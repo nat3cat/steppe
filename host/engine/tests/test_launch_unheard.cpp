@@ -490,6 +490,23 @@ struct Manual {
             backend.run(until - done);
         done = until;
     }
+    // Anticipative: the renderer as far ahead as it goes (by condition), so
+    // an unquantized launch made now switches at a frontier fixed by what was
+    // played, not by when the renderer's thread last ran (round 227: on a
+    // loaded runner it had filled the render-ahead span, a launch switched
+    // past the cycles a test ran, and a bounded loop of cycles never saw it
+    // applied).
+    void settle() {
+        if (!anticipative) return;
+        while (!engine.awaitRendered(std::numeric_limits<std::int64_t>::max())) {
+        }
+    }
+    // Plays until the callback has played `stream` of the running epoch.
+    void runPast(std::int64_t stream) {
+        while (EngineTestAccess::playedStream(engine) <= stream)
+            run(done + std::max<std::int64_t>(
+                           1, (stream - EngineTestAccess::playedStream(engine)) / block + 1));
+    }
     std::int64_t place(const Engine::LaunchRequest& r, model::LaunchQuantize q) {
         engine.service();
         const auto placed = engine.launch(std::span(&r, 1), q);
@@ -1606,8 +1623,9 @@ TEST_CASE(
     "a newest launch an edit makes unplayable cancels only itself: a replaced launch that was "
     "heard plays on, an unheard one stays dropped (round 209 F1)" *
     doctest::description("rt")) {
-    // tr_1 cl_1 launched, run 1, 6 or 200 cycles (heard or not, by executor:
-    // the renderer applies it ahead), a seek, then the newest launch on Bar:
+    // tr_1 cl_1 launched with the renderer settled, run 1 or 6 cycles (heard
+    // or not, by executor: the renderer applies it ahead) or past its switch
+    // (heard by both), a seek, then the newest launch on Bar:
     // tr_1 cl_2 alone or with tr_2 cl_4, and cl_2 removed by an edit before
     // any service. Whatever was heard of cl_1 keeps playing (the log says
     // whether it was), what was not stays dropped (the arrangement), and the
@@ -1623,11 +1641,13 @@ TEST_CASE(
     }
     const model::Session s = p.app->head();
     for (const bool ahead : {false, true})
-        for (const int cycles : {1, 6, 200})
+        for (const int cycles : {1, 6, 0})  // 0: past its switch
             for (const bool both : {false, true}) {
                 INFO(std::string(ahead ? "anticipative" : "in-callback")
-                     << ", " << cycles << " cycles before the seek"
-                     << std::string(both ? ", with tr_2" : ""));
+                     << ", "
+                     << (cycles ? std::to_string(cycles) + " cycles"
+                                : std::string("past its switch"))
+                     << " before the seek" << std::string(both ? ", with tr_2" : ""));
                 Manual e(s, p.app->projectDir(), ahead ? EngineOptions{.workers = 0} : kInCallback,
                          32, 48000 * 12);
                 e.engine.play();
@@ -1635,8 +1655,13 @@ TEST_CASE(
                 e.engine.service();
                 const std::uint64_t before = EngineTestAccess::epoch(e.engine);
                 const Engine::LaunchRequest r1 = request("tr_1", "cl_1");
-                REQUIRE(e.engine.launch(std::span(&r1, 1), model::LaunchQuantize::None));
-                e.run(e.done + cycles);
+                e.settle();
+                const auto first = e.engine.launch(std::span(&r1, 1), model::LaunchQuantize::None);
+                REQUIRE(first);
+                if (cycles)
+                    e.run(e.done + cycles);
+                else
+                    e.runPast(first->stream);
                 e.engine.seek(2.5);
                 e.run(e.done + 2);
                 std::vector<Engine::LaunchRequest> newest{request("tr_1", "cl_2")};
@@ -1661,7 +1686,7 @@ TEST_CASE(
                     if (le.track == id("tr_1") && le.clip == id("cl_1") && le.epoch == before)
                         heard = true;
                 INFO("cl_1 heard: " << heard << "; log tr_1 " << tr1From(e.engine, 0));
-                if (cycles == 200) CHECK(heard);  // both executors heard it by then
+                if (!cycles) CHECK(heard);  // both executors heard it by then
                 CHECK(e.plays() == std::string(heard ? "clip cl_1" : "arrangement"));
                 CHECK(e.node() == e.plays());
                 CHECK(tr1From(e.engine, 0).find("cl_2") == std::string::npos);
@@ -1726,11 +1751,18 @@ TEST_CASE(
         e.engine.service();
         EngineTestAccess::rendererLeaveLate(e.engine, true);
         const Engine::LaunchRequest r1 = request("tr_1", "cl_1");
+        e.settle();
         REQUIRE(e.engine.launch(std::span(&r1, 1), model::LaunchQuantize::None));
         // Applied ahead by the renderer, not yet heard (by condition, a cycle
-        // at a time; its switch is about 140 cycles ahead of the callback).
-        for (int i = 0; i < 20 && !EngineTestAccess::appliedAhead(e.engine, id("tr_1").n); ++i)
+        // at a time, each followed by a settle: a full renderer applies it
+        // once a cycle has made room and it renders the next block, within a
+        // render block of cycles; its switch is then about the render-ahead
+        // span ahead of the callback).
+        const int bound = int(EngineOptions{}.renderBlock / e.block) + 2;
+        for (int i = 0; i < bound && !EngineTestAccess::appliedAhead(e.engine, id("tr_1").n); ++i) {
             e.run(e.done + 1);
+            e.settle();
+        }
         REQUIRE(EngineTestAccess::appliedAhead(e.engine, id("tr_1").n));
         e.engine.seek(2.5);
         e.run(e.done + 2);

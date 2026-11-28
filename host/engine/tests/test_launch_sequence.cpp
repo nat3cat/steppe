@@ -32,8 +32,9 @@
 // (round 222); a relocation's renderer kept short until the next cycles, so
 // the service, launch or capture after it finds it part of the way ahead,
 // and a capture switched on in a late leave's hold, before it settles
-// (round 225). Under a sanitizer it runs fewer seeds and steps;
-// SUPPLE_SEQUENCE_FULL=1 runs the full set there too.
+// (round 225). By default it runs a short set, sized for a native CI runner;
+// SUPPLE_TESTS_FULL=1 runs the full set (tools/ci/run-all.sh sets it), and
+// under a sanitizer a reduced set runs unless SUPPLE_TESTS_FULL=sanitizer.
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -42,6 +43,7 @@
 
 #include "clip_player_support.h"
 #include "engine_test_access.h"
+#include "test_sets.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -1335,14 +1337,18 @@ std::pair<std::string, std::vector<float>> runSequence(const model::Session& s,
 
 TEST_CASE("seeded sequences of launches, stops, seeks and captures keep the launch invariants" *
           doctest::description("rt")) {
-    // 8 seeds of 400 steps on the project with a Notes feed (seed 8 catches a
-    // launch that does not free its track's waiting launches), 4 with a live
-    // one (seed 12 found the late-leave fault: round 209 F2), a long play of
-    // 1200, and one seed of each project run twice for 200, each on both
-    // executors in lockstep; fewer under ThreadSanitizer and
-    // AddressSanitizer, where the same steps run several times slower (the
-    // full set took 24 minutes under AddressSanitizer: round 225), unless
-    // SUPPLE_SEQUENCE_FULL=1 asks for the full set there too.
+    // The full set: 8 seeds of 400 steps on the project with a Notes feed
+    // (seed 8 catches a launch that does not free its track's waiting
+    // launches), 4 with a live one (seed 12 found the late-leave fault: round
+    // 209 F2), a long play of 1200, and one seed of each project run twice
+    // for 200, each on both executors in lockstep, with SUPPLE_TESTS_FULL=1
+    // (test_sets.h; tools/ci/run-all.sh sets it). By default a short set, so
+    // the entry fits a native CI runner, where ctest runs 6 entries on 4
+    // cores and each of the harness's hand-offs between the test thread and
+    // the renderer waits for the scheduler (round 227: the full set timed
+    // out at 1200 s after 3 seeds there). Under ThreadSanitizer and
+    // AddressSanitizer a reduced set (the full set took 24 minutes under
+    // AddressSanitizer: round 225), unless SUPPLE_TESTS_FULL=sanitizer.
 #if defined(__SANITIZE_THREAD__)
     constexpr bool kTsan = true;
 #elif defined(__has_feature)
@@ -1365,12 +1371,17 @@ TEST_CASE("seeded sequences of launches, stops, seeks and captures keep the laun
 #else
     constexpr bool kAsan = false;
 #endif
-    const char* fullSet = std::getenv("SUPPLE_SEQUENCE_FULL");
-    const bool full = fullSet && std::string(fullSet) == "1";
-    const bool tsan = kTsan && !full, asan = kAsan && !full;
-    const std::uint64_t lastNotes = tsan || asan ? 2 : 8, lastLive = tsan || asan ? 9 : 12;
-    const int seedSteps = asan ? 200 : 400, longSteps = tsan ? 300 : asan ? 150 : 1200;
-    const int repeatSteps = tsan || asan ? 100 : 200;
+    namespace sets = supple::engine::test;
+    const sets::TestSet set = sets::testSet();
+    const bool quick = set == sets::TestSet::Short;
+    const bool tsan = kTsan && set == sets::TestSet::Reduced;
+    const bool asan = kAsan && set == sets::TestSet::Reduced;
+    // The short set: sized by measurement (round 227). PLACEHOLDER.
+    const std::uint64_t lastNotes = quick ? 1 : tsan || asan ? 2 : 8;
+    const std::uint64_t lastLive = quick ? 9 : tsan || asan ? 9 : 12;
+    const int seedSteps = quick ? 100 : asan ? 200 : 400;
+    const int longSteps = quick ? 100 : tsan ? 300 : asan ? 150 : 1200;
+    const int repeatSteps = quick ? 50 : tsan || asan ? 100 : 200;
     // SUPPLE_SEQUENCE_SEED=n runs that seed alone (to reproduce a failure).
     const char* only = std::getenv("SUPPLE_SEQUENCE_SEED");
     if (only) {

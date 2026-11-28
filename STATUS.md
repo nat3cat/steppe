@@ -439,7 +439,12 @@ instructions are in `docs/guides/installing.md`.
       launch the callback switched meanwhile (round 207), and holds before
       a launch of its epoch instead of rendering past it, so a launch made
       while stopped that starts the transport sounds from the play start
-      under load too (round 209); the GUI's as-heard line words
+      under load too (round 209; the hold falls in the callback's
+      pre-roll, so it delays the start and counts no miss, but the
+      callback then starts with only the frames priming needs, where the
+      renderer once ran further ahead meanwhile: on a starved machine the
+      first cycles after a late leave have a thinner margin, and a gap
+      there is a `dropout`); the GUI's as-heard line words
       `launch_unsettled` and `began_in_note` (gui.md §4.8). A capture begun while playing inside a note a
       clip or the arrangement is sounding, or one its sustain pedal holds
       past its off, says `began_in_note` (after
