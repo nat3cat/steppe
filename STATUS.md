@@ -439,7 +439,28 @@ instructions are in `docs/guides/installing.md`.
       launch the callback switched meanwhile (round 207), and holds before
       a launch of its epoch instead of rendering past it, so a launch made
       while stopped that starts the transport sounds from the play start
-      under load too (round 209); the GUI's as-heard line words
+      under load too (round 209; the hold falls in the callback's
+      pre-roll, so it delays the start and counts no miss, but the
+      callback then starts with only the frames priming needs, where the
+      renderer once ran further ahead meanwhile: on a starved machine the
+      first cycles after a late leave have a thinner margin, and a gap
+      there is a `dropout`); one taken back at a seek while playing is
+      placed again at the boundary it was queued for, on both executors
+      (round 227: the renderer holds before it until a service places
+      it, and gives the hold up, counted and marking the capture, only
+      if the callback plays all it had rendered meanwhile; under a master
+      playrate too, at a seek, a loop change or a recovery seek, from the
+      plan the seek prepared); limit: at a loop change while playing on a
+      plain plan no frame is worked out, because the main thread does not
+      know where the callback begins the new epoch, so
+      the anticipative executor may place such a launch a bar later than
+      the in-callback one (counted by cause; the sequence test counts
+      those epochs as the class "loop-change gap"); the renderer
+      re-rendering from a late launch's frame, or a loop change carrying
+      the callback's position, would close it; open, not traced: under a
+      rate envelope, a clip launched after a seek reads up to about 1e-7
+      off its offline replay from that seek (both executors alike, with or
+      without a launch taken back); the GUI's as-heard line words
       `launch_unsettled` and `began_in_note` (gui.md §4.8). A capture begun while playing inside a note a
       clip or the arrangement is sounding, or one its sustain pedal holds
       past its off, says `began_in_note` (after

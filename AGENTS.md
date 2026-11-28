@@ -140,7 +140,11 @@ tools/ci/clean-clone.sh          # fresh offline clone of HEAD: build and test (
 `macos` and `windows`. Build the whole `gcc` preset when checking GCC, not only test
 targets: warnings such as `-Wshadow` show up in the app sources.
 `run-all.sh` prints a summary table and exits non-zero on any failure; read
-both. A full run takes about half an hour. `clean-clone.sh` tests committed
+both. A full run takes about half an hour. It exports
+`SUPPLE_TESTS_FULL=1`, so the heavy tests (such as `test_launch_sequence`)
+run their full sets there; elsewhere (native CI, a plain `ctest`) they run
+short ones, and under a sanitizer reduced ones unless it is `sanitizer`.
+`clean-clone.sh` tests committed
 files only, from scratch and with downloads disabled: run it before a
 release and after adding files or dependencies. Keep `TMPDIR` short; socket
 tests fail when their path exceeds the 108-byte Unix socket limit.

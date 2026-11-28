@@ -7,260 +7,12 @@
 // (prelaunch, prewarm) before its switch, then sound as the in-callback
 // executor does when nothing was applied, and the log lists only what was
 // heard (the frames handed to the device callback).
-#include "clip_player_support.h"
-#include "engine_test_access.h"
+#include "launch_unheard_support.h"
 
 using namespace supple;
 using namespace supple::engine;
 using namespace clip_player_test;
-
-namespace {
-
-enum class Interrupt { Pause, PauseAndReturn, Locate };
-
-// What one interrupted run did: its capture, the log as it ended, the
-// launch state while it stood stopped, and where it went on.
-struct Interrupted {
-    std::vector<float> out;
-    std::uint32_t latency = 0;
-    std::vector<LaunchLogEntry> log;
-    std::vector<LaunchLogEntry> logStopped;    // the log while stopped (after a service)
-    std::vector<Engine::TrackLaunch> stopped;  // launch.state then
-    std::uint64_t epochBefore = 0;
-    std::int64_t resumed = 0;  // the cycle it went on at
-    bool unlogged = false;     // launchesUnlogged() as it ended
-    std::uint64_t misses = 0, errors = 0;
-    std::vector<std::int64_t> targets;  // each Step's placed stream frame
-};
-
-struct Run {
-    std::uint32_t block = 32;
-    // Each: the cycle it is made at (before that cycle runs), the requests
-    // and their quantize.
-    std::vector<Step> launches;
-    std::int64_t stopCycle = 0;
-    Interrupt how = Interrupt::Pause;
-    std::int64_t frames = 48000 * 6;
-    // After the resume: cl `relaunch` again, on the next bar (an unquantized
-    // one lands at each executor's own horizon), this many cycles on.
-    const char* relaunch = "cl_1";
-    std::int64_t relaunchAfter = 1500;  // a bar's half before the next bar
-    bool dropRendererAcks = false;
-};
-
-Interrupted interrupted(const model::Session& s, const fs::path& dir, const EngineOptions& options,
-                        const Run& r) {
-    Interrupted out;
-    InstancePool pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = r.frames});
-    Engine engine(pool, media, options);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = r.block}));
-    REQUIRE(engine.load(s, dir));
-    EngineTestAccess::dropRendererAcks(engine, r.dropRendererAcks);
-    engine.play();
-    std::int64_t done = 0;
-    const auto run = [&](std::int64_t until) {
-        const std::int64_t n = until - done;
-        if (n <= 0) return;
-        if (options.anticipative)
-            runAheadOnState(engine, backend, n, r.block);
-        else
-            backend.run(n);
-        done = until;
-    };
-    for (const Step& step : r.launches) {
-        run(step.cycle);
-        engine.service();
-        const auto placed = engine.launch(step.requests, step.quantize);
-        REQUIRE(placed);
-        out.targets.push_back(placed->stream);
-    }
-    run(r.stopCycle);
-    engine.service();
-    out.epochBefore = EngineTestAccess::epoch(engine);
-    // Acks dropped only up to the interrupt: what is placed again after it
-    // is heard in the new epoch and must be logged.
-    EngineTestAccess::dropRendererAcks(engine, false);
-    if (r.how == Interrupt::Locate) {
-        engine.seek(0.5);
-        run(done + 2);  // the callback leaves the epoch
-        engine.service();
-        out.logStopped = engine.launchLog();
-        out.stopped = engine.launchState();
-    } else {
-        engine.pause();
-        run(done + 200);  // stopped for 200 cycles
-        engine.service();
-        out.logStopped = engine.launchLog();
-        out.stopped = engine.launchState();
-        if (r.how == Interrupt::PauseAndReturn) {
-            const Engine::LaunchRequest back = backTo("tr_1");
-            REQUIRE(engine.launch(std::span(&back, 1), model::LaunchQuantize::None));
-        }
-        engine.play();
-    }
-    out.resumed = done;
-    run(out.resumed + r.relaunchAfter);
-    engine.service();
-    if (r.relaunch) {
-        const Engine::LaunchRequest again = request("tr_1", r.relaunch);
-        REQUIRE(engine.launch(std::span(&again, 1), model::LaunchQuantize::Bar));
-    }
-    run(r.frames / r.block);
-    engine.service();
-    out.misses = engine.anticipationMisses();
-    out.latency = engine.outputLatency();
-    out.log = engine.launchLog();
-    out.unlogged = engine.launchesUnlogged();
-    engine.stop();
-    out.errors = engine.processErrors();
-    out.out = backend.capture().channels[0];
-    return out;
-}
-
-// The two executors' runs of `r` sound alike over the whole capture (but
-// its last render-ahead span) and log alike; returns the in-callback run.
-Interrupted executorsAgree(const model::Session& s, const fs::path& dir, const Run& r) {
-    const Interrupted cb = interrupted(s, dir, kInCallback, r);
-    const Interrupted ah = interrupted(s, dir, EngineOptions{.workers = 0}, r);
-    CHECK(cb.errors == 0);
-    CHECK(ah.errors == 0);
-    CHECK(ah.misses == 0);
-    const std::size_t whole = std::size_t(r.frames) - 4096 - std::max(cb.latency, ah.latency);
-    const std::vector<float> reference(cb.out.begin() + cb.latency,
-                                       cb.out.begin() + cb.latency + whole);
-    INFO("in-callback log:" << describe(cb.log));
-    INFO("anticipative log:" << describe(ah.log));
-    INFO("anticipative against in-callback: " << differences(ah.out, ah.latency, reference, whole));
-    CHECK(maxDiff(ah.out, ah.latency, reference, whole) == 0.0);
-    CHECK(describe(ah.log) == describe(cb.log));
-    CHECK(describe(ah.logStopped) == describe(cb.logStopped));
-    // Something sounds, so the comparison is not of silence.
-    CHECK(std::any_of(reference.begin(), reference.end(), [](float v) { return v != 0.0f; }));
-    return cb;
-}
-
-// No entry of the stopped epoch at or past where its hearing ended.
-void onlyHeard(const Interrupted& run, std::int64_t heardEnd, std::int64_t shift) {
-    for (const LaunchLogEntry& e : run.log)
-        if (e.epoch == run.epochBefore) {
-            INFO(describe(run.log));
-            CHECK(e.runningFrame + shift < heardEnd);
-        }
-}
-
-// tr_1's audio clips cl_1 (on sc_1) and cl_2 (on sc_2), ramps of `frames`.
-void twoAudioClips(Project& p, std::size_t frames = 36000) {
-    for (const char* scene : {"sc_1", "sc_2"}) {
-        auto args = j(R"({"track": "tr_1"})");
-        args["scene"] = scene;
-        args["audio_file"] =
-            p.ramp((std::string("clip-") + scene + ".wav").c_str(), frames).string();
-        p.runArgs("clip.add", args);
-    }
-}
-
-// tr_2, with no audio, gets a latent track FX: tr_1's channel is shifted
-// by 64 frames (its launches switch 64 frames behind their target).
-void shiftedChannel(Project& p) {
-    p.run("track.add", R"({"name": "Latent"})");
-    p.run("fx.add", R"({"track": "tr_2", "plugin": "com.suppleaudio.test.gain"})");
-    const std::string fx = p.app->head().tracks.find(id("tr_2"))->chain.front().str();
-    p.run("fx.patch.merge",
-          R"({"fx": ")" + fx + R"(", "patch": {"params": {"latency": "short"}}})");
-}
-
-// The offline replay of `log` from `start` seconds (a capture's render).
-std::vector<float> replay(const model::Session& s, const fs::path& dir,
-                          const std::vector<LaunchLogEntry>& log, std::size_t frames,
-                          double start = 0.0) {
-    InstancePool pool = makePool();
-    OfflineSettings settings;
-    settings.startSeconds = start;
-    settings.endSeconds = start + double(frames) / 48000 + 0.05;
-    settings.blockSize = 32;
-    settings.projectDir = dir;
-    settings.launches = log;
-    auto r = renderOffline(s, pool, settings);
-    REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-    return r->audio.channels[0];
-}
-
-// The run sounds as its log replays (review round 201 F3): up to 2048
-// frames before the stop, as the stopped epoch's log; and, when the launch
-// was not heard, the resumed epoch for a second as its own log (from where
-// it began: the resume, or the locate's frame two cycles before `resumed`).
-void asReplayed(const model::Session& s, const fs::path& dir, const Interrupted& run,
-                std::int64_t stopCycle, Interrupt how, bool heard) {
-    std::vector<LaunchLogEntry> stopped, resumed;
-    for (const LaunchLogEntry& e : run.log)
-        (e.epoch <= run.epochBefore ? stopped : resumed).push_back(e);
-    const std::size_t head = std::size_t(stopCycle * 32) - 2048;
-    const auto before = replay(s, dir, stopped, head);
-    INFO("before the stop against its log's replay: " << differences(run.out, run.latency, before,
-                                                                     head));
-    CHECK(maxDiff(run.out, run.latency, before, head) == 0.0);
-    if (heard) return;  // carried over from the stopped epoch: its log cannot say so
-    const std::size_t n = 48000;
-    const double from = how == Interrupt::Locate ? 0.5 : double(stopCycle * 32) / 48000;
-    const auto after = replay(s, dir, resumed, n, from);
-    const std::size_t at =
-        run.latency + std::size_t((how == Interrupt::Locate ? run.resumed - 2 : run.resumed) * 32);
-    INFO("the resumed epoch against its log's replay: " << differences(run.out, at, after, n));
-    CHECK(maxDiff(run.out, at, after, n) == 0.0);
-}
-
-}  // namespace
-
-TEST_CASE("a launch the listener did not hear before a stop or locate is placed again (F6)" *
-          doctest::description("rt")) {
-    // Block 32, cl_1 launched on bar 2 (stream 96000; plain, then through a
-    // 64-sample latent take chain whose input switches 64 frames early, the
-    // in-callback executor's early half). Stopped after 2990 cycles (both
-    // undecided in the in-callback run, applied ahead by the renderer),
-    // 2998 and 2999 (the latent chain's input switched in callback), 3000
-    // (the switch at the very frame hearing ended: not heard), 3001 and
-    // 3010 (heard). Each by a pause and play, a pause, a return and play,
-    // and a locate. The renderer applies the launch up to 4096 frames ahead:
-    // the review's F6 (round 192) had it play straight on, its log claiming
-    // a launch never heard. Round 201 F3: each run sounds as its log
-    // replays, and a channel shifted 64 frames by another track's latent FX
-    // (its switch heard at 96064: stops after 3001 and 3002 do not hear it).
-    for (const int setup : {0, 1, 2}) {
-        Project p;
-        if (setup == 1)
-            latentClip(p);
-        else
-            twoAudioClips(p);
-        if (setup == 2) shiftedChannel(p);
-        const std::int64_t shift = setup == 2 ? 64 : 0;
-        const model::Session s = p.app->head();
-        const std::vector<std::int64_t> stops =
-            setup == 2 ? std::vector<std::int64_t>{2990, 3001, 3002, 3003, 3010}
-                       : std::vector<std::int64_t>{2990, 2998, 2999, 3000, 3001, 3010};
-        for (const std::int64_t stop : stops)
-            for (const Interrupt how :
-                 {Interrupt::Pause, Interrupt::PauseAndReturn, Interrupt::Locate}) {
-                INFO("setup " << setup << ", stopped after cycle " << stop << ", interrupt "
-                              << int(how));
-                Run r;
-                r.launches = {{20, {request("tr_1", "cl_1")}, model::LaunchQuantize::Bar}};
-                r.stopCycle = stop;
-                r.how = how;
-                const Interrupted cb = executorsAgree(s, p.app->projectDir(), r);
-                onlyHeard(cb, stop * 32, shift);
-                // While stopped, launch.state has an unheard launch queued.
-                const auto tr1 = std::find_if(cb.stopped.begin(), cb.stopped.end(),
-                                              [](const auto& t) { return t.track == id("tr_1"); });
-                REQUIRE(tr1 != cb.stopped.end());
-                const bool heard = stop * 32 > 96000 + shift;
-                CHECK((tr1->plays == Engine::TrackLaunch::Plays::Clip) == heard);
-                if (!heard && how != Interrupt::Locate) CHECK(tr1->queued.has_value());
-                asReplayed(s, p.app->projectDir(), cb, stop, how, heard);
-            }
-    }
-}
+using namespace launch_unheard_test;
 
 TEST_CASE("the frame where hearing ended is not heard; the one before it is (F6 boundary)" *
           doctest::description("rt")) {
@@ -349,32 +101,6 @@ TEST_CASE("a stop, a return and a scene launched unheard are taken back too (F6)
     }
 }
 
-TEST_CASE("an audio launch's warm-up taken back under a pitch-keeping playrate (F6)" *
-          doctest::description("rt")) {
-    // Rate 0.75, pitch kept: cl_2 on tr_2 switches at stream 128000 (bar 2)
-    // and is applied from its warm-up, 2944 frames before (prewarm, in both
-    // executors). Stopped between the warm-up's start and the switch: the
-    // warm-up is taken back with the launch; at the next play both
-    // executors warm and switch it again alike.
-    Project p;
-    twoTracks(p);
-    p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
-    const model::Session s = p.app->head();
-    for (const Interrupt how : {Interrupt::Pause, Interrupt::Locate}) {
-        INFO("interrupt " << int(how));
-        Run r;
-        r.block = 128;
-        r.launches = {{20, {request("tr_2", "cl_2")}, model::LaunchQuantize::Bar}};
-        r.stopCycle = (128000 - 1000) / 128;
-        r.how = how;
-        r.relaunch = nullptr;
-        r.relaunchAfter = 2000;
-        r.frames = 300000;
-        const Interrupted cb = executorsAgree(s, p.app->projectDir(), r);
-        onlyHeard(cb, r.stopCycle * 128, 0);
-    }
-}
-
 TEST_CASE("a capture across a stop holds no unheard launch; it is logged once later (F6)" *
           doctest::description("rt")) {
     // A capture runs when the transport stops 160 frames before cl_1's
@@ -460,64 +186,6 @@ TEST_CASE("a dropped ack for an unheard launch is not a launch unlogged (F6)" *
         CHECK(ah.unlogged == (stop * 32 > 96000));
     }
 }
-
-namespace {
-
-// An engine on a manual backend, driven cycle by cycle (review round 201's
-// probes).
-struct Manual {
-    InstancePool pool = makePool();
-    MediaCache media;
-    DummyBackend backend;
-    Engine engine;
-    bool anticipative;
-    std::uint32_t block;
-    std::int64_t done = 0;
-    Manual(const model::Session& s, const fs::path& dir, const EngineOptions& o, std::uint32_t blk,
-           std::int64_t frames)
-        : backend({.mode = DummyBackend::Mode::Manual, .captureFrames = frames}),
-          engine(pool, media, o),
-          anticipative(o.anticipative),
-          block(blk) {
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = blk}));
-        REQUIRE(engine.load(s, dir));
-    }
-    void run(std::int64_t until) {
-        if (until <= done) return;
-        if (anticipative)
-            runAheadOnState(engine, backend, until - done, block);
-        else
-            backend.run(until - done);
-        done = until;
-    }
-    std::int64_t place(const Engine::LaunchRequest& r, model::LaunchQuantize q) {
-        engine.service();
-        const auto placed = engine.launch(std::span(&r, 1), q);
-        REQUIRE_MESSAGE(placed, (placed ? std::string() : placed.error().toString()));
-        return placed->stream;
-    }
-    // What launch.state says tr_1 plays, and what its node holds.
-    std::string plays() const {
-        for (const auto& t : engine.launchState())
-            if (t.track == id("tr_1"))
-                return t.plays == Engine::TrackLaunch::Plays::Clip          ? "clip " + t.clip.str()
-                       : t.plays == Engine::TrackLaunch::Plays::Arrangement ? "arrangement"
-                                                                            : "other";
-        return "?";
-    }
-    std::string node() const {
-        for (const detail::Node& n : EngineTestAccess::latestPlan(engine).nodes)
-            if (n.id == id("tr_1") && !n.players.empty()) {
-                const auto& L = n.launch;
-                if (L.kind == detail::LaunchState::Kind::Clip && L.player >= 0)
-                    return "clip " + n.players[std::size_t(L.player)].clip.str();
-                return L.kind == detail::LaunchState::Kind::Arrangement ? "arrangement" : "other";
-            }
-        return "?";
-    }
-};
-
-}  // namespace
 
 TEST_CASE(
     "two launches closer than the channel's lead, stopped between their switches: the heard "
@@ -1030,19 +698,6 @@ TEST_CASE("a seek while a late renderer leave is pending moves the late span on 
     }
 }
 
-namespace {
-// tr_1's log entries from epoch `from` on, as "cl_1 cl_2 …" ("arr" for a
-// return).
-std::string tr1From(const Engine& engine, std::uint64_t from) {
-    std::string out;
-    for (const LaunchLogEntry& le : engine.launchLog())
-        if (le.track == id("tr_1") && le.epoch >= from)
-            out += (out.empty() ? "" : " ") +
-                   (le.action == LaunchLogEntry::Action::Clip ? le.clip.str() : std::string("arr"));
-    return out;
-}
-}  // namespace
-
 TEST_CASE(
     "a launch taken back that a newer launch on its track replaced is not placed again "
     "(round 207 F1)" *
@@ -1436,21 +1091,6 @@ TEST_CASE(
     }
 }
 
-namespace {
-// tr_1 (twoAudioClips) armed and monitored with a MIDI input: live,
-// switched by the callback alone in the anticipative engine.
-model::Session liveTrack(Project& p) {
-    twoAudioClips(p);
-    p.run("track.set", R"({"track": "tr_1", "armed": true, "record_midi": "*", "monitor": "on"})");
-    return p.app->head();
-}
-bool tr1Live(const Engine& engine) {
-    for (const detail::Node& n : EngineTestAccess::latestPlan(engine).nodes)
-        if (n.id == id("tr_1")) return n.live;
-    return false;
-}
-}  // namespace
-
 TEST_CASE(
     "a launch on a live track is not listed queued once it plays, anticipative (round 215 F-A1)" *
     doctest::description("rt")) {
@@ -1606,8 +1246,9 @@ TEST_CASE(
     "a newest launch an edit makes unplayable cancels only itself: a replaced launch that was "
     "heard plays on, an unheard one stays dropped (round 209 F1)" *
     doctest::description("rt")) {
-    // tr_1 cl_1 launched, run 1, 6 or 200 cycles (heard or not, by executor:
-    // the renderer applies it ahead), a seek, then the newest launch on Bar:
+    // tr_1 cl_1 launched with the renderer settled, run 1 or 6 cycles (heard
+    // or not, by executor: the renderer applies it ahead) or past its switch
+    // (heard by both), a seek, then the newest launch on Bar:
     // tr_1 cl_2 alone or with tr_2 cl_4, and cl_2 removed by an edit before
     // any service. Whatever was heard of cl_1 keeps playing (the log says
     // whether it was), what was not stays dropped (the arrangement), and the
@@ -1623,11 +1264,13 @@ TEST_CASE(
     }
     const model::Session s = p.app->head();
     for (const bool ahead : {false, true})
-        for (const int cycles : {1, 6, 200})
+        for (const int cycles : {1, 6, 0})  // 0: past its switch
             for (const bool both : {false, true}) {
                 INFO(std::string(ahead ? "anticipative" : "in-callback")
-                     << ", " << cycles << " cycles before the seek"
-                     << std::string(both ? ", with tr_2" : ""));
+                     << ", "
+                     << (cycles ? std::to_string(cycles) + " cycles"
+                                : std::string("past its switch"))
+                     << " before the seek" << std::string(both ? ", with tr_2" : ""));
                 Manual e(s, p.app->projectDir(), ahead ? EngineOptions{.workers = 0} : kInCallback,
                          32, 48000 * 12);
                 e.engine.play();
@@ -1635,8 +1278,13 @@ TEST_CASE(
                 e.engine.service();
                 const std::uint64_t before = EngineTestAccess::epoch(e.engine);
                 const Engine::LaunchRequest r1 = request("tr_1", "cl_1");
-                REQUIRE(e.engine.launch(std::span(&r1, 1), model::LaunchQuantize::None));
-                e.run(e.done + cycles);
+                e.settle();
+                const auto first = e.engine.launch(std::span(&r1, 1), model::LaunchQuantize::None);
+                REQUIRE(first);
+                if (cycles)
+                    e.run(e.done + cycles);
+                else
+                    e.runPast(first->stream);
                 e.engine.seek(2.5);
                 e.run(e.done + 2);
                 std::vector<Engine::LaunchRequest> newest{request("tr_1", "cl_2")};
@@ -1661,7 +1309,7 @@ TEST_CASE(
                     if (le.track == id("tr_1") && le.clip == id("cl_1") && le.epoch == before)
                         heard = true;
                 INFO("cl_1 heard: " << heard << "; log tr_1 " << tr1From(e.engine, 0));
-                if (cycles == 200) CHECK(heard);  // both executors heard it by then
+                if (!cycles) CHECK(heard);  // both executors heard it by then
                 CHECK(e.plays() == std::string(heard ? "clip cl_1" : "arrangement"));
                 CHECK(e.node() == e.plays());
                 CHECK(tr1From(e.engine, 0).find("cl_2") == std::string::npos);
@@ -1726,11 +1374,18 @@ TEST_CASE(
         e.engine.service();
         EngineTestAccess::rendererLeaveLate(e.engine, true);
         const Engine::LaunchRequest r1 = request("tr_1", "cl_1");
+        e.settle();
         REQUIRE(e.engine.launch(std::span(&r1, 1), model::LaunchQuantize::None));
         // Applied ahead by the renderer, not yet heard (by condition, a cycle
-        // at a time; its switch is about 140 cycles ahead of the callback).
-        for (int i = 0; i < 20 && !EngineTestAccess::appliedAhead(e.engine, id("tr_1").n); ++i)
+        // at a time, each followed by a settle: a full renderer applies it
+        // once a cycle has made room and it renders the next block, within a
+        // render block of cycles; its switch is then about the render-ahead
+        // span ahead of the callback).
+        const int bound = int(EngineOptions{}.renderBlock / e.block) + 2;
+        for (int i = 0; i < bound && !EngineTestAccess::appliedAhead(e.engine, id("tr_1").n); ++i) {
             e.run(e.done + 1);
+            e.settle();
+        }
         REQUIRE(EngineTestAccess::appliedAhead(e.engine, id("tr_1").n));
         e.engine.seek(2.5);
         e.run(e.done + 2);
@@ -1855,4 +1510,155 @@ TEST_CASE(
     CHECK(EngineTestAccess::passedPending(e.engine) == 0);
     CHECK(EngineTestAccess::playStartMissed(e.engine) == 0);
     e.engine.stop();
+}
+
+TEST_CASE(
+    "a launch waiting at a seek inside the lookahead before its boundary lands on that boundary, "
+    "on both executors, with the renderer refilled before any service (round 227)" *
+    doctest::description("rt")) {
+    // cl_2 on Bar, its boundary B ahead; played to within the render-ahead
+    // span before B (applied ahead by the renderer) or to just outside it
+    // (committed, not applied); a seek to where the callback is; the
+    // renderer settled (it refills its whole span, past B, unless it holds)
+    // before any service; then the service. The launch switches at B's song
+    // frame on both executors, the run sounds as its log replays, and no
+    // hold was given up.
+    Project p;
+    twoAudioClips(p, 300000);
+    const model::Session s = p.app->head();
+    struct Landed {
+        std::int64_t anchor = -1, sinceSeek = -1;
+    };
+    for (const bool applied : {true, false}) {
+        Landed landed[2];
+        for (const bool ahead : {false, true}) {
+            const std::string what =
+                std::string(ahead ? "anticipative" : "in-callback") +
+                (applied ? ", applied ahead" : ", outside the span (committed)");
+            INFO(what);
+            Manual e(s, p.app->projectDir(), ahead ? EngineOptions{.workers = 0} : kInCallback, 32,
+                     48000 * 8);
+            e.engine.play();
+            e.run(20);
+            e.engine.service();
+            e.settle();
+            const std::int64_t at = e.place(request("tr_1", "cl_2"), model::LaunchQuantize::Bar);
+            const auto queued = e.engine.launchesPending();
+            REQUIRE(queued.size() == 1);
+            const std::int64_t anchor = queued[0].placed.anchorSample;
+            // Applied ahead: the settled renderer is at least its span ahead.
+            e.runPast(at - (applied ? 8000 : 12000));
+            e.settle();
+            if (ahead) CHECK(EngineTestAccess::appliedAhead(e.engine, id("tr_1").n) == applied);
+            const std::uint64_t before = EngineTestAccess::epoch(e.engine);
+            const double where = e.engine.transport().seconds;
+            const std::int64_t seekDone = e.done;
+            e.engine.seek(where);
+            e.settle();         // refilled, or held, before any service
+            e.run(e.done + 2);  // the callback enters the new epoch
+            e.settle();
+            e.engine.service();  // the verdict in, placed again
+            e.runPast(EngineTestAccess::playedStream(e.engine) + 20000);
+            e.engine.service();
+            std::vector<LaunchLogEntry> after;
+            for (const LaunchLogEntry& le : e.engine.launchLog())
+                if (le.epoch > before) after.push_back(le);
+            std::string pending;
+            for (const auto& w : e.engine.launchesPending())
+                pending += " " + w.request.clip.str() + "@" + std::to_string(w.placed.epoch) + ":" +
+                           std::to_string(w.placed.stream) + "/" +
+                           std::to_string(w.placed.anchorSample);
+            INFO("queued at " << at << " anchor " << anchor << "; epoch before " << before
+                              << "; log tr_1 " << tr1From(e.engine, 0) << "; pending" << pending
+                              << "; played " << EngineTestAccess::playedStream(e.engine)
+                              << " epoch " << EngineTestAccess::epoch(e.engine));
+            CHECK(after.size() == 1);
+            if (after.size() != 1) {
+                e.engine.stop();
+                continue;
+            }
+            CHECK(after[0].clip == id("cl_2"));
+            CHECK(after[0].anchorSample == anchor);  // the boundary it was queued for
+            landed[ahead] = {after[0].anchorSample, after[0].runningFrame};
+            CHECK(EngineTestAccess::launchAgainOutlasted(e.engine) == 0);
+            CHECK(EngineTestAccess::passedPending(e.engine) == 0);
+            CHECK(EngineTestAccess::playStartMissed(e.engine) == 0);
+            CHECK(e.engine.anticipationMisses() == 0);
+            CHECK(e.plays() == "clip cl_2");
+            CHECK(e.node() == e.plays());
+            // As its log replays from the seek: the epoch's first heard frame
+            // follows the cycles it played none of (a pre-roll).
+            const std::int64_t played = EngineTestAccess::playedStream(e.engine);
+            const std::int64_t silent = (e.done - seekDone) * 32 - played;
+            const std::size_t from =
+                std::size_t(e.engine.outputLatency()) + std::size_t(seekDone * 32 + silent);
+            const std::size_t frames = std::size_t(played - 4096);
+            const auto out = e.backend.capture().channels[0];
+            const auto offline = replay(s, p.app->projectDir(), after, frames, where);
+            REQUIRE(out.size() >= from + frames);
+            CHECK(maxDiff(out, from, offline, frames) == 0.0);
+            e.engine.stop();
+        }
+        // Both executors land it on the same frame of the new epoch.
+        CHECK(landed[0].anchor == landed[1].anchor);
+        CHECK(landed[0].sinceSeek == landed[1].sinceSeek);
+    }
+}
+
+TEST_CASE("a renderer holding for a launch placed again lets go when its reason goes (round 227)" *
+          doctest::description("rt")) {
+    // Held before B (applied ahead, a seek inside the span, no service):
+    // a newer launch on the track (the slot replaced), an edit removing its
+    // clip (unplayable) or its track, a stop, a pause: each lets the
+    // renderer go (it renders its span again, or stops), and none counts a
+    // hold given up. engine.stop returns while it holds.
+    enum class Reason { Replaced, ClipRemoved, TrackRemoved, Paused, Stopped };
+    for (const Reason why : {Reason::Replaced, Reason::ClipRemoved, Reason::TrackRemoved,
+                             Reason::Paused, Reason::Stopped}) {
+        INFO("reason " << int(why));
+        Project p;
+        twoAudioClips(p, 300000);
+        p.run("track.add", R"({"name": "Second"})");
+        Manual e(p.app->head(), p.app->projectDir(), EngineOptions{.workers = 0}, 32, 48000 * 8);
+        e.engine.play();
+        e.run(20);
+        e.engine.service();
+        e.settle();
+        const std::int64_t at = e.place(request("tr_1", "cl_2"), model::LaunchQuantize::Bar);
+        e.runPast(at - 8000);
+        e.settle();
+        REQUIRE(EngineTestAccess::appliedAhead(e.engine, id("tr_1").n));
+        e.engine.seek(e.engine.transport().seconds);
+        e.settle();
+        e.run(e.done + 2);
+        e.settle();
+        REQUIRE(EngineTestAccess::rendererAgainHeld(e.engine));
+        switch (why) {
+            case Reason::Replaced:
+                (void)e.place(request("tr_1", "cl_1"), model::LaunchQuantize::Bar);
+                break;
+            case Reason::ClipRemoved:
+                p.run("clip.remove", R"({"clip": "cl_2"})");
+                REQUIRE(e.engine.load(p.app->head(), p.app->projectDir()));
+                e.engine.service();
+                break;
+            case Reason::TrackRemoved:
+                p.run("track.remove", R"({"track": "tr_1"})");
+                REQUIRE(e.engine.load(p.app->head(), p.app->projectDir()));
+                e.engine.service();
+                break;
+            case Reason::Paused:
+                e.engine.pause();
+                break;
+            case Reason::Stopped:
+                e.engine.stop();  // returns while held
+                CHECK(EngineTestAccess::launchAgainOutlasted(e.engine) == 0);
+                continue;
+        }
+        e.settle();
+        CHECK_FALSE(EngineTestAccess::rendererAgainHeld(e.engine));
+        if (why != Reason::Paused) CHECK(e.engine.renderedAhead() >= 9600);
+        CHECK(EngineTestAccess::launchAgainOutlasted(e.engine) == 0);
+        e.engine.stop();
+    }
 }

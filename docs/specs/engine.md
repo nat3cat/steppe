@@ -1007,6 +1007,55 @@ the same.*
     settles in one service. A launch first takes back and voids what the
     executors have judged unheard, so with no service at all the slots
     held stay bounded by the tracks.
+  - **Placed again at the frame it was queued for** (round 227). A launch
+    taken back at a seek while playing is placed again where the
+    in-callback executor, which never ran ahead, places it: at the
+    boundary it was queued for when that is still ahead in the new epoch.
+    The renderer refills past that boundary right after the seek, before
+    any service can place the launch, so each part below is needed:
+    - The seek knows where its epoch begins (the seek's frame), so before
+      it publishes the transport the main thread works out, for each
+      launch applied in the ending epoch and not heard (and one still
+      waiting from an earlier seek), its placement in the new epoch with
+      the clock at that epoch's start (`placeForRelocation`, both
+      executors: the in-callback executor places there too). Each slot
+      keeps it (`LaunchSlot::again`, `againAt`, `againEpoch`).
+    - The renderer holds in that epoch before the launch's first frame on
+      its targets (early halves included, and the unshifted target that
+      placing checks the horizons against) while the slot waits to be
+      placed again, as for a pending launch (round 209), until the
+      service's `placeLaunchesAgain` places it at that frame (when the
+      horizons still allow it) and wakes it. The hold ends with its reason:
+      the slot placed (pending in the epoch; the frame cleared only after),
+      replaced by a newer launch on its track, dropped as unplayable by an
+      edit (its clip or track removed), or a new epoch (a pause, a stop,
+      another seek, which works the frame out again). `engine.stop` and
+      quitting return while it holds.
+    - The hold is bounded by the callback: once the callback has played
+      all the renderer rendered (a main thread stalled past the hold), the
+      renderer gives the hold up rather than drop out, counts it
+      (`launchAgainOutlasted_`) and marks a capture over it
+      (`launch_unsettled`); the launch is then placed by the usual rule,
+      after the renderer's frontier. A frame inside the epoch's first
+      rendered block is given up so at once (nothing is rendered there
+      for the callback to play while the renderer would hold).
+    - A launch placed again later than queued is counted by cause
+      (`launchPlacedLater_`): a hold given up, a frame no longer allowed
+      when placed (an executor passed it: none since the hold), or no
+      frame worked out. No frame is worked out at a loop change while
+      playing on a plain plan (its epoch begins where the callback is when
+      it sees it, which the main thread does not know; `setLoop` is not a
+      seek; STATUS lists the limit). A pause, or a stop, and play place
+      what they took back at the play start (round 209), whose frame is
+      known.
+    - Under a master playrate (round 227, rate) a seek, a loop change
+      (prepared as a seek at the transport's position) and load's recovery
+      seek each prepare the new epoch's plan, whose timelines start at the
+      seek's device frame as stream 0 (`rateSeekTarget_`, `handEpoch`), and
+      every executor seeds from it; so the placement for that epoch is
+      searched on a copy of that plan's own timeline from its snapshot
+      there (`rateControl`, `rateOrigin`), not from the running executor's
+      rate clock, which is still in the epoch ending.
   - The main thread judges each log entry once: a slot's entry by the
     slot's verdict, or as heard when its slot is taken (above), a return
     by its epoch's end, which it copies from the ring the first

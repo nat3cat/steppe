@@ -992,6 +992,11 @@ Status Engine::loadNow(const model::Session& session, const std::filesystem::pat
         bridgedLive_ = std::any_of(callback.begin(), callback.end(),
                                    [](const host::Instance* in) { return in->isolated(); });
     }
+    // Launches waiting in the epoch the recovery seek ends, placed again in
+    // the one it begins, from the plan it prepared (round 227).
+    if (recoverySeek)
+        placeForRelocation(epoch_.load(std::memory_order_acquire) + 1,
+                           time::samplesAt(*recoverySeek, config_.sampleRate));
     if (recoverySeek)
         writeTransport([&] {
             seekSample_.store(time::samplesAt(*recoverySeek, config_.sampleRate),
@@ -1075,6 +1080,10 @@ Status Engine::prepareSeek(double seconds) {
         if (!status) return status;
         preparedSeekStale_ = false;
     }
+    // Launches waiting in the epoch the seek ends, placed again in the one
+    // it begins before any executor runs that (round 227).
+    placeForRelocation(epoch_.load(std::memory_order_acquire) + 1,
+                       time::samplesAt(std::max(0., seconds), config_.sampleRate));
     writeTransport([&] {
         seekSample_.store(time::samplesAt(std::max(0., seconds), config_.sampleRate),
                           std::memory_order_relaxed);
@@ -1102,6 +1111,7 @@ void Engine::setLoop(double startSeconds, double endSeconds, bool on) {
         }
         return;
     }
+    markNoFrame();  // where the epoch begins is the callback's (round 227)
     writeTransport([&] {
         loopStart_.store(time::samplesAt(std::max(0.0, startSeconds), config_.sampleRate),
                          std::memory_order_relaxed);
@@ -1318,8 +1328,14 @@ bool Engine::awaitRendered(std::int64_t frames, double timeoutSeconds) {
             // manual backend's test, taking the old hold for full, played its
             // pre-roll through and found the launch not yet logged: round 219
             // F3).
+            // (The wake armed first, then whether a hold for a launch placed
+            // again armed it: that hold sets its flag before arming, and is
+            // full only while no wake has come since it decided: round 227.)
+            const bool armed = rendererWakeAt_.load() != INT64_MAX;
+            const bool againHeld = rendererAgainHeld_.load();
             if (renderedStream_.load(std::memory_order_acquire) - played >= goal ||
-                rendererWakeAt_.load() != INT64_MAX ||
+                (armed && !againHeld) ||
+                (againHeld && rendererAgainHeldAt_.load() == rendererEvent_.load()) ||
                 (rendererLaunchHeld_.load(std::memory_order_acquire) &&
                  rendererHeldEntered_.load(std::memory_order_acquire) ==
                      heardEndsEntered_.load(std::memory_order_acquire)))
@@ -3029,6 +3045,7 @@ void Engine::rendererLoop(std::uint64_t seen) {
         // and a settled leave (a stop, a relocation) ends it (round 211).
         if (launchLeavePending_ == UINT64_MAX)
             rendererLaunchHeld_.store(false, std::memory_order_release);
+        rendererAgainHeld_.store(false, std::memory_order_release);
         if (playing_ && plan_ && plan_->split && !plan_->feedsCallback()) {
             // Everything is live: nothing to render. Stay one render-ahead
             // span past what the callback played, so that a plan giving the
@@ -3187,6 +3204,29 @@ void Engine::rendererLoop(std::uint64_t seen) {
             continue;
         }
         rendererLaunchHeld_.store(false, std::memory_order_release);
+        // A launch taken back at a relocation, placed again in this epoch at
+        // a frame the main thread worked out as it relocated (round 227):
+        // held before its first frame until it is placed there, while the
+        // callback still has rendered frames to play (it wakes this as it
+        // plays them all); else given up, counted, and placed later.
+        if (launchHeldForAgain(*plan_, seen, streamLocal_ + block, false)) {
+            if (streamLocal_ > 0 && playedStream(seen) < streamLocal_) {
+                // Held first, then armed (awaitRendered reads them the other
+                // way round), with the callback's wake at what it has left.
+                rendererAgainHeldAt_.store(event);
+                rendererAgainHeld_.store(true);
+                rendererWakeAt_.store(streamLocal_);
+                // Seq-cst arm/stream handshake, as for room above.
+                if (playedStream(seen) < streamLocal_) {
+                    rt::waitUntil(rendererEvent_, event,
+                                  std::chrono::steady_clock::now() + rendererSafetyTimeout());
+                    continue;
+                }
+                rendererAgainHeld_.store(false);
+            }
+            (void)launchHeldForAgain(*plan_, seen, streamLocal_ + block, true);
+        }
+        rendererAgainHeld_.store(false, std::memory_order_release);
         auto renderFrames = block;
         if (queuedRate && plan != plan_ && plan->handEpoch == seen && plan->rateSeekSequence == 0 &&
             plan->handAt > streamLocal_)
