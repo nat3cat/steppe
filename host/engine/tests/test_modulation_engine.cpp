@@ -24,9 +24,11 @@
 #include "supple/model/freeze.h"
 #include "supple/model/schemas.h"
 #include "supple/params/params.h"
+#include "test_sets.h"
 
 namespace {
 namespace d = supple::engine::detail;
+namespace sets = supple::engine::test;
 
 constexpr const char* kGain = "com.suppleaudio.test.gain";
 
@@ -911,30 +913,31 @@ model::Session locateScene(double bpm, bool send) {
 }
 
 // The reviewer's four positions (round 208 F2: 16, 31, 0 and 1 frames past
-// the 32-frame grid), then every offset 0..31 from a grid point.
+// the 32-frame grid).
+std::vector<std::int64_t> namedTargets() { return {145360, 145375, 145376, 145377}; }
+
+// The four, then every offset 0..31 from a grid point.
 std::vector<std::int64_t> locateTargets() {
-    std::vector<std::int64_t> to = {145360, 145375, 145376, 145377};
+    std::vector<std::int64_t> to = namedTargets();
     for (std::int64_t k = 0; k < std::int64_t{d::kAutomationStep}; ++k) to.push_back(96000 + k);
     return to;
 }
 
 // Plays `s` live in each executor at `block`: from 0 for a while, then from
-// each of `to` in turn for a segment, reached by a seek while playing or
+// each of `to` in turn for `seg` frames, reached by a seek while playing or
 // (`stopped`) by a pause, a seek and a play. Each segment equals the offline
 // render of the same range at the same block size, bit for bit: what the
 // plug-ins were sent before the locate does not outlast it. With latency a
 // grid point falls in the locate's pre-roll and resends before the first
 // frame, so only a scene without latency guards the run's first-frame send.
-void checkLocates(const model::Session& s, std::uint32_t block, bool stopped,
-                  std::uint32_t latency) {
-    constexpr std::int64_t kSeg = 2048;
-    const std::vector<std::int64_t> to = locateTargets();
+void checkLocates(const model::Session& s, std::uint32_t block, bool stopped, std::uint32_t latency,
+                  const std::vector<std::int64_t>& to, std::int64_t seg) {
     std::vector<std::vector<float>> offline;
     auto pool = makePool();  // one for every render (each restarts its racks)
     for (const std::int64_t x : to) {
         auto r = renderOffline(s, pool,
                                {.startSeconds = double(x) / 48000.0,
-                                .endSeconds = double(x + kSeg) / 48000.0,
+                                .endSeconds = double(x + seg) / 48000.0,
                                 .blockSize = block});
         REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
         offline.push_back(r->audio.channels[0]);
@@ -942,7 +945,7 @@ void checkLocates(const model::Session& s, std::uint32_t block, bool stopped,
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         const std::string how = stopped ? "pause, seek, play" : "seek while playing";
         INFO("block " << block << ", anticipative " << options.anticipative << ", " << how);
-        const std::int64_t cycles = (kSeg + block - 1) / block + 2;  // a segment
+        const std::int64_t cycles = (seg + block - 1) / block + 2;  // a segment
         constexpr std::int64_t kStopped = 3;  // cycles paused before and after the seek
         const std::int64_t each = cycles + (stopped ? 2 * kStopped : 0);
         auto rtPool = makePool();
@@ -982,13 +985,43 @@ void checkLocates(const model::Session& s, std::uint32_t block, bool stopped,
             run(cycles);
             REQUIRE(engine.awaitTransport());
             REQUIRE(engine.transport().sample == to[k] + std::int64_t(block) * cycles);
-            CHECK(maxDiff(backend.capture().channels[0], at, offline[k], std::size_t(kSeg) - L) ==
+            CHECK(maxDiff(backend.capture().channels[0], at, offline[k], std::size_t(seg) - L) ==
                   0.0);
         }
         engine.stop();
         CHECK(engine.processErrors() == 0);
         CHECK(engine.anticipationMisses() == 0);
     }
+}
+
+// checkLocates at every tempo, block size and way of locating. The full set
+// (SUPPLE_TESTS_FULL=1) plays every target at every point, 2048 frames
+// each. The short set, the default (and the sanitizers' reduced one), keeps
+// every axis on fewer points: every target at 97.3 BPM, block 128, seeking
+// while playing (at 113 BPM the sweep's offsets do not show a missed
+// first-frame send; at 97.3 and 120 each does); the reviewer's four at
+// every other point; 512 frames each, which still reach many grid points
+// past a locate (what a locate kept shows before the first, or in the
+// pre-roll).
+void checkLocateSet(bool send, std::uint32_t latency) {
+    const bool full = sets::testSet() == sets::TestSet::Full;
+    for (const double bpm : {113.0, 120.0, 97.3}) {
+        INFO("bpm " << bpm);
+        const model::Session s = locateScene(bpm, send);
+        for (const std::uint32_t block : {37u, 128u, 512u})
+            for (const bool stopped : {false, true}) {
+                const bool sweep = full || (bpm == 97.3 && block == 128u && !stopped);
+                checkLocates(s, block, stopped, latency, sweep ? locateTargets() : namedTargets(),
+                             full ? 2048 : 512);
+            }
+    }
+}
+
+// The block sizes of the edit-while-playing cases. The short set keeps 100,
+// off the grid, where every kind of failure they caught showed.
+std::vector<std::uint32_t> editBlocks() {
+    if (sets::testSet() == sets::TestSet::Full) return {37u, 100u, 128u};
+    return {100u};
 }
 
 }  // namespace
@@ -1001,12 +1034,7 @@ TEST_CASE(
     // first frames up to the grid hold what the plug-in is sent at the run's
     // first frame (they once held what it was sent before the seek, up to 31
     // frames, while the offline render's fresh instance had none).
-    for (const double bpm : {113.0, 120.0, 97.3}) {
-        INFO("bpm " << bpm);
-        const model::Session s = locateScene(bpm, false);
-        for (const std::uint32_t block : {37u, 128u, 512u})
-            for (const bool stopped : {false, true}) checkLocates(s, block, stopped, 0);
-    }
+    checkLocateSet(false, 0);
 }
 
 TEST_CASE(
@@ -1017,12 +1045,7 @@ TEST_CASE(
     // and its route's delay afresh, in the in-callback executor's seek as in
     // the renderer's (they once kept the values from before the seek up to
     // the first grid point).
-    for (const double bpm : {113.0, 120.0, 97.3}) {
-        INFO("bpm " << bpm);
-        const model::Session s = locateScene(bpm, true);
-        for (const std::uint32_t block : {37u, 128u, 512u})
-            for (const bool stopped : {false, true}) checkLocates(s, block, stopped, 32);
-    }
+    checkLocateSet(true, 32);
 }
 
 TEST_CASE(
@@ -1047,7 +1070,7 @@ TEST_CASE(
     modulate(t2, plain.modOut, added, "gain", 0.5);
     const model::Session withFx = commit(t2);  // a new FX at 0 dB and its route
     for (const auto* edited : {&routed, &withFx})
-        for (const std::uint32_t block : {37u, 100u, 128u})
+        for (const std::uint32_t block : editBlocks())
             for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
                 const std::string what = edited == &routed ? "a route" : "an FX and its route";
                 INFO(what << ", block " << block << ", anticipative " << options.anticipative);
@@ -1105,7 +1128,7 @@ TEST_CASE(
     t2.modify<model::Track>(e.b, [](model::Track& tr) { tr.record.armed = true; });
     const model::Session armed = commit(t2);
     for (const bool seek : {false, true})
-        for (const std::uint32_t block : {37u, 100u, 128u})
+        for (const std::uint32_t block : editBlocks())
             for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
                 const std::string when = seek ? "after a seek" : "after the play start";
                 INFO(when << ", block " << block << ", anticipative " << options.anticipative);
