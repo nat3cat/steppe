@@ -992,7 +992,11 @@ Status Engine::loadNow(const model::Session& session, const std::filesystem::pat
         bridgedLive_ = std::any_of(callback.begin(), callback.end(),
                                    [](const host::Instance* in) { return in->isolated(); });
     }
-    if (recoverySeek) markNoFrame();  // no frame worked out (round 227, STATUS)
+    // Launches waiting in the epoch the recovery seek ends, placed again in
+    // the one it begins, from the plan it prepared (round 227).
+    if (recoverySeek)
+        placeForRelocation(epoch_.load(std::memory_order_acquire) + 1,
+                           time::samplesAt(*recoverySeek, config_.sampleRate));
     if (recoverySeek)
         writeTransport([&] {
             seekSample_.store(time::samplesAt(*recoverySeek, config_.sampleRate),

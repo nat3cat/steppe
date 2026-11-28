@@ -1045,9 +1045,17 @@ the same.*
       frame worked out. No frame is worked out at a loop change while
       playing on a plain plan (its epoch begins where the callback is when
       it sees it, which the main thread does not know; `setLoop` is not a
-      seek), nor under a master playrate, nor at load's recovery seek
-      (STATUS lists the limit). A pause, or a stop, and play place what
-      they took back at the play start (round 209), whose frame is known.
+      seek; STATUS lists the limit). A pause, or a stop, and play place
+      what they took back at the play start (round 209), whose frame is
+      known.
+    - Under a master playrate (round 227, rate) a seek, a loop change
+      (prepared as a seek at the transport's position) and load's recovery
+      seek each prepare the new epoch's plan, whose timelines start at the
+      seek's device frame as stream 0 (`rateSeekTarget_`, `handEpoch`), and
+      every executor seeds from it; so the placement for that epoch is
+      searched on a copy of that plan's own timeline from its snapshot
+      there (`rateControl`, `rateOrigin`), not from the running executor's
+      rate clock, which is still in the epoch ending.
   - The main thread judges each log entry once: a slot's entry by the
     slot's verdict, or as heard when its slot is taken (above), a return
     by its epoch's end, which it copies from the ring the first

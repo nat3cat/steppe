@@ -262,31 +262,42 @@ Result<Engine::LaunchPlaced> Engine::placeRateLaunch(const detail::Plan& plan, s
     // The running executor's rate clock, as prepareRatePlan reads it: a
     // copy of its timeline from there, with the controls that follow.
     const auto words = readRateClock();
-    const detail::Plan* running = nullptr;
-    for (const auto& candidate : plans_)
-        if (candidate->generation == words[9]) running = candidate.get();
+    const std::size_t clockClass = options_.anticipative ? 1 : 0;
     // Not a relocation: the rate the boundary is reached by is changing
     // (review round 78 K1), or does not reach it within the search.
     const auto later = [] {
         return Error("launch.later", "the master playrate is changing", "",
                      "launch again in a moment");
     };
-    // A rate control changed and has not reached the executors yet: the
-    // trajectory to the boundary is not known (serviceLaunches retries).
-    if (words[8] != epoch || !running || !running->rateEnabled ||
-        running->requestedScalar != plan.requestedScalar ||
-        running->timelines[0]->points() != plan.timelines[0]->points())
-        return later();
-    std::array<std::uint64_t, 6> packed{};
-    std::copy_n(words.begin(), 6, packed.begin());
+    const detail::Plan* running = nullptr;
     detail::PlayrateTimeline::Snapshot seed;
-    seed.clock = std::bit_cast<detail::PlayrateClock::State>(packed);
-    seed.device = std::bit_cast<std::int64_t>(words[6]);
-    seed.loopStart = std::bit_cast<double>(words[10]);
-    seed.loopEnd = std::bit_cast<double>(words[11]);
-    seed.looping = words[12] != 0;
-    const std::int64_t toDevice = seed.device - std::bit_cast<std::int64_t>(words[7]);
-    const std::size_t clockClass = options_.anticipative ? 1 : 0;
+    std::int64_t toDevice = 0;
+    if (relocating_ && relocating_->first == epoch && plan.handEpoch == epoch &&
+        plan.rateSeekSequence != 0) {
+        // A seek beginning this epoch (round 227): the plan it prepared
+        // starts its timeline there, stream 0 at the seek's device frame,
+        // and every executor seeds from it, so its own snapshot there.
+        running = &plan;
+        seed = plan.rateControl[clockClass];
+        toDevice = plan.rateOrigin;
+    } else {
+        for (const auto& candidate : plans_)
+            if (candidate->generation == words[9]) running = candidate.get();
+        // A rate control changed and has not reached the executors yet: the
+        // trajectory to the boundary is not known (serviceLaunches retries).
+        if (words[8] != epoch || !running || !running->rateEnabled ||
+            running->requestedScalar != plan.requestedScalar ||
+            running->timelines[0]->points() != plan.timelines[0]->points())
+            return later();
+        std::array<std::uint64_t, 6> packed{};
+        std::copy_n(words.begin(), 6, packed.begin());
+        seed.clock = std::bit_cast<detail::PlayrateClock::State>(packed);
+        seed.device = std::bit_cast<std::int64_t>(words[6]);
+        seed.loopStart = std::bit_cast<double>(words[10]);
+        seed.loopEnd = std::bit_cast<double>(words[11]);
+        seed.looping = words[12] != 0;
+        toDevice = seed.device - std::bit_cast<std::int64_t>(words[7]);
+    }
     // A small ring: the search walks forward, reading only recent frames.
     // (Its points are absolute already, and a live plan starts at 0.)
     constexpr std::size_t kRing = std::size_t{1} << 16;
@@ -1720,11 +1731,8 @@ void Engine::markNoFrame() {
 void Engine::placeForRelocation(std::uint64_t epoch, std::int64_t pos) {
     // Stopped: the play start places them (seekToPlayStart).
     const detail::Plan* plan = latestPlan_.load(std::memory_order_acquire);
+    // A playrate plan: from the plan the seek prepared (placeRateLaunch).
     if (!wantPlaying_.load(std::memory_order_acquire) || !plan) return;
-    if (plan->rateEnabled) {
-        markNoFrame();  // a playrate plan: no frame worked out (STATUS)
-        return;
-    }
     if (readLaunchAcks()) sortLaunchLog();
     const std::uint64_t ending = epoch_.load(std::memory_order_acquire);
     relocating_.emplace(epoch, pos);
