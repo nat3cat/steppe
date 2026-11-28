@@ -1888,3 +1888,154 @@ TEST_CASE(
     CHECK(EngineTestAccess::playStartMissed(e.engine) == 0);
     e.engine.stop();
 }
+
+TEST_CASE(
+    "a launch waiting at a seek inside the lookahead before its boundary lands on that boundary, "
+    "on both executors, with the renderer refilled before any service (round 227)" *
+    doctest::description("rt")) {
+    // cl_2 on Bar, its boundary B ahead; played to within the render-ahead
+    // span before B (applied ahead by the renderer) or to just outside it
+    // (committed, not applied); a seek to where the callback is; the
+    // renderer settled (it refills its whole span, past B, unless it holds)
+    // before any service; then the service. The launch switches at B's song
+    // frame on both executors, the run sounds as its log replays, and no
+    // hold was given up.
+    Project p;
+    twoAudioClips(p, 300000);
+    const model::Session s = p.app->head();
+    struct Landed {
+        std::int64_t anchor = -1, sinceSeek = -1;
+    };
+    for (const bool applied : {true, false}) {
+        Landed landed[2];
+        for (const bool ahead : {false, true}) {
+            const std::string what =
+                std::string(ahead ? "anticipative" : "in-callback") +
+                (applied ? ", applied ahead" : ", outside the span (committed)");
+            INFO(what);
+            Manual e(s, p.app->projectDir(), ahead ? EngineOptions{.workers = 0} : kInCallback, 32,
+                     48000 * 8);
+            e.engine.play();
+            e.run(20);
+            e.engine.service();
+            e.settle();
+            const std::int64_t at = e.place(request("tr_1", "cl_2"), model::LaunchQuantize::Bar);
+            const auto queued = e.engine.launchesPending();
+            REQUIRE(queued.size() == 1);
+            const std::int64_t anchor = queued[0].placed.anchorSample;
+            // Applied ahead: the settled renderer is at least its span ahead.
+            e.runPast(at - (applied ? 8000 : 12000));
+            e.settle();
+            if (ahead) CHECK(EngineTestAccess::appliedAhead(e.engine, id("tr_1").n) == applied);
+            const std::uint64_t before = EngineTestAccess::epoch(e.engine);
+            const double where = e.engine.transport().seconds;
+            const std::int64_t seekDone = e.done;
+            e.engine.seek(where);
+            e.settle();         // refilled, or held, before any service
+            e.run(e.done + 2);  // the callback enters the new epoch
+            e.settle();
+            e.engine.service();  // the verdict in, placed again
+            e.runPast(EngineTestAccess::playedStream(e.engine) + 20000);
+            e.engine.service();
+            std::vector<LaunchLogEntry> after;
+            for (const LaunchLogEntry& le : e.engine.launchLog())
+                if (le.epoch > before) after.push_back(le);
+            std::string pending;
+            for (const auto& w : e.engine.launchesPending())
+                pending += " " + w.request.clip.str() + "@" + std::to_string(w.placed.epoch) + ":" +
+                           std::to_string(w.placed.stream) + "/" +
+                           std::to_string(w.placed.anchorSample);
+            INFO("queued at " << at << " anchor " << anchor << "; epoch before " << before
+                              << "; log tr_1 " << tr1From(e.engine, 0) << "; pending" << pending
+                              << "; played " << EngineTestAccess::playedStream(e.engine)
+                              << " epoch " << EngineTestAccess::epoch(e.engine));
+            CHECK(after.size() == 1);
+            if (after.size() != 1) {
+                e.engine.stop();
+                continue;
+            }
+            CHECK(after[0].clip == id("cl_2"));
+            CHECK(after[0].anchorSample == anchor);  // the boundary it was queued for
+            landed[ahead] = {after[0].anchorSample, after[0].runningFrame};
+            CHECK(EngineTestAccess::launchAgainOutlasted(e.engine) == 0);
+            CHECK(EngineTestAccess::passedPending(e.engine) == 0);
+            CHECK(EngineTestAccess::playStartMissed(e.engine) == 0);
+            CHECK(e.engine.anticipationMisses() == 0);
+            CHECK(e.plays() == "clip cl_2");
+            CHECK(e.node() == e.plays());
+            // As its log replays from the seek: the epoch's first heard frame
+            // follows the cycles it played none of (a pre-roll).
+            const std::int64_t played = EngineTestAccess::playedStream(e.engine);
+            const std::int64_t silent = (e.done - seekDone) * 32 - played;
+            const std::size_t from =
+                std::size_t(e.engine.outputLatency()) + std::size_t(seekDone * 32 + silent);
+            const std::size_t frames = std::size_t(played - 4096);
+            const auto out = e.backend.capture().channels[0];
+            const auto offline = replay(s, p.app->projectDir(), after, frames, where);
+            REQUIRE(out.size() >= from + frames);
+            CHECK(maxDiff(out, from, offline, frames) == 0.0);
+            e.engine.stop();
+        }
+        // Both executors land it on the same frame of the new epoch.
+        CHECK(landed[0].anchor == landed[1].anchor);
+        CHECK(landed[0].sinceSeek == landed[1].sinceSeek);
+    }
+}
+
+TEST_CASE("a renderer holding for a launch placed again lets go when its reason goes (round 227)" *
+          doctest::description("rt")) {
+    // Held before B (applied ahead, a seek inside the span, no service):
+    // a newer launch on the track (the slot replaced), an edit removing its
+    // clip (unplayable) or its track, a stop, a pause: each lets the
+    // renderer go (it renders its span again, or stops), and none counts a
+    // hold given up. engine.stop returns while it holds.
+    enum class Reason { Replaced, ClipRemoved, TrackRemoved, Paused, Stopped };
+    for (const Reason why : {Reason::Replaced, Reason::ClipRemoved, Reason::TrackRemoved,
+                             Reason::Paused, Reason::Stopped}) {
+        INFO("reason " << int(why));
+        Project p;
+        twoAudioClips(p, 300000);
+        p.run("track.add", R"({"name": "Second"})");
+        Manual e(p.app->head(), p.app->projectDir(), EngineOptions{.workers = 0}, 32, 48000 * 8);
+        e.engine.play();
+        e.run(20);
+        e.engine.service();
+        e.settle();
+        const std::int64_t at = e.place(request("tr_1", "cl_2"), model::LaunchQuantize::Bar);
+        e.runPast(at - 8000);
+        e.settle();
+        REQUIRE(EngineTestAccess::appliedAhead(e.engine, id("tr_1").n));
+        e.engine.seek(e.engine.transport().seconds);
+        e.settle();
+        e.run(e.done + 2);
+        e.settle();
+        REQUIRE(EngineTestAccess::rendererAgainHeld(e.engine));
+        switch (why) {
+            case Reason::Replaced:
+                (void)e.place(request("tr_1", "cl_1"), model::LaunchQuantize::Bar);
+                break;
+            case Reason::ClipRemoved:
+                p.run("clip.remove", R"({"clip": "cl_2"})");
+                REQUIRE(e.engine.load(p.app->head(), p.app->projectDir()));
+                e.engine.service();
+                break;
+            case Reason::TrackRemoved:
+                p.run("track.remove", R"({"track": "tr_1"})");
+                REQUIRE(e.engine.load(p.app->head(), p.app->projectDir()));
+                e.engine.service();
+                break;
+            case Reason::Paused:
+                e.engine.pause();
+                break;
+            case Reason::Stopped:
+                e.engine.stop();  // returns while held
+                CHECK(EngineTestAccess::launchAgainOutlasted(e.engine) == 0);
+                continue;
+        }
+        e.settle();
+        CHECK_FALSE(EngineTestAccess::rendererAgainHeld(e.engine));
+        if (why != Reason::Paused) CHECK(e.engine.renderedAhead() >= 9600);
+        CHECK(EngineTestAccess::launchAgainOutlasted(e.engine) == 0);
+        e.engine.stop();
+    }
+}

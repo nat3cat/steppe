@@ -102,6 +102,15 @@ bool Engine::launchClock(LaunchClock& c) const {
     c.epoch = t.epoch;
     c.loop = t.loop;
     c.playing = wantPlaying_.load(std::memory_order_acquire);
+    if (relocating_) {
+        // A seek while playing begins this epoch at its position: the
+        // clock of its first frame, as the callback's executor has it there.
+        c.epoch = relocating_->first;
+        c.stream = 0;
+        c.pos = relocating_->second;
+        c.playing = true;
+        return true;
+    }
     if (!c.playing && playStart_) {
         // play() is starting a new epoch at the play position.
         c.epoch = playStart_->first;
@@ -154,7 +163,9 @@ Result<Engine::LaunchPlaced> Engine::placeLaunch(std::span<const LaunchRequest> 
                                                return f.follows && f.source == r.track;
                                            }));
                 if (!target) continue;
-                const bool rendered = options_.anticipative && !n.live;
+                // (Relocating: nothing of the epoch is rendered yet, and the
+                // renderer holds before what it places again: round 227.)
+                const bool rendered = options_.anticipative && !n.live && !relocating_;
                 std::int64_t at = rendered ? std::max(renderedStream_.load(), clock.stream) +
                                                  std::max(options_.renderBlock, config_.blockSize)
                                            : clock.stream + config_.blockSize;
@@ -401,11 +412,37 @@ Result<Engine::LaunchPlaced> Engine::launchInto(LaunchSlot& slot) {
                      "start the engine with a project first");
     const LaunchRequest r = slot.request;
     if (auto refused = launchRefused(*plan, r)) return std::move(*refused);
+    // Worked out as its relocation began this epoch (round 227): that frame,
+    // if every executor's horizon still allows it (else missed, placed again
+    // by the usual rule).
+    std::optional<LaunchPlaced> again;
+    // (The epoch it is placed in: one a relocation is beginning, or the
+    // running one.)
+    const std::uint64_t into = playStart_    ? playStart_->first
+                               : relocating_ ? relocating_->first
+                                             : epoch_.load(std::memory_order_acquire);
+    if (slot.againEpoch.load(std::memory_order_acquire) == into) again = slot.again;
+    // A frame for an epoch a later relocation ended was superseded (placed
+    // now by this epoch's rule), not given up: not compared.
+    const std::uint64_t forEpoch = slot.againEpoch.load(std::memory_order_acquire);
+    const int why = slot.againWhy == kAgainFrame && forEpoch != into && forEpoch != UINT64_MAX
+                        ? -1
+                        : slot.againWhy;
+    slot.againWhy = -1;
+    const std::int64_t wanted = why == kAgainFrame ? slot.again.anchorSample : slot.queuedAnchor;
+    const auto later = [&](const Result<LaunchPlaced>& placed) {
+        if (why < 0 || !placed || placed->anchorSample == wanted) return;
+        ++launchPlacedLater_[why == kAgainNoFrame ? kLaterNoFrame
+                             : again              ? kLaterPassed
+                                                  : kLaterGivenUp];
+    };
     for (int attempt = 0;; ++attempt) {
         bool missed = false;
-        auto placed = publishLaunch(std::span(&r, 1), slot.quantize, missed, &slot);
+        auto placed = publishLaunch(std::span(&r, 1), slot.quantize, missed, &slot,
+                                    attempt == 0 && again ? &*again : nullptr);
         if (!placed || !missed || attempt == 2) {
             if (placed) captureBeforeStretchCut();
+            later(placed);
             return placed;
         }
     }
@@ -473,6 +510,8 @@ bool Engine::replaced(const LaunchSlot& s) const {
 }
 
 void Engine::freeLaunchSlot(LaunchSlot& s, std::uint64_t st) {
+    s.againEpoch.store(UINT64_MAX, std::memory_order_release);  // not placed again: not held for
+    s.againWhy = -1;
     if (s.state.compare_exchange_strong(st, next(st, LaunchSlot::kFree)) &&
         (status(st) == LaunchSlot::kPending || status(st) == LaunchSlot::kCommitted))
         launchesQueued_.fetch_sub(1);
@@ -480,9 +519,9 @@ void Engine::freeLaunchSlot(LaunchSlot& s, std::uint64_t st) {
 
 Result<Engine::LaunchPlaced> Engine::publishLaunch(std::span<const LaunchRequest> requests,
                                                    model::LaunchQuantize quantize, bool& missed,
-                                                   LaunchSlot* into) {
+                                                   LaunchSlot* into, const LaunchPlaced* given) {
     const detail::Plan* plan = latestPlan_.load(std::memory_order_acquire);
-    auto placed = placeLaunch(requests, quantize);
+    auto placed = given ? Result<LaunchPlaced>(*given) : placeLaunch(requests, quantize);
     if (!placed) return placed;
     // Every ack in first, so each applied slot's log entries exist before a
     // slot is chosen (round 205 F2), and what the executors have judged
@@ -556,10 +595,15 @@ Result<Engine::LaunchPlaced> Engine::publishLaunch(std::span<const LaunchRequest
                 if (o == LaunchSlot::kPending || o == LaunchSlot::kMissed ||
                     o == LaunchSlot::kCommitted || o == LaunchSlot::kVoided)
                     freeLaunchSlot(other, now);
+                // One applied and waiting to be placed again (round 227): not
+                // placed again now, so nothing holds for it.
+                other.againEpoch.store(UINT64_MAX, std::memory_order_release);
+                other.againWhy = -1;
             }
         }
         slot->request = r;
         slot->quantize = quantize;
+        if (!into) slot->againWhy = -1;
         slot->track.store(r.track.n, std::memory_order_relaxed);
         slot->clip.store(r.clip.n, std::memory_order_relaxed);
         slot->scene.store(r.scene ? r.scene->n : 0, std::memory_order_relaxed);
@@ -575,11 +619,15 @@ Result<Engine::LaunchPlaced> Engine::publishLaunch(std::span<const LaunchRequest
         slot->anchorSample.store(placed->anchorSample, std::memory_order_relaxed);
         slot->songFrame.store(placed->songFrame, std::memory_order_relaxed);
         slot->anchorBeat.store(placed->anchorBeat, std::memory_order_relaxed);
-        slot->playStart.store(!wantPlaying_.load(std::memory_order_acquire),
+        slot->playStart.store(!wantPlaying_.load(std::memory_order_acquire) && !relocating_,
                               std::memory_order_relaxed);
         launchesQueued_.fetch_add(1);
         const std::uint64_t pending = next(slot->state.load(), LaunchSlot::kPending);
         slot->state.store(pending);  // sequentially consistent: before the horizons below
+        // Its frame to be placed again at no longer held for: pending in its
+        // epoch now, it is the executors' as any launch (cleared only after,
+        // so a renderer holding for it never sees it free meanwhile).
+        slot->againEpoch.store(UINT64_MAX, std::memory_order_release);
         published.push_back({slot, pending});
     }
     if (launchCommitForTests_) launchCommitForTests_(launchCommitContext_);
@@ -853,6 +901,55 @@ bool Engine::launchHeldByLeave(detail::Plan& p, std::uint64_t epoch, std::int64_
         });
         if (held) return true;
     }
+    return false;
+}
+
+bool Engine::launchHeldForAgain(detail::Plan& p, std::uint64_t epoch, std::int64_t end,
+                                bool giveUp) SUPPLE_RT {
+    bool held = false;
+    for (LaunchSlot& slot : *launchSlots_) {
+        const std::uint64_t st = slot.state.load();
+        const auto was = status(st);
+        // (Free or pending too while the main thread places it again: held
+        // for until it is pending in this epoch.)
+        if ((was != LaunchSlot::kApplied && was != LaunchSlot::kVoided &&
+             was != LaunchSlot::kFree && was != LaunchSlot::kPending) ||
+            slot.againEpoch.load(std::memory_order_acquire) != epoch ||
+            slot.epoch.load(std::memory_order_relaxed) >= epoch ||  // placed again already
+            (was == LaunchSlot::kApplied &&
+             slot.verdict.load(std::memory_order_acquire) == 1))  // heard: not placed again
+            continue;
+        const model::Id track{model::Kind::Track, static_cast<std::uint32_t>(
+                                                      slot.track.load(std::memory_order_relaxed))};
+        const model::Id clip{model::Kind::Clip,
+                             static_cast<std::uint32_t>(slot.clip.load(std::memory_order_relaxed))};
+        const auto kind = launchKind(
+            static_cast<LaunchLogEntry::Action>(slot.action.load(std::memory_order_relaxed)));
+        const std::int64_t target = slot.againAt.load(std::memory_order_relaxed);
+        bool reaches = false;
+        // Its first frame on this executor's targets there, early halves
+        // included (as launchHeldByLeave), and the frame placing it checks
+        // the horizon against (launchHorizonsAllow: the target, no shift).
+        forEachTarget(p, 0, track, [&](detail::Node& n, detail::NotesFeed* feed) {
+            const int player =
+                kind == detail::LaunchState::Kind::Clip ? detail::playerOf(n, clip) : -1;
+            const std::int64_t early = feed ? 0 : detail::launchEarly(n, kind, player);
+            const std::int64_t at = target + n.timelineShift;
+            const std::int64_t first =
+                std::min({earlyFrame(at, early), earlyFrame(at, feed ? 0 : n.launchLead),
+                          earlyFrame(target, detail::launchEarly(n, kind, player))});
+            if (first < end) reaches = true;
+        });
+        if (!reaches) continue;
+        if (!giveUp) return true;
+        std::uint64_t expect = epoch;
+        if (slot.againEpoch.compare_exchange_strong(expect, UINT64_MAX)) {
+            launchAgainOutlasted_.fetch_add(1, std::memory_order_relaxed);
+            launchUnsettled_.fetch_add(1, std::memory_order_relaxed);  // not as heard
+            held = true;
+        }
+    }
+    if (held) notifyMain();
     return false;
 }
 
@@ -1531,7 +1628,11 @@ void Engine::serviceLaunchesRest() {
             n && !n->players.empty() &&
             (r.action != LaunchLogEntry::Action::Clip || detail::playerOf(*n, r.clip) >= 0);
         if (playable) continue;
-        if (!s.state.compare_exchange_strong(st, next(st, LaunchSlot::kFree))) continue;  // applied
+        const std::uint64_t again = s.againEpoch.exchange(UINT64_MAX);  // not held for (round 227)
+        if (!s.state.compare_exchange_strong(st, next(st, LaunchSlot::kFree))) {  // applied
+            s.againEpoch.store(again);
+            continue;
+        }
         if (status(st) == LaunchSlot::kPending || status(st) == LaunchSlot::kCommitted)
             launchesQueued_.fetch_sub(1);
         warnings_.push_back("launch: " + r.track.str() +
@@ -1543,8 +1644,9 @@ void Engine::serviceLaunchesRest() {
 
 void Engine::placeLaunchesAgain() {
     // Missed, or placed in an epoch that has ended: placed again, alone.
-    const std::uint64_t epoch =
-        playStart_ ? playStart_->first : epoch_.load(std::memory_order_acquire);
+    const std::uint64_t epoch = playStart_    ? playStart_->first
+                                : relocating_ ? relocating_->first
+                                              : epoch_.load(std::memory_order_acquire);
     // In the order they were placed (epoch, then switch frame): a later
     // launch taken back with an earlier one on its track replaces it again,
     // as it did when it was published (ADR-0097, dated 2026-11-26).
@@ -1576,7 +1678,9 @@ void Engine::placeLaunchesAgain() {
         auto placed = launchInto(s);
         if (!placed && placed.error().code == "launch.later") continue;  // next service
         if (!placed) {
-            // Its track can no longer play it: dropped.
+            // Its track can no longer play it: dropped (not held for).
+            s.againEpoch.store(UINT64_MAX, std::memory_order_release);
+            s.againWhy = -1;
             std::uint64_t now = s.state.load();
             if (s.state.compare_exchange_strong(now, next(now, LaunchSlot::kFree)) &&
                 (status(now) == LaunchSlot::kPending || status(now) == LaunchSlot::kCommitted))
@@ -1584,6 +1688,75 @@ void Engine::placeLaunchesAgain() {
             warnings_.push_back("launch: " + r.track.str() + ": " + placed.error().message);
         }
     }
+    // A renderer holding for a launch placed again, dropped or replaced here
+    // looks again (round 227).
+    wakeRenderer();
+}
+
+void Engine::markNoFrame() {
+    // A relocation that keeps the song going with no frame worked out for
+    // what it takes back (placeForRelocation's limits): each launch applied
+    // ahead and not heard is compared, once placed again, with the boundary
+    // it was queued for.
+    const detail::Plan* plan = latestPlan_.load(std::memory_order_acquire);
+    if (!wantPlaying_.load(std::memory_order_acquire) || !plan) return;
+    const std::uint64_t ending = epoch_.load(std::memory_order_acquire);
+    for (LaunchSlot& s : *launchSlots_) {
+        if (status(s.state.load()) != LaunchSlot::kApplied) continue;
+        const bool waiting = s.againEpoch.load(std::memory_order_relaxed) == ending;
+        if (!waiting && (s.epoch.load() != ending || playedStream(ending) > slotKey(s, plan)))
+            continue;
+        if (waiting) {
+            // Its frame was for the epoch this ends: kept as the boundary.
+            s.queuedAnchor = s.again.anchorSample;
+            s.againEpoch.store(UINT64_MAX, std::memory_order_relaxed);
+        } else {
+            s.queuedAnchor = s.anchorSample.load(std::memory_order_relaxed);
+        }
+        s.againWhy = kAgainNoFrame;
+    }
+}
+
+void Engine::placeForRelocation(std::uint64_t epoch, std::int64_t pos) {
+    // Stopped: the play start places them (seekToPlayStart).
+    const detail::Plan* plan = latestPlan_.load(std::memory_order_acquire);
+    if (!wantPlaying_.load(std::memory_order_acquire) || !plan) return;
+    if (plan->rateEnabled) {
+        markNoFrame();  // a playrate plan: no frame worked out (STATUS)
+        return;
+    }
+    if (readLaunchAcks()) sortLaunchLog();
+    const std::uint64_t ending = epoch_.load(std::memory_order_acquire);
+    relocating_.emplace(epoch, pos);
+    // (A launch not applied yet is placed again at the next service, as
+    // before: one a newer launch replaces first is never heard, round 207.)
+    // Applied ahead in the epoch ending and not heard by now: where it is
+    // placed again once its verdict is in (service), held for by the
+    // renderer meanwhile (launchHeldForAgain).
+    // (And one taken back at an earlier relocation, still waiting for its
+    // verdict or a service: worked out again for this epoch.)
+    for (LaunchSlot& s : *launchSlots_) {
+        if (status(s.state.load()) != LaunchSlot::kApplied || replaced(s)) continue;
+        const bool waiting = s.againEpoch.load(std::memory_order_relaxed) == ending;
+        if (waiting && s.verdict.load(std::memory_order_acquire) == 1) {
+            s.againEpoch.store(UINT64_MAX, std::memory_order_relaxed);  // heard after all
+            s.againWhy = -1;
+            continue;
+        }
+        if (!waiting && (s.epoch.load() != ending || playedStream(ending) > slotKey(s, plan)))
+            continue;
+        auto placed = placeLaunch(std::span(&s.request, 1), s.quantize);
+        if (!placed) {  // placed again later, by the usual rule
+            s.againEpoch.store(UINT64_MAX, std::memory_order_relaxed);
+            s.againWhy = -1;
+            continue;
+        }
+        s.again = *placed;
+        s.againWhy = kAgainFrame;
+        s.againAt.store(placed->stream, std::memory_order_relaxed);
+        s.againEpoch.store(epoch, std::memory_order_release);
+    }
+    relocating_.reset();
 }
 
 std::vector<Engine::TrackLaunch> Engine::launchState() const {

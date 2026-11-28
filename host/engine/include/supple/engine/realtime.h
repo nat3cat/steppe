@@ -1398,8 +1398,25 @@ class Engine {
         // capture (launchPlayStartMissed_).
         std::atomic<bool> playStart{false};
         std::atomic<double> anchorBeat{0};
+        // Applied in an epoch a relocation ended, before it was known heard:
+        // where it is placed again in the epoch that relocation began
+        // (againEpoch; UINT64_MAX: none), worked out by the main thread as
+        // it relocated, with the clock of that epoch's start (the frame the
+        // callback's executor lands it on). The renderer holds before it
+        // until the launch is placed again there (round 227).
+        std::atomic<std::uint64_t> againEpoch{UINT64_MAX};
+        std::atomic<std::int64_t> againAt{0};
         // Main thread only: what to re-place after a miss or a new epoch.
         LaunchRequest request;
+        // Main thread only: the placement againAt is the stream of.
+        LaunchPlaced again;
+        // Main thread only: taken back at a relocation that keeps the song
+        // going (a seek while playing, a loop change, a recovery seek) while
+        // applied ahead and not heard: whether a frame was worked out for it
+        // (kAgainFrame) or not (kAgainNoFrame), and the boundary it was
+        // queued for; -1 otherwise (launchPlacedLater_).
+        int againWhy = -1;
+        std::int64_t queuedAnchor = 0;
         model::LaunchQuantize quantize = model::LaunchQuantize::Bar;
         // Main thread: the order its launch was made in (placed again, it
         // keeps it), against the track's newest (launchNewest_).
@@ -1724,6 +1741,35 @@ class Engine {
     // stopped still starts at the play start (the builder's song journey
     // 2, D1).
     std::optional<std::pair<std::uint64_t, std::int64_t>> playStart_;
+    // Main thread: a seek while playing is beginning epoch `first` at song
+    // sample `second`: launches are placed in it before it is published
+    // (placeForRelocation; round 227).
+    std::optional<std::pair<std::uint64_t, std::int64_t>> relocating_;
+    void placeForRelocation(std::uint64_t epoch, std::int64_t pos);
+    // Renderer: whether a launch waiting to be placed again in `epoch` at
+    // againAt has its first frame on the renderer's targets before `end`;
+    // with `giveUp`, such launches are given up instead (placed later by the
+    // usual rule), counted and marking the capture.
+    bool launchHeldForAgain(detail::Plan& p, std::uint64_t epoch, std::int64_t end,
+                            bool giveUp) SUPPLE_RT;
+    // Holding so (awaitRendered: as full), and the holds given up because
+    // the callback had played all it had rendered (round 227).
+    std::atomic<bool> rendererAgainHeld_{false};
+    // The renderer's event word as it decided to hold so: a wake since
+    // (a launch placed again, replaced or dropped) makes the hold unknown
+    // until it looks again (awaitRendered, as round 219 F3's leave hold).
+    std::atomic<std::uint32_t> rendererAgainHeldAt_{0};
+    std::atomic<std::uint64_t> launchAgainOutlasted_{0};
+    // Main thread: launches taken back and placed again later than queued,
+    // by cause: the renderer gave its hold up (launchAgainOutlasted_), the
+    // frame worked out was no longer allowed when placed (an executor's
+    // horizon had passed it), or no frame could be worked out (a loop change
+    // on a plain plan: where its epoch begins is the callback's, unknown to
+    // the main thread; round 227).
+    enum { kLaterGivenUp, kLaterPassed, kLaterNoFrame };
+    static constexpr int kAgainFrame = 0, kAgainNoFrame = 1;
+    std::array<std::uint64_t, 3> launchPlacedLater_{};
+    void markNoFrame();
     // Main thread, from play() and playCountIn(): under rate scheduling,
     // the seek to the play position, unless transport.stop prepared it and
     // it is not stale, then the stopped launches placed again (D1). False:
@@ -1797,7 +1843,8 @@ class Engine {
     // order (round 207 F1).
     Result<LaunchPlaced> publishLaunch(std::span<const LaunchRequest> requests,
                                        model::LaunchQuantize quantize, bool& missed,
-                                       LaunchSlot* into = nullptr);
+                                       LaunchSlot* into = nullptr,
+                                       const LaunchPlaced* given = nullptr);
     // Main thread: each track's newest launch, by the order launches were
     // made in; one taken back that a newer launch on its track replaced is
     // dropped, not placed again (round 207 F1).

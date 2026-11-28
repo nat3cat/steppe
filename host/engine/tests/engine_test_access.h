@@ -278,6 +278,15 @@ struct EngineTestAccess {
         }
     }
     static bool rendererLaunchHeld(const Engine& e) { return e.rendererLaunchHeld_.load(); }
+    // Round 227: holding for a launch placed again, and such holds given up.
+    static bool rendererAgainHeld(const Engine& e) { return e.rendererAgainHeld_.load(); }
+    static std::uint64_t launchAgainOutlasted(const Engine& e) {
+        return e.launchAgainOutlasted_.load();
+    }
+    // By cause: given up, passed, no frame (Engine::kLater*).
+    static std::array<std::uint64_t, 3> launchPlacedLater(const Engine& e) {
+        return e.launchPlacedLater_;
+    }
     // What the listener has played of the current epoch.
     static std::int64_t playedStream(const Engine& e) { return e.playedStream(e.epoch_.load()); }
     // Launches placed at a play start that were missed all the same, on

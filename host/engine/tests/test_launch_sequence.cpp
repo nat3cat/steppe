@@ -40,6 +40,7 @@
 #include <cstdlib>
 #include <functional>
 #include <random>
+#include <set>
 
 #include "clip_player_support.h"
 #include "engine_test_access.h"
@@ -228,6 +229,19 @@ struct Sequence {
     bool partialPin = false;
     // The miss counters at the previous law point (round 225).
     std::int64_t lawPlayStartMissed = 0, lawPassedPending = 0, lawMisses = 0;
+    // Round 227: launches taken back and placed again later than queued
+    // with no frame worked out (a loop change on a plain plan, the gap), as
+    // last seen, and the epochs that had them: the named class "loop-change
+    // gap", counted and left out of nothing else.
+    std::uint64_t lawNoFrame = 0;
+    std::set<std::uint64_t> gapEpochs;
+    int seeksInSpan = 0;
+    // Holds given up as last seen, the law points that saw more (a main
+    // thread stalled until the callback played all the renderer had), and
+    // whether a loop change has run since the last law point.
+    std::uint64_t lawOutlasted = 0;
+    bool loopChangedSinceLaw = false;
+    int stalledHolds = 0;
     std::uint64_t pickTiming(std::uint64_t n) { return timing() % n; }
 
     Sequence(const model::Session& s, const fs::path& dir, const EngineOptions& o, std::uint64_t sd)
@@ -362,6 +376,33 @@ struct Sequence {
         lawPlayStartMissed = missed;
         lawPassedPending = passed;
         lawMisses = misses;
+        checkPlacedAgain();
+    }
+    // A launch taken back is placed again where it was queued (round 227):
+    // no hold given up, none placed later than the frame worked out for it;
+    // later with no frame only in an epoch a loop change began (the gap).
+    void checkPlacedAgain() {
+        const auto later = EngineTestAccess::launchPlacedLater(engine);
+        const auto outlasted = EngineTestAccess::launchAgainOutlasted(engine);
+        INFO(where());
+        INFO("holds given up " << outlasted << "; placed later: given up " << later[0]
+                               << ", passed " << later[1] << ", no frame " << later[2]);
+        // A frame the renderer held for is never passed; one placed later
+        // for a hold given up is one of the holds counted (each given up
+        // once the callback had played all the renderer had: counted, and
+        // the capture marked).
+        CHECK(later[1] == 0);
+        CHECK(later[0] <= outlasted);
+        if (outlasted != lawOutlasted) ++stalledHolds;
+        lawOutlasted = outlasted;
+        // Later with no frame worked out: only after a loop change on a
+        // plain plan (the gap), in the epoch it began or one after it.
+        if (later[2] != lawNoFrame) {
+            lawNoFrame = later[2];
+            CHECK(loopChangedSinceLaw);
+            if (!segments.empty()) gapEpochs.insert(segments.back().epoch);
+        }
+        loopChangedSinceLaw = false;
     }
     // A relocation while playing (a play, a seek, a loop change), on the
     // anticipative executor: sometimes (round 225) its renderer is kept to
@@ -497,6 +538,7 @@ struct Sequence {
         } else {
             relocatedCapture = capturing;
         }
+        if (playing) loopChangedSinceLaw = true;
         engine.setLoop(double(to.start) / 48000, double(to.end) / 48000, to.on);
         relocated();
         loop = to;
@@ -1088,8 +1130,44 @@ std::pair<std::string, std::vector<float>> runSequence(const model::Session& s,
             each([](Sequence& q) { q.playing ? q.pause() : q.play(); });
         } else if (r < 68) {
             const std::int64_t sample = std::int64_t(pick(12 * 128)) * 375;  // k/128 s
-            note("seek" + std::to_string(sample));
-            each([&](Sequence& q) { q.seek(sample); });
+            // Sometimes (round 227, from the timing generator) a seek where
+            // the transport is, inside the render-ahead span before a queued
+            // launch's boundary: the launch applied ahead by the renderer,
+            // the renderer refilled past the boundary before any service,
+            // then the service, which places it again there (a renderer
+            // that did not hold placed it a bar later than the callback's
+            // executor did).
+            const auto t = b.pickTiming(3);
+            if (a.playing && b.pickTiming(3) == 0) {
+                const std::vector<Engine::LaunchRequest> queued{
+                    request(kTracks[t], kClips[t][b.pickTiming(2)])};
+                note("launch," + queued[0].track.str() + "=" + queued[0].clip.str() +
+                     "qBar, seek in its span");
+                place(queued, model::LaunchQuantize::Bar);
+                std::int64_t boundary = -1;
+                for (const auto& w : a.engine.launchesPending())
+                    if (w.request.track == queued[0].track) boundary = w.placed.stream;
+                if (boundary >= 0) {
+                    const std::int64_t played = EngineTestAccess::playedStream(a.engine);
+                    run(std::max<std::int64_t>(0, (boundary - 8000 - played) / kBlock));
+                    each([](Sequence& q) { q.settle(); });
+                    const std::int64_t here = a.engine.transport().sample;
+                    note("seek" + std::to_string(here));
+                    each([&](Sequence& q) {
+                        q.seek(here);
+                        q.settle();
+                    });
+                    run(2);
+                    each([](Sequence& q) {
+                        q.settle();
+                        q.service();
+                    });
+                    ++b.seeksInSpan;
+                }
+            } else {
+                note("seek" + std::to_string(sample));
+                each([&](Sequence& q) { q.seek(sample); });
+            }
         } else if (r < 71) {
             // The transport loop on (1 to 3 s from somewhere in the first 4 s) or off.
             LoopRange to = a.loop;
@@ -1310,6 +1388,7 @@ std::pair<std::string, std::vector<float>> runSequence(const model::Session& s,
         // A launch placed at a play start is never missed there (round 209).
         CHECK(EngineTestAccess::playStartMissed(q.engine) == 0);
         CHECK(EngineTestAccess::passedPending(q.engine) == 0);
+        q.checkPlacedAgain();
     });
     const int executors = compareExecutors(a, b);
     for (Sequence* q : both) {
@@ -1326,7 +1405,10 @@ std::pair<std::string, std::vector<float>> runSequence(const model::Session& s,
                         << " late leaves released part of the way ahead, " << q->heldCycles
                         << " cycles before a released renderer settled, " << q->partialServices
                         << " services with a relocation's renderer kept short, " << q->holdCaptures
-                        << " captures switched on in a late leave's hold; counted, not compared "
+                        << " captures switched on in a late leave's hold, " << q->seeksInSpan
+                        << " seeks inside the span before a queued boundary, "
+                        << q->gapEpochs.size() << " loop-change gap epochs, " << q->stalledHolds
+                        << " law points after a stall past a hold; counted, not compared "
                            "(faults), and late-leave captures: "
                         << (faults.empty() ? std::string("none") : faults));
     }
