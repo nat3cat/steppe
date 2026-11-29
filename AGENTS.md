@@ -46,8 +46,9 @@ in the same change, and report what you found.
    `rt::ScopedSanctionedSyscall`: nonblocking wakes (ADR-0024, ADR-0028),
    waiting for a bridged plugin's answer—with a failure deadline on background
    threads (ADR-0013), or in the device callback until the cycle's bridge
-   deadline (`max(period, 2 ms)` plus OS timer lateness, ADR-0081, ADR-0102)—and
-   a live helper's wait within a job while a bridged call blocks (ADR-0085).
+   deadline (its start plus `max(period, 2 ms)` plus OS timer lateness,
+   ADR-0081, ADR-0102)—and a live helper's wait within a job while a bridged
+   call blocks (ADR-0085).
 3. **Product identity and version live in one place.** `cmake/Product.cmake`
    defines the product name, slug, vendor, vendor ID and version
    (`PRODUCT_VERSION`). CMake, packaging scripts and CI read them from there,
@@ -56,9 +57,10 @@ in the same change, and report what you found.
    Never hard-code `"Steppe"`, `"steppe"`, or the version string in code,
    binary names, paths, socket names or UI strings. C++ lives in namespace
    `supple::`. Docs may say "Steppe". After changing `cmake/Product.cmake`,
-   rebuild and regenerate `skill/generated/` (`tools/gen/update-generated.sh`)
-   and `libs/command-bus/tests/golden/` (`SUPPLE_UPDATE_BUS_GOLDENS=1` on
-   `command-bus.tests`).
+   rebuild and regenerate `skill/generated/` (`tools/gen/update-generated.sh`),
+   `libs/command-bus/tests/golden/` (`SUPPLE_UPDATE_BUS_GOLDENS=1` on
+   `command-bus.tests`), and `docs/demos/mcp-synth-session.md`
+   (`tests/integration/mcp_demo.py --write`).
 4. **Leave the user's system alone.** The app and installers change no
    system-wide configuration (no audio server settings, drivers, services or
    file associations). User-selected device rate/buffer applies to the device

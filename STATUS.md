@@ -8,8 +8,9 @@ and detailed contracts live in `docs/specs/` and `docs/decisions/`.
 
 Steppe **0.7.0** builds and passes automated tests on **Linux** (x86_64,
 JACK/PipeWire, X11/XWayland), **macOS** (Apple Silicon, CoreAudio/CoreMIDI,
-Cocoa/Metal), and **Windows** (x86_64, Windows 10 1903+, UTF-8 process code
-page, WASAPI/ASIO/WinMM, Win32).
+Cocoa/OpenGL; Metal for stock plugin editors and headless DSP preview), and
+**Windows** (x86_64, Windows 10 1903+, UTF-8 process code page,
+WASAPI/ASIO/WinMM, Win32).
 
 - Full local Linux CI (`tools/ci/run-all.sh`: license, format, `dev`, `release`,
   `gcc`, `asan`, `tsan`, `rtsan`) and on-demand native CI (`build.yml`: Linux,
@@ -25,40 +26,40 @@ page, WASAPI/ASIO/WinMM, Win32).
 
 - **Licensing** (ADR-0033, ADR-0062): DAW code is GPL-3.0-or-later; `plugins/`,
   `modules/`, and plugin-linked libraries are MIT. Enforced by `license-check`.
-- **Session, history & branching** (`specs/session-model.md`, ADR-0008/0076):
-  immutable versioned model (`supple.project/2.22`, migrates 1.x+), per-branch
+- **Session, history & branching** (`docs/specs/session-model.md`, ADR-0008/0076):
+  immutable versioned model (`supple.project/2.23`, migrates 1.x+), per-branch
   undo, object-level diff, merge by command replay with field-level conflicts,
   A/B branch renders, persistent unmerged branches in saves/autosaves, crash
   recovery of unsaved projects and recordings.
-- **Command bus, Lua & MCP** (`specs/command-bus.md`, ADR-0007): one typed,
+- **Command bus, Lua & MCP** (`docs/specs/command-bus.md`, ADR-0007): one typed,
   schema-checked command registry driving GUI, Lua scripting, JSON-RPC socket
   and MCP (live app or headless `steppe-engine`). Bundled `skill/` guides and
   generated command/notation/rack/DSP references.
-- **Engine & mixing** (`specs/engine.md`): deterministic offline renders
+- **Engine & mixing** (`docs/specs/engine.md`): deterministic offline renders
   bit-identical to both real-time executors (in-callback and anticipative +
   worker pool + live multiprocessing) and through the bridge; PDC; Console 9
   summing (toggleable, level-matched); typed channel/buss/master strips up to
   128 channels; sidechains; track groups & VCAs (ADR-0052); track freeze
   (ADR-0054); take FX; automation (envelopes, automation items, touch/latch/
   write); mix/stem/region/A-B/queue rendering (WAV/RF64/FLAC/AIFF/MP3/Ogg).
-- **Clip launcher & capture** (ADR-0097, `specs/engine.md` §1.4.2, `specs/gui.md`
+- **Clip launcher & capture** (ADR-0097, `docs/specs/engine.md` §1.4.2, `docs/specs/gui.md`
   §4.15): scenes and clips in model, engine and GUI pane; quantized clip/scene
   launches with 5 ms crossfades and per-pass audio clip fades; take FX and
   modulation on clips; clip playback under master playrate including
   pitch-keeping stretch with take FX; live performance capture with bit-exact
   `as_heard` rendering and timeline commit (with scene sections and
   `launch.commit.stretched` warning where stretched audio is committed).
-- **Context track & harmonic follow** (ADR-0095/0098/0100, `specs/harmony.md`):
+- **Context track & harmonic follow** (ADR-0095/0098/0100, `docs/specs/harmony.md`):
   key changes, chord row, lead-sheet text (`context.get`/`context.write`),
   context-aware note spelling in `midi.get`/MIDI editor/`rack.probe`, scale/chord
   MIDI ops, and live harmonic follow (`none`/`key`/`chords`) on launcher clips
   and timeline takes with sounding-note ghosts, degree editing and `take.bake`.
-- **Modular racks & universal modulation** (ADR-0062/0064/0096, `specs/rack.md`):
+- **Modular racks & universal modulation** (ADR-0062/0064/0096, `docs/specs/rack.md`):
   per-track and standalone racks with stock DSP/MIDI/utility modules and hosted
   CLAP/VST3 plugin modules, rack window, and modulation routes from rack
   signals, LFOs, envelopes or audio sidechains to strip, send, take FX, clip FX
   and plugin parameters.
-- **Sync & hardware MIDI** (ADR-0070/0071/0072/0073, `specs/sync.md`): project
+- **Sync & hardware MIDI** (ADR-0070/0071/0072/0073, `docs/specs/sync.md`): project
   timecode; MIDI clock/SPP, MTC and LTC chase input and output; hardware MIDI
   input/output routing grid and MIDI learn.
 - **Recording, editing, warp & playrate** (ADR-0045/0046/0053/0057/0080/0082/
@@ -74,7 +75,7 @@ page, WASAPI/ASIO/WinMM, Win32).
   with physical-unit semantic parameters and JSON patches; built-in C++20-subset
   DSP JIT with crossfaded hot reload, `dsp_test`, `dsp_preview` (EGL/Metal/WGL),
   and `dsp_export` (CLAP binary or C++ source for CLAP/VST3/AU).
-- **GUI & local crash diagnostics** (`specs/gui.md`, `specs/diagnostics.md`,
+- **GUI & local crash diagnostics** (`docs/specs/gui.md`, `docs/specs/diagnostics.md`,
   ADR-0083/0091): arrange, clip launcher, mixer, piano roll + notation, rack
   window, routing matrix, history/branching, render/audio/sync dialogs, warm &
   ink dark/light themes; supervised local crash reports (including bridge
@@ -90,10 +91,14 @@ page, WASAPI/ASIO/WinMM, Win32).
   untested on physical macOS/Windows hardware. No direct PipeWire/ALSA backend.
   WinMM cannot distinguish two identical MIDI devices until Windows MIDI
   Services ships.
-- **Anticipative capacity & live bridge cost**: REAPER sustains ~10% more tracks
-  than Steppe in B2 (anticipative renderer is the bottleneck). Bridged plugins
-  on live-monitored tracks pay one IPC round-trip per block (no pipelined
-  bridge mode) and macOS bridges do not join the device workgroup.
+- **Anticipative capacity, RT priority & bridge**: REAPER sustains ~10% more
+  tracks than Steppe in B2 (anticipative renderer is the bottleneck). On Linux,
+  real-time background threads require `RLIMIT_RTPRIO` ≥ 1, unlimited
+  `RLIMIT_RTTIME`, and at least two free CPUs (otherwise they run at normal
+  priority with a warning). Bridged plugins isolate ordinary crashes, not
+  hostile plugins with the user's privileges; on live-monitored tracks they pay
+  one IPC round-trip per block (no pipelined bridge mode) and macOS bridges do
+  not join the device workgroup.
 - **Playrate & launcher edges**:
   - Under a pitch-keeping playrate, `launch.commit` warns `launch.commit.stretched`
     because committed items do not share the live stretch converters' phase
@@ -117,14 +122,25 @@ page, WASAPI/ASIO/WinMM, Win32).
   parallel paths inside a rack are not latency-aligned. Modulation eligibility
   and project-open parameter checks inspect a plugin's default state rather
   than its loaded state.
-- **Other engine limits**: `record.mode: output` is accepted in schema but
-  refused at record start (`record.output_unsupported`). Audio warp v1 supports
-  aligned bundles, linear slopes and non-looped items only. FX containers are
-  not implemented; `fx.copy` does not copy envelopes or key routes; take FX
-  cannot be keyed. Plugins with process-wide state are non-deterministic unless
-  isolated (`isolation: "dedicated"`). MP3 encodes serialize on LAME's tables;
-  AIFF/Ogg Vorbis are render-only (no import). Only level/pan/wet/bypass/mute/
-  solo/patch-only edits skip full plan compilation.
+- **Other engine & session limits**:
+  - `record.mode: output` is accepted in schema but refused at record start
+    (`record.output_unsupported`). Recording recovery syncs at a 5 s journal
+    cadence (ADR-0082; Windows has no POSIX parent-directory durability); loop
+    recording across a loop-range change is not handled. On Windows, a save
+    blocked by another program holding a file retries for ~1 s.
+  - Saved branches keep `main`'s undo history only with `project.save
+    {history: true}` (ADR-0076).
+  - Multi-output plugins use stereo main ports only, and a master's hardware
+    output carries its main stereo pair only. MIDI learn has no OSC.
+  - Pan automation does nothing in dual mode; projects predating ADR-0066 play
+    louder with no automatic migration.
+  - Audio warp v1 supports aligned bundles, linear slopes and non-looped items
+    only. FX containers are not implemented; `fx.copy` does not copy envelopes
+    or key routes; take FX cannot be keyed. Plugins with process-wide state are
+    non-deterministic unless isolated (`isolation: "dedicated"`). MP3 encodes
+    serialize on LAME's tables; AIFF/Ogg Vorbis are render-only (no import).
+    Only level/pan/wet/bypass/mute/solo/patch-only edits skip full plan
+    compilation.
 
 ### GUI, plugins & diagnostics
 - **GUI**: Plan compilation, media decode and some file/Lua ops still run on
@@ -146,8 +162,8 @@ page, WASAPI/ASIO/WinMM, Win32).
 
 - **Performance**: Profile the 64-frame worst case; add pipelined bridge mode;
   close the ~10% anticipative-renderer capacity gap vs. REAPER (B2).
-- **GUI polish**: Replace ~126 remaining raw engine error/status strings in the
-  GUI with plain UI wording; manual Hyprland/Cocoa/Windows stacking & mixed-DPI
+- **GUI polish**: Replace remaining raw engine error/status strings in the GUI
+  with plain UI wording; manual Hyprland/Cocoa/Windows stacking & mixed-DPI
   checks.
 - **Media & scripting**: Disk-backed media cache (currently memory-backed);
   Lua script library path and hot reload.

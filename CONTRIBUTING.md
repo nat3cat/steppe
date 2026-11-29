@@ -101,9 +101,12 @@ Once seeded, remove superseded older `main` caches (`gh cache list --ref refs/he
   OS is Windows 10 1903 (UTF-8 process code page, ADR-0044). 120 min cap.
 
 All three runners set `SUPPLE_EDITOR_PROBE_TEST=1` (on-screen stock plugin
-editor probes; Linux under Xvfb) and leave hardware audio/MIDI opt-ins off.
-Renders must be deterministic per platform; cross-platform bit identity is not
-required (ADR-0034).
+editor probes; Linux under Xvfb) and leave hardware audio/MIDI opt-ins and
+`SUPPLE_EVAL_INTEGRATION` off (real evaluation-harness checks require
+`SUPPLE_EVAL_INTEGRATION=1` and never run in CI). Native GUI test runners need
+a desktop session and OpenGL 3.3 (4.1 on macOS); Linux reference PNGs are never
+updated on native systems. Renders must be deterministic per platform;
+cross-platform bit identity is not required (ADR-0034).
 
 ### Platform-specific test gates
 
