@@ -946,7 +946,8 @@ Status Engine::loadNow(const model::Session& session, const std::filesystem::pat
                 // The model edit is valid. Reuse locate's off-callback priming
                 // and publish its epoch only once the new source state is ready.
                 recoverySeek = transport().seconds;
-                rateSeekTarget_ = *recoverySeek * config_.sampleRate;
+                rateSeekTarget_ =
+                    double(time::samplesAt(std::max(0., *recoverySeek), config_.sampleRate));
                 plan->rateEpochSeekSequence = seekSeq_.load(std::memory_order_relaxed) + 1;
                 prepared = prepareRatePlan(*plan);
                 rateSeekTarget_.reset();
@@ -1073,7 +1074,10 @@ void Engine::seek(double seconds) {
 
 Status Engine::prepareSeek(double seconds) {
     if (rateScheduling_.load(std::memory_order_acquire) && latest_) {
-        rateSeekTarget_ = std::max(0., seconds) * config_.sampleRate;
+        // The sample the transport lands on (seekSample_ below), as an
+        // offline render from these seconds starts on: a fractional frame
+        // seeded the rate timeline off its replay (round 229).
+        rateSeekTarget_ = double(time::samplesAt(std::max(0., seconds), config_.sampleRate));
         const auto dir = plans_.empty() ? std::filesystem::path{} : plans_.back()->projectDir;
         const auto status = load(*latest_, dir);
         rateSeekTarget_.reset();
