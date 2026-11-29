@@ -2467,7 +2467,6 @@ std::string RenderDialog::refusalWords(const Error& e, std::string_view fallback
         return perf ? aTrack + " is not in this version."
                     : "A track to render is not in this version.";
     if (c == "track.frozen") return aTrack + " is frozen in this version.";
-    if (c == "launch.playrate") return aClip + " cannot play at the master playback rate.";
     if (c == "launch.memory") return aClip + " is over the memory budget.";
     if (clip && (c.starts_with("clip.") || c.starts_with("cl.")))
         return aClip + " is not in this version.";

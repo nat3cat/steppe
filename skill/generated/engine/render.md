@@ -158,7 +158,6 @@ Kind: `query`. Exposure: `mcp-exec`.
 - `render.performance.clip_track`: a clip on another track Hint: give the clip's own track
 - `cl.unknown`: a launch's clip is not in the version Hint: render a version that has it
 - `track.frozen`: a launch's track is frozen Hint: track.unfreeze it
-- `launch.playrate`: a clip refused under the playrate Hint: launch.commit it and render the timeline
 - `render.not_as_heard`: as_heard: true for one not as heard Hint: act on the first reason, or leave as_heard out
 
 ### Examples
@@ -334,7 +333,6 @@ Kind: `action`. Exposure: `mcp-tool`.
 - `render.performance.clip_track`: a clip on another track Hint: give the clip's own track
 - `cl.unknown`: a launch's clip is not in the version Hint: render a version that has it
 - `track.frozen`: a launch's track is frozen Hint: track.unfreeze it
-- `launch.playrate`: a clip refused under the playrate Hint: launch.commit it and render the timeline
 - `render.not_as_heard`: as_heard: true for one not as heard Hint: act on the first reason, or leave as_heard out
 - `launch.memory`: a launch's clip is past the memory budget Hint: launch.commit it and render the timeline
 
@@ -680,7 +678,6 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `render.performance.clip_track`: a clip on another track Hint: give the clip's own track
 - `cl.unknown`: a launch's clip is not in the version Hint: render a version that has it
 - `track.frozen`: a launch's track is frozen Hint: track.unfreeze it
-- `launch.playrate`: a clip refused under the playrate Hint: launch.commit it and render the timeline
 - `render.not_as_heard`: as_heard: true for one not as heard Hint: act on the first reason, or leave as_heard out
 
 ### Examples
@@ -880,7 +877,6 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `render.performance.clip_track`: a clip on another track Hint: give the clip's own track
 - `cl.unknown`: a launch's clip is not in the version Hint: render a version that has it
 - `track.frozen`: a launch's track is frozen Hint: track.unfreeze it
-- `launch.playrate`: a clip refused under the playrate Hint: launch.commit it and render the timeline
 - `render.not_as_heard`: as_heard: true for one not as heard Hint: act on the first reason, or leave as_heard out
 - `launch.memory`: a launch's clip is past the memory budget Hint: launch.commit it and render the timeline
 
@@ -1345,7 +1341,6 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `render.performance.clip_track`: a clip on another track Hint: give the clip's own track
 - `cl.unknown`: a launch's clip is not in the version Hint: render a version that has it
 - `track.frozen`: a launch's track is frozen Hint: track.unfreeze it
-- `launch.playrate`: a clip refused under the playrate Hint: launch.commit it and render the timeline
 - `render.not_as_heard`: as_heard: true for one not as heard Hint: act on the first reason, or leave as_heard out
 - `launch.memory`: a launch's clip is past the memory budget Hint: launch.commit it and render the timeline
 

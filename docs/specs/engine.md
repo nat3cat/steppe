@@ -1424,9 +1424,11 @@ the same.*
     end: its converter has read some 5000 song frames past a switch before
     the switch is known, and no capture commits it (Q2 b). Placement keeps
     an audio clip's launch `launchEarly` (the larger of the clip-chain
-    lead and `launchWarm`) ahead of the clock (MIDI clips, stops and
-    returns keep the clip-chain lead alone), and at least
-    `launchWarm` after the track's applied audio launch still to switch
+    lead and the warm-up, `launchWarmLead`: `launchWarm`, plus the lead
+    for a clip read through a take chain) ahead of the clock (MIDI clips,
+    stops and returns keep the clip-chain lead alone), and at least the
+    new launch's `launchWarmLead` after the track's applied audio launch
+    still to switch
     (one warm-up at a time; a launch is applied from its warm-up's first
     frame, so a later one does not replace it), and any other launch of the
     track at least a frame after it, so the later press wins (round 139
@@ -1512,9 +1514,24 @@ the same.*
     primes it at adoption (for S, or as far as its warm-up's credit
     stands), within 45 primes, or it warms as usual when its warm-up has
     not begun, so it does not start cold at its switch.
-    An audio clip read through a take chain (take
-    FX or an active take envelope) still has no player there: compile
-    warns and its launch is refused with `launch.playrate`.
+    An audio clip read through a take chain (take FX or an active take
+    envelope; ADR-0097, revision 2026-11-29) converts before the chain:
+    the chain's input reads `launchLead` (the clip chains' latency) ahead
+    of the node through its own stretch reader, `TakeChain::clipReader`,
+    and compile gives the chain a second one, `clipWarm`, that a launch
+    warms up while the playing reader goes on. Its warm-up starts
+    `launchWarmLead` (`launchWarm` plus the lead) before the switch,
+    which `launchEarly`, the floors after an applied launch and a rate
+    change, and the replay's warm-switch entry all use, so the input's
+    switch, `launchLead` before the node's, has a whole warm-up behind it
+    at one prime per 64 frames. The first block the input reads for the
+    new launch swaps the two readers (the warmed one plays, the old one
+    is free to warm the next); a launch with no warm-up primes at once,
+    as above. Plan adoptions carry the chain's readers with the node's:
+    an unchanged trajectory moves both to the matching chain of the new
+    plan; a changed one sorts them by what they hold (the playing clip,
+    the fading one, the warm-up) and crossfades or restarts each like the
+    node's reader in that role.
   - *Capture* runs in song time (above): placement gives each launch its
     song frame, the boundary's unwrapped song sample, and the capture
     counts song samples from the published rate clock, so a commit lays
@@ -1709,9 +1726,7 @@ the same.*
 - **What a press would be refused for, for the launcher pane** (step E).
   `Engine::launchRefusal(request)` runs `launch()`'s checks of one
   request against the latest published plan without placing anything,
-  and `launch()` runs the same function first: `launch.playrate` (an audio clip the
-  plan gave no player because it reads through a take chain while the
-  pitch is kept: `Plan::launchRefusedPlayrate`, recorded by compile),
+  and `launch()` runs the same function first:
   `launch.memory` (`clipsSkipped`), `launch.clip` (no players on the
   track, or the plan lacks the clip). The app builds each request from
   the session the commands read, not the engine's (an edit can be on its
@@ -2911,7 +2926,6 @@ and `render.queue.run` against the dry run's and `render.mix`'s lists
 | a clip launch that names no clip | `render.performance.no_clip` | `/performance/launches/N/clip` |
 | a clip of another track | `render.performance.clip_track` | `/performance/launches/N/clip` |
 | a clip on a frozen track | `track.frozen` | `/performance/launches/N/clip` |
-| an audio clip the engine refuses on the version (step E) | `launch.playrate` | `/performance/launches/N/clip` |
 | a clip over the memory budget (render only) | `launch.memory` | `/performance/launches/N/clip` |
 | launches out of frame order, or past `frames` | `render.performance.launches` | `/performance/launches/N/frame` |
 | more than 100,000 launches (launch.commit's limit unchanged) | `render.performance.too_many` | `/performance/launches` |

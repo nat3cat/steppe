@@ -201,7 +201,9 @@ Result<Engine::LaunchPlaced> Engine::placeLaunch(std::span<const LaunchRequest> 
                                                        static_cast<std::uint32_t>(s.clip.load())})
                                 : -1;
                         if (detail::launchWarms(n, was, wasPlayer))
-                            floor = std::max(floor, s.target.load() + (warms ? n.launchWarm : 1));
+                            floor = std::max(
+                                floor, s.target.load() +
+                                           (warms ? detail::launchWarmLead(n, kind, player) : 1));
                     }
                 // While a trajectory change is pending (S3 step D4): until the
                 // callback, the slowest executor, has played its switch and
@@ -213,7 +215,8 @@ Result<Engine::LaunchPlaced> Engine::placeLaunch(std::span<const LaunchRequest> 
                     plan->rateSwitchDevice != INT64_MIN) {
                     const std::int64_t change = plan->rateSwitchDevice - plan->rateOrigin;
                     if (clock.stream < change + plan->smoothFrames)
-                        floor = std::max(floor, change + plan->smoothFrames + n.launchWarm);
+                        floor = std::max(floor, change + plan->smoothFrames +
+                                                    detail::launchWarmLead(n, kind, player));
                 }
             }
     // On a playrate plan the song follows the rate timeline (S3).
@@ -463,17 +466,6 @@ std::optional<Error> Engine::launchRefused(const detail::Plan& plan, const Launc
     // The scene (r.scene) is not read: EngineApp::launchRefusals answers a
     // scene from its clips' refusals, asked without it (round 149 S2).
     const bool clip = r.action == LaunchLogEntry::Action::Clip;
-    // With the pitch kept, launched audio warms a stretch converter up
-    // (S3 step D); one read through its take chain has no player yet.
-    if (clip && std::find(plan.launchRefusedPlayrate.begin(), plan.launchRefusedPlayrate.end(),
-                          r.clip) != plan.launchRefusedPlayrate.end())
-        return Error("launch.playrate",
-                     r.clip.str() +
-                         " is an audio clip with take FX or envelopes, which cannot play "
-                         "while the master playrate keeps the pitch",
-                     "",
-                     "turn off the master playrate's preserve pitch, or set it to 1 without "
-                     "an envelope, or launch a copy of the clip without take FX");
     const auto& prepared = plan.preparedSources;
     if (clip && prepared &&
         std::find(prepared->clipsSkipped.begin(), prepared->clipsSkipped.end(), r.clip) !=
@@ -1266,8 +1258,9 @@ std::uint32_t Engine::launchesAt(detail::Plan& p, int liveClass, std::uint64_t e
                 a.player = kind == detail::LaunchState::Kind::Clip ? detail::playerOf(n, clip) : -1;
                 if (kind == detail::LaunchState::Kind::Clip && a.player < 0) return;
                 const bool chain = n.launchLead > 0 && earlyFrame(at, n.launchLead) == stream;
-                const bool warm = detail::launchWarms(n, kind, a.player) &&
-                                  earlyFrame(at, n.launchWarm) == stream;
+                const bool warm =
+                    detail::launchWarms(n, kind, a.player) &&
+                    earlyFrame(at, detail::launchWarmLead(n, kind, a.player)) == stream;
                 // The incoming clip chain's entry, one grid interval before
                 // its input switches (ADR-0096 M5, G1).
                 const bool enter = n.modClipChain && kind == detail::LaunchState::Kind::Clip &&

@@ -2056,14 +2056,13 @@ dropout, a failed plug-in, an engine stop, or a start after playing
 began). `as_heard: true` refuses a render that would not be. A
 `captured_performance` object renders as given, and
 `{from: "launcher", start_beat, end_beat}` renders what the launcher plays
-now over that range. Not yet:
-- launching an audio clip with take FX or take envelopes while the
-  master playrate keeps the pitch (`launch.playrate`); other clips
-  follow the playrate, audio ones time-stretched with the pitch kept, and
-  a launch then lands at least about 61 ms ahead, while its stretcher
-  gets ready (anything launched on that track meanwhile lands after it),
-  and a launch pressed while a playrate change takes effect, or queued
-  before it and not yet begun, can land a boundary later;
+now over that range. Launched clips follow the master playrate, audio
+ones time-stretched when it keeps the pitch (with take FX and take
+envelopes too, which then process the stretched audio). A launch then
+lands at least about 61 ms ahead, plus the take FX latency, while its
+stretcher gets ready (anything launched on that track meanwhile lands
+after it), and a launch pressed while a playrate change takes effect, or
+queued before it and not yet begun, can land a boundary later. Not yet:
 - capturing while a launched audio clip plays and the master playrate
   keeps the pitch (`launch.playrate`): stop the clip or turn off preserve
   pitch first. Launching an audio clip then ends a capture at its switch,

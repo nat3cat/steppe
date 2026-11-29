@@ -879,7 +879,7 @@ class Engine {
     Result<LaunchPlaced> launch(std::span<const LaunchRequest> requests,
                                 model::LaunchQuantize quantize);
     // Main thread: why launch() would refuse `request` for its clip or
-    // track (launch.playrate, launch.memory, launch.clip), without placing
+    // track (launch.memory, launch.clip), without placing
     // anything; nullopt when its checks pass or no plan is published. A
     // function of the latest published plan; launch() runs the same checks
     // first. The caller builds the request from the session it reads (the

@@ -339,8 +339,9 @@ instructions are in `docs/guides/installing.md`.
     - under a master playrate clips play on the playrate path, live as
       the replay (ADR-0097, revision 2026-11-21); while it keeps the pitch
       a launched audio clip reads through a stretch converter warmed up
-      about 61 ms before its switch, live as the replay (S3 step D), except
-      one read through a take chain (`launch.playrate`); a launch made
+      about 61 ms before its switch, live as the replay (S3 step D), one
+      read through a take chain converted before the chain, its warm-up
+      starting the chain's latency earlier (revision 2026-11-29); a launch made
       inside a track's warm-up lands after that switch; a compiled
       trajectory change (an envelope edit, preserve pitch toggled) switches
       launched audio where the items switch, crossfaded from the old

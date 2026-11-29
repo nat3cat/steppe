@@ -159,8 +159,9 @@ make bars short.
 A frozen track plays its print: `launch.clip` refuses it (`track.frozen`) and
 `launch.scene` skips it with a warning. `launch.stop` on a track with no clips is
 `launch.track`; `launch.scene` on a scene nothing can play is `launch.scene`. A
-master playrate (`transport.playrate.set`) does not stop launches, but while it keeps the pitch an audio clip's
-launch is refused (`launch.playrate`). `launch.capture` runs in song time under a playrate,
+master playrate (`transport.playrate.set`) does not stop launches; while it keeps the pitch an audio clip is
+time-stretched (take FX then process the stretched audio) and its launch lands about 61 ms ahead, plus the take FX
+latency, at least. `launch.capture` runs in song time under a playrate,
 through rate edits: the committed arrangement plays the same song positions, not the same
 durations, at another rate. It is refused while a launched audio clip plays and the playrate
 keeps the pitch (stop that clip first), and a playrate that starts keeping the pitch then ends

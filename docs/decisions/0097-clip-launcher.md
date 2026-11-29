@@ -1130,7 +1130,8 @@ the replay.
 - **Still refused:** an audio clip read through a take chain (take FX or
   an active take envelope): compile warns `launch.playrate` and its
   launch is refused, naming it, with the hint to turn off preserve pitch
-  or launch a copy without take FX.
+  or launch a copy without take FX. *(2026-11-29: lifted by the revision
+  "launched audio with take FX under a pitch-keeping playrate".)*
 - **Capture (Q2 b).** A launched audio clip's switch queued while the
   newest plan keeps the pitch ends a running capture on its boundary, with
   a warning that it launches an audio clip; arming while one plays stays
@@ -1166,6 +1167,7 @@ the replay.
 - Limits until later D steps: a trajectory change restarts launched audio
   cold; clips with take chains are refused; the launcher pane still dims
   audio clips under a pitch-keeping rate until the GUI follows.
+  *(2026-11-29: clips with take chains play, revision of that date.)*
 
 ## Revision (2026-11-23, S3 step E, engine side): the engine says what a press would be refused for
 
@@ -1449,6 +1451,55 @@ Round 214 (same date): no fallback is left uncounted. A launch the renderer pass
 pending, or switches late after the callback, is counted and marks the capture (expected 0, asserted
 by the tests); `launch.state` no longer lists an applied launch an executor has yet to switch, since
 under the hold none is heard first.
+
+## Revision (2026-11-29): launched audio with take FX under a pitch-keeping playrate
+
+**Context.** Step D left one launch refused under a pitch-keeping plan:
+an audio clip read through a take chain (take FX or an active take
+envelope), `launch.playrate`, because the chain's input reads the clip
+`launchLead` (the clip chains' latency) ahead of the node, through its own
+reader, which had no converter and no warm-up.
+
+**Decision** (the lead's Gap 3a design, approved by the co-director).
+- **The converter sits before the take chain.** The chain's input reads
+  through a stretch reader (`TakeChain::clipReader`), so the take FX
+  process the stretched audio, as the timeline's take chains do.
+- **A second reader per chain** (`TakeChain::clipWarm`, allocated at
+  compile when the plan keeps the pitch) warms the next launch up while
+  the playing one goes on. The first block the input reads for the new
+  launch swaps the two.
+- **The warm-up starts `launchWarm` plus the lead before the switch**
+  (`launchWarmLead`), since the input switches `launchLead` before the
+  node. `launchEarly`, the floors after an applied launch and a rate
+  change, the executors' prewarm and the offline replay's warm-switch
+  entry all use it, so the input's switch has a whole warm-up behind it
+  and primes at most one quantum's worth per 64 frames. A launch with no
+  warm-up primes at once, as the node's readers do.
+- **Plan swaps** carry the chain's readers like the node's: an unchanged
+  trajectory hands both to the matching chain (same item, take and
+  player) with their converters (`carryLaunchReaders`); a changed one
+  (`carryLaunchAcross`) sorts them by content (the warm-up, the playing
+  clip, the fading one) and treats each as the node's reader in that
+  role.
+- The refusal is gone from compile, `launchRefusal`, `launch.clip`,
+  `launch.scene` and the render of a performance. Capture keeps its own
+  `launch.playrate` (arming while launched audio plays with the pitch
+  kept), which is a separate question (Gap 3b).
+
+**Consequences.**
+- Tests (test_clip_player_rate_stretch_chain.cpp): live equals the
+  replay bit for bit in both executors, at 128- and 512-frame blocks,
+  with latent take FX, relaunching the same clip, a chain clip to a plain
+  one and back, under a playrate envelope and with a modulated take FX;
+  a 384-frame lead's launches prime 45 each, at most 2 in any device
+  callback; a plan swap and a shift change during the warm-up keep it; an
+  envelope edit during play switches the chain's reading with one
+  priming. Without the lead in the warm-up the input primed 5 in one
+  callback; without the swap every launch started cold (45 at once).
+- A pitch-keeping plan holds one more converter per take chain on a
+  launcher track (about 0.94 MB each, stereo at 48 kHz).
+- A launch of such a clip lands at least `launchWarm` plus the lead
+  ahead (about 61 ms plus the take FX latency).
 
 ## Consequences
 

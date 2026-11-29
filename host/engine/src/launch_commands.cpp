@@ -228,18 +228,12 @@ const char* kWhen =
     "transport is stopped it applies at the play position when playing starts.";
 
 std::vector<cmd::ErrorSpec> commonErrors() {
-    return {
-        {"engine.stopped", "the engine is not running", "engine.start first"},
-        {"launch.playrate",
-         "an audio clip with take FX or envelopes cannot play while the master playrate keeps "
-         "the pitch",
-         "turn off the master playrate's preserve pitch, or set it to 1 without an envelope, or "
-         "launch a copy of the clip without take FX"},
-        {"launch.clip", "the running plan has no player for the clip",
-         "wait for the edit to reach the engine, then launch again"},
-        {"launch.queue", "too many launches are waiting", "wait for them to play"},
-        {"launch.later", "the transport is relocating, or the master playrate is changing",
-         "launch again in a moment"}};
+    return {{"engine.stopped", "the engine is not running", "engine.start first"},
+            {"launch.clip", "the running plan has no player for the clip",
+             "wait for the edit to reach the engine, then launch again"},
+            {"launch.queue", "too many launches are waiting", "wait for them to play"},
+            {"launch.later", "the transport is relocating, or the master playrate is changing",
+             "launch again in a moment"}};
 }
 
 }  // namespace

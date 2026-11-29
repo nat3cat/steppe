@@ -16,11 +16,10 @@ using namespace supple::engine;
 using namespace clip_player_test;
 
 TEST_CASE(
-    "an audio clip launches while the master playrate keeps the pitch; one with take FX is "
-    "refused") {
+    "an audio clip launches while the master playrate keeps the pitch, one with take FX too") {
     // S3 step D: launched audio reads through a stretch converter warmed up
-    // before its switch. A clip read through its take chain cannot yet
-    // (launch.playrate); without the pitch kept it launches.
+    // before its switch; a clip read through its take chain too, the
+    // converter before the chain (ADR-0097, revised 2026-11-29).
     Project p;
     twoTracks(p);
     p.run("scene.add", "{}");  // sc_3
@@ -40,15 +39,7 @@ TEST_CASE(
     json::Value launch = json::Value::object();
     launch["clip"] = chained;
     auto r = p.bus->execute({"launch.clip", launch, kOrigin});
-    REQUIRE_FALSE(r);
-    CHECK(r.error().code == "launch.playrate");
-    CHECK(r.error().message.find(chained) != std::string::npos);
-    CHECK(r.error().message.find("take FX") != std::string::npos);
-    // Without the pitch kept it launches.
-    p.run("transport.playrate.set", R"({"rate": 0.5, "preserve_pitch": false})");
-    REQUIRE(p.app->engine()->awaitPlan());
-    backend.run(40);  // (playing: the new plan's clock reads)
-    CHECK(p.bus->execute({"launch.clip", launch, kOrigin}));
+    CHECK_MESSAGE(r, (r ? std::string() : r.error().toString()));
     p.app->stopEngine();
 }
 
@@ -167,27 +158,14 @@ TEST_CASE("the launcher's refusals answer as launch.clip and launch.scene do, an
     REQUIRE(p.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128}, kInCallback));
     CHECK(moved());
     for (const model::Id clip : {midi, audio, take}) CHECK_FALSE(p.app->launchRefusal(clip));
-    // Keeping the pitch: the take-FX clip alone is refused, as launch.clip
-    // refuses it, and so is the scene holding it.
+    // Keeping the pitch: nothing is refused, the take-FX clip either
+    // (ADR-0097, revised 2026-11-29), nor the scene holding it.
     p.run("transport.playrate.set", R"({"rate": 0.5, "preserve_pitch": true})");
     REQUIRE(p.app->engine()->awaitPlan());
     CHECK(moved());
-    const auto refused = p.app->launchRefusal(take);
-    CHECK(code(refused) == "launch.playrate");
-    CHECK_FALSE(p.app->launchRefusal(midi));
-    CHECK_FALSE(p.app->launchRefusal(audio));
-    const Error pressed = refusedBy("launch.clip", launchTake);
-    // The press's error field for field (round 145 B2).
-    CHECK(pressed.code == code(refused));
-    CHECK(pressed.message == (refused ? refused->message : ""));
-    CHECK(pressed.hint == (refused ? refused->hint : ""));
-    CHECK(pressed.path == (refused ? refused->path : ""));
-    const auto sceneRefused = p.app->sceneLaunchRefusal(id("sc_2"));
-    const Error scenePressed = refusedBy("launch.scene", j(R"({"scene": "sc_2"})"));
-    CHECK(code(sceneRefused) == "launch.playrate");
-    CHECK(scenePressed.code == "launch.playrate");
-    CHECK(scenePressed.path == (sceneRefused ? sceneRefused->path : ""));
+    for (const model::Id clip : {midi, audio, take}) CHECK_FALSE(p.app->launchRefusal(clip));
     CHECK_FALSE(p.app->sceneLaunchRefusal(id("sc_1")));
+    CHECK_FALSE(p.app->sceneLaunchRefusal(id("sc_2")));
     batchAgrees();  // a take-chain clip under preserve
     CHECK_FALSE(moved());
     // Back at 1 (freezing needs it), the plan that follows launches it.
