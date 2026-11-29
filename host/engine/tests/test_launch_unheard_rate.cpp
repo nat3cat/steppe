@@ -125,13 +125,11 @@ TEST_CASE(
             const auto out = e.backend.capture().channels[0];
             const auto offline = replay(s, p.app->projectDir(), after, frames, where);
             REQUIRE(out.size() >= from + frames);
-            // Under the envelope, up to the switch: from there the launched
-            // clip's live reading differs from its replay from this seek by
-            // a float's rounding, with or without a launch taken back (a
-            // launch made after the seek does the same), open (STATUS).
-            const std::size_t compared = r.envelope ? std::size_t(switchStream - 64) : frames;
-            INFO("from " << where << " s; " << differences(out, from, offline, compared));
-            CHECK(maxDiff(out, from, offline, compared) == 0.0);
+            // Under the envelope too, past the switch: the seek's timeline
+            // once began at its seconds' unrounded frame, and the launched
+            // clip read about 1e-7 off its replay from there (round 229).
+            INFO("from " << where << " s; " << differences(out, from, offline, frames));
+            CHECK(maxDiff(out, from, offline, frames) == 0.0);
             e.engine.stop();
         }
         const std::string name = r.name;

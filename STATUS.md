@@ -457,10 +457,7 @@ instructions are in `docs/guides/installing.md`.
       the in-callback one (counted by cause; the sequence test counts
       those epochs as the class "loop-change gap"); the renderer
       re-rendering from a late launch's frame, or a loop change carrying
-      the callback's position, would close it; open, not traced: under a
-      rate envelope, a clip launched after a seek reads up to about 1e-7
-      off its offline replay from that seek (both executors alike, with or
-      without a launch taken back); the GUI's as-heard line words
+      the callback's position, would close it; the GUI's as-heard line words
       `launch_unsettled` and `began_in_note` (gui.md §4.8). A capture begun while playing inside a note a
       clip or the arrangement is sounding, or one its sustain pedal holds
       past its off, says `began_in_note` (after
