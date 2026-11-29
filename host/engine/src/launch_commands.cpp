@@ -228,18 +228,12 @@ const char* kWhen =
     "transport is stopped it applies at the play position when playing starts.";
 
 std::vector<cmd::ErrorSpec> commonErrors() {
-    return {
-        {"engine.stopped", "the engine is not running", "engine.start first"},
-        {"launch.playrate",
-         "an audio clip with take FX or envelopes cannot play while the master playrate keeps "
-         "the pitch",
-         "turn off the master playrate's preserve pitch, or set it to 1 without an envelope, or "
-         "launch a copy of the clip without take FX"},
-        {"launch.clip", "the running plan has no player for the clip",
-         "wait for the edit to reach the engine, then launch again"},
-        {"launch.queue", "too many launches are waiting", "wait for them to play"},
-        {"launch.later", "the transport is relocating, or the master playrate is changing",
-         "launch again in a moment"}};
+    return {{"engine.stopped", "the engine is not running", "engine.start first"},
+            {"launch.clip", "the running plan has no player for the clip",
+             "wait for the edit to reach the engine, then launch again"},
+            {"launch.queue", "too many launches are waiting", "wait for them to play"},
+            {"launch.later", "the transport is relocating, or the master playrate is changing",
+             "launch again in a moment"}};
 }
 
 }  // namespace
@@ -508,13 +502,10 @@ void registerLaunchCommands(cmd::Registry& registry) {
             "not run begins again at the new position. launch.commit writes the capture onto "
             "the timeline. from and to: its span on the timeline in beats so far, laid out by "
             "running time. It runs through master playrate edits: the committed arrangement plays "
-            "the same song positions, not the same durations, at another rate. Refused while a "
-            "launched audio clip plays and the master playrate keeps the pitch; a playrate that "
-            "starts keeping it then ends a running capture, with a warning naming the clip. "
-            "While the pitch is kept, a launch that takes a track off its arrangement, or back to "
-            "it, where an audio item plays within 0.25 s of the launch (times the master rate "
-            "above 1, across a loop's wrap), ends the capture on that launch's boundary, with a "
-            "warning.";
+            "the same song positions, not the same durations, at another rate. While the pitch is "
+            "kept it runs over launched audio and switches that cut arrangement audio too: its "
+            "render (performance: \"captured\") is as heard, and launch.commit warns "
+            "launch.commit.stretched where its items cannot play that audio back bit for bit.";
         c.tags = {"clip launcher", "transport", "recording"};
         c.args = schema::object<CaptureArg>("launch_capture_args")
                      .field("on", &CaptureArg::on, schema::boolean())
@@ -532,10 +523,6 @@ void registerLaunchCommands(cmd::Registry& registry) {
                        .field("warnings", &CaptureDone::warnings, schema::arrayOf(schema::string()))
                        .build();
         c.errors = {{"engine.stopped", "the engine is not running", "engine.start first"},
-                    {"launch.playrate",
-                     "a launched audio clip plays while the master playrate keeps the pitch",
-                     "stop it (launch.stop or launch.arrangement), or turn off the master "
-                     "playrate's preserve pitch, then capture"},
                     {"launch.later", "the transport is relocating, or the playrate is changing",
                      "end the capture again in a moment"}};
         c.examples = {{"While stopped", j(R"({"on": true})"),
@@ -594,7 +581,11 @@ void registerLaunchCommands(cmd::Registry& registry) {
             "written warns context.mismatch once, when its key (or, in the same "
             "key, chord) is not the project's under it, however many periods it is laid as. "
             "item.locked, clip.unsupported and launch.commit.fade name the launch whose stretch "
-            "met them (path /performance/launches/N). A running "
+            "met them (path /performance/launches/N). Under a master playrate that kept the "
+            "pitch (the capture's, else the project's now), launched audio and arrangement audio "
+            "a switch cut were read through stretch converters live, which the items do not "
+            "share: it warns launch.commit.stretched naming those tracks, and the capture's "
+            "render (performance: \"captured\", as_heard) is the exact one. A running "
             "capture ends first, unless a quantized end is pending (launch.capture.ending); the "
             "capture stays, so committing again writes it again over itself. performance is "
             "what history records: leave it out and launch.commit fills it from the capture.";
@@ -632,6 +623,12 @@ void registerLaunchCommands(cmd::Registry& registry) {
                               schema::arrayOf(mismatch).doc(
                                   "Each launched stretch of a MIDI clip copied under a key that "
                                   "is not the clip's, as its context.mismatch warning says it."))
+                       .field("stretched", &CommitDone::stretched,
+                              schema::arrayOf(schema::string())
+                                  .doc("The tracks where it laid launched audio or cut "
+                                       "arrangement audio played under a master playrate that "
+                                       "kept the pitch, as its launch.commit.stretched warning "
+                                       "says: those items do not play it back bit for bit."))
                        .field("from", &CommitDone::from, schema::number())
                        .field("to", &CommitDone::to,
                               schema::number().doc(
@@ -691,7 +688,17 @@ void registerLaunchCommands(cmd::Registry& registry) {
                 return Error("launch.capture", "no performance has been captured", "/performance",
                              "launch.capture {on: true}, play and launch clips, then "
                              "launch.commit");
-            auto done = commitPerformance(ctx, *a.performance, a.pooled);
+            // Played under a plan that kept the pitch: the capture says so;
+            // a performance given is judged by the session's playrate.
+            EngineApp& app = engine::app(ctx);
+            const model::Session& s = app.view();
+            bool stretched =
+                s.project->playrate.preservePitch &&
+                (s.project->playrate.rate != 1 || model::activePlayrateEnvelope(s).has_value());
+            if (a.fromCapture)
+                if (const auto kept = app.launchCapture())
+                    stretched = kept->capture.facts.stretched;
+            auto done = commitPerformance(ctx, *a.performance, a.pooled, stretched);
             // Committed in this transaction's version: an undo of it makes
             // the capture uncommitted again (review round 168 F4).
             if (done && a.fromCapture)

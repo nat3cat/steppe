@@ -2435,14 +2435,52 @@ TEST_CASE("launcher: a locked item under a fade-out's tail counts in a refused t
     CHECK(f.errors.empty());
 }
 
+TEST_CASE("launcher: a take with audio played time-stretched says so as it is committed") {
+    // ADR-0097, revision 2026-11-29 (Gap 3b): under a pitch-keeping playrate
+    // the take runs over a launched audio clip, and its commit says, in the
+    // pane's words, that the audio on that track will not sound exactly the
+    // same (launch.commit's `stretched`). With the pitch moving it does not.
+    for (const bool pitch : {true, false}) {
+        INFO("pitch kept " << pitch);
+        LauncherFixture f;
+        f.song();
+        const std::string pad = addAudioClip(f, "tr_3", "sc_3", writeTone(f, "pad.wav", 0.3f));
+        f.exec("transport.playrate.set",
+               std::string(R"({"rate":0.75,"preserve_pitch":)") + (pitch ? "true" : "false") + "}");
+        gui::CaptureControl capture(*f.app, *f.dispatcher);
+        std::vector<Error> refused;
+        std::vector<std::string> said;
+        capture.onError = [&](const Error& e) { refused.push_back(e); };
+        capture.onNotice = [&](const std::string& n) { said.push_back(n); };
+        f.exec("engine.start", R"({"backend":"dummy"})");
+        REQUIRE(capture.set(true));
+        const double at = f.exec("launch.clip", R"({"clip":")" + pad + R"("})")["beat"].asDouble();
+        const auto service = [&] { capture.service(); };
+        REQUIRE(
+            f.runUntil([&] { return f.playingBeat() >= at + 1; }, at, "the pad heard", service));
+        f.exec("engine.stop", "{}");
+        capture.service();  // commits the kept take
+        CHECK(refused.empty());
+        REQUIRE(said.size() == 1);
+        INFO(said[0]);
+        const bool says =
+            said[0].find(
+                "The audio on Keys was time-stretched as it played, so the committed take "
+                "will not sound exactly the same there.") != std::string::npos;
+        CHECK(says == pitch);
+        CHECK(said[0].find("launch.commit") == std::string::npos);  // no command names
+        CHECK(f.errors.empty());
+    }
+}
+
 TEST_CASE("launcher: the pane dims what a press would be refused for, as the engine answers") {
     // Step E: the pane no longer copies the engine's rule; it asks
     // EngineApp::launchRefusal and sceneLaunchRefusal, again whenever
-    // launchRefusalGeneration moves. After step D a plain audio clip launches
-    // under a pitch-keeping playrate; one read through a take chain (here a
-    // take envelope) is refused (launch.playrate), and so is the scene
-    // holding it. A frozen track's clips are refused (track.frozen), engine
-    // or not; a scene left with nothing to play answers launch.scene.
+    // launchRefusalGeneration moves. Audio clips launch under a pitch-keeping
+    // playrate, one read through a take chain (here a take envelope) too
+    // (ADR-0097, revision 2026-11-29). A frozen track's clips are refused
+    // (track.frozen), engine or not; a scene left with nothing to play
+    // answers launch.scene.
     LauncherFixture f;
     f.song();
     using model::Id;
@@ -2467,24 +2505,13 @@ TEST_CASE("launcher: the pane dims what a press would be refused for, as the eng
     // A rate that moves the pitch: every clip launches.
     f.exec("transport.playrate.set", R"({"rate":1.5})");
     CHECK(agreeWithEngine(f, "1.5 moving the pitch").empty());
-    // Keeping the pitch: the take-envelope clip and Intro's ▶ dim; the plain
-    // audio clip, the MIDI clips and the other scenes do not.
+    // Keeping the pitch: nothing dims, the take-envelope clip and its scene
+    // included.
     f.exec("transport.playrate.set", R"({"rate":1.5,"preserve_pitch":true})");
-    CHECK(agreeWithEngine(f, "1.5 keeping the pitch") == std::set<Id>{chained});
-    CHECK(f.view->launchRefusals().clips.at(chained) == "launch.playrate");
-    CHECK_FALSE(f.app->launchRefusal(pad));  // plain audio launches (step D)
-    CHECK(header.stats.refusedScenes == std::vector<Id>{id("sc_1")});
-    CHECK(f.view->launchRefusals().scenes.at(id("sc_1")) == "launch.playrate");
-    f.golden("launcher-refused-dark.png");
-    f.snapshot("launcher-refusals-playrate.png");
-    // Its ▶ still asks, and the refusal reaches the status line with the
-    // code the pane holds.
-    f.click(centre(views::LauncherPane::playZone(pane.cellRect(f.row("tr_3"), 0))));
-    REQUIRE(f.errors.size() == 1);
-    CHECK(f.errors.back().code == "launch.playrate");
-    // A MIDI clip's launches.
-    f.click(centre(views::LauncherPane::playZone(pane.cellRect(f.row("tr_1"), 0))));
-    CHECK(f.errors.size() == 1);
+    CHECK(agreeWithEngine(f, "1.5 keeping the pitch").empty());
+    CHECK_FALSE(f.app->launchRefusal(pad));
+    CHECK_FALSE(f.app->launchRefusal(chained));
+    CHECK(header.stats.refusedScenes.empty());
     // At 1 with the pitch still kept, and with it off: whatever the plan
     // then answers, the pane says the same; off, nothing dims.
     f.exec("transport.playrate.set", R"({"rate":1.0,"preserve_pitch":true})");
@@ -2536,14 +2563,15 @@ TEST_CASE("launcher: the pane dims what a press would be refused for, as the eng
     CHECK(f.view->launchRefusals().clips.at(fresh) == "track.frozen");
     CHECK(header.stats.refusedScenes == std::vector<Id>{id("sc_4")});
     CHECK(f.view->launchRefusals().scenes.at(id("sc_4")) == "launch.scene");
+    f.golden("launcher-refused-dark.png");
     f.click(centre(views::LauncherPane::playZone(pane.cellRect(f.row("tr_2"), 1))));
-    REQUIRE(f.errors.size() == 2);
+    REQUIRE(f.errors.size() == 1);
     CHECK(f.errors.back().code == "track.frozen");
     // Outro's dimmed ▶ still asks, and launch.scene's refusal reaches the
     // status line.
     const ui::Rect outro = header.sceneRect(3);
     f.click({outro.x + 8, outro.y + outro.h / 2});
-    REQUIRE(f.errors.size() == 3);
+    REQUIRE(f.errors.size() == 2);
     CHECK(f.errors.back().code == "launch.scene");
     // Once the print's plan is published the answers are the same.
     const auto start = std::chrono::steady_clock::now();
@@ -2621,10 +2649,9 @@ TEST_CASE("launcher: every refusal code dims its clip as a muted one; the set co
     using model::Id;
     const auto id = [](const char* text) { return *Id::parse(text); };
     views::LaunchRefusals refusals;
-    refusals.clips = {{id("cl_1"), "launch.memory"},
-                      {id("cl_2"), "track.frozen"},
-                      {id("cl_3"), "launch.playrate"}};
-    refusals.scenes = {{id("sc_2"), "launch.playrate"}};
+    refusals.clips = {
+        {id("cl_1"), "launch.memory"}, {id("cl_2"), "track.frozen"}, {id("cl_3"), "launch.clip"}};
+    refusals.scenes = {{id("sc_2"), "launch.clip"}};
     f.view->setLaunchRefusals(refusals);
     f.root->damageAll();
     f.root->frame(false);

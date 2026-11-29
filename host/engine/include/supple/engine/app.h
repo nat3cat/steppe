@@ -530,7 +530,7 @@ class EngineApp : public cmd::Host {
     }
     // What launch.clip on `clip` would refuse it for now, for the clip itself
     // (step E): track.frozen (the command's own check, engine or not), else
-    // the engine's (launch.playrate, launch.memory, launch.clip;
+    // the engine's (launch.memory, launch.clip;
     // Engine::launchRefusal). nullopt when it would not; transport-state
     // refusals (engine.stopped, launch.later, launch.queue) are not
     // reported. Model thread.

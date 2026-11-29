@@ -3449,7 +3449,11 @@ same heights, scroll and colours.
   the `context.mismatch` warning) says so there as laying does: "Committed:
   Root is laid as written: its key D minor differs from C minor at bar 1"
   (`views::followNotice` with `launch.commit`, through
-  `CaptureControl::onNotice`).
+  `CaptureControl::onNotice`). A commit whose answer lists `stretched`
+  tracks (audio played under a pitch-keeping playrate) adds "The audio on
+  Keys was time-stretched as it played, so the committed take will not
+  sound exactly the same there." with the tracks' names (ADR-0097,
+  revision 2026-11-29; test_launcher.cpp).
 - **After a commit made while stopped** (at stop, or the cell turned off
   while stopped) every track returns to the arrangement where playing
   starts (`launch.arrangement`), so play plays the take just committed, not
@@ -3638,17 +3642,14 @@ same heights, scroll and colours.
   the engine answers it (`EngineApp::launchRefusal`, `sceneLaunchRefusal`; the
   app hands the views a `views::LaunchRefusals`): a clip as a muted clip is
   dimmed, a scene's ▶ in quiet ink at the same 0.45. A clip is refused when
-  its track is frozen (`track.frozen`, with the engine running or not), when
-  it is an audio clip with take FX or a take envelope and the latest published
-  plan keeps the pitch, under a pitch-keeping master playrate or a MIDI-clock
-  chase (`launch.playrate`; other clips launch under any playrate), when its
+  its track is frozen (`track.frozen`, with the engine running or not), when its
   audio did not fit the prepared-audio budget (`launch.memory`), or while the
   latest published plan does not hold it yet (`launch.clip`: a clip just added
   waits there while audio is prepared, which holds every load). A scene's ▶ is
   dimmed when `launch.scene` would refuse: nothing it holds can play, frozen
   tracks' and memory-skipped clips left out as the command leaves them out
   (`launch.scene`), or a clip it would launch with the rest is refused
-  (`launch.playrate`, `launch.clip`); a scene holding one memory-skipped clip
+  (`launch.clip`); a scene holding one memory-skipped clip
   launches the rest, so its ▶ stays bright and only that clip dims. Refusals
   that depend on the transport (no engine running, a relocation, a full queue)
   are not shown. While the pane is shown the app asks again, every clip and
@@ -3877,13 +3878,12 @@ and the inspector's, the piano roll's and `edit.delete`'s in their suites).
   and the scenes whose ▶ is dimmed are exactly those
   `EngineApp::launchRefusal` and `sceneLaunchRefusal` refuse, by the code the
   view holds. Stopped, running, and at a rate that moves the pitch nothing
-  dims; keeping the pitch, the take-envelope audio clip and its scene's ▶ dim
-  and the plain audio clip does not (golden `launcher-refused-dark.png`), its
-  ▶ click is refused with `launch.playrate` while a MIDI clip's launches; a
+  dims, nor keeping the pitch, where a plain audio clip and one with a take
+  envelope both launch, as does a MIDI clip; a
   clip with new audio just added dims with `launch.clip`, and the scene
   holding only it, until its audio is prepared and loaded; a frozen track's
   clips dim with `track.frozen` from the edit on and a scene left with nothing
-  to play with `launch.scene`, whose dimmed ▶ click is refused with
+  to play with `launch.scene` (golden `launcher-refused-dark.png`), whose dimmed ▶ click is refused with
   `launch.scene`, and stopped the frozen clips stay dimmed while no scene
   does. A clip whose audio did not fit dims alone with `launch.memory` while
   its scene's ▶ stays bright and launches the rest; any code set on the view

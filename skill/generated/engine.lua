@@ -1163,6 +1163,7 @@ q = nil
 ---@field items string[]
 ---@field sections table[]
 ---@field mismatches? table[] Each launched stretch of a MIDI clip copied under a key that is not the clip's, as its context.mismatch warning says it.
+---@field stretched? string[] The tracks where it laid launched audio or cut arrangement audio played under a master playrate that kept the pitch, as its launch.commit.stretched warning says: those items do not play it back bit for bit.
 ---@field from number
 ---@field to number The capture's end, or later where a clip still fading out at it plays out to its pass's end.
 ---@field warnings? table[]

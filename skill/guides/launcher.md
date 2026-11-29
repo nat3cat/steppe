@@ -159,15 +159,14 @@ make bars short.
 A frozen track plays its print: `launch.clip` refuses it (`track.frozen`) and
 `launch.scene` skips it with a warning. `launch.stop` on a track with no clips is
 `launch.track`; `launch.scene` on a scene nothing can play is `launch.scene`. A
-master playrate (`transport.playrate.set`) does not stop launches, but while it keeps the pitch an audio clip's
-launch is refused (`launch.playrate`). `launch.capture` runs in song time under a playrate,
+master playrate (`transport.playrate.set`) does not stop launches; while it keeps the pitch an audio clip is
+time-stretched (take FX then process the stretched audio) and its launch lands about 61 ms ahead, plus the take FX
+latency, at least. `launch.capture` runs in song time under a playrate,
 through rate edits: the committed arrangement plays the same song positions, not the same
-durations, at another rate. It is refused while a launched audio clip plays and the playrate
-keeps the pitch (stop that clip first), and a playrate that starts keeping the pitch then ends
-a running capture with a warning naming the clip. While the pitch is kept, a launch that takes
-a track off its arrangement, or back to it, where that arrangement holds audio ends the capture
-on the launch's boundary (the launch is not in it), with a warning naming the track; MIDI
-launches on other tracks are captured. A switch's 5 ms crossfade is 5 ms of song
+durations, at another rate. While the pitch is kept it runs over launched audio clips and
+switches that cut arrangement audio too: `render.mix {performance: "captured", as_heard: true}`
+is what played, bit for bit, but `launch.commit` warns `launch.commit.stretched` (its answer's
+`stretched` lists the tracks): the committed items do not play that stretched audio back exactly. A switch's 5 ms crossfade is 5 ms of song
 (240 samples at 48 kHz): under a playrate you hear it as 5 ms divided by the rate. Under a
 playrate the commit also differs from what you heard in the first and last 128 song samples
 of the capture (under 3 ms at 48 kHz), by up to the level of the audio there: the commit
