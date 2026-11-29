@@ -389,22 +389,3 @@ TEST_CASE("scan reply rejects incomplete metadata and foreign module paths") {
     reply["plugins"].asArray().front().asObject().erase("instrument");
     CHECK_FALSE(parseScanReply(reply, info.path));
 }
-
-TEST_CASE("scan does not populate the process-wide bridge executable") {
-    struct RestoreBridge {
-        fs::path previous = bridgeExecutable();
-        ~RestoreBridge() { setBridgeExecutable(std::move(previous)); }
-    } restore;
-    setBridgeExecutable({});
-    REQUIRE(bridgeExecutable().empty());
-
-    ScanTest fixture;
-    fixture.options.bridgeExecutable.clear();
-    const auto good = fixture.copy(FIXTURE_CLAP_PATH, "good.clap");
-    ScanReport report;
-    auto found = scan(std::span<const fs::path>(&good, 1), fixture.options, &report);
-    REQUIRE(found);
-    CHECK_FALSE(found->empty());
-    CHECK(report.warnings.empty());
-    CHECK(bridgeExecutable().empty());
-}

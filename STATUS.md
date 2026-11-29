@@ -458,10 +458,11 @@ instructions are in `docs/guides/installing.md`.
       those epochs as the class "loop-change gap"); likewise, a launch
       boundary inside a new epoch's first rendered block is given up at
       once (nothing is rendered there for the callback to play while the
-      renderer would hold), so the anticipative executor places it a bar
-      late (counted and documented in `docs/specs/engine.md`); the renderer
-      re-rendering from a late launch's frame, or a loop change carrying
-      the callback's position, would close it; open, not traced: under a
+      renderer would hold), so the anticipative executor places it at the
+      next boundary after the renderer's frontier (counted and documented
+      in `docs/specs/engine.md`); re-rendering from a late launch's frame
+      would close both; a loop change carrying the callback's position,
+      the first; open, not traced: under a
       rate envelope, a clip launched after a seek reads up to about 1e-7
       off its offline replay from that seek (both executors alike, with or
       without a launch taken back); the GUI's as-heard line words
