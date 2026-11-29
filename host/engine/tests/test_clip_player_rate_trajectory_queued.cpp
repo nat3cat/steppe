@@ -145,10 +145,14 @@ TEST_CASE("turning preserve pitch on just after a launch in a later loop cycle" 
     // at one quantum the switch may land in the adoption's own slice and
     // not reach the carry's tape branch at all. The carried cycle itself is
     // checked at plan level (test_clip_player_rate_trajectory.cpp).
+    // The renderer settles before each edit: S follows the frontier the
+    // edit finds, and one still catching up (the machine loaded) moved S of
+    // one cycle by a rate quantum and failed the comparison (Linux CI).
     for (const std::int64_t after : {115, 500})
         for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
             INFO("S about " << after << " after the switch, anticipative " << options.anticipative);
             ChangeRun runs[2];
+            std::int64_t S[2] = {};
             for (const int cycle : {0, 1}) {
                 Project p;
                 twoTracks(p);
@@ -163,7 +167,9 @@ TEST_CASE("turning preserve pitch on just after a launch in a later loop cycle" 
                 p.run("launch.clip", R"({"clip": "cl_2"})");  // bar 2 of this cycle
                 const std::int64_t edit = offset + 128000 + after - 9601;
                 live.until(edit);
+                live.settle();
                 p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
+                S[cycle] = preparedSwitchForTests(*p.app->engine()) - offset;
                 for (std::int64_t f = edit + 1024; f < offset + 200000; f += 1024) {
                     live.until(f);
                     p.app->engine()->service();
@@ -176,6 +182,7 @@ TEST_CASE("turning preserve pitch on just after a launch in a later loop cycle" 
                 CHECK(log.back().runningFrame == offset + 128000);
             }
             REQUIRE(runs[0].latency == runs[1].latency);
+            REQUIRE(S[0] == S[1]);  // the same switch, a loop apart
             double worst = 0;
             for (std::int64_t k = 120000; k < 190000; ++k) {
                 const auto i0 = static_cast<std::size_t>(k + runs[0].latency);

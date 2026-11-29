@@ -254,8 +254,14 @@ struct Sequence {
         if (cycles <= 0) return;
         if (anticipative && lateLeave) {
             for (std::int64_t i = 0; i < cycles; ++i) {
-                while (!engine.awaitRendered(4096)) {
-                }
+                // Settled before each cycle, so whether the renderer holds
+                // for the late leave yet is decided by the play position,
+                // not by how far a loaded machine let it get: waiting only
+                // for 4096 frames ahead, a renderer still short of the hold
+                // read as not held, the seeded timing draw it would take was
+                // skipped, and every later timing choice moved (seed 10's
+                // repeat on macOS CI).
+                settle();
                 if (lateLeave && EngineTestAccess::rendererLaunchHeld(engine)) {
                     // Released, it settles and renders, or holds again until
                     // the callback's next cycle: waited for before that cycle
@@ -272,8 +278,7 @@ struct Sequence {
                         lateLeave = false;
                         note("late settles");
                     }
-                    while (!engine.awaitRendered(4096)) {
-                    }
+                    settle();
                 }
                 // A play start the renderer held for: the callback waits for
                 // its pre-roll, so the epoch is heard a cycle later.
