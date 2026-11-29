@@ -2806,10 +2806,14 @@ std::uint64_t Engine::relocate(std::uint64_t previous) {
     // 2026-11-26): the frames heard there are final once the callback has
     // entered the new epoch, so it waits for that here on a seek as well
     // (bounded, as for a pause below); a manual backend's callback runs only
-    // when its caller says, so its count is final already.
+    // when its caller says, so its count is final already. Only its own
+    // nodes: on a split plan the live ones are the callback's, which writes
+    // their records as it adopts a plan (carryLaunchUndos), and the renderer
+    // takes back only its own (takeBackNodes, class 0).
     const bool undos =
-        plan_ && std::any_of(plan_->nodes.begin(), plan_->nodes.end(),
-                             [](const detail::Node& n) { return n.launchUndoCount > 0; });
+        plan_ && std::any_of(plan_->nodes.begin(), plan_->nodes.end(), [&](const detail::Node& n) {
+            return (!plan_->split || !n.live) && n.launchUndoCount > 0;
+        });
     if (t.seekSeq != seekSeen_) {
         seekSeen_ = t.seekSeq;
         pos_ = t.seekSample;
