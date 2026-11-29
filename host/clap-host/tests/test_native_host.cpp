@@ -91,3 +91,25 @@ TEST_CASE("native VST3 bundle scanning is supervised and cached") {
     REQUIRE(scan(std::span<const fs::path>(&module, 1), options, &report));
     CHECK(report.cachedModules == 1);
 }
+TEST_CASE("scan does not populate the process-wide bridge executable") {
+    struct RestoreBridge {
+        fs::path previous = bridgeExecutable();
+        ~RestoreBridge() { setBridgeExecutable(std::move(previous)); }
+    } restore;
+    setBridgeExecutable({});
+    REQUIRE(bridgeExecutable().empty());
+
+    WorkDir work("supple-scan-no-bridge-mutation");
+    const fs::path module = SCAN_GOOD_PATH;
+    ScanOptions options;
+    options.cacheDirectory = work.path / "cache";
+    options.superviseAll = true;
+    options.timeoutMs = 120000;
+    ScanReport report;
+    auto result = scan(std::span<const fs::path>(&module, 1), options, &report);
+    REQUIRE(result);
+    CHECK(result->size() == 1);
+    CHECK(report.warnings.empty());
+    CHECK(report.failures.empty());
+    CHECK(bridgeExecutable().empty());
+}

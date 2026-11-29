@@ -887,11 +887,13 @@ and %LOCALAPPDATA%/Programs/Common/{CLAP,VST3} on Windows. Empty environment
 entries are ignored. Scan cache roots use paths::cache() plus the product slug.
 
 The standalone `<slug>-scanner --scan <module>` speaks the existing canonical
-scan JSON schema and keeps plugin stdout off the reply stream. Linux retains
-the bridge's existing scan mode by default; other platforms locate the scanner
-in the same build-tree/sibling locations. Windows executable discovery appends
-`.exe` to the bridge/scanner name. ScanOptions::bridgeExecutable can
-explicitly select either executable. Missing-helper messages and hints name
+scan JSON schema and keeps plugin stdout off the reply stream. `scan()`
+selects its helper in order: an explicit `ScanOptions::bridgeExecutable` if
+given, else the process's `bridgeExecutable()` when already set, else the
+platform helper (`<slug>-bridge` on Linux, `<slug>-scanner` on macOS and
+Windows) found in the sibling/build-tree locations, without mutating
+`bridgeExecutable()`. Windows executable discovery appends `.exe` to the
+bridge/scanner name. Missing-helper messages and hints name
 the bridge on Linux and the standalone scanner on other platforms; the
 compatibility error path remains `/bridge`. Missing scanner behavior and supervised
 background requirements are unchanged. ChildProcess::spawn(executable, args)
