@@ -142,7 +142,12 @@ a structural edit while the preceding plan remains prepared.
   `delay = S(v) + b - S(u) - a`. Pre-FX taps have offset zero, other main
   taps and auxiliary source channels use the source chain latency. Key
   destinations use `stage.before`; main sums and auxiliary destinations use
-  zero. Each auxiliary link participates separately. Padding remains on
+  zero. Each auxiliary link participates separately. A modulation edge's
+  destination offset (§1.4.1) can be negative: for a mixer target in a chain
+  of under 32 samples, and for a take-chain stage, whose chain runs ahead of
+  the track. The same two formulas hold. The edge sets a minimum on the
+  target's forward arrival: the source's arrival plus `a` less `b`. The
+  delay stays non-negative. Padding remains on
   shorter fan-out paths; independent sources arrive at a sum aligned without
   padding the faster source. Parallel FX retain their internal alignment.
 - The same main-master anchor is used in realtime and offline plans. Nodes
@@ -301,7 +306,8 @@ until it is released.
 - **Edges.** Every route, enabled or not, is an edge from its source rack's
   node to the node that applies its target; `enabled` only zeroes its
   contribution (ADR-0096, amendment M-l). That is the track for an FX in a chain
-  and for a track's mixer targets; for a send's level it is the node that
+  or in a take's chain (the track that holds the take's item or clip; M5,
+  below) and for a track's mixer targets; for a send's level it is the node that
   applies the level (the source strip, or the rack for a rack send). The
   edge orders the source first in `topoOrder`, is a dependency in both
   executors' schedules, and joins the latency solve (§1.3) as a sidechain
@@ -311,7 +317,15 @@ until it is released.
   - its `before` is the chain latency ahead of the target stage: 0 for an
     input-chain stage, which is outside compensation; for a mixer target
     the whole chain less one grid interval (32 frames), since it reads one
-    interval ahead;
+    interval ahead. In a chain of under 32 samples that `before` is
+    negative, and the track waits for the difference where it has no other
+    read-ahead (shipped since M1).
+    - In a project without latency, a fader route adds up to 32 samples plus
+      the tap. It adds them to the plan's output latency when its path is
+      the longest, and the user meets them in the heard position, sync and
+      MIDI clock lead, and record alignment.
+    - A disabled or inert route costs the same, since every route is an
+      edge (M-l);
   - it carries a delay line of held values sized by that compensation, so
     the value the rack computed for timeline sample t reaches the target as
     the target plays t;
@@ -321,6 +335,194 @@ until it is released.
   A late source path delays the target as a sidechain does. Cycles are
   refused at edit time (`modulation.cycle`); self-modulation is not
   supported.
+- **Take FX targets (M5, ADR-0096 amended 2026-11-25, round 187; built
+  2026-11-26).** A route into an FX of a take's chain is an
+  edge into the track that holds the take's item or clip.
+  - **Order.** `model::modulationTargetNode`, and with it `topoOrder`, maps
+    a take FX to that track. The solve's induction needs the node indices
+    in topological order with every modulation edge counted (plan.cpp, the
+    forward and reverse passes).
+  - **`ModEdge`.** It names its chain (`takeChain`, an index into
+    `Node::takeChains`, found by the take's id) and the stage in it
+    (`takeStage`). `prepare` binds the CLAP id and the `mods` slots or the
+    lane (M4) on that stage, as on a chain stage.
+  - **A take the plan does not play.** When the plan compiles no chain for
+    the take (an inactive take, an item the plan leaves out), the edge
+    keeps `takeChain` −1. It compiles like an inert route: no values
+    buffer and no delay, `before` 0. It stays an edge for order and
+    liveness, and it sends nothing.
+    - `modulation.list` says so: `inert: "take"`, decided by
+      `model::takeFxPlays`, which holds when the take is its item's active
+      take and the item is not muted, or its clip's active take (a muted
+      clip's chain still compiles). That is the rule the plan compiles take
+      chains by. `take` comes before the other reasons, since the plan binds
+      nothing there. What the plan adds at run time (a recording master's
+      lane mute or silence, a render without launches) is not reported.
+    - A comp: `take.comp` splits the item into pieces that each hold a copy
+      of every take, and each copy keeps its routes. A take that plays in
+      only some pieces is played there: its copies' routes are live in
+      those pieces and `take` in the others, each route answering for the
+      piece that holds it.
+  - **A render without launches.** `dropClipChains` erases the clip chains
+    after compile (offline.cpp). It sets the `takeChain` of their edges to
+    −1 as well, so those edges are treated as above. Item chains come
+    before clip chains in the vector, so their indices survive the drop.
+  - **Its `before`.** A take chain runs ahead of the track: an item's chain
+    by its own latency (`TakeChain::latency`), a clip's chain by the node's
+    `launchLead`. Stage k of the chain therefore processes timeline sample
+    t where the track's input plays t − (lead − before_k).
+    - The edge's `before` is `itemShift − S + before_k − lead`.
+    - `itemShift − S` is 0 on a channel. On a master it is the chain's
+      latency, because a master's items play after its chain. Masters hold
+      no clips.
+    - The `before` is negative for a channel's items and for clips. It may
+      be positive for a master's items, so the code asserts nothing about
+      its sign.
+  - **The solve.** §1.3's formulas take this `before` unchanged. The
+    target's forward arrival must be at least the source's arrival plus the
+    tap less `before`.
+    - Where the track has less read-ahead than that, it waits for its
+      source: by at most the lead plus the tap beyond the source's own
+      arrival. A late source path does the same (above).
+    - A negative `before` is not new to the solve. A mixer target's is
+      negative under 32 samples of chain latency.
+  - **A new cause of latency change (R7).** While a take FX is modulated,
+    activating a take, muting an item, or moving an item into or out of
+    the plan changes the solve: the edge's `before` moves between 0 and the
+    stage's value.
+    - The plan's output latency can then move, and the swap re-anchors the
+      affected paths with its crossfade, as any latency change does.
+    - Today none of those edits changes the solve.
+  - **Entry, one grid interval early (F1).** Stages are sent their
+    modulation only at grid points. So a take chain is entered, and its
+    stages reset, at least one grid interval (32 frames) before its input
+    reaches the item or clip.
+    - **Why.** The grid point at or before the onset then always falls
+      inside a block the chain runs. Its sum reaches the onset at any block
+      size, in both executors.
+    - **A stage that smooths.** The value at the onset is exact at any
+      block size, but the grid values before it are sent from the entry,
+      which falls on a block boundary. So a stage with memory (parameter
+      smoothing) gives an output after the onset that depends on the block
+      size, and after an off-grid loop wrap on the pass's alignment; live
+      equals offline at the same alignment (review round 193, measured with
+      a gain smoothed over 64 frames). So the tests stay on the memoryless
+      gain. A switch's entry (G1) is proved by red runs: the audio and the
+      MIDI switch tests in test_clip_player_modulation.cpp fail without the
+      live preenter (review round 195). The early entry after a wrap (S2)
+      is covered, not proved by a red run (STATUS).
+    - **Item chains.** Every branch where `processTake` decides that the
+      chain meets its item (unity, the early wrap, the playrate path)
+      widens the input end by `kAutomationStep`.
+      - This holds for every item chain, modulated or not. So it moves
+        every item chain's reset up to one block earlier.
+      - Plug-ins whose state runs free from their reset (an LFO's phase)
+        may render differently in existing projects, and goldens may move.
+        That state depended on the block size before as well, so this is
+        not a regression.
+    - **Modulated clip chain.** A node has one when any route edge reaches
+      a stage of one of its clip chains: enabled, disabled or inert (every
+      route is an edge, M-l). The compile decides it.
+      - An edit that changes this changes the node's `launchEarly`.
+      - A committed launch whose new early frame has already passed is
+        voided and placed again, by the existing path. So such an edit can
+        move a launch already placed.
+    - **Clip chains: two switches (round 188 G1).** On a node with a
+      modulated clip chain, a launch is known to the node
+      `launchLead + kAutomationStep` frames before it applies.
+      - At that point only the incoming clip's chain is entered (activated
+        and reset), and it runs on silence. It is in a third state,
+        entered, beside playing and inactive (`processClipChain`
+        otherwise deactivates a chain that has no input and is not heard).
+      - The input switch, `launchNext`, stays at `launchLead` before the
+        switch, as now. So an outgoing MIDI clip still ends its notes at
+        the switch, and a relaunched audio clip plays on to it.
+      - A chain already active, such as the relaunch of the playing clip,
+        is not entered again.
+      - The replay has the same two switches, the entry and the input
+        switch, at the same frames.
+      - Like `launchNext`, the entry is one slot per node. Launches closer
+        together than the early window overwrite it as they overwrite
+        `launchNext` (an existing rule). The window is 32 frames wider.
+    - **What it costs.** `launchEarly` is the larger of
+      `launchLead + kAutomationStep` and the warm-up, and placement keeps
+      that much room before the switch.
+      - On such a node an unquantized launch applies up to 32 frames later
+        than it would otherwise.
+      - A quantized launch pressed within 32 frames more before its
+        boundary takes the next boundary: the last
+        `launchLead + 32 + block` frames instead of the last
+        `launchLead + block`.
+      - The replay places launches the same way, so real time equals the
+        replay and `as_heard` is unchanged.
+    - **Locates.** A locate (play, a seek) enters at the locate, as a play
+      start does, and both runs start there.
+    - **Take FX lanes.** The same early entry makes their first value
+      independent of the block size. Before M5 they sent the curve at
+      frame 0 of a block-dependent entry block.
+  - **The delay.** It runs every block at the node (`processNode` step 0),
+    whether or not the take chain runs, so the values stay
+    timeline-aligned for a chain that is entered.
+  - **Delivery.** `processTake` and `processClipChain` call
+    `modulateStage` for each of their stages after the stage's automation.
+    It runs on the node's absolute grid, the same grid and origin as the
+    track's chain.
+    - A chain that does not run in a block is sent nothing, and its memo
+      goes stale.
+    - At entry `reset()` moves `modulationEpoch()`, so the first grid point
+      sends every modulated parameter.
+    - Bridged plug-ins get the bridge's event cap (`kBridgeBlockEvents`) as
+      on a chain stage.
+  - **Lanes (M4).** A take FX lane bound to a route sends its summed value
+    at its usual points. On a clip those are in clip time (§1.4.2, C2), and
+    the 32-frame points follow the node's grid.
+  - **Under a master playrate.** The lead, `before_k` and the delay are in
+    device frames, as for a chain stage.
+  - **The code's steps (S3).** Nothing new runs on the audio path: the
+    edge is compiled into the plan and bound at prepare, and the per-block
+    work is the existing delay and `modulateStage`. Today's code does not
+    reach take-chain stages, so M5 changes:
+    - **The model.** `modulationTargetNode`, `trackOfChainFx` (or a
+      `trackOfTakeFx` beside it) and the checker's range, plus
+      `strandedModulations` and `dropUnplayableModulations`.
+    - **The compile.** The plan's edge compile finds `takeChain` and
+      `takeStage`; `dropClipChains` resets them (above).
+    - **R1, memo slots.** `bindModulation` scans take chains for the
+      parameters the pool remembers as modulated. Without that, removing
+      a take FX's last route never sends its 0.
+    - **R2, event room.** The take-chain stages' event reservation adds
+      `st.modEvents`, as the chain and input-chain stages' does.
+    - **R3, M4 lanes.** Both take-chain `automateStage` calls pass the plan
+      (`&p`), so a lane bound to a route reads its sum.
+    - **R4, carrying across tracks.** `carryMoved` matches take-chain
+      stages by instance across nodes, so a take moved to another track
+      while playing keeps its memo, and sends the 0 of a route removed in
+      the same swap.
+    - **R5.** The `takeChain` index after `dropClipChains` (above).
+    - **R6, cost.** Every edge's delay runs every block, and copies
+      multiply routes with the same Mod Out input and delay length. A
+      route into a take the plan does not play costs no delay (above).
+      Sharing a delay line between edges with the same (Mod Out, input,
+      length) is allowed, and is not required.
+  - **The step's tests.** Besides the plan's alignment and the render
+    tests:
+    - an item whose onset falls between a block start and the next grid
+      point, played from a position off the 32 grid: real time at 128 and
+      512 equals the offline render, in both executors (F1, S1);
+    - the same for a clip chain coming in;
+    - on a node with a modulated clip chain, a MIDI clip switch and an
+      audio relaunch equal the same launches without the route, apart from
+      the modulated parameter (G1);
+    - a loop with a latent take chain whose lead exceeds the track's
+      read-ahead, with the route on a stage k > 0, across the early wrap
+      (S2);
+    - a mixer target's alignment in a chain of under 32 samples. This is
+      coverage of shipped behaviour, so it cannot fail first;
+    - one test per bake: all four are exact (none is refused).
+  - **What it costs.** Modulating a take FX can add up to its chain's lead,
+    beyond the source's arrival, to its track's arrival, and only where the
+    track lacks that much read-ahead. The added cost reaches the plan's
+    output latency only when this path is the longest.
 - **Liveness.** A modulation edge propagates liveness both ways, like a MIDI
   edge (§2.1): a live source makes its target live, and a live target pulls
   its source live. A route's source and target therefore always share an
@@ -332,6 +534,34 @@ until it is released.
   the same frame: the sum of its routes' signal × depth × the parameter's
   CLAP range, a disabled route adding 0. An event is sent only when the
   value differs from the memo of the last one sent.
+  - **A run's first frame** (an offline render's first block, a locate: a
+    seek, a play start, or any new transport epoch, a pause or a loop
+    change included, in either executor), on the grid or not, also sends every modulated
+    parameter, the memo made stale there. Its sum there is its routes'
+    values at that frame, which a locate starts afresh: the rack restarts
+    its Mod Outs at 0, held up to their first grid point, and the route's
+    delay is cleared. So the frames up to the first grid point hold what an
+    offline render from there holds, never what the plug-in was sent
+    before the locate, which a plug-in may keep across its reset (up to 31
+    frames once differed after a seek off the grid; round 208 F2). A loop
+    wrap sends every modulated parameter at its first frame too, but it
+    starts nothing afresh: the rack keeps its modules' state and the
+    routes' delays carry on (rack.md §6), so it resends the sums carried
+    over the wrap, which a plug-in already holds, and what follows is the
+    loop going on, not an offline render from the loop start (which
+    differs there up to the first grid point; round 210 F2). A
+    handoff between executors and a plan's adoption continue the run on
+    the grid: a route an edit adds while playing first sends at the next
+    grid point, as does a stage that first processes or first has a route
+    after its run's first block (it once sent at the first frame of the
+    block the plan arrived in; round 210 F1), and an input chain that
+    first runs then, its track armed while playing (round 212 F1). A
+    node's take chains start a run with its own chains, and one that does
+    not run in a block (its clip not playing, its item not yet reached)
+    consumes the run's start, so it first sends on the grid: an item's
+    chain, entered one grid interval before its onset (M5, F1), is sent
+    the grid point before the onset, live and offline alike (review round
+    213 at the take-fx merge).
   - The memo is carried across compiles by (fx, param), like `carryMix`
     (§1.6): a stage's slots are matched by instance and CLAP id. A
     parameter that the new plan no longer modulates is sent one 0 at its
@@ -349,9 +579,9 @@ until it is released.
     reset (a seek, a play start), a changed instance, and a patch or state
     applied to the instance: `host::Instance::modulationEpoch()` counts
     `activate()`, `reset()`, `setPatch()` and `loadState()` (`resets()`
-    keeps counting `reset()` alone). The next grid point then sends the
-    current sum of every modulated parameter and 0 to every other parameter
-    the memo lists, and drops those. A stage that does not process this
+    keeps counting `reset()` alone). The run's first frame or the next
+    grid point then sends the current sum of every modulated parameter and
+    0 to every other parameter the memo lists, and drops those. A stage that does not process this
     block (a compensated bypass, not owned, not processing) is sent nothing
     and its memo goes stale.
   - The route's delay runs every block at the target node, and a locate
@@ -464,7 +694,9 @@ until it is released.
   which the one-interval lookahead above delivers early, and the offset at
   each frame is linear between the interval's start and end. A rack the
   other executor still owns holds the end. The interpolation is carried by
-  target across plan swaps and starts at 0 after a locate, with the delays.
+  target across plan swaps and starts at 0 after a locate, with the delays,
+  in either executor's locate (the in-callback seek once kept both up to
+  the first grid point; round 208 F2).
   The base (automation, else the fader's value) plus the offset is clamped
   per sample to the target's range (volume up to 12 dB, a level at −inf
   stays −inf; pan and width −100..100), before VCAs and the gain ramps; a
@@ -473,9 +705,9 @@ until it is released.
 
 Renders stay deterministic and real time equals offline at any block size,
 in both executors and through the bridge: every grid point and delay is a
-function of the stage's absolute position, a reset makes the memo stale so
-the first grid point after it sends every modulated parameter, and racks
-restart their modules at every locate (rack.md §6).
+function of the stage's absolute position, a locate makes the memo stale
+and its first frame sends every modulated parameter, and racks restart
+their modules at every locate (rack.md §6).
 
 ### 1.4.2 Clip launcher (ADR-0097)
 
@@ -486,8 +718,14 @@ the same.*
   clip of a channel is compiled into the channel's node as a *clip
   player*. An audio clip's player holds the take's prepared buffer, as an
   item's does. A MIDI clip's holds its notes, sorted by their beat within
-  the content. A launch never compiles. A frozen track's node compiles no
-  players: it has no chain or note stage and plays its print.
+  the content. Each event (a note or a control) plays once, at the
+  sample its song beat rounds to, pass after pass from the anchor's beat,
+  in whichever block holds that sample, and none before the anchor's
+  sample until a wrap or a seek (below): a note at the clip's start
+  sounds at the anchor even where the boundary rounds up to it, and an
+  event just before a block's edge sounds in the next block (review
+  rounds 195 F1 and 197). A launch never compiles. A frozen track's node compiles no players: it has no chain or
+  note stage and plays its print.
 - **What a track plays is transport state,** the node's *launch state*:
   `arrangement`, `clip` (with the clip's player and anchor), `held` (a
   `once` clip past its length) or `stopped`. Plans carry it across swaps
@@ -563,7 +801,16 @@ the same.*
     takes the song there; from then on it plays by its phase wherever the
     song is. A wrap or a seek also ends a switch's crossfade.
   - Seeks and wraps use the same formulas, so clips stay on the grid and
-    a performance replays exactly from its log.
+    a performance replays exactly from its log. A render (a replay)
+    begins as a relocation: each track's first entry at its first frame,
+    when anchored before or after the render's start, is what was carried
+    there and plays by its phase from that frame with no crossfade, as the
+    relocation did live (a loop clip a seek back carried before its anchor
+    too: fault A; one carried inside a crossfade: fault B). A one-shot
+    anchored after the start stays silent until its anchor and takes no
+    crossfade there (it once took a false 240-frame one). An entry
+    anchored at the start is a launch there and crossfades from what came
+    before it, the track's carried entry or, with none, the arrangement.
 - **Switching (L-d, B5).** Leaving the arrangement or a clip ends what
   was left's sounding notes at the switch sample. An audio clip laid one
   item per period (`clipLaysAsOneItem` false) that fades out reads on in
@@ -668,6 +915,194 @@ the same.*
   the engine's life, since its tracks' entries may be stale (round 178
   F4: which launch was lost cannot be told exactly, so none is
   restored). A new engine (Restart audio) starts clean.
+  **A launch applied but not heard is taken back** (ADR-0097, revision
+  2026-11-26, review round 192 F6). The anticipative renderer applies a
+  launch in the frames it renders ahead, up to its render-ahead span
+  before the listener, and the in-callback executor applies a launch's
+  early half (prelaunch, prewarm, a modulated clip chain's entry) before
+  its switch. A pause or a seek that ends the epoch before the switch is
+  heard leaves that work unheard:
+  - **Heard** means handed to the device callback, not the output latency
+    later. Where hearing ended in an epoch is one value, the callback's: it
+    publishes it as it leaves the epoch (the stream it had played; 0 for an
+    epoch it skipped) in a ring of 64 epochs (`heardEnds_`, each entry
+    stored with its epoch number and checked on read, so a reused entry
+    never reads as another epoch's).
+  - **A verdict is made once and stored; nothing is judged twice** (round
+    203 F1). As the callback leaves an epoch it first writes each applied
+    slot's verdict (`LaunchSlot::verdict`: heard when its key is below the
+    end; unheard in an epoch it skipped), then publishes the end. Each
+    executor takes back at its own leave of the epoch, by those verdicts:
+    the callback there and then, the renderer in `relocate` after waiting
+    for the callback to see the new epoch (a manual backend's callback runs
+    only when told, so what it consumed is final there). If the wait times
+    out, the renderer applies and takes back nothing until the verdicts are
+    in (`settleLeave`); what it renders meanwhile may still hold an unheard
+    switch, so a capture in the epoch it went on in that began before it
+    settled, over frames it rendered so, is not as heard
+    (`launch_unsettled`, round 203 F2; marked as those frames are rendered,
+    round 209, and fixed on the capture as it is placed, so a later epoch's
+    leave cannot take it back: round 225), and so is one running across
+    the leave, pending or placed.
+    It never renders past a launch of the epoch it goes on in that it has
+    not switched (round 209): before such a launch's first frame on its
+    targets (early halves included) it holds, and the callback's next
+    cycle, which publishes the end it waits for, wakes it to settle and
+    switch the launch at its frame. At a play start the callback is
+    waiting for its pre-roll meanwhile, so the start is one period later
+    and nothing is missed: a launch placed while stopped sounds from the
+    play start on both executors, is logged there, and a capture from
+    there is as heard. Should a hold outlast what the renderer has rendered
+    ahead while playing, the callback plays silence for the frames it
+    lacks and counts an anticipation miss (`engine.status`), the stream
+    does not move past what was rendered, and a capture over it is not as
+    heard (`dropout`); the launch still switches at its frame. A launch
+    placed at a play start (`LaunchSlot::playStart`) is never missed and
+    placed again a bar later; a path that misses one all the same counts
+    it (`launchPlayStartMissed_`, by path: publishing, an executor passing
+    it undecided, or an executor passing it committed so that it is voided
+    and placed again, the path the journey's launch took before the hold)
+    and marks the capture. A
+    record whose slot has since been reused is never taken back: a slot is
+    free again only once its launch is known heard (round 209: with the
+    leave's end unknown after more epochs than the ring holds, such a heard
+    switch was taken back and the node played what the log did not). A relocation while
+    such a leave is still pending leaves that epoch too (it applied
+    nothing there) and moves the late span on to the epoch it goes on in
+    (round 205 F3). A record applied as a relocation in a later epoch is
+    judged by its frame there against that epoch's end. A block the
+    renderer renders with such a leave pending does not count as run: a
+    launch the callback switched meanwhile (a Notes feed's target) is
+    switched on the renderer's targets once the leave settles, at its next
+    block if still in that epoch, else at its first block after it, playing
+    by its phase as a relocation does. The renderer passing such a launch's
+    frame marks the late span whether or not anything was applied ahead
+    (round 207). Since the hold (round 209) no path passes such a launch:
+    the renderer holds before a launch it has targets of, and the callback,
+    playing only what was rendered, cannot switch it first; the renderer's
+    pass for an all-live plan has no targets of its own. A path that passes
+    one all the same is counted (`launchPassedPending_`, by path: passed by
+    the renderer, or switched late after the callback) and marks the
+    capture (round 214). For the same reason `launch.state` lists no applied
+    launch as queued while an executor has yet to switch it (round 207 did):
+    none is heard before the renderer switches it, and one on the callback's
+    targets alone plays at once.
+  - **A slot's lifetime** (round 205): a launch takes a free slot, or one
+    whose launch every executor is done with and whose switch is known
+    heard: in its epoch once the callback has played past its key, after
+    it by its verdict. A launch reads the executors' acks first, and taking
+    such a slot settles its log entries as heard, so no entry is ever
+    judged against a reused slot. A slot whose switch was not heard is not
+    taken: it is voided and placed again once every executor has left its
+    epoch and taken back (`LaunchSlot::left`). So a long play reuses slots
+    as their launches are heard, and many epochs without a service lose
+    no heard launch.
+  - **The newest launch on a track wins** (round 207): after a take-back a
+    track holds what the in-callback executor, which never ran ahead,
+    would. A launch replaces every launch still waiting on its track
+    (pending, committed, missed or voided), and one taken back that a
+    newer launch on its track replaced (`LaunchSlot::order`, the track's
+    newest) is dropped, not placed again, nor listed by `launch.state`. One
+    placed again goes back into its own slot, so every taken-back launch
+    settles in one service. A launch first takes back and voids what the
+    executors have judged unheard, so with no service at all the slots
+    held stay bounded by the tracks.
+  - **Placed again at the frame it was queued for** (round 227). A launch
+    taken back at a seek while playing is placed again where the
+    in-callback executor, which never ran ahead, places it: at the
+    boundary it was queued for when that is still ahead in the new epoch.
+    The renderer refills past that boundary right after the seek, before
+    any service can place the launch, so each part below is needed:
+    - The seek knows where its epoch begins (the seek's frame), so before
+      it publishes the transport the main thread works out, for each
+      launch applied in the ending epoch and not heard (and one still
+      waiting from an earlier seek), its placement in the new epoch with
+      the clock at that epoch's start (`placeForRelocation`, both
+      executors: the in-callback executor places there too). Each slot
+      keeps it (`LaunchSlot::again`, `againAt`, `againEpoch`).
+    - The renderer holds in that epoch before the launch's first frame on
+      its targets (early halves included, and the unshifted target that
+      placing checks the horizons against) while the slot waits to be
+      placed again, as for a pending launch (round 209), until the
+      service's `placeLaunchesAgain` places it at that frame (when the
+      horizons still allow it) and wakes it. The hold ends with its reason:
+      the slot placed (pending in the epoch; the frame cleared only after),
+      replaced by a newer launch on its track, dropped as unplayable by an
+      edit (its clip or track removed), or a new epoch (a pause, a stop,
+      another seek, which works the frame out again). `engine.stop` and
+      quitting return while it holds.
+    - The hold is bounded by the callback: once the callback has played
+      all the renderer rendered (a main thread stalled past the hold), the
+      renderer gives the hold up rather than drop out, counts it
+      (`launchAgainOutlasted_`) and marks a capture over it
+      (`launch_unsettled`); the launch is then placed by the usual rule,
+      after the renderer's frontier. A frame inside the epoch's first
+      rendered block is given up so at once (nothing is rendered there
+      for the callback to play while the renderer would hold).
+    - A launch placed again later than queued is counted by cause
+      (`launchPlacedLater_`): a hold given up, a frame no longer allowed
+      when placed (an executor passed it: none since the hold), or no
+      frame worked out. No frame is worked out at a loop change while
+      playing on a plain plan (its epoch begins where the callback is when
+      it sees it, which the main thread does not know; `setLoop` is not a
+      seek; STATUS lists the limit). A pause, or a stop, and play place
+      what they took back at the play start (round 209), whose frame is
+      known.
+    - Under a master playrate (round 227, rate) a seek, a loop change
+      (prepared as a seek at the transport's position) and load's recovery
+      seek each prepare the new epoch's plan, whose timelines start at the
+      seek's device frame as stream 0 (`rateSeekTarget_`, `handEpoch`), and
+      every executor seeds from it; so the placement for that epoch is
+      searched on a copy of that plan's own timeline from its snapshot
+      there (`rateControl`, `rateOrigin`), not from the running executor's
+      rate clock, which is still in the epoch ending.
+  - The main thread judges each log entry once: a slot's entry by the
+    slot's verdict, or as heard when its slot is taken (above), a return
+    by its epoch's end, which it copies from the ring the first
+    time a service reads it. An entry judged heard is never looked at
+    again; `launch.state` reads the same stored verdicts. "Unknown, so
+    unheard" applies only to an epoch whose end no service read before its
+    ring entry was reused (64 epochs without a service), and marks the
+    capture.
+  - The key is the target plus the track's channel shift (`timelineShift`)
+    as of the switch (`LaunchSlot::key`, round 203 F3): an early half sets
+    it from its plan's shift, the first target to switch sets it again
+    from its own;
+    each executor records it, each ack carries it, and the log keeps it
+    with its entry, so a plan published after the switch with another
+    shift changes no verdict. A switch whose shift differs from its early
+    half's, or from the other executor's switch, is not judged exactly: the
+    capture is marked (`launch_unsettled`). A stop exactly at the switch
+    frame is not heard; one frame later it is, keeps its ack and is not
+    placed again.
+  - Each node keeps undo records of what an apply changed (`LaunchUndo`,
+    16 per node, carried by `carryLaunch`): its launch state, the prelaunch
+    and prewarm halves, a modulated clip chain's entry (preenter, ADR-0096
+    M5) with its switch frame, the reader rotation, a feed's state. An early
+    half's record restores only what that half set (the entry, the next and
+    warm-up halves), never the launch state, because a heard switch may have come
+    after it: two launches closer together than the channel's lead record
+    the second's early half before the first's switch (round 201 F1). On
+    leaving an epoch an executor undoes, newest first, the records whose
+    key is at or past the heard end, so a node with several unheard
+    switches goes back to its state at the heard frame. A full ring drops its oldest record
+    and is counted (`launchUndoLost_`, warned; never expected).
+  - The main thread removes the unheard entries of an ended epoch from the
+    log (a return so removed is logged again at the start of the epoch it
+    goes on in), voids the unheard applied slots once both executors are
+    done with them, and places them again in their order (epoch, then
+    target) at the next play, by the existing path for voided slots. Every
+    kind of slot is judged alike: a clip launch, a stop, a return to the
+    arrangement, a scene's slots (each its own, at the same target) and a
+    class move's return.
+  - What an unheard launch derived goes with it: its prelaunch and its
+    warm-up's readers (a pitch-keeping playrate's primed stretch), so the
+    node gives at the next play what the in-callback executor gives. No
+    launch schedules another (there are no follow actions or chained
+    launches), so nothing else derives from one.
+  - A launch ack dropped by a full ring is judged once its epoch's heard
+    end is known: a dropped ack for an unheard slot does not count toward
+    `launch_unlogged`.
   A capture includes each return within its span in the log's order, and
   one with a return is not as heard (`edited_during`, §3.1), for the
   edit behind it alone: a return comes from a plan compiled for an edit
@@ -675,7 +1110,22 @@ the same.*
   budget). The replay plays a logged return as heard: the whole log
   replayed equals live, the executors' fade into the arrangement
   included (round 176 F3). What each track played as a capture
-  began is its newest entry by the start, a return included, so removing
+  began is its newest entry before the start, a return included (an
+  entry at the start is a switch at its frame 0, crossfading from it);
+  for a capture begun while playing inside a switch's crossfade (in the
+  switch's own pass: as far after it on the song's running count as in
+  the song, no loop wrap between, round 220 F1), what the
+  switch faded from comes first and the switch after it, so the replay
+  crossfades as live did (fault B). That first entry is no launch at the
+  start: it carries no scene (a scene's section counts its launches at a
+  frame), and what a capture lays down (`heldLaunches`) is, for each track
+  and frame, the last entry, less a return at frame 0 (the arrangement it
+  begins in). A capture holds a performance only when one of those is a
+  clip or a stop (`holdsLaunches`): the one test the uncommitted check
+  (the project-switch prompt, the kept and replace warnings, whose count of
+  launches is of those entries) and `launch.commit` share, so a capture
+  holding only a return's crossfade is neither uncommitted nor written
+  (round 219 F1, F2). So removing
   a clip later, in the capture
   or after it, never drops what was heard: the capture keeps the clip's
   stretch and the return, and `launch.commit` refuses the removed clip
@@ -720,10 +1170,14 @@ the same.*
   `EngineApp::CaptureView` carries as fields all that the warnings say,
   for a client that words its own line: the span (`capture.startSample`
   and `frames`, and `startBeat`/`endBeat` on the current time map), the
-  launches, `version`, `endedBy`, `kept`, `replacedOnBegin` (a newer
+  launches, `held` (how many of them it lays down, `heldLaunches`: the
+  count the warnings say), `holdsPerformance` (it began, heard a frame and
+  holds a clip or a stop, `holdsLaunches`: the test behind
+  `captureUncommitted`), `version`, `endedBy`, `kept`, `replacedOnBegin` (a newer
   capture is armed and replaces it once it hears a frame), and `commit`:
   `None` never written, `Committed`, or `Undone`, written and taken back,
-  which the GUI reads as declined.
+  which the GUI reads as declined. A client counts and judges from those
+  two, never from the launches (round 221 F1).
   `launch.state` says both at once: `capturing` for the engine's own
   capture, armed or running, and `capture_kept` for a kept one beside it;
   with the engine stopped it answers for a kept capture. The GUI's Capture
@@ -757,7 +1211,14 @@ the same.*
   `launch.commit` is refused meanwhile (`launch.capture.ending`). A
   relocation (a seek, a stop, a loop change) ends a capture that has run
   any frames, where it was heard, ending or not; one that has not begins
-  again where the transport goes. A capture armed while a launched clip's
+  again where the transport goes. In either executor that is where it
+  goes even before the executor's next cycle has taken the relocation,
+  and a launch placed meanwhile (stopped, or at a play start before the
+  first cycle) is anchored from there too (the in-callback executor once
+  used where it last was, fault E: `Engine::callbackPosition`; its
+  launch clock's position and its reported position are stored with the
+  epoch it takes, so one made during the cycle that takes it begins there
+  too, round 216 F-C1). A capture armed while a launched clip's
   MIDI note sounds commits that note struck again, at any rate: the
   committed piece starts at the capture's start, inside the note, and the
   arrangement strikes a note held into an item's start at that start, so
@@ -1176,7 +1637,11 @@ the same.*
   seek, before the anticipative renderer has relocated, the play position
   `transport()` reports (and so a launch's anchor and a capture's start)
   is where it will relocate: the seek's sample, else where it paused
-  (review round 70). The queue has
+  (review round 70). A capture switched on while playing begins at the
+  heard clock's song position, its count from the epoch's start; the
+  anticipative engine's live render sets that start when it takes the
+  epoch, as consuming its first chunk does (F5: a capture placed between
+  the two began at the previous epoch's count). The queue has
   `kLaunchSlots` fixed slots, one per track; a newer request replaces the
   track's pending one, and a full queue refuses with `launch.queue`.
   Each slot's state word carries a generation, so a slot the main thread
@@ -1921,7 +2386,13 @@ When driving a manual dummy backend, wait for `Engine::awaitPlan()` after
 publishing a plan before counting its output-settling callbacks. This wait
 ends after the renderer has adopted the plan and queued it for the callback.
 `awaitRendered()` waits for audio in the transport epoch, not for the latest
-plan; while stopped it can return immediately. Fast manual callbacks do not
+plan; while stopped it can return immediately. A renderer holding for its
+leave (round 209) counts as rendered only until the callback enters an epoch
+after the renderer decided to hold: that entry records the end it waits for,
+so the wait lasts until the renderer has looked again, settled and rendered
+or held anew (round 219 F3; taking the older hold for full, a test played its
+pre-roll through and found a launch placed for the play start not yet
+logged). Fast manual callbacks do not
 pace the renderer like a device clock does. Both waits belong on the
 test/model thread. Each is bounded by `awaitSeconds()`, 10 s unless a call
 passes its own bound: tests raise it to 60 s, as they do the transport's wait
@@ -2048,6 +2519,10 @@ first use, and no plug-in code runs early to warm it.
 - Runs a **separate plan instance** with its **own plugin instances**
   (created from the version's state/patches), so rendering never disturbs
   playback and A/B renders of two branches can run side by side.
+  A render restarts the rack modules it takes from its pool and ends their
+  notes, as a locate does, so renders that share a pool each play as from
+  a fresh one (they once kept a Mod Out's last value from the render
+  before up to its first grid point).
 - **Bridged plug-ins (ADR-0090).** Once it has made its instances, a
   render gives each bridged one a call deadline of its own,
   `OfflineSettings::bridgeDeadlineMs` (`kOfflineBridgeDeadlineMs`, 60 s;
@@ -2288,9 +2763,27 @@ converts each launch's song frame to the first stream frame whose song
 position reaches it. That is live placement's rule (§1.4.2, under
 a master playrate), which places a launch with quantize none on the next
 whole song sample too, so the two switch on the same stream frame. The capture's facts are recorded
-by the engine (`Engine::CaptureFacts`: from the play start, an edit, a
+by the engine (`Engine::CaptureFacts`: from the play start, begun
+inside a sounding note, an edit, a
 playrate change, live input, a dropout, a plug-in failure), fixed when
-the capture ends.
+the capture ends; whether it began inside a sounding note is judged once,
+from the plan playing then, as it is placed or, when a launch due before
+its start has yet to switch on all its targets (a shifted channel switches
+later in the stream), once it has (at the latest as the capture ends), so
+no later edit changes it (round 220 F2). Only `launch_unsettled` moves after that, from not known
+to known, as the verdicts it waits for come in.
+
+**Heard.** A frame is heard when the executors hand it to the device
+callback, not the output latency later (§1.4.2, "A launch applied but not
+heard is taken back"). A capture that a stop or seek ends holds no launch
+whose switch was not heard by then: the renderer may have applied it
+ahead, but it is taken back, and the launch placed again is logged once,
+in the new epoch. In between, `launch.state` reports it queued. Read
+before the callback has left the ended epoch (within about one device
+period of the stop), a capture listing a launch of that epoch whose key
+is at or past what was played there is not as heard (`launch_unsettled`):
+whether it was heard is not known yet. Read again once the verdict is
+in, it is as heard and lists only what was heard (round 201).
 
 **The selector.** `render.mix`, `render.stems`, `render.dry-run` and
 `render.queue.add` take an optional `performance`, one of:
@@ -2338,11 +2831,13 @@ refused. `tail_s`, `trim`,
 | Reason | When |
 | --- | --- |
 | `began_mid_run` | the capture did not begin at a play start |
+| `began_in_note` | it began while playing inside a note a track's clip or arrangement was sounding (a rack's Notes feed included), a note its sustain pedal (CC 64) holds past its off included: live holds the note, its replay, starting inside it, never starts it; always after `began_mid_run` (an exact replay needs pre-roll, an open item) |
 | `edited_during` | a plan compiled during it for anything but launches (any session edit) |
 | `playrate_changed` | a playrate edit or a sync chase took effect inside its span |
 | `live_input` | MIDI input reached a track, or an armed or monitored audio input was heard |
 | `dropout` | an anticipation miss, a device xrun or a cycle overrun during it |
-| `launch_unlogged` | a launch ack was lost to a full ring while it ran, or at any time before it in the engine's life: the log misses a launch that was heard (§1.4.2) |
+| `launch_unsettled` | it lists a launch whose verdict was not in when read (its epoch ended before the callback left it), or a verdict came late or was taken as unheard while it ran (a renderer that went on before the callback left the epoch, a capture begun over the frames it rendered before it settled, a shift change inside a launch's lead window, an end no service read before it was reused): commit it again once the transport has settled, or capture again (§1.4.2) |
+| `launch_unlogged` | a launch ack was lost to a full ring while it ran, or at any time before it in the engine's life: the log misses a launch that was heard (§1.4.2); a lost ack for a launch taken back unheard does not count |
 | `plugin_failed` | a plug-in failed during it, or a failed or refused instance of the version's plug-ins was there as it began or while it ran (a failed bridged instance plays silence) |
 | `ended_by_engine` | an engine stop, a device restart or a device failure ended it (`CaptureView::endedBy`) |
 | `other_version` | the version rendered is not the capture's own |
@@ -3355,7 +3850,14 @@ harness. See the tooling README for schemas, limits and invocation details.
   main thread; the callback drops older chunks at its next cycle (pause is
   silent at once, a seek never plays stale audio); the renderer relocates —
   after a pause to the position the callback reports once it has seen the
-  new epoch. New plans are adopted at the render position (edits are heard
+  new epoch. Every epoch starts afresh, as an offline render from its
+  position does: the renderer relocates its nodes and the callback its
+  live ones (the racks restart their modules and the modulation its run,
+  held voices end, plug-ins reset). Without anticipation the callback
+  does the same at any new epoch, a pause or a loop change with no seek
+  included (review round 215 F-B1: it once kept them across a loop change
+  while playing and a pause and play with no block between, so it
+  differed from the renderer and the replay there). New plans are adopted at the render position (edits are heard
   after the audio already rendered, no gap). Renderer parking follows
   ADR-0028: stopped block deadlines and event-driven buffer-space wakes
   from the callback, with a safety bound of half the playback buffer span
@@ -3535,13 +4037,18 @@ the model joins it and commits metadata only. The GUI shows the error in its
 status line while recording continues for healthy targets.
 
 A committed recording may carry a `warnings` array with structured
-`code`, `message`, `path`, `hint`, `track` and `file` fields.
+`code`, `message`, `path`, `hint`, `track` and `file` fields, and `reason`
+where the code names its causes (a short fixed word, as a command's
+warning has: `modulation.not_copied` from a `midi_overdub` take whose
+copied routes pass the limit carries `limit`, session-model.md). A client
+words a warning from `code`, `path` and `reason`; `message` is the
+engine's own text and may name commands.
 `recording.loop_runs_full` is forwarded to `transport.stop` / pause callers
 and the `record.warning` event while retained passes still commit. Every
 warning a commit itself adds (where a take went: `record.stack_skipped`,
 `record.stack_group` and the other `record.*` warnings of take stacking,
 ADR-0103, and those of the `take.comp` it makes) also goes out as a
-`record.warning` event, in the same shape, once the commit has succeeded,
+`record.warning` event, in the same shape (`reason` included), once the commit has succeeded,
 whatever stopped the recording (a command from any client, or the engine
 halting, whose commit has no caller to answer); each warning once per
 commit, a pass's own warnings not again.
@@ -5066,7 +5573,13 @@ No special normalization of drifting stored FX state is performed. Corresponding
 FX envelopes retain their full matching original curves/automation. Take-relative
 envelopes may join constant or linear seam continuations, with copied automation
 rebased to the original origin. An unrecoverable nonlinear seam refuses with
-`item.heal_envelope`; differing stored FX refuse with `item.heal_fx`. Other
+`item.heal_envelope`; differing stored FX refuse with `item.heal_fx`, and so do
+corresponding FX whose modulation routes differ (the same source, parameter,
+depth, `enabled` and `lane` per route; ADR-0096 M5, the contract), with a hint
+of their own: make the routes match with `modulation.set` or
+`modulation.remove`. The right-hand routes go with the right-hand FX. Their
+twins live on at the left, so no `modulation.removed` warning is given for
+them. Other
 incompatibilities use `item.heal_incompatible`, all with a Consolidate hint.
 
 All original left-side warp peers must be represented by compatible selected

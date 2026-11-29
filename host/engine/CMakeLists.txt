@@ -63,8 +63,13 @@ set(_engine_test_sources
   tests/test_autosave.cpp tests/test_take_copy.cpp tests/test_groups.cpp tests/test_media_files.cpp tests/test_recording_shutdown.cpp
   tests/test_realtime.cpp tests/test_audition.cpp tests/test_realtime_arming.cpp
   tests/test_realtime_lookahead.cpp tests/test_realtime_playrate.cpp tests/test_app.cpp
+  tests/test_app_modulation.cpp tests/test_app_plugin_edits.cpp
   tests/test_commands.cpp tests/test_context_commands.cpp tests/test_clip_launcher.cpp
   tests/test_clip_player.cpp tests/test_clip_player_live.cpp tests/test_clip_player_rack.cpp
+  tests/test_clip_player_first_note.cpp tests/test_clip_player_fade_out.cpp
+  tests/test_launch_unheard.cpp tests/test_launch_sequence.cpp
+  tests/test_launch_sequence_live.cpp tests/test_launch_sequence_repeat.cpp
+  tests/test_launch_unheard_f6.cpp tests/test_launch_unheard_rate.cpp
   tests/test_clip_player_rate.cpp tests/test_clip_player_rate_commit.cpp tests/test_clip_player_rate_fades.cpp
   tests/test_clip_player_rate_stretch.cpp tests/test_clip_player_rate_presses.cpp
   tests/test_clip_player_rate_armed.cpp tests/test_clip_player_rate_held.cpp
@@ -72,7 +77,8 @@ set(_engine_test_sources
   tests/test_clip_player_rate_retry.cpp
   tests/test_launch_capture_kept.cpp tests/test_render_performance.cpp
   tests/test_clip_player_rate_chain.cpp tests/test_clip_player_rate_wrap.cpp tests/test_clip_player_rate_live.cpp
-  tests/test_clip_player_follow.cpp tests/test_launch_access.cpp tests/test_scene_section.cpp
+  tests/test_clip_player_follow.cpp tests/test_clip_player_modulation.cpp tests/test_launch_access.cpp
+  tests/test_scene_section.cpp
   tests/test_scripts.cpp tests/test_strips.cpp
   tests/test_plan_dump.cpp tests/test_playrate.cpp tests/test_mix_edits.cpp tests/test_patch_edits.cpp
   tests/test_pdc.cpp tests/test_page_faults.cpp tests/test_idle_hold.cpp tests/test_workers.cpp
@@ -96,6 +102,11 @@ if(SUPPLE_BUILD_TESTS)
   # The longest engine file under ThreadSanitizer: it ran past the presets'
   # 600 s on a busy machine and took 363 s alone.
   set_tests_properties(engine.tests.test_realtime_playrate PROPERTIES TIMEOUT 1200)
+  # Seeded launch sequences on both executors: short sets by default (round
+  # 227, under 30 s each alone in dev); the full set (SUPPLE_TESTS_FULL=1) and
+  # the sanitizers' reduced sets take minutes.
+  set_tests_properties(engine.tests.test_launch_sequence engine.tests.test_launch_sequence_live
+                       engine.tests.test_launch_sequence_repeat PROPERTIES TIMEOUT 1200)
   # About 5 min under ThreadSanitizer at -j 3 (the preset runs 6), a minute
   # or so in dev: one case each, rate_stretch and presses a few shorter ones.
   set_tests_properties(engine.tests.test_clip_player_rate_chain engine.tests.test_clip_player_rate_wrap

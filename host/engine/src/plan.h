@@ -497,8 +497,13 @@ struct ModEdge {
     int input = 0;    // 0 .. kModOutInputs - 1
     model::EnvTarget target;
     // Where the target is: a stage of the node's chain, of its input chain,
-    // or neither (a mixer target).
-    int stage = -1, inputStage = -1;
+    // of one of its take chains (`takeChain`, an index into Node::takeChains,
+    // and `takeStage` in it; ADR-0096 M5), or none of them (a mixer target).
+    int stage = -1, inputStage = -1, takeChain = -1, takeStage = -1;
+    // A take FX target whose take the plan does not play (an inactive take,
+    // an item left out, a clip chain a render without launches dropped): an
+    // edge for order and liveness, `before` 0, with no delay and nothing sent.
+    bool unplayed = false;
     std::uint32_t clapId = 0;  // a plug-in target's parameter, bound by prepare
     // Applied by the parameter's envelope lane, which sends the summed value
     // (ADR-0096 step M4), rather than as PARAM_MOD.
@@ -713,12 +718,19 @@ struct Stage {
     // this FX (InstancePool::modulatedParams), sorted by id, and each slot's
     // routes (Plan::modEdges indices). `modEvents` are reserved per block.
     // `modHeard` and `modEpoch`: the instance and its modulationEpoch() the
-    // memo was last checked against; a change marks it stale.
+    // memo was last checked against; a change marks it stale. `modRunStart`:
+    // a run starts at its next block (a restarting locate, a loop wrap, an
+    // offline render's first block: startModulationRun), which sends every
+    // slot at its first frame whatever the grid, so what follows a locate
+    // off the grid is the offline render's from there. A plan's adoption
+    // and a handoff do not set it, and the next block consumes it whether
+    // or not the stage's chain runs or sends.
     std::vector<ModParam> mods;
     std::vector<std::uint32_t> modRoutes;
     std::size_t modEvents = 0;
     const host::Instance* modHeard = nullptr;
     std::uint32_t modEpoch = 0;
+    bool modRunStart = false;
     bool bypass = false, instrument = false;
     bool autoBypassOnSilence = false, sleeping = false, processed = false;
     std::int64_t inputLatency = 0;  // stage input's timeline shift, also corrects output events
@@ -977,6 +989,46 @@ struct LaunchAction {
 };
 // A crossfade's length at a switch: 5 ms of timeline samples.
 inline constexpr double kLaunchFadeSeconds = 0.005;
+// What one launch did to a node, or to one of its rack's Notes feeds, kept
+// until the listener has heard its switch (ADR-0097, dated 2026-11-26): the
+// state before, so that a stop or locate before the switch is heard takes
+// it back (takeBackLaunches). `key`: the launch's switch frame (its slot's
+// target plus its channel's shift), `epoch` the epoch it was applied in.
+struct LaunchUndo {
+    std::uint64_t epoch = 0;
+    std::int64_t key = 0;
+    int feed = -1;  // a Notes feed of the node's rack (by index; `feedId`), else the node
+    Id feedId;
+    LaunchState launch;  // the node's, or the feed's
+    LaunchAction next, warmNext;
+    bool nextValid = false, warmValid = false;
+    std::int64_t warmAt = 0;
+    std::int64_t nextKey = INT64_MIN, warmKey = INT64_MIN;  // their switch frames
+    // A modulated clip chain's entry (preenter, M5 G1), and its switch frame.
+    LaunchAction entry;
+    bool entryValid = false;
+    std::int64_t entryKey = INT64_MIN;
+    bool releaseHeld = false, launchFresh = false, switchPending = false;
+    std::int64_t switchAt = INT64_MIN;
+    double switchPhase = std::numeric_limits<double>::quiet_NaN();
+    // applyLaunch rotated the node's readers (and swapped in reader 2's
+    // warm-up), to be rotated back.
+    bool rotated = false, warmSwapped = false;
+    // An early half's (prelaunch, prewarm): undone, it restores only what
+    // that half set (next, warm), not what a switch made after it set
+    // (review round 201 F1).
+    bool early = false;
+    // The launch slot it applies (an index into the engine's slots), and
+    // whether it applied there as a relocation in a later epoch than the
+    // slot's own. An executor judges each record once, at its leave of the
+    // epoch (the slot's verdict, or a relocation's frame against the end),
+    // and marks those to undo (round 203 F1).
+    int slot = -1;
+    std::uint64_t generation = 0;
+    bool relocated = false;
+    bool undo = false;
+};
+inline constexpr std::size_t kLaunchUndos = 16;
 
 // A take with its own FX chain or envelopes (gap log #22): the item plays
 // through it before it reaches the track's input. Its input runs `latency`
@@ -1154,6 +1206,15 @@ struct Node {
     std::int64_t launchLead = 0;
     LaunchAction launchNext;
     bool launchNextValid = false;
+    // A modulated clip chain (ADR-0096 M5, round 188 G1): a route edge into a
+    // stage of one of its clip chains, enabled or not, decided at compile. A
+    // launch then reaches the node kAutomationStep frames before its lead as
+    // well (`launchEntry`, preenter): the incoming clip's chain is entered
+    // there and runs on silence until its input switches (launchNext), so
+    // its first grid point falls before the onset at any block size.
+    bool modClipChain = false;
+    LaunchAction launchEntry;
+    bool launchEntryValid = false;
     // A launch applied at this block's start (applyLaunch): on a playrate
     // plan its first frame takes the clip's notes from the anchor on, which
     // may lie behind the previous frame's song position (S3).
@@ -1195,6 +1256,19 @@ struct Node {
     bool launchSwitchPending = false;
     LaunchAction launchWarmNext;
     bool launchWarmValid = false;
+    // What the launches applied here did, oldest first, until a new epoch
+    // takes back those its listener did not hear (LaunchUndo); a full ring
+    // drops its oldest, whose key is kept in `launchUndoLostKey` (a take-back
+    // past it is not exact: warned, Engine::launchUndoLost_).
+    // The switch frames (LaunchUndo::key) of the launches launchNext and
+    // launchWarmNext hold, so a take-back drops an early half whose switch
+    // was heard.
+    std::int64_t launchNextKey = INT64_MIN, launchWarmKey = INT64_MIN;
+    std::int64_t launchEntryKey = INT64_MIN;  // the entry's (preenter, M5 G1)
+    std::array<LaunchUndo, kLaunchUndos> launchUndos;
+    std::size_t launchUndoCount = 0;
+    std::int64_t launchUndoLostKey = INT64_MIN;
+    std::uint64_t launchUndoLostEpoch = UINT64_MAX;
     // MIDI sizing (prepareRackMidi): the most clip notes sounding at once and
     // the most clip events in a block-long window, over the players.
     std::size_t clipVoices = 0, clipWindow = 0;
@@ -1611,6 +1685,10 @@ void locate(Plan& p, std::int64_t pos, bool restartConsole = true) SUPPLE_RT;
 // delay lines and plugin tails, restarting console seeds; notes held at the wrap get
 // note-offs at the start of the next block.
 void wrapTo(Plan& p, std::int64_t pos, int liveClass) SUPPLE_RT;
+// A run starts at the plan's next block (ADR-0096, Stage::modRunStart):
+// locates and wraps start one per node; an offline render calls this
+// before its first block.
+void startModulationRun(Plan& p) SUPPLE_RT;
 // A plan swap (ADR-0016): device notes still sounding on a track carry over
 // to the new plan's node, which releases them, and only them, if it no
 // longer hears the same MIDI input (so monitoring off never leaves a note
@@ -1682,7 +1760,8 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s);
 // Applies a launch at the start of the block where the channel's song
 // position is `a.anchorSample`: notes sounding end there, audio crossfades
 // from that song sample (LaunchState::fadeStart, launchClock).
-void applyLaunch(Node& n, const LaunchAction& a) SUPPLE_RT;
+// `warmSwapped`, when given: set when reader 2's warm-up came in.
+void applyLaunch(Node& n, const LaunchAction& a, bool* warmSwapped = nullptr) SUPPLE_RT;
 // The node's player for `clip`, or -1.
 int playerOf(const Node& n, Id clip) SUPPLE_RT;
 // This block's arrangement gain (Node::arrangementGain; null when the
@@ -1708,10 +1787,39 @@ void launchRelocated(Node& n) SUPPLE_RT;
 // A plan swap: what the channel plays carries by clip id; a clip the new
 // plan lacks (or a node with no players) returns it to the arrangement.
 void carryLaunch(const Node& old, Node& n) SUPPLE_RT;
+// --- Launches applied ahead of the listener (ADR-0097, dated 2026-11-26) ---
+// Notes what a launch is about to do to the node (`feed` < 0) or to its
+// rack's Notes feed `feed`, before the executor does it: its switch frame
+// `key`, in `epoch`. The record, to complete with the reader rotation; null
+// for none (offline, which hears everything it renders).
+LaunchUndo* noteLaunchUndo(Node& n, int feed, std::int64_t key, std::uint64_t epoch,
+                           int slot = -1) SUPPLE_RT;
+// The executor left `epoch`, whose hearing ended at `heardEnd` (the frames
+// [0, heardEnd) reached the device callback): every record it marked to
+// undo (LaunchUndo::undo, from its slot's verdict) is undone, newest first,
+// an early half whose switch was heard (its key below `heardEnd`) dropped,
+// and the node (and its feeds) relocated again; the records are cleared.
+// Whether anything was undone; `inexact` set when a dropped record was
+// needed.
+bool takeBackLaunches(Node& n, std::uint64_t epoch, std::int64_t heardEnd,
+                      bool* inexact = nullptr) SUPPLE_RT;
+// Forgets the node's records (a relocation without a take-back).
+inline void clearLaunchUndos(Node& n) SUPPLE_RT {
+    n.launchUndoCount = 0;
+    n.launchUndoLostKey = INT64_MIN;
+    n.launchUndoLostEpoch = UINT64_MAX;
+}
 // --- Clip chains (ADR-0097, amended 2026-11-20; clip_player.cpp) ---
 // A launch reaching the node Node::launchLead before it applies: its clip
 // chains' input (that much ahead) takes it from here.
 void prelaunch(Node& n, const LaunchAction& a) SUPPLE_RT;
+// A launch reaching a node with a modulated clip chain launchLead +
+// kAutomationStep before it applies (ADR-0096 M5, G1): the incoming clip's
+// chain is entered from here; its input still switches at prelaunch.
+void preenter(Node& n, const LaunchAction& a) SUPPLE_RT;
+inline std::int64_t launchEntryLead(const Node& n) SUPPLE_RT {
+    return n.launchLead + std::int64_t{kAutomationStep};
+}
 // A launch reaching the node Node::launchWarm before it applies, switching
 // at stream frame `at` (Node::launchWarmAt; S3 step D): its converter warms
 // up from here.
@@ -1725,9 +1833,13 @@ inline bool launchWarms(const Node& n, LaunchState::Kind kind, int player) SUPPL
 }
 // How early that launch reaches the node: its clip chains' lead, or its
 // warm-up when it has one. MIDI, stops and returns keep the lead alone.
+// A modulated clip chain's entry adds one grid interval to the lead for a
+// clip launch (ADR-0096 M5, G1).
 inline std::int64_t launchEarly(const Node& n, LaunchState::Kind kind, int player) SUPPLE_RT {
     const std::int64_t warm = launchWarms(n, kind, player) ? n.launchWarm : 0;
-    return n.launchLead > warm ? n.launchLead : warm;
+    const std::int64_t lead =
+        n.modClipChain && kind == LaunchState::Kind::Clip ? launchEntryLead(n) : n.launchLead;
+    return lead > warm ? lead : warm;
 }
 // An audio clip whose active take has FX or envelopes: it plays through a
 // take chain (plan.cpp), which a pitch-keeping plan cannot read launched yet.
@@ -1800,6 +1912,17 @@ void clipChainMidi(const Plan& p, const Node& n, int player, const ClipChainInpu
 // false where it is not heard.
 bool clipChainTicks(const Plan& p, const Node& n, int player, double song,
                     std::int64_t& ticks) SUPPLE_RT;
+// Whether a note `pl` plays from its anchor (`anchorSample`, `anchorBeat`)
+// is sounding at song sample `song`: begun before it, not yet ended, or
+// ended while the clip's sustain pedal (CC 64) was down and not let up since
+// (`unanchored`: a loop clip playing by its phase before its anchor). A
+// replay beginning there never starts it (began_in_note, engine.md §3.1).
+// Control thread: reads only the compiled player.
+bool clipNoteSounding(const Plan& p, const ClipPlayer& pl, std::int64_t anchorSample,
+                      double anchorBeat, bool unanchored, std::int64_t song);
+// Whether a note of node `n`'s arrangement is sounding at song sample `song`,
+// held by its sustain pedal (CC 64) included.
+bool arrangementNoteSounding(const Node& n, std::int64_t song);
 // An audio clip's own fades where `player` is heard at song position `song`
 // (fractional on a playrate plan), by its phase in the pass (clipFade); 1
 // where it has none or is not heard.

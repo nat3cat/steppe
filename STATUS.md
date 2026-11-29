@@ -322,8 +322,8 @@ instructions are in `docs/guides/installing.md`.
     heard at its boundary, starts afresh at each launch, and is cut at the
     switch away after the crossfade. The take's envelopes, and those on its
     FX, are from the clip's start, pass after pass (ADR-0097, amended
-    2026-11-20). Modulation routes do not reach a clip take's FX, as
-    they do not reach an item's (`modulation.target`: take FX come later).
+    2026-11-20). Modulation routes reach a clip take's FX as they reach
+    an item's (ADR-0096 M5; see Modulation routes).
   - Renders play the arrangement unless given a performance:
     `render.mix`, `render.stems`, `render.dry-run` and `render.queue.add`
     take `performance` ("captured", a `captured_performance`, or the
@@ -419,7 +419,82 @@ instructions are in `docs/guides/installing.md`.
       while a device cycle is in flight, so a launch made while stopped,
       or a capture armed, in that moment starts that much early (review
       round 74 F3; the renderer waits for that cycle, the main thread's
-      reading does not).
+      reading does not);
+    - a launch applied ahead (by the anticipative renderer, or its early
+      half in callback) and not heard before a pause or seek is taken
+      back and placed again at the next play, and leaves the log
+      (ADR-0097, revision 2026-11-26); a capture read before the
+      callback has left the stopped epoch (about one device period) is
+      not as heard while it lists a launch of that epoch whose verdict is
+      not in (`launch_unsettled`), and so is one over a renderer leave
+      that came before the callback's (a timed-out wait), one begun over
+      the frames that renderer rendered before it settled, or one whose
+      epoch end no service read before its ring entry was reused (64
+      epochs without a service); a launch's verdict is made once, so a
+      heard launch stays heard however many epochs follow (round 203),
+      and a slot is free again once its launch is heard, so a long play
+      never runs out (round 205); a track's newest launch wins over any it
+      replaced, taken back or not, and taken-back launches settle in one
+      service (round 207); a renderer leave held late no longer loses a
+      launch the callback switched meanwhile (round 207), and holds before
+      a launch of its epoch instead of rendering past it, so a launch made
+      while stopped that starts the transport sounds from the play start
+      under load too (round 209; the hold falls in the callback's
+      pre-roll, so it delays the start and counts no miss, but the
+      callback then starts with only the frames priming needs, where the
+      renderer once ran further ahead meanwhile: on a starved machine the
+      first cycles after a late leave have a thinner margin, and a gap
+      there is a `dropout`); one taken back at a seek while playing is
+      placed again at the boundary it was queued for, on both executors
+      (round 227: the renderer holds before it until a service places
+      it, and gives the hold up, counted and marking the capture, only
+      if the callback plays all it had rendered meanwhile; under a master
+      playrate too, at a seek, a loop change or a recovery seek, from the
+      plan the seek prepared); limit: at a loop change while playing on a
+      plain plan no frame is worked out, because the main thread does not
+      know where the callback begins the new epoch, so
+      the anticipative executor may place such a launch a bar later than
+      the in-callback one (counted by cause; the sequence test counts
+      those epochs as the class "loop-change gap"); the renderer
+      re-rendering from a late launch's frame, or a loop change carrying
+      the callback's position, would close it; open, not traced: under a
+      rate envelope, a clip launched after a seek reads up to about 1e-7
+      off its offline replay from that seek (both executors alike, with or
+      without a launch taken back); the GUI's as-heard line words
+      `launch_unsettled` and `began_in_note` (gui.md §4.8). A capture begun while playing inside a note a
+      clip or the arrangement is sounding, or one its sustain pedal holds
+      past its off, says `began_in_note` (after
+      `began_mid_run`): live holds the note, its replay never starts it.
+      Pre-roll, open: an exact replay of a capture begun while playing
+      needs every instrument's and effect's state from before its start;
+      without it the replay also misses a note's release tail and
+      effects' tails sounding there (marked only `began_mid_run`). Both
+      executors start every transport epoch afresh, as its replay does (a
+      loop change while playing and a pause and play with no block between
+      included), resetting each plug-in once. Known behaviour, in both
+      executors and older than this batch: a new epoch while monitoring
+      (a seek, a pause, a loop change, a loop edit while stopped included)
+      cuts a monitored strip's plug-in tails. The sequence test compares each
+      epoch and capture after the frames its class covers. Not yet traced:
+      the executors' last 64 frames before a seek differed once (the
+      channel shift). Open, the sequence test's next step: an epoch a late
+      renderer leave went on in is not compared with its replay; the test
+      drives the late timings by hook (a release part of the way ahead,
+      cycles before a released renderer settles, a capture switched on
+      before it settles) and checks there only the law (no new miss,
+      launch.state against the nodes, the marks of captures begun before
+      the settle point). Judging those epochs needs a replay from the
+      settle point as a relocation. Two known edges, both only on
+      captures already not as heard: a capture's list reads the newest
+      plan's crossfade lengths and channel shifts, so an edit after its end
+      that changes them changes the crossfade its replay (begun mid-run,
+      `began_mid_run`) starts with; and a count of unsettled launches that
+      moves in a later epoch also marks a capture already ended
+      `launch_unsettled` (conservative: it only adds the mark). Narrowing
+      that to open captures is safe only because the late span's mark is
+      fixed as a capture is placed (round 225): the later count is what
+      kept such a capture marked before, and no test pins the placement
+      alone.
 - **Clip launcher, pane** (ADR-0097, steps L3 and L4; gui.md §4.15): scenes as
   columns between the track panel and the lanes, on the arrange view's
   rows, with a resizable width, a full-view mode and a View menu toggle
@@ -963,7 +1038,52 @@ instructions are in `docs/guides/installing.md`.
   Modulation routes (ADR-0096, schema 2.16): a Mod Out module's inputs
   drive plug-in parameters outside the rack (`modulation.add/set/remove/
   list`; `fx.describe` marks the parameters a route can take), a track's
-  volume, pan and width, and a send's level. A plug-in's offset is signal
+  volume, pan and width, and a send's level. Take FX (M5, schema 2.23): a
+  route into an item's or a clip's take FX is compensated on its track's
+  node, and `modulation.list` names the owner. A take chain is entered one
+  32-frame grid interval early, so its first modulated frame does not
+  depend on the block size (a plug-in that smooths its parameters still
+  hears the grid values from the entry, which falls on a block boundary,
+  so its output after the onset can depend on the block size and, after an
+  off-grid loop wrap, on the pass; a switch's entry is proved by red runs,
+  but the tests' memoryless gain cannot prove the early entry after a wrap
+  by one, only cover it: the round 187 question, open); on a track whose clip chain is modulated an
+  unquantized launch applies up to 32 frames later, and a quantized one
+  pressed within 32 more frames of its boundary takes the next. A take
+  chain's run starts with its track's (a seek, a pause and play, a loop
+  wrap: every offset sent at the first frame), so from a song position off
+  the 32-frame grid it plays as the offline render from there; one that
+  does not run then keeps to the grid when it first does. A capture
+  switched on while playing replays with the rack's Mod Outs restarted at
+  0, where live keeps their history, so a modulated chain's frames up to
+  the next grid point can differ; it says `began_mid_run`. Open: an FX
+  moved from another track inside a plan an
+  adoption brings after a locate (a new stage, the same instance) plays
+  the value it was sent before for up to 19 frames, to the next grid
+  point (review round 213). A route
+  into a take that does not play is idle (`modulation.list` says `inert:
+  "take"`). Copies keep their routes: every
+  command that copies a take copies the routes into its FX in the same
+  undo step, and one the copy cannot keep (its source missing, or a
+  cycle) is dropped and named (`modulation.not_copied`, with a `reason`:
+  source, cycle or limit; a removed route's `modulation.removed` says
+  which end went or stopped fitting, and a recording's `record.warning`
+  event carries the reason too). A copy past 4096
+  routes is refused whole (`modulation.limit`); an overdub's is trimmed
+  instead. `track.duplicate` copies every route whose target is on the
+  track (before M5 it copied none). A move that would close a cycle (a
+  take's, or since round 193 a track FX's by `fx.move`) is refused
+  (`modulation.cycle`), and heal and `take.comp` join only pieces
+  whose routes match. All four bakes print the modulation exactly; a
+  consolidate or mix-to-track is refused as stale when anything its render
+  read changed before its commit, a route's source and the tracks feeding
+  it included (a freeze's hash leaves the source racks out, by design).
+  That check costs main-thread time at a bake's start, its commit and its
+  publish, a known cost not yet optimised: on the 96-track capacity
+  session, item.mix-to-track's start (one fingerprint and the job's
+  set-up) took 24.7 ms, and a fingerprint over all 96 tracks 48 ms
+  (review round 193, a dev build on Linux). A
+  plug-in's offset is signal
   × depth × range, held on the absolute 32-frame grid and sent as CLAP
   PARAM_MOD events that never touch the base value or automation; a mixer
   target's is linear between grid points, added after automation and
@@ -984,8 +1104,10 @@ instructions are in `docs/guides/installing.md`.
   compile);
   routes are compensated as sidechains into their target stage, follow
   their target between executors, and play live as offline in both
-  executors, bridged, at seeks and over loop wraps. Removing a route's
-  source or target removes it with a `modulation.removed` warning. A
+  executors, bridged, at seeks and over loop wraps (a seek or a pause off
+  the 32-frame grid included: a run's first frame sends every offset).
+  Removing a route's source or target removes it with a
+  `modulation.removed` warning. A
   plug-in whose latency moves while modulated turns its routes off until
   one of them is edited (`modulation.latency`). `modulation.telemetry`
   (and `EngineApp::modulationOffsets()`) reads each route's live target
@@ -1004,12 +1126,29 @@ instructions are in `docs/guides/installing.md`.
   plain CLAP plug-in. With M4 a parameter reached through its envelope
   (`modulatable_by_envelope`, any VST3 one) takes Modulate too, and an
   inert route draws idle, with the reason in the parameter menu. A
-  modulated plug-in shows "~" on its mixer slot and on its chain's "fx"
-  (track panel and mixer). A lane's header names the parameter first and
+  modulated plug-in shows "~" on its mixer slot and after its name in the
+  FX window's chain list (both dimmed while its routes are off or its
+  track is frozen), and on its chain's "fx" (track panel and mixer; dimmed
+  while its routes are off). A lane's header names the parameter first and
   has a "mod" cell (a modulation-only lane gets title, mod and hide). The
   inspector lists one track's routes (past four, "N routes"), and the
   controls' menus have Show modulation source; each opens the rack window
-  with the source picked. The FX window's live value on a modulated slider is
+  with the source picked. The same menus remove a route (Remove
+  modulation: <source>, one undo step, greyed for a route in a frozen
+  print, refusals in the GUI's words); no two rows of a menu of routes
+  read the same. A take's FX (ADR-0096 M5) modulate from the FX window as
+  a track's do, and a route into a take that does not play says why
+  ("another take of its item plays", "its item is muted"). The item's or
+  clip's inspector lists the routes of its heard take; the names carry no
+  mark by default (`views::kTakeNameMarksShown`, Nate's call). A clip's
+  modulated take FX parameter has its lane in the MIDI editor with the band
+  and live value. A take's plug-in is named by its item or clip ("Filter on
+  Bass's item at bar 9"; a take's name two takes share adds its place,
+  "Stabs, take 2"). What M5 adds to copies, moves and joins (the route
+  limit, a loop, Heal splits' differing take FX, a route not copied, or
+  removed by a copy, a delete or a recording) is said in the GUI's own
+  words where the GUI runs those commands; a registry walk keeps every
+  declared code worded. The FX window's live value on a modulated slider is
   untested with a running plug-in (the mixer's, which shares its code, is
   tested with the engine running). An FX moved to another track keeps the last offset of a
   parameter the new plan no longer modulates until the plug-in next
