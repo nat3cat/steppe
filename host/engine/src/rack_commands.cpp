@@ -1882,8 +1882,11 @@ Result<fs::path> presetPath(const EngineApp& a, const std::string& name) {
 }
 
 // The modules `ids` (one rack's) and the cables among them, as a document.
+// Plug-in modules give the state they hold now; one that cannot report it
+// keeps the model's, with a warning in `unread`.
 Result<json::Value> encodePreset(EngineApp& a, const model::Session& s, const std::vector<Id>& ids,
-                                 const std::string& name, const std::string& description) {
+                                 const std::string& name, const std::string& description,
+                                 std::vector<schema::Warning>* unread) {
     double left = model::kMaxRackCoordinate, top = model::kMaxRackCoordinate;
     for (Id id : ids) {
         left = std::min(left, s.modules.find(id)->x);
@@ -1903,7 +1906,7 @@ Result<json::Value> encodePreset(EngineApp& a, const model::Session& s, const st
         if (m.bypass) o["bypass"] = true;
         if (m.device) o["device"] = *m.device;
         if (m.fx) {
-            auto fx = detail::encodeEffects(a, s, {*m.fx});
+            auto fx = detail::encodeEffects(a, s, {*m.fx}, unread);
             if (!fx) return std::move(fx).error().at("/modules/" + std::to_string(k));
             o["fx"] = std::move(fx->front());
             plugin[*m.fx] = k;
@@ -2092,7 +2095,9 @@ void registerRackPresetCommands(cmd::Registry& registry) {
                "Save a rack's modules and cables as a preset.");
         c.description =
             "modules: which (default the whole rack); the cables among them come too. Plugin "
-            "modules keep their plug-in's settings, and the source of your own (library) "
+            "modules keep their plug-in's settings as it holds them now (warnings: one whose "
+            "state could not be read keeps the state saved before), and the source of your own "
+            "(library) "
             "modules goes with them. A Notes module's source track, MIDI learn, envelopes, "
             "sends and the channels an Out feeds stay with the project. Saved by "
             "name in the user's rack presets; replace: true overwrites one.";
@@ -2133,8 +2138,10 @@ void registerRackPresetCommands(cmd::Registry& registry) {
                 return Error("rack.preset", "nothing to save", a.modules ? "/modules" : "/rack",
                              "add modules first (module.add)");
             std::sort(ids.begin(), ids.end());
-            auto doc = encodePreset(e, s, ids, a.name, a.description.value_or(""));
+            std::vector<schema::Warning> unread;
+            auto doc = encodePreset(e, s, ids, a.name, a.description.value_or(""), &unread);
             if (!doc) return std::move(doc).error();
+            for (const auto& w : unread) ctx.warn(w.code, w.message, w.path);
             const std::string text = json::writeCanonical(*doc) + "\n";
             if (text.size() > kMaxRackPreset)
                 return Error("rack.preset", "the preset exceeds 64 MiB", "/modules",

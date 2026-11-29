@@ -2057,7 +2057,8 @@ Engine and hosting:
   there is no per-device "control only" setting.
 - Plugins that change state without notifying the host (LSP, for one) have
   that state captured only when the project is saved: no undo step and no
-  dirty mark.
+  dirty mark. Project templates, FX chain presets, track templates, plug-in
+  presets and rack presets take it as the plug-in holds it when they are saved.
 - Stopped-transport audio from tracks that are not live (a plugin's own
   preview button, for example) is not heard in anticipative mode unless the
   track is armed and monitored.

@@ -170,10 +170,36 @@ Status writePreset(const fs::path& path, std::string_view text, bool replace) {
                                   : "check directory permissions and free space");
 }
 
+namespace {
+// What a running plain plug-in holds now, as a project save takes it: a
+// plug-in may change its state without telling the host (an editor edit),
+// and the model's blob is then older. None when it is not running, is frozen
+// or reports nothing; one that cannot report adds an fx.state warning.
+std::optional<std::vector<std::uint8_t>> liveState(EngineApp& app, const model::Session& s, Id id,
+                                                   const model::FxInstance& fx,
+                                                   std::vector<schema::Warning>& unread) {
+    host::Instance* running = app.instanceOf(id);
+    if (!running || running->failed() || model::frozenOwner(s, id) || model::frozenRackHome(s, id))
+        return std::nullopt;
+    auto state = running->saveState();
+    if (state && !state->empty()) return std::move(*state);
+    if (state) return std::nullopt;
+    std::string where = fx.plugin.name.empty() ? id.str() : fx.plugin.name;
+    if (const auto track = model::trackOfFx(s, id))
+        if (const model::Track* t = s.tracks.find(*track)) where += " on " + t->name;
+    unread.push_back({"fx.state",
+                      where + ": its current state could not be read (" + state.error().message +
+                          "); the state saved before is kept",
+                      "/fx/" + id.str()});
+    return std::nullopt;
+}
+}  // namespace
+
 // The effects of a chain as preset entries: the semantic patch when the
 // plugin has one, else its state as base64 (fx.chain.save, track templates).
 Result<std::vector<json::Value>> encodeEffects(EngineApp& app, const model::Session& s,
-                                               const std::vector<Id>& chain) {
+                                               const std::vector<Id>& chain,
+                                               std::vector<schema::Warning>* live) {
     std::vector<json::Value> effects;
     for (Id id : chain) {
         const auto& fx = *s.fx.find(id);
@@ -198,7 +224,10 @@ Result<std::vector<json::Value>> encodeEffects(EngineApp& app, const model::Sess
             value.asObject().erase("state");
         } else {
             std::vector<std::uint8_t> bytes;
-            if (fx.state) {
+            auto now = live ? liveState(app, s, id, fx, *live) : std::nullopt;
+            if (now) {
+                bytes = std::move(*now);
+            } else if (fx.state) {
                 const auto blob = s.blobs.find(*fx.state);
                 if (blob == s.blobs.end())
                     return Error("engine.blob_missing", "missing state for " + id.str(), "/effects",
@@ -404,8 +433,9 @@ void registerTemplateCommands(cmd::Registry& registry) {
         c.description =
             "Writes a supple.track-template/1.0 file to the user's track-templates directory: "
             "the track's type, name, colour, notes, level, pan and monitoring, and its main and "
-            "input chains as fx.chain.save stores them (semantic patches or base64 state). Not "
-            "routing or items. replace: true overwrites an existing name.";
+            "input chains as fx.chain.save stores them (semantic patches or base64 state, as "
+            "running plug-ins hold it now, with its warnings). Not routing or items. replace: "
+            "true overwrites an existing name.";
         c.tags = {"track", "presets"};
         c.args = schema::object<TemplateSaveArgs>("track_template_save_args")
                      .field("track", &TemplateSaveArgs::track,
@@ -453,10 +483,12 @@ void registerTemplateCommands(cmd::Registry& registry) {
                 doc.track["chain_midi"] = model::chainMidiSchema().encode(strip.chainMidi);
             static constexpr const char* kMonitor[] = {"off", "on", "auto"};
             doc.track["monitor"] = kMonitor[static_cast<std::size_t>(strip.record.monitor) % 3];
-            auto main = encodeEffects(app, s, strip.chain);
+            std::vector<schema::Warning> unread;
+            auto main = encodeEffects(app, s, strip.chain, &unread);
             if (!main) return std::move(main).error();
-            auto input = encodeEffects(app, s, strip.inputChain);
+            auto input = encodeEffects(app, s, strip.inputChain, &unread);
             if (!input) return std::move(input).error();
+            for (const auto& w : unread) ctx.warn(w.code, w.message, w.path);
             doc.chain = std::move(*main);
             doc.inputChain = std::move(*input);
             const auto text = json::writeCanonical(templateSchema().encode(doc)) + "\n";
@@ -1366,8 +1398,10 @@ void registerChainCommands(cmd::Registry& registry) {
         c.summary = "Save an ordered FX chain as a named preset.";
         c.description =
             "Save main (default) or input FX to the user's chains directory. Preserves semantic "
-            "patches or opaque base64 state. Refuses empty chains; replace: true explicitly "
-            "overwrites an existing name.";
+            "patches or opaque base64 state, as running plug-ins hold it now. Refuses empty "
+            "chains; replace: true explicitly overwrites an existing name. warnings: running "
+            "plug-ins whose current state could not be read; the preset has the state each had "
+            "before.";
         c.tags = {"fx", "presets"};
         c.args = schema::object<SaveArgs>("fx_chain_save_args")
                      .field("track", &SaveArgs::track,
@@ -1402,8 +1436,10 @@ void registerChainCommands(cmd::Registry& registry) {
                 return Error("chain.empty", "the " + a.chain + " chain has no effects", "/chain",
                              "add effects before saving");
             Document doc{std::string(kSchema), a.name, {}};
-            auto effects = encodeEffects(app, s, chain);
+            std::vector<schema::Warning> unread;
+            auto effects = encodeEffects(app, s, chain, &unread);
             if (!effects) return std::move(effects).error();
+            for (const auto& w : unread) ctx.warn(w.code, w.message, w.path);
             doc.effects = std::move(*effects);
             const auto text = json::writeCanonical(documentSchema().encode(doc)) + "\n";
             if (text.size() > kMaxFile)
