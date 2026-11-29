@@ -81,6 +81,7 @@ struct EchoRig {
     EchoRig(bool clap, const char* mode, const char* isolation, std::uint8_t echoMode = 36,
             std::vector<const char*> params = {"7"}, const char* vst3 = "Test VST3 Gain",
             const char* vst3Param = "Gain") {
+        host::setBridgeExecutable(BRIDGE_PATH);
         AppOptions options;
         options.workdir = root.path;
         options.pluginPath = {kFixture, FIXTURE_VST3_PATH};
@@ -366,6 +367,7 @@ TEST_CASE("a VST3 editor's edit of a parameter no lane is sending is one step, i
                 CAPTURE(isolation != nullptr);
                 CAPTURE(int(hand));
                 const bool drag = hand != Hand::OneShot;
+                host::setBridgeExecutable(BRIDGE_PATH);
                 Root root;
                 AppOptions options;
                 options.workdir = root.path;
@@ -537,6 +539,7 @@ TEST_CASE("a bypassed VST3's editor edit is the plug-in's, recorded once") {
          {Run{false, nullptr}, Run{true, nullptr}, Run{false, "shared_bridge"}}) {
         CAPTURE(anticipative);
         CAPTURE(isolation != nullptr);
+        host::setBridgeExecutable(BRIDGE_PATH);
         Root root;
         AppOptions options;
         options.workdir = root.path;
