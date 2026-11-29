@@ -597,6 +597,11 @@ agent's change shows there and lasts until Steppe quits. When a pass became a ne
 take, or other tracks of an edit group were left without a take, the status line says so when the
 recording stops, whether you stopped it, an agent did or the audio engine did.
 
+**Take FX** attach an FX chain directly to a single take (on a timeline item or
+a launcher clip) rather than the whole track. Open a take's FX from the item
+or clip inspector (or with `fx.add {take}`), add plugins and take envelopes,
+and they run before the track's chain with full delay compensation.
+
 ### Changing what the mouse does
 
 **Edit > Mouse modifiers…** lists these gestures (dragging an item, dragging
@@ -2214,7 +2219,7 @@ serves the running app's commands as MCP tools over stdio. What an agent
 does lands in the same undo history as your own edits. The bundled skill
 teaches the agent Steppe's commands, units and notation.
 
-By default, the engine exposes 38 common command tools plus `describe`, `exec`
+By default, the engine exposes a core set of common command tools plus `describe`, `exec`
 and `query`; the running GUI also exposes `gui_selection` for its selection. `describe` with no arguments lists the command groups, one line each;
 pass `group` for a group's commands and `command` for one command's full schemas,
 errors and examples, or `text` to search names and summaries in any case. Call
@@ -2364,7 +2369,8 @@ track to input mode with `track.set {track: "tr_1", record_mode: "input"}`.
 
 Any MCP client can use the same server. Give agents without skill support
 `skill/SKILL.md` as instructions; it lists the guides to read when needed.
-The tool list is large (over 140 tools). If you run a local model behind a
+With `--tools all`, the tool list is large (over 140 tools); the default
+`--tools core` set is much smaller. If you run a local model behind a
 harness that sends every tool with each request, give the model a context of
 32k tokens or more. llama.cpp's `llama-server` needs `--jinja` to accept
 tools.
