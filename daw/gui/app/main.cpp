@@ -326,6 +326,11 @@ int frontendMain(int argc, char** argv) {
     if (o.workdir.empty()) options.renderPresetDir = dataFolder() / "render-presets";
     // Earlier runs' crash reports, where the diagnostics frontend wrote them.
     if (o.workdir.empty()) options.diagnosticsDir = supple::diagnostics::defaultDirectory();
+    // Locate the plugin bridge before EngineApp::create() or opening a CLI
+    // project can trigger a plugin scan (on macOS/Windows the scan helper is
+    // <slug>-scanner, not <slug>-bridge).
+    if (!host::locateBridgeExecutable(std::string(product::kSlug) + "-bridge"))
+        std::fprintf(stderr, "no plugin bridge found: isolated fx will not start\n");
     auto app = engine::EngineApp::create(options);
     if (!app) {
         std::fprintf(stderr, "%s\n", app.error().toString().c_str());
@@ -384,9 +389,6 @@ int frontendMain(int argc, char** argv) {
         }
         status = "agents: " + path.string();
     }
-    // The plugin bridge for isolated fx (and their editors, gap log #39).
-    if (!host::locateBridgeExecutable(std::string(product::kSlug) + "-bridge"))
-        std::fprintf(stderr, "no plugin bridge found: isolated fx will not start\n");
     peaks::PeakService peaks(peaks::defaultCacheDir(product::kSlug),
                              [&](std::function<void()> f) { loop.post(std::move(f)); });
     // The waveform worker reads a fresh recording from the scratch folder: a

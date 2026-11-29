@@ -378,11 +378,16 @@ TEST_CASE("after a seek a launched clip's converter still warms up ahead of its 
             REQUIRE(p.app->transport("play"));
             live.until(40 * 128);
             p.run("launch.clip", R"({"clip": "cl_2"})");  // the next bar
+            // Each window begins where the last ended: the renderer primes
+            // on its own thread, and a prime between one window's end and a
+            // fresh start went uncounted (44 under load, round 229).
             std::uint64_t most = 0, total = 0;
+            std::uint64_t counted = detail::stretchPrimes();
             for (std::int64_t c = 41; c <= 200000 / 128; ++c) {
-                const std::uint64_t before = detail::stretchPrimes();
                 live.until(c * 128);
-                const std::uint64_t d = detail::stretchPrimes() - before;
+                const std::uint64_t now = detail::stretchPrimes();
+                const std::uint64_t d = now - counted;
+                counted = now;
                 total += d;
                 most = std::max(most, d);
             }

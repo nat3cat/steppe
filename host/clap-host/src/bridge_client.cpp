@@ -148,10 +148,10 @@ void setBridgeExecutable(std::filesystem::path path) {
     gBridgeExecutable = std::move(path);
 }
 
-bool locateBridgeExecutable(std::string_view name) {
+std::filesystem::path findBridgeExecutable(std::string_view name) {
     std::error_code ec;
     const std::filesystem::path self = ownExecutable();
-    if (self.empty()) return false;
+    if (self.empty()) return {};
     const std::filesystem::path dir = self.parent_path();
     auto file = platform::pathFromText(name);
 #if defined(_WIN32)
@@ -162,21 +162,23 @@ bool locateBridgeExecutable(std::string_view name) {
     for (const std::filesystem::path& candidate :
          {dir / file, dir.parent_path() / "clap-host" / file,
           dir.parent_path().parent_path() / "host" / "clap-host" / file})
-        if (std::filesystem::exists(candidate, ec)) {
-            setBridgeExecutable(candidate);
-            return true;
-        }
+        if (std::filesystem::exists(candidate, ec)) return candidate;
 #if defined(__APPLE__)
     // CMake's GUI executable is nested inside daw/gui/<slug>.app/Contents/MacOS.
     const auto build = dir.parent_path().parent_path().parent_path().parent_path().parent_path();
     const auto candidate = build / "host" / "clap-host" / file;
     if (std::filesystem::is_regular_file(build / "CMakeCache.txt", ec) &&
-        std::filesystem::is_regular_file(candidate, ec)) {
-        setBridgeExecutable(candidate);
-        return true;
-    }
+        std::filesystem::is_regular_file(candidate, ec))
+        return candidate;
 #endif
-    return false;
+    return {};
+}
+
+bool locateBridgeExecutable(std::string_view name) {
+    const std::filesystem::path found = findBridgeExecutable(name);
+    if (found.empty()) return false;
+    setBridgeExecutable(found);
+    return true;
 }
 
 std::filesystem::path bridgeExecutable() {

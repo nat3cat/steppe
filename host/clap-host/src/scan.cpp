@@ -367,10 +367,8 @@ Result<std::vector<PluginInfo>> scan(std::span<const fs::path> paths, const Scan
     const std::string helper(platform::scanHelperName());
     auto executable =
         options.bridgeExecutable.empty() ? bridgeExecutable() : options.bridgeExecutable;
-    if (!options.forceInProcess && executable.empty()) {
-        locateBridgeExecutable(std::string(product::kSlug) + "-" + helper);
-        executable = bridgeExecutable();
-    }
+    if (!options.forceInProcess && executable.empty())
+        executable = findBridgeExecutable(std::string(product::kSlug) + "-" + helper);
     std::error_code executableError;
     const bool bridgeMissing =
         !options.forceInProcess &&

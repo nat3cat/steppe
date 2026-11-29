@@ -455,12 +455,14 @@ instructions are in `docs/guides/installing.md`.
       know where the callback begins the new epoch, so
       the anticipative executor may place such a launch a bar later than
       the in-callback one (counted by cause; the sequence test counts
-      those epochs as the class "loop-change gap"); the renderer
-      re-rendering from a late launch's frame, or a loop change carrying
-      the callback's position, would close it; open, not traced: under a
-      rate envelope, a clip launched after a seek reads up to about 1e-7
-      off its offline replay from that seek (both executors alike, with or
-      without a launch taken back); the GUI's as-heard line words
+      those epochs as the class "loop-change gap"); likewise, a launch
+      boundary inside a new epoch's first rendered block is given up at
+      once (nothing is rendered there for the callback to play while the
+      renderer would hold), so the anticipative executor places it at the
+      next boundary after the renderer's frontier (counted and documented
+      in `docs/specs/engine.md`); re-rendering from a late launch's frame
+      would close both; a loop change carrying the callback's position,
+      the first; the GUI's as-heard line words
       `launch_unsettled` and `began_in_note` (gui.md §4.8). A capture begun while playing inside a note a
       clip or the arrangement is sounding, or one its sustain pedal holds
       past its off, says `began_in_note` (after

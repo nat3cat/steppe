@@ -283,6 +283,76 @@ TEST_CASE("under a master playrate a performance's song frames play where live p
 }
 
 TEST_CASE(
+    "under a master playrate a seek to a fractional sample plays as its render from there, and a "
+    "capture there renders as heard (round 229)" *
+    doctest::description("rt")) {
+    // 1.2345678 s is song sample 59259.2544: the transport lands on 59259,
+    // as an offline render from there starts. The rate timeline was seeded
+    // at the unrounded frame, so live read up to about 5e-7 off its render
+    // on both executors, and a capture begun there said as heard while its
+    // render differed.
+    constexpr double kWhere = 1.2345678;
+    for (const bool pitch : {false, true})
+        for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+            INFO((options.anticipative ? "anticipative" : "in-callback")
+                 << (pitch ? ", pitch kept" : ""));
+            Project p;
+            twoTracks(p);
+            json::Value set = j(R"({"rate": 0.75})");
+            set["preserve_pitch"] = pitch;
+            p.runArgs("transport.playrate.set", set);
+            {  // The arrangement alone, against a render from the seek.
+                AppLive live(p, options, kBlock, 48000 * 3);
+                REQUIRE(p.app->transport("seek", kWhere));
+                REQUIRE(p.app->transport("play"));
+                live.until(100000);
+                const std::vector<float> heard = live.stop();
+                InstancePool pool = makePool();
+                OfflineSettings settings;
+                settings.startSeconds = kWhere;
+                settings.endSeconds = kWhere + 2.0;
+                settings.blockSize = kBlock;
+                settings.projectDir = p.app->projectDir();
+                auto r = renderOffline(p.app->head(), pool, settings);
+                REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+                const auto [worst, first] =
+                    compare(heard, live.latency, r->audio.channels[0], 0, 90000);
+                INFO("first differing frame " << first);
+                CHECK(worst == 0.0);
+            }
+            // A capture armed there, with launches: as heard, and so it is.
+            AppLive live(p, options, kBlock, 48000 * 4);
+            REQUIRE(p.app->transport("seek", kWhere));
+            p.run("launch.capture", R"({"on": true})");
+            REQUIRE(p.app->transport("play"));
+            live.until(20 * kBlock);
+            p.run("launch.clip", R"({"clip": "cl_1"})");
+            // An audio launch while the pitch is kept ends the capture at
+            // its switch (STATUS); the MIDI one alone then.
+            if (!pitch) p.run("launch.clip", R"({"clip": "cl_2"})");
+            live.until(150016);
+            p.run("launch.capture", R"({"on": false})");
+            live.until(160000);
+            json::Value dry = p.run("render.dry-run", R"({"performance": "captured"})");
+            CHECK(dry["as_heard"].asBool());
+            CHECK(dry["performance"]["start"].asInt() == 59259);
+            CHECK(dry["performance"]["launches"].size() == (pitch ? 1u : 2u));
+            json::Value rendered = p.run(
+                "render.mix", R"({"performance": "captured", "as_heard": true, "bit_depth": 32,
+                    "name": "heard", "tail_s": 0})");
+            CHECK(rendered["as_heard"].asBool());
+            const std::vector<float> offline = leftOf(rendered);
+            const std::vector<float> heard = live.stop();
+            const std::int64_t frames = dry["performance"]["frames"].asInt();
+            REQUIRE(frames > 100000);
+            REQUIRE(std::int64_t(offline.size()) >= frames);
+            const auto [worst, first] = compare(heard, live.latency, offline, 0, frames);
+            INFO("first differing frame " << first);
+            CHECK(worst == 0.0);
+        }
+}
+
+TEST_CASE(
     "under a slow master playrate an immediate launch renders where it played (round 174 F1)") {
     // Quantize none: live places it on the next whole song sample, at or
     // after the floor, so the render's first frame reaching that sample is

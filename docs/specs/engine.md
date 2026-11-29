@@ -5051,7 +5051,10 @@ the renderer advances one, the callback advances the other, and their node jobs
 only read prepared windows. Device/stream frames remain monotonic through loops;
 timeline position wraps. Accumulation uses absolute project samples, including
 for nonzero offline range starts, so a fresh seek and a render of the same range
-make identical source phase decisions. PDC shifts **device** coordinates before
+make identical source phase decisions. A seek's timeline starts on the whole
+sample its seconds round to (`time::samplesAt`, half to even), where the
+transport lands and an offline render from those seconds starts; a fractional
+start read a float's rounding off its render (round 229). PDC shifts **device** coordinates before
 the clock lookup, using the backwards-solved `timelineShift` rather than forward
 arrival. Source-ahead/behind and clock margins use that same shift, including
 take latency and stage offsets (ADR-0051).

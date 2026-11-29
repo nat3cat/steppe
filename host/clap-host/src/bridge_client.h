@@ -329,5 +329,6 @@ class RemoteInstance {
 };
 
 std::filesystem::path bridgeExecutable();
+std::filesystem::path findBridgeExecutable(std::string_view name);
 
 }  // namespace supple::host
