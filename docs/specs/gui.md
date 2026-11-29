@@ -3449,7 +3449,11 @@ same heights, scroll and colours.
   the `context.mismatch` warning) says so there as laying does: "Committed:
   Root is laid as written: its key D minor differs from C minor at bar 1"
   (`views::followNotice` with `launch.commit`, through
-  `CaptureControl::onNotice`).
+  `CaptureControl::onNotice`). A commit whose answer lists `stretched`
+  tracks (audio played under a pitch-keeping playrate) adds "The audio on
+  Keys was time-stretched as it played, so the committed take will not
+  sound exactly the same there." with the tracks' names (ADR-0097,
+  revision 2026-11-29; test_launcher.cpp).
 - **After a commit made while stopped** (at stop, or the cell turned off
   while stopped) every track returns to the arrangement where playing
   starts (`launch.arrangement`), so play plays the take just committed, not

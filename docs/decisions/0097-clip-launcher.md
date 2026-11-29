@@ -931,7 +931,9 @@ the boundary.
   it was heard, with a warning naming the clip. (An audio launch under a
   pitch-keeping rate is refused until step D; then the launch goes ahead
   and the capture ends at its switch.) *(Note 2026-11-23: so it does; see
-  the revision "S3 step D".)*
+  the revision "S3 step D".)* *(2026-11-29: superseded; a capture runs over
+  these and the commit warns, revision "a capture runs over stretched
+  audio".)*
 - **The switch crossfade is 240 song samples** under a master playrate
   as at unity, each frame's share by its song position (`launchClock`),
   live always and not only in a capture: a committed item's fade runs in
@@ -1135,7 +1137,8 @@ the replay.
 - **Capture (Q2 b).** A launched audio clip's switch queued while the
   newest plan keeps the pitch ends a running capture on its boundary, with
   a warning that it launches an audio clip; arming while one plays stays
-  refused.
+  refused. *(2026-11-29: superseded by the revision "a capture runs over
+  stretched audio".)*
 
 **Consequences.**
 - Tests (test_clip_player_rate_stretch.cpp and, for presses during a
@@ -1500,6 +1503,47 @@ reader, which had no converter and no warm-up.
   launcher track (about 0.94 MB each, stereo at 48 kHz).
 - A launch of such a clip lands at least `launchWarm` plus the lead
   ahead (about 61 ms plus the take FX latency).
+
+## Revision (2026-11-29, Gap 3b): a capture runs over stretched audio; the commit warns
+
+**Context.** Under a pitch-keeping plan a capture was refused while a
+launched audio clip played, a plan that started keeping the pitch then
+ended it, and a switch that launched audio or cut arrangement audio near
+its boundary ended it there (S3 B, Q2 b; rounds 113, 117, 128): the
+commit's items cannot reproduce what the stretch converters read live.
+That made every capture of an audio performance under such a rate stop at
+its first audio switch, though the capture's own render, a replay through
+the same converters, is exact.
+
+**Decision** (Nate's ruling: split the capture from the commit).
+- **The capture runs uninterrupted**: no refusal at arming, no end when a
+  pitch-keeping plan arrives, no end at a switch (`audioUnderStretch`,
+  `cutsArrangementAudio` and `captureBeforeStretchCut` are gone, with
+  capture's `launch.playrate`). Its render (`performance: "captured"`,
+  `as_heard`) is as heard, bit for bit.
+- **The capture records** that a plan kept the pitch while it ran
+  (`CaptureFacts::stretched`). It does not make the render not as heard.
+- **`launch.commit` lays it all the same** and warns
+  `launch.commit.stretched` once, naming the tracks where it laid a
+  launched audio clip or cleared arrangement with an audio item within the
+  converter's reach (0.25 s of song times the fastest rate above 1, as
+  round 128 judged it; under a transport loop any audio item of the
+  track), and lists them in its answer (`stretched`). Not from a capture,
+  it judges by the project's playrate. The GUI's Capture says it in its
+  commit notice, naming the tracks.
+
+**Consequences.**
+- Tests (test_launch_capture_stretch.cpp): on both executors a capture
+  from stop at 0.75 with the pitch kept runs over audio launches, a take
+  FX clip launched and relaunched, a return into arrangement audio and a
+  MIDI launch, its render as heard and equal to live to the last sample;
+  the commit warns for the audio track alone; a cut of arrangement audio by
+  MIDI launches warns; nothing stretched (MIDI only, or the pitch moving)
+  does not. test_clip_player_rate.cpp: a switch within the reach of the
+  track's audio warns, one clear of it does not and commits exactly; a plan
+  keeping the pitch arriving leaves the capture running.
+- A committed stretched performance plays back near, not exactly, what was
+  heard (the stated limit the warning names).
 
 ## Consequences
 

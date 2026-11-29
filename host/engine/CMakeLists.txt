@@ -70,6 +70,7 @@ set(_engine_test_sources
   tests/test_launch_unheard.cpp tests/test_launch_sequence.cpp
   tests/test_launch_sequence_live.cpp tests/test_launch_sequence_repeat.cpp
   tests/test_launch_unheard_f6.cpp tests/test_launch_unheard_rate.cpp
+  tests/test_launch_capture_stretch.cpp
   tests/test_clip_player_rate.cpp tests/test_clip_player_rate_commit.cpp tests/test_clip_player_rate_fades.cpp
   tests/test_clip_player_rate_stretch.cpp tests/test_clip_player_rate_stretch_chain.cpp
   tests/test_clip_player_rate_presses.cpp
@@ -113,6 +114,7 @@ if(SUPPLE_BUILD_TESTS)
   set_tests_properties(engine.tests.test_clip_player_rate_chain engine.tests.test_clip_player_rate_wrap
                        engine.tests.test_clip_player_rate_fades engine.tests.test_clip_player_rate_stretch
                        engine.tests.test_clip_player_rate_stretch_chain
+                       engine.tests.test_launch_capture_stretch
                        engine.tests.test_clip_player_rate_presses PROPERTIES TIMEOUT 1200)
   # S3 step D4's trajectory cases: 227 s and 206 s under ThreadSanitizer at
   # -j 2 (before the cold-restart case moved in from rate_stretch, 573 s then);

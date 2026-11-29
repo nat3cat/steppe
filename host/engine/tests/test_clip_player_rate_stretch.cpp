@@ -2,10 +2,10 @@
 // Copyright (c) 2026 Supple Audio
 // Launched audio under a pitch-keeping master playrate (S3 step D): the
 // stretch converter's warm-up before a switch, cold starts, the readers'
-// carry, placement around a warm-up, and the capture's end at an audio
-// launch. Its own ctest entry, split from test_clip_player_rate.cpp, which
-// ran past 600 s under ThreadSanitizer with them; the presses during a
-// warm-up are in test_clip_player_rate_presses.cpp.
+// carry and placement around a warm-up (a capture over them:
+// test_launch_capture_stretch.cpp). Its own ctest entry, split from test_clip_player_rate.cpp,
+// which ran past 600 s under ThreadSanitizer with them; the presses during a warm-up are in
+// test_clip_player_rate_presses.cpp.
 #include "clip_player_support.h"
 #include "engine_test_access.h"
 
@@ -302,53 +302,6 @@ TEST_CASE("a launched audio clip's converter carries over a plan swap under a pi
         const std::vector<float> heard = live.stop();
         const std::vector<float> offline = replay(p, 7.0, log, 128);
         const auto [worst, first] = compare(heard, live.latency, offline, 0, 290000);
-        CHECK(worst == 0.0);
-        CHECK(first == -1);
-    }
-}
-
-TEST_CASE("under a pitch-keeping rate an audio clip's launch ends the capture at its switch" *
-          doctest::description("rt")) {
-    // S3 step D, Q2 (b): a launched audio clip reads through a stretch
-    // converter whose history no committed item has, so a capture cannot
-    // write it as heard. Its switch ends a running capture there, with a
-    // warning saying why, though no arrangement audio is near (tr_2's item
-    // is moved far off); what was captured until then commits exactly.
-    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
-        INFO("anticipative " << options.anticipative);
-        Project p;
-        twoTracks(p);
-        p.run("item.move", R"({"item": "it_2", "position": 64})");  // far from both switches
-        p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
-        AppLive live(p, options, 128, 48000 * 6 + 16384);
-        REQUIRE(p.app->transport("play"));
-        live.until(20 * 128);
-        const double from = p.run("launch.capture", R"({"on": true})")["from"].asDouble();
-        p.run("launch.clip", R"({"clip": "cl_1"})");  // tr_1, MIDI, bar 2: no end
-        live.until(128000 + 8000);
-        CHECK(p.run("launch.state", "{}")["capturing"].asBool());
-        CHECK_FALSE(p.run("launch.state", "{}").find("capture_ends"));
-        p.run("launch.clip", R"({"clip": "cl_2"})");  // tr_2, audio, bar 3: song 192000
-        json::Value state = p.run("launch.state", "{}");
-        CHECK(state["capturing"].asBool());
-        REQUIRE(state.find("capture_ends"));
-        CHECK(state["capture_ends"].asDouble() == 8.0);
-        const auto& w = p.app->engine()->warnings();
-        CHECK(std::any_of(w.begin(), w.end(), [](const std::string& m) {
-            return m.find("the capture ends at tr_2's switch: it launches an audio clip") !=
-                   std::string::npos;
-        }));
-        live.until(256000 + 8000);
-        CHECK_FALSE(p.run("launch.state", "{}")["capturing"].asBool());
-        json::Value done = p.run("launch.commit", "{}");
-        CHECK(done["from"].asDouble() == from);
-        CHECK(done["to"].asDouble() == 8.0);
-        const std::vector<float> heard = live.stop();
-        const std::vector<float> committed = arrangement(p, 6.0, 128);
-        const std::int64_t start = std::llround(from * double(kBeat) / 0.75);
-        const std::int64_t end = 256000;
-        REQUIRE(end + std::int64_t(live.latency) <= std::int64_t(heard.size()));
-        const auto [worst, first] = compare(heard, live.latency, committed, start, end);
         CHECK(worst == 0.0);
         CHECK(first == -1);
     }

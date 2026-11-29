@@ -327,16 +327,14 @@ TEST_CASE(
             REQUIRE(p.app->transport("play"));
             live.until(20 * kBlock);
             p.run("launch.clip", R"({"clip": "cl_1"})");
-            // An audio launch while the pitch is kept ends the capture at
-            // its switch (STATUS); the MIDI one alone then.
-            if (!pitch) p.run("launch.clip", R"({"clip": "cl_2"})");
+            p.run("launch.clip", R"({"clip": "cl_2"})");
             live.until(150016);
             p.run("launch.capture", R"({"on": false})");
             live.until(160000);
             json::Value dry = p.run("render.dry-run", R"({"performance": "captured"})");
             CHECK(dry["as_heard"].asBool());
             CHECK(dry["performance"]["start"].asInt() == 59259);
-            CHECK(dry["performance"]["launches"].size() == (pitch ? 1u : 2u));
+            CHECK(dry["performance"]["launches"].size() == 2u);
             json::Value rendered = p.run(
                 "render.mix", R"({"performance": "captured", "as_heard": true, "bit_depth": 32,
                     "name": "heard", "tail_s": 0})");

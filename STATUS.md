@@ -356,11 +356,12 @@ instructions are in `docs/guides/installing.md`.
       an audio launch pressed while it is pending, or queued before it and
       not yet begun, can land a boundary later, after its crossfade plus a
       warm-up; a
-      capture runs in song time under one, refused (or ended, with a
-      warning) while a launched audio clip plays and the playrate keeps
-      the pitch, and ended on its boundary by a switch that cuts
-      arrangement audio, or launches an audio clip, while the pitch is
-      kept; its commit meets the
+      capture runs in song time under one, and while the pitch is kept over
+      launched audio and switches that cut arrangement audio too, its
+      render as heard bit for bit (revision 2026-11-29); there its commit
+      lays that audio with `launch.commit.stretched` (a stated limit: the
+      items do not play stretched launched audio, or arrangement audio a
+      switch cut, back bit for bit); elsewhere its commit meets the
       rate-1 standard except within 128 song samples of the capture's
       first and last samples (up to the level of the audio cut there),
       and within 128 song samples before a switch that lands on the wrap

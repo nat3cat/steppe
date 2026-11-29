@@ -1224,33 +1224,17 @@ the same.*
   arrangement strikes a note held into an item's start at that start, so
   the rest sounds from a new attack (a stated limit,
   test_clip_player_rate_armed.cpp); armed in a rest it is exact. A capture lives in one transport epoch
-  (ADR-0097, revision 2026-11-22). It runs through master playrate edits;
-  arming is refused with `launch.playrate` while a launched audio clip
-  plays (one played once counts until the song heard is past its pass from
-  its anchor, which a seek keeps, and no transport loop brings it back;
-  round 117 W3) and the newest plan keeps
-  the pitch, and such a plan arriving ends
-  a running capture with a warning naming the clip (the stretch converter
-  reading it has no committed equivalent). For the same reason a switch
-  that leaves or returns to an arrangement with an audio item within
-  reach of its boundary on the timeline (the converter's reach either
-  side: 0.25 s of song, times the fastest master rate the plan plays
-  where that is above 1, a sync chase's scale read from the compiled plan
-  rather than the live chase, which can drift a few percent from it, well
-  inside the reach's margin; under a transport loop the reach runs across
-  the wrap, as the converter does; round 128 W1), queued
-  while the newest plan keeps the pitch (`captureBeforeStretchCut`, at
-  placement and at each service), ends the capture on that switch's
-  boundary, the launch not in it, with a warning naming the track; MIDI
-  launches on other tracks, and switches clear of a track's audio, are
-  captured (round 117 W1). A launched audio clip's switch queued while the
-  newest plan keeps the pitch ends it there as well, wherever the
-  arrangement's audio lies, with a warning that it launches an audio clip
-  (S3 step D: no committed item reads its converter's history). That end goes with its switch: replaced before
-  its boundary (another launch on the track) or voided (an edit that leaves
-  it nothing to play), it is dropped and the capture runs on; it is kept
-  apart from a quantized end, the earlier of the two ending the capture,
-  and on again cancels only the quantized one (round 117 W2).
+  (ADR-0097, revision 2026-11-22). It runs through master playrate edits,
+  and while the newest plan keeps the pitch it runs over launched audio
+  clips (take FX ones too) and over switches that leave or return to
+  arrangement audio, with no end of its own and no refusal (ADR-0097,
+  revision 2026-11-29; before it, arming was refused while launched audio
+  played and such switches ended the capture on their boundary). Its
+  render (`performance: "captured"`) replays the launches through the same
+  converters and is as heard, bit for bit on both executors
+  (test_launch_capture_stretch.cpp). A capture during which a plan kept
+  the pitch says so (`CaptureFacts::stretched`, set as it is placed and at
+  each service), which is what `launch.commit` warns by (below).
 - **Committing it.** `launch.commit` lays the capture out linearly: a
   launch at running frame f lands at the capture's start plus f, whatever
   the loop did. On each track that left the arrangement, the stretches
@@ -1302,6 +1286,17 @@ the same.*
   any of the scene's tracks, else the capture's end.
   A section already there with the same name and span is kept (committing
   again writes the same performance over itself).
+  Under a plan that kept the pitch (the capture's `stretched` fact; a
+  performance given, by the project's playrate now), the commit lays all
+  the same and warns `launch.commit.stretched` once, naming the tracks
+  where it laid a launched audio clip or cleared arrangement under which
+  an audio item lies within the stretch converter's reach of the cleared
+  span (0.25 s of song, times the fastest master rate above 1; under a
+  transport loop, any audio item of the track): live those were read
+  through converters whose history the items' reading does not share, so
+  the committed items do not play them back bit for bit (ADR-0097,
+  revision 2026-11-29). The answer lists those tracks (`stretched`); the
+  capture's render is the exact one.
 - **Memory (L-e).** The prepared-source budget counts sample values
   across channels: the decoded source plus each converted variant, with
   a source or variant shared by several takes counted once. A clip on
@@ -1422,7 +1417,8 @@ the same.*
     the clip's fades weight its output. Going out it plays on as the clip
     repeats, without the tape path's held pass or cut at the crossfade's
     end: its converter has read some 5000 song frames past a switch before
-    the switch is known, and no capture commits it (Q2 b). Placement keeps
+    the switch is known, which a commit's items do not reproduce
+    (`launch.commit.stretched`, revision 2026-11-29). Placement keeps
     an audio clip's launch `launchEarly` (the larger of the clip-chain
     lead and the warm-up, `launchWarmLead`: `launchWarm`, plus the lead
     for a clip read through a take chain) ahead of the clock (MIDI clips,
@@ -1543,7 +1539,9 @@ the same.*
     went on, it differs by up to the level of the audio cut there (a stated
     limit, measured and bounded by the tests). Under a pitch-keeping rate a
     switch that cuts an arrangement audio item, which a stretch converter
-    reads on past the cut live, ends the capture on its boundary (below).
+    reads on past the cut live, and a launched audio clip, read through
+    converters whose history no item shares, are not committed bit for
+    bit: the commit warns `launch.commit.stretched` (below).
   - *MIDI* (`rateLaunchMidi`, a clip chain's input, a rack's Notes feed):
     each event at the first frame whose song position reaches it; what is
     held ends where the song enters a new loop pass; a switch's first frame

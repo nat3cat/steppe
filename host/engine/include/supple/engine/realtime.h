@@ -954,6 +954,12 @@ class Engine {
         // heard: its epoch ended and that epoch's verdicts are not in
         // (round 201; launch_unsettled).
         bool launchUnsettled = false;
+        // A plan that keeps the pitch under a master playrate played during
+        // it: its launched audio and the arrangement audio its switches cut
+        // read through stretch converters, which launch.commit's items do
+        // not reproduce bit for bit (launch.commit.stretched; ADR-0097,
+        // revision 2026-11-29). Its as-heard render is exact all the same.
+        bool stretched = false;
         bool operator==(const CaptureFacts&) const = default;
     };
     struct LaunchCapture {
@@ -988,11 +994,8 @@ class Engine {
     // second end replaces it. A relocation (a seek, a stop, a loop change)
     // ends a capture that has run any frames, ending or not; one that has
     // not starts again where the transport goes. Under a master playrate it
-    // runs on the song's count, through rate edits (S3 B). Starting is
-    // refused while a launched audio clip plays and the newest plan keeps
-    // the pitch (`launch.playrate`), and such a plan arriving ends a
-    // running capture with a warning (service): that audio could not be
-    // written as heard.
+    // runs on the song's count, through rate edits (S3 B), and while the
+    // pitch is kept, over launched audio too (revision 2026-11-29).
     Status captureLaunches(bool on, std::optional<model::LaunchQuantize> quantize = std::nullopt);
     // Main thread: the running capture, else the last one; none before the
     // first. Collects the executors' acknowledgements first.
@@ -1784,24 +1787,13 @@ class Engine {
     // not placed yet (relocating, or a relocation before it ran).
     struct CaptureState {
         bool on = false, any = false, pending = false;
-        // An end it ends at once heard there (service): the earlier of its
-        // own quantized end (captureLaunches) and a switch's that cuts
-        // stretched arrangement audio (captureBeforeStretchCut); kept apart
-        // so a switch replaced or voided before its boundary drops only its
-        // own (round 117 W2). settleCaptureEnd() sets these three.
+        // An end it ends at once heard there (service): its own quantized
+        // end (captureLaunches). settleCaptureEnd() sets these three.
         bool ending = false;
         double endBeat = 0;
         bool userEnding = false;
         std::int64_t userEndSong = 0;
         double userEndBeat = 0;
-        // The switch's: its slot (SIZE_MAX: none) and generation, track and
-        // boundary.
-        std::size_t cutSlot = SIZE_MAX;
-        std::uint64_t cutGeneration = 0;
-        model::Id cutTrack;
-        bool cutAudio = false;  // the cut launches an audio clip (S3 step D, Q2 b)
-        std::int64_t cutSong = 0;
-        double cutBeat = 0;
         std::uint64_t epoch = 0;
         // Its start and end on the song's running count (heardSong), and the
         // song sample it began at.
@@ -1828,8 +1820,7 @@ class Engine {
     // A load while a capture runs: what the edit changed (Engine::load).
     void captureEdit(const model::Session& before, const model::Session& after);
     void placeCapture();       // a pending start, once the clock reads
-    void settleCaptureEnd();   // ending/endSong/endBeat from the two ends
-    void dropStaleCut();       // a switch's end whose launch no longer stands
+    void settleCaptureEnd();   // ending/endSong/endBeat from the quantized end
     void captureRelocating();  // writeTransport: a relocation is coming
     // A quantized end heard: it ends there. Service runs it, and so do
     // captureRelocating and captureLaunches first.
@@ -1876,19 +1867,6 @@ class Engine {
     // Main thread, on a unity plan: the song count at stream 0 of `clock`'s
     // epoch (it moves with the stream there).
     std::int64_t unitySongBase(const LaunchClock& clock) const;
-    // Main thread: a launched audio clip that plays (by the log) while the
-    // newest plan keeps the pitch under a master playrate (S3 B, Q2).
-    std::optional<model::Id> audioUnderStretch() const;
-    // Main thread: whether `r`, switching on timeline sample `anchor` (its
-    // boundary, not the unwrapped song frame), leaves or returns to an
-    // arrangement with audio within the stretch converter's reach of it,
-    // across a transport loop's wrap too (round 113 T2, rounds 117 and 128
-    // W1), by the log.
-    bool cutsArrangementAudio(const LaunchRequest& r, std::int64_t anchor) const;
-    // Main thread: under a pitch-keeping plan, ends a running capture on the
-    // boundary of a queued switch that cuts arrangement audio (that launch
-    // not in it), with a warning naming the track.
-    void captureBeforeStretchCut();
     std::optional<std::shared_ptr<const model::Session>> rateDeferredFrom_;
     // Whether a refused playrate move was pending when the deferral began:
     // the restore puts it back with rateDeferredFrom_ (review 37c F1).

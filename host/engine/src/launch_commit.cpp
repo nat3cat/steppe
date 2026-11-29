@@ -117,7 +117,8 @@ schema::Schema<CapturedPerformance> capturedPerformanceSchema() {
         .build();
 }
 
-Result<CommitDone> commitPerformance(Context& ctx, const CapturedPerformance& perf, bool pooled) {
+Result<CommitDone> commitPerformance(Context& ctx, const CapturedPerformance& perf, bool pooled,
+                                     bool stretched) {
     EngineApp& app = engine::app(ctx);
     const std::string at = "/performance";
     if (perf.frames <= 0)
@@ -205,6 +206,24 @@ Result<CommitDone> commitPerformance(Context& ctx, const CapturedPerformance& pe
     // check says: the same test).
     if (!holdsLaunches(perf)) return done;
     model::EditTxn& t = app.txn();
+    // The tracks where it lays launched audio or cuts arrangement audio:
+    // under a plan that kept the pitch, read live through stretch
+    // converters whose history the items' reading does not share. An
+    // arrangement item counts within the converter's reach of a cut, its
+    // history and lookahead: 0.25 s of song at most rate 1, scaled by the
+    // fastest rate above it (round 113 T2, round 128 W1), and under a loop
+    // wherever it is (the converter runs across the wrap).
+    std::vector<std::string> stretchedTracks;
+    std::int64_t reach = 0;
+    if (stretched) {
+        const model::Session s = app.view();
+        double fastest = std::max(1.0, s.project->playrate.rate);
+        if (const auto env = model::activePlayrateEnvelope(s))
+            for (const auto& pt : model::effectivePoints(s, *env))
+                fastest = std::max(fastest, pt.value);
+        fastest = std::min(fastest, model::kMaxPlayrate);
+        reach = static_cast<std::int64_t>(std::ceil(0.25 * fastest * rate));
+    }
 
     // A section for each scene launched whole: launch.scene logs each clip it
     // starts with the scene's id, all at one running frame. The scene holds
@@ -300,6 +319,7 @@ Result<CommitDone> commitPerformance(Context& ctx, const CapturedPerformance& pe
                          [](const Stretch& x) { return x.e != nullptr; }))
             continue;
         done.tracks.push_back(track.str());
+        bool audioHere = false;  // a launched audio clip laid, or an audio item cut
 
         // A once clip falls silent at the first wrap after its launch (held).
         const auto heldBy = [&](const Stretch& x, std::int64_t f) {
@@ -325,6 +345,8 @@ Result<CommitDone> commitPerformance(Context& ctx, const CapturedPerformance& pe
                 if (!(c1 > c0)) continue;
                 const model::ItemSpan span = model::itemSpan(s, *item);
                 const double is = span.startSec * rate, ie = span.endSec * rate;
+                if (audio && (looping || (ie > c0 - double(reach) && is < c1 + double(reach))))
+                    audioHere = true;
                 constexpr double kHalf = 0.5;
                 if (ie <= c0 + kHalf || is >= c1 - kHalf) continue;
                 const auto split = [&](Id it, double sample) -> Result<std::pair<Id, Id>> {
@@ -437,6 +459,7 @@ Result<CommitDone> commitPerformance(Context& ctx, const CapturedPerformance& pe
             const bool once = clip.mode == model::ClipMode::Once;
             const double P = clip.length;
             if (!(P > 0)) continue;
+            if (!midi) audioHere = true;
             // One looped item for the whole stretch when the clip's period is
             // its content's pass; else one item per period (the launched
             // player on a playrate plan reads each period alone, the same),
@@ -695,6 +718,19 @@ Result<CommitDone> commitPerformance(Context& ctx, const CapturedPerformance& pe
                 g = h;
             }
         }
+        if (audioHere) stretchedTracks.push_back(track.str());
+    }
+    if (stretched && !stretchedTracks.empty()) {
+        done.stretched = stretchedTracks;
+        std::string names;
+        for (const std::string& tr : stretchedTracks) names += (names.empty() ? "" : ", ") + tr;
+        ctx.warn("launch.commit.stretched",
+                 "the master playrate kept the pitch during the performance: the audio laid or "
+                 "cut on " +
+                     names +
+                     " was read through stretch converters live, so the committed items do not "
+                     "play it back bit for bit (render the capture with as_heard for that)",
+                 "/performance");
     }
     return done;
 }
