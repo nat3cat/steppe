@@ -52,9 +52,8 @@ using LaunchViews = std::map<model::Id, LaunchView>;  // by track
 
 // What a press would be refused for right now, by clip and by scene, with
 // the refusal's code (EngineApp::launchRefusal and sceneLaunchRefusal; the
-// views do not see the engine). A clip: track.frozen, launch.playrate (an
-// audio clip with take FX or envelopes while the plan keeps the pitch),
-// launch.memory, launch.clip. A scene: launch.scene (nothing it holds can
+// views do not see the engine). A clip: track.frozen, launch.memory,
+// launch.clip. A scene: launch.scene (nothing it holds can
 // play) or the first refusal among the clips it would launch together.
 // Transport-state refusals (no engine, a relocation, a full queue) are not
 // here. The pane draws these clips, and these scenes' ▶, dimmed as a muted

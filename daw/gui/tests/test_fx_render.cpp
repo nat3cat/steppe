@@ -647,7 +647,6 @@ TEST_CASE("the render dialog: every refusal reads in the dialog's words") {
         {"render.performance.clip_track", {"/performance/launches/2/clip"}},
         {"cl.unknown", {"/performance/launches/1/clip"}},
         {"track.frozen", {"/performance/launches/1/clip"}},
-        {"launch.playrate", {"/performance/launches/1/clip"}},
         {"launch.memory", {"/performance/launches/1/clip"}},
         {"track.unknown", {""}},
         {"launch.capture", {"/performance"}},

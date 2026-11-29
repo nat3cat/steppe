@@ -2056,20 +2056,22 @@ dropout, a failed plug-in, an engine stop, or a start after playing
 began). `as_heard: true` refuses a render that would not be. A
 `captured_performance` object renders as given, and
 `{from: "launcher", start_beat, end_beat}` renders what the launcher plays
-now over that range. Not yet:
-- launching an audio clip with take FX or take envelopes while the
-  master playrate keeps the pitch (`launch.playrate`); other clips
-  follow the playrate, audio ones time-stretched with the pitch kept, and
-  a launch then lands at least about 61 ms ahead, while its stretcher
-  gets ready (anything launched on that track meanwhile lands after it),
-  and a launch pressed while a playrate change takes effect, or queued
-  before it and not yet begun, can land a boundary later;
-- capturing while a launched audio clip plays and the master playrate
-  keeps the pitch (`launch.playrate`): stop the clip or turn off preserve
-  pitch first. Launching an audio clip then ends a capture at its switch,
-  with a warning. Otherwise a capture runs under any playrate and through
-  changes to it, and the commit plays the same song positions, not the
-  same durations, at another rate.
+now over that range. Launched clips follow the master playrate, audio
+ones time-stretched when it keeps the pitch (with take FX and take
+envelopes too, which then process the stretched audio). A launch then
+lands at least about 61 ms ahead, plus the take FX latency, while its
+stretcher gets ready (anything launched on that track meanwhile lands
+after it), and a launch pressed while a playrate change takes effect, or
+queued before it and not yet begun, can land a boundary later. A capture
+runs under any playrate and through changes to it, and the commit plays
+the same song positions, not the same durations, at another rate. While
+the playrate keeps the pitch, a capture over launched audio, or over a
+switch that cuts the arrangement's audio, renders exactly as you heard
+it (`render.mix {performance: "captured", as_heard: true}`), but its
+commit does not play that audio back exactly: the stretcher played it
+with a history the committed items do not share. The commit says so
+(`launch.commit.stretched`, and the Capture button's message names the
+tracks).
 
 A rack's Notes module that plays a track's notes follows that track's
 launches: it plays the clip, falls silent when the track stops, and

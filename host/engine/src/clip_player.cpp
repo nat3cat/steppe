@@ -218,17 +218,6 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s) {
     const auto& prepared = p.preparedSources;
     for (const Id id : clips) {
         const model::Clip& clip = *s.clips.find(id);
-        // With the pitch preserved, launched audio reads through a stretch
-        // converter warmed up before its switch (S3 step D); one with take FX
-        // or envelopes, read through its take chain, has no player yet.
-        if (p.rateStretch && clip.kind != model::ClipKind::Midi && clipHasTakeChain(s, clip)) {
-            p.launchRefusedPlayrate.push_back(id);
-            p.warnings.push_back(id.str() +
-                                 ": launch.playrate: an audio clip with take FX or envelopes "
-                                 "cannot be launched while the master playrate preserves the "
-                                 "pitch");
-            continue;
-        }
         ClipPlayer pl;
         pl.clip = id;
         pl.midi = clip.kind == model::ClipKind::Midi;
@@ -350,20 +339,16 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s) {
                 (std::int64_t(lookahead + kRateQuantum - 1) / kRateQuantum + 1) * kRateQuantum;
         }
     }
+    // A clip with take FX or envelopes reads through its chain's input,
+    // from the source through the stretch converter into the take FX, and
+    // with the pitch kept warms its launch up on a second reader, its input
+    // the chain's lead ahead (ADR-0097, revised 2026-11-29).
     for (TakeChain& tc : n.takeChains)
-        if (tc.clipChain && tc.player >= 0 && !n.players[static_cast<std::size_t>(tc.player)].midi)
+        if (tc.clipChain && tc.player >= 0 &&
+            !n.players[static_cast<std::size_t>(tc.player)].midi) {
             makeReader(tc.clipReader, p);
-}
-
-bool clipHasTakeChain(const Session& s, const model::Clip& clip) {
-    if (!clip.activeTake) return false;
-    const model::Take* take = s.takes.find(*clip.activeTake);
-    if (!take) return false;
-    if (!take->chain.empty()) return true;
-    return std::any_of(s.envelopes.begin(), s.envelopes.end(), [&](const auto& en) {
-        return en.value->target.object == *clip.activeTake && en.value->active &&
-               !en.value->points.empty();
-    });
+            if (p.rateStretch) makeReader(tc.clipWarm, p);
+        }
 }
 
 int playerOf(const Node& n, Id clip) SUPPLE_RT {
@@ -952,14 +937,28 @@ std::int64_t warmSwitchDevice(const Plan& p, const Node& n) SUPPLE_RT {
 // first block that has it and primes once per 64 frames played (a frame
 // credit, whatever the block size: round 139 R1), its launchWarm frames
 // giving one prime to spare, ready by its switch without a burst (Q5).
+// A clip played through its take chain warms up on the chain's clipWarm
+// instead, from its lead before that (launchWarmLead): its input reads the
+// lead ahead, so at its switch it reads the switch's device frame, the
+// frame the warm-up is keyed to, and takes the warmed reading there
+// (clipChainAudio); once it has, nothing is left to warm.
 void warmLaunch(const Plan& p, Node& n, std::uint32_t frames) SUPPLE_RT {
     if (!n.launchWarmValid) return;
     const LaunchAction& a = n.launchWarmNext;
     if (a.kind != LaunchState::Kind::Clip || a.player < 0) return;
     const ClipPlayer& pl = n.players[static_cast<std::size_t>(a.player)];
-    PlayerReader& reader = n.launchReaders[2];
-    if (pl.midi || pl.chain >= 0 || !pl.audio.data || !reader.state || !reader.state->preserve)
-        return;
+    if (pl.midi || !pl.audio.data) return;
+    PlayerReader* warming = &n.launchReaders[2];
+    if (pl.chain >= 0) {
+        TakeChain& tc = n.takeChains[static_cast<std::size_t>(pl.chain)];
+        const PlayerReader& input = tc.clipReader;
+        if (input.player == &pl && input.anchor == a.anchorSample &&
+            input.startQuantum == quantumAt(p, warmSwitchDevice(p, n)))
+            return;
+        warming = &tc.clipWarm;
+    }
+    PlayerReader& reader = *warming;
+    if (!reader.state || !reader.state->preserve) return;
     // A warm-up switching at or before a trajectory change's switch goes on
     // as the previous plan's reading, on the old trajectory (S3 step D4);
     // one switching later warms on the plan's own (round 152 F1).
@@ -1619,8 +1618,81 @@ std::int64_t stretchPrimeFrame(std::uint64_t n) noexcept {
     return gStretchPrimeFrames[n % gStretchPrimeFrames.size()].load(std::memory_order_relaxed);
 }
 
-void carryLaunchAcross(const Plan& p, Node& old, Node& n) SUPPLE_RT {
+namespace {
+// The take chain of `n` for the same clip and take as `tc` in another plan's
+// node, a clip launcher clip's with a player; null when it has none.
+TakeChain* chainLike(Node& n, const TakeChain& tc) SUPPLE_RT {
+    if (!tc.clipChain || tc.player < 0) return nullptr;
+    for (TakeChain& c : n.takeChains)
+        if (c.clipChain && c.player >= 0 && c.item == tc.item && c.take == tc.take) return &c;
+    return nullptr;
+}
+
+// What a reader's reading does across a trajectory change at S
+// (carryLaunchAcross): reads on past S, on the new trajectory from there;
+// reads only the old trajectory (what goes out, or what a warm-up
+// switching first replaces); or warms up for a switch after S.
+enum class Across { On, Ends, Warms };
+
+void carryAcross(const Plan& p, const Node& old, Node& n, PlayerReader& from, PlayerReader& to,
+                 const ClipPlayer* read, Across role, std::int64_t warmSwitch) SUPPLE_RT {
     const PlayrateTimeline& timeline = *p.timelines[n.live ? 1 : 0];
+    const std::int64_t S = p.rateSwitchDevice;
+    // A reader that plays only an earlier plan's reading holds none of
+    // its own to hand on: rateSafeDevice keeps the next change from
+    // being adopted until that reading is over (round 145 A1).
+    if (!read || read->midi || from.player != read || !from.state ||
+        (from.previousLive && from.previousOnly) || !to.state || !to.previous)
+        return;
+    const ClipPlayer* pl = playerIn(n, read->clip);
+    if (!pl) return;
+    const bool stretched = to.state->preserve;
+    if (role == Across::Warms) {
+        // It switches after the change: its warm-up starts again on the
+        // new trajectory, primed as far as it had come.
+        if (stretched && from.state->preserve && from.startQuantum != INT64_MIN) {
+            stretchSeek(to, *pl, from.anchor, false, timeline, quantumAt(p, warmSwitch),
+                        warmSwitch);
+            stretchPrime(to, timeline, from.primes);
+            to.credit = from.credit;
+        }
+        return;
+    }
+    const bool reading = from.state->preserve ? from.startQuantum != INT64_MIN : true;
+    if (!reading) return;
+    handReading(*to.previous, from, pl);
+    to.previousLive = true;
+    to.previousOnly = role == Across::Ends;
+    if (to.previousOnly) return;
+    if (stretched) {
+        // Seeked here for output from the switch; primed at its first
+        // use, a warm-up's primes at most (stretchQuantum).
+        // Its loop cycle: the reading's own, or a tape reader's switch's
+        // (a tape reader keeps none: round 152 F2). A switch whose block
+        // has not run yet starts cold there instead (stretchQuantum).
+        // (Unreached as far as known: executors adopt at the top of a
+        // slice and apply its launches after. Were it reached, a plain
+        // cold start there, as stretchSeek gives a block later.)
+        const bool tape = !to.previous->state->preserve;
+        if (tape && old.launchSwitchPending) {
+            to.previousLive = false;
+            return;
+        }
+        stretchSeekCycle(to, *pl, to.previous->anchor, to.previous->unanchored,
+                         tape ? switchCycle(old, timeline) : to.previous->launchCycle, timeline,
+                         quantumAt(p, S));
+        to.previousLive = true;
+    } else {
+        to.player = pl;
+        to.anchor = to.previous->anchor;
+        to.unanchored = to.previous->unanchored;
+        to.until = to.previous->until;
+        to.hold = to.previous->hold;
+    }
+}
+}  // namespace
+
+void carryLaunchAcross(const Plan& p, Node& old, Node& n) SUPPLE_RT {
     const std::int64_t S = p.rateSwitchDevice;
     if (S == INT64_MIN || !p.previousTimelines[n.live ? 1 : 0]) return;
     const LaunchState& L = old.launch;
@@ -1642,103 +1714,73 @@ void carryLaunchAcross(const Plan& p, Node& old, Node& n) SUPPLE_RT {
              static_cast<std::size_t>(L.fadeRetiring) < old.retiring.size())
         reads[1] = &old.retiring[static_cast<std::size_t>(L.fadeRetiring)];
     if (warming) reads[2] = &old.players[static_cast<std::size_t>(old.launchWarmNext.player)];
-    for (std::size_t k = 0; k < 3; ++k) {
-        PlayerReader& from = old.launchReaders[k];
-        PlayerReader& to = n.launchReaders[k];
-        // A reader that plays only an earlier plan's reading holds none of
-        // its own to hand on: rateSafeDevice keeps the next change from
-        // being adopted until that reading is over (round 145 A1).
-        if (!reads[k] || reads[k]->midi || from.player != reads[k] || !from.state ||
-            (from.previousLive && from.previousOnly) || !to.state || !to.previous)
-            continue;
-        const ClipPlayer* pl = playerIn(n, reads[k]->clip);
-        if (!pl) continue;
-        const bool stretched = to.state->preserve;
-        if (k == 2 && !warmFirst) {
-            // It switches after the change: its warm-up starts again on the
-            // new trajectory, primed as far as it had come.
-            if (stretched && from.state->preserve && from.startQuantum != INT64_MIN) {
-                stretchSeek(to, *pl, from.anchor, false, timeline, quantumAt(p, warmSwitch),
+    const Across roles[3] = {warmFirst ? Across::Ends : Across::On, Across::Ends,
+                             warmFirst ? Across::On : Across::Warms};
+    for (std::size_t k = 0; k < 3; ++k)
+        carryAcross(p, old, n, old.launchReaders[k], n.launchReaders[k], reads[k], roles[k],
+                    warmSwitch);
+    // A take chain's two readers (ADR-0097, revised 2026-11-29), each by
+    // the reading it holds: the input swaps them where it takes a warmed
+    // launch (clipChainAudio), so either may hold the warm-up.
+    for (TakeChain& from : old.takeChains) {
+        TakeChain* to = chainLike(n, from);
+        if (!to) continue;
+        const ClipPlayer* pl = &old.players[static_cast<std::size_t>(from.player)];
+        for (PlayerReader* r : {&from.clipReader, &from.clipWarm}) {
+            PlayerReader& into = r == &from.clipReader ? to->clipReader : to->clipWarm;
+            if (r->player != pl) continue;
+            const LaunchAction& w = old.launchWarmNext;
+            if (warming && w.player == from.player && r->anchor == w.anchorSample &&
+                r->startQuantum == quantumAt(p, warmSwitch))
+                carryAcross(p, old, n, *r, into, pl, warmFirst ? Across::On : Across::Warms,
                             warmSwitch);
-                stretchPrime(to, timeline, from.primes);
-                to.credit = from.credit;
-            }
-            continue;
-        }
-        const bool reading = from.state->preserve ? from.startQuantum != INT64_MIN : true;
-        if (!reading) continue;
-        handReading(*to.previous, from, pl);
-        to.previousLive = true;
-        // What reads at S: reader 0's clip, or the warm-up switching first.
-        to.previousOnly = k == 1 || (k == 0 && warmFirst);
-        if (to.previousOnly) continue;
-        if (stretched) {
-            // Seeked here for output from the switch; primed at its first
-            // use, a warm-up's primes at most (stretchQuantum).
-            // Its loop cycle: the reading's own, or a tape reader's switch's
-            // (a tape reader keeps none: round 152 F2). A switch whose block
-            // has not run yet starts cold there instead (stretchQuantum).
-            // (Unreached as far as known: executors adopt at the top of a
-            // slice and apply its launches after. Were it reached, a plain
-            // cold start there, as stretchSeek gives a block later.)
-            const bool tape = !to.previous->state->preserve;
-            if (tape && old.launchSwitchPending) {
-                to.previousLive = false;
-                continue;
-            }
-            stretchSeekCycle(to, *pl, to.previous->anchor, to.previous->unanchored,
-                             tape ? switchCycle(old, timeline) : to.previous->launchCycle, timeline,
-                             quantumAt(p, S));
-            to.previousLive = true;
-        } else {
-            to.player = pl;
-            to.anchor = to.previous->anchor;
-            to.unanchored = to.previous->unanchored;
-            to.until = to.previous->until;
-            to.hold = to.previous->hold;
+            else if (L.kind == LaunchState::Kind::Clip && L.player == from.player &&
+                     r->anchor == L.anchorSample)
+                carryAcross(p, old, n, *r, into, pl, warmFirst ? Across::Ends : Across::On,
+                            warmSwitch);
+            else if (L.fadeFrom == from.player && r->anchor == L.fadeAnchorSample)
+                carryAcross(p, old, n, *r, into, pl, Across::Ends, warmSwitch);
         }
     }
 }
 
+namespace {
+// One reader's stretch converter carried to the new plan's node with its
+// reading (carryLaunchReaders), its players found there by clip.
+void carryReader(Node& n, PlayerReader& to, PlayerReader& from) SUPPLE_RT {
+    // Only a stretch converter has history to carry.
+    if (!to.state || !from.state || !to.state->preserve || !from.state->preserve) return;
+    to.state.swap(from.state);
+    // A previous plan's reading still heard (S3 step D4) goes along.
+    to.previous.swap(from.previous);
+    to.previousLive = from.previousLive;
+    to.previousOnly = from.previousOnly;
+    if (to.previous && to.previous->player)
+        to.previous->player = playerIn(n, to.previous->player->clip);
+    to.until = from.until;
+    to.hold = from.hold;
+    to.anchor = from.anchor;
+    to.pass = from.pass;
+    to.unanchored = from.unanchored;
+    to.startQuantum = from.startQuantum;
+    to.launchCycle = from.launchCycle;
+    to.primes = from.primes;
+    to.credit = from.credit;
+    // Its player in the new plan, by clip (a retiring one too).
+    to.player = from.player ? playerIn(n, from.player->clip) : nullptr;
+}
+}  // namespace
+
 void carryLaunchReaders(Node& old, Node& n) SUPPLE_RT {
-    for (std::size_t k = 0; k < n.launchReaders.size(); ++k) {
-        PlayerReader& to = n.launchReaders[k];
-        PlayerReader& from = old.launchReaders[k];
-        // Only a stretch converter has history to carry.
-        if (!to.state || !from.state || !to.state->preserve || !from.state->preserve) continue;
-        to.state.swap(from.state);
-        // A previous plan's reading still heard (S3 step D4) goes along.
-        to.previous.swap(from.previous);
-        to.previousLive = from.previousLive;
-        to.previousOnly = from.previousOnly;
-        if (to.previous && to.previous->player) {
-            const Id was = to.previous->player->clip;
-            to.previous->player = nullptr;
-            if (const int i = playerOf(n, was); i >= 0)
-                to.previous->player = &n.players[static_cast<std::size_t>(i)];
-            else
-                for (const ClipPlayer& r : n.retiring)
-                    if (r.clip == was) to.previous->player = &r;
+    for (std::size_t k = 0; k < n.launchReaders.size(); ++k)
+        carryReader(n, n.launchReaders[k], old.launchReaders[k]);
+    // A take chain's input and warm-up (ADR-0097, revised 2026-11-29), by
+    // its clip and take.
+    for (TakeChain& from : old.takeChains)
+        if (TakeChain* to = chainLike(n, from)) {
+            carryReader(n, to->clipReader, from.clipReader);
+            carryReader(n, to->clipWarm, from.clipWarm);
         }
-        to.until = from.until;
-        to.hold = from.hold;
-        to.anchor = from.anchor;
-        to.pass = from.pass;
-        to.unanchored = from.unanchored;
-        to.startQuantum = from.startQuantum;
-        to.launchCycle = from.launchCycle;
-        to.primes = from.primes;
-        to.credit = from.credit;
-        // Its player in the new plan, by clip (a retiring one too).
-        to.player = nullptr;
-        if (!from.player) continue;
-        const Id clip = from.player->clip;
-        if (const int i = playerOf(n, clip); i >= 0)
-            to.player = &n.players[static_cast<std::size_t>(i)];
-        else
-            for (const ClipPlayer& r : n.retiring)
-                if (r.clip == clip) to.player = &r;
-    }
 }
 
 ClipChainInput clipChainInput(const Node& n, int player) SUPPLE_RT {
@@ -1818,6 +1860,18 @@ void clipChainAudio(const Plan& p, const Node& n, TakeChain& tc, const ClipChain
                     std::uint32_t frames, Stereo& into) SUPPLE_RT {
     if (!in.on || tc.player < 0) return;
     const ClipPlayer& pl = n.players[static_cast<std::size_t>(tc.player)];
+    // A launch warmed up on clipWarm (warmLaunch) comes in with its history
+    // where the input first reads it; what it read before goes out there
+    // (the input has no crossfade of its own: the output's weighs it), and
+    // a launch taken back swaps it back the same way.
+    const auto holds = [&](const PlayerReader& r) {
+        return r.state && r.player == &pl && r.anchor == in.anchorSample &&
+               r.startQuantum != INT64_MIN;
+    };
+    if (holds(tc.clipWarm) && !holds(tc.clipReader)) {
+        std::swap(tc.clipReader, tc.clipWarm);
+        tc.clipWarm.previousLive = false;
+    }
     if (p.rateEnabled) {  // `lead` device frames ahead, through its reader (S3)
         playerRate(
             p, n, tc.clipReader, pl, in.anchorSample, in.unanchored, pos, lead, frames,

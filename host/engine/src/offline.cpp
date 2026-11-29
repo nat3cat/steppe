@@ -1387,7 +1387,8 @@ Result<OfflineResult> renderOffline(const Session& s, InstancePool& pool,
                                         {},
                                         true});
                 if (detail::launchWarms(node, a.kind, a.player))
-                    switches.push_back({e.runningFrame + node.timelineShift - node.launchWarm,
+                    switches.push_back({e.runningFrame + node.timelineShift -
+                                            detail::launchWarmLead(node, a.kind, a.player),
                                         k,
                                         a,
                                         -1,
@@ -1436,9 +1437,11 @@ Result<OfflineResult> renderOffline(const Session& s, InstancePool& pool,
                         detail::preenter(node, sw.action);
                     else if (sw.early)
                         detail::prelaunch(node, sw.action);
-                    else if (sw.warm)  // its running frame, a launchWarm later, unshifted
-                        detail::prewarm(node, sw.action,
-                                        sw.at + node.launchWarm - node.timelineShift);
+                    else if (sw.warm)  // its running frame, launchWarmLead later, unshifted
+                        detail::prewarm(
+                            node, sw.action,
+                            sw.at + detail::launchWarmLead(node, sw.action.kind, sw.action.player) -
+                                node.timelineShift);
                     else {
                         detail::applyLaunch(node, sw.action);
                         if (state) {

@@ -345,6 +345,25 @@ Status CaptureControl::commit() {
     if (const std::string mod = views::modulationNote(app_.head(), "launch.commit", *r);
         !mod.empty())
         said += (said.empty() ? "" : " ") + mod;
+    // Audio played under a pitch-keeping playrate (launch.commit.stretched):
+    // the committed items do not play it back exactly (ADR-0097, revision
+    // 2026-11-29).
+    if (const json::Value* stretched = r->find("stretched"); stretched && stretched->isArray()) {
+        std::string names;
+        const auto& list = stretched->asArray();
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            const auto track = model::Id::parse(list[i].asString());
+            if (!track) continue;
+            names += (names.empty()          ? ""
+                      : i + 1 == list.size() ? " and "
+                                             : ", ") +
+                     views::objectName(app_.head(), *track);
+        }
+        if (!names.empty())
+            said += (said.empty() ? "" : " ") + std::string("The audio on ") + names +
+                    " was time-stretched as it played, so the committed take will not sound "
+                    "exactly the same there.";
+    }
     if (onNotice && !said.empty()) onNotice(said);
     // Stopped (a commit at stop, or the toggle turned off while stopped):
     // every track returns to the arrangement where playing starts, so play

@@ -36,9 +36,6 @@ schema::Schema<LauncherSelector> launcherSchema() {
 bool rateEnabled(const model::Session& s) {
     return s.project->playrate.rate != 1 || model::activePlayrateEnvelope(s).has_value();
 }
-bool rateStretch(const model::Session& s) {
-    return rateEnabled(s) && s.project->playrate.preservePitch;
-}
 
 Error launchesError(std::string message, std::string path) {
     return Error("render.performance.launches", std::move(message), std::move(path),
@@ -66,7 +63,6 @@ Status checkPerformance(const CapturedPerformance& p, const model::Session& s, d
         return Error("render.loop", "a looped performance cannot follow a master playrate",
                      "/performance/loop",
                      "launch.commit it and render the timeline, or capture without the loop");
-    const bool stretch = rateStretch(s);
     std::int64_t previous = 0;
     for (std::size_t i = 0; i < p.launches.size(); ++i) {
         const CapturedLaunch& e = p.launches[i];
@@ -105,14 +101,6 @@ Status checkPerformance(const CapturedPerformance& p, const model::Session& s, d
                          "give the launch the clip's own track (" + c.track.str() +
                              "), or a clip of " + e.track);
         if (tr->freeze) return trackFrozen(*track, path + "/clip");
-        if (stretch && c.kind != model::ClipKind::Midi && detail::clipHasTakeChain(s, c))
-            return Error("launch.playrate",
-                         *e.clip +
-                             " is an audio clip with take FX or envelopes, which cannot play "
-                             "while the master playrate keeps the pitch",
-                         path + "/clip",
-                         "turn off the master playrate's preserve pitch, or set it to 1 without "
-                         "an envelope, or launch a copy of the clip without take FX");
     }
     return {};
 }

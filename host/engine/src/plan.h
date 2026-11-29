@@ -1074,6 +1074,11 @@ struct TakeChain {
     int inputPlayer = -1;     // the player and anchor its input last read
     std::int64_t inputAnchor = INT64_MIN;
     PlayerReader clipReader;  // its audio input on the playrate path (S3)
+    // On a pitch-keeping plan, the reading a launch of its clip warms up
+    // while clipReader may still play the current one (prewarm, S3 step D;
+    // ADR-0097, revised 2026-11-29): its input takes whichever of the two
+    // holds the reading it reads (clipChainAudio).
+    PlayerReader clipWarm;
 };
 // Positions of a MIDI clip chain's take envelopes: clip-relative beats, scaled.
 inline constexpr double kClipBeatTicks = 1 << 20;
@@ -1509,10 +1514,6 @@ struct Plan {
     bool gestureHolds = false;
     std::filesystem::path projectDir;
     std::shared_ptr<const PreparedSources> preparedSources;
-    // Audio clips given no player because they read through a take chain on
-    // a pitch-keeping plan (S3 step D): launching one is refused with
-    // launch.playrate (Engine::launchRefusal).
-    std::vector<model::Id> launchRefusedPlayrate;
     MediaCache* media = nullptr;
     std::vector<host::Instance*> instances;  // every instance the plan processes, sorted
     std::unique_ptr<TaskGraph> graph;        // node dependencies, for processBlockOn
@@ -1831,19 +1832,24 @@ inline bool launchWarms(const Node& n, LaunchState::Kind kind, int player) SUPPL
            static_cast<std::size_t>(player) < n.players.size() &&
            !n.players[static_cast<std::size_t>(player)].midi;
 }
+// How long before its switch that warm-up starts (prewarm): launchWarm, and
+// for a clip played through its take chain the chain's lead before that,
+// its input reading the lead ahead (ADR-0097, revised 2026-11-29). 0: none.
+inline std::int64_t launchWarmLead(const Node& n, LaunchState::Kind kind, int player) SUPPLE_RT {
+    if (!launchWarms(n, kind, player)) return 0;
+    return n.launchWarm +
+           (n.players[static_cast<std::size_t>(player)].chain >= 0 ? n.launchLead : 0);
+}
 // How early that launch reaches the node: its clip chains' lead, or its
 // warm-up when it has one. MIDI, stops and returns keep the lead alone.
 // A modulated clip chain's entry adds one grid interval to the lead for a
 // clip launch (ADR-0096 M5, G1).
 inline std::int64_t launchEarly(const Node& n, LaunchState::Kind kind, int player) SUPPLE_RT {
-    const std::int64_t warm = launchWarms(n, kind, player) ? n.launchWarm : 0;
+    const std::int64_t warm = launchWarmLead(n, kind, player);
     const std::int64_t lead =
         n.modClipChain && kind == LaunchState::Kind::Clip ? launchEntryLead(n) : n.launchLead;
     return lead > warm ? lead : warm;
 }
-// An audio clip whose active take has FX or envelopes: it plays through a
-// take chain (plan.cpp), which a pitch-keeping plan cannot read launched yet.
-bool clipHasTakeChain(const Session& s, const model::Clip& clip);
 // Its readers' converters carried to the new plan's node by clip, when the
 // rate controls did not change (carryRateSources).
 void carryLaunchReaders(Node& old, Node& n) SUPPLE_RT;

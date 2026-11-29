@@ -2419,8 +2419,6 @@ std::vector<cmd::ErrorSpec> renderErrors(std::string_view which) {
         {"render.performance.clip_track", "a clip on another track", "give the clip's own track"},
         {"cl.unknown", "a launch's clip is not in the version", "render a version that has it"},
         {"track.frozen", "a launch's track is frozen", "track.unfreeze it"},
-        {"launch.playrate", "a clip refused under the playrate",
-         "launch.commit it and render the timeline"},
         {"render.not_as_heard", "as_heard: true for one not as heard",
          "act on the first reason, or leave as_heard out"},
     };
