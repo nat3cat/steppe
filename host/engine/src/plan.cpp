@@ -1444,11 +1444,32 @@ Status prepare(Plan& p, const Session& s) {
         p.preparedSources = *prepared;
     }
     const std::size_t block = p.block;
-    // One stage: activated at the plan's rate and block, buffers sized.
-    auto prepareStage = [&](Stage& st) -> Status {
-        if (st.instance) {
+    // The main ports a stage hosts (ADR-0104): mono or stereo on each side
+    // (an instrument has no input), or no audio at all for a notes-only
+    // plug-in. Any other layout costs only its stage, never the plan: the
+    // stage passes audio through, warned, as if the plug-in were missing.
+    auto refuseLayout = [&](Stage& st) {
+        host::Instance& in = *st.instance;
+        const std::uint32_t ins = in.audioInputChannels(), outs = in.audioOutputChannels();
+        const bool notesOnly = ins == 0 && outs == 0 && (in.acceptsNotes() || in.outputsNotes());
+        if (notesOnly || (outs >= 1 && outs <= 2 && ins <= 2)) return false;
+        p.warnings.push_back(st.fx.str() + ": engine.layout: " + in.info().name + " has " +
+                             std::to_string(ins) + " main input and " + std::to_string(outs) +
+                             " main output channels, and only mono or stereo main ports are "
+                             "hosted; it passes audio through; choose a mono or stereo layout "
+                             "of the plug-in, or replace it");
+        if (in.active() && !in.processing()) in.deactivate();
+        st.instance = nullptr;
+        st.midiOnly = false;
+        st.latency = 0;
+        return true;
+    };
+    // A stage's plug-in: activated at the plan's rate and block.
+    auto prepareInstance = [&](Stage& st) -> Status {
+        {
             host::Instance& in = *st.instance;
             p.pool->service(st.fx);
+            if (refuseLayout(st)) return {};
             // A plug-in without audio, only notes (an arpeggiator; ADR-0068):
             // it runs for the MIDI bus, the audio passes it, delayed by its
             // latency. Oversampling has nothing to resample.
@@ -1464,6 +1485,7 @@ Status prepare(Plan& p, const Session& s) {
                 SUPPLE_TRY(in.setSidechainActive(st.keyed));
                 SUPPLE_TRY(in.activate(p.rate * os, 1, p.block * os));
             }
+            if (refuseLayout(st)) return {};  // the widths a plug-in settled on
             st.keyChannels = std::min<std::uint32_t>(in.sidechainChannels(), 2);
             st.instrument = in.audioInputChannels() == 0 && !st.midiOnly;
             if (p.pool->failure(st.fx)) {
@@ -1488,11 +1510,12 @@ Status prepare(Plan& p, const Session& s) {
                 st.latency = in.latency();
             }
             if (in.active()) p.pool->rememberLatency(st.fx, static_cast<std::uint32_t>(st.latency));
-            if (in.audioOutputChannels() != 2 && !st.midiOnly)
-                return Error(
-                    "engine.layout", in.info().name + " does not have a stereo output", {},
-                    "choose a plugin output layout with a stereo main pair, or replace the plugin");
         }
+        return {};
+    };
+    // One stage: its plug-in prepared, buffers sized.
+    auto prepareStage = [&](Stage& st) -> Status {
+        if (st.instance) SUPPLE_TRY(prepareInstance(st));
         if (const auto* failure = p.pool->failure(st.fx))
             p.warnings.push_back(st.fx.str() + ": " + failure->code + ": " + failure->message +
                                  "; compensated pass-through; use fx.restart");

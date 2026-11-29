@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Mono plug-ins (ADR-0104): a mono main port meets the engine's stereo pair in
+// the host, alike in process and bridged, offline and in both executors; a
+// layout the engine cannot host costs only its own stage.
+#include <doctest/doctest.h>
+
+#include "bridge_patience.h"
+#include "realtime_support.h"
+
+namespace {
+
+using engine::test::patient;
+
+// Every effect of `s` moved to `isolation`.
+model::Session isolatedAs(const model::Session& s, model::Isolation isolation) {
+    model::EditTxn t(s, s.version + 1);
+    for (const auto& entry : s.fx)
+        t.modify<model::FxInstance>(entry.id, [&](auto& f) { f.isolation = isolation; });
+    return t.commit().value();
+}
+
+// `s` with `more` appended to its first channel's chain.
+model::Session withChain(model::Session s, std::initializer_list<const char*> more) {
+    model::EditTxn t(s, s.version + 1);
+    const Id track = s.tracks.find(kMaster)->children.front();
+    for (const char* plugin : more) {
+        model::FxInstance fx;
+        fx.plugin.id = plugin;
+        const Id f = t.create(fx);
+        t.modify<model::Track>(track, [&](model::Track& x) { x.chain.push_back(f); });
+    }
+    return t.commit().value();
+}
+
+// Plays `s` live for two seconds and compares both channels with `offline`.
+void playsAsOffline(const model::Session& s, const OfflineResult& offline,
+                    const EngineOptions& options, InstancePool&& pool) {
+    INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+    MediaCache media;
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 * 2 + 4096});
+    Engine engine(pool, media, patient(options));
+    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 96}));
+    REQUIRE(engine.load(s));
+    engine.play();
+    if (options.anticipative)
+        runAhead(engine, backend, (48000 * 2 + 4096) / 96, 96);
+    else
+        backend.run((48000 * 2 + 4096) / 96);
+    CHECK(engine.bridgeLateCycles() == 0);
+    engine.stop();
+    CHECK(engine.processErrors() == 0);
+    CHECK(pool.failedErrors().empty());
+    const auto& cap = backend.capture();
+    const std::uint32_t L = engine.outputLatency();
+    CHECK(maxDiff(cap.channels[0], L, offline.audio.channels[0], 96000) == 0.0);
+    CHECK(maxDiff(cap.channels[1], L, offline.audio.channels[1], 96000) == 0.0);
+}
+
+float peak(const std::vector<float>& v) {
+    float out = 0;
+    for (float x : v) out = std::max(out, std::fabs(x));
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("mono plug-ins: each width meets the stereo pair, live as offline, bridged as not" *
+          doctest::description("rt")) {
+    // Two synth tracks. The first: the sine into mono in / stereo out (left y,
+    // right y / 2), mono in and out (hears the mean of the two), then stereo in
+    // / mono out (0.75 left + 0.25 right): its output is the same on both
+    // sides. The second: the sine into mono in / stereo out alone, so the
+    // master's sides differ.
+    const model::Session base =
+        withChain(synthSession(-3.0, "com.suppleaudio.test.mono-split", 2),
+                  {"com.suppleaudio.test.mono-tremolo", "com.suppleaudio.test.mono-sum"});
+    host::setBridgeExecutable(BRIDGE_PATH);
+    std::optional<std::vector<float>> inProcess;
+    for (auto isolation : {model::Isolation::InProcess, model::Isolation::SharedBridge,
+                           model::Isolation::Dedicated}) {
+        CAPTURE(isolation);
+        const model::Session s = isolatedAs(base, isolation);
+        auto pool = makePool();
+        auto offline = renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0});
+        REQUIRE_MESSAGE(offline, (offline ? "" : offline.error().toString()));
+        CHECK(offline->warnings.empty());
+        CHECK(pool.failedErrors().empty());
+        CHECK(peak(offline->audio.channels[0]) > 0.05f);
+        CHECK(offline->audio.channels[0] != offline->audio.channels[1]);
+        // Bridged, the same samples as in process.
+        if (!inProcess)
+            inProcess = offline->audio.channels[0];
+        else
+            CHECK(offline->audio.channels[0] == *inProcess);
+        for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 2}})
+            playsAsOffline(s, *offline, options, makePool());
+    }
+}
+
+TEST_CASE("mono plug-ins: a mono output is both sides; a mono input hears the mean") {
+    // Track 1 alone: after mono-sum (mono out) the strip's two sides are one.
+    const model::Session s =
+        withChain(synthSession(0.0, "com.suppleaudio.test.mono-split"),
+                  {"com.suppleaudio.test.mono-tremolo", "com.suppleaudio.test.mono-sum"});
+    auto pool = makePool();
+    auto mono = renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 1.0});
+    REQUIRE_MESSAGE(mono, (mono ? "" : mono.error().toString()));
+    CHECK(peak(mono->audio.channels[0]) > 0.05f);
+    CHECK(mono->audio.channels[0] == mono->audio.channels[1]);
+    // The split alone: right is half of left, so the split ran in mono on the
+    // sine's identical sides and its stereo output reached the strip whole.
+    auto split = makePool();
+    auto halves = renderOffline(synthSession(0.0, "com.suppleaudio.test.mono-split"), split,
+                                {.startSeconds = 0, .endSeconds = 1.0});
+    REQUIRE(halves);
+    const auto& l = halves->audio.channels[0];
+    const auto& r = halves->audio.channels[1];
+    CHECK(peak(l) > 0.05f);
+    double worst = 0;
+    for (std::size_t i = 0; i < l.size(); ++i)
+        worst = std::max(worst, std::fabs(double(r[i]) - 0.5 * double(l[i])));
+    CHECK(worst < 1e-6);
+}
+
+TEST_CASE("mono plug-ins: a VST3 that settles on mono plays live as offline, bridged too" *
+          doctest::description("rt")) {
+    auto found = host::scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
+    REQUIRE(found);
+    const auto it = std::find_if(found->begin(), found->end(), [](const host::PluginInfo& p) {
+        return p.name == "Test VST3 Mono Adapter";
+    });
+    REQUIRE(it != found->end());
+    host::setBridgeExecutable(BRIDGE_PATH);
+    for (auto isolation : {model::Isolation::InProcess, model::Isolation::SharedBridge}) {
+        CAPTURE(isolation);
+        const model::Session s = isolatedAs(synthSession(-3.0, it->id.c_str()), isolation);
+        auto pool = makeVstPool();
+        auto offline = renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0});
+        REQUIRE_MESSAGE(offline, (offline ? "" : offline.error().toString()));
+        CHECK(offline->warnings.empty());
+        CHECK(peak(offline->audio.channels[0]) > 0.05f);
+        CHECK(offline->audio.channels[0] == offline->audio.channels[1]);
+        for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 2}})
+            playsAsOffline(s, *offline, options, makeVstPool());
+    }
+}
+
+TEST_CASE("mono plug-ins: take FX and a rack's plug-in module" * doctest::description("rt")) {
+    SUBCASE("take FX: live as offline") {
+        // The synth session's chain moved into its take, a mono tremolo after the sine.
+        const model::Session chained =
+            withChain(synthSession(-3.0), {"com.suppleaudio.test.mono-tremolo"});
+        model::EditTxn t(chained, chained.version + 1);
+        const Id track = chained.tracks.find(kMaster)->children.front();
+        Id take;
+        for (const auto& e : chained.takes) take = e.id;
+        const auto chain = chained.tracks.find(track)->chain;
+        t.modify<model::Track>(track, [](model::Track& x) { x.chain.clear(); });
+        t.modify<model::Take>(take, [&](model::Take& x) { x.chain = chain; });
+        const model::Session s = t.commit().value();
+        auto pool = makePool();
+        auto offline = renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0});
+        REQUIRE(offline);
+        CHECK(offline->warnings.empty());
+        CHECK(peak(offline->audio.channels[0]) > 0.05f);
+        for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+            playsAsOffline(s, *offline, options, makePool());
+    }
+    SUBCASE("a plug-in module hears the mean and plays both sides") {
+        // Transport's `playing` (1) into In L only (In R follows it): the mono
+        // tremolo hears 1, so Out L and Out R are its gain, 0.5 at a trough.
+        model::Project project;
+        project.console9 = false;
+        model::EditTxn t(model::Session::create(project), 1);
+        model::Track tr;
+        tr.parent = kMaster;
+        const Id channel = t.create(tr);
+        t.modify<model::Track>(kMaster, [&](model::Track& m) { m.children.push_back(channel); });
+        const Id rack = t.create(model::Rack{channel, ""});
+        auto module = [&](std::string_view type, std::optional<Id> fx = std::nullopt) {
+            model::RackModule m;
+            m.rack = rack;
+            m.type = std::string(type);
+            m.version = "1.0.0";
+            m.fx = fx;
+            return t.create(m);
+        };
+        const Id transport = module("com.suppleaudio.rack.transport");
+        model::FxInstance fx;
+        fx.plugin.id = "com.suppleaudio.test.mono-tremolo";
+        const Id tremolo = module(model::kPluginModule, t.create(fx));
+        const Id out = module("com.suppleaudio.rack.out");
+        t.create(model::Cable{{transport, "playing"}, {tremolo, "in_l"}, std::nullopt, ""});
+        t.create(model::Cable{{tremolo, "out_l"}, {out, "l"}, std::nullopt, ""});
+        t.create(model::Cable{{tremolo, "out_r"}, {out, "r"}, std::nullopt, ""});
+        model::Route listen;
+        listen.from.module = out;
+        listen.to.track = channel;
+        const Id route = t.create(listen);
+        t.modify<model::Track>(channel, [&](model::Track& x) { x.record.input = route; });
+        const model::Session s = t.commit().value();
+        auto pool = makePool();
+        auto offline = renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 0.5});
+        REQUIRE_MESSAGE(offline, (offline ? "" : offline.error().toString()));
+        for (const auto& w : offline->warnings) MESSAGE(w);
+        CHECK(offline->warnings.empty());
+        const auto& l = offline->audio.channels[0];
+        const auto& r = offline->audio.channels[1];
+        CHECK(l == r);
+        CHECK(double(l[7200]) == doctest::Approx(0.5).epsilon(1e-3));
+        CHECK(double(l[12000]) == doctest::Approx(1.0).epsilon(1e-3));
+    }
+}
+
+TEST_CASE("a plug-in whose layout the engine cannot host passes audio through; the rest plays" *
+          doctest::description("rt")) {
+    // Quad Out's four-channel main output: its stage is a pass-through, with a
+    // warning, and the session renders and plays as without it.
+    host::setBridgeExecutable(BRIDGE_PATH);
+    auto plainPool = makePool();
+    auto plain =
+        renderOffline(synthSession(-3.0), plainPool, {.startSeconds = 0, .endSeconds = 2.0});
+    REQUIRE(plain);
+    for (auto isolation : {model::Isolation::InProcess, model::Isolation::SharedBridge}) {
+        CAPTURE(isolation);
+        const model::Session s =
+            isolatedAs(synthSession(-3.0, "com.suppleaudio.test.quad-out"), isolation);
+        auto pool = makePool();
+        auto offline = renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0});
+        REQUIRE_MESSAGE(offline, (offline ? "" : offline.error().toString()));
+        bool warned = false;
+        for (const auto& w : offline->warnings)
+            warned |= w.find("engine.layout") != std::string::npos &&
+                      w.find("Quad Out") != std::string::npos &&
+                      w.find("passes audio through") != std::string::npos;
+        CHECK(warned);
+        CHECK(pool.failedErrors().empty());  // not a failure: nothing to restart
+        CHECK(offline->audio.channels[0] == plain->audio.channels[0]);
+        CHECK(offline->audio.channels[1] == plain->audio.channels[1]);
+        for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 2}})
+            playsAsOffline(s, *offline, options, makePool());
+    }
+}

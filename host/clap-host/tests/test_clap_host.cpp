@@ -366,6 +366,52 @@ TEST_CASE("a multi-out instrument's auxiliary outputs reach the block, in proces
     }
 }
 
+TEST_CASE("a mono main port meets a stereo block: the mean in, both sides out (ADR-0104)") {
+    // The fixtures' tremolo starts at 0.75 (frame 0). Left 1, right 0.5:
+    // a mono input hears 0.75; a stereo one, mono-sum, 0.75 * 1 + 0.25 * 0.5.
+    setBridgeExecutable(BRIDGE_PATH);
+    struct Expect {
+        const char* id;
+        std::uint32_t ins, outs;
+        float left, right;
+    };
+    for (const Expect& e : {Expect{"com.suppleaudio.test.mono-tremolo", 1, 1, 0.5625f, 0.5625f},
+                            Expect{"com.suppleaudio.test.mono-split", 1, 2, 0.5625f, 0.28125f},
+                            Expect{"com.suppleaudio.test.mono-sum", 2, 1, 0.65625f, 0.65625f}})
+        for (bool isolated : {false, true}) {
+            CAPTURE(e.id);
+            CAPTURE(isolated);
+            auto made = Instance::create(find(e.id), {}, isolated);
+            REQUIRE(made);
+            Instance& p = **made;
+            CHECK(p.audioInputChannels() == e.ins);
+            CHECK(p.audioOutputChannels() == e.outs);
+            REQUIRE(p.activate(48000, 1, 64));
+            REQUIRE(p.startProcessing());
+            Buffers buf(32);
+            std::fill(buf.l.begin(), buf.l.end(), 1.0f);
+            std::fill(buf.r.begin(), buf.r.end(), 0.5f);
+            std::fill(buf.orr.begin(), buf.orr.end(), -1.0f);  // must be written
+            REQUIRE(p.process(buf.block(32)));
+            CHECK(buf.ol[0] == e.left);
+            CHECK(buf.orr[0] == e.right);
+            // Processed in place, as the engine's probes do: the mean is taken first.
+            float l = 1.0f, r = 0.5f;
+            float* io[2] = {&l, &r};
+            ProcessBlock inPlace;
+            inPlace.inputs = io;
+            inPlace.inputChannels = 2;
+            inPlace.outputs = io;
+            inPlace.outputChannels = 2;
+            inPlace.frames = 1;
+            REQUIRE(p.process(inPlace));
+            CHECK(l != 1.0f);
+            if (e.outs == 1) CHECK(l == r);
+            p.stopProcessing();
+            p.deactivate();
+        }
+}
+
 TEST_CASE("a 49-port instrument loads with all its outputs, in process and bridged") {
     // LSP's x48 DirectOut multi-sampler has 49 output ports.
     setBridgeExecutable(BRIDGE_PATH);

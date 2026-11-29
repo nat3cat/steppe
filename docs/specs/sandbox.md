@@ -432,8 +432,10 @@ or an audio file resampled to the session rate with the audio-file
 resampler), then runs the chain offline:
 
 - activate all chain instances at the session rate with `[1, blockSize]`;
-- recheck the negotiated main buses before starting audio: every output and
-  each input after the first stage must still be stereo (`render.layout`);
+- recheck the negotiated main buses before starting audio: every output must
+  be mono or stereo, every input at most stereo, and each stage after the
+  first must take audio (`render.layout`); a mono port meets the stereo chain
+  in the host (ADR-0104);
 - set the transport (tempo, meter; playing = true; bar/beat positions
   advanced per block);
 - process fixed-size blocks (the last block may be short); note events and

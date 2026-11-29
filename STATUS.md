@@ -2066,8 +2066,13 @@ Engine and hosting:
   a third-party plugin's own presets (CLAP preset discovery, VST3 program
   lists) are not listed in the presets menu, and the menu does not mark the
   preset last loaded.
-- Multi-output plugins: main output ports wider than stereo are not used,
-  and there are no per-output meters.
+- Multi-output plugins: there are no per-output meters. Mono main ports
+  are hosted on the stereo pair (ADR-0104); a plug-in whose main ports are
+  wider than stereo, or an effect without a main output, passes audio
+  through with an `engine.layout` plan warning.
+- With no audio device running, plug-ins are not processed, so an editor
+  that hands its edits to the plug-in only while it is processed (LSP's)
+  loses them when it is closed and reopened.
 - A master's hardware output carries its main pair only: auxiliary channels
   (3+) of a wide master cannot reach the device, and an output has no gain
   of its own. A key route from one output master into another master's path

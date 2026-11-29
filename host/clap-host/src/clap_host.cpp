@@ -1095,6 +1095,7 @@ Status Instance::activate(double sampleRate, std::uint32_t minFrames, std::uint3
         outChannels_ = vst3_->outputChannels();
         keyChannels_ = vst3_->sidechainChannels();
         auxOutPorts_ = vst3_->auxOutputPorts();
+        monoIn_.assign(inChannels_ == 1 ? maxFrames : 0, 0.0f);
         active_ = true;
         diagctx::announceState(cell_.id(), diagctx::InstanceState::Active);
         sampleRate_ = sampleRate;
@@ -1127,6 +1128,7 @@ Status Instance::activate(double sampleRate, std::uint32_t minFrames, std::uint3
             auxOutPorts_ = std::move(settled.auxOutputs);
         }
         remote_->refreshLatency();
+        monoIn_.assign(inChannels_ == 1 ? maxFrames : 0, 0.0f);
         active_ = true;
         diagctx::announceState(cell_.id(), diagctx::InstanceState::Active);
         sampleRate_ = sampleRate;
@@ -1166,6 +1168,7 @@ Status Instance::activate(double sampleRate, std::uint32_t minFrames, std::uint3
             "host.activate",
             "\"" + info_.id + "\" refused to activate at " + std::to_string(sampleRate) + " Hz", {},
             "try another sample rate or block size");
+    monoIn_.assign(inChannels_ == 1 ? maxFrames : 0, 0.0f);
     active_ = true;
     diagctx::announceState(cell_.id(), diagctx::InstanceState::Active);
     sampleRate_ = sampleRate;
@@ -1476,11 +1479,29 @@ void Instance::reset() SUPPLE_RT {
     if (active_) plugin_->reset(plugin_);
 }
 
-bool Instance::process(const ProcessBlock& b, OutputEvents* out) SUPPLE_RT {
+bool Instance::process(const ProcessBlock& block, OutputEvents* out) SUPPLE_RT {
     AudioEntry diagEntry(cell_.id(), remote_ != nullptr, diagctx::Entry::Process);
-    if (b.frames == 0 || b.frames > maxFrames_) return false;
+    if (block.frames == 0 || block.frames > maxFrames_) return false;
+    // A mono main port meets the engine's stereo pair here, for every backing
+    // alike (ADR-0104): it hears (L + R) * 0.5 and its output is both sides.
+    ProcessBlock b = block;
+    const float* monoIn[1] = {monoIn_.data()};
+    if (inChannels_ == 1 && block.inputs && block.inputChannels >= 2 &&
+        monoIn_.size() >= block.frames) {
+        for (std::uint32_t i = 0; i < block.frames; ++i)
+            monoIn_[i] = (block.inputs[0][i] + block.inputs[1][i]) * 0.5f;
+        b.inputs = monoIn;
+        b.inputChannels = 1;
+    }
+    const bool monoOut = outChannels_ == 1 && block.outputs && block.outputChannels >= 2;
+    if (monoOut) b.outputChannels = 1;
     const std::size_t first = out ? out->count : 0;
     const bool ok = processBackend(b, out);
+    if (monoOut) {
+        std::copy_n(block.outputs[0], block.frames, block.outputs[1]);
+        for (std::uint32_t c = 2; c < block.outputChannels; ++c)
+            std::fill_n(block.outputs[c], block.frames, 0.0f);
+    }
     // One order for every backing and isolation: by time, stably (ADR-0068).
     if (out) midiout::sortByTime(out->storage.subspan(first, out->count - first));
     return ok;
