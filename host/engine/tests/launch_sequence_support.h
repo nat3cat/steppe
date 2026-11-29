@@ -1401,6 +1401,8 @@ inline std::pair<std::string, std::vector<float>> runSequence(const model::Sessi
 // each of the harness's hand-offs to the renderer waits for the scheduler);
 // Full with SUPPLE_TESTS_FULL=1 (tools/ci/run-all.sh sets it); Reduced under
 // ThreadSanitizer and AddressSanitizer unless SUPPLE_TESTS_FULL=sanitizer.
+// SUPPLE_SEQUENCE_SEED is read only in test_launch_sequence.cpp (_live and
+// _repeat ignore it).
 struct Sets {
     std::uint64_t lastNotes;          // Notes-feed seeds 1..lastNotes
     int seedSteps;                    // steps of each such seed

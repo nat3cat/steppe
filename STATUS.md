@@ -455,7 +455,11 @@ instructions are in `docs/guides/installing.md`.
       know where the callback begins the new epoch, so
       the anticipative executor may place such a launch a bar later than
       the in-callback one (counted by cause; the sequence test counts
-      those epochs as the class "loop-change gap"); the renderer
+      those epochs as the class "loop-change gap"); likewise, a launch
+      boundary inside a new epoch's first rendered block is given up at
+      once (nothing is rendered there for the callback to play while the
+      renderer would hold), so the anticipative executor places it a bar
+      late (counted and documented in `docs/specs/engine.md`); the renderer
       re-rendering from a late launch's frame, or a loop change carrying
       the callback's position, would close it; open, not traced: under a
       rate envelope, a clip launched after a seek reads up to about 1e-7
