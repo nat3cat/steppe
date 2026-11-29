@@ -10,6 +10,11 @@ ADR-0012/0014 (executors, the live region).
 forward input-latency solve with backwards read-ahead constraints for every
 auxiliary link. Executor restrictions remain.
 
+**Amendment, 2026-11-29:** [ADR-0104](0104-mono-plugins.md) amends decision
+3: a plug-in's main ports may also be mono (the host adapts them to the
+stereo pair), and a layout no stage can host passes audio through with a
+warning instead of failing the plan.
+
 ## Context
 
 REAPER users reach a compressor's detector by giving a bus four channels,

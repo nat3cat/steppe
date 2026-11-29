@@ -343,7 +343,7 @@ Result:
 
 Save an ordered FX chain as a named preset.
 
-Save main (default) or input FX to the user's chains directory. Preserves semantic patches or opaque base64 state. Refuses empty chains; replace: true explicitly overwrites an existing name.
+Save main (default) or input FX to the user's chains directory. Preserves semantic patches or opaque base64 state, as running plug-ins hold it now. Refuses empty chains; replace: true explicitly overwrites an existing name. warnings: running plug-ins whose current state could not be read; the preset has the state each had before.
 
 Kind: `action`. Exposure: `mcp-exec`.
 

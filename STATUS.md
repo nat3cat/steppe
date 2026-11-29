@@ -130,8 +130,12 @@ WASAPI/ASIO/WinMM, Win32).
     blocked by another program holding a file retries for ~1 s.
   - Saved branches keep `main`'s undo history only with `project.save
     {history: true}` (ADR-0076).
-  - Multi-output plugins use stereo main ports only, and a master's hardware
-    output carries its main stereo pair only. MIDI learn has no OSC.
+  - Mono main ports are hosted on the stereo pair (ADR-0104); main ports wider
+    than stereo, or an effect without a main output, pass audio through with an
+    `engine.layout` plan warning (not yet shown in the GUI). With no audio
+    device running, plugins that apply editor edits only inside `process()`
+    (such as LSP) lose them on editor close. A master's hardware output carries
+    its main stereo pair only. MIDI learn has no OSC.
   - Pan automation does nothing in dual mode; projects predating ADR-0066 play
     louder with no automatic migration.
   - Audio warp v1 supports aligned bundles, linear slopes and non-looped items
@@ -146,7 +150,9 @@ WASAPI/ASIO/WinMM, Win32).
 - **GUI**: Plan compilation, media decode and some file/Lua ops still run on
   the UI thread. Third-party plugin factory preset lists (CLAP preset
   discovery, VST3 programs) are not yet shown in the preset menu. Plugins that
-  mutate state silently without host notification capture state only on save.
+  mutate state silently without host notification capture live state on project,
+  project-template, FX-chain, track-template, plugin-preset and rack-preset
+  saves (no undo step or dirty mark).
   FX/routing utility window stacking on Hyprland/Cocoa/Windows needs manual
   desktop checks.
 - **Plugins & DSP scripts**: Scripts require JIT executable memory (no RT-safe

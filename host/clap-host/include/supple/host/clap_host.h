@@ -447,6 +447,9 @@ class Instance {
     bool bridgeThreadRefused() const;
 
     // --- ports (valid after create; a stereo configuration is selected when offered) ---
+    // The main ports' widths. A mono main port meets a stereo block in
+    // process() (ADR-0104): its input is the mean of the block's first two
+    // channels, its output is copied to the block's second channel.
     std::uint32_t audioInputChannels() const { return inChannels_; }
     std::uint32_t audioOutputChannels() const { return outChannels_; }
     bool acceptsNotes() const { return acceptsNotes_; }
@@ -579,7 +582,8 @@ class Instance {
     // events are appended to `out` (may be null) and sorted by time. Queued setParam() changes
     // are delivered first, at time 0, as far as the event arena has room
     // after the block's own events (the rest wait for the next block); block
-    // events beyond the arena are dropped and counted (Notifications).
+    // events beyond the arena are dropped and counted (Notifications). A
+    // mono main port is adapted to a stereo block (audioInputChannels()).
     bool process(const ProcessBlock& block, OutputEvents* out = nullptr) SUPPLE_RT;
     // Delivers queued setParam() changes through params.flush while active but
     // not processing (CLAP requires the audio thread for that case).
@@ -741,6 +745,7 @@ class Instance {
     double editorScale_ = 1;  // the factor the open editor last received
     std::optional<EditorFrame> closedFrame_;
     std::uint32_t inChannels_ = 0, outChannels_ = 0, keyChannels_ = 0;
+    std::vector<float> monoIn_;  // a mono main input's downmix, sized on activation
     std::vector<AudioPortInfo> auxOutPorts_;
     bool acceptsNotes_ = false, outputsNotes_ = false, keyActive_ = false;
     bool active_ = false;

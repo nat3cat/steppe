@@ -1378,7 +1378,7 @@ Result:
 
 Save a track (settings and FX chains) as a named track template.
 
-Writes a supple.track-template/1.0 file to the user's track-templates directory: the track's type, name, colour, notes, level, pan and monitoring, and its main and input chains as fx.chain.save stores them (semantic patches or base64 state). Not routing or items. replace: true overwrites an existing name.
+Writes a supple.track-template/1.0 file to the user's track-templates directory: the track's type, name, colour, notes, level, pan and monitoring, and its main and input chains as fx.chain.save stores them (semantic patches or base64 state, as running plug-ins hold it now, with its warnings). Not routing or items. replace: true overwrites an existing name.
 
 Kind: `action`. Exposure: `mcp-exec`.
 

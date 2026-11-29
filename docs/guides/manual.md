@@ -806,6 +806,13 @@ own process. Those rows say "(default)". The choice applies as plugins
 load (adding one, opening a project, restarting one); Steppe's own plugins
 always run in the app.
 
+Mono plugins work like stereo ones: a plugin with a mono input hears the
+two sides of the track mixed together, and one with a mono output plays it
+on both sides. A plugin whose main input or output has more than two
+channels cannot be played: it passes the sound through unchanged, and the
+`engine.status` warnings (for agents and scripts) name it. The rest of the
+project plays on.
+
 On Linux, while a plugin in a bridge process plays live, for example on a
 monitored track, Steppe keeps the CPUs out of deep idle, as **Edit > Preferences… > Advanced > Keep CPUs out of deep idle** does whenever
 the engine runs. A bridged plugin waits for its bridge to wake, and a CPU in
