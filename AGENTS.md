@@ -1,227 +1,175 @@
 # Working on Steppe
 
-This file is for anyone changing or reviewing Steppe, coding agents and
+Engineering rules for anyone changing or reviewing Steppe—coding agents and
 people alike. Steppe is an LLM-native DAW for Linux, macOS and Windows plus a
-suite of stock plugins (see `README.md`). The code is past the build-out stage: most work
-now is maintenance, polish, new features on existing foundations, and
-review. Treat existing behaviour, tests and documents as deliberate unless
-you find evidence otherwise.
+suite of stock plugins (`README.md`). Most work is maintenance, polish, new
+features on existing foundations, and review. Treat existing behaviour, tests
+and documents as deliberate unless you find evidence otherwise. For issue/PR
+process, GitHub Actions CI details and release packaging, see
+`CONTRIBUTING.md`.
 
 ## Orientation
 
 Read before designing anything:
 
-1. `ARCHITECTURE.md`: the system map, threads and the real-time model.
-2. The spec for the component you touch (`docs/specs/`) and the ADRs it
-   cites (`docs/decisions/`). Specs are the contracts; ADRs say why.
-3. `STATUS.md`: what works, known limits and open items in that area.
+1. `ARCHITECTURE.md`: system map, threads and real-time model.
+2. The spec for the component you touch (`docs/specs/`) and the ADRs it cites
+   (`docs/decisions/`). Specs are contracts; ADRs explain why.
+3. `STATUS.md`: current state, known limits and open items.
 
-User-facing guides are in `docs/guides/`: `installing.md` (the packages),
-`building.md` (building from source on each platform) and `manual.md`
-(using the app, plugins and agents).
-
-When code, a spec and an ADR disagree, do not silently pick one. Find out
-which is right (tests and git history usually tell), fix the others in the
-same change, and say what you found.
+User guides live in `docs/guides/` (`installing.md`, `building.md`,
+`manual.md`). When code, a spec and an ADR disagree, do not silently pick one:
+determine which is right (tests and git history usually tell), fix the others
+in the same change, and report what you found.
 
 ## Rules
 
 1. **Licensing.** First-party DAW code is GPL-3.0-or-later; `plugins/`,
-   `modules/` and the plugin-linked libraries remain MIT (ADR-0033,
-   ADR-0062). All first-party
-   code and assets are original: never copy code from GPL/AGPL projects
-   such as Ardour, or code, themes, icons or other assets from proprietary
-   software. Do not read GPL source while implementing; notes about GPL
-   software are prose in `docs/research/`, and someone else implements from
-   them. Dependencies must be MIT,
-   BSD-2/3, ISC, Zlib, Apache-2.0, BSL-1.0, CC0/public domain or Unlicense
-   (fonts: OFL-1.1), vendored under `third_party/` with their license file,
-   declared in `third_party/manifest.json` and listed in `THIRD_PARTY.md`.
-   The ASIO SDK is the sanctioned GPL-3.0-only exception, Windows DAW
-   only, never plugins; its source may be read for that integration. LAME
-   (LGPL-2.0-or-later, ADR-0055) and libltc (LGPL-3.0-or-later, ADR-0070)
-   are the sanctioned LGPL exceptions, DAW only, never plugins or the MIT
-   libraries.
-   `tools/license-check` fails the build otherwise. LGPL and MPL code needs
-   the maintainer's explicit approval first.
-2. **Real-time safety is absolute.** Audio-path code never allocates,
-   frees, locks, blocks, logs synchronously, throws, or touches files or
-   the network. State reaches it through lock-free queues and atomic
-   pointer swaps. Audio-path entry points are marked `SUPPLE_RT` and their
-   tests run under RealtimeSanitizer (the `rtsan` preset). The only
-   exceptions are the system calls the ADRs name, inside
+   `modules/` and plugin-linked libraries remain MIT (ADR-0033, ADR-0062). All
+   first-party code and assets must be original: never copy code from GPL/AGPL
+   projects (e.g. Ardour) or code/themes/assets from proprietary software, and
+   do not read GPL source while implementing (notes about GPL software are
+   prose in `docs/research/`, implemented by someone else). Dependencies must
+   be MIT, BSD-2/3, ISC, Zlib, Apache-2.0, BSL-1.0, CC0/public domain or
+   Unlicense (fonts: OFL-1.1), vendored under `third_party/` with their license
+   file, declared in `third_party/manifest.json` and listed in
+   `THIRD_PARTY.md`. Sanctioned DAW-only exceptions (never plugins or MIT
+   libraries): ASIO SDK (GPL-3.0-only, Windows DAW; source may be read for that
+   integration), LAME (LGPL-2.0-or-later, ADR-0055) and libltc
+   (LGPL-3.0-or-later, ADR-0070). `tools/license-check` enforces this; LGPL/MPL
+   additions require explicit maintainer approval.
+2. **Real-time safety is absolute.** Audio-path code never allocates, frees,
+   locks, blocks, logs synchronously, throws, or touches files or the network.
+   State reaches it through lock-free queues and atomic pointer swaps. Mark
+   audio-path entry points `SUPPLE_RT` and verify under RealtimeSanitizer
+   (`rtsan`). The only exceptions are ADR-sanctioned syscalls inside
    `rt::ScopedSanctionedSyscall`: nonblocking wakes (ADR-0024, ADR-0028),
-   and waiting for a bridged plug-in's answer: with a failure deadline on
-   background threads (ADR-0013), and in the device callback only until the
-   cycle's bridge deadline, its start plus its period or 2 ms, whichever is
-   larger (ADR-0081), plus the OS timer's lateness (ADR-0102); and a live
-   helper's wait within a job while one of the job's bridged calls blocks
-   (ADR-0085).
-3. **The product name lives in one place.** `cmake/Product.cmake` defines
-   it, and C++ reads it from the generated `supple/product.h`
-   (`supple::product::kName`, `kSlug`, …). Never hard-code "Steppe" or
-   "steppe" in code, binary names, paths, socket names or UI strings. C++
-   lives in namespace `supple::` (the vendor). Docs may say "Steppe".
-4. **Steppe leaves the user's system alone.** The app and its installers
-   change no system-wide configuration: no audio server settings, drivers,
-   services or file associations. A rate or buffer size the user chooses
-   is applied to the device, which may keep it after Steppe quits (ADR-0050).
-   Anything written outside Steppe's own folders, such as the agent
-   registration and skill link from Help, happens only when the user asks.
-5. **Stock plugins keep the template's shared stack.** The stock plugins
-   are instances of Supple Audio's plugin template. Their shared
-   infrastructure (GUI stack, wrapper patches, `host_contract.h`,
-   `Telemetry.h`, probes) stays byte-identical to the template apart from
-   naming; see `plugins/AGENTS.md`.
-6. **Every change works on Linux, macOS and Windows.** Steppe ships on all
-   three, and you are probably working on only one of them. A fix or
-   feature covers every platform: when the code you touch has
-   platform-specific paths (`_WIN32`, `__APPLE__`, `__linux__`,
-   Objective-C++, per-platform sources), find the counterparts and fix them
-   in the same change. Look for the same class of bug on the others:
-   assumptions about environment variables, paths, sockets, file sharing,
-   threads, audio/MIDI APIs or windowing rarely carry over unchanged.
-   A local Linux run says nothing about macOS or Windows; native CI (see
-   Build and test) proves them before the work merges. A gap you cannot
-   close goes in `STATUS.md` and in your hand-back report.
+   waiting for a bridged plugin's answer—with a failure deadline on background
+   threads (ADR-0013), or in the device callback until the cycle's bridge
+   deadline (its start plus `max(period, 2 ms)` plus OS timer lateness,
+   ADR-0081, ADR-0102)—and a live helper's wait within a job while a bridged
+   call blocks (ADR-0085).
+3. **Product identity and version live in one place.** `cmake/Product.cmake`
+   defines the product name, slug, vendor, vendor ID and version
+   (`PRODUCT_VERSION`). CMake, packaging scripts and CI read them from there,
+   and C++ reads them from the generated `<supple/product.h>`
+   (`supple::product::kName`, `kSlug`, `kVendor`, `kVendorId`, `kVersion`).
+   Never hard-code `"Steppe"`, `"steppe"`, or the version string in code,
+   binary names, paths, socket names or UI strings. C++ lives in namespace
+   `supple::`. Docs may say "Steppe". After changing `cmake/Product.cmake`,
+   rebuild and regenerate `skill/generated/` (`tools/gen/update-generated.sh`),
+   `libs/command-bus/tests/golden/` (`SUPPLE_UPDATE_BUS_GOLDENS=1` on
+   `command-bus.tests`), and `docs/demos/mcp-synth-session.md`
+   (`tests/integration/mcp_demo.py --write`).
+4. **Leave the user's system alone.** The app and installers change no
+   system-wide configuration (no audio server settings, drivers, services or
+   file associations). User-selected device rate/buffer applies to the device
+   (ADR-0050). Writing outside Steppe's folders (agent registration, skill
+   link) happens only when the user asks.
+5. **Stock plugins keep the template's shared stack.** Shared infrastructure
+   (GUI stack, wrapper patches, `host_contract.h`, `Telemetry.h`, probes) stays
+   byte-identical to the plugin template apart from naming; see
+   `plugins/AGENTS.md`.
+6. **Every change works on Linux, macOS and Windows.** When touching
+   platform-specific paths (`_WIN32`, `__APPLE__`, `__linux__`, Objective-C++,
+   per-platform sources), update all counterparts in the same change and check
+   for the same class of bug across OSes (paths, env vars, sockets, file
+   sharing, threads, audio/MIDI, windowing). Local Linux runs do not prove
+   macOS or Windows; native CI must pass before merge. Document any unclosed
+   gap in `STATUS.md` and your hand-back report.
 
 ## Making a change
 
-- **Contracts first.** A change to a frozen interface (a library's public
-  header, a command's schema, the control protocol, a file format, the
-  bridge protocol) updates its spec in the same commit. A change of
-  direction gets a new ADR that amends or supersedes the old one; ADR
-  bodies stay as written apart from a dated note pointing to the new ADR.
-- **Commands** are declared once in C++ (`host/engine/src/*commands.cpp`,
-  `host/sandbox/src/`). Summaries are at most 80 characters; examples run
-  as tests; errors carry `code`, `message`, `path` and a `hint` that tells
-  the caller how to fix the call. After changing any command, run
-  `tools/gen/update-generated.sh` and commit `skill/generated/`; a drift
-  test fails otherwise.
-- **Project files and other formats** are canonical JSON with a schema
-  field. When you raise a limit or add a field, change the model's schema,
-  the command's argument schema and the docs together, and add a save and
-  reopen round trip to the test (a limit raised in only one place once
-  produced projects that saved but would not reopen). Old files must keep
-  loading; `host/engine/model/src/migration.cpp` handles older schemas.
-- **Engine.** Offline renders are deterministic and the real-time output
-  must stay bit-identical to them, in both executors (the in-callback one
-  and the anticipative renderer) and through the bridge. Test new engine
-  behaviour against those invariants (`host/engine/tests/test_realtime.cpp`
-  shows how), and run new audio-path tests under the `rtsan` preset.
-  Nothing may sit between a Console 9 encode and its decode (ADR-0019).
-- **GUI.** Check visual changes in a real render:
-  `build/dev/daw/gui/steppe --offscreen --no-socket --audio dummy --generate 6
-  --size 1400x900 --frames 5 --snapshot out.png` (add `--action ui.mixer`
-  and similar to open panels). Golden images regenerate with a full run of
-  the suite (`SUPPLE_UPDATE_GOLDEN=1`, no `-tc` filter); look at every
-  changed PNG before committing it. Run `gui-ui.tests`, `gui-views.tests`
-  and `gui-app.tests` directly from `build/dev/daw/gui/`, not through
-  ctest: ctest renders in software GL and rewrites every golden by a level
-  or two, and the committed goldens are the direct run's. UI behaviour is specified in
-  `docs/specs/gui.md`; update it with the change.
-- **Docs.** Update the spec, and `STATUS.md` when a feature lands, a known
-  limit appears or one is lifted. Keep `STATUS.md` a picture of the present,
-  not a log; history is in git. When something a user sees changes (a
-  menu, a dialog, a default, a file location, a build requirement or a
-  package), update the guide in `docs/guides/` that describes it.
+- **Contracts first.** Changes to frozen interfaces (public library headers,
+  command schemas, control/bridge protocols, file formats) update their spec in
+  the same commit. Changes of direction get a new ADR amending/superseding the
+  old one (keep old ADR bodies intact apart from a dated pointer note).
+- **Commands** live once in C++ (`host/engine/src/*commands.cpp`,
+  `host/sandbox/src/`). Summaries ≤ 80 chars; examples run as tests; errors
+  carry `code`, `message`, `path` and an actionable `hint`. After any command
+  change, run `tools/gen/update-generated.sh` and commit `skill/generated/`.
+- **Formats** are canonical JSON with a `schema` field (identical content
+  serializes to identical bytes). Update model schema, command schema and docs
+  together, and add a save/reopen round-trip test. Older schemas migrate in
+  `host/engine/model/src/migration.cpp`.
+- **Engine.** Offline renders are deterministic, and real-time output must stay
+  bit-identical to offline in both executors (in-callback and anticipative) and
+  through the bridge (`host/engine/tests/test_realtime.cpp`). Run new
+  audio-path tests under `rtsan`. Nothing may sit between a Console 9 encode
+  and decode (ADR-0019).
+- **GUI.** Verify visual changes in a real offscreen render:
+  `build/dev/daw/gui/steppe --offscreen --no-socket --audio dummy --generate 6 --size 1400x900 --frames 5 --snapshot out.png`
+  (add `--action ui.mixer`, etc. to open panels). Run `gui-ui.tests`,
+  `gui-views.tests` and `gui-app.tests` directly from `build/dev/daw/gui/`, not
+  through `ctest` (ctest uses software GL and shifts goldens). Regenerate
+  goldens with a full direct run (`SUPPLE_UPDATE_GOLDEN=1`, no `-tc` filter)
+  and inspect every changed PNG before committing. Update `docs/specs/gui.md`.
+- **Docs.** Update affected specs, user guides (`docs/guides/`), and
+  `STATUS.md` (keep `STATUS.md` short and present-tense; history is in git).
 
 ## Build and test
 
 ```sh
 cmake --workflow --preset dev    # configure, build and test (Clang, Debug)
-tools/ci/format.sh               # clang-format; --check to verify only
-tools/ci/run-all.sh              # full local CI: license, format and every preset
+tools/ci/format.sh               # clang-format 23.1; --check to verify only
+tools/ci/run-all.sh              # full local CI: license, format and all presets
 tools/ci/clean-clone.sh          # fresh offline clone of HEAD: build and test (dev)
 ```
 
-`docs/guides/building.md` lists each platform's requirements. Presets:
-`dev`, `release`, `gcc`, `asan` (with UBSan), `tsan`, `rtsan` (Linux),
-`macos` and `windows`. Build the whole `gcc` preset when checking GCC, not only test
-targets: warnings such as `-Wshadow` show up in the app sources.
-`run-all.sh` prints a summary table and exits non-zero on any failure; read
-both. A full run takes about half an hour. It exports
-`SUPPLE_TESTS_FULL=1`, so the heavy tests (such as `test_launch_sequence`)
-run their full sets there; elsewhere (native CI, a plain `ctest`) they run
-short ones, and under a sanitizer reduced ones unless it is `sanitizer`.
-`clean-clone.sh` tests committed
-files only, from scratch and with downloads disabled: run it before a
-release and after adding files or dependencies. Keep `TMPDIR` short; socket
-tests fail when their path exceeds the 108-byte Unix socket limit.
+Presets: `dev`, `release`, `gcc`, `asan` (with UBSan), `tsan`, `rtsan` (Linux),
+`macos`, `windows` (requirements in `docs/guides/building.md`). Build the whole
+`gcc` preset (not just test targets) to catch `-Wshadow` in app sources. Keep
+`TMPDIR` short (e.g. `TMPDIR=/tmp`) so Unix sockets stay under 108 bytes.
+`run-all.sh` exports `SUPPLE_TESTS_FULL=1` (full sequence sets) and prints a
+summary table—read both output and exit status. Run `clean-clone.sh` before a
+release or after adding files/dependencies.
 
-Native CI (`.github/workflows/build.yml`) builds and tests Linux, macOS arm64
-and Windows (clang-cl) on GitHub, on demand only. To run it, push the branch,
-then `gh workflow run build.yml --ref <branch> -f platforms=<linux|macos|windows|all>`
-and `gh run watch <id> --exit-status` (`gh run view <id> --log-failed` for
-failures); `CONTRIBUTING.md` has the details. It must pass before a branch
-merges to `main`.
+Native CI (`.github/workflows/build.yml`) runs on demand on GitHub:
+`gh workflow run build.yml --ref <branch> -f platforms=<linux|macos|windows|all>`,
+then `gh run watch <id> --exit-status` (`gh run view <id> --log-failed` on
+failure; see `CONTRIBUTING.md` for iteration flags and cache seeding).
 
-Code conventions: C++20, CMake and Ninja, warning-clean with
-`-Wall -Wextra -Wpedantic` on Clang and GCC; `.clang-format` at the root
-(23.1); doctest, at least one test executable per library, named after it
-(`core-json.tests`); `supple::Result<T>` instead of exceptions across
-library APIs; library headers under `libs/<name>/include/supple/<name>/`,
-small and documented. Text formats are canonical: identical content
-serializes to identical bytes.
+**Conventions:** C++20, CMake + Ninja, warning-clean under
+`-Wall -Wextra -Wpedantic` (Clang and GCC), `.clang-format` (23.1), doctest
+(at least one `<lib>.tests` per library), `supple::Result<T>` instead of
+exceptions across library APIs, small documented headers under
+`libs/<name>/include/supple/<name>/`.
 
-CTest labels: `rt` (audio-path tests, run everywhere), `tsan-skip`
-(timing-heavy tests excluded from `tsan`), `slow` (end-to-end tests left
-out of `tsan` and `rtsan`; `plugin.export.source` also skips `gcc` and
-`asan`, where its unsanitized nested builds would repeat `dev`). A test
-that depends on wall-clock time must not decide pass or fail by it.
-
-Ordinary tests never open real devices or desktop windows: they use the
-dummy audio backend and offscreen rendering, and so should manual runs of
-the app that do not need sound (`--audio dummy`). Opt-in tests, skipped
-unless their variable is exactly `1`: `SUPPLE_AUDIO_DEVICE_TEST` opens the
-real audio device (two seconds of silence); `SUPPLE_GUI_DISPLAY_TEST` opens
-plugin editor windows on the native display; `SUPPLE_MIDI_DEVICE_TEST` opens
-native MIDI inputs on macOS/Windows (with a fake audio driver, so no audio
-device is opened); `SUPPLE_EDITOR_PROBE_TEST` runs the stock plugins' X11 and
-Win32 editor probes (`plugin.<name>.embedding`), which take over a window at
-a fixed spot on the screen: without it they are reported as skipped. Native
-CI sets it on every platform (Linux under Xvfb). Do not set it on a desktop
-you are using.
-
-Other checks, run on demand: `tools/validator/build.sh` and
-`tools/validator/run.sh <plugin.clap>` (clap-validator 0.4.1, built in the
-user's cache); `python3 tools/reaper-check/check.py --build-dir build/dev`
-loads each stock plugin headless in REAPER with a private configuration
-(`tools/reaper-check/README.md`).
+**CTest labels & opt-in tests:** `rt` (audio-path, runs everywhere),
+`tsan-skip` (timing-heavy, excluded from `tsan`), `slow` (excluded from
+`tsan`/`rtsan`; `plugin.export.source` also skips `gcc`/`asan`). Never decide
+test pass/fail by wall-clock time. Ordinary tests use dummy audio and offscreen
+rendering. Opt-in env vars (require exact `1`, skipped otherwise):
+`SUPPLE_AUDIO_DEVICE_TEST` (real audio device), `SUPPLE_GUI_DISPLAY_TEST`
+(native plugin editor windows), `SUPPLE_MIDI_DEVICE_TEST` (native MIDI inputs
+with fake audio), `SUPPLE_EDITOR_PROBE_TEST` (on-screen stock plugin editor
+probes—set in native CI, never on an active desktop). On-demand tools:
+`tools/validator/{build,run}.sh` (`clap-validator` 0.4.1) and
+`python3 tools/reaper-check/check.py --build-dir build/dev`.
 
 ## Reviewing
 
-A review looks for, in this order:
-
-1. Correctness, with a concrete failure scenario for every finding.
-2. Real-time safety on the audio path, and RT/offline equivalence.
+Check in this order:
+1. Correctness, with a concrete failure scenario per finding.
+2. Real-time safety on the audio path and RT/offline bit-equivalence.
 3. Determinism of renders and serialized formats.
-4. A test that fails without the change (for fixes) or covers the new
-   behaviour (for features), at the right layer.
-5. Structured, actionable errors at the command and file boundaries.
-6. The spec, ADRs, guides, generated files and `STATUS.md` updated with the
-   code.
-7. No new license exposure, no hard-coded product name.
-8. The change holds on Linux, macOS and Windows, and native CI has run, or
-   is due before the merge, where it touches shared or platform-specific
-   code.
+4. Tests that fail without the change (fixes) or cover new behaviour
+   (features), at the right layer.
+5. Structured, actionable errors at command and file boundaries.
+6. Specs, ADRs, guides, `skill/generated/` and `STATUS.md` updated together.
+7. No new license exposure; no hard-coded product name or version.
+8. Holds on Linux, macOS and Windows (native CI passed or due before merge).
 
-Report findings with file and line, what goes wrong, and how to see it.
-Separate findings from suggestions.
+Cite file and line, what goes wrong, and how to reproduce. Separate findings
+from suggestions.
 
-## Commits
+## Commits & definition of done
 
-One topic per commit, staged with explicit paths. Subject line
-`Area: what changed` (for example `Engine: plug-ins run while stopped`),
-with a body that says why when it is not obvious. Keep formatting-only
-changes in their own commit. `main` moves only on a green `run-all.sh`.
+One topic per commit, staged with explicit paths, subject `Area: what changed`
+(body explains *why* when non-obvious). Formatting-only changes get their own
+commit. `main` moves only on a green `run-all.sh` and native CI.
 
-## Definition of done
-
-The code, its tests and its docs are updated; the relevant local presets
-pass; native CI has passed on every platform the change can affect before it
-merges; `STATUS.md` reflects the change; there are no new license issues;
-and someone other than the author has reviewed it. Never report something as
-working that you did not run. When you hand work back, list the files
-changed, the exact commands you ran with their results, and the open
-questions, including any native CI still to run.
+Done means: code, tests and docs updated; relevant local presets and native CI
+green; `STATUS.md` current; license-clean; reviewed by someone other than the
+author. Never claim something works unless you ran it. Hand-back reports list
+files changed, exact commands run with results, and open questions/pending CI.

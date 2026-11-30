@@ -209,13 +209,18 @@ Result<RenderResult> render(std::span<host::Instance* const> chain, const Render
         (settings.denominator & (settings.denominator - 1)))
         return Error("render.transport", "tempo or time signature out of range", {},
                      "use tempo 1 .. 999 and a valid time signature");
+    // Mono or stereo main ports (a mono one meets the stereo chain in the
+    // host, ADR-0104).
     const auto validateLayout = [](const host::Instance& in, std::size_t i) -> Status {
-        if (in.audioOutputChannels() != 2)
-            return Error("render.layout", in.info().name + " does not have a stereo output", {},
-                         "the sandbox renders stereo chains");
-        if (i > 0 && in.audioInputChannels() != 2)
+        if (in.audioOutputChannels() < 1 || in.audioOutputChannels() > 2)
+            return Error("render.layout", in.info().name + " does not have a mono or stereo output",
+                         {}, "the sandbox renders stereo chains");
+        if (in.audioInputChannels() > 2)
+            return Error("render.layout", in.info().name + " has more than two main input channels",
+                         {}, "choose a plug-in with a mono or stereo input");
+        if (i > 0 && in.audioInputChannels() == 0)
             return Error("render.layout",
-                         in.info().name + " cannot follow another plugin (no stereo input)", {},
+                         in.info().name + " cannot follow another plugin (no audio input)", {},
                          "instruments go first in the chain");
         return okStatus();
     };

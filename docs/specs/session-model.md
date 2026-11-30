@@ -1466,7 +1466,10 @@ and naming. All `edit` unless marked (q) query or (a) action.
   `modulatable_by_envelope` when a route reaches it through its envelope,
   ADR-0096), a plugin's presets `fx.preset.list` (q),
   `fx.preset.load`, `fx.preset.save` (a), `fx.preset.delete` (a), chain presets
-  `fx.chain.save` (a), `fx.chain.load`, `fx.chain.list` (q),
+  `fx.chain.save` (a; like `track.template.save` and `rack.preset.save`, it
+  takes a running plain plug-in's state as the instance holds it now, without
+  an undo step, and keeps the model's with an `fx.state` warning when the
+  plug-in cannot report it), `fx.chain.load`, `fx.chain.list` (q),
   `fx.chain.delete` (a), MIDI learn `fx.learn.set {fx, param, midi, mode?,
   soft_takeover?, when_selected?, when_focused?, when_visible?}` (one per
   parameter; a plain parameter by id or name), `fx.learn.remove {fx, param}`,

@@ -15,6 +15,7 @@
 #include "supple/base/result.h"
 #include "supple/json/value.h"
 #include "supple/model/session.h"
+#include "supple/schema/schema.h"
 
 namespace supple::engine {
 class EngineApp;
@@ -24,9 +25,14 @@ namespace supple::engine::detail {
 
 // The effects, in order, as preset entries: the semantic patch when the
 // plug-in has one, else its state as base64 (from the model, or from a probe
-// instance when the model holds only parameter values).
+// instance when the model holds only parameter values). With `live`, a plain
+// plug-in that is running gives the state it holds now (a plug-in may change
+// it without telling the host), without changing the model or its history;
+// one whose state cannot be read keeps the model's, with an fx.state warning
+// in `live`.
 Result<std::vector<json::Value>> encodeEffects(EngineApp& app, const model::Session& s,
-                                               const std::vector<model::Id>& chain);
+                                               const std::vector<model::Id>& chain,
+                                               std::vector<schema::Warning>* live = nullptr);
 
 // A preset entry checked and ready to add: its plug-in installed, its patch
 // merged or its state loaded once (nothing changes the model yet).

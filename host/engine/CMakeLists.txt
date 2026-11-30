@@ -89,7 +89,7 @@ set(_engine_test_sources
   tests/test_modulation_engine.cpp tests/test_rack_clip.cpp tests/test_rack_levels.cpp
   tests/test_module_library.cpp tests/test_rack_recipes.cpp tests/test_rack_patches.cpp
   tests/test_rack_patches_play.cpp tests/test_sync.cpp tests/test_crash_commands.cpp
-  tests/test_load_overrides.cpp tests/test_suspects.cpp)
+  tests/test_load_overrides.cpp tests/test_suspects.cpp tests/test_mono_plugins.cpp)
 if(_engine_linux_tests)
   list(APPEND _engine_test_sources
     tests/test_jack.cpp tests/test_runtime_protection.cpp)

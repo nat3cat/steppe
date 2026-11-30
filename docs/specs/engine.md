@@ -95,6 +95,16 @@ instances (ADR-0092, §1.6).
   multiple of the plan rate behind `dsp::HalfbandOversampler` half-band resamplers
   on its main pair and key (not with auxiliary outputs: those run at the
   plan rate, with a warning); event times scale by the factor.
+  **Main port widths (ADR-0104):** a stage runs its plug-in on the stereo
+  pair (no input for an instrument). A mono main port is adapted in
+  `host::Instance::process`, for every backing and isolation alike: a mono
+  input hears `(L + R) * 0.5f`, a mono output is copied to both sides. Any
+  other layout (wider than stereo, or an effect without a main output; a
+  notes-only plug-in has none at all, ADR-0068) is checked before activation
+  and on the widths a plug-in settles on; its stage passes audio through
+  with no latency, as for a missing plug-in, and the plan warns
+  `<fx>: engine.layout: …`. It is not a failure (`failed_fx`): the plan and
+  every other stage play on.
 - **RouteEdge**: copy from a source tap with gain/pan/channel map (and MIDI
   filter), plus its PDC delay line.
 - **HwInput / HwOutput** nodes bound to backend ports.

@@ -24,6 +24,9 @@
 //     params.flush has been called. Byte 0 = 49: stereo delay, bytes 1..3 =
 //     latency in frames. Byte 0 = 50: an underflow probe, out = (in · 2^-100) · 2^100, exact for
 //     |in| >= 2^-26 and zero below it when process() runs with FTZ/DAZ (ADR-0025).
+//   com.suppleaudio.test.mono-tremolo, mono-split, mono-sum, quad-out  — the
+//     tremolo on mono in/out, mono in/stereo out, stereo in/mono out and a
+//     four-channel output (ADR-0104; see kMonoLayouts).
 #include <clap/clap.h>
 
 #include "shared_page.h"
@@ -2005,36 +2008,126 @@ clap_process_status CLAP_ABI tremoloProcess(const clap_plugin_t* pl, const clap_
     return CLAP_PROCESS_CONTINUE;
 }
 
-uint32_t CLAP_ABI factoryCount(const clap_plugin_factory_t*) { return 24; }
+// --- mono layouts (ADR-0104) --------------------------------------------------------
+// The tremolo on other main-port widths: mono in and out (mono-tremolo), mono
+// in and stereo out (mono-split: left the tremolo, right half of it), stereo in
+// and mono out (mono-sum: 0.75 left + 0.25 right, then the tremolo), and a
+// four-channel output no host stage serves (quad-out: the input on every
+// channel). Asymmetric on purpose, so a swapped or dropped channel shows.
+struct MonoLayout {
+    const char* id;
+    const char* name;
+    uint32_t ins, outs;
+};
+constexpr MonoLayout kMonoLayouts[] = {
+    {"com.suppleaudio.test.mono-tremolo", "Mono Tremolo", 1, 1},
+    {"com.suppleaudio.test.mono-split", "Mono Split Tremolo", 1, 2},
+    {"com.suppleaudio.test.mono-sum", "Mono Sum Tremolo", 2, 1},
+    {"com.suppleaudio.test.quad-out", "Quad Out", 2, 4},
+};
+const clap_plugin_descriptor_t* monoDescriptor(std::size_t i) {
+    static const char* features[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, nullptr};
+    static const auto descriptors = [] {
+        std::array<clap_plugin_descriptor_t, std::size(kMonoLayouts)> value{};
+        for (std::size_t k = 0; k < value.size(); ++k)
+            value[k] = {CLAP_VERSION_INIT,
+                        kMonoLayouts[k].id,
+                        kMonoLayouts[k].name,
+                        "Supple Audio",
+                        "",
+                        "",
+                        "",
+                        "0.1.0",
+                        "a tremolo on other port widths",
+                        features};
+        return value;
+    }();
+    return &descriptors[i];
+}
+const MonoLayout& monoLayoutOf(const clap_plugin_t* p) {
+    for (const MonoLayout& layout : kMonoLayouts)
+        if (!std::strcmp(p->desc->id, layout.id)) return layout;
+    return kMonoLayouts[0];
+}
+bool CLAP_ABI monoPortGet(const clap_plugin_t* p, uint32_t index, bool isInput,
+                          clap_audio_port_info_t* info) {
+    if (index != 0) return false;
+    const MonoLayout& layout = monoLayoutOf(p);
+    std::memset(info, 0, sizeof(*info));
+    std::snprintf(info->name, sizeof(info->name), "%s", isInput ? "In" : "Out");
+    info->flags = CLAP_AUDIO_PORT_IS_MAIN;
+    info->channel_count = isInput ? layout.ins : layout.outs;
+    info->port_type = info->channel_count == 1   ? CLAP_PORT_MONO
+                      : info->channel_count == 2 ? CLAP_PORT_STEREO
+                                                 : nullptr;
+    info->in_place_pair = CLAP_INVALID_ID;
+    return true;
+}
+const clap_plugin_audio_ports_t kMonoPorts = {tremoloPortCount, monoPortGet};
+const void* CLAP_ABI monoExt(const clap_plugin_t*, const char* id) {
+    return !std::strcmp(id, CLAP_EXT_AUDIO_PORTS) ? &kMonoPorts : nullptr;
+}
+clap_process_status CLAP_ABI monoProcess(const clap_plugin_t* pl, const clap_process_t* pr) {
+    Tremolo* t = Tr(pl);
+    const MonoLayout& layout = monoLayoutOf(pl);
+    if (pr->audio_inputs_count != 1 || pr->audio_outputs_count != 1 ||
+        pr->audio_inputs[0].channel_count != layout.ins ||
+        pr->audio_outputs[0].channel_count != layout.outs)
+        return CLAP_PROCESS_ERROR;
+    float* const* out = pr->audio_outputs[0].data32;
+    float* const* in = pr->audio_inputs[0].data32;
+    for (uint32_t i = 0; i < pr->frames_count; ++i, ++t->frames) {
+        const double gain = 0.75 + 0.25 * std::sin(2.0 * M_PI * double(t->frames) / 9600.0);
+        const double x =
+            layout.ins == 1 ? double(in[0][i]) : 0.75 * double(in[0][i]) + 0.25 * double(in[1][i]);
+        const auto y = static_cast<float>(x * gain);
+        out[0][i] = y;
+        if (layout.outs == 2) out[1][i] = y * 0.5f;
+        for (uint32_t c = 2; c < layout.outs; ++c) out[c][i] = y;
+    }
+    return CLAP_PROCESS_CONTINUE;
+}
+
+uint32_t CLAP_ABI factoryCount(const clap_plugin_factory_t*) {
+    return 24 + static_cast<uint32_t>(std::size(kMonoLayouts));
+}
 const clap_plugin_descriptor_t* CLAP_ABI factoryDesc(const clap_plugin_factory_t*, uint32_t i) {
-    return i == 0    ? gainDescriptor()
-           : i == 1  ? sineDescriptor()
-           : i == 2  ? edgeDescriptor()
-           : i == 3  ? crashDescriptor()
-           : i == 4  ? checkedGainDescriptor(false)
-           : i == 5  ? checkedGainDescriptor(true)
-           : i == 6  ? slowGainDescriptor()
-           : i == 7  ? badCurveDescriptor()
-           : i == 8  ? keyMixDescriptor()
-           : i == 9  ? malformedSchemaDescriptor()
-           : i == 10 ? oversizedDescriptor(true)
-           : i == 11 ? oversizedDescriptor(false)
-           : i == 12 ? multiOutDescriptor()
-           : i == 14 ? contractDescriptor(false)
-           : i == 15 ? contractDescriptor(true)
-           : i == 17 ? rawGainDescriptor()
-           : i == 16 ? legacyKeyMixDescriptor()
-           : i == 13 ? multiOut48Descriptor()
-           : i == 18 ? noteEchoDescriptor()
-           : i == 19 ? noteGenDescriptor()
-           : i == 20 ? fixedGainDescriptor()
-           : i == 21 ? namingGainDescriptor(true)
-           : i == 22 ? namingGainDescriptor(false)
-           : i == 23 ? tremoloDescriptor()
-                     : nullptr;
+    return i == 0                                        ? gainDescriptor()
+           : i == 1                                      ? sineDescriptor()
+           : i == 2                                      ? edgeDescriptor()
+           : i == 3                                      ? crashDescriptor()
+           : i == 4                                      ? checkedGainDescriptor(false)
+           : i == 5                                      ? checkedGainDescriptor(true)
+           : i == 6                                      ? slowGainDescriptor()
+           : i == 7                                      ? badCurveDescriptor()
+           : i == 8                                      ? keyMixDescriptor()
+           : i == 9                                      ? malformedSchemaDescriptor()
+           : i == 10                                     ? oversizedDescriptor(true)
+           : i == 11                                     ? oversizedDescriptor(false)
+           : i == 12                                     ? multiOutDescriptor()
+           : i == 14                                     ? contractDescriptor(false)
+           : i == 15                                     ? contractDescriptor(true)
+           : i == 17                                     ? rawGainDescriptor()
+           : i == 16                                     ? legacyKeyMixDescriptor()
+           : i == 13                                     ? multiOut48Descriptor()
+           : i == 18                                     ? noteEchoDescriptor()
+           : i == 19                                     ? noteGenDescriptor()
+           : i == 20                                     ? fixedGainDescriptor()
+           : i == 21                                     ? namingGainDescriptor(true)
+           : i == 22                                     ? namingGainDescriptor(false)
+           : i == 23                                     ? tremoloDescriptor()
+           : i >= 24 && i < 24 + std::size(kMonoLayouts) ? monoDescriptor(i - 24)
+                                                         : nullptr;
 }
 const clap_plugin_t* CLAP_ABI factoryCreate(const clap_plugin_factory_t*, const clap_host_t* host,
                                             const char* id) {
+    for (std::size_t k = 0; k < std::size(kMonoLayouts); ++k)
+        if (!std::strcmp(id, kMonoLayouts[k].id)) {
+            const clap_plugin_t* plugin =
+                make<Tremolo>(host, monoDescriptor(k), tremoloActivate, monoProcess, monoExt);
+            const_cast<clap_plugin_t*>(plugin)->reset = tremoloReset;
+            return plugin;
+        }
     if (!std::strcmp(id, tremoloDescriptor()->id)) {
         const clap_plugin_t* plugin =
             make<Tremolo>(host, tremoloDescriptor(), tremoloActivate, tremoloProcess, tremoloExt);

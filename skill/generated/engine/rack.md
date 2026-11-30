@@ -738,7 +738,7 @@ Result:
 
 Save a rack's modules and cables as a preset.
 
-modules: which (default the whole rack); the cables among them come too. Plugin modules keep their plug-in's settings, and the source of your own (library) modules goes with them. A Notes module's source track, MIDI learn, envelopes, sends and the channels an Out feeds stay with the project. Saved by name in the user's rack presets; replace: true overwrites one.
+modules: which (default the whole rack); the cables among them come too. Plugin modules keep their plug-in's settings as it holds them now (warnings: one whose state could not be read keeps the state saved before), and the source of your own (library) modules goes with them. A Notes module's source track, MIDI learn, envelopes, sends and the channels an Out feeds stay with the project. Saved by name in the user's rack presets; replace: true overwrites one.
 
 Kind: `action`. Exposure: `mcp-exec`.
 

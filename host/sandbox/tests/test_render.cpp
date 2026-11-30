@@ -48,7 +48,8 @@ double energy(const std::vector<float>& v, std::size_t from, std::size_t to) {
 
 }  // namespace
 
-TEST_CASE("renderer refuses a VST3 layout that becomes mono during activation") {
+TEST_CASE("renderer serves a VST3 that settles on mono: it hears the mean, plays both sides") {
+    // ADR-0104: the adapter offers stereo and settles on a mono gain of 0.5.
     host::setBridgeExecutable(BRIDGE_PATH);
     const std::filesystem::path module = FIXTURE_VST3_PATH;
     auto found = host::scan(std::span(&module, 1));
@@ -58,17 +59,26 @@ TEST_CASE("renderer refuses a VST3 layout that becomes mono during activation") 
     });
     REQUIRE(plugin != found->end());
     for (bool isolated : {false, true}) {
+        CAPTURE(isolated);
         auto made = host::Instance::create(*plugin, {}, isolated);
         REQUIRE(made);
         REQUIRE((*made)->audioOutputChannels() == 2);
         host::Instance* chain[] = {made->get()};
         RenderSettings settings;
         settings.tailLimitSeconds = 0;
+        audio::AudioData in;
+        in.sampleRate = settings.sampleRate;
+        in.channels = {std::vector<float>(64, 1.0f), std::vector<float>(64, 0.5f)};
         RenderRequest request;
-        request.lengthSamples = 64;
+        request.input = &in;
         auto result = render(chain, settings, request);
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "render.layout");
+        REQUIRE_MESSAGE(result, (result ? std::string() : result.error().toString()));
+        CHECK((*made)->audioInputChannels() == 1);
+        CHECK((*made)->audioOutputChannels() == 1);
+        REQUIRE(result->audio.channels.size() == 2);
+        REQUIRE(result->audio.frames() >= 64);
+        CHECK(result->audio.channels[0] == result->audio.channels[1]);
+        CHECK(result->audio.channels[0][32] == doctest::Approx(0.375));  // (1 + 0.5) / 2 * 0.5
         CHECK_FALSE((*made)->processing());
     }
 }

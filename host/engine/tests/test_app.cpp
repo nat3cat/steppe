@@ -4114,6 +4114,115 @@ TEST_CASE("a plug-in's state change beyond its parameters reaches the project, a
     app->stopEngine();
 }
 
+TEST_CASE("chain, track template and rack preset saves take a plug-in's unreported state") {
+    // A third-party editor edit the plug-in does not report (no parameter
+    // output, no clap.state mark_dirty): the model's blob is older than what
+    // the plug-in holds. fx.chain.save, track.template.save and
+    // rack.preset.save save what it holds, as project.save does, without an
+    // undo step; one that cannot report its state keeps the model's, warned.
+    Root root;
+    cmd::Registry registry;
+    registerEngineCommands(registry);
+    auto app = makeApp(root.path);
+    cmd::Dispatcher d(registry, *app);
+    auto call = [&](std::string command, std::string_view args) {
+        auto r = d.execute({std::move(command), j(args), kTest});
+        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+        return *r;
+    };
+    call("track.add", "{}");
+    call("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.edge"})");  // fx_1
+    call("rack.add", R"({"track":"tr_1"})");
+    call("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.edge"})");  // fx_2
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+    REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2},
+                             {.anticipative = false})
+                .ok());
+    backend.run(2);
+    const auto chainFx = *model::Id::parse("fx_1"), rackFx = *model::Id::parse("fx_2");
+    host::Instance* chained = app->instanceOf(chainFx);
+    host::Instance* racked = app->instanceOf(rackFx);
+    REQUIRE(chained);
+    REQUIRE(racked);
+    // The model's state, or the fixture's default one when it holds none yet.
+    const auto modelState = [&](model::Id fx) {
+        const auto& state = app->head().fx.find(fx)->state;
+        return state ? app->head().blobs.at(*state)->data : std::vector<std::uint8_t>{0, 0, 0, 0};
+    };
+    const auto before = modelState(chainFx);
+    REQUIRE(chained->loadState(std::vector<std::uint8_t>{0, 0, 0, 9}));
+    REQUIRE(racked->loadState(std::vector<std::uint8_t>{0, 0, 0, 11}));
+    const auto steps = call("history.list", "{}")["versions"].size();
+    // Every state each file holds, in order.
+    const auto states = [](const json::Value& doc, auto&& self) -> std::vector<std::string> {
+        std::vector<std::string> out;
+        if (doc.isObject()) {
+            for (const auto& member : doc.asObject())
+                if (member.key == "state" && member.value.isString())
+                    out.push_back(member.value.asString());
+                else
+                    for (auto& s : self(member.value, self)) out.push_back(std::move(s));
+        } else if (doc.isArray()) {
+            for (const auto& e : doc.asArray())
+                for (auto& s : self(e, self)) out.push_back(std::move(s));
+        }
+        return out;
+    };
+    const auto saved = [&](const json::Value& result) {
+        auto text = readTextFile(result.find("path")->asString());
+        REQUIRE(text);
+        auto doc = json::parse(*text);
+        REQUIRE(doc);
+        std::vector<std::vector<std::uint8_t>> out;
+        for (const auto& s : states(*doc, states)) {
+            auto bytes = base64Decode(s);
+            REQUIRE(bytes);
+            out.push_back(std::move(*bytes));
+        }
+        return out;
+    };
+    using States = std::vector<std::vector<std::uint8_t>>;
+    const std::vector<std::uint8_t> nine{0, 0, 0, 9}, eleven{0, 0, 0, 11};
+    const auto chain = call("fx.chain.save", R"({"track":"tr_1","name":"Edge"})");
+    CHECK_FALSE(chain.find("warnings"));
+    CHECK(saved(chain) == States{nine});
+    const auto track = call("track.template.save", R"({"track":"tr_1","name":"Edge"})");
+    CHECK_FALSE(track.find("warnings"));
+    CHECK(saved(track) == States{nine});
+    const auto rack = call("rack.preset.save", R"({"rack":"rk_1","name":"Edge"})");
+    CHECK_FALSE(rack.find("warnings"));
+    CHECK(saved(rack) == States{eleven});
+    // The project and its history are as they were.
+    CHECK(modelState(chainFx) == before);
+    CHECK(call("history.list", "{}")["versions"].size() == steps);
+    CHECK(app->instanceOf(chainFx) == chained);
+    // The chain loads back with that state.
+    call("track.add", "{}");
+    call("fx.chain.load", R"({"track":"tr_2","name":"Edge"})");
+    const auto loaded = app->head().tracks.find(*model::Id::parse("tr_2"))->chain;
+    REQUIRE(loaded.size() == 1);
+    CHECK(modelState(loaded[0]) == nine);
+    // A state the plug-in cannot report (the fixture refuses with 7 first) is
+    // warned, and the file keeps the model's.
+    REQUIRE(chained->loadState(std::vector<std::uint8_t>{7, 0, 0, 0}));
+    for (const char* command : {"fx.chain.save", "track.template.save"}) {
+        INFO(command);
+        const auto result = call(command, R"({"track":"tr_1","name":"Stuck","replace":true})");
+        const json::Value* warnings = result.find("warnings");
+        REQUIRE(warnings);
+        REQUIRE(warnings->size() == 1);
+        CHECK(warnings->asArray()[0].find("code")->asString() == "fx.state");
+        CHECK(warnings->asArray()[0].find("path")->asString() == "/fx/fx_1");
+        CHECK(saved(result) == States{before});
+    }
+    REQUIRE(racked->loadState(std::vector<std::uint8_t>{7, 0, 0, 0}));
+    const auto stuck = call("rack.preset.save", R"({"rack":"rk_1","name":"Stuck"})");
+    REQUIRE(stuck.find("warnings"));
+    CHECK(stuck.find("warnings")->asArray()[0].find("path")->asString() == "/fx/fx_2");
+    CHECK(saved(stuck) == States{modelState(rackFx)});
+    app->stopEngine();
+}
+
 TEST_CASE("automation timebases govern evaluation erasure guards and stop holds") {
     for (auto timebase : {model::Timebase::Beats, model::Timebase::Time})
         for (auto mode : {model::EnvMode::Touch, model::EnvMode::Latch, model::EnvMode::Write}) {

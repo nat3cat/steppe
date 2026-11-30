@@ -1,11 +1,10 @@
 # Steppe architecture
 
-Steppe is a Linux-first DAW in which an LLM is a first-class operator, plus a
-suite of stock plugins designed to be programmed by LLMs, without making the
-product worse for the human who uses it directly. Its workflow reference is
-REAPER (`docs/research/reaper-ux.md`). This document is the map; the
-decisions behind it are in `docs/decisions/` (ADRs) and the contracts in
-`docs/specs/`.
+Steppe is a cross-platform DAW (Linux, macOS and Windows) in which an LLM is a
+first-class operator, plus a suite of stock plugins designed to be programmed
+by LLMs, without making the product worse for the human who uses it directly.
+This document is the map; the decisions behind it are in `docs/decisions/`
+(ADRs) and the contracts in `docs/specs/`.
 
 ## 1. The shape of the system
 
@@ -65,7 +64,8 @@ such as opening dialogs are not all engine commands.
 | diagnostics | `libs/diagnostics-context`, `libs/diagnostics-capture`, `libs/image-identity` (both GPL, DAW only), `host/diagnostics` | the execution table (which owned thread has which role, later which plug-in entry each instance is in) and the crash-report supervisor that reads it from outside the failing process; local reports only | ADR-0083, `docs/specs/diagnostics.md` |
 | hosting | `host/clap-host` | CLAP and VST3 hosting, the semantic-params extension, the bridge process (`host/clap-host/bridge/`) | ADR-0013, ADR-0017, `docs/specs/semantic-params-extension.md` |
 | sandbox | `host/sandbox`, `host/analysis-commands` | headless plugin sandbox (library, CLI, MCP); analysis commands shared with the engine | `docs/specs/sandbox.md` |
-| engine | `host/engine` | session model (`host/engine/model/`), commands, render plans, real-time engine, JACK and native PortAudio backends, renders | `docs/specs/session-model.md`, `docs/specs/engine.md` |
+| engine | `host/engine` | session model (`host/engine/model/`), commands, render plans, real-time engine, clip launcher, modulation, warp/playrate, JACK and native PortAudio backends, renders | `docs/specs/session-model.md`, `docs/specs/engine.md` |
+| racks | `modules/` | modular rack runtime and stock DSP/MIDI/utility modules (MIT) | ADR-0062, `docs/specs/rack.md` |
 | plugins | `plugins/*` | stock plugins (template-derived, or DSP scripts in `plugins/<name>`) + shared extension code and the script suite | ADR-0011, ADR-0047, ADR-0032 |
 | app | `daw/gui` | the GUI application | ADR-0005, `docs/specs/gui.md` |
 | agents | `skill/` | bundled LLM skill: generated reference + guides | — |
@@ -251,8 +251,8 @@ transport/meter/analysis topics) replace polling.
 ### Hosting
 
 CLAP (including `com.suppleaudio.semantic-params`) and VST3; LV2 is not
-supported. Isolation modes per plugin instance, REAPER-style: in-process,
-shared bridge process, dedicated process (ADR-0013). Bridged plugins
+supported. Isolation modes per plugin instance: in-process, shared bridge
+process, dedicated process (ADR-0013). Bridged plugins
 exchange audio and events with the engine through shared memory. The
 caller (the anticipative renderer, an offline render, or on a live
 (monitored) node the device callback and its live helpers) writes the
@@ -324,8 +324,8 @@ matching one-paragraph text summary. No audio model ever "listens".
 ## 8. Agents
 
 - **MCP**: in-process (sandbox/engine serve stdio) or proxy (`<slug>-mcp`
-  to a running engine's socket). The engine's default catalogue exposes 37
-  common commands as dedicated tools plus `describe`, `exec` and `query`.
+  to a running engine's socket). The engine's default catalogue exposes a core
+  set of common commands as dedicated tools plus `describe`, `exec` and `query`.
   `describe` lists all commands or returns one command's full contract;
   `exec` calls any command and `query` calls read-only commands. Both engine
   MCP and proxy accept `--tools all` to expose every non-Internal command as
@@ -354,10 +354,11 @@ form. Project files follow the same rules (`docs/specs/session-model.md` §5).
 SDL3 supplies native windows on Linux, macOS and Windows. Linux uses X11
 (XWayland on Wayland desktops) so third-party plugin GUIs embed as X11
 children. A custom retained-mode toolkit drawn with NanoVG on OpenGL,
-sharing rendering technology with the plugins' editors; REAPER's workflow
-model (arrange, TCP, mixer, FX chains, routing matrix, MIDI editor, render
-dialog, actions list with bindable keys and macros, customizable toolbars
-and menus, themes) with Steppe's own visual identity. UI work never stalls
+sharing rendering technology with the plugins' editors (arrange with context
+track and chord row, clip launcher, TCP, mixer, FX chains, modular rack window,
+routing matrix, MIDI editor with notation, history/branching sidebar, render
+dialog, actions list with bindable keys and macros, customizable toolbars and
+menus, themes) with Steppe's own visual identity. UI work never stalls
 audio: the UI reads model versions and engine telemetry rings; it cannot
 block the RT path. Agents work through the MCP server from an external
 harness; the app has no built-in agent (ADR-0043).
