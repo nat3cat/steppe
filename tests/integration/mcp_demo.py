@@ -3,7 +3,8 @@
 """Run the stock synth's sound-design loop over both MCP deployments.
 
 The committed Linux transcript is also a drift test. Only temporary paths,
-render IDs, wall-clock timings, and long arrays are normalized in its display.
+render IDs, wall-clock timings, server version, and long arrays are normalized
+in its display.
 --portable runs both deployments and all raw structured-result assertions; the
 Linux reference diff is informational because DSP values are platform-dependent.
 """
@@ -43,8 +44,8 @@ This is a scripted sound-design session with Marram, the stock synth. The
 same commands run directly in the sandbox and through its Unix socket proxy.
 The client checks every step's structured result before recording the exchange.
 Arrays longer than 12 entries show their count and names; temporary paths,
-render IDs, and elapsed job times use stable placeholders. MCP text content
-that exactly duplicates structuredContent is shown once.
+render IDs, server version, and elapsed job times use stable placeholders. MCP
+text content that exactly duplicates structuredContent is shown once.
 
 """
 
@@ -60,6 +61,10 @@ def displayed(value, workdir, synth, render_ids):
                 result[key] = "<elapsed-job-seconds>"
             elif key == "content" and "structuredContent" in value:
                 result[key] = [{"type": "text", "text": "<same as structuredContent>"}]
+            elif key == "serverInfo" and isinstance(item, dict) and "version" in item:
+                info = displayed(item, workdir, synth, render_ids)
+                info["version"] = "<version>"
+                result[key] = info
             else:
                 result[key] = displayed(item, workdir, synth, render_ids)
         return result
@@ -128,6 +133,8 @@ def session(client, synth):
     })
     assert init["result"]["protocolVersion"] == "2025-06-18", init
     assert "tools" in init["result"]["capabilities"], init
+    version = init["result"]["serverInfo"]["version"]
+    assert isinstance(version, str) and version, init
     listed = client.send("tools/list", {})["result"]["tools"]
     names = {tool["name"] for tool in listed}
     required = {"describe", "exec", "plugin_load", "plugin_describe", "patch_set", "patch_merge",
@@ -190,6 +197,7 @@ def session(client, synth):
     centroid = analyzed["report"]["spectral"]["centroid_hz"]["median"]
     assert isinstance(centroid, (int, float)) and abs(centroid - 1500) <= 100, analyzed
     assert len({first["render"], second["render"], final["render"]}) == 3
+    return version
 
 
 def run_mode(mode, sandbox, proxy_binary, synth, root):
@@ -217,7 +225,7 @@ def run_mode(mode, sandbox, proxy_binary, synth, root):
             command = [str(proxy_binary), "--socket", str(socket)]
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, bufsize=0)
-        session(Client(process, transcript), synth)
+        version = session(Client(process, transcript), synth)
         process.stdin.close()
         assert process.wait(timeout=10) == 0, process.stderr.read().decode()
     finally:
@@ -229,7 +237,7 @@ def run_mode(mode, sandbox, proxy_binary, synth, root):
     # the harness removes this private directory after the demo finishes.
     if server is not None and os.name != "nt":
         assert not socket.exists(), "socket server left its socket"
-    return transcript, workdir
+    return transcript, workdir, version
 
 
 def main():
@@ -249,14 +257,17 @@ def main():
     sections = [HEADER]
     with tempfile.TemporaryDirectory(prefix="supple-synth-demo-") as temporary:
         root = Path(temporary)
+        versions = {}
         for mode in ("stdio", "proxy"):
-            transcript, workdir = run_mode(mode, args.sandbox, args.proxy, args.synth, root)
+            transcript, workdir, version = run_mode(mode, args.sandbox, args.proxy, args.synth, root)
+            versions[mode] = version
             sections.append(f"## {mode}\n\n")
             render_ids = {}
             for direction, value in transcript:
                 shown = displayed(value, workdir, args.synth, render_ids)
                 sections.append(f"### {direction}\n\n```json\n"
                                 f"{json.dumps(shown, indent=2, ensure_ascii=False)}\n```\n\n")
+        assert versions["stdio"] == versions["proxy"], versions
     content = "".join(sections)
     if args.write:
         args.transcript.parent.mkdir(parents=True, exist_ok=True)

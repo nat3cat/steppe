@@ -57,10 +57,9 @@ in the same change, and report what you found.
    Never hard-code `"Steppe"`, `"steppe"`, or the version string in code,
    binary names, paths, socket names or UI strings. C++ lives in namespace
    `supple::`. Docs may say "Steppe". After changing `cmake/Product.cmake`,
-   rebuild and regenerate `skill/generated/` (`tools/gen/update-generated.sh`),
-   `libs/command-bus/tests/golden/` (`SUPPLE_UPDATE_BUS_GOLDENS=1` on
-   `command-bus.tests`), and `docs/demos/mcp-synth-session.md`
-   (`tests/integration/mcp_demo.py --write`).
+   run `tools/gen/update-generated.sh` (which rebuilds and regenerates
+   `skill/generated/`, `libs/command-bus/tests/golden/`, and
+   `docs/demos/mcp-synth-session.md`).
 4. **Leave the user's system alone.** The app and installers change no
    system-wide configuration (no audio server settings, drivers, services or
    file associations). User-selected device rate/buffer applies to the device
