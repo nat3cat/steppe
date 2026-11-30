@@ -1206,10 +1206,12 @@ void endWithoutAsking() {
     _set_abort_behavior(
         0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);  // if the handler is replaced: _exit(3)
     _set_error_mode(_OUT_TO_STDERR);
+#if defined(_DEBUG)
     for (const int kind : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {
         _CrtSetReportMode(kind, _CRTDBG_MODE_FILE);
         _CrtSetReportFile(kind, _CRTDBG_FILE_STDERR);
     }
+#endif
     std::signal(SIGABRT, endOnAbort);
 }
 }  // namespace

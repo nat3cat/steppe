@@ -92,10 +92,12 @@ struct Progress : doctest::IReporter {
         // with nothing in the log.
         (void)SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
         _set_abort_behavior(_WRITE_ABORT_MSG, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#if defined(_DEBUG)
         for (const int kind : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {
             _CrtSetReportMode(kind, _CRTDBG_MODE_FILE);
             _CrtSetReportFile(kind, _CRTDBG_FILE_STDERR);
         }
+#endif
 #endif
     }
     void test_run_end(const doctest::TestRunStats&) override {}
