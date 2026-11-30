@@ -89,8 +89,6 @@ Downloads for [0.7.0](https://github.com/oscillomancer/steppe/releases/tag/v0.7.
 | macOS (Apple Silicon) | [steppe-0.7.0-macos-arm64.dmg](https://github.com/oscillomancer/steppe/releases/download/v0.7.0/steppe-0.7.0-macos-arm64.dmg) | [zip](https://github.com/oscillomancer/steppe/releases/download/v0.7.0/steppe-0.7.0-macos-arm64.zip) |
 | Windows (x86_64) | [steppe-0.7.0-windows-x86_64.exe](https://github.com/oscillomancer/steppe/releases/download/v0.7.0/steppe-0.7.0-windows-x86_64.exe) (per user, no admin) | [zip](https://github.com/oscillomancer/steppe/releases/download/v0.7.0/steppe-0.7.0-windows-x86_64.zip) |
 
-Releases up to 0.5.0 were published under the old name, Quire.
-
 The packages are unsigned. [Installing Steppe](docs/guides/installing.md)
 covers user-space installation, unsigned first-launch steps and optional stock
 plugins for other hosts. The [manual](docs/guides/manual.md) covers audio
