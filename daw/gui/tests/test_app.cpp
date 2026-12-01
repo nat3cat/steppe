@@ -3352,6 +3352,11 @@ TEST_CASE("Help opens the folder picker directly and shows compact results") {
         CHECK(a.root->find("help.status")->valueText().find("PowerShell") == std::string::npos);
     REQUIRE(a.root->click("help.agent.hermes"));
     CHECK(a.root->find("help.status")->valueText().find("Hermes enables") != std::string::npos);
+    REQUIRE(a.root->click("help.agent.antigravity"));
+    CHECK(a.root->find("help.agent.command")->valueText().starts_with("agy mcp add "));
+    CHECK(a.root->find("help.agent.command")->valueText().find(" -- ") != std::string::npos);
+    CHECK(a.root->find("help.agent.skill")->valueText().find(".gemini") != std::string::npos);
+    CHECK(a.root->find("help.status")->valueText().find("Hermes enables") == std::string::npos);
     REQUIRE(a.root->click("help.agent.claude"));
     CHECK(a.root->find("help.status")->valueText().find("Hermes enables") == std::string::npos);
     a.root->frame(false);

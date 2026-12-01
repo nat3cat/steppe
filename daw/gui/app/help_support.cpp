@@ -206,6 +206,8 @@ std::string harnessCommand(Harness h) {
             return "codex";
         case Harness::Hermes:
             return "hermes";
+        case Harness::Antigravity:
+            return "agy";
     }
     return {};
 }
@@ -584,6 +586,10 @@ std::vector<fs::path> skillFolders(Harness harness, Platform platform,
             add(below("HERMES_HOME", root));
             break;
         }
+        case Harness::Antigravity:
+            // `agy mcp add` replaces an entry of the same name, so no list check precedes it.
+            if (!home.empty()) add(home / ".gemini" / "config" / "skills");
+            break;
     }
     return folders;
 }

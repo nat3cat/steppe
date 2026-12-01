@@ -10,7 +10,7 @@
 
 namespace supple::gui::help {
 enum class Platform { Posix, Windows };
-enum class Harness { Claude, Codex, Hermes };
+enum class Harness { Claude, Codex, Hermes, Antigravity };
 Platform nativePlatform();
 bool isTranslocated(std::string_view executable);
 std::filesystem::path ownExecutable();
@@ -63,6 +63,7 @@ Result<std::filesystem::path> exportSkill(
 // links the skill. Claude Code: <$CLAUDE_CONFIG_DIR or ~/.claude>/skills.
 // Codex: ~/.agents/skills, then its deprecated <$CODEX_HOME or ~/.codex>/skills.
 // Hermes: <$HERMES_HOME or ~/.hermes>/skills; %LOCALAPPDATA%\hermes on Windows.
+// Antigravity (agy): ~/.gemini/config/skills; %USERPROFILE%\.gemini\config\skills on Windows.
 // Relative variable values are ignored. Empty when no home folder is known.
 std::vector<std::filesystem::path> skillFolders(Harness harness, Platform platform,
                                                 const std::function<std::string(const char*)>& env);

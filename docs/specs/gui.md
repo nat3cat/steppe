@@ -2828,9 +2828,9 @@ a new channel). It follows rack.md §8.
   place under the pointer and a marquee keeps its first corner
   (`RackSpace::autoScroll(seconds)`, stepped by `RackWindow::tick`). A
   knob, a cable's amount, a display and a pan of the space do not. The
-  wheel zooms at the pointer from 10 to 400 %, Ctrl+wheel
-  scrolls vertically (Cmd+wheel on macOS) and Shift+wheel scrolls across; a sideways wheel pans
-  horizontally. Ctrl+= and Ctrl+- zoom, Ctrl+0 is 100 %, Home
+  wheel scrolls vertically, Ctrl+wheel (Cmd+wheel on macOS) zooms at the
+  pointer from 10 to 400 % and Shift+wheel scrolls across; a sideways wheel pans
+  horizontally. A display that hears the pointer keeps the plain wheel. Ctrl+= and Ctrl+- zoom, Ctrl+0 is 100 %, Home
   shows everything (at most 100 %, as far out as it takes) and Shift+Home
   fills the view with the selection (at most 150 %). Below 55 % the faces'
   small words go and each module's name is drawn over it at 10.5 points on
@@ -3132,6 +3132,14 @@ view has ink text and an accent line under it, the others quiet ink. A click
 on a tab shows it. **Close** (`side.close`, a quiet button at the bar's right)
 closes the panel.
 
+The **sidebar button** (`chrome.sidebar`) sits at the top bar's far right,
+whatever the toolbar holds: a window frame with a pane at its right, in quiet
+ink, the pane filled and the ink in the accent while the panel is open. It
+and `ui.sidebar` (View > Sidebar, Alt+S) close the open panel, and otherwise
+open it on the tab last in view, or on History when the panel has never been
+open (`SidePanel::toggleLast`). The bar shows the button only where `ui.sidebar`
+is registered.
+
 The panel is **closed until asked** and never opens by itself, a selection
 included. `ui.inspector` (View > Inspector, key I), `ui.browser` (View >
 Browser, key B) and `ui.history` (View > History and command log, Ctrl+H)
@@ -3144,7 +3152,8 @@ into view.
 Its left edge (`side.grip`) drags to set the width, 240 to 560 units, 300 by
 default; a double-click restores the default. Whether the panel is open,
 which tab is in view (remembered while closed) and the width are UI state:
-`panels.side` in the sidecar, `{"visible", "tab", "width", "browser"}`
+`panels.side` in the sidecar, `{"visible", "tab", "width", "opened", "browser"}` (`opened`: shown at least once, for the
+sidebar button's first-open tab)
 (`browser`: the Browser tab's kind, "plugins", "chains", "files" or "media"), and so
 part of a screenset. A field of the wrong type or a tab the panel does not have is
 ignored. `panels.history` is still written (true while the History tab is
@@ -3989,7 +3998,7 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   expression; no REAPER files are copied). Among the defaults: Space
   play/stop, R record (also Ctrl+R), L loop, Delete or Alt+C deletes the
   selection (items, tracks or points; notes over the MIDI editor), Ctrl+M or
-  Alt+D the mixer,
+  Alt+D the mixer, Alt+S the side panel,
   Alt+E the MIDI editor on the item it had last (else the clip picked in the
   launcher, an audio clip included, else the selected or first MIDI item;
   nothing without one). Space is never a button's: buttons and
@@ -4058,9 +4067,11 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   adjacent helpers always take precedence. It includes common `mcpServers`
   JSON, stdio instructions, app-first startup, automatic reconnect and
   `--instance NAME`.
-  **Connect an agent…** offers Claude Code, Codex and Hermes, with a copyable
-  registration command and Connect. Claude Code uses user scope; all three
-  use the current MCP executable. Connect searches PATH, common user install
+  **Connect an agent…** offers Claude Code, Codex, Hermes and Antigravity
+  (`help.agent.antigravity`, the `agy` CLI), with a copyable registration
+  command and Connect. Claude Code uses user scope; all use the current MCP
+  executable. Antigravity runs `agy mcp add <slug> -- <mcp>`, which adds or
+  updates the entry, so no list check precedes it. Connect searches PATH, common user install
   folders, and the login shell on POSIX (including Finder launches). Windows
   searches `.exe`, `.cmd` and `.bat`; npm shims run through a temporary batch
   file with percent expansion escaped and delayed expansion disabled. The
@@ -4079,7 +4090,9 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   `<$CLAUDE_CONFIG_DIR or ~/.claude>/skills`; Codex `~/.agents/skills`, also
   checking its deprecated `<$CODEX_HOME or ~/.codex>/skills`; Hermes
   `<$HERMES_HOME or ~/.hermes>/skills`, `%LOCALAPPDATA%\hermes\skills` on
-  Windows. The variables come from the app's own environment (a Finder or
+  Windows; Antigravity `~/.gemini/config/skills`
+  (`%USERPROFILE%\.gemini\config\skills` on Windows). The variables come from
+  the app's own environment (a Finder or
   desktop launch may not see ones set only in a shell profile); relative values
   are ignored. The folder is created when missing. An existing `<slug>` entry
   in any of those folders is never replaced: a link to this copy's skill
