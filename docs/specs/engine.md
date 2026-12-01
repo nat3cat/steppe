@@ -2691,7 +2691,24 @@ first use, and no plug-in code runs early to warm it.
   - `outputs`: `[{path, format, bit_depth?, sample_rate, checks?}]`;
   - `branch` and `version`;
   - `start_beat` and `seconds`, after any trim;
-  - `analysis` and `warnings`.
+  - `analysis` and `warnings`;
+  - `bars: [{bar, time_s, meter?}]` and `markers: [{id, name, bar, beat,
+    time_s}]` (ADR-0105): every bar line and marker inside the file, in
+    seconds from its first sample (before any trim), counted in the
+    session's tempo and meter map; `meter` ("3/4") on the first bar and
+    wherever it changes, `beat` 1-based within the bar. At most 1000 bars
+    (`bars_truncated: true` past them). With an active playrate envelope the
+    times assume the scalar playrate and `bars_approximate: true` says so.
+
+  *Listening* (ADR-0105). `preview: true` renders one 160 kbps CBR MP3 (the
+  chain above, at its MPEG rate) instead of the settings' outputs, with no
+  metadata or report; it is `render.args` together with `outputs`, `format`,
+  `bit_depth` or `secondary`. `include_audio: true` adds `inline_audio: [{path,
+  mime_type, bytes}]` naming each file's first output, at most 16 MiB and 8
+  files per result; the rest go to `inline_audio_omitted` with a warning
+  `render.inline_audio` (command-bus §4.3: an MCP client receives the named
+  files as audio content). `include_audio` with `job: true` is `render.args`;
+  `render.dry-run` ignores both.
 
   `skipped: [{track?, region?, reason}]` lists files left out by
   `skip_silent`, `if_exists: skip` or, for stems with no `tracks` named, a
@@ -2719,6 +2736,31 @@ first use, and no plug-in code runs early to warm it.
   is named with its bit depth, bit rate or quality (`mix.16.wav`,
   `mix.128k.mp3`, `mix.q6.ogg`); two outputs that still collide are
   refused (`render.path`).
+- **`render.audition`** (Action, a core MCP tool; ADR-0105): a short
+  listening render that is never an edit and leaves no undo step. The range
+  is `start_bar` (1-based, default 1) and `bars` (default: to the end), or
+  `start_beat`/`end_beat`; bars count in the rendered session's own map.
+  `solo: [track ids]` hears only those tracks, in the render's copy of the
+  session (every other solo, VCA solos too, off). It renders the main master
+  as heard: stereo, no normalization, limiting, trim, metadata or report,
+  `tail_s` (default 0) after the range. `preview` (default true) makes a
+  160 kbps MP3, else a 32-bit float WAV; the file is
+  `renders/auditions/<render id>.<ext>`, registered as that render id
+  (`analyze.render`, `analyze.compare`). `include_audio` defaults to true.
+  `branch` or `version` picks the session (as `render.mix`).
+  `before: {version | branch | render}` makes an A/B file: A (the same range
+  and solo rendered from that version or branch, or a render's whole file
+  resampled to the chain rate), `gap_s` (default 0.5) of silence, then B.
+  The result is `{render, path, format, sample_rate, seconds, branch,
+  version, range: {start_bar?, bars?, start_beat, end_beat}, solo?}` plus,
+  alone, `bars`, `markers` and `analysis` (`analyze: summary | full`), or for
+  A/B `a_range_s`, `silence_s`, `b_range_s` (`[from, to]` seconds in the
+  file) and `a`, `b`: `{source, range_s, bars?, markers?, analysis?}` (times
+  in the stitched file; a render file has no map) and, when analyzed,
+  `comparison: {notable, ltas_rms_db, summary}`. A solo track missing from
+  A is warned (`render.audition_solo`), not refused; an unknown one in B is
+  `track.unknown`. MP3 adds encoder delay: exact sample positions need
+  `preview: false`.
 - **Queue.** `render.queue.add` pins the effective settings (with a loop
   range turned into custom bounds) as well as the version, so a later
   default, preset or loop does not change what it renders.

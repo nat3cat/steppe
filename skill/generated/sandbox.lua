@@ -330,10 +330,15 @@ q = nil
 ---@field tail_s? number
 ---@field name? string
 ---@field analyze? "none"|"summary"|"standard"|"full" Also analyze the render (see the analyze command); summary is compact (≤ 400 tokens). (default: "none")
+---@field preview? boolean Also write a 16-bit WAV to listen to (preview_path) (default: false)
+---@field include_audio? boolean Name the preview (else the WAV) in inline_audio; an MCP client receives it as audio content (default: false)
 
 ---@class Steppe.render_result
 ---@field render string
 ---@field path string
+---@field preview_path? string
+---@field inline_audio? any
+---@field inline_audio_omitted? any
 ---@field seconds number
 ---@field peak_dbfs number
 ---@field tail_s number

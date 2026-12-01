@@ -13,6 +13,7 @@
 #include "dsp_commands.h"
 #include "optimize_commands.h"
 #include "supple/base/files.h"
+#include "supple/cmd/inline_audio.h"
 #include "supple/notation/notation.h"
 
 namespace supple::sandbox {
@@ -216,9 +217,13 @@ struct RenderArgs {
     std::optional<double> bars, seconds, tempo, tailS;
     std::optional<std::string> name;
     Analyze analyze = Analyze::None;
+    bool preview = false;       // ADR-0105
+    bool includeAudio = false;  // ADR-0105
 };
 struct RenderResultArgs {
     std::string render, path;
+    std::optional<std::string> previewPath;
+    std::optional<json::Value> inlineAudio, inlineAudioOmitted;
     double seconds = 0, peakDbfs = 0, tailS = 0;
     bool tailCapped = false;
     std::int64_t latencySamples = 0;
@@ -938,7 +943,9 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
             "C4:q E4:q G4:h | C5:w\". "
             "midi_file / audio_file: paths (audio at the session rate). bars/seconds override the "
             "length; the tail after it is rendered until silence (tail_s caps it). Returns the "
-            "render id for analyze/compare and the WAV path.";
+            "render id for analyze/compare and the WAV path. preview: true also writes a 16-bit "
+            "WAV (preview_path); include_audio: true names it (else the float WAV) in "
+            "inline_audio, which an MCP client receives as audio content.";
         c.tags = {"render"};
         c.args =
             schema::object<RenderArgs>("render_args")
@@ -959,11 +966,23 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
                            .doc("Also analyze the render (see the analyze command); summary is "
                                 "compact (≤ 400 tokens)."))
                 .defaultValue(Analyze::None)
+                .field("preview", &RenderArgs::preview,
+                       schema::boolean().doc("Also write a 16-bit WAV to listen to (preview_path)"))
+                .defaultValue(false)
+                .omitIfDefault()
+                .field("include_audio", &RenderArgs::includeAudio,
+                       schema::boolean().doc("Name the preview (else the WAV) in inline_audio; an "
+                                             "MCP client receives it as audio content"))
+                .defaultValue(false)
+                .omitIfDefault()
                 .build();
         c.result =
             schema::object<RenderResultArgs>("render_result")
                 .field("render", &RenderResultArgs::render, schema::string())
                 .field("path", &RenderResultArgs::path, schema::string())
+                .field("preview_path", &RenderResultArgs::previewPath, schema::string())
+                .field("inline_audio", &RenderResultArgs::inlineAudio, schema::any())
+                .field("inline_audio_omitted", &RenderResultArgs::inlineAudioOmitted, schema::any())
                 .field("seconds", &RenderResultArgs::seconds, schema::number())
                 .field("peak_dbfs", &RenderResultArgs::peakDbfs, schema::number())
                 .field("tail_s", &RenderResultArgs::tailS, schema::number())
@@ -988,6 +1007,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
             std::vector<std::string> warnings;
             auto in = renderInput(s, a, warnings);
             if (!in) return std::move(in).error();
+            in->preview = a.preview;
             auto rec = s.render(*in);
             if (!rec) return std::move(rec).error();
             const RenderRecord& r = **rec;
@@ -1001,6 +1021,16 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
             out.tailS = round(r.tailSeconds, 1e-4);
             out.tailCapped = r.tailCapped;
             out.latencySamples = r.latency;
+            if (!r.previewPath.empty()) out.previewPath = r.previewPath.string();
+            if (a.includeAudio) {
+                json::Value named = json::Value::object();
+                const std::vector<std::filesystem::path> files{
+                    r.previewPath.empty() ? r.path : r.previewPath};
+                cmd::addInlineAudio(named, files, ctx);
+                out.inlineAudio = *named.find("inline_audio");
+                if (const auto* omitted = named.find("inline_audio_omitted"))
+                    out.inlineAudioOmitted = *omitted;
+            }
             if (!warnings.empty()) out.warnings = std::move(warnings);
             if (!r.log.empty()) out.log = r.log;
             if (a.analyze != Analyze::None) {

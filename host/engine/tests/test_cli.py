@@ -58,7 +58,7 @@ class McpTools(unittest.TestCase):
         fx.add fx.describe fx.patch.get fx.patch.merge fx.remove plugin.list
         route.add env.add env.points.set tempo.set modulate
         transport.play transport.stop transport.seek
-        render.mix analyze.track analyze.render analyze.compare
+        render.mix render.audition analyze.track analyze.render analyze.compare
         branch.create branch.switch branch.diff branch.merge history.undo batch engine.start
     """.split())
 

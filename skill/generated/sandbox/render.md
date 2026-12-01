@@ -12,7 +12,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 Render notes, a MIDI file or an audio file through the chain to a WAV.
 
-notation: a phrase in the notation (see the notation guide), e.g. "voice lead; 1: C4:q E4:q G4:h | C5:w". midi_file / audio_file: paths (audio at the session rate). bars/seconds override the length; the tail after it is rendered until silence (tail_s caps it). Returns the render id for analyze/compare and the WAV path.
+notation: a phrase in the notation (see the notation guide), e.g. "voice lead; 1: C4:q E4:q G4:h | C5:w". midi_file / audio_file: paths (audio at the session rate). bars/seconds override the length; the tail after it is rendered until silence (tail_s caps it). Returns the render id for analyze/compare and the WAV path. preview: true also writes a 16-bit WAV (preview_path); include_audio: true names it (else the float WAV) in inline_audio, which an MCP client receives as audio content.
 
 Kind: `action`. Exposure: `mcp-tool`.
 
@@ -29,6 +29,8 @@ Kind: `action`. Exposure: `mcp-tool`.
 | `tail_s` | number |  | 0.0..60.0 |  |  |
 | `name` | string |  |  |  |  |
 | `analyze` | string |  |  | "none" | Also analyze the render (see the analyze command); summary is compact (≤ 400 tokens). One of: none, summary, standard, full. |
+| `preview` | boolean |  |  | false | Also write a 16-bit WAV to listen to (preview_path) |
+| `include_audio` | boolean |  |  | false | Name the preview (else the WAV) in inline_audio; an MCP client receives it as audio content |
 
 ### Result
 
@@ -43,6 +45,11 @@ Kind: `action`. Exposure: `mcp-tool`.
     "path": {
       "type": "string"
     },
+    "preview_path": {
+      "type": "string"
+    },
+    "inline_audio": {},
+    "inline_audio_omitted": {},
     "seconds": {
       "type": "number"
     },

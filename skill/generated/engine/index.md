@@ -38,7 +38,7 @@ Generated from the command registry. Read this index, then the file of the group
 | [`record`](record.md) | 2 | How a recording pass over an item is kept (take or items). |
 | [`region`](region.md) | 4 | Named regions in beats: add, list, set, remove. |
 | [`registry`](registry.md) | 3 | The command registry: list, describe and group the commands. |
-| [`render`](render.md) | 13 | Render the mix or stems: presets, queue, dry run, regions. |
+| [`render`](render.md) | 14 | Render the mix or stems: presets, queue, dry run, regions. |
 | [`route`](route.md) | 8 | Sends, sidechain keys and MIDI routes between tracks. |
 | [`scene`](scene.md) | 7 | Launcher scenes (columns): add, insert, move, capture, set. |
 | [`script`](script.md) | 1 | Run a Lua script on the command bus. |

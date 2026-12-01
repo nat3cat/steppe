@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
+#include <supple/base/files.h>
+#include <supple/cmd/inline_audio.h>
 #include <supple/mcp/server.h>
 #include <supple/product.h>
 #include <supple/rpc/model_loop.h>
@@ -139,7 +141,75 @@ json::Value toolFromInfo(const json::Value& info) {
         command.ends_with(".set") || command.ends_with(".merge");
     return value;
 }
+// The commands whose results may name files to attach as audio content
+// (ADR-0105): only these, so no other result (a script's, say) can make the
+// adapter read a file.
+bool inlineAudioCommand(std::string_view command) {
+    command = command.substr(0, command.find('@'));
+    return command == "render" || command == "render.mix" || command == "render.stems" ||
+           command == "render.regions" || command == "render.audition";
+}
+// The `type: "audio"` blocks for a result's `inline_audio` descriptors, in
+// their order, read from the files and base64-encoded here, once. They are
+// charged against the output budget after the result's text and structured
+// copies; a descriptor that cannot be attached stops the list and leaves
+// `inline_audio_error` in the result (the blocks before it stay).
+json::Value audioBlocks(json::Value& result) {
+    json::Value blocks = json::Value::array();
+    const auto* list = result.find("inline_audio");
+    if (!list || !list->isArray() || !list->size()) return blocks;
+    detail::WireSize size;
+    // The envelope, the error below and the separators: a fixed allowance.
+    constexpr std::size_t kReserve = 4096 + 2048;
+    if (!size.value(result) ||
+        size.quoted + size.plain + kReserve >= detail::NativeWriter::kCapacity)
+        return blocks;
+    std::size_t remaining = detail::NativeWriter::kCapacity - kReserve - size.quoted - size.plain;
+    std::optional<Error> failure;
+    for (std::size_t i = 0; i < list->size() && !failure; ++i) {
+        const auto& entry = list->at(i);
+        const auto at = "/inline_audio/" + std::to_string(i);
+        const auto path = stringField(entry, "path");
+        const auto mime = stringField(entry, "mime_type");
+        const std::filesystem::path file(path);
+        if (path.empty() || !file.is_absolute() || mime.empty() ||
+            cmd::audioMimeType(file) != mime) {
+            failure = Error("mcp.audio", "not an audio file the adapter attaches", at,
+                            "read the file by its path");
+            break;
+        }
+        // {"type":"audio","data":"","mimeType":""} and a comma.
+        const std::size_t overhead = 41 + mime.size();
+        const std::size_t budget = remaining > overhead ? (remaining - overhead) / 4 * 3 : 0;
+        auto bytes = readFile(file, std::min(budget, cmd::kInlineAudioMaxBytes));
+        if (!bytes) {
+            failure = bytes.error().code == "file.too_large"
+                          ? Error("mcp.audio_too_large",
+                                  "audio does not fit the inline budget (" +
+                                      std::to_string(cmd::kInlineAudioMaxBytes >> 20) +
+                                      " MiB per result, inside the 64 MiB response)",
+                                  at, "use preview: true or a shorter range, or read the file")
+                          : Error("mcp.audio", "cannot read " + path + ": " + bytes.error().message,
+                                  at, "render again, then read the file by its path");
+            break;
+        }
+        json::Value block = json::Value::object();
+        block["type"] = "audio";
+        block["data"] = base64Encode(*bytes);
+        block["mimeType"] = mime;
+        remaining -= overhead + block["data"].asString().size();
+        blocks.push_back(std::move(block));
+    }
+    if (failure) result["inline_audio_error"] = rpc::errorJson(*failure);
+    return blocks;
+}
 }  // namespace
+
+std::string Server::commandOf(std::string_view tool, const json::Value& args) const {
+    if (tool == "exec") return args.find("batch") ? std::string() : stringField(args, "command");
+    const auto it = commands_.find(std::string(tool));
+    return it == commands_.end() ? std::string() : it->second;
+}
 
 Server::Server(const cmd::Registry& registry, cmd::Dispatcher& dispatcher, ToolSet tools) {
     invoke_ = [&dispatcher](std::string_view name, const json::Value& args,
@@ -427,7 +497,13 @@ std::optional<json::Value> Server::handle(json::Value request) {
         output["content"] = json::Value::array();
         json::Value text = json::Value::object();
         text["type"] = "text";
+        json::Value audio = json::Value::array();
         if (result) {
+            // Audio content (ADR-0105) from the files the result names; the
+            // text and structured copies carry the descriptors, not the audio.
+            if (result->isObject() &&
+                inlineAudioCommand(commandOf(toolName, arguments ? *arguments : json::Value())))
+                audio = audioBlocks(*result);
             // MCP structured content is an object; other results go as text only.
             text["text"] = json::writeCompact(*result);
             if (result->isObject()) output["structuredContent"] = std::move(*result);
@@ -443,6 +519,7 @@ std::optional<json::Value> Server::handle(json::Value request) {
             text["text"] = result.error().toString();
         }
         output["content"].push_back(std::move(text));
+        for (auto& block : audio.asArray()) output["content"].push_back(std::move(block));
         return response(*id, std::move(output));
     }
     return error(*id, -32601, "Method not found");

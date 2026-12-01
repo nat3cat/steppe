@@ -2520,6 +2520,7 @@ std::string RenderDialog::refusalWords(const Error& e, std::string_view fallback
     if (c == "track.strip_type") return "A chosen track cannot be rendered on its own.";
     if (c == "history.version") return "That version is not in the history.";
     if (c == "branch.unknown") return "That branch is not in the project.";
+    if (c == "engine.unknown_render") return "That render is no longer available.";
     // Presets, the queue and the job.
     if (c == "render.preset_unknown") return "That preset is not found.";
     if (c == "render.preset_factory") return "Factory presets cannot be changed or deleted.";
