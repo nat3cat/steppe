@@ -1346,7 +1346,7 @@ bool RackSpace::onPointer(const ui::PointerEvent& e) {
     }
     if (e.type == T::Wheel) {
         // Over a display that hears the pointer, the wheel is the module's
-        // (one undo step a burst); Ctrl+wheel scrolls the space.
+        // (one undo step a burst); Ctrl+wheel zooms the space even there.
         if (e.wheelY != 0 && !(e.mods & ui::kCtrl) && drag_.kind == Drag::Kind::None)
             if (const Hit h = hitAt(sp); h.kind == Hit::Kind::Display) {
                 const model::Id id = scene_.modules[h.module].id;
@@ -1360,20 +1360,21 @@ bool RackSpace::onPointer(const ui::PointerEvent& e) {
                             wheelGesture_);
                 return true;
             }
-        if (!(e.mods & (ui::kCtrl | ui::kShift))) {
+        // Plain wheel scrolls up and down (a sideways wheel across), Shift+wheel
+        // scrolls across, Ctrl+wheel zooms at the pointer.
+        View v = view_;
+        const double step = 40 / view_.zoom;
+        if (e.mods & ui::kShift) {
+            v.x -= D(e.wheelY + e.wheelX) * step;
+            setView(v);
+        } else if (e.mods & ui::kCtrl) {
             zoomAt(e.pos, std::pow(1.15, static_cast<double>(e.wheelY)));
-            View v = view_;
-            v.x += D(e.wheelX) * 40 / view_.zoom;
+            v = view_;
+            v.x += D(e.wheelX) * step;
             setView(v);
         } else {
-            View v = view_;
-            const double step = 40 / view_.zoom;
-            if (e.mods & ui::kShift)
-                v.x -= D(e.wheelY + e.wheelX) * step;
-            else {
-                v.y -= D(e.wheelY) * step;
-                v.x += D(e.wheelX) * step;
-            }
+            v.y -= D(e.wheelY) * step;
+            v.x += D(e.wheelX) * step;
             setView(v);
         }
         return true;

@@ -599,7 +599,7 @@ TEST_CASE("rack window: a cable held at the space's edge pans the view, and stil
 }
 
 TEST_CASE(
-    "rack window: a drag moves the selection, one undo step; the wheel zooms at the pointer") {
+    "rack window: a drag moves the selection, one undo step; Ctrl+wheel zooms at the pointer") {
     Fixture f;
     if (!f.ok) return;
     Patch p(f);
@@ -638,20 +638,27 @@ TEST_CASE(
     CHECK(f.app->head().modules.find(osc)->x == doctest::Approx(oscX));
     // Zoom at a point keeps that point of the space under it.
     const ui::Point at{space.bounds().x + 300, space.bounds().y + 200};
-    const ui::Point under = space.toSpace(at);
     ui::PointerEvent wheel;
     wheel.type = ui::PointerEvent::Type::Wheel;
     wheel.pos = at;
     wheel.wheelY = 3;
+    // A plain wheel scrolls vertically and leaves the zoom alone.
+    const auto plain = space.view();
+    f.r().pointer(wheel);
+    CHECK(space.view().zoom == plain.zoom);
+    CHECK(space.view().y == doctest::Approx(plain.y - 120 / plain.zoom));
+    CHECK(space.view().x == plain.x);
+    wheel.mods = ui::kCtrl;
+    const ui::Point under = space.toSpace(at);
     f.r().pointer(wheel);
     CHECK(space.view().zoom > zoom);
     CHECK(space.toSpace(at).x == doctest::Approx(static_cast<double>(under.x)).epsilon(0.001));
     CHECK(space.toSpace(at).y == doctest::Approx(static_cast<double>(under.y)).epsilon(0.001));
     for (int k = 0; k < 40; ++k) f.r().pointer(wheel);
     CHECK(space.view().zoom == doctest::Approx(gui::RackSpace::kMaxZoom));
-    // Ctrl scrolls vertically; Shift scrolls horizontally without zooming.
+    // The plain wheel scrolls vertically; Shift scrolls horizontally without zooming.
     const auto scrolled = space.view();
-    wheel.mods = ui::kCtrl;
+    wheel.mods = 0;
     wheel.wheelY = 1;
     f.r().pointer(wheel);
     CHECK(space.view().zoom == scrolled.zoom);
@@ -946,7 +953,7 @@ TEST_CASE("rack window: a display hears the pointer; its edits are one undo step
     f.exec("history.undo", "{}");
     f.frame();
     CHECK(time() == doctest::Approx(20));
-    // The wheel over it, one step; Ctrl+wheel scrolls the space.
+    // The wheel over it, one step; Ctrl+wheel zooms the space.
     ui::PointerEvent wheel;
     wheel.type = ui::PointerEvent::Type::Wheel;
     wheel.pos = at(70, 60);
@@ -957,8 +964,7 @@ TEST_CASE("rack window: a display hears the pointer; its edits are one undo step
     const auto beforeScroll = space.view();
     wheel.mods = ui::kCtrl;
     f.r().pointer(wheel);
-    CHECK(space.view().zoom == beforeScroll.zoom);
-    CHECK(space.view().y == doctest::Approx(beforeScroll.y - 40 / beforeScroll.zoom));
+    CHECK(space.view().zoom > beforeScroll.zoom);
     CHECK(time() == doctest::Approx(30));
     // Elsewhere on the module, a drag still moves it.
     f.drag(at(75, 10), at(95, 10));
@@ -1943,11 +1949,11 @@ TEST_CASE("rack window: stopped, a patch that follows the song says to press pla
     const std::string hint = "Stopped: press play to start the patch";
     auto hinted = [&] { return f.racks->status().find(hint) != std::string::npos; };
 #if defined(__APPLE__)
-    CHECK(f.racks->status().find("Cmd+wheel: scroll") != std::string::npos);
-    CHECK(f.racks->status().find("Ctrl+wheel: scroll") == std::string::npos);
+    CHECK(f.racks->status().find("Cmd+wheel: zoom") != std::string::npos);
+    CHECK(f.racks->status().find("Ctrl+wheel: zoom") == std::string::npos);
 #else
-    CHECK(f.racks->status().find("Ctrl+wheel: scroll") != std::string::npos);
-    CHECK(f.racks->status().find("Cmd+wheel: scroll") == std::string::npos);
+    CHECK(f.racks->status().find("Ctrl+wheel: zoom") != std::string::npos);
+    CHECK(f.racks->status().find("Cmd+wheel: zoom") == std::string::npos);
 #endif
     CHECK_FALSE(hinted());  // nothing in it follows the song
     // An instrument plays from notes: no hint.
