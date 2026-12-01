@@ -35,7 +35,7 @@ listed by `tools/list` are directly callable tools.
 | Task | Sandbox tool | DAW tool |
 |---|---|---|
 | Render and analyze | `render` with `analyze: "summary"` | `render_mix` with `analyze: "summary"` |
-| Audition / listen (audio models) | `render` with `preview: true, include_audio: true` | `render_audition {start_bar, bars, solo?, before?}` (or `preview: true, include_audio: true` on `render_mix`/`render_stems`) |
+| Audition / listen (audio models) | `render` with `preview: true, include_audio: true` | `render_audition {start_bar, bars, solo?, before?}` (or `preview: true, include_audio: true` on `render_mix`, or `render.stems` through `exec`) |
 | Inspect a render | `analyze {source: <render id>}` | `analyze_render {render: <render id>}` |
 | Compare | `compare {reference, test}` | `analyze_compare {reference, test}` |
 | Merge a patch | `patch_merge {instance, patch}` | `fx_patch_merge {fx, patch}` |

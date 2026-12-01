@@ -3002,10 +3002,11 @@ void registerRenderCommands(cmd::Registry& registry) {
             "checks when a loudness target or a ceiling is set), branch, version, start_beat, "
             "seconds, a render id (analyze.render, analyze.compare), an analysis summary, and "
             "bars and markers in file seconds; preview: MP3; include_audio: MCP audio. "
-            "skipped lists files left out: skip_silent, if_exists skip, and (stems without "
-            "tracks) a channel that can produce no audio, reason no_audio: it has a rack whose "
-            "Out modules have no audio patched to them (modulate's Modulators) and "
-            "nothing else feeds it; naming it in tracks renders it.";
+            "skipped lists files left out (skip_silent, if_exists skip).";
+        if (which == "render.stems")
+            c.description +=
+                " Without tracks, skipped also omits a channel with no audio source "
+                "(reason no_audio: e.g. modulate's Modulators); name it in tracks to render it.";
         if (which != "render.regions")
             c.description +=
                 " performance plays a launcher performance instead of the arrangement alone: "

@@ -22,7 +22,9 @@ guide](analyzer.md). `fx.meters` reads any plugin's readouts the same way
    For fast iteration on a short passage, a subset of tracks, or a before/after
    check, use `render.audition {start_bar, bars, solo?, before?}` — it solos
    temporarily without touching the project and returns a compact MP3 inline by
-   default. Use `analyze.render {render: <render id>}` to inspect a render
+   default (pass `preview: false` for a sample-exact 32-bit float WAV when MP3
+   encoder delay matters; `include_audio` cannot be combined with `job: true`).
+   Use `analyze.render {render: <render id>}` to inspect a render
    later. Read loudness first (`integrated_lufs`, `true_peak_dbtp`), then the
    band levels and stereo width.
 3. Run `analyze.masking {masker_track, maskee_track}` on parts that fight

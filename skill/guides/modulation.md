@@ -80,7 +80,9 @@ hint says what the plug-in does take.
 ## Measuring that it works
 
 1. Render the same bars with the route on and off (`modulation.set {enabled}`),
-   or compare `render.stems` of the target's track.
+   or compare `render.stems` of the target's track. If your model supports
+   audio, `render_audition {start_bar, bars, solo: [<track>], before: {...}}`
+   lets you hear the modulation before and after in one stitched clip.
 2. Read the numbers (`analyze_render` with `detail: full`, `guides/analysis.md`):
    an LFO on a level makes the momentary loudness swing at its rate; a follower
    makes the target dip where the followed track plays; a random source steps.
