@@ -1752,6 +1752,21 @@ q = nil
 ---@field text? string
 ---@field group? string
 
+---@class Steppe.render_audition_args
+---@field start_bar? integer 1-based
+---@field bars? integer
+---@field start_beat? number Or beats
+---@field end_beat? number
+---@field solo? string[] This render only
+---@field branch? string
+---@field version? integer
+---@field before? table A/B: one of version, branch, render
+---@field gap_s? number (default: 0.5)
+---@field tail_s? number (default: 0.0)
+---@field preview? boolean false: float WAV (default: true)
+---@field include_audio? boolean (default: true)
+---@field analyze? "none"|"summary"|"full" (default: "none")
+
 ---@class Steppe.render_dry_run_args
 ---@field source? "mix"|"stems"|"regions" The dialog's source; render.mix always renders the mix
 ---@field masters? string[] The mix: the masters to render, a file each (default: tr_0)
@@ -1791,6 +1806,8 @@ q = nil
 ---@field performance? any Mix, stems: play a launcher performance: "captured", a captured_performance, or {from: "launcher", start_beat, end_beat}; its range replaces bounds
 ---@field job? boolean (default: false)
 ---@field as_heard? boolean With performance: refuse unless it renders as heard (default: false)
+---@field include_audio? boolean (default: false)
+---@field preview? boolean (default: false)
 
 ---@class Steppe.render_mix_args
 ---@field source? "mix"|"stems"|"regions" The dialog's source; render.mix always renders the mix
@@ -1831,6 +1848,8 @@ q = nil
 ---@field performance? any Mix, stems: play a launcher performance: "captured", a captured_performance, or {from: "launcher", start_beat, end_beat}; its range replaces bounds
 ---@field job? boolean (default: false)
 ---@field as_heard? boolean With performance: refuse unless it renders as heard (default: false)
+---@field include_audio? boolean (default: false)
+---@field preview? boolean (default: false)
 
 ---@class Steppe.render_preset_delete_args
 ---@field name? string A preset name (render.preset.list)
@@ -1896,6 +1915,8 @@ q = nil
 ---@field performance? any Mix, stems: play a launcher performance: "captured", a captured_performance, or {from: "launcher", start_beat, end_beat}; its range replaces bounds
 ---@field job? boolean (default: false)
 ---@field as_heard? boolean With performance: refuse unless it renders as heard (default: false)
+---@field include_audio? boolean (default: false)
+---@field preview? boolean (default: false)
 
 ---@class Steppe.render_settings_args
 ---@field source? "mix"|"stems"|"regions" The dialog's source; render.mix always renders the mix
@@ -1936,6 +1957,8 @@ q = nil
 ---@field performance? any Mix, stems: play a launcher performance: "captured", a captured_performance, or {from: "launcher", start_beat, end_beat}; its range replaces bounds
 ---@field job? boolean (default: false)
 ---@field as_heard? boolean With performance: refuse unless it renders as heard (default: false)
+---@field include_audio? boolean (default: false)
+---@field preview? boolean (default: false)
 
 ---@class Steppe.render_stems_args
 ---@field source? "mix"|"stems"|"regions" The dialog's source; render.mix always renders the mix
@@ -1976,6 +1999,8 @@ q = nil
 ---@field performance? any Mix, stems: play a launcher performance: "captured", a captured_performance, or {from: "launcher", start_beat, end_beat}; its range replaces bounds
 ---@field job? boolean (default: false)
 ---@field as_heard? boolean With performance: refuse unless it renders as heard (default: false)
+---@field include_audio? boolean (default: false)
+---@field preview? boolean (default: false)
 
 ---@class Steppe.route_add_args
 ---@field from string|table
@@ -2991,6 +3016,7 @@ q = nil
 ---@field list fun(args?: Steppe.registry_list_args): table List available commands.
 
 ---@class Steppe.render
+---@field audition fun(args?: Steppe.render_audition_args): table Render bars to listen to, soloed or A/B; no edit, no undo step.
 ---@field ["dry-run"] fun(args?: Steppe.render_dry_run_args): table List the files a render would write, with lengths, without rendering.
 ---@field mix fun(args?: Steppe.render_mix_args): table Render the mix offline with the project's settings (default: whole song).
 ---@field regions fun(args?: Steppe.render_regions_args): table Render each region (or the render matrix's tracks per region) to files.

@@ -931,6 +931,16 @@ Result<RenderResult> Session::renderThrough(std::span<host::Instance* const> cha
     return sandbox::render(chain, rs, req);
 }
 
+// A render's files: its WAV, its MIDI sidecar and its preview.
+static void removeRenderFiles(const RenderRecord& r) {
+    std::error_code ec;
+    fs::remove(r.path, ec);
+    auto sidecar = r.path;
+    sidecar.replace_extension(".midi.json");
+    fs::remove(sidecar, ec);
+    if (!r.previewPath.empty()) fs::remove(r.previewPath, ec);
+}
+
 Result<const RenderRecord*> Session::render(const RenderInput& input) {
     if (chain_.empty())
         return Error("render.empty_chain", "nothing to render through", {},
@@ -956,6 +966,18 @@ Result<const RenderRecord*> Session::render(const RenderInput& input) {
     audio::WavOptions wav;
     wav.format = audio::SampleFormat::Float32;
     SUPPLE_TRY(audio::writeWav(rec.path, result->audio, wav));
+    if (input.preview) {
+        audio::WavOptions pcm;
+        pcm.format = audio::SampleFormat::Pcm16;
+        pcm.dither = true;
+        pcm.ditherSeed = 1;  // deterministic: the same render gives the same bytes
+        rec.previewPath = options_.workdir / "renders" / (rec.id + ".preview.wav");
+        if (auto written = audio::writeWav(rec.previewPath, result->audio, pcm); !written) {
+            std::error_code ec;
+            fs::remove(rec.path, ec);
+            return std::move(written).error();
+        }
+    }
     if (options_.recordMidi && input.notes) {
         json::Value midi = json::Value::object();
         midi["schema"] = "supple.render-midi/1.0";
@@ -982,8 +1004,7 @@ Result<const RenderRecord*> Session::render(const RenderInput& input) {
         sidecar.replace_extension(".midi.json");
         auto saved = writeFileAtomic(sidecar, json::writeCanonical(midi));
         if (!saved) {
-            std::error_code ec;
-            fs::remove(rec.path, ec);
+            removeRenderFiles(rec);
             return std::move(saved).error();
         }
     }
@@ -1056,13 +1077,7 @@ void Session::reset() {
     txn_.reset();
     chain_.clear();
     instances_.clear();
-    std::error_code ec;
-    for (const auto& [id, r] : renders_) {
-        fs::remove(r.path, ec);
-        auto sidecar = r.path;
-        sidecar.replace_extension(".midi.json");
-        fs::remove(sidecar, ec);
-    }
+    for (const auto& [id, r] : renders_) removeRenderFiles(r);
     renders_.clear();
     settings_ = {};
 }
@@ -1154,15 +1169,11 @@ Status Session::restore(Txn& snapshotState) {
                 detail.details.push_back(restored.error());
                 error.details.push_back(std::move(detail));
             }
-    std::error_code ec;
     for (auto it = renders_.begin(); it != renders_.end();) {
         if (t->renderIds.count(it->first)) {
             ++it;
         } else {
-            fs::remove(it->second.path, ec);
-            auto sidecar = it->second.path;
-            sidecar.replace_extension(".midi.json");
-            fs::remove(sidecar, ec);
+            removeRenderFiles(it->second);
             it = renders_.erase(it);
         }
     }

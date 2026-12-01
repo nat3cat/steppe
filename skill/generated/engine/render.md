@@ -8,6 +8,88 @@ Successful replies may include `warnings`: command warnings followed by bus diag
 
 In an argument table, a member of an object argument is listed under it as `argument.member` (`argument[].member` for a list of objects).
 
+## `render.audition@1`
+
+Render bars to listen to, soloed or A/B; no edit, no undo step.
+
+Default: whole song, MP3, sent as MCP audio. before: A, gap_s silence, then B; a_range_s, silence_s, b_range_s locate them, a and b hold their bars and markers. Levels as heard (no normalize, limit, trim).
+
+Kind: `action`. Exposure: `mcp-tool`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `start_bar` | integer |  | 1.0..1e+05 |  | 1-based |
+| `bars` | integer |  | 1.0..1000.0 |  |  |
+| `start_beat` | number |  | 0.0.. |  | Or beats |
+| `end_beat` | number |  |  |  |  |
+| `solo` | array |  |  |  | This render only |
+| `branch` | string |  |  |  |  |
+| `version` | integer |  | 0.0.. |  |  |
+| `before` | object |  |  |  | A/B: one of version, branch, render |
+| `before.version` | integer |  | 0.0.. |  |  |
+| `before.branch` | string |  |  |  |  |
+| `before.render` | string |  |  |  |  |
+| `gap_s` | number |  | 0.0..5.0 | 0.5 |  |
+| `tail_s` | number |  | 0.0..10.0 | 0.0 |  |
+| `preview` | boolean |  |  | true | false: float WAV |
+| `include_audio` | boolean |  |  | true |  |
+| `analyze` | string |  |  | "none" | One of: none, summary, full. |
+
+### Result
+
+```json
+{}
+
+```
+
+### Errors
+
+- `render.args`: an argument does not apply, or a master is soloed Hint: drop it
+- `render.empty`: the range is empty Hint: start before the song's end
+- `render.source`: branch and version are both given Hint: give one of them
+- `history.version`: no such version Hint: history.list
+- `branch.unknown`: no such branch Hint: branch.list
+- `track.unknown`: a solo track is not in the session Hint: track.list
+- `engine.unknown_render`: no such render for before Hint: a render id from this run
+- `engine.fx_failed`: a plug-in could not be loaded Hint: fx.restart it
+- `engine.media_missing`: an audio file is missing Hint: restore the file
+- `render.budget`: the range exceeds the in-memory frame budget Hint: audition fewer bars
+- `render.path`: the auditions folder is not writable Hint: check the renders folder
+- `audio.encode`: the encoder failed Hint: preview: false
+- `file.write`: the file cannot be written Hint: check the disk
+
+### Examples
+
+**The first bar** (`song`)
+
+```json
+{
+  "bars": 1
+}
+
+```
+
+Result:
+
+```json
+{
+  "render": "rd_1",
+  "path": "<any>",
+  "format": "mp3",
+  "sample_rate": 48000,
+  "seconds": "<any>",
+  "branch": "main",
+  "version": "<any>",
+  "range": "<any>",
+  "bars": "<any>",
+  "markers": "<any>",
+  "inline_audio": "<any>"
+}
+
+```
+
 ## `render.dry-run@1`
 
 List the files a render would write, with lengths, without rendering.
@@ -90,6 +172,8 @@ Kind: `query`. Exposure: `mcp-exec`.
 | `performance` | value |  |  |  | Mix, stems: play a launcher performance: "captured", a captured_performance, or {from: "launcher", start_beat, end_beat}; its range replaces bounds |
 | `job` | boolean |  |  | false |  |
 | `as_heard` | boolean |  |  | false | With performance: refuse unless it renders as heard |
+| `include_audio` | boolean |  |  | false |  |
+| `preview` | boolean |  |  | false |  |
 
 ### Result
 
@@ -185,7 +269,7 @@ Result:
 
 Render the mix offline with the project's settings (default: whole song).
 
-Arguments override project.render (then the user's default, then built-ins) for this call only; render.settings shows what applies. Files go to the renders folder, named by pattern (subfolders allowed). job: true runs the render as a job (job.get for progress, job.cancel to stop). Each file lists its outputs (with delivery checks when a loudness target or a ceiling is set), branch, version, start_beat, seconds, a render id (analyze.render, analyze.compare) and an analysis summary. skipped lists files left out: skip_silent, if_exists skip, and (stems without tracks) a channel that can produce no audio, reason no_audio: it has a rack whose Out modules have no audio patched to them (as modulate's Modulators channel) and nothing else feeds it; naming it in tracks renders it. performance plays a launcher performance instead of the arrangement alone: "captured" (the capture, on the version it began on unless version is given), a captured_performance (launch.commit's), or {from: "launcher", start_beat, end_beat}. Its range replaces bounds (bounds in the call is refused). The result adds performance (the object played), range, as_heard and not_heard_because; as_heard: true refuses one that is not as heard (render.not_as_heard). Refusals name the launch: /performance/launches/N. The mix answers with its file's entry at the top level (path, secondary_path, outputs, peak_dbfs, …); analyze: summary or full adds the report inline. masters renders several masters, a file each (the first on top, all in files); a pattern without {track} then gets -{track}, the master's name.
+Arguments override project.render (then the user's default, then built-ins) for this call only; render.settings shows what applies. Files go to the renders folder, named by pattern. job: true runs the render as a job (job.get for progress, job.cancel to stop). Each file lists its outputs (with delivery checks when a loudness target or a ceiling is set), branch, version, start_beat, seconds, a render id (analyze.render, analyze.compare), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out (skip_silent, if_exists skip). performance plays a launcher performance instead of the arrangement alone: "captured" (the capture, on the version it began on unless version is given), a captured_performance (launch.commit's), or {from: "launcher", start_beat, end_beat}. Its range replaces bounds (bounds in the call is refused). The result adds performance (the object played), range, as_heard and not_heard_because; as_heard: true refuses one that is not as heard (render.not_as_heard). Refusals name the launch: /performance/launches/N. The mix answers with its file's entry at the top level (path, secondary_path, outputs, peak_dbfs, …); analyze: summary or full adds the report inline. masters renders several masters, a file each (the first on top, all in files); a pattern without {track} then gets -{track}, the master's name.
 
 Kind: `action`. Exposure: `mcp-tool`.
 
@@ -263,6 +347,8 @@ Kind: `action`. Exposure: `mcp-tool`.
 | `performance` | value |  |  |  | Mix, stems: play a launcher performance: "captured", a captured_performance, or {from: "launcher", start_beat, end_beat}; its range replaces bounds |
 | `job` | boolean |  |  | false |  |
 | `as_heard` | boolean |  |  | false | With performance: refuse unless it renders as heard |
+| `include_audio` | boolean |  |  | false |  |
+| `preview` | boolean |  |  | false |  |
 
 ### Result
 
@@ -358,6 +444,8 @@ Result:
   "version": "<any>",
   "start_beat": 0,
   "seconds": "<any>",
+  "bars": "<any>",
+  "markers": "<any>",
   "peak_dbfs": "<any>",
   "output_latency": 0
 }
@@ -902,7 +990,7 @@ Result:
 
 Render each region (or the render matrix's tracks per region) to files.
 
-Arguments override project.render (then the user's default, then built-ins) for this call only; render.settings shows what applies. Files go to the renders folder, named by pattern (subfolders allowed). job: true runs the render as a job (job.get for progress, job.cancel to stop). Each file lists its outputs (with delivery checks when a loudness target or a ceiling is set), branch, version, start_beat, seconds, a render id (analyze.render, analyze.compare) and an analysis summary. skipped lists files left out: skip_silent, if_exists skip, and (stems without tracks) a channel that can produce no audio, reason no_audio: it has a rack whose Out modules have no audio patched to them (as modulate's Modulators channel) and nothing else feeds it; naming it in tracks renders it.
+Arguments override project.render (then the user's default, then built-ins) for this call only; render.settings shows what applies. Files go to the renders folder, named by pattern. job: true runs the render as a job (job.get for progress, job.cancel to stop). Each file lists its outputs (with delivery checks when a loudness target or a ceiling is set), branch, version, start_beat, seconds, a render id (analyze.render, analyze.compare), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out (skip_silent, if_exists skip).
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -980,6 +1068,8 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `performance` | value |  |  |  | Mix, stems: play a launcher performance: "captured", a captured_performance, or {from: "launcher", start_beat, end_beat}; its range replaces bounds |
 | `job` | boolean |  |  | false |  |
 | `as_heard` | boolean |  |  | false | With performance: refuse unless it renders as heard |
+| `include_audio` | boolean |  |  | false |  |
+| `preview` | boolean |  |  | false |  |
 
 ### Result
 
@@ -1147,6 +1237,8 @@ Kind: `query`. Exposure: `mcp-exec`.
 | `performance` | value |  |  |  | Mix, stems: play a launcher performance: "captured", a captured_performance, or {from: "launcher", start_beat, end_beat}; its range replaces bounds |
 | `job` | boolean |  |  | false |  |
 | `as_heard` | boolean |  |  | false | With performance: refuse unless it renders as heard |
+| `include_audio` | boolean |  |  | false |  |
+| `preview` | boolean |  |  | false |  |
 
 ### Result
 
@@ -1193,7 +1285,7 @@ Result:
 
 Render each selected track to its own file (stems).
 
-Arguments override project.render (then the user's default, then built-ins) for this call only; render.settings shows what applies. Files go to the renders folder, named by pattern (subfolders allowed). job: true runs the render as a job (job.get for progress, job.cancel to stop). Each file lists its outputs (with delivery checks when a loudness target or a ceiling is set), branch, version, start_beat, seconds, a render id (analyze.render, analyze.compare) and an analysis summary. skipped lists files left out: skip_silent, if_exists skip, and (stems without tracks) a channel that can produce no audio, reason no_audio: it has a rack whose Out modules have no audio patched to them (as modulate's Modulators channel) and nothing else feeds it; naming it in tracks renders it. performance plays a launcher performance instead of the arrangement alone: "captured" (the capture, on the version it began on unless version is given), a captured_performance (launch.commit's), or {from: "launcher", start_beat, end_beat}. Its range replaces bounds (bounds in the call is refused). The result adds performance (the object played), range, as_heard and not_heard_because; as_heard: true refuses one that is not as heard (render.not_as_heard). Refusals name the launch: /performance/launches/N.
+Arguments override project.render (then the user's default, then built-ins) for this call only; render.settings shows what applies. Files go to the renders folder, named by pattern. job: true runs the render as a job (job.get for progress, job.cancel to stop). Each file lists its outputs (with delivery checks when a loudness target or a ceiling is set), branch, version, start_beat, seconds, a render id (analyze.render, analyze.compare), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out (skip_silent, if_exists skip). Without tracks, skipped also omits a channel with no audio source (reason no_audio: e.g. modulate's Modulators); name it in tracks to render it. performance plays a launcher performance instead of the arrangement alone: "captured" (the capture, on the version it began on unless version is given), a captured_performance (launch.commit's), or {from: "launcher", start_beat, end_beat}. Its range replaces bounds (bounds in the call is refused). The result adds performance (the object played), range, as_heard and not_heard_because; as_heard: true refuses one that is not as heard (render.not_as_heard). Refusals name the launch: /performance/launches/N.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -1271,6 +1363,8 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `performance` | value |  |  |  | Mix, stems: play a launcher performance: "captured", a captured_performance, or {from: "launcher", start_beat, end_beat}; its range replaces bounds |
 | `job` | boolean |  |  | false |  |
 | `as_heard` | boolean |  |  | false | With performance: refuse unless it renders as heard |
+| `include_audio` | boolean |  |  | false |  |
+| `preview` | boolean |  |  | false |  |
 
 ### Result
 

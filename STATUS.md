@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-11-29. A concise picture of the present: what works, active
+Updated 2026-12-01. A concise picture of the present: what works, active
 limits, and open items. Keep this file short and current—history lives in git
 and detailed contracts live in `docs/specs/` and `docs/decisions/`.
 
@@ -34,7 +34,10 @@ WASAPI/ASIO/WinMM, Win32).
 - **Command bus, Lua & MCP** (`docs/specs/command-bus.md`, ADR-0007): one typed,
   schema-checked command registry driving GUI, Lua scripting, JSON-RPC socket
   and MCP (live app or headless `steppe-engine`). Bundled `skill/` guides and
-  generated command/notation/rack/DSP references.
+  generated command/notation/rack/DSP references. Audio-capable agents
+  (ADR-0105): `include_audio` attaches renders as MCP audio content (direct
+  and proxy), `render.audition` renders bars soloed or A/B without an edit,
+  and render results map bars and markers to file seconds.
 - **Engine & mixing** (`docs/specs/engine.md`): deterministic offline renders
   bit-identical to both real-time executors (in-callback and anticipative +
   worker pool + live multiprocessing) and through the bridge; PDC; Console 9
@@ -143,6 +146,9 @@ WASAPI/ASIO/WinMM, Win32).
     or key routes; take FX cannot be keyed. Plugins with process-wide state are
     non-deterministic unless isolated (`isolation: "dedicated"`). MP3 encodes
     serialize on LAME's tables; AIFF/Ogg Vorbis are render-only (no import).
+    Audition MP3 previews carry encoder delay (bar times are exact only with
+    `preview: false`); the sandbox preview is a 16-bit WAV (no LGPL encoder);
+    bar times under a playrate envelope are approximate.
     Only level/pan/wet/bypass/mute/solo/patch-only edits skip full plan
     compilation.
 

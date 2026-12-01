@@ -65,6 +65,9 @@ class Server {
     Result<json::Value> call(std::string_view name, const json::Value& args);
     Result<json::Value> callTool(std::string_view name, const json::Value& args);
     json::Value tools() const;
+    // The command a tools/call runs: a dedicated tool's, or exec's (none for
+    // a batch).
+    std::string commandOf(std::string_view tool, const json::Value& args) const;
     std::function<Result<json::Value>(std::string_view, const json::Value&, const cmd::Origin&)>
         invoke_;
     json::Value dedicated_ = json::Value::array();

@@ -570,3 +570,51 @@ TEST_CASE("plugin describe falls back when semantic IDs do not match CLAP") {
     CHECK((*full)["params"]["0"]["value"].isNumber());
     CHECK_FALSE((*full)["params"].find("gain"));
 }
+
+TEST_CASE("render previews are 16-bit WAVs named in inline_audio (ADR-0105)") {
+    Root root;
+    cmd::Registry registry;
+    registerCommands(registry);
+    auto host = makeHost(root.path / "s");
+    cmd::Dispatcher dispatcher(registry, *host);
+    REQUIRE(
+        dispatcher.execute({"plugin.load", j(R"({"plugin":"com.suppleaudio.test.sine"})"), kTest}));
+    // Neither by default.
+    auto plain = dispatcher.execute(
+        {"render", j(R"({"notation":"1: A4:w", "seconds": 1, "tail_s": 0})"), kTest});
+    REQUIRE(plain);
+    CHECK(plain->find("preview_path") == nullptr);
+    CHECK(plain->find("inline_audio") == nullptr);
+
+    auto preview = dispatcher.execute(
+        {"render", j(R"({"notation":"1: A4:w", "seconds": 1, "tail_s": 0, "preview": true,
+               "include_audio": true})"),
+         kTest});
+    REQUIRE_MESSAGE(preview, (preview ? "" : preview.error().toString()));
+    const fs::path wav = (*preview)["path"].asString();
+    const fs::path small = (*preview)["preview_path"].asString();
+    CHECK(small.extension() == ".wav");
+    REQUIRE(fs::exists(small));
+    // 16 bits against 32: about half the size.
+    CHECK(fs::file_size(small) * 10 < fs::file_size(wav) * 6);
+    auto heard = audio::readAudio(small);
+    REQUIRE(heard);
+    CHECK(heard->seconds() == doctest::Approx(1.0));
+    REQUIRE((*preview)["inline_audio"].size() == 1);
+    auto attached = (*preview)["inline_audio"].asArray()[0];
+    CHECK(attached["path"] == small.string());
+    CHECK(attached["mime_type"] == "audio/wav");
+    CHECK(attached["bytes"].asInt() == static_cast<std::int64_t>(fs::file_size(small)));
+
+    // Without a preview, the render's own WAV is named.
+    auto full = dispatcher.execute(
+        {"render", j(R"({"notation":"1: A4:w", "seconds": 1, "tail_s": 0, "include_audio": true})"),
+         kTest});
+    REQUIRE(full);
+    CHECK((*full)["inline_audio"].asArray()[0]["path"] == (*full)["path"]);
+
+    // A reset removes the preview with its render.
+    REQUIRE(dispatcher.execute({"session.reset", json::Value::object(), kTest}));
+    CHECK_FALSE(fs::exists(small));
+    CHECK_FALSE(fs::exists(wav));
+}

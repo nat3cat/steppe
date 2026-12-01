@@ -71,11 +71,15 @@ struct RenderInput {
     std::vector<midi::Meter> barMeters;     // notation compiler output for evaluation sidecars
     std::optional<double> tailSeconds;      // this render only (<= 60)
     std::string name;                       // free label kept with the render
+    // Also write a listening copy beside the render (ADR-0105): 16-bit PCM
+    // WAV at the render's rate, TPDF-dithered with a fixed seed.
+    bool preview = false;
 };
 
 struct RenderRecord {
     std::string id, name;
-    std::filesystem::path path;  // float32 WAV in <workdir>/renders/
+    std::filesystem::path path;         // float32 WAV in <workdir>/renders/
+    std::filesystem::path previewPath;  // <id>.preview.wav beside it, when asked for
     double sampleRate = 0;
     std::int64_t frames = 0;
     double seconds = 0, peakDbfs = -1000;

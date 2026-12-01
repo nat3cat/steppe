@@ -123,3 +123,4 @@ current state.
 | [0102](0102-windows-live-wait-timer.md) | Windows live bridge waits end on a high-resolution timer | Accepted |
 | [0103](0103-recording-over-an-item.md) | Recording over an item makes a take of it | Accepted |
 | [0104](0104-mono-plugins.md) | Mono plug-ins meet the stereo pair in the host | Accepted |
+| [0105](0105-audio-capable-agents.md) | Audio for audio-capable agents | Accepted |

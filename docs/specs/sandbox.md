@@ -449,7 +449,16 @@ resampler), then runs the chain offline:
   tempo, a parameter adopted on the audio thread) moves the end; a bridged
   plug-in's tail is the one known when the render starts;
 - compensate total chain latency by discarding that many leading samples;
-- write float32 WAV; analyze if requested.
+- write float32 WAV; analyze if requested;
+- with `preview: true`, also write `<id>.preview.wav`: 16-bit PCM with
+  seeded TPDF dither (seed 1, so it is deterministic), named in
+  `preview_path` and removed with its render (`session.reset`, a rolled-back
+  render). The sandbox does not link the engine's LGPL MP3 encoder (ADR-0055,
+  ADR-0105), so its preview is a WAV;
+- with `include_audio: true`, name the preview (else the float WAV) in
+  `inline_audio: [{path, mime_type, bytes}]` (at most 16 MiB; past that it is
+  in `inline_audio_omitted` with a warning `render.inline_audio`): an MCP
+  client receives it as audio content (command-bus §4.3).
 
 The C++ `RenderRequest` also accepts `sidechain` (a borrowed
 `const audio::AudioData*`, default null), feeding only the first chain stage.
@@ -486,7 +495,7 @@ within −120 dBFS for the stock test synth).
 | `preset.save` | action | `instance`, `name`, `tags?`, `notes?` | `path` |
 | `preset.load` | edit | `instance`, `name`, `source?` (`user` default / `factory`) | `description` |
 | `preset.list` | query | `plugin?`, `source?` (`user` default / `factory`) | `presets: [{plugin, name, tags, read_only?}]` |
-| `render` | action | one of `notation`, `midi_file`, `audio_file`; `bars?`/`seconds?`; `tempo?`; `tail_s?`; `name?`; `analyze?` (`none`/`summary`/`standard`/`full`) | `render` (id), `path`, `seconds`, `peak_dbfs`, `analysis?` |
+| `render` | action | one of `notation`, `midi_file`, `audio_file`; `bars?`/`seconds?`; `tempo?`; `tail_s?`; `name?`; `analyze?` (`none`/`summary`/`standard`/`full`); `preview?`; `include_audio?` | `render` (id), `path`, `preview_path?`, `inline_audio?`, `seconds`, `peak_dbfs`, `analysis?` |
 | `analyze` | query | `render` or `file`, `detail`, `note_off_s?` | `report` |
 | `compare` | query | `reference` (render/file), `test` (render/file), `reference_note_off_s?`, `test_note_off_s?` | `deltas` (notable first), `ltas_rms_db`, `summary` (prose), `loss` (the optimizer's score: `total`, `terms`, `note_off_s`) |
 | `masking` | query | `masker`, `maskee` (render/file) | masking report |

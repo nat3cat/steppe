@@ -1,9 +1,10 @@
 # Modulation: an LFO, a random source, a macro or a follower on a parameter
 
 A modulation moves a parameter or a mixer level around the value it already
-has, by a signal from a rack. You cannot hear it: **render and measure** (see
-the end). The sandbox has its own routes (`routes` in a patch); this guide is
-the DAW's `modulate` and `modulation.*`.
+has, by a signal from a rack. **Render and measure** (and listen with
+`render_audition` if your model supports audio; see the end). The sandbox has
+its own routes (`routes` in a patch); this guide is the DAW's `modulate` and
+`modulation.*`.
 
 ## One call
 
@@ -79,7 +80,9 @@ hint says what the plug-in does take.
 ## Measuring that it works
 
 1. Render the same bars with the route on and off (`modulation.set {enabled}`),
-   or compare `render.stems` of the target's track.
+   or compare `render.stems` of the target's track. If your model supports
+   audio, `render_audition {start_bar, bars, solo: [<track>], before: {...}}`
+   lets you hear the modulation before and after in one stitched clip.
 2. Read the numbers (`analyze_render` with `detail: full`, `guides/analysis.md`):
    an LFO on a level makes the momentary loudness swing at its rate; a follower
    makes the target dip where the followed track plays; a random source steps.

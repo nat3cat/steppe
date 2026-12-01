@@ -20,7 +20,8 @@ settings. Third-party plugins may introduce their own randomness.
    first guess in one `patch_merge`. For Marram read `guides/sound-design.md`.
 3. **Render a phrase that exercises the sound** — a held note for pads and
    bells, repeated short notes for plucks and basses, the real riff if you
-   have one:
+   have one (audio-capable models can add `"preview": true, "include_audio": true`
+   to receive a compact 16-bit WAV audio block inline):
    ```json
    {"notation": "notation 1\nvoice v ch 1\n1: C2:e r:e C2:e Eb2:e r:e G1:e Bb1:q", "analyze": "summary"}
    ```

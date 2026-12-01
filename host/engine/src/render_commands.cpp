@@ -9,6 +9,7 @@
 #include <cctype>
 #include <charconv>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <ctime>
 #include <fstream>
@@ -25,6 +26,7 @@
 #include "render_performance.h"
 #include "render_settings.h"
 #include "supple/base/files.h"
+#include "supple/cmd/inline_audio.h"
 #include "supple/engine/app.h"
 #include "supple/time/timeline.h"
 
@@ -253,6 +255,8 @@ struct Selectors {
     std::optional<json::Value> performance;  // engine.md §3.1
     bool job = false;
     bool asHeard = false;
+    bool includeAudio = false;  // ADR-0105
+    bool preview = false;       // ADR-0105
 };
 struct Args {
     Selectors sel;
@@ -318,6 +322,12 @@ schema::Schema<Selectors> selectorSchema() {
                schema::boolean().doc("With performance: refuse unless it renders as heard"))
         .defaultValue(false)
         .omitIfDefault()
+        .field("include_audio", &Selectors::includeAudio, schema::boolean())
+        .defaultValue(false)
+        .omitIfDefault()
+        .field("preview", &Selectors::preview, schema::boolean())
+        .defaultValue(false)
+        .omitIfDefault()
         .build();
 }
 
@@ -357,7 +367,7 @@ schema::Schema<Args> argsSchema() {
                             json::pointerJoin(p, m.key),
                             "use the render settings (session-model §1.10) or the selectors "
                             "branch, version, master, name, operation, regions, tracks, "
-                            "performance, as_heard, job");
+                            "performance, as_heard, job, include_audio, preview");
                     ok = false;
                 }
             }
@@ -473,6 +483,18 @@ Status checkSettings(const rs::Settings& e, rs::Source operation, const RenderOr
     return okStatus();
 }
 
+// The listening copy (ADR-0105): MP3, 160 kbps constant bit rate, at the
+// chain rate when MP3 has it (else the nearest MPEG rate, outputSampleRate).
+rs::Output previewOutput() {
+    rs::Output o;
+    o.format = rs::Format::Mp3;
+    rs::Mp3 mp3;
+    mp3.mode = rs::Mp3Mode::Cbr;
+    mp3.bitrateKbps = 160;
+    o.mp3 = mp3;
+    return o;
+}
+
 Result<Resolved> resolveFor(EngineApp& app, const model::Session& s, const Args& a) {
     Resolved r;
     rs::Settings args = a.settings;
@@ -520,6 +542,23 @@ Result<Resolved> resolveFor(EngineApp& app, const model::Session& s, const Args&
             e.outputs->push_back(second);
         }
         r.from["outputs"] = "args";
+    }
+    if (sel.preview) {  // ADR-0105: one listening copy, no delivery extras
+        if (args.outputs || sel.format || sel.bitDepth || sel.secondary)
+            return argsError(
+                "preview sets the output; give preview or outputs, format, "
+                "bit_depth or secondary, not both",
+                args.outputs   ? "/outputs"
+                : sel.format   ? "/format"
+                : sel.bitDepth ? "/bit_depth"
+                               : "/secondary",
+                "drop preview for a delivery render, or drop the output arguments");
+        e.outputs = std::vector<rs::Output>{previewOutput()};
+        e.metadata.reset();
+        e.report = false;
+        r.from["outputs"] = "args";
+        r.from["metadata"] = "args";
+        r.from["report"] = "args";
     }
     if (sel.mode || sel.tap || sel.tracks) {
         if (sel.mode) e.stems->mode = sel.mode;
@@ -764,15 +803,26 @@ Result<std::optional<PerformanceRequest>> performanceRequest(EngineApp& app, con
     return std::optional<PerformanceRequest>{std::move(*request)};
 }
 
-Result<RenderPlan> plan(EngineApp& app, rs::Source operation, const Args& a, bool dryRun = false) {
+// What a caller changes in its copy of the session and in the resolved
+// settings before a plan is made from them (render.audition: a temporary
+// solo, its own chain). Neither reaches the project.
+struct PlanHooks {
+    std::function<Status(model::Session&)> session;
+    std::function<Status(const model::Session&, rs::Settings&)> settings;
+};
+
+Result<RenderPlan> plan(EngineApp& app, rs::Source operation, const Args& a, bool dryRun = false,
+                        const PlanHooks& hooks = {}) {
     std::optional<std::int64_t> version = a.sel.version;
     auto request = performanceRequest(app, a, version);
     if (!request) return std::move(request).error();
     auto source = sessionFor(app, a.sel.branch, version);
     if (!source) return std::move(source).error();
     model::Session s = *source;
+    if (hooks.session) SUPPLE_TRY(hooks.session(s));
     auto resolved = resolveFor(app, s, a);
     if (!resolved) return std::move(resolved).error();
+    if (hooks.settings) SUPPLE_TRY(hooks.settings(s, resolved->effective));
     SUPPLE_TRY(checkSettings(resolved->effective, operation, resolved->from));
     RenderPlan out;
     if (*request) {
@@ -1415,6 +1465,74 @@ Result<audio::FileMetadata> fileMetadata(const RenderPlan& p, const RenderTask& 
     return m;
 }
 
+// The bar lines and markers inside a file (engine.md §3 Results, ADR-0105):
+// `bars: [{bar, time_s, meter?}]` (meter on the first and wherever it
+// changes) and `markers: [{id, name, bar, beat, time_s}]`, in seconds from
+// the file's first sample plus `offset` (a segment of a stitched file).
+// `startSeconds` is that sample on the timeline; the file plays the timeline
+// at the master playrate. A playrate envelope bends that line: the times then
+// assume its scalar rate and `bars_approximate` says so.
+constexpr int kMaxBarEntries = 1000;
+double round4(double v) { return std::round(v * 1e4) / 1e4; }
+void addTimeMap(json::Value& entry, const model::Session& s, double startSeconds,
+                double fileSeconds, double offset = 0) {
+    const auto& map = *s.timeMap;
+    const double playrate = s.project->playrate.rate > 0 ? s.project->playrate.rate : 1.0;
+    const double endSeconds = startSeconds + fileSeconds * playrate;
+    auto fileTime = [&](double seconds) {
+        return round4(offset + (seconds - startSeconds) / playrate);
+    };
+    json::Value bars = json::Value::array();
+    const double firstBeat = map.beatAt(startSeconds);
+    int bar = map.barBeat(firstBeat).bar;
+    if (map.beatOfBar(bar) < firstBeat - 1e-9 && bar < INT_MAX) ++bar;
+    time::MeterChange shown{0, 0, 0};
+    bool truncated = false;
+    for (int n = 0;; ++n) {
+        const double seconds = map.secondsAt(map.beatOfBar(bar));
+        if (!(seconds <= endSeconds + 1e-9)) break;
+        if (n == kMaxBarEntries) {
+            truncated = true;
+            break;
+        }
+        json::Value line = json::Value::object();
+        line["bar"] = bar;
+        line["time_s"] = fileTime(seconds);
+        const auto meter = map.meterAt(bar);
+        if (meter.numerator != shown.numerator || meter.denominator != shown.denominator) {
+            line["meter"] =
+                std::to_string(meter.numerator) + "/" + std::to_string(meter.denominator);
+            shown = meter;
+        }
+        bars.push_back(std::move(line));
+        if (bar == INT_MAX) break;
+        ++bar;
+    }
+    std::vector<std::pair<double, json::Value>> found;
+    for (const auto& marker : s.markers) {
+        const auto& m = *marker.value;
+        const bool time = m.timebase == model::Timebase::Time;
+        const double seconds = time ? m.pos : map.secondsAt(m.pos);
+        if (seconds < startSeconds - 1e-9 || seconds > endSeconds + 1e-9) continue;
+        const auto place = map.barBeat(time ? map.beatAt(m.pos) : m.pos);
+        json::Value line = json::Value::object();
+        line["id"] = marker.id.str();
+        line["name"] = m.name;
+        line["bar"] = place.bar;
+        line["beat"] = round4(place.beat + place.fraction);
+        line["time_s"] = fileTime(seconds);
+        found.emplace_back(seconds, std::move(line));
+    }
+    std::stable_sort(found.begin(), found.end(),
+                     [](const auto& x, const auto& y) { return x.first < y.first; });
+    json::Value markers = json::Value::array();
+    for (auto& [at, line] : found) markers.push_back(std::move(line));
+    entry["bars"] = std::move(bars);
+    if (truncated) entry["bars_truncated"] = true;
+    entry["markers"] = std::move(markers);
+    if (model::activePlayrateEnvelope(s)) entry["bars_approximate"] = true;
+}
+
 // The whole chain for every task (engine.md §3). The result: {files, skipped}.
 Result<json::Value> runTasks(RunContext& run, const RenderPlan& p,
                              std::map<std::string, json::Value>* mixMeters = nullptr,
@@ -1534,6 +1652,7 @@ Result<json::Value> runTasks(RunContext& run, const RenderPlan& p,
         entry["render"] = run.app.rememberRender(task.outputs.front().path);
         entry["start_beat"] = task.session.timeMap->beatAt(startSeconds);
         entry["seconds"] = data.seconds();
+        addTimeMap(entry, task.session, startSeconds, data.seconds());
         entry["output_latency"] = static_cast<std::int64_t>(rendered->outputLatency);
         if (p.operation == rs::Source::Mix) entry["peak_dbfs"] = samplePeakDb(data);
         if (!rendered->warnings.empty()) {
@@ -2428,6 +2547,437 @@ std::vector<cmd::ErrorSpec> renderErrors(std::string_view which) {
                        "launch.commit it and render the timeline"});
     return out;
 }
+
+// ------------------------------------------------------------------ render.audition
+
+// render.audition (ADR-0105): a short listening render for an agent. A bar
+// or beat range of the mix, optionally with a temporary solo, as a preview
+// by default, and optionally stitched after a "before" (another version,
+// branch or render) with silence between them. Never an edit: the solo
+// lives in the render's copy of the session.
+struct AuditionBefore {
+    std::optional<std::string> branch, render;
+    std::optional<std::int64_t> version;
+};
+enum class AuditionAnalyze { None, Summary, Full };
+struct AuditionArgs {
+    std::optional<std::int64_t> startBar, bars;
+    std::optional<double> startBeat, endBeat;
+    std::optional<std::vector<std::string>> solo;
+    std::optional<std::string> branch;
+    std::optional<std::int64_t> version;
+    std::optional<AuditionBefore> before;
+    double gapS = 0.5;
+    double tailS = 0;
+    bool preview = true;
+    bool includeAudio = true;
+    AuditionAnalyze analyze = AuditionAnalyze::None;
+};
+
+schema::Schema<AuditionArgs> auditionArgsSchema() {
+    auto before = schema::object<AuditionBefore>("audition_before")
+                      .field("version", &AuditionBefore::version, schema::integer().min(0))
+                      .field("branch", &AuditionBefore::branch, schema::string())
+                      .field("render", &AuditionBefore::render,
+                             schema::string().pattern("^rd_[0-9]+$", "render id"))
+                      .build();
+    return schema::object<AuditionArgs>("render_audition_args")
+        .field("start_bar", &AuditionArgs::startBar,
+               schema::integer().range(1, 100000).doc("1-based"))
+        .field("bars", &AuditionArgs::bars, schema::integer().range(1, 1000))
+        .field("start_beat", &AuditionArgs::startBeat, schema::number().min(0).doc("Or beats"))
+        .field("end_beat", &AuditionArgs::endBeat, schema::number().exclusiveMin(0))
+        .field("solo", &AuditionArgs::solo,
+               schema::arrayOf(schema::string().pattern("^tr_[0-9]+$", "track id"))
+                   .maxItems(64)
+                   .doc("This render only"))
+        .field("branch", &AuditionArgs::branch, schema::string())
+        .field("version", &AuditionArgs::version, schema::integer().min(0))
+        .field("before", &AuditionArgs::before, before.doc("A/B: one of version, branch, render"))
+        .field("gap_s", &AuditionArgs::gapS, schema::number().range(0, 5))
+        .defaultValue(0.5)
+        .omitIfDefault()
+        .field("tail_s", &AuditionArgs::tailS, schema::number().range(0, 10))
+        .defaultValue(0.0)
+        .omitIfDefault()
+        .field("preview", &AuditionArgs::preview, schema::boolean().doc("false: float WAV"))
+        .defaultValue(true)
+        .omitIfDefault()
+        .field("include_audio", &AuditionArgs::includeAudio, schema::boolean())
+        .defaultValue(true)
+        .omitIfDefault()
+        .field("analyze", &AuditionArgs::analyze,
+               schema::enumeration<AuditionAnalyze>({{AuditionAnalyze::None, "none"},
+                                                     {AuditionAnalyze::Summary, "summary"},
+                                                     {AuditionAnalyze::Full, "full"}}))
+        .defaultValue(AuditionAnalyze::None)
+        .omitIfDefault()
+        .build();
+}
+
+// The temporary solo: exactly `ids` soloed in this copy, every other solo
+// (VCA solos too) off. `strict`: an id the session lacks is an error, else
+// it is listed in `missing`.
+Status applySolo(model::Session& s, const std::vector<std::string>& ids, bool strict,
+                 std::vector<std::string>& missing) {
+    std::set<model::Id> wanted;
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        const auto id = model::Id::parse(ids[i]);
+        const model::Track* track = id ? s.tracks.find(*id) : nullptr;
+        if (!track) {
+            if (strict)
+                return Error("track.unknown", "no track " + ids[i], "/solo/" + std::to_string(i),
+                             "use track.list");
+            missing.push_back(ids[i]);
+            continue;
+        }
+        if (track->type == model::StripType::Master)
+            return argsError("a master cannot be soloed", "/solo/" + std::to_string(i),
+                             "solo the channels or busses to hear");
+        wanted.insert(*id);
+    }
+    model::IdMap<model::Track>::Builder tracks(s.tracks);
+    for (const auto& entry : s.tracks) {
+        const auto want = wanted.contains(entry.id) ? model::Solo::On : model::Solo::Off;
+        if (entry.value->solo == want) continue;
+        auto changed = std::make_shared<model::Track>(*entry.value);
+        changed->solo = want;
+        tracks.put(entry.id, entry.rev, std::move(changed));
+    }
+    s.tracks = tracks.build();
+    model::IdMap<model::TrackGroup>::Builder groups(s.groups);
+    for (const auto& entry : s.groups) {
+        if (!entry.value->vca || !entry.value->vca->solo) continue;
+        auto changed = std::make_shared<model::TrackGroup>(*entry.value);
+        changed->vca->solo = false;
+        groups.put(entry.id, entry.rev, std::move(changed));
+    }
+    s.groups = groups.build();
+    return okStatus();
+}
+
+// One side of an audition, rendered to float audio at the chain rate.
+struct AuditionSide {
+    audio::AudioData audio;
+    std::optional<model::Session> session;  // absent for a render file
+    double startSeconds = 0;
+    double startBeat = 0, endBeat = 0;
+    std::vector<std::string> warnings;
+    fs::path path;  // the planned destination (the audition's own side)
+    RenderEncoding encoding;
+};
+
+Result<AuditionSide> renderAuditionSide(EngineApp& app, const AuditionArgs& a,
+                                        std::optional<std::string> branch,
+                                        std::optional<std::int64_t> version, bool strictSolo,
+                                        const std::string& name,
+                                        std::vector<std::string>& missingSolo) {
+    Args args;
+    args.sel.branch = std::move(branch);
+    args.sel.version = version;
+    args.sel.name = name;
+    args.sel.preview = a.preview;
+    double first = 0, last = 0;
+    PlanHooks hooks;
+    hooks.session = [&](model::Session& s) -> Status {
+        if (a.solo) SUPPLE_TRY(applySolo(s, *a.solo, strictSolo, missingSolo));
+        // Bars count in this session's own meter and tempo, so A and B are
+        // the same bars even when the map changed between them.
+        const auto& map = *s.timeMap;
+        if (a.startBeat || a.endBeat) {
+            first = a.startBeat.value_or(0);
+            last = a.endBeat ? *a.endBeat : lastBeat(s);
+        } else {
+            const int startBar = static_cast<int>(a.startBar.value_or(1));
+            first = map.beatOfBar(startBar);
+            last = a.bars ? map.beatOfBar(startBar + static_cast<int>(*a.bars)) : lastBeat(s);
+        }
+        if (!(last > first))
+            return Error("render.empty", "the audition range is empty",
+                         a.endBeat ? "/end_beat"
+                         : a.bars  ? "/bars"
+                                   : "/start_bar",
+                         "start before the end of the project, or give bars or end_beat");
+        return okStatus();
+    };
+    hooks.settings = [&](const model::Session&, rs::Settings& e) -> Status {
+        // The mix as heard: no delivery processing, the main master only.
+        e.bounds = rs::Bounds::Custom;
+        e.startBeat = first;
+        e.endBeat = last;
+        e.tailS = a.tailS;
+        e.masters.reset();
+        e.channels = 2;
+        e.normalize->mode = rs::NormalizeMode::None;
+        e.limitTruePeakDb.reset();
+        e.trim->start = false;
+        e.trim->end = false;
+        e.seamlessLoop = false;
+        e.ifExists = rs::IfExists::Overwrite;
+        e.metadata.reset();
+        e.report = false;
+        e.addToProject = false;
+        if (!a.preview) e.outputs = std::vector<rs::Output>{rs::Output{}};
+        if (!a.preview) e.outputs->front().bitDepth = 32;
+        return okStatus();
+    };
+    auto planned = plan(app, rs::Source::Mix, args, false, hooks);
+    if (!planned) return std::move(planned).error();
+    const auto& task = planned->tasks.at(0);
+    RunContext run{app};
+    auto rendered = renderSteps(run, *planned, task, 0, 1);
+    if (!rendered) return std::move(rendered).error();
+    AuditionSide side;
+    side.audio = std::move(rendered->audio);
+    side.session = task.session;
+    side.startSeconds = task.settings.startSeconds;
+    side.startBeat = first;
+    side.endBeat = last;
+    side.warnings = std::move(rendered->warnings);
+    side.path = task.outputs.front().path;
+    side.encoding = task.outputs.front().encoding;
+    return side;
+}
+
+// A render's file as side A: resampled to the chain rate, on two channels.
+Result<AuditionSide> renderFileSide(EngineApp& app, const std::string& id, double rate) {
+    auto path = app.renderPath(id);
+    if (!path) {
+        auto error = std::move(path).error();
+        error.path = "/before/render";
+        return error;
+    }
+    auto read = audio::readAudio(*path);
+    if (!read) return std::move(read).error().at("/before/render");
+    AuditionSide side;
+    side.audio = std::move(*read);
+    if (side.audio.channels.empty() || !side.audio.frames())
+        return Error("render.empty", "render " + id + " holds no audio", "/before/render",
+                     "render the before side again");
+    if (side.audio.sampleRate != rate) {
+        auto converted = audio::resample(side.audio, rate);
+        if (!converted) return std::move(converted).error().at("/before/render");
+        side.audio = std::move(*converted);
+    }
+    if (side.audio.channels.size() == 1) side.audio.channels.push_back(side.audio.channels[0]);
+    side.audio.channels.resize(2);
+    return side;
+}
+
+json::Value auditionAnalysis(const audio::AudioData& data, AuditionAnalyze detail) {
+    auto report = analyzeAudio(
+        data, detail == AuditionAnalyze::Full ? analysis::Detail::Full : analysis::Detail::Summary);
+    return report ? std::move(*report) : json::Value();
+}
+
+void registerAuditionCommand(cmd::Registry& registry) {
+    Command<AuditionArgs, json::Value> c;
+    c.name = "render.audition";
+    c.kind = Kind::Action;
+    c.exposure = cmd::Exposure::McpTool;
+    c.summary = "Render bars to listen to, soloed or A/B; no edit, no undo step.";
+    c.description =
+        "Default: whole song, MP3, sent as MCP audio. before: A, gap_s silence, then B; "
+        "a_range_s, silence_s, b_range_s locate them, a and b hold their bars and markers. "
+        "Levels as heard (no normalize, limit, trim).";
+    c.tags = {"render"};
+    c.args = auditionArgsSchema();
+    c.result = schema::any();
+    c.errors = {
+        {"render.args", "an argument does not apply, or a master is soloed", "drop it"},
+        {"render.empty", "the range is empty", "start before the song's end"},
+        {"render.source", "branch and version are both given", "give one of them"},
+        {"history.version", "no such version", "history.list"},
+        {"branch.unknown", "no such branch", "branch.list"},
+        {"track.unknown", "a solo track is not in the session", "track.list"},
+        {"engine.unknown_render", "no such render for before", "a render id from this run"},
+        {"engine.fx_failed", "a plug-in could not be loaded", "fx.restart it"},
+        {"engine.media_missing", "an audio file is missing", "restore the file"},
+        {"render.budget", "the range exceeds the in-memory frame budget", "audition fewer bars"},
+        {"render.path", "the auditions folder is not writable", "check the renders folder"},
+        {"audio.encode", "the encoder failed", "preview: false"},
+        {"file.write", "the file cannot be written", "check the disk"},
+    };
+    c.examples = {{"The first bar", obj(R"({"bars":1})"),
+                   obj(R"({"render":"rd_1","path":"<any>","format":"mp3","sample_rate":48000,
+                 "seconds":"<any>","branch":"main","version":"<any>","range":"<any>",
+                 "bars":"<any>","markers":"<any>","inline_audio":"<any>"})"),
+                   "song"}};
+    c.run = [](const AuditionArgs& a, Context& ctx) -> Result<json::Value> {
+        auto& app = ctx.service<EngineApp>();
+        if ((a.startBar || a.bars) && (a.startBeat || a.endBeat))
+            return argsError(
+                "give bars (start_bar, bars) or beats (start_beat, end_beat), not "
+                "both",
+                a.startBeat ? "/start_beat" : "/end_beat", "count in bars, or in beats");
+        if (a.before) {
+            const int given = (a.before->version ? 1 : 0) + (a.before->branch ? 1 : 0) +
+                              (a.before->render ? 1 : 0);
+            if (given != 1)
+                return argsError("before names one of version, branch or render", "/before",
+                                 "e.g. {\"version\": 12}, {\"branch\": \"main\"} or "
+                                 "{\"render\": \"rd_3\"}");
+        }
+        // The audition's own name: its render id, under renders/auditions.
+        const std::string id = app.reserveRenderId();
+        std::vector<std::string> missing;
+        auto b = renderAuditionSide(app, a, a.branch, a.version, true, "auditions/" + id, missing);
+        if (!b) return std::move(b).error();
+        const double rate = b->audio.sampleRate;
+        std::optional<AuditionSide> before;
+        json::Value beforeSource = json::Value::object();
+        if (a.before) {
+            if (a.before->render) {
+                auto side = renderFileSide(app, *a.before->render, rate);
+                if (!side) return std::move(side).error();
+                before = std::move(*side);
+                beforeSource["render"] = *a.before->render;
+            } else {
+                auto side = renderAuditionSide(app, a, a.before->branch, a.before->version, false,
+                                               "auditions/" + id + "-a", missing);
+                if (!side) {
+                    auto error = std::move(side).error();
+                    if (error.path == "/version" || error.path == "/branch")
+                        error.path = "/before" + error.path;
+                    return error;
+                }
+                before = std::move(*side);
+                if (a.before->version) beforeSource["version"] = *a.before->version;
+                if (a.before->branch) beforeSource["branch"] = *a.before->branch;
+            }
+            if (before->audio.sampleRate != rate) {
+                auto converted = audio::resample(before->audio, rate);
+                if (!converted) return std::move(converted).error();
+                before->audio = std::move(*converted);
+            }
+        }
+        // The file: A, silence, B (or B alone), at the chain rate.
+        audio::AudioData out;
+        out.sampleRate = rate;
+        out.channels.resize(b->audio.channels.size());
+        const auto aFrames = before ? before->audio.frames() : 0;
+        const auto gapFrames =
+            before ? static_cast<std::size_t>(std::llround(a.gapS * rate)) : std::size_t{0};
+        for (std::size_t ch = 0; ch < out.channels.size(); ++ch) {
+            auto& channel = out.channels[ch];
+            channel.reserve(aFrames + gapFrames + b->audio.frames());
+            if (before) {
+                const auto& from =
+                    before->audio.channels[std::min(ch, before->audio.channels.size() - 1)];
+                channel.insert(channel.end(), from.begin(), from.end());
+                channel.resize(channel.size() + gapFrames, 0.0f);
+            }
+            channel.insert(channel.end(), b->audio.channels[ch].begin(),
+                           b->audio.channels[ch].end());
+        }
+        const audio::AudioData* source = &out;
+        audio::AudioData converted;
+        if (static_cast<double>(b->encoding.sampleRate) != rate) {
+            auto resampled = audio::resample(out, b->encoding.sampleRate);
+            if (!resampled) return std::move(resampled).error();
+            converted = std::move(*resampled);
+            source = &converted;
+        }
+        auto bytes = encodeRender(*source, b->encoding, audio::FileMetadata{});
+        if (!bytes) return std::move(bytes).error();
+        SUPPLE_TRY(writeOutput(b->path, *bytes));  // plan checked it is inside renders
+        app.publishRender(id, b->path);
+
+        json::Value result = json::Value::object();
+        result["render"] = id;
+        result["path"] = b->path.string();
+        result["format"] = std::string(rs::formatName(b->encoding.format));
+        result["sample_rate"] = b->encoding.sampleRate;
+        result["seconds"] = round4(out.seconds());
+        result["branch"] = a.branch.value_or(app.versions().branch());
+        result["version"] = static_cast<std::int64_t>(b->session->version);
+        json::Value range = json::Value::object();
+        if (a.startBeat || a.endBeat) {
+            range["start_beat"] = round4(b->startBeat);
+            range["end_beat"] = round4(b->endBeat);
+        } else {
+            range["start_bar"] = a.startBar.value_or(1);
+            if (a.bars) range["bars"] = *a.bars;
+            range["start_beat"] = round4(b->startBeat);
+            range["end_beat"] = round4(b->endBeat);
+        }
+        result["range"] = std::move(range);
+        if (a.solo) {
+            json::Value solo = json::Value::array();
+            for (const auto& track : *a.solo) solo.push_back(track);
+            result["solo"] = std::move(solo);
+        }
+        const double bSeconds = b->audio.seconds();
+        if (!before) {
+            addTimeMap(result, *b->session, b->startSeconds, bSeconds);
+            if (a.analyze != AuditionAnalyze::None)
+                result["analysis"] = auditionAnalysis(b->audio, a.analyze);
+        } else {
+            const double aEnd = static_cast<double>(aFrames) / rate;
+            const double bStart = static_cast<double>(aFrames + gapFrames) / rate;
+            auto span = [](double from, double to) {
+                json::Value v = json::Value::array();
+                v.push_back(round4(from));
+                v.push_back(round4(to));
+                return v;
+            };
+            result["a_range_s"] = span(0, aEnd);
+            result["silence_s"] = span(aEnd, bStart);
+            result["b_range_s"] = span(bStart, bStart + bSeconds);
+            json::Value aSide = json::Value::object(), bSide = json::Value::object();
+            aSide["source"] = beforeSource;
+            json::Value current = json::Value::object();
+            current["branch"] = result["branch"];
+            current["version"] = result["version"];
+            bSide["source"] = std::move(current);
+            aSide["range_s"] = result["a_range_s"];
+            bSide["range_s"] = result["b_range_s"];
+            if (before->session)
+                addTimeMap(aSide, *before->session, before->startSeconds, aEnd, 0.0);
+            addTimeMap(bSide, *b->session, b->startSeconds, bSeconds, bStart);
+            if (a.analyze != AuditionAnalyze::None) {
+                aSide["analysis"] = auditionAnalysis(before->audio, a.analyze);
+                bSide["analysis"] = auditionAnalysis(b->audio, a.analyze);
+                analysis_commands::Loaded la, lb;
+                la.data = before->audio;
+                lb.data = b->audio;
+                auto ar = analysis_commands::analyze(la), br = analysis_commands::analyze(lb);
+                if (ar && br) {
+                    const auto comparison = analysis_commands::compare(*ar, *br);
+                    json::Value report = json::Value::object();
+                    report["notable"] = comparison.notable;
+                    report["ltas_rms_db"] = comparison.ltasRmsDb;
+                    report["summary"] = comparison.summary;
+                    result["comparison"] = std::move(report);
+                }
+            }
+            result["a"] = std::move(aSide);
+            result["b"] = std::move(bSide);
+        }
+        std::vector<std::string> warnings = b->warnings;
+        if (before)
+            warnings.insert(warnings.end(), before->warnings.begin(), before->warnings.end());
+        if (!warnings.empty()) {
+            json::Value list = json::Value::array();
+            for (const auto& warning : warnings) list.push_back(warning);
+            result["render_warnings"] = std::move(list);
+        }
+        if (!missing.empty())
+            ctx.warn(
+                "render.audition_solo",
+                "the before side has no track " + missing.front() +
+                    (missing.size() > 1 ? " (and " + std::to_string(missing.size() - 1) + " more)"
+                                        : std::string()) +
+                    "; it plays without them",
+                "/solo");
+        if (a.includeAudio) {
+            const std::vector<fs::path> files{b->path};
+            cmd::addInlineAudio(result, files, ctx);
+        }
+        return result;
+    };
+    registry.add(std::move(c));
+}
 }  // namespace
 
 void registerRenderCommands(cmd::Registry& registry) {
@@ -2447,14 +2997,16 @@ void registerRenderCommands(cmd::Registry& registry) {
         c.description =
             "Arguments override project.render (then the user's default, then built-ins) for "
             "this call only; render.settings shows what applies. Files go to the renders folder, "
-            "named by pattern (subfolders allowed). job: true runs the render as a job (job.get "
+            "named by pattern. job: true runs the render as a job (job.get "
             "for progress, job.cancel to stop). Each file lists its outputs (with delivery "
             "checks when a loudness target or a ceiling is set), branch, version, start_beat, "
-            "seconds, a render id (analyze.render, analyze.compare) and an analysis summary. "
-            "skipped lists files left out: skip_silent, if_exists skip, and (stems without "
-            "tracks) a channel that can produce no audio, reason no_audio: it has a rack whose "
-            "Out modules have no audio patched to them (as modulate's Modulators channel) and "
-            "nothing else feeds it; naming it in tracks renders it.";
+            "seconds, a render id (analyze.render, analyze.compare), an analysis summary, and "
+            "bars and markers in file seconds; preview: MP3; include_audio: MCP audio. "
+            "skipped lists files left out (skip_silent, if_exists skip).";
+        if (which == "render.stems")
+            c.description +=
+                " Without tracks, skipped also omits a channel with no audio source "
+                "(reason no_audio: e.g. modulate's Modulators); name it in tracks to render it.";
         if (which != "render.regions")
             c.description +=
                 " performance plays a launcher performance instead of the arrangement alone: "
@@ -2487,6 +3039,7 @@ void registerRenderCommands(cmd::Registry& registry) {
                 {"Render", obj(R"({"name": "mix-v1"})"),
                  obj(R"({"render": "rd_1", "path": "<any>", "outputs": "<any>", "branch": "main",
                          "version": "<any>", "start_beat": 0, "seconds": "<any>",
+                         "bars": "<any>", "markers": "<any>",
                          "peak_dbfs": "<any>", "output_latency": 0})"),
                  "song_with_fx"}};
         else
@@ -2496,6 +3049,11 @@ void registerRenderCommands(cmd::Registry& registry) {
                            which == "render.regions" ? "song_with_region" : "song"}};
         c.run = [name](const Args& a, Context& ctx) -> Result<json::Value> {
             auto& app = ctx.service<EngineApp>();
+            if (a.sel.includeAudio && a.sel.job)
+                return argsError("include_audio needs the result of the call itself, not a job",
+                                 "/include_audio",
+                                 "drop job (render.audition for short passages), or drop "
+                                 "include_audio and read the files the job lists");
             auto operation = operationFor(app, name, a);
             if (!operation) return std::move(operation).error();
             auto planned = plan(app, *operation, a, std::string_view(name) == "render.dry-run");
@@ -2516,10 +3074,18 @@ void registerRenderCommands(cmd::Registry& registry) {
                 auto result = runTasks(run, *planned, &meters);
                 if (!result) return std::move(result).error();
                 if (mix) app.rememberRenderMeters(std::move(meters));
-                if (addToProject)
-                    postAddToProject(app, target, dispatcher, origin, filesForAdd(*result));
-                return withPerformance(mix ? mixResult(std::move(*result)) : std::move(*result),
-                                       *planned);
+                const json::Value files = filesForAdd(*result);
+                if (addToProject) postAddToProject(app, target, dispatcher, origin, files);
+                auto out = withPerformance(mix ? mixResult(std::move(*result)) : std::move(*result),
+                                           *planned);
+                if (a.sel.includeAudio) {  // each file's first output (ADR-0105)
+                    std::vector<fs::path> paths;
+                    for (const auto& file : files.asArray())
+                        if (const auto* path = file.find("path"); path && path->isString())
+                            paths.emplace_back(path->asString());
+                    cmd::addInlineAudio(out, paths, ctx);
+                }
+                return out;
             }
             auto available = app.plugins();
             if (!available) return std::move(available).error();
@@ -2628,6 +3194,7 @@ void registerRenderCommands(cmd::Registry& registry) {
         return out;
     };
     registry.add(std::move(ab));
+    registerAuditionCommand(registry);
     registerQueueCommands(registry);
     registerSettingsCommands(registry);
 }

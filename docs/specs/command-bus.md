@@ -436,7 +436,7 @@ unknown values fail startup with `mcp.registry` at `/commands` and a hint to
 update the running application and proxy to matching versions, rather than
 silently fetching every description. Older proxies can ignore the added field.
 
-The engine core is exactly these 38 commands, plus `describe`, `exec`, `query`:
+The engine core is exactly these 39 commands, plus `describe`, `exec`, `query`:
 
 ```
 project.get project.open project.save session.describe
@@ -445,7 +445,7 @@ item.add item.set item.remove midi.write midi.get
 fx.add fx.describe fx.patch.get fx.patch.merge fx.remove plugin.list
 route.add env.add env.points.set tempo.set modulate
 transport.play transport.stop transport.seek
-render.mix analyze.track analyze.render analyze.compare
+render.mix render.audition analyze.track analyze.render analyze.compare
 branch.create branch.switch branch.diff branch.merge history.undo batch engine.start
 ```
 
@@ -535,6 +535,28 @@ catalogues are fixed and omit the `listChanged` capability. MCP Tools /
 [List Changed Notification](https://modelcontextprotocol.io/specification/2025-11-25/server/tools#list-changed-notification)
 says servers advertising that capability SHOULD notify when their tools change.
 
+*Audio content* (ADR-0105). A render result asked for `include_audio` names
+its files in `inline_audio: [{path, mime_type, bytes}]`
+(`supple/cmd/inline_audio.h`; never the audio itself, so `exec` over RPC, the
+CLI and the GUI see a small result). For `render`, `render.mix`,
+`render.stems`, `render.regions` and `render.audition` only (dedicated tool or
+`exec`, any `@version`; never inside `batch`), the adapter reads each named
+file, in order, and appends `{"type":"audio","data":<base64>,"mimeType":...}`
+after the text block. The text and `structuredContent` keep the descriptors;
+the base64 appears once. The proxy does this too: it runs on the same machine
+and reads the files itself, so no audio crosses the 16 MiB RPC frame. A file
+is attached only with an absolute path and an extension that matches its
+`mime_type` (`audio/wav`, `audio/mpeg`, `audio/ogg`, `audio/flac`,
+`audio/aiff`). The command caps what it names at 16 MiB of file bytes and 8
+files per result (the rest go to `inline_audio_omitted: [{path, bytes?,
+reason}]`, `reason` `too_large`, `too_many` or `unreadable`, with one warning
+`render.inline_audio` at `/include_audio`). The adapter charges each block
+against the 64 MiB output budget (`wire_size.h`) after the text and structured
+copies. A descriptor it cannot attach (unreadable, wrong type, or past either
+budget) stops the list there: the blocks before it stay, and the result gains
+`inline_audio_error` (Error JSON: `mcp.audio`, or `mcp.audio_too_large` with a
+hint to use `preview: true` or a shorter range) at `/inline_audio/<i>`.
+
 A failed invocation proved unsent by local RPC delivery provenance
 may be retried once, after refreshing the catalogue and rerouting the original
 tool call through current query admission and tool lookup. A sent but unanswered
@@ -557,6 +579,10 @@ project/session state unchanged. The engine repeats this while recording in both
 executors with manual dummy blocks and interleaved saves. Schema-accepted actions
 are counted rather than executed without domain fixtures; see `tests/fuzz/README.md`
 for the conservative contract oracle and replay output.
+
+`mcp.tests` covers audio content in process and through the proxy: the
+base64 round trip, MIME types, block order, `exec`, the command allowlist,
+refused descriptors and the size cap (`test_mcp_audio.cpp`).
 
 A scripted MCP client (C++ test or Python tooling in `tests/integration/`)
 runs initialize → tools/list → a sequence of calls against the sandbox, and

@@ -1021,9 +1021,107 @@
     }
   },
   {
+    "name": "render_audition",
+    "title": "Render bars to listen to, soloed or A/B; no edit, no undo step.",
+    "description": "Default: whole song, MP3, sent as MCP audio. before: A, gap_s silence, then B; a_range_s, silence_s, b_range_s locate them, a and b hold their bars and markers. Levels as heard (no normalize, limit, trim). See describe for errors and examples.",
+    "inputSchema": {
+      "type": "object",
+      "title": "render_audition_args",
+      "properties": {
+        "start_bar": {
+          "type": "integer",
+          "minimum": 1.0,
+          "maximum": 1e+05,
+          "description": "1-based"
+        },
+        "bars": {
+          "type": "integer",
+          "minimum": 1.0,
+          "maximum": 1000.0
+        },
+        "start_beat": {
+          "type": "number",
+          "minimum": 0.0,
+          "description": "Or beats"
+        },
+        "end_beat": {
+          "type": "number",
+          "exclusiveMinimum": 0.0
+        },
+        "solo": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^tr_[0-9]+$"
+          },
+          "maxItems": 64,
+          "description": "This render only"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0.0
+        },
+        "before": {
+          "type": "object",
+          "title": "audition_before",
+          "properties": {
+            "version": {
+              "type": "integer",
+              "minimum": 0.0
+            },
+            "branch": {
+              "type": "string"
+            },
+            "render": {
+              "type": "string",
+              "pattern": "^rd_[0-9]+$"
+            }
+          },
+          "additionalProperties": false,
+          "description": "A/B: one of version, branch, render"
+        },
+        "gap_s": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 5.0,
+          "default": 0.5
+        },
+        "tail_s": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 10.0,
+          "default": 0.0
+        },
+        "preview": {
+          "type": "boolean",
+          "description": "false: float WAV",
+          "default": true
+        },
+        "include_audio": {
+          "type": "boolean",
+          "default": true
+        },
+        "analyze": {
+          "type": "string",
+          "enum": ["none", "summary", "full"],
+          "default": "none"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false
+    }
+  },
+  {
     "name": "render_mix",
     "title": "Render the mix offline with the project's settings (default: whole song).",
-    "description": "Arguments override project.render (then the user's default, then built-ins) for this call only; render.settings shows what applies. Files go to the renders folder, named by pattern (subfolders allowed). job: true runs the render as a job (job.get for progress, job.cancel to stop). Each file lists its outputs (with delivery checks when a loudness target or a ceiling is set), branch, version, start_beat, seconds, a render id (analyze.render, analyze.compare) and an analysis summary. skipped lists files left out: skip_silent, if_exists skip, and (stems without tracks) a channel that can produce no audio, reason no_audio: it has a rack whose Out modules have no audio patched to them (as modulate's Modulators channel) and nothing else feeds it; naming it in tracks renders it. performance plays a launcher performance instead of the arrangement alone: \"captured\" (the capture, on the version it began on unless version is given), a captured_performance (launch.commit's), or {from: \"launcher\", start_beat, end_beat}. Its range replaces bounds (bounds in the call is refused). The result adds performance (the object played), range, as_heard and not_heard_because; as_heard: true refuses one that is not as heard (render.not_as_heard). Refusals name the launch: /performance/launches/N. The mix answers with its file's entry at the top level (path, secondary_path, outputs, peak_dbfs, …); analyze: summary or full adds the report inline. masters renders several masters, a file each (the first on top, all in files); a pattern without {track} then gets -{track}, the master's name. See describe for errors and examples.",
+    "description": "Arguments override project.render (then the user's default, then built-ins) for this call only; render.settings shows what applies. Files go to the renders folder, named by pattern. job: true runs the render as a job (job.get for progress, job.cancel to stop). Each file lists its outputs (with delivery checks when a loudness target or a ceiling is set), branch, version, start_beat, seconds, a render id (analyze.render, analyze.compare), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out (skip_silent, if_exists skip). performance plays a launcher performance instead of the arrangement alone: \"captured\" (the capture, on the version it began on unless version is given), a captured_performance (launch.commit's), or {from: \"launcher\", start_beat, end_beat}. Its range replaces bounds (bounds in the call is refused). The result adds performance (the object played), range, as_heard and not_heard_because; as_heard: true refuses one that is not as heard (render.not_as_heard). Refusals name the launch: /performance/launches/N. The mix answers with its file's entry at the top level (path, secondary_path, outputs, peak_dbfs, …); analyze: summary or full adds the report inline. masters renders several masters, a file each (the first on top, all in files); a pattern without {track} then gets -{track}, the master's name. See describe for errors and examples.",
     "inputSchema": {
       "type": "object",
       "title": "render_args",
@@ -1427,6 +1525,14 @@
         "as_heard": {
           "type": "boolean",
           "description": "With performance: refuse unless it renders as heard",
+          "default": false
+        },
+        "include_audio": {
+          "type": "boolean",
+          "default": false
+        },
+        "preview": {
+          "type": "boolean",
           "default": false
         }
       },
