@@ -1,10 +1,11 @@
 # Corrective mixing
 
-Mixing in Steppe is measurement-driven: render the mix, analyze it, change one
-thing, render again, `analyze.compare`. Use the stock EQ and dynamics plugins for
-corrective processing; their guides describe the controls. This guide covers
-levels, panning, muting/soloing, routing, rendering, and measuring loudness and
-masking.
+Mixing in Steppe is measurement-driven — and ear-driven too if your model can
+process audio: render the mix, analyze it (and listen with `render_audition`
+or `include_audio: true`), change one thing, render again, `analyze.compare`.
+Use the stock EQ and dynamics plugins for corrective processing; their guides
+describe the controls. This guide covers levels, panning, muting/soloing,
+routing, rendering, and measuring loudness and masking.
 
 To measure a point in an FX chain (loudness, peaks, tonal balance, stereo,
 key), put Lichen there and read it with `fx.meters`; see [the analyzer
@@ -15,11 +16,15 @@ guide](analyzer.md). `fx.meters` reads any plugin's readouts the same way
 ## The loop
 
 1. `session.describe` — tracks, their chains, levels and routing in one read.
-2. `render.mix {analyze: "summary"}` (optionally `start_beat`/`end_beat`) writes
-   the mix to a WAV and returns its analysis inline. Use
-   `analyze.render {render: <render id>}` to inspect it later. Read loudness
-   first (`integrated_lufs`,
-   `true_peak_dbtp`), then the band levels and stereo width.
+2. `render.mix {analyze: "summary"}` (optionally `start_beat`/`end_beat`, or
+   `preview: true, include_audio: true` for an inline MP3) writes the mix and
+   returns its analysis plus `bars` and `markers` timestamps in file seconds.
+   For fast iteration on a short passage, a subset of tracks, or a before/after
+   check, use `render.audition {start_bar, bars, solo?, before?}` — it solos
+   temporarily without touching the project and returns a compact MP3 inline by
+   default. Use `analyze.render {render: <render id>}` to inspect a render
+   later. Read loudness first (`integrated_lufs`, `true_peak_dbtp`), then the
+   band levels and stereo width.
 3. Run `analyze.masking {masker_track, maskee_track}` on parts that fight
    (kick and bass, bass and keys). It renders each track's post-fader output
    and reports per Bark band how much of the maskee is masked and the three

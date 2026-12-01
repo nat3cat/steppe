@@ -1,9 +1,10 @@
 # Modulation: an LFO, a random source, a macro or a follower on a parameter
 
 A modulation moves a parameter or a mixer level around the value it already
-has, by a signal from a rack. You cannot hear it: **render and measure** (see
-the end). The sandbox has its own routes (`routes` in a patch); this guide is
-the DAW's `modulate` and `modulation.*`.
+has, by a signal from a rack. **Render and measure** (and listen with
+`render_audition` if your model supports audio; see the end). The sandbox has
+its own routes (`routes` in a patch); this guide is the DAW's `modulate` and
+`modulation.*`.
 
 ## One call
 

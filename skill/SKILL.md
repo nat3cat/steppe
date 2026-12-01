@@ -13,7 +13,7 @@ history; queries and rendering alone do not.
 
 ## Tools: core set + describe/exec/query
 
-The engine lists 38 common command tools plus `describe`, `exec` and `query` by
+The engine lists 39 common command tools plus `describe`, `exec` and `query` by
 default. A proxy to the GUI also lists its existing `gui_selection` tool. Dedicated
 tools need no lookup. To find any other command, walk `describe` in three steps:
 `describe {}` lists the command groups, one line each (`fx`, `track`, `render`, ...);
@@ -35,6 +35,7 @@ listed by `tools/list` are directly callable tools.
 | Task | Sandbox tool | DAW tool |
 |---|---|---|
 | Render and analyze | `render` with `analyze: "summary"` | `render_mix` with `analyze: "summary"` |
+| Audition / listen (audio models) | `render` with `preview: true, include_audio: true` | `render_audition {start_bar, bars, solo?, before?}` (or `preview: true, include_audio: true` on `render_mix`/`render_stems`) |
 | Inspect a render | `analyze {source: <render id>}` | `analyze_render {render: <render id>}` |
 | Compare | `compare {reference, test}` | `analyze_compare {reference, test}` |
 | Merge a patch | `patch_merge {instance, patch}` | `fx_patch_merge {fx, patch}` |
@@ -46,10 +47,17 @@ tool (or as `args` through `exec`).
 
 ## Rules that matter more than anything below
 
-1. **Measure, don't guess.** You cannot hear. After every change that
-   affects sound, render and read the analysis report, then compare against a
-   reference using the tools for your host in the table above. Numbers beat
-   intuition.
+1. **Measure and listen — don't guess.** After every change that affects
+   sound, render and read the analysis report, then compare against a
+   reference using the tools for your host in the table above. **If your model
+   can process audio, listen too:** pair numbers (loudness, true peak, mono
+   compatibility, masking) with your ears (timbre, groove, arrangement,
+   transitions, vibe). In the DAW, use `render_audition` (`start_bar`, `bars`,
+   optional temporary `solo`, and `before` for stitched A/B clips — returns a
+   compact MP3 inline by default) and the `bars`/`markers` timestamp maps in
+   render results to jump straight from a timestamp you hear to the bar to
+   edit; in the sandbox, pass `preview: true, include_audio: true` to `render`.
+   If your model is text-only, rely on the analysis reports and comparisons.
 2. **Use real units.** Values are physical: `"cutoff": "1.2 kHz"`,
    `"attack": "5 ms"`, `"gain": "-3 dB"`, `"fine": "+7 ct"`. Plain numbers
    are in the parameter's canonical unit (Hz, ms, dB, st, ct, %).
@@ -67,10 +75,11 @@ tool (or as `args` through `exec`).
    (`take.comp` names the edit-group member that stopped it as
    `/args/members/tr_2/items/it_5`): read it as where, not as a place in your
    call.
-6. **Taste is the human's.** Descriptors say whether you hit a target, not
-   whether it sounds good. When a result matters, say what you aimed for,
-   what the numbers show, and ask the human to listen. In the DAW, propose
-   changes on a branch so they can A/B and accept or reject.
+6. **Taste is the human's.** Numbers — and your own listening, if audio-capable —
+   tell you whether you hit a target, not whether the human loves it. When a
+   result matters, say what you aimed for, what the numbers (and listening)
+   show, and ask the human to listen. In the DAW, propose changes on a branch
+   so they can A/B and accept or reject.
 7. **Let the optimizer tune numbers.** You choose the structure (which
    modules, which routes, which parameters matter); the sandbox's
    `optimize_start` tunes up to 32 active, writable, modulatable float parameters against a reference
