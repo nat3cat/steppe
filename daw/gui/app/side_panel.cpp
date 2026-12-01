@@ -169,6 +169,7 @@ void SidePanel::apply(bool visible, const std::string& tab) {
     const auto known = std::find_if(tabs_.begin(), tabs_.end(),
                                     [&](const Tab& t) { return t.id == tab; }) != tabs_.end();
     if (known) tab_ = tab;
+    if (visible) opened_ = true;
     if (!visible) root_.releaseWithin(panel_);
     panel_->visible = visible;
     for (Tab& t : tabs_) {
@@ -185,6 +186,16 @@ void SidePanel::apply(bool visible, const std::string& tab) {
 
 void SidePanel::show(const std::string& tab) { apply(true, tab); }
 void SidePanel::hide() { apply(false, tab_); }
+void SidePanel::toggleLast(const std::string& first) {
+    if (visible())
+        hide();
+    else
+        show(opened_ ? tab_ : first);
+}
+void SidePanel::addToggleAction(AppActions& actions) {
+    actions.addUi("ui.sidebar", "View: sidebar", [this] { toggleLast("history"); });
+    actions.setChecked("ui.sidebar", [this](const actions::Context&) { return visible(); });
+}
 void SidePanel::toggle(const std::string& tab) {
     if (showing(tab))
         hide();
@@ -206,6 +217,7 @@ json::Value SidePanel::save() const {
     json::Value v = json::Value::object();
     v["visible"] = visible();
     v["tab"] = tab_;
+    v["opened"] = opened_;
     v["width"] = static_cast<double>(width_);
     return v;
 }
@@ -216,6 +228,7 @@ void SidePanel::load(const json::Value& state) {
         setWidth(static_cast<float>(w->asDouble()));
     std::string tab = tab_;
     if (const json::Value* t = state.find("tab"); t && t->isString()) tab = t->asString();
+    if (const json::Value* o = state.find("opened"); o && o->isBool()) opened_ = o->asBool();
     bool open = visible();
     if (const json::Value* v = state.find("visible"); v && v->isBool()) open = v->asBool();
     apply(open, tab);

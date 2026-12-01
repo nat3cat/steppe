@@ -522,6 +522,7 @@ int frontendMain(int argc, char** argv) {
     gui::SidePanel side(root);
     gui::Inspector inspector(root, **app, uiState, dispatcher, appActions);
     history.host = [&side] { side.toggle("history"); };
+    side.addToggleAction(appActions);
     appActions.addUi("ui.inspector", "View: inspector", [&side] { side.toggle("inspector"); });
     gui::FileActions fileActions(root, appActions, dispatcher, **app, uiState, (*window)->sdl(),
                                  [&](std::function<void()> f) { loop.post(std::move(f)); });

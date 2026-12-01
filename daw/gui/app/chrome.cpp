@@ -65,6 +65,43 @@ class ToolButton : public ui::Button {
     std::function<void(const ui::Rect&)> context_;
 };
 
+// The window with its right-hand side panel drawn as a frame: a rounded
+// outline with a rule setting off a pane at the right, the pane filled while
+// the side panel is open. Fixed at the bar's right end (ui.sidebar).
+class SidebarButton : public ui::Button {
+  public:
+    SidebarButton(std::string id, std::function<void()> run, std::function<bool()> open)
+        : Button(std::move(id), "Sidebar", std::move(run)), open_(std::move(open)) {
+        quiet = true;
+        layout.width = ui::SizeRule::fixed(30);
+        layout.height = ui::SizeRule::fixed(26);
+    }
+    ui::Size measure(const ui::Canvas&, ui::Size) override { return {30, 26}; }
+    void paint(ui::Canvas& c) override {
+        const ui::Theme& t = c.theme();
+        const ui::Rect b = bounds();
+        const bool on = open_ && open_();
+        const bool lit = enabled && (pressed() || hovered());
+        if (lit || on) {
+            c.fillRound(b, t.radius("s"), t.color(pressed() ? "selection" : "raised"));
+            c.strokeRound(b, t.radius("s"), t.color("rule"));
+        }
+        if (focused()) c.strokeRound(b, t.radius("s"), t.color("focus"));
+        const ui::Color ink = t.color(on ? "accent" : lit ? "ink" : "ink-quiet");
+        const float w = 16, h = 12;
+        const float x = std::round(b.x + (b.w - w) / 2), y = std::round(b.y + (b.h - h) / 2);
+        const ui::Rect frame{x + 0.5f, y + 0.5f, w - 1, h - 1};
+        const float rule = std::round(x + w - 6) + 0.5f;
+        if (on)
+            c.fillRect({rule, frame.y + 1, x + w - 1 - rule, frame.h - 2}, ink.withAlpha(0.45f));
+        c.strokeRound(frame, 2.0f, ink, 1.2f);
+        c.line({rule, frame.y + 1}, {rule, frame.bottom() - 1}, ink, 1.2f);
+    }
+
+  private:
+    std::function<bool()> open_;
+};
+
 // The thin upright rule between the menus and the toolbar.
 class ToolbarRule : public ui::Node {
   public:
@@ -105,8 +142,9 @@ ChromeLayout ChromeLayout::defaults() {
           "ui.audio.device"}},
         {"View",
          {"ui.actions", "ui.mixer", "ui.routing", "ui.rack", "ui.inspector", "ui.browser",
-          "ui.history", "-", "ui.view.chords", "ui.clips", "-", "ui.theme.mode", "ui.theme.palette",
-          "-", "ui.screenset.save", "ui.screenset.load", "ui.screenset.delete"}},
+          "ui.history", "ui.sidebar", "-", "ui.view.chords", "ui.clips", "-", "ui.theme.mode",
+          "ui.theme.palette", "-", "ui.screenset.save", "ui.screenset.load",
+          "ui.screenset.delete"}},
         // Adding strips and templates only: a track's own edits are in its
         // right-click menu (track_menu.cpp), and no entry is in both.
         {"Track",
@@ -352,6 +390,17 @@ void fillChrome(ui::Node& bar, ui::Root& root, AppActions& actions, const Chrome
         b.layout.height = ui::SizeRule::fixed(26);
         b.quiet = true;
         b.hint = {{}, id};  // the status line says the action's whole name and its keys
+    }
+    // The side panel's toggle, at the bar's far right whatever the toolbar holds.
+    if (actions.registry().find("ui.sidebar")) {
+        bar.emplace<ui::Node>("chrome.fill").layout.width = ui::SizeRule::fraction();
+        auto& b = bar.emplace<SidebarButton>(
+            "chrome.sidebar", [&actions] { actions.invoke("ui.sidebar"); },
+            [&actions] {
+                const actions::Action* a = actions.registry().find("ui.sidebar");
+                return a && a->checked && a->checked(actions.context());
+            });
+        b.hint = {{}, "ui.sidebar"};
     }
 }
 
