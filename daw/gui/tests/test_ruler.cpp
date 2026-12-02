@@ -573,15 +573,19 @@ TEST_CASE("ruler: key changes show in the meter half; a double-click or the menu
     f.errors.clear();
     f.root->closePopups();
     CHECK(f.history() == n);
-    // The menu: Change key…, Delete key change on a flag; Key change here… elsewhere.
+    // The menu: Change key…, Delete key change on a flag, then the other
+    // creation rows; Key change here… elsewhere.
     rightClick(f.at(4.4, 55));
-    CHECK(menuRows() == std::vector<std::string>{"Change key\u2026", "Delete key change"});
+    CHECK(menuRows() == std::vector<std::string>{"Change key\u2026", "Delete key change", "",
+                                                 "Add chord here\u2026", "Add region here\u2026",
+                                                 "Add marker here\u2026"});
     pick(1);
     CHECK(keyAt(4) == "none");
     CHECK(f.history() == ++n);
     rightClick(f.at(14.1, 55));
-    CHECK(menuRows() == std::vector<std::string>{"Key change here\u2026"});
-    pick(0);
+    CHECK(menuRows() == std::vector<std::string>{"Add chord here\u2026", "Key change here\u2026",
+                                                 "Add region here\u2026", "Add marker here\u2026"});
+    pick(1);
     REQUIRE(f.root->find("ruler-key"));
     CHECK(f.root->find("ruler-key")->valueText() == "E phrygian");  // the key holding there
     f.submit("G major");
@@ -677,17 +681,20 @@ TEST_CASE("ruler: the chord row shows with the first chord; its cells edit, move
     f.drag(f.at(10.05, kRow), f.at(12.05, kRow));
     CHECK(chords() == Chords{{4, "Dm7"}, {12, "G7"}, {16, "C"}, {20, "F"}});
     CHECK(f.history() == ++n);
-    // The menu on a chord: Edit chord…, Delete chord, Key change here….
+    // The menu on a chord: Edit chord…, Delete chord, then Key change here…
+    // (at its beat) and the other creation rows.
     rightClick(f.at(4.2, kRow));
-    CHECK(menuRows() ==
-          std::vector<std::string>{"Edit chord\u2026", "Delete chord", "Key change here\u2026"});
+    CHECK(menuRows() == std::vector<std::string>{"Edit chord\u2026", "Delete chord", "",
+                                                 "Key change here\u2026", "Add region here\u2026",
+                                                 "Add marker here\u2026"});
     pick(1);
     CHECK(chords() == Chords{{12, "G7"}, {16, "C"}, {20, "F"}});
     CHECK(f.history() == ++n);
     // Inside a cell, away from its name: Add chord here…, No chord from here.
     rightClick(f.at(13.5, kRow));
     CHECK(menuRows() == std::vector<std::string>{"Add chord here\u2026", "No chord from here",
-                                                 "Key change here\u2026"});
+                                                 "Key change here\u2026", "Add region here\u2026",
+                                                 "Add marker here\u2026"});
     pick(1);
     CHECK(chords() == Chords{{12, "G7"}, {13.5, ""}, {16, "C"}, {20, "F"}});
     CHECK(f.history() == ++n);
@@ -1007,8 +1014,10 @@ TEST_CASE("ruler: a section's menu captures it as a launcher scene; a refusal sa
     f.exec("region.add", json::parse(R"({"start": 8, "end": 12, "name": "Gap"})").value());
     // An empty section refuses, and says so.
     rightClick(f.at(10, 64));
-    CHECK(menuRows() ==
-          std::vector<std::string>{"Rename region…", "Delete region", "Capture as scene"});
+    CHECK(menuRows() == std::vector<std::string>{"Rename region…", "Delete region",
+                                                 "Capture as scene", "", "Add chord here…",
+                                                 "Key change here…", "Add region here…",
+                                                 "Add marker here…"});
     pick(2);
     REQUIRE(f.errors.size() == 1);
     CHECK(f.errors[0].code == "scene.capture.empty");
@@ -1031,5 +1040,159 @@ TEST_CASE("ruler: a section's menu captures it as a launcher scene; a refusal sa
     CHECK(f.app->head().scenes.begin()->value->name == "Verse");
     CHECK(f.app->head().clips.size() == 1);
     CHECK(f.history() == n + 1);
+    CHECK(f.errors.empty());
+}
+
+TEST_CASE("ruler: a right-click anywhere below the time row adds a chord, key, region or marker") {
+    RulerFixture f;
+    auto rightClick = [&](ui::Point p) {
+        ui::PointerEvent e;
+        e.type = Pointer::Down;
+        e.pos = p;
+        e.button = 3;
+        f.root->pointer(e);
+        e.type = Pointer::Up;
+        f.root->pointer(e);
+        f.root->frame(false);
+    };
+    auto menuRows = [&] {
+        std::vector<std::string> rows;
+        ui::Node* menu = f.root->find("ruler.menu");
+        REQUIRE(menu);
+        for (const ui::MenuItem& m : ui::menuItems(*menu)) rows.push_back(m.label);
+        return rows;
+    };
+    auto pick = [&](const std::string& label) {  // menu rows are 26 px
+        INFO("pick " << label);
+        ui::Node* menu = f.root->find("ruler.menu");
+        REQUIRE(menu);
+        int row = -1, i = 0;
+        for (const ui::MenuItem& m : ui::menuItems(*menu)) {
+            if (m.label == label) row = i;
+            ++i;
+        }
+        REQUIRE(row >= 0);
+        const ui::Point p{menu->bounds().x + 30,
+                          menu->bounds().y + static_cast<float>(row) * 26 + 13};
+        f.pointer(Pointer::Move, p);
+        f.pointer(Pointer::Down, p);
+        f.pointer(Pointer::Up, p);
+        f.sync();
+    };
+    const std::vector<std::string> create{"Add chord here…", "Key change here…", "Add region here…",
+                                          "Add marker here…"};
+    // Without the chord row: empty space in the tempo half (41), the meter
+    // half (55), the region row (64) and the marker row (78).
+    REQUIRE_FALSE(f.view->chordRowShown());
+    for (const float y : {41.0f, 55.0f, 64.0f, 78.0f}) {
+        INFO("row y " << y);
+        rightClick(f.at(6.1, y));
+        CHECK(menuRows() == create);
+        f.root->closePopups();
+    }
+    // The loop and punch rows keep their own menu.
+    rightClick(f.at(6.1, 10));
+    CHECK(menuRows().front() == "Loop on");
+    f.root->closePopups();
+    auto n = f.history();
+    // Add marker here…: a name field at the pointer, filled and selected;
+    // Return adds it at the grid beat.
+    rightClick(f.at(6.1, 64));
+    pick("Add marker here…");
+    REQUIRE(f.root->find("ruler-marker-name"));
+    CHECK(f.root->find("ruler-marker-name")->valueText() == "Marker 1");
+    f.root->frame(false);
+    f.root->key(SDLK_RETURN);
+    f.sync();
+    REQUIRE(f.app->head().markers.size() == 1);
+    CHECK(f.app->head().markers.begin()->value->pos == doctest::Approx(6.0));
+    CHECK(f.app->head().markers.begin()->value->name == "Marker 1");
+    CHECK(f.history() == ++n);
+    CHECK(f.commands.back() == "marker.add");
+    // Named in the field; the next default skips a name taken.
+    rightClick(f.at(9.9, 78));
+    pick("Add marker here…");
+    REQUIRE(f.root->find("ruler-marker-name"));
+    CHECK(f.root->find("ruler-marker-name")->valueText() == "Marker 2");
+    f.submit("Bridge");
+    REQUIRE(f.app->head().markers.size() == 2);
+    bool bridge = false;
+    for (const auto& e : f.app->head().markers)
+        bridge = bridge || (e.value->name == "Bridge" && e.value->pos == 10.0);
+    CHECK(bridge);
+    CHECK(f.history() == ++n);
+    // Add region here…: four bars from the bar under the pointer.
+    rightClick(f.at(6.1, 41));
+    pick("Add region here…");
+    REQUIRE(f.root->find("ruler-region-name"));
+    CHECK(f.root->find("ruler-region-name")->valueText() == "Region 1");
+    f.submit("Verse");
+    REQUIRE(f.app->head().regions.size() == 1);
+    {
+        const auto& rg = *f.app->head().regions.begin()->value;
+        CHECK(rg.name == "Verse");
+        CHECK(rg.start == doctest::Approx(4.0));  // bar 2
+        CHECK(rg.end == doctest::Approx(20.0));   // bar 6
+    }
+    CHECK(f.commands.back() == "region.add");
+    CHECK(f.history() == ++n);
+    // Inside the loop range, over the loop range.
+    f.loop(16, 20, false);
+    n = f.history();
+    rightClick(f.at(17.3, 55));
+    pick("Add region here…");
+    f.submit("Hook");
+    REQUIRE(f.app->head().regions.size() == 2);
+    bool hook = false;
+    for (const auto& e : f.app->head().regions)
+        hook = hook || (e.value->name == "Hook" && e.value->start == 16.0 && e.value->end == 20.0);
+    CHECK(hook);
+    CHECK(f.history() == ++n);
+    // On a region or a marker: its own rows first, then the creation rows.
+    rightClick(f.at(17.3, 64));
+    CHECK(menuRows() == std::vector<std::string>{"Rename region…", "Delete region",
+                                                 "Capture as scene", "", "Add chord here…",
+                                                 "Key change here…", "Add region here…",
+                                                 "Add marker here…"});
+    f.root->closePopups();
+    rightClick(f.at(10.1, 78));
+    CHECK(menuRows() == std::vector<std::string>{"Rename marker…", "Delete marker", "",
+                                                 "Add chord here…", "Key change here…",
+                                                 "Add region here…", "Add marker here…"});
+    pick("Delete marker");
+    CHECK(f.app->head().markers.size() == 1);
+    CHECK(f.history() == ++n);
+    // Add chord here… from the marker row while the chord row is hidden:
+    // the chord field at the grid beat; the row then shows.
+    rightClick(f.at(12.1, 78));
+    pick("Add chord here…");
+    REQUIRE(f.root->find("chord-field"));
+    f.submit("Am7");
+    bool chord = false;
+    for (const auto& e : f.app->head().context)
+        chord = chord || (e.value->type == model::ContextType::Chord && e.value->beat == 12.0 &&
+                          e.value->symbol == "Am7");
+    CHECK(chord);
+    CHECK(f.history() == ++n);
+    REQUIRE(f.view->chordRowShown());
+    // With the chord row shown, the region row (64), the chord row's empty
+    // space (81) and the marker row (now 96) offer the same rows.
+    for (const float y : {64.0f, 81.0f, 96.0f}) {
+        INFO("row y " << y);
+        rightClick(f.at(2.1, y));
+        CHECK(menuRows() == create);
+        f.root->closePopups();
+    }
+    // Key change here… from the region row: key.set at the grid beat.
+    rightClick(f.at(2.1, 64));
+    pick("Key change here…");
+    REQUIRE(f.root->find("ruler-key"));
+    f.submit("D dorian");
+    bool key = false;
+    for (const auto& e : f.app->head().context)
+        key = key || (e.value->type == model::ContextType::Key && e.value->beat == 2.0 &&
+                      e.value->tonic == "D");
+    CHECK(key);
+    CHECK(f.history() == ++n);
     CHECK(f.errors.empty());
 }

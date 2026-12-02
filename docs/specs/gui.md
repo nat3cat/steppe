@@ -952,10 +952,11 @@ with the chord there. A drag on a chord's start or name moves it (`chord.set
 {at, to}`, one undo step; snapped to the grid, freed by the mouse map's
 `ruler.marker` modifiers); with Alt the chord stays and a copy lands where
 it is dropped (`chord.set {at, symbol}`), the original drawn beside the copy
-while held. A right-click on a chord offers Edit chord…,
-Delete chord (`chord.remove`) and Key change here… at its beat; elsewhere in
-a cell, Add chord here…, No chord from here (`chord.set` with an empty
-symbol) and Key change here… at the grid beat.
+while held. A right-click on a chord offers Edit chord… and
+Delete chord (`chord.remove`), and its creation rows' Key change here… is at
+the chord's beat; elsewhere in a cell, the creation rows add No chord from
+here (`chord.set` with an empty symbol) after Add chord here… (see **The
+annotation menu**).
 
 **Key changes** (ADR-0095) sit in the meter half of the tempo row, in quiet
 ink: "F major", "Eb harmonic minor", written with a trailing "?" when this
@@ -970,13 +971,28 @@ double-click on a key's label opens a field with its words: a tonic and a scale 
 "F# dorian"; the scale's spaces are its underscores), Enter runs `key.set` at
 its beat, and text that is not a key is a `key.text` message with the field
 kept. A right-click on a key's label offers Change key… and Delete key change
-(`key.remove`); elsewhere in the meter half, Key change here… opens the field
-at the grid beat under the pointer, filled with the key that holds there (C
-major when none). A double-click elsewhere in the meter half edits or adds a
+(`key.remove`); elsewhere, the annotation menu's Key change here… opens the
+field at the grid beat under the pointer, filled with the key that holds
+there (C major when none). A double-click elsewhere in the meter half edits or adds a
 meter change as before. A press on a key's label and a drag moves it to
 another beat on the grid (Shift: free), keeping its key (`key.set {at, to}`,
 one undo step); the key is drawn in the focus colour where it would land
 while held.
+
+**The annotation menu.** A right-click anywhere in the rows below the bars
+and time rows (tempo and meter/key, regions, chords when shown, markers),
+on an object or on empty space, opens one menu (`ruler.menu`): first what
+the pointer is on (a tempo point, a meter or key change, a chord, a region
+or a marker, as below), then, under a rule, what can start there, at the
+grid beat under the pointer: **Add chord here…** (the chord field; left out
+on a chord's name, whose Edit chord… is the same), **Key change here…**
+(left out on a key's label), **Add region here…** and **Add marker
+here…**. These are the same whether the chord row is shown or not. The
+last two open a name field at the pointer, filled with the next free
+"Region n" / "Marker n" and selected, so Return alone adds it; Enter runs
+`region.add` over the loop range when the pointer is inside it, else over
+four bars from the bar under the pointer, or `marker.add` at the grid beat
+(one undo step each; an empty name adds it unnamed).
 
 **Regions and sections.** A right-click on a region offers Rename region…
 and Delete region, and on a section (a region with `section` set, as
