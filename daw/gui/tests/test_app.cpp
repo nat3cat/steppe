@@ -1194,6 +1194,54 @@ TEST_CASE("the status line shows a recording's warnings, whoever stopped it") {
     a.root->setContent(std::make_unique<ui::Node>("detached"));
 }
 
+// A note is transient: it goes after Shell::kNoteLife, and when another project opens (a
+// launcher refusal once stayed on screen until the app was restarted).
+TEST_CASE("the status line's note goes after a while and with its project") {
+    App a;
+    REQUIRE(a.ok);
+    peaks::PeakService peaks(a.dir / "cache", [](std::function<void()> f) { f(); });
+    gui::MeterFeed meters;
+    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
+    // The shell's own clock, stepped by hand (no real time decides this test).
+    std::chrono::steady_clock::time_point now{std::chrono::hours(1)};
+    shell.clock = [&] { return now; };
+    a.root->setContent(shell.build(*a.root, *a.actions));
+    auto status = [&] {
+        shell.sync();
+        a.root->frame(false);
+        const auto* node = a.root->find("status");
+        REQUIRE(node);
+        return node->valueText();
+    };
+    const char* refusal = "Clip launcher: 3 items need 3 scenes from Scene 1, and there is 1";
+    shell.setStatus(refusal);
+    CHECK(status().find(refusal) != std::string::npos);
+    REQUIRE(shell.nextDeadline());  // the app wakes to clear it
+    CHECK(*shell.nextDeadline() == now + gui::Shell::kNoteLife);
+    // Still there just before its life ends, gone at its end.
+    now += gui::Shell::kNoteLife - std::chrono::milliseconds(1);
+    CHECK(status().find(refusal) != std::string::npos);
+    now += std::chrono::milliseconds(1);
+    CHECK(status().find(refusal) == std::string::npos);
+    CHECK(shell.statusNote().empty());
+    CHECK_FALSE(shell.nextDeadline());
+    // A newer note lives its own full life.
+    shell.setStatus("first");
+    now += std::chrono::seconds(5);
+    shell.setStatus("second");
+    now += std::chrono::seconds(5);
+    CHECK(status().find("second") != std::string::npos);
+    // Another project: the note goes at once, whatever its age.
+    REQUIRE(a.dispatcher->execute(
+        {"project.new", json::Value::object(), {cmd::Origin::Type::Ui, "gui", {}}}));
+    CHECK(status().find("second") == std::string::npos);
+    CHECK(shell.statusNote().empty());
+    // One said once the new project is open (a load's own note) stays.
+    shell.setStatus("opened");
+    CHECK(status().find("opened") != std::string::npos);
+    a.root->setContent(std::make_unique<ui::Node>("detached"));
+}
+
 TEST_CASE("file actions: changed versions and branches renew the discard decision") {
     App a;
     REQUIRE(a.ok);

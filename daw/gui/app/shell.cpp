@@ -83,6 +83,8 @@ void Shell::engineEvents(const std::vector<std::pair<std::string, json::Value>>&
 void Shell::setStatus(const std::string& text) {
     // No id reaches the user: each is said by name (views::objectNames).
     editStatus_ = views::objectNames(app_.head(), text);
+    noteAt_ = clock();
+    noteGeneration_ = app_.projectGeneration();
     ++noteSerial_;
     if (counts_) counts_->setText(editStatus_);
 }
@@ -438,6 +440,11 @@ void Shell::sync(bool event) {
         counts_->setText(countsText(s));
         arrange_->show(s, changes, projectGeneration_);
     }
+    // A note is transient: it goes after kNoteLife, and with the project
+    // it was said on (a note said while the next one opened stays).
+    if (!editStatus_.empty() &&
+        (app_.projectGeneration() != noteGeneration_ || clock() - noteAt_ >= kNoteLife))
+        editStatus_.clear();
     // A named control under the pointer is said in the note's place, until
     // the pointer leaves it or a newer note arrives.
     if (const ui::Hint hint = root_ ? root_->hint() : ui::Hint{}; hint != hovered_) {
@@ -529,7 +536,12 @@ void RefusalWatch::update(const engine::EngineApp& app, views::ArrangeView& view
 }
 
 std::optional<std::chrono::steady_clock::time_point> Shell::nextDeadline() const {
-    return transport_ ? transport_->nextDeadline() : std::nullopt;
+    auto next = transport_ ? transport_->nextDeadline() : std::nullopt;
+    if (!editStatus_.empty()) {  // the pass that clears the note
+        const auto expiry = noteAt_ + kNoteLife;
+        next = next ? std::min(*next, expiry) : expiry;
+    }
+    return next;
 }
 
 json::Value Shell::saveTransportLayout() const {

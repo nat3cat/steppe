@@ -5,6 +5,7 @@
 // selection (UiState), commands (the bus, Origin::Ui) and the meter feed.
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -75,8 +76,14 @@ class Shell {
     void setStatus(const std::string& text);
     // The note setStatus last set: the status line shows it after the track
     // counts unless a control is named under the pointer or audio is being
-    // prepared (then once that ends).
+    // prepared (then once that ends). It goes (sync) kNoteLife after it was
+    // set, and at once when another project is opened or made.
     const std::string& statusNote() const { return editStatus_; }
+    static constexpr std::chrono::seconds kNoteLife{8};
+    // The time a note is set and aged by (a test passes its own clock).
+    std::function<std::chrono::steady_clock::time_point()> clock = [] {
+        return std::chrono::steady_clock::now();
+    };
     // The device's record inputs (the shape of `engine.inputs`: running, audio
     // [{channel, port}], midi [names]). The app passes the engine's; a test
     // passes a stub. Empty: the shell asks the bus.
@@ -180,6 +187,8 @@ class Shell {
     std::string hoverName() const;
     ui::Hint hovered_;
     std::uint64_t noteSerial_ = 0, hoveredAtNote_ = 0;
+    std::chrono::steady_clock::time_point noteAt_{};  // when editStatus_ was set
+    std::uint64_t noteGeneration_ = 0;                // the project it was set on
     std::uint64_t shownVersion_ = ~std::uint64_t{0};
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
     ui::Label* counts_ = nullptr;

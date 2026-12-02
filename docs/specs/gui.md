@@ -630,8 +630,11 @@ number. Then a note: "Preparing audio…", a preparation error, or the last
 message a view or an action reported. An action that fails (`AppActions`'
 `onError`: a menu entry, a key, a toolbar or transport button, an inspector
 field) puts its message there, and on stderr as before; the message stays
-until the next one. So does a refused edit from the track panel and its
-menus (strip controls, the envelope, input and output menus), a plug-in
+until the next one, for at most 8 seconds (`Shell::kNoteLife`), and goes at
+once when another project is opened or made (a note said while it opens,
+such as a safe-load's, stays). So does a refused edit from the track
+panel and its menus (strip controls, the envelope, input and output
+menus), a plug-in
 window, or a timeline gesture (an item drag, an envelope point, the item and
 take menus): `Shell::onError`, which defaults to the status line, and the
 item gestures' `onError`, which the shell routes to it.
