@@ -1,5 +1,5 @@
 ---@meta
--- Steppe 0.7.0 scripting reference, generated from the command registry.
+-- Steppe 0.7.1 scripting reference, generated from the command registry.
 -- Do not edit: `<slug>-engine registry --lua` writes it, tools/gen/update-generated.sh regenerates it.
 -- Successful replies can include .warnings: command warnings then {code,message,path}
 -- (and reason, where the code names its causes)
