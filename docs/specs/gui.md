@@ -3787,7 +3787,9 @@ same heights, scroll and colours.
   active take's chain, which plays when the clip does; `FxWindow::openTake`
   opens a clip's take on the clip's track), Delete (the selection, one undo
   step). A right-click on an unselected clip selects it first. A row that
-  opens a second menu ends in "…", as elsewhere.
+  opens a second menu ends in "…", as elsewhere. The clip and scene menus,
+  their Colour… and Quantize… menus and the Rename field open at the
+  pointer, as the track and item menus do, never in the window's centre.
 - **Delete** removes the selected clips (`clip.remove`), one undo step,
   while a cell was clicked last, as Delete takes points after a lane click
   (§4.3; `UiState::clipsFocused`, set by a clip or cell click and cleared

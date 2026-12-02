@@ -573,6 +573,62 @@ TEST_CASE("launcher: the header's buttons, scene ▶, rename, move, + and the sc
     CHECK(f.errors.empty());
 }
 
+TEST_CASE("launcher: the scene and clip menus, their second menus and Rename open at the pointer") {
+    LauncherFixture f;
+    f.song();
+    views::LauncherHeader& header = f.view->launcherHeader();
+    views::LauncherPane& pane = f.view->launcherPane();
+    // The popup holding `id` touches the pointer: its left edge at the
+    // click, its top just below it or its bottom just above (never the
+    // window's centre, where a right-click once put them).
+    auto atPointer = [&](const char* id, ui::Point at) {
+        f.root->frame(false);
+        const ui::Node* content = f.root->find(id);
+        INFO(std::string(id));
+        REQUIRE(content);
+        const ui::Rect b = content->bounds();
+        INFO(id << " at " << b.x << "," << b.y << " " << b.w << "x" << b.h << ", pointer " << at.x
+                << "," << at.y);
+        CHECK(std::abs(b.x - at.x) <= 4);
+        CHECK((std::abs(b.y - at.y) <= 6 || std::abs(b.bottom() - at.y) <= 6));
+    };
+    auto run = [&](const char* menu, std::size_t row) {
+        const ui::Node* m = f.root->find(menu);
+        REQUIRE(m);
+        ui::menuItems(*m)[row].run();
+    };
+    // A scene's menu, its Colour… and Rename…, at a scene on the right.
+    const ui::Rect last = header.sceneRect(2);
+    const ui::Point scene{last.x + 30, last.y + last.h / 2};
+    f.click(scene, 0, 1, 3);
+    atPointer("launcher.scene.menu", scene);
+    run("launcher.scene.menu", 1);
+    atPointer("launcher.scene.color", scene);
+    f.root->closePopups();
+    f.click(scene, 0, 1, 3);
+    run("launcher.scene.menu", 0);
+    atPointer("launcher-name", scene);
+    f.root->closePopups();
+    // A clip's menu, its Colour…, Quantize… and Rename….
+    const std::size_t drums = f.row("tr_1");
+    // Intro's (the first column's) drum clip.
+    const ui::Point clip = centre(views::LauncherPane::bodyRect(pane.cellRect(drums, 0)));
+    f.click(clip, 0, 1, 3);
+    atPointer("launcher.clip.menu", clip);
+    run("launcher.clip.menu", 1);
+    atPointer("launcher.clip.color", clip);
+    f.root->closePopups();
+    f.click(clip, 0, 1, 3);
+    run("launcher.clip.menu", 5);
+    atPointer("launcher.clip.quantize", clip);
+    f.root->closePopups();
+    f.click(clip, 0, 1, 3);
+    run("launcher.clip.menu", 0);
+    atPointer("launcher-name", clip);
+    f.root->closePopups();
+    CHECK(f.errors.empty());
+}
+
 TEST_CASE(
     "launcher: a clip drags onto the timeline as an item; an item into an empty cell as a clip") {
     LauncherFixture f;

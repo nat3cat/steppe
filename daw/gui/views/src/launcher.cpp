@@ -1260,6 +1260,8 @@ void LauncherPane::openClipMenu(model::Id clip, ui::Point at) {
     const model::Clip* c = s.clips.find(clip);
     if (!root() || !c) return;
     ui::Root* r = root();
+    // At the pointer, as the track and item menus open: the menu, its
+    // Colour… and Quantize… menus and the Rename field (gui.md §4.15).
     const ui::Rect anchor{at.x, at.y, 1, 1};
     auto set = [this, clip](const char* field, json::Value value) {
         json::Value args = json::Value::object();
@@ -1275,7 +1277,7 @@ void LauncherPane::openClipMenu(model::Id clip, ui::Point at) {
                          });
                          r->openPopup(ui::makeMenu("launcher.clip.color", std::move(rows),
                                                    [r] { r->closePopup(); }),
-                                      anchor, ui::Placement::Center);
+                                      anchor);
                      }});
     items.push_back({"", "", {}, true, true});
     for (const auto& [label, mode] : {std::pair{"Mode: Loop", model::ClipMode::Loop},
@@ -1314,7 +1316,7 @@ void LauncherPane::openClipMenu(model::Id clip, ui::Point at) {
              }
              r->openPopup(
                  ui::makeMenu("launcher.clip.quantize", std::move(rows), [r] { r->closePopup(); }),
-                 anchor, ui::Placement::Center);
+                 anchor);
          }});
     items.push_back({"", "", {}, true, true});
     items.push_back({"Duplicate", "", [this, clip] {
@@ -1368,7 +1370,7 @@ void LauncherPane::openClipMenu(model::Id clip, ui::Point at) {
                          }
                      }});
     r->openPopup(ui::makeMenu("launcher.clip.menu", std::move(items), [r] { r->closePopup(); }),
-                 anchor, ui::Placement::Center);
+                 anchor);
 }
 
 ui::Cursor LauncherPane::cursorAt(ui::Point p) const {
@@ -1925,6 +1927,8 @@ void LauncherHeader::openSceneMenu(model::Id scene, ui::Point at) {
     const model::Scene* sc = view_.session().scenes.find(scene);
     if (!root() || !sc) return;
     ui::Root* r = root();
+    // At the pointer, as the track and item menus open: the menu, its
+    // Colour… and Quantize… menus and the Rename field (gui.md §4.15).
     const ui::Rect anchor{at.x, at.y, 1, 1};
     std::vector<ui::MenuItem> items;
     items.push_back({"Rename\u2026", "", [this, scene, at] { renameScene(scene, at); }});
@@ -1938,7 +1942,7 @@ void LauncherHeader::openSceneMenu(model::Id scene, ui::Point at) {
                              });
                          r->openPopup(ui::makeMenu("launcher.scene.color", std::move(rows),
                                                    [r] { r->closePopup(); }),
-                                      anchor, ui::Placement::Center);
+                                      anchor);
                      }});
     // Laid on the timeline for its longest clip's whole bars: from the
     // first bar line at or after the playhead, or after the arrangement.
@@ -1974,7 +1978,7 @@ void LauncherHeader::openSceneMenu(model::Id scene, ui::Point at) {
                          (void)view_.runLauncher("scene.remove", std::move(args));
                      }});
     r->openPopup(ui::makeMenu("launcher.scene.menu", std::move(items), [r] { r->closePopup(); }),
-                 anchor, ui::Placement::Center);
+                 anchor);
 }
 
 }  // namespace supple::views
