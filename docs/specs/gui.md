@@ -673,7 +673,7 @@ or the app is in the background; that path follows an explicit user action.
 X11 supplements the activation request with
 an input-focus handoff only when SDL and the X server agree that one of this
 app's windows already owns focus; Cocoa/Windows use SDL's native activation.
-Theme/palette switches repaint all roots. Each visible root paints only on
+Theme and accent switches repaint all roots. Each visible root paints only on
 damage/animation, with its context forcibly rebound after plugin editor calls; hidden roots do not
 paint. `--snapshot out.png` also writes `out.fx.png` and `out.routing.png`
 for open floating panels, using their own GL readback.
@@ -4409,12 +4409,20 @@ Steppe's own character, not a REAPER clone or a generic dark theme
 - **Material:** paper and ink — warm neutral grounds (light: off-white
   paper; dark: deep warm graphite, not blue-black), ink text, fine ruled lines
   for grids (the quire: gathered, ruled sheets). **Dark is the default.**
-- **Two palettes, one accent each:** *warm* (an orange ink; the default) and
-  *ink* (blue). The palette sets the accent, focus and selection; everything
-  else is shared. View > switch light / dark and View > switch warm / ink
-  palette apply at once and are saved in `<config>/<slug>/appearance.json`;
-  `--theme` and `--palette` override them for one run. `--theme` also takes
-  a `supple.theme/1.0` file whose `colors` override tokens by name; the
+- **One accent, the user's pick:** View > Accent color… (`ui.theme.accent`)
+  opens a swatch menu of nine accents — tangerine (the default), lime, mint,
+  cyan, cobalt, indigo, magenta, rose and silver — the current one checked.
+  The accent sets the accent, focus and selection tokens, each hand-set for
+  the dark and the light theme; everything else is shared. No accent is a
+  track colour in either theme (a test holds every accent and focus at least
+  15 steps of 8-bit RGB from each), so the playhead and focus ring read over
+  an item of any colour. View > switch light / dark and a picked accent
+  apply at once and are saved in `<config>/<slug>/appearance.json`
+  (`supple.appearance/1.0`: `mode`, `accent`; a file's older `palette` reads
+  `warm` as tangerine and `ink` as cobalt, and an unknown name keeps the
+  default). `--theme` and `--accent NAME` override them for one run; a
+  saved menu layout's old `ui.theme.palette` entry becomes the picker.
+  `--theme` also takes a `supple.theme/1.0` file whose `colors` override tokens by name; the
   meter's overload red is `meter-clip` (a file's older `clip` key still sets
   it), and `playing`, the meter's green, marks what is sounding now (a
   launched clip).
@@ -4425,7 +4433,7 @@ Steppe's own character, not a REAPER clone or a generic dark theme
   not the usual one: none for a channel, lines joining into one for a buss,
   the same ending at a bar for a master (§4.2). No box, bar or colour says
   the type there: colour on a row or a strip is the track's own. The type
-  colours (Channel blue, Buss amber, Master red, in every palette) remain
+  colours (Channel blue, Buss amber, Master red, whatever the accent) remain
   on the routing matrix's marks, where masters carry a heavier spine, and
   as the colour of an uncoloured track's items. In the mixer a master looks
   like every other strip and sits pinned at its right edge. (Busses' double

@@ -420,7 +420,7 @@ TEST_CASE("rack window: a patch draws its faces, cables and modulation") {
 }
 
 TEST_CASE("rack window: the light theme") {
-    Fixture f(ui::Theme::light(ui::Palette::Warm));
+    Fixture f(ui::Theme::light());
     if (!f.ok) return;
     Patch p(f);
     f.racks->open();

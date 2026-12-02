@@ -339,6 +339,16 @@ name. Where an item fades in or out, the faded part is shaded and the fade's
 curve is drawn over it. A selected item is brighter and has an outline in the
 accent colour.
 
+### Light, dark and the accent colour
+
+Steppe starts dark. **View > Switch light / dark** changes to the light
+theme, cream paper with dark ink, and back. **View > Accent color…** picks
+the colour of the playhead, the focus outline and selections from nine:
+tangerine (the default), lime, mint, cyan, cobalt, indigo, magenta, rose
+and silver. None of them is one of the track colours, so the playhead
+stays visible over items of any colour. Both choices apply at once and are
+remembered (in `appearance.json` with your other settings).
+
 ### A track's buttons
 
 A track has the same buttons in the same order in the track list and on its

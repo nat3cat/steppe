@@ -656,6 +656,20 @@ TEST_CASE("a saved layout gains defaults added since, in their place, but not on
           std::vector<std::string>{"ui.mixer", "ui.routing", "ui.history"});
     CHECK(layout->toolbar ==
           std::vector<std::string>{"history.undo", "track.add:channel", "ui.actions"});
+    // The warm / ink switch became the accent picker: it takes the old
+    // entry's place, once, in the menus and the toolbar.
+    const auto palette = a.dir / "palette.json";
+    REQUIRE(writeFileAtomic(palette, R"({"schema":"supple.menus/1.0","menus":[{"title":"View",
+        "items":["ui.mixer","ui.theme.palette","ui.theme.mode"]}],
+        "toolbar":["ui.theme.palette"],"known":["ui.mixer","ui.theme.palette","ui.theme.mode"]})"));
+    layout = gui::ChromeLayout::load(palette);
+    REQUIRE(layout);
+    const auto& view = layout->menus.front().items;
+    CHECK(std::count(view.begin(), view.end(), "ui.theme.accent") == 1);
+    CHECK(std::find(view.begin(), view.end(), "ui.theme.palette") == view.end());
+    CHECK(std::find(view.begin(), view.end(), "ui.theme.accent") <
+          std::find(view.begin(), view.end(), "ui.theme.mode"));  // where the user put it
+    CHECK(std::count(layout->toolbar.begin(), layout->toolbar.end(), "ui.theme.accent") == 1);
 }
 
 TEST_CASE("the toolbar and menus are edited in the app and saved (gap log #37)") {
@@ -868,30 +882,54 @@ TEST_CASE("hidden docks release their own focus and preserve focus elsewhere") {
     CHECK_FALSE(rename->visible);
 }
 
-TEST_CASE("the appearance: warm and dark by default, saved and read back, palettes differ") {
+TEST_CASE("the appearance: tangerine and dark by default, saved and read back, old palettes") {
     const auto dir = std::filesystem::temp_directory_path() /
                      ("supple-appearance-" + std::to_string(testProcessId()));
     const auto file = dir / "appearance.json";
     gui::Appearance look = gui::Appearance::load(file);  // missing: the defaults
     CHECK(look.dark);
-    CHECK(look.palette == ui::Palette::Warm);
-    CHECK(look.theme().name() == "dark-warm");
+    CHECK(look.accent == ui::Accent::Tangerine);
+    CHECK(look.theme().name() == "dark");
+    CHECK(look.theme().color("accent") == ui::Color::hex(0xe08a3c));
     look.dark = false;
-    look.palette = ui::Palette::Ink;
+    look.accent = ui::Accent::Mint;
     REQUIRE(look.save(file));
     const gui::Appearance read = gui::Appearance::load(file);
     CHECK_FALSE(read.dark);
-    CHECK(read.palette == ui::Palette::Ink);
+    CHECK(read.accent == ui::Accent::Mint);
     CHECK(read.theme().name() == "light");
-    // Warm swaps the accent family; strip types and track colours stay.
-    const ui::Theme warm = ui::Theme::dark(ui::Palette::Warm), ink = ui::Theme::dark();
-    CHECK_FALSE(warm.color("accent") == ink.color("accent"));
-    CHECK(warm.color("accent").r > warm.color("accent").b);  // orange
-    CHECK(warm.color("channel") == ink.color("channel"));
-    CHECK(warm.trackColor("teal") == ink.trackColor("teal"));
-    CHECK(warm.trackColor("#102030") == ui::Color::hex(0x102030));
-    CHECK_FALSE(warm.trackColor("pink"));
-    CHECK_FALSE(warm.trackColor(""));
+    CHECK(read.theme().color("accent") == ui::Theme::light(ui::Accent::Mint).color("accent"));
+    auto bytes = readFile(file);
+    REQUIRE(bytes);
+    const std::string text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+    const auto saved = json::parse(text);
+    REQUIRE(saved);
+    REQUIRE(saved->find("accent"));
+    CHECK(saved->find("accent")->asString() == "mint");
+    CHECK_FALSE(saved->find("palette"));
+    // A file from before the accent picker: warm was tangerine, ink a blue;
+    // an unknown name or a wrong type keeps the default.
+    auto readBack = [&](const std::string& body) {
+        REQUIRE(writeFileAtomic(file, body));
+        return gui::Appearance::load(file);
+    };
+    CHECK(readBack(R"({"schema":"supple.appearance/1.0","mode":"dark","palette":"warm"})").accent ==
+          ui::Accent::Tangerine);
+    CHECK(readBack(R"({"schema":"supple.appearance/1.0","mode":"light","palette":"ink"})").accent ==
+          ui::Accent::Cobalt);
+    CHECK(
+        readBack(R"({"schema":"supple.appearance/1.0","accent":"puce","palette":"ink"})").accent ==
+        ui::Accent::Tangerine);
+    CHECK(readBack(R"({"schema":"supple.appearance/1.0","accent":7})").accent ==
+          ui::Accent::Tangerine);
+    // The accent swaps the accent family; strip types and track colours stay.
+    const ui::Theme rose = ui::Theme::dark(ui::Accent::Rose), base = ui::Theme::dark();
+    CHECK_FALSE(rose.color("accent") == base.color("accent"));
+    CHECK(rose.color("channel") == base.color("channel"));
+    CHECK(rose.trackColor("teal") == base.trackColor("teal"));
+    CHECK(rose.trackColor("#102030") == ui::Color::hex(0x102030));
+    CHECK_FALSE(rose.trackColor("pink"));
+    CHECK_FALSE(rose.trackColor(""));
     std::filesystem::remove_all(dir);
 }
 

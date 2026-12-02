@@ -143,8 +143,7 @@ ChromeLayout ChromeLayout::defaults() {
         {"View",
          {"ui.actions", "ui.mixer", "ui.routing", "ui.rack", "ui.inspector", "ui.browser",
           "ui.history", "ui.sidebar", "-", "ui.view.chords", "ui.clips", "-", "ui.theme.mode",
-          "ui.theme.palette", "-", "ui.screenset.save", "ui.screenset.load",
-          "ui.screenset.delete"}},
+          "ui.theme.accent", "-", "ui.screenset.save", "ui.screenset.load", "ui.screenset.delete"}},
         // Adding strips and templates only: a track's own edits are in its
         // right-click menu (track_menu.cpp), and no entry is in both.
         {"Track",
@@ -260,6 +259,13 @@ Result<ChromeLayout> ChromeLayout::load(const std::filesystem::path& file) {
         if (!ids) return std::move(ids).error();
         l.toolbar = std::move(*ids);
     }
+    // The warm / ink palette switch became the accent colour picker: an
+    // older file keeps the entry where the user put it.
+    for (Menu& m : l.menus)
+        std::replace(m.items.begin(), m.items.end(), std::string("ui.theme.palette"),
+                     std::string("ui.theme.accent"));
+    std::replace(l.toolbar.begin(), l.toolbar.end(), std::string("ui.theme.palette"),
+                 std::string("ui.theme.accent"));
     // Defaults added since the file was saved take their default places.
     std::set<std::string, std::less<>> known;
     if (const json::Value* k = doc->find("known"); k && k->isArray()) {

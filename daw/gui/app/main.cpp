@@ -13,8 +13,8 @@
 //          [--bench] [--no-socket] [--instance NAME] [--socket PATH]
 //          [--workdir DIR] [--plugin-path P]... [--generate N] [--script]
 //          [--idle SECONDS] [--view START_SECONDS,PIXELS_PER_SECOND]
-//          [--audio jack|portaudio|dummy|none] [--dummy-midi] [--theme dark|light|FILE] [--palette
-//          warm|ink] (without --audio, interactive runs start the device saved in Preferences)
+//          [--audio jack|portaudio|dummy|none] [--dummy-midi] [--theme dark|light|FILE] [--accent
+//          NAME] (without --audio, interactive runs start the device saved in Preferences)
 //          [--action ID]...
 #include <SDL3/SDL.h>
 #if defined(_WIN32)
@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -78,6 +79,7 @@
 #include "supple/product.h"
 #include "supple/rpc/model_loop.h"
 #include "supple/rpc/protocol.h"
+#include "supple/ui/popup.h"
 #include "supple/ui/root.h"
 #include "supple/views/launcher.h"
 #include "supple/views/modulation_words.h"
@@ -103,8 +105,8 @@ struct Options {
     double viewStart = -1, viewPps = 0;  // initial lanes viewport
     std::string audio;                   // jack | portaudio | dummy | none; native default: dummy
     // Override the saved appearance for this run (not saved): dark | light | a
-    // supple.theme/1.0 file, and warm | ink.
-    std::string theme, palette;
+    // supple.theme/1.0 file, and an accent's name (ui::accentFrom).
+    std::string theme, accent;
     // Run in order once the project and its UI state are loaded: an action id,
     // optionally followed by a space and a JSON object of its prompted inputs.
     std::vector<std::string> actions;
@@ -138,8 +140,8 @@ int usage() {
                  "       [--workdir DIR] [--plugin-path P]... [--generate N] [--script]\n"
                  "       [--idle SECONDS] [--view START_SECONDS,PIXELS_PER_SECOND]\n"
                  "       [--audio jack|portaudio|dummy|none] [--dummy-midi] [--theme "
-                 "dark|light|FILE] [--palette "
-                 "warm|ink]\n"
+                 "dark|light|FILE] [--accent "
+                 "NAME]\n"
                  "       [--action ID]...\n",
                  std::string(product::kSlug).c_str());
     return 2;
@@ -173,10 +175,10 @@ bool parse(int argc, char** argv, Options& o) {
             const char* v = value();
             if (!v) return false;
             o.theme = v;
-        } else if (a == "--palette") {
+        } else if (a == "--accent") {
             const char* v = value();
-            if (!v || !ui::paletteFrom(v)) return false;
-            o.palette = v;
+            if (!v || !ui::accentFrom(v)) return false;
+            o.accent = v;
         } else if (a == "--view") {
             const char* v = value();
             if (!v || std::sscanf(v, "%lf,%lf", &o.viewStart, &o.viewPps) != 2) return false;
@@ -223,7 +225,7 @@ bool parse(int argc, char** argv, Options& o) {
     return o.width > 0 && o.height > 0;
 }
 
-// --theme / --palette over the saved appearance: dark or light, or a
+// --theme / --accent over the saved appearance: dark or light, or a
 // supple.theme/1.0 file of overrides ("base": "light" starts from light).
 Result<ui::Theme> loadTheme(const std::string& spec, gui::Appearance& look) {
     if (spec == "dark" || spec == "light") look.dark = spec == "dark";
@@ -423,7 +425,7 @@ int frontendMain(int argc, char** argv) {
     peaks.onReady = [&](const std::string&) { shell.arrange()->lanes().invalidate(); };
     const fs::path appearanceFile = gui::Appearance::defaultFile(product::kSlug);
     gui::Appearance look = gui::Appearance::load(appearanceFile);
-    if (!o.palette.empty()) look.palette = *ui::paletteFrom(o.palette);
+    if (!o.accent.empty()) look.accent = *ui::accentFrom(o.accent);
     auto theme = loadTheme(o.theme, look);
     if (!theme) {
         std::fprintf(stderr, "theme: %s\n", theme.error().toString().c_str());
@@ -478,9 +480,26 @@ int frontendMain(int argc, char** argv) {
         look.dark = !look.dark;
         applyLook();
     });
-    appActions.addUi("ui.theme.palette", "View: switch warm / ink palette", [&] {
-        look.palette = look.palette == ui::Palette::Warm ? ui::Palette::Ink : ui::Palette::Warm;
-        applyLook();
+    // The accent picker: a swatch per accent, in this mode's tones, the
+    // current one checked; a pick repaints and is saved at once.
+    appActions.addUi("ui.theme.accent", "View: accent color…", [&] {
+        std::vector<ui::MenuItem> items;
+        for (const ui::Accent accent : ui::accents()) {
+            ui::MenuItem m;
+            m.label = std::string(ui::accentName(accent));
+            m.label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(m.label[0])));
+            m.checked = accent == look.accent;
+            m.swatch =
+                (look.dark ? ui::Theme::dark(accent) : ui::Theme::light(accent)).color("accent");
+            m.run = [&look, &applyLook, accent] {
+                look.accent = accent;
+                applyLook();
+            };
+            items.push_back(std::move(m));
+        }
+        root.openPopup(
+            ui::makeMenu("theme.accent", std::move(items), [&root] { root.closePopup(); }), {},
+            ui::Placement::Center);
     });
     gui::PluginWindows pluginWindows(**platform, **app, [p = platform->get()] { p->wake(); });
     pluginWindows.setModelWake(loop.waitable());

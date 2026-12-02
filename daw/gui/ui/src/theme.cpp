@@ -4,6 +4,7 @@
 
 #include <charconv>
 #include <cmath>
+#include <iterator>
 #include <limits>
 
 #include "supple/json/pointer.h"
@@ -19,17 +20,64 @@ std::optional<Color> parseColor(std::string_view text) {
     return Color::hex(rgb);
 }
 
-std::string_view paletteName(Palette palette) { return palette == Palette::Warm ? "warm" : "ink"; }
+namespace {
 
-std::optional<Palette> paletteFrom(std::string_view name) {
-    if (name == "warm") return Palette::Warm;
-    if (name == "ink") return Palette::Ink;
+// One accent's tones: the accent itself, the focus ring and the selection
+// wash, in the dark theme and then the light one.
+struct AccentTones {
+    Accent accent;
+    std::string_view name;
+    std::uint32_t dark[3], light[3];
+};
+
+constexpr AccentTones kAccents[] = {
+    {Accent::Tangerine,
+     "tangerine",
+     {0xe08a3c, 0xf0a35c, 0x4a3525},
+     {0xb4601e, 0xb4601e, 0xe8cbb0}},
+    {Accent::Lime, "lime", {0xb4d94a, 0xcbe878, 0x3a4420}, {0x6a8a12, 0x6a8a12, 0xd4dea8}},
+    {Accent::Mint, "mint", {0x4fcf94, 0x82e0b4, 0x1f4535}, {0x17935a, 0x17935a, 0xb8dcc6}},
+    {Accent::Cyan, "cyan", {0x3fbfdc, 0x78d4ea, 0x1c4450}, {0x0b83a8, 0x0b83a8, 0xb4d8e2}},
+    {Accent::Cobalt, "cobalt", {0x5b98f0, 0x8ab6ff, 0x233a5e}, {0x2860c8, 0x2860c8, 0xbccbe8}},
+    {Accent::Indigo, "indigo", {0x8c88f5, 0xafacff, 0x2e2c5a}, {0x4f48c0, 0x4f48c0, 0xcbc8ea}},
+    {Accent::Magenta, "magenta", {0xdc6fd2, 0xeb9ae4, 0x46263f}, {0xa2329a, 0xa2329a, 0xe2c0dc}},
+    {Accent::Rose, "rose", {0xee6a92, 0xf593b2, 0x4c2433}, {0xc0305e, 0xc0305e, 0xe8c0cc}},
+    {Accent::Silver, "silver", {0xc4cad3, 0xe0e4ea, 0x383d45}, {0x4a525e, 0x4a525e, 0xc6c9cc}},
+};
+
+constexpr Accent kAccentOrder[] = {Accent::Tangerine, Accent::Lime,   Accent::Mint,
+                                   Accent::Cyan,      Accent::Cobalt, Accent::Indigo,
+                                   Accent::Magenta,   Accent::Rose,   Accent::Silver};
+static_assert(std::size(kAccentOrder) == std::size(kAccents), "every accent is in the menu");
+
+const AccentTones& tonesOf(Accent accent) {
+    for (const AccentTones& a : kAccents)
+        if (a.accent == accent) return a;
+    return kAccents[0];
+}
+
+void applyAccent(std::map<std::string, Color, std::less<>>& colors,
+                 const std::uint32_t (&tones)[3]) {
+    colors["accent"] = Color::hex(tones[0]);
+    colors["focus"] = Color::hex(tones[1]);
+    colors["selection"] = Color::hex(tones[2]);
+}
+
+}  // namespace
+
+std::span<const Accent> accents() { return kAccentOrder; }
+
+std::string_view accentName(Accent accent) { return tonesOf(accent).name; }
+
+std::optional<Accent> accentFrom(std::string_view name) {
+    for (const AccentTones& a : kAccents)
+        if (a.name == name) return a.accent;
     return std::nullopt;
 }
 
-Theme Theme::dark(Palette palette) {
+Theme Theme::dark(Accent accent) {
     Theme t;
-    t.name_ = palette == Palette::Warm ? "dark-warm" : "dark";
+    t.name_ = "dark";
     // Warm graphite ground, ink-toned text, one ink accent; strip types as
     // bindings (gui.md §7). State colours are reserved for state.
     for (auto [k, v] : {std::pair{"ground", 0x1c1a17u},
@@ -40,9 +88,6 @@ Theme Theme::dark(Palette palette) {
                         {"ink", 0xebe6dau},
                         {"ink-quiet", 0x9d968bu},
                         {"ink-faint", 0x6a645bu},
-                        {"accent", 0x7fa3cfu},
-                        {"selection", 0x34465du},
-                        {"focus", 0x9dbde6u},
                         {"channel", 0x7fa3cfu},
                         {"buss", 0xc9a14au},
                         {"master", 0xc0634fu},
@@ -84,12 +129,9 @@ Theme Theme::dark(Palette palette) {
                         {"module-title", 0x35312bu},
                         {"module-well", 0x181613u}})
         t.colors_[k] = Color::hex(v);
-    // Warm: an orange ink for the accent, focus and selection; strip types keep
-    // their colours (channel blue, buss amber, master red).
-    if (palette == Palette::Warm)
-        for (auto [k, v] :
-             {std::pair{"accent", 0xe08a3cu}, {"focus", 0xf0a35cu}, {"selection", 0x4a3525u}})
-            t.colors_[k] = Color::hex(v);
+    // The accent, focus and selection; strip types keep their colours
+    // (channel blue, buss amber, master red) whatever the accent.
+    applyAccent(t.colors_, tonesOf(accent).dark);
     for (auto [k, v] : {std::pair{"caption", 11.0f},
                         {"small", 12.0f},
                         {"body", 14.0f},
@@ -104,9 +146,9 @@ Theme Theme::dark(Palette palette) {
     return t;
 }
 
-Theme Theme::light(Palette palette) {
-    Theme t = dark(Palette::Ink);
-    t.name_ = palette == Palette::Warm ? "light-warm" : "light";
+Theme Theme::light(Accent accent) {
+    Theme t = dark(accent);
+    t.name_ = "light";
     // Off-white paper, ink black; the same accents slightly deepened.
     for (auto [k, v] : {std::pair{"ground", 0xf3efe6u},
                         {"panel", 0xebe6dbu},
@@ -116,9 +158,6 @@ Theme Theme::light(Palette palette) {
                         {"ink", 0x1f1c18u},
                         {"ink-quiet", 0x6b655cu},
                         {"ink-faint", 0x9c958au},
-                        {"accent", 0x3f6ea8u},
-                        {"selection", 0xcdd9e8u},
-                        {"focus", 0x3f6ea8u},
                         {"channel", 0x3f6ea8u},
                         {"buss", 0xa57d24u},
                         {"master", 0xa4442fu},
@@ -147,10 +186,7 @@ Theme Theme::light(Palette palette) {
                         {"module-title", 0xebe5d9u},
                         {"module-well", 0xe2dccfu}})
         t.colors_[k] = Color::hex(v);
-    if (palette == Palette::Warm)
-        for (auto [k, v] :
-             {std::pair{"accent", 0xb4601eu}, {"focus", 0xb4601eu}, {"selection", 0xf0dcc8u}})
-            t.colors_[k] = Color::hex(v);
+    applyAccent(t.colors_, tonesOf(accent).light);
     return t;
 }
 
