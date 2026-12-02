@@ -329,14 +329,25 @@ use, starting with red. The colour marks the track's left edge, the top of
 its mixer strip and every item on the track, so you can find a part in the arrangement
 by its colour. To change it, right-click the track in the track list or the
 mixer and choose **Color…**, then one of eight colours or **None**. A track
-without a colour has blue items. Projects made before colours were given
-automatically keep their tracks as they were.
+without a colour has blue items. A track's automation lanes draw their
+curves in the same colour as its items. Projects made before colours were
+given automatically keep their tracks as they were.
 
 An item shows its name on a bar across its top. The name is its take's. An
 item made from an audio file that has no name of its own shows the file's
 name. Where an item fades in or out, the faded part is shaded and the fade's
 curve is drawn over it. A selected item is brighter and has an outline in the
 accent colour.
+
+### Light, dark and the accent colour
+
+Steppe starts dark. **View > Switch light / dark** changes to the light
+theme, cream paper with dark ink, and back. **View > Accent color…** picks
+the colour of the playhead, the focus outline and selections from nine:
+tangerine (the default), lime, mint, cyan, cobalt, indigo, magenta, rose
+and silver. None of them is one of the track colours, so the playhead
+stays visible over items of any colour. Both choices apply at once and are
+remembered (in `appearance.json` with your other settings).
 
 ### A track's buttons
 
@@ -456,6 +467,10 @@ and the **History**. It stays closed until you ask for it:
   longer where the project expects it is marked "missing"; the page looks
   for the files when it opens and when the project's audio changes.
   **Play** hears one here too.
+- The **sidebar button** at the far right of the top bar, **View > Sidebar**
+  or **Alt+S** opens and closes the panel. It reopens on the tab you last
+  had in view, or on History the first time. The button is lit while the
+  panel is open.
 - **View > History and command log**, or **Ctrl+H**, opens it on the History:
   the versions you can step back to, the branches, and every command with who
   ran it.
@@ -1443,8 +1458,8 @@ from a patch**: click either to open the browser on its modules or its
 patches. Every rack's Out is also listed in each channel's input menu, so
 any channel can take any rack's sound.
 
-Middle-drag or hold Space and drag to pan; the wheel zooms at the pointer
-(10 to 400 %), Ctrl+wheel (Cmd+wheel on macOS) scrolls vertically, and
+Middle-drag or hold Space and drag to pan; the wheel scrolls up and down,
+Ctrl+wheel (Cmd+wheel on macOS) zooms at the pointer (10 to 400 %), and
 Shift+wheel or a sideways wheel scrolls across. Home shows everything, Shift+Home zooms to the selected
 modules and Ctrl+0 is 100 %. Zoomed far out, each module shows just its
 name, so a big patch stays readable. Each rack remembers where you left it.
@@ -2254,7 +2269,7 @@ the full plugin ID.
 ### Connecting from the app
 
 **Help > Connect an agent…** registers this copy's MCP server with Claude
-Code, Codex or Hermes:
+Code, Codex, Hermes or Antigravity:
 
 1. Choose the agent and review the command shown.
 2. Click **Connect**, or **Copy command** to run it yourself. Copied commands
@@ -2272,6 +2287,7 @@ Connect also links the bundled skill into the agent's user skills folder, as
 | Claude Code | `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`) |
 | Codex | `~/.agents/skills` |
 | Hermes | `~/.hermes/skills` (or `$HERMES_HOME/skills`; `%LOCALAPPDATA%\hermes\skills` on Windows) |
+| Antigravity | `~/.gemini/config/skills` (`%USERPROFILE%\.gemini\config\skills` on Windows) |
 
 The dialog shows the path before you click. If a skill of that name is
 already there, or in Codex's older `~/.codex/skills` (or `$CODEX_HOME/skills`),
@@ -2314,6 +2330,7 @@ ln -s "$PWD/skill" ~/.claude/skills/steppe
 
 codex mcp add steppe -- "$PWD/build/release/mcp/steppe-mcp"
 hermes mcp add steppe --command "$PWD/build/release/mcp/steppe-mcp"
+agy mcp add steppe -- "$PWD/build/release/mcp/steppe-mcp"
 ```
 
 Start Steppe first, then the agent (in Claude Code, `/mcp` reconnects). If

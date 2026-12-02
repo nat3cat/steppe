@@ -878,9 +878,9 @@ std::string RackWindow::status() const {
     if (!space_->selection().empty())
         out += "  ·  " + std::to_string(space_->selection().size()) + " selected";
 #if defined(__APPLE__)
-    out += "  ·  Wheel: zoom; Cmd+wheel: scroll; Shift+wheel: across";
+    out += "  ·  Wheel: scroll; Cmd+wheel: zoom; Shift+wheel: across";
 #else
-    out += "  ·  Wheel: zoom; Ctrl+wheel: scroll; Shift+wheel: across";
+    out += "  ·  Wheel: scroll; Ctrl+wheel: zoom; Shift+wheel: across";
 #endif
     if (capture_) out += "  ·  " + capture_->progress;
     if (waitsForPlay()) out += "  ·  Stopped: press play to start the patch";

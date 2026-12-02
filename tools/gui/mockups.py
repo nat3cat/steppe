@@ -7,9 +7,9 @@ region, synth parts in a synth buss, a reverb return with sends, EQ and
 compressor on the bass, automation, a bounced audio item), saves it, then
 snapshots the app in several layouts per theme:
 
-  mockups.py --build build/dev --out DIR [--theme dark|light|FILE ...] [--palette warm|ink ...]
+  mockups.py --build build/dev --out DIR [--theme dark|light|FILE ...] [--accent NAME ...]
 
-Writes DIR/<palette>-<theme>-<view>.png and DIR/session/demo.json. Opens no
+Writes DIR/<accent>-<theme>-<view>.png and DIR/session/demo.json. Opens no
 audio device.
 """
 
@@ -183,17 +183,17 @@ def build_session(engine, plugin_dir, workdir):
             "bass-track": ids["bass"]["track"]}
 
 
-def snapshot(app, plugin_dir, project, theme, palette, view, ids, out, size):
+def snapshot(app, plugin_dir, project, theme, accent, view, ids, out, size):
     actions, selected = VIEWS[view]
     ui = {"panels": {"mixer": False, "history": False},
           "selection": {"tracks": [ids["bass-track"]], "items": [ids[selected]]},
           "arrange": {"start_seconds": 0, "pixels_per_second": 26, "scroll_y": 0, "row_height": 72}}
     project.with_suffix(".ui.json").write_text(json.dumps(ui, indent=2) + "\n")
     tag = Path(theme).stem if theme not in ("dark", "light") else theme
-    png = out / f"{palette}-{tag}-{view}.png"
+    png = out / f"{accent}-{tag}-{view}.png"
     argv = [str(app), str(project), "--offscreen", "--size", size, "--frames", "12",
             "--snapshot", str(png), "--no-socket", "--audio", "none", "--theme", theme,
-            "--palette", palette, "--plugin-path", str(plugin_dir)]
+            "--accent", accent, "--plugin-path", str(plugin_dir)]
     for a in actions:
         for key, value in ids.items():
             a = a.replace("{%s}" % key, value)
@@ -207,7 +207,7 @@ def main():
     parser.add_argument("--build", type=Path, default=Path("build/dev"))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--theme", action="append")
-    parser.add_argument("--palette", action="append", choices=["warm", "ink"])
+    parser.add_argument("--accent", action="append")
     parser.add_argument("--view", action="append", choices=sorted(VIEWS))
     parser.add_argument("--size", default="1600x1000")
     args = parser.parse_args()
@@ -218,10 +218,10 @@ def main():
     session.mkdir(parents=True, exist_ok=True)
     ids = build_session(build / "host" / "engine" / f"{slug()}-engine", plugin_dir, session)
     app = build / "daw" / "gui" / slug()
-    for palette in args.palette or ["warm", "ink"]:
+    for accent in args.accent or ["tangerine", "cobalt"]:
         for theme in args.theme or ["dark", "light"]:
             for view in args.view or list(VIEWS):
-                print(snapshot(app, plugin_dir, session / "demo.json", theme, palette, view, ids,
+                print(snapshot(app, plugin_dir, session / "demo.json", theme, accent, view, ids,
                                out, args.size))
 
 

@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -28,6 +29,7 @@
 #include "supple/ui/root.h"
 #include "supple/ui/text_field.h"
 #include "supple/ui/theme.h"
+#include "supple/ui/widgets.h"
 
 namespace supple::views {
 namespace {
@@ -636,9 +638,12 @@ class Ruler : public ui::Node {
         };
         root()->openPopup(std::move(field), {at.x, at.y, 1, 1});
     }
-    // A right-click on a tempo point, meter change, region or marker: its menu
-    // (Delete; Rename for regions and markers). The first tempo point and bar
-    // 1's meter stay.
+    // A right-click in the loop and punch rows: the ranges' menu. Anywhere in
+    // the rows below them (tempo and key, region, chord, marker): the menu of
+    // what is under the pointer (a tempo point, meter or key change, chord,
+    // region or marker: Delete; Rename for regions and markers), then, under a
+    // rule, what can start there: a chord, a key change, a region, a marker
+    // (gui.md §4.3). The first tempo point and bar 1's meter stay.
     bool contextMenu(ui::Point at) {
         if (!root()) return true;
         const auto& s = view_.session();
@@ -654,7 +659,14 @@ class Ruler : public ui::Node {
         };
         const RulerRows& rows = view_.rulerRows();
         const float tempoTop = rows.tempoTop();
-        if (y < tempoTop) {  // the loop (bars) and punch (time) rows
+        // What the creation rows leave out: one the item's own row already
+        // offers (Change key… on a key flag, Edit chord… on a chord's name).
+        // On a chord's name a key change starts at its beat; inside a chord's
+        // cell, the chord can end where the pointer is (No chord from here).
+        bool onKey = false, onChord = false;
+        std::optional<double> keyBeat, unchordAt;
+        // The loop (bars) and punch (time) rows.
+        if (y < tempoTop) {
             const double ls = view_.loopStart(), le = view_.loopEnd();
             const double ps = view_.punchStart(), pe = view_.punchEnd();
             add(
@@ -699,6 +711,7 @@ class Ruler : public ui::Node {
             // The meter half: a key change's flag, else a meter change's; and a
             // key change can start at the beat under the pointer.
             const KeyFlag* key = keyFlagAt(at);
+            onKey = key != nullptr;
             if (key) {
                 add("Change key\u2026",
                     [this, beat = key->beat, text = key->text, at] { keyField(beat, text, at); });
@@ -721,37 +734,25 @@ class Ruler : public ui::Node {
                     m.bar > 1);
                 break;
             }
-            if (!key)
-                add("Key change here\u2026",
-                    [this, beat = gridBeat(at.x), at] { keyField(beat, keyTextAt(beat), at); });
         } else if (y >= rows.chordTop() && y < rows.markerTop()) {
             // The chord row: the chord under the pointer (its cell runs to the
-            // next chord point), and a chord can start at the grid beat there.
+            // next chord point); inside a cell, away from its name, it can
+            // end there (a "no chord" point).
             const ChordCell* hit = nullptr;
             for (const ChordCell& cell : chordCells)
                 if (cell.label.x <= at.x) hit = &cell;
             if (hit && hit->label.contains(at)) {
+                onChord = true;
+                keyBeat = hit->beat;
                 add("Edit chord\u2026", [this, beat = hit->beat, at] { chordField(beat, at); });
                 add("Delete chord", [this, beat = hit->beat] {
                     json::Value args = json::Value::object();
                     args["at"] = beat;
                     execute("chord.remove", std::move(args));
                 });
-            } else {
-                add("Add chord here\u2026",
-                    [this, beat = gridBeat(at.x), at] { chordField(beat, at); });
-                if (hit && !hit->symbol.empty())
-                    add("No chord from here", [this, beat = gridBeat(at.x)] {
-                        json::Value args = json::Value::object();
-                        args["at"] = beat;
-                        args["symbol"] = "";
-                        execute("chord.set", std::move(args));
-                    });
+            } else if (hit && !hit->symbol.empty()) {
+                unchordAt = gridBeat(at.x);
             }
-            add("Key change here\u2026",
-                [this, beat = hit && hit->label.contains(at) ? hit->beat : gridBeat(at.x), at] {
-                    keyField(beat, keyTextAt(beat), at);
-                });
         } else if (y >= rows.regionTop() && y < rows.chordTop()) {
             for (const auto& entry : s.regions) {
                 const auto& rg = *entry.value;
@@ -804,6 +805,28 @@ class Ruler : public ui::Node {
                 add("Delete marker", [this, id = *hit] { remove("marker", id); });
             }
         }
+        if (y >= tempoTop) {
+            if (!items.empty()) {
+                ui::MenuItem rule;
+                rule.separator = true;
+                items.push_back(std::move(rule));
+            }
+            const double beat = gridBeat(at.x);
+            if (!onChord) add("Add chord here\u2026", [this, beat, at] { chordField(beat, at); });
+            if (unchordAt)
+                add("No chord from here", [this, beat = *unchordAt] {
+                    json::Value args = json::Value::object();
+                    args["at"] = beat;
+                    args["symbol"] = "";
+                    execute("chord.set", std::move(args));
+                });
+            if (!onKey)
+                add("Key change here\u2026", [this, beat = keyBeat.value_or(beat), at] {
+                    keyField(beat, keyTextAt(beat), at);
+                });
+            add("Add region here\u2026", [this, x = at.x, at] { regionField(x, at); });
+            add("Add marker here\u2026", [this, beat, at] { markerField(beat, at); });
+        }
         if (items.empty()) return true;
         root()->openPopup(ui::makeMenu("ruler.menu", std::move(items),
                                        [this] {
@@ -812,6 +835,63 @@ class Ruler : public ui::Node {
                           {at.x, at.y, 1, 1});
         return true;
     }
+    // The name field for a new region or marker, prefilled with the next
+    // free "Region n" / "Marker n" and selected, so Return alone adds it.
+    void nameField(const std::string& id, std::string name, ui::Point at,
+                   std::function<bool(const std::string&)> submit) {
+        if (!root()) return;
+        auto field = std::make_unique<ui::TextField>(id, std::move(name));
+        field->layout.width = ui::SizeRule::fixed(240);
+        field->selectAll();
+        field->onSubmit = [this, submit = std::move(submit)](const std::string& text) {
+            if (submit(text)) root()->closePopup();
+        };
+        root()->openPopup(std::move(field), {at.x, at.y, 1, 1});
+    }
+    template <typename Map>
+    static std::string nextName(const Map& map, const std::string& stem) {
+        for (std::size_t n = map.size() + 1;; ++n) {
+            const std::string name = stem + " " + std::to_string(n);
+            bool taken = false;
+            for (const auto& entry : map) taken = taken || entry.value->name == name;
+            if (!taken) return name;
+        }
+    }
+    // Add marker here…: marker.add at the grid beat, named in the field.
+    void markerField(double beat, ui::Point at) {
+        nameField("ruler-marker-name", nextName(view_.session().markers, "Marker"), at,
+                  [this, beat](const std::string& name) {
+                      json::Value args = json::Value::object();
+                      args["pos"] = beat;
+                      if (!name.empty()) args["name"] = name;
+                      return execute("marker.add", std::move(args));
+                  });
+    }
+    // Add region here…: region.add over the loop range when the pointer is in
+    // it, else four bars from the bar under the pointer; named in the field.
+    void regionField(float x, ui::Point at) {
+        const auto& tm = *view_.session().timeMap;
+        const double seconds = std::max(0.0, view_.timeAt(x));
+        double start = 0, end = 0;
+        if (view_.loopEnd() > view_.loopStart() && seconds >= view_.loopStart() &&
+            seconds < view_.loopEnd()) {
+            start = tm.beatAt(view_.loopStart());
+            end = tm.beatAt(view_.loopEnd());
+        } else {
+            const int bar = tm.barBeat(tm.beatAt(seconds)).bar;
+            start = tm.beatOfBar(bar);
+            end = tm.beatOfBar(bar + kNewRegionBars);
+        }
+        nameField("ruler-region-name", nextName(view_.session().regions, "Region"), at,
+                  [this, start, end](const std::string& name) {
+                      json::Value args = json::Value::object();
+                      args["start"] = start;
+                      args["end"] = end;
+                      if (!name.empty()) args["name"] = name;
+                      return execute("region.add", std::move(args));
+                  });
+    }
+    static constexpr int kNewRegionBars = 4;
     // transport.loop / transport.punch: a new range (seconds) and/or the switch.
     void setRange(bool punch, std::optional<std::pair<double, double>> range, bool on) {
         json::Value args = json::Value::object();
@@ -1208,24 +1288,87 @@ bool Ruler::handle(const ui::PointerEvent& e) {
 
 // --- the track control panel (placeholder: name and type badge) ---------------------
 
+// A view toggle in the panel's header (Chords, Clips): its word alone in
+// quiet ink while off, a box under the pointer as a quiet button has; on,
+// boxed with the word in the accent, as the top bar's Sidebar button.
+class HeaderToggle : public ui::Button {
+  public:
+    HeaderToggle(std::string id, std::string text, std::function<void()> run,
+                 std::function<bool()> isOn)
+        : Button(std::move(id), std::move(text), std::move(run)), on_(std::move(isOn)) {
+        quiet = true;
+    }
+    bool on() const { return on_ && on_(); }
+    std::string valueText() const override { return on() ? "on" : "off"; }  // as ui::Toggle
+    ui::Size measure(const ui::Canvas& c, ui::Size) override {
+        return {c.textWidth(text_, ui::Font::UiBold, c.theme().type("small")) + 14, 20};
+    }
+    void paint(ui::Canvas& c) override {
+        const ui::Theme& t = c.theme();
+        const ui::Rect b = bounds();
+        const bool lit = enabled && (pressed() || hovered());
+        const bool shown = on();
+        if (lit || shown) {
+            c.fillRound(b, t.radius("s"), t.color(pressed() ? "selection" : "raised"));
+            c.strokeRound(b, t.radius("s"), t.color("rule"));
+        }
+        if (focused()) c.strokeRound(b, t.radius("s"), t.color("focus"));
+        c.text(b, text_, ui::Font::UiBold, t.type("small"),
+               t.color(shown ? "accent"
+                       : lit ? "ink"
+                             : "ink-quiet"),
+               ui::kCenter | ui::kMiddle);
+    }
+
+  private:
+    std::string text_ = Button::valueText();
+    std::function<bool()> on_;
+};
+
 class TcpHeader : public ui::Node {
   public:
-    explicit TcpHeader(ArrangeView& view) : Node("tcp-header"), view_(view) {}
+    explicit TcpHeader(ArrangeView& view) : Node("tcp-header"), view_(view) {
+        // The chord row and the clip launcher, as View > Chord row and
+        // View > Clip launcher toggle them (gui.md §4.3, §4.15): the
+        // state is the view's, so the menu and a project's own rule show
+        // here too.
+        chords_ = &emplace<HeaderToggle>(
+            "tcp-header.chords", "Chords", [this] { view_.setChordRow(!view_.chordRowShown()); },
+            [this] { return view_.chordRowShown(); });
+        chords_->hint = {{}, "ui.view.chords"};
+        clips_ = &emplace<HeaderToggle>(
+            "tcp-header.clips", "Clips", [this] { view_.setLauncherShown(!view_.launcherShown()); },
+            [this] { return view_.launcherShown(); });
+        clips_->hint = {{}, "ui.clips"};
+    }
     // Channels and busses: not the master, and not the automation lanes
     // that are rows under their tracks.
     std::string valueText() const override {
         return "Tracks  " + std::to_string(countTracks(view_.trackLayout().session()));
     }
+    // The toggles at the right, Clips last, centred on the count's line.
+    void arrange(const ui::Canvas& c, const ui::Rect& r) override {
+        setBounds(r);
+        float right = r.right() - 8;
+        for (HeaderToggle* b : {clips_, chords_}) {
+            const ui::Size want = b->measure(c, {r.w, r.h});
+            right -= want.w;
+            b->arrange(c, {right, std::round(r.y + (r.h - want.h) / 2), want.w, want.h});
+            right -= 4;
+        }
+    }
     void paint(ui::Canvas& c) override {
         c.fillRect(bounds(), c.theme().color("panel"));
         c.fillRect({bounds().x, bounds().bottom() - 1, bounds().w, 1}, c.theme().color("rule"));
-        c.text({bounds().x + 12, bounds().y, bounds().w - 20, bounds().h}, valueText(),
-               ui::Font::UiBold, c.theme().type("caption"), c.theme().color("ink-quiet"),
-               ui::kLeft | ui::kMiddle);
+        c.text({bounds().x + 12, bounds().y, chords_->bounds().x - bounds().x - 16, bounds().h},
+               valueText(), ui::Font::UiBold, c.theme().type("caption"),
+               c.theme().color("ink-quiet"), ui::kLeft | ui::kMiddle);
     }
 
   private:
     ArrangeView& view_;
+    HeaderToggle* chords_ = nullptr;
+    HeaderToggle* clips_ = nullptr;
 };
 
 class Corner : public ui::Node {
@@ -1803,7 +1946,10 @@ void ArrangeView::syncLauncher() {
     const float span = cols.contentWidth() - LauncherColumns::kArr;
     launcherScroll_ =
         std::clamp(launcherScroll_, 0.0f, std::max(0.0f, span - (width - LauncherColumns::kArr)));
-    if (changed) relayout();
+    if (changed) {
+        relayout();
+        header_->invalidate();  // its Clips toggle
+    }
     if (shown) {
         launcherPane_->invalidate();
         launcherHeader_->invalidate();

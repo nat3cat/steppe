@@ -7,10 +7,10 @@ It ships with a modular rack, a clip launcher, a harmonic context track, a
 suite of twenty stock plugins whose parameters are described in physical units,
 and a built-in DSP scripting engine for creating new plugins on the fly.
 
-![Steppe with a ten-track session: the clip launcher with harmonic follow
-badges, the arrange view with key changes and chord row, the mixer with
-Console 9 summing and stock plugins, and the history sidebar showing an
-agent's branch](docs/images/gui.png)
+![Steppe with a sixteen-track session: the clip launcher with harmonic follow
+badges, the arrange view with key changes, chord row, and track-colored
+automation envelopes, the mixer with Console 9 summing, VCAs, and stock
+plugins, and the history sidebar showing an agent's edits](docs/images/gui.png)
 
 When you need a plugin Steppe does not have, describe it to an agent: the agent
 writes a real-time-safe DSP script inside the running DAW, compiles it with the
@@ -18,7 +18,7 @@ built-in JIT, measures and refines it while you listen, and exports it as a
 standalone CLAP plugin (or C++ source for CLAP, VST3 and AU). The stock plugins
 are built the same way.
 
-Steppe is pre-release (0.7.0). It is used for real work on its author's
+Steppe is pre-release (0.7.1). It is used for real work on its author's
 machine, but file formats and commands can still change.
 
 ## What it does

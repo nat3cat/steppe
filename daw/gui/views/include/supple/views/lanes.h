@@ -75,6 +75,10 @@ class Lanes : public ui::Node {
     // one the theme knows, else its track's (§7), else its strip type's.
     static ui::Color itemColor(const ui::Theme& theme, const model::Item& item,
                                const model::Track* track, model::StripType type);
+    // A track's colour (§7): its own when the theme knows it, else its strip
+    // type's. Its items without a colour and its written automation use it.
+    static ui::Color trackColor(const ui::Theme& theme, const model::Track* track,
+                                model::StripType type);
     // What an item is called: its heard take's name, or an unnamed audio
     // take's media file. Empty when it has neither (the view then shows the
     // item's id).

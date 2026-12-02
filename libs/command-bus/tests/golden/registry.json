@@ -1,7 +1,7 @@
 {
   "schema": "supple.command-registry/1.0",
   "product": "Steppe",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "groups": {
     "batch": "Run several commands atomically (in the DAW, one undo step).",
     "job": "Background jobs: status, wait and cancel.",

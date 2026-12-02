@@ -480,6 +480,47 @@ TEST_CASE("theme JSON overrides tokens and reports bad values with their path") 
     CHECK(rejected.error().path == "/colors/accent");
 }
 
+TEST_CASE("theme: accents round-trip by name and never take a track colour") {
+    REQUIRE(accents().size() >= 8);
+    CHECK(accents().front() == kDefaultAccent);
+    CHECK(accentName(kDefaultAccent) == "tangerine");
+    CHECK_FALSE(accentFrom("warm"));  // the old palette names are not accents
+    CHECK_FALSE(accentFrom(""));
+    // model::kTrackColors, as the theme names them.
+    const std::array<const char*, 8> tracks = {"track-red",    "track-orange", "track-yellow",
+                                               "track-green",  "track-teal",   "track-blue",
+                                               "track-violet", "track-grey"};
+    auto distance = [](Color a, Color b) {  // in 8-bit RGB steps
+        return 255.0f * std::sqrt((a.r - b.r) * (a.r - b.r) + (a.g - b.g) * (a.g - b.g) +
+                                  (a.b - b.b) * (a.b - b.b));
+    };
+    std::vector<std::string_view> names;
+    for (const Accent accent : accents()) {
+        CAPTURE(accentName(accent));
+        CHECK(accentFrom(accentName(accent)) == accent);
+        names.push_back(accentName(accent));
+        for (const Theme& t : {Theme::dark(accent), Theme::light(accent)}) {
+            CAPTURE(t.name());
+            // Strip types and track colours do not follow the accent.
+            CHECK(t.color("channel") ==
+                  (t.name() == "dark" ? Theme::dark() : Theme::light()).color("channel"));
+            CHECK_FALSE(t.color("selection") == t.color("ground"));
+            for (const char* track : tracks) {
+                CAPTURE(track);
+                // The playhead and focus ring read over an item of any colour.
+                for (const char* token : {"accent", "focus"}) {
+                    CHECK_FALSE(t.color(token) == t.color(track));
+                    CHECK(distance(t.color(token), t.color(track)) >= 15.0f);
+                }
+            }
+        }
+    }
+    std::sort(names.begin(), names.end());
+    CHECK(std::adjacent_find(names.begin(), names.end()) == names.end());
+    CHECK_FALSE(Theme::dark(Accent::Cobalt).color("accent") ==
+                Theme::dark(Accent::Rose).color("accent"));
+}
+
 TEST_CASE("theme: the meter's overload red is meter-clip, a file's old clip key still sets it") {
     for (const Theme& t : {Theme::dark(), Theme::light()}) {
         CHECK(t.color("meter-clip") == Color::hex(0xe0503c));

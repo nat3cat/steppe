@@ -59,7 +59,7 @@ def main():
         run_app(app, project, "ui.mixer")
         panels = json.loads(ui_file.read_text(encoding="utf-8"))["panels"]
         assert panels["mixer"] is not mixer_was, panels
-        assert panels["side"] == {"visible": True, "tab": "browser", "width": 320.0, "browser": "files"}, panels
+        assert panels["side"] == {"visible": True, "tab": "browser", "opened": True, "width": 320.0, "browser": "files"}, panels
         # A kind the Browser does not have is ignored: it opens on its first.
         ui["panels"]["side"]["browser"] = "nope"
         ui_file.write_text(json.dumps(ui))

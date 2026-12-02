@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "app_actions.h"
+#include "chrome.h"
 #include "history_panel.h"
 #include "inspector.h"
 #include "shell.h"
@@ -67,7 +68,7 @@ struct Fixture {
     std::vector<std::string> shown;  // "history+", "history-", … in order
     bool ok = false;
 
-    Fixture() {
+    explicit Fixture(bool withChrome = false) {
         dir = std::filesystem::temp_directory_path() /
               ("supple-side-test-" + std::to_string(testProcessId()));
         std::filesystem::remove_all(dir);
@@ -105,10 +106,17 @@ struct Fixture {
         history = std::make_unique<gui::HistoryPanel>(*root, *actions, *dispatcher, *app);
         inspector = std::make_unique<gui::Inspector>(*root, *app, ui, *dispatcher, *actions);
         side = std::make_unique<gui::SidePanel>(*root);
+        side->addToggleAction(*actions);
         history->host = [this] { side->toggle("history"); };
         auto frame = std::make_unique<ui::Node>("window");
         frame->layout.dir = ui::Layout::Dir::Row;
-        frame->emplace<ui::Node>("arrange").layout.width = ui::SizeRule::fraction();
+        if (withChrome) {
+            frame->layout.dir = ui::Layout::Dir::Column;
+            frame->add(gui::makeChrome(*root, *actions, gui::ChromeLayout::defaults()));
+        }
+        auto& body = withChrome ? frame->emplace<ui::Node>("main") : *frame;
+        body.layout.dir = ui::Layout::Dir::Row;
+        body.emplace<ui::Node>("arrange").layout.width = ui::SizeRule::fraction();
         side->addTab("inspector", "Inspector", inspector->build(), [this](bool on) {
             shown.push_back(on ? "inspector+" : "inspector-");
             inspector->setVisible(on);
@@ -117,7 +125,7 @@ struct Fixture {
             shown.push_back(on ? "history+" : "history-");
             history->setVisible(on);
         });
-        frame->add(side->build());
+        body.add(side->build());
         root->setContent(std::move(frame));
         root->frame(false);
         ok = true;
@@ -286,6 +294,41 @@ TEST_CASE("side panel: the history is a tab; its action opens the panel on it") 
     REQUIRE(f.actions->run("ui.history"));
     f.pass();
     CHECK_FALSE(f.side->visible());
+}
+
+TEST_CASE("sidebar button and Alt+S: History first, then the tab last in view") {
+    Fixture f(true);
+    if (!f.ok) return;
+    ui::Node* button = f.node("chrome.sidebar");
+    const ui::Rect bar = f.node("chrome")->bounds(), at = button->bounds();
+    // At the bar's far right, the panel closed.
+    CHECK(static_cast<double>(at.right() + 8) == doctest::Approx(static_cast<double>(bar.right())));
+    CHECK_FALSE(f.side->visible());
+    // Never open: the first press shows History, a second closes the panel.
+    REQUIRE(f.root->click("chrome.sidebar"));
+    f.pass();
+    CHECK(f.side->showing("history"));
+    f.root->frame(false);
+    REQUIRE(f.root->click("chrome.sidebar"));
+    f.pass();
+    CHECK_FALSE(f.side->visible());
+    f.root->frame(false);
+    // Closed, the tab in view is remembered; Alt+S brings it back.
+    f.side->show("inspector");
+    f.side->hide();
+    CHECK(f.actions->key(SDLK_S, ui::kAlt, false));
+    f.pass();
+    CHECK(f.side->showing("inspector"));
+    CHECK(f.actions->key(SDLK_S, ui::kAlt, false));
+    CHECK_FALSE(f.side->visible());
+    // The remembered tab and the opened flag are UI state.
+    f.side->show("inspector");
+    const json::Value saved = f.side->save();
+    f.side->hide();
+    f.side->show("history");
+    f.side->load(saved);
+    CHECK(f.side->showing("inspector"));
+    CHECK(saved.find("opened")->asBool());
 }
 
 TEST_CASE("inspector: it says what is selected, and follows the selection and the session") {

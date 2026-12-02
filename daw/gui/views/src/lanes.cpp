@@ -389,6 +389,12 @@ void Lanes::drawEnvelope(ui::Canvas& c, std::size_t row, const ui::Rect& r) {
                                   : std::nullopt;
     const ui::Rect area = envArea(r);
     const float bx0 = std::max(area.x, bounds().x), bx1 = std::min(area.right(), bounds().right());
+    // The written curve in its track's colour, as the track's items and notes
+    // are (its strip type's when it has none), a group's lanes in the group's;
+    // the modulation band and live value keep signal-cv.
+    ui::Color trackInk = trackColor(t, s.tracks.find(lane.track), lane.type);
+    if (const model::TrackGroup* g = s.groups.find(lane.track))
+        if (const auto own = t.trackColor(g->color)) trackInk = *own;
     // An item's take effect plays only over the item, while its take is the
     // active one (session-model): elsewhere the lane is washed with ground
     // as a held track's items are (0.45 of the ink shows); edits there work
@@ -448,7 +454,7 @@ void Lanes::drawEnvelope(ui::Canvas& c, std::size_t row, const ui::Rect& r) {
         const double base = lane.target ? targetValue(s, *lane.target, *scale) : 0.0;
         drawBand([base](float) { return base; });
         const float y = area.bottom() - static_cast<float>(scale->toNorm(base)) * area.h;
-        c.fillRect({bx0, y, std::max(0.0f, bx1 - bx0), 1}, t.color(typeToken(lane.type)));
+        c.fillRect({bx0, y, std::max(0.0f, bx1 - bx0), 1}, trackInk);
         dimSilent();
         model::Envelope probe;  // named as an envelope on the target would be
         if (lane.target) probe.target = *lane.target;
@@ -469,8 +475,7 @@ void Lanes::drawEnvelope(ui::Canvas& c, std::size_t row, const ui::Rect& r) {
     auto yOf = [&](double value) {
         return a.bottom() - static_cast<float>(scale->toNorm(value)) * a.h;
     };
-    const ui::Color ink =
-        t.color(typeToken(layout_.rows()[row].type)).withAlpha(env->active ? 1.0f : 0.35f);
+    const ui::Color ink = trackInk.withAlpha(env->active ? 1.0f : 0.35f);
     // The unity / centre line for orientation.
     c.fillRect({a.x, yOf(scale->reference()), a.w, 1}, t.color("rule").withAlpha(0.35f));
     // Automation items replace the envelope where they sit: their boxes under
@@ -564,6 +569,11 @@ ui::Rect Lanes::fadeArea(const ui::Rect& item) {
 ui::Color Lanes::itemColor(const ui::Theme& theme, const model::Item& item,
                            const model::Track* track, model::StripType type) {
     if (const auto own = theme.trackColor(item.color)) return *own;
+    return trackColor(theme, track, type);
+}
+
+ui::Color Lanes::trackColor(const ui::Theme& theme, const model::Track* track,
+                            model::StripType type) {
     if (track)
         if (const auto own = theme.trackColor(track->color)) return *own;
     return theme.color(typeToken(type));

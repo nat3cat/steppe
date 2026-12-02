@@ -630,8 +630,11 @@ number. Then a note: "Preparing audio…", a preparation error, or the last
 message a view or an action reported. An action that fails (`AppActions`'
 `onError`: a menu entry, a key, a toolbar or transport button, an inspector
 field) puts its message there, and on stderr as before; the message stays
-until the next one. So does a refused edit from the track panel and its
-menus (strip controls, the envelope, input and output menus), a plug-in
+until the next one, for at most 8 seconds (`Shell::kNoteLife`), and goes at
+once when another project is opened or made (a note said while it opens,
+such as a safe-load's, stays). So does a refused edit from the track
+panel and its menus (strip controls, the envelope, input and output
+menus), a plug-in
 window, or a timeline gesture (an item drag, an envelope point, the item and
 take menus): `Shell::onError`, which defaults to the status line, and the
 item gestures' `onError`, which the shell routes to it.
@@ -670,7 +673,7 @@ or the app is in the background; that path follows an explicit user action.
 X11 supplements the activation request with
 an input-focus handoff only when SDL and the X server agree that one of this
 app's windows already owns focus; Cocoa/Windows use SDL's native activation.
-Theme/palette switches repaint all roots. Each visible root paints only on
+Theme and accent switches repaint all roots. Each visible root paints only on
 damage/animation, with its context forcibly rebound after plugin editor calls; hidden roots do not
 paint. `--snapshot out.png` also writes `out.fx.png` and `out.routing.png`
 for open floating panels, using their own GL readback.
@@ -924,7 +927,13 @@ one place (`ArrangeView::setRulerRows`).
 **The chord row** (ADR-0095) is shown while the project has a chord point,
 and hidden otherwise; View > Chord row (`ui.view.chords`, ticked while shown)
 chooses for the project instead, and the UI file keeps that choice
-(`arrange.chords`; absent: the rule). Each chord is a cell from its beat to
+(`arrange.chords`; absent: the rule). The track list's heading has the
+same choice as two quiet toggles at its right, **Chords** (the chord row)
+and **Clips** (the clip launcher, §4.15), after "Tracks 7": the word alone
+in quiet ink while off, boxed in `raised` with the word in `accent` while
+shown, and a box under the pointer. They show the view's state, so the
+View menu's entries and a project's own rule move them too, and the status
+line names their actions while the pointer rests on one. Each chord is a cell from its beat to
 the next chord point, the last one to the project's end (the bar line after
 the last item or section, `views::barAfterArrangement`; the view's edge when
 the chord starts past it), as the engine holds it, in the uniform cell of
@@ -943,10 +952,11 @@ with the chord there. A drag on a chord's start or name moves it (`chord.set
 {at, to}`, one undo step; snapped to the grid, freed by the mouse map's
 `ruler.marker` modifiers); with Alt the chord stays and a copy lands where
 it is dropped (`chord.set {at, symbol}`), the original drawn beside the copy
-while held. A right-click on a chord offers Edit chord…,
-Delete chord (`chord.remove`) and Key change here… at its beat; elsewhere in
-a cell, Add chord here…, No chord from here (`chord.set` with an empty
-symbol) and Key change here… at the grid beat.
+while held. A right-click on a chord offers Edit chord… and
+Delete chord (`chord.remove`), and its creation rows' Key change here… is at
+the chord's beat; elsewhere in a cell, the creation rows add No chord from
+here (`chord.set` with an empty symbol) after Add chord here… (see **The
+annotation menu**).
 
 **Key changes** (ADR-0095) sit in the meter half of the tempo row, in quiet
 ink: "F major", "Eb harmonic minor", written with a trailing "?" when this
@@ -961,13 +971,28 @@ double-click on a key's label opens a field with its words: a tonic and a scale 
 "F# dorian"; the scale's spaces are its underscores), Enter runs `key.set` at
 its beat, and text that is not a key is a `key.text` message with the field
 kept. A right-click on a key's label offers Change key… and Delete key change
-(`key.remove`); elsewhere in the meter half, Key change here… opens the field
-at the grid beat under the pointer, filled with the key that holds there (C
-major when none). A double-click elsewhere in the meter half edits or adds a
+(`key.remove`); elsewhere, the annotation menu's Key change here… opens the
+field at the grid beat under the pointer, filled with the key that holds
+there (C major when none). A double-click elsewhere in the meter half edits or adds a
 meter change as before. A press on a key's label and a drag moves it to
 another beat on the grid (Shift: free), keeping its key (`key.set {at, to}`,
 one undo step); the key is drawn in the focus colour where it would land
 while held.
+
+**The annotation menu.** A right-click anywhere in the rows below the bars
+and time rows (tempo and meter/key, regions, chords when shown, markers),
+on an object or on empty space, opens one menu (`ruler.menu`): first what
+the pointer is on (a tempo point, a meter or key change, a chord, a region
+or a marker, as below), then, under a rule, what can start there, at the
+grid beat under the pointer: **Add chord here…** (the chord field; left out
+on a chord's name, whose Edit chord… is the same), **Key change here…**
+(left out on a key's label), **Add region here…** and **Add marker
+here…**. These are the same whether the chord row is shown or not. The
+last two open a name field at the pointer, filled with the next free
+"Region n" / "Marker n" and selected, so Return alone adds it; Enter runs
+`region.add` over the loop range when the pointer is inside it, else over
+four bars from the bar under the pointer, or `marker.add` at the grid beat
+(one undo step each; an empty name adds it unnamed).
 
 **Regions and sections.** A right-click on a region offers Rename region…
 and Delete region, and on a section (a region with `section` set, as
@@ -1354,6 +1379,12 @@ Under each track, envelope lanes come first, in their order, then
 modulated-only lanes by target. Its row sits under the strip that owns the
 target, as an envelope's lane does (an FX's track, the strip a send leaves).
 Turning the last route's `lane` off removes the lane.
+**The curve's colour** is the track's, as its items and notes are
+(`Lanes::trackColor`: the track's colour, else its strip type's; a group's
+lane takes the group's colour when it has one): the line, its points, the
+automation items' boxes and a modulated-only lane's value line. An envelope
+that is off draws it at 35 %. The modulation band and live value keep
+`signal-cv`, and a take's envelopes over its item keep their own colours.
 **The lane's header** in the track panel, indented under its strip, says
 the parameter first and then what owns it, "Filter 1 Cutoff · Marram",
 "Volume · Send → Verb" (`views::laneTitle`, `LaneTitle::headerText`; the
@@ -2828,9 +2859,9 @@ a new channel). It follows rack.md §8.
   place under the pointer and a marquee keeps its first corner
   (`RackSpace::autoScroll(seconds)`, stepped by `RackWindow::tick`). A
   knob, a cable's amount, a display and a pan of the space do not. The
-  wheel zooms at the pointer from 10 to 400 %, Ctrl+wheel
-  scrolls vertically (Cmd+wheel on macOS) and Shift+wheel scrolls across; a sideways wheel pans
-  horizontally. Ctrl+= and Ctrl+- zoom, Ctrl+0 is 100 %, Home
+  wheel scrolls vertically, Ctrl+wheel (Cmd+wheel on macOS) zooms at the
+  pointer from 10 to 400 % and Shift+wheel scrolls across; a sideways wheel pans
+  horizontally. A display that hears the pointer keeps the plain wheel. Ctrl+= and Ctrl+- zoom, Ctrl+0 is 100 %, Home
   shows everything (at most 100 %, as far out as it takes) and Shift+Home
   fills the view with the selection (at most 150 %). Below 55 % the faces'
   small words go and each module's name is drawn over it at 10.5 points on
@@ -3132,6 +3163,14 @@ view has ink text and an accent line under it, the others quiet ink. A click
 on a tab shows it. **Close** (`side.close`, a quiet button at the bar's right)
 closes the panel.
 
+The **sidebar button** (`chrome.sidebar`) sits at the top bar's far right,
+whatever the toolbar holds: a window frame with a pane at its right, in quiet
+ink, the pane filled and the ink in the accent while the panel is open. It
+and `ui.sidebar` (View > Sidebar, Alt+S) close the open panel, and otherwise
+open it on the tab last in view, or on History when the panel has never been
+open (`SidePanel::toggleLast`). The bar shows the button only where `ui.sidebar`
+is registered.
+
 The panel is **closed until asked** and never opens by itself, a selection
 included. `ui.inspector` (View > Inspector, key I), `ui.browser` (View >
 Browser, key B) and `ui.history` (View > History and command log, Ctrl+H)
@@ -3144,7 +3183,8 @@ into view.
 Its left edge (`side.grip`) drags to set the width, 240 to 560 units, 300 by
 default; a double-click restores the default. Whether the panel is open,
 which tab is in view (remembered while closed) and the width are UI state:
-`panels.side` in the sidecar, `{"visible", "tab", "width", "browser"}`
+`panels.side` in the sidecar, `{"visible", "tab", "width", "opened", "browser"}` (`opened`: shown at least once, for the
+sidebar button's first-open tab)
 (`browser`: the Browser tab's kind, "plugins", "chains", "files" or "media"), and so
 part of a screenset. A field of the wrong type or a tab the panel does not have is
 ignored. `panels.history` is still written (true while the History tab is
@@ -3402,7 +3442,7 @@ the process that starts the app (ADR-0091).*
 lanes, on the one row model: its rows are `TrackLayout`'s rows, with the
 same heights, scroll and colours.
 - **Shown.** It is shown by View > Clip launcher (`ui.clips`, ticked while
-  shown) and saved in the UI sidecar (`arrange.clips: {shown, width,
+  shown) or the track list heading's **Clips** toggle (§4.3) and saved in the UI sidecar (`arrange.clips: {shown, width,
   full, follow_song, write_context}`, each only once chosen; the last two
   are the scene menu's checks, below). The sidecar's entry wins. Only when there
   is none does the project decide: one with scenes opens with it shown, and
@@ -3426,7 +3466,12 @@ same heights, scroll and colours.
   a square for Stop all, two staggered bars for Arrangement and Capture's
   dot alone. Each says its name as its hint (`LauncherHeader::hintAt`,
   the status line's), and none overlaps another or the pane's edge at any
-  width the pane allows.
+  width the pane allows. They highlight as a `ui::Button` does, words or
+  glyphs: the `panel` face at rest, `raised` under the pointer, `selection`
+  from the press until its release (wherever the pointer goes meanwhile);
+  Capture's lit, ending and kept states lie over that face
+  (`LauncherHeader::hotCell` / `pressedCell`). A press runs the cell's
+  action at once, as before.
 - **Capture** behaves as recording does. A click arms it
   (`launch.capture {on: true}`: from the position heard now, or where
   playing starts), and it is lit while armed, as the transport's record
@@ -3778,7 +3823,9 @@ same heights, scroll and colours.
   active take's chain, which plays when the clip does; `FxWindow::openTake`
   opens a clip's take on the clip's track), Delete (the selection, one undo
   step). A right-click on an unselected clip selects it first. A row that
-  opens a second menu ends in "…", as elsewhere.
+  opens a second menu ends in "…", as elsewhere. The clip and scene menus,
+  their Colour… and Quantize… menus and the Rename field open at the
+  pointer, as the track and item menus do, never in the window's centre.
 - **Delete** removes the selected clips (`clip.remove`), one undo step,
   while a cell was clicked last, as Delete takes points after a lane click
   (§4.3; `UiState::clipsFocused`, set by a clip or cell click and cleared
@@ -3989,7 +4036,7 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   expression; no REAPER files are copied). Among the defaults: Space
   play/stop, R record (also Ctrl+R), L loop, Delete or Alt+C deletes the
   selection (items, tracks or points; notes over the MIDI editor), Ctrl+M or
-  Alt+D the mixer,
+  Alt+D the mixer, Alt+S the side panel,
   Alt+E the MIDI editor on the item it had last (else the clip picked in the
   launcher, an audio clip included, else the selected or first MIDI item;
   nothing without one). Space is never a button's: buttons and
@@ -4058,9 +4105,11 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   adjacent helpers always take precedence. It includes common `mcpServers`
   JSON, stdio instructions, app-first startup, automatic reconnect and
   `--instance NAME`.
-  **Connect an agent…** offers Claude Code, Codex and Hermes, with a copyable
-  registration command and Connect. Claude Code uses user scope; all three
-  use the current MCP executable. Connect searches PATH, common user install
+  **Connect an agent…** offers Claude Code, Codex, Hermes and Antigravity
+  (`help.agent.antigravity`, the `agy` CLI), with a copyable registration
+  command and Connect. Claude Code uses user scope; all use the current MCP
+  executable. Antigravity runs `agy mcp add <slug> -- <mcp>`, which adds or
+  updates the entry, so no list check precedes it. Connect searches PATH, common user install
   folders, and the login shell on POSIX (including Finder launches). Windows
   searches `.exe`, `.cmd` and `.bat`; npm shims run through a temporary batch
   file with percent expansion escaped and delayed expansion disabled. The
@@ -4079,7 +4128,9 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   `<$CLAUDE_CONFIG_DIR or ~/.claude>/skills`; Codex `~/.agents/skills`, also
   checking its deprecated `<$CODEX_HOME or ~/.codex>/skills`; Hermes
   `<$HERMES_HOME or ~/.hermes>/skills`, `%LOCALAPPDATA%\hermes\skills` on
-  Windows. The variables come from the app's own environment (a Finder or
+  Windows; Antigravity `~/.gemini/config/skills`
+  (`%USERPROFILE%\.gemini\config\skills` on Windows). The variables come from
+  the app's own environment (a Finder or
   desktop launch may not see ones set only in a shell profile); relative values
   are ignored. The folder is created when missing. An existing `<slug>` entry
   in any of those folders is never replaced: a link to this copy's skill
@@ -4376,15 +4427,24 @@ Steppe's own character, not a REAPER clone or a generic dark theme
   type (`StripType`, ADR-0019); it appears in no label, message or tooltip
   (a test scans the GUI's string literals for it). Command, action and
   node ids keep their names.
-- **Material:** paper and ink — warm neutral grounds (light: off-white
-  paper; dark: deep warm graphite, not blue-black), ink text, fine ruled lines
-  for grids (the quire: gathered, ruled sheets). **Dark is the default.**
-- **Two palettes, one accent each:** *warm* (an orange ink; the default) and
-  *ink* (blue). The palette sets the accent, focus and selection; everything
-  else is shared. View > switch light / dark and View > switch warm / ink
-  palette apply at once and are saved in `<config>/<slug>/appearance.json`;
-  `--theme` and `--palette` override them for one run. `--theme` also takes
-  a `supple.theme/1.0` file whose `colors` override tokens by name; the
+- **Material:** paper and ink — warm neutral grounds (light: cream paper,
+  a warm off-white kept below bright; dark: deep warm graphite, not
+  blue-black), ink text, fine ruled lines for grids (the quire: gathered,
+  ruled sheets). **Dark is the default.**
+- **One accent, the user's pick:** View > Accent color… (`ui.theme.accent`)
+  opens a swatch menu of nine accents — tangerine (the default), lime, mint,
+  cyan, cobalt, indigo, magenta, rose and silver — the current one checked.
+  The accent sets the accent, focus and selection tokens, each hand-set for
+  the dark and the light theme; everything else is shared. No accent is a
+  track colour in either theme (a test holds every accent and focus at least
+  15 steps of 8-bit RGB from each), so the playhead and focus ring read over
+  an item of any colour. View > switch light / dark and a picked accent
+  apply at once and are saved in `<config>/<slug>/appearance.json`
+  (`supple.appearance/1.0`: `mode`, `accent`; a file's older `palette` reads
+  `warm` as tangerine and `ink` as cobalt, and an unknown name keeps the
+  default). `--theme` and `--accent NAME` override them for one run; a
+  saved menu layout's old `ui.theme.palette` entry becomes the picker.
+  `--theme` also takes a `supple.theme/1.0` file whose `colors` override tokens by name; the
   meter's overload red is `meter-clip` (a file's older `clip` key still sets
   it), and `playing`, the meter's green, marks what is sounding now (a
   launched clip).
@@ -4395,7 +4455,7 @@ Steppe's own character, not a REAPER clone or a generic dark theme
   not the usual one: none for a channel, lines joining into one for a buss,
   the same ending at a bar for a master (§4.2). No box, bar or colour says
   the type there: colour on a row or a strip is the track's own. The type
-  colours (Channel blue, Buss amber, Master red, in every palette) remain
+  colours (Channel blue, Buss amber, Master red, whatever the accent) remain
   on the routing matrix's marks, where masters carry a heavier spine, and
   as the colour of an uncoloured track's items. In the mixer a master looks
   like every other strip and sits pinned at its right edge. (Busses' double

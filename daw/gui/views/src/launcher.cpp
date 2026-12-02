@@ -9,6 +9,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 #include "supple/harmony/harmony.h"
@@ -1260,6 +1261,8 @@ void LauncherPane::openClipMenu(model::Id clip, ui::Point at) {
     const model::Clip* c = s.clips.find(clip);
     if (!root() || !c) return;
     ui::Root* r = root();
+    // At the pointer, as the track and item menus open: the menu, its
+    // Colour… and Quantize… menus and the Rename field (gui.md §4.15).
     const ui::Rect anchor{at.x, at.y, 1, 1};
     auto set = [this, clip](const char* field, json::Value value) {
         json::Value args = json::Value::object();
@@ -1275,7 +1278,7 @@ void LauncherPane::openClipMenu(model::Id clip, ui::Point at) {
                          });
                          r->openPopup(ui::makeMenu("launcher.clip.color", std::move(rows),
                                                    [r] { r->closePopup(); }),
-                                      anchor, ui::Placement::Center);
+                                      anchor);
                      }});
     items.push_back({"", "", {}, true, true});
     for (const auto& [label, mode] : {std::pair{"Mode: Loop", model::ClipMode::Loop},
@@ -1314,7 +1317,7 @@ void LauncherPane::openClipMenu(model::Id clip, ui::Point at) {
              }
              r->openPopup(
                  ui::makeMenu("launcher.clip.quantize", std::move(rows), [r] { r->closePopup(); }),
-                 anchor, ui::Placement::Center);
+                 anchor);
          }});
     items.push_back({"", "", {}, true, true});
     items.push_back({"Duplicate", "", [this, clip] {
@@ -1368,7 +1371,7 @@ void LauncherPane::openClipMenu(model::Id clip, ui::Point at) {
                          }
                      }});
     r->openPopup(ui::makeMenu("launcher.clip.menu", std::move(items), [r] { r->closePopup(); }),
-                 anchor, ui::Placement::Center);
+                 anchor);
 }
 
 ui::Cursor LauncherPane::cursorAt(ui::Point p) const {
@@ -1429,6 +1432,29 @@ ui::Hint LauncherHeader::hintAt(ui::Point p) const {
     return hint;
 }
 
+LauncherHeader::Cell LauncherHeader::cellAt(ui::Point p) const {
+    if (stopRect().contains(p)) return Cell::Stop;
+    if (arrangementRect().contains(p)) return Cell::Arrangement;
+    if (captureRect().contains(p)) return Cell::Capture;
+    return Cell::None;
+}
+
+void LauncherHeader::setHot(Cell cell) {
+    if (cell == hot_) return;
+    hot_ = cell;
+    invalidate();
+}
+
+void LauncherHeader::setPressed(Cell cell) {
+    if (cell == pressed_) return;
+    pressed_ = cell;
+    invalidate();
+}
+
+void LauncherHeader::onHover(bool hovered) {
+    if (!hovered) setHot(Cell::None);
+}
+
 ui::Rect LauncherHeader::addRect() const {
     LauncherColumns cols = launcherColumns(view_.session());
     cols.x = bounds().x;
@@ -1455,16 +1481,26 @@ void LauncherHeader::paint(ui::Canvas& c) {
     // for Arrangement.
     const bool glyphs = glyphCells();
     stats.glyphCells = glyphs;
-    for (const auto& [r, label] :
-         {std::pair{stopRect(), "Stop all"}, std::pair{arrangementRect(), "Arrangement"}}) {
-        c.fillRound(r, 3, t.color("raised"));
+    stats.hot = pressed_ == Cell::None ? hot_ : Cell::None;
+    stats.pressed = pressed_;
+    // Each cell's face as a ui::Button's: the panel at rest, raised under the
+    // pointer, the selection while pressed; a lit state lies over it.
+    auto face = [&](Cell cell) {
+        return pressed_ == cell                         ? t.color("selection")
+               : hot_ == cell && pressed_ == Cell::None ? t.color("raised")
+                                                        : t.color("panel");
+    };
+    for (const auto& [r, label, cell] :
+         {std::tuple{stopRect(), "Stop all", Cell::Stop},
+          std::tuple{arrangementRect(), "Arrangement", Cell::Arrangement}}) {
+        c.fillRound(r, 3, face(cell));
         c.strokeRound(r, 3, t.color("rule"));
         if (!glyphs) {
             c.text(r, label, ui::Font::Ui, caption, t.color("ink"), ui::kCenter | ui::kMiddle);
             continue;
         }
         const float cx = r.x + r.w / 2, cy = r.y + r.h / 2;
-        if (r == stopRect()) {
+        if (cell == Cell::Stop) {
             c.fillRect({cx - 4, cy - 4, 8, 8}, t.color("ink"));
         } else {
             c.fillRect({cx - 6, cy - 4, 8, 3}, t.color("ink"));
@@ -1480,6 +1516,7 @@ void LauncherHeader::paint(ui::Canvas& c) {
     {
         const ui::Rect r = captureRect();
         const ui::Color red = t.color("armed");
+        c.fillRound(r, 3, face(Cell::Capture));
         if (stats.captureEnding) {
             c.fillRound(r, 3, red.withAlpha(0.2f));
             strokeDashed(c, r, red.withAlpha(0.7f));
@@ -1487,7 +1524,6 @@ void LauncherHeader::paint(ui::Canvas& c) {
             c.fillRound(r, 3, red.withAlpha(0.2f));
             c.strokeRound(r, 3, red.withAlpha(0.7f));
         } else {
-            c.fillRound(r, 3, t.color("raised"));
             c.strokeRound(r, 3, t.color("rule"));
         }
         // As a glyph, the dot alone, centred.
@@ -1564,6 +1600,14 @@ ui::Rect LauncherHeader::sceneRect(std::size_t column) const {
 bool LauncherHeader::onPointer(const ui::PointerEvent& e) {
     using T = ui::PointerEvent::Type;
     if (e.type == T::Wheel) return false;
+    // The buttons' highlight: the cell under the pointer, the one pressed
+    // until the press ends.
+    if (e.type == T::Move || e.type == T::Enter) setHot(cellAt(e.pos));
+    if (e.type == T::Leave) setHot(Cell::None);
+    if (e.type == T::Up || e.type == T::Cancel) {
+        setPressed(Cell::None);
+        setHot(cellAt(e.pos));
+    }
     const LauncherColumns cols = [&] {
         LauncherColumns c = launcherColumns(view_.session());
         c.x = bounds().x;
@@ -1619,6 +1663,10 @@ bool LauncherHeader::onPointer(const ui::PointerEvent& e) {
     }
     if (e.type != T::Down) return e.type == T::Up;
     json::Value args = json::Value::object();
+    if (e.button == 1 && cellAt(e.pos) != Cell::None) {
+        setHot(cellAt(e.pos));
+        setPressed(cellAt(e.pos));
+    }
     if (e.button == 1 && stopRect().contains(e.pos)) {
         (void)view_.runLauncher("launch.stop", std::move(args));
         return true;
@@ -1925,6 +1973,8 @@ void LauncherHeader::openSceneMenu(model::Id scene, ui::Point at) {
     const model::Scene* sc = view_.session().scenes.find(scene);
     if (!root() || !sc) return;
     ui::Root* r = root();
+    // At the pointer, as the track and item menus open: the menu, its
+    // Colour… and Quantize… menus and the Rename field (gui.md §4.15).
     const ui::Rect anchor{at.x, at.y, 1, 1};
     std::vector<ui::MenuItem> items;
     items.push_back({"Rename\u2026", "", [this, scene, at] { renameScene(scene, at); }});
@@ -1938,7 +1988,7 @@ void LauncherHeader::openSceneMenu(model::Id scene, ui::Point at) {
                              });
                          r->openPopup(ui::makeMenu("launcher.scene.color", std::move(rows),
                                                    [r] { r->closePopup(); }),
-                                      anchor, ui::Placement::Center);
+                                      anchor);
                      }});
     // Laid on the timeline for its longest clip's whole bars: from the
     // first bar line at or after the playhead, or after the arrangement.
@@ -1974,7 +2024,7 @@ void LauncherHeader::openSceneMenu(model::Id scene, ui::Point at) {
                          (void)view_.runLauncher("scene.remove", std::move(args));
                      }});
     r->openPopup(ui::makeMenu("launcher.scene.menu", std::move(items), [r] { r->closePopup(); }),
-                 anchor, ui::Placement::Center);
+                 anchor);
 }
 
 }  // namespace supple::views

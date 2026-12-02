@@ -127,6 +127,7 @@ Keymap Keymap::defaults() {
     add({"Ctrl+H"}, "global", "ui.history");
     add({"B"}, "global", "ui.browser");
     add({"I"}, "global", "ui.inspector");
+    add({"Alt+S"}, "global", "ui.sidebar");
     add({"Ctrl+Alt+R"}, "global", "ui.render");
     add({"Ctrl+T"}, "global", "track.add:channel");
     add({"Ctrl+Alt+T"}, "global", "track.add:buss");

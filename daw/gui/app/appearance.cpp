@@ -27,8 +27,13 @@ Appearance Appearance::load(const std::filesystem::path& file) {
     if (!doc || !doc->isObject()) return a;
     if (const json::Value* mode = doc->find("mode"); mode && mode->isString())
         a.dark = mode->asString() != "light";
-    if (const json::Value* p = doc->find("palette"); p && p->isString())
-        if (auto palette = ui::paletteFrom(p->asString())) a.palette = *palette;
+    if (const json::Value* accent = doc->find("accent"); accent && accent->isString()) {
+        if (auto known = ui::accentFrom(accent->asString())) a.accent = *known;
+    } else if (const json::Value* p = doc->find("palette"); p && p->isString()) {
+        // Written before the accent picker: the warm palette was tangerine's
+        // orange, ink a blue (cobalt is the nearest).
+        if (p->asString() == "ink") a.accent = ui::Accent::Cobalt;
+    }
     return a;
 }
 
@@ -39,7 +44,7 @@ Status Appearance::save(const std::filesystem::path& file) const {
     json::Value doc = json::Value::object();
     doc["schema"] = "supple.appearance/1.0";
     doc["mode"] = dark ? "dark" : "light";
-    doc["palette"] = std::string(ui::paletteName(palette));
+    doc["accent"] = std::string(ui::accentName(accent));
     return writeFileAtomic(file, json::writeCanonical(doc) + "\n");
 }
 

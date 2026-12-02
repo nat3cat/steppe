@@ -35,6 +35,9 @@ TEST_CASE("Help constructs each harness registration without splitting paths") {
           std::vector<std::string>{"mcp", "add", slug, "--", server});
     CHECK(help::registrationArgs(help::Harness::Hermes, server) ==
           std::vector<std::string>{"mcp", "add", slug, "--command", server});
+    CHECK(help::registrationArgs(help::Harness::Antigravity, server) ==
+          std::vector<std::string>{"mcp", "add", slug, "--", server});
+    CHECK(help::harnessCommand(help::Harness::Antigravity) == "agy");
     CHECK(help::commandText("cli", {server}, help::Platform::Posix) ==
           "cli '/a path/it'\\''s a server/$HOME-mcp'");
     CHECK(help::commandText("C:\\a b\\cli.cmd", {"it's"}, help::Platform::Windows) ==
@@ -319,7 +322,12 @@ TEST_CASE("Help finds each harness's user skill folders on both platforms") {
     CHECK(folders(H::Codex, posix)[1] == p("/home/me") / ".codex" / "skills");
     CHECK(folders(H::Hermes, windows) == std::vector{p("\\\\server\\hermes") / "skills"});
     CHECK(folders(H::Hermes, posix) == std::vector{p("/home/me") / ".hermes" / "skills"});
+    CHECK(folders(H::Antigravity, posix) ==
+          std::vector{p("/home/me") / ".gemini" / "config" / "skills"});
+    CHECK(folders(H::Antigravity, windows) ==
+          std::vector{p("C:\\Users\\me") / ".gemini" / "config" / "skills"});
     vars = {{"HOME", "relative"}};
+    CHECK(folders(H::Antigravity, posix).empty());
     CHECK(folders(H::Claude, posix).empty());
     CHECK(folders(H::Codex, posix).empty());
     vars["CODEX_HOME"] = "/codex";

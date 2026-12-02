@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "app_actions.h"
 #include "supple/json/value.h"
 #include "supple/ui/node.h"
 #include "supple/ui/root.h"
@@ -32,14 +33,20 @@ class SidePanel {
     void show(const std::string& tab);    // open, on that tab
     void toggle(const std::string& tab);  // close when that tab is in view, else show it
     void hide();
+    // Closes the open panel; else opens it on the tab last in view, or on
+    // `first` when it has never been open (ui.sidebar).
+    void toggleLast(const std::string& first);
     bool visible() const;
+    // Registers ui.sidebar (View > Sidebar, Alt+S, the bar's right-hand
+    // button): toggleLast("history"), ticked while the panel is open.
+    void addToggleAction(AppActions& actions);
     // The tab in view, or the one last in view while the panel is closed.
     const std::string& tab() const { return tab_; }
     bool showing(const std::string& tab) const { return visible() && tab_ == tab; }
     float width() const { return width_; }
     void setWidth(float width);  // clamped to kMinWidth..kMaxWidth
 
-    // UI state: {"visible": bool, "tab": id, "width": units}. Unknown tabs and
+    // UI state: {"visible": bool, "tab": id, "width": units, "opened": bool}. Unknown tabs and
     // fields of the wrong type are ignored.
     json::Value save() const;
     void load(const json::Value& state);
@@ -58,6 +65,7 @@ class SidePanel {
     ui::Node* panel_ = nullptr;
     std::string tab_;
     float width_ = kDefaultWidth;
+    bool opened_ = false;  // shown at least once, here or in a loaded state
 };
 
 }  // namespace supple::gui

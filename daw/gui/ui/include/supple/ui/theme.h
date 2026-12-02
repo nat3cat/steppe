@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -30,17 +31,22 @@ struct Color {
 // A literal colour requires exactly six hexadecimal digits after #.
 std::optional<Color> parseColor(std::string_view text);
 
-// The accent family (gui.md §7): Warm (an orange ink, the app's default) or
-// Ink (blue). Either one comes in a dark and a light theme.
-enum class Palette { Warm, Ink };
-std::string_view paletteName(Palette palette);
-std::optional<Palette> paletteFrom(std::string_view name);
+// The accent (gui.md §7): the colour of the playhead, focus and selection,
+// the user's pick from a fixed set (View > Accent colour). Each has hand-set
+// tones for the dark and the light theme, none of them a track colour, so the
+// playhead reads over an item of any colour. Tangerine is the default.
+enum class Accent { Tangerine, Lime, Mint, Cyan, Cobalt, Indigo, Magenta, Rose, Silver };
+inline constexpr Accent kDefaultAccent = Accent::Tangerine;
+// Every accent, in the menu's order (by hue, the neutral last).
+std::span<const Accent> accents();
+std::string_view accentName(Accent accent);  // "tangerine", …
+std::optional<Accent> accentFrom(std::string_view name);
 
 class Theme {
   public:
     // The themes from the identity proposal (paper and ink).
-    static Theme dark(Palette palette = Palette::Ink);
-    static Theme light(Palette palette = Palette::Ink);
+    static Theme dark(Accent accent = kDefaultAccent);
+    static Theme light(Accent accent = kDefaultAccent);
     // Overrides on top of `base` (every token optional).
     static Result<Theme> fromJson(const json::Value& document, const Theme& base);
 

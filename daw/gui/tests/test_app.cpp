@@ -656,6 +656,20 @@ TEST_CASE("a saved layout gains defaults added since, in their place, but not on
           std::vector<std::string>{"ui.mixer", "ui.routing", "ui.history"});
     CHECK(layout->toolbar ==
           std::vector<std::string>{"history.undo", "track.add:channel", "ui.actions"});
+    // The warm / ink switch became the accent picker: it takes the old
+    // entry's place, once, in the menus and the toolbar.
+    const auto palette = a.dir / "palette.json";
+    REQUIRE(writeFileAtomic(palette, R"({"schema":"supple.menus/1.0","menus":[{"title":"View",
+        "items":["ui.mixer","ui.theme.palette","ui.theme.mode"]}],
+        "toolbar":["ui.theme.palette"],"known":["ui.mixer","ui.theme.palette","ui.theme.mode"]})"));
+    layout = gui::ChromeLayout::load(palette);
+    REQUIRE(layout);
+    const auto& view = layout->menus.front().items;
+    CHECK(std::count(view.begin(), view.end(), "ui.theme.accent") == 1);
+    CHECK(std::find(view.begin(), view.end(), "ui.theme.palette") == view.end());
+    CHECK(std::find(view.begin(), view.end(), "ui.theme.accent") <
+          std::find(view.begin(), view.end(), "ui.theme.mode"));  // where the user put it
+    CHECK(std::count(layout->toolbar.begin(), layout->toolbar.end(), "ui.theme.accent") == 1);
 }
 
 TEST_CASE("the toolbar and menus are edited in the app and saved (gap log #37)") {
@@ -868,30 +882,54 @@ TEST_CASE("hidden docks release their own focus and preserve focus elsewhere") {
     CHECK_FALSE(rename->visible);
 }
 
-TEST_CASE("the appearance: warm and dark by default, saved and read back, palettes differ") {
+TEST_CASE("the appearance: tangerine and dark by default, saved and read back, old palettes") {
     const auto dir = std::filesystem::temp_directory_path() /
                      ("supple-appearance-" + std::to_string(testProcessId()));
     const auto file = dir / "appearance.json";
     gui::Appearance look = gui::Appearance::load(file);  // missing: the defaults
     CHECK(look.dark);
-    CHECK(look.palette == ui::Palette::Warm);
-    CHECK(look.theme().name() == "dark-warm");
+    CHECK(look.accent == ui::Accent::Tangerine);
+    CHECK(look.theme().name() == "dark");
+    CHECK(look.theme().color("accent") == ui::Color::hex(0xe08a3c));
     look.dark = false;
-    look.palette = ui::Palette::Ink;
+    look.accent = ui::Accent::Mint;
     REQUIRE(look.save(file));
     const gui::Appearance read = gui::Appearance::load(file);
     CHECK_FALSE(read.dark);
-    CHECK(read.palette == ui::Palette::Ink);
+    CHECK(read.accent == ui::Accent::Mint);
     CHECK(read.theme().name() == "light");
-    // Warm swaps the accent family; strip types and track colours stay.
-    const ui::Theme warm = ui::Theme::dark(ui::Palette::Warm), ink = ui::Theme::dark();
-    CHECK_FALSE(warm.color("accent") == ink.color("accent"));
-    CHECK(warm.color("accent").r > warm.color("accent").b);  // orange
-    CHECK(warm.color("channel") == ink.color("channel"));
-    CHECK(warm.trackColor("teal") == ink.trackColor("teal"));
-    CHECK(warm.trackColor("#102030") == ui::Color::hex(0x102030));
-    CHECK_FALSE(warm.trackColor("pink"));
-    CHECK_FALSE(warm.trackColor(""));
+    CHECK(read.theme().color("accent") == ui::Theme::light(ui::Accent::Mint).color("accent"));
+    auto bytes = readFile(file);
+    REQUIRE(bytes);
+    const std::string text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+    const auto saved = json::parse(text);
+    REQUIRE(saved);
+    REQUIRE(saved->find("accent"));
+    CHECK(saved->find("accent")->asString() == "mint");
+    CHECK_FALSE(saved->find("palette"));
+    // A file from before the accent picker: warm was tangerine, ink a blue;
+    // an unknown name or a wrong type keeps the default.
+    auto readBack = [&](const std::string& body) {
+        REQUIRE(writeFileAtomic(file, body));
+        return gui::Appearance::load(file);
+    };
+    CHECK(readBack(R"({"schema":"supple.appearance/1.0","mode":"dark","palette":"warm"})").accent ==
+          ui::Accent::Tangerine);
+    CHECK(readBack(R"({"schema":"supple.appearance/1.0","mode":"light","palette":"ink"})").accent ==
+          ui::Accent::Cobalt);
+    CHECK(
+        readBack(R"({"schema":"supple.appearance/1.0","accent":"puce","palette":"ink"})").accent ==
+        ui::Accent::Tangerine);
+    CHECK(readBack(R"({"schema":"supple.appearance/1.0","accent":7})").accent ==
+          ui::Accent::Tangerine);
+    // The accent swaps the accent family; strip types and track colours stay.
+    const ui::Theme rose = ui::Theme::dark(ui::Accent::Rose), base = ui::Theme::dark();
+    CHECK_FALSE(rose.color("accent") == base.color("accent"));
+    CHECK(rose.color("channel") == base.color("channel"));
+    CHECK(rose.trackColor("teal") == base.trackColor("teal"));
+    CHECK(rose.trackColor("#102030") == ui::Color::hex(0x102030));
+    CHECK_FALSE(rose.trackColor("pink"));
+    CHECK_FALSE(rose.trackColor(""));
     std::filesystem::remove_all(dir);
 }
 
@@ -1191,6 +1229,54 @@ TEST_CASE("the status line shows a recording's warnings, whoever stopped it") {
         CHECK(text.find("locked") != std::string::npos);
         if (halt) break;
     }
+    a.root->setContent(std::make_unique<ui::Node>("detached"));
+}
+
+// A note is transient: it goes after Shell::kNoteLife, and when another project opens (a
+// launcher refusal once stayed on screen until the app was restarted).
+TEST_CASE("the status line's note goes after a while and with its project") {
+    App a;
+    REQUIRE(a.ok);
+    peaks::PeakService peaks(a.dir / "cache", [](std::function<void()> f) { f(); });
+    gui::MeterFeed meters;
+    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
+    // The shell's own clock, stepped by hand (no real time decides this test).
+    std::chrono::steady_clock::time_point now{std::chrono::hours(1)};
+    shell.clock = [&] { return now; };
+    a.root->setContent(shell.build(*a.root, *a.actions));
+    auto status = [&] {
+        shell.sync();
+        a.root->frame(false);
+        const auto* node = a.root->find("status");
+        REQUIRE(node);
+        return node->valueText();
+    };
+    const char* refusal = "Clip launcher: 3 items need 3 scenes from Scene 1, and there is 1";
+    shell.setStatus(refusal);
+    CHECK(status().find(refusal) != std::string::npos);
+    REQUIRE(shell.nextDeadline());  // the app wakes to clear it
+    CHECK(*shell.nextDeadline() == now + gui::Shell::kNoteLife);
+    // Still there just before its life ends, gone at its end.
+    now += gui::Shell::kNoteLife - std::chrono::milliseconds(1);
+    CHECK(status().find(refusal) != std::string::npos);
+    now += std::chrono::milliseconds(1);
+    CHECK(status().find(refusal) == std::string::npos);
+    CHECK(shell.statusNote().empty());
+    CHECK_FALSE(shell.nextDeadline());
+    // A newer note lives its own full life.
+    shell.setStatus("first");
+    now += std::chrono::seconds(5);
+    shell.setStatus("second");
+    now += std::chrono::seconds(5);
+    CHECK(status().find("second") != std::string::npos);
+    // Another project: the note goes at once, whatever its age.
+    REQUIRE(a.dispatcher->execute(
+        {"project.new", json::Value::object(), {cmd::Origin::Type::Ui, "gui", {}}}));
+    CHECK(status().find("second") == std::string::npos);
+    CHECK(shell.statusNote().empty());
+    // One said once the new project is open (a load's own note) stays.
+    shell.setStatus("opened");
+    CHECK(status().find("opened") != std::string::npos);
     a.root->setContent(std::make_unique<ui::Node>("detached"));
 }
 
@@ -3352,6 +3438,11 @@ TEST_CASE("Help opens the folder picker directly and shows compact results") {
         CHECK(a.root->find("help.status")->valueText().find("PowerShell") == std::string::npos);
     REQUIRE(a.root->click("help.agent.hermes"));
     CHECK(a.root->find("help.status")->valueText().find("Hermes enables") != std::string::npos);
+    REQUIRE(a.root->click("help.agent.antigravity"));
+    CHECK(a.root->find("help.agent.command")->valueText().starts_with("agy mcp add "));
+    CHECK(a.root->find("help.agent.command")->valueText().find(" -- ") != std::string::npos);
+    CHECK(a.root->find("help.agent.skill")->valueText().find(".gemini") != std::string::npos);
+    CHECK(a.root->find("help.status")->valueText().find("Hermes enables") == std::string::npos);
     REQUIRE(a.root->click("help.agent.claude"));
     CHECK(a.root->find("help.status")->valueText().find("Hermes enables") == std::string::npos);
     a.root->frame(false);
@@ -4527,6 +4618,72 @@ TEST_CASE("an empty project takes a dropped file and has + track; both track cou
     CHECK(shell.arrange()->trackLayout().rowCount() > 3);  // the lane is a row
     CHECK(a.root->find("tcp-header")->valueText() == "Tracks  3");
     CHECK(a.root->find("status")->valueText().rfind("3 tracks  ", 0) == 0);
+}
+
+TEST_CASE("the track list's heading toggles the chord row and the clip launcher") {
+    App a(1200, 800);
+    REQUIRE(a.ok);
+    peaks::PeakService peaks(a.dir / "cache", [](std::function<void()> f) { f(); });
+    gui::MeterFeed meters;
+    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
+    struct Detach {
+        ui::Root& root;
+        ~Detach() { root.setContent(std::make_unique<ui::Node>("detached")); }
+    } detach{*a.root};
+    a.root->setContent(shell.build(*a.root, *a.actions));
+    shell.sync();
+    a.root->frame(false);
+    views::ArrangeView& view = *shell.arrange();
+    ui::Node* header = a.root->find("tcp-header");
+    ui::Node* chords = a.root->find("tcp-header.chords");
+    ui::Node* clips = a.root->find("tcp-header.clips");
+    REQUIRE(header);
+    REQUIRE(chords);
+    REQUIRE(clips);
+    // At the heading's right, Chords then Clips, inside it, room left for
+    // "Tracks  999" before them.
+    const ui::Rect h = header->bounds(), c = chords->bounds(), l = clips->bounds();
+    CHECK(c.right() < l.x);
+    CHECK(l.right() <= h.right());
+    CHECK(c.x - h.x >= 100);
+    CHECK(c.y >= h.y);
+    CHECK(l.bottom() <= h.bottom());
+    // A new project has neither; each button shows the view's state.
+    CHECK_FALSE(view.chordRowShown());
+    CHECK_FALSE(view.launcherShown());
+    CHECK(chords->valueText() == "off");
+    CHECK(clips->valueText() == "off");
+    REQUIRE(a.root->click("tcp-header.chords"));
+    a.root->frame(false);
+    CHECK(view.chordRowShown());
+    CHECK(chords->valueText() == "on");
+    REQUIRE(a.root->click("tcp-header.clips"));
+    a.root->frame(false);
+    CHECK(view.launcherShown());
+    CHECK(clips->valueText() == "on");
+    // The View menu's entries are the same choice: the buttons follow them.
+    REQUIRE(a.actions->run("ui.view.chords"));
+    REQUIRE(a.actions->run("ui.clips"));
+    a.root->frame(false);
+    CHECK(chords->valueText() == "off");
+    CHECK(clips->valueText() == "off");
+    // A project with scenes shows the launcher by its own rule: so does Clips.
+    view.setLauncherShown(std::nullopt);
+    REQUIRE(a.dispatcher->execute(
+        {"scene.add", json::Value::object(), {cmd::Origin::Type::Test, "t", {}}}));
+    shell.sync();
+    a.root->frame(false);
+    CHECK(view.launcherShown());
+    CHECK(clips->valueText() == "on");
+    // The pointer on one says its action's name in the status line.
+    ui::PointerEvent move;
+    move.type = ui::PointerEvent::Type::Move;
+    move.pos = {chords->bounds().x + chords->bounds().w / 2,
+                chords->bounds().y + chords->bounds().h / 2};
+    a.root->pointer(move);
+    shell.sync();
+    a.root->frame(false);
+    CHECK(a.root->find("status")->valueText().find("View: chord row") != std::string::npos);
 }
 
 TEST_CASE("the track list's \"fx\" takes the warning colour by the mixer's rule") {
