@@ -927,7 +927,13 @@ one place (`ArrangeView::setRulerRows`).
 **The chord row** (ADR-0095) is shown while the project has a chord point,
 and hidden otherwise; View > Chord row (`ui.view.chords`, ticked while shown)
 chooses for the project instead, and the UI file keeps that choice
-(`arrange.chords`; absent: the rule). Each chord is a cell from its beat to
+(`arrange.chords`; absent: the rule). The track list's heading has the
+same choice as two quiet toggles at its right, **Chords** (the chord row)
+and **Clips** (the clip launcher, §4.15), after "Tracks 7": the word alone
+in quiet ink while off, boxed in `raised` with the word in `accent` while
+shown, and a box under the pointer. They show the view's state, so the
+View menu's entries and a project's own rule move them too, and the status
+line names their actions while the pointer rests on one. Each chord is a cell from its beat to
 the next chord point, the last one to the project's end (the bar line after
 the last item or section, `views::barAfterArrangement`; the view's edge when
 the chord starts past it), as the engine holds it, in the uniform cell of
@@ -3414,7 +3420,7 @@ the process that starts the app (ADR-0091).*
 lanes, on the one row model: its rows are `TrackLayout`'s rows, with the
 same heights, scroll and colours.
 - **Shown.** It is shown by View > Clip launcher (`ui.clips`, ticked while
-  shown) and saved in the UI sidecar (`arrange.clips: {shown, width,
+  shown) or the track list heading's **Clips** toggle (§4.3) and saved in the UI sidecar (`arrange.clips: {shown, width,
   full, follow_song, write_context}`, each only once chosen; the last two
   are the scene menu's checks, below). The sidecar's entry wins. Only when there
   is none does the project decide: one with scenes opens with it shown, and

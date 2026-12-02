@@ -4582,6 +4582,72 @@ TEST_CASE("an empty project takes a dropped file and has + track; both track cou
     CHECK(a.root->find("status")->valueText().rfind("3 tracks  ", 0) == 0);
 }
 
+TEST_CASE("the track list's heading toggles the chord row and the clip launcher") {
+    App a(1200, 800);
+    REQUIRE(a.ok);
+    peaks::PeakService peaks(a.dir / "cache", [](std::function<void()> f) { f(); });
+    gui::MeterFeed meters;
+    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
+    struct Detach {
+        ui::Root& root;
+        ~Detach() { root.setContent(std::make_unique<ui::Node>("detached")); }
+    } detach{*a.root};
+    a.root->setContent(shell.build(*a.root, *a.actions));
+    shell.sync();
+    a.root->frame(false);
+    views::ArrangeView& view = *shell.arrange();
+    ui::Node* header = a.root->find("tcp-header");
+    ui::Node* chords = a.root->find("tcp-header.chords");
+    ui::Node* clips = a.root->find("tcp-header.clips");
+    REQUIRE(header);
+    REQUIRE(chords);
+    REQUIRE(clips);
+    // At the heading's right, Chords then Clips, inside it, room left for
+    // "Tracks  999" before them.
+    const ui::Rect h = header->bounds(), c = chords->bounds(), l = clips->bounds();
+    CHECK(c.right() < l.x);
+    CHECK(l.right() <= h.right());
+    CHECK(c.x - h.x >= 100);
+    CHECK(c.y >= h.y);
+    CHECK(l.bottom() <= h.bottom());
+    // A new project has neither; each button shows the view's state.
+    CHECK_FALSE(view.chordRowShown());
+    CHECK_FALSE(view.launcherShown());
+    CHECK(chords->valueText() == "off");
+    CHECK(clips->valueText() == "off");
+    REQUIRE(a.root->click("tcp-header.chords"));
+    a.root->frame(false);
+    CHECK(view.chordRowShown());
+    CHECK(chords->valueText() == "on");
+    REQUIRE(a.root->click("tcp-header.clips"));
+    a.root->frame(false);
+    CHECK(view.launcherShown());
+    CHECK(clips->valueText() == "on");
+    // The View menu's entries are the same choice: the buttons follow them.
+    REQUIRE(a.actions->run("ui.view.chords"));
+    REQUIRE(a.actions->run("ui.clips"));
+    a.root->frame(false);
+    CHECK(chords->valueText() == "off");
+    CHECK(clips->valueText() == "off");
+    // A project with scenes shows the launcher by its own rule: so does Clips.
+    view.setLauncherShown(std::nullopt);
+    REQUIRE(a.dispatcher->execute(
+        {"scene.add", json::Value::object(), {cmd::Origin::Type::Test, "t", {}}}));
+    shell.sync();
+    a.root->frame(false);
+    CHECK(view.launcherShown());
+    CHECK(clips->valueText() == "on");
+    // The pointer on one says its action's name in the status line.
+    ui::PointerEvent move;
+    move.type = ui::PointerEvent::Type::Move;
+    move.pos = {chords->bounds().x + chords->bounds().w / 2,
+                chords->bounds().y + chords->bounds().h / 2};
+    a.root->pointer(move);
+    shell.sync();
+    a.root->frame(false);
+    CHECK(a.root->find("status")->valueText().find("View: chord row") != std::string::npos);
+}
+
 TEST_CASE("the track list's \"fx\" takes the warning colour by the mixer's rule") {
     App a(1200, 800);
     REQUIRE(a.ok);

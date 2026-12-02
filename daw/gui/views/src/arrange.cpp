@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -28,6 +29,7 @@
 #include "supple/ui/root.h"
 #include "supple/ui/text_field.h"
 #include "supple/ui/theme.h"
+#include "supple/ui/widgets.h"
 
 namespace supple::views {
 namespace {
@@ -1208,24 +1210,87 @@ bool Ruler::handle(const ui::PointerEvent& e) {
 
 // --- the track control panel (placeholder: name and type badge) ---------------------
 
+// A view toggle in the panel's header (Chords, Clips): its word alone in
+// quiet ink while off, a box under the pointer as a quiet button has; on,
+// boxed with the word in the accent, as the top bar's Sidebar button.
+class HeaderToggle : public ui::Button {
+  public:
+    HeaderToggle(std::string id, std::string text, std::function<void()> run,
+                 std::function<bool()> isOn)
+        : Button(std::move(id), std::move(text), std::move(run)), on_(std::move(isOn)) {
+        quiet = true;
+    }
+    bool on() const { return on_ && on_(); }
+    std::string valueText() const override { return on() ? "on" : "off"; }  // as ui::Toggle
+    ui::Size measure(const ui::Canvas& c, ui::Size) override {
+        return {c.textWidth(text_, ui::Font::UiBold, c.theme().type("small")) + 14, 20};
+    }
+    void paint(ui::Canvas& c) override {
+        const ui::Theme& t = c.theme();
+        const ui::Rect b = bounds();
+        const bool lit = enabled && (pressed() || hovered());
+        const bool shown = on();
+        if (lit || shown) {
+            c.fillRound(b, t.radius("s"), t.color(pressed() ? "selection" : "raised"));
+            c.strokeRound(b, t.radius("s"), t.color("rule"));
+        }
+        if (focused()) c.strokeRound(b, t.radius("s"), t.color("focus"));
+        c.text(b, text_, ui::Font::UiBold, t.type("small"),
+               t.color(shown ? "accent"
+                       : lit ? "ink"
+                             : "ink-quiet"),
+               ui::kCenter | ui::kMiddle);
+    }
+
+  private:
+    std::string text_ = Button::valueText();
+    std::function<bool()> on_;
+};
+
 class TcpHeader : public ui::Node {
   public:
-    explicit TcpHeader(ArrangeView& view) : Node("tcp-header"), view_(view) {}
+    explicit TcpHeader(ArrangeView& view) : Node("tcp-header"), view_(view) {
+        // The chord row and the clip launcher, as View > Chord row and
+        // View > Clip launcher toggle them (gui.md §4.3, §4.15): the
+        // state is the view's, so the menu and a project's own rule show
+        // here too.
+        chords_ = &emplace<HeaderToggle>(
+            "tcp-header.chords", "Chords", [this] { view_.setChordRow(!view_.chordRowShown()); },
+            [this] { return view_.chordRowShown(); });
+        chords_->hint = {{}, "ui.view.chords"};
+        clips_ = &emplace<HeaderToggle>(
+            "tcp-header.clips", "Clips", [this] { view_.setLauncherShown(!view_.launcherShown()); },
+            [this] { return view_.launcherShown(); });
+        clips_->hint = {{}, "ui.clips"};
+    }
     // Channels and busses: not the master, and not the automation lanes
     // that are rows under their tracks.
     std::string valueText() const override {
         return "Tracks  " + std::to_string(countTracks(view_.trackLayout().session()));
     }
+    // The toggles at the right, Clips last, centred on the count's line.
+    void arrange(const ui::Canvas& c, const ui::Rect& r) override {
+        setBounds(r);
+        float right = r.right() - 8;
+        for (HeaderToggle* b : {clips_, chords_}) {
+            const ui::Size want = b->measure(c, {r.w, r.h});
+            right -= want.w;
+            b->arrange(c, {right, std::round(r.y + (r.h - want.h) / 2), want.w, want.h});
+            right -= 4;
+        }
+    }
     void paint(ui::Canvas& c) override {
         c.fillRect(bounds(), c.theme().color("panel"));
         c.fillRect({bounds().x, bounds().bottom() - 1, bounds().w, 1}, c.theme().color("rule"));
-        c.text({bounds().x + 12, bounds().y, bounds().w - 20, bounds().h}, valueText(),
-               ui::Font::UiBold, c.theme().type("caption"), c.theme().color("ink-quiet"),
-               ui::kLeft | ui::kMiddle);
+        c.text({bounds().x + 12, bounds().y, chords_->bounds().x - bounds().x - 16, bounds().h},
+               valueText(), ui::Font::UiBold, c.theme().type("caption"),
+               c.theme().color("ink-quiet"), ui::kLeft | ui::kMiddle);
     }
 
   private:
     ArrangeView& view_;
+    HeaderToggle* chords_ = nullptr;
+    HeaderToggle* clips_ = nullptr;
 };
 
 class Corner : public ui::Node {
@@ -1803,7 +1868,10 @@ void ArrangeView::syncLauncher() {
     const float span = cols.contentWidth() - LauncherColumns::kArr;
     launcherScroll_ =
         std::clamp(launcherScroll_, 0.0f, std::max(0.0f, span - (width - LauncherColumns::kArr)));
-    if (changed) relayout();
+    if (changed) {
+        relayout();
+        header_->invalidate();  // its Clips toggle
+    }
     if (shown) {
         launcherPane_->invalidate();
         launcherHeader_->invalidate();
