@@ -8,6 +8,7 @@
 #include "test_support.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -19,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "app_actions.h"
@@ -3668,4 +3670,110 @@ TEST_CASE(
     INFO(f.notices.back());
     CHECK(f.notices.back().find(named.substr(1) + " went with it.") != std::string::npos);
     CHECK(f.notices.back().find("A modulation route") == std::string::npos);
+}
+
+TEST_CASE("launcher: Stop all, Arrangement and Capture highlight under the pointer and pressed") {
+    LauncherFixture f;
+    f.song();
+    views::LauncherHeader& header = f.view->launcherHeader();
+    using Cell = views::LauncherHeader::Cell;
+    // The colour drawn a little inside a cell's left edge, clear of its words
+    // and glyph.
+    auto face = [&](const ui::Rect& r) {
+        f.root->frame(false);
+        const gui::Image image = f.root->readBack();
+        const float ratio = f.root->pixelRatio();
+        const int x = static_cast<int>((r.x + 3) * ratio);
+        const int y = static_cast<int>((r.y + r.h / 2) * ratio);
+        REQUIRE(x < image.width);
+        REQUIRE(y < image.height);
+        const std::size_t i = (static_cast<std::size_t>(y) * image.width + x) * 4;
+        return std::array<int, 3>{image.rgba[i], image.rgba[i + 1], image.rgba[i + 2]};
+    };
+    auto centre = [](const ui::Rect& r) { return ui::Point{r.x + r.w / 2, r.y + r.h / 2}; };
+    for (const bool light : {false, true}) {
+        f.root->setTheme(light ? ui::Theme::light() : ui::Theme::dark());
+        for (const float width : {views::LauncherColumns::kMinWidth, 260.0f}) {
+            INFO((light ? "light" : "dark") << ", width " << width);
+            f.view->setLauncherWidth(width);
+            f.sync();
+            f.root->damageAll();
+            f.root->frame(false);
+            CHECK(header.glyphCells() == (width == views::LauncherColumns::kMinWidth));
+            const ui::Point away{header.bounds().right() - 4, header.stopRect().y + 2};
+            REQUIRE(header.cellAt(away) == Cell::None);
+            for (const auto& [cell, r, command] :
+                 {std::tuple{Cell::Stop, header.stopRect(), "launch.stop"},
+                  std::tuple{Cell::Arrangement, header.arrangementRect(), "launch.arrangement"},
+                  std::tuple{Cell::Capture, header.captureRect(), ""}}) {
+                INFO("cell " << static_cast<int>(cell));
+                f.pointer(Pointer::Move, away);
+                f.root->frame(false);
+                CHECK(header.hotCell() == Cell::None);
+                const auto idle = face(r);
+                // Under the pointer: raised, and the move repaints it.
+                f.pointer(Pointer::Move, centre(r));
+                CHECK(f.root->wantsFrame());
+                CHECK(header.hotCell() == cell);
+                const auto hot = face(r);
+                CHECK(header.stats.hot == cell);
+                CHECK(hot != idle);
+                // A move within the cell changes nothing and paints nothing.
+                f.pointer(Pointer::Move, {centre(r).x + 1, centre(r).y});
+                CHECK_FALSE(f.root->wantsFrame());
+                // Pressed: the selection, until the release, wherever the pointer goes.
+                f.commands.clear();
+                f.pointer(Pointer::Down, centre(r));
+                CHECK(f.root->wantsFrame());
+                CHECK(header.pressedCell() == cell);
+                const auto pressed = face(r);
+                CHECK(header.stats.pressed == cell);
+                CHECK(header.stats.hot == Cell::None);
+                CHECK(pressed != hot);
+                CHECK(pressed != idle);
+                if (*command)
+                    CHECK(f.commands == std::vector<std::string>{command});  // runs on the press
+                f.pointer(Pointer::Move, away);
+                CHECK(header.pressedCell() == cell);
+                f.pointer(Pointer::Up, away);
+                CHECK(f.root->wantsFrame());
+                CHECK(header.pressedCell() == Cell::None);
+                CHECK(header.hotCell() == Cell::None);
+                CHECK(face(r) == idle);
+                // Back under the pointer and released there: raised again.
+                f.pointer(Pointer::Move, centre(r));
+                f.pointer(Pointer::Down, centre(r));
+                f.pointer(Pointer::Up, centre(r));
+                CHECK(header.pressedCell() == Cell::None);
+                CHECK(header.hotCell() == cell);
+                CHECK(face(r) == hot);
+                f.sync();
+            }
+            // Moving from one button straight onto the next repaints both.
+            f.pointer(Pointer::Move, centre(header.stopRect()));
+            f.root->frame(false);
+            f.pointer(Pointer::Move, centre(header.arrangementRect()));
+            CHECK(f.root->wantsFrame());
+            CHECK(header.hotCell() == Cell::Arrangement);
+            // Leaving the header for the ruler drops the highlight.
+            const ui::Rect ruler = f.view->ruler().bounds();
+            f.pointer(Pointer::Move, {ruler.x + 40, ruler.y + 10});
+            CHECK(header.hotCell() == Cell::None);
+        }
+    }
+    // Capture lit while armed keeps its wash over the hovered face.
+    f.root->setTheme(ui::Theme::dark());
+    f.view->setLauncherWidth(260);
+    f.view->setCaptureArmed(true);
+    f.sync();
+    const ui::Rect cap = header.captureRect();
+    f.pointer(Pointer::Move, {header.bounds().right() - 4, cap.y + 2});
+    const auto litIdle = face(cap);
+    CHECK(header.stats.captureLit);
+    f.pointer(Pointer::Move, centre(cap));
+    const auto litHot = face(cap);
+    CHECK(header.stats.captureLit);
+    CHECK(header.stats.hot == Cell::Capture);
+    CHECK(litHot != litIdle);
+    f.snapshot("launcher-header-capture-hot.png");
 }

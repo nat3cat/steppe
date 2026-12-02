@@ -301,6 +301,7 @@ class LauncherHeader : public ui::Node {
     explicit LauncherHeader(ArrangeView& view);
     void paint(ui::Canvas& canvas) override;
     bool onPointer(const ui::PointerEvent& e) override;
+    void onHover(bool hovered) override;
     // The two buttons, and the scene headers' row (window coordinates).
     ui::Rect stopRect() const;
     ui::Rect arrangementRect() const;
@@ -316,8 +317,17 @@ class LauncherHeader : public ui::Node {
     static constexpr float kGlyphCell = 22;
     bool glyphCells() const;
     ui::Hint hintAt(ui::Point p) const override;
+    // The header's three buttons. Each highlights as a ui::Button does: its
+    // face raised under the pointer, the selection while pressed (until the
+    // press ends, wherever the pointer goes), under any lit state of its own.
+    enum class Cell { None, Stop, Arrangement, Capture };
+    Cell cellAt(ui::Point p) const;
+    Cell hotCell() const { return hot_; }          // under the pointer
+    Cell pressedCell() const { return pressed_; }  // held by a press
     // What the last paint drew (tests).
     struct Stats {
+        Cell hot = Cell::None;      // the cell drawn raised (hovered, not pressed)
+        Cell pressed = Cell::None;  // the cell drawn in the selection
         bool captureLit = false;
         bool captureEnding = false;  // lit, outlined dashed (ArrangeView::captureEnding)
         bool captureKept = false;    // dark, its dot in outline (ArrangeView::captureKept)
@@ -357,6 +367,10 @@ class LauncherHeader : public ui::Node {
         bool moving = false;
     };
     std::optional<Drag> drag_;
+    Cell hot_ = Cell::None;
+    Cell pressed_ = Cell::None;
+    void setHot(Cell cell);
+    void setPressed(Cell cell);
 };
 
 }  // namespace supple::views

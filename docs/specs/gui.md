@@ -3450,7 +3450,12 @@ same heights, scroll and colours.
   a square for Stop all, two staggered bars for Arrangement and Capture's
   dot alone. Each says its name as its hint (`LauncherHeader::hintAt`,
   the status line's), and none overlaps another or the pane's edge at any
-  width the pane allows.
+  width the pane allows. They highlight as a `ui::Button` does, words or
+  glyphs: the `panel` face at rest, `raised` under the pointer, `selection`
+  from the press until its release (wherever the pointer goes meanwhile);
+  Capture's lit, ending and kept states lie over that face
+  (`LauncherHeader::hotCell` / `pressedCell`). A press runs the cell's
+  action at once, as before.
 - **Capture** behaves as recording does. A click arms it
   (`launch.capture {on: true}`: from the position heard now, or where
   playing starts), and it is lit while armed, as the transport's record
