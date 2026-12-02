@@ -295,6 +295,10 @@ TEST_CASE(
     const model::Session s = p.app->head();
     std::vector<float> outs[2];
     std::uint32_t latency[2] = {0, 0};
+    // Where the final epoch's stream 0 sits in each capture: the executors
+    // may enter it on different cycles, so they are compared stream to stream.
+    std::int64_t origin[2] = {0, 0};
+    constexpr std::int64_t kFromStream = 256;  // past either executor's entry
     std::string logs[2];
     for (const bool ahead : {false, true}) {
         INFO(std::string(ahead ? "anticipative" : "in-callback"));
@@ -310,6 +314,11 @@ TEST_CASE(
         e.run(e.done + 2);
         for (int i = 0; i < 8; ++i) e.engine.seek(0.5);
         e.run(e.done + 2);
+        e.engine.service();
+        const std::uint64_t last = EngineTestAccess::epoch(e.engine);
+        while (EngineTestAccess::rtEpoch(e.engine) != last) e.run(e.done + 1);
+        REQUIRE(EngineTestAccess::played(e.engine) <= kFromStream);
+        origin[ahead] = e.done * 32 - EngineTestAccess::played(e.engine);
         e.engine.service();
         CHECK(e.node() == e.plays());
         e.run(e.done + 4000);
@@ -327,12 +336,13 @@ TEST_CASE(
         e.engine.stop();
         outs[ahead] = e.backend.capture().channels[0];
     }
-    const std::size_t from = 2994 * 32, n = 4000 * 32 - 4096;
-    const std::vector<float> reference(outs[0].begin() + latency[0] + from,
-                                       outs[0].begin() + latency[0] + from + n);
-    INFO("anticipative against in-callback: " << differences(outs[1], latency[1] + from, reference,
-                                                             n));
-    CHECK(maxDiff(outs[1], latency[1] + from, reference, n) == 0.0);
+    const std::size_t n = 4000 * 32 - 4096;
+    const std::size_t from0 = latency[0] + std::size_t(origin[0] + kFromStream);
+    const std::size_t from1 = latency[1] + std::size_t(origin[1] + kFromStream);
+    const std::vector<float> reference(outs[0].begin() + from0, outs[0].begin() + from0 + n);
+    INFO("anticipative against in-callback: " << differences(outs[1], from1, reference, n));
+    CHECK(maxDiff(outs[1], from1, reference, n) == 0.0);
+    CHECK(std::any_of(reference.begin(), reference.end(), [](float v) { return v != 0.0f; }));
     CHECK(logs[1] == logs[0]);
 }
 
@@ -585,6 +595,7 @@ TEST_CASE("a long play without a stop never runs out of launch slots (round 205 
         e.engine.play();
         e.run(20);
         int refused = 0;
+        std::int64_t lastStream = 0;
         for (int i = 0; i < 300; ++i) {
             e.engine.service();
             const Engine::LaunchRequest r = request("tr_1", i % 2 ? "cl_2" : "cl_1");
@@ -593,9 +604,14 @@ TEST_CASE("a long play without a stop never runs out of launch slots (round 205 
                 INFO("launch " << i + 1 << ": " << placed.error().toString());
                 CHECK(placed);
                 if (++refused > 3) break;
+            } else {
+                lastStream = placed->stream;
             }
             e.run(e.done + 400);
         }
+        // Near the full render-ahead span the last launch can quantize past
+        // the 400 cycles; play until it has been heard.
+        e.runPast(lastStream);
         e.engine.service();
         CHECK(refused == 0);
         CHECK(e.engine.launchLog().size() == 300);
