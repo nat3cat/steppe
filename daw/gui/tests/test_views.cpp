@@ -1251,7 +1251,7 @@ TEST_CASE("an automation lane draws its curve in its track's colour, or its stri
         const ui::Rect lane = view->lanes().rowRect(1);
         const gui::Image image = root.readBack();
         const float ratio = static_cast<float>(image.width) / g.window->width();
-        auto near = [](const unsigned char* px, ui::Color c) {
+        auto matches = [](const unsigned char* px, ui::Color c) {
             return std::abs(px[0] - c.r * 255) < 12 && std::abs(px[1] - c.g * 255) < 12 &&
                    std::abs(px[2] - c.b * 255) < 12;
         };
@@ -1262,8 +1262,8 @@ TEST_CASE("an automation lane draws its curve in its track's colour, or its stri
                  x < static_cast<std::size_t>(lane.right() * ratio); ++x) {
                 const unsigned char* px =
                     &image.rgba[(y * static_cast<std::size_t>(image.width) + x) * 4];
-                n.first += near(px, want);
-                n.second += near(px, other);
+                n.first += matches(px, want);
+                n.second += matches(px, other);
             }
         return n;
     };
