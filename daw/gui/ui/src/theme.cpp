@@ -149,15 +149,16 @@ Theme Theme::dark(Accent accent) {
 Theme Theme::light(Accent accent) {
     Theme t = dark(accent);
     t.name_ = "light";
-    // Off-white paper, ink black; the same accents slightly deepened.
-    for (auto [k, v] : {std::pair{"ground", 0xf3efe6u},
-                        {"panel", 0xebe6dbu},
-                        {"raised", 0xfaf7f0u},
-                        {"rule", 0xd3ccbeu},
-                        {"well", 0xd9d2c4u},
+    // Cream paper (a warm off-white, a little below bright), ink black;
+    // the same state colours slightly deepened.
+    for (auto [k, v] : {std::pair{"ground", 0xe9e2d3u},
+                        {"panel", 0xe0d8c7u},
+                        {"raised", 0xf2ecdfu},
+                        {"rule", 0xc8bea9u},
+                        {"well", 0xcfc5b1u},
                         {"ink", 0x1f1c18u},
                         {"ink-quiet", 0x6b655cu},
-                        {"ink-faint", 0x9c958au},
+                        {"ink-faint", 0x938b7eu},
                         {"channel", 0x3f6ea8u},
                         {"buss", 0xa57d24u},
                         {"master", 0xa4442fu},
@@ -182,9 +183,9 @@ Theme Theme::light(Accent accent) {
                         {"signal-unipolar", 0x4c8a3bu},
                         {"signal-phase", 0x2a7f78u},
                         {"jack-hole", 0x26221du},
-                        {"module", 0xfffdf9u},
-                        {"module-title", 0xebe5d9u},
-                        {"module-well", 0xe2dccfu}})
+                        {"module", 0xf7f2e6u},
+                        {"module-title", 0xe3dac8u},
+                        {"module-well", 0xd9cfbbu}})
         t.colors_[k] = Color::hex(v);
     applyAccent(t.colors_, tonesOf(accent).light);
     return t;

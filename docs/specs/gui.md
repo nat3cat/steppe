@@ -4406,9 +4406,10 @@ Steppe's own character, not a REAPER clone or a generic dark theme
   type (`StripType`, ADR-0019); it appears in no label, message or tooltip
   (a test scans the GUI's string literals for it). Command, action and
   node ids keep their names.
-- **Material:** paper and ink — warm neutral grounds (light: off-white
-  paper; dark: deep warm graphite, not blue-black), ink text, fine ruled lines
-  for grids (the quire: gathered, ruled sheets). **Dark is the default.**
+- **Material:** paper and ink — warm neutral grounds (light: cream paper,
+  a warm off-white kept below bright; dark: deep warm graphite, not
+  blue-black), ink text, fine ruled lines for grids (the quire: gathered,
+  ruled sheets). **Dark is the default.**
 - **One accent, the user's pick:** View > Accent color… (`ui.theme.accent`)
   opens a swatch menu of nine accents — tangerine (the default), lime, mint,
   cyan, cobalt, indigo, magenta, rose and silver — the current one checked.
