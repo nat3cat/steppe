@@ -1363,6 +1363,12 @@ Under each track, envelope lanes come first, in their order, then
 modulated-only lanes by target. Its row sits under the strip that owns the
 target, as an envelope's lane does (an FX's track, the strip a send leaves).
 Turning the last route's `lane` off removes the lane.
+**The curve's colour** is the track's, as its items and notes are
+(`Lanes::trackColor`: the track's colour, else its strip type's; a group's
+lane takes the group's colour when it has one): the line, its points, the
+automation items' boxes and a modulated-only lane's value line. An envelope
+that is off draws it at 35 %. The modulation band and live value keep
+`signal-cv`, and a take's envelopes over its item keep their own colours.
 **The lane's header** in the track panel, indented under its strip, says
 the parameter first and then what owns it, "Filter 1 Cutoff · Marram",
 "Volume · Send → Verb" (`views::laneTitle`, `LaneTitle::headerText`; the

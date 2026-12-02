@@ -1214,6 +1214,67 @@ TEST_CASE("an item takes its track's colour, or its strip type's without one") {
     CHECK(onPlain[2] > onPlain[0]);
 }
 
+TEST_CASE("an automation lane draws its curve in its track's colour, or its strip type's") {
+    const ui::Theme theme = ui::Theme::dark();
+    CHECK(ui::packRgba(views::Lanes::trackColor(theme, nullptr, model::StripType::Buss)) ==
+          ui::packRgba(theme.color("buss")));
+    Gl& g = gl();
+    if (!g.ok) return;
+    peaks::PeakService peaks(std::filesystem::temp_directory_path() / "supple-arrange-env-cache",
+                             [](std::function<void()>) {});
+    // The pixels of the volume lane's row near `want` and near `other`.
+    auto count = [&](const std::string& trackColor, ui::Color want, ui::Color other) {
+        OneItem o = oneItem(trackColor, "", "");
+        {
+            model::EditTxn txn(o.session, 2);
+            model::Envelope env;
+            env.target = {o.track, "volume"};
+            env.points = {{0.0, -6.0}, {4.0, 0.0}, {8.0, -12.0}};
+            txn.create(env);
+            auto committed = txn.commit();
+            REQUIRE(committed);
+            o.session = *committed;
+        }
+        ui::Root root(*g.window, g.fonts, theme);
+        auto arrange = std::make_unique<views::ArrangeView>(
+            peaks, [](const model::MediaSource&) { return std::filesystem::path{}; },
+            views::TransportSource{});
+        views::ArrangeView* view = arrange.get();
+        arrange->show(o.session);
+        arrange->setViewport({0, 60, 0});
+        arrange->setFollow(views::Follow::Off);
+        root.setContent(std::move(arrange));
+        root.damageAll();
+        root.frame(false);
+        REQUIRE(view->trackLayout().rowCount() >= 2);
+        REQUIRE(view->trackLayout().rows()[1].lane());
+        const ui::Rect lane = view->lanes().rowRect(1);
+        const gui::Image image = root.readBack();
+        const float ratio = static_cast<float>(image.width) / g.window->width();
+        auto near = [](const unsigned char* px, ui::Color c) {
+            return std::abs(px[0] - c.r * 255) < 12 && std::abs(px[1] - c.g * 255) < 12 &&
+                   std::abs(px[2] - c.b * 255) < 12;
+        };
+        std::pair<int, int> n{0, 0};
+        for (auto y = static_cast<std::size_t>(lane.y * ratio);
+             y < static_cast<std::size_t>(lane.bottom() * ratio); ++y)
+            for (auto x = static_cast<std::size_t>((lane.x + 20) * ratio);
+                 x < static_cast<std::size_t>(lane.right() * ratio); ++x) {
+                const unsigned char* px =
+                    &image.rgba[(y * static_cast<std::size_t>(image.width) + x) * 4];
+                n.first += near(px, want);
+                n.second += near(px, other);
+            }
+        return n;
+    };
+    const auto green = count("green", theme.color("track-green"), theme.color("channel"));
+    CHECK(green.first > 50);
+    CHECK(green.second == 0);
+    const auto plain = count("", theme.color("channel"), theme.color("track-green"));
+    CHECK(plain.first > 50);
+    CHECK(plain.second == 0);
+}
+
 TEST_CASE("an item's label goes with its name bar: with the bar above the view it is not drawn") {
     Gl& g = gl();
     if (!g.ok) return;

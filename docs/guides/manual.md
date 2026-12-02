@@ -329,8 +329,9 @@ use, starting with red. The colour marks the track's left edge, the top of
 its mixer strip and every item on the track, so you can find a part in the arrangement
 by its colour. To change it, right-click the track in the track list or the
 mixer and choose **Color…**, then one of eight colours or **None**. A track
-without a colour has blue items. Projects made before colours were given
-automatically keep their tracks as they were.
+without a colour has blue items. A track's automation lanes draw their
+curves in the same colour as its items. Projects made before colours were
+given automatically keep their tracks as they were.
 
 An item shows its name on a bar across its top. The name is its take's. An
 item made from an audio file that has no name of its own shows the file's
