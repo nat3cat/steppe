@@ -581,10 +581,10 @@ TEST_CASE(
 
 TEST_CASE("a long play without a stop never runs out of launch slots (round 205 F1)" *
           doctest::description("rt")) {
-    // cl_1 and cl_2 launched on tr_1 in turn on sixteenths, 400 cycles (more
-    // than a sixteenth and the render-ahead span) and a service after each, 300 times in one play:
-    // a heard launch's slot is free again while its epoch runs on (the 257th was refused with
-    // launch.queue at e9aabe53). Both executors.
+    // cl_1 and cl_2 launched on tr_1 in turn on sixteenths, played past each
+    // placed switch and serviced after each, 300 times in one play: a heard
+    // launch's slot is free again while its epoch runs on (the 257th was
+    // refused with launch.queue at e9aabe53). Both executors.
     Project p;
     twoAudioClips(p);
     const model::Session s = p.app->head();
@@ -595,7 +595,6 @@ TEST_CASE("a long play without a stop never runs out of launch slots (round 205 
         e.engine.play();
         e.run(20);
         int refused = 0;
-        std::int64_t lastStream = 0;
         for (int i = 0; i < 300; ++i) {
             e.engine.service();
             const Engine::LaunchRequest r = request("tr_1", i % 2 ? "cl_2" : "cl_1");
@@ -604,14 +603,14 @@ TEST_CASE("a long play without a stop never runs out of launch slots (round 205 
                 INFO("launch " << i + 1 << ": " << placed.error().toString());
                 CHECK(placed);
                 if (++refused > 3) break;
+                e.run(e.done + 400);
             } else {
-                lastStream = placed->stream;
+                // Near the full render-ahead span a sixteenth can quantize past
+                // 400 cycles (12,800 frames); play past it so the next launch
+                // cannot supersede a still-pending one.
+                e.runPast(placed->stream);
             }
-            e.run(e.done + 400);
         }
-        // Near the full render-ahead span the last launch can quantize past
-        // the 400 cycles; play until it has been heard.
-        e.runPast(lastStream);
         e.engine.service();
         CHECK(refused == 0);
         CHECK(e.engine.launchLog().size() == 300);
