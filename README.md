@@ -9,7 +9,7 @@ and a built-in DSP scripting engine for creating new plugins on the fly.
 
 ![Steppe with a sixteen-track session: the clip launcher with harmonic follow
 badges, the arrange view with key changes, chord row, and track-colored
-automation envelopes, the mixer with Console 9 summing, VCAs, and stock
+automation envelopes, the mixer with Airwindows console summing, VCAs, and stock
 plugins, and the history sidebar showing an agent's edits](docs/images/gui.png)
 
 When you need a plugin Steppe does not have, describe it to an agent: the agent
@@ -18,7 +18,7 @@ built-in JIT, measures and refines it while you listen, and exports it as a
 standalone CLAP plugin (or C++ source for CLAP, VST3 and AU). The stock plugins
 are built the same way.
 
-Steppe is pre-release (0.7.1). It is used for real work on its author's
+Steppe is pre-release (0.7.2). It is used for real work on its author's
 machine, but file formats and commands can still change.
 
 ## What it does
@@ -82,13 +82,13 @@ machine, but file formats and commands can still change.
 
 ## Installing
 
-Downloads for [0.7.0](https://github.com/oscillomancer/steppe/releases/tag/v0.7.0):
+Downloads for [0.7.2](https://github.com/oscillomancer/steppe/releases/tag/v0.7.2):
 
 | Platform | Installer | Portable |
 | --- | --- | --- |
-| Linux (x86_64) | [steppe-0.7.0-linux-x86_64.tar.xz](https://github.com/oscillomancer/steppe/releases/download/v0.7.0/steppe-0.7.0-linux-x86_64.tar.xz) (runs in place, or `./install.sh` for your user) | the same tarball |
-| macOS (Apple Silicon) | [steppe-0.7.0-macos-arm64.dmg](https://github.com/oscillomancer/steppe/releases/download/v0.7.0/steppe-0.7.0-macos-arm64.dmg) | [zip](https://github.com/oscillomancer/steppe/releases/download/v0.7.0/steppe-0.7.0-macos-arm64.zip) |
-| Windows (x86_64) | [steppe-0.7.0-windows-x86_64.exe](https://github.com/oscillomancer/steppe/releases/download/v0.7.0/steppe-0.7.0-windows-x86_64.exe) (per user, no admin) | [zip](https://github.com/oscillomancer/steppe/releases/download/v0.7.0/steppe-0.7.0-windows-x86_64.zip) |
+| Linux (x86_64) | [steppe-0.7.2-linux-x86_64.tar.xz](https://github.com/oscillomancer/steppe/releases/download/v0.7.2/steppe-0.7.2-linux-x86_64.tar.xz) (runs in place, or `./install.sh` for your user) | the same tarball |
+| macOS (Apple Silicon) | [steppe-0.7.2-macos-arm64.dmg](https://github.com/oscillomancer/steppe/releases/download/v0.7.2/steppe-0.7.2-macos-arm64.dmg) | [zip](https://github.com/oscillomancer/steppe/releases/download/v0.7.2/steppe-0.7.2-macos-arm64.zip) |
+| Windows (x86_64) | [steppe-0.7.2-windows-x86_64.exe](https://github.com/oscillomancer/steppe/releases/download/v0.7.2/steppe-0.7.2-windows-x86_64.exe) (per user, no admin) | [zip](https://github.com/oscillomancer/steppe/releases/download/v0.7.2/steppe-0.7.2-windows-x86_64.zip) |
 
 The packages are unsigned. [Installing Steppe](docs/guides/installing.md)
 covers user-space installation, unsigned first-launch steps and optional stock
@@ -117,7 +117,7 @@ three platforms.
 
 | Path | Contents |
 |---|---|
-| `libs/` | Core libraries: JSON/schemas, semantic parameters, patches, MIDI/notation, harmony, sync, analysis, DSP, Console 9, command bus, control protocol, Lua |
+| `libs/` | Core libraries: JSON/schemas, semantic parameters, patches, MIDI/notation, harmony, sync, analysis, DSP, Airwindows console summing, command bus, control protocol, Lua |
 | `modules/` | Modular rack runtime and stock modules (MIT) |
 | `host/` | Plugin hosting (`clap-host` and bridge), plugin sandbox, engine, session model, local crash diagnostics |
 | `daw/` | The GUI application |

@@ -11,4 +11,4 @@ set(PRODUCT_NAME "Steppe")               # display name
 set(PRODUCT_SLUG "steppe")               # lowercase: binary prefix, dirs, socket names
 set(PRODUCT_VENDOR "Supple Audio")
 set(PRODUCT_VENDOR_ID "com.suppleaudio") # reverse-DNS prefix for plugin/extension IDs
-set(PRODUCT_VERSION "0.7.1")
+set(PRODUCT_VERSION "0.7.2")

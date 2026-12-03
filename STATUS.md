@@ -1,12 +1,12 @@
 # Status
 
-Updated 2026-12-01. A concise picture of the present: what works, active
+Updated 2026-12-02. A concise picture of the present: what works, active
 limits, and open items. Keep this file short and current—history lives in git
 and detailed contracts live in `docs/specs/` and `docs/decisions/`.
 
 ## Platform & CI
 
-Steppe **0.7.0** builds and passes automated tests on **Linux** (x86_64,
+Steppe **0.7.2** builds and passes automated tests on **Linux** (x86_64,
 JACK/PipeWire, X11/XWayland), **macOS** (Apple Silicon, CoreAudio/CoreMIDI,
 Cocoa/OpenGL; Metal for stock plugin editors and headless DSP preview), and
 **Windows** (x86_64, Windows 10 1903+, UTF-8 process code page,
