@@ -574,7 +574,8 @@ Result<Plan> compile(const Session& s, InstancePool& pool, double startSeconds, 
     Plan p;
     p.sessionVersion = s.version;
     p.pool = &pool;
-    p.linearConsole = !s.project->console9;
+    p.consoleEncode = s.project->consoleEncode;
+    p.consoleDecode = s.project->consoleDecode;
     p.rate = rate > 0 ? rate : s.project->sampleRate;
     p.smoothFrames = static_cast<std::uint32_t>(std::max(1.0, std::round(0.010 * p.rate)));
     p.block = block;
@@ -622,9 +623,9 @@ Result<Plan> compile(const Session& s, InstancePool& pool, double startSeconds, 
             n.silentTo = time::samplesAt(recorded->endSeconds, p.rate) - origin;
         }
         n.staticGain = stripGain(n.master, t.volumeDb);
-        n.encoder.init(console9::seedsFor(s.project->seed, (n.id.n << 3) | 1), p.linearConsole);
-        n.keyEncoder.init(console9::seedsFor(s.project->seed, (n.id.n << 3) | 1), p.linearConsole);
-        n.decoder.init(console9::seedsFor(s.project->seed, (n.id.n << 3) | 2), p.linearConsole);
+        n.encoder.init(console9::seedsFor(s.project->seed, (n.id.n << 3) | 1), p.consoleEncode);
+        n.keyEncoder.init(console9::seedsFor(s.project->seed, (n.id.n << 3) | 1), p.consoleEncode);
+        n.decoder.init(console9::seedsFor(s.project->seed, (n.id.n << 3) | 2), p.consoleDecode);
         n.mute = t.mute;
         n.phaseInvert = t.phaseInvert;
         n.mono = t.mono;
@@ -1363,8 +1364,9 @@ Result<Plan> compile(const Session& s, InstancePool& pool, double startSeconds, 
         e.stripMute = source.autoMute;
         e.staticGain = sendGain(e.volumeDb, e.tap, source.volumeDb);
         const auto salt = std::rotl(source.id.n, 32) ^ ((e.route->n << 3) | 3);
-        // A send into a rack is never Console 9 encoded (rack.md §2.4).
-        e.encoder.init(console9::seedsFor(s.project->seed, salt), p.linearConsole || e.rackIn >= 0);
+        // A send into a rack is never console encoded (rack.md §2.4).
+        e.encoder.init(console9::seedsFor(s.project->seed, salt),
+                       e.rackIn >= 0 ? model::ConsoleAlgorithm::None : p.consoleEncode);
     }
     for (const Edge& edge : p.edges)
         if (edge.stage >= 0 && edge.tap == model::Tap::PostFader)
@@ -4114,7 +4116,7 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
             trackVoices(st, nullptr);  // the bus's other listeners (ADR-0068)
     }
     // 3b. Polarity and mono (ADR-0022), on the main pair after the chain:
-    // before the fader and the Console 9 encode, as the pre-fader taps hear it.
+    // before the fader and the console encode, as the pre-fader taps hear it.
     if (node.frozenAudio) {
         const auto origin = time::samplesAt(p.startSeconds, p.rate);
         for (std::uint32_t i = 0; i < n; ++i) {
@@ -4133,7 +4135,7 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
             node.utility.process(node.sum.l.data(), node.sum.r.data(), n);
     }
     node.preFader.copyFrom(node.sum, n);
-    // Metering (P5.3c): a strip's meter shows the signal before the Console 9
+    // Metering (P5.3c): a strip's meter shows the signal before the console
     // encode — after the fader and after the pan law (one multiply per channel
     // per sample, with the pan gains computed from libs/console9 when the pan
     // moves); a master's meter is its output, the signal the device is given.
@@ -4289,7 +4291,7 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
             applyPan(sendPan, l, r, pl, pr);
             if (e.rackIn >= 0) {
                 // A rack input is a linear tap, including its route controls,
-                // and has no Console 9 encoder (rack.md §2.4).
+                // and has no console encoder (rack.md §2.4).
                 const double level = std::clamp(sendLevel, 0., 4.);
                 e.encoded.l[i] = static_cast<float>(pl * level);
                 e.encoded.r[i] = static_cast<float>(pr * level);

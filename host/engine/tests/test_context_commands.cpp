@@ -31,7 +31,7 @@ std::unique_ptr<EngineApp> makeApp(const fs::path& path) {
     AppOptions options;
     options.workdir = path;
     options.pluginPath = {FIXTURE_CLAP_PATH};
-    auto app = EngineApp::create(options, {.console9 = false});
+    auto app = EngineApp::create(options, model::Project::linear());
     REQUIRE(app);
     return std::move(*app);
 }

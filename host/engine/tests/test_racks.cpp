@@ -100,7 +100,7 @@ struct Ramp {
     Id channel, rack, transport, vca, out;
     explicit Ramp(bool console9 = false) {
         model::Project project;
-        project.console9 = console9;
+        project.setConsole9(console9);
         model::EditTxn t(model::Session::create(project), 1);
         channel = addChannel(t);
         rack = t.create(model::Rack{channel, ""});
@@ -165,7 +165,7 @@ TEST_CASE("racks: a channel's stem keeps the rack that feeds it") {
 TEST_CASE("racks: Notes plays the home track's MIDI into the patch") {
     // Notes' gate opens the VCA on a constant; the note is beats 1..2.
     model::Project project;
-    project.console9 = false;
+    project.setConsole9(false);
     model::EditTxn t(model::Session::create(project), 1);
     const Id channel = addChannel(t);
     const Id rack = t.create(model::Rack{channel, ""});
@@ -216,7 +216,7 @@ TEST_CASE("racks: an envelope moves a module's knob") {
 TEST_CASE("racks: a send reaches an In module") {
     // Channel A's rack Out feeds channel B's rack In: B's rack passes it on.
     model::Project project;
-    project.console9 = false;
+    project.setConsole9(false);
     model::EditTxn t(model::Session::create(project), 1);
     const Id a = addChannel(t), b = addChannel(t);
     const Id rackA = t.create(model::Rack{a, "A"});
@@ -371,7 +371,7 @@ TEST_CASE("racks: a knob edit reaches the running rack without a compile") {
 TEST_CASE("racks: a plugin module runs its effect in the patch") {
     // Transport's `playing` (1 while playing) through the gain fixture at -6 dB.
     model::Project project;
-    project.console9 = false;
+    project.setConsole9(false);
     model::EditTxn t(model::Session::create(project), 1);
     const Id channel = addChannel(t);
     const Id rack = t.create(model::Rack{channel, ""});
@@ -397,7 +397,7 @@ TEST_CASE("racks: a plugin module on a bridge plays as in process, offline and l
           doctest::description("rt")) {
     host::setBridgeExecutable(BRIDGE_PATH);
     model::Project project;
-    project.console9 = false;
+    project.setConsole9(false);
     model::EditTxn t(model::Session::create(project), 1);
     const Id channel = addChannel(t);
     const Id rack = t.create(model::Rack{channel, ""});
@@ -460,7 +460,7 @@ TEST_CASE("racks: a plugin module on a bridge plays as in process, offline and l
 TEST_CASE("racks: Notes' pitch and gate play a plugin module's instrument") {
     // A4 (key 69) on beats 1..2 into the sine fixture: 440 Hz at velocity * 0.25.
     model::Project project;
-    project.console9 = false;
+    project.setConsole9(false);
     model::EditTxn t(model::Session::create(project), 1);
     const Id channel = addChannel(t);
     const Id rack = t.create(model::Rack{channel, ""});
@@ -513,7 +513,7 @@ TEST_CASE("racks: a cable modulates a plug-in's parameter, and stops when it goe
     // dB, and into its gain: CLAP param_mod of `amount` in its CLAP units.
     auto build = [](bool modulated) {
         model::Project project;
-        project.console9 = false;
+        project.setConsole9(false);
         model::EditTxn t(model::Session::create(project), 1);
         const Id channel = addChannel(t);
         const Id rack = t.create(model::Rack{channel, ""});
@@ -570,7 +570,7 @@ namespace {
 // Transport) into its gain by 0.1.
 model::Session modulatedGain(const char* mod) {
     model::Project project;
-    project.console9 = false;
+    project.setConsole9(false);
     model::EditTxn t(model::Session::create(project), 1);
     const Id channel = addChannel(t);
     const Id rack = t.create(model::Rack{channel, ""});
@@ -637,7 +637,7 @@ TEST_CASE("racks: a plugin module's plug-in is oversampled as its FX settings sa
 TEST_CASE("racks: a held gate plays again after a seek resets the instrument" *
           doctest::description("rt")) {
     model::Project project;
-    project.console9 = false;
+    project.setConsole9(false);
     model::EditTxn t(model::Session::create(project), 1);
     const Id channel = addChannel(t);
     const Id rack = t.create(model::Rack{channel, ""});
@@ -678,7 +678,7 @@ struct Afresh {
     model::Session before, after;
     explicit Afresh(bool lfo) {
         model::Project project;
-        project.console9 = false;
+        project.setConsole9(false);
         project.seed = 31337;
         model::EditTxn t(model::Session::create(project), 1);
         const Id channel = addChannel(t);
@@ -784,7 +784,7 @@ TEST_CASE("racks: a seek starts a feedback rack afresh, as offline" * doctest::d
                 INFO("feedback " << feedback << ", anticipative " << anticipative << ", seek "
                                  << seek);
                 model::Project project;
-                project.console9 = false;
+                project.setConsole9(false);
                 project.seed = 31337;
                 model::EditTxn t(model::Session::create(project), 1);
                 const Id channel = addChannel(t);
@@ -834,7 +834,7 @@ TEST_CASE("racks: a warm modulated feedback delay seeks and loops as offline" *
             for (const std::int64_t seek : {std::int64_t{0}, std::int64_t{3217}}) {
                 INFO("anticipative " << anticipative << ", loop " << loop << ", seek " << seek);
                 model::Project project;
-                project.console9 = false;
+                project.setConsole9(false);
                 project.seed = 31337;
                 model::EditTxn t(model::Session::create(project), 1);
                 const Id channel = addChannel(t);
@@ -895,7 +895,7 @@ TEST_CASE("racks: a song-following module seeks off the grid as offline" *
         for (const std::int64_t seek : {std::int64_t{0}, std::int64_t{3217}, std::int64_t{70001}}) {
             INFO("anticipative " << anticipative << ", seek " << seek);
             model::Project project;
-            project.console9 = false;
+            project.setConsole9(false);
             project.seed = 31337;
             model::EditTxn t(model::Session::create(project), 1);
             const Id channel = addChannel(t);
@@ -942,7 +942,7 @@ TEST_CASE("racks: a loop wrap keeps a feedback rack's history" * doctest::descri
     for (const bool anticipative : {false, true}) {
         INFO("anticipative " << anticipative);
         model::Project project;
-        project.console9 = false;
+        project.setConsole9(false);
         project.seed = 12345;
         model::EditTxn t(model::Session::create(project), 1);
         const Id channel = addChannel(t);
@@ -984,7 +984,7 @@ struct NoteRouteScene {
     NoteRouteScene(bool live, bool compensated = false, bool rackLatency = false) {
         model::Project project;
         project.seed = 456789;
-        project.console9 = !rackLatency;
+        project.setConsole9(!rackLatency);
         model::EditTxn t(model::Session::create(project), 1);
         source = addChannel(t);
         target = addChannel(t);
@@ -1118,7 +1118,7 @@ TEST_CASE("racks: Note Out matches MIDI items offline and in both real-time exec
 TEST_CASE("racks: Note Out addresses do not overlap item notes after a nonzero render start" *
           doctest::description("rt")) {
     namespace d = supple::engine::detail;
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const auto home = addChannel(t), target = addChannel(t);
     model::FxInstance synth;
     synth.plugin.id = "com.suppleaudio.test.sine";
@@ -1233,7 +1233,7 @@ TEST_CASE("racks: recording mixes routed and device MIDI on their own clocks acr
 TEST_CASE("racks: Note Out fan-in has distinct note addresses and survives routing edits" *
           doctest::description("rt")) {
     namespace d = supple::engine::detail;
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const auto home = addChannel(t), first = addChannel(t), second = addChannel(t);
     model::FxInstance fx;
     fx.plugin.id = "com.suppleaudio.test.sine";
@@ -1368,7 +1368,7 @@ TEST_CASE("racks: feed-forward latency aligns independent Outs with reference im
     const auto path = dir / "impulses.wav";
     REQUIRE(audio::writeWav(path, audio));
     model::Project project;
-    project.console9 = false;
+    project.setConsole9(false);
     model::EditTxn t(model::Session::create(project), 1);
     const auto source = addChannel(t), wet = addChannel(t), dry = addChannel(t),
                reference = addChannel(t);
@@ -1543,7 +1543,7 @@ TEST_CASE("racks: numeric semantic parameter keys take precedence over CLAP ids"
 
 TEST_CASE("racks: modulation back edges retain latency and only routed outputs set the node") {
     model::Project project;
-    project.console9 = false;
+    project.setConsole9(false);
     model::EditTxn t(model::Session::create(project), 1);
     const auto channel = addChannel(t), target = addChannel(t);
     const auto rack = t.create(model::Rack{channel, "Timing"});
@@ -1615,7 +1615,7 @@ TEST_CASE(
         std::uint32_t (*creates)();
     };
     model::Project project;
-    project.console9 = false;
+    project.setConsole9(false);
     model::EditTxn t(model::Session::create(project), 1);
     const auto left = addChannel(t), right = addChannel(t);
     t.modify<model::Track>(left, [](auto& tr) { tr.pan = -100; });
@@ -1697,10 +1697,13 @@ TEST_CASE(
 
 TEST_CASE("racks: In sends preserve tap level and pan without Console 9 trim" *
           doctest::description("rt")) {
-    for (bool console : {false, true}) {
+    // Whatever the project's console stages (ADR-0106): an In send stays linear.
+    for (unsigned console = 0; console < model::kConsoleAlgorithms; ++console) {
         CAPTURE(console);
         model::Project project;
-        project.console9 = console;
+        project.consoleEncode = static_cast<model::ConsoleAlgorithm>(console);
+        project.consoleDecode =
+            static_cast<model::ConsoleAlgorithm>((console + 3) % model::kConsoleAlgorithms);
         model::EditTxn t(model::Session::create(project), 1);
         const auto source = addChannel(t), target = addChannel(t);
         t.modify<model::Track>(source, [](auto& tr) { tr.parentSend.enabled = false; });
@@ -1790,13 +1793,15 @@ TEST_CASE("racks: In sends preserve tap level and pan without Console 9 trim" *
 // before its encode to its parent, with the route's level and pan alone.
 TEST_CASE("racks: In sends from a buss carry its signal without Console 9 encoding" *
           doctest::description("rt")) {
-    for (bool console : {false, true})
+    for (unsigned console = 0; console < model::kConsoleAlgorithms; ++console)
         for (model::Tap tap : {model::Tap::PreFader, model::Tap::PostFader}) {
             const bool post = tap == model::Tap::PostFader;
             CAPTURE(console);
             CAPTURE(post);
             model::Project project;
-            project.console9 = console;
+            project.consoleEncode = static_cast<model::ConsoleAlgorithm>(console);
+            project.consoleDecode =
+                static_cast<model::ConsoleAlgorithm>((console + 5) % model::kConsoleAlgorithms);
             model::EditTxn t(model::Session::create(project), 1);
             model::Track buss;
             buss.type = model::StripType::Buss;
@@ -1968,7 +1973,7 @@ TEST_CASE("MIDI sends: route filter, mapping, mute automation and source mute re
 
 TEST_CASE("MIDI sends: Notes accepts direct sends and its source track's incoming sends" *
           doctest::description("rt")) {
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const auto source = addChannel(t), target = addChannel(t);
     const auto rack = t.create(model::Rack{target, ""});
     const auto notes = addModule(t, rack, model::kNotesModule);
@@ -2304,7 +2309,7 @@ namespace {
 // A source with `count` item notes that never overlap, a MIDI send to an
 // empty target channel; `mutePoints` of mute automation on the source.
 model::Session manyNotes(int count, int mutePoints, Id& source, Id& target) {
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     source = addChannel(t);
     target = addChannel(t);
     model::MidiSource src;
@@ -2452,7 +2457,7 @@ TEST_CASE("MIDI sends: a source mute or a route mute while playing needs no plan
     // ADR-0093: a post-fader MIDI send follows its source's mute, and its own,
     // from the slots. Its source runs on the same executor as its target (the
     // live region takes both), so the send reads the source's synced mute.
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id source = addChannel(t), target = addChannel(t);
     t.modify<model::Track>(source, [](auto& tr) { tr.parentSend.enabled = false; });
     model::FxInstance synth;
@@ -2554,7 +2559,7 @@ TEST_CASE("racks: a rack FX's wet or bypass edit while playing sounds like a com
     // Round 42: a rack's plug-in stages have mix slots too (ADR-0093). The
     // Transport's ramp through a VCA and a -12 dB gain into the Out.
     model::Project project;
-    project.console9 = false;
+    project.setConsole9(false);
     model::EditTxn t(model::Session::create(project), 1);
     const Id channel = addChannel(t);
     const Id rack = t.create(model::Rack{channel, ""});
@@ -2669,7 +2674,7 @@ TEST_CASE("racks: a plan swap carries a rack plug-in stage's dry delay, oversamp
             const std::string name = c.name;
             CAPTURE(name);
             model::Project project;
-            project.console9 = false;
+            project.setConsole9(false);
             model::EditTxn t(model::Session::create(project), 1);
             const Id channel = addChannel(t);
             const Id rack = t.create(model::Rack{channel, ""});
@@ -2786,7 +2791,7 @@ TEST_CASE("racks: a seek clears a rack plug-in stage's dry delay and oversamplin
                 CAPTURE(swap);
                 CAPTURE(anticipative);
                 model::Project project;
-                project.console9 = false;
+                project.setConsole9(false);
                 model::EditTxn t(model::Session::create(project), 1);
                 const Id channel = addChannel(t);
                 const Id rack = t.create(model::Rack{channel, ""});
@@ -2862,7 +2867,7 @@ TEST_CASE("racks: a seek clears a rack plug-in stage's dry delay and oversamplin
 
 TEST_CASE("MIDI sends: solo follows a MIDI send downstream only") {
     namespace d = supple::engine::detail;
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const auto source = addChannel(t), target = addChannel(t), other = addChannel(t);
     model::Route route;
     route.from.track = source;
@@ -2897,7 +2902,7 @@ TEST_CASE("solo: a plan and the readouts silence the same tracks") {
     // ADR-0093: one function (model::soloSilencedTracks) decides solo for the
     // engine's plans and for effectiveTrackLevel, so they cannot disagree.
     namespace d = supple::engine::detail;
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     auto child = [&](Id parent, model::StripType type = model::StripType::Channel) {
         model::Track tr;
         tr.parent = parent;
@@ -2968,7 +2973,7 @@ TEST_CASE("MIDI sends: channel filter and remap leave system messages alone" *
           doctest::description("rt")) {
     namespace d = supple::engine::detail;
     using K = host::Event::Kind;
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const auto source = addChannel(t), target = addChannel(t);
     model::Route route;
     route.from.track = source;
@@ -3035,7 +3040,7 @@ TEST_CASE("MIDI sends: a relay chain's reservations grow by each hop, not twice"
     // channels without instruments. Each hop's buffers once took twice the
     // previous hop's; now each adds its own voices.
     namespace d = supple::engine::detail;
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     std::vector<Id> chain{addChannel(t)};
     model::MidiSource src;
     src.sequence.ppq = 960;
@@ -3149,7 +3154,7 @@ void addNotes(model::EditTxn& t, Id track, std::vector<midi::Note> notes, int ti
 model::Session busChain(std::vector<const char*> chain, std::vector<midi::Note> notes,
                         model::MidiOutputMode mode = model::MidiOutputMode::Replace,
                         bool bypass = false, model::ChainMidi chainMidi = model::ChainMidi::Bus) {
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id track = addChannel(t);
     t.modify<model::Track>(track, [&](auto& tr) { tr.chainMidi = chainMidi; });
     for (const char* plugin : chain) {
@@ -3227,7 +3232,7 @@ TEST_CASE("MIDI bus: a 2.9 project keeps its chains' MIDI behaviour (chain_midi:
     // A synth then a second plug-in with a note input (here another synth,
     // which adds its voices to what comes in): before 2.10 the second heard
     // nothing. On the bus it would play the notes too.
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id layered = addChannel(t), single = addChannel(t);
     addFx(t, layered, kSine);
     addFx(t, layered, kSine);
@@ -3276,7 +3281,7 @@ TEST_CASE("MIDI bus: post-FX sends carry the bus after the chain, compensated" *
                 CAPTURE(int(tap));
                 CAPTURE(notesDestination);
                 auto scene = [&](bool echo, int up) {
-                    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+                    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
                     const Id source = addChannel(t), target = addChannel(t);
                     if (echo) addFx(t, source, kEcho);
                     addFx(t, source, kGain, latency);
@@ -3338,7 +3343,7 @@ TEST_CASE(
         });
     };
     std::vector<model::Session> sessions;
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id a = addChannel(t), b = addChannel(t), c = addChannel(t), m = addChannel(t);
     const Id x = addChannel(t);
     t.modify<model::Track>(x, [](model::Track& tr) { tr.type = model::StripType::Buss; });
@@ -3432,7 +3437,7 @@ TEST_CASE("MIDI bus: held notes survive plan swaps; a removed or bypassed plug-i
     SUBCASE("merge") { change = "merge"; }
     SUBCASE("instrument mode") { change = "instrument"; }
     SUBCASE("removed between instruments") { change = "layered"; }
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id source = addChannel(t), target = addChannel(t);
     if (change == "layered") addFx(t, source, kSine);  // the note target, ahead of the echo
     const Id echo = addFx(t, source, kEcho);
@@ -3540,7 +3545,7 @@ struct RackSend {
     explicit RackSend(bool latency, bool homeIntoBuss = true, bool console9 = true) {
         model::Project project;
         project.seed = 4242;
-        project.console9 = console9;
+        project.setConsole9(console9);
         model::EditTxn t(model::Session::create(project), 1);
         model::Track b;
         b.type = model::StripType::Buss;
@@ -4134,7 +4139,7 @@ TEST_CASE("a key route takes no value edit: its mute compiles and it carries no 
     // The split check (ADR-0093) gives a key route's values to its
     // destination, as syncMix does; no value edit reaches them while these
     // hold.
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id a = addChannel(t), b = addChannel(t);
     model::FxInstance fx;
     fx.plugin.id = "com.suppleaudio.test.keymix";
@@ -4349,7 +4354,7 @@ PoolAction compileEdit() {
 // a VCA on the beat phase.
 model::Session pooledSession(bool bridged) {
     model::Project project;
-    project.console9 = false;
+    project.setConsole9(false);
     model::EditTxn t(model::Session::create(project), 1);
     const Id synth = addChannel(t);
     addFx(t, synth, "com.suppleaudio.test.sine");

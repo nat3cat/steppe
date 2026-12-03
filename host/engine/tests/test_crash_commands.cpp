@@ -30,7 +30,7 @@ struct Fixture {
         AppOptions o;
         o.workdir = root.path;
         o.pluginPath = {root.path / "no-plugins"};  // never the machine's plug-ins
-        auto made = EngineApp::create(o, {.console9 = false});
+        auto made = EngineApp::create(o, model::Project::linear());
         REQUIRE(made);
         app = std::move(*made);
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);

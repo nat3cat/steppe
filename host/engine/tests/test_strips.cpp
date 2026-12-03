@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <functional>
 #include <numbers>
+#include <optional>
 #include <random>
 #include "plan.h"
 
@@ -61,8 +63,8 @@ void envelope(model::EditTxn& t, Id id, std::string param, double a, double b) {
     env.points = {{0, a, model::PointShape::Square}, {.01, b}};
     t.create(env);
 }
-model::Session monitored(bool on, int count = 1, bool buss = false) {
-    model::EditTxn t(model::Session::create({.console9 = on, .seed = 12345}), 1);
+model::Session monitoredWith(model::Project project, int count = 1, bool buss = false) {
+    model::EditTxn t(model::Session::create(std::move(project)), 1);
     const Id parent = buss ? strip(t, model::StripType::Buss) : kMaster;
     for (int i = 0; i < count; ++i) {
         const Id ch = strip(t, model::StripType::Channel, parent);
@@ -79,6 +81,9 @@ model::Session monitored(bool on, int count = 1, bool buss = false) {
     auto s = t.commit();
     REQUIRE(s);
     return *s;
+}
+model::Session monitored(bool on, int count = 1, bool buss = false) {
+    return monitoredWith(model::Project::withConsole9(on, {.seed = 12345}), count, buss);
 }
 Plan plan(const model::Session& s, InstancePool& pool, std::uint32_t block = 512) {
     auto p = compile(s, pool, 0, block);
@@ -221,7 +226,8 @@ TEST_CASE("Console 9: hops are unity; only each strip's own pan law cuts the cen
     auto pool = emptyPool();
     for (const bool console9 : {false, true})
         for (const double law : {0.0, -3.0}) {
-            model::EditTxn t(model::Session::create({.console9 = console9, .seed = 9}), 1);
+            model::EditTxn t(
+                model::Session::create(model::Project::withConsole9(console9, {.seed = 9})), 1);
             auto project = t.project();
             project.panLaw = {law, false};
             t.setProject(project);
@@ -360,7 +366,7 @@ TEST_CASE("Console 9: send sharing, tap encoders, control ramps and mode swaps")
     }
     model::EditTxn mode(base, 4);
     auto project = mode.project();
-    project.console9 = true;
+    project.setConsole9(true);
     mode.setProject(project);
     auto session = mode.commit();
     REQUIRE(session);
@@ -412,7 +418,7 @@ TEST_CASE("Console 9: envelope activation and reversed mode fades preserve contr
 
     model::EditTxn mode(base, 4);
     auto project = mode.project();
-    project.console9 = true;
+    project.setConsole9(true);
     mode.setProject(project);
     const auto enabled = mode.commit();
     REQUIRE(enabled);
@@ -434,7 +440,8 @@ using TrackEdit = std::function<void(model::Track&)>;
 // the master's edited.
 model::Session stereoSource(bool console9, const TrackEdit& channel = {},
                             const TrackEdit& master = {}) {
-    model::EditTxn t(model::Session::create({.console9 = console9, .seed = 777}), 1);
+    model::EditTxn t(model::Session::create(model::Project::withConsole9(console9, {.seed = 777})),
+                     1);
     const Id ch = strip(t, model::StripType::Channel);
     model::Route input;
     input.from.hwChannels = std::vector<int>{1, 2};
@@ -523,7 +530,8 @@ TEST_CASE("strip polarity and mono act before the fader and the encode, ramped (
 TEST_CASE("engine.strips-fuzz: typed graphs, all taps, keys, PDC and deterministic renders") {
     std::mt19937 random(193819);
     for (int iteration = 0; iteration < 40; ++iteration) {
-        model::EditTxn t(model::Session::create({.console9 = iteration % 2 == 0, .seed = random()}),
+        model::EditTxn t(model::Session::create(
+                             model::Project::withConsole9(iteration % 2 == 0, {.seed = random()})),
                          1);
         const Id second = strip(t, model::StripType::Master);
         const Id third = strip(t, model::StripType::Master);
@@ -683,4 +691,247 @@ TEST_CASE("pan controls: sample accurate matrices, following sends and write hol
                 }
                 for (auto* instance : p.instances) instance->stopProcessing();
             }
+}
+
+namespace {
+using Console = model::ConsoleAlgorithm;
+constexpr std::array kConsoles{Console::None,    Console::Console9,   Console::Original,
+                               Console::SinAsin, Console::Console6,   Console::Console7,
+                               Console::BShifty, Console::ConsoleZero};
+model::Project consoles(Console encode, Console decode) {
+    return {.consoleEncode = encode, .consoleDecode = decode, .seed = 12345};
+}
+// One stage's Unity curve at `x` (gain 1), from the libraries themselves:
+// none is x, Console 9 its Unity stage (its float dither is far below the
+// tolerances used), the rest everyconsole's bare curves.
+double curve(bool encode, Console a, double x) {
+    if (a == Console::None) return x;
+    if (a == Console::Console9) {
+        float in = static_cast<float>(x), out = 0;
+        const float* i[] = {&in, &in};
+        float* o[] = {&out, &out};
+        if (encode) {
+            console9::Channel c;
+            c.setStaging(console9::Staging::Unity);
+            c.set(1);
+            c.process(i, o, 1);
+        } else {
+            console9::Buss c;
+            c.setStaging(console9::Staging::Unity);
+            c.set(1);
+            c.process(i, o, 1);
+        }
+        return static_cast<double>(out);
+    }
+    const auto every = ConsoleEncode::Slot::everyOf(a);
+    return encode ? everyconsole::encodeCurve(every, everyconsole::Staging::Unity, x)
+                  : everyconsole::decodeCurve(every, everyconsole::Staging::Unity, x);
+}
+std::size_t nodeOf(const Plan& p, Id id) {
+    for (std::size_t i = 0; i < p.nodes.size(); ++i)
+        if (p.nodes[i].id == id) return i;
+    FAIL("no node " << id.str());
+    return 0;
+}
+}  // namespace
+
+TEST_CASE("console summing: all 64 encode × decode pairs run their curves, level-matched" *
+          doctest::description("rt")) {
+    auto pool = emptyPool();
+    double worst = 0, worstBuss = 0;
+    for (Console encode : kConsoles)
+        for (Console decode : kConsoles) {
+            CAPTURE(static_cast<int>(encode));
+            CAPTURE(static_cast<int>(decode));
+            // A channel straight into the master: encode, then the master's decode.
+            auto direct = plan(monitoredWith(consoles(encode, decode)), pool);
+            REQUIRE(direct.consoleEncode == encode);
+            REQUIRE(direct.consoleDecode == decode);
+            const auto hot = run(direct, .5f, 128, 256);
+            CHECK(static_cast<double>(hot[200]) ==
+                  doctest::Approx(curve(false, decode, curve(true, encode, .5))).epsilon(1e-5));
+            locate(direct, 0);
+            // Small signals are level-matched for every pair (Unity staging).
+            const auto quiet = run(direct, .001f, 128, 256);
+            const double db = 20 * std::log10(static_cast<double>(quiet[200]) / .001);
+            CHECK(std::fabs(db) < .005);
+            worst = std::max(worst, std::fabs(db));
+            // Through a buss: two encodes and two decodes.
+            auto viaBuss = plan(monitoredWith(consoles(encode, decode), 1, true), pool);
+            const auto two = run(viaBuss, .001f, 128, 256);
+            const double dbBuss = 20 * std::log10(static_cast<double>(two[200]) / .001);
+            CHECK(std::fabs(dbBuss) < .01);
+            worstBuss = std::max(worstBuss, std::fabs(dbBuss));
+            // A render is deterministic and independent of the block size.
+            auto again = plan(monitoredWith(consoles(encode, decode), 1, true), pool);
+            CHECK(run(again, .001f, 37, 256) == two);
+        }
+    std::printf("console pairs at -60 dBFS: worst %.6f dB direct, %.6f dB through a buss\n", worst,
+                worstBuss);
+}
+
+TEST_CASE("console summing: sends encode with console_encode, decoded by the buss" *
+          doctest::description("rt")) {
+    auto pool = emptyPool();
+    const double send = console9::faderGain(-6);
+    for (const auto& [encode, decode] : {std::pair{Console::None, Console::None},
+                                         std::pair{Console::Console6, Console::ConsoleZero},
+                                         std::pair{Console::Original, Console::Console9},
+                                         std::pair{Console::None, Console::BShifty},
+                                         std::pair{Console::Console9, Console::SinAsin}})
+        for (auto tap : {model::Tap::PreFx, model::Tap::PreFader, model::Tap::PostFader}) {
+            CAPTURE(static_cast<int>(encode));
+            CAPTURE(static_cast<int>(decode));
+            CAPTURE(static_cast<int>(tap));
+            model::EditTxn t(monitoredWith(consoles(encode, decode)), 2);
+            const Id source{model::Kind::Track, 1};
+            const Id bus = strip(t, model::StripType::Buss);
+            model::Route route;
+            route.from.track = source;
+            route.to.track = bus;
+            route.tap = tap;
+            route.volumeDb = -6;  // its own encoder (a 0 dB post-fader send shares the strip's)
+            route.pan = 0;
+            t.create(route);
+            auto s = t.commit();
+            REQUIRE(s);
+            auto p = plan(*s, pool);
+            run(p, .5f, 128, 256);
+            // The buss's output: its decode of the send, then its own encode.
+            const Node& b = p.nodes[nodeOf(p, bus)];
+            const double expected =
+                curve(true, encode, curve(false, decode, curve(true, encode, .5 * send)));
+            CHECK(static_cast<double>(b.post.l[100]) == doctest::Approx(expected).epsilon(1e-5));
+            CHECK(static_cast<double>(b.post.r[100]) == doctest::Approx(expected).epsilon(1e-5));
+        }
+}
+
+TEST_CASE("console summing: a project.set change crossfades in 10 ms to the new algorithm" *
+          doctest::description("rt")) {
+    auto pool = emptyPool();
+    const auto steady = [&](Console encode, Console decode) {
+        auto p = plan(monitoredWith(consoles(encode, decode)), pool);
+        return static_cast<double>(run(p, .5f, 128, 256)[200]);
+    };
+    const std::pair<Console, Console> path[] = {
+        {Console::Console9, Console::Console9},    {Console::Console6, Console::Console9},
+        {Console::Console6, Console::ConsoleZero}, {Console::None, Console::ConsoleZero},
+        {Console::BShifty, Console::None},         {Console::Console9, Console::Console9}};
+    std::optional<Plan> current =
+        plan(monitoredWith(consoles(path[0].first, path[0].second)), pool);
+    run(*current, .5f, 128, 512);
+    for (std::size_t step = 1; step < std::size(path); ++step) {
+        const auto [encode, decode] = path[step];
+        const auto [oldEncode, oldDecode] = path[step - 1];
+        CAPTURE(step);
+        auto next = plan(monitoredWith(consoles(encode, decode)), pool);
+        carryMix(*current, next, -1);
+        const Node& master = next.nodes[next.mainMaster];
+        const Node& channel = next.nodes[nodeOf(next, Id{model::Kind::Track, 1})];
+        CHECK(channel.encoder.left == (encode != oldEncode ? 480u : 0u));
+        CHECK(master.decoder.left == (decode != oldDecode ? 480u : 0u));
+        const double from = steady(oldEncode, oldDecode), to = steady(encode, decode);
+        // Both stages may fade at once: bound a step by the spread of the
+        // four steady levels they mix between, over the fade.
+        const double levels[] = {from, to, steady(encode, oldDecode), steady(oldEncode, decode)};
+        const double spread = *std::max_element(std::begin(levels), std::end(levels)) -
+                              *std::min_element(std::begin(levels), std::end(levels));
+        const double limit = 4 * spread / 480 + 1e-5;
+        const auto out = run(next, .5f, 64, 1024);
+        for (std::size_t i = 1; i < out.size(); ++i)
+            CHECK(std::fabs(double(out[i]) - double(out[i - 1])) <= limit);
+        CHECK(double(out.front()) == doctest::Approx(from).epsilon(1e-3));
+        CHECK(double(out.back()) == doctest::Approx(to).epsilon(1e-5));
+        CHECK(master.decoder.left == 0);
+        CHECK(channel.encoder.left == 0);
+        current.reset();
+        current.emplace(std::move(next));
+    }
+}
+
+TEST_CASE("console summing: switching back mid-fade reverses it; a third choice fades anew" *
+          doctest::description("rt")) {
+    auto pool = emptyPool();
+    auto a = plan(monitoredWith(consoles(Console::Console6, Console::Console6)), pool);
+    run(a, .5f, 128, 512);
+    const float steadyA = a.nodes[a.mainMaster].post.l[127];
+    // Halfway to Console Zero, then back to Console 6: the fade reverses from
+    // the mix heard and is back at Console 6 sooner than a full fade.
+    auto b = plan(monitoredWith(consoles(Console::ConsoleZero, Console::ConsoleZero)), pool);
+    carryMix(a, b, -1);
+    run(b, .5f, 240, 240);
+    const float heard = b.nodes[b.mainMaster].post.l[239];
+    auto back = plan(monitoredWith(consoles(Console::Console6, Console::Console6)), pool);
+    carryMix(b, back, -1);
+    const Node& channel = back.nodes[nodeOf(back, Id{model::Kind::Track, 1})];
+    CHECK(channel.encoder.left == 480);
+    CHECK(channel.encoder.fadeFrom == doctest::Approx(.5));
+    CHECK(channel.encoder.current.algorithm == Console::Console6);
+    CHECK(channel.encoder.previous.algorithm == Console::ConsoleZero);
+    const auto reversed = run(back, .5f, 1, 1);
+    CHECK(std::fabs(reversed[0] - heard) < 2e-3f);
+    const auto settled = run(back, .5f, 128, 512);
+    CHECK(double(settled.back()) == doctest::Approx(double(steadyA)).epsilon(1e-6));
+    // Halfway again, then to a third algorithm: a fresh fade from the one
+    // being faded to.
+    auto c = plan(monitoredWith(consoles(Console::ConsoleZero, Console::ConsoleZero)), pool);
+    carryMix(back, c, -1);
+    run(c, .5f, 240, 240);
+    auto third = plan(monitoredWith(consoles(Console::Original, Console::Original)), pool);
+    carryMix(c, third, -1);
+    const Node& fresh = third.nodes[nodeOf(third, Id{model::Kind::Track, 1})];
+    CHECK(fresh.encoder.left == 480);
+    CHECK(fresh.encoder.fadeFrom == 0);
+    CHECK(fresh.encoder.current.algorithm == Console::Original);
+    CHECK(fresh.encoder.previous.algorithm == Console::ConsoleZero);
+    const auto out = run(third, .5f, 128, 1024);
+    for (float x : out) CHECK(std::isfinite(x));
+    auto ref = plan(monitoredWith(consoles(Console::Original, Console::Original)), pool);
+    CHECK(double(out.back()) ==
+          doctest::Approx(double(run(ref, .5f, 128, 256)[200])).epsilon(1e-5));
+}
+
+TEST_CASE("console summing: switches continue the dither streams; a rebuild changes nothing" *
+          doctest::description("rt")) {
+    auto pool = emptyPool();
+    // An unchanged rebuild carries every stage as it was: bit-identical output.
+    for (const auto& [encode, decode] : {std::pair{Console::Console7, Console::BShifty},
+                                         std::pair{Console::Console9, Console::Console9},
+                                         std::pair{Console::SinAsin, Console::Original}}) {
+        auto one = plan(monitoredWith(consoles(encode, decode), 2, true), pool);
+        auto ref = plan(monitoredWith(consoles(encode, decode), 2, true), pool);
+        const auto first = run(one, .25f, 128, 512);
+        const auto expected = run(ref, .25f, 128, 1024);
+        auto rebuilt = plan(monitoredWith(consoles(encode, decode), 2, true), pool);
+        carryMix(one, rebuilt, -1);
+        auto second = run(rebuilt, .25f, 128, 512);
+        std::vector<float> joined = first;
+        joined.insert(joined.end(), second.begin(), second.end());
+        CHECK(joined == expected);
+    }
+    // everyconsole → everyconsole and → Console 9 continue the old stream words.
+    ConsoleEncode from, to, c9;
+    from.init({20000, 30000}, Console::Console6);
+    float l, r;
+    for (int i = 0; i < 100; ++i) from.sample(.25f, .25f, l, r);
+    const auto words = from.current.every.streams();
+    CHECK_FALSE(words == everyconsole::Seeds{20000, 30000});
+    to.init({20000, 30000}, Console::ConsoleZero);
+    to.carry(from, 480);
+    CHECK(to.current.every.streams() == words);
+    CHECK(to.previous.every.streams() == words);
+    c9.init({20000, 30000}, Console::Console9);
+    c9.carry(from, 480);
+    console9::Channel expectedC9;
+    expectedC9.setStaging(console9::Staging::Unity);
+    expectedC9.set(1);
+    expectedC9.reset({words.left, words.right});
+    float a = 0, b = 0, x = .25f;
+    const float* in[] = {&x, &x};
+    float* out[] = {&a, &b};
+    expectedC9.process(in, out, 1);
+    float ol = 0, orr = 0;
+    c9.current.sample(.25f, .25f, ol, orr, 1, false);
+    CHECK(ol == a);
+    CHECK(orr == b);
 }

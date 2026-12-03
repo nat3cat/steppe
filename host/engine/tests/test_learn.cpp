@@ -63,7 +63,7 @@ struct Rig {
         o.templateDir = root.path / "templates";
         o.projectTemplateDir = root.path / "project-templates";
         o.pluginPath = {kFixture, FIXTURE_VST3_PATH};
-        auto made = EngineApp::create(o, {.console9 = false});
+        auto made = EngineApp::create(o, model::Project::linear());
         REQUIRE(made);
         app = std::move(*made);
         registerEngineCommands(registry);

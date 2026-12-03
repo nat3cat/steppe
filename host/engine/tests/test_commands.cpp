@@ -41,7 +41,7 @@ std::unique_ptr<EngineApp> makeApp(const fs::path& path) {
     AppOptions options;
     options.workdir = path;
     options.pluginPath = {FIXTURE_CLAP_PATH};
-    auto app = EngineApp::create(options, {.console9 = false});
+    auto app = EngineApp::create(options, model::Project::linear());
     REQUIRE(app);
     return std::move(*app);
 }
@@ -226,6 +226,69 @@ TEST_CASE("project.set timecode: rate and start, alone or together, undoable (AD
     auto reopened = model::parseProject(readTextFile(file).value());
     REQUIRE(reopened);
     CHECK(reopened->project->timecode == app->head().project->timecode);
+}
+
+TEST_CASE("project.set console_encode and console_decode, the console9 shorthand (ADR-0106)") {
+    using A = model::ConsoleAlgorithm;
+    Workdir dir;
+    auto app = makeApp(dir.path);
+    cmd::Registry registry;
+    registerEngineCommands(registry);
+    cmd::Dispatcher bus(registry, *app);
+    run(bus, "project.set", R"({"console9": true})");  // the fixture starts linear
+    const auto stages = [&] {
+        return std::pair{app->head().project->consoleEncode, app->head().project->consoleDecode};
+    };
+    CHECK(stages() == std::pair{A::Console9, A::Console9});
+    CHECK(describeSession(app->head()).find("console") == std::string::npos);
+    // Each field alone sets its stage only; a mismatched pair is allowed.
+    run(bus, "project.set", R"({"console_encode": "console6"})");
+    CHECK(stages() == std::pair{A::Console6, A::Console9});
+    run(bus, "project.set", R"({"console_decode": "console_zero"})");
+    CHECK(stages() == std::pair{A::Console6, A::ConsoleZero});
+    CHECK(describeSession(app->head()).find("console: encode console6 · decode console_zero\n") !=
+          std::string::npos);
+    run(bus, "project.set", R"({"console_encode": "none", "console_decode": "bshifty"})");
+    CHECK(stages() == std::pair{A::None, A::BShifty});
+    // The shorthand sets both.
+    run(bus, "project.set", R"({"console9": false})");
+    CHECK(stages() == std::pair{A::None, A::None});
+    run(bus, "project.set", R"({"console9": true})");
+    CHECK(stages() == std::pair{A::Console9, A::Console9});
+    // Not both forms in one call; an unknown algorithm names the choices.
+    for (const char* args : {R"({"console9": true, "console_encode": "console6"})",
+                             R"({"console9": false, "console_decode": "none"})"}) {
+        auto refused = bus.execute({"project.set", j(args), kOrigin});
+        REQUIRE_FALSE(refused);
+        INFO(args, refused.error().toString());
+        CHECK(refused.error().code == "project.console_conflict");
+        CHECK(refused.error().path == "/args/console9");
+        CHECK_FALSE(refused.error().message.empty());
+        CHECK(refused.error().hint.find("console_encode") != std::string::npos);
+    }
+    CHECK(stages() == std::pair{A::Console9, A::Console9});
+    auto unknown = bus.execute({"project.set", j(R"({"console_encode": "console8"})"), kOrigin});
+    REQUIRE_FALSE(unknown);
+    const Error& e =
+        unknown.error().details.empty() ? unknown.error() : unknown.error().details.front();
+    CHECK(e.path == "/args/console_encode");
+    CHECK(e.hint.find("console_zero") != std::string::npos);
+    // One undo step each.
+    run(bus, "history.undo", "{}");
+    CHECK(stages() == std::pair{A::None, A::None});
+    run(bus, "history.undo", "{}");
+    CHECK(stages() == std::pair{A::None, A::BShifty});
+    run(bus, "history.undo", "{}");
+    CHECK(stages() == std::pair{A::Console6, A::ConsoleZero});
+    run(bus, "history.redo", "{}");
+    CHECK(stages() == std::pair{A::None, A::BShifty});
+    // Saved with the project.
+    const fs::path file = dir.path / "console.json";
+    run(bus, "project.save", R"({"path": ")" + file.generic_string() + R"("})");
+    auto reopened = model::parseProject(readTextFile(file).value());
+    REQUIRE(reopened);
+    CHECK(reopened->project->consoleEncode == A::None);
+    CHECK(reopened->project->consoleDecode == A::BShifty);
 }
 
 TEST_CASE("track.add colours a new channel or buss; the choice is the session's alone") {
@@ -463,7 +526,7 @@ TEST_CASE("MIDI bus: track.set chain_midi turns a chain's bus off and on, with t
     options.templateDir = dir.path / "templates";
     options.projectTemplateDir = dir.path / "project-templates";
     options.pluginPath = {FIXTURE_CLAP_PATH};
-    auto created = EngineApp::create(options, {.console9 = false});
+    auto created = EngineApp::create(options, model::Project::linear());
     REQUIRE(created);
     auto app = std::move(*created);
     cmd::Registry registry;
@@ -670,7 +733,7 @@ TEST_CASE("a VST3 is listed with its format and describes its plain parameters")
     AppOptions options;
     options.workdir = dir.path;
     options.pluginPath = {FIXTURE_VST3_PATH};
-    auto created = EngineApp::create(options, {.console9 = false});
+    auto created = EngineApp::create(options, model::Project::linear());
     REQUIRE(created);
     auto app = std::move(*created);
     cmd::Registry registry;
@@ -1014,7 +1077,7 @@ struct ChainFixture {
         options.templateDir = dir / "track-templates";
         options.projectTemplateDir = dir / "templates";
         options.pluginPath = {FIXTURE_CLAP_PATH};
-        auto result = EngineApp::create(options, {.console9 = false});
+        auto result = EngineApp::create(options, model::Project::linear());
         REQUIRE(result);
         app = std::move(*result);
         registerEngineCommands(registry);
@@ -2632,7 +2695,7 @@ TEST_CASE("track templates preserve channel count and accept legacy stereo templ
     options.templateDir = dir.path / "templates";
     options.projectTemplateDir = dir.path / "project-templates";
     options.pluginPath = {FIXTURE_CLAP_PATH};
-    auto created = EngineApp::create(options, {.console9 = false});
+    auto created = EngineApp::create(options, model::Project::linear());
     REQUIRE(created);
     auto app = std::move(*created);
     cmd::Registry registry;
@@ -2671,7 +2734,7 @@ TEST_CASE("track.duplicate copies a strip after itself with its FX, items, sends
     AppOptions options;
     options.workdir = dir.path;
     options.pluginPath = {FIXTURE_CLAP_PATH};
-    auto created = EngineApp::create(options, {.console9 = false});
+    auto created = EngineApp::create(options, model::Project::linear());
     REQUIRE(created);
     auto app = std::move(*created);
     cmd::Registry registry;
@@ -3582,7 +3645,7 @@ TEST_CASE("plug-in parameter references: a VST3's parameter is one parameter how
     AppOptions options;
     options.workdir = dir.path;
     options.pluginPath = {FIXTURE_VST3_PATH};
-    auto created = EngineApp::create(options, {.console9 = false});
+    auto created = EngineApp::create(options, model::Project::linear());
     REQUIRE(created);
     auto app = std::move(*created);
     cmd::Registry registry;

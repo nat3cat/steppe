@@ -116,7 +116,7 @@ InstancePool pool() {
     });
 }
 model::Session session() {
-    model::EditTxn edit(model::Session::create({.console9 = true}), 1);
+    model::EditTxn edit(model::Session::create(model::Project{}), 1);
     for (int n = 0; n < 8; ++n) {
         model::Track track;
         track.name = "Instrument";
@@ -1014,7 +1014,7 @@ TEST_CASE("PortAudio MIDI routes, reaches learn and records the heard timeline i
         MediaCache media;
         Engine engine(instances, media, {.anticipative = ahead, .workers = 0});
         REQUIRE(engine.start(backend, {.blockSize = 64, .midiInputs = true}));
-        model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+        model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
         model::Track track;
         track.parent = model::kMaster;
         track.name = "Keys";

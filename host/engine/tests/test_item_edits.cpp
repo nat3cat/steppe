@@ -36,7 +36,7 @@ struct Fixture {
             finished = true;
             done.notify_all();
         };
-        auto created = EngineApp::create(options, {.console9 = false});
+        auto created = EngineApp::create(options, model::Project::linear());
         REQUIRE(created);
         app = std::move(*created);
         registerEngineCommands(registry);

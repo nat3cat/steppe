@@ -236,7 +236,7 @@ TEST_CASE("real-time output equals the offline render (any block size)" *
             model::Session s = synthSession(-18.0, extra, 8);
             model::EditTxn mode(s, 2);
             auto project = mode.project();
-            project.console9 = true;
+            project.setConsole9(true);
             project.seed = 24681357;
             mode.setProject(project);
             s = mode.commit().value();
@@ -288,7 +288,7 @@ TEST_CASE("pan modes and laws: real-time output equals the offline render (ADR-0
     model::Session s = synthSession(-12.0, nullptr, 4);
     model::EditTxn t(s, 2);
     auto project = t.project();
-    project.console9 = true;
+    project.setConsole9(true);
     project.seed = 777;
     project.panLaw = {-4.5, true};
     t.setProject(project);
@@ -604,7 +604,7 @@ TEST_CASE("a stretched take: real-time output equals the offline render" *
 
     // One audio item, half speed with the pitch preserved, 2 s long: the
     // stretcher builds this variant on the main thread when the plan loads.
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     model::Track tr;
     tr.name = "Audio";
     tr.parent = kMaster;
@@ -1424,7 +1424,7 @@ TEST_CASE("anticipative: the renderer stops the plugins when the JACK server goe
 TEST_CASE("isolation: a plugin crashing in its bridge silences its node, the session plays on" *
           doctest::description("rt")) {
     host::setBridgeExecutable(BRIDGE_PATH);
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     Id tracks[2];
     for (int k = 0; k < 2; ++k) {
         model::Track tr;
@@ -2034,7 +2034,7 @@ TEST_CASE("anticipative monitoring: live input and rendered playback, identical 
     model::Session s = withVocal(true);
     model::EditTxn mode(s, 10);
     auto project = mode.project();
-    project.console9 = true;
+    project.setConsole9(true);
     project.seed = 5723;
     mode.setProject(project);
     // The main master on outputs 3/4 (ADR-0056): the live executor writes them.
@@ -2356,7 +2356,7 @@ TEST_CASE("anticipative monitoring with a loop: identical to the in-callback ref
     model::Session s = withVocal(true);
     model::EditTxn mode(s, 10);
     auto project = mode.project();
-    project.console9 = true;
+    project.setConsole9(true);
     project.seed = 5723;
     mode.setProject(project);
     s = mode.commit().value();
@@ -2543,7 +2543,7 @@ TEST_CASE("master playrate: a note at tick 0 sounds, offline and in real time" *
         if (kind == Kind::Track) {
             base = heldNoteSession(false, model::Monitor::On, "com.suppleaudio.test.sine");
         } else {
-            model::EditTxn t(model::Session::create({.console9 = false}), 1);
+            model::EditTxn t(model::Session::create(model::Project::linear()), 1);
             model::Track track;
             track.parent = kMaster;
             const Id tr = t.create(track);
@@ -2648,11 +2648,66 @@ TEST_CASE("live buffers cover a device block larger than the render block" *
         CHECK(sample == doctest::Approx(0.5).epsilon(1e-5));
 }
 
+TEST_CASE("selectable console summing: real-time output equals the offline render (ADR-0106)" *
+          doctest::description("rt")) {
+    // Three synths, one through a buss by a -3 dB send: every encode and
+    // decode stage, under matched and mismatched everyconsole pairs.
+    using A = model::ConsoleAlgorithm;
+    const model::Session base = synthSession(-3.0, nullptr, 3);
+    for (const auto& [encode, decode] :
+         {std::pair{A::Console6, A::Console6}, std::pair{A::ConsoleZero, A::Original},
+          std::pair{A::BShifty, A::Console9}, std::pair{A::None, A::SinAsin},
+          std::pair{A::Console7, A::None}}) {
+        CAPTURE(static_cast<int>(encode));
+        CAPTURE(static_cast<int>(decode));
+        model::EditTxn t(base, 2);
+        auto project = t.project();
+        project.consoleEncode = encode;
+        project.consoleDecode = decode;
+        project.seed = 4711;
+        t.setProject(project);
+        model::Track bus;
+        bus.type = model::StripType::Buss;
+        bus.parent = kMaster;
+        const Id busId = t.create(bus);
+        t.modify<model::Track>(kMaster, [&](auto& m) { m.children.push_back(busId); });
+        model::Route send;
+        send.from.track = Id{model::Kind::Track, 1};
+        send.to.track = busId;
+        send.volumeDb = -3;
+        t.create(send);
+        const model::Session s = t.commit().value();
+        auto pool = makePool();
+        auto offline = renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 1.0}).value();
+        for (const EngineOptions& options :
+             {kInCallback, EngineOptions{.workers = 0}, EngineOptions{.workers = 2}}) {
+            INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+            auto rtPool = makePool();
+            MediaCache media;
+            DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 52096});
+            Engine engine(rtPool, media, options);
+            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 96}));
+            REQUIRE(engine.load(s));
+            engine.play();
+            if (options.anticipative)
+                runAhead(engine, backend, 52096 / 96, 96);
+            else
+                backend.run(52096 / 96);
+            engine.stop();
+            CHECK(engine.processErrors() == 0);
+            const auto& cap = backend.capture();
+            const std::uint32_t L = engine.outputLatency();
+            CHECK(maxDiff(cap.channels[0], L, offline.audio.channels[0], 48000) == 0.0);
+            CHECK(maxDiff(cap.channels[1], L, offline.audio.channels[1], 48000) == 0.0);
+        }
+    }
+}
+
 TEST_CASE("seeking restarts the console seeds in both executors" * doctest::description("rt")) {
     model::Session s = synthSession();
     model::EditTxn edit(s, 2);
     auto project = edit.project();
-    project.console9 = true;
+    project.setConsole9(true);
     project.seed = 12345;
     edit.setProject(project);
     s = edit.commit().value();
@@ -3073,7 +3128,7 @@ TEST_CASE("a keyed plug-in plays in real time as offline, rendered ahead or live
                 {
                     model::EditTxn t(s, 2);
                     auto project = t.project();
-                    project.console9 = true;
+                    project.setConsole9(true);
                     project.seed = 8901;
                     t.setProject(project);
                     Id source;
@@ -3219,7 +3274,7 @@ TEST_CASE("auxiliary channels play in real time as offline, rendered ahead or li
             {
                 model::EditTxn t(s, 2);
                 auto project = t.project();
-                project.console9 = true;
+                project.setConsole9(true);
                 project.seed = 4321;
                 t.setProject(project);
                 Id source;
@@ -3463,7 +3518,7 @@ TEST_CASE("meters report what has been heard, not what has been rendered" *
     }
     REQUIRE(audio::writeWav(dir / "media" / "tone.wav", tone));
 
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     model::Track sine;
     sine.name = "Sine";
     sine.parent = kMaster;
@@ -3738,7 +3793,7 @@ TEST_CASE("the metronome clicks every beat in the live output, accented on the b
           doctest::description("rt")) {
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
-        const model::Session s = model::Session::create({.console9 = false});  // 120 BPM, 4/4
+        const model::Session s = model::Session::create(model::Project::linear());  // 120 BPM, 4/4
         auto rtPool = makePool();
         MediaCache media;
         DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 * 2});
@@ -3781,7 +3836,7 @@ TEST_CASE("the metronome clicks every beat in the live output, accented on the b
     for (const double rate : {1.0, 1.25})
         for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
             INFO("loop, rate " << rate << ", anticipative " << options.anticipative);
-            model::EditTxn t(model::Session::create({.console9 = false}), 1);
+            model::EditTxn t(model::Session::create(model::Project::linear()), 1);
             auto project = t.project();
             project.playrate = {rate, false};
             t.setProject(project);
@@ -4934,7 +4989,7 @@ const EngineEdgeControl& engineEdgeControl(host::Instance& instance) {
     return *control;
 }
 model::Session edgeSession(std::uint8_t mode, bool automaticBypass = false, bool live = false) {
-    model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+    model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
     model::Track track;
     track.parent = kMaster;
     track.name = "Edge";
@@ -5393,7 +5448,7 @@ TEST_CASE("pause resets DSP and its owned voice tracker together") {
 }
 
 TEST_CASE("anticipative Auto monitoring keeps callback state off renderer nodes") {
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     model::Track offline;
     offline.parent = kMaster;
     offline.record.monitor = model::Monitor::Auto;
@@ -5440,7 +5495,7 @@ TEST_CASE("replaced media plans null against fresh offline in both executors" *
         tone.channels[0][i] = tone.channels[1][i] =
             static_cast<float>(.25 * std::sin(2 * 3.141592653589793 * 440 * double(i) / 48000));
     const auto file = dir / "media" / "tone.wav";
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     model::Track strip;
     strip.parent = kMaster;
     const Id track = t.create(strip);
@@ -5703,7 +5758,7 @@ model::Session parallelLive(unsigned liveTracks) {
     auto base = synthSession(-18, "com.suppleaudio.test.gain", 8);
     model::EditTxn edit(base, 2);
     auto project = edit.project();
-    project.console9 = true;
+    project.setConsole9(true);
     project.seed = 82735;
     edit.setProject(project);
     unsigned count = 0;
@@ -5917,7 +5972,7 @@ std::filesystem::path tinyMedia(const char* name) {
 // part of the master output is one track's path. `live`: Plain and Probe are
 // armed and monitored (silent inputs), so the callback runs them.
 model::Session tinySignalSession(bool bridged, bool live) {
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id media = t.create(model::MediaSource{"tiny.wav", "", "wav", 48000, 2,
                                                  static_cast<std::int64_t>(kTinyFixture)});
     const char* names[] = {"Plain", "Probe", "Bridged"};
@@ -6782,7 +6837,7 @@ TEST_CASE("a bridged note plug-in's lost block ends the notes its output held" *
         ~Release() { words[1].store(1, std::memory_order_release); }
     } release{gate};
     REQUIRE(supple::test::environment("SUPPLE_TEST_ECHO_GATE", gateName.c_str()) == 0);
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     model::Track tr;
     tr.parent = kMaster;
     const Id track = t.create(tr);
@@ -6863,7 +6918,7 @@ TEST_CASE("a bridged note plug-in's lost block ends the notes its output held" *
 namespace {
 // N tracks, each a shared-bridge Test Gain; `edited`'s gain is -6, others 0.
 model::Session sharedGains(int n, int edited) {
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     for (int i = 0; i < n; ++i) {
         model::Track tr;
         tr.parent = kMaster;
@@ -6919,7 +6974,7 @@ TEST_CASE("realtime: a second compile that differs fails the load (verifyPlans, 
     // The verifier's own failure path, which route E stage 7 relies on: a
     // plan its second compile does not reproduce is refused, with the first
     // line that differs, and never published.
-    const auto s = model::Session::create({.console9 = false});
+    const auto s = model::Session::create(model::Project::linear());
     model::EditTxn t(s, s.version + 1);
     t.create(model::Marker{});
     const auto marked = t.commit().value();

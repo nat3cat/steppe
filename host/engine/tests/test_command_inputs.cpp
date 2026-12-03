@@ -43,7 +43,7 @@ TEST_CASE("registered engine argument mutations fail structurally without changi
     options.templateDir = dir / "track-templates";
     options.projectTemplateDir = dir / "templates";
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
-    auto app = engine::EngineApp::create(options, {.console9 = false});
+    auto app = engine::EngineApp::create(options, model::Project::linear());
     REQUIRE(app);
     cmd::Registry registry;
     engine::registerEngineCommands(registry);

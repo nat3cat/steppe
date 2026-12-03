@@ -77,7 +77,7 @@ struct Rig {
         // A manual device's time stands still while the app seeks: its locate
         // time is fixed, whatever the wall clock (and a sanitizer) says.
         options.syncLocateSeconds = locate;
-        auto created = EngineApp::create(options, {.console9 = false});
+        auto created = EngineApp::create(options, model::Project::linear());
         REQUIRE(created);
         app = std::move(*created);
         registerEngineCommands(registry);
@@ -1393,7 +1393,7 @@ TEST_CASE("midi outputs: the engine writes the clock members and raises an older
     REQUIRE(writeFileAtomic(options.midiPreferencesFile,
                             R"({"schema":"supple.preferences/1.6","lock_memory":true,)"
                             R"("midi_outputs":{"Synth":{"offset_ms":2}}})"));
-    auto created = EngineApp::create(options, {.console9 = false});
+    auto created = EngineApp::create(options, model::Project::linear());
     REQUIRE(created);
     auto app = std::move(*created);
     cmd::Registry registry;
@@ -1556,7 +1556,7 @@ TEST_CASE("midi clock output: engine stop sends Stop from a running cycle") {
     fs::create_directories(dir);
     AppOptions options;
     options.workdir = dir;
-    auto created = EngineApp::create(options, {.console9 = false});
+    auto created = EngineApp::create(options, model::Project::linear());
     REQUIRE(created);
     auto app = std::move(*created);
     cmd::Registry registry;

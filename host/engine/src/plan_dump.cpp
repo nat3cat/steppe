@@ -178,10 +178,10 @@ void dumpPan(Dump& d, std::string_view a, const PanSettings& x) {
     d.put(a, "lawBoost", x.law.boost);
 }
 
-template <class S>
-void dumpConsole(Dump& d, std::string_view a, const ConsoleStage<S>& x) {
+template <bool E>
+void dumpConsole(Dump& d, std::string_view a, const ConsoleStage<E>& x) {
     d.put(a, "seeds", std::array{x.seeds.left, x.seeds.right});
-    d.put(a, "linear", x.linear);
+    d.put(a, "algorithm", static_cast<unsigned>(x.algorithm));
 }
 
 void dumpEvent(Dump& d, std::string_view a, const host::Event& e) {
@@ -761,23 +761,23 @@ void dumpSlot(Dump& d, std::string_view a, const MixSlots::Value& v) {
 std::string dumpPlan(const Plan& p) {
     [[maybe_unused]] const auto& [pool, buffers, sessionVersion, generation, nodes, mainMaster,
                                   outputs, edges, modEdges, modOffsets, modOffsetOf, nodeIndex,
-                                  linearConsole, masterPlayrate, rateEnvelope, rateEnabled,
-                                  rateStretch, syncPlan, syncRate, timelines, previousTimelines,
-                                  rateControl, preparedRateBoundary, rateHandDevice,
-                                  rateSeekSequence, rateEpochSeekSequence, rateFromGeneration,
-                                  rateFromUnity, ratePrepared, rateOrigin, rateDeviceMargin,
-                                  rateBackendLatency, rateSourceAhead, rateSourceBehind,
-                                  rateSwitchDevice, rateSafeDevice, rateControlsChanged,
-                                  scalarPublication, scalarHistory, requestedScalar, rate,
-                                  smoothFrames, mix, startSeconds, outputLatency, block, timeMap,
-                                  warnings, clipPlayers, follow, gestureHolds, projectDir,
-                                  preparedSources, media, instances, graph, anyLive, heldLive,
-                                  rendererNodes, liveNodes, rendererGraph, liveGraph,
-                                  rendererInstances, liveInstances, modules, rendererModules,
-                                  liveModules, rendererMeterNodes, liveMeterNodes, meterNodes,
-                                  frontier, rateOutput, frontierRings, recordTaps, recordRings,
-                                  handAt, handEpoch, handContinuable, liveCarried, split, deviceIn,
-                                  deviceInChannels, deviceRecording, hardwareMidi,
+                                  consoleEncode, consoleDecode, masterPlayrate, rateEnvelope,
+                                  rateEnabled, rateStretch, syncPlan, syncRate, timelines,
+                                  previousTimelines, rateControl, preparedRateBoundary,
+                                  rateHandDevice, rateSeekSequence, rateEpochSeekSequence,
+                                  rateFromGeneration, rateFromUnity, ratePrepared, rateOrigin,
+                                  rateDeviceMargin, rateBackendLatency, rateSourceAhead,
+                                  rateSourceBehind, rateSwitchDevice, rateSafeDevice,
+                                  rateControlsChanged, scalarPublication, scalarHistory,
+                                  requestedScalar, rate, smoothFrames, mix, startSeconds,
+                                  outputLatency, block, timeMap, warnings, clipPlayers, follow,
+                                  gestureHolds, projectDir, preparedSources, media, instances,
+                                  graph, anyLive, heldLive, rendererNodes, liveNodes, rendererGraph,
+                                  liveGraph, rendererInstances, liveInstances, modules,
+                                  rendererModules, liveModules, rendererMeterNodes, liveMeterNodes,
+                                  meterNodes, frontier, rateOutput, frontierRings, recordTaps,
+                                  recordRings, handAt, handEpoch, handContinuable, liveCarried,
+                                  split, deviceIn, deviceInChannels, deviceRecording, hardwareMidi,
                                   midiInputsSettings, midiOutputsSettings, hardwareLead,
                                   hardwareLeadBase, deviceMidi, deviceMidiOffset, processedInputs] =
         p;
@@ -798,7 +798,8 @@ std::string dumpPlan(const Plan& p) {
     d.put(a, "smoothFrames", p.smoothFrames);
     d.put(a, "startSeconds", p.startSeconds);
     d.put(a, "outputLatency", p.outputLatency);
-    d.put(a, "linearConsole", p.linearConsole);
+    d.put(a, "consoleEncode", static_cast<unsigned>(p.consoleEncode));
+    d.put(a, "consoleDecode", static_cast<unsigned>(p.consoleDecode));
     d.put(a, "playrate", p.masterPlayrate.rate);
     d.put(a, "preservePitch", p.masterPlayrate.preservePitch);
     dumpAutomation(d, "plan rateEnvelope", p.rateEnvelope);

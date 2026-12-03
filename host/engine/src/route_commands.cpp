@@ -383,7 +383,7 @@ void registerRouteCommands(cmd::Registry& registry) {
             "with 0 meaning all/original. to_midi selects a hardware MIDI output by exact name "
             "instead of to. Missing outputs warn while audio keeps playing. A rack's Out module "
             "(from: mo_N) sends audio to a buss or master: a rack send, added after the "
-            "destination's Console 9 decode, never encoded, with level and mute only; it "
+            "destination's console decode, never encoded, with level and mute only; it "
             "follows the mute and solo of the rack's home channel (ADR-0075).";
         c.tags = {"route", "mix"};
         c.args = routeArgsSchema<RouteArgs>("route_add_args");

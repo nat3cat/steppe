@@ -526,7 +526,7 @@ TEST_CASE("master playrate transitions: compensated take sources remain aligned"
                 }
                 model::EditTxn edit(h.app->head(), h.app->head().version + 1);
                 auto project = edit.project();
-                project.console9 = false;
+                project.setConsole9(false);
                 project.playrate = {looped ? 2. : 1.137, preserve};
                 edit.setProject(project);
                 model::FxInstance fx;
@@ -587,7 +587,7 @@ TEST_CASE("master playrate transitions: compensated take sources remain aligned"
 
 namespace {
 model::Session rateMidiSession(bool split, bool preserve) {
-    model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+    model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
     auto project = edit.project();
     project.playrate = {1.137, preserve};
     edit.setProject(project);
@@ -744,7 +744,7 @@ TEST_CASE(
 TEST_CASE("master playrate tempo: plugins receive effective BPM through the bridge") {
     host::setBridgeExecutable(BRIDGE_PATH);
     for (auto isolation : {model::Isolation::InProcess, model::Isolation::SharedBridge}) {
-        model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+        model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
         model::Envelope envelope;
         envelope.target = {model::kMaster, "playrate"};
         envelope.timebase = model::Timebase::Time;
@@ -1104,7 +1104,7 @@ TEST_CASE("master playrate edits: inserting multi-second latent FX preserves pla
                     }
                     model::EditTxn initial(h.app->head(), 100);
                     auto project = initial.project();
-                    project.console9 = false;
+                    project.setConsole9(false);
                     project.playrate = {.8, preserve};
                     initial.setProject(project);
                     const auto inverted = h.app->head().items.begin()->value->activeTake.value();
@@ -1215,7 +1215,7 @@ TEST_CASE("master playrate handoffs: unity graph survives an epoch before its fi
         h.arm();
         model::EditTxn edit(h.app->head(), 100);
         auto project = edit.project();
-        project.console9 = false;
+        project.setConsole9(false);
         edit.setProject(project);
         const auto session = edit.commit().value();
         auto pool = playrateFixturePool();
@@ -1274,7 +1274,7 @@ TEST_CASE("master playrate RT adoption: prepared knob edits keep their epoch") {
                 h.run("item.add", json::writeCompact(args));
                 model::EditTxn edit(h.app->head(), 100);
                 auto project = edit.project();
-                project.console9 = false;
+                project.setConsole9(false);
                 project.playrate = {.8, preserve};
                 edit.setProject(project);
                 const auto initial = edit.commit().value();
@@ -1340,7 +1340,7 @@ TEST_CASE("master playrate scalar control: sustained sweep retains converters an
                 }
                 model::EditTxn edit(h.app->head(), 100);
                 auto project = edit.project();
-                project.console9 = false;
+                project.setConsole9(false);
                 project.playrate = {1.1, preserve};
                 edit.setProject(project);
                 if (live) {
@@ -1509,7 +1509,7 @@ TEST_CASE("master playrate scalar control: a knob glides through and away from 1
                 h.run("item.add", json::writeCompact(args));
                 model::EditTxn edit(h.app->head(), 100);
                 auto project = edit.project();
-                project.console9 = false;
+                project.setConsole9(false);
                 project.playrate = {start, preserve};
                 edit.setProject(project);
                 auto session = edit.commit().value();

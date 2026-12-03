@@ -115,6 +115,7 @@ struct TimecodeArgs {
 struct ProjectSetArgs {
     std::optional<std::string> name, title, author, notes;
     std::optional<bool> console9;
+    std::optional<model::ConsoleAlgorithm> consoleEncode, consoleDecode;
     std::optional<TimecodeArgs> timecode;
     std::optional<model::PanLaw> panLaw;
     std::optional<json::Value> render;
@@ -178,8 +179,15 @@ void registerProjectCommands(cmd::Registry& registry) {
         c.name = "project.set";
         c.kind = Kind::Edit;
         c.exposure = cmd::Exposure::McpExec;
-        c.summary = "Set project name, notes, Console 9, pan law, timebase or timecode.";
+        c.summary = "Set project name, notes, console summing, pan law, timebase or timecode.";
         c.description =
+            "console_encode (every strip's and send's encode) and console_decode (every buss's "
+            "and master's input decode): none (linear), console9 (default), original, sin_asin, "
+            "console6, console7, bshifty or console_zero. All eight are level-matched at unity "
+            "staging, and any encode may pair with any decode: a matched pair is the console's "
+            "own sound, a mismatched pair deliberate coloration, not transparent. console9 is "
+            "the older switch: true is console9 both ways, false none both ways; it cannot be "
+            "combined with console_encode or console_decode. A change crossfades over 10 ms. "
             "timebase: what items follow when the tempo changes, for items and tracks that "
             "inherit it — beats (default), time or beats_position; they keep their place now. "
             "timecode: the frame rate (23.976, 24, 25, 29.97df, 29.97 or 30; default 30) and "
@@ -209,43 +217,58 @@ void registerProjectCommands(cmd::Registry& registry) {
                 return true;
             },
             [](const json::Value& v) { return v; }, std::move(renderSchema)};
-        c.args = schema::object<ProjectSetArgs>("project_set_args")
-                     .elsewhere("tempo", "the tempo is set with tempo.set")
-                     .elsewhere("bpm", "the tempo is set with tempo.set")
-                     .elsewhere("meter", "the meter is set with timesig.set")
-                     .elsewhere("time_signature", "the meter is set with timesig.set")
-                     .elsewhere("key", "the key is set with key.set")
-                     .field("name", &ProjectSetArgs::name, schema::string())
-                     .field("title", &ProjectSetArgs::title, schema::string())
-                     .field("author", &ProjectSetArgs::author, schema::string())
-                     .field("notes", &ProjectSetArgs::notes, schema::string())
-                     .field("console9", &ProjectSetArgs::console9, schema::boolean())
-                     .field("pan_law", &ProjectSetArgs::panLaw,
-                            model::panLawSchema().doc(
-                                "Channels' and busses' pan law unless a track sets its own: db "
-                                "is the centre's cut (0, -2.5, -3, -4.5 or -6; default 0); "
-                                "boost keeps the centre at 0 dB and raises the sides instead"))
-                     .field("history_budget_bytes", &ProjectSetArgs::historyBudgetBytes,
-                            schema::integerOf<std::uint64_t>().min(1).doc(
-                                "Estimated retained history byte budget; default 1 GiB. Leases and "
-                                "branch boundaries may exceed it."))
-                     .field("render", &ProjectSetArgs::render, renderArgs)
-                     .field("timebase", &ProjectSetArgs::timebase, model::timebaseSchema())
-                     .field("timecode", &ProjectSetArgs::timecode,
-                            schema::object<TimecodeArgs>("timecode_args")
-                                .field("rate", &TimecodeArgs::rate, model::frameRateSchema())
-                                .field("start", &TimecodeArgs::start,
-                                       schema::string().doc(
-                                           "HH:MM:SS:FF, \";\" before the frames in drop-frame"))
-                                .build())
-                     .build();
+        c.args =
+            schema::object<ProjectSetArgs>("project_set_args")
+                .elsewhere("tempo", "the tempo is set with tempo.set")
+                .elsewhere("bpm", "the tempo is set with tempo.set")
+                .elsewhere("meter", "the meter is set with timesig.set")
+                .elsewhere("time_signature", "the meter is set with timesig.set")
+                .elsewhere("key", "the key is set with key.set")
+                .field("name", &ProjectSetArgs::name, schema::string())
+                .field("title", &ProjectSetArgs::title, schema::string())
+                .field("author", &ProjectSetArgs::author, schema::string())
+                .field("notes", &ProjectSetArgs::notes, schema::string())
+                .field("console9", &ProjectSetArgs::console9,
+                       schema::boolean().doc("Shorthand: true is console9 both ways, false "
+                                             "none (linear) both ways"))
+                .field(
+                    "console_encode", &ProjectSetArgs::consoleEncode,
+                    model::consoleAlgorithmSchema().doc("Every strip's and send's console encode"))
+                .field(
+                    "console_decode", &ProjectSetArgs::consoleDecode,
+                    model::consoleAlgorithmSchema().doc("Every buss's and master's console decode"))
+                .field("pan_law", &ProjectSetArgs::panLaw,
+                       model::panLawSchema().doc(
+                           "Channels' and busses' pan law unless a track sets its own: db "
+                           "is the centre's cut (0, -2.5, -3, -4.5 or -6; default 0); "
+                           "boost keeps the centre at 0 dB and raises the sides instead"))
+                .field("history_budget_bytes", &ProjectSetArgs::historyBudgetBytes,
+                       schema::integerOf<std::uint64_t>().min(1).doc(
+                           "Estimated retained history byte budget; default 1 GiB. Leases and "
+                           "branch boundaries may exceed it."))
+                .field("render", &ProjectSetArgs::render, renderArgs)
+                .field("timebase", &ProjectSetArgs::timebase, model::timebaseSchema())
+                .field("timecode", &ProjectSetArgs::timecode,
+                       schema::object<TimecodeArgs>("timecode_args")
+                           .field("rate", &TimecodeArgs::rate, model::frameRateSchema())
+                           .field("start", &TimecodeArgs::start,
+                                  schema::string().doc(
+                                      "HH:MM:SS:FF, \";\" before the frames in drop-frame"))
+                           .build())
+                .build();
         c.result = emptySchema();
         c.examples = {
             {"Name it", j(R"({"name": "Demo"})"), j("{}"), "empty"},
             {"EBU timecode starting at one hour",
              j(R"({"timecode": {"rate": "25", "start": "01:00:00:00"}})"), j("{}"), "empty"},
             {"Pan with the -3 dB law, boosting the sides",
-             j(R"({"pan_law": {"db": -3, "boost": true}})"), j("{}"), "empty"}};
+             j(R"({"pan_law": {"db": -3, "boost": true}})"), j("{}"), "empty"},
+            {"Console 6 encode into a Console Zero decode",
+             j(R"({"console_encode": "console6", "console_decode": "console_zero"})"), j("{}"),
+             "empty"}};
+        c.errors = {{"project.console_conflict",
+                     "console9 was given with console_encode or console_decode",
+                     "send console_encode/console_decode, or console9 alone"}};
         c.run = [](const ProjectSetArgs& a, Context& ctx) -> Result<Empty> {
             model::EditTxn& t = app(ctx).txn();
             model::Project p = t.project();
@@ -253,7 +276,15 @@ void registerProjectCommands(cmd::Registry& registry) {
             if (a.title) p.title = *a.title;
             if (a.author) p.author = *a.author;
             if (a.notes) p.notes = *a.notes;
-            if (a.console9) p.console9 = *a.console9;
+            if (a.console9 && (a.consoleEncode || a.consoleDecode))
+                return Error("project.console_conflict",
+                             "console9 cannot be combined with console_encode or console_decode",
+                             "/console9",
+                             "send console_encode and console_decode (e.g. \"none\" for "
+                             "linear), or console9 alone");
+            if (a.console9) p.setConsole9(*a.console9);
+            if (a.consoleEncode) p.consoleEncode = *a.consoleEncode;
+            if (a.consoleDecode) p.consoleDecode = *a.consoleDecode;
             if (a.panLaw) p.panLaw = *a.panLaw;
             if (a.timecode) {
                 sync::TimecodeMapping tc = p.timecode;

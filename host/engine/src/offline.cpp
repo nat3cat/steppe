@@ -1275,9 +1275,9 @@ Result<OfflineResult> renderOffline(const Session& s, InstancePool& pool,
     std::int64_t renderedFrames = total, quietFrames = 0;
     bool settled = !opt.freezeTail, invalidTail = false;
     const bool decodeStem = opt.track && opt.tap == model::Tap::PostFader && !selected->master;
-    ConsoleStage<console9::Buss> stemDecoder;
+    ConsoleDecode stemDecoder;
     stemDecoder.init(console9::seedsFor(s.project->seed, (selected->id.n << 3) | 4),
-                     p.linearConsole);
+                     p.consoleDecode);
     bool failed = false, startFailed = false, cancelled = false;
     std::optional<Error> preparationError;
 

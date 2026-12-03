@@ -41,6 +41,7 @@ class Fader;
 class PanControl;
 class Toggle;
 class Button;
+class Dropdown;
 class Meter;
 class MonitorButton;
 }  // namespace supple::ui
@@ -187,8 +188,9 @@ class Mixer {
     std::vector<std::string> shownSelection_;  // the track selection the strips show
     void showSelection();
     ui::Node* panel_ = nullptr;
-    ui::Node* row_ = nullptr;  // the strips' container
-    ui::Toggle* console9_ = nullptr;
+    ui::Node* row_ = nullptr;                                           // the strips' container
+    ui::Dropdown *consoleEncode_ = nullptr, *consoleDecode_ = nullptr;  // ADR-0106
+    void setConsole(const char* field, const std::string& algorithm);
     std::vector<Strip> strips_, vcaStrips_;
     float height_ = defaultHeight(), shown_ = 0;  // asked for; on screen
     std::shared_ptr<DragView> drag_ = std::make_shared<DragView>();

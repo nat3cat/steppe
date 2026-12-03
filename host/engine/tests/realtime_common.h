@@ -27,7 +27,7 @@ inline InstancePool makePool() {
 // A track playing a sine instrument: notes on beats 0, 1, 2, 3 (quarter notes).
 inline model::Session synthSession(double volumeDb = 0.0, const char* extraFx = nullptr,
                                    unsigned tracks = 1) {
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     for (unsigned channel = 0; channel < tracks; ++channel) {
         model::Track tr;
         tr.name = "Synth";
@@ -69,7 +69,7 @@ inline model::Session synthSession(double volumeDb = 0.0, const char* extraFx = 
 
 // A sine track whose notes start at the given ticks (ppq 960, 120 bpm: 25 samples a tick).
 inline model::Session clusterSession(std::initializer_list<int> ticks) {
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     model::Track tr;
     tr.name = "Synth";
     tr.parent = kMaster;

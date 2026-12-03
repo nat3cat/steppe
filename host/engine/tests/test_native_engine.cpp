@@ -27,7 +27,7 @@ InstancePool makePool() {
 model::Session synthSession(double volumeDb = 0.0, const char* extraFx = nullptr,
                             unsigned tracks = 1,
                             model::Isolation isolation = model::Isolation::InProcess) {
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     for (unsigned channel = 0; channel < tracks; ++channel) {
         model::Track tr;
         tr.name = "Synth";
@@ -101,7 +101,7 @@ TEST_CASE("native in-process engine output equals offline in both executors" *
             model::Session s = synthSession(-18.0, extra, 8);
             model::EditTxn mode(s, 2);
             auto project = mode.project();
-            project.console9 = true;
+            project.setConsole9(true);
             project.seed = 24681357;
             mode.setProject(project);
             s = mode.commit().value();

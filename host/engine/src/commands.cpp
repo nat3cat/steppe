@@ -213,6 +213,15 @@ std::string describeSession(const model::Session& s) {
             out.pop_back();  // the header's newline
             out += " · " + model::keyWords(*key) + "\n";
         }
+    // Console summing (ADR-0106), when not the default Console 9 both ways.
+    const auto encode = s.project->consoleEncode, decode = s.project->consoleDecode;
+    if (encode != model::ConsoleAlgorithm::Console9 ||
+        decode != model::ConsoleAlgorithm::Console9) {
+        const auto name = [](model::ConsoleAlgorithm a) {
+            return model::consoleAlgorithmSchema().encode(a).asString();
+        };
+        out += "console: encode " + name(encode) + " · decode " + name(decode) + "\n";
+    }
     auto barOf = [&](double beat) {
         const auto bb = s.timeMap->barBeat(beat);
         char b[48];

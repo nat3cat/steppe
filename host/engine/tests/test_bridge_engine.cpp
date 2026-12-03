@@ -16,7 +16,7 @@ TEST_CASE("engine bridge failures retain scope, structured errors and restart ow
     const test::BridgeDeadline productDefault(2000);
     for (double mode : {1.0, 2.0}) {
         CAPTURE(mode);
-        model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+        model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
         model::Track track;
         track.name = "Bridge fault";
         track.parent = model::kMaster;
@@ -106,7 +106,7 @@ TEST_CASE("inherit resolves third-party plug-ins to the default isolation, stock
     // its isolation keeps it; inherit takes the default as its instance is
     // made, except a stock plug-in (stockPluginDir()), which stays in process.
     host::setBridgeExecutable(BRIDGE_PATH);
-    model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+    model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
     model::Track track;
     track.name = "Default isolation";
     track.parent = model::kMaster;
@@ -210,7 +210,7 @@ TEST_CASE("the engine says when the callback processes a bridged plug-in") {
     // the live (monitored) ones.
     host::setBridgeExecutable(BRIDGE_PATH);
     auto session = [](model::Isolation isolation, bool monitored) {
-        model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+        model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
         model::Track track;
         track.name = "Bridged";
         track.parent = model::kMaster;

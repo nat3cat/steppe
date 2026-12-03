@@ -1969,10 +1969,10 @@ TEST_CASE("mixer: grouped strips, a fader drag is one undo step, toggles, pan, C
     const ui::Rect pb = strips[0].pan->bounds();
     f.drag({pb.x + pb.w / 2, pb.y + 8}, {pb.right() - 2, pb.y + 8});
     CHECK(track(keys)->pan > 50);
-    // Console 9 is a project toggle.
-    const bool c9 = f.app->head().project->console9;
-    REQUIRE(f.root->click("mixer.console9"));
-    CHECK(f.app->head().project->console9 == !c9);
+    // The console stages are project menus (ADR-0106; test_mixer.cpp has the rest).
+    REQUIRE(f.root->click("mixer.console.encode"));
+    CHECK(f.root->find("mixer.console.encode.menu"));
+    f.root->closePopups();
     // Changes from elsewhere reach the strips; a new track adds a strip.
     f.exec("track.set", R"({"track":")" + keys + R"(","volume_db":-12})");
     mixer.sync(f.now);

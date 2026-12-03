@@ -49,7 +49,7 @@ struct Rig {
         AppOptions options;
         options.workdir = dir.path;
         options.pluginPath = {FIXTURE_CLAP_PATH};
-        auto created = EngineApp::create(options, {.console9 = false});
+        auto created = EngineApp::create(options, model::Project::linear());
         REQUIRE(created);
         app = std::move(*created);
         registerEngineCommands(registry);

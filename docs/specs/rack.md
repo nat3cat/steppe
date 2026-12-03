@@ -100,7 +100,7 @@ Both ends are in the same rack. At most one cable joins the same two ends.
   in addition to any channel the Out feeds. It has `volume_db`, `mute`,
   envelopes and MIDI learn on volume and mute, and nothing else (no tap,
   pan, mono, polarity or channel map: `route.rack_send`). It is never
-  Console 9 encoded: its level and mute run at the rack, linearly, and the
+  console encoded: its level and mute run at the rack, linearly, and the
   destination adds it to its main pair directly after its decode (where
   ADR-0020's auxiliary links join), so nothing sits between an encode and
   its decode. It follows the rack's home channel's mute, mute envelope,
@@ -109,11 +109,11 @@ Both ends are in the same rack. At most one cable joins the same two ends.
   and `rack.get` give each Out's `sends`.
 - **To an In module** from any track: a send, with the route's tap, level,
   pan, mute, channel map and envelopes. `"to": {"module": "mo_9"}`. Sends
-  into In modules are never Console 9 encoded (the rack is not a summing
+  into In modules are never console encoded (the rack is not a summing
   stage); they carry the tap's signal at the route's level and pan (the
   source strip's pan matrix when it follows, ADR-0066), with the same fader
   law and control smoothing. This is independent
-  of `project.console9`. The linear rack-edge path sanitizes non-finite inputs,
+  of `project.console_encode`/`console_decode` (ADR-0106). The linear rack-edge path sanitizes non-finite inputs,
   and retains tap, mute, mono, phase, channel map and envelope behavior.
   `route.matrix` lists each In module as a destination (`kind: "module"`,
   with its `rack` and home `track`), its sends among `sends` and the

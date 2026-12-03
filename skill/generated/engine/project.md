@@ -976,9 +976,9 @@ Result:
 
 ## `project.set@1`
 
-Set project name, notes, Console 9, pan law, timebase or timecode.
+Set project name, notes, console summing, pan law, timebase or timecode.
 
-timebase: what items follow when the tempo changes, for items and tracks that inherit it — beats (default), time or beats_position; they keep their place now. timecode: the frame rate (23.976, 24, 25, 29.97df, 29.97 or 30; default 30) and start, the timecode at project time 0 (default 00:00:00:00), which MTC and LTC sync and output use; either member alone keeps the other.
+console_encode (every strip's and send's encode) and console_decode (every buss's and master's input decode): none (linear), console9 (default), original, sin_asin, console6, console7, bshifty or console_zero. All eight are level-matched at unity staging, and any encode may pair with any decode: a matched pair is the console's own sound, a mismatched pair deliberate coloration, not transparent. console9 is the older switch: true is console9 both ways, false none both ways; it cannot be combined with console_encode or console_decode. A change crossfades over 10 ms. timebase: what items follow when the tempo changes, for items and tracks that inherit it — beats (default), time or beats_position; they keep their place now. timecode: the frame rate (23.976, 24, 25, 29.97df, 29.97 or 30; default 30) and start, the timecode at project time 0 (default 00:00:00:00), which MTC and LTC sync and output use; either member alone keeps the other.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -990,7 +990,9 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `title` | string |  |  |  |  |
 | `author` | string |  |  |  |  |
 | `notes` | string |  |  |  |  |
-| `console9` | boolean |  |  |  |  |
+| `console9` | boolean |  |  |  | Shorthand: true is console9 both ways, false none (linear) both ways |
+| `console_encode` | string |  |  |  | Every strip's and send's console encode One of: none, console9, original, sin_asin, console6, console7, bshifty, console_zero. |
+| `console_decode` | string |  |  |  | Every buss's and master's console decode One of: none, console9, original, sin_asin, console6, console7, bshifty, console_zero. |
 | `pan_law` | object |  |  |  | Channels' and busses' pan law unless a track sets its own: db is the centre's cut (0, -2.5, -3, -4.5 or -6; default 0); boost keeps the centre at 0 dB and raises the sides instead |
 | `pan_law.db` | number or string | dB |  | 0.0 | Quantity strings are range-checked by the server. One of: 0.0, -2.5, -3.0, -4.5, -6.0. |
 | `pan_law.boost` | boolean |  |  | false |  |
@@ -1041,6 +1043,10 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 ```
 
+### Errors
+
+- `project.console_conflict`: console9 was given with console_encode or console_decode Hint: send console_encode/console_decode, or console9 alone
+
 ### Examples
 
 **Name it** (`empty`)
@@ -1086,6 +1092,23 @@ Result:
     "db": -3,
     "boost": true
   }
+}
+
+```
+
+Result:
+
+```json
+{}
+
+```
+
+**Console 6 encode into a Console Zero decode** (`empty`)
+
+```json
+{
+  "console_encode": "console6",
+  "console_decode": "console_zero"
 }
 
 ```

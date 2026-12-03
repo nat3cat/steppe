@@ -86,7 +86,7 @@ struct Patch {
     Id b, a, rack, modOut, out, latent, plain;
     Patch() {
         model::Project project;
-        project.console9 = false;
+        project.setConsole9(false);
         model::EditTxn t(model::Session::create(project), 1);
         b = addChannel(t);
         a = addChannel(t);
@@ -257,7 +257,7 @@ TEST_CASE("modulation: a live target pulls its source live, and a live source it
 
 TEST_CASE("modulation: a Mod Out with a route sets its rack's latency") {
     model::Project project;
-    project.console9 = false;
+    project.setConsole9(false);
     model::EditTxn t(model::Session::create(project), 1);
     const Id channel = addChannel(t), target = addChannel(t);
     const Id plain = addFx(t, target);
@@ -317,7 +317,7 @@ struct Emit {
     Id a, b, rack, modOut, gain, route;
     Emit(const char* source, std::optional<double> depth, bool enabled = true) {
         model::Project project;
-        project.console9 = false;
+        project.setConsole9(false);
         model::EditTxn t(model::Session::create(project), 1);
         a = addChannel(t);
         b = addChannel(t);
@@ -2007,7 +2007,7 @@ struct TakeRoute {
     TakeRoute(const ConstantFile& file, const char* source, std::optional<double> depth,
               bool latent = false, model::Isolation isolation = model::Isolation::InProcess) {
         model::Project project;
-        project.console9 = false;
+        project.setConsole9(false);
         model::EditTxn t(model::Session::create(project), 1);
         a = addChannel(t);
         b = addChannel(t);

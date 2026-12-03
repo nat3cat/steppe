@@ -106,7 +106,7 @@ model::Session commit(model::EditTxn& t) {
 // parameter, MIDI sends, a monitored channel (a live region, frontier edges),
 // and a rack with a plug-in module.
 model::Session richSession() {
-    model::EditTxn t(model::Session::create({.console9 = true, .seed = 4242}), 1);
+    model::EditTxn t(model::Session::create({.seed = 4242}), 1);
     const Id a = addChannel(t), b = addChannel(t), c = addChannel(t), m = addChannel(t);
     const Id buss = addChannel(t, model::StripType::Buss);
     addFx(t, a, fxOf(kSine));
@@ -535,7 +535,7 @@ TEST_CASE("plan: the buffer pool keeps no more than the last compile took (step 
     // Each pooled plan also dumps as a fresh one.
     const auto rich = richSession();
     const auto small = [] {
-        model::EditTxn t(model::Session::create({.console9 = true, .seed = 4243}), 1);
+        model::EditTxn t(model::Session::create({.seed = 4243}), 1);
         const Id a = addChannel(t);
         addFx(t, a, fxOf(kSine));
         addNotes(t, a);

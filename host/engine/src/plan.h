@@ -416,7 +416,7 @@ struct Edge {
                               (stripPanLeft.active() && !holdStripPanLeft) ||
                               (stripPanRight.active() && !holdStripPanRight)));
     }
-    ConsoleStage<console9::Channel> encoder;
+    ConsoleEncode encoder;
     FaderControl fader;
     Stereo encoded;
     Delay delay;
@@ -437,12 +437,12 @@ struct Edge {
     bool auxOnly = false;
     std::vector<float> auxTmp;
     // Racks (ADR-0062): a send into the target rack's In module `rackIn`
-    // (linear: its encoder runs without Console 9), or the source rack's Out
+    // (linear: its encoder runs without a console curve), or the source rack's Out
     // module `rackOut` into a channel (its record input). -1: neither.
     int rackIn = -1, rackOut = -1;
     std::int64_t rackLatency = 0, rackPadding = 0;
     // A rack send (ADR-0075): `rackOut` into a buss or master. Its level and
-    // mute run at the rack node into `encoded` (linear, never Console 9), and
+    // mute run at the rack node into `encoded` (linear, never console encoded), and
     // it joins the destination after the decode. It follows the mute and solo
     // of the rack's home channel (`rackHome`, a node index): `homeMute` from
     // its mix slot, `stripMute` its mute curve, `vcas` its VCAs' mutes.
@@ -1133,7 +1133,7 @@ struct Node {
     // adoption's candidates for an in-edge's predecessor (inEdgesFrom).
     std::vector<std::uint32_t> inBySource;
     // A rack (ADR-0062): its runtime, its Out modules' audio this block and
-    // the sends its In modules take. No chain, fader or Console 9 stage.
+    // the sends its In modules take. No chain, fader or console stage.
     std::shared_ptr<RackNode> rack;
     std::vector<Stereo> rackOuts, rackIns;
     std::vector<Stage> rackStages;  // its plugin modules' plug-ins
@@ -1303,10 +1303,10 @@ struct Node {
     bool soloSilenced = false;
     bool postKeyed = false;
     std::uint32_t stageSlot = 0;  // its first stage's MixSlots::stages entry (forEachStage order)
-    ConsoleStage<console9::Buss> decoder;
-    ConsoleStage<console9::Channel> encoder;
+    ConsoleDecode decoder;
+    ConsoleEncode encoder;
     FaderControl fader;
-    ConsoleStage<console9::Channel> keyEncoder;
+    ConsoleEncode keyEncoder;
     FaderControl keyFader;  // mute/fader/pan without audible-send solo suppression
     // Input monitoring (ADR-0014): the device inputs this track hears (0-based;
     // one = mono to both sides), and whether it is live (monitors, or is fed
@@ -1444,7 +1444,9 @@ struct Plan {
         std::uint32_t node = 0;
     };
     std::vector<NodeKey> nodeIndex;
-    bool linearConsole = false;
+    // The project's console stages (ADR-0106): every encoder's and decoder's.
+    model::ConsoleAlgorithm consoleEncode = model::ConsoleAlgorithm::Console9;
+    model::ConsoleAlgorithm consoleDecode = model::ConsoleAlgorithm::Console9;
     model::Playrate masterPlayrate;
     Automation rateEnvelope;
     bool rateEnabled = false;
@@ -1700,7 +1702,7 @@ void startModulationRun(Plan& p) SUPPLE_RT;
 // holds no device notes.
 void carryLiveNotes(Plan& from, Plan& to, bool liveOnly) SUPPLE_RT;
 // A plan swap (the 10 ms crossfade on structural swaps, engine.md §2): the
-// Console 9 state, fader ramps, stage wet levels and matching dry/channel
+// Console state, fader ramps, stage wet levels and matching dry/channel
 // delay histories carry into the new
 // one's matching nodes (by track) and stages (by instance), so a changed
 // value ramps from where the old plan left it. `liveClass` as for wrapTo.

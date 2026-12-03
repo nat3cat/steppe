@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "supple/json/json.h"
@@ -66,13 +67,31 @@ enum class LaunchQuantize : std::uint8_t {
     None
 };
 
+// The console summing algorithms (ADR-0106): every strip's encode and every
+// buss's and master's decode. None is the level-matched linear stage (Console
+// 9 off, ADR-0019 §6); Console9 is libs/console9, the rest libs/everyconsole.
+enum class ConsoleAlgorithm : std::uint8_t {
+    None,
+    Console9,
+    Original,
+    SinAsin,
+    Console6,
+    Console7,
+    BShifty,
+    ConsoleZero
+};
+inline constexpr unsigned kConsoleAlgorithms = 8;
+
 struct Project {
     std::string name, title, author, notes;
     double sampleRate = 48000.0;
     int ppq = 960;
     Timebase timebase = Timebase::Beats;
     std::string mediaDir = "media";
-    bool console9 = true;
+    // Project-wide console stages (ADR-0106); file fields console_encode and
+    // console_decode, with the legacy console9 bool derived from them.
+    ConsoleAlgorithm consoleEncode = ConsoleAlgorithm::Console9;
+    ConsoleAlgorithm consoleDecode = ConsoleAlgorithm::Console9;
     PanLaw panLaw;  // channels' and busses' default (ADR-0066)
     Playrate playrate;
     // The project's timecode (ADR-0071): its frame rate, and the label at
@@ -84,6 +103,20 @@ struct Project {
     json::Value render = json::Value::object();           // render.* defaults and matrix
     LaunchQuantize launchQuantize = LaunchQuantize::Bar;  // clips' default (ADR-0097)
     bool operator==(const Project&) const = default;
+    // The legacy console9 switch: both stages Console 9 when on, both linear
+    // (None) when off.
+    void setConsole9(bool on) {
+        consoleEncode = consoleDecode = on ? ConsoleAlgorithm::Console9 : ConsoleAlgorithm::None;
+    }
+    // `p` with Console 9 (`on`) or linear summing (no console curves) both
+    // ways, e.g. for level tests.
+    static Project withConsole9(bool on, Project p) {
+        p.setConsole9(on);
+        return p;
+    }
+    static Project withConsole9(bool on) { return withConsole9(on, Project{}); }
+    static Project linear(Project p) { return withConsole9(false, std::move(p)); }
+    static Project linear() { return linear(Project{}); }
 };
 
 struct TempoPointObj {

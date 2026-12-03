@@ -129,7 +129,7 @@ TEST_CASE("read-ahead PDC: unrelated playback latency does not delay monitoring"
         for (unsigned latency : {1000u, 12000u}) {  // also beyond the 200 ms render horizon
             CAPTURE(anticipative);
             CAPTURE(latency);
-            model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+            model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
             const Id playback = track(edit), live = track(edit);
             delay(edit, playback, latency);
             delay(edit, live, 37);
@@ -158,7 +158,7 @@ TEST_CASE("read-ahead PDC: monitored playback equals offline including playrate"
           doctest::description("rt")) {
     AudioFile file;
     for (double rate : {1., 1.5}) {
-        model::EditTxn edit(model::Session::create({.console9 = true}), 1);
+        model::EditTxn edit(model::Session::create(model::Project{}), 1);
         const Id playback = track(edit), live = track(edit);
         for (Id owner : {playback, live}) file.add(edit, owner);
         delay(edit, playback, 37);
@@ -199,7 +199,7 @@ TEST_CASE("read-ahead PDC: arm and monitor edits retain timing and continuous pl
           doctest::description("rt")) {
     // Linear strips isolate timing continuity from Console RNG phase on class changes.
     AudioFile file;
-    model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+    model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
     const Id playback = track(edit), live = track(edit);
     for (Id owner : {playback, live}) file.add(edit, owner);
     delay(edit, playback, 37);
@@ -256,7 +256,7 @@ TEST_CASE("read-ahead PDC: arm and monitor edits retain timing and continuous pl
 
 TEST_CASE("read-ahead PDC: live dry and latent bus paths meet at one sample" *
           doctest::description("rt")) {
-    model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+    model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
     const Id live = track(edit), bus = track(edit, model::StripType::Buss);
     monitor(edit, live);
     delay(edit, bus, 37);
@@ -294,7 +294,7 @@ TEST_CASE("read-ahead PDC: recording retains the performed timeline position" *
     cue.channels[0][1008] = cue.channels[1][1008] = .25f;
     REQUIRE(audio::writeWav(files.path, cue));
     for (bool anticipative : {false, true}) {
-        model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+        model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
         const Id playback = track(edit), live = track(edit);
         delay(edit, playback, 1000);
         files.add(edit, playback);
@@ -338,7 +338,7 @@ TEST_CASE("read-ahead PDC: recording retains the performed timeline position" *
 TEST_CASE("read-ahead PDC: non-grid latency aligns exact automation points with impulses" *
           doctest::description("rt")) {
     AudioFile file(true);
-    model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+    model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
     const Id silent = track(edit), source = track(edit);
     delay(edit, silent, 37);
     file.add(edit, source);
@@ -363,7 +363,7 @@ TEST_CASE("read-ahead PDC: non-grid latency aligns exact automation points with 
 
 TEST_CASE("read-ahead PDC: unity plugin transport follows its stage input" *
           doctest::description("rt")) {
-    model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+    model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
     const Id silent = track(edit), source = track(edit);
     delay(edit, silent, 1000);
     delay(edit, source, 37);
@@ -390,7 +390,7 @@ TEST_CASE("no compile-time decision depends on an FX's bypass or wet (ADR-0093)"
     // delays, the live region, MIDI bus slots and note targets come out the
     // same with every FX bypassed and its wet moved. Only the stages' own
     // bypass and wet differ.
-    model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+    model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
     const Id playback = track(edit), live = track(edit);
     const Id bus = track(edit, model::StripType::Buss);
     delay(edit, playback, 1000);

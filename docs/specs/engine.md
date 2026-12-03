@@ -34,9 +34,13 @@ instances (ADR-0092, §1.6).
   C9 Channel → [post_fader]`; master `input sum → C9 Buss → [pre_fx] →
   inserts → mono/polarity → [pre_fader] → plain gain/pan → its own items →
   [post_fader]` → outputs/renders/monitor chain (ADR-0057). Mono and polarity (ADR-0022) act on the
-  main pair, ramped like mute, never between an encode and a decode. With
-  `project.console9` off the C9 stages run linear (same gains and pan laws,
-  no curves, noise or dither; ADR-0019 §6). *(Amended 2026-11-10, ADR-0066:)*
+  main pair, ramped like mute, never between an encode and a decode. *(Amended
+  2026-12-02, ADR-0106:)* each "C9 Channel" is the project's
+  `console_encode` and each "C9 Buss" its `console_decode`: Console 9 or one
+  of the six `libs/everyconsole` algorithms at Unity staging (`ConsoleStage`,
+  `strip.h`), or `none`, which runs the stage linear (same gains and pan
+  laws, no curves, noise or dither; ADR-0019 §6). Send encoders use
+  `console_encode`; sends into rack In modules stay linear. *(Amended 2026-11-10, ADR-0066:)*
   a channel's or buss's pan is a 2×2 matrix from its pan mode (`pan`,
   `dual`, `width`), positions and law (`pan.h`), applied with the fader
   before its C9 Channel; the four coefficients ramp with the fader, or follow
@@ -4029,7 +4033,9 @@ harness. See the tooling README for schemas, limits and invocation details.
   pan, mute, solo, FX wet or bypass then ramps over 10 ms instead of
   stepping (a bypassed plugin keeps running until faded out). Automated
   values follow their envelope; mute/solo retain a separate 10 ms ramp before
-  encoding. A Console 9 mode change crossfades each implicit stage over 10 ms,
+  encoding. A console algorithm change (`console_encode`/`console_decode`, ADR-0106)
+  crossfades each implicit stage from the old curve to the new over 10 ms,
+  continuing its dither streams (switching back mid-fade reverses the fade),
   keeping user inserts on their single processing path. Dither states persist
   through edits and restart on transport locates; source-owned send encoders
   run before compensation delays and frontier rings. Channel/buss post-fader
@@ -5491,11 +5497,11 @@ mid-session like a buss, rendering FX and joining files into one.
 Only the selected items sound. Each plays through its channel's full strip:
 take FX, item and take gain, fades and pan, the track's FX chain, its
 automation (mute automation included), polarity/mono, fader and pan and the
-Console 9 Channel encode. The encoded outputs are summed and decoded by a
-neutral Console 9 Buss: the render reads the pre-FX tap of a fresh buss under
+console encode. The encoded outputs are summed and decoded by a
+neutral buss with the project's `console_decode`: the render reads the pre-FX tap of a fresh buss under
 the main master in a private snapshot whose only children are the source
 channels (parent sends enabled), so the file is exactly what a new buss fed by
-those channels hears at its input. With `project.console9` off the stages run
+those channels hears at its input. With `none` the stages run
 linear as everywhere else. Sends and the channels' own parent busses are not in
 the path; every track's mute switch and solo, and VCA mute and solo, are
 cleared in the snapshot, so the selection alone decides what is heard. MIDI

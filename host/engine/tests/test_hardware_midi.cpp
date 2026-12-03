@@ -26,7 +26,7 @@ struct Session {
     model::Id track, route;
     explicit Session(model::Tap tap = model::Tap::PostFader, bool mute = false,
                      bool latency = true) {
-        model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+        model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
         model::Track t;
         t.parent = model::kMaster;
         t.name = "Keys";

@@ -1567,7 +1567,9 @@ q = nil
 ---@field title? string
 ---@field author? string
 ---@field notes? string
----@field console9? boolean
+---@field console9? boolean Shorthand: true is console9 both ways, false none (linear) both ways
+---@field console_encode? "none"|"console9"|"original"|"sin_asin"|"console6"|"console7"|"bshifty"|"console_zero" Every strip's and send's console encode
+---@field console_decode? "none"|"console9"|"original"|"sin_asin"|"console6"|"console7"|"bshifty"|"console_zero" Every buss's and master's console decode
 ---@field pan_law? table Channels' and busses' pan law unless a track sets its own: db is the centre's cut (0, -2.5, -3, -4.5 or -6; default 0); boost keeps the centre at 0 dB and raises the sides instead
 ---@field history_budget_bytes? integer Estimated retained history byte budget; default 1 GiB. Leases and branch boundaries may exceed it.
 ---@field render? table Render settings (session-model §1.10); every member optional
@@ -2966,7 +2968,7 @@ q = nil
 ---@field recover fun(args?: Steppe.project_recover_args): Steppe.project_recover_result Put back what a crash left behind: recordings, or an unsaved project.
 ---@field recoverable fun(): Steppe.project_recoverable_result List recordings and unsaved projects a crash left behind.
 ---@field save fun(args?: Steppe.project_save_args): Steppe.project_save_result Save the project (canonical JSON) to its file or a new path.
----@field set fun(args?: Steppe.project_set_args): Steppe.project_set_result Set project name, notes, Console 9, pan law, timebase or timecode.
+---@field set fun(args?: Steppe.project_set_args): Steppe.project_set_result Set project name, notes, console summing, pan law, timebase or timecode.
 
 ---@class Steppe.project.recoverable
 ---@field delete fun(args: Steppe.project_recoverable_delete_args): Steppe.project_recoverable_delete_result Delete an unsaved project a crash left behind, with its recordings.

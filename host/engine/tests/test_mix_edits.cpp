@@ -83,7 +83,7 @@ struct Mix {
 };
 Mix mixSession() {
     Mix m;
-    model::EditTxn t(model::Session::create({.console9 = true, .seed = 97531}), 1);
+    model::EditTxn t(model::Session::create({.seed = 97531}), 1);
     m.a = synthTrack(t, kMaster, 60);
     m.b = synthTrack(t, kMaster, 67);
     model::Track bus;
@@ -229,7 +229,7 @@ TEST_CASE("a fader move ramps over 10 ms without compiling, after a playrate cha
         {
             model::EditTxn t(m.session, 2);
             auto project = t.project();
-            project.console9 = false;
+            project.setConsole9(false);
             t.setProject(project);
             m.session = t.commit().value();
         }
@@ -445,7 +445,7 @@ TEST_CASE("a write hold plays the static level over the curve until it is releas
     {
         model::EditTxn t(m.session, 2);
         auto project = t.project();
-        project.console9 = false;
+        project.setConsole9(false);
         t.setProject(project);
         t.modify<model::Track>(m.b, [](auto& x) { x.volumeDb = model::kSilenceDb; });
         t.modify<model::Route>(m.sendA, [](auto& r) { r.mute = true; });
@@ -716,7 +716,7 @@ TEST_CASE("a scalar playrate edit carries hold changes and compiles a released s
     {
         model::EditTxn t(m.session, 2);
         auto project = t.project();
-        project.console9 = false;
+        project.setConsole9(false);
         project.playrate.rate = 1.1;
         t.setProject(project);
         t.modify<model::Track>(m.b, [](auto& x) { x.volumeDb = model::kSilenceDb; });

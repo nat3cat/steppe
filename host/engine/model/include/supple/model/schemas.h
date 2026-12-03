@@ -46,7 +46,9 @@ schema::Schema<TrackTimebase> trackTimebaseSchema();    // project | time | beat
 schema::Schema<ItemTimebase> itemTimebaseSchema();      // track | time | beats | beats_position
 schema::Schema<ChainMidi> chainMidiSchema();            // bus | instrument (ADR-0068)
 schema::Schema<LaunchQuantize> launchQuantizeSchema();  // bar | beat | 1/2 … 1/32 | none
-schema::Schema<Id> idSchema();                          // "tr_3"
+// none | console9 | original | sin_asin | console6 | console7 | bshifty | console_zero
+schema::Schema<ConsoleAlgorithm> consoleAlgorithmSchema();
+schema::Schema<Id> idSchema();  // "tr_3"
 // A cable end, "mo_3.out" (rack.md §2.3); merges remap the object's id in
 // strings matching kCableEndPattern.
 inline constexpr std::string_view kCableEndPattern =
@@ -60,7 +62,7 @@ json::Value toJson(const T& object) {
     return schemaOf<T>().encode(object);
 }
 
-inline constexpr std::string_view kProjectSchema = "supple.project/2.23";
+inline constexpr std::string_view kProjectSchema = "supple.project/2.24";
 
 // The whole session as the canonical project document (members in the
 // spec's order, objects keyed by ID in ID order). A project file also keeps

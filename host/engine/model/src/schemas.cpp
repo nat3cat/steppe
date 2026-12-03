@@ -469,6 +469,17 @@ Schema<LaunchQuantize> launchQuantizeSchema() {
                                {LaunchQuantize::None, "none"}});
 }
 
+Schema<ConsoleAlgorithm> consoleAlgorithmSchema() {
+    return en<ConsoleAlgorithm>({{ConsoleAlgorithm::None, "none"},
+                                 {ConsoleAlgorithm::Console9, "console9"},
+                                 {ConsoleAlgorithm::Original, "original"},
+                                 {ConsoleAlgorithm::SinAsin, "sin_asin"},
+                                 {ConsoleAlgorithm::Console6, "console6"},
+                                 {ConsoleAlgorithm::Console7, "console7"},
+                                 {ConsoleAlgorithm::BShifty, "bshifty"},
+                                 {ConsoleAlgorithm::ConsoleZero, "console_zero"}});
+}
+
 Schema<Id> idSchema() {
     json::Value ex = json::Value::object();
     ex["type"] = "string";
@@ -507,6 +518,50 @@ const Schema<Playrate>& schemaOf<Playrate>() {
     return s;
 }
 
+// The pre-2.24 `console9` bool (ADR-0106 §1). Read: when neither
+// console_encode nor console_decode is present, true is console9 both ways and
+// false none both ways; otherwise it is ignored. Written: false only when both
+// stages are none, so an older reader keeps linear summing (true, its default,
+// is omitted).
+constexpr std::string_view kLegacyConsole9 = "console9";
+static Schema<Project> legacyConsole9(Schema<Project> base) {
+    json::Value ex = base.jsonSchema();
+    json::Value legacy = boolean().jsonSchema();
+    legacy["description"] =
+        "Legacy (before 2.24): true is console9 both ways, false none both ways; ignored when "
+        "console_encode or console_decode is present";
+    legacy["default"] = true;
+    ex["properties"][std::string(kLegacyConsole9)] = std::move(legacy);
+    auto shared = std::make_shared<const Schema<Project>>(std::move(base));
+    const auto title = shared->title();
+    return Schema<Project>(
+        title,
+        [shared](const json::Value& v, Project& out, schema::DecodeCtx& c, const std::string& p) {
+            const json::Value* on = v.isObject() ? v.find(kLegacyConsole9) : nullptr;
+            if (!on) return shared->decodeInto(v, out, c, p);
+            if (!on->isBool()) {
+                c.error("schema.type", "expected a boolean", json::pointerJoin(p, kLegacyConsole9),
+                        "use console_encode and console_decode, e.g. \"console_encode\": "
+                        "\"console9\"");
+                return false;
+            }
+            json::Value rest = v;
+            rest.asObject().erase(std::string(kLegacyConsole9));
+            if (!shared->decodeInto(rest, out, c, p)) return false;
+            if (!v.find("console_encode") && !v.find("console_decode"))
+                out.setConsole9(on->asBool());
+            return true;
+        },
+        [shared](const Project& x) {
+            json::Value out = shared->encode(x);
+            if (x.consoleEncode == ConsoleAlgorithm::None &&
+                x.consoleDecode == ConsoleAlgorithm::None)
+                out[std::string(kLegacyConsole9)] = false;
+            return out;
+        },
+        std::move(ex));
+}
+
 template <>
 const Schema<Project>& schemaOf<Project>() {
     static const Schema<Project> s = [] {
@@ -528,8 +583,14 @@ const Schema<Project>& schemaOf<Project>() {
         dflt(b, d.timebase);
         b.field("media_dir", &Project::mediaDir, str());
         dflt(b, d.mediaDir);
-        b.field("console9", &Project::console9, boolean());
-        dflt(b, d.console9);
+        b.field("console_encode", &Project::consoleEncode,
+                consoleAlgorithmSchema().doc(
+                    "Every strip's console encode (ADR-0106); none is linear summing"));
+        dflt(b, d.consoleEncode);
+        b.field("console_decode", &Project::consoleDecode,
+                consoleAlgorithmSchema().doc(
+                    "Every buss's and master's console decode (ADR-0106); none is linear"));
+        dflt(b, d.consoleDecode);
         b.field("pan_law", &Project::panLaw, panLawSchema());
         dflt(b, d.panLaw);
         b.field("playrate", &Project::playrate, schemaOf<Playrate>());
@@ -547,7 +608,7 @@ const Schema<Project>& schemaOf<Project>() {
         dflt(b, d.render);
         b.field("launch_quantize", &Project::launchQuantize, launchQuantizeSchema());
         dflt(b, d.launchQuantize);
-        return b.build();
+        return legacyConsole9(b.build());
     }();
     return s;
 }
@@ -1677,13 +1738,14 @@ Result<Session> projectFromJson(const json::Value& input, std::vector<schema::Wa
         auto migrated = migrateProject1(std::move(doc), warnings);
         if (!migrated) return std::move(migrated).error();
         doc = std::move(*migrated);
-    } else if (version->minor > 23 && warnings)  // 2.14: branches; 2.15: autosaved_through;
+    } else if (version->minor > 24 && warnings)  // 2.14: branches; 2.15: autosaved_through;
                                                  // 2.16: modulation; 2.17: context;
                                                  // 2.18: scenes, clips; 2.19: clip take FX
                                                  // envelopes in clip time; 2.20: clip context;
                                                  // 2.21: take context and follow;
                                                  // 2.22: clip fades; 2.23: take FX
-                                                 // modulation targets (ADR-0096 M5)
+                                                 // modulation targets (ADR-0096 M5);
+                                                 // 2.24: console_encode/_decode
         warnings->push_back(
             {"project.newer_minor", "loading a newer project minor version", "/schema"});
     // Before 2.10 a Notes module heard only its source track's own MIDI, never

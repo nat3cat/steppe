@@ -126,7 +126,7 @@ TEST_CASE("EngineApp holds the idle-latency request while a bridged effect plays
         options.workdir = dir;
         options.pluginPath = {FIXTURE_CLAP_PATH};
         options.runtimeProtectionOps = fake.ops;
-        auto made = EngineApp::create(options, {.console9 = false});
+        auto made = EngineApp::create(options, model::Project::linear());
         REQUIRE(made);
         auto& app = **made;
         cmd::Registry registry;

@@ -39,7 +39,7 @@ inline std::unique_ptr<EngineApp> makeApp(const fs::path& dir, bool player = fal
     o.projectTemplateDir = dir / "project-templates";
     o.pluginPath = {kFixture};
     if (player) o.pluginPath.push_back(fs::path(STOCK_CLAP_DIR) / "Script Player.clap");
-    auto app = EngineApp::create(o, {.console9 = false});
+    auto app = EngineApp::create(o, model::Project::linear());
     REQUIRE(app);
     return std::move(*app);
 }

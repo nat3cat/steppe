@@ -303,7 +303,8 @@ int stripBench() {
     std::printf("| strip | mode | ns/frame | one 48 kHz strip, %% core |\n|---|---|---:|---:|\n");
     for (bool on : {false, true})
         for (bool buss : {false, true}) {
-            model::EditTxn edit(model::Session::create({.console9 = on, .seed = 6789}), 1);
+            model::EditTxn edit(
+                model::Session::create(model::Project::withConsole9(on, {.seed = 6789})), 1);
             model::Track t;
             t.parent = model::kMaster;
             if (buss) t.type = model::StripType::Buss;

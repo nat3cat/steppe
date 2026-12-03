@@ -364,7 +364,7 @@ TEST_CASE("typed strips: master forest, follow pan and edit validation") {
     const Id alt = t.create(master);
     auto p = t.project();
     p.masters.push_back(alt);
-    p.console9 = false;
+    p.setConsole9(false);
     t.setProject(p);
     Route send;
     send.from.track = channel;
@@ -377,7 +377,8 @@ TEST_CASE("typed strips: master forest, follow pan and edit validation") {
     auto parsed = parseProject(serializeProject(*s));
     REQUIRE(parsed);
     CHECK(parsed->project->masters == std::vector<Id>{kMaster, alt});
-    CHECK_FALSE(parsed->project->console9);
+    CHECK(parsed->project->consoleEncode == ConsoleAlgorithm::None);
+    CHECK(parsed->project->consoleDecode == ConsoleAlgorithm::None);
     CHECK(serializeProject(*parsed) == serializeProject(*s));
     auto rejected = [&](auto mutate, const char* code) {
         EditTxn bad(*s, 2);
@@ -478,7 +479,8 @@ TEST_CASE("project 1.x migration: folders and receives become busses with child 
     std::vector<schema::Warning> warnings;
     auto migrated = projectFromJson(doc, &warnings);
     REQUIRE_MESSAGE(migrated, (migrated ? std::string() : migrated.error().toString()));
-    CHECK(migrated->project->console9);
+    CHECK(migrated->project->consoleEncode == ConsoleAlgorithm::Console9);
+    CHECK(migrated->project->consoleDecode == ConsoleAlgorithm::Console9);
     CHECK(migrated->project->masters == std::vector<Id>{kMaster});
     CHECK(migrated->tracks.find(Id{Kind::Track, 1})->type == StripType::Buss);
     CHECK(migrated->tracks.find(Id{Kind::Track, 3})->type == StripType::Buss);
@@ -613,7 +615,7 @@ TEST_CASE("masters: arm, audio items and lane mute round trip (ADR-0057)") {
 
 TEST_CASE("project newer minor ignores unknown fields with load warnings") {
     auto doc = projectToJson(Session::create());
-    doc["schema"] = "supple.project/2.24";  // newer than this build's 2.23
+    doc["schema"] = "supple.project/2.25";  // newer than this build's 2.24
     doc["tracks"]["tr_0"]["future"] = true;
     std::vector<schema::Warning> warnings;
     auto parsed = projectFromJson(doc, &warnings);
@@ -1343,4 +1345,109 @@ TEST_CASE("every collection reaches a known section at the depth the file lists 
         if (section.key == "schema" || section.key == "project" || section.key == "blobs") continue;
         CHECK(objectDepth(section.key) == measuredDepth(section.value));
     }
+}
+
+TEST_CASE("console summing: console_encode and console_decode round trip (ADR-0106)") {
+    using A = ConsoleAlgorithm;
+    struct Case {
+        A encode, decode;
+        const char *encodeText, *decodeText;  // nullptr: omitted (the default)
+        bool legacyOff;                       // "console9": false written
+    };
+    const Case cases[] = {
+        {A::Console9, A::Console9, nullptr, nullptr, false},
+        {A::None, A::None, "none", "none", true},
+        {A::Console6, A::Console6, "console6", "console6", false},
+        {A::Original, A::ConsoleZero, "original", "console_zero", false},
+        {A::None, A::BShifty, "none", "bshifty", false},
+        {A::SinAsin, A::None, "sin_asin", "none", false},
+        {A::Console7, A::Console9, "console7", nullptr, false},
+    };
+    for (const Case& c : cases) {
+        CAPTURE(static_cast<int>(c.encode));
+        CAPTURE(static_cast<int>(c.decode));
+        const Session s = Session::create({.consoleEncode = c.encode, .consoleDecode = c.decode});
+        json::Value doc = projectToJson(s);
+        CHECK(doc["schema"].asString() == "supple.project/2.24");
+        const json::Value& project = doc["project"];
+        const auto member = [&](const char* name) -> std::optional<std::string> {
+            const json::Value* v = project.find(name);
+            if (!v) return std::nullopt;
+            return v->isString() ? v->asString() : json::writeCompact(*v);
+        };
+        CHECK(member("console_encode") ==
+              (c.encodeText ? std::optional<std::string>(c.encodeText) : std::nullopt));
+        CHECK(member("console_decode") ==
+              (c.decodeText ? std::optional<std::string>(c.decodeText) : std::nullopt));
+        CHECK(member("console9") ==
+              (c.legacyOff ? std::optional<std::string>("false") : std::nullopt));
+        // Save, reopen, save: the same fields and the same bytes.
+        const std::string bytes = serializeProject(s);
+        std::vector<schema::Warning> warnings;
+        auto reopened = parseProject(bytes, &warnings);
+        REQUIRE_MESSAGE(reopened, (reopened ? "" : reopened.error().toString()));
+        CHECK(warnings.empty());
+        CHECK(reopened->project->consoleEncode == c.encode);
+        CHECK(reopened->project->consoleDecode == c.decode);
+        CHECK(serializeProject(*reopened) == bytes);
+        CHECK(serializeProject(Session::create(
+                  {.consoleEncode = c.encode, .consoleDecode = c.decode})) == bytes);
+    }
+    // The project schema lists the new fields and the legacy bool.
+    json::Value schema = schemaOf<Project>().jsonSchema();
+    CHECK(schema["properties"].find("console_encode"));
+    CHECK(schema["properties"].find("console_decode"));
+    CHECK(schema["properties"]["console9"]["type"].asString() == "boolean");
+}
+
+TEST_CASE("console summing: older files' console9 maps to both stages; new fields win") {
+    using A = ConsoleAlgorithm;
+    const auto open = [](const char* version, json::Value fields) {
+        json::Value doc = projectToJson(Session::create());
+        doc["schema"] = version;
+        for (const auto& [key, value] : fields.asObject()) doc["project"][key] = value;
+        std::vector<schema::Warning> warnings;
+        auto s = projectFromJson(doc, &warnings);
+        REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
+        CHECK(warnings.empty());
+        return std::pair{s->project->consoleEncode, s->project->consoleDecode};
+    };
+    const auto pair = [](A e, A d) { return std::pair{e, d}; };
+    // 2.23 and earlier: the bool alone.
+    CHECK(open("supple.project/2.23", json::parse(R"({"console9": false})").value()) ==
+          pair(A::None, A::None));
+    CHECK(open("supple.project/2.23", json::parse(R"({"console9": true})").value()) ==
+          pair(A::Console9, A::Console9));
+    CHECK(open("supple.project/2.0", json::parse(R"({"console9": false})").value()) ==
+          pair(A::None, A::None));
+    CHECK(open("supple.project/2.23", json::Value::object()) == pair(A::Console9, A::Console9));
+    // Either new field present: the bool is ignored, an omitted one is console9.
+    CHECK(open("supple.project/2.24",
+               json::parse(R"({"console9": false, "console_encode": "console6"})").value()) ==
+          pair(A::Console6, A::Console9));
+    CHECK(open("supple.project/2.24",
+               json::parse(R"({"console9": true, "console_decode": "none"})").value()) ==
+          pair(A::Console9, A::None));
+    CHECK(open("supple.project/2.24",
+               json::parse(R"({"console_encode": "bshifty", "console_decode": "sin_asin"})")
+                   .value()) == pair(A::BShifty, A::SinAsin));
+    // A linear 2.24 file is still linear to a 2.23 reader: console9 is false.
+    json::Value linear = json::parse(serializeProject(Session::create(Project::linear()))).value();
+    REQUIRE(linear["project"].find("console9"));
+    CHECK(linear["project"]["console9"] == json::Value(false));
+    // Bad values are structured errors at their member.
+    const auto refused = [](json::Value fields) {
+        json::Value doc = projectToJson(Session::create());
+        for (const auto& [key, value] : fields.asObject()) doc["project"][key] = value;
+        auto s = projectFromJson(doc);
+        REQUIRE_FALSE(s);
+        return s.error();
+    };
+    const Error notBool = refused(json::parse(R"({"console9": "yes"})").value());
+    CHECK(notBool.code == "schema.type");
+    CHECK(notBool.path == "/project/console9");
+    CHECK_FALSE(notBool.hint.empty());
+    const Error unknown = refused(json::parse(R"({"console_encode": "console8"})").value());
+    CHECK(unknown.path == "/project/console_encode");
+    CHECK_FALSE(unknown.hint.empty());
 }

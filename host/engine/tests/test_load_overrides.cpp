@@ -52,7 +52,7 @@ std::unique_ptr<EngineApp> makeApp(const fs::path& dir) {
     o.templateDir = dir / "templates";
     o.projectTemplateDir = dir / "project-templates";
     o.pluginPath = {kFixture};
-    auto app = EngineApp::create(o, {.console9 = false});
+    auto app = EngineApp::create(o, model::Project::linear());
     REQUIRE(app);
     return std::move(*app);
 }
@@ -282,7 +282,7 @@ TEST_CASE("the override commands, and what they do to a project that is playing"
         REQUIRE(f.app->save(after));
         CHECK(fileText(after) == fileText(before));
         // The override survives a new project; the project itself is untouched.
-        REQUIRE(f.app->newProject({.console9 = false}));
+        REQUIRE(f.app->newProject(model::Project::linear()));
         CHECK(f.call("plugin.overrides", "{}")["overrides"].size() == 1);
         f.call("plugin.override", std::string(R"({"plugin":")") + kGain + R"(","mode":"normal"})");
         CHECK(f.call("engine.status", "{}")["disabled_fx"].size() == 0);

@@ -318,7 +318,7 @@ struct Bus {
         o.pluginPath = {kFixture};
         o.warnSuspectsOnStderr = saysOnStderr;
         if (!session.empty()) o.scratchDir = root.path / "unsaved" / session;
-        auto made = EngineApp::create(o, {.console9 = false});
+        auto made = EngineApp::create(o, model::Project::linear());
         REQUIRE(made);
         app = std::move(*made);
         if (!session.empty()) {

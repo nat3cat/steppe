@@ -60,7 +60,7 @@ TEST_CASE("engine.status counts the page faults the audio threads take") {
         options.chainDir = dir / "chains";
         options.templateDir = dir / "templates";
         options.projectTemplateDir = dir / "project-templates";
-        auto created = EngineApp::create(options, {.console9 = false});
+        auto created = EngineApp::create(options, model::Project::linear());
         REQUIRE(created);
         auto app = std::move(*created);
         CHECK(app->engineStatus().audioPageFaults.scope == "none");

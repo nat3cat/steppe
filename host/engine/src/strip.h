@@ -4,8 +4,11 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <type_traits>
 #include "pan.h"
 #include "supple/console9/console9.h"
+#include "supple/everyconsole/everyconsole.h"
+#include "supple/model/objects.h"
 
 namespace supple::engine::detail {
 // Gain and native pan ramps match the library's advance-before-sample rule.
@@ -88,36 +91,107 @@ struct UtilityControl {
     void reset() SUPPLE_RT { *this = {}; }
 };
 
-template <class Stage>
+// A console stage (ADR-0019, ADR-0106): the encode at the end of a strip or
+// send, or the decode at a buss's or master's input, running one of the eight
+// project algorithms at Unity staging (ADR-0066 §6). None and Console9 are
+// libs/console9 (None is its linear stage, ADR-0019 §6); the rest are
+// libs/everyconsole. Every choice is a plain value: no allocation.
+template <bool Encode>
 struct ConsoleStage {
-    Stage current, previous;
+    using Algorithm = model::ConsoleAlgorithm;
+    // One algorithm's state. Both libraries' stages are kept so a switch is a
+    // value copy; only the one the algorithm names runs.
+    struct Slot {
+        std::conditional_t<Encode, console9::Channel, console9::Buss> console9;
+        std::conditional_t<Encode, everyconsole::Encode, everyconsole::Decode> every;
+        Algorithm algorithm = Algorithm::Console9;
+
+        static bool native(Algorithm a) SUPPLE_RT {
+            return a == Algorithm::None || a == Algorithm::Console9;
+        }
+        static everyconsole::Algorithm everyOf(Algorithm a) SUPPLE_RT {
+            switch (a) {
+                case Algorithm::SinAsin:
+                    return everyconsole::Algorithm::SinAsin;
+                case Algorithm::Console6:
+                    return everyconsole::Algorithm::Console6;
+                case Algorithm::Console7:
+                    return everyconsole::Algorithm::Console7;
+                case Algorithm::BShifty:
+                    return everyconsole::Algorithm::BShifty;
+                case Algorithm::ConsoleZero:
+                    return everyconsole::Algorithm::ConsoleZero;
+                default:
+                    return everyconsole::Algorithm::Original;
+            }
+        }
+        void stage() SUPPLE_RT {
+            console9.setStaging(console9::Staging::Unity);
+            every.setStaging(everyconsole::Staging::Unity);
+        }
+        void reset(console9::Seeds s) SUPPLE_RT {
+            console9.reset(s);
+            every.reset({s.left, s.right});
+        }
+        // Switch to `a` at the next sample. The dither streams continue: an
+        // everyconsole stage hands its stream words to Console 9.
+        // libs/console9 does not expose its words, so a stage leaving Console 9
+        // continues the everyconsole stream it last ran (its seeds if none).
+        void select(Algorithm a, double gain) SUPPLE_RT {
+            if (native(a)) {
+                if (!native(algorithm)) {
+                    const auto w = every.streams();
+                    console9.reset({w.left, w.right});
+                    console9.set(gain);
+                }
+                console9.setLinear(a == Algorithm::None);
+            } else {
+                every.setAlgorithm(everyOf(a));
+            }
+            algorithm = a;
+        }
+        void sample(float l, float r, float& ol, float& or_, double gain, bool changed) SUPPLE_RT {
+            if (native(algorithm)) {
+                const float* in[] = {&l, &r};
+                float* out[] = {&ol, &or_};
+                if (changed) console9.set(gain);
+                console9.process(in, out, 1);
+            } else {
+                every.sample(l, r, ol, or_, gain);
+            }
+        }
+    };
+    Slot current, previous;
     console9::Seeds seeds;
-    bool linear = false;
+    Algorithm algorithm = Algorithm::Console9;
     std::uint32_t left = 0, span = 1;
     double lastGain = 1, fadeFrom = 0;
     // Unity staging (ADR-0066): the strip pans before the encode.
-    void init(console9::Seeds s, bool off) {
+    void init(console9::Seeds s, Algorithm a) {
         seeds = s;
-        linear = off;
-        current.setStaging(console9::Staging::Unity);
-        previous.setStaging(console9::Staging::Unity);
-        current.set(1);
-        current.setLinear(off);
+        algorithm = a;
+        current.stage();
+        previous.stage();
+        current.console9.set(1);
         current.reset(s);
+        current.algorithm = a;
+        current.select(a, 1);
     }
     void reset() SUPPLE_RT {
         left = 0;
         current.reset(seeds);
         previous.reset(seeds);
     }
+    // Continue `old` (the stage this one replaces in a rebuilt plan). A new
+    // algorithm crossfades from the old one over `frames`; switching back to
+    // the one a fade is leaving reverses that fade from the mix heard.
     void carry(const ConsoleStage& old, std::uint32_t frames) SUPPLE_RT {
         current = old.current;
         lastGain = old.lastGain;
-        if (linear != old.linear) {
+        if (algorithm != old.algorithm) {
             previous = old.current;
             fadeFrom = 0;
-            if (old.left) {
-                // Reversing a two-mode fade starts from the mix actually heard.
+            if (old.left && algorithm == old.previous.algorithm) {
                 current = old.previous;
                 fadeFrom = (1 - old.fadeFrom) * old.left / old.span;
             }
@@ -128,20 +202,15 @@ struct ConsoleStage {
             span = old.span;
             fadeFrom = old.fadeFrom;
         }
-        current.setLinear(linear);
+        current.select(algorithm, lastGain);
     }
     void sample(float l, float r, float& ol, float& or_, double gain = 1) SUPPLE_RT {
-        const float* in[] = {&l, &r};
-        float* out[] = {&ol, &or_};
         // Sample-accurate controls, including the pre-encode mute ramp.
         const bool changed = gain != lastGain;
-        if (changed) current.set(gain);
-        current.process(in, out, 1);
+        current.sample(l, r, ol, or_, gain, changed);
         if (left) {
             float pl, pr;
-            float* po[] = {&pl, &pr};
-            if (changed) previous.set(gain);
-            previous.process(in, po, 1);
+            previous.sample(l, r, pl, pr, gain, changed);
             const float t = static_cast<float>(fadeFrom + (1 - fadeFrom) * (span - --left) / span);
             ol = pl + (ol - pl) * t;
             or_ = pr + (or_ - pr) * t;
@@ -149,4 +218,6 @@ struct ConsoleStage {
         lastGain = gain;
     }
 };
+using ConsoleEncode = ConsoleStage<true>;
+using ConsoleDecode = ConsoleStage<false>;
 }  // namespace supple::engine::detail

@@ -68,7 +68,7 @@ std::vector<std::vector<float>> run(const model::Session& session, const EngineO
 
 TEST_CASE("audition: a file plays on outputs 1 and 2 over the project, in both executors" *
           doctest::description("rt")) {
-    const model::Session silent = model::Session::create({.console9 = false});
+    const model::Session silent = model::Session::create(model::Project::linear());
     const model::Session song = synthSession();
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
         for (const bool playing : {false, true})
@@ -120,7 +120,7 @@ TEST_CASE("audition: a file plays on outputs 1 and 2 over the project, in both e
 
 TEST_CASE("audition: a stop fades out over 5 ms; a new file starts while the old fades" *
           doctest::description("rt")) {
-    const model::Session silent = model::Session::create({.console9 = false});
+    const model::Session silent = model::Session::create(model::Project::linear());
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         CAPTURE(options.anticipative);
         const auto first = rampVoice(20000), second = rampVoice(3000, false);
@@ -167,7 +167,7 @@ TEST_CASE("audition: a stop fades out over 5 ms; a new file starts while the old
 
 TEST_CASE("audition: the engine frees a voice once the callback no longer reads it" *
           doctest::description("rt")) {
-    const model::Session silent = model::Session::create({.console9 = false});
+    const model::Session silent = model::Session::create(model::Project::linear());
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         CAPTURE(options.anticipative);
         auto pool = makePool();
@@ -236,7 +236,7 @@ TEST_CASE("audition: a file's start plays at the device's rate on outputs 1/2, t
     o.projectTemplateDir = root / "project-templates";
     o.pluginPath = {kFixture};
     o.auditionMaxFrames = 12000;  // short: 0.25 s at 48 kHz, 0.125 s at 96 kHz
-    auto made = EngineApp::create(o, {.console9 = false});
+    auto made = EngineApp::create(o, model::Project::linear());
     REQUIRE(made);
     auto& app = *made;
     cmd::Dispatcher d(registry, *app);
@@ -434,7 +434,7 @@ TEST_CASE("audition: a stopping engine is silent in a cycle the device runs afte
             DummyBackend::stop();
         }
     };
-    const model::Session silent = model::Session::create({.console9 = false});
+    const model::Session silent = model::Session::create(model::Project::linear());
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         CAPTURE(options.anticipative);
         auto pool = makePool();

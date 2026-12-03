@@ -169,7 +169,7 @@ InstancePool groupsPool() {
 }
 model::Session audioSession(const std::filesystem::path& path, bool console, bool bridge,
                             bool automated) {
-    model::EditTxn edit(model::Session::create({.console9 = console}), 1);
+    model::EditTxn edit(model::Session::create(model::Project::withConsole9(console)), 1);
     model::Track track;
     track.parent = model::kMaster;
     track.volumeDb = -6;

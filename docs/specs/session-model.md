@@ -79,9 +79,16 @@ other rates is resampled, never converted on import); `ppq` default for new
 MIDI (960); `timebase` default for new items (`time` | `beats` |
 `beats_position`); `media_dir` (relative); `render` default settings (§1.10);
 `next_ids`; `history_budget_bytes` (positive estimated bytes, default 1 GiB; §6.2);
-`seed` (session randomness, e.g. dither); `console9` (bool,
-default true: Console 9 summing on every strip; false keeps its gains and pan
-laws but runs the stages linear, ADR-0019 §6); `pan_law` (`{db, boost}`:
+`seed` (session randomness, e.g. dither); `console_encode` and
+`console_decode` (ADR-0106: the summing algorithm of every encode stage and
+of every buss's and master's decode, each one of `none`, `console9`,
+`original`, `sin_asin`, `console6`, `console7`, `bshifty`, `console_zero`;
+default `console9`, omitted when default; `none` keeps the gains and pan laws
+but runs the stage linear, ADR-0019 §6; every pair is level-matched for small
+signals, and a mismatched pair is a deliberate sound, not transparent);
+`console9` (legacy bool, written only as `false` when both fields are `none`,
+so an older reader stays linear; read only when neither new field is
+present: true is `console9` both ways, false `none` both ways); `pan_law` (`{db, boost}`:
 `db` one of 0, −2.5, −3, −4.5 or −6, default 0; `boost` default false,
 omitted when false; the law of every channel and buss without its own,
 ADR-0066); `masters` (ordered master ids, tr_0 first). *(The pre-2.0
@@ -917,7 +924,7 @@ routes: sd_1 tr_2 → tr_6 ch 1/2→3/4 pre-fader −6 dB (sidechain)
 markers: mk_1 "Verse" bar 1 · regions: rg_1 "Chorus" bars 9–17
 ```
 
-## 5. Project file (`supple.project/2.23`)
+## 5. Project file (`supple.project/2.24`)
 
 ### 5.1 Shape
 
@@ -939,9 +946,11 @@ track's points (ADR-0095); 2.18 adds scenes, clips and
 on a clip take's FX in clip time (ADR-0097, amended 2026-11-20, C2); 2.20
 adds a clip's `context` and `follow` (ADR-0098); 2.21 adds a MIDI take's
 `context`, `context_period`, `context_phase` and `follow` ("Take context and
-follow"); 2.22 adds an audio clip's `fade_in` and `fade_out` ("Clip fades"); 2.23 lets a modulation route target a take FX ("Modulation", step M5).
+follow"); 2.22 adds an audio clip's `fade_in` and `fade_out` ("Clip fades"); 2.23 lets a modulation route target a take FX ("Modulation", step M5); 2.24
+adds `project.console_encode` and `console_decode` (ADR-0106), replacing
+`console9` as written (older files' `console9` maps to both).
 
-The loader accepts 1.x and 2.x documents and saves the current schema (2.23,
+The loader accepts 1.x and 2.x documents and saves the current schema (2.24,
 §5). Migration allocates child channel IDs in track-ID order, inserts each
 child first, and moves the source items and record/input FX there while
 keeping user inserts on the buss. Hardware/MIDI record routes follow the new

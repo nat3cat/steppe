@@ -1119,7 +1119,7 @@ bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
     for (const PluginBinding& b : r.plugins)
         if (b.module->failed) return false;
     // Rack sends (ADR-0075): each Out's signal at its route's level and mute,
-    // following its home channel's mute and solo, linear (never Console 9).
+    // following its home channel's mute and solo, linear (never console encoded).
     // The destination adds it after its decode.
     for (std::size_t ei : n.out) {
         Edge& e = p.edges[ei];

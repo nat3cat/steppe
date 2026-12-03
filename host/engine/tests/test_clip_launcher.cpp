@@ -48,7 +48,7 @@ struct Launcher {
         AppOptions options;
         options.workdir = root;
         options.pluginPath = {FIXTURE_CLAP_PATH};
-        auto made = EngineApp::create(options, {.console9 = false});
+        auto made = EngineApp::create(options, model::Project::linear());
         REQUIRE(made);
         app = std::move(*made);
         registerEngineCommands(registry);

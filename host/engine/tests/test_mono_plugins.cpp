@@ -171,7 +171,7 @@ TEST_CASE("mono plug-ins: take FX and a rack's plug-in module" * doctest::descri
         // Transport's `playing` (1) into In L only (In R follows it): the mono
         // tremolo hears 1, so Out L and Out R are its gain, 0.5 at a trough.
         model::Project project;
-        project.console9 = false;
+        project.setConsole9(false);
         model::EditTxn t(model::Session::create(project), 1);
         model::Track tr;
         tr.parent = kMaster;

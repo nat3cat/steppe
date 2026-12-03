@@ -12,7 +12,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 Add a modular rack on a channel, its Out the input.
 
-A rack is a patching space homed on a channel (track, or a new channel named after name). It starts with an Out module, replacing the channel's previous audio, MIDI or rack input: what the patch sends to Out plays on the channel, before its inserts and Console 9 stage. The channel's MIDI items play into Notes modules. Add modules with module.add and connect them with cable.add.
+A rack is a patching space homed on a channel (track, or a new channel named after name). It starts with an Out module, replacing the channel's previous audio, MIDI or rack input: what the patch sends to Out plays on the channel, before its inserts and console stage. The channel's MIDI items play into Notes modules. Add modules with module.add and connect them with cable.add.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 

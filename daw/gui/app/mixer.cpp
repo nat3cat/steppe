@@ -20,7 +20,9 @@
 #include "rack_engine.h"
 #include "strip_learn.h"
 #include "supple/model/groups.h"
+#include "supple/model/schemas.h"
 #include "supple/ui/controls.h"
+#include "supple/ui/forms.h"
 #include "supple/ui/list.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/text_field.h"
@@ -34,6 +36,32 @@ namespace supple::gui {
 namespace {
 
 const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
+
+// A console algorithm's project.set value ("console_zero") and menu name.
+std::string consoleId(model::ConsoleAlgorithm a) {
+    return model::consoleAlgorithmSchema().encode(a).asString();
+}
+std::string_view consoleName(model::ConsoleAlgorithm a) {
+    switch (a) {
+        case model::ConsoleAlgorithm::None:
+            return "None";
+        case model::ConsoleAlgorithm::Console9:
+            return "Console 9";
+        case model::ConsoleAlgorithm::Original:
+            return "Original";
+        case model::ConsoleAlgorithm::SinAsin:
+            return "Sin / Asin";
+        case model::ConsoleAlgorithm::Console6:
+            return "Console 6";
+        case model::ConsoleAlgorithm::Console7:
+            return "Console 7";
+        case model::ConsoleAlgorithm::BShifty:
+            return "BShifty";
+        case model::ConsoleAlgorithm::ConsoleZero:
+            return "Console Zero";
+    }
+    return "Console 9";
+}
 constexpr float kStripW = 92;
 // The strip's chain section is the only one that follows the panel's height;
 // the rest (name, sends, in/out, polarity/mono, pan, the state row, fader,
@@ -1024,17 +1052,26 @@ std::unique_ptr<ui::Node> Mixer::build() {
     header.layout.gap = 8;
     header.layout.align = ui::Layout::Align::Center;
     header.emplace<ui::Label>("mixer.title", "Mixer", ui::Font::UiBold, "small");
-    console9_ =
-        &header.emplace<ui::Toggle>("mixer.console9", "Console 9", "accent", [this](bool on) {
-            json::Value args = json::Value::object();
-            args["console9"] = on;
-            if (auto r = dispatcher_.execute({"project.set", std::move(args), kOrigin});
-                !r && actions_.onError)
-                actions_.onError("Console 9: " + r.error().message);
-        });
-    console9_->layout.width = ui::SizeRule::content();
-    auto& note = header.emplace<ui::Label>("mixer.console9.note",
-                                           "Subtle analog summing emulation by Airwindows",
+    // The project's console summing (ADR-0106): the encode every strip ends
+    // with and the decode every buss and master starts with, each a menu of
+    // the eight algorithms.
+    std::vector<ui::Choice> consoles;
+    for (unsigned i = 0; i < model::kConsoleAlgorithms; ++i) {
+        const auto a = static_cast<model::ConsoleAlgorithm>(i);
+        consoles.push_back({consoleId(a), std::string(consoleName(a))});
+    }
+    const auto console = [&](const char* id, const char* caption, const char* field) {
+        header.emplace<ui::Label>(std::string(id) + ".label", caption, ui::Font::Ui, "caption",
+                                  "ink-quiet");
+        auto& pick = header.emplace<ui::Dropdown>(id, consoles,
+                                                  consoleId(model::ConsoleAlgorithm::Console9));
+        pick.layout.height = ui::SizeRule::fixed(22);
+        pick.onChange = [this, field](const std::string& value) { setConsole(field, value); };
+        return &pick;
+    };
+    consoleEncode_ = console("mixer.console.encode", "Encode", "console_encode");
+    consoleDecode_ = console("mixer.console.decode", "Decode", "console_decode");
+    auto& note = header.emplace<ui::Label>("mixer.console.note", "Airwindows console summing",
                                            ui::Font::Ui, "caption", "ink-faint");
     note.layout.width = ui::SizeRule::fraction();
     header.emplace<ui::Button>("mixer.close", "Close", [this] { setVisible(false); });
@@ -1055,6 +1092,18 @@ std::unique_ptr<ui::Node> Mixer::build() {
     };
     row_ = &panel->add(std::move(row));
     return panel;
+}
+
+void Mixer::setConsole(const char* field, const std::string& algorithm) {
+    json::Value args = json::Value::object();
+    args[field] = algorithm;
+    if (auto r = dispatcher_.execute({"project.set", std::move(args), kOrigin});
+        !r && actions_.onError)
+        actions_.onError("Console: " + r.error().message);
+    // The project's choices (a refused one shows the project's again).
+    const model::Project& p = *app_.head().project;
+    consoleEncode_->setValue(consoleId(p.consoleEncode));
+    consoleDecode_->setValue(consoleId(p.consoleDecode));
 }
 
 void Mixer::addStrip(const std::string& type) {
@@ -2202,7 +2251,8 @@ void Mixer::showModulation(Strip& st, const model::Track& t) {
 
 void Mixer::update() {
     const model::Session& s = app_.head();
-    if (console9_) console9_->setOn(s.project->console9);
+    if (consoleEncode_) consoleEncode_->setValue(consoleId(s.project->consoleEncode));
+    if (consoleDecode_) consoleDecode_->setValue(consoleId(s.project->consoleDecode));
     for (auto& st : vcaStrips_) {
         const auto id = model::Id::parse(st.track);
         const auto* g = id ? s.groups.find(*id) : nullptr;

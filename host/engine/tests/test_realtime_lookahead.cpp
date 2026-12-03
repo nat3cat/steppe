@@ -14,7 +14,7 @@
 TEST_CASE("a compensated take's notes inside its look-ahead play at once after a locate" *
           doctest::description("rt")) {
     const auto session = [](double rate) {
-        model::EditTxn t(model::Session::create({.console9 = false}), 1);
+        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
         auto project = t.project();
         project.playrate = {rate, false};
         t.setProject(project);
@@ -100,7 +100,7 @@ TEST_CASE("a compensated take's note just after the loop start plays on time eve
           doctest::description("rt")) {
     // The note `tick`s into the song, 0.125 s long.
     const auto session = [](double rate, int tick) {
-        model::EditTxn t(model::Session::create({.console9 = false}), 1);
+        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
         auto project = t.project();
         project.playrate = {rate, false};
         t.setProject(project);
@@ -207,7 +207,7 @@ TEST_CASE("a short take inside its take FX's look-ahead after the loop start pla
     // The item at `at` beats (the loop start plus 25 frames), 0.125 s long
     // (item positions are in beats here: 120 BPM, 24000 frames a beat).
     const auto session = [](double rate, bool audio, double at) {
-        model::EditTxn t(model::Session::create({.console9 = false}), 1);
+        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
         auto project = t.project();
         project.playrate = {rate, false};
         t.setProject(project);

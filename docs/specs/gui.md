@@ -1486,8 +1486,15 @@ Commands: `item.*`, `take.*`, `fade.*` (as named in session-model §7),
 Strips in track order grouped by type: channels, busses, masters (several
 masters are allowed, ADR-0019), each with the type's visual language; FX
 slots, sends (level/pan/tap, with "follow" pan shown), input/arm/monitor on
-channels, fader + pan + meters, Console 9 on/off as a project toggle with its
-level-matched behaviour explained in its tooltip. Meters update only when
+channels, fader + pan + meters. *(Amended 2026-12-02, ADR-0106:)* the header
+shows `Encode` (`mixer.console.encode`) and `Decode` (`mixer.console.decode`)
+dropdowns, each opening a menu (`mixer.console.encode.menu`,
+`mixer.console.decode.menu`) of None, Console 9, Original, Sin / Asin,
+Console 6, Console 7, BShifty and Console Zero with the current choice
+checked; a choice runs `project.set {console_encode|console_decode}` (one
+undo step), and the labels follow the project. A caption ("Airwindows console
+summing") fills the space before **Close**. They replace the Console 9 on/off
+toggle. Meters update only when
 their entire ancestor chain is visible, and clear peak hold on reopening.
 
 A strip is 92 units wide and is **one grid of four columns**: a row is four

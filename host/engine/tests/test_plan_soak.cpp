@@ -143,7 +143,7 @@ void replayRetirementCheckpoint() {
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
     Engine engine(pool, media, {.workers = 0});
     REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock}));
-    const auto original = model::Session::create({.console9 = false});
+    const auto original = model::Session::create(model::Project::linear());
     REQUIRE(engine.load(original));
     planReady(engine);
     backend.run(1);
@@ -351,7 +351,7 @@ struct Soak {
         AppOptions config;
         config.workdir = root;
         config.pluginPath = {kFixture};
-        auto created = EngineApp::create(config, {.console9 = false});
+        auto created = EngineApp::create(config, model::Project::linear());
         REQUIRE(created);
         app = std::move(*created);
         app->setFixedClock(10000);
@@ -361,7 +361,7 @@ struct Soak {
         const auto base = synthSession(-24, "com.suppleaudio.test.gain", 2);
         model::EditTxn configured(base, base.version + 1);
         auto project = configured.project();
-        project.console9 = bool(seed & 1);
+        project.setConsole9(bool(seed & 1));
         project.seed = seed & 0x7fffffff;
         configured.setProject(project);
         auto initialSession = configured.commit();
@@ -818,7 +818,7 @@ struct Soak {
                                        .endSeconds = app->head().timeMap->secondsAt(endBeat) + 0.1};
         auto offline = app->renderSession(app->head(), settings);
         REQUIRE_MESSAGE(offline, (offline ? "" : offline.error().toString()));
-        auto fresh = EngineApp::create(app->options(), {.console9 = false});
+        auto fresh = EngineApp::create(app->options(), model::Project::linear());
         REQUIRE(fresh);
         REQUIRE((*fresh)->open(finalFile));
         REQUIRE(model::serializeProject(app->head()) == model::serializeProject((*fresh)->head()));

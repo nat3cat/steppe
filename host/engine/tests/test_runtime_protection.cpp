@@ -279,7 +279,7 @@ TEST_CASE(
         options.projectTemplateDir = dir / "project-templates";
         options.pluginPath = {FIXTURE_CLAP_PATH};
         options.runtimeProtectionOps = fake.ops;
-        auto created = EngineApp::create(options, {.console9 = false});
+        auto created = EngineApp::create(options, model::Project::linear());
         REQUIRE(created);
         auto app = std::move(*created);
         REQUIRE(app->setMemoryLock(true));
@@ -295,7 +295,7 @@ TEST_CASE(
         CHECK(app->engineStatus().thpOptOut.active);
         REQUIRE(app->transport("stop"));
         CHECK(fake.unlocks == 0);  // transport stop still processes monitored inputs
-        REQUIRE(app->newProject({.console9 = false}));
+        REQUIRE(app->newProject(model::Project::linear()));
         CHECK(fake.unlocks == 1);
         CHECK(fake.locks == 2);
         app->stopEngine();
@@ -377,7 +377,7 @@ std::unique_ptr<EngineApp> latencyApp(const ProtectionRoot& root, const LatencyO
     options.projectTemplateDir = root.path / "project-templates";
     options.pluginPath = {FIXTURE_CLAP_PATH};
     options.runtimeProtectionOps = fake.ops;
-    auto app = EngineApp::create(options, {.console9 = false});
+    auto app = EngineApp::create(options, model::Project::linear());
     REQUIRE(app);
     return std::move(*app);
 }
@@ -492,7 +492,7 @@ TEST_CASE("CPU latency follows EngineApp startup, project replacement, stop and 
         CHECK(app->engineStatus().cpuIdleLatency.active);
         REQUIRE(app->transport("stop"));
         CHECK(fake.closes == 0);
-        REQUIRE(app->newProject({.console9 = false}));
+        REQUIRE(app->newProject(model::Project::linear()));
         CHECK(fake.closes == 1);
         CHECK(fake.opens == 2);
         app->stopEngine();

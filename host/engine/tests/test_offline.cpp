@@ -133,7 +133,7 @@ constexpr double kHardStrip = 1.0;
 }  // namespace
 
 TEST_CASE("muted routes still order their source before their destination") {
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id bus = addTrack(t, "Bus", kMaster, model::StripType::Buss);
     const Id source = addTrack(t, "Source");  // later ID than the destination
     t.modify<model::Track>(source, [](auto& track) { track.parentSend.enabled = false; });
@@ -156,7 +156,7 @@ TEST_CASE("muted routes still order their source before their destination") {
 }
 
 TEST_CASE("unchanged auxiliary latency survives a plan adoption") {
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id bus = addTrack(t, "Bus", kMaster, model::StripType::Buss);
     t.modify<model::Track>(bus, [](auto& track) { track.channels = 4; });
     const Id source = addTrack(t, "Source");
@@ -204,7 +204,7 @@ TEST_CASE("unchanged auxiliary latency survives a plan adoption") {
 
 TEST_CASE("shared bridge accepts a new effect after its last instance is removed") {
     host::setBridgeExecutable(BRIDGE_PATH);
-    model::EditTxn initial(model::Session::create({.console9 = false}), 1);
+    model::EditTxn initial(model::Session::create(model::Project::linear()), 1);
     const Id track = addTrack(initial, "Synth");
     addFx(initial, track, kSine);
     addNote(initial, track, 0.0, 1.0);
@@ -240,7 +240,7 @@ TEST_CASE("shared bridge accepts a new effect after its last instance is removed
 TEST_CASE("an instrument track plays its MIDI item at the right samples" *
           doctest::description("rt")) {
     auto pool = makePool();
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id tr = addTrack(t, "Synth");
     addFx(t, tr, kSine);
     addNote(t, tr, 1.0, 1.0);  // beat 1..2 at 120 BPM = 0.5 s .. 1.0 s
@@ -259,7 +259,7 @@ TEST_CASE("an instrument track plays its MIDI item at the right samples" *
 
 TEST_CASE("mixer: volume, folder, hard pan, mute, pre-fader route") {
     auto pool = makePool();
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id folder = addTrack(t, "Folder", kMaster, model::StripType::Buss);
     const Id a = addTrack(t, "A", folder);
     addFx(t, a, kSine);
@@ -291,7 +291,7 @@ TEST_CASE("mixer: volume, folder, hard pan, mute, pre-fader route") {
 TEST_CASE("a route's channel map swaps or duplicates channels into the destination") {
     auto pool = makePool();
     auto build = [](model::ChannelMap map) {
-        model::EditTxn t(model::Session::create({.console9 = false}), 1);
+        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
         const Id bus = addTrack(t, "Bus", kMaster, model::StripType::Buss);
         const Id a = addTrack(t, "A");
         addFx(t, a, kSine);
@@ -329,7 +329,7 @@ TEST_CASE("a route's channel map swaps or duplicates channels into the destinati
 TEST_CASE("latency compensation keeps parallel paths aligned") {
     auto pool = makePool();
     auto build = [](bool withLatent) {
-        model::EditTxn t(model::Session::create({.console9 = false}), 1);
+        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
         const Id b = addTrack(t, "Plain");
         addFx(t, b, kSine);
         addNote(t, b, 0.0, 1.0);
@@ -362,7 +362,7 @@ TEST_CASE("latency compensation keeps parallel paths aligned") {
 
 TEST_CASE("the tempo map places notes") {
     auto pool = makePool();
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     t.create(model::TempoPointObj{4.0, 60.0, false});  // 120 BPM for 4 beats (2 s), then 60
     const Id tr = addTrack(t, "Synth");
     addFx(t, tr, kSine);
@@ -374,7 +374,7 @@ TEST_CASE("the tempo map places notes") {
 
 TEST_CASE("a missing plugin passes audio through with a warning") {
     auto pool = makePool();
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id tr = addTrack(t, "Synth");
     addFx(t, tr, kSine);
     addFx(t, tr, "org.example.not-installed");
@@ -405,7 +405,7 @@ TEST_CASE(
     "mixer automation: volume in dB, square mute starts its 10 ms ramp on the exact sample, route "
     "mute") {
     auto pool = makePool();
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id tr = addTrack(t, "Synth");
     addFx(t, tr, kSine);
     addNote(t, tr, 0.0, 8.0);
@@ -436,7 +436,7 @@ TEST_CASE(
 
 TEST_CASE("route automation") {
     auto pool = makePool();
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id src = addTrack(t, "Src");
     addFx(t, src, kSine);
     addNote(t, src, 0.0, 4.0);
@@ -455,7 +455,7 @@ TEST_CASE("route automation") {
 
 TEST_CASE("solo: soloed tracks and their signal path stay audible") {
     auto pool = makePool();
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id folder = addTrack(t, "Folder", kMaster, model::StripType::Buss);
     const Id a = addTrack(t, "A", folder);
     const Id b = addTrack(t, "B");
@@ -498,7 +498,7 @@ TEST_CASE("a master's own items play after its plain stage (ADR-0057)") {
         it.activeTake = tk;
         t.create(it);
     };
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id md = t.create(model::MediaSource{"ramp.wav", "", "wav", 48000, 2, 48000});
     const Id ch = addTrack(t, "Live");
     item(t, ch, md, 2.0);       // the live mix, at 1.0 s
@@ -564,7 +564,7 @@ TEST_CASE("audio items: position, take offset, fade, channel mode, offline media
     ramp.sampleRate = 44100;
     REQUIRE(audio::writeWav(dir / "media" / "slow.wav", ramp));
 
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id tr = addTrack(t, "Audio");
     const Id md = t.create(model::MediaSource{"ramp.wav", "", "wav", 48000, 2, 48000});
     model::Take take;
@@ -666,7 +666,7 @@ TEST_CASE("take playrate: varispeed resamples, the stretch keeps the pitch") {
     // An item of `beats` (0.5 s each at 120 BPM) starting at 0.5 s.
     auto build = [&](const char* file, double playrate, bool preservePitch, double pitch,
                      const char* mode, double beats, std::uint64_t rev = 1) {
-        model::EditTxn t(model::Session::create({.console9 = false}), rev);
+        model::EditTxn t(model::Session::create(model::Project::linear()), rev);
         const Id tr = addTrack(t, "Audio");
         const Id md = t.create(model::MediaSource{file, "", "wav", 48000, 2, 48000});
         model::Take take;
@@ -761,7 +761,7 @@ TEST_CASE("take playrate: varispeed resamples, the stretch keeps the pitch") {
 
 TEST_CASE("offline renders are bit-identical for any thread count (B4)") {
     auto pool = makePool();
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id folder = addTrack(t, "Folder", kMaster, model::StripType::Buss);
     const Id busA = addTrack(t, "Bus A", kMaster, model::StripType::Buss);
     const Id busB = addTrack(t, "Bus B", kMaster, model::StripType::Buss);
@@ -805,7 +805,7 @@ TEST_CASE("offline renders are bit-identical for any thread count (B4)") {
 
 TEST_CASE("the pool retires replaced instances until no plan can use them (review round 6)") {
     auto pool = makePool();
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id tr = addTrack(t, "T");
     const Id fx = addFx(t, tr, kGain);
     const auto s1 = commit(t);
@@ -843,7 +843,7 @@ TEST_CASE("the pool retires replaced instances until no plan can use them (revie
 
 TEST_CASE("a new state blob for a processing instance goes to a fresh instance (review round 6)") {
     auto pool = makePool();
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id tr = addTrack(t, "T");
     const Id fx = addFx(t, tr, "com.suppleaudio.test.edge");
     t.modify<model::FxInstance>(fx, [](model::FxInstance& f) { f.state = "sha256:one"; });
@@ -874,7 +874,7 @@ TEST_CASE("a new state blob for a processing instance goes to a fresh instance (
 
 TEST_CASE("rendering an initial FX version after an edit restores identical audio") {
     auto pool = makePool();
-    model::EditTxn add(model::Session::create({.console9 = false}), 1);
+    model::EditTxn add(model::Session::create(model::Project::linear()), 1);
     const Id tr = addTrack(add, "Synth");
     addFx(add, tr, kSine);
     const Id fx = addFx(add, tr, kGain);
@@ -894,7 +894,7 @@ TEST_CASE("rendering an initial FX version after an edit restores identical audi
 TEST_CASE("plugin parameter automation: sample-accurate steps, ramps in the curve domain") {
     auto pool = makePool();
     auto build = [](std::string param, std::vector<model::EnvPoint> points) {
-        model::EditTxn t(model::Session::create({.console9 = false}), 1);
+        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
         const Id tr = addTrack(t, "Lead");
         addFx(t, tr, kSine);
         const Id g = addFx(t, tr, kGain);
@@ -961,7 +961,7 @@ TEST_CASE("plugin parameter automation: sample-accurate steps, ramps in the curv
 }
 
 TEST_CASE("plugins see the transport loop (CLAP loop flags)") {
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     addTrack(t, "Track");
     const model::Session s = commit(t);
     auto pool = makePool();
@@ -993,7 +993,7 @@ TEST_CASE("a key route feeds a plug-in's sidechain, aligned with its stage (ADR-
     for (int layout = 0; layout < 4; ++layout) {
         CAPTURE(layout);
         auto pool = makePool();
-        model::EditTxn t(model::Session::create({.console9 = false}), 1);
+        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
         const Id a = addTrack(t, "A");
         const Id b = addTrack(t, "B");
         addFx(t, a, kSine);
@@ -1062,7 +1062,7 @@ TEST_CASE("auxiliary channels: a route to 3/4 keys a plug-in through its pins (A
         CAPTURE(layout);
         auto pool = makePool();
         auto build = [&](bool aux) {
-            model::EditTxn t(model::Session::create({.console9 = false}), 1);
+            model::EditTxn t(model::Session::create(model::Project::linear()), 1);
             const Id b = addTrack(t, "B", kMaster, model::StripType::Buss);
             const Id a = addTrack(t, "A");
             t.modify<model::Track>(a, [](model::Track& x) { x.parentSend.enabled = false; });
@@ -1106,7 +1106,7 @@ TEST_CASE("auxiliary channels stay in their strip; pins move them to the main pa
     auto pool = makePool();
     // A's 1/2 into B's 3/4; B (4 channels) has `stage` pinned or not.
     auto build = [](std::optional<model::PinMap> pins, int channels = 4) {
-        model::EditTxn t(model::Session::create({.console9 = false}), 1);
+        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
         const Id b = addTrack(t, "B", kMaster, model::StripType::Buss);
         const Id a = addTrack(t, "A");
         t.modify<model::Track>(a, [](model::Track& x) { x.parentSend.enabled = false; });
@@ -1151,7 +1151,7 @@ TEST_CASE("a multi-out instrument's outputs reach their channels and route on (A
         CAPTURE(static_cast<int>(isolation));
         auto pool = makePool();
         auto build = [&](std::vector<int> from, std::vector<int> pins, bool bypass = false) {
-            model::EditTxn t(model::Session::create({.console9 = false}), 1);
+            model::EditTxn t(model::Session::create(model::Project::linear()), 1);
             const Id k = addTrack(t, "K", kMaster, model::StripType::Buss);
             const Id a = addTrack(t, "A");
             t.modify<model::Track>(a, [](model::Track& x) {
@@ -1196,7 +1196,7 @@ TEST_CASE("a multi-out instrument's outputs reach their channels and route on (A
 
 TEST_CASE("key routes: a plug-in without a sidechain is warned about; cycles are invalid") {
     auto pool = makePool();
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id a = addTrack(t, "A");
     const Id b = addTrack(t, "B");
     addFx(t, a, kSine);
@@ -1257,7 +1257,7 @@ TEST_CASE(
     auto pool = makePool();
     // 1. A sine in the take's chain sounds exactly like the sine on the track.
     auto midiSession = [](bool inTake) {
-        model::EditTxn t(model::Session::create({.console9 = false}), 1);
+        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
         const Id tr = addTrack(t, "Synth");
         if (!inTake) addFx(t, tr, kSine);
         addNote(t, tr, 1.0, 2.0);
@@ -1297,7 +1297,7 @@ TEST_CASE(
             static_cast<float>(0.5 * std::sin(2 * M_PI * 440.0 * static_cast<double>(i) / 48000.0));
     REQUIRE(audio::writeWav(dir / "media" / "tone.wav", tone));
     auto audioSession = [&](bool takeFx, bool envelope) {
-        model::EditTxn t(model::Session::create({.console9 = false}), 1);
+        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
         const Id tr = addTrack(t, "Audio");
         const Id md = t.create(model::MediaSource{"tone.wav", "", "wav", 48000, 2, 48000});
         model::Take take;
@@ -1355,7 +1355,7 @@ TEST_CASE("parent and route delay history survives label-only adoption") {
     for (bool routeSend : {false, true}) {
         auto pool = makePool();
         auto refPool = makePool();
-        model::EditTxn t(model::Session::create({.console9 = false}), 1);
+        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
         const Id latent = addTrack(t, "Latent");
         addFx(t, latent, kSine);
         addNote(t, latent, 0, 1);
@@ -1413,7 +1413,7 @@ TEST_CASE("parent and route delay history survives label-only adoption") {
 
 TEST_CASE("retained timeline notes are released at a loop after adoption") {
     auto pool = makePool();
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id tr = addTrack(t, "Synth");
     const Id synth = addFx(t, tr, kSine);
     addNote(t, tr, 0, 2);
@@ -1452,7 +1452,7 @@ TEST_CASE("retained timeline notes are released at a loop after adoption") {
 
 TEST_CASE("post-fader keys ignore source solo silencing and retain Console 9 encoding") {
     for (bool console : {false, true}) {
-        model::EditTxn t(model::Session::create({.console9 = console}), 1);
+        model::EditTxn t(model::Session::create(model::Project::withConsole9(console)), 1);
         const Id source = addTrack(t, "Source");
         const Id destination = addTrack(t, "Destination");
         t.modify<model::Track>(source, [](auto& tr) { tr.parentSend.enabled = false; });
@@ -1479,7 +1479,7 @@ TEST_CASE("post-fader keys ignore source solo silencing and retain Console 9 enc
 
 TEST_CASE("MIDI loop source offsets wrap cyclically and cover the final partial cycle") {
     auto pool = makePool();
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id tr = addTrack(t, "Synth");
     addFx(t, tr, kSine);
     addNote(t, tr, 0, 4);
@@ -1551,7 +1551,7 @@ const EdgeControl& edgeControl(host::Instance& instance) {
 
 TEST_CASE("restart reactivation errors retain structured failed FX and compensated latency") {
     auto pool = makePool();
-    model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+    model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
     const auto track = addTrack(edit, "Restart");
     const auto fx = addFx(edit, track, "com.suppleaudio.test.edge");
     const auto session = commit(edit);
@@ -1600,7 +1600,7 @@ TEST_CASE("restart reactivation errors retain structured failed FX and compensat
 
 TEST_CASE("parameter clear and rescan retain envelopes and re-resolve orphaned automation") {
     auto pool = makePool();
-    model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+    model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
     const auto track = addTrack(edit, "Dynamic parameters");
     const auto fx = addFx(edit, track, "com.suppleaudio.test.edge");
     model::Envelope envelope;
@@ -1659,7 +1659,7 @@ TEST_CASE("parameter clear and rescan retain envelopes and re-resolve orphaned a
 TEST_CASE("NoteEnd matches overlapping voices by id tuple and wildcards") {
     for (std::uint8_t mask : {0, 1, 3, 7, 15}) {
         auto pool = makePool();
-        model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+        model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
         const auto track = addTrack(edit, "Voices");
         const auto fx = addFx(edit, track, "com.suppleaudio.test.edge");
         addNote(edit, track, 0, 2);
@@ -1697,7 +1697,7 @@ TEST_CASE("NoteEnd matches overlapping voices by id tuple and wildcards") {
 
 TEST_CASE("acknowledging output-derived patches prevents a parameter echo on reload") {
     auto pool = makePool();
-    model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+    model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
     const auto track = addTrack(edit, "Output patch");
     const auto fx = addFx(
         edit, track, kGain,
@@ -1728,7 +1728,7 @@ TEST_CASE("acknowledging output-derived patches prevents a parameter echo on rel
 // would start 64 frames earlier: at a note 25 frames before the loop start,
 // which it would play at the loop start.)
 TEST_CASE("a latency change after a take's early loop wrap takes only the loop's notes") {
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const auto track = addTrack(t, "Take");
     model::FxInstance synth;
     synth.plugin.id = "com.suppleaudio.test.sine";
@@ -1812,7 +1812,7 @@ TEST_CASE("a latency change after a take's early loop wrap takes only the loop's
 // no room for, as the playrate path's do (voiceDropped).
 TEST_CASE("a take's instrument counts the notes its block has no room for") {
     auto pool = makePool();
-    model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+    model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
     const auto track = addTrack(edit, "Dense take");
     model::FxInstance synth;
     synth.plugin.id = "com.suppleaudio.test.edge";
@@ -1849,7 +1849,7 @@ TEST_CASE("a take's instrument counts the notes its block has no room for") {
 
 TEST_CASE("voice tracking overflow drops onsets before DSP and keeps loop releases addressable") {
     auto pool = makePool();
-    model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+    model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
     const auto track = addTrack(edit, "Dense voices");
     const auto fx = addFx(edit, track, "com.suppleaudio.test.edge");
     addNote(edit, track, 0, 2);
@@ -1886,7 +1886,7 @@ TEST_CASE("voice tracking overflow drops onsets before DSP and keeps loop releas
 TEST_CASE("voice source identities survive MIDI renumbering and release removed notes") {
     for (bool remove : {false, true}) {
         auto pool = makePool();
-        model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+        model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
         const auto track = addTrack(edit, "Edited notes");
         addFx(edit, track, kSine);
         addNote(edit, track, 0, 2);
@@ -1926,7 +1926,7 @@ TEST_CASE("voice source identities survive MIDI renumbering and release removed 
 
 TEST_CASE("held musical source identities survive an in-span tempo edit") {
     auto pool = makePool();
-    model::EditTxn edit(model::Session::create({.console9 = false}), 1);
+    model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
     const auto track = addTrack(edit, "Tempo edits");
     addFx(edit, track, kSine);
     addNote(edit, track, 1, 4);
@@ -1953,7 +1953,7 @@ TEST_CASE("held musical source identities survive an in-span tempo edit") {
 }
 
 TEST_CASE("through-master stems of nested channels use the solo signal path") {
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id bus = addTrack(t, "Bus", kMaster, model::StripType::Buss);
     const Id channel = addTrack(t, "Chosen", bus);
     const Id sibling = addTrack(t, "Sibling", bus);
@@ -2106,7 +2106,7 @@ TEST_CASE("media identities share hashed content and detect inode and nanosecond
     CHECK(bool((*changed)->channels == tone.channels));
     // The compiler must pass MediaSource.hash into that same identity cache.
     auto session = [&](const std::filesystem::path& path) {
-        model::EditTxn t(model::Session::create({.console9 = false}), 1);
+        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
         const Id track = addTrack(t, "Audio");
         const Id media = t.create(model::MediaSource{path.string(), hashA, "wav", 48000, 2, 9600});
         model::Take take;
@@ -2132,7 +2132,7 @@ TEST_CASE("media identities share hashed content and detect inode and nanosecond
 
 TEST_CASE("through-master stems retain the solo playback sidechain taps") {
     for (bool console : {false, true}) {
-        model::EditTxn t(model::Session::create({.console9 = console}), 1);
+        model::EditTxn t(model::Session::create(model::Project::withConsole9(console)), 1);
         const Id bus = addTrack(t, "Bus", kMaster, model::StripType::Buss);
         const Id chosen = addTrack(t, "Chosen", bus);
         const Id keySource = addTrack(t, "Key");
@@ -2254,7 +2254,7 @@ double maxDiffFrom(const std::vector<float>& a, const std::vector<float>& b, dou
 TEST_CASE("pdc ignore leaves a plug-in's latency out of compensation") {
     std::size_t onset[2] = {0, 0};
     for (bool ignore : {false, true}) {
-        model::EditTxn t(model::Session::create({.console9 = false}), 1);
+        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
         const Id channel = addTrack(t, "Channel");
         addFx(t, channel, kSine);
         const Id fx = addFx(t, channel, kGain, gainPatch(0, "short"));
@@ -2273,7 +2273,7 @@ TEST_CASE("pdc ignore leaves a plug-in's latency out of compensation") {
 
 TEST_CASE("parallel FX share their input and sum, aligned to the slowest branch") {
     auto build = [](bool parallel, bool withGains) {
-        model::EditTxn t(model::Session::create({.console9 = false}), 1);
+        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
         const Id channel = addTrack(t, "Channel");
         addFx(t, channel, kSine);
         if (withGains) {
@@ -2306,7 +2306,7 @@ TEST_CASE("parallel FX share their input and sum, aligned to the slowest branch"
 
 TEST_CASE("an oversampled plug-in runs at a multiple of the rate, compensated exactly") {
     auto build = [](int os, const char* latency, bool effect) {
-        model::EditTxn t(model::Session::create({.console9 = false}), 1);
+        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
         const Id channel = addTrack(t, "Channel");
         const Id sine = addFx(t, channel, kSine);
         if (effect) {
@@ -2342,4 +2342,57 @@ TEST_CASE("an oversampled plug-in runs at a multiple of the rate, compensated ex
         // onset has rung out, the result matches the plain render.
         CHECK(maxDiffFrom(r.audio.channels[0], reference.audio.channels[0], 1.0, 2000, n) < 1e-3);
     }
+}
+
+TEST_CASE("console summing: a stem decodes its strip with the project's console_decode" *
+          doctest::description("rt")) {
+    using A = model::ConsoleAlgorithm;
+    std::vector<std::vector<float>> stems;
+    for (const auto& [encode, decode] :
+         {std::pair{A::None, A::None}, std::pair{A::Console6, A::ConsoleZero},
+          std::pair{A::Original, A::Console9}, std::pair{A::Console9, A::BShifty},
+          std::pair{A::Console6, A::Console6}}) {
+        CAPTURE(static_cast<int>(encode));
+        CAPTURE(static_cast<int>(decode));
+        model::EditTxn t(model::Session::create({.consoleEncode = encode, .consoleDecode = decode}),
+                         1);
+        const Id tr = addTrack(t, "Synth");
+        t.modify<model::Track>(tr, [](auto& track) { track.volumeDb = 6; });  // hot: curves show
+        addFx(t, tr, kSine);
+        addNote(t, tr, 0, 1);
+        const auto s = commit(t);
+        auto mixPool = makePool();
+        const auto mix = render(s, mixPool, .1);
+        auto stemPool = makePool();
+        auto stem = renderOffline(s, stemPool, {.endSeconds = .1, .track = tr});
+        REQUIRE_MESSAGE(stem, (stem ? std::string() : stem.error().toString()));
+        // The only strip into the master: the master's decode of its encoded
+        // output is the stem's neutral decode (dither apart).
+        const auto& a = stem->audio.channels[0];
+        const auto& b = mix.audio.channels[0];
+        REQUIRE(a.size() == b.size());
+        double worst = 0;
+        for (std::size_t i = 0; i < a.size(); ++i)
+            worst = std::max(worst, std::fabs(double(a[i]) - double(b[i])));
+        CHECK(worst < 1e-5);
+        CHECK(peak(a) > .3);
+        stems.push_back(a);
+    }
+    // Each mismatched pair sounds its own way; the matched Console 6 pair
+    // cancels at Unity, back to linear (dither apart).
+    const auto differ = [&](std::size_t i, std::size_t j) {
+        double worst = 0;
+        for (std::size_t k = 0; k < stems[i].size(); ++k)
+            worst = std::max(worst, std::fabs(double(stems[i][k]) - double(stems[j][k])));
+        return worst;
+    };
+    for (std::size_t i = 0; i < stems.size(); ++i)
+        for (std::size_t j = i + 1; j < stems.size(); ++j) {
+            CAPTURE(i);
+            CAPTURE(j);
+            if (i == 0 && j == 4)
+                CHECK(differ(i, j) < 1e-5);
+            else
+                CHECK(differ(i, j) > 1e-3);
+        }
 }

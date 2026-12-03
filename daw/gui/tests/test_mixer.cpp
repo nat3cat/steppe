@@ -38,6 +38,7 @@
 #include "supple/json/parse.h"
 #include "supple/json/write.h"
 #include "supple/ui/controls.h"
+#include "supple/ui/forms.h"
 #include "supple/ui/list.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/root.h"
@@ -494,6 +495,84 @@ TEST_CASE("mixer: a double-click on the strips' empty space adds a channel") {
     f.pointer(ui::PointerEvent::Type::Up, master);
     CHECK(f.app->head().tracks.size() == before + 2);
     CHECK(f.app->head().project->masters.size() == 2);
+    CHECK(f.errors.empty());
+}
+
+TEST_CASE("mixer: the header's Encode and Decode menus set the project's console summing") {
+    Fixture f;
+    if (!f.ok) return;
+    f.refresh();
+    auto* encode = dynamic_cast<ui::Dropdown*>(f.node("mixer.console.encode"));
+    auto* decode = dynamic_cast<ui::Dropdown*>(f.node("mixer.console.decode"));
+    REQUIRE(encode);
+    REQUIRE(decode);
+    CHECK(encode->label() == "Console 9");
+    CHECK(decode->label() == "Console 9");
+    const auto project = [&] { return *f.app->head().project; };
+    // A click opens the eight algorithms, the current one checked; a row is
+    // one project.set (one undo step) on that stage only.
+    auto choose = [&](const std::string& id, const std::string& label) {
+        REQUIRE(f.root->click(id));
+        f.root->frame(false);
+        ui::Node* menu = f.node(id + ".menu");
+        const auto items = ui::menuItems(*menu);
+        std::vector<std::string> labels;
+        for (const auto& item : items) labels.push_back(item.label);
+        CHECK(labels == std::vector<std::string>{"None", "Console 9", "Original", "Sin / Asin",
+                                                 "Console 6", "Console 7", "BShifty",
+                                                 "Console Zero"});
+        auto* stage = dynamic_cast<ui::Dropdown*>(f.node(id));
+        for (const auto& item : items) CHECK(item.checked == (item.label == stage->label()));
+        const auto it = std::find_if(items.begin(), items.end(),
+                                     [&](const auto& i) { return i.label == label; });
+        REQUIRE(it != items.end());
+        const std::size_t before = f.steps();
+        auto run = it->run;  // as a click on the row: the menu closes first
+        f.root->closePopup();
+        run();
+        f.refresh();
+        CHECK(f.steps() == before + 1);
+        CHECK_FALSE(f.root->find(id + ".menu"));
+    };
+    choose("mixer.console.encode", "Console 6");
+    CHECK(project().consoleEncode == model::ConsoleAlgorithm::Console6);
+    CHECK(project().consoleDecode == model::ConsoleAlgorithm::Console9);
+    CHECK(encode->label() == "Console 6");
+    CHECK(decode->label() == "Console 9");
+    // A mismatched pair is allowed.
+    choose("mixer.console.decode", "Console Zero");
+    CHECK(project().consoleEncode == model::ConsoleAlgorithm::Console6);
+    CHECK(project().consoleDecode == model::ConsoleAlgorithm::ConsoleZero);
+    CHECK(decode->label() == "Console Zero");
+    // None is the linear stage.
+    choose("mixer.console.encode", "None");
+    CHECK(project().consoleEncode == model::ConsoleAlgorithm::None);
+    CHECK(encode->label() == "None");
+    // Undo and redo reach both labels.
+    f.exec("history.undo", "{}");
+    f.refresh();
+    CHECK(encode->label() == "Console 6");
+    CHECK(decode->label() == "Console Zero");
+    f.exec("history.undo", "{}");
+    f.refresh();
+    CHECK(encode->label() == "Console 6");
+    CHECK(decode->label() == "Console 9");
+    f.exec("history.redo", "{}");
+    f.refresh();
+    CHECK(decode->label() == "Console Zero");
+    CHECK(project().consoleDecode == model::ConsoleAlgorithm::ConsoleZero);
+    // The labels and menus sit inside the header, Close still at its right.
+    const ui::Rect header = f.node("mixer.header")->bounds();
+    const ui::Rect close = f.node("mixer.close")->bounds();
+    for (const char* id : {"mixer.console.encode.label", "mixer.console.encode",
+                           "mixer.console.decode.label", "mixer.console.decode"}) {
+        CAPTURE(id);
+        const ui::Rect b = f.node(id)->bounds();
+        CHECK(b.y >= header.y);
+        CHECK(b.bottom() <= header.bottom());
+        CHECK(b.right() <= close.x);
+    }
+    CHECK(close.right() <= header.right());
     CHECK(f.errors.empty());
 }
 

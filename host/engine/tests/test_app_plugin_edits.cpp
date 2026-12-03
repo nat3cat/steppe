@@ -85,7 +85,7 @@ struct EchoRig {
         AppOptions options;
         options.workdir = root.path;
         options.pluginPath = {kFixture, FIXTURE_VST3_PATH};
-        auto made = EngineApp::create(options, {.console9 = false});
+        auto made = EngineApp::create(options, model::Project::linear());
         REQUIRE(made);
         app = std::move(*made);
         registry = std::make_unique<cmd::Registry>();
@@ -306,7 +306,7 @@ TEST_CASE("a stepped VST3 parameter on a ramp reports its steps, and they are no
         AppOptions options;
         options.workdir = root.path;
         options.pluginPath = {FIXTURE_VST3_PATH};
-        auto made = EngineApp::create(options, {.console9 = false});
+        auto made = EngineApp::create(options, model::Project::linear());
         REQUIRE(made);
         EngineApp& app = **made;
         cmd::Registry registry;
@@ -372,7 +372,7 @@ TEST_CASE("a VST3 editor's edit of a parameter no lane is sending is one step, i
                 AppOptions options;
                 options.workdir = root.path;
                 options.pluginPath = {FIXTURE_VST3_PATH};
-                auto made = EngineApp::create(options, {.console9 = false});
+                auto made = EngineApp::create(options, model::Project::linear());
                 REQUIRE(made);
                 EngineApp& app = **made;
                 cmd::Registry registry;
@@ -463,7 +463,7 @@ TEST_CASE("a VST3 editor closed right after a move ends its drag after that move
             AppOptions options;
             options.workdir = root.path;
             options.pluginPath = {FIXTURE_VST3_PATH};
-            auto made = EngineApp::create(options, {.console9 = false});
+            auto made = EngineApp::create(options, model::Project::linear());
             REQUIRE(made);
             EngineApp& app = **made;
             cmd::Registry registry;
@@ -544,7 +544,7 @@ TEST_CASE("a bypassed VST3's editor edit is the plug-in's, recorded once") {
         AppOptions options;
         options.workdir = root.path;
         options.pluginPath = {FIXTURE_VST3_PATH};
-        auto made = EngineApp::create(options, {.console9 = false});
+        auto made = EngineApp::create(options, model::Project::linear());
         REQUIRE(made);
         EngineApp& app = **made;
         cmd::Registry registry;
@@ -594,7 +594,7 @@ TEST_CASE("an editor edit a plan swap drops before it is heard is kept as the pl
     AppOptions options;
     options.workdir = root.path;
     options.pluginPath = {FIXTURE_VST3_PATH};
-    auto made = EngineApp::create(options, {.console9 = false});
+    auto made = EngineApp::create(options, model::Project::linear());
     REQUIRE(made);
     EngineApp& app = **made;
     cmd::Registry registry;

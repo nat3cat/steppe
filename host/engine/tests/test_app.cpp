@@ -394,7 +394,7 @@ TEST_CASE("an LLM plays the song in real time over the bus (a stand-in libjack)"
     o.workdir = root.path;
     o.pluginPath = {kFixture};
     o.jackLibrary = FakeJack::kPath;
-    auto created = EngineApp::create(o, {.console9 = false});
+    auto created = EngineApp::create(o, model::Project::linear());
     REQUIRE(created);
     auto app = std::move(*created);
     cmd::Dispatcher d(registry, *app);
@@ -950,7 +950,7 @@ TEST_CASE("recording commits before hashing and completes without an undo step")
         }
     };
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    auto created = EngineApp::create(std::move(options), {.console9 = false});
+    auto created = EngineApp::create(std::move(options), model::Project::linear());
     REQUIRE(created);
     auto app = std::move(*created);
     cmd::Registry registry;
@@ -1196,7 +1196,7 @@ TEST_CASE("an unsaved project records into its scratch folder; the first save mo
         o.templateDir = root.path / "templates";
         o.projectTemplateDir = root.path / "project-templates";
         o.pluginPath = {kFixture};
-        auto app = EngineApp::create(o, {.console9 = false});
+        auto app = EngineApp::create(o, model::Project::linear());
         REQUIRE(app);
         return std::move(*app);
     };
@@ -1302,7 +1302,7 @@ void firstSaveWithHeldHashWorker(bool midRead) {
         completed.fetch_add(1);
         completed.notify_all();
     };
-    auto created = EngineApp::create(o, {.console9 = false});
+    auto created = EngineApp::create(o, model::Project::linear());
     REQUIRE(created);
     auto app = std::move(*created);
     cmd::Dispatcher d(registry, *app);
@@ -1523,7 +1523,7 @@ TEST_CASE("a first save that cannot remove a scratch file says so and points at 
     o.templateDir = root.path / "templates";
     o.projectTemplateDir = root.path / "project-templates";
     o.pluginPath = {kFixture};
-    auto created = EngineApp::create(o, {.console9 = false});
+    auto created = EngineApp::create(o, model::Project::linear());
     REQUIRE(created);
     auto app = std::move(*created);
     cmd::Dispatcher d(registry, *app);
@@ -1572,7 +1572,7 @@ TEST_CASE("a first save asks the readers outside the engine to let go of the scr
     o.templateDir = root.path / "templates";
     o.projectTemplateDir = root.path / "project-templates";
     o.pluginPath = {kFixture};
-    auto created = EngineApp::create(o, {.console9 = false});
+    auto created = EngineApp::create(o, model::Project::linear());
     REQUIRE(created);
     auto app = std::move(*created);
     cmd::Dispatcher d(registry, *app);
@@ -1621,7 +1621,7 @@ void nextProjectAfterLeftover(bool namesStray) {
     o.templateDir = root.path / "templates";
     o.projectTemplateDir = root.path / "project-templates";
     o.pluginPath = {kFixture};
-    auto created = EngineApp::create(o, {.console9 = false});
+    auto created = EngineApp::create(o, model::Project::linear());
     REQUIRE(created);
     auto app = std::move(*created);
     cmd::Dispatcher d(registry, *app);
@@ -2594,7 +2594,7 @@ TEST_CASE("the tick restarts the engine after a device change, then gives up and
     o.workdir = root.path;
     o.pluginPath = {kFixture};
     o.jackLibrary = FakeJack::kPath;
-    auto created = EngineApp::create(o, {.console9 = false});
+    auto created = EngineApp::create(o, model::Project::linear());
     REQUIRE(created);
     auto app = std::move(*created);
     app->setFixedClock(1'000'000);
@@ -3457,7 +3457,7 @@ TEST_CASE("first save rolls back staged media when project publication fails") {
     AppOptions options;
     options.workdir = root.path / "work";
     options.scratchDir = root.path / "scratch";
-    auto created = EngineApp::create(options, {.console9 = false});
+    auto created = EngineApp::create(options, model::Project::linear());
     REQUIRE(created);
     auto app = std::move(*created);
     REQUIRE(writeFileAtomic(app->mediaDir() / "a.wav", "audio bytes"));
@@ -3494,7 +3494,7 @@ TEST_CASE("plain plugin parameter setters validate names ids text and saved stat
     AppOptions options;
     options.workdir = root.path;
     options.pluginPath = {kFixture, FIXTURE_VST3_PATH};
-    auto made = EngineApp::create(options, {.console9 = false});
+    auto made = EngineApp::create(options, model::Project::linear());
     REQUIRE(made);
     auto app = std::move(*made);
     cmd::Registry registry;
@@ -4674,7 +4674,7 @@ TEST_CASE("audio thread preference applies at next start and explicit options wi
     CHECK(invalid.error().path == "/audio_threads");
     CHECK_FALSE(invalid.error().hint.empty());
     CHECK(app->audioThreadLimit() == 8);
-    REQUIRE(app->newProject({.console9 = false}));  // this restarts the engine too
+    REQUIRE(app->newProject(model::Project::linear()));  // this restarts the engine too
     CHECK(app->engine()->options().workers == 7);
     app->stopEngine();
     REQUIRE(app->startEngine(backend, {}));
@@ -4683,7 +4683,7 @@ TEST_CASE("audio thread preference applies at next start and explicit options wi
     REQUIRE(app->startEngine(backend, {}, {.workers = 0}));
     CHECK(app->engine()->options().workers == 0);
     CHECK(app->engineStatus().liveHelpers == 0);
-    REQUIRE(app->newProject({.console9 = false}));
+    REQUIRE(app->newProject(model::Project::linear()));
     CHECK(app->engine()->options().workers == 0);
     CHECK(app->engineStatus().liveHelpers == 0);  // explicit stays explicit
     app->stopEngine();

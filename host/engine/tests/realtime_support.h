@@ -63,7 +63,7 @@ inline InstancePool makeVstPool() {
 namespace {
 // A sine instrument track that monitors (and may record) every MIDI device.
 inline model::Session keyboardSession(bool armed = false) {
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     model::Track tr;
     tr.name = "Keys";
     tr.parent = kMaster;
@@ -233,7 +233,7 @@ inline model::Session echoSession(bool armed, model::Monitor monitor, bool pads 
 // with `envelope`, a playrate envelope from 1 to 1.5 over two seconds.
 inline model::Session twoKeysSession(bool armKeys, double rate = 1.0, bool preserve = false,
                                      bool envelope = false) {
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     auto project = t.project();
     project.playrate = {rate, preserve};
     t.setProject(project);
@@ -291,7 +291,7 @@ namespace {
 // seconds long.
 inline model::Session compensatedTakeSession(double rate, std::vector<std::pair<int, int>> notes,
                                              double position = 0.0, double length = 4.0) {
-    model::EditTxn t(model::Session::create({.console9 = false}), 1);
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     auto project = t.project();
     project.playrate = {rate, false};
     t.setProject(project);
