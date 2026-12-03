@@ -172,6 +172,12 @@ WASAPI/ASIO/WinMM, Win32).
 
 ## Open items & potential next steps
 
+- **Selectable console summing** (ADR-0106, Proposed): `libs/everyconsole`
+  (six Airwindows encode/decode algorithms besides Console 9, Native and
+  level-matched Unity staging, null-tested against the upstream plug-ins) is
+  in place but not yet used; Stage 2 adds `project.console_encode`/
+  `console_decode` (`supple.project/2.24`), engine stages, commands and the
+  mixer's Encode/Decode menus.
 - **Performance**: Profile the 64-frame worst case; add pipelined bridge mode;
   close the ~10% anticipative-renderer capacity gap vs. REAPER (B2).
 - **GUI polish**: Replace remaining raw engine error/status strings in the GUI

@@ -16,6 +16,12 @@ the Console 9 pan law with selectable laws (0 dB by default) and pan modes,
 removes the C9 Buss's fixed pan, and runs both stages at unity staging (no
 ×0.7639 before the encode, ×φ after the decode); it amends §5, §6 and §9.
 
+**Amendment, 2026-12-02 (proposed):** [ADR-0106](0106-selectable-console-summing.md)
+makes the encode and decode selectable per project (`project.console_encode`
+and `project.console_decode`: none, Console 9 or one of six other Airwindows
+consoles from `libs/everyconsole`), all at unity staging, with the stage
+placement of §2; it amends §6, §9 and §11.
+
 ## Context
 
 Every mixer strip must have Airwindows' Console 9 built in: **Console 9
