@@ -27,7 +27,7 @@ WASAPI/ASIO/WinMM, Win32).
 - **Licensing** (ADR-0033, ADR-0062): DAW code is GPL-3.0-or-later; `plugins/`,
   `modules/`, and plugin-linked libraries are MIT. Enforced by `license-check`.
 - **Session, history & branching** (`docs/specs/session-model.md`, ADR-0008/0076):
-  immutable versioned model (`supple.project/2.23`, migrates 1.x+), per-branch
+  immutable versioned model (`supple.project/2.24`, migrates 1.x+), per-branch
   undo, object-level diff, merge by command replay with field-level conflicts,
   A/B branch renders, persistent unmerged branches in saves/autosaves, crash
   recovery of unsaved projects and recordings.
@@ -40,8 +40,9 @@ WASAPI/ASIO/WinMM, Win32).
   and render results map bars and markers to file seconds.
 - **Engine & mixing** (`docs/specs/engine.md`): deterministic offline renders
   bit-identical to both real-time executors (in-callback and anticipative +
-  worker pool + live multiprocessing) and through the bridge; PDC; Console 9
-  summing (toggleable, level-matched); typed channel/buss/master strips up to
+  worker pool + live multiprocessing) and through the bridge; PDC; Airwindows
+  console summing (Console 9 by default; any of eight encodes × eight decodes,
+  level-matched, ADR-0106); typed channel/buss/master strips up to
   128 channels; sidechains; track groups & VCAs (ADR-0052); track freeze
   (ADR-0054); take FX; automation (envelopes, automation items, touch/latch/
   write); mix/stem/region/A-B/queue rendering (WAV/RF64/FLAC/AIFF/MP3/Ogg).
@@ -172,12 +173,6 @@ WASAPI/ASIO/WinMM, Win32).
 
 ## Open items & potential next steps
 
-- **Selectable console summing** (ADR-0106, Proposed): `libs/everyconsole`
-  (six Airwindows encode/decode algorithms besides Console 9, Native and
-  level-matched Unity staging, null-tested against the upstream plug-ins) is
-  in place but not yet used; Stage 2 adds `project.console_encode`/
-  `console_decode` (`supple.project/2.24`), engine stages, commands and the
-  mixer's Encode/Decode menus.
 - **Performance**: Profile the 64-frame worst case; add pipelined bridge mode;
   close the ~10% anticipative-renderer capacity gap vs. REAPER (B2).
 - **GUI polish**: Replace remaining raw engine error/status strings in the GUI

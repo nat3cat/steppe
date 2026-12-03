@@ -58,8 +58,9 @@ machine, but file formats and commands can still change.
   CLAP or C++ project for CLAP/VST3/AU).
 - **Engine, mixing & editing.** Anticipative processing for non-live tracks and
   live multiprocessing for monitored tracks, plugin delay compensation, CLAP
-  and VST3 hosting with optional per-plugin process isolation, Console 9
-  summing (switchable per project, level-matched), sidechains, multi-output
+  and VST3 hosting with optional per-plugin process isolation, Airwindows
+  console summing (Console 9 and six more encode/decode curves, chosen per
+  project, level-matched), sidechains, multi-output
   instruments (up to 128 channels per track), track groups and VCAs, track
   freeze, take FX, automation (envelopes, automation items, touch/latch/write),
   audio warp and master playrate (0.25×–4×, tape or pitch-preserving), and

@@ -852,6 +852,22 @@ Beyond the fader and the buttons on every track (see Tracks and items),
 these are the tools for a mix that has grown: where a sound sits between
 the speakers, tracks that move together, and channels frozen to audio.
 
+### Console summing
+
+Every channel and buss ends in an encode, and every buss and master starts
+with a decode: Airwindows console curves that give a sum its analog
+character. The mixer's header chooses them for the whole project: **Encode**
+and **Decode** each open a menu of None, Console 9 (the default), Original,
+Sin / Asin, Console 6, Console 7, BShifty and Console Zero. **None** is a
+plain, linear sum.
+
+You can pair an encode with a different decode. Every pair, matched or not,
+keeps quiet signals at the same level, so switching does not make the mix
+louder or softer; loud and dense passages are where they differ. A matched
+pair is the console as designed; a mismatched pair is a deliberate coloring
+of its own. Switching fades over 10 ms, and **Undo** takes it back. Stems of
+channels and busses use the chosen decode too.
+
 ### Panning
 
 Right-click a channel's or buss's pan, in the track list or the mixer. Under
@@ -1110,15 +1126,15 @@ The rack's longest routed audio or Note Out path sets its clock; shorter
 routes receive padding. Parallel paths summed inside the rack keep their
 relative timing; add a Delay module when the patch needs alignment.
 
-Sends into rack In ports apply the route's level and pan without Console 9
-trim. Existing effect patches fed by those sends play about 2.34 dB louder
+Sends into rack In ports apply the route's level and pan without console
+encoding. Existing effect patches fed by those sends play about 2.34 dB louder
 than earlier builds; check their output level when updating.
 
 A rack's Out modules can also send straight to a buss or master, beside the
 channel they feed: in the routing window's Audio mode each Out has a row
 under its channel ("Pad » Out 1", teal), and only buss and master cells take
 a send. A rack send has a level and a mute, nothing else; pan and polarity
-belong in the rack. It joins the buss after the buss's Console 9 decode,
+belong in the rack. It joins the buss after the buss's console decode,
 unencoded, so it does not get a channel's summing character (route the Out
 into a channel and send from there for that). Muting or soloing the rack's
 channel mutes or solos its rack sends too; its fader does not move them. So

@@ -140,7 +140,7 @@ For chorus, doubling, width or vibrato, see [Withy, the chorus](chorus.md); its 
 For phasing, a swirl, a resonant or tempo-locked sweep, a photocell throb or an endless barber pole, see [Pollia, the phaser](phaser.md); its `centre_now` readout says where the stages sit, and `keep_below` keeps a bass's or a mix's lows whole.
 For tape, from a mix's peaks gently rounded to a worn cassette, see [Umber, the tape machine](tape.md); set its drive by the `vu` readout (0 VU is −18 dBFS RMS), and its `headroom` and `saturation` readouts say how close the peaks came to the tape's limit and what they lost.
 
-## Strip types and Console 9 gain staging
+## Strip types and console gain staging
 
 Every strip has a type. Channels play items, instruments and monitored inputs;
 create a buss for groups and returns (`track.add {type: "buss"}`), and put
@@ -159,7 +159,8 @@ master's items alone. While a master records, its items are silent in the
 punch range (everywhere without punch), so an old print never reaches the new
 one. `render.mix` includes them; stems of channels and busses do not.
 
-The implicit summing stages use **Airwindows Console 9, by Chris Johnson**.
+The implicit summing stages use **Airwindows consoles, by Chris Johnson**:
+Console 9 by default, or any of the algorithms below.
 Channels encode after inserts; busses decode their input sum before inserts
 and re-encode after their fader; masters decode before their insert chain and
 finish with a plain fader and balance. A channel's or buss's pan and fader act
@@ -196,9 +197,20 @@ link carries all positions relatively, clamped to −100..100, and copies
 `pan_mode` and `pan_law` (including null) absolutely; masters are skipped
 for these new controls.
 
-`project.set {console9: false}` keeps these gains and pan laws and makes the
-stages linear, omitting the curves, denormal noise and dither. Small signals
-remain level-matched. Switching takes 10 ms. With Console 9 on, correlated
+**Choosing the console** (ADR-0106). `project.set {console_encode,
+console_decode}` picks the algorithm of every encode (channel and buss
+outputs, send encoders) and of every buss's and master's input decode, each
+one of `none`, `console9` (default), `original`, `sin_asin`, `console6`,
+`console7`, `bshifty`, `console_zero`. All 64 pairs are level-matched for
+small signals, so a choice never needs gain compensation; a matched pair is
+that console's own sound, and a mismatched pair (say `console6` into
+`console_zero`) is a deliberate coloration, not transparent. Loud or dense
+material shows the differences: compare renders with `analyze.compare`. `none` keeps these gains and pan laws and makes the stages
+linear, omitting the curves, denormal noise and dither. `{console9: true}`
+and `{console9: false}` remain shorthands for `console9` and `none` both
+ways (not combined with the new fields). Switching takes 10 ms and is one
+undo step; `session.describe` shows a non-default choice on its
+`console:` line. With a nonlinear console, correlated
 signals summed before decoding can increase peaks relative to linear summing
 before the decode saturates; leave headroom and measure true peaks.
 
@@ -208,8 +220,8 @@ level, while post-fader sends combine strip and send levels (clamped to
 +12.04 dB) and follow strip mute. Send polarity and mono conversion happen
 before encoding. Mute and solo ramp the fader before encoding over 10 ms;
 pre-fader keys still hear the signal, while post-fader keys hear the encoded
-fader output. Noise from silent Console 9 stages is near −150 dBFS.
+fader output. Noise from silent console stages is near −150 dBFS.
 
-Isolated post-fader channel and buss stems decode through a neutral Buss.
-They describe each strip's contribution and do **not** sum exactly to a mix
-with nonlinear Console 9 enabled. Use a master render for the final mix.
+Isolated post-fader channel and buss stems decode through a neutral decode of
+the project's `console_decode`. They describe each strip's contribution and do **not** sum exactly to a mix
+with a nonlinear console. Use a master render for the final mix.

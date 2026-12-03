@@ -1,11 +1,11 @@
 # ADR-0106: Selectable console summing
 
-**Status:** Proposed, 2026-12-02. Stage 1 (the DSP library `libs/everyconsole`,
-its vendored reference and tests) is implemented; this ADR becomes Accepted
-when Stage 2 wires the model, engine, commands and GUI. Amends ADR-0019 §6,
-§9 and §11 and builds on ADR-0066 §6 (Unity staging). Contracts to update in
-Stage 2: `docs/specs/session-model.md`, `docs/specs/engine.md`,
-`docs/specs/command-bus.md` (generated references) and `docs/specs/gui.md`.
+**Status:** Accepted, 2026-12-02. Stage 1 (the DSP library `libs/everyconsole`,
+its vendored reference and tests) and Stage 2 (model, engine, commands and
+GUI) are implemented. Amends ADR-0019 §6, §9 and §11 and builds on ADR-0066
+§6 (Unity staging). Contracts: `docs/specs/session-model.md`,
+`docs/specs/engine.md`, `docs/specs/command-bus.md` (generated references)
+and `docs/specs/gui.md`.
 
 ## Context
 
@@ -49,7 +49,14 @@ algorithms: `EveryConsoleProc.cpp` (lines 19 and 199) selects with
    one decode algorithm apply project-wide, so every summing input carries the
    same encoding. `none` is the level-matched linear stage (Console 9 off).
    Changing either field is a plan rebuild with the usual 10 ms crossfade;
-   the dither streams continue across it (`carry`).
+   the dither streams continue across it (`carry`). *(Stage 2 note,
+   2026-12-02: within Console 9/`none`, within the everyconsole algorithms,
+   and from an everyconsole algorithm into Console 9 the new stage continues
+   the old one's streams. From Console 9 into an everyconsole algorithm it
+   continues that stage's own last everyconsole streams instead, because
+   `libs/console9` exposes no stream state; the result is still
+   deterministic. Switching back during a fade reverses it from where it
+   stands; a third choice fades afresh from the current stage.)*
 3. **The DSP.** Console 9 stays in `libs/console9`. The six other algorithms
    are `libs/everyconsole` (`supple::everyconsole`): `Original` (EveryConsole
    0/1), `SinAsin` (2/3), `Console6` (Console6Channel/Buss, the Herbie
@@ -97,8 +104,8 @@ algorithms: `EveryConsoleProc.cpp` (lines 19 and 199) selects with
    against their own plug-ins, and every stage is also checked against
    independent statements of its equations. The bug is recorded in that
    directory's README; the files are not patched.
-6. **Mixer UI.** The mixer header shows `Encode: <button>` and
-   `Decode: <button>`; each opens a menu of the eight choices (None,
+6. **Mixer UI.** The mixer header shows `Encode` and `Decode` dropdown
+   buttons; each opens a menu of the eight choices (None,
    Console 9, Original, Sin/Asin, Console 6, Console 7, BShifty, Console
    Zero) and sets the project field through the command bus, so it is undoable
    and scriptable. The two buttons replace the Console 9 on/off toggle.
