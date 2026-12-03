@@ -1,8 +1,8 @@
 diff --git a/src/wrapasvst3.cpp b/src/wrapasvst3.cpp
-index 6901c15..318e6b2 100644
+index a329f43..fe8a0b5 100644
 --- a/src/wrapasvst3.cpp
 +++ b/src/wrapasvst3.cpp
-@@ -1384,10 +1384,13 @@ bool ClapAsVst3::track_info_get(clap_track_info_t *info)
+@@ -1916,10 +1916,13 @@ bool ClapAsVst3::track_info_get(clap_track_info_t *info)
  // ext-timer
  bool ClapAsVst3::register_timer(uint32_t period_ms, clap_id *timer_id)
  {

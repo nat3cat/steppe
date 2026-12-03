@@ -139,8 +139,8 @@ CLAP configuration ID, so no two may share one.
 A surround layout's channels are in CLAP's speaker order, ascending, which is
 the bit order of a VST3 speaker arrangement and of a WAVE channel mask, so
 the three agree without a table. Ambisonics are ACN/SN3D (AmbiX), which is
-what VST3's `kAmbi*OrderACN` arrangements mean. clap-wrapper turned both into
-an empty arrangement; a patch maps them (see Dependencies).
+what VST3's `kAmbi*OrderACN` arrangements mean. clap-wrapper 0.18.0 carries
+both layouts in both directions through `clap.surround` and `clap.ambisonic`.
 
 A sidechain the host left unconnected is silence and `sidechainConnected` is
 false; an aux output it left unconnected is skipped. Aux outputs carry the

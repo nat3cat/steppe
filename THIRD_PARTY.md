@@ -36,7 +36,7 @@ declaration and maintainer approval; AGPL is forbidden. LGPL/MPL need the mainta
 | AudioUnitSDK | Apache-2.0 | AudioUnitSDK-1.1.0 / `53a9a20` | Existing macOS stock-plugin AUv2 wrappers, clap-wrapper pin | static |
 | lua | MIT | 5.4.9 (lua.org tarball, sha256 `2335b6c5…`; upstream `src/` unmodified) | The embedded scripting language behind `libs/lua-bus` and the `script.run` command (ADR-0006); built as a static library with only the core and sandbox libraries compiled | static |
 | mir | MIT | 1.0.0 / `477d820` (tarball sha256 `fdc934…4055`; two local patches: the register allocator's `cmake/patches/mir-spilled-reg-reload.patch` and the x86-64 float comparison's `cmake/patches/mir-float-compare-rex.patch`) | JIT compiler and interpreter behind DSP scripts (ADR-0032); only the core, generator and interpreter sources are vendored | static |
-| clap-wrapper | MIT (bundles fmt: MIT; PreSonus gain-reduction header: public domain) | 0.16.0 / `1cca996` (template pin) | Builds template-derived plugins (CLAP; VST3/AUv2 when enabled) | static, plugins only |
+| clap-wrapper | MIT (bundles fmt: MIT; PreSonus gain-reduction header: public domain) | 0.18.0 / `c3a2531` (template pin) | Builds template-derived plugins (CLAP; VST3/AUv2 when enabled) | static, plugins only |
 | pugl | ISC (a few build files 0BSD OR ISC) | 0.5.7 / `b763714` (template pin) | Plugin editor windowing (template GUI stack) | static, plugins only |
 | nanovg_metal | MIT | template pin `1e42439` | macOS-only plugin editor renderer (the template's default on Apple); vendored unmodified, never built on Linux or Windows | static, macOS plugins only |
 | nanovg | Zlib (bundled stb_truetype/stb_image: public domain or MIT) | `ce3bf74` (template's pin) | Vector rendering for the DAW GUI | static |
@@ -65,13 +65,11 @@ Fonts are assets, not code: SIL OFL-1.1 fonts (Inter, IBM Plex, Fraunces — the
 ADR-0003. The DAW GUI bundles Inter (Regular, SemiBold) and IBM Plex Mono (Regular,
 Medium) under `assets/fonts/` with their OFL-1.1 license texts.
 
-The vendored clap-wrapper has three pre-applied template patches recorded in
-`third_party/manifest.json`, with copies under `cmake/patches/`: all automation
-points, a timer floor, and `clap-wrapper-vst3-self-handle.patch` (template commit
-`3d32b8d`). The last releases the Linux self-module lookup handle immediately
-and resolves `clap_entry` in that image, avoiding cross-plugin binding and
-unmapping from inside its own static destructor. Plugin builds validate these
-patches without mutating the shared vendored tree.
+The vendored `clap-wrapper` tree is unmodified upstream v0.18.0 (`c3a2531`);
+the plugin template applies its nine local patches
+(`plugins/template/framework/cmake/patches/clap-wrapper-*.patch`, recorded in
+`third_party/manifest.json`) to a build-directory copy at configure time
+without mutating the shared vendored tree.
 
 Template-derived stock plugins build offline against the vendored clap,
 clap-wrapper, Pugl and NanoVG trees above (ADR-0011). The VST3 SDK hosting subset

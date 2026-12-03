@@ -20,7 +20,7 @@ set(SUPPLE_PINS dr_libs clap-wrapper clap vst3sdk AudioUnitSDK mts-esp pugl nano
 set(SUPPLE_PIN_dr_libs https://github.com/mackron/dr_libs.git fa931f3285ced10ace628f7f1ac951e1951e7ea6)  # dr_wav 0.14.5, dr_flac 0.13.3
 set(SUPPLE_PIN_dr_libs_WHEN always)
 
-set(SUPPLE_PIN_clap-wrapper https://github.com/free-audio/clap-wrapper.git 1cca996e96f29ab2be7ae9f8cfe532bbc92e1dd6)  # v0.16.0
+set(SUPPLE_PIN_clap-wrapper https://github.com/free-audio/clap-wrapper.git c3a2531a5e66572b4246fc64271e2103d0de37bb)  # v0.18.0
 set(SUPPLE_PIN_clap-wrapper_WHEN plugin)
 set(SUPPLE_PIN_clap https://github.com/free-audio/clap.git 1.2.10)
 set(SUPPLE_PIN_clap_WHEN plugin)
@@ -49,10 +49,9 @@ set(SUPPLE_PIN_nanovg_metal_WHEN metal)
 # Patches, by the dependency they apply to (cmake/patches/).
 set(SUPPLE_PATCHES_clap-wrapper
     clap-wrapper-vst3-all-points.patch clap-wrapper-vst3-timer-floor.patch clap-wrapper-vst3-self-handle.patch
-    clap-wrapper-vst3-surround.patch clap-wrapper-vst3-midi-out.patch clap-wrapper-vst3-tail-on-main.patch
-    clap-wrapper-vst3-note-capacity.patch clap-wrapper-auv2-restart.patch clap-wrapper-auv2-state-errors.patch
-    clap-wrapper-auv2-bypass-sync.patch clap-wrapper-auv2-rescan-race.patch
-    clap-wrapper-auv2-parameter-queue.patch)
+    clap-wrapper-vst3-tail-on-main.patch clap-wrapper-vst3-note-capacity.patch
+    clap-wrapper-auv2-state-errors.patch clap-wrapper-auv2-bypass-sync.patch
+    clap-wrapper-auv2-rescan-race.patch clap-wrapper-auv2-notify-on-main.patch)
 set(SUPPLE_PATCHES_pugl pugl-win-module-class.patch pugl-mac-drop-location.patch pugl-reject-offer.patch)
 set(SUPPLE_PATCHES_nanovg_metal nanovg_metal-empty-frame.patch)
 

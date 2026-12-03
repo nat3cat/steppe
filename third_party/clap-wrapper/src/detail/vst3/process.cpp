@@ -114,6 +114,7 @@ void ProcessAdapter::setupProcessing(const clap_plugin_t *plugin, const clap_plu
   _out_events.ctx = this;
 
   _activeNotes.reserve(32);
+  _sysexOutBuffers.prepare(16);
 
   _supportsPolyPressure = enablePolyPressure;
   _supportsTuningNoteExpression = supportsTuningNoteExpression;
@@ -169,6 +170,7 @@ void ProcessAdapter::process(Steinberg::Vst::ProcessData &data)
 {
   // remember the ProcessData pointer during process
   _vstdata = &data;
+  _sysexOutBuffers.reset();
 
   /// convert timing
   _transport.header = {sizeof(_transport), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_TRANSPORT, 0};
@@ -294,17 +296,31 @@ void ProcessAdapter::process(Steinberg::Vst::ProcessData &data)
       auto param = (Vst3Parameter *)parameters->getParameter(paramid);
       if (param)
       {
+        if (param->isPreset)
+        {
+          // The preset selector. Only the last point in the block matters -
+          // loading three presets because a host sent three points would be
+          // absurd - and the load itself must happen on the main thread, so
+          // all that happens here is a request.
+          auto nums = k->getPointCount();
+          Vst::ParamValue value;
+          int32 offset;
+          if (nums > 0 && k->getPoint(nums - 1, offset, value) == kResultOk && _automation)
+          {
+            const auto index = static_cast<int64_t>(param->asClapValue(value) + 0.5);
+            if (index >= 0) _automation->onRequestPresetLoad(static_cast<size_t>(index));
+          }
+          continue;
+        }
+
         if (param->isMidi)
         {
           auto nums = k->getPointCount();
 
-          for (decltype(nums) j = 0; j < nums; ++j)
+          Vst::ParamValue value;
+          int32 offset;
+          if (k->getPoint(nums - 1, offset, value) == kResultOk)
           {
-            Vst::ParamValue value;
-            int32 offset;
-            if (k->getPoint(j, offset, value) != kResultOk)
-              continue;
-
             // create MIDI event
             clap_multi_event_t n;
             n.param.header.type = CLAP_EVENT_MIDI;
@@ -352,13 +368,10 @@ void ProcessAdapter::process(Steinberg::Vst::ProcessData &data)
         {
           auto nums = k->getPointCount();
 
-          for (decltype(nums) j = 0; j < nums; ++j)
+          Vst::ParamValue value;
+          int32 offset;
+          if (k->getPoint(nums - 1, offset, value) == kResultOk)
           {
-            Vst::ParamValue value;
-            int32 offset;
-            if (k->getPoint(j, offset, value) != kResultOk)
-              continue;
-
             clap_multi_event_t n;
             n.param.header.type = CLAP_EVENT_PARAM_VALUE;
             n.param.header.flags = 0;
@@ -393,7 +406,9 @@ void ProcessAdapter::process(Steinberg::Vst::ProcessData &data)
     auto inbusses = _audioinputs->size();
     for (auto i = 0U; i < inbusses; ++i)
     {
-      if (_vstdata->inputs[i].numChannels == (Steinberg::int32)_input_ports[i].channel_count)
+      // a host may provide fewer busses than we declared; treat a missing bus like a channel mismatch
+      if (_vstdata->inputs && i < (uint32_t)_vstdata->numInputs &&
+          _vstdata->inputs[i].numChannels == (Steinberg::int32)_input_ports[i].channel_count)
       {
         _input_ports[i].data32 = _vstdata->inputs[i].channelBuffers32;
       }
@@ -406,7 +421,8 @@ void ProcessAdapter::process(Steinberg::Vst::ProcessData &data)
     auto outbusses = _audiooutputs->size();
     for (auto i = 0U; i < outbusses; ++i)
     {
-      if (_vstdata->outputs[i].numChannels == (Steinberg::int32)_output_ports[i].channel_count)
+      if (_vstdata->outputs && i < (uint32_t)_vstdata->numOutputs &&
+          _vstdata->outputs[i].numChannels == (Steinberg::int32)_output_ports[i].channel_count)
       {
         _output_ports[i].data32 = _vstdata->outputs[i].channelBuffers32;
       }
@@ -814,7 +830,81 @@ bool ProcessAdapter::enqueueOutputEvent(const clap_event_header_t *event)
       break;
 
     case CLAP_EVENT_MIDI:
+    {
+      // VST3 has no raw MIDI output: notes become note events, the rest legacy CC events.
+      auto mevt = reinterpret_cast<const clap_event_midi *>(event);
+      const uint8_t status = mevt->data[0] & 0xF0;
+      const int16_t channel = mevt->data[0] & 0x0F;
+      const uint8_t d1 = mevt->data[1] & 0x7F, d2 = mevt->data[2] & 0x7F;
+
+      Steinberg::Vst::Event oe{};
+      oe.busIndex = 0;
+      oe.sampleOffset = mevt->header.time;
+      if (status == 0x90 && d2 > 0)
+      {
+        oe.type = Steinberg::Vst::Event::kNoteOnEvent;
+        oe.noteOn.channel = channel;
+        oe.noteOn.pitch = d1;
+        oe.noteOn.velocity = d2 / 127.f;
+        oe.noteOn.noteId = -1;
+      }
+      else if (status == 0x80 || status == 0x90)
+      {
+        oe.type = Steinberg::Vst::Event::kNoteOffEvent;
+        oe.noteOff.channel = channel;
+        oe.noteOff.pitch = d1;
+        oe.noteOff.velocity = status == 0x80 ? d2 / 127.f : 0.f;
+        oe.noteOff.noteId = -1;
+      }
+      else
+      {
+        oe.type = Steinberg::Vst::Event::kLegacyMIDICCOutEvent;
+        oe.midiCCOut.channel = static_cast<Steinberg::int8>(channel);
+        switch (status)
+        {
+          case 0xB0:
+            oe.midiCCOut.controlNumber = d1;
+            oe.midiCCOut.value = d2;
+            break;
+          case 0xC0:
+            oe.midiCCOut.controlNumber = Steinberg::Vst::kCtrlProgramChange;
+            oe.midiCCOut.value = d1;
+            break;
+          case 0xD0:
+            oe.midiCCOut.controlNumber = Steinberg::Vst::kAfterTouch;
+            oe.midiCCOut.value = d1;
+            break;
+          case 0xE0:  // value is the LSB, value2 the MSB
+            oe.midiCCOut.controlNumber = Steinberg::Vst::kPitchBend;
+            oe.midiCCOut.value = d1;
+            oe.midiCCOut.value2 = d2;
+            break;
+          case 0xA0:
+            oe.midiCCOut.controlNumber = Steinberg::Vst::kCtrlPolyPressure;
+            oe.midiCCOut.value = d1;
+            oe.midiCCOut.value2 = d2;
+            break;
+          default:  // system messages have no VST3 equivalent
+            return true;
+        }
+      }
+      if (_vstdata && _vstdata->outputEvents) _vstdata->outputEvents->addEvent(oe);
+    }
+      return true;
     case CLAP_EVENT_MIDI_SYSEX:
+    {
+      auto sevt = reinterpret_cast<const clap_event_midi_sysex *>(event);
+      if (!sevt->buffer || sevt->size == 0 || !_vstdata || !_vstdata->outputEvents) return true;
+      Steinberg::Vst::Event oe{};
+      oe.busIndex = 0;
+      oe.sampleOffset = sevt->header.time;
+      oe.type = Steinberg::Vst::Event::kDataEvent;
+      oe.data.type = Steinberg::Vst::DataEvent::kMidiSysEx;
+      oe.data.size = sevt->size;
+      oe.data.bytes = _sysexOutBuffers.acquire(sevt->buffer, sevt->size).data();
+      _vstdata->outputEvents->addEvent(oe);
+    }
+      return true;
     case CLAP_EVENT_MIDI2:
       return true;
       break;

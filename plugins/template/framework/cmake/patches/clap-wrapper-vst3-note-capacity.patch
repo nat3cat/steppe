@@ -1,5 +1,5 @@
 diff --git a/src/detail/vst3/process.cpp b/src/detail/vst3/process.cpp
-index a051be6..73a0823 100644
+index 0cb4cb4..23e3f05 100644
 --- a/src/detail/vst3/process.cpp
 +++ b/src/detail/vst3/process.cpp
 @@ -113,7 +113,11 @@ void ProcessAdapter::setupProcessing(const clap_plugin_t *plugin, const clap_plu
@@ -12,10 +12,10 @@ index a051be6..73a0823 100644
 +  _activeNotes.clear();
 +  _activeNotes.reserve(kMaxActiveNotes);
 +  _nextRecycledNote = 0;
+   _sysexOutBuffers.prepare(16);
  
    _supportsPolyPressure = enablePolyPressure;
-   _supportsTuningNoteExpression = supportsTuningNoteExpression;
-@@ -594,10 +598,12 @@ void ProcessAdapter::processInputEvents(Steinberg::Vst::IEventList *eventlist)
+@@ -610,10 +614,12 @@ void ProcessAdapter::processInputEvents(Steinberg::Vst::IEventList *eventlist)
            n.noteexpression.header.time = vstevent.sampleOffset;
            n.noteexpression.header.size = sizeof(clap_event_note_expression);
            n.noteexpression.note_id = vstevent.polyPressure.noteId;
@@ -28,7 +28,7 @@ index a051be6..73a0823 100644
                n.noteexpression.expression_id = CLAP_NOTE_EXPRESSION_PRESSURE;
                n.noteexpression.port_index = i.port_index;
                n.noteexpression.key = i.key;  // should be the same as vstevent.polyPressure.pitch
-@@ -605,8 +611,11 @@ void ProcessAdapter::processInputEvents(Steinberg::Vst::IEventList *eventlist)
+@@ -621,8 +627,11 @@ void ProcessAdapter::processInputEvents(Steinberg::Vst::IEventList *eventlist)
                n.noteexpression.value = vstevent.polyPressure.pressure;
              }
            }
@@ -42,28 +42,30 @@ index a051be6..73a0823 100644
          }
          else if (vstevent.type == Vst::Event::kPolyPressureEvent)
          {
-@@ -876,7 +885,15 @@ void ProcessAdapter::addToActiveNotes(const clap_event_note *note)
+@@ -928,7 +937,17 @@ void ProcessAdapter::addToActiveNotes(const clap_event_note *note)
        return;
      }
    }
 -  _activeNotes.emplace_back(ActiveNote{true, note->note_id, note->port_index, note->channel, note->key});
 +  if (_activeNotes.size() < _activeNotes.capacity())
 +  {
-+    _activeNotes.emplace_back(ActiveNote{true, note->note_id, note->port_index, note->channel, note->key});
++    _activeNotes.emplace_back(
++        ActiveNote{true, note->note_id, note->port_index, note->channel, note->key});
 +    return;
 +  }
 +  // Full: forget a note rather than allocate on the audio thread. Its later
 +  // expressions then find no note and are dropped.
-+  _activeNotes[_nextRecycledNote] = ActiveNote{true, note->note_id, note->port_index, note->channel, note->key};
++  _activeNotes[_nextRecycledNote] =
++      ActiveNote{true, note->note_id, note->port_index, note->channel, note->key};
 +  _nextRecycledNote = (_nextRecycledNote + 1) % _activeNotes.size();
  }
  
  void ProcessAdapter::removeFromActiveNotes(const clap_event_note *note)
 diff --git a/src/detail/vst3/process.h b/src/detail/vst3/process.h
-index 1e3a85b..d201e53 100644
+index 110c069..3013d0b 100644
 --- a/src/detail/vst3/process.h
 +++ b/src/detail/vst3/process.h
-@@ -114,7 +114,9 @@ class ProcessAdapter
+@@ -115,7 +115,9 @@ class ProcessAdapter
      int16_t channel;  // 0..15
      int16_t key;      // 0..127
    };

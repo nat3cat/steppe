@@ -1,8 +1,8 @@
 diff --git a/src/wrapasauv2.cpp b/src/wrapasauv2.cpp
-index 2a80192..6ca8fed 100644
+index b63ab9d..6bd0086 100644
 --- a/src/wrapasauv2.cpp
 +++ b/src/wrapasauv2.cpp
-@@ -350,6 +350,15 @@ void WrapAsAUV2::setupMIDIBusses(const clap_plugin_t *plugin, const clap_plugin_
+@@ -551,6 +551,15 @@ void WrapAsAUV2::setupMIDIBusses(const clap_plugin_t *plugin, const clap_plugin_
    }
  }
  
@@ -18,7 +18,7 @@ index 2a80192..6ca8fed 100644
  void WrapAsAUV2::setupParameters(const clap_plugin_t *plugin, const clap_plugin_params_t *params)
  {
    auto guarantee_mainthread = _plugin->AlwaysMainThread();
-@@ -437,8 +446,11 @@ void WrapAsAUV2::setupParameters(const clap_plugin_t *plugin, const clap_plugin_
+@@ -636,8 +645,11 @@ void WrapAsAUV2::setupParameters(const clap_plugin_t *plugin, const clap_plugin_
              _parametertree[paraminfo.id] =
                  std::make_unique<Clap::AUv2::Parameter>(_plugin->_plugin, p, paraminfo);
            }
@@ -31,7 +31,7 @@ index 2a80192..6ca8fed 100644
              piter->second->updateInfo(_plugin->_plugin, p, paraminfo);
            }
            // Assign the clump id here rather than leaving it to GetParameterInfo,
-@@ -466,6 +478,8 @@ void WrapAsAUV2::setupParameters(const clap_plugin_t *plugin, const clap_plugin_
+@@ -663,6 +675,8 @@ void WrapAsAUV2::setupParameters(const clap_plugin_t *plugin, const clap_plugin_
  OSStatus WrapAsAUV2::GetParameterList(AudioUnitScope inScope, AudioUnitParameterID *outParameterList,
                                        UInt32 &outNumParameters)
  {

@@ -1,8 +1,8 @@
 diff --git a/src/detail/vst3/process.cpp b/src/detail/vst3/process.cpp
-index 68f1ba0..a89f78b 100644
+index 0cb4cb4..acd242f 100644
 --- a/src/detail/vst3/process.cpp
 +++ b/src/detail/vst3/process.cpp
-@@ -298,10 +298,13 @@ void ProcessAdapter::process(Steinberg::Vst::ProcessData &data)
+@@ -317,10 +317,11 @@ void ProcessAdapter::process(Steinberg::Vst::ProcessData &data)
          {
            auto nums = k->getPointCount();
  
@@ -13,13 +13,11 @@ index 68f1ba0..a89f78b 100644
            {
 +            Vst::ParamValue value;
 +            int32 offset;
-+            if (k->getPoint(j, offset, value) != kResultOk)
-+              continue;
-+
++            if (k->getPoint(j, offset, value) != kResultOk) continue;
              // create MIDI event
              clap_multi_event_t n;
              n.param.header.type = CLAP_EVENT_MIDI;
-@@ -349,10 +352,13 @@ void ProcessAdapter::process(Steinberg::Vst::ProcessData &data)
+@@ -368,10 +369,11 @@ void ProcessAdapter::process(Steinberg::Vst::ProcessData &data)
          {
            auto nums = k->getPointCount();
  
@@ -30,9 +28,7 @@ index 68f1ba0..a89f78b 100644
            {
 +            Vst::ParamValue value;
 +            int32 offset;
-+            if (k->getPoint(j, offset, value) != kResultOk)
-+              continue;
-+
++            if (k->getPoint(j, offset, value) != kResultOk) continue;
              clap_multi_event_t n;
              n.param.header.type = CLAP_EVENT_PARAM_VALUE;
              n.param.header.flags = 0;

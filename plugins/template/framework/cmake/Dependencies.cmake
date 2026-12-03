@@ -172,8 +172,9 @@ if (SUPPLE_BUILD_PLUGIN)
         endif()
     endforeach()
 
-    # The patches (Pins.cmake lists them):
-    # - vst3-all-points: clap-wrapper 0.16.0 keeps only the last VST3
+    # The patches (Pins.cmake lists them; vst3-surround, vst3-midi-out,
+    # auv2-restart and auv2-parameter-queue were fixed upstream in 0.18.0):
+    # - vst3-all-points: clap-wrapper 0.18.0 keeps only the last VST3
     #   automation point in each parameter queue, so a host's sample-accurate
     #   automation arrives once per block.
     # - vst3-timer-floor: register_timer() clamps every request to 30 ms,
@@ -183,39 +184,31 @@ if (SUPPLE_BUILD_PLUGIN)
     #   unmapping it from inside its own static destructors at exit; and it
     #   looked up clap_entry with a null handle, which searches the whole
     #   process and can find another plugin's.
-    # - vst3-surround: a CLAP surround or ambisonic port became an empty VST3
-    #   speaker arrangement; it is now 5.1, 7.1, 7.1.4 or first- to
-    #   third-order ACN.
-    # - vst3-midi-out: MIDI the plugin sent (controllers, pitch bend,
-    #   pressure, program changes) was dropped; it now leaves as VST3 MIDI CC
-    #   output events.
     # - vst3-tail-on-main: a tail change (CLAP calls it on the audio thread)
-    #   called the host's IComponentHandler there, and without checking the
-    #   host had given one; it now goes from the idle loop on the UI thread.
+    #   still called the host's IComponentHandler synchronously on that thread;
+    #   it now goes from the idle loop on the UI thread.
     # - vst3-note-capacity: the notes a host left sounding were kept in a
     #   vector reserved for 32 that grew on the audio thread; it now holds
     #   1024, made at activation, and recycles a slot when full. Polyphonic
     #   pressure for a note it does not know is dropped, not sent half-made.
-    # - auv2-restart: request_restart did nothing in AU, so a parameter that
-    #   needs one (restartOnChange) never took effect; the wrapper now
-    #   deactivates and activates the plugin itself from its idle loop, and a
-    #   render that arrives meanwhile outputs silence rather than waiting.
     # - auv2-state-errors: a state the plugin refused to save or load was
     #   reported to the host as saved or restored.
-    # - auv2-bypass-sync: the native BypassEffect property followed only the
-    #   host setting it; it now follows the bypass parameter however it moves
-    #   (automation, the plugin's editor, a loaded state), and tells the host.
-    #   The bypass parameter's ID, which SetParameter reads on the host's
-    #   automation thread, is atomic, and a rescan no longer clears it.
+    # - auv2-bypass-sync: upstream 0.18.0 now syncs the native BypassEffect
+    #   property with the bypass parameter, but left _bypassParamID and
+    #   _isBypassed non-atomic, cleared _bypassParamID mid-rescan, and
+    #   hardcoded the midpoint to 0.5; the patch makes them atomic, settles
+    #   the ID at the end of setupParameters, and uses 0.5*(min+max).
     # - auv2-rescan-race: every state load rescans the parameters, and the
     #   rescan rewrote each parameter's info, which SetParameter reads
     #   unlocked; now only when it changed. GetParameterList takes the
     #   tree's lock. (au-parameter-race, under tsan, found both.)
-    # - auv2-parameter-queue: SetParameter, which hosts call from any thread
-    #   and several at once, appended to the event list the audio thread was
-    #   rendering from; it now copies the change into a fixed queue under a
-    #   spinlock, and the next render takes them (pluginval's parameter
-    #   thread safety test crashed on it).
+    # - auv2-notify-on-main: v0.18.0 holds _mainThreadMutex across AUBase
+    #   property dispatch while RestoreState, preset_loaded, param_rescan,
+    #   latency_changed and tail_changed invoke PropertyChanged /
+    #   AUEventListenerNotify synchronously; when a host (pluginval/JUCE)
+    #   calls SetProperty off the main thread, its listener can wait on the
+    #   main thread while the main thread blocks on _mainThreadMutex. Defer
+    #   off-main-thread notifications to onIdle().
     supple_apply_patches(clap-wrapper)
 endif()
 

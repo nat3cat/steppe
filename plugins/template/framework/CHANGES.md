@@ -4,6 +4,24 @@ The framework is versioned on its own (`framework/VERSION.txt`) so a product can
 tell which one it carries. Each entry says what a product must do, if
 anything, after `framework/tools/update_framework.cmake` brings it in.
 
+## 1.33.7
+
+What a product must do: nothing (if vendoring dependencies, refresh the
+vendored `clap-wrapper` checkout).
+
+- **clap-wrapper updated to v0.18.0.** Four local patches were dropped because
+  upstream now fixes them: VST3 surround/ambisonic layouts (`vst3-surround`),
+  VST3 MIDI output (`vst3-midi-out`), AUv2 `request_restart` (`auv2-restart`)
+  and AUv2 concurrent `SetParameter` serialization (`auv2-parameter-queue`).
+  Eight prior local patches remain where upstream v0.18.0 still lacks the fix
+  or leaves a race: `vst3-all-points`, `vst3-timer-floor`, `vst3-self-handle`,
+  `vst3-tail-on-main`, `vst3-note-capacity`, `auv2-state-errors`,
+  `auv2-bypass-sync` (atomics and midpoint threshold on top of upstream's
+  property sync) and `auv2-rescan-race`. One new patch (`auv2-notify-on-main`)
+  defers off-main-thread AUv2 `PropertyChanged` / `AUEventListenerNotify`
+  notifications to `onIdle()` so they cannot AB-BA deadlock with v0.18.0's
+  `_mainThreadMutex` when a host calls `SetProperty` off the main thread.
+
 ## 1.33.6
 
 What a product must do: nothing.

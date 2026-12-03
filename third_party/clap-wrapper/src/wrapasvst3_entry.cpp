@@ -1,3 +1,7 @@
+// Must precede every include: moduleinit.h below resolves
+// std::numeric_limits<>::max(), which the windows.h `max` macro breaks.
+#define NOMINMAX 1
+
 /*
     CLAP AS VST3 - Entrypoint
 
@@ -47,6 +51,7 @@
 #include "detail/shared/sha1.h"
 #include "wrapasvst3.h"
 #include "public.sdk/source/main/pluginfactory.h"
+#include "public.sdk/source/main/moduleinit.h"
 #include "pluginterfaces/base/iplugincompatibility.h"
 #include <array>
 #include <string>
@@ -61,6 +66,7 @@ using namespace Steinberg::Vst;
 //------------------------------------------------------------------------
 
 #include "detail/clap/fsutil.h"
+#include "detail/clap/preset_discovery.h"
 #include "detail/vst3/categories.h"
 #include "clap_proxy.h"
 
@@ -70,6 +76,42 @@ struct CreationContext
   int index = 0;
   PClassInfo2 classinfo;
 };
+
+// The hosted CLAP outlives static destruction on purpose.
+//
+// A CLAP is a separate binary that dyld loaded after this one, so at process
+// exit it is finalized *first*. Releasing the library from a static destructor
+// therefore calls clap_entry.deinit() into a plugin whose own statics are
+// already gone - locking a std::mutex that has been through
+// pthread_mutex_destroy throws std::system_error out of a noexcept destructor
+// and the host aborts after it has already done its work.
+//
+// Instead the library is leaked at exit (the OS reclaims it anyway) and
+// released from a VST3 module terminator, which the SDK runs from
+// DeinitModule() on a genuine module unload - a plugin rescan, say - while
+// every image involved is still alive.
+namespace
+{
+Clap::Library *gHostedClapLibrary = nullptr;
+
+Clap::Library &hostedClapLibrary()
+{
+  if (!gHostedClapLibrary) gHostedClapLibrary = new Clap::Library();
+  return *gHostedClapLibrary;
+}
+
+static Steinberg::ModuleTerminator gReleaseHostedClapLibrary(
+    []()
+    {
+      // First: the crawl thread runs inside the hosted .clap and must be joined
+      // before it is deinit()ed and unmapped. And here rather than at static
+      // destruction - the host calls ExitDll(), so no loader lock is held.
+      Clap::PresetIndex::resetCache();
+
+      delete gHostedClapLibrary;
+      gHostedClapLibrary = nullptr;
+    });
+}  // namespace
 
 bool findPlugin(Clap::Library &lib, const std::string &pluginfilename)
 {
@@ -153,7 +195,8 @@ IPluginFactory *GetPluginFactoryEntryPoint()
 #endif
 
   // static IPtr<Steinberg::CPluginFactory> gPluginFactory = nullptr;
-  static Clap::Library gClapLibrary;
+  // Never destroyed by static destruction - see gHostedClapLibrary.
+  auto &gClapLibrary = hostedClapLibrary();
 
   static std::vector<std::shared_ptr<CreationContext>> gCreationContexts;
 
@@ -346,11 +389,12 @@ IPluginFactory *GetPluginFactoryEntryPoint()
       LOGINFO("creating ARA companion factories");
       auto factory = gClapLibrary._pluginFactoryARAInfo;
       auto count = factory->get_factory_count(factory);
+      LOGDETAIL("number of ARA plugins: {}", count);
       for (decltype(count) i = 0; i < count; ++i)
       {
         auto matching_plugin = factory->get_plugin_id(factory, i);
-        LOGDETAIL("number of ARA plugins: {}", numPlugins);
-        for (int ctr = 0; ctr < numPlugins; ++ctr)
+        bool matched = false;
+        for (int ctr = 0; matching_plugin && ctr < numPlugins; ++ctr)
         {
           auto &clapdescr = gClapLibrary.plugins[ctr];
           if (!strcmp(clapdescr->id, matching_plugin))
@@ -379,8 +423,14 @@ IPluginFactory *GetPluginFactoryEntryPoint()
             gPluginFactory->registerClass(&gCreationContexts.back()->classinfo,
                                           ClapAsVst3::createInstance, gCreationContexts.back().get());
 
+            matched = true;
             break;
           }
+        }
+        if (!matched)
+        {
+          LOGINFO("ARA factory #{} refers to unknown plugin id '{}', skipped", i,
+                  matching_plugin ? matching_plugin : "(null)");
         }
       }
     }

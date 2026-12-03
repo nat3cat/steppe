@@ -102,6 +102,9 @@ class ProcessAdapter
   void process(ProcessData &data);  // AU Data
   void flush();
 
+  /// Drops queued notes and SysEx while retaining parameter changes and gesture boundaries.
+  void reset();
+
   // interface for AUv2 wrapper:
   void addMIDIEvent(UInt32 inStatus, UInt32 inData1, UInt32 inData2, UInt32 inOffsetSampleFrame);
   // a single MIDI 2.0 Universal MIDI Packet message (1..4 words) forwarded raw
@@ -113,6 +116,10 @@ class ProcessAdapter
                  UInt32 inOffsetSampleFrame);
   void stopNote(int32_t note_id, int16_t channel, UInt32 inOffsetSampleFrame);
   void addParameterEvent(const clap_param_info_t &info, double value, uint32_t inOffsetSampleFrame);
+  // Hands the parameter events still queued here to another adapter, so they
+  // survive this one being destroyed. Returns how many moved. See
+  // WrapAsAUV2::deactivateCLAP().
+  size_t transferPendingParametersTo(ProcessAdapter &other);
   // void startNote()
   ~ProcessAdapter();
 

@@ -96,7 +96,7 @@ License:  MIT
 Upstream: https://github.com/free-audio/clap-wrapper
 
 Wraps the CLAP into the VST3 and AUv2 builds. Pinned at commit
-1cca996e96f29ab2be7ae9f8cfe532bbc92e1dd6.
+c3a2531a5e66572b4246fc64271e2103d0de37bb.
 
 ------------------------------------------------------------------------------
 MIT License

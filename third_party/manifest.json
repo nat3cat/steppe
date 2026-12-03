@@ -142,15 +142,21 @@
       "dir": "clap-wrapper",
       "license": "MIT",
       "license_file": "clap-wrapper/LICENSE",
-      "version": "0.16.0 (template pin)",
+      "version": "0.18.0 (template pin)",
       "source": "https://github.com/free-audio/clap-wrapper",
-      "commit": "1cca996e96f29ab2be7ae9f8cfe532bbc92e1dd6",
-      "purpose": "Builds template-derived plugins as CLAP (and VST3/AUv2 when enabled). Bundles fmt (MIT, license in libs/fmt/fmt/format.h) and the PreSonus gain-reduction header (public domain). The template's three VST3 fixes (from the template repository's cmake/) are pre-applied; copies in cmake/patches/.",
+      "commit": "c3a2531a5e66572b4246fc64271e2103d0de37bb",
+      "purpose": "Builds template-derived plugins as CLAP (and VST3/AUv2 when enabled). Bundles fmt (MIT, license in libs/fmt/fmt/format.h) and the PreSonus gain-reduction header (public domain). Vendored unmodified; the plugin template applies its nine local patches to a build copy at configure time (plugins/template/framework/cmake/patches/).",
       "linkage": "static (plugins only)",
       "local_patches": [
-        "cmake/patches/clap-wrapper-vst3-all-points.patch",
-        "cmake/patches/clap-wrapper-vst3-timer-floor.patch",
-        "cmake/patches/clap-wrapper-vst3-self-handle.patch"
+        "plugins/template/framework/cmake/patches/clap-wrapper-vst3-all-points.patch",
+        "plugins/template/framework/cmake/patches/clap-wrapper-vst3-timer-floor.patch",
+        "plugins/template/framework/cmake/patches/clap-wrapper-vst3-self-handle.patch",
+        "plugins/template/framework/cmake/patches/clap-wrapper-vst3-tail-on-main.patch",
+        "plugins/template/framework/cmake/patches/clap-wrapper-vst3-note-capacity.patch",
+        "plugins/template/framework/cmake/patches/clap-wrapper-auv2-state-errors.patch",
+        "plugins/template/framework/cmake/patches/clap-wrapper-auv2-bypass-sync.patch",
+        "plugins/template/framework/cmake/patches/clap-wrapper-auv2-rescan-race.patch",
+        "plugins/template/framework/cmake/patches/clap-wrapper-auv2-notify-on-main.patch"
       ]
     },
     {

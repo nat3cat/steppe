@@ -1,6 +1,8 @@
+diff --git a/src/detail/clap/fsutil.cpp b/src/detail/clap/fsutil.cpp
+index 8d7b6cf..01bd58b 100644
 --- a/src/detail/clap/fsutil.cpp
 +++ b/src/detail/clap/fsutil.cpp
-@@ -378,13 +378,19 @@
+@@ -391,13 +391,19 @@ Library::Library()
    Dl_info info;
    if (dladdr(reinterpret_cast<const void *>(&ffeomwe), &info) && info.dli_fname[0])
    {

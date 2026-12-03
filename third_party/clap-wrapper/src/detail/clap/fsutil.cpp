@@ -109,14 +109,15 @@ std::vector<fs::path> getValidCLAPSearchPaths()
   }
   auto sep = ':';
 
-  if (cp.empty())
+  if (!cp.empty())
   {
     size_t pos;
     while ((pos = cp.find(sep)) != std::string::npos)
     {
       auto item = cp.substr(0, pos);
       cp = cp.substr(pos + 1);
-      res.emplace_back(item);
+      // an empty entry ("a::b", a trailing ':') names no directory, not the current one
+      if (!item.empty()) res.emplace_back(item);
     }
     if (!cp.empty()) res.emplace_back(cp);
   }
@@ -310,10 +311,20 @@ void Library::setupPluginsFromPluginEntry(const char *path)
       }
       _pluginFactoryAUv2Info = static_cast<decltype(_pluginFactoryAUv2Info)>(
           _pluginEntry->get_factory(CLAP_PLUGIN_FACTORY_INFO_AUV2));
+      _pluginFactoryAUv2Legacy = static_cast<decltype(_pluginFactoryAUv2Legacy)>(
+          _pluginEntry->get_factory(CLAP_PLUGIN_FACTORY_INFO_AUV2_LEGACY));
       _pluginFactoryAAXInfo = static_cast<decltype(_pluginFactoryAAXInfo)>(
           _pluginEntry->get_factory(CLAP_PLUGIN_FACTORY_INFO_AAX));
       _pluginFactoryARAInfo =
           static_cast<const clap_ara_factory_t *>(_pluginEntry->get_factory(CLAP_EXT_ARA_FACTORY));
+
+      _pluginFactoryPresetDiscovery = static_cast<const clap_preset_discovery_factory_t *>(
+          _pluginEntry->get_factory(CLAP_PRESET_DISCOVERY_FACTORY_ID));
+      if (!_pluginFactoryPresetDiscovery)
+      {
+        _pluginFactoryPresetDiscovery = static_cast<const clap_preset_discovery_factory_t *>(
+            _pluginEntry->get_factory(CLAP_PRESET_DISCOVERY_FACTORY_ID_COMPAT));
+      }
 
       // detect plugins that do not check the CLAP_PLUGIN_FACTORY_ID
       if ((void *)_pluginFactory == (void *)_pluginFactoryVst3Info)
@@ -322,7 +333,9 @@ void Library::setupPluginsFromPluginEntry(const char *path)
         _pluginFactoryVst3Info = nullptr;
         _pluginFactoryVst3InfoIsV1 = false;
         _pluginFactoryAUv2Info = nullptr;
+        _pluginFactoryAUv2Legacy = nullptr;
         _pluginFactoryARAInfo = nullptr;
+        _pluginFactoryPresetDiscovery = nullptr;
       }
 
       auto count = _pluginFactory->get_plugin_count(_pluginFactory);
@@ -378,19 +391,13 @@ Library::Library()
   Dl_info info;
   if (dladdr(reinterpret_cast<const void *>(&ffeomwe), &info) && info.dli_fname[0])
   {
-    // This module is already loaded -- we are running in it -- so RTLD_NOLOAD
-    // only looks it up, and the handle is released straight away. Keeping it
-    // for the Library dtor to dlclose would pin the module against the host's
-    // dlclose, then unmap it from inside its own static destructors at exit,
-    // with ~Library still running. Windows takes its self handle with
-    // GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT for the same reason.
-    auto lhandle = dlopen(info.dli_fname, RTLD_LOCAL | RTLD_LAZY | RTLD_NOLOAD);
+    auto lhandle = dlopen(info.dli_fname, RTLD_LOCAL | RTLD_LAZY);
     if (lhandle)
     {
-      auto liptr = (int *)dlsym(lhandle, "clap_entry");
-      dlclose(lhandle);
+      auto liptr = (int *)dlsym(_handle, "clap_entry");
       if (liptr)
       {
+        _handle = lhandle;  // as a result the Library dtor will dlclose me
         _pluginEntry = (const clap_plugin_entry_t *)liptr;
         _selfcontained = true;
 

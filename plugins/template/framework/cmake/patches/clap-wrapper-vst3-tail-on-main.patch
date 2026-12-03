@@ -1,20 +1,23 @@
 diff --git a/src/wrapasvst3.cpp b/src/wrapasvst3.cpp
-index fc1ad0a..e113d81 100644
+index a329f43..20953c8 100644
 --- a/src/wrapasvst3.cpp
 +++ b/src/wrapasvst3.cpp
-@@ -1366,8 +1366,9 @@ void ClapAsVst3::latency_changed()
+@@ -1855,11 +1855,9 @@ void ClapAsVst3::latency_changed()
  
  void ClapAsVst3::tail_changed()
  {
 -  // TODO: this could also be kIoChanged, we have to check this
--  this->componentHandler->restartComponent(Vst::RestartFlags::kLatencyChanged);
+-  // a plugin can report a tail change from within state load(), which a host may
+-  // call before it hands us the component handler - as param_rescan guards for
+-  if (this->componentHandler)
+-    this->componentHandler->restartComponent(Vst::RestartFlags::kLatencyChanged);
 +  // CLAP calls this on the audio thread; IComponentHandler belongs to the UI
 +  // thread, and the host may not have given us one. Tell it from onIdle.
 +  _requestTailChanged = true;
  }
  
  void ClapAsVst3::mark_dirty()
-@@ -1540,6 +1541,12 @@ void ClapAsVst3::onIdle()
+@@ -2129,6 +2127,12 @@ void ClapAsVst3::onIdle()
      _plugin->_plugin->on_main_thread(_plugin->_plugin);
    }
  
@@ -28,14 +31,14 @@ index fc1ad0a..e113d81 100644
    {
      _requestRestart = false;
 diff --git a/src/wrapasvst3.h b/src/wrapasvst3.h
-index c2d4136..0708b10 100644
+index b2d4345..c568a61 100644
 --- a/src/wrapasvst3.h
 +++ b/src/wrapasvst3.h
-@@ -412,6 +412,7 @@ class ClapAsVst3 : public Steinberg::Vst::SingleComponentEffect,
+@@ -471,6 +471,7 @@ class ClapAsVst3 : public Steinberg::Vst::SingleComponentEffect,
  
    std::atomic_bool _requestUICallback = false;
    std::atomic_bool _requestRestart = false;
 +  std::atomic_bool _requestTailChanged = false;
-   bool _missedLatencyRequest = false;
  
-   std::thread::id _main_thread_id{};
+   // Held by whichever thread is currently acting as this plug-in's main thread:
+   // the host's, or the Linux helper standing in for it while no editor is open.
