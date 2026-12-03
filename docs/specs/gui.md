@@ -924,6 +924,24 @@ header row beside the track list, the ruler's painting and hit tests and the
 tracks' visible height all read it, so the chord row appearing changes it in
 one place (`ArrangeView::setRulerRows`).
 
+**Tempo and meter.** Tempo points are flags in the upper half of the tempo
+row, their BPM beside them; meter changes are flags in its lower half. A
+double-click on a tempo point opens a field with its BPM (1..1000; outside
+that a `tempo.bpm` message, the field kept), Enter running `tempo.set` with
+the other points and their ramps kept; Alt+click (the mouse map's
+`ruler.tempo`) toggles its ramp. A double-click on a meter change opens a
+field with its meter ("3/4"), Enter running `timesig.set` at its bar. A
+double-click on empty space in either half adds nothing: new tempo and
+meter changes start from the annotation menu. A press on a tempo point after
+the first and a drag moves it by the pointer's travel, on the grid (freed
+by the mouse map's `ruler.marker` modifiers), never onto or before beat 0,
+keeping its BPM and ramp (one `tempo.set`, one undo step; a point where it
+lands gives way). A press on a meter change after bar 1's and a drag moves
+it to the bar line nearest the pointer, from bar 2 on (a `batch` of
+`timesig.remove` and `timesig.set`, one undo step; a change at that bar
+gives way). Either is drawn in the focus colour where it would land while
+held; the first tempo point and bar 1's meter do not move.
+
 **The chord row** (ADR-0095) is shown while the project has a chord point,
 and hidden otherwise; View > Chord row (`ui.view.chords`, ticked while shown)
 chooses for the project instead, and the UI file keeps that choice
@@ -943,16 +961,21 @@ name at the view's left edge,
 with a trailing "?" in quiet ink when this build cannot read the symbol; a
 name too long for its cell ends in an ellipsis after a whole character, and
 a cell too narrow for one character and the ellipsis shows no name. A "no chord" point ends the cell before it
-and draws a short faint tick. A double-click on a chord's start or name opens
-a field with its symbol; a double-click elsewhere in the row opens an empty
-one at the grid beat under the pointer. Enter runs `chord.set` (stored
-canonical: "Dmin7" becomes "Dm7"; a refused symbol is the command's message,
-the field kept); Tab writes it and opens the field at the next bar, filled
-with the chord there. A drag on a chord's start or name moves it (`chord.set
-{at, to}`, one undo step; snapped to the grid, freed by the mouse map's
-`ruler.marker` modifiers); with Alt the chord stays and a copy lands where
-it is dropped (`chord.set {at, symbol}`), the original drawn beside the copy
-while held. A right-click on a chord offers Edit chord… and
+and draws a short faint tick. A double-click inside a chord's cell past its
+start ends the chord at the grid beat under the pointer (`chord.set` with
+an empty symbol, as No chord from here); on its start it does nothing, and
+on empty space (before the first chord, after a "no chord" point) it adds
+nothing. Chords start from the annotation menu's Add chord here… and are
+edited from Edit chord…: the chord field, whose Enter runs `chord.set`
+(stored canonical: "Dmin7" becomes "Dm7"; a refused symbol is the command's
+message, the field kept); Tab writes it and opens the field at the next bar,
+filled with the chord there. A press anywhere on a chord's cell (or on a "no
+chord" tick) and a drag moves it by the pointer's travel (`chord.set {at,
+to}`, one undo step; snapped to the grid, freed by the mouse map's
+`ruler.marker` modifiers, never before beat 0); where a cell meets the next
+point, the later point is pressed. With Alt the chord stays and a copy lands
+where it is dropped (`chord.set {at, symbol}`), the original drawn beside the
+copy while held. A right-click on a chord's name offers Edit chord… and
 Delete chord (`chord.remove`), and its creation rows' Key change here… is at
 the chord's beat; elsewhere in a cell, the creation rows add No chord from
 here (`chord.set` with an empty symbol) after Add chord here… (see **The
@@ -973,8 +996,8 @@ its beat, and text that is not a key is a `key.text` message with the field
 kept. A right-click on a key's label offers Change key… and Delete key change
 (`key.remove`); elsewhere, the annotation menu's Key change here… opens the
 field at the grid beat under the pointer, filled with the key that holds
-there (C major when none). A double-click elsewhere in the meter half edits or adds a
-meter change as before. A press on a key's label and a drag moves it to
+there (C major when none). A double-click on a meter change's flag edits it
+(see **Tempo and meter**). A press on a key's label and a drag moves it to
 another beat on the grid (Shift: free), keeping its key (`key.set {at, to}`,
 one undo step); the key is drawn in the focus colour where it would land
 while held.
@@ -982,12 +1005,20 @@ while held.
 **The annotation menu.** A right-click anywhere in the rows below the bars
 and time rows (tempo and meter/key, regions, chords when shown, markers),
 on an object or on empty space, opens one menu (`ruler.menu`): first what
-the pointer is on (a tempo point, a meter or key change, a chord, a region
-or a marker, as below), then, under a rule, what can start there, at the
-grid beat under the pointer: **Add chord here…** (the chord field; left out
-on a chord's name, whose Edit chord… is the same), **Key change here…**
-(left out on a key's label), **Add region here…** and **Add marker
-here…**. These are the same whether the chord row is shown or not. The
+the pointer is on (a tempo point: Edit tempo… and Delete tempo change; a
+meter change: Edit meter… and Delete meter change, both deletes disabled on
+the first point and bar 1's meter; a key change, a chord, a region or a
+marker, as below), then, under a rule, what can start there, at the grid
+beat under the pointer: **Add chord here…** (the chord field; left out on a
+chord's name, whose Edit chord… is the same), **No chord from here** (inside
+a chord's cell, past its name), **Key change here…** (left out on a key's
+label), **Tempo change here…** (the BPM field, filled with the tempo there
+and selected, Enter inserting a point with `tempo.set`, a ramp it falls in
+split along its course; left out on a tempo point), **Meter change here…**
+(the meter field at the bar under the pointer, filled with the meter there,
+Enter running `timesig.set`; left out on a meter change), **Add region
+here…** and **Add marker here…**. These are the same whether the chord row
+is shown or not. The
 last two open a name field at the pointer, filled with the next free
 "Region n" / "Marker n" and selected, so Return alone adds it; Enter runs
 `region.add` over the loop range when the pointer is inside it, else over

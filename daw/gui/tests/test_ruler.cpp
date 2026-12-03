@@ -7,6 +7,7 @@
 
 #include <filesystem>
 #include <map>
+#include <tuple>
 
 #include "app_actions.h"
 #include "supple/gui/window.h"
@@ -147,6 +148,46 @@ struct RulerFixture {
         args["end_beat"] = end;
         args["enabled"] = enabled;
         exec("transport.loop", std::move(args));
+    }
+    void rightClick(ui::Point p) {
+        ui::PointerEvent e;
+        e.type = Pointer::Down;
+        e.pos = p;
+        e.button = 3;
+        root->pointer(e);
+        e.type = Pointer::Up;
+        root->pointer(e);
+        root->frame(false);
+    }
+    std::vector<std::string> menuRows() {
+        std::vector<std::string> rows;
+        ui::Node* menu = root->find("ruler.menu");
+        REQUIRE(menu);
+        for (const ui::MenuItem& m : ui::menuItems(*menu)) rows.push_back(m.label);
+        return rows;
+    }
+    void pickRow(const std::string& label) {  // menu rows are 26 px
+        INFO("pick " << label);
+        ui::Node* menu = root->find("ruler.menu");
+        REQUIRE(menu);
+        int row = -1, i = 0;
+        for (const ui::MenuItem& m : ui::menuItems(*menu)) {
+            if (m.label == label) row = i;
+            ++i;
+        }
+        REQUIRE(row >= 0);
+        const ui::Point p{menu->bounds().x + 30,
+                          menu->bounds().y + static_cast<float>(row) * 26 + 13};
+        pointer(Pointer::Move, p);
+        pointer(Pointer::Down, p);
+        pointer(Pointer::Up, p);
+        sync();
+    }
+    std::map<double, std::string> chords() {
+        std::map<double, std::string> out;
+        for (const auto& e : app->head().context)
+            if (e.value->type == model::ContextType::Chord) out[e.value->beat] = e.value->symbol;
+        return out;
     }
 };
 }  // namespace
@@ -362,7 +403,14 @@ TEST_CASE("ruler: tempo insertion and BPM field preserve other points and ramps"
     f.exec("tempo.set", *args);
     auto n = f.history();
     const double bpm = f.app->head().timeMap->bpmAt(6);
-    f.click(f.at(6, 42), 0, 2);
+    // Tempo change here…: the BPM field, filled with the tempo there.
+    f.rightClick(f.at(6, 42));
+    f.pickRow("Tempo change here\u2026");
+    REQUIRE(f.root->find("ruler-bpm"));
+    CHECK(f.root->find("ruler-bpm")->valueText() == json::formatDouble(bpm));
+    f.root->frame(false);
+    f.root->key(SDLK_RETURN);
+    f.sync();
     CHECK(f.history() == ++n);
     REQUIRE(f.app->head().timeMap->tempo().size() == 3);
     CHECK(f.app->head().timeMap->tempo()[0].shape == time::TempoShape::Ramp);
@@ -481,11 +529,21 @@ TEST_CASE("ruler: Alt+click on a tempo point toggles its ramp") {
     CHECK(f.app->head().timeMap->tempo()[0].shape == time::TempoShape::Step);
 }
 
-TEST_CASE("ruler: double-click in the meter half adds or edits a meter change") {
+TEST_CASE("ruler: the menu adds a meter change; a double-click on its flag edits it") {
     RulerFixture f;
     auto n = f.history();
-    // At bar 3 (beat 8 in 4/4): a new change.
+    // A double-click on empty space adds nothing (nor in the tempo half).
     f.click(f.at(8.5, 55), 0, 2);
+    f.click(f.at(8.5, 42), 0, 2);
+    CHECK_FALSE(f.root->popupOpen());
+    CHECK(f.history() == n);
+    CHECK(f.app->head().timeMap->meter().size() == 1);
+    CHECK(f.app->head().timeMap->tempo().size() == 1);
+    // Meter change here… at bar 3 (beat 8 in 4/4): filled with the meter there.
+    f.rightClick(f.at(8.5, 55));
+    f.pickRow("Meter change here\u2026");
+    REQUIRE(f.root->find("ruler-meter"));
+    CHECK(f.root->find("ruler-meter")->valueText() == "4/4");
     f.submit("3/4");
     CHECK(f.history() == ++n);
     const auto& meter = f.app->head().timeMap->meter();
@@ -499,6 +557,98 @@ TEST_CASE("ruler: double-click in the meter half adds or edits a meter change") 
     REQUIRE(f.app->head().timeMap->meter().size() == 2);
     CHECK(f.app->head().timeMap->meter()[1].numerator == 6);
     CHECK(f.app->head().timeMap->meter()[1].denominator == 8);
+    // Edit meter… on its flag.
+    f.rightClick(f.at(8.2, 55));
+    CHECK(f.menuRows() == std::vector<std::string>{
+                              "Edit meter\u2026", "Delete meter change", "", "Add chord here\u2026",
+                              "Key change here\u2026", "Tempo change here\u2026",
+                              "Add region here\u2026", "Add marker here\u2026"});
+    f.pickRow("Edit meter\u2026");
+    REQUIRE(f.root->find("ruler-meter"));
+    CHECK(f.root->find("ruler-meter")->valueText() == "6/8");
+    f.submit("5/4");
+    CHECK(f.history() == ++n);
+    REQUIRE(f.app->head().timeMap->meter().size() == 2);
+    CHECK(f.app->head().timeMap->meter()[1].numerator == 5);
+    CHECK(f.errors.empty());
+}
+
+TEST_CASE("ruler: a meter change's flag drags to another bar; bar 1's stays") {
+    RulerFixture f;
+    f.exec("timesig.set", json::parse(R"({"bar": 3, "meter": "3/4"})").value());  // beat 8
+    f.exec("timesig.set", json::parse(R"({"bar": 5, "meter": "7/8"})").value());  // beat 14
+    auto n = f.history();
+    auto meters = [&] {
+        std::map<int, std::string> out;
+        for (const auto& m : f.app->head().timeMap->meter())
+            out[m.bar] = std::to_string(m.numerator) + "/" + std::to_string(m.denominator);
+        return out;
+    };
+    using Meters = std::map<int, std::string>;
+    // Bar 3's 3/4 dragged right to bar 4 (beat 12 without it), one undo step.
+    f.drag(f.at(8.2, 55), f.at(12.4, 55));
+    CHECK(meters() == Meters{{1, "4/4"}, {4, "3/4"}, {5, "7/8"}});
+    CHECK(f.history() == ++n);
+    CHECK(f.commands.back() == "batch");
+    // Undo puts it back in one step.
+    f.root->key(SDLK_Z, ui::kCtrl);
+    f.sync();
+    CHECK(meters() == Meters{{1, "4/4"}, {3, "3/4"}, {5, "7/8"}});
+    // Bar 5's 7/8 (beat 14) dragged left onto bar 2 (beat 4).
+    f.drag(f.at(14.2, 55), f.at(4.3, 55));
+    CHECK(meters() == Meters{{1, "4/4"}, {2, "7/8"}, {3, "3/4"}});
+    // Never onto bar 1: it lands at bar 2, replacing the change there.
+    n = f.history();
+    f.drag(f.at(8.2, 55), f.at(0.1, 55));
+    CHECK(meters() == Meters{{1, "4/4"}, {2, "3/4"}});
+    CHECK(f.history() == ++n);
+    // Bar 1's meter does not move, and a click alone moves nothing.
+    const auto count = f.commands.size();
+    f.drag(f.at(0.2, 55), f.at(6.2, 55));
+    f.click(f.at(4.2, 55));
+    CHECK(f.commands.size() == count);
+    CHECK(f.history() == n);
+    // Escape cancels a drag in flight.
+    f.pointer(Pointer::Down, f.at(4.2, 55));
+    f.pointer(Pointer::Move, f.at(12.2, 55));
+    f.root->key(SDLK_ESCAPE);
+    f.pointer(Pointer::Up, f.at(12.2, 55));
+    CHECK(f.commands.size() == count);
+    CHECK(f.errors.empty());
+}
+
+TEST_CASE("ruler: a tempo point drags to another beat with its BPM and ramp; the first stays") {
+    RulerFixture f;
+    f.exec("tempo.set", json::parse(R"({"points": [{"beat": 0, "bpm": 120},
+        {"beat": 8, "bpm": 90, "ramp": true}, {"beat": 16, "bpm": 140}]})")
+                            .value());
+    auto n = f.history();
+    auto points = [&] {
+        std::vector<std::tuple<double, double, bool>> out;
+        for (const auto& p : f.app->head().timeMap->tempo())
+            out.emplace_back(p.beat, p.bpm, p.shape == time::TempoShape::Ramp);
+        return out;
+    };
+    using Points = std::vector<std::tuple<double, double, bool>>;
+    // A drag by two beats, from the middle of its label: by the delta.
+    f.drag(f.at(8.4, 42), f.at(10.4, 42));
+    CHECK(points() == Points{{0, 120, false}, {10, 90, true}, {16, 140, false}});
+    CHECK(f.history() == ++n);
+    CHECK(f.commands.back() == "tempo.set");
+    // Never onto beat 0: it stops a grid step after it.
+    f.drag(f.at(10.2, 42), f.at(0.0, 42));
+    CHECK(points() == Points{{0, 120, false}, {0.25, 90, true}, {16, 140, false}});
+    CHECK(f.history() == ++n);
+    // The first point does not move; a click alone moves nothing.
+    const auto count = f.commands.size();
+    f.drag(f.at(0.05, 42), f.at(4.05, 42));
+    f.click(f.at(16.2, 42));
+    CHECK(f.commands.size() == count);
+    CHECK(f.history() == n);
+    // Dropped onto another point: that one gives way.
+    f.drag(f.at(16.2, 42), f.at(0.45, 42));
+    CHECK(points() == Points{{0, 120, false}, {0.25, 140, false}});
+    CHECK(f.history() == ++n);
     CHECK(f.errors.empty());
 }
 
@@ -577,14 +727,17 @@ TEST_CASE("ruler: key changes show in the meter half; a double-click or the menu
     // creation rows; Key change here… elsewhere.
     rightClick(f.at(4.4, 55));
     CHECK(menuRows() == std::vector<std::string>{"Change key\u2026", "Delete key change", "",
-                                                 "Add chord here\u2026", "Add region here\u2026",
+                                                 "Add chord here\u2026", "Tempo change here\u2026",
+                                                 "Meter change here\u2026", "Add region here\u2026",
                                                  "Add marker here\u2026"});
     pick(1);
     CHECK(keyAt(4) == "none");
     CHECK(f.history() == ++n);
     rightClick(f.at(14.1, 55));
     CHECK(menuRows() == std::vector<std::string>{"Add chord here\u2026", "Key change here\u2026",
-                                                 "Add region here\u2026", "Add marker here\u2026"});
+                                                 "Tempo change here\u2026",
+                                                 "Meter change here\u2026", "Add region here\u2026",
+                                                 "Add marker here\u2026"});
     pick(1);
     REQUIRE(f.root->find("ruler-key"));
     CHECK(f.root->find("ruler-key")->valueText() == "E phrygian");  // the key holding there
@@ -643,21 +796,30 @@ TEST_CASE("ruler: the chord row shows with the first chord; its cells edit, move
     CHECK(f.view->rulerStats().chordLabels == std::vector<std::string>{"Am7"});
     constexpr float kRow = 81;  // the chord row: 72 to 90
     auto n = f.history();
-    // A double-click on a chord's name edits it; elsewhere in the row, adds one.
-    f.click(f.at(4.2, kRow), 0, 2);
+    // A double-click on empty space in the row (before the first chord) adds nothing.
+    f.click(f.at(2.1, kRow), 0, 2);
+    CHECK_FALSE(f.root->popupOpen());
+    CHECK(chords() == Chords{{4, "Am7"}});
+    CHECK(f.history() == n);
+    // Edit chord… on its name edits it.
+    f.rightClick(f.at(4.2, kRow));
+    f.pickRow("Edit chord\u2026");
     REQUIRE(f.root->find("chord-field"));
     CHECK(f.root->find("chord-field")->valueText() == "Am7");
     f.submit("Dmin7");
     CHECK(chords() == Chords{{4, "Dm7"}});  // stored canonical
     CHECK(f.history() == ++n);
-    f.click(f.at(10.1, kRow), 0, 2);
+    // Add chord here… inside its cell.
+    f.rightClick(f.at(10.1, kRow));
+    f.pickRow("Add chord here\u2026");
     REQUIRE(f.root->find("chord-field"));
     CHECK(f.root->find("chord-field")->valueText().empty());
     f.submit("G7");
     CHECK(chords() == Chords{{4, "Dm7"}, {10, "G7"}});  // on the grid
     CHECK(f.history() == ++n);
     // Tab writes the chord and moves the field to the next bar.
-    f.click(f.at(16.1, kRow), 0, 2);
+    f.rightClick(f.at(16.1, 98));  // the marker row
+    f.pickRow("Add chord here\u2026");
     f.root->frame(false);
     f.root->text("C");
     f.root->key(SDLK_TAB);
@@ -668,7 +830,8 @@ TEST_CASE("ruler: the chord row shows with the first chord; its cells edit, move
     CHECK(chords() == Chords{{4, "Dm7"}, {10, "G7"}, {16, "C"}, {20, "F"}});  // bar 6
     CHECK(f.history() == (n += 2));
     // A symbol the grammar refuses: its message, and the field stays.
-    f.click(f.at(18.1, kRow), 0, 2);
+    f.rightClick(f.at(18.1, 98));
+    f.pickRow("Add chord here\u2026");
     f.root->frame(false);
     f.root->text("H7");
     f.root->key(SDLK_RETURN);
@@ -685,7 +848,8 @@ TEST_CASE("ruler: the chord row shows with the first chord; its cells edit, move
     // (at its beat) and the other creation rows.
     rightClick(f.at(4.2, kRow));
     CHECK(menuRows() == std::vector<std::string>{"Edit chord\u2026", "Delete chord", "",
-                                                 "Key change here\u2026", "Add region here\u2026",
+                                                 "Key change here\u2026", "Tempo change here\u2026",
+                                                 "Meter change here\u2026", "Add region here\u2026",
                                                  "Add marker here\u2026"});
     pick(1);
     CHECK(chords() == Chords{{12, "G7"}, {16, "C"}, {20, "F"}});
@@ -693,7 +857,8 @@ TEST_CASE("ruler: the chord row shows with the first chord; its cells edit, move
     // Inside a cell, away from its name: Add chord here…, No chord from here.
     rightClick(f.at(13.5, kRow));
     CHECK(menuRows() == std::vector<std::string>{"Add chord here\u2026", "No chord from here",
-                                                 "Key change here\u2026", "Add region here\u2026",
+                                                 "Key change here\u2026", "Tempo change here\u2026",
+                                                 "Meter change here\u2026", "Add region here\u2026",
                                                  "Add marker here\u2026"});
     pick(1);
     CHECK(chords() == Chords{{12, "G7"}, {13.5, ""}, {16, "C"}, {20, "F"}});
@@ -765,19 +930,31 @@ TEST_CASE("ruler: a right-click deletes a tempo change, a meter change, a region
     f.exec("marker.add", json::parse(R"({"pos": 4, "name": "Verse"})").value());
     f.exec("region.add", json::parse(R"({"start": 8, "end": 12, "name": "Hook"})").value());
     auto n = f.history();
-    // The tempo half of the tempo row.
+    // The tempo half of the tempo row: Edit tempo…, Delete tempo change.
     rightClick(f.at(16.2, 41));
-    pick(0);
+    CHECK(f.menuRows() == std::vector<std::string>{
+                              "Edit tempo\u2026", "Delete tempo change", "", "Add chord here\u2026",
+                              "Key change here\u2026", "Meter change here\u2026",
+                              "Add region here\u2026", "Add marker here\u2026"});
+    pick(1);
     CHECK(f.app->head().timeMap->tempo().size() == 1);
     CHECK(f.history() == ++n);
     rightClick(f.at(0.2, 41));  // the first point stays (its item is disabled)
-    pick(0);
+    pick(1);
     CHECK(f.app->head().timeMap->tempo().size() == 1);
     CHECK(f.history() == n);
     f.root->closePopups();
+    // Edit tempo… opens its BPM field.
+    rightClick(f.at(0.2, 41));
+    pick(0);
+    REQUIRE(f.root->find("ruler-bpm"));
+    CHECK(f.root->find("ruler-bpm")->valueText() == "120.0");
+    f.submit("128");
+    CHECK(f.app->head().timeMap->tempo()[0].bpm == 128);
+    CHECK(f.history() == ++n);
     // The meter half.
     rightClick(f.at(8.2, 55));
-    pick(0);
+    pick(1);
     CHECK(f.app->head().timeMap->meter().size() == 1);
     CHECK(f.history() == ++n);
     // Regions and markers: Rename…, Delete.
@@ -1014,10 +1191,10 @@ TEST_CASE("ruler: a section's menu captures it as a launcher scene; a refusal sa
     f.exec("region.add", json::parse(R"({"start": 8, "end": 12, "name": "Gap"})").value());
     // An empty section refuses, and says so.
     rightClick(f.at(10, 64));
-    CHECK(menuRows() == std::vector<std::string>{"Rename region…", "Delete region",
-                                                 "Capture as scene", "", "Add chord here…",
-                                                 "Key change here…", "Add region here…",
-                                                 "Add marker here…"});
+    CHECK(menuRows() ==
+          std::vector<std::string>{"Rename region…", "Delete region", "Capture as scene", "",
+                                   "Add chord here…", "Key change here…", "Tempo change here…",
+                                   "Meter change here…", "Add region here…", "Add marker here…"});
     pick(2);
     REQUIRE(f.errors.size() == 1);
     CHECK(f.errors[0].code == "scene.capture.empty");
@@ -1079,8 +1256,9 @@ TEST_CASE("ruler: a right-click anywhere below the time row adds a chord, key, r
         f.pointer(Pointer::Up, p);
         f.sync();
     };
-    const std::vector<std::string> create{"Add chord here…", "Key change here…", "Add region here…",
-                                          "Add marker here…"};
+    const std::vector<std::string> create{"Add chord here…",    "Key change here…",
+                                          "Tempo change here…", "Meter change here…",
+                                          "Add region here…",   "Add marker here…"};
     // Without the chord row: empty space in the tempo half (41), the meter
     // half (55), the region row (64) and the marker row (78).
     REQUIRE_FALSE(f.view->chordRowShown());
@@ -1150,14 +1328,15 @@ TEST_CASE("ruler: a right-click anywhere below the time row adds a chord, key, r
     CHECK(f.history() == ++n);
     // On a region or a marker: its own rows first, then the creation rows.
     rightClick(f.at(17.3, 64));
-    CHECK(menuRows() == std::vector<std::string>{"Rename region…", "Delete region",
-                                                 "Capture as scene", "", "Add chord here…",
-                                                 "Key change here…", "Add region here…",
-                                                 "Add marker here…"});
+    CHECK(menuRows() ==
+          std::vector<std::string>{"Rename region…", "Delete region", "Capture as scene", "",
+                                   "Add chord here…", "Key change here…", "Tempo change here…",
+                                   "Meter change here…", "Add region here…", "Add marker here…"});
     f.root->closePopups();
     rightClick(f.at(10.1, 78));
     CHECK(menuRows() == std::vector<std::string>{"Rename marker…", "Delete marker", "",
                                                  "Add chord here…", "Key change here…",
+                                                 "Tempo change here…", "Meter change here…",
                                                  "Add region here…", "Add marker here…"});
     pick("Delete marker");
     CHECK(f.app->head().markers.size() == 1);
@@ -1193,6 +1372,69 @@ TEST_CASE("ruler: a right-click anywhere below the time row adds a chord, key, r
         key = key || (e.value->type == model::ContextType::Key && e.value->beat == 2.0 &&
                       e.value->tonic == "D");
     CHECK(key);
+    CHECK(f.history() == ++n);
+    CHECK(f.errors.empty());
+}
+
+TEST_CASE("ruler: the menu adds tempo and meter changes from any row below the time row") {
+    RulerFixture f;
+    auto n = f.history();
+    // Tempo change here… from the region row: at the grid beat, the tempo there.
+    f.rightClick(f.at(6.1, 64));
+    f.pickRow("Tempo change here…");
+    REQUIRE(f.root->find("ruler-bpm"));
+    CHECK(f.root->find("ruler-bpm")->valueText() == "120.0");
+    f.submit("96");
+    REQUIRE(f.app->head().timeMap->tempo().size() == 2);
+    CHECK(f.app->head().timeMap->tempo()[1].beat == 6);
+    CHECK(f.app->head().timeMap->tempo()[1].bpm == 96);
+    CHECK(f.history() == ++n);
+    // Meter change here… from the marker row: at the bar under the pointer.
+    f.rightClick(f.at(13.0, 78));
+    f.pickRow("Meter change here…");
+    REQUIRE(f.root->find("ruler-meter"));
+    f.submit("6/8");
+    REQUIRE(f.app->head().timeMap->meter().size() == 2);
+    CHECK(f.app->head().timeMap->meter()[1].bar == 4);  // beats 12..16
+    CHECK(f.app->head().timeMap->meter()[1].numerator == 6);
+    CHECK(f.history() == ++n);
+    CHECK(f.errors.empty());
+}
+
+TEST_CASE("ruler: a double-click in a chord ends it there; its whole cell drags it") {
+    RulerFixture f;
+    using Chords = std::map<double, std::string>;
+    f.exec("chord.set", json::parse(R"({"at": 4, "symbol": "Am7"})").value());
+    f.exec("chord.set", json::parse(R"({"at": 12, "symbol": "G7"})").value());
+    constexpr float kRow = 81;  // the chord row: 72 to 90
+    auto n = f.history();
+    // Past its start: No chord from here, at the grid beat; no field.
+    f.click(f.at(9.1, kRow), 0, 2);
+    CHECK_FALSE(f.root->popupOpen());
+    CHECK(f.chords() == Chords{{4, "Am7"}, {9, ""}, {12, "G7"}});
+    CHECK(f.history() == ++n);
+    CHECK(f.commands.back() == "chord.set");
+    // On its start (on the grid): the chord stays.
+    f.click(f.at(4.05, kRow), 0, 2);
+    CHECK_FALSE(f.root->popupOpen());
+    CHECK(f.chords() == Chords{{4, "Am7"}, {9, ""}, {12, "G7"}});
+    CHECK(f.history() == n);
+    // After the cut, in the gap: nothing is added.
+    f.click(f.at(10.6, kRow), 0, 2);
+    CHECK(f.chords() == Chords{{4, "Am7"}, {9, ""}, {12, "G7"}});
+    CHECK(f.history() == n);
+    // A press in the middle of a cell drags the chord by the pointer's
+    // travel, not to the pointer: Am7 from 4 by 1.5 beats.
+    f.drag(f.at(7.2, kRow), f.at(8.7, kRow));
+    CHECK(f.chords() == Chords{{5.5, "Am7"}, {9, ""}, {12, "G7"}});
+    CHECK(f.history() == ++n);
+    // Alt: a copy lands, the chord stays.
+    f.drag(f.at(14.3, kRow), f.at(16.3, kRow), ui::kAlt);
+    CHECK(f.chords() == Chords{{5.5, "Am7"}, {9, ""}, {12, "G7"}, {14, "G7"}});
+    CHECK(f.history() == ++n);
+    // The no-chord tick drags its cut-off point.
+    f.drag(f.at(9.0, kRow), f.at(10.0, kRow));
+    CHECK(f.chords() == Chords{{5.5, "Am7"}, {10, ""}, {12, "G7"}, {14, "G7"}});
     CHECK(f.history() == ++n);
     CHECK(f.errors.empty());
 }

@@ -633,16 +633,21 @@ Enter: "Eb major", "C# minor", "F dorian". The scales are major, minor,
 harmonic minor, melodic minor, the modes (dorian, phrygian, lydian,
 mixolydian, locrian), major and minor pentatonic, blues and chromatic.
 Double-click a key change to edit it, drag it to move it, or right-click it
-to delete it.
+to delete it. Tempo and time signature changes work the same way: right-click
+anywhere in the rows under the time row and choose **Tempo change here…** or
+**Meter change here…**; double-click one (or right-click it and choose
+**Edit tempo…** or **Edit meter…**) to change it, and drag it to move it.
+The first tempo and bar 1's time signature stay where they are.
 
 Chords have a row of their own in the ruler, under the regions. It appears
-when the song has its first chord; to start one, choose **View > Chord row**,
-then double-click in the row and type a chord as you would write it in
-notation, such as "Am7", "Bbmaj7", "F#7#9" or "C/E", and press Enter. Press
-Tab instead of Enter to go on to the next bar. Each chord lasts until the
-next one. Double-click a chord's name to change it, drag it to move it (with
-Alt, to copy it), and right-click it to delete it. Right-click inside a chord and choose **No chord
-from here** to end it early.
+when the song has its first chord (**View > Chord row** shows it before that).
+To start one, right-click in the ruler and choose **Add chord here…**, then type a chord as
+you would write it in notation, such as "Am7", "Bbmaj7", "F#7#9" or "C/E", and
+press Enter. Press Tab instead of Enter to go on to the next bar. Each chord
+lasts until the next one. Right-click a chord's name to change or delete it,
+and drag it from anywhere in its box to move it (with Alt, to copy it).
+Double-click inside a chord to end it there, or right-click inside it and
+choose **No chord from here**.
 
 Agents read and write the same thing. `context.get` returns the key and chords
 of a range as a lead sheet (one line per bar, such as `3: {Fm7}:h {G7}:h`),
@@ -674,8 +679,7 @@ fuller the higher its velocity. The strip along its top numbers the song's
 bars, as the arrangement's ruler does, so you can see where in the song the
 part plays, and under the numbers it names the song's chords over the part
 (see [The song's key and chords](#the-songs-key-and-chords)). Double-click a
-chord there to change it, or double-click between chords to add one, as in
-the ruler. When the song
+chord there to change it, or double-click between chords to add one. When the song
 has a key, the rows of the notes outside its scale are drawn darker, and
 note names are spelled for the key and chord where each note starts
 (B-flat, not A-sharp, in F major; G-sharp under an E chord). With

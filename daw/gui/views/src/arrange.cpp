@@ -132,6 +132,8 @@ class Ruler : public ui::Node {
             case Drag::Marker:
             case Drag::Chord:
             case Drag::Key:
+            case Drag::Tempo:
+            case Drag::Meter:
                 return moved_ ? ui::Cursor::Move : ui::Cursor::Arrow;
             case Drag::LoopNew:
                 return ui::Cursor::Arrow;
@@ -328,21 +330,30 @@ class Ruler : public ui::Node {
             lastTimeW = w;
         }
 
-        // Tempo points and meter changes as flags.
+        // Tempo points and meter changes as flags; one being dragged is drawn
+        // in the focus colour where it would land.
+        const bool tempoGhost = drag_ == Drag::Tempo && moved_;
         for (const time::TempoPoint& p : tm.tempo()) {
-            const float x = view_.xAt(tm.secondsAt(p.beat));
+            const bool ghost = tempoGhost && p.beat == originalStart_;
+            const float x = view_.xAt(tm.secondsAt(ghost ? draftStart_ : p.beat));
             if (x < x0 - 1 || x > x1) continue;
-            c.fillRect({x, tempoRow.y + 1, 1, tempoRow.h / 2.0f}, t.color("buss"));
+            const ui::Color col = t.color(ghost ? "focus" : "buss");
+            c.fillRect({x, tempoRow.y + 1, 1, tempoRow.h / 2.0f}, col);
             c.text({x + 3, tempoRow.y, 54, tempoRow.h / 2.0f}, formatBpm(p.bpm), ui::Font::Mono,
-                   t.type("caption"), t.color("buss"), ui::kLeft | ui::kMiddle);
+                   t.type("caption"), col, ui::kLeft | ui::kMiddle);
         }
+        const bool meterGhost = drag_ == Drag::Meter && moved_;
         for (const time::MeterChange& m : tm.meter()) {
-            const float x = view_.xAt(tm.secondsAt(tm.beatOfBar(m.bar)));
+            const bool ghost = meterGhost && m.bar == static_cast<int>(originalStart_);
+            const double beat =
+                ghost ? meterRest().beatOfBar(static_cast<int>(draftStart_)) : tm.beatOfBar(m.bar);
+            const float x = view_.xAt(tm.secondsAt(beat));
             if (x < x0 - 1 || x > x1) continue;
             const float y = tempoRow.y + tempoRow.h / 2.0f;
-            c.fillRect({x, y, 1, tempoRow.h / 2.0f - 1}, t.color("master"));
+            const ui::Color col = t.color(ghost ? "focus" : "master");
+            c.fillRect({x, y, 1, tempoRow.h / 2.0f - 1}, col);
             c.text({x + 3, y, 54, tempoRow.h / 2.0f}, meterText(m), ui::Font::Mono,
-                   t.type("caption"), t.color("master"), ui::kLeft | ui::kMiddle);
+                   t.type("caption"), col, ui::kLeft | ui::kMiddle);
         }
         paintKeys(c, tempoRow);
         paintKeyGhost(c, tempoRow);
@@ -502,8 +513,10 @@ class Ruler : public ui::Node {
     // land.
     struct ChordCell {
         double beat = 0;
+        double end = 0;      // the beat its cell ends at (the next chord point)
         std::string symbol;  // "" for no chord
-        ui::Rect label;      // what a press on it hits: its start and its name
+        ui::Rect label;      // its start and its name (the menu's Edit chord…)
+        ui::Rect box;        // what a press on it hits: the whole cell, or a no-chord tick
     };
     std::vector<ChordCell> chordCells;  // the last paint's, left to right
     void paintChords(ui::Canvas& c, const ui::Rect& row) {
@@ -537,10 +550,12 @@ class Ruler : public ui::Node {
                               : projectEnd > shown[i].beat ? view_.xAt(tm.secondsAt(projectEnd))
                                                            : x1 + 2;
             const model::ContextPoint& p = *shown[i].point;
+            const double endBeat = i + 1 < shown.size() ? shown[i + 1].beat : 1e300;
             const float alpha = shown[i].ghost ? 0.6f : 1.0f;
             if (p.symbol.empty()) {  // no chord from here
                 c.fillRect({x, row.y + 4, 1, row.h - 8}, t.color("ink-faint").withAlpha(alpha));
-                chordCells.push_back({shown[i].beat, {}, {x - 4, row.y, 8, row.h}});
+                const ui::Rect tick{x - 4, row.y, 8, row.h};
+                chordCells.push_back({shown[i].beat, endBeat, {}, tick, tick});
                 continue;
             }
             const ui::Rect cell{x + 1, row.y + 2, std::max(0.0f, end - x - 2), row.h - 4};
@@ -567,13 +582,17 @@ class Ruler : public ui::Node {
             }
             chordCells.push_back(
                 {shown[i].beat,
+                 endBeat,
                  p.symbol,
-                 {x - 4, row.y, std::min(w + 12, std::max(8.0f, end - x)) + 4, row.h}});
+                 {x - 4, row.y, std::min(w + 12, std::max(8.0f, end - x)) + 4, row.h},
+                 {x - 4, row.y, std::max(8.0f, end - x + 3), row.h}});
         }
     }
+    // The chord whose box is under `p`; where boxes meet, the later one (a
+    // chord's start, a no-chord tick) wins over the one before's tail.
     const ChordCell* chordAt(ui::Point p) const {
-        for (const ChordCell& cell : chordCells)
-            if (cell.label.contains(p)) return &cell;
+        for (auto it = chordCells.rbegin(); it != chordCells.rend(); ++it)
+            if (it->box.contains(p)) return &*it;
         return nullptr;
     }
     // The chord field (views/chord_field.h) for the chord point at `beat`.
@@ -601,7 +620,9 @@ class Ruler : public ui::Node {
         RegionLeft,
         RegionRight,
         Chord,
-        Key
+        Key,
+        Tempo,
+        Meter
     };
     bool isLoop() const {
         return drag_ == Drag::LoopNew || drag_ == Drag::LoopMove || drag_ == Drag::LoopLeft ||
@@ -641,8 +662,8 @@ class Ruler : public ui::Node {
     // A right-click in the loop and punch rows: the ranges' menu. Anywhere in
     // the rows below them (tempo and key, region, chord, marker): the menu of
     // what is under the pointer (a tempo point, meter or key change, chord,
-    // region or marker: Delete; Rename for regions and markers), then, under a
-    // rule, what can start there: a chord, a key change, a region, a marker
+    // region or marker: Edit or Rename, Delete), then, under a rule, what can
+    // start there: a chord, a key, tempo or meter change, a region, a marker
     // (gui.md §4.3). The first tempo point and bar 1's meter stay.
     bool contextMenu(ui::Point at) {
         if (!root()) return true;
@@ -663,7 +684,7 @@ class Ruler : public ui::Node {
         // offers (Change key… on a key flag, Edit chord… on a chord's name).
         // On a chord's name a key change starts at its beat; inside a chord's
         // cell, the chord can end where the pointer is (No chord from here).
-        bool onKey = false, onChord = false;
+        bool onKey = false, onChord = false, onTempo = false, onMeter = false;
         std::optional<double> keyBeat, unchordAt;
         // The loop (bars) and punch (time) rows.
         if (y < tempoTop) {
@@ -693,20 +714,14 @@ class Ruler : public ui::Node {
                 le > ls || pe > ps);
         }
         if (y >= tempoTop && y < tempoTop + rows.tempo / 2.0f) {
-            const time::TempoPoint* hit = nullptr;
-            float distance = 1e9f;
-            for (const auto& p : tm.tempo()) {
-                const float x = view_.xAt(tm.secondsAt(p.beat));
-                const float d = std::abs(at.x - x);
-                if (at.x >= x - 5 && at.x <= x + 57 && d < distance) {
-                    hit = &p;
-                    distance = d;
-                }
-            }
-            if (hit)
+            if (const time::TempoPoint* hit = tempoAt(at.x)) {
+                onTempo = true;
+                add("Edit tempo\u2026",
+                    [this, beat = hit->beat, bpm = hit->bpm, at] { bpmField(beat, bpm, at); });
                 add(
                     "Delete tempo change", [this, beat = hit->beat] { removeTempo(beat); },
                     hit->beat > 0);
+            }
         } else if (y >= tempoTop && y < tempoTop + rows.tempo) {
             // The meter half: a key change's flag, else a meter change's; and a
             // key change can start at the beat under the pointer.
@@ -721,18 +736,17 @@ class Ruler : public ui::Node {
                     execute("key.remove", std::move(args));
                 });
             }
-            for (const time::MeterChange& m : tm.meter()) {
-                const float x = view_.xAt(tm.secondsAt(tm.beatOfBar(m.bar)));
-                if (key || at.x < x - 5 || at.x > x + 40) continue;
+            if (const time::MeterChange* m = key ? nullptr : meterAtX(at.x)) {
+                onMeter = true;
+                add("Edit meter\u2026", [this, bar = m->bar, at] { meterField(bar, at); });
                 add(
                     "Delete meter change",
-                    [this, bar = m.bar] {
+                    [this, bar = m->bar] {
                         json::Value args = json::Value::object();
                         args["bar"] = static_cast<std::int64_t>(bar);
                         execute("timesig.remove", std::move(args));
                     },
-                    m.bar > 1);
-                break;
+                    m->bar > 1);
             }
         } else if (y >= rows.chordTop() && y < rows.markerTop()) {
             // The chord row: the chord under the pointer (its cell runs to the
@@ -824,6 +838,14 @@ class Ruler : public ui::Node {
                 add("Key change here\u2026", [this, beat = keyBeat.value_or(beat), at] {
                     keyField(beat, keyTextAt(beat), at);
                 });
+            if (!onTempo)
+                add("Tempo change here\u2026",
+                    [this, beat, at] { bpmField(beat, view_.session().timeMap->bpmAt(beat), at); });
+            if (!onMeter)
+                add("Meter change here\u2026",
+                    [this, bar = tm.barBeat(tm.beatAt(std::max(0.0, view_.timeAt(at.x)))).bar, at] {
+                        meterField(bar, at);
+                    });
             add("Add region here\u2026", [this, x = at.x, at] { regionField(x, at); });
             add("Add marker here\u2026", [this, beat, at] { markerField(beat, at); });
         }
@@ -986,6 +1008,140 @@ class Ruler : public ui::Node {
         args["points"] = std::move(points);
         return execute("tempo.set", std::move(args));
     }
+    // The tempo point whose flag is under `x` (the closest one), if any.
+    const time::TempoPoint* tempoAt(float x) const {
+        const auto& tm = *view_.session().timeMap;
+        const time::TempoPoint* hit = nullptr;
+        float distance = 1e9f;
+        for (const auto& p : tm.tempo()) {
+            const float px = view_.xAt(tm.secondsAt(p.beat));
+            const float d = std::abs(x - px);
+            if (x >= px - 5 && x <= px + 57 && d < distance) {
+                hit = &p;
+                distance = d;
+            }
+        }
+        return hit;
+    }
+    // The meter change whose flag is under `x`, if any.
+    const time::MeterChange* meterAtX(float x) const {
+        const auto& tm = *view_.session().timeMap;
+        for (const time::MeterChange& m : tm.meter()) {
+            const float mx = view_.xAt(tm.secondsAt(tm.beatOfBar(m.bar)));
+            if (x >= mx - 5 && x <= mx + 40) return &m;
+        }
+        return nullptr;
+    }
+    // The BPM field: a number into tempo() at `beat`.
+    void bpmField(double beat, double bpm, ui::Point at) {
+        if (!root()) return;
+        auto field = std::make_unique<ui::TextField>("ruler-bpm", json::formatDouble(bpm));
+        field->layout.width = ui::SizeRule::fixed(140);
+        field->selectAll();
+        field->onSubmit = [this, beat](const std::string& text) {
+            char* end = nullptr;
+            const double typed = std::strtod(text.c_str(), &end);
+            while (end && std::isspace(static_cast<unsigned char>(*end))) ++end;
+            if (end == text.c_str() || (end && *end) || !std::isfinite(typed) || typed < 1 ||
+                typed > 1000) {
+                if (callbacks.onError)
+                    callbacks.onError(Error("tempo.bpm", "BPM must be between 1 and 1000", "/bpm",
+                                            "enter a number"));
+                return;
+            }
+            if (tempo(beat, typed)) root()->closePopup();
+        };
+        root()->openPopup(std::move(field), {at.x, at.y, 1, 1});
+    }
+    // The meter field: "3/4" into timesig.set at `bar`, prefilled with the
+    // meter in effect there.
+    void meterField(int bar, ui::Point at) {
+        if (!root()) return;
+        const time::MeterChange now = view_.session().timeMap->meterAt(bar);
+        auto field = std::make_unique<ui::TextField>("ruler-meter", meterText(now));
+        field->layout.width = ui::SizeRule::fixed(100);
+        field->selectAll();
+        field->onSubmit = [this, bar](const std::string& text) {
+            json::Value args = json::Value::object();
+            args["bar"] = static_cast<std::int64_t>(bar);
+            args["meter"] = text;
+            if (execute("timesig.set", std::move(args))) root()->closePopup();
+        };
+        root()->openPopup(std::move(field), {at.x, at.y, 1, 1});
+    }
+    // The tempo point at `from` moved to `to`, keeping its BPM and shape: one
+    // tempo.set (a point already at `to` gives way).
+    bool moveTempo(double from, double to) {
+        const auto& points = view_.session().timeMap->tempo();
+        const auto moved =
+            std::find_if(points.begin(), points.end(),
+                         [from](const time::TempoPoint& p) { return p.beat == from; });
+        if (moved == points.end() || from <= 0 || to <= 0 || from == to) return false;
+        std::vector<time::TempoPoint> next;
+        for (const auto& p : points)
+            if (p.beat != from && p.beat != to) next.push_back(p);
+        time::TempoPoint placed = *moved;
+        placed.beat = to;
+        next.insert(
+            std::upper_bound(next.begin(), next.end(), to,
+                             [](double b, const time::TempoPoint& p) { return b < p.beat; }),
+            placed);
+        json::Value list = json::Value::array();
+        for (const auto& p : next) {
+            json::Value point = json::Value::object();
+            point["beat"] = p.beat;
+            point["bpm"] = p.bpm;
+            point["ramp"] = p.shape == time::TempoShape::Ramp;
+            list.push_back(std::move(point));
+        }
+        json::Value args = json::Value::object();
+        args["points"] = std::move(list);
+        return execute("tempo.set", std::move(args));
+    }
+    // The map without the meter change being dragged: where its bar lines
+    // fall is where the change can land.
+    time::TimeMap meterRest() const {
+        const auto& tm = *view_.session().timeMap;
+        std::vector<time::MeterChange> rest;
+        for (const auto& m : tm.meter())
+            if (m.bar != static_cast<int>(originalStart_)) rest.push_back(m);
+        auto map = time::TimeMap::create(tm.tempo(), std::move(rest));
+        return map ? std::move(*map) : tm;
+    }
+    // The bar line nearest `x` in that map, from bar 2 on.
+    int meterBarAt(float x) const {
+        const time::TimeMap rest = meterRest();
+        const double beat = rest.beatAt(std::max(0.0, view_.timeAt(x)));
+        int bar = rest.barBeat(beat).bar;
+        if (beat - rest.beatOfBar(bar) > (rest.beatOfBar(bar + 1) - rest.beatOfBar(bar)) / 2) ++bar;
+        return std::max(2, bar);
+    }
+    // The meter change at bar `from` moved to bar `to`: timesig.remove and
+    // timesig.set in one batch, one undo step (a change at `to` gives way).
+    bool moveMeter(int from, int to) {
+        const auto& tm = *view_.session().timeMap;
+        const auto& meters = tm.meter();
+        const auto moved =
+            std::find_if(meters.begin(), meters.end(),
+                         [from](const time::MeterChange& m) { return m.bar == from; });
+        if (moved == meters.end() || from <= 1 || to <= 1 || from == to) return false;
+        json::Value remove = json::Value::object();
+        remove["command"] = "timesig.remove";
+        remove["args"] = json::Value::object();
+        remove["args"]["bar"] = static_cast<std::int64_t>(from);
+        json::Value set = json::Value::object();
+        set["command"] = "timesig.set";
+        set["args"] = json::Value::object();
+        set["args"]["bar"] = static_cast<std::int64_t>(to);
+        set["args"]["meter"] = meterText(*moved);
+        json::Value steps = json::Value::array();
+        steps.push_back(std::move(remove));
+        steps.push_back(std::move(set));
+        json::Value args = json::Value::object();
+        args["label"] = "Move meter change";
+        args["steps"] = std::move(steps);
+        return execute("batch", std::move(args));
+    }
     ArrangeView& view_;
     Drag drag_ = Drag::None;
     model::Id id_{};
@@ -1053,90 +1209,58 @@ bool Ruler::handle(const ui::PointerEvent& e) {
             drag_ = Drag::Key;
         } else if (y < rows.regionTop() && y >= rows.tempoTop() + rows.tempo / 2.0f) {
             // The meter half: a double-click edits the key change or the meter
-            // change under the pointer, or starts a meter change at the bar
-            // under it (timesig.set).
-            if (e.clicks != 2 || !root()) return true;
-            if (const KeyFlag* key = keyFlagAt(e.pos)) {
-                keyField(key->beat, key->text, e.pos);
+            // change under the pointer; a drag moves a meter change after bar
+            // 1's to another bar. New ones start from the menu.
+            const time::MeterChange* meter = meterAtX(e.pos.x);
+            if (e.clicks == 1) {
+                if (meter && meter->bar > 1) {
+                    originalStart_ = originalEnd_ = meter->bar;
+                    drag_ = Drag::Meter;
+                }
+            } else if (e.clicks == 2) {
+                if (const KeyFlag* key = keyFlagAt(e.pos))
+                    keyField(key->beat, key->text, e.pos);
+                else if (meter)
+                    meterField(meter->bar, e.pos);
                 return true;
             }
-            int bar = tm.barBeat(std::max(0.0, tm.beatAt(view_.timeAt(e.pos.x)))).bar;
-            for (const time::MeterChange& m : tm.meter()) {
-                const float x = view_.xAt(tm.secondsAt(tm.beatOfBar(m.bar)));
-                if (e.pos.x >= x - 5 && e.pos.x <= x + 40) bar = m.bar;
-            }
-            const time::MeterChange now = tm.meterAt(bar);
-            auto field =
-                std::make_unique<ui::TextField>("ruler-meter", std::to_string(now.numerator) + "/" +
-                                                                   std::to_string(now.denominator));
-            field->layout.width = ui::SizeRule::fixed(100);
-            field->selectAll();
-            field->onSubmit = [this, bar](const std::string& text) {
-                json::Value args = json::Value::object();
-                args["bar"] = static_cast<std::int64_t>(bar);
-                args["meter"] = text;
-                if (execute("timesig.set", std::move(args))) root()->closePopup();
-            };
-            root()->openPopup(std::move(field), {e.pos.x, e.pos.y, 1, 1});
-            return true;
         } else if (y < rows.regionTop()) {
-            const bool toggleRamp = e.clicks == 1 && view_.gestures().mouse.behaviour(
-                                                         "ruler.tempo", e.mods) == "toggle_ramp";
-            if (e.clicks != 2 && !toggleRamp) return true;
-            const time::TempoPoint* hit = nullptr;
-            float distance = 1e9f;
-            for (const auto& p : tm.tempo()) {
-                const float x = view_.xAt(tm.secondsAt(p.beat));
-                const float d = std::abs(e.pos.x - x);
-                if (e.pos.x >= x - 5 && e.pos.x <= x + 57 && d < distance) {
-                    hit = &p;
-                    distance = d;
-                }
-            }
-            if (toggleRamp) {  // Alt+click: the point steps or ramps to the next one
+            // The tempo half: a double-click edits the point under the
+            // pointer, Alt+click toggles its ramp, a drag moves one after the
+            // first to another beat. New ones start from the menu.
+            const time::TempoPoint* hit = tempoAt(e.pos.x);
+            if (e.clicks == 1 &&
+                view_.gestures().mouse.behaviour("ruler.tempo", e.mods) == "toggle_ramp") {
                 if (hit) setRamp(hit->beat, hit->shape != time::TempoShape::Ramp);
                 return true;
             }
-            if (hit) {
-                if (!root()) return true;
-                auto field =
-                    std::make_unique<ui::TextField>("ruler-bpm", json::formatDouble(hit->bpm));
-                field->layout.width = ui::SizeRule::fixed(140);
-                field->selectAll();
-                field->onSubmit = [this, beat = hit->beat](const std::string& text) {
-                    char* end = nullptr;
-                    const double bpm = std::strtod(text.c_str(), &end);
-                    while (end && std::isspace(static_cast<unsigned char>(*end))) ++end;
-                    if (end == text.c_str() || (end && *end) || !std::isfinite(bpm) || bpm < 1 ||
-                        bpm > 1000) {
-                        if (callbacks.onError)
-                            callbacks.onError(Error("tempo.bpm", "BPM must be between 1 and 1000",
-                                                    "/bpm", "enter a number"));
-                        return;
-                    }
-                    if (tempo(beat, bpm)) root()->closePopup();
-                };
-                root()->openPopup(std::move(field), {e.pos.x, e.pos.y, 1, 1});
+            if (e.clicks == 2) {
+                if (hit) bpmField(hit->beat, hit->bpm, e.pos);
                 return true;
             }
-            const double beat = position(e.pos.x, free);
-            tempo(beat, tm.bpmAt(beat));
-            return true;
+            if (e.clicks == 1 && hit && hit->beat > 0) {
+                originalStart_ = originalEnd_ = hit->beat;
+                drag_ = Drag::Tempo;
+            }
         } else if (y >= rows.chordTop() && y < rows.markerTop()) {
-            // A chord's start or name: a double-click edits it, a drag moves it;
-            // a double-click elsewhere starts a chord at the grid beat there.
+            // A chord's cell or a no-chord tick: a drag moves it (Alt: a copy);
+            // a double-click inside a chord past its start ends it there (No
+            // chord from here). Chords start, and are edited, from the menu.
             if (const ChordCell* cell = chordAt(e.pos)) {
                 if (e.clicks == 2) {
-                    chordField(cell->beat, e.pos);
+                    const double beat = gridBeat(e.pos.x);
+                    if (!cell->symbol.empty() && beat > cell->beat && beat < cell->end) {
+                        json::Value args = json::Value::object();
+                        args["at"] = beat;
+                        args["symbol"] = "";
+                        execute("chord.set", std::move(args));
+                    }
                     return true;
                 }
                 originalStart_ = originalEnd_ = cell->beat;
                 drag_ = Drag::Chord;
                 copy_ = (e.mods & ui::kAlt) != 0;
                 copySymbol_ = cell->symbol;
-            } else if (e.clicks == 2) {
-                chordField(gridBeat(e.pos.x), e.pos);
-                return true;
             }
         } else if (y < rows.chordTop()) {
             for (const auto& entry : s.regions) {
@@ -1219,6 +1343,13 @@ bool Ruler::handle(const ui::PointerEvent& e) {
                 draftStart_ = std::min(at, originalEnd_ - std::min(1e-6, originalEnd_ / 2));
             } else if (drag_ == Drag::RegionRight) {
                 draftEnd_ = std::max(at, originalStart_ + 1e-6);
+            } else if (drag_ == Drag::Meter) {  // whole bars, after bar 1
+                draftStart_ = draftEnd_ = meterBarAt(e.pos.x);
+            } else if (drag_ == Drag::Tempo) {  // after the first point, never onto it
+                const double grid = view_.gestures().gridBeats();
+                double beat = originalStart_ + raw;
+                if (!free) beat = std::round(beat / grid) * grid;
+                draftStart_ = draftEnd_ = beat > 0 ? beat : grid;
             } else {
                 const auto& tm = *view_.session().timeMap;
                 double start = std::max(0.0, originalStart_ + raw);
@@ -1263,6 +1394,10 @@ bool Ruler::handle(const ui::PointerEvent& e) {
                     args["to"] = draftStart_;
                 }
                 execute("chord.set", std::move(args));
+            } else if (moved_ && drag_ == Drag::Tempo && draftStart_ != originalStart_) {
+                moveTempo(originalStart_, draftStart_);
+            } else if (moved_ && drag_ == Drag::Meter && draftStart_ != originalStart_) {
+                moveMeter(static_cast<int>(originalStart_), static_cast<int>(draftStart_));
             } else if (moved_ && drag_ == Drag::Key && draftStart_ != originalStart_) {
                 args["at"] = originalStart_;
                 args["to"] = draftStart_;
