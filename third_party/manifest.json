@@ -26,6 +26,17 @@
       "linkage": "tests"
     },
     {
+      "name": "airwindows-everyconsole",
+      "dir": "airwindows-everyconsole",
+      "license": "MIT",
+      "license_file": "airwindows-everyconsole/LICENSE",
+      "version": "EveryConsole, Console6Channel/Buss, PurestConsole3Channel/Buss",
+      "source": "https://github.com/airwindows/airwindows",
+      "commit": "3db867bb543dc19a334e77736873a3010e7ffa97",
+      "purpose": "Airwindows EveryConsole, Console 6 and PurestConsole 3 stereo reference null tests for libs/everyconsole",
+      "linkage": "tests"
+    },
+    {
       "name": "clap",
       "dir": "clap",
       "license": "MIT",

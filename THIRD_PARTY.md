@@ -27,6 +27,7 @@ declaration and maintainer approval; AGPL is forbidden. LGPL/MPL need the mainta
 | clap | MIT | 1.2.10 / `195b42a` | CLAP plugin ABI headers for hosting and for the stock plugins | headers |
 | doctest | MIT | 2.5.3 / `2d0a935` | Unit-test framework; tests only, never shipped | tests |
 | airwindows-console9 | MIT, © 2018 Chris Johnson | `d22a25b7f7c0c8c05e9f3ae480e7f1da9769f49d` | Airwindows Console 9 Channel/Buss reference for the DSP null test; mono AU kernels retained as reference text | test-only, never linked into a shipped binary |
+| airwindows-everyconsole | MIT, © 2018 Chris Johnson | `3db867bb543dc19a334e77736873a3010e7ffa97` | Airwindows EveryConsole, Console6Channel/Buss and PurestConsole3Channel/Buss reference for the `libs/everyconsole` null tests | test-only, never linked into a shipped binary |
 | fast_float | MIT (selected option) | 8.3.0 / `b0ab987` (2026-09-15; tarball SHA-256 `904859…b13f`) | Shared float/double parsing in core-base; MIT libraries, stock plugins and source exports | headers |
 | dr_libs | Unlicense OR MIT-0 | dr_wav 0.14.5 / `fa931f3` | WAV read/write; FLAC and MP3 decode | static (header) |
 | pocketfft | BSD-3-Clause | cpp branch / `c90e55b` | FFT for offline analysis and analyzer displays | headers |
