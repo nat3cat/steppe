@@ -6,7 +6,7 @@ MIT License, © 2018 Chris Johnson. Read: `plugins/LinuxVST/src/Console9Channel/
 `plugins/LinuxVST/src/Console9Buss/` (stereo, VST2) and
 `plugins/MacSignedAU/Console9ChannelMono/`, `Console9BussMono/` (the AU mono
 kernels). The reference copy used by our null test lives in
-`third_party/airwindows-console9/` (test-only, never shipped; ADR-0019).
+`third_party/airwindows-everyconsole/` (test-only, never shipped; ADR-0019, ADR-0106).
 
 ## What the two stages do
 

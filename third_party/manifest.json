@@ -15,25 +15,14 @@
   ],
   "dependencies": [
     {
-      "name": "airwindows-console9",
-      "dir": "airwindows-console9",
-      "license": "MIT",
-      "license_file": "airwindows-console9/LICENSE",
-      "version": "Console 9",
-      "source": "https://github.com/airwindows/airwindows",
-      "commit": "d22a25b7f7c0c8c05e9f3ae480e7f1da9769f49d",
-      "purpose": "Airwindows Console 9 stereo reference null tests; mono AU kernels retained as reference text, not compiled",
-      "linkage": "tests"
-    },
-    {
       "name": "airwindows-everyconsole",
       "dir": "airwindows-everyconsole",
       "license": "MIT",
       "license_file": "airwindows-everyconsole/LICENSE",
-      "version": "EveryConsole, Console6Channel/Buss, PurestConsole3Channel/Buss",
+      "version": "Console9Channel/Buss, EveryConsole, Console6Channel/Buss, PurestConsole3Channel/Buss",
       "source": "https://github.com/airwindows/airwindows",
       "commit": "3db867bb543dc19a334e77736873a3010e7ffa97",
-      "purpose": "Airwindows EveryConsole, Console 6 and PurestConsole 3 stereo reference null tests for libs/everyconsole",
+      "purpose": "Airwindows Console 9, EveryConsole, Console 6 and PurestConsole 3 stereo reference null tests for libs/console9 and libs/everyconsole; Console 9 mono AU kernels retained as reference text, not compiled",
       "linkage": "tests"
     },
     {

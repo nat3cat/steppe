@@ -6,7 +6,7 @@ differ in the last bits, is explained in `README.md`.
 ## Null test against the reference
 
 `console9.tests` compares the port with the vendored reference
-(`third_party/airwindows-console9`, test-only). Each row covers 2,580,480
+(`third_party/airwindows-everyconsole`, test-only). Each row covers 2,580,480
 samples from 315 native fader, pan and sample-rate combinations, with sine
 sweeps and noise from −60 to +12 dBFS, silence, and inputs on both sides of
 the float/double 1.18e−23 threshold. At block size 1 the output is

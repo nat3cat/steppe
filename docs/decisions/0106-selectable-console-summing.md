@@ -95,10 +95,11 @@ algorithms: `EveryConsoleProc.cpp` (lines 19 and 199) selects with
    track through them changes level by at most −4.4 dB (Original, whose encode
    clamps at −2.34 dBFS), +1.3 dB (BShifty), −0.36 dB (Console7) and
    +0.21 dB (ConsoleZero). That is their character, not a staging error.
-5. **Reference.** The unmodified upstream `EveryConsole`, `Console6Channel`,
+5. **Reference.** The unmodified upstream `Console9Channel`, `Console9Buss`
+   (and its mono AU reference text), `EveryConsole`, `Console6Channel`,
    `Console6Buss`, `PurestConsole3Channel` and `PurestConsole3Buss` sources
-   (commit `3db867bb543dc19a334e77736873a3010e7ffa97`, MIT) live in
-   `third_party/airwindows-everyconsole/` and build only as a test target
+   (commit `3db867bb543dc19a334e77736873a3010e7ffa97`, MIT) live together in
+   `third_party/airwindows-everyconsole/` and build only as test targets
    against our own VST2 stand-in. Because of the `(int) A*11.999` bug the
    EveryConsole null covers cases 0 and 11 only; Console 6 and BShifty null
    against their own plug-ins, and every stage is also checked against

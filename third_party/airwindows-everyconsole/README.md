@@ -1,17 +1,21 @@
-# Airwindows EveryConsole, Console 6 and PurestConsole 3 reference
+# Airwindows console reference (Console 9, EveryConsole, Console 6, PurestConsole 3)
 
 Upstream: <https://github.com/airwindows/airwindows>, commit
 `3db867bb543dc19a334e77736873a3010e7ffa97`. MIT, © 2018 Chris Johnson.
 
-Unmodified files from `plugins/LinuxVST/src/EveryConsole/`,
+Unmodified files from `plugins/LinuxVST/src/Console9Channel/`,
+`plugins/LinuxVST/src/Console9Buss/`, `plugins/LinuxVST/src/EveryConsole/`,
 `plugins/LinuxVST/src/Console6Channel/`, `plugins/LinuxVST/src/Console6Buss/`,
 `plugins/LinuxVST/src/PurestConsole3Channel/` and
-`plugins/LinuxVST/src/PurestConsole3Buss/`. They are built against an original
-minimal test stand-in header in `libs/everyconsole/tests/reference/`; no VST2
-SDK is used. All original notices are retained.
+`plugins/LinuxVST/src/PurestConsole3Buss/`. They are built against original
+minimal test stand-in headers in `libs/console9/tests/reference/` and
+`libs/everyconsole/tests/reference/`; no VST2 SDK is used. The two `.cpp` files
+in `mono/` are from `plugins/MacSignedAU/Console9ChannelMono/` and
+`Console9BussMono/`; they are reference text only and are not compiled. All
+original notices are retained.
 
-Test-only, never linked into a shipped binary. The port is
-`libs/everyconsole` (ADR-0106).
+Test-only, never linked into a shipped binary. The ports are `libs/console9`
+(ADR-0019) and `libs/everyconsole` (ADR-0106).
 
 ## Upstream operator-precedence bug in the EveryConsole VST
 

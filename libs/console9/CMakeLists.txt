@@ -3,7 +3,7 @@
 supple_add_library(console9 SOURCES src/console9.cpp DEPS supple::core-base)
 
 if(SUPPLE_BUILD_TESTS)
-  set(reference "${PROJECT_SOURCE_DIR}/third_party/airwindows-console9")
+  set(reference "${PROJECT_SOURCE_DIR}/third_party/airwindows-everyconsole")
   add_library(console9-reference STATIC
     "${reference}/Console9Channel/Console9Channel.cpp"
     "${reference}/Console9Channel/Console9ChannelProc.cpp"
