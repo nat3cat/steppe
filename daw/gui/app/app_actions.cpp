@@ -746,9 +746,14 @@ actions::Context AppActions::context(std::vector<std::string> sections) const {
     c.selectedTracks = ui_.selectedTracks;
     c.selectedItems = ui_.selectedItems;
     c.sections = std::move(sections);
-    if (auto t = app_.transport("get")) {
-        c.playheadSeconds = t->seconds;
-        c.playheadBeats = t->beat;
+    // The engine's published position, read without transport("get"): that
+    // services the engine (plug-in timers, failures), and context() runs from
+    // paint (a toolbar toggle's checked). A plug-in editor drawing there
+    // leaves another GL context current mid-frame (gui.md §1: the UI reads).
+    if (const engine::Engine* engine = app_.engine()) {
+        const engine::TransportState t = engine->transport();
+        c.playheadSeconds = t.seconds;
+        c.playheadBeats = app_.view().timeMap->beatAt(t.seconds);
     }
     return c;
 }

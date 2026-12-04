@@ -165,11 +165,13 @@ class Root {
     void layoutNow(const Canvas& canvas);
     void paintTree(Node& node, Canvas& canvas, const Rect& clip);
     void paintGl(Node& node, const Rect& clip);
+    void resumeGl();  // before a flush: this window's context and glTarget_ again
     void ensureCache();
     gui::Window& window_;
     gui::Fonts fonts_;
     Theme theme_;
     std::shared_ptr<Node> content_, overlay_;
+    unsigned glTarget_ = 0;  // the framebuffer the current paint pass draws into
     std::shared_ptr<Root*> alive_;
     unsigned dispatchDepth_ = 0;
     std::vector<std::shared_ptr<Node>> retired_;

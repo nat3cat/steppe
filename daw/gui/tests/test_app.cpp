@@ -582,6 +582,70 @@ TEST_CASE("app actions: keys, the actions list, prompts, key binding and menus")
     CHECK((*sel)["tracks"].asArray().size() == 1);
 }
 
+TEST_CASE("app actions: the context reads the playhead without servicing the engine") {
+    // context() runs from paint (the panel header's Mixer and Racks toggles'
+    // checked): servicing the engine there ran plug-in timers mid-frame, and
+    // an in-process editor drawing in one left another GL context current,
+    // blanking the window. It reads the engine's published position instead.
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("supple-context-test-" + std::to_string(testProcessId()));
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    struct Cleanup {  // declared first, so removed after the engine
+        std::filesystem::path dir;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+        }
+    } cleanup{dir};
+    engine::AppOptions options;
+    options.workdir = dir;
+    options.pluginPath.push_back(FIXTURE_CLAP_PATH);
+    auto created = engine::EngineApp::create(options);
+    REQUIRE(created);
+    auto& app = **created;
+    cmd::Registry registry;
+    engine::registerEngineCommands(registry);
+    gui::UiState ui;
+    gui::registerGuiCommands(registry, ui);
+    cmd::Dispatcher dispatcher(registry, app);
+    auto exec = [&](const char* command, const char* args) {
+        auto result =
+            dispatcher.execute({command, *json::parse(args), {cmd::Origin::Type::Ui, "test", {}}});
+        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
+    };
+    exec("track.add", R"({"type": "channel"})");
+    exec("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.edge"})");
+    gui::AppActions actions(registry, dispatcher, app, ui,
+                            actions::Keymap::defaultFile(gui::test::slug()));
+    engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
+    struct StopEngine {
+        engine::EngineApp& app;
+        ~StopEngine() { app.stopEngine(); }
+    } stop{app};
+    REQUIRE(
+        app.startEngine(backend, {.sampleRate = 48000, .blockSize = 64}, {.anticipative = false}));
+    REQUIRE(app.transport("play"));
+    backend.run(300);  // the manual device stands still between runs
+    app.tick();
+    auto* instance = app.instanceOf(*model::Id::parse("fx_1"));
+    REQUIRE(instance);
+    const auto* plugin = instance->raw();
+    REQUIRE(plugin);
+    const auto* host =
+        static_cast<const clap_host_t*>(plugin->get_extension(plugin, "supple.test.edge-host"));
+    REQUIRE(host);
+    host->request_callback(host);  // main-thread work the engine's service would run
+    const actions::Context c = actions.context();
+    CHECK(instance->serviceMainThread());  // still pending: context() serviced nothing
+    const auto t = app.transport("get");
+    REQUIRE(t);
+    CHECK(t->playing);
+    CHECK(t->seconds > 0.0);
+    CHECK(c.playheadSeconds == t->seconds);
+    CHECK(c.playheadBeats == doctest::Approx(t->beat));
+}
+
 TEST_CASE("menu entries grey while their action does not apply") {
     App a;
     if (!a.ok) return;

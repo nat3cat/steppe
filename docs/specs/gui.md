@@ -31,7 +31,12 @@ CLAP main-thread callbacks and hosts plugin GUIs. Consequences:
 - **The UI reads, never waits.** It renders from the current immutable
   session version (structural sharing makes holding a version cheap) and
   from telemetry rings (meters, playhead, scopes). Nothing in the UI calls
-  into the audio thread or blocks on workers.
+  into the audio thread or blocks on workers. Paint and the callbacks it
+  asks (`checked`, `enabled`, `shown`, the actions' `context()`) only read:
+  they never service the engine (`transport("get")`, `Engine::service`),
+  since that runs plug-in timers, and an in-process editor drawing in one
+  leaves another GL context current mid-frame. The playhead there is the
+  engine's published `Engine::transport()`.
 - **Long work leaves the thread.** Peak building, waveform decoding, plugin
   scanning, renders, analysis, file dialogs' I/O and Lua scripts run on
   workers and commit results as commands or post completion events. Budget:
@@ -684,8 +689,9 @@ X11 supplements the activation request with
 an input-focus handoff only when SDL and the X server agree that one of this
 app's windows already owns focus; Cocoa/Windows use SDL's native activation.
 Theme and accent switches repaint all roots. Each visible root paints only on
-damage/animation, with its context forcibly rebound after plugin editor calls; hidden roots do not
-paint. `--snapshot out.png` also writes `out.fx.png` and `out.routing.png`
+damage/animation, with its context forcibly rebound after plugin editor calls, and again (with
+the pass's framebuffer) before each NanoVG flush of a frame, so a paint callback that switched
+contexts cannot leave the cleared damage blank; hidden roots do not paint. `--snapshot out.png` also writes `out.fx.png` and `out.routing.png`
 for open floating panels, using their own GL readback.
 
 The transport tempo button opens a BPM field (1..1000) with Tap, Set and

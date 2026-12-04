@@ -9,7 +9,10 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <limits>
+#include <memory>
+#include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -1723,6 +1726,82 @@ TEST_CASE("a plugin editor switching GL contexts behind SDL's back cannot break 
     CHECK(image.rgba[0] > 0);
     CHECK(image.rgba[image.rgba.size() - 4] > 0);
     f.window->setSize(320, 200);
+    root.frame(false);
+}
+
+TEST_CASE("a paint callback that leaves GL with another context cannot blank the frame") {
+    REQUIRE_GL();
+    using MakeCurrent = unsigned (*)(void*, void*, void*, void*);
+    auto makeCurrent = reinterpret_cast<MakeCurrent>(SDL_EGL_GetProcAddress("eglMakeCurrent"));
+    void* display = SDL_EGL_GetCurrentDisplay();
+    if (!makeCurrent || !display) {
+        MESSAGE("skipped: the offscreen driver does not use EGL here");
+        return;
+    }
+    // What a toolbar toggle's paint once reached through the engine's service:
+    // a Pugl editor's timer drawing, which leaves no context current without
+    // telling SDL. Here: after painting itself, mid-frame.
+    struct Leaver : Box {
+        using Box::Box;
+        std::function<void()> leave;
+        void paint(Canvas& c) override {
+            Box::paint(c);
+            if (leave) leave();
+        }
+    };
+    struct GlLayer : Box {  // a GL layer (a lane's waveforms) flushes NanoVG first
+        explicit GlLayer(std::string id) : Box(std::move(id), "panel") { drawsGl = true; }
+    };
+    Fixture& f = fixture();
+    Root root(*f.window, f.fonts, Theme::dark());
+    auto content = std::make_unique<Node>("content");
+    content->layout.dir = Layout::Dir::Row;
+    auto& left = content->emplace<Box>("left");
+    auto& right = content->emplace<Node>("right");
+    right.layout.dir = Layout::Dir::Column;
+    right.layout.width = SizeRule::fraction();
+    auto& leaver = right.emplace<Leaver>("leaver", "meter-hot");
+    leaver.layout.height = SizeRule::fraction();
+    auto& layer = right.emplace<GlLayer>("layer");
+    layer.layout.height = SizeRule::fraction();
+    root.setContent(std::move(content));
+    auto pop = std::make_unique<Leaver>("pop", "accent");
+    pop->layout.width = SizeRule::fixed(60);
+    pop->layout.height = SizeRule::fixed(30);
+    Leaver& popup = static_cast<Leaver&>(root.openPopup(std::move(pop), {10, 10, 20, 20}));
+    // A frame with the leaver in `color`, after one in the other colour, so
+    // a frame that lands nowhere shows (the snapshot would keep the last).
+    const auto leave = [&] { REQUIRE(makeCurrent(display, nullptr, nullptr, nullptr)); };
+    auto paintAs = [&](const char* color, bool inContent, bool inOverlay, bool all) {
+        leaver.leave = nullptr;
+        popup.leave = nullptr;
+        leaver.color = std::string(color) == "accent" ? "meter-hot" : "accent";
+        leaver.invalidate();
+        root.frame(false);
+        leaver.color = color;
+        if (inContent) leaver.leave = leave;
+        if (inOverlay) popup.leave = leave;
+        if (all) root.damageAll();
+        leaver.invalidate();
+        layer.invalidate();  // its GL layer flushes what the leaver painted
+        root.frame(false);
+        return root.readBack();
+    };
+    const gui::Image expected = paintAs("accent", false, false, false);
+    CHECK(pixelDistance(paintAs("meter-hot", false, false, false), expected) > 0);
+    // Leaving in the content (before a GL layer's flush and the cache's),
+    // in the overlay, in both, and with the whole window damaged: the frame
+    // lands, the cleared damage included, and the cache keeps the rest.
+    const int leftPaints = left.paints;
+    CHECK(pixelDistance(paintAs("accent", true, false, false), expected) == 0);
+    CHECK(left.paints == leftPaints);  // undamaged: kept from the cache
+    CHECK(pixelDistance(paintAs("accent", false, true, false), expected) == 0);
+    CHECK(pixelDistance(paintAs("accent", true, true, false), expected) == 0);
+    CHECK(pixelDistance(paintAs("accent", true, true, true), expected) == 0);
+    CHECK(left.paints > leftPaints);
+    leaver.leave = nullptr;
+    popup.leave = nullptr;
+    root.closePopups();
     root.frame(false);
 }
 

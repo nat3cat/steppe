@@ -259,6 +259,7 @@ void Root::paintTree(Node& node, Canvas& canvas, const Rect& clip) {
 // draws under a GL scissor, and resumes NanoVG with the same clip.
 void Root::paintGl(Node& node, const Rect& clip) {
     NVGcontext* vg = window_.vg();
+    resumeGl();
     nvgEndFrame(vg);
     const float w = window_.width(), h = window_.height();
     const Rect r = clip.intersect(node.bounds()).snapOut(ratio_);
@@ -273,6 +274,17 @@ void Root::paintGl(Node& node, const Rect& clip) {
     }
     nvgBeginFrame(vg, w, h, ratio_);
     nvgScissor(vg, clip.x, clip.y, clip.w, clip.h);
+}
+
+// Paint callbacks may reach code that makes another GL context current on
+// this thread behind SDL's back (a plug-in editor's timer rendering, through
+// the engine's service): NanoVG's flush, a GL layer and the blit would then
+// land nowhere after the damaged regions were cleared, leaving them blank.
+// Before each flush, bind this window's context and the pass's target again.
+void Root::resumeGl() {
+    window_.forceCurrent();
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(glTarget_));
+    glViewport(0, 0, cache_->width, cache_->height);
 }
 
 void Root::frame(bool present) {
@@ -293,6 +305,7 @@ void Root::frame(bool present) {
     // 1. Repaint the damaged regions of the content into the cache.
     if (!damage_.empty()) {
         nvgluBindFramebuffer(cache_->fb);
+        glTarget_ = cache_->fb->fbo;
         glViewport(0, 0, cache_->width, cache_->height);
         const Color ground = theme_.color("ground");
         glEnable(GL_SCISSOR_TEST);
@@ -315,6 +328,7 @@ void Root::frame(bool present) {
             nvgResetScissor(vg);
             stats_.repaintedArea += static_cast<double>(r.w) * static_cast<double>(r.h);
         }
+        resumeGl();
         nvgEndFrame(vg);
         ++stats_.repaints;
         damage_.clear();
@@ -332,11 +346,13 @@ void Root::frame(bool present) {
     glBlitFramebuffer(0, 0, cache_->width, cache_->height, 0, 0, cache_->width, cache_->height,
                       GL_COLOR_BUFFER_BIT, GL_NEAREST);
     glBindFramebuffer(GL_FRAMEBUFFER, target);
+    glTarget_ = target;
     glViewport(0, 0, cache_->width, cache_->height);
     if (!overlay_->children().empty()) {
         glClear(GL_STENCIL_BUFFER_BIT);
         nvgBeginFrame(vg, w, h, ratio);
         paintTree(*overlay_, canvas, {0, 0, w, h});
+        resumeGl();
         nvgEndFrame(vg);
     }
     animate_ = false;
