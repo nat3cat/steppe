@@ -253,6 +253,11 @@ class ArrangeView : public ui::Node {
     // What the panel needs from the app (selection, commands, meters). Call
     // before build/insert; the panel keeps the callbacks.
     void setTcpCallbacks(TcpCallbacks callbacks) { tcpCallbacks_ = std::move(callbacks); }
+    const TcpCallbacks& tcpCallbacks() const { return tcpCallbacks_; }
+    // The track panel header's Mixer and Racks toggles follow the app's
+    // windows (TcpCallbacks::mixerShown, racksShown): call each pass; the
+    // header redraws only when one changed.
+    void refreshPanelToggles();
     TcpPanel& tcpPanel() { return *tcp_; }
     // Row rectangles: the lanes' and the TCP's x, the same y and height
     // (the alignment guarantee of §4.3).

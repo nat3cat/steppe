@@ -762,25 +762,6 @@ class RowsHost : public ui::Node {
     void arrange(const ui::Canvas&, const ui::Rect& r) override { setBounds(r); }
 };
 
-// The panel's foot: an opaque band under the rows' area with "mixer" and
-// "+ track" at its right.
-class Foot : public ui::Node {
-  public:
-    Foot() : Node("tcp.foot") {}
-    void arrange(const ui::Canvas& canvas, const ui::Rect& r) override {
-        setBounds(r);
-        float x = r.right() - 6;
-        for (auto it = children().rbegin(); it != children().rend(); ++it) {
-            x -= 56;
-            (*it)->arrange(canvas, {x, r.bottom() - 22, 56, 18});
-            x -= 4;
-        }
-    }
-    void paint(ui::Canvas& c) override {
-        c.fillRect(bounds(), c.theme().color("panel"));
-        c.fillRect({bounds().x, bounds().y, bounds().w, 1}, c.theme().color("rule"));
-    }
-};
 }  // namespace
 
 TcpPanel::TcpPanel(const TrackLayout& rowLayout, const Viewport& view, TcpCallbacks callbacks)
@@ -789,20 +770,10 @@ TcpPanel::TcpPanel(const TrackLayout& rowLayout, const Viewport& view, TcpCallba
     alive_ = std::make_shared<TcpPanel*>(this);
     interactive = true;  // its empty space takes a double-click
     rowsHost_ = &emplace<RowsHost>();
-    foot_ = &emplace<Foot>();  // after the rows: it paints over them
-    mixer_ = &foot_->emplace<ui::Button>("tcp.mixer", "mixer", [this] {
-        if (cb_.mixer) cb_.mixer();
-    });
-    add_ = &foot_->emplace<ui::Button>(
-        "tcp.add", "+ track", [this] { openAddMenu(add_->bounds(), ui::Placement::Above); });
-    add_->layout.width = ui::SizeRule::fixed(56);
-    add_->layout.height = ui::SizeRule::fixed(18);
-    mixer_->hint = {{}, "ui.mixer"};  // the action's own name and keys
-    add_->hint = {"Add a track", {}};
 }
 
-// The three strip types, offered by the "+" and by a right-click on the panel's
-// empty space (ADR-0019: exactly these).
+// The three strip types, offered by the header's "+ Track" and by a
+// right-click on the panel's empty space (ADR-0019: exactly these).
 void TcpPanel::openAddMenu(const ui::Rect& anchor, ui::Placement placement) {
     ui::Root* r = root();
     if (!r || !cb_.addStrip) return;
@@ -1263,7 +1234,7 @@ void TcpPanel::bindRows() {
     for (std::size_t i = 0; i < layout_.rowCount(); ++i) {
         const ui::Rect r = rowRect(i);
         if (r.bottom() <= bounds().y) continue;
-        if (r.y >= bounds().bottom() - kFootHeight) break;  // under the foot
+        if (r.y >= bounds().bottom()) break;
         // Every lane has a header, with its envelope or without one (a
         // modulated parameter).
         const TrackRow& spec = layout_.rows()[i];
@@ -1308,9 +1279,7 @@ void TcpPanel::bindRows() {
 void TcpPanel::arrange(const ui::Canvas& canvas, const ui::Rect& r) {
     setBounds(r);
     rearrange_ = false;
-    const float foot = std::min(kFootHeight, r.h);
-    rowsHost_->arrange(canvas, {r.x, r.y, r.w, r.h - foot});
-    foot_->arrange(canvas, {r.x, r.bottom() - foot, r.w, foot});
+    rowsHost_->arrange(canvas, r);
     bindRows();
     for (Row* row : rows_) {
         if (!row->visible || !row->bound()) continue;
@@ -1339,9 +1308,9 @@ void TcpPanel::paint(ui::Canvas& c) {
     c.fillRect(bounds(), c.theme().color("panel"));
 }
 
-// A double-click on the panel's empty space (no row, not the foot's buttons)
-// adds a channel, as "+ track" > Channel does; a right-click there opens the
-// "+ track" menu at the pointer.
+// A double-click on the panel's empty space (no row) adds a channel, as the
+// header's "+ Track" > Channel does; a right-click there opens that menu at
+// the pointer.
 bool TcpPanel::onPointer(const ui::PointerEvent& e) {
     const bool doubleClick = e.button == 1 && e.clicks >= 2;
     if (e.type != ui::PointerEvent::Type::Down || !(doubleClick || e.button == 3) || !cb_.addStrip)
@@ -1349,19 +1318,11 @@ bool TcpPanel::onPointer(const ui::PointerEvent& e) {
     for (const auto& row : rowsHost_->children())
         if (row->visible && row->bounds().intersect(rowsHost_->bounds()).contains(e.pos))
             return false;
-    for (const ui::Button* b : {add_, mixer_})
-        if (b->bounds().contains(e.pos)) return false;
     if (e.button == 3)
         openAddMenu({e.pos.x, e.pos.y, 1, 1}, ui::Placement::Below);
     else
         cb_.addStrip("channel");
     return true;
-}
-
-ui::Node* TcpPanel::hitTest(ui::Point p) {
-    for (ui::Button* b : {add_, mixer_})
-        if (b && b->visible && b->enabled && b->bounds().contains(p)) return b;
-    return ui::Node::hitTest(p);
 }
 
 ui::Node* TcpPanel::rowNode(const model::Id& track) const {

@@ -3,7 +3,8 @@
 // The transport bar (gui.md §4.1): play/stop, record, loop, punch, metronome,
 // count-in and follow buttons drawn as symbols (the same actions the keymap
 // runs), the position in bars|beats and time, the session tempo and meter
-// (click to edit them), and the engine's readouts.
+// (click to edit them). The engine's readout it reads is shown in the top bar
+// (Chrome::setEngineReadout, through onEngineReadout).
 #pragma once
 
 #include <chrono>
@@ -32,7 +33,7 @@ std::string timeText(double seconds);
 
 class TransportButton;
 
-// The transport bar's engine readout (gui.md §4.1), in words. `format` is what
+// The engine readout (gui.md §4.1), in words; the top bar shows it. `format` is what
 // the device runs at ("48 kHz · 256 samples"; empty while the engine is
 // stopped). `problems` is empty while all is well: otherwise "Audio stopped",
 // or what has gone wrong since the engine started ("3 dropouts · 1 plug-in
@@ -49,6 +50,7 @@ class TransportBar {
     std::unique_ptr<ui::Node> build();
     // Reads transport each pass. Counters have a 4 Hz deadline only during
     // playback/recording; stopped readouts refresh on model/input notifications.
+    // The engine readout is read on the same rule and handed to onEngineReadout.
     void sync(bool event = true,
               std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
     std::optional<std::chrono::steady_clock::time_point> nextDeadline() const;
@@ -60,6 +62,9 @@ class TransportBar {
     // The arrange view's follow mode, which the follow button shows (it runs
     // ui.follow.cycle). Unset: there is no follow button.
     void setFollow(std::function<views::Follow()> follow) { follow_ = std::move(follow); }
+    // Where the engine readout goes (the top bar's; gui.md §4.1): called from
+    // sync when the readout is read again, which may be with the same text.
+    std::function<void(const EngineReadout&)> onEngineReadout;
 
   private:
     void openTempoForm();
@@ -83,8 +88,6 @@ class TransportBar {
     ui::Button* meter_ = nullptr;
     ui::Label* position_ = nullptr;
     ui::Label* time_ = nullptr;
-    ui::Label* engine_ = nullptr;
-    ui::Label* problems_ = nullptr;  // the readout's warnings; empty while all is well
     ui::Knob* rate_ = nullptr;
     ui::Label* rateValue_ = nullptr;
     ui::Node* rateReadout_ = nullptr;

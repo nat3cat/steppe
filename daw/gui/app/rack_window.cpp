@@ -786,6 +786,8 @@ RackWindow::RackWindow(FloatingPanel& panel, AppActions& actions, cmd::Dispatche
         else
             open();
     });
+    // Checked in View while open; the track panel header's Racks toggle reads it too.
+    actions_.setChecked("ui.rack", [this](const actions::Context&) { return isOpen(); });
     actions_.addUiFor("ui.rack.show", "Track: show rack", "track",
                       [this](const json::Value& v) -> Status {
                           // The first rack homed on the track (or the selected one).

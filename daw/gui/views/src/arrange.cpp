@@ -1423,31 +1423,56 @@ bool Ruler::handle(const ui::PointerEvent& e) {
 
 // --- the track control panel (placeholder: name and type badge) ---------------------
 
-// A view toggle in the panel's header (Chords, Clips): its word alone in
-// quiet ink while off, a box under the pointer as a quiet button has; on,
-// boxed with the word in the accent, as the top bar's Sidebar button.
+// The track panel's header (gui.md §4.3): "+ Track" over a 2×2 grid of view
+// toggles (Mixer, Racks; Chords, Clips), one block centred in the corner
+// left of the ruler.
+
+// "+ Track": the header's one action, filled at rest so it reads apart from
+// the toggles under it.
+class HeaderAction : public ui::Button {
+  public:
+    using Button::Button;
+    void paint(ui::Canvas& c) override {
+        const ui::Theme& t = c.theme();
+        const ui::Rect b = bounds();
+        const bool lit = enabled && hovered();
+        c.fillRound(b, t.radius("s"), t.color(pressed() ? "selection" : "raised"));
+        c.strokeRound(b, t.radius("s"),
+                      focused() ? t.color("focus") : t.color(lit ? "ink-faint" : "rule"));
+        c.text(b, text_, ui::Font::UiBold, t.type("small"), t.color(enabled ? "ink" : "ink-faint"),
+               ui::kCenter | ui::kMiddle);
+    }
+
+  private:
+    std::string text_ = Button::valueText();
+};
+
+// A view toggle in the header's grid: outlined at rest with its word in
+// quiet ink, filled under the pointer; on, tinted with the accent and its
+// word in the accent.
 class HeaderToggle : public ui::Button {
   public:
     HeaderToggle(std::string id, std::string text, std::function<void()> run,
                  std::function<bool()> isOn)
-        : Button(std::move(id), std::move(text), std::move(run)), on_(std::move(isOn)) {
-        quiet = true;
-    }
+        : Button(std::move(id), std::move(text), std::move(run)), on_(std::move(isOn)) {}
     bool on() const { return on_ && on_(); }
     std::string valueText() const override { return on() ? "on" : "off"; }  // as ui::Toggle
-    ui::Size measure(const ui::Canvas& c, ui::Size) override {
-        return {c.textWidth(text_, ui::Font::UiBold, c.theme().type("small")) + 14, 20};
-    }
     void paint(ui::Canvas& c) override {
         const ui::Theme& t = c.theme();
         const ui::Rect b = bounds();
         const bool lit = enabled && (pressed() || hovered());
         const bool shown = on();
-        if (lit || shown) {
-            c.fillRound(b, t.radius("s"), t.color(pressed() ? "selection" : "raised"));
-            c.strokeRound(b, t.radius("s"), t.color("rule"));
-        }
-        if (focused()) c.strokeRound(b, t.radius("s"), t.color("focus"));
+        const ui::Color accent = t.color("accent");
+        if (pressed())
+            c.fillRound(b, t.radius("s"), t.color("selection"));
+        else if (shown)
+            c.fillRound(b, t.radius("s"), accent.withAlpha(lit ? 0.22f : 0.14f));
+        else if (lit)
+            c.fillRound(b, t.radius("s"), t.color("raised"));
+        c.strokeRound(b, t.radius("s"),
+                      focused() ? t.color("focus")
+                      : shown   ? accent.withAlpha(0.55f)
+                                : t.color(lit ? "ink-faint" : "rule"));
         c.text(b, text_, ui::Font::UiBold, t.type("small"),
                t.color(shown ? "accent"
                        : lit ? "ink"
@@ -1462,7 +1487,30 @@ class HeaderToggle : public ui::Button {
 
 class TcpHeader : public ui::Node {
   public:
+    static constexpr float kPad = 8, kRow = 22, kActionGap = 6, kGap = 4;
+    static constexpr float kBlock = 3 * kRow + kActionGap + kGap;
+
     explicit TcpHeader(ArrangeView& view) : Node("tcp-header"), view_(view) {
+        add_ = &emplace<HeaderAction>("tcp-header.add", "+ Track", [this] {
+            view_.tcpPanel().openAddMenu(add_->bounds(), ui::Placement::Below);
+        });
+        add_->hint = {"Add a track", {}};
+        // The mixer and the racks window are the app's: it says whether each
+        // is shown (TcpCallbacks), asked again each pass (refreshToggles).
+        mixer_ = &emplace<HeaderToggle>(
+            "tcp-header.mixer", "Mixer",
+            [this] {
+                if (view_.tcpCallbacks().mixer) view_.tcpCallbacks().mixer();
+            },
+            [this] { return shown(view_.tcpCallbacks().mixerShown); });
+        mixer_->hint = {{}, "ui.mixer"};  // the action's own name and keys
+        racks_ = &emplace<HeaderToggle>(
+            "tcp-header.racks", "Racks",
+            [this] {
+                if (view_.tcpCallbacks().racks) view_.tcpCallbacks().racks();
+            },
+            [this] { return shown(view_.tcpCallbacks().racksShown); });
+        racks_->hint = {{}, "ui.rack"};
         // The chord row and the clip launcher, as View > Chord row and
         // View > Clip launcher toggle them (gui.md §4.3, §4.15): the
         // state is the view's, so the menu and a project's own rule show
@@ -1476,34 +1524,42 @@ class TcpHeader : public ui::Node {
             [this] { return view_.launcherShown(); });
         clips_->hint = {{}, "ui.clips"};
     }
-    // Channels and busses: not the master, and not the automation lanes
-    // that are rows under their tracks.
-    std::string valueText() const override {
-        return "Tracks  " + std::to_string(countTracks(view_.trackLayout().session()));
+    // The app's windows may open or close by any route (a key, a menu, the
+    // window's own close): redraw when the Mixer or Racks toggle changes.
+    void refreshToggles() {
+        const bool mixer = mixer_->on(), racks = racks_->on();
+        if (mixer == mixerShown_ && racks == racksShown_) return;
+        mixerShown_ = mixer;
+        racksShown_ = racks;
+        invalidate();
     }
-    // The toggles at the right, Clips last, centred on the count's line.
     void arrange(const ui::Canvas& c, const ui::Rect& r) override {
         setBounds(r);
-        float right = r.right() - 8;
-        for (HeaderToggle* b : {clips_, chords_}) {
-            const ui::Size want = b->measure(c, {r.w, r.h});
-            right -= want.w;
-            b->arrange(c, {right, std::round(r.y + (r.h - want.h) / 2), want.w, want.h});
-            right -= 4;
+        const float x = r.x + kPad, w = std::max(0.0f, r.w - 2 * kPad);
+        const float half = std::floor((w - kGap) / 2);
+        float y = std::round(r.y + std::max(0.0f, (r.h - kBlock) / 2));
+        add_->arrange(c, {x, y, w, kRow});
+        y += kRow + kActionGap;
+        for (auto [left, right] : {std::pair{mixer_, racks_}, std::pair{chords_, clips_}}) {
+            left->arrange(c, {x, y, half, kRow});
+            right->arrange(c, {x + w - half, y, half, kRow});
+            y += kRow + kGap;
         }
     }
     void paint(ui::Canvas& c) override {
         c.fillRect(bounds(), c.theme().color("panel"));
         c.fillRect({bounds().x, bounds().bottom() - 1, bounds().w, 1}, c.theme().color("rule"));
-        c.text({bounds().x + 12, bounds().y, chords_->bounds().x - bounds().x - 16, bounds().h},
-               valueText(), ui::Font::UiBold, c.theme().type("caption"),
-               c.theme().color("ink-quiet"), ui::kLeft | ui::kMiddle);
     }
 
   private:
+    static bool shown(const std::function<bool()>& f) { return f && f(); }
     ArrangeView& view_;
+    HeaderAction* add_ = nullptr;
+    HeaderToggle* mixer_ = nullptr;
+    HeaderToggle* racks_ = nullptr;
     HeaderToggle* chords_ = nullptr;
     HeaderToggle* clips_ = nullptr;
+    bool mixerShown_ = false, racksShown_ = false;
 };
 
 class Corner : public ui::Node {
@@ -1611,9 +1667,6 @@ ArrangeView::ArrangeView(peaks::PeakService& peaks, Resolve resolve, TransportSo
     };
     forward.fxNeedsAttention = [this](const model::Id& id) {
         return tcpCallbacks_.fxNeedsAttention && tcpCallbacks_.fxNeedsAttention(id);
-    };
-    forward.mixer = [this] {
-        if (tcpCallbacks_.mixer) tcpCallbacks_.mixer();
     };
     forward.modulationSource = [this](const model::EnvTarget& target, const ui::Rect& anchor) {
         if (tcpCallbacks_.modulationSource) tcpCallbacks_.modulationSource(target, anchor);
@@ -1914,10 +1967,10 @@ void ArrangeView::setViewport(const Viewport& v) {
     damageViews();
 }
 
-// The rows plus room past the last one, so it can scroll clear of the track
-// panel's foot (its "mixer" and "+ track" band).
-float ArrangeView::scrollHeight() const {
-    return layout_.contentHeight() + (tcp_ ? TcpPanel::kFootHeight : 0.0f);
+float ArrangeView::scrollHeight() const { return layout_.contentHeight(); }
+
+void ArrangeView::refreshPanelToggles() {
+    if (header_) header_->refreshToggles();
 }
 
 void ArrangeView::syncScrollbars() {

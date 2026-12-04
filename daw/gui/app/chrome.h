@@ -22,6 +22,10 @@
 #include "supple/json/value.h"
 #include "supple/ui/root.h"
 
+namespace supple::ui {
+class Label;
+}  // namespace supple::ui
+
 namespace supple::gui {
 
 struct ChromeLayout {
@@ -74,17 +78,28 @@ class Chrome {
     void setMenuSource(std::string title, MenuSource source);
     // A toolbar button's right-click menu (also the tests' way in).
     void openToolMenu(const std::string& id, const ui::Rect& anchor);
+    // The engine's readout (gui.md §4.1, EngineReadout), at the bar's right
+    // left of the Sidebar button: what has gone wrong ("chrome.engine.problems",
+    // in the warning colour; empty while all is well) and what the device runs
+    // at ("chrome.engine", quiet). Kept across the bar's rebuilds; text that is
+    // already shown changes nothing.
+    void setEngineReadout(std::string format, std::string problems);
     std::function<void(const std::string&)> onError;
 
   private:
     void changed();
     void fill();
+    void showReadout();
     ui::Root& root_;
     AppActions& actions_;
     ChromeLayout layout_;
     MenuSources sources_;
     std::filesystem::path file_;
     ui::Node* bar_ = nullptr;
+    std::string format_, problems_;
+    ui::Label* formatLabel_ = nullptr;
+    ui::Label* problemsLabel_ = nullptr;
+    ui::Node* readoutGap_ = nullptr;  // between the two, while both say something
 };
 
 }  // namespace supple::gui

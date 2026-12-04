@@ -47,8 +47,13 @@ Command names follow the product name. In a build tree, the app is
 
 A new project is empty. To begin,
 drop audio or MIDI files onto the arrangement (each makes a track), or click
-**+ track** at the bottom left. The **Browser** (press **B**)
+**+ Track** at the top left, above the track list. The **Browser** (press **B**)
 lists plug-ins, saved FX chains and files to add.
+
+Under **+ Track** are four toggles: **Mixer** and **Racks** show and hide
+the mixer and the rack window, **Chords** the chord row and **Clips** the
+clip launcher. Each is lit while what it shows is open, however you opened
+it (the View menu has the same entries).
 
 The last of the transport buttons sets how the view follows the playhead.
 Click it to go round the three modes: by page (the default: when the playhead
@@ -131,8 +136,8 @@ ASIO driver that does not start is often held by another app, and an app using
 a device in exclusive mode keeps it from others: close that app, then
 **Restart audio**.
 
-The right end of the transport bar shows what the device is running at, for
-example **48 kHz · 256 samples**. It stays quiet while all is well. If
+The right end of the top bar, beside the sidebar button, shows what the
+device is running at, for example **48 kHz · 256 samples**. It stays quiet while all is well. If
 something goes wrong, an amber note appears beside it and stays until the
 audio engine restarts:
 
@@ -1469,7 +1474,7 @@ shown. Source preparation finishes before the new timing becomes audible.
 ## Racks
 
 A rack is a modular patching space that plays into a channel. **View >
-Racks**, the toolbar's **Racks** button, or **Add rack** in a channel's
+Racks**, the **Racks** toggle above the track list, or **Add rack** in a channel's
 right-click menu opens the rack window: a tab per rack along the top (**+**
 adds one on the selected channel) and the modules on a plain space below.
 Each new rack starts with an **Out** module, which becomes its channel's

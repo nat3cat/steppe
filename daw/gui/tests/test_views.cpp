@@ -1560,6 +1560,8 @@ struct TcpHarness {
     views::ArrangeView* view = nullptr;
     std::string pickedTrack;  // the input button was clicked for this strip
     ui::Rect pickedAnchor{};  // and it handed this window rect to the app
+    bool mixerOpen = false,
+         racksOpen = false;  // the app's windows, as the header's toggles see them
 
     views::ArrangeView* mount(ui::Root& root, Session& s, gui::MeterFeed* meters = nullptr) {
         session = &s;
@@ -1614,6 +1616,10 @@ struct TcpHarness {
             };
             cb.meterHidden = [meters](ui::Meter* meter) { meters->detach(meter); };
         }
+        cb.mixer = [this] { mixerOpen = !mixerOpen; };
+        cb.mixerShown = [this] { return mixerOpen; };
+        cb.racks = [this] { racksOpen = !racksOpen; };
+        cb.racksShown = [this] { return racksOpen; };
         arrange->setTcpCallbacks(std::move(cb));
         arrange->show(s.app->head());
         views::ArrangeView* view_ = arrange.get();
@@ -2030,21 +2036,20 @@ TEST_CASE("golden: the TCP with one strip of each type") {
     root.damageAll();
     root.frame(false);
     golden(root, "tcp-strips.png");
-    // Scrolled to the end, the last strip clears the foot's "mixer" and
-    // "+ track"; rows never paint or take clicks there.
+    // No band at the panel's foot (gui.md §4.3): the rows' area is the whole
+    // panel, and scrolled to the end the last strip ends with the lanes.
     auto* panel = static_cast<views::TcpPanel*>(root.find("tcp"));
-    const ui::Rect foot = root.find("tcp.foot")->bounds();
-    REQUIRE(panel->rowNode(*model::Id::parse(child)));
-    CHECK(panel->rowNode(*model::Id::parse(child))->bounds().bottom() <= foot.y + 0.5f);
-    CHECK(root.find("tcp.rows")->bounds().bottom() <= foot.y + 0.5f);
-    CHECK(root.content()->hitTest({foot.x + 10, foot.y + foot.h / 2}) !=
-          panel->rowNode(*model::Id::parse(child)));
-    const ui::Rect add = root.find("tcp.add")->bounds();
-    CHECK(add.y >= foot.y);
-    CHECK(root.content()->hitTest({add.x + 5, add.y + 5}) == root.find("tcp.add"));
+    CHECK_FALSE(root.find("tcp.foot"));
+    CHECK_FALSE(root.find("tcp.add"));
+    CHECK_FALSE(root.find("tcp.mixer"));
+    const ui::Rect area = panel->bounds();
+    CHECK(root.find("tcp.rows")->bounds() == area);
+    const ui::Node* last = panel->rowNode(*model::Id::parse(child));
+    REQUIRE(last);
+    CHECK(std::abs(last->bounds().bottom() - arrange->lanesRect().bottom()) < 0.5f);
 }
 
-TEST_CASE("the TCP's + offers exactly Channel, Buss and Master") {
+TEST_CASE("the TCP header's + Track offers exactly Channel, Buss and Master, below it") {
     Gl& g = gl();
     if (!g.ok) return;
     Session& s = session6();
@@ -2055,14 +2060,18 @@ TEST_CASE("the TCP's + offers exactly Channel, Buss and Master") {
     arrange->setViewport({0, 40, 0});
     root.damageAll();
     root.frame(false);
-    REQUIRE(root.find("tcp.add"));
+    ui::Node* add = root.find("tcp-header.add");
+    REQUIRE(add);
+    CHECK(add->hint.name == "Add a track");
     for (auto [index, type] : {std::pair{0, model::StripType::Channel},
                                {1, model::StripType::Buss},
                                {2, model::StripType::Master}}) {
-        press(root, root.find("tcp.add"));
+        press(root, add);
         auto* menu = static_cast<ui::List*>(root.find("tcp.addmenu"));
         REQUIRE(menu);
         CHECK(menu->count() == 3);  // exactly the three strip types
+        // At the top of the panel, it opens below the button.
+        CHECK(menu->bounds().y >= add->bounds().bottom() - 0.5f);
         const std::size_t before = s.app->head().tracks.size();
         menu->onActivate(static_cast<std::size_t>(index));
         CHECK(s.app->head().tracks.size() == before + 1);
@@ -2072,6 +2081,96 @@ TEST_CASE("the TCP's + offers exactly Channel, Buss and Master") {
         CHECK(created->type == type);
     }
     CHECK(tcp.error.empty());
+}
+
+// gui.md §4.3: the corner above the panel holds "+ Track" over a 2x2 grid of
+// view toggles, one block centred in it, with or without the chord row.
+TEST_CASE("the TCP header holds + Track over the Mixer, Racks, Chords and Clips toggles") {
+    Gl& g = gl();
+    if (!g.ok) return;
+    Session& s = session6();
+    if (!s.app) return;
+    ui::Root root(*g.window, g.fonts, ui::Theme::dark());
+    TcpHarness tcp;
+    views::ArrangeView* arrange = tcp.mount(root, s);
+    arrange->setViewport({0, 40, 0});
+    root.damageAll();
+    root.frame(false);
+    ui::Node* header = root.find("tcp-header");
+    REQUIRE(header);
+    CHECK(header->valueText().find("Tracks") == std::string::npos);  // the status line counts
+    auto rect = [&](const char* id) {
+        const ui::Node* n = root.find(id);
+        REQUIRE(n);
+        return n->bounds();
+    };
+    auto about = [](float got, float want) { return std::abs(got - want) < 0.5f; };
+    auto layoutHolds = [&] {
+        const ui::Rect h = header->bounds(), add = rect("tcp-header.add");
+        const ui::Rect mixer = rect("tcp-header.mixer"), racks = rect("tcp-header.racks");
+        const ui::Rect chords = rect("tcp-header.chords"), clips = rect("tcp-header.clips");
+        // + Track spans the inner width; 8 px either side.
+        CHECK(about(add.x, h.x + 8));
+        CHECK(about(add.right(), h.right() - 8));
+        CHECK(about(add.h, 22));
+        // Two equal columns 4 px apart, the second row under the first.
+        for (const ui::Rect& r : {mixer, racks, chords, clips}) {
+            CHECK(about(r.h, 22));
+            CHECK(about(r.w, mixer.w));
+        }
+        CHECK(about(mixer.x, add.x));
+        CHECK(about(racks.right(), add.right()));
+        CHECK(about(racks.x - mixer.right(), 4));
+        CHECK(about(chords.x, mixer.x));
+        CHECK(about(clips.x, racks.x));
+        CHECK(about(mixer.y - add.bottom(), 6));
+        CHECK(about(chords.y - mixer.bottom(), 4));
+        CHECK(about(racks.y, mixer.y));
+        CHECK(about(clips.y, chords.y));
+        // Centred: the room above the block and below it differ by a pixel at most.
+        CHECK(std::abs((add.y - h.y) - (h.bottom() - clips.bottom())) <= 1.0f);
+    };
+    layoutHolds();
+    const auto tallBefore = header->bounds().h;
+    arrange->setChordRow(!arrange->chordRowShown());
+    root.frame(false);
+    CHECK(header->bounds().h != tallBefore);
+    layoutHolds();
+    arrange->setChordRow(!arrange->chordRowShown());
+    root.frame(false);
+
+    // Mixer and Racks run the app's callbacks and are lit while it says
+    // each is shown, by whatever route it opened.
+    CHECK(root.find("tcp-header.mixer")->hint.action == "ui.mixer");
+    CHECK(root.find("tcp-header.racks")->hint.action == "ui.rack");
+    CHECK(root.find("tcp-header.chords")->hint.action == "ui.view.chords");
+    CHECK(root.find("tcp-header.clips")->hint.action == "ui.clips");
+    CHECK(root.find("tcp-header.mixer")->valueText() == "off");
+    press(root, root.find("tcp-header.mixer"));
+    CHECK(tcp.mixerOpen);
+    CHECK(root.find("tcp-header.mixer")->valueText() == "on");
+    press(root, root.find("tcp-header.racks"));
+    CHECK(tcp.racksOpen);
+    CHECK(root.find("tcp-header.racks")->valueText() == "on");
+    // Closed elsewhere (a key, the panel's own Close): the next pass redraws
+    // the header, and the toggle's accent tint is gone.
+    root.pointer({ui::PointerEvent::Type::Move, {header->bounds().right() + 300, 400}});
+    root.frame(false);
+    auto mixerFill = [&] {
+        const gui::Image image = root.readBack();
+        const float ratio = static_cast<float>(image.width) / g.window->width();
+        const ui::Rect r = root.find("tcp-header.mixer")->bounds();
+        const auto x = static_cast<std::size_t>((r.x + 4) * ratio);
+        const auto y = static_cast<std::size_t>((r.y + r.h / 2) * ratio);
+        const std::size_t i = (y * static_cast<std::size_t>(image.width) + x) * 4;
+        return std::array<int, 3>{image.rgba[i], image.rgba[i + 1], image.rgba[i + 2]};
+    };
+    const auto lit = mixerFill();
+    tcp.mixerOpen = false;
+    arrange->refreshPanelToggles();
+    root.frame(false);
+    CHECK(root.find("tcp-header.mixer")->valueText() == "off");
+    CHECK(mixerFill() != lit);
 }
 
 TEST_CASE("a double-click on the TCP's empty space adds a channel; on a row it does not") {

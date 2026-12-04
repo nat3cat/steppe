@@ -163,8 +163,10 @@ ChromeLayout ChromeLayout::defaults() {
          {"ui.help.crash_reports", "ui.help.skill", "ui.help.skill_link", "ui.help.mcp",
           "ui.help.agent"}},
     };
-    // Transport actions live in the transport bar's own row; not duplicated here.
-    l.toolbar = {"history.undo", "history.redo", "track.add:channel", "ui.rack", "ui.actions"};
+    // Transport actions live in the transport bar's own row; adding a track
+    // and the mixer, racks, chord row and clip launcher toggles in the track
+    // panel's header (gui.md §4.3): none is duplicated here.
+    l.toolbar = {"history.undo", "history.redo", "ui.actions"};
     for (const Menu& m : l.menus)
         for (const std::string& id : m.items)
             if (id != "-") l.known.insert(id);
@@ -177,7 +179,9 @@ std::set<std::string, std::less<>> ChromeLayout::defaultIds() { return defaults(
 namespace {
 
 // Defaults that came after layouts began saving what they knew: a file
-// without "known" is taken to know every default but these.
+// without "known" is taken to know every default but these. ui.rack came
+// into View and the toolbar together; the toolbar no longer has it, so such
+// a file gains it in View only.
 const std::set<std::string, std::less<>>& addedSinceKnown() {
     static const std::set<std::string, std::less<>> ids = {"ui.rack",
                                                            "project.pan_law:0",
@@ -313,6 +317,15 @@ Result<ChromeLayout> ChromeLayout::load(const std::filesystem::path& file) {
         if (!kept.empty() && kept.back() == "-") kept.pop_back();
         m.items = std::move(kept);
     }
+    // A saved toolbar that still matches a previous default moves to the
+    // current one (Add channel and Racks moved to the track panel's header);
+    // any other saved toolbar is the user's own and stays as it is.
+    static const std::vector<std::string> kPrevDefaultToolbar = {
+        "history.undo", "history.redo", "track.add:channel", "ui.rack", "ui.actions"};
+    static const std::vector<std::string> kPreRackDefaultToolbar = {
+        "history.undo", "history.redo", "track.add:channel", "ui.actions"};
+    if (l.toolbar == kPrevDefaultToolbar || l.toolbar == kPreRackDefaultToolbar)
+        l.toolbar = fresh.toolbar;
     return l;
 }
 
@@ -350,9 +363,17 @@ Status ChromeLayout::save(const std::filesystem::path& file) const {
 
 namespace {
 
+// The engine readout's labels in the bar, which the Chrome keeps pointers to.
+struct ReadoutNodes {
+    ui::Label* problems = nullptr;
+    ui::Node* gap = nullptr;
+    ui::Label* format = nullptr;
+};
+
 void fillChrome(ui::Node& bar, ui::Root& root, AppActions& actions, const ChromeLayout& layout,
                 const MenuSources& sources,
-                std::function<void(const std::string&, const ui::Rect&)> toolMenu) {
+                std::function<void(const std::string&, const ui::Rect&)> toolMenu,
+                ReadoutNodes* readout = nullptr) {
     for (const ChromeLayout::Menu& menu : layout.menus) {
         auto items = menu.items;
         const auto found = sources.find(menu.title);
@@ -397,9 +418,24 @@ void fillChrome(ui::Node& bar, ui::Root& root, AppActions& actions, const Chrome
         b.quiet = true;
         b.hint = {{}, id};  // the status line says the action's whole name and its keys
     }
-    // The side panel's toggle, at the bar's far right whatever the toolbar holds.
-    if (actions.registry().find("ui.sidebar")) {
+    const bool sidebar = actions.registry().find("ui.sidebar") != nullptr;
+    if (sidebar || readout)
         bar.emplace<ui::Node>("chrome.fill").layout.width = ui::SizeRule::fraction();
+    // The engine readout, right-aligned before the Sidebar button: warnings
+    // first, in the warning colour and only while there are any; then what
+    // the device runs at, quiet.
+    if (readout) {
+        readout->problems = &bar.emplace<ui::Label>("chrome.engine.problems", "", ui::Font::UiBold,
+                                                    "small", "meter-hot");
+        readout->gap = &bar.emplace<ui::Node>("chrome.engine.gap");
+        readout->gap->layout.width = ui::SizeRule::fixed(8);
+        readout->format =
+            &bar.emplace<ui::Label>("chrome.engine", "", ui::Font::Ui, "small", "ink-quiet");
+        if (sidebar)
+            bar.emplace<ui::Node>("chrome.engine.end").layout.width = ui::SizeRule::fixed(10);
+    }
+    // The side panel's toggle, at the bar's far right whatever the toolbar holds.
+    if (sidebar) {
         auto& b = bar.emplace<SidebarButton>(
             "chrome.sidebar", [&actions] { actions.invoke("ui.sidebar"); },
             [&actions] {
@@ -442,9 +478,33 @@ std::unique_ptr<ui::Node> Chrome::build() {
 void Chrome::fill() {
     if (!bar_) return;
     bar_->clear();
-    fillChrome(*bar_, root_, actions_, layout_, sources_,
-               [this](const std::string& id, const ui::Rect& r) { openToolMenu(id, r); });
+    ReadoutNodes readout;
+    fillChrome(
+        *bar_, root_, actions_, layout_, sources_,
+        [this](const std::string& id, const ui::Rect& r) { openToolMenu(id, r); }, &readout);
+    problemsLabel_ = readout.problems;
+    readoutGap_ = readout.gap;
+    formatLabel_ = readout.format;
+    showReadout();
     bar_->relayout();
+}
+
+void Chrome::setEngineReadout(std::string format, std::string problems) {
+    if (format == format_ && problems == problems_) return;
+    format_ = std::move(format);
+    problems_ = std::move(problems);
+    showReadout();
+}
+
+void Chrome::showReadout() {
+    if (!formatLabel_ || !problemsLabel_ || !readoutGap_) return;
+    problemsLabel_->setText(problems_);
+    formatLabel_->setText(format_);
+    const bool both = !problems_.empty() && !format_.empty();
+    if (readoutGap_->visible != both) {
+        readoutGap_->visible = both;
+        readoutGap_->relayout();
+    }
 }
 
 void Chrome::changed() {

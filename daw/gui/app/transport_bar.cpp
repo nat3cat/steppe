@@ -438,12 +438,6 @@ std::unique_ptr<ui::Node> TransportBar::build() {
     tempo_->hint = {"Tempo", {}};
     rate.hint = readout.hint = {"Playrate", {}};
     bar->emplace<ui::Node>("transport.spacer");  // takes the rest
-    // Warnings first, in the warning colour and only while there are any; then
-    // what the device runs at, quiet.
-    problems_ = &bar->emplace<ui::Label>("transport.engine.problems", "", ui::Font::UiBold, "small",
-                                         "meter-hot");
-    bar->emplace<ui::Node>("transport.engine.gap").layout.width = ui::SizeRule::fixed(6);
-    engine_ = &bar->emplace<ui::Label>("transport.engine", "", ui::Font::Ui, "small", "ink-quiet");
     return bar;
 }
 
@@ -516,13 +510,12 @@ void TransportBar::sync(bool event, std::chrono::steady_clock::time_point now) {
         if (rateValue_) setIfChanged(rateValue_, rateText(shown));
     }
     const bool moving = info.playing || info.recording;
-    if (engine_ &&
-        (!lastStatus_ || moving != moving_ || (!moving && event) ||
-         ((moving || syncOn_) && now - *lastStatus_ >= std::chrono::milliseconds(250)))) {
+    // The engine readout (shown in the top bar) on the counters' clock: its
+    // time also sets nextDeadline, so it is kept with no one listening.
+    if (!lastStatus_ || moving != moving_ || (!moving && event) ||
+        ((moving || syncOn_) && now - *lastStatus_ >= std::chrono::milliseconds(250))) {
         lastStatus_ = now;
-        const EngineReadout readout = engineReadout(app_.engineStatus());
-        setIfChanged(engine_, readout.format);
-        setIfChanged(problems_, readout.problems);
+        if (onEngineReadout) onEngineReadout(engineReadout(app_.engineStatus()));
     }
     moving_ = moving;
 }

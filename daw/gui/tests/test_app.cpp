@@ -419,7 +419,9 @@ TEST_CASE("the status line names the control under the pointer and its keys") {
     CHECK(after(a.root->find("tool.history.undo")) ==
           " · " + a.actions->registry().find("history.undo")->name +
               ui::shortcutLabel(" (Ctrl+Z)"));
-    CHECK(after(a.root->find("tcp.mixer")) == ui::shortcutLabel(" · View: mixer (Ctrl+M, Alt+D)"));
+    CHECK(after(a.root->find("tcp-header.mixer")) ==
+          ui::shortcutLabel(" · View: mixer (Ctrl+M, Alt+D)"));
+    CHECK(after(a.root->find("tcp-header.add")) == " · Add a track");
     // A row's button that an action can also reach says the keys once they are bound.
     CHECK(after(tcp.controlNode(*track, "fx")) == " · Plug-in chain");
     CHECK(after(a.root->find("transport.metronome")) == " · Metronome");
@@ -558,9 +560,18 @@ TEST_CASE("app actions: keys, the actions list, prompts, key binding and menus")
     a.key("Down");  // → Add buss
     a.key("Return");
     CHECK(a.tracks("buss") == 2);
-    // Toolbar buttons run their actions.
+    // Toolbar buttons run their actions. Adding a track and the racks are
+    // the track panel header's (gui.md §4.3), not the toolbar's; the Track
+    // and View menus keep them.
+    CHECK(a.root->find("tool.history.redo"));
+    CHECK_FALSE(a.root->find("tool.track.add:channel"));
+    CHECK_FALSE(a.root->find("tool.ui.rack"));
     const std::size_t all = a.tracks();
-    REQUIRE(a.root->click("tool.track.add:channel"));
+    REQUIRE(a.root->click("tool.ui.actions"));
+    a.root->frame(false);
+    REQUIRE(a.root->find("actions.search"));
+    a.type("add channel");
+    a.key("Return");
     CHECK(a.tracks() == all + 1);
 
     // Agents can read the selection.
@@ -629,7 +640,8 @@ TEST_CASE("a saved layout gains defaults added since, in their place, but not on
     App a;
     if (!a.ok) return;
     // Saved before the rack window: no "known"; Racks appears where the
-    // defaults put it.
+    // defaults put it: in View. The toolbar no longer has it by default, so
+    // the file's own toolbar is kept as it was.
     const auto old = a.dir / "old.json";
     REQUIRE(writeFileAtomic(old, R"({"schema":"supple.menus/1.0","menus":[{"title":"View",
         "items":["ui.mixer","ui.routing","ui.history"]}],
@@ -639,7 +651,7 @@ TEST_CASE("a saved layout gains defaults added since, in their place, but not on
     CHECK(layout->menus.front().items ==
           std::vector<std::string>{"ui.mixer", "ui.routing", "ui.rack", "ui.history"});
     CHECK(layout->toolbar ==
-          std::vector<std::string>{"history.undo", "track.add:channel", "ui.rack", "ui.actions"});
+          std::vector<std::string>{"history.undo", "track.add:channel", "ui.actions"});
     // Saving records every default as known.
     const json::Value saved = layout->toJson();
     REQUIRE(saved.find("known"));
@@ -656,6 +668,25 @@ TEST_CASE("a saved layout gains defaults added since, in their place, but not on
           std::vector<std::string>{"ui.mixer", "ui.routing", "ui.history"});
     CHECK(layout->toolbar ==
           std::vector<std::string>{"history.undo", "track.add:channel", "ui.actions"});
+    // A saved toolbar that still matches a previous default moves to the new one.
+    const auto prevDefault = a.dir / "prev-default.json";
+    REQUIRE(writeFileAtomic(prevDefault,
+                            R"({"schema":"supple.menus/1.0","menus":[],
+            "toolbar":["history.undo","history.redo","track.add:channel","ui.rack","ui.actions"],
+            "known":)" + json::writeCompact(*saved.find("known")) +
+                                "}"));
+    layout = gui::ChromeLayout::load(prevDefault);
+    REQUIRE(layout);
+    CHECK(layout->toolbar ==
+          std::vector<std::string>{"history.undo", "history.redo", "ui.actions"});
+    const auto preRackDefault = a.dir / "pre-rack-default.json";
+    REQUIRE(writeFileAtomic(preRackDefault,
+                            R"({"schema":"supple.menus/1.0","menus":[],
+            "toolbar":["history.undo","history.redo","track.add:channel","ui.actions"]})"));
+    layout = gui::ChromeLayout::load(preRackDefault);
+    REQUIRE(layout);
+    CHECK(layout->toolbar ==
+          std::vector<std::string>{"history.undo", "history.redo", "ui.actions"});
     // The warm / ink switch became the accent picker: it takes the old
     // entry's place, once, in the menus and the toolbar.
     const auto palette = a.dir / "palette.json";
@@ -692,6 +723,10 @@ TEST_CASE("the toolbar and menus are edited in the app and saved (gap log #37)")
     CHECK_FALSE(a.root->find("tool.transport.loop.toggle"));
     CHECK(a.root->find("tool.history.undo"));
     CHECK(a.root->find("tool.ui.actions"));
+    CHECK(gui::ChromeLayout::defaults().toolbar ==
+          std::vector<std::string>{"history.undo", "history.redo", "ui.actions"});
+    CHECK(chrome.inMenu("Track", "track.add:channel"));
+    CHECK(chrome.inMenu("View", "ui.rack"));
     // Ctrl+T in the actions list puts the action on the toolbar.
     gui::openActionsList(*a.root, *a.actions, &chrome);
     a.type("add buss");
@@ -2401,16 +2436,18 @@ TEST_CASE("transport: the engine readout is in words and warns only of what happ
     CHECK(gui::engineReadout(st).problems ==
           "3 dropouts \xc2\xb7 2 render gaps \xc2\xb7 1 plug-in error");
 
-    // The bar shows the same, and its buttons and readouts share a centre line.
+    // The bar reads the same and hands it on (the top bar shows it, not the
+    // transport bar); its buttons and readouts share a centre line.
     RateApp a;
     const gui::EngineReadout now = gui::engineReadout(a.app->engineStatus());
-    auto text = [&](const char* id) {
-        auto* label = dynamic_cast<ui::Label*>(a.root->find(id));
-        REQUIRE(label);
-        return label->text();
-    };
-    CHECK(text("transport.engine") == now.format);
-    CHECK(text("transport.engine.problems") == now.problems);
+    std::optional<gui::EngineReadout> handed;
+    a.bar->onEngineReadout = [&](const gui::EngineReadout& r) { handed = r; };
+    a.bar->sync();  // stopped: an event pass reads it again
+    REQUIRE(handed);
+    CHECK(handed->format == now.format);
+    CHECK(handed->problems == now.problems);
+    CHECK_FALSE(a.root->find("transport.engine"));
+    CHECK_FALSE(a.root->find("transport.engine.problems"));
     auto middle = [&](const char* id) {
         const ui::Rect r = a.root->find(id)->bounds();
         return r.y + r.h / 2;
@@ -2419,6 +2456,93 @@ TEST_CASE("transport: the engine readout is in words and warns only of what happ
     for (const char* id : {"transport.start", "transport.position", "transport.time",
                            "transport.meter", "transport.tempo", "transport.rate"})
         CHECK(std::abs(middle(id) - line) <= 0.5f);
+}
+
+// gui.md §4.1, §6: the engine readout is in the top bar, right-aligned just
+// left of the Sidebar button, and outlives the bar's rebuilds.
+TEST_CASE("the top bar shows the engine readout left of the Sidebar button") {
+    App a(1200, 800);
+    REQUIRE(a.ok);
+    bool side = false;
+    a.actions->addUi("ui.sidebar", "View: side panel", [&] { side = !side; });
+    peaks::PeakService peaks(a.dir / "cache", [](std::function<void()> f) { f(); });
+    gui::MeterFeed meters;
+    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
+    gui::Chrome chrome(*a.root, *a.actions, gui::ChromeLayout::defaults(), {});
+    struct Detach {
+        ui::Root& root;
+        ~Detach() { root.setContent(std::make_unique<ui::Node>("detached")); }
+    } detach{*a.root};
+    // As main.cpp wires them.
+    shell.onEngineReadout = [&chrome](const gui::EngineReadout& r) {
+        chrome.setEngineReadout(r.format, r.problems);
+    };
+    {
+        auto frame = std::make_unique<ui::Node>("window");
+        frame->layout.dir = ui::Layout::Dir::Column;
+        frame->add(chrome.build());
+        frame->add(shell.build(*a.root, *a.actions));
+        a.root->setContent(std::move(frame));
+    }
+    shell.sync();
+    a.root->frame(false);
+    auto text = [&](const char* id) {
+        auto* label = dynamic_cast<ui::Label*>(a.root->find(id));
+        REQUIRE(label);
+        return label->text();
+    };
+    const gui::EngineReadout now = gui::engineReadout(a.app->engineStatus());
+    CHECK(text("chrome.engine") == now.format);
+    CHECK(text("chrome.engine.problems") == now.problems);
+    CHECK_FALSE(a.root->find("transport.engine"));
+
+    // Warnings, then the format, then the Sidebar button at the bar's end.
+    chrome.setEngineReadout("48 kHz \xc2\xb7 256 samples", "2 dropouts");
+    a.root->frame(false);
+    CHECK(text("chrome.engine") == "48 kHz \xc2\xb7 256 samples");
+    CHECK(text("chrome.engine.problems") == "2 dropouts");
+    auto bounds = [&](const char* id) {
+        const ui::Node* n = a.root->find(id);
+        REQUIRE(n);
+        return n->bounds();
+    };
+    const ui::Rect bar = bounds("chrome"), problems = bounds("chrome.engine.problems"),
+                   format = bounds("chrome.engine"), sidebar = bounds("chrome.sidebar");
+    CHECK(problems.right() < format.x);
+    CHECK(format.x - problems.right() >= 8);
+    CHECK(format.right() < sidebar.x);
+    CHECK(sidebar.x - format.right() >= 10);
+    CHECK(sidebar.x - format.right() <= 16);  // beside it, not floating
+    CHECK(bar.right() - sidebar.right() <= 8.5f);
+    CHECK(problems.x > bounds("tool.ui.actions").right());
+    // One centre line with the bar's buttons.
+    auto middle = [](const ui::Rect& r) { return r.y + r.h / 2; };
+    CHECK(std::abs(middle(format) - middle(sidebar)) <= 1.0f);
+    CHECK(std::abs(middle(problems) - middle(sidebar)) <= 1.0f);
+    // The same text again changes nothing.
+    a.root->frame(false);
+    chrome.setEngineReadout("48 kHz \xc2\xb7 256 samples", "2 dropouts");
+    CHECK_FALSE(a.root->wantsFrame());
+    // An edit of the toolbar or a menu source rebuilds the bar: the readout stays.
+    chrome.toggleToolbar("track.add:buss");
+    a.root->frame(false);
+    CHECK(text("chrome.engine") == "48 kHz \xc2\xb7 256 samples");
+    CHECK(text("chrome.engine.problems") == "2 dropouts");
+    chrome.setMenuSource("Item", [] { return std::vector<ui::MenuItem>{}; });
+    a.root->frame(false);
+    CHECK(text("chrome.engine") == "48 kHz \xc2\xb7 256 samples");
+    CHECK(bounds("chrome.engine").right() < bounds("chrome.sidebar").x);
+    // All well: no warnings, and no gap kept for them.
+    chrome.setEngineReadout("48 kHz \xc2\xb7 256 samples", "");
+    a.root->frame(false);
+    CHECK(text("chrome.engine.problems").empty());
+    CHECK_FALSE(a.root->find("chrome.engine.gap")->visible);
+    // Stopped: the warning alone.
+    chrome.setEngineReadout("", "Audio stopped");
+    a.root->frame(false);
+    CHECK(text("chrome.engine.problems") == "Audio stopped");
+    CHECK(bounds("chrome.engine.problems").right() < bounds("chrome.sidebar").x);
+    CHECK_FALSE(a.root->find("chrome.engine.gap")->visible);
 }
 
 TEST_CASE("playrate transport: drag coalesces undo, readback and double-click reset") {
@@ -4582,13 +4706,13 @@ TEST_CASE("an empty project takes a dropped file and has + track; both track cou
     views::Lanes& lanes = shell.arrange()->lanes();
     // The lanes of an empty project are bare (no text), and both ways to
     // begin work: a file dropped on them has somewhere to land, and the
-    // track panel has its "+ track" button (the toolbar's buttons can be
-    // taken out; this one cannot).
+    // track panel's header has its "+ Track" button (the toolbar's buttons
+    // can be taken out; this one cannot).
     const ui::Rect area = lanes.bounds();
     CHECK(shell.fileTargetAt({area.x + area.w / 2, area.y + area.h / 2}));
     bool named = false;
     std::function<void(ui::Node&)> walk = [&](ui::Node& node) {
-        if (node.valueText() == "+ track") named = true;
+        if (node.valueText() == "+ Track") named = true;
         for (auto& child : node.children()) walk(*child);
     };
     walk(*a.root->content());
@@ -4600,7 +4724,7 @@ TEST_CASE("an empty project takes a dropped file and has + track; both track cou
     REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
     shell.sync();
     a.root->frame(false);
-    // The track list's heading and the status line say the same number:
+    // The status line counts the tracks (the panel's header has no count):
     // channels and busses, not the master, and not an automation lane.
     auto exec = [&](const char* command, const char* args) {
         auto done = a.dispatcher->execute(
@@ -4616,11 +4740,11 @@ TEST_CASE("an empty project takes a dropped file and has + track; both track cou
     CHECK(views::countTracks(a.app->head()) == 3);
     CHECK(a.app->head().tracks.size() == 5);               // with the two masters
     CHECK(shell.arrange()->trackLayout().rowCount() > 3);  // the lane is a row
-    CHECK(a.root->find("tcp-header")->valueText() == "Tracks  3");
+    CHECK(a.root->find("tcp-header")->valueText().find('3') == std::string::npos);
     CHECK(a.root->find("status")->valueText().rfind("3 tracks  ", 0) == 0);
 }
 
-TEST_CASE("the track list's heading toggles the chord row and the clip launcher") {
+TEST_CASE("the track list's heading adds tracks and toggles the mixer, racks, chords and clips") {
     App a(1200, 800);
     REQUIRE(a.ok);
     peaks::PeakService peaks(a.dir / "cache", [](std::function<void()> f) { f(); });
@@ -4630,24 +4754,64 @@ TEST_CASE("the track list's heading toggles the chord row and the clip launcher"
         ui::Root& root;
         ~Detach() { root.setContent(std::make_unique<ui::Node>("detached")); }
     } detach{*a.root};
+    // The mixer's and the rack window's actions, as the app has them (their
+    // windows are not built here): the header's toggles run them and are lit
+    // while they are checked.
+    bool mixerOpen = false, racksOpen = false;
+    a.actions->addUi("ui.mixer", "View: mixer", [&] { mixerOpen = !mixerOpen; });
+    a.actions->setChecked("ui.mixer", [&](const actions::Context&) { return mixerOpen; });
+    a.actions->addUi("ui.rack", "View: racks", [&] { racksOpen = !racksOpen; });
+    a.actions->setChecked("ui.rack", [&](const actions::Context&) { return racksOpen; });
     a.root->setContent(shell.build(*a.root, *a.actions));
     shell.sync();
     a.root->frame(false);
     views::ArrangeView& view = *shell.arrange();
     ui::Node* header = a.root->find("tcp-header");
+    ui::Node* add = a.root->find("tcp-header.add");
+    ui::Node* mixer = a.root->find("tcp-header.mixer");
+    ui::Node* racks = a.root->find("tcp-header.racks");
     ui::Node* chords = a.root->find("tcp-header.chords");
     ui::Node* clips = a.root->find("tcp-header.clips");
-    REQUIRE(header);
-    REQUIRE(chords);
-    REQUIRE(clips);
-    // At the heading's right, Chords then Clips, inside it, room left for
-    // "Tracks  999" before them.
-    const ui::Rect h = header->bounds(), c = chords->bounds(), l = clips->bounds();
-    CHECK(c.right() < l.x);
-    CHECK(l.right() <= h.right());
-    CHECK(c.x - h.x >= 100);
-    CHECK(c.y >= h.y);
-    CHECK(l.bottom() <= h.bottom());
+    for (ui::Node* n : {header, add, mixer, racks, chords, clips}) REQUIRE(n);
+    // Inside the heading: + Track over the grid, Mixer | Racks over Chords | Clips.
+    const ui::Rect h = header->bounds();
+    for (ui::Node* n : {add, mixer, racks, chords, clips}) {
+        CHECK(h.contains({n->bounds().x, n->bounds().y}));
+        CHECK(n->bounds().right() <= h.right());
+        CHECK(n->bounds().bottom() <= h.bottom());
+    }
+    CHECK(add->bounds().bottom() <= mixer->bounds().y);
+    CHECK(mixer->bounds().right() < racks->bounds().x);
+    CHECK(mixer->bounds().bottom() <= chords->bounds().y);
+    CHECK(chords->bounds().right() < clips->bounds().x);
+    CHECK_FALSE(a.root->find("tcp.foot"));
+    // + Track opens the strip types below itself; Channel adds one.
+    const std::size_t tracks = a.tracks();
+    REQUIRE(a.root->click("tcp-header.add"));
+    a.root->frame(false);
+    ui::Node* menu = a.root->find("tcp.addmenu");
+    REQUIRE(menu);
+    CHECK(menu->bounds().y >= add->bounds().bottom() - 0.5f);
+    a.key("Down");
+    a.key("Return");
+    CHECK(a.tracks() == tracks + 1);
+    // Mixer and Racks: lit while their windows are open, by any route.
+    CHECK(mixer->valueText() == "off");
+    CHECK(racks->valueText() == "off");
+    REQUIRE(a.root->click("tcp-header.mixer"));
+    REQUIRE(a.root->click("tcp-header.racks"));
+    shell.sync();
+    a.root->frame(false);
+    CHECK(mixerOpen);
+    CHECK(racksOpen);
+    CHECK(mixer->valueText() == "on");
+    CHECK(racks->valueText() == "on");
+    REQUIRE(a.actions->run("ui.mixer"));  // a key or a menu closes it
+    shell.sync();
+    a.root->frame(false);
+    CHECK_FALSE(mixerOpen);
+    CHECK(mixer->valueText() == "off");
+    CHECK(racks->valueText() == "on");
     // A new project has neither; each button shows the view's state.
     CHECK_FALSE(view.chordRowShown());
     CHECK_FALSE(view.launcherShown());

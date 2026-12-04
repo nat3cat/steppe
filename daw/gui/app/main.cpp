@@ -86,6 +86,7 @@
 #include "sync_dialog.h"
 #include "take_follow.h"
 #include "timecode_dialog.h"
+#include "transport_bar.h"
 #include "ui_persistence.h"
 
 namespace fs = std::filesystem;
@@ -463,6 +464,10 @@ int frontendMain(int argc, char** argv) {
                        o.offscreen ? fs::path{} : gui::ChromeLayout::defaultFile(product::kSlug));
     chrome.onError = [](const std::string& message) {
         std::fprintf(stderr, "%s\n", message.c_str());
+    };
+    // The engine readout, which the transport bar reads, is shown in the top bar.
+    shell.onEngineReadout = [&chrome](const gui::EngineReadout& readout) {
+        chrome.setEngineReadout(readout.format, readout.problems);
     };
     appActions.addUi("ui.actions", "View: actions list",
                      [&] { gui::openActionsList(root, appActions, &chrome); });

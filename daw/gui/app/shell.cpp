@@ -163,6 +163,9 @@ std::unique_ptr<ui::Node> Shell::build(ui::Root& root, AppActions& actions) {
     transport_ = std::make_unique<TransportBar>(app_, actions, dispatcher_, root);
     transport_->setFollow(
         [this] { return arrange_ ? arrange_->follow() : views::Follow::Page; });  // ui.follow.*
+    transport_->onEngineReadout = [this](const EngineReadout& readout) {
+        if (onEngineReadout) onEngineReadout(readout);
+    };
     shell->add(transport_->build());
     // Under the transport: the restart notice, when the last run ended unexpectedly.
     auto banner = std::make_unique<CrashBanner>(app_.diagnosticsDir());
@@ -285,7 +288,16 @@ std::unique_ptr<ui::Node> Shell::build(ui::Root& root, AppActions& actions) {
             if (auto r = actions_->run(*a, args); !r && onError) onError(r.error().message);
         },
         [this](const std::string& note) { setStatus(note); }});
+    // The panel header's Mixer and Racks toggles: the actions (their windows
+    // are the app's), lit while the action is checked.
+    auto checked = [&actions](const char* id) {
+        const actions::Action* a = actions.registry().find(id);
+        return a && a->checked && a->checked(actions.context());
+    };
     tcp.mixer = [&actions] { (void)actions.run("ui.mixer"); };
+    tcp.mixerShown = [checked] { return checked("ui.mixer"); };
+    tcp.racks = [&actions] { (void)actions.run("ui.rack"); };
+    tcp.racksShown = [checked] { return checked("ui.rack"); };
     tcp.menu = [this](const model::Id& track, const ui::Rect& anchor,
                       std::function<void()> rename) {
         trackMenu_->open(track, anchor, std::move(rename));
@@ -369,13 +381,10 @@ std::string Shell::hoverName() const {
 
 std::optional<TrackTarget> Shell::trackTargetAt(ui::Point p) const {
     if (!arrange_ || !arrange_->tcpPanel().visibleInTree()) return std::nullopt;
-    // The rows as shown: the control panel and the lanes side by side,
-    // without the band at the panel's foot, which rows pass under.
+    // The rows as shown: the control panel and the lanes side by side.
     const ui::Rect tcp = arrange_->tcpPanel().bounds(), lanes = arrange_->lanesRect();
     const ui::Rect area{tcp.x, tcp.y, lanes.right() - tcp.x, tcp.h};
     if (!area.contains(p)) return std::nullopt;
-    if (p.x < tcp.right() && p.y >= tcp.bottom() - views::TcpPanel::kFootHeight)
-        return std::nullopt;
     const auto& rows = arrange_->trackLayout().rows();
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const ui::Rect row = arrange_->tcpRowRect(i);
@@ -481,6 +490,7 @@ void Shell::sync(bool event) {
     // The bar changes with the model or while the engine runs; refreshing it on
     // every idle pass would repaint (and cost) for nothing.
     if (transport_) transport_->sync(event || moved);
+    arrange_->refreshPanelToggles();  // the mixer or racks may have opened or closed
     // The input names track the engine (started or stopped), not the model.
     if (moved || app_.engine()) inputs();
 }

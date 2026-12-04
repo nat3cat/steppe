@@ -78,8 +78,14 @@ struct TcpCallbacks {
     std::function<Result<json::Value>(const model::Id& from, const model::Id& to)> addSend;
     std::function<void(const Error&)> onError;
     std::function<void(const model::Id& track, const ui::Rect& anchor)> routing;
-    // The "mixer" button at the panel's foot: show or hide the mixer.
+    // The panel header's Mixer and Racks toggles (gui.md §4.3): show or hide
+    // the mixer and the racks window, and whether each is shown now (the
+    // toggle is lit while it is; unset: never). The arrange view asks again
+    // each pass (ArrangeView::refreshPanelToggles).
     std::function<void()> mixer;
+    std::function<bool()> mixerShown;
+    std::function<void()> racks;
+    std::function<bool()> racksShown;
     // Dragging a row's bottom edge sets that track's height (UI state, not a
     // command; screensets keep it); <= 0 (a double-click there) clears it.
     std::function<void(const model::Id& track, float height)> resizeTrack;
@@ -95,10 +101,6 @@ class TcpPanel : public ui::Node {
   public:
     TcpPanel(const TrackLayout& layout, const Viewport& view, TcpCallbacks callbacks);
     ~TcpPanel() override;
-
-    // The band at the panel's foot ("mixer", "+ track") that rows never cover;
-    // the arrange view scrolls this much further so the last row clears it.
-    static constexpr float kFootHeight = 26;
 
     // Values come from this session snapshot; the rows are rebound.
     void setSession(const model::Session& session);
@@ -134,8 +136,10 @@ class TcpPanel : public ui::Node {
     // The shared viewport scrolled: the rows move with the lanes at the next
     // paint (one panel re-arranged, not the whole window).
     void scrolled();
-    // The foot's buttons are the panel's own chrome: they win over the rows under them.
-    ui::Node* hitTest(ui::Point p) override;
+    // The strip types to add ("tcp.addmenu": Channel, Buss, Master; ADR-0019),
+    // at `anchor`: the header's "+ Track" opens it below itself, a right-click
+    // on the panel's empty space at the pointer.
+    void openAddMenu(const ui::Rect& anchor, ui::Placement placement);
 
   private:
     class Row;
@@ -146,7 +150,6 @@ class TcpPanel : public ui::Node {
     friend class Row;
     friend class EnvRow;
     void bindRows();
-    void openAddMenu(const ui::Rect& anchor, ui::Placement placement);
     ui::Meter* meterOf(Row* row) const;
     bool sendPointer(const ui::PointerEvent& e, const model::Id& from, const ui::Rect& anchor);
     void cancelSend();
@@ -174,10 +177,7 @@ class TcpPanel : public ui::Node {
     const Viewport& view_;
     TcpCallbacks cb_;
     model::Session session_;
-    ui::Node* rowsHost_ = nullptr;     // the rows, clipped above the foot
-    ui::Node* foot_ = nullptr;         // the foot band with its two buttons
-    ui::Button* add_ = nullptr;        // "+ track", at the panel's foot
-    ui::Button* mixer_ = nullptr;      // "mixer" beside it
+    ui::Node* rowsHost_ = nullptr;     // the rows, clipped to the panel
     std::vector<Row*> rows_;           // a pool: only visible rows exist
     std::vector<EnvRow*> envRows_;     // the same for automation lanes
     std::uint64_t gestureSerial_ = 0;  // unique per drag (coalescing key)

@@ -216,11 +216,12 @@ only what the DAW needs, designed for virtualized, data-heavy views.
   Hardware output, and "Mute the master's own items" on its lane); the
   arm ("Arm for recording") and the monitor button, which says its mode
   ("Monitor the input: auto"); an automation lane's mode, on and hide; a
-  VCA strip's controls; the track list's "+ track"; the transport bar's
-  punch, metronome, count-in, time signature, tempo and playrate. A
-  button that runs an action and has no name of its own takes the
-  action's (the toolbar's buttons, the transport's start, play, record,
-  loop and follow, the track list's "mixer").
+  VCA strip's controls; the track panel header's "+ Track" ("Add a
+  track"); the transport bar's punch, metronome, count-in, time
+  signature, tempo and playrate. A button that runs an action and has no
+  name of its own takes the action's (the toolbar's buttons, the
+  transport's start, play, record, loop and follow, the track panel
+  header's Mixer, Racks, Chords and Clips).
   Keyboard: focus chain, Tab navigation, shortcuts resolved by the actions
   system (§6) with context sections (arrange, MIDI editor, mixer, text
   field). Key releases reach the focused node and its parents
@@ -604,19 +605,29 @@ playing, red recording, accent for loop, punch, metronome, count-in and a
 follow mode other than the default (off or smooth; by page it is unlit) — and
 keeps its state word as its value text ("follow page",
 "follow off", "follow smooth"); position in bars|beats and
-time, tempo/meter, and at the right the engine readout in words
-(`engineReadout`): what the device runs at, quiet, as "48 kHz · 256
-samples" (the buffer is the device's period, e.g. the JACK quantum, or the
-engine's block for a backend without one); before it, in bold `meter-hot`
-and only while there is something to say, "Audio stopped" for an engine
-that is not running, or what has gone wrong since it started, each count
-with its noun and none shown at zero: dropouts (the device's xruns),
-render gaps (anticipation misses) and plug-in errors (`processErrors`);
-`engine.status` has the full telemetry; the bar's buttons, fields and
-readouts share one centre line);
-toolbar (actions, §6: only what the transport bar does not already have —
-undo, redo, add channel, racks and the actions list by default; set off
-from the menus by an upright rule, its buttons quiet at rest, §7); the arrange area (track control panel + timeline);
+time, tempo/meter and playrate; the bar's buttons, fields and readouts share
+one centre line);
+the top bar (`chrome`): the menus, then the toolbar (actions, §6: only what
+the transport bar and the track panel's header (§4.3) do not already have —
+undo, redo and the actions list by default; set off from the menus by an
+upright rule, its buttons quiet at rest, §7), and at its right end, just
+left of the sidebar button (§4.14), the engine readout in words
+(`engineReadout`, `Chrome::setEngineReadout`): what the device runs at, quiet
+(`chrome.engine`), as "48 kHz · 256 samples" (the buffer is the device's
+period, e.g. the JACK quantum, or the engine's block for a backend without
+one); before it, 8 units apart (`chrome.engine.gap`, hidden unless both say
+something), in bold `meter-hot` and only while there is something to say
+(`chrome.engine.problems`), "Audio stopped" for an engine that is not
+running, or what has gone wrong since it started, each count with its noun
+and none shown at zero: dropouts (the device's xruns), render gaps
+(anticipation misses) and plug-in errors (`processErrors`); 10 units then
+separate the readout from the sidebar button, and all share the bar's centre
+line. The transport bar reads it (`TransportBar::sync`, on its counters'
+rule: on each event pass while stopped, at 4 Hz while playing, recording or
+following an external clock) and hands it on (`TransportBar::onEngineReadout`,
+`Shell::onEngineReadout`); the top bar keeps the text across its rebuilds (a
+toolbar or menu edit, `setMenuSource`) and changes nothing for text it already
+shows. `engine.status` has the full telemetry. The arrange area (track control panel + timeline);
 bottom docks for the mixer and MIDI editor, and the side panel at the right
 edge (§4.14: the inspector and the history); separate
 floating windows for the FX chain, routing matrix and plugin GUIs. Render and
@@ -625,8 +636,7 @@ other dialogs remain popups. Window layout is UI state (§1.2).
 The status line at the window's foot shows the track count ("7 tracks")
 and the session version. The count is of channels and busses
 (`views::countTracks`): a master is not counted, and an automation lane is
-a row of its track; the track list's heading ("Tracks 7") says the same
-number. Then a note: "Preparing audio…", a preparation error, or the last
+a row of its track (the track panel's header shows no count). Then a note: "Preparing audio…", a preparation error, or the last
 message a view or an action reported. An action that fails (`AppActions`'
 `onError`: a menu entry, a key, a toolbar or transport button, an inspector
 field) puts its message there, and on stderr as before; the message stays
@@ -810,10 +820,11 @@ button) reorders the track among its siblings *of the same type* under the same
 parent: an insertion marker shows the drop, Escape cancels, and the release is
 one `track.move {track, index}` (`views::reorderIndex` computes the index;
 no-op drops commit nothing). A buss cannot be dropped between channels, and
-a track does not change parent by dragging. The panel's foot ("mixer",
-"+ track") is a band the rows never cover; the tracks scroll far enough for
-the last one to clear it. Adding a strip
-offers exactly **Channel, Buss or Master** (`track.add {type}`); a
+a track does not change parent by dragging. The panel has no foot band: its
+rows run to its bottom, and the tracks scroll exactly as far as the lanes do.
+Adding a strip (the header's **+ Track**, §4.3, which opens its menu below
+itself) offers exactly **Channel, Buss or Master** (`track.add {type}`,
+`tcp.addmenu`); a
 double-click on the panel's empty space (or the mixer's, §4.4) adds a channel
 and selects it; a right-click there opens the same Channel / Buss / Master menu
 at the pointer. Track selection is shared by the TCP and the mixer: a click on
@@ -942,16 +953,36 @@ it to the bar line nearest the pointer, from bar 2 on (a `batch` of
 gives way). Either is drawn in the focus colour where it would land while
 held; the first tempo point and bar 1's meter do not move.
 
+**The track panel's header** (`tcp-header`) is the corner left of the ruler,
+the panel's width (`kTcpWidth`, 220) by the ruler's height (88, or 106 with
+the chord row). It holds one block, centred top to bottom, 8 units in from
+either side, and no track count (the status line has it):
+**+ Track** (`tcp-header.add`, named "Add a track") across the full width,
+filled in `raised` with a `rule` outline and its word in ink at rest (an
+`ink-faint` outline under the pointer, `selection` pressed), so it reads as
+the one action; it opens the Channel / Buss / Master menu (`tcp.addmenu`)
+below itself. Under it, 6 units down, a 2×2 grid of view toggles in two equal
+columns 4 units apart, 4 units between the rows: **Mixer** (`tcp-header.mixer`,
+`ui.mixer`) and **Racks** (`tcp-header.racks`, `ui.rack`), then **Chords**
+(`tcp-header.chords`, `ui.view.chords`, the chord row) and **Clips**
+(`tcp-header.clips`, `ui.clips`, the clip launcher, §4.15). Every row is 22
+units tall. A toggle is outlined in `rule` with its word in quiet ink while
+off, filled in `raised` under the pointer, and tinted with the `accent`
+(outline and word in the accent) while on; its value text is "on" or "off".
+Each shows the state it toggles, however that changed: Chords and Clips the
+view's (so the View menu's entries and a project's own rule move them too),
+Mixer and Racks the app's windows, which the view learns through its
+callbacks (`TcpCallbacks::mixer`, `mixerShown`, `racks`, `racksShown`; the
+app runs the actions and reads their `checked` state). The app asks again on
+every pass (`ArrangeView::refreshPanelToggles`), and the header redraws only
+when Mixer or Racks changed. The status line names each toggle's action while
+the pointer rests on it.
+
 **The chord row** (ADR-0095) is shown while the project has a chord point,
 and hidden otherwise; View > Chord row (`ui.view.chords`, ticked while shown)
 chooses for the project instead, and the UI file keeps that choice
-(`arrange.chords`; absent: the rule). The track list's heading has the
-same choice as two quiet toggles at its right, **Chords** (the chord row)
-and **Clips** (the clip launcher, §4.15), after "Tracks 7": the word alone
-in quiet ink while off, boxed in `raised` with the word in `accent` while
-shown, and a box under the pointer. They show the view's state, so the
-View menu's entries and a project's own rule move them too, and the status
-line names their actions while the pointer rests on one. Each chord is a cell from its beat to
+(`arrange.chords`; absent: the rule). The track panel header's **Chords**
+toggle (below) has the same choice. Each chord is a cell from its beat to
 the next chord point, the last one to the project's end (the bar line after
 the last item or section, `views::barAfterArrangement`; the view's edge when
 the chord starts past it), as the engine holds it, in the uniform cell of
@@ -1035,8 +1066,8 @@ command's message in the status line.
 
 **Empty project.** The lanes of a project without a track are bare: no text
 is drawn there. Both ways to begin work from the start: a file dropped on
-the empty lanes makes a track, and "+ track" is in the track panel's foot,
-which no customization removes.
+the empty lanes makes a track, and **+ Track** is in the track panel's
+header, which no customization removes.
 
 **Item appearance.** An item is drawn in its own colour when it has one
 (`item.set {color}`: a track colour's name or "#rrggbb"), else in its track's
@@ -1483,6 +1514,10 @@ Commands: `item.*`, `take.*`, `fade.*` (as named in session-model §7),
 
 ### 4.4 Mixer
 
+The mixer is a bottom dock that View > Mixer (`ui.mixer`, Ctrl+M, Alt+D;
+ticked while shown) and the track panel header's **Mixer** toggle (§4.3, lit
+while shown) show and hide.
+
 Strips in track order grouped by type: channels, busses, masters (several
 masters are allowed, ADR-0019), each with the type's visual language; FX
 slots, sends (level/pan/tap, with "follow" pan shown), input/arm/monitor on
@@ -1581,7 +1616,7 @@ Alt+click on a plug-in removes it
 (`fx.remove`, one undo step); a double-click on the chain's empty part opens
 the plugin browser for that strip. A double-click on the strips' empty space
 (not on a strip) adds a channel; a right-click there offers Channel, Buss or
-Master, as the TCP's "+ track". A right-click on a strip's fader, pan, mute,
+Master, as the track panel header's **+ Track**. A right-click on a strip's fader, pan, mute,
 solo, arm, polarity, mono or monitoring button opens its parameter menu, as in
 the TCP (§4.2); elsewhere on the strip, the track menu. A send dragged from "out" draws a wire from the
 button and outlines the strip it would feed, as in the TCP. The
@@ -2874,8 +2909,9 @@ offers Delete.
 
 The rack window (`daw/gui/app/rack_*`) is a separate, resizable utility
 window, as the routing matrix's, its placement in the UI sidecar
-(`windows.rack`). View → Racks and the toolbar's Racks button (`ui.rack`)
-open and close it; `ui.rack.show {track}` opens a channel's first rack and
+(`windows.rack`). View → Racks (ticked while the window is open) and the
+track panel header's **Racks** toggle (§4.3, lit while it is open) run
+`ui.rack`, which opens and closes it; `ui.rack.show {track}` opens a channel's first rack and
 `ui.rack.add {track?}` adds one (on the given or selected channel, else on
 a new channel). It follows rack.md §8.
 
@@ -3207,7 +3243,7 @@ ink, the pane filled and the ink in the accent while the panel is open. It
 and `ui.sidebar` (View > Sidebar, Alt+S) close the open panel, and otherwise
 open it on the tab last in view, or on History when the panel has never been
 open (`SidePanel::toggleLast`). The bar shows the button only where `ui.sidebar`
-is registered.
+is registered. The engine readout (§4.1) sits just left of it.
 
 The panel is **closed until asked** and never opens by itself, a selection
 included. `ui.inspector` (View > Inspector, key I), `ui.browser` (View >
@@ -3368,8 +3404,7 @@ the drag (`PluginDrag`): a chip with the plugin's or the chain's name
 follows the pointer on the overlay layer (`plugin.drag`), and the track
 under it is outlined in the focus colour. A track is under the pointer on
 its row of the arrange view, the control panel and the lane together
-(`Shell::trackTargetAt`; not an automation lane, the ruler or the band at
-the panel's foot), or on its strip while the mixer is shown
+(`Shell::trackTargetAt`; not an automation lane or the ruler), or on its strip while the mixer is shown
 (`Mixer::trackTargetAt`), the strip first. The release runs one `fx.add
 {track, plugin}` or one `fx.chain.load {track, path}` on that track only,
 whatever is selected: one undo step, and the page's status line says
@@ -4097,8 +4132,15 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   a default action added since takes its default place in its menu and the
   toolbar (after the nearest default before it that the list holds), and one
   the user removed stays removed. A file from before `known` is taken to
-  know every default but those added since (View → Racks and the toolbar's
-  Racks, `ui.rack`; the Project menu's pan law entries and **Timecode…**).
+  know every default but those added since (View → Racks, `ui.rack`; the
+  Project menu's pan law entries and **Timecode…**; the sync settings).
+  The default toolbar is undo, redo and the actions list: adding a track
+  (`track.add:channel`, still in the Track menu) and the racks (`ui.rack`,
+  still in View) moved to the track panel's header (§4.3). So a file from
+  before `known` gains Racks in View only; a saved toolbar that still
+  matches a previous default moves to the new default, while any customized
+  toolbar keeps what it lists (Add channel or Racks included) until the user
+  removes them or resets menus and toolbar.
   An action may carry an `enabled` predicate over the selection context; its
   menu entry is greyed while that is false (the predicate is checked when the
   menu opens). It may also carry a `checked` predicate, which ticks its entry

@@ -985,6 +985,8 @@ Mixer::Mixer(ui::Root& root, AppActions& actions, cmd::Dispatcher& dispatcher,
                      if (actions_.onNotice) actions_.onNotice(note);
                  }} {
     actions_.addUi("ui.mixer", "View: mixer", [this] { toggle(); });
+    // Checked in View while shown; the track panel header's Mixer toggle reads it too.
+    actions_.setChecked("ui.mixer", [this](const actions::Context&) { return visible(); });
 }
 
 Mixer::~Mixer() {
