@@ -81,3 +81,6 @@ player, and every check the other stock plugins have.
    `ctest -R plugin.<name>`, regenerate `Catalog.cpp` if a parameter came
    or went, and update the plugin's guide in `skill/guides/` and its section
    in `docs/specs/stock-effects.md`.
+
+A new synthesized instrument fitted to recordings (Alder, Rowan, Larch,
+Drumlin) follows `FITTING.md`.

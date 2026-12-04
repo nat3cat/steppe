@@ -28,7 +28,10 @@ Marram replaced, was removed on 2026-10-21; git history has it.
 (`clap-reset-check`, `clap-block-check`, `clap-state-check`, `clap-unload-probe`,
 `semantic-conformance`), `clap-bench` (run by hand: a plugin's cost per
 setup and factory patch, and whether its output is bit-identical to a saved
-run) and the CMake glue that links plugins against the monorepo's libraries.
+run), `clap-worstblock` (run by hand: an instrument's worst single block
+under chords, steals and a pedalled cluster, against one block's real-time
+budget) and the CMake glue that links plugins against the monorepo's
+libraries.
 
 The monorepo builds each plugin as an isolated ExternalProject
 (`plugins/CMakeLists.txt`, `supple_add_template_product` and
@@ -97,7 +100,10 @@ copies.
 ## Specs and guides
 
 DSP and patch contracts: `docs/specs/stock-effects.md` (the effects) and
-`docs/specs/marram.md` (the synthesizer). The agent
+`docs/specs/marram.md` (the synthesizer). `FITTING.md` is how a synthesized
+instrument is fitted to reference recordings (Alder, Rowan, Larch,
+Drumlin): measurement, engine and CPU budget, the build phases, and the
+checks. The agent
 guides in `skill/guides/<id>.md` describe each plugin's patches for agents;
 update them when a patch format or a parameter's meaning changes.
 
