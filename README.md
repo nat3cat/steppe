@@ -68,7 +68,7 @@ machine, but file formats and commands can still change.
   renders are deterministic and bit-identical to real-time output.
 - **Time sync & hardware MIDI.** Chase or send MIDI clock/SPP, MTC and LTC,
   with project timecode, hardware MIDI port routing and MIDI learn.
-- **Stock plugins.** Marram (synth), Tine (electric piano), Coppice (sampler),
+- **Stock plugins.** Marram (synth), Alder (electric piano), Coppice (sampler),
   Pollard (drum sampler), Drumlin (drum machine), Yarrow (EQ), Sundew
   (compressor), Treeline (limiter), Gorse (transient shaper), Hickory (stereo
   utility), Sorrel (gate/expander), Teasel (saturation), Bracken (delay), Ghyll

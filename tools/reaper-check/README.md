@@ -138,7 +138,7 @@ include startup ramps.
 | `coppice` | Coppice | Output | 0 / −12 dB | −12 ±1 dB |
 | `pollard` | Pollard | Output | 0 / −12 dB | −12 ±1 dB |
 | `drumlin` | Drumlin | Output | 0 / −12 dB | −12 ±1 dB |
-| `tine` | Tine | Volume | 0 / −12 dB | −12 ±1 dB |
+| `alder` | Alder | Volume | 0 / −12 dB | −12 ±1 dB |
 
 Continuous values use ADR-0010's normalized CLAP domain. The table keeps those
 values explicit. Add a plugin in a few lines in `CASES`

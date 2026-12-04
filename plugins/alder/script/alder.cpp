@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
-// Tine, an electric piano: a 73-key stage tine piano synthesized from
+// Alder, an electric piano: a 73-key stage tine piano synthesized from
 // physics, with no samples. Each note is one decaying tine (plus its
 // cantilever bell overtones and a low coupled mode) seen through a
 // magnetic pickup, whose nonlinearity makes all of the tone: the bark of a
@@ -45,6 +45,7 @@ constexpr double kSideQ = 0.710;
 constexpr double kLfoStart = -0.44156830862;  // -25.3 degrees: where the per-note sweep starts
 constexpr double kSubIn = 0.2;   // the low mode's share seen by the pickup as displacement
 constexpr double kBellIn = 0.3;  // the bell modes' share seen by the pickup (the rest is direct)
+constexpr double kHammerScale = 0.25;  // overall hammer/mechanics level scaling (about -12 dB)
 
 // A unit phasor turning by a fixed step: sine and cosine without a call
 // per sample.
@@ -138,10 +139,10 @@ struct Voice {
     double shown = 0.0;  // its level, 0..1, for the editor's keys
 };
 
-struct Tine : Instrument {
+struct Alder : Instrument {
     static constexpr Info info = {
-        .name = "Tine",
-        .id = "com.suppleaudio.tine",
+        .name = "Alder",
+        .id = "com.suppleaudio.alder",
         .vendor = "Supple Audio",
         .version = "1.0.0",
         .description =
@@ -648,7 +649,7 @@ struct Tine : Instrument {
         s.onsetN = max(1, roundToInt(contactMs * 0.001 * rate2));
 
         // The harp's resonances, as levels against the note's fundamental.
-        const double hit = hammer;
+        const double hit = hammer * kHammerScale;
         const double thumpOn = ramp(m, 57.0, 0.0, 62.0, 1.0);
         startRing(s.thump, curve(thumpHz, m),
                   thumpOn * hit * dbToGain(curve(thumpDb, m)) * rel * pow(rel, 0.35),
@@ -719,7 +720,8 @@ struct Tine : Instrument {
         // The felt landing on a tine still moving: a soft, low thud.
         const double moving = s.damp * s.mode[0].amp / s.aRef;
         if (moving > 0.05) {
-            s.thudAmp = 0.01 * hammer * min(1.0, moving) * (0.5 + 0.5 * s.vel / 127.0);
+            s.thudAmp =
+                0.01 * (hammer * kHammerScale) * min(1.0, moving) * (0.5 + 0.5 * s.vel / 127.0);
             s.thudRise = 0.0;
             s.thudMul = exp(-1.0 / (0.015 * rate2));
         }
@@ -1784,15 +1786,16 @@ struct Tine : Instrument {
         g.roundRect(x + 6, y + 6, w - 12, 12, 4);
         g.fill();
         g.globalAlpha(1.0);
-        // The word, with chrome rules either side.
-        g.serifFont(27);
+        // The word, with chrome rules either side, stopping short of it.
+        g.serifFont(24);
         g.textAlign(TextAlign::Center);
         g.textBaseline(TextBaseline::Middle);
-        chromeText(g, "TINE", cx, y + 23.5, 27, 1.6);
-        g.linearGradient(x + 14, 0, cx - 38, 0, 0x2a2d31, 0xdfe3e7);
-        g.fillRect(x + 14, y + 23, cx - 38 - (x + 14), 1.4);
-        g.linearGradient(cx + 38, 0, x + w - 14, 0, 0xdfe3e7, 0x2a2d31);
-        g.fillRect(cx + 38, y + 23, x + w - 14 - (cx + 38), 1.4);
+        chromeText(g, "ALDER", cx, y + 23.5, 24, 1.5);
+        const double gap = 0.5 * g.measureText("ALDER") + 7.0;
+        g.linearGradient(x + 12, 0, cx - gap, 0, 0x2a2d31, 0xdfe3e7);
+        g.fillRect(x + 12, y + 23, cx - gap - (x + 12), 1.4);
+        g.linearGradient(cx + gap, 0, x + w - 12, 0, 0xdfe3e7, 0x2a2d31);
+        g.fillRect(cx + gap, y + 23, x + w - 12 - (cx + gap), 1.4);
         // The little keyboard: two octaves.
         const double kx = cx - 49.0, ky = y + 39.5, kw = 98.0, kh = 9.5;
         const double ww = kw / 14.0;

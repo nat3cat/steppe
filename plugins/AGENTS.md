@@ -17,7 +17,7 @@ the synthesizer), Withy (`withy`, the chorus), Pollia (`pollia`, the
 phaser), Umber (`umber`, the tape machine), Sedge (`sedge`, the
 tuner), Gain (`gain`, a level change), Hornbeam (`hornbeam`, the guitar
 amp and cabinet), Coppice (`coppice`, the sampler), Pollard (`pollard`,
-the drum sampler), Drumlin (`drumlin`, the drum machine) and Tine (`tine`,
+the drum sampler), Drumlin (`drumlin`, the drum machine) and Alder (`alder`,
 the electric piano). Orrery, the hand-written synthesizer
 Marram replaced, was removed on 2026-10-21; git history has it.
 

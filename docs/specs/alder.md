@@ -1,15 +1,15 @@
-# Spec: Tine — the stock electric piano
+# Spec: Alder — the stock electric piano
 
 **Status:** Implemented: the synthesis engine, its calibration, ten
 factory patches, the plugin's scaffolding (phase 1) and its own editor, a
 drawn stage piano with a playable keyboard (phase 2, §5). The agent guide
-is `skill/guides/tine.md`.
-**Plugin:** `plugins/tine`, CLAP id `com.suppleaudio.tine`, instrument,
+is `skill/guides/alder.md`.
+**Plugin:** `plugins/alder`, CLAP id `com.suppleaudio.alder`, instrument,
 32 voices. A DSP script compiled natively (ADR-0047),
-`plugins/tine/script/tine.cpp`. State tag `BzNs` (the player's for the id),
-AU subtype `Tine`, features `synthesizer`.
+`plugins/alder/script/alder.cpp`. State tag `VKOu` (the player's for the id),
+AU subtype `Aldr`, features `synthesizer`.
 
-Tine is a 73-key stage tine piano (E1 to E7) synthesized from physics,
+Alder is a 73-key stage tine piano (E1 to E7) synthesized from physics,
 with no samples. Each note is one decaying tine, its cantilever bell
 overtones and a low coupled mode, seen through a magnetic pickup. The
 pickup's nonlinearity makes all of the tone: the bark of a hard bass
@@ -128,7 +128,7 @@ and 8192 silent frames.
 980 × 450, drawn entirely by the script (`draw()`, `pointer()`; no
 framework controls), in the look of a 1970s stage piano rather than the
 other stock plugins' dark panels. No brand names: the lettering is
-`TINE`, `MARK I`, `STAGE PIANO` and `Seventy Three` (the key count).
+`ALDER`, `MARK I`, `STAGE PIANO` and `Seventy Three` (the key count).
 
 - **Lid** (y 0–100): black tolex with a lit, rounded top edge, a faint
   weave and pebbling, and a shadow where it meets the rail. Top right,
@@ -141,7 +141,7 @@ other stock plugins' dark panels. No brand names: the lettering is
 - **Name rail** (y 100–288): ribbed, brushed aluminium in three zones.
   The preamp plate (x 18–308): a quarter-inch `OUTPUT` jack, `MARK I` /
   `STAGE PIANO`, large Bass Boost and Volume knobs, then Treble, Drive and
-  Dynamics. The centre: a chrome and black-enamel `TINE` emblem with a
+  Dynamics. The centre: a chrome and black-enamel `ALDER` emblem with a
   small keyboard, over the `VOICING` row of Bark, Bell, Hammer, Decay,
   Damper and Age. The stereo and vibrato plate (x 672–962): the pilot
   jewel (dim ruby while Vibrato is off; lit amber and pulsing with
@@ -170,12 +170,12 @@ copy's own; it reads parameters and the three shared values only.
 
 ## 6. Tests
 
-`supple_add_stock_script(tine …)` adds the stock tests (reset,
+`supple_add_stock_script(alder …)` adds the stock tests (reset,
 reset-stepped, blocks, state, semantic, catalog, unload, validator). The
-editor is drawn by the embedding probes (`plugin.tine.embedding`, run where
+editor is drawn by the embedding probes (`plugin.alder.embedding`, run where
 `SUPPLE_EDITOR_PROBE_TEST=1`, as in native CI) and by `dsp.preview`, which
 also drives `pointer()` (knob drags, the switch, played keys) headlessly.
-`plugins/tine/response.cmake` checks, through the built plugin: A4 in tune
+`plugins/alder/response.cmake` checks, through the built plugin: A4 in tune
 in every stereo treatment and at the Bark and Age extremes; every register
 E1–E7 sounds within 15 dB of A4; a released bass note rings longer than a
 treble one and longer again at Damper 200 %; the hard–soft span from the

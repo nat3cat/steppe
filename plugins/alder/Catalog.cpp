@@ -20,12 +20,12 @@
 #include "supple/suite/script_definition.h"
 
 namespace supple::script::user {
-#include "script/tine.cpp"
+#include "script/alder.cpp"
 }  // namespace supple::script::user
 
 namespace {
 
-using Script = supple::script::user::Tine;
+using Script = supple::script::user::Alder;
 using Code = supple::script::detail::NativeCode<Script>;
 
 class OneScript final : public supple::Catalog {
@@ -56,7 +56,7 @@ class OneScript final : public supple::Catalog {
             });
             std::string problems;
             definition_ = supple::suite::makeScriptDefinition(std::move(code), {}, {}, &problems);
-            if (!definition_) std::fprintf(stderr, "Tine: %s\n", problems.c_str());
+            if (!definition_) std::fprintf(stderr, "Alder: %s\n", problems.c_str());
         }
         if (!definition_) return {};
         return {definition_};

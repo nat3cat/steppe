@@ -1,6 +1,6 @@
-# Tine: the electric piano
+# Alder: the electric piano
 
-Tine (`com.suppleaudio.tine`) is Steppe's electric piano: a 73-key stage
+Alder (`com.suppleaudio.alder`) is Steppe's electric piano: a 73-key stage
 tine piano (E1 to E7, MIDI 28 to 100) synthesized from physics, with no
 samples, 32 voices. Each note is a decaying tine with its bell overtones,
 seen through a magnetic pickup whose nonlinearity makes the whole tone: a
@@ -95,7 +95,7 @@ The sustain pedal (CC 64) holds the dampers off.
 
 The editor is the instrument itself: a black lid, the aluminium name rail
 with the preamp plate (Bass Boost, Volume, Treble, Drive, Dynamics), the
-Tine emblem over the six Voicing knobs, and the stereo and vibrato plate
+Alder emblem over the six Voicing knobs, and the stereo and vibrato plate
 (the pilot lamp, which glows with the vibrato's sweep, the three-position
 Vibrato switch, Vib Rate, Vib Depth, Space, Double and Detune); then the
 red felt and all 73 keys. Keys light while they sound and play when

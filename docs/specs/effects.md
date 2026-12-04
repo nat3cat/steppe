@@ -31,12 +31,12 @@ ADR-0047, in its script's `Info` and its `product.cmake`).
 | `coppice` (`plugins/coppice`) | Coppice | `com.suppleaudio.coppice` | `Idrr` (the player's for the id) | `Cpce` | instrument, sampler |
 | `pollard` (`plugins/pollard`) | Pollard | `com.suppleaudio.pollard` | `ntDE` (the player's for the id) | `Plrd` | instrument, drum-machine, sampler |
 | `drumlin` (`plugins/drumlin`) | Drumlin | `com.suppleaudio.drumlin` | `WkjN` (the player's for the id) | `Drml` | instrument, drum-machine, synthesizer |
-| `tine` (`plugins/tine`) | Tine | `com.suppleaudio.tine` | `BzNs` (the player's for the id) | `Tine` | instrument, synthesizer |
+| `alder` (`plugins/alder`) | Alder | `com.suppleaudio.alder` | `VKOu` (the player's for the id) | `Aldr` | instrument, synthesizer |
 
-Marram, Coppice, Pollard, Drumlin and Tine are instruments; their specs,
+Marram, Coppice, Pollard, Drumlin and Alder are instruments; their specs,
 implementation notes included, are `docs/specs/marram.md`,
 `docs/specs/coppice.md`, `docs/specs/pollard.md`, `docs/specs/drumlin.md` and
-`docs/specs/tine.md`.
+`docs/specs/alder.md`.
 
 ## 1. The shape every effect shares
 

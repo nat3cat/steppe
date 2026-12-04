@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Supple Audio
-# Tine, measured through the built plugin (dsp.test): the A4 note plays in
+# Alder, measured through the built plugin (dsp.test): the A4 note plays in
 # tune in every stereo treatment and at the pickup's extremes, every register
 # of the 73 keys sounds, the felt dampers hold a bass note longer than a
 # treble one and longer again at Damper 200 %, a hard strike is much louder
 # than a soft one, Volume at its minimum is silent, the room lengthens the
 # tail, and nothing is wrong with the sound or the silence after it.
-# Required: SANDBOX (steppe-sandbox), PLUGIN (Tine.clap), WORK.
+# Required: SANDBOX (steppe-sandbox), PLUGIN (Alder.clap), WORK.
 foreach(var SANDBOX PLUGIN WORK)
     if(NOT DEFINED ${var} OR "${${var}}" STREQUAL "")
         message(FATAL_ERROR "response: -D${var}=... is required")
