@@ -102,6 +102,7 @@ tool (or as `args` through `exec`).
 | Playing a sample: a file or a factory sample pitched with a loop, as a one-shot, or sliced onto keys (Coppice) | `guides/sampler.md` |
 | A drum kit from samples: sixteen pads on the GM keys, factory kits, choke groups, variation per hit, extra outputs (Pollard) | `guides/drum-sampler.md` |
 | A drum machine: realistic drums synthesized, each pad on its own MIDI note (GM's drum map by default), tune, decay, choke groups, extra outputs (Drumlin) | `guides/drum-machine.md` |
+| An electric piano: a 73-key stage tine piano synthesized, bark, bell, preamp, mono-safe stereo double, per-note or cabinet vibrato (Tine) | `guides/tine.md` |
 | Corrective mixing (levels, rumble, masking, loudness targets) and automation | `guides/mixing.md` |
 | Compressing (six characters, upward too), external-key ducking, catching peaks (Sundew/compressor) | `guides/comp.md` |
 | Limiting the master to a true-peak ceiling, loudness targets (LUFS), level-matched comparison (Treeline/limiter) | `guides/limiter.md` |
