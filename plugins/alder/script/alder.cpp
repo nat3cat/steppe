@@ -16,7 +16,8 @@
 // treatments that recording offers (a mid-side detuned double and a
 // per-note autopan), reproduced exactly.
 //
-// A voice, per sample at twice the session's rate:
+// A voice, per sample at the voice rate (the session's, or twice it with
+// Oversampling at 2x):
 //
 //   y  = w(t) * d(t) * (A sin p1 + sum_b a_b sin p_b + a_s sin p_s)   displacement
 //   y' = w(t) * d(t) * (A w1 cos p1 + ...)                             its velocity
@@ -29,8 +30,8 @@
 // voice again with every frequency raised by a few cents into the side
 // signal, high-passed at 798 Hz, so the sum of the two channels is the mono
 // voice exactly. Then the stage preamp (two shelves and a drive, still at
-// twice the rate), down to the session's rate, a small room, and the
-// volume.
+// the voice rate), down to the session's rate when oversampled, a small
+// room, and the volume.
 
 constexpr int kVoices = 32;
 constexpr int kTick = 16;       // frames between a voice's control updates
@@ -108,7 +109,7 @@ struct Voice {
     bool choked = false;
     int key = 60;
     int tick = 0;
-    int n = 0;            // samples (at twice the rate) since the strike
+    int n = 0;            // samples (at the voice rate) since the strike
     int onsetN = 1;       // the hammer's contact, in those samples
     double q = 0.75;      // the pickup's pole offset, in gaps
     double gainG = 1.0;   // the pickup's per-key gain
@@ -209,6 +210,14 @@ struct Alder : Instrument {
                        .offAtMin()
                        .in("Preamp")
                        .help("The output level.");
+    Param oversampling =
+        choice("Oversampling", {"Off", "2x"}, 0)
+            .keys({"off", "x2"})
+            .in("Preamp")
+            .restarts()
+            .help(
+                "Runs the tines, pickup and preamp at twice the session's rate for less aliasing "
+                "on hard bark and drive.");
 
     // --- Stereo -------------------------------------------------------------------------
 
@@ -322,7 +331,7 @@ struct Alder : Instrument {
     Array<Biquad, kVoices> noiseFilter;
     Array<Biquad, kVoices> thudFilter;
 
-    Buffer<double> busA;  // twice the rate: the voices panned left, right, and the double
+    Buffer<double> busA;  // the voice rate: the voices panned left, right, and the double
     Buffer<double> busB;
     Buffer<double> busS;
     Buffer<double> widthAt;
@@ -346,7 +355,12 @@ struct Alder : Instrument {
     Array<double, 4> diffLength = {0.0, 0.0, 0.0, 0.0};
     double preDelayLength = 1.0;
 
-    double rate2 = 96000.0;
+    // The voice rate and its factor over the session's, both fixed by
+    // prepare() (Oversampling restarts the plugin): nothing else reads the
+    // parameter, so buffers, filters and latency agree until the restart.
+    int osFactor = 1;
+    double rate2 = 48000.0;
+    double thudGain = 12.0;  // the thud's noise into its low-pass, for the voice rate
     double casePhase = 0.0;
     double restA = 0.0;
     double restB = 0.0;
@@ -465,27 +479,36 @@ struct Alder : Instrument {
     // --- Hooks --------------------------------------------------------------------------
 
     void prepare() {
-        rate2 = 2.0 * sampleRate();
+        osFactor = oversampling.index() == 1 ? 2 : 1;
+        rate2 = osFactor * sampleRate();
+        const double invOs = 1.0 / osFactor;
         for (int c = 0; c < 2; ++c) {
-            over[c].prepare(2);
+            over[c].prepare(osFactor);
             over[c].clear();
         }
-        // The voices are made at twice the rate and only come down, so the
-        // delay is the down filter's alone (as Marram's): a sample.
-        setLatency(1);
+        // Oversampled, the voices are made at twice the rate and only come
+        // down, so the delay is the down filter's alone (as Marram's): a
+        // sample. Off, nothing comes down and there is none.
+        setLatency(osFactor == 2 ? 1 : 0);
         const int frames = maxBlockSize();
-        busA.resize(frames * 2);
-        busB.resize(frames * 2);
-        busS.resize(frames * 2);
+        busA.resize(frames * osFactor);
+        busB.resize(frames * osFactor);
+        busS.resize(frames * osFactor);
+        // The thud's noise is not normalised to its filter's band as the
+        // strike's is: its level was set at twice the rate, so at the
+        // session's rate (the same band holding twice the noise power) it
+        // comes down 3 dB.
+        thudGain = 12.0 * sqrt(0.5 * osFactor);
         widthAt.resize(frames);
         caseAt.resize(frames);
         depthAt.resize(frames);
         // The double's high-pass, a second-order Butterworth at 798 Hz,
-        // designed for twice the rate (a biquad's design depends on hz / rate).
-        sideFilter.highpass(kSideHz * 0.5, kSideQ);
+        // designed for the voice rate (a biquad's design depends on hz /
+        // rate, and the filters are designed for the session's rate).
+        sideFilter.highpass(kSideHz * invOs, kSideQ);
         sideFilter.clear();
         for (int c = 0; c < 2; ++c) {
-            driveDc[c].setCutoff(4.0);  // 8 Hz at twice the rate
+            driveDc[c].setCutoff(8.0 * invOs);  // 8 Hz at the voice rate
             driveDc[c].clear();
             lowShelf[c].clear();
             highShelf[c].clear();
@@ -541,9 +564,11 @@ struct Alder : Instrument {
     }
 
     void update() {
+        // At the voice rate, as prepare() set it (never from the parameter).
+        const double invOs = 1.0 / osFactor;
         for (int c = 0; c < 2; ++c) {
-            lowShelf[c].lowShelf(160.0 * 0.5, 0.707, bass);
-            highShelf[c].highShelf(2200.0 * 0.5, 0.707, treble);
+            lowShelf[c].lowShelf(160.0 * invOs, 0.707, bass);
+            highShelf[c].highShelf(2200.0 * invOs, 0.707, treble);
         }
         // After the last key is up: the slowest damper to -96 dB, its thud,
         // and the room's tail when there is a room.
@@ -672,19 +697,20 @@ struct Alder : Instrument {
         Random& dice = noise[v];
         dice.seed(1009 + key * 131 + roundToInt(s.vel));
         Biquad& nf = noiseFilter[v];
+        const double invOs = 1.0 / osFactor;
         if (m <= 47.0) {
             const double hz = 400.0 * (0.5 + v01);
-            nf.lowpass(hz * 0.5, 0.707);
+            nf.lowpass(hz * invOs, 0.707);
             s.noiseNorm = 1.0 / sqrt(pi * hz / rate2);
         } else {
             const double hz = clamp(1.6 * s.hzKey, 400.0, 2000.0) * (0.6 + 0.9 * v01);
-            nf.bandpass(hz * 0.5, 1.0);
+            nf.bandpass(hz * invOs, 1.0);
             s.noiseNorm = 1.0 / sqrt(pi * hz / rate2);
         }
         nf.clear();
         s.thudAmp = 0.0;
         s.thudRise = 0.0;
-        thudFilter[v].lowpass(220.0 * 0.5, 0.707);
+        thudFilter[v].lowpass(220.0 * invOs, 0.707);
         thudFilter[v].clear();
 
         // Its level: the soft fundamental at kOut, with Dynamics' extra
@@ -744,7 +770,7 @@ struct Alder : Instrument {
     void process(Block& io) {
         const int frames = io.frames;
         const double fs = sampleRate();
-        for (int k = 0; k < frames * 2; ++k) {
+        for (int k = 0; k < frames * osFactor; ++k) {
             busA[k] = 0.0;
             busB[k] = 0.0;
             busS[k] = 0.0;
@@ -772,7 +798,7 @@ struct Alder : Instrument {
         show(mode);
     }
 
-    // One voice's block, added to the buses at twice the rate.
+    // One voice's block, added to the buses at the voice rate.
     void play(int v, int frames, int mode) {
         Voice& s = voice[v];
         const double fs = sampleRate();
@@ -803,7 +829,7 @@ struct Alder : Instrument {
                 gl = 1.0 + caseAt[i];
                 gr = 1.0 - caseAt[i];
             }
-            for (int k = 0; k < 2; ++k) {
+            for (int k = 0; k < osFactor; ++k) {
                 ++s.n;
                 double w = 1.0;
                 if (s.n < s.onsetN) w = 0.5 - 0.5 * cos(pi * s.n / s.onsetN);
@@ -887,11 +913,11 @@ struct Alder : Instrument {
                     s.thudRise = min(1.0, s.thudRise + dt2 / 0.004);
                     s.thudAmp *= s.thudMul;
                     x += s.thudAmp * s.thudRise *
-                         tf.process(dice.bipolar() * 1.7320508075688772 * 12.0);
+                         tf.process(dice.bipolar() * 1.7320508075688772 * thudGain);
                 }
                 const double out = s.gainV * (e + x);
                 const double outS = s.gainV * (ed + x);
-                const int at = i * 2 + k;
+                const int at = i * osFactor + k;
                 s.lastA = out * gl;
                 s.lastB = out * gr;
                 s.lastS = outS;
@@ -957,15 +983,17 @@ struct Alder : Instrument {
         return true;
     }
 
-    // The buses at twice the rate: the double's high-pass, the preamp, then
-    // down to the session's rate, the room and the volume.
+    // The buses at the voice rate: the double's high-pass, the preamp, then
+    // down to the session's rate when oversampled, the room and the volume.
     void mixDown(Block& io, int frames) {
         const double dt = 1.0 / sampleRate();
+        const int os = osFactor;
         for (int i = 0; i < frames; ++i) {
             bool any = restA != 0.0 || restB != 0.0 || restS != 0.0;
-            for (int k = 0; k < 2; ++k)
-                if (busA[i * 2 + k] != 0.0 || busB[i * 2 + k] != 0.0 || busS[i * 2 + k] != 0.0)
-                    any = true;
+            for (int k = 0; k < os; ++k) {
+                const int at = i * os + k;
+                if (busA[at] != 0.0 || busB[at] != 0.0 || busS[at] != 0.0) any = true;
+            }
             if (any)
                 quiet = 0;
             else if (quiet < 4096)
@@ -976,10 +1004,12 @@ struct Alder : Instrument {
             if (quiet < 4096) {
                 const double w = widthAt[i];
                 const double d = drive.at(i);
-                over[0].up(0.0);
-                over[1].up(0.0);
-                for (int k = 0; k < 2; ++k) {
-                    const int at = i * 2 + k;
+                if (os == 2) {
+                    over[0].up(0.0);
+                    over[1].up(0.0);
+                }
+                for (int k = 0; k < os; ++k) {
+                    const int at = i * os + k;
                     double a = busA[at] + restA;
                     double b = busB[at] + restB;
                     const double side = kSideGain * sideFilter.process(busS[at] + restS);
@@ -993,11 +1023,20 @@ struct Alder : Instrument {
                     }
                     a += w * side;
                     b -= w * side;
-                    over[0].set(k, preamp(0, a, d));
-                    over[1].set(k, preamp(1, b, d));
+                    a = preamp(0, a, d);
+                    b = preamp(1, b, d);
+                    if (os == 2) {
+                        over[0].set(k, a);
+                        over[1].set(k, b);
+                    } else {
+                        l = a;
+                        r = b;
+                    }
                 }
-                l = over[0].down();
-                r = over[1].down();
+                if (os == 2) {
+                    l = over[0].down();
+                    r = over[1].down();
+                }
             }
             // The room.
             const double amount = room.at(i);
@@ -1029,7 +1068,7 @@ struct Alder : Instrument {
         }
     }
 
-    // The stage preamp on one channel at twice the rate: the shelves (left
+    // The stage preamp on one channel at the voice rate: the shelves (left
     // out at 0 dB), then the drive, level-matched for small signals.
     double preamp(int c, double x, double d) {
         double y = x;
@@ -1186,6 +1225,12 @@ struct Alder : Instrument {
     static constexpr double kLampY = 146.0;
     Array<double, 3> switchY = {194.0, 218.0, 242.0};
 
+    // The oversampling slide on the preamp plate: its centre, and the
+    // lever's two stops (OFF left, 2x right).
+    static constexpr double kOsX = 66.0;
+    static constexpr double kOsY = 178.0;
+    static constexpr double kOsTravel = 9.0;
+
     // The editor's own state.
     Array<double, 73> keyL;
     Array<double, 73> keyR;
@@ -1195,6 +1240,7 @@ struct Alder : Instrument {
     int hotMode = -1;
     int hotKey = -1;
     bool hotLamp = false;
+    bool hotOs = false;
     int dragging = 0;  // 1 a knob, 2 the keys
     int dragKnob = -1;
     double knobPos = 0.0;
@@ -1357,6 +1403,10 @@ struct Alder : Instrument {
             if (dx * dx + dy * dy <= r * r) return k;
         }
         return -1;
+    }
+
+    bool osAt(double x, double y) const {
+        return x >= kOsX - 40.0 && x < kOsX + 34.0 && y >= kOsY - 11.0 && y < kOsY + 11.0;
     }
 
     int modeAt(double x, double y) const {
@@ -1565,6 +1615,17 @@ struct Alder : Instrument {
             knobValue(g, k, x + w - 14, cy);
             return;
         }
+        if (hotOs) {
+            g.fillStyle(0x8e949c);
+            g.boldFont(8.5);
+            g.textAlign(TextAlign::Left);
+            g.fillText("OVERSAMPLING", x + 14, cy);
+            g.fillStyle(0xeef0f2);
+            g.monoFont(11);
+            g.textAlign(TextAlign::Right);
+            g.fillText(oversampling.text(), x + w - 14, cy);
+            return;
+        }
         if (hotMode >= 0 || hotLamp) {
             g.fillStyle(0x8e949c);
             g.boldFont(8.5);
@@ -1693,6 +1754,71 @@ struct Alder : Instrument {
         g.boldFont(8.5);
         g.textAlign(TextAlign::Center);
         g.fillText("OUTPUT", 128, 196);
+        drawOsSwitch(g);
+    }
+
+    // The oversampling slide: OFF and 2x either side of a short chrome
+    // slot, its lever ribbed across the travel, captioned as the jack is.
+    void drawOsSwitch(Canvas& g) {
+        const bool on = oversampling.index() == 1;
+        const double x = kOsX, y = kOsY;
+        const double left = x - 18.0, right = x + 18.0;
+        g.linearGradient(left, y - 8, right, y + 8, 0xf6f7f8, 0x777d85);
+        g.beginPath();
+        g.roundRect(left, y - 8, right - left, 16, 5);
+        g.fill();
+        g.strokeStyle(0x4a4f56);
+        g.lineWidth(0.7);
+        g.stroke();
+        g.linearGradient(left + 3, 0, right - 3, 0, 0x050506, 0x1d1f23);
+        g.beginPath();
+        g.roundRect(left + 3.5, y - 3.2, right - left - 7, 6.4, 3);
+        g.fill();
+        // The stops' names.
+        g.textBaseline(TextBaseline::Middle);
+        g.boldFont(8);
+        g.fillStyle(!on ? kInk : (hotOs ? 0x40454c : 0x7b8189));
+        g.textAlign(TextAlign::Right);
+        g.fillText("OFF", left - 4, y + 0.5);
+        g.fillStyle(on ? kInk : (hotOs ? 0x40454c : 0x7b8189));
+        g.textAlign(TextAlign::Left);
+        g.fillText("2×", right + 4, y + 0.5);
+        g.fillStyle(kInk);
+        g.boldFont(8.5);
+        g.textAlign(TextAlign::Center);
+        g.fillText("OVERSAMPLE", x, 196);
+        // The lever.
+        const double lx = x + (on ? kOsTravel : -kOsTravel);
+        g.fillStyle(0x000000);
+        g.globalAlpha(0.35);
+        g.beginPath();
+        g.roundRect(lx - 6.5, y - 5.5, 14, 13, 3);
+        g.fill();
+        g.globalAlpha(1.0);
+        g.linearGradient(0, y - 7, 0, y + 6, 0xfdfdfe, 0x7a8088);
+        g.beginPath();
+        g.roundRect(lx - 7, y - 7, 14, 13, 3);
+        g.fill();
+        g.strokeStyle(0x454a50);
+        g.lineWidth(0.7);
+        g.stroke();
+        g.strokeStyle(0x5d636a);
+        g.lineWidth(0.6);
+        for (int j = 0; j < 3; ++j) {
+            g.beginPath();
+            g.moveTo(lx - 2.5 + j * 2.5, y - 4);
+            g.lineTo(lx - 2.5 + j * 2.5, y + 3.5);
+            g.stroke();
+        }
+        if (hotOs) {
+            g.strokeStyle(kAccent);
+            g.globalAlpha(0.7);
+            g.lineWidth(1);
+            g.beginPath();
+            g.roundRect(left - 1.5, y - 9.5, right - left + 3, 19, 6);
+            g.stroke();
+            g.globalAlpha(1.0);
+        }
     }
 
     // The quarter-inch output jack: hex nut, knurled collar, the hole.
@@ -2375,6 +2501,7 @@ struct Alder : Instrument {
             hotMode = -1;
             hotKey = -1;
             hotLamp = false;
+            hotOs = false;
             return;
         }
         if (a == PointerAction::Move) {
@@ -2422,6 +2549,7 @@ struct Alder : Instrument {
         hotMode = modeAt(x, y);
         hotKey = keyAt(x, y);
         hotLamp = p.within(kLampX, kLampY, 15);
+        hotOs = osAt(x, y);
     }
 
     void pressed(const Pointer& p) {
@@ -2442,6 +2570,10 @@ struct Alder : Instrument {
         const int m = modeAt(x, y);
         if (m >= 0) {
             vibratoMode.edit(m);
+            return;
+        }
+        if (osAt(x, y)) {
+            oversampling.edit(oversampling.index() == 1 ? 0 : 1);
             return;
         }
         const int key = keyAt(x, y);

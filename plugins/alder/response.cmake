@@ -5,7 +5,9 @@
 # of the 73 keys sounds, the felt dampers hold a bass note longer than a
 # treble one and longer again at Damper 200 %, a hard strike is much louder
 # than a soft one, Volume at its minimum is silent, the room lengthens the
-# tail, and nothing is wrong with the sound or the silence after it.
+# tail, and nothing is wrong with the sound or the silence after it, with
+# Oversampling Off (the default) and at 2x, which sounds the same a sample
+# later.
 # Required: SANDBOX (steppe-sandbox), PLUGIN (Alder.clap), WORK.
 foreach(var SANDBOX PLUGIN WORK)
     if(NOT DEFINED ${var} OR "${${var}}" STREQUAL "")
@@ -67,6 +69,18 @@ expect("{\"vibrato_mode\":\"per_note\"}")
 expect("{\"vibrato_mode\":\"suitcase\",\"drive\":60,\"bass\":6,\"treble\":-6}")
 expect("{\"bark\":0,\"age\":0}")
 expect("{\"bark\":100,\"age\":100}")
+expect("{\"oversampling\":\"x2\"}")
+expect("{\"oversampling\":\"x2\",\"bark\":100,\"drive\":60}")
+
+# Oversampling: no latency Off, one sample at 2x (the down filter's).
+foreach(setting off x2)
+    measure("\"seconds\":1,\"signals\":[\"note\"],\"patch\":{\"params\":{\"oversampling\":\"${setting}\"}}" json)
+    string(JSON latency_${setting} GET "${json}" latency)
+endforeach()
+if(NOT latency_off EQUAL 0 OR NOT latency_x2 EQUAL 1)
+    message(FATAL_ERROR "latency is ${latency_off} samples Off and ${latency_x2} at 2x (want 0 and 1)")
+endif()
+message(STATUS "latency: 0 samples Off, 1 at 2x")
 
 # One note of `key` at `velocity`, held `length` s with the patch's `params`:
 # its peak (dB, whole) and how long it sounds after its key (ms, whole).
@@ -93,6 +107,19 @@ foreach(key 28 40 52 64 76 88 100)
     endif()
 endforeach()
 message(STATUS "E1 to E7 sound, within 15 dB of A4 (${a4} dBFS)")
+
+# At 2x the voice is the same: A4 and a hard E2 with full Bark peak within a
+# dB of Off's (whole dB, so 1 apart at most).
+note(69 0.6 1 "{\"room\":0,\"oversampling\":\"x2\"}" a4x2 release)
+note(40 1.0 1 "{\"room\":0,\"bark\":100}" bassOff release)
+note(40 1.0 1 "{\"room\":0,\"bark\":100,\"oversampling\":\"x2\"}" bassX2 release)
+math(EXPR apart "${a4x2} - ${a4}")
+math(EXPR apartBass "${bassX2} - ${bassOff}")
+if(apart LESS -1 OR apart GREATER 1 OR apartBass LESS -1 OR apartBass GREATER 1)
+    message(FATAL_ERROR "at 2x A4 peaks at ${a4x2} dBFS (Off ${a4}) and a hard E2 at ${bassX2} "
+                        "(Off ${bassOff})")
+endif()
+message(STATUS "Oversampling 2x: A4 ${a4x2} dBFS (Off ${a4}), hard E2 ${bassX2} (Off ${bassOff})")
 
 # The dampers: a released bass note (E2) rings on longer than a treble one
 # (E6), and Damper 200 % holds it longer than 100 %.

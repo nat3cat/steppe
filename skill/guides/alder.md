@@ -64,6 +64,13 @@ The sustain pedal (CC 64) holds the dampers off.
 - **Drive** (`drive`, %): preamp warmth up to overdrive, level-matched for
   soft playing, so it mostly changes hard notes.
 - **Volume** (`volume`, dB, −48 to +12; off at the minimum).
+- **Oversampling** (`oversampling`: `off`, `x2`; `off` by default): runs
+  the tines, pickup and preamp at twice the session's rate, which removes
+  the faint aliasing of hard bark and heavy drive (in the top octave, at
+  44.1 or 48 kHz). The tone is otherwise the same. Off has no latency; 2x
+  adds 1 sample and about 40 % more CPU. Changing it restarts the
+  plugin (not automatable); nothing switches it on by itself, at any
+  sample rate.
 
 **Stereo**
 
@@ -94,14 +101,16 @@ The sustain pedal (CC 64) holds the dampers off.
 ## The editor
 
 The editor is the instrument itself: a black lid, the aluminium name rail
-with the preamp plate (Bass Boost, Volume, Treble, Drive, Dynamics), the
-Alder emblem over the six Voicing knobs, and the stereo and vibrato plate
-(the pilot lamp, which glows with the vibrato's sweep, the three-position
-Vibrato switch, Vib Rate, Vib Depth, Space, Double and Detune); then the
-red felt and all 73 keys. Keys light while they sound and play when
-clicked (harder towards the front; drag across them for a glissando).
-Knobs drag up and down (Shift finely), turn with the wheel and reset on a
-double click; the readout on the lid shows the value under the pointer.
+with the preamp plate (Bass Boost, Volume, Treble, Drive, Dynamics, and the
+`OVERSAMPLE` slide under `STAGE PIANO`: click it to switch between `OFF`
+and `2×`), the Alder emblem over the six Voicing knobs, and the stereo and
+vibrato plate (the pilot lamp, which glows with the vibrato's sweep, the
+three-position Vibrato switch, Vib Rate, Vib Depth, Space, Double and
+Detune); then the red felt and all 73 keys. Keys light while they sound
+and play when clicked (harder towards the front; drag across them for a
+glissando). Knobs drag up and down (Shift finely), turn with the wheel and
+reset on a double click; the readout on the lid shows the value under the
+pointer.
 
 ## Measuring it
 
@@ -113,6 +122,8 @@ fold-down loses nothing).
 
 ## Troubleshooting
 
+- A faint metallic haze on very hard bass notes with Bark or Drive high:
+  set `oversampling` to `x2`.
 - Too quiet: the soft strike's fundamental is about −36 dBFS by design
   (hard chords peak near 0 dBFS). Play harder or raise `volume`.
 - Hard notes too loud against soft ones: lower `dynamics`, or add Drive.

@@ -45,6 +45,7 @@ class OneScript final : public supple::Catalog {
                 {&Script::treble, "treble"},
                 {&Script::drive, "drive"},
                 {&Script::volume, "volume"},
+                {&Script::oversampling, "oversampling"},
                 {&Script::stereoWidth, "stereo_width"},
                 {&Script::detune, "detune"},
                 {&Script::vibratoMode, "vibrato_mode"},

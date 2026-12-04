@@ -35,6 +35,7 @@ the ends) come from the measurement; no audio does.
 | Preamp | `treble` | Treble | −12–12 dB | 0 dB | High shelf at 2.2 kHz, bypassed at 0 dB. |
 | Preamp | `drive` | Drive | 0–100 % | 0 % | A biased tanh, level-matched for small signals. |
 | Preamp | `volume` | Volume | −48–12 dB | 0 dB | Off at its minimum. |
+| Preamp | `oversampling` | Oversampling | Off, 2x | Off | Keys `off`, `x2`. Restarts the plugin (`.restarts()`, not automatable); the voice rate and latency follow it from the next `prepare()`. Never chosen from the sample rate. |
 | Stereo | `stereo_width` | Stereo Double | 0–150 % | 50 % | The detuned double's level in the side signal (modulatable). |
 | Stereo | `detune` | Double Detune | 0.5–12 ct | 3 ct | Active while the double is. |
 | Stereo | `vibrato_mode` | Vibrato | Off, Per-Note, Suitcase | Off | Keys `off`, `per_note`, `suitcase`. |
@@ -52,7 +53,14 @@ Bright, Neo-Soul Warm, Bark & Grit, Road-Worn 77 and Glass Bell.
 
 ## 2. A voice
 
-Per sample, at twice the session's rate:
+Per sample, at the voice rate: the session's rate with Oversampling Off,
+twice it at 2x. `prepare()` alone reads the parameter and fixes the factor
+(1 or 2) and the voice rate; buffers, filter designs, time constants and
+the latency use those until the next `prepare()`, never the parameter
+itself. Every frequency and time constant is set for the voice rate, so
+Off and 2x sound the same below about 10 kHz (within 0.2 dB per band);
+2x only removes the aliasing of the pickup's and the drive's harmonics
+above the session's Nyquist frequency.
 
     y  = w(t)·d(t)·(A sin p1 + β_b Σ a_b sin p_b + β_s a_s sin p_s)    displacement (gaps)
     ẏ  = w(t)·d(t)·(A ν1 cos p1 + β_b Σ a_b ν_b cos p_b + β_s a_s ν_s cos p_s)
@@ -68,14 +76,14 @@ Per sample, at twice the session's rate:
   below E2. κ is about 0.2 in the lowest octave, 2–2.5 from A2 to B4.
 - **Pickup.** q per key (sign per key from a fixed hash, as a hand-voiced
   instrument's alternates), G = (1+q²)/(q·A_ref) so every key's soft
-  fundamental is the same level. Evaluated at twice the rate.
+  fundamental is the same level. Evaluated at the voice rate.
 - **Bell modes** at 7.3× (6.1–6.5× in the top octave), 20.5× and 38.3×.
   30 % of each moves the tine (seen through the pickup); the rest
   reaches the output directly, so a hard strike's bell stands out while the
   fundamental compresses. Their amplitude goes as A_ref·(A0/A_ref)^n with
   n = 2–2.4 from D3 to B3, 1.4 at D4 and 1 elsewhere, and they ring up to
   3.5 % sharp while a low-mid tine swings wide. Modes above 0.45·fs are
-  dropped.
+  dropped (fs the session's rate, at either setting).
 - **Low mode** (0.70× in the bass to 0.41× at E5): all of it reaches the
   output directly at the pickup's small-signal gain, and a fifth as much
   (β_s) also moves the tine (the growl's sidebands). Its amplitude goes as
@@ -85,9 +93,12 @@ Per sample, at twice the session's rate:
   bass, band-passed at 1.6·f1 clamped to 0.4–2 kHz above) rises in 3 to
   0.4 ms and decays in 2.5–4.5 ms, −20 dB (bass) to −15 dB (from B3)
   against the first 20 ms. The harp's fixed thump (79–95 Hz, from D4 up)
-  and knock (545/578 Hz, from E5 up) are added after the pickup.
+  and knock (545/578 Hz, from E5 up) are added after the pickup. The noise
+  is normalised to its filter's band at the voice rate, so its level does
+  not depend on Oversampling.
 - **Dampers.** Key up adds 60/(release time·Damper) dB/s and a soft
-  low-passed thud; a key struck again damps its old voice at 400 dB/s.
+  low-passed thud (its noise ×√(factor/2), the level it was set at with
+  2x); a key struck again damps its old voice at 400 dB/s.
   A voice ends when its estimate falls below −100 dB (`voiceFinished`).
 - **Pitch.** Equal temperament, the Age scatter, and below D3 a droop of up
   to 4 ct (at Age 35 %) while the tine swings wide.
@@ -101,9 +112,12 @@ Per sample, at twice the session's rate:
 - **Per-note vibrato** pans each voice by g = depth·sin(2π·rate·t − 25.3°)
   from its note-on, with a linear law (L+R constant). **Suitcase** is one
   free-running sweep for every voice.
-- **Preamp** (at twice the rate): the shelves, then the drive
+- **Preamp** (at the voice rate): the shelves, then the drive
   ((tanh(kx+b) − tanh b)/(k(1 − tanh² b)), k = 1 + 24d², b = 0.3d, DC
-  blocked), then down to the session rate. Latency is 1 sample.
+  blocked at 8 Hz). At 2x, down to the session rate through the suite's
+  minimum-phase `Oversampler` (the voices are made at the higher rate, so
+  only its down filter delays): latency 1 sample. Off, there is no
+  resampling and no latency.
 - **Room:** a 9 ms pre-delay, two allpass diffusers a side, a four-line
   Hadamard FDN (31–52 ms, RT60 1.15 s, damped above 4.5 kHz, high-passed
   at 180 Hz), wet at Space·0.55.
@@ -136,18 +150,23 @@ other stock plugins' dark panels. No brand names: the lettering is
   name and value of the knob under the pointer or being dragged (the
   parameter's own text: `BARK  68 %`), the Vibrato switch's position, or
   the key under the pointer (and its velocity while the mouse plays it);
-  at rest `STAGE 73 · 32 VOICES` and a small output meter (`outLevel`,
-  −48 to 0 dB).
+  `OVERSAMPLING` and its setting while the pointer is on that switch; at
+  rest `STAGE 73 · 32 VOICES` and a small output meter (`outLevel`, −48
+  to 0 dB).
 - **Name rail** (y 100–288): ribbed, brushed aluminium in three zones.
   The preamp plate (x 18–308): a quarter-inch `OUTPUT` jack, `MARK I` /
-  `STAGE PIANO`, large Bass Boost and Volume knobs, then Treble, Drive and
-  Dynamics. The centre: a chrome and black-enamel `ALDER` emblem with a
-  small keyboard, over the `VOICING` row of Bark, Bell, Hammer, Decay,
-  Damper and Age. The stereo and vibrato plate (x 672–962): the pilot
-  jewel (dim ruby while Vibrato is off; lit amber and pulsing with
-  `vibLamp` when on), the three-position Vibrato switch (OFF, PER-NOTE,
-  SUITCASE, each clickable), Vib Rate, Vib Depth and Space, then Double
-  (Stereo Double) and Detune (Double Detune).
+  `STAGE PIANO`, under it the two-position `OVERSAMPLE` slide (`OFF` left,
+  `2×` right, the vibrato switch's chrome body, slot and ribbed lever laid
+  sideways, centred at x 66, y 178, captioned on the `OUTPUT` line; a
+  click toggles it, and the host restarts the plugin), large Bass Boost
+  and Volume knobs, then Treble, Drive and Dynamics. The centre: a chrome
+  and black-enamel `ALDER` emblem with a small keyboard, over the
+  `VOICING` row of Bark, Bell, Hammer, Decay, Damper and Age. The stereo
+  and vibrato plate (x 672–962): the pilot jewel (dim ruby while Vibrato
+  is off; lit amber and pulsing with `vibLamp` when on), the
+  three-position Vibrato switch (OFF, PER-NOTE, SUITCASE, each clickable),
+  Vib Rate, Vib Depth and Space, then Double (Stereo Double) and Detune
+  (Double Detune).
 - **Knobs**: silver skirts with black fluted caps and a white pointer
   line, ticks from 7 to 5 o'clock (a centre tick on Bass Boost, Treble
   and Bell), the name engraved below. Vib Rate and Vib Depth dim while
@@ -174,13 +193,19 @@ copy's own; it reads parameters and the three shared values only.
 reset-stepped, blocks, state, semantic, catalog, unload, validator). The
 editor is drawn by the embedding probes (`plugin.alder.embedding`, run where
 `SUPPLE_EDITOR_PROBE_TEST=1`, as in native CI) and by `dsp.preview`, which
-also drives `pointer()` (knob drags, the switch, played keys) headlessly.
+also drives `pointer()` (knob drags, the switches, played keys) headlessly.
+`PRODUCT_SMOKE_LATENCY_PARAM` is `Oversampling`, so `host-smoke` checks the
+latency protocol (the old latency held until the host restarts, one
+restart request, the new latency after it).
 `plugins/alder/response.cmake` checks, through the built plugin: A4 in tune
 in every stereo treatment and at the Bark and Age extremes; every register
 E1–E7 sounds within 15 dB of A4; a released bass note rings longer than a
 treble one and longer again at Damper 200 %; the hard–soft span from the
 pickup alone (≥ 12 dB) and with Dynamics; silence at Volume's minimum; the
-room lengthening the tail; and no problems reported for any of them.
+room lengthening the tail; at Oversampling 2x, A4 in tune (also with
+Bark 100 % and Drive 60 %), latency 0 samples Off and 1 at 2x, and A4 and a
+hard E2 at Bark 100 % peaking within a dB of Off's; and no problems
+reported for any of them.
 
 The calibration (renders through the built plugin, analysed by the same
 code that measured the reference) lives outside the repository with the
