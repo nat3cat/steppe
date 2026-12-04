@@ -18,7 +18,8 @@ phaser), Umber (`umber`, the tape machine), Sedge (`sedge`, the
 tuner), Gain (`gain`, a level change), Hornbeam (`hornbeam`, the guitar
 amp and cabinet), Coppice (`coppice`, the sampler), Pollard (`pollard`,
 the drum sampler), Drumlin (`drumlin`, the drum machine), Alder (`alder`,
-the electric piano) and Rowan (`rowan`, the electric bass). Orrery, the hand-written synthesizer
+the electric piano), Rowan (`rowan`, the electric bass) and Larch (`larch`,
+the antique upright piano). Orrery, the hand-written synthesizer
 Marram replaced, was removed on 2026-10-21; git history has it.
 
 `common/` holds the shared semantic-parameters extension

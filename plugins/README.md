@@ -32,6 +32,7 @@ player, and every check the other stock plugins have.
 | `drumlin` | Drumlin, the drum machine (`docs/specs/drumlin.md`) | `com.suppleaudio.drumlin` |
 | `alder` | Alder, the electric piano (`docs/specs/alder.md`) | `com.suppleaudio.alder` |
 | `rowan` | Rowan, the electric bass (`docs/specs/rowan.md`) | `com.suppleaudio.rowan` |
+| `larch` | Larch, the antique upright piano (`docs/specs/larch.md`) | `com.suppleaudio.larch` |
 
 ## Files
 
