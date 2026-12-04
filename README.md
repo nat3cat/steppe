@@ -4,8 +4,8 @@ Steppe is a digital audio workstation in which a language model can work as a
 full operator alongside the person at the keyboard. Every edit—human or
 agent—is a typed command on one bus, recorded in a branching version history.
 It ships with a modular rack, a clip launcher, a harmonic context track, a
-suite of twenty stock plugins whose parameters are described in physical units,
-and a built-in DSP scripting engine for creating new plugins on the fly.
+suite of twenty-two stock plugins whose parameters are described in physical
+units, and a built-in DSP scripting engine for creating new plugins on the fly.
 
 ![Steppe with a sixteen-track session: the clip launcher with harmonic follow
 badges, the arrange view with key changes, chord row, and track-colored
@@ -68,12 +68,13 @@ machine, but file formats and commands can still change.
   renders are deterministic and bit-identical to real-time output.
 - **Time sync & hardware MIDI.** Chase or send MIDI clock/SPP, MTC and LTC,
   with project timecode, hardware MIDI port routing and MIDI learn.
-- **Stock plugins.** Marram (synth), Alder (electric piano), Coppice (sampler),
-  Pollard (drum sampler), Drumlin (drum machine), Yarrow (EQ), Sundew
-  (compressor), Treeline (limiter), Gorse (transient shaper), Hickory (stereo
-  utility), Sorrel (gate/expander), Teasel (saturation), Bracken (delay), Ghyll
-  (reverb), Withy (chorus), Pollia (phaser), Umber (tape), Lichen (analyzer),
-  Sedge (tuner), Gain and Hornbeam (guitar amp/cabinet)—all usable as CLAP
+- **Stock plugins.** Marram (synth), Alder (electric piano), Rowan (electric
+  bass), Coppice (sampler), Pollard (drum sampler), Drumlin (drum machine),
+  Yarrow (EQ), Sundew (compressor), Treeline (limiter), Gorse (transient
+  shaper), Hickory (stereo utility), Sorrel (gate/expander), Teasel
+  (saturation), Bracken (delay), Ghyll (reverb), Withy (chorus), Pollia
+  (phaser), Umber (tape), Lichen (analyzer), Sedge (tuner), Gain and Hornbeam
+  (guitar amp/cabinet)—all usable as CLAP
   plugins in any host, with JSON patches and physical-unit parameters.
 - **Text formats & local diagnostics.** Projects, patches and FX chains are
   canonical JSON; MIDI can be written in compact text notation. Supervised

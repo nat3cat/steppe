@@ -75,6 +75,8 @@ CASES = {
                                   notes=(36, 38, 42, 46)),
     "com.suppleaudio.alder": Case("Alder", True, "Volume",
                                 normalized(0, -48, 12), normalized(-12, -48, 12), "gain"),
+    "com.suppleaudio.rowan": Case("Rowan", True, "Volume",
+                                normalized(0, -48, 12), normalized(-12, -48, 12), "gain"),
 }
 
 

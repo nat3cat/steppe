@@ -75,7 +75,7 @@ WASAPI/ASIO/WinMM, Win32).
   and VST3 hosting, supervised scanner, out-of-process shared/dedicated bridge
   (Linux memfd/futex, macOS Mach/shm, Windows mapping/events), native editor
   embedding (X11/Win32; floating NSWindow on macOS bridge).
-- **Stock plugins & DSP scripting** (ADR-0011/0032/0047): 21 stock CLAP plugins
+- **Stock plugins & DSP scripting** (ADR-0011/0032/0047): 22 stock CLAP plugins
   with physical-unit semantic parameters and JSON patches; built-in C++20-subset
   DSP JIT with crossfaded hot reload, `dsp_test`, `dsp_preview` (EGL/Metal/WGL),
   and `dsp_export` (CLAP binary or C++ source for CLAP/VST3/AU).

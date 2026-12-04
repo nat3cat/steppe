@@ -32,11 +32,12 @@ ADR-0047, in its script's `Info` and its `product.cmake`).
 | `pollard` (`plugins/pollard`) | Pollard | `com.suppleaudio.pollard` | `ntDE` (the player's for the id) | `Plrd` | instrument, drum-machine, sampler |
 | `drumlin` (`plugins/drumlin`) | Drumlin | `com.suppleaudio.drumlin` | `WkjN` (the player's for the id) | `Drml` | instrument, drum-machine, synthesizer |
 | `alder` (`plugins/alder`) | Alder | `com.suppleaudio.alder` | `VKOu` (the player's for the id) | `Aldr` | instrument, synthesizer |
+| `rowan` (`plugins/rowan`) | Rowan | `com.suppleaudio.rowan` | `mELg` (the player's for the id) | `Rown` | instrument, synthesizer |
 
-Marram, Coppice, Pollard, Drumlin and Alder are instruments; their specs,
-implementation notes included, are `docs/specs/marram.md`,
-`docs/specs/coppice.md`, `docs/specs/pollard.md`, `docs/specs/drumlin.md` and
-`docs/specs/alder.md`.
+Marram, Coppice, Pollard, Drumlin, Alder and Rowan are instruments; their
+specs, implementation notes included, are `docs/specs/marram.md`,
+`docs/specs/coppice.md`, `docs/specs/pollard.md`, `docs/specs/drumlin.md`,
+`docs/specs/alder.md` and `docs/specs/rowan.md`.
 
 ## 1. The shape every effect shares
 

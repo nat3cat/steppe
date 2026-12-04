@@ -31,6 +31,7 @@ player, and every check the other stock plugins have.
 | `pollard` | Pollard, the drum sampler (`docs/specs/pollard.md`) | `com.suppleaudio.pollard` |
 | `drumlin` | Drumlin, the drum machine (`docs/specs/drumlin.md`) | `com.suppleaudio.drumlin` |
 | `alder` | Alder, the electric piano (`docs/specs/alder.md`) | `com.suppleaudio.alder` |
+| `rowan` | Rowan, the electric bass (`docs/specs/rowan.md`) | `com.suppleaudio.rowan` |
 
 ## Files
 
