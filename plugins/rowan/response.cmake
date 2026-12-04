@@ -5,8 +5,9 @@
 # E1 up sounds at about the same level, a hard pluck is louder than a soft
 # one, the palm mute deadens a note, Sustain lengthens it, a glide down from
 # far up the neck strikes no louder than the note struck again, Volume at its
-# minimum is silent, and nothing is wrong with the sound or the silence after
-# it.
+# minimum is silent, moving from note to note on one string (a drag across
+# the fretboard) strikes no louder than the notes alone in any play mode,
+# and nothing is wrong with the sound or the silence after it.
 # Required: SANDBOX (steppe-sandbox), PLUGIN (Rowan.clap), WORK.
 foreach(var SANDBOX PLUGIN WORK)
     if(NOT DEFINED ${var} OR "${${var}}" STREQUAL "")
@@ -151,6 +152,131 @@ foreach(os off x2)
                 message(FATAL_ERROR "${mode}, glide ${glide} ms, ${os}: E1 after C6 peaks at ${down} dBFS, ${over} dB over E1 after E1 (${again})")
             endif()
             message(STATUS "${mode}, glide ${glide} ms, ${os}: E1 after C6 ${down} dBFS, after E1 ${again}")
+        endforeach()
+    endforeach()
+endforeach()
+
+# From note to note on one string, as a drag across the editor's fretboard
+# plays it: each key up as the next goes down, 37 ms apart, up and down the
+# E string's first frets (E1 to G#1; Poly takes A1 on the open A string),
+# the last note held 1.8 s, in every play mode, at both oversampling settings, at
+# 48 and 96 kHz. No change of note strikes louder than the same keys struck
+# alone, and the last note rings at its own level. (A choke switched on at
+# once was a seam in the string, which the pickups heard as a thump 9 dB
+# over the notes, dull as if fully muted; a restarted voice's last sample,
+# held for its fade, struck up to 3 dB over them in Mono; a hammer-on's tap
+# on the low strings, 8 dB in Legato.) In Poly the note before still sounds
+# under the new pluck while its choke comes on, and a Legato slide's tap
+# adds onto the string's own swing: up to 3 dB over; plucked one note at a
+# time, 2 dB (where a pluck lands on the pickups' swing moves a peak about
+# 1 dB). Velocity 0.6: the clip, which dsp.test reports, is not what is
+# measured.
+# `ms` milliseconds as seconds, "0.087".
+function(seconds ms out)
+    math(EXPR whole "${ms} / 1000")
+    math(EXPR frac "${ms} % 1000 + 1000")
+    string(SUBSTRING "${frac}" 1 3 frac)
+    set(${out} "${whole}.${frac}" PARENT_SCOPE)
+endfunction()
+# The notes, `gap` ms apart from 50 ms, each `length` ms long (the last
+# `last` ms), as dsp.test's notes.
+function(keyed keys gap length last out)
+    set(json "")
+    set(at 50)
+    list(LENGTH keys count)
+    set(i 0)
+    foreach(key ${keys})
+        math(EXPR i "${i} + 1")
+        set(len ${length})
+        if(i EQUAL count)
+            set(len ${last})
+        endif()
+        seconds(${at} start)
+        seconds(${len} held)
+        if(NOT json STREQUAL "")
+            string(APPEND json ",")
+        endif()
+        string(APPEND json "{\"key\":${key},\"velocity\":0.6,\"start_s\":${start},\"length_s\":${held}}")
+        math(EXPR at "${at} + ${gap}")
+    endforeach()
+    set(${out} "[${json}]" PARENT_SCOPE)
+endfunction()
+# dsp.test of `notes` for `ms` at `rate` with `params`: peak and RMS (dB).
+function(heard notes ms rate params peak rms)
+    seconds(${ms} s)
+    measure("\"seconds\":${s},\"sample_rate\":${rate},\"notes\":${notes},\"patch\":{\"params\":${params}}" json)
+    string(JSON p GET "${json}" signals 0 peak_dbfs)
+    string(JSON r GET "${json}" signals 0 rms_dbfs)
+    set(${peak} ${p} PARENT_SCOPE)
+    set(${rms} ${r} PARENT_SCOPE)
+endfunction()
+# A dB value from dsp.test in tenths of a dB, truncated.
+function(tenths x out)
+    string(REGEX MATCH "^-?[0-9]+" whole "${x}")
+    string(REGEX REPLACE "^(-?)0+([0-9])" "\\1\\2" whole "${whole}")
+    set(digit 0)
+    if(x MATCHES "\\.([0-9])")
+        set(digit ${CMAKE_MATCH_1})
+    endif()
+    if(x MATCHES "^-")
+        math(EXPR t "${whole} * 10 - ${digit}")
+    else()
+        math(EXPR t "${whole} * 10 + ${digit}")
+    endif()
+    set(${out} ${t} PARENT_SCOPE)
+endfunction()
+# a - b, in tenths of a dB.
+function(apart a b out)
+    tenths(${a} ta)
+    tenths(${b} tb)
+    math(EXPR d "${ta} - ${tb}")
+    set(${out} ${d} PARENT_SCOPE)
+endfunction()
+set(up 28 29 30 31 32)
+set(down ${up})
+list(REVERSE down)
+foreach(rate 48000 96000)
+    foreach(os off x2)
+        keyed("${up}" 400 37 37 alone)
+        heard("${alone}" 2200 ${rate} "{\"oversampling\":\"${os}\"}" ref rms)
+        foreach(dir up down)
+            list(GET ${dir} -1 final)
+            # The last key alone where the drag's last note starts, held.
+            math(EXPR at "50 + 4 * 37")
+            seconds(${at} start)
+            heard("[{\"key\":${final},\"velocity\":0.6,\"start_s\":${start},\"length_s\":1.8}]" 2000
+                  ${rate} "{\"oversampling\":\"${os}\"}" peak own)
+            foreach(mode poly mono legato slide)
+                set(length 37)
+                set(play ${mode})
+                set(most 20)
+                if(mode STREQUAL "poly")
+                    set(most 30)
+                elseif(mode STREQUAL "slide")
+                    # Legato with each key down 20 ms before the last is up.
+                    set(length 57)
+                    set(play legato)
+                    set(most 30)
+                endif()
+                keyed("${${dir}}" 37 ${length} 1800 notes)
+                heard("${notes}" 2000 ${rate}
+                      "{\"play_mode\":\"${play}\",\"oversampling\":\"${os}\"}" peak level)
+                apart(${peak} ${ref} over)
+                if(over GREATER most)
+                    math(EXPR whole "${most} / 10")
+                    math(EXPR frac "${most} % 10")
+                    message(FATAL_ERROR "${mode} ${dir} the E string, ${os} at ${rate} Hz: peaks at "
+                                        "${peak} dBFS, the keys alone at ${ref} (want at most "
+                                        "${whole}.${frac} dB over)")
+                endif()
+                apart(${level} ${own} more)
+                if(more LESS -10)
+                    message(FATAL_ERROR "${mode} ${dir} the E string, ${os} at ${rate} Hz: ${level} dBFS "
+                                        "RMS, under the last key alone at ${own}: a note was choked")
+                endif()
+                message(STATUS "${mode} ${dir}, ${os} at ${rate} Hz: ${peak} dBFS (alone ${ref}), "
+                               "RMS ${level} (last key alone ${own})")
+            endforeach()
         endforeach()
     endforeach()
 endforeach()

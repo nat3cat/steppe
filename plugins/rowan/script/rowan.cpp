@@ -66,6 +66,14 @@ constexpr double kBridgeGive = 0.31;  // bridge channel: where its positive peak
 constexpr double kClank = 0.35;       // fret clank against the pluck
 constexpr double kClankLoop = 0.3;    // the share of it that rings on in the string
 
+// The loop's gain changes by at most this share of a radian of the
+// fundamental a sample: a faster change is a seam in the string's shape,
+// which the pickups (velocity sensors) hear as a thump.
+constexpr double kGainSlew = 0.5;
+constexpr double kChokeSeconds = 0.003;  // a choke's damping comes on over this long
+constexpr double kRestSeconds = 0.0015;  // a stolen or restarted voice's tail
+constexpr double kTapHz = 196.0;         // below G3 a hammer-on's tap falls with the pitch
+
 // A second-order allpass with its poles at radius r and angle theta, on
 // both polarizations at once: one section of the dispersion. A normalized
 // lattice: each of its two stages is a rotation, so it neither adds nor
@@ -297,6 +305,7 @@ struct Voice {
     int bumpN = 0;
     int bumpLen = 1;
     double releaseDamp = 0.0;
+    double chokeDamp = 0.0;      // the choke's damping coming on, 0 to 1
     double releaseRate = 300.0;  // dB/s once the fretting hand lets go
     int write = 0;               // where its rings were last written
     int shapeM = 16;             // its pluck's shape: points, periods and displacement
@@ -309,8 +318,9 @@ struct Voice {
     double prevNeck = 0.0;  // the taps' last displacements
     double prevBridge = 0.0;
     double prevShaped = 0.0;
-    double lastN = 0.0;  // what it last added to each bus, for a stolen voice's fade
+    double lastN = 0.0;  // what it last added to each bus
     double lastB = 0.0;
+    int restW = 0;  // where those were last written into its history (histN, histB)
     double shown = 0.0;
 };
 
@@ -551,9 +561,23 @@ struct Rowan : Instrument {
     int osFactor = 1;        // 1 (Oversampling Off) or 2, fixed in prepare()
     double invOs = 1.0;      // a Biquad's design frequency at the strings' rate
     double rate2 = 96000.0;  // the strings' rate: osFactor times the session's
-    double restN = 0.0;
-    double restB = 0.0;
-    double restFade = 0.99;
+    // A voice stolen, or started over in Mono, while it sounds: what it
+    // added to the buses over its last kRestSeconds, played back mirrored
+    // about the moment it stopped and faded out, so that its sound goes on
+    // smoothly that long instead of stopping dead. (Its last sample held
+    // and faded instead could be a spike that the pickups' filters would
+    // have taken out, and held it struck a low thump as loud as the clip.)
+    Buffer<double> histN;  // each voice's last restSize samples, restSize apart
+    Buffer<double> histB;
+    Buffer<double> restN;  // the tails still to play, a ring read from restAt
+    Buffer<double> restB;
+    Buffer<double> restWin;  // the tail's fade, restLen samples
+    int restSize = 4;        // a power of two over restLen
+    int restMask = 3;
+    int restLen = 1;
+    int restAt = 0;
+    int restLeft = 0;     // samples of tail still to play
+    double chokeK = 1.0;  // the choke's coming on, per control update
     double neckPeakLevel = 0.0;
     double bridgePeakLevel = 0.0;
     double cabGain = 1.0;
@@ -716,9 +740,24 @@ struct Rowan : Instrument {
         }
         logK[0] = 0.0;
         for (int k = 1; k <= kPartials; ++k) logK[k] = log(k);
-        restN = 0.0;
-        restB = 0.0;
-        restFade = exp(-1.0 / (0.003 * rate2));
+        restLen = max(1, ceilToInt(kRestSeconds * rate2));
+        restSize = 4;
+        while (restSize < restLen + 1) restSize *= 2;
+        restMask = restSize - 1;
+        histN.resize(kVoices * restSize);
+        histB.resize(kVoices * restSize);
+        restN.resize(restSize);
+        restB.resize(restSize);
+        restWin.resize(restLen);
+        histN.fill(0.0);
+        histB.fill(0.0);
+        restN.fill(0.0);
+        restB.fill(0.0);
+        for (int j = 0; j < restLen; ++j)
+            restWin[j] = 0.5 + 0.5 * cos(pi * (j + 1) / (restLen + 1.0));
+        restAt = 0;
+        restLeft = 0;
+        chokeK = 1.0 - exp(-kTick / (kChokeSeconds * sampleRate()));
         neckPeakLevel = 0.0;
         bridgePeakLevel = 0.0;
         quiet = 0;
@@ -827,20 +866,21 @@ struct Rowan : Instrument {
         const int key = voiceKey(v);
         if (!retrigger && s.active) {
             // Legato: the same string slides on to the new note, with a
-            // hammer-on's light tap.
+            // hammer-on's light tap. The pickups hear the string's velocity,
+            // which falls with the pitch while the tap's would not: below
+            // G3 it falls with the pitch too, or on the low strings (whose
+            // level by key is boosted) it would strike louder than the note.
             s.key = key;
             s.released = false;
             s.choked = false;
             s.releaseDamp = 0.0;
-            s.bumpAmp = 0.12 * s.amp * displacement(voiceVelocity(v)) / max(s.amp, 1e-6);
+            s.chokeDamp = 0.0;
+            s.bumpAmp = 0.12 * displacement(voiceVelocity(v)) * min(1.0, mtof(key) / kTapHz);
             s.bumpN = 0;
             s.bumpLen = max(2, roundToInt(0.0012 * rate2));
             return;
         }
-        if (s.active) {
-            restN += s.lastN;
-            restB += s.lastB;
-        }
+        if (s.active) rest(v);
         const int str = chooseString(v, key);
         // Another note ringing on this string, or the same key: the new
         // fretting damps it.
@@ -858,6 +898,7 @@ struct Rowan : Instrument {
         s.vel = clamp(voiceVelocity(v), 0.0, 1.0);
         s.style = style;
         s.releaseDamp = 0.0;
+        s.chokeDamp = 0.0;
         s.bumpAmp = 0.0;
         s.lastN = 0.0;
         s.lastB = 0.0;
@@ -1309,15 +1350,27 @@ struct Rowan : Instrument {
         s.touchMul = exp(-1.0 / (0.0004 * rate2));
     }
 
-    // Stolen: it stops now, and what it was adding fades out in a few ms.
+    // Stolen: it stops now, and what it was adding fades out (rest()).
     void stopVoice(int v) {
         Voice& s = voice[v];
-        if (s.active) {
-            restN += s.lastN;
-            restB += s.lastB;
-        }
+        if (s.active) rest(v);
         s.active = false;
         s.shown = 0.0;
+    }
+
+    // Voice v's last restLen samples on the buses (none from before its
+    // pluck), mirrored about now and faded, into the tails to come.
+    void rest(int v) {
+        const Voice& s = voice[v];
+        const int base = v * restSize;
+        const int n = min(restLen, s.n);
+        for (int j = 0; j < n; ++j) {
+            const int from = base + ((s.restW - j) & restMask);
+            const int to = (restAt + j) & restMask;
+            restN[to] += restWin[j] * histN[from];
+            restB[to] += restWin[j] * histB[from];
+        }
+        restLeft = max(restLeft, n);
     }
 
     // --- Audio --------------------------------------------------------------------------
@@ -1445,6 +1498,9 @@ struct Rowan : Instrument {
                 s.lastB = bridge * s.gainV * s.bridgeTrim;
                 busN[at] += s.lastN;
                 busB[at] += s.lastB;
+                s.restW = (s.restW + 1) & restMask;
+                histN[v * restSize + s.restW] = s.lastN;
+                histB[v * restSize + s.restW] = s.lastB;
             }
         }
     }
@@ -1505,8 +1561,11 @@ struct Rowan : Instrument {
             dampHz = min(dampHz, 20000.0 * pow(0.035, s.releaseDamp));
         }
         if (s.choked) {
-            extraDb += 500.0;
-            dampHz = min(dampHz, 1500.0);
+            // Coming on over a few milliseconds: 500 dB/s at once is 12 dB a
+            // pass at E1, a thump where it starts.
+            s.chokeDamp += (1.0 - s.chokeDamp) * chokeK;
+            extraDb += 500.0 * s.chokeDamp;
+            dampHz = min(dampHz, 20000.0 * pow(0.075, s.chokeDamp));
         }
         s.dampC = dampHz >= 19000.0 ? 1.0 : 1.0 - exp(-twoPi * dampHz / fs2);
 
@@ -1524,7 +1583,13 @@ struct Rowan : Instrument {
         // Never above 1: the shelves pass the low end whole.
         // Ramped like the lengths: a step in the loop's gain is a step in the
         // string's shape, which the pickups (velocity sensors) hear as a click.
-        const double lossG = min(dbToGain(-perPass) / shelvesAt, 0.99999);
+        // Ramped over a tick is still a seam on a long string, so it moves by
+        // at most kGainSlew radians of the fundamental a sample.
+        double lossG = min(dbToGain(-perPass) / shelvesAt, 0.99999);
+        if (!s.jump) {
+            const double most = kGainSlew * twoPi * kTick * osFactor / N;
+            lossG = clamp(lossG, s.lossG * max(0.0, 1.0 - most), s.lossG * (1.0 + most));
+        }
 
         // The loop's length: the period less the filters' delay there.
         double tau = s.tauFixed;
@@ -1539,8 +1604,9 @@ struct Rowan : Instrument {
         const double bridgeHalf = 0.5 * alphaB * N;
         // The level: the velocity's, the key's where the string sounds now
         // (a glide or a slide keeps its level all the way) and the volume
-        // expression.
-        const double gainV = s.baseGain * s.keyGain * voiceVolume(v);
+        // expression; choked, fading as the choke comes on, as the new
+        // fretting takes the string over.
+        const double gainV = s.baseGain * s.keyGain * voiceVolume(v) * (1.0 - s.chokeDamp);
         if (s.jump) {
             s.readV = readV;
             s.readH = readH;
@@ -1578,6 +1644,8 @@ struct Rowan : Instrument {
         s.shown = clamp(sqrt(max(s.energy, 0.0)) * 2.0, 0.0, 1.0);
         // Done once it has fallen 100 dB, or into the noise floor.
         if (s.n > s.fadeN && (s.energy < s.e0 * 1e-10 || s.energy < 1e-16)) return false;
+        // Or choked, once it has faded 80 dB.
+        if (s.chokeDamp > 0.9999) return false;
         return true;
     }
 
@@ -1818,7 +1886,7 @@ struct Rowan : Instrument {
         const double trebleOn = treble;
         const double growlNow = growl;
         for (int i = 0; i < frames; ++i) {
-            bool any = restN != 0.0 || restB != 0.0;
+            bool any = restLeft > 0;
             for (int k = 0; k < f; ++k)
                 if (busN[i * f + k] != 0.0 || busB[i * f + k] != 0.0) any = true;
             if (any)
@@ -1838,13 +1906,15 @@ struct Rowan : Instrument {
                 }
                 for (int k = 0; k < f; ++k) {
                     const int at = i * f + k;
-                    const double xn = busN[at] + restN;
-                    const double xb = busB[at] + restB;
-                    restN *= restFade;
-                    restB *= restFade;
-                    if (abs(restN) + abs(restB) < 1e-12) {
-                        restN = 0.0;
-                        restB = 0.0;
+                    double xn = busN[at];
+                    double xb = busB[at];
+                    if (restLeft > 0) {
+                        xn += restN[restAt];
+                        xb += restB[restAt];
+                        restN[restAt] = 0.0;
+                        restB[restAt] = 0.0;
+                        restAt = (restAt + 1) & restMask;
+                        --restLeft;
                     }
                     double n = neckToneLp.lowpass(
                         neckPresence.process(neckLp.process(neckPeak.process(neckHp.process(xn)))));

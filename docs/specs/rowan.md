@@ -60,9 +60,17 @@ Fuzz and Smooth Legato.
 A note takes the string with the lowest fret that reaches it (E below A1,
 A below D2, D below G2, G above); in Poly, a string already holding another
 key passes the note to the next string down that reaches it within 22
-frets. A new note on a string chokes the note it held (500 dB/s and a
-1.5 kHz damper). Mono plucks every note on one string; Legato slides the
-same string to the next held note with a hammer-on's light tap.
+frets. A new note on a string chokes the note it held: 500 dB/s and a
+1.5 kHz damper coming on over about 3 ms (an exponential approach), and
+its level fading as fast, gone 80 dB down in about 28 ms, as the new
+fretting takes the string over. Mono plucks every note on one string;
+Legato slides the same string to the next held note with a hammer-on's
+light tap (a 1.2 ms raised-cosine push into the string, 0.12 of the
+pluck's displacement at G3 and above, falling with the pitch below, as
+the string's own velocity at the pickups does). A voice stolen, or
+plucked again in Mono while it sounds, plays out what it added to the
+pickups over its last 1.5 ms, mirrored about the moment it stopped and
+faded with a half cosine, instead of stopping dead.
 
 The strings' rate is the session's, or twice it with Oversampling at 2x
 (the only choice of rate: nothing is chosen from the session's rate).
@@ -99,7 +107,10 @@ fractional delay (Hermite) followed by:
 - **Length:** the period less the filters' delay at f0. The length, the
   pickup taps, g and the level are ramped per sample between control
   ticks (every 16 frames): a step in g would be a step in the string's
-  shape, which the velocity-sensing pickups would hear as a click. The
+  shape, which the velocity-sensing pickups would hear as a click. On a
+  long string a tick's ramp is still too steep for a large change (a
+  choke's 500 dB/s is 12 dB a pass at E1), so g moves by at most
+  0.5 × 2π/N of itself a sample (N the period in samples). The
   filters are designed again only once the pitch moves 0.05 % (or Sustain
   changes).
 - **Slides:** the loop's length changes by at most 0.5 samples a sample,
@@ -287,7 +298,13 @@ growl, stereo and amp setting; every register E1–G4 within 8 dB of D2; the
 hard–soft span (≥ 6 dB); the palm mute at least 10 dB down on a held note;
 Sustain 200 % ringing longer than 40 %; in Mono and Legato, Glide 25 and
 5 ms, at Oversampling Off and 2x, E1 struck after C6 peaking under 0 dBFS
-and no more than 3 dB over E1 struck after E1; silence at Volume's minimum;
+and no more than 3 dB over E1 struck after E1; a fretboard drag (each key
+up as the next goes down, 37 ms apart, velocity 0.6) up and down E1–G#1 in
+Poly, Mono and Legato, and as an overlapped Legato slide, at both
+oversampling settings and at 48 and 96 kHz, peaking no more than 3 dB
+(Poly, slide) or 2 dB (Mono, Legato) over the same keys struck alone, its
+last note held 1.8 s leaving the render's RMS no more than 1 dB under
+that key alone's; silence at Volume's minimum;
 and no problems reported for any of them.
 
 The calibration (renders through the built plugin, analysed by the same
