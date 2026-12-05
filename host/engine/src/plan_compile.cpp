@@ -224,35 +224,16 @@ std::vector<TimedEvent> compileTrackEvents(const Session& s, Id track, double st
     return trackEvents(s, track, startSeconds, rate);
 }
 
-Result<Plan> compile(const Session& s, InstancePool& pool, double startSeconds, std::uint32_t block,
-                     double rate, const std::vector<model::Id>* keepLive,
-                     std::span<const RecordingMaster> recording, const SyncOverrides* sync) {
-    SUPPLE_TRY(model::validateFrozenState(s));
-    Plan p;
-    p.sessionVersion = s.version;
-    p.pool = &pool;
-    p.consoleEncode = s.project->consoleEncode;
-    p.consoleDecode = s.project->consoleDecode;
-    p.rate = rate > 0 ? rate : s.project->sampleRate;
-    p.smoothFrames = static_cast<std::uint32_t>(std::max(1.0, std::round(0.010 * p.rate)));
-    p.block = block;
-    p.startSeconds = startSeconds;
-    p.timeMap = s.timeMap;
-    auto order = topoOrder(s);
-    if (!order) return std::move(order).error();
-    std::map<Id, std::size_t> index;
-    for (std::size_t i = 0; i < order->size(); ++i) index[(*order)[i]] = i;
-    p.mainMaster = index.at(model::kMaster);
-    for (Id m : s.project->masters) {  // ADR-0056
-        const auto channels = model::hardwareOutputs(*s.tracks.find(m), m);
-        if (channels.empty()) continue;
-        p.outputs.push_back(
-            {index.at(m), channels[0] - 1, channels.size() > 1 ? channels[1] - 1 : -1});
-    }
-    p.nodes.resize(order->size());
-    for (std::size_t i = 0; i < order->size(); ++i) {
+namespace {
+// The plan's nodes, in topological order: each track's strip and its stages
+// (its chain, input chain and take chains) or a rack (compileRack); then the
+// instances and modules the plan holds, sorted.
+Status compileNodes(Plan& p, const Session& s, InstancePool& pool, const std::vector<Id>& order,
+                    double startSeconds, std::span<const RecordingMaster> recording) {
+    p.nodes.resize(order.size());
+    for (std::size_t i = 0; i < order.size(); ++i) {
         Node& n = p.nodes[i];
-        n.id = (*order)[i];
+        n.id = order[i];
         if (n.id.kind == Kind::Rack) {
             SUPPLE_TRY(compileRack(p, n, s, n.id, pool));
             continue;
@@ -433,8 +414,12 @@ Result<Plan> compile(const Session& s, InstancePool& pool, double startSeconds, 
     std::sort(p.instances.begin(), p.instances.end());
     p.instances.erase(std::unique(p.instances.begin(), p.instances.end()), p.instances.end());
     std::sort(p.modules.begin(), p.modules.end());
-    // Edges: children's parent sends, then routes; each target sums its
-    // inputs in (source order, edge id) order.
+    return okStatus();
+}
+
+// Edges: children's parent sends, then routes; each target sums its
+// inputs in (source order, edge id) order.
+void compileEdges(Plan& p, const Session& s, const std::map<Id, std::size_t>& index) {
     struct Pending {
         std::size_t from, to;
         Edge e;
@@ -626,8 +611,11 @@ Result<Plan> compile(const Session& s, InstancePool& pool, double startSeconds, 
         pe.e.to = pe.to;
         p.edges.push_back(std::move(pe.e));
     }
-    // Modulation routes (ADR-0096), in route id order. Every route is an
-    // edge, enabled or not (amendment M-l).
+}
+
+// Modulation routes (ADR-0096), in route id order. Every route is an
+// edge, enabled or not (amendment M-l).
+void compileModulations(Plan& p, const Session& s, const std::map<Id, std::size_t>& index) {
     for (const auto& e : s.modulations) {
         const model::Modulation& m = *e.value;
         const model::RackModule* module = s.modules.find(m.source.module);
@@ -688,13 +676,18 @@ Result<Plan> compile(const Session& s, InstancePool& pool, double startSeconds, 
         p.nodes[me.to].modIn.push_back(p.modEdges.size());
         p.modEdges.push_back(std::move(me));
     }
-    // Solo (model::soloSilencedTracks, which the readouts share). A rack is
-    // heard through its channels.
-    {
-        const std::set<Id> silenced = model::soloSilencedTracks(s);
-        for (Node& n : p.nodes)
-            if (!n.rack) n.soloSilenced = silenced.contains(n.id);
-    }
+}
+
+// Solo (model::soloSilencedTracks, which the readouts share). A rack is
+// heard through its channels.
+void compileSolo(Plan& p, const Session& s) {
+    const std::set<Id> silenced = model::soloSilencedTracks(s);
+    for (Node& n : p.nodes)
+        if (!n.rack) n.soloSilenced = silenced.contains(n.id);
+}
+
+// The master playrate, as an external sync chases it (ADR-0071).
+void compilePlayrate(Plan& p, const Session& s, const SyncOverrides* sync) {
     p.masterPlayrate = s.project->playrate;
     p.rateEnabled = p.masterPlayrate.rate != 1 || model::activePlayrateEnvelope(s).has_value();
     if (sync) p.syncPlan = true;
@@ -710,8 +703,11 @@ Result<Plan> compile(const Session& s, InstancePool& pool, double startSeconds, 
     p.rateStretch =
         p.rateEnabled && p.masterPlayrate.preservePitch &&
         (p.masterPlayrate.rate != 1 || model::activePlayrateEnvelope(s).has_value() || p.syncRate);
-    // Envelopes on mixer targets and plugin parameters.
-    const std::int64_t origin = time::samplesAt(startSeconds, p.rate);
+}
+
+// Envelopes on mixer targets and plugin parameters.
+void compileEnvelopes(Plan& p, const Session& s, const std::map<Id, std::size_t>& index,
+                      std::int64_t origin) {
     for (const auto& e : s.envelopes) {
         const model::Envelope& env = *e.value;
         // What plays: the envelope with its automation items (gap log #28).
@@ -803,10 +799,14 @@ Result<Plan> compile(const Session& s, InstancePool& pool, double startSeconds, 
             p.warnings.push_back(e.id.str() + ": automation of " + o.str() + " " + param +
                                  " is not rendered yet");
     }
-    // Input monitoring and the live region (ADR-0014): an armed track monitors
-    // its record input when monitor is on or auto (auto, tape style, only while
-    // stopped or recording: processNode decides per block); whatever it feeds
-    // is live too (nodes are in topological order, so one pass propagates).
+}
+
+// Input monitoring and the live region (ADR-0014): an armed track monitors
+// its record input when monitor is on or auto (auto, tape style, only while
+// stopped or recording: processNode decides per block); whatever it feeds
+// is live too (nodes are in topological order, so one pass propagates).
+void compileLiveRegion(Plan& p, const Session& s, const std::vector<model::Id>* keepLive,
+                       const SyncOverrides* sync) {
     for (Node& n : p.nodes) {
         if (n.rack) {
             // A rack playing a device's MIDI is live, as a monitored track.
@@ -913,8 +913,11 @@ Result<Plan> compile(const Session& s, InstancePool& pool, double startSeconds, 
             }
         }
     }
-    // Compile each control once, then copy its curves to independent consumers.
-    std::map<Id, VcaControl> controls;
+}
+
+// Compile each control once, then copy its curves to independent consumers.
+Status compileControls(Plan& p, const Session& s, std::int64_t origin,
+                       std::map<Id, VcaControl>& controls) {
     for (const auto& e : s.groups) {
         if (!e.value->vca) continue;
         VcaControl v;
@@ -1025,11 +1028,11 @@ Result<Plan> compile(const Session& s, InstancePool& pool, double startSeconds, 
         e.encoder.init(console9::seedsFor(s.project->seed, salt),
                        e.rackIn >= 0 ? model::ConsoleAlgorithm::None : p.consoleEncode);
     }
-    for (const Edge& edge : p.edges)
-        if (edge.stage >= 0 && edge.tap == model::Tap::PostFader)
-            p.nodes[edge.from].postKeyed = true;
-    SUPPLE_TRY(checkStrips(p));
-    // Mix-value slots (ADR-0060), holding what was compiled until a publication.
+    return okStatus();
+}
+
+// Mix-value slots (ADR-0060), holding what was compiled until a publication.
+void fillMixSlots(Plan& p, const std::map<Id, VcaControl>& controls) {
     MixSlots& mix = *p.mix;
     mix.strips = std::make_unique<MixSlots::Value[]>(p.nodes.size());
     mix.routes = std::make_unique<MixSlots::Value[]>(p.edges.size());
@@ -1060,6 +1063,49 @@ Result<Plan> compile(const Session& s, InstancePool& pool, double startSeconds, 
         mix.vcas[v.slot].volumeDb.store(v.volumeDb, std::memory_order_relaxed);
         mix.vcas[v.slot].mute.store(v.mute, std::memory_order_relaxed);
     }
+}
+}  // namespace
+
+Result<Plan> compile(const Session& s, InstancePool& pool, double startSeconds, std::uint32_t block,
+                     double rate, const std::vector<model::Id>* keepLive,
+                     std::span<const RecordingMaster> recording, const SyncOverrides* sync) {
+    SUPPLE_TRY(model::validateFrozenState(s));
+    Plan p;
+    p.sessionVersion = s.version;
+    p.pool = &pool;
+    p.consoleEncode = s.project->consoleEncode;
+    p.consoleDecode = s.project->consoleDecode;
+    p.rate = rate > 0 ? rate : s.project->sampleRate;
+    p.smoothFrames = static_cast<std::uint32_t>(std::max(1.0, std::round(0.010 * p.rate)));
+    p.block = block;
+    p.startSeconds = startSeconds;
+    p.timeMap = s.timeMap;
+    auto order = topoOrder(s);
+    if (!order) return std::move(order).error();
+    std::map<Id, std::size_t> index;
+    for (std::size_t i = 0; i < order->size(); ++i) index[(*order)[i]] = i;
+    p.mainMaster = index.at(model::kMaster);
+    for (Id m : s.project->masters) {  // ADR-0056
+        const auto channels = model::hardwareOutputs(*s.tracks.find(m), m);
+        if (channels.empty()) continue;
+        p.outputs.push_back(
+            {index.at(m), channels[0] - 1, channels.size() > 1 ? channels[1] - 1 : -1});
+    }
+    SUPPLE_TRY(compileNodes(p, s, pool, *order, startSeconds, recording));
+    compileEdges(p, s, index);
+    compileModulations(p, s, index);
+    compileSolo(p, s);
+    compilePlayrate(p, s, sync);
+    const std::int64_t origin = time::samplesAt(startSeconds, p.rate);
+    compileEnvelopes(p, s, index, origin);
+    compileLiveRegion(p, s, keepLive, sync);
+    std::map<Id, VcaControl> controls;
+    SUPPLE_TRY(compileControls(p, s, origin, controls));
+    for (const Edge& edge : p.edges)
+        if (edge.stage >= 0 && edge.tap == model::Tap::PostFader)
+            p.nodes[edge.from].postKeyed = true;
+    SUPPLE_TRY(checkStrips(p));
+    fillMixSlots(p, controls);
     indexForCarry(p);
     return p;
 }
