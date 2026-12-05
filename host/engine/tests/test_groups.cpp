@@ -5,6 +5,7 @@
 #include <cmath>
 #include "../../../tests/file_platform.h"
 #include "bridge_patience.h"
+#include "engine_fixture.h"
 #include "supple/audio/audio_file.h"
 #include "supple/engine/app.h"
 #include "supple/model/groups.h"
@@ -12,21 +13,19 @@
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace {
 struct GroupsHost {
     std::filesystem::path root = supple::test::uniqueTempDir("supple-groups-");
     std::unique_ptr<EngineApp> app;
-    cmd::Registry registry;
+    EngineRegistry registry;
     std::unique_ptr<cmd::Dispatcher> bus;
     GroupsHost() {
         std::filesystem::create_directories(root / "plugins");
         AppOptions options;
         options.workdir = root;
         options.pluginPath = {root / "plugins"};
-        auto created = EngineApp::create(options);
-        REQUIRE(created);
-        app = std::move(*created);
-        registerEngineCommands(registry);
+        app = createApp(options);
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
     }
     ~GroupsHost() {

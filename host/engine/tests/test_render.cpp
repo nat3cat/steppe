@@ -19,22 +19,18 @@
 #ifndef _WIN32
 #include <unistd.h>
 #endif
+#include "engine_fixture.h"
 #include "native_files.h"
 #include "render_commands.h"
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace fs = std::filesystem;
 
 namespace {
-struct Workdir {
-    fs::path path =
-        fs::temp_directory_path() / ("supple-engine-render-" + std::to_string(test::processId()));
-    Workdir() {
-        fs::remove_all(path);
-        fs::create_directories(path);
-    }
-    ~Workdir() { fs::remove_all(path); }
+struct Workdir : ProcessTempDir {
+    Workdir() : ProcessTempDir("supple-engine-render-", true) {}
 };
 
 const cmd::Origin kOrigin{cmd::Origin::Type::Test, "render", ""};
@@ -43,16 +39,13 @@ json::Value j(std::string_view text) { return json::parse(text).value(); }
 struct Rig {
     Workdir dir;
     std::unique_ptr<EngineApp> app;
-    cmd::Registry registry;
+    EngineRegistry registry;
     std::unique_ptr<cmd::Dispatcher> bus;
     Rig() {
         AppOptions options;
         options.workdir = dir.path;
         options.pluginPath = {FIXTURE_CLAP_PATH};
-        auto created = EngineApp::create(options, model::Project::linear());
-        REQUIRE(created);
-        app = std::move(*created);
-        registerEngineCommands(registry);
+        app = createApp(options, model::Project::linear());
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
     }
     json::Value run(std::string name, std::string_view args) {

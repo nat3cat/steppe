@@ -15,11 +15,13 @@
 
 #include <cerrno>
 
+#include "engine_fixture.h"
 #include "runtime_protection.h"
 #include "supple/engine/app.h"
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 
 namespace {
 struct MemoryOps {
@@ -279,9 +281,7 @@ TEST_CASE(
         options.projectTemplateDir = dir / "project-templates";
         options.pluginPath = {FIXTURE_CLAP_PATH};
         options.runtimeProtectionOps = fake.ops;
-        auto created = EngineApp::create(options, model::Project::linear());
-        REQUIRE(created);
-        auto app = std::move(*created);
+        auto app = createApp(options, model::Project::linear());
         REQUIRE(app->setMemoryLock(true));
         CHECK(app->engineStatus().memoryLock.requested);
         CHECK_FALSE(app->engineStatus().memoryLock.active);
@@ -377,9 +377,7 @@ std::unique_ptr<EngineApp> latencyApp(const ProtectionRoot& root, const LatencyO
     options.projectTemplateDir = root.path / "project-templates";
     options.pluginPath = {FIXTURE_CLAP_PATH};
     options.runtimeProtectionOps = fake.ops;
-    auto app = EngineApp::create(options, model::Project::linear());
-    REQUIRE(app);
-    return std::move(*app);
+    return createApp(options, model::Project::linear());
 }
 }  // namespace
 
@@ -569,8 +567,7 @@ TEST_CASE("engine status serializes both optional protection failures without lo
     REQUIRE(app->setMemoryLock(true));
     REQUIRE(app->setPreventDeepIdle(true));
     REQUIRE(app->startEngine(backend, {}, {.anticipative = false, .workers = 0}));
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     auto result = bus.execute(
         {"engine.status", json::Value::object(), {cmd::Origin::Type::Test, "protection-test", {}}});

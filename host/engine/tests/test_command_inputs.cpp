@@ -8,6 +8,7 @@
 #include <iostream>
 #include "../../../tests/file_platform.h"
 #include "../../../tests/fuzz/command_inputs.h"
+#include "engine_fixture.h"
 
 // The engine waits for a device to act on a transport request (1 s, then
 // engine.transport); on a starved runner a healthy dummy device took longer
@@ -45,8 +46,7 @@ TEST_CASE("registered engine argument mutations fail structurally without changi
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
     auto app = engine::EngineApp::create(options, model::Project::linear());
     REQUIRE(app);
-    cmd::Registry registry;
-    engine::registerEngineCommands(registry);
+    engine_fixture::EngineRegistry registry;
     cmd::Dispatcher bus(registry, **app);
     if (recording) {
         const cmd::Origin origin{cmd::Origin::Type::Test, "schema-fuzz", ""};

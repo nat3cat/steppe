@@ -4,16 +4,18 @@
 #include <chrono>
 
 #include "../../../tests/file_platform.h"
+#include "engine_fixture.h"
 #include "rack_runtime.h"
 #include "supple/engine/app.h"
 #include "supple/model/schemas.h"
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace {
 struct ClipFixture {
     std::filesystem::path dir = supple::test::uniqueTempDir("rack-clip-");
-    cmd::Registry registry;
+    EngineRegistry registry;
     DummyBackend backend{DummyBackend::Options{.mode = DummyBackend::Mode::Manual}};
     std::unique_ptr<EngineApp> app;
     std::unique_ptr<cmd::Dispatcher> bus;
@@ -21,10 +23,7 @@ struct ClipFixture {
         AppOptions options;
         options.workdir = dir;
         options.pluginPath = {FIXTURE_CLAP_PATH};
-        auto made = EngineApp::create(options);
-        REQUIRE(made);
-        app = std::move(*made);
-        registerEngineCommands(registry);
+        app = createApp(options);
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
         run("track.add", R"({"name":"First"})");
         run("rack.add", R"({"track":"tr_1"})");

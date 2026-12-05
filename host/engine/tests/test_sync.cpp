@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "../../../tests/file_platform.h"
+#include "engine_fixture.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
@@ -27,6 +28,7 @@
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace fs = std::filesystem;
 
 namespace {
@@ -55,7 +57,7 @@ struct BusyBackend : DummyBackend {
 struct Rig {
     fs::path dir = fs::temp_directory_path() / ("supple-sync-" + std::to_string(test::processId()));
     std::unique_ptr<EngineApp> app;
-    cmd::Registry registry;
+    EngineRegistry registry;
     std::unique_ptr<cmd::Dispatcher> bus;
     std::unique_ptr<BusyBackend> backend;
     std::function<void(std::int64_t from, std::uint32_t n, sync::EventBuffer& out)> midi;
@@ -77,10 +79,7 @@ struct Rig {
         // A manual device's time stands still while the app seeks: its locate
         // time is fixed, whatever the wall clock (and a sanitizer) says.
         options.syncLocateSeconds = locate;
-        auto created = EngineApp::create(options, model::Project::linear());
-        REQUIRE(created);
-        app = std::move(*created);
-        registerEngineCommands(registry);
+        app = createApp(options, model::Project::linear());
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
         DummyBackend::Options o;
         o.mode = DummyBackend::Mode::Manual;
@@ -1393,11 +1392,8 @@ TEST_CASE("midi outputs: the engine writes the clock members and raises an older
     REQUIRE(writeFileAtomic(options.midiPreferencesFile,
                             R"({"schema":"supple.preferences/1.6","lock_memory":true,)"
                             R"("midi_outputs":{"Synth":{"offset_ms":2}}})"));
-    auto created = EngineApp::create(options, model::Project::linear());
-    REQUIRE(created);
-    auto app = std::move(*created);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    auto app = createApp(options, model::Project::linear());
+    EngineRegistry registry;
     auto bus = std::make_unique<cmd::Dispatcher>(registry, *app);
     auto r = bus->execute(
         {"midi.outputs.set", json::parse(R"({"port": "synth", "clock": true})").value(), kOrigin});
@@ -1462,8 +1458,7 @@ TEST_CASE("midi outputs: the engine writes the clock members and raises an older
 TEST_CASE("midi outputs: one command set carries routing and clock members") {
     // Hardware routing (ADR-0072) and clock output (ADR-0073) once each had
     // their own midi.outputs.*: one registration, with both sets of members.
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     int outputs = 0;
     for (const cmd::CommandInfo* info : registry.all())
         outputs += info->name == "midi.outputs.set" || info->name == "midi.outputs.get";
@@ -1556,11 +1551,8 @@ TEST_CASE("midi clock output: engine stop sends Stop from a running cycle") {
     fs::create_directories(dir);
     AppOptions options;
     options.workdir = dir;
-    auto created = EngineApp::create(options, model::Project::linear());
-    REQUIRE(created);
-    auto app = std::move(*created);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    auto app = createApp(options, model::Project::linear());
+    EngineRegistry registry;
     auto bus = std::make_unique<cmd::Dispatcher>(registry, *app);
     DummyBackend::Options o;
     o.mode = DummyBackend::Mode::Thread;

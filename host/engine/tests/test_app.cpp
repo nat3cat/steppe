@@ -44,6 +44,7 @@
 #include "audition_loader.h"
 #include "bridge_patience.h"
 #include "command_validation.h"
+#include "engine_fixture.h"
 #include "history_sequence.h"
 #include "recording.h"
 #include "render_commands.h"
@@ -51,14 +52,14 @@
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace fs = std::filesystem;
 using namespace app_test;
 
 TEST_CASE("seeded command histories preserve invariants, undo and saved projects") {
     Root root;
     for (std::uint32_t seed : {1U, 7U, 42U, 2026U}) {
-        cmd::Registry registry;
-        registerEngineCommands(registry);
+        EngineRegistry registry;
         auto app = makeApp(root.path / std::to_string(seed));
         cmd::Dispatcher bus(registry, *app);
         std::vector<std::uint8_t> stream;
@@ -79,8 +80,7 @@ TEST_CASE("seeded command histories preserve invariants, undo and saved projects
 
 TEST_CASE("every engine command example runs against its fixture") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     int n = 0;
     // The dsp_player fixtures' examples need the script player built, and
     // dsp_player_editor's its editor, which builds without a GUI lack.
@@ -97,8 +97,7 @@ TEST_CASE("every engine command example runs against its fixture") {
 
 TEST_CASE("an LLM builds a song over the bus: batch, render, undo, save and reopen") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -204,8 +203,7 @@ TEST_CASE("an LLM builds a song over the bus: batch, render, undo, save and reop
 
 TEST_CASE("track analysis excludes unrelated tracks and validates ranges") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string name, std::string_view args) {
@@ -234,8 +232,7 @@ TEST_CASE("track analysis excludes unrelated tracks and validates ranges") {
 
 TEST_CASE("agent branches: parallel edits merge by replay; conflicts are reported") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -299,8 +296,7 @@ TEST_CASE(
     // with supple::sleepFor). On Windows that wait ended on the 15.6 ms system tick before the
     // helper; the numbers go to the log for a CI run to read, and nothing here decides by them.
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -343,8 +339,7 @@ TEST_CASE(
 
 TEST_CASE("a plug-in state captured on a branch reaches main through a replayed merge") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -388,15 +383,12 @@ TEST_CASE("an LLM plays the song in real time over the bus (a stand-in libjack)"
     FakeJack& fake = fakeJack();
     fake.reset(1024);
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     AppOptions o;
     o.workdir = root.path;
     o.pluginPath = {kFixture};
     o.jackLibrary = FakeJack::kPath;
-    auto created = EngineApp::create(o, model::Project::linear());
-    REQUIRE(created);
-    auto app = std::move(*created);
+    auto app = createApp(o, model::Project::linear());
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
         auto r = d.execute({std::move(command), j(args), kTest});
@@ -455,8 +447,7 @@ TEST_CASE("the plug-in isolation preference places inherit plug-ins as they load
     // the preference says; the project keeps inherit, fx.describe says where.
     host::setBridgeExecutable(BRIDGE_PATH);
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -501,8 +492,7 @@ TEST_CASE(
         ~Restore() { host::setBridgeExecutable(BRIDGE_PATH); }
     } restore;
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     REQUIRE(app->plugins());  // a scan finds the bridge again: as when none is installed
     host::setBridgeExecutable({});
@@ -534,8 +524,7 @@ TEST_CASE(
 TEST_CASE("an isolated plugin that crashes is reported and restarted over the bus") {
     host::setBridgeExecutable(BRIDGE_PATH);
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -617,8 +606,7 @@ TEST_CASE("a failed fx names the crash report its bridge's death may have caused
         ~Unset() { diagctx::setInventorySink(nullptr); }
     } unset;
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -659,8 +647,7 @@ TEST_CASE("a failed fx names the crash report its bridge's death may have caused
 TEST_CASE("shared bridge crash reports both fx and both restart in one new process") {
     host::setBridgeExecutable(BRIDGE_PATH);
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher dispatcher(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -723,8 +710,7 @@ TEST_CASE("shared bridge crash reports both fx and both restart in one new proce
 
 TEST_CASE("an LLM automates a plugin parameter over the bus and hears it in the render") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -784,8 +770,7 @@ TEST_CASE("an LLM automates a plugin parameter over the bus and hears it in the 
 
 TEST_CASE("an LLM records a take over the bus, hears it back and undoes it") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -842,8 +827,7 @@ TEST_CASE("an LLM records a take over the bus, hears it back and undoes it") {
 
 TEST_CASE("an LLM prints the mix onto the master over the bus (ADR-0057)") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -950,11 +934,8 @@ TEST_CASE("recording commits before hashing and completes without an undo step")
         }
     };
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    auto created = EngineApp::create(std::move(options), model::Project::linear());
-    REQUIRE(created);
-    auto app = std::move(*created);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    auto app = createApp(std::move(options), model::Project::linear());
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     Release unblock{release, finalizeRelease};
     auto call = [&](std::string name, json::Value args = json::Value::object()) {
@@ -1071,8 +1052,7 @@ TEST_CASE("recording commits before hashing and completes without an undo step")
 
 TEST_CASE("recordings a crash left out are listed and recovered in place, whole") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -1147,8 +1127,7 @@ TEST_CASE("recordings a crash left out are listed and recovered in place, whole"
 
 TEST_CASE("recovering a crashed recording repairs its header and plays all of it") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "recording_interrupted");  // tr_1 + rec/Vocal-1.wav: 1 s at 1 s
@@ -1186,8 +1165,7 @@ TEST_CASE("recovering a crashed recording repairs its header and plays all of it
 
 TEST_CASE("an unsaved project records into its scratch folder; the first save moves the files") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto open = [&](const fs::path& scratch) {
         AppOptions o;
         o.workdir = root.path / "work";
@@ -1196,9 +1174,7 @@ TEST_CASE("an unsaved project records into its scratch folder; the first save mo
         o.templateDir = root.path / "templates";
         o.projectTemplateDir = root.path / "project-templates";
         o.pluginPath = {kFixture};
-        auto app = EngineApp::create(o, model::Project::linear());
-        REQUIRE(app);
-        return std::move(*app);
+        return createApp(o, model::Project::linear());
     };
     // Saved: the recording moves beside the project, under the same relative path.
     {
@@ -1269,8 +1245,7 @@ namespace {
 // the copy and hashes it again from the start).
 void firstSaveWithHeldHashWorker(bool midRead) {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     std::atomic<bool> armed{false}, entered{false}, release{false};
     std::atomic<int> completed{0}, chunkCalls{0};
     AppOptions o;
@@ -1302,9 +1277,7 @@ void firstSaveWithHeldHashWorker(bool midRead) {
         completed.fetch_add(1);
         completed.notify_all();
     };
-    auto created = EngineApp::create(o, model::Project::linear());
-    REQUIRE(created);
-    auto app = std::move(*created);
+    auto app = createApp(o, model::Project::linear());
     cmd::Dispatcher d(registry, *app);
     struct Release {
         std::atomic<bool>& flag;
@@ -1514,8 +1487,7 @@ class HoldFile {
 
 TEST_CASE("a first save that cannot remove a scratch file says so and points at the moved copy") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     AppOptions o;
     o.workdir = root.path / "work";
     o.scratchDir = root.path / "unsaved-left";
@@ -1523,9 +1495,7 @@ TEST_CASE("a first save that cannot remove a scratch file says so and points at 
     o.templateDir = root.path / "templates";
     o.projectTemplateDir = root.path / "project-templates";
     o.pluginPath = {kFixture};
-    auto created = EngineApp::create(o, model::Project::linear());
-    REQUIRE(created);
-    auto app = std::move(*created);
+    auto app = createApp(o, model::Project::linear());
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "recording_interrupted");
     REQUIRE(d.execute({"project.recover", j("{}"), kTest}));
@@ -1563,8 +1533,7 @@ TEST_CASE("a first save that cannot remove a scratch file says so and points at 
 // when the save is done with them.
 TEST_CASE("a first save asks the readers outside the engine to let go of the scratch files") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     AppOptions o;
     o.workdir = root.path / "work";
     o.scratchDir = root.path / "unsaved-outside";
@@ -1572,9 +1541,7 @@ TEST_CASE("a first save asks the readers outside the engine to let go of the scr
     o.templateDir = root.path / "templates";
     o.projectTemplateDir = root.path / "project-templates";
     o.pluginPath = {kFixture};
-    auto created = EngineApp::create(o, model::Project::linear());
-    REQUIRE(created);
-    auto app = std::move(*created);
+    auto app = createApp(o, model::Project::linear());
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "recording_interrupted");
     REQUIRE(d.execute({"project.recover", j("{}"), kTest}));
@@ -1612,8 +1579,7 @@ namespace {
 // project in the same scratch folder: its first save does not carry the file into its media.
 void nextProjectAfterLeftover(bool namesStray) {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     AppOptions o;
     o.workdir = root.path / "work";
     o.scratchDir = root.path / "unsaved-next";
@@ -1621,9 +1587,7 @@ void nextProjectAfterLeftover(bool namesStray) {
     o.templateDir = root.path / "templates";
     o.projectTemplateDir = root.path / "project-templates";
     o.pluginPath = {kFixture};
-    auto created = EngineApp::create(o, model::Project::linear());
-    REQUIRE(created);
-    auto app = std::move(*created);
+    auto app = createApp(o, model::Project::linear());
     cmd::Dispatcher d(registry, *app);
     const fs::path rec = o.scratchDir / "media" / "rec";
     // Project A: a recording and a file of its own that the save cannot remove.
@@ -1676,8 +1640,7 @@ TEST_CASE("a scratch file the first save could not remove does not go with the n
 
 TEST_CASE("two armed tracks with one name record to two files (review round 8)") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -1718,8 +1681,7 @@ TEST_CASE("two armed tracks with one name record to two files (review round 8)")
 
 TEST_CASE("recovery touches only files in rec/, once each (review round 8)") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "recording_interrupted");  // rec/Vocal-1.wav, recoverable
@@ -1755,8 +1717,7 @@ TEST_CASE("recovery touches only files in rec/, once each (review round 8)") {
 
 TEST_CASE("an LLM loop-records over the bus: one item, a take per pass, punch trims it") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -1830,8 +1791,7 @@ TEST_CASE("an LLM loop-records over the bus: one item, a take per pass, punch tr
 
 TEST_CASE("an LLM records a MIDI performance over the bus and reads it back as notes") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -1898,8 +1858,7 @@ TEST_CASE("an LLM records a MIDI performance over the bus and reads it back as n
 
 TEST_CASE("a batch keeps text positions of nested errors (not pointer-prefixed)") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto r = d.execute({"batch", j(R"({"steps": [
@@ -1917,8 +1876,7 @@ TEST_CASE("a batch keeps text positions of nested errors (not pointer-prefixed)"
 
 TEST_CASE("recorded MIDI notes are clipped at punch and overdub item edges") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -1994,8 +1952,7 @@ TEST_CASE("recorded MIDI notes are clipped at punch and overdub item edges") {
 
 TEST_CASE("midi_overdub never merges into an item whose take follows: the notes are a new item") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -2040,8 +1997,7 @@ TEST_CASE("midi_overdub never merges into an item whose take follows: the notes 
 
 TEST_CASE("midi_overdub merges a performance into the item under it, as a new take") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -2113,8 +2069,7 @@ TEST_CASE("midi_overdub merges a performance into the item under it, as a new ta
 
 TEST_CASE("linear Console 9 stems sum to the master-less mix, and regions match dry run") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_region");
@@ -2171,8 +2126,7 @@ TEST_CASE("linear Console 9 stems sum to the master-less mix, and regions match 
 
 TEST_CASE("branch render uses its own head and leaves the current branch alone") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_item");
@@ -2211,11 +2165,8 @@ TEST_CASE("render job cancellation is observable before worker renders") {
         entered.notify_one();
         release.wait(false);
     };
-    auto created = EngineApp::create(std::move(options));
-    REQUIRE(created);
-    auto app = std::move(*created);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    auto app = createApp(std::move(options));
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_item");
     auto started = d.execute({"render.mix", j(R"({"end_beat":4,"job":true})"), kTest});
@@ -2233,8 +2184,7 @@ TEST_CASE("render job cancellation is observable before worker renders") {
 
 TEST_CASE("add_to_project puts renders on new tracks as one undo step (sync and job)") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_item");
@@ -2306,8 +2256,7 @@ TEST_CASE("add_to_project puts renders on new tracks as one undo step (sync and 
 
 TEST_CASE("stem render job publishes files and analysis summaries") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_item");
@@ -2338,8 +2287,7 @@ TEST_CASE("a render job that fails at a later task lists the files it wrote") {
     // track holds a plug-in that refuses to start (the edge fixture,
     // configuration byte 1), so its render fails after the first file.
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_item");
@@ -2461,8 +2409,7 @@ TEST_CASE("render patterns cover the closed tokens, filters, empty separators an
 
 TEST_CASE("render dry run rejects paths through symlinks outside renders") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     fs::create_directories(app->rendersDir());
@@ -2475,8 +2422,7 @@ TEST_CASE("render dry run rejects paths through symlinks outside renders") {
 
 TEST_CASE("render mix honors normalization and PCM export settings") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_fx");
@@ -2521,8 +2467,7 @@ TEST_CASE("true peak limiting keeps distant audio at the normalization gain") {
 
 TEST_CASE("the tick autosaves the project, rotates five, and open reports a newer one") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -2588,15 +2533,12 @@ TEST_CASE("the tick restarts the engine after a device change, then gives up and
     FakeJack& fake = fakeJack();
     fake.reset(1024);
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     AppOptions o;
     o.workdir = root.path;
     o.pluginPath = {kFixture};
     o.jackLibrary = FakeJack::kPath;
-    auto created = EngineApp::create(o, model::Project::linear());
-    REQUIRE(created);
-    auto app = std::move(*created);
+    auto app = createApp(o, model::Project::linear());
     app->setFixedClock(1'000'000);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -2669,8 +2611,7 @@ TEST_CASE("the tick restarts the engine after a device change, then gives up and
 TEST_CASE("a UI gesture is one undo step: edits with the same gesture coalesce") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher dispatcher(registry, *app);
     app->attachCommands(dispatcher);
     auto run = [&](const char* command, json::Value args, cmd::Origin origin) {
@@ -2708,8 +2649,7 @@ TEST_CASE("a UI gesture is one undo step: edits with the same gesture coalesce")
 
 TEST_CASE("midi.notes / midi.edit: ops by original index, one undo step, selection kept") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_item");
@@ -2793,8 +2733,7 @@ TEST_CASE("midi.notes / midi.edit: ops by original index, one undo step, selecti
 
 TEST_CASE("track.add: numbered names by type and the app's default monitoring") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto add = [&](const char* args) {
@@ -2831,8 +2770,7 @@ TEST_CASE("track.add: numbered names by type and the app's default monitoring") 
 
 TEST_CASE("route.matrix: type rules, cycles and existing sends") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto add = [&](const char* args) {
@@ -2882,8 +2820,7 @@ TEST_CASE("route.matrix: type rules, cycles and existing sends") {
 
 TEST_CASE("route.matrix: a rack's In modules are destinations; its own feed is a cycle") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](const char* name, const std::string& args) {
@@ -2974,8 +2911,7 @@ TEST_CASE("route.matrix: a rack's In modules are destinations; its own feed is a
 
 TEST_CASE("track.remove: a rack another channel hears moves home there; others go") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](const char* name, const std::string& args) {
@@ -3038,8 +2974,7 @@ TEST_CASE("track.remove: a rack another channel hears moves home there; others g
 
 TEST_CASE("track.set: null takes off hardware audio or a rack's Out, each alone") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](const char* name, const std::string& args) {
@@ -3100,8 +3035,7 @@ TEST_CASE("track.set: null takes off hardware audio or a rack's Out, each alone"
 
 TEST_CASE("log.list: who did what, queries left out, since, origin filter, bounded") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     const cmd::Origin gui{cmd::Origin::Type::Ui, "gui", {}};
@@ -3132,8 +3066,7 @@ TEST_CASE("log.list: who did what, queries left out, since, origin filter, bound
 
 TEST_CASE("track.set parent_send: off, a loop it would close is refused, back on") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto ok = [&](const char* command, const std::string& args) {
@@ -3167,8 +3100,7 @@ TEST_CASE("track.set parent_send: off, a loop it would close is refused, back on
 
 TEST_CASE("engine.inputs: the record inputs while running, empty while stopped") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto stopped = d.execute({"engine.inputs", j("{}"), kTest});
@@ -3187,8 +3119,7 @@ TEST_CASE("engine.inputs: the record inputs while running, empty while stopped")
 TEST_CASE(
     "automation writing: touch and latch record a strip's control while the transport plays") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -3258,8 +3189,7 @@ TEST_CASE(
 
 TEST_CASE("item.paste copies items as they were in a version, even after a cut") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -3299,8 +3229,7 @@ TEST_CASE("item.paste copies items as they were in a version, even after a cut")
 
 TEST_CASE("track templates: a strip's settings and chains saved, then added as a new strip") {
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -3358,8 +3287,7 @@ TEST_CASE("track templates: a strip's settings and chains saved, then added as a
 TEST_CASE("undo and redo reload the running plan and emit object version events") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     auto call = [&](std::string name, std::string_view args) {
         auto r = bus.execute({std::move(name), j(args), kTest});
@@ -3394,8 +3322,7 @@ TEST_CASE("undo and redo reload the running plan and emit object version events"
 TEST_CASE("project replacement joins jobs and drops stale render completions") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     REQUIRE(bus.execute({"track.add", j(R"({"name":"Vocal"})"), kTest}));
     REQUIRE(bus.execute(
@@ -3457,9 +3384,7 @@ TEST_CASE("first save rolls back staged media when project publication fails") {
     AppOptions options;
     options.workdir = root.path / "work";
     options.scratchDir = root.path / "scratch";
-    auto created = EngineApp::create(options, model::Project::linear());
-    REQUIRE(created);
-    auto app = std::move(*created);
+    auto app = createApp(options, model::Project::linear());
     REQUIRE(writeFileAtomic(app->mediaDir() / "a.wav", "audio bytes"));
     const auto project = root.path / "saved" / "project.json";
     fs::create_directories(project);  // rename over a directory must fail
@@ -3477,8 +3402,7 @@ TEST_CASE("first save rolls back staged media when project publication fails") {
 TEST_CASE("latency probes restore semantic patch and standard params") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     REQUIRE(bus.execute({"track.add", j("{}"), kTest}));
     REQUIRE(bus.execute({"fx.add", j(R"({"track":"tr_1","plugin":"Test Gain"})"), kTest}));
@@ -3494,11 +3418,8 @@ TEST_CASE("plain plugin parameter setters validate names ids text and saved stat
     AppOptions options;
     options.workdir = root.path;
     options.pluginPath = {kFixture, FIXTURE_VST3_PATH};
-    auto made = EngineApp::create(options, model::Project::linear());
-    REQUIRE(made);
-    auto app = std::move(*made);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    auto app = createApp(options, model::Project::linear());
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     REQUIRE(bus.execute({"track.add", j("{}"), kTest}));
     REQUIRE(bus.execute({"fx.add", j(R"({"track":"tr_1","plugin":"Test VST3 Gain"})"), kTest}));
@@ -3533,8 +3454,7 @@ TEST_CASE("plain plugin parameter setters validate names ids text and saved stat
 TEST_CASE("recovery reports corrupt sidecars and recovers the valid selection") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "recording_interrupted");
     const auto corrupt = app->recordDir() / "Broken-1.wav";
@@ -3561,8 +3481,7 @@ TEST_CASE("recovery reports corrupt sidecars and recovers the valid selection") 
 TEST_CASE("recording loop capacity warning reaches transport.stop and retained passes commit") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     REQUIRE(d.execute({"track.add", j(R"({"name":"Input"})"), kTest}));
     REQUIRE(
@@ -3593,8 +3512,7 @@ TEST_CASE("recording loop capacity warning reaches transport.stop and retained p
 TEST_CASE("recovery skips an overflowing recording start beside a valid file") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "recording_interrupted");
     const auto invalid = app->recordDir() / "Overflow-1.wav";
@@ -3616,8 +3534,7 @@ TEST_CASE("recovery skips an overflowing recording start beside a valid file") {
 TEST_CASE("fx.copy takes the running plugin's state, not the model's") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
         auto r = bus.execute({std::move(command), j(args), kTest});
@@ -3650,8 +3567,7 @@ TEST_CASE("app consumes editor gestures as one undo step without echoing to the 
     for (std::uint8_t mode : {30, 31, 32, 35}) {
         Root root;
         auto app = makeApp(root.path);
-        cmd::Registry registry;
-        registerEngineCommands(registry);
+        EngineRegistry registry;
         cmd::Dispatcher bus(registry, *app);
         auto call = [&](std::string command, std::string_view args) {
             auto r = bus.execute({std::move(command), j(args), kTest});
@@ -3729,8 +3645,7 @@ TEST_CASE("app consumes editor gestures as one undo step without echoing to the 
 TEST_CASE("app applies stopped editor flushes immediately and discards obsolete gesture outputs") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     REQUIRE(bus.execute({"track.add", j(R"({"name":"Editor"})"), kTest}));
     REQUIRE(bus.execute(
@@ -3766,8 +3681,7 @@ TEST_CASE("app applies stopped editor flushes immediately and discards obsolete 
 TEST_CASE("app keeps read-only plug-in outputs out of the model and history") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     REQUIRE(bus.execute({"track.add", j(R"({"name":"Meter"})"), kTest}));
     REQUIRE(bus.execute(
@@ -3796,8 +3710,7 @@ TEST_CASE("app converts semantic output values to physical patches without sette
     for (bool playing : {false, true}) {
         Root root;
         auto app = makeApp(root.path);
-        cmd::Registry registry;
-        registerEngineCommands(registry);
+        EngineRegistry registry;
         cmd::Dispatcher bus(registry, *app);
         REQUIRE(bus.execute({"track.add", j(R"({"name":"Gain"})"), kTest}));
         REQUIRE(bus.execute({"fx.add", j(R"({"track":"tr_1","plugin":"Test Gain"})"), kTest}));
@@ -3844,8 +3757,7 @@ TEST_CASE("a semantic plug-in's output equal to its patch value is not an edit")
     };
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     REQUIRE(bus.execute({"track.add", j(R"({"name":"Gain"})"), kTest}));
     REQUIRE(bus.execute({"fx.add", j(R"({"track":"tr_1","plugin":"Test Gain"})"), kTest}));
@@ -3881,8 +3793,7 @@ TEST_CASE("an output overflow recovers only the FX whose outputs were dropped") 
     // that reads the gain, which dropped nothing, would commit it.
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     REQUIRE(bus.execute({"track.add", j(R"({"name":"Gain"})"), kTest}));
     REQUIRE(bus.execute({"fx.add", j(R"({"track":"tr_1","plugin":"Test Gain"})"), kTest}));
@@ -3916,8 +3827,7 @@ TEST_CASE("an output overflow recovers only the FX whose outputs were dropped") 
 TEST_CASE("app rejects plug-in outputs from a replaced plan and a removed FX") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     REQUIRE(bus.execute({"track.add", j(R"({"name":"Editor"})"), kTest}));
     REQUIRE(bus.execute(
@@ -3956,8 +3866,7 @@ TEST_CASE("a plug-in output from before a patch-only edit is not committed over 
     };
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     REQUIRE(bus.execute({"track.add", j(R"({"name":"Gain"})"), kTest}));
     REQUIRE(bus.execute({"fx.add", j(R"({"track":"tr_1","plugin":"Test Gain"})"), kTest}));
@@ -3997,8 +3906,7 @@ TEST_CASE("app holds anticipative plug-in edits until their stream position has 
     };
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     REQUIRE(bus.execute({"track.add", j(R"({"name":"Ahead"})"), kTest}));
     REQUIRE(bus.execute({"fx.add", j(R"({"track":"tr_1","plugin":"Test Gain"})"), kTest}));
@@ -4039,8 +3947,7 @@ TEST_CASE("a plug-in's state change beyond its parameters reaches the project, a
     // A sampler loading a file from its editor changes no parameter; it calls
     // clap.state mark_dirty (the edge fixture's markDirty does the same).
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -4121,8 +4028,7 @@ TEST_CASE("chain, track template and rack preset saves take a plug-in's unreport
     // rack.preset.save save what it holds, as project.save does, without an
     // undo step; one that cannot report its state keeps the model's, warned.
     Root root;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
@@ -4228,8 +4134,7 @@ TEST_CASE("automation timebases govern evaluation erasure guards and stop holds"
         for (auto mode : {model::EnvMode::Touch, model::EnvMode::Latch, model::EnvMode::Write}) {
             Root root;
             auto app = makeApp(root.path);
-            cmd::Registry registry;
-            registerEngineCommands(registry);
+            EngineRegistry registry;
             cmd::Dispatcher bus(registry, *app);
             auto call = [&](const char* command, const char* args) {
                 auto result = bus.execute({command, j(args), kTest});
@@ -4290,8 +4195,7 @@ TEST_CASE("automation timebases govern evaluation erasure guards and stop holds"
 TEST_CASE("automation timebases preserve plugin output positions through branch replay") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     auto call = [&](const char* command, const char* args) {
         auto result = bus.execute({command, j(args), kTest});
@@ -4349,8 +4253,7 @@ TEST_CASE("a touch over a parameter modulated through its envelope records the h
     // then 10.
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     auto call = [&](const char* command, std::string_view args) {
         auto result = bus.execute({command, j(args), kTest});
@@ -4457,8 +4360,7 @@ TEST_CASE("a touch over a moving plug-in lane records the hand's values, modulat
             CAPTURE(mode);
             Root root;
             auto app = makeApp(root.path);
-            cmd::Registry registry;
-            registerEngineCommands(registry);
+            EngineRegistry registry;
             cmd::Dispatcher bus(registry, *app);
             auto call = [&](const char* command, std::string_view args) {
                 auto result = bus.execute({command, j(args), kTest});
@@ -4566,8 +4468,7 @@ TEST_CASE("an envelope added by id on a semantic plug-in is stored by its key an
         CAPTURE(byGesture);
         Root root;
         auto app = makeApp(root.path);
-        cmd::Registry registry;
-        registerEngineCommands(registry);
+        EngineRegistry registry;
         cmd::Dispatcher bus(registry, *app);
         auto call = [&](const char* command, std::string_view args) {
             auto result = bus.execute({command, j(args), kTest});
@@ -4693,8 +4594,7 @@ TEST_CASE("audio thread preference applies at next start and explicit options wi
     app->stopEngine();
     // engine.start (including the GUI's startup) uses the same app default.
     REQUIRE(app->setAudioThreadLimit(1));
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     REQUIRE(bus.execute({"engine.start", j(R"({"backend":"dummy"})"), kTest}));
     CHECK(app->engine()->options().workers == 0);
@@ -4759,8 +4659,7 @@ TEST_CASE("failed initial load rolls back a supplied backend and permits another
 TEST_CASE("app service subscriptions keep local instance callbacks alive after engine stop") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     app->setupFixture(bus, "song_with_fx");
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
@@ -4874,8 +4773,7 @@ void lowerGain(EngineApp& app, DummyBackend& backend, model::Id fx) {
 TEST_CASE("round 23: a drop counted before its FX is named still recovers the writable value") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry r;
-    registerEngineCommands(r);
+    EngineRegistry r;
     cmd::Dispatcher bus(r, *app);
     addGains(bus, 1);
     const auto fx = *model::Id::parse("fx_1");
@@ -4900,8 +4798,7 @@ TEST_CASE("round 23: a drop counted before its FX is named still recovers the wr
 TEST_CASE("round 23: a consumer gesture-capacity overflow recovers the FX it dropped") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry r;
-    registerEngineCommands(r);
+    EngineRegistry r;
     cmd::Dispatcher bus(r, *app);
     addGains(bus, 65);
     const auto target = *model::Id::parse("fx_65");
@@ -4937,8 +4834,7 @@ TEST_CASE("round 23: another FX's overflow keeps a healthy writable output") {
     };
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry r;
-    registerEngineCommands(r);
+    EngineRegistry r;
     cmd::Dispatcher bus(r, *app);
     addGains(bus, 1);
     REQUIRE(bus.execute({"track.add", j(R"({"name":"Edge"})"), kTest}));
@@ -4967,8 +4863,7 @@ TEST_CASE("round 23: another FX's overflow keeps a healthy writable output") {
 TEST_CASE("render.stems leaves out a channel that can produce no audio, and says why") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_item");
     auto run = [&](std::string name, std::string_view args) {
@@ -5023,8 +4918,7 @@ TEST_CASE("render.stems leaves out a channel that can produce no audio, and says
 TEST_CASE("fx.describe marks the parameters a modulation route can take") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_mod_out");
     auto r = d.execute({"fx.describe", j(R"({"fx": "fx_1", "full": true})"), kTest});
@@ -5137,8 +5031,7 @@ TEST_CASE(
         INFO("modulation first " << modulationFirst);
         Root root;
         auto app = makeApp(root.path);
-        cmd::Registry registry;
-        registerEngineCommands(registry);
+        EngineRegistry registry;
         cmd::Dispatcher d(registry, *app);
         app->setupFixture(d, "song");
         auto run = [&](std::string name, const json::Value& args) {

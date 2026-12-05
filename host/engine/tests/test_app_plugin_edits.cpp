@@ -48,6 +48,7 @@
 #include "audition_loader.h"
 #include "bridge_patience.h"
 #include "command_validation.h"
+#include "engine_fixture.h"
 #include "history_sequence.h"
 #include "recording.h"
 #include "render_commands.h"
@@ -55,6 +56,7 @@
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace fs = std::filesystem;
 using namespace app_test;
 
@@ -66,7 +68,7 @@ namespace {
 struct EchoRig {
     Root root;
     std::unique_ptr<EngineApp> app;
-    std::unique_ptr<cmd::Registry> registry;
+    std::unique_ptr<EngineRegistry> registry;
     std::unique_ptr<cmd::Dispatcher> bus;
     model::Id fx{model::Kind::Fx, 1}, env;
     std::string modulation;
@@ -85,11 +87,8 @@ struct EchoRig {
         AppOptions options;
         options.workdir = root.path;
         options.pluginPath = {kFixture, FIXTURE_VST3_PATH};
-        auto made = EngineApp::create(options, model::Project::linear());
-        REQUIRE(made);
-        app = std::move(*made);
-        registry = std::make_unique<cmd::Registry>();
-        registerEngineCommands(*registry);
+        app = createApp(options, model::Project::linear());
+        registry = std::make_unique<EngineRegistry>();
         bus = std::make_unique<cmd::Dispatcher>(*registry, *app);
         call("track.add", j("{}"));
         if (clap) {
@@ -306,11 +305,9 @@ TEST_CASE("a stepped VST3 parameter on a ramp reports its steps, and they are no
         AppOptions options;
         options.workdir = root.path;
         options.pluginPath = {FIXTURE_VST3_PATH};
-        auto made = EngineApp::create(options, model::Project::linear());
-        REQUIRE(made);
-        EngineApp& app = **made;
-        cmd::Registry registry;
-        registerEngineCommands(registry);
+        auto made = createApp(options, model::Project::linear());
+        EngineApp& app = *made;
+        EngineRegistry registry;
         cmd::Dispatcher bus(registry, app);
         const auto call = [&](const char* command, const char* args) {
             auto result = bus.execute({command, j(args), kTest});
@@ -372,11 +369,9 @@ TEST_CASE("a VST3 editor's edit of a parameter no lane is sending is one step, i
                 AppOptions options;
                 options.workdir = root.path;
                 options.pluginPath = {FIXTURE_VST3_PATH};
-                auto made = EngineApp::create(options, model::Project::linear());
-                REQUIRE(made);
-                EngineApp& app = **made;
-                cmd::Registry registry;
-                registerEngineCommands(registry);
+                auto made = createApp(options, model::Project::linear());
+                EngineApp& app = *made;
+                EngineRegistry registry;
                 cmd::Dispatcher bus(registry, app);
                 const auto call = [&](const char* command, json::Value args) {
                     auto result = bus.execute({command, std::move(args), kTest});
@@ -463,11 +458,9 @@ TEST_CASE("a VST3 editor closed right after a move ends its drag after that move
             AppOptions options;
             options.workdir = root.path;
             options.pluginPath = {FIXTURE_VST3_PATH};
-            auto made = EngineApp::create(options, model::Project::linear());
-            REQUIRE(made);
-            EngineApp& app = **made;
-            cmd::Registry registry;
-            registerEngineCommands(registry);
+            auto made = createApp(options, model::Project::linear());
+            EngineApp& app = *made;
+            EngineRegistry registry;
             cmd::Dispatcher bus(registry, app);
             const auto call = [&](const char* command, json::Value args) {
                 auto result = bus.execute({command, std::move(args), kTest});
@@ -544,11 +537,9 @@ TEST_CASE("a bypassed VST3's editor edit is the plug-in's, recorded once") {
         AppOptions options;
         options.workdir = root.path;
         options.pluginPath = {FIXTURE_VST3_PATH};
-        auto made = EngineApp::create(options, model::Project::linear());
-        REQUIRE(made);
-        EngineApp& app = **made;
-        cmd::Registry registry;
-        registerEngineCommands(registry);
+        auto made = createApp(options, model::Project::linear());
+        EngineApp& app = *made;
+        EngineRegistry registry;
         cmd::Dispatcher bus(registry, app);
         const auto call = [&](json::Value args, const char* command) {
             auto result = bus.execute({command, std::move(args), kTest});
@@ -594,11 +585,9 @@ TEST_CASE("an editor edit a plan swap drops before it is heard is kept as the pl
     AppOptions options;
     options.workdir = root.path;
     options.pluginPath = {FIXTURE_VST3_PATH};
-    auto made = EngineApp::create(options, model::Project::linear());
-    REQUIRE(made);
-    EngineApp& app = **made;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    auto made = createApp(options, model::Project::linear());
+    EngineApp& app = *made;
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, app);
     const auto call = [&](json::Value args, const char* command) {
         auto result = bus.execute({command, std::move(args), kTest});

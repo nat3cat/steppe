@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <numbers>
+#include "engine_fixture.h"
 #include "realtime_common.h"
 #include "supple/audio/audio_file.h"
 #include "supple/engine/app.h"
@@ -17,6 +18,7 @@
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 
 namespace {
 const cmd::Origin origin{cmd::Origin::Type::Test, "take-comp", {}};
@@ -36,7 +38,7 @@ struct CompFixture {
         std::filesystem::temp_directory_path() /
         ("take-comp-" +
          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    cmd::Registry registry;
+    EngineRegistry registry;
     std::unique_ptr<EngineApp> app;
     std::unique_ptr<cmd::Dispatcher> bus;
 
@@ -45,10 +47,7 @@ struct CompFixture {
         AppOptions options;
         options.workdir = dir;
         options.pluginPath = {FIXTURE_CLAP_PATH};
-        auto created = EngineApp::create(options, model::Project::linear());
-        REQUIRE(created);
-        app = std::move(*created);
-        registerEngineCommands(registry);
+        app = createApp(options, model::Project::linear());
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
         run("track.add", R"({"name":"Audio"})");
         record("tr_1", "passes.wav", 300.0, passes);

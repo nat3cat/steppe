@@ -23,9 +23,11 @@
 
 #include "../../../tests/file_platform.h"
 #include "../../clap-host/src/platform.h"
+#include "engine_fixture.h"
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 using model::Id;
 using model::kMaster;
 
@@ -499,18 +501,15 @@ struct WriteHost {
     std::filesystem::path root = supple::test::uniqueTempDir("supple-mix-");
     DummyBackend backend{DummyBackend::Options{.mode = DummyBackend::Mode::Manual}};
     std::unique_ptr<EngineApp> app;
-    cmd::Registry registry;
+    EngineRegistry registry;
     std::unique_ptr<cmd::Dispatcher> bus;
     explicit WriteHost(const char* mode) {
         std::filesystem::create_directories(root / "plugins");
         AppOptions options;
         options.workdir = root;
         options.pluginPath = {root / "plugins"};
-        auto created = EngineApp::create(options);
-        REQUIRE_MESSAGE(created, (created ? "" : created.error().toString()));
-        app = std::move(*created);
+        app = createApp(options);
         app->setFixedClock(10'000);
-        registerEngineCommands(registry);
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
         run("track.add");
         run("env.add", R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":0}]})");

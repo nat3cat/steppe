@@ -19,10 +19,12 @@
 #include <string>
 #include <thread>
 
+#include "engine_fixture.h"
 #include "supple/engine/app.h"
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 
 namespace {
 // Writes the first byte of each page of memory nothing has touched yet, so
@@ -60,9 +62,7 @@ TEST_CASE("engine.status counts the page faults the audio threads take") {
         options.chainDir = dir / "chains";
         options.templateDir = dir / "templates";
         options.projectTemplateDir = dir / "project-templates";
-        auto created = EngineApp::create(options, model::Project::linear());
-        REQUIRE(created);
-        auto app = std::move(*created);
+        auto app = createApp(options, model::Project::linear());
         CHECK(app->engineStatus().audioPageFaults.scope == "none");
         // Manual: the cycles run on this thread, which is then the callback's.
         DummyBackend backend({.mode = DummyBackend::Mode::Manual});

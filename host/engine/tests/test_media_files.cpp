@@ -12,6 +12,7 @@
 #include "../../../tests/file_platform.h"
 #include "../../../tests/wav_stream_test_support.h"
 #include "../src/media_files.h"
+#include "engine_fixture.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
@@ -22,6 +23,7 @@
 
 namespace fs = std::filesystem;
 using namespace supple::engine;
+using namespace engine_fixture;
 
 TEST_CASE("media copies checkpoint payload and publication and propagate sync failures") {
     const auto root = fs::temp_directory_path() /
@@ -300,11 +302,9 @@ TEST_CASE("import and save reopen accept a recording promoted to RF64") {
     REQUIRE(writer.close());
     const auto expected = audio::readAudio(wave);
     REQUIRE(expected);
-    auto created = EngineApp::create({.workdir = root / "project"});
-    REQUIRE(created);
-    auto& app = **created;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    auto created = createApp({.workdir = root / "project"});
+    auto& app = *created;
+    EngineRegistry registry;
     cmd::Dispatcher dispatcher(registry, app);
     REQUIRE(dispatcher.execute(
         {"track.add", *json::parse(R"({"name":"Audio"})"), {cmd::Origin::Type::Test, "rf64", ""}}));

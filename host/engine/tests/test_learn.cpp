@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <mutex>
 
+#include "engine_fixture.h"
 #include "supple/base/fader.h"
 #include "supple/cmd/bus.h"
 #include "supple/engine/app.h"
@@ -20,6 +21,7 @@
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace fs = std::filesystem;
 
 namespace {
@@ -38,11 +40,8 @@ ControlMidiEvent msg(std::uint8_t status, std::uint8_t a, std::uint8_t b = 0,
     return e;
 }
 
-struct Root {
-    fs::path path = fs::temp_directory_path() /
-                    ("supple-engine-learn-" + std::to_string(supple::test::processId()));
-    Root() { fs::remove_all(path); }
-    ~Root() { fs::remove_all(path); }
+struct Root : ProcessTempDir {
+    Root() : ProcessTempDir("supple-engine-learn-") {}
 };
 
 // An app with the test plug-ins (CLAP and VST3), a bus, and a manual dummy
@@ -50,7 +49,7 @@ struct Root {
 struct Rig {
     Root root;
     std::unique_ptr<EngineApp> app;
-    cmd::Registry registry;
+    EngineRegistry registry;
     std::unique_ptr<cmd::Dispatcher> bus;
     std::mutex lock;
     std::deque<MidiInputEvent> queued;
@@ -63,10 +62,7 @@ struct Rig {
         o.templateDir = root.path / "templates";
         o.projectTemplateDir = root.path / "project-templates";
         o.pluginPath = {kFixture, FIXTURE_VST3_PATH};
-        auto made = EngineApp::create(o, model::Project::linear());
-        REQUIRE(made);
-        app = std::move(*made);
-        registerEngineCommands(registry);
+        app = createApp(o, model::Project::linear());
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
         app->attachCommands(*bus);
         app->setFixedClock(1'000'000);

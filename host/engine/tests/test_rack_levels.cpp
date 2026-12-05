@@ -4,11 +4,13 @@
 #include <chrono>
 
 #include "../../../tests/file_platform.h"
+#include "engine_fixture.h"
 #include "supple/engine/app.h"
 #include "supple/rack/instance.h"
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 
 TEST_CASE("rack levels: an unwatched oscillator and silent outputs in both executors" *
           doctest::description("rt")) {
@@ -20,11 +22,8 @@ TEST_CASE("rack levels: an unwatched oscillator and silent outputs in both execu
         {
             AppOptions appOptions;
             appOptions.workdir = dir;
-            auto made = EngineApp::create(appOptions);
-            REQUIRE(made);
-            auto app = std::move(*made);
-            cmd::Registry registry;
-            registerEngineCommands(registry);
+            auto app = createApp(appOptions);
+            EngineRegistry registry;
             cmd::Dispatcher bus(registry, *app);
             auto run = [&](std::string name, std::string_view args = "{}") {
                 auto result = bus.execute({std::move(name),

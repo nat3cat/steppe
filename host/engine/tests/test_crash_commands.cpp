@@ -7,8 +7,10 @@
 #include <filesystem>
 
 #include "../../../tests/file_platform.h"
+#include "engine_fixture.h"
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace fs = std::filesystem;
 namespace {
 struct Root {
@@ -22,17 +24,14 @@ const char* kOne = "00000000000000000000000000000001";
 const char* kTwo = "00000000000000000000000000000002";
 struct Fixture {
     Root root;
-    cmd::Registry registry;
+    EngineRegistry registry;
     std::unique_ptr<EngineApp> app;
     std::unique_ptr<cmd::Dispatcher> bus;
     Fixture() {
-        registerEngineCommands(registry);
         AppOptions o;
         o.workdir = root.path;
         o.pluginPath = {root.path / "no-plugins"};  // never the machine's plug-ins
-        auto made = EngineApp::create(o, model::Project::linear());
-        REQUIRE(made);
-        app = std::move(*made);
+        app = createApp(o, model::Project::linear());
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
     }
     Result<json::Value> call(std::string command, std::string_view args) {

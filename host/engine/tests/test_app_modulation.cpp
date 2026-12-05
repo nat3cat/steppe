@@ -48,6 +48,7 @@
 #include "audition_loader.h"
 #include "bridge_patience.h"
 #include "command_validation.h"
+#include "engine_fixture.h"
 #include "history_sequence.h"
 #include "recording.h"
 #include "render_commands.h"
@@ -55,14 +56,14 @@
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace fs = std::filesystem;
 using namespace app_test;
 
 TEST_CASE("modulation commands: add, a depth drag as one undo step, list and remove") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_mod_out");
     auto run = [&](std::string name, std::string_view args, cmd::Origin origin = kTest) {
@@ -129,8 +130,7 @@ TEST_CASE("modulation commands: add, a depth drag as one undo step, list and rem
 TEST_CASE("modulation commands refuse what cannot be modulated, with a hint") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_modulation");
     const auto refused = [&](std::string name, std::string_view args, std::string_view code,
@@ -193,8 +193,7 @@ TEST_CASE("modulation commands: a modulated track analyzes and renders as a stem
     // the route (engine.cycle). A stem keeps it as an unheard dependency.
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_item");
     auto run = [&](std::string name, std::string_view args) {
@@ -218,8 +217,7 @@ TEST_CASE(
     // not modulatable; its latency is a choice, so it stays refused.
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_mod_out");
     auto run = [&](std::string name, std::string_view args) {
@@ -315,8 +313,7 @@ TEST_CASE(
 TEST_CASE("modulation commands: removing a route's source or target removes it, with a warning") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_modulation");
     // Each names its cause (round 193, the GUI): the FX is the target; the
@@ -361,8 +358,7 @@ TEST_CASE("modulation commands: a modulated send turned MIDI loses its route, wi
     // but a file can hold one; the route goes the way a removed target's does.
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_mod_out");
     REQUIRE(d.execute({"track.add", j(R"({"name": "Verb", "type": "buss"})"), kTest}));
@@ -399,8 +395,7 @@ TEST_CASE("modulation commands: a modulated send turned MIDI loses its route, wi
 TEST_CASE("modulation commands: a track's volume, pan and width, and a send's level") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_mod_out");
     auto run = [&](std::string name, std::string_view args) {
@@ -455,8 +450,7 @@ TEST_CASE("modulation commands: a track's volume, pan and width, and a send's le
 TEST_CASE("modulate: the whole gesture in one undo step, reusing the rack it made") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song");
     auto run = [&](std::string name, std::string_view args) {
@@ -522,8 +516,7 @@ TEST_CASE("modulate: the whole gesture in one undo step, reusing the rack it mad
 TEST_CASE("modulate: a second route of the same kind onto one target is allowed and warns") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song");
     auto run = [&](std::string name, std::string_view args) {
@@ -577,8 +570,7 @@ TEST_CASE("modulate: a shared rack that would close a loop is passed over for an
     // another rack, and the session stays acyclic.
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song");
     auto run = [&](std::string name, std::string_view args) {
@@ -621,8 +613,7 @@ TEST_CASE("modulate: a shared rack that would close a loop is passed over for an
 TEST_CASE("modulate: a follower listens through a send, and not to the track it modulates") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_mod_out");
     auto run = [&](std::string name, std::string_view args) {
@@ -679,8 +670,7 @@ TEST_CASE("modulate: a follower listens through a send, and not to the track it 
 TEST_CASE("modulation commands: a route into a take that does not play is inert: take (M5)") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_mod_out");
     auto run = [&](std::string name, const json::Value& args) {
@@ -763,8 +753,7 @@ TEST_CASE("modulation commands: a route into a take that does not play is inert:
 TEST_CASE("modulation commands: take.add {from} copies the routes into the FX it copies (M5)") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_mod_out");
     auto run = [&](std::string name, const json::Value& args) {
@@ -820,8 +809,7 @@ TEST_CASE(
     // and the whole survives a save and reopen.
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_mod_out");
     auto run = [&](std::string name, const json::Value& args) {
@@ -926,8 +914,7 @@ TEST_CASE("each command declares the modulation codes it answers (ADR-0096 M5)")
     // modulation.add and modulation.set, and modulate through
     // modulation.add), listed by hand; a code built another way (a
     // variable, Error{…}), of which there is none.
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     const auto declared = [&](const char* name) {
         const cmd::CommandInfo* info = registry.find(name);
         REQUIRE_MESSAGE(info, name);
@@ -1052,8 +1039,7 @@ TEST_CASE(
     // depth, in one undo step. A route into another track is not copied.
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_mod_out");
     auto run = [&](std::string name, const json::Value& args) {
@@ -1148,8 +1134,7 @@ TEST_CASE("modulation: a route through a take FX's envelope moves it, at any blo
     // 512, and a disabled route leaves the envelope's level.
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_mod_out");
     auto run = [&](std::string name, const json::Value& args) {
@@ -1201,8 +1186,7 @@ TEST_CASE(
     "modulation commands: a take FX is a target, and copies of its take keep its routes (M5)") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_mod_out");
     auto run = [&](std::string name, std::string_view args) {
@@ -1308,8 +1292,7 @@ TEST_CASE("modulation commands: fx.move onto a track the rack hears is refused (
     // declared modulation.cycle at the moved-to track, and nothing moves.
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song");
     auto run = [&](std::string name, const json::Value& args) {
@@ -1356,8 +1339,7 @@ TEST_CASE(
     // nothing.
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song");
     auto run = [&](std::string name, const json::Value& args) {
@@ -1444,8 +1426,7 @@ TEST_CASE(
         INFO("variant " << variant);
         Root root;
         auto app = makeApp(root.path);
-        cmd::Registry registry;
-        registerEngineCommands(registry);
+        EngineRegistry registry;
         cmd::Dispatcher d(registry, *app);
         app->setupFixture(d, "song");
         auto run = [&](std::string name, const json::Value& args) {
@@ -1648,8 +1629,7 @@ TEST_CASE(
 TEST_CASE("modulation commands: exploding takes onto tracks may not close a cycle (M5, G2)") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song");
     auto run = [&](std::string name, const json::Value& args) {
@@ -1700,8 +1680,7 @@ TEST_CASE(
     "(M5)") {
     Root root;
     auto app = makeApp(root.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_mod_out");
     auto run = [&](std::string name, const json::Value& args) {

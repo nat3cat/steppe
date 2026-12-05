@@ -3,6 +3,7 @@
 // The context track's commands and what agents read of it (ADR-0095).
 #include <doctest/doctest.h>
 #include "../../../tests/file_platform.h"
+#include "engine_fixture.h"
 
 #include <filesystem>
 
@@ -13,27 +14,20 @@
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace fs = std::filesystem;
 
 namespace {
 
-struct Workdir {
-    fs::path path = fs::temp_directory_path() /
-                    ("supple-engine-context-" + std::to_string(supple::test::processId()));
-    Workdir() {
-        fs::remove_all(path);
-        fs::create_directories(path);
-    }
-    ~Workdir() { fs::remove_all(path); }
+struct Workdir : ProcessTempDir {
+    Workdir() : ProcessTempDir("supple-engine-context-", true) {}
 };
 
 std::unique_ptr<EngineApp> makeApp(const fs::path& path) {
     AppOptions options;
     options.workdir = path;
     options.pluginPath = {FIXTURE_CLAP_PATH};
-    auto app = EngineApp::create(options, model::Project::linear());
-    REQUIRE(app);
-    return std::move(*app);
+    return createApp(options, model::Project::linear());
 }
 
 const cmd::Origin kOrigin{cmd::Origin::Type::Test, "context", ""};
@@ -42,8 +36,7 @@ json::Value j(std::string_view text) { return json::parse(text).value(); }
 struct Bus {
     Workdir dir;
     std::unique_ptr<EngineApp> app = makeApp(dir.path);
-    cmd::Registry registry;
-    Bus() { registerEngineCommands(registry); }
+    EngineRegistry registry;
     cmd::Dispatcher bus{registry, *app};
     json::Value run(std::string name, std::string_view args = "{}") {
         auto result = bus.execute({std::move(name), j(args), kOrigin});

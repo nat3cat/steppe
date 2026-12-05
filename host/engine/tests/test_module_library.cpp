@@ -18,6 +18,7 @@
 #include <thread>
 
 #include "../../../tests/file_platform.h"
+#include "engine_fixture.h"
 #include "live_workers.h"
 #include "plan.h"
 #include "rack_runtime.h"
@@ -28,6 +29,7 @@
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 
 namespace supple::engine {
 struct RateTestAccess {
@@ -62,7 +64,7 @@ std::filesystem::path freshDir(const char* what) {
 
 struct Fixture {
     std::filesystem::path dir = freshDir("module-library");
-    cmd::Registry registry;
+    EngineRegistry registry;
     std::unique_ptr<EngineApp> app;
     std::unique_ptr<cmd::Dispatcher> bus;
     explicit Fixture(const std::function<void(const std::filesystem::path&)>& before = {},
@@ -71,10 +73,7 @@ struct Fixture {
         if (before) before(dir / "modules");
         options.workdir = dir;
         options.pluginPath = {FIXTURE_CLAP_PATH};
-        auto made = EngineApp::create(options);
-        REQUIRE(made);
-        app = std::move(*made);
-        registerEngineCommands(registry);
+        app = createApp(options);
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
     }
     ~Fixture() {

@@ -11,11 +11,13 @@
 #include <string>
 
 #include "../../../tests/file_platform.h"
+#include "engine_fixture.h"
 #include "runtime_protection.h"
 #include "supple/engine/app.h"
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 
 namespace {
 #if defined(__linux__)
@@ -126,11 +128,9 @@ TEST_CASE("EngineApp holds the idle-latency request while a bridged effect plays
         options.workdir = dir;
         options.pluginPath = {FIXTURE_CLAP_PATH};
         options.runtimeProtectionOps = fake.ops;
-        auto made = EngineApp::create(options, model::Project::linear());
-        REQUIRE(made);
-        auto& app = **made;
-        cmd::Registry registry;
-        registerEngineCommands(registry);
+        auto made = createApp(options, model::Project::linear());
+        auto& app = *made;
+        EngineRegistry registry;
         cmd::Dispatcher bus(registry, app);
         const cmd::Origin origin{cmd::Origin::Type::Test, "idle-hold", ""};
         auto run = [&](std::string name, std::string_view text) {

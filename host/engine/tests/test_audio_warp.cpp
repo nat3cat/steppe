@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <mutex>
 #include "../../../tests/file_platform.h"
+#include "engine_fixture.h"
 #include "source_preparation.h"
 #include "stretch.h"
 #include "supple/engine/app.h"
@@ -14,11 +15,12 @@
 #include "transients.h"
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace {
 struct WarpHost {
     std::filesystem::path root = supple::test::uniqueTempDir("supple-warp-");
     std::unique_ptr<EngineApp> app;
-    cmd::Registry registry;
+    EngineRegistry registry;
     std::unique_ptr<cmd::Dispatcher> bus;
     WarpHost(std::function<void()> finished = {}, std::function<void()> started = {}) {
         std::filesystem::create_directories(root / "plugins");
@@ -27,10 +29,7 @@ struct WarpHost {
         options.jobFinishedHook = std::move(finished);
         options.jobStartedHook = std::move(started);
         options.pluginPath = {root / "plugins"};
-        auto created = EngineApp::create(options);
-        REQUIRE(created);
-        app = std::move(*created);
-        registerEngineCommands(registry);
+        app = createApp(options);
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
         app->setupFixture(*bus, "song_with_audio");
     }

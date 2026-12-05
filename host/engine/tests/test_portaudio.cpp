@@ -7,6 +7,7 @@
 #include <mutex>
 #include "../../../tests/file_platform.h"
 #include "../../../tests/precise_sleep.h"
+#include "engine_fixture.h"
 #include "midi_input.h"
 #include "midi_output.h"
 #include "portaudio_api.h"
@@ -19,6 +20,7 @@
 #endif
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace {
 struct Driver {
     static inline Driver* current;
@@ -619,12 +621,10 @@ TEST_CASE("engine start and status report a refused workgroup") {
     AppOptions options;
     options.workdir = dir;
     options.pluginPath = {FIXTURE_CLAP_PATH};
-    auto opened = EngineApp::create(options);
-    REQUIRE(opened);
-    auto& app = **opened;
+    auto opened = createApp(options);
+    auto& app = *opened;
     REQUIRE(app.startEngine(backend, {}, {.workers = 1}));
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher dispatcher(registry, app);
     app.attachCommands(dispatcher);
     auto result = dispatcher.execute(
@@ -739,12 +739,10 @@ TEST_CASE("engine status serializes verified native helper policies") {
     AppOptions options;
     options.workdir = dir;
     options.pluginPath = {FIXTURE_CLAP_PATH};
-    auto opened = EngineApp::create(options);
-    REQUIRE(opened);
-    auto& app = **opened;
+    auto opened = createApp(options);
+    auto& app = *opened;
     REQUIRE(app.startEngine(backend, {}, {.workers = 1}));
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher dispatcher(registry, app);
     app.attachCommands(dispatcher);
     auto result = dispatcher.execute(
@@ -940,12 +938,10 @@ TEST_CASE("engine status serializes skipped MIDI input warnings") {
     AppOptions options;
     options.workdir = dir;
     options.pluginPath = {FIXTURE_CLAP_PATH};
-    auto opened = EngineApp::create(options);
-    REQUIRE(opened);
-    auto& app = **opened;
+    auto opened = createApp(options);
+    auto& app = *opened;
     REQUIRE(app.startEngine(backend, {.midiInputs = true}, {.workers = 0}));
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher dispatcher(registry, app);
     app.attachCommands(dispatcher);
     auto result = dispatcher.execute(
@@ -1233,12 +1229,10 @@ TEST_CASE("MIDI hardware output listing, warning and latency survive the command
     AppOptions options;
     options.workdir = dir;
     options.pluginPath = {FIXTURE_CLAP_PATH};
-    auto opened = EngineApp::create(options);
-    REQUIRE(opened);
-    auto& app = **opened;
+    auto opened = createApp(options);
+    auto& app = *opened;
     REQUIRE(app.startEngine(backend, {.midiOutputs = true}, {.workers = 1}));
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher dispatcher(registry, app);
     app.attachCommands(dispatcher);
     auto status = dispatcher.execute(

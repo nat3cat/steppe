@@ -17,12 +17,14 @@
 
 #include "../../../tests/file_platform.h"
 #include "audition_loader.h"
+#include "engine_fixture.h"
 #include "realtime_common.h"
 #include "supple/audio/audio_file.h"
 #include "supple/engine/app.h"
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace fs = std::filesystem;
 
 namespace {
@@ -226,8 +228,7 @@ TEST_CASE("audition: a file's start plays at the device's rate on outputs 1/2, t
         fs::path dir;
         ~Cleanup() { fs::remove_all(dir); }
     } cleanup{root};
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     AppOptions o;
     o.workdir = root;
     o.chainDir = root / "chains";

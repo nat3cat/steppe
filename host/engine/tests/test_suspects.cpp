@@ -31,10 +31,12 @@
 #endif
 #include "../../../libs/image-identity/tests/images.h"
 #include "bridge_patience.h"
+#include "engine_fixture.h"
 #include "suspects.h"
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 using supple::engine::detail::SuspectCheck;
 using supple::engine::detail::SuspectOptions;
 using supple::engine::detail::SuspicionVerdict;
@@ -299,7 +301,7 @@ namespace {
 
 struct Bus {
     Root root;
-    cmd::Registry registry;
+    EngineRegistry registry;
     std::unique_ptr<EngineApp> app;
     std::unique_ptr<cmd::Dispatcher> bus;
     // `session`: an unsaved project kept in unsaved/<session>, as the GUI keeps its own;
@@ -308,7 +310,6 @@ struct Bus {
                  const std::string& session = {}, bool keep = false)
         : root(tag, keep) {
         host::setBridgeExecutable(BRIDGE_PATH);
-        registerEngineCommands(registry);
         AppOptions o;
         o.workdir = root.path;
         o.chainDir = root.path / "chains";
@@ -318,9 +319,7 @@ struct Bus {
         o.pluginPath = {kFixture};
         o.warnSuspectsOnStderr = saysOnStderr;
         if (!session.empty()) o.scratchDir = root.path / "unsaved" / session;
-        auto made = EngineApp::create(o, model::Project::linear());
-        REQUIRE(made);
-        app = std::move(*made);
+        app = createApp(o, model::Project::linear());
         if (!session.empty()) {
             app->setFixedClock(1'000'000);
             REQUIRE(app->newProject({}));  // its autosave interval starts on that clock
@@ -684,7 +683,7 @@ TEST_CASE("a run that ended well settles what it loaded normally, and nothing it
     auto play = [&](EngineApp& app) {
         DummyBackend backend({.mode = DummyBackend::Mode::Manual});
         REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 64},
-                                test::patient({.anticipative = false})));
+                                engine::test::patient({.anticipative = false})));
         f.call("transport.play", "{}");
         for (int i = 0; i < 40; ++i) {
             backend.run(1);

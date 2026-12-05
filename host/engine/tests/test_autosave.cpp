@@ -11,6 +11,7 @@
 #include <thread>
 
 #include "../../../tests/file_platform.h"
+#include "engine_fixture.h"
 #include "recording.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
@@ -24,18 +25,13 @@
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace fs = std::filesystem;
 
 TEST_CASE("autosave numbering preserves other files and cannot overflow") {
-    struct Root {
-        fs::path path =
-            fs::temp_directory_path() / ("supple-autosave-" + std::to_string(test::processId()));
-        Root() { fs::remove_all(path); }
-        ~Root() { fs::remove_all(path); }
-    } root;
-    auto created = EngineApp::create({.workdir = root.path});
-    REQUIRE(created);
-    auto& app = **created;
+    ProcessTempDir root{"supple-autosave-"};
+    auto created = createApp({.workdir = root.path});
+    auto& app = *created;
     app.setFixedClock(1'000'000);
     REQUIRE(app.save("project.json"));
     const auto dir = app.autosaveDir();
@@ -104,9 +100,7 @@ struct Project {
     std::unique_ptr<EngineApp> app;
     Project() {
         fs::remove_all(root);
-        auto created = EngineApp::create({.workdir = root});
-        REQUIRE(created);
-        app = std::move(*created);
+        app = createApp({.workdir = root});
         app->setFixedClock(1'000'000);
     }
     ~Project() {
@@ -143,17 +137,14 @@ bool hasWarning(const std::vector<schema::Warning>& warnings, std::string_view c
 
 TEST_CASE("first save checkpoints media before publication and keeps originals on uncertain sync") {
     Project p;
-    auto created = EngineApp::create({.workdir = p.root, .scratchDir = p.root / "scratch"});
-    REQUIRE(created);
-    p.app = std::move(*created);
+    p.app = createApp({.workdir = p.root, .scratchDir = p.root / "scratch"});
     p.app->setCopyImportedMedia(true);
     audio::AudioData wave;
     wave.sampleRate = 48000;
     wave.channels = {{.25f, -.25f}};
     const auto external = p.root / "take.wav";
     REQUIRE(audio::writeWav(external, wave));
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *p.app);
     auto args = json::Value::object();
     auto track = bus.execute({"track.add", args, {cmd::Origin::Type::Test, "sync", ""}});
@@ -221,8 +212,7 @@ TEST_CASE("save as preserves audio referenced only by a saved branch regardless 
     REQUIRE(writer.close());
     REQUIRE(p.app->save(p.root / "first" / "project.json"));
     p.app->setCopyImportedMedia(true);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *p.app);
     auto call = [&](std::string command, json::Value args) {
         auto result = bus.execute(
@@ -406,8 +396,7 @@ TEST_CASE("a replayed merge writes files only inside the project's own folder") 
     // replayed it rendered into whatever media_dir named, even outside the
     // project; a merge that failed afterwards left the file there.
     Project p;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
     const cmd::Origin unit{cmd::Origin::Type::Test, "unit", ""};
     auto run = [&](const char* command, std::string_view args) {
@@ -576,8 +565,7 @@ TEST_CASE("a replayed merge writes files only inside the project's own folder") 
 
 TEST_CASE("a saved branch step that is not an edit is refused at open and at replay") {
     Project p;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
     const cmd::Origin unit{cmd::Origin::Type::Test, "unit", ""};
     auto run = [&](const char* command, std::string_view args) {
@@ -666,8 +654,7 @@ TEST_CASE("every edit command a saved branch may replay has been audited") {
         "track.template.load", "track.unfreeze", "transport.playrate.apply-to-tempo",
         "transport.playrate.set", "vca.add", "vca.learn.remove", "vca.learn.set", "vca.members.set",
         "vca.remove", "vca.set"};
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     std::set<std::string> edits;
     for (const cmd::CommandInfo* info : registry.all())
         if (info->kind == cmd::Kind::Edit && info->name != "batch") edits.insert(info->name);
@@ -681,8 +668,7 @@ TEST_CASE("a recording committed on a branch reaches main through a replayed mer
     // Out of scope of item A, found then: a recording's commit logged no
     // step, so a merge that replays the branch dropped the takes.
     Project p;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
     const cmd::Origin unit{cmd::Origin::Type::Test, "unit", ""};
     auto run = [&](const char* command, std::string_view args) {
@@ -788,8 +774,7 @@ TEST_CASE("an unsaved project autosaves into its own folder, which the first sav
 
 TEST_CASE("an unsaved project a run left behind is listed, recovered and deleted") {
     Unsaved u;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     const std::string left = "20261114-090000-4242";
     auto earlier = u.run(left);
     {
@@ -917,8 +902,7 @@ TEST_CASE("a recovered autosave's saved steps are checked like an opened file's"
     // ADR-0076 decision 9 applies to every project file the engine reads:
     // an autosave left behind is someone's file too.
     Unsaved u;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     const std::string left = "20261114-090000-77";
     {
         auto earlier = u.run(left);
@@ -1003,8 +987,7 @@ TEST_CASE("a session with no readable autosave recovers only recordings it can p
         CHECK(app->head().project->name == "Current work");
     }
     SUBCASE("a real recording: placed on a new track; the unreadable autosave kept on save") {
-        cmd::Registry registry;
-        registerEngineCommands(registry);
+        EngineRegistry registry;
         {
             // A run that recorded a take and stopped before any autosave.
             auto earlier = u.run("20261114-084000-5");
@@ -1028,8 +1011,7 @@ TEST_CASE("a session with no readable autosave recovers only recordings it can p
 TEST_CASE("a saved project's newer autosave is opened only when asked, keeping the file's path") {
     // ADR-0078 decision 6: offered, never loaded unasked; it stays unsaved.
     Project p;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
     p.rename("Saved");
     REQUIRE(p.app->save("song.json"));
@@ -1081,8 +1063,7 @@ TEST_CASE("a saved project's recovered autosave keeps what it could not restore 
     // The round-4 rules for sessions, for a saved project's newer autosave:
     // rejected branches and unreadable autosaves are kept beside the file.
     Project p;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
     auto run = [&](const char* command, std::string_view args) {
         auto r = d.execute({command, json::parse(args).value(), kUnit});
@@ -1135,8 +1116,7 @@ namespace {
 // changed by hand, so the branches no longer fit and are rejected at
 // recovery (kept as .pre-branches). Returns the autosave's bytes.
 std::string leaveRejectedBranches(const Unsaved& u, const std::string& left) {
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     {
         auto earlier = u.run(left);
         cmd::Dispatcher d(registry, *earlier);
@@ -1162,8 +1142,7 @@ TEST_CASE("a recovered unsaved session keeps what it writes inside its own folde
     // Round-5 review, finding 1: replays skipped the media check for every
     // unsaved project, but a recovered session's state came from a file.
     Unsaved u;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     const std::string left = "20261114-090000-31";
     const fs::path outside = u.root / "outside";
     {
@@ -1256,8 +1235,7 @@ TEST_CASE("an autosave written after a save is newer than the file whatever the 
     // coarse clock (FAT's two seconds) or one set back does the same; here
     // the file's time is ahead of the clock the autosave is written by.
     Project p;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
     p.rename("Saved");
     REQUIRE(p.app->save("song.json"));
@@ -1280,8 +1258,7 @@ TEST_CASE("the newest autosave is the highest numbered, whatever the file clock"
     // Round-12 review, finding 1: dated after a future-dated file, two
     // autosaves had one time, and the offer named the older one.
     Project p;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
     p.rename("Saved");
     REQUIRE(p.app->save("song.json"));
@@ -1321,8 +1298,7 @@ TEST_CASE("a save holds what the autosaves before it hold: none of them is offer
     // file stayed newer than a later save of newer edits, and recovering it
     // replaced them.
     Project p;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
     p.rename("Saved");
     REQUIRE(p.app->save("song.json"));
@@ -1361,8 +1337,7 @@ TEST_CASE("a file saved before autosave numbers were kept in it still goes by fi
     // A 2.14 file has no autosaved_through: its autosaves are compared by
     // write time, as before, the highest numbered of the newer ones first.
     Project p;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
     p.rename("Saved");
     REQUIRE(p.app->save("song.json"));
@@ -1388,8 +1363,7 @@ TEST_CASE("a file saved before autosave numbers were kept in it still goes by fi
 TEST_CASE("a saved project's autosave recovery whose preservation copy fails changes nothing") {
     // Round-5 review, finding 2, for project.recover {autosave: true}.
     Project p;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
     p.rename("Saved");
     REQUIRE(p.app->save("song.json"));
@@ -1415,8 +1389,7 @@ TEST_CASE("a recording placement would refuse cannot justify replacing current w
     // placement is outside the timeline, so recovery replaced current work
     // with an empty "Recovered" channel.
     Unsaved u;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     const std::string left = "20261114-090000-33";
     {
         auto earlier = u.run(left);
@@ -1471,8 +1444,7 @@ TEST_CASE("recovery never reads or repairs recordings through a link out of the 
     Unsaved u;
     const std::string left = "20261114-090000-41";
     const fs::path outside = u.root / "outside-session";
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     {
         auto earlier = u.run(left);
         cmd::Dispatcher d(registry, *earlier);
@@ -1517,8 +1489,7 @@ TEST_CASE("recovery keeps a media folder that resolves inside the session, whate
     Unsaved u;
     const std::string left = "20261114-090000-42";
     const std::string setting = "intermediate/../audio";
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     {
         auto earlier = u.run(left);
         cmd::Dispatcher d(registry, *earlier);
@@ -1548,8 +1519,7 @@ TEST_CASE("a named autosave must be newer than the file as the project was opene
     // Round-6 review, finding 2: a name offered for one project opened
     // another project's older autosave of the same name.
     Project p;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
     p.rename("Saved");
     REQUIRE(p.app->save("song.json"));
@@ -1587,8 +1557,7 @@ TEST_CASE("recovery opens no file through a link out of the session") {
     const fs::path folder = u.folder(left);
     const fs::path wav = folder / "media" / "rec" / "take.wav";
     const fs::path elsewhere = u.root / "outside-sidecar" / "other.wav";
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     {
         auto earlier = u.run(left);
         cmd::Dispatcher d(registry, *earlier);
@@ -1626,8 +1595,7 @@ TEST_CASE("recovery reads no autosave and opens no lock through a link out of th
     Unsaved u;
     const std::string left = "20261114-090000-44";
     const fs::path folder = u.folder(left);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     {
         auto earlier = u.run(left);
         cmd::Dispatcher d(registry, *earlier);
@@ -1671,8 +1639,7 @@ TEST_CASE("an autosave offered after a first save or a save as survives saving f
     SUBCASE("first saved this run") {}
     SUBCASE("saved as another file this run") { saveAs = true; }
     Project p;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
     const fs::path file = p.root / "song.json";
     const auto t0 = fs::file_time_type::clock::now() - std::chrono::hours(2);
@@ -1714,8 +1681,7 @@ TEST_CASE(
     Unsaved u;
     const std::string left = "20261114-090000-51";
     const fs::path folder = u.folder(left);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     {
         auto earlier = u.run(left);
         cmd::Dispatcher d(registry, *earlier);
@@ -1782,8 +1748,7 @@ TEST_CASE("recovery waits on no named pipe in a session a crash left behind") {
     const std::string left = "20261114-090000-61";
     const fs::path folder = u.folder(left);
     const fs::path rec = folder / "media" / "rec";
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     {
         auto earlier = u.run(left);
         cmd::Dispatcher d(registry, *earlier);
@@ -1840,8 +1805,7 @@ std::string journalHeader() {
 TEST_CASE("a MIDI journal's 8-bit data puts nothing back, replaces nothing, saves nothing") {
     // Round-10 review, finding 1: pitch 255 was recovered, saved (the journal
     // then deleted) and refused by the schema on reopen.
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     SUBCASE("an unsaved session with no readable autosave: current work stays") {
         Unsaved u;
         {
@@ -1890,8 +1854,7 @@ TEST_CASE("record.commit refuses MIDI that is not a channel message of 7-bit dat
     // A replayed record.commit is read from a project's history: the same
     // file boundary as the journal (round-10 review, finding 1).
     Project p;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
     REQUIRE(d.execute({"track.add", json::Value::object(), kUnit}));
     auto commit = [&](std::string_view bytes) {
@@ -1924,8 +1887,7 @@ TEST_CASE("record.commit refuses clocks and runs no recording can have") {
     // frames, so placement's sums stay inside int64, and a run that fits the
     // 32 bits a recorded event keeps it in, never truncated into another.
     Project p;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
     REQUIRE(d.execute({"track.add", json::Value::object(), kUnit}));
     struct Field {
@@ -1989,8 +1951,7 @@ TEST_CASE("record.commit refuses a punch or a loop no recording can have") {
     // count made the clip empty, and the call succeeded without the take. A
     // loop that ends before it starts is refused as in a journal's header.
     Project p;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
     REQUIRE(d.execute({"track.add", json::Value::object(), kUnit}));
     struct Args {
@@ -2047,8 +2008,7 @@ TEST_CASE("a recovered take whose Note Out route is gone keeps its voices apart"
     // each voice's identity, so two overlapping notes of one pitch paired as
     // one (both 480 ticks instead of 960).
     Project p;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
     REQUIRE(d.execute({"track.add", json::Value::object(), kUnit}));
     const fs::path saved = p.root / "saved/song.json";
@@ -2120,8 +2080,7 @@ TEST_CASE("a save that moves or copies the media retires the journal where the t
     // Round-10 review, finding 4: cleanup deleted the journal's old path,
     // so the copy in the new media folder was offered again after saving.
     const std::string body = "[0,144,60,100]\n[24000,128,60,0]\n{\"captured\":48000}\n";
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     SUBCASE("a first save moves an unsaved session's media") {
         Unsaved u;
         {
@@ -2195,8 +2154,7 @@ TEST_CASE("replacing an unsaved project without saving discards its journals wit
     // folder goes when it is replaced without saving (after the app asks),
     // MIDI journals included; ADR-0080 names this as its one exception.
     Unsaved u;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     {
         auto earlier = u.run("earlier");
         cmd::Dispatcher d(registry, *earlier);
@@ -2336,8 +2294,7 @@ TEST_CASE("retrying a failed save as retires the journal copy the first attempt 
     // already there by the retry, so it was not this save's to retire and
     // stayed offered for recovery after the file saved.
     Project p;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
     REQUIRE(d.execute({"track.add", json::Value::object(), kUnit}));
     REQUIRE(p.app->save(p.root / "first/song.json"));
@@ -2370,8 +2327,7 @@ TEST_CASE("a save as retried through another spelling of the path retires its ow
     for (const bool link : {false, true}) {
         INFO("through " << std::string(link ? "a directory link" : "a dot segment"));
         Project p;
-        cmd::Registry registry;
-        registerEngineCommands(registry);
+        EngineRegistry registry;
         cmd::Dispatcher d(registry, *p.app);
         REQUIRE(d.execute({"track.add", json::Value::object(), kUnit}));
         REQUIRE(p.app->save(p.root / "first/song.json"));
@@ -2414,8 +2370,7 @@ TEST_CASE("a save as through a link and .. does not take another folder's journa
     // identical journal already in base/dest, which it did not make, and
     // deleted it. Only the file system says whether two paths are one file.
     Project p;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
     REQUIRE(d.execute({"track.add", json::Value::object(), kUnit}));
     REQUIRE(p.app->save(p.root / "first/song.json"));

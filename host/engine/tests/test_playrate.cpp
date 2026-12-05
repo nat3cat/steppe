@@ -11,6 +11,7 @@
 
 #include "../../../tests/file_platform.h"
 #include "bridge_patience.h"
+#include "engine_fixture.h"
 #include "stalled_backend.h"
 #include "supple/audio/audio_file.h"
 #include "supple/engine/app.h"
@@ -18,6 +19,7 @@
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace fs = std::filesystem;
 
 namespace {
@@ -26,17 +28,14 @@ struct PlayrateHost {
     DummyBackend backend{
         DummyBackend::Options{.mode = DummyBackend::Mode::Manual, .captureFrames = 131072}};
     std::unique_ptr<EngineApp> app;
-    cmd::Registry registry;
+    EngineRegistry registry;
     std::unique_ptr<cmd::Dispatcher> bus;
     PlayrateHost() {
         fs::create_directories(root / "plugins");
         AppOptions options;
         options.workdir = root;
         options.pluginPath = {root / "plugins"};
-        auto created = EngineApp::create(options);
-        REQUIRE_MESSAGE(created, (created ? "" : created.error().toString()));
-        app = std::move(*created);
-        registerEngineCommands(registry);
+        app = createApp(options);
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
     }
     ~PlayrateHost() {

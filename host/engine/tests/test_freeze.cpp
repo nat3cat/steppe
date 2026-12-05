@@ -6,28 +6,27 @@
 #include <condition_variable>
 #include <mutex>
 #include "../../../tests/file_platform.h"
+#include "engine_fixture.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
 #include "supple/model/freeze.h"
 #include "supple/model/schemas.h"
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace {
 const model::Id track{model::Kind::Track, 1};
 const cmd::Origin origin{cmd::Origin::Type::Test, "freeze", ""};
 struct Fixture {
     std::filesystem::path dir = supple::test::uniqueTempDir("freeze-tests-");
-    cmd::Registry registry;
+    EngineRegistry registry;
     std::unique_ptr<EngineApp> app;
     std::unique_ptr<cmd::Dispatcher> bus;
     explicit Fixture(AppOptions options = {}) {
         std::filesystem::create_directories(dir);
         options.workdir = dir;
         options.pluginPath = {FIXTURE_CLAP_PATH};
-        auto made = EngineApp::create(options);
-        REQUIRE(made);
-        app = std::move(*made);
-        registerEngineCommands(registry);
+        app = createApp(options);
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
         run("track.add", R"({"name":"Frozen source"})");
         audio::AudioData source;

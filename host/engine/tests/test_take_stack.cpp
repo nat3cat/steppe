@@ -17,6 +17,7 @@
 
 #include "../../../tests/file_platform.h"
 #include "command_helpers.h"
+#include "engine_fixture.h"
 #include "realtime_common.h"
 #include "recording.h"
 #include "supple/audio/audio_file.h"
@@ -30,6 +31,7 @@
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace fs = std::filesystem;
 
 namespace {
@@ -45,7 +47,7 @@ fs::path uniqueDir(const std::string& prefix) {
 
 struct StackFixture {
     fs::path dir = uniqueDir("take-stack-");
-    cmd::Registry registry;
+    EngineRegistry registry;
     std::unique_ptr<EngineApp> app;
     std::unique_ptr<cmd::Dispatcher> bus;
 
@@ -57,10 +59,7 @@ struct StackFixture {
         AppOptions options;
         options.workdir = dir;
         options.pluginPath = {FIXTURE_CLAP_PATH};
-        auto created = EngineApp::create(options, model::Project::linear());
-        REQUIRE(created);
-        app = std::move(*created);
-        registerEngineCommands(registry);
+        app = createApp(options, model::Project::linear());
         if (failingComp) {
             cmd::Command<cmd::NoArgs, cmd::NoArgs> fail;
             fail.name = "take.comp";
@@ -903,7 +902,7 @@ TEST_CASE("stacking is one undo step that comes back byte for byte, and survives
 namespace {
 struct MidiFixture {
     fs::path dir = uniqueDir("take-stack-midi-");
-    cmd::Registry registry;
+    EngineRegistry registry;
     std::unique_ptr<EngineApp> app;
     std::unique_ptr<cmd::Dispatcher> bus;
     // tr_1 "Keys" with a one-bar item (it_1: C4 whole note) and the default record mode.
@@ -911,10 +910,7 @@ struct MidiFixture {
         AppOptions options;
         options.workdir = dir;
         options.pluginPath = {FIXTURE_CLAP_PATH};
-        auto created = EngineApp::create(options, model::Project::linear());
-        REQUIRE(created);
-        app = std::move(*created);
-        registerEngineCommands(registry);
+        app = createApp(options, model::Project::linear());
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
         run("track.add", R"({"name":"Keys"})");
         run("item.add", R"({"track":"tr_1","bar":1,"notation":"voice v; 1: C4:w"})");

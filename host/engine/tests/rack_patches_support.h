@@ -12,6 +12,7 @@
 #include <string>
 
 #include "../../../tests/file_platform.h"
+#include "engine_fixture.h"
 #include "supple/engine/app.h"
 #include "supple/json/parse.h"
 #include "supple/json/write.h"
@@ -29,17 +30,14 @@ constexpr double kSilentDbfs = -50.0;  // one whose peak is below this is silent
 
 struct Fixture {
     std::filesystem::path dir = supple::test::uniqueTempDir("rack-patches-");
-    cmd::Registry registry;
+    engine_fixture::EngineRegistry registry;
     std::unique_ptr<EngineApp> app;
     std::unique_ptr<cmd::Dispatcher> bus;
     Fixture() {
         std::filesystem::create_directories(dir);
         AppOptions options;
         options.workdir = dir;
-        auto made = EngineApp::create(options);
-        REQUIRE(made);
-        app = std::move(*made);
-        registerEngineCommands(registry);
+        app = engine_fixture::createApp(options);
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
     }
     ~Fixture() {

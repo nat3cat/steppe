@@ -25,6 +25,7 @@ namespace {
     return true;
 }();
 }  // namespace
+#include "engine_fixture.h"
 #include "supple/base/files.h"
 #include "supple/base/thread.h"
 #include "supple/engine/app.h"
@@ -294,7 +295,7 @@ struct Soak {
     DummyBackend manual{DummyBackend::Options{.mode = DummyBackend::Mode::Manual,
                                               .captureFrames = 6 * 48000 + 4096}};
     std::unique_ptr<EngineApp> app;
-    cmd::Registry registry;
+    engine_fixture::EngineRegistry registry;
     std::unique_ptr<cmd::Dispatcher> bus;
     std::ofstream journal;
     std::string trace;
@@ -351,11 +352,8 @@ struct Soak {
         AppOptions config;
         config.workdir = root;
         config.pluginPath = {kFixture};
-        auto created = EngineApp::create(config, model::Project::linear());
-        REQUIRE(created);
-        app = std::move(*created);
+        app = engine_fixture::createApp(config, model::Project::linear());
         app->setFixedClock(10000);
-        registerEngineCommands(registry);
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
         const auto baseFile = root / "base.json";
         const auto base = synthSession(-24, "com.suppleaudio.test.gain", 2);

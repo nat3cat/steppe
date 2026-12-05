@@ -6,6 +6,7 @@
 // engine.tests keeps its TSan coverage.
 #include <doctest/doctest.h>
 #include "../../../tests/file_platform.h"
+#include "engine_fixture.h"
 
 #include <filesystem>
 
@@ -13,26 +14,19 @@
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace fs = std::filesystem;
 
 namespace {
-struct Workdir {
-    fs::path path = fs::temp_directory_path() /
-                    ("supple-engine-scripts-" + std::to_string(supple::test::processId()));
-    Workdir() {
-        fs::remove_all(path);
-        fs::create_directories(path);
-    }
-    ~Workdir() { fs::remove_all(path); }
+struct Workdir : ProcessTempDir {
+    Workdir() : ProcessTempDir("supple-engine-scripts-", true) {}
 };
 
 std::unique_ptr<EngineApp> makeApp(const fs::path& path) {
     AppOptions options;
     options.workdir = path;
     options.pluginPath = {FIXTURE_CLAP_PATH};
-    auto app = EngineApp::create(options);
-    REQUIRE(app);
-    return std::move(*app);
+    return createApp(options);
 }
 
 const cmd::Origin kOrigin{cmd::Origin::Type::Test, "scripts", ""};
@@ -47,8 +41,7 @@ json::Value run(cmd::Dispatcher& bus, std::string name, std::string_view args) {
 TEST_CASE("a Lua script edits through the bus: q.batch is one undo step") {
     Workdir dir;
     auto app = makeApp(dir.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     app->attachCommands(bus);
 
@@ -77,8 +70,7 @@ TEST_CASE("a Lua script edits through the bus: q.batch is one undo step") {
 TEST_CASE("a script's subscription sees a version after the edit that made it") {
     Workdir dir;
     auto app = makeApp(dir.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     app->attachCommands(bus);
 
@@ -96,8 +88,7 @@ TEST_CASE("a script's subscription sees a version after the edit that made it") 
 TEST_CASE("caught command failures restore only their invocation savepoint") {
     Workdir dir;
     auto app = makeApp(dir.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Command<cmd::NoArgs, cmd::NoArgs> fail;
     fail.name = "test.partial";
     fail.kind = cmd::Kind::Edit;
@@ -137,8 +128,7 @@ TEST_CASE("caught command failures restore only their invocation savepoint") {
 TEST_CASE("replacing a project inside Lua clears scripts after the outer call returns") {
     Workdir dir;
     auto app = makeApp(dir.path);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     app->attachCommands(bus);
     run(bus, "script.run", R"lua({"name":"old","code":"saved=42"})lua");

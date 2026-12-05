@@ -19,9 +19,11 @@
 #include <thread>
 #include <vector>
 #include "bridge_patience.h"
+#include "engine_fixture.h"
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace fs = std::filesystem;
 
 namespace {
@@ -52,9 +54,7 @@ std::unique_ptr<EngineApp> makeApp(const fs::path& dir) {
     o.templateDir = dir / "templates";
     o.projectTemplateDir = dir / "project-templates";
     o.pluginPath = {kFixture};
-    auto app = EngineApp::create(o, model::Project::linear());
-    REQUIRE(app);
-    return std::move(*app);
+    return createApp(o, model::Project::linear());
 }
 
 json::Value j(std::string_view text) { return json::parse(text).value(); }
@@ -79,12 +79,11 @@ std::string fileText(const fs::path& path) {
 
 struct Bus {
     Root root;
-    cmd::Registry registry;
+    EngineRegistry registry;
     std::unique_ptr<EngineApp> app;
     std::unique_ptr<cmd::Dispatcher> bus;
     Bus() {
         host::setBridgeExecutable(BRIDGE_PATH);
-        registerEngineCommands(registry);
         app = makeApp(root.path);
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
     }
@@ -367,7 +366,7 @@ TEST_CASE("an offline render of a bridged plug-in is the in-process render, bit 
         REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
         return std::move(*r);
     };
-    const test::BridgeDeadline patient(test::kPatientBridgeMs);
+    const engine::test::BridgeDeadline patient(engine::test::kPatientBridgeMs);
     const auto inProcess = render();
     f.call("plugin.override", std::string(R"({"plugin":")") + kGain + R"(","mode":"bridge"})");
     const auto bridged = render();  // the render's own pool took the override too
@@ -382,7 +381,7 @@ TEST_CASE(
     "bridged") {
     Bus f;
     f.song();
-    const test::BridgeDeadline patient(test::kPatientBridgeMs);
+    const engine::test::BridgeDeadline patient(engine::test::kPatientBridgeMs);
     int count = 0;
     // render.mix with job:true renders a snapshot of the project on a job thread, in a pool of
     // its own (renderSnapshot), and writes a file: read back as samples.
@@ -455,7 +454,7 @@ TEST_CASE("changing an override while playing swaps the instance in both executo
         const model::Id fx = *model::Id::parse("fx_2");
         DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 1 << 16});
         REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 64},
-                                   test::patient({.anticipative = anticipative})));
+                                   engine::test::patient({.anticipative = anticipative})));
         f.call("transport.play", "{}");
         auto cycles = [&](int n) {
             for (int i = 0; i < n; ++i) {

@@ -17,9 +17,11 @@
 #include <cmath>
 #include <filesystem>
 #include "../../../tests/file_platform.h"
+#include "engine_fixture.h"
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace fs = std::filesystem;
 
 namespace {
@@ -33,7 +35,7 @@ model::Id id(const char* text) { return *model::Id::parse(text); }
 struct Song {
     fs::path root = supple::test::uniqueTempDir("supple-scene-");
     std::unique_ptr<EngineApp> app;
-    cmd::Registry registry;
+    EngineRegistry registry;
     std::unique_ptr<cmd::Dispatcher> bus;
 
     Song() {
@@ -42,10 +44,7 @@ struct Song {
         AppOptions options;
         options.workdir = root;
         options.pluginPath = {FIXTURE_CLAP_PATH};
-        auto made = EngineApp::create(options, model::Project::linear());
-        REQUIRE(made);
-        app = std::move(*made);
-        registerEngineCommands(registry);
+        app = createApp(options, model::Project::linear());
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
         run("track.add", R"({"name": "Bass"})");
         run("track.add", R"({"name": "Pad"})");

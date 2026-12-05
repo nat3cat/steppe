@@ -14,6 +14,7 @@
 #include <string_view>
 
 #include "../../../tests/file_platform.h"
+#include "engine_fixture.h"
 
 namespace app_test {
 
@@ -23,11 +24,8 @@ namespace fs = std::filesystem;
 
 inline const fs::path kFixture = FIXTURE_CLAP_PATH;
 
-struct Root {
-    fs::path path = fs::temp_directory_path() /
-                    ("supple-engine-app-" + std::to_string(supple::test::processId()));
-    Root() { fs::remove_all(path); }
-    ~Root() { fs::remove_all(path); }
+struct Root : engine_fixture::ProcessTempDir {
+    Root() : ProcessTempDir("supple-engine-app-") {}
 };
 
 inline std::unique_ptr<EngineApp> makeApp(const fs::path& dir, bool player = false) {
@@ -39,9 +37,7 @@ inline std::unique_ptr<EngineApp> makeApp(const fs::path& dir, bool player = fal
     o.projectTemplateDir = dir / "project-templates";
     o.pluginPath = {kFixture};
     if (player) o.pluginPath.push_back(fs::path(STOCK_CLAP_DIR) / "Script Player.clap");
-    auto app = EngineApp::create(o, model::Project::linear());
-    REQUIRE(app);
-    return std::move(*app);
+    return engine_fixture::createApp(o, model::Project::linear());
 }
 
 inline json::Value j(std::string_view text) { return json::parse(text).value(); }

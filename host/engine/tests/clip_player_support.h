@@ -20,6 +20,7 @@
 
 #include "../../../tests/file_platform.h"
 #include "bridge_patience.h"
+#include "engine_fixture.h"
 #include "plan.h"
 #include "realtime_common.h"
 
@@ -53,7 +54,7 @@ inline model::Id id(const char* text) { return *model::Id::parse(text); }
 struct Project {
     fs::path root = supple::test::uniqueTempDir("supple-player-");
     std::unique_ptr<EngineApp> app;
-    cmd::Registry registry;
+    engine_fixture::EngineRegistry registry;
     std::unique_ptr<cmd::Dispatcher> bus;
 
     Project() {
@@ -62,10 +63,7 @@ struct Project {
         AppOptions options;
         options.workdir = root;
         options.pluginPath = {FIXTURE_CLAP_PATH};
-        auto made = EngineApp::create(options, model::Project::linear());
-        REQUIRE(made);
-        app = std::move(*made);
-        registerEngineCommands(registry);
+        app = engine_fixture::createApp(options, model::Project::linear());
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
         run("track.add", R"({"name": "Bass"})");
         run("scene.add", R"({"name": "A"})");

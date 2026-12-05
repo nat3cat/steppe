@@ -21,9 +21,11 @@
 #include <set>
 #include <span>
 #include "../../../tests/file_platform.h"
+#include "engine_fixture.h"
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace fs = std::filesystem;
 
 namespace {
@@ -39,7 +41,7 @@ struct Launcher {
     // may run at once).
     fs::path root = supple::test::uniqueTempDir("supple-clips-");
     std::unique_ptr<EngineApp> app;
-    cmd::Registry registry;
+    EngineRegistry registry;
     std::unique_ptr<cmd::Dispatcher> bus;
 
     Launcher() {
@@ -48,10 +50,7 @@ struct Launcher {
         AppOptions options;
         options.workdir = root;
         options.pluginPath = {FIXTURE_CLAP_PATH};
-        auto made = EngineApp::create(options, model::Project::linear());
-        REQUIRE(made);
-        app = std::move(*made);
-        registerEngineCommands(registry);
+        app = createApp(options, model::Project::linear());
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
         run("track.add", R"({"name": "Bass"})");
         run("item.add",

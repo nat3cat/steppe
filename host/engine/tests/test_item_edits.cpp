@@ -7,6 +7,7 @@
 #include <functional>
 #include <mutex>
 #include "../../../tests/file_platform.h"
+#include "engine_fixture.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
@@ -17,6 +18,7 @@
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace {
 const cmd::Origin origin{cmd::Origin::Type::Test, "item-edits", {}};
 struct Fixture {
@@ -24,7 +26,7 @@ struct Fixture {
     std::condition_variable done;
     bool finished = false;
     std::filesystem::path dir = supple::test::uniqueTempDir("item-edits-");
-    cmd::Registry registry;
+    EngineRegistry registry;
     std::unique_ptr<EngineApp> app;
     std::unique_ptr<cmd::Dispatcher> bus;
     explicit Fixture(bool seedSong = true) {
@@ -36,10 +38,7 @@ struct Fixture {
             finished = true;
             done.notify_all();
         };
-        auto created = EngineApp::create(options, model::Project::linear());
-        REQUIRE(created);
-        app = std::move(*created);
-        registerEngineCommands(registry);
+        app = createApp(options, model::Project::linear());
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
         if (seedSong) app->setupFixture(*bus, "song_with_audio");
     }

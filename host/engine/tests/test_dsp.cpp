@@ -12,10 +12,12 @@
 #include <sstream>
 #include <string>
 
+#include "engine_fixture.h"
 #include "supple/engine/app.h"
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace fs = std::filesystem;
 
 namespace {
@@ -23,11 +25,8 @@ namespace {
 const fs::path kStock = STOCK_CLAP_DIR;
 const cmd::Origin kTest{cmd::Origin::Type::Test, "unit", ""};
 
-struct Root {
-    fs::path path = fs::temp_directory_path() /
-                    ("supple-engine-dsp-" + std::to_string(supple::test::processId()));
-    Root() { fs::remove_all(path); }
-    ~Root() { fs::remove_all(path); }
+struct Root : ProcessTempDir {
+    Root() : ProcessTempDir("supple-engine-dsp-") {}
 };
 
 const char* const kScript = R"(#include <supple/script.h>
@@ -61,11 +60,8 @@ TEST_CASE("fx.describe reports the live script's problems in process and through
         o.pluginPath = {kStock / "Script Player.clap"};
         // Backend outlives the app even if an assertion aborts the test.
         DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-        auto made = EngineApp::create(o, model::Project::linear());
-        REQUIRE(made);
-        auto app = std::move(*made);
-        cmd::Registry registry;
-        registerEngineCommands(registry);
+        auto app = createApp(o, model::Project::linear());
+        EngineRegistry registry;
         cmd::Dispatcher bus(registry, *app);
         auto call = [&](std::string name, json::Value args) {
             auto r = bus.execute({std::move(name), std::move(args), kTest});
@@ -143,8 +139,7 @@ TEST_CASE("a DSP script written over the bus is a plugin an agent sets through i
     o.pluginPath = {kStock};
     auto app = EngineApp::create(o, model::Project::linear());
     REQUIRE(app);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, **app);
     auto call = [&](std::string name, json::Value args) {
         auto r = bus.execute({std::move(name), std::move(args), kTest});
@@ -243,8 +238,7 @@ TEST_CASE("a merge names the values it set that do not apply with the patch it l
     o.pluginPath = {kStock / "Script Player.clap"};
     auto app = EngineApp::create(o, model::Project::linear());
     REQUIRE(app);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, **app);
     auto call = [&](std::string name, const std::string& args) {
         auto r = bus.execute({std::move(name), json::parse(args).value(), kTest});
@@ -288,8 +282,7 @@ TEST_CASE("a scripted instrument plays a track's notes in the mix") {
     o.pluginPath = {kStock / "Script Player.clap"};
     auto app = EngineApp::create(o, model::Project::linear());
     REQUIRE(app);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     cmd::Dispatcher bus(registry, **app);
     auto call = [&](std::string name, json::Value args) {
         auto r = bus.execute({std::move(name), std::move(args), kTest});
@@ -325,11 +318,8 @@ TEST_CASE("fx.meters reads a live plugin's readouts in process and through the b
         o.chainDir = root.path / "chains";
         o.pluginPath = {kStock / "Script Player.clap"};
         DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-        auto made = EngineApp::create(o, model::Project::linear());
-        REQUIRE(made);
-        auto app = std::move(*made);
-        cmd::Registry registry;
-        registerEngineCommands(registry);
+        auto app = createApp(o, model::Project::linear());
+        EngineRegistry registry;
         cmd::Dispatcher bus(registry, *app);
         auto call = [&](std::string name, json::Value args) {
             auto r = bus.execute({std::move(name), std::move(args), kTest});

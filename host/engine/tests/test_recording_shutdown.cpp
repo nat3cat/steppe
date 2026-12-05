@@ -10,6 +10,7 @@
 
 #include "../../../tests/file_platform.h"
 #include "../../../tests/wav_stream_test_support.h"
+#include "engine_fixture.h"
 #include "recording.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
@@ -19,6 +20,7 @@
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace fs = std::filesystem;
 
 namespace supple::engine {
@@ -134,9 +136,8 @@ TEST_CASE("audio write failure wakes the model before stop and retains the physi
              for (std::uint32_t c = 0; c < channels; ++c) std::fill_n(in[c], n, .25f);
          }});
     audio::WavStreamWriterTestAccess::Fault fault{.bytes = 106};
-    auto created = EngineApp::create({.workdir = root.path});
-    REQUIRE(created);
-    auto& app = **created;
+    auto created = createApp({.workdir = root.path});
+    auto& app = *created;
     const auto txn = app.beginTransaction({cmd::Origin::Type::Test, "write-error", ""}, "Arm");
     REQUIRE(txn);
     for (int channel = 0; channel < 2; ++channel) {
@@ -209,9 +210,8 @@ TEST_CASE("simultaneous recording names are distinct after ASCII case folding") 
              for (std::uint32_t c = 0; c < channels; ++c)
                  std::fill_n(in[c], frames, c == 0 ? .25f : -.5f);
          }});
-    auto created = EngineApp::create({.workdir = root.path});
-    REQUIRE(created);
-    auto& app = **created;
+    auto created = createApp({.workdir = root.path});
+    auto& app = *created;
     auto txn = app.beginTransaction({cmd::Origin::Type::Test, "record-case", ""}, "Arm");
     REQUIRE(txn);
     for (int channel = 0; channel < 2; ++channel) {
@@ -247,16 +247,10 @@ TEST_CASE("simultaneous recording names are distinct after ASCII case folding") 
 }
 
 TEST_CASE("output record mode loads but recording fails before creating files") {
-    struct Root {
-        fs::path path = fs::temp_directory_path() /
-                        ("supple-record-output-" + std::to_string(test::processId()));
-        Root() { fs::remove_all(path); }
-        ~Root() { fs::remove_all(path); }
-    } root;
+    ProcessTempDir root{"supple-record-output-"};
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    auto created = EngineApp::create({.workdir = root.path});
-    REQUIRE(created);
-    auto& app = **created;
+    auto created = createApp({.workdir = root.path});
+    auto& app = *created;
     auto transaction = app.beginTransaction({cmd::Origin::Type::Test, "output-mode", ""}, "Arm");
     REQUIRE(transaction);
     // An ordinary armed input precedes the unsupported output track: neither
@@ -298,17 +292,10 @@ TEST_CASE("output record mode loads but recording fails before creating files") 
 }
 
 TEST_CASE("engine shutdown commits captured audio and MIDI to the session") {
-    struct Root {
-        fs::path path =
-            fs::temp_directory_path() / ("supple-record-stop-" + std::to_string(test::processId()));
-        Root() { fs::remove_all(path); }
-        ~Root() { fs::remove_all(path); }
-    } root;
-    auto created = EngineApp::create({.workdir = root.path});
-    REQUIRE(created);
-    auto& app = **created;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    ProcessTempDir root{"supple-record-stop-"};
+    auto created = createApp({.workdir = root.path});
+    auto& app = *created;
+    EngineRegistry registry;
     auto dispatcher = std::make_unique<cmd::Dispatcher>(registry, app);
     auto call = [&](std::string_view name, std::string_view args) {
         auto result = dispatcher->execute(
@@ -377,17 +364,10 @@ TEST_CASE("engine shutdown commits captured audio and MIDI to the session") {
 }
 
 TEST_CASE("MIDI sends: armed destinations record internal MIDI without a device or instrument") {
-    struct Root {
-        fs::path path = fs::temp_directory_path() /
-                        ("supple-midi-send-record-" + std::to_string(test::processId()));
-        Root() { fs::remove_all(path); }
-        ~Root() { fs::remove_all(path); }
-    } root;
-    auto created = EngineApp::create({.workdir = root.path});
-    REQUIRE(created);
-    auto& app = **created;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    ProcessTempDir root{"supple-midi-send-record-"};
+    auto created = createApp({.workdir = root.path});
+    auto& app = *created;
+    EngineRegistry registry;
     cmd::Dispatcher dispatcher(registry, app);
     auto call = [&](const char* command, std::string_view args) {
         auto result = dispatcher.execute(
@@ -652,17 +632,10 @@ TEST_CASE("a MIDI take a crash interrupted comes back from its journal, and goes
     // ADR-0080: a MIDI take had no crash-recovery file; now its journal is
     // offered by project.recoverable and placed by project.recover as stop
     // would have committed it. Once a saved file holds the take, it goes.
-    struct Root {
-        fs::path path =
-            fs::temp_directory_path() / ("supple-midi-crash-" + std::to_string(test::processId()));
-        Root() { fs::remove_all(path); }
-        ~Root() { fs::remove_all(path); }
-    } root;
-    auto created = EngineApp::create({.workdir = root.path});
-    REQUIRE(created);
-    auto& app = **created;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    ProcessTempDir root{"supple-midi-crash-"};
+    auto created = createApp({.workdir = root.path});
+    auto& app = *created;
+    EngineRegistry registry;
     cmd::Dispatcher dispatcher(registry, app);
     auto call = [&](std::string_view name, std::string_view args) {
         auto result = dispatcher.execute(
@@ -752,11 +725,9 @@ TEST_CASE("a recording keeps its project's folder: no save as into another while
         fs::temp_directory_path() / ("supple-midi-save-as-" + std::to_string(test::processId()));
     fs::remove_all(dir);
     {
-        auto created = EngineApp::create({.workdir = dir});
-        REQUIRE(created);
-        auto& app = **created;
-        cmd::Registry registry;
-        registerEngineCommands(registry);
+        auto created = createApp({.workdir = dir});
+        auto& app = *created;
+        EngineRegistry registry;
         cmd::Dispatcher dispatcher(registry, app);
         auto call = [&](std::string_view name, std::string_view args) {
             return dispatcher.execute(
@@ -844,11 +815,9 @@ TEST_CASE("a journal this recording did not create is never the take's, nor dele
         CHECK(*readTextFile(target.file) == "someone else's");
     }
     SUBCASE("the app: a dangling link at a journal's name survives recording and saving") {
-        auto created = EngineApp::create({.workdir = dir});
-        REQUIRE(created);
-        auto& app = **created;
-        cmd::Registry registry;
-        registerEngineCommands(registry);
+        auto created = createApp({.workdir = dir});
+        auto& app = *created;
+        EngineRegistry registry;
         cmd::Dispatcher dispatcher(registry, app);
         auto call = [&](std::string_view name, std::string_view args) {
             auto result = dispatcher.execute(
@@ -905,11 +874,9 @@ TEST_CASE("audio crash recovery trusts journal runs and progress instead of flat
         fs::path path;
         ~Cleanup() { fs::remove_all(path); }
     } cleanup{root};
-    auto created = EngineApp::create({.workdir = root});
-    REQUIRE(created);
-    auto& app = **created;
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    auto created = createApp({.workdir = root});
+    auto& app = *created;
+    EngineRegistry registry;
     cmd::Dispatcher dispatcher(registry, app);
     REQUIRE(dispatcher.execute({"track.add",
                                 *json::parse(R"({"name":"Audio"})"),
@@ -1084,10 +1051,9 @@ TEST_CASE("audio placement journals retire only owned durable save and autosave 
         ~Cleanup() { fs::remove_all(path); }
     } cleanup{root};
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    auto created = EngineApp::create(
-        {.workdir = root, .scratchDir = mode == 1 ? root / "scratch" : fs::path{}});
-    REQUIRE(created);
-    auto& app = **created;
+    auto created =
+        createApp({.workdir = root, .scratchDir = mode == 1 ? root / "scratch" : fs::path{}});
+    auto& app = *created;
     app.setFixedClock(1'000'000);
     auto txn = app.beginTransaction({cmd::Origin::Type::Test, "audio", ""}, "Audio target");
     REQUIRE(txn);
@@ -1238,8 +1204,7 @@ TEST_CASE("recording recovery preserves the take punch instead of the current tr
     CHECK_FALSE(refusedPunch.error().hint.empty());
     CHECK(app.punch().end == 448. / 48000);  // failed edits change neither model nor recorder
     if (!anticipative && mode == 0 && recoveringPunch == 0) {
-        cmd::Registry registry;
-        registerEngineCommands(registry);
+        EngineRegistry registry;
         cmd::Dispatcher dispatcher(registry, app);
         auto refused =
             dispatcher.execute({"transport.punch",
@@ -1279,9 +1244,8 @@ TEST_CASE("recording recovery preserves the take punch instead of the current tr
         CHECK(fs::exists(app.recordDir() / "Audio-1.audio.jsonl") == failedFinalSidecar);
     }
     created->reset();
-    auto reopened = EngineApp::create({.workdir = root});
-    REQUIRE(reopened);
-    auto& recover = **reopened;
+    auto reopened = createApp({.workdir = root});
+    auto& recover = *reopened;
     REQUIRE(recover.open(recoveryBase));
     if (recoveringPunch == 1) REQUIRE(recover.setPunch({true, 192. / 48000, 256. / 48000}));
     if (recoveringPunch == 2) REQUIRE(recover.setPunch({true, 1024. / 48000, 2048. / 48000}));
@@ -1307,9 +1271,8 @@ TEST_CASE("mixed recovered punches survive one undo step and record commit repla
         fs::path path;
         ~Cleanup() { fs::remove_all(path); }
     } cleanup{root};
-    auto created = EngineApp::create({.workdir = root});
-    REQUIRE(created);
-    auto& app = **created;
+    auto created = createApp({.workdir = root});
+    auto& app = *created;
     auto txn = app.beginTransaction({cmd::Origin::Type::Test, "mixed", ""}, "Track");
     REQUIRE(txn);
     model::Track track;
@@ -1346,8 +1309,7 @@ TEST_CASE("mixed recovered punches survive one undo step and record commit repla
     const auto invocations = version->txn.invocations;
     CHECK(invocations[0].args.find("punch")->find("start")->asDouble() == 128. / 48000);
     CHECK(invocations[1].args.find("punch")->find("start")->asDouble() == 64. / 48000);
-    cmd::Registry registry;
-    registerEngineCommands(registry);
+    EngineRegistry registry;
     const auto replayed = app.replay(registry, base, invocations, app.head().version + 1);
     REQUIRE(replayed);
     REQUIRE(replayed->session.items.size() == 2);

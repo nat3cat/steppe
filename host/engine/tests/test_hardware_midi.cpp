@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 #include <algorithm>
 #include "../../../tests/file_platform.h"
+#include "engine_fixture.h"
 #include "hardware_midi.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
@@ -10,6 +11,7 @@
 #include "supple/model/schemas.h"
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 namespace {
 InstancePool hardwarePool() {
     return InstancePool([](const model::PluginRef& ref) -> Result<host::PluginInfo> {
@@ -272,8 +274,7 @@ TEST_CASE("hardware MIDI: machine preferences, commands and project save/reopen"
     REQUIRE((*app)->setMidiPreferences({{"Keys", json::Value::object()}},
                                        {{"Synth", json::Value::object()}}, false));
     {
-        cmd::Registry registry;
-        registerEngineCommands(registry);
+        EngineRegistry registry;
         cmd::Dispatcher bus(registry, **app);
         auto call = [&](const char* command, const std::string& args) {
             auto result = bus.execute(
@@ -795,8 +796,7 @@ TEST_CASE("hardware MIDI: startup skips malformed preference records and reports
     CHECK_FALSE(midiPortSettings((*app)->midiOutputsPreferences(), "Drums").enabled);
     CHECK(midiPortSettings((*app)->midiInputsPreferences(), "Keyboard").offsetMs == 5);
     {
-        cmd::Registry registry;
-        registerEngineCommands(registry);
+        EngineRegistry registry;
         cmd::Dispatcher bus(registry, **app);
         for (bool output : {false, true}) {
             const auto state = bus.execute({output ? "midi.outputs.get" : "midi.inputs.get",

@@ -14,12 +14,14 @@
 #include <vector>
 
 #include "../../../tests/file_platform.h"
+#include "engine_fixture.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
 #include "supple/json/write.h"
 
 using namespace supple;
 using namespace supple::engine;
+using namespace engine_fixture;
 
 namespace {
 
@@ -61,7 +63,7 @@ std::vector<Recipe> recipes() {
 
 struct Fixture {
     std::filesystem::path dir = supple::test::uniqueTempDir("rack-recipes-");
-    cmd::Registry registry;
+    EngineRegistry registry;
     std::unique_ptr<EngineApp> app;
     std::unique_ptr<cmd::Dispatcher> bus;
     explicit Fixture(std::vector<std::filesystem::path> plugins = {}) {
@@ -70,10 +72,7 @@ struct Fixture {
         options.workdir = dir;
         options.pluginPath = {FIXTURE_CLAP_PATH};
         for (auto& p : plugins) options.pluginPath.push_back(std::move(p));
-        auto made = EngineApp::create(options);
-        REQUIRE(made);
-        app = std::move(*made);
-        registerEngineCommands(registry);
+        app = createApp(options);
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
     }
     ~Fixture() {
