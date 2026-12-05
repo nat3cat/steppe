@@ -5,6 +5,7 @@
 // root's pointer path, with the session read back.
 #include <doctest/doctest.h>
 
+#include "offscreen.h"
 #include "product_fixture.h"
 #include "test_support.h"
 
@@ -174,16 +175,13 @@ struct Fixture {
         std::filesystem::create_directories(dir / "config");
         testConfigHome(dir / "config");
         auto p = gui::Platform::start(gui::Platform::Driver::Offscreen);
-#if !defined(__linux__)
-        REQUIRE_MESSAGE(p, (p ? "" : p.error().message));
-#endif
-        if (!p) return;
+        if (!gui::test::offscreenStarted(p)) return;
         platform = std::move(*p);
         auto w = gui::Window::open(*platform, {"rack-test", width, height, true});
-        if (!w) return;
+        if (!gui::test::offscreenStarted(w)) return;
         window = std::move(*w);
         auto f = gui::loadFonts(window->vg(), SUPPLE_GUI_FONTS_DIR);
-        if (!f) return;
+        if (!gui::test::offscreenStarted(f)) return;
         fonts = *f;
         engine::AppOptions options;
         options.workdir = dir;

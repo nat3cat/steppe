@@ -10,6 +10,7 @@
 #include <cmath>
 #include <thread>
 
+#include "offscreen.h"
 #include "supple/gui/png.h"
 #include "supple/gui/process.h"
 #include "supple/gui/window.h"
@@ -42,13 +43,7 @@ TEST_CASE("the PNG writer produces files a decoder reads back exactly") {
 
 TEST_CASE("an offscreen window draws with GL and NanoVG and reads back its pixels") {
     auto platform = gui::Platform::start(gui::Platform::Driver::Offscreen);
-#if !defined(__linux__)
-    REQUIRE_MESSAGE(platform, (platform ? "" : platform.error().message));
-#endif
-    if (!platform) {
-        MESSAGE("skipped: no offscreen GL here: " << platform.error().message);
-        return;
-    }
+    if (!gui::test::offscreenStarted(platform)) return;
     gui::WindowOptions options{"test", 64, 48, true};
     options.resizable = false;
     options.utility = true;
@@ -86,7 +81,7 @@ TEST_CASE("an offscreen window draws with GL and NanoVG and reads back its pixel
 
 TEST_CASE("only the window last focused waits for vsync when it presents") {
     auto platform = gui::Platform::start(gui::Platform::Driver::Offscreen);
-    if (!platform) return;
+    if (!gui::test::offscreenStarted(platform)) return;
     gui::WindowOptions options{"a", 64, 48, true};
     auto a = gui::Window::open(**platform, options);
     options.title = "b";
@@ -126,7 +121,7 @@ TEST_CASE("only the window last focused waits for vsync when it presents") {
 
 TEST_CASE("the platform wake event can be pushed from another thread") {
     auto platform = gui::Platform::start(gui::Platform::Driver::Offscreen);
-    if (!platform) return;
+    if (!gui::test::offscreenStarted(platform)) return;
     std::thread([&] { (*platform)->wake(); }).join();
     SDL_Event e;
     bool woke = false;

@@ -22,6 +22,7 @@
 #include <thread>
 #include <tuple>
 #include <vector>
+#include "offscreen.h"
 #include "supple/base/files.h"
 #include "supple/views/item_body.h"
 #include "supple/views/launcher.h"
@@ -70,22 +71,13 @@ struct Gl {
     bool ok = false;
     Gl() {
         auto p = gui::Platform::start(gui::Platform::Driver::Offscreen);
-#if !defined(__linux__)
-        REQUIRE_MESSAGE(p, (p ? "" : p.error().message));
-#endif
-        if (!p) return;
+        if (!gui::test::offscreenStarted(p)) return;
         platform = std::move(*p);
         auto w = gui::Window::open(*platform, {"arrange-test", 1000, 560, true});
-#if !defined(__linux__)
-        REQUIRE_MESSAGE(w, (w ? "" : w.error().message));
-#endif
-        if (!w) return;
+        if (!gui::test::offscreenStarted(w)) return;
         window = std::move(*w);
         auto f = gui::loadFonts(window->vg(), SUPPLE_GUI_FONTS_DIR);
-#if !defined(__linux__)
-        REQUIRE_MESSAGE(f, (f ? "" : f.error().message));
-#endif
-        if (!f) return;
+        if (!gui::test::offscreenStarted(f)) return;
         fonts = *f;
         ok = true;
     }

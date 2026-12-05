@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "offscreen.h"
 #include "supple/gui/png.h"
 #include "supple/json/parse.h"
 #include "supple/ui/controls.h"
@@ -44,22 +45,13 @@ struct Fixture {
     bool ok = false;
     Fixture() {
         auto p = gui::Platform::start(gui::Platform::Driver::Offscreen);
-#if !defined(__linux__)
-        REQUIRE_MESSAGE(p, (p ? "" : p.error().message));
-#endif
-        if (!p) return;
+        if (!gui::test::offscreenStarted(p)) return;
         platform = std::move(*p);
         auto w = gui::Window::open(*platform, {"ui-test", 320, 200, true});
-#if !defined(__linux__)
-        REQUIRE_MESSAGE(w, (w ? "" : w.error().message));
-#endif
-        if (!w) return;
+        if (!gui::test::offscreenStarted(w)) return;
         window = std::move(*w);
         auto f = gui::loadFonts(window->vg(), SUPPLE_GUI_FONTS_DIR);
-#if !defined(__linux__)
-        REQUIRE_MESSAGE(f, (f ? "" : f.error().message));
-#endif
-        if (!f) return;
+        if (!gui::test::offscreenStarted(f)) return;
         fonts = *f;
         ok = true;
     }

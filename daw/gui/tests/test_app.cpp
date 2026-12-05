@@ -4,6 +4,7 @@
 // user would, asserting on the session through the bus (gui.md §10).
 #include <SDL3/SDL.h>
 #include <doctest/doctest.h>
+#include "offscreen.h"
 #include "product_fixture.h"
 
 #include <chrono>
@@ -170,23 +171,14 @@ struct App {
         std::filesystem::create_directories(dir / "config");
         testConfigHome(dir / "config");
         auto p = gui::Platform::start(driver);
-#if !defined(__linux__)
-        REQUIRE_MESSAGE(p, (p ? "" : p.error().message));
-#endif
-        if (!p) return;
+        if (!gui::test::offscreenStarted(p)) return;
         platform = std::move(*p);
         auto w = gui::Window::open(
             *platform, {"app-test", width, height, driver == gui::Platform::Driver::Offscreen});
-#if !defined(__linux__)
-        REQUIRE_MESSAGE(w, (w ? "" : w.error().message));
-#endif
-        if (!w) return;
+        if (!gui::test::offscreenStarted(w)) return;
         window = std::move(*w);
         auto f = gui::loadFonts(window->vg(), SUPPLE_GUI_FONTS_DIR);
-#if !defined(__linux__)
-        REQUIRE_MESSAGE(f, (f ? "" : f.error().message));
-#endif
-        if (!f) return;
+        if (!gui::test::offscreenStarted(f)) return;
         fonts = *f;
         engine::AppOptions options;
         options.workdir = dir;
