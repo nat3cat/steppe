@@ -156,6 +156,11 @@ struct EngineTestAccess {
     // Where in that epoch's stream the renderer settled (INT64_MAX: not yet).
     static std::int64_t launchLateEnd(const Engine& e) { return e.launchLateEnd_.load(); }
     static std::uint64_t rtEpoch(const Engine& e) { return e.rtEpoch_; }
+    // The epoch of the last frame the callback played, and the frames it
+    // played there (read on the callback's thread, as a threaded backend's
+    // input hook does, or between manual cycles).
+    static std::uint64_t playedEpoch(const Engine& e) { return e.rtPosEpoch_.load(); }
+    static std::int64_t playedFrames(const Engine& e) { return e.rtStream_.load(); }
     static LoopRange rtLoop(const Engine& e) { return e.loopC_; }
     static std::uint64_t rendererEpoch(const Engine& e) { return e.epochDone_.load(); }
     static LoopRange rendererLoop(const Engine& e) { return e.loopR_; }  // after rendererEpoch

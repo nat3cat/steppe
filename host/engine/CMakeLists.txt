@@ -61,7 +61,8 @@ set(_engine_test_sources
   tests/test_audio_warp.cpp
   tests/test_offline.cpp tests/test_native_engine.cpp tests/test_freeze.cpp tests/test_instance_pool.cpp
   tests/test_autosave.cpp tests/test_take_copy.cpp tests/test_groups.cpp tests/test_media_files.cpp tests/test_recording_shutdown.cpp
-  tests/test_realtime.cpp tests/test_audition.cpp tests/test_realtime_arming.cpp
+  tests/test_realtime.cpp tests/test_realtime_threaded.cpp tests/test_audition.cpp
+  tests/test_realtime_arming.cpp
   tests/test_realtime_lookahead.cpp tests/test_realtime_playrate.cpp tests/test_app.cpp
   tests/test_app_modulation.cpp tests/test_app_plugin_edits.cpp
   tests/test_commands.cpp tests/test_context_commands.cpp tests/test_clip_launcher.cpp
