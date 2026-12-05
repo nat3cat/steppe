@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// What the MIDI editor's sources (midi_editor*.cpp) share: its widgets,
+// each defined in its own midi_editor_<widget>.cpp, and their helpers.
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "midi_editor.h"
+#include "supple/ui/gl.h"
+
+namespace supple::gui::midi_editor_detail {
+
+constexpr float kKeysWidth = 46;
+
+// An audio clip's time ruler (gui.md §4.7): the seconds between labels at
+// `pixelsPerSecond`, the first step at least `room` pixels wide, and a
+// label as m:ss.d (two decimals for steps under a tenth).
+double timeStep(double pixelsPerSecond, double room);
+std::string timeLabel(double seconds, double step);
+
+// ----------------------------------------------------------------- geometry
+
+struct Geometry {
+    const RollState& s;
+    ui::Rect area;  // the roll's bounds (notes area)
+    float xOf(double beat) const {
+        return area.x + static_cast<float>((beat - s.scrollBeat) * s.pixelsPerBeat);
+    }
+    double beatOf(float x) const {
+        return s.scrollBeat + static_cast<double>(x - area.x) / s.pixelsPerBeat;
+    }
+    float yOf(int pitch) const {
+        return area.y + static_cast<float>(s.topPitch - pitch) * s.rowHeight;
+    }
+    int pitchOf(float y) const {
+        return static_cast<int>(std::ceil(s.topPitch - static_cast<double>(y - area.y) /
+                                                           static_cast<double>(s.rowHeight)));
+    }
+    // A note as drawn, with the drag preview applied when it is selected.
+    RollNote shown(std::size_t i) const {
+        RollNote n = s.notes[i];
+        if (!s.selected.contains(i)) return n;
+        switch (s.drag) {
+            case RollState::Drag::Move:
+                n.start += s.dBeats;
+                if (!s.degrees) {
+                    n.pitch = std::clamp(n.pitch + s.dPitch, 0, 127);
+                } else if (s.dDegrees != 0) {  // by the key where the note lands
+                    if (const auto key = s.degreeKeyAt(i, s.itemPosition + n.start))
+                        n.pitch =
+                            harmony::transposeDegrees(n.pitch, *key, s.dDegrees).value_or(n.pitch);
+                }
+                break;
+            case RollState::Drag::ResizeEnd:
+                n.length = std::max(1.0 / 64, n.length + s.dLength);
+                break;
+            case RollState::Drag::ResizeStart: {
+                const double end = n.start + n.length;
+                n.start = std::min(end - 1.0 / 64, n.start + s.dStart);
+                n.length = end - n.start;
+                break;
+            }
+            case RollState::Drag::Velocity:
+                n.velocity = std::clamp(n.velocity + s.dVelocity, 1, 127);
+                break;
+            default:
+                break;
+        }
+        return n;
+    }
+    // The note at the pitch the view draws it at (a following take's sounding
+    // pitch, gui.md §4.7): as it is, for hit tests, and with the drag preview.
+    RollNote placed(std::size_t i) const {
+        RollNote n = s.notes[i];
+        n.pitch = s.drawnPitch(i, n);
+        return n;
+    }
+    RollNote drawn(std::size_t i) const {
+        const RollNote n = shown(i);
+        RollNote d = n;
+        d.pitch = s.drawnPitch(i, n);
+        return d;
+    }
+    ui::Rect rectOf(const RollNote& n) const {
+        const float x = xOf(n.start);
+        return {x, yOf(n.pitch) + 1, std::max(3.0f, xOf(n.start + n.length) - x - 1),
+                s.rowHeight - 2};
+    }
+};
+
+// A note's colour: the item's (the selection's when selected), fuller the
+// harder the note is played. A soft note keeps 45% of it and is drawn the
+// rest of the way towards the ground, so it fades in either theme.
+ui::Color velocityColor(const ui::Theme& t, const RollState& s, int velocity, bool selected);
+
+// ----------------------------------------------------------------- the roll
+
+class Roll : public ui::Node {
+  public:
+    Roll(RollState& s, MidiEditor& editor);
+
+    void paint(ui::Canvas& c) override;
+
+    std::optional<std::size_t> noteAt(ui::Point p, int* edge) const;
+
+    // A note's ends set its length; a note in hand is being moved.
+    ui::Cursor cursorAt(ui::Point p) const override;
+
+    bool onPointer(const ui::PointerEvent& e) override;
+
+    // An audio clip (gui.md §4.7): time lines at the ruler's labels, the
+    // clip shaded outside its span, its end marked. The waveform is drawn
+    // in paintGl.
+    void paintAudio(ui::Canvas& c, const Geometry& g);
+
+    // Before the start and past the end: shaded; the end a line with "end".
+    void paintBounds(ui::Canvas& c, const Geometry& g);
+
+    void paintGl(const ui::GlFrame& frame) override;
+
+    // Edge scroll, as in the arrange view (gui.md §4.3): a note drag or a
+    // marquee held within the zone at the roll's left or right edge, or
+    // past it, scrolls in time; a move and a marquee also scroll the
+    // pitches at the top and bottom. The press point goes with the content
+    // and the drag's last event is delivered again, so the notes in hand
+    // stay under the pointer.
+    bool autoScrolling() const { return edgeVx_ != 0 || edgeVy_ != 0; }
+    std::optional<ui::StripRenderer> strips_;  // the waveform's, made on first use
+    bool glFailed_ = false;
+    const ui::Theme* theme_ = nullptr;  // from the last paint (paintGl has no canvas)
+    bool autoScroll(double seconds);
+
+  private:
+    static constexpr double kLeftLimit = -0.5;  // beats before the item's start
+    bool scrollsAtEdge() const;
+    void noteDrag(const ui::PointerEvent& e);
+    float edgeVx_ = 0, edgeVy_ = 0;  // design units per second
+    ui::PointerEvent last_;
+
+  public:
+    bool handle(const ui::PointerEvent& e);
+
+    std::function<void()> repaintAll = [] {};
+
+  private:
+    // The written pitch nearest `sounding` that sounds as it at roll beat
+    // `at` (channel 1), within an octave either way; none when no written
+    // pitch does (the mapping can merge two pitches and skip one).
+    std::optional<int> writtenFor(int sounding, double at) const;
+    ui::Root* Root() { return root(); }
+    void focusSelf();
+    RollState& s_;
+    MidiEditor& editor_;
+    ui::Point press_{};
+    bool moved_ = false;
+    std::size_t anchor_ = 0;
+    std::set<std::size_t> marqueeBase_;
+};
+
+// ----------------------------------------------------------------- keyboard
+
+class Keys : public ui::Node {
+  public:
+    explicit Keys(RollState& s);
+    void paint(ui::Canvas& c) override;
+
+  private:
+    RollState& s_;
+};
+
+// ----------------------------------------------------------------- bar strip
+
+// The project's bar numbers over the roll, at its bar lines, so a part can be
+// placed in the song without the arrangement in view. As in the arrange
+// ruler, every bar is numbered, or every 2nd, 4th, 8th... counted from bar 1:
+// the first stride whose spacing fits the widest number (three digits at
+// least), set by the zoom and the narrowest bar around the item (barLines),
+// never by the scroll; no two numbers ever touch.
+class BarStrip : public ui::Node {
+    struct ChordHit {
+        double beat = 0;  // the chord point's project beat
+        ui::Rect label;   // its start and name, as the last paint drew them
+    };
+
+  public:
+    static constexpr float kHeight = 16, kGap = 12;
+    BarStrip(const RollState& s, MidiEditor& editor, std::vector<int>& labelled,
+             std::vector<std::string>& chords);
+    // The chord row's window x of a project beat.
+    float chordX(double beat) const;
+    // A double-click on the chord row edits the chord whose start or name is
+    // under it, as the ruler's chord row does; elsewhere it starts a chord at
+    // the grid beat there.
+    bool onPointer(const ui::PointerEvent& e) override;
+    // The strip's height: the bar numbers, and the chord row while chords
+    // hold over the roll (ADR-0095).
+    float wanted() const;
+    void paint(ui::Canvas& c) override;
+
+  private:
+    // An audio clip's ruler: seconds from its start, labelled m:ss.d at a
+    // step that fits the label (timeStep), as the roll's time lines.
+    void paintTime(ui::Canvas& c, const ui::Rect& b, const ui::Rect& area);
+    // A row's name in the keyboard column ("song", "take"), when the strip
+    // shows two contexts.
+    void rowLabel(ui::Canvas& c, const ui::Rect& row, const std::string& text);
+    // Each chord a cell from its beat to the next chord point, in the
+    // ruler's cell and letters; a "no chord" point a short faint tick. The
+    // last cell ends at `lastEnd` when given, else runs on. A `dim` row is
+    // drawn quieter and counted apart; each cell's start and name go to
+    // `hits` when given (the row that takes edits).
+    void paintChords(ui::Canvas& c, const ui::Rect& row,
+                     const std::vector<RollState::ChordMark>& marks, std::optional<float> lastEnd,
+                     bool dim, std::vector<ChordHit>* hits);
+    // A clip's key points: a tick at each and its name, as the ruler's key
+    // row draws them; a name this build cannot read is quiet.
+    void paintKeys(ui::Canvas& c, const ui::Rect& row);
+    enum class Held { None, Chord, Key };
+    Held held_ = Held::None;
+    double from_ = 0, draft_ = 0;  // the held point's beat, and where it would land
+    float pressX_ = 0;
+    bool moved_ = false, copy_ = false;
+    std::string heldText_;
+    std::vector<ChordHit> keyHits_;
+    const RollState& s_;
+    MidiEditor& editor_;
+    std::vector<int>& labelled_;
+    std::vector<std::string>& chordLabels_;
+    std::vector<ChordHit> chordHits_;
+    std::vector<ChordHit> takeHits_;  // the take's row, wherever it is drawn
+    ui::Rect takeRow_{};              // that row as last painted; empty without one
+    bool takeHeld_ = false;           // the point in hand is the take's
+
+  public:
+    std::vector<std::string> otherLabels_;  // the dim row's names, as last painted (tests)
+};
+
+// ----------------------------------------------------------------- velocity lane
+
+class VelocityLane : public ui::Node {
+  public:
+    VelocityLane(RollState& s, MidiEditor& editor, ui::Node*& roll);
+    ui::Rect area() const;
+    void paint(ui::Canvas& c) override;
+    bool onPointer(const ui::PointerEvent& e) override;
+    std::function<void()> repaintAll = [] {};
+
+  private:
+    RollState& s_;
+    MidiEditor& editor_;
+    ui::Node*& roll_;
+};
+
+// ----------------------------------------------------------------- CC lane
+
+// One controller's values over time: a step line (a CC holds until the next
+// value). Drag to draw (a point per grid step), Alt- or right-drag to erase;
+// one midi.edit on release.
+class CcLane : public ui::Node {
+  public:
+    CcLane(RollState& s, MidiEditor& editor, ui::Node*& roll);
+    ui::Rect area() const;
+    void paint(ui::Canvas& c) override;
+    bool onPointer(const ui::PointerEvent& e) override;
+
+  private:
+    RollState& s_;
+    MidiEditor& editor_;
+    ui::Node*& roll_;
+    double pressBeat_ = 0;
+};
+
+// ----------------------------------------------------------------- clip-time lanes
+
+// One of a MIDI clip take's envelopes, or one on its take FX (gui.md §4.7):
+// the curve in clip beats on the roll's axis, dimmed past the clip's end,
+// where it holds its last value (dashed). A click adds a point and drags it;
+// a point drags in beat (snapped to the grid) and value; a right- or
+// Alt-click removes one; each is one env.points.set on release. The header
+// at the left names the lane and hides it. Clip time takes no writing mode
+// and no automation items, so there is no read/write cell.
+class EnvLane : public ui::Node {
+  public:
+    static constexpr float kHeight = 56, kTitle = 14;
+    EnvLane(RollState& s, MidiEditor& editor, ui::Node*& roll, const std::string& key);
+    ui::Rect area() const;
+    // The header column holds only "hide": the lane's title row names it in
+    // full ("Volume (take)"), which the narrow column could only cut short.
+    ui::Rect hideRect() const;
+    const RollEnvLane* lane() const;
+    void paint(ui::Canvas& c) override;
+    bool onPointer(const ui::PointerEvent& e) override;
+
+  private:
+    RollState& s_;
+    MidiEditor& editor_;
+    ui::Node*& roll_;
+    std::string key_;
+    model::Id env_;  // none for a modulation-only lane
+    // The marquee: from where it was pressed to the pointer, inside the lane.
+    ui::Rect markRect() const;
+    bool marking_ = false, marked_ = false, markAdd_ = false;
+    int markButton_ = 0;
+    ui::Point markFrom_{}, markTo_{};
+    bool dragging_ = false, moved_ = false;
+    std::size_t index_ = 0;         // the point in hand, in original_
+    std::set<std::size_t> moving_;  // the selected points it moves, in original_
+    ui::Point grab_{};
+    std::uint64_t version_ = 0;
+    std::vector<model::EnvPoint> original_, draft_;  // at the press, and as dragged
+};
+
+// ----------------------------------------------------------------- playhead (overlay)
+
+class RollPlayhead : public ui::Node {
+  public:
+    RollPlayhead(const RollState& s, ui::Node*& roll) : Node("midi.playhead"), s_(s), roll_(roll) {}
+    void place(const ui::Rect& r) { setBounds(r); }
+    void paint(ui::Canvas& c) override;
+
+  private:
+    const RollState& s_;
+    ui::Node*& roll_;
+};
+
+// ----------------------------------------------------------------- panel
+
+// The docked panel. The wheel anywhere in it that no child used (the keys, the
+// lanes, the header) zooms the rows when the mouse map says so for its
+// modifiers (Alt by default), the same as over the roll.
+class Panel : public ui::Node {
+  public:
+    explicit Panel(MidiEditor& editor);
+    bool onPointer(const ui::PointerEvent& e) override;
+
+  private:
+    MidiEditor& editor_;
+};
+
+}  // namespace supple::gui::midi_editor_detail
