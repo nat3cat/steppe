@@ -98,7 +98,7 @@ Once seeded, remove superseded older `main` caches (`gh cache list --ref refs/he
 - **Windows (`windows-2022`, x64, clang-cl + Ninja + vcpkg):** `windows` preset
   with `/Z7` embedded debug info for ccache (ccache 4.14.1+ intentionally skips
   `/clang:` compiles) and CI-only Mesa/llvmpipe DLLs beside GUI tests. Minimum
-  OS is Windows 10 1903 (UTF-8 process code page, ADR-0044). 120 min cap.
+  OS is Windows 10 1903 (UTF-8 process code page, ADR-0044). 150 min cap.
 
 All three runners set `SUPPLE_EDITOR_PROBE_TEST=1` (on-screen stock plugin
 editor probes; Linux under Xvfb) and leave hardware audio/MIDI opt-ins and

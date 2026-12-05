@@ -39,5 +39,5 @@ set(PRODUCT_DSP_SOURCES     product/Catalog.cpp)
 set(PRODUCT_EDITOR_SOURCES  "")
 set(PRODUCT_TEST_SOURCES    "")
 
-set(PRODUCT_SMOKE_PLAIN_PARAM   "Volume")
+set(PRODUCT_SMOKE_PLAIN_PARAM   "Drive")
 set(PRODUCT_SMOKE_LATENCY_PARAM "Oversampling")

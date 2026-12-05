@@ -125,7 +125,7 @@ jobs:
     # Leave room for those tests without increasing compiler concurrency.
     # Linux too: a slow runner's build took 36 min against the usual 25, and
     # its job hit 90 (run 45077330993).
-    timeout-minutes: ${{ matrix.platform == 'macos' && 150 || 120 }}
+    timeout-minutes: ${{ matrix.platform == 'linux' && 120 || 150 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
