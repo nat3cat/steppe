@@ -871,7 +871,7 @@ the same.*
   (`Node::launchReturned`); the executor that adopts the plan (the
   in-callback cycle after its `carryMix`, the renderer in
   `publishRendererPlan` before the callback can see the plan, the
-  callback after `adoptLive` for its live region) pushes one `LaunchAck`
+  callback in its live region's adoption) pushes one `LaunchAck`
   per marked node to its own ack ring, with `returned`, the plan's
   generation and its adoption stream frame on the node's timeline (the
   stream less the node's `timelineShift`, where a launch's target is
@@ -904,12 +904,13 @@ the same.*
   arrangement and its launched clip stops. The callback acks that as a
   return, once, for a node whose state before was not the arrangement,
   keyed on the node's class in the callback's own previous plan A
-  (`Engine::ackClassMoves` at the adoption, before `adoptLive`; round 176
-  F1, round 178 F1 and F2, round 180 F1). A node live in A is the
-  callback's own, which `adoptLive` carries on: it is a return only when
-  the adopted plan renders it (A's state). A node rendered in A is the
-  renderer's, judged along the renderer's plans: under a playrate the
-  callback skips a handoff of an old epoch (never adopted), and a node it
+  (`Engine::ackClassMoves` in the live region's adoption, `Engine::adopt`,
+  before its returns; round 176 F1, round 178 F1 and F2, round 180 F1). A
+  node live in A is the callback's own, which the adoption carries on: it
+  is a return only when the adopted plan renders it (A's state). A node
+  rendered in A is the renderer's, judged along the renderer's plans:
+  under a playrate the callback skips a handoff of an old epoch (never
+  adopted), and a node it
   runs live for the first time since A is a return there, at the skipped
   plan's epoch and hand, whatever the renderer carried, since nobody
   plays a skipped plan's live region (`Engine::ackSkipped`, which marks

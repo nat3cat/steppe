@@ -1213,10 +1213,6 @@ class Engine {
     bool wantNow() const SUPPLE_RT { return callback().want_ && !callback().countHold_; }
     std::uint32_t liveRender(const float* const* in, float* const* out, std::uint32_t frames,
                              std::uint32_t offset) SUPPLE_RT;
-    // `continuous`: adopted exactly at its handoff while playing, in its
-    // epoch, after the renderer carried the nodes it moves into the live
-    // region (Plan::handContinuable). Otherwise those nodes start afresh.
-    void adoptLive(detail::Plan* next, bool continuous = false) SUPPLE_RT;
     void adoptRendererSources(detail::Plan* next) SUPPLE_RT;
     void publishRendererPlan(detail::Plan& next, std::uint64_t epoch, bool queuedRate) SUPPLE_RT;
     // What a pull played: the timeline sample of its first frame (or
@@ -1418,7 +1414,7 @@ class Engine {
     // carry (while stopped, or a late handoff) restarts on the arrangement;
     // one whose state before was not the arrangement is acked as a return
     // (round 176 F1). Keyed on the node's class in `old` (round 180 F1): a
-    // node live there is the callback's own, which adoptLive carries on, so
+    // node live there is the callback's own, which its adoption (adopt()) carries on, so
     // only `next` rendering it is a move. A node rendered there is the
     // renderer's, judged in its chain: `skipped` is the last handoff skipped
     // since (null: none; then the chain's last plan is `old`); a node live
@@ -2365,6 +2361,32 @@ class Engine {
         checkOwner(Owner::Renderer);
         return render_;
     }
+
+    // Plan adoption (ADR-0107 §Decision 3): one routine for every executor, in
+    // one order. (a) Carry from the old plan for the executor's NodeClass:
+    // live notes where it hears the device, rate sources, the mix. (b) Its
+    // rack modules, then its share of the plan's instances (adoptShare).
+    // (c) The swap. (d) Locate its nodes at the continuation (restartConsole
+    // false), or leave that to the live region's first block (liveRender).
+    // (e) Its acknowledgements: the live region's class moves
+    // (ackClassMoves), then its returns (ackReturns). (f) Publish its
+    // generation. What differs by executor is named in AdoptArgs.
+    struct AdoptArgs {
+        Executor executor = Executor::Live;
+        // Where it adopts: its acknowledgements' epoch and stream frame.
+        std::uint64_t epoch = 0;
+        std::int64_t stream = 0;
+        // Live: the plan its class moves are judged along besides its own
+        // previous one (CallbackState::classBase_: a skipped handoff), or null.
+        const detail::Plan* skipped = nullptr;
+        // Live: adopted exactly at its handoff while playing, in its epoch,
+        // after the renderer carried the nodes it moves into the live region
+        // (Plan::handContinuable). Otherwise nodes joining a running live
+        // region start afresh (restartJoined).
+        bool continuous = false;
+    };
+    // `x` is exec(args.executor).
+    void adopt(ExecutorState& x, detail::Plan* next, const AdoptArgs& args) SUPPLE_RT;
 
     // Written by start() before the backend runs (and cleared by stop() once it
     // has stopped), read only in between; config_ and deviceRate_ as noted.

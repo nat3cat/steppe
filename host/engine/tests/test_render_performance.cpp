@@ -670,7 +670,7 @@ TEST_CASE("a rate handoff the callback skips leaves each class move acked once (
     // Under a playrate the callback skips every handoff of an old epoch. A
     // is the callback's plan, B the skipped one(s), C the plan it adopts
     // after a seek; L live, R rendered. A node live in A is the callback's
-    // own (adoptLive carries it on); one rendered in A is the renderer's,
+    // own (its adoption, adopt(), carries it on); one rendered in A is the renderer's,
     // and a skipped plan's live region is never played, carried or not.
     struct Case {
         const char* name;

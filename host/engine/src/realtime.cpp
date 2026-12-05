@@ -8,6 +8,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <cassert>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -2605,51 +2606,74 @@ void restartJoined(detail::Plan& plan, detail::Node& n, std::int64_t pos,
     n.liveHeld.fill(0);
     detail::locateNode(plan, n, pos, true);
 }
+
+// The executor's own rack modules and instances in a plan.
+const std::vector<rack::Instance*>& ownModules(const detail::Plan& p, NodeClass cls) SUPPLE_RT {
+    return cls == NodeClass::Live       ? p.liveModules
+           : cls == NodeClass::Rendered ? p.rendererModules
+                                        : p.modules;
+}
+const std::vector<host::Instance*>& ownInstances(const detail::Plan& p, NodeClass cls) SUPPLE_RT {
+    return cls == NodeClass::Live       ? p.liveInstances
+           : cls == NodeClass::Rendered ? p.rendererInstances
+                                        : p.instances;
+}
 }  // namespace
 
-void Engine::adoptLive(detail::Plan* next, bool continuous) SUPPLE_RT {
-    ExecutorState& lx = exec(Executor::Live);
-    if (lx.plan_ && next && next->split) {
-        detail::carryRateSources(*lx.plan_, *next, NodeClass::Live);
-        detail::carryLiveNotes(*lx.plan_, *next, true);
-        detail::carryMix(*lx.plan_, *next, NodeClass::Live);
+void Engine::adopt(ExecutorState& x, detail::Plan* next, const AdoptArgs& args) SUPPLE_RT {
+    assert(&x == &exec_[static_cast<std::size_t>(args.executor)]);
+    const NodeClass cls = nodeClass(args.executor);
+    detail::Plan* const previous = x.plan_;
+    // (a) Carry what this executor ran of the old plan. The live region runs
+    // only split plans.
+    if (previous && next && next->split) {
+        detail::carryLiveNotes(*previous, *next, true);
+        detail::carryRateSources(*previous, *next, cls);
+        detail::carryMix(*previous, *next, cls);
     }
-    detail::adoptRackModules(lx.plan_ ? &lx.plan_->liveModules : nullptr,
-                             next ? &next->liveModules : nullptr, &lx.processing_);
-    adoptShare(lx.processing_, next ? &next->liveInstances : nullptr, &lx.processing_);
-    const bool wasLive = lx.plan_ && lx.plan_->split;
-    detail::Plan* const previous = lx.plan_;
-    lx.plan_ = next;
+    // (b) Its rack modules, then its share of the instances.
+    detail::adoptRackModules(previous ? &ownModules(*previous, cls) : nullptr,
+                             next ? &ownModules(*next, cls) : nullptr, &x.processing_);
+    adoptShare(x.processing_, next ? &ownInstances(*next, cls) : nullptr, &x.processing_);
+    // (c) The swap.
+    x.plan_ = next;
     if (!next) return;
-    start_.hardwareMidi_->collect(*next, lx.pos_, 0, 0, wantNow(), callback().rtEpoch_);
+    start_.hardwareMidi_->collect(*next, x.pos_, 0, 0, wantNow(), callback().rtEpoch_);
+    // (d) Locate at the continuation, or leave it to the region's first block.
     if (next->split) {
-        if (wasLive && lx.ready_) {
-            detail::locateClass(*next, lx.pos_, true, false);  // continue at the switch position
+        if (previous && previous->split && x.ready_) {
+            detail::locateClass(*next, x.pos_, true, false);  // continue at the switch position
             // Nodes joining the live region continue only from an exact
             // handoff; otherwise what the renderer carried (or left in the
             // instance) belongs elsewhere in time: they start afresh.
-            if (!continuous)
+            if (!args.continuous)
                 for (detail::Node& n : next->nodes) {
                     if (!n.live) continue;
                     const bool joined = std::none_of(
                         previous->nodes.begin(), previous->nodes.end(),
                         [&](const detail::Node& old) { return old.id == n.id && old.live; });
-                    if (joined) restartJoined(*next, n, lx.pos_, &lx.processing_);
+                    if (joined) restartJoined(*next, n, x.pos_, &x.processing_);
                 }
         } else {
-            lx.ready_ = false;  // entering the live mode: liveRender takes the position
+            x.ready_ = false;  // entering the live mode: liveRender takes the position
             // Taken over at the handoff while playing, the renderer's nodes
             // continue with the state it carried (adoptRendererSources): held
             // notes play on. Otherwise (the first plan, stopped, a seek) the
             // live nodes start afresh.
-            lx.entered_ = continuous;
-            if (!continuous)
+            x.entered_ = args.continuous;
+            if (!args.continuous)
                 for (detail::Node& n : next->nodes)  // (not continuous: carry no dry signal)
                     if (n.live)
                         detail::forEachStage(
                             n, [](detail::Stage& st) { st.preserveDryOnLocate = false; });
         }
     }
+    // (e) Its acknowledgements: the class moves, judged on the old plan (the
+    // nodes it carried are the callback's own), then the returns.
+    if (previous)
+        ackClassMoves(*previous, args.skipped, *next, next->liveCarried, args.epoch, args.stream);
+    ackReturns(*next, cls, Side::Callback, args.epoch, args.stream);
+    // (f) Publish its generation.
     shared_.handoff.callbackGen_.store(next->generation, std::memory_order_release);
 }
 
@@ -2711,16 +2735,17 @@ void Engine::anticipativeCycle(const float* const* in, float* const* out, std::u
                 lx.plan_ && lx.plan_->split && lx.ready_ ? lx.stream_ : playedStream(e);
             if (oldEpoch || !playing || here >= hand->handAt) {
                 // Exactly at the handoff, playing, in its epoch: the renderer's
-                // carried state is the callback's here (adoptLive).
-                const bool continuous =
-                    !oldEpoch && playing && hand->handContinuable && here == hand->handAt;
-                if (lx.plan_)
-                    ackClassMoves(*lx.plan_, callback().classBase_, *hand, hand->liveCarried, e,
-                                  here);
+                // carried state is the callback's here (adopt()).
+                const AdoptArgs args{
+                    .executor = Executor::Live,
+                    .epoch = e,
+                    .stream = here,
+                    .skipped = callback().classBase_,
+                    .continuous =
+                        !oldEpoch && playing && hand->handContinuable && here == hand->handAt,
+                };
                 callback().classBase_ = nullptr;
-                adoptLive(hand, continuous);
-                ackReturns(*hand, NodeClass::Live, Side::Callback, e,
-                           here);  // the live region's own
+                adopt(lx, hand, args);
                 shared_.handoff.planHandoffs_.consume();
                 wakeRenderer();
                 continue;
@@ -2789,7 +2814,7 @@ std::uint32_t Engine::liveRender(const float* const* in, float* const* out, std:
         // placed meanwhile began at the previous epoch's count).
         if (lx.stream_ == 0) callback().rateEpochStart_ = double(lx.pos_);
         // The first plan, or a new epoch, starts afresh; a plan taking over
-        // from the renderer mid-epoch continues (adoptLive).
+        // from the renderer mid-epoch continues (adopt()).
         detail::locateClass(p, lx.pos_, true, !lx.entered_);
         if (!lx.entered_) resetOwned(lx.processing_, &p);
         lx.ready_ = true;

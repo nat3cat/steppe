@@ -6,7 +6,7 @@
 #include "realtime_support.h"
 
 // With another track already armed the live region exists, so a strip armed
-// mid-note joins it (adoptLive's continuing branch). It continues exactly,
+// mid-note joins it (the live region's continuing adoption, adopt()). It continues exactly,
 // at unity (also with a loop wrap between the edit and the handoff) and
 // under a master playrate (also looping), with a handoff inside an
 // odd-sized callback too: the same engine never armed plays the same, and

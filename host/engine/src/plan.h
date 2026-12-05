@@ -1551,8 +1551,8 @@ struct Plan {
     // region at handAt of handEpoch and handed their instances over unreset,
     // with no relocation since: from a plan of the same kind (unity or rate;
     // adoptRendererSources). The callback continues them only if
-    // it also adopts exactly at handAt, playing, in that epoch (adoptLive's
-    // `continuous`); otherwise it starts them afresh.
+    // it also adopts exactly at handAt, playing, in that epoch
+    // (AdoptArgs::continuous); otherwise it starts them afresh.
     bool handContinuable = false;
     // The renderer carried the live region from its previous plan into this
     // one (its continuable carry), whatever the callback's handoff turns out

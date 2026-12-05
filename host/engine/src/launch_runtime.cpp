@@ -2407,7 +2407,7 @@ void Engine::ackClassMoves(const detail::Plan& old, const detail::Plan* skipped,
         if (!o) continue;
         const detail::Node* before = o;  // the state that restarts
         if (o->live) {
-            if (n.live) continue;  // adoptLive carries the callback's own on
+            if (n.live) continue;  // adopt() carries the callback's own on
         } else {
             if (skipped) {
                 before = detail::findNode(*skipped, n.id);
