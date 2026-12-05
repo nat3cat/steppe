@@ -36,30 +36,30 @@ void Engine::playCountIn(std::int64_t frames, std::int64_t beatFrames, int beats
 }
 
 void Engine::startClick(bool accent, double rate) SUPPLE_RT {  // a 40 ms decaying sine
-    callback_.clickAge_ = 0;
-    callback_.clickLength_ = static_cast<std::int64_t>(0.04 * rate);
-    callback_.clickPhase_ = 0;
-    callback_.clickStep_ = 2.0 * std::numbers::pi * (accent ? 1600.0 : 1100.0) / rate;
-    callback_.clickAmp_ = accent ? 1.0f : 0.6f;
-    callback_.clickEnv_ = 1.0f;
-    callback_.clickDecay_ = static_cast<float>(std::exp(-1.0 / (0.008 * rate)));
+    callback().clickAge_ = 0;
+    callback().clickLength_ = static_cast<std::int64_t>(0.04 * rate);
+    callback().clickPhase_ = 0;
+    callback().clickStep_ = 2.0 * std::numbers::pi * (accent ? 1600.0 : 1100.0) / rate;
+    callback().clickAmp_ = accent ? 1.0f : 0.6f;
+    callback().clickEnv_ = 1.0f;
+    callback().clickDecay_ = static_cast<float>(std::exp(-1.0 / (0.008 * rate)));
 }
 
 float Engine::clickSample() SUPPLE_RT {
-    if (callback_.clickAge_ < 0) return 0.0f;
-    const float v = callback_.clickAmp_ * callback_.clickEnv_ *
-                    static_cast<float>(std::sin(callback_.clickPhase_));
-    callback_.clickPhase_ += callback_.clickStep_;
-    callback_.clickEnv_ *= callback_.clickDecay_;
-    if (++callback_.clickAge_ >= callback_.clickLength_) callback_.clickAge_ = -1;
+    if (callback().clickAge_ < 0) return 0.0f;
+    const float v = callback().clickAmp_ * callback().clickEnv_ *
+                    static_cast<float>(std::sin(callback().clickPhase_));
+    callback().clickPhase_ += callback().clickStep_;
+    callback().clickEnv_ *= callback().clickDecay_;
+    if (++callback().clickAge_ >= callback().clickLength_) callback().clickAge_ = -1;
     return v;
 }
 
 void Engine::countClicks(float* const* out, std::uint32_t k) SUPPLE_RT {
     const float gain = shared_.count.metroGain_.load(std::memory_order_relaxed);
-    for (std::uint32_t i = 0; i < k; ++i, ++callback_.countPos_) {
-        if (callback_.countPos_ % callback_.countBeatA_ == 0)
-            startClick((callback_.countPos_ / callback_.countBeatA_) % callback_.countBarA_ == 0,
+    for (std::uint32_t i = 0; i < k; ++i, ++callback().countPos_) {
+        if (callback().countPos_ % callback().countBeatA_ == 0)
+            startClick((callback().countPos_ / callback().countBeatA_) % callback().countBarA_ == 0,
                        start_.deviceRate_.load(std::memory_order_relaxed));
         const float v = gain * clickSample();
         out[0][i] += v;
@@ -70,7 +70,7 @@ void Engine::countClicks(float* const* out, std::uint32_t k) SUPPLE_RT {
 void Engine::addClicks(const detail::Plan& p, float* const* out, std::uint32_t offset,
                        std::int64_t pos, std::uint32_t k) SUPPLE_RT {
     const bool on = shared_.count.metroOn_.load(std::memory_order_acquire);
-    if ((!on && callback_.clickAge_ < 0) || k == 0 || !p.timeMap) return;
+    if ((!on && callback().clickAge_ < 0) || k == 0 || !p.timeMap) return;
     const time::TimeMap& tm = *p.timeMap;
     if (p.rateEnabled) {
         const auto& clock = *p.timelines[start_.options_.anticipative ? 1 : 0];
@@ -129,7 +129,7 @@ void Engine::addClicks(const detail::Plan& p, float* const* out, std::uint32_t o
     std::size_t next = 0;
     for (std::uint32_t i = 0; i < k; ++i) {
         for (; next < n && starts[next] == i; ++next) startClick(accents[next], p.rate);
-        if (callback_.clickAge_ < 0) continue;
+        if (callback().clickAge_ < 0) continue;
         const float v = gain * clickSample();
         out[0][offset + i] += v;
         out[1][offset + i] += v;

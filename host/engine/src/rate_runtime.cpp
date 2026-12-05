@@ -38,13 +38,13 @@ void Engine::publishRateClock(detail::Plan& p, std::int64_t device, std::int64_t
         notifyMain();
     Clock::State clock;
     auto looping =
-        callback_.loopC_.active() && callback_.rateEpochStart_ < double(callback_.loopC_.end);
+        callback().loopC_.active() && callback().rateEpochStart_ < double(callback().loopC_.end);
     if (p.rateEnabled) {
         const auto snapshot = p.timelines[live ? 1 : 0]->snapshot(device);
         clock = snapshot.clock;
         looping = snapshot.looping;
     } else
-        clock.timeline = callback_.rateEpochStart_ + double(stream);
+        clock.timeline = callback().rateEpochStart_ + double(stream);
     const auto packed = std::bit_cast<std::array<std::uint64_t, 6>>(clock);
     std::array<std::uint64_t, 13> words{};
     std::copy(packed.begin(), packed.end(), words.begin());
@@ -52,8 +52,8 @@ void Engine::publishRateClock(detail::Plan& p, std::int64_t device, std::int64_t
     words[7] = std::bit_cast<std::uint64_t>(stream);
     words[8] = epoch;
     words[9] = p.generation;
-    words[10] = std::bit_cast<std::uint64_t>(double(callback_.loopC_.start));
-    words[11] = std::bit_cast<std::uint64_t>(double(callback_.loopC_.end));
+    words[10] = std::bit_cast<std::uint64_t>(double(callback().loopC_.start));
+    words[11] = std::bit_cast<std::uint64_t>(double(callback().loopC_.end));
     words[12] = looping ? 1 : 0;
     if (shared_.rate.rateDeferredWake_.load(std::memory_order_acquire) &&
         (epoch != shared_.rate.rateSafeEpoch_.load(std::memory_order_acquire) ||
@@ -119,17 +119,18 @@ bool Engine::loadScalarRate(const model::Session& session, const std::filesystem
     // is then the deferred session itself, so scalarOnly() would compare it
     // with itself, and a pending value would let it through uncompiled
     // (review 37b F1). The compile carries the pending value.
-    if (!control_.backend_ || !control_.latest_ || !p || !p->rateEnabled ||
-        control_.rateSeekTarget_ || control_.rateLoopTarget_ || control_.notificationReload_ ||
-        control_.rateDeferred_ || control_.rateDeferredFrom_ || dir != p->projectDir ||
-        !scalarOnly(*control_.latest_, session))
+    if (!control().backend_ || !control().latest_ || !p || !p->rateEnabled ||
+        control().rateSeekTarget_ || control().rateLoopTarget_ || control().notificationReload_ ||
+        control().rateDeferred_ || control().rateDeferredFrom_ || dir != p->projectDir ||
+        !scalarOnly(*control().latest_, session))
         return false;
     const auto saved = session.project->playrate.rate;
     // An unchanged session can be an explicit maintenance reload. Only value
     // edits (or retrying a coalesced value) qualify for the control shortcut.
-    if (!control_.scalarPending_ && saved == control_.latest_->project->playrate.rate) return false;
+    if (!control().scalarPending_ && saved == control().latest_->project->playrate.rate)
+        return false;
     // A chasing sync plan plays the saved rate times the chase scale (ADR-0071).
-    const auto value = p->syncRate ? std::clamp(saved * control_.syncScale_, .25, 4.) : saved;
+    const auto value = p->syncRate ? std::clamp(saved * control().syncScale_, .25, 4.) : saved;
     // A rate-enabled plan glides through exactly 1.0 like any other value (a
     // MIDI knob's centre lands there), on the converters it was compiled with.
     // A preserve-pitch plan compiled at exactly 1.0 reads its sources as tape
@@ -150,9 +151,9 @@ bool Engine::loadScalarRate(const model::Session& session, const std::filesystem
         // on saturation, and retry from service once output advances.
         if (p->timelines[0]->scalarEdits.free() == 0 || p->timelines[1]->scalarEdits.free() == 0 ||
             p->scalarHistory.size() == 1024) {
-            control_.latest_ = std::make_shared<const model::Session>(session);
-            control_.rateDeferredDir_ = dir;
-            control_.scalarPending_ = true;
+            control().latest_ = std::make_shared<const model::Session>(session);
+            control().rateDeferredDir_ = dir;
+            control().scalarPending_ = true;
             shared_.rate.rateDeferredWake_.store(true);
             return true;
         }
@@ -196,10 +197,10 @@ bool Engine::loadScalarRate(const model::Session& session, const std::filesystem
         const auto shortest = std::min<std::int64_t>(
             longest, std::max<std::int64_t>(p->smoothFrames, start_.config_.blockSize));
         std::int64_t ramp = longest;
-        if (control_.scalarHeardEpoch_ == epoch && heard >= control_.scalarHeard_)
-            ramp = std::clamp((heard - control_.scalarHeard_) * 3 / 2, shortest, longest);
-        control_.scalarHeard_ = heard;
-        control_.scalarHeardEpoch_ = epoch;
+        if (control().scalarHeardEpoch_ == epoch && heard >= control().scalarHeard_)
+            ramp = std::clamp((heard - control().scalarHeard_) * 3 / 2, shortest, longest);
+        control().scalarHeard_ = heard;
+        control().scalarHeardEpoch_ = epoch;
         const auto smoothing = detail::scalarSmoothingFrames(p->rate);
         const detail::ScalarRateEdit edit{device, value, sequence, static_cast<std::uint32_t>(ramp),
                                           smoothing};
@@ -211,40 +212,40 @@ bool Engine::loadScalarRate(const model::Session& session, const std::filesystem
         // Launches placed on the old trajectory past the edit move with it
         // (S3): service places them again.
         voidRateLaunches(device);
-        control_.launchRateControls_.scalar = value;
+        control().launchRateControls_.scalar = value;
         // Stopped (the transport asked to stop: review round 81 E4), nothing
         // is heard, so there is nothing to glide from. A seek transport.stop
         // prepared holds the old rate, and the glide queued on it would play
         // out after the play start (the builder's song journey 2, D2): the
         // play prepares its seek again, at the new rate. The plan stays.
         if (!shared_.xport.wantPlaying_.load(std::memory_order_acquire))
-            control_.preparedSeekStale_ = true;
+            control().preparedSeekStale_ = true;
     }
-    control_.scalarPending_ = false;
-    control_.latest_ = std::make_shared<const model::Session>(session);
+    control().scalarPending_ = false;
+    control().latest_ = std::make_shared<const model::Session>(session);
     wakeRenderer();
     return true;
 }
 
 void Engine::setSyncRate(double scale) {
     scale = std::isfinite(scale) ? std::clamp(scale, .25, 4.) : 1.;
-    if (scale == control_.syncScale_) return;
-    control_.syncScale_ = scale;
-    if (control_.capture_.on && !control_.capture_.pending)
-        control_.capture_.facts.rateChanged = true;  // as_heard
+    if (scale == control().syncScale_) return;
+    control().syncScale_ = scale;
+    if (control().capture_.on && !control().capture_.pending)
+        control().capture_.facts.rateChanged = true;  // as_heard
     auto* p = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     // A plan compiled later takes the scale; this one gets a scalar control.
-    if (!control_.backend_ || !control_.latest_ || !p || !p->syncRate) return;
-    control_.scalarPending_ = true;  // publish even though the saved rate is unchanged
+    if (!control().backend_ || !control().latest_ || !p || !p->syncRate) return;
+    control().scalarPending_ = true;  // publish even though the saved rate is unchanged
     const auto dir = p->projectDir;
-    const auto session = control_.latest_;
-    if (!loadScalarRate(*session, dir)) control_.scalarPending_ = false;
+    const auto session = control().latest_;
+    if (!loadScalarRate(*session, dir)) control().scalarPending_ = false;
 }
 
 Status Engine::prepareRatePlan(detail::Plan& p) {
     const auto transport = transportSnapshot();
-    p.handEpoch = transport.epoch + (control_.rateSeekTarget_ ? 1 : 0);
-    p.rateSeekSequence = control_.rateSeekTarget_ ? transport.seekSeq + 1 : 0;
+    p.handEpoch = transport.epoch + (control().rateSeekTarget_ ? 1 : 0);
+    p.rateSeekSequence = control().rateSeekTarget_ ? transport.seekSeq + 1 : 0;
     const auto words = readRateClock();
     Timeline::Snapshot seed;
     std::array<std::uint64_t, 6> packed{};
@@ -256,21 +257,21 @@ Status Engine::prepareRatePlan(detail::Plan& p) {
     seed.looping = words[12] != 0;
     std::int64_t baseStream = std::bit_cast<std::int64_t>(words[7]);
     detail::Plan* previous = nullptr;
-    for (const auto& candidate : control_.plans_)
+    for (const auto& candidate : control().plans_)
         if (candidate->generation == words[9]) previous = candidate.get();
     // Prepared trajectories form an ordered control history even before the
     // listener reaches them. Replacing pending plans would debounce a drag.
-    if (control_.ratePreparedTail_ &&
-        control_.ratePreparedTail_->preparedRateBoundary.epoch == transport.epoch &&
-        control_.ratePreparedTail_->generation > words[9]) {
-        previous = control_.ratePreparedTail_;
+    if (control().ratePreparedTail_ &&
+        control().ratePreparedTail_->preparedRateBoundary.epoch == transport.epoch &&
+        control().ratePreparedTail_->generation > words[9]) {
+        previous = control().ratePreparedTail_;
         seed = previous->rateControl[0];
         baseStream = previous->preparedRateBoundary.stream;
     }
     p.rateFromGeneration = previous ? previous->generation : 0;
     p.rateFromUnity = !previous || !previous->rateEnabled;
     const bool playing = previous && shared_.xport.wantPlaying_.load(std::memory_order_acquire);
-    const LoopRange loop = control_.rateLoopTarget_.value_or(transport.loop);
+    const LoopRange loop = control().rateLoopTarget_.value_or(transport.loop);
     const auto heard = playedStream(transport.epoch);
     const auto frontier = [&] {
         const auto consumed = playedStream(transport.epoch);
@@ -288,16 +289,16 @@ Status Engine::prepareRatePlan(detail::Plan& p) {
                                                                  : start_.config_.blockSize);
     std::int64_t handStream = heard;
     std::int64_t handDevice = seed.device;
-    if (control_.rateSeekTarget_) {
+    if (control().rateSeekTarget_) {
         handStream = 0;
-        handDevice = static_cast<std::int64_t>(std::llround(*control_.rateSeekTarget_));
+        handDevice = static_cast<std::int64_t>(std::llround(*control().rateSeekTarget_));
     } else if (playing) {
         const auto lead = start_.options_.anticipative
                               ? start_.aheadFrames_
                               : static_cast<std::int64_t>(start_.config_.sampleRate *
                                                           start_.options_.renderAheadMs / 1000.);
         const auto preparation = static_cast<std::int64_t>(
-            std::ceil((control_.backend_->ownsThread() ? control_.ratePreparationSeconds_ : 0) *
+            std::ceil((control().backend_->ownsThread() ? control().ratePreparationSeconds_ : 0) *
                       start_.config_.sampleRate * 2));
         handStream = std::max({heard + std::max<std::int64_t>(lead, 64) + 64,
                                frontier() + preparation + 2 * granularity + 64, baseStream + 64});
@@ -307,9 +308,9 @@ Status Engine::prepareRatePlan(detail::Plan& p) {
     p.handAt = handStream;
     Status result;
     try {
-        if (control_.rateSeekTarget_ || !playing) {
-            const double timeline =
-                control_.rateSeekTarget_ ? double(*control_.rateSeekTarget_) : seed.clock.timeline;
+        if (control().rateSeekTarget_ || !playing) {
+            const double timeline = control().rateSeekTarget_ ? double(*control().rateSeekTarget_)
+                                                              : seed.clock.timeline;
             result = detail::prepareRateSources(p, handDevice, timeline, &loop);
             p.rateOrigin = handDevice - handStream;
         } else {
@@ -352,12 +353,13 @@ Status Engine::prepareRatePlan(detail::Plan& p) {
                 result = detail::configureRateTransition(p, previous, old, handDevice);
                 const auto elapsed =
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
-                control_.ratePreparationSeconds_ =
-                    std::max(elapsed, control_.ratePreparationSeconds_ * .9);
+                control().ratePreparationSeconds_ =
+                    std::max(elapsed, control().ratePreparationSeconds_ * .9);
                 if (!result) break;
                 std::int64_t reached = frontier();
-                if (control_.lateAttemptsForTests_ > 0) {  // as if the renderer had passed the hand
-                    --control_.lateAttemptsForTests_;
+                if (control().lateAttemptsForTests_ >
+                    0) {  // as if the renderer had passed the hand
+                    --control().lateAttemptsForTests_;
                     reached = std::max(reached, handStream - granularity);
                 }
                 if (reached + granularity < handStream) break;
@@ -366,7 +368,7 @@ Status Engine::prepareRatePlan(detail::Plan& p) {
                 // predict farther ahead and prepare again while old audio runs.
                 const auto lead =
                     static_cast<std::int64_t>(
-                        std::ceil((control_.backend_->ownsThread() ? elapsed : 0) * p.rate * 2)) +
+                        std::ceil((control().backend_->ownsThread() ? elapsed : 0) * p.rate * 2)) +
                     2 * granularity + 128;
                 const auto oldHand = handStream;
                 handStream = (std::max(frontier(), reached) + lead + 63) / 64 * 64;

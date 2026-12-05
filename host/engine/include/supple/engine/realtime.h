@@ -34,6 +34,7 @@
 #include "supple/audio/audio_file.h"
 #include "supple/base/handoff.h"
 #include "supple/base/main_thread_wake.h"
+#include "supple/base/rt.h"
 #include "supple/base/spsc.h"
 #include "supple/base/thread.h"
 #include "supple/engine/midi_ports.h"
@@ -52,6 +53,15 @@ class LiveWorkers;
 class Recorder;
 class HardwareMidiRuntime;
 }  // namespace detail
+
+// ADR-0107: Engine checks, in Debug builds without RealtimeSanitizer, that
+// each group of its state is touched only by the thread that owns it
+// (Engine::checkOwner). Release and rtsan builds compile the checks out.
+#if !defined(NDEBUG) && !defined(SUPPLE_RTSAN_ENABLED)
+#define SUPPLE_ENGINE_OWNER_CHECKS 1
+#else
+#define SUPPLE_ENGINE_OWNER_CHECKS 0
+#endif
 
 // The executors (ADR-0107): which one runs a plan, the nodes it runs, and
 // the two sides of the launch exchange. Here rather than in plan.h, which
@@ -705,7 +715,7 @@ class Engine {
     Status start(Backend& backend, const BackendConfig& config);
     // Stops processing on every instance (on the audio thread), then the backend.
     void stop();
-    bool running() const { return control_.backend_ != nullptr; }
+    bool running() const { return control().backend_ != nullptr; }
 
     // Compiles `session` and hands the plan to the audio thread. A session
     // that differs from the last one only in strip, send and VCA levels and
@@ -717,28 +727,28 @@ class Engine {
     // it up), it never played: the engine goes back to the session it plays,
     // and this returns that failure, once. Main thread.
     std::optional<Error> takeUnplayedEdit() {
-        return std::exchange(control_.unplayedEdit_, std::nullopt);
+        return std::exchange(control().unplayedEdit_, std::nullopt);
     }
     // The session the engine plays or, while an edit is deferred, will play.
-    const std::shared_ptr<const model::Session>& latestSession() const { return control_.latest_; }
+    const std::shared_ptr<const model::Session>& latestSession() const { return control().latest_; }
     // Automation writing (ADR-0061): the volume/pan targets a write pass
     // holds at their static value instead of their envelope. Returns true
     // when releasing a hold needs a load() of the current session to restore
     // the envelope's curve; otherwise `apply` publishes the holds to the
     // running plan (false: a load() follows, and takes them).
     bool setWriteHolds(std::vector<model::EnvTarget> holds, bool apply = true);
-    const std::vector<model::EnvTarget>& writeHolds() const { return control_.writeHolds_; }
+    const std::vector<model::EnvTarget>& writeHolds() const { return control().writeHolds_; }
     // Edits load() applied to the running plan without compiling (ADR-0060).
-    std::uint64_t mixEdits() const { return control_.mixEdits_; }  // main thread
+    std::uint64_t mixEdits() const { return control().mixEdits_; }  // main thread
     // Main thread: the plans verifyPlans compiled twice and found equal.
-    std::uint64_t verifiedPlans() const { return control_.verifiedPlans_; }
+    std::uint64_t verifiedPlans() const { return control().verifiedPlans_; }
     // Buffers compiles took from retired plans, and allocated anew (with
     // recycleBuffers; main thread).
     std::uint64_t buffersReused() const;
     std::uint64_t buffersMade() const;
     // Patch-only FX edits load() applied to the instances without compiling
     // (ADR-0092).
-    std::uint64_t patchEdits() const { return control_.patchEdits_; }  // main thread
+    std::uint64_t patchEdits() const { return control().patchEdits_; }  // main thread
     void play();
     void pause();  // stops the transport; plugin state is reset (no hanging notes)
     void seek(double seconds);
@@ -778,7 +788,7 @@ class Engine {
     static constexpr std::size_t kControlRing = 1024;
     // The backend's MIDI input ports (ADR-0016); empty when stopped.
     std::vector<std::string> midiPorts() const {
-        return control_.backend_ ? control_.backend_->midiPorts() : std::vector<std::string>{};
+        return control().backend_ ? control().backend_->midiPorts() : std::vector<std::string>{};
     }
     TransportState transport() const;
     // Main thread: the master playrate as heard. Stopped, nothing is heard,
@@ -792,13 +802,13 @@ class Engine {
     // (a sync plan has every node live, and the rate path on with pitch
     // preserved when it chases).
     Status setSync(const SyncConfig& config);
-    const SyncConfig& syncConfig() const { return control_.syncConfig_; }
+    const SyncConfig& syncConfig() const { return control().syncConfig_; }
     // What the callback last reported; the default while stopped or off.
     SyncStatus syncStatus() const;
     // The chase scale: the live playrate is the saved rate times it, through
     // the scalar control path (ADR-0046) on a sync plan. Never saved.
     void setSyncRate(double scale);
-    double syncRate() const { return control_.syncScale_; }
+    double syncRate() const { return control().syncScale_; }
     // MIDI clock and MTC output (ADR-0073): messages written to, and refused
     // by, each Backend::midiOutputPorts() index since start.
     std::uint64_t syncOutputSent(std::size_t port) const {
@@ -812,12 +822,12 @@ class Engine {
                    : 0;
     }
     std::vector<std::string> midiOutputPorts() const {
-        return control_.backend_ ? control_.backend_->midiOutputPorts()
-                                 : std::vector<std::string>{};
+        return control().backend_ ? control().backend_->midiOutputPorts()
+                                  : std::vector<std::string>{};
     }
     std::vector<std::int64_t> midiOutputLatency() const {
-        return control_.backend_ ? control_.backend_->midiOutputLatency()
-                                 : std::vector<std::int64_t>{};
+        return control().backend_ ? control().backend_->midiOutputLatency()
+                                  : std::vector<std::int64_t>{};
     }
     // Main thread: waits (bounded) until the renderer has acted on every
     // transport request, so transport() reports the new state. With the
@@ -875,14 +885,14 @@ class Engine {
     // Main thread: masters recording their output (ADR-0057), for the plans
     // the next load() builds. Their record taps stay while they are listed.
     void setRecordingMasters(std::vector<RecordingMaster> masters) {
-        control_.recordingMasters_ = std::move(masters);
+        control().recordingMasters_ = std::move(masters);
     }
     Status startRecording(std::vector<RecordTarget> targets, RecordedPunch punch = {});
     Status setRecordingPunch(RecordedPunch punch);  // model thread only, never the callback
     // Also retrieves takes finalized by stop(), once, after the device stopped.
     Result<std::vector<RecordedTake>> stopRecording();
     std::vector<RecordingError> takeRecordingErrors();
-    bool recording() const { return control_.recorderOwned_ != nullptr; }
+    bool recording() const { return control().recorderOwned_ != nullptr; }
     // Tests: while held, the renderer renders nothing. Wait for its
     // acknowledgement before driving a manual backend into an underrun.
     void holdRenderer(bool hold) {
@@ -914,7 +924,7 @@ class Engine {
     struct Scheduling {
         ThreadPolicy callback, live, renderer, background;
     };
-    const Scheduling& scheduling() const { return control_.scheduling_; }
+    const Scheduling& scheduling() const { return control().scheduling_; }
 
     // Main thread, regularly: frees retired plans; once the newest plan is
     // live, destroys instances whose fx left the session.
@@ -929,7 +939,7 @@ class Engine {
     // Main-thread watermark for deferring anticipative output recording.
     std::int64_t playedStream(std::uint64_t epoch) const;
     std::optional<RackLatencyInfo> rackLatencies(model::Id rack, std::uint64_t version) const;
-    std::uint64_t planGeneration() const { return control_.publishedGen_; }  // main thread
+    std::uint64_t planGeneration() const { return control().publishedGen_; }  // main thread
     // Moves by two with each patch-only edit (ADR-0092): plug-in outputs that
     // carry another value were produced before it. Main thread.
     std::uint64_t patchSequence() const {
@@ -938,9 +948,9 @@ class Engine {
     // Main thread (ADR-0086): the last plan load() published has the device
     // callback process a bridged plug-in (one on a live node, or any with
     // the in-callback executor). False when stopped.
-    bool bridgedLive() const { return control_.bridgedLive_; }
+    bool bridgedLive() const { return control().bridgedLive_; }
     std::uint64_t pluginOutputDrops() const {
-        return shared_.outputs.outputDrops_.load() + control_.idleOutputDrops_;
+        return shared_.outputs.outputDrops_.load() + control().idleOutputDrops_;
     }
     // Modulation events that waited past their grid point for room (a full
     // block or a bridged block's cut, ADR-0096): cumulative, any thread.
@@ -985,7 +995,7 @@ class Engine {
     // Main thread: the launches applied since the engine started, in order
     // of epoch and running frame (service() collects them), and the pending
     // ones.
-    const std::vector<LaunchLogEntry>& launchLog() const { return control_.launchLog_; }
+    const std::vector<LaunchLogEntry>& launchLog() const { return control().launchLog_; }
     struct LaunchPending {
         LaunchRequest request;
         LaunchPlaced placed;
@@ -1096,21 +1106,21 @@ class Engine {
     // Main thread: the running capture, else the last one; none before the
     // first. Collects the executors' acknowledgements first.
     std::optional<LaunchCapture> launchCapture();
-    bool launchCapturing() const { return control_.capture_.on; }  // main thread
+    bool launchCapturing() const { return control().capture_.on; }  // main thread
     // Main thread: this engine has lost a launch ack (a full ring), so the
     // launch log, and launch.state's tracks, may miss a launch that was
     // heard; sticky for the engine's life (round 178 F4).
     bool launchesUnlogged() const {
-        return control_.launchAcksLost_ || !control_.launchAckDropsWaiting_.empty() ||
+        return control().launchAcksLost_ || !control().launchAckDropsWaiting_.empty() ||
                shared_.launch.launchAckDropsUnknown_.load(std::memory_order_relaxed) !=
-                   control_.launchAckDropsUnknownSeen_;
+                   control().launchAckDropsUnknownSeen_;
     }
     // Main thread: launch.commit wrote the capture in `version`
     // (EngineApp's captureUncommitted, the stop's warning).
-    void markCaptureCommitted(std::uint64_t version) { control_.capture_.committedIn = version; }
+    void markCaptureCommitted(std::uint64_t version) { control().capture_.committedIn = version; }
     // Main thread: a running capture waits for a quantized end's boundary
     // (launch.state's capture_ends), whoever asked for it.
-    bool launchCaptureEnding() const { return control_.capture_.on && control_.capture_.ending; }
+    bool launchCaptureEnding() const { return control().capture_.on && control().capture_.ending; }
 
     std::uint32_t outputLatency() const;
     void setMidiPreferences(MidiPortPreferences inputs, MidiPortPreferences outputs);
@@ -1119,7 +1129,7 @@ class Engine {
     // Owner thread: the shared audio lead (routed notes, clock, SPP and MTC)
     // with one port's offset at a candidate value.
     std::uint32_t midiLeadForOffset(std::size_t port, double offsetMs) const;
-    const std::vector<std::string>& warnings() const { return control_.warnings_; }
+    const std::vector<std::string>& warnings() const { return control().warnings_; }
 
     // --- meters (P5.3c, engine.md §2.3) --------------------------------------------
     // The bank the GUI's meters read. Created with the backend and kept across
@@ -1200,7 +1210,7 @@ class Engine {
                      std::uint32_t k) const SUPPLE_RT;
     // `out` advanced by `by` frames, every device channel.
     std::array<float*, 64> advanced(float* const* out, std::uint32_t by) const SUPPLE_RT;
-    bool wantNow() const SUPPLE_RT { return callback_.want_ && !callback_.countHold_; }
+    bool wantNow() const SUPPLE_RT { return callback().want_ && !callback().countHold_; }
     std::uint32_t liveRender(const float* const* in, float* const* out, std::uint32_t frames,
                              std::uint32_t offset) SUPPLE_RT;
     // `continuous`: adopted exactly at its handoff while playing, in its
@@ -1418,10 +1428,11 @@ class Engine {
                        const detail::Plan& next, bool carried, std::uint64_t epoch,
                        std::int64_t stream) SUPPLE_RT;
     // The callback skipping `skipped` (an old-epoch rate plan, never
-    // adopted): a node rendered in livePlan_ that it runs live, for the
-    // first time since the adoption, is acked there whatever the renderer
-    // carried (nobody plays a skipped plan's live region), and marked
-    // (Node::skipLive) so that nothing more is acked for it.
+    // adopted): a node rendered in the live region's plan (exec(Live)) that
+    // it runs live, for the first time since the adoption, is acked there
+    // whatever the renderer carried (nobody plays a skipped plan's live
+    // region), and marked (Node::skipLive) so that nothing more is acked for
+    // it.
     void ackSkipped(detail::Plan& skipped) SUPPLE_RT;
     void ackReturns(detail::Plan& next, NodeClass cls, Side side, std::uint64_t epoch,
                     std::int64_t stream) SUPPLE_RT;
@@ -1715,7 +1726,7 @@ class Engine {
     std::int64_t unitySongBase(const LaunchClock& clock) const;
 
     // The capacity the executors' instance lists are preallocated with
-    // (processing_, liveProcessing_): they never grow on the audio path.
+    // (ExecutorState::processing_): they never grow on the audio path.
     static constexpr std::size_t kMaxInstances = 4096;
     void wakeRenderer() SUPPLE_RT;
     void wakeRendererConsumed() SUPPLE_RT;
@@ -1793,20 +1804,10 @@ class Engine {
         // the slots and deciding them, as a main thread preempted there.
         void (*launchCommitForTests_)(void*) = nullptr;
         void* launchCommitContext_ = nullptr;
-        // Tests only (EngineTestAccess): runs in the in-callback executor's cycle
-        // right after it takes a new epoch, as a main thread acting during that
-        // cycle (the hook disables RealtimeSanitizer itself).
-        void (*epochTakenForTests_)(void*) = nullptr;
-        void* epochTakenContext_ = nullptr;
         // Tests only (EngineTestAccess): this many of the next prepareRatePlan
         // attempts are late, as if the renderer had passed their hand, so they
         // prepare again (the third fails, and a recovery seek follows).
         int lateAttemptsForTests_ = 0;
-        // Tests: the renderer's launch acks are dropped as by a full ring.
-        std::atomic<bool> dropRendererAcksForTests_{false};
-        // The renderer's leave of an epoch acts as when its wait for the callback
-        // timed out (round 201 F2), without a clock.
-        std::atomic<bool> rendererLeaveLateForTests_{false};
         bool bridgedLive_ = false;  // main thread (bridgedLive())
         // The session the engine plays: the newest published plan's, or a mix or
         // scalar edit of it. A playrate-deferred edit sets it before any plan
@@ -2187,6 +2188,23 @@ class Engine {
             std::atomic<bool> rendererQuit_{false};
         };
         Shutdown shutdown;
+
+        // Test hooks the executors read (EngineTestAccess), set by the tests'
+        // thread: the atomics at any time, the hook and its context between
+        // a manual backend's cycles.
+        struct TestHooks {
+            // Runs in the in-callback executor's cycle right after it takes a
+            // new epoch, as a main thread acting during that cycle (the hook
+            // disables RealtimeSanitizer itself).
+            void (*epochTakenForTests_)(void*) = nullptr;
+            void* epochTakenContext_ = nullptr;
+            // The renderer's launch acks are dropped as by a full ring.
+            std::atomic<bool> dropRendererAcksForTests_{false};
+            // The renderer's leave of an epoch acts as when its wait for the
+            // callback timed out (round 201 F2), without a clock.
+            std::atomic<bool> rendererLeaveLateForTests_{false};
+        };
+        TestHooks testHooks;
     };
     Shared shared_;
 
@@ -2239,40 +2257,109 @@ class Engine {
     };
     RendererState render_;
 
-    // The executors' own: each executor's plan, the instances it processes
-    // (preallocated, kMaxInstances), position, stream and loop. ADR-0107
-    // step 3 splits these into one ExecutorState per executor; until then,
-    // ownership of the first six depends on the mode.
-    //
-    // The executor that runs the whole plan: the device callback in-callback,
-    // the renderer when anticipative (cycle() returns before the in-callback
-    // path whenever ring_ is set), pos_ then being the render position. The
-    // previous plan is handed back to the main thread the moment a new one is
-    // acquired, so the executor keeps its own list of the instances it
-    // processes. seekSeen_/xportSeen_ are plain, and for that reason the
-    // in-callback transport path runs in one mode only: the audio thread's
-    // cycle() when the engine is not anticipative, the renderer via
-    // relocate() when it is. If a future change lets both run in one engine,
-    // these two become atomics.
-    std::uint64_t seekSeen_ = 0;
-    detail::Plan* plan_ = nullptr;
-    std::vector<host::Instance*> processing_;
-    bool playing_ = false;
-    std::int64_t pos_ = 0;
-    // The renderer's (renderer thread).
-    std::int64_t epochStartLocal_ = 0;  // renderer
-    std::int64_t streamLocal_ = 0;      // renderer: frames rendered in the epoch
-    LoopRange loopR_;                   // renderer: the loop of its epoch
-    std::uint64_t xportSeen_ = ~0ull;   // as seekSeen_: one executor at a time
-    // The live region (anticipative, split plans; device thread): the
-    // callback's share, its plan and the live instances it owns, and where it
-    // plays live nodes.
-    detail::Plan* livePlan_ = nullptr;
-    std::vector<host::Instance*> liveProcessing_;
-    std::int64_t livePos_ = 0;
-    std::int64_t liveStream_ = 0;  // frames the live nodes played in rtEpoch_
-    bool liveReady_ = false;       // livePos_ is valid for rtEpoch_
-    bool liveEntered_ = false;     // the next placement continues the renderer's nodes
+    // The executors' own (ADR-0107): one ExecutorState per executor, each
+    // touched by one thread while the engine runs. exec(Executor::Callback)
+    // and exec(Executor::Live) are the device callback's, exec(Renderer) the
+    // renderer's. The mode is fixed at construction, so an engine uses
+    // Callback alone (in-callback) or Renderer and Live (anticipative); the
+    // others stay empty. Before start() and once stop() has stopped the
+    // threads, the main thread sets them up and clears them.
+    struct ExecutorState {
+        // The plan it runs. The previous plan is handed back to the main
+        // thread the moment a new one is acquired, so the executor keeps its
+        // own list of the instances it processes (preallocated,
+        // kMaxInstances). The list's address is the executor's owner tag on
+        // instances and rack modules.
+        detail::Plan* plan_ = nullptr;
+        std::vector<host::Instance*> processing_;
+        std::int64_t pos_ = 0;  // where it plays (the renderer: where it renders)
+        bool playing_ = false;  // Callback, Renderer: the transport it acts on
+        // Callback, Renderer: the seek sequence acted on (the in-callback
+        // transport path, and the renderer's relocate()).
+        std::uint64_t seekSeen_ = 0;
+        std::uint64_t xportSeen_ = ~0ull;  // Callback: the transport sequence read
+        // Renderer: frames rendered in its epoch; Live: frames the live nodes
+        // played in the callback's epoch (CallbackState::rtEpoch_).
+        std::int64_t stream_ = 0;
+        std::int64_t epochStart_ = 0;  // Renderer: its epoch's start
+        LoopRange loop_;               // Renderer: the loop of its epoch
+        bool ready_ = false;           // Live: pos_ is valid for rtEpoch_
+        bool entered_ = false;         // Live: the next placement continues the renderer's nodes
+    };
+    std::array<ExecutorState, 3> exec_;  // by Executor; through exec()
+
+    // Debug owner-thread checks (ADR-0107). Engine code reaches the
+    // thread-owned groups through control(), callback(), render() and exec(),
+    // which check the calling thread when SUPPLE_ENGINE_OWNER_CHECKS is set
+    // and are plain member reads otherwise:
+    // - ControlState: any thread but an executor's (one inside cycle(), the
+    //   renderer).
+    // - CallbackState, exec(Callback), exec(Live): the thread inside cycle()
+    //   (a manual backend's is the test's), or any thread while no backend may
+    //   call it (before start() starts the backend, once stop() stopped it).
+    // - RendererState, exec(Renderer): the renderer thread, or any thread
+    //   while it does not run (before start() creates it, once stop() joined).
+    // owners_ is what they check against, written only by checking builds and
+    // present in all, so that Engine's layout does not depend on NDEBUG. Its
+    // accesses are relaxed: they order nothing, so ThreadSanitizer still sees
+    // every unsynchronized access. EngineTestAccess reads members directly,
+    // unchecked.
+    enum class Owner : std::uint8_t { Control, Callback, Renderer };
+    struct OwnerThreads {
+        std::atomic<std::thread::id> cycle{};     // the thread inside cycle(), if any
+        std::atomic<std::thread::id> renderer{};  // the renderer, created to joined
+        std::atomic<bool> callbackLive{false};    // the backend may call cycle()
+    };
+    OwnerThreads owners_;
+#if SUPPLE_ENGINE_OWNER_CHECKS
+    void checkOwner(Owner owner) const noexcept;  // aborts, naming the group
+    // cycle()'s: the calling thread is the callback's for its duration.
+    struct CycleOwner {
+        explicit CycleOwner(OwnerThreads& owners) noexcept;
+        ~CycleOwner();
+        CycleOwner(const CycleOwner&) = delete;
+        CycleOwner& operator=(const CycleOwner&) = delete;
+        OwnerThreads& owners;
+        std::thread::id previous;
+    };
+#else
+    static void checkOwner(Owner) noexcept {}
+#endif
+    static constexpr Owner ownerOf(Executor x) noexcept {
+        return x == Executor::Renderer ? Owner::Renderer : Owner::Callback;
+    }
+    ExecutorState& exec(Executor x) noexcept {
+        checkOwner(ownerOf(x));
+        return exec_[static_cast<std::size_t>(x)];
+    }
+    const ExecutorState& exec(Executor x) const noexcept {
+        checkOwner(ownerOf(x));
+        return exec_[static_cast<std::size_t>(x)];
+    }
+    ControlState& control() noexcept {
+        checkOwner(Owner::Control);
+        return control_;
+    }
+    const ControlState& control() const noexcept {
+        checkOwner(Owner::Control);
+        return control_;
+    }
+    CallbackState& callback() noexcept {
+        checkOwner(Owner::Callback);
+        return callback_;
+    }
+    const CallbackState& callback() const noexcept {
+        checkOwner(Owner::Callback);
+        return callback_;
+    }
+    RendererState& render() noexcept {
+        checkOwner(Owner::Renderer);
+        return render_;
+    }
+    const RendererState& render() const noexcept {
+        checkOwner(Owner::Renderer);
+        return render_;
+    }
 
     // Written by start() before the backend runs (and cleared by stop() once it
     // has stopped), read only in between; config_ and deviceRate_ as noted.
@@ -2298,7 +2385,9 @@ class Engine {
         // that depends on the rate (a plan, a sync runtime, a count-in) runs
         // before the granted rate is stored.
         std::atomic<double> deviceRate_{48000.0};
-        Backend* midiSource_ = nullptr;  // the backend, for the callback: set before it starts
+        // The backend, for the executors (the callback's MIDI, the renderer's
+        // ownsThread()): set before it starts.
+        Backend* midiSource_ = nullptr;
     };
     StartConstants start_;
 };

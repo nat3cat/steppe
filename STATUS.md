@@ -183,11 +183,12 @@ WASAPI/ASIO/WinMM, Win32).
 - **Platform & release**: Physical audio/MIDI hardware trials on macOS and
   Windows; package `resolve-crash` and release-symbol archives; add ASan leg to
   native CI; speed up `plugin.export.source` on Windows.
-- **Executor lifecycle** (ADR-0107, proposed; steps 1–2 done: typed
-  executor classes, `Engine` state grouped by thread): one adoption and
-  epoch-leave routine for the in-callback, renderer and live executors, and
-  one `ExecutorState` each. Today the renderer resets its plug-ins twice on a
-  pause (the in-callback executor once).
+- **Executor lifecycle** (ADR-0107, proposed; steps 1–3 done: typed
+  executor classes, `Engine` state grouped by thread, one `ExecutorState`
+  per executor with debug owner-thread checks): one adoption and epoch-leave
+  routine for the in-callback, renderer and live executors. Today the
+  renderer resets its plug-ins twice on a pause (the in-callback executor
+  once).
 - **Tracked minor items**: `file.*` and `audio.*` command families; X11 plugin
   embedding probe flake; "accept newer minors" for preferences; command error
   declarations audit; `began_mid_run` post-capture crossfade edge case and

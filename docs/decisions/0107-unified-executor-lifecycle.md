@@ -1,8 +1,8 @@
 # ADR-0107: One executor lifecycle, typed executors, Engine state by thread
 
-**Status:** Proposed, 2026-12-05, for review. Steps 1 (typed executors) and
-2 (Engine state grouped by owner) are implemented; the later steps are not
-yet. Today's behaviour is pinned by characterization tests in
+**Status:** Proposed, 2026-12-05, for review. Steps 1 (typed executors),
+2 (Engine state grouped by owner) and 3 (`ExecutorState` ×3, debug
+owner-thread checks) are implemented; the later steps are not yet. Today's behaviour is pinned by characterization tests in
 `host/engine/tests/test_realtime_threaded.cpp`. Builds on ADR-0012
 (anticipation), ADR-0014 (live nodes, the split plan), ADR-0024 (live
 helpers), ADR-0028 (renderer waits) and ADR-0097 (epoch leaves, heard ends).
@@ -157,13 +157,18 @@ executor, no wall-clock pass/fail):
      `rateReseekServiced_`, …), the launch log and its judges
      (`launchLog_`, `launchMeta_`, `returnKeys_`, `judgedEnds_`, …), audition
      ownership, sync runtimes, recording bookkeeping, every `*Seen_` that
-     `service()` compares, the test hooks.
+     `service()` compares, the test hooks only it runs (those an executor
+     reads are `Shared`).
    - `ExecutorState`, one per executor, each touched by one thread for the
-     engine's life: plan, owned instances, rack modules, position, stream,
-     epoch, `seekSeen`, loop, `playing`. `exec(Executor::Callback)` and
+     engine's life: plan, owned instances (whose address is its owner tag on
+     instances and rack modules), position, stream, epoch start,
+     `seekSeen`, `xportSeen`, loop, `playing`, and the live region's
+     ready/entered flags. `exec(Executor::Callback)` and
      `exec(Executor::Live)` live on the device thread, `exec(Renderer)` on
-     the renderer. This ends the mode-dependent ownership of `plan_`,
-     `processing_`, `playing_`, `pos_` and `seekSeen_`.
+     the renderer; the epoch the device thread plays (`rtEpoch_`) and its
+     loop stay in `CallbackState`, shared by its two executors. This ends
+     the mode-dependent ownership of `plan_`, `processing_`, `playing_`,
+     `pos_` and `seekSeen_`.
    - `CallbackState` (device thread, beyond its executors): `rtOffset_`,
      `rtPrimed_`, `classBase_`, sync runtime and device frame, audition
      playback, click and count-in state, `outputWakeSeen_`, `deviceMidi_`.
@@ -179,8 +184,20 @@ executor, no wall-clock pass/fail):
      (`rtStream_`, `rtPosEpoch_`, `rtPos_`, `rtEpochSeen_`, timeline and
      rate clock words, `reportedPos_`, `reportedPlaying_`, `cycles_`,
      `cycleSeq_`, `heardEnds_`); launch exchange (slots, ack rings, drop
-     rings, horizons); outputs and meters; counters (`processErrors_`,
-     `misses_`, bridge lateness); shutdown flags.
+     rings, horizons); the test hooks an executor reads; outputs and
+     meters; counters (`processErrors_`, `misses_`, bridge lateness);
+     shutdown flags.
+
+   In Debug builds without RealtimeSanitizer (`SUPPLE_ENGINE_OWNER_CHECKS`)
+   engine code reaches `ControlState`, `CallbackState`, `RendererState` and
+   the `ExecutorState`s through accessors (`control()`, `callback()`,
+   `render()`, `exec()`) that abort, naming the group, when the calling
+   thread does not own it: `ControlState` on an executor's thread (inside
+   `cycle()`, or the renderer); the device thread's groups outside
+   `cycle()` while a backend may call it (`start()` to `stop()`); the
+   renderer's on another thread while the renderer runs. Release and rtsan
+   builds compile the checks out. A test hook that acts as the main thread
+   during a cycle runs with the cycle's claim lifted.
 3. **One adoption routine.** `adopt(ExecutorState&, Plan* next,
    AdoptArgs)`, the same on all three, in one order: (a) carry from the old
    plan for this `NodeClass` (live notes where the executor hears the

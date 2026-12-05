@@ -22,17 +22,17 @@ namespace supple::engine {
 
 Status Engine::setRecordingPunch(RecordedPunch punch) {
     SUPPLE_TRY(detail::validateRecordingPunch(punch));
-    return control_.recorderOwned_ ? control_.recorderOwned_->setPunch(punch) : okStatus();
+    return control().recorderOwned_ ? control().recorderOwned_->setPunch(punch) : okStatus();
 }
 
 Status Engine::startRecording(std::vector<RecordTarget> targets, RecordedPunch punch) {
-    if (!control_.backend_)
+    if (!control().backend_)
         return Error("engine.stopped", "start the engine first", {},
                      "call engine.start with a valid backend before loading or recording");
-    if (control_.recorderOwned_)
+    if (control().recorderOwned_)
         return Error("record.running", "already recording", {},
                      "stop the current recording with transport.stop before starting another");
-    if (control_.latest_) SUPPLE_TRY(model::validateRecordingPlayrate(*control_.latest_));
+    if (control().latest_) SUPPLE_TRY(model::validateRecordingPlayrate(*control().latest_));
     SUPPLE_TRY(detail::validateRecordingPunch(punch));
     // While slaved the chase rate stays close to 1 and is not part of the
     // project: recording goes ahead (ADR-0071). Only the saved rate counts.
@@ -43,7 +43,7 @@ Status Engine::startRecording(std::vector<RecordTarget> targets, RecordedPunch p
             SUPPLE_TRY(prepareSeek(transport().seconds));
             // Recording starts from where the renderer was placed: never from
             // a position it has not taken.
-            if (control_.backend_->ownsThread()) SUPPLE_TRY(awaitTransport());
+            if (control().backend_->ownsThread()) SUPPLE_TRY(awaitTransport());
         } else {
             const auto heard = readRateClock();
             const auto state =
@@ -51,7 +51,7 @@ Status Engine::startRecording(std::vector<RecordTarget> targets, RecordedPunch p
                     heard[0], heard[1], heard[2], heard[3], heard[4], heard[5]});
             bool unsafe = state.scalar != 1 || state.target != 1 || effectivePlayrate() != 1;
             const auto heardStream = std::bit_cast<std::int64_t>(heard[7]);
-            for (const auto& pending : control_.plans_) {
+            for (const auto& pending : control().plans_) {
                 if (pending->generation < heard[9]) continue;
                 unsafe |= pending->masterPlayrate.rate != 1 ||
                           std::any_of(pending->rateEnvelope.points.begin(),
@@ -113,7 +113,7 @@ Status Engine::startRecording(std::vector<RecordTarget> targets, RecordedPunch p
                          "/track", "arm a master (track.list, type master) and record again");
         t.outputShift = node->itemShift;
     }
-    const BackendStatus b = control_.backend_->status();
+    const BackendStatus b = control().backend_->status();
     const std::int64_t latency =
         static_cast<std::int64_t>(outputLatency()) + b.outputLatency + b.inputLatency;
     auto rec = std::make_unique<detail::Recorder>(std::move(targets), start_.config_.sampleRate,
@@ -122,14 +122,14 @@ Status Engine::startRecording(std::vector<RecordTarget> targets, RecordedPunch p
     rec->setDriftTolerant(slaved && slaved->syncRate);
     rec->setLoop(readLoop());  // for the MIDI journals (ADR-0080)
     SUPPLE_TRY(rec->open());
-    control_.recorderOwned_ = std::move(rec);
-    shared_.recording.recorder_.store(control_.recorderOwned_.get(), std::memory_order_release);
+    control().recorderOwned_ = std::move(rec);
+    shared_.recording.recorder_.store(control().recorderOwned_.get(), std::memory_order_release);
     return okStatus();
 }
 
 Result<std::vector<RecordedTake>> Engine::stopRecording() {
-    if (!control_.recorderOwned_) {
-        if (!control_.stoppedTakes_.empty()) return std::exchange(control_.stoppedTakes_, {});
+    if (!control().recorderOwned_) {
+        if (!control().stoppedTakes_.empty()) return std::exchange(control().stoppedTakes_, {});
         return Error(
             "record.stopped", "not recording", {},
             "start recording with transport.record after arming a track and assigning its input");
@@ -148,15 +148,15 @@ Result<std::vector<RecordedTake>> Engine::stopRecording() {
                          "the audio callback has not returned for 2 s; the recording is kept", {},
                          "stop again, or stop the engine (the files stay recoverable)");
     }
-    auto takes = control_.recorderOwned_->finish(readLoop());
-    control_.recorderOwned_.reset();
-    for (auto& take : takes) control_.stoppedTakes_.push_back(std::move(take));
-    return std::exchange(control_.stoppedTakes_, {});
+    auto takes = control().recorderOwned_->finish(readLoop());
+    control().recorderOwned_.reset();
+    for (auto& take : takes) control().stoppedTakes_.push_back(std::move(take));
+    return std::exchange(control().stoppedTakes_, {});
 }
 
 std::vector<RecordingError> Engine::takeRecordingErrors() {
-    return control_.recorderOwned_ ? control_.recorderOwned_->takeErrors()
-                                   : std::vector<RecordingError>{};
+    return control().recorderOwned_ ? control().recorderOwned_->takeErrors()
+                                    : std::vector<RecordingError>{};
 }
 
 }  // namespace supple::engine

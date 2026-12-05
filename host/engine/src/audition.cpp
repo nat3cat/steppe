@@ -14,9 +14,9 @@ namespace supple::engine {
 std::uint64_t Engine::audition(std::shared_ptr<const AuditionVoice> voice) {
     auto request = std::make_unique<AuditionRequest>();
     if (voice && voice->frames() > 0) request->voice = std::move(voice);
-    request->serial = ++control_.auditionSerial_;
+    request->serial = ++control().auditionSerial_;
     const AuditionRequest* published = request.get();
-    control_.auditionOwned_.push_back(std::move(request));
+    control().auditionOwned_.push_back(std::move(request));
     shared_.audition.auditionNext_.store(published, std::memory_order_release);
     reclaimAuditions();
     return published->voice ? published->serial : 0;
@@ -35,39 +35,39 @@ void Engine::reclaimAuditions() {
     // Every request below the smallest serial the callback may still read,
     // except the newest (published, perhaps not yet seen).
     const std::uint64_t keep = shared_.audition.auditionKeep_.load(std::memory_order_acquire);
-    while (control_.auditionOwned_.size() > 1 && control_.auditionOwned_.front()->serial < keep)
-        control_.auditionOwned_.pop_front();
+    while (control().auditionOwned_.size() > 1 && control().auditionOwned_.front()->serial < keep)
+        control().auditionOwned_.pop_front();
 }
 
 void Engine::resetAuditions() {
     // No callback runs (before start, after stop): what was published goes.
     shared_.audition.auditionNext_.store(nullptr, std::memory_order_release);
-    callback_.auditionSeen_ = nullptr;
-    callback_.auditionPlay_ = {};
-    callback_.auditionFade_ = {};
-    callback_.auditionFadeLeft_ = 0;
+    callback().auditionSeen_ = nullptr;
+    callback().auditionPlay_ = {};
+    callback().auditionFade_ = {};
+    callback().auditionFadeLeft_ = 0;
     shared_.audition.auditionKeep_.store(0, std::memory_order_release);
     shared_.audition.auditionPlaying_.store(0, std::memory_order_release);
     shared_.audition.auditionTaken_.store(0, std::memory_order_release);
     shared_.audition.auditionPosition_.store(0, std::memory_order_relaxed);
-    control_.auditionOwned_.clear();
+    control().auditionOwned_.clear();
 }
 
 void Engine::mixAudition(float* const* out, std::uint32_t frames) SUPPLE_RT {
     if (const AuditionRequest* next =
             shared_.audition.auditionNext_.load(std::memory_order_acquire);
-        next != callback_.auditionSeen_) {
-        callback_.auditionSeen_ = next;
+        next != callback().auditionSeen_) {
+        callback().auditionSeen_ = next;
         // What plays fades out (a fade still running is cut: it is older).
-        if (callback_.auditionPlay_.voice) {
-            callback_.auditionFade_ = callback_.auditionPlay_;
+        if (callback().auditionPlay_.voice) {
+            callback().auditionFade_ = callback().auditionPlay_;
             const double rate = start_.deviceRate_.load(std::memory_order_relaxed);
-            callback_.auditionFadeLeft_ = std::max<std::uint32_t>(
+            callback().auditionFadeLeft_ = std::max<std::uint32_t>(
                 1, static_cast<std::uint32_t>(std::lround(rate * kAuditionFadeSeconds)));
-            callback_.auditionFadeFrames_ = callback_.auditionFadeLeft_;
+            callback().auditionFadeFrames_ = callback().auditionFadeLeft_;
         }
-        callback_.auditionPlay_ = {};
-        if (next && next->voice) callback_.auditionPlay_ = {next->voice.get(), 0, next->serial};
+        callback().auditionPlay_ = {};
+        if (next && next->voice) callback().auditionPlay_ = {next->voice.get(), 0, next->serial};
     }
     // The engine has fewer than two outputs only if it never started
     // (Engine::start refuses); a stopping engine is silent from here.
@@ -83,48 +83,49 @@ void Engine::mixAudition(float* const* out, std::uint32_t frames) SUPPLE_RT {
         }
         p.position += n;
     };
-    if (callback_.auditionFade_.voice) {
+    if (callback().auditionFade_.voice) {
         const std::size_t left =
-            callback_.auditionFade_.voice->frames() - callback_.auditionFade_.position;
+            callback().auditionFade_.voice->frames() - callback().auditionFade_.position;
         const auto n = static_cast<std::uint32_t>(
-            std::min<std::size_t>({frames, left, callback_.auditionFadeLeft_}));
+            std::min<std::size_t>({frames, left, callback().auditionFadeLeft_}));
         if (audible) {
-            const auto total = static_cast<float>(callback_.auditionFadeFrames_);
-            const std::uint32_t done = callback_.auditionFadeFrames_ - callback_.auditionFadeLeft_;
-            add(callback_.auditionFade_, n,
+            const auto total = static_cast<float>(callback().auditionFadeFrames_);
+            const std::uint32_t done =
+                callback().auditionFadeFrames_ - callback().auditionFadeLeft_;
+            add(callback().auditionFade_, n,
                 [&](std::uint32_t i) { return 1.0f - static_cast<float>(done + i + 1) / total; });
         }
-        callback_.auditionFadeLeft_ -= n;
-        if (callback_.auditionFadeLeft_ == 0 || n == left) callback_.auditionFade_ = {};
+        callback().auditionFadeLeft_ -= n;
+        if (callback().auditionFadeLeft_ == 0 || n == left) callback().auditionFade_ = {};
     }
     bool ended = false;
-    if (callback_.auditionPlay_.voice) {
+    if (callback().auditionPlay_.voice) {
         const std::size_t left =
-            callback_.auditionPlay_.voice->frames() - callback_.auditionPlay_.position;
+            callback().auditionPlay_.voice->frames() - callback().auditionPlay_.position;
         const auto n = static_cast<std::uint32_t>(std::min<std::size_t>(frames, left));
         if (audible)
-            add(callback_.auditionPlay_, n, [](std::uint32_t) { return 1.0f; });
+            add(callback().auditionPlay_, n, [](std::uint32_t) { return 1.0f; });
         else
-            callback_.auditionPlay_.position += n;
+            callback().auditionPlay_.position += n;
         if (n == left) {
-            callback_.auditionPlay_ = {};
+            callback().auditionPlay_ = {};
             ended = true;
         }
     }
     shared_.audition.auditionPosition_.store(
-        static_cast<std::int64_t>(callback_.auditionPlay_.position), std::memory_order_relaxed);
+        static_cast<std::int64_t>(callback().auditionPlay_.position), std::memory_order_relaxed);
     const std::uint64_t playing =
-        callback_.auditionPlay_.voice ? callback_.auditionPlay_.serial : 0;
+        callback().auditionPlay_.voice ? callback().auditionPlay_.serial : 0;
     if (shared_.audition.auditionPlaying_.load(std::memory_order_relaxed) != playing) {
         shared_.audition.auditionPlaying_.store(playing, std::memory_order_release);
         if (ended) notifyMain();
     }
-    std::uint64_t keep = callback_.auditionSeen_ ? callback_.auditionSeen_->serial : 0;
-    if (callback_.auditionPlay_.voice) keep = std::min(keep, callback_.auditionPlay_.serial);
-    if (callback_.auditionFade_.voice) keep = std::min(keep, callback_.auditionFade_.serial);
+    std::uint64_t keep = callback().auditionSeen_ ? callback().auditionSeen_->serial : 0;
+    if (callback().auditionPlay_.voice) keep = std::min(keep, callback().auditionPlay_.serial);
+    if (callback().auditionFade_.voice) keep = std::min(keep, callback().auditionFade_.serial);
     shared_.audition.auditionKeep_.store(keep, std::memory_order_release);
     shared_.audition.auditionTaken_.store(
-        callback_.auditionSeen_ ? callback_.auditionSeen_->serial : 0, std::memory_order_release);
+        callback().auditionSeen_ ? callback().auditionSeen_->serial : 0, std::memory_order_release);
 }
 
 }  // namespace supple::engine

@@ -65,7 +65,7 @@ struct EngineTestAccess {
     // Callback-only probe, after its driver's completion acknowledgement.
     static std::uint32_t wetRamp(const Engine& e, Id fx) {
         std::uint32_t remaining = 0;
-        for (const auto& node : e.plan_->nodes)
+        for (const auto& node : e.exec_[static_cast<std::size_t>(Executor::Callback)].plan_->nodes)
             detail::forEachStage(node, [&](const detail::Stage& stage) {
                 if (stage.fx == fx) remaining = stage.wetRampLeft;
             });

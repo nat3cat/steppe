@@ -22,6 +22,15 @@ namespace supple::engine {
 // A main-thread transport write stalled halfway (preempted after the odd
 // sequence store), and the executors' view of the epoch.
 struct EngineTestAccess {
+    // An executor's own state (ADR-0107), without the debug owner-thread
+    // check: the tests read it between manual cycles, before start(), or
+    // once the executor has handed it over.
+    static Engine::ExecutorState& exec(Engine& e, Executor x) {
+        return e.exec_[static_cast<std::size_t>(x)];
+    }
+    static const Engine::ExecutorState& exec(const Engine& e, Executor x) {
+        return e.exec_[static_cast<std::size_t>(x)];
+    }
     static void outputConsume(Engine& e, std::uint64_t epoch, std::int64_t stream) SUPPLE_RT {
         e.callback_.rtEpoch_ = epoch;
         e.shared_.played.rtStream_.store(stream);
@@ -66,8 +75,8 @@ struct EngineTestAccess {
         return p->rateSwitchDevice - p->rateOrigin;
     }
     static void afterEpochTaken(Engine& e, void (*hook)(void*), void* context) {
-        e.control_.epochTakenForTests_ = hook;
-        e.control_.epochTakenContext_ = context;
+        e.shared_.testHooks.epochTakenForTests_ = hook;
+        e.shared_.testHooks.epochTakenContext_ = context;
     }
     static void afterCollect(Engine& e, void (*hook)(void*), void* context) {
         e.control_.afterCollectForTests_ = hook;
@@ -180,7 +189,9 @@ struct EngineTestAccess {
     static std::uint64_t rendererEpoch(const Engine& e) {
         return e.shared_.rendered.epochDone_.load();
     }
-    static LoopRange rendererLoop(const Engine& e) { return e.loopR_; }  // after rendererEpoch
+    static LoopRange rendererLoop(const Engine& e) {
+        return exec(e, Executor::Renderer).loop_;
+    }  // after rendererEpoch
     static const detail::Plan& latestPlan(const Engine& e) {
         return *e.shared_.handoff.latestPlan_.load();
     }
@@ -212,8 +223,9 @@ struct EngineTestAccess {
     }
     // Whether the plan the callback plays is still held (manual backends).
     static bool livePlanKept(const Engine& e) {
-        return !e.livePlan_ || std::any_of(e.control_.plans_.begin(), e.control_.plans_.end(),
-                                           [&](const auto& p) { return p.get() == e.livePlan_; });
+        const detail::Plan* live = exec(e, Executor::Live).plan_;
+        return !live || std::any_of(e.control_.plans_.begin(), e.control_.plans_.end(),
+                                    [&](const auto& p) { return p.get() == live; });
     }
     // Whether every plan an executor may still be using (from the oldest
     // generation either has acknowledged) keeps all its rings.
@@ -231,8 +243,8 @@ struct EngineTestAccess {
     // the callback on the test's thread).
     static std::vector<const detail::ChunkRing*> liveRings(const Engine& e) {
         std::vector<const detail::ChunkRing*> out;
-        if (e.livePlan_)
-            for (const auto& ring : e.livePlan_->frontierRings) out.push_back(ring.get());
+        if (const detail::Plan* live = exec(e, Executor::Live).plan_)
+            for (const auto& ring : live->frontierRings) out.push_back(ring.get());
         return out;
     }
     static std::vector<const detail::ChunkRing*> planRings(const Engine& e) {
@@ -253,12 +265,15 @@ struct EngineTestAccess {
         return Engine::stoppedRenderDeadline(next, last, requested);
     }
     static auto safety(const Engine& e) { return e.rendererSafetyTimeout(); }
-    static void playing(Engine& e, bool playing) { e.playing_ = playing; }
+    static void playing(Engine& e, bool playing) {  // the renderer's
+        exec(e, Executor::Renderer).playing_ = playing;
+    }
     static void rendererState(Engine& e, detail::Plan& plan, std::int64_t stream,
                               std::int64_t ahead) {
-        e.plan_ = &plan;
-        e.playing_ = true;
-        e.streamLocal_ = stream;
+        Engine::ExecutorState& rx = exec(e, Executor::Renderer);
+        rx.plan_ = &plan;
+        rx.playing_ = true;
+        rx.stream_ = stream;
         e.start_.aheadFrames_ = ahead;
         e.start_.ring_ = std::make_unique<detail::ChunkRing>(4, 64);
     }
@@ -308,12 +323,12 @@ struct EngineTestAccess {
     // The renderer's launch acks dropped as by a full ring (ADR-0097, dated
     // 2026-11-26: judged once their switch is known to be heard).
     static void dropRendererAcks(Engine& e, bool on) {
-        e.control_.dropRendererAcksForTests_.store(on);
+        e.shared_.testHooks.dropRendererAcksForTests_.store(on);
     }
     // Released, the renderer is woken: a hold on the leave (round 209) is
     // looked at again at once, not at its safety timeout.
     static void rendererLeaveLate(Engine& e, bool on) {
-        e.control_.rendererLeaveLateForTests_.store(on);
+        e.shared_.testHooks.rendererLeaveLateForTests_.store(on);
         if (!on) {
             e.shared_.rendered.rendererLaunchHeld_.store(false);
             e.wakeRenderer();
