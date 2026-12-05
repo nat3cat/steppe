@@ -93,8 +93,9 @@ does. Notes outside A0–C8 still play, voiced as the end keys are.
 - **Width** (`width`, %, 0–150): the pair's stereo width; 0 % is mono,
   150 % wider than measured.
 - **Volume** (`volume`, dB, −48 to +12; off at the minimum). At 0 dB the
-  piano's own peaks bend softly from about −2.5 dBFS so pedalled chords
-  never clip.
+  piano's own peaks bend softly before a −6 dB output trim so pedalled
+  chords stay well clear of full scale and sit at the same level as the
+  other stock instruments.
 
 ## Recipes
 
@@ -146,5 +147,6 @@ gives a correlation of 1.
   a real piano; `duplex` adds their shimmer to every note.
 - Phasey in mono: a spaced pair's treble is barely correlated, as measured;
   lower `width` (or 0 % for mono).
-- Too quiet: a single note at velocity 100 peaks around −10 to −14 dBFS by
-  design; raise `volume` or play harder.
+- Too quiet: a single note at velocity 100 peaks around −16 to −20 dBFS by
+  design (level-matched to the other stock instruments); raise `volume` or
+  play harder.

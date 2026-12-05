@@ -139,11 +139,12 @@ above 0.45·fs are never made.
 - **Dry.** No room.
 - **Width** (mid-side, after the room), the parlor's tilt, then a soft knee
   on the piano's own peaks (nothing changes up to −3 dBFS; beyond it the
-  rare pile-up bends towards 0 dBFS), Volume, and a safety curve that
-  changes nothing up to +6 dBFS and bends beyond it towards +12 dBFS.
-- **Level.** A single note at velocity 0.8 peaks at −6 to −11 dBFS (Saloon,
-  A1 to C7); played ragtime runs at −18 to −19 dBFS RMS (loudest 400 ms
-  −14 dBFS), peaking just under 0 dBFS.
+  rare pile-up bends towards 0 dBFS), Volume with a −7 dB output trim to
+  match the other stock instruments, and a safety curve that changes
+  nothing up to +6 dBFS and bends beyond it towards +12 dBFS.
+- **Level.** A single note at velocity 0.8 peaks at −13 to −18 dBFS
+  (Saloon, A1 to C7); played ragtime runs at −25 to −26 dBFS RMS (loudest
+  400 ms −21 dBFS), peaking below −7 dBFS.
 
 ## 4. Real-time and determinism
 

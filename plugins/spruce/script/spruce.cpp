@@ -55,6 +55,7 @@ constexpr int kLines = 8;        // the room's feedback lines
 constexpr int kTaps = 12;        // its early reflections, per side
 constexpr int kUndamped = 89;    // F6: the lowest key without a damper
 constexpr double kOut = 0.21;    // a key's hardest strike at the output (its partials' energy)
+constexpr double kOutTrimDb = -6.0;  // output trim to match the other stock instruments
 constexpr double kLn10Over20 = 0.11512925464970229;
 constexpr double kChord = 0.708;  // the action's level, -3 dB, for chords as for single notes
 
@@ -1854,7 +1855,7 @@ struct Spruce : Instrument {
             const double sd = 0.5 * (l - r) * sideNow;
             l = mid + sd;
             r = mid - sd;
-            const double vol = volume.at(i) <= -48.0 ? 0.0 : dbToGain(volume.at(i));
+            const double vol = volume.at(i) <= -48.0 ? 0.0 : dbToGain(volume.at(i) + kOutTrimDb);
             l = safety(knee(l) * vol);
             r = safety(knee(r) * vol);
             if (io.channels == 1) {
@@ -1873,9 +1874,9 @@ struct Spruce : Instrument {
         harpWrite = 0;
     }
 
-    // The piano's own peaks, before Volume: nothing changes up to -2.5 dBFS,
-    // and the rare pile-up of struck chords bends smoothly towards 0 dBFS,
-    // so at Volume 0 dB the output stays below full scale.
+    // The piano's own peaks, before Volume and the -6 dB output trim: nothing
+    // changes up to -2.5 dBFS, and the rare pile-up of struck chords bends
+    // smoothly towards 0 dBFS.
     double knee(double x) const {
         const double a = abs(x);
         if (a <= 0.75) return x;

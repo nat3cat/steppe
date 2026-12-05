@@ -135,5 +135,6 @@ gives a correlation of 1.
   a real piano.
 - Thin or boxy: `space` `dry` removes the room's colour; the saloon's
   early reflections are part of the measured sound.
-- Too quiet: a single note at velocity 100 peaks around −6 to −11 dBFS by
-  design; raise `volume` or play harder.
+- Too quiet: a single note at velocity 100 peaks around −13 to −18 dBFS by
+  design (level-matched to the other stock instruments); raise `volume` or
+  play harder.

@@ -36,12 +36,13 @@ constexpr int kHalf = 44;    // phasors in each of a voice's two groups
 constexpr int kLowKey = 21;  // A0
 constexpr int kKeys = 88;    // A0..C8
 constexpr int kMaxPartial = 64;
-constexpr int kBudget = 1100;      // phasors across the voices before quiet ones are trimmed sooner
-constexpr int kHarp = 12;          // the sympathetic harp's resonators (A1..G#2)
-constexpr int kLines = 8;          // the room's feedback lines
-constexpr int kTaps = 12;          // its early reflections, per side
-constexpr double kOut = 0.15;      // a reference strike's level at the output
-constexpr double kToneBias = 6.0;  // baseline tilt (dB) baked in at Tone 0 dB
+constexpr int kBudget = 1100;  // phasors across the voices before quiet ones are trimmed sooner
+constexpr int kHarp = 12;      // the sympathetic harp's resonators (A1..G#2)
+constexpr int kLines = 8;      // the room's feedback lines
+constexpr int kTaps = 12;      // its early reflections, per side
+constexpr double kOut = 0.15;  // a reference strike's level at the output
+constexpr double kOutTrimDb = -7.0;  // output trim to match the other stock instruments
+constexpr double kToneBias = 6.0;    // baseline tilt (dB) baked in at Tone 0 dB
 constexpr double kKnockScale = 0.5;  // overall knock/thump trim (old 50% is now 100%)
 constexpr double kLn10Over20 = 0.11512925464970229;
 constexpr double kRefVelocity = 100.0;  // the measured strike, MIDI velocity
@@ -1527,7 +1528,7 @@ struct Larch : Instrument {
                 highTilt[0].clear();
                 highTilt[1].clear();
             }
-            const double vol = volume.at(i) <= -48.0 ? 0.0 : dbToGain(volume.at(i));
+            const double vol = volume.at(i) <= -48.0 ? 0.0 : dbToGain(volume.at(i) + kOutTrimDb);
             l = safety(knee(l * trim) * vol);
             r = safety(knee(r * trim) * vol);
             if (io.channels == 1) {
@@ -1547,9 +1548,9 @@ struct Larch : Instrument {
         }
     }
 
-    // The piano's own peaks, before Volume: nothing changes up to -3 dBFS,
-    // and the rare pile-up of struck chords bends smoothly towards 0 dBFS,
-    // so at Volume 0 dB the output stays below full scale.
+    // The piano's own peaks, before Volume and the -7 dB output trim: nothing
+    // changes up to -3 dBFS, and the rare pile-up of struck chords bends
+    // smoothly towards 0 dBFS.
     double knee(double x) const {
         const double a = abs(x);
         if (a <= 0.7) return x;

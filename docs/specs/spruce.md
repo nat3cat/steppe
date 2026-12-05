@@ -140,8 +140,9 @@ Partials above 0.45·fs (or 18 kHz) are never made.
   Space Decay. Wet level: Studio 0.8, Hall 1.1, Close 0.45, Dry none. Every
   delay is a power-of-2 integer ring.
 - **Width, Volume and the guards.** Mid-side width (× the lid's narrowing),
-  then Volume, then a soft knee (unchanged to −2.5 dBFS, bending toward
-  0 dBFS) and a safety ceiling (unchanged to +6 dBFS).
+  then a soft knee (unchanged to −2.5 dBFS, bending toward 0 dBFS), Volume
+  with a −6 dB output trim to match the other stock instruments, and a
+  safety ceiling (unchanged to +6 dBFS).
 
 ## 4. Real-time and determinism
 

@@ -186,7 +186,8 @@ cleared when Drive comes up from 0). At 2x, down to the session's rate (one
 sample of latency); then the amp's three bands, the cabinet (4x10:
 55 Hz high-pass, +3.5 dB at 120 Hz, −2.5 dB at 450 Hz, +3 dB at 2.2 kHz,
 5.5 kHz low-pass; 1x15: 40 Hz high-pass, +4 dB at 100 Hz, −1.5 dB at
-700 Hz, low-passes at 4.5 and 2.8 kHz), Volume and a safety limit.
+700 Hz, low-passes at 4.5 and 2.8 kHz), Volume with a −6 dB output trim to
+match the other stock instruments, and a safety limit.
 
 ## 4. Real-time and determinism
 

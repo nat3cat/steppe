@@ -58,6 +58,7 @@ constexpr double kRefRate = 96000.0;
 constexpr double kHorizontal = 0.35;  // the pickups' sense of horizontal motion
 constexpr double kCoupling = 0.0015;  // radians of polarization exchange each pass
 constexpr double kOut = 0.56;         // overall level of the pickups
+constexpr double kOutTrimDb = -6.0;   // output trim to match the other stock instruments
 constexpr double kBridgeGain = 0.87;  // the bridge pickup against the neck
 constexpr double kKnee = 0.02;        // bridge pickup: displacement where its gain steps up
 constexpr double kKneeWidth = 0.006;  // how sharply
@@ -1961,7 +1962,7 @@ struct Rowan : Instrument {
             const double volDb = volume.at(i);
             if (volDb != volNowDb) {
                 volNowDb = volDb;
-                volNow = volDb <= -48.0 ? 0.0 : dbToGain(volDb);
+                volNow = volDb <= -48.0 ? 0.0 : dbToGain(volDb + kOutTrimDb);
             }
             const double vol = volNow;
             l = safety(l * vol);
