@@ -110,11 +110,11 @@ std::int64_t quantumAt(const Plan& p, std::int64_t pos) SUPPLE_RT {
     return p.rateOrigin + q * kRateQuantum;
 }
 
-void prepareRateWindow(Plan& p, std::int64_t pos, std::uint32_t frames, int liveClass,
+void prepareRateWindow(Plan& p, std::int64_t pos, std::uint32_t frames, NodeClass cls,
                        const LoopRange* loop) SUPPLE_RT {
     if (!p.rateEnabled) return;
     for (int c = 0; c < 2; ++c) {
-        if (liveClass >= 0 && liveClass != c) continue;
+        if (!inClass(cls, c == 1)) continue;
         auto& timeline = *p.timelines[static_cast<std::size_t>(c)];
         if (loop) timeline.loop(double(loop->start), double(loop->end), loop->active());
         const auto end =
@@ -134,14 +134,14 @@ Status prepareRateSources(Plan& p, std::int64_t device, double timeline, const L
     for (auto& node : p.nodes)
         for (auto& clip : node.clips) clip.rateState->previous.reset();
     for (auto& clock : p.timelines) clock->reset(device, timeline);
-    prepareRateWindow(p, device, p.block, -1, loop);
+    prepareRateWindow(p, device, p.block, NodeClass::All, loop);
     return primeRateSources(p, device);
 }
 
 Status primeRateSources(Plan& p, std::int64_t device) {
     dsp::DenormalGuard denormals;
     if (!p.rateEnabled) return {};
-    prepareRateWindow(p, device, p.block, -1);
+    prepareRateWindow(p, device, p.block, NodeClass::All);
     for (std::size_t c = 0; c < 2; ++c) p.rateControl[c] = p.timelines[c]->snapshot(device);
     const auto commonStart = quantumAt(p, device - p.rateSourceBehind);
     for (auto& node : p.nodes) {
@@ -182,12 +182,12 @@ Status primeRateSources(Plan& p, std::int64_t device) {
 }
 
 std::uint32_t rateUntil(Plan& p, std::int64_t pos, std::uint32_t frames, const LoopRange& loop,
-                        int liveClass) SUPPLE_RT {
+                        NodeClass cls) SUPPLE_RT {
     if (!p.rateEnabled) return loop.until(pos, frames);
     const auto offset = static_cast<std::uint64_t>(pos - p.rateOrigin) & 63;
     frames = std::min(frames, static_cast<std::uint32_t>(64 - offset));
-    prepareRateWindow(p, pos, frames, liveClass, &loop);
-    return p.timelines[liveClass == 1 ? 1 : 0]->untilWrap(pos, frames);
+    prepareRateWindow(p, pos, frames, cls, &loop);
+    return p.timelines[cls == NodeClass::Live ? 1 : 0]->untilWrap(pos, frames);
 }
 bool rateWrapped(const Plan& p, std::int64_t from, std::int64_t to, const LoopRange& loop,
                  bool live) SUPPLE_RT {
@@ -322,10 +322,10 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
     return primeRateSources(p, device);
 }
 
-void carryRateSources(Plan& from, Plan& to, int liveClass) SUPPLE_RT {
+void carryRateSources(Plan& from, Plan& to, NodeClass cls) SUPPLE_RT {
     if (!from.rateEnabled || !to.rateEnabled || to.rateSeekSequence != 0) return;
     for (auto& oldNode : from.nodes) {
-        if (liveClass >= 0 && oldNode.live != (liveClass == 1)) continue;
+        if (!inClass(cls, oldNode.live)) continue;
         Node* const found = findNode(to, oldNode.id);
         if (!found) continue;
         Node& node = *found;

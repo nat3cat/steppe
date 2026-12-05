@@ -369,7 +369,7 @@ void finishTrackMidi(Node& node) SUPPLE_RT;
 void resetTrackMidi(Node& node) SUPPLE_RT;
 void addRackMidi(Plan& p, Node& target, std::int64_t pos, std::uint32_t frames,
                  bool playing) SUPPLE_RT;
-void carryRackMidi(Plan& to, Plan& from, int toClass, int fromClass) SUPPLE_RT;
+void carryRackMidi(Plan& to, Plan& from, NodeClass toClass, NodeClass fromClass) SUPPLE_RT;
 // The MIDI send of `old` (in `from`) that `edge` continues: the first in
 // `old.in` order that sameSend accepts (carryRackMidi). kNoEdge: none.
 std::size_t matchSend(const Plan& to, const Edge& edge, const Plan& from,

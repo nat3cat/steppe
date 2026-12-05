@@ -444,7 +444,7 @@ TEST_CASE("a take-FX clip's warm-up across a change of the trajectory" *
         warming.anchor = 96000;
         warming.startQuantum = detail::quantumAt(from, warmSwitch);
         warming.primes = 10;
-        detail::carryRateSources(from, to, -1);
+        detail::carryRateSources(from, to, NodeClass::All);
         const int now = detail::playerOf(node, id("cl_3"));
         REQUIRE(now >= 0);
         const auto& pn = node.players[static_cast<std::size_t>(now)];

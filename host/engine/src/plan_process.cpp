@@ -1935,8 +1935,8 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
 
 bool processBlock(Plan& p, std::int64_t pos, std::uint32_t n, bool playing,
                   const LoopRange* loop) SUPPLE_RT {
-    prepareRateWindow(p, pos, n, -1, loop);
-    syncMix(p, -1);
+    prepareRateWindow(p, pos, n, NodeClass::All, loop);
+    syncMix(p, NodeClass::All);
     host::Transport transport = transportAt(p, pos, loop);
     transport.playing = playing;
     for (std::size_t i = 0; i < p.nodes.size(); ++i)
@@ -1966,8 +1966,8 @@ void runNode(void* ctx, std::uint32_t task) SUPPLE_RT {
 bool processCallbackBlock(LiveWorkers* workers, Plan& p, std::int64_t pos, std::uint32_t n,
                           bool playing, bool split, const void* self,
                           const LoopRange* loop) SUPPLE_RT {
-    prepareRateWindow(p, pos, n, split ? 1 : -1, loop);
-    syncMix(p, split ? 1 : -1);
+    prepareRateWindow(p, pos, n, split ? NodeClass::Live : NodeClass::All, loop);
+    syncMix(p, split ? NodeClass::Live : NodeClass::All);
     host::Transport transport = transportAt(p, pos, loop, split);
     transport.playing = playing;
     BlockRun run{&p, pos, n, &transport, split ? &p.liveNodes : nullptr, self, loop};
@@ -1981,8 +1981,8 @@ bool processCallbackBlock(LiveWorkers* workers, Plan& p, std::int64_t pos, std::
 
 bool processRendererBlock(Workers* workers, Plan& p, std::int64_t pos, std::uint32_t n,
                           const void* self, const LoopRange* loop, bool playing) {
-    prepareRateWindow(p, pos, n, 0, loop);
-    syncMix(p, 0);
+    prepareRateWindow(p, pos, n, NodeClass::Rendered, loop);
+    syncMix(p, NodeClass::Rendered);
     host::Transport transport = transportAt(p, pos, loop);
     transport.playing = playing;
     if (!workers || workers->helpers() == 0) {
@@ -1998,8 +1998,8 @@ bool processRendererBlock(Workers* workers, Plan& p, std::int64_t pos, std::uint
 
 bool processBlockOn(Workers& workers, Plan& p, std::int64_t pos, std::uint32_t n,
                     const LoopRange* loop) {
-    prepareRateWindow(p, pos, n, -1, loop);
-    syncMix(p, -1);
+    prepareRateWindow(p, pos, n, NodeClass::All, loop);
+    syncMix(p, NodeClass::All);
     const host::Transport transport = transportAt(p, pos, loop);
     BlockRun run{&p, pos, n, &transport, nullptr, nullptr, loop};
     workers.run(*p.graph, &runNode, &run);

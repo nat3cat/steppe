@@ -148,7 +148,7 @@ TEST_CASE(
             for (const std::int64_t stop : {warmAt, at, lose})
                 if (pos < stop && stop < next) next = stop;
             auto n = static_cast<std::uint32_t>(next - pos);
-            n = detail::rateUntil(plan, pos, n, loop, -1);  // no block crosses the wrap
+            n = detail::rateUntil(plan, pos, n, loop, NodeClass::All);  // no block crosses the wrap
             REQUIRE(detail::processBlock(plan, pos, n, true, &loop));
             out.insert(out.end(), master.l.begin(), master.l.begin() + n);
             pos += n;

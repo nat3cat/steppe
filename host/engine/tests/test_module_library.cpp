@@ -2782,7 +2782,7 @@ TEST_CASE("rack inputs: pooled modules have one executor across overlapping plan
         auto pending = engine::detail::compile(f.app->head(), f.app->instances(), 0, 37);
         REQUIRE(pending);
         REQUIRE(engine::detail::prepare(*pending, f.app->head()));
-        engine::detail::carryMix(*next, *pending, 0);
+        engine::detail::carryMix(*next, *pending, NodeClass::Rendered);
         engine::detail::locateClass(*pending, 0, false, false);
         CHECK(rackNode(*pending).rack->resetNotes);
         next = std::move(pending);

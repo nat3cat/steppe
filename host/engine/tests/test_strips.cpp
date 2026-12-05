@@ -372,7 +372,7 @@ TEST_CASE("Console 9: send sharing, tap encoders, control ramps and mode swaps")
     REQUIRE(session);
     auto old = plan(base, pool), next = plan(*session, pool);
     run(old, .5f, 128);
-    carryMix(old, next, -1);
+    carryMix(old, next, NodeClass::All);
     CHECK(next.nodes[next.mainMaster].decoder.left == 480);
     const auto result = run(next, .5f, 127);
     for (float x : result) CHECK(std::isfinite(x));
@@ -402,7 +402,7 @@ TEST_CASE("Console 9: envelope activation and reversed mode fades preserve contr
     const auto changed = volume.commit();
     REQUIRE(changed);
     auto ramp = plan(*changed, pool);
-    carryMix(before, ramp, -1);
+    carryMix(before, ramp, NodeClass::All);
     run(ramp, .25f, 64, 64);
     CHECK(source(ramp).fader.gain.left > 0);
     model::EditTxn automation(*changed, 3);
@@ -410,7 +410,7 @@ TEST_CASE("Console 9: envelope activation and reversed mode fades preserve contr
     const auto automated = automation.commit();
     REQUIRE(automated);
     auto controlled = plan(*automated, pool);
-    carryMix(ramp, controlled, -1);
+    carryMix(ramp, controlled, NodeClass::All);
     const auto samples = run(controlled, .25f, 64, 64);
     CHECK(static_cast<double>(samples[0]) ==
           doctest::Approx(.25 * std::pow(10.0, -12.0 / 20)).epsilon(1e-6));
@@ -424,10 +424,10 @@ TEST_CASE("Console 9: envelope activation and reversed mode fades preserve contr
     REQUIRE(enabled);
     auto off = plan(base, pool), on = plan(*enabled, pool), back = plan(base, pool);
     run(off, .5f, 64, 64);
-    carryMix(off, on, -1);
+    carryMix(off, on, NodeClass::All);
     run(on, .5f, 64, 64);
     const float last = source(on).post.l[63];
-    carryMix(on, back, -1);
+    carryMix(on, back, NodeClass::All);
     run(back, .5f, 1, 1);
     CHECK(std::abs(source(back).post.l[0] - last) < 1e-4f);
     CHECK(source(back).post.l[0] >= last);
@@ -518,7 +518,7 @@ TEST_CASE("strip polarity and mono act before the fader and the encode, ramped (
     const auto [l0, r0] = runStereo(before, .25f, .05f);
     auto after =
         plan(stereoSource(false, [](model::Track& ch) { ch.phaseInvert = true; }), pool, 128);
-    carryMix(before, after, -1);
+    carryMix(before, after, NodeClass::All);
     const auto [l, r] = runStereo(after, .25f, .05f);
     const double settled = l0.back();
     CHECK(l[0] > .9 * settled);
@@ -825,7 +825,7 @@ TEST_CASE("console summing: a project.set change crossfades in 10 ms to the new 
         const auto [oldEncode, oldDecode] = path[step - 1];
         CAPTURE(step);
         auto next = plan(monitoredWith(consoles(encode, decode)), pool);
-        carryMix(*current, next, -1);
+        carryMix(*current, next, NodeClass::All);
         const Node& master = next.nodes[next.mainMaster];
         const Node& channel = next.nodes[nodeOf(next, Id{model::Kind::Track, 1})];
         CHECK(channel.encoder.left == (encode != oldEncode ? 480u : 0u));
@@ -858,11 +858,11 @@ TEST_CASE("console summing: switching back mid-fade reverses it; a third choice 
     // Halfway to Console Zero, then back to Console 6: the fade reverses from
     // the mix heard and is back at Console 6 sooner than a full fade.
     auto b = plan(monitoredWith(consoles(Console::ConsoleZero, Console::ConsoleZero)), pool);
-    carryMix(a, b, -1);
+    carryMix(a, b, NodeClass::All);
     run(b, .5f, 240, 240);
     const float heard = b.nodes[b.mainMaster].post.l[239];
     auto back = plan(monitoredWith(consoles(Console::Console6, Console::Console6)), pool);
-    carryMix(b, back, -1);
+    carryMix(b, back, NodeClass::All);
     const Node& channel = back.nodes[nodeOf(back, Id{model::Kind::Track, 1})];
     CHECK(channel.encoder.left == 480);
     CHECK(channel.encoder.fadeFrom == doctest::Approx(.5));
@@ -875,10 +875,10 @@ TEST_CASE("console summing: switching back mid-fade reverses it; a third choice 
     // Halfway again, then to a third algorithm: a fresh fade from the one
     // being faded to.
     auto c = plan(monitoredWith(consoles(Console::ConsoleZero, Console::ConsoleZero)), pool);
-    carryMix(back, c, -1);
+    carryMix(back, c, NodeClass::All);
     run(c, .5f, 240, 240);
     auto third = plan(monitoredWith(consoles(Console::Original, Console::Original)), pool);
-    carryMix(c, third, -1);
+    carryMix(c, third, NodeClass::All);
     const Node& fresh = third.nodes[nodeOf(third, Id{model::Kind::Track, 1})];
     CHECK(fresh.encoder.left == 480);
     CHECK(fresh.encoder.fadeFrom == 0);
@@ -903,7 +903,7 @@ TEST_CASE("console summing: switches continue the dither streams; a rebuild chan
         const auto first = run(one, .25f, 128, 512);
         const auto expected = run(ref, .25f, 128, 1024);
         auto rebuilt = plan(monitoredWith(consoles(encode, decode), 2, true), pool);
-        carryMix(one, rebuilt, -1);
+        carryMix(one, rebuilt, NodeClass::All);
         auto second = run(rebuilt, .25f, 128, 512);
         std::vector<float> joined = first;
         joined.insert(joined.end(), second.begin(), second.end());

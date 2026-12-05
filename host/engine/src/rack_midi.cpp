@@ -917,9 +917,9 @@ void carryEdge(Plan& to, Edge& edge, const Plan& from, const Edge& old) SUPPLE_R
 // send voices), never by the notes in the timeline. A send that changed
 // (route, tap, channels, delay, ends) starts afresh; what the old one
 // delivered ends as orphans downstream, then restarts: release and retrigger.
-void carryRackMidi(Plan& to, Plan& from, int toClass, int fromClass) SUPPLE_RT {
+void carryRackMidi(Plan& to, Plan& from, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
     for (auto& node : to.nodes) {
-        if (toClass >= 0 && node.live != bool(toClass)) continue;
+        if (!inClass(toClass, node.live)) continue;
         node.midiRemap.clear();
         node.midiBusRemap.clear();
         node.midiOldPool = 0;
@@ -932,7 +932,7 @@ void carryRackMidi(Plan& to, Plan& from, int toClass, int fromClass) SUPPLE_RT {
         }
     }
     for (auto& node : to.nodes) {
-        if (toClass >= 0 && node.live != bool(toClass)) continue;
+        if (!inClass(toClass, node.live)) continue;
         const Node* old = carriedNode(from, node, fromClass);
         if (!old) continue;
         for (std::size_t ei : node.in) {

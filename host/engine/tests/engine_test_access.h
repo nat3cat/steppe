@@ -144,10 +144,11 @@ struct EngineTestAccess {
                    " track " + std::to_string(s.track.load()) + " epoch " +
                    std::to_string(s.epoch.load()) + " verdict " +
                    std::to_string(int(s.verdict.load())) + " done " +
-                   std::to_string(int(s.done.load())) + "/" +
-                   std::to_string(int(s.required.load())) + " left " +
-                   std::to_string(int(s.left.load())) + " key " + std::to_string(s.key.load()) +
-                   " target " + std::to_string(s.target.load()) + "]";
+                   std::to_string(int(s.done.load().bits)) + "/" +
+                   std::to_string(int(s.required.load().bits)) + " left " +
+                   std::to_string(int(s.left.load().bits)) + " key " +
+                   std::to_string(s.key.load()) + " target " + std::to_string(s.target.load()) +
+                   "]";
         }
         return out;
     }

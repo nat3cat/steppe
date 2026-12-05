@@ -203,9 +203,9 @@ void locate(Plan& p, std::int64_t pos, bool restartConsole) SUPPLE_RT {
     for (Node& n : p.nodes) locateNode(p, n, pos, restartConsole);
 }
 
-void wrapTo(Plan& p, std::int64_t pos, int liveClass) SUPPLE_RT {
+void wrapTo(Plan& p, std::int64_t pos, NodeClass cls) SUPPLE_RT {
     for (Node& n : p.nodes) {
-        if (liveClass >= 0 && n.live != (liveClass == 1)) continue;
+        if (!inClass(cls, n.live)) continue;
         if (n.rack) locateRack(n, pos, true, false);  // notes held at the wrap end there
         if (!p.rateEnabled) locateTakes(n, pos, true);
         auto it =
@@ -282,9 +282,9 @@ Node* findNode(Plan& p, Id id) SUPPLE_RT {
     return const_cast<Node*>(findNode(std::as_const(p), id));
 }
 
-Node* carriedNode(Plan& from, const Node& node, int fromClass) SUPPLE_RT {
+Node* carriedNode(Plan& from, const Node& node, NodeClass fromClass) SUPPLE_RT {
     Node* const old = findNode(from, node.id);
-    return old && (fromClass < 0 || old->live == (fromClass == 1)) ? old : nullptr;
+    return old && inClass(fromClass, old->live) ? old : nullptr;
 }
 
 std::span<const std::uint32_t> inEdgesFrom(const Plan& from, const Node& old, Id source) SUPPLE_RT {
@@ -365,13 +365,11 @@ void writeOutputs(const Plan& p, float* const* out, std::uint32_t width, std::ui
         if (!written[c]) std::fill_n(out[c] + offset, k, 0.0f);
 }
 
-void carryMix(Plan& from, Plan& to, int liveClass) SUPPLE_RT {
-    carryMix(from, to, liveClass, liveClass);
-}
+void carryMix(Plan& from, Plan& to, NodeClass cls) SUPPLE_RT { carryMix(from, to, cls, cls); }
 
-void carryMix(Plan& from, Plan& to, int toClass, int fromClass) SUPPLE_RT {
+void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
     for (Node& n : to.nodes) {
-        if (toClass >= 0 && n.live != (toClass == 1)) continue;
+        if (!inClass(toClass, n.live)) continue;
         // Only what this executor processed (the other one writes the rest).
         Node* const counterpart = carriedNode(from, n, fromClass);
         if (!counterpart) continue;
@@ -647,7 +645,7 @@ void carryMix(Plan& from, Plan& to, int toClass, int fromClass) SUPPLE_RT {
                             [&](const TakeChain& otc) { return otc.take == tc.take; }))
                 continue;
             for (Node& other : from.nodes) {
-                if (&other == &old || (fromClass >= 0 && other.live != (fromClass == 1))) continue;
+                if (&other == &old || !inClass(fromClass, other.live)) continue;
                 for (const TakeChain& otc : other.takeChains)
                     if (otc.take == tc.take)
                         for (Stage& st : tc.chain)
@@ -844,13 +842,13 @@ void dropClipChains(Plan& p) {
     p.instances.erase(std::unique(p.instances.begin(), p.instances.end()), p.instances.end());
 }
 
-void syncMix(Plan& p, int liveClass) SUPPLE_RT {
+void syncMix(Plan& p, NodeClass cls) SUPPLE_RT {
     MixSlots& mix = *p.mix;
-    std::uint64_t& seen = mix.seen[liveClass == 1 ? 1 : 0];
+    std::uint64_t& seen = mix.seen[cls == NodeClass::Live ? 1 : 0];
     const std::uint64_t sequence = mix.sequence.load(std::memory_order_acquire);
     if (sequence == seen || (sequence & 1)) return;
     constexpr auto relaxed = std::memory_order_relaxed;
-    auto ours = [&](const Node& n) { return liveClass < 0 || n.live == (liveClass == 1); };
+    auto ours = [&](const Node& n) { return inClass(cls, n.live); };
     auto syncVcas = [&](VcaControls& vcas) {
         for (VcaControl& v : vcas.values) {
             v.mute = mix.vcas[v.slot].mute.load(relaxed);

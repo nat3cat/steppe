@@ -2062,9 +2062,10 @@ void Engine::cycleBody(const float* const* in, float* const* out, std::uint32_t 
     if (plan != plan_) {
         if (plan_ && plan) {
             detail::carryLiveNotes(*plan_, *plan, false);
-            detail::carryRateSources(*plan_, *plan, -1);
-            detail::carryMix(*plan_, *plan, -1);
-            ackReturns(*plan, -1, false, rtEpoch_, rtStream_.load(std::memory_order_relaxed));
+            detail::carryRateSources(*plan_, *plan, NodeClass::All);
+            detail::carryMix(*plan_, *plan, NodeClass::All);
+            ackReturns(*plan, NodeClass::All, Side::Callback, rtEpoch_,
+                       rtStream_.load(std::memory_order_relaxed));
         }
         detail::adoptRackModules(plan_ ? &plan_->modules : nullptr, plan ? &plan->modules : nullptr,
                                  &processing_);
@@ -2132,12 +2133,12 @@ void Engine::cycleBody(const float* const* in, float* const* out, std::uint32_t 
         // before the end is published (a renderer settling by it reads
         // them), then what it applied there and was not heard goes back,
         // here at the leave (round 203 F1).
-        leaveLaunchEpoch(3, plan, rtEpoch_, heard, true, xport.epoch);
+        leaveLaunchEpoch(kBothBits, plan, rtEpoch_, heard, true, xport.epoch);
         noteHeardEnd(rtEpoch_, xport.epoch, heard);
-        launchLeftEpoch_[1] = rtEpoch_;
-        launchLeftEnd_[1] = heard;
-        if (plan) takeBackNodes(*plan, -1, rtEpoch_, heard);
-        markLeft(3, rtEpoch_, xport.epoch);
+        launchLeftEpoch_[Side::Callback] = rtEpoch_;
+        launchLeftEnd_[Side::Callback] = heard;
+        if (plan) takeBackNodes(*plan, NodeClass::All, rtEpoch_, heard);
+        markLeft(kBothBits, rtEpoch_, xport.epoch);
         // The callback's own meter coordinates (P5.3c). With no anticipation it
         // is both renderer and player, so what it processes is what is heard;
         // the anticipative path keeps these in pullAhead/liveRender.
@@ -2196,9 +2197,10 @@ void Engine::cycleBody(const float* const* in, float* const* out, std::uint32_t 
     // rtEpoch_. It is the only writer here, so a plain local then one store.
     std::int64_t meterStream = rtStream_.load(std::memory_order_relaxed);
     for (std::uint32_t done = 0; ok && done < frames;) {
-        std::uint32_t k =
-            detail::rateUntil(*plan, pos_, frames - done, loopC_, -1);  // split at a loop wrap
-        k = launchesAt(*plan, -1, rtEpoch_, meterStream, k, false);     // and at a launch
+        std::uint32_t k = detail::rateUntil(*plan, pos_, frames - done, loopC_,
+                                            NodeClass::All);  // split at a loop wrap
+        k = launchesAt(*plan, NodeClass::All, rtEpoch_, meterStream, k,
+                       Side::Callback);  // and at a launch
         for (std::uint32_t c = 0; c < deviceInputs_ && c < inAt.size(); ++c)
             inAt[c] = in && in[c] ? in[c] + done : nullptr;
         const float* const* ins = in ? inAt.data() : nullptr;
@@ -2226,7 +2228,7 @@ void Engine::cycleBody(const float* const* in, float* const* out, std::uint32_t 
         meterStream += k;
         const auto next = plan->rateEnabled ? pos_ + k : loopC_.next(pos_, pos_ + k);
         if (detail::rateWrapped(*plan, pos_, pos_ + k, loopC_, false))
-            detail::wrapTo(*plan, next, -1);
+            detail::wrapTo(*plan, next, NodeClass::All);
         pos_ = next;
         done += k;
     }
@@ -2325,7 +2327,7 @@ Engine::Pulled Engine::pullAhead(float* const* out, std::uint32_t frames) SUPPLE
         double rate = c->rates.empty() ? 1. : c->rates[rtOffset_ - 1];
         if (c->stream == 0) rateEpochStart_ = double(c->start);
         if (livePlan_ && livePlan_->rateEnabled) {
-            detail::prepareRateWindow(*livePlan_, pos, 1, 1, &loopC_);
+            detail::prepareRateWindow(*livePlan_, pos, 1, NodeClass::Live, &loopC_);
             rate = livePlan_->timelines[1]->rate(pos - 1 - livePlan_->outputLatency -
                                                  livePlan_->rateBackendLatency);
         }
@@ -2408,9 +2410,9 @@ void restartJoined(detail::Plan& plan, detail::Node& n, std::int64_t pos,
 
 void Engine::adoptLive(detail::Plan* next, bool continuous) SUPPLE_RT {
     if (livePlan_ && next && next->split) {
-        detail::carryRateSources(*livePlan_, *next, 1);
+        detail::carryRateSources(*livePlan_, *next, NodeClass::Live);
         detail::carryLiveNotes(*livePlan_, *next, true);
-        detail::carryMix(*livePlan_, *next, 1);
+        detail::carryMix(*livePlan_, *next, NodeClass::Live);
     }
     detail::adoptRackModules(livePlan_ ? &livePlan_->liveModules : nullptr,
                              next ? &next->liveModules : nullptr, &liveProcessing_);
@@ -2464,12 +2466,12 @@ void Engine::anticipativeCycle(const float* const* in, float* const* out, std::u
         // Where the epoch it leaves stopped being heard: what it consumed of
         // it (ADR-0097, dated 2026-11-26), before it plays anything newer.
         const std::int64_t heard = playedStream(rtEpoch_);
-        leaveLaunchEpoch(2, livePlan_, rtEpoch_, heard, true, xport.epoch);  // first (above)
+        leaveLaunchEpoch(kLiveBit, livePlan_, rtEpoch_, heard, true, xport.epoch);  // first (above)
         noteHeardEnd(rtEpoch_, xport.epoch, heard);
-        launchLeftEpoch_[1] = rtEpoch_;
-        launchLeftEnd_[1] = heard;
-        if (livePlan_) takeBackNodes(*livePlan_, 1, rtEpoch_, heard);
-        markLeft(2, rtEpoch_, xport.epoch);
+        launchLeftEpoch_[Side::Callback] = rtEpoch_;
+        launchLeftEnd_[Side::Callback] = heard;
+        if (livePlan_) takeBackNodes(*livePlan_, NodeClass::Live, rtEpoch_, heard);
+        markLeft(kLiveBit, rtEpoch_, xport.epoch);
         rtEpoch_ = xport.epoch;
         rtOffset_ = 0;
         rtPrimed_ = false;
@@ -2514,7 +2516,8 @@ void Engine::anticipativeCycle(const float* const* in, float* const* out, std::u
                     ackClassMoves(*livePlan_, classBase_, *hand, hand->liveCarried, e, here);
                 classBase_ = nullptr;
                 adoptLive(hand, continuous);
-                ackReturns(*hand, 1, false, e, here);  // the live region's own
+                ackReturns(*hand, NodeClass::Live, Side::Callback, e,
+                           here);  // the live region's own
                 planHandoffs_.consume();
                 wakeRenderer();
                 continue;
@@ -2533,7 +2536,9 @@ void Engine::anticipativeCycle(const float* const* in, float* const* out, std::u
             // Nothing runs here, but the launch queue still hears from the
             // callback: its horizon, and that it has nothing of an applied
             // launch (else the slot would never be free again).
-            if (playing && livePlan_) (void)launchesAt(*livePlan_, 1, e, playedStream(e), k, false);
+            if (playing && livePlan_)
+                (void)launchesAt(*livePlan_, NodeClass::Live, e, playedStream(e), k,
+                                 Side::Callback);
             const Pulled played = pullAhead(outAt.data(), k);
             if (played.wrapped) k = played.frames;  // the rest continues at the loop start
             if (played.first != kNothingPlayed && livePlan_)
@@ -2595,8 +2600,11 @@ std::uint32_t Engine::liveRender(const float* const* in, float* const* out, std:
         epochDone_.load(std::memory_order_acquire) == rtEpoch_)
         options_.benchProbe->observeAhead(renderedStream_.load(std::memory_order_acquire) -
                                           liveStream_);
-    if (playing) k = detail::rateUntil(p, livePos_, k, loopC_, 1);       // stop at a loop wrap
-    if (playing) k = launchesAt(p, 1, rtEpoch_, liveStream_, k, false);  // or a launch
+    if (playing)
+        k = detail::rateUntil(p, livePos_, k, loopC_, NodeClass::Live);  // stop at a loop wrap
+    if (playing)
+        k = launchesAt(p, NodeClass::Live, rtEpoch_, liveStream_, k,
+                       Side::Callback);  // or a launch
     // Pre-roll until a whole render block of the epoch is rendered (ADR-0012).
     // Its rings let go of older epochs' chunks meanwhile: the renderer may
     // be waiting for that room.
@@ -2666,7 +2674,7 @@ std::uint32_t Engine::liveRender(const float* const* in, float* const* out, std:
         }
         const auto next = p.rateEnabled ? livePos_ + k : loopC_.next(livePos_, livePos_ + k);
         if (detail::rateWrapped(p, livePos_, livePos_ + k, loopC_, true))
-            detail::wrapTo(p, next, 1);
+            detail::wrapTo(p, next, NodeClass::Live);
         livePos_ = next;
         liveStream_ += k;
         rtPos_.store(livePos_, std::memory_order_relaxed);

@@ -190,7 +190,7 @@ TEST_CASE("unchanged auxiliary latency survives a plan adoption") {
     }
     auto replacement = detail::compile(session, pool, 0, 128).value();
     REQUIRE(detail::prepare(replacement, session));
-    detail::carryMix(old, replacement, -1);
+    detail::carryMix(old, replacement, NodeClass::All);
     detail::locate(replacement, 512, false);
     REQUIRE(detail::processBlock(replacement, 512, 128));
     REQUIRE(detail::processBlock(reference, 512, 128));
@@ -1388,7 +1388,7 @@ TEST_CASE("parent and route delay history survives label-only adoption") {
         const auto renamed = commit(rename);
         auto next = detail::compile(renamed, pool, 0, 128).value();
         REQUIRE(detail::prepare(next, renamed));
-        detail::carryMix(old, next, -1);
+        detail::carryMix(old, next, NodeClass::All);
         detail::locate(next, 512, false);
         REQUIRE(detail::processBlock(next, 512, 128));
         REQUIRE(detail::processBlock(reference, 512, 128));
@@ -1400,7 +1400,7 @@ TEST_CASE("parent and route delay history survives label-only adoption") {
         REQUIRE(detail::prepare(changed, renamed));
         for (auto& edge : changed.edges)
             if (edge.delay.length) edge.delay.init(65);
-        detail::carryMix(next, changed, -1);
+        detail::carryMix(next, changed, NodeClass::All);
         detail::locate(changed, 640, false);
         for (const auto& edge : changed.edges)
             if (edge.delay.length)
@@ -1424,13 +1424,13 @@ TEST_CASE("retained timeline notes are released at a loop after adoption") {
     REQUIRE(detail::processBlock(old, 0, 128));
     auto next = detail::compile(session, pool, 0, 128).value();
     REQUIRE(detail::prepare(next, session));
-    detail::carryMix(old, next, -1);
+    detail::carryMix(old, next, NodeClass::All);
     detail::locate(next, 128, false);
     auto node =
         std::find_if(next.nodes.begin(), next.nodes.end(), [&](auto& n) { return n.id == tr; });
     REQUIRE(node != next.nodes.end());
     CHECK(node->held[69] == 1);
-    detail::wrapTo(next, 0, -1);
+    detail::wrapTo(next, 0, NodeClass::All);
     REQUIRE(detail::processBlock(next, 0, 128));
     CHECK(node->held[69] == 1);  // off for the retained voice, then the new loop's on
     CHECK(node->chain[static_cast<std::size_t>(node->noteTarget)].blockEvents.size() >= 2);
@@ -1444,7 +1444,7 @@ TEST_CASE("retained timeline notes are released at a loop after adoption") {
     REQUIRE(detail::prepare(changed, session));
     for (auto& n : changed.nodes)
         if (n.id == tr) n.chain[static_cast<std::size_t>(n.noteTarget)].instance = nullptr;
-    detail::carryMix(next, changed, -1);
+    detail::carryMix(next, changed, NodeClass::All);
     for (const auto& n : changed.nodes)
         if (n.id == tr) CHECK(n.held[69] == 0);
     pool.find(synth)->stopProcessing();
@@ -1790,14 +1790,14 @@ TEST_CASE("a latency change after a take's early loop wrap takes only the loop's
     auto next = detail::compile(once, pool, 0, 32).value();
     REQUIRE(detail::prepare(next, once));
     for (auto* instance : next.instances) REQUIRE(instance->startProcessing());
-    detail::carryMix(old, next, -1);
+    detail::carryMix(old, next, NodeClass::All);
     detail::locate(next, kSwap, false);
     REQUIRE(takeOf(next).latency == 64);
     for (std::int64_t pos = kSwap; pos < 48000; pos += 32) {
         REQUIRE(detail::processBlock(next, pos, 32, true, &loop));
         count(takeOf(next));
     }
-    detail::wrapTo(next, 24000, -1);
+    detail::wrapTo(next, 24000, NodeClass::All);
     for (std::int64_t pos = 24000; pos < 24000 + 128; pos += 32) {
         REQUIRE(detail::processBlock(next, pos, 32, true, &loop));
         count(takeOf(next));
@@ -1872,7 +1872,7 @@ TEST_CASE("voice tracking overflow drops onsets before DSP and keeps loop releas
     CHECK(stage.voiceDropped == 1);
     CHECK(std::count_if(stage.blockEvents.begin(), stage.blockEvents.end(),
                         [](const auto& e) { return e.kind == host::Event::Kind::NoteOn; }) == 4096);
-    detail::wrapTo(plan, 0, -1);
+    detail::wrapTo(plan, 0, NodeClass::All);
     REQUIRE(detail::processBlock(plan, 0, 4096));
     CHECK(stage.voices.size() == 4096);
     CHECK(stage.voiceDropped == 2);
@@ -1907,7 +1907,7 @@ TEST_CASE("voice source identities survive MIDI renumbering and release removed 
         const auto edited = commit(change);
         auto next = detail::compile(edited, pool, 0, 128).value();
         REQUIRE(detail::prepare(next, edited));
-        detail::carryMix(old, next, -1);
+        detail::carryMix(old, next, NodeClass::All);
         detail::locate(next, 128, false);
         auto& node = *std::find_if(next.nodes.begin(), next.nodes.end(),
                                    [&](auto& n) { return n.id == track; });
@@ -1941,7 +1941,7 @@ TEST_CASE("held musical source identities survive an in-span tempo edit") {
     const auto edited = commit(tempo);
     auto next = detail::compile(edited, pool, 0, 128).value();
     REQUIRE(detail::prepare(next, edited));
-    detail::carryMix(old, next, -1);
+    detail::carryMix(old, next, NodeClass::All);
     detail::locate(next, 48000, false);
     REQUIRE(detail::processBlock(next, 48000, 128));
     auto& node =

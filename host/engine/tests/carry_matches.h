@@ -34,7 +34,7 @@ inline void check(detail::Plan& from, detail::Plan& to, CarryMatches& out) {
                     if (fromClass < 0 || old.live == (fromClass == 1)) scanned = &old;
                     break;
                 }
-            out.wrong += detail::carriedNode(from, n, fromClass) != scanned;
+            out.wrong += detail::carriedNode(from, n, static_cast<NodeClass>(fromClass)) != scanned;
             if (!scanned) continue;
             ++out.nodes;
             out.live += toClass == 1;

@@ -1517,7 +1517,7 @@ Result<OfflineResult> renderOffline(const Session& s, InstancePool& pool,
                 }
                 pos += n;
                 const std::int64_t next = loop.next(song, song + n);
-                if (next != song + n) detail::wrapTo(p, next, -1);
+                if (next != song + n) detail::wrapTo(p, next, NodeClass::All);
                 song = next;
                 if (opt.freezeTail && settled) break;
             }

@@ -1588,14 +1588,14 @@ struct Plan {
 Status prepareRateSources(Plan& p, std::int64_t device, double timeline,
                           const LoopRange* loop = nullptr);
 Status primeRateSources(Plan& p, std::int64_t device);
-void prepareRateWindow(Plan& p, std::int64_t pos, std::uint32_t frames, int liveClass,
+void prepareRateWindow(Plan& p, std::int64_t pos, std::uint32_t frames, NodeClass cls,
                        const LoopRange* loop = nullptr) SUPPLE_RT;
 
 void playRateClip(Plan& p, Clip& clip, Stereo& into, std::int64_t pos, std::uint32_t frames,
                   std::int64_t ahead, bool live) SUPPLE_RT;
 
 std::uint32_t rateUntil(Plan& p, std::int64_t pos, std::uint32_t frames, const LoopRange& loop,
-                        int liveClass) SUPPLE_RT;
+                        NodeClass cls) SUPPLE_RT;
 bool rateWrapped(const Plan& p, std::int64_t from, std::int64_t to, const LoopRange& loop,
                  bool live) SUPPLE_RT;
 enum class RateAdoption { Wait, Ready, Reseek };
@@ -1688,10 +1688,10 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, bool restartConsole) SUPPLE_
 // console state and mixer ramps.
 void locate(Plan& p, std::int64_t pos, bool restartConsole = true) SUPPLE_RT;
 // A loop wrap (ADR-0015): moves the event and automation cursors of one
-// class of nodes (0: the renderer's, 1: live, -1: all) to `pos`, keeping
+// class of nodes (the renderer's, the live ones, or all) to `pos`, keeping
 // delay lines and plugin tails, restarting console seeds; notes held at the wrap get
 // note-offs at the start of the next block.
-void wrapTo(Plan& p, std::int64_t pos, int liveClass) SUPPLE_RT;
+void wrapTo(Plan& p, std::int64_t pos, NodeClass cls) SUPPLE_RT;
 // A run starts at the plan's next block (ADR-0096, Stage::modRunStart):
 // locates and wraps start one per node; an offline render calls this
 // before its first block.
@@ -1709,14 +1709,14 @@ void carryLiveNotes(Plan& from, Plan& to, bool liveOnly) SUPPLE_RT;
 // Console state, fader ramps, stage wet levels and matching dry/channel
 // delay histories carry into the new
 // one's matching nodes (by track) and stages (by instance), so a changed
-// value ramps from where the old plan left it. `liveClass` as for wrapTo.
+// value ramps from where the old plan left it. `cls` as for wrapTo.
 Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old, std::int64_t device);
-void carryRateSources(Plan& from, Plan& to, int liveClass) SUPPLE_RT;
-void carryMix(Plan& from, Plan& to, int liveClass) SUPPLE_RT;
+void carryRateSources(Plan& from, Plan& to, NodeClass cls) SUPPLE_RT;
+void carryMix(Plan& from, Plan& to, NodeClass cls) SUPPLE_RT;
 // The same from `from`'s nodes of `fromClass` into `to`'s of `toClass`: the
 // renderer hands a node moving into the live region over with its state
-// (toClass 1, fromClass 0), where the callback continues it.
-void carryMix(Plan& from, Plan& to, int toClass, int fromClass) SUPPLE_RT;
+// (toClass Live, fromClass Rendered), where the callback continues it.
+void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT;
 // The carries' lookups (route E stage 6). The compile indexes a plan last
 // (indexForCarry, main thread); on the audio thread the lookups only read
 // it: binary searches, no allocation, whichever earlier plan is `from`.
@@ -1727,8 +1727,8 @@ Node* findNode(Plan& p, Id id) SUPPLE_RT;
 // falls in (rate_sources.cpp).
 std::int64_t quantumAt(const Plan& p, std::int64_t pos) SUPPLE_RT;
 // `node`'s counterpart in `from` that carries into it: the same id, of
-// `fromClass` (-1: either).
-Node* carriedNode(Plan& from, const Node& node, int fromClass) SUPPLE_RT;
+// `fromClass` (All: either).
+Node* carriedNode(Plan& from, const Node& node, NodeClass fromClass) SUPPLE_RT;
 // `old`'s in-edges from the node with id `source`, in `old.in` order.
 std::span<const std::uint32_t> inEdgesFrom(const Plan& from, const Node& old, Id source) SUPPLE_RT;
 inline constexpr std::size_t kNoEdge = std::numeric_limits<std::size_t>::max();
@@ -1758,8 +1758,8 @@ struct ExecutorChanges {
 };
 ExecutorChanges changedExecutors(const Plan& p, const model::Session& s);
 // An executor's copy of the published values into the nodes and edges its
-// class reads (`liveClass` as for wrapTo), at the start of a block.
-void syncMix(Plan& p, int liveClass) SUPPLE_RT;
+// class reads (`cls` as for wrapTo), at the start of a block.
+void syncMix(Plan& p, NodeClass cls) SUPPLE_RT;
 // --- The clip launcher (ADR-0097; clip_player.cpp) ---
 // A channel's clips as players, after its timeline events (whose ids its
 // clip notes continue from). Main thread, at compile.

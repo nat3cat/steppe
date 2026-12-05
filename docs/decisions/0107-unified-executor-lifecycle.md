@@ -1,8 +1,8 @@
 # ADR-0107: One executor lifecycle, typed executors, Engine state by thread
 
-**Status:** Proposed, 2026-12-05, for review. Nothing here is implemented
-yet; today's behaviour is pinned by characterization tests in
-`host/engine/tests/test_realtime_threaded.cpp`. Builds on ADR-0012
+**Status:** Proposed, 2026-12-05, for review. Step 1 (typed executors) is
+implemented; the later steps are not yet. Today's behaviour is pinned by
+characterization tests in `host/engine/tests/test_realtime_threaded.cpp`. Builds on ADR-0012
 (anticipation), ADR-0014 (live nodes, the split plan), ADR-0024 (live
 helpers), ADR-0028 (renderer waits) and ADR-0097 (epoch leaves, heard ends).
 Contracts: `docs/specs/engine.md` §1.6 and §2 (real-time execution).
@@ -125,7 +125,9 @@ executor, no wall-clock pass/fail):
 
 ## Decision (proposed)
 
-1. **Types for executors.** In `plan.h` (shared by engine and plan code):
+1. **Types for executors.** In `realtime.h`, which `plan.h` includes, so
+   that `Engine`'s own declarations use them too (shared by engine and plan
+   code):
 
    ```cpp
    enum class Executor : std::uint8_t { Callback, Renderer, Live };  // who runs
@@ -139,8 +141,10 @@ executor, no wall-clock pass/fail):
 
    `NodeClass` replaces every `int liveClass`; `ExecutorMask` every `mine`
    and the `LaunchSlot` bit fields (same bit values: the atomics keep their
-   width and meaning); `PerSide` every `[0]`/`[1]` array; the three-path
-   counters get their own enums. `static_assert`s pin the old values.
+   width and meaning, through `AtomicExecutorMask`, one atomic byte); `Side`
+   the executors' `bool renderer` where it picks a side; `PerSide` every
+   `[0]`/`[1]` array; the multi-path counters get their own enums
+   (`PlayStartMiss`, `PassedPending`). `static_assert`s pin the old values.
 2. **Engine state grouped by owner.** The flat section becomes:
    - `StartConstants` (written in `start()` before the backend runs, read
      only after): `deviceInputs_`, `deviceOutputs_`, `deviceRate_`,

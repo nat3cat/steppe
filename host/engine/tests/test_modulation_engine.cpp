@@ -1679,7 +1679,7 @@ TEST_CASE(
     const double sent = lane(*a)->lastSent;
     REQUIRE(lane(*a)->modSum != 0.0);
     auto b = make();
-    d::carryMix(*a, *b, 0);
+    d::carryMix(*a, *b, supple::engine::NodeClass::Rendered);
     // The rack's modules pass to the other executor before this one runs
     // the new plan's first block.
     d::adoptRackModules(&a->rendererModules, nullptr, &renderer);

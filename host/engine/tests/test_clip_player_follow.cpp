@@ -745,7 +745,7 @@ TEST_CASE("overlapping notes of one written pitch are each carried to their own 
             REQUIRE(detail::processBlock(old, pos, block));
         auto next = detail::compile(after, pool, 0, block).value();  // as the engine does
         REQUIRE(detail::prepare(next, after));
-        detail::carryMix(old, next, -1);
+        detail::carryMix(old, next, NodeClass::All);
         const auto track = [&](detail::Plan& plan) -> detail::Stage& {
             auto& node = *std::find_if(plan.nodes.begin(), plan.nodes.end(),
                                        [](const auto& n) { return n.id == id("tr_1"); });

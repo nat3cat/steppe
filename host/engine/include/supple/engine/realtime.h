@@ -53,6 +53,88 @@ class Recorder;
 class HardwareMidiRuntime;
 }  // namespace detail
 
+// The executors (ADR-0107): which one runs a plan, the nodes it runs, and
+// the two sides of the launch exchange. Here rather than in plan.h, which
+// includes this header, so that Engine's declarations use them too. The
+// values are fixed: atomics shared between threads hold them as the
+// integers they had before these types (pinned below).
+enum class Executor : std::uint8_t {
+    Callback,  // in-callback (not anticipative): every node, on the device thread
+    Renderer,  // anticipative: the rendered nodes, on the renderer thread
+    Live,      // anticipative, a split plan's live region, on the device thread
+};
+// The nodes an executor runs, by Node::live: all of them, the rendered ones
+// or the live ones.
+enum class NodeClass : std::int8_t { All = -1, Rendered = 0, Live = 1 };
+constexpr NodeClass nodeClass(Executor e) noexcept {
+    return e == Executor::Callback   ? NodeClass::All
+           : e == Executor::Renderer ? NodeClass::Rendered
+                                     : NodeClass::Live;
+}
+// Whether a node, live or not, is one of class `c`.
+constexpr bool inClass(NodeClass c, bool live) noexcept {
+    return c == NodeClass::All || live == (c == NodeClass::Live);
+}
+// Executors as bits of a launch slot (Engine::LaunchSlot::done, required,
+// left): bit 0 the renderer, bit 1 the device callback's live side; the
+// in-callback executor is both.
+struct ExecutorMask {
+    std::uint8_t bits = 0;
+    friend constexpr ExecutorMask operator|(ExecutorMask a, ExecutorMask b) noexcept {
+        return {static_cast<std::uint8_t>(a.bits | b.bits)};
+    }
+    friend constexpr ExecutorMask operator&(ExecutorMask a, ExecutorMask b) noexcept {
+        return {static_cast<std::uint8_t>(a.bits & b.bits)};
+    }
+    // Every executor of `m` is in this mask.
+    constexpr bool contains(ExecutorMask m) const noexcept { return (bits & m.bits) == m.bits; }
+    friend constexpr bool operator==(ExecutorMask, ExecutorMask) noexcept = default;
+};
+inline constexpr ExecutorMask kRendererBit{1}, kLiveBit{2}, kBothBits{3};
+// An ExecutorMask in one atomic byte, with the operations the slots use.
+struct AtomicExecutorMask {
+    std::atomic<std::uint8_t> bits{0};
+    ExecutorMask load(std::memory_order order = std::memory_order_seq_cst) const noexcept {
+        return {bits.load(order)};
+    }
+    void store(ExecutorMask m, std::memory_order order = std::memory_order_seq_cst) noexcept {
+        bits.store(m.bits, order);
+    }
+    // The mask before.
+    ExecutorMask fetchOr(ExecutorMask m,
+                         std::memory_order order = std::memory_order_seq_cst) noexcept {
+        return {bits.fetch_or(m.bits, order)};
+    }
+};
+// The two sides of the launch exchange: the renderer, and the device
+// callback (its in-callback executor or its live region).
+enum class Side : std::uint8_t { Renderer = 0, Callback = 1 };
+// One T per side, indexed by Side.
+template <class T>
+struct PerSide {
+    std::array<T, 2> v{};
+    constexpr T& operator[](Side s) noexcept { return v[static_cast<std::size_t>(s)]; }
+    constexpr const T& operator[](Side s) const noexcept { return v[static_cast<std::size_t>(s)]; }
+    constexpr auto begin() noexcept { return v.begin(); }
+    constexpr auto end() noexcept { return v.end(); }
+    constexpr auto begin() const noexcept { return v.begin(); }
+    constexpr auto end() const noexcept { return v.end(); }
+};
+// The values before these types (ADR-0107 step 1): -1/0/1 classes, 1/2/3
+// masks in a one-byte atomic, sides 0 and 1.
+static_assert(static_cast<int>(NodeClass::All) == -1 &&
+              static_cast<int>(NodeClass::Rendered) == 0 && static_cast<int>(NodeClass::Live) == 1);
+static_assert(nodeClass(Executor::Callback) == NodeClass::All &&
+              nodeClass(Executor::Renderer) == NodeClass::Rendered &&
+              nodeClass(Executor::Live) == NodeClass::Live);
+static_assert(kRendererBit.bits == 1 && kLiveBit.bits == 2 && kBothBits.bits == 3 &&
+              (kRendererBit | kLiveBit) == kBothBits);
+static_assert(sizeof(AtomicExecutorMask) == sizeof(std::atomic<std::uint8_t>) &&
+              alignof(AtomicExecutorMask) == alignof(std::atomic<std::uint8_t>) &&
+              std::atomic<std::uint8_t>::is_always_lock_free);
+static_assert(static_cast<int>(Side::Renderer) == 0 && static_cast<int>(Side::Callback) == 1);
+static_assert(sizeof(PerSide<std::uint64_t>) == sizeof(std::array<std::uint64_t, 2>));
+
 class MeterBank;  // meters.h: per-strip peak/RMS telemetry (P5.3c)
 
 // Recording (ADR-0014): one armed track's input.
@@ -1376,7 +1458,8 @@ class Engine {
         std::atomic<std::uint64_t> state{0};
         std::atomic<std::uint64_t> track{0}, clip{0}, epoch{0};
         std::atomic<std::uint64_t> scene{0};  // a scene launch's scene id number; 0: none
-        std::atomic<std::uint8_t> action{0}, done{0}, required{0};
+        std::atomic<std::uint8_t> action{0};
+        AtomicExecutorMask done, required;
         std::atomic<std::int64_t> target{0}, anchorSample{0}, songFrame{0};
         // Its switch frame as heard (target plus the channel's shift), set
         // once by the first executor to apply it (INT64_MIN until then):
@@ -1395,7 +1478,7 @@ class Engine {
         // The executors that have left its epoch and taken back by its
         // verdict (as `done`'s bits): it is voided and placed again only
         // after all of them.
-        std::atomic<std::uint8_t> left{0};
+        AtomicExecutorMask left;
         // Placed while stopped, for the play start (round 209): never missed
         // there; a path that misses it anyway is counted and marks the
         // capture (launchPlayStartMissed_).
@@ -1439,7 +1522,7 @@ class Engine {
         bool returned = false;
         std::uint64_t generation = 0;
     };
-    // The executor adopting `next`: one ack per node of `liveClass` (-1: all)
+    // The executor adopting `next`: one ack per node of `cls`
     // that carryLaunch returned to the arrangement, at `stream` of `epoch`.
     // The callback adopting `next` from `old`, its own previous plan (the
     // anticipative executor's handoff): a node that changed class without a
@@ -1465,7 +1548,7 @@ class Engine {
     // alive while the callback's own plan is (oldestInUse), reset at the
     // adoption and by start() and stop() (round 180 F2).
     detail::Plan* classBase_ = nullptr;
-    void ackReturns(detail::Plan& next, int liveClass, bool renderer, std::uint64_t epoch,
+    void ackReturns(detail::Plan& next, NodeClass cls, Side side, std::uint64_t epoch,
                     std::int64_t stream) SUPPLE_RT;
     std::atomic<std::uint64_t> returnAcksDropped_{0};  // a full ring: the main thread falls back
     // A launch ack a full ring dropped (the executor counts it, nothing
@@ -1480,7 +1563,7 @@ class Engine {
     // Slots the executors still act on (pending, committed, or applied and
     // not yet done): they skip the queue at 0.
     std::atomic<std::uint32_t> launchesQueued_{0};
-    // Each executor class's horizon (0 the renderer, 1 the callback): the
+    // Each side's horizon (Side::Renderer, Side::Callback): the
     // epoch and the stream its current block may reach, stored before it
     // reads the queue (sequentially consistent, against the main thread's
     // publish then read). Written by that executor only.
@@ -1488,13 +1571,13 @@ class Engine {
         std::atomic<std::uint64_t> epoch{0};
         std::atomic<std::int64_t> end{0};
     };
-    std::array<LaunchHorizon, 2> launchHorizon_{};
+    PerSide<LaunchHorizon> launchHorizon_{};
     // Executor-private, by class: the epoch and stream of its last
     // launchesAt, so that a relocated executor knows which of its targets
     // of an applied launch it switched before leaving the epoch.
-    std::array<std::uint64_t, 2> launchLastEpoch_{};
-    std::array<std::int64_t, 2> launchLastStream_{};
-    std::array<bool, 2> launchLastValid_{};
+    PerSide<std::uint64_t> launchLastEpoch_{};
+    PerSide<std::int64_t> launchLastStream_{};
+    PerSide<bool> launchLastValid_{};
     // Where each epoch's hearing ended (ADR-0097, dated 2026-11-26): the
     // frames of it the device callback was handed, [0, end). A launch whose
     // switch frame (its slot's target plus its channel's shift) is at or
@@ -1517,8 +1600,8 @@ class Engine {
     // Executor-private, by class: the epoch it last left and where its
     // hearing ended, as that executor took it (the callback as it leaves
     // the epoch, the renderer in relocate once the callback has left it).
-    std::array<std::uint64_t, 2> launchLeftEpoch_{UINT64_MAX, UINT64_MAX};
-    std::array<std::int64_t, 2> launchLeftEnd_{};
+    PerSide<std::uint64_t> launchLeftEpoch_{{UINT64_MAX, UINT64_MAX}};
+    PerSide<std::int64_t> launchLeftEnd_{};
     // Renderer-private: an epoch it left before the callback had (its wait
     // timed out), whose hearing end it waits for before it applies or takes
     // back anything (round 201 F2); UINT64_MAX: none.
@@ -1529,7 +1612,7 @@ class Engine {
     // The renderer's pending leave settled once the callback's end for it is
     // known: its unheard slots done, its nodes taken back. False while
     // still unknown. `epoch`: the one it renders, where `stream` is.
-    bool settleLeave(detail::Plan& p, int liveClass, std::uint64_t epoch,
+    bool settleLeave(detail::Plan& p, NodeClass cls, std::uint64_t epoch,
                      std::int64_t stream) SUPPLE_RT;
     // Whether the renderer holds before rendering [stream, end) of `epoch`
     // (round 209): its leave still pending and a launch of the epoch it has
@@ -1546,21 +1629,27 @@ class Engine {
     // 219 F3).
     std::atomic<std::uint64_t> rendererHeldEntered_{0};
     // A launch placed at a play start that was missed all the same, by the
-    // path that missed it: [0] publishing (a horizon past it), [1] an
-    // executor passing it undecided, [2] an executor passing it committed,
-    // so it is voided and placed again (the path the journey's launch took
-    // before round 209; round 211 F1). Expected 0.
+    // path that missed it: publishing (a horizon past it), an executor
+    // passing it undecided, an executor passing it committed, so it is
+    // voided and placed again (the path the journey's launch took before
+    // round 209; round 211 F1). Expected 0.
+    enum class PlayStartMiss : std::uint8_t {
+        Publishing = 0,
+        PassedPending = 1,
+        PassedCommitted = 2
+    };
     std::array<std::atomic<std::uint64_t>, 3> launchPlayStartMissed_{};
-    void playStartMissed(int path) SUPPLE_RT;
+    void playStartMissed(PlayStartMiss path) SUPPLE_RT;
     // A launch of the renderer's epoch passed while its leave was pending,
-    // by path: [0] the renderer rendering past its frame on a target of its
-    // own, [1] a launch the callback applied first, switched late on the
+    // by path: the renderer rendering past its frame on a target of its
+    // own, or a launch the callback applied first, switched late on the
     // renderer's targets. Unreachable since round 209 (the renderer holds
     // before such a launch, and the callback plays only what it rendered);
     // a path that reaches one is counted and marks the capture (round 214).
     // Expected 0.
+    enum class PassedPending : std::uint8_t { RenderedPast = 0, SwitchedLate = 1 };
     std::array<std::atomic<std::uint64_t>, 2> launchPassedPending_{};
-    void passedPending(int path) SUPPLE_RT;
+    void passedPending(PassedPending path) SUPPLE_RT;
     std::uint64_t launchPassedEpoch_ = UINT64_MAX;  // renderer-private: counted once an epoch
     // Counted where a verdict came late or had to be taken as unheard (a
     // renderer that went on before the callback left the epoch, an end
@@ -1575,7 +1664,7 @@ class Engine {
     // epoch to undo by its slot's verdict (a relocation's record by its frame
     // against `end`), then takes back (round 203 F1: at the leave, never
     // later).
-    void takeBackNodes(detail::Plan& p, int liveClass, std::uint64_t epoch,
+    void takeBackNodes(detail::Plan& p, NodeClass cls, std::uint64_t epoch,
                        std::int64_t end) SUPPLE_RT;
     // An executor leaving epoch `left`, heard up to `end`: the slots it applied
     // there whose switch was not heard are done for it (`mine`) now, while
@@ -1584,7 +1673,7 @@ class Engine {
     // `judge` (the callback): writes each applied slot's verdict first, for
     // `left` by `end` and, as unheard, for the epochs up to `entered` it
     // skipped.
-    void leaveLaunchEpoch(std::uint8_t mine, const detail::Plan* plan, std::uint64_t left,
+    void leaveLaunchEpoch(ExecutorMask mine, const detail::Plan* plan, std::uint64_t left,
                           std::int64_t end, bool judge = false,
                           std::uint64_t entered = 0) SUPPLE_RT;
     // Whether a slot is heard: its verdict once written, else its key
@@ -1592,7 +1681,7 @@ class Engine {
     bool slotHeard(const LaunchSlot& s, const detail::Plan* plan, std::int64_t end) const SUPPLE_RT;
     // After its take-back: the executor `mine` left the applied slots of the
     // epochs [left, entered) (at least `left`).
-    void markLeft(std::uint8_t mine, std::uint64_t left, std::uint64_t entered) SUPPLE_RT;
+    void markLeft(ExecutorMask mine, std::uint64_t left, std::uint64_t entered) SUPPLE_RT;
     // Counted by the executors, warned once each by service: a take-back
     // over an epoch whose hearing end was unknown (heard was assumed), and
     // one that needed a record a full ring had dropped (not exact).
@@ -1605,8 +1694,8 @@ class Engine {
         std::uint64_t epoch = 0;
         std::int64_t frame = 0;
     };
-    std::array<std::unique_ptr<SpscRing<AckDrop, 64>>, 2> launchAckDrops_{
-        std::make_unique<SpscRing<AckDrop, 64>>(), std::make_unique<SpscRing<AckDrop, 64>>()};
+    PerSide<std::unique_ptr<SpscRing<AckDrop, 64>>> launchAckDrops_{
+        {std::make_unique<SpscRing<AckDrop, 64>>(), std::make_unique<SpscRing<AckDrop, 64>>()}};
     std::atomic<std::uint64_t> launchAckDropsUnknown_{0};
     std::uint64_t launchAckDropsUnknownSeen_ = 0;
     std::vector<AckDrop> launchAckDropsWaiting_;  // main thread: not yet judged
@@ -1721,10 +1810,10 @@ class Engine {
     // Executors: applies the launches due at `stream` to this class's nodes
     // of `p`, marks those already past as missed, and returns the frames
     // until the next one (at most `k`).
-    std::uint32_t launchesAt(detail::Plan& p, int liveClass, std::uint64_t epoch,
-                             std::int64_t stream, std::uint32_t k, bool renderer) SUPPLE_RT;
+    std::uint32_t launchesAt(detail::Plan& p, NodeClass cls, std::uint64_t epoch,
+                             std::int64_t stream, std::uint32_t k, Side side) SUPPLE_RT;
     // Executors: `mine` (classes) are finished with an applied slot.
-    void launchDone(LaunchSlot& slot, std::uint8_t mine) SUPPLE_RT;
+    void launchDone(LaunchSlot& slot, ExecutorMask mine) SUPPLE_RT;
     // Main thread: whether every executor running one of `track`'s launch
     // targets in `plan` has a horizon at or before `target` in `epoch`
     // (read after the slot is published).

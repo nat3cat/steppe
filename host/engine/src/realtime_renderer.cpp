@@ -98,14 +98,14 @@ std::uint64_t Engine::relocate(std::uint64_t previous) {
         // this one too, having applied nothing there (round 205 F3); the
         // late span moves on to the epoch it goes on in, once it renders
         // there before the leave settles (launchesAt; round 209).
-        markLeft(1, previous, epoch);
+        markLeft(kRendererBit, previous, epoch);
         launchLeaveUndos_ = true;  // marked as before, whatever it left behind
     } else if (leftEnd) {
-        launchLeftEpoch_[0] = previous;
-        launchLeftEnd_[0] = *leftEnd;
-        leaveLaunchEpoch(1, plan_, previous, *leftEnd);
-        if (plan_) takeBackNodes(*plan_, 0, previous, *leftEnd);
-        markLeft(1, previous, epoch);
+        launchLeftEpoch_[Side::Renderer] = previous;
+        launchLeftEnd_[Side::Renderer] = *leftEnd;
+        leaveLaunchEpoch(kRendererBit, plan_, previous, *leftEnd);
+        if (plan_) takeBackNodes(*plan_, NodeClass::Rendered, previous, *leftEnd);
+        markLeft(kRendererBit, previous, epoch);
     } else {
         launchLeavePending_ = previous;
         // What it renders before the leave settles may still hold a switch
@@ -224,13 +224,13 @@ void Engine::adoptRendererSources(detail::Plan* next) SUPPLE_RT {
         (!next->rateEnabled || (next->rateSeekSequence == 0 && streamLocal_ == next->handAt &&
                                 pos_ == next->rateHandDevice));
     if (plan_ && next) {
-        detail::carryRateSources(*plan_, *next, 0);
-        detail::carryMix(*plan_, *next, 0);
+        detail::carryRateSources(*plan_, *next, NodeClass::Rendered);
+        detail::carryMix(*plan_, *next, NodeClass::Rendered);
         // A node moving into the live region: the callback may continue it
         // from the handoff, where this renderer stopped, with its voices,
         // delay lines, console state and plug-in state (not reset). Its share
         // of `next` is untouched until the handoff is published below.
-        if (continuable) detail::carryMix(*plan_, *next, 1, 0);
+        if (continuable) detail::carryMix(*plan_, *next, NodeClass::Live, NodeClass::Rendered);
     }
     if (next) next->handContinuable = next->liveCarried = continuable;
     detail::adoptRackModules(plan_ ? &plan_->rendererModules : nullptr,
@@ -253,7 +253,7 @@ void Engine::publishRendererPlan(detail::Plan& next, std::uint64_t epoch,
     if (queuedRate) ratePlanRequests_.consume();
     // Its returns, before the callback can see the plan (the live nodes
     // carried from this renderer's included).
-    ackReturns(next, -1, true, epoch, streamLocal_);
+    ackReturns(next, NodeClass::All, Side::Renderer, epoch, streamLocal_);
     // Queued for the callback before the adoption is reported, so a caller
     // of awaitPlan() knows the callback's next cycle takes it.
     planHandoffs_.push(&next);  // space checked before adoption
@@ -298,10 +298,10 @@ void Engine::rendererLoop(std::uint64_t seen) {
                 auto k = detail::rateUntil(
                     *plan_, pos_,
                     static_cast<std::uint32_t>(std::min<std::int64_t>(left, plan_->block)), loopR_,
-                    0);
+                    NodeClass::Rendered);
                 // The launch queue still hears from this executor: its
                 // horizon, and that it has nothing of an applied launch.
-                k = launchesAt(*plan_, 0, seen, streamLocal_, k, true);
+                k = launchesAt(*plan_, NodeClass::Rendered, seen, streamLocal_, k, Side::Renderer);
                 pos_ = plan_->rateEnabled ? pos_ + k : loopR_.next(pos_, pos_ + k);
                 streamLocal_ += k;
                 left -= k;
@@ -471,8 +471,9 @@ void Engine::rendererLoop(std::uint64_t seen) {
             renderFrames =
                 std::min(renderFrames, static_cast<std::uint32_t>(64 - streamLocal_ % 64));
         std::uint32_t n = detail::rateUntil(*plan_, pos_, renderFrames, loopR_,
-                                            0);                  // no chunk crosses a loop wrap
-        n = launchesAt(*plan_, 0, seen, streamLocal_, n, true);  // or a launch
+                                            NodeClass::Rendered);  // no chunk crosses a loop wrap
+        n = launchesAt(*plan_, NodeClass::Rendered, seen, streamLocal_, n,
+                       Side::Renderer);  // or a launch
         const auto patchSequence = patchSeq_.load(std::memory_order_acquire);
         const bool ok = [&] {
             BenchProbe::Timer timer(options_.benchProbe, false, n);
@@ -538,7 +539,7 @@ void Engine::rendererLoop(std::uint64_t seen) {
             pushMeters(*meters_, *plan_, plan_->rendererMeterNodes, seen, streamLocal_, n, true);
         const auto next = plan_->rateEnabled ? pos_ + n : loopR_.next(pos_, pos_ + n);
         if (detail::rateWrapped(*plan_, pos_, pos_ + n, loopR_, false))
-            detail::wrapTo(*plan_, next, 0);
+            detail::wrapTo(*plan_, next, NodeClass::Rendered);
         pos_ = next;
         streamLocal_ += n;
         renderedStream_.store(streamLocal_, std::memory_order_release);
