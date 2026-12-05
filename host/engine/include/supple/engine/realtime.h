@@ -694,7 +694,7 @@ class Engine {
     Engine(InstancePool& plugins, MediaCache& media, EngineOptions options = {});
     ~Engine();
     // Main thread before start; wake outlives stop().
-    void setMainThreadWake(MainThreadWake& wake) { mainWake_ = &wake; }
+    void setMainThreadWake(MainThreadWake& wake) { start_.mainWake_ = &wake; }
     // Main thread: one-shot callback watermark for queued anticipative outputs.
     // INT64_MAX disarms it. Rechecks after arming so consumption cannot be lost.
     void armOutputWake(std::uint64_t epoch, std::int64_t stream);
@@ -705,7 +705,7 @@ class Engine {
     Status start(Backend& backend, const BackendConfig& config);
     // Stops processing on every instance (on the audio thread), then the backend.
     void stop();
-    bool running() const { return backend_ != nullptr; }
+    bool running() const { return control_.backend_ != nullptr; }
 
     // Compiles `session` and hands the plan to the audio thread. A session
     // that differs from the last one only in strip, send and VCA levels and
@@ -716,27 +716,29 @@ class Engine {
     // compiling. If the edit then fails to compile (in whichever load() takes
     // it up), it never played: the engine goes back to the session it plays,
     // and this returns that failure, once. Main thread.
-    std::optional<Error> takeUnplayedEdit() { return std::exchange(unplayedEdit_, std::nullopt); }
+    std::optional<Error> takeUnplayedEdit() {
+        return std::exchange(control_.unplayedEdit_, std::nullopt);
+    }
     // The session the engine plays or, while an edit is deferred, will play.
-    const std::shared_ptr<const model::Session>& latestSession() const { return latest_; }
+    const std::shared_ptr<const model::Session>& latestSession() const { return control_.latest_; }
     // Automation writing (ADR-0061): the volume/pan targets a write pass
     // holds at their static value instead of their envelope. Returns true
     // when releasing a hold needs a load() of the current session to restore
     // the envelope's curve; otherwise `apply` publishes the holds to the
     // running plan (false: a load() follows, and takes them).
     bool setWriteHolds(std::vector<model::EnvTarget> holds, bool apply = true);
-    const std::vector<model::EnvTarget>& writeHolds() const { return writeHolds_; }
+    const std::vector<model::EnvTarget>& writeHolds() const { return control_.writeHolds_; }
     // Edits load() applied to the running plan without compiling (ADR-0060).
-    std::uint64_t mixEdits() const { return mixEdits_; }  // main thread
+    std::uint64_t mixEdits() const { return control_.mixEdits_; }  // main thread
     // Main thread: the plans verifyPlans compiled twice and found equal.
-    std::uint64_t verifiedPlans() const { return verifiedPlans_; }
+    std::uint64_t verifiedPlans() const { return control_.verifiedPlans_; }
     // Buffers compiles took from retired plans, and allocated anew (with
     // recycleBuffers; main thread).
     std::uint64_t buffersReused() const;
     std::uint64_t buffersMade() const;
     // Patch-only FX edits load() applied to the instances without compiling
     // (ADR-0092).
-    std::uint64_t patchEdits() const { return patchEdits_; }  // main thread
+    std::uint64_t patchEdits() const { return control_.patchEdits_; }  // main thread
     void play();
     void pause();  // stops the transport; plugin state is reset (no hanging notes)
     void seek(double seconds);
@@ -772,11 +774,11 @@ class Engine {
     // the last call (ADR-0027), oldest first, appended to `out`; at most
     // kControlRing are held between calls (more are counted as dropped).
     void takeControlMidi(std::vector<ControlMidiEvent>& out);
-    std::uint64_t controlMidiDrops() const { return controlDrops_.load(); }
+    std::uint64_t controlMidiDrops() const { return shared_.outputs.controlDrops_.load(); }
     static constexpr std::size_t kControlRing = 1024;
     // The backend's MIDI input ports (ADR-0016); empty when stopped.
     std::vector<std::string> midiPorts() const {
-        return backend_ ? backend_->midiPorts() : std::vector<std::string>{};
+        return control_.backend_ ? control_.backend_->midiPorts() : std::vector<std::string>{};
     }
     TransportState transport() const;
     // Main thread: the master playrate as heard. Stopped, nothing is heard,
@@ -790,26 +792,32 @@ class Engine {
     // (a sync plan has every node live, and the rate path on with pitch
     // preserved when it chases).
     Status setSync(const SyncConfig& config);
-    const SyncConfig& syncConfig() const { return syncConfig_; }
+    const SyncConfig& syncConfig() const { return control_.syncConfig_; }
     // What the callback last reported; the default while stopped or off.
     SyncStatus syncStatus() const;
     // The chase scale: the live playrate is the saved rate times it, through
     // the scalar control path (ADR-0046) on a sync plan. Never saved.
     void setSyncRate(double scale);
-    double syncRate() const { return syncScale_; }
+    double syncRate() const { return control_.syncScale_; }
     // MIDI clock and MTC output (ADR-0073): messages written to, and refused
     // by, each Backend::midiOutputPorts() index since start.
     std::uint64_t syncOutputSent(std::size_t port) const {
-        return port < kMaxSyncOutputs ? syncOutSent_[port].load(std::memory_order_relaxed) : 0;
+        return port < kMaxSyncOutputs
+                   ? shared_.sync.syncOutSent_[port].load(std::memory_order_relaxed)
+                   : 0;
     }
     std::uint64_t syncOutputDropped(std::size_t port) const {
-        return port < kMaxSyncOutputs ? syncOutDropped_[port].load(std::memory_order_relaxed) : 0;
+        return port < kMaxSyncOutputs
+                   ? shared_.sync.syncOutDropped_[port].load(std::memory_order_relaxed)
+                   : 0;
     }
     std::vector<std::string> midiOutputPorts() const {
-        return backend_ ? backend_->midiOutputPorts() : std::vector<std::string>{};
+        return control_.backend_ ? control_.backend_->midiOutputPorts()
+                                 : std::vector<std::string>{};
     }
     std::vector<std::int64_t> midiOutputLatency() const {
-        return backend_ ? backend_->midiOutputLatency() : std::vector<std::int64_t>{};
+        return control_.backend_ ? control_.backend_->midiOutputLatency()
+                                 : std::vector<std::int64_t>{};
     }
     // Main thread: waits (bounded) until the renderer has acted on every
     // transport request, so transport() reports the new state. With the
@@ -844,10 +852,10 @@ class Engine {
     bool awaitPlan(double timeoutSeconds);
     // Audio cycles that found no rendered audio while playing (after the
     // pre-roll of a start or seek).
-    std::uint64_t anticipationMisses() const { return misses_.load(); }
+    std::uint64_t anticipationMisses() const { return shared_.counters.misses_.load(); }
     // Callback cycles in which a bridged plug-in did not answer by the
     // cycle's bridge deadline (ADR-0081): each ran past its period.
-    std::uint64_t bridgeLateCycles() const { return bridgeLate_.load(); }
+    std::uint64_t bridgeLateCycles() const { return shared_.counters.bridgeLate_.load(); }
     // Callback cycles with bridged calls that ran past their period, by
     // cause (ADR-0081 diagnostics): a call's wait reached the deadline; the
     // bridged waits took the overrun without reaching it; or the cycle was
@@ -857,27 +865,29 @@ class Engine {
         std::int64_t longestCycleNs = 0;  // of the cycles with bridged calls
     };
     BridgeOverruns bridgeOverruns() const {
-        return {overrunLateWait_.load(), overrunSlowBridge_.load(), overrunNotWaiting_.load(),
-                longestBridgedCycle_.load()};
+        return {shared_.counters.overrunLateWait_.load(),
+                shared_.counters.overrunSlowBridge_.load(),
+                shared_.counters.overrunNotWaiting_.load(),
+                shared_.counters.longestBridgedCycle_.load()};
     }
     // Recording (main thread): capture starts with the first played cycle,
     // placed where the performer heard it (device and plan latency).
     // Main thread: masters recording their output (ADR-0057), for the plans
     // the next load() builds. Their record taps stay while they are listed.
     void setRecordingMasters(std::vector<RecordingMaster> masters) {
-        recordingMasters_ = std::move(masters);
+        control_.recordingMasters_ = std::move(masters);
     }
     Status startRecording(std::vector<RecordTarget> targets, RecordedPunch punch = {});
     Status setRecordingPunch(RecordedPunch punch);  // model thread only, never the callback
     // Also retrieves takes finalized by stop(), once, after the device stopped.
     Result<std::vector<RecordedTake>> stopRecording();
     std::vector<RecordingError> takeRecordingErrors();
-    bool recording() const { return recorderOwned_ != nullptr; }
+    bool recording() const { return control_.recorderOwned_ != nullptr; }
     // Tests: while held, the renderer renders nothing. Wait for its
     // acknowledgement before driving a manual backend into an underrun.
     void holdRenderer(bool hold) {
-        holdSeen_.store(false, std::memory_order_release);
-        hold_.store(hold, std::memory_order_release);
+        shared_.rendered.holdSeen_.store(false, std::memory_order_release);
+        shared_.rendered.hold_.store(hold, std::memory_order_release);
         wakeRenderer();
     }
     bool awaitRendererHeld(double timeoutSeconds = 10.0);
@@ -885,10 +895,10 @@ class Engine {
     // and holds there (INT64_MAX: no hold). awaitRendered(stream) then says
     // it has got there, so a manual backend can play into what it left.
     void holdRendererFrom(std::int64_t stream) {
-        holdFrom_.store(stream, std::memory_order_release);
+        shared_.rendered.holdFrom_.store(stream, std::memory_order_release);
         wakeRenderer();
     }
-    const EngineOptions& options() const { return options_; }
+    const EngineOptions& options() const { return start_.options_; }
     unsigned liveHelpers() const;  // main thread: enabled capacity, 0 when serial
     // Main thread: the threads that work to the device's deadline, the
     // callback's (once it has run, Linux only) and the live helpers'. For
@@ -904,7 +914,7 @@ class Engine {
     struct Scheduling {
         ThreadPolicy callback, live, renderer, background;
     };
-    const Scheduling& scheduling() const { return scheduling_; }
+    const Scheduling& scheduling() const { return control_.scheduling_; }
 
     // Main thread, regularly: frees retired plans; once the newest plan is
     // live, destroys instances whose fx left the session.
@@ -919,18 +929,22 @@ class Engine {
     // Main-thread watermark for deferring anticipative output recording.
     std::int64_t playedStream(std::uint64_t epoch) const;
     std::optional<RackLatencyInfo> rackLatencies(model::Id rack, std::uint64_t version) const;
-    std::uint64_t planGeneration() const { return publishedGen_; }  // main thread
+    std::uint64_t planGeneration() const { return control_.publishedGen_; }  // main thread
     // Moves by two with each patch-only edit (ADR-0092): plug-in outputs that
     // carry another value were produced before it. Main thread.
-    std::uint64_t patchSequence() const { return patchSeq_.load(std::memory_order_relaxed); }
+    std::uint64_t patchSequence() const {
+        return shared_.handoff.patchSeq_.load(std::memory_order_relaxed);
+    }
     // Main thread (ADR-0086): the last plan load() published has the device
     // callback process a bridged plug-in (one on a live node, or any with
     // the in-callback executor). False when stopped.
-    bool bridgedLive() const { return bridgedLive_; }
-    std::uint64_t pluginOutputDrops() const { return outputDrops_.load() + idleOutputDrops_; }
+    bool bridgedLive() const { return control_.bridgedLive_; }
+    std::uint64_t pluginOutputDrops() const {
+        return shared_.outputs.outputDrops_.load() + control_.idleOutputDrops_;
+    }
     // Modulation events that waited past their grid point for room (a full
     // block or a bridged block's cut, ADR-0096): cumulative, any thread.
-    std::uint64_t modulationDeferred() const { return modDeferred_.load(); }
+    std::uint64_t modulationDeferred() const { return shared_.outputs.modDeferred_.load(); }
     // Telemetry (ADR-0096, M2), main thread: each bound modulation route's
     // target's last offset in the newest plan (a plug-in's as a fraction of
     // its CLAP range, a mixer target's in dB or percent). An inert route,
@@ -971,7 +985,7 @@ class Engine {
     // Main thread: the launches applied since the engine started, in order
     // of epoch and running frame (service() collects them), and the pending
     // ones.
-    const std::vector<LaunchLogEntry>& launchLog() const { return launchLog_; }
+    const std::vector<LaunchLogEntry>& launchLog() const { return control_.launchLog_; }
     struct LaunchPending {
         LaunchRequest request;
         LaunchPlaced placed;
@@ -1082,20 +1096,21 @@ class Engine {
     // Main thread: the running capture, else the last one; none before the
     // first. Collects the executors' acknowledgements first.
     std::optional<LaunchCapture> launchCapture();
-    bool launchCapturing() const { return capture_.on; }  // main thread
+    bool launchCapturing() const { return control_.capture_.on; }  // main thread
     // Main thread: this engine has lost a launch ack (a full ring), so the
     // launch log, and launch.state's tracks, may miss a launch that was
     // heard; sticky for the engine's life (round 178 F4).
     bool launchesUnlogged() const {
-        return launchAcksLost_ || !launchAckDropsWaiting_.empty() ||
-               launchAckDropsUnknown_.load(std::memory_order_relaxed) != launchAckDropsUnknownSeen_;
+        return control_.launchAcksLost_ || !control_.launchAckDropsWaiting_.empty() ||
+               shared_.launch.launchAckDropsUnknown_.load(std::memory_order_relaxed) !=
+                   control_.launchAckDropsUnknownSeen_;
     }
     // Main thread: launch.commit wrote the capture in `version`
     // (EngineApp's captureUncommitted, the stop's warning).
-    void markCaptureCommitted(std::uint64_t version) { capture_.committedIn = version; }
+    void markCaptureCommitted(std::uint64_t version) { control_.capture_.committedIn = version; }
     // Main thread: a running capture waits for a quantized end's boundary
     // (launch.state's capture_ends), whoever asked for it.
-    bool launchCaptureEnding() const { return capture_.on && capture_.ending; }
+    bool launchCaptureEnding() const { return control_.capture_.on && control_.capture_.ending; }
 
     std::uint32_t outputLatency() const;
     void setMidiPreferences(MidiPortPreferences inputs, MidiPortPreferences outputs);
@@ -1104,14 +1119,14 @@ class Engine {
     // Owner thread: the shared audio lead (routed notes, clock, SPP and MTC)
     // with one port's offset at a candidate value.
     std::uint32_t midiLeadForOffset(std::size_t port, double offsetMs) const;
-    const std::vector<std::string>& warnings() const { return warnings_; }
+    const std::vector<std::string>& warnings() const { return control_.warnings_; }
 
     // --- meters (P5.3c, engine.md §2.3) --------------------------------------------
     // The bank the GUI's meters read. Created with the backend and kept across
     // plan swaps; null while the engine is stopped (and for offline renders,
     // which do not meter). The audio threads write it; read it from the main
     // thread — see EngineApp::meters().
-    std::shared_ptr<MeterBank> meterBank() const { return meters_; }
+    std::shared_ptr<MeterBank> meterBank() const { return shared_.outputs.meters_; }
     // What the audio callback has played, as a meter may report it: the
     // transport epoch, and the frames of that epoch the listener has heard —
     // the frames the callback played, minus the device's output latency. While
@@ -1122,13 +1137,13 @@ class Engine {
         std::int64_t heardStream = 0;
     };
     MeterClock meterClock() const;
-    std::uint64_t processErrors() const { return processErrors_.load(); }
+    std::uint64_t processErrors() const { return shared_.counters.processErrors_.load(); }
     // Audio cycles run since start (the main thread's way to see a request acted on).
-    std::uint64_t cycles() const { return cycles_.load(std::memory_order_acquire); }
-    const BackendConfig& config() const { return config_; }
+    std::uint64_t cycles() const { return shared_.played.cycles_.load(std::memory_order_acquire); }
+    const BackendConfig& config() const { return start_.config_; }
     // True when the last stop() stopped the plugins in the backend's final
     // (audio-thread) callback, as the Backend contract promises.
-    bool lastStopOnAudioThread() const { return stoppedOnAudioThread_.load(); }
+    bool lastStopOnAudioThread() const { return shared_.shutdown.stoppedOnAudioThread_.load(); }
 
   private:
     friend struct EngineTestAccess;  // defined by the tests alone
@@ -1143,26 +1158,9 @@ class Engine {
     void runSync(const float* const* in, float* const* out, std::uint32_t frames,
                  double timelineBefore, std::uint64_t epochBefore, bool playingBefore) SUPPLE_RT;
     void publishSyncStatus(const SyncStatus& status) SUPPLE_RT;
-    Status startSync();  // main thread: a runtime for the running device
-    SyncConfig syncConfig_;
-    double syncScale_ = 1.0;
-    std::vector<std::unique_ptr<detail::SyncRuntime>> syncRuntimes_;
-    std::atomic<detail::SyncRuntime*> syncNext_{nullptr}, syncAdopted_{nullptr};
-    detail::SyncRuntime* syncRt_ = nullptr;  // audio thread
-    std::int64_t syncDevice_ = 0;            // audio thread: device frames since start
-    bool syncPlayed_ = false;                // audio thread: the previous cycle played
-    std::atomic<std::int64_t> syncOutputLatency_{0}, syncInputLatency_{0}, syncPlanLatency_{0},
-        syncAudioLead_{0};
-    std::array<std::atomic<std::uint64_t>, kMaxSyncOutputs> syncOutSent_{}, syncOutDropped_{};
-    // Engine stop: the main thread asks the callback for the runtime's
-    // farewell (Stop to running slaves) and waits for it (ADR-0073 §9).
-    std::atomic<bool> syncFarewell_{false}, syncTransportRunning_{false};
-    std::atomic<std::uint32_t> syncFarewells_{0};
+    Status startSync();            // main thread: a runtime for the running device
     void sayFarewell() SUPPLE_RT;  // audio thread: the current runtime's
     static constexpr std::size_t kSyncWords = (sizeof(SyncStatus) + 7) / 8;
-    std::array<std::atomic<std::uint64_t>, kSyncWords> syncWords_{};
-    std::atomic<std::uint64_t> syncSeq_{0};
-    std::uint32_t syncRuntimeIds_ = 0;  // main thread
     // One part of a device cycle (a count-in splits a cycle where it ends):
     // `midiBase` is where the part starts in the cycle's device MIDI.
     void cycleBody(const float* const* in, float* const* out, std::uint32_t frames,
@@ -1192,30 +1190,8 @@ class Engine {
     void mixAudition(float* const* out, std::uint32_t frames) SUPPLE_RT;
     void reclaimAuditions();  // main thread
     void resetAuditions();    // main thread, no callback running
-    std::deque<std::unique_ptr<AuditionRequest>> auditionOwned_;  // main thread
-    std::uint64_t auditionSerial_ = 0;                            // main thread
-    std::atomic<const AuditionRequest*> auditionNext_{nullptr};
-    std::atomic<std::uint64_t> auditionKeep_{0}, auditionPlaying_{0}, auditionTaken_{0};
-    std::atomic<std::int64_t> auditionPosition_{0};
-    // Audio thread: the request last taken, the voice playing and the one
-    // fading out (a newer request cuts an older fade).
-    const AuditionRequest* auditionSeen_ = nullptr;
-    AuditionPlay auditionPlay_, auditionFade_;
-    std::uint32_t auditionFadeLeft_ = 0, auditionFadeFrames_ = 0;
-    std::atomic<bool> metroOn_{false};
-    std::atomic<float> metroGain_{0.5f};
-    // The click sounding now (audio thread only).
-    std::int64_t clickAge_ = -1, clickLength_ = 0;
-    double clickPhase_ = 0, clickStep_ = 0;
-    float clickAmp_ = 0, clickEnv_ = 0, clickDecay_ = 0;
     void startClick(bool accent, double rate) SUPPLE_RT;
     float clickSample() SUPPLE_RT;  // the sounding click's next sample (0 when none)
-    // Count-in (playCountIn): requested by the main thread under countSeq_,
-    // taken by the audio thread at the start of a cycle.
-    std::atomic<std::int64_t> countFrames_{0}, countBeat_{1};
-    std::atomic<int> countBar_{4};
-    std::atomic<std::uint64_t> countSeq_{0};
-    std::atomic<bool> counting_{false};
     void countClicks(float* const* out, std::uint32_t k) SUPPLE_RT;
     // The device outputs from `offset` (ADR-0056): silence, or the plan's
     // output masters.
@@ -1224,14 +1200,7 @@ class Engine {
                      std::uint32_t k) const SUPPLE_RT;
     // `out` advanced by `by` frames, every device channel.
     std::array<float*, 64> advanced(float* const* out, std::uint32_t by) const SUPPLE_RT;
-    // Audio thread: the count in progress, and the play request this cycle
-    // acts on (read once, before the count request, so a count-in is never
-    // missed by a cycle that already sees its play()).
-    std::uint64_t countSeen_ = 0;
-    std::int64_t countLeft_ = 0, countPos_ = 0, countBeatA_ = 1;
-    int countBarA_ = 4;
-    bool want_ = false, countHold_ = false;
-    bool wantNow() const SUPPLE_RT { return want_ && !countHold_; }
+    bool wantNow() const SUPPLE_RT { return callback_.want_ && !callback_.countHold_; }
     std::uint32_t liveRender(const float* const* in, float* const* out, std::uint32_t frames,
                              std::uint32_t offset) SUPPLE_RT;
     // `continuous`: adopted exactly at its handoff while playing, in its
@@ -1323,105 +1292,15 @@ class Engine {
                               std::uint64_t patchSequence) SUPPLE_RT;
 
     void pushControlMidi() SUPPLE_RT;
-    std::unique_ptr<SpscRing<ControlMidiEvent, kControlRing>> controlMidi_ =
-        std::make_unique<SpscRing<ControlMidiEvent, kControlRing>>();
-    std::atomic<std::uint64_t> controlDrops_{0};
     using OutputQueue = SpscRing<PluginOutput, 4096>;
-    std::unique_ptr<OutputQueue> rendererOutputs_, callbackOutputs_;
-    std::vector<PluginOutput> idleOutputs_;  // bounded main-thread queue
-    std::atomic<std::uint64_t> outputDrops_{0}, voiceDrops_{0};
-    std::atomic<std::uint64_t> modDeferred_{0};
-    std::uint64_t modDeferredWarned_ = 0;  // main thread: what service() has reported
     // FX whose plug-in outputs were dropped, written on the audio thread:
     // slots hold (kind + 1) << 32 | n; more than fit set droppedFxAll_.
     static constexpr std::size_t kDroppedFx = 512;
-    std::array<std::atomic<std::uint64_t>, kDroppedFx> droppedFx_{};
-    std::atomic<std::uint32_t> droppedFxCount_{0};
-    std::atomic<bool> droppedFxAll_{false};
     void noteDroppedFx(model::Id fx) SUPPLE_RT;
-    std::uint64_t idleOutputDrops_ = 0;
-    bool notificationReload_ = false;
-    MidiPortPreferences midiInputsPreferences_, midiOutputsPreferences_;
-    bool midiSettingsDirty_ = false;
-    std::unique_ptr<detail::HardwareMidiRuntime> hardwareMidi_;
-    std::span<const MidiInputEvent> deviceMidi_;
-    InstancePool& plugins_;
-    MediaCache& media_;
-    MainThreadWake* mainWake_ = nullptr;
     void notifyMain() SUPPLE_RT {
-        if (mainWake_) mainWake_->notify();
+        if (start_.mainWake_) start_.mainWake_->notify();
     }
     void wakeOutputConsumed() SUPPLE_RT;
-    std::atomic<std::uint64_t> outputWakeSerial_{0}, outputWakeEpoch_{0};
-    std::atomic<std::int64_t> outputWakeAt_{INT64_MAX};
-    std::uint64_t outputWakeSeen_ = 0;  // callback only
-    EngineOptions options_;
-    Backend* backend_ = nullptr;
-    // What the device granted, set once start() has returned: the main
-    // thread's. The audio path reads deviceRate_ instead.
-    BackendConfig config_;
-    // Plans: published by the main thread, freed once no executor can use
-    // them (both acknowledged a newer generation).
-    std::vector<std::unique_ptr<detail::Plan>> plans_;
-    std::vector<std::unique_ptr<detail::ChunkRing>> ringPool_;  // main thread (recycleRings)
-    std::unique_ptr<detail::BufferPool> bufferPool_;  // main thread (collectPlans, prepare)
-    std::atomic<detail::Plan*> latestPlan_{nullptr};
-    std::atomic<detail::Plan*> handPlan_{nullptr};  // renderer -> callback (ADR-0014)
-    std::atomic<std::uint64_t> callbackGen_{0};     // the callback's plan generation
-    // Transport requests: coalescing atomics (the latest request wins and none
-    // is ever dropped), read by the audio thread at the start of each cycle.
-    // The seek target and the loop change only with the epoch, under the
-    // sequence lock below.
-    std::atomic<bool> wantPlaying_{false};
-    std::atomic<std::int64_t> seekSample_{0};
-    std::atomic<std::uint64_t> seekSeq_{0};
-    std::atomic<std::uint64_t> seekEpoch_{0};  // main thread: the epoch the last seek opened
-    std::atomic<bool> shutdownRequested_{false};
-    std::uint64_t seekSeen_ = 0;
-    // seekSeen_/xportSeen_ are plain, and for that reason the in-callback
-    // transport path below runs in one mode only: the audio thread's cycle()
-    // when the engine is not anticipative, the renderer via relocate() when it
-    // is (cycle() returns before that path whenever ring_ is set). If a future
-    // change lets both run in one engine, these two become atomics.
-    // Plans carry a generation; the audio thread stores it here after adopt()
-    // has stopped the instances the plan dropped. service() prunes only then.
-    std::uint64_t publishedGen_ = 0;
-    // Tests only (EngineTestAccess): runs inside service() right after the
-    // old plans are collected, where an executor may adopt a newer plan.
-    void (*afterCollectForTests_)(void*) = nullptr;
-    void* afterCollectContext_ = nullptr;
-    // Tests only (EngineTestAccess): changes the verifier's second compile
-    // (EngineOptions::verifyPlans) before the two are compared.
-    void (*secondCompileForTests_)(detail::Plan&) = nullptr;
-    // Tests only (EngineTestAccess): runs between the verifier's two
-    // compiles, where a plug-in may ask for a restart.
-    void (*betweenCompilesForTests_)(void*) = nullptr;
-    void* betweenCompilesContext_ = nullptr;
-    // Tests only (EngineTestAccess): runs in launch() between publishing
-    // the slots and deciding them, as a main thread preempted there.
-    void (*launchCommitForTests_)(void*) = nullptr;
-    void* launchCommitContext_ = nullptr;
-    // Tests only (EngineTestAccess): runs in the in-callback executor's cycle
-    // right after it takes a new epoch, as a main thread acting during that
-    // cycle (the hook disables RealtimeSanitizer itself).
-    void (*epochTakenForTests_)(void*) = nullptr;
-    void* epochTakenContext_ = nullptr;
-    // Tests only (EngineTestAccess): this many of the next prepareRatePlan
-    // attempts are late, as if the renderer had passed their hand, so they
-    // prepare again (the third fails, and a recovery seek follows).
-    int lateAttemptsForTests_ = 0;
-    // Tests: the renderer's launch acks are dropped as by a full ring.
-    std::atomic<bool> dropRendererAcksForTests_{false};
-    // The renderer's leave of an epoch acts as when its wait for the callback
-    // timed out (round 201 F2), without a clock.
-    std::atomic<bool> rendererLeaveLateForTests_{false};
-    bool bridgedLive_ = false;  // main thread (bridgedLive())
-    std::atomic<std::uint64_t> stoppedGen_{0};
-    // The session the engine plays: the newest published plan's, or a mix or
-    // scalar edit of it. A playrate-deferred edit sets it before any plan
-    // exists; rateDeferredFrom_ then holds the one it replaced, which load()
-    // puts back if the deferred edit fails to compile (review 37 F1).
-    std::shared_ptr<const model::Session> latest_;
     // The clip launcher's queue (launch_runtime.cpp): one slot per track.
     // `state` is generation << 3 | status, so an executor's compare-and-swap
     // fails if the main thread rewrote the slot meanwhile (a seqlock); the
@@ -1544,25 +1423,8 @@ class Engine {
     // carried (nobody plays a skipped plan's live region), and marked
     // (Node::skipLive) so that nothing more is acked for it.
     void ackSkipped(detail::Plan& skipped) SUPPLE_RT;
-    // The callback: the last handoff it skipped since its adoption; kept
-    // alive while the callback's own plan is (oldestInUse), reset at the
-    // adoption and by start() and stop() (round 180 F2).
-    detail::Plan* classBase_ = nullptr;
     void ackReturns(detail::Plan& next, NodeClass cls, Side side, std::uint64_t epoch,
                     std::int64_t stream) SUPPLE_RT;
-    std::atomic<std::uint64_t> returnAcksDropped_{0};  // a full ring: the main thread falls back
-    // A launch ack a full ring dropped (the executor counts it, nothing
-    // else); the main thread warns and marks captures (serviceLaunches).
-    std::atomic<std::uint64_t> launchAcksDropped_{0};
-    std::uint64_t launchAcksDropSeen_ = 0;
-    // Sticky: a launch ack was lost, so the log may miss a launch any later
-    // capture's frame 0 depends on, for the engine's life.
-    bool launchAcksLost_ = false;
-    std::unique_ptr<std::array<LaunchSlot, kLaunchSlots>> launchSlots_ =
-        std::make_unique<std::array<LaunchSlot, kLaunchSlots>>();
-    // Slots the executors still act on (pending, committed, or applied and
-    // not yet done): they skip the queue at 0.
-    std::atomic<std::uint32_t> launchesQueued_{0};
     // Each side's horizon (Side::Renderer, Side::Callback): the
     // epoch and the stream its current block may reach, stored before it
     // reads the queue (sequentially consistent, against the main thread's
@@ -1571,13 +1433,6 @@ class Engine {
         std::atomic<std::uint64_t> epoch{0};
         std::atomic<std::int64_t> end{0};
     };
-    PerSide<LaunchHorizon> launchHorizon_{};
-    // Executor-private, by class: the epoch and stream of its last
-    // launchesAt, so that a relocated executor knows which of its targets
-    // of an applied launch it switched before leaving the epoch.
-    PerSide<std::uint64_t> launchLastEpoch_{};
-    PerSide<std::int64_t> launchLastStream_{};
-    PerSide<bool> launchLastValid_{};
     // Where each epoch's hearing ended (ADR-0097, dated 2026-11-26): the
     // frames of it the device callback was handed, [0, end). A launch whose
     // switch frame (its slot's target plus its channel's shift) is at or
@@ -1591,24 +1446,10 @@ class Engine {
         std::atomic<std::uint64_t> epoch{UINT64_MAX};
         std::atomic<std::int64_t> end{0};
     };
-    std::array<HeardEnd, 64> heardEnds_{};
-    std::atomic<std::uint64_t> heardEndsEntered_{0};  // the newest epoch the callback entered
     void noteHeardEnd(std::uint64_t left, std::uint64_t entered, std::int64_t end) SUPPLE_RT;
     // Where `epoch`'s hearing ended; absent while the callback is still in
     // it, or once its entry was reused (64 epochs on).
     std::optional<std::int64_t> heardEnd(std::uint64_t epoch) const SUPPLE_RT;
-    // Executor-private, by class: the epoch it last left and where its
-    // hearing ended, as that executor took it (the callback as it leaves
-    // the epoch, the renderer in relocate once the callback has left it).
-    PerSide<std::uint64_t> launchLeftEpoch_{{UINT64_MAX, UINT64_MAX}};
-    PerSide<std::int64_t> launchLeftEnd_{};
-    // Renderer-private: an epoch it left before the callback had (its wait
-    // timed out), whose hearing end it waits for before it applies or takes
-    // back anything (round 201 F2); UINT64_MAX: none.
-    std::uint64_t launchLeavePending_ = UINT64_MAX;
-    // Renderer-private: the pending leave left switch records behind, so
-    // what it renders before settling is marked (round 209).
-    bool launchLeaveUndos_ = false;
     // The renderer's pending leave settled once the callback's end for it is
     // known: its unheard slots done, its nodes taken back. False while
     // still unknown. `epoch`: the one it renders, where `stream` is.
@@ -1622,12 +1463,6 @@ class Engine {
     // was missed, and placed again a bar later).
     bool launchHeldByLeave(detail::Plan& p, std::uint64_t epoch, std::int64_t stream,
                            std::int64_t end) SUPPLE_RT;
-    std::atomic<bool> rendererLaunchHeld_{false};  // holding so (awaitRendered: as full)
-    // The callback's newest epoch entry (heardEndsEntered_) as the renderer
-    // decided that hold: an entry since records the end the hold waits for,
-    // so the hold is no longer known until the renderer looks again (round
-    // 219 F3).
-    std::atomic<std::uint64_t> rendererHeldEntered_{0};
     // A launch placed at a play start that was missed all the same, by the
     // path that missed it: publishing (a horizon past it), an executor
     // passing it undecided, an executor passing it committed, so it is
@@ -1638,7 +1473,6 @@ class Engine {
         PassedPending = 1,
         PassedCommitted = 2
     };
-    std::array<std::atomic<std::uint64_t>, 3> launchPlayStartMissed_{};
     void playStartMissed(PlayStartMiss path) SUPPLE_RT;
     // A launch of the renderer's epoch passed while its leave was pending,
     // by path: the renderer rendering past its frame on a target of its
@@ -1648,15 +1482,7 @@ class Engine {
     // a path that reaches one is counted and marks the capture (round 214).
     // Expected 0.
     enum class PassedPending : std::uint8_t { RenderedPast = 0, SwitchedLate = 1 };
-    std::array<std::atomic<std::uint64_t>, 2> launchPassedPending_{};
     void passedPending(PassedPending path) SUPPLE_RT;
-    std::uint64_t launchPassedEpoch_ = UINT64_MAX;  // renderer-private: counted once an epoch
-    // Counted where a verdict came late or had to be taken as unheard (a
-    // renderer that went on before the callback left the epoch, an end
-    // reused before it was read): a capture over it is not as heard
-    // (launch_unsettled).
-    mutable std::atomic<std::uint64_t> launchUnsettled_{0};
-    std::uint64_t launchUnsettledSeen_ = 0;
     // Executors, at their first launchesAt of a new epoch: each of this
     // class's nodes takes back what it applied in the epoch it left that
     // was not heard (detail::takeBackLaunches).
@@ -1682,11 +1508,6 @@ class Engine {
     // After its take-back: the executor `mine` left the applied slots of the
     // epochs [left, entered) (at least `left`).
     void markLeft(ExecutorMask mine, std::uint64_t left, std::uint64_t entered) SUPPLE_RT;
-    // Counted by the executors, warned once each by service: a take-back
-    // over an epoch whose hearing end was unknown (heard was assumed), and
-    // one that needed a record a full ring had dropped (not exact).
-    std::atomic<std::uint64_t> launchTakeBackUnknown_{0}, launchUndoLost_{0};
-    std::uint64_t launchTakeBackUnknownSeen_ = 0, launchUndoLostSeen_ = 0;
     // A launch ack an executor's full ring dropped: its epoch and switch
     // frame, so that the main thread counts it as unlogged only once it
     // knows the switch was heard (a full drop ring: counted at once).
@@ -1694,11 +1515,6 @@ class Engine {
         std::uint64_t epoch = 0;
         std::int64_t frame = 0;
     };
-    PerSide<std::unique_ptr<SpscRing<AckDrop, 64>>> launchAckDrops_{
-        {std::make_unique<SpscRing<AckDrop, 64>>(), std::make_unique<SpscRing<AckDrop, 64>>()}};
-    std::atomic<std::uint64_t> launchAckDropsUnknown_{0};
-    std::uint64_t launchAckDropsUnknownSeen_ = 0;
-    std::vector<AckDrop> launchAckDropsWaiting_;  // main thread: not yet judged
     // Main thread: judges the dropped acks it can (heard: the log misses a
     // launch, launchAcksLost_), keeping those it cannot yet.
     void judgeAckDrops();
@@ -1715,11 +1531,6 @@ class Engine {
     // A slot's key (LaunchSlot::key), or, before any executor set it, its
     // target plus the channel's shift in `plan`.
     static std::int64_t slotKey(const LaunchSlot& s, const detail::Plan* plan) SUPPLE_RT;
-    std::unique_ptr<SpscRing<LaunchAck, 1024>> rendererLaunchAcks_ =
-        std::make_unique<SpscRing<LaunchAck, 1024>>();
-    std::unique_ptr<SpscRing<LaunchAck, 1024>> callbackLaunchAcks_ =
-        std::make_unique<SpscRing<LaunchAck, 1024>>();
-    std::vector<LaunchLogEntry> launchLog_;
     // Whether each entry (in the log's order) is a return to the
     // arrangement an executor acked as it adopted a plan without the
     // track's clip (carryLaunch): at a frame it shares with a launch it
@@ -1736,32 +1547,17 @@ class Engine {
         int slot = -1;
         std::uint64_t generation = 0;
     };
-    std::vector<LogMeta> launchMeta_;
     // Whether entry `i` was heard: nullopt while its verdict is not in.
     std::optional<bool> entryHeard(std::size_t i) const;
     // The executors' acks into the log (unsorted); whether any came.
     bool readLaunchAcks();
     void serviceLaunchesRest();
-    bool launchAcksAdded_ = false;  // acks came since the last service
     bool slotReusable(const LaunchSlot& s, std::uint64_t st, std::uint64_t current,
                       const detail::Plan* plan) const;
-    // Main thread: each ended epoch's hearing end, copied from the ring the
-    // first time a service reads it (absent: the ring entry was reused
-    // before any service read it, taken as unheard); epochs from
-    // `judgedUpTo_` on are not judged yet.
-    mutable std::map<std::uint64_t, std::optional<std::int64_t>> judgedEnds_;
-    mutable std::uint64_t judgedUpTo_ = 0;
     void readHeardEnds() const;
     // `epoch`'s judged end: nullopt while not judged yet; an inner nullopt
     // when it was lost (unheard).
     std::optional<std::optional<std::int64_t>> judgedEnd(std::uint64_t epoch) const;
-    // The renderer's span after a late leave, until its settle (round 203
-    // F2): the epoch it went on in and the stream where it settled
-    // (INT64_MAX until then, and for good when that epoch ended first; a
-    // settle in a later epoch is not its end: round 225); a capture begun
-    // over it is not as heard, fixed as the capture is placed.
-    std::atomic<std::uint64_t> launchLateEpoch_{UINT64_MAX};
-    std::atomic<std::int64_t> launchLateEnd_{INT64_MAX};
     // Main thread: the returns logged, by track, epoch and plan generation:
     // one acked twice is logged once.
     struct ReturnKey {
@@ -1769,7 +1565,6 @@ class Engine {
         std::uint64_t epoch = 0, generation = 0;
         bool operator==(const ReturnKey&) const = default;
     };
-    std::vector<ReturnKey> returnKeys_;
     // Main thread: under a playrate, a published plan without a track's
     // clip, which its executor adopts at `stream` (its handAt) of `epoch`:
     // the song frame of its return, placed when it is published, before
@@ -1782,14 +1577,6 @@ class Engine {
         std::int64_t stream = 0;
         LaunchPlaced placed;
     };
-    std::uint64_t returnAcksDuplicated_ = 0;  // the guard fired: carries overlapped (risk 6)
-    std::vector<ReturnPlace> returnPlaces_;
-    std::uint64_t returnAcksDropSeen_ = 0;  // returnAcksDropped_ as last handled
-    // The latest song frame a return was guessed at (a lost ack's fallback,
-    // or an ack whose frame could not be placed), in its epoch: a capture
-    // placed before it is not as heard either (round 176 F4).
-    std::uint64_t returnGuessEpoch_ = UINT64_MAX;
-    std::int64_t returnGuessSong_ = INT64_MIN;
     void noteReturnGuess(std::uint64_t epoch, std::int64_t song);
     void logReturn(const LaunchAck& ack);
     bool pluginFailedNow() const;  // a failed or refused instance of the version's fx
@@ -1797,7 +1584,6 @@ class Engine {
     // Each track whose newest entry the latest plan cannot play any more
     // (its clip, or all its players, gone), in track order.
     std::vector<model::Id> tracksLosingLaunch(const detail::Plan* plan) const;
-    std::uint64_t launchCheckedGen_ = UINT64_MAX;  // the plan generation last checked
     // The rate controls of the plan last checked (serviceLaunches): a
     // change voids the launches placed on the old trajectory.
     struct LaunchRateControls {
@@ -1806,7 +1592,6 @@ class Engine {
         std::vector<double> points;  // sample, value pairs
         bool operator==(const LaunchRateControls&) const = default;
     };
-    LaunchRateControls launchRateControls_;
     // Executors: applies the launches due at `stream` to this class's nodes
     // of `p`, marks those already past as missed, and returns the frames
     // until the next one (at most `k`).
@@ -1827,16 +1612,6 @@ class Engine {
     // Main thread: places again the missed launches and those of an ended
     // epoch (from serviceLaunches, and from play()).
     void placeLaunchesAgain();
-    // Main thread, inside play() only: the epoch its seek to the play
-    // position begins, and that position. While set, a stopped launch
-    // clock reads the start of that epoch, so a launch placed while
-    // stopped still starts at the play start (the builder's song journey
-    // 2, D1).
-    std::optional<std::pair<std::uint64_t, std::int64_t>> playStart_;
-    // Main thread: a seek while playing is beginning epoch `first` at song
-    // sample `second`: launches are placed in it before it is published
-    // (placeForRelocation; round 227).
-    std::optional<std::pair<std::uint64_t, std::int64_t>> relocating_;
     void placeForRelocation(std::uint64_t epoch, std::int64_t pos);
     // Renderer: whether a launch waiting to be placed again in `epoch` at
     // againAt has its first frame on the renderer's targets before `end`;
@@ -1844,14 +1619,6 @@ class Engine {
     // usual rule), counted and marking the capture.
     bool launchHeldForAgain(detail::Plan& p, std::uint64_t epoch, std::int64_t end,
                             bool giveUp) SUPPLE_RT;
-    // Holding so (awaitRendered: as full), and the holds given up because
-    // the callback had played all it had rendered (round 227).
-    std::atomic<bool> rendererAgainHeld_{false};
-    // The renderer's event word as it decided to hold so: a wake since
-    // (a launch placed again, replaced or dropped) makes the hold unknown
-    // until it looks again (awaitRendered, as round 219 F3's leave hold).
-    std::atomic<std::uint32_t> rendererAgainHeldAt_{0};
-    std::atomic<std::uint64_t> launchAgainOutlasted_{0};
     // Main thread: launches taken back and placed again later than queued,
     // by cause: the renderer gave its hold up (launchAgainOutlasted_), the
     // frame worked out was no longer allowed when placed (an executor's
@@ -1860,16 +1627,12 @@ class Engine {
     // the main thread; round 227).
     enum { kLaterGivenUp, kLaterPassed, kLaterNoFrame };
     static constexpr int kAgainFrame = 0, kAgainNoFrame = 1;
-    std::array<std::uint64_t, 3> launchPlacedLater_{};
     void markNoFrame();
     // Main thread, from play() and playCountIn(): under rate scheduling,
     // the seek to the play position, unless transport.stop prepared it and
     // it is not stale, then the stopped launches placed again (D1). False:
     // the seek failed (a warning says why).
     bool seekToPlayStart();
-    // Main thread: a scalar playrate edit while stopped made the seek
-    // transport.stop prepared stale (it holds the old rate: D2).
-    bool preparedSeekStale_ = false;
     struct LaunchClock;
     bool launchClock(LaunchClock& out) const;
     // Main thread: the capture (captureLaunches). `pending`: its start is
@@ -1898,7 +1661,6 @@ class Engine {
         bool closed = false;
         bool inNoteJudged = false;  // began_in_note decided (judgeCaptureInNote)
     };
-    CaptureState capture_;
     CaptureFacts captureFacts() const;  // the running capture's so far, or the ended one's
     // began_in_note, judged once with the plan playing then: as it is placed,
     // or once every launch due before its start is in the log (`now`: at
@@ -1925,11 +1687,6 @@ class Engine {
                                        model::LaunchQuantize quantize, bool& missed,
                                        LaunchSlot* into = nullptr,
                                        const LaunchPlaced* given = nullptr);
-    // Main thread: each track's newest launch, by the order launches were
-    // made in; one taken back that a newer launch on its track replaced is
-    // dropped, not placed again (round 207 F1).
-    std::uint64_t launchOrderNext_ = 0;
-    std::map<std::uint32_t, std::uint64_t> launchNewest_;
     // A waiting slot whose launch a newer one on its track replaced: freed.
     void freeLaunchSlot(LaunchSlot& s, std::uint64_t st);
     bool replaced(const LaunchSlot& s) const;
@@ -1956,59 +1713,10 @@ class Engine {
     // Main thread, on a unity plan: the song count at stream 0 of `clock`'s
     // epoch (it moves with the stream there).
     std::int64_t unitySongBase(const LaunchClock& clock) const;
-    std::optional<std::shared_ptr<const model::Session>> rateDeferredFrom_;
-    // Whether a refused playrate move was pending when the deferral began:
-    // the restore puts it back with rateDeferredFrom_ (review 37c F1).
-    bool rateDeferredScalarPending_ = false;
-    std::optional<Error> unplayedEdit_;  // takeUnplayedEdit()
-    // The session the newest published plan was compiled from: what the
-    // prune keeps, whatever latest_ names.
-    std::shared_ptr<const model::Session> compiled_;
-    bool prunePending_ = false;
-    std::uint32_t outputLatency_ = 0;
-    std::vector<std::string> warnings_;
-    std::vector<model::Id> dirtyStates_;
-    // The meter bank (P5.3c): created by start(), kept across plan swaps, and
-    // written by the renderer and the callback.
-    std::shared_ptr<MeterBank> meters_;
 
-    // Audio-thread state. The previous plan is handed back to the main thread
-    // the moment a new one is acquired, so the audio thread keeps its own list
-    // of the instances it is processing (preallocated; never grows there).
+    // The capacity the executors' instance lists are preallocated with
+    // (processing_, liveProcessing_): they never grow on the audio path.
     static constexpr std::size_t kMaxInstances = 4096;
-    detail::Plan* plan_ = nullptr;
-    std::vector<host::Instance*> processing_;
-    bool playing_ = false;
-    std::int64_t pos_ = 0;
-    // Shared with the main thread.
-    std::atomic<std::int64_t> reportedPos_{0};
-    std::atomic<bool> reportedPlaying_{false};
-    std::atomic<bool> shutDown_{false};
-    std::atomic<bool> stoppedOnAudioThread_{false};
-    std::atomic<std::uint64_t> processErrors_{0};
-    std::atomic<std::uint64_t> cycles_{0};
-
-    // Anticipation (ADR-0012). The renderer thread owns plan_, processing_,
-    // playing_ and pos_ (the render position) instead of the audio thread.
-    // Seek and pause bump epoch_; the callback drops chunks of older epochs.
-    std::unique_ptr<detail::ChunkRing> ring_;
-    // Rendered plans cannot be coalesced: callback-owned sources must consume
-    // every clock trajectory already represented in frontier/master audio.
-    SpscRing<detail::Plan*, 1024> planHandoffs_;
-    // Control producer -> renderer consumer. Converter preparation is complete
-    // before publication; the renderer preserves these scheduled trajectories.
-    SpscRing<detail::Plan*, 1024> ratePlanRequests_;
-    std::unique_ptr<detail::Workers> workers_;
-#if defined(__APPLE__)
-    // macOS without a device policy: whether the pool and the renderer set the
-    // background policy on themselves as they started (start(), ADR-0026).
-    Status selfApplied_;
-#endif
-    std::unique_ptr<detail::LiveWorkers> liveWorkers_;
-    std::atomic<detail::LiveWorkers*> liveWorkersReady_{nullptr};
-    std::vector<std::string> startWarnings_;  // scheduling fallbacks, kept with plan warnings
-    Scheduling scheduling_;
-    std::thread renderer_;
     void wakeRenderer() SUPPLE_RT;
     void wakeRendererConsumed() SUPPLE_RT;
     std::int64_t rendererSpaceTarget(std::uint64_t epoch) const;
@@ -2020,51 +1728,6 @@ class Engine {
     static std::chrono::steady_clock::time_point rendererDeadline(
         std::chrono::steady_clock::time_point now, std::chrono::steady_clock::time_point idleNext,
         bool idleWork, std::chrono::steady_clock::duration safetyTimeout);
-    std::atomic<std::uint32_t> rendererEvent_{0};
-    // One-shot stream threshold, or INT64_MAX while not waiting for space.
-    std::atomic<std::int64_t> rendererWakeAt_{INT64_MAX};
-    std::atomic<bool> rendererQuit_{false}, hold_{false}, holdSeen_{false};
-    // Tests: holdRendererFrom().
-    std::atomic<std::int64_t> holdFrom_{INT64_MAX};
-    // aheadFrames_ for the callback's pre-roll: set after the device starts.
-    std::atomic<std::int64_t> primeAhead_{INT64_MAX};
-    std::int64_t aheadFrames_ = 0;                 // render-ahead target
-    std::atomic<std::uint64_t> epoch_{0};          // main thread: seek, pause, setLoop
-    std::atomic<std::uint64_t> epochDone_{0};      // renderer: the epoch it has relocated for
-    std::atomic<std::int64_t> epochStart_{0};      // ... and where that epoch starts
-    std::atomic<std::int64_t> renderedStream_{0};  // renderer: frames rendered in the epoch
-    std::int64_t epochStartLocal_ = 0;             // renderer
-    std::int64_t streamLocal_ = 0;                 // renderer: frames rendered in the epoch
-    LoopRange loopR_;                              // renderer: the loop of its epoch
-    std::uint64_t rtEpoch_ = 0;                    // audio thread
-    std::uint32_t rtOffset_ = 0;                   // audio thread: into the front chunk
-    bool rtPrimed_ = false;                        // audio thread: played a chunk of rtEpoch_
-    std::atomic<std::uint64_t> rtEpochSeen_{0};
-    std::atomic<std::int64_t> rtPos_{0};        // after the last frame played...
-    std::atomic<double> effectivePlayrate_{1};  // consumed output, never render lookahead
-    std::atomic<double> rtTimeline_{0};
-    std::atomic<std::uint64_t> timelineEpoch_{0};
-    std::atomic<bool> rateScheduling_{false};
-    std::optional<double> rateSeekTarget_;
-    std::optional<LoopRange> rateLoopTarget_;
-    detail::Plan* ratePreparedTail_ = nullptr;  // control thread only
-    std::array<std::atomic<std::uint64_t>, 13> rateClockWords_{};
-    std::atomic<std::uint64_t> rateClockSequence_{0};
-    std::atomic<std::int64_t> rateSafeStream_{0};
-    std::atomic<std::uint64_t> rateSafeEpoch_{0};
-    // Renderer asks the control thread to prepare a fresh seek for an edit it
-    // cannot adopt continuously. Keep playing the old plan; never spin/retry.
-    std::atomic<std::uint64_t> rateReseekGeneration_{0};
-    std::uint64_t rateReseekServiced_ = 0;  // control thread only
-    bool rateDeferred_ = false;
-    bool scalarPending_ = false;
-    // Control thread: audio played at the latest scalar playrate move.
-    std::int64_t scalarHeard_ = 0;
-    std::uint64_t scalarHeardEpoch_ = UINT64_MAX;
-    std::atomic<bool> rateDeferredWake_{false};
-    std::filesystem::path rateDeferredDir_;
-    std::uint64_t clickSeekSeen_ = 0;
-    double rateEpochStart_ = 0;  // callback-only, unity trajectory before activation
     void publishRateClock(detail::Plan& plan, std::int64_t device, std::int64_t stream,
                           std::uint64_t epoch, bool live) SUPPLE_RT;
     std::array<std::uint64_t, 13> readRateClock() const;
@@ -2075,46 +1738,535 @@ class Engine {
     // ADR-0060/0061 (main thread): the mix-only edit path of load(), the
     // write holds, and the held targets whose compiled curves are stale.
     bool loadMixValues(const model::Session& session, const std::filesystem::path& projectDir);
-    std::vector<model::EnvTarget> writeHolds_, staleCurves_;
-    std::uint64_t mixEdits_ = 0;
-    std::uint64_t verifiedPlans_ = 0;
-    // ADR-0093: the stream position, in this epoch, by which the renderer has
-    // taken the last published edit it reads (loadMixValues).
-    std::uint64_t renderedAheadEpoch_ = 0;
-    std::int64_t renderedAheadUntil_ = 0;
     // ADR-0092 (main thread): the patch-only edit path of load().
     bool loadPatches(const model::Session& session, const std::filesystem::path& projectDir);
-    std::uint64_t patchEdits_ = 0;
-    // Moved before and after loadPatches applies patches (odd in between);
-    // executors read it before each block they process and stamp that
-    // block's plug-in outputs with it. The app drops any other stamp.
-    std::atomic<std::uint64_t> patchSeq_{0};
-    static_assert(std::atomic<std::uint64_t>::is_always_lock_free);  // read on the audio path
-    bool holdsPending_ = false;       // writeHolds_ not yet in the newest plan
     bool releasesStaleCurve() const;  // a load must compile
     void applyPendingHolds();         // after a shortcut that publishes no plan
-    double ratePreparationSeconds_ = 0;
 
-    std::atomic<std::int64_t> rtStream_{0};     // (frames played in the epoch)
-    std::atomic<std::uint64_t> rtPosEpoch_{0};  // ...in this epoch
-    LoopRange loopC_;                           // audio thread: the loop it plays
-    std::uint64_t xportSeen_ = ~0ull;           // as seekSeen_: one executor at a time
-    std::atomic<std::uint64_t> misses_{0};
-    std::atomic<std::uint64_t> bridgeLate_{0};
-    std::atomic<std::uint64_t> overrunLateWait_{0}, overrunSlowBridge_{0}, overrunNotWaiting_{0};
-    std::atomic<std::int64_t> longestBridgedCycle_{0};
+    // --- State, by owner (ADR-0107) ---
+    // Every data member sits with the thread that may touch it, or in Shared
+    // under the protocol by which two threads do. Declared so that the start
+    // constants (the helper pools and the ring) are destroyed first; stop(),
+    // which ~Engine() runs, has joined every thread before then.
 
-    // The callback's share when anticipative: its plan and the live instances
-    // it owns, and where it plays live nodes.
-    std::uint32_t deviceInputs_ = 0;   // written before the backend starts
-    std::uint32_t deviceOutputs_ = 2;  // the callback's out channels (at most 64), likewise
-    // The device's rate for the audio path. Atomic, unlike the copies above:
-    // the requested rate is stored before the backend starts, and the granted
-    // one only once start() returns, while callbacks may already run. Nothing
-    // that depends on the rate (a plan, a sync runtime, a count-in) runs
-    // before the granted rate is stored.
-    std::atomic<double> deviceRate_{48000.0};
-    Backend* midiSource_ = nullptr;  // the backend, for the callback: set before it starts
+    // Set by the constructor for the engine's life.
+    InstancePool& plugins_;
+    MediaCache& media_;
+
+    // The main thread's (the control thread: commands, load(), service(),
+    // start() and stop()). The test hooks are set on it by the tests; two of
+    // them are atomics the renderer reads.
+    struct ControlState {
+        SyncConfig syncConfig_;
+        double syncScale_ = 1.0;
+        std::vector<std::unique_ptr<detail::SyncRuntime>> syncRuntimes_;
+        std::uint32_t syncRuntimeIds_ = 0;                            // main thread
+        std::deque<std::unique_ptr<AuditionRequest>> auditionOwned_;  // main thread
+        std::uint64_t auditionSerial_ = 0;                            // main thread
+        std::vector<PluginOutput> idleOutputs_;                       // bounded main-thread queue
+        std::uint64_t modDeferredWarned_ = 0;  // main thread: what service() has reported
+        std::uint64_t idleOutputDrops_ = 0;
+        bool notificationReload_ = false;
+        MidiPortPreferences midiInputsPreferences_, midiOutputsPreferences_;
+        bool midiSettingsDirty_ = false;
+        Backend* backend_ = nullptr;
+        // Plans: published by the main thread, freed once no executor can use
+        // them (both acknowledged a newer generation).
+        std::vector<std::unique_ptr<detail::Plan>> plans_;
+        std::vector<std::unique_ptr<detail::ChunkRing>> ringPool_;  // main thread (recycleRings)
+        std::unique_ptr<detail::BufferPool> bufferPool_;  // main thread (collectPlans, prepare)
+        // Plans carry a generation; the audio thread stores it here after adopt()
+        // has stopped the instances the plan dropped. service() prunes only then.
+        std::uint64_t publishedGen_ = 0;
+        // Tests only (EngineTestAccess): runs inside service() right after the
+        // old plans are collected, where an executor may adopt a newer plan.
+        void (*afterCollectForTests_)(void*) = nullptr;
+        void* afterCollectContext_ = nullptr;
+        // Tests only (EngineTestAccess): changes the verifier's second compile
+        // (EngineOptions::verifyPlans) before the two are compared.
+        void (*secondCompileForTests_)(detail::Plan&) = nullptr;
+        // Tests only (EngineTestAccess): runs between the verifier's two
+        // compiles, where a plug-in may ask for a restart.
+        void (*betweenCompilesForTests_)(void*) = nullptr;
+        void* betweenCompilesContext_ = nullptr;
+        // Tests only (EngineTestAccess): runs in launch() between publishing
+        // the slots and deciding them, as a main thread preempted there.
+        void (*launchCommitForTests_)(void*) = nullptr;
+        void* launchCommitContext_ = nullptr;
+        // Tests only (EngineTestAccess): runs in the in-callback executor's cycle
+        // right after it takes a new epoch, as a main thread acting during that
+        // cycle (the hook disables RealtimeSanitizer itself).
+        void (*epochTakenForTests_)(void*) = nullptr;
+        void* epochTakenContext_ = nullptr;
+        // Tests only (EngineTestAccess): this many of the next prepareRatePlan
+        // attempts are late, as if the renderer had passed their hand, so they
+        // prepare again (the third fails, and a recovery seek follows).
+        int lateAttemptsForTests_ = 0;
+        // Tests: the renderer's launch acks are dropped as by a full ring.
+        std::atomic<bool> dropRendererAcksForTests_{false};
+        // The renderer's leave of an epoch acts as when its wait for the callback
+        // timed out (round 201 F2), without a clock.
+        std::atomic<bool> rendererLeaveLateForTests_{false};
+        bool bridgedLive_ = false;  // main thread (bridgedLive())
+        // The session the engine plays: the newest published plan's, or a mix or
+        // scalar edit of it. A playrate-deferred edit sets it before any plan
+        // exists; rateDeferredFrom_ then holds the one it replaced, which load()
+        // puts back if the deferred edit fails to compile (review 37 F1).
+        std::shared_ptr<const model::Session> latest_;
+        std::uint64_t launchAcksDropSeen_ = 0;
+        // Sticky: a launch ack was lost, so the log may miss a launch any later
+        // capture's frame 0 depends on, for the engine's life.
+        bool launchAcksLost_ = false;
+        std::uint64_t launchUnsettledSeen_ = 0;
+        std::uint64_t launchTakeBackUnknownSeen_ = 0, launchUndoLostSeen_ = 0;
+        std::uint64_t launchAckDropsUnknownSeen_ = 0;
+        std::vector<AckDrop> launchAckDropsWaiting_;  // main thread: not yet judged
+        std::vector<LaunchLogEntry> launchLog_;
+        std::vector<LogMeta> launchMeta_;
+        bool launchAcksAdded_ = false;  // acks came since the last service
+        // Main thread: each ended epoch's hearing end, copied from the ring the
+        // first time a service reads it (absent: the ring entry was reused
+        // before any service read it, taken as unheard); epochs from
+        // `judgedUpTo_` on are not judged yet.
+        mutable std::map<std::uint64_t, std::optional<std::int64_t>> judgedEnds_;
+        mutable std::uint64_t judgedUpTo_ = 0;
+        std::vector<ReturnKey> returnKeys_;
+        std::uint64_t returnAcksDuplicated_ = 0;  // the guard fired: carries overlapped (risk 6)
+        std::vector<ReturnPlace> returnPlaces_;
+        std::uint64_t returnAcksDropSeen_ = 0;  // returnAcksDropped_ as last handled
+        // The latest song frame a return was guessed at (a lost ack's fallback,
+        // or an ack whose frame could not be placed), in its epoch: a capture
+        // placed before it is not as heard either (round 176 F4).
+        std::uint64_t returnGuessEpoch_ = UINT64_MAX;
+        std::int64_t returnGuessSong_ = INT64_MIN;
+        std::uint64_t launchCheckedGen_ = UINT64_MAX;  // the plan generation last checked
+        LaunchRateControls launchRateControls_;
+        // Main thread, inside play() only: the epoch its seek to the play
+        // position begins, and that position. While set, a stopped launch
+        // clock reads the start of that epoch, so a launch placed while
+        // stopped still starts at the play start (the builder's song journey
+        // 2, D1).
+        std::optional<std::pair<std::uint64_t, std::int64_t>> playStart_;
+        // Main thread: a seek while playing is beginning epoch `first` at song
+        // sample `second`: launches are placed in it before it is published
+        // (placeForRelocation; round 227).
+        std::optional<std::pair<std::uint64_t, std::int64_t>> relocating_;
+        std::array<std::uint64_t, 3> launchPlacedLater_{};
+        // Main thread: a scalar playrate edit while stopped made the seek
+        // transport.stop prepared stale (it holds the old rate: D2).
+        bool preparedSeekStale_ = false;
+        CaptureState capture_;
+        // Main thread: each track's newest launch, by the order launches were
+        // made in; one taken back that a newer launch on its track replaced is
+        // dropped, not placed again (round 207 F1).
+        std::uint64_t launchOrderNext_ = 0;
+        std::map<std::uint32_t, std::uint64_t> launchNewest_;
+        std::optional<std::shared_ptr<const model::Session>> rateDeferredFrom_;
+        // Whether a refused playrate move was pending when the deferral began:
+        // the restore puts it back with rateDeferredFrom_ (review 37c F1).
+        bool rateDeferredScalarPending_ = false;
+        std::optional<Error> unplayedEdit_;  // takeUnplayedEdit()
+        // The session the newest published plan was compiled from: what the
+        // prune keeps, whatever latest_ names.
+        std::shared_ptr<const model::Session> compiled_;
+        bool prunePending_ = false;
+        std::uint32_t outputLatency_ = 0;
+        std::vector<std::string> warnings_;
+        std::vector<model::Id> dirtyStates_;
+#if defined(__APPLE__)
+        // macOS without a device policy: whether the pool and the renderer set the
+        // background policy on themselves as they started (start(), ADR-0026).
+        Status selfApplied_;
+#endif
+        std::vector<std::string> startWarnings_;  // scheduling fallbacks, kept with plan warnings
+        Scheduling scheduling_;
+        std::thread renderer_;
+        std::optional<double> rateSeekTarget_;
+        std::optional<LoopRange> rateLoopTarget_;
+        detail::Plan* ratePreparedTail_ = nullptr;  // control thread only
+        std::uint64_t rateReseekServiced_ = 0;      // control thread only
+        bool rateDeferred_ = false;
+        bool scalarPending_ = false;
+        // Control thread: audio played at the latest scalar playrate move.
+        std::int64_t scalarHeard_ = 0;
+        std::uint64_t scalarHeardEpoch_ = UINT64_MAX;
+        std::filesystem::path rateDeferredDir_;
+        std::vector<model::EnvTarget> writeHolds_, staleCurves_;
+        std::uint64_t mixEdits_ = 0;
+        std::uint64_t verifiedPlans_ = 0;
+        // ADR-0093: the stream position, in this epoch, by which the renderer has
+        // taken the last published edit it reads (loadMixValues).
+        std::uint64_t renderedAheadEpoch_ = 0;
+        std::int64_t renderedAheadUntil_ = 0;
+        std::uint64_t patchEdits_ = 0;
+        bool holdsPending_ = false;  // writeHolds_ not yet in the newest plan
+        double ratePreparationSeconds_ = 0;
+        std::unique_ptr<detail::Recorder> recorderOwned_;  // recording (Shared::Recording)
+        std::vector<RecordedTake> stoppedTakes_;  // main thread; retained until stopRecording()
+        std::vector<RecordingMaster> recordingMasters_;  // main thread (ADR-0057)
+    };
+    ControlState control_;
+
+    // Touched by more than one thread: one struct per protocol, its writers
+    // and readers named in its comment.
+    struct Shared {
+        // Transport (ADR-0015): the main thread writes (play, pause, seek,
+        // setLoop); the executors read the epoch with its seek and loop under
+        // xportSeq_ (readTransport).
+        struct Transport {
+            // Transport requests: coalescing atomics (the latest request wins and none
+            // is ever dropped), read by the audio thread at the start of each cycle.
+            // The seek target and the loop change only with the epoch, under the
+            // sequence lock below.
+            std::atomic<bool> wantPlaying_{false};
+            std::atomic<std::int64_t> seekSample_{0};
+            std::atomic<std::uint64_t> seekSeq_{0};
+            // main thread: the epoch the last seek opened
+            std::atomic<std::uint64_t> seekEpoch_{0};
+            std::atomic<std::uint64_t> epoch_{0};  // main thread: seek, pause, setLoop
+            // Epoch bumps (seek, pause, setLoop) with the seek target and the loop,
+            // written by the main thread alone under one sequence lock (odd while
+            // writing), so an executor starting an epoch gets exactly its seek and
+            // loop (ADR-0015).
+            std::atomic<std::uint64_t> xportSeq_{0};
+            std::atomic<std::int64_t> loopStart_{0}, loopEnd_{0};
+            std::atomic<bool> loopOn_{false};
+        };
+        Transport xport;
+
+        // Plans and edits handed between threads: the main thread publishes plans
+        // (latestPlan_), rate plans (ratePlanRequests_, to the renderer), patch
+        // sequences and the live helpers; the renderer hands plans to the
+        // callback (handPlan_, planHandoffs_); the executors publish the
+        // generations they adopted (stoppedGen_, callbackGen_), which the main
+        // thread's collection reads.
+        struct Handoff {
+            std::atomic<detail::Plan*> latestPlan_{nullptr};
+            std::atomic<detail::Plan*> handPlan_{nullptr};  // renderer -> callback (ADR-0014)
+            std::atomic<std::uint64_t> callbackGen_{0};     // the callback's plan generation
+            std::atomic<std::uint64_t> stoppedGen_{0};
+            // Rendered plans cannot be coalesced: callback-owned sources must consume
+            // every clock trajectory already represented in frontier/master audio.
+            SpscRing<detail::Plan*, 1024> planHandoffs_;
+            // Control producer -> renderer consumer. Converter preparation is complete
+            // before publication; the renderer preserves these scheduled trajectories.
+            SpscRing<detail::Plan*, 1024> ratePlanRequests_;
+            std::atomic<detail::LiveWorkers*> liveWorkersReady_{nullptr};
+            // Moved before and after loadPatches applies patches (odd in between);
+            // executors read it before each block they process and stamp that
+            // block's plug-in outputs with it. The app drops any other stamp.
+            std::atomic<std::uint64_t> patchSeq_{0};
+            static_assert(
+                std::atomic<std::uint64_t>::is_always_lock_free);  // read on the audio path
+        };
+        Handoff handoff;
+
+        // The renderer's progress, holds and wakes: the renderer writes where it is
+        // (epochDone_, epochStart_, renderedStream_) and why it holds; the
+        // callback and the main thread read them and wake it (rendererEvent_,
+        // rendererWakeAt_). The main thread sets the pre-roll (primeAhead_) and
+        // the test holds.
+        // holding so (awaitRendered: as full)
+        struct Rendered {
+            std::atomic<bool> rendererLaunchHeld_{false};
+            // The callback's newest epoch entry (heardEndsEntered_) as the renderer
+            // decided that hold: an entry since records the end the hold waits for,
+            // so the hold is no longer known until the renderer looks again (round
+            // 219 F3).
+            std::atomic<std::uint64_t> rendererHeldEntered_{0};
+            // Holding so (awaitRendered: as full), and the holds given up because
+            // the callback had played all it had rendered (round 227).
+            std::atomic<bool> rendererAgainHeld_{false};
+            // The renderer's event word as it decided to hold so: a wake since
+            // (a launch placed again, replaced or dropped) makes the hold unknown
+            // until it looks again (awaitRendered, as round 219 F3's leave hold).
+            std::atomic<std::uint32_t> rendererAgainHeldAt_{0};
+            std::atomic<std::uint32_t> rendererEvent_{0};
+            // One-shot stream threshold, or INT64_MAX while not waiting for space.
+            std::atomic<std::int64_t> rendererWakeAt_{INT64_MAX};
+            std::atomic<bool> hold_{false};
+            std::atomic<bool> holdSeen_{false};
+            // Tests: holdRendererFrom().
+            std::atomic<std::int64_t> holdFrom_{INT64_MAX};
+            // aheadFrames_ for the callback's pre-roll: set after the device starts.
+            std::atomic<std::int64_t> primeAhead_{INT64_MAX};
+            std::atomic<std::uint64_t> epochDone_{0};  // renderer: the epoch it has relocated for
+            std::atomic<std::int64_t> epochStart_{0};  // ... and where that epoch starts
+            std::atomic<std::int64_t> renderedStream_{0};  // renderer: frames rendered in the epoch
+        };
+        Rendered rendered;
+
+        // The callback's progress: the device callback writes what it has played
+        // (stream, position and epoch, the timeline and rate clock, where each
+        // epoch's hearing ended, cycles, its thread); the main thread and the
+        // renderer read it.
+        struct Played {
+            std::array<HeardEnd, 64> heardEnds_{};
+            // the newest epoch the callback entered
+            std::atomic<std::uint64_t> heardEndsEntered_{0};
+            std::atomic<std::int64_t> reportedPos_{0};
+            std::atomic<bool> reportedPlaying_{false};
+            std::atomic<std::uint64_t> cycles_{0};
+            std::atomic<std::uint64_t> rtEpochSeen_{0};
+            std::atomic<std::int64_t> rtPos_{0};        // after the last frame played...
+            std::atomic<double> effectivePlayrate_{1};  // consumed output, never render lookahead
+            std::atomic<double> rtTimeline_{0};
+            std::atomic<std::uint64_t> timelineEpoch_{0};
+            std::array<std::atomic<std::uint64_t>, 13> rateClockWords_{};
+            std::atomic<std::uint64_t> rateClockSequence_{0};
+            std::atomic<std::int64_t> rtStream_{0};     // (frames played in the epoch)
+            std::atomic<std::uint64_t> rtPosEpoch_{0};  // ...in this epoch
+            // The thread the last cycle ran on (Linux), for deadlineThreads().
+            std::atomic<std::thread::native_handle_type> callbackThread_{};
+        };
+        Played played;
+
+        // The clip launcher's exchange (launch_runtime.cpp, ADR-0097): the main
+        // thread publishes slots; the executors decide them, ack through the
+        // rings, store their horizons and count; the main thread reads. The
+        // PerSide arrays not named for the exchange are executor-private:
+        // element [s] is touched by side s alone.
+        struct Launch {
+            // a full ring: the main thread falls back
+            std::atomic<std::uint64_t> returnAcksDropped_{0};
+            // A launch ack a full ring dropped (the executor counts it, nothing
+            // else); the main thread warns and marks captures (serviceLaunches).
+            std::atomic<std::uint64_t> launchAcksDropped_{0};
+            std::unique_ptr<std::array<LaunchSlot, kLaunchSlots>> launchSlots_ =
+                std::make_unique<std::array<LaunchSlot, kLaunchSlots>>();
+            // Slots the executors still act on (pending, committed, or applied and
+            // not yet done): they skip the queue at 0.
+            std::atomic<std::uint32_t> launchesQueued_{0};
+            PerSide<LaunchHorizon> launchHorizon_{};
+            // Executor-private, by class: the epoch and stream of its last
+            // launchesAt, so that a relocated executor knows which of its targets
+            // of an applied launch it switched before leaving the epoch.
+            PerSide<std::uint64_t> launchLastEpoch_{};
+            PerSide<std::int64_t> launchLastStream_{};
+            PerSide<bool> launchLastValid_{};
+            // Executor-private, by class: the epoch it last left and where its
+            // hearing ended, as that executor took it (the callback as it leaves
+            // the epoch, the renderer in relocate once the callback has left it).
+            PerSide<std::uint64_t> launchLeftEpoch_{{UINT64_MAX, UINT64_MAX}};
+            PerSide<std::int64_t> launchLeftEnd_{};
+            std::array<std::atomic<std::uint64_t>, 3> launchPlayStartMissed_{};
+            std::array<std::atomic<std::uint64_t>, 2> launchPassedPending_{};
+            // Counted where a verdict came late or had to be taken as unheard (a
+            // renderer that went on before the callback left the epoch, an end
+            // reused before it was read): a capture over it is not as heard
+            // (launch_unsettled).
+            mutable std::atomic<std::uint64_t> launchUnsettled_{0};
+            // Counted by the executors, warned once each by service: a take-back
+            // over an epoch whose hearing end was unknown (heard was assumed), and
+            // one that needed a record a full ring had dropped (not exact).
+            std::atomic<std::uint64_t> launchTakeBackUnknown_{0}, launchUndoLost_{0};
+            PerSide<std::unique_ptr<SpscRing<AckDrop, 64>>> launchAckDrops_{
+                {std::make_unique<SpscRing<AckDrop, 64>>(),
+                 std::make_unique<SpscRing<AckDrop, 64>>()}};
+            std::atomic<std::uint64_t> launchAckDropsUnknown_{0};
+            std::unique_ptr<SpscRing<LaunchAck, 1024>> rendererLaunchAcks_ =
+                std::make_unique<SpscRing<LaunchAck, 1024>>();
+            std::unique_ptr<SpscRing<LaunchAck, 1024>> callbackLaunchAcks_ =
+                std::make_unique<SpscRing<LaunchAck, 1024>>();
+            // The renderer's span after a late leave, until its settle (round 203
+            // F2): the epoch it went on in and the stream where it settled
+            // (INT64_MAX until then, and for good when that epoch ended first; a
+            // settle in a later epoch is not its end: round 225); a capture begun
+            // over it is not as heard, fixed as the capture is placed.
+            std::atomic<std::uint64_t> launchLateEpoch_{UINT64_MAX};
+            std::atomic<std::int64_t> launchLateEnd_{INT64_MAX};
+            std::atomic<std::uint64_t> launchAgainOutlasted_{0};
+        };
+        Launch launch;
+
+        // Outputs and meters: the executors push plug-in outputs, control MIDI and
+        // meter entries and count what they drop; the main thread drains them
+        // and arms the output wake. meters_ is set by start() before the
+        // backend runs.
+        struct Outputs {
+            std::unique_ptr<SpscRing<ControlMidiEvent, kControlRing>> controlMidi_ =
+                std::make_unique<SpscRing<ControlMidiEvent, kControlRing>>();
+            std::atomic<std::uint64_t> controlDrops_{0};
+            std::unique_ptr<OutputQueue> rendererOutputs_, callbackOutputs_;
+            std::atomic<std::uint64_t> outputDrops_{0}, voiceDrops_{0};
+            std::atomic<std::uint64_t> modDeferred_{0};
+            std::array<std::atomic<std::uint64_t>, kDroppedFx> droppedFx_{};
+            std::atomic<std::uint32_t> droppedFxCount_{0};
+            std::atomic<bool> droppedFxAll_{false};
+            std::atomic<std::uint64_t> outputWakeSerial_{0}, outputWakeEpoch_{0};
+            std::atomic<std::int64_t> outputWakeAt_{INT64_MAX};
+            // The meter bank (P5.3c): created by start(), kept across plan swaps, and
+            // written by the renderer and the callback.
+            std::shared_ptr<MeterBank> meters_;
+        };
+        Outputs outputs;
+
+        // Counters: the executors and the callback count, the main thread reads.
+        struct Counters {
+            std::atomic<std::uint64_t> processErrors_{0};
+            std::atomic<std::uint64_t> misses_{0};
+            std::atomic<std::uint64_t> bridgeLate_{0};
+            std::atomic<std::uint64_t> overrunLateWait_{0}, overrunSlowBridge_{0},
+                overrunNotWaiting_{0};
+            std::atomic<std::int64_t> longestBridgedCycle_{0};
+        };
+        Counters counters;
+
+        // External sync (ADR-0071, ADR-0073): the main thread publishes runtimes
+        // and asks for the farewell; the callback adopts them and publishes its
+        // status words, latencies and output counts.
+        struct Sync {
+            std::atomic<detail::SyncRuntime*> syncNext_{nullptr}, syncAdopted_{nullptr};
+            std::atomic<std::int64_t> syncOutputLatency_{0}, syncInputLatency_{0},
+                syncPlanLatency_{0}, syncAudioLead_{0};
+            std::array<std::atomic<std::uint64_t>, kMaxSyncOutputs> syncOutSent_{},
+                syncOutDropped_{};
+            // Engine stop: the main thread asks the callback for the runtime's
+            // farewell (Stop to running slaves) and waits for it (ADR-0073 §9).
+            std::atomic<bool> syncFarewell_{false}, syncTransportRunning_{false};
+            std::atomic<std::uint32_t> syncFarewells_{0};
+            std::array<std::atomic<std::uint64_t>, kSyncWords> syncWords_{};
+            std::atomic<std::uint64_t> syncSeq_{0};
+        };
+        Sync sync;
+
+        // File audition (ADR-0094): the main thread publishes requests; the
+        // callback reports what it plays and what it took.
+        struct Audition {
+            std::atomic<const AuditionRequest*> auditionNext_{nullptr};
+            std::atomic<std::uint64_t> auditionKeep_{0}, auditionPlaying_{0}, auditionTaken_{0};
+            std::atomic<std::int64_t> auditionPosition_{0};
+        };
+        Audition audition;
+
+        // Metronome and count-in: the main thread sets them; the callback takes
+        // them at the start of a cycle.
+        struct CountIn {
+            std::atomic<bool> metroOn_{false};
+            std::atomic<float> metroGain_{0.5f};
+            // Count-in (playCountIn): requested by the main thread under countSeq_,
+            // taken by the audio thread at the start of a cycle.
+            std::atomic<std::int64_t> countFrames_{0}, countBeat_{1};
+            std::atomic<int> countBar_{4};
+            std::atomic<std::uint64_t> countSeq_{0};
+            std::atomic<bool> counting_{false};
+        };
+        CountIn count;
+
+        // Playrate scheduling: the main thread writes rateScheduling_ (the renderer
+        // reads it) and the safe stream (the executors' publishRateClock reads
+        // it, and raises rateDeferredWake_ for the main thread); the renderer
+        // asks the main thread for a fresh seek (rateReseekGeneration_).
+        struct Rate {
+            std::atomic<bool> rateScheduling_{false};
+            std::atomic<std::int64_t> rateSafeStream_{0};
+            std::atomic<std::uint64_t> rateSafeEpoch_{0};
+            // Renderer asks the control thread to prepare a fresh seek for an edit it
+            // cannot adopt continuously. Keep playing the old plan; never spin/retry.
+            std::atomic<std::uint64_t> rateReseekGeneration_{0};
+            std::atomic<bool> rateDeferredWake_{false};
+        };
+        Rate rate;
+
+        // Recording: the main thread sets recorder_; the callback captures while it
+        // is set. cycleSeq_ is odd while a callback runs (seq_cst with
+        // recorder_, so stopRecording knows when no callback can still hold the
+        // recorder).
+        struct Recording {
+            std::atomic<detail::Recorder*> recorder_{nullptr};
+            std::atomic<std::uint64_t> cycleSeq_{0};
+        };
+        Recording recording;
+
+        // Shutdown: the main thread asks (shutdownRequested_, rendererQuit_); the
+        // audio thread reports (shutDown_, stoppedOnAudioThread_).
+        struct Shutdown {
+            std::atomic<bool> shutdownRequested_{false};
+            std::atomic<bool> shutDown_{false};
+            std::atomic<bool> stoppedOnAudioThread_{false};
+            std::atomic<bool> rendererQuit_{false};
+        };
+        Shutdown shutdown;
+    };
+    Shared shared_;
+
+    // The device callback's (the audio thread), beyond its executors' own.
+    struct CallbackState {
+        detail::SyncRuntime* syncRt_ = nullptr;  // audio thread
+        std::int64_t syncDevice_ = 0;            // audio thread: device frames since start
+        bool syncPlayed_ = false;                // audio thread: the previous cycle played
+        // Audio thread: the request last taken, the voice playing and the one
+        // fading out (a newer request cuts an older fade).
+        const AuditionRequest* auditionSeen_ = nullptr;
+        AuditionPlay auditionPlay_, auditionFade_;
+        std::uint32_t auditionFadeLeft_ = 0, auditionFadeFrames_ = 0;
+        // The click sounding now (audio thread only).
+        std::int64_t clickAge_ = -1, clickLength_ = 0;
+        double clickPhase_ = 0, clickStep_ = 0;
+        float clickAmp_ = 0, clickEnv_ = 0, clickDecay_ = 0;
+        // Audio thread: the count in progress, and the play request this cycle
+        // acts on (read once, before the count request, so a count-in is never
+        // missed by a cycle that already sees its play()).
+        std::uint64_t countSeen_ = 0;
+        std::int64_t countLeft_ = 0, countPos_ = 0, countBeatA_ = 1;
+        int countBarA_ = 4;
+        bool want_ = false, countHold_ = false;
+        std::span<const MidiInputEvent> deviceMidi_;
+        std::uint64_t outputWakeSeen_ = 0;  // callback only
+        // The callback: the last handoff it skipped since its adoption; kept
+        // alive while the callback's own plan is (oldestInUse), reset at the
+        // adoption and by start() and stop() (round 180 F2).
+        detail::Plan* classBase_ = nullptr;
+        std::uint64_t rtEpoch_ = 0;   // audio thread
+        std::uint32_t rtOffset_ = 0;  // audio thread: into the front chunk
+        bool rtPrimed_ = false;       // audio thread: played a chunk of rtEpoch_
+        std::uint64_t clickSeekSeen_ = 0;
+        double rateEpochStart_ = 0;  // callback-only, unity trajectory before activation
+        LoopRange loopC_;            // audio thread: the loop it plays
+    };
+    CallbackState callback_;
+
+    // The renderer thread's, beyond its executor's own.
+    struct RendererState {
+        // Renderer-private: an epoch it left before the callback had (its wait
+        // timed out), whose hearing end it waits for before it applies or takes
+        // back anything (round 201 F2); UINT64_MAX: none.
+        std::uint64_t launchLeavePending_ = UINT64_MAX;
+        // Renderer-private: the pending leave left switch records behind, so
+        // what it renders before settling is marked (round 209).
+        bool launchLeaveUndos_ = false;
+        std::uint64_t launchPassedEpoch_ = UINT64_MAX;  // renderer-private: counted once an epoch
+    };
+    RendererState render_;
+
+    // The executors' own: each executor's plan, the instances it processes
+    // (preallocated, kMaxInstances), position, stream and loop. ADR-0107
+    // step 3 splits these into one ExecutorState per executor; until then,
+    // ownership of the first six depends on the mode.
+    //
+    // The executor that runs the whole plan: the device callback in-callback,
+    // the renderer when anticipative (cycle() returns before the in-callback
+    // path whenever ring_ is set), pos_ then being the render position. The
+    // previous plan is handed back to the main thread the moment a new one is
+    // acquired, so the executor keeps its own list of the instances it
+    // processes. seekSeen_/xportSeen_ are plain, and for that reason the
+    // in-callback transport path runs in one mode only: the audio thread's
+    // cycle() when the engine is not anticipative, the renderer via
+    // relocate() when it is. If a future change lets both run in one engine,
+    // these two become atomics.
+    std::uint64_t seekSeen_ = 0;
+    detail::Plan* plan_ = nullptr;
+    std::vector<host::Instance*> processing_;
+    bool playing_ = false;
+    std::int64_t pos_ = 0;
+    // The renderer's (renderer thread).
+    std::int64_t epochStartLocal_ = 0;  // renderer
+    std::int64_t streamLocal_ = 0;      // renderer: frames rendered in the epoch
+    LoopRange loopR_;                   // renderer: the loop of its epoch
+    std::uint64_t xportSeen_ = ~0ull;   // as seekSeen_: one executor at a time
+    // The live region (anticipative, split plans; device thread): the
+    // callback's share, its plan and the live instances it owns, and where it
+    // plays live nodes.
     detail::Plan* livePlan_ = nullptr;
     std::vector<host::Instance*> liveProcessing_;
     std::int64_t livePos_ = 0;
@@ -2122,24 +2274,33 @@ class Engine {
     bool liveReady_ = false;       // livePos_ is valid for rtEpoch_
     bool liveEntered_ = false;     // the next placement continues the renderer's nodes
 
-    // Epoch bumps (seek, pause, setLoop) with the seek target and the loop,
-    // written by the main thread alone under one sequence lock (odd while
-    // writing), so an executor starting an epoch gets exactly its seek and
-    // loop (ADR-0015).
-    std::atomic<std::uint64_t> xportSeq_{0};
-    std::atomic<std::int64_t> loopStart_{0}, loopEnd_{0};
-    std::atomic<bool> loopOn_{false};
-
-    // Recording: the callback captures while recorder_ is set. cycleSeq_ is
-    // odd while a callback runs (seq_cst with recorder_, so stopRecording
-    // knows when no callback can still hold the recorder).
-    std::unique_ptr<detail::Recorder> recorderOwned_;
-    std::vector<RecordedTake> stoppedTakes_;         // main thread; retained until stopRecording()
-    std::vector<RecordingMaster> recordingMasters_;  // main thread (ADR-0057)
-    std::atomic<detail::Recorder*> recorder_{nullptr};
-    std::atomic<std::uint64_t> cycleSeq_{0};
-    // The thread the last cycle ran on (Linux), for deadlineThreads().
-    std::atomic<std::thread::native_handle_type> callbackThread_{};
+    // Written by start() before the backend runs (and cleared by stop() once it
+    // has stopped), read only in between; config_ and deviceRate_ as noted.
+    struct StartConstants {
+        std::unique_ptr<detail::HardwareMidiRuntime> hardwareMidi_;
+        MainThreadWake* mainWake_ = nullptr;
+        EngineOptions options_;
+        // What the device granted, set once start() has returned: the main
+        // thread's. The audio path reads deviceRate_ instead.
+        BackendConfig config_;
+        // Anticipation (ADR-0012): the renderer's chunks for the callback (null:
+        // in-callback). Seek and pause bump epoch_; the callback drops chunks of
+        // older epochs.
+        std::unique_ptr<detail::ChunkRing> ring_;
+        std::unique_ptr<detail::Workers> workers_;
+        std::unique_ptr<detail::LiveWorkers> liveWorkers_;
+        std::int64_t aheadFrames_ = 0;     // render-ahead target
+        std::uint32_t deviceInputs_ = 0;   // written before the backend starts
+        std::uint32_t deviceOutputs_ = 2;  // the callback's out channels (at most 64), likewise
+        // The device's rate for the audio path. Atomic, unlike the copies above:
+        // the requested rate is stored before the backend starts, and the granted
+        // one only once start() returns, while callbacks may already run. Nothing
+        // that depends on the rate (a plan, a sync runtime, a count-in) runs
+        // before the granted rate is stored.
+        std::atomic<double> deviceRate_{48000.0};
+        Backend* midiSource_ = nullptr;  // the backend, for the callback: set before it starts
+    };
+    StartConstants start_;
 };
 
 }  // namespace supple::engine

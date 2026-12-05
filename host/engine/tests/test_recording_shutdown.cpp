@@ -44,16 +44,16 @@ struct RecordingErrorTestAccess {
             recorder.writerPasses_.wait(at);
         }
     }
-    static void passes(Engine& engine) { passes(*engine.recorderOwned_); }
+    static void passes(Engine& engine) { passes(*engine.control_.recorderOwned_); }
     static void failNextAudioWrite(Engine& engine, audio::WavStreamWriterTestAccess::Fault& fault) {
-        auto& recorder = *engine.recorderOwned_;
+        auto& recorder = *engine.control_.recorderOwned_;
         recorder.writerStalled_.store(true);
         while (!recorder.writerStallAck_.load()) recorder.writerStallAck_.wait(false);
         audio::WavStreamWriterTestAccess::inject(recorder.tracks_[0]->writer, fault);
         recorder.writerStalled_.store(false);
     }
     static void awaitError(Engine& engine) {
-        auto& pending = engine.recorderOwned_->tracks_[0]->errorPending;
+        auto& pending = engine.control_.recorderOwned_->tracks_[0]->errorPending;
         while (!pending.load()) pending.wait(false);
     }
 };

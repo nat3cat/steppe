@@ -35,7 +35,7 @@ namespace supple::engine {
 struct RateTestAccess {
     // The playrate the newest plan was last asked to play (its scalar).
     static double requestedScalar(const Engine& e) {
-        return e.latestPlan_.load(std::memory_order_acquire)->requestedScalar;
+        return e.shared_.handoff.latestPlan_.load(std::memory_order_acquire)->requestedScalar;
     }
 };
 }  // namespace supple::engine

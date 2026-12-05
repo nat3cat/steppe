@@ -228,14 +228,15 @@ bool patchOnly(const model::Session& a, const model::Session& b, std::vector<mod
 }  // namespace
 
 bool Engine::loadPatches(const model::Session& session, const std::filesystem::path& dir) {
-    auto* p = latestPlan_.load(std::memory_order_acquire);
+    auto* p = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     // The guards of loadMixValues: never while an edit is deferred, for the
     // reload that ends the deferral, or for a plug-in's notification reload.
-    if (!backend_ || !latest_ || !p || rateSeekTarget_ || rateLoopTarget_ || notificationReload_ ||
-        rateDeferred_ || rateDeferredFrom_ || scalarPending_ || dir != p->projectDir)
+    if (!control_.backend_ || !control_.latest_ || !p || control_.rateSeekTarget_ ||
+        control_.rateLoopTarget_ || control_.notificationReload_ || control_.rateDeferred_ ||
+        control_.rateDeferredFrom_ || control_.scalarPending_ || dir != p->projectDir)
         return false;
     std::vector<model::Id> changed;
-    if (!patchOnly(*latest_, session, changed) || changed.empty()) return false;
+    if (!patchOnly(*control_.latest_, session, changed) || changed.empty()) return false;
     // A compile resends every automated value at the new plan's first block
     // and lets automation the plug-in cleared play again (resetAutomation):
     // an FX with automation, or any cleared automation, compiles as before.
@@ -253,11 +254,11 @@ bool Engine::loadPatches(const model::Session& session, const std::filesystem::p
     // before the last patch reached its instance carry an older value, and
     // the app drops any value other than the current one, as it drops a
     // replaced plan's. Odd in between is only a marker.
-    patchSeq_.fetch_add(1);
+    shared_.handoff.patchSeq_.fetch_add(1);
     struct Even {
         std::atomic<std::uint64_t>& seq;
         ~Even() { seq.fetch_add(1); }
-    } even{patchSeq_};
+    } even{shared_.handoff.patchSeq_};
     for (const model::Id id : changed) {
         host::Instance& instance = *plugins_.find(id);
         const auto ports = [&] {
@@ -270,37 +271,40 @@ bool Engine::loadPatches(const model::Session& session, const std::filesystem::p
         auto notes = plugins_.applyPatch(id, *session.fx.find(id), session);
         if (!notes) return false;  // the compile reports it
         if (notes->stateDirty &&
-            std::find(dirtyStates_.begin(), dirtyStates_.end(), id) == dirtyStates_.end())
-            dirtyStates_.push_back(id);
+            std::find(control_.dirtyStates_.begin(), control_.dirtyStates_.end(), id) ==
+                control_.dirtyStates_.end())
+            control_.dirtyStates_.push_back(id);
         // A rescan of values or their text, reported after a patch, is not one.
         if (detail::rescansParamList(*notes) || !notes->paramsClear.empty() ||
             notes->restartError || notes->latencyChanged || plugins_.restarting(id) ||
             active != instance.active() || before != ports())
             return false;
     }
-    latest_ = std::make_shared<const model::Session>(session);
-    ++patchEdits_;
+    control_.latest_ = std::make_shared<const model::Session>(session);
+    ++control_.patchEdits_;
     return true;
 }
 
 bool Engine::loadMixValues(const model::Session& session, const std::filesystem::path& dir) {
-    auto* p = latestPlan_.load(std::memory_order_acquire);
+    auto* p = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     // As loadScalarRate: never while an edit is deferred or for the reload
     // that ends the deferral (review 37b F1).
-    if (!backend_ || !latest_ || !p || rateSeekTarget_ || rateLoopTarget_ || notificationReload_ ||
-        rateDeferred_ || rateDeferredFrom_ || scalarPending_ || dir != p->projectDir)
+    if (!control_.backend_ || !control_.latest_ || !p || control_.rateSeekTarget_ ||
+        control_.rateLoopTarget_ || control_.notificationReload_ || control_.rateDeferred_ ||
+        control_.rateDeferredFrom_ || control_.scalarPending_ || dir != p->projectDir)
         return false;
     // A hold can end in headChanged alongside an unrelated mix edit. Its
     // stale curve must be compiled before that edit may take the fast path.
     if (releasesStaleCurve()) return false;
     bool changed = false;
-    std::vector<model::EnvTarget> stale = staleCurves_;
-    if (!mixOnly(*latest_, session, writeHolds_, changed, stale) || !changed) return false;
+    std::vector<model::EnvTarget> stale = control_.staleCurves_;
+    if (!mixOnly(*control_.latest_, session, control_.writeHolds_, changed, stale) || !changed)
+        return false;
     // Editing a route into an FX whose routes a latency change turned off
     // turns them on again (ADR-0096, M-d): that takes a compile.
-    if (!latest_->modulations.sameStorage(session.modulations))
+    if (!control_.latest_->modulations.sameStorage(session.modulations))
         for (const auto& e : session.modulations) {
-            const model::Modulation* was = latest_->modulations.find(e.id);
+            const model::Modulation* was = control_.latest_->modulations.find(e.id);
             if (was && *was != *e.value && e.value->target.object.kind == model::Kind::Fx &&
                 plugins_.modulationDisabled(e.value->target.object))
                 return false;
@@ -312,22 +316,23 @@ bool Engine::loadMixValues(const model::Session& session, const std::filesystem:
     // played: until then the two would play neither session. Either way both
     // then switch at the handover.
     const auto changes = detail::changedExecutors(*p, session);
-    const auto epoch = epoch_.load(std::memory_order_acquire);
+    const auto epoch = shared_.xport.epoch_.load(std::memory_order_acquire);
     const bool renderedAhead =
-        renderedAheadEpoch_ == epoch && playedStream(epoch) < renderedAheadUntil_;
+        control_.renderedAheadEpoch_ == epoch && playedStream(epoch) < control_.renderedAheadUntil_;
     if (changes.live && (changes.rendered || renderedAhead)) return false;
-    detail::publishMix(*p, session, writeHolds_);
+    detail::publishMix(*p, session, control_.writeHolds_);
     // The renderer takes it no later than the start of its next block.
     if (changes.rendered) {
-        renderedAheadEpoch_ = epoch;
-        renderedAheadUntil_ =
-            renderedStream_.load(std::memory_order_acquire) + options_.renderBlock;
+        control_.renderedAheadEpoch_ = epoch;
+        control_.renderedAheadUntil_ =
+            shared_.rendered.renderedStream_.load(std::memory_order_acquire) +
+            start_.options_.renderBlock;
     }
     plugins_.racks().applyParams(session);
-    holdsPending_ = false;
-    staleCurves_ = std::move(stale);
-    latest_ = std::make_shared<const model::Session>(session);
-    ++mixEdits_;
+    control_.holdsPending_ = false;
+    control_.staleCurves_ = std::move(stale);
+    control_.latest_ = std::make_shared<const model::Session>(session);
+    ++control_.mixEdits_;
     return true;
 }
 
@@ -362,14 +367,15 @@ bool contextOnly(const model::Session& a, const model::Session& b) {
 }  // namespace
 
 bool Engine::loadContextOnly(const model::Session& session, const std::filesystem::path& dir) {
-    auto* p = latestPlan_.load(std::memory_order_acquire);
+    auto* p = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     // As loadScalarRate and loadMixValues: never while an edit is deferred or for the
     // reload that ends the deferral, where latest_ is the deferred session itself and a
     // deferred playrate move must reach the compile (review 37b F1, round 53 F2).
-    if (!backend_ || !latest_ || !p || rateSeekTarget_ || rateLoopTarget_ || notificationReload_ ||
-        rateDeferred_ || rateDeferredFrom_ || scalarPending_ || dir != p->projectDir)
+    if (!control_.backend_ || !control_.latest_ || !p || control_.rateSeekTarget_ ||
+        control_.rateLoopTarget_ || control_.notificationReload_ || control_.rateDeferred_ ||
+        control_.rateDeferredFrom_ || control_.scalarPending_ || dir != p->projectDir)
         return false;
-    if (!contextOnly(*latest_, session)) return false;
+    if (!contextOnly(*control_.latest_, session)) return false;
     // A launched clip that follows reads the context through its pitch
     // tables (ADR-0098 X4), and a following take's notes are mapped at
     // compile (X4c): the edit compiles them.
@@ -379,13 +385,13 @@ bool Engine::loadContextOnly(const model::Session& session, const std::filesyste
             if (const model::Take* take = session.takes.find(*e.value->activeTake);
                 take && take->follow != model::ClipFollow::None)
                 return false;
-    latest_ = std::make_shared<const model::Session>(session);
+    control_.latest_ = std::make_shared<const model::Session>(session);
     return true;
 }
 
 std::map<model::Id, double> Engine::modulationOffsets() const {
     std::map<model::Id, double> out;
-    const auto* p = latestPlan_.load(std::memory_order_acquire);
+    const auto* p = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     if (!p || !p->modOffsets) return out;
     for (std::size_t i = 0; i < p->modEdges.size() && i < p->modOffsetOf.size(); ++i)
         if (const int slot = p->modOffsetOf[i]; slot >= 0)
@@ -395,21 +401,21 @@ std::map<model::Id, double> Engine::modulationOffsets() const {
 }
 
 bool Engine::releasesStaleCurve() const {
-    return std::any_of(staleCurves_.begin(), staleCurves_.end(),
-                       [&](const auto& t) { return !contains(writeHolds_, t); });
+    return std::any_of(control_.staleCurves_.begin(), control_.staleCurves_.end(),
+                       [&](const auto& t) { return !contains(control_.writeHolds_, t); });
 }
 
 void Engine::applyPendingHolds() {
-    auto* p = latestPlan_.load(std::memory_order_acquire);
-    if (!holdsPending_ || !p || !latest_ || rateDeferred_) return;
-    detail::publishMix(*p, *latest_, writeHolds_);
-    holdsPending_ = false;
+    auto* p = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
+    if (!control_.holdsPending_ || !p || !control_.latest_ || control_.rateDeferred_) return;
+    detail::publishMix(*p, *control_.latest_, control_.writeHolds_);
+    control_.holdsPending_ = false;
 }
 
 bool Engine::setWriteHolds(std::vector<model::EnvTarget> holds, bool apply) {
-    if (holds == writeHolds_) return false;
-    writeHolds_ = std::move(holds);
-    holdsPending_ = true;                   // until a plan carries them
+    if (holds == control_.writeHolds_) return false;
+    control_.writeHolds_ = std::move(holds);
+    control_.holdsPending_ = true;          // until a plan carries them
     if (releasesStaleCurve()) return true;  // the released curve is stale: compile it
     if (apply) applyPendingHolds();
     return false;

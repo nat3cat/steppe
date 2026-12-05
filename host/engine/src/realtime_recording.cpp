@@ -22,27 +22,28 @@ namespace supple::engine {
 
 Status Engine::setRecordingPunch(RecordedPunch punch) {
     SUPPLE_TRY(detail::validateRecordingPunch(punch));
-    return recorderOwned_ ? recorderOwned_->setPunch(punch) : okStatus();
+    return control_.recorderOwned_ ? control_.recorderOwned_->setPunch(punch) : okStatus();
 }
 
 Status Engine::startRecording(std::vector<RecordTarget> targets, RecordedPunch punch) {
-    if (!backend_)
+    if (!control_.backend_)
         return Error("engine.stopped", "start the engine first", {},
                      "call engine.start with a valid backend before loading or recording");
-    if (recorderOwned_)
+    if (control_.recorderOwned_)
         return Error("record.running", "already recording", {},
                      "stop the current recording with transport.stop before starting another");
-    if (latest_) SUPPLE_TRY(model::validateRecordingPlayrate(*latest_));
+    if (control_.latest_) SUPPLE_TRY(model::validateRecordingPlayrate(*control_.latest_));
     SUPPLE_TRY(detail::validateRecordingPunch(punch));
     // While slaved the chase rate stays close to 1 and is not part of the
     // project: recording goes ahead (ADR-0071). Only the saved rate counts.
-    const auto* slaved = latestPlan_.load(std::memory_order_acquire);
-    if (rateScheduling_.load(std::memory_order_acquire) && !(slaved && slaved->syncRate)) {
-        if (!wantPlaying_.load(std::memory_order_acquire)) {
+    const auto* slaved = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
+    if (shared_.rate.rateScheduling_.load(std::memory_order_acquire) &&
+        !(slaved && slaved->syncRate)) {
+        if (!shared_.xport.wantPlaying_.load(std::memory_order_acquire)) {
             SUPPLE_TRY(prepareSeek(transport().seconds));
             // Recording starts from where the renderer was placed: never from
             // a position it has not taken.
-            if (backend_->ownsThread()) SUPPLE_TRY(awaitTransport());
+            if (control_.backend_->ownsThread()) SUPPLE_TRY(awaitTransport());
         } else {
             const auto heard = readRateClock();
             const auto state =
@@ -50,7 +51,7 @@ Status Engine::startRecording(std::vector<RecordTarget> targets, RecordedPunch p
                     heard[0], heard[1], heard[2], heard[3], heard[4], heard[5]});
             bool unsafe = state.scalar != 1 || state.target != 1 || effectivePlayrate() != 1;
             const auto heardStream = std::bit_cast<std::int64_t>(heard[7]);
-            for (const auto& pending : plans_) {
+            for (const auto& pending : control_.plans_) {
                 if (pending->generation < heard[9]) continue;
                 unsafe |= pending->masterPlayrate.rate != 1 ||
                           std::any_of(pending->rateEnvelope.points.begin(),
@@ -76,7 +77,7 @@ Status Engine::startRecording(std::vector<RecordTarget> targets, RecordedPunch p
                      "use track.list for a channel id, then track.set {track, armed: true, "
                      "record_input: [1, 2]}, or arm a master to record its output");
     // Rendered inputs use their musical clock; device inputs use round trip.
-    const detail::Plan* plan = latestPlan_.load(std::memory_order_acquire);
+    const detail::Plan* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     for (RecordTarget& target : targets) {
         if (!target.rackInput) continue;
         const auto node = plan ? std::find_if(plan->nodes.begin(), plan->nodes.end(),
@@ -112,48 +113,50 @@ Status Engine::startRecording(std::vector<RecordTarget> targets, RecordedPunch p
                          "/track", "arm a master (track.list, type master) and record again");
         t.outputShift = node->itemShift;
     }
-    const BackendStatus b = backend_->status();
+    const BackendStatus b = control_.backend_->status();
     const std::int64_t latency =
         static_cast<std::int64_t>(outputLatency()) + b.outputLatency + b.inputLatency;
-    auto rec =
-        std::make_unique<detail::Recorder>(std::move(targets), config_.sampleRate, latency, punch);
-    rec->setMainThreadWake(mainWake_);
+    auto rec = std::make_unique<detail::Recorder>(std::move(targets), start_.config_.sampleRate,
+                                                  latency, punch);
+    rec->setMainThreadWake(start_.mainWake_);
     rec->setDriftTolerant(slaved && slaved->syncRate);
     rec->setLoop(readLoop());  // for the MIDI journals (ADR-0080)
     SUPPLE_TRY(rec->open());
-    recorderOwned_ = std::move(rec);
-    recorder_.store(recorderOwned_.get(), std::memory_order_release);
+    control_.recorderOwned_ = std::move(rec);
+    shared_.recording.recorder_.store(control_.recorderOwned_.get(), std::memory_order_release);
     return okStatus();
 }
 
 Result<std::vector<RecordedTake>> Engine::stopRecording() {
-    if (!recorderOwned_) {
-        if (!stoppedTakes_.empty()) return std::exchange(stoppedTakes_, {});
+    if (!control_.recorderOwned_) {
+        if (!control_.stoppedTakes_.empty()) return std::exchange(control_.stoppedTakes_, {});
         return Error(
             "record.stopped", "not recording", {},
             "start recording with transport.record after arming a track and assigning its input");
     }
-    recorder_.store(nullptr);
+    shared_.recording.recorder_.store(nullptr);
     // A callback that entered before the store may still hold the recorder;
     // one that enters after it sees null. (seq_cst on both sides.)
-    if (const std::uint64_t seq = cycleSeq_.load(); seq & 1) {
+    if (const std::uint64_t seq = shared_.recording.cycleSeq_.load(); seq & 1) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-        while (cycleSeq_.load(std::memory_order_acquire) == seq &&
+        while (shared_.recording.cycleSeq_.load(std::memory_order_acquire) == seq &&
                std::chrono::steady_clock::now() < deadline)
             supple::sleepFor(std::chrono::microseconds(200));
-        if (cycleSeq_.load(std::memory_order_acquire) == seq)  // never free what it may use
+        if (shared_.recording.cycleSeq_.load(std::memory_order_acquire) ==
+            seq)  // never free what it may use
             return Error("record.busy",
                          "the audio callback has not returned for 2 s; the recording is kept", {},
                          "stop again, or stop the engine (the files stay recoverable)");
     }
-    auto takes = recorderOwned_->finish(readLoop());
-    recorderOwned_.reset();
-    for (auto& take : takes) stoppedTakes_.push_back(std::move(take));
-    return std::exchange(stoppedTakes_, {});
+    auto takes = control_.recorderOwned_->finish(readLoop());
+    control_.recorderOwned_.reset();
+    for (auto& take : takes) control_.stoppedTakes_.push_back(std::move(take));
+    return std::exchange(control_.stoppedTakes_, {});
 }
 
 std::vector<RecordingError> Engine::takeRecordingErrors() {
-    return recorderOwned_ ? recorderOwned_->takeErrors() : std::vector<RecordingError>{};
+    return control_.recorderOwned_ ? control_.recorderOwned_->takeErrors()
+                                   : std::vector<RecordingError>{};
 }
 
 }  // namespace supple::engine

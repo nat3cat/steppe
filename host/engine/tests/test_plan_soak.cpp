@@ -34,29 +34,32 @@ namespace {
 namespace supple::engine {
 // This executable is separate from engine.tests, which has its own friend probe.
 struct EngineTestAccess {
-    static std::size_t plans(const Engine& e) { return e.plans_.size(); }
-    static std::size_t planCapacity(const Engine& e) { return e.plans_.capacity(); }
+    static std::size_t plans(const Engine& e) { return e.control_.plans_.size(); }
+    static std::size_t planCapacity(const Engine& e) { return e.control_.plans_.capacity(); }
     static bool adopted(const Engine& e) {
-        return e.stoppedGen_.load() >= e.publishedGen_ &&
-               (!e.options_.anticipative || e.callbackGen_.load() >= e.publishedGen_);
+        return e.shared_.handoff.stoppedGen_.load() >= e.control_.publishedGen_ &&
+               (!e.start_.options_.anticipative ||
+                e.shared_.handoff.callbackGen_.load() >= e.control_.publishedGen_);
     }
     static bool planReady(const Engine& e) {
-        return !e.ring_ || e.stoppedGen_.load(std::memory_order_acquire) >= e.publishedGen_;
+        return !e.start_.ring_ || e.shared_.handoff.stoppedGen_.load(std::memory_order_acquire) >=
+                                      e.control_.publishedGen_;
     }
     static bool rendered(Engine& e, std::int64_t frames) {
-        if (!e.ring_) return true;
-        const auto epoch = e.epoch_.load();
-        const bool playing = e.wantPlaying_.load();
-        if (e.epochDone_.load() >= epoch && e.reportedPlaying_.load() == playing &&
-            (!playing ||
-             e.renderedStream_.load(std::memory_order_acquire) - e.playedStream(epoch) >=
-                 std::min(frames, e.aheadFrames_)))
+        if (!e.start_.ring_) return true;
+        const auto epoch = e.shared_.xport.epoch_.load();
+        const bool playing = e.shared_.xport.wantPlaying_.load();
+        if (e.shared_.rendered.epochDone_.load() >= epoch &&
+            e.shared_.played.reportedPlaying_.load() == playing &&
+            (!playing || e.shared_.rendered.renderedStream_.load(std::memory_order_acquire) -
+                                 e.playedStream(epoch) >=
+                             std::min(frames, e.start_.aheadFrames_)))
             return true;
         e.wakeRenderer();
         return false;
     }
     static std::size_t pending(const Engine& e) {
-        return e.planHandoffs_.size() + e.ratePlanRequests_.size();
+        return e.shared_.handoff.planHandoffs_.size() + e.shared_.handoff.ratePlanRequests_.size();
     }
     static std::size_t rackRetired(const detail::RackPool& pool) { return pool.retired_.size(); }
     // Callback-only probe, after its driver's completion acknowledgement.

@@ -1,8 +1,9 @@
 # ADR-0107: One executor lifecycle, typed executors, Engine state by thread
 
-**Status:** Proposed, 2026-12-05, for review. Step 1 (typed executors) is
-implemented; the later steps are not yet. Today's behaviour is pinned by
-characterization tests in `host/engine/tests/test_realtime_threaded.cpp`. Builds on ADR-0012
+**Status:** Proposed, 2026-12-05, for review. Steps 1 (typed executors) and
+2 (Engine state grouped by owner) are implemented; the later steps are not
+yet. Today's behaviour is pinned by characterization tests in
+`host/engine/tests/test_realtime_threaded.cpp`. Builds on ADR-0012
 (anticipation), ADR-0014 (live nodes, the split plan), ADR-0024 (live
 helpers), ADR-0028 (renderer waits) and ADR-0097 (epoch leaves, heard ends).
 Contracts: `docs/specs/engine.md` §1.6 and §2 (real-time execution).

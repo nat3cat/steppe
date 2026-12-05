@@ -4736,11 +4736,13 @@ struct OutputTestAccess {
         p.event.kind = kind;
         p.event.paramId = param;
         p.event.value = value;
-        REQUIRE(e.callbackOutputs_->push(p));
+        REQUIRE(e.shared_.outputs.callbackOutputs_->push(p));
     }
     // The two halves of a counted, named drop, to order them as a preempted
     // callback could (round 23).
-    static void countDrop(Engine& e) { e.outputDrops_.fetch_add(1, std::memory_order_relaxed); }
+    static void countDrop(Engine& e) {
+        e.shared_.outputs.outputDrops_.fetch_add(1, std::memory_order_relaxed);
+    }
     static void nameDrop(Engine& e, model::Id fx) { e.noteDroppedFx(fx); }
 };
 }  // namespace supple::engine
