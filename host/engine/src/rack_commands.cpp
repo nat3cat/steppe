@@ -860,969 +860,982 @@ double defaultAmount(const sd::ParamModel& p) {
     return (p.max - p.min) / 2;
 }
 
+// ---------------------------------------------------------------- rack.add
+void registerRackAddCommand(cmd::Registry& registry) {
+    Command<RackAdd, json::Value> c;
+    common(c, "rack.add", Kind::Edit, "Add a modular rack on a channel, its Out the input.");
+    c.description =
+        "A rack is a patching space homed on a channel (track, or a new channel named "
+        "after name). It starts with an Out module, replacing the channel's previous "
+        "audio, MIDI or rack input: what the "
+        "patch sends to Out plays on the channel, before its inserts and console stage. "
+        "The channel's MIDI items play into Notes modules. Add modules with module.add and "
+        "connect them with cable.add.";
+    c.args = schema::object<RackAdd>("rack_add_args")
+                 .field("track", &RackAdd::track, idOf("tr", "Channel"))
+                 .field("name", &RackAdd::name, schema::string())
+                 .build();
+    c.examples = {{"A rack on the bass channel", j(R"({"track": "tr_1"})"),
+                   j(R"({"rack": "rk_1", "track": "tr_1", "out": "mo_1"})"), "song"},
+                  {"A rack on a new channel", j(R"({"name": "Drones"})"),
+                   j(R"({"rack": "rk_1", "track": "tr_2", "out": "mo_1"})"), "song"}};
+    c.errors = {{"rack.home", "a rack lives on a channel", "give a channel's id"},
+                {"rack.limit", "too many racks", "remove a rack first"}};
+    c.run = [](const RackAdd& a, Context& ctx) -> Result<json::Value> {
+        EngineApp& e = app(ctx);
+        const model::Session s = e.view();
+        if (s.racks.size() >= model::kMaxRacks)
+            return Error("rack.limit", "a project holds at most 64 racks", "",
+                         "remove a rack (rack.remove) first");
+        model::EditTxn& t = e.txn();
+        Id track;
+        if (a.track) {
+            auto id = Id::parse(*a.track);
+            const model::Track* tr = id ? s.tracks.find(*id) : nullptr;
+            if (!tr)
+                return Error("track.unknown", "no track " + *a.track, "/track",
+                             "give a channel's id (track.list)");
+            if (tr->type != model::StripType::Channel)
+                return Error("rack.home", *a.track + " is not a channel", "/track",
+                             "a rack's Out feeds a channel: pick a channel or leave out track");
+            track = *id;
+        } else {
+            model::Track tr;
+            tr.record.monitor = e.defaultMonitor();
+            tr.name = a.name.value_or(model::nextTrackName(s, model::StripType::Channel));
+            tr.color = model::nextTrackColor(s);  // as track.add colours a new channel
+            tr.parent = model::kMaster;
+            track = t.create(tr);
+            t.modify<model::Track>(model::kMaster,
+                                   [&](model::Track& m) { m.children.push_back(track); });
+        }
+        const Id rack = t.create(model::Rack{track, a.track ? a.name.value_or("") : ""});
+        model::RackModule out;
+        out.rack = rack;
+        out.type = std::string(model::kOutModule);
+        out.version = "1.0.0";
+        out.x = 640;
+        out.y = 40;
+        const Id outId = t.create(out);
+        const model::Track& home = *t.get<model::Track>(track);
+        // Adding a rack chooses its Out as the channel's sole input.
+        const auto audioInput = home.record.input ? home.record.input : home.record.midiInput;
+        t.modify<model::Track>(track, [&](auto& x) {
+            x.record.input = audioInput;
+            x.record.midiInput.reset();
+        });
+        if (audioInput && t.get<model::Route>(*audioInput)) {
+            t.modify<model::Route>(*audioInput, [&](model::Route& r) {
+                r.from = model::RouteEnd{};
+                r.from.module = outId;
+                r.midi.reset();
+            });
+        } else {
+            model::Route r;
+            r.from.module = outId;
+            r.to.track = track;
+            const Id route = t.create(r);
+            t.modify<model::Track>(track, [&](model::Track& x) { x.record.input = route; });
+        }
+        json::Value out_ = json::Value::object();
+        out_["rack"] = rack.str();
+        out_["track"] = track.str();
+        out_["out"] = outId.str();
+        return out_;
+    };
+    addChecked(registry, std::move(c));
+}
+
+// ---------------------------------------------------------------- rack.remove
+void registerRackRemoveCommand(cmd::Registry& registry) {
+    Command<RackRef, json::Value> c;
+    common(c, "rack.remove", Kind::Edit, "Remove a rack with its modules and cables.");
+    c.description =
+        "Channels that took one of its Out modules as input lose it; sends into its In "
+        "modules go; plugin modules' plug-ins go with them.";
+    c.args = schema::object<RackRef>("rack_ref")
+                 .field("rack", &RackRef::rack, idOf("rk", "Rack"))
+                 .build();
+    c.examples = {{"Remove the rack", j(R"({"rack": "rk_1"})"), j("{}"), "song_with_rack"}};
+    c.run = [](const RackRef& a, Context& ctx) -> Result<json::Value> {
+        const model::Session s = app(ctx).view();
+        auto id = rackId(s, a.rack);
+        if (!id) return std::move(id).error();
+        model::EditTxn& t = app(ctx).txn();
+        for (const auto& m : s.modules)
+            if (m.value->rack == *id) removeModule(t, s, m.id);
+        t.remove<model::Rack>(*id);
+        return json::Value::object();
+    };
+    addChecked(registry, std::move(c));
+}
+
+// ---------------------------------------------------------------- rack.set
+void registerRackSetCommand(cmd::Registry& registry) {
+    Command<RackSet, json::Value> c;
+    common(c, "rack.set", Kind::Edit, "Rename a rack or move it to another channel.");
+    c.description =
+        "name \"\" shows the home channel's name. track moves its home (its Out modules "
+        "keep feeding the channels they feed; Notes modules without a source follow the "
+        "new home's MIDI; its rack sends to busses and masters follow the new home's mute "
+        "and solo, ADR-0075). A frozen home's rack cannot move (track.frozen).";
+    c.args = schema::object<RackSet>("rack_set_args")
+                 .field("rack", &RackSet::rack, idOf("rk", "Rack"))
+                 .field("name", &RackSet::name, schema::string())
+                 .field("track", &RackSet::track, idOf("tr", "Channel"))
+                 .build();
+    c.examples = {
+        {"Name it", j(R"({"rack": "rk_1", "name": "Bells"})"), j("{}"), "song_with_rack"}};
+    c.run = [](const RackSet& a, Context& ctx) -> Result<json::Value> {
+        const model::Session s = app(ctx).view();
+        auto id = rackId(s, a.rack);
+        if (!id) return std::move(id).error();
+        std::optional<Id> track;
+        if (a.track) {
+            auto t = Id::parse(*a.track);
+            const model::Track* tr = t ? s.tracks.find(*t) : nullptr;
+            if (!tr || tr->type != model::StripType::Channel)
+                return Error("rack.home", *a.track + " is not a channel", "/track",
+                             "a rack lives on a channel (track.list)");
+            track = *t;
+        }
+        app(ctx).txn().modify<model::Rack>(*id, [&](model::Rack& r) {
+            if (a.name) r.name = *a.name;
+            if (track) r.track = *track;
+        });
+        return json::Value::object();
+    };
+    addChecked(registry, std::move(c));
+}
+
+// ---------------------------------------------------------------- rack.list
+void registerRackListCommand(cmd::Registry& registry) {
+    Command<cmd::NoArgs, json::Value> c;
+    common(c, "rack.list", Kind::Query, "List racks: home channels, module counts, Outs.");
+    c.description =
+        "Each Out lists the channels it is the input of (channels) and, when it has any, "
+        "its rack sends to busses and masters (sends: {route, to}, ADR-0075).";
+    c.args = schema::object<cmd::NoArgs>("no_args").build();
+    c.examples = {{"One rack", j("{}"),
+                   j(R"({"racks": [{"rack": "rk_1", "name": "Bass", "track": "tr_1",
+                         "modules": 3, "cables": 1, "outs": [{"module": "mo_1",
+                         "label": "Out 1", "channels": ["tr_1"]}]}]})"),
+                   "song_with_rack"}};
+    c.run = [](const cmd::NoArgs&, Context& ctx) -> Result<json::Value> {
+        const model::Session s = app(ctx).view();
+        json::Value racks = json::Value::array();
+        for (const auto& r : s.racks) {
+            json::Value e = json::Value::object();
+            e["rack"] = r.id.str();
+            e["name"] = model::rackLabel(s, r.id);
+            e["track"] = r.value->track.str();
+            std::int64_t modules = 0, cables = 0;
+            for (const auto& m : s.modules) modules += m.value->rack == r.id;
+            for (const auto& cb : s.cables) cables += model::rackOfEnd(s, cb.value->from) == r.id;
+            e["modules"] = modules;
+            e["cables"] = cables;
+            e["outs"] = outsOf(s, r.id);
+            racks.push_back(std::move(e));
+        }
+        json::Value out = json::Value::object();
+        out["racks"] = std::move(racks);
+        return out;
+    };
+    addChecked(registry, std::move(c));
+}
+
+// ---------------------------------------------------------------- rack.get
+void registerRackGetCommand(cmd::Registry& registry) {
+    Command<RackGet, json::Value> c;
+    common(c, "rack.get", Kind::Query,
+           "A rack's modules with their changed knobs, cables, Outs and problems.");
+    c.description =
+        "Reads the modules placed in a rack, including each one's knobs (module.get reads a "
+        "module type's source instead). Modules with their type, label, place and size and the "
+        "knobs that differ from "
+        "their defaults (detail full: also their input, output and knob keys); cables with "
+        "feedback (true: it closes a loop and carries the previous frame); Out modules and "
+        "the channels they feed (sends: their rack sends to busses and masters, ADR-0075, "
+        "{route, to}); latency_samples for each Out and the rack node, and "
+        "note_outs with their latencies (ADR-0064); problems (missing types, cables that do "
+        "not fit). Brief/default latency reads prepared values without creating plug-ins; "
+        "unprepared latency is null. detail full may probe unprepared plug-ins.";
+    c.args = schema::object<RackGet>("rack_get_args")
+                 .field("rack", &RackGet::rack, idOf("rk", "Rack"))
+                 .field("detail", &RackGet::detail,
+                        schema::string().pattern("^(brief|full)$", "brief or full"))
+                 .build();
+    c.examples = {{"What the rack holds", j(R"({"rack": "rk_1"})"), j(R"({"rack": "rk_1",
+                     "name": "Bass", "track": "tr_1", "modules": "<any>",
+                     "cables": [{"cable": "cb_1", "from": "mo_3.out", "to": "mo_1.l",
+                     "feedback": false}], "outs": "<any>", "latency_samples": 0,
+                     "note_outs": [], "problems": []})"),
+                   "song_with_rack"}};
+    c.run = [](const RackGet& a, Context& ctx) -> Result<json::Value> {
+        EngineApp& e = app(ctx);
+        const model::Session s = e.view();
+        auto id = rackId(s, a.rack);
+        if (!id) return std::move(id).error();
+        const bool full = a.detail && *a.detail == "full";
+        json::Value out = json::Value::object();
+        out["rack"] = id->str();
+        out["name"] = model::rackLabel(s, *id);
+        out["track"] = s.racks.find(*id)->track.str();
+        json::Value modules = json::Value::array(), problems = json::Value::array();
+        for (const auto& m : s.modules) {
+            if (m.value->rack != *id) continue;
+            modules.push_back(moduleEntry(e, s, m.id, full));
+            if (!typeOfModule(e, *m.value))
+                problems.push_back(m.id.str() + ": type " + m.value->type + " is not installed");
+        }
+        const auto feedback = feedbackOf(s, *id);
+        json::Value cables = json::Value::array();
+        for (const auto& cb : s.cables) {
+            if (model::rackOfEnd(s, cb.value->from) != *id) continue;
+            json::Value x = json::Value::object();
+            x["cable"] = cb.id.str();
+            x["from"] = cb.value->from.str();
+            x["to"] = cb.value->to.str();
+            if (cb.value->amount) x["amount"] = *cb.value->amount;
+            if (!cb.value->color.empty()) x["color"] = cb.value->color;
+            auto fb = feedback.find(cb.id);
+            x["feedback"] = fb != feedback.end() && fb->second;
+            cables.push_back(std::move(x));
+        }
+        out["modules"] = std::move(modules);
+        out["cables"] = std::move(cables);
+        out["outs"] = outsOf(s, *id);
+        std::map<Id, std::int64_t> moduleLatencies;
+        auto prepared = e.engine() ? e.engine()->rackLatencies(*id, s.version)
+                                   : std::optional<RackLatencyInfo>{};
+        bool available = true;
+        if (!prepared)
+            for (const auto& module : s.modules) {
+                if (module.value->rack != *id || !module.value->fx || module.value->bypass)
+                    continue;
+                const auto* fx = s.fx.find(*module.value->fx);
+                if (!fx || fx->offline) continue;
+                if (auto* instance = e.instanceOf(*module.value->fx);
+                    instance && instance->active()) {
+                    moduleLatencies[module.id] = e.instances().rememberedLatency(*module.value->fx);
+                } else if (full) {
+                    auto latency = e.fxLatencySamples(*module.value->fx, *fx, true);
+                    if (latency)
+                        moduleLatencies[module.id] = *latency;
+                    else {
+                        available = false;
+                        problems.push_back(module.id.str() + ": " + latency.error().toString());
+                    }
+                } else
+                    available = false;
+            }
+        const auto estimated = detail::rackLatencies(s, *id, moduleLatencies);
+        const auto latencies =
+            prepared ? detail::RackLatencies{prepared->latency, prepared->outputs} : estimated;
+        out["latency_samples"] = available ? json::Value(latencies.latency) : json::Value();
+        for (auto& output : out["outs"].asArray()) {
+            const auto module = *Id::parse(output["module"].asString());
+            auto found = latencies.outputs.find(module);
+            if (found != latencies.outputs.end() && available)
+                output["latency_samples"] = found->second;
+            else if (const auto fallback = estimated.outputs.find(module);
+                     fallback != estimated.outputs.end() && available)
+                output["latency_samples"] = fallback->second;
+            else
+                output["latency_samples"] = json::Value();
+        }
+        out["note_outs"] = json::Value::array();
+        for (const auto& [module, latency] : latencies.outputs)
+            if (s.modules.find(module) && s.modules.find(module)->type == model::kNotesOutModule) {
+                auto output = json::Value::object();
+                output["module"] = module.str();
+                output["latency_samples"] = available ? json::Value(latency) : json::Value();
+                out["note_outs"].push_back(std::move(output));
+            }
+        out["problems"] = std::move(problems);
+        return out;
+    };
+    addChecked(registry, std::move(c));
+}
+
+// ---------------------------------------------------------------- module.list
+void registerModuleListCommand(cmd::Registry& registry) {
+    Command<ModuleList, json::Value> c;
+    common(c, "module.list", Kind::Query, "List module types: id, name, tags, what they do.");
+    c.description =
+        "Host modules (Out, In, Notes, Transport) first, then stock, the user's library and "
+        "the project's. query matches names, ids, tags and descriptions; tag one tag.";
+    c.args = schema::object<ModuleList>("module_list_args")
+                 .field("query", &ModuleList::query, schema::string())
+                 .field("tag", &ModuleList::tag, schema::string())
+                 .build();
+    c.examples = {{"Find the VCA", j(R"({"query": "vca"})"),
+                   j(R"({"types": [{"type": "com.suppleaudio.rack.vca", "name": "VCA",
+                         "tags": ["amplifier", "utility"], "origin": "stock",
+                         "description": "<any>"}]})"),
+                   "empty"}};
+    c.run = [](const ModuleList& a, Context& ctx) -> Result<json::Value> {
+        auto lower = [](std::string x) {
+            std::transform(x.begin(), x.end(), x.begin(),
+                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            return x;
+        };
+        const std::string q = lower(a.query.value_or(""));
+        json::Value types = json::Value::array();
+        for (const auto* entry : catalog(app(ctx)).list()) {
+            const rack::ModuleType& t = *entry->type;
+            json::Value tags = json::Value::array();
+            std::string text = lower(t.info().name + " " + t.id() + " " + t.info().description);
+            bool tagged = !a.tag;
+            for (const auto& tag : t.info().tags) {
+                if (tag.empty()) continue;
+                tags.push_back(tag);
+                text += " " + lower(tag);
+                tagged |= a.tag && lower(*a.tag) == lower(tag);
+            }
+            if (!tagged || (!q.empty() && text.find(q) == std::string::npos)) continue;
+            json::Value e = json::Value::object();
+            e["type"] = t.id();
+            e["name"] = t.info().name;
+            e["tags"] = std::move(tags);
+            e["origin"] = std::string(rack::originName(t.origin()));
+            e["description"] = t.info().description;
+            types.push_back(std::move(e));
+        }
+        json::Value out = json::Value::object();
+        out["types"] = std::move(types);
+        return out;
+    };
+    addChecked(registry, std::move(c));
+}
+
+// ---------------------------------------------------------------- module.describe
+void registerModuleDescribeCommand(cmd::Registry& registry) {
+    Command<ModuleDescribe, json::Value> c;
+    common(c, "module.describe", Kind::Query,
+           "A module type's knobs, inputs and outputs, with units and help.");
+    c.description =
+        "type (an id or a short name, \"vca\") or module (a module's type). Knobs: key, "
+        "name, kind (number, integer, choice, toggle), unit, min, max, default, choices "
+        "(keys), group, help. Ports: key, name, signal (audio, pitch in octaves from C4, "
+        "gate, cv -1..1, unipolar 0..1, phase 0..1), help, and an input's normal (its value "
+        "with nothing connected). A cable into a knob moves it by amount per unit of "
+        "signal: octaves for a frequency, the knob's own unit otherwise.";
+    c.args = schema::object<ModuleDescribe>("module_describe_args")
+                 .field("type", &ModuleDescribe::type, schema::string())
+                 .field("module", &ModuleDescribe::module, idOf("mo", "Module"))
+                 .build();
+    c.examples = {{"The VCA", j(R"({"type": "vca"})"),
+                   j(R"({"type": "com.suppleaudio.rack.vca", "name": "VCA", "origin": "stock",
+                         "vendor": "Supple Audio", "version": "1.0.0", "description": "<any>",
+                         "tags": ["amplifier", "utility"], "width": "<any>", "height": "<any>",
+                         "knobs": "<any>", "inputs": "<any>", "outputs": "<any>"})"),
+                   "empty"}};
+    c.run = [](const ModuleDescribe& a, Context& ctx) -> Result<json::Value> {
+        EngineApp& e = app(ctx);
+        std::shared_ptr<const rack::ModuleType> type;
+        if (a.module) {
+            const model::Session s = e.view();
+            auto id = moduleId(s, *a.module);
+            if (!id) return std::move(id).error();
+            type = typeOfModule(e, *s.modules.find(*id));
+            if (!type)
+                return Error("rack.unknown_type", "the type of " + *a.module + " is not installed",
+                             "/module", "module.list shows what is");
+        } else if (a.type) {
+            auto t = typeOf(e, *a.type, "/type");
+            if (!t) return std::move(t).error();
+            type = *t;
+        } else {
+            return Error("module.describe", "give type or module", "", "e.g. {\"type\": \"vca\"}");
+        }
+        return describeModuleType(*type);
+    };
+    addChecked(registry, std::move(c));
+}
+
+// ---------------------------------------------------------------- module.add
+void registerModuleAddCommand(cmd::Registry& registry) {
+    Command<ModuleAdd, json::Value> c;
+    common(c, "module.add", Kind::Edit, "Add a module to a rack: a type with knob values.");
+    c.description =
+        "type: an id or a short name (\"vca\", \"notes\"; module.list). x, y: its top-left "
+        "corner in the rack (default: right of the others). params: knob values by key in "
+        "the knob's units (a choice by its key, a switch as a bool). Notes: source (the "
+        "track whose MIDI it plays; default the rack's channel) and device (a live MIDI "
+        "input it always plays; \"\" any). plugin (instead of type): a plug-in id "
+        "(plugin.list) for a plugin module, which shows the plug-in's name and opens its "
+        "editor; its ports are in_l, in_r, out_l, out_r and, for instruments, pitch, gate "
+        "and velocity. preset: a factory preset (module.describe), params on top. Returns "
+        "its size and keys.";
+    c.args = schema::object<ModuleAdd>("module_add_args")
+                 .field("rack", &ModuleAdd::rack, idOf("rk", "Rack"))
+                 .field("type", &ModuleAdd::type, schema::string())
+                 .field("label", &ModuleAdd::label, schema::string())
+                 .field("preset", &ModuleAdd::preset, schema::string().minLength(1))
+                 .field("x", &ModuleAdd::x, coordinate())
+                 .field("y", &ModuleAdd::y, coordinate())
+                 .field("params", &ModuleAdd::params, schema::any())
+                 .field("source", &ModuleAdd::source, notesSourceSchema())
+                 .field("device", &ModuleAdd::device, schema::string())
+                 .field("plugin", &ModuleAdd::plugin, schema::string())
+                 .build();
+    c.examples = {
+        {"A VCA, half open", j(R"({"rack": "rk_1", "type": "vca", "params": {"level": -6}})"),
+         j(R"({"module": "mo_4", "type": "com.suppleaudio.rack.vca", "x": "<any>",
+                         "y": 40.0, "width": "<any>", "height": "<any>",
+                         "inputs": ["in", "cv"], "outputs": ["out"],
+                         "knobs": ["level", "response"]})"),
+         "song_with_rack"},
+        {"An instrument plug-in, played by cables from Notes",
+         j(R"({"rack": "rk_1", "plugin": "com.suppleaudio.test.sine"})"),
+         j(R"({"module": "mo_4", "type": "com.suppleaudio.rack.plugin",
+                         "x": "<any>", "y": "<any>", "width": "<any>", "height": "<any>",
+                         "inputs": ["in_l", "in_r", "pitch", "gate", "velocity"],
+                         "outputs": ["out_l", "out_r"], "knobs": [], "fx": "fx_1",
+                         "plugin": "Test Sine"})"),
+         "song_with_rack"}};
+    c.errors = {{"rack.unknown_type", "no such module type", "module.list"},
+                {"rack.param", "a knob or value the type does not have", "module.describe"},
+                {"rack.limit", "too many modules", "remove modules first"}};
+    c.run = [](const ModuleAdd& a, Context& ctx) -> Result<json::Value> {
+        EngineApp& e = app(ctx);
+        const model::Session s = e.view();
+        auto rack = rackId(s, a.rack);
+        if (!rack) return std::move(rack).error();
+        std::size_t count = 0, outs = 0, ins = 0;
+        for (const auto& m : s.modules)
+            if (m.value->rack == *rack) {
+                ++count;
+                outs += m.value->type == model::kOutModule;
+                ins += m.value->type == model::kInModule;
+            }
+        if (count >= model::kMaxRackModules)
+            return Error("rack.limit", "a rack holds at most 512 modules", "/rack",
+                         "remove modules (module.remove) or use another rack");
+        model::RackModule m;
+        m.rack = *rack;
+        std::shared_ptr<const rack::ModuleType> type;
+        // A plugin module: plugin, with no type or the plugin type.
+        const bool pluginType = a.type && (*a.type == "plugin" || *a.type == model::kPluginModule);
+        if (a.plugin ? a.type && !pluginType : !a.type || pluginType)
+            return Error("command.invalid_args",
+                         a.plugin ? "give a type or a plugin, not both"
+                                  : "a module needs a type, or a plug-in to host",
+                         a.plugin || !a.type ? "/type" : "/plugin",
+                         "give type (module.list) for a module, or plugin (a plugin.list id) "
+                         "for a plug-in");
+        if (a.plugin) {
+            m.type = std::string(model::kPluginModule);
+        } else {
+            auto t = typeOf(e, *a.type, "/type");
+            if (!t) return std::move(t).error();
+            type = *t;
+            m.type = type->id();
+            m.version = type->info().version;
+        }
+        if (m.type == model::kOutModule && outs >= model::kMaxRackOuts)
+            return Error("rack.limit", "a rack holds at most 32 Out modules", "/type",
+                         "mix into fewer Outs (a Mixer module)");
+        if (m.type == model::kInModule && ins >= model::kMaxRackIns)
+            return Error("rack.limit", "a rack holds at most 32 In modules", "/type",
+                         "send more tracks into one In");
+        if ((a.source || a.device) && m.type != model::kNotesModule)
+            return Error("rack.param", "source and device are a Notes module's", "/source",
+                         "add a Notes module (type notes) to play a track's MIDI");
+        m.sourceOff = a.source == "none";
+        if (a.source && !m.sourceOff) {
+            auto src = Id::parse(*a.source);
+            if (!src || !s.tracks.contains(*src))
+                return Error("track.unknown", "no track " + *a.source, "/source",
+                             "give the track whose MIDI it plays (track.list)");
+            m.source = *src;
+        }
+        m.device = a.device;
+        if (a.label) m.label = *a.label;
+        if (a.params || a.preset) {
+            if (!type)
+                return Error("rack.param", "a plugin module's knobs are its plug-in's",
+                             a.params ? "/params" : "/preset",
+                             "set them with fx.set, or fx.preset.load, on its fx");
+            json::Value base = json::Value::object();
+            if (a.preset) {
+                auto preset = presetParams(*type, *a.preset, "/preset");
+                if (!preset) return std::move(preset).error();
+                base = std::move(*preset);
+            }
+            auto params = a.params ? mergeParams(*type, base, *a.params, "/params")
+                                   : Result<json::Value>(std::move(base));
+            if (!params) return std::move(params).error();
+            m.params = std::move(*params);
+        }
+        const auto place = freePlace(e, s, *rack);
+        m.x = a.x.value_or(place.first);
+        m.y = a.y.value_or(place.second);
+        model::EditTxn& t = e.txn();
+        if (a.plugin) {
+            model::FxInstance fx;
+            fx.plugin.id = *a.plugin;
+            auto info = e.findPlugin(*a.plugin);
+            if (!info)
+                return Error("fx.unknown_plugin", "no plug-in " + *a.plugin, "/plugin",
+                             "give a plug-in id from plugin.list");
+            fx.plugin.name = info->name;
+            fx.plugin.vendor = info->vendor;
+            fx.plugin.version = info->version;
+            m.fx = t.create(fx);
+            m.version = "1.0.0";
+        }
+        const Id id = t.create(m);
+        json::Value out = moduleEntry(e, t.preview(), id, true);
+        json::Value result = json::Value::object();
+        for (const char* k : {"module", "type", "x", "y", "width", "height", "inputs", "outputs",
+                              "knobs", "fx", "plugin", "problem"})
+            if (const auto* v = out.find(k)) result[k] = *v;
+        return result;
+    };
+    addChecked(registry, std::move(c));
+}
+
+// ---------------------------------------------------------------- module.remove
+void registerModuleRemoveCommand(cmd::Registry& registry) {
+    Command<ModuleRef, json::Value> c;
+    common(c, "module.remove", Kind::Edit, "Remove a module with its cables.");
+    c.description =
+        "Also its knob envelopes; an Out module's channels lose it as input; an In "
+        "module's sends go; a plugin module's plug-in goes.";
+    c.args = schema::object<ModuleRef>("module_ref")
+                 .field("module", &ModuleRef::module, idOf("mo", "Module"))
+                 .build();
+    c.examples = {{"Remove the VCA", j(R"({"module": "mo_3"})"), j("{}"), "song_with_rack"}};
+    c.run = [](const ModuleRef& a, Context& ctx) -> Result<json::Value> {
+        const model::Session s = app(ctx).view();
+        auto id = moduleId(s, a.module);
+        if (!id) return std::move(id).error();
+        removeModule(app(ctx).txn(), s, *id);
+        return json::Value::object();
+    };
+    addChecked(registry, std::move(c));
+}
+
+// ---------------------------------------------------------------- module.set
+void registerModuleSetCommand(cmd::Registry& registry) {
+    Command<ModuleSet, json::Value> c;
+    common(c, "module.set", Kind::Edit, "Set a module's knobs, label, place or bypass.");
+    c.description =
+        "params merge into its knobs (a number in the knob's unit, or text in it, \"80 %\" "
+        "or \"1.2 kHz\"; a percent knob such as a Macro's runs 0 to 100; a number outside the "
+        "knob's range is refused with params.out_of_range, never clamped; a choice by key; a "
+        "default value is dropped from the file). A knob edit is heard at once, without a "
+        "recompile. Notes source/device accept null to clear them (source returns to the home "
+        "track; device to none). source: none disables the track feed while keeping routes and "
+        "device. source_sends: false stops it hearing MIDI sends into its source track (its "
+        "own sends and device still play). bypass passes each input to the output of its kind. "
+        "label "
+        "names it "
+        "(an Out module's label is what channels' input menus list). preset: a factory "
+        "preset by name (module.describe lists them): every knob to it, then params on top.";
+    c.args = schema::object<ModuleSet>("module_set_args")
+                 .field("module", &ModuleSet::module, idOf("mo", "Module"))
+                 .field("params", &ModuleSet::params, schema::any())
+                 .field("label", &ModuleSet::label, schema::string())
+                 .field("preset", &ModuleSet::preset, schema::string().minLength(1))
+                 .field("x", &ModuleSet::x, coordinate())
+                 .field("y", &ModuleSet::y, coordinate())
+                 .field("bypass", &ModuleSet::bypass, schema::boolean())
+                 .field("source", &ModuleSet::source, clearableString(notesSourceSchema()))
+                 .field("device", &ModuleSet::device, clearableString(schema::string()))
+                 .field("source_sends", &ModuleSet::sourceSends, schema::boolean())
+                 .build();
+    c.examples = {
+        {"Turn the VCA down", j(R"({"module": "mo_3", "params": {"level": -12}})"), j("{}"),
+         "song_with_rack"},
+        {"Name the Out", j(R"({"module": "mo_1", "label": "Bells"})"), j("{}"), "song_with_rack"}};
+    c.run = [](const ModuleSet& a, Context& ctx) -> Result<json::Value> {
+        EngineApp& e = app(ctx);
+        const model::Session s = e.view();
+        auto id = moduleId(s, a.module);
+        if (!id) return std::move(id).error();
+        model::RackModule m = *s.modules.find(*id);
+        if (a.params || a.preset) {
+            const char* path = a.params ? "/params" : "/preset";
+            const auto type = m.fx ? nullptr : typeOfModule(e, m);
+            if (!type)
+                return Error(
+                    "rack.param",
+                    m.fx ? "a plugin module's knobs are its plug-in's"
+                         : "its type " + m.type + " is not installed",
+                    path, m.fx ? "use fx.set or fx.preset.load on " + m.fx->str() : "module.list");
+            json::Value base = m.params;
+            if (a.preset) {  // every knob: the preset's, else its default
+                auto preset = presetParams(*type, *a.preset, "/preset");
+                if (!preset) return std::move(preset).error();
+                base = std::move(*preset);
+            }
+            auto params = a.params ? mergeParams(*type, base, *a.params, "/params")
+                                   : Result<json::Value>(std::move(base));
+            if (!params) return std::move(params).error();
+            m.params = std::move(*params);
+        }
+        if ((a.source || a.device || a.sourceSends) && m.type != model::kNotesModule)
+            return Error("rack.param", "source, device and source_sends are a Notes module's",
+                         a.source   ? "/source"
+                         : a.device ? "/device"
+                                    : "/source_sends",
+                         "only Notes modules play a track's MIDI");
+        if (a.sourceSends) m.sourceSends = *a.sourceSends;
+        if (a.source) {
+            m.source.reset();
+            m.sourceOff = a.source->isString() && a.source->asString() == "none";
+            if (!a.source->isNull() && !m.sourceOff) {
+                auto src = Id::parse(a.source->asString());
+                if (!src || !s.tracks.contains(*src))
+                    return Error("track.unknown", "no track " + a.source->asString(), "/source",
+                                 "track.list");
+                m.source = *src;
+            }
+        }
+        if (a.device) {
+            m.device.reset();
+            if (!a.device->isNull()) m.device = a.device->asString();
+        }
+        if (a.label) m.label = *a.label;
+        if (a.x) m.x = *a.x;
+        if (a.y) m.y = *a.y;
+        if (a.bypass) m.bypass = *a.bypass;
+        e.txn().put<model::RackModule>(*id, std::move(m));
+        return json::Value::object();
+    };
+    addChecked(registry, std::move(c));
+}
+
+// ---------------------------------------------------------------- module.duplicate
+void registerModuleDuplicateCommand(cmd::Registry& registry) {
+    Command<ModuleDuplicate, json::Value> c;
+    common(c, "module.duplicate", Kind::Edit, "Duplicate modules, with the cables between them.");
+    c.description =
+        "The copies sit dx, dy from the originals (default 0, 40 below the lowest). "
+        "cables (default true): cables among the given modules are copied too. Plugin "
+        "modules copy their plug-in with its state.";
+    c.args = schema::object<ModuleDuplicate>("module_duplicate_args")
+                 .field("modules", &ModuleDuplicate::modules, schema::arrayOf(idOf("mo", "Module")))
+                 .field("dx", &ModuleDuplicate::dx, coordinate())
+                 .field("dy", &ModuleDuplicate::dy, coordinate())
+                 .field("cables", &ModuleDuplicate::cables, schema::boolean())
+                 .build();
+    c.examples = {{"Copy the VCA", j(R"({"modules": ["mo_3"]})"),
+                   j(R"({"modules": ["mo_4"], "cables": []})"), "song_with_rack"}};
+    c.run = [](const ModuleDuplicate& a, Context& ctx) -> Result<json::Value> {
+        EngineApp& e = app(ctx);
+        const model::Session s = e.view();
+        std::vector<Id> ids;
+        for (std::size_t k = 0; k < a.modules.size(); ++k) {
+            const std::string path = "/modules/" + std::to_string(k);
+            auto id = moduleId(s, a.modules[k], path.c_str());
+            if (!id) return std::move(id).error();
+            if (s.modules.find(*id)->type == model::kOutModule ||
+                s.modules.find(*id)->type == model::kInModule) {
+                // allowed: a second Out or In is a new one
+            }
+            ids.push_back(*id);
+        }
+        if (ids.empty()) return Error("module.duplicate", "give modules", "/modules", "");
+        double low = -1e300;
+        for (Id id : ids) {
+            const auto& m = *s.modules.find(id);
+            low = std::max(low, m.y + sizeOf(typeOfModule(e, m).get()).second);
+        }
+        const double dx = a.dx.value_or(0.0);
+        double dy = 0;
+        if (a.dy)
+            dy = *a.dy;
+        else {
+            double top = 1e300;
+            for (Id id : ids) top = std::min(top, s.modules.find(id)->y);
+            dy = low - top + 40;
+        }
+        model::EditTxn& t = e.txn();
+        std::map<Id, Id> copies;  // modules and their plug-ins (cables reach both)
+        json::Value made = json::Value::array(), cables = json::Value::array();
+        for (Id id : ids) {
+            model::RackModule m = *s.modules.find(id);
+            m.x = std::clamp(m.x + dx, -model::kMaxRackCoordinate, model::kMaxRackCoordinate);
+            m.y = std::clamp(m.y + dy, -model::kMaxRackCoordinate, model::kMaxRackCoordinate);
+            if (m.fx) {
+                const Id original = *m.fx;
+                m.fx = t.create(*s.fx.find(original));
+                copies[original] = *m.fx;
+            }
+            if (!m.label.empty() && m.type == model::kOutModule) m.label += " copy";
+            copies[id] = t.create(m);
+            made.push_back(copies[id].str());
+        }
+        if (a.cables.value_or(true))
+            for (const auto& cb : s.cables) {
+                auto from = copies.find(cb.value->from.object);
+                auto to = copies.find(cb.value->to.object);
+                if (from == copies.end() || to == copies.end()) continue;
+                model::Cable copy = *cb.value;
+                copy.from.object = from->second;
+                copy.to.object = to->second;
+                cables.push_back(t.create(copy).str());
+            }
+        json::Value out = json::Value::object();
+        out["modules"] = std::move(made);
+        out["cables"] = std::move(cables);
+        return out;
+    };
+    addChecked(registry, std::move(c));
+}
+
+// ---------------------------------------------------------------- module.randomize
+void registerModuleRandomizeCommand(cmd::Registry& registry) {
+    Command<ModuleRandomize, json::Value> c;
+    common(c, "module.randomize", Kind::Edit, "Move a module's knobs at random, by an amount.");
+    c.description =
+        "amount 0..1 (default 0.25): how far each knob may move, as a share of its range "
+        "(choices change with that probability); switches stay. seed makes it repeatable. "
+        "Returns the knobs it set.";
+    c.args = schema::object<ModuleRandomize>("module_randomize_args")
+                 .field("module", &ModuleRandomize::module, idOf("mo", "Module"))
+                 .field("amount", &ModuleRandomize::amount, schema::number().range(0, 1))
+                 .field("seed", &ModuleRandomize::seed, schema::integer())
+                 .build();
+    c.examples = {{"Nudge the VCA", j(R"({"module": "mo_3", "seed": 7})"),
+                   j(R"({"params": "<any>"})"), "song_with_rack"}};
+    c.run = [](const ModuleRandomize& a, Context& ctx) -> Result<json::Value> {
+        EngineApp& e = app(ctx);
+        const model::Session s = e.view();
+        auto id = moduleId(s, a.module);
+        if (!id) return std::move(id).error();
+        const model::RackModule& m = *s.modules.find(*id);
+        const auto type = typeOfModule(e, m);
+        if (!type)
+            return Error("rack.param", "its knobs are not known", "/module",
+                         m.fx ? "a plugin module's knobs are its plug-in's" : "module.list");
+        const double amount = a.amount.value_or(0.25);
+        std::mt19937_64 rng(static_cast<std::uint64_t>(
+            a.seed.value_or(static_cast<std::int64_t>(s.version * 1315423911u + id->n))));
+        std::uniform_real_distribution<double> unit(0.0, 1.0);
+        json::Value given = json::Value::object();
+        for (const auto& p : type->params()) {
+            if (p.output || p.hidden || p.kind == sd::ParamModel::Kind::Toggle) continue;
+            const double now = detail::moduleParamValue(p, m.params.find(p.key));
+            if (p.kind == sd::ParamModel::Kind::Choice) {
+                if (unit(rng) < amount && p.choices.size() > 1) {
+                    const auto k = static_cast<std::size_t>(unit(rng) * double(p.choices.size()));
+                    given[p.key] = sd::choiceKey(p, std::min(k, p.choices.size() - 1));
+                }
+                continue;
+            }
+            double v = now + (unit(rng) * 2 - 1) * amount * (p.max - p.min);
+            v = std::clamp(v, p.min, p.max);
+            if (p.kind == sd::ParamModel::Kind::Integer) v = std::round(v);
+            given[p.key] = v;
+        }
+        auto params = mergeParams(*type, m.params, given, "/params");
+        if (!params) return std::move(params).error();
+        e.txn().modify<model::RackModule>(*id, [&](model::RackModule& x) { x.params = *params; });
+        json::Value out = json::Value::object();
+        out["params"] = *params;
+        return out;
+    };
+    addChecked(registry, std::move(c));
+}
+
+// ---------------------------------------------------------------- cable.add
+void registerCableAddCommand(cmd::Registry& registry) {
+    Command<CableAdd, json::Value> c;
+    common(c, "cable.add", Kind::Edit, "Connect an output to an input or a knob.");
+    c.description =
+        "from: \"mo_N.<output>\"; to: \"mo_N.<input>\" or \"mo_N.<knob>\" (a modulation "
+        "cable: amount is the knob's movement at a signal of 1, in octaves for a frequency, "
+        "the knob's unit otherwise; default an octave or half the range), or a plugin "
+        "module's plug-in parameter \"fx_N.<key>\" (CLAP modulation, amount a fraction "
+        "of its range, default 0.5; it must be modulatable). A numeric CLAP id is also "
+        "accepted (fx_3.12), with no leading zeros except 0; a numeric semantic key takes "
+        "precedence. Several cables "
+        "into one input sum; a mono cable reaches every voice of a poly module. feedback: "
+        "it closes a loop, so it carries the previous frame (a one-sample delay).";
+    c.args = schema::object<CableAdd>("cable_add_args")
+                 .field("from", &CableAdd::from, endSchema())
+                 .field("to", &CableAdd::to, endSchema())
+                 .field("amount", &CableAdd::amount, schema::number())
+                 .field("color", &CableAdd::color, schema::string())
+                 .build();
+    c.examples = {
+        {"Notes' gate opens the VCA", j(R"({"from": "mo_2.gate", "to": "mo_3.cv"})"),
+         j(R"({"cable": "cb_2", "feedback": false})"), "song_with_rack"},
+        {"Modulate a knob", j(R"({"from": "mo_2.modwheel", "to": "mo_3.level", "amount": 12})"),
+         j(R"({"cable": "cb_2", "feedback": false})"), "song_with_rack"}};
+    c.errors = {{"rack.port", "no such output, input or knob", "rack.get detail full"},
+                {"cable.exists", "the two ends are joined already", "cable.set"},
+                {"cable.rack", "the ends are in different racks", "use In and Out modules"}};
+    c.run = [](const CableAdd& a, Context& ctx) -> Result<json::Value> {
+        EngineApp& e = app(ctx);
+        const model::Session s = e.view();
+        SUPPLE_TRY(checkColor(a.color, "/color"));
+        auto from = model::CableEnd::parse(a.from);
+        auto to = model::CableEnd::parse(a.to);
+        if (!from || from->object.kind != model::Kind::Module)
+            return Error("rack.port", a.from + " is not a module's output", "/from",
+                         "e.g. \"mo_3.out\"");
+        if (!to)
+            return Error("rack.port", a.to + " is not a module's input or knob", "/to",
+                         "e.g. \"mo_4.in\" or \"mo_4.cutoff\"");
+        auto fromId = moduleId(s, from->object.str(), "/from");
+        if (!fromId) return std::move(fromId).error();
+        const model::RackModule& src = *s.modules.find(*fromId);
+        const auto srcType = typeOfModule(e, src);
+        if (srcType && srcType->output(from->key) < 0)
+            return Error(
+                "rack.port", from->object.str() + " has no output " + from->key, "/from",
+                from->object.str() + " has outputs " + keysOf(*srcType, false, true, false));
+        model::Cable cable;
+        cable.from = *from;
+        cable.to = *to;
+        if (a.color) cable.color = *a.color;
+        if (to->object.kind == model::Kind::Fx) {
+            const auto owner = model::moduleOfFx(s, to->object);
+            if (!owner)
+                return Error("rack.port", to->object.str() + " is not a plugin module's", "/to",
+                             "cables reach the plug-ins of plugin modules");
+            SUPPLE_TRY(e.validatePluginMod(to->object, *s.fx.find(to->object), to->key, "/to", {},
+                                           nullptr, &cable.to.key));
+            cable.amount = a.amount.value_or(0.5);
+        } else {
+            auto toId = moduleId(s, to->object.str(), "/to");
+            if (!toId) return std::move(toId).error();
+            const auto dstType = typeOfModule(e, *s.modules.find(*toId));
+            if (dstType) {
+                if (dstType->input(to->key) >= 0) {
+                    if (a.amount)
+                        return Error("rack.port", "amount is a modulation cable's", "/amount",
+                                     to->key + " is an input; leave out amount, or reach a knob");
+                } else if (const int p = dstType->param(to->key);
+                           p >= 0 && !dstType->params()[static_cast<std::size_t>(p)].hidden) {
+                    const sd::ParamModel& pm = dstType->params()[static_cast<std::size_t>(p)];
+                    if (pm.kind == sd::ParamModel::Kind::Toggle || pm.output || pm.hidden)
+                        return Error("rack.port", to->key + " is a switch or a meter", "/to",
+                                     "cables move knobs: " + keysOf(*dstType, false, false, true));
+                    cable.amount = a.amount.value_or(defaultAmount(pm));
+                } else {
+                    return Error(
+                        "rack.port", to->object.str() + " has no input or knob " + to->key, "/to",
+                        to->object.str() + " has inputs " + keysOf(*dstType, true, false, false) +
+                            "; knobs " + keysOf(*dstType, false, false, true));
+                }
+            } else if (a.amount) {
+                cable.amount = *a.amount;
+            }
+        }
+        if (model::rackOfEnd(s, cable.from) != model::rackOfEnd(s, cable.to))
+            return Error("cable.rack", "the ends are in different racks", "/to",
+                         "racks meet through tracks: an Out module feeds a channel, a send "
+                         "reaches an In module");
+        for (const auto& cb : s.cables)
+            if (cb.value->from == cable.from && cb.value->to == cable.to)
+                return Error("cable.exists", cb.id.str() + " joins them already", "/to",
+                             "change it with cable.set {cable: \"" + cb.id.str() + "\"}");
+        std::size_t inRack = 0;
+        const auto rack = model::rackOfEnd(s, cable.from);
+        for (const auto& cb : s.cables) inRack += model::rackOfEnd(s, cb.value->from) == rack;
+        if (inRack >= model::kMaxRackCables)
+            return Error("rack.limit", "a rack holds at most 4096 cables", "/from",
+                         "remove cables first");
+        const Id id = e.txn().create(cable);
+        const auto preview = e.txn().preview();
+        const auto feedback = feedbackOf(preview, *rack);
+        json::Value out = json::Value::object();
+        out["cable"] = id.str();
+        out["feedback"] = feedback.count(id) && feedback.at(id);
+        return out;
+    };
+    addChecked(registry, std::move(c));
+}
+
+// ---------------------------------------------------------------- cable.remove
+void registerCableRemoveCommand(cmd::Registry& registry) {
+    Command<CableRemove, json::Value> c;
+    common(c, "cable.remove", Kind::Edit, "Remove a cable, by id or by its two ends.");
+    c.args = schema::object<CableRemove>("cable_remove_args")
+                 .field("cable", &CableRemove::cable, idOf("cb", "Cable"))
+                 .field("from", &CableRemove::from, endSchema())
+                 .field("to", &CableRemove::to, endSchema())
+                 .build();
+    c.examples = {{"Unplug", j(R"({"cable": "cb_1"})"), j("{}"), "song_with_rack"},
+                  {"Unplug by ends", j(R"({"from": "mo_3.out", "to": "mo_1.l"})"), j("{}"),
+                   "song_with_rack"}};
+    c.run = [](const CableRemove& a, Context& ctx) -> Result<json::Value> {
+        const model::Session s = app(ctx).view();
+        std::optional<Id> id;
+        if (a.cable) {
+            auto found = cableId(s, *a.cable);
+            if (!found) return std::move(found).error();
+            id = *found;
+        } else if (a.from && a.to) {
+            for (const auto& cb : s.cables)
+                if (cb.value->from.str() == *a.from && cb.value->to.str() == *a.to) id = cb.id;
+            if (!id)
+                return Error("cable.unknown", "no cable joins " + *a.from + " and " + *a.to, "/to",
+                             "rack.get lists the rack's cables");
+        } else {
+            return Error("cable.remove", "give cable, or from and to", "",
+                         "e.g. {\"cable\": \"cb_1\"}");
+        }
+        app(ctx).txn().remove<model::Cable>(*id);
+        return json::Value::object();
+    };
+    addChecked(registry, std::move(c));
+}
+
+// ---------------------------------------------------------------- cable.set
+void registerCableSetCommand(cmd::Registry& registry) {
+    Command<CableSet, json::Value> c;
+    common(c, "cable.set", Kind::Edit, "Set a modulation cable's amount or a cable's colour.");
+    c.args = schema::object<CableSet>("cable_set_args")
+                 .field("cable", &CableSet::cable, idOf("cb", "Cable"))
+                 .field("amount", &CableSet::amount, schema::number())
+                 .field("color", &CableSet::color, schema::string())
+                 .build();
+    c.examples = {
+        {"Colour it", j(R"({"cable": "cb_1", "color": "violet"})"), j("{}"), "song_with_rack"}};
+    c.run = [](const CableSet& a, Context& ctx) -> Result<json::Value> {
+        const model::Session s = app(ctx).view();
+        auto id = cableId(s, a.cable);
+        if (!id) return std::move(id).error();
+        SUPPLE_TRY(checkColor(a.color, "/color"));
+        model::Cable cable = *s.cables.find(*id);
+        if (a.amount) {
+            if (!cable.amount)
+                return Error("rack.port", "amount is a modulation cable's", "/amount",
+                             a.cable + " reaches an input, not a knob");
+            cable.amount = *a.amount;
+        }
+        if (a.color) cable.color = *a.color;
+        app(ctx).txn().put<model::Cable>(*id, std::move(cable));
+        return json::Value::object();
+    };
+    addChecked(registry, std::move(c));
+}
 }  // namespace
 
 void registerRackCommands(cmd::Registry& registry) {
-    // ---------------------------------------------------------------- rack.add
-    [&] {
-        Command<RackAdd, json::Value> c;
-        common(c, "rack.add", Kind::Edit, "Add a modular rack on a channel, its Out the input.");
-        c.description =
-            "A rack is a patching space homed on a channel (track, or a new channel named "
-            "after name). It starts with an Out module, replacing the channel's previous "
-            "audio, MIDI or rack input: what the "
-            "patch sends to Out plays on the channel, before its inserts and console stage. "
-            "The channel's MIDI items play into Notes modules. Add modules with module.add and "
-            "connect them with cable.add.";
-        c.args = schema::object<RackAdd>("rack_add_args")
-                     .field("track", &RackAdd::track, idOf("tr", "Channel"))
-                     .field("name", &RackAdd::name, schema::string())
-                     .build();
-        c.examples = {{"A rack on the bass channel", j(R"({"track": "tr_1"})"),
-                       j(R"({"rack": "rk_1", "track": "tr_1", "out": "mo_1"})"), "song"},
-                      {"A rack on a new channel", j(R"({"name": "Drones"})"),
-                       j(R"({"rack": "rk_1", "track": "tr_2", "out": "mo_1"})"), "song"}};
-        c.errors = {{"rack.home", "a rack lives on a channel", "give a channel's id"},
-                    {"rack.limit", "too many racks", "remove a rack first"}};
-        c.run = [](const RackAdd& a, Context& ctx) -> Result<json::Value> {
-            EngineApp& e = app(ctx);
-            const model::Session s = e.view();
-            if (s.racks.size() >= model::kMaxRacks)
-                return Error("rack.limit", "a project holds at most 64 racks", "",
-                             "remove a rack (rack.remove) first");
-            model::EditTxn& t = e.txn();
-            Id track;
-            if (a.track) {
-                auto id = Id::parse(*a.track);
-                const model::Track* tr = id ? s.tracks.find(*id) : nullptr;
-                if (!tr)
-                    return Error("track.unknown", "no track " + *a.track, "/track",
-                                 "give a channel's id (track.list)");
-                if (tr->type != model::StripType::Channel)
-                    return Error("rack.home", *a.track + " is not a channel", "/track",
-                                 "a rack's Out feeds a channel: pick a channel or leave out track");
-                track = *id;
-            } else {
-                model::Track tr;
-                tr.record.monitor = e.defaultMonitor();
-                tr.name = a.name.value_or(model::nextTrackName(s, model::StripType::Channel));
-                tr.color = model::nextTrackColor(s);  // as track.add colours a new channel
-                tr.parent = model::kMaster;
-                track = t.create(tr);
-                t.modify<model::Track>(model::kMaster,
-                                       [&](model::Track& m) { m.children.push_back(track); });
-            }
-            const Id rack = t.create(model::Rack{track, a.track ? a.name.value_or("") : ""});
-            model::RackModule out;
-            out.rack = rack;
-            out.type = std::string(model::kOutModule);
-            out.version = "1.0.0";
-            out.x = 640;
-            out.y = 40;
-            const Id outId = t.create(out);
-            const model::Track& home = *t.get<model::Track>(track);
-            // Adding a rack chooses its Out as the channel's sole input.
-            const auto audioInput = home.record.input ? home.record.input : home.record.midiInput;
-            t.modify<model::Track>(track, [&](auto& x) {
-                x.record.input = audioInput;
-                x.record.midiInput.reset();
-            });
-            if (audioInput && t.get<model::Route>(*audioInput)) {
-                t.modify<model::Route>(*audioInput, [&](model::Route& r) {
-                    r.from = model::RouteEnd{};
-                    r.from.module = outId;
-                    r.midi.reset();
-                });
-            } else {
-                model::Route r;
-                r.from.module = outId;
-                r.to.track = track;
-                const Id route = t.create(r);
-                t.modify<model::Track>(track, [&](model::Track& x) { x.record.input = route; });
-            }
-            json::Value out_ = json::Value::object();
-            out_["rack"] = rack.str();
-            out_["track"] = track.str();
-            out_["out"] = outId.str();
-            return out_;
-        };
-        addChecked(registry, std::move(c));
-    }();
-    // ---------------------------------------------------------------- rack.remove
-    [&] {
-        Command<RackRef, json::Value> c;
-        common(c, "rack.remove", Kind::Edit, "Remove a rack with its modules and cables.");
-        c.description =
-            "Channels that took one of its Out modules as input lose it; sends into its In "
-            "modules go; plugin modules' plug-ins go with them.";
-        c.args = schema::object<RackRef>("rack_ref")
-                     .field("rack", &RackRef::rack, idOf("rk", "Rack"))
-                     .build();
-        c.examples = {{"Remove the rack", j(R"({"rack": "rk_1"})"), j("{}"), "song_with_rack"}};
-        c.run = [](const RackRef& a, Context& ctx) -> Result<json::Value> {
-            const model::Session s = app(ctx).view();
-            auto id = rackId(s, a.rack);
-            if (!id) return std::move(id).error();
-            model::EditTxn& t = app(ctx).txn();
-            for (const auto& m : s.modules)
-                if (m.value->rack == *id) removeModule(t, s, m.id);
-            t.remove<model::Rack>(*id);
-            return json::Value::object();
-        };
-        addChecked(registry, std::move(c));
-    }();
-    // ---------------------------------------------------------------- rack.set
-    [&] {
-        Command<RackSet, json::Value> c;
-        common(c, "rack.set", Kind::Edit, "Rename a rack or move it to another channel.");
-        c.description =
-            "name \"\" shows the home channel's name. track moves its home (its Out modules "
-            "keep feeding the channels they feed; Notes modules without a source follow the "
-            "new home's MIDI; its rack sends to busses and masters follow the new home's mute "
-            "and solo, ADR-0075). A frozen home's rack cannot move (track.frozen).";
-        c.args = schema::object<RackSet>("rack_set_args")
-                     .field("rack", &RackSet::rack, idOf("rk", "Rack"))
-                     .field("name", &RackSet::name, schema::string())
-                     .field("track", &RackSet::track, idOf("tr", "Channel"))
-                     .build();
-        c.examples = {
-            {"Name it", j(R"({"rack": "rk_1", "name": "Bells"})"), j("{}"), "song_with_rack"}};
-        c.run = [](const RackSet& a, Context& ctx) -> Result<json::Value> {
-            const model::Session s = app(ctx).view();
-            auto id = rackId(s, a.rack);
-            if (!id) return std::move(id).error();
-            std::optional<Id> track;
-            if (a.track) {
-                auto t = Id::parse(*a.track);
-                const model::Track* tr = t ? s.tracks.find(*t) : nullptr;
-                if (!tr || tr->type != model::StripType::Channel)
-                    return Error("rack.home", *a.track + " is not a channel", "/track",
-                                 "a rack lives on a channel (track.list)");
-                track = *t;
-            }
-            app(ctx).txn().modify<model::Rack>(*id, [&](model::Rack& r) {
-                if (a.name) r.name = *a.name;
-                if (track) r.track = *track;
-            });
-            return json::Value::object();
-        };
-        addChecked(registry, std::move(c));
-    }();
-    // ---------------------------------------------------------------- rack.list
-    [&] {
-        Command<cmd::NoArgs, json::Value> c;
-        common(c, "rack.list", Kind::Query, "List racks: home channels, module counts, Outs.");
-        c.description =
-            "Each Out lists the channels it is the input of (channels) and, when it has any, "
-            "its rack sends to busses and masters (sends: {route, to}, ADR-0075).";
-        c.args = schema::object<cmd::NoArgs>("no_args").build();
-        c.examples = {{"One rack", j("{}"),
-                       j(R"({"racks": [{"rack": "rk_1", "name": "Bass", "track": "tr_1",
-                             "modules": 3, "cables": 1, "outs": [{"module": "mo_1",
-                             "label": "Out 1", "channels": ["tr_1"]}]}]})"),
-                       "song_with_rack"}};
-        c.run = [](const cmd::NoArgs&, Context& ctx) -> Result<json::Value> {
-            const model::Session s = app(ctx).view();
-            json::Value racks = json::Value::array();
-            for (const auto& r : s.racks) {
-                json::Value e = json::Value::object();
-                e["rack"] = r.id.str();
-                e["name"] = model::rackLabel(s, r.id);
-                e["track"] = r.value->track.str();
-                std::int64_t modules = 0, cables = 0;
-                for (const auto& m : s.modules) modules += m.value->rack == r.id;
-                for (const auto& cb : s.cables)
-                    cables += model::rackOfEnd(s, cb.value->from) == r.id;
-                e["modules"] = modules;
-                e["cables"] = cables;
-                e["outs"] = outsOf(s, r.id);
-                racks.push_back(std::move(e));
-            }
-            json::Value out = json::Value::object();
-            out["racks"] = std::move(racks);
-            return out;
-        };
-        addChecked(registry, std::move(c));
-    }();
-    // ---------------------------------------------------------------- rack.get
-    [&] {
-        Command<RackGet, json::Value> c;
-        common(c, "rack.get", Kind::Query,
-               "A rack's modules with their changed knobs, cables, Outs and problems.");
-        c.description =
-            "Reads the modules placed in a rack, including each one's knobs (module.get reads a "
-            "module type's source instead). Modules with their type, label, place and size and the "
-            "knobs that differ from "
-            "their defaults (detail full: also their input, output and knob keys); cables with "
-            "feedback (true: it closes a loop and carries the previous frame); Out modules and "
-            "the channels they feed (sends: their rack sends to busses and masters, ADR-0075, "
-            "{route, to}); latency_samples for each Out and the rack node, and "
-            "note_outs with their latencies (ADR-0064); problems (missing types, cables that do "
-            "not fit). Brief/default latency reads prepared values without creating plug-ins; "
-            "unprepared latency is null. detail full may probe unprepared plug-ins.";
-        c.args = schema::object<RackGet>("rack_get_args")
-                     .field("rack", &RackGet::rack, idOf("rk", "Rack"))
-                     .field("detail", &RackGet::detail,
-                            schema::string().pattern("^(brief|full)$", "brief or full"))
-                     .build();
-        c.examples = {{"What the rack holds", j(R"({"rack": "rk_1"})"), j(R"({"rack": "rk_1",
-                         "name": "Bass", "track": "tr_1", "modules": "<any>",
-                         "cables": [{"cable": "cb_1", "from": "mo_3.out", "to": "mo_1.l",
-                         "feedback": false}], "outs": "<any>", "latency_samples": 0,
-                         "note_outs": [], "problems": []})"),
-                       "song_with_rack"}};
-        c.run = [](const RackGet& a, Context& ctx) -> Result<json::Value> {
-            EngineApp& e = app(ctx);
-            const model::Session s = e.view();
-            auto id = rackId(s, a.rack);
-            if (!id) return std::move(id).error();
-            const bool full = a.detail && *a.detail == "full";
-            json::Value out = json::Value::object();
-            out["rack"] = id->str();
-            out["name"] = model::rackLabel(s, *id);
-            out["track"] = s.racks.find(*id)->track.str();
-            json::Value modules = json::Value::array(), problems = json::Value::array();
-            for (const auto& m : s.modules) {
-                if (m.value->rack != *id) continue;
-                modules.push_back(moduleEntry(e, s, m.id, full));
-                if (!typeOfModule(e, *m.value))
-                    problems.push_back(m.id.str() + ": type " + m.value->type +
-                                       " is not installed");
-            }
-            const auto feedback = feedbackOf(s, *id);
-            json::Value cables = json::Value::array();
-            for (const auto& cb : s.cables) {
-                if (model::rackOfEnd(s, cb.value->from) != *id) continue;
-                json::Value x = json::Value::object();
-                x["cable"] = cb.id.str();
-                x["from"] = cb.value->from.str();
-                x["to"] = cb.value->to.str();
-                if (cb.value->amount) x["amount"] = *cb.value->amount;
-                if (!cb.value->color.empty()) x["color"] = cb.value->color;
-                auto fb = feedback.find(cb.id);
-                x["feedback"] = fb != feedback.end() && fb->second;
-                cables.push_back(std::move(x));
-            }
-            out["modules"] = std::move(modules);
-            out["cables"] = std::move(cables);
-            out["outs"] = outsOf(s, *id);
-            std::map<Id, std::int64_t> moduleLatencies;
-            auto prepared = e.engine() ? e.engine()->rackLatencies(*id, s.version)
-                                       : std::optional<RackLatencyInfo>{};
-            bool available = true;
-            if (!prepared)
-                for (const auto& module : s.modules) {
-                    if (module.value->rack != *id || !module.value->fx || module.value->bypass)
-                        continue;
-                    const auto* fx = s.fx.find(*module.value->fx);
-                    if (!fx || fx->offline) continue;
-                    if (auto* instance = e.instanceOf(*module.value->fx);
-                        instance && instance->active()) {
-                        moduleLatencies[module.id] =
-                            e.instances().rememberedLatency(*module.value->fx);
-                    } else if (full) {
-                        auto latency = e.fxLatencySamples(*module.value->fx, *fx, true);
-                        if (latency)
-                            moduleLatencies[module.id] = *latency;
-                        else {
-                            available = false;
-                            problems.push_back(module.id.str() + ": " + latency.error().toString());
-                        }
-                    } else
-                        available = false;
-                }
-            const auto estimated = detail::rackLatencies(s, *id, moduleLatencies);
-            const auto latencies =
-                prepared ? detail::RackLatencies{prepared->latency, prepared->outputs} : estimated;
-            out["latency_samples"] = available ? json::Value(latencies.latency) : json::Value();
-            for (auto& output : out["outs"].asArray()) {
-                const auto module = *Id::parse(output["module"].asString());
-                auto found = latencies.outputs.find(module);
-                if (found != latencies.outputs.end() && available)
-                    output["latency_samples"] = found->second;
-                else if (const auto fallback = estimated.outputs.find(module);
-                         fallback != estimated.outputs.end() && available)
-                    output["latency_samples"] = fallback->second;
-                else
-                    output["latency_samples"] = json::Value();
-            }
-            out["note_outs"] = json::Value::array();
-            for (const auto& [module, latency] : latencies.outputs)
-                if (s.modules.find(module) &&
-                    s.modules.find(module)->type == model::kNotesOutModule) {
-                    auto output = json::Value::object();
-                    output["module"] = module.str();
-                    output["latency_samples"] = available ? json::Value(latency) : json::Value();
-                    out["note_outs"].push_back(std::move(output));
-                }
-            out["problems"] = std::move(problems);
-            return out;
-        };
-        addChecked(registry, std::move(c));
-    }();
-    // ---------------------------------------------------------------- module.list
-    [&] {
-        Command<ModuleList, json::Value> c;
-        common(c, "module.list", Kind::Query, "List module types: id, name, tags, what they do.");
-        c.description =
-            "Host modules (Out, In, Notes, Transport) first, then stock, the user's library and "
-            "the project's. query matches names, ids, tags and descriptions; tag one tag.";
-        c.args = schema::object<ModuleList>("module_list_args")
-                     .field("query", &ModuleList::query, schema::string())
-                     .field("tag", &ModuleList::tag, schema::string())
-                     .build();
-        c.examples = {{"Find the VCA", j(R"({"query": "vca"})"),
-                       j(R"({"types": [{"type": "com.suppleaudio.rack.vca", "name": "VCA",
-                             "tags": ["amplifier", "utility"], "origin": "stock",
-                             "description": "<any>"}]})"),
-                       "empty"}};
-        c.run = [](const ModuleList& a, Context& ctx) -> Result<json::Value> {
-            auto lower = [](std::string x) {
-                std::transform(x.begin(), x.end(), x.begin(), [](unsigned char ch) {
-                    return static_cast<char>(std::tolower(ch));
-                });
-                return x;
-            };
-            const std::string q = lower(a.query.value_or(""));
-            json::Value types = json::Value::array();
-            for (const auto* entry : catalog(app(ctx)).list()) {
-                const rack::ModuleType& t = *entry->type;
-                json::Value tags = json::Value::array();
-                std::string text = lower(t.info().name + " " + t.id() + " " + t.info().description);
-                bool tagged = !a.tag;
-                for (const auto& tag : t.info().tags) {
-                    if (tag.empty()) continue;
-                    tags.push_back(tag);
-                    text += " " + lower(tag);
-                    tagged |= a.tag && lower(*a.tag) == lower(tag);
-                }
-                if (!tagged || (!q.empty() && text.find(q) == std::string::npos)) continue;
-                json::Value e = json::Value::object();
-                e["type"] = t.id();
-                e["name"] = t.info().name;
-                e["tags"] = std::move(tags);
-                e["origin"] = std::string(rack::originName(t.origin()));
-                e["description"] = t.info().description;
-                types.push_back(std::move(e));
-            }
-            json::Value out = json::Value::object();
-            out["types"] = std::move(types);
-            return out;
-        };
-        addChecked(registry, std::move(c));
-    }();
-    // ---------------------------------------------------------------- module.describe
-    [&] {
-        Command<ModuleDescribe, json::Value> c;
-        common(c, "module.describe", Kind::Query,
-               "A module type's knobs, inputs and outputs, with units and help.");
-        c.description =
-            "type (an id or a short name, \"vca\") or module (a module's type). Knobs: key, "
-            "name, kind (number, integer, choice, toggle), unit, min, max, default, choices "
-            "(keys), group, help. Ports: key, name, signal (audio, pitch in octaves from C4, "
-            "gate, cv -1..1, unipolar 0..1, phase 0..1), help, and an input's normal (its value "
-            "with nothing connected). A cable into a knob moves it by amount per unit of "
-            "signal: octaves for a frequency, the knob's own unit otherwise.";
-        c.args = schema::object<ModuleDescribe>("module_describe_args")
-                     .field("type", &ModuleDescribe::type, schema::string())
-                     .field("module", &ModuleDescribe::module, idOf("mo", "Module"))
-                     .build();
-        c.examples = {{"The VCA", j(R"({"type": "vca"})"),
-                       j(R"({"type": "com.suppleaudio.rack.vca", "name": "VCA", "origin": "stock",
-                             "vendor": "Supple Audio", "version": "1.0.0", "description": "<any>",
-                             "tags": ["amplifier", "utility"], "width": "<any>", "height": "<any>",
-                             "knobs": "<any>", "inputs": "<any>", "outputs": "<any>"})"),
-                       "empty"}};
-        c.run = [](const ModuleDescribe& a, Context& ctx) -> Result<json::Value> {
-            EngineApp& e = app(ctx);
-            std::shared_ptr<const rack::ModuleType> type;
-            if (a.module) {
-                const model::Session s = e.view();
-                auto id = moduleId(s, *a.module);
-                if (!id) return std::move(id).error();
-                type = typeOfModule(e, *s.modules.find(*id));
-                if (!type)
-                    return Error("rack.unknown_type",
-                                 "the type of " + *a.module + " is not installed", "/module",
-                                 "module.list shows what is");
-            } else if (a.type) {
-                auto t = typeOf(e, *a.type, "/type");
-                if (!t) return std::move(t).error();
-                type = *t;
-            } else {
-                return Error("module.describe", "give type or module", "",
-                             "e.g. {\"type\": \"vca\"}");
-            }
-            return describeModuleType(*type);
-        };
-        addChecked(registry, std::move(c));
-    }();
-    // ---------------------------------------------------------------- module.add
-    [&] {
-        Command<ModuleAdd, json::Value> c;
-        common(c, "module.add", Kind::Edit, "Add a module to a rack: a type with knob values.");
-        c.description =
-            "type: an id or a short name (\"vca\", \"notes\"; module.list). x, y: its top-left "
-            "corner in the rack (default: right of the others). params: knob values by key in "
-            "the knob's units (a choice by its key, a switch as a bool). Notes: source (the "
-            "track whose MIDI it plays; default the rack's channel) and device (a live MIDI "
-            "input it always plays; \"\" any). plugin (instead of type): a plug-in id "
-            "(plugin.list) for a plugin module, which shows the plug-in's name and opens its "
-            "editor; its ports are in_l, in_r, out_l, out_r and, for instruments, pitch, gate "
-            "and velocity. preset: a factory preset (module.describe), params on top. Returns "
-            "its size and keys.";
-        c.args = schema::object<ModuleAdd>("module_add_args")
-                     .field("rack", &ModuleAdd::rack, idOf("rk", "Rack"))
-                     .field("type", &ModuleAdd::type, schema::string())
-                     .field("label", &ModuleAdd::label, schema::string())
-                     .field("preset", &ModuleAdd::preset, schema::string().minLength(1))
-                     .field("x", &ModuleAdd::x, coordinate())
-                     .field("y", &ModuleAdd::y, coordinate())
-                     .field("params", &ModuleAdd::params, schema::any())
-                     .field("source", &ModuleAdd::source, notesSourceSchema())
-                     .field("device", &ModuleAdd::device, schema::string())
-                     .field("plugin", &ModuleAdd::plugin, schema::string())
-                     .build();
-        c.examples = {
-            {"A VCA, half open", j(R"({"rack": "rk_1", "type": "vca", "params": {"level": -6}})"),
-             j(R"({"module": "mo_4", "type": "com.suppleaudio.rack.vca", "x": "<any>",
-                             "y": 40.0, "width": "<any>", "height": "<any>",
-                             "inputs": ["in", "cv"], "outputs": ["out"],
-                             "knobs": ["level", "response"]})"),
-             "song_with_rack"},
-            {"An instrument plug-in, played by cables from Notes",
-             j(R"({"rack": "rk_1", "plugin": "com.suppleaudio.test.sine"})"),
-             j(R"({"module": "mo_4", "type": "com.suppleaudio.rack.plugin",
-                             "x": "<any>", "y": "<any>", "width": "<any>", "height": "<any>",
-                             "inputs": ["in_l", "in_r", "pitch", "gate", "velocity"],
-                             "outputs": ["out_l", "out_r"], "knobs": [], "fx": "fx_1",
-                             "plugin": "Test Sine"})"),
-             "song_with_rack"}};
-        c.errors = {{"rack.unknown_type", "no such module type", "module.list"},
-                    {"rack.param", "a knob or value the type does not have", "module.describe"},
-                    {"rack.limit", "too many modules", "remove modules first"}};
-        c.run = [](const ModuleAdd& a, Context& ctx) -> Result<json::Value> {
-            EngineApp& e = app(ctx);
-            const model::Session s = e.view();
-            auto rack = rackId(s, a.rack);
-            if (!rack) return std::move(rack).error();
-            std::size_t count = 0, outs = 0, ins = 0;
-            for (const auto& m : s.modules)
-                if (m.value->rack == *rack) {
-                    ++count;
-                    outs += m.value->type == model::kOutModule;
-                    ins += m.value->type == model::kInModule;
-                }
-            if (count >= model::kMaxRackModules)
-                return Error("rack.limit", "a rack holds at most 512 modules", "/rack",
-                             "remove modules (module.remove) or use another rack");
-            model::RackModule m;
-            m.rack = *rack;
-            std::shared_ptr<const rack::ModuleType> type;
-            // A plugin module: plugin, with no type or the plugin type.
-            const bool pluginType =
-                a.type && (*a.type == "plugin" || *a.type == model::kPluginModule);
-            if (a.plugin ? a.type && !pluginType : !a.type || pluginType)
-                return Error("command.invalid_args",
-                             a.plugin ? "give a type or a plugin, not both"
-                                      : "a module needs a type, or a plug-in to host",
-                             a.plugin || !a.type ? "/type" : "/plugin",
-                             "give type (module.list) for a module, or plugin (a plugin.list id) "
-                             "for a plug-in");
-            if (a.plugin) {
-                m.type = std::string(model::kPluginModule);
-            } else {
-                auto t = typeOf(e, *a.type, "/type");
-                if (!t) return std::move(t).error();
-                type = *t;
-                m.type = type->id();
-                m.version = type->info().version;
-            }
-            if (m.type == model::kOutModule && outs >= model::kMaxRackOuts)
-                return Error("rack.limit", "a rack holds at most 32 Out modules", "/type",
-                             "mix into fewer Outs (a Mixer module)");
-            if (m.type == model::kInModule && ins >= model::kMaxRackIns)
-                return Error("rack.limit", "a rack holds at most 32 In modules", "/type",
-                             "send more tracks into one In");
-            if ((a.source || a.device) && m.type != model::kNotesModule)
-                return Error("rack.param", "source and device are a Notes module's", "/source",
-                             "add a Notes module (type notes) to play a track's MIDI");
-            m.sourceOff = a.source == "none";
-            if (a.source && !m.sourceOff) {
-                auto src = Id::parse(*a.source);
-                if (!src || !s.tracks.contains(*src))
-                    return Error("track.unknown", "no track " + *a.source, "/source",
-                                 "give the track whose MIDI it plays (track.list)");
-                m.source = *src;
-            }
-            m.device = a.device;
-            if (a.label) m.label = *a.label;
-            if (a.params || a.preset) {
-                if (!type)
-                    return Error("rack.param", "a plugin module's knobs are its plug-in's",
-                                 a.params ? "/params" : "/preset",
-                                 "set them with fx.set, or fx.preset.load, on its fx");
-                json::Value base = json::Value::object();
-                if (a.preset) {
-                    auto preset = presetParams(*type, *a.preset, "/preset");
-                    if (!preset) return std::move(preset).error();
-                    base = std::move(*preset);
-                }
-                auto params = a.params ? mergeParams(*type, base, *a.params, "/params")
-                                       : Result<json::Value>(std::move(base));
-                if (!params) return std::move(params).error();
-                m.params = std::move(*params);
-            }
-            const auto place = freePlace(e, s, *rack);
-            m.x = a.x.value_or(place.first);
-            m.y = a.y.value_or(place.second);
-            model::EditTxn& t = e.txn();
-            if (a.plugin) {
-                model::FxInstance fx;
-                fx.plugin.id = *a.plugin;
-                auto info = e.findPlugin(*a.plugin);
-                if (!info)
-                    return Error("fx.unknown_plugin", "no plug-in " + *a.plugin, "/plugin",
-                                 "give a plug-in id from plugin.list");
-                fx.plugin.name = info->name;
-                fx.plugin.vendor = info->vendor;
-                fx.plugin.version = info->version;
-                m.fx = t.create(fx);
-                m.version = "1.0.0";
-            }
-            const Id id = t.create(m);
-            json::Value out = moduleEntry(e, t.preview(), id, true);
-            json::Value result = json::Value::object();
-            for (const char* k : {"module", "type", "x", "y", "width", "height", "inputs",
-                                  "outputs", "knobs", "fx", "plugin", "problem"})
-                if (const auto* v = out.find(k)) result[k] = *v;
-            return result;
-        };
-        addChecked(registry, std::move(c));
-    }();
-    // ---------------------------------------------------------------- module.remove
-    [&] {
-        Command<ModuleRef, json::Value> c;
-        common(c, "module.remove", Kind::Edit, "Remove a module with its cables.");
-        c.description =
-            "Also its knob envelopes; an Out module's channels lose it as input; an In "
-            "module's sends go; a plugin module's plug-in goes.";
-        c.args = schema::object<ModuleRef>("module_ref")
-                     .field("module", &ModuleRef::module, idOf("mo", "Module"))
-                     .build();
-        c.examples = {{"Remove the VCA", j(R"({"module": "mo_3"})"), j("{}"), "song_with_rack"}};
-        c.run = [](const ModuleRef& a, Context& ctx) -> Result<json::Value> {
-            const model::Session s = app(ctx).view();
-            auto id = moduleId(s, a.module);
-            if (!id) return std::move(id).error();
-            removeModule(app(ctx).txn(), s, *id);
-            return json::Value::object();
-        };
-        addChecked(registry, std::move(c));
-    }();
-    // ---------------------------------------------------------------- module.set
-    [&] {
-        Command<ModuleSet, json::Value> c;
-        common(c, "module.set", Kind::Edit, "Set a module's knobs, label, place or bypass.");
-        c.description =
-            "params merge into its knobs (a number in the knob's unit, or text in it, \"80 %\" "
-            "or \"1.2 kHz\"; a percent knob such as a Macro's runs 0 to 100; a number outside the "
-            "knob's range is refused with params.out_of_range, never clamped; a choice by key; a "
-            "default value is dropped from the file). A knob edit is heard at once, without a "
-            "recompile. Notes source/device accept null to clear them (source returns to the home "
-            "track; device to none). source: none disables the track feed while keeping routes and "
-            "device. source_sends: false stops it hearing MIDI sends into its source track (its "
-            "own sends and device still play). bypass passes each input to the output of its kind. "
-            "label "
-            "names it "
-            "(an Out module's label is what channels' input menus list). preset: a factory "
-            "preset by name (module.describe lists them): every knob to it, then params on top.";
-        c.args = schema::object<ModuleSet>("module_set_args")
-                     .field("module", &ModuleSet::module, idOf("mo", "Module"))
-                     .field("params", &ModuleSet::params, schema::any())
-                     .field("label", &ModuleSet::label, schema::string())
-                     .field("preset", &ModuleSet::preset, schema::string().minLength(1))
-                     .field("x", &ModuleSet::x, coordinate())
-                     .field("y", &ModuleSet::y, coordinate())
-                     .field("bypass", &ModuleSet::bypass, schema::boolean())
-                     .field("source", &ModuleSet::source, clearableString(notesSourceSchema()))
-                     .field("device", &ModuleSet::device, clearableString(schema::string()))
-                     .field("source_sends", &ModuleSet::sourceSends, schema::boolean())
-                     .build();
-        c.examples = {{"Turn the VCA down", j(R"({"module": "mo_3", "params": {"level": -12}})"),
-                       j("{}"), "song_with_rack"},
-                      {"Name the Out", j(R"({"module": "mo_1", "label": "Bells"})"), j("{}"),
-                       "song_with_rack"}};
-        c.run = [](const ModuleSet& a, Context& ctx) -> Result<json::Value> {
-            EngineApp& e = app(ctx);
-            const model::Session s = e.view();
-            auto id = moduleId(s, a.module);
-            if (!id) return std::move(id).error();
-            model::RackModule m = *s.modules.find(*id);
-            if (a.params || a.preset) {
-                const char* path = a.params ? "/params" : "/preset";
-                const auto type = m.fx ? nullptr : typeOfModule(e, m);
-                if (!type)
-                    return Error(
-                        "rack.param",
-                        m.fx ? "a plugin module's knobs are its plug-in's"
-                             : "its type " + m.type + " is not installed",
-                        path,
-                        m.fx ? "use fx.set or fx.preset.load on " + m.fx->str() : "module.list");
-                json::Value base = m.params;
-                if (a.preset) {  // every knob: the preset's, else its default
-                    auto preset = presetParams(*type, *a.preset, "/preset");
-                    if (!preset) return std::move(preset).error();
-                    base = std::move(*preset);
-                }
-                auto params = a.params ? mergeParams(*type, base, *a.params, "/params")
-                                       : Result<json::Value>(std::move(base));
-                if (!params) return std::move(params).error();
-                m.params = std::move(*params);
-            }
-            if ((a.source || a.device || a.sourceSends) && m.type != model::kNotesModule)
-                return Error("rack.param", "source, device and source_sends are a Notes module's",
-                             a.source   ? "/source"
-                             : a.device ? "/device"
-                                        : "/source_sends",
-                             "only Notes modules play a track's MIDI");
-            if (a.sourceSends) m.sourceSends = *a.sourceSends;
-            if (a.source) {
-                m.source.reset();
-                m.sourceOff = a.source->isString() && a.source->asString() == "none";
-                if (!a.source->isNull() && !m.sourceOff) {
-                    auto src = Id::parse(a.source->asString());
-                    if (!src || !s.tracks.contains(*src))
-                        return Error("track.unknown", "no track " + a.source->asString(), "/source",
-                                     "track.list");
-                    m.source = *src;
-                }
-            }
-            if (a.device) {
-                m.device.reset();
-                if (!a.device->isNull()) m.device = a.device->asString();
-            }
-            if (a.label) m.label = *a.label;
-            if (a.x) m.x = *a.x;
-            if (a.y) m.y = *a.y;
-            if (a.bypass) m.bypass = *a.bypass;
-            e.txn().put<model::RackModule>(*id, std::move(m));
-            return json::Value::object();
-        };
-        addChecked(registry, std::move(c));
-    }();
-    // ---------------------------------------------------------------- module.duplicate
-    [&] {
-        Command<ModuleDuplicate, json::Value> c;
-        common(c, "module.duplicate", Kind::Edit,
-               "Duplicate modules, with the cables between them.");
-        c.description =
-            "The copies sit dx, dy from the originals (default 0, 40 below the lowest). "
-            "cables (default true): cables among the given modules are copied too. Plugin "
-            "modules copy their plug-in with its state.";
-        c.args =
-            schema::object<ModuleDuplicate>("module_duplicate_args")
-                .field("modules", &ModuleDuplicate::modules, schema::arrayOf(idOf("mo", "Module")))
-                .field("dx", &ModuleDuplicate::dx, coordinate())
-                .field("dy", &ModuleDuplicate::dy, coordinate())
-                .field("cables", &ModuleDuplicate::cables, schema::boolean())
-                .build();
-        c.examples = {{"Copy the VCA", j(R"({"modules": ["mo_3"]})"),
-                       j(R"({"modules": ["mo_4"], "cables": []})"), "song_with_rack"}};
-        c.run = [](const ModuleDuplicate& a, Context& ctx) -> Result<json::Value> {
-            EngineApp& e = app(ctx);
-            const model::Session s = e.view();
-            std::vector<Id> ids;
-            for (std::size_t k = 0; k < a.modules.size(); ++k) {
-                const std::string path = "/modules/" + std::to_string(k);
-                auto id = moduleId(s, a.modules[k], path.c_str());
-                if (!id) return std::move(id).error();
-                if (s.modules.find(*id)->type == model::kOutModule ||
-                    s.modules.find(*id)->type == model::kInModule) {
-                    // allowed: a second Out or In is a new one
-                }
-                ids.push_back(*id);
-            }
-            if (ids.empty()) return Error("module.duplicate", "give modules", "/modules", "");
-            double low = -1e300;
-            for (Id id : ids) {
-                const auto& m = *s.modules.find(id);
-                low = std::max(low, m.y + sizeOf(typeOfModule(e, m).get()).second);
-            }
-            const double dx = a.dx.value_or(0.0);
-            double dy = 0;
-            if (a.dy)
-                dy = *a.dy;
-            else {
-                double top = 1e300;
-                for (Id id : ids) top = std::min(top, s.modules.find(id)->y);
-                dy = low - top + 40;
-            }
-            model::EditTxn& t = e.txn();
-            std::map<Id, Id> copies;  // modules and their plug-ins (cables reach both)
-            json::Value made = json::Value::array(), cables = json::Value::array();
-            for (Id id : ids) {
-                model::RackModule m = *s.modules.find(id);
-                m.x = std::clamp(m.x + dx, -model::kMaxRackCoordinate, model::kMaxRackCoordinate);
-                m.y = std::clamp(m.y + dy, -model::kMaxRackCoordinate, model::kMaxRackCoordinate);
-                if (m.fx) {
-                    const Id original = *m.fx;
-                    m.fx = t.create(*s.fx.find(original));
-                    copies[original] = *m.fx;
-                }
-                if (!m.label.empty() && m.type == model::kOutModule) m.label += " copy";
-                copies[id] = t.create(m);
-                made.push_back(copies[id].str());
-            }
-            if (a.cables.value_or(true))
-                for (const auto& cb : s.cables) {
-                    auto from = copies.find(cb.value->from.object);
-                    auto to = copies.find(cb.value->to.object);
-                    if (from == copies.end() || to == copies.end()) continue;
-                    model::Cable copy = *cb.value;
-                    copy.from.object = from->second;
-                    copy.to.object = to->second;
-                    cables.push_back(t.create(copy).str());
-                }
-            json::Value out = json::Value::object();
-            out["modules"] = std::move(made);
-            out["cables"] = std::move(cables);
-            return out;
-        };
-        addChecked(registry, std::move(c));
-    }();
-    // ---------------------------------------------------------------- module.randomize
-    [&] {
-        Command<ModuleRandomize, json::Value> c;
-        common(c, "module.randomize", Kind::Edit, "Move a module's knobs at random, by an amount.");
-        c.description =
-            "amount 0..1 (default 0.25): how far each knob may move, as a share of its range "
-            "(choices change with that probability); switches stay. seed makes it repeatable. "
-            "Returns the knobs it set.";
-        c.args = schema::object<ModuleRandomize>("module_randomize_args")
-                     .field("module", &ModuleRandomize::module, idOf("mo", "Module"))
-                     .field("amount", &ModuleRandomize::amount, schema::number().range(0, 1))
-                     .field("seed", &ModuleRandomize::seed, schema::integer())
-                     .build();
-        c.examples = {{"Nudge the VCA", j(R"({"module": "mo_3", "seed": 7})"),
-                       j(R"({"params": "<any>"})"), "song_with_rack"}};
-        c.run = [](const ModuleRandomize& a, Context& ctx) -> Result<json::Value> {
-            EngineApp& e = app(ctx);
-            const model::Session s = e.view();
-            auto id = moduleId(s, a.module);
-            if (!id) return std::move(id).error();
-            const model::RackModule& m = *s.modules.find(*id);
-            const auto type = typeOfModule(e, m);
-            if (!type)
-                return Error("rack.param", "its knobs are not known", "/module",
-                             m.fx ? "a plugin module's knobs are its plug-in's" : "module.list");
-            const double amount = a.amount.value_or(0.25);
-            std::mt19937_64 rng(static_cast<std::uint64_t>(
-                a.seed.value_or(static_cast<std::int64_t>(s.version * 1315423911u + id->n))));
-            std::uniform_real_distribution<double> unit(0.0, 1.0);
-            json::Value given = json::Value::object();
-            for (const auto& p : type->params()) {
-                if (p.output || p.hidden || p.kind == sd::ParamModel::Kind::Toggle) continue;
-                const double now = detail::moduleParamValue(p, m.params.find(p.key));
-                if (p.kind == sd::ParamModel::Kind::Choice) {
-                    if (unit(rng) < amount && p.choices.size() > 1) {
-                        const auto k =
-                            static_cast<std::size_t>(unit(rng) * double(p.choices.size()));
-                        given[p.key] = sd::choiceKey(p, std::min(k, p.choices.size() - 1));
-                    }
-                    continue;
-                }
-                double v = now + (unit(rng) * 2 - 1) * amount * (p.max - p.min);
-                v = std::clamp(v, p.min, p.max);
-                if (p.kind == sd::ParamModel::Kind::Integer) v = std::round(v);
-                given[p.key] = v;
-            }
-            auto params = mergeParams(*type, m.params, given, "/params");
-            if (!params) return std::move(params).error();
-            e.txn().modify<model::RackModule>(*id,
-                                              [&](model::RackModule& x) { x.params = *params; });
-            json::Value out = json::Value::object();
-            out["params"] = *params;
-            return out;
-        };
-        addChecked(registry, std::move(c));
-    }();
-    // ---------------------------------------------------------------- cable.add
-    [&] {
-        Command<CableAdd, json::Value> c;
-        common(c, "cable.add", Kind::Edit, "Connect an output to an input or a knob.");
-        c.description =
-            "from: \"mo_N.<output>\"; to: \"mo_N.<input>\" or \"mo_N.<knob>\" (a modulation "
-            "cable: amount is the knob's movement at a signal of 1, in octaves for a frequency, "
-            "the knob's unit otherwise; default an octave or half the range), or a plugin "
-            "module's plug-in parameter \"fx_N.<key>\" (CLAP modulation, amount a fraction "
-            "of its range, default 0.5; it must be modulatable). A numeric CLAP id is also "
-            "accepted (fx_3.12), with no leading zeros except 0; a numeric semantic key takes "
-            "precedence. Several cables "
-            "into one input sum; a mono cable reaches every voice of a poly module. feedback: "
-            "it closes a loop, so it carries the previous frame (a one-sample delay).";
-        c.args = schema::object<CableAdd>("cable_add_args")
-                     .field("from", &CableAdd::from, endSchema())
-                     .field("to", &CableAdd::to, endSchema())
-                     .field("amount", &CableAdd::amount, schema::number())
-                     .field("color", &CableAdd::color, schema::string())
-                     .build();
-        c.examples = {
-            {"Notes' gate opens the VCA", j(R"({"from": "mo_2.gate", "to": "mo_3.cv"})"),
-             j(R"({"cable": "cb_2", "feedback": false})"), "song_with_rack"},
-            {"Modulate a knob", j(R"({"from": "mo_2.modwheel", "to": "mo_3.level", "amount": 12})"),
-             j(R"({"cable": "cb_2", "feedback": false})"), "song_with_rack"}};
-        c.errors = {{"rack.port", "no such output, input or knob", "rack.get detail full"},
-                    {"cable.exists", "the two ends are joined already", "cable.set"},
-                    {"cable.rack", "the ends are in different racks", "use In and Out modules"}};
-        c.run = [](const CableAdd& a, Context& ctx) -> Result<json::Value> {
-            EngineApp& e = app(ctx);
-            const model::Session s = e.view();
-            SUPPLE_TRY(checkColor(a.color, "/color"));
-            auto from = model::CableEnd::parse(a.from);
-            auto to = model::CableEnd::parse(a.to);
-            if (!from || from->object.kind != model::Kind::Module)
-                return Error("rack.port", a.from + " is not a module's output", "/from",
-                             "e.g. \"mo_3.out\"");
-            if (!to)
-                return Error("rack.port", a.to + " is not a module's input or knob", "/to",
-                             "e.g. \"mo_4.in\" or \"mo_4.cutoff\"");
-            auto fromId = moduleId(s, from->object.str(), "/from");
-            if (!fromId) return std::move(fromId).error();
-            const model::RackModule& src = *s.modules.find(*fromId);
-            const auto srcType = typeOfModule(e, src);
-            if (srcType && srcType->output(from->key) < 0)
-                return Error(
-                    "rack.port", from->object.str() + " has no output " + from->key, "/from",
-                    from->object.str() + " has outputs " + keysOf(*srcType, false, true, false));
-            model::Cable cable;
-            cable.from = *from;
-            cable.to = *to;
-            if (a.color) cable.color = *a.color;
-            if (to->object.kind == model::Kind::Fx) {
-                const auto owner = model::moduleOfFx(s, to->object);
-                if (!owner)
-                    return Error("rack.port", to->object.str() + " is not a plugin module's", "/to",
-                                 "cables reach the plug-ins of plugin modules");
-                SUPPLE_TRY(e.validatePluginMod(to->object, *s.fx.find(to->object), to->key, "/to",
-                                               {}, nullptr, &cable.to.key));
-                cable.amount = a.amount.value_or(0.5);
-            } else {
-                auto toId = moduleId(s, to->object.str(), "/to");
-                if (!toId) return std::move(toId).error();
-                const auto dstType = typeOfModule(e, *s.modules.find(*toId));
-                if (dstType) {
-                    if (dstType->input(to->key) >= 0) {
-                        if (a.amount)
-                            return Error(
-                                "rack.port", "amount is a modulation cable's", "/amount",
-                                to->key + " is an input; leave out amount, or reach a knob");
-                    } else if (const int p = dstType->param(to->key);
-                               p >= 0 && !dstType->params()[static_cast<std::size_t>(p)].hidden) {
-                        const sd::ParamModel& pm = dstType->params()[static_cast<std::size_t>(p)];
-                        if (pm.kind == sd::ParamModel::Kind::Toggle || pm.output || pm.hidden)
-                            return Error(
-                                "rack.port", to->key + " is a switch or a meter", "/to",
-                                "cables move knobs: " + keysOf(*dstType, false, false, true));
-                        cable.amount = a.amount.value_or(defaultAmount(pm));
-                    } else {
-                        return Error("rack.port",
-                                     to->object.str() + " has no input or knob " + to->key, "/to",
-                                     to->object.str() + " has inputs " +
-                                         keysOf(*dstType, true, false, false) + "; knobs " +
-                                         keysOf(*dstType, false, false, true));
-                    }
-                } else if (a.amount) {
-                    cable.amount = *a.amount;
-                }
-            }
-            if (model::rackOfEnd(s, cable.from) != model::rackOfEnd(s, cable.to))
-                return Error("cable.rack", "the ends are in different racks", "/to",
-                             "racks meet through tracks: an Out module feeds a channel, a send "
-                             "reaches an In module");
-            for (const auto& cb : s.cables)
-                if (cb.value->from == cable.from && cb.value->to == cable.to)
-                    return Error("cable.exists", cb.id.str() + " joins them already", "/to",
-                                 "change it with cable.set {cable: \"" + cb.id.str() + "\"}");
-            std::size_t inRack = 0;
-            const auto rack = model::rackOfEnd(s, cable.from);
-            for (const auto& cb : s.cables) inRack += model::rackOfEnd(s, cb.value->from) == rack;
-            if (inRack >= model::kMaxRackCables)
-                return Error("rack.limit", "a rack holds at most 4096 cables", "/from",
-                             "remove cables first");
-            const Id id = e.txn().create(cable);
-            const auto preview = e.txn().preview();
-            const auto feedback = feedbackOf(preview, *rack);
-            json::Value out = json::Value::object();
-            out["cable"] = id.str();
-            out["feedback"] = feedback.count(id) && feedback.at(id);
-            return out;
-        };
-        addChecked(registry, std::move(c));
-    }();
-    // ---------------------------------------------------------------- cable.remove
-    [&] {
-        Command<CableRemove, json::Value> c;
-        common(c, "cable.remove", Kind::Edit, "Remove a cable, by id or by its two ends.");
-        c.args = schema::object<CableRemove>("cable_remove_args")
-                     .field("cable", &CableRemove::cable, idOf("cb", "Cable"))
-                     .field("from", &CableRemove::from, endSchema())
-                     .field("to", &CableRemove::to, endSchema())
-                     .build();
-        c.examples = {{"Unplug", j(R"({"cable": "cb_1"})"), j("{}"), "song_with_rack"},
-                      {"Unplug by ends", j(R"({"from": "mo_3.out", "to": "mo_1.l"})"), j("{}"),
-                       "song_with_rack"}};
-        c.run = [](const CableRemove& a, Context& ctx) -> Result<json::Value> {
-            const model::Session s = app(ctx).view();
-            std::optional<Id> id;
-            if (a.cable) {
-                auto found = cableId(s, *a.cable);
-                if (!found) return std::move(found).error();
-                id = *found;
-            } else if (a.from && a.to) {
-                for (const auto& cb : s.cables)
-                    if (cb.value->from.str() == *a.from && cb.value->to.str() == *a.to) id = cb.id;
-                if (!id)
-                    return Error("cable.unknown", "no cable joins " + *a.from + " and " + *a.to,
-                                 "/to", "rack.get lists the rack's cables");
-            } else {
-                return Error("cable.remove", "give cable, or from and to", "",
-                             "e.g. {\"cable\": \"cb_1\"}");
-            }
-            app(ctx).txn().remove<model::Cable>(*id);
-            return json::Value::object();
-        };
-        addChecked(registry, std::move(c));
-    }();
-    // ---------------------------------------------------------------- cable.set
-    [&] {
-        Command<CableSet, json::Value> c;
-        common(c, "cable.set", Kind::Edit, "Set a modulation cable's amount or a cable's colour.");
-        c.args = schema::object<CableSet>("cable_set_args")
-                     .field("cable", &CableSet::cable, idOf("cb", "Cable"))
-                     .field("amount", &CableSet::amount, schema::number())
-                     .field("color", &CableSet::color, schema::string())
-                     .build();
-        c.examples = {
-            {"Colour it", j(R"({"cable": "cb_1", "color": "violet"})"), j("{}"), "song_with_rack"}};
-        c.run = [](const CableSet& a, Context& ctx) -> Result<json::Value> {
-            const model::Session s = app(ctx).view();
-            auto id = cableId(s, a.cable);
-            if (!id) return std::move(id).error();
-            SUPPLE_TRY(checkColor(a.color, "/color"));
-            model::Cable cable = *s.cables.find(*id);
-            if (a.amount) {
-                if (!cable.amount)
-                    return Error("rack.port", "amount is a modulation cable's", "/amount",
-                                 a.cable + " reaches an input, not a knob");
-                cable.amount = *a.amount;
-            }
-            if (a.color) cable.color = *a.color;
-            app(ctx).txn().put<model::Cable>(*id, std::move(cable));
-            return json::Value::object();
-        };
-        addChecked(registry, std::move(c));
-    }();
+    registerRackAddCommand(registry);
+    registerRackRemoveCommand(registry);
+    registerRackSetCommand(registry);
+    registerRackListCommand(registry);
+    registerRackGetCommand(registry);
+    registerModuleListCommand(registry);
+    registerModuleDescribeCommand(registry);
+    registerModuleAddCommand(registry);
+    registerModuleRemoveCommand(registry);
+    registerModuleSetCommand(registry);
+    registerModuleDuplicateCommand(registry);
+    registerModuleRandomizeCommand(registry);
+    registerCableAddCommand(registry);
+    registerCableRemoveCommand(registry);
+    registerCableSetCommand(registry);
     registerRackPresetCommands(registry);
     registerModuleLearnCommands(registry);
     registerRackPatchCommand(registry);
