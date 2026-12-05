@@ -371,18 +371,10 @@ std::int64_t layoutChain(std::vector<Stage>& chain, bool allowParallel, std::siz
     }
     return total;
 }
-}  // namespace
 
-// Activates instances, measures latencies, sizes buffers and delays.
-Status prepare(Plan& p, const Session& s) {
-    // Buffers come from retired plans where the engine keeps a pool, each
-    // cleared as a new one would be (step 3 of the compile profile).
-    BufferPool::Scope buffers(p.buffers);
-    if (!p.preparedSources && p.media) {
-        auto prepared = p.media->prepareSources(s, p.projectDir, p.rate);
-        if (!prepared) return prepared.error();
-        p.preparedSources = *prepared;
-    }
+// Each node's stages, their plug-ins activated and latencies measured, its
+// chains laid out and its buffers sized; then the record taps' buffers.
+Status prepareStages(Plan& p, const Session& s) {
     const std::size_t block = p.block;
     // The main ports a stage hosts (ADR-0104): mono or stereo on each side
     // (an instrument has no input), or no audio at all for a notes-only
@@ -547,8 +539,12 @@ Status prepare(Plan& p, const Session& s) {
         if (n.postKeyed) n.postKey.init(block);
     }
     for (RecordTap& tap : p.recordTaps) tap.pulled.init(block);
-    // Parameter topology may have changed during main-thread servicing or
-    // activation. Resolve from model points now, without touching a live plan.
+    return okStatus();
+}
+
+// Parameter topology may have changed during main-thread servicing or
+// activation. Resolve from model points now, without touching a live plan.
+void prepareLanes(Plan& p, const Session& s) {
     std::map<host::Instance*, json::Value> schemas;
     const auto laneOrigin = time::samplesAt(p.startSeconds, p.rate);
     for (Node& node : p.nodes)
@@ -613,16 +609,19 @@ Status prepare(Plan& p, const Session& s) {
             }
         });
     bindModulation(p, schemas);
-    // Inactive, or waiting for a restart it asked for: no executor runs it (the
-    // executors stop it on adopting this plan), so the restart can happen.
-    const std::vector<const host::Instance*> restartingNow =
-        p.pool ? p.pool->restartingInstances() : std::vector<const host::Instance*>{};
-    const auto awaitsRestart = [&](const host::Instance* in) {
-        return std::binary_search(restartingNow.begin(), restartingNow.end(), in);
-    };
-    std::erase_if(p.instances, [&](auto* in) { return !in->active() || awaitsRestart(in); });
-    // Each input constraint joins a source tap to a destination stage. Aux
-    // channels leave after the chain even when the main pair uses a pre-FX tap.
+}
+
+// Whether `in` waits for a restart it asked for (`restartingNow`: the
+// pool's restarting instances, sorted).
+bool awaitsRestart(const std::vector<const host::Instance*>& restartingNow,
+                   const host::Instance* in) {
+    return std::binary_search(restartingNow.begin(), restartingNow.end(), in);
+}
+
+// Each input constraint joins a source tap to a destination stage. Aux
+// channels leave after the chain even when the main pair uses a pre-FX tap.
+void solveLatencies(Plan& p) {
+    const std::size_t block = p.block;
     for (auto& edge : p.edges) {
         const auto& source = p.nodes[edge.from];
         if (edge.rackOut >= 0)
@@ -748,8 +747,11 @@ Status prepare(Plan& p, const Session& s) {
                                  " samples early: a key route from it feeds another master's "
                                  "path");
     }
-    // Automation lines up with the signal where it is applied: the fader sees
-    // the track's input and chain latency, a route's gain its target's input.
+}
+
+// Automation lines up with the signal where it is applied: the fader sees
+// the track's input and chain latency, a route's gain its target's input.
+void alignAutomation(Plan& p) {
     for (Node& n : p.nodes) {
         const std::int64_t at = n.timelineShift + n.latChain;
         // Items play at the input on channels, after the chain on masters.
@@ -792,7 +794,10 @@ Status prepare(Plan& p, const Session& s) {
             }
         }
     }
-    // Take chains: the item's span, gain, pan and fades (applied after the chain).
+}
+
+// Take chains: the item's span, gain, pan and fades (applied after the chain).
+void prepareTakeSpans(Plan& p, const Session& s) {
     for (Node& n : p.nodes)
         for (TakeChain& tc : n.takeChains) {
             if (tc.clipChain) continue;  // compileClipPlayers: the clip's gain and pan
@@ -814,8 +819,11 @@ Status prepare(Plan& p, const Session& s) {
             tc.fadeInCurve = it.fadeIn.curve;
             tc.fadeOutCurve = it.fadeOut.curve;
         }
-    // Frozen preparation is localized here so a prepared-source service can own it later.
-    // Audio items and events share the track input's solved timeline shift.
+}
+
+// Frozen preparation is localized here so a prepared-source service can own it later.
+// Audio items and events share the track input's solved timeline shift.
+Status prepareItemAudio(Plan& p, const Session& s) {
     for (Node& n : p.nodes) {
         if (n.freeze) {
             const auto* source = s.media.find(n.freeze->source);
@@ -916,8 +924,13 @@ Status prepare(Plan& p, const Session& s) {
             n.clips.push_back(std::move(c));
         }
     }
-    // Events, shifted by each track's solved timeline shift so its own notes stay
-    // aligned with what arrives from upstream.
+    return okStatus();
+}
+
+// Events, shifted by each track's solved timeline shift so its own notes stay
+// aligned with what arrives from upstream.
+void prepareEvents(Plan& p, const Session& s) {
+    const std::size_t block = p.block;
     for (Node& n : p.nodes) {
         if (n.rack) {
             prepareRack(p, n, s);
@@ -1014,13 +1027,28 @@ Status prepare(Plan& p, const Session& s) {
             st.blockEvents.reserve(windowMax + n.clipWindow + 1 + lanes + notes + live);
         }
     }
-    // Immutable musical origins let adoption rebind compiled ids after a
-    // MIDI edit or time-map change. Build the lookup here, never scan a model on audio.
-    // A note's ordinal counts the earlier note-ons with its origin, port,
-    // channel and key (a keyless note's written key, so a mapping that sends
-    // two written keys to one renumbers nothing): the note-ons, sorted by that
-    // address and then by arrival, are numbered along each run. The work lists
-    // are reused.
+}
+
+// Clips past the memory budget (ADR-0097 "Memory"): named once.
+void warnSkippedClips(Plan& p) {
+    if (p.preparedSources && !p.preparedSources->clipsSkipped.empty()) {
+        std::string names;
+        for (const Id id : p.preparedSources->clipsSkipped)
+            names += (names.empty() ? "" : ", ") + id.str();
+        p.warnings.push_back("launch.memory: " + names +
+                             " do not fit in the audio memory budget beside the arrangement and "
+                             "cannot be launched; use shorter audio or fewer distinct files");
+    }
+}
+
+// Immutable musical origins let adoption rebind compiled ids after a
+// MIDI edit or time-map change. Build the lookup here, never scan a model on audio.
+// A note's ordinal counts the earlier note-ons with its origin, port,
+// channel and key (a keyless note's written key, so a mapping that sends
+// two written keys to one renumbers nothing): the note-ons, sorted by that
+// address and then by arrival, are numbered along each run. The work lists
+// are reused.
+void prepareNoteSources(Plan& p) {
     using Address = decltype(NoteSource{}.addressWithoutOrdinal());
     std::vector<std::pair<Address, std::uint32_t>> arrivals;  // address, index in `ons`
     std::vector<std::uint32_t> ons, ordinals;                 // note-on events, their ordinals
@@ -1066,15 +1094,6 @@ Status prepare(Plan& p, const Session& s) {
         std::sort(st.noteSourceIndex.begin(), st.noteSourceIndex.end(),
                   [](const auto& a, const auto& b) { return a.address() < b.address(); });
     };
-    // Clips past the memory budget (ADR-0097 "Memory"): named once.
-    if (p.preparedSources && !p.preparedSources->clipsSkipped.empty()) {
-        std::string names;
-        for (const Id id : p.preparedSources->clipsSkipped)
-            names += (names.empty() ? "" : ", ") + id.str();
-        p.warnings.push_back("launch.memory: " + names +
-                             " do not fit in the audio memory budget beside the arrangement and "
-                             "cannot be launched; use shorter audio or fewer distinct files");
-    }
     std::vector<TimedEvent> withClips;
     // A clip's notes continue the timeline's ids (compileClipPlayers). They
     // have no place in the song, so their sources span all of it:
@@ -1109,10 +1128,12 @@ Status prepare(Plan& p, const Session& s) {
                 sources(target, tc.events);
         }
     }
-    SUPPLE_TRY(prepareRackMidi(p));
-    for (Node& node : p.nodes)
-        forEachStage(node, [](Stage& st) { st.sourceIds.reserve(st.blockEvents.capacity()); });
-    // The node graph for the worker pool: a node waits for its edges' sources.
+}
+
+// The node graph for the worker pool: a node waits for its edges' sources.
+// The executors' shares follow, and the frontier's edges.
+void buildGraphs(Plan& p, const std::vector<const host::Instance*>& restartingNow) {
+    const std::size_t block = p.block;
     std::vector<std::vector<std::uint32_t>> deps(p.nodes.size());
     for (std::size_t i = 0; i < p.nodes.size(); ++i)
         for (std::size_t e : p.nodes[i].in)
@@ -1128,7 +1149,9 @@ Status prepare(Plan& p, const Session& s) {
     // renderer node never depends on a live one.
     std::vector<std::uint32_t> task(p.nodes.size(), 0);
     // As p.instances: an instance waiting for its restart runs on neither.
-    auto runs = [&](const host::Instance* in) { return in && in->active() && !awaitsRestart(in); };
+    auto runs = [&](const host::Instance* in) {
+        return in && in->active() && !awaitsRestart(restartingNow, in);
+    };
     for (std::size_t i = 0; i < p.nodes.size(); ++i) {
         (p.nodes[i].live ? p.liveNodes : p.rendererNodes).push_back(i);
         task[i] = static_cast<std::uint32_t>(
@@ -1169,74 +1192,80 @@ Status prepare(Plan& p, const Session& s) {
                 p.edges[e].frontierBuf.init(block);
                 p.frontier.push_back(e);
             }
-    if (p.rateEnabled) {
-        std::vector<RatePoint> points;
-        for (const auto& pt : p.rateEnvelope.points)
-            points.push_back({double(pt.sample), pt.value, pt.shape, pt.tension});
-        p.rateDeviceMargin = p.outputLatency + p.rateBackendLatency;
-        for (const auto& node : p.nodes) {
-            p.rateDeviceMargin = std::max(p.rateDeviceMargin, node.timelineShift + node.latChain);
-            p.rateSourceBehind =
-                std::max(p.rateSourceBehind, node.hasItems() ? node.itemShift : node.timelineShift);
-            for (const auto& take : node.takeChains) {
-                p.rateDeviceMargin = std::max(p.rateDeviceMargin, take.latency + node.itemShift);
-                p.rateSourceAhead = std::max(p.rateSourceAhead, take.latency - node.itemShift);
-                p.rateSourceBehind = std::max(p.rateSourceBehind, node.itemShift - take.latency);
-            }
-            forEachStage(node, [&](const Stage& stage) {
-                p.rateDeviceMargin = std::max(p.rateDeviceMargin, std::abs(stage.inputLatency));
-            });
+}
+
+// The master playrate's clocks (rate-enabled plans): the margins its
+// timelines keep, and every lane and clip reading them.
+Status prepareRate(Plan& p) {
+    std::vector<RatePoint> points;
+    for (const auto& pt : p.rateEnvelope.points)
+        points.push_back({double(pt.sample), pt.value, pt.shape, pt.tension});
+    p.rateDeviceMargin = p.outputLatency + p.rateBackendLatency;
+    for (const auto& node : p.nodes) {
+        p.rateDeviceMargin = std::max(p.rateDeviceMargin, node.timelineShift + node.latChain);
+        p.rateSourceBehind =
+            std::max(p.rateSourceBehind, node.hasItems() ? node.itemShift : node.timelineShift);
+        for (const auto& take : node.takeChains) {
+            p.rateDeviceMargin = std::max(p.rateDeviceMargin, take.latency + node.itemShift);
+            p.rateSourceAhead = std::max(p.rateSourceAhead, take.latency - node.itemShift);
+            p.rateSourceBehind = std::max(p.rateSourceBehind, node.itemShift - take.latency);
         }
-        // Keep four seconds of additional past/future headroom even in a
-        // zero-latency graph, so inserting ordinary latent FX can inherit the
-        // existing trajectory. Larger jumps use a prepared seek instead.
-        const auto capacity = static_cast<std::size_t>(
-            2 * (2 * p.rateDeviceMargin + p.block + static_cast<std::int64_t>(p.rate * 4.5) + 256));
-        if (capacity > (1u << 24))
-            return Error("playrate.budget", "source clock history exceeds the render budget", {},
-                         "reduce plugin latency or render high-latency chains to audio");
-        for (auto& timeline : p.timelines)
-            timeline =
-                std::make_unique<PlayrateTimeline>(capacity, p.masterPlayrate.rate, points,
-                                                   double(time::samplesAt(p.startSeconds, p.rate)));
-        static const auto table = std::make_shared<const TapeTable>();
-        for (auto& node : p.nodes) {
-            auto* timeline = p.timelines[node.live ? 1 : 0].get();
-            for (Automation* lane :
-                 {&node.autoVolume, &node.autoPan, &node.autoWidth, &node.autoPanLeft,
-                  &node.autoPanRight, &node.autoPanBoost, &node.autoMute})
-                lane->timeline = timeline;
-            node.vcas.timeline(timeline);
-            // A clip-time lane and a clip chain's take envelopes read the
-            // clip position, their only clock (C2; S3).
-            forEachStage(node, [&](Stage& st) {
-                st.rateLive = node.live;
-                for (auto& lane : st.lanes)
-                    if (!lane.clipTime) lane.curve.timeline = timeline;
-            });
-            for (auto& take : node.takeChains)
-                if (!take.clipChain)
-                    for (Automation* lane : {&take.volume, &take.pan, &take.mute})
-                        lane->timeline = timeline;
-            for (auto& clip : node.clips)
-                clip.rateState = std::make_unique<RateClipState>(
-                    table, clip.data->channelCount(), p.rate,
-                    p.masterPlayrate.preservePitch &&
-                        (p.masterPlayrate.rate != 1 || !points.empty() || p.syncRate));
-        }
-        for (auto& edge : p.edges) {
-            // Source-owned send envelopes use the source's executor clock;
-            // unencoded key edges use their target's (same trajectory).
-            auto* timeline = p.timelines[p.nodes[edge.from].live ? 1 : 0].get();
-            for (Automation* lane :
-                 {&edge.autoVolume, &edge.autoPan, &edge.autoMute, &edge.stripVolume,
-                  &edge.stripWidth, &edge.stripPanLeft, &edge.stripPanRight, &edge.stripPanBoost,
-                  &edge.stripPan, &edge.stripMute})
-                lane->timeline = timeline;
-            edge.vcas.timeline(timeline);
-        }
+        forEachStage(node, [&](const Stage& stage) {
+            p.rateDeviceMargin = std::max(p.rateDeviceMargin, std::abs(stage.inputLatency));
+        });
     }
-    // Wet and bypass slots (ADR-0093), once every stage list is final.
+    // Keep four seconds of additional past/future headroom even in a
+    // zero-latency graph, so inserting ordinary latent FX can inherit the
+    // existing trajectory. Larger jumps use a prepared seek instead.
+    const auto capacity = static_cast<std::size_t>(
+        2 * (2 * p.rateDeviceMargin + p.block + static_cast<std::int64_t>(p.rate * 4.5) + 256));
+    if (capacity > (1u << 24))
+        return Error("playrate.budget", "source clock history exceeds the render budget", {},
+                     "reduce plugin latency or render high-latency chains to audio");
+    for (auto& timeline : p.timelines)
+        timeline =
+            std::make_unique<PlayrateTimeline>(capacity, p.masterPlayrate.rate, points,
+                                               double(time::samplesAt(p.startSeconds, p.rate)));
+    static const auto table = std::make_shared<const TapeTable>();
+    for (auto& node : p.nodes) {
+        auto* timeline = p.timelines[node.live ? 1 : 0].get();
+        for (Automation* lane :
+             {&node.autoVolume, &node.autoPan, &node.autoWidth, &node.autoPanLeft,
+              &node.autoPanRight, &node.autoPanBoost, &node.autoMute})
+            lane->timeline = timeline;
+        node.vcas.timeline(timeline);
+        // A clip-time lane and a clip chain's take envelopes read the
+        // clip position, their only clock (C2; S3).
+        forEachStage(node, [&](Stage& st) {
+            st.rateLive = node.live;
+            for (auto& lane : st.lanes)
+                if (!lane.clipTime) lane.curve.timeline = timeline;
+        });
+        for (auto& take : node.takeChains)
+            if (!take.clipChain)
+                for (Automation* lane : {&take.volume, &take.pan, &take.mute})
+                    lane->timeline = timeline;
+        for (auto& clip : node.clips)
+            clip.rateState = std::make_unique<RateClipState>(
+                table, clip.data->channelCount(), p.rate,
+                p.masterPlayrate.preservePitch &&
+                    (p.masterPlayrate.rate != 1 || !points.empty() || p.syncRate));
+    }
+    for (auto& edge : p.edges) {
+        // Source-owned send envelopes use the source's executor clock;
+        // unencoded key edges use their target's (same trajectory).
+        auto* timeline = p.timelines[p.nodes[edge.from].live ? 1 : 0].get();
+        for (Automation* lane : {&edge.autoVolume, &edge.autoPan, &edge.autoMute, &edge.stripVolume,
+                                 &edge.stripWidth, &edge.stripPanLeft, &edge.stripPanRight,
+                                 &edge.stripPanBoost, &edge.stripPan, &edge.stripMute})
+            lane->timeline = timeline;
+        edge.vcas.timeline(timeline);
+    }
+    return okStatus();
+}
+
+// Wet and bypass slots (ADR-0093), once every stage list is final.
+void fillStageSlots(Plan& p) {
     MixSlots& mix = *p.mix;
     mix.stageFx.clear();
     for (Node& n : p.nodes) {
@@ -1260,6 +1289,40 @@ Status prepare(Plan& p, const Session& s) {
             ++k;
         });
     }
+}
+}  // namespace
+
+// Activates instances, measures latencies, sizes buffers and delays.
+Status prepare(Plan& p, const Session& s) {
+    // Buffers come from retired plans where the engine keeps a pool, each
+    // cleared as a new one would be (step 3 of the compile profile).
+    BufferPool::Scope buffers(p.buffers);
+    if (!p.preparedSources && p.media) {
+        auto prepared = p.media->prepareSources(s, p.projectDir, p.rate);
+        if (!prepared) return prepared.error();
+        p.preparedSources = *prepared;
+    }
+    SUPPLE_TRY(prepareStages(p, s));
+    prepareLanes(p, s);
+    // Inactive, or waiting for a restart it asked for: no executor runs it (the
+    // executors stop it on adopting this plan), so the restart can happen.
+    const std::vector<const host::Instance*> restartingNow =
+        p.pool ? p.pool->restartingInstances() : std::vector<const host::Instance*>{};
+    std::erase_if(p.instances,
+                  [&](auto* in) { return !in->active() || awaitsRestart(restartingNow, in); });
+    solveLatencies(p);
+    alignAutomation(p);
+    prepareTakeSpans(p, s);
+    SUPPLE_TRY(prepareItemAudio(p, s));
+    prepareEvents(p, s);
+    warnSkippedClips(p);
+    prepareNoteSources(p);
+    SUPPLE_TRY(prepareRackMidi(p));
+    for (Node& node : p.nodes)
+        forEachStage(node, [](Stage& st) { st.sourceIds.reserve(st.blockEvents.capacity()); });
+    buildGraphs(p, restartingNow);
+    if (p.rateEnabled) SUPPLE_TRY(prepareRate(p));
+    fillStageSlots(p);
     return okStatus();
 }
 
