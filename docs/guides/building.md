@@ -124,8 +124,8 @@ Audio uses WASAPI by default, with ASIO available in **Edit > Audio device…**.
 | `release` | Linux | Clang Release, warnings as errors |
 | `linux-package` | Linux | Release distribution targets with isolated static C++ runtimes; tests off |
 | `gcc` | Linux | GCC Debug, for GCC-only warnings |
-| `asan` | Linux | AddressSanitizer with UndefinedBehaviorSanitizer and leak checks |
-| `tsan` | Linux | ThreadSanitizer |
+| `asan` | Linux | AddressSanitizer with UndefinedBehaviorSanitizer and leak checks, at `-O1` with assertions |
+| `tsan` | Linux | ThreadSanitizer, at `-O1` with assertions |
 | `rtsan` | Linux | RealtimeSanitizer over the audio-path tests |
 | `macos` | macOS | Apple Clang, arm64, Debug by default |
 | `windows` | Windows | clang-cl with vcpkg, Debug by default |
@@ -136,9 +136,13 @@ preset. `tools/ci/run-all.sh` runs the license check, the format check and the
 six Linux test presets (`dev`, `release`, `gcc`, `asan`, `tsan`, `rtsan`), about
 half an hour in all. Pass `-DSUPPLE_BUILD_TESTS=OFF` at configure time to omit
 tests; the app, helpers and stock plugins still build. `rtsan` disables the
-GUI (`asan` and `tsan` build and test it); `gcc` and `asan` exclude the
-nested source-export test, and `tsan`/`rtsan` exclude slow tests (`tsan`
-also excludes `tsan-skip`). The GUI's tests, and under `tsan` every test,
+GUI (`asan` and `tsan` build and test it); `asan` excludes the nested
+source-export test, `gcc`/`tsan`/`rtsan` exclude slow tests (`tsan` also
+excludes `tsan-skip`), and `gcc` also skips the heavy engine entries (the
+seeded launch sequences, the clip playrate entries with a 1200 s timeout,
+`test_realtime_playrate`, `test_module_library` and `engine-plan-soak.tests`),
+which `dev`, `release` and the sanitizers run. `run-all.sh` runs the full
+seeded sets (`SUPPLE_TESTS_FULL=1`) in `release` only. The GUI's tests, and under `tsan` every test,
 draw with Mesa's software renderer, so they do not depend on the machine's
 GPU driver.
 `asan` also runs LeakSanitizer: a test fails when a process it starts exits

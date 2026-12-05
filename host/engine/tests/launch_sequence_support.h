@@ -1399,7 +1399,7 @@ inline std::pair<std::string, std::vector<float>> runSequence(const model::Sessi
 // The seeded sets (round 227), by test_sets.h's choice: Short by default,
 // sized for a native CI runner (ctest runs 6 entries on 4 cores there, and
 // each of the harness's hand-offs to the renderer waits for the scheduler);
-// Full with SUPPLE_TESTS_FULL=1 (tools/ci/run-all.sh sets it); Reduced under
+// Full with SUPPLE_TESTS_FULL=1 (tools/ci/run-all.sh, release); Reduced under
 // ThreadSanitizer and AddressSanitizer unless SUPPLE_TESTS_FULL=sanitizer.
 // SUPPLE_SEQUENCE_SEED is read only in test_launch_sequence.cpp (_live and
 // _repeat ignore it).

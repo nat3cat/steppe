@@ -34,8 +34,8 @@
 // and a capture switched on in a late leave's hold, before it settles
 // (round 225). By default a short set runs, sized for a native CI runner,
 // and tools/ci/clean-clone.sh runs it too; SUPPLE_TESTS_FULL=1 runs the full
-// set (tools/ci/run-all.sh sets it), and under a sanitizer a reduced set runs
-// unless SUPPLE_TESTS_FULL=sanitizer. The short set gives up, against the
+// set (tools/ci/run-all.sh sets it for release), and under a sanitizer a
+// reduced set runs unless SUPPLE_TESTS_FULL=sanitizer. The short set gives up, against the
 // full: Notes seeds 2-8 (seed 1 runs 100 steps, not 400; seed 8 caught a
 // launch that did not free its track's waiting launches), the long play's
 // 1200 steps (100), seed 3's repeat at 200 (50), and live seeds 9-11 (seed 12

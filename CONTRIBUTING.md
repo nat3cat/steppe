@@ -72,7 +72,8 @@ the tag locally and remotely once finished. Superseded runs cancel per branch
 and platform.
 
 **Compiler caches (ccache):** GitHub lets a branch read only its own caches and
-`main`'s (10 GB repo limit; a full 3-platform set is ~2.6 GB). Runs on `main`
+`main`'s (10 GB repo limit; a full 3-platform set is up to ~6 GB: ccache limits of 2.5 GB
+on Linux and macOS and 1 GB on Windows, plus dependencies). Runs on `main`
 always save caches; CI tags never do; branch runs save only with
 `-f save_caches=true` (set on a candidate's first run). After merging to
 `main`, seed `main`'s cache with a full build (leave `targets` empty!) and drop

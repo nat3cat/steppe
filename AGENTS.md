@@ -119,9 +119,9 @@ Presets: `dev`, `release`, `gcc`, `asan` (with UBSan), `tsan`, `rtsan` (Linux),
 `macos`, `windows` (requirements in `docs/guides/building.md`). Build the whole
 `gcc` preset (not just test targets) to catch `-Wshadow` in app sources. Keep
 `TMPDIR` short (e.g. `TMPDIR=/tmp`) so Unix sockets stay under 108 bytes.
-`run-all.sh` exports `SUPPLE_TESTS_FULL=1` (full sequence sets) and prints a
-summary table—read both output and exit status. Run `clean-clone.sh` before a
-release or after adding files/dependencies.
+`run-all.sh` sets `SUPPLE_TESTS_FULL=1` (full sequence sets) for `release` only
+and prints a summary table—read both output and exit status. Run
+`clean-clone.sh` before a release or after adding files/dependencies.
 
 Native CI (`.github/workflows/build.yml`) runs on demand on GitHub:
 `gh workflow run build.yml --ref <branch> -f platforms=<linux|macos|windows|all>`,
@@ -136,10 +136,12 @@ exceptions across library APIs, small documented headers under
 
 **CTest labels & opt-in tests:** `rt` (audio-path, runs everywhere),
 `tsan-skip` (timing-heavy, excluded from `tsan`), `slow` (excluded from
-`tsan`/`rtsan`; `plugin.export.source` also skips `gcc`/`asan`). Never decide
-test pass/fail by wall-clock time. Ordinary tests use dummy audio and offscreen
-rendering. Opt-in env vars (require exact `1`, skipped otherwise):
-`SUPPLE_AUDIO_DEVICE_TEST` (real audio device), `SUPPLE_GUI_DISPLAY_TEST`
+`gcc`/`tsan`/`rtsan`; `plugin.export.source` also skips `asan`). The `gcc` test
+preset also skips the heavy engine entries (those with a 1200 s timeout in
+`host/engine/CMakeLists.txt`, and `engine-plan-soak.tests`); it still builds
+everything. Never decide test pass/fail by wall-clock time. Ordinary tests use
+dummy audio and offscreen rendering. Opt-in env vars (require exact `1`, skipped
+otherwise): `SUPPLE_AUDIO_DEVICE_TEST` (real audio device), `SUPPLE_GUI_DISPLAY_TEST`
 (native plugin editor windows), `SUPPLE_MIDI_DEVICE_TEST` (native MIDI inputs
 with fake audio), `SUPPLE_EDITOR_PROBE_TEST` (on-screen stock plugin editor
 probes—set in native CI, never on an active desktop). On-demand tools:

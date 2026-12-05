@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 // Which set a heavy test runs (round 227). By default a short one, sized so
 // the entry fits a native CI runner (ctest runs 6 entries on 4 cores there);
-// SUPPLE_TESTS_FULL=1 runs the full set (tools/ci/run-all.sh exports it).
+// SUPPLE_TESTS_FULL=1 runs the full set (tools/ci/run-all.sh sets it for the
+// release preset).
 // Under ThreadSanitizer and AddressSanitizer a reduced set runs whatever the
 // variable says, unless it is SUPPLE_TESTS_FULL=sanitizer, which runs the
 // full set there too (and in plain builds).

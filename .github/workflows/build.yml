@@ -261,8 +261,9 @@ jobs:
             echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
             echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
             # 500M was full (the saved cache was 483 to 544 MB) and a restored cache
-            # saved almost no build time; macOS at 1G does not fill up.
-            echo "CCACHE_MAXSIZE=1.5G" >> "$GITHUB_ENV"
+            # saved almost no build time; 1.5G was 91% full with a 71% hit rate
+            # (run 47495298133).
+            echo "CCACHE_MAXSIZE=2.5G" >> "$GITHUB_ENV"
             # At most two links at a time (compiles stay at the build's own width): the
             # last dozen executables are about 600 MB each with debug info, and six
             # GNU ld links at once are the likely cause of the runner lost mid-build
@@ -282,7 +283,8 @@ jobs:
             # defaults even when the exported project's command has no flags.
             echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
             echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
-            echo "CCACHE_MAXSIZE=1G" >> "$GITHUB_ENV"
+            # 1G was full with a 66% hit rate (run 47495298133).
+            echo "CCACHE_MAXSIZE=2.5G" >> "$GITHUB_ENV"
             cmake --preset macos -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           elif [[ '${{ matrix.platform }}' == windows ]] && ccache --version > /dev/null 2>&1; then
             echo "CCACHE_DIR=$(cygpath -m "$GITHUB_WORKSPACE/.compiler-cache")" >> "$GITHUB_ENV"
