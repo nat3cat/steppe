@@ -2231,24 +2231,11 @@ void Engine::cycleBody(const float* const* in, float* const* out, std::uint32_t 
         }
     } else
         plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
-    if (plan != cx.plan_) {
-        if (cx.plan_ && plan) {
-            detail::carryLiveNotes(*cx.plan_, *plan, false);
-            detail::carryRateSources(*cx.plan_, *plan, NodeClass::All);
-            detail::carryMix(*cx.plan_, *plan, NodeClass::All);
-            ackReturns(*plan, NodeClass::All, Side::Callback, callback().rtEpoch_,
-                       shared_.played.rtStream_.load(std::memory_order_relaxed));
-        }
-        detail::adoptRackModules(cx.plan_ ? &cx.plan_->modules : nullptr,
-                                 plan ? &plan->modules : nullptr, &cx.processing_);
-        adoptShare(cx.processing_, plan ? &plan->instances : nullptr, &cx.processing_);
-        cx.plan_ = plan;
-        if (plan) {
-            if (plan->rateEnabled) cx.pos_ = plan->rateHandDevice;
-            detail::locate(*plan, cx.pos_, false);
-            shared_.handoff.stoppedGen_.store(plan->generation, std::memory_order_release);
-        }
-    }
+    if (plan != cx.plan_)
+        adopt(cx, plan,
+              {.executor = Executor::Callback,
+               .epoch = callback().rtEpoch_,
+               .stream = shared_.played.rtStream_.load(std::memory_order_relaxed)});
     bool restarted = false;  // this cycle reset every instance it owns
     if (xportNew && xport.seekSeq != cx.seekSeen_) {
         cx.seekSeen_ = xport.seekSeq;
@@ -2669,7 +2656,9 @@ detail::Plan* Engine::adoptSwap(ExecutorState& x, detail::Plan* next,
 void Engine::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Plan* previous,
                          const AdoptArgs& args) SUPPLE_RT {
     // (d) Locate at the continuation, or leave it to the region's first block.
-    if (args.handsOff()) {
+    if (args.executor == Executor::Callback) {
+        detail::locate(next, x.pos_, false);  // every node
+    } else if (args.handsOff()) {
         detail::locateClass(next, x.pos_, false, false);
         // The plan's hand position: a rate plan's was prepared (handAt);
         // a unity plan hands over where this renderer is.
@@ -2710,7 +2699,8 @@ void Engine::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Plan* pre
     }
     // (e) Its acknowledgements: the live region's class moves, judged on its
     // old plan (the nodes it carried are the callback's own), then the
-    // returns; the renderer's before the callback can see the plan.
+    // returns; the renderer's before the callback can see the plan. (Only a
+    // carry marks a return, carryLaunch, so a first plan has none.)
     if (args.executor == Executor::Live && previous)
         ackClassMoves(*previous, args.skipped, next, next.liveCarried, args.epoch, args.stream);
     ackReturns(next, args.returnsOf(), args.handsOff() ? Side::Renderer : Side::Callback,
@@ -2723,6 +2713,8 @@ void Engine::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Plan* pre
         shared_.handoff.stoppedGen_.store(next.generation, std::memory_order_release);
         shared_.handoff.handPlan_.store(&next, std::memory_order_release);
         notifyMain();
+    } else if (args.executor == Executor::Callback) {
+        shared_.handoff.stoppedGen_.store(next.generation, std::memory_order_release);
     } else {
         shared_.handoff.callbackGen_.store(next.generation, std::memory_order_release);
     }

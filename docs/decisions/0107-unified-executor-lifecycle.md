@@ -2,7 +2,8 @@
 
 **Status:** Proposed, 2026-12-05, for review. Steps 1 (typed executors),
 2 (Engine state grouped by owner), 3 (`ExecutorState` ×3, debug
-owner-thread checks) and 4 (patient relocate for tests) are implemented;
+owner-thread checks), 4 (patient relocate for tests) and 5 (one adoption
+routine, `Engine::adopt`; see "Step 5 as implemented") are implemented;
 the later steps are not yet. Today's behaviour is pinned by characterization tests in
 `host/engine/tests/test_realtime_threaded.cpp`. Builds on ADR-0012
 (anticipation), ADR-0014 (live nodes, the split plan), ADR-0024 (live
@@ -250,10 +251,38 @@ executor, no wall-clock pass/fail):
 | 6 | Shared `leaveEpoch()` + `transition()`, renderer first (F2 changes here: the threaded play-start test expects one reset on a pause for every executor), then live, then in-callback (the `takeBackNodes` order). | As step 5, plus `test_launch_unheard*`, `test_launch_capture_*`, `test_clip_player_rate*` (epoch leaves under playrate), the round 217 reset count test, `bench` neutrality on the callback path. |
 | 7 | Docs: `engine.md` §1.6 and §2 describe the one lifecycle; this ADR Accepted with an Implementation note. | `run-all.sh`, native CI all platforms. |
 
-Steps 1–4 change no behaviour. Step 6 changes the renderer's pause (one
+Steps 1–5 change no behaviour. Step 6 changes the renderer's pause (one
 reset) and possibly the in-callback leave order; nothing else may change,
 and each executor's move is reverted on its own if a sequence test shows a
 difference.
+
+### Step 5 as implemented (2026-12-05)
+
+`Engine::adopt(ExecutorState&, Plan*, const AdoptArgs&)` runs two
+`SUPPLE_RT` halves, `adoptSwap` ((a) to (c)) and `adoptSettle` ((d) to
+(f)). The renderer calls the halves itself: its relocation between (c)
+and (d) may wait for the callback, which no real-time function may, so it
+stays outside both, as it was between `adoptRendererSources` and
+`publishRendererPlan`. `AdoptArgs` carries the per-adoption inputs
+(`epoch`, `stream`, the live region's `skipped` and `continuous`, the
+renderer's `queuedRate`) and names the rules that follow from the
+executor as predicates (`splitOnly`, `hearsDevice`, `handsOff`,
+`takesRateHand`, `returnsOf`). Placements kept where they were: the
+renderer sets the plan's hand position
+(`handAt`/`handEpoch`, or its stream at `handAt` when stopped) and
+consumes its rate request after the locate and before `ackReturns`, which
+acknowledges at that stream; the live region tells the hardware MIDI
+routes of the plan right after the swap. Moves, each shown not to be
+observable: `carryLiveNotes` first on the live region (it alone writes
+`liveHeld`; `releaseLive` is only set or OR-ed); `ackClassMoves` from
+before the live region's carry to (e) (nothing it reads is written by
+(a) to (d), and both plans live until `callbackGen_` moves at (f));
+`ackReturns` before the live region's `callbackGen_` store rather than
+after (the main thread drains the ack rings regardless of
+`callbackGen_`, which only gates plan retirement); the in-callback
+`ackReturns` from (a) to (e) and run without an old plan too (only
+`carryLaunch`, inside the carry, marks a return, and the same adoption
+clears it, so a first plan has none to acknowledge).
 
 ## Consequences
 

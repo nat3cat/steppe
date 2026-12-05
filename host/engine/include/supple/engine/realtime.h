@@ -2370,13 +2370,14 @@ class Engine {
     // false), or leave that to the live region's first block (liveRender);
     // the renderer then sets the plan's hand position. (e) Its
     // acknowledgements: the live region's class moves (ackClassMoves), then
-    // its returns (ackReturns). (f) Publish its generation (the renderer: the
-    // handoff to the callback with it). What differs by executor is named in
+    // its returns (ackReturns). (f) Publish its generation: stoppedGen_ (the
+    // in-callback executor; the renderer, with its handoff to the callback)
+    // or callbackGen_ (the live region). What differs by executor is named in
     // AdoptArgs.
     struct AdoptArgs {
         Executor executor = Executor::Live;
-        // Where it adopts: its acknowledgements' epoch, and (Live) their
-        // stream frame. The renderer's epoch is the one it relocated for
+        // Where it adopts: its acknowledgements' epoch, and (Callback, Live)
+        // their stream frame. The renderer's epoch is the one it relocated for
         // (set between the halves); it acknowledges at its own stream.
         std::uint64_t epoch = 0;
         std::int64_t stream = 0;
