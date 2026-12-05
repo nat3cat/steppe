@@ -334,6 +334,14 @@ struct EngineTestAccess {
             e.wakeRenderer();
         }
     }
+    // ADR-0107 F3: the renderer's relocate() waits for the callback to enter
+    // an epoch without their timeout, and awaitRendered() stops polling a
+    // relocating renderer awake, so a missed wake hangs a threaded test (and
+    // its ctest timeout reports it) instead of costing a timeout. The
+    // renderer's quit still ends the waits: stop() never hangs on this.
+    static void patientRelocate(Engine& e, bool on) {
+        e.shared_.testHooks.patientRelocateForTests_.store(on);
+    }
     static bool rendererLaunchHeld(const Engine& e) {
         return e.shared_.rendered.rendererLaunchHeld_.load();
     }

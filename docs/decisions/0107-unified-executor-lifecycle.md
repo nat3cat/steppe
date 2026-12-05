@@ -1,8 +1,9 @@
 # ADR-0107: One executor lifecycle, typed executors, Engine state by thread
 
 **Status:** Proposed, 2026-12-05, for review. Steps 1 (typed executors),
-2 (Engine state grouped by owner) and 3 (`ExecutorState` ×3, debug
-owner-thread checks) are implemented; the later steps are not yet. Today's behaviour is pinned by characterization tests in
+2 (Engine state grouped by owner), 3 (`ExecutorState` ×3, debug
+owner-thread checks) and 4 (patient relocate for tests) are implemented;
+the later steps are not yet. Today's behaviour is pinned by characterization tests in
 `host/engine/tests/test_realtime_threaded.cpp`. Builds on ADR-0012
 (anticipation), ADR-0014 (live nodes, the split plan), ADR-0024 (live
 helpers), ADR-0028 (renderer waits) and ADR-0097 (epoch leaves, heard ends).
@@ -231,7 +232,11 @@ executor, no wall-clock pass/fail):
 5. **A patient relocate for tests.** A test-only switch
    (`EngineTestAccess`) makes the bounded waits in `relocate` unbounded, so
    a missed wake hangs a threaded test instead of costing a timeout (F3),
-   and the test runner's timeout reports it.
+   and the test runner's timeout reports it. The renderer's quit still ends
+   the waits. Under the switch `awaitRendered()` also stops waking a
+   renderer still relocating (its 200 µs poll otherwise stands in for a
+   missed callback wake: with the callback's entry wake removed, the
+   threaded tests passed in 2 s without it and hang with it).
 
 ## Migration (each step one commit, behaviour and tests green)
 

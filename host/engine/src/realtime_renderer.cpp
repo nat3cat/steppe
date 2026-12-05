@@ -30,6 +30,25 @@ std::uint64_t Engine::relocate(std::uint64_t previous) {
     TransportSnapshot t;
     if (!readTransport(t, kRendererTransportTries)) return previous;
     const std::uint64_t epoch = t.epoch;
+    // Waits, bounded by `safety`, for the callback to enter `epoch` (it wakes
+    // the renderer as it does) or for the renderer's quit. Under the tests'
+    // patient switch the wait ends only at those wakes, so a missed wake
+    // hangs a threaded test instead of costing a timeout (ADR-0107 F3).
+    const auto awaitEntered = [&](std::chrono::steady_clock::duration safety) {
+        const auto deadline = std::chrono::steady_clock::now() + safety;
+        const bool patient =
+            shared_.testHooks.patientRelocateForTests_.load(std::memory_order_relaxed);
+        for (;;) {
+            const auto event = shared_.rendered.rendererEvent_.load(std::memory_order_acquire);
+            if (shared_.played.rtEpochSeen_.load(std::memory_order_acquire) >= epoch ||
+                shared_.shutdown.rendererQuit_.load())
+                return;
+            if (patient)
+                rt::wait(shared_.rendered.rendererEvent_, event);
+            else if (!rt::waitUntil(shared_.rendered.rendererEvent_, event, deadline))
+                return;
+        }
+    };
     // What it applied ahead of the listener in `previous` (ADR-0097, dated
     // 2026-11-26): the frames heard there are final once the callback has
     // entered the new epoch, so it waits for that here on a seek as well
@@ -47,16 +66,8 @@ std::uint64_t Engine::relocate(std::uint64_t previous) {
         rx.seekSeen_ = t.seekSeq;
         rx.pos_ = t.seekSample;
         if (undos && start_.midiSource_->ownsThread() &&
-            !shared_.testHooks.rendererLeaveLateForTests_.load(std::memory_order_relaxed)) {
-            const auto deadline = std::chrono::steady_clock::now() + rendererSafetyTimeout();
-            for (;;) {
-                const auto event = shared_.rendered.rendererEvent_.load(std::memory_order_acquire);
-                if (shared_.played.rtEpochSeen_.load(std::memory_order_acquire) >= epoch ||
-                    shared_.shutdown.rendererQuit_.load())
-                    break;
-                if (!rt::waitUntil(shared_.rendered.rendererEvent_, event, deadline)) break;
-            }
-        }
+            !shared_.testHooks.rendererLeaveLateForTests_.load(std::memory_order_relaxed))
+            awaitEntered(rendererSafetyTimeout());
     } else {
         // Paused: resume where the listener is. Once the callback has seen
         // the new epoch it plays nothing older, so its position is final. (A
@@ -69,19 +80,10 @@ std::uint64_t Engine::relocate(std::uint64_t previous) {
         // chunk producer and the epoch flush in pullAhead. If that ever
         // changes, the fallback (rx.epochStart_, where the renderer's epoch began)
         // would jump playback back by up to the render-ahead span.
-        if (start_.midiSource_->ownsThread()) {
-            const auto safety = shared_.xport.wantPlaying_.load(std::memory_order_acquire)
-                                    ? rendererSafetyTimeout()
-                                    : std::chrono::seconds(1);
-            const auto deadline = std::chrono::steady_clock::now() + safety;
-            for (;;) {
-                const auto event = shared_.rendered.rendererEvent_.load(std::memory_order_acquire);
-                if (shared_.played.rtEpochSeen_.load(std::memory_order_acquire) >= epoch ||
-                    shared_.shutdown.rendererQuit_.load())
-                    break;
-                if (!rt::waitUntil(shared_.rendered.rendererEvent_, event, deadline)) break;
-            }
-        }
+        if (start_.midiSource_->ownsThread())
+            awaitEntered(shared_.xport.wantPlaying_.load(std::memory_order_acquire)
+                             ? rendererSafetyTimeout()
+                             : std::chrono::seconds(1));
         rx.pos_ = playedPosition(previous, rx.epochStart_);
     }
     // Where hearing ended in the epoch left: the callback's end once it has

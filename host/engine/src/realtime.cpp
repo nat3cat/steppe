@@ -1306,8 +1306,13 @@ bool Engine::awaitRendered(std::int64_t frames, double timeoutSeconds) {
         }
         if (std::chrono::steady_clock::now() > deadline) return false;
         // A renderer without work (every node live) waits for no consumption:
-        // wake it, so it reports the stream position it keeps ahead.
-        wakeRenderer();
+        // wake it, so it reports the stream position it keeps ahead. Not one
+        // still relocating for `e` under the tests' patient switch (ADR-0107
+        // F3): the transport write and the callback's entry wake it there,
+        // and this poll would hide a missed one.
+        if (!shared_.testHooks.patientRelocateForTests_.load(std::memory_order_relaxed) ||
+            shared_.rendered.epochDone_.load() >= e)
+            wakeRenderer();
         supple::sleepFor(std::chrono::microseconds(200));
     }
 }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The executors' lifecycle on a threaded device (ADR-0107): plan adoption,
-// seeks and pauses (epoch leaves, the renderer's bounded relocate wait), a
+// seeks and pauses (epoch leaves, the renderer's relocate wait, patient
+// here so that a missed wake hangs instead of timing out), a
 // renderer that really falls behind, and what a play start resets, with the
 // dummy backend calling back on a thread of its own as a device does.
 //
@@ -85,7 +86,14 @@ class GatedDevice {
                 .input = [this](float* const*, std::uint32_t, std::uint32_t frames,
                                 std::int64_t frame) { gate(frame / frames); }};
     }
-    void attach(Engine& engine) { engine_ = &engine; }
+    // Also makes the renderer's relocate() waits patient (ADR-0107 F3): each
+    // relocation here is woken by a cycle the test grants, so a missed wake
+    // hangs the case (ctest's timeout reports it) instead of passing after
+    // the wait's timeout.
+    void attach(Engine& engine) {
+        engine_ = &engine;
+        EngineTestAccess::patientRelocate(engine, true);
+    }
 
     // Lets `n` more cycles start; with `wait`, returns once they are done.
     void grant(DummyBackend& backend, std::int64_t n, bool wait = true) {
@@ -354,7 +362,7 @@ TEST_CASE("threaded device: seeks and pauses relocate every executor where the l
             race(engine, backend, device, [&] { seek(0.5); }, true);
             step(engine, backend, device, 12);
             // A pause: the anticipative renderer, on a threaded device, waits
-            // (bounded) in relocate() for the callback to enter the new epoch
+            // (patient here) in relocate() for the callback to enter the new epoch
             // before it takes the position heard; the next cycle does, and
             // wakes it. Then a play start, a pause while the device runs, and
             // a play start right after it.
