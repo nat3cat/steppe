@@ -113,87 +113,82 @@ TEST_CASE("a capture from a play start renders as heard, bit for bit, and queues
 TEST_CASE("a performance render refuses what it cannot play, one code per cause") {
     Project p;
     twoTracks(p);
-    // Nothing captured.
-    Error e = refused(p, "render.dry-run", j(R"({"performance": "captured"})"));
-    CHECK(e.code == "launch.capture");
-    CHECK(e.path == "/args/performance");
-    // as_heard alone.
-    e = refused(p, "render.dry-run", j(R"({"as_heard": true})"));
-    CHECK(e.code == "render.args");
-    CHECK(e.path == "/args/as_heard");
-    // Regions, bounds in the call, seamless_loop.
-    e = refused(p, "render.regions", withPerformance(j("{}"), given()));
-    CHECK(e.code == "render.args");
-    CHECK(e.path == "/args/performance");
-    e = refused(p, "render.dry-run", withPerformance(j(R"({"bounds": "project"})"), given()));
-    CHECK(e.code == "render.args");
-    CHECK(e.path == "/args/performance");
-    e = refused(p, "render.dry-run", withPerformance(j(R"({"seamless_loop": true})"), given()));
-    CHECK(e.code == "render.args");
-    CHECK(e.path == "/args/seamless_loop");
-    // Another sample rate.
-    json::Value other = given();
-    other["sample_rate"] = 44100;
-    e = refused(p, "render.dry-run", withPerformance(j("{}"), other));
-    CHECK(e.code == "render.performance.sample_rate");
-    CHECK(e.path == "/args/performance/sample_rate");
-    // Out of frame order, and past frames.
     const auto launches = [](const char* list) {
         json::Value perf = given();
         perf["launches"] = j(list);
         return perf;
     };
-    e = refused(p, "render.dry-run", withPerformance(j("{}"), launches(R"([
-        {"frame": 96000, "track": "tr_1", "action": "clip", "clip": "cl_1", "anchor": 96000,
-         "anchor_beat": 4},
-        {"frame": 1000, "track": "tr_1", "action": "stop", "anchor": 1000, "anchor_beat": 0}])")));
-    CHECK(e.code == "render.performance.launches");
-    CHECK(e.path == "/args/performance/launches/1/frame");
-    e = refused(p, "render.dry-run", withPerformance(j("{}"), launches(R"([
-        {"frame": 192000, "track": "tr_1", "action": "clip", "clip": "cl_1", "anchor": 96000,
-         "anchor_beat": 4}])")));
-    CHECK(e.code == "render.performance.launches");
-    CHECK(e.path == "/args/performance/launches/0/frame");
-    // A track the version lacks.
-    e = refused(p, "render.dry-run", withPerformance(j("{}"), launches(R"([
-        {"frame": 96000, "track": "tr_9", "action": "clip", "clip": "cl_1", "anchor": 96000,
-         "anchor_beat": 4}])")));
-    CHECK(e.code == "track.unknown");
-    CHECK(e.path == "/args/performance/launches/0/track");
-    // A given object cannot be as heard.
-    e = refused(p, "render.dry-run", withPerformance(j(R"({"as_heard": true})"), given()));
-    CHECK(e.code == "render.not_as_heard");
-    CHECK(e.path == "/args/performance");
-    // start_beat or end_beat in the call (round 174 F3).
-    e = refused(p, "render.mix", withPerformance(j(R"({"start_beat": 8})"), given()));
-    CHECK(e.code == "render.args");
-    CHECK(e.path == "/args/start_beat");
-    e = refused(p, "render.dry-run", withPerformance(j(R"({"end_beat": 16})"), given()));
-    CHECK(e.code == "render.args");
-    CHECK(e.path == "/args/end_beat");
-    // A clip launch with no clip, a clip of another track (F5).
-    e = refused(p, "render.dry-run", withPerformance(j("{}"), launches(R"([
-        {"frame": 96000, "track": "tr_1", "action": "clip", "anchor": 96000,
-         "anchor_beat": 4}])")));
-    CHECK(e.code == "render.performance.no_clip");
-    CHECK(e.path == "/args/performance/launches/0/clip");
-    e = refused(p, "render.dry-run", withPerformance(j("{}"), launches(R"([
-        {"frame": 96000, "track": "tr_1", "action": "clip", "clip": "cl_2", "anchor": 96000,
-         "anchor_beat": 4}])")));
-    CHECK(e.code == "render.performance.clip_track");
-    CHECK(e.path == "/args/performance/launches/0/clip");
-    CHECK(e.hint.find("tr_2") != std::string::npos);
-    // No running time; a launcher range that ends before it starts.
+    json::Value otherRate = given();
+    otherRate["sample_rate"] = 44100;
     json::Value none = given();
     none["frames"] = 0;
-    e = refused(p, "render.dry-run", withPerformance(j("{}"), none));
-    CHECK(e.code == "render.empty");
-    CHECK(e.path == "/args/performance/frames");
-    e = refused(p, "render.dry-run",
-                withPerformance(j("{}"), j(R"({"from": "launcher", "start_beat": 8,
-                                               "end_beat": 8})")));
-    CHECK(e.code == "render.empty");
-    CHECK(e.path == "/args/performance/end_beat");
+    struct Case {
+        const char* why;
+        const char* command;
+        json::Value args;
+        const char* code;
+        const char* path;
+        const char* hint = nullptr;  // a substring the hint names, when set
+    };
+    const Case cases[] = {
+        {"nothing captured", "render.dry-run", j(R"({"performance": "captured"})"),
+         "launch.capture", "/args/performance"},
+        {"as_heard alone", "render.dry-run", j(R"({"as_heard": true})"), "render.args",
+         "/args/as_heard"},
+        {"regions", "render.regions", withPerformance(j("{}"), given()), "render.args",
+         "/args/performance"},
+        {"bounds in the call", "render.dry-run",
+         withPerformance(j(R"({"bounds": "project"})"), given()), "render.args",
+         "/args/performance"},
+        {"seamless_loop", "render.dry-run",
+         withPerformance(j(R"({"seamless_loop": true})"), given()), "render.args",
+         "/args/seamless_loop"},
+        {"another sample rate", "render.dry-run", withPerformance(j("{}"), otherRate),
+         "render.performance.sample_rate", "/args/performance/sample_rate"},
+        {"out of frame order", "render.dry-run", withPerformance(j("{}"), launches(R"([
+        {"frame": 96000, "track": "tr_1", "action": "clip", "clip": "cl_1", "anchor": 96000,
+         "anchor_beat": 4},
+        {"frame": 1000, "track": "tr_1", "action": "stop", "anchor": 1000, "anchor_beat": 0}])")),
+         "render.performance.launches", "/args/performance/launches/1/frame"},
+        {"past frames", "render.dry-run", withPerformance(j("{}"), launches(R"([
+        {"frame": 192000, "track": "tr_1", "action": "clip", "clip": "cl_1", "anchor": 96000,
+         "anchor_beat": 4}])")),
+         "render.performance.launches", "/args/performance/launches/0/frame"},
+        {"a track the version lacks", "render.dry-run", withPerformance(j("{}"), launches(R"([
+        {"frame": 96000, "track": "tr_9", "action": "clip", "clip": "cl_1", "anchor": 96000,
+         "anchor_beat": 4}])")),
+         "track.unknown", "/args/performance/launches/0/track"},
+        {"a given object cannot be as heard", "render.dry-run",
+         withPerformance(j(R"({"as_heard": true})"), given()), "render.not_as_heard",
+         "/args/performance"},
+        // start_beat or end_beat in the call (round 174 F3).
+        {"start_beat in the call", "render.mix",
+         withPerformance(j(R"({"start_beat": 8})"), given()), "render.args", "/args/start_beat"},
+        {"end_beat in the call", "render.dry-run",
+         withPerformance(j(R"({"end_beat": 16})"), given()), "render.args", "/args/end_beat"},
+        // A clip launch with no clip, a clip of another track (F5).
+        {"a clip launch with no clip", "render.dry-run", withPerformance(j("{}"), launches(R"([
+        {"frame": 96000, "track": "tr_1", "action": "clip", "anchor": 96000,
+         "anchor_beat": 4}])")),
+         "render.performance.no_clip", "/args/performance/launches/0/clip"},
+        {"a clip of another track", "render.dry-run", withPerformance(j("{}"), launches(R"([
+        {"frame": 96000, "track": "tr_1", "action": "clip", "clip": "cl_2", "anchor": 96000,
+         "anchor_beat": 4}])")),
+         "render.performance.clip_track", "/args/performance/launches/0/clip", "tr_2"},
+        {"no running time", "render.dry-run", withPerformance(j("{}"), none), "render.empty",
+         "/args/performance/frames"},
+        {"a launcher range that ends before it starts", "render.dry-run",
+         withPerformance(j("{}"), j(R"({"from": "launcher", "start_beat": 8,
+                                         "end_beat": 8})")),
+         "render.empty", "/args/performance/end_beat"},
+    };
+    for (const Case& c : cases) {
+        CAPTURE(c.why);
+        const Error e = refused(p, c.command, c.args);
+        CHECK(e.code == c.code);
+        CHECK(e.path == c.path);
+        if (c.hint) CHECK(e.hint.find(c.hint) != std::string::npos);
+    }
     // Given and accepted: canonical, and not as heard because given.
     json::Value dry = p.runArgs("render.dry-run", withPerformance(j("{}"), given()));
     CHECK_FALSE(dry["as_heard"].asBool());

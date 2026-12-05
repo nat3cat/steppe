@@ -921,27 +921,20 @@ TEST_CASE("midi.get names the notes of a split item by the chord they sound unde
     CHECK(has(p.text(right, true), "Ab4"));
 }
 
-TEST_CASE("midi.get names the notes of a trimmed item by where they sound") {
-    Placed p;
-    const auto trimmed = p.add();
-    p.l.run("take.set", R"({"take": ")" + trimmed.take + R"(", "start_offset": 4})");
-    const auto written = p.text(trimmed.item);
-    CAPTURE(written);
-    // Source beat 4 sounds at beat 0, under E; the notes before it lie before the song's start,
-    // where nothing sounds: they read the song's context at beat 0, as the roll does.
-    CHECK(has(written, "1: E4:q G#4:q B4:q"));
-    CHECK(has(written, "2: G#4:q C5:q"));
-}
-
-TEST_CASE("midi.get names the notes of a rate-changed take by where they sound") {
-    Placed p;
-    const auto fast = p.add();
-    p.l.run("take.set", R"({"take": ")" + fast.take + R"(", "playrate": 2})");
-    const auto written = p.text(fast.item);
-    CAPTURE(written);
-    // At twice the rate source beat 4 sounds at beat 2, still under E.
-    CHECK(has(written, "1: E4:q G#4:q B4:q"));
-    CHECK(has(written, "2: G#4:q C5:q"));
+TEST_CASE("midi.get names the notes of a trimmed item or a rate-changed take by where they sound") {
+    // Trimmed by 4 beats, source beat 4 sounds at beat 0, under E; the notes before it lie
+    // before the song's start, where nothing sounds: they read the song's context at beat 0, as
+    // the roll does. At twice the rate source beat 4 sounds at beat 2, still under E.
+    for (const char* change : {R"("start_offset": 4)", R"("playrate": 2)"}) {
+        CAPTURE(change);
+        Placed p;
+        const auto placed = p.add();
+        p.l.run("take.set", R"({"take": ")" + placed.take + R"(", )" + change + "}");
+        const auto written = p.text(placed.item);
+        CAPTURE(written);
+        CHECK(has(written, "1: E4:q G#4:q B4:q"));
+        CHECK(has(written, "2: G#4:q C5:q"));
+    }
 }
 
 TEST_CASE("midi.get names a following take's written notes by its own context, phase and period") {
