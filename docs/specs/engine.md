@@ -869,10 +869,10 @@ the same.*
   memory budget; or all its players gone while it held or stopped) is a
   launch too, and the executors report it. `carryLaunch` marks the node
   (`Node::launchReturned`); the executor that adopts the plan (the
-  in-callback cycle after its `carryMix`, the renderer in
-  `publishRendererPlan` before the callback can see the plan, the
-  callback in its live region's adoption) pushes one `LaunchAck`
-  per marked node to its own ack ring, with `returned`, the plan's
+  in-callback cycle after its `carryMix`, the renderer before the
+  callback can see the plan, the callback in its live region's
+  adoption, each in `Engine::adopt`'s acknowledgements) pushes one
+  `LaunchAck` per marked node to its own ack ring, with `returned`, the plan's
   generation and its adoption stream frame on the node's timeline (the
   stream less the node's `timelineShift`, where a launch's target is
   placed: a latency-delayed node switches its input that much behind

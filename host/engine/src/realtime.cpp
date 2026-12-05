@@ -2621,60 +2621,111 @@ const std::vector<host::Instance*>& ownInstances(const detail::Plan& p, NodeClas
 }  // namespace
 
 void Engine::adopt(ExecutorState& x, detail::Plan* next, const AdoptArgs& args) SUPPLE_RT {
+    detail::Plan* const previous = adoptSwap(x, next, args);
+    if (next) adoptSettle(x, *next, previous, args);
+}
+
+detail::Plan* Engine::adoptSwap(ExecutorState& x, detail::Plan* next,
+                                const AdoptArgs& args) SUPPLE_RT {
     assert(&x == &exec_[static_cast<std::size_t>(args.executor)]);
     const NodeClass cls = nodeClass(args.executor);
     detail::Plan* const previous = x.plan_;
-    // (a) Carry what this executor ran of the old plan. The live region runs
-    // only split plans.
-    if (previous && next && next->split) {
-        detail::carryLiveNotes(*previous, *next, true);
+    // The renderer's carry continues into the live share only while playing,
+    // from a plan of the same kind: two unity plans, or two rate plans
+    // adopted at their prepared boundary without a seek (rateAdoption is
+    // Ready only at stream == handAt, where rateHandDevice is this renderer's
+    // own device position, so x.pos_ below stays put). Between unity and rate
+    // the device coordinate changes.
+    const bool continuable =
+        args.handsOff() && previous && next && previous->rateEnabled == next->rateEnabled &&
+        x.playing_ &&
+        (!next->rateEnabled || (next->rateSeekSequence == 0 && x.stream_ == next->handAt &&
+                                x.pos_ == next->rateHandDevice));
+    // (a) Carry what this executor ran of the old plan.
+    if (previous && next && (!args.splitOnly() || next->split)) {
+        if (args.hearsDevice()) detail::carryLiveNotes(*previous, *next, cls == NodeClass::Live);
         detail::carryRateSources(*previous, *next, cls);
         detail::carryMix(*previous, *next, cls);
+        // A node moving into the live region: the callback may continue it
+        // from the handoff, where this renderer stopped, with its voices,
+        // delay lines, console state and plug-in state (not reset). Its share
+        // of `next` is untouched until the handoff is published (adoptSettle).
+        if (continuable) detail::carryMix(*previous, *next, NodeClass::Live, NodeClass::Rendered);
     }
+    if (next && args.handsOff()) next->handContinuable = next->liveCarried = continuable;
     // (b) Its rack modules, then its share of the instances.
     detail::adoptRackModules(previous ? &ownModules(*previous, cls) : nullptr,
                              next ? &ownModules(*next, cls) : nullptr, &x.processing_);
-    adoptShare(x.processing_, next ? &ownInstances(*next, cls) : nullptr, &x.processing_);
-    // (c) The swap.
+    adoptShare(x.processing_, next ? &ownInstances(*next, cls) : nullptr, &x.processing_,
+               continuable ? &next->liveInstances : nullptr);
+    // (c) The swap and the rate hand position.
     x.plan_ = next;
-    if (!next) return;
-    start_.hardwareMidi_->collect(*next, x.pos_, 0, 0, wantNow(), callback().rtEpoch_);
+    if (next && args.takesRateHand() && next->rateEnabled) x.pos_ = next->rateHandDevice;
+    if (next && args.executor == Executor::Live)
+        start_.hardwareMidi_->collect(*next, x.pos_, 0, 0, wantNow(), callback().rtEpoch_);
+    return previous;
+}
+
+void Engine::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Plan* previous,
+                         const AdoptArgs& args) SUPPLE_RT {
     // (d) Locate at the continuation, or leave it to the region's first block.
-    if (next->split) {
+    if (args.handsOff()) {
+        detail::locateClass(next, x.pos_, false, false);
+        // The plan's hand position: a rate plan's was prepared (handAt);
+        // a unity plan hands over where this renderer is.
+        if (next.rateEnabled) {
+            if (!x.playing_) x.stream_ = next.handAt;
+        } else {
+            next.handAt = x.stream_;  // unity handoff, renderer -> callback only
+            next.handEpoch = args.epoch;
+        }
+        if (args.queuedRate) shared_.handoff.ratePlanRequests_.consume();
+    } else if (next.split) {
         if (previous && previous->split && x.ready_) {
-            detail::locateClass(*next, x.pos_, true, false);  // continue at the switch position
+            detail::locateClass(next, x.pos_, true, false);  // continue at the switch position
             // Nodes joining the live region continue only from an exact
             // handoff; otherwise what the renderer carried (or left in the
             // instance) belongs elsewhere in time: they start afresh.
             if (!args.continuous)
-                for (detail::Node& n : next->nodes) {
+                for (detail::Node& n : next.nodes) {
                     if (!n.live) continue;
                     const bool joined = std::none_of(
                         previous->nodes.begin(), previous->nodes.end(),
                         [&](const detail::Node& old) { return old.id == n.id && old.live; });
-                    if (joined) restartJoined(*next, n, x.pos_, &x.processing_);
+                    if (joined) restartJoined(next, n, x.pos_, &x.processing_);
                 }
         } else {
             x.ready_ = false;  // entering the live mode: liveRender takes the position
             // Taken over at the handoff while playing, the renderer's nodes
-            // continue with the state it carried (adoptRendererSources): held
-            // notes play on. Otherwise (the first plan, stopped, a seek) the
-            // live nodes start afresh.
+            // continue with the state it carried (adoptSwap): held notes play
+            // on. Otherwise (the first plan, stopped, a seek) the live nodes
+            // start afresh.
             x.entered_ = args.continuous;
             if (!args.continuous)
-                for (detail::Node& n : next->nodes)  // (not continuous: carry no dry signal)
+                for (detail::Node& n : next.nodes)  // (not continuous: carry no dry signal)
                     if (n.live)
                         detail::forEachStage(
                             n, [](detail::Stage& st) { st.preserveDryOnLocate = false; });
         }
     }
-    // (e) Its acknowledgements: the class moves, judged on the old plan (the
-    // nodes it carried are the callback's own), then the returns.
-    if (previous)
-        ackClassMoves(*previous, args.skipped, *next, next->liveCarried, args.epoch, args.stream);
-    ackReturns(*next, cls, Side::Callback, args.epoch, args.stream);
-    // (f) Publish its generation.
-    shared_.handoff.callbackGen_.store(next->generation, std::memory_order_release);
+    // (e) Its acknowledgements: the live region's class moves, judged on its
+    // old plan (the nodes it carried are the callback's own), then the
+    // returns; the renderer's before the callback can see the plan.
+    if (args.executor == Executor::Live && previous)
+        ackClassMoves(*previous, args.skipped, next, next.liveCarried, args.epoch, args.stream);
+    ackReturns(next, args.returnsOf(), args.handsOff() ? Side::Renderer : Side::Callback,
+               args.epoch, args.handsOff() ? x.stream_ : args.stream);
+    // (f) Publish its generation. The renderer queues the plan for the
+    // callback before it reports the adoption, so a caller of awaitPlan()
+    // knows the callback's next cycle takes it.
+    if (args.handsOff()) {
+        shared_.handoff.planHandoffs_.push(&next);  // space checked before adoption
+        shared_.handoff.stoppedGen_.store(next.generation, std::memory_order_release);
+        shared_.handoff.handPlan_.store(&next, std::memory_order_release);
+        notifyMain();
+    } else {
+        shared_.handoff.callbackGen_.store(next.generation, std::memory_order_release);
+    }
 }
 
 void Engine::anticipativeCycle(const float* const* in, float* const* out, std::uint32_t frames,

@@ -220,61 +220,6 @@ bool Engine::rendererHasRoom(std::uint64_t epoch) const {
     return (rx.plan_->rateOutput ? rx.plan_->rateOutput->slot() : start_.ring_->slot()) != nullptr;
 }
 
-// Both halves of adoption follow the callback's RT rules. Transport relocation
-// between them may wait for the callback's epoch acknowledgement; source/graph
-// preparation never belongs to either half.
-void Engine::adoptRendererSources(detail::Plan* next) SUPPLE_RT {
-    ExecutorState& rx = exec(Executor::Renderer);
-    // Continuable only while playing, from a plan of the same kind: two unity
-    // plans, or two rate plans adopted at their prepared boundary without a
-    // seek (rateAdoption is Ready only at stream == handAt, where
-    // rateHandDevice is this renderer's own device position, so rx.pos_ below
-    // stays put). Between unity and rate the device coordinate changes.
-    const bool sameKind = rx.plan_ && next && rx.plan_->rateEnabled == next->rateEnabled;
-    const bool continuable =
-        sameKind && rx.playing_ &&
-        (!next->rateEnabled || (next->rateSeekSequence == 0 && rx.stream_ == next->handAt &&
-                                rx.pos_ == next->rateHandDevice));
-    if (rx.plan_ && next) {
-        detail::carryRateSources(*rx.plan_, *next, NodeClass::Rendered);
-        detail::carryMix(*rx.plan_, *next, NodeClass::Rendered);
-        // A node moving into the live region: the callback may continue it
-        // from the handoff, where this renderer stopped, with its voices,
-        // delay lines, console state and plug-in state (not reset). Its share
-        // of `next` is untouched until the handoff is published below.
-        if (continuable) detail::carryMix(*rx.plan_, *next, NodeClass::Live, NodeClass::Rendered);
-    }
-    if (next) next->handContinuable = next->liveCarried = continuable;
-    detail::adoptRackModules(rx.plan_ ? &rx.plan_->rendererModules : nullptr,
-                             next ? &next->rendererModules : nullptr, &rx.processing_);
-    adoptShare(rx.processing_, next ? &next->rendererInstances : nullptr, &rx.processing_,
-               continuable ? &next->liveInstances : nullptr);
-    rx.plan_ = next;
-    if (next && next->rateEnabled) rx.pos_ = next->rateHandDevice;
-}
-
-void Engine::publishRendererPlan(detail::Plan& next, std::uint64_t epoch,
-                                 bool queuedRate) SUPPLE_RT {
-    ExecutorState& rx = exec(Executor::Renderer);
-    detail::locateClass(next, rx.pos_, false, false);
-    if (next.rateEnabled) {
-        if (!rx.playing_) rx.stream_ = next.handAt;
-    } else {
-        next.handAt = rx.stream_;  // unity handoff, renderer -> callback only
-        next.handEpoch = epoch;
-    }
-    if (queuedRate) shared_.handoff.ratePlanRequests_.consume();
-    // Its returns, before the callback can see the plan (the live nodes
-    // carried from this renderer's included).
-    ackReturns(next, NodeClass::All, Side::Renderer, epoch, rx.stream_);
-    // Queued for the callback before the adoption is reported, so a caller
-    // of awaitPlan() knows the callback's next cycle takes it.
-    shared_.handoff.planHandoffs_.push(&next);  // space checked before adoption
-    shared_.handoff.stoppedGen_.store(next.generation, std::memory_order_release);
-    shared_.handoff.handPlan_.store(&next, std::memory_order_release);
-    notifyMain();
-}
-
 void Engine::rendererLoop(std::uint64_t seen) {
     ExecutorState& rx = exec(Executor::Renderer);
     const std::uint32_t block = start_.options_.renderBlock;
@@ -346,11 +291,11 @@ void Engine::rendererLoop(std::uint64_t seen) {
                                plan->rateSeekSequence != 0 || rx.stream_ % 64 == 0;
         const bool sourceSafe = !rx.playing_ || !rx.plan_ || !plan || plan->rateSeekSequence != 0 ||
                                 !rx.plan_->rateEnabled || rx.pos_ >= rx.plan_->rateSafeDevice;
-        bool adopt = plan != rx.plan_ && shared_.handoff.planHandoffs_.free() > 0 && seekReady &&
-                     canonical && sourceSafe &&
-                     (!plan || plan->generation != shared_.rate.rateReseekGeneration_.load(
-                                                       std::memory_order_acquire));
-        if (adopt && plan && plan->rateEnabled) {
+        bool adoptable = plan != rx.plan_ && shared_.handoff.planHandoffs_.free() > 0 &&
+                         seekReady && canonical && sourceSafe &&
+                         (!plan || plan->generation != shared_.rate.rateReseekGeneration_.load(
+                                                           std::memory_order_acquire));
+        if (adoptable && plan && plan->rateEnabled) {
             const auto ready =
                 detail::rateAdoption(*plan, rx.plan_, rx.stream_, control.epoch,
                                      shared_.xport.wantPlaying_.load(std::memory_order_acquire));
@@ -359,16 +304,22 @@ void Engine::rendererLoop(std::uint64_t seen) {
                                                          std::memory_order_release);
                 notifyMain();
             }
-            adopt = ready == detail::RateAdoption::Ready;
+            adoptable = ready == detail::RateAdoption::Ready;
         }
-        if (adopt) {
-            adoptRendererSources(plan);
+        if (adoptable) {
+            // Both halves follow the callback's real-time rules. The
+            // relocation between them, when the epoch moved, may wait for the
+            // callback's epoch acknowledgement; source/graph preparation
+            // never belongs to either half.
+            AdoptArgs args{.executor = Executor::Renderer, .queuedRate = queuedRate};
+            detail::Plan* const previous = adoptSwap(rx, plan, args);
             if (plan) {
                 if (shared_.xport.epoch_.load(std::memory_order_acquire) != seen) {
                     seen = relocate(seen);
                     plan->handContinuable = false;  // what was carried belongs to the old epoch
                 }
-                publishRendererPlan(*plan, seen, queuedRate);
+                args.epoch = seen;
+                adoptSettle(rx, *plan, previous, args);
             }
         } else if (rx.plan_) {
             detail::claimRackModules(rx.plan_->rendererModules, self);

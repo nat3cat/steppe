@@ -1550,7 +1550,7 @@ struct Plan {
     // The renderer, playing, carried the nodes this plan moves into the live
     // region at handAt of handEpoch and handed their instances over unreset,
     // with no relocation since: from a plan of the same kind (unity or rate;
-    // adoptRendererSources). The callback continues them only if
+    // the renderer's adoptSwap). The callback continues them only if
     // it also adopts exactly at handAt, playing, in that epoch
     // (AdoptArgs::continuous); otherwise it starts them afresh.
     bool handContinuable = false;
@@ -1702,7 +1702,7 @@ void startModulationRun(Plan& p) SUPPLE_RT;
 // hanging, and timeline notes play on). `liveOnly`: only into live nodes
 // (the anticipative callback). A node leaving the live region belongs to
 // the renderer, and its instance was reset on the way out; one entering it
-// arrives with the renderer's state instead (adoptRendererSources), which
+// arrives with the renderer's state instead (the renderer's adoptSwap), which
 // holds no device notes.
 void carryLiveNotes(Plan& from, Plan& to, bool liveOnly) SUPPLE_RT;
 // A plan swap (the 10 ms crossfade on structural swaps, engine.md §2): the
