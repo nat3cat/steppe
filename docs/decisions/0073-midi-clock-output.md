@@ -1,8 +1,9 @@
 # ADR-0073: MIDI clock, Song Position and MTC output
 
-**Status:** Proposed, 2026-11-11. Builds on ADR-0069 (hardware MIDI
-outputs), ADR-0070 (the sync library's generators) and ADR-0071 (external
-sync, its §9 labelling rule and the project timecode). Contracts:
+**Status:** Accepted, 2026-12-05 (proposed 2026-11-11); implemented.
+Builds on ADR-0069 (hardware MIDI outputs), ADR-0070 (the sync library's
+generators) and ADR-0071 (external sync, its §9 labelling rule and the
+project timecode). Contracts:
 `docs/specs/engine.md`, `docs/specs/gui.md` (the preferences file).
 Shares the per-port record and `midi.outputs.*` with ADR-0072 (hardware
 MIDI routing); both amend ADR-0069's shutdown policy.

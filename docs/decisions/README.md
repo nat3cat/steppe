@@ -87,11 +87,11 @@ current state.
 | [0066](0066-pan-modes-and-laws.md) | Pan modes, selectable pan laws and unity Console 9 staging | Accepted |
 | [0067](0067-midi-sends.md) | MIDI sends between channels and rack note modules | Accepted |
 | [0068](0068-plugin-midi-output.md) | Plug-in note and MIDI output | Accepted |
-| [0069](0069-native-midi-output.md) | Hardware MIDI output device layer | Draft |
+| [0069](0069-native-midi-output.md) | Hardware MIDI output device layer | Accepted |
 | [0070](0070-timecode-and-sync.md) | Timecode and sync: MIDI clock, MTC, LTC and the chase tracker | Accepted |
-| [0071](0071-external-sync.md) | External sync input, LTC output and the project timecode | Proposed |
+| [0071](0071-external-sync.md) | External sync input, LTC output and the project timecode | Accepted |
 | [0072](0072-hardware-midi-routing.md) | Hardware MIDI routes, port preferences and causal alignment | Proposed |
-| [0073](0073-midi-clock-output.md) | MIDI clock, Song Position and MTC output | Proposed |
+| [0073](0073-midi-clock-output.md) | MIDI clock, Song Position and MTC output | Accepted |
 | [0074](0074-single-track-input.md) | One hardware audio, MIDI or rack input per track | Accepted |
 | [0075](0075-rack-sends.md) | A rack's Out modules send to busses and masters | Accepted |
 | [0076](0076-saved-branches.md) | Project files keep branches and their unmerged steps | Accepted |
@@ -113,9 +113,9 @@ current state.
 | [0092](0092-patch-only-fx-edits.md) | Patch-only FX edits reach the running instances without a plan | Accepted |
 | [0093](0093-wet-bypass-mute-solo-on-a-running-plan.md) | FX wet and bypass, strip mute and solo reach a running plan | Accepted |
 | [0094](0094-file-audition-outside-the-project.md) | A file audition plays outside the project graph | Accepted |
-| [0095](0095-context-track.md) | The context track: sections, key and chords on the timeline | Proposed |
+| [0095](0095-context-track.md) | The context track: sections, key and chords on the timeline | Accepted |
 | [0096](0096-modulation.md) | Modulation: racks drive parameters through modulation routes | Accepted |
-| [0097](0097-clip-launcher.md) | Clip launcher: scenes and clips beside the arrangement | Proposed |
+| [0097](0097-clip-launcher.md) | Clip launcher: scenes and clips beside the arrangement | Accepted |
 | [0098](0098-clip-context.md) | Clips know the context | Accepted |
 | [0099](0099-three-step-describe-index.md) | A three-step describe index | Accepted |
 | [0100](0100-chord-tone-spelling.md) | Chord tones are spelled by their degree | Accepted |
@@ -124,5 +124,5 @@ current state.
 | [0103](0103-recording-over-an-item.md) | Recording over an item makes a take of it | Accepted |
 | [0104](0104-mono-plugins.md) | Mono plug-ins meet the stereo pair in the host | Accepted |
 | [0105](0105-audio-capable-agents.md) | Audio for audio-capable agents | Accepted |
-| [0106](0106-selectable-console-summing.md) | Selectable console summing: any Airwindows encode with any decode, level-matched | Proposed |
+| [0106](0106-selectable-console-summing.md) | Selectable console summing: any Airwindows encode with any decode, level-matched | Accepted |
 | [0107](0107-unified-executor-lifecycle.md) | One executor lifecycle, typed executors, Engine state by thread | Proposed |

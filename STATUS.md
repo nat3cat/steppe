@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-02. A concise picture of the present: what works, active
+Updated 2026-12-05. A concise picture of the present: what works, active
 limits, and open items. Keep this file short and current—history lives in git
 and detailed contracts live in `docs/specs/` and `docs/decisions/`.
 
@@ -63,9 +63,9 @@ WASAPI/ASIO/WinMM, Win32).
   CLAP/VST3 plugin modules, rack window, and modulation routes from rack
   signals, LFOs, envelopes or audio sidechains to strip, send, take FX, clip FX
   and plugin parameters.
-- **Sync & hardware MIDI** (ADR-0070/0071/0072/0073, `docs/specs/sync.md`): project
-  timecode; MIDI clock/SPP, MTC and LTC chase input and output; hardware MIDI
-  input/output routing grid and MIDI learn.
+- **Sync & hardware MIDI** (ADR-0069/0070/0071/0072/0073, `docs/specs/sync.md`):
+  project timecode; MIDI clock/SPP, MTC and LTC chase input and output;
+  hardware MIDI input/output routing grid and MIDI learn.
 - **Recording, editing, warp & playrate** (ADR-0045/0046/0053/0057/0080/0082/
   0103): crash-recoverable WAV/RF64 and journaled MIDI recording with input
   monitoring, loop/punch, takes, comping (`take.comp`), and master recording;

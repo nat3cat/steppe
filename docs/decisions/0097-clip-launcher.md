@@ -1,7 +1,7 @@
 # ADR-0097: Clip launcher: scenes and clips beside the arrangement
 
-**Status:** Proposed, 2026-11-19, for review by opus-reviewer and the lead.
-Revised the same day after review round 55 (F1 to F9), with the
+**Status:** Accepted, 2026-12-05; implemented. Proposed 2026-11-19 and
+revised the same day after review round 55 (F1 to F9), with the
 co-director's rulings.
 It extends ADR-0057 (master items) and ADR-0093 (values on a running plan),
 and touches ADR-0013 (bridge deadlines) only through the executors it

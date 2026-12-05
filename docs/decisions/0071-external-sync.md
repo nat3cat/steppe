@@ -1,9 +1,9 @@
 # ADR-0071: External sync input, LTC output and the project timecode
 
-**Status:** Proposed, 2026-11-10. Builds on ADR-0070 (the sync library),
-ADR-0045 and ADR-0046 (the master playrate) and ADR-0050 (machine-specific
-preferences). Contracts: `docs/specs/session-model.md`, `docs/specs/engine.md`,
-`docs/specs/gui.md`.
+**Status:** Accepted, 2026-12-05 (proposed 2026-11-10); implemented.
+Builds on ADR-0070 (the sync library), ADR-0045 and ADR-0046 (the master
+playrate) and ADR-0050 (machine-specific preferences). Contracts:
+`docs/specs/session-model.md`, `docs/specs/engine.md`, `docs/specs/gui.md`.
 
 2026-11-11, with hardware MIDI routing (ADR-0072): a MIDI input disabled in
 its port record is not followed (the chase reports it in its warnings), and

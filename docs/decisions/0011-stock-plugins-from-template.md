@@ -3,6 +3,11 @@
 **Status:** Accepted, 2026-09-26. Evidence: `docs/research/template.md`.
 (2026-10-18: amended by ADR-0047 for stock plugins written as DSP scripts,
 which live in `plugins/stock/` and build from `plugins/template`.)
+(2026-12-05: every stock plugin is now a DSP script (ADR-0047), in
+`plugins/<name>/` since 2026-10-22. The per-plugin template copies of §1
+are gone: the shared stack exists once, in `plugins/template/`, which each
+script's product folder builds from with `plugins/suite/`. §2's
+ExternalProject builds and §4's `plugins/common/` still hold.)
 
 ## Context
 

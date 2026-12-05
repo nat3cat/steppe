@@ -1669,7 +1669,10 @@ bool processBlockOn(Workers& workers, Plan& p, std::int64_t pos, std::uint32_t f
 bool processCallbackBlock(LiveWorkers* workers, Plan& p, std::int64_t pos, std::uint32_t frames,
                           bool playing, bool split, const void* self,
                           const LoopRange* loop = nullptr) SUPPLE_RT;
-// The renderer's nodes only (rendererGraph), serially without helpers.
+// The renderer's nodes only: on `workers`' pool over rendererGraph (the
+// caller helps), or serially in rendererNodes order when `workers` is null or
+// has no helpers. `playing` as for processBlock.
+// Not SUPPLE_RT itself (it wakes the helpers); every node task is.
 bool processRendererBlock(Workers* workers, Plan& p, std::int64_t pos, std::uint32_t frames,
                           const void* self, const LoopRange* loop = nullptr, bool playing = true);
 // Repositions the cursors and clears the delay lines of the live nodes (or

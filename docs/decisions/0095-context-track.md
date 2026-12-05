@@ -1,6 +1,6 @@
 # ADR-0095: The context track: sections, key and chords on the timeline
 
-**Status:** Proposed, 2026-11-19.
+**Status:** Accepted, 2026-12-05 (proposed 2026-11-19); implemented.
 
 *(Note, 2026-11-22: [ADR-0100](0100-chord-tone-spelling.md) adds a chord to the inputs of `spell`:
 a chord tone is named by its degree and `PitchClass` holds up to two accidentals. The rule below is the rule for a place with no chord.)*

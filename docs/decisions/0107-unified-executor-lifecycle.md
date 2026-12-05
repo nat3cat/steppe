@@ -5,7 +5,7 @@ yet; today's behaviour is pinned by characterization tests in
 `host/engine/tests/test_realtime_threaded.cpp`. Builds on ADR-0012
 (anticipation), ADR-0014 (live nodes, the split plan), ADR-0024 (live
 helpers), ADR-0028 (renderer waits) and ADR-0097 (epoch leaves, heard ends).
-Contracts: `docs/specs/engine.md` §1.6 and "Anticipative engine".
+Contracts: `docs/specs/engine.md` §1.6 and §2 (real-time execution).
 
 ## Context
 
@@ -221,7 +221,7 @@ executor, no wall-clock pass/fail):
 | 4 | `EngineTestAccess` patient relocate; `test_realtime_threaded` uses it. | `tsan` repeat; a deliberately removed wake (local probe, not committed) hangs the test. |
 | 5 | Shared `adopt()`, introduced on the live region, then the renderer, then in-callback, one executor per commit, reordering only where the table above is identical. | Plan swap tests on both engines (`test_realtime.cpp` plan swaps, `test_realtime_threaded` adoption), `engine-plan-soak.tests` and its replays, launch sequences (`test_launch_sequence*`, `SUPPLE_TESTS_FULL=1`), `tsan`, `rtsan`. |
 | 6 | Shared `leaveEpoch()` + `transition()`, renderer first (F2 changes here: the threaded play-start test expects one reset on a pause for every executor), then live, then in-callback (the `takeBackNodes` order). | As step 5, plus `test_launch_unheard*`, `test_launch_capture_*`, `test_clip_player_rate*` (epoch leaves under playrate), the round 217 reset count test, `bench` neutrality on the callback path. |
-| 7 | Docs: `engine.md` §1.6 and "Anticipative engine" describe the one lifecycle; this ADR Accepted with an Implementation note. | `run-all.sh`, native CI all platforms. |
+| 7 | Docs: `engine.md` §1.6 and §2 describe the one lifecycle; this ADR Accepted with an Implementation note. | `run-all.sh`, native CI all platforms. |
 
 Steps 1–4 change no behaviour. Step 6 changes the renderer's pause (one
 reset) and possibly the in-callback leave order; nothing else may change,

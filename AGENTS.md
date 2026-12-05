@@ -14,7 +14,10 @@ Read before designing anything:
 
 1. `ARCHITECTURE.md`: system map, threads and real-time model.
 2. The spec for the component you touch (`docs/specs/`) and the ADRs it cites
-   (`docs/decisions/`). Specs are contracts; ADRs explain why.
+   (`docs/decisions/`). Specs are contracts; ADRs explain why. Long specs
+   are read by section: `docs/specs/engine.md` (about 6,000 lines) opens with
+   a section index, so read the sections your change touches, not the whole
+   file.
 3. `STATUS.md`: current state, known limits and open items.
 
 User guides live in `docs/guides/` (`installing.md`, `building.md`,
@@ -65,10 +68,13 @@ in the same change, and report what you found.
    file associations). User-selected device rate/buffer applies to the device
    (ADR-0050). Writing outside Steppe's folders (agent registration, skill
    link) happens only when the user asks.
-5. **Stock plugins keep the template's shared stack.** Shared infrastructure
-   (GUI stack, wrapper patches, `host_contract.h`, `Telemetry.h`, probes) stays
-   byte-identical to the plugin template apart from naming; see
-   `plugins/AGENTS.md`.
+5. **Stock plugins share one copy of the template.** Every stock plugin is a
+   DSP script (ADR-0047) whose product folder builds from `plugins/template/`
+   with `plugins/suite/`; no plugin carries its own copy of the shared stack
+   (GUI stack, wrapper patches, `host_contract.h`, `Telemetry.h`, probes).
+   `plugins/template/` is a byte-identical copy of a released template
+   commit: change the template's own repository first, then copy it in;
+   never edit it in place. See `plugins/AGENTS.md`.
 6. **Every change works on Linux, macOS and Windows.** When touching
    platform-specific paths (`_WIN32`, `__APPLE__`, `__linux__`, Objective-C++,
    per-platform sources), update all counterparts in the same change and check
@@ -134,6 +140,12 @@ failure; see `CONTRIBUTING.md` for iteration flags and cache seeding).
 exceptions across library APIs, small documented headers under
 `libs/<name>/include/supple/<name>/`.
 
+**Writing tests:** a new test extends an existing fixture
+(`host/engine/tests/engine_fixture.h`, `daw/gui/tests/gui_fixture.h`, …) or
+table rather than copying setup. A new test file needs a reason no existing
+file fits. A change that adds a slow test says in its hand-back how long it
+takes in `dev` and `asan`.
+
 **CTest labels & opt-in tests:** `rt` (audio-path, runs everywhere),
 `tsan-skip` (timing-heavy, excluded from `tsan`), `slow` (excluded from
 `gcc`/`tsan`/`rtsan`; `plugin.export.source` also skips `asan`). The `gcc` test
@@ -144,8 +156,11 @@ dummy audio and offscreen rendering. Opt-in env vars (require exact `1`, skipped
 otherwise): `SUPPLE_AUDIO_DEVICE_TEST` (real audio device), `SUPPLE_GUI_DISPLAY_TEST`
 (native plugin editor windows), `SUPPLE_MIDI_DEVICE_TEST` (native MIDI inputs
 with fake audio), `SUPPLE_EDITOR_PROBE_TEST` (on-screen stock plugin editor
-probes—set in native CI, never on an active desktop). On-demand tools:
-`tools/validator/{build,run}.sh` (`clap-validator` 0.4.1) and
+probes—set in native CI, never on an active desktop). `SUPPLE_REQUIRE_OFFSCREEN`
+(any value; native CI sets `1`) makes GUI tests (`daw/gui/tests/offscreen.h`)
+and the plugin template's UI tests fail instead of skipping when offscreen
+rendering cannot start; without it they skip, except GUI tests off Linux,
+which always fail. On-demand tools: `tools/validator/{build,run}.sh` (`clap-validator` 0.4.1) and
 `python3 tools/reaper-check/check.py --build-dir build/dev`.
 
 ## Reviewing

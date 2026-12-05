@@ -12,6 +12,24 @@ an audio backend, or offline as fast as possible. Its non-negotiables are
 real-time safety, determinism, and REAPER-class efficiency (anticipative
 processing, flexible isolation).
 
+**Section index.** This spec is long; read the sections your change touches
+(and the ADRs they cite), not the whole file.
+
+| Section | Covers |
+| --- | --- |
+| [1. Compilation](#1-compilation-session-version--renderplan) | Session version → plan: [1.1 nodes](#11-nodes), [1.2 buffers](#12-buffers), [1.3 PDC](#13-plugin-delay-compensation), [1.4 automation](#14-automation), [1.4.1 modulation](#141-modulation-adr-0096), [1.4.2 clip launcher](#142-clip-launcher-adr-0097), [1.5 transport](#15-transport-and-time), [1.6 plan rebuild and swap](#16-plan-rebuild-and-swap), [following at playback](#following-at-playback-adr-0098-amended-the-contract-for-x4a-and-x4c) |
+| [2. Real-time execution](#2-real-time-execution) | [2.1 live and anticipative regions](#21-live-and-anticipative-regions), [2.2 worker pool](#22-worker-pool), [2.3 the RT cycle](#23-the-rt-cycle), [2.4 FTZ/DAZ and first touch](#24-floating-point-environment-and-first-touch-adr-0025) |
+| [3. Offline rendering](#3-offline-rendering) | Renders and render commands; [3.1 launcher performances](#31-rendering-a-launcher-performance-adr-0097-revision-2026-11-24) |
+| [4. Media, recording, device handling](#4-media-recording-device-handling) | Media cache, peaks, recording, devices |
+| [5. Plugin isolation](#5-plugin-isolation-hostclap-hostbridge) | The out-of-process bridge |
+| [6. Control surface](#6-control-surface) | The headless `play` CLI |
+| [7. Benchmarks](#7-benchmarks-acceptance-docsbenchmarks) | Acceptance benchmarks; [7.1 benchmark-only measurements](#71-benchmark-only-measurements) |
+| [Implementation notes](#implementation-notes-2026-09-26) | Code layout, recording diagnostics, plug-in notifications and scan reports, engine-start failure |
+| [Optional host-process controls](#optional-host-process-controls-2026-10-08) | Memory locking, CPU idle latency, page faults, headless and native platform layers ([device backend](#native-device-backend-2026-10-14-adr-0038), [MIDI inputs](#native-midi-inputs-2026-10-15-adr-0042), [external sync](#external-sync-adr-0071), [MIDI outputs](#native-midi-outputs-adr-0069), [MIDI clock and MTC](#midi-clock-and-mtc-output-adr-0073)), [master playrate](#master-playrate-adr-0045) and its [DSP](#master-playrate-dsp-building-blocks-adr-0045) |
+| [VCA gain controls](#vca-gain-controls-adr-0052) | VCAs |
+| [Track freeze](#track-freeze-adr-0054) | Freeze, then item editing: [prepared sources and warping](#prepared-audio-sources-and-take-warping-adr-0053), [hits and quantize](#audio-hit-and-quantize-commands), [mix to track](#mixing-items-to-a-new-track), [consolidate](#consolidating-items), [export](#exporting-an-item), [heal](#healing-audio-splits), [zero-crossing split](#splitting-at-a-prior-zero-crossing); MIDI: [pan learn](#pan-control-midi-learn-adr-0066), [sends](#midi-sends-adr-0067), [hardware routing](#hardware-midi-routing-adr-0072), [FX chain MIDI bus](#the-fx-chains-midi-bus-adr-0068) |
+| [Local crash diagnostics](#local-crash-diagnostics-adr-0083) | Pointer to the diagnostics spec |
+
 ---
 
 ## 1. Compilation: Session version → RenderPlan

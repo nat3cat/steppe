@@ -1,8 +1,10 @@
 # ADR-0069: Hardware MIDI output device layer
 
-**Status:** Draft, 2026-11-10. Extends ADR-0016 and ADR-0042; retains ADR-0050's
+**Status:** Accepted, 2026-12-05 (draft 2026-11-10); implemented on Linux,
+macOS and Windows. Extends ADR-0016 and ADR-0042; retains ADR-0050's
 policy of leaving system-wide settings alone. Contract: engine.md, native MIDI
-outputs. Native macOS/Windows compilation and hardware validation are pending.
+outputs. Native macOS/Windows builds pass CI; validation on physical
+hardware is pending (`STATUS.md`).
 
 2026-11-11: [ADR-0072](0072-hardware-midi-routing.md) amends the CoreMIDI shutdown policy: no endpoint-wide flush; engine releases and accepted messages drain.
 
