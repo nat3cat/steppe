@@ -207,6 +207,21 @@ if(width_0 LESS 990 OR NOT width_100 LESS 950 OR NOT width_150 LESS width_100)
 endif()
 message(STATUS "C4 correlation at Width 0/100/150 %: ${width_0}/${width_100}/${width_150} thousandths")
 
+# Knock follows velocity steeper than the strings so soft playing stays clean:
+# at velocity 0.08, Knock 100 % adds under 1 dB to a dry C4's peak over Knock 0 %.
+set(soft_c4 "[{\"key\":60,\"velocity\":0.08,\"start_s\":0,\"length_s\":0.5}]")
+foreach(kn 0 100)
+    measure("\"seconds\":1,\"signals\":[\"notes\"],\"notes\":${soft_c4},\"patch\":{\"params\":{\"space\":\"dry\",\"knock\":${kn}}}" json)
+    string(JSON p GET "${json}" signals 0 peak_dbfs)
+    milli("${p}" soft_peak_${kn})
+endforeach()
+math(EXPR knock_delta "${soft_peak_100} - ${soft_peak_0}")
+if(knock_delta GREATER 1000)
+    message(FATAL_ERROR "soft C4 (vel 0.08): Knock 0/100 % peaks at ${soft_peak_0}/${soft_peak_100} mdB "
+                        "(+${knock_delta} mdB, want at most 1000 mdB)")
+endif()
+message(STATUS "soft C4 (vel 0.08): Knock 0/100 % peak delta ${knock_delta} mdB")
+
 # Volume at its minimum is off.
 measure("\"seconds\":2,\"notes\":[{\"key\":62,\"velocity\":1.0,\"start_s\":0,\"length_s\":1}],\"patch\":{\"params\":{\"volume\":-48}}" json silent)
 string(JSON peak GET "${json}" signals 0 peak_dbfs)

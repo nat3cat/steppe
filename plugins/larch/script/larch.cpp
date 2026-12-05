@@ -41,9 +41,9 @@ constexpr int kHarp = 12;      // the sympathetic harp's resonators (A1..G#2)
 constexpr int kLines = 8;      // the room's feedback lines
 constexpr int kTaps = 12;      // its early reflections, per side
 constexpr double kOut = 0.15;  // a reference strike's level at the output
-constexpr double kOutTrimDb = -7.0;  // output trim to match the other stock instruments
-constexpr double kToneBias = 6.0;    // baseline tilt (dB) baked in at Tone 0 dB
-constexpr double kKnockScale = 0.5;  // overall knock/thump trim (old 50% is now 100%)
+constexpr double kOutTrimDb = -7.0;   // output trim to match the other stock instruments
+constexpr double kToneBias = 6.0;     // baseline tilt (dB) baked in at Tone 0 dB
+constexpr double kKnockScale = 0.75;  // overall knock/thump trim (-2.5 dB)
 constexpr double kLn10Over20 = 0.11512925464970229;
 constexpr double kRefVelocity = 100.0;  // the measured strike, MIDI velocity
 constexpr int kTopDamper = 90;          // F#6: the highest key with a damper
@@ -1070,17 +1070,20 @@ struct Larch : Instrument {
 
         // The knock: noise through a band at the key's centre, rising in
         // 1..5 ms and falling at about 300 dB/s (the room adds the rest), and
-        // a low thump; louder with the strike (6 dB a doubling) and a harder
-        // felt.
+        // a low thump; falls faster than the string at soft velocities
+        // ((v / 100)^2.2 vs (v / 100)^1.6) and softens its band so quiet
+        // playing stays clean, while matching the measured strike at v = 100.
         const double knockDb = m <= 69.0   ? ramp(m, 21.0, -10.0, 69.0, 3.0)
                                : m <= 84.0 ? ramp(m, 69.0, 3.0, 76.0, -7.0)
                                            : ramp(m, 84.0, -6.0, 104.0, 4.0);
-        s.knockAmp = knock * kKnockScale * dbToGain(knockDb + (hard - 0.5) * 9.0) * vRel * 0.25;
+        const double knockVel = pow(vRel, 2.2);
+        s.knockAmp = knock * kKnockScale * dbToGain(knockDb + (hard - 0.5) * 9.0) * knockVel * 0.25;
         s.knockMul = exp(-300.0 * kLn10Over20 * dt);
         s.knockRise = 0.0;
         s.knockRiseK = 1.0 - exp(-1.0 / (ramp(m, 40.0, 0.005, 96.0, 0.001) * fs));
         dice.seed(1009 + key * 131 + roundToInt(vel));
-        const double kHz = min(knockHz(m) * (0.85 + 0.3 * hard), 0.4 * fs);
+        const double kHz =
+            min(knockHz(m) * (0.85 + 0.3 * hard) * clamp(0.65 + 0.35 * vRel, 0.5, 1.1), 0.4 * fs);
         knockBand[v].bandpass(kHz, 0.55);
         knockBand[v].clear();
         const double thumpHz = 118.0;
@@ -1090,7 +1093,7 @@ struct Larch : Instrument {
         s.thumpC = thumpR * cos(twoPi * thumpHz * dt);
         s.thumpS = thumpR * sin(twoPi * thumpHz * dt);
         // (the thump's start, a quarter of the knock, is set as it rises)
-        s.thumpRe = knock * kKnockScale * dbToGain(knockDb - 18.0) * vRel * 0.25 *
+        s.thumpRe = knock * kKnockScale * dbToGain(knockDb - 18.0) * knockVel * 0.25 *
                     (m <= 72.0 ? 1.0 : ramp(m, 72.0, 1.0, 96.0, 0.3));
 
         // The wobble's own rates (0.18..0.45 Hz) and phases.

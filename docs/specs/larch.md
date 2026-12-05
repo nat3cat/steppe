@@ -89,12 +89,14 @@ above 0.45·fs are never made.
 - **Contact.** A raised-cosine rise of 4 ms (A0) to 0.8 ms (C8), ×(100/v)^0.3
   and ×(1.3 − 0.6·hammer).
 - **Knock.** Uniform noise through a band-pass (Q 0.55) centred 300 Hz (A0)
-  → 380 (A3) → 445 (A4) → 650 (A5) → 1030 (A6) → 2500 Hz (A7), rising in 5
-  ms (bass) to 1 ms (treble) and falling at 300 dB/s, plus a 118 Hz thump 18
+  → 380 (A3) → 445 (A4) → 650 (A5) → 1030 (A6) → 2500 Hz (A7) (softened
+  by `clamp(0.65 + 0.35·v/100, 0.5, 1.1)` with velocity), rising in 5 ms
+  (bass) to 1 ms (treble) and falling at 300 dB/s, plus a 118 Hz thump 18
   dB under it (fading above C5). Its level runs −10 dB (A0) → +3 (A4) → −7
-  (E5) → −6 (C6) → +4 dB (G#7) against the strike, scaled by 0.5 (−6 dB
-  overall trim), ×knock, ×v/100. It goes through the body filters, not the
-  strings'.
+  (E5) → −6 (C6) → +4 dB (G#7) against the strike, scaled by 0.75 (−2.5 dB
+  overall trim), ×knock, ×(v/100)^2.2 (steeper than the string's 1.6 so
+  soft playing stays clean while matching the measured strike at v = 100).
+  It goes through the body filters, not the strings'.
 - **Pan.** Coincident microphones: no time difference, only level. The
   direct sound's interaural level difference (the measured +5.2 dB in the
   bass to −3.9 dB in the treble) falls with a 15 ms time constant towards
