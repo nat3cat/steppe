@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The existing Linux equivalence contract, run with the native headless engine.
+// RT/offline equivalence through the bridges (shared and dedicated), run with
+// the native headless engine; the in-process contract is test_realtime.cpp's.
 #include <doctest/doctest.h>
 #include <algorithm>
 #include <cmath>
 #include "supple/engine/app.h"
-#include "supple/engine/bench_probe.h"
 #include "supple/engine/offline.h"
 #include "supple/engine/realtime.h"
 using namespace supple;
@@ -76,8 +76,6 @@ double maxDiff(const std::vector<float>& a, std::size_t aFrom, const std::vector
     return worst;
 }
 
-const EngineOptions kInCallback{.anticipative = false, .workers = 0};
-
 // Anticipative: drive a manual backend `cycles` times, letting the renderer
 // keep ahead (a device's callbacks would be paced by its clock).
 void runAhead(Engine& engine, DummyBackend& backend, std::int64_t cycles, std::uint32_t block) {
@@ -91,60 +89,6 @@ void runAhead(Engine& engine, DummyBackend& backend, std::int64_t cycles, std::u
 }
 
 }  // namespace
-TEST_CASE("native in-process engine output equals offline in both executors" *
-          doctest::description("rt")) {
-    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0},
-                                         EngineOptions{.workers = 1}, EngineOptions{.workers = 7}})
-        for (const char* extra : {static_cast<const char*>(nullptr), "com.suppleaudio.test.gain"}) {
-            INFO("anticipative " << options.anticipative << ", workers " << options.workers);
-            // Eight independent roots exercise every requested execution thread.
-            model::Session s = synthSession(-18.0, extra, 8);
-            model::EditTxn mode(s, 2);
-            auto project = mode.project();
-            project.setConsole9(true);
-            project.seed = 24681357;
-            mode.setProject(project);
-            s = mode.commit().value();
-            auto pool = makePool();
-            auto offline = renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0}).value();
-
-            auto rtPool = makePool();
-            MediaCache media;
-            DummyBackend backend(
-                {.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 * 2 + 4096});
-            BenchProbe probe(10000);
-            probe.recording = true;
-            auto measuredOptions = options;
-            measuredOptions.benchProbe = &probe;
-            Engine engine(rtPool, media, measuredOptions);
-            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
-            REQUIRE(engine.load(s));
-            engine.play();
-            if (options.anticipative)
-                runAhead(engine, backend, (48000 * 2 + 4096) / 128, 128);
-            else
-                backend.run((48000 * 2 + 4096) / 128);
-            CHECK(engine.anticipationMisses() == 0);
-            engine.stop();
-            CHECK(probe.renderJob.dropped == 0);
-            if (options.anticipative) {
-                CHECK_FALSE(probe.renderJob.samples().empty());
-                CHECK(probe.aheadObservations > 0);
-                CHECK(probe.aheadLowWater >= 0);
-            } else {
-                CHECK(probe.renderJob.samples().empty());
-                CHECK(probe.aheadObservations == 0);
-            }
-            const std::uint32_t L = engine.outputLatency();
-            CHECK(L == (extra ? 64u : 0u));
-            CHECK(engine.processErrors() == 0);
-            const auto& cap = backend.capture();
-            // The live output lags by the plan's latency; after that it is the offline render.
-            CHECK(maxDiff(cap.channels[0], L, offline.audio.channels[0], 96000) == 0.0);
-            CHECK(maxDiff(cap.channels[1], L, offline.audio.channels[1], 96000) == 0.0);
-        }
-}
-
 TEST_CASE("native isolated engine output equals offline through shared and dedicated bridges") {
     host::setBridgeExecutable(BRIDGE_PATH);
     for (const auto isolation : {model::Isolation::SharedBridge, model::Isolation::Dedicated}) {
