@@ -130,7 +130,7 @@ bool Engine::loadScalarRate(const model::Session& session, const std::filesystem
     // A rate-enabled plan glides through exactly 1.0 like any other value (a
     // MIDI knob's centre lands there), on the converters it was compiled with.
     // A preserve-pitch plan compiled at exactly 1.0 reads its sources as tape
-    // (exact at unity, plan.cpp): leaving 1.0 needs the stretch converter, so
+    // (exact at unity, plan_compile.cpp): leaving 1.0 needs the stretch converter, so
     // that prepares a plan, as leaving the unity bypass does.
     if (value != 1 && p->masterPlayrate.preservePitch && p->masterPlayrate.rate == 1 &&
         p->timelines[0]->points().empty() && !p->syncRate)

@@ -1959,7 +1959,7 @@ void addRetiring(Plan& to, const Plan& from);
 // A frozen node's print, written over its sum: crossfaded in from a
 // retiring player while the switch fade runs (`pos`: the block's sample).
 void retiringIntoPrint(const Plan& p, Node& n, std::int64_t pos, std::uint32_t frames) SUPPLE_RT;
-// One stage's modulation events for a block (ADR-0096, plan.cpp): after its
+// One stage's modulation events for a block (ADR-0096, plan_process.cpp): after its
 // automation, at each point of the absolute grid; `origin` is the plan's
 // first sample. Exposed for tests.
 void modulateStage(Plan& p, Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t origin,

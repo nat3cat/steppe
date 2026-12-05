@@ -85,7 +85,7 @@ TEST_CASE("a capture armed while a launched clip's note sounds commits it struck
     // tr_1's clip holds E3 (beats 4.5 to 5, song 108000 to 120000), the
     // commit's MIDI piece starts at the capture's start, inside the note,
     // and the arrangement strikes a note held into an item's start again
-    // there (plan.cpp's chase). So the note sounds through its rest, at the
+    // there (plan_compile.cpp's chase). So the note sounds through its rest, at the
     // level heard, but from a new attack; after it the commit meets the
     // standard, and armed in a rest it is exact (the case above). It is the
     // same at rate 1 and under a rate.

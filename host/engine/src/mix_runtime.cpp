@@ -144,11 +144,11 @@ bool mixOnly(const model::Session& a, const model::Session& b,
                 return x == y;
             }
             // Only sends between strips are plan edges; a level of exactly 0 dB
-            // (with nothing else set) is summed without an encoder (plan.cpp).
+            // (with nothing else set) is summed without an encoder (plan_compile.cpp).
             if (!x.from.track || !(x.to.track || x.to.fx)) return false;
             if ((x.volumeDb != 0) != (y.volumeDb != 0)) return false;
             // A mute decides a send's encoding unless something else encodes
-            // it anyway (plan.cpp, Edge::encode): only then is it a value.
+            // it anyway (plan_compile.cpp, Edge::encode): only then is it a value.
             const auto encoded = [](const model::Route& r) {
                 return r.tap != model::Tap::PostFader || r.volumeDb != 0 || r.pan.percent ||
                        r.mono || r.phaseInvert;

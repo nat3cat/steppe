@@ -354,7 +354,7 @@ until it is released.
   edge into the track that holds the take's item or clip.
   - **Order.** `model::modulationTargetNode`, and with it `topoOrder`, maps
     a take FX to that track. The solve's induction needs the node indices
-    in topological order with every modulation edge counted (plan.cpp, the
+    in topological order with every modulation edge counted (plan_prepare.cpp, the
     forward and reverse passes).
   - **`ModEdge`.** It names its chain (`takeChain`, an index into
     `Node::takeChains`, found by the take's id) and the stage in it
@@ -3786,9 +3786,12 @@ harness. See the tooling README for schemas, limits and invocation details.
 
 ## Implementation notes (2026-09-26)
 
-- **Code layout:** `host/engine/src/plan.{h,cpp}` is the shared compiled plan
-  (compile on the main thread, prepare = activation/latency/buffers/events,
-  `processBlock` and `locate` on the audio thread); `offline.cpp` drives it
+- **Code layout:** `host/engine/src/plan.h` is the shared compiled plan
+  (compile on the main thread in `plan_compile.cpp`, prepare =
+  activation/latency/buffers/events in `plan_prepare.cpp`, `processBlock` on
+  the audio thread in `plan_process.cpp`, and `locate`, carrying state into a
+  new plan and mix publication in `plan.cpp`; `plan_internal.h` declares what
+  they share); `offline.cpp` drives it
   for `renderOffline`, `realtime.cpp` for the `Engine` (its dummy backend,
   renderer thread, metronome and recording control in `realtime_dummy.cpp`,
   `realtime_renderer.cpp`, `realtime_metronome.cpp` and

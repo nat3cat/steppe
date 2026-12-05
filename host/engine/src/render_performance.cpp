@@ -31,7 +31,7 @@ schema::Schema<LauncherSelector> launcherSchema() {
         .build();
 }
 
-// The master playrate as an offline render plays it (plan.cpp's rule, with
+// The master playrate as an offline render plays it (plan_compile.cpp's rule, with
 // no sync chase offline).
 bool rateEnabled(const model::Session& s) {
     return s.project->playrate.rate != 1 || model::activePlayrateEnvelope(s).has_value();
