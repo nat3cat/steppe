@@ -320,6 +320,7 @@ if(SUPPLE_BUILD_PLUGINS)
   supple_add_stock_script(alder Alder com.suppleaudio.alder)
   supple_add_stock_script(rowan Rowan com.suppleaudio.rowan)
   supple_add_stock_script(larch Larch com.suppleaudio.larch)
+  supple_add_stock_script(spruce Spruce com.suppleaudio.spruce)
   if(SUPPLE_BUILD_TESTS)
     # Pollard plays its pads with Coppice's engine, kept in both scripts.
     add_test(NAME plugin.pollard.engine-copy

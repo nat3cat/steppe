@@ -34,11 +34,13 @@ ADR-0047, in its script's `Info` and its `product.cmake`).
 | `alder` (`plugins/alder`) | Alder | `com.suppleaudio.alder` | `VKOu` (the player's for the id) | `Aldr` | instrument, synthesizer |
 | `rowan` (`plugins/rowan`) | Rowan | `com.suppleaudio.rowan` | `mELg` (the player's for the id) | `Rown` | instrument, synthesizer |
 | `larch` (`plugins/larch`) | Larch | `com.suppleaudio.larch` | `tusy` (the player's for the id) | `Lrch` | instrument, synthesizer |
+| `spruce` (`plugins/spruce`) | Spruce | `com.suppleaudio.spruce` | `pbno` (the player's for the id) | `Sprc` | instrument, synthesizer |
 
-Marram, Coppice, Pollard, Drumlin, Alder, Rowan and Larch are instruments;
-their specs, implementation notes included, are `docs/specs/marram.md`,
-`docs/specs/coppice.md`, `docs/specs/pollard.md`, `docs/specs/drumlin.md`,
-`docs/specs/alder.md`, `docs/specs/rowan.md` and `docs/specs/larch.md`.
+Marram, Coppice, Pollard, Drumlin, Alder, Rowan, Larch and Spruce are
+instruments; their specs, implementation notes included, are
+`docs/specs/marram.md`, `docs/specs/coppice.md`, `docs/specs/pollard.md`,
+`docs/specs/drumlin.md`, `docs/specs/alder.md`, `docs/specs/rowan.md`,
+`docs/specs/larch.md` and `docs/specs/spruce.md`.
 
 ## 1. The shape every effect shares
 

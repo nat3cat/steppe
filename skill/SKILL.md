@@ -105,6 +105,7 @@ tool (or as `args` through `exec`).
 | An electric piano: a 73-key stage tine piano synthesized, bark, bell, preamp, mono-safe stereo double, per-note or cabinet vibrato (Alder) | `guides/alder.md` |
 | An electric bass: a dual-pickup bass synthesized, finger-to-thumb pluck, clank, growl, palm mute, split stereo, tube drive and cabinet (Rowan) | `guides/rowan.md` |
 | An acoustic piano: an antique honky-tonk saloon upright synthesized, 88 keys, beating unisons, hammer and knock, sympathetic ring, saloon or parlor room, wobble (Larch) | `guides/larch.md` |
+| A concert grand piano: a modern concert grand synthesized, 88 keys, sixteen strike strengths, felt hammers, stretched tuning, duplex shimmer and sympathetic harp, lid, spaced stereo pair, studio, hall or close room (Spruce) | `guides/spruce.md` |
 | Corrective mixing (levels, rumble, masking, loudness targets) and automation | `guides/mixing.md` |
 | Compressing (six characters, upward too), external-key ducking, catching peaks (Sundew/compressor) | `guides/comp.md` |
 | Limiting the master to a true-peak ceiling, loudness targets (LUFS), level-matched comparison (Treeline/limiter) | `guides/limiter.md` |

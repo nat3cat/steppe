@@ -79,6 +79,8 @@ CASES = {
                                 normalized(0, -48, 12), normalized(-12, -48, 12), "gain"),
     "com.suppleaudio.larch": Case("Larch", True, "Volume",
                                 normalized(0, -48, 12), normalized(-12, -48, 12), "gain"),
+    "com.suppleaudio.spruce": Case("Spruce", True, "Volume",
+                                 normalized(0, -48, 12), normalized(-12, -48, 12), "gain"),
 }
 
 

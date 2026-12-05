@@ -33,6 +33,7 @@ player, and every check the other stock plugins have.
 | `alder` | Alder, the electric piano (`docs/specs/alder.md`) | `com.suppleaudio.alder` |
 | `rowan` | Rowan, the electric bass (`docs/specs/rowan.md`) | `com.suppleaudio.rowan` |
 | `larch` | Larch, the antique upright piano (`docs/specs/larch.md`) | `com.suppleaudio.larch` |
+| `spruce` | Spruce, the modern concert grand piano (`docs/specs/spruce.md`) | `com.suppleaudio.spruce` |
 
 ## Files
 
@@ -83,4 +84,4 @@ player, and every check the other stock plugins have.
    in `docs/specs/stock-effects.md`.
 
 A new synthesized instrument fitted to recordings (Alder, Rowan, Larch,
-Drumlin) follows `FITTING.md`.
+Spruce, Drumlin) follows `FITTING.md`.

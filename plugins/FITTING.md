@@ -2,8 +2,9 @@
 
 How Steppe builds a stock instrument that is synthesized from physics and
 fitted to reference recordings: Alder (`docs/specs/alder.md`), Rowan
-(`docs/specs/rowan.md`), Larch (`docs/specs/larch.md`) and Drumlin
-(`docs/specs/drumlin.md`, `drumlin/fit/README.md`). It is the playbook for
+(`docs/specs/rowan.md`), Larch (`docs/specs/larch.md`), Spruce
+(`docs/specs/spruce.md`) and Drumlin (`docs/specs/drumlin.md`,
+`drumlin/fit/README.md`). It is the playbook for
 the next one. `AGENTS.md` (root and `plugins/`) and `README.md` here still
 apply; this file adds the method.
 
@@ -98,6 +99,7 @@ fastest of 5), worst block in ms:
 | Alder | 0.107 | 0.141 | 0.128 | 0.228 | 0.211 | 0.213 |
 | Rowan | 0.352 | 0.453 | 0.320 | 0.858 | 0.430 | 0.178 |
 | Larch | 0.272 | 0.404 | 0.323 | 0.598 | 0.542 | 0.594 |
+| Spruce | 0.289 | 0.432 | 0.284 | 0.538 | 0.513 | 0.638 |
 
 (Rowan's `pedal16`, sixteen notes on four strings, is not a bass's
 playing; its budget is the chord's.)

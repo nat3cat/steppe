@@ -18,8 +18,9 @@ phaser), Umber (`umber`, the tape machine), Sedge (`sedge`, the
 tuner), Gain (`gain`, a level change), Hornbeam (`hornbeam`, the guitar
 amp and cabinet), Coppice (`coppice`, the sampler), Pollard (`pollard`,
 the drum sampler), Drumlin (`drumlin`, the drum machine), Alder (`alder`,
-the electric piano), Rowan (`rowan`, the electric bass) and Larch (`larch`,
-the antique upright piano). Orrery, the hand-written synthesizer
+the electric piano), Rowan (`rowan`, the electric bass), Larch (`larch`,
+the antique upright piano) and Spruce (`spruce`, the modern concert grand
+piano). Orrery, the hand-written synthesizer
 Marram replaced, was removed on 2026-10-21; git history has it.
 
 `common/` holds the shared semantic-parameters extension
@@ -102,7 +103,7 @@ copies.
 DSP and patch contracts: `docs/specs/stock-effects.md` (the effects) and
 `docs/specs/marram.md` (the synthesizer). `FITTING.md` is how a synthesized
 instrument is fitted to reference recordings (Alder, Rowan, Larch,
-Drumlin): measurement, engine and CPU budget, the build phases, and the
+Spruce, Drumlin): measurement, engine and CPU budget, the build phases, and the
 checks. The agent
 guides in `skill/guides/<id>.md` describe each plugin's patches for agents;
 update them when a patch format or a parameter's meaning changes.
