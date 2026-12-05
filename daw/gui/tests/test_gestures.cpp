@@ -3,7 +3,7 @@
 // The arrange view's editing gestures (P5.6), driven like a user: pointer
 // events through the root; the model read back; one history entry each.
 #include <doctest/doctest.h>
-#include "offscreen.h"
+#include "gui_fixture.h"
 #include "test_support.h"
 
 #include <filesystem>
@@ -41,14 +41,8 @@ namespace {
 
 const cmd::Origin kUi{cmd::Origin::Type::Ui, "gui", {}};
 
-struct Fixture {
+struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::filesystem::path dir;
-    std::unique_ptr<gui::Platform> platform;
-    std::unique_ptr<gui::Window> window;
-    gui::Fonts fonts;
-    std::unique_ptr<engine::EngineApp> app;
-    cmd::Registry registry;
-    std::unique_ptr<cmd::Dispatcher> dispatcher;
     std::unique_ptr<peaks::PeakService> peaks;
     std::unique_ptr<ui::Root> root;
     views::ArrangeView* view = nullptr;
@@ -61,25 +55,12 @@ struct Fixture {
               ("supple-gesture-test-" + std::to_string(testProcessId()));
         std::filesystem::remove_all(dir);
         std::filesystem::create_directories(dir);
-        auto p = gui::Platform::start(gui::Platform::Driver::Offscreen);
-        if (!gui::test::offscreenStarted(p)) return;
-        platform = std::move(*p);
-        auto w = gui::Window::open(*platform, {"gesture-test", 1100, 600, true});
-        if (!gui::test::offscreenStarted(w)) return;
-        window = std::move(*w);
-        auto f = gui::loadFonts(window->vg(), SUPPLE_GUI_FONTS_DIR);
-        if (!gui::test::offscreenStarted(f)) return;
-        fonts = *f;
+        if (!openWindow("gesture-test", 1100, 600)) return;
         engine::AppOptions options;
         options.workdir = dir;
         options.jobFinishedHook = std::move(jobFinished);
         options.pluginPath = {std::filesystem::path(SUPPLE_CLAP_DIR)};  // the stock plugins only
-        auto a = engine::EngineApp::create(options);
-        REQUIRE(a);
-        app = std::move(*a);
-        engine::registerEngineCommands(registry);
-        dispatcher = std::make_unique<cmd::Dispatcher>(registry, *app);
-        app->attachCommands(*dispatcher);
+        startEngine(std::move(options), gui::test::Attach::Yes);
         gui::test::linkGeneratedMedia(app->mediaDir());
         REQUIRE(gui::generateSession(*dispatcher, app->mediaDir(), 6));
         peaks = std::make_unique<peaks::PeakService>(dir / "cache", [](std::function<void()>) {});

@@ -22,7 +22,7 @@
 #include <thread>
 #include <tuple>
 #include <vector>
-#include "offscreen.h"
+#include "gui_fixture.h"
 #include "supple/base/files.h"
 #include "supple/views/item_body.h"
 #include "supple/views/launcher.h"
@@ -64,23 +64,9 @@ namespace {
 constexpr std::chrono::steady_clock::time_point kPass{std::chrono::hours(1)};
 
 // One offscreen window shared by the tests (GL contexts are not free).
-struct Gl {
-    std::unique_ptr<gui::Platform> platform;
-    std::unique_ptr<gui::Window> window;
-    gui::Fonts fonts;
+struct Gl : gui::test::OffscreenWindow {
     bool ok = false;
-    Gl() {
-        auto p = gui::Platform::start(gui::Platform::Driver::Offscreen);
-        if (!gui::test::offscreenStarted(p)) return;
-        platform = std::move(*p);
-        auto w = gui::Window::open(*platform, {"arrange-test", 1000, 560, true});
-        if (!gui::test::offscreenStarted(w)) return;
-        window = std::move(*w);
-        auto f = gui::loadFonts(window->vg(), SUPPLE_GUI_FONTS_DIR);
-        if (!gui::test::offscreenStarted(f)) return;
-        fonts = *f;
-        ok = true;
-    }
+    Gl() { ok = openWindow("arrange-test", 1000, 560); }
 };
 
 Gl& gl() {

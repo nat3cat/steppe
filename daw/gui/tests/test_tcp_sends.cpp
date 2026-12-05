@@ -3,6 +3,7 @@
 // Output gestures through the shell, Root pointer capture and the real bus.
 #include <SDL3/SDL_keycode.h>
 #include <doctest/doctest.h>
+#include "gui_fixture.h"
 #include "test_support.h"
 
 #include <algorithm>
@@ -24,13 +25,8 @@ namespace {
 const cmd::Origin kSendUi{cmd::Origin::Type::Ui, "gui", {}};
 using Pointer = ui::PointerEvent::Type;
 
-struct SendsFixture {
+struct SendsFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::filesystem::path dir;
-    std::unique_ptr<gui::Platform> platform;
-    std::unique_ptr<gui::Window> window;
-    std::unique_ptr<engine::EngineApp> app;
-    cmd::Registry registry;
-    std::unique_ptr<cmd::Dispatcher> dispatcher;
     gui::UiState state;
     gui::MeterFeed meters;
     std::unique_ptr<gui::AppActions> actions;
@@ -45,28 +41,16 @@ struct SendsFixture {
         dir = std::filesystem::path(SUPPLE_SKILL_DIR).parent_path() / "build" / "p5-sends" /
               ("fixture-" + std::to_string(testProcessId()));
         std::filesystem::create_directories(dir);
-        auto p = gui::Platform::start(gui::Platform::Driver::Offscreen);
-        REQUIRE(p);
-        platform = std::move(*p);
-        auto w = gui::Window::open(*platform, {"send-test", 1100, 600, true});
-        REQUIRE(w);
-        window = std::move(*w);
-        auto fonts = gui::loadFonts(window->vg(), SUPPLE_GUI_FONTS_DIR);
-        REQUIRE(fonts);
+        REQUIRE(openWindow("send-test", 1100, 600));
         engine::AppOptions options;
         options.workdir = dir;
-        auto engineApp = engine::EngineApp::create(options);
-        REQUIRE(engineApp);
-        app = std::move(*engineApp);
-        engine::registerEngineCommands(registry);
-        dispatcher = std::make_unique<cmd::Dispatcher>(registry, *app);
-        app->attachCommands(*dispatcher);
+        startEngine(std::move(options), gui::test::Attach::Yes);
         a = add(busses ? "buss" : "channel", "A");
         b = add("buss", "B");
         actions = std::make_unique<gui::AppActions>(registry, *dispatcher, *app, state,
                                                     dir / "keys.json");
         peaks = std::make_unique<peaks::PeakService>(dir / "cache", [](std::function<void()>) {});
-        root = std::make_unique<ui::Root>(*window, *fonts, ui::Theme::dark());
+        root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         shell = std::make_unique<gui::Shell>(*app, *dispatcher, state, "", *peaks, meters);
         shell->onError = [this](const std::string& error) { errors.push_back(error); };
         shell->onRouting = [this](model::Id track, const ui::Rect& anchor) {

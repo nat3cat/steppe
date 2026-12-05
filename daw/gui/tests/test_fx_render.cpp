@@ -8,7 +8,7 @@
 #include <doctest/doctest.h>
 #include <stb_image.h>
 #include "generated_media.h"
-#include "offscreen.h"
+#include "gui_fixture.h"
 #include "product_fixture.h"
 
 #include <algorithm>
@@ -56,14 +56,8 @@ namespace {
 
 const cmd::Origin kTestOrigin{cmd::Origin::Type::Test, "fx-render-test", {}};
 
-struct Fixture {
+struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::filesystem::path dir, configDir;
-    std::unique_ptr<gui::Platform> platform;
-    std::unique_ptr<gui::Window> window;
-    gui::Fonts fonts;
-    std::unique_ptr<engine::EngineApp> app;
-    cmd::Registry registry;
-    std::unique_ptr<cmd::Dispatcher> dispatcher;
     gui::UiState ui;
     std::unique_ptr<ui::Root> root;
     std::unique_ptr<gui::AppActions> actions;
@@ -84,15 +78,7 @@ struct Fixture {
         configDir = dir / "config";
         std::filesystem::create_directories(configDir);
         testConfigHome(configDir);
-        auto p = gui::Platform::start(gui::Platform::Driver::Offscreen);
-        if (!gui::test::offscreenStarted(p)) return;
-        platform = std::move(*p);
-        auto w = gui::Window::open(*platform, {"fx-render-test", 1100, 740, true});
-        if (!gui::test::offscreenStarted(w)) return;
-        window = std::move(*w);
-        auto f = gui::loadFonts(window->vg(), SUPPLE_GUI_FONTS_DIR);
-        if (!gui::test::offscreenStarted(f)) return;
-        fonts = *f;
+        if (!openWindow("fx-render-test", 1100, 740)) return;
         engine::AppOptions options;
         options.workdir = dir;
         options.chainDir = dir / "chains";
@@ -100,13 +86,8 @@ struct Fixture {
         options.pluginPath = {std::filesystem::path(SUPPLE_CLAP_DIR)};
         if (fixtures) options.pluginPath.push_back(FIXTURE_CLAP_PATH);
         options.identity = host::HostIdentity{gui::test::name(), "Supple Audio", "", "0"};
-        auto a = engine::EngineApp::create(options);
-        REQUIRE(a);
-        app = std::move(*a);
-        engine::registerEngineCommands(registry);
-        gui::registerGuiCommands(registry, ui);
-        dispatcher = std::make_unique<cmd::Dispatcher>(registry, *app);
-        app->attachCommands(*dispatcher);
+        startEngine(std::move(options), gui::test::Attach::Yes,
+                    [this](cmd::Registry& r) { gui::registerGuiCommands(r, ui); });
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         actions = std::make_unique<gui::AppActions>(
             registry, *dispatcher, *app, ui, actions::Keymap::defaultFile(gui::test::slug()));

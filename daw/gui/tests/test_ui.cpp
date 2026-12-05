@@ -17,7 +17,7 @@
 #include <utility>
 #include <vector>
 
-#include "offscreen.h"
+#include "gui_fixture.h"
 #include "supple/gui/png.h"
 #include "supple/json/parse.h"
 #include "supple/ui/controls.h"
@@ -38,23 +38,9 @@ using namespace supple::ui;
 namespace {
 
 // One offscreen window shared by the tests (GL contexts are not free).
-struct Fixture {
-    std::unique_ptr<gui::Platform> platform;
-    std::unique_ptr<gui::Window> window;
-    gui::Fonts fonts;
+struct Fixture : gui::test::OffscreenWindow {
     bool ok = false;
-    Fixture() {
-        auto p = gui::Platform::start(gui::Platform::Driver::Offscreen);
-        if (!gui::test::offscreenStarted(p)) return;
-        platform = std::move(*p);
-        auto w = gui::Window::open(*platform, {"ui-test", 320, 200, true});
-        if (!gui::test::offscreenStarted(w)) return;
-        window = std::move(*w);
-        auto f = gui::loadFonts(window->vg(), SUPPLE_GUI_FONTS_DIR);
-        if (!gui::test::offscreenStarted(f)) return;
-        fonts = *f;
-        ok = true;
-    }
+    Fixture() { ok = openWindow("ui-test", 320, 200); }
 };
 
 Fixture& fixture() {

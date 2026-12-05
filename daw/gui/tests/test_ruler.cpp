@@ -3,6 +3,7 @@
 // Ruler edits driven through the same pointer, keymap and text paths as the app.
 #include <SDL3/SDL_keycode.h>
 #include <doctest/doctest.h>
+#include "gui_fixture.h"
 #include "test_support.h"
 
 #include <filesystem>
@@ -22,13 +23,8 @@ namespace {
 const cmd::Origin kRulerUi{cmd::Origin::Type::Ui, "gui", {}};
 using Pointer = ui::PointerEvent::Type;
 
-struct RulerFixture {
+struct RulerFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::filesystem::path dir;
-    std::unique_ptr<gui::Platform> platform;
-    std::unique_ptr<gui::Window> window;
-    std::unique_ptr<engine::EngineApp> app;
-    cmd::Registry registry;
-    std::unique_ptr<cmd::Dispatcher> dispatcher;
     gui::UiState state;
     std::unique_ptr<gui::AppActions> actions;
     std::unique_ptr<peaks::PeakService> peaks;
@@ -41,26 +37,14 @@ struct RulerFixture {
         dir = std::filesystem::temp_directory_path() /
               ("supple-ruler-test-" + std::to_string(testProcessId()));
         std::filesystem::create_directories(dir);
-        auto p = gui::Platform::start(gui::Platform::Driver::Offscreen);
-        REQUIRE(p);
-        platform = std::move(*p);
-        auto w = gui::Window::open(*platform, {"ruler-test", 1100, 600, true});
-        REQUIRE(w);
-        window = std::move(*w);
-        auto fonts = gui::loadFonts(window->vg(), SUPPLE_GUI_FONTS_DIR);
-        REQUIRE(fonts);
+        REQUIRE(openWindow("ruler-test", 1100, 600));
         engine::AppOptions options;
         options.workdir = dir;
-        auto a = engine::EngineApp::create(options);
-        REQUIRE(a);
-        app = std::move(*a);
-        engine::registerEngineCommands(registry);
-        dispatcher = std::make_unique<cmd::Dispatcher>(registry, *app);
-        app->attachCommands(*dispatcher);
+        startEngine(std::move(options), gui::test::Attach::Yes);
         actions = std::make_unique<gui::AppActions>(registry, *dispatcher, *app, state,
                                                     dir / "keys.json");
         peaks = std::make_unique<peaks::PeakService>(dir / "cache", [](std::function<void()>) {});
-        root = std::make_unique<ui::Root>(*window, *fonts, ui::Theme::dark());
+        root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         auto arrange = std::make_unique<views::ArrangeView>(
             *peaks, [](const model::MediaSource& s) { return std::filesystem::path(s.path); });
         view = arrange.get();

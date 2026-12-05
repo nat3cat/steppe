@@ -5,7 +5,7 @@
 // root's pointer path, with the session read back.
 #include <doctest/doctest.h>
 
-#include "offscreen.h"
+#include "gui_fixture.h"
 #include "product_fixture.h"
 #include "test_support.h"
 
@@ -150,14 +150,8 @@ std::shared_ptr<const rack::ModuleType> compiled(const char* source) {
     return rack::ModuleType::fromCode(code, rack::Origin::Library, source);
 }
 
-struct Fixture {
+struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::filesystem::path dir;
-    std::unique_ptr<gui::Platform> platform;
-    std::unique_ptr<gui::Window> window;
-    gui::Fonts fonts;
-    std::unique_ptr<engine::EngineApp> app;
-    cmd::Registry registry;
-    std::unique_ptr<cmd::Dispatcher> dispatcher;
     gui::UiState ui;
     std::unique_ptr<ui::Root> root;
     std::unique_ptr<gui::AppActions> actions;
@@ -169,29 +163,13 @@ struct Fixture {
                      std::vector<std::filesystem::path> plugins = {}, int width = 1100,
                      int height = 560,
                      const std::function<void(engine::AppOptions&)>& configure = {}) {
-        dir = std::filesystem::temp_directory_path() /
-              ("supple-rack-test-" + std::to_string(testProcessId()));
-        std::filesystem::remove_all(dir);
-        std::filesystem::create_directories(dir / "config");
-        testConfigHome(dir / "config");
-        auto p = gui::Platform::start(gui::Platform::Driver::Offscreen);
-        if (!gui::test::offscreenStarted(p)) return;
-        platform = std::move(*p);
-        auto w = gui::Window::open(*platform, {"rack-test", width, height, true});
-        if (!gui::test::offscreenStarted(w)) return;
-        window = std::move(*w);
-        auto f = gui::loadFonts(window->vg(), SUPPLE_GUI_FONTS_DIR);
-        if (!gui::test::offscreenStarted(f)) return;
-        fonts = *f;
+        dir = gui::test::freshConfigDir("rack");
+        if (!openWindow("rack-test", width, height)) return;
         engine::AppOptions options;
         options.workdir = dir;
         if (!plugins.empty()) options.pluginPath = std::move(plugins);
         if (configure) configure(options);
-        auto a = engine::EngineApp::create(options);
-        REQUIRE(a);
-        app = std::move(*a);
-        engine::registerEngineCommands(registry);
-        dispatcher = std::make_unique<cmd::Dispatcher>(registry, *app);
+        startEngine(std::move(options), gui::test::Attach::No);
         root = std::make_unique<ui::Root>(*window, fonts, std::move(theme));
         root->setContent(std::make_unique<ui::Node>("window"));
         actions = std::make_unique<gui::AppActions>(

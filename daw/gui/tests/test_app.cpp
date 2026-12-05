@@ -4,7 +4,7 @@
 // user would, asserting on the session through the bus (gui.md §10).
 #include <SDL3/SDL.h>
 #include <doctest/doctest.h>
-#include "offscreen.h"
+#include "gui_fixture.h"
 #include "product_fixture.h"
 
 #include <chrono>
@@ -147,14 +147,8 @@ TEST_CASE("GUI settings report filesystem lookup errors without throwing") {
 
 namespace {
 
-struct App {
+struct App : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::filesystem::path dir;
-    std::unique_ptr<gui::Platform> platform;
-    std::unique_ptr<gui::Window> window;
-    gui::Fonts fonts;
-    std::unique_ptr<engine::EngineApp> app;
-    cmd::Registry registry;
-    std::unique_ptr<cmd::Dispatcher> dispatcher;
     gui::UiState ui;
     std::unique_ptr<ui::Root> root;
     std::unique_ptr<gui::AppActions> actions;
@@ -170,26 +164,12 @@ struct App {
         (void)gui::help::removeExportTree(dir);
         std::filesystem::create_directories(dir / "config");
         testConfigHome(dir / "config");
-        auto p = gui::Platform::start(driver);
-        if (!gui::test::offscreenStarted(p)) return;
-        platform = std::move(*p);
-        auto w = gui::Window::open(
-            *platform, {"app-test", width, height, driver == gui::Platform::Driver::Offscreen});
-        if (!gui::test::offscreenStarted(w)) return;
-        window = std::move(*w);
-        auto f = gui::loadFonts(window->vg(), SUPPLE_GUI_FONTS_DIR);
-        if (!gui::test::offscreenStarted(f)) return;
-        fonts = *f;
+        if (!openWindow("app-test", width, height, driver)) return;
         engine::AppOptions options;
         options.workdir = dir;
         if (!scratch.empty()) options.scratchDir = dir / scratch;
-        auto a = engine::EngineApp::create(options);
-        REQUIRE(a);
-        app = std::move(*a);
-        engine::registerEngineCommands(registry);
-        gui::registerGuiCommands(registry, ui);
-        dispatcher = std::make_unique<cmd::Dispatcher>(registry, *app);
-        app->attachCommands(*dispatcher);
+        startEngine(std::move(options), gui::test::Attach::Yes,
+                    [this](cmd::Registry& r) { gui::registerGuiCommands(r, ui); });
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         actions = std::make_unique<gui::AppActions>(
             registry, *dispatcher, *app, ui, actions::Keymap::defaultFile(gui::test::slug()));

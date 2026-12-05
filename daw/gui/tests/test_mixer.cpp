@@ -6,7 +6,7 @@
 #include <SDL3/SDL_keycode.h>
 #include <doctest/doctest.h>
 #include <stb_image.h>
-#include "offscreen.h"
+#include "gui_fixture.h"
 #include "product_fixture.h"
 #include "test_support.h"
 
@@ -58,14 +58,8 @@ const cmd::Origin kTest{cmd::Origin::Type::Test, "mixer-test", {}};
 
 bool near(float a, float b) { return std::fabs(a - b) < 0.6f; }
 
-struct Fixture {
+struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::filesystem::path dir;
-    std::unique_ptr<gui::Platform> platform;
-    std::unique_ptr<gui::Window> window;
-    gui::Fonts fonts;
-    std::unique_ptr<engine::EngineApp> app;
-    cmd::Registry registry;
-    std::unique_ptr<cmd::Dispatcher> dispatcher;
     gui::UiState ui;
     std::unique_ptr<ui::Root> root;
     std::unique_ptr<gui::AppActions> actions;
@@ -76,29 +70,13 @@ struct Fixture {
     bool ok = false;
 
     Fixture(std::shared_ptr<engine::RuntimeProtectionOps> operations = {}) {
-        dir = std::filesystem::temp_directory_path() /
-              ("supple-mixer-test-" + std::to_string(testProcessId()));
-        std::filesystem::remove_all(dir);
-        std::filesystem::create_directories(dir / "config");
-        testConfigHome(dir / "config");
-        auto p = gui::Platform::start(gui::Platform::Driver::Offscreen);
-        if (!gui::test::offscreenStarted(p)) return;
-        platform = std::move(*p);
-        auto w = gui::Window::open(*platform, {"mixer-test", 1400, 900, true});
-        if (!gui::test::offscreenStarted(w)) return;
-        window = std::move(*w);
-        auto f = gui::loadFonts(window->vg(), SUPPLE_GUI_FONTS_DIR);
-        if (!gui::test::offscreenStarted(f)) return;
-        fonts = *f;
+        dir = gui::test::freshConfigDir("mixer");
+        if (!openWindow("mixer-test", 1400, 900)) return;
         engine::AppOptions options;
         options.workdir = dir;
         options.runtimeProtectionOps = std::move(operations);
         options.pluginPath = {std::filesystem::path(SUPPLE_CLAP_DIR)};
-        auto a = engine::EngineApp::create(options);
-        REQUIRE(a);
-        app = std::move(*a);
-        engine::registerEngineCommands(registry);
-        dispatcher = std::make_unique<cmd::Dispatcher>(registry, *app);
+        startEngine(std::move(options), gui::test::Attach::No);
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         actions = std::make_unique<gui::AppActions>(
             registry, *dispatcher, *app, ui, actions::Keymap::defaultFile(gui::test::slug()));
