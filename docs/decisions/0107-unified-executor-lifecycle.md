@@ -1,0 +1,254 @@
+# ADR-0107: One executor lifecycle, typed executors, Engine state by thread
+
+**Status:** Proposed, 2026-12-05, for review. Nothing here is implemented
+yet; today's behaviour is pinned by characterization tests in
+`host/engine/tests/test_realtime_threaded.cpp`. Builds on ADR-0012
+(anticipation), ADR-0014 (live nodes, the split plan), ADR-0024 (live
+helpers), ADR-0028 (renderer waits) and ADR-0097 (epoch leaves, heard ends).
+Contracts: `docs/specs/engine.md` §1.6 and "Anticipative engine".
+
+## Context
+
+`Engine` (`host/engine/include/supple/engine/realtime.h`) runs a plan
+through one of three executors, all inside the one class:
+
+| Executor | Thread | Code | Plan, owned instances, position |
+|---|---|---|---|
+| In-callback (`anticipative = false`) | device callback (+ live helpers) | `cycleBody` in `realtime.cpp` | `plan_`, `processing_`, `pos_`, `playing_` |
+| Renderer (anticipative) | `audio-render` (+ background `Workers`) | `rendererLoop`, `relocate`, `adoptRendererSources`, `publishRendererPlan` in `realtime_renderer.cpp` | `plan_`, `processing_`, `pos_`, `playing_` |
+| Live region (anticipative, split plans) | device callback (+ live helpers) | `anticipativeCycle`, `adoptLive`, `liveRender`, `pullAhead` in `realtime.cpp` | `livePlan_`, `liveProcessing_`, `livePos_`, `liveStream_` |
+
+Each executor does the same three things: **adopt** a new plan, **leave an
+epoch** (a seek, a pause, a loop change: `epoch_` moves) and **start or
+stop** the transport. Each has its own copy of all three, written at
+different times, with the steps in different orders:
+
+**Adoption.**
+- In-callback (`cycleBody`, `realtime.cpp:2062`): `carryLiveNotes` →
+  `carryRateSources(-1)` → `carryMix(-1)` → `ackReturns(-1)` →
+  `adoptRackModules` → `adoptShare` → swap → `locate(…, false)` →
+  `stoppedGen_`.
+- Renderer (`realtime_renderer.cpp:215–263`, called at `:348–354`):
+  `carryRateSources(0)` → `carryMix(0)` (+ `carryMix(1, 0)` when
+  continuable) → `adoptRackModules` → `adoptShare` (handing the live share
+  over unreset) → swap → *relocate if the epoch moved* → `locateClass(…,
+  false, false)` → `ackReturns(-1, renderer)` → `planHandoffs_.push` →
+  `stoppedGen_`, `handPlan_`.
+- Live (`adoptLive`, `realtime.cpp:2409`, from `anticipativeCycle:2516`):
+  `ackClassMoves` → `carryRateSources(1)` → `carryLiveNotes(true)` →
+  `carryMix(1)` → `adoptRackModules` → `adoptShare` → swap →
+  `locateClass(…, true, false)` now or deferred to `liveRender`,
+  `restartJoined` per joined node → `callbackGen_` → `ackReturns(1)`.
+
+**Epoch leave.**
+- In-callback (`realtime.cpp:2079–2165`): relocate first (`locate` of every
+  node + `resetOwned`), then the start/stop transition, then the leave:
+  `leaveLaunchEpoch(3, judge)` → `noteHeardEnd` → `launchLeft*_[1]` →
+  `takeBackNodes(-1)` (on the plan already relocated) → `markLeft(3)` →
+  publish `rtEpoch_`, `rtStream_ = 0`, `rtPos_`, `rtPosEpoch_`.
+- Live (`anticipativeCycle:2459–2480`): the leave first
+  (`leaveLaunchEpoch(2, judge)` … `markLeft(2)`), publish `rtEpoch_`,
+  `rtEpochSeen_`; relocation deferred to `liveRender:2570` once the renderer
+  has placed the epoch (`locateClass(…, true, !liveEntered_)` +
+  `resetOwned(liveProcessing_)`).
+- Renderer (`relocate`, `realtime_renderer.cpp:22–129`): a bounded wait for
+  the callback to enter the epoch (a pause always, `:67–78`; a seek only with
+  launch undos, `:44–55`), the leave without a verdict
+  (`leaveLaunchEpoch(1)` … `markLeft(1)`, or pending until `settleLeave`),
+  then `locateClass(…, false)` + `resetOwned`, then publish `epochDone_`;
+  the start/stop transition follows in `rendererLoop:362`.
+
+**Values without types.** The executor travels as bare integers: a "live
+class" `int` of `-1` (in-callback: every node), `0` (renderer), `1` (live)
+in ten declarations and their definitions (`plan.h`: `prepareRateWindow`,
+`wrapTo`, `carryRateSources`, `carryMix`, `syncMix`, …; `Engine::ackReturns`,
+`settleLeave`, `takeBackNodes`, `launchesAt`), and a `std::uint8_t` mask of
+`1` (renderer), `2` (live), `3` (in-callback: both) in `leaveLaunchEpoch`,
+`markLeft` and `LaunchSlot::{left, done, required}`. Two-sided arrays are
+indexed `[0]` renderer, `[1]` callback (`launchLeftEpoch_`,
+`launchLeftEnd_`, `launchHorizon_`, `launchLastEpoch_`, …), three-sided ones
+by path. A wrong literal compiles.
+
+**State without owners.** `Engine` has about 240 data members in one flat
+private section. Ownership is in comments, where there is one, and for five
+members it flips with the mode: `plan_`, `processing_`, `playing_`, `pos_`
+and `seekSeen_` are the callback's in-callback and the renderer's when
+anticipative (`realtime.h:1890–1903`, `:1298`); `xportSeen_` is used
+in-callback only. A reader cannot tell from a declaration which thread may
+touch a member or by which protocol.
+
+### Findings (2026-12-05)
+
+Pinned by `test_realtime_threaded.cpp` (threaded dummy device, every
+executor, no wall-clock pass/fail):
+
+- **F1, play start: same intent, different mechanism.** In-callback
+  (`realtime.cpp:2108–2120`) re-locates the non-live nodes, resets every
+  *processing* instance on them and clears their stages' voices; the
+  renderer (`realtime_renderer.cpp:366–370`) re-locates and calls
+  `resetOwned` (`realtime.cpp:1644`), which resets every instance it *owns*
+  and also zeroes `held`, `liveHeld` and take `held` for owned note targets.
+  The plug-in sets are equal (in-callback is the only executor; the
+  renderer owns exactly the non-live nodes' instances), the live region
+  resets nothing at a play start on both engines, and both clear held notes
+  through `locateClass` → `locateNode` (`plan.cpp:145`, `:153`). The one
+  difference: on a node with a release pending (`releaseHeld`, set by a loop
+  wrap not yet processed) `locateNode` skips the clear, the in-callback path
+  leaves `held` set until its next block consumes the release
+  (`plan_process.cpp:1604–1613`), the renderer zeroes it at once. No audible
+  consequence found (voices cleared, instance reset in both). Both paths
+  were added together in `fb1eb8cc` (2026-10-06), the in-callback one
+  commented "starts over, as in the renderer", and ADR-0014's 2026-10-06
+  note describes one behaviour. **Verdict: intended to be identical; the
+  divergence is accidental, in mechanism only.** Behaviour unchanged here.
+- **F2, pause: the renderer resets twice.** A pause is a new epoch and a
+  stop. In-callback resets once (`restarted`, `realtime.cpp:2079–2107`,
+  round 217: the second reset was a second round trip to each bridged
+  plug-in); the live region once (`liveRender`). The renderer resets in
+  `relocate` (`realtime_renderer.cpp:119`) and again in the stop transition
+  (`:364`). Accidental; the test records 2 for the renderer today.
+- **F3, missed wakes are invisible.** Both bounded waits in `relocate` end
+  at a timeout (1 s stopped, half the render-ahead span playing) as well as
+  at the callback's wake, and the result is correct either way when the
+  callback is not running. A missed wake costs time, never a wrong result,
+  so no test can see it without a clock.
+- **F4, live strips run on through a pre-roll.** After a seek or a play
+  start a split plan's live region processes its nodes, unheard, while time
+  holds for the pre-roll (`liveRender`, "the monitored input is heard"), and
+  live strips process while stopped on both engines. Their state (Console 9
+  noise, plug-in idle processing) is then ahead of an offline render from the
+  epoch's start. As designed; it limits offline equality after a relocation
+  to sessions whose live strips are silent and noise-free (the tests use
+  Console 9 only without live strips). Out of scope here.
+- No data race or deadlock found under ThreadSanitizer in adoption, seek,
+  pause, restart or a renderer that genuinely falls behind.
+
+## Decision (proposed)
+
+1. **Types for executors.** In `plan.h` (shared by engine and plan code):
+
+   ```cpp
+   enum class Executor : std::uint8_t { Callback, Renderer, Live };  // who runs
+   enum class NodeClass : std::int8_t { All = -1, Rendered = 0, Live = 1 };
+   constexpr NodeClass nodeClass(Executor) noexcept;  // Callback → All, …
+   struct ExecutorMask { std::uint8_t bits; /* constexpr |, &, contains */ };
+   inline constexpr ExecutorMask kRendererBit{1}, kLiveBit{2}, kBothBits{3};
+   enum class Side : std::uint8_t { Renderer = 0, Callback = 1 };
+   template <class T> struct PerSide { std::array<T, 2> v; T& operator[](Side); };
+   ```
+
+   `NodeClass` replaces every `int liveClass`; `ExecutorMask` every `mine`
+   and the `LaunchSlot` bit fields (same bit values: the atomics keep their
+   width and meaning); `PerSide` every `[0]`/`[1]` array; the three-path
+   counters get their own enums. `static_assert`s pin the old values.
+2. **Engine state grouped by owner.** The flat section becomes:
+   - `StartConstants` (written in `start()` before the backend runs, read
+     only after): `deviceInputs_`, `deviceOutputs_`, `deviceRate_`,
+     `midiSource_`, `aheadFrames_`, `ring_`, `workers_`, `liveWorkers_`,
+     `hardwareMidi_`, `config_`, `options_`.
+   - `ControlState` (main thread only): `plans_`, `ringPool_`,
+     `bufferPool_`, `latest_`, `compiled_`, `publishedGen_`, warnings,
+     write holds, rate deferral and preparation (`ratePreparedTail_`,
+     `rateReseekServiced_`, …), the launch log and its judges
+     (`launchLog_`, `launchMeta_`, `returnKeys_`, `judgedEnds_`, …), audition
+     ownership, sync runtimes, recording bookkeeping, every `*Seen_` that
+     `service()` compares, the test hooks.
+   - `ExecutorState`, one per executor, each touched by one thread for the
+     engine's life: plan, owned instances, rack modules, position, stream,
+     epoch, `seekSeen`, loop, `playing`. `exec(Executor::Callback)` and
+     `exec(Executor::Live)` live on the device thread, `exec(Renderer)` on
+     the renderer. This ends the mode-dependent ownership of `plan_`,
+     `processing_`, `playing_`, `pos_` and `seekSeen_`.
+   - `CallbackState` (device thread, beyond its executors): `rtOffset_`,
+     `rtPrimed_`, `classBase_`, sync runtime and device frame, audition
+     playback, click and count-in state, `outputWakeSeen_`, `deviceMidi_`.
+   - `RendererState` (renderer thread): `launchLeavePending_`,
+     `launchLeaveUndos_`, `launchPassedEpoch_`, idle-block clocks.
+   - `Shared`, one struct per protocol, each with its writer and reader
+     named in its comment: the transport seqlock (`xportSeq_`, `epoch_`,
+     `seekSeq_`, `seekSample_`, `seekEpoch_`, loop, `wantPlaying_`); plan
+     handoff (`latestPlan_`, `handPlan_`, `planHandoffs_`,
+     `ratePlanRequests_`, `stoppedGen_`, `callbackGen_`); renderer progress
+     and wakes (`epochDone_`, `epochStart_`, `renderedStream_`,
+     `rendererEvent_`, `rendererWakeAt_`, holds); callback progress
+     (`rtStream_`, `rtPosEpoch_`, `rtPos_`, `rtEpochSeen_`, timeline and
+     rate clock words, `reportedPos_`, `reportedPlaying_`, `cycles_`,
+     `cycleSeq_`, `heardEnds_`); launch exchange (slots, ack rings, drop
+     rings, horizons); outputs and meters; counters (`processErrors_`,
+     `misses_`, bridge lateness); shutdown flags.
+3. **One adoption routine.** `adopt(ExecutorState&, Plan* next,
+   AdoptArgs)`, the same on all three, in one order: (a) carry from the old
+   plan for this `NodeClass` (live notes where the executor hears the
+   device, rate sources, mix; the renderer's continuable carry into the live
+   share); (b) rack modules, then `adoptShare` (with the handed-over set
+   when continuable); (c) swap and the rate hand position; (d) locate at
+   the continuation (`locateClass(…, restartConsole = false)`), or mark it
+   for the live region's first block; (e) acknowledgements (`ackReturns`
+   for the class; `ackClassMoves` on the live side); (f) publish the
+   executor's generation. What differs stays as named arguments, not
+   reordered copies: the renderer's handoff push and `handAt`, the live
+   region's `restartJoined`, the relocation the renderer runs between (c)
+   and (d) when the epoch moved.
+4. **One epoch-leave routine and one transition.**
+   `leaveEpoch(ExecutorState&, const TransportSnapshot&, HeardEnd)` in one
+   order: (a) the heard end (the callback's own stream; the renderer's
+   bounded wait, `heardEnd`, or pending); (b) the leave bookkeeping
+   (`leaveLaunchEpoch` with a verdict only on the callback,
+   `noteHeardEnd` on the callback, `launchLeft*` for its `Side`,
+   `takeBackNodes(NodeClass)`, `markLeft(ExecutorMask)`); (c) relocate (the
+   seek's sample or the heard position, `locateClass(…, restartConsole =
+   true)`, `resetOwned`); (d) publish the epoch (`rtEpoch_`/`rtPosEpoch_`/
+   `rtEpochSeen_`, or `epochDone_`/`epochStart_`). Then
+   `transition(ExecutorState&, bool want, bool relocated)`: a stop resets
+   what the executor owns unless this pass relocated (fixes F2: the
+   renderer then resets once); a start re-locates the executor's non-live
+   nodes and runs `resetOwned` on them (one mechanism for F1; the live
+   region continues). This order is the renderer's; for the in-callback
+   executor it moves `takeBackNodes` before the relocation, a behaviour
+   change proven in its own step or kept as a documented exception.
+5. **A patient relocate for tests.** A test-only switch
+   (`EngineTestAccess`) makes the bounded waits in `relocate` unbounded, so
+   a missed wake hangs a threaded test instead of costing a timeout (F3),
+   and the test runner's timeout reports it.
+
+## Migration (each step one commit, behaviour and tests green)
+
+| Step | Change | What proves it safe |
+|---|---|---|
+| 1 | `Executor`, `NodeClass`, `ExecutorMask`, `Side`, `PerSide`: types only, same values. | Compiles with `static_assert`s of the old values; whole `gcc` preset 0 warnings; `dev` suite; `plan_dump` goldens unchanged. |
+| 2 | Group members into `StartConstants`, `ControlState`, `CallbackState`, `RendererState`, `Shared` (moves only, no logic). | `dev`, `asan`, `tsan` (engine entries, `test_realtime_threaded` `--repeat until-fail:3`), `rtsan` (`rt` label); `sizeof(Engine)` reported; RT/offline equivalence (`test_realtime*`, "live multiprocessing: exact offline output"). |
+| 3 | `ExecutorState` ×3; mode-dependent members split; optional debug owner-thread checks (dev/asan/tsan only). | As step 2, plus the owner checks silent over the whole engine suite; native CI (Linux, macOS, Windows). |
+| 4 | `EngineTestAccess` patient relocate; `test_realtime_threaded` uses it. | `tsan` repeat; a deliberately removed wake (local probe, not committed) hangs the test. |
+| 5 | Shared `adopt()`, introduced on the live region, then the renderer, then in-callback, one executor per commit, reordering only where the table above is identical. | Plan swap tests on both engines (`test_realtime.cpp` plan swaps, `test_realtime_threaded` adoption), `engine-plan-soak.tests` and its replays, launch sequences (`test_launch_sequence*`, `SUPPLE_TESTS_FULL=1`), `tsan`, `rtsan`. |
+| 6 | Shared `leaveEpoch()` + `transition()`, renderer first (F2 changes here: the threaded play-start test expects one reset on a pause for every executor), then live, then in-callback (the `takeBackNodes` order). | As step 5, plus `test_launch_unheard*`, `test_launch_capture_*`, `test_clip_player_rate*` (epoch leaves under playrate), the round 217 reset count test, `bench` neutrality on the callback path. |
+| 7 | Docs: `engine.md` §1.6 and "Anticipative engine" describe the one lifecycle; this ADR Accepted with an Implementation note. | `run-all.sh`, native CI all platforms. |
+
+Steps 1–4 change no behaviour. Step 6 changes the renderer's pause (one
+reset) and possibly the in-callback leave order; nothing else may change,
+and each executor's move is reverted on its own if a sequence test shows a
+difference.
+
+## Consequences
+
+- One place to read and review each lifecycle step; a new executor rule is
+  written once, and a divergence like F1/F2 cannot recur unnoticed.
+- The executor and its thread are in the types: a wrong class or mask no
+  longer compiles, and ownership is visible at each declaration.
+- Bridged plug-ins on the renderer get one reset per pause, not two.
+- A large mechanical diff in `realtime*.cpp`, `launch_runtime.cpp`,
+  `mix_runtime.cpp`, `plan*.{h,cpp}` and `engine_test_access.h`; rebases of
+  open engine branches across steps 2 and 3 cost effort.
+- No file format, command schema or protocol changes.
+
+## Alternatives considered
+
+- **Three executor classes** (`CallbackExecutor`, `Renderer`,
+  `LiveRegion`) with virtual adopt/leave. Clearer still, but the RT path
+  avoids virtual dispatch by convention and the executors share most of
+  `Engine`'s cross-thread state; grouping state and sharing free routines
+  gets the benefit without a class hierarchy. Reconsider after step 6.
+- **Leave the copies, add comments.** Cheapest; F1 and F2 show comments did
+  not keep the copies in step.
+- **Unify on the in-callback order** (relocate before the leave). It would
+  move two executors instead of one, and the renderer's order is the one
+  ADR-0097's settle logic was designed around.
