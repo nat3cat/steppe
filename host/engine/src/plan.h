@@ -1680,8 +1680,9 @@ void locateClass(Plan& p, std::int64_t pos, bool live, bool restartConsole = tru
 // locateClass for one node.
 void locateNode(Plan& p, Node& n, std::int64_t pos, bool restartConsole) SUPPLE_RT;
 // Audio thread: repositions every playback cursor at `pos` (events,
-// automation) and clears delay lines. Plugins are not touched. Plan adoption
-// passes restartConsole=false to preserve console state and mixer ramps.
+// automation) and clears delay lines: locateNode for every node. Plugins
+// are not touched. Plan adoption passes restartConsole=false to preserve
+// console state and mixer ramps.
 void locate(Plan& p, std::int64_t pos, bool restartConsole = true) SUPPLE_RT;
 // A loop wrap (ADR-0015): moves the event and automation cursors of one
 // class of nodes (0: the renderer's, 1: live, -1: all) to `pos`, keeping

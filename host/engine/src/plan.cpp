@@ -4460,14 +4460,20 @@ void startModulationRun(Plan& p) SUPPLE_RT {
     for (Node& n : p.nodes) restartModulation(n);
 }
 
+// The one seek on the audio path: locateClass and locate run it per node.
 void locateNode(Plan& p, Node& n, std::int64_t pos, bool restartConsole) SUPPLE_RT {
     if (n.rack) locateRack(n, pos, restartConsole, restartConsole);
-    locateTakes(n, pos, false, !restartConsole);
+    locateTakes(n, pos, false, !restartConsole);  // adoption keeps takes playing
     auto it = std::lower_bound(n.events.begin(), n.events.end(), pos,
                                [](const TimedEvent& e, std::int64_t x) { return e.sample < x; });
     n.nextEvent = static_cast<std::size_t>(it - n.events.begin());
     n.rateEventFresh = restartConsole;
-    if (restartConsole) launchRelocated(n);  // not a handoff, which continues in place
+    // A seek relocates a launched clip (not a handoff, which continues in
+    // place): a loop clip then plays by its phase before its anchor
+    // (engine.md §3.1). The in-callback executor's seek, once a copy of this
+    // that skipped it, left silent a clip the renderer played by its phase
+    // (F6).
+    if (restartConsole) launchRelocated(n);
     if (restartConsole) {
         resetTrackMidi(n);
         n.encoder.reset();
@@ -4505,7 +4511,7 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, bool restartConsole) SUPPLE_
         st.preserveDryOnLocate = false;
         for (ParamLane& ln : st.lanes) {
             ln.curve.cursor = 0;
-            ln.lastSent = std::numeric_limits<double>::quiet_NaN();
+            ln.lastSent = std::numeric_limits<double>::quiet_NaN();  // resend at once
             // A start or a seek ends this executor's own write holds (ADR-0061,
             // amended): a stopped renderer never ran the stage to see the stop.
             // The main thread's hold (`held`) stands until it lets go.
@@ -4513,7 +4519,9 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, bool restartConsole) SUPPLE_
         }
     }
     // Modulation delays, as an edge's: fresh unless a swap just carried them,
-    // and the mixer targets' interpolation with them.
+    // and the mixer targets' interpolation with them (a mixer target kept
+    // across a seek played from the value before it up to the first grid
+    // point, where the offline render from there starts from 0).
     for (std::size_t mi : n.modIn) {
         ModEdge& me = p.modEdges[mi];
         if (restartConsole || !me.preserveDelayOnLocate) me.delay.clear();
@@ -4551,82 +4559,11 @@ bool processBlockOn(Workers& workers, Plan& p, std::int64_t pos, std::uint32_t n
 }
 
 void locate(Plan& p, std::int64_t pos, bool restartConsole) SUPPLE_RT {
-    for (Node& n : p.nodes) {
-        if (n.rack) locateRack(n, pos, restartConsole, restartConsole);
-        locateTakes(n, pos, false, !restartConsole);  // adoption keeps takes playing
-        // A seek relocates a launched clip, as locateNode does: a loop clip
-        // then plays by its phase before its anchor (engine.md §3.1). The
-        // in-callback executor's seek once skipped it, and a clip the
-        // renderer played by its phase stayed silent there (F6).
-        if (restartConsole) launchRelocated(n);
-        auto it =
-            std::lower_bound(n.events.begin(), n.events.end(), pos,
-                             [](const TimedEvent& e, std::int64_t x) { return e.sample < x; });
-        n.nextEvent = static_cast<std::size_t>(it - n.events.begin());
-        n.rateEventFresh = restartConsole;
-        if (restartConsole) {
-            resetTrackMidi(n);
-            n.encoder.reset();
-            n.keyEncoder.reset();
-            n.keyFader.reset();
-            n.decoder.reset();
-            n.fader.reset();
-            n.utility.reset();
-        }
-        for (std::size_t ei : n.out) {
-            Edge& e = p.edges[ei];
-            if (restartConsole) {
-                e.encoder.reset();
-                e.fader.reset();
-            }
-            for (Automation* a :
-                 {&e.autoVolume, &e.autoPan, &e.autoMute, &e.stripVolume, &e.stripWidth,
-                  &e.stripPanLeft, &e.stripPanRight, &e.stripPanBoost, &e.stripPan, &e.stripMute})
-                a->cursor = 0;
-            e.vcas.reset();
-        }
-        if (restartConsole && !n.releaseHeld) n.held.fill(0);
-        for (Automation* a : {&n.autoVolume, &n.autoPan, &n.autoWidth, &n.autoPanLeft,
-                              &n.autoPanRight, &n.autoPanBoost, &n.autoMute})
-            a->cursor = 0;
-        n.vcas.reset();
-        locateRackStages(n);
-        if (restartConsole) restartModulation(n);
-        for (Stage& st : n.chain) {
-            if (restartConsole && !n.releaseHeld) {
-                st.voices.clear();
-                st.sleeping = false;
-            }
-            if (!st.preserveDryOnLocate) clearStageDelays(st);
-            st.preserveDryOnLocate = false;
-            for (ParamLane& ln : st.lanes) {
-                ln.curve.cursor = 0;
-                ln.lastSent = std::numeric_limits<double>::quiet_NaN();  // resend at once
-                if (restartConsole) ln.gesture = ln.latched = false;     // as locateNode
-            }
-        }
-    }
-    // Modulation delays and the mixer targets' interpolation, as locateNode
-    // does: the in-callback executor's seek comes here, and kept them before
-    // (a mixer target after a seek played from the value before it up to the
-    // first grid point, where the offline render from there starts from 0).
-    for (Node& n : p.nodes) {
-        for (std::size_t mi : n.modIn) {
-            ModEdge& me = p.modEdges[mi];
-            if (restartConsole || !me.preserveDelayOnLocate) me.delay.clear();
-            me.preserveDelayOnLocate = false;
-        }
-        for (Node::MixMod& mm : n.mixMods) {
-            if (restartConsole || !mm.preserveOnLocate) mm.prev = mm.next = 0.0;
-            mm.preserveOnLocate = false;
-        }
-    }
-    for (Edge& e : p.edges) {
-        locateEdge(e, restartConsole);
-        for (Automation* a : {&e.autoVolume, &e.autoPan, &e.autoMute, &e.stripWidth,
-                              &e.stripPanLeft, &e.stripPanRight, &e.stripPanBoost, &e.stripPan})
-            a->cursor = 0;
-    }
+    // Every node's edges in are its own (each edge sits in exactly one
+    // node's `in`, each modulation edge in one node's `modIn`), and every
+    // encoded or rack-send edge, whose controls locateNode leaves to its
+    // source, sits in its source's `out`: per node, this is the whole plan.
+    for (Node& n : p.nodes) locateNode(p, n, pos, restartConsole);
 }
 
 void wrapTo(Plan& p, std::int64_t pos, int liveClass) SUPPLE_RT {
