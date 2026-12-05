@@ -3789,7 +3789,10 @@ harness. See the tooling README for schemas, limits and invocation details.
 - **Code layout:** `host/engine/src/plan.{h,cpp}` is the shared compiled plan
   (compile on the main thread, prepare = activation/latency/buffers/events,
   `processBlock` and `locate` on the audio thread); `offline.cpp` drives it
-  for `renderOffline`, `realtime.cpp` for the `Engine`. Real-time output is
+  for `renderOffline`, `realtime.cpp` for the `Engine` (its dummy backend,
+  renderer thread, metronome and recording control in `realtime_dummy.cpp`,
+  `realtime_renderer.cpp`, `realtime_metronome.cpp` and
+  `realtime_recording.cpp`). Real-time output is
   bit-identical to the offline render for block-size-invariant plugins
   (tested at 128-frame device blocks against 512-frame offline blocks, with
   and without plugin latency).
