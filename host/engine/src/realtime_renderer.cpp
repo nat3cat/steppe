@@ -19,7 +19,7 @@
 
 namespace supple::engine {
 
-std::uint64_t Engine::relocate(std::uint64_t previous) {
+std::uint64_t Engine::relocate(std::uint64_t previous, bool& relocated) {
     ExecutorState& rx = exec(Executor::Renderer);
     // The newest epoch with its own seek and loop (never a loop or seek of a
     // later epoch paired with this one). Bounded like the callback's read: the
@@ -62,9 +62,10 @@ std::uint64_t Engine::relocate(std::uint64_t previous) {
         std::any_of(rx.plan_->nodes.begin(), rx.plan_->nodes.end(), [&](const detail::Node& n) {
             return (!rx.plan_->split || !n.live) && n.launchUndoCount > 0;
         });
+    // (a) The heard end of `previous` (leaveEpoch does the rest, real-time;
+    // this wait is why it is not).
+    LeaveArgs args{.executor = Executor::Renderer, .left = previous, .undos = undos};
     if (t.seekSeq != rx.seekSeen_) {
-        rx.seekSeen_ = t.seekSeq;
-        rx.pos_ = t.seekSample;
         if (undos && start_.midiSource_->ownsThread() &&
             !shared_.testHooks.rendererLeaveLateForTests_.load(std::memory_order_relaxed))
             awaitEntered(rendererSafetyTimeout());
@@ -84,54 +85,20 @@ std::uint64_t Engine::relocate(std::uint64_t previous) {
             awaitEntered(shared_.xport.wantPlaying_.load(std::memory_order_acquire)
                              ? rendererSafetyTimeout()
                              : std::chrono::seconds(1));
-        rx.pos_ = playedPosition(previous, rx.epochStart_);
+        args.heardAt = playedPosition(previous, rx.epochStart_);
     }
     // Where hearing ended in the epoch left: the callback's end once it has
     // left it; with a manual backend, whose callback runs only when told,
     // what it consumed is final already. Unknown (the wait timed out, or the
     // test hook): settled once the callback's end is known, nothing applied
     // or taken back until then (settleLeave; round 201 F2).
-    std::optional<std::int64_t> leftEnd;
     if (shared_.testHooks.rendererLeaveLateForTests_.load(std::memory_order_relaxed))
-        leftEnd = std::nullopt;
+        args.heard = std::nullopt;
     else if (!start_.midiSource_->ownsThread())
-        leftEnd = playedStream(previous);
+        args.heard = playedStream(previous);
     else
-        leftEnd = heardEnd(previous);
-    if (render().launchLeavePending_ != UINT64_MAX) {
-        // Still waiting for an earlier leave's verdicts: it applied nothing
-        // since, so its records are that epoch's (settled first). It left
-        // this one too, having applied nothing there (round 205 F3); the
-        // late span moves on to the epoch it goes on in, once it renders
-        // there before the leave settles (launchesAt; round 209).
-        markLeft(kRendererBit, previous, epoch);
-        render().launchLeaveUndos_ = true;  // marked as before, whatever it left behind
-    } else if (leftEnd) {
-        shared_.launch.launchLeftEpoch_[Side::Renderer] = previous;
-        shared_.launch.launchLeftEnd_[Side::Renderer] = *leftEnd;
-        leaveLaunchEpoch(kRendererBit, rx.plan_, previous, *leftEnd);
-        if (rx.plan_) takeBackNodes(*rx.plan_, NodeClass::Rendered, previous, *leftEnd);
-        markLeft(kRendererBit, previous, epoch);
-    } else {
-        render().launchLeavePending_ = previous;
-        // What it renders before the leave settles may still hold a switch
-        // that was not heard: a capture over those frames is not as heard
-        // (marked as it renders them, launchesAt: a leave that settles first,
-        // as at a play start the renderer holds for, renders none; round 209).
-        render().launchLeaveUndos_ = undos;
-    }
-    if (rx.plan_) {
-        detail::locateClass(*rx.plan_, rx.pos_, false);
-        resetOwned(rx.processing_, rx.plan_);
-    }
-    shared_.rendered.rendererLaunchHeld_.store(false,
-                                               std::memory_order_release);  // re-decided from here
-    rx.epochStart_ = rx.pos_;
-    shared_.rendered.epochStart_.store(rx.pos_);
-    rx.stream_ = 0;
-    shared_.rendered.renderedStream_.store(0, std::memory_order_release);
-    rx.loop_ = t.loop;
-    shared_.rendered.epochDone_.store(epoch, std::memory_order_release);
+        args.heard = heardEnd(previous);
+    if (leaveEpoch(rx, t, args)) relocated = true;
     return epoch;
 }
 
@@ -306,6 +273,7 @@ void Engine::rendererLoop(std::uint64_t seen) {
             }
             adoptable = ready == detail::RateAdoption::Ready;
         }
+        bool relocated = false;  // this pass relocated, resetting what it owns
         if (adoptable) {
             // Both halves follow the callback's real-time rules. The
             // relocation between them, when the epoch moved, may wait for the
@@ -315,7 +283,7 @@ void Engine::rendererLoop(std::uint64_t seen) {
             detail::Plan* const previous = adoptSwap(rx, plan, args);
             if (plan) {
                 if (shared_.xport.epoch_.load(std::memory_order_acquire) != seen) {
-                    seen = relocate(seen);
+                    seen = relocate(seen, relocated);
                     plan->handContinuable = false;  // what was carried belongs to the old epoch
                 }
                 args.epoch = seen;
@@ -326,19 +294,13 @@ void Engine::rendererLoop(std::uint64_t seen) {
             startFree(rx.processing_, &rx.plan_->rendererInstances,
                       self);  // let go by the callback
         }
-        if (shared_.xport.epoch_.load(std::memory_order_acquire) != seen) seen = relocate(seen);
+        if (shared_.xport.epoch_.load(std::memory_order_acquire) != seen)
+            seen = relocate(seen, relocated);
         if (rx.plan_ && rx.plan_->rateEnabled && rx.plan_->rateEpochSeekSequence != rx.seekSeen_)
             continue;
         if (const bool want = shared_.xport.wantPlaying_.load(std::memory_order_acquire);
             want != rx.playing_) {
-            rx.playing_ = want;
-            if (!want) resetOwned(rx.processing_, rx.plan_);  // no hanging notes
-            // Starting: what ran while stopped (plugins, the Console 9 noise)
-            // starts over, so playback is the offline render's.
-            if (want && rx.plan_) {
-                detail::locateClass(*rx.plan_, rx.pos_, false);
-                resetOwned(rx.processing_, rx.plan_);
-            }
+            transition(rx, want, relocated);
             shared_.played.reportedPlaying_.store(rx.playing_);
             notifyMain();
         }

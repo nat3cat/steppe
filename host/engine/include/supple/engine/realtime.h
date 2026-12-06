@@ -1245,7 +1245,9 @@ class Engine {
         std::string refused;
     };
     BackgroundRequest backgroundRequest(unsigned helpers) const;
-    std::uint64_t relocate(std::uint64_t previous);  // returns the epoch it relocated for
+    // Returns the epoch it relocated for; sets `relocated` when it relocated a
+    // plan (leaveEpoch), which resets what it owns.
+    std::uint64_t relocate(std::uint64_t previous, bool& relocated);
     std::int64_t playedPosition(std::uint64_t epoch, std::int64_t epochStart) const;
     // The anticipative executors' position in `epoch`, also before the
     // renderer has relocated for it: then what relocate() will take.
@@ -2420,6 +2422,62 @@ class Engine {
                             const AdoptArgs& args) SUPPLE_RT;  // (a) to (c)
     void adoptSettle(ExecutorState& x, detail::Plan& next, detail::Plan* previous,
                      const AdoptArgs& args) SUPPLE_RT;  // (d) to (f)
+
+    // Epoch leave (ADR-0107 §Decision 4): one routine for every executor, in
+    // one order. (a) The heard end of the epoch it leaves, the caller's: the
+    // callback's own stream; the renderer's, after its bounded wait for the
+    // callback (relocate(): no real-time function may wait), or not known
+    // yet. (b) The leave bookkeeping: the launch slots it leaves
+    // (leaveLaunchEpoch, with a verdict only on the callback, which also
+    // publishes the end, noteHeardEnd), its Side's launchLeft*, what it
+    // applied there unheard taken back (takeBackNodes, its NodeClass), the
+    // slots marked left (markLeft, its ExecutorMask); the renderer's waits
+    // for the callback's end when that is not known (settleLeave). (c)
+    // Relocate: to the seek's sample, or the heard position, its nodes
+    // located afresh (restartConsole) and what it owns reset (resetOwned).
+    // (d) Publish the epoch it entered. What differs by executor is named in
+    // LeaveArgs. Returns whether it relocated a plan (and so reset what it
+    // owns), for transition().
+    struct LeaveArgs {
+        Executor executor = Executor::Renderer;
+        std::uint64_t left = 0;  // the epoch it leaves
+        // (a) Where hearing ended there: the frames [0, heard) reached the
+        // device. Not known yet (the renderer's wait ended first, or the
+        // test hook): its leave settles once the callback's end is known.
+        std::optional<std::int64_t> heard;
+        // (c) A pause's position: where the listener is (the renderer reads
+        // it once the callback has entered the new epoch). A seek goes to
+        // its sample.
+        std::int64_t heardAt = 0;
+        // (b) Renderer: it rendered applied launches of its own in the epoch
+        // it leaves (a capture over what it renders before a pending leave
+        // settles is not as heard).
+        bool undos = false;
+
+        // What follows from the executor:
+        // (b) The slots it marks: its own class's bit, the in-callback
+        // executor's both.
+        constexpr ExecutorMask mask() const noexcept {
+            return executor == Executor::Renderer ? kRendererBit
+                   : executor == Executor::Live   ? kLiveBit
+                                                  : kBothBits;
+        }
+        constexpr Side side() const noexcept {
+            return executor == Executor::Renderer ? Side::Renderer : Side::Callback;
+        }
+        // (b) It plays the frames, so it judges what was heard: the slots'
+        // verdicts and the published end (noteHeardEnd).
+        constexpr bool judges() const noexcept { return executor != Executor::Renderer; }
+    };
+    // `x` is exec(args.executor); `t` the transport of the epoch it enters.
+    bool leaveEpoch(ExecutorState& x, const TransportSnapshot& t, const LeaveArgs& args) SUPPLE_RT;
+    // The transport starting or stopping for `x`: a stop resets what it owns
+    // (no hanging notes) unless this pass relocated, which just reset it (a
+    // pause is a new epoch and a stop: once, ADR-0107 F2, round 217); a
+    // start re-locates its non-live nodes and resets what it owns on them,
+    // so that what ran while stopped (plug-ins, the Console 9 noise) starts
+    // over, as an offline render from there does (F1).
+    void transition(ExecutorState& x, bool want, bool relocated) SUPPLE_RT;
 
     // Written by start() before the backend runs (and cleared by stop() once it
     // has stopped), read only in between; config_ and deviceRate_ as noted.

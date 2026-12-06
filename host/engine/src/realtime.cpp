@@ -2720,6 +2720,66 @@ void Engine::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Plan* pre
     }
 }
 
+bool Engine::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
+                        const LeaveArgs& args) SUPPLE_RT {
+    assert(&x == &exec_[static_cast<std::size_t>(args.executor)]);
+    const NodeClass cls = nodeClass(args.executor);
+    // (b) The leave bookkeeping.
+    if (args.executor == Executor::Renderer && render().launchLeavePending_ != UINT64_MAX) {
+        // Still waiting for an earlier leave's verdicts: it applied nothing
+        // since, so its records are that epoch's (settled first). It left
+        // this one too, having applied nothing there (round 205 F3); the
+        // late span moves on to the epoch it goes on in, once it renders
+        // there before the leave settles (launchesAt; round 209).
+        markLeft(kRendererBit, args.left, t.epoch);
+        render().launchLeaveUndos_ = true;  // marked as before, whatever it left behind
+    } else if (args.heard) {
+        leaveLaunchEpoch(args.mask(), x.plan_, args.left, *args.heard, args.judges(), t.epoch);
+        shared_.launch.launchLeftEpoch_[args.side()] = args.left;
+        shared_.launch.launchLeftEnd_[args.side()] = *args.heard;
+        if (x.plan_) takeBackNodes(*x.plan_, cls, args.left, *args.heard);
+        markLeft(args.mask(), args.left, t.epoch);
+    } else {
+        render().launchLeavePending_ = args.left;
+        // What it renders before the leave settles may still hold a switch
+        // that was not heard: a capture over those frames is not as heard
+        // (marked as it renders them, launchesAt: a leave that settles first,
+        // as at a play start the renderer holds for, renders none; round 209).
+        render().launchLeaveUndos_ = args.undos;
+    }
+    // (c) Relocate: to the seek's sample, or where the listener is.
+    if (t.seekSeq != x.seekSeen_) {
+        x.seekSeen_ = t.seekSeq;
+        x.pos_ = t.seekSample;
+    } else {
+        x.pos_ = args.heardAt;
+    }
+    const bool relocated = x.plan_ != nullptr;
+    if (relocated) {
+        detail::locateClass(*x.plan_, x.pos_, false);
+        resetOwned(x.processing_, x.plan_);
+    }
+    // (d) Publish the epoch it entered.
+    shared_.rendered.rendererLaunchHeld_.store(false,
+                                               std::memory_order_release);  // re-decided from here
+    x.epochStart_ = x.pos_;
+    shared_.rendered.epochStart_.store(x.pos_);
+    x.stream_ = 0;
+    shared_.rendered.renderedStream_.store(0, std::memory_order_release);
+    x.loop_ = t.loop;
+    shared_.rendered.epochDone_.store(t.epoch, std::memory_order_release);
+    return relocated;
+}
+
+void Engine::transition(ExecutorState& x, bool want, bool relocated) SUPPLE_RT {
+    x.playing_ = want;
+    if (!want && !relocated) resetOwned(x.processing_, x.plan_);  // no hanging notes
+    if (want && x.plan_) {
+        detail::locateClass(*x.plan_, x.pos_, false);
+        resetOwned(x.processing_, x.plan_);
+    }
+}
+
 void Engine::anticipativeCycle(const float* const* in, float* const* out, std::uint32_t frames,
                                std::uint32_t midiBase) SUPPLE_RT {
     ExecutorState& lx = exec(Executor::Live);

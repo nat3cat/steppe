@@ -470,12 +470,11 @@ TEST_CASE("threaded device: a renderer that really falls behind plays silence, n
 // clears their voices and held notes.
 //
 // A pause is a new epoch, and the transport stops: every executor resets
-// every plug-in it owns, live ones included. The in-callback executor and
-// the live region do so once (round 217). The renderer does so twice, as it
-// stands: relocate() resets what it owns for the new epoch, then the stop
-// transition in rendererLoop resets it again, where the in-callback executor
-// skips the second (`restarted`). ADR-0107 records the divergence; its
-// shared routine makes it once everywhere, and this check changes with it.
+// every plug-in it owns, live ones included, once (round 217): the epoch
+// leave (Engine::leaveEpoch, or the live region's relocation in liveRender)
+// resets it, and the stop (Engine::transition) skips its own reset when
+// the same pass relocated. The renderer once reset twice, in relocate()
+// and again in its stop transition (ADR-0107 F2).
 TEST_CASE("threaded device: a play start resets each non-live plug-in once, a live one not at all" *
           doctest::description("rt")) {
     for (const EngineOptions& options : kBothExecutors) {
@@ -535,9 +534,7 @@ TEST_CASE("threaded device: a play start resets each non-live plug-in once, a li
             step(engine, backend, device, 1);
         REQUIRE_FALSE(engine.transport().playing);
         step(engine, backend, device, 8);
-        const std::uint32_t paused = options.anticipative ? 2 : 1;  // see above
-        CHECK(since(resets(timeline), timelinePlaying) ==
-              std::vector<std::uint32_t>{paused, paused});
+        CHECK(since(resets(timeline), timelinePlaying) == std::vector<std::uint32_t>{1, 1});
         CHECK(since(resets(live), livePlaying) == std::vector<std::uint32_t>{1, 1});
         device.open();
         engine.stop();
