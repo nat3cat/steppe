@@ -1803,6 +1803,11 @@ class Engine {
         // the slots and deciding them, as a main thread preempted there.
         void (*launchCommitForTests_)(void*) = nullptr;
         void* launchCommitContext_ = nullptr;
+        // Tests only (EngineTestAccess): runs in publishLaunch with each slot
+        // written and not yet pending (free, its new generation), as a main
+        // thread preempted there.
+        void (*launchWrittenForTests_)(void*) = nullptr;
+        void* launchWrittenContext_ = nullptr;
         // Tests only (EngineTestAccess): this many of the next prepareRatePlan
         // attempts are late, as if the renderer had passed their hand, so they
         // prepare again (the third fails, and a recovery seek follows).

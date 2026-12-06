@@ -1059,11 +1059,13 @@ the same.*
       placed again, as for a pending launch (round 209), until the
       service's `placeLaunchesAgain` places it at that frame (when the
       horizons still allow it) and wakes it. The hold ends with its reason:
-      the slot placed (pending in the epoch; the frame cleared only after),
-      replaced by a newer launch on its track, dropped as unplayable by an
-      edit (its clip or track removed), or a new epoch (a pause, a stop,
-      another seek, which works the frame out again). `engine.stop` and
-      quitting return while it holds.
+      the slot placed (pending in the epoch; the frame cleared only after;
+      a slot the main thread is still writing, free with its new generation
+      and perhaps already its new epoch, is not placed yet, so a renderer
+      woken then holds on), replaced by a newer launch on its track,
+      dropped as unplayable by an edit (its clip or track removed), or a
+      new epoch (a pause, a stop, another seek, which works the frame out
+      again). `engine.stop` and quitting return while it holds.
     - The hold is bounded by the callback: once the callback has played
       all the renderer rendered (a main thread stalled past the hold), the
       renderer gives the hold up rather than drop out, counts it

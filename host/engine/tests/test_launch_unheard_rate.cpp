@@ -89,7 +89,29 @@ TEST_CASE(
             e.settle();         // refilled, or held, before any service
             e.run(e.done + 2);  // the callback enters the new epoch
             e.settle();
+            // Anticipative: the main thread preempted as it places the launch
+            // again, its slot written and not yet pending; the renderer,
+            // woken there, looks again and still holds before the frame. (It
+            // once took the slot's new epoch for placed and rendered past the
+            // frame: the launch went to the next bar, and nothing was logged
+            // here; a rare dev failure under load, 2026-12-05.)
+            struct Preempted {
+                Manual* m;
+                int calls = 0;
+            } preempted{&e};
+            if (ahead)
+                EngineTestAccess::whileLaunchWritten(
+                    e.engine,
+                    [](void* c) {
+                        auto& w = *static_cast<Preempted*>(c);
+                        ++w.calls;
+                        EngineTestAccess::wakeRenderer(w.m->engine);
+                        w.m->settle();
+                    },
+                    &preempted);
             e.engine.service();  // the verdict in, placed again
+            EngineTestAccess::whileLaunchWritten(e.engine, nullptr, nullptr);
+            CHECK(preempted.calls == (ahead ? 1 : 0));
             // Its switch in the epoch, as the in-callback executor (run
             // first; it switches only in the callback, after this) has it:
             // the anticipative renderer may have switched it already.

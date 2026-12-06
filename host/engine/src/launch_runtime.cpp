@@ -627,6 +627,8 @@ Result<Engine::LaunchPlaced> Engine::publishLaunch(std::span<const LaunchRequest
         slot->playStart.store(
             !shared_.xport.wantPlaying_.load(std::memory_order_acquire) && !control().relocating_,
             std::memory_order_relaxed);
+        if (control().launchWrittenForTests_)
+            control().launchWrittenForTests_(control().launchWrittenContext_);
         shared_.launch.launchesQueued_.fetch_add(1);
         const std::uint64_t pending = next(slot->state.load(), LaunchSlot::kPending);
         slot->state.store(pending);  // sequentially consistent: before the horizons below
@@ -927,11 +929,16 @@ bool Engine::launchHeldForAgain(detail::Plan& p, std::uint64_t epoch, std::int64
         const std::uint64_t st = slot.state.load();
         const auto was = status(st);
         // (Free or pending too while the main thread places it again: held
-        // for until it is pending in this epoch.)
+        // for until it is pending in this epoch. A free slot's epoch is not
+        // read: publishLaunch writes the new epoch into the slot before it
+        // turns pending, and a renderer that took that for placed rendered
+        // past the frame, so the placement found the horizon passed and the
+        // launch went to a later boundary.)
         if ((was != LaunchSlot::kApplied && was != LaunchSlot::kVoided &&
              was != LaunchSlot::kFree && was != LaunchSlot::kPending) ||
             slot.againEpoch.load(std::memory_order_acquire) != epoch ||
-            slot.epoch.load(std::memory_order_relaxed) >= epoch ||  // placed again already
+            (was != LaunchSlot::kFree &&
+             slot.epoch.load(std::memory_order_relaxed) >= epoch) ||  // placed again already
             (was == LaunchSlot::kApplied &&
              slot.verdict.load(std::memory_order_acquire) == 1))  // heard: not placed again
             continue;

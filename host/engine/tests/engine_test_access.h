@@ -61,6 +61,13 @@ struct EngineTestAccess {
         e.control_.launchCommitForTests_ = hook;
         e.control_.launchCommitContext_ = context;
     }
+    // Runs `hook` in publishLaunch with each slot written and not yet
+    // pending (null: none).
+    static void whileLaunchWritten(Engine& e, void (*hook)(void*), void* context) {
+        e.control_.launchWrittenForTests_ = hook;
+        e.control_.launchWrittenContext_ = context;
+    }
+    static void wakeRenderer(Engine& e) { e.wakeRenderer(); }
     // The next `attempts` prepareRatePlan attempts count as late: each
     // prepares again with the hand later, so S later; three fail, and the
     // recovery seek prepares the plan once more.
