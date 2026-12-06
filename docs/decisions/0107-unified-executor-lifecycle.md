@@ -2,9 +2,11 @@
 
 **Status:** Proposed, 2026-12-05, for review. Steps 1 (typed executors),
 2 (Engine state grouped by owner), 3 (`ExecutorState` ×3, debug
-owner-thread checks), 4 (patient relocate for tests) and 5 (one adoption
-routine, `Engine::adopt`; see "Step 5 as implemented") are implemented;
-the later steps are not yet. Today's behaviour is pinned by characterization tests in
+owner-thread checks), 4 (patient relocate for tests), 5 (one adoption
+routine, `Engine::adopt`; see "Step 5 as implemented") and 6 (one epoch
+leave and transition, `Engine::leaveEpoch` and `Engine::transition`; see
+"Step 6 as implemented") are implemented; step 7 (docs) is not yet.
+Behaviour is pinned by characterization tests in
 `host/engine/tests/test_realtime_threaded.cpp`. Builds on ADR-0012
 (anticipation), ADR-0014 (live nodes, the split plan), ADR-0024 (live
 helpers), ADR-0028 (renderer waits) and ADR-0097 (epoch leaves, heard ends).
@@ -283,6 +285,81 @@ after (the main thread drains the ack rings regardless of
 `ackReturns` from (a) to (e) and run without an old plan too (only
 `carryLaunch`, inside the carry, marks a return, and the same adoption
 clears it, so a first plan has none to acknowledge).
+
+### Step 6 as implemented (2026-12-05)
+
+`Engine::leaveEpoch(ExecutorState&, const TransportSnapshot&, const
+LeaveArgs&)` runs (b) to (d), `SUPPLE_RT`; (a), the heard end, is the
+caller's: the in-callback executor's own stream (`rtStream_` while
+`rtPosEpoch_` is the epoch left), the live region's `playedStream`, and the
+renderer's `relocate()`, which keeps its bounded (or patient) wait for the
+callback outside real-time code, as step 5 kept it outside the adoption
+halves, and passes the end it found (or none: the leave goes pending until
+`settleLeave`) and a pause's heard position. `LeaveArgs` carries those
+inputs and names the executor's rules as predicates (`mask`, `side`,
+`judges`, `defersRelocation`). `Engine::transition(ExecutorState&, bool
+want, bool relocated)` serves the in-callback executor and the renderer.
+The live region has no transition: it plays on through a start, and a
+pause's new epoch resets it once, in `liveRender`, which is its (c),
+deferred until the renderer has placed the epoch. `resetOwned` takes a
+`NodeClass`, so that the in-callback start resets only what it owns on
+non-live nodes.
+
+Behaviour changes, as planned:
+
+- **F2 fixed.** A stop resets what the executor owns unless the same pass
+  relocated. The renderer resets its plug-ins once per pause (it reset
+  them in `relocate` and again in its stop transition); the threaded
+  play-start test expects one reset on a pause for every executor.
+- **F1, one mechanism.** The in-callback start re-locates its non-live
+  nodes and runs `resetOwned` on them, as the renderer does: the same
+  plug-ins reset, and the voices, held notes and take held notes of the
+  stages it owns cleared, with a release pending too (the one difference
+  F1 found; its old path left `held` for the release to consume).
+
+**The in-callback `takeBackNodes` order: unified, not an exception.** The
+leave's bookkeeping, `takeBackNodes` included, now precedes the
+relocation, and the start/stop transition follows both (it preceded the
+leave). The two steps commute but for one field. `takeBackLaunches`
+writes a node's launch state, its readers' rotation, `releaseHeld` and
+`launchFresh` (and its rack feeds' launch, `releaseHeld` and
+`launchFresh`), then calls `launchRelocated` when it restored anything;
+`takeBackNodes` reads the slots, the records, `timelineShift` and the
+players, none of which a locate writes. `locateNode` writes the launch
+state only through `launchRelocated` (idempotent: `unanchored`, `fadeFrom`,
+`launchFresh`), and reads `releaseHeld`, which gates its clear of `held`
+and of the chain stages' voices. In-callback, `resetOwned` follows the
+locate in both orders and clears the voices, sleep and held notes of every
+stage whose plug-in it owns, which is every running plug-in there, so the
+gated clears are overwritten. What remains is a stage with no running
+plug-in (refused, or missing), whose voices the locate now clears or keeps
+by the restored `releaseHeld`, the state the node plays on from, as the
+renderer's order already did. The renderer itself takes back after its
+locate when its leave settles late (`settleLeave`, round 211 F2: no
+locate there, as `takeBackLaunches` relocates each node it restores), so
+the design already relied on both orders agreeing. Tests:
+`test_launch_sequence*` with `SUPPLE_TESTS_FULL=1` (release), and
+`test_launch_unheard*`, `test_launch_capture_*`,
+`test_clip_player_rate*`, `test_realtime*` and `engine-plan-soak` on every
+preset run, pass unchanged.
+
+Moves, each shown not to be observable:
+
+- In-callback: the epoch-taken test hook (`epochTakenForTests_`, part of
+  (d)) now runs before the transition, which it followed; it acts as the
+  main thread, which reads none of what the transition writes (`playing_`,
+  plug-in resets, voices). `xportSeen_` and the loop are taken before the
+  leave rather than after the transition (device-thread members neither
+  reads). The executor relocates on a new epoch only, no longer on a seek
+  sequence alone: `writeTransport` moves the epoch with every seek, and
+  the callback takes `seekSeen_` and `rtEpoch_` from one snapshot, so a
+  seek never arrives without a new epoch.
+- Renderer: the seek's `seekSeen_`/`pos_` update follows the wait
+  (renderer-private, read by neither wait); `launchLeft*` follows
+  `leaveLaunchEpoch` (written, never read).
+- Live region: `ready_`/`entered_` cleared before the `rtEpoch_`,
+  `rtOffset_` and `rtPrimed_` stores, all plain device-thread members
+  before the `rtEpochSeen_` release store.
 
 ## Consequences
 

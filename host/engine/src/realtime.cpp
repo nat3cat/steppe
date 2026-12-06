@@ -1720,6 +1720,26 @@ namespace {
 // An instance whose start_processing() failed: nobody retries it until a plan
 // that uses it is adopted again (its stage passes audio through).
 const char kRefused = 0;
+
+// The executor's own rack modules and instances in a plan.
+const std::vector<rack::Instance*>& ownModules(const detail::Plan& p, NodeClass cls) SUPPLE_RT {
+    return cls == NodeClass::Live       ? p.liveModules
+           : cls == NodeClass::Rendered ? p.rendererModules
+                                        : p.modules;
+}
+const std::vector<host::Instance*>& ownInstances(const detail::Plan& p, NodeClass cls) SUPPLE_RT {
+    return cls == NodeClass::Live       ? p.liveInstances
+           : cls == NodeClass::Rendered ? p.rendererInstances
+                                        : p.instances;
+}
+
+// Locates the class's nodes (every node: locate()).
+void locateOwn(detail::Plan& p, std::int64_t pos, NodeClass cls) SUPPLE_RT {
+    if (cls == NodeClass::All)
+        detail::locate(p, pos);
+    else
+        detail::locateClass(p, pos, cls == NodeClass::Live);
+}
 }  // namespace
 
 void Engine::adoptShare(std::vector<host::Instance*>& owned,
@@ -1782,8 +1802,14 @@ void Engine::startFree(std::vector<host::Instance*>& owned,
     }
 }
 
-void Engine::resetOwned(const std::vector<host::Instance*>& owned, detail::Plan* plan) SUPPLE_RT {
-    for (host::Instance* in : owned) in->reset();
+void Engine::resetOwned(const std::vector<host::Instance*>& owned, detail::Plan* plan,
+                        NodeClass cls) SUPPLE_RT {
+    // A class: only what it owns on that class's nodes (the plan's share
+    // lists are sorted).
+    const std::vector<host::Instance*>* share =
+        plan && cls != NodeClass::All ? &ownInstances(*plan, cls) : nullptr;
+    for (host::Instance* in : owned)
+        if (!share || std::binary_search(share->begin(), share->end(), in)) in->reset();
     if (!plan) return;
     auto owns = [&](host::Instance* in) {
         return in &&
@@ -1791,6 +1817,7 @@ void Engine::resetOwned(const std::vector<host::Instance*>& owned, detail::Plan*
                 (!in->processing() && std::find(owned.begin(), owned.end(), in) != owned.end()));
     };
     for (auto& node : plan->nodes) {
+        if (!inClass(cls, node.live)) continue;
         detail::forEachStage(node, [&](detail::Stage& st) {
             if (!owns(st.instance)) return;
             st.voices.clear();
@@ -2236,97 +2263,40 @@ void Engine::cycleBody(const float* const* in, float* const* out, std::uint32_t 
               {.executor = Executor::Callback,
                .epoch = callback().rtEpoch_,
                .stream = shared_.played.rtStream_.load(std::memory_order_relaxed)});
-    bool restarted = false;  // this cycle reset every instance it owns
-    if (xportNew && xport.seekSeq != cx.seekSeen_) {
-        cx.seekSeen_ = xport.seekSeq;
-        callback().clickAge_ = -1;
-        cx.pos_ = xport.seekSample;
-        if (plan) {
-            detail::locate(*plan, cx.pos_);
-            resetOwned(cx.processing_, plan);
-            restarted = true;
-        }
-    } else if (xportNew && xport.epoch != callback().rtEpoch_ && plan) {
-        // A new epoch without a seek (a pause, a loop change) starts afresh
-        // where it is, as the anticipative engine's executors start every
-        // epoch (the renderer's relocate, liveRender) and as its replay does:
-        // the racks restart their modules and the modulation its run, held
-        // voices end, a live Notes feed's gate starts over (review round 215
-        // F-B1: the in-callback executor once kept them across a loop change
-        // while playing, and across a pause and play with no block between,
-        // classes C, G and H of the launch sequence test).
-        detail::locate(*plan, cx.pos_);
-        resetOwned(cx.processing_, plan);
-        restarted = true;
-    }
-    if (const bool want = wantNow(); want != cx.playing_) {
-        cx.playing_ = want;
-        // No hanging notes; once: a pause's new epoch has just reset them
-        // (twice was a second round trip to each bridged plug-in; round
-        // 217).
-        if (!want && !restarted) resetOwned(cx.processing_, plan);
-        // Starting: what ran while stopped (plugins, the Console 9 noise)
-        // starts over, as in the renderer; monitored strips play on.
-        if (want && plan) {
-            detail::locateClass(*plan, cx.pos_, false);
-            for (detail::Node& node : plan->nodes)
-                if (!node.live)
-                    detail::forEachStage(node, [](detail::Stage& st) {
-                        if (st.instance && st.instance->processing()) st.instance->reset();
-                        st.voices.clear();
-                        st.pendingVoices.clear();
-                        st.sleeping = false;
-                    });
-        }
-    }
     if (xportNew) {
         cx.xportSeen_ = xportSeq;
         callback().loopC_ = xport.loop;
     }
+    bool relocated = false;  // this cycle reset every instance it owns
     if (xportNew && xport.epoch != callback().rtEpoch_) {
-        // Where the epoch it leaves stopped being heard (ADR-0097, dated
-        // 2026-11-26): everything it processed there was handed to the device.
+        // A new epoch (a seek always is one: writeTransport moves the epoch
+        // with every seek sequence). A seek goes to its sample; one without
+        // (a pause, a loop change) starts afresh where it is, as the
+        // anticipative engine's executors start every epoch (the renderer's
+        // relocate, liveRender) and as its replay does: the racks restart
+        // their modules and the modulation its run, held voices end, a live
+        // Notes feed's gate starts over (review round 215 F-B1: the
+        // in-callback executor once kept them across a loop change while
+        // playing, and across a pause and play with no block between,
+        // classes C, G and H of the launch sequence test).
+        if (xport.seekSeq != cx.seekSeen_) callback().clickAge_ = -1;
+        // (a) Where the epoch it leaves stopped being heard (ADR-0097, dated
+        // 2026-11-26): everything it processed there was handed to the
+        // device. It runs every node, so it leaves for both classes.
         const std::int64_t heard =
             shared_.played.rtPosEpoch_.load(std::memory_order_relaxed) == callback().rtEpoch_
                 ? shared_.played.rtStream_.load()
                 : 0;
-        // Both classes (it runs every node): the slots' verdicts, written
-        // before the end is published (a renderer settling by it reads
-        // them), then what it applied there and was not heard goes back,
-        // here at the leave (round 203 F1).
-        leaveLaunchEpoch(kBothBits, plan, callback().rtEpoch_, heard, true, xport.epoch);
-        noteHeardEnd(callback().rtEpoch_, xport.epoch, heard);
-        shared_.launch.launchLeftEpoch_[Side::Callback] = callback().rtEpoch_;
-        shared_.launch.launchLeftEnd_[Side::Callback] = heard;
-        if (plan) takeBackNodes(*plan, NodeClass::All, callback().rtEpoch_, heard);
-        markLeft(kBothBits, callback().rtEpoch_, xport.epoch);
-        // The callback's own meter coordinates (P5.3c). With no anticipation it
-        // is both renderer and player, so what it processes is what is heard;
-        // the anticipative path keeps these in pullAhead/liveRender.
-        callback().rtEpoch_ = xport.epoch;
-        callback().rateEpochStart_ = double(cx.pos_);
-        shared_.played.rtStream_.store(0, std::memory_order_relaxed);
-        // Its position with it: stopped, nothing else stores it, so a play
-        // start's launch clock (launchClock) read the last position played
-        // before the stop, and a capture switched on before the first cycle
-        // began there (fault E, seed 4); and the reported one, which
-        // transport() reads once the epoch is taken (callbackPosition), so a
-        // launch or capture made during this cycle does not take the position
-        // before a stopped seek (round 216 F-C1).
-        shared_.played.rtPos_.store(cx.pos_, std::memory_order_relaxed);
-        shared_.played.reportedPos_.store(cx.pos_);
-        shared_.played.rtPosEpoch_.store(callback().rtEpoch_, std::memory_order_release);
-        if (auto* const hook = shared_.testHooks.epochTakenForTests_) {
-#if SUPPLE_ENGINE_OWNER_CHECKS
-            // A main thread acting during this cycle: none is inside cycle().
-            const std::thread::id self = owners_.cycle.exchange({}, std::memory_order_relaxed);
-            hook(shared_.testHooks.epochTakenContext_);
-            owners_.cycle.store(self, std::memory_order_relaxed);
-#else
-            hook(shared_.testHooks.epochTakenContext_);
-#endif
-        }
+        relocated = leaveEpoch(cx, xport,
+                               {.executor = Executor::Callback,
+                                .left = callback().rtEpoch_,
+                                .heard = heard,
+                                .heardAt = cx.pos_});
     }
+    // Once: a pause's new epoch has just reset what it owns (twice was a
+    // second round trip to each bridged plug-in; round 217). Starting, its
+    // non-live nodes start over; monitored strips play on.
+    if (const bool want = wantNow(); want != cx.playing_) transition(cx, want, relocated);
     if (plan) {
         startFree(cx.processing_, &plan->instances, &cx.processing_);  // any refused, retried
         // For monitored inputs (audio and MIDI).
@@ -2594,17 +2564,6 @@ void restartJoined(detail::Plan& plan, detail::Node& n, std::int64_t pos,
     detail::locateNode(plan, n, pos, true);
 }
 
-// The executor's own rack modules and instances in a plan.
-const std::vector<rack::Instance*>& ownModules(const detail::Plan& p, NodeClass cls) SUPPLE_RT {
-    return cls == NodeClass::Live       ? p.liveModules
-           : cls == NodeClass::Rendered ? p.rendererModules
-                                        : p.modules;
-}
-const std::vector<host::Instance*>& ownInstances(const detail::Plan& p, NodeClass cls) SUPPLE_RT {
-    return cls == NodeClass::Live       ? p.liveInstances
-           : cls == NodeClass::Rendered ? p.rendererInstances
-                                        : p.instances;
-}
 }  // namespace
 
 void Engine::adopt(ExecutorState& x, detail::Plan* next, const AdoptArgs& args) SUPPLE_RT {
@@ -2768,7 +2727,7 @@ bool Engine::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
         }
         relocated = x.plan_ != nullptr;
         if (relocated) {
-            detail::locateClass(*x.plan_, x.pos_, false);
+            locateOwn(*x.plan_, x.pos_, cls);
             resetOwned(x.processing_, x.plan_);
         }
     }
@@ -2782,6 +2741,33 @@ bool Engine::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
         shared_.rendered.renderedStream_.store(0, std::memory_order_release);
         x.loop_ = t.loop;
         shared_.rendered.epochDone_.store(t.epoch, std::memory_order_release);
+    } else if (args.executor == Executor::Callback) {
+        // Its meter coordinates (P5.3c). With no anticipation it is both
+        // renderer and player, so what it processes is what is heard; the
+        // anticipative path keeps these in pullAhead/liveRender.
+        callback().rtEpoch_ = t.epoch;
+        callback().rateEpochStart_ = double(x.pos_);
+        shared_.played.rtStream_.store(0, std::memory_order_relaxed);
+        // Its position with it: stopped, nothing else stores it, so a play
+        // start's launch clock (launchClock) read the last position played
+        // before the stop, and a capture switched on before the first cycle
+        // began there (fault E, seed 4); and the reported one, which
+        // transport() reads once the epoch is taken (callbackPosition), so a
+        // launch or capture made during this cycle does not take the position
+        // before a stopped seek (round 216 F-C1).
+        shared_.played.rtPos_.store(x.pos_, std::memory_order_relaxed);
+        shared_.played.reportedPos_.store(x.pos_);
+        shared_.played.rtPosEpoch_.store(callback().rtEpoch_, std::memory_order_release);
+        if (auto* const hook = shared_.testHooks.epochTakenForTests_) {
+#if SUPPLE_ENGINE_OWNER_CHECKS
+            // A main thread acting during this cycle: none is inside cycle().
+            const std::thread::id self = owners_.cycle.exchange({}, std::memory_order_relaxed);
+            hook(shared_.testHooks.epochTakenContext_);
+            owners_.cycle.store(self, std::memory_order_relaxed);
+#else
+            hook(shared_.testHooks.epochTakenContext_);
+#endif
+        }
     } else {
         callback().rtEpoch_ = t.epoch;
         callback().rtOffset_ = 0;
@@ -2797,9 +2783,14 @@ bool Engine::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
 void Engine::transition(ExecutorState& x, bool want, bool relocated) SUPPLE_RT {
     x.playing_ = want;
     if (!want && !relocated) resetOwned(x.processing_, x.plan_);  // no hanging notes
+    // Its non-live nodes: on the in-callback executor, which runs every
+    // node, the rendered class (monitored strips play on); the renderer owns
+    // nothing else.
     if (want && x.plan_) {
         detail::locateClass(*x.plan_, x.pos_, false);
-        resetOwned(x.processing_, x.plan_);
+        resetOwned(
+            x.processing_, x.plan_,
+            &x == &exec_[std::size_t(Executor::Callback)] ? NodeClass::Rendered : NodeClass::All);
     }
 }
 

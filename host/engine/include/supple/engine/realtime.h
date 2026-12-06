@@ -1280,7 +1280,10 @@ class Engine {
                     const std::vector<host::Instance*>* handed = nullptr) SUPPLE_RT;
     void startFree(std::vector<host::Instance*>& owned, const std::vector<host::Instance*>* next,
                    const void* self) SUPPLE_RT;
-    static void resetOwned(const std::vector<host::Instance*>& owned, detail::Plan* plan) SUPPLE_RT;
+    // Resets what an executor owns (`owned`) and, on `plan`'s nodes, what it
+    // holds of them: voices, held notes. `cls`: only on that class's nodes.
+    static void resetOwned(const std::vector<host::Instance*>& owned, detail::Plan* plan,
+                           NodeClass cls = NodeClass::All) SUPPLE_RT;
     // Frees the plans no executor can still use; returns the oldest
     // generation an executor may use, as read for that decision.
     std::uint64_t collectPlans();
@@ -2447,9 +2450,10 @@ class Engine {
         // device. Not known yet (the renderer's wait ended first, or the
         // test hook): its leave settles once the callback's end is known.
         std::optional<std::int64_t> heard;
-        // (c) A pause's position: where the listener is (the renderer reads
-        // it once the callback has entered the new epoch). A seek goes to
-        // its sample.
+        // (c) Without a seek (a pause, a loop change), where it goes on:
+        // where the listener is (the renderer reads it once the callback
+        // has entered the new epoch; the in-callback executor stays where
+        // it is). A seek goes to its sample.
         std::int64_t heardAt = 0;
         // (b) Renderer: it rendered applied launches of its own in the epoch
         // it leaves (a capture over what it renders before a pending leave
