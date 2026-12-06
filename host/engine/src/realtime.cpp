@@ -2734,7 +2734,12 @@ bool Engine::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
         markLeft(kRendererBit, args.left, t.epoch);
         render().launchLeaveUndos_ = true;  // marked as before, whatever it left behind
     } else if (args.heard) {
+        // The slots' verdicts (the callback's), written before the end is
+        // published (a renderer settling by it reads them), then what it
+        // applied there and was not heard goes back, here at the leave
+        // (round 203 F1).
         leaveLaunchEpoch(args.mask(), x.plan_, args.left, *args.heard, args.judges(), t.epoch);
+        if (args.judges()) noteHeardEnd(args.left, t.epoch, *args.heard);
         shared_.launch.launchLeftEpoch_[args.side()] = args.left;
         shared_.launch.launchLeftEnd_[args.side()] = *args.heard;
         if (x.plan_) takeBackNodes(*x.plan_, cls, args.left, *args.heard);
@@ -2747,27 +2752,45 @@ bool Engine::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
         // as at a play start the renderer holds for, renders none; round 209).
         render().launchLeaveUndos_ = args.undos;
     }
-    // (c) Relocate: to the seek's sample, or where the listener is.
-    if (t.seekSeq != x.seekSeen_) {
-        x.seekSeen_ = t.seekSeq;
-        x.pos_ = t.seekSample;
+    // (c) Relocate: to the seek's sample, or where the listener is. The
+    // live region places itself once the renderer has placed the epoch
+    // (liveRender, afresh: locateClass and resetOwned at the heard
+    // position); until then its position is the old epoch's.
+    bool relocated = false;
+    if (args.defersRelocation()) {
+        x.ready_ = x.entered_ = false;  // a new epoch: the live region starts afresh
     } else {
-        x.pos_ = args.heardAt;
-    }
-    const bool relocated = x.plan_ != nullptr;
-    if (relocated) {
-        detail::locateClass(*x.plan_, x.pos_, false);
-        resetOwned(x.processing_, x.plan_);
+        if (t.seekSeq != x.seekSeen_) {
+            x.seekSeen_ = t.seekSeq;
+            x.pos_ = t.seekSample;
+        } else {
+            x.pos_ = args.heardAt;
+        }
+        relocated = x.plan_ != nullptr;
+        if (relocated) {
+            detail::locateClass(*x.plan_, x.pos_, false);
+            resetOwned(x.processing_, x.plan_);
+        }
     }
     // (d) Publish the epoch it entered.
-    shared_.rendered.rendererLaunchHeld_.store(false,
-                                               std::memory_order_release);  // re-decided from here
-    x.epochStart_ = x.pos_;
-    shared_.rendered.epochStart_.store(x.pos_);
-    x.stream_ = 0;
-    shared_.rendered.renderedStream_.store(0, std::memory_order_release);
-    x.loop_ = t.loop;
-    shared_.rendered.epochDone_.store(t.epoch, std::memory_order_release);
+    if (args.executor == Executor::Renderer) {
+        shared_.rendered.rendererLaunchHeld_.store(
+            false, std::memory_order_release);  // re-decided from here
+        x.epochStart_ = x.pos_;
+        shared_.rendered.epochStart_.store(x.pos_);
+        x.stream_ = 0;
+        shared_.rendered.renderedStream_.store(0, std::memory_order_release);
+        x.loop_ = t.loop;
+        shared_.rendered.epochDone_.store(t.epoch, std::memory_order_release);
+    } else {
+        callback().rtEpoch_ = t.epoch;
+        callback().rtOffset_ = 0;
+        callback().rtPrimed_ = false;
+        callback().loopC_ = t.loop;  // the renderer takes the loop with the epoch too
+        shared_.played.rtEpochSeen_.store(callback().rtEpoch_, std::memory_order_release);
+        wakeRenderer();
+        notifyMain();
+    }
     return relocated;
 }
 
@@ -2791,24 +2814,15 @@ void Engine::anticipativeCycle(const float* const* in, float* const* out, std::u
             callback().clickAge_ = -1;
             callback().clickSeekSeen_ = xport.seekSeq;
         }
-        // Where the epoch it leaves stopped being heard: what it consumed of
-        // it (ADR-0097, dated 2026-11-26), before it plays anything newer.
-        const std::int64_t heard = playedStream(callback().rtEpoch_);
-        leaveLaunchEpoch(kLiveBit, lx.plan_, callback().rtEpoch_, heard, true,
-                         xport.epoch);  // first (above)
-        noteHeardEnd(callback().rtEpoch_, xport.epoch, heard);
-        shared_.launch.launchLeftEpoch_[Side::Callback] = callback().rtEpoch_;
-        shared_.launch.launchLeftEnd_[Side::Callback] = heard;
-        if (lx.plan_) takeBackNodes(*lx.plan_, NodeClass::Live, callback().rtEpoch_, heard);
-        markLeft(kLiveBit, callback().rtEpoch_, xport.epoch);
-        callback().rtEpoch_ = xport.epoch;
-        callback().rtOffset_ = 0;
-        callback().rtPrimed_ = false;
-        lx.ready_ = lx.entered_ = false;  // a new epoch: the live region starts afresh
-        callback().loopC_ = xport.loop;   // the renderer takes the loop with the epoch too
-        shared_.played.rtEpochSeen_.store(callback().rtEpoch_, std::memory_order_release);
-        wakeRenderer();
-        notifyMain();
+        // (a) Where the epoch it leaves stopped being heard: what it
+        // consumed of it (ADR-0097, dated 2026-11-26), before it plays
+        // anything newer. The live region has no start/stop of its own: it
+        // plays on through a start, and a pause's new epoch resets it once,
+        // where liveRender relocates it.
+        (void)leaveEpoch(lx, xport,
+                         {.executor = Executor::Live,
+                          .left = callback().rtEpoch_,
+                          .heard = playedStream(callback().rtEpoch_)});
     }
     const std::uint64_t e = callback().rtEpoch_;
     const bool playing = wantNow();

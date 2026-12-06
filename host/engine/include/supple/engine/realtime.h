@@ -2434,10 +2434,12 @@ class Engine {
     // slots marked left (markLeft, its ExecutorMask); the renderer's waits
     // for the callback's end when that is not known (settleLeave). (c)
     // Relocate: to the seek's sample, or the heard position, its nodes
-    // located afresh (restartConsole) and what it owns reset (resetOwned).
-    // (d) Publish the epoch it entered. What differs by executor is named in
-    // LeaveArgs. Returns whether it relocated a plan (and so reset what it
-    // owns), for transition().
+    // located afresh (restartConsole) and what it owns reset (resetOwned);
+    // the live region's waits for the renderer to place the epoch
+    // (liveRender). (d) Publish the epoch it entered: the renderer's
+    // epochDone_ and epochStart_; the callback's rtEpoch_ and rtEpochSeen_.
+    // What differs by executor is named in LeaveArgs. Returns whether it
+    // relocated a plan (and so reset what it owns), for transition().
     struct LeaveArgs {
         Executor executor = Executor::Renderer;
         std::uint64_t left = 0;  // the epoch it leaves
@@ -2468,8 +2470,12 @@ class Engine {
         // (b) It plays the frames, so it judges what was heard: the slots'
         // verdicts and the published end (noteHeardEnd).
         constexpr bool judges() const noexcept { return executor != Executor::Renderer; }
+        // (c) The live region relocates once the renderer has placed the
+        // epoch (liveRender), at the position it took there.
+        constexpr bool defersRelocation() const noexcept { return executor == Executor::Live; }
     };
-    // `x` is exec(args.executor); `t` the transport of the epoch it enters.
+    // `x` is exec(args.executor); `t` the transport of the epoch it enters
+    // (the live region: the epoch it publishes as the callback's, rtEpoch_).
     bool leaveEpoch(ExecutorState& x, const TransportSnapshot& t, const LeaveArgs& args) SUPPLE_RT;
     // The transport starting or stopping for `x`: a stop resets what it owns
     // (no hanging notes) unless this pass relocated, which just reset it (a
