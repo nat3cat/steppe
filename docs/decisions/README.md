@@ -125,4 +125,4 @@ current state.
 | [0104](0104-mono-plugins.md) | Mono plug-ins meet the stereo pair in the host | Accepted |
 | [0105](0105-audio-capable-agents.md) | Audio for audio-capable agents | Accepted |
 | [0106](0106-selectable-console-summing.md) | Selectable console summing: any Airwindows encode with any decode, level-matched | Accepted |
-| [0107](0107-unified-executor-lifecycle.md) | One executor lifecycle, typed executors, Engine state by thread | Proposed |
+| [0107](0107-unified-executor-lifecycle.md) | One executor lifecycle, typed executors, Engine state by thread | Accepted |

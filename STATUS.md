@@ -183,13 +183,6 @@ WASAPI/ASIO/WinMM, Win32).
 - **Platform & release**: Physical audio/MIDI hardware trials on macOS and
   Windows; package `resolve-crash` and release-symbol archives; add ASan leg to
   native CI; speed up `plugin.export.source` on Windows.
-- **Executor lifecycle** (ADR-0107, proposed; steps 1–6 done: typed
-  executor classes, `Engine` state grouped by thread, one `ExecutorState`
-  per executor with debug owner-thread checks, a patient relocate in the
-  threaded tests, one adoption routine `Engine::adopt`, one epoch leave and
-  transition `Engine::leaveEpoch`/`Engine::transition`, so every executor
-  resets its plug-ins once on a pause): `engine.md` §1.6 and §2 to
-  describe the one lifecycle, then the ADR accepted.
 - **Tracked minor items**: `file.*` and `audio.*` command families; X11 plugin
   embedding probe flake; "accept newer minors" for preferences; command error
   declarations audit; `began_mid_run` post-capture crossfade edge case and

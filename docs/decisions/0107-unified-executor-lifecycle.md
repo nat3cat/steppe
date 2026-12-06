@@ -1,11 +1,6 @@
 # ADR-0107: One executor lifecycle, typed executors, Engine state by thread
 
-**Status:** Proposed, 2026-12-05, for review. Steps 1 (typed executors),
-2 (Engine state grouped by owner), 3 (`ExecutorState` ×3, debug
-owner-thread checks), 4 (patient relocate for tests), 5 (one adoption
-routine, `Engine::adopt`; see "Step 5 as implemented") and 6 (one epoch
-leave and transition, `Engine::leaveEpoch` and `Engine::transition`; see
-"Step 6 as implemented") are implemented; step 7 (docs) is not yet.
+**Status:** Accepted, 2026-12-05 (proposed 2026-12-05); implemented.
 Behaviour is pinned by characterization tests in
 `host/engine/tests/test_realtime_threaded.cpp`. Builds on ADR-0012
 (anticipation), ADR-0014 (live nodes, the split plan), ADR-0024 (live
@@ -128,7 +123,7 @@ executor, no wall-clock pass/fail):
 - No data race or deadlock found under ThreadSanitizer in adoption, seek,
   pause, restart or a renderer that genuinely falls behind.
 
-## Decision (proposed)
+## Decision
 
 1. **Types for executors.** In `realtime.h`, which `plan.h` includes, so
    that `Engine`'s own declarations use them too (shared by engine and plan
@@ -258,7 +253,56 @@ reset) and possibly the in-callback leave order; nothing else may change,
 and each executor's move is reverted on its own if a sequence test shows a
 difference.
 
-### Step 5 as implemented (2026-12-05)
+## Consequences
+
+- One place to read and review each lifecycle step; a new executor rule is
+  written once, and a divergence like F1/F2 cannot recur unnoticed.
+- The executor and its thread are in the types: a wrong class or mask no
+  longer compiles, and ownership is visible at each declaration.
+- Bridged plug-ins on the renderer get one reset per pause, not two.
+- A large mechanical diff in `realtime*.cpp`, `launch_runtime.cpp`,
+  `mix_runtime.cpp`, `plan*.{h,cpp}` and `engine_test_access.h`; rebases of
+  open engine branches across steps 2 and 3 cost effort.
+- No file format, command schema or protocol changes.
+
+## Alternatives considered
+
+- **Three executor classes** (`CallbackExecutor`, `Renderer`,
+  `LiveRegion`) with virtual adopt/leave. Clearer still, but the RT path
+  avoids virtual dispatch by convention and the executors share most of
+  `Engine`'s cross-thread state; grouping state and sharing free routines
+  gets the benefit without a class hierarchy. Reconsider after step 6.
+- **Leave the copies, add comments.** Cheapest; F1 and F2 show comments did
+  not keep the copies in step.
+- **Unify on the in-callback order** (relocate before the leave). It would
+  move two executors instead of one, and the renderer's order is the one
+  ADR-0097's settle logic was designed around.
+
+## Implementation (2026-12-05)
+
+All seven migration steps are implemented, one commit each (steps 5 and 6
+one commit per executor):
+
+1. Typed executors: `Executor`, `NodeClass`, `ExecutorMask` (with
+   `AtomicExecutorMask`), `Side`, `PerSide`, `PlayStartMiss`,
+   `PassedPending` in `realtime.h`, the old values pinned by
+   `static_assert`s.
+2. `Engine` state grouped by owner: `StartConstants`, `ControlState`,
+   `CallbackState`, `RendererState`, `Shared` (one struct per protocol).
+3. `ExecutorState` ×3, ending the mode-dependent ownership of `plan_`,
+   `processing_`, `playing_`, `pos_` and `seekSeen_`; the debug
+   owner-thread checks (`SUPPLE_ENGINE_OWNER_CHECKS`: Debug builds without
+   RealtimeSanitizer; compiled out in release and rtsan).
+4. The patient relocate (`EngineTestAccess`), used by
+   `test_realtime_threaded.cpp`.
+5. One adoption routine, `Engine::adopt` (`adoptSwap`, `adoptSettle`); below.
+6. One epoch leave and transition, `Engine::leaveEpoch` and
+   `Engine::transition`; F2 fixed, F1 one mechanism, the in-callback
+   `takeBackNodes` order unified; below.
+7. `docs/specs/engine.md` §1.6 (adoption) and §2.5 (executors, their state
+   and lifecycle) describe the result; this ADR accepted.
+
+### Step 5: one adoption routine
 
 `Engine::adopt(ExecutorState&, Plan*, const AdoptArgs&)` runs two
 `SUPPLE_RT` halves, `adoptSwap` ((a) to (c)) and `adoptSettle` ((d) to
@@ -286,7 +330,7 @@ after (the main thread drains the ack rings regardless of
 `carryLaunch`, inside the carry, marks a return, and the same adoption
 clears it, so a first plan has none to acknowledge).
 
-### Step 6 as implemented (2026-12-05)
+### Step 6: one epoch leave and transition
 
 `Engine::leaveEpoch(ExecutorState&, const TransportSnapshot&, const
 LeaveArgs&)` runs (b) to (d), `SUPPLE_RT`; (a), the heard end, is the
@@ -360,28 +404,3 @@ Moves, each shown not to be observable:
 - Live region: `ready_`/`entered_` cleared before the `rtEpoch_`,
   `rtOffset_` and `rtPrimed_` stores, all plain device-thread members
   before the `rtEpochSeen_` release store.
-
-## Consequences
-
-- One place to read and review each lifecycle step; a new executor rule is
-  written once, and a divergence like F1/F2 cannot recur unnoticed.
-- The executor and its thread are in the types: a wrong class or mask no
-  longer compiles, and ownership is visible at each declaration.
-- Bridged plug-ins on the renderer get one reset per pause, not two.
-- A large mechanical diff in `realtime*.cpp`, `launch_runtime.cpp`,
-  `mix_runtime.cpp`, `plan*.{h,cpp}` and `engine_test_access.h`; rebases of
-  open engine branches across steps 2 and 3 cost effort.
-- No file format, command schema or protocol changes.
-
-## Alternatives considered
-
-- **Three executor classes** (`CallbackExecutor`, `Renderer`,
-  `LiveRegion`) with virtual adopt/leave. Clearer still, but the RT path
-  avoids virtual dispatch by convention and the executors share most of
-  `Engine`'s cross-thread state; grouping state and sharing free routines
-  gets the benefit without a class hierarchy. Reconsider after step 6.
-- **Leave the copies, add comments.** Cheapest; F1 and F2 show comments did
-  not keep the copies in step.
-- **Unify on the in-callback order** (relocate before the leave). It would
-  move two executors instead of one, and the renderer's order is the one
-  ADR-0097's settle logic was designed around.
