@@ -179,9 +179,14 @@ if(SUPPLE_BUILD_TESTS)
     get_filename_component(stem ${src} NAME_WE)
     set_tests_properties(gui-app.tests.${stem} PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
   endforeach()
-  # The longest of them: past the presets' 600 s on a slow macOS CI runner and
-  # more than half of it under ThreadSanitizer on a busy machine.
-  set_tests_properties(gui-app.tests.test_gestures PROPERTIES TIMEOUT 1200)
+  # The longest of them: gestures past the presets' 600 s on a slow macOS CI
+  # runner and more than half of it under ThreadSanitizer on a busy machine.
+  # Under AddressSanitizer with software GL, in a full run-all's parallel ctest
+  # (2026-12-05), app, fx_render and midi_editor reached 600 s and launcher took
+  # 597 s (gestures 568 s), though each takes 60-95 s alone; the next, mixer, 88 s.
+  set_tests_properties(gui-app.tests.test_gestures gui-app.tests.test_app
+                       gui-app.tests.test_fx_render gui-app.tests.test_midi_editor
+                       gui-app.tests.test_launcher PROPERTIES TIMEOUT 1200)
   supple_add_tests(gui-ui SOURCES tests/test_ui.cpp DEPS SDL3::SDL3 LABELS gui)
   target_compile_definitions(gui-ui.tests PRIVATE
     SUPPLE_GUI_FONTS_DIR="${PROJECT_SOURCE_DIR}/assets/fonts"
