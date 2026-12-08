@@ -4760,4 +4760,2709 @@ struct Drumlin : Instrument {
             .set(spaceMix, 100)
             .route("modwheel>hat_half_open", 55);
     }
+
+    // --- The editor: the stave kit on its rug ----------------------------------------------
+    //
+    // The kit from the drummer's stool, under a warm studio lamp, on a woven
+    // rug: green stave shells laced with cream rope between dark wooden
+    // hoops, and hammered bronze on dark stands. The kick lies in the middle
+    // with its pedal, the three rack toms over it, the floor tom to the
+    // right, the two snares to the left with the hi-hat and its pedal
+    // between them, and the cymbals around. Every piece plays where it is
+    // clicked: nearer the middle of a zone is harder, and the zones are the
+    // articulations (a snare's centre, its ghost ring and its rim; a ride's
+    // bell, bow and edge; the hi-hat closed in the middle, half open, open at
+    // its edge, and its pedal). Shift on a snare plays it with the wires
+    // off, Shift on the hi-hat's pedal a foot splash; dragging that pedal
+    // sets how far Half Open lifts it; Alt or Ctrl on a cymbal is a hand
+    // that chokes its group. A click also turns the console's left side to
+    // the piece's group. The pieces glow and ripple as they ring.
+    //
+    // The bar above shows the name, what is under the pointer (or the last
+    // stroke) and the output's level. The console below has the chosen
+    // group's controls on the left, and Kit, Space and Bus always on the
+    // right. A knob turns by a vertical drag (Shift is fine), by the wheel,
+    // and a double click puts it back.
+
+    static constexpr double kEdW = 1200.0;
+    static constexpr double kEdH = 720.0;
+    static constexpr double kStageTop = 46.0;
+    static constexpr double kStageBottom = 476.0;
+    static constexpr double kInsLeft = 20.0;  // the group's controls
+    static constexpr double kInsRight = 610.0;
+    static constexpr double kTabTop = 486.0;
+    static constexpr double kTabH = 23.0;
+    static constexpr double kRowA = 556.0;  // the two compact rows' knobs
+    static constexpr double kRowB = 648.0;
+    static constexpr double kRowMid = 598.0;  // a single row's
+    static constexpr double kPillX = 790.0;   // the Space selector
+    static constexpr double kPillY = 545.0;
+    static constexpr double kPillW = 44.0;
+    static constexpr double kPillH = 22.0;
+    static constexpr double kPillStep = 47.0;
+    static constexpr double kKickLength = 86.0;  // the kick's shell, as seen
+    static constexpr double kPedalX = 266.0;     // the hi-hat's pedal
+    static constexpr double kPedalToe = 402.0;
+    static constexpr double kPedalHeel = 458.0;
+    static constexpr int kCtls = 61;
+    static constexpr int kSpaceCtl = 54;
+    static constexpr int kHalfOpenCtl = 25;
+    static constexpr int kBrass = 0xd8b56a;
+    static constexpr int kBrassLit = 0xffe9b0;
+    static constexpr int kAmber = 0xffb44a;
+    static constexpr int kEmerald = 0x58cf8e;
+    static constexpr int kCream = 0xf1e7d0;
+    static constexpr int kRope = 0xe9dec2;
+
+    // The pieces, in the kit's order (kKick .. kCowbell): where the head's or
+    // the plate's middle is, its radius across, how flat it looks from the
+    // stool, how it leans, and a drum's shell as seen under its head.
+    Array<double, 18> pieceX = {600.0, 408.0, 118.0, 842.0,  732.0, 600.0,  474.0, 262.0, 928.0,
+                                822.0, 398.0, 252.0, 1082.0, 112.0, 1068.0, 530.0, 668.0, 664.0};
+    Array<double, 18> pieceY = {370.0, 350.0, 368.0, 334.0, 204.0, 166.0, 202.0, 266.0, 232.0,
+                                112.0, 108.0, 110.0, 300.0, 132.0, 120.0, 100.0, 98.0,  264.0};
+    Array<double, 18> pieceR = {84.0, 54.0, 54.0, 58.0, 50.0, 46.0, 40.0, 52.0, 70.0,
+                                70.0, 56.0, 62.0, 70.0, 62.0, 70.0, 30.0, 23.0, 18.0};
+    Array<double, 18> pieceFlat = {0.74, 0.52, 0.52, 0.52, 0.66, 0.66, 0.66, 0.46, 0.47,
+                                   0.45, 0.46, 0.45, 0.46, 0.45, 0.44, 0.48, 0.5,  1.0};
+    Array<double, 18> pieceLean = {0.0,  0.0,   0.0,   0.0,  0.0,   0.0, 0.0, -0.04, 0.05,
+                                   0.03, -0.05, -0.08, 0.08, -0.12, 0.1, 0.0, 0.0,   0.0};
+    Array<double, 18> pieceDepth = {86.0, 30.0, 36.0, 82.0, 40.0, 36.0, 32.0, 0.0, 0.0,
+                                    0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0, 0.0};
+    // The console's group of each piece: Kick, Snare, Toms, Hi-Hat, Ride,
+    // Crash, Perc.
+    Array<int, 18> pieceGroup = {0, 1, 1, 2, 2, 2, 2, 3, 4, 4, 5, 5, 5, 5, 5, 5, 6, 6};
+    // A cymbal's bell, as a share of its radius, and its bronze: 0 bright,
+    // 1 dark, 2 a china's, 3 a thick bell's.
+    Array<double, 18> pieceBell = {0.0,  0.0, 0.0, 0.0, 0.0,  0.0,  0.0,  0.22, 0.26,
+                                   0.27, 0.2, 0.2, 0.2, 0.24, 0.23, 0.26, 0.5,  0.0};
+    Array<int, 18> pieceBronze = {0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 2, 0, 3, 0};
+    // Where each cymbal's stand meets the floor (0: none, or it hangs from
+    // the toms' mount).
+    Array<double, 18> standX = {0.0,   0.0,   0.0,   0.0,    0.0,  0.0,    0.0, 0.0, 958.0,
+                                792.0, 342.0, 198.0, 1112.0, 50.0, 1128.0, 0.0, 0.0, 0.0};
+    Array<double, 18> standY = {0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0, 0.0, 372.0,
+                                272.0, 270.0, 252.0, 424.0, 268.0, 256.0, 0.0, 0.0, 0.0};
+
+    // The articulations a click plays, and their keys: 0 the kick's hard
+    // beater, 1 its round one, 2 the snare's centre, 3 its ghost ring, 4 a
+    // cross-stick, 5 wires off, 6 the second snare, 7 its ghost, 8 its wires
+    // off, 9 .. 12 the toms from the floor up, 13 the hi-hat closed, 14 half
+    // open, 15 open, 16 the foot's chick, 17 its splash, 18 the bright
+    // ride's bow, 19 its bell, 20 the dark ride's bow, 21 its bell, 22 its
+    // edge, 23 .. 25 the crashes, 26 and 27 the chinas, 28 the splash, 29
+    // the accent bell, 30 the cowbell, 31 .. 33 a hand on the rides, the
+    // crashes and the chinas.
+    Array<int, 34> artKey = {36, 35, 38, 25, 37, 39, 40, 28, 29, 41, 45, 47, 50, 42, 26, 46, 44,
+                             24, 51, 53, 59, 30, 31, 49, 57, 32, 52, 33, 55, 34, 56, 21, 22, 23};
+
+    // The console: each group's first control and how many it has, in the
+    // parameters' order (0 Kick Tune .. 60 Output).
+    Array<int, 7> groupFirst = {0, 6, 16, 23, 30, 37, 44};
+    Array<int, 7> groupCount = {6, 10, 7, 7, 7, 7, 5};
+    // Kit, Space and Bus (49 .. 60): their knobs' places.
+    Array<double, 12> globalX = {664.0, 738.0, 664.0,  738.0,  986.0,  0.0,
+                                 826.0, 906.0, 1072.0, 1144.0, 1072.0, 1144.0};
+    Array<int, 12> globalRow = {0, 0, 1, 1, 1, 0, 1, 1, 0, 0, 1, 1};
+
+    // The editor's own state.
+    int selGroup = 0;
+    int hotCtl = -1;
+    int hotPill = -1;
+    int hotTab = -1;
+    int hotPiece = -1;
+    int hotArt = -1;
+    double hotVel = 0.0;
+    double hotInner = 0.0;  // the zone under the pointer, as shares of the radius
+    double hotOuter = 0.0;
+    bool hotPedal = false;
+    int dragging = 0;  // 1 a knob, 2 a piece held, 3 the hi-hat's pedal, 4 a hand, 5 an output
+    int dragCtl = -1;
+    double dragPos = 0.0;
+    double dragSteps = 0.0;
+    int heldKey = -1;
+    int heldPiece = -1;
+    int heldArt = -1;
+    double heldVel = 0.0;
+    int lastPiece = -1;  // the last stroke, for the readout
+    int lastArt = -1;
+    double lastVel = 0.0;
+    int hitArt = -1;  // what pieceAt() found
+    double hitVel = 0.0;
+    double hitInner = 0.0;
+    double hitOuter = 0.0;
+    bool hitPedal = false;
+
+    void editor(Editor& e) { e.size(kEdW, kEdH); }
+
+    // --- What the audio code sent -----------------------------------------------------------
+
+    double liveEnergy(int o) const { return energy[o]; }
+    double liveHat() const { return hatOpen.get(); }
+    double liveWires(int which) const { return which == 0 ? wires1.get() : wires2.get(); }
+    double liveOut(int channel) const { return channel == 0 ? outLeft.get() : outRight.get(); }
+
+    // How far up the hi-hat's pedal is drawn: where the last key left it
+    // while the hi-hat rings, and at Half Open's height at rest, so the
+    // setting shows on the kit.
+    double pedalUp() const {
+        const double rest = hatHalfOpen.normalized();
+        if (dragging == 3) return rest;
+        const double ringing = clamp(liveEnergy(kHat) * 6.0, 0.0, 1.0);
+        return lerp(rest, clamp(liveHat(), 0.0, 1.0), ringing);
+    }
+
+    // --- Parameters by control --------------------------------------------------------------
+
+    double ctlNorm(int k) const {
+        if (k == 0) return kickTune.normalized();
+        if (k == 1) return kickDecay.normalized();
+        if (k == 2) return kickBeater.normalized();
+        if (k == 3) return kickLevel.normalized();
+        if (k == 4) return kickPan.normalized();
+        if (k == 5) return kickOutput.normalized();
+        if (k == 6) return snareTune.normalized();
+        if (k == 7) return snareDecay.normalized();
+        if (k == 8) return snareWires.normalized();
+        if (k == 9) return snareWireTension.normalized();
+        if (k == 10) return snareLevel.normalized();
+        if (k == 11) return snare2Tune.normalized();
+        if (k == 12) return snare2Wires.normalized();
+        if (k == 13) return snare2Level.normalized();
+        if (k == 14) return snarePan.normalized();
+        if (k == 15) return snareOutput.normalized();
+        if (k == 16) return tomsTune.normalized();
+        if (k == 17) return tomsSpread.normalized();
+        if (k == 18) return tomsDecay.normalized();
+        if (k == 19) return tomsBend.normalized();
+        if (k == 20) return tomsLevel.normalized();
+        if (k == 21) return tomsWidth.normalized();
+        if (k == 22) return tomsOutput.normalized();
+        if (k == 23) return hatTune.normalized();
+        if (k == 24) return hatDecay.normalized();
+        if (k == 25) return hatHalfOpen.normalized();
+        if (k == 26) return hatTightness.normalized();
+        if (k == 27) return hatLevel.normalized();
+        if (k == 28) return hatPan.normalized();
+        if (k == 29) return hatOutput.normalized();
+        if (k == 30) return rideTune.normalized();
+        if (k == 31) return rideDecay.normalized();
+        if (k == 32) return rideBell.normalized();
+        if (k == 33) return rideWash.normalized();
+        if (k == 34) return rideLevel.normalized();
+        if (k == 35) return ridePan.normalized();
+        if (k == 36) return rideOutput.normalized();
+        if (k == 37) return crashTune.normalized();
+        if (k == 38) return crashDecay.normalized();
+        if (k == 39) return crashBloom.normalized();
+        if (k == 40) return crashLevel.normalized();
+        if (k == 41) return chinaLevel.normalized();
+        if (k == 42) return crashWidth.normalized();
+        if (k == 43) return crashOutput.normalized();
+        if (k == 44) return percTune.normalized();
+        if (k == 45) return percDecay.normalized();
+        if (k == 46) return percLevel.normalized();
+        if (k == 47) return percPan.normalized();
+        if (k == 48) return percOutput.normalized();
+        if (k == 49) return humanize.normalized();
+        if (k == 50) return dynamics.normalized();
+        if (k == 51) return stick.normalized();
+        if (k == 52) return sympathetic.normalized();
+        if (k == 53) return width.normalized();
+        if (k == 54) return space.normalized();
+        if (k == 55) return spaceMix.normalized();
+        if (k == 56) return spaceDecay.normalized();
+        if (k == 57) return tone.normalized();
+        if (k == 58) return punch.normalized();
+        if (k == 59) return glue.normalized();
+        return output.normalized();
+    }
+
+    // how: 1 a knob position (0..1), 2 the default, 3 a value in its unit (a
+    // choice's option).
+    void ctlOne(const Param& p, int how, double v) {
+        if (how == 1)
+            p.editNormalized(clamp(v, 0.0, 1.0));
+        else if (how == 2)
+            p.reset();
+        else
+            p.edit(v);
+    }
+    void ctlSet(int k, int how, double v) {
+        if (k == 0) ctlOne(kickTune, how, v);
+        if (k == 1) ctlOne(kickDecay, how, v);
+        if (k == 2) ctlOne(kickBeater, how, v);
+        if (k == 3) ctlOne(kickLevel, how, v);
+        if (k == 4) ctlOne(kickPan, how, v);
+        if (k == 5) ctlOne(kickOutput, how, v);
+        if (k == 6) ctlOne(snareTune, how, v);
+        if (k == 7) ctlOne(snareDecay, how, v);
+        if (k == 8) ctlOne(snareWires, how, v);
+        if (k == 9) ctlOne(snareWireTension, how, v);
+        if (k == 10) ctlOne(snareLevel, how, v);
+        if (k == 11) ctlOne(snare2Tune, how, v);
+        if (k == 12) ctlOne(snare2Wires, how, v);
+        if (k == 13) ctlOne(snare2Level, how, v);
+        if (k == 14) ctlOne(snarePan, how, v);
+        if (k == 15) ctlOne(snareOutput, how, v);
+        if (k == 16) ctlOne(tomsTune, how, v);
+        if (k == 17) ctlOne(tomsSpread, how, v);
+        if (k == 18) ctlOne(tomsDecay, how, v);
+        if (k == 19) ctlOne(tomsBend, how, v);
+        if (k == 20) ctlOne(tomsLevel, how, v);
+        if (k == 21) ctlOne(tomsWidth, how, v);
+        if (k == 22) ctlOne(tomsOutput, how, v);
+        if (k == 23) ctlOne(hatTune, how, v);
+        if (k == 24) ctlOne(hatDecay, how, v);
+        if (k == 25) ctlOne(hatHalfOpen, how, v);
+        if (k == 26) ctlOne(hatTightness, how, v);
+        if (k == 27) ctlOne(hatLevel, how, v);
+        if (k == 28) ctlOne(hatPan, how, v);
+        if (k == 29) ctlOne(hatOutput, how, v);
+        if (k == 30) ctlOne(rideTune, how, v);
+        if (k == 31) ctlOne(rideDecay, how, v);
+        if (k == 32) ctlOne(rideBell, how, v);
+        if (k == 33) ctlOne(rideWash, how, v);
+        if (k == 34) ctlOne(rideLevel, how, v);
+        if (k == 35) ctlOne(ridePan, how, v);
+        if (k == 36) ctlOne(rideOutput, how, v);
+        if (k == 37) ctlOne(crashTune, how, v);
+        if (k == 38) ctlOne(crashDecay, how, v);
+        if (k == 39) ctlOne(crashBloom, how, v);
+        if (k == 40) ctlOne(crashLevel, how, v);
+        if (k == 41) ctlOne(chinaLevel, how, v);
+        if (k == 42) ctlOne(crashWidth, how, v);
+        if (k == 43) ctlOne(crashOutput, how, v);
+        if (k == 44) ctlOne(percTune, how, v);
+        if (k == 45) ctlOne(percDecay, how, v);
+        if (k == 46) ctlOne(percLevel, how, v);
+        if (k == 47) ctlOne(percPan, how, v);
+        if (k == 48) ctlOne(percOutput, how, v);
+        if (k == 49) ctlOne(humanize, how, v);
+        if (k == 50) ctlOne(dynamics, how, v);
+        if (k == 51) ctlOne(stick, how, v);
+        if (k == 52) ctlOne(sympathetic, how, v);
+        if (k == 53) ctlOne(width, how, v);
+        if (k == 54) ctlOne(space, how, v);
+        if (k == 55) ctlOne(spaceMix, how, v);
+        if (k == 56) ctlOne(spaceDecay, how, v);
+        if (k == 57) ctlOne(tone, how, v);
+        if (k == 58) ctlOne(punch, how, v);
+        if (k == 59) ctlOne(glue, how, v);
+        if (k == 60) ctlOne(output, how, v);
+    }
+
+    // A control's value as hosts show it, or (named) its parameter's name.
+    void ctlWrite(Canvas& g, const Param& p, bool named, double x, double y) const {
+        g.fillText(named ? p.name() : p.text(), x, y);
+    }
+    void ctlText(Canvas& g, int k, bool named, double x, double y) const {
+        if (k == 0) ctlWrite(g, kickTune, named, x, y);
+        if (k == 1) ctlWrite(g, kickDecay, named, x, y);
+        if (k == 2) ctlWrite(g, kickBeater, named, x, y);
+        if (k == 3) ctlWrite(g, kickLevel, named, x, y);
+        if (k == 4) ctlWrite(g, kickPan, named, x, y);
+        if (k == 5) ctlWrite(g, kickOutput, named, x, y);
+        if (k == 6) ctlWrite(g, snareTune, named, x, y);
+        if (k == 7) ctlWrite(g, snareDecay, named, x, y);
+        if (k == 8) ctlWrite(g, snareWires, named, x, y);
+        if (k == 9) ctlWrite(g, snareWireTension, named, x, y);
+        if (k == 10) ctlWrite(g, snareLevel, named, x, y);
+        if (k == 11) ctlWrite(g, snare2Tune, named, x, y);
+        if (k == 12) ctlWrite(g, snare2Wires, named, x, y);
+        if (k == 13) ctlWrite(g, snare2Level, named, x, y);
+        if (k == 14) ctlWrite(g, snarePan, named, x, y);
+        if (k == 15) ctlWrite(g, snareOutput, named, x, y);
+        if (k == 16) ctlWrite(g, tomsTune, named, x, y);
+        if (k == 17) ctlWrite(g, tomsSpread, named, x, y);
+        if (k == 18) ctlWrite(g, tomsDecay, named, x, y);
+        if (k == 19) ctlWrite(g, tomsBend, named, x, y);
+        if (k == 20) ctlWrite(g, tomsLevel, named, x, y);
+        if (k == 21) ctlWrite(g, tomsWidth, named, x, y);
+        if (k == 22) ctlWrite(g, tomsOutput, named, x, y);
+        if (k == 23) ctlWrite(g, hatTune, named, x, y);
+        if (k == 24) ctlWrite(g, hatDecay, named, x, y);
+        if (k == 25) ctlWrite(g, hatHalfOpen, named, x, y);
+        if (k == 26) ctlWrite(g, hatTightness, named, x, y);
+        if (k == 27) ctlWrite(g, hatLevel, named, x, y);
+        if (k == 28) ctlWrite(g, hatPan, named, x, y);
+        if (k == 29) ctlWrite(g, hatOutput, named, x, y);
+        if (k == 30) ctlWrite(g, rideTune, named, x, y);
+        if (k == 31) ctlWrite(g, rideDecay, named, x, y);
+        if (k == 32) ctlWrite(g, rideBell, named, x, y);
+        if (k == 33) ctlWrite(g, rideWash, named, x, y);
+        if (k == 34) ctlWrite(g, rideLevel, named, x, y);
+        if (k == 35) ctlWrite(g, ridePan, named, x, y);
+        if (k == 36) ctlWrite(g, rideOutput, named, x, y);
+        if (k == 37) ctlWrite(g, crashTune, named, x, y);
+        if (k == 38) ctlWrite(g, crashDecay, named, x, y);
+        if (k == 39) ctlWrite(g, crashBloom, named, x, y);
+        if (k == 40) ctlWrite(g, crashLevel, named, x, y);
+        if (k == 41) ctlWrite(g, chinaLevel, named, x, y);
+        if (k == 42) ctlWrite(g, crashWidth, named, x, y);
+        if (k == 43) ctlWrite(g, crashOutput, named, x, y);
+        if (k == 44) ctlWrite(g, percTune, named, x, y);
+        if (k == 45) ctlWrite(g, percDecay, named, x, y);
+        if (k == 46) ctlWrite(g, percLevel, named, x, y);
+        if (k == 47) ctlWrite(g, percPan, named, x, y);
+        if (k == 48) ctlWrite(g, percOutput, named, x, y);
+        if (k == 49) ctlWrite(g, humanize, named, x, y);
+        if (k == 50) ctlWrite(g, dynamics, named, x, y);
+        if (k == 51) ctlWrite(g, stick, named, x, y);
+        if (k == 52) ctlWrite(g, sympathetic, named, x, y);
+        if (k == 53) ctlWrite(g, width, named, x, y);
+        if (k == 54) ctlWrite(g, space, named, x, y);
+        if (k == 55) ctlWrite(g, spaceMix, named, x, y);
+        if (k == 56) ctlWrite(g, spaceDecay, named, x, y);
+        if (k == 57) ctlWrite(g, tone, named, x, y);
+        if (k == 58) ctlWrite(g, punch, named, x, y);
+        if (k == 59) ctlWrite(g, glue, named, x, y);
+        if (k == 60) ctlWrite(g, output, named, x, y);
+    }
+
+    void ctlLabel(Canvas& g, int k, double x, double y) const {
+        const Array<const char*, 61> names = {
+            "TUNE",          "DECAY",         "BEATER",    "LEVEL",   "PAN",         "OUTPUT",
+            "TUNE",          "DECAY",         "WIRES",     "TENSION", "LEVEL",       "SNARE 2 TUNE",
+            "SNARE 2 WIRES", "SNARE 2 LEVEL", "PAN",       "OUTPUT",  "TUNE",        "SPREAD",
+            "DECAY",         "BEND",          "LEVEL",     "WIDTH",   "OUTPUT",      "TUNE",
+            "DECAY",         "HALF OPEN",     "TIGHTNESS", "LEVEL",   "PAN",         "OUTPUT",
+            "TUNE",          "DECAY",         "BELL",      "WASH",    "LEVEL",       "PAN",
+            "OUTPUT",        "TUNE",          "DECAY",     "BLOOM",   "LEVEL",       "CHINAS",
+            "WIDTH",         "OUTPUT",        "TUNE",      "DECAY",   "LEVEL",       "PAN",
+            "OUTPUT",        "HUMANIZE",      "DYNAMICS",  "STICK",   "SYMPATHETIC", "WIDTH",
+            "SPACE",         "MIX",           "DECAY",     "TONE",    "PUNCH",       "GLUE",
+            "OUTPUT"};
+        g.fillText(names[k], x, y);
+    }
+
+    // The outputs and Space choose; the rest are knobs.
+    bool ctlChoice(int k) const {
+        return k == 5 || k == 15 || k == 22 || k == 29 || k == 36 || k == 43 || k == 48 ||
+               k == kSpaceCtl;
+    }
+    int ctlOptions(int k) const { return k == kSpaceCtl ? 5 : 9; }
+    int ctlIndex(int k) const { return roundToInt(ctlNorm(k) * (ctlOptions(k) - 1)); }
+
+    // The tunes, the pans, Ride Bell and Tone centre on 0.
+    bool ctlBipolar(int k) const {
+        return k == 0 || k == 4 || k == 6 || k == 11 || k == 14 || k == 16 || k == 23 || k == 28 ||
+               k == 30 || k == 32 || k == 35 || k == 37 || k == 44 || k == 47 || k == 57;
+    }
+
+    // As the parameters' own activeAbove and activeUnless say: no wires, no
+    // tension; no room, no room controls.
+    bool ctlActive(int k) const {
+        if (k == 9) return snareWires.value() > 0.0;
+        if (k == 55 || k == 56) return space.index() != 4;
+        return true;
+    }
+
+    // On the console now: the chosen group's, and Kit, Space and Bus.
+    bool ctlShown(int k) const {
+        if (k >= 49) return true;
+        return k >= groupFirst[selGroup] && k < groupFirst[selGroup] + groupCount[selGroup];
+    }
+
+    // --- The console's geometry -------------------------------------------------------------
+
+    // The Snare group's ten controls stand in two compact rows of five; the
+    // other groups' in one row.
+    double ctlX(int k) const {
+        if (k >= 49) return globalX[k - 49];
+        const int j = k - groupFirst[selGroup];
+        const double span = kInsRight - kInsLeft;
+        if (selGroup == 1) return kInsLeft + span * ((j % 5) + 0.5) / 5.0;
+        return kInsLeft + span * (j + 0.5) / groupCount[selGroup];
+    }
+    double ctlY(int k) const {
+        if (k >= 49) return globalRow[k - 49] == 0 ? kRowA : kRowB;
+        if (selGroup == 1) return k - groupFirst[1] < 5 ? kRowA : kRowB;
+        return kRowMid;
+    }
+    double ctlRadius(int k) const { return k >= 49 || selGroup == 1 ? 14.0 : 21.0; }
+    double tabX(int j) const { return kInsLeft + (kInsRight - kInsLeft) * j / 7.0; }
+
+    int ctlAt(double x, double y) const {
+        for (int k = 0; k < kCtls; ++k) {
+            if (!ctlShown(k) || k == kSpaceCtl) continue;
+            const double dx = x - ctlX(k);
+            const double dy = y - ctlY(k);
+            if (ctlChoice(k)) {
+                if (abs(dx) <= 38.0 && abs(dy) <= 14.0) return k;
+            } else {
+                const double rr = ctlRadius(k) + 7.0;
+                if (dx * dx + dy * dy <= rr * rr) return k;
+            }
+        }
+        return -1;
+    }
+
+    int pillAt(double x, double y) const {
+        if (y < kPillY - 2.0 || y >= kPillY + kPillH + 2.0) return -1;
+        for (int j = 0; j < 5; ++j) {
+            const double px = kPillX + j * kPillStep;
+            if (x >= px - 1.5 && x < px + kPillW + 1.5) return j;
+        }
+        return -1;
+    }
+
+    int tabAt(double x, double y) const {
+        if (y < kTabTop - 2.0 || y >= kTabTop + kTabH + 3.0) return -1;
+        if (x < kInsLeft || x >= kInsRight) return -1;
+        return clamp(floorToInt((x - kInsLeft) * 7.0 / (kInsRight - kInsLeft)), 0, 6);
+    }
+
+    // --- The kit's geometry -----------------------------------------------------------------
+
+    // How far from a piece's middle a point is, in its own plane: 1 at its
+    // edge.
+    double radiusIn(int o, double x, double y) const {
+        const double dx = x - pieceX[o];
+        const double dy = y - pieceY[o];
+        const double c = cos(pieceLean[o]), s = sin(pieceLean[o]);
+        const double u = dx * c + dy * s;
+        const double v = (dy * c - dx * s) / pieceFlat[o];
+        return sqrt(u * u + v * v) / pieceR[o];
+    }
+
+    // A zone from `inner` to `outer`: the articulation, and a stroke that is
+    // hardest at its inner edge.
+    void zone(int art, double rho, double inner, double outer) {
+        hitArt = art;
+        hitInner = inner;
+        hitOuter = outer;
+        hitVel = 1.0 - 0.75 * clamp((rho - inner) / (outer - inner), 0.0, 1.0);
+    }
+
+    bool chokes(int o) const { return o >= kRide1 && o <= kBell; }
+
+    // A cymbal's zones.
+    void cymbalZone(int o, double rho, bool hand) {
+        if (hand && chokes(o)) {
+            zone(31 + handSet(o), 0.0, 0.0, 1.0);
+            hitVel = 1.0;
+            return;
+        }
+        if (o == kHat) {
+            if (rho < 0.42)
+                zone(13, rho, 0.0, 0.42);
+            else if (rho < 0.74)
+                zone(14, rho, 0.42, 0.74);
+            else
+                zone(15, rho, 0.74, 1.0);
+        } else if (o == kRide1) {
+            if (rho < 0.3)
+                zone(19, rho, 0.0, 0.3);
+            else
+                zone(18, rho, 0.3, 1.0);
+        } else if (o == kRide2) {
+            if (rho < 0.3)
+                zone(21, rho, 0.0, 0.3);
+            else if (rho < 0.8)
+                zone(20, rho, 0.3, 0.8);
+            else
+                zone(22, rho, 0.8, 1.0);
+        } else if (o <= kCrash3) {
+            zone(23 + o - kCrash1, rho, 0.0, 1.0);
+        } else if (o <= kChina2) {
+            zone(26 + o - kChina1, rho, 0.0, 1.0);
+        } else {
+            zone(o == kSplash ? 28 : 29, rho, 0.0, 1.0);
+        }
+    }
+
+    // A drum's: its head by zones, or its shell (no zone, a medium stroke).
+    bool drumZone(int o, double x, double y, bool shifted) {
+        const double rho = radiusIn(o, x, y);
+        const double rx = pieceR[o];
+        if (o == kKick) {
+            const double ry = rx * pieceFlat[o];
+            if (rho <= 1.08) {
+                const bool soft = y < pieceY[o] - 0.3 * ry;
+                zone(soft ? 1 : 0, rho, 0.0, 1.0);
+                hitInner = soft ? -2.0 : -1.0;
+                return true;
+            }
+            if (abs(x - pieceX[o]) <= rx * 0.95 && y < pieceY[o] &&
+                y >= pieceY[o] - kKickLength - ry * 0.88) {
+                zone(0, 0.4, 0.0, 1.0);
+                hitInner = -3.0;
+                return true;
+            }
+            return false;
+        }
+        if (rho <= 1.13) {
+            if (o == kSnare1) {
+                if (shifted)
+                    zone(5, rho, 0.0, 1.0);
+                else if (rho < 0.5)
+                    zone(2, rho, 0.0, 0.5);
+                else if (rho < 0.88)
+                    zone(3, rho, 0.5, 0.88);
+                else
+                    zone(4, rho, 0.88, 1.13);
+            } else if (o == kSnare2) {
+                if (shifted)
+                    zone(8, rho, 0.0, 1.0);
+                else if (rho < 0.6)
+                    zone(6, rho, 0.0, 0.6);
+                else
+                    zone(7, rho, 0.6, 1.0);
+            } else {
+                zone(9 + o - kTomFloor, rho, 0.0, 1.0);
+            }
+            return true;
+        }
+        const double ry = rx * pieceFlat[o];
+        if (abs(x - pieceX[o]) <= rx && y > pieceY[o] && y <= pieceY[o] + pieceDepth[o] + ry) {
+            zone(o == kSnare1 ? (shifted ? 5 : 2)
+                              : (o == kSnare2 ? (shifted ? 8 : 6) : 9 + o - kTomFloor),
+                 0.4, 0.0, 1.0);
+            hitInner = -3.0;
+            return true;
+        }
+        return false;
+    }
+
+    // The piece at a point (-1: none), the nearest first; hitArt and the
+    // rest say what a click there plays.
+    int pieceAt(double x, double y, bool shifted, bool hand) {
+        hitArt = -1;
+        hitVel = 0.0;
+        hitInner = 0.0;
+        hitOuter = 0.0;
+        hitPedal = false;
+        if (y < kStageTop || y >= kStageBottom) return -1;
+        const Array<int, 10> cymbals = {kCrash3, kHat,    kRide1,  kChina1, kChina2,
+                                        kRide2,  kCrash2, kCrash1, kSplash, kBell};
+        for (int j = 0; j < 10; ++j) {
+            const int o = cymbals[j];
+            const double rho = radiusIn(o, x, y);
+            if (rho <= 1.04) {
+                cymbalZone(o, min(rho, 1.0), hand);
+                return o;
+            }
+        }
+        if (abs(x - kPedalX) <= 15.0 && y >= kPedalToe - 16.0 && y <= kPedalHeel + 6.0) {
+            zone(shifted ? 17 : 16, 0.0, 0.0, 1.0);
+            hitVel = 0.3 + 0.7 * clamp((kPedalHeel - y) / (kPedalHeel - kPedalToe), 0.0, 1.0);
+            hitInner = -3.0;
+            hitPedal = true;
+            return kHat;
+        }
+        if (abs(x - pieceX[kCowbell]) <= 21.0 && abs(y - pieceY[kCowbell]) <= 14.0) {
+            zone(30, abs(x - pieceX[kCowbell]) / 21.0, 0.0, 1.0);
+            hitInner = -3.0;
+            return kCowbell;
+        }
+        const Array<int, 7> drums = {kSnare1,  kSnare2, kTomFloor, kTomLow,
+                                     kTomHigh, kTomMid, kKick};
+        for (int j = 0; j < 7; ++j)
+            if (drumZone(drums[j], x, y, shifted)) return drums[j];
+        return -1;
+    }
+
+    // --- Drawing helpers --------------------------------------------------------------------
+
+    int mixColour(int a, int b, double t) const {
+        const double u = clamp(t, 0.0, 1.0);
+        const int rd = roundToInt(((a >> 16) & 255) * (1.0 - u) + ((b >> 16) & 255) * u);
+        const int gr = roundToInt(((a >> 8) & 255) * (1.0 - u) + ((b >> 8) & 255) * u);
+        const int bl = roundToInt((a & 255) * (1.0 - u) + (b & 255) * u);
+        return (rd << 16) | (gr << 8) | bl;
+    }
+
+    // A fixed scatter, 0..1, for the textures.
+    double grainAt(int i) const {
+        const double v = sin(i * 12.9898 + 78.233) * 43758.5453;
+        return v - floor(v);
+    }
+
+    // Soft light: stacked faint discs, so it fades out with no edge.
+    void glow(Canvas& g, double x, double y, double radius, int colour, double strength,
+              int steps) {
+        g.fillStyle(colour);
+        for (int i = 0; i < steps; ++i) {
+            const double t = 1.0 - static_cast<double>(i) / steps;
+            g.globalAlpha(clamp(strength, 0.0, 1.0) / steps * 2.2);
+            g.beginPath();
+            g.circle(x, y, radius * t * t + 1.0);
+            g.fill();
+        }
+        g.globalAlpha(1.0);
+    }
+
+    // The same, flattened: light or shade lying on the floor.
+    void pool(Canvas& g, double x, double y, double rx, double ry, int colour, double strength,
+              int steps) {
+        g.save();
+        g.translate(x, y);
+        g.scale(1.0, ry / rx);
+        glow(g, 0.0, 0.0, rx, colour, strength, steps);
+        g.restore();
+    }
+
+    // Half an ellipse as line segments: the half toward the viewer (or, with
+    // a negative ry, away), from the left round to the right or back again.
+    void halfRing(Canvas& g, double cx, double cy, double rx, double ry, bool leftToRight,
+                  bool start) {
+        const int n = 20;
+        for (int i = 0; i <= n; ++i) {
+            const double t = static_cast<double>(i) / n;
+            const double a = pi * (leftToRight ? 1.0 - t : t);
+            const double x = cx + rx * cos(a);
+            const double y = cy + ry * sin(a);
+            if (i == 0 && start)
+                g.moveTo(x, y);
+            else
+                g.lineTo(x, y);
+        }
+    }
+
+    // A band round the near half of a cylinder, between two heights.
+    void bandPath(Canvas& g, double cx, double y0, double y1, double rx, double ry) {
+        g.beginPath();
+        halfRing(g, cx, y0, rx, ry, true, true);
+        halfRing(g, cx, y1, rx, ry, false, false);
+        g.closePath();
+    }
+
+    // A dark chrome tube with a lit line along it.
+    void tube(Canvas& g, double x0, double y0, double x1, double y1, double w) {
+        g.lineCap(LineCap::Round);
+        g.strokeStyle(0x0a0a0b);
+        g.globalAlpha(0.55);
+        g.lineWidth(w + 1.6);
+        g.beginPath();
+        g.moveTo(x0 + 1.2, y0 + 1.6);
+        g.lineTo(x1 + 1.2, y1 + 1.6);
+        g.stroke();
+        g.globalAlpha(1.0);
+        g.strokeStyle(0x3b3d42);
+        g.lineWidth(w);
+        g.beginPath();
+        g.moveTo(x0, y0);
+        g.lineTo(x1, y1);
+        g.stroke();
+        g.strokeStyle(0xaeb2b8);
+        g.globalAlpha(0.55);
+        g.lineWidth(max(0.6, w * 0.28));
+        g.beginPath();
+        g.moveTo(x0 - w * 0.2, y0);
+        g.lineTo(x1 - w * 0.2, y1);
+        g.stroke();
+        g.globalAlpha(1.0);
+        g.lineCap(LineCap::Butt);
+    }
+
+    // A stand's three feet.
+    void tripod(Canvas& g, double x, double y, double reach) {
+        tube(g, x, y - reach * 0.5, x - reach, y + reach * 0.34, 2.2);
+        tube(g, x, y - reach * 0.5, x + reach, y + reach * 0.3, 2.2);
+        tube(g, x, y - reach * 0.5, x + reach * 0.16, y - reach * 0.86, 2.0);
+        g.fillStyle(0x0c0c0d);
+        g.beginPath();
+        g.circle(x - reach, y + reach * 0.34, 2.4);
+        g.circle(x + reach, y + reach * 0.3, 2.4);
+        g.fill();
+    }
+
+    // --- The room: the floor, the rug and the lamp ------------------------------------------
+
+    // The rug's weave runs u across and v from its far edge to its near
+    // one, narrower far away.
+    double rugDepth(double v) const { return v <= 0.0 ? v : pow(v, 1.15); }
+    double rugX(double u, double v) const {
+        return lerp(lerp(176.0, 1024.0, u), lerp(36.0, 1164.0, u), rugDepth(v));
+    }
+    double rugY(double v) const { return lerp(96.0, 470.0, rugDepth(v)); }
+    void rugQuad(Canvas& g, double u0, double v0, double u1, double v1) {
+        g.moveTo(rugX(u0, v0), rugY(v0));
+        g.lineTo(rugX(u1, v0), rugY(v0));
+        g.lineTo(rugX(u1, v1), rugY(v1));
+        g.lineTo(rugX(u0, v1), rugY(v1));
+        g.closePath();
+    }
+    void rugDiamond(Canvas& g, double u, double v, double du, double dv) {
+        g.moveTo(rugX(u, v - dv), rugY(v - dv));
+        g.lineTo(rugX(u + du, v), rugY(v));
+        g.lineTo(rugX(u, v + dv), rugY(v + dv));
+        g.lineTo(rugX(u - du, v), rugY(v));
+        g.closePath();
+    }
+
+    void drawFloor(Canvas& g) {
+        const double top = kStageTop, h = kStageBottom - kStageTop;
+        // The far wall, lost in the dark, and the boards coming toward the
+        // stool.
+        g.linearGradient(0, top, 0, top + 70.0, 0x070606, 0x120d09);
+        g.fillRect(0, top, kEdW, 70.0);
+        const int rows = 13;
+        for (int i = 0; i < rows; ++i) {
+            const double y0 = top + 44.0 + (h - 44.0) * pow(static_cast<double>(i) / rows, 1.3);
+            const double y1 = top + 44.0 + (h - 44.0) * pow(static_cast<double>(i + 1) / rows, 1.3);
+            const double depth = static_cast<double>(i) / rows;
+            const int wood = mixColour(0x341a0e, 0x6e3c1c, 0.25 + 0.6 * grainAt(i + 11));
+            g.linearGradient(0, y0, 0, y1, mixColour(0x0d0705, wood, 0.35 + 0.65 * depth),
+                             mixColour(0x0d0705, wood, 0.25 + 0.6 * depth));
+            g.fillRect(0, y0, kEdW, y1 - y0 - 0.7);
+            // The boards' ends.
+            g.fillStyle(0x080504);
+            g.globalAlpha(0.55);
+            g.beginPath();
+            for (int j = 0; j < 5; ++j)
+                g.rect(grainAt(i * 7 + j + 31) * kEdW, y0, 0.9, y1 - y0 - 0.7);
+            g.fill();
+            g.globalAlpha(1.0);
+        }
+    }
+
+    void drawRug(Canvas& g) {
+        // Its shadow line on the boards, and the fringe at both ends.
+        g.fillStyle(0x000000);
+        g.globalAlpha(0.45);
+        g.beginPath();
+        rugQuad(g, -0.006, -0.02, 1.006, 1.012);
+        g.fill();
+        g.globalAlpha(1.0);
+        g.strokeStyle(0xd9c8a0);
+        g.lineWidth(0.9);
+        g.globalAlpha(0.75);
+        g.beginPath();
+        for (int i = 0; i <= 150; ++i) {
+            const double u = static_cast<double>(i) / 150.0;
+            const double lean = (grainAt(i + 211) - 0.5) * 2.4;
+            g.moveTo(rugX(u, 0.0), rugY(0.0));
+            g.lineTo(rugX(u, 0.0) + lean * 0.5, rugY(0.0) - 3.2);
+            g.moveTo(rugX(u, 1.0), rugY(1.0));
+            g.lineTo(rugX(u, 1.0) + lean, rugY(1.0) + 5.0);
+        }
+        g.stroke();
+        g.globalAlpha(1.0);
+        // The selvedge, the borders and the field.
+        g.fillStyle(0x2c0b10);
+        g.beginPath();
+        rugQuad(g, 0.0, 0.0, 1.0, 1.0);
+        g.fill();
+        g.fillStyle(0xb98a3e);
+        g.beginPath();
+        rugQuad(g, 0.008, 0.022, 0.992, 0.978);
+        g.fill();
+        g.fillStyle(0x4a1116);
+        g.beginPath();
+        rugQuad(g, 0.012, 0.034, 0.988, 0.966);
+        g.fill();
+        g.fillStyle(0xc79a4c);
+        g.beginPath();
+        rugQuad(g, 0.05, 0.152, 0.95, 0.848);
+        g.fill();
+        g.fillStyle(0x1b2230);
+        g.beginPath();
+        rugQuad(g, 0.0535, 0.163, 0.9465, 0.837);
+        g.fill();
+        g.fillStyle(0x7d1b20);
+        g.beginPath();
+        rugQuad(g, 0.0575, 0.176, 0.9425, 0.824);
+        g.fill();
+        // The main border: ochre lozenges with crimson hearts between cream
+        // points, along all four sides.
+        const double bu = 0.031, bv = 0.093;
+        for (int pass = 0; pass < 3; ++pass) {
+            g.fillStyle(pass == 0 ? 0xc48f40 : (pass == 1 ? 0x8a2a22 : 0xe2d2aa));
+            g.beginPath();
+            for (int i = 0; i < 44; ++i) {
+                const double u = 0.07 + 0.86 * (i + 0.5) / 44.0;
+                for (int side = 0; side < 2; ++side) {
+                    const double v = side == 0 ? bv : 1.0 - bv;
+                    if (pass == 0) rugDiamond(g, u, v, 0.0082, 0.04);
+                    if (pass == 1) rugDiamond(g, u, v, 0.0036, 0.018);
+                    if (pass == 2) rugDiamond(g, u + 0.43 / 44.0, v, 0.0018, 0.012);
+                }
+            }
+            for (int i = 0; i < 9; ++i) {
+                const double v = 0.2 + 0.6 * (i + 0.5) / 9.0;
+                for (int side = 0; side < 2; ++side) {
+                    const double u = side == 0 ? bu : 1.0 - bu;
+                    if (pass == 0) rugDiamond(g, u, v, 0.0112, 0.029);
+                    if (pass == 1) rugDiamond(g, u, v, 0.005, 0.013);
+                    if (pass == 2) rugDiamond(g, u, v + 0.3 / 9.0, 0.0026, 0.007);
+                }
+            }
+            g.fill();
+        }
+        // The corners' rosettes.
+        for (int pass = 0; pass < 2; ++pass) {
+            g.fillStyle(pass == 0 ? 0xe2d2aa : 0x1b2230);
+            g.beginPath();
+            for (int corner = 0; corner < 4; ++corner) {
+                const double u = corner % 2 == 0 ? bu : 1.0 - bu;
+                const double v = corner < 2 ? bv : 1.0 - bv;
+                rugDiamond(g, u, v, pass == 0 ? 0.014 : 0.008, pass == 0 ? 0.046 : 0.026);
+            }
+            g.fill();
+        }
+        // The field: a lattice of terracotta and midnight lozenges with
+        // ochre seeds, and the medallion under the kick.
+        for (int pass = 0; pass < 3; ++pass) {
+            g.fillStyle(pass == 0 ? 0xa5502c : (pass == 1 ? 0x232a3a : 0xd2a252));
+            g.beginPath();
+            for (int row = 0; row < 7; ++row) {
+                const double v = 0.222 + 0.556 * row / 6.0;
+                for (int col = 0; col < 25; ++col) {
+                    const double u = 0.085 + 0.83 * (col + (row % 2 == 0 ? 0.0 : 0.5)) / 24.5;
+                    const bool odd = (row + col) % 2 == 1;
+                    if (pass == 0 && !odd) rugDiamond(g, u, v, 0.0105, 0.036);
+                    if (pass == 1 && odd) rugDiamond(g, u, v, 0.0105, 0.036);
+                    if (pass == 2) rugDiamond(g, u, v, 0.0032, 0.011);
+                }
+            }
+            g.fill();
+        }
+        const Array<int, 6> medal = {0xc79a4c, 0x1b2230, 0x97402a, 0xc79a4c, 0x6a161b, 0xdcc892};
+        const Array<double, 6> medalAt = {1.0, 0.965, 0.9, 0.56, 0.52, 0.16};
+        for (int ring = 0; ring < 6; ++ring) {
+            g.fillStyle(medal[ring]);
+            g.beginPath();
+            rugDiamond(g, 0.5, 0.52, 0.2 * medalAt[ring], 0.28 * medalAt[ring]);
+            g.fill();
+        }
+        // The pile: fine weft lines, and wear where the feet go.
+        g.fillStyle(0x000000);
+        g.globalAlpha(0.1);
+        g.beginPath();
+        for (int i = 1; i < 60; ++i) {
+            const double v = i / 60.0;
+            g.rect(rugX(0.0, v), rugY(v), rugX(1.0, v) - rugX(0.0, v), 0.6);
+        }
+        g.fill();
+        g.globalAlpha(1.0);
+        pool(g, 420.0, 440.0, 150.0, 34.0, 0x1a0c08, 0.2, 8);
+    }
+
+    // The lamp's pool on the rug, and the dark at the room's edges.
+    void drawLight(Canvas& g) {
+        pool(g, 600.0, 300.0, 560.0, 250.0, 0xffb060, 0.26, 16);
+        pool(g, 600.0, 330.0, 300.0, 130.0, 0xffd08a, 0.1, 10);
+    }
+    void drawVignette(Canvas& g) {
+        const double top = kStageTop, h = kStageBottom - kStageTop;
+        g.fillStyle(0x040302);
+        // (Steps too faint to change a dark pixel's every channel would
+        // tint it; these are few and strong enough not to.)
+        g.globalAlpha(0.04);
+        for (int i = 0; i < 20; ++i) {
+            const double reach = 240.0 * pow(1.0 - i / 20.0, 1.5);
+            g.fillRect(0, top, reach, h);
+            g.fillRect(kEdW - reach, top, reach, h);
+        }
+        for (int i = 0; i < 12; ++i) {
+            g.fillRect(0, top, kEdW, 56.0 * (1.0 - i / 12.0));
+            g.fillRect(0, kStageBottom - 28.0 * (1.0 - i / 12.0), kEdW, 28.0 * (1.0 - i / 12.0));
+        }
+        g.globalAlpha(1.0);
+    }
+
+    // --- The drums ----------------------------------------------------------------------------
+
+    // A shell's wood: 0 the green staves, 1 honey birch (the first snare,
+    // with dark inlays in its seams), 2 dark birch (the second).
+    int woodDark(int wood) const {
+        return wood == 0 ? 0x061a0c : (wood == 1 ? 0x5a3210 : 0x1d0d07);
+    }
+    int woodMid(int wood) const { return wood == 0 ? 0x175c2f : (wood == 1 ? 0xc0823a : 0x4d2415); }
+    int woodLit(int wood) const { return wood == 0 ? 0x4aa85c : (wood == 1 ? 0xf2c57c : 0x8a4a2c); }
+
+    // One stave's colour at angle `a` round the shell (pi the left, 0 the
+    // right), under a lamp up and to the left.
+    int staveColour(int wood, double a, int seed) const {
+        const double lit = pow(max(0.0, cos(a - 0.62 * pi)), 1.4);
+        const double vary = (grainAt(seed) - 0.5) * 0.16;
+        const double b = clamp(0.1 + 0.9 * lit + vary, 0.0, 1.0);
+        return b < 0.5 ? mixColour(woodDark(wood), woodMid(wood), b * 2.0)
+                       : mixColour(woodMid(wood), woodLit(wood), (b - 0.5) * 1.5);
+    }
+
+    // A hoop's dark wood, lit from above.
+    void hoopFill(Canvas& g, double y0, double y1) {
+        g.linearGradient(0, y0, 0, y1, 0x8a4326, 0x3a160c);
+    }
+
+    // The rope: crossed pairs between two hoops, each pair drawn in to a
+    // knot at its waist. Points are given by a (the angle round the shell)
+    // on the two hoops' rings.
+    void lacing(Canvas& g, double cx, double topY, double topRx, double topRy, double bottomY,
+                double bottomRx, double bottomRy, int pairs, double lit) {
+        for (int pass = 0; pass < 3; ++pass) {
+            if (pass == 2 && lit <= 0.01) break;
+            const double off = pass == 0 ? 1.2 : 0.0;
+            g.strokeStyle(pass == 0 ? 0x000000 : (pass == 1 ? kRope : kBrassLit));
+            g.globalAlpha(pass == 0 ? 0.42 : (pass == 1 ? 0.95 : clamp(lit, 0.0, 1.0) * 0.8));
+            g.lineWidth(pass == 0 ? 1.9 : (pass == 1 ? 1.15 : 2.0));
+            g.lineJoin(LineJoin::Round);
+            g.beginPath();
+            for (int k = 0; k < pairs; ++k) {
+                const double a0 = pi * (1.0 - (k + 0.08) / pairs);
+                const double a1 = pi * (1.0 - (k + 0.92) / pairs);
+                const double am = 0.5 * (a0 + a1);
+                const double tx0 = cx + topRx * cos(a0), ty0 = topY + topRy * sin(a0);
+                const double tx1 = cx + topRx * cos(a1), ty1 = topY + topRy * sin(a1);
+                const double bx0 = cx + bottomRx * cos(a0), by0 = bottomY + bottomRy * sin(a0);
+                const double bx1 = cx + bottomRx * cos(a1), by1 = bottomY + bottomRy * sin(a1);
+                const double kx = cx + 0.5 * (topRx + bottomRx) * cos(am);
+                const double ky = 0.5 * (topY + topRy * sin(am) + bottomY + bottomRy * sin(am));
+                const double waist = 0.07 * (by0 + by1 - ty0 - ty1) * 0.5;
+                g.moveTo(tx0 + off, ty0 + off);
+                g.lineTo(kx + off, ky - waist + off);
+                g.lineTo(tx1 + off, ty1 + off);
+                g.moveTo(bx0 + off, by0 + off);
+                g.lineTo(kx + off, ky + waist + off);
+                g.lineTo(bx1 + off, by1 + off);
+                g.moveTo(kx + off, ky - waist + off);
+                g.lineTo(kx + off, ky + waist + off);
+            }
+            g.stroke();
+        }
+        g.globalAlpha(1.0);
+        // The knots, and the rope's turns through the hoops.
+        g.fillStyle(0xfff6de);
+        g.beginPath();
+        for (int k = 0; k < pairs; ++k) {
+            const double a0 = pi * (1.0 - (k + 0.08) / pairs);
+            const double a1 = pi * (1.0 - (k + 0.92) / pairs);
+            const double am = 0.5 * (a0 + a1);
+            const double kx = cx + 0.5 * (topRx + bottomRx) * cos(am);
+            const double ky = 0.5 * (topY + topRy * sin(am) + bottomY + bottomRy * sin(am));
+            g.circle(kx, ky, 1.7);
+            g.circle(cx + topRx * cos(a0), topY + topRy * sin(a0), 1.1);
+            g.circle(cx + topRx * cos(a1), topY + topRy * sin(a1), 1.1);
+            g.circle(cx + bottomRx * cos(a0), bottomY + bottomRy * sin(a0), 1.1);
+            g.circle(cx + bottomRx * cos(a1), bottomY + bottomRy * sin(a1), 1.1);
+        }
+        g.fill();
+        g.lineJoin(LineJoin::Miter);
+    }
+
+    // A coated head in its hoop, in the head's own plane (the caller has
+    // flattened the canvas): the hoop's top, the collar, the cream skin with
+    // the sticks' wear, and its light while it rings.
+    void headDisc(Canvas& g, int o, double r, double wear) {
+        const double e = liveEnergy(o);
+        g.linearGradient(0, -r - 4.0, 0, r + 4.0, 0x9a4e2c, 0x4a1e10);
+        g.beginPath();
+        g.circle(0, 0, r + 3.4);
+        g.fill();
+        g.strokeStyle(0xd58a58);
+        g.globalAlpha(0.5);
+        g.lineWidth(0.8);
+        g.beginPath();
+        g.arc(0, 0, r + 2.9, 1.02 * pi, 1.7 * pi);
+        g.stroke();
+        g.globalAlpha(1.0);
+        g.fillStyle(0xb9ab8a);
+        g.beginPath();
+        g.circle(0, 0, r);
+        g.fill();
+        g.radialGradient(-0.3 * r, -0.36 * r, 0.1 * r, 1.25 * r, 0xfbf5e4, 0xd6c8a6);
+        g.beginPath();
+        g.circle(0, 0, r - 2.2);
+        g.fill();
+        // Where the sticks land.
+        glow(g, 0.0, 0.0, wear * r, 0x6e5f48, 0.11, 7);
+        g.strokeStyle(0x8f8061);
+        g.globalAlpha(0.3);
+        g.lineWidth(0.6);
+        g.beginPath();
+        g.circle(0, 0, r - 5.5);
+        g.stroke();
+        g.globalAlpha(1.0);
+        if (e > 0.004) {
+            g.fillStyle(kAmber);
+            g.globalAlpha(0.34 * e);
+            g.beginPath();
+            g.circle(0, 0, r - 2.2);
+            g.fill();
+            // A ripple running out as the drum dies away.
+            g.strokeStyle(0xfff0c4);
+            g.lineWidth(1.3);
+            for (int ring = 0; ring < 2; ++ring) {
+                const double at = clamp(1.0 - e * (ring == 0 ? 0.9 : 0.55), 0.06, 1.0);
+                g.globalAlpha(0.75 * e);
+                g.beginPath();
+                g.circle(0, 0, (r - 4.0) * at);
+                g.stroke();
+            }
+            g.globalAlpha(1.0);
+        }
+    }
+
+    // What marks a piece out, in its own plane: the zone under the pointer,
+    // a rim for the piece under it, and a gold ring for the chosen group's.
+    void marks(Canvas& g, int o, double r) {
+        const bool held = dragging == 2 || dragging == 4;
+        const bool hot = held ? heldPiece == o : (hotPiece == o && !hotPedal);
+        if (pieceGroup[o] == selGroup) {
+            g.strokeStyle(kAmber);
+            g.globalAlpha(0.2);
+            g.lineWidth(6.0);
+            g.beginPath();
+            g.circle(0, 0, r + 5.0);
+            g.stroke();
+            g.strokeStyle(kBrassLit);
+            g.globalAlpha(0.85);
+            g.lineWidth(1.1);
+            g.beginPath();
+            g.circle(0, 0, r + 5.0);
+            g.stroke();
+            g.globalAlpha(1.0);
+        }
+        if (!hot) return;
+        if (!held && hotInner >= 0.0 && hotOuter > hotInner && hotOuter - hotInner < 0.99) {
+            g.strokeStyle(0xffffff);
+            g.globalAlpha(0.16);
+            g.lineWidth((hotOuter - hotInner) * r);
+            g.beginPath();
+            g.circle(0, 0, 0.5 * (hotOuter + hotInner) * r);
+            g.stroke();
+            g.globalAlpha(0.5);
+            g.lineWidth(0.7);
+            g.beginPath();
+            g.circle(0, 0, hotOuter * r);
+            g.stroke();
+            if (hotInner > 0.0) {
+                g.beginPath();
+                g.circle(0, 0, hotInner * r);
+                g.stroke();
+            }
+        }
+        if (!held && o == kKick && (hotInner == -1.0 || hotInner == -2.0)) {
+            // The kick's two beaters: the upper part of the head, or the rest.
+            const double cut = asin(0.3);
+            g.fillStyle(0xffffff);
+            g.globalAlpha(0.13);
+            g.beginPath();
+            if (hotInner == -2.0)
+                g.arc(0, 0, r - 2.0, pi + cut, twoPi - cut);
+            else
+                g.arc(0, 0, r - 2.0, -cut, pi + cut);
+            g.closePath();
+            g.fill();
+        }
+        g.strokeStyle(0xffffff);
+        g.globalAlpha(0.9);
+        g.lineWidth(1.3);
+        g.beginPath();
+        g.circle(0, 0, r + 1.6);
+        g.stroke();
+        g.globalAlpha(1.0);
+    }
+
+    // An upright drum: its shadow, the staves round the near side under the
+    // lamp, the two hoops, the rope, and the head.
+    void drawDrum(Canvas& g, int o, int wood, int staves, int pairs) {
+        const double cx = pieceX[o], cy = pieceY[o];
+        const double rx = pieceR[o], ry = rx * pieceFlat[o];
+        const double h = pieceDepth[o];
+        const double bx = rx * 0.955, by = ry * 0.955;
+        const double e = liveEnergy(o);
+        const double hoop = h > 50.0 ? 7.0 : 5.5;
+        pool(g, cx + 12.0, cy + h + by * 0.7 + 4.0, rx * 1.3, ry * 1.0, 0x000000, 0.42, 9);
+        // The staves.
+        for (int i = 0; i < staves; ++i) {
+            const double a0 = pi * (1.0 - static_cast<double>(i) / staves);
+            const double a1 = pi * (1.0 - static_cast<double>(i + 1) / staves);
+            const int colour = staveColour(wood, 0.5 * (a0 + a1), o * 31 + i);
+            g.linearGradient(0, cy, 0, cy + h + by, mixColour(colour, woodLit(wood), 0.16),
+                             mixColour(colour, woodDark(wood), 0.42));
+            g.beginPath();
+            g.moveTo(cx + rx * cos(a0), cy + ry * sin(a0));
+            g.lineTo(cx + rx * cos(a1), cy + ry * sin(a1));
+            g.lineTo(cx + bx * cos(a1), cy + h + by * sin(a1));
+            g.lineTo(cx + bx * cos(a0), cy + h + by * sin(a0));
+            g.closePath();
+            g.fill();
+        }
+        // Their seams (the first snare's are dark inlays), and the grain.
+        g.strokeStyle(wood == 1 ? 0x4a1c10 : 0x030a05);
+        g.globalAlpha(wood == 1 ? 0.9 : 0.5);
+        g.lineWidth(wood == 1 ? 2.0 : 0.7);
+        g.beginPath();
+        for (int i = 1; i < staves; ++i) {
+            const double a = pi * (1.0 - static_cast<double>(i) / staves);
+            g.moveTo(cx + rx * cos(a), cy + ry * sin(a));
+            g.lineTo(cx + bx * cos(a), cy + h + by * sin(a));
+        }
+        g.stroke();
+        g.strokeStyle(woodLit(wood));
+        g.globalAlpha(0.16);
+        g.lineWidth(0.6);
+        g.beginPath();
+        for (int i = 0; i < staves * 2; ++i) {
+            const double a = pi * (1.0 - (i + 0.2 + 0.6 * grainAt(o * 53 + i)) / (staves * 2.0));
+            const double t0 = 0.1 + 0.3 * grainAt(o * 59 + i);
+            const double t1 = t0 + 0.25 + 0.3 * grainAt(o * 61 + i);
+            g.moveTo(cx + lerp(rx, bx, t0) * cos(a), cy + h * t0 + lerp(ry, by, t0) * sin(a));
+            g.lineTo(cx + lerp(rx, bx, t1) * cos(a), cy + h * t1 + lerp(ry, by, t1) * sin(a));
+        }
+        g.stroke();
+        g.globalAlpha(1.0);
+        // The bottom hoop, then the top one's face.
+        hoopFill(g, cy + h - hoop, cy + h + by);
+        bandPath(g, cx, cy + h - hoop, cy + h, bx + 1.6, by + 0.8);
+        g.fill();
+        hoopFill(g, cy, cy + ry + hoop);
+        bandPath(g, cx, cy, cy + hoop, rx + 2.2, ry + 1.2);
+        g.fill();
+        g.strokeStyle(0xd58a58);
+        g.globalAlpha(0.45);
+        g.lineWidth(0.7);
+        g.beginPath();
+        halfRing(g, cx, cy + h - hoop + 0.6, bx + 1.4, by + 0.7, true, true);
+        g.stroke();
+        g.strokeStyle(0x000000);
+        g.globalAlpha(0.5);
+        g.lineWidth(1.0);
+        g.beginPath();
+        halfRing(g, cx, cy + hoop + 0.6, rx + 1.2, ry + 0.6, true, true);
+        g.stroke();
+        g.globalAlpha(1.0);
+        lacing(g, cx, cy + hoop * 0.55, rx + 2.4, ry + 1.3, cy + h - hoop * 0.5, bx + 1.9, by + 1.0,
+               pairs, e);
+        // The head.
+        g.save();
+        g.translate(cx, cy);
+        g.scale(1.0, pieceFlat[o]);
+        headDisc(g, o, rx - 1.0, o == kSnare1 || o == kSnare2 ? 0.5 : 0.42);
+        marks(g, o, rx + 2.4);
+        g.restore();
+    }
+
+    // A snare's wires, seen under its bottom hoop: silver ends that shimmer
+    // as the bed rattles, and the strainer's lever on the shell, up with
+    // the wires on and dropped with them thrown off.
+    void drawWires(Canvas& g, int o, double amount, double rattle) {
+        const double cx = pieceX[o], cy = pieceY[o] + pieceDepth[o];
+        const double bx = pieceR[o] * 0.955, by = bx * pieceFlat[o];
+        const bool on = amount > 0.0;
+        if (on) {
+            if (rattle > 0.01) pool(g, cx, cy + by + 3.0, bx * 0.9, 9.0, 0xdfe9f4, 0.3 * rattle, 7);
+            g.strokeStyle(mixColour(0x9aa3ad, 0xffffff, rattle));
+            g.globalAlpha(0.8 + 0.2 * rattle);
+            g.lineWidth(1.1);
+            g.beginPath();
+            for (int i = 0; i < 15; ++i) {
+                const double a = pi * (0.5 + (i - 7.0) * 0.045);
+                const double x = cx + bx * cos(a), y = cy + by * sin(a);
+                g.moveTo(x, y + 1.0);
+                g.lineTo(x, y + 5.4 + 2.2 * rattle * grainAt(i + 5));
+            }
+            g.stroke();
+            g.globalAlpha(1.0);
+        }
+        // The strainer, on the right of the shell.
+        const double a = 0.2 * pi;
+        const double sx = pieceX[o] + pieceR[o] * 0.98 * cos(a);
+        const double sy = pieceY[o] + pieceR[o] * pieceFlat[o] * sin(a) + pieceDepth[o] * 0.5;
+        g.linearGradient(0, sy - 7.0, 0, sy + 7.0, 0xb9bcc2, 0x44464b);
+        g.beginPath();
+        g.roundRect(sx - 3.2, sy - 6.0, 6.4, 12.0, 1.5);
+        g.fill();
+        g.lineCap(LineCap::Round);
+        g.strokeStyle(on ? 0xe6eaef : 0x7b7f86);
+        g.lineWidth(2.0);
+        g.beginPath();
+        g.moveTo(sx, sy - 2.0);
+        if (on)
+            g.lineTo(sx + 1.5, sy - 11.0);
+        else
+            g.lineTo(sx + 8.5, sy + 4.0);
+        g.stroke();
+        g.lineCap(LineCap::Butt);
+        g.fillStyle(on ? mixColour(0xcfd6de, 0xffffff, rattle) : 0x3a2a22);
+        g.beginPath();
+        g.circle(sx, sy + 3.2, 1.3);
+        g.fill();
+    }
+
+    // Three chrome legs under a drum, to the floor.
+    void drawLegs(Canvas& g, int o, double reach) {
+        const double cx = pieceX[o];
+        const double floorY = pieceY[o] + pieceDepth[o] + pieceR[o] * pieceFlat[o];
+        const double from = pieceY[o] + pieceDepth[o] * 0.45;
+        const double rx = pieceR[o];
+        tube(g, cx - rx * 0.9, from + 4.0, cx - rx * 0.9 - reach, floorY + reach * 0.55, 2.4);
+        tube(g, cx + rx * 0.9, from + 4.0, cx + rx * 0.9 + reach, floorY + reach * 0.55, 2.4);
+        g.fillStyle(0x0b0b0c);
+        g.beginPath();
+        g.circle(cx - rx * 0.9 - reach, floorY + reach * 0.55, 2.8);
+        g.circle(cx + rx * 0.9 + reach, floorY + reach * 0.55, 2.8);
+        g.fill();
+    }
+
+    // The kick, lying toward the stool: the top of its shell running away,
+    // roped between its two hoops, the head facing the drummer, and the
+    // pedal with its beater.
+    void drawKick(Canvas& g) {
+        const int o = kKick;
+        const double cx = pieceX[o], cy = pieceY[o];
+        const double rx = pieceR[o], ry = rx * pieceFlat[o];
+        const double fy = cy - kKickLength;
+        const double fx = rx * 0.88, fry = ry * 0.88;
+        const double e = liveEnergy(o);
+        pool(g, cx + 10.0, cy + ry * 0.55, rx * 1.5, ry * 0.95, 0x000000, 0.5, 10);
+        // The spurs.
+        tube(g, cx - rx * 0.88, cy - kKickLength * 0.72, cx - rx * 1.2, cy - kKickLength * 0.3,
+             2.6);
+        tube(g, cx + rx * 0.88, cy - kKickLength * 0.72, cx + rx * 1.2, cy - kKickLength * 0.3,
+             2.6);
+        // The staves, from the far hoop to the near one over the top.
+        const int staves = 18;
+        for (int i = 0; i < staves; ++i) {
+            const double a0 = pi * (1.0 - static_cast<double>(i) / staves);
+            const double a1 = pi * (1.0 - static_cast<double>(i + 1) / staves);
+            const int colour = staveColour(0, 0.5 * (a0 + a1), i + 3);
+            g.linearGradient(0, fy - fry, 0, cy, mixColour(colour, woodDark(0), 0.3),
+                             mixColour(colour, woodLit(0), 0.12));
+            g.beginPath();
+            g.moveTo(cx + fx * cos(a0), fy - fry * sin(a0));
+            g.lineTo(cx + fx * cos(a1), fy - fry * sin(a1));
+            g.lineTo(cx + rx * cos(a1), cy - ry * sin(a1));
+            g.lineTo(cx + rx * cos(a0), cy - ry * sin(a0));
+            g.closePath();
+            g.fill();
+        }
+        g.strokeStyle(0x030a05);
+        g.globalAlpha(0.5);
+        g.lineWidth(0.7);
+        g.beginPath();
+        for (int i = 1; i < staves; ++i) {
+            const double a = pi * (1.0 - static_cast<double>(i) / staves);
+            g.moveTo(cx + fx * cos(a), fy - fry * sin(a));
+            g.lineTo(cx + rx * cos(a), cy - ry * sin(a));
+        }
+        g.stroke();
+        // The lamp along the top of the shell.
+        g.strokeStyle(0xd8ffc0);
+        g.globalAlpha(0.1);
+        g.lineWidth(9.0);
+        g.beginPath();
+        g.moveTo(cx - fx * 0.36, fy - fry * 0.93);
+        g.lineTo(cx - rx * 0.36, cy - ry * 0.93);
+        g.stroke();
+        g.globalAlpha(1.0);
+        // The far hoop and the near one's edge, as bands over the top.
+        for (int end = 0; end < 2; ++end) {
+            const double y = end == 0 ? fy : cy;
+            const double hx = end == 0 ? fx + 1.5 : rx + 3.0;
+            const double hy = end == 0 ? fry + 1.0 : ry + 2.0;
+            const double thick = end == 0 ? 6.0 : 8.0;
+            hoopFill(g, y - hy - thick, y);
+            g.beginPath();
+            halfRing(g, cx, y - thick, hx, -hy, true, true);
+            halfRing(g, cx, y, hx, -hy, false, false);
+            g.closePath();
+            g.fill();
+            g.strokeStyle(0xd58a58);
+            g.globalAlpha(0.5);
+            g.lineWidth(0.8);
+            g.beginPath();
+            halfRing(g, cx, y - thick + 0.6, hx - 0.4, -hy, true, true);
+            g.stroke();
+            g.globalAlpha(1.0);
+        }
+        lacing(g, cx, fy - 1.0, fx + 2.2, -(fry + 1.6), cy - 8.0, rx + 3.4, -(ry + 2.6), 7, e);
+        // The head, with the beater's mark.
+        g.save();
+        g.translate(cx, cy);
+        g.scale(1.0, pieceFlat[o]);
+        headDisc(g, o, rx - 1.0, 0.36);
+        marks(g, o, rx + 2.4);
+        g.restore();
+        // The pedal: its plate on the rug, the board, the cam and the beater,
+        // which lies back at rest and meets the head as the drum sounds.
+        const double py = cy + ry;
+        g.fillStyle(0x000000);
+        g.globalAlpha(0.45);
+        g.beginPath();
+        g.roundRect(cx - 12.0, py + 2.0, 30.0, 37.0, 4.0);
+        g.fill();
+        g.globalAlpha(1.0);
+        g.linearGradient(cx - 13.0, 0, cx + 13.0, 0, 0x7d8188, 0x2c2e32);
+        g.beginPath();
+        g.moveTo(cx - 8.0, py - 3.0);
+        g.lineTo(cx + 8.0, py - 3.0);
+        g.lineTo(cx + 12.5, py + 35.0);
+        g.lineTo(cx - 12.5, py + 35.0);
+        g.closePath();
+        g.fill();
+        g.strokeStyle(0x15161a);
+        g.globalAlpha(0.6);
+        g.lineWidth(1.0);
+        g.beginPath();
+        for (int i = 0; i < 7; ++i) {
+            const double t = (i + 1.0) / 9.0;
+            g.moveTo(cx - 6.0 - 4.0 * t, py + 35.0 * t);
+            g.lineTo(cx + 6.0 + 4.0 * t, py + 35.0 * t);
+        }
+        g.stroke();
+        g.globalAlpha(1.0);
+        g.fillStyle(0x191a1d);
+        g.beginPath();
+        g.roundRect(cx - 13.5, py + 28.0, 27.0, 9.0, 2.5);
+        g.fill();
+        const double by = cy + 30.0 - 20.0 * clamp(e * 1.6, 0.0, 1.0);
+        tube(g, cx, py - 2.0, cx, by + 6.0, 2.4);
+        g.fillStyle(0x000000);
+        g.globalAlpha(0.35);
+        g.beginPath();
+        g.ellipse(cx + 3.0, by + 4.0, 9.0, 8.0);
+        g.fill();
+        g.globalAlpha(1.0);
+        g.linearGradient(cx - 8.0, 0, cx + 8.0, 0, 0xf4ecd8, 0x9c8f76);
+        g.beginPath();
+        g.roundRect(cx - 7.5, by - 8.0, 15.0, 15.0, 5.0);
+        g.fill();
+        g.strokeStyle(0x5b5140);
+        g.globalAlpha(0.5);
+        g.lineWidth(0.7);
+        g.stroke();
+        g.globalAlpha(1.0);
+        g.linearGradient(0, py - 8.0, 0, py + 2.0, 0xb9bcc2, 0x3b3d42);
+        g.beginPath();
+        g.roundRect(cx - 9.0, py - 7.0, 18.0, 8.0, 2.0);
+        g.fill();
+    }
+
+    // The toms' mount on the kick: a post and a bar, with the arms that the
+    // splash and the accent bell hang from.
+    void drawMount(Canvas& g) {
+        tube(g, 600.0, 296.0, 600.0, 232.0, 4.0);
+        tube(g, 498.0, 240.0, 708.0, 240.0, 3.4);
+        tube(g, 540.0, 238.0, 530.0, 104.0, 2.2);
+        tube(g, 660.0, 238.0, 668.0, 102.0, 2.2);
+    }
+
+    // The cowbell on its clamp, its mouth toward the stool.
+    void drawCowbell(Canvas& g) {
+        const int o = kCowbell;
+        const double x = pieceX[o], y = pieceY[o];
+        const double e = liveEnergy(o);
+        const bool held = dragging == 2 || dragging == 4;
+        const bool hot = held ? heldPiece == o : hotPiece == o;
+        tube(g, x - 8.0, y - 4.0, x - 30.0, y - 12.0, 2.4);
+        g.save();
+        g.translate(x, y);
+        g.rotate(0.2);
+        g.fillStyle(0x000000);
+        g.globalAlpha(0.4);
+        g.beginPath();
+        g.roundRect(-15.0, -7.0, 36.0, 22.0, 3.0);
+        g.fill();
+        g.globalAlpha(1.0);
+        g.linearGradient(0, -11.0, 0, 12.0, 0xd9b869, 0x6a4a1c);
+        g.beginPath();
+        g.moveTo(-17.0, -6.5);
+        g.lineTo(17.0, -10.5);
+        g.lineTo(19.0, 11.0);
+        g.lineTo(-17.0, 6.5);
+        g.closePath();
+        g.fill();
+        g.strokeStyle(pieceGroup[o] == selGroup ? kBrassLit : 0x3a2608);
+        g.globalAlpha(pieceGroup[o] == selGroup ? 0.9 : 0.6);
+        g.lineWidth(pieceGroup[o] == selGroup ? 1.2 : 0.8);
+        g.stroke();
+        g.globalAlpha(1.0);
+        // Its mouth, and the light along its upper edge.
+        g.fillStyle(0x1c1206);
+        g.beginPath();
+        g.ellipse(18.0, 0.3, 3.4, 10.4);
+        g.fill();
+        g.strokeStyle(0xfff0c0);
+        g.globalAlpha(0.6);
+        g.lineWidth(0.9);
+        g.beginPath();
+        g.moveTo(-16.0, -5.6);
+        g.lineTo(16.5, -9.5);
+        g.stroke();
+        if (e > 0.004) {
+            g.fillStyle(kBrassLit);
+            g.globalAlpha(0.5 * e);
+            g.beginPath();
+            g.moveTo(-17.0, -6.5);
+            g.lineTo(17.0, -10.5);
+            g.lineTo(19.0, 11.0);
+            g.lineTo(-17.0, 6.5);
+            g.closePath();
+            g.fill();
+        }
+        if (hot) {
+            g.strokeStyle(0xffffff);
+            g.globalAlpha(0.9);
+            g.lineWidth(1.3);
+            g.beginPath();
+            g.roundRect(-20.0, -13.5, 42.0, 27.5, 4.0);
+            g.stroke();
+        }
+        g.globalAlpha(1.0);
+        g.restore();
+    }
+
+    // --- The cymbals --------------------------------------------------------------------------
+
+    int bronzeLit(int kind) const {
+        return kind == 0 ? 0xf6dc92 : (kind == 1 ? 0xc7a25c : (kind == 2 ? 0xecc277 : 0xf3d684));
+    }
+    int bronzeDeep(int kind) const {
+        return kind == 0 ? 0xa47628 : (kind == 1 ? 0x67481c : (kind == 2 ? 0x8e5a22 : 0xa9822f));
+    }
+
+    // The stands: a tube up from three feet and a boom to the plate's
+    // middle. Drawn before the drums, which hide what stands behind them.
+    void drawStands(Canvas& g) {
+        for (int o = kRide1; o <= kChina2; ++o) {
+            if (standX[o] <= 0.0) continue;
+            const double bx = standX[o], by = standY[o];
+            const double elbow = min(by - 46.0, pieceY[o] + 64.0);
+            tripod(g, bx, by, 17.0);
+            tube(g, bx, by - 8.0, bx, elbow, 3.6);
+            tube(g, bx, elbow, pieceX[o], pieceY[o] + 2.0, 2.6);
+            g.fillStyle(0x17181a);
+            g.beginPath();
+            g.circle(bx, elbow, 3.6);
+            g.fill();
+        }
+        // The hi-hat's, from its pedal, and the snares' and the floor tom's.
+        tripod(g, pieceX[kHat], kPedalToe - 2.0, 20.0);
+        tube(g, pieceX[kHat], kPedalToe - 8.0, pieceX[kHat], pieceY[kHat] + 4.0, 3.8);
+        drawLegs(g, kSnare1, 10.0);
+        drawLegs(g, kSnare2, 10.0);
+        drawLegs(g, kTomFloor, 6.0);
+    }
+
+    // One plate, in its own plane (the caller has leaned and flattened the
+    // canvas): its edge, the bronze under the lamp, the lathe's grooves, the
+    // hammer's marks, two cones of light, and the bell.
+    void plate(Canvas& g, int o, double r, bool under) {
+        const int kind = pieceBronze[o];
+        const int lit = bronzeLit(kind), deep = bronzeDeep(kind);
+        const double bell = pieceBell[o] * r;
+        const double thick = 1.7 / pieceFlat[o];
+        g.fillStyle(0x3a2710);
+        g.beginPath();
+        g.circle(0, thick, r);
+        g.fill();
+        g.radialGradient(-0.2 * r, -0.3 * r, 0.12 * r, 1.2 * r, mixColour(lit, deep, 0.25), deep);
+        g.beginPath();
+        g.circle(0, 0, r);
+        g.fill();
+        if (under) {
+            g.strokeStyle(lit);
+            g.globalAlpha(0.5);
+            g.lineWidth(0.9);
+            g.beginPath();
+            g.arc(0, 0, r - 0.5, 0.05 * pi, 0.95 * pi);
+            g.stroke();
+            g.globalAlpha(1.0);
+            return;
+        }
+        // The grooves: dark and light rings, unevenly spaced.
+        const int rings = r > 40.0 ? 15 : 9;
+        for (int pass = 0; pass < 2; ++pass) {
+            g.strokeStyle(pass == 0 ? 0x2a1904 : 0xfff3c6);
+            g.globalAlpha(pass == 0 ? (kind == 1 ? 0.3 : 0.2) : 0.17);
+            g.lineWidth(pass == 0 ? 0.9 : 0.6);
+            for (int j = 0; j < rings; ++j) {
+                const double at = (j + 0.25 + 0.5 * grainAt(o * 17 + j) + pass * 0.4) / rings;
+                g.beginPath();
+                g.circle(0, 0, bell + (r - bell) * clamp(at, 0.02, 0.985));
+                g.stroke();
+            }
+        }
+        // The hammer's marks.
+        const int dents = r > 40.0 ? (kind == 1 ? 70 : 44) : 16;
+        for (int pass = 0; pass < 2; ++pass) {
+            g.fillStyle(pass == 0 ? 0x2a1904 : 0xfff3c6);
+            g.globalAlpha(pass == 0 ? 0.16 : 0.2);
+            g.beginPath();
+            for (int j = 0; j < dents; ++j) {
+                const double at = bell + (r - bell) * (0.08 + 0.86 * grainAt(o * 29 + j));
+                const double a = twoPi * grainAt(o * 37 + j * 3);
+                const double size = 0.9 + 1.3 * grainAt(o * 41 + j);
+                g.circle(at * cos(a) + (pass == 0 ? 0.0 : -0.5),
+                         at * sin(a) + (pass == 0 ? 0.0 : -0.8), pass == 0 ? size : size * 0.55);
+            }
+            g.fill();
+        }
+        // The lamp's two cones across the plate, and the shade beside them.
+        g.fillStyle(0x1e1203);
+        g.globalAlpha(0.13);
+        for (int side = 0; side < 2; ++side) {
+            g.beginPath();
+            g.moveTo(0, 0);
+            g.arc(0, 0, r * 0.985, -0.62 + side * pi, 0.1 + side * pi);
+            g.closePath();
+            g.fill();
+        }
+        g.fillStyle(0xfff6d2);
+        for (int side = 0; side < 2; ++side) {
+            const double phi = -2.05 + side * pi;
+            const double weight = side == 0 ? 1.0 : 0.62;
+            g.globalAlpha(0.15 * weight);
+            g.beginPath();
+            g.moveTo(0, 0);
+            g.arc(0, 0, r * 0.985, phi - 0.3, phi + 0.3);
+            g.closePath();
+            g.fill();
+            g.globalAlpha(0.2 * weight);
+            g.beginPath();
+            g.moveTo(0, 0);
+            g.arc(0, 0, r * 0.985, phi - 0.14, phi + 0.14);
+            g.closePath();
+            g.fill();
+            g.globalAlpha(0.3 * weight);
+            g.beginPath();
+            g.moveTo(0, 0);
+            g.arc(0, 0, r * 0.985, phi - 0.045, phi + 0.045);
+            g.closePath();
+            g.fill();
+        }
+        g.globalAlpha(1.0);
+        if (kind == 2) {
+            // A china's flange turns up: shaded where it rises, with a
+            // bright fold and a lit far edge.
+            g.strokeStyle(0x3a2208);
+            g.globalAlpha(0.42);
+            g.lineWidth(0.17 * r);
+            g.beginPath();
+            g.arc(0, 0, 0.9 * r, -0.08 * pi, 1.08 * pi);
+            g.stroke();
+            g.strokeStyle(0xfff3c6);
+            g.globalAlpha(0.28);
+            g.beginPath();
+            g.arc(0, 0, 0.9 * r, 1.14 * pi, 1.86 * pi);
+            g.stroke();
+            g.globalAlpha(0.85);
+            g.lineWidth(1.1);
+            g.beginPath();
+            g.circle(0, 0, 0.805 * r);
+            g.stroke();
+            g.globalAlpha(1.0);
+        }
+        // The edge's light.
+        g.strokeStyle(lit);
+        g.globalAlpha(0.75);
+        g.lineWidth(1.0);
+        g.beginPath();
+        g.circle(0, 0, r - 0.5);
+        g.stroke();
+        g.strokeStyle(0xfffbe6);
+        g.globalAlpha(0.8);
+        g.lineWidth(1.2);
+        g.beginPath();
+        g.arc(0, 0, r - 0.6, 1.08 * pi, 1.5 * pi);
+        g.stroke();
+        g.globalAlpha(1.0);
+        // The bell: its foot's shade, and the dome (a china's has a flat
+        // top), raised toward the lamp.
+        const double rise = bell * 0.3 / pieceFlat[o];
+        g.fillStyle(0x1e1203);
+        g.globalAlpha(0.4);
+        g.beginPath();
+        g.circle(0.06 * bell, 0.1 * bell, bell * 1.07);
+        g.fill();
+        g.globalAlpha(1.0);
+        g.radialGradient(-0.32 * bell, -rise - 0.36 * bell, 0.08 * bell, 1.25 * bell,
+                         mixColour(lit, 0xffffff, 0.35), deep);
+        g.beginPath();
+        g.circle(0, -rise * 0.5, bell);
+        g.fill();
+        if (kind == 2) {
+            g.linearGradient(0, -rise - bell, 0, -rise + bell, mixColour(lit, 0xffffff, 0.3),
+                             mixColour(lit, deep, 0.6));
+            g.beginPath();
+            g.circle(0, -rise, bell * 0.72);
+            g.fill();
+        }
+        g.fillStyle(0xffffff);
+        g.globalAlpha(0.5);
+        g.beginPath();
+        g.circle(-0.34 * bell, -rise * 0.5 - 0.4 * bell, bell * 0.2);
+        g.fill();
+        g.globalAlpha(1.0);
+    }
+
+    // The felt and the wing nut on a plate's middle.
+    void wingNut(Canvas& g, double y) {
+        g.fillStyle(0x0b0b0c);
+        g.beginPath();
+        g.ellipse(0, y, 4.6, 2.6);
+        g.fill();
+        g.lineCap(LineCap::Round);
+        g.strokeStyle(0xc5c9cf);
+        g.lineWidth(1.5);
+        g.beginPath();
+        g.moveTo(-4.2, y - 3.4);
+        g.lineTo(4.2, y - 1.8);
+        g.stroke();
+        g.lineCap(LineCap::Butt);
+        g.fillStyle(0xeef0f3);
+        g.beginPath();
+        g.circle(0, y - 2.6, 1.5);
+        g.fill();
+    }
+
+    // A cymbal on its stand: it tips and shines as it rings, and a hand on
+    // it darkens it.
+    void drawCymbal(Canvas& g, int o) {
+        const double e = clamp(liveEnergy(o), 0.0, 1.0);
+        const double r = pieceR[o];
+        const double way = o % 2 == 0 ? 1.0 : -1.0;
+        const bool damped =
+            dragging == 4 && heldPiece >= 0 && chokes(o) && handSet(o) == handSet(heldPiece);
+        // Its shade on what lies below.
+        pool(g, pieceX[o] + 14.0, pieceY[o] + 22.0, r * 0.95, r * pieceFlat[o] * 0.9, 0x000000,
+             0.22, 7);
+        g.save();
+        g.translate(pieceX[o], pieceY[o]);
+        g.rotate(pieceLean[o] + 0.035 * e * way);
+        g.scale(1.0, pieceFlat[o] * (1.0 + 0.1 * e * way));
+        plate(g, o, r, false);
+        if (e > 0.004) {
+            g.fillStyle(kBrassLit);
+            g.globalAlpha(0.3 * e);
+            g.beginPath();
+            g.circle(0, 0, r);
+            g.fill();
+            g.strokeStyle(0xffffff);
+            g.globalAlpha(0.5 * e);
+            g.lineWidth(1.4);
+            g.beginPath();
+            g.circle(0, 0, r * clamp(1.0 - 0.6 * e, 0.3, 1.0));
+            g.stroke();
+            g.globalAlpha(1.0);
+        }
+        if (damped) {
+            g.fillStyle(0x0a0603);
+            g.globalAlpha(0.45);
+            g.beginPath();
+            g.circle(0, 0, r);
+            g.fill();
+            g.globalAlpha(1.0);
+        }
+        marks(g, o, r);
+        g.restore();
+        g.save();
+        g.translate(pieceX[o], pieceY[o]);
+        wingNut(g, -pieceBell[o] * r * 0.3 - 1.5);
+        g.restore();
+        if (damped && o == heldPiece) drawHand(g, pieceX[o], pieceY[o] + r * pieceFlat[o] * 0.86);
+    }
+
+    // The hand that chokes a cymbal: a palm on its near edge and four
+    // fingers over it.
+    void drawHand(Canvas& g, double x, double y) {
+        g.lineCap(LineCap::Round);
+        for (int pass = 0; pass < 2; ++pass) {
+            g.strokeStyle(pass == 0 ? 0x000000 : 0xe9c9a4);
+            g.fillStyle(pass == 0 ? 0x000000 : 0xe9c9a4);
+            g.globalAlpha(pass == 0 ? 0.4 : 1.0);
+            const double off = pass == 0 ? 1.6 : 0.0;
+            g.lineWidth(4.2);
+            g.beginPath();
+            for (int f = 0; f < 4; ++f) {
+                g.moveTo(x - 7.5 + f * 5.0 + off, y + 2.0 + off);
+                g.lineTo(x - 9.5 + f * 5.6 + off, y - 11.0 - (f == 1 || f == 2 ? 3.0 : 0.0) + off);
+            }
+            g.moveTo(x + 9.0 + off, y + 5.0 + off);
+            g.lineTo(x + 15.0 + off, y - 1.0 + off);
+            g.stroke();
+            g.beginPath();
+            g.ellipse(x + off, y + 6.0 + off, 10.5, 7.0);
+            g.fill();
+        }
+        g.globalAlpha(1.0);
+        g.lineCap(LineCap::Butt);
+    }
+
+    // The hi-hat: the bottom plate, the top one above it by as much as the
+    // pedal is up, and the rod and clutch through both.
+    void drawHat(Canvas& g) {
+        const int o = kHat;
+        const double e = clamp(liveEnergy(o), 0.0, 1.0);
+        const double r = pieceR[o];
+        const double up = pedalUp();
+        const double gap = 2.0 + 16.0 * up;
+        pool(g, pieceX[o] + 12.0, pieceY[o] + 24.0, r * 0.95, r * pieceFlat[o] * 0.9, 0x000000,
+             0.25, 7);
+        g.save();
+        g.translate(pieceX[o], pieceY[o] + 3.0);
+        g.rotate(pieceLean[o]);
+        g.scale(1.0, pieceFlat[o]);
+        plate(g, o, r - 0.5, true);
+        g.restore();
+        // The dark between the plates.
+        if (gap > 3.0) {
+            g.save();
+            g.translate(pieceX[o], pieceY[o] + 2.0 - gap * 0.4);
+            g.rotate(pieceLean[o]);
+            g.scale(1.0, pieceFlat[o]);
+            g.fillStyle(0x070504);
+            g.globalAlpha(0.55);
+            g.beginPath();
+            g.circle(0, 0, r - 2.0);
+            g.fill();
+            g.globalAlpha(1.0);
+            g.restore();
+        }
+        g.save();
+        g.translate(pieceX[o], pieceY[o] + 3.0 - gap);
+        g.rotate(pieceLean[o] + 0.03 * e);
+        g.scale(1.0, pieceFlat[o] * (1.0 + 0.07 * e));
+        plate(g, o, r, false);
+        if (e > 0.004) {
+            g.fillStyle(kBrassLit);
+            g.globalAlpha(0.3 * e);
+            g.beginPath();
+            g.circle(0, 0, r);
+            g.fill();
+            g.strokeStyle(0xffffff);
+            g.globalAlpha(0.5 * e);
+            g.lineWidth(1.4);
+            g.beginPath();
+            g.circle(0, 0, r * clamp(1.0 - 0.6 * e, 0.3, 1.0));
+            g.stroke();
+            g.globalAlpha(1.0);
+        }
+        marks(g, o, r);
+        g.restore();
+        // The rod and the clutch.
+        const double top = pieceY[o] + 3.0 - gap - pieceBell[o] * r * 0.3;
+        tube(g, pieceX[o], top, pieceX[o], top - 24.0, 2.0);
+        g.linearGradient(pieceX[o] - 4.0, 0, pieceX[o] + 4.0, 0, 0xd0d4da, 0x4a4c51);
+        g.beginPath();
+        g.roundRect(pieceX[o] - 3.6, top - 7.0, 7.2, 7.0, 1.5);
+        g.fill();
+        g.fillStyle(0x0b0b0c);
+        g.beginPath();
+        g.ellipse(pieceX[o], top, 4.6, 2.4);
+        g.fill();
+    }
+
+    // The hi-hat's pedal: hinged at the heel, its toe as high as the pedal
+    // is up, over its shadow on the rug.
+    void drawHatPedal(Canvas& g) {
+        const double up = pedalUp();
+        const double toe = kPedalToe - 15.0 * up;
+        const double x = kPedalX;
+        const bool hot = dragging == 3 || (dragging == 0 && hotPiece == kHat && hotPedal);
+        // The link from the stand's foot, and the base plate.
+        tube(g, pieceX[kHat], kPedalToe - 6.0, x, kPedalToe + 2.0, 2.6);
+        g.fillStyle(0x000000);
+        g.globalAlpha(0.5);
+        g.beginPath();
+        g.moveTo(x - 9.0, kPedalToe + 3.0);
+        g.lineTo(x + 13.0, kPedalToe + 3.0);
+        g.lineTo(x + 17.0, kPedalHeel + 5.0);
+        g.lineTo(x - 12.0, kPedalHeel + 5.0);
+        g.closePath();
+        g.fill();
+        g.globalAlpha(1.0);
+        g.fillStyle(0x191a1d);
+        g.beginPath();
+        g.roundRect(x - 13.5, kPedalHeel - 9.0, 27.0, 13.0, 3.0);
+        g.fill();
+        // The board.
+        g.linearGradient(x - 12.0, 0, x + 12.0, 0, 0x9da1a8, 0x34363b);
+        g.beginPath();
+        g.moveTo(x - 8.0, toe);
+        g.lineTo(x + 8.0, toe);
+        g.lineTo(x + 11.5, kPedalHeel - 7.0);
+        g.lineTo(x - 11.5, kPedalHeel - 7.0);
+        g.closePath();
+        g.fill();
+        if (hot || selGroup == 3) {
+            g.strokeStyle(hot ? 0xffffff : kBrassLit);
+            g.globalAlpha(hot ? 0.9 : 0.7);
+            g.lineWidth(hot ? 1.3 : 1.0);
+            g.stroke();
+            g.globalAlpha(1.0);
+        }
+        g.strokeStyle(0x121316);
+        g.globalAlpha(0.65);
+        g.lineWidth(1.0);
+        g.beginPath();
+        for (int i = 0; i < 8; ++i) {
+            const double t = (i + 1.0) / 10.0;
+            const double y = lerp(toe, kPedalHeel - 7.0, t);
+            g.moveTo(x - 6.0 - 3.0 * t, y);
+            g.lineTo(x + 6.0 + 3.0 * t, y);
+        }
+        g.stroke();
+        g.globalAlpha(1.0);
+        // The toe's lit edge, and the chain up to the rod.
+        g.fillStyle(0xe4e7eb);
+        g.fillRect(x - 8.0, toe, 16.0, 1.6);
+        g.strokeStyle(0xaeb2b8);
+        g.globalAlpha(0.8);
+        g.lineWidth(1.2);
+        g.beginPath();
+        g.moveTo(x - 1.0, toe);
+        g.lineTo(pieceX[kHat], kPedalToe - 12.0 - 4.0 * up);
+        g.stroke();
+        g.globalAlpha(1.0);
+    }
+
+    // A pair of sticks left on the rug.
+    void drawSticks(Canvas& g) {
+        for (int k = 0; k < 2; ++k) {
+            const double x0 = 968.0 + k * 9.0, y0 = 446.0 - k * 7.0;
+            const double x1 = 1104.0 + k * 3.0, y1 = 414.0 - k * 4.0;
+            g.lineCap(LineCap::Round);
+            g.strokeStyle(0x000000);
+            g.globalAlpha(0.4);
+            g.lineWidth(4.4);
+            g.beginPath();
+            g.moveTo(x0 + 2.0, y0 + 3.0);
+            g.lineTo(x1 + 2.0, y1 + 3.0);
+            g.stroke();
+            g.globalAlpha(1.0);
+            g.strokeStyle(0xc9a56c);
+            g.lineWidth(3.6);
+            g.beginPath();
+            g.moveTo(x0, y0);
+            g.lineTo(x1, y1);
+            g.stroke();
+            g.strokeStyle(0xf3ddb0);
+            g.globalAlpha(0.7);
+            g.lineWidth(1.0);
+            g.beginPath();
+            g.moveTo(x0, y0 - 0.9);
+            g.lineTo(x1, y1 - 0.9);
+            g.stroke();
+            g.globalAlpha(1.0);
+            g.fillStyle(0xd9b87e);
+            g.beginPath();
+            g.ellipse(x1 + 2.0, y1 - 0.5, 3.4, 2.4);
+            g.fill();
+            g.lineCap(LineCap::Butt);
+        }
+    }
+
+    // The whole kit, from the far side to the near.
+    void drawKit(Canvas& g) {
+        drawStands(g);
+        drawKick(g);
+        drawMount(g);
+        drawDrum(g, kTomMid, 0, 13, 5);
+        drawDrum(g, kTomHigh, 0, 12, 5);
+        drawDrum(g, kTomLow, 0, 14, 5);
+        drawCowbell(g);
+        drawDrum(g, kTomFloor, 0, 16, 6);
+        drawDrum(g, kSnare2, 2, 16, 7);
+        drawWires(g, kSnare2, snare2Wires.value(), clamp(liveWires(1), 0.0, 1.0));
+        drawDrum(g, kSnare1, 1, 16, 7);
+        drawWires(g, kSnare1, snareWires.value(), clamp(liveWires(0), 0.0, 1.0));
+        drawHatPedal(g);
+        drawSticks(g);
+        const Array<int, 9> order = {kBell,   kSplash, kCrash1, kCrash2, kRide2,
+                                     kChina2, kChina1, kRide1,  kCrash3};
+        for (int j = 0; j < 9; ++j) {
+            if (order[j] == kRide1) drawHat(g);
+            drawCymbal(g, order[j]);
+        }
+    }
+
+    // --- The bar above: the name, the readout and the level ---------------------------------
+
+    // Text from x on, and where it ends.
+    double written(Canvas& g, const char* text, double x, double y) {
+        g.fillText(text, x, y);
+        return x + g.measureText(text);
+    }
+    double pieceTitle(Canvas& g, int o, double x, double y) {
+        const Array<const char*, 18> names = {
+            "KICK 18×18",   "SNARE 14×5",      "SNARE 14×6",  "FLOOR TOM 14×14",  "LOW TOM 13\"",
+            "MID TOM 12\"", "HIGH TOM 10\"",   "HI-HAT 14\"", "BRIGHT RIDE 20\"", "DARK RIDE 20\"",
+            "CRASH 16\"",   "CRASH 18\"",      "CRASH 20\"",  "CHINA 18\"",       "CHINA 20\"",
+            "SPLASH 8\"",   "ACCENT BELL 6\"", "COWBELL"};
+        return written(g, names[o], x, y);
+    }
+    double artTitle(Canvas& g, int art, double x, double y) {
+        const Array<const char*, 34> names = {"HARD BEATER",
+                                              "ROUND BEATER",
+                                              "CENTRE",
+                                              "GHOST",
+                                              "CROSS-STICK",
+                                              "WIRES OFF",
+                                              "CENTRE",
+                                              "GHOST",
+                                              "WIRES OFF",
+                                              "",
+                                              "",
+                                              "",
+                                              "",
+                                              "CLOSED",
+                                              "HALF OPEN",
+                                              "OPEN",
+                                              "FOOT CHICK",
+                                              "FOOT SPLASH",
+                                              "BOW",
+                                              "BELL",
+                                              "BOW",
+                                              "BELL",
+                                              "EDGE CRASH",
+                                              "",
+                                              "",
+                                              "",
+                                              "",
+                                              "",
+                                              "",
+                                              "",
+                                              "",
+                                              "CHOKE",
+                                              "CHOKE",
+                                              "CHOKE"};
+        return written(g, names[art], x, y);
+    }
+    bool artNamed(int art) const {
+        return art >= 0 && (art < 9 || (art > 12 && art < 23) || art > 30);
+    }
+    void groupTitle(Canvas& g, int j, double x, double y) const {
+        const Array<const char*, 7> names = {"KICK", "SNARE", "TOMS", "HI-HAT",
+                                             "RIDE", "CRASH", "PERC"};
+        g.fillText(names[j], x, y);
+    }
+
+    void drawHeader(Canvas& g) {
+        // Dark walnut, with its grain and a brass line under it.
+        g.linearGradient(0, 0, 0, kStageTop, 0x2a1d13, 0x130d08);
+        g.fillRect(0, 0, kEdW, kStageTop);
+        g.fillStyle(0x000000);
+        g.globalAlpha(0.22);
+        g.beginPath();
+        for (int i = 0; i < 90; ++i) {
+            const double len = 60.0 + 340.0 * grainAt(i + 901);
+            g.rect(grainAt(i + 911) * (kEdW - len), 2.0 + grainAt(i + 921) * (kStageTop - 5.0), len,
+                   0.6);
+        }
+        g.fill();
+        g.fillStyle(0xffffff);
+        g.globalAlpha(0.08);
+        g.fillRect(0, 0, kEdW, 1.0);
+        g.fillStyle(0x000000);
+        g.globalAlpha(0.7);
+        g.fillRect(0, kStageTop - 2.0, kEdW, 2.0);
+        g.fillStyle(kBrass);
+        g.globalAlpha(0.6);
+        g.fillRect(0, kStageTop - 2.6, kEdW, 0.8);
+        g.globalAlpha(1.0);
+        // The nameplate: engraved brass on two screws.
+        const double px = 16.0, py = 8.0, pw = 156.0, ph = 30.0;
+        g.fillStyle(0x000000);
+        g.globalAlpha(0.5);
+        g.beginPath();
+        g.roundRect(px + 1.0, py + 2.0, pw, ph, 4.0);
+        g.fill();
+        g.globalAlpha(1.0);
+        g.linearGradient(0, py, 0, py + ph, 0xf0d896, 0x9a7630);
+        g.beginPath();
+        g.roundRect(px, py, pw, ph, 4.0);
+        g.fill();
+        g.fillStyle(0xffffff);
+        g.globalAlpha(0.1);
+        g.beginPath();
+        for (int i = 0; i < 40; ++i) {
+            const double len = 20.0 + 70.0 * grainAt(i + 951);
+            g.rect(px + 3.0 + grainAt(i + 961) * (pw - len - 6.0),
+                   py + 2.0 + grainAt(i + 971) * (ph - 4.0), len, 0.5);
+        }
+        g.fill();
+        g.globalAlpha(0.6);
+        g.fillRect(px + 4.0, py + 0.7, pw - 8.0, 0.8);
+        g.globalAlpha(1.0);
+        g.strokeStyle(0x5a3f12);
+        g.globalAlpha(0.55);
+        g.lineWidth(0.7);
+        g.beginPath();
+        g.roundRect(px + 3.0, py + 3.0, pw - 6.0, ph - 6.0, 2.5);
+        g.stroke();
+        g.globalAlpha(1.0);
+        for (int k = 0; k < 2; ++k) {
+            const double sx = k == 0 ? px + 10.0 : px + pw - 10.0;
+            g.radialGradient(sx - 0.8, py + ph * 0.5 - 0.8, 0.3, 3.2, 0xfff0c0, 0x6a4c18);
+            g.beginPath();
+            g.circle(sx, py + ph * 0.5, 2.3);
+            g.fill();
+            g.strokeStyle(0x3a2608);
+            g.lineWidth(0.7);
+            g.beginPath();
+            g.moveTo(sx - 1.5, py + ph * 0.5 - 1.0);
+            g.lineTo(sx + 1.5, py + ph * 0.5 + 1.0);
+            g.stroke();
+        }
+        g.textAlign(TextAlign::Center);
+        g.textBaseline(TextBaseline::Middle);
+        g.serifFont(18.0);
+        g.fillStyle(0xfff4cc);
+        g.globalAlpha(0.7);
+        g.fillText("DRUMLIN", px + pw * 0.5, py + ph * 0.5 + 1.4);
+        g.globalAlpha(1.0);
+        g.fillStyle(0x2c1d08);
+        g.fillText("DRUMLIN", px + pw * 0.5, py + ph * 0.5 + 0.5);
+        g.textAlign(TextAlign::Left);
+        g.boldFont(8.5);
+        g.fillStyle(kBrass);
+        g.globalAlpha(0.8);
+        g.fillText("ACOUSTIC STAVE KIT", px + pw + 14.0, py + ph * 0.5 + 0.5);
+        g.globalAlpha(1.0);
+        drawReadout(g);
+        drawMeter(g);
+    }
+
+    void drawReadout(Canvas& g) {
+        const double x0 = 372.0, x1 = 828.0, y0 = 8.0, h = 30.0;
+        const double cy = y0 + h * 0.5 + 0.5;
+        const double lx = x0 + 16.0, rx = x1 - 16.0;
+        // A dark glass window in the walnut.
+        g.linearGradient(0, y0, 0, y0 + h, 0x070605, 0x15110d);
+        g.beginPath();
+        g.roundRect(x0, y0, x1 - x0, h, 5.0);
+        g.fill();
+        g.strokeStyle(kBrass);
+        g.globalAlpha(0.4);
+        g.lineWidth(0.8);
+        g.stroke();
+        g.globalAlpha(1.0);
+        g.textBaseline(TextBaseline::Middle);
+        const int k =
+            dragging == 1 || dragging == 5 ? dragCtl : (dragging == 3 ? kHalfOpenCtl : hotCtl);
+        const bool held = dragging == 2 || dragging == 4;
+        const int o = held ? heldPiece : (dragging == 0 ? hotPiece : -1);
+        if (k >= 0) {
+            g.fillStyle(kBrass);
+            g.boldFont(9.5);
+            g.textAlign(TextAlign::Left);
+            ctlText(g, k, true, lx, cy);
+            g.fillStyle(ctlActive(k) ? kBrassLit : 0x8a7a5c);
+            g.monoFont(12.5);
+            g.textAlign(TextAlign::Right);
+            ctlText(g, k, false, rx, cy);
+            if (!ctlActive(k)) {
+                g.fillStyle(0x8a7a5c);
+                g.boldFont(7.5);
+                g.textAlign(TextAlign::Center);
+                g.fillText(k == 9 ? "WIRES OFF" : "NO ROOM", 0.5 * (x0 + x1) + 40.0, cy);
+            }
+        } else if (hotPill >= 0 && dragging == 0) {
+            const Array<const char*, 5> rooms = {"Studio", "Booth", "Live Room", "Hall", "Dry"};
+            g.fillStyle(kBrass);
+            g.boldFont(9.5);
+            g.textAlign(TextAlign::Left);
+            g.fillText("Space", lx, cy);
+            g.fillStyle(hotPill == space.index() ? kBrassLit : 0xb89a62);
+            g.monoFont(12.5);
+            g.textAlign(TextAlign::Right);
+            g.fillText(rooms[hotPill], rx, cy);
+        } else if (hotTab >= 0 && dragging == 0) {
+            g.fillStyle(kBrass);
+            g.boldFont(9.5);
+            g.textAlign(TextAlign::Left);
+            g.fillText("Group", lx, cy);
+            g.fillStyle(hotTab == selGroup ? kBrassLit : 0xb89a62);
+            g.monoFont(12.5);
+            g.textAlign(TextAlign::Right);
+            groupTitle(g, hotTab, rx, cy);
+        } else if (o >= 0 || lastPiece >= 0) {
+            // A piece: the one held or under the pointer and what a click
+            // there plays, or the last stroke.
+            const bool live = o >= 0;
+            const int piece = live ? o : lastPiece;
+            const int art = held ? heldArt : (live ? hotArt : lastArt);
+            const double vel = held ? heldVel : (live ? hotVel : lastVel);
+            g.textAlign(TextAlign::Left);
+            g.boldFont(10.0);
+            g.fillStyle(live ? kBrassLit : 0xc7ad76);
+            double x = pieceTitle(g, piece, lx, cy);
+            if (artNamed(art)) {
+                g.fillStyle(kBrass);
+                g.globalAlpha(0.7);
+                x = written(g, "   ·   ", x, cy);
+                g.globalAlpha(1.0);
+                g.fillStyle(art > 30 ? kAmber : (live ? kCream : 0xb9a988));
+                artTitle(g, art, x, cy);
+            }
+            g.textAlign(TextAlign::Right);
+            if (art <= 30) {
+                g.fillStyle(held ? kBrassLit : (live ? 0xcdb98c : 0x9a8660));
+                g.monoFont(12.0);
+                g.fillText(format("%d", roundToInt(clamp(vel, 0.0, 1.0) * 127.0)), rx, cy);
+                g.fillStyle(0x9a8660);
+                g.boldFont(7.5);
+                g.fillText("VEL", rx - 30.0, cy + 0.5);
+            }
+        } else {
+            // At rest: the kit as it stands.
+            const double third = (rx - lx) / 3.0;
+            const Array<const char*, 3> labels = {"ROOM", "WIDTH", "OUTPUT"};
+            for (int j = 0; j < 3; ++j) {
+                const double sx = lx + third * j + (j == 0 ? 0.0 : 18.0);
+                g.fillStyle(0x9a8660);
+                g.boldFont(7.5);
+                g.textAlign(TextAlign::Left);
+                const double vx = written(g, labels[j], sx, cy + 0.5) + 9.0;
+                g.fillStyle(0xdcc898);
+                g.monoFont(11.0);
+                if (j == 0) g.fillText(space.text(), vx, cy);
+                if (j == 1) g.fillText(width.text(), vx, cy);
+                if (j == 2) g.fillText(output.text(), vx, cy);
+            }
+        }
+        g.textAlign(TextAlign::Left);
+    }
+
+    // The main output's two peaks, -60 to +6 dBFS: green rising through
+    // amber to red, over a scale.
+    int meterColour(double db) const {
+        if (db < -20.0) return mixColour(0x2a9457, 0x74cf6c, (db + 60.0) / 40.0);
+        if (db < -6.0) return mixColour(0x74cf6c, 0xf6b93b, (db + 20.0) / 14.0);
+        return mixColour(0xf6b93b, 0xea4630, (db + 6.0) / 7.0);
+    }
+    void drawMeter(Canvas& g) {
+        const double x0 = 944.0, x1 = 1176.0;
+        const int segs = 44;
+        const double sw = (x1 - x0) / segs;
+        g.fillStyle(0x000000);
+        g.globalAlpha(0.55);
+        g.beginPath();
+        g.roundRect(x0 - 4.0, 5.5, x1 - x0 + 8.0, 22.5, 3.0);
+        g.fill();
+        g.globalAlpha(1.0);
+        g.strokeStyle(kBrass);
+        g.globalAlpha(0.35);
+        g.lineWidth(0.7);
+        g.stroke();
+        g.globalAlpha(1.0);
+        g.textBaseline(TextBaseline::Middle);
+        g.textAlign(TextAlign::Right);
+        g.boldFont(9.0);
+        for (int c = 0; c < 2; ++c) {
+            const double y = 8.5 + c * 9.5;
+            const double level = clamp((liveOut(c) + 60.0) / 66.0, 0.0, 1.0);
+            g.fillStyle(kBrass);
+            g.fillText(c == 0 ? "L" : "R", x0 - 11.0, y + 4.0);
+            for (int i = 0; i < segs; ++i) {
+                const bool lit = level * segs > i + 0.05;
+                const int hue = meterColour(-60.0 + 66.0 * (i + 0.5) / segs);
+                g.fillStyle(lit ? hue : mixColour(0x1a1714, hue, 0.1));
+                g.fillRect(x0 + i * sw + 0.5, y, sw - 1.0, 7.0);
+            }
+        }
+        // The scale.
+        const Array<double, 6> marksAt = {-48.0, -36.0, -24.0, -12.0, -6.0, 0.0};
+        g.textAlign(TextAlign::Center);
+        g.monoFont(8.5);
+        for (int j = 0; j < 6; ++j) {
+            const double x = x0 + (x1 - x0) * (marksAt[j] + 60.0) / 66.0;
+            g.fillStyle(kBrass);
+            g.globalAlpha(0.7);
+            g.fillRect(x - 0.4, 28.5, 0.8, 3.0);
+            g.globalAlpha(0.85);
+            g.fillStyle(marksAt[j] >= 0.0 ? 0xf08a6a : 0xc9ad74);
+            g.fillText(format("%d", marksAt[j]), x, 37.6);
+        }
+        g.globalAlpha(1.0);
+        g.textAlign(TextAlign::Left);
+    }
+
+    // --- The console below: the group's controls, and Kit, Space and Bus ------------------
+
+    // A thin brass rule.
+    void hairline(Canvas& g, double x0, double x1, double y, double alpha) {
+        g.fillStyle(kBrass);
+        g.globalAlpha(alpha);
+        g.fillRect(min(x0, x1), y - 0.35, abs(x1 - x0), 0.7);
+        g.globalAlpha(1.0);
+    }
+
+    // How loud a group's pieces are now, for its tab's lamp.
+    double groupEnergy(int j) const {
+        double most = 0.0;
+        for (int o = 0; o < kObjects; ++o)
+            if (pieceGroup[o] == j) most = max(most, liveEnergy(o));
+        return clamp(most, 0.0, 1.0);
+    }
+
+    void drawConsole(Canvas& g) {
+        const double y = kStageBottom, h = kEdH - kStageBottom;
+        // Charcoal slate, finely brushed, in a dark wooden lip.
+        g.linearGradient(0, y, 0, y + h, 0x1f1b18, 0x0d0b0a);
+        g.fillRect(0, y, kEdW, h);
+        g.fillStyle(0xffffff);
+        g.globalAlpha(0.022);
+        g.beginPath();
+        for (int i = 0; i < 180; ++i) {
+            const double len = 60.0 + 320.0 * grainAt(i + 1501);
+            g.rect(grainAt(i + 1601) * (kEdW - len), y + 6.0 + grainAt(i + 1701) * (h - 10.0), len,
+                   0.5);
+        }
+        g.fill();
+        g.globalAlpha(1.0);
+        g.linearGradient(0, y, 0, y + 5.0, 0x4a2c18, 0x1c100a);
+        g.fillRect(0, y, kEdW, 5.0);
+        g.fillStyle(0x000000);
+        g.globalAlpha(0.6);
+        g.fillRect(0, y - 3.0, kEdW, 3.0);
+        g.globalAlpha(1.0);
+        hairline(g, 0.0, kEdW, y + 0.4, 0.55);
+        hairline(g, 0.0, kEdW, y + 5.2, 0.25);
+        // The divide between the group and the kit's own controls, and
+        // between Kit, Space and Bus.
+        g.fillStyle(0x000000);
+        g.globalAlpha(0.5);
+        g.fillRect(617.2, y + 14.0, 1.2, h - 26.0);
+        g.globalAlpha(1.0);
+        g.fillStyle(kBrass);
+        g.globalAlpha(0.3);
+        g.fillRect(618.4, y + 14.0, 0.7, h - 26.0);
+        g.fillRect(780.6, y + 40.0, 0.7, h - 58.0);
+        g.fillRect(1030.6, y + 40.0, 0.7, h - 58.0);
+        g.globalAlpha(1.0);
+        // The three sections' titles between their rules.
+        const Array<const char*, 3> titles = {"KIT", "SPACE", "BUS"};
+        const Array<double, 3> left = {630.0, 790.0, 1040.0};
+        const Array<double, 3> right = {772.0, 1022.0, 1180.0};
+        g.boldFont(8.5);
+        g.textAlign(TextAlign::Center);
+        g.textBaseline(TextBaseline::Middle);
+        for (int j = 0; j < 3; ++j) {
+            const double cx = 0.5 * (left[j] + right[j]);
+            const double ty = kTabTop + kTabH * 0.5;
+            const double half = 0.5 * g.measureText(titles[j]) + 9.0;
+            g.fillStyle(kBrass);
+            g.fillText(titles[j], cx, ty);
+            hairline(g, left[j], cx - half, ty, 0.4);
+            hairline(g, cx + half, right[j], ty, 0.4);
+        }
+        drawTabs(g);
+        drawPills(g);
+        for (int k = 0; k < kCtls; ++k) {
+            if (!ctlShown(k) || k == kSpaceCtl) continue;
+            if (ctlChoice(k))
+                drawOutput(g, k);
+            else
+                drawKnob(g, k);
+        }
+    }
+
+    // The seven groups' tabs: the chosen one in lit brass, each with a lamp
+    // that follows its pieces.
+    void drawTabs(Canvas& g) {
+        const double w = (kInsRight - kInsLeft) / 7.0 - 4.0;
+        g.fillStyle(0x000000);
+        g.globalAlpha(0.5);
+        g.beginPath();
+        g.roundRect(kInsLeft - 3.0, kTabTop - 3.0, kInsRight - kInsLeft + 2.0, kTabH + 6.0, 6.0);
+        g.fill();
+        g.globalAlpha(1.0);
+        for (int j = 0; j < 7; ++j) {
+            const double x = tabX(j) + 1.0, y = kTabTop;
+            const bool on = j == selGroup;
+            const bool hot = j == hotTab && dragging == 0;
+            if (on)
+                g.linearGradient(0, y, 0, y + kTabH, 0xf6e0a6, 0xb58a42);
+            else
+                g.linearGradient(0, y, 0, y + kTabH, hot ? 0x3a322a : 0x2a2420, 0x16130f);
+            g.beginPath();
+            g.roundRect(x, y, w, kTabH, 4.0);
+            g.fill();
+            g.strokeStyle(on ? 0x6a4c18 : (hot ? kBrassLit : 0x4a3f2c));
+            g.lineWidth(hot && !on ? 1.1 : 0.8);
+            g.stroke();
+            if (on) {
+                g.fillStyle(0xffffff);
+                g.globalAlpha(0.45);
+                g.fillRect(x + 5.0, y + 1.2, w - 10.0, 1.0);
+                g.globalAlpha(1.0);
+            }
+            g.boldFont(9.0);
+            g.textAlign(TextAlign::Center);
+            g.textBaseline(TextBaseline::Middle);
+            g.fillStyle(on ? 0x221606 : (hot ? kBrassLit : 0xc9ad74));
+            groupTitle(g, j, x + w * 0.5 + 3.0, y + kTabH * 0.5 + 0.5);
+            // The lamp.
+            const double e = groupEnergy(j);
+            g.fillStyle(on ? 0x3a2a0c : 0x0a0908);
+            g.beginPath();
+            g.circle(x + 9.0, y + kTabH * 0.5, 2.6);
+            g.fill();
+            g.fillStyle(mixColour(on ? 0x6a4c18 : 0x3a3020, on ? 0xfff6d8 : kAmber, e));
+            g.beginPath();
+            g.circle(x + 9.0, y + kTabH * 0.5, 1.8);
+            g.fill();
+            if (e > 0.02 && !on) glow(g, x + 9.0, y + kTabH * 0.5, 9.0, kAmber, 0.25 * e, 5);
+        }
+    }
+
+    // The Space selector: five rooms.
+    void drawPills(Canvas& g) {
+        const int at = space.index();
+        const Array<const char*, 5> names = {"STUDIO", "BOOTH", "LIVE", "HALL", "DRY"};
+        g.fillStyle(0x000000);
+        g.globalAlpha(0.5);
+        g.beginPath();
+        g.roundRect(kPillX - 4.0, kPillY - 4.0, 4.0 * kPillStep + kPillW + 8.0, kPillH + 8.0, 7.0);
+        g.fill();
+        g.globalAlpha(1.0);
+        for (int j = 0; j < 5; ++j) {
+            const double x = kPillX + j * kPillStep, y = kPillY;
+            const bool on = j == at;
+            const bool hot = j == hotPill && dragging == 0;
+            if (on)
+                g.linearGradient(0, y, 0, y + kPillH, 0xf6e0a6, 0xb58a42);
+            else
+                g.linearGradient(0, y, 0, y + kPillH, hot ? 0x3a322a : 0x2a2420, 0x16130f);
+            g.beginPath();
+            g.roundRect(x, y, kPillW, kPillH, 5.0);
+            g.fill();
+            g.strokeStyle(on ? 0x6a4c18 : (hot ? kBrassLit : 0x4a3f2c));
+            g.lineWidth(hot && !on ? 1.1 : 0.8);
+            g.stroke();
+            g.boldFont(7.5);
+            g.textAlign(TextAlign::Center);
+            g.textBaseline(TextBaseline::Middle);
+            g.fillStyle(on ? 0x221606 : (hot ? kBrassLit : 0xc9ad74));
+            g.fillText(names[j], x + kPillW * 0.5, y + kPillH * 0.5 + 0.5);
+        }
+        g.boldFont(7.5);
+        g.fillStyle(kBrass);
+        g.globalAlpha(0.75);
+        g.fillText("ROOM", kPillX + 2.0 * kPillStep + kPillW * 0.5, kPillY + kPillH + 15.0);
+        g.globalAlpha(1.0);
+    }
+
+    // A group's output: its name between two arrows that step it.
+    void drawOutput(Canvas& g, int k) {
+        const double x = ctlX(k), y = ctlY(k);
+        const bool compact = ctlRadius(k) < 20.0;
+        const double w = compact ? 66.0 : 72.0, h = 22.0;
+        const bool hot = (k == hotCtl && dragging == 0) || (dragging == 5 && k == dragCtl);
+        const int at = ctlIndex(k);
+        g.fillStyle(0x000000);
+        g.globalAlpha(0.5);
+        g.beginPath();
+        g.roundRect(x - w * 0.5 - 3.0, y - h * 0.5 - 3.0, w + 6.0, h + 6.0, 7.0);
+        g.fill();
+        g.globalAlpha(1.0);
+        g.linearGradient(0, y - h * 0.5, 0, y + h * 0.5, at > 0 ? 0x23483a : 0x2a2420,
+                         at > 0 ? 0x0f2219 : 0x16130f);
+        g.beginPath();
+        g.roundRect(x - w * 0.5, y - h * 0.5, w, h, 5.0);
+        g.fill();
+        g.strokeStyle(hot ? kBrassLit : (at > 0 ? 0x3f8a66 : 0x4a3f2c));
+        g.lineWidth(hot ? 1.1 : 0.8);
+        g.stroke();
+        // The arrows: dim at the list's ends.
+        for (int side = 0; side < 2; ++side) {
+            const double ax = side == 0 ? x - w * 0.5 + 8.0 : x + w * 0.5 - 8.0;
+            const double way = side == 0 ? -1.0 : 1.0;
+            const bool more = side == 0 ? at > 0 : at < 8;
+            g.fillStyle(hot ? kBrassLit : kBrass);
+            g.globalAlpha(more ? 0.9 : 0.22);
+            g.beginPath();
+            g.moveTo(ax + way * 2.6, y);
+            g.lineTo(ax - way * 2.0, y - 3.6);
+            g.lineTo(ax - way * 2.0, y + 3.6);
+            g.closePath();
+            g.fill();
+        }
+        g.globalAlpha(1.0);
+        g.boldFont(9.0);
+        g.textAlign(TextAlign::Center);
+        g.textBaseline(TextBaseline::Middle);
+        g.fillStyle(at > 0 ? 0xbff2d6 : (hot ? kBrassLit : kCream));
+        ctlText(g, k, false, x, y + 0.5);
+        g.boldFont(7.5);
+        g.fillStyle(hot ? kBrassLit : kBrass);
+        ctlLabel(g, k, x, y + ctlRadius(k) + (compact ? 13.0 : 17.0));
+    }
+
+    // A knob: a dark track with the value's arc (emerald for a group's,
+    // amber for the kit's own), a knurled metal skirt, a warm dark cap in a
+    // brass ring and its pointer; the name below and the value under it.
+    void drawKnob(Canvas& g, int k) {
+        const double x = ctlX(k), y = ctlY(k), r = ctlRadius(k);
+        const bool compact = r < 20.0;
+        const bool hot = (k == hotCtl && dragging == 0) || (dragging == 1 && k == dragCtl) ||
+                         (dragging == 3 && k == kHalfOpenCtl);
+        const double fade = ctlActive(k) ? 1.0 : 0.3;
+        const double start = 0.75 * pi, sweep = 1.5 * pi;
+        const double v = clamp(ctlNorm(k), 0.0, 1.0);
+        const double ra = r + (compact ? 5.0 : 6.0);
+        const int arc = k >= 49 ? kAmber : kEmerald;
+        const int arcLit = k >= 49 ? 0xffd590 : 0x9af0c0;
+        g.lineCap(LineCap::Round);
+        g.globalAlpha(fade);
+        g.strokeStyle(0x070605);
+        g.lineWidth(compact ? 3.4 : 4.0);
+        g.beginPath();
+        g.arc(x, y, ra, start, start + sweep);
+        g.stroke();
+        g.strokeStyle(0x2e2924);
+        g.lineWidth(compact ? 2.2 : 2.8);
+        g.beginPath();
+        g.arc(x, y, ra, start, start + sweep);
+        g.stroke();
+        const double from = ctlBipolar(k) ? start + 0.5 * sweep : start;
+        const double to = start + sweep * v;
+        if (abs(to - from) > 0.01) {
+            g.strokeStyle(hot ? arcLit : arc);
+            g.beginPath();
+            g.arc(x, y, ra, min(from, to), max(from, to));
+            g.stroke();
+        }
+        if (ctlBipolar(k)) {
+            g.fillStyle(kBrass);
+            g.beginPath();
+            g.circle(x, y - ra - 4.5, 1.1);
+            g.fill();
+        }
+        // Its shadow on the slate.
+        g.fillStyle(0x000000);
+        g.globalAlpha(0.55 * fade);
+        g.beginPath();
+        g.circle(x + 1.0, y + 2.6, r + 1.0);
+        g.fill();
+        // The skirt: brushed metal, knurled.
+        g.globalAlpha(fade);
+        g.radialGradient(x - r * 0.35, y - r * 0.45, 1.0, r * 1.3, 0x9a968e, 0x2a2826);
+        g.beginPath();
+        g.circle(x, y, r);
+        g.fill();
+        const int teeth = compact ? 32 : 44;
+        for (int pass = 0; pass < 2; ++pass) {
+            g.strokeStyle(pass == 0 ? 0xffffff : 0x000000);
+            g.globalAlpha((pass == 0 ? 0.2 : 0.45) * fade);
+            g.lineWidth(0.7);
+            g.beginPath();
+            for (int j = 0; j < teeth; ++j) {
+                const double a = twoPi * (j + (pass == 0 ? 0.0 : 0.5)) / teeth;
+                g.moveTo(x + cos(a) * (r - 3.4), y + sin(a) * (r - 3.4));
+                g.lineTo(x + cos(a) * (r - 0.6), y + sin(a) * (r - 0.6));
+            }
+            g.stroke();
+        }
+        g.strokeStyle(0xffffff);
+        g.globalAlpha(0.4 * fade);
+        g.lineWidth(0.9);
+        g.beginPath();
+        g.arc(x, y, r - 0.5, 1.08 * pi, 1.82 * pi);
+        g.stroke();
+        // The brass ring and the warm dark cap.
+        const double rc = r * 0.68;
+        g.globalAlpha(fade);
+        g.linearGradient(x - rc, y - rc, x + rc, y + rc, 0xf2dca4, 0x86662a);
+        g.beginPath();
+        g.circle(x, y, rc + 1.2);
+        g.fill();
+        g.radialGradient(x - rc * 0.3, y - rc * 0.4, 0.5, rc * 1.25, 0x5a4332, 0x1a100a);
+        g.beginPath();
+        g.circle(x, y, rc - 0.2);
+        g.fill();
+        // The pointer, across cap and skirt.
+        const double a = start + sweep * v;
+        const double ca = cos(a), sa = sin(a);
+        g.strokeStyle(0x000000);
+        g.globalAlpha(0.8 * fade);
+        g.lineWidth(compact ? 2.8 : 3.4);
+        g.beginPath();
+        g.moveTo(x + ca * rc * 0.25, y + sa * rc * 0.25);
+        g.lineTo(x + ca * (r - 1.6), y + sa * (r - 1.6));
+        g.stroke();
+        g.strokeStyle(hot ? 0xffffff : kCream);
+        g.globalAlpha(fade);
+        g.lineWidth(compact ? 1.5 : 1.9);
+        g.beginPath();
+        g.moveTo(x + ca * rc * 0.28, y + sa * rc * 0.28);
+        g.lineTo(x + ca * (r - 2.2), y + sa * (r - 2.2));
+        g.stroke();
+        if (hot) {
+            g.strokeStyle(kBrassLit);
+            g.globalAlpha(0.8 * fade);
+            g.lineWidth(1.0);
+            g.beginPath();
+            g.circle(x, y, r + 1.6);
+            g.stroke();
+            glow(g, x, y, r + 16.0, arc, 0.1 * fade, 8);
+        }
+        // The name and the value.
+        g.globalAlpha(fade);
+        g.boldFont(7.5);
+        g.textAlign(TextAlign::Center);
+        g.textBaseline(TextBaseline::Middle);
+        g.fillStyle(hot ? kBrassLit : kBrass);
+        ctlLabel(g, k, x, y + r + (compact ? 13.0 : 17.0));
+        g.monoFont(compact ? 8.5 : 9.5);
+        g.fillStyle(hot ? 0xffffff : kCream);
+        g.globalAlpha(fade * (hot ? 1.0 : 0.82));
+        ctlText(g, k, false, x, y + r + (compact ? 24.5 : 30.0));
+        g.globalAlpha(1.0);
+        g.lineCap(LineCap::Butt);
+    }
+
+    void draw(Canvas& g) {
+        g.save();
+        g.clip(0, kStageTop, kEdW, kStageBottom - kStageTop);
+        drawFloor(g);
+        drawRug(g);
+        drawLight(g);
+        drawKit(g);
+        drawVignette(g);
+        g.restore();
+        drawConsole(g);
+        drawHeader(g);
+    }
+
+    // --- The pointer --------------------------------------------------------------------------
+
+    // Which set of cymbals a hand stops: 0 the rides, 1 the crashes with the
+    // splash and the accent bell, 2 the chinas.
+    int handSet(int o) const {
+        if (pieceGroup[o] == 4) return 0;
+        return o == kChina1 || o == kChina2 ? 2 : 1;
+    }
+
+    void pointer(const Pointer& p) {
+        const PointerAction act = p.action();
+        const double fine = p.shift() ? 0.2 : 1.0;
+        if (act == PointerAction::Leave) {
+            hotCtl = -1;
+            hotPill = -1;
+            hotTab = -1;
+            hotPiece = -1;
+            return;
+        }
+        if (act == PointerAction::Move) {
+            hover(p);
+            return;
+        }
+        if (act == PointerAction::Press) {
+            pressed(p);
+            return;
+        }
+        if (act == PointerAction::Drag) {
+            if (dragging == 1) {
+                dragPos = clamp(dragPos - p.dy() * fine / 200.0, 0.0, 1.0);
+                ctlSet(dragCtl, 1, dragPos);
+            } else if (dragging == 3) {
+                // The hi-hat's pedal: up opens it further.
+                dragPos = clamp(dragPos - p.dy() * fine / 90.0, 0.0, 1.0);
+                ctlSet(kHalfOpenCtl, 1, dragPos);
+            } else if (dragging == 5) {
+                // An output: a step for every 14 units dragged.
+                dragSteps -= p.dy() / 14.0;
+                const int steps = toInt(dragSteps);
+                if (steps != 0) {
+                    dragSteps -= steps;
+                    ctlSet(dragCtl, 3, clamp(ctlIndex(dragCtl) + steps, 0, 8));
+                }
+            } else if (dragging == 2) {
+                // A stick drawn across the kit plays what it comes to.
+                const int o = pieceAt(p.x(), p.y(), p.shift(), false);
+                if (o >= 0 && !hitPedal && (o != heldPiece || hitArt != heldArt)) {
+                    playNote(heldKey, 0.0, false);
+                    strikePiece(o);
+                }
+            }
+            return;
+        }
+        if (act == PointerAction::Release) {
+            if (heldKey >= 0) playNote(heldKey, 0.0, false);
+            dragging = 0;
+            dragCtl = -1;
+            heldKey = -1;
+            heldPiece = -1;
+            hover(p);
+            return;
+        }
+        if (act == PointerAction::Wheel) {
+            const int k = ctlAt(p.x(), p.y());
+            const int notches =
+                p.wheel() > 0.0 ? max(1, roundToInt(p.wheel())) : min(-1, roundToInt(p.wheel()));
+            if (k >= 0 && ctlChoice(k))
+                ctlSet(k, 3, clamp(ctlIndex(k) + notches, 0, 8));
+            else if (k >= 0)
+                ctlSet(k, 1, ctlNorm(k) + p.wheel() * 0.025 * fine);
+            else if (pillAt(p.x(), p.y()) >= 0)
+                space.edit(clamp(space.index() - notches, 0, 4));
+            else if (pieceAt(p.x(), p.y(), false, false) == kHat && hitPedal)
+                ctlSet(kHalfOpenCtl, 1, ctlNorm(kHalfOpenCtl) + p.wheel() * 0.025 * fine);
+        }
+    }
+
+    // The stroke pieceAt() just found, on piece o.
+    void strikePiece(int o) {
+        heldPiece = o;
+        heldArt = hitArt;
+        heldVel = hitVel;
+        heldKey = artKey[hitArt];
+        lastPiece = o;
+        lastArt = hitArt;
+        lastVel = hitVel;
+        selGroup = pieceGroup[o];
+        playNote(heldKey, heldVel, true);
+    }
+
+    void hover(const Pointer& p) {
+        const double x = p.x(), y = p.y();
+        hotCtl = ctlAt(x, y);
+        hotPill = pillAt(x, y);
+        hotTab = tabAt(x, y);
+        hotPiece = pieceAt(x, y, p.shift(), p.alt() || p.ctrl());
+        hotArt = hitArt;
+        hotVel = hitVel;
+        hotInner = hitInner;
+        hotOuter = hitOuter;
+        hotPedal = hitPedal;
+    }
+
+    void pressed(const Pointer& p) {
+        const double x = p.x();
+        hover(p);
+        const int k = hotCtl;
+        if (k >= 0 && ctlChoice(k)) {
+            // An output: its left half steps back, its right half on.
+            if (p.doubleClick())
+                ctlSet(k, 2, 0.0);
+            else
+                ctlSet(k, 3, clamp(ctlIndex(k) + (x < ctlX(k) ? -1 : 1), 0, 8));
+            dragging = 5;
+            dragCtl = k;
+            dragSteps = 0.0;
+            return;
+        }
+        if (k >= 0) {
+            if (p.doubleClick()) {
+                ctlSet(k, 2, 0.0);
+                return;
+            }
+            dragging = 1;
+            dragCtl = k;
+            dragPos = ctlNorm(k);
+            return;
+        }
+        if (hotPill >= 0) {
+            space.edit(hotPill);
+            return;
+        }
+        if (hotTab >= 0) {
+            selGroup = hotTab;
+            return;
+        }
+        if (hotPiece >= 0) {
+            const bool pedalled = hitPedal;
+            strikePiece(hotPiece);
+            dragging = pedalled ? 3 : (heldArt > 30 ? 4 : 2);
+            dragPos = ctlNorm(kHalfOpenCtl);
+        }
+    }
 };
