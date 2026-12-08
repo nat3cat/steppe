@@ -70,7 +70,7 @@ machine, but file formats and commands can still change.
   with project timecode, hardware MIDI port routing and MIDI learn.
 - **Stock plugins.** Marram (synth), Alder (electric piano), Rowan (electric
   bass), Larch (upright piano), Spruce (concert grand piano), Coppice
-  (sampler), Pollard (drum sampler), Drumlin (drum machine), Yarrow (EQ),
+  (sampler), Pollard (drum sampler), Drumlin (acoustic drum kit), Yarrow (EQ),
   Sundew (compressor), Treeline (limiter), Gorse (transient shaper), Hickory
   (stereo utility), Sorrel (gate/expander), Teasel (saturation), Bracken
   (delay), Ghyll (reverb), Withy (chorus), Pollia (phaser), Umber (tape),

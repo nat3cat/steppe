@@ -17,7 +17,7 @@ the synthesizer), Withy (`withy`, the chorus), Pollia (`pollia`, the
 phaser), Umber (`umber`, the tape machine), Sedge (`sedge`, the
 tuner), Gain (`gain`, a level change), Hornbeam (`hornbeam`, the guitar
 amp and cabinet), Coppice (`coppice`, the sampler), Pollard (`pollard`,
-the drum sampler), Drumlin (`drumlin`, the drum machine), Alder (`alder`,
+the drum sampler), Drumlin (`drumlin`, the acoustic drum kit), Alder (`alder`,
 the electric piano), Rowan (`rowan`, the electric bass), Larch (`larch`,
 the antique upright piano) and Spruce (`spruce`, the modern concert grand
 piano). Orrery, the hand-written synthesizer

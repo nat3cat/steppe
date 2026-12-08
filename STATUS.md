@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-05. A concise picture of the present: what works, active
+Updated 2026-12-08. A concise picture of the present: what works, active
 limits, and open items. Keep this file short and current—history lives in git
 and detailed contracts live in `docs/specs/` and `docs/decisions/`.
 
@@ -16,6 +16,10 @@ WASAPI/ASIO/WinMM, Win32).
   `gcc`, `asan`, `tsan`, `rtsan`) and on-demand native CI (`build.yml`: Linux,
   macOS arm64, Windows clang-cl, including stock CLAP validation and editor
   embedding probes) pass on `main`.
+- `feat/drumlin-acoustic-kit` replaces Drumlin's drum machine with an acoustic
+  stave kit under the same identifiers (ADR-0108, `docs/specs/drumlin.md`).
+  Its Drumlin tests pass in the six local Linux presets; native macOS and
+  Windows CI is pending on that branch.
 - Distribution packages (`package.yml`, ADR-0048/0049) build and smoke-test
   relocatable Linux tarballs (hidden static C++ runtime), macOS arm64 DMG/zip
   (ad-hoc signed), and Windows per-user NSIS/zip. Packages are unsigned.
@@ -166,6 +170,9 @@ WASAPI/ASIO/WinMM, Win32).
   interpreter fallback), cap `prepare()` buffers at 1 GiB per instance, and
   source exports do not package external audio files or retain the JIT loop
   budget. Yarrow has no linear-phase mode; Lichen readouts refresh at 100 ms.
+  A project saved with an edited instance of the former Drumlin drum machine
+  opens with that instance silent (its saved `padN.*` patch is rejected);
+  remove it and add Drumlin again (ADR-0108).
 - **Crash diagnostics**: Rack modules are not announced in the execution table;
   VST3 and bridged instances carry no host-side `build` ID. Offline symbol
   resolver (`resolve-crash`) is not yet packaged, and release-symbol archiving,
@@ -183,7 +190,8 @@ WASAPI/ASIO/WinMM, Win32).
 - **Platform & release**: Physical audio/MIDI hardware trials on macOS and
   Windows; package `resolve-crash` and release-symbol archives; add ASan leg to
   native CI; speed up `plugin.export.source` on Windows.
-- **Tracked minor items**: `file.*` and `audio.*` command families; X11 plugin
+- **Tracked minor items**: dropping retired `padN.*` keys when a project with
+  the former Drumlin opens (ADR-0108); `file.*` and `audio.*` command families; X11 plugin
   embedding probe flake; "accept newer minors" for preferences; command error
   declarations audit; `began_mid_run` post-capture crossfade edge case and
   `began_in_note` pre-roll in launch sequence tests.

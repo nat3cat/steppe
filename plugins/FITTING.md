@@ -54,13 +54,19 @@ What to dissect, per key and layer:
 ### 2.2 Black-box optimization (Drumlin)
 
 For percussion and one-shots, where each sound is its own recipe (modes,
-noise bands, bursts, a machine's DAC and clock) and nothing ties one sound
-to the next. A search over the recipe's free fields minimizes a score
-against the recording, rendering with the plugin's own engine.
-`drumlin/fit/README.md` is the reference: its seven-part score (hit, body,
-level, wave, fine, crest, ring) and above all the **ring** penalty, which
-catches the thin whistling tones a pure mode on a noisy partial makes and
-every other part misses. Give every fit a ring weight and listen to it.
+noise bands, a lid, the stereo picture) and no law ties one sound to the
+next. A search (CMA-ES, in stages) over the recipe's free fields minimizes
+a score against the recordings, rendering with the plugin's own engine.
+`drumlin/fit/README.md` is the reference: its nine-part stereo
+multi-velocity score (hit, body, level, wave, fine, crest, stereo, and the
+velocity and tone steps across a stroke's layers), taken against all of a
+layer's round-robin takes rather than one, and above all the **ring**
+penalty, which catches the thin whistling tones a pure mode on a noisy
+partial makes and every other part misses. The penalty is set-referenced:
+a render's spectral peaks (up to 8192 points, over four spans of the ring)
+are judged against the most prominent peak anywhere in the recorded set, so
+a real partial costs nothing and an invented one does. Give every fit a
+ring weight and listen to it.
 
 Use 2.1 when one mechanism plays many pitches; use 2.2 when each sound is
 its own. A hybrid (a fitted physical engine whose few global constants are
@@ -100,9 +106,13 @@ fastest of 5), worst block in ms:
 | Rowan | 0.352 | 0.453 | 0.320 | 0.858 | 0.430 | 0.178 |
 | Larch | 0.272 | 0.404 | 0.323 | 0.598 | 0.542 | 0.594 |
 | Spruce | 0.289 | 0.432 | 0.284 | 0.538 | 0.513 | 0.638 |
+| Drumlin | 0.211 | 0.207 | 0.213 | 0.339 | 0.245 | 0.331 |
 
 (Rowan's `pedal16`, sixteen notes on four strings, is not a bass's
-playing; its budget is the chord's.)
+playing; its budget is the chord's. Drumlin's scenarios are the same keys,
+which on a drum kit are a mixture of pieces and, from 60 up, silence:
+`chord6` sounds three pieces and `pedal16` eight; `drag`, sixteen pieces
+40 ms apart, is its dense case.)
 
 ### 3.3 Keep note-on O(1)
 

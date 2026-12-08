@@ -105,6 +105,8 @@ plugins ship as CLAP (and VST3, AU) files of their own that other hosts load.
    synthesized without samples, each a recipe fitted to recordings by
    `plugins/drumlin/fit`, whose fitted numbers are all the script keeps; a
    drumlin is a long, smooth hill a glacier shaped and left in swarms.
+   (2026-12-08) Drumlin is an acoustic drum kit under the same name and
+   identifiers; the drum machine and its recipes were removed: ADR-0108.
 6. **Names and look.** A stock plugin is named after a plant or something
    else of the natural world, not after its effect type (Yarrow, the EQ;
    Sundew, the compressor; Treeline, the limiter; Gorse, the transient

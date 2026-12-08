@@ -101,7 +101,7 @@ tool (or as `args` through `exec`).
 | Designing a synth sound: oscillators, filters, envelopes, LFOs, routes, factory starting points (Marram) | `guides/sound-design.md`, then `plugin_describe` / `fx_describe` for exact fields |
 | Playing a sample: a file or a factory sample pitched with a loop, as a one-shot, or sliced onto keys (Coppice) | `guides/sampler.md` |
 | A drum kit from samples: sixteen pads on the GM keys, factory kits, choke groups, variation per hit, extra outputs (Pollard) | `guides/drum-sampler.md` |
-| A drum machine: realistic drums synthesized, each pad on its own MIDI note (GM's drum map by default), tune, decay, choke groups, extra outputs (Drumlin) | `guides/drum-machine.md` |
+| An acoustic drum kit: a stave kit and cymbals synthesized, GM and extended drum keys, a continuous hi-hat pedal, snare wires on and off, cymbal chokes, humanize, rooms, 8 aux outputs (Drumlin) | `guides/drum-machine.md` |
 | An electric piano: a 73-key stage tine piano synthesized, bark, bell, preamp, mono-safe stereo double, per-note or cabinet vibrato (Alder) | `guides/alder.md` |
 | An electric bass: a dual-pickup bass synthesized, finger-to-thumb pluck, clank, growl, palm mute, split stereo, tube drive and cabinet (Rowan) | `guides/rowan.md` |
 | An acoustic piano: an antique honky-tonk saloon upright synthesized, 88 keys, beating unisons, hammer and knock, sympathetic ring, saloon or parlor room, wobble (Larch) | `guides/larch.md` |

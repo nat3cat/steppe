@@ -101,7 +101,7 @@ Each project has one stereo track and a four-second render at 48 kHz. Effects
 receive an original, seeded Voss octave-noise WAV plus a continuous 1 kHz tone
 and windowed 125 Hz/8 kHz bursts. Its two-second halves repeat exactly.
 Instruments receive repeated four-note MIDI phrases (48, 55, 60 and 64; a
-drum machine's on its pads' keys: Drumlin's 36, 38, 42 and 46). Default, bypass and
+drum instrument's on its drum keys: Drumlin's 36, 38, 42 and 46). Default, bypass and
 automation projects are saved by REAPER, then rendered in separate processes.
 
 All outputs must have exactly 192000 frames, two channels, the requested rate

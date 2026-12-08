@@ -126,3 +126,4 @@ current state.
 | [0105](0105-audio-capable-agents.md) | Audio for audio-capable agents | Accepted |
 | [0106](0106-selectable-console-summing.md) | Selectable console summing: any Airwindows encode with any decode, level-matched | Accepted |
 | [0107](0107-unified-executor-lifecycle.md) | One executor lifecycle, typed executors, Engine state by thread | Accepted |
+| [0108](0108-drumlin-acoustic-kit-replacement.md) | Drumlin becomes an acoustic drum kit, replaced in place | Accepted |
