@@ -444,14 +444,11 @@ on a double-click. Bipolar ones (tunes, pans, Ride Bell, Tone) draw their
 arc from the centre, with a dot there. Inactive ones (Tension with the
 wires at 0; Mix and Decay with Dry) are drawn at 30 % and can still be set.
 
-The readout's titles give each piece a nominal size (`KICK 18×18`,
+The readout's titles name each piece by its measured size (`KICK 18×18`,
 `SNARE 14×5`, `SNARE 14×6`, `FLOOR TOM 14×14`, `LOW TOM 13"`, `MID TOM 12"`,
 `HIGH TOM 10"`, `HI-HAT 14"`, `BRIGHT RIDE 20"`, `DARK RIDE 20"`,
-`CRASH 16"`, `CRASH 18"`, `CRASH 20"`, `CHINA 18"`, `CHINA 20"`,
-`SPLASH 8"`, `ACCENT BELL 6"`, `COWBELL`). The crashes' and chinas' are
-labels in order of size, not the measured cymbals' (crash 1 was fitted to
-an 18-inch, crash 2 to a 20-inch and crash 3 to a 16-inch; china 1 to a
-20-inch and china 2 to an 18-inch).
+`CRASH 18"`, `CRASH 20"`, `CRASH 16"`, `CHINA 20"`, `CHINA 18"`,
+`SPLASH 8"`, `ACCENT BELL 6"`, `COWBELL`).
 
 ## 5. Closed-loop calibration and performance
 

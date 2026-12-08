@@ -6683,7 +6683,7 @@ struct Drumlin : Instrument {
         const Array<const char*, 18> names = {
             "KICK 18×18",   "SNARE 14×5",      "SNARE 14×6",  "FLOOR TOM 14×14",  "LOW TOM 13\"",
             "MID TOM 12\"", "HIGH TOM 10\"",   "HI-HAT 14\"", "BRIGHT RIDE 20\"", "DARK RIDE 20\"",
-            "CRASH 16\"",   "CRASH 18\"",      "CRASH 20\"",  "CHINA 18\"",       "CHINA 20\"",
+            "CRASH 18\"",   "CRASH 20\"",      "CRASH 16\"",  "CHINA 20\"",       "CHINA 18\"",
             "SPLASH 8\"",   "ACCENT BELL 6\"", "COWBELL"};
         return written(g, names[o], x, y);
     }
