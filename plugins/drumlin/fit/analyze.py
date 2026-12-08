@@ -858,6 +858,11 @@ RING_SPANS = [(0.005, 0.06), (0.06, 0.25), (0.25, 1.5), (1.5, 6.0)]
 RING_SLACK = 10.0
 RANK_SLACK = 6.0  # the ring's slack by rank (the fitter's `ring rank`)
 TAIL_FROM, TAIL_SIZE, TAIL_HOP, TAIL_FLOOR_DB = 2.0, 4096, 2048, 40.0
+# A plate's three further parts (the fitter's `attack`, `wash` and `flutter`), in frames at 48 kHz.
+ATTACK_SIZE, ATTACK_HOP, ATTACK_FRAMES, ATTACK_PRE, ATTACK_FLOOR_DB = 128, 24, 33, 48, 40.0
+ATTACK_SPANS = (1, 5, 10, 19, 33)  # each span's first frame: to 1 ms after the hit, 3.5, 8 and 15 ms
+WASH_FROM, WASH_TO, WASH_FLOOR_DB = 4800, 96000, 50.0
+FLUTTER_FROM, FLUTTER_TO, FLUTTER_SIZE, FLUTTER_HOP = 14400, 168000, 1024, 240
 
 
 def frames_of(x, start, size, hop, count):
@@ -1030,11 +1035,11 @@ def score_pair(xa, xb, sr, wave_ms=20.0, before=0.01, longest=2.0):
         over = pb - np.maximum(pa, 0.0) - RING_SLACK
         over = np.where((rb >= ra.max() - 50.0) & (over > 0), over, 0.0)
         ring = max(ring, math.sqrt(float(np.sum(over ** 2)) / 8.0))
-        if pts == 8192 and s >= 0.25:
+        if pts == 8192 and s >= 0.06:
             textures.append(texture_of(pa, pb, pts, sr))
     out["ring"] = ring
-    # Two parts for a plate's ring, outside the total: the texture of the two late spans, and
-    # the tail's band levels from 2 s after the hit (when the window reaches that far).
+    # Two parts for a plate's ring, outside the total: the texture of the spans from 60 ms on,
+    # and the tail's band levels from 2 s after the hit (when the window reaches that far).
     out["texture"] = math.sqrt(float(np.mean(np.square(textures)))) if textures else 0.0
     tail_frames = max(0, (after - int(TAIL_FROM * sr) - TAIL_SIZE // 2) // TAIL_HOP)
     out["tail"] = 0.0
@@ -1043,6 +1048,36 @@ def score_pair(xa, xb, sr, wave_ms=20.0, before=0.01, longest=2.0):
         ta = energy_map(a, at + int(TAIL_FROM * sr), tail_frames, TAIL_SIZE, TAIL_HOP, tail_bands)
         tb = energy_map(b, at + int(TAIL_FROM * sr) + shift, tail_frames, TAIL_SIZE, TAIL_HOP, tail_bands)
         out["tail"] = math.sqrt(map_distance(ta, tb, ta.max(), TAIL_FLOOR_DB))
+    # Three more, outside the total as well. The attack: seven bands in four spans of the first
+    # 15 ms. The wash: the tail's bands from 0.1 s to 2 s. The flutter: how far each third of an
+    # octave from 1 to 8 kHz strays from its own smooth decay, six times the difference.
+    attack_bands = make_bands(sr, ATTACK_SIZE, 1147.0, 21000.0, 7)
+
+    def spans(x, start):
+        p = 10 ** (0.1 * energy_map(x, start, ATTACK_FRAMES, ATTACK_SIZE, ATTACK_HOP, attack_bands))
+        return 10 * np.log10(np.array([np.mean(p[f0:f1], axis=0) for f0, f1 in
+                                       zip(ATTACK_SPANS[:-1], ATTACK_SPANS[1:])]) + 1e-20)
+    aa, ab = spans(a, at - ATTACK_PRE), spans(b, at - ATTACK_PRE + shift)
+    out["attack"] = math.sqrt(map_distance(aa, ab, aa.max(), ATTACK_FLOOR_DB))
+    wash_frames = max(0, (min(after, WASH_TO) - WASH_FROM - TAIL_SIZE // 2) // TAIL_HOP)
+    out["wash"] = 0.0
+    if wash_frames > 0:
+        wash_bands = make_bands(sr, TAIL_SIZE, 250.0, 16000.0, 12)
+        wa = energy_map(a, at + WASH_FROM, wash_frames, TAIL_SIZE, TAIL_HOP, wash_bands)
+        wb = energy_map(b, at + WASH_FROM + shift, wash_frames, TAIL_SIZE, TAIL_HOP, wash_bands)
+        out["wash"] = math.sqrt(map_distance(wa, wb, wa.max(), WASH_FLOOR_DB))
+    flutter_frames = (min(after, FLUTTER_TO) - FLUTTER_FROM - FLUTTER_SIZE // 2) // FLUTTER_HOP
+    out["flutter"] = 0.0
+    if flutter_frames >= 100:
+        flutter_bands = make_bands(sr, FLUTTER_SIZE, 1000.0, 8000.0, 9)
+        t = np.linspace(-1.0, 1.0, flutter_frames)
+
+        def flutter(x, start):
+            m = energy_map(x, start, flutter_frames, FLUTTER_SIZE, FLUTTER_HOP, flutter_bands)
+            fit = np.polynomial.polynomial.polyval(t, np.polynomial.polynomial.polyfit(t, m, 2))
+            return np.sqrt(np.mean((m - fit.T) ** 2, axis=0))
+        d = 6.0 * (flutter(b, at + FLUTTER_FROM + shift) - flutter(a, at + FLUTTER_FROM))
+        out["flutter"] = math.sqrt(float(np.mean(d ** 2)))
     w = int(0.005 * sr)
     count = min(after, int(0.06 * sr)) // w
 

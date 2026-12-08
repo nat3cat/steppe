@@ -42,8 +42,9 @@
 // neighbours and a harmonic of nothing; noise through a band has no
 // partials at all, and sounds like noise. The plate is eight delay lines a
 // few milliseconds long that feed each other through a matrix that loses
-// nothing, so what a stroke puts in comes round as a partial every dozen
-// hertz, where the lines' lengths put them. Each line has an allpass for
+// nothing (and sends no line back into itself, which would be heard as a
+// comb of that line's length), so what a stroke puts in comes round as a
+// partial every dozen hertz, where the lines' lengths put them. Each line has an allpass for
 // the fraction of its length, an allpass that holds its low partials back
 // (a plate's bending waves travel the faster the higher they are), a nested
 // allpass that scatters what passes, and its losses: a gain, a shelf, a
@@ -59,6 +60,22 @@
 // at two points of a partial's cycle, and a ride with every partial in step
 // is mono.
 //
+// Bronze struck hard is not that simple: its partials feed each other. A
+// stroke heats its plate by as much as its layer measured (an edge crash
+// far more than a ping on the bow), and the heat goes as the ring does.
+// While it lasts, pairs of lines are turned into each other by angles that
+// follow the product of two other lines' sound over the lines' power, so
+// energy moves between partials at the rates they beat at, whatever the
+// level: the wash stops standing still. And the plate goes on taking the
+// bands' noise at a level that swells over the layer's time and falls with
+// the heat (the simmer): the low partials driving the dense high ones, the
+// bloom that arrives after a crash and not with it. Every turn is
+// (1 - t^2, 2t) / (1 + t^2), a rotation for any t, so the heat moves energy
+// and makes none; the plate is as passive struck hard as struck softly. The
+// stick's tip, last, is a few milliseconds of noise through one wide band,
+// straight to the output: the wood on the bronze, heard before the plate
+// has carried it anywhere.
+//
 // Velocity picks the stroke's tone between the measured dynamic layers
 // (contact time, brightness, bend, bloom, the wires' delay) and, apart from
 // it, its level. Every stroke also varies a little, as a drummer's do: the
@@ -73,7 +90,7 @@
 // at the session's rate with no latency.
 
 constexpr int kObjects = 18;  // the kit's pieces
-constexpr int kModes = 40;    // a piece's true partials
+constexpr int kModes = 64;    // a piece's true partials
 constexpr int kBands = 22;    // its bands of noise
 constexpr int kParts = 3;     // band groups: low, mid and high
 constexpr int kLayers = 4;    // dynamic layers of an articulation
@@ -95,6 +112,7 @@ constexpr double kFloor = 1e-8;     // an envelope below this is silence
 constexpr double kQuiet = 3e-6;     // a band or a mode below this (-110 dB) is put to rest
 constexpr double kPlateMost = 6.0;  // ms: the longest a plate's mean line may be
 constexpr double kNest = 0.55;      // what a plate's nested allpasses feed round
+constexpr double kHeatMost = 8.0;   // the most a plate's strokes can heat it
 // A stroke's level at Output 0 dB, set through the built plugin: a
 // full-strength snare stroke peaks near -8.5 dBFS, a hard groove near -6
 // and every piece struck at once under -2.
@@ -216,6 +234,10 @@ struct Layer {
     double place = 0.5;               // where on the plate it lands, 0 at the bell .. 1 at the edge
     Array<double, kParts> bloomRing;  // ms each group's drive of the plate takes to arrive
     Array<double, kBands> ring;       // dB of each band's noise that drives the plate
+    double heat = -120.0;     // dB: how far the stroke drives the plate past where it is linear
+    double simmer = -120.0;   // dB of its drive that the heated plate goes on taking
+    double simmerMs = 100.0;  // ... and how long that takes to arrive
+    double tip = -120.0;      // dB of the stick's tip on the bronze
 };
 
 // An articulation: a way of striking one piece.
@@ -260,19 +282,27 @@ struct Model {
     double grab = -60.0;            // dB: the hand's own sound
     // The plate: a cymbal's dense partials, a network of short lines with
     // the dispersion of bending waves (plateMs 0: the piece has none).
-    double plateMs = 0.0;        // the mean time along one of its lines
-    double plateStiff = 0.03;    // how much longer its lowest partials take along a line
-    double plateLowMs = 3000.0;  // the ring of its partials below 700 Hz, to 1/e
-    double plateMidMs = 1800.0;  // ... of those above
-    double plateHighMs = 600.0;  // ... and at 8 kHz
-    double plateAirMs = 150.0;   // ... and at 12 kHz
-    double plateUneven = 0.0;    // how unevenly its lines lose, 0 .. 0.9: a ring of two speeds
-    double plateDriveMs = 3.0;   // how long a stroke's noise drives it
-    double plateIldLow = 0.0;    // dB left over right below 3 kHz, past the pan
-    double plateIldHigh = 0.0;   // ... and above
-    double plateCommon = 0.0;    // what its two channels share, signed
-    double plateWander = 0.0;    // radians the coupling of its lines wanders: its shimmer
-    double plateWanderHz = 3.0;  // ... and how fast
+    double plateMs = 0.0;          // the mean time along one of its lines
+    double plateStiff = 0.03;      // how much longer its lowest partials take along a line
+    double plateLowMs = 3000.0;    // the ring of its partials below 700 Hz, to 1/e
+    double plateMidMs = 1800.0;    // ... of those above
+    double plateHighMs = 600.0;    // ... and at 8 kHz
+    double plateAirMs = 150.0;     // ... and at 12 kHz
+    double plateUneven = 0.0;      // how unevenly its lines lose, 0 .. 0.9: a ring of two speeds
+    double plateDriveMs = 3.0;     // how long a stroke's noise drives it
+    double plateIldLow = 0.0;      // dB left over right below 3 kHz, past the pan
+    double plateIldHigh = 0.0;     // ... and above
+    double plateCommon = 0.0;      // what its two channels share, signed
+    double plateWander = 0.0;      // radians the coupling of its lines wanders: its shimmer
+    double plateWanderHz = 3.0;    // ... and how fast
+    double plateHeatMs = 600.0;    // how long a hard stroke's heat lasts in it, to 1/e
+    double plateHeatHz = 1500.0;   // how far apart the partials are that its heat couples
+    double plateSimmerTilt = 0.0;  // dB the simmer's top stands over its drive's, at 8 kHz
+    // The stick's tip: a few milliseconds of noise through one wide band
+    // (tipHz 0: the piece has none).
+    double tipHz = 0.0;
+    double tipQ = 0.8;
+    double tipMs = 1.5;  // its decay, to 1/e
 };
 
 // Everything fitted.
@@ -483,6 +513,20 @@ struct Obj {
     double chokeTo = 0.0;
     double grabbed = 0.0;  // a hand's sound, waiting for the next tick
     double level = 0.0;    // its loudest lately, for the editor
+    // The stick's tip, each channel: its level, the level's ramp, the
+    // band's state and noise.
+    bool tipOn = false;
+    bool tipLive = false;
+    double tipKeep = 0.0;
+    double tipB0 = 0.0;
+    double tipA1 = 0.0;
+    double tipA2 = 0.0;
+    Array<double, 2> tip;
+    Array<double, 2> tipEnv;
+    Array<double, 2> tipTo;
+    Array<double, 2> tipSlope;
+    Array<double, 4> tipState;
+    Array<int, 2> tipNoise;
 };
 
 // A stroke on its way into a piece.
@@ -530,6 +574,11 @@ struct Hit {
     Array<int, kParts> swellRing;
     Array<double, kParts> givenRing;
     Array<double, kBands> ar;
+    double heat = 0.0;         // what it adds to the plate's heat
+    int swellSimmer = 0;       // ticks its simmer takes to arrive
+    double givenSimmer = 0.0;  // ... and its share so far
+    Array<double, kBands> am;  // each band's simmer
+    Array<double, 2> tip;      // the stick's tip, each channel
 };
 
 // One line of a plate: a ring, the allpass that makes up the fraction of its
@@ -580,6 +629,7 @@ struct Plate {
     double shelfStep = 0.0;  // the shelf's low-pass
     // The drive: each band's noise into it, at a level of its own.
     Array<double, kBands> drive;
+    Array<double, kBands> simmer;  // ... and what the heated plate goes on taking
     Array<double, kBands> env;
     Array<double, kBands> envTo;
     Array<double, kBands> slope;
@@ -618,6 +668,22 @@ struct Plate {
     Array<double, 4> turnTo;
     Array<double, 4> turnCos;
     Array<double, 4> turnSin;
+    // The heat: struck hard, a cymbal's partials feed each other. Its low
+    // partials go on driving its dense ones for as long as they are large
+    // (the simmer: the drive's noise, at a level that swells and then goes
+    // with the heat), and what is in the plate spreads from partial to
+    // partial: four more pairs of lines are turned into each other, each
+    // by an angle that follows the product of two lines' sound (how far
+    // apart their partials beat), as deep as the strokes have heated the
+    // plate. A turn loses nothing and adds nothing, whatever its angle.
+    double heat = 0.0;       // how far its strokes have driven it
+    double heatKeep = 1.0;   // what a tick keeps of that
+    bool heated = false;     // it turns this tick
+    double heatStep = 0.0;   // the low-pass of the products
+    Array<double, 4> swing;  // the products, low-passed: each pair's turn before its depth
+    double power = 0.0;      // the lines' mean square lately
+    double perPower = 0.0;   // ... and one over it
+    double sum = 0.0;        // the squares of this tick's frames so far
 };
 
 // The room: early reflections from a ring each side, then a feedback network.
@@ -806,6 +872,25 @@ void setPlateStage(Model& m, double ildLow, double ildHigh, double common, doubl
     m.plateCommon = common;
     m.plateWander = wander;
     m.plateWanderHz = wanderHz;
+}
+
+void setPlateHeat(Model& m, double ms, double hz, double tilt) {
+    m.plateHeatMs = ms;
+    m.plateHeatHz = hz;
+    m.plateSimmerTilt = tilt;
+}
+
+void setTip(Model& m, double hz, double q, double ms) {
+    m.tipHz = hz;
+    m.tipQ = q;
+    m.tipMs = ms;
+}
+
+void setHard(Layer& l, double heat, double simmer, double simmerMs, double tip) {
+    l.heat = heat;
+    l.simmer = simmer;
+    l.simmerMs = simmerMs;
+    l.tip = tip;
 }
 
 void setStrike(Layer& l, double strike, double place, double bloom0, double bloom1, double bloom2) {
@@ -1911,53 +1996,79 @@ void fittedStroke21(Kit& k) {
 
 void fittedPiece8(Kit& k) {
     Model& m = k.model[8];
-    setPiece(m, 40, 18, 338.24, -10.127, -0.84, 0.0, 0.6, 3.0, 80.0, -40.0);
+    setPiece(m, 64, 18, 390.7, -10.127, -0.84, 0.0, 0.6, 3.0, 80.0, -40.0);
     setLid(m, 9178.3, 261.75);
     setPart(m, 0, -7.8616, -2.0647, 0.57363, 28.333);
     setPart(m, 1, -7.2592, -2.2794, -0.20565, 50.0);
     setPart(m, 2, -6.6364, -11.036, 0.96665, 143.33);
-    setPlate(m, 5.8086, 0.014592, 4832.0, 1105.9, 925.39, 167.24, 0.081087, 3.8333);
-    setPlateStage(m, -1.4419, -0.59498, 0.34961, 0.17031, 1.3041);
-    setMode(m, 0, 356.31, 2160.2, 0.0, 0.0, 1.1462, 0.0, 0.0);
-    setMode(m, 1, 375.81, 2357.6, 0.0, 0.0, 2.5548, 0.0, 0.0);
-    setMode(m, 2, 378.06, 3108.5, 0.0, 0.0, 3.0602, 0.0, 0.0);
-    setMode(m, 3, 633.15, 1103.0, 0.0, 0.0, 0.4455, 0.0, 0.0);
-    setMode(m, 4, 839.0, 1293.7, 0.0, 0.0, 0.4379, 0.0, 0.0);
-    setMode(m, 5, 841.59, 1494.3, 0.0, 0.0, 0.60662, 0.0, 0.0);
-    setMode(m, 6, 1237.3, 1119.9, 0.0, 0.0, 1.0872, 0.0, 0.0);
-    setMode(m, 7, 1242.0, 1956.6, 0.0, 0.0, 2.0762, 0.0, 0.0);
-    setMode(m, 8, 1343.4, 2245.2, 0.0, 0.0, 1.3978, 0.0, 0.0);
-    setMode(m, 9, 1443.7, 1719.5, 0.0, 0.0, 0.94819, 0.0, 0.0);
-    setMode(m, 10, 1686.9, 1815.7, 0.0, 0.0, 1.9136, 0.0, 0.0);
-    setMode(m, 11, 1695.2, 1088.5, 0.0, 0.0, 0.8806, 0.0, 0.0);
-    setMode(m, 12, 2004.2, 1678.1, 0.0, 0.0, 0.68918, 0.0, 0.0);
-    setMode(m, 13, 2024.2, 2576.4, 0.0, 0.0, 1.2494, 0.0, 0.0);
-    setMode(m, 14, 2035.9, 1141.5, 0.0, 0.0, 1.2318, 0.0, 0.0);
-    setMode(m, 15, 2491.5, 2091.9, 0.0, 0.0, 0.3331, 0.0, 0.0);
-    setMode(m, 16, 2573.9, 1328.9, 0.0, 0.0, 1.0727, 0.0, 0.0);
-    setMode(m, 17, 2576.3, 1217.1, 0.0, 0.0, 1.384, 0.0, 0.0);
-    setMode(m, 18, 2588.5, 989.65, 0.0, 0.0, 0.9923, 0.0, 0.0);
-    setMode(m, 19, 3492.2, 1156.2, 0.0, 0.0, 3.9327, 0.0, 0.0);
-    setMode(m, 20, 3627.8, 597.56, 0.0, 0.0, 0.31775, 0.0, 0.0);
-    setMode(m, 21, 3720.6, 1725.7, 0.0, 0.0, 1.1968, 0.0, 0.0);
-    setMode(m, 22, 4048.3, 937.33, 0.0, 0.0, 0.79504, 0.0, 0.0);
-    setMode(m, 23, 4250.4, 372.83, 0.0, 0.0, 0.9393, 0.0, 0.0);
-    setMode(m, 24, 4334.7, 1756.1, 0.0, 0.0, 1.8743, 0.0, 0.0);
-    setMode(m, 25, 4344.2, 1056.0, 0.0, 0.0, 2.5145, 0.0, 0.0);
-    setMode(m, 26, 4855.1, 1169.7, 0.0, 0.0, 0.69341, 0.0, 0.0);
-    setMode(m, 27, 4916.9, 704.34, 0.0, 0.0, 1.509, 0.0, 0.0);
-    setMode(m, 28, 5105.1, 894.29, 0.0, 0.0, 1.0912, 0.0, 0.0);
-    setMode(m, 29, 5153.6, 1044.1, 0.0, 0.0, 2.1347, 0.0, 0.0);
-    setMode(m, 30, 5586.1, 619.65, 0.0, 0.0, 0.75839, 0.0, 0.0);
-    setMode(m, 31, 5738.8, 574.22, 0.0, 0.0, 2.326, 0.0, 0.0);
-    setMode(m, 32, 5968.5, 1314.6, 0.0, 0.0, 0.28666, 0.0, 0.0);
-    setMode(m, 33, 6312.0, 796.13, 0.0, 0.0, 1.5624, 0.0, 0.0);
-    setMode(m, 34, 6610.5, 1169.5, 0.0, 0.0, 0.27854, 0.0, 0.0);
-    setMode(m, 35, 6680.2, 873.8, 0.0, 0.0, 0.64041, 0.0, 0.0);
-    setMode(m, 36, 7423.3, 879.13, 0.0, 0.0, 0.87423, 0.0, 0.0);
-    setMode(m, 37, 7558.1, 542.63, 0.0, 0.0, 0.66427, 0.0, 0.0);
-    setMode(m, 38, 7672.4, 522.53, 0.0, 0.0, 0.45465, 0.0, 0.0);
-    setMode(m, 39, 7822.4, 683.83, 0.0, 0.0, 0.64245, 0.0, 0.0);
+    setPlate(m, 5.5602, 0.0080604, 4805.8, 1185.1, 1007.8, 114.57, 0.21573, 3.4293);
+    setPlateStage(m, -1.9544, 0.057876, 0.75951, 0.0072305, 1.0712);
+    setPlateHeat(m, 172.8, 990.56, 8.31);
+    setTip(m, 9507.3, 1.429, 2.116);
+    setMode(m, 0, 356.31, 2160.2, 0.0, 0.0, 1.0411, 0.0, 0.0);
+    setMode(m, 1, 375.81, 2357.6, 0.0, 0.0, 3.0, 0.0, 0.0);
+    setMode(m, 2, 378.06, 3108.5, 0.0, 0.0, 2.455, 0.0, 0.0);
+    setMode(m, 3, 633.15, 1103.0, 0.0, 0.0, 0.47024, 0.0, 0.0);
+    setMode(m, 4, 839.0, 1293.7, 0.0, 0.0, 0.55733, 0.0, 0.0);
+    setMode(m, 5, 841.59, 1494.3, 0.0, 0.0, 0.53788, 0.0, 0.0);
+    setMode(m, 6, 1237.3, 1119.9, 0.0, 0.0, 0.91284, 0.0, 0.0);
+    setMode(m, 7, 1242.0, 1956.6, 0.0, 0.0, 2.0347, 0.0, 0.0);
+    setMode(m, 8, 1343.4, 2245.2, 0.0, 0.0, 1.8885, 0.0, 0.0);
+    setMode(m, 9, 1443.7, 1719.5, 0.0, 0.0, 0.9955, 0.0, 0.0);
+    setMode(m, 10, 1686.9, 1815.7, 0.0, 0.0, 3.0, 0.0, 0.0);
+    setMode(m, 11, 1695.2, 1088.5, 0.0, 0.0, 1.1157, 0.0, 0.0);
+    setMode(m, 12, 2004.2, 1678.1, 0.0, 0.0, 0.76414, 0.0, 0.0);
+    setMode(m, 13, 2024.2, 2576.4, 0.0, 0.0, 1.3826, 0.0, 0.0);
+    setMode(m, 14, 2035.9, 1141.5, 0.0, 0.0, 1.7561, 0.0, 0.0);
+    setMode(m, 15, 2491.5, 2091.9, 0.0, 0.0, 0.48877, 0.0, 0.0);
+    setMode(m, 16, 2573.9, 1328.9, 0.0, 0.0, 1.4264, 0.0, 0.0);
+    setMode(m, 17, 2576.3, 1217.1, 0.0, 0.0, 1.3972, 0.0, 0.0);
+    setMode(m, 18, 2588.5, 989.65, 0.0, 0.0, 0.73423, 0.0, 0.0);
+    setMode(m, 19, 3492.2, 1156.2, 0.0, 0.0, 3.0, 0.0, 0.0);
+    setMode(m, 20, 3627.8, 597.56, 0.0, 0.0, 0.41113, 0.0, 0.0);
+    setMode(m, 21, 3720.6, 1725.7, 0.0, 0.0, 0.93014, 0.0, 0.0);
+    setMode(m, 22, 4048.3, 937.33, 0.0, 0.0, 0.80688, 0.0, 0.0);
+    setMode(m, 23, 4250.4, 372.83, 0.0, 0.0, 1.0407, 0.0, 0.0);
+    setMode(m, 24, 4334.7, 1756.1, 0.0, 0.0, 1.2499, 0.0, 0.0);
+    setMode(m, 25, 4344.2, 1056.0, 0.0, 0.0, 2.0937, 0.0, 0.0);
+    setMode(m, 26, 4855.1, 1169.7, 0.0, 0.0, 0.78598, 0.0, 0.0);
+    setMode(m, 27, 4916.9, 704.34, 0.0, 0.0, 1.0293, 0.0, 0.0);
+    setMode(m, 28, 5105.1, 894.29, 0.0, 0.0, 1.146, 0.0, 0.0);
+    setMode(m, 29, 5153.6, 1044.1, 0.0, 0.0, 2.2912, 0.0, 0.0);
+    setMode(m, 30, 5586.1, 619.65, 0.0, 0.0, 0.73302, 0.0, 0.0);
+    setMode(m, 31, 5738.8, 574.22, 0.0, 0.0, 1.6194, 0.0, 0.0);
+    setMode(m, 32, 5968.5, 1314.6, 0.0, 0.0, 0.39973, 0.0, 0.0);
+    setMode(m, 33, 6312.0, 796.13, 0.0, 0.0, 1.2943, 0.0, 0.0);
+    setMode(m, 34, 6610.5, 1169.5, 0.0, 0.0, 0.3, 0.0, 0.0);
+    setMode(m, 35, 6680.2, 873.8, 0.0, 0.0, 0.62151, 0.0, 0.0);
+    setMode(m, 36, 7423.3, 879.13, 0.0, 0.0, 0.93322, 0.0, 0.0);
+    setMode(m, 37, 7558.1, 542.63, 0.0, 0.0, 0.72475, 0.0, 0.0);
+    setMode(m, 38, 7672.4, 522.53, 0.0, 0.0, 0.4661, 0.0, 0.0);
+    setMode(m, 39, 7822.4, 683.83, 0.0, 0.0, 0.61751, 0.0, 0.0);
+    setMode(m, 40, 3420.6, 2087.0, 0.0, 0.0, 0.64625, 0.0, 0.0);
+    setMode(m, 41, 3670.9, 1483.0, 0.0, 0.0, 0.3, 0.0, 0.0);
+    setMode(m, 42, 3798.4, 1484.0, 0.0, 0.0, 0.89873, 0.0, 0.0);
+    setMode(m, 43, 3942.7, 1480.0, 0.0, 0.0, 0.41275, 0.0, 0.0);
+    setMode(m, 44, 4001.9, 759.0, 0.0, 0.0, 1.0976, 0.0, 0.0);
+    setMode(m, 45, 4407.8, 332.0, 0.0, 0.0, 0.63805, 0.0, 0.0);
+    setMode(m, 46, 4975.5, 623.0, 0.0, 0.0, 1.1334, 0.0, 0.0);
+    setMode(m, 47, 5176.7, 635.0, 0.0, 0.0, 0.35148, 0.0, 0.0);
+    setMode(m, 48, 5339.3, 565.0, 0.0, 0.0, 0.96959, 0.0, 0.0);
+    setMode(m, 49, 5434.4, 682.0, 0.0, 0.0, 1.9052, 0.0, 0.0);
+    setMode(m, 50, 5934.2, 873.0, 0.0, 0.0, 1.0999, 0.0, 0.0);
+    setMode(m, 51, 5946.7, 1062.0, 0.0, 0.0, 1.1078, 0.0, 0.0);
+    setMode(m, 52, 6238.6, 855.0, 0.0, 0.0, 1.0584, 0.0, 0.0);
+    setMode(m, 53, 6447.5, 866.0, 0.0, 0.0, 0.317, 0.0, 0.0);
+    setMode(m, 54, 7590.3, 426.0, 0.0, 0.0, 2.8445, 0.0, 0.0);
+    setMode(m, 55, 7888.3, 607.0, 0.0, 0.0, 0.67888, 0.0, 0.0);
+    setMode(m, 56, 8216.4, 665.0, 0.0, 0.0, 2.523, 0.0, 0.0);
+    setMode(m, 57, 8228.8, 646.0, 0.0, 0.0, 2.5573, 0.0, 0.0);
+    setMode(m, 58, 8422.1, 363.0, 0.0, 0.0, 0.77256, 0.0, 0.0);
+    setMode(m, 59, 8583.1, 471.0, 0.0, 0.0, 0.6657, 0.0, 0.0);
+    setMode(m, 60, 8677.0, 558.0, 0.0, 0.0, 1.0613, 0.0, 0.0);
+    setMode(m, 61, 8817.5, 266.0, 0.0, 0.0, 0.99125, 0.0, 0.0);
+    setMode(m, 62, 8981.1, 345.0, 0.0, 0.0, 0.96673, 0.0, 0.0);
+    setMode(m, 63, 9115.6, 236.0, 0.0, 0.0, 1.6731, 0.0, 0.0);
     setTurn(m, 0, 1.8473);
     setTurn(m, 1, 1.7993);
     setTurn(m, 2, 1.6443);
@@ -1998,24 +2109,48 @@ void fittedPiece8(Kit& k) {
     setTurn(m, 37, 0.59412);
     setTurn(m, 38, -0.35465);
     setTurn(m, 39, 0.78084);
-    setBand(m, 0, 1, 330.0, 3.8727, 165.57, 2090.0);
-    setBand(m, 1, 1, 416.12, 3.8727, 105.95, 3512.7);
-    setBand(m, 2, 1, 524.71, 3.8727, 137.23, 3295.8);
-    setBand(m, 3, 1, 661.64, 3.8727, 104.58, 1839.5);
-    setBand(m, 4, 1, 834.3, 3.8727, 14.233, 2230.7);
-    setBand(m, 5, 1, 1052.0, 3.8727, 3.8637, 1229.5);
-    setBand(m, 6, 1, 1326.6, 3.8727, 54.692, 1234.5);
-    setBand(m, 7, 1, 1672.7, 3.8727, 1.8186, 801.71);
-    setBand(m, 8, 1, 2109.3, 3.8727, 5.3126, 1390.6);
-    setBand(m, 9, 1, 2659.7, 3.8727, 31.376, 1478.0);
-    setBand(m, 10, 2, 3353.8, 3.8727, 24.598, 669.32);
-    setBand(m, 11, 2, 4229.0, 3.8727, 63.428, 1355.6);
-    setBand(m, 12, 2, 5332.6, 3.8727, 50.018, 810.48);
-    setBand(m, 13, 2, 6724.2, 3.8727, 29.804, 530.42);
-    setBand(m, 14, 2, 8479.0, 3.8727, 98.139, 1188.3);
-    setBand(m, 15, 2, 10692.0, 3.8727, 115.84, 1145.7);
-    setBand(m, 16, 2, 13482.0, 3.8727, 26.479, 459.42);
-    setBand(m, 17, 2, 17000.0, 3.8727, 6.0214, 2344.0);
+    setTurn(m, 40, -0.67641);
+    setTurn(m, 41, 2.187);
+    setTurn(m, 42, 1.4867);
+    setTurn(m, 43, -1.3818);
+    setTurn(m, 44, 2.2);
+    setTurn(m, 45, -1.6794);
+    setTurn(m, 46, 0.43238);
+    setTurn(m, 47, 0.50419);
+    setTurn(m, 48, 1.8088);
+    setTurn(m, 49, -0.016722);
+    setTurn(m, 50, -0.27042);
+    setTurn(m, 51, -0.4958);
+    setTurn(m, 52, 1.1129);
+    setTurn(m, 53, -2.1021);
+    setTurn(m, 54, -0.021454);
+    setTurn(m, 55, 0.90166);
+    setTurn(m, 56, 0.71413);
+    setTurn(m, 57, 0.7444);
+    setTurn(m, 58, 0.46417);
+    setTurn(m, 59, -0.26718);
+    setTurn(m, 60, 1.4946);
+    setTurn(m, 61, -0.54233);
+    setTurn(m, 62, -0.76996);
+    setTurn(m, 63, -0.011459);
+    setBand(m, 0, 1, 330.0, 3.8727, 190.82, 2173.7);
+    setBand(m, 1, 1, 416.12, 3.8727, 110.72, 3187.7);
+    setBand(m, 2, 1, 524.71, 3.8727, 170.06, 3525.6);
+    setBand(m, 3, 1, 661.64, 3.8727, 135.37, 2083.4);
+    setBand(m, 4, 1, 834.3, 3.8727, 7.8268, 1942.7);
+    setBand(m, 5, 1, 1052.0, 3.8727, 2.5935, 1348.3);
+    setBand(m, 6, 1, 1326.6, 3.8727, 59.447, 1354.3);
+    setBand(m, 7, 1, 1672.7, 3.8727, 1.2649, 997.88);
+    setBand(m, 8, 1, 2109.3, 3.8727, 5.4597, 1224.5);
+    setBand(m, 9, 1, 2659.7, 3.8727, 24.544, 1549.3);
+    setBand(m, 10, 2, 3353.8, 3.8727, 14.003, 660.91);
+    setBand(m, 11, 2, 4229.0, 3.8727, 61.055, 1887.0);
+    setBand(m, 12, 2, 5332.6, 3.8727, 45.169, 710.33);
+    setBand(m, 13, 2, 6724.2, 3.8727, 37.098, 651.23);
+    setBand(m, 14, 2, 8479.0, 3.8727, 86.269, 1141.7);
+    setBand(m, 15, 2, 10692.0, 3.8727, 159.73, 1170.0);
+    setBand(m, 16, 2, 13482.0, 3.8727, 25.106, 408.45);
+    setBand(m, 17, 2, 17000.0, 3.8727, 5.4406, 2371.1);
 }
 
 void fittedStroke22(Kit& k) {
@@ -2023,47 +2158,55 @@ void fittedStroke22(Kit& k) {
     setRecipe(r, 8, 2, 0, 0.955);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 46.0, -10.944, -12.0, 0.12784, 0.0, 40.0, 75.113, 16.544);
+        setLayer(l, 46.0, -12.972, -12.0, 0.1097, 0.0, 40.0, 78.982, 5.6406);
         setBloom(l, 0, 0.0, 0.0);
-        setBloom(l, 1, 0.0, 266.29);
+        setBloom(l, 1, 0.0, 183.35);
         setBloom(l, 2, 0.0, 0.0);
-        setStrike(l, 2.0821, 0.071269, 35.601, 4.0134, 1.1495);
-        l.mode = {-45.833, -54.59,  -35.953, -35.151, -30.634, -43.124, -39.036, -49.007,
-                  -46.227, -47.145, -43.74,  -48.656, -81.175, -78.164, -64.186, -35.588,
-                  -40.941, -42.551, -48.741, -45.62,  -26.323, -41.535, -62.937, -45.66,
-                  -45.571, -49.715, -38.825, -37.493, -38.744, -33.486, -58.514, -66.756,
-                  -84.746, -73.191, -25.951, -40.332, -23.947, -29.218, -58.869, -34.275};
-        l.fast = {-11.512, -26.308, -13.637, -16.812, -27.84,  10.315,  -20.382, 7.2174,
-                  -93.258, -10.519, -18.235, -18.021, -16.744, -7.2479, -4.8154, -12.662,
-                  -4.2043, 9.66,    -120.0,  -120.0,  -120.0,  -120.0};
-        l.slow = {-120.0,  -120.0,  -21.706, -120.0, -120.0, -106.17, -120.0, -120.0,
-                  -120.0,  -120.0,  -120.0,  -120.0, -120.0, -120.0,  -120.0, -120.0,
-                  -112.76, -21.559, -120.0,  -120.0, -120.0, -120.0};
-        l.ring = {-19.526, -32.505, 13.347,  5.9261,  -35.248, -106.06, -35.052, -104.96,
-                  -18.536, -33.921, -38.268, -8.7418, -33.976, -23.811, 9.0711,  13.163,
+        setStrike(l, -16.552, 0.30533, 25.699, 4.9384, 0.70798);
+        setHard(l, -24.754, -34.26, 152.35, 8.0262);
+        l.mode = {-35.685, -54.281, -33.137, -30.325, -28.757, -48.125, -36.524, -43.19,
+                  -53.778, -49.531, -48.179, -43.391, -77.734, -77.184, -55.942, -38.81,
+                  -36.093, -45.574, -42.3,   -48.639, -22.054, -39.594, -64.399, -42.364,
+                  -36.284, -40.376, -34.881, -34.371, -39.783, -41.176, -60.518, -61.124,
+                  -89.057, -71.333, -30.216, -42.355, -24.402, -30.869, -60.073, -37.489,
+                  -57.561, -30.309, -35.808, -51.192, -46.942, -31.455, -42.54,  -32.317,
+                  -47.099, -44.788, -46.095, -45.674, -36.735, -38.662, -33.066, -39.725,
+                  -43.207, -38.233, -21.601, -33.569, -35.833, -30.304, -17.334, -31.357};
+        l.fast = {-13.166, -21.792, -9.5535, -22.261, -26.594, 9.9623,  -25.113, 9.2876,
+                  -91.138, -6.6217, -10.849, -21.067, -22.454, -9.6763, -1.2608, -3.5125,
+                  0.98583, 0.40817, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-120.0,  -120.0, -20.853, -120.0, -120.0, -114.88, -120.0, -120.0,
+                  -120.0,  -120.0, -120.0,  -120.0, -120.0, -120.0,  -120.0, -120.0,
+                  -109.05, -19.27, -120.0,  -120.0, -120.0, -120.0};
+        l.ring = {-23.571, -34.508, 16.515,  1.4713,  -39.98,  -107.74, -42.092, -99.432,
+                  -15.642, -32.049, -40.354, -11.911, -29.749, -18.904, 13.246,  11.232,
                   -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
     }
     {
         Layer& l = r.layer[1];
-        setLayer(l, 109.0, -10.374, -12.0, 0.069706, 0.0, 40.0, 18.158, 12.714);
+        setLayer(l, 109.0, -12.7, -12.0, 0.069706, 0.0, 40.0, 9.3284, 24.498);
         setBloom(l, 0, 0.0, 0.0);
-        setBloom(l, 1, 0.0, 213.88);
-        setBloom(l, 2, 0.0, 190.42);
-        setStrike(l, -44.521, 0.22071, 0.86581, 0.65845, 0.79324);
-        l.mode = {-30.891, -74.927, -38.063, -30.204, -35.462, -31.633, -38.559, -42.085,
-                  -47.598, -38.918, -43.746, -44.465, -45.985, -85.754, -59.67,  -32.656,
-                  -43.589, -57.412, -60.154, -55.209, -30.466, -40.754, -57.747, -44.811,
-                  -46.461, -43.806, -26.869, -40.131, -38.399, -49.637, -45.384, -40.187,
-                  -30.809, -41.296, -77.028, -38.674, -33.171, -30.143, -25.144, -38.586};
-        l.fast = {-13.543, -18.392, -10.862, -10.532, -7.5848, -2.4828, -18.04,  6.432,
-                  5.1627,  -7.9913, -13.758, -16.696, -13.281, -12.833, -8.4653, -4.9701,
-                  -5.3495, 9.2655,  -120.0,  -120.0,  -120.0,  -120.0};
-        l.slow = {-120.0,  -19.016, -107.95, -120.0, -120.0, -92.621, -120.0, -114.09,
+        setBloom(l, 1, 0.0, 220.5);
+        setBloom(l, 2, 0.0, 365.13);
+        setStrike(l, 2.5155, 0.17171, 2.3949, 1.061, 0.84516);
+        setHard(l, -35.892, -69.773, 72.882, 7.4402);
+        l.mode = {-27.758, -72.463, -34.241, -26.448, -42.629, -27.077, -30.329, -40.951,
+                  -54.58,  -38.955, -49.158, -35.864, -42.825, -81.885, -51.537, -35.844,
+                  -37.056, -57.21,  -60.584, -56.515, -21.855, -39.691, -45.995, -46.752,
+                  -37.411, -37.2,   -29.115, -33.128, -44.709, -51.581, -42.221, -31.305,
+                  -40.448, -39.688, -77.814, -34.593, -26.104, -27.99,  -27.135, -38.394,
+                  -50.432, -48.9,   -40.079, -47.805, -46.303, -33.822, -50.878, -40.369,
+                  -52.4,   -54.934, -35.779, -37.613, -31.811, -37.031, -35.414, -35.46,
+                  -39.451, -37.591, -30.642, -39.191, -27.308, -24.82,  -27.486, -33.752};
+        l.fast = {-21.003, -30.065, -7.1709, -13.501, -4.4465, -8.2774, -16.121, 6.8012,
+                  -11.712, -4.4269, -15.976, -34.024, -11.916, -2.2477, -12.325, -5.1952,
+                  5.7454,  4.7627,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-120.0,  -15.975, -102.03, -120.0, -120.0, -93.286, -120.0, -116.09,
                   -120.0,  -120.0,  -120.0,  -120.0, -120.0, -120.0,  -120.0, -120.0,
-                  -36.532, -26.323, -120.0,  -120.0, -120.0, -120.0};
-        l.ring = {-4.7794, 11.052,  -79.993, -4.3786, -30.67,  -80.251, -14.458, -108.81,
-                  -3.4997, -73.054, -6.8072, -14.269, -7.1461, -7.2087, 11.148,  11.04,
-                  -15.205, -8.1293, -120.0,  -120.0,  -120.0,  -120.0};
+                  -40.772, -24.134, -120.0,  -120.0, -120.0, -120.0};
+        l.ring = {-5.7137, 10.724,  -84.166, -1.3193, -33.658, -77.796, -21.394, -108.52,
+                  0.86293, -85.283, -8.4948, -9.197,  -13.592, -6.0359, 11.634,  16.393,
+                  -21.518, -8.7149, -120.0,  -120.0,  -120.0,  -120.0};
     }
 }
 
@@ -2072,77 +2215,107 @@ void fittedStroke23(Kit& k) {
     setRecipe(r, 8, 1, 0, 0.93);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 64.0, -8.4145, -12.0, 0.12784, 0.0, 40.0, 52.279, 7.3939);
+        setLayer(l, 64.0, -11.552, -12.0, 0.1097, 0.0, 40.0, 70.206, 5.8414);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
-        setBloom(l, 2, 0.0, 243.23);
-        setStrike(l, -44.585, 0.98908, 11.66, 0.86366, 7.6358);
-        l.mode = {-41.615, -88.403, -56.25,  -46.211, -53.779, -41.298, -35.735, -42.56,
-                  -47.618, -50.66,  -24.135, -23.487, -31.654, -40.695, -35.615, -50.98,
-                  -41.431, -47.72,  -43.197, -81.918, -20.647, -47.737, -38.235, -23.9,
-                  -47.041, -31.776, -89.759, -33.788, -41.708, -40.526, -28.222, -34.257,
-                  -63.295, -53.661, -110.86, -40.144, -38.894, -45.564, -50.008, -50.459};
-        l.fast = {-23.029, 6.6016,  -1.0208, 6.8102,  -92.79, 12.444, -9.7332, 12.558,
-                  -93.468, -6.7825, -7.9216, -10.238, 1.8534, 3.0879, -7.1427, -16.9,
-                  -10.52,  -32.502, -120.0,  -120.0,  -120.0, -120.0};
-        l.slow = {-51.34,  -120.0,  -120.0, -120.0, -120.0, -98.667, -120.0, -120.0,
+        setBloom(l, 2, 0.0, 233.41);
+        setStrike(l, -61.846, 0.33962, 4.6546, 2.91, 2.4418);
+        setHard(l, -25.764, -54.753, 13.654, 10.426);
+        l.mode = {-39.904, -88.913, -53.001, -35.925, -50.37,  -37.904, -36.582, -41.301,
+                  -46.472, -44.911, -26.296, -26.085, -26.158, -39.795, -32.693, -48.837,
+                  -51.033, -51.356, -42.37,  -83.32,  -17.198, -48.769, -40.457, -21.701,
+                  -35.901, -35.523, -82.061, -34.462, -35.99,  -42.103, -33.207, -31.841,
+                  -67.275, -56.163, -112.5,  -33.582, -32.862, -40.994, -54.563, -53.924,
+                  -57.935, -33.015, -41.679, -58.073, -42.152, -41.342, -54.054, -36.201,
+                  -23.899, -48.619, -37.313, -49.284, -55.466, -42.76,  -30.248, -43.995,
+                  -58.389, -54.753, -26.419, -30.301, -51.966, -27.829, -40.75,  -29.796};
+        l.fast = {-26.623, 15.662,  -4.1275, 11.439,  -99.075, 11.368, -10.223, 17.893,
+                  -98.305, -10.173, -1.6248, -4.6668, 7.8189,  2.5984, -3.9453, -19.632,
+                  -2.7389, -43.192, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-53.826, -120.0,  -120.0, -120.0, -120.0, -90.295, -120.0, -120.0,
                   -120.0,  -120.0,  -120.0, -120.0, -120.0, -120.0,  -120.0, -120.0,
-                  -39.721, -32.788, -120.0, -120.0, -120.0, -120.0};
-        l.ring = {-33.904, -95.911, -1.9014, -65.597, -44.067, -108.32, -25.036, -29.393,
-                  -12.822, -30.075, -10.439, -18.959, -8.0903, -67.166, 1.4018,  3.1256,
-                  -31.713, -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+                  -51.902, -29.767, -120.0, -120.0, -120.0, -120.0};
+        l.ring = {-30.702, -90.671, -0.28866, -75.038, -40.83,  -111.69, -19.393, -31.055,
+                  -14.396, -39.577, -5.3199,  -18.847, -12.583, -65.687, 6.8286,  -0.24144,
+                  -28.391, -120.0,  -120.0,   -120.0,  -120.0,  -120.0};
     }
 }
 
 void fittedPiece9(Kit& k) {
     Model& m = k.model[9];
-    setPiece(m, 40, 18, 275.73, 32.789, -0.776, 0.0, 0.6, 3.0, 57.5, -40.0);
+    setPiece(m, 64, 18, 276.18, 32.789, -0.776, 0.0, 0.6, 3.0, 57.5, -40.0);
     setLid(m, 5605.3, 2054.8);
     setPart(m, 0, -7.2366, -7.695, 0.40716, 16.333);
     setPart(m, 1, 1.6573, 1.0146, 0.451, 39.667);
     setPart(m, 2, 6.4282, 6.6907, 0.14116, 117.67);
-    setPlate(m, 5.9044, 0.0057263, 2200.3, 1827.8, 466.76, 82.261, 0.085481, 0.99185);
-    setPlateStage(m, -11.682, 15.171, -0.19016, 0.46658, 5.6989);
-    setMode(m, 0, 238.55, 1008.1, 0.0, 0.0, 0.69871, 0.0, 0.0);
-    setMode(m, 1, 302.44, 2090.9, 0.0, 0.0, 0.50332, 0.0, 0.0);
-    setMode(m, 2, 307.2, 4886.6, 0.0, 0.0, 0.61927, 0.0, 0.0);
-    setMode(m, 3, 312.35, 1380.4, 0.0, 0.0, 0.59802, 0.0, 0.0);
-    setMode(m, 4, 314.46, 877.07, 0.0, 0.0, 0.74193, 0.0, 0.0);
-    setMode(m, 5, 383.13, 1050.8, 0.0, 0.0, 1.1577, 0.0, 0.0);
-    setMode(m, 6, 387.39, 773.68, 0.0, 0.0, 1.1042, 0.0, 0.0);
-    setMode(m, 7, 388.68, 1135.5, 0.0, 0.0, 1.3886, 0.0, 0.0);
-    setMode(m, 8, 608.04, 860.09, 0.0, 0.0, 0.99073, 0.0, 0.0);
-    setMode(m, 9, 619.86, 1654.0, 0.0, 0.0, 0.30939, 0.0, 0.0);
-    setMode(m, 10, 640.82, 2330.7, 0.0, 0.0, 0.94796, 0.0, 0.0);
-    setMode(m, 11, 643.78, 3344.7, 0.0, 0.0, 0.76601, 0.0, 0.0);
-    setMode(m, 12, 667.67, 2670.7, 0.0, 0.0, 0.39091, 0.0, 0.0);
-    setMode(m, 13, 760.99, 2684.7, 0.0, 0.0, 0.29576, 0.0, 0.0);
-    setMode(m, 14, 796.14, 931.33, 0.0, 0.0, 0.42022, 0.0, 0.0);
-    setMode(m, 15, 802.78, 3240.5, 0.0, 0.0, 0.28952, 0.0, 0.0);
-    setMode(m, 16, 1180.7, 2312.0, 0.0, 0.0, 0.40852, 0.0, 0.0);
-    setMode(m, 17, 1273.2, 2055.2, 0.0, 0.0, 0.21067, 0.0, 0.0);
-    setMode(m, 18, 1330.5, 2706.5, 0.0, 0.0, 0.69311, 0.0, 0.0);
-    setMode(m, 19, 1349.1, 1119.2, 0.0, 0.0, 0.77663, 0.0, 0.0);
-    setMode(m, 20, 1355.8, 1560.7, 0.0, 0.0, 0.62973, 0.0, 0.0);
-    setMode(m, 21, 1366.1, 926.03, 0.0, 0.0, 0.23941, 0.0, 0.0);
-    setMode(m, 22, 1372.5, 2009.4, 0.0, 0.0, 0.34929, 0.0, 0.0);
-    setMode(m, 23, 1384.9, 1701.9, 0.0, 0.0, 0.29706, 0.0, 0.0);
-    setMode(m, 24, 1408.2, 2167.0, 0.0, 0.0, 1.0904, 0.0, 0.0);
-    setMode(m, 25, 1421.9, 1779.5, 0.0, 0.0, 0.7723, 0.0, 0.0);
-    setMode(m, 26, 1458.5, 2150.0, 0.0, 0.0, 0.23349, 0.0, 0.0);
-    setMode(m, 27, 1480.2, 1844.4, 0.0, 0.0, 0.37286, 0.0, 0.0);
-    setMode(m, 28, 1944.0, 2127.3, 0.0, 0.0, 0.5487, 0.0, 0.0);
-    setMode(m, 29, 2158.7, 1115.1, 0.0, 0.0, 0.26081, 0.0, 0.0);
-    setMode(m, 30, 2291.1, 573.99, 0.0, 0.0, 1.3535, 0.0, 0.0);
-    setMode(m, 31, 2491.3, 904.31, 0.0, 0.0, 0.61002, 0.0, 0.0);
-    setMode(m, 32, 2602.8, 865.25, 0.0, 0.0, 1.2695, 0.0, 0.0);
-    setMode(m, 33, 2758.2, 1523.8, 0.0, 0.0, 0.44498, 0.0, 0.0);
-    setMode(m, 34, 3143.3, 839.29, 0.0, 0.0, 0.33759, 0.0, 0.0);
-    setMode(m, 35, 3391.2, 1044.8, 0.0, 0.0, 0.24576, 0.0, 0.0);
-    setMode(m, 36, 3421.3, 1129.7, 0.0, 0.0, 0.35373, 0.0, 0.0);
-    setMode(m, 37, 3966.7, 1418.2, 0.0, 0.0, 0.51084, 0.0, 0.0);
-    setMode(m, 38, 4031.9, 553.01, 0.0, 0.0, 0.49968, 0.0, 0.0);
-    setMode(m, 39, 5026.8, 860.35, 0.0, 0.0, 0.47099, 0.0, 0.0);
+    setPlate(m, 5.9114, 0.023115, 2053.2, 2201.4, 450.56, 91.397, 0.14195, 0.86006);
+    setPlateStage(m, -9.1725, 15.234, 0.19918, 0.38164, 6.7281);
+    setPlateHeat(m, 277.62, 866.97, 4.4868);
+    setTip(m, 9489.4, 1.5656, 1.5861);
+    setMode(m, 0, 238.55, 1008.1, 0.0, 0.0, 0.68378, 0.0, 0.0);
+    setMode(m, 1, 302.44, 2090.9, 0.0, 0.0, 0.36976, 0.0, 0.0);
+    setMode(m, 2, 307.2, 4886.6, 0.0, 0.0, 0.76103, 0.0, 0.0);
+    setMode(m, 3, 312.35, 1380.4, 0.0, 0.0, 0.83415, 0.0, 0.0);
+    setMode(m, 4, 314.46, 877.07, 0.0, 0.0, 0.64241, 0.0, 0.0);
+    setMode(m, 5, 383.13, 1050.8, 0.0, 0.0, 1.1349, 0.0, 0.0);
+    setMode(m, 6, 387.39, 773.68, 0.0, 0.0, 1.0038, 0.0, 0.0);
+    setMode(m, 7, 388.68, 1135.5, 0.0, 0.0, 0.96505, 0.0, 0.0);
+    setMode(m, 8, 608.04, 860.09, 0.0, 0.0, 1.0587, 0.0, 0.0);
+    setMode(m, 9, 619.86, 1654.0, 0.0, 0.0, 0.31451, 0.0, 0.0);
+    setMode(m, 10, 640.82, 2330.7, 0.0, 0.0, 0.9236, 0.0, 0.0);
+    setMode(m, 11, 643.78, 3344.7, 0.0, 0.0, 0.65259, 0.0, 0.0);
+    setMode(m, 12, 667.67, 2670.7, 0.0, 0.0, 0.54118, 0.0, 0.0);
+    setMode(m, 13, 760.99, 2684.7, 0.0, 0.0, 0.3, 0.0, 0.0);
+    setMode(m, 14, 796.14, 931.33, 0.0, 0.0, 0.3, 0.0, 0.0);
+    setMode(m, 15, 802.78, 3240.5, 0.0, 0.0, 0.3, 0.0, 0.0);
+    setMode(m, 16, 1180.7, 2312.0, 0.0, 0.0, 0.40827, 0.0, 0.0);
+    setMode(m, 17, 1273.2, 2055.2, 0.0, 0.0, 0.3, 0.0, 0.0);
+    setMode(m, 18, 1330.5, 2706.5, 0.0, 0.0, 0.83459, 0.0, 0.0);
+    setMode(m, 19, 1349.1, 1119.2, 0.0, 0.0, 0.86732, 0.0, 0.0);
+    setMode(m, 20, 1355.8, 1560.7, 0.0, 0.0, 0.60973, 0.0, 0.0);
+    setMode(m, 21, 1366.1, 926.03, 0.0, 0.0, 0.31323, 0.0, 0.0);
+    setMode(m, 22, 1372.5, 2009.4, 0.0, 0.0, 0.44464, 0.0, 0.0);
+    setMode(m, 23, 1384.9, 1701.9, 0.0, 0.0, 0.3, 0.0, 0.0);
+    setMode(m, 24, 1408.2, 2167.0, 0.0, 0.0, 0.84996, 0.0, 0.0);
+    setMode(m, 25, 1421.9, 1779.5, 0.0, 0.0, 0.63799, 0.0, 0.0);
+    setMode(m, 26, 1458.5, 2150.0, 0.0, 0.0, 0.3, 0.0, 0.0);
+    setMode(m, 27, 1480.2, 1844.4, 0.0, 0.0, 0.377, 0.0, 0.0);
+    setMode(m, 28, 1944.0, 2127.3, 0.0, 0.0, 0.61037, 0.0, 0.0);
+    setMode(m, 29, 2158.7, 1115.1, 0.0, 0.0, 0.38127, 0.0, 0.0);
+    setMode(m, 30, 2291.1, 573.99, 0.0, 0.0, 1.3846, 0.0, 0.0);
+    setMode(m, 31, 2491.3, 904.31, 0.0, 0.0, 0.82616, 0.0, 0.0);
+    setMode(m, 32, 2602.8, 865.25, 0.0, 0.0, 1.0047, 0.0, 0.0);
+    setMode(m, 33, 2758.2, 1523.8, 0.0, 0.0, 0.47168, 0.0, 0.0);
+    setMode(m, 34, 3143.3, 839.29, 0.0, 0.0, 0.34814, 0.0, 0.0);
+    setMode(m, 35, 3391.2, 1044.8, 0.0, 0.0, 0.3, 0.0, 0.0);
+    setMode(m, 36, 3421.3, 1129.7, 0.0, 0.0, 0.39283, 0.0, 0.0);
+    setMode(m, 37, 3966.7, 1418.2, 0.0, 0.0, 0.62665, 0.0, 0.0);
+    setMode(m, 38, 4031.9, 553.01, 0.0, 0.0, 0.58009, 0.0, 0.0);
+    setMode(m, 39, 5026.8, 860.35, 0.0, 0.0, 0.48019, 0.0, 0.0);
+    setMode(m, 40, 3405.8, 1046.5, 0.0, 0.0, 0.3, 0.0, 0.0);
+    setMode(m, 41, 3454.1, 483.5, 0.0, 0.0, 0.45354, 0.0, 0.0);
+    setMode(m, 42, 3568.2, 650.5, 0.0, 0.0, 0.66797, 0.0, 0.0);
+    setMode(m, 43, 3756.0, 806.5, 0.0, 0.0, 0.40344, 0.0, 0.0);
+    setMode(m, 44, 3950.1, 488.0, 0.0, 0.0, 0.32388, 0.0, 0.0);
+    setMode(m, 45, 4643.5, 797.0, 0.0, 0.0, 0.3, 0.0, 0.0);
+    setMode(m, 46, 4849.3, 321.5, 0.0, 0.0, 0.6291, 0.0, 0.0);
+    setMode(m, 47, 4955.7, 308.0, 0.0, 0.0, 0.31822, 0.0, 0.0);
+    setMode(m, 48, 4979.7, 385.5, 0.0, 0.0, 0.3, 0.0, 0.0);
+    setMode(m, 49, 5033.3, 551.5, 0.0, 0.0, 0.45239, 0.0, 0.0);
+    setMode(m, 50, 5518.1, 566.5, 0.0, 0.0, 0.3054, 0.0, 0.0);
+    setMode(m, 51, 6043.4, 543.5, 0.0, 0.0, 0.37934, 0.0, 0.0);
+    setMode(m, 52, 6170.8, 443.5, 0.0, 0.0, 0.74845, 0.0, 0.0);
+    setMode(m, 53, 6210.1, 552.5, 0.0, 0.0, 1.0553, 0.0, 0.0);
+    setMode(m, 54, 6545.7, 374.5, 0.0, 0.0, 0.65762, 0.0, 0.0);
+    setMode(m, 55, 7497.9, 416.5, 0.0, 0.0, 0.34887, 0.0, 0.0);
+    setMode(m, 56, 7646.3, 498.5, 0.0, 0.0, 0.52221, 0.0, 0.0);
+    setMode(m, 57, 7824.5, 405.5, 0.0, 0.0, 0.73197, 0.0, 0.0);
+    setMode(m, 58, 8255.1, 446.0, 0.0, 0.0, 0.37651, 0.0, 0.0);
+    setMode(m, 59, 8379.7, 254.5, 0.0, 0.0, 0.33759, 0.0, 0.0);
+    setMode(m, 60, 8806.7, 420.0, 0.0, 0.0, 0.87041, 0.0, 0.0);
+    setMode(m, 61, 9008.2, 378.0, 0.0, 0.0, 0.35501, 0.0, 0.0);
+    setMode(m, 62, 9321.4, 310.0, 0.0, 0.0, 1.0057, 0.0, 0.0);
+    setMode(m, 63, 9747.6, 357.5, 0.0, 0.0, 0.41722, 0.0, 0.0);
     setTurn(m, 0, 1.326);
     setTurn(m, 1, 1.1122);
     setTurn(m, 2, 1.5429);
@@ -2183,24 +2356,48 @@ void fittedPiece9(Kit& k) {
     setTurn(m, 37, -0.2178);
     setTurn(m, 38, -0.72619);
     setTurn(m, 39, -0.94697);
-    setBand(m, 0, 1, 330.0, 3.8727, 87.048, 4959.0);
-    setBand(m, 1, 1, 416.12, 3.8727, 47.107, 1337.2);
-    setBand(m, 2, 1, 524.71, 3.8727, 2.2923, 3219.2);
-    setBand(m, 3, 1, 661.64, 3.8727, 29.679, 1871.4);
-    setBand(m, 4, 1, 834.3, 3.8727, 91.733, 1056.1);
-    setBand(m, 5, 1, 1052.0, 3.8727, 6.0817, 2640.2);
-    setBand(m, 6, 1, 1326.6, 3.8727, 35.198, 2234.7);
-    setBand(m, 7, 1, 1672.7, 3.8727, 48.342, 1888.0);
-    setBand(m, 8, 1, 2109.3, 3.8727, 81.792, 1322.3);
-    setBand(m, 9, 1, 2659.7, 3.8727, 55.085, 1733.6);
-    setBand(m, 10, 2, 3353.8, 3.8727, 63.034, 743.75);
-    setBand(m, 11, 2, 4229.0, 3.8727, 10.587, 408.35);
-    setBand(m, 12, 2, 5332.6, 3.8727, 104.92, 592.8);
-    setBand(m, 13, 2, 6724.2, 3.8727, 46.697, 890.55);
-    setBand(m, 14, 2, 8479.0, 3.8727, 164.44, 529.27);
-    setBand(m, 15, 2, 10692.0, 3.8727, 63.119, 548.35);
-    setBand(m, 16, 2, 13482.0, 3.8727, 28.798, 1004.8);
-    setBand(m, 17, 2, 17000.0, 3.8727, 12.873, 1269.5);
+    setTurn(m, 40, 1.4716);
+    setTurn(m, 41, -2.2);
+    setTurn(m, 42, -2.2);
+    setTurn(m, 43, 0.97344);
+    setTurn(m, 44, -0.36924);
+    setTurn(m, 45, 2.2);
+    setTurn(m, 46, -1.211);
+    setTurn(m, 47, -0.9046);
+    setTurn(m, 48, 0.39604);
+    setTurn(m, 49, -2.0024);
+    setTurn(m, 50, -0.32673);
+    setTurn(m, 51, -0.70541);
+    setTurn(m, 52, -0.84179);
+    setTurn(m, 53, 0.55138);
+    setTurn(m, 54, -0.39859);
+    setTurn(m, 55, 0.24198);
+    setTurn(m, 56, 2.2);
+    setTurn(m, 57, 1.2213);
+    setTurn(m, 58, 0.23735);
+    setTurn(m, 59, 0.32403);
+    setTurn(m, 60, 0.25496);
+    setTurn(m, 61, 1.9403);
+    setTurn(m, 62, -2.0377);
+    setTurn(m, 63, 2.2);
+    setBand(m, 0, 1, 330.0, 3.8727, 56.817, 3766.6);
+    setBand(m, 1, 1, 416.12, 3.8727, 80.308, 1497.1);
+    setBand(m, 2, 1, 524.71, 3.8727, 3.8102, 3528.0);
+    setBand(m, 3, 1, 661.64, 3.8727, 15.378, 1697.5);
+    setBand(m, 4, 1, 834.3, 3.8727, 163.13, 1036.4);
+    setBand(m, 5, 1, 1052.0, 3.8727, 4.5505, 3297.0);
+    setBand(m, 6, 1, 1326.6, 3.8727, 36.656, 2239.3);
+    setBand(m, 7, 1, 1672.7, 3.8727, 48.544, 2309.4);
+    setBand(m, 8, 1, 2109.3, 3.8727, 63.177, 1291.0);
+    setBand(m, 9, 1, 2659.7, 3.8727, 18.644, 1763.8);
+    setBand(m, 10, 2, 3353.8, 3.8727, 60.704, 719.23);
+    setBand(m, 11, 2, 4229.0, 3.8727, 12.833, 410.38);
+    setBand(m, 12, 2, 5332.6, 3.8727, 185.87, 730.63);
+    setBand(m, 13, 2, 6724.2, 3.8727, 73.699, 748.6);
+    setBand(m, 14, 2, 8479.0, 3.8727, 207.23, 624.67);
+    setBand(m, 15, 2, 10692.0, 3.8727, 56.537, 473.02);
+    setBand(m, 16, 2, 13482.0, 3.8727, 34.235, 1164.0);
+    setBand(m, 17, 2, 17000.0, 3.8727, 12.966, 1617.7);
 }
 
 void fittedStroke24(Kit& k) {
@@ -2208,69 +2405,81 @@ void fittedStroke24(Kit& k) {
     setRecipe(r, 9, 3, 0, 0.955);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 16.0, -2.8683, -12.0, 0.19893, 0.0, 40.0, 53.063, 488.67);
+        setLayer(l, 16.0, -5.1854, -12.0, 0.10259, 0.0, 40.0, 81.405, 523.94);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
-        setBloom(l, 2, 0.0, 135.37);
-        setStrike(l, 4.9996, 0.76273, 132.76, 31.623, 1.5866);
-        l.mode = {-36.866, -42.98,  -44.769, -43.283, -53.248, -53.063, -43.275, -48.171,
-                  -52.525, -47.908, -31.163, -27.628, -47.813, -51.418, -49.072, -44.396,
-                  -52.084, -46.432, -51.478, -41.661, -67.441, -35.116, -42.792, -42.381,
-                  -43.465, -37.564, -39.803, -46.2,   -91.4,   -62.512, -40.579, -34.887,
-                  -72.248, -86.728, -120.0,  -38.074, -88.064, -107.28, -118.65, -77.547};
-        l.fast = {-10.771, -30.188, -18.935, -12.516, -25.914, -97.272, -14.547, -19.065,
-                  -31.444, -26.661, -17.361, -2.7586, -18.912, -20.172, -15.705, -20.251,
-                  -17.446, -2.3029, -120.0,  -120.0,  -120.0,  -120.0};
-        l.slow = {-120.0,  -45.352, -120.0, -120.0,  -120.0, -120.0, -120.0, -120.0,
-                  -120.0,  -120.0,  -120.0, -115.13, -120.0, -120.0, -120.0, -120.0,
-                  -25.304, -25.141, -120.0, -120.0,  -120.0, -120.0};
-        l.ring = {-36.27,  -28.782, -84.419, -23.368, -10.388, -41.62, -0.60452, -98.305,
-                  -90.124, 2.9364,  -44.444, -101.4,  -18.295, -46.94, -1.3719,  4.5956,
+        setBloom(l, 2, 0.0, 82.703);
+        setStrike(l, 4.9241, 0.41171, 129.5, 33.651, 0.50026);
+        setHard(l, -15.042, -43.863, 23.129, 8.3936);
+        l.mode = {-33.508, -40.9,   -41.236, -41.218, -55.266, -42.299, -33.786, -46.36,
+                  -55.725, -47.134, -30.916, -27.432, -44.991, -44.563, -38.762, -37.486,
+                  -41.142, -45.328, -55.438, -35.011, -60.117, -34.983, -41.976, -40.799,
+                  -35.736, -38.212, -38.253, -43.832, -89.625, -63.207, -39.36,  -31.805,
+                  -74.343, -84.98,  -120.0,  -38.35,  -84.751, -110.82, -123.53, -75.437,
+                  -56.841, -42.715, -40.719, -36.418, -59.261, -47.022, -38.341, -48.969,
+                  -28.43,  -32.845, -62.258, -47.512, -35.909, -51.109, -51.066, -41.209,
+                  -35.889, -42.657, -44.597, -37.694, -57.453, -31.979, -40.74,  -28.617};
+        l.fast = {-15.458, -25.987, -21.084, -5.6653, -32.953, -94.217, -37.504, -29.777,
+                  -29.218, -23.639, -34.912, -3.6778, -23.729, -19.918, -10.373, -21.061,
+                  -14.272, -5.7993, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-120.0,  -53.848, -120.0, -120.0,  -120.0, -120.0, -120.0, -120.0,
+                  -120.0,  -120.0,  -120.0, -115.76, -120.0, -120.0, -120.0, -120.0,
+                  -26.627, -29.045, -120.0, -120.0,  -120.0, -120.0};
+        l.ring = {-33.936, -25.108, -90.123, -24.407, -8.3398, -50.788, -4.1566, -97.922,
+                  -90.332, 2.2639,  -40.53,  -99.242, -22.78,  -50.566, 0.64975, 6.8599,
                   -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
     }
     {
         Layer& l = r.layer[1];
-        setLayer(l, 56.0, -4.1768, -12.0, 0.19893, 0.0, 40.0, 48.923, 37.397);
+        setLayer(l, 56.0, -6.5442, -12.0, 0.10259, 0.0, 40.0, 29.427, 31.853);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
-        setBloom(l, 2, 0.0, 424.18);
-        setStrike(l, -78.455, 0.4122, 31.747, 4.4592, 3.579);
-        l.mode = {-51.601, -46.127, -37.082, -43.265, -53.934, -38.713, -42.512, -43.751,
-                  -46.663, -46.941, -39.763, -44.171, -36.278, -40.886, -39.462, -41.238,
-                  -42.108, -44.156, -47.953, -48.529, -43.851, -35.651, -39.353, -42.094,
-                  -39.287, -39.27,  -45.51,  -51.305, -44.586, -45.202, -31.678, -31.05,
-                  -66.289, -84.068, -120.0,  -75.715, -78.689, -113.46, -86.681, -74.63};
-        l.fast = {-25.619, -18.679, -4.9783, -21.546,  -11.636, -2.9979, -14.238, -25.411,
-                  -28.43,  -26.512, -23.269, -0.68147, -14.903, -15.019, -11.303, -19.57,
-                  -21.137, 1.4303,  -120.0,  -120.0,   -120.0,  -120.0};
-        l.slow = {-120.0,  -20.761, -114.3, -120.0,  -120.0, -43.779, -120.0, -120.0,
-                  -120.0,  -120.0,  -120.0, -104.22, -120.0, -120.0,  -120.0, -120.0,
-                  -32.565, -47.027, -120.0, -120.0,  -120.0, -120.0};
-        l.ring = {-38.739, -0.37963, -116.05, -20.878, -8.523,  -11.722, -0.1531, -105.54,
-                  -8.3204, -0.60605, -4.2566, -104.75, -87.655, 2.7301,  -7.5465, 7.3078,
-                  -13.776, -120.0,   -120.0,  -120.0,  -120.0,  -120.0};
+        setBloom(l, 2, 0.0, 264.75);
+        setStrike(l, -26.741, 0.33975, 125.75, 4.2321, 1.6304);
+        setHard(l, -20.267, -37.195, 305.24, 8.7643);
+        l.mode = {-52.193, -45.677, -34.675, -44.975, -53.761, -34.077, -39.741, -39.853,
+                  -41.082, -53.041, -30.194, -43.461, -37.901, -41.876, -29.782, -38.449,
+                  -35.803, -42.505, -50.42,  -42.474, -41.459, -31.779, -40.103, -41.114,
+                  -39.36,  -32.491, -45.435, -57.78,  -48.395, -45.28,  -41.013, -27.272,
+                  -73.097, -83.076, -120.0,  -71.098, -79.904, -115.34, -93.321, -73.536,
+                  -39.064, -29.159, -30.369, -42.365, -46.979, -34.243, -35.108, -46.898,
+                  -40.451, -36.814, -41.492, -41.636, -30.477, -47.336, -41.795, -27.842,
+                  -30.944, -47.666, -28.857, -19.84,  -47.82,  -33.272, -38.906, -38.068};
+        l.fast = {-29.377, -27.78,  -10.108, -38.217, -10.854, -5.9032, -19.82,  -24.459,
+                  -30.692, -9.0193, -12.859, -1.4938, -29.285, -31.675, -6.7183, -15.938,
+                  -27.965, -1.1107, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-120.0,  -19.332, -121.94, -120.0,  -120.0, -51.941, -120.0, -120.0,
+                  -120.0,  -120.0,  -120.0,  -105.55, -120.0, -120.0,  -120.0, -120.0,
+                  -43.181, -43.349, -120.0,  -120.0,  -120.0, -120.0};
+        l.ring = {-39.941, 3.1302, -121.35, -25.473, -11.127, -5.45,   -0.1573, -99.916,
+                  -6.1885, 2.0592, -7.2836, -111.29, -83.684, -4.9001, -16.124, 3.5559,
+                  -19.413, -120.0, -120.0,  -120.0,  -120.0,  -120.0};
     }
     {
         Layer& l = r.layer[2];
-        setLayer(l, 104.0, -4.4278, -12.0, 0.19893, 0.0, 40.0, 26.887, 18.341);
+        setLayer(l, 104.0, -7.5465, -12.0, 0.10259, 0.0, 40.0, 18.01, 30.554);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
-        setBloom(l, 2, 0.0, 83.282);
-        setStrike(l, -16.583, 0.77772, 2.4037, 0.53741, 4.0212);
-        l.mode = {-51.745, -47.101, -35.987, -35.641, -48.882, -53.49,  -41.505, -31.425,
-                  -41.369, -45.983, -38.917, -29.825, -47.513, -43.886, -37.513, -52.181,
-                  -45.09,  -43.935, -56.411, -45.743, -51.091, -43.889, -31.13,  -56.212,
-                  -40.182, -41.84,  -108.55, -61.453, -72.573, -93.827, -37.816, -33.611,
-                  -59.914, -79.952, -86.941, -59.901, -31.106, -120.0,  -90.848, -88.878};
-        l.fast = {-21.568, -13.293, -43.719, -0.93971, -16.297, -9.3635, -16.431, -9.4986,
-                  -24.667, -21.083, -11.117, 2.1352,   -15.113, -15.248, -22.159, -11.447,
-                  -15.234, 4.3868,  -120.0,  -120.0,   -120.0,  -120.0};
-        l.slow = {-120.0,  -120.0,  -103.43, -120.0,  -120.0, -35.234, -41.992, -120.0,
-                  -120.0,  -120.0,  -120.0,  -86.804, -120.0, -120.0,  -120.0,  -120.0,
-                  -44.289, -48.112, -120.0,  -120.0,  -120.0, -120.0};
-        l.ring = {-32.73,  5.4231,  -75.393, -12.507, 1.9401,  -5.8865, -5.4646, -98.505,
-                  6.1106,  -31.328, 3.2344,  -71.868, -67.374, -6.7767, 4.8454,  12.835,
-                  -17.143, -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+        setBloom(l, 2, 0.0, 79.426);
+        setStrike(l, -30.147, 0.76164, 15.698, 0.75604, 1.6561);
+        setHard(l, -32.374, -74.944, 133.5, 9.0969);
+        l.mode = {-51.804, -48.009, -33.594, -39.655, -45.609, -54.824, -41.466, -23.5,
+                  -43.577, -54.136, -34.05,  -26.32,  -45.424, -42.285, -29.866, -44.701,
+                  -44.626, -42.048, -45.441, -40.464, -44.818, -37.356, -28.098, -54.52,
+                  -34.61,  -38.032, -114.7,  -69.381, -80.567, -90.95,  -36.315, -31.242,
+                  -60.187, -87.242, -89.837, -59.355, -31.542, -120.0,  -90.106, -88.548,
+                  -33.691, -42.263, -28.834, -33.846, -40.767, -28.966, -41.595, -25.164,
+                  -34.35,  -49.503, -48.056, -38.242, -46.579, -42.865, -32.428, -38.142,
+                  -34.603, -42.794, -32.446, -22.622, -48.43,  -36.08,  -48.205, -21.347};
+        l.fast = {-39.219, -15.574, -40.64,  -8.1327, -8.3636, -10.562, -27.265, -26.627,
+                  -26.501, -28.048, -15.395, -1.2099, -9.9842, -20.924, -12.463, -18.278,
+                  -5.1294, 1.5696,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-120.0,  -120.0,  -105.25, -120.0, -120.0, -32.63, -53.301, -120.0,
+                  -120.0,  -120.0,  -120.0,  -94.72, -120.0, -120.0, -120.0,  -120.0,
+                  -41.314, -51.256, -120.0,  -120.0, -120.0, -120.0};
+        l.ring = {-29.066, 8.7363,  -83.219, -13.991, 8.9134, -2.4962, -0.97335, -98.065,
+                  4.6294,  -30.258, 3.7372,  -78.797, -65.66, -7.9499, -0.32514, 12.94,
+                  -26.477, -120.0,  -120.0,  -120.0,  -120.0, -120.0};
     }
 }
 
@@ -2279,25 +2488,29 @@ void fittedStroke25(Kit& k) {
     setRecipe(r, 9, 1, 0, 0.93);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 64.0, -2.6549, -12.0, 0.1319, 0.0, 40.0, 32.057, 42.049);
+        setLayer(l, 64.0, -4.3156, -12.0, 0.10259, 0.0, 40.0, 20.691, 20.179);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
-        setBloom(l, 2, 0.0, 432.28);
-        setStrike(l, -31.922, 0.11039, 37.273, 7.6778, 0.57928);
-        l.mode = {-51.422, -47.159, -44.985, -41.899, -33.487, -48.741, -54.292, -54.39,
-                  -47.279, -50.809, -73.759, -71.161, -44.207, -104.76, -36.746, -41.12,
-                  -33.692, -42.956, -56.56,  -36.019, -31.788, -44.163, -39.206, -48.281,
-                  -41.622, -30.99,  -67.515, -39.836, -55.234, -50.857, -24.838, -39.551,
-                  -31.124, -43.329, -57.915, -29.868, -40.004, -45.897, -41.162, -43.82};
-        l.fast = {-4.4314, 4.6601,  18.249,  -8.7661, -4.2279, -6.6258, -8.0762, -9.0676,
-                  -7.6839, -12.155, -2.2822, -0.2547, -3.7195, -11.169, -17.106, -9.1418,
-                  -17.002, -6.8506, -120.0,  -120.0,  -120.0,  -120.0};
-        l.slow = {-120.0,  -120.0,  -112.62, -120.0,  -120.0, -120.0, -120.0, -120.0,
-                  -120.0,  -120.0,  -120.0,  -66.803, -120.0, -120.0, -120.0, -120.0,
-                  -38.668, -39.023, -120.0,  -120.0,  -120.0, -120.0};
-        l.ring = {-23.684, -4.7765, -110.24,  -51.884, 9.5422,  -70.924, -9.6808, -102.94,
-                  0.46557, 2.9003,  -0.75609, -35.564, -18.133, 7.024,   -20.125, -5.1512,
-                  -22.857, -29.973, -120.0,   -120.0,  -120.0,  -120.0};
+        setBloom(l, 2, 0.0, 401.1);
+        setStrike(l, -79.008, 0.13286, 2.86, 11.303, 0.82847);
+        setHard(l, -30.739, -66.591, 38.548, -14.56);
+        l.mode = {-48.941, -43.875, -45.53,  -39.431, -33.29,  -43.522, -51.361, -50.377,
+                  -41.944, -54.259, -68.162, -71.91,  -41.373, -98.538, -28.972, -39.355,
+                  -35.139, -45.656, -48.446, -38.632, -31.217, -37.378, -38.394, -44.149,
+                  -36.202, -27.923, -68.717, -38.643, -52.348, -50.933, -22.696, -31.898,
+                  -31.172, -41.992, -62.355, -29.459, -37.336, -48.172, -45.16,  -43.891,
+                  -41.515, -42.657, -31.423, -51.967, -32.846, -35.123, -40.666, -33.078,
+                  -48.108, -44.309, -48.832, -50.769, -38.831, -45.981, -40.54,  -31.524,
+                  -43.84,  -35.262, -43.683, -26.789, -40.737, -49.485, -37.812, -27.765};
+        l.fast = {10.937,  -2.6073, 16.905,   -11.624, -2.7165, -18.866, -28.933, -26.002,
+                  -13.104, -23.005, -0.67315, 0.38053, -4.0633, -3.3145, -18.418, -3.462,
+                  -11.347, -7.6066, -120.0,   -120.0,  -120.0,  -120.0};
+        l.slow = {-120.0,  -120.0, -115.34, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0,  -120.0, -120.0,  -61.09, -120.0, -120.0, -120.0, -120.0,
+                  -41.123, -40.02, -120.0,  -120.0, -120.0, -120.0};
+        l.ring = {-15.206,  -5.1285, -112.29,  -57.034, 12.06,   -75.129, -15.605, -102.13,
+                  -0.55328, 8.912,   0.091167, -37.159, -19.375, 8.5289,  -25.23,  -4.7754,
+                  -17.744,  -30.12,  -120.0,   -120.0,  -120.0,  -120.0};
     }
 }
 
@@ -2306,47 +2519,55 @@ void fittedStroke26(Kit& k) {
     setRecipe(r, 9, 2, 0, 0.955);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 30.0, -4.8369, -16.0, 0.19893, 0.0, 40.0, 4.5267, 65.354);
+        setLayer(l, 30.0, -7.8817, -16.0, 0.10259, 0.0, 40.0, 2.2267, 50.814);
         setBloom(l, 0, 0.0, 0.0);
-        setBloom(l, 1, 0.0, 203.56);
-        setBloom(l, 2, 0.0, 352.3);
-        setStrike(l, 7.5448, 0.87641, 9.3116, 1.0161, 6.87);
-        l.mode = {-10.715, -34.326, -33.568, -16.706, -35.885, -22.029, -17.582, -29.76,
-                  -29.91,  -23.691, -35.841, -47.525, -35.328, -94.492, -21.814, -49.01,
-                  -33.846, -21.798, -35.086, -26.932, -96.095, -50.398, -17.301, -28.452,
-                  -24.263, -24.213, -72.487, -31.932, -23.328, -50.768, -25.787, -35.464,
-                  -43.148, -37.554, -68.036, -20.869, -23.625, -48.114, -55.657, -65.43};
-        l.fast = {-26.548,  -16.023, -0.14823, -14.401, -21.493, -97.439, -23.171, -14.805,
-                  -19.625,  -3.0187, -9.0015,  -13.671, -7.7779, -20.278, -4.0458, -15.755,
-                  -0.32871, -86.863, -120.0,   -120.0,  -120.0,  -120.0};
-        l.slow = {-16.648, 1.7569, -76.905, -29.328, -8.9117, -92.297, -29.784, -120.0,
-                  -120.0,  -120.0, -37.086, -20.405, -19.854, -18.758, -11.525, -22.81,
-                  -27.511, -35.38, -120.0,  -120.0,  -120.0,  -120.0};
-        l.ring = {13.987,  17.273, -67.087, -6.8164, 26.502, -66.997, 1.3834, 7.7045,
-                  -44.481, 27.149, -3.1143, -8.6322, 2.7523, 16.771,  10.475, 12.827,
-                  -10.57,  -26.05, -120.0,  -120.0,  -120.0, -120.0};
+        setBloom(l, 1, 0.0, 152.41);
+        setBloom(l, 2, 0.0, 371.77);
+        setStrike(l, -70.564, 0.71562, 57.153, 1.4917, 96.715);
+        setHard(l, -26.316, -34.746, 43.747, -12.935);
+        l.mode = {-6.574,  -31.533, -31.747, -14.287, -34.484, -21.386, -14.511, -28.608,
+                  -29.583, -21.387, -28.003, -50.113, -29.431, -95.276, -14.021, -40.784,
+                  -26.994, -22.426, -38.382, -31.692, -92.525, -47.737, -21.936, -27.859,
+                  -27.009, -24.124, -78.211, -26.285, -23.172, -45.181, -27.528, -31.868,
+                  -38.932, -37.358, -66.778, -16.954, -26.918, -52.8,   -61.327, -70.106,
+                  -21.723, -17.967, -36.511, -33.305, -19.397, -4.8369, -25.882, -13.84,
+                  -39.012, -38.457, -39.318, -17.614, -22.791, -33.961, -28.885, -37.428,
+                  -44.211, -33.041, -28.631, -34.226, -23.795, -47.124, -21.424, -18.289};
+        l.fast = {-28.633, -11.866, 1.7136,  -12.946, -29.224, -86.981, -20.209, -16.554,
+                  -12.691, -6.5937, -10.327, -13.407, -8.9248, -11.106, -1.6301, -12.711,
+                  -2.6906, -94.194, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-19.425, 7.7493,  -70.046, -36.05,  -0.26925, -91.947, -38.617, -120.0,
+                  -120.0,  -120.0,  -31.189, -17.103, -10.588,  -26.764, -16.614, -23.622,
+                  -22.617, -33.021, -120.0,  -120.0,  -120.0,   -120.0};
+        l.ring = {11.594,  9.2703,  -70.542, -4.9243, 24.619, -59.087, -2.8731, 13.382,
+                  -46.683, 28.366,  -4.0497, -3.8867, 2.8697, 20.182,  12.263,  8.3475,
+                  -10.421, -36.579, -120.0,  -120.0,  -120.0, -120.0};
     }
     {
         Layer& l = r.layer[1];
-        setLayer(l, 94.0, -2.879, -16.0, 0.16351, 0.0, 40.0, 4.4503, 42.481);
+        setLayer(l, 94.0, -6.6733, -16.0, 0.10259, 0.0, 40.0, 8.6915, 48.377);
         setBloom(l, 0, 0.0, 0.0);
-        setBloom(l, 1, 15.688, 108.48);
-        setBloom(l, 2, 0.0, 253.18);
-        setStrike(l, -33.47, 0.76467, 65.307, 5.5454, 9.0544);
-        l.mode = {-14.042, -42.466, -65.998, -42.156, -33.427, -35.096, -27.546, -22.941,
-                  -29.312, -35.819, -37.242, -42.837, -42.283, -92.75,  -18.04,  -42.413,
-                  -32.719, -32.029, -39.243, -24.173, -85.416, -47.486, -28.155, -36.4,
-                  -36.711, -34.146, -64.662, -44.201, -30.697, -66.972, -31.035, -22.091,
-                  -29.822, -36.524, -37.707, -33.576, -14.33,  -25.992, -21.487, -22.397};
-        l.fast = {-18.194, -17.721, -74.675, -11.416, -18.202, -1.3495, -14.043, -21.829,
-                  -13.256, -7.8362, -6.3547, -39.469, -26.354, -24.029, -7.6977, -19.502,
-                  -2.8932, -12.705, -120.0,  -120.0,  -120.0,  -120.0};
-        l.slow = {-24.273, -1.7095, -94.303, -22.37,  -11.48,  -82.63,  -21.621, -22.785,
-                  -120.0,  -120.0,  0.37302, -40.273, 0.69458, -12.604, -16.402, -15.899,
-                  -17.721, -30.37,  -120.0,  -120.0,  -120.0,  -120.0};
-        l.ring = {0.95684, 8.2345,  -63.992, 3.2927,  13.054, -120.0, 3.1933, 14.539,
-                  -14.261, 10.177,  23.435,  -11.749, 19.119, 17.021, 10.339, 7.6874,
-                  12.383,  -13.391, -120.0,  -120.0,  -120.0, -120.0};
+        setBloom(l, 1, 10.401, 77.861);
+        setBloom(l, 2, 0.0, 293.15);
+        setStrike(l, -73.771, 0.63303, 29.168, 2.16, 9.6805);
+        setHard(l, -39.001, -40.938, 329.6, 1.5309);
+        l.mode = {-13.346, -40.231, -67.988, -37.523, -29.637, -30.793, -23.902, -14.346,
+                  -26.299, -35.902, -33.65,  -40.83,  -41.872, -86.895, -12.909, -44.096,
+                  -27.802, -33.091, -38.035, -20.273, -76.416, -42.897, -28.538, -30.08,
+                  -39.833, -30.263, -68.418, -49.077, -36.81,  -66.541, -24.52,  -21.572,
+                  -31.597, -33.822, -34.104, -38.176, -24.512, -35.57,  -22.751, -28.172,
+                  -29.088, -19.69,  -24.512, -31.505, -24.412, -15.927, -21.201, -24.217,
+                  -25.352, -37.798, -20.39,  -26.185, -20.026, -34.085, -26.109, -27.025,
+                  -23.358, -24.825, -37.202, -20.555, -31.903, -32.759, -19.005, -20.733};
+        l.fast = {-10.889, -7.9116, -73.264, -14.006, -18.345, -4.3841, -13.899, -39.459,
+                  -8.7853, -22.648, -20.199, -53.019, -20.554, -26.775, -10.135, -21.559,
+                  -1.3368, -5.7025, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-17.921, 2.0374, -98.662, -28.938, -4.7886, -77.66,  -21.108, -26.609,
+                  -120.0,  -120.0, 8.038,   -39.211, 4.5474,  -6.8921, -19.464, -18.782,
+                  -18.477, -23.44, -120.0,  -120.0,  -120.0,  -120.0};
+        l.ring = {-1.6771, 2.8795,  -61.134, -1.1998, 11.56,  -120.0, 6.0514, 23.902,
+                  -14.668, 12.876,  25.42,   -2.7908, 24.487, 10.697, 11.047, 9.1348,
+                  13.874,  -11.799, -120.0,  -120.0,  -120.0, -120.0};
     }
 }
 
@@ -3006,6 +3227,10 @@ void blendLayers(const Layer& a, const Layer& b, double t, Layer& to) {
     to.strike = lerp(a.strike, b.strike, t);
     to.place = lerp(a.place, b.place, t);
     for (int g = 0; g < kParts; ++g) to.bloomRing[g] = lerp(a.bloomRing[g], b.bloomRing[g], t);
+    to.heat = lerp(a.heat, b.heat, t);
+    to.simmer = lerp(a.simmer, b.simmer, t);
+    to.simmerMs = lerp(a.simmerMs, b.simmerMs, t);
+    to.tip = lerp(a.tip, b.tip, t);
 }
 
 // Recipe r's stroke at a velocity: between the layers either side of it, by
@@ -3166,6 +3391,7 @@ void clearPlate(Plate& pl) {
             for (int i = 0; i < reach; ++i) pl.ring[j * pl.stride + ((pl.at - i) & pl.mask)] = 0.0;
     }
     pl.drive.fill(0.0);
+    pl.simmer.fill(0.0);
     pl.env.fill(0.0);
     pl.envTo.fill(0.0);
     pl.slope.fill(0.0);
@@ -3180,6 +3406,12 @@ void clearPlate(Plate& pl) {
     pl.top = 0.0;
     pl.quiet = 0;
     pl.live = false;
+    pl.heat = 0.0;
+    pl.heated = false;
+    pl.swing.fill(0.0);
+    pl.power = 0.0;
+    pl.perPower = 0.0;
+    pl.sum = 0.0;
 }
 
 // A plate's lines for its piece's tuning: every length in frames, the
@@ -3221,6 +3453,7 @@ void shapePlate(Engine& e, const Kit& k, int o, double ratio) {
     pl.wanders = pl.wanderDepth > 0.0;
     pl.wanderPeriod = max(1, roundToInt(1.0 / (max(m.plateWanderHz, 0.1) * e.dt)));
     pl.wanderChase = pl.wanders ? 1.0 - exp(-2.0 / pl.wanderPeriod) : 0.0;
+    pl.heatStep = 1.0 - exp(-twoPi * clamp(m.plateHeatHz * ratio, 20.0, 0.25 * e.fs) / e.fs);
     pl.dirty = true;
 }
 
@@ -3257,6 +3490,8 @@ void losePlate(Engine& e, const Model& m, const Obj& ob, Plate& pl) {
         w.airA1 = 2.0 * (k * k - 1.0) * norm;
         w.airA2 = (1.0 - 1.41421356237 * k + k * k) * norm;
     }
+    // The heat is the partials' energy past a point, and goes as it goes.
+    pl.heatKeep = exp(-e.dt * (scale / max(m.plateHeatMs, 1.0) + 2.0 * hand));
 }
 
 // --- settings into a piece, continued --------------------------------------------------------
@@ -3310,6 +3545,17 @@ void configure(Engine& e, const Kit& k, const Controls& c, int o, bool all) {
         ob.shimPeriod = max(1, roundToInt(1.0 / (max(m.shimmerHz, 0.1) * e.dt)));
         ob.shimChase = ob.shimDepth > 0.0 ? 1.0 - exp(-2.0 / ob.shimPeriod) : 0.0;
         shapePlate(e, k, o, ratio);
+        // The stick's tip: one wide band, and its few milliseconds.
+        const double tipHz = m.tipHz * ratio;
+        ob.tipOn = tipHz > 10.0 && tipHz < 0.45 * e.fs;
+        if (ob.tipOn) {
+            const double w = twoPi * tipHz / e.fs;
+            const double alpha = sin(w) / (2.0 * max(m.tipQ, 0.1));
+            ob.tipB0 = alpha / (1.0 + alpha);
+            ob.tipA1 = -2.0 * cos(w) / (1.0 + alpha);
+            ob.tipA2 = (1.0 - alpha) / (1.0 + alpha);
+            ob.tipKeep = exp(-e.dt * 1000.0 / max(m.tipMs, 0.05));
+        }
     }
     const int plate = plateOf(o);
     if (plate >= 0 && e.plate[plate].on) {
@@ -3406,6 +3652,13 @@ void prepareEngine(Engine& e, const Kit& k, const Controls& c, double fs) {
         ob.chokeTo = 0.0;
         ob.grabbed = 0.0;
         ob.level = 0.0;
+        ob.tipLive = false;
+        ob.tip.fill(0.0);
+        ob.tipEnv.fill(0.0);
+        ob.tipTo.fill(0.0);
+        ob.tipSlope.fill(0.0);
+        ob.tipState.fill(0.0);
+        for (int ch = 0; ch < 2; ++ch) ob.tipNoise[ch] = hashOf(kSeed, o, 301 + ch);
         const int plate = plateOf(o);
         if (plate >= 0) {
             Plate& pl = e.plate[plate];
@@ -3502,8 +3755,9 @@ bool stroke(Engine& e, const Kit& k, const Controls& c, int slot, int recipe, do
     const bool drum = o < kDrums;
 
     // Its level: the layer's own, its place in the mix, the velocity's.
-    const double db = l.level + place + c.dynamics * (l.volume - place + levelLaw(track, vel)) +
-                      trim + human * k.humanLevel[family] * deviate(kSeed + o, n, 1);
+    const double lift = human * k.humanLevel[family] * deviate(kSeed + o, n, 1);
+    const double db =
+        l.level + place + c.dynamics * (l.volume - place + levelLaw(track, vel)) + trim + lift;
     const double amp = mixed ? dbToGain(db + kOutDb) : dbToGain(l.level);
     // How hard the stick or beater is: its contact time, and the hit's tilt.
     const double hard = (o == kKick ? c.kickBeater : c.stick) - 0.5;
@@ -3603,6 +3857,24 @@ bool stroke(Engine& e, const Kit& k, const Controls& c, int slot, int recipe, do
             h.ar[b] = a;
         }
     }
+    // How far it heats the plate (a stroke that is harder by a decibel
+    // heats it by two: the heat is the partials' energy), and the stick's
+    // tip, which a harder stick brightens as it does the hit.
+    h.heat = plated && l.heat > -119.0 ? dbToGain(l.heat + 2.0 * lift) : 0.0;
+    const bool simmers = plated && l.simmer > -119.0;
+    for (int b = 0; b < kBands; ++b)
+        h.am[b] = simmers && b < m.bands
+                      ? h.ar[b] * dbToGain(l.simmer + m.plateSimmerTilt * tiltAt(m.bandHz[b]))
+                      : 0.0;
+    h.swellSimmer = simmers ? roundToInt(l.simmerMs * 0.001 / e.dt) : 0;
+    h.givenSimmer = 0.0;
+    h.tip.fill(0.0);
+    if (ob.tipOn && l.tip > -119.0) {
+        const double t = amp * dbToGain(l.tip + tiltHit * tiltAt(m.tipHz));
+        const double tl = dbToGain(0.5 * (m.ildFast[kParts - 1] + lean));
+        h.tip[0] = t * ob.panL * tl;
+        h.tip[1] = t * ob.panR / tl;
+    }
     // The later channel waits: the cymbals' time offset, drawn in by the
     // widths; the crashes swing, so theirs varies from stroke to stroke.
     double offset = m.offsetMs + human * m.offsetSpread * scatter(kSeed + o, n, 7);
@@ -3622,6 +3894,7 @@ bool stroke(Engine& e, const Kit& k, const Controls& c, int slot, int recipe, do
     }
     h.givenRing.fill(0.0);
     h.delivered.fill(0.0);
+    longest = max(longest, h.swellSimmer - wait);
     h.life = max(longest + wait, idiv(max(h.pulseLength, h.pushLength), e.tick) + 1) + 1;
     h.active = true;
     return true;
@@ -3810,6 +4083,23 @@ void tickHit(Engine& e, const Kit& k, const Controls& c, Hit& h) {
             }
             const double norm = 1.0 / sqrt(max(sum, 1e-9));
             for (Way& w : pl.way) w.weight *= norm;
+            pl.heat = min(pl.heat + h.heat, kHeatMost);
+            // Strokes on a cymbal add as different sounds do, in power: two
+            // of them are 3 dB more noise, not 6. What this one brings to a
+            // band that still sounds is the rest of the way to the root of
+            // the two squares (to a band at rest, all of it), and so with
+            // the simmer; or a ride played in eighths grows a sheen that no
+            // ride has.
+            for (int i = 0; i < m.bands * 2; ++i) {
+                h.af[i] = sqrt(ob.fast[i] * ob.fast[i] + h.af[i] * h.af[i]) - ob.fast[i];
+                h.as[i] = sqrt(ob.slow[i] * ob.slow[i] + h.as[i] * h.as[i]) - ob.slow[i];
+            }
+            for (int b = 0; b < m.bands; ++b)
+                h.am[b] = sqrt(pl.simmer[b] * pl.simmer[b] + h.am[b] * h.am[b]) - pl.simmer[b];
+        }
+        if (ob.tipOn) {
+            ob.tip[0] += h.tip[0];
+            ob.tip[1] += h.tip[1];
         }
         if (h.drum && c.sympathetic > 0.0) {
             // The other drums answer: their lowest modes, and the snares' wires.
@@ -3923,6 +4213,11 @@ void tickHit(Engine& e, const Kit& k, const Controls& c, Hit& h) {
         }
         for (int b = 0; b < m.bands; ++b)
             if (h.ar[b] != 0.0) pl.drive[b] += h.ar[b] * given[clamp(m.part[b], 0, kParts - 1)];
+        const double total = swellAt(h.age + 1, h.swellSimmer);
+        const double more = total - h.givenSimmer;
+        h.givenSimmer = total;
+        if (more != 0.0)
+            for (int b = 0; b < m.bands; ++b) pl.simmer[b] += h.am[b] * more;
     }
     h.age += 1;
     if (h.age >= h.life) h.active = false;
@@ -3981,8 +4276,9 @@ bool tickPlate(Engine& e, const Model& m, const Obj& ob, Plate& pl, int o) {
     bool driving = false;
     for (int b = 0; b < m.bands; ++b) {
         if (ob.bandOn[b] == 0) continue;
-        const double d = pl.drive[b] * pl.keepDrive;
-        pl.drive[b] = d;
+        pl.drive[b] *= pl.keepDrive;
+        pl.simmer[b] *= pl.heatKeep;
+        const double d = pl.drive[b] + pl.simmer[b];
         pl.env[b] = pl.envTo[b];
         pl.envTo[b] = d;
         pl.slope[b] = (d - pl.env[b]) / e.tick;
@@ -3992,6 +4288,7 @@ bool tickPlate(Engine& e, const Model& m, const Obj& ob, Plate& pl, int o) {
         } else if (pl.driven[b] != 0) {
             pl.driven[b] = 0;
             pl.drive[b] = 0.0;
+            pl.simmer[b] = 0.0;
             pl.env[b] = 0.0;
             pl.envTo[b] = 0.0;
             pl.slope[b] = 0.0;
@@ -4025,6 +4322,24 @@ bool tickPlate(Engine& e, const Model& m, const Obj& ob, Plate& pl, int o) {
             pl.turnCos[q] = (1.0 - t * t) * norm;
             pl.turnSin[q] = 2.0 * t * norm;
         }
+    }
+    // The heat's next step, and the lines' level it is measured against:
+    // the last tick's, rising at once and falling slowly.
+    const double power = pl.sum / (16.0 * e.tick);
+    pl.sum = 0.0;
+    if (pl.heat > 0.0) {
+        pl.heat *= pl.heatKeep;
+        if (pl.heat < 1e-4) pl.heat = 0.0;
+    }
+    if (pl.heat > 0.0) {
+        pl.power = max(power, pl.power + (power - pl.power) * 0.25);
+        pl.perPower = 1.0 / (pl.power + 1e-24);
+        pl.heated = true;
+    } else if (pl.heated) {
+        pl.heated = false;
+        pl.swing.fill(0.0);
+        pl.power = 0.0;
+        pl.perPower = 0.0;
     }
     if (pl.top > kQuiet || driving || pl.pulsed) {
         pl.quiet = 0;
@@ -4146,6 +4461,29 @@ void tickObject(Engine& e, const Kit& k, const Controls& c, int o) {
                 ob.s1[i] = 0.0;
                 ob.s2[i] = 0.0;
             }
+        }
+    }
+    // The stick's tip: its level for the tick.
+    if (ob.tipOn) {
+        bool sounding = false;
+        for (int ch = 0; ch < 2; ++ch) {
+            const double to = ob.tip[ch] * ob.tipKeep;
+            ob.tip[ch] = to;
+            ob.tipEnv[ch] = ob.tipTo[ch];
+            ob.tipTo[ch] = to;
+            ob.tipSlope[ch] = (to - ob.tipEnv[ch]) / e.tick;
+            if (to > kQuiet || ob.tipEnv[ch] > kQuiet) sounding = true;
+        }
+        if (sounding) {
+            ob.tipLive = true;
+            any = true;
+        } else if (ob.tipLive) {
+            ob.tipLive = false;
+            ob.tip.fill(0.0);
+            ob.tipEnv.fill(0.0);
+            ob.tipTo.fill(0.0);
+            ob.tipSlope.fill(0.0);
+            ob.tipState.fill(0.0);
         }
     }
     // The modes: what other drums put in, the bend and the damping letting
@@ -4308,13 +4646,64 @@ void runDrive(const Obj& ob, Plate& pl, int b, Array<double, kMaxTick>& to, int 
     pl.noise[b] = seed;
 }
 
+// n frames of the stick's tip added to a piece's frames: each channel its
+// own noise at its level's ramp through the tip's band, the two mixed as the
+// piece's top bands are. It is the stroke where it lands, heard before the
+// plate has carried it anywhere: nothing of the piece's filters is in its way.
+void runTip(Obj& ob, Array<Frame, kMaxTick>& to, int n) {
+    const double b0 = ob.tipB0 * ob.scale;
+    const double a1 = ob.tipA1;
+    const double a2 = ob.tipA2;
+    const double same = ob.mixSame[kParts - 1];
+    const double cross = ob.mixCross[kParts - 1];
+    double levelL = ob.tipEnv[0];
+    double levelR = ob.tipEnv[1];
+    const double stepL = ob.tipSlope[0];
+    const double stepR = ob.tipSlope[1];
+    double l1 = ob.tipState[0];
+    double l2 = ob.tipState[1];
+    double r1 = ob.tipState[2];
+    double r2 = ob.tipState[3];
+    int seedL = ob.tipNoise[0];
+    int seedR = ob.tipNoise[1];
+    int at = 0;
+    for (Frame& f : to) {
+        if (at >= n) break;
+        seedL = seedL * 1664525 + 1013904223;
+        seedR = seedR * 1664525 + 1013904223;
+        levelL += stepL;
+        levelR += stepR;
+        const double xl = b0 * levelL * (seedL >> 8);
+        const double xr = b0 * levelR * (seedR >> 8);
+        const double yl = xl + l1;
+        const double yr = xr + r1;
+        l1 = l2 - a1 * yl;
+        r1 = r2 - a1 * yr;
+        l2 = -xl - a2 * yl;
+        r2 = -xr - a2 * yr;
+        f.l += same * yl + cross * yr;
+        f.r += same * yr + cross * yl;
+        ++at;
+    }
+    ob.tipEnv[0] = levelL;
+    ob.tipEnv[1] = levelR;
+    ob.tipState[0] = l1;
+    ob.tipState[1] = l2;
+    ob.tipState[2] = r1;
+    ob.tipState[3] = r2;
+    ob.tipNoise[0] = seedL;
+    ob.tipNoise[1] = seedR;
+}
+
 // n frames of a piece's plate from frame `at` of the tick, added to e.out.
 // What goes in is the strokes' contact and the bands' drive, past the
 // noise's high-pass. Each line gives what it took in its length ago, past
-// its allpasses and its losses; the eight are mixed by a Hadamard matrix
-// (and, when the plate wanders, turned a little into each other in pairs),
-// which loses nothing, and go back in with the input. The two channels are
-// two sums of the lines that have nothing in common.
+// its allpasses and its losses; the eight are mixed by a matrix that sends
+// each into every other and none into itself (and turned a little into
+// each other in pairs: by the wander, and by the heat as far as the lines'
+// own sound says), all of which loses nothing and adds nothing, and go back
+// in with the input. The two channels are two sums of the lines that have
+// nothing in common.
 void runPlate(Engine& e, const Obj& ob, Plate& pl, int at, int n) {
     auto& feed = e.drive;
     {
@@ -4341,8 +4730,18 @@ void runPlate(Engine& e, const Obj& ob, Plate& pl, int at, int n) {
     const int stride = pl.stride;
     const int mask = pl.mask;
     const double hh = 0.35355339059327373;  // 1 / sqrt(8)
+    const double hc = 0.37796447300922720;  // 1 / sqrt(7)
     const double shelfStep = pl.shelfStep;
     const bool wanders = pl.wanders;
+    const bool heated = pl.heated;
+    const double heat = pl.heat;
+    const double heatStep = pl.heatStep;
+    const double perPower = pl.perPower;
+    double sw0 = pl.swing[0];
+    double sw1 = pl.swing[1];
+    double sw2 = pl.swing[2];
+    double sw3 = pl.swing[3];
+    double sum = pl.sum;
     const double w0 = pl.way[0].weight;
     const double w1 = pl.way[1].weight;
     const double w2 = pl.way[2].weight;
@@ -4407,30 +4806,19 @@ void runPlate(Engine& e, const Obj& ob, Plate& pl, int at, int n) {
         const double o5 = pl.way[5].out;
         const double o6 = pl.way[6].out;
         const double o7 = pl.way[7].out;
-        const double a0 = o0 + o1;
-        const double a1 = o0 - o1;
-        const double a2 = o2 + o3;
-        const double a3 = o2 - o3;
-        const double a4 = o4 + o5;
-        const double a5 = o4 - o5;
-        const double a6 = o6 + o7;
-        const double a7 = o6 - o7;
-        const double c0 = a0 + a2;
-        const double c1 = a1 + a3;
-        const double c2 = a0 - a2;
-        const double c3 = a1 - a3;
-        const double c4 = a4 + a6;
-        const double c5 = a5 + a7;
-        const double c6 = a4 - a6;
-        const double c7 = a5 - a7;
-        double m0 = hh * (c0 + c4);
-        double m1 = hh * (c1 + c5);
-        double m2 = hh * (c2 + c6);
-        double m3 = hh * (c3 + c7);
-        double m4 = hh * (c0 - c4);
-        double m5 = hh * (c1 - c5);
-        double m6 = hh * (c2 - c6);
-        double m7 = hh * (c3 - c7);
+        // The matrix: each line into every other and none into itself, so
+        // that no line's own length shows as a comb (a conference matrix,
+        // whose rows are at right angles: it loses nothing).
+        const double all = o1 + o2 + o3 + o4 + o5 + o6 + o7;
+        const double less = o0 + all;
+        double m0 = hc * all;
+        double m1 = hc * (o1 - less + 2.0 * (o2 + o3 + o5));
+        double m2 = hc * (o2 - less + 2.0 * (o3 + o4 + o6));
+        double m3 = hc * (o3 - less + 2.0 * (o4 + o5 + o7));
+        double m4 = hc * (o4 - less + 2.0 * (o5 + o6 + o1));
+        double m5 = hc * (o5 - less + 2.0 * (o6 + o7 + o2));
+        double m6 = hc * (o6 - less + 2.0 * (o7 + o1 + o3));
+        double m7 = hc * (o7 - less + 2.0 * (o1 + o2 + o4));
         if (wanders) {
             const double p0 = pl.turnCos[0] * m0 - pl.turnSin[0] * m5;
             m5 = pl.turnSin[0] * m0 + pl.turnCos[0] * m5;
@@ -4445,6 +4833,33 @@ void runPlate(Engine& e, const Obj& ob, Plate& pl, int at, int n) {
             m4 = pl.turnSin[3] * m3 + pl.turnCos[3] * m4;
             m3 = p3;
         }
+        if (heated) {
+            // Each pair's turn: (1 - t^2, 2t) / (1 + t^2) is a turn for any t.
+            sw0 += (o2 * o5 * perPower - sw0) * heatStep;
+            sw1 += (o4 * o7 * perPower - sw1) * heatStep;
+            sw2 += (o6 * o1 * perPower - sw2) * heatStep;
+            sw3 += (o0 * o3 * perPower - sw3) * heatStep;
+            const double t0 = heat * sw0;
+            const double n0 = 1.0 / (1.0 + t0 * t0);
+            const double q0 = (1.0 - t0 * t0) * n0 * m0 - 2.0 * t0 * n0 * m1;
+            m1 = 2.0 * t0 * n0 * m0 + (1.0 - t0 * t0) * n0 * m1;
+            m0 = q0;
+            const double t1 = heat * sw1;
+            const double n1 = 1.0 / (1.0 + t1 * t1);
+            const double q1 = (1.0 - t1 * t1) * n1 * m2 - 2.0 * t1 * n1 * m3;
+            m3 = 2.0 * t1 * n1 * m2 + (1.0 - t1 * t1) * n1 * m3;
+            m2 = q1;
+            const double t2 = heat * sw2;
+            const double n2 = 1.0 / (1.0 + t2 * t2);
+            const double q2 = (1.0 - t2 * t2) * n2 * m4 - 2.0 * t2 * n2 * m5;
+            m5 = 2.0 * t2 * n2 * m4 + (1.0 - t2 * t2) * n2 * m5;
+            m4 = q2;
+            const double t3 = heat * sw3;
+            const double n3 = 1.0 / (1.0 + t3 * t3);
+            const double q3 = (1.0 - t3 * t3) * n3 * m6 - 2.0 * t3 * n3 * m7;
+            m7 = 2.0 * t3 * n3 * m6 + (1.0 - t3 * t3) * n3 * m7;
+            m6 = q3;
+        }
         pl.ring[pos] = m0 + w0 * x;
         pl.ring[stride + pos] = m1 + w1 * x;
         pl.ring[2 * stride + pos] = m2 + w2 * x;
@@ -4458,6 +4873,7 @@ void runPlate(Engine& e, const Obj& ob, Plate& pl, int at, int n) {
         // below and above 3 kHz, and the later one waiting.
         const double tl = o0 + o1 - o2 - o3 + o4 + o5 - o6 - o7;
         const double tr = o0 - o1 - o2 + o3 + o4 - o5 - o6 + o7;
+        sum += tl * tl + tr * tr;
         double l = same * tl + cross * tr;
         double r = same * tr + cross * tl;
         splitL += (l - splitL) * splitStep;
@@ -4488,6 +4904,11 @@ void runPlate(Engine& e, const Obj& ob, Plate& pl, int at, int n) {
     }
     pl.splitL = splitL;
     pl.splitR = splitR;
+    pl.swing[0] = sw0;
+    pl.swing[1] = sw1;
+    pl.swing[2] = sw2;
+    pl.swing[3] = sw3;
+    pl.sum = sum;
     // Its lines' level, for its rest.
     double top = pl.top;
     for (Way& w : pl.way) top = max(top, abs(w.out));
@@ -4739,6 +5160,7 @@ void renderObject(Engine& e, const Kit& k, int o, int at, int n) {
     // Its plate.
     const int plate = plateOf(o);
     if (plate >= 0 && e.plate[plate].live) runPlate(e, ob, e.plate[plate], at, n);
+    if (ob.tipLive) runTip(ob, e.out, n);
     // Its loudest lately, for the editor.
     double top = ob.level;
     int i = 0;

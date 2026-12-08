@@ -21,6 +21,11 @@
 //   drumlin-fit render <spec> <dir>    its renders, as WAVs
 //   drumlin-fit listen <spec> <dir>    a recording, then the render, twice over, as WAVs
 //   drumlin-fit floor <spec>           each recording scored against the next
+//   drumlin-fit judge <spec> <dir>     other renders (r<recipe>_l<layer>.wav) scored as its own
+//   drumlin-fit passive <spec> [--seconds S]
+//                                      the plate's passivity, checked
+//   drumlin-fit cuts <spec> [--seconds S]
+//                                      a tick cut in two plays the same, checked
 //   drumlin-fit emit <spec>            the kit as the script's code
 //   drumlin-fit bench <spec> [--rate Hz] [--block frames] [--seconds S]
 //                                      what the engine costs, a block at a time
@@ -183,6 +188,12 @@ Field fieldOf(E::Kit& k, const std::string& name) {
             if (f == "plateCommon") return {&m.plateCommon, nullptr};
             if (f == "plateWander") return {&m.plateWander, nullptr};
             if (f == "plateWanderHz") return {&m.plateWanderHz, nullptr};
+            if (f == "plateHeatMs") return {&m.plateHeatMs, nullptr};
+            if (f == "plateHeatHz") return {&m.plateHeatHz, nullptr};
+            if (f == "plateSimmerTilt") return {&m.plateSimmerTilt, nullptr};
+            if (f == "tipHz") return {&m.tipHz, nullptr};
+            if (f == "tipQ") return {&m.tipQ, nullptr};
+            if (f == "tipMs") return {&m.tipMs, nullptr};
             if ((b = indexed(f, "ildFast")) >= 0 && b < E::kParts) return {&m.ildFast[b], nullptr};
             if ((b = indexed(f, "ildSlow")) >= 0 && b < E::kParts) return {&m.ildSlow[b], nullptr};
             if ((b = indexed(f, "common")) >= 0 && b < E::kParts) return {&m.common[b], nullptr};
@@ -235,6 +246,10 @@ Field fieldOf(E::Kit& k, const std::string& name) {
         if (g == "thumpMs") return {&l.thumpMs, nullptr};
         if (g == "strike") return {&l.strike, nullptr};
         if (g == "place") return {&l.place, nullptr};
+        if (g == "heat") return {&l.heat, nullptr};
+        if (g == "simmer") return {&l.simmer, nullptr};
+        if (g == "simmerMs") return {&l.simmerMs, nullptr};
+        if (g == "tip") return {&l.tip, nullptr};
         if ((c = indexed(g, "bloomRing")) >= 0 && c < E::kParts) return {&l.bloomRing[c], nullptr};
         if ((c = indexed(g, "ring")) >= 0 && c < E::kBands) return {&l.ring[c], nullptr};
         if ((c = indexed(g, "bloomFast")) >= 0 && c < E::kParts) return {&l.bloomFast[c], nullptr};
@@ -325,9 +340,11 @@ void modelNames(const E::Kit& k, int o, std::vector<std::string>& out) {
         for (const char* f : {"ildFast", "ildSlow", "common", "choke"})
             out.push_back(pre + numbered(f, g));
     if (E::plateOf(o) >= 0)
-        for (const char* f : {"plateMs", "plateStiff", "plateLowMs", "plateMidMs", "plateHighMs",
-                              "plateAirMs", "plateUneven", "plateDriveMs", "plateIldLow",
-                              "plateIldHigh", "plateCommon", "plateWander", "plateWanderHz"})
+        for (const char* f :
+             {"plateMs", "plateStiff", "plateLowMs", "plateMidMs", "plateHighMs", "plateAirMs",
+              "plateUneven", "plateDriveMs", "plateIldLow", "plateIldHigh", "plateCommon",
+              "plateWander", "plateWanderHz", "plateHeatMs", "plateHeatHz", "plateSimmerTilt",
+              "tipHz", "tipQ", "tipMs"})
             out.push_back(pre + f);
     for (int j = 0; j < m.modes; ++j)
         for (const char* f : {"hz", "ms", "phase", "wire", "side", "glide", "early"})
@@ -370,6 +387,10 @@ void recipeNames(const E::Kit& k, int i, std::vector<std::string>& out) {
         if (E::plateOf(r.object) >= 0) {
             out.push_back(lp + "strike");
             out.push_back(lp + "place");
+            out.push_back(lp + "heat");
+            out.push_back(lp + "simmer");
+            out.push_back(lp + "simmerMs");
+            out.push_back(lp + "tip");
             for (int g = 0; g < E::kParts; ++g) out.push_back(lp + numbered("bloomRing", g));
             for (int b = 0; b < m.bands; ++b) out.push_back(lp + numbered("ring", b));
         }
@@ -445,6 +466,8 @@ struct Spec {
     double wHit = 1.0, wBody = 1.0, wLevel = 1.0, wFine = 1.0, wCrest = 1.0, wStereo = 1.0;
     double wRing = 1.0, wVelocity = 0.5, wWave = 0.0, wTone = 0.0;
     double wTexture = 0.0, wTail = 0.0;  // ... and two more that average, for a plate's ring
+    // ... and three more: the stroke's first 15 ms, the wash and the flutter
+    double wAttack = 0.0, wWash = 0.0, wFlutter = 0.0;
     double rankSlack = -1.0;  // the ring's rule by rank, when not negative: its slack (dB)
     double before = 0.010;    // seconds compared before the hit
     double longest = 2.0;     // ... and after it, at most
@@ -622,6 +645,12 @@ Spec readSpec(const std::string& path, bool sounds) {
             words >> spec.wTexture;
         } else if (verb == "tail") {
             words >> spec.wTail;
+        } else if (verb == "attack") {
+            words >> spec.wAttack;
+        } else if (verb == "wash") {
+            words >> spec.wWash;
+        } else if (verb == "flutter") {
+            words >> spec.wFlutter;
         } else if (verb == "ring") {
             std::string how;
             double slack = 0.0;
@@ -1111,7 +1140,11 @@ struct Score {
     double total = 0.0, hit = 0.0, body = 0.0, level = 0.0, wave = 0.0, fine = 0.0, crest = 0.0;
     double stereo = 0.0, ring = 0.0;
     double ringBin = 0.0, texture = 0.0, tail = 0.0;
+    double attack = 0.0, wash = 0.0, flutter = 0.0;
     void add(const Score& s, double w) {
+        attack += w * s.attack;
+        wash += w * s.wash;
+        flutter += w * s.flutter;
         ringBin += w * s.ringBin;
         texture += w * s.texture;
         tail += w * s.tail;
@@ -1141,6 +1174,12 @@ struct Reference {
     int tailFrames = 0;                        // its tail's map, from 2 s after the hit
     std::vector<double> tailMap;
     double tailTop = 0.0;
+    std::vector<double> attackMap;  // its first 15 ms: seven bands in four spans
+    double attackTop = 0.0;
+    int washFrames = 0;  // its wash's map, from 0.1 s to 2 s after the hit
+    std::vector<double> washMap;
+    double washTop = 0.0;
+    std::vector<double> flutter;  // how far each third's level flutters about its decay, dB
 };
 
 // A layer's recordings together.
@@ -1152,6 +1191,7 @@ struct Set {
     std::vector<Span> spans;  // the ring's
     double rankSlack = -1.0;  // ... and its rule by rank, when not negative
     Bands tailBands;
+    Bands attackBands, flutterBands;
     double tone[4] = {};  // the velocity curves' measures, the set's mean
 };
 
@@ -1160,6 +1200,85 @@ struct Set {
 // which fall with time, leave nearly uncounted.
 constexpr int kTailFrom = 96000, kTailSize = 4096, kTailHop = 2048;
 constexpr double kTailFloor = 40.0;
+
+// The attack: seven bands' levels (1.1 to 21 kHz) in four spans of the
+// stroke's first 15 ms: to 1 ms after the hit, to 3.5 ms, to 8 ms and to
+// 15 ms, each the mean of 2.7 ms frames half a millisecond apart. The hit's
+// map has 6 ms frames over 60 ms: it cannot tell a stick's tick, over in two
+// milliseconds, from the same energy spread over eight, nor does one band
+// 12 dB out for 10 ms cost it much. Frame by frame the bands would be the
+// noise's own chance, which no search can move; a span's mean is not.
+constexpr int kAttackSize = 128, kAttackHop = 24, kAttackFrames = 33, kAttackPre = 48;
+constexpr int kAttackSpans = 4;
+constexpr int kAttackSpan[kAttackSpans + 1] = {1, 5, 10, 19, 33};  // each span's first frame
+constexpr double kAttackFloor = 40.0;
+
+std::vector<double> attackSpans(const std::vector<double>& map, int bands) {
+    std::vector<double> out(static_cast<size_t>(kAttackSpans) * bands);
+    for (int k = 0; k < kAttackSpans; ++k)
+        for (int b = 0; b < bands; ++b) {
+            double e = 0.0;
+            for (int f = kAttackSpan[k]; f < kAttackSpan[k + 1]; ++f)
+                e += std::pow(10.0, 0.1 * map[static_cast<size_t>(f) * bands + b]);
+            out[static_cast<size_t>(k) * bands + b] =
+                10.0 * std::log10(e / (kAttackSpan[k + 1] - kAttackSpan[k]) + 1e-20);
+        }
+    return out;
+}
+
+// The wash: the tail's twelve bands from 0.1 s to 2 s, every frame counted
+// alike. The body's weights fall with time (a sixth at 0.4 s), so a top that
+// dies 5 dB early between 0.15 and 1 s costs the body little.
+constexpr int kWashFrom = 4800, kWashTo = 96000;
+constexpr double kWashFloor = 50.0;
+
+// The flutter: how far each third octave's level (1 to 8 kHz, 21 ms frames
+// 5 ms apart, 0.3 to 3.5 s after the hit) strays from its own smooth decay
+// (a parabola in dB), as a standard deviation in dB. A cymbal's dense
+// partials beat, about 1 dB of it; noise through a band and a few steady
+// partials both flutter less. The score is six times the difference.
+constexpr int kFlutterFrom = 14400, kFlutterTo = 168000, kFlutterSize = 1024, kFlutterHop = 240;
+
+std::vector<double> flutterOf(const std::vector<double>& x, int hit, int after, const Bands& b) {
+    const int frames =
+        (std::min(after, kFlutterTo) - kFlutterFrom - kFlutterSize / 2) / kFlutterHop;
+    if (frames < 100) return {};
+    const auto map = energyMap(x, hit + kFlutterFrom, frames, b);
+    std::vector<double> out(b.count);
+    for (int k = 0; k < b.count; ++k) {
+        // Least squares of a parabola over t in [-1, 1].
+        double s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, y0 = 0, y1 = 0, y2 = 0;
+        for (int f = 0; f < frames; ++f) {
+            const double t = 2.0 * f / (frames - 1) - 1.0,
+                         y = map[static_cast<size_t>(f) * b.count + k];
+            s0 += 1.0;
+            s1 += t;
+            s2 += t * t;
+            s3 += t * t * t;
+            s4 += t * t * t * t;
+            y0 += y;
+            y1 += y * t;
+            y2 += y * t * t;
+        }
+        // The moments' matrix, solved by Cramer's rule.
+        const double det =
+            s0 * (s2 * s4 - s3 * s3) - s1 * (s1 * s4 - s3 * s2) + s2 * (s1 * s3 - s2 * s2);
+        const double a =
+            (y0 * (s2 * s4 - s3 * s3) - s1 * (y1 * s4 - s3 * y2) + s2 * (y1 * s3 - s2 * y2)) / det;
+        const double bb =
+            (s0 * (y1 * s4 - s3 * y2) - y0 * (s1 * s4 - s3 * s2) + s2 * (s1 * y2 - y1 * s2)) / det;
+        const double cc =
+            (s0 * (s2 * y2 - y1 * s3) - s1 * (s1 * y2 - y1 * s2) + y0 * (s1 * s3 - s2 * s2)) / det;
+        double sum = 0.0;
+        for (int f = 0; f < frames; ++f) {
+            const double t = 2.0 * f / (frames - 1) - 1.0;
+            const double d = map[static_cast<size_t>(f) * b.count + k] - (a + bb * t + cc * t * t);
+            sum += d * d;
+        }
+        out[k] = std::sqrt(sum / frames);
+    }
+    return out;
+}
 
 std::vector<double> weigh(int frames, int hop, int pre) {
     std::vector<double> w(frames);
@@ -1178,6 +1297,8 @@ Set measure(const Spec& spec, const Target& t) {
     set.hitBands = makeBands(hs, hh, 150.0, 20000.0, 28);
     set.bodyBands = makeBands(2048, 256, 25.0, 20000.0, 44);
     set.tailBands = makeBands(kTailSize, kTailHop, 250.0, 16000.0, 12);
+    set.attackBands = makeBands(kAttackSize, kAttackHop, 1147.0, 21000.0, 7);
+    set.flutterBands = makeBands(kFlutterSize, kFlutterHop, 1000.0, 8000.0, 9);
     set.rankSlack = spec.rankSlack;
     int longest = 0;
     for (const Sound& x : t.hits) {
@@ -1208,6 +1329,17 @@ Set measure(const Spec& spec, const Target& t) {
             r.tailMap = energyMap(r.mono, r.at + kTailFrom, r.tailFrames, set.tailBands);
             r.tailTop = *std::max_element(r.tailMap.begin(), r.tailMap.end());
         }
+        r.attackMap =
+            attackSpans(energyMap(r.mono, r.at - kAttackPre, kAttackFrames, set.attackBands),
+                        set.attackBands.count);
+        r.attackTop = *std::max_element(r.attackMap.begin(), r.attackMap.end());
+        r.washFrames =
+            std::max(0, (std::min(r.after, kWashTo) - kWashFrom - kTailSize / 2) / kTailHop);
+        if (r.washFrames > 0) {
+            r.washMap = energyMap(r.mono, r.at + kWashFrom, r.washFrames, set.tailBands);
+            r.washTop = *std::max_element(r.washMap.begin(), r.washMap.end());
+        }
+        r.flutter = flutterOf(r.mono, r.at, r.after, set.flutterBands);
         stereoWindow(x, r.at, r.at + 1440, 96, r.stereo, r.heard);
         const int s0 = r.at + 2880, s1 = std::min(n, r.at + 72000);
         r.sustain = std::max(0, s1 - s0);
@@ -1253,9 +1385,10 @@ Set measure(const Spec& spec, const Target& t) {
                 span.rank[i] = std::max(span.rank[i], rank[i]);
             }
         }
-        // The texture's: the two late spans at their finest, each recording's
+        // The texture's: the spans from 60 ms on at their finest (the first of
+        // them is a bell's clang and a hard stroke's bloom), each recording's
         // over the same length as the render's.
-        span.textured = span.points == 8192 && kRingSpans[k][0] >= 0.25;
+        span.textured = span.points == 8192 && kRingSpans[k][0] >= 0.06;
         if (span.textured) {
             const int lo = fineLow(span.points);
             const double binHz = kRate / span.points;
@@ -1316,6 +1449,8 @@ struct Rendered {
     double ring = 0.0, ringBin = 0.0;
     std::vector<std::vector<double>> texture;  // its ranked prominences, each textured span
     std::vector<double> tailMap;
+    std::vector<double> attackMap, washMap;
+    std::map<int, std::vector<double>> flutter;  // by how much of the sound it is over
 };
 
 Rendered measureRender(const Set& set, const Sound& y) {
@@ -1323,9 +1458,12 @@ Rendered measureRender(const Set& set, const Sound& y) {
     m.mono = monoOf(y);
     m.at = hitAt(m.mono);
     int hitFrames = 0, bodyFrames = 0, levelFrames = 0, fineFrames = 0, crestCount = 0;
-    int tailFrames = 0;
+    int tailFrames = 0, washFrames = 0;
     for (const Reference& r : set.refs) {
         tailFrames = std::max(tailFrames, r.tailFrames);
+        washFrames = std::max(washFrames, r.washFrames);
+        if (!r.flutter.empty() && !m.flutter.count(r.after))
+            m.flutter[r.after] = flutterOf(m.mono, m.at, r.after, set.flutterBands);
         hitFrames = std::max(hitFrames, r.hitFrames);
         bodyFrames = std::max(bodyFrames, r.bodyFrames);
         levelFrames = std::max(levelFrames, r.levelFrames);
@@ -1345,6 +1483,9 @@ Rendered measureRender(const Set& set, const Sound& y) {
     stereoWindow(y, m.at, m.at + 1440, 96, m.attack);
     toneOf(m.mono, m.at, m.tone);
     if (tailFrames > 0) m.tailMap = energyMap(m.mono, m.at + kTailFrom, tailFrames, set.tailBands);
+    m.attackMap = attackSpans(energyMap(m.mono, m.at - kAttackPre, kAttackFrames, set.attackBands),
+                              set.attackBands.count);
+    if (washFrames > 0) m.washMap = energyMap(m.mono, m.at + kWashFrom, washFrames, set.tailBands);
     for (const auto& span : set.spans) {
         const int s0 = m.at + span.from;
         const auto fine = fineSpectrum(m.mono, s0, s0 + span.length, span.points);
@@ -1424,6 +1565,20 @@ Score scoreAgainst(const Set& set, const Reference& ref, const Rendered& m) {
     if (ref.tailFrames > 0)
         s.tail = std::sqrt(mapDistance(ref.tailMap, m.tailMap, ref.tailMap.size(), 1, ref.tailTop,
                                        kTailFloor, nullptr));
+    s.attack = std::sqrt(mapDistance(ref.attackMap, m.attackMap, ref.attackMap.size(), 1,
+                                     ref.attackTop, kAttackFloor, nullptr));
+    if (ref.washFrames > 0)
+        s.wash = std::sqrt(mapDistance(ref.washMap, m.washMap, ref.washMap.size(), 1, ref.washTop,
+                                       kWashFloor, nullptr));
+    if (!ref.flutter.empty()) {
+        const auto& mine = m.flutter.at(ref.after);
+        double sum = 0.0;
+        for (size_t k = 0; k < ref.flutter.size(); ++k) {
+            const double d = 6.0 * (mine[k] - ref.flutter[k]);
+            sum += d * d;
+        }
+        s.flutter = std::sqrt(sum / ref.flutter.size());
+    }
     s.total = (s.hit + s.body + s.level + s.fine + s.crest + s.stereo) / 6.0 + s.ring;
     return s;
 }
@@ -1460,11 +1615,13 @@ Result evaluate(const Problem& p, E::Kit& kit, Context& c) {
         out.tone.push_back({m.tone[0], m.tone[1], m.tone[2], m.tone[3]});
         out.mean.add(s, t.weight);
         const double parts = spec.wHit + spec.wBody + spec.wLevel + spec.wFine + spec.wCrest +
-                             spec.wStereo + spec.wTexture + spec.wTail;
+                             spec.wStereo + spec.wTexture + spec.wTail + spec.wAttack + spec.wWash +
+                             spec.wFlutter;
         out.cost +=
             t.weight * ((spec.wHit * s.hit + spec.wBody * s.body + spec.wLevel * s.level +
                          spec.wFine * s.fine + spec.wCrest * s.crest + spec.wStereo * s.stereo +
-                         spec.wTexture * s.texture + spec.wTail * s.tail) /
+                         spec.wTexture * s.texture + spec.wTail * s.tail + spec.wAttack * s.attack +
+                         spec.wWash * s.wash + spec.wFlutter * s.flutter) /
                             std::max(parts, 1e-9) +
                         spec.wRing * s.ring + spec.wWave * s.wave);
         wsum += t.weight;
@@ -1511,18 +1668,19 @@ void report(const Problem& p, E::Kit& kit, Context& c) {
     std::printf(
         "cost %.4f  total %.3f  (hit %.2f, body %.2f, level %.2f, wave %.2f, fine %.2f, "
         "crest %.2f, stereo %.2f, ring %.2f; velocity %.2f, tone %.2f; texture %.2f, tail %.2f, "
-        "ring by bins %.2f)\n",
+        "ring by bins %.2f; attack %.2f, wash %.2f, flutter %.2f)\n",
         r.cost, r.mean.total, r.mean.hit, r.mean.body, r.mean.level, r.mean.wave, r.mean.fine,
         r.mean.crest, r.mean.stereo, r.mean.ring, r.velocity, r.ownTone, r.mean.texture,
-        r.mean.tail, r.mean.ringBin);
+        r.mean.tail, r.mean.ringBin, r.mean.attack, r.mean.wash, r.mean.flutter);
     for (size_t i = 0; i < r.each.size(); ++i) {
         const Target& t = p.spec->targets[i];
         const Score& s = r.each[i];
         std::printf(
             "ROW r%d l%d hits %zu total %.3f hit %.2f body %.2f level %.2f wave %.2f fine "
-            "%.2f crest %.2f stereo %.2f ring %.2f texture %.2f tail %.2f ringbin %.2f\n",
+            "%.2f crest %.2f stereo %.2f ring %.2f texture %.2f tail %.2f ringbin %.2f attack "
+            "%.2f wash %.2f flutter %.2f\n",
             t.recipe, t.layer, t.hits.size(), s.total, s.hit, s.body, s.level, s.wave, s.fine,
-            s.crest, s.stereo, s.ring, s.texture, s.tail, s.ringBin);
+            s.crest, s.stereo, s.ring, s.texture, s.tail, s.ringBin, s.attack, s.wash, s.flutter);
     }
     // A partial the contact's pulse hardly reaches. The pulse is a raised
     // cosine; past its main lobe (2 / its length) it has nulls, and a partial
@@ -2529,7 +2687,12 @@ void emit(const E::Kit& k) {
             std::printf("    setPlateStage(m, %s, %s, %s, %s, %s);\n", num(m.plateIldLow).c_str(),
                         num(m.plateIldHigh).c_str(), num(m.plateCommon).c_str(),
                         num(m.plateWander).c_str(), num(m.plateWanderHz).c_str());
+            std::printf("    setPlateHeat(m, %s, %s, %s);\n", num(m.plateHeatMs).c_str(),
+                        num(m.plateHeatHz).c_str(), num(m.plateSimmerTilt).c_str());
         }
+        if (m.tipHz > 0.0)
+            std::printf("    setTip(m, %s, %s, %s);\n", num(m.tipHz).c_str(), num(m.tipQ).c_str(),
+                        num(m.tipMs).c_str());
         for (int j = 0; j < m.modes; ++j)
             std::printf("    setMode(m, %d, %s, %s, %s, %s, %s, %s, %s);\n", j,
                         num(m.hz[j]).c_str(), num(m.ms[j]).c_str(), num(m.phase[j]).c_str(),
@@ -2572,6 +2735,9 @@ void emit(const E::Kit& k) {
                                 num(l.strike).c_str(), num(l.place).c_str(),
                                 num(l.bloomRing[0]).c_str(), num(l.bloomRing[1]).c_str(),
                                 num(l.bloomRing[2]).c_str());
+                if (l.heat > -119.0 || l.simmer > -119.0 || l.tip > -119.0)
+                    std::printf("        setHard(l, %s, %s, %s, %s);\n", num(l.heat).c_str(),
+                                num(l.simmer).c_str(), num(l.simmerMs).c_str(), num(l.tip).c_str());
                 // A list is as long as the piece's modes, and no shorter than
                 // the fourteen every piece's had before the plate.
                 list("l.mode", &l.mode[0], std::max(m.modes, 14), m.modes, "        ");
@@ -2609,6 +2775,229 @@ void emit(const E::Kit& k) {
     std::printf(
         "// --- fitted models end "
         "---------------------------------------------------------------------\n");
+}
+
+// What a plate holds: the squares of everything in its lines, in its nested
+// allpasses' rings (times 1 - g^2) and in its first-order allpasses' states
+// ((in - a out)^2 / (1 - a^2)), which is what each of them keeps of what
+// went in and has not come out. The losses' own states are left out: a
+// fraction of a frame's worth.
+double plateEnergy(const E::Plate& pl) {
+    double sum = 0.0;
+    for (int j = 0; j < E::kWays; ++j) {
+        const E::Way& w = pl.way.items_[j];
+        for (int i = 0; i < w.length; ++i) {
+            const double v = pl.ring.begin()[j * pl.stride + ((pl.at - i) & pl.mask)];
+            sum += v * v;
+        }
+        double nest = 0.0;
+        for (int i = 0; i < w.inner; ++i) {
+            const double v = pl.ring.begin()[(E::kWays + j) * pl.stride + ((pl.at - i) & pl.mask)];
+            nest += v * v;
+        }
+        sum += (1.0 - E::kNest * E::kNest) * nest;
+        const double a = w.partIn - w.part * w.partOut, b = w.stiffIn - w.stiff * w.stiffOut;
+        sum += a * a / (1.0 - w.part * w.part) + b * b / (1.0 - w.stiff * w.stiff);
+    }
+    return sum;
+}
+
+// The most any of a plate's lines passes of anything: its losses' gain, the
+// largest over the lines and over 4096 frequencies up to half the rate.
+double plateGain(const E::Plate& pl) {
+    double most = 0.0;
+    for (const E::Way& w : pl.way)
+        for (int i = 0; i <= 4096; ++i) {
+            const std::complex<double> z = std::polar(1.0, -3.14159265358979323846 * i / 4096.0);
+            const std::complex<double> tilt = w.tilt / (1.0 - (1.0 - w.tilt) * z);
+            const std::complex<double> air =
+                w.air * (1.0 + z) * (1.0 + z) / (1.0 + w.airA1 * z + w.airA2 * z * z);
+            const std::complex<double> low = pl.shelfStep / (1.0 - (1.0 - pl.shelfStep) * z);
+            most = std::max(most, std::abs(w.keep * (low + w.shelf * (1.0 - low)) * tilt * air));
+        }
+    return most;
+}
+
+// The plate's passivity, checked: the spec's piece struck sixteen times at
+// full velocity 25 ms apart with its heat pinned at the most there can be
+// and its wander at its widest, at five rates, three ways. With no losses
+// at all (every line's loss filters made to pass everything), what the
+// plate holds once nothing drives it must stay what it was to rounding,
+// tick after tick for `seconds`: the matrix, the wander's turns, the heat's
+// turns and the allpasses neither lose nor gain. With its losses as fitted,
+// no line may pass more than it was given at any frequency (the gain of
+// its losses, worked out from what the engine set), what it holds may never
+// be more than when the driving stopped, and it must come to rest (from
+// tick to tick the sum can rise a little: it leaves out what the loss
+// filters' own states hold back). And with the strokes 60 dB up, the same
+// again: the turns go by the lines' sound over its own power, so no level
+// changes them. The output must be finite throughout.
+int passive(const Spec& spec, double seconds) {
+    const int o = spec.objects.empty() ? -1 : spec.objects[0];
+    if (o < 0 || E::plateOf(o) < 0 || spec.kit.model[o].plateMs <= 0.0) {
+        std::fprintf(stderr, "passive: the spec's first object has no plate\n");
+        return 2;
+    }
+    std::vector<int> recipes;
+    for (int i = 0; i < E::kRecipes; ++i)
+        if (spec.kit.recipe[i].layers > 0 && spec.kit.recipe[i].object == o) recipes.push_back(i);
+    static const char* const kNames[3] = {"no losses    ", "fitted losses", "60 dB up     "};
+    bool ok = true;
+    for (const double rate : {44100.0, 48000.0, 88200.0, 96000.0, 192000.0}) {
+        for (int way = 0; way < 3; ++way) {
+            auto kit = std::make_unique<E::Kit>(spec.kit);
+            E::Model& m = kit->model[o];
+            m.plateWander = 0.5;
+            m.plateHeatMs = 1e12;
+            for (int i : recipes)
+                for (int n = 0; n < kit->recipe[i].layers; ++n) {
+                    E::Layer& l = kit->recipe[i].layer[n];
+                    l.heat = 40.0;      // far past the most
+                    l.simmer = -120.0;  // nothing goes on driving it
+                    if (way == 2) l.level += 60.0;
+                }
+            D::Instance instance;
+            instance.sampleRate = rate;
+            instance.maxBlockSize = 4096;
+            D::CurrentScope scope(&instance);
+            auto engine = std::make_unique<E::Engine>();
+            E::Engine& e = *engine;
+            E::Controls ctl;
+            E::sizePlates(e, *kit, rate, false);
+            E::prepareEngine(e, *kit, ctl, rate);
+            E::Plate& pl = e.plate[E::plateOf(o)];
+            const int ticks = static_cast<int>(seconds * rate / e.tick);
+            const int gap = std::max(1, static_cast<int>(0.025 * rate / e.tick));
+            double first = 0.0, last = 0.0, rise = 0.0, fall = 0.0, peak = 0.0, top = 0.0;
+            double most = 0.0, gain = 0.0;
+            int counted = 0, struck = 0;
+            bool finite = true, rested = false;
+            for (int t = 0; counted < ticks; ++t) {
+                if (struck < 16 && t % gap == 0) {
+                    E::stroke(e, *kit, ctl, struck % E::kHits, recipes[struck % recipes.size()],
+                              -1.0, 127.0, 127.0, 0.0, true);
+                    ++struck;
+                }
+                E::tickEngine(e, *kit, ctl);
+                if (way == 0)
+                    for (E::Way& w : pl.way) {  // a line that passes everything
+                        w.keep = w.shelf = w.tilt = w.air = 1.0;
+                        w.airA1 = 2.0;
+                        w.airA2 = 1.0;
+                    }
+                if (e.obj[o].ringing) E::renderObject(e, *kit, o, 0, e.tick);
+                for (int i = 0; i < e.tick; ++i) {
+                    const E::Frame& f = e.out.items_[i];
+                    if (!std::isfinite(f.l) || !std::isfinite(f.r)) finite = false;
+                    peak = std::max(peak, std::max(std::abs(f.l), std::abs(f.r)));
+                }
+                top = std::max(top, pl.heat);
+                bool busy = pl.driving || pl.pulsed || struck < 16;
+                for (int v = 0; v < E::kHits; ++v) busy = busy || e.hit[v].active;
+                if (!busy && !pl.live) {
+                    rested = true;
+                    break;
+                }
+                if (busy) continue;
+                const double held = plateEnergy(pl);
+                if (counted == 0) {
+                    first = held;
+                    gain = way == 0 ? 1.0 : plateGain(pl);
+                }
+                most = std::max(most, held);
+                if (counted > 0 && last > 0.0) {
+                    rise = std::max(rise, held / last - 1.0);
+                    fall = std::max(fall, 1.0 - held / last);
+                }
+                last = held;
+                ++counted;
+            }
+            const double drift = std::abs(last / (first + 1e-300) - 1.0);
+            const bool pass = finite && top > 0.99 * E::kHeatMost && counted > 0 &&
+                              (way == 0 ? !rested && rise < 1e-9 && fall < 1e-9 && drift < 1e-7
+                                        : rested && gain <= 1.0 && most <= first && rise < 1e-2);
+            ok = ok && pass;
+            std::printf(
+                "PASSIVE %6.0f Hz %s: heat %.2f, a line's most gain %.6f, peak %6.1f dBFS, held "
+                "%6.1f dB, %+9.4f dB after %4.1f s%s, a tick's largest rise %.2g, fall %.2g: %s\n",
+                rate, kNames[way], top, gain, 20.0 * std::log10(peak + 1e-300),
+                10.0 * std::log10(first + 1e-300),
+                10.0 * std::log10((last + 1e-300) / (first + 1e-300)), counted * e.tick / rate,
+                rested ? " (at rest)" : "", rise, fall, pass ? "ok" : "FAILED");
+        }
+    }
+    return ok ? 0 : 1;
+}
+
+// A tick cut in two plays the same: the spec's pieces struck through their
+// strokes and layers (and one of them eight times at full velocity, 50 ms
+// apart, for the heat), rendered a whole tick at a time and again with
+// every tick cut at a frame that changes from tick to tick, at three rates.
+// The two must be the same sample for sample: it is what lets the plugin
+// play the same in any host block.
+int cuts(const Spec& spec, double seconds) {
+    bool ok = true;
+    for (const double rate : {44100.0, 48000.0, 96000.0}) {
+        std::vector<double> whole, cut;
+        int strokes = 0;
+        for (int pass = 0; pass < 2; ++pass) {
+            auto kit = std::make_unique<E::Kit>(spec.kit);
+            D::Instance instance;
+            instance.sampleRate = rate;
+            instance.maxBlockSize = 4096;
+            D::CurrentScope scope(&instance);
+            auto engine = std::make_unique<E::Engine>();
+            E::Engine& e = *engine;
+            E::Controls ctl;
+            E::sizePlates(e, *kit, rate, false);
+            E::prepareEngine(e, *kit, ctl, rate);
+            std::vector<double>& out = pass == 0 ? whole : cut;
+            const int ticks = static_cast<int>(seconds * rate / e.tick);
+            const int gap = std::max(1, static_cast<int>(0.05 * rate / e.tick));
+            int next = 0;
+            strokes = 0;
+            for (int t = 0; t < ticks; ++t) {
+                if (t % gap == 0 && t < ticks / 2) {
+                    // Every stroke at three velocities in turn, then the last one hard.
+                    const int count = static_cast<int>(spec.recipes.size());
+                    const bool hard = next >= 3 * count;
+                    const int recipe = spec.recipes[hard ? count - 1 : next % count];
+                    const double velocity =
+                        hard ? 127.0
+                             : (next / count == 0 ? 30.0 : (next / count == 1 ? 75.0 : 120.0));
+                    E::stroke(e, *kit, ctl, next % E::kHits, recipe, -1.0, velocity, velocity, 0.0,
+                              true);
+                    ++next;
+                    ++strokes;
+                }
+                E::tickEngine(e, *kit, ctl);
+                const int at = pass == 0 ? e.tick : 1 + (t * 7) % (e.tick - 1);
+                for (int o : spec.objects) {
+                    if (!e.obj[o].ringing) continue;
+                    for (int part = 0; part < (at < e.tick ? 2 : 1); ++part) {
+                        const int from = part == 0 ? 0 : at, n = part == 0 ? at : e.tick - at;
+                        E::renderObject(e, *kit, o, from, n);
+                        for (int i = 0; i < n; ++i) {
+                            out.push_back(e.out.items_[i].l);
+                            out.push_back(e.out.items_[i].r);
+                        }
+                    }
+                }
+            }
+        }
+        double peak = 0.0;
+        bool finite = true;
+        for (double v : whole) {
+            peak = std::max(peak, std::abs(v));
+            finite = finite && std::isfinite(v);
+        }
+        const bool same = whole.size() == cut.size() && whole == cut;
+        ok = ok && same && finite && peak > 0.0;
+        std::printf("CUTS %6.0f Hz: %d strokes, %zu frames, peak %.1f dBFS: %s\n", rate, strokes,
+                    whole.size() / 2, 20.0 * std::log10(peak + 1e-300),
+                    same && finite ? "the same sample for sample" : "DIFFERENT");
+    }
+    return ok ? 0 : 1;
 }
 
 // What the engine costs: the whole kit played at `rate` in blocks of `block`
@@ -2713,12 +3102,15 @@ int main(int argc, char** argv) {
     if (argc < 3) {
         std::fprintf(
             stderr,
-            "usage: drumlin-fit seed|plate|fit|score|render|listen|floor|emit|bench <spec> [...]\n"
+            "usage: drumlin-fit "
+            "seed|plate|fit|score|render|listen|floor|judge|passive|cuts|emit|bench "
+            "<spec> [...]\n"
             "  seed <spec> [--rounds N] [--parts 012] [--taus 0|1] [--modes 0|1] "
             "[--blooms 0|1] [--threads T]\n"
             "  plate <spec> [--rounds N]\n"
             "  fit <spec> [--evals N] [--seed S] [--sigma X] [--threads T]\n"
             "  score <spec>\n  render <spec> <dir>\n  listen <spec> <dir>\n  floor <spec>\n"
+            "  judge <spec> <dir>\n  passive <spec> [--seconds S]\n  cuts <spec> [--seconds S]\n"
             "  emit <spec>\n  bench <spec> [--rate Hz] [--block frames] [--seconds S]\n");
         return 2;
     }
@@ -2788,6 +3180,8 @@ int main(int argc, char** argv) {
         if (verb == "render") report(p, spec.kit, c);
         return 0;
     }
+    if (verb == "passive") return passive(spec, option("--seconds", 20.0));
+    if (verb == "cuts") return cuts(spec, option("--seconds", 6.0));
     if (verb == "floor") {
         // Each recording scored as if it were a render of the next one: how
         // far two real takes lie apart, the least a fit can expect.
@@ -2801,9 +3195,33 @@ int main(int argc, char** argv) {
             }
             std::printf(
                 "FLOOR r%d l%d hits %zu total %.3f hit %.2f body %.2f level %.2f wave %.2f "
-                "fine %.2f crest %.2f stereo %.2f texture %.2f tail %.2f\n",
+                "fine %.2f crest %.2f stereo %.2f texture %.2f tail %.2f attack %.2f wash %.2f "
+                "flutter %.2f\n",
                 t.recipe, t.layer, n, mean.total - mean.ring, mean.hit, mean.body, mean.level,
-                mean.wave, mean.fine, mean.crest, mean.stereo, mean.texture, mean.tail);
+                mean.wave, mean.fine, mean.crest, mean.stereo, mean.texture, mean.tail, mean.attack,
+                mean.wash, mean.flutter);
+        }
+        return 0;
+    }
+    if (verb == "judge") {
+        // Renders made elsewhere (an earlier engine's, `render`'s files) scored
+        // as this one's would be.
+        const std::string dir = argc > 3 ? argv[3] : ".";
+        for (size_t i = 0; i < spec.targets.size(); ++i) {
+            const Target& t = spec.targets[i];
+            const Sound y = readWav(dir + "/r" + std::to_string(t.recipe) + "_l" +
+                                    std::to_string(t.layer) + ".wav");
+            const Rendered m = measureRender(p.sets[i], y);
+            Score s;
+            for (const Reference& ref : p.sets[i].refs)
+                s.add(scoreAgainst(p.sets[i], ref, m), 1.0 / p.sets[i].refs.size());
+            std::printf(
+                "ROW r%d l%d hits %zu total %.3f hit %.2f body %.2f level %.2f wave %.2f fine "
+                "%.2f crest %.2f stereo %.2f ring %.2f texture %.2f tail %.2f ringbin %.2f attack "
+                "%.2f wash %.2f flutter %.2f\n",
+                t.recipe, t.layer, t.hits.size(), s.total, s.hit, s.body, s.level, s.wave, s.fine,
+                s.crest, s.stereo, s.ring, s.texture, s.tail, s.ringBin, s.attack, s.wash,
+                s.flutter);
         }
         return 0;
     }

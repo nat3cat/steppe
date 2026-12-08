@@ -53,7 +53,7 @@ up to four dynamic layers `l<n>`):
   the highest octave 15 to 20 dB too loud in every tail.
 - **plate** (the metals, when `plateMs` is not 0): eight delay lines a few
   milliseconds long that feed each other through a matrix that loses
-  nothing, each with an allpass for the fraction of its length, an allpass
+  nothing and sends no line into itself, each with an allpass for the fraction of its length, an allpass
   that holds its low partials back, a nested allpass and its losses. What
   goes in rings as some hundreds of partials that are harmonics of nothing,
   as a cymbal's do; noise through a band has no partials at all. `plateMs`
@@ -67,6 +67,22 @@ up to four dynamic layers `l<n>`):
   where the stroke lands (`place`: which lines take it), each band's drive
   (`ring<band>`) and the drive's swell (`bloomRing<part>`). Its losses
   follow the piece's decay and the hand's choke; nothing in it gains.
+  Struck hard, bronze's partials feed each other, and three more numbers of
+  a layer say how hard that stroke was (the recordings are each at their
+  own level, so the signal does not): `heat`, in dB, is how far pairs of
+  lines are turned into each other by the product of two other lines'
+  sound over the lines' power (energy moving between partials at the rates
+  they beat at; a turn for any angle, so nothing is gained), `simmer` the
+  level at which the plate goes on taking the bands' noise, swelling over
+  `simmerMs` and falling with the heat: a crash's bloom, which comes after
+  the stroke. The piece's `plateHeatMs` is how long the heat lasts,
+  `plateHeatHz` how fast a turn can follow the lines and `plateSimmerTilt`
+  the simmer's tilt in dB an octave.
+- **tip** (when `tipHz` is not 0): the stick's tip on the metal, a few
+  milliseconds (`tipMs`) of noise through one wide band (`tipHz`, `tipQ`)
+  straight to the output at each layer's `tip` dB: the "tah" at the front
+  of a ride's stroke, which the plate's own drive, a few milliseconds
+  round its lines, comes too late and too high for.
 - **parts**: the bands in three ranges (below 300 Hz, to 3 kHz, above), each
   with a level difference between the channels for the fast and slow parts,
   how much of its noise the channels share (`common`), a choke rate and a
@@ -96,6 +112,7 @@ A spec is a text file, one statement a line, `#` for comments:
 | `weights <hit> <body> <level> <fine> <crest> <stereo> <ring> <velocity> [<wave> [<tone>]]` | the score's parts (default `1 1 1 1 1 1 1 0.5 0 0`) |
 | `window <before> <longest>` | seconds compared before the hit, and at most after it (`0.010 2.0`; `0.010 7.0` for a plate's piece) |
 | `texture <weight>` / `tail <weight>` | two more parts that average with the six (default `0`) |
+| `attack <weight>` / `wash <weight>` / `flutter <weight>` | three more of them, for a plate's piece (default `0`) |
 | `ring rank [<slack>]` / `ring bin` | the ring's rule: by rank as well (slack 6 dB), or by bins alone (the default) |
 
 Field names: `m3.hp`, `m3.lidHz`, `m3.lidMs`, `m3.pan`, `m3.offsetMs`, `m3.shimmer`, `m3.chokeMs`,
@@ -103,10 +120,11 @@ Field names: `m3.hp`, `m3.lidHz`, `m3.lidMs`, `m3.pan`, `m3.offsetMs`, `m3.shimm
 `.glide`, `.early`; `.turn` on a piece with a plate), `m3.band7.hz` (`.q`, `.part`, `.fastMs`, `.slowMs`),
 `m8.plateMs` (`.plateStiff`, `.plateLowMs`, `.plateMidMs`, `.plateHighMs`,
 `.plateAirMs`, `.plateUneven`, `.plateDriveMs`, `.plateIldLow`,
-`.plateIldHigh`, `.plateCommon`, `.plateWander`, `.plateWanderHz`),
+`.plateIldHigh`, `.plateCommon`, `.plateWander`, `.plateWanderHz`,
+`.plateHeatMs`, `.plateHeatHz`, `.plateSimmerTilt`, `.tipHz`, `.tipQ`, `.tipMs`),
 `r7.track`, `r7.l2.level` (`.vel`, `.volume`, `.contact`, `.bend`, `.bendMs`,
 `.damp`, `.dampMs`, `.thump`, `.thumpMs`, `.bloomFast1`, `.mode4`, `.fast7`, `.slow7`,
-`.strike`, `.place`, `.bloomRing1`, `.ring7`),
+`.strike`, `.place`, `.bloomRing1`, `.ring7`, `.heat`, `.simmer`, `.simmerMs`, `.tip`),
 `hat.fast<step>.<band>`, `hat.slow<step>.<band>`, `hat.modeMs<step>`,
 `room.low`, `room.high`, `room.wet`, `room.cut`, `room.floor`, `tap<j>.ms`, `tap<j>.db`,
 `sym.<from>.<to>`, `wiresym.<from>.<snare>`, `human.level<family>` (`.hit`,
@@ -124,6 +142,9 @@ drumlin-fit score <spec>           the kit as the spec leaves it, scored
 drumlin-fit render <spec> <dir>    its renders, as WAVs
 drumlin-fit listen <spec> <dir>    a recording, then the render, twice over
 drumlin-fit floor <spec>           each recording scored against the next
+drumlin-fit judge <spec> <dir>     other renders (r<recipe>_l<layer>.wav) scored as its own
+drumlin-fit passive <spec> [--seconds S]   the plate's passivity, checked
+drumlin-fit cuts <spec> [--seconds S]      a tick cut in two plays the same, checked
 drumlin-fit emit <spec>            the kit as the script's code
 drumlin-fit bench <spec> [--rate Hz] [--block frames] [--seconds S]
 ```
@@ -190,8 +211,8 @@ every one of them, the parts averaged over the set, each in dB:
   thousandth (what a small cymbal has below 300 Hz is its stand's rumble);
 - **ring**: narrow tones the render has and none of the recordings does
   (below);
-- **texture** (weight 0 unless asked for): in the two late spans of the
-  ring, how far the render's prominences, sorted within each third of an
+- **texture** (weight 0 unless asked for): in the spans of the ring from
+  60 ms on, how far the render's prominences, sorted within each third of an
   octave from 500 Hz to 12 kHz, lie from the recording's, rank by rank.
   It hears what no other part does: whether a third of an octave is partials
   standing apart or smooth noise, wherever the partials are. A ride's old
@@ -200,6 +221,22 @@ every one of them, the parts averaged over the set, each in dB:
   frames from 2 s after the hit to the window's end, down to 40 dB under
   the tail's loudest. The body's frames count less the later they are, so a
   tail hardly counts there;
+- **attack** (weight 0 unless asked for): seven bands from 1.1 to 21 kHz in
+  four spans of the stroke's first 15 ms (to 1 ms after the hit, to 3.5 ms,
+  to 8 ms, to 15 ms), each the mean of 2.7 ms frames half a millisecond
+  apart, down to 40 dB under the loudest. The hit's frames are 5 ms apart
+  and its bands a third of an octave: a tip that comes 2 ms late, or an
+  octave too high, costs it nothing, and is the first thing heard. (Frame
+  by frame, the bands of a few milliseconds of noise are chance: a score
+  of them is 5 dB at best and moves no search);
+- **wash** (weight 0 unless asked for): the tail's bands from 0.1 s to 2 s,
+  frame by frame, down to 50 dB under the loudest and every frame the same
+  weight: where a crash blooms and how its top holds on, which the body's
+  falling weights let go;
+- **flutter** (weight 0 unless asked for): how far each third of an octave
+  from 1 to 8 kHz moves about its own smooth decay (a parabola in dB)
+  between 0.3 s and 3.5 s, against the recording's: a wash that stands
+  still and one that churns have the same levels and the same partials;
 - **velocity**: how far the steps between a stroke's layers differ from the
   recordings': each layer's brightness at the hit and in the body, its
   crest and its centroid, against the hardest layer's;
@@ -311,9 +348,10 @@ A ride's bow is a ping and then partials, nothing else; fitted with bands
 alone it is noise with the ride's levels. The order that works for it:
 
 1. Modes from the recordings: the strongest partials of each stroke of the
-   piece (some forty), each at its measured frequency and ring, doublets as
-   two. `side` never negative (the partial would cancel in mono) and
-   `early` 0 (the stroke's extra damping is for a drum's modes). Each
+   piece (some forty; step 7 adds the high ones), each at its measured
+   frequency and ring, doublets as two. `side` never negative (the partial
+   would cancel in mono) and `early` 0 (the stroke's extra damping is for a
+   drum's modes). Each
    partial's `turn` and `side` from the recordings: the phase and the level
    between the channels of the cross spectrum at the partial, summed over
    every recording of the piece, the turn kept within 2.2 radians so the
@@ -335,6 +373,39 @@ alone it is noise with the ride's levels. The order that works for it:
    half weight (it is by bins). Search the plate's numbers, the bands' times
    and every layer's drive and slow noise together; then each layer's
    amounts alone; then both once more in a narrower range.
+7. The high partials. The strongest partials of a ride are below 4 kHz, and
+   the first forty modes go to them; but between 3.4 and 10 kHz a ride's
+   first second and a half is still partials, a few in each third of an
+   octave standing 30 dB over the rest, and noise or the plate alone is
+   smooth there (the texture's largest part). Take the strongest that
+   stand 12 dB over their neighbourhood in most takes, five a third of an
+   octave at most, up to the 64 modes a piece may have; each at its
+   measured frequency, ring, turn and side, its amounts from a render with
+   them at -10 dB against the recordings' level at the partial. Shorten
+   the contact for the new top partial (step 5) and move the old amounts
+   by what the pulse's spectrum changed. Then each layer's amounts again,
+   the new modes free by 12 dB and the noise and the plate's drive free to
+   come down 14 dB under them.
+8. The stroke's hardness last, with `attack 2`, `wash 1` and `flutter
+   0.5` as well: the tip, the heat's time and rate, and each layer's `tip`,
+   `heat`, `simmer` and `simmerMs` with the plate's numbers; then each
+   layer's alone. Start the heat low (-14 dB for the hardest strokes, -30
+   for the rest) and the simmer lower (-45 and -60): a heat near 0 dB
+   drains the top and flattens the partials, and a simmer above -20 dB is a
+   noise generator. `passive` after any change to the plate: with its
+   losses taken out, what the plate holds must stay what it was to
+   rounding (16 strokes at full velocity, the heat pinned at its most, at
+   44.1 to 192 kHz), and with them it must only fall. `cuts` as well: the
+   same strokes with every control tick cut at an odd frame must come out
+   the same sample for sample.
+9. The first milliseconds alone, every layer of the piece together: a
+   window of half a second, `attack 4`, `wash 0.5`, and only the tip's band
+   and time, the bands' fast times and each layer's `tip` and fast amounts
+   free. The long window cannot place a stick's first millisecond (the
+   rise came out 2 ms late on one ride); this pass can, and gives up a
+   little of the long score for it. Score the long window afterwards and
+   keep the earlier numbers for any layer that lost more there than its
+   attack gained (both rides' bell layers did).
 
 ## What a later pass has to hold
 
