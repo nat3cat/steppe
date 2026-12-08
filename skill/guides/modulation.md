@@ -56,7 +56,7 @@ is hidden. An agent can leave it alone; set `lane: false` to keep a route out of
 
 Which parameters take it: `fx.describe` with full detail marks a parameter
 `modulatable` (taken directly) or `modulatable_by_envelope` (continuous and
-automatable but not modulatable by itself, as Drumlin's pads' tune is: `modulate`
+automatable but not modulatable by itself, as Drumlin's kick tune is: `modulate`
 adds a one-point envelope first and the route rides on it, so keep that envelope
 on). Some plug-ins repeat on their output every value they are sent (a stepped one as
 the step it plays); while a parameter's lane sends it, what the plug-in reports for it

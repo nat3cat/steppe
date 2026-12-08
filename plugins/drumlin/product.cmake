@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Supple Audio
-# Drumlin, Steppe's stock drum machine: the DSP script in script/ as a plugin
+# Drumlin, Steppe's stock acoustic drum kit: the DSP script in script/ as a plugin
 # of its own, compiled as C++ and run by the suite's glue (plugins/suite) as
 # the script player runs it. The plugin is what the script declares
 # (Catalog.cpp, from a source export of the script): its parameters, buses
@@ -13,7 +13,7 @@
 set(PRODUCT_NAME        "Drumlin")
 set(PRODUCT_ID          "com.suppleaudio.drumlin")
 set(PRODUCT_VERSION     "1.0.0")
-set(PRODUCT_DESCRIPTION "Drum machine: realistic drums, synthesized without samples, on sixteen pads from C2 with choke groups and eight extra outputs.")
+set(PRODUCT_DESCRIPTION "Acoustic drum kit, synthesized without samples: a kick, two snares, four toms, a hi-hat with a pedal, two rides, three crashes, two chinas, a splash, an accent bell and a cowbell on General MIDI's drum keys, in a room, with eight extra outputs.")
 set(PRODUCT_VENDOR      "Supple Audio")
 set(PRODUCT_URL         "")
 set(PRODUCT_COPYRIGHT   "Copyright (c) 2026 Supple Audio")
@@ -36,9 +36,9 @@ set(PRODUCT_AU_SUBTYPE      "Drml")
 set(PRODUCT_STATE_TAG       "WkjN")
 
 set(PRODUCT_DSP_SOURCES     product/Catalog.cpp)
-# The script draws its own editor (script_editor.cpp, from the suite).
+# The automatic editor, laid out from the script's parameters.
 set(PRODUCT_EDITOR_SOURCES  "")
 set(PRODUCT_TEST_SOURCES    "")
 
-set(PRODUCT_SMOKE_PLAIN_PARAM   "Pad 1 Level")
+set(PRODUCT_SMOKE_PLAIN_PARAM   "Kick Level")
 set(PRODUCT_SMOKE_LATENCY_PARAM "")

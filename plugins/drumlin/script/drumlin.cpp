@@ -2,1229 +2,3973 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
-// Drumlin: Steppe's drum machine.
+// Drumlin: Steppe's acoustic drum kit.
 //
 // A drumlin is a long, low hill shaped by a glacier, smooth and streamlined,
-// that lies in swarms across the land it left. Drumlin plays the sounds of
-// classic drum machines without their samples: each sound is a recipe of
-// resonant modes and filtered noise, fitted to recordings of the machine,
-// and played the way the machine played its own.
+// that lies in swarms across the land it left. Drumlin plays a stave-shell
+// drum kit and its cymbals without samples: every piece is synthesized from
+// the way it vibrates, and the numbers are fits to measurements of a real
+// kit recorded by a stereo pair overhead.
 //
-// Two kits so far. The classic sounds are an early drum machine's. Each of
-// its voices read an 8-bit recording from an EPROM through a companding DAC
-// clocked by the voice's tuning knob, so tuning sped the whole recording up
-// or slowed it down, and the DAC's steps went out unsmoothed, their images
-// above the clock and all. The kick, toms and congas then went through a
-// low-pass filter that closed after each hit; the hi-hat's EPROM played
-// round and round, and a VCA opened on it for each hit, wherever the loop
-// happened to be. The studio sounds are recordings of real drums at about
-// 44 kHz, played through a linear 16-bit DAC whose clock the tuning sets,
-// with nothing after it.
+// The kit is eighteen persistent objects, one for each piece: a kick, two
+// snares, four toms, a hi-hat, two rides, three crashes, two chinas, a
+// splash, an accent bell cymbal and a cowbell. A note is a stroke: it puts
+// energy into its piece over a few hundred milliseconds at most and is
+// gone, and the piece goes on ringing by itself. So a second stroke adds to
+// a drum that is still sounding, a closing hi-hat damps what is already
+// there, a hand on a cymbal chokes it, and the work each sample depends on
+// how many pieces ring, never on how many notes were played.
 //
-// So a Drumlin voice makes its sound's recording a sample at a time, at the
-// DAC's clock (the recipe's clock at Tune 0, raised or lowered by Tune):
-// the modes and the bands, each sample rounded to the DAC's 8-bit companded
-// steps and held until the next, with polyBLEP steps at twice the session's
-// rate. The analog parts after the DAC run in real time: the filter, the
-// coupling to the output and the VCA. A recording stops where its EPROM
-// ended; it starts with what was on the tape before the hit, the lead-in
-// that makes the classic kit sit a little behind the beat. Each voice's
-// output is brought down to the session's rate once.
+// A piece is two things. Its modes are the partials that ring true: a
+// drumhead's and shell's, a ride's low plate modes, a bell's. Each is a
+// complex phasor z <- z r e^(jw) + stroke, a rotation and a decay in one
+// multiply. A drum's pitch falls after the stroke and its ring is damped
+// harder at first, the more so the harder it was struck. Its bands are
+// everything that is noise: the stick's or beater's contact, a snare's
+// wires, and the hundreds of dense modes of a cymbal, which measured are
+// noise with an envelope of its own in each band. A band is noise through a
+// two-pole filter, its level the sum of a fast and a slow decaying part
+// that strokes add to, each channel with its own noise. A stroke delivers a
+// band's energy through a raised-cosine swell whose length is the band's
+// bloom: none for a ride's ping, a few hundred milliseconds for the top of
+// a crash. The noise passes a high-pass under its lowest band, where the
+// modes are, and a lid over its top: a four-pole low-pass that each stroke
+// throws open and that closes after it, as a plate's highest partials are
+// the first to die. A drum's stroke also pushes the air itself: one short
+// cycle, the thud before any mode has turned once.
+//
+// Velocity picks the stroke's tone between the measured dynamic layers
+// (contact time, brightness, bend, bloom, the wires' delay) and, apart from
+// it, its level. Every stroke also varies a little, as a drummer's do: the
+// deviations come from a hash of the piece and its stroke count, so a
+// render is the same every time.
+//
+// After the pieces: their places on the stage (level differences as a
+// coincident pair hears drums, uncorrelated channels with a time offset for
+// the cymbals), the room (four early reflections, which carry what is above
+// the drums' fundamentals, and an eight-line feedback network), and on the
+// main output a tilt, a transient lift and a bus compressor. Everything runs
+// at the session's rate with no latency.
 
-constexpr int kModes = 16;   // a recipe's resonant modes
-constexpr int kBands = 16;   // its bands of noise
-constexpr int kLoop = 4096;  // a looping EPROM's samples (the classic hi-hat)
-constexpr int kWarm = 4096;  // a loop's recording made before what is kept
-constexpr int kSeam = 512;   // ... and its end crossfaded into its start over
-constexpr int kModels = 32;  // sounds with a recipe
-constexpr int kLoops = 2;    // looping recordings there is room for
-constexpr int kVoices = 32;
-constexpr int kPads = 16;
-constexpr int kBuses = 9;          // the main output and Out 1 to Out 8
-constexpr double kChokeMs = 10.0;  // a choked voice's fade
-constexpr double kEndMs = 5.0;     // a voice's fade once its EPROM has run out
-constexpr int kFactor = 2;         // the voices' oversampling
-constexpr int kTick = 16;          // samples between the analog parts' updates
-constexpr int kBendTick = 8;       // EPROM samples between the modes' bend updates
+constexpr int kObjects = 18;  // the kit's pieces
+constexpr int kModes = 14;    // a piece's true partials
+constexpr int kBands = 22;    // its bands of noise
+constexpr int kParts = 3;     // band groups: low, mid and high
+constexpr int kLayers = 4;    // dynamic layers of an articulation
+constexpr int kRecipes = 35;  // articulations
+constexpr int kSteps = 9;     // the hi-hat's measured positions, closed to open
+constexpr int kHits = 32;     // strokes delivering at once
+constexpr int kMaxTick = 64;  // frames between control updates at 192 kHz
+constexpr int kDrums = 7;     // the pieces with heads: they drive each other
+constexpr int kFamilies = 7;
+constexpr int kLevels = 9;  // the level parameters
+constexpr int kOuts = 7;    // the output groups
+constexpr int kBuses = 9;   // the main output and Out 1 to Out 8
+constexpr int kLines = 8;   // the room's feedback lines
+constexpr int kTaps = 4;    // its early reflections
+
+constexpr double kFloor = 1e-8;  // an envelope below this is silence
+constexpr double kQuiet = 3e-6;  // a band or a mode below this (-110 dB) is put to rest
+// A stroke's level at Output 0 dB, set through the built plugin: a
+// full-strength snare stroke peaks near -8.5 dBFS, a hard groove near -6
+// and every piece struck at once under -2.
+constexpr double kOutDb = -7.0;
+constexpr int kSeed = 20261;
+
+// The pieces.
+constexpr int kKick = 0;
+constexpr int kSnare1 = 1;
+constexpr int kSnare2 = 2;
+constexpr int kTomFloor = 3;
+constexpr int kTomLow = 4;
+constexpr int kTomMid = 5;
+constexpr int kTomHigh = 6;
+constexpr int kHat = 7;
+constexpr int kRide1 = 8;
+constexpr int kRide2 = 9;
+constexpr int kCrash1 = 10;
+constexpr int kCrash2 = 11;
+constexpr int kCrash3 = 12;
+constexpr int kChina1 = 13;
+constexpr int kChina2 = 14;
+constexpr int kSplash = 15;
+constexpr int kBell = 16;
+constexpr int kCowbell = 17;
+
+// The articulations.
+constexpr int rKickHard = 0;
+constexpr int rKickRound = 1;
+constexpr int rSnare1 = 2;
+constexpr int rSnare1Off = 3;
+constexpr int rSnare1Stick = 4;
+constexpr int rSnare2 = 5;
+constexpr int rSnare2Off = 6;
+constexpr int rTomFloor = 7;
+constexpr int rTomLow = 8;
+constexpr int rTomMid = 9;
+constexpr int rTomHigh = 10;
+constexpr int rHat = 11;  // nine: the hi-hat's steps
+constexpr int rHatChick = 20;
+constexpr int rHatSplash = 21;
+constexpr int rRide1 = 22;
+constexpr int rRide1Bell = 23;
+constexpr int rRide2 = 24;
+constexpr int rRide2Bell = 25;
+constexpr int rRide2Edge = 26;
+constexpr int rCrash1 = 27;
+constexpr int rCrash2 = 28;
+constexpr int rCrash3 = 29;
+constexpr int rChina1 = 30;
+constexpr int rChina2 = 31;
+constexpr int rSplash = 32;
+constexpr int rBell = 33;
+constexpr int rCowbell = 34;
 
 // --- small pieces ------------------------------------------------------------------------
 
-// A value from -1 to 1 for each whole number n and seed, the same everywhere.
-double scatter(int n, int seed) {
-    int h = n * 374761393 + seed * 668265263;
+int hashOf(int a, int b, int c) {
+    int h = a * 374761393 + b * 668265263 + c * 1274126177;
     h = (h ^ (h >> 13)) * 1274126177;
     h = h ^ (h >> 16);
-    return (h & 0xFFFFFF) / 8388608.0 - 1.0;
+    return h;
 }
 
-double fastTanh(double x) {
-    if (x > 4.97) return 1.0;
-    if (x < -4.97) return -1.0;
-    const double x2 = x * x;
-    return x * (27.0 + x2) / (27.0 + 9.0 * x2);
+// A value from -1 to 1 for three whole numbers, the same everywhere.
+double scatter(int a, int b, int c) { return (hashOf(a, b, c) & 0xFFFFFF) / 8388608.0 - 1.0; }
+
+// ... and one spread like a bell curve, of standard deviation 1.
+double deviate(int a, int b, int c) {
+    return scatter(a, b, c) + scatter(a, b, c + 7919) + scatter(a, b, c + 104729);
 }
 
-// e^(-1/n): what something falling with time constant n (in samples) keeps
-// each sample; 0 for no time at all.
-double fallPer(double n) { return n > 0.0 ? exp(-1.0 / n) : 0.0; }
+// A constant-power pan (-100 left .. 100 right) as the two channels' gains,
+// the centre leaving both as they are.
+double panLeft(double pan) { return 1.41421356237 * cos((pan * 0.01 + 1.0) * 0.25 * pi); }
+double panRight(double pan) { return 1.41421356237 * sin((pan * 0.01 + 1.0) * 0.25 * pi); }
 
-// The classic kit's DAC, an AM6070: mu-255 companding, a sign, a chord of eight
-// and a step of sixteen. x is in full scale (-1 .. 1); it comes back as the
-// level the DAC makes for the code x rounds to.
-double companded(double x) {
-    const double b = min(abs(x), 1.0) * 8158.0 + 33.0;
-    const int chord = clamp(floorToInt(log2(b)) - 5, 0, 7);
-    const double unit = exp2(chord);
-    const int step = clamp(floorToInt(b / (2.0 * unit)) - 16, 0, 15);
-    const double m = ((2.0 * step + 33.0) * unit - 33.0) / 8158.0;
-    return x < 0.0 ? -m : m;
+// Where a frequency lies between dull (-1, 125 Hz) and bright (1, 8 kHz).
+double tiltAt(double hz) { return clamp(log2(max(hz, 1.0) / 1000.0) / 3.0, -1.0, 1.0); }
+
+// The level a velocity (1 .. 127) plays at, in dB under the hardest: `track`
+// is the share that follows velocity squared, the rest a floor.
+double levelLaw(double track, double vel) {
+    const double v = vel / 127.0;
+    return gainToDb(max(1.0 - track + track * v * v, 1e-6));
 }
 
-// A sample through a recipe's DAC: the AM6070 above when `steps` is 0, or
-// else a linear one with `steps` levels each side of zero (2^(bits - 1)).
-double converted(double x, double steps) {
-    if (steps <= 0.0) return companded(x);
-    const double v = clamp(x, -1.0, 1.0) * steps;
-    return clamp(roundToInt(v), -toInt(steps), toInt(steps) - 1) / steps;
+// Untouched below -1 dBFS, then bent smoothly toward full scale.
+double safety(double x) {
+    const double t = 0.891250938;
+    const double a = abs(x);
+    if (a <= t) return x;
+    const double u = (a - t) / (1.0 - t);
+    const double s = u > 4.97 ? 1.0 : u * (27.0 + u * u) / (27.0 + 9.0 * u * u);
+    const double y = t + (1.0 - t) * s;
+    return x < 0.0 ? -y : y;
 }
 
-// A DAC's levels each side of zero for `bits` (0: the AM6070's mu-law).
-double levelsOf(int bits) { return bits > 0 ? exp2(bits - 1) : 0.0; }
+// --- the kit's description -----------------------------------------------------------------
 
-// --- the recording: what a sound's EPROM holds -------------------------------------------
-//
-// Frequencies and times are as they were at Tune 0, in Hz and ms; a voice
-// turns them into EPROM samples, which Tune does not change: it only plays
-// the samples faster or slower.
-
-// A resonant mode: a damped sine in two parts, each falling at its own rate
-// (a drum's first ring and what it settles into).
-struct Mode {
-    double hz = 0.0;
-    double gain = 0.0;   // at the hit
-    double fast = 1.0;   // ms to 1/e of its first part
-    double slow = 1.0;   // ... and of its second
-    double split = 0.0;  // its gain's share in the second
-    double phase = 0.0;  // radians at the hit
+// One dynamic layer of an articulation: the stroke at one strength.
+struct Layer {
+    double vel = 100.0;               // the velocity it was measured at (1 .. 127)
+    double level = 0.0;               // dB that bring its stroke to full scale
+    double volume = 0.0;              // dB: its place in the kit's mix
+    double contact = 1.0;             // ms the stick or beater stays on
+    double bend = 0.0;                // semitones the pitch starts above its rest
+    double bendMs = 40.0;             // ... and how fast it settles
+    double damp = 0.0;                // the extra damping at the stroke, 1/s
+    double dampMs = 50.0;             // ... and how fast it lets go
+    double thump = -120.0;            // dB of the stroke's own push on the air
+    double thumpMs = 4.0;             // ... and how long it lasts
+    Array<double, kParts> bloomFast;  // ms each group's fast part takes to arrive
+    Array<double, kParts> bloomSlow;  // ... and its slow part
+    Array<double, kModes> mode;       // dB into each mode
+    Array<double, kBands> fast;       // dB into each band's fast part
+    Array<double, kBands> slow;       // ... and its slow part
 };
 
-// A band of noise: white noise through a filter, rising and then falling.
-struct Band {
-    int shape = 0;  // 0 band pass, 1 low pass, 2 high pass
-    double hz = 1000.0;
-    double q = 0.7;
-    double gain = 0.0;
-    double delay = 0.0;   // ms after the hit; before it when negative (the lead-in)
-    double attack = 0.0;  // ms: its rise
-    double fast = 1.0;
-    double slow = 1.0;
-    double split = 0.0;
-};
-
+// An articulation: a way of striking one piece.
 struct Recipe {
-    double clock = 20000.0;  // Hz: the DAC's clock at Tune 0
-    double length = 200.0;   // ms of EPROM: the recording stops there
-    double start = 0.0;      // ms into it where the hit is
-    double drive = 1.0;      // the recording into the DAC (1: full scale)
-    int bits = 0;         // the DAC: 0 the classic kit's 8-bit mu-law, else linear, this many bits
-    double strike = 0.0;  // ms: the modes' rise
-    double bend = 0.0;    // semitones the modes start above their pitch
-    double bendMs = 1.0;  // ... falling back with this time constant
+    int object = 0;
+    int layers = 0;
+    int wires = 0;         // 1: the stroke has the snare's wires on
+    double track = 0.955;  // the share of its level that follows velocity
+    Array<Layer, kLayers> layer;
+};
+
+// A piece.
+struct Model {
     int modes = 0;
-    Array<Mode, kModes> mode;
     int bands = 0;
-    Array<Band, kBands> band;
-    int bursts = 0;            // a clap: band 0 struck this many times more
-    double burstMs = 10.0;     // ... this far apart
-    double burstGain = 1.0;    // ... each struck this much as hard as the one before
-    double burstJitter = 0.0;  // ... their spacing this uneven (0 .. 1)
-    int loop = -1;             // which loop it plays (the hi-hat), -1 none
-    double gate = 0.0;         // ms after the hit where the recording was cut short, 0 never
-    double gateMs = 1.0;       // ... falling away from there with this time constant
-    // After the DAC, in real time whatever the Tune.
-    double level = 0.0;    // dB
-    double vcfOpen = 0.0;  // Hz: the low-pass filter at the hit, 0 for none
-    double vcfShut = 0.0;  // Hz: where it closes to
-    double vcfMs = 1.0;    // ... with this time constant
-    double hpf = 10.0;     // Hz: the output's coupling
-    double hold = 0.0;     // ms: the VCA held open before it decays
-    double decay = 0.0;    // ms: its time constant as the machine set it; 0 open
-    double accent = 0.0;   // dB: the VCA's accent, which hard hits reach
+    Array<double, kModes> hz;     // each mode's frequency
+    Array<double, kModes> ms;     // its ring, the time to fall to 1/e
+    Array<double, kModes> phase;  // its phase at the stroke, radians
+    Array<double, kModes> wire;   // the damping a snare's wires add, 1/s
+    Array<double, kModes> side;   // its sign and share in the right channel
+    Array<double, kModes> glide;  // its share of the pitch bend
+    Array<double, kModes> early;  // its share of the stroke's extra damping
+    Array<double, kBands> bandHz;
+    Array<double, kBands> bandQ;
+    Array<double, kBands> fastMs;   // each band's fast decay
+    Array<double, kBands> slowMs;   // ... and its slow one
+    Array<int, kBands> part;        // the group it belongs to
+    double hp = 0.0;                // Hz: the noise's high-pass (0: none)
+    double lidHz = 0.0;             // Hz: where the noise's top settles after a stroke (0: no lid)
+    double lidMs = 300.0;           // ... and how fast it closes to there
+    double pan = 0.0;               // percent: where it stands
+    Array<double, kParts> ildFast;  // dB left over right of each group's fast part, past the pan
+    Array<double, kParts> ildSlow;  // ... and of its slow part
+    Array<double, kParts> common;   // the share of noise both channels have, signed
+    double offsetMs = 0.0;          // the left channel hears it this much sooner
+    double offsetSpread = 0.0;      // ... give or take, stroke to stroke
+    double shimmer = 0.0;           // dB the bands' levels wander
+    double shimmerHz = 4.0;         // ... and how fast
+    Array<double, kParts> choke;    // dB/s a hand on it damps each group
+    double chokeMs = 80.0;          // the time the hand takes to bite
+    double grab = -60.0;            // dB: the hand's own sound
 };
 
-// --- a voice ------------------------------------------------------------------------------
-
-struct Voice {
-    int model = -1;
-    bool sounding = false;
-    // The DAC.
-    double step = 0.0;   // EPROM samples per (oversampled) sample
-    double phase = 0.0;  // through the EPROM sample held
-    int at = 0;          // the EPROM sample held
-    int end = 0;         // where the EPROM ends
-    int from = 0;        // a loop's sample at the hit
-    double drive = 1.0;
-    double steps = 0.0;  // the DAC's levels each side of zero (0: mu-law)
-    double held = 0.0;   // the DAC's output
-    double late = 0.0;   // the sample before, still taking its polyBLEP
-    bool ended = false;
-    int rng = 1;   // the noise
-    int seed = 0;  // the hit's: its noise and a clap's spacing
-    // The modes: a turning phasor each, and its two falling parts.
-    Array<double, kModes> re, im;  // the phasor
-    Array<double, kModes> cw, sw;  // its turn per EPROM sample now
-    Array<double, kModes> w;       // radians per EPROM sample at its pitch
-    Array<double, kModes> ef, es;  // the fast and slow parts
-    Array<double, kModes> df, ds;
-    int hitAt = 0;
-    double bendNow = 0.0;  // the bend, as a fraction of the pitch
-    double bendFall = 0.0;
-    double rise = 0.0;  // the strike: what is left to rise
-    double riseFall = 0.0;
-    int gateAt = 0;  // where the recording's cut begins (EPROM samples), 0 none
-    double gateGain = 1.0;
-    double gateFall = 1.0;
-    // The bands: their filters and envelopes.
-    Array<double, kBands> b0, b1, b2, a1, a2, z1, z2;
-    Array<double, kBands> bf, bs, br, bdf, bds, bdr;
-    Array<int, kBands> bandAt;
-    double burstAt = 0.0;  // the next burst, EPROM samples
-    double burstAmp = 0.0;
-    int burstLeft = 0;
-    int burstN = 0;
-    // After the DAC.
-    Array<double, 4> lp;  // the filter's four poles
-    double lpG = 1.0;
-    double cut = 0.0;  // its corner now, as the log of Hz
-    double cutTo = 0.0;
-    double cutFall = 0.0;
-    bool filtered = false;
-    double hp = 0.0;  // the coupling's state
-    double hpA = 0.0;
-    double vca = 1.0;
-    double vcaFall = 1.0;
-    int holdLeft = 0;
-    double gain = 1.0;  // level and velocity
-    double fade = 1.0;  // a choked voice's way out
-    double fadeStep = 0.0;
-    int tickLeft = 0;
-    double last = 0.0;
+// Everything fitted.
+struct Kit {
+    Array<Model, kObjects> model;
+    Array<Recipe, kRecipes> recipe;
+    Array<double, kSteps * kBands> hatFast;  // the hi-hat's band decays at each step, ms
+    Array<double, kSteps * kBands> hatSlow;
+    Array<double, kSteps> hatModeMs;       // the longest its plate modes ring at each step
+    Array<double, kDrums * kDrums> symDb;  // dB of drum a's stroke that drum b's modes take
+    Array<double, kDrums * 2> wireSymDb;   // ... and that each snare's wires take
+    Array<double, kFamilies> humanLevel;   // dB: a stroke's deviations, by family
+    Array<double, kFamilies> humanHit;     // dB: its hit's brightness
+    Array<double, kFamilies> humanBody;    // dB: its body's brightness
+    Array<double, kFamilies> humanBands;   // dB: each band
+    Array<double, kFamilies> humanDecay;   // a fraction
+    Array<double, kFamilies> humanPitch;   // cents
+    Array<double, kFamilies> humanPlace;   // dB between the channels
+    Array<double, kTaps> tapMs;            // the room's early reflections
+    Array<double, kTaps> tapDb;
+    double roomLow = 0.30;    // its decay to -60 dB at 125 Hz, s
+    double roomHigh = 0.12;   // ... and at 8 kHz
+    double roomWet = -14.0;   // dB: the late field's level
+    double roomCut = 9000.0;  // Hz: what reaches the room is below this
+    double roomFloor = 0.0;   // Hz: what its early reflections carry is above this (0: all)
 };
 
-// Uniform white noise, -1 .. 1, from the voice's own generator.
-double white(Voice& s) {
-    s.rng = s.rng * 1664525 + 1013904223;
-    return ((s.rng >> 8) & 0xFFFFFF) / 8388608.0 - 1.0;
+// The settings the audio code reads, in the units it uses.
+struct Controls {
+    double kickTune = 0.0;
+    double kickDecay = 1.0;
+    double kickBeater = 0.5;
+    double kickPan = 0.0;
+    double snareTune = 0.0;
+    double snareDecay = 1.0;
+    double snareWires = 1.0;
+    double wireTension = 0.5;
+    double snare2Tune = 0.0;
+    double snare2Wires = 1.0;
+    double snarePan = -3.0;
+    double tomsTune = 0.0;
+    double tomsSpread = 1.0;
+    double tomsDecay = 1.0;
+    double tomsBend = 1.0;
+    double tomsWidth = 1.0;
+    double hatTune = 0.0;
+    double hatDecay = 1.0;
+    double hatHalf = 0.45;
+    double hatTight = 0.5;
+    double hatPan = -23.0;
+    double rideTune = 0.0;
+    double rideDecay = 1.0;
+    double rideBell = 0.0;
+    double rideWash = 1.0;
+    double ridePan = 0.0;
+    double crashTune = 0.0;
+    double crashDecay = 1.0;
+    double crashBloom = 1.0;
+    double crashWidth = 1.0;
+    double percTune = 0.0;
+    double percDecay = 1.0;
+    double percPan = 10.0;
+    double humanize = 1.0;
+    double dynamics = 1.0;
+    double stick = 0.5;
+    double sympathetic = 1.0;
+};
+
+// Which family a piece varies as (kick, snare, tom, hat, ride, crash, perc),
+// which level it follows and which output group it is in.
+int familyOf(int o) {
+    if (o == kKick) return 0;
+    if (o <= kSnare2) return 1;
+    if (o <= kTomHigh) return 2;
+    if (o == kHat) return 3;
+    if (o <= kRide2) return 4;
+    if (o <= kSplash) return 5;
+    return 6;
 }
 
-// Band b's filter, at its frequency in EPROM samples (the RBJ cookbook's).
-void design(Voice& s, int b, const Band& d, double clock) {
-    const double hz = clamp(d.hz, 10.0, clock * 0.49);
-    const double w0 = twoPi * hz / clock;
-    const double c = cos(w0);
-    const double alpha = sin(w0) / (2.0 * max(d.q, 0.05));
-    const double a0 = 1.0 + alpha;
-    if (d.shape == 1) {
-        s.b0[b] = (1.0 - c) * 0.5 / a0;
-        s.b1[b] = (1.0 - c) / a0;
-        s.b2[b] = s.b0[b];
-    } else if (d.shape == 2) {
-        s.b0[b] = (1.0 + c) * 0.5 / a0;
-        s.b1[b] = -(1.0 + c) / a0;
-        s.b2[b] = s.b0[b];
-    } else {
-        s.b0[b] = alpha / a0;
-        s.b1[b] = 0.0;
-        s.b2[b] = -alpha / a0;
-    }
-    s.a1[b] = -2.0 * c / a0;
-    s.a2[b] = (1.0 - alpha) / a0;
+int levelOf(int o) {
+    if (o == kKick) return 0;
+    if (o == kSnare1) return 1;
+    if (o == kSnare2) return 2;
+    if (o <= kTomHigh) return 3;
+    if (o == kHat) return 4;
+    if (o <= kRide2) return 5;
+    if (o == kChina1 || o == kChina2) return 7;
+    if (o <= kSplash) return 6;
+    return 8;
 }
 
-// The modes' turns per EPROM sample with the bend as it is now.
-void bendModes(Voice& s, const Recipe& r) {
-    const double f = 1.0 + s.bendNow;
-    for (int j = 0; j < r.modes; ++j) {
-        s.cw[j] = cos(s.w[j] * f);
-        s.sw[j] = sin(s.w[j] * f);
-    }
+int groupOf(int o) {
+    if (o == kKick) return 0;
+    if (o <= kSnare2) return 1;
+    if (o <= kTomHigh) return 2;
+    if (o == kHat) return 3;
+    if (o <= kRide2) return 4;
+    if (o <= kSplash) return 5;
+    return 6;
 }
 
-// A hit on voice s of recipe r: everything back to its start. `seed` picks
-// the noise, `vary` (0 .. 1) how far this hit strays from the recipe, and
-// `pick` is the hit's own number for that; `stretch` scales how long it
-// rings (its decays, its cut and where its EPROM ends; not its attack).
-void strike(Voice& s, const Recipe& r, int model, int seed, double vary, int pick, double stretch) {
-    s.model = model;
-    s.sounding = true;
-    s.ended = false;
-    s.phase = 0.0;
-    s.at = 0;
-    s.held = 0.0;
-    s.late = 0.0;
-    s.seed = seed;
-    s.rng = seed * 747796405 + 1013904223;
-    const double perMs = r.clock * 0.001;  // EPROM samples per ms at Tune 0
-    const double ring = perMs * stretch;   // EPROM samples per ms of decay
-    s.fade = 1.0;
-    s.fadeStep = 0.0;
-    s.end = r.loop >= 0 ? kLoop : max(1, roundToInt(r.start * perMs + (r.length - r.start) * ring));
-    s.from = r.loop >= 0 ? wrap(toInt((scatter(pick, 7919) + 1.0) * 0.5 * kLoop), kLoop) : 0;
-    s.drive = r.drive;
-    s.steps = levelsOf(r.bits);
-    s.hitAt = max(0, roundToInt(r.start * perMs));
-    // How this hit strays: its pitch and each mode's and band's gain.
-    const double spread = vary * (scatter(pick * 5, seed) * 0.15);
-    const double pitch = exp2(spread / 12.0);
-    for (int j = 0; j < r.modes; ++j) {
-        const Mode& m = r.mode[j];
-        const double g = m.gain * dbToGain(vary * 1.5 * scatter(pick * 5 + 1, seed + j));
-        s.w[j] = twoPi * m.hz * pitch / r.clock;
-        s.re[j] = cos(m.phase);
-        s.im[j] = sin(m.phase);
-        s.ef[j] = g * (1.0 - m.split);
-        s.es[j] = g * m.split;
-        s.df[j] = fallPer(m.fast * ring);
-        s.ds[j] = fallPer(m.slow * ring);
-    }
-    s.bendNow = r.bend > 0.0 ? exp2(r.bend / 12.0) - 1.0 : 0.0;
-    s.bendFall = fallPer(r.bendMs * perMs / kBendTick);
-    bendModes(s, r);
-    s.rise = r.strike > 0.0 ? 1.0 : 0.0;
-    s.riseFall = fallPer(r.strike * perMs);
-    s.gateAt = r.gate > 0.0 ? s.hitAt + roundToInt(r.gate * ring) : 0;
-    s.gateGain = 1.0;
-    s.gateFall = fallPer(r.gateMs * ring);
-    for (int b = 0; b < r.bands; ++b) {
-        const Band& d = r.band[b];
-        design(s, b, d, r.clock);
-        s.z1[b] = 0.0;
-        s.z2[b] = 0.0;
-        const double g = d.gain * dbToGain(vary * 1.5 * scatter(pick * 5 + 2, seed + b));
-        s.bf[b] = g * (1.0 - d.split);
-        s.bs[b] = g * d.split;
-        s.br[b] = d.attack > 0.0 ? 1.0 : 0.0;
-        s.bdf[b] = fallPer(d.fast * ring);
-        s.bds[b] = fallPer(d.slow * ring);
-        s.bdr[b] = fallPer(d.attack * perMs);
-        s.bandAt[b] = max(0, s.hitAt + roundToInt(d.delay * perMs));
-    }
-    s.burstLeft = r.bands > 0 ? r.bursts : 0;
-    s.burstN = 0;
-    s.burstAmp = 1.0;
-    s.burstAt = s.bandAt[0] + r.burstMs * perMs;
-}
+// --- the kit's state -----------------------------------------------------------------------
 
-// The recording's next EPROM sample, before the DAC.
-double record(Voice& s, const Recipe& r) {
-    const int k = s.at;
-    double y = 0.0;
-    if (k >= s.hitAt && r.modes > 0) {
-        if ((k - s.hitAt) % kBendTick == 0 && s.bendNow != 0.0) {
-            bendModes(s, r);
-            s.bendNow *= s.bendFall;
-            if (s.bendNow < 1e-6) s.bendNow = 0.0;
+// The two channels at one frame.
+struct Frame {
+    double l = 0.0;
+    double r = 0.0;
+};
+
+// What the strokes put into a mode at one frame.
+struct Drive {
+    double re = 0.0;
+    double im = 0.0;
+};
+
+// A piece as it rings.
+struct Obj {
+    bool ringing = false;
+    bool held = false;     // a stroke is still delivering into it
+    bool excited = false;  // the stroke buffers hold something
+    bool dirty = true;     // the bands' decays need working out
+    int strokes = 0;       // how many it has had: its variations' number
+    double tune = 0.0;     // its pitch against the measured one (a ratio; 0: not set)
+    double decay = 1.0;    // its ring against the measured one
+    double panL = 1.0;
+    double panR = 1.0;
+    // The modes: state, step, the step at rest, the angle a sample, decay, gains.
+    Array<double, kModes> zr;
+    Array<double, kModes> zi;
+    Array<double, kModes> cr;
+    Array<double, kModes> ci;
+    Array<double, kModes> br;
+    Array<double, kModes> bi;
+    Array<double, kModes> angle;
+    Array<double, kModes> rate;
+    Array<double, kModes> er;  // a stroke's direction, from the mode's phase
+    Array<double, kModes> ei;
+    Array<double, kModes> gl;
+    Array<double, kModes> gr;
+    Array<int, kModes> modeOn;
+    Array<int, kModes> modeLive;               // it rings above the rest level, or was just struck
+    Array<Array<Drive, kMaxTick>, kModes> ex;  // the strokes into each mode, this tick
+    Array<double, kMaxTick> push;              // the strokes' own push on the air, this tick
+    Array<double, 2> symr;  // what other drums' strokes put into its lowest modes
+    double bend = 0.0;      // semitones above rest, now
+    double bendKeep = 0.0;  // what a tick keeps of it
+    double pitchOff = 0.0;  // semitones off rest for this stroke (humanize)
+    double decayOff = 1.0;  // mode ring scale for this stroke (humanize)
+    double damp = 0.0;      // the stroke's extra damping, now
+    double dampKeep = 0.0;
+    double extra = 0.0;  // damping from a closed pedal or a hand, 1/s
+    double wires = 0.0;  // how far the snare's wires are on, 0 .. 1
+    double wiresTo = 0.0;
+    double energy = 0.0;
+    // The bands, two channels each: the fast and slow parts, the level now,
+    // its step a sample and where it is going, the filter's state, the shimmer.
+    Array<double, kBands * 2> fast;
+    Array<double, kBands * 2> slow;
+    Array<double, kBands * 2> env;
+    Array<double, kBands * 2> envTo;
+    Array<double, kBands * 2> slope;
+    Array<double, kBands * 2> s1;
+    Array<double, kBands * 2> s2;
+    Array<double, kBands * 2> shim;
+    Array<double, kBands * 2> shimTo;
+    Array<double, kBands> b0;
+    Array<double, kBands> a1;
+    Array<double, kBands> a2;
+    Array<double, kBands> keepFast;
+    Array<double, kBands> keepSlow;
+    Array<int, kBands> bandOn;
+    Array<int, kBands> live;
+    int shimCount = 0;
+    int shimTurn = 0;
+    double shimDepth = 0.0;  // how far the levels wander, as a share
+    int shimPeriod = 1;      // ticks between the wander's turns
+    double shimChase = 0.0;  // how much of the way to its new place a tick goes
+    // The noise's high-pass, and the noise.
+    bool hpOn = false;
+    bool hpRun = false;
+    // The noise's lid: a four-pole low-pass that every stroke opens and
+    // that closes after it, as a plate's highest partials die first.
+    bool lidOn = false;
+    bool lidRun = false;
+    double lid = 0.0;         // how far it is open, 0 .. 1
+    double lidKeep = 0.0;     // what a tick keeps of that
+    double lidTop = 20000.0;  // Hz: where it is when wide open
+    double lidSpan = 0.0;     // the logarithm of that over where it rests
+    bool lidSettled = false;  // it is closed and `lc` is its filter at rest
+    Array<double, 6> lc;      // b0, a1, a2 of its two sections
+    Array<double, 8> ls;      // their states, left then right
+    double hb = 1.0;
+    double ha1 = 0.0;
+    double ha2 = 0.0;
+    Array<double, 4> hs;
+    Array<int, kBands * 2> noise;    // each band's and channel's own noise
+    double scale = 1.0;              // ... and its level
+    Array<double, kParts> mixSame;   // a group's channels into themselves
+    Array<double, kParts> mixCross;  // ... and into each other: their correlation
+    // A hi-hat's pedal and a hand on a cymbal.
+    double open = 0.0;
+    double openTo = 0.0;
+    bool follow = false;  // the pedal follows Half Open
+    double choke = 0.0;
+    double chokeTo = 0.0;
+    double grabbed = 0.0;  // a hand's sound, waiting for the next tick
+    double level = 0.0;    // its loudest lately, for the editor
+};
+
+// A stroke on its way into a piece.
+struct Hit {
+    bool active = false;
+    int object = 0;
+    int age = 0;   // ticks since it began
+    int life = 0;  // ticks it lasts
+    bool drum = false;
+    double amp = 0.0;
+    int wires = -1;  // 1 or 0: what it does to the snare's wires (-1: nothing)
+    double bend = 0.0;
+    double bendKeep = 0.0;
+    double pitchOff = 0.0;
+    double decayOff = 1.0;
+    double damp = 0.0;
+    double dampKeep = 0.0;
+    // The contact: a raised cosine of pulseLength samples.
+    int pulseLength = 0;
+    int pulseAt = 0;
+    double pc = 1.0;
+    double ps = 0.0;
+    double pcStep = 1.0;
+    double psStep = 0.0;
+    Array<double, kModes> mr;
+    Array<double, kModes> mi;
+    // The push: one cycle under a raised cosine, pushLength samples.
+    double push = 0.0;
+    int pushLength = 0;
+    int pushAt = 0;
+    double tc = 1.0;
+    double ts = 0.0;
+    double tcStep = 1.0;
+    double tsStep = 0.0;
+    // The bands: each channel's wait, each group's swell, the amounts.
+    Array<int, 2> wait;
+    Array<int, kParts * 2> swell;         // ticks: [group * 2 + (0 fast, 1 slow)]
+    Array<double, kParts * 4> delivered;  // the share given so far, by channel
+    Array<double, kBands * 2> af;
+    Array<double, kBands * 2> as;
+};
+
+// The room: early reflections from a ring each side, then a feedback network.
+struct Tap {
+    int l = 1;  // frames back, each side
+    int r = 1;
+    double gainL = 0.0;
+    double gainR = 0.0;
+};
+
+struct Line {
+    int length = 2;
+    double gain = 0.0;
+    double cut = 0.0;    // its low-pass step
+    double state = 0.0;  // ... and its state
+    double out = 0.0;    // what it gives this frame
+};
+
+struct Room {
+    Buffer<double> early;
+    Buffer<double> lines;
+    int earlyMask = 0;
+    int earlyAt = 0;
+    int lineMask = 0;
+    int lineStride = 0;
+    int lineAt = 0;
+    bool on = false;
+    int quiet = 0;
+    Array<Tap, kTaps> tap;
+    Array<Line, kLines> line;
+    double inK = 1.0;  // the low-pass before the room
+    double inL = 0.0;
+    double inR = 0.0;
+    double lowK = 0.0;  // the low-pass that finds what the early reflections leave out
+    double lowL = 0.0;
+    double lowR = 0.0;
+    double wet = 0.0;
+    double tail = 0.0;  // its decay, s
+};
+
+struct Engine {
+    double fs = 48000.0;
+    int tick = 16;           // frames between control updates
+    int phase = 0;           // frames into the tick
+    double dt = 0.0;         // a tick, s
+    double noise = 1.0;      // the noise's level at this rate
+    double levelKeep = 1.0;  // what a tick keeps of a piece's level as the editor shows it
+    Array<Obj, kObjects> obj;
+    Array<Hit, kHits> hit;
+    Array<Layer, 3> scratch;
+    Array<Frame, kMaxTick> out;                  // the piece just rendered
+    Array<Array<Frame, kMaxTick>, kParts> part;  // its groups of bands, before they are mixed
+    Array<double, kMaxTick> pulse;               // a stroke's contact, this tick
+    Array<double, 2 * kBands> wireShape;  // what other drums' strokes put into each snare's wires
+};
+
+// Every amount silent and every share whole: the kit before its numbers.
+void blankKit(Kit& k) {
+    for (int o = 0; o < kObjects; ++o) {
+        Model& m = k.model[o];
+        m.modes = 0;
+        m.bands = 0;
+        m.side.fill(1.0);
+        m.glide.fill(1.0);
+        m.early.fill(1.0);
+        m.bandQ.fill(4.0);
+        m.fastMs.fill(20.0);
+        m.slowMs.fill(200.0);
+        m.ms.fill(100.0);
+    }
+    for (int i = 0; i < kRecipes; ++i) {
+        Recipe& r = k.recipe[i];
+        r.layers = 0;
+        for (int n = 0; n < kLayers; ++n) {
+            r.layer[n].mode.fill(-120.0);
+            r.layer[n].fast.fill(-120.0);
+            r.layer[n].slow.fill(-120.0);
         }
-        double m = 0.0;
-        for (int j = 0; j < r.modes; ++j) {
-            const double re = s.re[j] * s.cw[j] - s.im[j] * s.sw[j];
-            const double im = s.re[j] * s.sw[j] + s.im[j] * s.cw[j];
-            s.re[j] = re;
-            s.im[j] = im;
-            m += im * (s.ef[j] + s.es[j]);
-            s.ef[j] *= s.df[j];
-            s.es[j] *= s.ds[j];
-        }
-        y += m * (1.0 - s.rise);
-        s.rise *= s.riseFall;
     }
-    if (r.bands > 0) {
-        if (s.burstLeft > 0 && k >= s.burstAt) {
-            // The clap's next hand: band 0 struck again.
-            const Band& d = r.band[0];
-            s.burstAmp *= r.burstGain;
-            s.bf[0] += d.gain * s.burstAmp * (1.0 - d.split);
-            s.bs[0] += d.gain * s.burstAmp * d.split;
-            s.burstLeft -= 1;
-            s.burstN += 1;
-            const double perMs = r.clock * 0.001;
-            s.burstAt += r.burstMs * perMs * (1.0 + r.burstJitter * scatter(s.burstN, s.seed + 31));
-        }
-        const double x = white(s);
-        for (int b = 0; b < r.bands; ++b) {
-            if (k < s.bandAt[b]) continue;
-            // Transposed direct form II.
-            const double f = s.b0[b] * x + s.z1[b];
-            s.z1[b] = s.b1[b] * x - s.a1[b] * f + s.z2[b];
-            s.z2[b] = s.b2[b] * x - s.a2[b] * f;
-            y += f * (s.bf[b] + s.bs[b]) * (1.0 - s.br[b]);
-            s.bf[b] *= s.bdf[b];
-            s.bs[b] *= s.bds[b];
-            s.br[b] *= s.bdr[b];
-        }
-    }
-    if (s.gateAt > 0 && k >= s.gateAt) {
-        y *= s.gateGain;
-        s.gateGain *= s.gateFall;
-    }
-    return y;
+    k.hatFast.fill(20.0);
+    k.hatSlow.fill(200.0);
+    k.hatModeMs.fill(1000.0);
+    k.symDb.fill(-120.0);
+    k.wireSymDb.fill(-120.0);
 }
 
-// The DAC's next value: the recording's sample through its 8 bits, or a
-// loop's from its table; silence once the EPROM has run out.
-double nextValue(Voice& s, const Recipe& r, const Buffer<double>& loops) {
-    if (r.loop >= 0) {
-        const double v = loops[r.loop * kLoop + wrap(s.from + s.at, kLoop)];
-        s.at += 1;
-        return v;
-    }
-    if (s.at >= s.end) {
-        s.ended = true;
-        return 0.0;
-    }
-    const double x = record(s, r);
-    s.at += 1;
-    return converted(x * s.drive, s.steps);
+// The fitted block's words.
+void setPiece(Model& m, int modes, int bands, double hp, double pan, double offsetMs,
+              double offsetSpread, double shimmer, double shimmerHz, double chokeMs, double grab) {
+    m.modes = modes;
+    m.bands = bands;
+    m.hp = hp;
+    m.pan = pan;
+    m.offsetMs = offsetMs;
+    m.offsetSpread = offsetSpread;
+    m.shimmer = shimmer;
+    m.shimmerHz = shimmerHz;
+    m.chokeMs = chokeMs;
+    m.grab = grab;
 }
 
-// A looping recipe's recording, before the DAC, into its place in loops:
-// kept from after kWarm samples, once its narrow bands have built up, with
-// its end crossfaded into its start so that it goes round without a seam.
-void loopRecording(const Recipe& r, Buffer<double>& loops) {
-    Voice s;
-    Recipe flat = r;
-    flat.loop = -1;
-    flat.start = 0.0;
-    strike(s, flat, 0, 1, 0.0, 0, 1.0);
-    for (int k = 0; k < kWarm; ++k) {
-        record(s, flat);
-        s.at += 1;
-    }
-    const int at = r.loop * kLoop;
-    for (int k = 0; k < kLoop + kSeam; ++k) {
-        const double x = record(s, flat);
-        s.at += 1;
-        if (k < kLoop) {
-            loops[at + k] = x;
-        } else {
-            // Equal power, the two being unrelated noise.
-            const int j = k - kLoop;
-            const double t = (j + 0.5) / kSeam * pi * 0.5;
-            loops[at + j] = loops[at + j] * sin(t) + x * cos(t);
-        }
-    }
+void setLid(Model& m, double lidHz, double lidMs) {
+    m.lidHz = lidHz;
+    m.lidMs = lidMs;
 }
 
-// A looping recipe's EPROM, made once: its recording through the DAC.
-void makeLoop(const Recipe& r, Buffer<double>& loops) {
-    loopRecording(r, loops);
-    const double steps = levelsOf(r.bits);
-    for (int k = r.loop * kLoop; k < (r.loop + 1) * kLoop; ++k)
-        loops[k] = converted(loops[k] * r.drive, steps);
+void setPart(Model& m, int g, double ildFast, double ildSlow, double common, double choke) {
+    m.ildFast[g] = ildFast;
+    m.ildSlow[g] = ildSlow;
+    m.common[g] = common;
+    m.choke[g] = choke;
 }
 
-// The analog parts' settings for the next kTick samples: the filter's corner
-// as it closes.
-void settle(Voice& s, double rate) {
-    if (!s.filtered) return;
-    const double hz = exp(s.cut);
-    s.lpG = tan(pi * min(hz, rate * 0.45) / rate);
-    s.lpG = s.lpG / (1.0 + s.lpG);
-    s.cut = s.cutTo + (s.cut - s.cutTo) * s.cutFall;
+void setMode(Model& m, int j, double hz, double ms, double phase, double wire, double side,
+             double glide, double early) {
+    m.hz[j] = hz;
+    m.ms[j] = ms;
+    m.phase[j] = phase;
+    m.wire[j] = wire;
+    m.side[j] = side;
+    m.glide[j] = glide;
+    m.early[j] = early;
 }
 
-// After a strike: the analog parts at the hit, for a voice played at `speed`
-// (Tune as a ratio) at `rate` (the oversampled rate), with the VCA's decay
-// `decayMs` (0: open) and gain `gain`.
-void open(Voice& s, const Recipe& r, double speed, double rate, double decayMs, double gain) {
-    s.step = r.clock * speed / rate;
-    s.filtered = r.vcfOpen > 0.0;
-    for (int j = 0; j < 4; ++j) s.lp[j] = 0.0;
-    s.cut = log(max(r.vcfOpen, 20.0));
-    s.cutTo = log(max(r.vcfShut, 20.0));
-    s.cutFall = fallPer(r.vcfMs * 0.001 * rate / kTick);
-    s.hp = 0.0;
-    s.hpA = exp(-twoPi * max(r.hpf, 1.0) / rate);
-    s.vca = 1.0;
-    s.vcaFall = decayMs > 0.0 ? fallPer(decayMs * 0.001 * rate) : 1.0;
-    s.holdLeft = decayMs > 0.0 ? roundToInt(r.hold * 0.001 * rate) : 0;
-    s.gain = gain;
-    s.tickLeft = 0;
+void setBand(Model& m, int b, int part, double hz, double q, double fastMs, double slowMs) {
+    m.part[b] = part;
+    m.bandHz[b] = hz;
+    m.bandQ[b] = q;
+    m.fastMs[b] = fastMs;
+    m.slowMs[b] = slowMs;
 }
 
-// Voice s fades out over `ms`: cut off by another of its choke group, or
-// its EPROM run out. A fade already under way goes on as it was.
-void choke(Voice& s, double rate, double ms) {
-    if (s.fadeStep == 0.0) s.fadeStep = 1.0 / max(1.0, ms * 0.001 * rate);
+void setRecipe(Recipe& r, int object, int layers, int wires, double track) {
+    r.object = object;
+    r.layers = layers;
+    r.wires = wires;
+    r.track = track;
 }
 
-// Voice s on by n oversampled samples into out[from ..]: the DAC's steps
-// (polyBLEP, a sample late), the filter, the coupling and the VCA. It stops
-// once its recording has ended and faded out, or its VCA has closed.
-void play(Voice& s, const Recipe& r, const Buffer<double>& loops, double rate, Buffer<double>& out,
-          int from, int n) {
-    for (int i = from; i < from + n; ++i) {
-        if (s.tickLeft == 0) {
-            settle(s, rate);
-            s.tickLeft = kTick;
-        }
-        s.tickLeft -= 1;
-        double corr = 0.0;
-        s.phase += s.step;
-        while (s.phase >= 1.0) {
-            s.phase -= 1.0;
-            const double d = s.phase / s.step;  // samples since the step
-            const double v = nextValue(s, r, loops);
-            const double jump = v - s.held;
-            s.held = v;
-            s.late += jump * d * d * 0.5;
-            corr -= jump * (1.0 - d) * (1.0 - d) * 0.5;
-        }
-        double x = s.late;
-        s.late = s.held + corr;
-        if (s.filtered)
-            for (int j = 0; j < 4; ++j) {
-                const double v = (x - s.lp[j]) * s.lpG;
-                x = v + s.lp[j];
-                s.lp[j] = x + v;
-            }
-        // The coupling: a one-pole high pass.
-        const double y = x - s.hp;
-        s.hp = x - (x - s.hp) * s.hpA;
-        double a = y * s.gain * s.vca * s.fade;
-        if (s.holdLeft > 0)
-            s.holdLeft -= 1;
-        else
-            s.vca *= s.vcaFall;
-        // Past the EPROM's end (its step out is the machine's click) only
-        // the coupling's DC is left, which would take seconds to go: it
-        // fades out instead.
-        if (s.ended) choke(s, rate, kEndMs);
-        if (s.fadeStep > 0.0) s.fade = max(0.0, s.fade - s.fadeStep);
-        s.last = a;
-        out[i] += a;
-        // Done, decided sample by sample so that it ends at the same sample
-        // in any block: its VCA closed, or its fade (a choke's, or its
-        // EPROM's end) out.
-        if (s.vca < 1e-5 || (s.fadeStep > 0.0 && s.fade <= 0.0)) {
-            s.sounding = false;
-            return;
-        }
-    }
+void setLayer(Layer& l, double vel, double level, double volume, double contact, double bend,
+              double bendMs, double damp, double dampMs) {
+    l.vel = vel;
+    l.level = level;
+    l.volume = volume;
+    l.contact = contact;
+    l.bend = bend;
+    l.bendMs = bendMs;
+    l.damp = damp;
+    l.dampMs = dampMs;
 }
 
-// --- end of the engine ---------------------------------------------------------------------
+void setThump(Layer& l, double thump, double thumpMs) {
+    l.thump = thump;
+    l.thumpMs = thumpMs;
+}
 
-// --- the recipes ------------------------------------------------------------------------
+void setBloom(Layer& l, int g, double fast, double slow) {
+    l.bloomFast[g] = fast;
+    l.bloomSlow[g] = slow;
+}
+
+// --- fitted models begin -------------------------------------------------------------------
 //
-// Each sound's recipe, as plugins/drumlin/fit found it: the recording
-// (its modes, its bands and a clap's bursts), then the machine around it.
+// The kit as measured, written by drumlin-fit (plugins/drumlin/fit): every
+// number is a fitted constant or a smoothed curve's anchor.
 
-void recording(Recipe& r, double clock, double length, double start, double drive, double strike,
-               double bend, double bendMs) {
-    r.clock = clock;
-    r.length = length;
-    r.start = start;
-    r.drive = drive;
-    r.strike = strike;
-    r.bend = bend;
-    r.bendMs = bendMs;
+void fittedPiece0(Kit& k) {
+    Model& m = k.model[0];
+    setPiece(m, 14, 12, 231.0, -6.4087, 0.0, 0.0, 0.0, 3.0, 80.0, -40.0);
+    setLid(m, 13757.0, 164.45);
+    setPart(m, 0, -1.1221, -1.4547, 0.9223, 28.333);
+    setPart(m, 1, 0.39983, -0.20737, 0.78567, 50.0);
+    setPart(m, 2, -0.042402, 0.93705, 0.96245, 143.33);
+    setMode(m, 0, 41.016, 119.36, -3.0915, 0.0, 1.0, 1.0805, 0.29814);
+    setMode(m, 1, 76.172, 108.56, 0.31473, 0.0, 1.0, 0.45952, 0.50668);
+    setMode(m, 2, 108.4, 72.43, -2.2771, 0.0, 1.0, 1.105, 0.90734);
+    setMode(m, 3, 125.98, 80.603, 1.8428, 0.0, 1.0, 1.0671, 0.57901);
+    setMode(m, 4, 158.2, 188.88, 1.3684, 0.0, 1.0, 0.99969, 2.1326);
+    setMode(m, 5, 175.78, 106.76, 1.8329, 0.0, 1.0, 0.70248, 2.8774);
+    setMode(m, 6, 202.15, 164.48, -0.85305, 0.0, 1.0, 0.9589, 0.28218);
+    setMode(m, 7, 225.59, 181.23, -0.61037, 0.0, 1.0, 0.4115, 0.78079);
+    setMode(m, 8, 251.95, 302.02, 2.3836, 0.0, 1.0, 0.21852, 1.7004);
+    setMode(m, 9, 266.6, 136.11, -1.1818, 0.0, 1.0, 0.9188, 1.5572);
+    setMode(m, 10, 287.11, 98.213, -1.033, 0.0, 1.0, 0.32328, 0.94696);
+    setMode(m, 11, 313.48, 23.868, 2.8856, 0.0, 1.0, 0.5899, 1.5583);
+    setMode(m, 12, 331.06, 42.898, -2.0788, 0.0, 1.0, 0.55358, 2.0654);
+    setMode(m, 13, 375.0, 45.658, 0.76174, 0.0, 1.0, 0.36349, 2.433);
+    setBand(m, 0, 1, 420.0, 3.2199, 6.7839, 35.681);
+    setBand(m, 1, 1, 554.94, 3.2199, 2.1861, 3.3175);
+    setBand(m, 2, 1, 733.24, 3.2199, 23.813, 41.471);
+    setBand(m, 3, 1, 968.83, 3.2199, 29.232, 41.932);
+    setBand(m, 4, 1, 1280.1, 3.2199, 13.308, 33.142);
+    setBand(m, 5, 1, 1691.4, 3.2199, 12.162, 56.305);
+    setBand(m, 6, 1, 2234.8, 3.2199, 7.7717, 48.371);
+    setBand(m, 7, 1, 2952.9, 3.2199, 0.51329, 72.644);
+    setBand(m, 8, 2, 3901.6, 3.2199, 11.025, 57.644);
+    setBand(m, 9, 2, 5155.2, 3.2199, 8.6108, 63.517);
+    setBand(m, 10, 2, 6811.5, 3.2199, 2.2095, 3.5475);
+    setBand(m, 11, 2, 9000.0, 3.2199, 0.40197, 3.0004);
 }
 
-void machine(Recipe& r, double level, double vcfOpen, double vcfShut, double vcfMs, double hpf,
-             double hold, double decay, double accent) {
-    r.level = level;
-    r.vcfOpen = vcfOpen;
-    r.vcfShut = vcfShut;
-    r.vcfMs = vcfMs;
-    r.hpf = hpf;
-    r.hold = hold;
-    r.decay = decay;
-    r.accent = accent;
+void fittedStroke0(Kit& k) {
+    Recipe& r = k.recipe[0];
+    setRecipe(r, 0, 3, 0, 0.92999);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 20.0, -2.4856, -7.0, 1.9978, 4.3736, 17.567, 31.327, 5.3398);
+        setThump(l, -18.793, 3.29);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 2.5619, 120.47);
+        setBloom(l, 2, 0.0, 57.3);
+        l.mode = {-2.2569, -12.897, -34.036, -4.7236, -44.325, -35.166, -49.3,
+                  -37.128, -53.26,  -57.217, -56.815, -22.6,   -34.103, -25.432};
+        l.fast = {-108.0,  -110.09, -11.725, -12.882, -9.1373, -6.0915, -8.998, -107.91,
+                  -19.477, -22.865, -108.35, -112.13, -120.0,  -120.0,  -120.0, -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-107.68, -107.97, -42.308, -35.712, -106.07, -33.661, -31.598, -28.763,
+                  -31.156, -34.87,  -106.84, -107.09, -120.0,  -120.0,  -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 60.0, -8.1069, -7.0, 3.6796, 6.0047, 29.986, 58.22, 6.2594);
+        setThump(l, -3.279, 2.3866);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 2.3204, 102.39);
+        setBloom(l, 2, 1.3732, 102.42);
+        l.mode = {3.7426,  -6.9447, -27.909, 1.9141,  -64.573, -30.723, -34.93,
+                  -30.091, -38.657, -56.905, -32.825, -31.038, -20.123, -28.746};
+        l.fast = {-24.322, -105.69, -69.243, -24.695, -9.5103, 0.30082, 0.38176, 6.7597,
+                  -4.069,  -22.208, -71.173, -99.124, -120.0,  -120.0,  -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-33.121, -107.73, -79.203, -111.36, -31.018, -26.554, -21.709, -25.099,
+                  -27.431, -27.516, -19.512, -109.48, -120.0,  -120.0,  -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[2];
+        setLayer(l, 104.0, -6.6453, -7.0, 4.2677, 6.0877, 74.219, 67.758, 4.4291);
+        setThump(l, -2.0001, 3.1695);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 69.598);
+        setBloom(l, 2, 0.0, 56.309);
+        l.mode = {0.0096502, -15.716, -24.712, -8.7713, -70.864, -57.162, -44.492,
+                  -26.76,    -48.23,  -46.658, -48.833, -27.129, -15.044, -37.976};
+        l.fast = {-105.86, -105.44, -101.7,  -36.741, -1.9955, -4.1469, 0.86725, -82.046,
+                  -11.775, -5.0929, -81.684, -96.549, -120.0,  -120.0,  -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-50.488, -108.59, -108.14, -50.264, -27.335, -28.788, -30.982, -32.175,
+                  -25.882, -30.814, -104.33, -111.38, -120.0,  -120.0,  -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+    }
 }
 
-void cut(Recipe& r, double gate, double gateMs) {
-    r.gate = gate;
-    r.gateMs = gateMs;
+void fittedStroke1(Kit& k) {
+    Recipe& r = k.recipe[1];
+    setRecipe(r, 0, 3, 0, 0.92999);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 20.0, -2.6571, -7.0, 2.7293, 5.3406, 45.962, 36.339, 4.8702);
+        setThump(l, -10.017, 2.4358);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 4.8859, 67.447);
+        setBloom(l, 2, 1.6023, 61.471);
+        l.mode = {1.1807,  -16.007, -17.732, -10.308, -32.055, -37.609, -33.542,
+                  -21.105, -46.213, -79.988, -37.552, -7.9007, -13.551, -35.502};
+        l.fast = {-108.84, -112.66, -40.559, -12.043, -9.2184, -9.2877, -12.865, -107.6,
+                  -22.375, -44.799, -107.12, -107.64, -120.0,  -120.0,  -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-103.08, -105.13, -67.823, -36.752, -106.68, -26.664, -36.919, -34.473,
+                  -34.706, -37.538, -39.092, -108.13, -120.0,  -120.0,  -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 60.0, -5.72, -7.0, 3.3838, 5.3374, 71.176, 17.587, 14.689);
+        setThump(l, -3.9437, 2.3987);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 2.4532, 3.3568);
+        setBloom(l, 2, 3.4439, 117.68);
+        l.mode = {2.6001,  -13.839, -23.374, -3.8055, -69.764, -26.363, -31.564,
+                  -19.867, -43.67,  -75.646, -43.508, -24.238, -16.504, -34.288};
+        l.fast = {-94.373, -109.47, -106.7,  -59.382, -105.69, -0.70762, -11.349, -109.82,
+                  -12.595, -44.087, -74.113, -109.87, -120.0,  -120.0,   -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-61.954, 5.918,   -92.394, -67.482, -34.966, -31.305, -23.886, -44.587,
+                  -27.306, -38.017, -17.863, -29.627, -120.0,  -120.0,  -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[2];
+        setLayer(l, 104.0, -1.274, -7.0, 2.425, 5.5632, 76.214, 46.667, 12.302);
+        setThump(l, -20.207, 2.6016);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 3.481, 142.77);
+        setBloom(l, 2, 2.2017, 64.124);
+        l.mode = {-4.0846, -16.049, -22.947, -13.594, -56.22,  -36.584, -34.08,
+                  -33.243, -45.502, -45.716, -33.753, -9.6278, -10.187, -72.187};
+        l.fast = {-106.91, -66.268, -3.0661, -14.032, -12.993, -9.4426, -15.95, -72.033,
+                  -20.964, -16.388, -102.43, -107.86, -120.0,  -120.0,  -120.0, -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-108.01, -48.532, -24.335, -26.754, -106.29, -66.298, -37.721, -38.429,
+                  -36.15,  -40.318, -21.216, -41.32,  -120.0,  -120.0,  -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+    }
 }
 
-void claps(Recipe& r, int bursts, double ms, double gain, double jitter) {
-    r.bursts = bursts;
-    r.burstMs = ms;
-    r.burstGain = gain;
-    r.burstJitter = jitter;
+void fittedPiece1(Kit& k) {
+    Model& m = k.model[1];
+    setPiece(m, 13, 20, 150.0, -9.0259, 0.0, 0.0, 0.0, 3.0, 80.0, -40.0);
+    setLid(m, 9124.8, 126.43);
+    setPart(m, 0, 1.2966, -3.0482, 0.73233, 28.333);
+    setPart(m, 1, -1.6982, 3.8414, 0.61083, 50.0);
+    setPart(m, 2, -0.78833, 0.33278, 0.39708, 143.33);
+    setMode(m, 0, 205.08, 58.0, 1.802, 16.087, 1.0, 0.50571, 0.0038431);
+    setMode(m, 1, 237.31, 100.12, 1.7956, 47.204, 1.0, 0.61041, 1.9306);
+    setMode(m, 2, 319.34, 114.58, -1.6308, 26.917, 1.0, 0.2739, 0.91387);
+    setMode(m, 3, 410.16, 129.61, -0.95901, 13.916, 1.0, 0.58799, 2.1573);
+    setMode(m, 4, 430.66, 78.781, 1.0394, 56.904, 1.0, 0.76631, 2.5849);
+    setMode(m, 5, 480.47, 85.454, -1.9369, 33.303, 1.0, 0.42362, 1.7441);
+    setMode(m, 6, 626.95, 85.99, 0.41744, 20.329, 1.0, 0.43073, 0.38336);
+    setMode(m, 7, 785.16, 62.429, -2.3605, 26.749, 1.0, 0.28314, 2.7455);
+    setMode(m, 8, 908.2, 1313.3, -3.0387, 21.43, 1.0, 0.75384, 1.1727);
+    setMode(m, 9, 952.15, 145.57, -2.6166, 46.698, 1.0, 0.79192, 2.1007);
+    setMode(m, 10, 1054.7, 40.598, -0.81257, 82.06, 1.0, 0.42384, 0.34758);
+    setMode(m, 11, 1127.9, 125.26, 1.4567, 22.082, 1.0, 0.22564, 1.251);
+    setMode(m, 12, 1265.6, 134.29, -0.44283, 48.562, 1.0, 0.93887, 1.8046);
+    setBand(m, 0, 1, 350.0, 4.4661, 17.972, 69.669);
+    setBand(m, 1, 1, 428.0, 4.4661, 5.6553, 40.234);
+    setBand(m, 2, 1, 523.37, 4.4661, 14.785, 188.37);
+    setBand(m, 3, 1, 640.0, 4.4661, 16.517, 136.39);
+    setBand(m, 4, 1, 782.62, 4.4661, 14.379, 93.261);
+    setBand(m, 5, 1, 957.03, 4.4661, 22.918, 882.9);
+    setBand(m, 6, 1, 1170.3, 4.4661, 35.157, 118.69);
+    setBand(m, 7, 1, 1431.1, 4.4661, 42.127, 95.971);
+    setBand(m, 8, 1, 1750.0, 4.4661, 28.144, 76.753);
+    setBand(m, 9, 1, 2140.0, 4.4661, 43.479, 128.38);
+    setBand(m, 10, 1, 2616.8, 4.4661, 35.384, 80.133);
+    setBand(m, 11, 2, 3200.0, 4.4661, 5.1377, 62.336);
+    setBand(m, 12, 2, 3913.1, 4.4661, 47.92, 119.1);
+    setBand(m, 13, 2, 4785.1, 4.4661, 0.43488, 62.713);
+    setBand(m, 14, 2, 5851.5, 4.4661, 0.4, 41.354);
+    setBand(m, 15, 2, 7155.4, 4.4661, 0.83159, 81.443);
+    setBand(m, 16, 2, 8750.0, 4.4661, 2.0152, 36.307);
+    setBand(m, 17, 2, 10700.0, 4.4661, 0.4, 46.285);
+    setBand(m, 18, 2, 13084.0, 4.4661, 0.41763, 3.0903);
+    setBand(m, 19, 2, 16000.0, 4.4661, 0.40041, 3.0009);
 }
 
-void addMode(Recipe& r, double hz, double gain, double fast, double slow, double split,
-             double phase) {
-    if (r.modes >= kModes) return;
-    Mode& o = r.mode[r.modes];
-    o.hz = hz;
-    o.gain = gain;
-    o.fast = fast;
-    o.slow = slow;
-    o.split = split;
-    o.phase = phase;
-    r.modes += 1;
+void fittedStroke2(Kit& k) {
+    Recipe& r = k.recipe[2];
+    setRecipe(r, 1, 4, 1, 0.955);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 15.0, -7.1818, 0.0, 1.921, 3.0901, 6.9178, 11.413, 2.2675);
+        setThump(l, -27.12, 2.5065);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 21.048);
+        setBloom(l, 2, 2.1754, 74.464);
+        l.mode = {5.9182,  -51.887, -17.303, -84.813, -28.974, -23.368, -50.721,
+                  -15.188, -45.659, -19.289, -15.322, -20.79,  -31.571, -120.0};
+        l.fast = {-114.01, -95.28,  8.4892,  8.755,   -7.4998, -3.1895, -19.161, -4.8233,
+                  -104.09, -10.494, -101.42, -8.927,  -13.342, -92.307, -78.424, -109.11,
+                  -83.646, -112.6,  -113.54, -107.24, -120.0,  -120.0};
+        l.slow = {-1.0062, -1.5185, -16.163, -1.3573, -6.3054, -78.757, -18.337, -3.057,
+                  -9.7761, -12.163, -4.1817, -4.7872, -16.773, -4.2465, -10.494, -17.511,
+                  -16.684, -30.265, -116.98, -110.46, -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 44.0, -4.1319, 0.0, 0.49833, 3.1053, 6.3338, 97.483, 18.066);
+        setThump(l, -42.867, 2.287);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 37.315);
+        setBloom(l, 2, 0.0, 97.657);
+        l.mode = {0.74335, -37.64,  -8.5796, -48.745, -60.932, -11.976, -22.62,
+                  -18.127, -35.335, -32.409, -32.891, -47.136, -57.088, -120.0};
+        l.fast = {8.8239,  -13.283, 11.374,  4.0839,  -2.6074, -2.7669, -10.025, -5.0831,
+                  -13.836, -23.379, -20.112, -73.689, -21.074, -6.8323, -21.732, -105.45,
+                  -115.7,  -115.17, -106.78, -111.91, -120.0,  -120.0};
+        l.slow = {-10.07,  -5.5848, -16.269, -95.649, -19.576, -108.52, -24.899, -35.951,
+                  -16.108, -23.592, -16.62,  -9.8704, -24.293, -8.5511, -16.572, -21.904,
+                  -18.525, -29.049, -107.38, -106.61, -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[2];
+        setLayer(l, 80.0, -4.1728, 0.0, 0.4835, 4.6945, 4.3684, 10.017, 5.8025);
+        setThump(l, -44.296, 2.3504);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 32.317);
+        setBloom(l, 2, 5.4795, 58.113);
+        l.mode = {-0.59004, -45.625, -12.292, -60.286, -49.849, -63.308, -40.629,
+                  -30.432,  -49.392, -21.014, -41.145, -37.551, -53.417, -120.0};
+        l.fast = {7.1854,  9.8588,  5.436,   8.5232,  -11.701, -8.1213, -3.9969, -7.4954,
+                  -12.4,   -11.948, -17.489, -17.042, -12.658, -89.887, -42.153, -92.222,
+                  -98.137, -107.9,  -105.63, -106.6,  -120.0,  -120.0};
+        l.slow = {-8.0848, -1.979,  -11.214, -27.956, -17.436, -102.73, -25.747, -104.85,
+                  -15.845, -41.92,  -22.07,  -11.62,  -38.213, -9.1008, -24.758, -31.713,
+                  -18.686, -28.803, -103.45, -109.74, -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[3];
+        setLayer(l, 114.0, -6.318, 0.0, 0.48931, 4.9197, 12.136, 76.74, 2.112);
+        setThump(l, -33.291, 1.4101);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 62.73);
+        l.mode = {-1.6382, -61.205, -32.493, -74.913, -65.358, -4.8209, -35.601,
+                  -19.146, -17.208, -29.594, -45.467, -33.174, -39.633, -120.0};
+        l.fast = {13.661,  13.907,  7.2823,  6.6429,   -109.27, -4.297, -0.23478, -107.37,
+                  -92.837, -9.0551, -7.5035, -0.09906, -8.4595, 7.6659, 2.3223,   -97.384,
+                  -82.514, -119.35, -103.58, -113.6,   -120.0,  -120.0};
+        l.slow = {-3.256,  -103.7,  -5.155,  -35.366, 3.2326,  -33.483, -22.029, -105.39,
+                  -94.501, -104.99, -110.53, -13.344, -56.414, -15.878, -10.611, -99.832,
+                  -20.127, -40.652, -108.63, -112.1,  -120.0,  -120.0};
+    }
 }
 
-void addBand(Recipe& r, int shape, double hz, double q, double gain, double delay, double attack,
-             double fast, double slow, double split) {
-    if (r.bands >= kBands) return;
-    Band& o = r.band[r.bands];
-    o.shape = shape;
-    o.hz = hz;
-    o.q = q;
-    o.gain = gain;
-    o.delay = delay;
-    o.attack = attack;
-    o.fast = fast;
-    o.slow = slow;
-    o.split = split;
-    r.bands += 1;
+void fittedStroke3(Kit& k) {
+    Recipe& r = k.recipe[3];
+    setRecipe(r, 1, 2, 0, 0.955);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 20.0, -15.576, -4.0, 1.7278, 3.8047, 7.2295, 85.035, 15.235);
+        setThump(l, -15.548, 2.9382);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 0.0);
+        l.mode = {13.102,  -31.661, -19.356, -62.783, -97.587, -34.883, -25.376,
+                  -43.312, -54.961, -54.107, -39.529, -60.087, -67.822, -120.0};
+        l.fast = {-19.259, -119.27, 16.651,  17.064,  -14.891, 12.6,    -5.0389, -120.31,
+                  -110.07, -107.96, -111.0,  -111.82, -103.51, -2.1318, -104.28, -107.89,
+                  -118.05, -109.02, -109.54, -107.85, -120.0,  -120.0};
+        l.slow = {-21.499, -120.9,  -24.007, -23.28,  -18.942, -96.82,  -31.817, -104.46,
+                  -117.08, -119.09, -112.64, -104.39, -108.4,  -107.25, -104.77, -101.6,
+                  -104.64, -107.47, -108.62, -112.29, -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 84.0, -17.142, -4.0, 2.011, 5.4955, 8.3178, 74.957, 4.4759);
+        setThump(l, -33.583, 1.4346);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 0.0);
+        l.mode = {13.157,  -26.412, -18.98,  -77.768, -70.92,  -35.651, -48.421,
+                  -36.712, -56.042, -44.486, -22.856, -61.636, -53.338, -120.0};
+        l.fast = {5.9729,  -20.722, 19.846,  20.842,  -100.09, -2.1216, -5.4078, -103.29,
+                  -103.3,  -114.09, -104.94, -73.885, -114.84, -87.356, -94.552, -106.92,
+                  -102.19, -102.99, -108.08, -114.7,  -120.0,  -120.0};
+        l.slow = {-8.4874, -83.256, -16.068, -15.16,  -23.127, -106.68, -28.52,  -108.57,
+                  -107.54, -103.26, -117.3,  -108.73, -115.03, -111.68, -111.83, -101.46,
+                  -113.34, -111.95, -106.76, -98.7,   -120.0,  -120.0};
+    }
 }
 
-// --- generated by plugins/drumlin/fit: do not edit by hand -------------------------------
-void recipes(Array<Recipe, kModels>& book) {
-    Recipe none;
-    for (int m = 0; m < kModels; ++m) book[m] = none;
-    // The classic kick: Tune 0 is the bank's pitch 16.
-    recording(book[0], 22583.7, 181.4, 4.55769, 5.21748, 1.96748, 14.2827, 11.3546);
-    machine(book[0], -2.13701, 5330.89, 3135.84, 296.225, 1.02577, 0.0, 0.0, 0.0);
-    cut(book[0], 56.6474, 21.6677);
-    addMode(book[0], 51.39, 0.368424, 55.7536, 22.3318, 0.363158, -3.14073);
-    addMode(book[0], 97.6846, 0.0350227, 3.60567, 189.322, 0.698442, -0.0526417);
-    addMode(book[0], 264.855, 0.00206255, 13.5535, 5.63652, 0.513838, -1.74221);
-    addBand(book[0], 0, 582.143, 0.298966, 0.348483, 0.0, 0.140223, 3.06598, 7.22246, 0.318754);
-    addBand(book[0], 1, 181.017, 0.549967, 0.572453, 0.0, 0.0248783, 16.6303, 35.811, 0.176241);
-    addBand(book[0], 1, 164.933, 0.713952, 0.322539, -19.4066, 0.287737, 5.50039, 2.30362,
-            0.803626);
-    // The classic snare: pitch 15.
-    recording(book[1], 23385.7, 175.149, 10.8488, 4.0715, 0.0202537, 3.27204, 10.7066);
-    machine(book[1], -0.938863, 0.0, 0.0, 1.0, 1.11199, 0.0, 0.0, 0.0);
-    cut(book[1], 53.4612, 35.1279);
-    addMode(book[1], 132.476, 0.430559, 18.0956, 88.1802, 0.0774716, 2.72185);
-    addMode(book[1], 235.514, 0.499581, 3.30568, 18.6435, 0.318263, -0.567044);
-    addMode(book[1], 182.088, 0.0112889, 10.315, 18.7, 0.349418, -0.239024);
-    addMode(book[1], 283.978, 0.0770927, 12.3917, 35.8292, 0.478788, 1.26222);
-    addMode(book[1], 501.852, 0.0945552, 7.72282, 21.9271, 0.349078, 1.60231);
-    addMode(book[1], 216.07, 0.0107475, 41.2382, 137.945, 0.915647, -2.34266);
-    addBand(book[1], 0, 2703.26, 0.305083, 0.374319, 1.34308, 0.0908036, 1.24543, 90.1039,
-            0.130297);
-    addBand(book[1], 0, 304.008, 1.49481, 0.329497, -1.07398, 0.78272, 2.26952, 47.1201, 0.786312);
-    addBand(book[1], 2, 3284.02, 0.207971, 0.041686, 19.9255, 0.361257, 1.46304, 23.0121, 0.521462);
-    addBand(book[1], 1, 218.304, 3.18462, 0.0404812, -19.2641, 0.0519539, 16.2772, 23.2808,
-            0.719744);
-    // The classic rimshot: pitch 12.
-    recording(book[2], 16365.5, 125.141, 1.00519, 7.62398, 0.181005, 0.0, 1.0);
-    machine(book[2], -10.253, 0.0, 0.0, 1.0, 2.93652, 0.0, 0.0, 0.0);
-    cut(book[2], 31.7719, 46.2633);
-    addMode(book[2], 419.323, 0.0687213, 21.9198, 47.9197, 0.182873, 2.48103);
-    addMode(book[2], 543.589, 0.146031, 12.8806, 12.8154, 0.113951, -0.0655317);
-    addMode(book[2], 1282.2, 0.0747262, 32.9408, 9.68324, 0.170664, 1.0776);
-    addMode(book[2], 1260.93, 0.20228, 5.33556, 5.74761, 0.178758, 1.39053);
-    addMode(book[2], 453.353, 0.352139, 6.4778, 6.57266, 0.363473, 1.46028);
-    addMode(book[2], 729.025, 0.218122, 9.37355, 16.7644, 0.638641, -2.8084);
-    addMode(book[2], 2379.09, 0.20418, 4.84479, 4.21901, 0.200834, 2.19067);
-    addMode(book[2], 2515.35, 0.0458286, 15.5211, 4.60961, 0.147144, -0.583667);
-    addMode(book[2], 672.159, 0.0255605, 40.7983, 39.2837, 0.0947164, 1.9667);
-    addMode(book[2], 1855.78, 0.3147, 4.65637, 22.9489, 0.180998, 2.4919);
-    addMode(book[2], 149.963, 0.051992, 20.8747, 15.7698, 0.885876, -2.79435);
-    addMode(book[2], 1235.7, 0.0201563, 37.3766, 219.507, 0.295069, -2.02683);
-    addMode(book[2], 828.278, 0.105022, 12.8714, 16.3679, 0.315177, -0.10813);
-    addMode(book[2], 1464.69, 0.224005, 4.03155, 7.38409, 0.0278477, 1.20377);
-    addMode(book[2], 1831.73, 0.0118498, 10.7221, 47.4103, 0.0675794, 2.43856);
-    addMode(book[2], 252.291, 0.0300188, 21.2232, 33.9196, 0.530641, -0.745302);
-    addBand(book[2], 2, 4467.88, 0.610411, 0.0555083, -4.3335, 1.33128, 1.98959, 1.19279, 0.204813);
-    addBand(book[2], 0, 704.591, 0.200135, 0.108558, 18.534, 0.0181044, 6.6754, 148.79, 0.691226);
-    // The classic clap: pitch 13.
-    recording(book[3], 22029.0, 185.936, 1.62687, 15.8018, 0.0, 0.0, 1.0);
-    machine(book[3], -4.21888, 0.0, 0.0, 1.0, 10.3277, 0.0, 0.0, 0.0);
-    claps(book[3], 4, 4.48425, 0.581706, 0.0359839);
-    cut(book[3], 51.7358, 142.313);
-    addBand(book[3], 0, 810.799, 2.45154, 0.255137, -7.26551, 0.0933004, 0.674482, 35.6561,
-            0.291967);
-    addBand(book[3], 0, 1371.33, 3.63085, 0.214329, -2.99806, 3.03744, 46.0266, 43.8635, 0.545605);
-    addBand(book[3], 0, 237.049, 0.203519, 0.018559, -10.0472, 21.4559, 4.58819, 112.156, 0.249829);
-    addBand(book[3], 2, 5029.61, 0.968407, 0.00587639, 9.51244, 1.06489, 11.5782, 37.4514,
-            0.774383);
-    // The classic closed hat: the loop at pitch 15 (noise: broad bands, and narrow ones on the real
-    // hat's peaks), under the VCA's decay B.
-    recording(book[4], 20838.7, 10000.0, 0.0, 1.26096, 0.0, 0.0, 1.0);
-    machine(book[4], -15.3321, 0.0, 0.0, 1.0, 7.36279, 6.02762, 28.0, 7.29387);
-    book[4].loop = 0;
-    addBand(book[4], 0, 497.217, 1.59428, 0.36843, 0.0, 0.0, 100000.0, 100000.0, 0.0);
-    addBand(book[4], 0, 2413.48, 1.23365, 0.108327, 0.0, 0.0, 100000.0, 100000.0, 0.0);
-    addBand(book[4], 0, 7811.6, 0.347322, 0.393128, 0.0, 0.0, 100000.0, 100000.0, 0.0);
-    addBand(book[4], 0, 10104.1, 0.395154, 0.436387, 0.0, 0.0, 100000.0, 100000.0, 0.0);
-    addBand(book[4], 0, 1011.21, 37.3299, 0.639754, 0.0, 0.0, 100000.0, 100000.0, 0.0);
-    addBand(book[4], 0, 1483.83, 72.3277, 1.88171, 0.0, 0.0, 100000.0, 100000.0, 0.0);
-    addBand(book[4], 0, 1815.46, 40.5058, 0.498471, 0.0, 0.0, 100000.0, 100000.0, 0.0);
-    addBand(book[4], 0, 2773.26, 147.63, 0.47129, 0.0, 0.0, 100000.0, 100000.0, 0.0);
-    addBand(book[4], 0, 3401.44, 140.283, 0.978806, 0.0, 0.0, 100000.0, 100000.0, 0.0);
-    addBand(book[4], 0, 3478.61, 242.28, 1.51179, 0.0, 0.0, 100000.0, 100000.0, 0.0);
-    addBand(book[4], 0, 3700.37, 475.688, 0.015316, 0.0, 0.0, 100000.0, 100000.0, 0.0);
-    addBand(book[4], 0, 4245.92, 360.305, 1.86394, 0.0, 0.0, 100000.0, 100000.0, 0.0);
-    addBand(book[4], 0, 5002.68, 198.965, 0.71852, 0.0, 0.0, 100000.0, 100000.0, 0.0);
-    addBand(book[4], 0, 6186.18, 133.182, 1.27862, 0.0, 0.0, 100000.0, 100000.0, 0.0);
-    addBand(book[4], 0, 7341.86, 520.653, 4.03598, 0.0, 0.0, 100000.0, 100000.0, 0.0);
-    addBand(book[4], 0, 8472.84, 668.232, 0.201555, 0.0, 0.0, 100000.0, 100000.0, 0.0);
-    // The classic open hat: the same loop, the VCA open and at the accent's level.
-    book[5] = book[4];
-    machine(book[5], -8.03823, 0.0, 0.0, 1.0, 7.36279, 6.02762, 267.0, 0.0);
-    // The classic tom (both tom channels play it): pitch 12 of tom A.
-    recording(book[6], 16169.5, 253.316, 24.8979, 9.04559, 0.0173878, 2.44962, 47.9741);
-    machine(book[6], -6.82592, 19744.3, 4805.26, 67.4938, 54.9183, 0.0, 0.0, 0.0);
-    cut(book[6], 66.8923, 275.142);
-    addMode(book[6], 139.322, 0.26007, 6.01713, 15.8573, 0.321758, 1.19584);
-    addMode(book[6], 120.621, 0.190758, 22.6372, 75.8344, 0.777451, -2.11285);
-    addMode(book[6], 228.924, 0.0614268, 18.6942, 12.9127, 0.640317, 0.457869);
-    addMode(book[6], 320.333, 0.0323566, 60.7581, 19.8757, 0.288873, -0.150591);
-    addMode(book[6], 242.436, 0.0295572, 134.586, 35.3747, 0.816336, -2.54448);
-    addMode(book[6], 192.457, 0.0120027, 110.733, 69.8377, 0.331965, 2.89672);
-    addMode(book[6], 475.566, 0.019308, 31.8369, 49.6584, 0.973495, -2.52873);
-    addBand(book[6], 0, 4720.58, 1.15875, 0.192445, 0.87354, 0.111247, 9.64455, 6.86303, 0.188432);
-    addBand(book[6], 1, 125.678, 1.78386, 0.128412, -10.1337, 0.322928, 22.3007, 6.47, 0.486037);
-    // The classic conga (both conga channels): pitch 14 of conga A.
-    recording(book[7], 16225.8, 252.437, 2.34362, 1.74205, 0.0953833, 0.0251667, 44.3294);
-    machine(book[7], -7.96999, 19212.1, 7477.52, 234.856, 1.18405, 0.0, 0.0, 0.0);
-    cut(book[7], 120.21, 291.524);
-    addMode(book[7], 229.069, 1.09858, 30.2782, 93.2349, 0.282049, 1.81434);
-    addMode(book[7], 806.617, 0.678658, 1.94003, 22.9484, 0.270874, -0.99206);
-    addMode(book[7], 285.447, 0.401214, 44.6805, 88.1889, 0.0757073, 1.17201);
-    addMode(book[7], 423.284, 0.0143, 3.4409, 17.4937, 0.0369778, 0.326441);
-    addMode(book[7], 338.267, 0.0432995, 12.9953, 24.0398, 0.754217, -0.862882);
-    addMode(book[7], 494.358, 0.00593911, 79.973, 12.5089, 0.988803, 0.354231);
-    addMode(book[7], 414.1, 0.0973825, 9.61321, 63.9391, 0.87422, -0.548637);
-    addMode(book[7], 584.972, 0.0953758, 43.8809, 23.2603, 0.691877, -2.62848);
-    addBand(book[7], 0, 971.778, 2.92688, 0.393684, 8.83545, 0.0964609, 0.705223, 19.4817,
-            0.639599);
-    // The classic cabasa: pitch 13.
-    recording(book[8], 18948.9, 108.08, 8.87534, 4.56363, 0.0, 0.0, 1.0);
-    machine(book[8], -12.4256, 0.0, 0.0, 1.0, 6.05688, 0.0, 0.0, 0.0);
-    cut(book[8], 41.1919, 10.5545);
-    addBand(book[8], 0, 8384.44, 2.28612, 0.672752, 11.9969, 7.77417, 108.514, 68.5332, 0.625873);
-    addBand(book[8], 0, 7167.94, 1.6496, 0.948462, -2.36819, 34.7057, 57.1942, 213.497, 0.166634);
-    addBand(book[8], 0, 3990.36, 2.46039, 0.107046, 7.64607, 13.7188, 28.9264, 365.77, 0.457814);
-    addBand(book[8], 2, 3643.12, 0.934587, 0.0206251, -13.033, 5.68685, 52.2797, 16.5163, 0.918118);
-    // The classic tambourine: pitch 15 (its clocks found from its partials' images): its jingles'
-    // partials as narrow bands, broad bands for the rest.
-    recording(book[9], 19872.5, 206.11, 1.43956, 61.1774, 0.0, 0.0, 1.0);
-    machine(book[9], -10.0325, 0.0, 0.0, 1.0, 15.5916, 0.0, 0.0, 0.0);
-    cut(book[9], 70.8125, 75.3348);
-    addBand(book[9], 0, 7952.97, 0.385607, 0.0251098, 2.22578, 0.273403, 7.4128, 7.93512, 0.117747);
-    addBand(book[9], 0, 10375.0, 0.228089, 0.0155852, 2.87269, 0.0899928, 15.8102, 149.819,
-            0.896854);
-    addBand(book[9], 0, 6954.47, 3.1845, 0.0121238, -11.0704, 0.83153, 21.491, 161.738, 0.72221);
-    addBand(book[9], 0, 511.299, 0.70647, 0.0243673, 7.27562, 0.411058, 0.712818, 7.30961,
-            0.0266346);
-    addBand(book[9], 0, 6131.08, 95.7085, 0.00442122, 0.0, 1.61217, 75.8619, 37.8122, 0.638693);
-    addBand(book[9], 0, 6219.63, 139.776, 0.129793, 0.0, 3050.17, 22.9396, 59.1311, 0.612285);
-    addBand(book[9], 0, 6244.49, 431.073, 18.9022, 0.0, 2320.56, 13.5972, 79.526, 0.710671);
-    addBand(book[9], 0, 6476.67, 109.102, 0.824353, 0.0, 3026.2, 11.9109, 17.6918, 0.101801);
-    addBand(book[9], 0, 6633.56, 163.101, 0.128408, 0.0, 728.657, 6.4073, 96.6351, 0.651602);
-    addBand(book[9], 0, 6701.56, 132.242, 15.9691, 0.0, 2620.89, 8.91294, 32.4679, 0.771574);
-    addBand(book[9], 0, 6817.41, 162.531, 0.083796, 0.0, 0.782104, 69.3525, 33.2662, 0.539865);
-    addBand(book[9], 0, 6881.38, 239.314, 0.124449, 0.0, 1.36099, 61.4073, 69.764, 0.194086);
-    addBand(book[9], 0, 7044.58, 98.8554, 0.0702874, 0.0, 217.118, 18.4135, 33.8437, 0.698224);
-    addBand(book[9], 0, 7064.22, 578.621, 0.162433, 0.0, 1.7774, 62.6859, 22.1703, 0.821308);
-    addBand(book[9], 0, 9044.23, 293.985, 0.859907, 0.0, 34.5574, 54.7498, 77.7269, 0.1997);
-    addBand(book[9], 0, 9253.22, 185.725, 2.10415, 0.0, 72.7147, 33.7103, 16.5587, 0.508275);
-    // The classic cowbell: pitch 12.
-    recording(book[10], 20024.7, 102.274, 1.70998, 7.69814, 0.100339, 0.0, 1.0);
-    machine(book[10], -11.3724, 0.0, 0.0, 1.0, 57.8169, 0.0, 0.0, 0.0);
-    cut(book[10], 124.032, 17.4375);
-    addMode(book[10], 439.64, 0.301673, 3.425, 9.14621, 0.0800256, 0.709912);
-    addMode(book[10], 391.833, 0.294269, 26.6459, 28.547, 0.369027, -2.48606);
-    addMode(book[10], 415.547, 0.0416338, 14.1393, 51.5061, 0.450703, 0.39709);
-    addMode(book[10], 1271.23, 0.123186, 11.1255, 17.5474, 0.0845035, -2.47553);
-    addMode(book[10], 2934.49, 0.091225, 3.88428, 15.7279, 0.282491, -1.69739);
-    addMode(book[10], 844.899, 0.0223009, 46.0901, 86.2974, 0.217103, -0.865924);
-    addMode(book[10], 2471.39, 0.0506475, 13.5605, 40.5479, 0.172699, -1.52462);
-    addMode(book[10], 1210.7, 0.00263059, 15.7877, 14.6511, 0.172323, -0.438393);
-    addMode(book[10], 1835.11, 0.0254085, 17.8232, 45.8157, 0.386452, 2.20636);
-    addBand(book[10], 2, 1054.88, 0.995168, 0.0337997, 3.45754, 0.0328191, 0.610866, 21.7254,
-            0.460665);
-    // The crash: one recording at its DAC's clock (found from its partials' images): the partials
-    // the stick sets ringing as modes, those that bloom after it as narrow bands, broad bands for
-    // the wash.
-    recording(book[11], 14557.5, 2250.94, 0.0, 7.25221, 19.753, 0.0, 1.0);
-    machine(book[11], -12.2761, 0.0, 0.0, 1.0, 5.2968, 0.0, 0.0, 0.0);
-    addMode(book[11], 379.914, 0.0433714, 20.5533, 33.0143, 0.38998, 0.0);
-    addMode(book[11], 509.549, 0.0578591, 74.1283, 35.3006, 0.346946, 0.0);
-    addMode(book[11], 632.737, 0.00195304, 24.9974, 48.2423, 0.796894, 0.0);
-    addMode(book[11], 746.367, 0.00664558, 65.2397, 54.3301, 0.783835, 0.0);
-    addMode(book[11], 962.471, 0.00189792, 9.74992, 94.0722, 0.464553, 0.0);
-    addMode(book[11], 1109.16, 0.00160681, 20.0442, 113.366, 0.641017, 0.0);
-    addMode(book[11], 4389.18, 0.0219853, 369.676, 400.357, 0.515596, 0.0);
-    addMode(book[11], 4863.94, 0.00872653, 45.0047, 793.561, 0.356654, 0.0);
-    addBand(book[11], 0, 248.978, 0.308871, 0.124939, 0.0, 63.4008, 22.4106, 430.739, 0.0420488);
-    addBand(book[11], 0, 643.758, 1.68086, 0.144971, 0.0, 14.2687, 42.6093, 663.054, 0.13492);
-    addBand(book[11], 0, 2874.63, 0.393531, 0.0300411, 0.0, 9.07912, 151.289, 541.558, 0.727797);
-    addBand(book[11], 0, 6709.98, 0.301583, 0.348349, 0.0, 214.273, 349.386, 338.292, 0.729077);
-    addBand(book[11], 0, 1687.86, 0.357656, 0.000524113, 0.0, 0.0, 50.1287, 1.0, 0.0);
-    addBand(book[11], 0, 2711.31, 490.429, 0.61324, 0.0, 37.4866, 1.0, 407.767, 1.0);
-    addBand(book[11], 0, 3207.92, 233.291, 0.878011, 0.0, 2940.81, 1.0, 119.974, 1.0);
-    addBand(book[11], 0, 3292.92, 263.744, 0.00577207, 0.0, 4096.02, 1.0, 350.306, 1.0);
-    addBand(book[11], 0, 3389.37, 291.569, 10.1216, 0.0, 301.456, 1.0, 142.077, 1.0);
-    addBand(book[11], 0, 3480.91, 238.271, 0.0137941, 0.0, 244.306, 1.0, 470.277, 1.0);
-    addBand(book[11], 0, 3935.01, 244.616, 4.30235, 0.0, 586.125, 1.0, 198.319, 1.0);
-    addBand(book[11], 0, 3996.53, 270.785, 0.217292, 0.0, 925.04, 1.0, 512.196, 1.0);
-    addBand(book[11], 0, 4132.41, 316.036, 3.52484, 0.0, 64.8581, 1.0, 167.096, 1.0);
-    addBand(book[11], 0, 4207.2, 834.272, 1.79704, 0.0, 265.978, 1.0, 377.551, 1.0);
-    addBand(book[11], 0, 5301.69, 393.612, 0.357181, 0.0, 3419.15, 1.0, 405.243, 1.0);
-    addBand(book[11], 0, 6317.64, 2301.28, 0.229243, 0.0, 5261.95, 1.0, 152.437, 1.0);
-    // The ride: one recording at its DAC's clock (found from its partials' images): the partials
-    // that ring from the hit as modes, those that bloom as narrow bands, broad bands for the wash.
-    recording(book[12], 17402.3, 1882.97, 0.0, 8.98871, 0.0710268, 0.0, 1.0);
-    machine(book[12], -16.8226, 0.0, 0.0, 1.0, 4.72767, 0.0, 0.0, 0.0);
-    addMode(book[12], 480.799, 0.0194996, 189.11, 399.759, 0.77913, 0.0);
-    addMode(book[12], 507.725, 0.0181649, 102.676, 233.617, 0.390812, 0.0);
-    addMode(book[12], 564.569, 0.0160494, 72.4138, 425.055, 0.719146, 0.0);
-    addMode(book[12], 621.065, 0.00500791, 96.6369, 170.53, 0.826792, 0.0);
-    addMode(book[12], 770.188, 0.0116115, 11.675, 166.598, 0.385338, 0.0);
-    addMode(book[12], 848.523, 0.013851, 227.095, 418.764, 0.786847, 0.0);
-    addMode(book[12], 1829.99, 0.0136633, 19.4809, 106.106, 0.568579, 0.0);
-    addMode(book[12], 2278.65, 0.00592537, 516.763, 513.345, 0.436057, 0.0);
-    addMode(book[12], 3694.63, 0.0275096, 304.293, 316.55, 0.300569, 0.0);
-    addMode(book[12], 3888.77, 0.0203321, 137.046, 349.22, 0.283178, 0.0);
-    addMode(book[12], 4017.02, 0.017226, 397.493, 661.987, 0.0352077, 0.0);
-    addMode(book[12], 4218.02, 0.00815547, 206.577, 411.007, 0.351956, 0.0);
-    addMode(book[12], 5289.92, 0.0147685, 273.639, 224.898, 0.922515, 0.0);
-    addMode(book[12], 5479.99, 0.0036765, 118.638, 565.471, 0.271693, 0.0);
-    addMode(book[12], 5479.72, 0.0274483, 106.08, 305.041, 0.709603, 0.0);
-    addMode(book[12], 5602.98, 0.0433111, 119.797, 84.0317, 0.648577, 0.0);
-    addBand(book[12], 0, 882.791, 3.77151, 0.0348867, 0.0, 12.1409, 211.287, 637.928, 0.488323);
-    addBand(book[12], 0, 1091.9, 2.83485, 0.0148841, 0.0, 19.5773, 150.413, 439.785, 0.66797);
-    addBand(book[12], 0, 5553.6, 0.309348, 0.0590607, 0.0, 0.706388, 44.0079, 380.471, 0.62986);
-    addBand(book[12], 0, 10561.3, 0.302024, 0.135811, 0.0, 2.36548, 171.322, 251.542, 0.861127);
-    addBand(book[12], 0, 782.366, 0.772091, 0.373275, 0.0, 0.0, 4.38794, 1.0, 0.0);
-    addBand(book[12], 0, 437.962, 53.7101, 0.926801, 0.0, 1018.65, 1.0, 283.53, 1.0);
-    addBand(book[12], 0, 536.186, 93.2838, 0.0200415, 0.0, 292.974, 1.0, 140.044, 1.0);
-    addBand(book[12], 0, 806.193, 119.331, 0.357762, 0.0, 55.2893, 1.0, 303.51, 1.0);
-    addBand(book[12], 0, 1216.43, 261.596, 0.185541, 0.0, 88.2453, 1.0, 587.409, 1.0);
-    addBand(book[12], 0, 1651.48, 501.852, 0.528042, 0.0, 28.8017, 1.0, 343.004, 1.0);
-    addBand(book[12], 0, 1683.06, 539.757, 1.1478, 0.0, 34.3089, 1.0, 423.937, 1.0);
-    addBand(book[12], 0, 2186.29, 391.369, 1.46985, 0.0, 578.473, 1.0, 341.917, 1.0);
-    addBand(book[12], 0, 3610.27, 321.048, 0.014046, 0.0, 63.2376, 1.0, 290.118, 1.0);
-    addBand(book[12], 0, 3629.58, 750.404, 0.0770406, 0.0, 256.641, 1.0, 636.098, 1.0);
-    addBand(book[12], 0, 3818.99, 275.394, 0.582977, 0.0, 47.0599, 1.0, 246.95, 1.0);
-    addBand(book[12], 0, 3984.23, 373.411, 0.063117, 0.0, 1.99561, 1.0, 596.331, 1.0);
-    // The studio kit: recordings of real drums at a clock of about 44 kHz, through a linear
-    // 16-bit DAC, nothing after it.
-    // The studio kick: Tune 0 is the bank's pitch 12 (as for every studio sound), its pitch
-    // falling into the body.
-    recording(book[13], 44100.0, 341.45, 1.497, 8.5352, 0.0425022, 21.3241, 7.75001);
-    machine(book[13], -3.3319, 0.0, 0.0, 1.0, 22.78, 0.0, 0.0, 0.0);
-    cut(book[13], 104.304, 294.195);
-    book[13].bits = 16;
-    addMode(book[13], 41.3046, 0.157885, 14.2726, 47.9284, 0.616432, -2.99822);
-    addMode(book[13], 686.384, 0.000880821, 1.63016, 2.39822, 0.0690575, -1.73476);
-    addMode(book[13], 1487.8, 0.00722328, 12.6486, 9.22366, 0.348148, 2.40213);
-    addMode(book[13], 1807.72, 0.0299379, 2.78115, 6.75562, 0.331681, 1.58925);
-    addMode(book[13], 2029.04, 0.00349112, 3.95689, 25.3379, 0.255245, 0.933542);
-    addBand(book[13], 0, 112.08, 11.9313, 0.999553, 9.4261, 32.5352, 26.7604, 1875.53, 0.0303796);
-    addBand(book[13], 0, 349.777, 0.440968, 0.252155, -1.00629, 0.221042, 3.83934, 1868.28,
-            0.000404957);
-    addBand(book[13], 0, 1445.76, 0.812301, 0.000334498, 0.118924, 0.0131498, 374.745, 28.8672,
-            0.320876);
-    addBand(book[13], 0, 7104.61, 6.4385, 0.000471864, 5.80063, 0.0101293, 4.4552, 13.8248,
-            0.0403437);
-    // The studio snare: modes for its shell below 1.5 kHz, its wires bands of noise.
-    recording(book[14], 44100.0, 331.5, 0.272, 2.20175, 0.0135083, 2.80967, 5.81315);
-    machine(book[14], -3.14699, 0.0, 0.0, 1.0, 8.51235, 0.0, 0.0, 0.0);
-    cut(book[14], 149.346, 51.4929);
-    book[14].bits = 16;
-    addMode(book[14], 155.076, 0.825153, 22.7213, 52.7552, 0.323941, 2.52855);
-    addMode(book[14], 338.814, 0.282634, 20.3147, 2.19405, 0.0734187, 0.535508);
-    addMode(book[14], 686.084, 0.000421141, 4.02323, 4.37002, 0.176879, 0.52609);
-    addBand(book[14], 0, 478.481, 0.548711, 0.0501597, 8.37504, 0.246102, 0.433589, 7.07949,
-            0.14295);
-    addBand(book[14], 0, 236.323, 4.95876, 2.70821, 11.3209, 0.402978, 43.8533, 9.00362, 0.619444);
-    addBand(book[14], 0, 245.802, 0.670838, 1.48927, 3.25821, 0.059232, 3.85502, 9.90231, 0.278723);
-    addBand(book[14], 0, 724.467, 0.36316, 0.163175, 3.59374, 6.7644, 30.6475, 50.3279, 0.304359);
-    addBand(book[14], 0, 1681.91, 1.21292, 0.0294793, 0.921498, 1.9324, 131.848, 60.4598, 0.157694);
-    addBand(book[14], 0, 4904.56, 2.84836, 0.00264603, 7.12065, 5.49571, 0.828597, 131.361,
-            0.518061);
-    addBand(book[14], 0, 5236.73, 4.88064, 0.380532, 5.70317, 2.58849, 1.56869, 84.3304, 0.303226);
-    addBand(book[14], 0, 3167.64, 2.00078, 0.961464, -0.0674305, 0.0937398, 3.99025, 45.302,
-            0.222547);
-    addBand(book[14], 0, 4090.32, 4.44036, 0.150175, 11.4726, 3.01203, 72.813, 102.654, 0.226331);
-    // The studio bright snare.
-    recording(book[15], 44100.0, 344.69, 0.204, 2.64734, 0.0191225, 4.84961, 0.824925);
-    machine(book[15], 4.57523, 0.0, 0.0, 1.0, 2.01815, 0.0, 0.0, 0.0);
-    cut(book[15], 91.6624, 53.8035);
-    book[15].bits = 16;
-    addMode(book[15], 168.087, 0.178223, 12.3941, 43.3028, 0.404033, 2.45444);
-    addMode(book[15], 392.638, 0.016143, 0.403182, 59.9955, 0.157394, 1.21283);
-    addMode(book[15], 1158.92, 0.00210896, 37.453, 14.1769, 0.862405, 2.35884);
-    addBand(book[15], 0, 239.228, 5.50815, 0.765203, 0.75253, 0.0872545, 2.74498, 47.3821,
-            0.451226);
-    addBand(book[15], 0, 174.512, 0.225814, 0.117328, 1.1933, 0.0227753, 31.6622, 158.439,
-            0.0411941);
-    addBand(book[15], 0, 1307.36, 0.435608, 0.00116111, 10.441, 18.745, 2.43685, 235.892, 0.196566);
-    addBand(book[15], 0, 1965.32, 3.75587, 0.0810125, 2.09338, 0.41056, 43.0742, 77.239, 0.158092);
-    addBand(book[15], 0, 1828.88, 0.695627, 0.00167615, 12.7544, 0.0643975, 21.8412, 22.6242,
-            0.319764);
-    addBand(book[15], 0, 5340.6, 3.78778, 0.0301518, -0.504976, 0.608627, 74.8494, 1273.99,
-            0.871883);
-    addBand(book[15], 0, 3788.84, 0.787822, 0.347169, 2.36573, 0.0751626, 0.545821, 1.03166,
-            0.16399);
-    addBand(book[15], 0, 3183.33, 6.30552, 0.154968, 1.35482, 23.4515, 52.3611, 61.0152, 0.547209);
-    addBand(book[15], 0, 18992.4, 0.458661, 0.00031644, 10.5405, 0.327898, 123.563, 1.93518,
-            0.304181);
-    // The studio deep snare: the longest.
-    recording(book[16], 44100.0, 538.71, 0.295, 1.54147, 0.0117325, 3.61349, 16.3328);
-    machine(book[16], -0.48859, 0.0, 0.0, 1.0, 19.1402, 0.0, 0.0, 0.0);
-    cut(book[16], 78.2551, 74.8468);
-    book[16].bits = 16;
-    addMode(book[16], 139.914, 0.397628, 37.9204, 50.7803, 0.403807, 1.678);
-    addMode(book[16], 192.37, 0.16943, 22.561, 377.409, 0.414272, -1.40462);
-    addMode(book[16], 703.103, 0.000591485, 17.8326, 104.223, 0.275057, -0.625032);
-    addBand(book[16], 0, 160.499, 2.79134, 2.01582, 0.00130703, 0.237194, 17.5676, 14.7253,
-            0.069089);
-    addBand(book[16], 0, 633.864, 0.447341, 0.00578696, 3.19409, 0.287593, 66.2799, 218.548,
-            0.153466);
-    addBand(book[16], 0, 329.415, 5.99337, 1.02961, 5.12803, 0.0348768, 57.2218, 34.6827, 0.623325);
-    addBand(book[16], 0, 2803.96, 1.46093, 0.269919, -0.822026, 0.675702, 57.6135, 5.19497,
-            0.502378);
-    addBand(book[16], 0, 1258.1, 0.791421, 0.0360351, 0.793417, 0.0723978, 7.66586, 166.181,
-            0.58574);
-    addBand(book[16], 0, 1573.34, 3.31916, 0.0882869, 5.28066, 0.014206, 8.50964, 28.1784,
-            0.0488827);
-    addBand(book[16], 0, 5191.37, 2.64336, 0.243404, 1.13468, 0.210424, 3.93527, 185.544, 0.284864);
-    addBand(book[16], 0, 6713.81, 8.15213, 0.0946921, 11.5391, 0.625181, 19.889, 702.929, 0.427158);
-    addBand(book[16], 0, 9715.1, 0.979713, 0.000427848, 0.544618, 0.109902, 77.1978, 31.4468,
-            0.342893);
-    // The studio tight snare: the shortest.
-    recording(book[17], 44100.0, 204.56, 0.249, 0.91938, 0.0166289, 3.38363, 6.14944);
-    machine(book[17], 5.45591, 0.0, 0.0, 1.0, 2.23159, 0.0, 0.0, 0.0);
-    cut(book[17], 108.9, 26.8175);
-    book[17].bits = 16;
-    addMode(book[17], 177.308, 0.529286, 38.8029, 6.8048, 0.610528, 2.39967);
-    addMode(book[17], 570.179, 0.021497, 37.71, 10.8017, 0.607235, 1.17277);
-    addMode(book[17], 642.593, 0.00192682, 81.5409, 9.06839, 0.159774, -0.496788);
-    addMode(book[17], 3263.92, 0.000628847, 26.377, 7.06346, 0.292882, -1.97007);
-    addMode(book[17], 7695.95, 0.0196194, 33.3618, 1.24834, 0.221755, 1.58139);
-    addMode(book[17], 9317.64, 0.0027477, 22.5554, 71.9435, 0.663567, 0.644474);
-    addBand(book[17], 0, 265.339, 2.16192, 1.26719, -1.11266, 1.64106, 38.9689, 36.5249, 0.55807);
-    addBand(book[17], 0, 201.379, 1.16479, 0.00190124, 9.35557, 1.40319, 51.2251, 38.9132,
-            0.204802);
-    addBand(book[17], 0, 2283.56, 0.81349, 0.287204, 1.74252, 0.0789249, 3.65463, 56.0942,
-            0.503064);
-    addBand(book[17], 0, 3006.03, 4.80503, 0.00106302, 0.967248, 0.0133526, 166.265, 11.0113,
-            0.383681);
-    addBand(book[17], 0, 5458.88, 2.50925, 0.0690788, 4.24464, 0.248432, 256.691, 218.582,
-            0.207042);
-    addBand(book[17], 0, 5931.85, 0.309258, 0.00208893, -0.546295, 0.0224673, 6.91161, 3.48309,
-            0.290262);
-    // The studio cross stick: modes for the shell below 1.5 kHz, the stick bands of noise.
-    recording(book[18], 44100.0, 197.03, 1.497, 0.386101, 0.0199587, 0.0, 1.0);
-    machine(book[18], 3.62008, 0.0, 0.0, 1.0, 3.07167, 0.0, 0.0, 0.0);
-    cut(book[18], 21.6033, 131.391);
-    book[18].bits = 16;
-    addMode(book[18], 178.706, 0.00418855, 6.74641, 579.796, 0.44718, 1.49039);
-    addMode(book[18], 207.914, 0.317522, 10.5033, 4.82397, 0.11182, 1.808);
-    addMode(book[18], 239.59, 0.0201348, 95.5683, 46.5869, 0.374999, 0.672472);
-    addMode(book[18], 372.215, 0.00630272, 60.2105, 16.6643, 0.298055, 2.9632);
-    addBand(book[18], 0, 275.323, 2.81088, 0.597192, 3.23895, 10.8016, 28.2227, 23.1409, 0.0514883);
-    addBand(book[18], 0, 150.706, 4.12123, 1.81889, 12.0473, 2.35073, 0.496944, 798.691, 0.0223377);
-    addBand(book[18], 0, 1356.77, 0.841665, 0.000662507, -1.16498, 21.1448, 9.14081, 302.012,
-            0.364104);
-    addBand(book[18], 0, 1940.43, 0.587503, 0.34005, -0.990603, 0.0346812, 17.4797, 81.8721,
-            0.0839916);
-    addBand(book[18], 0, 5155.78, 3.24936, 2.80432, 0.257709, 0.0171843, 25.3399, 2.43875,
-            0.759881);
-    addBand(book[18], 0, 6919.24, 5.97614, 0.572724, 5.45646, 18.257, 24.8857, 6.41864, 0.374114);
-    addBand(book[18], 0, 15304.5, 1.3403, 0.000459331, 0.854935, 0.163658, 4.9011, 36.4, 0.849684);
-    addBand(book[18], 0, 12454.0, 0.371694, 0.000804997, -0.47803, 4.00893, 85.3821, 28.4672,
-            0.0364739);
-    // The studio clap: one recipe for both of the bank's claps, its hands as band 0's bursts.
-    recording(book[19], 44100.0, 291.29, 1.678, 15.3625, 0.0, 0.0, 1.0);
-    machine(book[19], 4.29148, 0.0, 0.0, 1.0, 18.1997, 0.0, 0.0, 0.0);
-    claps(book[19], 3, 8.3836, 1.2165, 0.040728);
-    cut(book[19], 11.113, 75.4282);
-    book[19].bits = 16;
-    addBand(book[19], 0, 688.149, 1.88049, 0.00362633, -0.12748, 0.853928, 22.9088, 60.4481,
-            0.9799);
-    addBand(book[19], 0, 1369.41, 1.87178, 0.0527832, -0.847782, 0.207138, 195.376, 3.1287,
-            0.796502);
-    addBand(book[19], 0, 748.98, 1.79216, 0.0036785, 3.86388, 0.47605, 0.308534, 372.394, 0.294807);
-    addBand(book[19], 0, 5692.14, 0.20392, 0.00276127, -1.8237, 1.52663, 0.881886, 253.329,
-            0.0494396);
-    addBand(book[19], 0, 1720.08, 1.02981, 0.0940856, 14.9815, 1.7612, 46.2531, 6.36035, 0.777361);
-    addBand(book[19], 0, 5433.12, 8.22592, 0.0010537, 10.0992, 0.228966, 13.0626, 143.939,
-            0.0507136);
-    // The studio closed hat: a one-shot recording, not a loop; noise only, its metal
-    // narrow bands, no tones (a tone there rings).
-    recording(book[20], 44100.0, 166.35, 0.499, 1.07125, 0.0, 0.0, 1.0);
-    machine(book[20], -4.85503, 0.0, 0.0, 1.0, 6.23779, 0.0, 0.0, 0.0);
-    cut(book[20], 90.9639, 37.5686);
-    book[20].bits = 16;
-    addBand(book[20], 0, 177.227, 2.46053, 0.0603108, 1.69474, 11.5379, 9.74939, 12.0421, 0.503632);
-    addBand(book[20], 0, 118.307, 0.200069, 0.203679, 3.88214, 0.0663973, 27.0494, 75.9388,
-            0.190403);
-    addBand(book[20], 0, 250.742, 1.05446, 0.00132722, 6.46275, 3.70299, 2.65478, 6.64491,
-            0.492009);
-    addBand(book[20], 0, 963.866, 4.29733, 0.048921, 13.6774, 0.0354465, 3.4212, 50.5965, 0.187207);
-    addBand(book[20], 0, 1954.67, 0.689255, 0.0133125, 8.23591, 1.00054, 42.1992, 1373.01, 0.26138);
-    addBand(book[20], 0, 1855.25, 4.40246, 0.00114708, 8.433, 2.09581, 2.20612, 1.73022, 0.783787);
-    addBand(book[20], 0, 765.375, 2.55384, 0.0894529, -1.90242, 0.101047, 27.0335, 8.88286,
-            0.862225);
-    addBand(book[20], 0, 5618.38, 5.46086, 0.000365218, 1.62356, 0.028059, 15.088, 311.589,
-            0.0363069);
-    addBand(book[20], 0, 3400.5, 1.63114, 0.0416859, 10.6269, 53.641, 4.08808, 36.9443, 0.147294);
-    addBand(book[20], 0, 5925.14, 15.3862, 0.239869, 2.51368, 8.37144, 23.0376, 56.6486, 0.650572);
-    addBand(book[20], 0, 4467.52, 0.349433, 0.317171, 0.602706, 0.163805, 1.79994, 2.37833,
-            0.423605);
-    addBand(book[20], 0, 11907.3, 0.559109, 0.723012, -1.94069, 1.06035, 28.187, 33.1585, 0.761021);
-    // The studio open hat.
-    recording(book[21], 44100.0, 322.7, 0.227, 3.51552, 0.0, 0.0, 1.0);
-    machine(book[21], -8.6315, 0.0, 0.0, 1.0, 11.6664, 0.0, 0.0, 0.0);
-    cut(book[21], 206.045, 22.4533);
-    book[21].bits = 16;
-    addBand(book[21], 0, 176.256, 0.266123, 0.00185367, 5.73817, 15.1028, 2.11621, 1303.17,
-            0.312386);
-    addBand(book[21], 0, 877.111, 0.559276, 0.0299076, 10.3293, 1.39519, 60.8416, 16.812, 0.576486);
-    addBand(book[21], 0, 595.164, 38.9701, 0.00212104, 9.23147, 0.0657022, 5.81093, 63.0838,
-            0.05432);
-    addBand(book[21], 0, 234.116, 0.200313, 0.0700703, 0.72973, 0.699689, 51.7241, 335.132,
-            0.481755);
-    addBand(book[21], 0, 655.461, 4.24967, 0.000450889, 10.8495, 3.27625, 8.86117, 16.6585,
-            0.430105);
-    addBand(book[21], 0, 785.06, 10.4821, 0.00848091, -1.38473, 0.0870204, 0.955504, 59.9352,
-            0.0171262);
-    addBand(book[21], 0, 5835.49, 5.56719, 0.32058, 3.49206, 0.059054, 18.2438, 55.6197, 0.509812);
-    addBand(book[21], 0, 4806.73, 6.51194, 0.000418368, 12.4745, 0.0478244, 0.797774, 522.8,
-            0.14567);
-    addBand(book[21], 0, 9784.18, 0.840777, 0.0743064, 12.0389, 16.2441, 122.778, 1011.79, 0.29887);
-    addBand(book[21], 0, 7547.16, 8.94548, 0.484298, 4.03161, 0.927903, 102.951, 15.6628, 0.52781);
-    addBand(book[21], 0, 10275.0, 1.4174, 0.331996, 0.382959, 0.0723254, 139.571, 1.86069,
-            0.105735);
-    addBand(book[21], 0, 6464.59, 1.33717, 0.0229973, -1.06152, 0.178709, 14.2169, 391.963,
-            0.912253);
-    // The studio block.
-    recording(book[22], 44100.0, 314.2, 0.181, 1.32589, 0.0180666, 0.0, 1.0);
-    machine(book[22], -7.12002, 0.0, 0.0, 1.0, 59.8575, 0.0, 0.0, 0.0);
-    cut(book[22], 9.8391, 54.6097);
-    book[22].bits = 16;
-    addMode(book[22], 1144.51, 0.0153033, 22.2031, 33.509, 0.760652, -1.12324);
-    addMode(book[22], 1257.24, 0.655136, 4.90416, 2.42836, 0.154237, -1.85947);
-    addMode(book[22], 1387.75, 0.00171614, 48.9092, 8.79124, 0.374122, -2.11225);
-    addMode(book[22], 1489.9, 0.505008, 3.94152, 5.71682, 0.656906, 1.00901);
-    addMode(book[22], 2626.56, 0.0892291, 4.3652, 1.21433, 0.164987, -3.05604);
-    addMode(book[22], 3716.48, 0.125448, 0.357573, 5.01754, 0.608137, 2.36772);
-    addBand(book[22], 0, 471.579, 1.33119, 0.00383486, 3.37222, 59.1856, 1.30324, 23.1758,
-            0.704669);
-    addBand(book[22], 0, 1344.27, 7.5791, 0.0950791, 7.92912, 1.18632, 1.78913, 335.822, 0.926934);
-    addBand(book[22], 0, 5141.6, 4.01016, 0.559623, -1.18465, 0.0133001, 5.00361, 5.42415,
-            0.585328);
-    // The studio echo snare: a snare in a long room, the room's close modes below 1.5 kHz, bands
-    // of noise above.
-    recording(book[23], 44100.0, 583.29, 0.34, 3.79055, 0.167343, 0.0, 1.0);
-    machine(book[23], 0.74117, 0.0, 0.0, 1.0, 2.71768, 0.0, 0.0, 0.0);
-    cut(book[23], 93.972, 116.227);
-    book[23].bits = 16;
-    addMode(book[23], 168.483, 0.0913493, 2.5671, 41.658, 0.989312, 1.40152);
-    addMode(book[23], 752.006, 0.0202289, 1.2645, 13.1678, 0.228972, -0.491398);
-    addMode(book[23], 902.534, 0.0109838, 42.497, 1.64676, 0.423089, 0.467543);
-    addMode(book[23], 976.479, 0.000565302, 39.9495, 35.3344, 0.0764825, -0.523564);
-    addMode(book[23], 1071.85, 0.00502625, 3.86178, 4.08977, 0.387077, 1.71377);
-    addMode(book[23], 1254.62, 0.00428899, 5.94713, 13.8565, 0.322964, 1.43898);
-    addMode(book[23], 1423.23, 0.00204262, 21.918, 10.4812, 0.425434, 2.11111);
-    addBand(book[23], 0, 202.401, 10.6989, 2.00159, 14.3377, 0.333616, 1.15368, 939.602, 0.423895);
-    addBand(book[23], 0, 158.541, 7.22658, 2.18817, -1.00923, 0.1486, 251.567, 511.749, 0.65184);
-    addBand(book[23], 0, 1834.82, 1.51548, 0.122925, 14.7652, 1.34386, 50.4797, 2.10834, 0.546691);
-    addBand(book[23], 0, 1667.86, 3.38813, 0.828236, -1.00356, 0.272001, 91.4008, 1.47987,
-            0.960113);
-    addBand(book[23], 0, 3599.52, 5.16649, 0.191075, 14.4085, 0.179747, 28.7603, 55.3103, 0.731648);
-    addBand(book[23], 0, 1370.21, 9.56797, 0.00295646, 14.3526, 0.0346042, 2.34449, 429.041,
-            0.159736);
-    addBand(book[23], 0, 4290.38, 2.44685, 0.00188384, 9.11438, 8.4117, 0.730724, 43.0165,
-            0.104373);
-    addBand(book[23], 0, 18215.0, 0.604427, 0.00963955, -0.879179, 26.8472, 3.85479, 2.02788,
-            0.583417);
-    // The studio muted cowbell.
-    recording(book[24], 44100.0, 345.96, 0.635, 0.61109, 1.49149, 0.0, 1.0);
-    machine(book[24], 1.32391, 0.0, 0.0, 1.0, 4.05304, 0.0, 0.0, 0.0);
-    cut(book[24], 5.45399, 103.628);
-    book[24].bits = 16;
-    addMode(book[24], 420.963, 0.293339, 26.0138, 9.56548, 0.796315, -0.652558);
-    addMode(book[24], 472.812, 0.386751, 25.042, 10.6507, 0.577946, 2.54941);
-    addMode(book[24], 1120.33, 0.231273, 10.4438, 1.19838, 0.481484, -2.28813);
-    addMode(book[24], 1550.65, 0.000646126, 0.925552, 10.7726, 0.509024, 1.2594);
-    addMode(book[24], 1901.47, 0.01023, 0.643191, 25.0804, 0.684449, 2.64732);
-    addMode(book[24], 2596.17, 0.102397, 9.641, 45.9881, 0.941582, -1.88597);
-    addMode(book[24], 3450.58, 0.00608074, 1.49228, 18.2483, 0.89197, 0.312986);
-    addMode(book[24], 3573.78, 0.0143663, 1.58238, 5.19366, 0.585555, -0.97522);
-    addBand(book[24], 0, 401.269, 0.489973, 0.026751, 7.82966, 79.268, 6.93712, 640.134, 0.527426);
-    addBand(book[24], 0, 2341.82, 1.95029, 0.843036, -1.80061, 0.27455, 6.9709, 43.6629, 0.0955185);
-    addBand(book[24], 0, 6767.81, 1.81764, 0.00116474, 6.18792, 0.0901586, 6.95736, 42.8132,
-            0.197191);
-    // The studio open cowbell.
-    recording(book[25], 44100.0, 307.69, 0.771, 3.38178, 0.087378, 0.0, 1.0);
-    machine(book[25], -2.54998, 0.0, 0.0, 1.0, 3.93367, 0.0, 0.0, 0.0);
-    cut(book[25], 11.8783, 79.2455);
-    book[25].bits = 16;
-    addMode(book[25], 459.214, 0.0743156, 11.4464, 24.3925, 0.459962, 1.24229);
-    addMode(book[25], 508.989, 0.0984643, 2.87353, 26.3448, 0.453458, -1.99239);
-    addMode(book[25], 1193.0, 0.048125, 9.257, 20.9867, 0.209769, 0.6895);
-    addMode(book[25], 2118.9, 0.0214595, 84.324, 54.9187, 0.705698, -1.1037);
-    addMode(book[25], 2782.28, 0.0102829, 37.6095, 9.7603, 0.061511, -0.413435);
-    addMode(book[25], 3534.71, 0.0301737, 16.5991, 15.3362, 0.76554, -1.50573);
-    addMode(book[25], 5004.2, 0.0015151, 9.44262, 4.11476, 0.367773, -0.85479);
-    addMode(book[25], 6111.53, 0.00579228, 4.17136, 6.62794, 0.422012, -1.80388);
-    addBand(book[25], 0, 287.278, 1.4898, 0.00108177, 3.47944, 0.34847, 14.0433, 3.43448, 0.175031);
-    addBand(book[25], 0, 2368.52, 0.904796, 0.186228, -0.577938, 0.377673, 123.589, 6.62565,
-            0.959152);
-    addBand(book[25], 0, 12103.6, 0.993484, 0.00135971, 0.190973, 19.2921, 0.788774, 10.1704,
-            0.13533);
-    // The studio cowbell.
-    recording(book[26], 44100.0, 98.16, 0.907, 3.7416, 0.109433, 0.0, 1.0);
-    machine(book[26], -9.2368, 0.0, 0.0, 1.0, 3.9259, 0.0, 0.0, 0.0);
-    cut(book[26], 66.1343, 12.0259);
-    book[26].bits = 16;
-    addMode(book[26], 465.364, 0.352981, 12.6357, 6.10541, 0.119695, 1.51737);
-    addMode(book[26], 510.364, 0.466741, 17.3786, 9.5641, 0.728442, -1.53373);
-    addMode(book[26], 976.196, 0.00553628, 0.434867, 12.1081, 0.29685, 0.841843);
-    addMode(book[26], 1180.04, 0.0393382, 4.98466, 11.5821, 0.531575, 1.04705);
-    addMode(book[26], 1727.56, 0.0101591, 41.1966, 14.9588, 0.234227, 1.20043);
-    addMode(book[26], 2286.21, 0.242364, 1.1993, 14.2982, 0.560412, -0.191166);
-    addMode(book[26], 3079.74, 0.0295132, 19.6646, 8.15798, 0.0719439, -2.13026);
-    addMode(book[26], 3863.45, 0.426438, 2.04195, 9.37042, 0.420448, 0.602257);
-    addBand(book[26], 0, 582.43, 1.65114, 0.0318608, 0.899777, 7.10587, 1.611, 24.3625, 0.0375328);
-    addBand(book[26], 0, 1790.64, 0.456386, 0.132396, -1.79442, 0.165961, 3.01688, 38.4247,
-            0.302432);
-    addBand(book[26], 0, 7141.95, 3.37152, 0.0127392, 4.23046, 5.48021, 0.42007, 10.4777, 0.332816);
-    // The studio dark cowbell.
-    recording(book[27], 44100.0, 97.44, 1.02, 0.791811, 0.351021, 0.0, 1.0);
-    machine(book[27], -1.7275, 0.0, 0.0, 1.0, 94.6193, 0.0, 0.0, 0.0);
-    cut(book[27], 6.69844, 40.2493);
-    book[27].bits = 16;
-    addMode(book[27], 459.212, 0.316749, 5.43893, 26.1674, 0.628522, 0.361478);
-    addMode(book[27], 513.345, 0.358455, 21.049, 22.4024, 0.456076, -3.1347);
-    addMode(book[27], 848.588, 0.0769542, 25.9489, 6.67811, 0.456449, -0.891979);
-    addMode(book[27], 1363.85, 0.125086, 0.313259, 25.3327, 0.834479, 2.63737);
-    addMode(book[27], 1524.33, 0.106073, 19.8058, 27.9359, 0.589522, 2.60161);
-    addMode(book[27], 2051.21, 0.0388791, 16.5895, 70.0495, 0.369063, -0.467172);
-    addMode(book[27], 3063.04, 0.000333478, 41.8267, 1.28094, 0.170866, 2.68605);
-    addMode(book[27], 3292.85, 0.00749352, 4.38686, 82.259, 0.550653, -2.87616);
-    addBand(book[27], 0, 106.565, 0.514303, 0.0425381, 3.75957, 0.0329612, 13.8554, 6.38898,
-            0.527007);
-    addBand(book[27], 0, 2006.81, 0.518237, 0.626391, -0.546526, 0.619139, 6.69259, 187.784,
-            0.0589107);
-    addBand(book[27], 0, 16848.2, 0.552201, 0.0255631, -1.11916, 0.123755, 1.09157, 395.004,
-            0.302415);
-    // The studio tom (the kit tunes it apart, as the classic tom).
-    recording(book[28], 44100.0, 2532.61, 0.295, 5.21512, 0.0941791, 6.1761, 1.88268);
-    machine(book[28], -2.32844, 0.0, 0.0, 1.0, 18.1478, 0.0, 0.0, 0.0);
-    cut(book[28], 1638.67, 447.216);
-    book[28].bits = 16;
-    addMode(book[28], 116.934, 0.138233, 26.6635, 500.68, 0.248934, 1.85774);
-    addMode(book[28], 454.915, 0.0638068, 4.54894, 23.5346, 0.354161, 2.94661);
-    addMode(book[28], 549.629, 0.000566571, 0.444618, 7.12275, 0.519603, -0.562332);
-    addMode(book[28], 618.022, 0.00681078, 38.5279, 1.57437, 0.484665, -0.0530158);
-    addMode(book[28], 781.149, 0.00282264, 13.7918, 5.20475, 0.577571, -1.32297);
-    addMode(book[28], 1243.62, 0.00941139, 35.3341, 1.87004, 0.728854, 2.05705);
-    addMode(book[28], 1460.41, 0.0209217, 1.34227, 12.2044, 0.539887, 0.57636);
-    addMode(book[28], 1762.03, 0.0137084, 18.4425, 3.19257, 0.360919, 0.0853982);
-    addMode(book[28], 2001.85, 0.00357459, 4.9701, 26.6818, 0.727673, -1.79443);
-    addMode(book[28], 2121.42, 0.011229, 8.24135, 8.42276, 0.318763, -0.675204);
-    addBand(book[28], 0, 108.7, 7.4992, 2.0624, 4.42787, 0.0780057, 295.586, 42.2224, 0.886912);
-    addBand(book[28], 0, 3376.61, 3.64715, 0.000303504, 0.288317, 16.2441, 46.0104, 367.356,
-            0.336424);
-    addBand(book[28], 0, 3728.53, 1.39372, 0.142185, -1.38889, 0.144729, 1.08088, 3.74481,
-            0.473996);
-    // The studio short duck.
-    recording(book[29], 44100.0, 44.54, 0.181, 0.845887, 0.0, 0.0, 1.0);
-    machine(book[29], 1.67831, 0.0, 0.0, 1.0, 6.92456, 0.0, 0.0, 0.0);
-    cut(book[29], 24.6709, 2.91137);
-    book[29].bits = 16;
-    addBand(book[29], 0, 357.859, 14.7921, 0.00104467, 1.81728, 40.7882, 22.7693, 172.052,
-            0.747015);
-    addBand(book[29], 0, 677.768, 2.89592, 0.00686912, 3.10378, 72.3915, 0.841767, 144.786,
-            0.494254);
-    addBand(book[29], 0, 1165.45, 6.20975, 0.00752, 0.355871, 0.601452, 30.387, 3.58529, 0.926878);
-    addBand(book[29], 0, 485.324, 1.05717, 0.00035172, 6.75355, 57.6778, 2.6881, 6.97403, 0.503575);
-    addBand(book[29], 0, 1969.56, 5.85333, 1.64172, 3.66605, 0.115409, 8.54038, 2.07666, 0.367782);
-    addBand(book[29], 0, 3425.57, 6.06139, 2.12496, 0.487737, 0.0135535, 7.37174, 22.2796,
-            0.0185336);
-    addBand(book[29], 0, 2002.25, 3.96915, 0.322232, 7.04526, 0.353076, 2.52244, 115.756, 0.158741);
-    addBand(book[29], 0, 947.338, 2.53757, 0.00120214, -0.215563, 0.107336, 140.968, 372.093,
-            0.705274);
-    addBand(book[29], 0, 3135.73, 5.29303, 0.0219866, 7.53709, 0.0436372, 135.217, 202.903,
-            0.99228);
-    addBand(book[29], 0, 2479.96, 13.4499, 0.270633, -0.954746, 6.24364, 352.403, 934.525,
-            0.447219);
-    addBand(book[29], 0, 4059.18, 2.20698, 0.000599246, -0.869929, 0.320007, 16.1274, 20.7146,
-            0.245879);
-    addBand(book[29], 0, 5688.15, 16.3416, 0.00154674, 4.99879, 9.22851, 5.22759, 268.334,
-            0.330585);
-    // The studio long duck: noise only, its lead-in a band before the hit.
-    recording(book[30], 44100.0, 73.99, 15.306, 5.37938, 0.0, 0.0, 1.0);
-    machine(book[30], -6.5833, 0.0, 0.0, 1.0, 283.136, 0.0, 0.0, 0.0);
-    cut(book[30], 43.5379, 4.15747);
-    book[30].bits = 16;
-    addBand(book[30], 0, 83.0878, 16.1693, 0.165683, -7.97416, 3.03174, 0.679646, 995.292,
-            0.234217);
-    addBand(book[30], 0, 707.855, 2.22444, 0.0328145, 4.01045, 0.401949, 1.774, 13.9118, 0.562515);
-    addBand(book[30], 0, 188.423, 8.63456, 0.00162398, 8.55831, 1.64136, 25.2571, 182.97, 0.197203);
-    addBand(book[30], 0, 1438.62, 0.780199, 0.0110791, 11.126, 0.0198585, 0.662769, 7.95051,
-            0.581201);
-    addBand(book[30], 0, 2235.45, 0.54793, 0.0127557, 4.66376, 48.8791, 9.0191, 4.46472, 0.48855);
-    addBand(book[30], 0, 3016.51, 9.58375, 0.374933, 11.4251, 19.636, 395.737, 16.5636, 0.17013);
-    addBand(book[30], 0, 1111.38, 10.0706, 0.292309, -1.97526, 0.132292, 250.631, 7.38512,
-            0.967781);
-    addBand(book[30], 0, 2410.5, 7.04521, 0.0106864, 1.19562, 2.50008, 73.0751, 330.029, 0.26647);
-    addBand(book[30], 0, 3761.06, 8.70103, 0.579574, 10.6327, 7.9727, 96.2866, 120.075, 0.645719);
-    addBand(book[30], 0, 2464.94, 8.146, 0.189594, 5.79017, 0.339057, 75.6863, 122.938, 0.399184);
-    addBand(book[30], 0, 2736.23, 17.1848, 0.0144463, -1.5284, 0.0310742, 0.335418, 6.16833,
-            0.332525);
-    addBand(book[30], 0, 4773.31, 4.20713, 0.00422184, 6.43133, 55.9511, 87.8121, 26.1524,
-            0.529156);
-    // The studio explosion.
-    recording(book[31], 44100.0, 1342.47, 0.227, 42.1894, 7.3759, 0.0, 1.0);
-    machine(book[31], -7.1765, 0.0, 0.0, 1.0, 10.0979, 0.0, 0.0, 0.0);
-    cut(book[31], 222.539, 476.612);
-    book[31].bits = 16;
-    addMode(book[31], 156.954, 0.0428277, 0.66116, 151.794, 0.242737, -1.88422);
-    addMode(book[31], 190.208, 0.00540292, 5.27373, 145.886, 0.872361, -2.50226);
-    addMode(book[31], 258.61, 0.000747562, 859.851, 4.22807, 0.213972, -2.98974);
-    addMode(book[31], 328.018, 0.00263756, 5.26192, 13.0253, 0.751636, -0.835352);
-    addMode(book[31], 498.016, 0.00220071, 0.436862, 12.5269, 0.176851, -2.97315);
-    addMode(book[31], 666.871, 0.0187646, 1.98312, 28.9498, 0.0818102, 0.785608);
-    addMode(book[31], 870.334, 0.0045642, 26.9758, 324.841, 0.0228565, -1.01965);
-    addMode(book[31], 1004.98, 0.000472171, 18.9003, 40.5052, 0.571493, -0.0709644);
-    addMode(book[31], 1311.22, 0.0517068, 1.06401, 10.1673, 0.432087, -1.61815);
-    addMode(book[31], 1666.46, 0.00119951, 53.1655, 2.63636, 0.529883, 1.61221);
-    addBand(book[31], 0, 168.299, 1.54924, 0.690563, 0.110075, 0.170796, 279.818, 333.369,
-            0.300902);
-    addBand(book[31], 0, 630.915, 10.5936, 0.000782336, -0.95335, 0.108018, 137.36, 167.044,
-            0.21497);
-    addBand(book[31], 0, 718.686, 10.0557, 1.06683, 0.204961, 0.0750331, 13.1294, 2.07782,
-            0.0404016);
-    addBand(book[31], 0, 1627.72, 0.361914, 0.00410725, -1.32101, 0.188026, 20.4419, 8.68017,
-            0.560918);
-    addBand(book[31], 0, 1864.65, 2.44455, 0.00155915, -0.00689439, 1.80382, 42.401, 167.351,
-            0.447975);
-    addBand(book[31], 0, 12464.9, 9.32748, 0.000731949, 7.01066, 0.100149, 0.731505, 65.2877,
-            0.346167);
+void fittedStroke4(Kit& k) {
+    Recipe& r = k.recipe[4];
+    setRecipe(r, 1, 1, 0, 0.93);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 64.0, -5.8856, -11.0, 1.2559, 1.8893, 18.928, 43.289, 3.8623);
+        setThump(l, -16.538, 5.1926);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 0.0);
+        l.mode = {-42.35,  -43.206, -39.282, -38.791, -46.981, -48.647, -64.829,
+                  -67.593, -59.102, -49.227, -9.2197, -23.577, -55.339, -120.0};
+        l.fast = {-5.4426,  -85.728, 15.155,  9.3519,  -0.066619, 10.299,  0.42853, -109.53,
+                  -0.70625, -83.598, -91.496, 0.98326, -27.3,     -5.0222, -20.473, -112.87,
+                  -98.946,  -110.11, -110.47, -110.33, -120.0,    -120.0};
+        l.slow = {-25.143, 4.6218,  -53.736, -32.537, -18.791, -108.85, -11.634, -107.08,
+                  -15.909, -17.138, -14.4,   -17.88,  -11.748, -15.02,  -14.006, -15.179,
+                  -63.461, -65.322, -111.36, -111.47, -120.0,  -120.0};
+    }
 }
-// --- end of generated recipes ------------------------------------------------------------
 
-// A pad's settings as numbers, read from its parameters once they change.
-struct Pad {
-    int key = 36;  // the MIDI note that plays it
-    int sound = 0;
-    double tune = 0.0;      // semitones
-    double decay = 1.0;     // how long it rings, as a ratio
-    double level = 0.0;     // dB
-    double pan = 0.0;       // -1 .. 1
-    double velocity = 0.7;  // 0 .. 1
-    double vary = 0.0;
-    int choke = 0;   // 0 none, 1 .. 8
-    int output = 0;  // 0 main, 1 .. 8
-};
+void fittedPiece2(Kit& k) {
+    Model& m = k.model[2];
+    setPiece(m, 13, 20, 150.0, -1.3714, 0.0, 0.0, 0.0, 3.0, 80.0, -40.0);
+    setLid(m, 5965.7, 154.61);
+    setPart(m, 0, 0.10183, -2.641, 0.82522, 28.333);
+    setPart(m, 1, -1.0395, -1.4255, 0.73191, 50.0);
+    setPart(m, 2, 0.58769, -0.43155, 0.70721, 143.33);
+    setMode(m, 0, 149.41, 62.0, 1.413, 16.689, 1.0, 0.84471, 0.28317);
+    setMode(m, 1, 234.38, 281.47, -0.64683, 0.80784, 1.0, 0.4068, 0.14334);
+    setMode(m, 2, 269.53, 55.563, -0.21961, 22.602, 1.0, 0.71148, 0.39695);
+    setMode(m, 3, 325.19, 61.746, -1.5767, 35.156, 1.0, 0.4817, 1.6761);
+    setMode(m, 4, 421.88, 979.76, -1.0081, 40.962, 1.0, 0.93271, 0.13261);
+    setMode(m, 5, 465.82, 352.09, -2.3825, 12.766, 1.0, 0.44401, 2.4916);
+    setMode(m, 6, 503.91, 981.62, -0.058948, 65.019, 1.0, 0.579, 0.33326);
+    setMode(m, 7, 562.5, 170.31, -1.3417, 0.4978, 1.0, 0.27632, 1.0842);
+    setMode(m, 8, 580.08, 257.68, 2.7361, 7.0222, 1.0, 0.26387, 2.2603);
+    setMode(m, 9, 600.59, 108.63, -1.9703, 14.944, 1.0, 0.97754, 0.080103);
+    setMode(m, 10, 682.62, 168.54, 2.4723, 19.865, 1.0, 1.0668, 2.1189);
+    setMode(m, 11, 820.31, 62.479, -2.1634, 6.6938, 1.0, 0.82056, 1.3405);
+    setMode(m, 12, 849.61, 39.153, 1.6602, 25.429, 1.0, 0.88808, 0.49865);
+    setBand(m, 0, 1, 350.0, 4.4661, 25.188, 117.03);
+    setBand(m, 1, 1, 428.0, 4.4661, 116.23, 442.03);
+    setBand(m, 2, 1, 523.37, 4.4661, 127.09, 321.95);
+    setBand(m, 3, 1, 640.0, 4.4661, 84.887, 252.75);
+    setBand(m, 4, 1, 782.62, 4.4661, 53.38, 109.6);
+    setBand(m, 5, 1, 957.03, 4.4661, 68.155, 101.07);
+    setBand(m, 6, 1, 1170.3, 4.4661, 42.592, 61.03);
+    setBand(m, 7, 1, 1431.1, 4.4661, 38.98, 64.928);
+    setBand(m, 8, 1, 1750.0, 4.4661, 0.44993, 52.319);
+    setBand(m, 9, 1, 2140.0, 4.4661, 27.013, 54.32);
+    setBand(m, 10, 1, 2616.8, 4.4661, 20.881, 58.458);
+    setBand(m, 11, 2, 3200.0, 4.4661, 4.0321, 50.97);
+    setBand(m, 12, 2, 3913.1, 4.4661, 2.28, 56.883);
+    setBand(m, 13, 2, 4785.1, 4.4661, 1.9261, 63.843);
+    setBand(m, 14, 2, 5851.5, 4.4661, 0.83605, 55.465);
+    setBand(m, 15, 2, 7155.4, 4.4661, 0.40426, 5.7686);
+    setBand(m, 16, 2, 8750.0, 4.4661, 21.024, 71.48);
+    setBand(m, 17, 2, 10700.0, 4.4661, 0.41577, 91.91);
+    setBand(m, 18, 2, 13084.0, 4.4661, 2.1004, 3.0006);
+    setBand(m, 19, 2, 16000.0, 4.4661, 0.40052, 80.885);
+}
+
+void fittedStroke5(Kit& k) {
+    Recipe& r = k.recipe[5];
+    setRecipe(r, 2, 4, 1, 0.955);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 15.0, -3.3315, -2.0, 0.89079, 1.7008, 252.7, 10.571, 41.668);
+        setThump(l, -43.679, 2.1633);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 1.247, 54.306);
+        setBloom(l, 2, 77.144, 89.364);
+        l.mode = {0.53576, -27.211, -20.895, -36.147, -42.848, -23.265, -32.015,
+                  -30.886, -21.973, -32.184, -47.116, -29.376, -23.739, -120.0};
+        l.fast = {11.139,  7.6015,  1.2478,  -2.0684, -6.8085, -8.1205, -14.204, -9.1692,
+                  2.8287,  -8.6944, -18.239, 13.45,   10.986,  15.514,  22.998,  -18.06,
+                  -22.821, -107.35, -114.9,  -103.75, -120.0,  -120.0};
+        l.slow = {-1.1921, -111.35, -114.97, -104.78, -11.386, -19.826, 0.86285, -1.0247,
+                  -1.2078, -12.7,   -3.7734, -17.854, -6.4604, -13.37,  -11.841, -63.791,
+                  -32.961, -32.255, -113.97, -28.792, -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 44.0, -7.9755, -2.0, 0.70858, 3.2285, 20.59, 18.419, 31.101);
+        setThump(l, -42.761, 3.2707);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 64.025);
+        l.mode = {5.9732,  -16.837, -10.509, -18.238, -15.562, -15.837, -48.548,
+                  -60.323, -16.314, -27.759, -48.679, -8.3056, -27.256, -120.0};
+        l.fast = {18.44,   1.3809,  -5.4353, 10.561,  -0.63372, -4.618,  -110.38, -113.98,
+                  -111.87, -105.97, -111.13, -114.11, -2.4475,  -20.866, -1.3236, -1.1878,
+                  -110.7,  -99.257, -115.67, -108.0,  -120.0,   -120.0};
+        l.slow = {9.8354,  -6.8707, -10.627, -107.48, -103.09, -108.75, 1.2177, -3.7455,
+                  -15.003, -21.497, -13.96,  -3.9903, -4.1394, -4.4462, -2.604, -9.8076,
+                  -16.932, -27.74,  -109.31, -20.608, -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[2];
+        setLayer(l, 80.0, -4.5396, -2.0, 0.22272, 4.3528, 21.154, 50.25, 21.799);
+        setThump(l, -10.797, 4.1654);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.61345, 46.859);
+        setBloom(l, 2, 1.0997, 33.95);
+        l.mode = {-2.0824, -23.756, -28.414, -33.675, -13.039, -24.458, -31.693,
+                  -65.464, -14.596, -24.011, -55.118, -25.226, -29.926, -120.0};
+        l.fast = {14.577,  -18.288, -4.8705, 6.395,   -2.869,  -39.213, -13.068, -18.549,
+                  -105.54, -99.665, -11.868, -105.11, -2.5892, -7.5875, -5.104,  -2.6914,
+                  -72.091, -111.22, -109.22, -103.59, -120.0,  -120.0};
+        l.slow = {0.099693, -16.675, -21.703, -107.97, -96.912, -55.253, -3.9181, -28.107,
+                  -10.27,   -30.828, -14.8,   -12.49,  -9.9095, -15.192, -7.5098, -10.669,
+                  -23.3,    -33.825, -105.05, -33.192, -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[3];
+        setLayer(l, 114.0, -4.8808, -2.0, 0.12971, 0.64081, 399.86, 23.724, 0.55974);
+        setThump(l, -8.9877, 3.3358);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 20.173);
+        l.mode = {-13.278, -22.487, -44.632, -2.9019, -12.19,  -15.02,  -27.07,
+                  -65.68,  -22.808, -28.703, -27.27,  -18.744, -26.138, -120.0};
+        l.fast = {-104.88, -18.863, -15.583, -99.957, 3.1211,   -0.52111, 2.9473, -4.4089,
+                  8.6566,  -1.2803, -27.279, -2.4415, -0.56325, -11.664,  6.4849, 0.44794,
+                  -21.616, -103.74, -108.81, -117.57, -120.0,   -120.0};
+        l.slow = {-25.545, -15.932, -13.183, -106.2,  -29.27,  -27.201, -14.246, -11.312,
+                  -115.58, -17.807, -29.96,  -9.9754, -8.8592, -13.699, -8.968,  -5.715,
+                  -17.433, -32.604, -106.84, -31.582, -120.0,  -120.0};
+    }
+}
+
+void fittedStroke6(Kit& k) {
+    Recipe& r = k.recipe[6];
+    setRecipe(r, 2, 2, 0, 0.955);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 20.0, -13.703, -2.0, 0.70093, 2.7067, 3.5274, 16.471, 1.6922);
+        setThump(l, -25.888, 8.4767);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 0.0);
+        l.mode = {15.748,  -14.627, -69.494, -69.533, -56.731, -50.677, -35.551,
+                  -94.765, -46.105, -63.995, -67.616, -22.336, -17.234, -120.0};
+        l.fast = {18.034,  -13.443, -36.898, -4.8677, -79.112, -17.415, -1.8831,  -9.1057,
+                  7.2518,  -111.69, -99.803, 7.7341,  -8.4809, 8.6425,  -0.85992, 3.561,
+                  -107.63, -111.24, -104.97, -99.335, -120.0,  -120.0};
+        l.slow = {-78.426, -16.101, -16.224, -33.118, -112.3,  -23.687, -21.7,   -115.97,
+                  -94.099, -114.61, -106.07, -100.55, -102.07, -103.91, -110.14, -109.46,
+                  -109.95, -106.37, -102.81, -105.99, -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 84.0, -14.236, -2.0, 0.43329, 2.2646, 26.668, 31.932, 2.0067);
+        setThump(l, 5.9143, 1.3592);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 0.0);
+        l.mode = {9.9288,  -18.919, -33.325, -69.983, -36.835, -13.296, -43.464,
+                  -110.82, -52.956, -6.5541, -62.036, -10.142, -34.557, -120.0};
+        l.fast = {18.202,  -27.187, -24.478, -16.24,  -54.117, -105.02, -106.38, -11.99,
+                  -111.61, -49.027, -77.164, 6.2565,  -12.042, 3.475,   0.87931, -9.9611,
+                  -111.09, -108.32, -112.13, -109.82, -120.0,  -120.0};
+        l.slow = {-15.182, -34.927, -33.564, -31.818, -45.673, -19.793, -47.08,  -22.91,
+                  -89.274, -103.49, -117.26, -94.461, -107.79, -111.82, -104.08, -115.56,
+                  -106.31, -113.16, -107.89, -113.73, -120.0,  -120.0};
+    }
+}
+
+void fittedPiece3(Kit& k) {
+    Model& m = k.model[3];
+    setPiece(m, 14, 14, 220.0, 46.118, 0.0, 0.0, 0.0, 3.0, 80.0, -40.0);
+    setLid(m, 2512.1, 15.621);
+    setPart(m, 0, -1.7838, 1.0714, 0.94428, 28.333);
+    setPart(m, 1, 2.6654, 1.8623, 0.32686, 50.0);
+    setPart(m, 2, 2.8549, 6.1744, 0.63935, 143.33);
+    setMode(m, 0, 64.453, 402.53, -0.69955, 0.0, 1.0, 1.0074, 0.65433);
+    setMode(m, 1, 87.891, 728.0, -0.99557, 0.0, 1.0, 0.086689, 0.44269);
+    setMode(m, 2, 120.12, 762.11, -2.5719, 0.0, 1.0, 1.0808, 0.54271);
+    setMode(m, 3, 149.41, 345.91, 1.7524, 0.0, 1.0, 1.1092, 0.0077148);
+    setMode(m, 4, 184.57, 349.38, 2.4589, 0.0, 1.0, 0.21235, 0.71831);
+    setMode(m, 5, 225.59, 331.6, 0.29791, 0.0, 1.0, 0.5489, 2.3075);
+    setMode(m, 6, 251.95, 322.91, 0.79958, 0.0, 1.0, 0.77789, 2.3075);
+    setMode(m, 7, 301.76, 314.28, -1.0394, 0.0, 1.0, 0.24638, 0.83624);
+    setMode(m, 8, 325.19, 248.16, 2.2521, 0.0, 1.0, 0.2474, 2.3938);
+    setMode(m, 9, 386.72, 116.66, 1.4557, 0.0, 1.0, 0.01904, 0.7366);
+    setMode(m, 10, 468.75, 141.42, 2.8635, 0.0, 1.0, 1.1372, 1.5992);
+    setMode(m, 11, 483.4, 131.87, -1.0867, 0.0, 1.0, 0.56157, 0.96014);
+    setMode(m, 12, 562.5, 47.233, -0.25023, 0.0, 1.0, 1.0142, 2.3152);
+    setMode(m, 13, 588.87, 72.871, 1.3473, 0.0, 1.0, 0.20716, 1.7467);
+    setBand(m, 0, 1, 400.0, 3.4302, 22.461, 445.64);
+    setBand(m, 1, 1, 519.62, 3.4302, 19.217, 170.63);
+    setBand(m, 2, 1, 675.01, 3.4302, 6.8105, 129.81);
+    setBand(m, 3, 1, 876.87, 3.4302, 0.4, 93.306);
+    setBand(m, 4, 1, 1139.1, 3.4302, 11.494, 79.029);
+    setBand(m, 5, 1, 1479.7, 3.4302, 13.718, 56.714);
+    setBand(m, 6, 1, 1922.2, 3.4302, 12.794, 25.737);
+    setBand(m, 7, 1, 2497.1, 3.4302, 10.745, 16.148);
+    setBand(m, 8, 2, 3243.8, 3.4302, 24.117, 4215.8);
+    setBand(m, 9, 2, 4213.9, 3.4302, 3.0874, 4.4462);
+    setBand(m, 10, 2, 5474.0, 3.4302, 2.0521, 3.1049);
+    setBand(m, 11, 2, 7111.0, 3.4302, 24.533, 1554.2);
+    setBand(m, 12, 2, 9237.5, 3.4302, 23.321, 6276.6);
+    setBand(m, 13, 2, 12000.0, 3.4302, 15.244, 38.317);
+}
+
+void fittedStroke7(Kit& k) {
+    Recipe& r = k.recipe[7];
+    setRecipe(r, 3, 3, 0, 0.955);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 16.0, -7.5796, -3.0, 0.57671, 2.8768, 83.35, 105.09, 13.48);
+        setThump(l, 2.3726, 3.524);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 2.6218, 21.603);
+        setBloom(l, 2, 0.0, 77.409);
+        l.mode = {4.4571,  -29.303, -21.452, -14.918, -17.029, -16.337, -30.309,
+                  -43.514, -27.496, -37.546, -33.699, -57.595, 1.1748,  -17.5};
+        l.fast = {-46.786, -78.184, -110.65, -114.54, -2.4265, -1.2308, -0.80388, -112.32,
+                  -53.81,  -14.06,  -13.224, -106.13, -115.09, -113.1,  -120.0,   -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-60.768, -86.192, -34.636, -24.237, -8.6614, -30.688, -112.77, -115.44,
+                  -79.793, -25.028, -110.3,  -110.7,  -102.9,  -94.398, -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 55.0, -7.6726, -3.0, 0.69841, 5.0346, 80.84, 56.934, 10.609);
+        setThump(l, -2.6732, 2.0657);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 49.576);
+        l.mode = {-0.98787, -59.679, -26.755, -19.699, -20.17,  -18.749, -26.407,
+                  -37.719,  -37.1,   -35.279, -29.069, -63.791, -13.529, -22.008};
+        l.fast = {-32.816, -16.515, -99.699, -105.65, -18.568, 1.917,   -50.217, -8.5935,
+                  -14.162, -4.6504, -4.2542, -27.804, -28.229, -28.646, -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-59.376, -28.52, -12.334, -109.88, -29.84,  -9.7746, -69.147, -103.15,
+                  -48.606, -15.31, -14.113, -43.656, -43.957, 9.4834,  -120.0,  -120.0,
+                  -120.0,  -120.0, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[2];
+        setLayer(l, 104.0, -6.0522, -3.0, 1.4933, 6.9346, 40.091, 66.564, 3.004);
+        setThump(l, -36.6, 4.605);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 124.14);
+        l.mode = {-4.1583, -57.017, -33.512, -20.625, -17.776, -25.514, -35.64,
+                  -49.741, -33.544, -27.566, -22.116, -66.295, -37.985, -37.788};
+        l.fast = {11.171,  -105.58, 11.979,  -103.69, -105.6,  -3.5221, -114.76, -102.7,
+                  -13.659, -4.5423, -84.135, -14.612, -20.472, -25.755, -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-114.26, -105.19, -2.3872, -109.99, -107.53, -21.72,  -11.001, -96.606,
+                  -67.088, -18.868, 14.5,    -43.759, -42.76,  -43.646, -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedPiece5(Kit& k) {
+    Model& m = k.model[5];
+    setPiece(m, 14, 14, 247.5, -25.157, 0.0, 0.0, 0.0, 3.0, 80.0, -40.0);
+    setLid(m, 2538.2, 23.159);
+    setPart(m, 0, 1.951, -0.058063, 0.82366, 28.333);
+    setPart(m, 1, -2.8624, -2.543, 0.38579, 50.0);
+    setPart(m, 2, 1.5209, -2.5389, 0.79808, 143.33);
+    setMode(m, 0, 134.77, 325.65, 0.26697, 0.0, 1.0, 0.016548, 0.15975);
+    setMode(m, 1, 219.73, 870.78, 0.28704, 0.0, 1.0, 0.92642, 0.58553);
+    setMode(m, 2, 272.46, 124.62, 0.45945, 0.0, 1.0, 0.31793, 0.7461);
+    setMode(m, 3, 307.62, 512.19, 1.6965, 0.0, 1.0, 0.35221, 0.88497);
+    setMode(m, 4, 328.12, 283.28, -2.7669, 0.0, 1.0, 0.51711, 2.2325);
+    setMode(m, 5, 348.63, 266.4, -1.9623, 0.0, 1.0, 0.88958, 0.93292);
+    setMode(m, 6, 386.72, 228.49, 2.3135, 0.0, 1.0, 0.23542, 2.2955);
+    setMode(m, 7, 430.66, 195.91, 2.9073, 0.0, 1.0, 0.65129, 0.80413);
+    setMode(m, 8, 483.4, 201.82, -0.080785, 0.0, 1.0, 0.89089, 0.47328);
+    setMode(m, 9, 521.48, 135.15, 2.6071, 0.0, 1.0, 0.75285, 1.3082);
+    setMode(m, 10, 539.06, 122.1, -1.1141, 0.0, 1.0, 0.5231, 2.052);
+    setMode(m, 11, 580.08, 194.75, 0.98355, 0.0, 1.0, 0.48825, 1.0411);
+    setMode(m, 12, 717.77, 123.83, -0.55707, 0.0, 1.0, 0.73295, 2.2323);
+    setMode(m, 13, 884.77, 63.008, -0.99336, 0.0, 1.0, 0.32749, 1.2465);
+    setBand(m, 0, 1, 450.0, 3.5539, 18.309, 267.82);
+    setBand(m, 1, 1, 579.3, 3.5539, 0.4, 102.71);
+    setBand(m, 2, 1, 745.75, 3.5539, 18.477, 177.32);
+    setBand(m, 3, 1, 960.02, 3.5539, 9.7707, 33.824);
+    setBand(m, 4, 1, 1235.9, 3.5539, 31.415, 44.91);
+    setBand(m, 5, 1, 1591.0, 3.5539, 15.196, 31.257);
+    setBand(m, 6, 1, 2048.1, 3.5539, 3.923, 5.6051);
+    setBand(m, 7, 1, 2636.6, 3.5539, 8.8053, 12.579);
+    setBand(m, 8, 2, 3394.2, 3.5539, 3.5731, 5.6416);
+    setBand(m, 9, 2, 4369.4, 3.5539, 2.1084, 3.02);
+    setBand(m, 10, 2, 5624.9, 3.5539, 0.40156, 3.0092);
+    setBand(m, 11, 2, 7241.1, 3.5539, 0.40104, 3.0016);
+    setBand(m, 12, 2, 9321.6, 3.5539, 0.40627, 6.447);
+    setBand(m, 13, 2, 12000.0, 3.5539, 0.40097, 3.0003);
+}
+
+void fittedStroke9(Kit& k) {
+    Recipe& r = k.recipe[9];
+    setRecipe(r, 5, 3, 0, 0.955);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 16.0, -11.36, -3.0, 2.7994, 2.687, 68.33, 32.175, 1.8289);
+        setThump(l, -21.39, 22.821);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 113.56);
+        l.mode = {6.593,   -24.953, -18.517, -41.879, -22.369, -22.319, -22.084,
+                  -13.189, -79.12,  -37.102, -96.702, -10.681, -19.471, 11.91};
+        l.fast = {6.8291,  -110.4, -93.902, -13.996, -100.94, 4.891,   -11.159, -105.65,
+                  -8.6073, -111.1, -104.97, -113.17, -105.49, -111.79, -120.0,  -120.0,
+                  -120.0,  -120.0, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-3.1309, 5.7623,  -21.99,  -8.0879, -107.11, -109.29, -102.05, -110.64,
+                  -106.06, -114.57, -111.87, -114.57, -109.56, -111.97, -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 55.0, -8.1442, -3.0, 1.5827, 0.7045, 73.37, 74.792, 3.2118);
+        setThump(l, -27.432, 2.4719);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.32167, 45.487);
+        setBloom(l, 2, 0.0, 24.473);
+        l.mode = {2.1025,  -29.33, -21.016, -46.304, -36.767, -29.796, -35.137,
+                  -14.843, -59.8,  -28.547, -52.014, -21.005, -10.936, -5.488};
+        l.fast = {8.8924,  -109.07, -0.49173, -0.29687, -37.06,  7.2637,  -0.76467, -17.548,
+                  -2.3803, -62.238, -107.39,  -110.3,   -109.51, -107.79, -120.0,   -120.0,
+                  -120.0,  -120.0,  -120.0,   -120.0,   -120.0,  -120.0};
+        l.slow = {-8.1702, -3.8376, -11.28,  -103.14, -13.033, -23.899, -100.91, -106.31,
+                  -111.36, -108.02, -111.74, -109.7,  -114.76, -104.18, -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[2];
+        setLayer(l, 104.0, -10.033, -3.0, 1.0569, 1.6345, 32.622, 13.609, 4.134);
+        setThump(l, -28.449, 4.6058);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 1.1974, 50.098);
+        setBloom(l, 2, 0.0, 25.787);
+        l.mode = {4.1482, -35.046, -20.702, -52.028, -49.547, -33.186, -32.232,
+                  -11.48, -44.356, -35.644, -35.831, -28.793, -21.477, -19.396};
+        l.fast = {16.967,  -103.23, -108.73, 13.958,  -99.401, 1.3304,  12.383, -2.1366,
+                  -4.0806, 0.94941, 2.8791,  -56.355, -10.732, -109.02, -120.0, -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-10.789, -1.5531, -5.1355, -98.403, -4.3048, -5.9795, -106.07, -110.05,
+                  -112.58, -107.83, -105.73, -59.187, -22.126, -91.998, -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedPiece7(Kit& k) {
+    Model& m = k.model[7];
+    setPiece(m, 14, 18, 320.0, -4.6334, 0.0, 0.0, 0.0, 3.0, 80.0, -40.0);
+    setLid(m, 18733.0, 2662.6);
+    setPart(m, 0, 2.3639, -3.7137, -0.42575, 28.333);
+    setPart(m, 1, -4.6748, 1.9811, 0.91193, 50.0);
+    setPart(m, 2, 5.9883, -5.8519, 0.81489, 143.33);
+    setMode(m, 0, 155.27, 370.55, 0.0, 0.0, 0.28487, 0.0, 0.23968);
+    setMode(m, 1, 178.71, 186.6, 0.0, 0.0, -0.39563, 0.0, 2.9708);
+    setMode(m, 2, 222.66, 55.572, 0.0, 0.0, -0.089033, 0.0, 1.1721);
+    setMode(m, 3, 281.25, 60.633, 0.0, 0.0, 1.4134, 0.0, 2.6671);
+    setMode(m, 4, 357.42, 247.26, 0.0, 0.0, -1.4406, 0.0, 0.8754);
+    setMode(m, 5, 386.72, 108.99, 0.0, 0.0, -0.9601, 0.0, 2.3968);
+    setMode(m, 6, 427.73, 255.81, 0.0, 0.0, 1.4828, 0.0, 0.30679);
+    setMode(m, 7, 451.17, 144.67, 0.0, 0.0, -0.99859, 0.0, 1.6669);
+    setMode(m, 8, 465.82, 333.1, 0.0, 0.0, 1.7504, 0.0, 2.3468);
+    setMode(m, 9, 498.05, 323.95, 0.0, 0.0, 0.34902, 0.0, 0.24382);
+    setMode(m, 10, 521.48, 301.93, 0.0, 0.0, 1.2888, 0.0, 0.92587);
+    setMode(m, 11, 568.36, 165.28, 0.0, 0.0, 0.68706, 0.0, 1.0612);
+    setMode(m, 12, 624.02, 140.12, 0.0, 0.0, 1.5449, 0.0, 0.37178);
+    setMode(m, 13, 632.81, 261.07, 0.0, 0.0, -0.38552, 0.0, 1.6212);
+    setBand(m, 0, 1, 400.0, 4.0723, 50.0, 400.0);
+    setBand(m, 1, 1, 498.71, 4.0723, 50.0, 400.0);
+    setBand(m, 2, 1, 621.78, 4.0723, 50.0, 400.0);
+    setBand(m, 3, 1, 775.22, 4.0723, 50.0, 400.0);
+    setBand(m, 4, 1, 966.52, 4.0723, 50.0, 400.0);
+    setBand(m, 5, 1, 1205.0, 4.0723, 50.0, 400.0);
+    setBand(m, 6, 1, 1502.4, 4.0723, 50.0, 400.0);
+    setBand(m, 7, 1, 1873.2, 4.0723, 50.0, 400.0);
+    setBand(m, 8, 1, 2335.4, 4.0723, 50.0, 400.0);
+    setBand(m, 9, 1, 2911.7, 4.0723, 50.0, 400.0);
+    setBand(m, 10, 2, 3630.2, 4.0723, 50.0, 400.0);
+    setBand(m, 11, 2, 4526.1, 4.0723, 50.0, 400.0);
+    setBand(m, 12, 2, 5643.0, 4.0723, 50.0, 400.0);
+    setBand(m, 13, 2, 7035.6, 4.0723, 50.0, 400.0);
+    setBand(m, 14, 2, 8771.8, 4.0723, 50.0, 400.0);
+    setBand(m, 15, 2, 10936.0, 4.0723, 50.0, 400.0);
+    setBand(m, 16, 2, 13635.0, 4.0723, 50.0, 400.0);
+    setBand(m, 17, 2, 17000.0, 4.0723, 50.0, 400.0);
+    k.hatFast = {
+        10.55,  6.4961, 10.55,  19.063, 24.003, 22.941, 22.941, 22.941, 22.941, 22.941, 31.647,
+        31.647, 32.96,  35.534, 35.534, 20.028, 23.371, 15.371, 20.0,   20.0,   20.0,   20.0,
+        30.085, 32.749, 31.411, 31.901, 31.901, 49.377, 56.675, 49.377, 56.675, 51.492, 56.675,
+        51.492, 58.828, 51.492, 48.198, 37.725, 42.641, 37.725, 20.0,   20.0,   20.0,   20.0,
+        30.085, 32.749, 31.411, 31.901, 31.901, 58.371, 80.873, 80.873, 93.553, 96.008, 105.27,
+        98.233, 98.233, 93.455, 70.66,  57.019, 50.761, 45.191, 20.0,   20.0,   20.0,   20.0,
+        30.085, 32.749, 44.695, 39.812, 72.7,   92.883, 93.501, 92.883, 93.553, 96.008, 105.27,
+        103.79, 103.79, 102.36, 95.711, 79.052, 72.661, 66.787, 20.0,   20.0,   20.0,   20.0,
+        30.085, 32.749, 44.695, 39.812, 112.02, 128.25, 132.77, 136.39, 149.6,  132.77, 133.3,
+        133.3,  124.51, 121.42, 121.42, 105.37, 113.11, 94.326, 20.0,   20.0,   20.0,   20.0,
+        30.085, 32.749, 44.695, 39.812, 119.56, 139.65, 156.94, 159.67, 265.25, 265.25, 251.53,
+        254.0,  268.19, 255.52, 240.71, 153.22, 121.64, 94.326, 20.0,   20.0,   20.0,   20.0,
+        30.085, 32.749, 44.695, 39.812, 119.56, 139.65, 156.94, 159.67, 268.2,  315.18, 251.53,
+        254.0,  288.75, 276.64, 240.71, 153.22, 121.64, 94.326, 20.0,   20.0,   20.0,   20.0,
+        30.085, 32.749, 44.695, 39.812, 119.56, 139.65, 156.94, 159.67, 268.2,  315.18, 251.53,
+        254.0,  288.75, 276.64, 240.71, 153.22, 121.64, 94.326, 20.0,   20.0,   20.0,   20.0,
+        30.085, 32.749, 44.695, 39.812, 134.31, 179.92, 403.68, 179.92, 268.2,  399.34, 251.53,
+        254.0,  288.75, 276.64, 240.71, 188.02, 121.64, 94.326, 20.0,   20.0,   20.0,   20.0};
+    k.hatSlow = {
+        57.814, 17.245, 57.814, 34.29,  36.004, 34.412, 34.412, 34.412, 34.412, 34.412, 98.027,
+        93.436, 130.84, 106.16, 102.71, 30.042, 57.959, 23.056, 200.0,  200.0,  200.0,  200.0,
+        71.805, 69.447, 71.805, 74.066, 74.066, 74.066, 85.013, 74.066, 85.013, 77.237, 98.027,
+        93.436, 130.84, 106.16, 102.71, 64.52,  63.962, 56.588, 200.0,  200.0,  200.0,  200.0,
+        115.62, 95.579, 110.11, 115.92, 115.92, 115.92, 124.98, 121.31, 282.26, 289.32, 339.24,
+        337.14, 315.43, 260.4,  126.67, 85.528, 76.142, 67.786, 200.0,  200.0,  200.0,  200.0,
+        144.73, 135.21, 144.73, 132.63, 132.63, 139.32, 140.25, 139.32, 282.26, 289.32, 339.24,
+        337.14, 315.43, 260.4,  148.27, 118.58, 108.99, 100.18, 200.0,  200.0,  200.0,  200.0,
+        223.49, 192.28, 223.49, 223.49, 230.79, 230.79, 230.79, 230.79, 282.26, 289.32, 339.24,
+        337.14, 315.43, 260.4,  182.12, 173.45, 169.66, 158.05, 200.0,  200.0,  200.0,  200.0,
+        778.18, 748.4,  768.54, 504.71, 504.71, 407.87, 504.71, 504.71, 424.85, 423.97, 424.4,
+        423.97, 423.97, 399.24, 383.29, 372.6,  349.32, 327.49, 200.0,  200.0,  200.0,  200.0,
+        778.18, 748.4,  768.54, 732.87, 779.81, 1015.6, 1015.6, 976.49, 906.13, 959.99, 959.99,
+        959.99, 914.3,  914.3,  897.6,  864.17, 770.65, 665.34, 200.0,  200.0,  200.0,  200.0,
+        1171.8, 1064.8, 1112.8, 1112.8, 1112.8, 1111.2, 1112.8, 1154.0, 1111.2, 1111.2, 1077.5,
+        1059.9, 965.85, 916.03, 907.2,  912.79, 770.65, 665.34, 200.0,  200.0,  200.0,  200.0,
+        2338.2, 2224.5, 2338.2, 2567.9, 2567.9, 2952.5, 2952.5, 2521.0, 1528.3, 1134.2, 1077.5,
+        1059.9, 965.85, 916.03, 907.2,  912.79, 770.65, 665.34, 200.0,  200.0,  200.0,  200.0};
+    k.hatModeMs = {46.052, 71.805, 112.87, 139.97, 223.49, 770.95, 770.95, 1112.8, 2338.2};
+}
+
+void fittedStroke11(Kit& k) {
+    Recipe& r = k.recipe[11];
+    setRecipe(r, 7, 2, 0, 0.955);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 33.0, -6.2449, -15.0, 0.56417, 0.0, 40.0, 58.826, 22.225);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 1.0464, 208.27);
+        l.mode = {-26.598, -31.795, -19.656, -41.208, -25.923, -97.318, -106.71,
+                  -107.2,  -116.05, -112.93, -119.7,  -29.542, -121.19, -99.868};
+        l.fast = {-108.55, -114.45, -15.136, -103.17, -10.1,   -112.98, -21.235, -104.76,
+                  -115.66, -104.99, -11.727, -11.867, -8.3229, -7.1994, -7.8661, 1.5132,
+                  4.8797,  -3.1549, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-6.64,   1.1195,  -18.552, -102.89, -106.96, -19.59,  -13.003, -19.108,
+                  -10.251, -104.91, -35.6,   -32.507, -36.748, -106.65, -40.428, -27.595,
+                  -59.688, -40.566, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 96.0, -5.1913, -15.0, 2.7997, 0.0, 40.0, 58.346, 33.581);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 10.862);
+        setBloom(l, 2, 3.4837, 40.531);
+        l.mode = {-89.399, -12.254, -63.628, -12.748, -19.69,  -48.389, -115.24,
+                  -83.9,   -107.67, -95.161, -108.53, -35.346, -117.95, -47.71};
+        l.fast = {-111.24, -113.02, -103.96, -17.797, -30.625, -109.63, -34.105, -105.54,
+                  -112.07, -29.192, -14.094, 2.4335,  -8.5001, -4.7359, 2.0773,  -3.4273,
+                  8.2581,  4.3103,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-6.5761, -12.793, -8.8267, -102.23, -14.747, -10.624, -3.8317, -12.693,
+                  -8.6032, -21.307, -28.985, -30.071, -24.61,  -112.65, -53.361, -7.52,
+                  -31.432, 4.0601,  -120.0,  -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedStroke12(Kit& k) {
+    Recipe& r = k.recipe[12];
+    setRecipe(r, 7, 2, 0, 0.955);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 32.0, -2.3002, -13.0, 0.30174, 0.0, 40.0, 58.609, 65.52);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 1.9215, 91.155);
+        setBloom(l, 2, 1.697, 84.87);
+        l.mode = {-39.445, -26.434, -15.476, -19.275, -95.115, -19.406, -89.86,
+                  -57.024, -78.18,  -62.033, -94.123, -45.961, -75.837, -14.078};
+        l.fast = {-14.277, -16.191, -4.5436, -111.83, -4.6799, -14.44, -112.07, -13.967,
+                  -14.129, -25.528, -7.1339, -8.1831, -23.966, -9.463, -9.3551, -19.424,
+                  3.6802,  -11.179, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-12.838, -33.456, -23.174, -112.3,  -21.775, -33.543, -16.659, -73.188,
+                  -108.04, -45.851, -30.503, -23.935, -17.355, -36.256, -16.555, -24.553,
+                  -32.007, -21.201, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 96.0, -3.3039, -13.0, 0.72266, 0.0, 40.0, 51.805, 41.142);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 21.515);
+        setBloom(l, 2, 3.4574, 105.07);
+        l.mode = {-24.748, -22.815, -15.845, -24.693, -33.066, -14.219, -109.28,
+                  -44.408, -34.344, -58.5,   -86.909, -22.561, -47.698, -12.596};
+        l.fast = {-110.18, -105.16, -106.07, -115.04, -14.731, -100.45, -6.3269, -9.6089,
+                  -11.673, -21.115, -5.711,  -2.7627, -7.3774, -4.2227, -1.6551, -8.9891,
+                  3.5674,  -1.6864, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-0.4178, -18.834, -9.8129, -112.29, -13.647, -19.566, -23.726, -13.236,
+                  -41.908, -14.483, -15.709, -21.186, -17.492, -22.187, -12.913, -3.8255,
+                  -7.1333, -5.5499, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedStroke13(Kit& k) {
+    Recipe& r = k.recipe[13];
+    setRecipe(r, 7, 2, 0, 0.955);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 32.0, -4.318, -13.0, 2.8721, 0.0, 40.0, 58.617, 49.294);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 1.0557, 94.78);
+        l.mode = {-27.92,  -36.358, -11.566, -12.069, -52.73,  -25.414, -85.271,
+                  -25.863, -37.17,  -69.004, -88.653, -41.421, -58.681, -27.538};
+        l.fast = {-12.41,  -112.27, -13.352, -105.89, -18.438, -19.055, -112.78, -18.946,
+                  -108.42, -21.328, -12.205, -20.535, -20.03,  -8.3529, -9.7128, -4.8631,
+                  2.7259,  -7.2014, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-14.698, -8.9387, -23.345, -110.96, -23.064, -23.58,  -13.153, -106.57,
+                  -22.632, -42.216, -29.089, -27.131, -44.288, -43.463, -14.444, -25.585,
+                  -32.091, -31.026, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 96.0, -7.0886, -13.0, 0.11081, 0.0, 40.0, 59.331, 19.745);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 3.7614, 28.905);
+        setBloom(l, 2, 2.3917, 155.72);
+        l.mode = {-21.758, -25.748, -37.131, -19.065, -76.744, -22.186, -70.692,
+                  -32.985, -45.675, -40.427, -111.61, -46.83,  -49.189, -23.937};
+        l.fast = {-114.27, -106.21,  3.2181,  -100.41, -12.023, -106.92, -13.184, -4.9918,
+                  -13.926, -10.524,  -6.5961, 3.0296,  -5.645,  4.5816,  2.2754,  3.8134,
+                  5.3313,  -0.61569, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {5.7092,  2.0054,  -11.679, -112.18, -11.776, -18.746, -6.2134, -18.558,
+                  -37.682, -109.19, -23.188, -21.048, -47.958, -32.14,  -13.491, -3.5294,
+                  -1.443,  1.0181,  -120.0,  -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedStroke14(Kit& k) {
+    Recipe& r = k.recipe[14];
+    setRecipe(r, 7, 2, 0, 0.955);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 32.0, -5.2745, -13.0, 0.733, 0.0, 40.0, 59.867, 71.425);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 12.015);
+        setBloom(l, 2, 0.97349, 215.75);
+        l.mode = {-24.56,  -28.305, -16.084, -19.948, -41.357, -16.066, -63.762,
+                  -29.917, -48.544, -43.372, -86.297, -68.799, -26.16,  -10.678};
+        l.fast = {-113.21, -23.781, -14.291, -111.73, -24.355, -22.013, -7.5059, -20.84,
+                  -15.657, -30.901, -8.0074, -8.1323, -17.533, -5.216,  -5.1031, -1.0325,
+                  2.5509,  -9.5791, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-4.9912, -18.819, -21.559, -108.01, -19.451, -27.354, -22.095, -18.127,
+                  -98.019, -30.991, -27.178, -53.573, -27.381, -32.218, -19.299, -20.521,
+                  -23.145, -21.18,  -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 96.0, -5.97, -13.0, 5.4911, 0.0, 40.0, 15.283, 59.362);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 12.345, 111.25);
+        setBloom(l, 2, 6.7705, 229.75);
+        l.mode = {-16.023, -17.528, -19.499, -6.3828, -41.816, -8.125,  -40.772,
+                  -28.441, -30.532, -46.207, -82.478, -68.6,   -32.684, -14.764};
+        l.fast = {6.9549,  2.2202,  -2.1346, -95.6,  -18.465, -8.4699, -3.1446, -5.2634,
+                  -17.544, -11.852, -1.2872, 4.4296, -6.7533, 0.4797,  -8.8515, -3.0544,
+                  3.8142,  2.122,   -120.0,  -120.0, -120.0,  -120.0};
+        l.slow = {2.1218,  -10.333, -15.776, -110.67, -5.2631, -22.398, -17.72,  -13.722,
+                  -23.136, -27.57,  -27.505, -23.174, -22.774, -24.716, -10.754, -8.8587,
+                  1.2503,  -9.8608, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedStroke15(Kit& k) {
+    Recipe& r = k.recipe[15];
+    setRecipe(r, 7, 2, 0, 0.955);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 32.0, -3.6204, -13.0, 0.2125, 0.0, 40.0, 59.3, 42.562);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 31.844, 101.74);
+        setBloom(l, 2, 0.80197, 293.18);
+        l.mode = {-32.785, -36.759, -40.202, -27.423, -42.205, -31.115, -41.69,
+                  -28.68,  -17.688, -24.119, -90.429, -78.965, -26.987, -14.188};
+        l.fast = {-21.719, -14.381, -22.017, -112.0,  -18.135, -14.778, -12.014, -17.821,
+                  -28.603, -27.947, -4.7437, -4.7198, -21.446, -7.501,  -5.5834, -5.2944,
+                  -2.4519, -6.365,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-9.7754, -11.865, -25.359, -108.83, -29.869, -62.135, -23.512, -111.53,
+                  -27.425, -36.74,  -23.534, -23.594, -49.073, -33.767, -20.536, -26.935,
+                  -108.96, -38.852, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 96.0, -5.7167, -13.0, 1.6082, 0.0, 40.0, 51.786, 28.253);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 34.443);
+        setBloom(l, 2, 1.6904, 346.96);
+        l.mode = {-25.334, -23.06,  -23.305, -39.926, -39.817, -15.123, -50.035,
+                  -14.144, -33.837, -48.674, -74.123, -80.082, -34.862, -21.094};
+        l.fast = {4.9268,  -1.5207, -8.6405, -76.594, -22.346, -24.173, -11.981,  -6.0043,
+                  -22.481, -30.118, 0.84194, 3.8316,  -11.272, -1.8045, -0.23375, -1.2646,
+                  2.4393,  -2.7694, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {4.1898,  -7.6134, -6.0193, -101.78, -18.217, -16.309, -4.2851, -9.7478,
+                  -26.703, -20.098, -24.162, -20.678, -22.512, -16.066, -1.3259, -8.7517,
+                  -2.3108, -2.8731, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedStroke16(Kit& k) {
+    Recipe& r = k.recipe[16];
+    setRecipe(r, 7, 2, 0, 0.955);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 32.0, -8.4722, -13.0, 0.061145, 0.0, 40.0, 0.51166, 19.448);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 121.99);
+        setBloom(l, 2, 0.0, 407.45);
+        l.mode = {-30.085, -41.269, -32.542, -29.887, -42.553, -28.307, -34.593,
+                  -26.836, -25.696, -20.544, -53.557, -52.292, -27.389, -13.929};
+        l.fast = {2.0167,  -23.92,  -9.9413, -102.08, -17.24,  -3.9594, -6.4962, -12.751,
+                  -18.144, -69.701, -1.9391, -1.7013, -22.572, -20.099, -7.5752, -1.5541,
+                  2.8109,  -13.501, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-14.351, -28.957, -25.026, -107.16, -29.702, -31.415, -19.928, -18.316,
+                  -28.49,  -29.009, -19.928, -22.143, -60.043, -16.76,  -17.888, -17.942,
+                  -13.181, -20.035, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 96.0, -6.5972, -13.0, 0.87215, 0.0, 40.0, 25.085, 11.156);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 1.2168);
+        l.mode = {-26.847, -36.803, -28.787, -34.865, -43.17,  -17.616, -26.432,
+                  -24.941, -42.649, -14.727, -51.094, -28.637, -34.511, -16.774};
+        l.fast = {-6.949,  -6.3954, -9.454,  -97.085, -27.395, -112.16, -14.737, -17.578,
+                  -114.25, -109.11, -116.21, -68.474, -114.62, -99.333, -107.98, -32.9,
+                  -1.9187, -15.244, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-1.5582, -9.2569, -24.548, -102.45, -24.686, -13.457, -14.815, -0.89712,
+                  -14.001, -105.46, 3.5921,  -11.723, -16.907, -1.4959, -7.5614, -2.5051,
+                  -2.7699, -6.3848, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedStroke17(Kit& k) {
+    Recipe& r = k.recipe[17];
+    setRecipe(r, 7, 2, 0, 0.955);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 32.0, -9.5405, -13.0, 1.2166, 0.0, 40.0, 47.546, 14.534);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 115.11);
+        setBloom(l, 2, 0.0, 615.7);
+        l.mode = {-30.273, -34.262, -38.483, -25.587, -79.119, -23.326, -29.877,
+                  -28.777, -36.376, -14.446, -78.075, -71.546, -33.714, -11.36};
+        l.fast = {4.626,   -47.527, -11.308, -78.956, -8.5658, -10.915, -12.148, -12.171,
+                  -6.9962, -36.392, -2.7432, 2.3267,  -16.267, -8.5196, -10.596, -15.549,
+                  6.246,   -14.65,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-5.4956, -4.6659, -18.513, -97.91,  -19.004, -32.209, -8.2431, -19.739,
+                  -19.227, -26.344, -18.792, -12.845, -20.475, -19.51,  -18.53,  -9.8085,
+                  -23.308, -18.753, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 96.0, -5.8598, -13.0, 1.8239, 0.0, 40.0, 31.296, 43.226);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 107.88);
+        setBloom(l, 2, 0.0, 0.0);
+        l.mode = {-27.679, -27.496, -58.776, -77.193, -105.69, -27.594, -12.796,
+                  -25.307, -24.5,   -10.283, -83.84,  -74.547, -18.884, -8.2213};
+        l.fast = {7.1349,  -19.744, -2.3432, -90.365, -100.55, -13.758, -6.4781, -12.318,
+                  -102.35, -114.39, -5.4212, -2.3242, -107.58, -6.2339, -18.096, -1.8464,
+                  -6.2507, -4.28,   -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {1.6844,  0.8292,  -8.5497, -114.75, -21.409, -14.916, -5.6735, -0.61124,
+                  -13.202, -23.016, -5.0251, -12.42,  -12.285, -14.207, -5.8907, -13.279,
+                  -10.683, -17.286, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedStroke18(Kit& k) {
+    Recipe& r = k.recipe[18];
+    setRecipe(r, 7, 2, 0, 0.955);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 32.0, -5.724, -13.0, 0.47705, 0.0, 40.0, 56.603, 14.198);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 127.66);
+        setBloom(l, 2, 0.0, 0.0);
+        l.mode = {-35.328, -32.037, -60.505, -75.381, -120.49, -32.921, -31.224,
+                  -26.92,  -28.396, -16.795, -107.79, -116.55, -28.261, -17.677};
+        l.fast = {-0.87472, -103.81, -8.1916, -102.4,  -113.53, -10.291, -11.116, -104.26,
+                  -112.18,  -118.59, -14.402, -7.0029, -39.713, -30.152, -18.528, -2.9782,
+                  -3.2902,  -16.195, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-7.3975, -1.6565, -7.9195, -108.57, -34.539, -9.6045, -8.1282, -12.651,
+                  -12.284, -21.015, -13.242, -12.805, -23.745, -15.971, -22.861, -24.0,
+                  -28.981, -109.01, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 96.0, -8.5725, -13.0, 0.36337, 0.0, 40.0, 19.042, 31.621);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 0.0);
+        l.mode = {-25.967, -25.724, -60.874, -102.97, -103.71, -23.853, -19.262,
+                  -15.783, -29.574, -6.4502, -56.34,  -86.885, -36.621, -7.3625};
+        l.fast = {10.37,   -113.25, -37.277, -96.764, -79.571, -106.1,  -14.488, -109.18,
+                  -108.49, -20.896, -88.155, -8.8095, -114.56, -94.536, -116.42, -14.206,
+                  3.7562,  -4.5129, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-4.5284, 8.4364,  -11.827, -106.51, -9.3271, -14.024, -7.7971, -5.5579,
+                  -13.549, -27.78,  3.715,   -6.0595, -16.388, -7.9726, -5.1522, -10.133,
+                  -17.611, -23.716, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedStroke19(Kit& k) {
+    Recipe& r = k.recipe[19];
+    setRecipe(r, 7, 3, 0, 0.95001);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 26.0, -11.633, -5.0, 0.61135, 0.0, 40.0, 59.663, 10.837);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 0.0);
+        l.mode = {-84.836, -34.633, -100.37, -105.23, -114.98, -50.721, -108.86,
+                  -21.774, -32.498, -19.13,  -44.545, -101.89, -21.081, -21.65};
+        l.fast = {-7.5408, -110.73, -107.08, -103.89, -95.389, -16.54,  -15.881, -104.1,
+                  -25.496, -107.78, -8.1928, 1.6273,  -23.79,  -15.322, -11.515, -1.6155,
+                  1.2941,  -25.876, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-16.387, -7.701,  3.4261, -104.54, -110.68, -111.85, -18.797, -9.9872,
+                  -17.044, -98.454, -15.06, -32.259, -23.92,  -36.347, -43.335, -41.855,
+                  -106.02, -103.22, -120.0, -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 70.0, -11.566, -7.0, 0.52097, 0.0, 40.0, 37.01, 13.527);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 0.0);
+        l.mode = {-79.672, -28.776, -79.921, -112.63, -107.26, -52.922, -116.2,
+                  -19.183, -32.316, -11.35,  -55.237, -122.2,  -41.378, -9.0501};
+        l.fast = {-114.7,  -109.68, -66.789, -91.133, -104.77, -104.34, -10.666, -110.59,
+                  -21.843, -113.26, -15.666, 3.2768,  -17.945, -18.29,  -11.048, -0.54837,
+                  2.8781,  -13.491, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-4.0983, 6.8273,  -95.761, -110.37, -111.77, -109.11, -17.656, -28.33,
+                  -8.3541, -107.29, -13.097, -21.067, -26.641, -27.445, -27.361, -38.017,
+                  -41.046, -106.64, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[2];
+        setLayer(l, 108.0, -9.4223, -12.0, 0.52285, 0.0, 40.0, 6.9338, 28.684);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 6.0989);
+        l.mode = {-59.863, -24.675, -90.401, -91.83,  -98.75, -31.1,   -87.607,
+                  -8.5819, -33.109, -2.8629, -36.626, -44.22, -28.688, -6.8133};
+        l.fast = {13.706,  -109.74, -1.4754, -89.809, -65.693, -94.351, -5.7884, -18.435,
+                  -105.13, -111.18, -9.2169, -1.2112, -19.388, -14.732, -1.9683, -4.9777,
+                  3.4791,  -11.141, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-2.2312, 10.266,  -24.92, -98.534, -73.098, -110.9,  -14.816, -11.353,
+                  -5.8193, -25.188, 2.1645, -13.437, -18.032, -12.263, -16.971, -20.819,
+                  -24.709, -24.56,  -120.0, -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedStroke20(Kit& k) {
+    Recipe& r = k.recipe[20];
+    setRecipe(r, 7, 1, 0, 0.955);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 50.0, 1.5831, -19.0, 1.8593, 0.0, 40.0, 16.555, 57.124);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 31.654);
+        setBloom(l, 2, 30.539, 394.86);
+        l.mode = {-42.184, -31.957, -24.991, -18.041, -41.826, -8.8891, -82.679,
+                  -111.61, -100.91, -98.505, -115.34, -53.911, -71.876, -25.49};
+        l.fast = {-20.377, -18.728, -14.832, -22.674, -19.723, -20.79,  -19.792, -23.479,
+                  -20.917, -28.642, -9.913,  -9.8333, -18.384, -11.639, -9.463,  -1.7873,
+                  2.1986,  1.727,   -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-9.1709, -6.5126, -29.429, -19.659, -35.751, -17.995, -16.641, -25.919,
+                  -34.192, -32.425, -54.226, -44.685, -48.012, -101.95, -54.143, -36.297,
+                  -110.84, -102.45, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedStroke21(Kit& k) {
+    Recipe& r = k.recipe[21];
+    setRecipe(r, 7, 1, 0, 0.93);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 114.0, -5.8575, -20.0, 0.49124, 0.0, 40.0, 18.021, 30.824);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 0.0);
+        l.mode = {-45.757, -26.452, -27.966, -46.851, -115.04, -19.335, -105.98,
+                  -24.175, -19.375, -10.835, -28.457, -27.444, -24.466, -19.668};
+        l.fast = {16.208,  -105.22, -8.1394, -94.169, -29.262, -112.7,  -9.4774, -6.8574,
+                  -115.39, -115.08, -12.616, -5.4556, -6.6685, -2.7735, -7.6264, -7.0883,
+                  -2.4172, -8.3671, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-15.066, -18.867, -16.321, -104.44, -30.686, -25.461, -15.306, -17.379,
+                  -13.476, -8.6322, -19.606, -13.864, -24.611, -103.6,  -24.846, -109.85,
+                  -115.26, -106.81, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedPiece8(Kit& k) {
+    Model& m = k.model[8];
+    setPiece(m, 14, 18, 264.0, -10.127, -0.84, 0.0, 0.6, 3.0, 80.0, -40.0);
+    setLid(m, 9178.3, 261.75);
+    setPart(m, 0, -7.8616, -2.0647, 0.57363, 28.333);
+    setPart(m, 1, -7.2592, -2.2794, -0.20565, 50.0);
+    setPart(m, 2, -6.6364, -11.036, 0.96665, 143.33);
+    setMode(m, 0, 322.27, 406.62, 0.0, 0.0, -1.6349, 0.0, 1.1097);
+    setMode(m, 1, 357.42, 1773.7, 0.0, 0.0, 0.29545, 0.0, 0.51851);
+    setMode(m, 2, 375.0, 2845.2, 0.0, 0.0, 1.0703, 0.0, 0.32943);
+    setMode(m, 3, 389.65, 3377.7, 0.0, 0.0, 1.9275, 0.0, 1.5664);
+    setMode(m, 4, 424.81, 2936.6, 0.0, 0.0, 0.62893, 0.0, 0.6879);
+    setMode(m, 5, 468.75, 423.45, 0.0, 0.0, -0.79908, 0.0, 0.069406);
+    setMode(m, 6, 577.15, 4094.8, 0.0, 0.0, 0.28364, 0.0, 0.27853);
+    setMode(m, 7, 603.52, 1166.9, 0.0, 0.0, 0.49825, 0.0, 2.0339);
+    setMode(m, 8, 632.81, 889.65, 0.0, 0.0, -1.9809, 0.0, 1.4159);
+    setMode(m, 9, 653.32, 967.91, 0.0, 0.0, 1.7752, 0.0, 1.3374);
+    setMode(m, 10, 726.56, 1032.9, 0.0, 0.0, 1.5352, 0.0, 0.6847);
+    setMode(m, 11, 840.82, 1195.0, 0.0, 0.0, 0.50466, 0.0, 1.3084);
+    setMode(m, 12, 875.98, 350.57, 0.0, 0.0, 0.62267, 0.0, 0.85709);
+    setMode(m, 13, 3627.9, 408.67, 0.0, 0.0, -1.6754, 0.0, 1.6027);
+    setBand(m, 0, 1, 330.0, 3.8727, 3703.3, 8992.9);
+    setBand(m, 1, 1, 416.12, 3.8727, 129.85, 6902.4);
+    setBand(m, 2, 1, 524.71, 3.8727, 381.29, 1835.0);
+    setBand(m, 3, 1, 661.64, 3.8727, 188.43, 1960.8);
+    setBand(m, 4, 1, 834.3, 3.8727, 11.862, 1641.7);
+    setBand(m, 5, 1, 1052.0, 3.8727, 6.9604, 107.01);
+    setBand(m, 6, 1, 1326.6, 3.8727, 226.96, 2015.3);
+    setBand(m, 7, 1, 1672.7, 3.8727, 0.42286, 1845.1);
+    setBand(m, 8, 1, 2109.3, 3.8727, 0.40001, 1839.8);
+    setBand(m, 9, 1, 2659.7, 3.8727, 274.56, 1402.5);
+    setBand(m, 10, 2, 3353.8, 3.8727, 39.239, 1448.4);
+    setBand(m, 11, 2, 4229.0, 3.8727, 368.86, 2027.0);
+    setBand(m, 12, 2, 5332.6, 3.8727, 75.078, 1101.8);
+    setBand(m, 13, 2, 6724.2, 3.8727, 22.446, 852.42);
+    setBand(m, 14, 2, 8479.0, 3.8727, 323.13, 1018.0);
+    setBand(m, 15, 2, 10692.0, 3.8727, 54.162, 230.19);
+    setBand(m, 16, 2, 13482.0, 3.8727, 15.796, 26.203);
+    setBand(m, 17, 2, 17000.0, 3.8727, 11.183, 16.525);
+}
+
+void fittedStroke22(Kit& k) {
+    Recipe& r = k.recipe[22];
+    setRecipe(r, 8, 2, 0, 0.955);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 46.0, -6.8164, -12.0, 0.34852, 0.0, 40.0, 48.572, 16.725);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 292.21);
+        setBloom(l, 2, 0.0, 0.0);
+        l.mode = {-104.67, -39.456, -38.255, -32.483, -106.71, -41.222, -66.871,
+                  -54.378, -27.239, -34.804, -116.85, -27.909, -44.22,  -1.191};
+        l.fast = {-27.196, -3.8603, -104.7,  -21.414, -17.926, -0.36651, -23.212, 10.989,
+                  -86.441, -24.617, -119.21, -106.8,  -112.17, -13.969,  -17.365, -15.738,
+                  -2.6475, 0.08694, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-83.932, -18.691, -30.894, -21.752, -24.737, -108.35, -24.833, -110.4,
+                  -45.361, -27.686, -37.821, -33.714, -29.215, -21.128, -20.459, -14.043,
+                  -110.94, -104.8,  -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 109.0, -10.028, -12.0, 0.086859, 0.0, 40.0, 29.112, 8.1934);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 282.38);
+        setBloom(l, 2, 0.0, 182.16);
+        l.mode = {-85.256, -30.483, -65.502, -38.179, -90.013, -59.768, -74.055,
+                  -82.387, -23.206, -26.709, -78.172, -28.136, -33.62,  -11.478};
+        l.fast = {-97.914, -0.97424, -99.433, -9.7347, -11.942, -9.0544, -15.244, 4.175,
+                  0.56843, -17.216,  -5.0274, -100.74, -25.407, -9.3989, -12.393, 0.55337,
+                  -7.9801, 3.7273,   -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-36.915, -17.985, -111.9, -24.582, -111.62, -17.465, -12.93,  -104.84,
+                  -32.357, -25.449, -32.43, -40.46,  -31.265, -14.359, -33.234, -13.028,
+                  -109.63, -119.32, -120.0, -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedStroke23(Kit& k) {
+    Recipe& r = k.recipe[23];
+    setRecipe(r, 8, 1, 0, 0.93);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 64.0, -9.9191, -12.0, 0.24985, 0.0, 40.0, 51.76, 19.743);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 177.9);
+        l.mode = {-99.747, -39.41,  -63.966, -40.478, -102.63, -46.771, -96.099,
+                  -70.038, -39.109, -83.451, -113.71, -38.592, -19.987, 0.11213};
+        l.fast = {-113.93, 8.0745,  -6.3679, 4.0131,  -94.385, 4.8253, -80.273, 19.23,
+                  -99.221, -105.63, -4.0712, -8.6919, -5.7172, 2.5142, -11.253, -1.9372,
+                  -13.336, -35.0,   -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-103.23, -106.53, -117.36, -47.316, -108.4,  -113.02, -109.55, -5.7316,
+                  -91.533, -107.82, -105.31, -47.664, -20.004, -114.17, -107.18, -103.22,
+                  -112.54, -107.31, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedPiece9(Kit& k) {
+    Model& m = k.model[9];
+    setPiece(m, 14, 18, 264.0, 32.789, -0.776, 0.0, 0.6, 3.0, 57.5, -40.0);
+    setLid(m, 5605.3, 2054.8);
+    setPart(m, 0, -7.2366, -7.695, 0.40716, 16.333);
+    setPart(m, 1, 1.6573, 1.0146, 0.451, 39.667);
+    setPart(m, 2, 6.4282, 6.6907, 0.14116, 117.67);
+    setMode(m, 0, 237.31, 1343.8, 0.0, 0.0, 0.63547, 0.0, 1.5577);
+    setMode(m, 1, 290.04, 971.12, 0.0, 0.0, -0.49109, 0.0, 2.7442);
+    setMode(m, 2, 310.55, 1950.3, 0.0, 0.0, 1.2917, 0.0, 0.63224);
+    setMode(m, 3, 328.12, 924.88, 0.0, 0.0, 1.2963, 0.0, 0.19476);
+    setMode(m, 4, 386.72, 886.95, 0.0, 0.0, 1.0161, 0.0, 1.687);
+    setMode(m, 5, 410.16, 269.87, 0.0, 0.0, -1.4463, 0.0, 0.62095);
+    setMode(m, 6, 433.59, 696.39, 0.0, 0.0, 0.87597, 0.0, 1.6643);
+    setMode(m, 7, 609.38, 1158.0, 0.0, 0.0, 0.6572, 0.0, 1.8257);
+    setMode(m, 8, 641.6, 1262.9, 0.0, 0.0, -0.72979, 0.0, 0.049925);
+    setMode(m, 9, 700.2, 2061.4, 0.0, 0.0, -1.2138, 0.0, 0.41963);
+    setMode(m, 10, 802.73, 2653.4, 0.0, 0.0, 0.029316, 0.0, 0.10552);
+    setMode(m, 11, 867.19, 903.07, 0.0, 0.0, -0.71894, 0.0, 0.067184);
+    setMode(m, 12, 1330.5, 2612.5, 0.0, 0.0, 1.6832, 0.0, 1.2502);
+    setMode(m, 13, 1422.1, 2298.4, 0.0, 0.0, -1.629, 0.0, 0.77979);
+    setBand(m, 0, 1, 330.0, 3.8727, 583.11, 6072.9);
+    setBand(m, 1, 1, 416.12, 3.8727, 355.48, 993.53);
+    setBand(m, 2, 1, 524.71, 3.8727, 0.40706, 23.875);
+    setBand(m, 3, 1, 661.64, 3.8727, 762.35, 3363.7);
+    setBand(m, 4, 1, 834.3, 3.8727, 678.95, 2757.1);
+    setBand(m, 5, 1, 1052.0, 3.8727, 4.9995, 5026.2);
+    setBand(m, 6, 1, 1326.6, 3.8727, 774.93, 2197.4);
+    setBand(m, 7, 1, 1672.7, 3.8727, 2342.9, 4250.2);
+    setBand(m, 8, 1, 2109.3, 3.8727, 285.35, 1513.0);
+    setBand(m, 9, 1, 2659.7, 3.8727, 795.52, 1136.5);
+    setBand(m, 10, 2, 3353.8, 3.8727, 154.99, 907.72);
+    setBand(m, 11, 2, 4229.0, 3.8727, 11.346, 578.07);
+    setBand(m, 12, 2, 5332.6, 3.8727, 158.2, 520.64);
+    setBand(m, 13, 2, 6724.2, 3.8727, 251.59, 596.28);
+    setBand(m, 14, 2, 8479.0, 3.8727, 66.918, 292.24);
+    setBand(m, 15, 2, 10692.0, 3.8727, 107.16, 232.39);
+    setBand(m, 16, 2, 13482.0, 3.8727, 34.753, 49.647);
+    setBand(m, 17, 2, 17000.0, 3.8727, 9.7373, 13.922);
+}
+
+void fittedStroke24(Kit& k) {
+    Recipe& r = k.recipe[24];
+    setRecipe(r, 9, 3, 0, 0.955);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 16.0, -1.3213, -12.0, 0.8802, 0.0, 40.0, 58.89, 255.31);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 142.17);
+        l.mode = {-71.606, -34.006, -34.115, -112.11, -21.302, -71.079, -82.385,
+                  -25.384, -22.289, -91.862, -40.933, -52.069, -45.784, -17.846};
+        l.fast = {-102.17, -21.244, -104.36, -108.41, -26.945, -91.921, -29.642, -109.06,
+                  -114.48, -23.515, -19.95,  0.86488, -22.801, -99.54,  -17.759, -25.496,
+                  -12.374, -5.4624, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-12.436, -109.52, -15.214, -24.864, -31.57,  -111.84, -24.611, -105.7,
+                  -106.86, -106.36, -37.364, -110.16, -25.442, -109.69, -21.277, -35.696,
+                  -105.82, -111.38, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 56.0, -5.4233, -12.0, 0.85665, 0.0, 40.0, 44.122, 33.281);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 199.94);
+        l.mode = {-100.02, -29.474, -31.544, -75.774, -38.753, -65.882, -88.552,
+                  -34.479, -21.574, -71.827, -59.044, -52.52,  -69.908, -21.814};
+        l.fast = {-106.57, -13.069, 5.2084,  -28.412, -18.852, -10.056, -20.129, -110.85,
+                  -106.02, -20.698, -10.658, -14.18,  -8.8252, -14.003, -10.088, -20.633,
+                  -8.9901, -2.2299, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-19.924, -22.067, -102.74, -11.358, -34.587, -99.276, -23.604, -112.98,
+                  -35.296, -107.13, -31.141, -106.97, -44.145, -50.131, -17.788, -22.43,
+                  -110.45, -110.71, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[2];
+        setLayer(l, 104.0, -3.5491, -12.0, 0.77516, 0.0, 40.0, 35.141, 18.867);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 126.5);
+        l.mode = {-102.65, -33.467, -32.682, -46.631, -23.04,  -53.027, -66.865,
+                  -35.026, -23.322, -60.032, -36.141, -34.401, -88.603, -39.695};
+        l.fast = {-18.633, -17.913,  -41.725, -25.813, -21.943, -4.8088, -24.939, -115.2,
+                  -109.29, -55.867,  -15.275, 3.8471,  -20.528, -24.03,  -10.812, -22.903,
+                  -12.952, -0.90376, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-23.248, -15.31,  -10.518, -22.301, -78.656, -102.95, -21.333, -112.69,
+                  -24.839, -18.439, -19.478, -104.08, -70.008, -85.749, -21.834, -24.137,
+                  -103.23, -104.71, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedStroke25(Kit& k) {
+    Recipe& r = k.recipe[25];
+    setRecipe(r, 9, 1, 0, 0.93);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 64.0, -3.7794, -12.0, 0.19596, 0.0, 40.0, 39.424, 57.755);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 225.2);
+        l.mode = {-104.44, -45.808, -59.961, -26.5,   -46.913, -17.369, -71.763,
+                  -28.363, -38.893, -97.725, -29.034, -25.877, -76.381, -17.618};
+        l.fast = {-10.22,  -10.744, 7.7898,   -20.977, -18.254, 5.4268,  -15.962, -108.88,
+                  -8.8078, -105.46, -0.36043, 5.6832,  -19.753, -17.173, -6.7936, -13.464,
+                  -11.67,  -5.9705, -120.0,   -120.0,  -120.0,  -120.0};
+        l.slow = {-23.859, -95.372, -104.57, -25.093, -31.328, -100.66, -113.97, -47.394,
+                  -24.961, -11.528, -17.822, -68.631, -103.24, -111.35, -26.873, -37.596,
+                  -113.53, -104.98, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedStroke26(Kit& k) {
+    Recipe& r = k.recipe[26];
+    setRecipe(r, 9, 2, 0, 0.955);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 30.0, -3.5723, -16.0, 0.58215, 0.0, 40.0, 10.175, 37.551);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 273.94);
+        setBloom(l, 2, 0.0, 287.89);
+        l.mode = {-19.314, -36.636, -24.501, -48.114, -23.421, -11.303, -34.256,
+                  -32.522, -23.885, -40.327, -42.655, -11.545, -39.229, -19.299};
+        l.fast = {9.7396,  5.4694,  -1.6726, -7.5016, -10.038, -97.397, -1.5683, -93.574,
+                  -4.6568, -106.2,  -3.457,  -8.484,  -0.8306, -23.55,  -7.0582, -6.4298,
+                  -11.13,  -90.114, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-4.7703, 2.1689,  -16.86,  -3.4117, -14.723, -106.11, -7.31,   -102.38,
+                  -2.3586, -5.6715, -4.6451, -69.518, -98.033, -93.856, -14.833, -34.39,
+                  -25.836, -102.26, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 94.0, -3.4281, -16.0, 0.19765, 0.0, 40.0, 2.5523, 21.536);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 10.607, 224.36);
+        setBloom(l, 2, 0.0, 170.87);
+        l.mode = {-30.002, -34.813, -31.734, -50.082, -30.142, -11.227, -37.396,
+                  -22.06,  -32.423, -60.881, -30.968, -11.142, -43.691, -24.959};
+        l.fast = {10.964,  -113.33, -67.45,  -4.1238, -5.3817, -9.0799, -0.032656, -28.417,
+                  -6.9011, -14.527, -1.3292, -34.68,  -10.66,  -111.76, -7.3295,   -12.886,
+                  -7.2568, -14.744, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-107.77, 0.60537, -93.841, -18.741, -23.671, -39.454, -20.819, -37.107,
+                  -4.762,  -13.939, 5.3932,  -2.5165, -3.4788, -6.5788, -15.287, -99.474,
+                  -13.002, -47.42,  -120.0,  -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedPiece10(Kit& k) {
+    Model& m = k.model[10];
+    setPiece(m, 14, 18, 264.0, -19.674, 0.0, 1.5, 0.6, 3.0, 66.729, -40.0);
+    setLid(m, 10764.0, 331.94);
+    setPart(m, 0, 11.386, -0.77042, 0.62999, 55.667);
+    setPart(m, 1, 7.404, -3.3818, -0.49728, 59.333);
+    setPart(m, 2, -1.4911, 0.19243, 0.43738, 168.67);
+    setMode(m, 0, 164.06, 1483.6, 0.0, 0.0, 0.9547, 0.0, 0.11897);
+    setMode(m, 1, 272.46, 1196.9, 0.0, 0.0, -0.75136, 0.0, 0.69737);
+    setMode(m, 2, 392.58, 1274.6, 0.0, 0.0, 0.050625, 0.0, 0.9089);
+    setMode(m, 3, 410.16, 936.78, 0.0, 0.0, -1.9302, 0.0, 2.386);
+    setMode(m, 4, 448.24, 1096.8, 0.0, 0.0, 0.97284, 0.0, 0.27256);
+    setMode(m, 5, 474.61, 737.74, 0.0, 0.0, -0.070708, 0.0, 2.4853);
+    setMode(m, 6, 559.57, 1018.2, 0.0, 0.0, 0.29201, 0.0, 2.2598);
+    setMode(m, 7, 580.08, 1218.3, 0.0, 0.0, -1.539, 0.0, 1.881);
+    setMode(m, 8, 626.95, 675.6, 0.0, 0.0, 1.7398, 0.0, 0.092372);
+    setMode(m, 9, 650.39, 814.67, 0.0, 0.0, 1.9561, 0.0, 2.0028);
+    setMode(m, 10, 670.9, 604.0, 0.0, 0.0, 0.55109, 0.0, 1.4999);
+    setMode(m, 11, 750.0, 993.79, 0.0, 0.0, 0.76224, 0.0, 1.2463);
+    setMode(m, 12, 829.1, 803.45, 0.0, 0.0, -1.661, 0.0, 2.3584);
+    setMode(m, 13, 858.4, 1253.3, 0.0, 0.0, -1.7912, 0.0, 2.6775);
+    setBand(m, 0, 1, 330.0, 3.8727, 72.494, 4505.8);
+    setBand(m, 1, 1, 416.12, 3.8727, 651.92, 2173.4);
+    setBand(m, 2, 1, 524.71, 3.8727, 84.182, 1030.6);
+    setBand(m, 3, 1, 661.64, 3.8727, 48.784, 1638.2);
+    setBand(m, 4, 1, 834.3, 3.8727, 179.74, 904.98);
+    setBand(m, 5, 1, 1052.0, 3.8727, 149.0, 459.53);
+    setBand(m, 6, 1, 1326.6, 3.8727, 141.25, 1206.8);
+    setBand(m, 7, 1, 1672.7, 3.8727, 377.81, 1344.0);
+    setBand(m, 8, 1, 2109.3, 3.8727, 950.77, 1358.4);
+    setBand(m, 9, 1, 2659.7, 3.8727, 837.88, 1197.0);
+    setBand(m, 10, 2, 3353.8, 3.8727, 660.76, 952.02);
+    setBand(m, 11, 2, 4229.0, 3.8727, 469.15, 791.73);
+    setBand(m, 12, 2, 5332.6, 3.8727, 3.205, 655.29);
+    setBand(m, 13, 2, 6724.2, 3.8727, 357.69, 510.98);
+    setBand(m, 14, 2, 8479.0, 3.8727, 312.7, 846.15);
+    setBand(m, 15, 2, 10692.0, 3.8727, 164.22, 377.45);
+    setBand(m, 16, 2, 13482.0, 3.8727, 57.166, 82.031);
+    setBand(m, 17, 2, 17000.0, 3.8727, 20.553, 29.666);
+}
+
+void fittedStroke27(Kit& k) {
+    Recipe& r = k.recipe[27];
+    setRecipe(r, 10, 2, 0, 0.95);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 30.0, -4.7489, -19.0, 1.3293, 0.0, 40.0, 0.68224, 38.758);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 87.919);
+        setBloom(l, 2, 0.0, 195.95);
+        l.mode = {-46.861, -36.454, -21.345, -20.428, -47.219, -19.101, -52.613,
+                  -42.469, -53.708, -25.341, -68.41,  -60.367, -69.725, -36.979};
+        l.fast = {-4.9109, 10.524,  -103.81, -10.323,  -97.608, -89.851, -104.05, -28.681,
+                  -106.15, -13.84,  -12.681, -0.95631, -10.999, -9.5418, -13.247, -8.1697,
+                  -22.242, -22.185, -120.0,  -120.0,   -120.0,  -120.0};
+        l.slow = {-28.903, 3.6684,  -4.9234, -46.488, -101.79, -109.61, -18.181, -12.274,
+                  -11.556, -8.6553, -10.996, -18.792, -110.86, -42.858, -102.03, -104.4,
+                  -118.93, -107.56, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 94.0, -6.5637, -12.0, 0.33747, 0.0, 40.0, 1.7605, 116.08);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 2.9459, 597.64);
+        setBloom(l, 2, 0.0, 222.94);
+        l.mode = {-47.366, -53.64, -18.385, -25.718, -27.76,  -46.711, -63.562,
+                  -45.202, -54.11, -31.921, -50.688, -64.982, -65.285, -70.412};
+        l.fast = {-5.2207, 5.0583,  11.41,   5.2853,   -102.62, -99.37,  -8.9292, -18.971,
+                  -103.12, -2.1322, -17.291, 0.022876, -109.72, -30.023, -7.1092, -20.036,
+                  -13.289, -16.97,  -120.0,  -120.0,   -120.0,  -120.0};
+        l.slow = {-32.253, -27.39,  -18.131, -23.444, -109.31,  -104.46, -19.52,  -26.644,
+                  -21.709, -18.189, -14.889, -5.9929, -0.92995, -6.4194, -18.459, -15.912,
+                  -103.89, -113.71, -120.0,  -120.0,  -120.0,   -120.0};
+    }
+}
+
+void fittedPiece11(Kit& k) {
+    Model& m = k.model[11];
+    setPiece(m, 14, 18, 264.0, 31.013, -0.408, 1.5, 0.6, 3.0, 93.875, -40.0);
+    setLid(m, 10955.0, 181.52);
+    setPart(m, 0, -12.335, 1.5357, 0.37995, 18.333);
+    setPart(m, 1, -4.3858, 12.923, 0.45588, 47.0);
+    setPart(m, 2, 3.7582, 6.5608, -0.54972, 96.0);
+    setMode(m, 0, 249.02, 2359.3, 0.0, 0.0, 1.2447, 0.0, 0.9749);
+    setMode(m, 1, 298.83, 398.27, 0.0, 0.0, -1.6733, 0.0, 1.2207);
+    setMode(m, 2, 342.77, 686.94, 0.0, 0.0, 0.69924, 0.0, 1.3887);
+    setMode(m, 3, 360.35, 957.01, 0.0, 0.0, -1.0509, 0.0, 0.58521);
+    setMode(m, 4, 392.58, 521.1, 0.0, 0.0, -1.7943, 0.0, 1.7294);
+    setMode(m, 5, 416.02, 935.4, 0.0, 0.0, 0.47641, 0.0, 0.33672);
+    setMode(m, 6, 439.45, 541.5, 0.0, 0.0, 0.33308, 0.0, 1.2342);
+    setMode(m, 7, 477.54, 463.61, 0.0, 0.0, 0.0059402, 0.0, 0.65828);
+    setMode(m, 8, 521.48, 793.96, 0.0, 0.0, -1.4574, 0.0, 2.3192);
+    setMode(m, 9, 553.71, 1468.9, 0.0, 0.0, 0.37741, 0.0, 0.88813);
+    setMode(m, 10, 571.29, 779.14, 0.0, 0.0, -0.91157, 0.0, 2.0223);
+    setMode(m, 11, 714.84, 3363.0, 0.0, 0.0, -1.6328, 0.0, 1.0203);
+    setMode(m, 12, 761.72, 1522.5, 0.0, 0.0, 0.97596, 0.0, 1.3493);
+    setMode(m, 13, 834.96, 1098.4, 0.0, 0.0, -1.0768, 0.0, 1.822);
+    setBand(m, 0, 1, 330.0, 3.8727, 594.35, 3401.5);
+    setBand(m, 1, 1, 416.12, 3.8727, 353.85, 1878.0);
+    setBand(m, 2, 1, 524.71, 3.8727, 37.511, 909.37);
+    setBand(m, 3, 1, 661.64, 3.8727, 981.46, 1412.7);
+    setBand(m, 4, 1, 834.3, 3.8727, 1546.8, 2209.8);
+    setBand(m, 5, 1, 1052.0, 3.8727, 332.14, 1173.5);
+    setBand(m, 6, 1, 1326.6, 3.8727, 498.52, 1806.1);
+    setBand(m, 7, 1, 1672.7, 3.8727, 451.42, 1498.3);
+    setBand(m, 8, 1, 2109.3, 3.8727, 753.16, 1089.7);
+    setBand(m, 9, 1, 2659.7, 3.8727, 665.18, 976.6);
+    setBand(m, 10, 2, 3353.8, 3.8727, 493.68, 1382.6);
+    setBand(m, 11, 2, 4229.0, 3.8727, 557.51, 915.6);
+    setBand(m, 12, 2, 5332.6, 3.8727, 64.014, 701.34);
+    setBand(m, 13, 2, 6724.2, 3.8727, 43.655, 83.427);
+    setBand(m, 14, 2, 8479.0, 3.8727, 460.35, 657.64);
+    setBand(m, 15, 2, 10692.0, 3.8727, 89.769, 134.19);
+    setBand(m, 16, 2, 13482.0, 3.8727, 57.533, 591.13);
+    setBand(m, 17, 2, 17000.0, 3.8727, 19.403, 370.22);
+}
+
+void fittedStroke28(Kit& k) {
+    Recipe& r = k.recipe[28];
+    setRecipe(r, 11, 2, 0, 0.95);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 30.0, -2.987, -18.0, 2.0117, 0.0, 40.0, 6.8837, 5.9888);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 1.5581, 213.55);
+        setBloom(l, 2, 2.6564, 210.64);
+        l.mode = {-66.029, -22.522, -40.616, -18.653, -29.678, -24.256, -22.924,
+                  -29.151, -31.607, -28.822, -29.5,   -51.028, -50.379, -28.782};
+        l.fast = {-4.551,  9.6108,  -52.46,  -77.904, -108.53, -15.549, -14.574, -17.569,
+                  -115.49, -11.708, -99.673, -2.6795, 0.81079, -64.076, -13.841, -3.1832,
+                  -15.061, -12.687, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-7.7205, -5.0843, -7.5531, -22.073, -31.247, -11.386, -10.539, -9.762,
+                  -105.31, -8.9462, -10.665, -9.6916, -5.6706, -102.14, -99.908, -106.62,
+                  -75.145, -48.715, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 94.0, -3.8986, -17.0, 0.39121, 0.0, 40.0, 12.958, 116.72);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 3.7649, 47.76);
+        setBloom(l, 2, 0.0, 216.62);
+        l.mode = {-64.062, -16.473, -26.85, -21.06,  -31.114, -15.627, -34.116,
+                  -34.101, -44.552, -52.86, -52.305, -59.868, -71.217, -27.472};
+        l.fast = {3.3893,  8.3917,  1.5572,  -35.995, -108.79, -109.66, -15.523, -11.707,
+                  -103.91, -10.516, -2.9109, 0.40527, -9.4656, -11.91,  -7.5862, -4.3883,
+                  -13.32,  -3.4788, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-24.056, -13.654, -9.7768, -36.525, -37.189, -22.112, -13.759, -14.766,
+                  -104.93, -11.131, -13.259, 2.1029,  3.7555,  -109.28, -9.227,  -108.59,
+                  -30.586, -28.616, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedPiece12(Kit& k) {
+    Model& m = k.model[12];
+    setPiece(m, 14, 18, 264.0, 42.507, -0.739, 0.846, 0.6, 3.0, 80.0, -40.0);
+    setLid(m, 19171.0, 2410.1);
+    setPart(m, 0, -4.6311, -6.0185, -0.44325, 28.333);
+    setPart(m, 1, 1.3452, 8.1661, -0.11022, 50.0);
+    setPart(m, 2, 5.839, 4.0032, 0.19881, 143.33);
+    setMode(m, 0, 164.06, 804.06, 0.0, 0.0, 1.8148, 0.0, 0.68778);
+    setMode(m, 1, 260.74, 1023.2, 0.0, 0.0, -1.8961, 0.0, 2.3917);
+    setMode(m, 2, 336.91, 626.25, 0.0, 0.0, 1.687, 0.0, 0.86348);
+    setMode(m, 3, 360.35, 637.26, 0.0, 0.0, -1.2803, 0.0, 1.1614);
+    setMode(m, 4, 380.86, 877.02, 0.0, 0.0, 1.7422, 0.0, 1.635);
+    setMode(m, 5, 395.51, 769.04, 0.0, 0.0, -0.74468, 0.0, 2.0672);
+    setMode(m, 6, 410.16, 193.29, 0.0, 0.0, -0.14172, 0.0, 0.51319);
+    setMode(m, 7, 430.66, 398.94, 0.0, 0.0, -0.23831, 0.0, 1.8956);
+    setMode(m, 8, 459.96, 1573.8, 0.0, 0.0, 0.20615, 0.0, 0.93358);
+    setMode(m, 9, 512.7, 594.3, 0.0, 0.0, -1.6203, 0.0, 1.0331);
+    setMode(m, 10, 536.13, 934.17, 0.0, 0.0, -1.1154, 0.0, 1.0953);
+    setMode(m, 11, 723.63, 898.51, 0.0, 0.0, -1.5152, 0.0, 0.66546);
+    setMode(m, 12, 764.65, 585.15, 0.0, 0.0, 0.63984, 0.0, 1.7581);
+    setMode(m, 13, 870.12, 431.01, 0.0, 0.0, 0.2969, 0.0, 0.79804);
+    setBand(m, 0, 1, 330.0, 3.8727, 59.272, 1299.9);
+    setBand(m, 1, 1, 416.12, 3.8727, 59.83, 489.31);
+    setBand(m, 2, 1, 524.71, 3.8727, 95.305, 136.22);
+    setBand(m, 3, 1, 661.64, 3.8727, 79.385, 113.47);
+    setBand(m, 4, 1, 834.3, 3.8727, 42.975, 63.965);
+    setBand(m, 5, 1, 1052.0, 3.8727, 59.623, 862.45);
+    setBand(m, 6, 1, 1326.6, 3.8727, 103.95, 1626.7);
+    setBand(m, 7, 1, 1672.7, 3.8727, 158.17, 696.45);
+    setBand(m, 8, 1, 2109.3, 3.8727, 2.5975, 133.52);
+    setBand(m, 9, 1, 2659.7, 3.8727, 216.74, 659.24);
+    setBand(m, 10, 2, 3353.8, 3.8727, 165.84, 714.59);
+    setBand(m, 11, 2, 4229.0, 3.8727, 184.69, 485.58);
+    setBand(m, 12, 2, 5332.6, 3.8727, 188.44, 271.64);
+    setBand(m, 13, 2, 6724.2, 3.8727, 11.604, 16.577);
+    setBand(m, 14, 2, 8479.0, 3.8727, 201.16, 287.37);
+    setBand(m, 15, 2, 10692.0, 3.8727, 166.33, 237.61);
+    setBand(m, 16, 2, 13482.0, 3.8727, 152.36, 217.65);
+    setBand(m, 17, 2, 17000.0, 3.8727, 127.22, 181.75);
+}
+
+void fittedStroke29(Kit& k) {
+    Recipe& r = k.recipe[29];
+    setRecipe(r, 12, 1, 0, 0.93);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 64.0, -2.3576, -17.0, 0.13435, 0.0, 40.0, 36.195, 13.631);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 30.568);
+        setBloom(l, 2, 13.296, 115.37);
+        l.mode = {-48.955, -43.156, -35.022, -39.633, -40.531, -28.472, -49.692,
+                  -35.178, -39.935, -25.379, -42.404, -31.616, -49.607, -28.345};
+        l.fast = {0.16536, -1.4816, 1.0233,  -7.9153,  2.755,   -6.8632, -1.645,  -11.581,
+                  -8.941,  -13.776, -3.3336, -0.75062, -10.273, -37.67,  -10.579, -14.076,
+                  -20.209, -18.572, -120.0,  -120.0,   -120.0,  -120.0};
+        l.slow = {-16.905, -4.391,  -4.204,  -1.847, -5.1575,  -6.7552, -20.211, -10.14,
+                  -18.99,  -6.2765, -7.7056, -4.993, -0.51777, 3.7654,  -5.7306, -16.341,
+                  -17.414, -11.462, -120.0,  -120.0, -120.0,   -120.0};
+    }
+}
+
+void fittedPiece13(Kit& k) {
+    Model& m = k.model[13];
+    setPiece(m, 14, 18, 264.0, 12.703, -1.775, 0.044, 0.6, 3.0, 100.48, -40.0);
+    setLid(m, 4518.8, 2639.0);
+    setPart(m, 0, -5.6445, -10.621, 0.83046, 25.333);
+    setPart(m, 1, 1.2019, 6.2079, -0.080042, 50.333);
+    setPart(m, 2, 0.77913, 3.54, -0.027511, 167.0);
+    setMode(m, 0, 216.8, 452.01, 0.0, 0.0, 1.9075, 0.0, 1.1737);
+    setMode(m, 1, 246.09, 1190.2, 0.0, 0.0, -1.547, 0.0, 0.39779);
+    setMode(m, 2, 260.74, 1420.0, 0.0, 0.0, -1.7061, 0.0, 0.76057);
+    setMode(m, 3, 345.7, 638.19, 0.0, 0.0, 1.9997, 0.0, 2.5776);
+    setMode(m, 4, 416.02, 1357.3, 0.0, 0.0, -0.30913, 0.0, 1.3465);
+    setMode(m, 5, 430.66, 1386.6, 0.0, 0.0, -1.3262, 0.0, 1.1438);
+    setMode(m, 6, 459.96, 5339.6, 0.0, 0.0, 0.19097, 0.0, 1.6914);
+    setMode(m, 7, 498.05, 643.45, 0.0, 0.0, -0.28661, 0.0, 2.1478);
+    setMode(m, 8, 521.48, 412.94, 0.0, 0.0, 1.2224, 0.0, 0.56186);
+    setMode(m, 9, 556.64, 783.3, 0.0, 0.0, -1.5689, 0.0, 2.6592);
+    setMode(m, 10, 583.01, 1331.3, 0.0, 0.0, 0.24391, 0.0, 1.8566);
+    setMode(m, 11, 785.16, 277.51, 0.0, 0.0, 1.9937, 0.0, 1.317);
+    setMode(m, 12, 855.47, 1940.3, 0.0, 0.0, 1.8708, 0.0, 1.7248);
+    setMode(m, 13, 887.7, 600.38, 0.0, 0.0, 0.87746, 0.0, 0.17784);
+    setBand(m, 0, 1, 330.0, 3.8727, 1225.1, 8999.9);
+    setBand(m, 1, 1, 416.12, 3.8727, 48.493, 2091.1);
+    setBand(m, 2, 1, 524.71, 3.8727, 7.8617, 27.241);
+    setBand(m, 3, 1, 661.64, 3.8727, 0.8264, 4009.6);
+    setBand(m, 4, 1, 834.3, 3.8727, 15.537, 2294.7);
+    setBand(m, 5, 1, 1052.0, 3.8727, 308.11, 1251.9);
+    setBand(m, 6, 1, 1326.6, 3.8727, 87.945, 752.29);
+    setBand(m, 7, 1, 1672.7, 3.8727, 275.78, 1417.5);
+    setBand(m, 8, 1, 2109.3, 3.8727, 148.05, 882.68);
+    setBand(m, 9, 1, 2659.7, 3.8727, 268.32, 617.2);
+    setBand(m, 10, 2, 3353.8, 3.8727, 331.25, 546.99);
+    setBand(m, 11, 2, 4229.0, 3.8727, 356.55, 509.37);
+    setBand(m, 12, 2, 5332.6, 3.8727, 153.42, 219.18);
+    setBand(m, 13, 2, 6724.2, 3.8727, 142.64, 203.77);
+    setBand(m, 14, 2, 8479.0, 3.8727, 194.22, 277.46);
+    setBand(m, 15, 2, 10692.0, 3.8727, 2.1008, 3.0011);
+    setBand(m, 16, 2, 13482.0, 3.8727, 0.40017, 11.835);
+    setBand(m, 17, 2, 17000.0, 3.8727, 0.40093, 7.4014);
+}
+
+void fittedStroke30(Kit& k) {
+    Recipe& r = k.recipe[30];
+    setRecipe(r, 13, 1, 0, 0.93);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 64.0, -1.8203, -10.0, 0.37085, 0.0, 40.0, 10.137, 44.724);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 208.23);
+        setBloom(l, 2, 1.0073, 146.5);
+        l.mode = {-46.798, -43.404, -51.716, -45.319, -55.908, -34.933, -64.741,
+                  -72.284, -59.908, -55.913, -61.952, -39.177, -63.437, -29.565};
+        l.fast = {-33.819, -3.0824, 10.506,  20.39,   -102.58, -15.558, 0.23626, -17.905,
+                  -8.5161, 0.26901, -8.7665, -1.9998, -13.784, -10.442, -11.732, 4.3972,
+                  3.2121,  -3.077,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-38.037, -32.595, -10.399, -38.533, -37.454, -18.25, -14.684, -34.14,
+                  -18.174, -16.382, -99.231, -100.77, -9.1294, -8.6,   -10.661, 11.259,
+                  -103.17, -106.38, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedPiece14(Kit& k) {
+    Model& m = k.model[14];
+    setPiece(m, 14, 18, 264.0, -15.371, 0.278, 0.031, 0.6, 3.0, 103.94, -40.0);
+    setLid(m, 9853.6, 2384.9);
+    setPart(m, 0, 5.3158, -5.9863, 0.62245, 39.333);
+    setPart(m, 1, -0.87839, 7.06, -0.2292, 48.667);
+    setPart(m, 2, -0.49622, 3.2788, -0.079338, 140.0);
+    setMode(m, 0, 216.8, 670.72, 0.0, 0.0, 1.899, 0.0, 0.66589);
+    setMode(m, 1, 237.31, 3482.0, 0.0, 0.0, -1.976, 0.0, 2.0477);
+    setMode(m, 2, 404.3, 1773.0, 0.0, 0.0, -0.54425, 0.0, 2.7167);
+    setMode(m, 3, 436.52, 3479.3, 0.0, 0.0, 1.5093, 0.0, 0.34676);
+    setMode(m, 4, 471.68, 2013.5, 0.0, 0.0, 1.6087, 0.0, 2.657);
+    setMode(m, 5, 568.36, 4184.4, 0.0, 0.0, 1.6469, 0.0, 2.4282);
+    setMode(m, 6, 621.09, 1690.1, 0.0, 0.0, 0.56025, 0.0, 1.186);
+    setMode(m, 7, 644.53, 481.85, 0.0, 0.0, 1.4463, 0.0, 1.6491);
+    setMode(m, 8, 679.69, 355.21, 0.0, 0.0, 1.837, 0.0, 1.5802);
+    setMode(m, 9, 720.7, 1397.3, 0.0, 0.0, 1.0983, 0.0, 1.1686);
+    setMode(m, 10, 761.72, 620.53, 0.0, 0.0, 1.9996, 0.0, 0.076408);
+    setMode(m, 11, 826.17, 736.43, 0.0, 0.0, 1.9997, 0.0, 1.902);
+    setMode(m, 12, 855.47, 927.14, 0.0, 0.0, -0.036146, 0.0, 1.6595);
+    setMode(m, 13, 884.77, 838.33, 0.0, 0.0, -0.8288, 0.0, 1.4536);
+    setBand(m, 0, 1, 330.0, 3.8727, 0.40001, 3696.2);
+    setBand(m, 1, 1, 416.12, 3.8727, 0.41207, 1600.7);
+    setBand(m, 2, 1, 524.71, 3.8727, 0.49362, 44.515);
+    setBand(m, 3, 1, 661.64, 3.8727, 21.957, 2764.3);
+    setBand(m, 4, 1, 834.3, 3.8727, 31.967, 2073.6);
+    setBand(m, 5, 1, 1052.0, 3.8727, 152.84, 954.97);
+    setBand(m, 6, 1, 1326.6, 3.8727, 218.92, 1173.9);
+    setBand(m, 7, 1, 1672.7, 3.8727, 274.09, 530.97);
+    setBand(m, 8, 1, 2109.3, 3.8727, 368.12, 525.99);
+    setBand(m, 9, 1, 2659.7, 3.8727, 424.47, 624.44);
+    setBand(m, 10, 2, 3353.8, 3.8727, 440.38, 641.99);
+    setBand(m, 11, 2, 4229.0, 3.8727, 159.53, 227.91);
+    setBand(m, 12, 2, 5332.6, 3.8727, 280.83, 401.18);
+    setBand(m, 13, 2, 6724.2, 3.8727, 293.94, 419.92);
+    setBand(m, 14, 2, 8479.0, 3.8727, 217.97, 311.38);
+    setBand(m, 15, 2, 10692.0, 3.8727, 250.33, 357.61);
+    setBand(m, 16, 2, 13482.0, 3.8727, 70.347, 154.33);
+    setBand(m, 17, 2, 17000.0, 3.8727, 49.459, 70.706);
+}
+
+void fittedStroke31(Kit& k) {
+    Recipe& r = k.recipe[31];
+    setRecipe(r, 14, 1, 0, 0.93);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 64.0, -1.7931, -8.0, 1.6937, 0.0, 40.0, 46.432, 14.72);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 151.72);
+        setBloom(l, 2, 0.0, 157.14);
+        l.mode = {-51.489, -57.32,  -64.237, -57.955, -75.874, -57.398, -61.482,
+                  -53.0,   -71.258, -37.71,  -21.412, -17.084, -59.021, -66.677};
+        l.fast = {20.634,  26.995,  20.826,  8.1527,  0.89909, -1.2757, -4.7028, -100.73,
+                  -19.949, -20.184, -10.108, -13.176, -20.135, -102.63, -21.064, -18.466,
+                  -15.681, -19.573, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-38.89,  -41.616, -105.79, -32.497, -26.674, -15.178, -21.183, -109.03,
+                  -112.71, -44.552, -89.531, -15.063, -20.305, -20.673, -18.484, -28.724,
+                  -28.784, -103.85, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedPiece15(Kit& k) {
+    Model& m = k.model[15];
+    setPiece(m, 14, 18, 264.0, -47.655, 0.947, 0.043, 0.6, 3.0, 80.0, -40.0);
+    setLid(m, 15250.0, 2009.1);
+    setPart(m, 0, 9.4251, 23.451, 0.30473, 28.333);
+    setPart(m, 1, -4.3723, 4.1812, 0.18705, 50.0);
+    setPart(m, 2, -8.4167, -1.8776, 0.34281, 143.33);
+    setMode(m, 0, 169.92, 1163.4, 0.0, 0.0, -0.33552, 0.0, 1.1717);
+    setMode(m, 1, 281.25, 702.09, 0.0, 0.0, -0.81077, 0.0, 2.5585);
+    setMode(m, 2, 322.27, 1074.0, 0.0, 0.0, 1.25, 0.0, 1.085);
+    setMode(m, 3, 339.84, 3432.2, 0.0, 0.0, -1.9197, 0.0, 0.96964);
+    setMode(m, 4, 386.72, 1556.3, 0.0, 0.0, 0.053285, 0.0, 0.68045);
+    setMode(m, 5, 421.88, 916.63, 0.0, 0.0, -1.9851, 0.0, 1.1009);
+    setMode(m, 6, 615.23, 310.52, 0.0, 0.0, -1.6008, 0.0, 2.1093);
+    setMode(m, 7, 641.6, 292.71, 0.0, 0.0, -0.84182, 0.0, 0.57696);
+    setMode(m, 8, 662.11, 1616.3, 0.0, 0.0, -0.34232, 0.0, 2.0642);
+    setMode(m, 9, 685.55, 110.1, 0.0, 0.0, -0.75327, 0.0, 2.9344);
+    setMode(m, 10, 732.42, 1189.7, 0.0, 0.0, -1.1224, 0.0, 0.37571);
+    setMode(m, 11, 782.23, 123.62, 0.0, 0.0, -1.7017, 0.0, 0.23703);
+    setMode(m, 12, 811.52, 427.16, 0.0, 0.0, 1.34, 0.0, 2.2061);
+    setMode(m, 13, 873.05, 1408.7, 0.0, 0.0, -1.9835, 0.0, 0.94333);
+    setBand(m, 0, 1, 330.0, 3.8727, 39.506, 1892.4);
+    setBand(m, 1, 1, 416.12, 3.8727, 38.065, 535.81);
+    setBand(m, 2, 1, 524.71, 3.8727, 10.362, 2104.4);
+    setBand(m, 3, 1, 661.64, 3.8727, 50.132, 74.845);
+    setBand(m, 4, 1, 834.3, 3.8727, 0.51746, 3.5103);
+    setBand(m, 5, 1, 1052.0, 3.8727, 264.54, 1141.3);
+    setBand(m, 6, 1, 1326.6, 3.8727, 35.018, 202.64);
+    setBand(m, 7, 1, 1672.7, 3.8727, 27.833, 47.549);
+    setBand(m, 8, 1, 2109.3, 3.8727, 186.62, 266.6);
+    setBand(m, 9, 1, 2659.7, 3.8727, 0.41565, 641.4);
+    setBand(m, 10, 2, 3353.8, 3.8727, 231.6, 391.94);
+    setBand(m, 11, 2, 4229.0, 3.8727, 187.62, 304.35);
+    setBand(m, 12, 2, 5332.6, 3.8727, 136.62, 277.81);
+    setBand(m, 13, 2, 6724.2, 3.8727, 161.88, 232.01);
+    setBand(m, 14, 2, 8479.0, 3.8727, 113.35, 274.18);
+    setBand(m, 15, 2, 10692.0, 3.8727, 126.4, 180.57);
+    setBand(m, 16, 2, 13482.0, 3.8727, 0.40175, 161.21);
+    setBand(m, 17, 2, 17000.0, 3.8727, 0.4235, 112.66);
+}
+
+void fittedStroke32(Kit& k) {
+    Recipe& r = k.recipe[32];
+    setRecipe(r, 15, 2, 0, 0.955);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 30.0, -5.4439, -27.0, 2.58, 0.0, 40.0, 32.832, 27.391);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 4.648, 107.39);
+        setBloom(l, 2, 0.0, 204.09);
+        l.mode = {-36.086, -39.993, -44.314, -73.98,  -65.29,  -27.404, -80.008,
+                  -14.223, -76.498, -112.72, -59.514, -106.77, -115.25, -38.614};
+        l.fast = {-105.95, -101.4,  -93.807, -96.696, 19.017,  14.875,  5.5623,  -87.229,
+                  -109.11, -107.74, -21.548, -98.013, -7.5869, -29.947, -12.527, -12.221,
+                  -80.712, -13.871, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-16.326, -23.317, -109.81, -93.211, -90.787, -17.658, -16.994, -92.846,
+                  -5.6669, -18.826, -1.4955, -108.39, -15.223, -8.0964, -13.15,  -23.602,
+                  -113.73, -108.14, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 94.0, -4.4895, -15.0, 2.4623, 0.0, 40.0, 31.006, 95.669);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 7.8589, 32.019);
+        l.mode = {-38.261, -86.019, -65.582, -82.511, -67.621, -26.968, -110.83,
+                  -30.632, -61.839, -65.275, -90.861, -118.29, -83.783, -28.025};
+        l.fast = {-24.118, -18.605, -101.67, -14.361, -91.941, 5.5571,  -0.16168, -97.313,
+                  -111.19, -105.43, -12.67,  -119.12, -23.573, -23.903, -9.7802,  -15.854,
+                  3.5088,  1.3274,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-108.74, -106.21, -106.73, -109.36, -15.513, -39.929, -1.6774, -91.011,
+                  -12.113, -26.229, -10.562, -108.51, -20.17,  -4.7117, -4.8894, -0.58638,
+                  -108.3,  -21.294, -120.0,  -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedPiece16(Kit& k) {
+    Model& m = k.model[16];
+    setPiece(m, 14, 14, 480.0, 42.264, 0.0, 0.0, 0.0, 3.0, 80.0, -40.0);
+    setLid(m, 7982.8, 806.76);
+    setPart(m, 0, -9.3853, 3.399, 0.37726, 28.333);
+    setPart(m, 1, 15.996, 0.73926, -0.70265, 50.0);
+    setPart(m, 2, -1.5006, -2.9107, 0.11776, 143.33);
+    setMode(m, 0, 345.7, 5556.5, -0.57091, 0.0, -1.735, 0.0, 0.70151);
+    setMode(m, 1, 530.27, 3576.6, 2.238, 0.0, 0.93943, 0.0, 1.5689);
+    setMode(m, 2, 694.34, 1762.5, -1.1154, 0.0, -1.8044, 0.0, 1.5734);
+    setMode(m, 3, 896.48, 3301.3, -1.4805, 0.0, -0.38554, 0.0, 0.19798);
+    setMode(m, 4, 1060.5, 1979.2, 1.3461, 0.0, 0.90913, 0.0, 0.45738);
+    setMode(m, 5, 1245.1, 617.19, 0.26357, 0.0, 1.0096, 0.0, 0.65088);
+    setMode(m, 6, 1356.5, 3459.2, 2.5201, 0.0, 1.9884, 0.0, 0.46283);
+    setMode(m, 7, 1429.7, 305.11, -2.331, 0.0, -0.28437, 0.0, 2.8557);
+    setMode(m, 8, 1544.0, 346.24, 1.952, 0.0, -1.5893, 0.0, 1.1511);
+    setMode(m, 9, 1590.8, 696.51, 2.8775, 0.0, 1.6722, 0.0, 1.6535);
+    setMode(m, 10, 1798.8, 450.81, -0.55737, 0.0, 1.4488, 0.0, 0.6225);
+    setMode(m, 11, 1886.7, 1348.7, 2.5713, 0.0, 0.77554, 0.0, 1.7825);
+    setMode(m, 12, 1960.0, 520.22, -1.7119, 0.0, -0.67217, 0.0, 1.5351);
+    setMode(m, 13, 7841.1, 265.78, 1.3069, 0.0, -0.084536, 0.0, 2.8383);
+    setBand(m, 0, 1, 600.0, 3.5539, 0.40271, 2199.1);
+    setBand(m, 1, 1, 772.4, 3.5539, 0.40223, 1885.6);
+    setBand(m, 2, 1, 994.33, 3.5539, 1.1477, 293.59);
+    setBand(m, 3, 1, 1280.0, 3.5539, 0.4, 7824.5);
+    setBand(m, 4, 1, 1647.8, 3.5539, 58.524, 1480.3);
+    setBand(m, 5, 1, 2121.3, 3.5539, 79.141, 573.47);
+    setBand(m, 6, 1, 2730.8, 3.5539, 4.777, 10.819);
+    setBand(m, 7, 2, 3515.4, 3.5539, 0.97758, 417.69);
+    setBand(m, 8, 2, 4525.5, 3.5539, 0.45876, 414.8);
+    setBand(m, 9, 2, 5825.9, 3.5539, 54.326, 379.68);
+    setBand(m, 10, 2, 7499.8, 3.5539, 0.74802, 318.62);
+    setBand(m, 11, 2, 9654.7, 3.5539, 12.978, 241.23);
+    setBand(m, 12, 2, 12429.0, 3.5539, 29.393, 43.518);
+    setBand(m, 13, 2, 16000.0, 3.5539, 9.3728, 14.502);
+}
+
+void fittedStroke33(Kit& k) {
+    Recipe& r = k.recipe[33];
+    setRecipe(r, 16, 1, 0, 0.93);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 94.0, -11.008, -15.0, 0.17444, 0.0, 40.0, 22.946, 4.8653);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 0.0);
+        l.mode = {-56.354, -59.289, -50.139, -33.81,  -25.512, -66.403, -41.881,
+                  -88.069, -42.485, -21.966, -8.9377, -49.075, -108.49, 13.379};
+        l.fast = {14.001, 18.959,  22.806,  26.504,   6.5465,  -86.208, 11.849, -100.19,
+                  2.0255, -6.3639, -95.023, -0.56218, -21.314, -22.996, -120.0, -120.0,
+                  -120.0, -120.0,  -120.0,  -120.0,   -120.0,  -120.0};
+        l.slow = {-29.475, -102.47, -13.613, -105.7, -8.0847, -98.829, -99.068, -108.18,
+                  -75.369, -6.5785, -110.78, -12.7,  -110.18, -105.84, -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0, -120.0,  -120.0};
+    }
+}
+
+void fittedPiece17(Kit& k) {
+    Model& m = k.model[17];
+    setPiece(m, 14, 14, 320.0, 33.139, 0.0, 0.0, 0.0, 3.0, 80.0, -40.0);
+    setLid(m, 18015.0, 352.36);
+    setPart(m, 0, 5.2279, -1.9146, -0.17668, 28.333);
+    setPart(m, 1, 0.87209, 8.5836, 0.74203, 50.0);
+    setPart(m, 2, -13.269, -11.135, 0.96666, 143.33);
+    setMode(m, 0, 161.13, 334.47, -1.6193, 0.0, 0.43257, 0.0, 0.3278);
+    setMode(m, 1, 266.6, 577.87, 0.07001, 0.0, 1.8523, 0.0, 1.2459);
+    setMode(m, 2, 287.11, 303.28, -0.033713, 0.0, 0.45949, 0.0, 1.7304);
+    setMode(m, 3, 310.55, 291.94, 0.25334, 0.0, 1.8778, 0.0, 2.0411);
+    setMode(m, 4, 436.52, 85.724, 1.0, 0.0, 1.7817, 0.0, 1.1274);
+    setMode(m, 5, 457.03, 107.23, 2.5802, 0.0, 0.84166, 0.0, 0.6636);
+    setMode(m, 6, 483.4, 159.21, -1.0679, 0.0, 1.5455, 0.0, 1.7521);
+    setMode(m, 7, 512.7, 32.796, -0.90715, 0.0, 0.52776, 0.0, 0.45838);
+    setMode(m, 8, 1028.3, 173.25, 0.58874, 0.0, 1.8992, 0.0, 0.36038);
+    setMode(m, 9, 1347.7, 75.473, -1.5437, 0.0, 1.8809, 0.0, 0.57105);
+    setMode(m, 10, 1719.7, 62.473, -1.1164, 0.0, 1.2374, 0.0, 1.7433);
+    setMode(m, 11, 2572.3, 97.594, -2.03, 0.0, 0.23217, 0.0, 2.7585);
+    setMode(m, 12, 3017.6, 190.87, -1.1408, 0.0, 0.23347, 0.0, 1.7112);
+    setMode(m, 13, 3266.6, 29.813, -1.9812, 0.0, 0.60112, 0.0, 2.3393);
+    setBand(m, 0, 1, 400.0, 3.2806, 12.006, 19.855);
+    setBand(m, 1, 1, 525.82, 3.2806, 72.731, 103.9);
+    setBand(m, 2, 1, 691.21, 3.2806, 3.2458, 9.5769);
+    setBand(m, 3, 1, 908.62, 3.2806, 0.40008, 1304.5);
+    setBand(m, 4, 1, 1194.4, 3.2806, 30.079, 268.76);
+    setBand(m, 5, 1, 1570.1, 3.2806, 54.964, 82.211);
+    setBand(m, 6, 1, 2064.0, 3.2806, 0.48372, 6.1123);
+    setBand(m, 7, 1, 2713.2, 3.2806, 0.70044, 11.431);
+    setBand(m, 8, 2, 3566.6, 3.2806, 7.9599, 19.156);
+    setBand(m, 9, 2, 4688.5, 3.2806, 3.7784, 20.084);
+    setBand(m, 10, 2, 6163.2, 3.2806, 4.4644, 15.124);
+    setBand(m, 11, 2, 8101.8, 3.2806, 10.03, 14.337);
+    setBand(m, 12, 2, 10650.0, 3.2806, 3.4472, 13.997);
+    setBand(m, 13, 2, 14000.0, 3.2806, 3.8812, 6.748);
+}
+
+void fittedStroke34(Kit& k) {
+    Recipe& r = k.recipe[34];
+    setRecipe(r, 17, 3, 0, 0.955);
+    {
+        Layer& l = r.layer[0];
+        setLayer(l, 20.0, -12.22, -6.0, 0.37031, 0.0, 40.0, 21.987, 52.75);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 0.0);
+        l.mode = {-39.351, -106.21, -70.728, -69.48,  -65.237, -44.911, -112.27,
+                  0.28169, -27.611, -41.778, -45.202, -6.9756, -45.751, 4.1837};
+        l.fast = {8.5278,  1.0742,  -89.493, -105.35, -13.363, -105.25,  -90.154, -91.143,
+                  -98.027, -105.26, -1.7312, -21.742, 3.6167,  -0.74035, -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-110.51, -107.24, -87.215, -106.02, -32.139, -109.77,  -94.421, -91.155,
+                  -6.6696, -5.1767, -19.906, 2.0582,  2.9564,  -0.55106, -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[1];
+        setLayer(l, 60.0, -15.688, -6.0, 0.46042, 0.0, 40.0, 40.353, 2.8646);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 0.0);
+        l.mode = {-43.212, -78.093, -70.408, -63.208, -41.584, -22.261, -68.399,
+                  11.58,   -15.301, -24.924, -2.6952, -25.731, -30.069, -17.297};
+        l.fast = {-19.877, 9.1743,  -96.769, -109.85, -114.09, -4.9392, -104.12, -5.0797,
+                  4.4296,  -8.2562, 5.8386,  -65.756, -4.763,  -9.3703, -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {23.126,  -7.2266, -104.0,  -37.972, -19.266, -94.788, 10.984, 13.945,
+                  -13.054, 3.5026,  -2.6793, 3.1711,  -10.067, -46.326, -120.0, -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+    }
+    {
+        Layer& l = r.layer[2];
+        setLayer(l, 104.0, -13.293, -6.0, 0.79067, 0.0, 40.0, 0.27986, 66.142);
+        setBloom(l, 0, 0.0, 0.0);
+        setBloom(l, 1, 0.0, 0.0);
+        setBloom(l, 2, 0.0, 0.0);
+        l.mode = {-79.08, -77.52,  -86.123, -59.354, -23.333, -6.0263, -30.957,
+                  10.756, -22.417, -36.96,  -4.4803, -15.783, -31.009, 5.5303};
+        l.fast = {-117.97, -1.6345, -74.677, -100.22, -95.725, -95.291, -62.146, 14.748,
+                  -2.2435, -4.638,  -5.5059, 3.5523,  -66.351, -6.1813, -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {19.947,  -3.5202, -95.021, -111.66, -112.48, -94.32,  -81.75, -97.745,
+                  -10.391, -114.47, -37.463, -17.679, -80.398, -97.086, -120.0, -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+    }
+}
+
+void fittedKit(Kit& k) {
+    blankKit(k);
+    fittedPiece0(k);
+    fittedPiece1(k);
+    fittedPiece2(k);
+    fittedPiece3(k);
+    fittedPiece5(k);
+    fittedPiece7(k);
+    fittedPiece8(k);
+    fittedPiece9(k);
+    fittedPiece10(k);
+    fittedPiece11(k);
+    fittedPiece12(k);
+    fittedPiece13(k);
+    fittedPiece14(k);
+    fittedPiece15(k);
+    fittedPiece16(k);
+    fittedPiece17(k);
+    fittedStroke0(k);
+    fittedStroke1(k);
+    fittedStroke2(k);
+    fittedStroke3(k);
+    fittedStroke4(k);
+    fittedStroke5(k);
+    fittedStroke6(k);
+    fittedStroke7(k);
+    fittedStroke9(k);
+    fittedStroke11(k);
+    fittedStroke12(k);
+    fittedStroke13(k);
+    fittedStroke14(k);
+    fittedStroke15(k);
+    fittedStroke16(k);
+    fittedStroke17(k);
+    fittedStroke18(k);
+    fittedStroke19(k);
+    fittedStroke20(k);
+    fittedStroke21(k);
+    fittedStroke22(k);
+    fittedStroke23(k);
+    fittedStroke24(k);
+    fittedStroke25(k);
+    fittedStroke26(k);
+    fittedStroke27(k);
+    fittedStroke28(k);
+    fittedStroke29(k);
+    fittedStroke30(k);
+    fittedStroke31(k);
+    fittedStroke32(k);
+    fittedStroke33(k);
+    fittedStroke34(k);
+    k.symDb = {-120.0, -120.0, -120.0,  -120.0, -120.0, -120.0, -120.0,  -120.0, -120.0, -120.0,
+               -120.0, -120.0, -69.374, -120.0, -120.0, -120.0, -120.0,  -120.0, -120.0, -56.174,
+               -120.0, -120.0, -120.0,  -120.0, -120.0, -120.0, -120.0,  -120.0, -120.0, -120.0,
+               -120.0, -120.0, -120.0,  -120.0, -120.0, -120.0, -28.145, -120.0, -120.0, -120.0,
+               -120.0, -120.0, -120.0,  -120.0, -120.0, -120.0, -120.0,  -120.0, -120.0};
+    k.wireSymDb = {-30.0, -34.0, -120.0, -30.0, -28.0, -120.0, -27.0,
+                   -31.0, -27.0, -31.0,  -26.0, -30.0, -26.0,  -30.0};
+    k.tapMs = {3.75, 11.75, 16.25, 32.75};
+    k.tapDb = {-5.057, -17.408, -21.219, -17.38};
+    k.humanLevel = {1.03, 1.82, 1.48, 1.91, 2.48, 1.4, 1.6};
+    k.humanHit = {0.62, 1.2, 1.34, 1.4, 1.36, 1.92, 1.53};
+    k.humanBody = {0.71, 1.12, 0.58, 1.13, 1.58, 1.63, 2.07};
+    k.humanBands = {0.78, 1.43, 1.04, 1.83, 2.31, 1.38, 1.47};
+    k.humanDecay = {0.061, 0.094, 0.032, 0.074, 0.136, 0.075, 0.032};
+    k.humanPitch = {4.78, 8.0, 1.11, 0.0, 0.0, 0.0, 0.0};
+    k.humanPlace = {0.01, 0.14, 0.11, 0.18, 0.76, 1.0, 0.24};
+    k.roomLow = 0.31123;
+    k.roomHigh = 0.21189;
+    k.roomWet = -15.328;
+    k.roomCut = 3934.9;
+    k.roomFloor = 500.0;
+}
+
+// --- fitted models end ---------------------------------------------------------------------
+
+// Layer `to` as `a` and `b` mixed, t of the way from a to b.
+void blendLayers(const Layer& a, const Layer& b, double t, Layer& to) {
+    to.vel = lerp(a.vel, b.vel, t);
+    to.level = lerp(a.level, b.level, t);
+    to.volume = lerp(a.volume, b.volume, t);
+    to.contact = lerp(a.contact, b.contact, t);
+    to.bend = lerp(a.bend, b.bend, t);
+    to.bendMs = lerp(a.bendMs, b.bendMs, t);
+    to.damp = lerp(a.damp, b.damp, t);
+    to.dampMs = lerp(a.dampMs, b.dampMs, t);
+    to.thump = lerp(a.thump, b.thump, t);
+    to.thumpMs = lerp(a.thumpMs, b.thumpMs, t);
+    for (int g = 0; g < kParts; ++g) {
+        to.bloomFast[g] = lerp(a.bloomFast[g], b.bloomFast[g], t);
+        to.bloomSlow[g] = lerp(a.bloomSlow[g], b.bloomSlow[g], t);
+    }
+    for (int j = 0; j < kModes; ++j) to.mode[j] = lerp(a.mode[j], b.mode[j], t);
+    for (int j = 0; j < kBands; ++j) {
+        to.fast[j] = lerp(a.fast[j], b.fast[j], t);
+        to.slow[j] = lerp(a.slow[j], b.slow[j], t);
+    }
+}
+
+// Recipe r's stroke at a velocity: between the layers either side of it, by
+// the velocity's logarithm; a velocity past the outer layers plays theirs.
+void layerAt(const Recipe& r, double vel, Layer& to) {
+    int a = 0;
+    while (a + 2 < r.layers && vel >= r.layer[a + 1].vel) ++a;
+    const int b = min(a + 1, max(r.layers - 1, 0));
+    double t = 0.0;
+    if (b > a && r.layer[b].vel > r.layer[a].vel)
+        t = log(max(vel, 1.0) / r.layer[a].vel) / log(r.layer[b].vel / r.layer[a].vel);
+    blendLayers(r.layer[a], r.layer[b], clamp(t, 0.0, 1.0), to);
+}
+
+// The low and high toms, which were not measured: the low one lies half way
+// (in pitch) between the floor and mid toms in everything; the high one is
+// the mid tom a fourth up, a little further left.
+void deriveToms(Kit& k) {
+    const Model& f = k.model[kTomFloor];
+    const Model& m = k.model[kTomMid];
+    Model& lo = k.model[kTomLow];
+    Model& hi = k.model[kTomHigh];
+    lo = f;
+    hi = m;
+    const double t = 0.5;
+    const double up = 179.9 / 134.8;
+    for (int j = 0; j < kModes; ++j) {
+        lo.hz[j] = sqrt(max(f.hz[j] * m.hz[j], 0.0));
+        lo.ms[j] = sqrt(max(f.ms[j] * m.ms[j], 0.0));
+        lo.phase[j] = lerp(f.phase[j], m.phase[j], t);
+        lo.wire[j] = lerp(f.wire[j], m.wire[j], t);
+        lo.side[j] = lerp(f.side[j], m.side[j], t);
+        lo.glide[j] = lerp(f.glide[j], m.glide[j], t);
+        lo.early[j] = lerp(f.early[j], m.early[j], t);
+        hi.hz[j] = m.hz[j] * up;
+    }
+    for (int j = 0; j < kBands; ++j) {
+        lo.bandHz[j] = sqrt(max(f.bandHz[j] * m.bandHz[j], 0.0));
+        lo.bandQ[j] = lerp(f.bandQ[j], m.bandQ[j], t);
+        lo.fastMs[j] = sqrt(max(f.fastMs[j] * m.fastMs[j], 0.0));
+        lo.slowMs[j] = sqrt(max(f.slowMs[j] * m.slowMs[j], 0.0));
+    }
+    lo.hp = lerp(f.hp, m.hp, t);
+    lo.lidHz = sqrt(max(f.lidHz * m.lidHz, 0.0));
+    lo.lidMs = sqrt(max(f.lidMs * m.lidMs, 0.0));
+    lo.pan = lerp(f.pan, m.pan, t);
+    hi.pan = m.pan - 8.0;
+    for (int g = 0; g < kParts; ++g) {
+        lo.ildFast[g] = lerp(f.ildFast[g], m.ildFast[g], t);
+        lo.ildSlow[g] = lerp(f.ildSlow[g], m.ildSlow[g], t);
+        lo.common[g] = lerp(f.common[g], m.common[g], t);
+    }
+    Recipe& rl = k.recipe[rTomLow];
+    Recipe& rh = k.recipe[rTomHigh];
+    rl = k.recipe[rTomFloor];
+    rh = k.recipe[rTomMid];
+    rl.object = kTomLow;
+    rh.object = kTomHigh;
+    for (int n = 0; n < kLayers; ++n)
+        blendLayers(k.recipe[rTomFloor].layer[n], k.recipe[rTomMid].layer[n], t, rl.layer[n]);
+}
+
+// --- settings into a piece -----------------------------------------------------------------
+
+// Semitones a piece is tuned by.
+double tuneOf(const Kit& k, const Controls& c, int o) {
+    if (o == kKick) return c.kickTune;
+    if (o == kSnare1) return c.snareTune;
+    if (o == kSnare2) return c.snareTune + c.snare2Tune;
+    if (o <= kTomHigh) {
+        // Spread: the four toms' pitches drawn apart or together about their centre.
+        const double f0 = max(k.model[o].hz[0], 1.0);
+        return c.tomsTune + 12.0 * log2(f0 / 108.6) * (c.tomsSpread - 1.0);
+    }
+    if (o == kHat) return c.hatTune;
+    if (o <= kRide2) return c.rideTune;
+    if (o <= kSplash) return c.crashTune;
+    return c.percTune;
+}
+
+double decayOf(const Controls& c, int o) {
+    if (o == kKick) return c.kickDecay;
+    if (o <= kSnare2) return c.snareDecay;
+    if (o <= kTomHigh) return c.tomsDecay;
+    if (o == kHat) return c.hatDecay;
+    if (o <= kRide2) return c.rideDecay;
+    if (o <= kSplash) return c.crashDecay;
+    return c.percDecay;
+}
+
+// Where a piece stands, percent: its measured place, moved by its group's
+// Pan (whose default is the measured place) and drawn in or out by a Width.
+double placeOf(const Kit& k, const Controls& c, int o) {
+    double pan = k.model[o].pan;
+    if (o == kKick) pan += c.kickPan;
+    if (o == kSnare1 || o == kSnare2) pan += c.snarePan + 3.0;
+    if (o >= kTomFloor && o <= kTomHigh) pan *= c.tomsWidth;
+    if (o == kHat) pan += c.hatPan + 23.0;
+    if (o == kRide1 || o == kRide2) pan += c.ridePan;
+    if (o >= kCrash1 && o <= kSplash) pan *= c.crashWidth;
+    if (o >= kBell) pan += c.percPan - 10.0;
+    return clamp(pan, -100.0, 100.0);
+}
+
+// A piece's filters and gains for the settings: its modes' steps at rest and
+// its bands' filters when its tuning moved (or `all`), its place always.
+// Modes and bands above 0.45 of the rate are left out.
+void configure(Engine& e, const Kit& k, const Controls& c, int o, bool all) {
+    Obj& ob = e.obj[o];
+    const Model& m = k.model[o];
+    const double ratio = exp2(tuneOf(k, c, o) / 12.0);
+    const bool metal = familyOf(o) >= 3;
+    if (all || ratio != ob.tune) {
+        ob.tune = ratio;
+        for (int j = 0; j < m.modes; ++j) {
+            const double hz = m.hz[j] * ratio;
+            ob.modeOn[j] = hz > 1.0 && hz < 0.45 * e.fs && m.ms[j] > 0.0 ? 1 : 0;
+            const double w = twoPi * hz / e.fs;
+            ob.angle[j] = w;
+            ob.br[j] = cos(w);
+            ob.bi[j] = sin(w);
+            ob.rate[j] = 1000.0 / max(m.ms[j], 0.01);
+            ob.er[j] = cos(m.phase[j]);
+            ob.ei[j] = sin(m.phase[j]);
+        }
+        for (int b = 0; b < m.bands; ++b) {
+            const double hz = m.bandHz[b] * (metal ? ratio : 1.0);
+            ob.bandOn[b] = hz > 10.0 && hz < 0.45 * e.fs ? 1 : 0;
+            const double w = twoPi * hz / e.fs;
+            const double alpha = sin(w) / (2.0 * max(m.bandQ[b], 0.1));
+            ob.b0[b] = alpha / (1.0 + alpha);
+            ob.a1[b] = -2.0 * cos(w) / (1.0 + alpha);
+            ob.a2[b] = (1.0 - alpha) / (1.0 + alpha);
+        }
+        const double hp = m.hp * (metal ? ratio : 1.0);
+        ob.hpOn = hp > 10.0 && hp < 0.45 * e.fs;
+        if (ob.hpOn) {
+            const double w = twoPi * hp / e.fs;
+            const double alpha = sin(w) / 1.41421356237;
+            ob.hb = 0.5 * (1.0 + cos(w)) / (1.0 + alpha);
+            ob.ha1 = -2.0 * cos(w) / (1.0 + alpha);
+            ob.ha2 = (1.0 - alpha) / (1.0 + alpha);
+        }
+        ob.lidTop = min(20000.0, 0.45 * e.fs);
+        ob.lidOn = m.lidHz > 10.0 && m.lidHz < ob.lidTop;
+        ob.lidKeep = exp(-e.dt * 1000.0 / max(m.lidMs, 1.0));
+        ob.lidSpan = ob.lidOn ? log(ob.lidTop / m.lidHz) : 0.0;
+        ob.lidSettled = false;
+        // The shimmer: its depth, and its turns a few times a second.
+        ob.shimDepth = dbToGain(m.shimmer) - 1.0;
+        ob.shimPeriod = max(1, roundToInt(1.0 / (max(m.shimmerHz, 0.1) * e.dt)));
+        ob.shimChase = ob.shimDepth > 0.0 ? 1.0 - exp(-2.0 / ob.shimPeriod) : 0.0;
+    }
+    ob.decay = decayOf(c, o);
+    const double place = placeOf(k, c, o);
+    ob.panL = panLeft(place);
+    ob.panR = panRight(place);
+    for (int j = 0; j < m.modes; ++j) {
+        ob.gl[j] = ob.panL;
+        ob.gr[j] = ob.panR * m.side[j];
+    }
+    // Two channels of independent noise mixed a little into each other
+    // have the correlation sin(2 angle).
+    ob.scale = e.noise / 8388608.0;
+    for (int g = 0; g < kParts; ++g) {
+        const double angle = 0.5 * asin(clamp(m.common[g], -1.0, 1.0));
+        ob.mixSame[g] = cos(angle);
+        ob.mixCross[g] = sin(angle);
+    }
+    ob.dirty = true;
+}
+
+// The engine for a rate: every piece silent and set for the settings.
+void prepareEngine(Engine& e, const Kit& k, const Controls& c, double fs) {
+    e.fs = fs;
+    e.tick = 16 * clamp(roundToInt(fs / 48000.0), 1, 4);
+    e.phase = 0;
+    e.dt = e.tick / fs;
+    // Uniform noise of one level a sample: a band's share of it falls as
+    // the rate rises, so the noise rises with the rate's square root.
+    e.noise = sqrt(fs / 48000.0);
+    e.levelKeep = exp(-e.dt / 0.12);
+    for (int o = 0; o < kObjects; ++o) {
+        Obj& ob = e.obj[o];
+        ob.ringing = false;
+        ob.held = false;
+        ob.excited = false;
+        ob.push.fill(0.0);
+        ob.strokes = 0;
+        ob.zr.fill(0.0);
+        ob.zi.fill(0.0);
+        ob.modeLive.fill(0);
+        for (int j = 0; j < kModes; ++j)
+            for (Drive& d : ob.ex[j]) {
+                d.re = 0.0;
+                d.im = 0.0;
+            }
+        ob.symr.fill(0.0);
+        ob.bend = 0.0;
+        ob.pitchOff = 0.0;
+        ob.decayOff = 1.0;
+        ob.damp = 0.0;
+        ob.extra = 0.0;
+        ob.wires = 0.0;
+        ob.wiresTo = 0.0;
+        ob.energy = 0.0;
+        ob.fast.fill(0.0);
+        ob.slow.fill(0.0);
+        ob.env.fill(0.0);
+        ob.envTo.fill(0.0);
+        ob.slope.fill(0.0);
+        ob.s1.fill(0.0);
+        ob.s2.fill(0.0);
+        ob.shim.fill(0.0);
+        ob.shimTo.fill(0.0);
+        ob.live.fill(0);
+        ob.shimCount = 0;
+        ob.shimTurn = 0;
+        ob.hs.fill(0.0);
+        ob.ls.fill(0.0);
+        ob.lc.fill(0.0);
+        ob.lid = 0.0;
+        for (int i = 0; i < kBands * 2; ++i) ob.noise[i] = hashOf(kSeed, o, 11 + i);
+        ob.open = 0.0;
+        ob.openTo = 0.0;
+        ob.follow = false;
+        ob.choke = 0.0;
+        ob.chokeTo = 0.0;
+        ob.grabbed = 0.0;
+        ob.level = 0.0;
+        configure(e, k, c, o, true);
+    }
+    for (int v = 0; v < kHits; ++v) e.hit[v].active = false;
+    // What a drum's stroke puts into a snare's wires: the shape of its own
+    // medium stroke's wire bed.
+    for (int s = 0; s < 2; ++s) {
+        const Recipe& r = k.recipe[s == 0 ? rSnare1 : rSnare2];
+        const Model& m = k.model[kSnare1 + s];
+        const Layer& l = r.layer[min(1, max(r.layers - 1, 0))];
+        for (int b = 0; b < kBands; ++b)
+            e.wireShape[s * kBands + b] =
+                b < m.bands && l.slow[b] > -119.0 ? dbToGain(l.level + l.slow[b]) : 0.0;
+    }
+}
+
+// --- strokes -------------------------------------------------------------------------------
+
+// A hand on a cymbal: its bands damp at the choked rates, the harder the
+// firmer the hand, and the hand makes its own small sound.
+void grab(Engine& e, int o, double firm) {
+    Obj& ob = e.obj[o];
+    if (!ob.ringing) return;
+    ob.chokeTo = clamp(0.5 + firm, 0.5, 1.5);
+    ob.grabbed = firm;
+}
+
+// The hi-hat's pedal to a position, 0 closed to 1 open.
+void pedal(Engine& e, double to, bool follow) {
+    Obj& ob = e.obj[kHat];
+    ob.openTo = clamp(to, 0.0, 1.0);
+    ob.follow = follow;
+}
+
+// A stroke: hit `slot` becomes articulation `recipe` (or, with hatAt from 0
+// to 1, a stick on the hi-hat at that openness) played with the tone of
+// velocity `tone` at the level of velocity `vel` (both 1 .. 127), trimmed by
+// `trim` dB. `mixed` is false for the fitter: the layer exactly as fitted,
+// at the level of its recordings.
+bool stroke(Engine& e, const Kit& k, const Controls& c, int slot, int recipe, double hatAt,
+            double tone, double vel, double trim, bool mixed) {
+    Hit& h = e.hit[slot];
+    h.active = false;
+    // The stroke at this strength: the hi-hat's between the two measured
+    // steps either side of where the pedal is. Its level in the mix is the
+    // articulation's hardest layer's, and what Dynamics scales is how far
+    // this layer and velocity lie under that.
+    Layer& l = e.scratch[0];
+    double track = 0.955;
+    double place = 0.0;  // dB: the hardest layer's place in the mix
+    int o = kHat;
+    int wires = -1;
+    if (hatAt >= 0.0) {
+        const double at = clamp(hatAt, 0.0, 1.0) * (kSteps - 1);
+        const int s = min(floorToInt(at), kSteps - 2);
+        const Recipe& ra = k.recipe[rHat + s];
+        const Recipe& rb = k.recipe[rHat + s + 1];
+        if (ra.layers < 1 || rb.layers < 1) return false;
+        layerAt(ra, tone, e.scratch[1]);
+        layerAt(rb, tone, e.scratch[2]);
+        blendLayers(e.scratch[1], e.scratch[2], at - s, l);
+        track = lerp(ra.track, rb.track, at - s);
+        place = lerp(ra.layer[ra.layers - 1].volume, rb.layer[rb.layers - 1].volume, at - s);
+    } else {
+        const Recipe& r = k.recipe[recipe];
+        if (r.layers < 1) return false;
+        layerAt(r, tone, l);
+        track = r.track;
+        place = r.layer[r.layers - 1].volume;
+        o = r.object;
+        if (o == kSnare1 || o == kSnare2) wires = r.wires;
+    }
+    const Model& m = k.model[o];
+    Obj& ob = e.obj[o];
+    const int family = familyOf(o);
+    const int n = ob.strokes;
+    ob.strokes = n + 1;
+    const double human = c.humanize;
+    const bool drum = o < kDrums;
+
+    // Its level: the layer's own, its place in the mix, the velocity's.
+    const double db = l.level + place + c.dynamics * (l.volume - place + levelLaw(track, vel)) +
+                      trim + human * k.humanLevel[family] * deviate(kSeed + o, n, 1);
+    const double amp = mixed ? dbToGain(db + kOutDb) : dbToGain(l.level);
+    // How hard the stick or beater is: its contact time, and the hit's tilt.
+    const double hard = (o == kKick ? c.kickBeater : c.stick) - 0.5;
+    const double tiltHit = 12.0 * hard + human * k.humanHit[family] * deviate(kSeed + o, n, 2);
+    const double tiltBody = human * k.humanBody[family] * deviate(kSeed + o, n, 3);
+    const double decayScale =
+        clamp(1.0 + human * k.humanDecay[family] * deviate(kSeed + o, n, 4), 0.5, 1.8);
+    const double longer = 20.0 * log10(decayScale);
+    const double lean = human * k.humanPlace[family] * deviate(kSeed + o, n, 5);
+
+    h.object = o;
+    h.age = 0;
+    h.drum = drum;
+    h.amp = amp;
+    h.wires = wires;
+    // The pitch: its bend and how fast a tick lets it go, plus steady per-hit scatter.
+    const double bendScale = o >= kTomFloor && o <= kTomHigh ? c.tomsBend : 1.0;
+    h.bend = l.bend * bendScale;
+    h.bendKeep = exp(-e.dt * 1000.0 / max(l.bendMs, 1.0));
+    h.pitchOff = human * k.humanPitch[family] * 0.01 * deviate(kSeed + o, n, 6);
+    h.decayOff = decayScale;
+    h.damp = l.damp;
+    h.dampKeep = exp(-e.dt * 1000.0 / max(l.dampMs, 1.0));
+
+    // The contact, into the modes.
+    h.pulseLength = max(1, roundToInt(l.contact * exp2(-1.5 * hard) * 0.001 * e.fs));
+    h.pulseAt = 0;
+    const double turn = twoPi / h.pulseLength;
+    h.pcStep = cos(turn);
+    h.psStep = sin(turn);
+    h.pc = cos(0.5 * turn);
+    h.ps = sin(0.5 * turn);
+    const double bell = o == kRide1 || o == kRide2 ? c.rideBell : 0.0;
+    for (int j = 0; j < kModes; ++j) {
+        const double g = j < m.modes && l.mode[j] > -119.0 ? amp * dbToGain(l.mode[j] + bell) : 0.0;
+        h.mr[j] = g * ob.er[j];
+        h.mi[j] = g * ob.ei[j];
+    }
+
+    // The stroke's own push on the air: a harder beater's is shorter.
+    h.push = l.thump > -119.0 ? amp * dbToGain(l.thump) : 0.0;
+    h.pushLength = max(2, roundToInt(l.thumpMs * exp2(-1.5 * hard) * 0.001 * e.fs));
+    h.pushAt = 0;
+    const double cycle = twoPi / h.pushLength;
+    h.tcStep = cos(cycle);
+    h.tsStep = sin(cycle);
+    h.tc = cos(0.5 * cycle);
+    h.ts = sin(0.5 * cycle);
+
+    // The bands: each channel's amounts, with the group's level difference.
+    const bool snare = o == kSnare1 || o == kSnare2;
+    const double wireGain = o == kSnare1 ? c.snareWires : c.snare2Wires;
+    const double wash = recipe == rRide1 || recipe == rRide2 ? c.rideWash : 1.0;
+    for (int b = 0; b < kBands; ++b) {
+        if (b >= m.bands) {
+            for (int ch = 0; ch < 2; ++ch) {
+                h.af[b * 2 + ch] = 0.0;
+                h.as[b * 2 + ch] = 0.0;
+            }
+            continue;
+        }
+        const int g = clamp(m.part[b], 0, kParts - 1);
+        const double tilt = tiltAt(m.bandHz[b]);
+        const double own = human * k.humanBands[family] * deviate(kSeed + o, n, 16 + b);
+        double buzz = wash;
+        double tighter = 0.0;
+        if (snare && wires == 1) {
+            // The wires are the slow part of a wires-on stroke: their
+            // level, and tighter ones brighter.
+            buzz = wireGain;
+            tighter = 8.0 * (c.wireTension - 0.5) * tilt;
+        }
+        const double fdb = l.fast[b] + tiltHit * tilt + own;
+        const double sdb = l.slow[b] + tiltBody * tilt + own + longer + tighter;
+        const double f = l.fast[b] > -119.0 ? amp * dbToGain(fdb) : 0.0;
+        const double s = l.slow[b] > -119.0 ? amp * buzz * dbToGain(sdb) : 0.0;
+        const double fl = dbToGain(0.5 * (m.ildFast[g] + lean));
+        const double sl = dbToGain(0.5 * (m.ildSlow[g] + lean));
+        h.af[b * 2] = f * ob.panL * fl;
+        h.af[b * 2 + 1] = f * ob.panR / fl;
+        h.as[b * 2] = s * ob.panL * sl;
+        h.as[b * 2 + 1] = s * ob.panR / sl;
+    }
+    // The later channel waits: the cymbals' time offset, drawn in by the
+    // widths; the crashes swing, so theirs varies from stroke to stroke.
+    double offset = m.offsetMs + human * m.offsetSpread * scatter(kSeed + o, n, 7);
+    if (o >= kCrash1 && o <= kSplash) offset *= c.crashWidth;
+    const int wait = roundToInt(abs(offset) * 0.001 / e.dt);
+    h.wait[0] = offset < 0.0 ? wait : 0;
+    h.wait[1] = offset > 0.0 ? wait : 0;
+    // Each group's swell.
+    const double bloom = o >= kCrash1 && o <= kSplash ? c.crashBloom : 1.0;
+    int longest = 0;
+    for (int g = 0; g < kParts; ++g) {
+        h.swell[g * 2] = roundToInt(l.bloomFast[g] * bloom * 0.001 / e.dt);
+        h.swell[g * 2 + 1] = roundToInt(l.bloomSlow[g] * bloom * 0.001 / e.dt);
+        longest = max(longest, max(h.swell[g * 2], h.swell[g * 2 + 1]));
+    }
+    h.delivered.fill(0.0);
+    h.life = max(longest + wait, idiv(max(h.pulseLength, h.pushLength), e.tick) + 1) + 1;
+    h.active = true;
+    return true;
+}
+
+// A note: hit `slot` becomes its stroke. False when the key makes none (a
+// choke, or a key the kit does not have).
+bool strike(Engine& e, const Kit& k, const Controls& c, int slot, int key, double velocity) {
+    e.hit[slot].active = false;
+    const double vel = clamp(velocity * 127.0, 1.0, 127.0);
+    double tone = vel;  // the velocity its tone is played at
+    double trim = 0.0;  // dB
+    int recipe = -1;
+    double hatAt = -1.0;  // a stick on the hi-hat at this openness
+    switch (key) {
+        case 21:
+            grab(e, kRide1, velocity);
+            grab(e, kRide2, velocity);
+            return false;
+        case 22:
+            grab(e, kCrash1, velocity);
+            grab(e, kCrash2, velocity);
+            grab(e, kCrash3, velocity);
+            grab(e, kSplash, velocity);
+            grab(e, kBell, velocity);
+            return false;
+        case 23:
+            grab(e, kChina1, velocity);
+            grab(e, kChina2, velocity);
+            return false;
+        case 24:
+            recipe = rHatSplash;
+            pedal(e, 1.0, false);
+            break;
+        case 25:
+            recipe = c.snareWires > 0.0 ? rSnare1 : rSnare1Off;
+            tone = min(vel, k.recipe[recipe].layer[0].vel);
+            break;
+        case 26:
+            pedal(e, c.hatHalf, true);
+            hatAt = c.hatHalf;
+            break;
+        case 27:
+        case 39:
+            recipe = rSnare1Off;
+            break;
+        case 28:
+            recipe = c.snare2Wires > 0.0 ? rSnare2 : rSnare2Off;
+            tone = min(vel, k.recipe[recipe].layer[0].vel);
+            break;
+        case 29:
+            recipe = rSnare2Off;
+            break;
+        case 30:
+            recipe = rRide2Bell;
+            break;
+        case 31:
+            recipe = rRide2Edge;
+            break;
+        case 32:
+            recipe = rCrash3;
+            break;
+        case 33:
+            recipe = rChina2;
+            break;
+        case 34:
+            recipe = rBell;
+            break;
+        case 35:
+            recipe = rKickRound;
+            break;
+        case 36:
+            recipe = rKickHard;
+            break;
+        case 37:
+            recipe = rSnare1Stick;
+            break;
+        case 38:
+            recipe = c.snareWires > 0.0 ? rSnare1 : rSnare1Off;
+            break;
+        case 40:
+            recipe = c.snare2Wires > 0.0 ? rSnare2 : rSnare2Off;
+            break;
+        case 41:
+        case 43:
+            recipe = rTomFloor;
+            break;
+        case 42:
+            pedal(e, 0.0, false);
+            hatAt = 0.0;
+            break;
+        case 44:
+            recipe = rHatChick;
+            pedal(e, 0.0, false);
+            break;
+        case 45:
+            recipe = rTomLow;
+            break;
+        case 46:
+            pedal(e, 1.0, false);
+            hatAt = 1.0;
+            break;
+        case 47:
+        case 48:
+            recipe = rTomMid;
+            break;
+        case 49:
+            recipe = rCrash1;
+            break;
+        case 50:
+            recipe = rTomHigh;
+            break;
+        case 51:
+            recipe = rRide1;
+            break;
+        case 52:
+            recipe = rChina1;
+            break;
+        case 53:
+            recipe = rRide1Bell;
+            break;
+        case 54:
+            // A light tip on the hi-hat wherever its pedal is.
+            hatAt = e.obj[kHat].open;
+            trim = -6.0;
+            tone = max(vel * 0.7, 1.0);
+            break;
+        case 55:
+            recipe = rSplash;
+            break;
+        case 56:
+            recipe = rCowbell;
+            break;
+        case 57:
+            recipe = rCrash2;
+            break;
+        case 59:
+            recipe = rRide2;
+            break;
+        default:
+            return false;
+    }
+    return stroke(e, k, c, slot, recipe, hatAt, tone, vel, trim, true);
+}
+
+// The share of a swell of `length` ticks given after t of them.
+double swellAt(int t, int length) {
+    if (t <= 0) return 0.0;
+    if (t >= length) return 1.0;
+    const double x = static_cast<double>(t) / length;
+    return x - sin(twoPi * x) / twoPi;
+}
+
+// A stroke's next tick into its piece: the contact into the modes, the next
+// share of each band's energy, and at its start what it does to the piece
+// and to the other drums.
+void tickHit(Engine& e, const Kit& k, const Controls& c, Hit& h) {
+    Obj& ob = e.obj[h.object];
+    const Model& m = k.model[h.object];
+    ob.held = true;
+    if (h.age == 0) {
+        ob.bend = max(ob.bend, h.bend);
+        ob.bendKeep = h.bendKeep;
+        ob.pitchOff = h.pitchOff;
+        ob.decayOff = h.decayOff;
+        ob.damp = max(ob.damp, h.damp);
+        ob.dampKeep = h.dampKeep;
+        ob.lid = 1.0;
+        if (h.wires >= 0) ob.wiresTo = h.wires;
+        ob.chokeTo = 0.0;  // a new stroke lifts the hand
+        if (h.drum && c.sympathetic > 0.0) {
+            // The other drums answer: their lowest modes, and the snares' wires.
+            for (int d = 0; d < kDrums; ++d) {
+                if (d == h.object) continue;
+                const double g = h.amp * c.sympathetic * dbToGain(k.symDb[h.object * kDrums + d]);
+                if (g < kQuiet) continue;  // too little to wake it
+                Obj& other = e.obj[d];
+                other.symr[0] += g;
+                other.symr[1] += 0.5 * g;
+                other.held = true;
+            }
+            for (int s = 0; s < 2; ++s) {
+                if (h.object == kSnare1 + s) continue;
+                const double wire = s == 0 ? c.snareWires : c.snare2Wires;
+                const double g =
+                    h.amp * c.sympathetic * wire * dbToGain(k.wireSymDb[h.object * 2 + s]);
+                if (g < kQuiet) continue;  // too little to wake it
+                Obj& sn = e.obj[kSnare1 + s];
+                for (int b = 0; b < kBands; ++b) {
+                    const double a = g * e.wireShape[s * kBands + b];
+                    sn.slow[b * 2] += a;
+                    sn.slow[b * 2 + 1] += a;
+                }
+                sn.held = true;
+            }
+        }
+    }
+    // The contact.
+    if (h.pulseAt < h.pulseLength) {
+        const int n = min(e.tick, h.pulseLength - h.pulseAt);
+        const double norm = 1.0 / h.pulseLength;
+        int at = 0;
+        for (double& p : e.pulse) {
+            if (at >= n) break;
+            p = (1.0 - h.pc) * norm;
+            const double pc = h.pc * h.pcStep - h.ps * h.psStep;
+            h.ps = h.ps * h.pcStep + h.pc * h.psStep;
+            h.pc = pc;
+            ++at;
+        }
+        for (int j = 0; j < m.modes; ++j) {
+            const double gr = h.mr[j];
+            const double gi = h.mi[j];
+            if (gr == 0.0 && gi == 0.0) continue;
+            int i = 0;
+            for (Drive& d : ob.ex[j]) {
+                if (i >= n) break;
+                const double p = e.pulse[i];
+                d.re += gr * p;
+                d.im += gi * p;
+                ++i;
+            }
+        }
+        h.pulseAt += n;
+        ob.excited = true;
+    }
+    // The push.
+    if (h.push != 0.0 && h.pushAt < h.pushLength) {
+        const int n = min(e.tick, h.pushLength - h.pushAt);
+        int at = 0;
+        for (double& p : ob.push) {
+            if (at >= n) break;
+            p += h.push * (1.0 - h.tc) * h.ts;
+            const double tc = h.tc * h.tcStep - h.ts * h.tsStep;
+            h.ts = h.ts * h.tcStep + h.tc * h.tsStep;
+            h.tc = tc;
+            ++at;
+        }
+        h.pushAt += n;
+        ob.excited = true;
+    }
+    // The bands' next share, each channel in its time.
+    Array<double, kParts * 4> share;
+    for (int ch = 0; ch < 2; ++ch) {
+        const int t = h.age - h.wait[ch] + 1;
+        for (int q = 0; q < kParts * 2; ++q) {
+            const int i = ch * kParts * 2 + q;
+            const double total = t <= 0 ? 0.0 : swellAt(t, h.swell[q]);
+            share[i] = total - h.delivered[i];
+            h.delivered[i] = total;
+        }
+    }
+    for (int b = 0; b < m.bands; ++b) {
+        const int g = clamp(m.part[b], 0, kParts - 1);
+        for (int ch = 0; ch < 2; ++ch) {
+            const int i = b * 2 + ch;
+            ob.fast[i] += h.af[i] * share[ch * kParts * 2 + g * 2];
+            ob.slow[i] += h.as[i] * share[ch * kParts * 2 + g * 2 + 1];
+        }
+    }
+    h.age += 1;
+    if (h.age >= h.life) h.active = false;
+}
+
+// The hi-hat's band decay at its pedal's position, between the measured
+// steps (in the logarithm), ms.
+double hatDecay(const Kit& k, int b, double open, bool slow) {
+    const double at = clamp(open, 0.0, 1.0) * (kSteps - 1);
+    const int s = min(floorToInt(at), kSteps - 2);
+    const double a = slow ? k.hatSlow[s * kBands + b] : k.hatFast[s * kBands + b];
+    const double z = slow ? k.hatSlow[(s + 1) * kBands + b] : k.hatFast[(s + 1) * kBands + b];
+    return exp(lerp(log(max(a, 0.01)), log(max(z, 0.01)), at - s));
+}
+
+// What a tick keeps of each band's two parts, for the piece's settings, its
+// pedal and the hand on it.
+void decays(Engine& e, const Kit& k, const Controls& c, int o) {
+    Obj& ob = e.obj[o];
+    const Model& m = k.model[o];
+    const bool snare = o == kSnare1 || o == kSnare2;
+    // A closed hi-hat held tighter dies faster; a looser one rings on.
+    const double clamped = (1.0 - ob.open) * (1.0 - ob.open);
+    const double tight = o == kHat ? exp2(2.0 * (c.hatTight - 0.5) * clamped) : 1.0;
+    // Looser wires ring longer: a snare's slow part is its wires'.
+    const double wire = exp2(1.6 * (0.5 - c.wireTension));
+    for (int b = 0; b < m.bands; ++b) {
+        const int g = clamp(m.part[b], 0, kParts - 1);
+        double fast = m.fastMs[b];
+        double slow = m.slowMs[b];
+        if (o == kHat) {
+            fast = hatDecay(k, b, ob.open, false);
+            slow = hatDecay(k, b, ob.open, true);
+        }
+        const double longer = snare ? wire * ob.decay : ob.decay;
+        const double hand = ob.choke * m.choke[g] / 8.686;
+        ob.keepFast[b] = exp(-e.dt * (1000.0 * tight / max(fast * ob.decay, 0.05) + hand));
+        ob.keepSlow[b] = exp(-e.dt * (1000.0 * tight / max(slow * longer, 0.05) + hand));
+    }
+    // The modes under a closed pedal or a hand.
+    ob.extra = ob.choke * m.choke[0] / 8.686;
+    if (o == kHat) {
+        const double at = clamp(ob.open, 0.0, 1.0) * (kSteps - 1);
+        const int s = min(floorToInt(at), kSteps - 2);
+        const double ring =
+            exp(lerp(log(max(k.hatModeMs[s], 0.01)), log(max(k.hatModeMs[s + 1], 0.01)), at - s));
+        ob.extra += 1000.0 * tight / ring;
+    }
+}
+
+// A piece's control tick: its pedal and hand, each band's level for the
+// next tick, each mode's step.
+void tickObject(Engine& e, const Kit& k, const Controls& c, int o) {
+    Obj& ob = e.obj[o];
+    if (!ob.ringing && !ob.held) {
+        ob.level = 0.0;
+        return;
+    }
+    const Model& m = k.model[o];
+    // The pedal closes or opens over 15 ms; a hand bites over its own time;
+    // the wires come on or off over 4 ms.
+    if (ob.open != ob.openTo) {
+        const double step = e.dt / 0.015;
+        ob.open =
+            ob.open < ob.openTo ? min(ob.open + step, ob.openTo) : max(ob.open - step, ob.openTo);
+        ob.dirty = true;
+    }
+    if (ob.choke != ob.chokeTo) {
+        const double step = 1.5 * e.dt * 1000.0 / max(m.chokeMs, 1.0);
+        ob.choke = ob.choke < ob.chokeTo ? min(ob.choke + step, ob.chokeTo) : ob.chokeTo;
+        ob.dirty = true;
+    }
+    if (ob.wires != ob.wiresTo) {
+        const double step = e.dt / 0.004;
+        ob.wires = ob.wires < ob.wiresTo ? min(ob.wires + step, ob.wiresTo)
+                                         : max(ob.wires - step, ob.wiresTo);
+    }
+    if (ob.dirty) {
+        decays(e, k, c, o);
+        ob.dirty = false;
+    }
+    if (ob.lidOn) {
+        // The lid's place this tick, between its rest and wide open, and
+        // its two sections there (a fourth-order Butterworth).
+        // Once it has closed, the filter stays as it is until a stroke.
+        ob.lid *= ob.lidKeep;
+        if (ob.lid < 1e-4) ob.lid = 0.0;
+        if (ob.lid > 0.0 || !ob.lidSettled) {
+            const double w = twoPi * m.lidHz * exp(ob.lid * ob.lidSpan) / e.fs;
+            const double cw = cos(w);
+            const double sw = sin(w);
+            for (int q = 0; q < 2; ++q) {
+                const double alpha = sw * (q == 0 ? 0.923879533 : 0.382683432);
+                const double norm = 1.0 / (1.0 + alpha);
+                ob.lc[q * 3] = 0.5 * (1.0 - cw) * norm;
+                ob.lc[q * 3 + 1] = -2.0 * cw * norm;
+                ob.lc[q * 3 + 2] = (1.0 - alpha) * norm;
+            }
+            ob.lidSettled = ob.lid == 0.0;
+        }
+    }
+    bool any = false;
+    // The hand's own sound: a little of what the cymbal's low bands hold.
+    if (ob.grabbed > 0.0) {
+        const double g = dbToGain(m.grab) * ob.grabbed;
+        for (int b = 0; b < m.bands; ++b) {
+            if (m.part[b] > 1) continue;
+            for (int ch = 0; ch < 2; ++ch) ob.fast[b * 2 + ch] += g * ob.slow[b * 2 + ch];
+        }
+        ob.grabbed = 0.0;
+    }
+    // The shimmer's next turn: each band's level wanders toward a new
+    // random place a few times a second.
+    const double depth = ob.shimDepth;
+    const double chase = ob.shimChase;
+    if (depth > 0.0) {
+        ob.shimCount += 1;
+        if (ob.shimCount >= ob.shimPeriod) {
+            ob.shimCount = 0;
+            ob.shimTurn += 1;
+            for (int i = 0; i < m.bands * 2; ++i)
+                ob.shimTo[i] = scatter(kSeed + 101 * (o + 1), ob.shimTurn, i);
+        }
+    }
+    for (int b = 0; b < m.bands; ++b) {
+        if (ob.bandOn[b] == 0) continue;
+        bool sounding = false;
+        for (int ch = 0; ch < 2; ++ch) {
+            const int i = b * 2 + ch;
+            const double f = ob.fast[i] * ob.keepFast[b];
+            const double s = ob.slow[i] * ob.keepSlow[b];
+            ob.fast[i] = f;
+            ob.slow[i] = s;
+            ob.shim[i] += (ob.shimTo[i] - ob.shim[i]) * chase;
+            const double to = (f + s) * (1.0 + depth * ob.shim[i]);
+            ob.env[i] = ob.envTo[i];
+            ob.envTo[i] = to;
+            ob.slope[i] = (to - ob.env[i]) / e.tick;
+            if (to > kQuiet || ob.env[i] > kQuiet) sounding = true;
+        }
+        if (sounding) {
+            ob.live[b] = 1;
+            any = true;
+        } else if (ob.live[b] != 0) {
+            // Gone quiet: it starts again from nothing.
+            ob.live[b] = 0;
+            for (int ch = 0; ch < 2; ++ch) {
+                const int i = b * 2 + ch;
+                ob.fast[i] = 0.0;
+                ob.slow[i] = 0.0;
+                ob.env[i] = 0.0;
+                ob.envTo[i] = 0.0;
+                ob.slope[i] = 0.0;
+                ob.s1[i] = 0.0;
+                ob.s2[i] = 0.0;
+            }
+        }
+    }
+    // The modes: what other drums put in, the bend and the damping letting
+    // go, and each one's step for the tick.
+    if (m.modes > 0) {
+        for (int j = 0; j < 2; ++j) {
+            ob.zr[j] += ob.symr[j] * ob.er[j];
+            ob.zi[j] += ob.symr[j] * ob.ei[j];
+            ob.symr[j] = 0.0;
+        }
+        ob.bend *= ob.bendKeep;
+        ob.damp *= ob.dampKeep;
+        if (abs(ob.bend) < 1e-5) ob.bend = 0.0;
+        if (ob.damp < 1e-5) ob.damp = 0.0;
+        const double sharp = ob.bend == 0.0 ? 0.0 : exp2(ob.bend / 12.0) - 1.0;
+        const double steady = ob.pitchOff == 0.0 ? 0.0 : exp2(ob.pitchOff / 12.0) - 1.0;
+        const double modeDecay = ob.decay * ob.decayOff;
+        double energy = 0.0;
+        for (int j = 0; j < m.modes; ++j) {
+            if (ob.modeOn[j] == 0) continue;
+            const double x =
+                (ob.rate[j] / modeDecay + ob.damp * m.early[j] + ob.wires * m.wire[j] + ob.extra) /
+                e.fs;
+            const double r = max(1.0 - x + 0.5 * x * x, 0.0);
+            const double d = clamp(ob.angle[j] * (sharp * m.glide[j] + steady), -0.3, 0.3);
+            const double d2 = d * d;
+            const double cd = 1.0 - 0.5 * d2 + d2 * d2 / 24.0;
+            const double sd = d * (1.0 - d2 / 6.0 + d2 * d2 / 120.0);
+            ob.cr[j] = r * (ob.br[j] * cd - ob.bi[j] * sd);
+            ob.ci[j] = r * (ob.bi[j] * cd + ob.br[j] * sd);
+            // A mode that has rung out rests until the next stroke.
+            const double own = ob.zr[j] * ob.zr[j] + ob.zi[j] * ob.zi[j];
+            if (own > kQuiet * kQuiet || ob.excited) {
+                ob.modeLive[j] = 1;
+                energy += own;
+            } else if (ob.modeLive[j] != 0) {
+                ob.modeLive[j] = 0;
+                ob.zr[j] = 0.0;
+                ob.zi[j] = 0.0;
+            }
+        }
+        ob.energy = energy;
+        if (energy > 0.0 || ob.excited) any = true;
+    }
+    ob.ringing = any || ob.held;
+    ob.level *= e.levelKeep;
+}
+
+// The kit's control tick, when the tick's phase is 0: last tick's strokes
+// cleared from the pieces, each stroke's next share delivered, each piece
+// set for the tick.
+void tickEngine(Engine& e, const Kit& k, const Controls& c) {
+    for (int o = 0; o < kObjects; ++o) {
+        Obj& ob = e.obj[o];
+        ob.held = false;
+        if (ob.excited) {
+            const int modes = k.model[o].modes;
+            for (int j = 0; j < modes; ++j) {
+                int i = 0;
+                for (Drive& d : ob.ex[j]) {
+                    if (i >= e.tick) break;
+                    d.re = 0.0;
+                    d.im = 0.0;
+                    ++i;
+                }
+            }
+            ob.push.fill(0.0);
+            ob.excited = false;
+        }
+    }
+    for (int v = 0; v < kHits; ++v)
+        if (e.hit[v].active) tickHit(e, k, c, e.hit[v]);
+    for (int o = 0; o < kObjects; ++o) tickObject(e, k, c, o);
+}
+
+// --- a piece's sound -----------------------------------------------------------------------
+
+// n frames of band b of a piece added to its group's frames: each channel
+// its own noise times its level's ramp (which runs on in `env` from one call
+// to the next, so a tick cut in two by a block's end plays the same
+// samples), through the band's filter.
+void runBand(Obj& ob, int b, Array<Frame, kMaxTick>& to, int n) {
+    const double b0 = ob.b0[b] * ob.scale;
+    const double a1 = ob.a1[b];
+    const double a2 = ob.a2[b];
+    const int il = b * 2;
+    const int ir = b * 2 + 1;
+    double levelL = ob.env[il];
+    double levelR = ob.env[ir];
+    const double stepL = ob.slope[il];
+    const double stepR = ob.slope[ir];
+    double l1 = ob.s1[il];
+    double l2 = ob.s2[il];
+    double r1 = ob.s1[ir];
+    double r2 = ob.s2[ir];
+    int seedL = ob.noise[il];
+    int seedR = ob.noise[ir];
+    int at = 0;
+    for (Frame& f : to) {
+        if (at >= n) break;
+        seedL = seedL * 1664525 + 1013904223;
+        seedR = seedR * 1664525 + 1013904223;
+        levelL += stepL;
+        levelR += stepR;
+        const double xl = b0 * levelL * (seedL >> 8);
+        const double xr = b0 * levelR * (seedR >> 8);
+        const double yl = xl + l1;
+        const double yr = xr + r1;
+        l1 = l2 - a1 * yl;
+        r1 = r2 - a1 * yr;
+        l2 = -xl - a2 * yl;
+        r2 = -xr - a2 * yr;
+        f.l += yl;
+        f.r += yr;
+        ++at;
+    }
+    ob.env[il] = levelL;
+    ob.env[ir] = levelR;
+    ob.s1[il] = l1;
+    ob.s2[il] = l2;
+    ob.s1[ir] = r1;
+    ob.s2[ir] = r2;
+    ob.noise[il] = seedL;
+    ob.noise[ir] = seedR;
+}
+
+// n frames of piece o from frame `at` of the tick, into e.out. The loops
+// over frames walk their arrays rather than index them: an index is checked,
+// which an unoptimized build pays for at every sample.
+void renderObject(Engine& e, const Kit& k, int o, int at, int n) {
+    Obj& ob = e.obj[o];
+    const Model& m = k.model[o];
+    bool noisy = false;
+    for (int b = 0; b < m.bands; ++b)
+        if (ob.live[b] != 0) noisy = true;
+    // Whether the noise's filters run is settled once a tick, and they are
+    // put to rest only at its end, so that a tick cut in two plays the same.
+    const bool last = at + n >= e.tick;
+    if (at == 0) {
+        ob.hpRun = ob.hpOn && (noisy || abs(ob.hs[0]) + abs(ob.hs[2]) > kFloor);
+        ob.lidRun =
+            ob.lidOn &&
+            (noisy || abs(ob.ls[0]) + abs(ob.ls[2]) + abs(ob.ls[4]) + abs(ob.ls[6]) > kFloor);
+    }
+    // The bands, each channel of each into its group. Only the groups that
+    // have a band sounding are cleared, and mixed below.
+    bool low = false;
+    bool mid = false;
+    bool high = false;
+    if (noisy) {
+        for (int b = 0; b < m.bands; ++b) {
+            if (ob.live[b] == 0) continue;
+            const int g = clamp(m.part[b], 0, kParts - 1);
+            auto& group = e.part[g];
+            if (g == 0 ? !low : (g == 1 ? !mid : !high)) {
+                int i = 0;
+                for (Frame& f : group) {
+                    if (i >= n) break;
+                    f.l = 0.0;
+                    f.r = 0.0;
+                    ++i;
+                }
+                if (g == 0) low = true;
+                if (g == 1) mid = true;
+                if (g == 2) high = true;
+            }
+            runBand(ob, b, group, n);
+        }
+    }
+    // Then, a frame at a time: each group's channels mixed into each other
+    // for their correlation, the noise's high-pass (it runs while anything
+    // is left in it), its lid, and the strokes' push as it is.
+    {
+        auto& group0 = e.part[0];
+        auto& group1 = e.part[1];
+        auto& group2 = e.part[2];
+        const double same0 = ob.mixSame[0];
+        const double same1 = ob.mixSame[1];
+        const double same2 = ob.mixSame[2];
+        const double cross0 = ob.mixCross[0];
+        const double cross1 = ob.mixCross[1];
+        const double cross2 = ob.mixCross[2];
+        const bool hp = ob.hpRun;
+        const double hb = ob.hb;
+        const double ha1 = ob.ha1;
+        const double ha2 = ob.ha2;
+        double hl1 = ob.hs[0];
+        double hl2 = ob.hs[1];
+        double hr1 = ob.hs[2];
+        double hr2 = ob.hs[3];
+        const bool lid = ob.lidRun;
+        const double pb = ob.lc[0];
+        const double pa1 = ob.lc[1];
+        const double pa2 = ob.lc[2];
+        const double qb = ob.lc[3];
+        const double qa1 = ob.lc[4];
+        const double qa2 = ob.lc[5];
+        double pl1 = ob.ls[0];
+        double pl2 = ob.ls[1];
+        double pr1 = ob.ls[2];
+        double pr2 = ob.ls[3];
+        double ql1 = ob.ls[4];
+        double ql2 = ob.ls[5];
+        double qr1 = ob.ls[6];
+        double qr2 = ob.ls[7];
+        const bool pushed = ob.excited;
+        const double panL = ob.panL;
+        const double panR = ob.panR;
+        int i = 0;
+        for (Frame& f : e.out) {
+            if (i >= n) break;
+            double l = 0.0;
+            double r = 0.0;
+            if (low) {
+                const Frame& p = group0[i];
+                l += same0 * p.l + cross0 * p.r;
+                r += same0 * p.r + cross0 * p.l;
+            }
+            if (mid) {
+                const Frame& p = group1[i];
+                l += same1 * p.l + cross1 * p.r;
+                r += same1 * p.r + cross1 * p.l;
+            }
+            if (high) {
+                const Frame& p = group2[i];
+                l += same2 * p.l + cross2 * p.r;
+                r += same2 * p.r + cross2 * p.l;
+            }
+            if (hp) {
+                const double xl = hb * l;
+                const double yl = xl + hl1;
+                hl1 = hl2 - 2.0 * xl - ha1 * yl;
+                hl2 = xl - ha2 * yl;
+                l = yl;
+                const double xr = hb * r;
+                const double yr = xr + hr1;
+                hr1 = hr2 - 2.0 * xr - ha1 * yr;
+                hr2 = xr - ha2 * yr;
+                r = yr;
+            }
+            if (lid) {
+                const double xl = pb * l;
+                const double yl = xl + pl1;
+                pl1 = pl2 + 2.0 * xl - pa1 * yl;
+                pl2 = xl - pa2 * yl;
+                const double xr = pb * r;
+                const double yr = xr + pr1;
+                pr1 = pr2 + 2.0 * xr - pa1 * yr;
+                pr2 = xr - pa2 * yr;
+                const double ul = qb * yl;
+                const double vl = ul + ql1;
+                ql1 = ql2 + 2.0 * ul - qa1 * vl;
+                ql2 = ul - qa2 * vl;
+                l = vl;
+                const double ur = qb * yr;
+                const double vr = ur + qr1;
+                qr1 = qr2 + 2.0 * ur - qa1 * vr;
+                qr2 = ur - qa2 * vr;
+                r = vr;
+            }
+            if (pushed) {
+                const double push = ob.push[at + i];
+                l += panL * push;
+                r += panR * push;
+            }
+            f.l = l;
+            f.r = r;
+            ++i;
+        }
+        if (hp) {
+            if (last && !noisy && abs(hl1) + abs(hr1) < kFloor) {
+                hl1 = 0.0;
+                hl2 = 0.0;
+                hr1 = 0.0;
+                hr2 = 0.0;
+            }
+            ob.hs[0] = hl1;
+            ob.hs[1] = hl2;
+            ob.hs[2] = hr1;
+            ob.hs[3] = hr2;
+        }
+        if (lid) {
+            if (last && !noisy && abs(pl1) + abs(pr1) < kFloor) {
+                pl1 = 0.0;
+                pl2 = 0.0;
+                pr1 = 0.0;
+                pr2 = 0.0;
+            }
+            if (last && !noisy && abs(ql1) + abs(qr1) < kFloor) {
+                ql1 = 0.0;
+                ql2 = 0.0;
+                qr1 = 0.0;
+                qr2 = 0.0;
+            }
+            ob.ls[0] = pl1;
+            ob.ls[1] = pl2;
+            ob.ls[2] = pr1;
+            ob.ls[3] = pr2;
+            ob.ls[4] = ql1;
+            ob.ls[5] = ql2;
+            ob.ls[6] = qr1;
+            ob.ls[7] = qr2;
+        }
+    }
+    // The modes: each a turn and a decay, plus this tick's strokes.
+    if (ob.energy > 0.0 || ob.excited) {
+        for (int j = 0; j < m.modes; ++j) {
+            if (ob.modeOn[j] == 0 || ob.modeLive[j] == 0) continue;
+            const double cr = ob.cr[j];
+            const double ci = ob.ci[j];
+            const double gl = ob.gl[j];
+            const double gr = ob.gr[j];
+            double zr = ob.zr[j];
+            double zi = ob.zi[j];
+            int i = 0;
+            if (ob.excited) {
+                auto& drive = ob.ex[j];
+                for (Frame& f : e.out) {
+                    if (i >= n) break;
+                    const Drive& d = drive[at + i];
+                    const double re = zr * cr - zi * ci + d.re;
+                    zi = zr * ci + zi * cr + d.im;
+                    zr = re;
+                    f.l += gl * zi;
+                    f.r += gr * zi;
+                    ++i;
+                }
+            } else {
+                for (Frame& f : e.out) {
+                    if (i >= n) break;
+                    const double re = zr * cr - zi * ci;
+                    zi = zr * ci + zi * cr;
+                    zr = re;
+                    f.l += gl * zi;
+                    f.r += gr * zi;
+                    ++i;
+                }
+            }
+            ob.zr[j] = zr;
+            ob.zi[j] = zi;
+        }
+    }
+    // Its loudest lately, for the editor.
+    double top = ob.level;
+    int i = 0;
+    for (Frame& f : e.out) {
+        if (i >= n) break;
+        const double a = f.l < 0.0 ? -f.l : f.l;
+        const double b = f.r < 0.0 ? -f.r : f.r;
+        if (a > top) top = a;
+        if (b > top) top = b;
+        ++i;
+    }
+    ob.level = top;
+}
+
+// --- the room ------------------------------------------------------------------------------
+
+// Its rings, for the longest space at this rate.
+void sizeRoom(Room& r, double fs) {
+    int early = 1024;
+    while (early < 0.13 * fs) early *= 2;
+    int line = 1024;
+    while (line < 0.08 * fs) line *= 2;
+    r.early.resize(2 * early);
+    r.lines.resize(kLines * line);
+    r.earlyMask = early - 1;
+    r.lineMask = line - 1;
+    r.lineStride = line;
+}
+
+// The room for a space (0 studio, 1 booth, 2 live room, 3 hall, 4 dry) and
+// a decay scale: the studio is the measured room, the rest designed from it.
+void setRoom(Room& r, const Kit& k, int space, double decay, double fs) {
+    const bool booth = space == 1;
+    const bool live = space == 2;
+    const bool hall = space == 3;
+    r.on = space != 4;
+    const double reach = hall ? 3.2 : (live ? 1.9 : (booth ? 0.55 : 1.0));
+    const double before = hall ? 18.0 : 0.0;
+    const double trim = booth ? -3.0 : 0.0;
+    for (int j = 0; j < kTaps; ++j) {
+        Tap& t = r.tap[j];
+        const double ms = before + k.tapMs[j] * reach;
+        t.l = max(1, roundToInt(ms * 0.001 * fs));
+        t.r = max(1, roundToInt((ms + (j % 2 == 0 ? 0.23 : -0.19)) * 0.001 * fs));
+        const double g = dbToGain(k.tapDb[j] + trim);
+        const double lean = j % 2 == 0 ? 0.75 : -0.75;
+        t.gainL = g * dbToGain(lean);
+        t.gainR = g * dbToGain(-lean);
+    }
+    double low = hall ? 2.2 : (live ? 0.9 : (booth ? 0.15 : k.roomLow));
+    double high = hall ? 1.0 : (live ? 0.5 : (booth ? 0.08 : k.roomHigh));
+    low *= decay;
+    high *= decay;
+    r.tail = low;
+    const double size = hall ? 3.3 : (live ? 2.0 : (booth ? 0.7 : 1.0));
+    const Array<double, kLines> ms = {7.3, 9.1, 11.3, 13.7, 15.1, 17.9, 19.7, 22.3};
+    for (int j = 0; j < kLines; ++j) {
+        Line& ln = r.line[j];
+        ln.length = clamp(roundToInt(ms[j] * size * 0.001 * fs), 2, r.lineMask);
+        const double d = ln.length / fs;
+        ln.gain = dbToGain(-60.0 * d / low);
+        // A one-pole low-pass that takes the 8 kHz decay down to `high`.
+        const double drop = dbToGain(-60.0 * d * (1.0 / high - 1.0 / low));
+        const double fc = min(8000.0 / sqrt(max(1.0 / (drop * drop) - 1.0, 1e-6)), 0.45 * fs);
+        ln.cut = 1.0 - exp(-twoPi * fc / fs);
+    }
+    r.inK = 1.0 - exp(-twoPi * min(k.roomCut, 0.45 * fs) / fs);
+    r.lowK = k.roomFloor > 0.0 ? 1.0 - exp(-twoPi * min(k.roomFloor, 0.45 * fs) / fs) : 0.0;
+    r.wet = dbToGain(k.roomWet + (hall ? 4.0 : (live ? 3.0 : 0.0)));
+}
+
+void clearRoom(Room& r) {
+    for (int i = 0; i < r.early.size(); ++i) r.early[i] = 0.0;
+    for (int i = 0; i < r.lines.size(); ++i) r.lines[i] = 0.0;
+    for (Line& ln : r.line) {
+        ln.state = 0.0;
+        ln.out = 0.0;
+    }
+    r.inL = 0.0;
+    r.inR = 0.0;
+    r.lowL = 0.0;
+    r.lowR = 0.0;
+    r.earlyAt = 0;
+    r.lineAt = 0;
+    r.quiet = 1 << 20;
+}
+
+// n frames through the room, in place: what goes in comes back as what the
+// room adds to it. It rests once it has been silent for longer than its
+// rings.
+void runRoom(Room& r, Array<Frame, kMaxTick>& io, int n) {
+    const int stride = r.earlyMask + 1;
+    const double hh = 0.35355339059327373;  // 1 / sqrt(8)
+    int i = 0;
+    for (Frame& f : io) {
+        if (i >= n) break;
+        ++i;
+        const double l = f.l;
+        const double rt = f.r;
+        f.l = 0.0;
+        f.r = 0.0;
+        if (!r.on) continue;
+        if (l != 0.0 || rt != 0.0) r.quiet = 0;
+        if (r.quiet > r.earlyMask + r.lineMask + 2) continue;
+        r.inL += (l - r.inL) * r.inK;
+        r.inR += (rt - r.inR) * r.inK;
+        // The early reflections carry what is above the room's floor: the
+        // low partials reach the pair as they left the piece.
+        r.lowL += (r.inL - r.lowL) * r.lowK;
+        r.lowR += (r.inR - r.lowR) * r.lowK;
+        r.earlyAt = (r.earlyAt + 1) & r.earlyMask;
+        r.early[r.earlyAt] = r.inL - r.lowL;
+        r.early[stride + r.earlyAt] = r.inR - r.lowR;
+        double el = 0.0;
+        double er = 0.0;
+        for (Tap& t : r.tap) {
+            el += t.gainL * r.early[(r.earlyAt - t.l) & r.earlyMask];
+            er += t.gainR * r.early[stride + ((r.earlyAt - t.r) & r.earlyMask)];
+        }
+        // The lines, each through its low-pass and decay, then a Hadamard matrix.
+        int j = 0;
+        for (Line& ln : r.line) {
+            const double rd =
+                r.lines[j * r.lineStride + ((r.lineAt - (ln.length - 1)) & r.lineMask)];
+            ln.state += (rd - ln.state) * ln.cut;
+            ln.out = ln.state * ln.gain;
+            ++j;
+        }
+        const double o0 = r.line[0].out;
+        const double o1 = r.line[1].out;
+        const double o2 = r.line[2].out;
+        const double o3 = r.line[3].out;
+        const double o4 = r.line[4].out;
+        const double o5 = r.line[5].out;
+        const double o6 = r.line[6].out;
+        const double o7 = r.line[7].out;
+        const double a0 = o0 + o1;
+        const double a1 = o0 - o1;
+        const double a2 = o2 + o3;
+        const double a3 = o2 - o3;
+        const double a4 = o4 + o5;
+        const double a5 = o4 - o5;
+        const double a6 = o6 + o7;
+        const double a7 = o6 - o7;
+        const double c0 = a0 + a2;
+        const double c1 = a1 + a3;
+        const double c2 = a0 - a2;
+        const double c3 = a1 - a3;
+        const double c4 = a4 + a6;
+        const double c5 = a5 + a7;
+        const double c6 = a4 - a6;
+        const double c7 = a5 - a7;
+        const double xin = 0.35 * (r.inL + r.inR + 0.5 * (el + er));
+        const double xd = 0.35 * (r.inL - r.inR + 0.5 * (el - er));
+        r.lineAt = (r.lineAt + 1) & r.lineMask;
+        r.lines[0 * r.lineStride + r.lineAt] = hh * (c0 + c4) + xin;
+        r.lines[1 * r.lineStride + r.lineAt] = hh * (c1 + c5) + xd;
+        r.lines[2 * r.lineStride + r.lineAt] = hh * (c2 + c6) - xin;
+        r.lines[3 * r.lineStride + r.lineAt] = hh * (c3 + c7) + xd;
+        r.lines[4 * r.lineStride + r.lineAt] = hh * (c0 - c4) + xin;
+        r.lines[5 * r.lineStride + r.lineAt] = hh * (c1 - c5) - xd;
+        r.lines[6 * r.lineStride + r.lineAt] = hh * (c2 - c6) + xin;
+        r.lines[7 * r.lineStride + r.lineAt] = hh * (c3 - c7) - xd;
+        // The late field at the pair: two orthogonal sums of the lines.
+        const double tl = o0 - o2 + o4 + o6 + o1 - o3 - o5 + o7;
+        const double tr = o1 + o3 - o5 + o7 - o0 - o2 - o4 + o6;
+        const double outL = el + r.wet * tl;
+        const double outR = er + r.wet * tr;
+        f.l = outL;
+        f.r = outR;
+        if (abs(outL) + abs(outR) + abs(r.inL) + abs(r.inR) + abs(r.lowL) + abs(r.lowR) > 1e-10)
+            r.quiet = 0;
+        else
+            r.quiet += 1;
+    }
+}
+
+// --- the plugin ----------------------------------------------------------------------------
 
 struct Drumlin : Instrument {
     static constexpr Info info = {
@@ -1232,2977 +3976,788 @@ struct Drumlin : Instrument {
         .id = "com.suppleaudio.drumlin",
         .vendor = "Supple Audio",
         .description =
-            "Drum machine: realistic drums, synthesized without samples, on sixteen pads, each on "
-            "a MIDI note of its own (padN.key; General MIDI's drum map by default), with choke "
-            "groups and eight extra outputs.",
+            "Acoustic drum kit, synthesized without samples: a kick, two snares, four toms, a "
+            "hi-hat with a pedal, two rides, three crashes, two chinas, a splash, an accent bell "
+            "and a cowbell on General MIDI's drum keys, in a room, with eight extra outputs.",
         .features = {"drum-machine", "synthesizer"},
         .outputs = {"Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"},
-        .voices = kVoices};
+        .voices = kHits,
+        .latency = 0};
 
-    // --- The pads ---------------------------------------------------------------------------
-    //
-    // Pad N's parameters are pN...: parameters cannot sit in an array, so
-    // each pad has its own, read into pad[] by readPads(). Each pad says the
-    // note that plays it (padN.key), so that a host, a player and an agent
-    // writing a part all see the map: the default kit is on General MIDI's
-    // drum keys, the notation's drum names.
+    // --- Kick ---------------------------------------------------------------------------
 
-    // Pad 1: Classic Kick on key 36 (C2; notation: kick).
-    Param p1Key =
-        integer("Pad 1 Key", 0, 127, 36)
-            .withKey("pad1.key")
-            .in("Pad 1")
-            .help("The MIDI note that plays the pad (36, C2, by default: General MIDI's map).");
-    Param p1Sound =
-        choice("Pad 1 Sound", {"Classic Kick",         "Classic Snare",       "Classic Rimshot",
-                               "Classic Clap",         "Classic Closed Hat",  "Classic Open Hat",
-                               "Classic Tom",          "Classic Conga",       "Classic Cabasa",
-                               "Classic Tambourine",   "Classic Cowbell",     "Classic Crash",
-                               "Classic Ride",         "Studio Kick",         "Studio Snare",
-                               "Studio Bright Snare",  "Studio Deep Snare",   "Studio Tight Snare",
-                               "Studio Cross Stick",   "Studio Clap",         "Studio Closed Hat",
-                               "Studio Open Hat",      "Studio Block",        "Studio Echo Snare",
-                               "Studio Muted Cowbell", "Studio Open Cowbell", "Studio Cowbell",
-                               "Studio Dark Cowbell",  "Studio Tom",          "Studio Short Duck",
-                               "Studio Long Duck",     "Studio Explosion"},
-               0)
-            .keys({"classic_kick",         "classic_snare",       "classic_rimshot",
-                   "classic_clap",         "classic_closed_hat",  "classic_open_hat",
-                   "classic_tom",          "classic_conga",       "classic_cabasa",
-                   "classic_tambourine",   "classic_cowbell",     "classic_crash",
-                   "classic_ride",         "studio_kick",         "studio_snare",
-                   "studio_bright_snare",  "studio_deep_snare",   "studio_tight_snare",
-                   "studio_cross_stick",   "studio_clap",         "studio_closed_hat",
-                   "studio_open_hat",      "studio_block",        "studio_echo_snare",
-                   "studio_muted_cowbell", "studio_open_cowbell", "studio_cowbell",
-                   "studio_dark_cowbell",  "studio_tom",          "studio_short_duck",
-                   "studio_long_duck",     "studio_explosion"})
-            .withKey("pad1.sound")
-            .in("Pad 1")
-            .help(
-                "What the pad plays: one of the machines' sounds. Its Key is the note "
-                "that plays it.");
-    Param p1Tune = semitones("Pad 1 Tune", -12, 12, 0)
-                       .withKey("pad1.tune")
-                       .in("Pad 1")
-                       .help(
-                           "The machine's tuning knob: the whole sound faster and higher, or "
-                           "slower and lower.");
-    Param p1Decay = percent("Pad 1 Decay", 100, 25, 400)
-                        .curved(Curve::Log)
-                        .withKey("pad1.decay")
-                        .in("Pad 1")
-                        .help(
-                            "How long it rings: 100 % as the machine played it; a hi-hat's VCA, or "
-                            "the drum's own decay.");
-    Param p1Level = decibels("Pad 1 Level", -60, 12, 0)
-                        .withKey("pad1.level")
-                        .in("Pad 1")
-                        .help("The pad's level.");
-    Param p1Pan = percent("Pad 1 Pan", 0, -100, 100)
-                      .withKey("pad1.pan")
-                      .in("Pad 1")
-                      .help("Where it sits, left to right.");
-    Param p1Velocity = percent("Pad 1 Velocity", 70)
-                           .withKey("pad1.velocity")
-                           .in("Pad 1")
-                           .help(
-                               "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                               "across the range.");
-    Param p1Vary = percent("Pad 1 Vary", 50)
-                       .withKey("pad1.vary")
-                       .in("Pad 1")
-                       .help(
-                           "Each hit a little different, as a real drum is: new noise, and small "
-                           "changes of pitch and tone.");
-    Param p1Choke = choice("Pad 1 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                        .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                               "group7", "group8"})
-                        .withKey("pad1.choke")
-                        .in("Pad 1")
-                        .help(
-                            "Pads in a group cut each other off, and themselves: the closed hat "
-                            "stops the open one.");
-    Param p1Output =
-        choice("Pad 1 Output",
+    Param kickTune = semitones("Kick Tune", -12, 12, 0).in("Kick").help("The kick's pitch.");
+    Param kickDecay = percent("Kick Decay", 100, 25, 200)
+                          .in("Kick")
+                          .help("How long the kick rings: 100 is the measured drum.");
+    Param kickBeater = percent("Kick Beater", 50, 0, 100)
+                           .in("Kick")
+                           .help("The beater, from soft felt to hard: its contact time and click.");
+    Param kickLevel = decibels("Kick Level", -60, 12, 0)
+                          .smoothed(20)
+                          .offAtMin()
+                          .in("Kick")
+                          .role({"level"})
+                          .help("The kick's level.");
+    Param kickPan =
+        percent("Kick Pan", 0, -100, 100).in("Kick").help("Where the kick stands, left to right.");
+    Param kickOutput =
+        choice("Kick Output",
                {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
             .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad1.output")
-            .in("Pad 1")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+            .in("Kick")
+            .help("The output the kick plays on; the room stays on Main.");
 
-    // Pad 2: Classic Rimshot on key 37 (C#2; notation: rim).
-    Param p2Key =
-        integer("Pad 2 Key", 0, 127, 37)
-            .withKey("pad2.key")
-            .in("Pad 2")
-            .help("The MIDI note that plays the pad (37, C#2, by default: General MIDI's map).");
-    Param p2Sound =
-        choice("Pad 2 Sound", {"Classic Kick",         "Classic Snare",       "Classic Rimshot",
-                               "Classic Clap",         "Classic Closed Hat",  "Classic Open Hat",
-                               "Classic Tom",          "Classic Conga",       "Classic Cabasa",
-                               "Classic Tambourine",   "Classic Cowbell",     "Classic Crash",
-                               "Classic Ride",         "Studio Kick",         "Studio Snare",
-                               "Studio Bright Snare",  "Studio Deep Snare",   "Studio Tight Snare",
-                               "Studio Cross Stick",   "Studio Clap",         "Studio Closed Hat",
-                               "Studio Open Hat",      "Studio Block",        "Studio Echo Snare",
-                               "Studio Muted Cowbell", "Studio Open Cowbell", "Studio Cowbell",
-                               "Studio Dark Cowbell",  "Studio Tom",          "Studio Short Duck",
-                               "Studio Long Duck",     "Studio Explosion"},
-               2)
-            .keys({"classic_kick",         "classic_snare",       "classic_rimshot",
-                   "classic_clap",         "classic_closed_hat",  "classic_open_hat",
-                   "classic_tom",          "classic_conga",       "classic_cabasa",
-                   "classic_tambourine",   "classic_cowbell",     "classic_crash",
-                   "classic_ride",         "studio_kick",         "studio_snare",
-                   "studio_bright_snare",  "studio_deep_snare",   "studio_tight_snare",
-                   "studio_cross_stick",   "studio_clap",         "studio_closed_hat",
-                   "studio_open_hat",      "studio_block",        "studio_echo_snare",
-                   "studio_muted_cowbell", "studio_open_cowbell", "studio_cowbell",
-                   "studio_dark_cowbell",  "studio_tom",          "studio_short_duck",
-                   "studio_long_duck",     "studio_explosion"})
-            .withKey("pad2.sound")
-            .in("Pad 2")
-            .help(
-                "What the pad plays: one of the machines' sounds. Its Key is the note "
-                "that plays it.");
-    Param p2Tune = semitones("Pad 2 Tune", -12, 12, 0)
-                       .withKey("pad2.tune")
-                       .in("Pad 2")
-                       .help(
-                           "The machine's tuning knob: the whole sound faster and higher, or "
-                           "slower and lower.");
-    Param p2Decay = percent("Pad 2 Decay", 100, 25, 400)
-                        .curved(Curve::Log)
-                        .withKey("pad2.decay")
-                        .in("Pad 2")
-                        .help(
-                            "How long it rings: 100 % as the machine played it; a hi-hat's VCA, or "
-                            "the drum's own decay.");
-    Param p2Level = decibels("Pad 2 Level", -60, 12, -3)
-                        .withKey("pad2.level")
-                        .in("Pad 2")
-                        .help("The pad's level.");
-    Param p2Pan = percent("Pad 2 Pan", 0, -100, 100)
-                      .withKey("pad2.pan")
-                      .in("Pad 2")
-                      .help("Where it sits, left to right.");
-    Param p2Velocity = percent("Pad 2 Velocity", 70)
-                           .withKey("pad2.velocity")
-                           .in("Pad 2")
-                           .help(
-                               "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                               "across the range.");
-    Param p2Vary = percent("Pad 2 Vary", 50)
-                       .withKey("pad2.vary")
-                       .in("Pad 2")
-                       .help(
-                           "Each hit a little different, as a real drum is: new noise, and small "
-                           "changes of pitch and tone.");
-    Param p2Choke = choice("Pad 2 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                        .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                               "group7", "group8"})
-                        .withKey("pad2.choke")
-                        .in("Pad 2")
-                        .help(
-                            "Pads in a group cut each other off, and themselves: the closed hat "
-                            "stops the open one.");
-    Param p2Output =
-        choice("Pad 2 Output",
+    // --- Snare --------------------------------------------------------------------------
+
+    Param snareTune = semitones("Snare Tune", -12, 12, 0).in("Snare").help("Both snares' pitch.");
+    Param snareDecay =
+        percent("Snare Decay", 100, 25, 200).in("Snare").help("How long both snares' shells ring.");
+    Param snareWires = percent("Snare Wires", 100, 0, 200)
+                           .in("Snare")
+                           .help("The first snare's wires: 0 throws them off for every key.");
+    Param snareWireTension =
+        percent("Snare Wire Tension", 50, 0, 100)
+            .activeAbove(snareWires, 0)
+            .in("Snare")
+            .help("The wires, from loose and long to tight, short and bright.");
+    Param snareLevel = decibels("Snare Level", -60, 12, 0)
+                           .smoothed(20)
+                           .offAtMin()
+                           .in("Snare")
+                           .role({"level"})
+                           .help("The first snare's level.");
+    Param snare2Tune = semitones("Snare 2 Tune", -12, 12, 0)
+                           .withKey("snare2_tune")
+                           .in("Snare")
+                           .help("The second snare's pitch against Snare Tune.");
+    Param snare2Wires = percent("Snare 2 Wires", 100, 0, 200)
+                            .withKey("snare2_wires")
+                            .in("Snare")
+                            .help("The second snare's wires: 0 throws them off.");
+    Param snare2Level = decibels("Snare 2 Level", -60, 12, 0)
+                            .smoothed(20)
+                            .offAtMin()
+                            .withKey("snare2_level")
+                            .in("Snare")
+                            .role({"level"})
+                            .help("The second snare's level.");
+    Param snarePan = percent("Snare Pan", -3, -100, 100)
+                         .in("Snare")
+                         .help("Where the snares stand, left to right.");
+    Param snareOutput =
+        choice("Snare Output",
                {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
             .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad2.output")
-            .in("Pad 2")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+            .in("Snare")
+            .help("The output the snares play on; the room stays on Main.");
 
-    // Pad 3: Classic Snare on key 38 (D2; notation: snare).
-    Param p3Key =
-        integer("Pad 3 Key", 0, 127, 38)
-            .withKey("pad3.key")
-            .in("Pad 3")
-            .help("The MIDI note that plays the pad (38, D2, by default: General MIDI's map).");
-    Param p3Sound =
-        choice("Pad 3 Sound", {"Classic Kick",         "Classic Snare",       "Classic Rimshot",
-                               "Classic Clap",         "Classic Closed Hat",  "Classic Open Hat",
-                               "Classic Tom",          "Classic Conga",       "Classic Cabasa",
-                               "Classic Tambourine",   "Classic Cowbell",     "Classic Crash",
-                               "Classic Ride",         "Studio Kick",         "Studio Snare",
-                               "Studio Bright Snare",  "Studio Deep Snare",   "Studio Tight Snare",
-                               "Studio Cross Stick",   "Studio Clap",         "Studio Closed Hat",
-                               "Studio Open Hat",      "Studio Block",        "Studio Echo Snare",
-                               "Studio Muted Cowbell", "Studio Open Cowbell", "Studio Cowbell",
-                               "Studio Dark Cowbell",  "Studio Tom",          "Studio Short Duck",
-                               "Studio Long Duck",     "Studio Explosion"},
-               1)
-            .keys({"classic_kick",         "classic_snare",       "classic_rimshot",
-                   "classic_clap",         "classic_closed_hat",  "classic_open_hat",
-                   "classic_tom",          "classic_conga",       "classic_cabasa",
-                   "classic_tambourine",   "classic_cowbell",     "classic_crash",
-                   "classic_ride",         "studio_kick",         "studio_snare",
-                   "studio_bright_snare",  "studio_deep_snare",   "studio_tight_snare",
-                   "studio_cross_stick",   "studio_clap",         "studio_closed_hat",
-                   "studio_open_hat",      "studio_block",        "studio_echo_snare",
-                   "studio_muted_cowbell", "studio_open_cowbell", "studio_cowbell",
-                   "studio_dark_cowbell",  "studio_tom",          "studio_short_duck",
-                   "studio_long_duck",     "studio_explosion"})
-            .withKey("pad3.sound")
-            .in("Pad 3")
-            .help(
-                "What the pad plays: one of the machines' sounds. Its Key is the note "
-                "that plays it.");
-    Param p3Tune = semitones("Pad 3 Tune", -12, 12, 0)
-                       .withKey("pad3.tune")
-                       .in("Pad 3")
-                       .help(
-                           "The machine's tuning knob: the whole sound faster and higher, or "
-                           "slower and lower.");
-    Param p3Decay = percent("Pad 3 Decay", 100, 25, 400)
-                        .curved(Curve::Log)
-                        .withKey("pad3.decay")
-                        .in("Pad 3")
-                        .help(
-                            "How long it rings: 100 % as the machine played it; a hi-hat's VCA, or "
-                            "the drum's own decay.");
-    Param p3Level = decibels("Pad 3 Level", -60, 12, 0)
-                        .withKey("pad3.level")
-                        .in("Pad 3")
-                        .help("The pad's level.");
-    Param p3Pan = percent("Pad 3 Pan", 0, -100, 100)
-                      .withKey("pad3.pan")
-                      .in("Pad 3")
-                      .help("Where it sits, left to right.");
-    Param p3Velocity = percent("Pad 3 Velocity", 70)
-                           .withKey("pad3.velocity")
-                           .in("Pad 3")
-                           .help(
-                               "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                               "across the range.");
-    Param p3Vary = percent("Pad 3 Vary", 50)
-                       .withKey("pad3.vary")
-                       .in("Pad 3")
-                       .help(
-                           "Each hit a little different, as a real drum is: new noise, and small "
-                           "changes of pitch and tone.");
-    Param p3Choke = choice("Pad 3 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                        .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                               "group7", "group8"})
-                        .withKey("pad3.choke")
-                        .in("Pad 3")
-                        .help(
-                            "Pads in a group cut each other off, and themselves: the closed hat "
-                            "stops the open one.");
-    Param p3Output =
-        choice("Pad 3 Output",
+    // --- Toms ---------------------------------------------------------------------------
+
+    Param tomsTune = semitones("Toms Tune", -12, 12, 0).in("Toms").help("The four toms' pitch.");
+    Param tomsSpread = percent("Toms Spread", 100, 50, 150)
+                           .in("Toms")
+                           .help("The intervals between the four toms, drawn in or out.");
+    Param tomsDecay =
+        percent("Toms Decay", 100, 25, 200).in("Toms").help("How long the toms ring.");
+    Param tomsBend = percent("Toms Bend", 100, 0, 200)
+                         .in("Toms")
+                         .help("How far a tom's pitch falls after a stroke.");
+    Param tomsLevel = decibels("Toms Level", -60, 12, 0)
+                          .smoothed(20)
+                          .offAtMin()
+                          .in("Toms")
+                          .role({"level"})
+                          .help("The toms' level.");
+    Param tomsWidth = percent("Toms Width", 100, 0, 150)
+                          .in("Toms")
+                          .help("How far the toms spread across the stage.");
+    Param tomsOutput =
+        choice("Toms Output",
                {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
             .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad3.output")
-            .in("Pad 3")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+            .in("Toms")
+            .help("The output the toms play on; the room stays on Main.");
 
-    // Pad 4: Classic Clap on key 39 (D#2; notation: clap).
-    Param p4Key =
-        integer("Pad 4 Key", 0, 127, 39)
-            .withKey("pad4.key")
-            .in("Pad 4")
-            .help("The MIDI note that plays the pad (39, D#2, by default: General MIDI's map).");
-    Param p4Sound =
-        choice("Pad 4 Sound", {"Classic Kick",         "Classic Snare",       "Classic Rimshot",
-                               "Classic Clap",         "Classic Closed Hat",  "Classic Open Hat",
-                               "Classic Tom",          "Classic Conga",       "Classic Cabasa",
-                               "Classic Tambourine",   "Classic Cowbell",     "Classic Crash",
-                               "Classic Ride",         "Studio Kick",         "Studio Snare",
-                               "Studio Bright Snare",  "Studio Deep Snare",   "Studio Tight Snare",
-                               "Studio Cross Stick",   "Studio Clap",         "Studio Closed Hat",
-                               "Studio Open Hat",      "Studio Block",        "Studio Echo Snare",
-                               "Studio Muted Cowbell", "Studio Open Cowbell", "Studio Cowbell",
-                               "Studio Dark Cowbell",  "Studio Tom",          "Studio Short Duck",
-                               "Studio Long Duck",     "Studio Explosion"},
-               3)
-            .keys({"classic_kick",         "classic_snare",       "classic_rimshot",
-                   "classic_clap",         "classic_closed_hat",  "classic_open_hat",
-                   "classic_tom",          "classic_conga",       "classic_cabasa",
-                   "classic_tambourine",   "classic_cowbell",     "classic_crash",
-                   "classic_ride",         "studio_kick",         "studio_snare",
-                   "studio_bright_snare",  "studio_deep_snare",   "studio_tight_snare",
-                   "studio_cross_stick",   "studio_clap",         "studio_closed_hat",
-                   "studio_open_hat",      "studio_block",        "studio_echo_snare",
-                   "studio_muted_cowbell", "studio_open_cowbell", "studio_cowbell",
-                   "studio_dark_cowbell",  "studio_tom",          "studio_short_duck",
-                   "studio_long_duck",     "studio_explosion"})
-            .withKey("pad4.sound")
-            .in("Pad 4")
-            .help(
-                "What the pad plays: one of the machines' sounds. Its Key is the note "
-                "that plays it.");
-    Param p4Tune = semitones("Pad 4 Tune", -12, 12, 0)
-                       .withKey("pad4.tune")
-                       .in("Pad 4")
-                       .help(
-                           "The machine's tuning knob: the whole sound faster and higher, or "
-                           "slower and lower.");
-    Param p4Decay = percent("Pad 4 Decay", 100, 25, 400)
-                        .curved(Curve::Log)
-                        .withKey("pad4.decay")
-                        .in("Pad 4")
-                        .help(
-                            "How long it rings: 100 % as the machine played it; a hi-hat's VCA, or "
-                            "the drum's own decay.");
-    Param p4Level = decibels("Pad 4 Level", -60, 12, -2)
-                        .withKey("pad4.level")
-                        .in("Pad 4")
-                        .help("The pad's level.");
-    Param p4Pan = percent("Pad 4 Pan", 0, -100, 100)
-                      .withKey("pad4.pan")
-                      .in("Pad 4")
-                      .help("Where it sits, left to right.");
-    Param p4Velocity = percent("Pad 4 Velocity", 70)
-                           .withKey("pad4.velocity")
-                           .in("Pad 4")
-                           .help(
-                               "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                               "across the range.");
-    Param p4Vary = percent("Pad 4 Vary", 50)
-                       .withKey("pad4.vary")
-                       .in("Pad 4")
-                       .help(
-                           "Each hit a little different, as a real drum is: new noise, and small "
-                           "changes of pitch and tone.");
-    Param p4Choke = choice("Pad 4 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                        .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                               "group7", "group8"})
-                        .withKey("pad4.choke")
-                        .in("Pad 4")
-                        .help(
-                            "Pads in a group cut each other off, and themselves: the closed hat "
-                            "stops the open one.");
-    Param p4Output =
-        choice("Pad 4 Output",
+    // --- Hi-hat -------------------------------------------------------------------------
+
+    Param hatTune = semitones("Hi-Hat Tune", -12, 12, 0).in("Hi-Hat").help("The hi-hat's pitch.");
+    Param hatDecay =
+        percent("Hi-Hat Decay", 100, 25, 200).in("Hi-Hat").help("How long the hi-hat rings.");
+    Param hatHalfOpen = percent("Hi-Hat Half Open", 45, 0, 100)
+                            .modulated()
+                            .in("Hi-Hat")
+                            .help("How far the pedal is up for the half-open key, closed to open.");
+    Param hatTightness = percent("Hi-Hat Tightness", 50, 0, 100)
+                             .in("Hi-Hat")
+                             .help("How hard the foot holds the closed hi-hat.");
+    Param hatLevel = decibels("Hi-Hat Level", -60, 12, 0)
+                         .smoothed(20)
+                         .offAtMin()
+                         .in("Hi-Hat")
+                         .role({"level"})
+                         .help("The hi-hat's level.");
+    Param hatPan = percent("Hi-Hat Pan", -23, -100, 100)
+                       .in("Hi-Hat")
+                       .help("Where the hi-hat stands, left to right.");
+    Param hatOutput =
+        choice("Hi-Hat Output",
                {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
             .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad4.output")
-            .in("Pad 4")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+            .in("Hi-Hat")
+            .help("The output the hi-hat plays on; the room stays on Main.");
 
-    // Pad 5: Classic Tom on key 41 (F2; notation: tom_floor).
-    Param p5Key =
-        integer("Pad 5 Key", 0, 127, 41)
-            .withKey("pad5.key")
-            .in("Pad 5")
-            .help("The MIDI note that plays the pad (41, F2, by default: General MIDI's map).");
-    Param p5Sound =
-        choice("Pad 5 Sound", {"Classic Kick",         "Classic Snare",       "Classic Rimshot",
-                               "Classic Clap",         "Classic Closed Hat",  "Classic Open Hat",
-                               "Classic Tom",          "Classic Conga",       "Classic Cabasa",
-                               "Classic Tambourine",   "Classic Cowbell",     "Classic Crash",
-                               "Classic Ride",         "Studio Kick",         "Studio Snare",
-                               "Studio Bright Snare",  "Studio Deep Snare",   "Studio Tight Snare",
-                               "Studio Cross Stick",   "Studio Clap",         "Studio Closed Hat",
-                               "Studio Open Hat",      "Studio Block",        "Studio Echo Snare",
-                               "Studio Muted Cowbell", "Studio Open Cowbell", "Studio Cowbell",
-                               "Studio Dark Cowbell",  "Studio Tom",          "Studio Short Duck",
-                               "Studio Long Duck",     "Studio Explosion"},
-               6)
-            .keys({"classic_kick",         "classic_snare",       "classic_rimshot",
-                   "classic_clap",         "classic_closed_hat",  "classic_open_hat",
-                   "classic_tom",          "classic_conga",       "classic_cabasa",
-                   "classic_tambourine",   "classic_cowbell",     "classic_crash",
-                   "classic_ride",         "studio_kick",         "studio_snare",
-                   "studio_bright_snare",  "studio_deep_snare",   "studio_tight_snare",
-                   "studio_cross_stick",   "studio_clap",         "studio_closed_hat",
-                   "studio_open_hat",      "studio_block",        "studio_echo_snare",
-                   "studio_muted_cowbell", "studio_open_cowbell", "studio_cowbell",
-                   "studio_dark_cowbell",  "studio_tom",          "studio_short_duck",
-                   "studio_long_duck",     "studio_explosion"})
-            .withKey("pad5.sound")
-            .in("Pad 5")
-            .help(
-                "What the pad plays: one of the machines' sounds. Its Key is the note "
-                "that plays it.");
-    Param p5Tune = semitones("Pad 5 Tune", -12, 12, -5)
-                       .withKey("pad5.tune")
-                       .in("Pad 5")
-                       .help(
-                           "The machine's tuning knob: the whole sound faster and higher, or "
-                           "slower and lower.");
-    Param p5Decay = percent("Pad 5 Decay", 100, 25, 400)
-                        .curved(Curve::Log)
-                        .withKey("pad5.decay")
-                        .in("Pad 5")
-                        .help(
-                            "How long it rings: 100 % as the machine played it; a hi-hat's VCA, or "
-                            "the drum's own decay.");
-    Param p5Level = decibels("Pad 5 Level", -60, 12, -2)
-                        .withKey("pad5.level")
-                        .in("Pad 5")
-                        .help("The pad's level.");
-    Param p5Pan = percent("Pad 5 Pan", -15, -100, 100)
-                      .withKey("pad5.pan")
-                      .in("Pad 5")
-                      .help("Where it sits, left to right.");
-    Param p5Velocity = percent("Pad 5 Velocity", 70)
-                           .withKey("pad5.velocity")
-                           .in("Pad 5")
-                           .help(
-                               "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                               "across the range.");
-    Param p5Vary = percent("Pad 5 Vary", 50)
-                       .withKey("pad5.vary")
-                       .in("Pad 5")
-                       .help(
-                           "Each hit a little different, as a real drum is: new noise, and small "
-                           "changes of pitch and tone.");
-    Param p5Choke = choice("Pad 5 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                        .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                               "group7", "group8"})
-                        .withKey("pad5.choke")
-                        .in("Pad 5")
-                        .help(
-                            "Pads in a group cut each other off, and themselves: the closed hat "
-                            "stops the open one.");
-    Param p5Output =
-        choice("Pad 5 Output",
+    // --- Ride ---------------------------------------------------------------------------
+
+    Param rideTune = semitones("Ride Tune", -12, 12, 0).in("Ride").help("Both rides' pitch.");
+    Param rideDecay =
+        percent("Ride Decay", 100, 25, 200).in("Ride").help("How long the rides ring.");
+    Param rideBell = decibels("Ride Bell", -12, 12, 0)
+                         .in("Ride")
+                         .help("The rides' ringing tones against their wash.");
+    Param rideWash = percent("Ride Wash", 100, 0, 200)
+                         .in("Ride")
+                         .help("The wash that builds under repeated strokes on the bow.");
+    Param rideLevel = decibels("Ride Level", -60, 12, 0)
+                          .smoothed(20)
+                          .offAtMin()
+                          .in("Ride")
+                          .role({"level"})
+                          .help("The rides' level.");
+    Param ridePan =
+        percent("Ride Pan", 0, -100, 100).in("Ride").help("Where the rides stand, left to right.");
+    Param rideOutput =
+        choice("Ride Output",
                {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
             .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad5.output")
-            .in("Pad 5")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+            .in("Ride")
+            .help("The output the rides play on; the room stays on Main.");
 
-    // Pad 6: Classic Closed Hat on key 42 (F#2; notation: hat).
-    Param p6Key =
-        integer("Pad 6 Key", 0, 127, 42)
-            .withKey("pad6.key")
-            .in("Pad 6")
-            .help("The MIDI note that plays the pad (42, F#2, by default: General MIDI's map).");
-    Param p6Sound =
-        choice("Pad 6 Sound", {"Classic Kick",         "Classic Snare",       "Classic Rimshot",
-                               "Classic Clap",         "Classic Closed Hat",  "Classic Open Hat",
-                               "Classic Tom",          "Classic Conga",       "Classic Cabasa",
-                               "Classic Tambourine",   "Classic Cowbell",     "Classic Crash",
-                               "Classic Ride",         "Studio Kick",         "Studio Snare",
-                               "Studio Bright Snare",  "Studio Deep Snare",   "Studio Tight Snare",
-                               "Studio Cross Stick",   "Studio Clap",         "Studio Closed Hat",
-                               "Studio Open Hat",      "Studio Block",        "Studio Echo Snare",
-                               "Studio Muted Cowbell", "Studio Open Cowbell", "Studio Cowbell",
-                               "Studio Dark Cowbell",  "Studio Tom",          "Studio Short Duck",
-                               "Studio Long Duck",     "Studio Explosion"},
-               4)
-            .keys({"classic_kick",         "classic_snare",       "classic_rimshot",
-                   "classic_clap",         "classic_closed_hat",  "classic_open_hat",
-                   "classic_tom",          "classic_conga",       "classic_cabasa",
-                   "classic_tambourine",   "classic_cowbell",     "classic_crash",
-                   "classic_ride",         "studio_kick",         "studio_snare",
-                   "studio_bright_snare",  "studio_deep_snare",   "studio_tight_snare",
-                   "studio_cross_stick",   "studio_clap",         "studio_closed_hat",
-                   "studio_open_hat",      "studio_block",        "studio_echo_snare",
-                   "studio_muted_cowbell", "studio_open_cowbell", "studio_cowbell",
-                   "studio_dark_cowbell",  "studio_tom",          "studio_short_duck",
-                   "studio_long_duck",     "studio_explosion"})
-            .withKey("pad6.sound")
-            .in("Pad 6")
-            .help(
-                "What the pad plays: one of the machines' sounds. Its Key is the note "
-                "that plays it.");
-    Param p6Tune = semitones("Pad 6 Tune", -12, 12, 0)
-                       .withKey("pad6.tune")
-                       .in("Pad 6")
-                       .help(
-                           "The machine's tuning knob: the whole sound faster and higher, or "
-                           "slower and lower.");
-    Param p6Decay = percent("Pad 6 Decay", 100, 25, 400)
-                        .curved(Curve::Log)
-                        .withKey("pad6.decay")
-                        .in("Pad 6")
-                        .help(
-                            "How long it rings: 100 % as the machine played it; a hi-hat's VCA, or "
-                            "the drum's own decay.");
-    Param p6Level = decibels("Pad 6 Level", -60, 12, -3)
-                        .withKey("pad6.level")
-                        .in("Pad 6")
-                        .help("The pad's level.");
-    Param p6Pan = percent("Pad 6 Pan", 0, -100, 100)
-                      .withKey("pad6.pan")
-                      .in("Pad 6")
-                      .help("Where it sits, left to right.");
-    Param p6Velocity = percent("Pad 6 Velocity", 70)
-                           .withKey("pad6.velocity")
-                           .in("Pad 6")
-                           .help(
-                               "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                               "across the range.");
-    Param p6Vary = percent("Pad 6 Vary", 50)
-                       .withKey("pad6.vary")
-                       .in("Pad 6")
-                       .help(
-                           "Each hit a little different, as a real drum is: new noise, and small "
-                           "changes of pitch and tone.");
-    Param p6Choke = choice("Pad 6 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 1)
-                        .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                               "group7", "group8"})
-                        .withKey("pad6.choke")
-                        .in("Pad 6")
-                        .help(
-                            "Pads in a group cut each other off, and themselves: the closed hat "
-                            "stops the open one.");
-    Param p6Output =
-        choice("Pad 6 Output",
+    // --- Crash --------------------------------------------------------------------------
+
+    Param crashTune = semitones("Crash Tune", -12, 12, 0)
+                          .in("Crash")
+                          .help("The crashes', chinas' and splash's pitch.");
+    Param crashDecay = percent("Crash Decay", 100, 25, 200)
+                           .in("Crash")
+                           .help("How long the crashes, chinas and splash ring.");
+    Param crashBloom = percent("Crash Bloom", 100, 0, 200)
+                           .in("Crash")
+                           .help("How late a crash's upper bands swell after the stroke.");
+    Param crashLevel = decibels("Crash Level", -60, 12, 0)
+                           .smoothed(20)
+                           .offAtMin()
+                           .in("Crash")
+                           .role({"level"})
+                           .help("The crashes' and the splash's level.");
+    Param chinaLevel = decibels("China Level", -60, 12, 0)
+                           .smoothed(20)
+                           .offAtMin()
+                           .in("Crash")
+                           .role({"level"})
+                           .help("The chinas' level.");
+    Param crashWidth = percent("Crash Width", 100, 0, 150)
+                           .in("Crash")
+                           .help("How far the crashes spread: their places and time offsets.");
+    Param crashOutput =
+        choice("Crash Output",
                {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
             .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad6.output")
-            .in("Pad 6")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+            .in("Crash")
+            .help("The output the crashes, chinas and splash play on; the room stays on Main.");
 
-    // Pad 7: Classic Tom on key 45 (A2; notation: tom_low).
-    Param p7Key =
-        integer("Pad 7 Key", 0, 127, 45)
-            .withKey("pad7.key")
-            .in("Pad 7")
-            .help("The MIDI note that plays the pad (45, A2, by default: General MIDI's map).");
-    Param p7Sound =
-        choice("Pad 7 Sound", {"Classic Kick",         "Classic Snare",       "Classic Rimshot",
-                               "Classic Clap",         "Classic Closed Hat",  "Classic Open Hat",
-                               "Classic Tom",          "Classic Conga",       "Classic Cabasa",
-                               "Classic Tambourine",   "Classic Cowbell",     "Classic Crash",
-                               "Classic Ride",         "Studio Kick",         "Studio Snare",
-                               "Studio Bright Snare",  "Studio Deep Snare",   "Studio Tight Snare",
-                               "Studio Cross Stick",   "Studio Clap",         "Studio Closed Hat",
-                               "Studio Open Hat",      "Studio Block",        "Studio Echo Snare",
-                               "Studio Muted Cowbell", "Studio Open Cowbell", "Studio Cowbell",
-                               "Studio Dark Cowbell",  "Studio Tom",          "Studio Short Duck",
-                               "Studio Long Duck",     "Studio Explosion"},
-               6)
-            .keys({"classic_kick",         "classic_snare",       "classic_rimshot",
-                   "classic_clap",         "classic_closed_hat",  "classic_open_hat",
-                   "classic_tom",          "classic_conga",       "classic_cabasa",
-                   "classic_tambourine",   "classic_cowbell",     "classic_crash",
-                   "classic_ride",         "studio_kick",         "studio_snare",
-                   "studio_bright_snare",  "studio_deep_snare",   "studio_tight_snare",
-                   "studio_cross_stick",   "studio_clap",         "studio_closed_hat",
-                   "studio_open_hat",      "studio_block",        "studio_echo_snare",
-                   "studio_muted_cowbell", "studio_open_cowbell", "studio_cowbell",
-                   "studio_dark_cowbell",  "studio_tom",          "studio_short_duck",
-                   "studio_long_duck",     "studio_explosion"})
-            .withKey("pad7.sound")
-            .in("Pad 7")
-            .help(
-                "What the pad plays: one of the machines' sounds. Its Key is the note "
-                "that plays it.");
-    Param p7Tune = semitones("Pad 7 Tune", -12, 12, -2)
-                       .withKey("pad7.tune")
-                       .in("Pad 7")
-                       .help(
-                           "The machine's tuning knob: the whole sound faster and higher, or "
-                           "slower and lower.");
-    Param p7Decay = percent("Pad 7 Decay", 100, 25, 400)
-                        .curved(Curve::Log)
-                        .withKey("pad7.decay")
-                        .in("Pad 7")
-                        .help(
-                            "How long it rings: 100 % as the machine played it; a hi-hat's VCA, or "
-                            "the drum's own decay.");
-    Param p7Level = decibels("Pad 7 Level", -60, 12, -2)
-                        .withKey("pad7.level")
-                        .in("Pad 7")
-                        .help("The pad's level.");
-    Param p7Pan = percent("Pad 7 Pan", -5, -100, 100)
-                      .withKey("pad7.pan")
-                      .in("Pad 7")
-                      .help("Where it sits, left to right.");
-    Param p7Velocity = percent("Pad 7 Velocity", 70)
-                           .withKey("pad7.velocity")
-                           .in("Pad 7")
-                           .help(
-                               "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                               "across the range.");
-    Param p7Vary = percent("Pad 7 Vary", 50)
-                       .withKey("pad7.vary")
-                       .in("Pad 7")
-                       .help(
-                           "Each hit a little different, as a real drum is: new noise, and small "
-                           "changes of pitch and tone.");
-    Param p7Choke = choice("Pad 7 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                        .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                               "group7", "group8"})
-                        .withKey("pad7.choke")
-                        .in("Pad 7")
-                        .help(
-                            "Pads in a group cut each other off, and themselves: the closed hat "
-                            "stops the open one.");
-    Param p7Output =
-        choice("Pad 7 Output",
+    // --- Perc ---------------------------------------------------------------------------
+
+    Param percTune = semitones("Perc Tune", -12, 12, 0)
+                         .in("Perc")
+                         .help("The cowbell's and the accent bell's pitch.");
+    Param percDecay = percent("Perc Decay", 100, 25, 200)
+                          .in("Perc")
+                          .help("How long the cowbell and the accent bell ring.");
+    Param percLevel = decibels("Perc Level", -60, 12, 0)
+                          .smoothed(20)
+                          .offAtMin()
+                          .in("Perc")
+                          .role({"level"})
+                          .help("The cowbell's and the accent bell's level.");
+    Param percPan = percent("Perc Pan", 10, -100, 100)
+                        .in("Perc")
+                        .help("Where the cowbell and the accent bell stand, left to right.");
+    Param percOutput =
+        choice("Perc Output",
                {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
             .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad7.output")
-            .in("Pad 7")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+            .in("Perc")
+            .help("The output the cowbell and accent bell play on; the room stays on Main.");
 
-    // Pad 8: Classic Open Hat on key 46 (A#2; notation: ohat).
-    Param p8Key =
-        integer("Pad 8 Key", 0, 127, 46)
-            .withKey("pad8.key")
-            .in("Pad 8")
-            .help("The MIDI note that plays the pad (46, A#2, by default: General MIDI's map).");
-    Param p8Sound =
-        choice("Pad 8 Sound", {"Classic Kick",         "Classic Snare",       "Classic Rimshot",
-                               "Classic Clap",         "Classic Closed Hat",  "Classic Open Hat",
-                               "Classic Tom",          "Classic Conga",       "Classic Cabasa",
-                               "Classic Tambourine",   "Classic Cowbell",     "Classic Crash",
-                               "Classic Ride",         "Studio Kick",         "Studio Snare",
-                               "Studio Bright Snare",  "Studio Deep Snare",   "Studio Tight Snare",
-                               "Studio Cross Stick",   "Studio Clap",         "Studio Closed Hat",
-                               "Studio Open Hat",      "Studio Block",        "Studio Echo Snare",
-                               "Studio Muted Cowbell", "Studio Open Cowbell", "Studio Cowbell",
-                               "Studio Dark Cowbell",  "Studio Tom",          "Studio Short Duck",
-                               "Studio Long Duck",     "Studio Explosion"},
-               5)
-            .keys({"classic_kick",         "classic_snare",       "classic_rimshot",
-                   "classic_clap",         "classic_closed_hat",  "classic_open_hat",
-                   "classic_tom",          "classic_conga",       "classic_cabasa",
-                   "classic_tambourine",   "classic_cowbell",     "classic_crash",
-                   "classic_ride",         "studio_kick",         "studio_snare",
-                   "studio_bright_snare",  "studio_deep_snare",   "studio_tight_snare",
-                   "studio_cross_stick",   "studio_clap",         "studio_closed_hat",
-                   "studio_open_hat",      "studio_block",        "studio_echo_snare",
-                   "studio_muted_cowbell", "studio_open_cowbell", "studio_cowbell",
-                   "studio_dark_cowbell",  "studio_tom",          "studio_short_duck",
-                   "studio_long_duck",     "studio_explosion"})
-            .withKey("pad8.sound")
-            .in("Pad 8")
-            .help(
-                "What the pad plays: one of the machines' sounds. Its Key is the note "
-                "that plays it.");
-    Param p8Tune = semitones("Pad 8 Tune", -12, 12, 0)
-                       .withKey("pad8.tune")
-                       .in("Pad 8")
-                       .help(
-                           "The machine's tuning knob: the whole sound faster and higher, or "
-                           "slower and lower.");
-    Param p8Decay = percent("Pad 8 Decay", 100, 25, 400)
-                        .curved(Curve::Log)
-                        .withKey("pad8.decay")
-                        .in("Pad 8")
-                        .help(
-                            "How long it rings: 100 % as the machine played it; a hi-hat's VCA, or "
-                            "the drum's own decay.");
-    Param p8Level = decibels("Pad 8 Level", -60, 12, -3)
-                        .withKey("pad8.level")
-                        .in("Pad 8")
-                        .help("The pad's level.");
-    Param p8Pan = percent("Pad 8 Pan", 0, -100, 100)
-                      .withKey("pad8.pan")
-                      .in("Pad 8")
-                      .help("Where it sits, left to right.");
-    Param p8Velocity = percent("Pad 8 Velocity", 70)
-                           .withKey("pad8.velocity")
-                           .in("Pad 8")
-                           .help(
-                               "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                               "across the range.");
-    Param p8Vary = percent("Pad 8 Vary", 50)
-                       .withKey("pad8.vary")
-                       .in("Pad 8")
-                       .help(
-                           "Each hit a little different, as a real drum is: new noise, and small "
-                           "changes of pitch and tone.");
-    Param p8Choke = choice("Pad 8 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 1)
-                        .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                               "group7", "group8"})
-                        .withKey("pad8.choke")
-                        .in("Pad 8")
-                        .help(
-                            "Pads in a group cut each other off, and themselves: the closed hat "
-                            "stops the open one.");
-    Param p8Output =
-        choice("Pad 8 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad8.output")
-            .in("Pad 8")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+    // --- Kit ----------------------------------------------------------------------------
 
-    // Pad 9: Classic Tom on key 47 (B2; notation: tom_mid).
-    Param p9Key =
-        integer("Pad 9 Key", 0, 127, 47)
-            .withKey("pad9.key")
-            .in("Pad 9")
-            .help("The MIDI note that plays the pad (47, B2, by default: General MIDI's map).");
-    Param p9Sound =
-        choice("Pad 9 Sound", {"Classic Kick",         "Classic Snare",       "Classic Rimshot",
-                               "Classic Clap",         "Classic Closed Hat",  "Classic Open Hat",
-                               "Classic Tom",          "Classic Conga",       "Classic Cabasa",
-                               "Classic Tambourine",   "Classic Cowbell",     "Classic Crash",
-                               "Classic Ride",         "Studio Kick",         "Studio Snare",
-                               "Studio Bright Snare",  "Studio Deep Snare",   "Studio Tight Snare",
-                               "Studio Cross Stick",   "Studio Clap",         "Studio Closed Hat",
-                               "Studio Open Hat",      "Studio Block",        "Studio Echo Snare",
-                               "Studio Muted Cowbell", "Studio Open Cowbell", "Studio Cowbell",
-                               "Studio Dark Cowbell",  "Studio Tom",          "Studio Short Duck",
-                               "Studio Long Duck",     "Studio Explosion"},
-               6)
-            .keys({"classic_kick",         "classic_snare",       "classic_rimshot",
-                   "classic_clap",         "classic_closed_hat",  "classic_open_hat",
-                   "classic_tom",          "classic_conga",       "classic_cabasa",
-                   "classic_tambourine",   "classic_cowbell",     "classic_crash",
-                   "classic_ride",         "studio_kick",         "studio_snare",
-                   "studio_bright_snare",  "studio_deep_snare",   "studio_tight_snare",
-                   "studio_cross_stick",   "studio_clap",         "studio_closed_hat",
-                   "studio_open_hat",      "studio_block",        "studio_echo_snare",
-                   "studio_muted_cowbell", "studio_open_cowbell", "studio_cowbell",
-                   "studio_dark_cowbell",  "studio_tom",          "studio_short_duck",
-                   "studio_long_duck",     "studio_explosion"})
-            .withKey("pad9.sound")
-            .in("Pad 9")
-            .help(
-                "What the pad plays: one of the machines' sounds. Its Key is the note "
-                "that plays it.");
-    Param p9Tune = semitones("Pad 9 Tune", -12, 12, 1)
-                       .withKey("pad9.tune")
-                       .in("Pad 9")
-                       .help(
-                           "The machine's tuning knob: the whole sound faster and higher, or "
-                           "slower and lower.");
-    Param p9Decay = percent("Pad 9 Decay", 100, 25, 400)
-                        .curved(Curve::Log)
-                        .withKey("pad9.decay")
-                        .in("Pad 9")
-                        .help(
-                            "How long it rings: 100 % as the machine played it; a hi-hat's VCA, or "
-                            "the drum's own decay.");
-    Param p9Level = decibels("Pad 9 Level", -60, 12, -2)
-                        .withKey("pad9.level")
-                        .in("Pad 9")
-                        .help("The pad's level.");
-    Param p9Pan = percent("Pad 9 Pan", 5, -100, 100)
-                      .withKey("pad9.pan")
-                      .in("Pad 9")
-                      .help("Where it sits, left to right.");
-    Param p9Velocity = percent("Pad 9 Velocity", 70)
-                           .withKey("pad9.velocity")
-                           .in("Pad 9")
-                           .help(
-                               "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                               "across the range.");
-    Param p9Vary = percent("Pad 9 Vary", 50)
-                       .withKey("pad9.vary")
-                       .in("Pad 9")
-                       .help(
-                           "Each hit a little different, as a real drum is: new noise, and small "
-                           "changes of pitch and tone.");
-    Param p9Choke = choice("Pad 9 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                        .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                               "group7", "group8"})
-                        .withKey("pad9.choke")
-                        .in("Pad 9")
-                        .help(
-                            "Pads in a group cut each other off, and themselves: the closed hat "
-                            "stops the open one.");
-    Param p9Output =
-        choice("Pad 9 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad9.output")
-            .in("Pad 9")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+    Param humanize = percent("Humanize", 100, 0, 200)
+                         .in("Kit")
+                         .help("How much one stroke differs from the next: 100 is a drummer's.");
+    Param dynamics = percent("Dynamics", 100, 0, 200)
+                         .in("Kit")
+                         .help("How far velocity moves a stroke's level; its tone follows anyway.");
+    Param stick = percent("Stick", 50, 0, 100)
+                      .in("Kit")
+                      .help("The sticks' tips, from soft to hard: contact time and brightness.");
+    Param sympathetic = percent("Sympathetic", 100, 0, 200)
+                            .in("Kit")
+                            .help("How much the drums and the snares' wires answer each other.");
 
-    // Pad 10: Classic Crash on key 49 (C#3; notation: crash).
-    Param p10Key =
-        integer("Pad 10 Key", 0, 127, 49)
-            .withKey("pad10.key")
-            .in("Pad 10")
-            .help("The MIDI note that plays the pad (49, C#3, by default: General MIDI's map).");
-    Param p10Sound =
-        choice("Pad 10 Sound", {"Classic Kick",         "Classic Snare",       "Classic Rimshot",
-                                "Classic Clap",         "Classic Closed Hat",  "Classic Open Hat",
-                                "Classic Tom",          "Classic Conga",       "Classic Cabasa",
-                                "Classic Tambourine",   "Classic Cowbell",     "Classic Crash",
-                                "Classic Ride",         "Studio Kick",         "Studio Snare",
-                                "Studio Bright Snare",  "Studio Deep Snare",   "Studio Tight Snare",
-                                "Studio Cross Stick",   "Studio Clap",         "Studio Closed Hat",
-                                "Studio Open Hat",      "Studio Block",        "Studio Echo Snare",
-                                "Studio Muted Cowbell", "Studio Open Cowbell", "Studio Cowbell",
-                                "Studio Dark Cowbell",  "Studio Tom",          "Studio Short Duck",
-                                "Studio Long Duck",     "Studio Explosion"},
-               11)
-            .keys({"classic_kick",         "classic_snare",       "classic_rimshot",
-                   "classic_clap",         "classic_closed_hat",  "classic_open_hat",
-                   "classic_tom",          "classic_conga",       "classic_cabasa",
-                   "classic_tambourine",   "classic_cowbell",     "classic_crash",
-                   "classic_ride",         "studio_kick",         "studio_snare",
-                   "studio_bright_snare",  "studio_deep_snare",   "studio_tight_snare",
-                   "studio_cross_stick",   "studio_clap",         "studio_closed_hat",
-                   "studio_open_hat",      "studio_block",        "studio_echo_snare",
-                   "studio_muted_cowbell", "studio_open_cowbell", "studio_cowbell",
-                   "studio_dark_cowbell",  "studio_tom",          "studio_short_duck",
-                   "studio_long_duck",     "studio_explosion"})
-            .withKey("pad10.sound")
-            .in("Pad 10")
-            .help(
-                "What the pad plays: one of the machines' sounds. Its Key is the note "
-                "that plays it.");
-    Param p10Tune = semitones("Pad 10 Tune", -12, 12, 0)
-                        .withKey("pad10.tune")
-                        .in("Pad 10")
-                        .help(
-                            "The machine's tuning knob: the whole sound faster and higher, or "
-                            "slower and lower.");
-    Param p10Decay = percent("Pad 10 Decay", 100, 25, 400)
-                         .curved(Curve::Log)
-                         .withKey("pad10.decay")
-                         .in("Pad 10")
-                         .help(
-                             "How long it rings: 100 % as the machine played it; a hi-hat's VCA, "
-                             "or the drum's own decay.");
-    Param p10Level = decibels("Pad 10 Level", -60, 12, -6)
-                         .withKey("pad10.level")
-                         .in("Pad 10")
-                         .help("The pad's level.");
-    Param p10Pan = percent("Pad 10 Pan", 0, -100, 100)
-                       .withKey("pad10.pan")
-                       .in("Pad 10")
-                       .help("Where it sits, left to right.");
-    Param p10Velocity = percent("Pad 10 Velocity", 70)
-                            .withKey("pad10.velocity")
-                            .in("Pad 10")
-                            .help(
-                                "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                                "across the range.");
-    Param p10Vary = percent("Pad 10 Vary", 50)
-                        .withKey("pad10.vary")
-                        .in("Pad 10")
-                        .help(
-                            "Each hit a little different, as a real drum is: new noise, and small "
-                            "changes of pitch and tone.");
-    Param p10Choke = choice("Pad 10 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                         .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                                "group7", "group8"})
-                         .withKey("pad10.choke")
-                         .in("Pad 10")
-                         .help(
-                             "Pads in a group cut each other off, and themselves: the closed hat "
-                             "stops the open one.");
-    Param p10Output =
-        choice("Pad 10 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad10.output")
-            .in("Pad 10")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+    // --- Space --------------------------------------------------------------------------
 
-    // Pad 11: Classic Tom on key 50 (D3; notation: tom_high).
-    Param p11Key =
-        integer("Pad 11 Key", 0, 127, 50)
-            .withKey("pad11.key")
-            .in("Pad 11")
-            .help("The MIDI note that plays the pad (50, D3, by default: General MIDI's map).");
-    Param p11Sound =
-        choice("Pad 11 Sound", {"Classic Kick",         "Classic Snare",       "Classic Rimshot",
-                                "Classic Clap",         "Classic Closed Hat",  "Classic Open Hat",
-                                "Classic Tom",          "Classic Conga",       "Classic Cabasa",
-                                "Classic Tambourine",   "Classic Cowbell",     "Classic Crash",
-                                "Classic Ride",         "Studio Kick",         "Studio Snare",
-                                "Studio Bright Snare",  "Studio Deep Snare",   "Studio Tight Snare",
-                                "Studio Cross Stick",   "Studio Clap",         "Studio Closed Hat",
-                                "Studio Open Hat",      "Studio Block",        "Studio Echo Snare",
-                                "Studio Muted Cowbell", "Studio Open Cowbell", "Studio Cowbell",
-                                "Studio Dark Cowbell",  "Studio Tom",          "Studio Short Duck",
-                                "Studio Long Duck",     "Studio Explosion"},
-               6)
-            .keys({"classic_kick",         "classic_snare",       "classic_rimshot",
-                   "classic_clap",         "classic_closed_hat",  "classic_open_hat",
-                   "classic_tom",          "classic_conga",       "classic_cabasa",
-                   "classic_tambourine",   "classic_cowbell",     "classic_crash",
-                   "classic_ride",         "studio_kick",         "studio_snare",
-                   "studio_bright_snare",  "studio_deep_snare",   "studio_tight_snare",
-                   "studio_cross_stick",   "studio_clap",         "studio_closed_hat",
-                   "studio_open_hat",      "studio_block",        "studio_echo_snare",
-                   "studio_muted_cowbell", "studio_open_cowbell", "studio_cowbell",
-                   "studio_dark_cowbell",  "studio_tom",          "studio_short_duck",
-                   "studio_long_duck",     "studio_explosion"})
-            .withKey("pad11.sound")
-            .in("Pad 11")
-            .help(
-                "What the pad plays: one of the machines' sounds. Its Key is the note "
-                "that plays it.");
-    Param p11Tune = semitones("Pad 11 Tune", -12, 12, 4)
-                        .withKey("pad11.tune")
-                        .in("Pad 11")
-                        .help(
-                            "The machine's tuning knob: the whole sound faster and higher, or "
-                            "slower and lower.");
-    Param p11Decay = percent("Pad 11 Decay", 100, 25, 400)
-                         .curved(Curve::Log)
-                         .withKey("pad11.decay")
-                         .in("Pad 11")
-                         .help(
-                             "How long it rings: 100 % as the machine played it; a hi-hat's VCA, "
-                             "or the drum's own decay.");
-    Param p11Level = decibels("Pad 11 Level", -60, 12, -2)
-                         .withKey("pad11.level")
-                         .in("Pad 11")
-                         .help("The pad's level.");
-    Param p11Pan = percent("Pad 11 Pan", 15, -100, 100)
-                       .withKey("pad11.pan")
-                       .in("Pad 11")
-                       .help("Where it sits, left to right.");
-    Param p11Velocity = percent("Pad 11 Velocity", 70)
-                            .withKey("pad11.velocity")
-                            .in("Pad 11")
-                            .help(
-                                "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                                "across the range.");
-    Param p11Vary = percent("Pad 11 Vary", 50)
-                        .withKey("pad11.vary")
-                        .in("Pad 11")
-                        .help(
-                            "Each hit a little different, as a real drum is: new noise, and small "
-                            "changes of pitch and tone.");
-    Param p11Choke = choice("Pad 11 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                         .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                                "group7", "group8"})
-                         .withKey("pad11.choke")
-                         .in("Pad 11")
-                         .help(
-                             "Pads in a group cut each other off, and themselves: the closed hat "
-                             "stops the open one.");
-    Param p11Output =
-        choice("Pad 11 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad11.output")
-            .in("Pad 11")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+    Param width = percent("Width", 100, 0, 150)
+                      .smoothed(20)
+                      .in("Space")
+                      .help("The whole stage's width: 0 is mono, 100 as measured.");
+    Param space = choice("Space", {"Studio", "Booth", "Live Room", "Hall", "Dry"}, 0)
+                      .keys({"studio", "booth", "live_room", "hall", "dry"})
+                      .in("Space")
+                      .help("The room the kit stands in; Studio is the measured one.");
+    Param spaceMix = percent("Space Mix", 100, 0, 150)
+                         .smoothed(20)
+                         .activeUnless(space, {"Dry"})
+                         .in("Space")
+                         .help("The room's level: 100 is the measured room's.");
+    Param spaceDecay = percent("Space Decay", 100, 50, 200)
+                           .activeUnless(space, {"Dry"})
+                           .in("Space")
+                           .help("How long the room rings.");
 
-    // Pad 12: Classic Ride on key 51 (D#3; notation: ride).
-    Param p12Key =
-        integer("Pad 12 Key", 0, 127, 51)
-            .withKey("pad12.key")
-            .in("Pad 12")
-            .help("The MIDI note that plays the pad (51, D#3, by default: General MIDI's map).");
-    Param p12Sound =
-        choice("Pad 12 Sound", {"Classic Kick",         "Classic Snare",       "Classic Rimshot",
-                                "Classic Clap",         "Classic Closed Hat",  "Classic Open Hat",
-                                "Classic Tom",          "Classic Conga",       "Classic Cabasa",
-                                "Classic Tambourine",   "Classic Cowbell",     "Classic Crash",
-                                "Classic Ride",         "Studio Kick",         "Studio Snare",
-                                "Studio Bright Snare",  "Studio Deep Snare",   "Studio Tight Snare",
-                                "Studio Cross Stick",   "Studio Clap",         "Studio Closed Hat",
-                                "Studio Open Hat",      "Studio Block",        "Studio Echo Snare",
-                                "Studio Muted Cowbell", "Studio Open Cowbell", "Studio Cowbell",
-                                "Studio Dark Cowbell",  "Studio Tom",          "Studio Short Duck",
-                                "Studio Long Duck",     "Studio Explosion"},
-               12)
-            .keys({"classic_kick",         "classic_snare",       "classic_rimshot",
-                   "classic_clap",         "classic_closed_hat",  "classic_open_hat",
-                   "classic_tom",          "classic_conga",       "classic_cabasa",
-                   "classic_tambourine",   "classic_cowbell",     "classic_crash",
-                   "classic_ride",         "studio_kick",         "studio_snare",
-                   "studio_bright_snare",  "studio_deep_snare",   "studio_tight_snare",
-                   "studio_cross_stick",   "studio_clap",         "studio_closed_hat",
-                   "studio_open_hat",      "studio_block",        "studio_echo_snare",
-                   "studio_muted_cowbell", "studio_open_cowbell", "studio_cowbell",
-                   "studio_dark_cowbell",  "studio_tom",          "studio_short_duck",
-                   "studio_long_duck",     "studio_explosion"})
-            .withKey("pad12.sound")
-            .in("Pad 12")
-            .help(
-                "What the pad plays: one of the machines' sounds. Its Key is the note "
-                "that plays it.");
-    Param p12Tune = semitones("Pad 12 Tune", -12, 12, 0)
-                        .withKey("pad12.tune")
-                        .in("Pad 12")
-                        .help(
-                            "The machine's tuning knob: the whole sound faster and higher, or "
-                            "slower and lower.");
-    Param p12Decay = percent("Pad 12 Decay", 100, 25, 400)
-                         .curved(Curve::Log)
-                         .withKey("pad12.decay")
-                         .in("Pad 12")
-                         .help(
-                             "How long it rings: 100 % as the machine played it; a hi-hat's VCA, "
-                             "or the drum's own decay.");
-    Param p12Level = decibels("Pad 12 Level", -60, 12, -6)
-                         .withKey("pad12.level")
-                         .in("Pad 12")
-                         .help("The pad's level.");
-    Param p12Pan = percent("Pad 12 Pan", 0, -100, 100)
-                       .withKey("pad12.pan")
-                       .in("Pad 12")
-                       .help("Where it sits, left to right.");
-    Param p12Velocity = percent("Pad 12 Velocity", 70)
-                            .withKey("pad12.velocity")
-                            .in("Pad 12")
-                            .help(
-                                "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                                "across the range.");
-    Param p12Vary = percent("Pad 12 Vary", 50)
-                        .withKey("pad12.vary")
-                        .in("Pad 12")
-                        .help(
-                            "Each hit a little different, as a real drum is: new noise, and small "
-                            "changes of pitch and tone.");
-    Param p12Choke = choice("Pad 12 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                         .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                                "group7", "group8"})
-                         .withKey("pad12.choke")
-                         .in("Pad 12")
-                         .help(
-                             "Pads in a group cut each other off, and themselves: the closed hat "
-                             "stops the open one.");
-    Param p12Output =
-        choice("Pad 12 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad12.output")
-            .in("Pad 12")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
+    // --- Bus ----------------------------------------------------------------------------
 
-    // Pad 13: Classic Tambourine on key 54 (F#3; notation: tamb).
-    Param p13Key =
-        integer("Pad 13 Key", 0, 127, 54)
-            .withKey("pad13.key")
-            .in("Pad 13")
-            .help("The MIDI note that plays the pad (54, F#3, by default: General MIDI's map).");
-    Param p13Sound =
-        choice("Pad 13 Sound", {"Classic Kick",         "Classic Snare",       "Classic Rimshot",
-                                "Classic Clap",         "Classic Closed Hat",  "Classic Open Hat",
-                                "Classic Tom",          "Classic Conga",       "Classic Cabasa",
-                                "Classic Tambourine",   "Classic Cowbell",     "Classic Crash",
-                                "Classic Ride",         "Studio Kick",         "Studio Snare",
-                                "Studio Bright Snare",  "Studio Deep Snare",   "Studio Tight Snare",
-                                "Studio Cross Stick",   "Studio Clap",         "Studio Closed Hat",
-                                "Studio Open Hat",      "Studio Block",        "Studio Echo Snare",
-                                "Studio Muted Cowbell", "Studio Open Cowbell", "Studio Cowbell",
-                                "Studio Dark Cowbell",  "Studio Tom",          "Studio Short Duck",
-                                "Studio Long Duck",     "Studio Explosion"},
-               9)
-            .keys({"classic_kick",         "classic_snare",       "classic_rimshot",
-                   "classic_clap",         "classic_closed_hat",  "classic_open_hat",
-                   "classic_tom",          "classic_conga",       "classic_cabasa",
-                   "classic_tambourine",   "classic_cowbell",     "classic_crash",
-                   "classic_ride",         "studio_kick",         "studio_snare",
-                   "studio_bright_snare",  "studio_deep_snare",   "studio_tight_snare",
-                   "studio_cross_stick",   "studio_clap",         "studio_closed_hat",
-                   "studio_open_hat",      "studio_block",        "studio_echo_snare",
-                   "studio_muted_cowbell", "studio_open_cowbell", "studio_cowbell",
-                   "studio_dark_cowbell",  "studio_tom",          "studio_short_duck",
-                   "studio_long_duck",     "studio_explosion"})
-            .withKey("pad13.sound")
-            .in("Pad 13")
-            .help(
-                "What the pad plays: one of the machines' sounds. Its Key is the note "
-                "that plays it.");
-    Param p13Tune = semitones("Pad 13 Tune", -12, 12, 0)
-                        .withKey("pad13.tune")
-                        .in("Pad 13")
-                        .help(
-                            "The machine's tuning knob: the whole sound faster and higher, or "
-                            "slower and lower.");
-    Param p13Decay = percent("Pad 13 Decay", 100, 25, 400)
-                         .curved(Curve::Log)
-                         .withKey("pad13.decay")
-                         .in("Pad 13")
-                         .help(
-                             "How long it rings: 100 % as the machine played it; a hi-hat's VCA, "
-                             "or the drum's own decay.");
-    Param p13Level = decibels("Pad 13 Level", -60, 12, -4)
-                         .withKey("pad13.level")
-                         .in("Pad 13")
-                         .help("The pad's level.");
-    Param p13Pan = percent("Pad 13 Pan", 0, -100, 100)
-                       .withKey("pad13.pan")
-                       .in("Pad 13")
-                       .help("Where it sits, left to right.");
-    Param p13Velocity = percent("Pad 13 Velocity", 70)
-                            .withKey("pad13.velocity")
-                            .in("Pad 13")
-                            .help(
-                                "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                                "across the range.");
-    Param p13Vary = percent("Pad 13 Vary", 50)
-                        .withKey("pad13.vary")
-                        .in("Pad 13")
-                        .help(
-                            "Each hit a little different, as a real drum is: new noise, and small "
-                            "changes of pitch and tone.");
-    Param p13Choke = choice("Pad 13 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                         .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                                "group7", "group8"})
-                         .withKey("pad13.choke")
-                         .in("Pad 13")
-                         .help(
-                             "Pads in a group cut each other off, and themselves: the closed hat "
-                             "stops the open one.");
-    Param p13Output =
-        choice("Pad 13 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad13.output")
-            .in("Pad 13")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
-
-    // Pad 14: Classic Cowbell on key 56 (G#3; notation: cowbell).
-    Param p14Key =
-        integer("Pad 14 Key", 0, 127, 56)
-            .withKey("pad14.key")
-            .in("Pad 14")
-            .help("The MIDI note that plays the pad (56, G#3, by default: General MIDI's map).");
-    Param p14Sound =
-        choice("Pad 14 Sound", {"Classic Kick",         "Classic Snare",       "Classic Rimshot",
-                                "Classic Clap",         "Classic Closed Hat",  "Classic Open Hat",
-                                "Classic Tom",          "Classic Conga",       "Classic Cabasa",
-                                "Classic Tambourine",   "Classic Cowbell",     "Classic Crash",
-                                "Classic Ride",         "Studio Kick",         "Studio Snare",
-                                "Studio Bright Snare",  "Studio Deep Snare",   "Studio Tight Snare",
-                                "Studio Cross Stick",   "Studio Clap",         "Studio Closed Hat",
-                                "Studio Open Hat",      "Studio Block",        "Studio Echo Snare",
-                                "Studio Muted Cowbell", "Studio Open Cowbell", "Studio Cowbell",
-                                "Studio Dark Cowbell",  "Studio Tom",          "Studio Short Duck",
-                                "Studio Long Duck",     "Studio Explosion"},
-               10)
-            .keys({"classic_kick",         "classic_snare",       "classic_rimshot",
-                   "classic_clap",         "classic_closed_hat",  "classic_open_hat",
-                   "classic_tom",          "classic_conga",       "classic_cabasa",
-                   "classic_tambourine",   "classic_cowbell",     "classic_crash",
-                   "classic_ride",         "studio_kick",         "studio_snare",
-                   "studio_bright_snare",  "studio_deep_snare",   "studio_tight_snare",
-                   "studio_cross_stick",   "studio_clap",         "studio_closed_hat",
-                   "studio_open_hat",      "studio_block",        "studio_echo_snare",
-                   "studio_muted_cowbell", "studio_open_cowbell", "studio_cowbell",
-                   "studio_dark_cowbell",  "studio_tom",          "studio_short_duck",
-                   "studio_long_duck",     "studio_explosion"})
-            .withKey("pad14.sound")
-            .in("Pad 14")
-            .help(
-                "What the pad plays: one of the machines' sounds. Its Key is the note "
-                "that plays it.");
-    Param p14Tune = semitones("Pad 14 Tune", -12, 12, 0)
-                        .withKey("pad14.tune")
-                        .in("Pad 14")
-                        .help(
-                            "The machine's tuning knob: the whole sound faster and higher, or "
-                            "slower and lower.");
-    Param p14Decay = percent("Pad 14 Decay", 100, 25, 400)
-                         .curved(Curve::Log)
-                         .withKey("pad14.decay")
-                         .in("Pad 14")
-                         .help(
-                             "How long it rings: 100 % as the machine played it; a hi-hat's VCA, "
-                             "or the drum's own decay.");
-    Param p14Level = decibels("Pad 14 Level", -60, 12, -4)
-                         .withKey("pad14.level")
-                         .in("Pad 14")
-                         .help("The pad's level.");
-    Param p14Pan = percent("Pad 14 Pan", 0, -100, 100)
-                       .withKey("pad14.pan")
-                       .in("Pad 14")
-                       .help("Where it sits, left to right.");
-    Param p14Velocity = percent("Pad 14 Velocity", 70)
-                            .withKey("pad14.velocity")
-                            .in("Pad 14")
-                            .help(
-                                "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                                "across the range.");
-    Param p14Vary = percent("Pad 14 Vary", 50)
-                        .withKey("pad14.vary")
-                        .in("Pad 14")
-                        .help(
-                            "Each hit a little different, as a real drum is: new noise, and small "
-                            "changes of pitch and tone.");
-    Param p14Choke = choice("Pad 14 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                         .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                                "group7", "group8"})
-                         .withKey("pad14.choke")
-                         .in("Pad 14")
-                         .help(
-                             "Pads in a group cut each other off, and themselves: the closed hat "
-                             "stops the open one.");
-    Param p14Output =
-        choice("Pad 14 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad14.output")
-            .in("Pad 14")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
-
-    // Pad 15: Classic Conga on key 63 (D#4; notation: n63, GM's open high conga).
-    Param p15Key =
-        integer("Pad 15 Key", 0, 127, 63)
-            .withKey("pad15.key")
-            .in("Pad 15")
-            .help("The MIDI note that plays the pad (63, D#4, by default: General MIDI's map).");
-    Param p15Sound =
-        choice("Pad 15 Sound", {"Classic Kick",         "Classic Snare",       "Classic Rimshot",
-                                "Classic Clap",         "Classic Closed Hat",  "Classic Open Hat",
-                                "Classic Tom",          "Classic Conga",       "Classic Cabasa",
-                                "Classic Tambourine",   "Classic Cowbell",     "Classic Crash",
-                                "Classic Ride",         "Studio Kick",         "Studio Snare",
-                                "Studio Bright Snare",  "Studio Deep Snare",   "Studio Tight Snare",
-                                "Studio Cross Stick",   "Studio Clap",         "Studio Closed Hat",
-                                "Studio Open Hat",      "Studio Block",        "Studio Echo Snare",
-                                "Studio Muted Cowbell", "Studio Open Cowbell", "Studio Cowbell",
-                                "Studio Dark Cowbell",  "Studio Tom",          "Studio Short Duck",
-                                "Studio Long Duck",     "Studio Explosion"},
-               7)
-            .keys({"classic_kick",         "classic_snare",       "classic_rimshot",
-                   "classic_clap",         "classic_closed_hat",  "classic_open_hat",
-                   "classic_tom",          "classic_conga",       "classic_cabasa",
-                   "classic_tambourine",   "classic_cowbell",     "classic_crash",
-                   "classic_ride",         "studio_kick",         "studio_snare",
-                   "studio_bright_snare",  "studio_deep_snare",   "studio_tight_snare",
-                   "studio_cross_stick",   "studio_clap",         "studio_closed_hat",
-                   "studio_open_hat",      "studio_block",        "studio_echo_snare",
-                   "studio_muted_cowbell", "studio_open_cowbell", "studio_cowbell",
-                   "studio_dark_cowbell",  "studio_tom",          "studio_short_duck",
-                   "studio_long_duck",     "studio_explosion"})
-            .withKey("pad15.sound")
-            .in("Pad 15")
-            .help(
-                "What the pad plays: one of the machines' sounds. Its Key is the note "
-                "that plays it.");
-    Param p15Tune = semitones("Pad 15 Tune", -12, 12, 0)
-                        .withKey("pad15.tune")
-                        .in("Pad 15")
-                        .help(
-                            "The machine's tuning knob: the whole sound faster and higher, or "
-                            "slower and lower.");
-    Param p15Decay = percent("Pad 15 Decay", 100, 25, 400)
-                         .curved(Curve::Log)
-                         .withKey("pad15.decay")
-                         .in("Pad 15")
-                         .help(
-                             "How long it rings: 100 % as the machine played it; a hi-hat's VCA, "
-                             "or the drum's own decay.");
-    Param p15Level = decibels("Pad 15 Level", -60, 12, -3)
-                         .withKey("pad15.level")
-                         .in("Pad 15")
-                         .help("The pad's level.");
-    Param p15Pan = percent("Pad 15 Pan", 10, -100, 100)
-                       .withKey("pad15.pan")
-                       .in("Pad 15")
-                       .help("Where it sits, left to right.");
-    Param p15Velocity = percent("Pad 15 Velocity", 70)
-                            .withKey("pad15.velocity")
-                            .in("Pad 15")
-                            .help(
-                                "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                                "across the range.");
-    Param p15Vary = percent("Pad 15 Vary", 50)
-                        .withKey("pad15.vary")
-                        .in("Pad 15")
-                        .help(
-                            "Each hit a little different, as a real drum is: new noise, and small "
-                            "changes of pitch and tone.");
-    Param p15Choke = choice("Pad 15 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                         .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                                "group7", "group8"})
-                         .withKey("pad15.choke")
-                         .in("Pad 15")
-                         .help(
-                             "Pads in a group cut each other off, and themselves: the closed hat "
-                             "stops the open one.");
-    Param p15Output =
-        choice("Pad 15 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad15.output")
-            .in("Pad 15")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
-
-    // Pad 16: Classic Cabasa on key 69 (A4; notation: cabasa).
-    Param p16Key =
-        integer("Pad 16 Key", 0, 127, 69)
-            .withKey("pad16.key")
-            .in("Pad 16")
-            .help("The MIDI note that plays the pad (69, A4, by default: General MIDI's map).");
-    Param p16Sound =
-        choice("Pad 16 Sound", {"Classic Kick",         "Classic Snare",       "Classic Rimshot",
-                                "Classic Clap",         "Classic Closed Hat",  "Classic Open Hat",
-                                "Classic Tom",          "Classic Conga",       "Classic Cabasa",
-                                "Classic Tambourine",   "Classic Cowbell",     "Classic Crash",
-                                "Classic Ride",         "Studio Kick",         "Studio Snare",
-                                "Studio Bright Snare",  "Studio Deep Snare",   "Studio Tight Snare",
-                                "Studio Cross Stick",   "Studio Clap",         "Studio Closed Hat",
-                                "Studio Open Hat",      "Studio Block",        "Studio Echo Snare",
-                                "Studio Muted Cowbell", "Studio Open Cowbell", "Studio Cowbell",
-                                "Studio Dark Cowbell",  "Studio Tom",          "Studio Short Duck",
-                                "Studio Long Duck",     "Studio Explosion"},
-               8)
-            .keys({"classic_kick",         "classic_snare",       "classic_rimshot",
-                   "classic_clap",         "classic_closed_hat",  "classic_open_hat",
-                   "classic_tom",          "classic_conga",       "classic_cabasa",
-                   "classic_tambourine",   "classic_cowbell",     "classic_crash",
-                   "classic_ride",         "studio_kick",         "studio_snare",
-                   "studio_bright_snare",  "studio_deep_snare",   "studio_tight_snare",
-                   "studio_cross_stick",   "studio_clap",         "studio_closed_hat",
-                   "studio_open_hat",      "studio_block",        "studio_echo_snare",
-                   "studio_muted_cowbell", "studio_open_cowbell", "studio_cowbell",
-                   "studio_dark_cowbell",  "studio_tom",          "studio_short_duck",
-                   "studio_long_duck",     "studio_explosion"})
-            .withKey("pad16.sound")
-            .in("Pad 16")
-            .help(
-                "What the pad plays: one of the machines' sounds. Its Key is the note "
-                "that plays it.");
-    Param p16Tune = semitones("Pad 16 Tune", -12, 12, 0)
-                        .withKey("pad16.tune")
-                        .in("Pad 16")
-                        .help(
-                            "The machine's tuning knob: the whole sound faster and higher, or "
-                            "slower and lower.");
-    Param p16Decay = percent("Pad 16 Decay", 100, 25, 400)
-                         .curved(Curve::Log)
-                         .withKey("pad16.decay")
-                         .in("Pad 16")
-                         .help(
-                             "How long it rings: 100 % as the machine played it; a hi-hat's VCA, "
-                             "or the drum's own decay.");
-    Param p16Level = decibels("Pad 16 Level", -60, 12, -4)
-                         .withKey("pad16.level")
-                         .in("Pad 16")
-                         .help("The pad's level.");
-    Param p16Pan = percent("Pad 16 Pan", 0, -100, 100)
-                       .withKey("pad16.pan")
-                       .in("Pad 16")
-                       .help("Where it sits, left to right.");
-    Param p16Velocity = percent("Pad 16 Velocity", 70)
-                            .withKey("pad16.velocity")
-                            .in("Pad 16")
-                            .help(
-                                "How much quieter a soft hit is than a hard one: at 100 %, 40 dB "
-                                "across the range.");
-    Param p16Vary = percent("Pad 16 Vary", 50)
-                        .withKey("pad16.vary")
-                        .in("Pad 16")
-                        .help(
-                            "Each hit a little different, as a real drum is: new noise, and small "
-                            "changes of pitch and tone.");
-    Param p16Choke = choice("Pad 16 Choke", {"Off", "1", "2", "3", "4", "5", "6", "7", "8"}, 0)
-                         .keys({"off", "group1", "group2", "group3", "group4", "group5", "group6",
-                                "group7", "group8"})
-                         .withKey("pad16.choke")
-                         .in("Pad 16")
-                         .help(
-                             "Pads in a group cut each other off, and themselves: the closed hat "
-                             "stops the open one.");
-    Param p16Output =
-        choice("Pad 16 Output",
-               {"Main", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"}, 0)
-            .keys({"main", "out1", "out2", "out3", "out4", "out5", "out6", "out7", "out8"})
-            .withKey("pad16.output")
-            .in("Pad 16")
-            .help(
-                "The main output, or one of the extra ones (Out 1 to Out 8), which takes the pad "
-                "out of the main mix.");
-
-    // --- Every pad's ------------------------------------------------------------------------
-
+    Param tone = decibels("Tone", -6, 6, 0)
+                     .in("Bus")
+                     .help("A tilt about 1 kHz on the main output: positive brightens.");
+    Param punch = percent("Punch", 0, 0, 100)
+                      .in("Bus")
+                      .help("Lifts the strokes' attacks on the main output.");
+    Param glue =
+        percent("Glue", 0, 0, 100).in("Bus").help("A gentle compressor on the main output.");
     Param output = decibels("Output", -36, 12, 0)
                        .smoothed(20)
-                       .in("Pads")
-                       .help(
-                           "The level of every output. A gentle limit above -1 dBFS keeps hits "
-                           "from clipping.");
+                       .in("Bus")
+                       .role({"level"})
+                       .help("The level out.");
 
-    // --- State ------------------------------------------------------------------------------
+    // --- State --------------------------------------------------------------------------
 
-    Array<Recipe, kModels> recipe;
-    Buffer<double> loops;  // each loop's EPROM: kLoop samples apiece
-    Array<Voice, kVoices> voice;
-    Array<int, kVoices> padOf;  // the pad each voice plays, -1 none
-    Array<int, kVoices> busOf;
-    Array<double, kVoices> gainL;
-    Array<double, kVoices> gainR;
-    Array<bool, kVoices> held;  // its key still down
-    Array<Pad, kPads> pad;
-    Array<int, kPads> hits;  // each pad's hits since prepare(): its variation's seed
-    double rate = 88200.0;   // the voices' (oversampled) rate
-    int stride = 0;          // a bus's room in the mix
-    Buffer<double> wide;     // a voice's samples, oversampled
-    Buffer<double> mixL;
-    Buffer<double> mixR;
-    Array<Oversampler, 18> over;  // two a bus
-    Array<int, kBuses> quiet;
-    Array<double, kBuses> restL;  // what stolen voices were playing, fading out
-    Array<double, kBuses> restR;
-    double restFade = 0.99;
-    int tail = 0;
+    Kit kit;
+    Engine eng;
+    Controls ctl;
+    Room room;
+    bool unplayed = true;
+    Array<int, kOuts> busOf;  // each group's output
+    Array<int, kBuses> busUsed;
+    Array<double, kLevels> levelWas;  // each level's gain at the tick's start
+    Array<double, kLevels> levelTo;   // ... and at its end
+    double widthWas = 1.0;
+    double widthTo = 1.0;
+    double mixWas = 1.0;
+    double mixTo = 1.0;
+    double outWas = 1.0;
+    double outTo = 1.0;
+    double glueWas = 1.0;
+    double glueTo = 1.0;
+    Array<Array<Frame, kMaxTick>, kBuses> acc;  // each output's frames this segment
+    Array<Frame, kMaxTick> send;                // what goes to the room, and comes back from it
+    Array<Biquad, 4> tilt;                      // Tone: a low and a high shelf each side
+    bool tilted = false;
+    double punchFast = 0.0;  // Punch: the level now and lately
+    double punchSlow = 0.0;
+    double punchGain = 1.0;
+    double punchFastK = 0.0;  // ... and its followers' steps: 1 ms, 60 ms, the gain's 3 ms
+    double punchSlowK = 0.0;
+    double punchGainK = 0.0;
+    double glueLevel = 0.0;    // Glue's detector
+    double glueAttackK = 0.0;  // ... and its steps: 5 ms up, 120 ms down
+    double glueReleaseK = 0.0;
+    double peakKeep = 1.0;  // what a tick keeps of the peaks the editor shows
+    int spaceWas = -1;
+    double decayWas = 0.0;
     double peakL = 0.0;
     double peakR = 0.0;
+    int tailNow = 0;
 
-    // --- What the editor shows, sent by the audio code ---------------------------------------
+    // --- What the editor shows, sent by the audio code -------------------------------------
 
+    SharedArray<float, kObjects> energy;  // each piece's level now, 0 .. 1
+    Shared<double> hatOpen;               // the hi-hat's pedal, 0 closed .. 1 open
+    Shared<double> wires1;                // the snares' wire beds, 0 .. 1
+    Shared<double> wires2;
     Shared<double> outLeft;  // the main output's peak, dB, falling back
     Shared<double> outRight;
-    Shared<int> soundingNow;      // voices playing
-    SharedArray<float, 16> glow;  // each pad's loudest voice now, 0 .. 1
 
-    // --- Hooks ------------------------------------------------------------------------------
+    // --- Hooks --------------------------------------------------------------------------
 
     void prepare() {
-        rate = sampleRate() * kFactor;
-        for (int c = 0; c < 18; ++c) {
-            over[c].prepare(kFactor);
-            over[c].clear();
-        }
-        // The DAC's steps come a sample late (at 2x) and the down filters
-        // add about 1.4 samples: 2 in all at the session's rate.
-        setLatency(2);
-        stride = maxBlockSize() * kFactor;
-        wide.resize(stride);
-        mixL.resize(stride * kBuses);
-        mixR.resize(stride * kBuses);
-        loops.resize(kLoops * kLoop);
-        recipes(recipe);
-        for (int m = 0; m < kModels; ++m)
-            if (recipe[m].loop >= 0) makeLoop(recipe[m], loops);
-        for (int v = 0; v < kVoices; ++v) {
-            voice[v].sounding = false;
-            padOf[v] = -1;
-            busOf[v] = 0;
-            held[v] = false;
-        }
-        quiet.fill(4096);
-        restL.fill(0.0);
-        restR.fill(0.0);
-        restFade = exp(-1.0 / (0.003 * rate));
-        hits.fill(0);
-        tail = 0;
+        fittedKit(kit);
+        deriveToms(kit);
+        readControls();
+        prepareEngine(eng, kit, ctl, sampleRate());
+        sizeRoom(room, sampleRate());
+        clearRoom(room);
+        spaceWas = space.index();
+        decayWas = spaceDecay;
+        setRoom(room, kit, spaceWas, decayWas, sampleRate());
+        for (int j = 0; j < 4; ++j) tilt[j].clear();
+        setTilt();
+        levelWas.fill(1.0);
+        levelTo.fill(1.0);
+        punchFast = 0.0;
+        punchSlow = 0.0;
+        punchGain = 1.0;
+        glueLevel = 0.0;
+        const double fs = sampleRate();
+        punchFastK = 1.0 - exp(-1.0 / (0.001 * fs));
+        punchSlowK = 1.0 - exp(-1.0 / (0.060 * fs));
+        punchGainK = 1.0 - exp(-1.0 / (0.003 * fs));
+        glueAttackK = 1.0 - exp(-1.0 / (0.005 * fs));
+        glueReleaseK = 1.0 - exp(-1.0 / (0.120 * fs));
+        peakKeep = exp(-eng.dt / 0.3);
         peakL = 0.0;
         peakR = 0.0;
-        reportTail(false);
-        readPads();
+        unplayed = true;
+        readOutputs();
+        reportTail();
     }
 
     void update() {
         setVoiceMode(VoiceMode::Poly);
-        readPads();
+        readControls();
+        for (int o = 0; o < kObjects; ++o) configure(eng, kit, ctl, o, false);
+        if (space.index() != spaceWas || spaceDecay != decayWas) {
+            spaceWas = space.index();
+            decayWas = spaceDecay;
+            setRoom(room, kit, spaceWas, decayWas, sampleRate());
+        }
+        setTilt();
+        readOutputs();
+        reportTail();
     }
 
-    // Every pad's settings into pad[].
-    void readPads() {
-        readPad(0, p1Key, p1Sound, p1Tune, p1Decay, p1Level, p1Pan, p1Velocity, p1Vary, p1Choke,
-                p1Output);
-        readPad(1, p2Key, p2Sound, p2Tune, p2Decay, p2Level, p2Pan, p2Velocity, p2Vary, p2Choke,
-                p2Output);
-        readPad(2, p3Key, p3Sound, p3Tune, p3Decay, p3Level, p3Pan, p3Velocity, p3Vary, p3Choke,
-                p3Output);
-        readPad(3, p4Key, p4Sound, p4Tune, p4Decay, p4Level, p4Pan, p4Velocity, p4Vary, p4Choke,
-                p4Output);
-        readPad(4, p5Key, p5Sound, p5Tune, p5Decay, p5Level, p5Pan, p5Velocity, p5Vary, p5Choke,
-                p5Output);
-        readPad(5, p6Key, p6Sound, p6Tune, p6Decay, p6Level, p6Pan, p6Velocity, p6Vary, p6Choke,
-                p6Output);
-        readPad(6, p7Key, p7Sound, p7Tune, p7Decay, p7Level, p7Pan, p7Velocity, p7Vary, p7Choke,
-                p7Output);
-        readPad(7, p8Key, p8Sound, p8Tune, p8Decay, p8Level, p8Pan, p8Velocity, p8Vary, p8Choke,
-                p8Output);
-        readPad(8, p9Key, p9Sound, p9Tune, p9Decay, p9Level, p9Pan, p9Velocity, p9Vary, p9Choke,
-                p9Output);
-        readPad(9, p10Key, p10Sound, p10Tune, p10Decay, p10Level, p10Pan, p10Velocity, p10Vary,
-                p10Choke, p10Output);
-        readPad(10, p11Key, p11Sound, p11Tune, p11Decay, p11Level, p11Pan, p11Velocity, p11Vary,
-                p11Choke, p11Output);
-        readPad(11, p12Key, p12Sound, p12Tune, p12Decay, p12Level, p12Pan, p12Velocity, p12Vary,
-                p12Choke, p12Output);
-        readPad(12, p13Key, p13Sound, p13Tune, p13Decay, p13Level, p13Pan, p13Velocity, p13Vary,
-                p13Choke, p13Output);
-        readPad(13, p14Key, p14Sound, p14Tune, p14Decay, p14Level, p14Pan, p14Velocity, p14Vary,
-                p14Choke, p14Output);
-        readPad(14, p15Key, p15Sound, p15Tune, p15Decay, p15Level, p15Pan, p15Velocity, p15Vary,
-                p15Choke, p15Output);
-        readPad(15, p16Key, p16Sound, p16Tune, p16Decay, p16Level, p16Pan, p16Velocity, p16Vary,
-                p16Choke, p16Output);
+    void readControls() {
+        ctl.kickTune = kickTune;
+        ctl.kickDecay = kickDecay;
+        ctl.kickBeater = kickBeater;
+        ctl.kickPan = kickPan * 100.0;
+        ctl.snareTune = snareTune;
+        ctl.snareDecay = snareDecay;
+        ctl.snareWires = snareWires;
+        ctl.wireTension = snareWireTension;
+        ctl.snare2Tune = snare2Tune;
+        ctl.snare2Wires = snare2Wires;
+        ctl.snarePan = snarePan * 100.0;
+        ctl.tomsTune = tomsTune;
+        ctl.tomsSpread = tomsSpread;
+        ctl.tomsDecay = tomsDecay;
+        ctl.tomsBend = tomsBend;
+        ctl.tomsWidth = tomsWidth;
+        ctl.hatTune = hatTune;
+        ctl.hatDecay = hatDecay;
+        ctl.hatHalf = hatHalfOpen;
+        ctl.hatTight = hatTightness;
+        ctl.hatPan = hatPan * 100.0;
+        ctl.rideTune = rideTune;
+        ctl.rideDecay = rideDecay;
+        ctl.rideBell = rideBell;
+        ctl.rideWash = rideWash;
+        ctl.ridePan = ridePan * 100.0;
+        ctl.crashTune = crashTune;
+        ctl.crashDecay = crashDecay;
+        ctl.crashBloom = crashBloom;
+        ctl.crashWidth = crashWidth;
+        ctl.percTune = percTune;
+        ctl.percDecay = percDecay;
+        ctl.percPan = percPan * 100.0;
+        ctl.humanize = humanize;
+        ctl.dynamics = dynamics;
+        ctl.stick = stick;
+        ctl.sympathetic = sympathetic;
     }
 
-    void readPad(int p, const Param& key, const Param& sound, const Param& tune, const Param& decay,
-                 const Param& level, const Param& pan, const Param& velocity, const Param& vary,
-                 const Param& choke, const Param& out) {
-        Pad& d = pad[p];
-        d.key = key.index();
-        d.sound = clamp(sound.index(), 0, kModels - 1);
-        d.tune = tune.value();
-        d.decay = decay.value();
-        d.level = level.value();
-        d.pan = pan.value();
-        d.velocity = velocity.value();
-        d.vary = vary.value();
-        d.choke = choke.index();
-        d.output = out.index();
+    void readOutputs() {
+        busOf[0] = kickOutput.index();
+        busOf[1] = snareOutput.index();
+        busOf[2] = tomsOutput.index();
+        busOf[3] = hatOutput.index();
+        busOf[4] = rideOutput.index();
+        busOf[5] = crashOutput.index();
+        busOf[6] = percOutput.index();
+        busUsed.fill(0);
+        busUsed[0] = 1;
+        for (int g = 0; g < kOuts; ++g) busUsed[clamp(busOf[g], 0, kBuses - 1)] = 1;
     }
 
-    // --- Notes ------------------------------------------------------------------------------
+    // Tone: lows down and highs up about 1 kHz, or the reverse.
+    void setTilt() {
+        const double t = tone;
+        tilted = t != 0.0;
+        for (int ch = 0; ch < 2; ++ch) {
+            tilt[ch * 2].lowShelf(1000.0, 0.5, -0.5 * t);
+            tilt[ch * 2 + 1].highShelf(1000.0, 0.5, 0.5 * t);
+        }
+    }
+
+    // How long the output goes on once the notes stop: the longest ring of
+    // any piece at these settings down to -80 dB, and the room after it.
+    void reportTail() {
+        double longest = 0.0;
+        for (int o = 0; o < kObjects; ++o) {
+            const Model& m = kit.model[o];
+            const double scale = decayOf(ctl, o);
+            for (int j = 0; j < m.modes; ++j) longest = max(longest, m.ms[j] * scale);
+            for (int b = 0; b < m.bands; ++b) {
+                const double ms = o == kHat ? kit.hatSlow[(kSteps - 1) * kBands + b] : m.slowMs[b];
+                longest = max(longest, ms * scale);
+            }
+        }
+        const double seconds =
+            min(longest * 0.001 * 9.2, 60.0) + (room.on ? room.tail : 0.0) + 0.05;
+        const int want = ceilToInt(seconds * sampleRate());
+        if (want != tailNow) {
+            tailNow = want;
+            setTail(want);
+        }
+    }
+
+    // --- Notes --------------------------------------------------------------------------
 
     void startVoice(int v) {
-        Voice& s = voice[v];
-        // The pad on this key: the first, if several share it.
-        int p = -1;
-        for (int q = kPads - 1; q >= 0; --q)
-            if (pad[q].key == voiceKey(v)) p = q;
-        if (p < 0) {
-            padOf[v] = -1;
-            s.sounding = false;
-            return;
-        }
-        const Pad& d = pad[p];
-        const Recipe& r = recipe[d.sound];
-        // Its group's voices, this pad's own too, fade out.
-        if (d.choke > 0)
-            for (int u = 0; u < voiceCount(); ++u)
-                if (u != v && voice[u].sounding && padOf[u] >= 0 && pad[padOf[u]].choke == d.choke)
-                    choke(voice[u], rate, kChokeMs);
-        padOf[v] = p;
-        busOf[v] = d.output;
-        held[v] = true;
-        // This hit: its number picks its variation (and where a hi-hat's
-        // loop is); with Vary at 0 every hit is the machine's, note for note,
-        // with the noise the recipe was fitted with (seed 0).
-        const int n = hits[p];
-        hits[p] = n + 1;
-        const int seed = d.vary > 0.0 ? (p + 1) * 7919 + n : 0;
-        strike(s, r, d.sound, seed, d.vary, n + p * 104729, d.decay);
-        // Velocity: the level, and a hi-hat's accent at the top of its range
-        // (louder, and its decay a tenth longer, as the machine's).
-        const double vel = voiceVelocity(v);
-        const double hard = r.accent > 0.0 ? clamp((vel - 0.6) / 0.4, 0.0, 1.0) : 0.0;
-        const double db = r.level + d.level - (1.0 - vel) * 40.0 * d.velocity + r.accent * hard;
-        open(s, r, exp2(d.tune / 12.0), rate, r.decay * d.decay * (1.0 + 0.1 * hard), dbToGain(db));
-        // Balance: the centre leaves both sides as they are.
-        gainL[v] = min(1.0, 1.0 - d.pan);
-        gainR[v] = min(1.0, 1.0 + d.pan);
+        if (voiceKey(v) == 26) ctl.hatHalf = hatHalfOpen.routed(0);
+        strike(eng, kit, ctl, v, voiceKey(v), voiceVelocity(v));
     }
 
-    // A hit plays out whatever its key does, as the machine's did; the key
-    // up only stops its pad's light being held full.
-    void releaseVoice(int v) { held[v] = false; }
+    // Drums play out whatever their keys do.
+    void releaseVoice(int v) {
+        if (!eng.hit[v].active) voiceFinished(v);
+    }
 
-    // Stolen: it stops now, and what it was playing fades out over a few
-    // milliseconds instead of stepping to silence.
-    void stopVoice(int v) {
-        Voice& s = voice[v];
-        if (s.sounding && padOf[v] >= 0) {
-            restL[busOf[v]] += s.last * gainL[v];
-            restR[busOf[v]] += s.last * gainR[v];
+    // Stolen: what it had not yet delivered is lost, and nothing clicks, as
+    // the piece's levels only ever move in ramps.
+    void stopVoice(int v) { eng.hit[v].active = false; }
+
+    // A level parameter's gain at frame i: nothing at its minimum.
+    double gainAt(const Param& p, int i) {
+        const double db = p.at(i);
+        return db <= -59.99 ? 0.0 : dbToGain(db);
+    }
+
+    // The control tick at frame i: the smoothed settings' next values, the
+    // pedal under Half Open, then the kit's own tick.
+    void controls(int i, bool jump) {
+        for (int q = 0; q < kLevels; ++q) levelWas[q] = levelTo[q];
+        widthWas = widthTo;
+        mixWas = mixTo;
+        outWas = outTo;
+        glueWas = glueTo;
+        levelTo[0] = gainAt(kickLevel, i);
+        levelTo[1] = gainAt(snareLevel, i);
+        levelTo[2] = gainAt(snare2Level, i);
+        levelTo[3] = gainAt(tomsLevel, i);
+        levelTo[4] = gainAt(hatLevel, i);
+        levelTo[5] = gainAt(rideLevel, i);
+        levelTo[6] = gainAt(crashLevel, i);
+        levelTo[7] = gainAt(chinaLevel, i);
+        levelTo[8] = gainAt(percLevel, i);
+        widthTo = width.at(i);
+        mixTo = spaceMix.at(i);
+        outTo = dbToGain(output.at(i));
+        // Glue: up to 3:1 above -16 dB with a wide knee, and its make-up.
+        const double squeeze = glue;
+        glueTo =
+            squeeze > 0.0
+                ? dbToGain(compressorGainDb(gainToDb(glueLevel), -16.0, 1.0 + 2.0 * squeeze, 10.0) +
+                           2.5 * squeeze)
+                : 1.0;
+        if (jump) {
+            for (int q = 0; q < kLevels; ++q) levelWas[q] = levelTo[q];
+            widthWas = widthTo;
+            mixWas = mixTo;
+            outWas = outTo;
+            glueWas = glueTo;
         }
-        s.sounding = false;
-        padOf[v] = -1;
+        if (eng.obj[kHat].follow) eng.obj[kHat].openTo = hatHalfOpen.routed(i);
+        tickEngine(eng, kit, ctl);
+        peakL *= peakKeep;
+        peakR *= peakKeep;
     }
 
     void process(Block& io) {
-        const int n = io.frames * kFactor;
-        for (int b = 0; b < kBuses; ++b)
-            for (int k = 0; k < n; ++k) {
-                mixL[b * stride + k] = 0.0;
-                mixR[b * stride + k] = 0.0;
-            }
-        bool sounding = false;
-        for (int v = 0; v < voiceCount(); ++v) {
-            Voice& s = voice[v];
-            if (!voicePlaying(v)) continue;
-            if (s.sounding && padOf[v] >= 0) {
-                for (int k = 0; k < n; ++k) wide[k] = 0.0;
-                play(s, recipe[s.model], loops, rate, wide, 0, n);
-                const int base = busOf[v] * stride;
-                for (int k = 0; k < n; ++k) {
-                    mixL[base + k] += wide[k] * gainL[v];
-                    mixR[base + k] += wide[k] * gainR[v];
-                }
-            }
-            if (!s.sounding) {
-                padOf[v] = -1;
-                voiceFinished(v);
-            } else {
-                sounding = true;
-            }
+        const bool jump = unplayed;
+        unplayed = false;
+        int at = 0;
+        while (at < io.frames) {
+            if (eng.phase == 0) controls(at, jump && at == 0);
+            const int n = min(io.frames - at, eng.tick - eng.phase);
+            segment(io, at, n);
+            eng.phase += n;
+            if (eng.phase >= eng.tick) eng.phase = 0;
+            at += n;
         }
-        for (int b = 0; b < kBuses; ++b) bring(io, b, n);
-        reportTail(sounding);
+        for (int v = 0; v < voiceCount(); ++v)
+            if (voicePlaying(v) && !eng.hit[v].active) voiceFinished(v);
         show();
     }
 
-    // What the editor shows: the level, the voices and how loud each pad is now.
+    // n frames from frame `at` of the block, within one tick: the pieces
+    // into their outputs, then the stage, the room and the main bus.
+    void segment(Block& io, int at, int n) {
+        const double inTick = 1.0 / eng.tick;
+        for (int b = 0; b < kBuses; ++b) {
+            if (busUsed[b] == 0) continue;
+            int i = 0;
+            for (Frame& f : acc[b]) {
+                if (i >= n) break;
+                f.l = 0.0;
+                f.r = 0.0;
+                ++i;
+            }
+        }
+        for (int o = 0; o < kObjects; ++o) {
+            if (!eng.obj[o].ringing) continue;
+            renderObject(eng, kit, o, eng.phase, n);
+            const int q = levelOf(o);
+            const double was = levelWas[q];
+            const double step = (levelTo[q] - was) * inTick;
+            int i = 0;
+            for (Frame& f : acc[clamp(busOf[groupOf(o)], 0, kBuses - 1)]) {
+                if (i >= n) break;
+                const Frame& x = eng.out[i];
+                const double g = was + step * (eng.phase + i + 1);
+                f.l += x.l * g;
+                f.r += x.r * g;
+                ++i;
+            }
+        }
+        // The stage's width on every output (none of it at 100 %, where the
+        // stage is as it was measured), and all of them into the room, whose
+        // own width follows below.
+        for (Frame& f : send) {
+            f.l = 0.0;
+            f.r = 0.0;
+        }
+        const bool plain = widthWas == 1.0 && widthTo == 1.0;
+        const double widthStep = (widthTo - widthWas) * inTick;
+        for (int b = 0; b < kBuses; ++b) {
+            if (busUsed[b] == 0) continue;
+            int i = 0;
+            for (Frame& f : acc[b]) {
+                if (i >= n) break;
+                if (!plain) {
+                    const double w = widthWas + widthStep * (eng.phase + i + 1);
+                    const double mid = 0.5 * (f.l + f.r);
+                    const double side = 0.5 * (f.l - f.r) * w;
+                    f.l = mid + side;
+                    f.r = mid - side;
+                }
+                Frame& to = send[i];
+                to.l += f.l;
+                to.r += f.r;
+                ++i;
+            }
+        }
+        runRoom(room, send, n);
+        const double mixStep = (mixTo - mixWas) * inTick;
+        const double outStep = (outTo - outWas) * inTick;
+        const double glueStep = (glueTo - glueWas) * inTick;
+        const double lift = punch;
+        const double squeeze = glue;
+        const bool mono = io.channels == 1;
+        const Channel mainLeft = io[0];
+        const Channel mainRight = io[io.channels - 1];
+        int i = 0;
+        for (Frame& f : acc[0]) {
+            if (i >= n) break;
+            // Each ramp from the tick's start, so a tick cut in two plays the same.
+            const int since = eng.phase + i + 1;
+            const double mix = mixWas + mixStep * since;
+            const double out = outWas + outStep * since;
+            const double squeezed = glueWas + glueStep * since;
+            const Frame& wet = send[i];
+            double wetL = wet.l;
+            double wetR = wet.r;
+            if (!plain) {
+                // The room is part of the stage: at 0 % it is mono as well.
+                const double w = widthWas + widthStep * since;
+                const double mid = 0.5 * (wetL + wetR);
+                const double side = 0.5 * (wetL - wetR) * w;
+                wetL = mid + side;
+                wetR = mid - side;
+            }
+            double l = f.l + mix * wetL;
+            double r = f.r + mix * wetR;
+            if (tilted) {
+                l = tilt[1].process(tilt[0].process(l));
+                r = tilt[3].process(tilt[2].process(r));
+            }
+            if (lift > 0.0) {
+                // Punch: the gain rises while the level stands above its own
+                // recent average, by up to 6 dB.
+                const double loud = max(abs(l), abs(r));
+                punchFast += (loud - punchFast) * punchFastK;
+                punchSlow += (loud - punchSlow) * punchSlowK;
+                const double over =
+                    clamp((punchFast - punchSlow) / (punchFast + punchSlow + 1e-9), 0.0, 1.0);
+                punchGain += (1.0 + lift * over - punchGain) * punchGainK;
+                l *= punchGain;
+                r *= punchGain;
+            }
+            if (squeeze > 0.0) {
+                const double now = max(abs(l), abs(r));
+                glueLevel += (now - glueLevel) * (now > glueLevel ? glueAttackK : glueReleaseK);
+                l *= squeezed;
+                r *= squeezed;
+            }
+            l = safety(l * out);
+            r = safety(r * out);
+            if (mono) {
+                mainLeft[at + i] += 0.5 * (l + r);
+            } else {
+                mainLeft[at + i] += l;
+                mainRight[at + i] += r;
+            }
+            peakL = max(peakL, abs(l));
+            peakR = max(peakR, abs(r));
+            ++i;
+        }
+        // The other outputs, dry.
+        for (int b = 1; b < kBuses; ++b) {
+            if (busUsed[b] == 0) continue;
+            const Channel left = io.output(b - 1, 0);
+            const Channel right = io.output(b - 1, io.channels - 1);
+            int j = 0;
+            for (Frame& f : acc[b]) {
+                if (j >= n) break;
+                const double g = outWas + outStep * (eng.phase + j + 1);
+                const double l = safety(f.l * g);
+                const double r = safety(f.r * g);
+                if (mono) {
+                    left[at + j] = 0.5 * (l + r);
+                } else {
+                    left[at + j] = l;
+                    right[at + j] = r;
+                }
+                ++j;
+            }
+        }
+    }
+
+    // What the editor shows: each piece's level, the pedal, the wires and
+    // the main output's peak.
     void show() {
+        const double full = dbToGain(kOutDb);
+        for (int o = 0; o < kObjects; ++o)
+            energy[o] = static_cast<float>(clamp(sqrt(eng.obj[o].level / full), 0.0, 1.0));
+        hatOpen.set(eng.obj[kHat].open);
+        wires1.set(wireBed(kSnare1));
+        wires2.set(wireBed(kSnare2));
         outLeft.set(gainToDb(peakL));
         outRight.set(gainToDb(peakR));
-        for (int p = 0; p < kPads; ++p) glow[p] = 0.0;
-        int count = 0;
-        for (int v = 0; v < kVoices; ++v) {
-            if (v >= voiceCount() || !voice[v].sounding || padOf[v] < 0) continue;
-            ++count;
-            const double level = held[v] ? 1.0 : min(1.0, abs(voice[v].last) * 4.0 + 0.2);
-            glow[padOf[v]] = max(static_cast<double>(glow[padOf[v]]), level);
-        }
-        soundingNow.set(count);
     }
 
-    // Bus b's mix (and what stolen voices left it) brought down to the
-    // session's rate, through the output level and the limit, to its output.
-    void bring(Block& io, int b, int n) {
-        const int base = b * stride;
-        for (int k = 0; k < n; ++k) {
-            if (restL[b] == 0.0 && restR[b] == 0.0) break;
-            mixL[base + k] += restL[b];
-            mixR[base + k] += restR[b];
-            restL[b] *= restFade;
-            restR[b] *= restFade;
-            if (abs(restL[b]) + abs(restR[b]) < 1e-9) {
-                restL[b] = 0.0;
-                restR[b] = 0.0;
-            }
-        }
-        const Channel left = b == 0 ? io[0] : io.output(b - 1, 0);
-        const Channel right = b == 0 ? io[io.channels - 1] : io.output(b - 1, io.channels - 1);
-        for (int i = 0; i < io.frames; ++i) {
-            // Long silent: nothing to bring down, and the downsampler has
-            // long since rung out.
-            bool any = false;
-            for (int k = 0; k < kFactor; ++k)
-                if (mixL[base + i * kFactor + k] != 0.0 || mixR[base + i * kFactor + k] != 0.0)
-                    any = true;
-            if (any)
-                quiet[b] = 0;
-            else if (quiet[b] < 4096)
-                ++quiet[b];
-            if (quiet[b] == 4095) {
-                over[2 * b].clear();
-                over[2 * b + 1].clear();
-            }
-            if (quiet[b] >= 4096) {
-                if (b == 0) {
-                    peakL *= 0.99985;
-                    peakR *= 0.99985;
-                }
-                continue;
-            }
-            over[2 * b].up(0.0);
-            over[2 * b + 1].up(0.0);
-            for (int k = 0; k < kFactor; ++k) {
-                over[2 * b].set(k, mixL[base + i * kFactor + k]);
-                over[2 * b + 1].set(k, mixR[base + i * kFactor + k]);
-            }
-            const double l = over[2 * b].down();
-            const double r = over[2 * b + 1].down();
-            const double g = dbToGain(output.at(i));
-            if (io.channels == 1) {
-                left[i] = safety((l + r) * 0.5 * g);
-            } else {
-                left[i] = safety(l * g);
-                right[i] = safety(r * g);
-            }
-            if (b == 0) {
-                peakL = max(abs(left[i]), peakL * 0.99985);
-                peakR = max(abs(right[i]), peakR * 0.99985);
-            }
-        }
+    // A snare's wire bed now, 0 .. 1.
+    double wireBed(int o) {
+        const Model& m = kit.model[o];
+        double sum = 0.0;
+        for (int b = 0; b < m.bands; ++b)
+            sum += eng.obj[o].slow[b * 2] + eng.obj[o].slow[b * 2 + 1];
+        return clamp(sqrt(sum / dbToGain(kOutDb)) * 0.25, 0.0, 1.0);
     }
 
-    // How long the output goes on: what is left of each sounding voice's
-    // recording at its clock, or its VCA's fall to silence (an accent's
-    // too), and 20 ms for a voice's fade and the downsampler. Raised whenever a voice needs
-    // more, lowered only with no voice sounding.
-    void reportTail(bool sounding) {
-        double longest = kChokeMs;
-        for (int v = 0; v < voiceCount(); ++v) {
-            const Voice& s = voice[v];
-            if (!s.sounding || padOf[v] < 0) continue;
-            const Recipe& r = recipe[s.model];
-            if (r.loop >= 0)
-                longest = max(longest, 13.0 * r.decay * pad[padOf[v]].decay);
-            else if (s.step > 0.0)
-                longest = max(longest, (s.end - s.at) / (s.step * kFactor) / sampleRate() * 1000.0);
-        }
-        const int want = ceilToInt((min(longest, 60000.0) + 20.0) * 0.001 * sampleRate());
-        if (want > tail || (!sounding && want != tail)) {
-            tail = want;
-            setTail(tail);
-        }
-    }
-
-    // Untouched below -1 dBFS, then bent smoothly toward full scale.
-    double safety(double x) {
-        const double t = 0.891250938;
-        const double a = abs(x);
-        if (a <= t) return x;
-        const double y = t + (1.0 - t) * fastTanh((a - t) / (1.0 - t));
-        return x < 0.0 ? -y : y;
-    }
-
-    // --- The editor ---------------------------------------------------------------------------
-    //
-    // A header with the voices and the level; the sixteen pads, four by four
-    // with pad 1 at the bottom left as on hardware, each with its sound's
-    // name, kit and shape and a light while it sounds; pressing a pad plays
-    // it, harder the higher up, and selects it. Beside them the selected pad:
-    // its sound, chosen from a kit's (a tab for each kit, a button for each of
-    // its sounds, and a step to the previous or next of all of them), drawn
-    // as it will play (its tune and decay), and its settings. Every dial drags
-    // up and down (Shift finely), turns with the wheel and goes back to its
-    // default on a double click; a button sets its choice.
-
-    static constexpr double kW = 1180;
-    static constexpr double kH = 716;
-    static constexpr double padsX = 16;  // the panels
-    static constexpr double padsY = 76;
-    static constexpr double padsW = 520;
-    static constexpr double padsH = 560;
-    static constexpr double selX = 548;
-    static constexpr double selY = 76;
-    static constexpr double selW = 616;
-    static constexpr double selH = 560;
-    static constexpr double barY = 648;  // every pad's
-    static constexpr double barH = 52;
-    static constexpr double gridX = padsX + 16;  // the pads
-    static constexpr double gridY = padsY + 46;
-    static constexpr double cellW = 118;
-    static constexpr double cellH = 122;
-    static constexpr double cellGap = 6;
-    static constexpr double rowX = selX + 92;  // the selected pad's rows of buttons
-    static constexpr double rowW = selW - 110;
-    static constexpr double kitY = selY + 46;     // its sound: the kits' tabs
-    static constexpr double soundsY = selY + 78;  // ... and the kit's sounds
-    static constexpr int kAcross = 5;
-    static constexpr double soundH = 22;
-    static constexpr double soundGap = 5;
-    static constexpr double wavX = selX + 16;  // the selected pad's sound, drawn
-    static constexpr double wavY = selY + 196;
-    static constexpr double wavW = selW - 32;
-    static constexpr double wavH = 144;
-    static constexpr double dialsY = selY + 404;
-    static constexpr double chokeY = selY + 458;
-    static constexpr double outY = selY + 490;
-    static constexpr int kColumns = 240;  // points across a sound's shape
-
-    // The kits: the classic sounds first, then the studio sounds.
-    static constexpr int kKits = 2;
-    static constexpr int kStudio = 13;  // the first studio sound
-
-    // The palette: the theme's, and the till's.
-    static constexpr int kInk = 0x1A1411;
-    static constexpr int kGroundBottom = 0x201914;
-    static constexpr int kGraphTop = 0x1D1713;
-    static constexpr int kGraphBottom = 0x130F0C;
-    static constexpr int kKnobLight = 0x54463B;
-    static constexpr int kKnobDark = 0x2A221C;
-    static constexpr int kKnobHot = 0x5E4E41;
-    static constexpr int kLinen = 0xE3D5BE;
-    static constexpr int kMeterLow = 0x6E7A4B;
-    static constexpr int kMeterHigh = 0xD8CE9C;
-    static constexpr int kTurf = 0xA3B57C;      // the sound: the drumlin's grassed back
-    static constexpr int kClay = 0xC99A6B;      // its playing: the till under it
-    static constexpr int kSeaGlass = 0x8FB3AC;  // choke and outputs
-    static constexpr int kStone = 0x9A8C7A;
-
-    // The editor's codes: a pad's fields 0-9, for the selected pad; every
-    // pad's 101.
-    static constexpr int cSound = 0;
-    static constexpr int cTune = 1;
-    static constexpr int cDecay = 2;
-    static constexpr int cLevel = 3;
-    static constexpr int cPan = 4;
-    static constexpr int cVelocity = 5;
-    static constexpr int cVary = 6;
-    static constexpr int cChoke = 7;
-    static constexpr int cOutput = 8;
-    static constexpr int cKey = 9;
-    static constexpr int cOut = 101;
-    // The editor's own: the kit whose sounds it shows (102), and a step
-    // through every sound (103: -1 back, +1 on).
-    static constexpr int cKit = 102;
-    static constexpr int cStep = 103;
-
-    int selected = 0;
-    int dragging = 0;  // 1 a dial, 3 a pad played
-    int dragDial = -1;
-    double dialPos = 0.0;
-    int playedKey = -1;
-    int playedPad = -1;
-    int hotDial = -1;
-    int hotButton = -1;
-    int hotPad = -1;
-    int kit = 0;          // the kit whose sounds show
-    int shownSound = -1;  // the selected pad's sound when the kit last followed it
-    Array<int, 32> dialCode;
-    Array<double, 32> dialX, dialY, dialR;
-    Array<int, 32> dialColour;
-    Array<bool, 32> dialSide;  // its name and value beside it, not over and under
-    int dials = 0;
-    Array<int, 48> buttonCode, buttonValue, buttonColour;
-    Array<double, 48> buttonX, buttonY, buttonW, buttonH;
-    int buttons = 0;
-    // Each pad's sound as the editor drew it: its peaks over kColumns, how
-    // long that is, and what it was drawn for.
-    Array<Recipe, kModels> book;
-    bool booked = false;
-    Array<float, 3840> shapes;  // kPads * kColumns
-    Array<double, 16> shapeMs;
-    Array<double, 16> shapeKey;
-
-    void editor(Editor& e) { e.size(kW, kH); }
-
-    // --- parameters by code -------------------------------------------------------------------
-
-    double readOn(const Param& p, int how) const {
-        if (how == 0) return p.normalized();
-        if (how == 1) return p.value();
-        return p.index();
-    }
-    void editOn(const Param& p, int how, double v) {
-        if (how == 0)
-            p.edit(v);
-        else if (how == 1)
-            p.editNormalized(v);
-        else
-            p.reset();
-    }
-
-    // A pad's field `what`, given its parameters: read (how 0 its dial's
-    // position, 1 its value, 2 its choice), edited (how 0 to a value, 1 to a
-    // position, 2 to its default) or written out.
-    double padField(int what, int how, const Param& key, const Param& sound, const Param& tune,
-                    const Param& decay, const Param& level, const Param& pan, const Param& velocity,
-                    const Param& vary, const Param& choke, const Param& out) const {
-        if (what == cKey) return readOn(key, how);
-        if (what == cSound) return readOn(sound, how);
-        if (what == cTune) return readOn(tune, how);
-        if (what == cDecay) return readOn(decay, how);
-        if (what == cLevel) return readOn(level, how);
-        if (what == cPan) return readOn(pan, how);
-        if (what == cVelocity) return readOn(velocity, how);
-        if (what == cVary) return readOn(vary, how);
-        if (what == cChoke) return readOn(choke, how);
-        return readOn(out, how);
-    }
-    void padEdit(int what, int how, double v, const Param& key, const Param& sound,
-                 const Param& tune, const Param& decay, const Param& level, const Param& pan,
-                 const Param& velocity, const Param& vary, const Param& choke, const Param& out) {
-        if (what == cKey) editOn(key, how, v);
-        if (what == cSound) editOn(sound, how, v);
-        if (what == cTune) editOn(tune, how, v);
-        if (what == cDecay) editOn(decay, how, v);
-        if (what == cLevel) editOn(level, how, v);
-        if (what == cPan) editOn(pan, how, v);
-        if (what == cVelocity) editOn(velocity, how, v);
-        if (what == cVary) editOn(vary, how, v);
-        if (what == cChoke) editOn(choke, how, v);
-        if (what == cOutput) editOn(out, how, v);
-    }
-    void padShow(Canvas& g, int what, double x, double y, const Param& key, const Param& sound,
-                 const Param& tune, const Param& decay, const Param& level, const Param& pan,
-                 const Param& velocity, const Param& vary, const Param& choke, const Param& out) {
-        if (what == cKey) fillNote(g, key.index(), x, y);
-        if (what == cSound) g.fillText(sound.text(), x, y);
-        if (what == cTune) g.fillText(tune.text(), x, y);
-        if (what == cDecay) g.fillText(decay.text(), x, y);
-        if (what == cLevel) g.fillText(level.text(), x, y);
-        if (what == cPan) g.fillText(pan.text(), x, y);
-        if (what == cVelocity) g.fillText(velocity.text(), x, y);
-        if (what == cVary) g.fillText(vary.text(), x, y);
-        if (what == cChoke) g.fillText(choke.text(), x, y);
-        if (what == cOutput) g.fillText(out.text(), x, y);
-    }
-
-    // Pad p's field `what` (read as padField says), its parameters found by the pad.
-    double padRead(int p, int what, int how) const {
-        switch (p) {
-            case 0:
-                return padField(what, how, p1Key, p1Sound, p1Tune, p1Decay, p1Level, p1Pan,
-                                p1Velocity, p1Vary, p1Choke, p1Output);
-            case 1:
-                return padField(what, how, p2Key, p2Sound, p2Tune, p2Decay, p2Level, p2Pan,
-                                p2Velocity, p2Vary, p2Choke, p2Output);
-            case 2:
-                return padField(what, how, p3Key, p3Sound, p3Tune, p3Decay, p3Level, p3Pan,
-                                p3Velocity, p3Vary, p3Choke, p3Output);
-            case 3:
-                return padField(what, how, p4Key, p4Sound, p4Tune, p4Decay, p4Level, p4Pan,
-                                p4Velocity, p4Vary, p4Choke, p4Output);
-            case 4:
-                return padField(what, how, p5Key, p5Sound, p5Tune, p5Decay, p5Level, p5Pan,
-                                p5Velocity, p5Vary, p5Choke, p5Output);
-            case 5:
-                return padField(what, how, p6Key, p6Sound, p6Tune, p6Decay, p6Level, p6Pan,
-                                p6Velocity, p6Vary, p6Choke, p6Output);
-            case 6:
-                return padField(what, how, p7Key, p7Sound, p7Tune, p7Decay, p7Level, p7Pan,
-                                p7Velocity, p7Vary, p7Choke, p7Output);
-            case 7:
-                return padField(what, how, p8Key, p8Sound, p8Tune, p8Decay, p8Level, p8Pan,
-                                p8Velocity, p8Vary, p8Choke, p8Output);
-            case 8:
-                return padField(what, how, p9Key, p9Sound, p9Tune, p9Decay, p9Level, p9Pan,
-                                p9Velocity, p9Vary, p9Choke, p9Output);
-            case 9:
-                return padField(what, how, p10Key, p10Sound, p10Tune, p10Decay, p10Level, p10Pan,
-                                p10Velocity, p10Vary, p10Choke, p10Output);
-            case 10:
-                return padField(what, how, p11Key, p11Sound, p11Tune, p11Decay, p11Level, p11Pan,
-                                p11Velocity, p11Vary, p11Choke, p11Output);
-            case 11:
-                return padField(what, how, p12Key, p12Sound, p12Tune, p12Decay, p12Level, p12Pan,
-                                p12Velocity, p12Vary, p12Choke, p12Output);
-            case 12:
-                return padField(what, how, p13Key, p13Sound, p13Tune, p13Decay, p13Level, p13Pan,
-                                p13Velocity, p13Vary, p13Choke, p13Output);
-            case 13:
-                return padField(what, how, p14Key, p14Sound, p14Tune, p14Decay, p14Level, p14Pan,
-                                p14Velocity, p14Vary, p14Choke, p14Output);
-            case 14:
-                return padField(what, how, p15Key, p15Sound, p15Tune, p15Decay, p15Level, p15Pan,
-                                p15Velocity, p15Vary, p15Choke, p15Output);
-            case 15:
-                return padField(what, how, p16Key, p16Sound, p16Tune, p16Decay, p16Level, p16Pan,
-                                p16Velocity, p16Vary, p16Choke, p16Output);
-        }
-        return 0.0;
-    }
-    void padWrite(int p, int what, int how, double v) {
-        switch (p) {
-            case 0:
-                padEdit(what, how, v, p1Key, p1Sound, p1Tune, p1Decay, p1Level, p1Pan, p1Velocity,
-                        p1Vary, p1Choke, p1Output);
-                return;
-            case 1:
-                padEdit(what, how, v, p2Key, p2Sound, p2Tune, p2Decay, p2Level, p2Pan, p2Velocity,
-                        p2Vary, p2Choke, p2Output);
-                return;
-            case 2:
-                padEdit(what, how, v, p3Key, p3Sound, p3Tune, p3Decay, p3Level, p3Pan, p3Velocity,
-                        p3Vary, p3Choke, p3Output);
-                return;
-            case 3:
-                padEdit(what, how, v, p4Key, p4Sound, p4Tune, p4Decay, p4Level, p4Pan, p4Velocity,
-                        p4Vary, p4Choke, p4Output);
-                return;
-            case 4:
-                padEdit(what, how, v, p5Key, p5Sound, p5Tune, p5Decay, p5Level, p5Pan, p5Velocity,
-                        p5Vary, p5Choke, p5Output);
-                return;
-            case 5:
-                padEdit(what, how, v, p6Key, p6Sound, p6Tune, p6Decay, p6Level, p6Pan, p6Velocity,
-                        p6Vary, p6Choke, p6Output);
-                return;
-            case 6:
-                padEdit(what, how, v, p7Key, p7Sound, p7Tune, p7Decay, p7Level, p7Pan, p7Velocity,
-                        p7Vary, p7Choke, p7Output);
-                return;
-            case 7:
-                padEdit(what, how, v, p8Key, p8Sound, p8Tune, p8Decay, p8Level, p8Pan, p8Velocity,
-                        p8Vary, p8Choke, p8Output);
-                return;
-            case 8:
-                padEdit(what, how, v, p9Key, p9Sound, p9Tune, p9Decay, p9Level, p9Pan, p9Velocity,
-                        p9Vary, p9Choke, p9Output);
-                return;
-            case 9:
-                padEdit(what, how, v, p10Key, p10Sound, p10Tune, p10Decay, p10Level, p10Pan,
-                        p10Velocity, p10Vary, p10Choke, p10Output);
-                return;
-            case 10:
-                padEdit(what, how, v, p11Key, p11Sound, p11Tune, p11Decay, p11Level, p11Pan,
-                        p11Velocity, p11Vary, p11Choke, p11Output);
-                return;
-            case 11:
-                padEdit(what, how, v, p12Key, p12Sound, p12Tune, p12Decay, p12Level, p12Pan,
-                        p12Velocity, p12Vary, p12Choke, p12Output);
-                return;
-            case 12:
-                padEdit(what, how, v, p13Key, p13Sound, p13Tune, p13Decay, p13Level, p13Pan,
-                        p13Velocity, p13Vary, p13Choke, p13Output);
-                return;
-            case 13:
-                padEdit(what, how, v, p14Key, p14Sound, p14Tune, p14Decay, p14Level, p14Pan,
-                        p14Velocity, p14Vary, p14Choke, p14Output);
-                return;
-            case 14:
-                padEdit(what, how, v, p15Key, p15Sound, p15Tune, p15Decay, p15Level, p15Pan,
-                        p15Velocity, p15Vary, p15Choke, p15Output);
-                return;
-            case 15:
-                padEdit(what, how, v, p16Key, p16Sound, p16Tune, p16Decay, p16Level, p16Pan,
-                        p16Velocity, p16Vary, p16Choke, p16Output);
-                return;
-        }
-    }
-    void padText(Canvas& g, int p, int what, double x, double y) {
-        switch (p) {
-            case 0:
-                padShow(g, what, x, y, p1Key, p1Sound, p1Tune, p1Decay, p1Level, p1Pan, p1Velocity,
-                        p1Vary, p1Choke, p1Output);
-                return;
-            case 1:
-                padShow(g, what, x, y, p2Key, p2Sound, p2Tune, p2Decay, p2Level, p2Pan, p2Velocity,
-                        p2Vary, p2Choke, p2Output);
-                return;
-            case 2:
-                padShow(g, what, x, y, p3Key, p3Sound, p3Tune, p3Decay, p3Level, p3Pan, p3Velocity,
-                        p3Vary, p3Choke, p3Output);
-                return;
-            case 3:
-                padShow(g, what, x, y, p4Key, p4Sound, p4Tune, p4Decay, p4Level, p4Pan, p4Velocity,
-                        p4Vary, p4Choke, p4Output);
-                return;
-            case 4:
-                padShow(g, what, x, y, p5Key, p5Sound, p5Tune, p5Decay, p5Level, p5Pan, p5Velocity,
-                        p5Vary, p5Choke, p5Output);
-                return;
-            case 5:
-                padShow(g, what, x, y, p6Key, p6Sound, p6Tune, p6Decay, p6Level, p6Pan, p6Velocity,
-                        p6Vary, p6Choke, p6Output);
-                return;
-            case 6:
-                padShow(g, what, x, y, p7Key, p7Sound, p7Tune, p7Decay, p7Level, p7Pan, p7Velocity,
-                        p7Vary, p7Choke, p7Output);
-                return;
-            case 7:
-                padShow(g, what, x, y, p8Key, p8Sound, p8Tune, p8Decay, p8Level, p8Pan, p8Velocity,
-                        p8Vary, p8Choke, p8Output);
-                return;
-            case 8:
-                padShow(g, what, x, y, p9Key, p9Sound, p9Tune, p9Decay, p9Level, p9Pan, p9Velocity,
-                        p9Vary, p9Choke, p9Output);
-                return;
-            case 9:
-                padShow(g, what, x, y, p10Key, p10Sound, p10Tune, p10Decay, p10Level, p10Pan,
-                        p10Velocity, p10Vary, p10Choke, p10Output);
-                return;
-            case 10:
-                padShow(g, what, x, y, p11Key, p11Sound, p11Tune, p11Decay, p11Level, p11Pan,
-                        p11Velocity, p11Vary, p11Choke, p11Output);
-                return;
-            case 11:
-                padShow(g, what, x, y, p12Key, p12Sound, p12Tune, p12Decay, p12Level, p12Pan,
-                        p12Velocity, p12Vary, p12Choke, p12Output);
-                return;
-            case 12:
-                padShow(g, what, x, y, p13Key, p13Sound, p13Tune, p13Decay, p13Level, p13Pan,
-                        p13Velocity, p13Vary, p13Choke, p13Output);
-                return;
-            case 13:
-                padShow(g, what, x, y, p14Key, p14Sound, p14Tune, p14Decay, p14Level, p14Pan,
-                        p14Velocity, p14Vary, p14Choke, p14Output);
-                return;
-            case 14:
-                padShow(g, what, x, y, p15Key, p15Sound, p15Tune, p15Decay, p15Level, p15Pan,
-                        p15Velocity, p15Vary, p15Choke, p15Output);
-                return;
-            case 15:
-                padShow(g, what, x, y, p16Key, p16Sound, p16Tune, p16Decay, p16Level, p16Pan,
-                        p16Velocity, p16Vary, p16Choke, p16Output);
-                return;
-        }
-    }
-    // Parameter `code`'s position on its dial (how 0), value in its unit
-    // (1), or choice (2): the selected pad's, or every pad's.
-    double readParam(int code, int how) const {
-        if (code == cOut) return readOn(output, how);
-        if (code == cKit) return kit;
-        if (code == cStep) return 0.0;
-        return padRead(selected, code, how);
-    }
-    // To a value (how 0), a position (1) or its default (2).
-    void editParam(int code, int how, double v) {
-        if (code == cOut) editOn(output, how, v);
-        if (code == cKit) kit = clamp(roundToInt(v), 0, kKits - 1);
-        if (code == cStep) {
-            const int sound = wrap(choiceOf(cSound) + roundToInt(v), kModels);
-            padWrite(selected, cSound, 0, sound);
-        }
-        if (code < 100) padWrite(selected, code, how, v);
-    }
-    // A sound's kit, and the colour it is shown in.
-    int kitOf(int sound) const { return sound < kStudio ? 0 : 1; }
-    int kitColour(int k) const { return k == 0 ? kTurf : kClay; }
-    int choiceOf(int code) const { return roundToInt(readParam(code, 2)); }
-    double padValue(int p, int what) const { return padRead(p, what, 1); }
-    int padChoice(int p, int what) const { return roundToInt(padRead(p, what, 2)); }
-
-    bool bipolar(int code) const { return code == cPan || code == cTune; }
-
-    // A key's name: 60 is C4.
-    void fillNote(Canvas& g, int key, double x, double y) const {
-        const int octave = idiv(key, 12) - 1;
-        const int n = imod(key, 12);
-        if (n == 0) g.fillText(format("C%d", octave), x, y);
-        if (n == 1) g.fillText(format("C#%d", octave), x, y);
-        if (n == 2) g.fillText(format("D%d", octave), x, y);
-        if (n == 3) g.fillText(format("D#%d", octave), x, y);
-        if (n == 4) g.fillText(format("E%d", octave), x, y);
-        if (n == 5) g.fillText(format("F%d", octave), x, y);
-        if (n == 6) g.fillText(format("F#%d", octave), x, y);
-        if (n == 7) g.fillText(format("G%d", octave), x, y);
-        if (n == 8) g.fillText(format("G#%d", octave), x, y);
-        if (n == 9) g.fillText(format("A%d", octave), x, y);
-        if (n == 10) g.fillText(format("A#%d", octave), x, y);
-        if (n == 11) g.fillText(format("B%d", octave), x, y);
-    }
-
-    // A sound's short name, for a pad and a button.
-    void fillSound(Canvas& g, int sound, double x, double y) const {
-        if (sound == 0) g.fillText("KICK", x, y);
-        if (sound == 1) g.fillText("SNARE", x, y);
-        if (sound == 2) g.fillText("RIMSHOT", x, y);
-        if (sound == 3) g.fillText("CLAP", x, y);
-        if (sound == 4) g.fillText("CLOSED HAT", x, y);
-        if (sound == 5) g.fillText("OPEN HAT", x, y);
-        if (sound == 6) g.fillText("TOM", x, y);
-        if (sound == 7) g.fillText("CONGA", x, y);
-        if (sound == 8) g.fillText("CABASA", x, y);
-        if (sound == 9) g.fillText("TAMBOURINE", x, y);
-        if (sound == 10) g.fillText("COWBELL", x, y);
-        if (sound == 11) g.fillText("CRASH", x, y);
-        if (sound == 12) g.fillText("RIDE", x, y);
-        if (sound == 13) g.fillText("KICK", x, y);
-        if (sound == 14) g.fillText("SNARE", x, y);
-        if (sound == 15) g.fillText("BRIGHT SNARE", x, y);
-        if (sound == 16) g.fillText("DEEP SNARE", x, y);
-        if (sound == 17) g.fillText("TIGHT SNARE", x, y);
-        if (sound == 18) g.fillText("CROSS STICK", x, y);
-        if (sound == 19) g.fillText("CLAP", x, y);
-        if (sound == 20) g.fillText("CLOSED HAT", x, y);
-        if (sound == 21) g.fillText("OPEN HAT", x, y);
-        if (sound == 22) g.fillText("BLOCK", x, y);
-        if (sound == 23) g.fillText("ECHO SNARE", x, y);
-        if (sound == 24) g.fillText("MUTED COWBELL", x, y);
-        if (sound == 25) g.fillText("OPEN COWBELL", x, y);
-        if (sound == 26) g.fillText("COWBELL", x, y);
-        if (sound == 27) g.fillText("DARK COWBELL", x, y);
-        if (sound == 28) g.fillText("TOM", x, y);
-        if (sound == 29) g.fillText("SHORT DUCK", x, y);
-        if (sound == 30) g.fillText("LONG DUCK", x, y);
-        if (sound == 31) g.fillText("EXPLOSION", x, y);
-    }
-    // ... and its kit's.
-    void fillKit(Canvas& g, int kit, double x, double y) const {
-        if (kit == 0)
-            g.fillText("CLASSIC", x, y);
-        else
-            g.fillText("STUDIO", x, y);
-    }
-
-    void fillParam(Canvas& g, int code, double x, double y) {
-        if (code == cKey) {
-            g.fillText(format("%d ", padChoice(selected, cKey)), x - 14, y);
-            fillNote(g, padChoice(selected, cKey), x + 12, y);
-            return;
-        }
-        if (code == cOut) {
-            g.fillText(output.text(), x, y);
-            return;
-        }
-        padText(g, selected, code, x, y);
-    }
-
-    void fillDialName(Canvas& g, int code, double x, double y) const {
-        if (code == cTune) g.fillText("TUNE", x, y);
-        if (code == cDecay) g.fillText("DECAY", x, y);
-        if (code == cLevel) g.fillText("LEVEL", x, y);
-        if (code == cPan) g.fillText("PAN", x, y);
-        if (code == cVelocity) g.fillText("VELOCITY", x, y);
-        if (code == cVary) g.fillText("VARY", x, y);
-        if (code == cKey) g.fillText("KEY", x, y);
-        if (code == cOut) g.fillText("OUTPUT", x, y);
-    }
-
-    void fillButton(Canvas& g, int code, int value, double x, double y) const {
-        if (code == cSound) fillSound(g, value, x, y);
-        if (code == cKit) fillKit(g, value, x, y);
-        if (code == cChoke) {
-            if (value == 0)
-                g.fillText("OFF", x, y);
-            else
-                g.fillText(format("%d", value), x, y);
-        }
-        if (code == cOutput) {
-            if (value == 0)
-                g.fillText("MAIN", x, y);
-            else
-                g.fillText(format("%d", value), x, y);
-        }
-    }
-
-    // --- what the editor shows, laid out -----------------------------------------------------
-
-    void dial(int code, double x, double y, double r, int colour) {
-        if (dials >= 32) return;
-        dialCode[dials] = code;
-        dialX[dials] = x;
-        dialY[dials] = y;
-        dialR[dials] = r;
-        dialColour[dials] = colour;
-        dialSide[dials] = false;
-        ++dials;
-    }
-
-    void button(int code, int value, double x, double y, double w, double h, int colour) {
-        if (buttons >= 48) return;
-        buttonCode[buttons] = code;
-        buttonValue[buttons] = value;
-        buttonX[buttons] = x;
-        buttonY[buttons] = y;
-        buttonW[buttons] = w;
-        buttonH[buttons] = h;
-        buttonColour[buttons] = colour;
-        ++buttons;
-    }
-
-    // n buttons for `code`'s values first .. first + n - 1, across w.
-    void row(int code, int first, int n, double x, double y, double w, double h, int colour) {
-        const double gap = 5.0;
-        const double each = (w - gap * (n - 1)) / n;
-        for (int k = 0; k < n; ++k)
-            button(code, first + k, x + k * (each + gap), y, each, h, colour);
-    }
-
-    void place() {
-        dials = 0;
-        buttons = 0;
-        // The kit shown follows the selected pad's sound whenever that changes
-        // (another pad selected, a step, the host); a tab shows another.
-        const int sound = choiceOf(cSound);
-        if (sound != shownSound) {
-            shownSound = sound;
-            kit = kitOf(sound);
-        }
-        // The kits' tabs and the step through every sound, then the kit's sounds.
-        button(cKit, 0, rowX, kitY, 96, 24, kitColour(0));
-        button(cKit, 1, rowX + 101, kitY, 96, 24, kitColour(1));
-        button(cStep, -1, rowX + rowW - 61, kitY, 28, 24, kLinen);
-        button(cStep, 1, rowX + rowW - 28, kitY, 28, 24, kLinen);
-        const int first = kit == 0 ? 0 : kStudio;
-        const int count = kit == 0 ? kStudio : kModels - kStudio;
-        const double each = (rowW - soundGap * (kAcross - 1)) / kAcross;
-        for (int k = 0; k < count; ++k)
-            button(cSound, first + k, rowX + imod(k, kAcross) * (each + soundGap),
-                   soundsY + idiv(k, kAcross) * (soundH + soundGap), each, soundH, kitColour(kit));
-        const double r = 19;
-        const double step = (selW - 80) / 6.0;
-        dial(cKey, selX + 40 + 0 * step, dialsY, r, kLinen);
-        dial(cTune, selX + 40 + 1 * step, dialsY, r, kClay);
-        dial(cDecay, selX + 40 + 2 * step, dialsY, r, kClay);
-        dial(cLevel, selX + 40 + 3 * step, dialsY, r, kTurf);
-        dial(cPan, selX + 40 + 4 * step, dialsY, r, kTurf);
-        dial(cVelocity, selX + 40 + 5 * step, dialsY, r, kTurf);
-        dial(cVary, selX + 40 + 6 * step, dialsY, r, kTurf);
-        row(cChoke, 0, 9, rowX, chokeY, 330, 22, kSeaGlass);
-        row(cOutput, 0, 9, rowX, outY, 330, 22, kSeaGlass);
-        // Every pad's: a small dial in the bar, its name and value beside it.
-        dial(cOut, padsX + 34, barY + barH * 0.5, 14, kLinen);
-        dialSide[dials - 1] = true;
-    }
-
-    int dialAt(double x, double y) const {
-        for (int k = 0; k < dials; ++k) {
-            const double dx = x - dialX[k], dy = y - dialY[k];
-            if (dx * dx + dy * dy <= (dialR[k] + 4) * (dialR[k] + 4)) return k;
-        }
-        return -1;
-    }
-    int buttonAt(double x, double y) const {
-        for (int k = 0; k < buttons; ++k)
-            if (x >= buttonX[k] && x < buttonX[k] + buttonW[k] && y >= buttonY[k] &&
-                y < buttonY[k] + buttonH[k])
-                return k;
-        return -1;
-    }
-
-    // Pad p's cell: four across, pad 1 at the bottom left.
-    double cellX(int p) const { return gridX + imod(p, 4) * (cellW + cellGap); }
-    double cellY(int p) const { return gridY + (3 - idiv(p, 4)) * (cellH + cellGap); }
-    int padAt(double x, double y) const {
-        for (int p = 0; p < kPads; ++p)
-            if (x >= cellX(p) && x < cellX(p) + cellW && y >= cellY(p) && y < cellY(p) + cellH)
-                return p;
-        return -1;
-    }
-
-    // --- each pad's sound, drawn -----------------------------------------------------------------
-
-    // Pad p's sound as it will play: its recording at the pad's tune and
-    // decay, through its 8 bits and (a hi-hat's) VCA, as peaks over
-    // kColumns; drawn again only when the sound, tune or decay changes.
-    void shape(int p) {
-        if (!booked) {
-            recipes(book);
-            booked = true;
-        }
-        const int sound = clamp(padChoice(p, cSound), 0, kModels - 1);
-        const double tune = padValue(p, cTune);
-        const double decay = padValue(p, cDecay);
-        const double key = sound + 100.0 * (tune + 13.0) + 10000.0 * decay;
-        if (key == shapeKey[p]) return;
-        shapeKey[p] = key;
-        const Recipe& r = book[sound];
-        Recipe flat = r;
-        const bool loop = r.loop >= 0;
-        // A hi-hat's recording sustains: its VCA, after a hold, decays.
-        const double vcaMs = r.decay * decay;
-        if (loop) {
-            flat.loop = -1;
-            flat.start = 0.0;
-            flat.length = r.hold + 7.0 * vcaMs;
-        }
-        Voice s;
-        strike(s, flat, sound, loop ? 1 : 0, 0.0, 0, loop ? 1.0 : decay);
-        if (loop)
-            for (int k = 0; k < kWarm; ++k) {
-                record(s, flat);
-                s.at += 1;
-            }
-        const double clock = flat.clock * exp2(tune / 12.0);
-        const int n = max(1, s.end);
-        shapeMs[p] = n / clock * 1000.0;
-        for (int c = 0; c < kColumns; ++c) shapes[p * kColumns + c] = 0.0;
-        double top = 1e-9;
-        for (int k = 0; k < n; ++k) {
-            const double x = record(s, flat);
-            double v = abs(converted(x * flat.drive, s.steps));
-            s.at += 1;
-            if (loop) {
-                const double ms = k / flat.clock * 1000.0;
-                if (ms > r.hold) v *= exp(-(ms - r.hold) / max(vcaMs, 0.1));
-            }
-            const int c = min(kColumns - 1, idiv(k * kColumns, n));
-            if (v > shapes[p * kColumns + c]) shapes[p * kColumns + c] = v;
-            top = max(top, v);
-        }
-        for (int c = 0; c < kColumns; ++c) shapes[p * kColumns + c] /= top;
-    }
-
-    // Pad p's shape over [x, x + w), mirrored about y.
-    void drawShape(Canvas& g, int p, double x, double y, double w, double half, int colour,
-                   double alpha) {
-        g.fillStyle(colour);
-        g.globalAlpha(alpha);
-        g.beginPath();
-        for (int c = 0; c < kColumns; ++c) {
-            const double px = x + w * c / (kColumns - 1);
-            const double top = y - sqrt(shapes[p * kColumns + c]) * half;
-            if (c == 0)
-                g.moveTo(px, top);
-            else
-                g.lineTo(px, top);
-        }
-        for (int c = kColumns - 1; c >= 0; --c) {
-            const double px = x + w * c / (kColumns - 1);
-            g.lineTo(px, y + sqrt(shapes[p * kColumns + c]) * half + 0.5);
-        }
-        g.closePath();
-        g.fill();
-        g.globalAlpha(1.0);
-    }
-
-    // --- drawing --------------------------------------------------------------------------------
-
-    void panel(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, Theme::surface, kGroundBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 10);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-        g.strokeStyle(Theme::lineLit);
-        g.globalAlpha(0.5);
-        g.beginPath();
-        g.moveTo(x + 10, y + 0.5);
-        g.lineTo(x + w - 10, y + 0.5);
-        g.stroke();
-        g.globalAlpha(1.0);
-    }
-
-    void well(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, kGraphTop, kGraphBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 6);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-    }
-
-    void heading(Canvas& g, const char* text, double x, double y) {
-        g.fillStyle(Theme::text);
-        g.serifFont(15);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void aside(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.serifItalicFont(10.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void label(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    // A dial: an arc from 7 to 5 o'clock, lit to the value (a bipolar one
-    // from the top), its name over it and its value under it.
-    void drawDial(Canvas& g, int k) {
-        const int code = dialCode[k];
-        const double x = dialX[k], y = dialY[k], r = dialR[k];
-        const bool hot = k == hotDial || (dragging == 1 && k == dragDial);
-        const double from0 = 0.75 * pi, sweep = 1.5 * pi;
-        g.lineCap(LineCap::Round);
-        g.strokeStyle(kInk);
-        g.lineWidth(r > 16 ? 5.0 : 4.0);
-        g.beginPath();
-        g.arc(x, y, r, from0, from0 + sweep);
-        g.stroke();
-        const double at = from0 + sweep * clamp(readParam(code, 0), 0.0, 1.0);
-        // Decay's 100 %, the machine's own, sits at the top: it lights from there too.
-        const double from = bipolar(code) || code == cDecay ? from0 + 0.5 * sweep : from0;
-        g.strokeStyle(dialColour[k]);
-        g.lineWidth(r > 16 ? 3.6 : 3.0);
-        if (abs(at - from) > 0.001) {
-            g.beginPath();
-            if (at >= from)
-                g.arc(x, y, r, from, at);
-            else
-                g.arc(x, y, r, at, from);
-            g.stroke();
-        }
-        g.radialGradient(x, y - r * 0.25, 2, r - 3, hot ? kKnobHot : kKnobLight, kKnobDark);
-        g.beginPath();
-        g.circle(x, y, r - 5.5);
-        g.fill();
-        g.strokeStyle(Theme::text);
-        g.lineWidth(1.8);
-        g.beginPath();
-        g.moveTo(x + cos(at) * (r - 12), y + sin(at) * (r - 12));
-        g.lineTo(x + cos(at) * (r - 7), y + sin(at) * (r - 7));
-        g.stroke();
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8);
-        g.textBaseline(TextBaseline::Middle);
-        if (dialSide[k]) {
-            g.textAlign(TextAlign::Left);
-            fillDialName(g, code, x + r + 10, y - 7);
-            g.fillStyle(hot ? Theme::text : Theme::textMuted);
-            g.monoFont(9.5);
-            fillParam(g, code, x + r + 10, y + 7);
-            return;
-        }
-        g.textAlign(TextAlign::Center);
-        fillDialName(g, code, x, y - r - 9);
-        g.fillStyle(hot ? Theme::text : Theme::textMuted);
-        g.monoFont(9.5);
-        fillParam(g, code, x, y + r + 9);
-    }
-
-    void drawButton(Canvas& g, int k) {
-        const double x = buttonX[k], y = buttonY[k], w = buttonW[k], h = buttonH[k];
-        const bool lit = choiceOf(buttonCode[k]) == buttonValue[k];
-        const bool hot = k == hotButton;
-        if (buttonCode[k] == cKit) {
-            // A tab: the kit shown outlined in its colour, not filled as a
-            // choice is, so that it does not read as the pad's sound.
-            g.fillStyle(lit ? kInk : (hot ? 0x3A2F27 : Theme::raised));
-            g.beginPath();
-            g.roundRect(x + 0.5, y + 0.5, w - 1, h - 1, 6);
-            g.fill();
-            g.strokeStyle(lit ? buttonColour[k] : Theme::line);
-            g.lineWidth(lit ? 1.5 : 1.0);
-            g.stroke();
-            g.fillStyle(lit ? buttonColour[k] : (hot ? Theme::text : Theme::textMuted));
-            g.boldFont(9);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
-            fillKit(g, buttonValue[k], x + w * 0.5, y + h * 0.5 + 0.5);
-            return;
-        }
-        g.fillStyle(lit ? buttonColour[k] : (hot ? 0x3A2F27 : Theme::raised));
-        g.beginPath();
-        g.roundRect(x, y, w, h, min(h * 0.5, 11.0));
-        g.fill();
-        if (!lit) {
-            g.strokeStyle(Theme::line);
-            g.lineWidth(1);
-            g.stroke();
-        }
-        g.fillStyle(lit ? kInk : (hot ? Theme::text : Theme::textMuted));
-        if (buttonCode[k] == cStep) {
-            // A small arrowhead, back or on.
-            const double cx = x + w * 0.5, cy = y + h * 0.5, d = buttonValue[k];
-            g.beginPath();
-            g.moveTo(cx + 3.5 * d, cy);
-            g.lineTo(cx - 2.5 * d, cy - 4.5);
-            g.lineTo(cx - 2.5 * d, cy + 4.5);
-            g.closePath();
-            g.fill();
-            return;
-        }
-        g.boldFont(buttonCode[k] == cSound ? 8.5 : 9);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
-        fillButton(g, buttonCode[k], buttonValue[k], x + w * 0.5, y + h * 0.5 + 0.5);
-    }
-
-    void drawLevel(Canvas& g, double x, double y, double w, double left, double right) {
-        for (int c = 0; c < 2; ++c) {
-            const double db = c == 0 ? left : right;
-            const double y0 = y + c * 6;
-            g.fillStyle(kInk);
-            g.beginPath();
-            g.roundRect(x, y0, w, 4, 2);
-            g.fill();
-            const double t = clamp((db + 60.0) / 60.0, 0.0, 1.0);
-            if (t > 0.0) {
-                g.linearGradient(x, 0, x + w, 0, kMeterLow, db > -0.1 ? Theme::alert : kMeterHigh);
-                g.beginPath();
-                g.roundRect(x, y0, w * t, 4, 2);
-                g.fill();
-            }
-        }
-    }
-
-    // --- the mark and the header --------------------------------------------------------------
-
-    // A drumlin from above: a long, smooth hill, blunt where the ice came
-    // from and drawn out where it went, ringed by its contours; they light
-    // while pads sound.
-    void drawMark(Canvas& g, double x, double y) {
-        double lit = 0.0;
-        for (int p = 0; p < kPads; ++p) lit = max(lit, static_cast<double>(glow[p]));
-        for (int ring = 0; ring < 4; ++ring) {
-            const double s = 1.0 - ring * 0.22;
-            g.beginPath();
-            g.moveTo(x - 13 * s, y);
-            g.bezierCurveTo(x - 13 * s, y - 9 * s, x + 2 * s, y - 8 * s, x + 16 * s, y - 1 * s);
-            g.bezierCurveTo(x + 18 * s, y, x + 18 * s, y + 1 * s, x + 16 * s, y + 1.5 * s);
-            g.bezierCurveTo(x + 2 * s, y + 8 * s, x - 13 * s, y + 9 * s, x - 13 * s, y);
-            g.closePath();
-            if (ring == 0) {
-                g.linearGradient(x - 13, y - 9, x + 16, y + 9, 0x7F9160, 0x4E5A3A);
-                g.fill();
-            }
-            g.strokeStyle(lit > 0.001 && ring > 0 ? kLinen : (ring == 0 ? 0x3A4229 : kTurf));
-            g.globalAlpha(ring == 0 ? 1.0 : 0.55 + 0.4 * lit);
-            g.lineWidth(1);
-            g.stroke();
-            g.globalAlpha(1.0);
-        }
-    }
-
-    void drawHeader(Canvas& g) {
-        drawMark(g, 36, 38);
-        g.fillStyle(Theme::text);
-        g.serifFont(25);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
-        g.fillText("Drumlin", 64, 45);
-        const double x = 72 + g.measureText("Drumlin");
-        g.fillStyle(Theme::textMuted);
-        g.serifItalicFont(13);
-        g.fillText("realistic drums, synthesized, on General MIDI's drum keys", x, 45);
-        // The voices playing, then the main output's level, well apart.
-        label(g, "VOICES", 876, 26, TextAlign::Left);
-        g.fillStyle(Theme::text);
-        g.monoFont(13);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(format("%d / %d", soundingNow.get(), kVoices), 876, 43);
-        label(g, "MAIN", 984, 26, TextAlign::Left);
-        drawLevel(g, 984, 37, 164, outLeft.get(), outRight.get());
-    }
-
-    // --- the pads -----------------------------------------------------------------------------
-
-    void drawPad(Canvas& g, int p) {
-        const double x = cellX(p), y = cellY(p);
-        const bool sel = p == selected;
-        const bool hot = p == hotPad || (dragging == 3 && playedPad == p);
-        const double lit = glow[p];
-        g.linearGradient(0, y, 0, y + cellH, hot ? 0x3A2F27 : Theme::raised, kInk);
-        g.beginPath();
-        g.roundRect(x, y, cellW, cellH, 7);
-        g.fill();
-        if (lit > 0.001) {
-            g.fillStyle(kTurf);
-            g.globalAlpha(0.10 + 0.30 * lit);
-            g.beginPath();
-            g.roundRect(x, y, cellW, cellH, 7);
-            g.fill();
-            g.globalAlpha(1.0);
-        }
-        g.strokeStyle(sel ? kTurf : Theme::line);
-        g.lineWidth(sel ? 1.6 : 1.0);
-        g.beginPath();
-        g.roundRect(x + 0.5, y + 0.5, cellW - 1, cellH - 1, 7);
-        g.stroke();
-        // Its number and key; its group and output; its sound and machine.
-        g.fillStyle(sel ? kTurf : Theme::text);
-        g.boldFont(10);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(format("%d", p + 1), x + 8, y + 12);
-        g.fillStyle(Theme::textFaint);
-        g.monoFont(8.5);
-        g.fillText(format("%d", padChoice(p, cKey)), x + 26, y + 12);
-        fillNote(g, padChoice(p, cKey), x + 46, y + 12);
-        g.textAlign(TextAlign::Right);
-        g.boldFont(8);
-        const int choke = padChoice(p, cChoke), out = padChoice(p, cOutput);
-        g.fillStyle(kSeaGlass);
-        if (out > 0) g.fillText(format("OUT %d", out), x + cellW - 8, y + 12);
-        if (choke > 0) g.fillText(format("CHOKE %d", choke), x + cellW - 8, y + 24);
-        const int sound = padChoice(p, cSound);
-        shape(p);
-        drawShape(g, p, x + 8, y + cellH * 0.5 + 4, cellW - 16, cellH * 0.5 - 30,
-                  lit > 0.001 ? kLinen : kitColour(kitOf(sound)), lit > 0.001 ? 0.95 : 0.7);
-        g.fillStyle(Theme::text);
-        g.boldFont(9);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        fillSound(g, sound, x + 8, y + cellH - 22);
-        g.fillStyle(Theme::textFaint);
-        g.monoFont(8);
-        fillKit(g, kitOf(sound), x + 8, y + cellH - 10);
-        const double tune = padValue(p, cTune);
-        g.textAlign(TextAlign::Right);
-        if (tune != 0) g.fillText(format("%+g st", tune), x + cellW - 8, y + cellH - 10);
-    }
-
-    void drawPadsPanel(Canvas& g) {
-        panel(g, padsX, padsY, padsW, padsH);
-        heading(g, "Pads", padsX + 18, padsY + 25);
-        aside(g, "each on its own note; press to play, higher is harder", padsX + padsW - 18,
-              padsY + 25, TextAlign::Right);
-        for (int p = 0; p < kPads; ++p) drawPad(g, p);
-    }
-
-    // --- the selected pad ---------------------------------------------------------------------
-
-    void drawWave(Canvas& g) {
-        well(g, wavX, wavY, wavW, wavH);
-        const double inX = wavX + 10, inW = wavW - 20;
-        shape(selected);
-        // A ruler: every 10 ms, or 100 ms for a long sound.
-        const double ms = shapeMs[selected];
-        const double tick = ms > 400.0 ? 100.0 : ms > 80.0 ? 20.0 : 5.0;
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        for (double t = tick; t < ms; t += tick) {
-            const double px = inX + inW * t / ms;
-            g.beginPath();
-            g.moveTo(px, wavY + wavH - 18);
-            g.lineTo(px, wavY + wavH - 12);
-            g.stroke();
-        }
-        drawShape(g, selected, inX, wavY + (wavH - 16) * 0.5 + 2, inW, (wavH - 30) * 0.5,
-                  glow[selected] > 0.001 ? kLinen : kitColour(kitOf(choiceOf(cSound))), 0.9);
-        g.fillStyle(Theme::textFaint);
-        g.monoFont(9);
-        g.textAlign(TextAlign::Right);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(format("%.0f ms", ms), wavX + wavW - 10, wavY + wavH - 9);
-        g.textAlign(TextAlign::Left);
-        g.fillText(format("%g ms a tick", tick), wavX + 10, wavY + wavH - 9);
-    }
-
-    void drawSelectedPanel(Canvas& g) {
-        panel(g, selX, selY, selW, selH);
-        g.fillStyle(Theme::text);
-        g.serifFont(15);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(format("Pad %d", selected + 1), selX + 18, selY + 25);
-        g.fillStyle(Theme::textMuted);
-        g.monoFont(11);
-        fillNote(g, padChoice(selected, cKey), selX + 82, selY + 25);
-        g.fillStyle(Theme::text);
-        g.serifItalicFont(13);
-        padText(g, selected, cSound, selX + 130, selY + 25);
-        aside(g, "as it plays: tune and decay included", selX + selW - 18, selY + 25,
-              TextAlign::Right);
-        label(g, "SOUND", selX + 18, kitY + 12, TextAlign::Left);
-        drawWave(g);
-        label(g, "PLAYS", selX + 18, dialsY - 46, TextAlign::Left);
-        label(g, "CHOKE", selX + 18, chokeY + 11, TextAlign::Left);
-        label(g, "OUTPUT", selX + 18, outY + 11, TextAlign::Left);
-        if (choiceOf(cOutput) > 0)
-            aside(g, "out of the main mix", rowX + 342, outY + 11, TextAlign::Left);
-        if (choiceOf(cChoke) > 0)
-            aside(g, "cuts its group, itself too", rowX + 342, chokeY + 11, TextAlign::Left);
-        aside(g, "Decay at 100 % rings as the recording did; a classic hi-hat's is its VCA",
-              selX + selW * 0.5, selY + selH - 34, TextAlign::Center);
-        aside(g, "Vary makes each hit a little different, as a real drum's are", selX + selW * 0.5,
-              selY + selH - 17, TextAlign::Center);
-    }
-
-    void drawBar(Canvas& g) {
-        panel(g, padsX, barY, kW - 32, barH);
-        aside(g, "settings for every pad; a pad's own are above", kW - 34, barY + barH * 0.5,
-              TextAlign::Right);
-    }
-
-    void draw(Canvas& g) {
-        place();
-        g.linearGradient(0, 0, 0, kH, Theme::ground, kGroundBottom);
-        g.fillRect(0, 0, kW, kH);
-        drawHeader(g);
-        drawPadsPanel(g);
-        drawSelectedPanel(g);
-        drawBar(g);
-        for (int k = 0; k < buttons; ++k) drawButton(g, k);
-        for (int k = 0; k < dials; ++k) drawDial(g, k);
-    }
-
-    // --- the pointer --------------------------------------------------------------------------
-
-    void pointer(const Pointer& p) {
-        place();
-        const PointerAction a = p.action();
-        const double fine = p.shift() ? 0.2 : 1.0;
-        if (a == PointerAction::Leave) {
-            hotDial = -1;
-            hotButton = -1;
-            hotPad = -1;
-            return;
-        }
-        if (a == PointerAction::Move) {
-            hotDial = dialAt(p.x(), p.y());
-            hotButton = buttonAt(p.x(), p.y());
-            hotPad = padAt(p.x(), p.y());
-            return;
-        }
-        if (a == PointerAction::Press) {
-            pressed(p);
-            return;
-        }
-        if (a == PointerAction::Drag) {
-            if (dragging == 1) {
-                dialPos = clamp(dialPos - p.dy() * fine / 200.0, 0.0, 1.0);
-                editParam(dialCode[dragDial], 1, dialPos);
-            }
-            return;
-        }
-        if (a == PointerAction::Release) {
-            if (dragging == 3) playNote(playedKey, 0.0, false);
-            dragging = 0;
-            playedKey = -1;
-            playedPad = -1;
-            hotDial = dialAt(p.x(), p.y());
-            hotPad = padAt(p.x(), p.y());
-            return;
-        }
-        if (a == PointerAction::Wheel) {
-            const int k = dialAt(p.x(), p.y());
-            if (k >= 0) {
-                const int code = dialCode[k];
-                editParam(code, 1, clamp(readParam(code, 0) + p.wheel() * 0.02 * fine, 0.0, 1.0));
-            }
-        }
-    }
-
-    void pressed(const Pointer& p) {
-        const double x = p.x(), y = p.y();
-        const int k = dialAt(x, y);
-        if (k >= 0) {
-            if (p.doubleClick()) {
-                editParam(dialCode[k], 2, 0.0);
-                return;
-            }
-            dragging = 1;
-            dragDial = k;
-            dialPos = readParam(dialCode[k], 0);
-            return;
-        }
-        const int b = buttonAt(x, y);
-        if (b >= 0) {
-            editParam(buttonCode[b], 0, buttonValue[b]);
-            return;
-        }
-        const int pad = padAt(x, y);
-        if (pad >= 0) {
-            selected = pad;
-            const double up = 1.0 - clamp((y - cellY(pad)) / cellH, 0.0, 1.0);
-            playedKey = padChoice(pad, cKey);
-            playedPad = pad;
-            playNote(playedKey, 0.35 + 0.65 * up, true);
-            dragging = 3;
-        }
-    }
-
-    // --- Factory kits ---------------------------------------------------------------------
-    //
-    // Each sets what differs from the default kit (Classic Kit). Pads keep their
-    // keys: a kit changes sounds, never the map.
+    // --- Factory patches ------------------------------------------------------------------
 
     void factoryPatches(Patches& p) {
-        p.add("Classic Kit");
-        // Short and dry: the kick and snare cut tight, the hats at the
-        // machine's shortest decay, the toms clipped.
-        p.add("Classic Tight")
-            .set(p1Decay, 60)
-            .set(p3Decay, 55)
-            .set(p4Decay, 60)
-            .set(p5Decay, 50)
-            .set(p6Decay, 32)
-            .set(p7Decay, 50)
-            .set(p8Decay, 50)
-            .set(p9Decay, 50)
-            .set(p11Decay, 50)
-            .set(p14Decay, 60)
-            .set(p15Decay, 60);
-        // Slow and low: everything tuned down, the hats at a long decay.
-        p.add("Classic Low")
-            .set(p1Tune, -3)
-            .set(p2Tune, -4)
-            .set(p3Tune, -4)
-            .set(p4Tune, -3)
-            .set(p5Tune, -9)
-            .set(p6Tune, -5)
-            .set(p6Decay, 190)
-            .set(p7Tune, -6)
-            .set(p8Tune, -5)
-            .set(p9Tune, -3)
-            .set(p11Tune, 0)
-            .set(p13Tune, -4)
-            .set(p14Tune, -5)
-            .set(p15Tune, -6)
-            .set(p16Tune, -4);
-        // High and bright: the machine's knobs turned up.
-        p.add("Classic High")
-            .set(p1Tune, 3)
-            .set(p2Tune, 5)
-            .set(p3Tune, 5)
-            .set(p4Tune, 4)
-            .set(p5Tune, -1)
-            .set(p6Tune, 7)
-            .set(p7Tune, 2)
-            .set(p8Tune, 7)
-            .set(p9Tune, 5)
-            .set(p11Tune, 8)
-            .set(p13Tune, 5)
-            .set(p14Tune, 6)
-            .set(p15Tune, 6)
-            .set(p16Tune, 4);
-        // Every hit the recording's, note for note: Vary at 0 on every pad.
-        p.add("Classic Exact")
-            .set(p1Vary, 0)
-            .set(p2Vary, 0)
-            .set(p3Vary, 0)
-            .set(p4Vary, 0)
-            .set(p5Vary, 0)
-            .set(p6Vary, 0)
-            .set(p7Vary, 0)
-            .set(p8Vary, 0)
-            .set(p9Vary, 0)
-            .set(p10Vary, 0)
-            .set(p11Vary, 0)
-            .set(p12Vary, 0)
-            .set(p13Vary, 0)
-            .set(p14Vary, 0)
-            .set(p15Vary, 0)
-            .set(p16Vary, 0);
-        // The hand percussion forward: congas on the toms' keys, the
-        // cowbell, tambourine and cabasa up, the kick and snare softer.
-        p.add("Classic Percussion")
-            .set(p1Level, -4)
-            .set(p3Level, -5)
-            .set(p5Sound, "classic_conga")
-            .set(p5Tune, -6)
-            .set(p7Sound, "classic_conga")
-            .set(p7Tune, -3)
-            .set(p9Sound, "classic_conga")
-            .set(p9Tune, 0)
-            .set(p11Sound, "classic_conga")
-            .set(p11Tune, 3)
-            .set(p13Level, 0)
-            .set(p14Level, -1)
-            .set(p16Level, 0);
-        // Each kind of drum on an output of its own, for mixing the kit on
-        // separate tracks: kick; snare and rim; clap; toms; hats; cymbals;
-        // tambourine and cabasa; cowbell and conga.
-        p.add("Classic Separate Outs")
-            .set(p1Output, "out1")
-            .set(p2Output, "out2")
-            .set(p3Output, "out2")
-            .set(p4Output, "out3")
-            .set(p5Output, "out4")
-            .set(p6Output, "out5")
-            .set(p7Output, "out4")
-            .set(p8Output, "out5")
-            .set(p9Output, "out4")
-            .set(p10Output, "out6")
-            .set(p11Output, "out4")
-            .set(p12Output, "out6")
-            .set(p13Output, "out7")
-            .set(p14Output, "out8")
-            .set(p15Output, "out8")
-            .set(p16Output, "out7");
-        // The studio sounds wherever the studio kit has the drum: the classic
-        // cymbals, tambourine and cabasa stay, the block on the conga's key.
-        p.add("Studio Kit")
-            .set(p1Sound, "studio_kick")
-            .set(p2Sound, "studio_cross_stick")
-            .set(p3Sound, "studio_snare")
-            .set(p4Sound, "studio_clap")
-            .set(p5Sound, "studio_tom")
-            .set(p6Sound, "studio_closed_hat")
-            .set(p7Sound, "studio_tom")
-            .set(p8Sound, "studio_open_hat")
-            .set(p9Sound, "studio_tom")
-            .set(p11Sound, "studio_tom")
-            .set(p14Sound, "studio_open_cowbell")
-            .set(p15Sound, "studio_block");
-        // The studio kit's percussion: its four cowbells on the toms' keys,
-        // the block, the two ducks and the explosion on the top row.
-        p.add("Studio Percussion")
-            .set(p1Sound, "studio_kick")
-            .set(p2Sound, "studio_cross_stick")
-            .set(p3Sound, "studio_snare")
-            .set(p4Sound, "studio_clap")
-            .set(p5Sound, "studio_muted_cowbell")
-            .set(p5Tune, 0)
-            .set(p6Sound, "studio_closed_hat")
-            .set(p7Sound, "studio_cowbell")
-            .set(p7Tune, 0)
-            .set(p8Sound, "studio_open_hat")
-            .set(p9Sound, "studio_dark_cowbell")
-            .set(p9Tune, 0)
-            .set(p11Sound, "studio_open_cowbell")
-            .set(p11Tune, 0)
-            .set(p13Sound, "studio_block")
-            .set(p14Sound, "studio_short_duck")
-            .set(p15Sound, "studio_long_duck")
-            .set(p16Sound, "studio_explosion");
+        p.add("Studio Stave Kit").route("modwheel>hat_half_open", 55);
+        p.add("Dry Close Booth")
+            .set(space, "booth")
+            .set(spaceMix, 60)
+            .set(width, 70)
+            .set(tomsDecay, 80)
+            .set(crashDecay, 85)
+            .route("modwheel>hat_half_open", 55);
+        p.add("Tight Funk Kit")
+            .set(kickDecay, 60)
+            .set(kickBeater, 75)
+            .set(snareTune, 2)
+            .set(snareWireTension, 75)
+            .set(snareDecay, 70)
+            .set(hatTightness, 80)
+            .set(hatDecay, 80)
+            .set(tomsTune, 2)
+            .set(punch, 35)
+            .route("modwheel>hat_half_open", 55);
+        p.add("Open Live Room")
+            .set(space, "live_room")
+            .set(spaceMix, 110)
+            .set(tomsDecay, 125)
+            .set(kickDecay, 120)
+            .set(sympathetic, 140)
+            .route("modwheel>hat_half_open", 55);
+        p.add("Wires Off Tribal")
+            .set(snareWires, 0)
+            .set(snare2Wires, 0)
+            .set(tomsTune, -2)
+            .set(tomsBend, 150)
+            .set(tomsDecay, 130)
+            .set(stick, 30)
+            .set(space, "live_room")
+            .route("modwheel>hat_half_open", 55);
+        p.add("Soft Jazz Kit")
+            .set(stick, 30)
+            .set(kickBeater, 20)
+            .set(kickTune, 4)
+            .set(kickDecay, 140)
+            .set(snareTune, 1)
+            .set(snareWireTension, 30)
+            .set(rideWash, 140)
+            .set(dynamics, 140)
+            .set(tone, -1.5)
+            .route("modwheel>hat_half_open", 55);
+        p.add("Heavy Rock Punch")
+            .set(kickBeater, 90)
+            .set(kickTune, -1)
+            .set(snareTune, -2)
+            .set(snareDecay, 120)
+            .set(crashBloom, 140)
+            .set(crashLevel, 2)
+            .set(dynamics, 70)
+            .set(punch, 60)
+            .set(glue, 45)
+            .set(tone, 1.5)
+            .route("modwheel>hat_half_open", 55);
+        p.add("Deep Vintage Thud")
+            .set(kickTune, -3)
+            .set(kickBeater, 15)
+            .set(kickDecay, 70)
+            .set(snareTune, -3)
+            .set(snareWires, 70)
+            .set(tomsTune, -3)
+            .set(tomsDecay, 70)
+            .set(hatTune, -2)
+            .set(tone, -3)
+            .set(glue, 30)
+            .route("modwheel>hat_half_open", 55);
+        p.add("Low-Tuned Ballad Hall")
+            .set(space, "hall")
+            .set(spaceMix, 80)
+            .set(snareTune, -4)
+            .set(snareDecay, 130)
+            .set(tomsTune, -4)
+            .set(tomsDecay, 140)
+            .set(crashDecay, 130)
+            .set(humanize, 120)
+            .route("modwheel>hat_half_open", 55);
+        p.add("Separate Outs")
+            .set(kickOutput, "out1")
+            .set(snareOutput, "out2")
+            .set(tomsOutput, "out3")
+            .set(hatOutput, "out4")
+            .set(rideOutput, "out5")
+            .set(crashOutput, "out6")
+            .set(percOutput, "out7")
+            .set(spaceMix, 100)
+            .route("modwheel>hat_half_open", 55);
     }
 };

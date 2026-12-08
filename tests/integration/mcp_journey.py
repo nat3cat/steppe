@@ -216,6 +216,11 @@ def modulate(j):
     duck = j.exec("modulate", {"target": {"track": "tr_2", "param": "volume"},
                                "source": "follower", "from": "tr_1", "depth": -24},
                   "Duck the bass from the drums.")
+    # An acoustic kit plays well under full scale, and its hi-hat sounds between
+    # the kicks: turned up and slower to rise, the follower answers the kicks.
+    j.exec("module.set", {"module": duck["module"],
+                          "params": {"gain": 24, "attack": 50, "release": 80}},
+           "Turn the follower up, and let the short hi-hat strokes pass under it.")
     rand = j.exec("modulate", {"target": {"route": "sd_1", "param": "volume"},
                                "source": "random", "depth": -12},
                   "A random source on the keys' send to the reverb.")
@@ -236,29 +241,30 @@ def modulate(j):
     assert row["fed_by"] == [] and row["inert"] == "source", row
     j.exec("modulation.remove", {"modulation": unfed["modulation"]}, "Take it out again.")
 
-    # Drumlin's parameters are not modulatable, but its tune is automatable and
+    # Drumlin's kick tune is not modulatable, but it is automatable and
     # continuous: a route reaches it through its envelope (ADR-0096 M4), which
     # modulate adds first, in the same undo step.
-    tune = j.exec("modulate", {"target": {"fx": "fx_1", "param": "pad1.tune"},
-                               "source": "lfo"}, "Drumlin's tune, through its envelope.")
+    tune = j.exec("modulate", {"target": {"fx": "fx_1", "param": "kick_tune"},
+                               "source": "lfo"}, "Drumlin's kick tune, through its envelope.")
     row = next(m for m in j.exec("modulation.list")["modulations"]
                if m["modulation"] == tune["modulation"])
     assert "inert" not in row, row
     envelopes = j.exec("env.list")["envelopes"]
-    assert any(e["target"] == "fx_1" and e["param"] == "pad1.tune" and e["active"]
+    assert any(e["target"] == "fx_1" and e["param"] == "kick_tune" and e["active"]
                for e in envelopes), envelopes
     j.undo()
     assert tune["modulation"] not in [m["modulation"]
                                       for m in j.exec("modulation.list")["modulations"]]
 
     # Refusals, each with a code, a path and a hint.
-    error = j.refused("modulate", {"target": {"fx": "fx_1", "param": "kick_level"},
+    error = j.refused("modulate", {"target": {"fx": "fx_1", "param": "kick_pitch"},
                                    "source": "lfo"}, "modulation.target",
                       "A name Drumlin does not have: its hint says what an envelope reaches, "
                       "counted, not named.")
-    # The next step without a wall of names: Drumlin has 97 parameters.
+    # The next step without a wall of names: Drumlin has 61 parameters, and
+    # the hint names the one that is modulatable by itself.
     assert "envelope" in error["hint"] and "fx.describe" in error["hint"], error
-    assert "pad1" not in error["hint"] and len(error["hint"]) < 200, error
+    assert "kick_tune" not in error["hint"] and len(error["hint"]) < 260, error
     error = j.refused("modulate", {"target": {"fx": "fx_4", "param": "nope"}, "source": "lfo"},
                       "modulation.target", "A name Gain does not have: its hint lists "
                       "what it takes.")
