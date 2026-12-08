@@ -12,7 +12,8 @@ this file's `score`, in C++. Needs numpy only (no scipy, no ffmpeg).
   analyze.py file <wav>                       one file's measures, as JSON
   analyze.py curves <measurements.json> [--out synthesis_curves.json]
   analyze.py compare <ref.json> <render.json> side-by-side per layer
-  analyze.py score <ref.wav> <render.wav>     the nine-part fit score of one pair
+  analyze.py score <ref.wav> <render.wav> [--longest S]
+                                              the fit score of one pair, part by part
   analyze.py summary <measurements.json>      the tables, as text
 
 File names: <articulation>[_OH]_<layer>_<n>.wav, layer one of PP P MP F FF Ghost
@@ -855,6 +856,8 @@ def measure_file(path, art=None, layer=None, rr=0):
 
 RING_SPANS = [(0.005, 0.06), (0.06, 0.25), (0.25, 1.5), (1.5, 6.0)]
 RING_SLACK = 10.0
+RANK_SLACK = 6.0  # the ring's slack by rank (the fitter's `ring rank`)
+TAIL_FROM, TAIL_SIZE, TAIL_HOP, TAIL_FLOOR_DB = 2.0, 4096, 2048, 40.0
 
 
 def frames_of(x, start, size, hop, count):
@@ -902,6 +905,40 @@ def prominence(fine, points, sr):
     a = np.maximum(0, (k / 1.12).astype(int) - lo)
     b = np.minimum(n, (k * 1.12).astype(int) - lo + 1)
     return fine - (c[b] - c[a]) / np.maximum(1, b - a)
+
+
+def thirds(points, n, sr):
+    """The fine bins' third octaves from 150 Hz, none under eight bins: their edges."""
+    lo, edges, hz = int(150.0 * points / sr), [0], 150.0 * 2.0 ** (1 / 3.0)
+    while True:
+        e = int(hz * points / sr) - lo
+        if e >= n:
+            break
+        if e > edges[-1] + 7:
+            edges.append(e)
+        hz *= 2.0 ** (1 / 3.0)
+    return edges + [n]
+
+
+def ranked(prom, edges):
+    """Prominences sorted within each third octave, the most first."""
+    out = prom.copy()
+    for a, b in zip(edges[:-1], edges[1:]):
+        out[a:b] = np.sort(prom[a:b])[::-1]
+    return out
+
+
+def texture_of(pa, pb, points, sr):
+    """How far two spectra's prominences lie apart rank by rank in each third octave from
+    500 Hz to 12 kHz: the RMS over the thirds of each one's mean difference (dB). Noise through
+    a band spreads 2 to 3 dB and a ride's partials 9 to 13, wherever the partials are."""
+    lo, edges = int(150.0 * points / sr), thirds(points, len(pa), sr)
+    ra, rb, d = ranked(pa, edges), ranked(pb, edges), []
+    for a, b in zip(edges[:-1], edges[1:]):
+        if (lo + a) * sr / points < 500.0 or (lo + b) * sr / points > 12000.0:
+            continue
+        d.append(float(np.mean(np.abs(ra[a:b] - rb[a:b]))))
+    return math.sqrt(float(np.mean(np.square(d)))) if d else 0.0
 
 
 def map_distance(a, b, top, floor_db, weight=None):
@@ -979,7 +1016,7 @@ def score_pair(xa, xb, sr, wave_ms=20.0, before=0.01, longest=2.0):
     f0, f1 = at + int(0.005 * sr), at + after
     fa, fb = fine_spectrum(a, sr, f0, f1), fine_spectrum(b, sr, f0 + shift, f1 + shift)
     out["fine"] = math.sqrt(map_distance(fa, fb, fa.max(), 60.0))
-    ring = 0.0
+    ring, textures = 0.0, []
     for s, e in RING_SPANS:
         s0, s1 = at + int(s * sr), min(at + min(len(a) - at, int(6.0 * sr)), at + int(e * sr))
         if s1 - s0 < 512:
@@ -993,7 +1030,19 @@ def score_pair(xa, xb, sr, wave_ms=20.0, before=0.01, longest=2.0):
         over = pb - np.maximum(pa, 0.0) - RING_SLACK
         over = np.where((rb >= ra.max() - 50.0) & (over > 0), over, 0.0)
         ring = max(ring, math.sqrt(float(np.sum(over ** 2)) / 8.0))
+        if pts == 8192 and s >= 0.25:
+            textures.append(texture_of(pa, pb, pts, sr))
     out["ring"] = ring
+    # Two parts for a plate's ring, outside the total: the texture of the two late spans, and
+    # the tail's band levels from 2 s after the hit (when the window reaches that far).
+    out["texture"] = math.sqrt(float(np.mean(np.square(textures)))) if textures else 0.0
+    tail_frames = max(0, (after - int(TAIL_FROM * sr) - TAIL_SIZE // 2) // TAIL_HOP)
+    out["tail"] = 0.0
+    if tail_frames > 0:
+        tail_bands = make_bands(sr, TAIL_SIZE, 250.0, 16000.0, 12)
+        ta = energy_map(a, at + int(TAIL_FROM * sr), tail_frames, TAIL_SIZE, TAIL_HOP, tail_bands)
+        tb = energy_map(b, at + int(TAIL_FROM * sr) + shift, tail_frames, TAIL_SIZE, TAIL_HOP, tail_bands)
+        out["tail"] = math.sqrt(map_distance(ta, tb, ta.max(), TAIL_FLOOR_DB))
     w = int(0.005 * sr)
     count = min(after, int(0.06 * sr)) // w
 
@@ -1038,11 +1087,13 @@ def ring_prominences(x, sr, points_cap=None):
     return out
 
 
-def ring_multi_floor(xs, sr):
+def ring_multi_floor(xs, sr, rank_slack=None):
     """The ring of each hit against all the layer's other hits together: a narrow peak counts
     only where it stands further out than in ANY of the others (their prominence's maximum per
     bin, widened a bin either side). A cymbal's real partials differ from hit to hit, so one
-    hit against one other rings (5 to 19); against the set it does not."""
+    hit against one other rings (5 to 19); against the set it does not. With `rank_slack` (the
+    fitter's `ring rank`) a peak is also allowed where it stands out no further than the
+    others' peaks of the same rank in its third octave, by more than that slack."""
     first = [ring_prominences(x, sr) for x in xs]
     cap = [min((h[k][0] for h in first if h[k] is not None), default=0)
            if all(h[k] is not None for h in first) else 0 for k in range(len(RING_SPANS))]
@@ -1059,7 +1110,15 @@ def ring_multi_floor(xs, sr):
             ref = np.max([o[2] for o in others], axis=0)
             ref = np.maximum(ref, np.maximum(np.roll(ref, 1), np.roll(ref, -1)))
             top = max(float(o[1].max()) for o in others)
-            over = h[k][2] - np.maximum(ref, 0.0) - RING_SLACK
+            allow = np.maximum(ref, 0.0) + RING_SLACK
+            if rank_slack is not None:
+                prom, edges = h[k][2], thirds(h[k][0], len(h[k][2]), sr)
+                most = np.max([ranked(o[2], edges) for o in others], axis=0)
+                for a, b in zip(edges[:-1], edges[1:]):
+                    by_rank = np.empty(b - a)
+                    by_rank[np.argsort(-prom[a:b], kind="stable")] = most[a:b]
+                    allow[a:b] = np.maximum(allow[a:b], np.maximum(by_rank, 0.0) + rank_slack)
+            over = h[k][2] - allow
             over = np.where((h[k][1] >= top - 50.0) & (over > 0), over, 0.0)
             worst = max(worst, math.sqrt(float(np.sum(over ** 2)) / 8.0))
         scores.append(worst)
@@ -1359,7 +1418,7 @@ def cmd_score(a):
     xb, sr2 = read_wav(a.render)
     if sr != sr2:
         sys.exit(f"rates differ: {sr} and {sr2}")
-    for k, v in score_pair(xa, xb, sr).items():
+    for k, v in score_pair(xa, xb, sr, longest=a.longest).items():
         print(f"{k:16s} {v:7.3f}")
 
 
@@ -2003,6 +2062,8 @@ def main():
     p = sub.add_parser("score")
     p.add_argument("ref")
     p.add_argument("render")
+    p.add_argument("--longest", type=float, default=2.0,
+                   help="seconds compared after the hit (the spec's window; 7 for a plate's piece)")
     p.set_defaults(fn=cmd_score)
     p = sub.add_parser("compare")
     p.add_argument("ref")

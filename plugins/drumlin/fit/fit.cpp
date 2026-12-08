@@ -170,6 +170,19 @@ Field fieldOf(E::Kit& k, const std::string& name) {
             if (f == "shimmerHz") return {&m.shimmerHz, nullptr};
             if (f == "chokeMs") return {&m.chokeMs, nullptr};
             if (f == "grab") return {&m.grab, nullptr};
+            if (f == "plateMs") return {&m.plateMs, nullptr};
+            if (f == "plateStiff") return {&m.plateStiff, nullptr};
+            if (f == "plateLowMs") return {&m.plateLowMs, nullptr};
+            if (f == "plateMidMs") return {&m.plateMidMs, nullptr};
+            if (f == "plateHighMs") return {&m.plateHighMs, nullptr};
+            if (f == "plateAirMs") return {&m.plateAirMs, nullptr};
+            if (f == "plateUneven") return {&m.plateUneven, nullptr};
+            if (f == "plateDriveMs") return {&m.plateDriveMs, nullptr};
+            if (f == "plateIldLow") return {&m.plateIldLow, nullptr};
+            if (f == "plateIldHigh") return {&m.plateIldHigh, nullptr};
+            if (f == "plateCommon") return {&m.plateCommon, nullptr};
+            if (f == "plateWander") return {&m.plateWander, nullptr};
+            if (f == "plateWanderHz") return {&m.plateWanderHz, nullptr};
             if ((b = indexed(f, "ildFast")) >= 0 && b < E::kParts) return {&m.ildFast[b], nullptr};
             if ((b = indexed(f, "ildSlow")) >= 0 && b < E::kParts) return {&m.ildSlow[b], nullptr};
             if ((b = indexed(f, "common")) >= 0 && b < E::kParts) return {&m.common[b], nullptr};
@@ -185,6 +198,7 @@ Field fieldOf(E::Kit& k, const std::string& name) {
             if (g == "side") return {&m.side[b], nullptr};
             if (g == "glide") return {&m.glide[b], nullptr};
             if (g == "early") return {&m.early[b], nullptr};
+            if (g == "turn") return {&m.turn[b], nullptr};
         }
         if ((b = indexed(f, "band")) >= 0 && b < E::kBands) {
             if (g == "hz") return {&m.bandHz[b], nullptr};
@@ -219,6 +233,10 @@ Field fieldOf(E::Kit& k, const std::string& name) {
         if (g == "dampMs") return {&l.dampMs, nullptr};
         if (g == "thump") return {&l.thump, nullptr};
         if (g == "thumpMs") return {&l.thumpMs, nullptr};
+        if (g == "strike") return {&l.strike, nullptr};
+        if (g == "place") return {&l.place, nullptr};
+        if ((c = indexed(g, "bloomRing")) >= 0 && c < E::kParts) return {&l.bloomRing[c], nullptr};
+        if ((c = indexed(g, "ring")) >= 0 && c < E::kBands) return {&l.ring[c], nullptr};
         if ((c = indexed(g, "bloomFast")) >= 0 && c < E::kParts) return {&l.bloomFast[c], nullptr};
         if ((c = indexed(g, "bloomSlow")) >= 0 && c < E::kParts) return {&l.bloomSlow[c], nullptr};
         if ((c = indexed(g, "mode")) >= 0 && c < E::kModes) return {&l.mode[c], nullptr};
@@ -306,9 +324,16 @@ void modelNames(const E::Kit& k, int o, std::vector<std::string>& out) {
     for (int g = 0; g < E::kParts; ++g)
         for (const char* f : {"ildFast", "ildSlow", "common", "choke"})
             out.push_back(pre + numbered(f, g));
+    if (E::plateOf(o) >= 0)
+        for (const char* f : {"plateMs", "plateStiff", "plateLowMs", "plateMidMs", "plateHighMs",
+                              "plateAirMs", "plateUneven", "plateDriveMs", "plateIldLow",
+                              "plateIldHigh", "plateCommon", "plateWander", "plateWanderHz"})
+            out.push_back(pre + f);
     for (int j = 0; j < m.modes; ++j)
         for (const char* f : {"hz", "ms", "phase", "wire", "side", "glide", "early"})
             out.push_back(pre + numbered("mode", j, ".") + f);
+    if (E::plateOf(o) >= 0)
+        for (int j = 0; j < m.modes; ++j) out.push_back(pre + numbered("mode", j, ".") + "turn");
     for (int b = 0; b < m.bands; ++b)
         for (const char* f : {"part", "hz", "q", "fastMs", "slowMs"})
             out.push_back(pre + numbered("band", b, ".") + f);
@@ -341,6 +366,12 @@ void recipeNames(const E::Kit& k, int i, std::vector<std::string>& out) {
         for (int b = 0; b < m.bands; ++b) {
             out.push_back(lp + numbered("fast", b));
             out.push_back(lp + numbered("slow", b));
+        }
+        if (E::plateOf(r.object) >= 0) {
+            out.push_back(lp + "strike");
+            out.push_back(lp + "place");
+            for (int g = 0; g < E::kParts; ++g) out.push_back(lp + numbered("bloomRing", g));
+            for (int b = 0; b < m.bands; ++b) out.push_back(lp + numbered("ring", b));
         }
     }
 }
@@ -399,6 +430,10 @@ struct Target {
     std::vector<Sound> hits;
 };
 
+// The ring's slack by rank (dB): what a recording left out of its own set
+// stays under.
+constexpr double kRankSlack = 6.0;
+
 struct Spec {
     std::string path;
     E::Kit kit;
@@ -409,8 +444,10 @@ struct Spec {
     // The score's parts: the six that average, the ring, the velocity curves.
     double wHit = 1.0, wBody = 1.0, wLevel = 1.0, wFine = 1.0, wCrest = 1.0, wStereo = 1.0;
     double wRing = 1.0, wVelocity = 0.5, wWave = 0.0, wTone = 0.0;
-    double before = 0.010;  // seconds compared before the hit
-    double longest = 2.0;   // ... and after it, at most
+    double wTexture = 0.0, wTail = 0.0;  // ... and two more that average, for a plate's ring
+    double rankSlack = -1.0;  // the ring's rule by rank, when not negative: its slack (dB)
+    double before = 0.010;    // seconds compared before the hit
+    double longest = 2.0;     // ... and after it, at most
 };
 
 std::string trim(const std::string& s) {
@@ -448,8 +485,12 @@ std::vector<std::string> specNames(const Spec& spec) {
 // `*` matches any run of characters, and silent amounts stay silent);
 // `target <recipe> <layer> [open=<0..1>] [weight=<w>] <wav> [<wav> ...]` (a
 // `*` in a file's name takes every match); `weights hit body level fine crest
-// stereo ring velocity [wave [tone]]`; `window <before s> <longest s>`. `#` starts a
-// comment. Paths are relative to the spec's folder unless absolute.
+// stereo ring velocity [wave [tone]]`; `window <before s> <longest s>`;
+// `texture <weight>` and `tail <weight>` (two more parts that average, for a
+// plate's ring); `ring rank [<slack dB>]` (the ring allows what stands out
+// as far as the recordings' peaks of the same rank in its third octave, not
+// only at the same bin) or `ring bin`. `#` starts a comment. Paths are
+// relative to the spec's folder unless absolute.
 Spec readSpec(const std::string& path, bool sounds) {
     Spec spec;
     spec.path = path;
@@ -525,8 +566,9 @@ Spec readSpec(const std::string& path, bool sounds) {
                 // An amount that is silent stays so.
                 const auto last = n.substr(n.rfind('.') + 1);
                 const bool amount =
-                    n[0] == 'r' && (last.rfind("mode", 0) == 0 || last.rfind("fast", 0) == 0 ||
-                                    last.rfind("slow", 0) == 0);
+                    n[0] == 'r' &&
+                    (last.rfind("mode", 0) == 0 || last.rfind("fast", 0) == 0 ||
+                     last.rfind("slow", 0) == 0 || last.rfind("ring", 0) == 0 || last == "strike");
                 if (amount && v < kSilent) continue;
                 Free fr;
                 fr.name = n;
@@ -576,6 +618,21 @@ Spec readSpec(const std::string& path, bool sounds) {
             if (!(words >> spec.wTone)) spec.wTone = 0.0;
         } else if (verb == "window") {
             words >> spec.before >> spec.longest;
+        } else if (verb == "texture") {
+            words >> spec.wTexture;
+        } else if (verb == "tail") {
+            words >> spec.wTail;
+        } else if (verb == "ring") {
+            std::string how;
+            double slack = 0.0;
+            words >> how;
+            if (how == "bin") {
+                spec.rankSlack = -1.0;
+            } else if (how == "rank") {
+                spec.rankSlack = words >> slack ? slack : kRankSlack;
+            } else {
+                fail("ring is `bin` or `rank [<slack dB>]`");
+            }
         } else {
             fail("unknown line");
         }
@@ -617,6 +674,8 @@ struct Context {
         instance.maxBlockSize = 4096;
         D::CurrentScope scope(&instance);
         E::sizeRoom(room, kRate);
+        // Every plate at its longest, as a fit moves their lengths.
+        E::sizePlates(*engine, *std::make_unique<E::Kit>(), kRate, true);
     }
 };
 
@@ -833,23 +892,109 @@ std::vector<double> prominence(const std::vector<double>& fine, int points) {
     return out;
 }
 
+// The fine bins' third octaves from 150 Hz, none under eight bins: where a
+// spectrum's texture is taken. The edges, the last one the bins' count.
+std::vector<int> thirds(int points, int n) {
+    const int lo = fineLow(points);
+    const double step = std::cbrt(2.0);
+    std::vector<int> edges{0};
+    for (double hz = 150.0 * step;; hz *= step) {
+        const int e = static_cast<int>(hz * points / kRate) - lo;
+        if (e >= n) break;
+        if (e > edges.back() + 7) edges.push_back(e);
+    }
+    edges.push_back(n);
+    return edges;
+}
+
+// A spectrum's prominences sorted within each third octave, the most first:
+// how far its peaks stand out and its gaps fall, wherever in the third they are.
+std::vector<double> ranked(const std::vector<double>& prom, const std::vector<int>& edges) {
+    std::vector<double> out = prom;
+    for (size_t k = 0; k + 1 < edges.size(); ++k)
+        std::sort(out.begin() + edges[k], out.begin() + edges[k + 1], std::greater<double>());
+    return out;
+}
+
+// One of the ring's spans, as the recordings have it.
+struct Span {
+    int from = 0, length = 0, points = 0;  // from the hit
+    double top = -300.0;
+    std::vector<double> prom;            // the recordings' most, each bin
+    std::vector<int> edges;              // its third octaves
+    std::vector<double> rank;            // the recordings' most, each rank of each third
+    bool textured = false;               // fine and late enough for the texture
+    int textureFrom = 0, textureTo = 0;  // ... which these thirds count in
+};
+
 // The ring: the render's narrow peaks (within 50 dB of the recordings'
 // loudest bin) standing out further than any of the recordings does at the
 // same bin, by more than kRingSlack dB (what a fixed noise seed's own random
 // peaks reach), as the RMS over the worst handful: one pure tone 25 dB out
 // where the recordings have noise scores about 5 dB.
+//
+// By rank (`rankSlack` not negative) a peak is also allowed where it stands
+// out no further than the recordings' peaks of the same rank in its third
+// octave do, by more than the slack: a cymbal's hundreds of partials are a
+// little elsewhere in every cymbal, and a plate's lie where its lines put
+// them, so the rule by bins alone passes only noise (another real ride
+// scores 20 against a ride's recordings by bins, 2 by rank; a whistle the
+// recordings have nothing like fails both).
 constexpr double kRingSlack = 10.0;
 constexpr double kRingSpans[4][2] = {{0.005, 0.06}, {0.06, 0.25}, {0.25, 1.5}, {1.5, 6.0}};
-double ringOf(const std::vector<double>& refProm, double refTop, const std::vector<double>& fine,
-              int points) {
-    const auto prom = prominence(fine, points);
+struct Ring {
+    double gate = 0.0;  // by the rule in use
+    double bin = 0.0;   // by bins alone
+};
+
+Ring ringOf(const Span& span, const std::vector<double>& fine, const std::vector<double>& prom,
+            double rankSlack) {
+    Ring out;
     double sum = 0.0;
     for (size_t i = 0; i < fine.size(); ++i) {
-        if (fine[i] < refTop - 50.0) continue;
-        const double over = prom[i] - std::max(refProm[i], 0.0) - kRingSlack;
+        if (fine[i] < span.top - 50.0) continue;
+        const double over = prom[i] - std::max(span.prom[i], 0.0) - kRingSlack;
         if (over > 0.0) sum += over * over;
     }
-    return std::sqrt(sum / 8.0);
+    out.bin = std::sqrt(sum / 8.0);
+    out.gate = out.bin;
+    if (rankSlack < 0.0) return out;
+    sum = 0.0;
+    std::vector<int> order;
+    for (size_t k = 0; k + 1 < span.edges.size(); ++k) {
+        const int a = span.edges[k], b = span.edges[k + 1];
+        order.resize(b - a);
+        for (int i = 0; i < b - a; ++i) order[i] = a + i;
+        std::sort(order.begin(), order.end(), [&](int x, int y) { return prom[x] > prom[y]; });
+        for (int r = 0; r < b - a; ++r) {
+            const int i = order[r];
+            if (fine[i] < span.top - 50.0) continue;
+            const double byBin = std::max(span.prom[i], 0.0) + kRingSlack;
+            const double byRank = std::max(span.rank[a + r], 0.0) + rankSlack;
+            const double over = prom[i] - std::max(byBin, byRank);
+            if (over > 0.0) sum += over * over;
+        }
+    }
+    out.gate = std::sqrt(sum / 8.0);
+    return out;
+}
+
+// The texture: how far the render's prominences, sorted within each third
+// octave from 500 Hz to 12 kHz, lie from a recording's, rank by rank (dB,
+// the RMS over the thirds of each one's mean difference). Noise through a
+// band is 2 to 3 dB of spread and a ride's partials 9 to 13, wherever the
+// partials are.
+double textureOf(const Span& span, const std::vector<double>& a, const std::vector<double>& b) {
+    double sum = 0.0;
+    int count = 0;
+    for (int k = span.textureFrom; k < span.textureTo; ++k) {
+        double d = 0.0;
+        for (int i = span.edges[k]; i < span.edges[k + 1]; ++i) d += std::abs(a[i] - b[i]);
+        d /= std::max(1, span.edges[k + 1] - span.edges[k]);
+        sum += d * d;
+        ++count;
+    }
+    return count > 0 ? std::sqrt(sum / count) : 0.0;
 }
 
 // Crest factors (peak over RMS, dB) and levels (dB) of x in 5 ms windows.
@@ -965,7 +1110,11 @@ void toneOf(const std::vector<double>& x, int hit, double* out) {
 struct Score {
     double total = 0.0, hit = 0.0, body = 0.0, level = 0.0, wave = 0.0, fine = 0.0, crest = 0.0;
     double stereo = 0.0, ring = 0.0;
+    double ringBin = 0.0, texture = 0.0, tail = 0.0;
     void add(const Score& s, double w) {
+        ringBin += w * s.ringBin;
+        texture += w * s.texture;
+        tail += w * s.tail;
         total += w * s.total;
         hit += w * s.hit;
         body += w * s.body;
@@ -988,6 +1137,10 @@ struct Reference {
     int sustain = 0;  // the stereo sustain window's length
     double stereo[12] = {};
     double heard[6] = {};  // how much each band of its two stereo windows counts
+    std::vector<std::vector<double>> texture;  // its ranked prominences, each textured span
+    int tailFrames = 0;                        // its tail's map, from 2 s after the hit
+    std::vector<double> tailMap;
+    double tailTop = 0.0;
 };
 
 // A layer's recordings together.
@@ -995,15 +1148,18 @@ struct Set {
     std::vector<Reference> refs;
     Bands hitBands, bodyBands;
     int pre = 0;
-    int length = 0;  // the render's, from its stroke
-    struct Span {
-        int from = 0, length = 0, points = 0;  // from the hit
-        double top = -300.0;
-        std::vector<double> prom;  // the recordings' most, each bin
-    };
+    int length = 0;           // the render's, from its stroke
     std::vector<Span> spans;  // the ring's
-    double tone[4] = {};      // the velocity curves' measures, the set's mean
+    double rankSlack = -1.0;  // ... and its rule by rank, when not negative
+    Bands tailBands;
+    double tone[4] = {};  // the velocity curves' measures, the set's mean
 };
+
+// The tail: twelve bands' levels in frames 43 ms apart from 2 s after the
+// hit, down to 40 dB under the tail's loudest: what the body's weights,
+// which fall with time, leave nearly uncounted.
+constexpr int kTailFrom = 96000, kTailSize = 4096, kTailHop = 2048;
+constexpr double kTailFloor = 40.0;
 
 std::vector<double> weigh(int frames, int hop, int pre) {
     std::vector<double> w(frames);
@@ -1021,6 +1177,8 @@ Set measure(const Spec& spec, const Target& t) {
     const int hh = std::max(1, static_cast<int>(std::lround(0.00075 * kRate)));
     set.hitBands = makeBands(hs, hh, 150.0, 20000.0, 28);
     set.bodyBands = makeBands(2048, 256, 25.0, 20000.0, 44);
+    set.tailBands = makeBands(kTailSize, kTailHop, 250.0, 16000.0, 12);
+    set.rankSlack = spec.rankSlack;
     int longest = 0;
     for (const Sound& x : t.hits) {
         Reference r;
@@ -1045,6 +1203,11 @@ Set measure(const Spec& spec, const Target& t) {
         r.fineTop = *std::max_element(r.fine.begin(), r.fine.end());
         r.bodyWeight = weigh(r.bodyFrames, 256, set.pre);
         r.levelWeight = weigh(r.levelFrames, kLevelHop, set.pre);
+        r.tailFrames = std::max(0, (r.after - kTailFrom - kTailSize / 2) / kTailHop);
+        if (r.tailFrames > 0) {
+            r.tailMap = energyMap(r.mono, r.at + kTailFrom, r.tailFrames, set.tailBands);
+            r.tailTop = *std::max_element(r.tailMap.begin(), r.tailMap.end());
+        }
         stereoWindow(x, r.at, r.at + 1440, 96, r.stereo, r.heard);
         const int s0 = r.at + 2880, s1 = std::min(n, r.at + 72000);
         r.sustain = std::max(0, s1 - s0);
@@ -1059,7 +1222,7 @@ Set measure(const Spec& spec, const Target& t) {
     // recordings' own prominence there, the most of any at each bin, widened
     // a bin either side.
     for (int k = 0; k < 4; ++k) {
-        Set::Span span;
+        Span span;
         span.from = static_cast<int>(kRingSpans[k][0] * kRate);
         int shortest = 1 << 30;
         for (const Reference& r : set.refs) {
@@ -1079,8 +1242,38 @@ Set measure(const Spec& spec, const Target& t) {
             const auto fine = fineSpectrum(r.mono, s0, s1, span.points);
             const auto prom = prominence(fine, span.points);
             span.top = std::max(span.top, *std::max_element(fine.begin(), fine.end()));
-            if (span.prom.empty()) span.prom.assign(prom.size(), -300.0);
-            for (size_t i = 0; i < prom.size(); ++i) span.prom[i] = std::max(span.prom[i], prom[i]);
+            if (span.prom.empty()) {
+                span.prom.assign(prom.size(), -300.0);
+                span.rank.assign(prom.size(), -300.0);
+                span.edges = thirds(span.points, static_cast<int>(prom.size()));
+            }
+            const auto rank = ranked(prom, span.edges);
+            for (size_t i = 0; i < prom.size(); ++i) {
+                span.prom[i] = std::max(span.prom[i], prom[i]);
+                span.rank[i] = std::max(span.rank[i], rank[i]);
+            }
+        }
+        // The texture's: the two late spans at their finest, each recording's
+        // over the same length as the render's.
+        span.textured = span.points == 8192 && kRingSpans[k][0] >= 0.25;
+        if (span.textured) {
+            const int lo = fineLow(span.points);
+            const double binHz = kRate / span.points;
+            const int count = static_cast<int>(span.edges.size()) - 1;
+            span.textureFrom = count;
+            span.textureTo = 0;
+            for (int e = 0; e < count; ++e) {
+                if ((lo + span.edges[e]) * binHz < 500.0 ||
+                    (lo + span.edges[e + 1]) * binHz > 12000.0)
+                    continue;
+                span.textureFrom = std::min(span.textureFrom, e);
+                span.textureTo = std::max(span.textureTo, e + 1);
+            }
+            for (Reference& r : set.refs) {
+                const int s0 = r.at + span.from;
+                const auto fine = fineSpectrum(r.mono, s0, s0 + span.length, span.points);
+                r.texture.push_back(ranked(prominence(fine, span.points), span.edges));
+            }
         }
         std::vector<double> wide = span.prom;
         for (size_t i = 0; i < wide.size(); ++i) {
@@ -1090,7 +1283,8 @@ Set measure(const Spec& spec, const Target& t) {
         span.prom = wide;
         set.spans.push_back(span);
     }
-    set.length = std::min(longest, static_cast<int>(6.0 * kRate)) + 4096 + 1024;
+    set.length =
+        std::min(longest, static_cast<int>(std::max(6.0, spec.longest) * kRate)) + 4096 + 1024;
     return set;
 }
 
@@ -1119,7 +1313,9 @@ struct Rendered {
     double attack[6] = {};
     std::map<int, std::array<double, 6>> sustain;  // by the window's length
     double tone[4] = {};
-    double ring = 0.0;
+    double ring = 0.0, ringBin = 0.0;
+    std::vector<std::vector<double>> texture;  // its ranked prominences, each textured span
+    std::vector<double> tailMap;
 };
 
 Rendered measureRender(const Set& set, const Sound& y) {
@@ -1127,7 +1323,9 @@ Rendered measureRender(const Set& set, const Sound& y) {
     m.mono = monoOf(y);
     m.at = hitAt(m.mono);
     int hitFrames = 0, bodyFrames = 0, levelFrames = 0, fineFrames = 0, crestCount = 0;
+    int tailFrames = 0;
     for (const Reference& r : set.refs) {
+        tailFrames = std::max(tailFrames, r.tailFrames);
         hitFrames = std::max(hitFrames, r.hitFrames);
         bodyFrames = std::max(bodyFrames, r.bodyFrames);
         levelFrames = std::max(levelFrames, r.levelFrames);
@@ -1146,10 +1344,15 @@ Rendered measureRender(const Set& set, const Sound& y) {
     crests(m.mono, m.at, crestCount, m.crest, m.crestLevel);
     stereoWindow(y, m.at, m.at + 1440, 96, m.attack);
     toneOf(m.mono, m.at, m.tone);
+    if (tailFrames > 0) m.tailMap = energyMap(m.mono, m.at + kTailFrom, tailFrames, set.tailBands);
     for (const auto& span : set.spans) {
         const int s0 = m.at + span.from;
         const auto fine = fineSpectrum(m.mono, s0, s0 + span.length, span.points);
-        m.ring = std::max(m.ring, ringOf(span.prom, span.top, fine, span.points));
+        const auto prom = prominence(fine, span.points);
+        const Ring ring = ringOf(span, fine, prom, set.rankSlack);
+        m.ring = std::max(m.ring, ring.gate);
+        m.ringBin = std::max(m.ringBin, ring.bin);
+        if (span.textured) m.texture.push_back(ranked(prom, span.edges));
     }
     return m;
 }
@@ -1205,6 +1408,22 @@ Score scoreAgainst(const Set& set, const Reference& ref, const Rendered& m) {
         s.stereo = std::sqrt(sum / std::max(count, 1e-9));
     }
     s.ring = m.ring;
+    s.ringBin = m.ringBin;
+    {
+        double sum = 0.0;
+        int count = 0, k = 0;
+        for (const Span& span : set.spans) {
+            if (!span.textured) continue;
+            const double d = textureOf(span, ref.texture[k], m.texture[k]);
+            sum += d * d;
+            ++count;
+            ++k;
+        }
+        s.texture = count > 0 ? std::sqrt(sum / count) : 0.0;
+    }
+    if (ref.tailFrames > 0)
+        s.tail = std::sqrt(mapDistance(ref.tailMap, m.tailMap, ref.tailMap.size(), 1, ref.tailTop,
+                                       kTailFloor, nullptr));
     s.total = (s.hit + s.body + s.level + s.fine + s.crest + s.stereo) / 6.0 + s.ring;
     return s;
 }
@@ -1240,11 +1459,12 @@ Result evaluate(const Problem& p, E::Kit& kit, Context& c) {
         out.each.push_back(s);
         out.tone.push_back({m.tone[0], m.tone[1], m.tone[2], m.tone[3]});
         out.mean.add(s, t.weight);
-        const double parts =
-            spec.wHit + spec.wBody + spec.wLevel + spec.wFine + spec.wCrest + spec.wStereo;
+        const double parts = spec.wHit + spec.wBody + spec.wLevel + spec.wFine + spec.wCrest +
+                             spec.wStereo + spec.wTexture + spec.wTail;
         out.cost +=
             t.weight * ((spec.wHit * s.hit + spec.wBody * s.body + spec.wLevel * s.level +
-                         spec.wFine * s.fine + spec.wCrest * s.crest + spec.wStereo * s.stereo) /
+                         spec.wFine * s.fine + spec.wCrest * s.crest + spec.wStereo * s.stereo +
+                         spec.wTexture * s.texture + spec.wTail * s.tail) /
                             std::max(parts, 1e-9) +
                         spec.wRing * s.ring + spec.wWave * s.wave);
         wsum += t.weight;
@@ -1290,17 +1510,42 @@ void report(const Problem& p, E::Kit& kit, Context& c) {
     const Result r = evaluate(p, kit, c);
     std::printf(
         "cost %.4f  total %.3f  (hit %.2f, body %.2f, level %.2f, wave %.2f, fine %.2f, "
-        "crest %.2f, stereo %.2f, ring %.2f; velocity %.2f, tone %.2f)\n",
+        "crest %.2f, stereo %.2f, ring %.2f; velocity %.2f, tone %.2f; texture %.2f, tail %.2f, "
+        "ring by bins %.2f)\n",
         r.cost, r.mean.total, r.mean.hit, r.mean.body, r.mean.level, r.mean.wave, r.mean.fine,
-        r.mean.crest, r.mean.stereo, r.mean.ring, r.velocity, r.ownTone);
+        r.mean.crest, r.mean.stereo, r.mean.ring, r.velocity, r.ownTone, r.mean.texture,
+        r.mean.tail, r.mean.ringBin);
     for (size_t i = 0; i < r.each.size(); ++i) {
         const Target& t = p.spec->targets[i];
         const Score& s = r.each[i];
         std::printf(
             "ROW r%d l%d hits %zu total %.3f hit %.2f body %.2f level %.2f wave %.2f fine "
-            "%.2f crest %.2f stereo %.2f ring %.2f\n",
+            "%.2f crest %.2f stereo %.2f ring %.2f texture %.2f tail %.2f ringbin %.2f\n",
             t.recipe, t.layer, t.hits.size(), s.total, s.hit, s.body, s.level, s.wave, s.fine,
-            s.crest, s.stereo, s.ring);
+            s.crest, s.stereo, s.ring, s.texture, s.tail, s.ringBin);
+    }
+    // A partial the contact's pulse hardly reaches. The pulse is a raised
+    // cosine; past its main lobe (2 / its length) it has nulls, and a partial
+    // fitted through one carries an amount tens of dB too large, which any
+    // other pulse length (the stick, another rate) lets loose.
+    for (size_t i = 0; i < r.each.size(); ++i) {
+        const Target& t = p.spec->targets[i];
+        const E::Model& m = kit.model[kit.recipe[t.recipe].object];
+        const E::Layer& l = kit.recipe[t.recipe].layer[t.layer];
+        const int length = std::max(1, static_cast<int>(std::lround(l.contact * 0.001 * kRate)));
+        for (int j = 0; j < m.modes; ++j) {
+            if (l.mode[j] <= -119.0) continue;
+            std::complex<double> sum = 0.0;
+            for (int n = 0; n < length; ++n)
+                sum += (1.0 - std::cos(2.0 * kPi * (n + 0.5) / length)) / length *
+                       std::polar(1.0, -2.0 * kPi * m.hz[j] * n / kRate);
+            const double db = 20.0 * std::log10(std::abs(sum) + 1e-12);
+            if (db < -12.0)
+                std::printf(
+                    "NULL r%d l%d mode %d (%.0f Hz, %.1f dB): the %.3f ms contact leaves it "
+                    "%.0f dB down; no longer than %.3f ms\n",
+                    t.recipe, t.layer, j, m.hz[j], l.mode[j], l.contact, -db, 1000.0 / m.hz[j]);
+        }
     }
     // What the velocity term compares: the hit's and the body's tilt, the
     // crest and the centroid (six times its octaves), render beside recordings.
@@ -1925,6 +2170,142 @@ void seed(Spec& spec, const Problem& p, const SeedOptions& opt) {
     }
 }
 
+// --- the plate's seeding ------------------------------------------------------------------------
+//
+// Before the search, what each band gives a plate's piece from 0.3 s after
+// the stroke is shared between its drive into the plate and its slow noise
+// by how the recordings sound there: a third of an octave whose partials
+// stand apart (its prominences spread 8 dB or more) is the plate's, one
+// that is smooth (3 dB or less) is noise. Then both are moved, a few rounds,
+// until the render's level in the band is the recordings' mean. A band's
+// fast noise that lasts (100 ms or more) is slow noise here. A band the
+// recordings hold 45 dB under their loudest is their floor, and left as it
+// is; no amount moves more than 45 dB.
+
+// The mean power of mono x from `from` to `to` in each of the bins' ranges.
+std::vector<double> rangePower(const std::vector<double>& x, int from, int to,
+                               const std::vector<int>& lo, const std::vector<int>& hi) {
+    const int n = 4096;
+    std::vector<double> out(lo.size(), 0.0), buf(n);
+    Spectrum spec;
+    int frames = 0;
+    for (int start = from; start + n <= to; start += n / 4) {
+        for (int i = 0; i < n; ++i)
+            buf[i] = at(x, start + i) * (0.5 - 0.5 * std::cos(2.0 * kPi * (i + 0.5) / n));
+        fft(buf, spec);
+        for (size_t s = 0; s < lo.size(); ++s)
+            for (int j = lo[s]; j < hi[s]; ++j) out[s] += std::norm(spec[j]);
+        ++frames;
+    }
+    for (double& v : out) v /= std::max(1, frames);
+    return out;
+}
+
+void seedPlate(Spec& spec, const Problem& p, Context& c, int rounds) {
+    E::Kit& kit = spec.kit;
+    const int from = static_cast<int>(0.3 * kRate), to = static_cast<int>(3.0 * kRate);
+    for (size_t i = 0; i < spec.targets.size(); ++i) {
+        const Target& t = spec.targets[i];
+        const Set& set = p.sets[i];
+        const int o = kit.recipe[t.recipe].object;
+        const E::Model& m = kit.model[o];
+        E::Layer& l = kit.recipe[t.recipe].layer[t.layer];
+        if (E::plateOf(o) < 0 || m.plateMs <= 0.0) {
+            std::fprintf(stderr, "plate: r%d's piece has no plate (set its plateMs)\n", t.recipe);
+            std::exit(1);
+        }
+        // Each band's third of an octave, in the level's bins and the texture's.
+        std::vector<int> lo(m.bands), hi(m.bands);
+        for (int b = 0; b < m.bands; ++b) {
+            lo[b] = std::max(1, static_cast<int>(m.bandHz[b] / 1.1225 * 4096 / kRate));
+            hi[b] = std::min(
+                2048, std::max(lo[b] + 1, static_cast<int>(m.bandHz[b] * 1.1225 * 4096 / kRate)));
+        }
+        std::vector<double> want(m.bands, 0.0), spread(m.bands, 0.0);
+        const Span* span = nullptr;
+        for (const Span& sp : set.spans)
+            if (sp.textured && !span) span = &sp;
+        for (const Reference& r : set.refs) {
+            const int end = std::min(static_cast<int>(r.mono.size()), r.at + to);
+            const auto power = rangePower(r.mono, r.at + from, end, lo, hi);
+            for (int b = 0; b < m.bands; ++b) want[b] += power[b] / set.refs.size();
+            if (!span) continue;
+            const int s0 = r.at + span->from;
+            const auto prom =
+                prominence(fineSpectrum(r.mono, s0, s0 + span->length, span->points), span->points);
+            const int low = fineLow(span->points), n = static_cast<int>(prom.size());
+            for (int b = 0; b < m.bands; ++b) {
+                const double binHz = kRate / span->points;
+                const int a =
+                    std::clamp(static_cast<int>(m.bandHz[b] / 1.1225 / binHz) - low, 0, n);
+                const int z =
+                    std::clamp(static_cast<int>(m.bandHz[b] * 1.1225 / binHz) - low, a, n);
+                double sum = 0.0, sq = 0.0;
+                for (int k = a; k < z; ++k) {
+                    sum += prom[k];
+                    sq += prom[k] * prom[k];
+                }
+                const int count = std::max(1, z - a);
+                spread[b] += std::sqrt(std::max(sq / count - (sum / count) * (sum / count), 0.0)) /
+                             set.refs.size();
+            }
+        }
+        std::vector<char> lasts(m.bands, 0);
+        const double heard = *std::max_element(want.begin(), want.end()) * 3.2e-5;
+        std::vector<double> moved(m.bands, 0.0);
+        for (int b = 0; b < m.bands; ++b) {
+            if (want[b] < heard) continue;
+            // What the band has to share: its noise that lasts as it stands,
+            // or its drive if that is all it has.
+            lasts[b] = m.fastMs[b] >= 100.0 && l.fast[b] >= kSilent;
+            double base = std::max(l.slow[b], lasts[b] ? l.fast[b] : -120.0);
+            if (base < kSilent) base = l.ring[b] - 20.0;
+            if (base < kSilent) continue;
+            const double share = span ? std::clamp((spread[b] - 3.0) / 5.0, 0.0, 1.0) : 1.0;
+            const double less = share < 0.95 ? 10.0 * std::log10(1.0 - share) : -240.0;
+            l.ring[b] = share > 0.05 ? base + 20.0 + 10.0 * std::log10(share) : -120.0;
+            if (l.slow[b] >= kSilent) l.slow[b] = std::max(l.slow[b] + less, -120.0);
+            if (lasts[b]) l.fast[b] = std::max(l.fast[b] + less, -120.0);
+            if (l.slow[b] < kSilent) l.slow[b] = -120.0;
+            if (l.fast[b] < kSilent) l.fast[b] = -120.0;
+        }
+        for (int round = 0; round < rounds; ++round) {
+            const Sound y = render(c, kit, t.recipe, t.layer, t.open, set.length);
+            const auto mono = monoOf(y);
+            const int hit = hitAt(mono);
+            const auto have = rangePower(mono, hit + from,
+                                         std::min(static_cast<int>(mono.size()), hit + to), lo, hi);
+            double worst = 0.0;
+            for (int b = 0; b < m.bands; ++b) {
+                const bool fast = lasts[b] && l.fast[b] >= kSilent;
+                if (want[b] < heard) continue;
+                if (l.ring[b] < kSilent && l.slow[b] < kSilent && !fast) continue;
+                double off = std::clamp(10.0 * std::log10((want[b] + 1e-30) / (have[b] + 1e-30)),
+                                        -15.0, 15.0);
+                worst = std::max(worst, std::abs(off));
+                off = std::clamp(moved[b] + 0.8 * off, -45.0, 45.0) - moved[b];
+                moved[b] += off;
+                off /= 0.8;
+                if (l.ring[b] >= kSilent)
+                    l.ring[b] = std::clamp(l.ring[b] + 0.8 * off, -110.0, 60.0);
+                if (l.slow[b] >= kSilent)
+                    l.slow[b] = std::clamp(l.slow[b] + 0.8 * off, -110.0, 60.0);
+                if (fast) l.fast[b] = std::clamp(l.fast[b] + 0.8 * off, -110.0, 60.0);
+            }
+            std::fprintf(stderr, "plate: r%d l%d round %d, the worst band %.1f dB off\n", t.recipe,
+                         t.layer, round, worst);
+            if (round + 1 == rounds)
+                for (int b = 0; b < m.bands; ++b)
+                    std::fprintf(stderr,
+                                 "plate:   band %d %.0f Hz spread %.1f dB, level %.1f dB off, "
+                                 "ring %.1f slow %.1f fast %.1f\n",
+                                 b, m.bandHz[b], spread[b],
+                                 10.0 * std::log10((want[b] + 1e-30) / (have[b] + 1e-30)),
+                                 l.ring[b], l.slow[b], l.fast[b]);
+        }
+    }
+}
+
 // --- CMA-ES --------------------------------------------------------------------------------------
 
 // Eigen decomposition of a symmetric matrix (Jacobi rotations): a = v diag(d) v'.
@@ -2139,11 +2520,24 @@ void emit(const E::Kit& k) {
             std::printf("    setPart(m, %d, %s, %s, %s, %s);\n", g, num(m.ildFast[g]).c_str(),
                         num(m.ildSlow[g]).c_str(), num(m.common[g]).c_str(),
                         num(m.choke[g]).c_str());
+        if (m.plateMs > 0.0) {
+            std::printf("    setPlate(m, %s, %s, %s, %s, %s, %s, %s, %s);\n",
+                        num(m.plateMs).c_str(), num(m.plateStiff).c_str(),
+                        num(m.plateLowMs).c_str(), num(m.plateMidMs).c_str(),
+                        num(m.plateHighMs).c_str(), num(m.plateAirMs).c_str(),
+                        num(m.plateUneven).c_str(), num(m.plateDriveMs).c_str());
+            std::printf("    setPlateStage(m, %s, %s, %s, %s, %s);\n", num(m.plateIldLow).c_str(),
+                        num(m.plateIldHigh).c_str(), num(m.plateCommon).c_str(),
+                        num(m.plateWander).c_str(), num(m.plateWanderHz).c_str());
+        }
         for (int j = 0; j < m.modes; ++j)
             std::printf("    setMode(m, %d, %s, %s, %s, %s, %s, %s, %s);\n", j,
                         num(m.hz[j]).c_str(), num(m.ms[j]).c_str(), num(m.phase[j]).c_str(),
                         num(m.wire[j]).c_str(), num(m.side[j]).c_str(), num(m.glide[j]).c_str(),
                         num(m.early[j]).c_str());
+        for (int j = 0; j < m.modes; ++j)
+            if (m.turn[j] != 0.0)
+                std::printf("    setTurn(m, %d, %s);\n", j, num(m.turn[j]).c_str());
         for (int b = 0; b < m.bands; ++b)
             std::printf("    setBand(m, %d, %d, %s, %s, %s, %s);\n", b, m.part[b],
                         num(m.bandHz[b]).c_str(), num(m.bandQ[b]).c_str(), num(m.fastMs[b]).c_str(),
@@ -2173,9 +2567,17 @@ void emit(const E::Kit& k) {
                 for (int g = 0; g < E::kParts; ++g)
                     std::printf("        setBloom(l, %d, %s, %s);\n", g,
                                 num(l.bloomFast[g]).c_str(), num(l.bloomSlow[g]).c_str());
-                list("l.mode", &l.mode[0], E::kModes, m.modes, "        ");
+                if (m.plateMs > 0.0)
+                    std::printf("        setStrike(l, %s, %s, %s, %s, %s);\n",
+                                num(l.strike).c_str(), num(l.place).c_str(),
+                                num(l.bloomRing[0]).c_str(), num(l.bloomRing[1]).c_str(),
+                                num(l.bloomRing[2]).c_str());
+                // A list is as long as the piece's modes, and no shorter than
+                // the fourteen every piece's had before the plate.
+                list("l.mode", &l.mode[0], std::max(m.modes, 14), m.modes, "        ");
                 list("l.fast", &l.fast[0], E::kBands, m.bands, "        ");
                 list("l.slow", &l.slow[0], E::kBands, m.bands, "        ");
+                if (m.plateMs > 0.0) list("l.ring", &l.ring[0], E::kBands, m.bands, "        ");
                 std::printf("    }\n");
             }
             std::printf("}\n\n");
@@ -2211,9 +2613,10 @@ void emit(const E::Kit& k) {
 
 // What the engine costs: the whole kit played at `rate` in blocks of `block`
 // frames, as the plugin's process() plays it (every ringing piece, then the
-// room), each block timed. Three scenes: a busy bar of every piece, every
-// piece struck at once and left to ring, and six pieces struck together
-// twice a second.
+// room), each block timed. Four scenes: a busy bar of every piece, every
+// piece struck at once and left to ring, six pieces struck together twice a
+// second, and the rides led: both rides' bow, bell and edge with the kick,
+// the snare and the hat, twice a second (two plates ringing).
 void bench(E::Kit& kit, double rate, int block, double seconds) {
     D::Instance instance;
     instance.sampleRate = rate;
@@ -2224,13 +2627,15 @@ void bench(E::Kit& kit, double rate, int block, double seconds) {
     E::sizeRoom(room, rate);
     E::Controls ctl;
     E::deriveToms(kit);  // as the plugin's prepare() does
+    E::sizePlates(*engine, kit, rate, false);
     // Every piece's key: the General MIDI ones, then the third crash, the
     // second china and the accent bell.
     static const int kKeys[] = {36, 42, 38, 42, 36, 46, 38, 42, 49, 51, 45, 43, 41, 57, 52,
                                 55, 53, 56, 59, 48, 47, 40, 35, 44, 50, 54, 32, 33, 34};
     const int keys = static_cast<int>(sizeof(kKeys) / sizeof(kKeys[0]));
     static const int kSix[] = {36, 38, 46, 49, 51, 41};
-    for (int scene = 0; scene < 3; ++scene) {
+    static const int kRides[] = {51, 53, 59, 30, 31, 36, 38, 42};
+    for (int scene = 0; scene < 4; ++scene) {
         E::Engine& e = *engine;
         E::prepareEngine(e, kit, ctl, rate);
         E::clearRoom(room);
@@ -2247,9 +2652,13 @@ void bench(E::Kit& kit, double rate, int block, double seconds) {
                              : scene == 1 ? b == 0
                                           : b % (8 * every) == 0;
             if (now) {
-                const int count = scene == 0 ? 1 : (scene == 1 ? keys : 6);
+                const int count = scene == 0 ? 1 : (scene == 1 ? keys : (scene == 2 ? 6 : 8));
                 for (int k = 0; k < count; ++k) {
-                    E::strike(e, kit, ctl, slot, scene == 2 ? kSix[k] : kKeys[next % keys], 0.9);
+                    E::strike(e, kit, ctl, slot,
+                              scene == 3   ? kRides[k]
+                              : scene == 2 ? kSix[k]
+                                           : kKeys[next % keys],
+                              0.9);
                     slot = (slot + 1) % E::kHits;
                     ++next;
                 }
@@ -2289,8 +2698,12 @@ void bench(E::Kit& kit, double rate, int block, double seconds) {
         std::printf(
             "BENCH %s rate %.0f block %d: worst block %.3f ms, mean %.3f ms (%.1f%% of a "
             "core), most pieces ringing %d (sum %.17g)\n",
-            scene == 0 ? "busy bar" : (scene == 1 ? "all struck" : "six struck"), rate, block,
-            worst, sum / blocks, 100.0 * (sum / blocks) / (1000.0 * block / rate), ringing, sink);
+            scene == 0   ? "busy bar"
+            : scene == 1 ? "all struck"
+            : scene == 2 ? "six struck"
+                         : "rides led",
+            rate, block, worst, sum / blocks, 100.0 * (sum / blocks) / (1000.0 * block / rate),
+            ringing, sink);
     }
 }
 
@@ -2300,9 +2713,10 @@ int main(int argc, char** argv) {
     if (argc < 3) {
         std::fprintf(
             stderr,
-            "usage: drumlin-fit seed|fit|score|render|listen|floor|emit|bench <spec> [...]\n"
+            "usage: drumlin-fit seed|plate|fit|score|render|listen|floor|emit|bench <spec> [...]\n"
             "  seed <spec> [--rounds N] [--parts 012] [--taus 0|1] [--modes 0|1] "
             "[--blooms 0|1] [--threads T]\n"
+            "  plate <spec> [--rounds N]\n"
             "  fit <spec> [--evals N] [--seed S] [--sigma X] [--threads T]\n"
             "  score <spec>\n  render <spec> <dir>\n  listen <spec> <dir>\n  floor <spec>\n"
             "  emit <spec>\n  bench <spec> [--rate Hz] [--block frames] [--seconds S]\n");
@@ -2387,9 +2801,9 @@ int main(int argc, char** argv) {
             }
             std::printf(
                 "FLOOR r%d l%d hits %zu total %.3f hit %.2f body %.2f level %.2f wave %.2f "
-                "fine %.2f crest %.2f stereo %.2f\n",
+                "fine %.2f crest %.2f stereo %.2f texture %.2f tail %.2f\n",
                 t.recipe, t.layer, n, mean.total - mean.ring, mean.hit, mean.body, mean.level,
-                mean.wave, mean.fine, mean.crest, mean.stereo);
+                mean.wave, mean.fine, mean.crest, mean.stereo, mean.texture, mean.tail);
         }
         return 0;
     }
@@ -2406,6 +2820,13 @@ int main(int argc, char** argv) {
         if (options.count("parts")) opt.parts = options["parts"];
         report(p, spec.kit, c);
         seed(spec, p, opt);
+        writeBest(spec.path + ".best", spec, spec.kit);
+        report(p, spec.kit, c);
+        return 0;
+    }
+    if (verb == "plate") {
+        report(p, spec.kit, c);
+        seedPlate(spec, p, c, static_cast<int>(option("rounds", 6)));
         writeBest(spec.path + ".best", spec, spec.kit);
         report(p, spec.kit, c);
         return 0;

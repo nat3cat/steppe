@@ -32,10 +32,17 @@ The script's opening comment and `docs/specs/drumlin.md` describe the engine.
 What the fit sets, per piece (`m<object>`) and per stroke (`r<recipe>`, with
 up to four dynamic layers `l<n>`):
 
-- **modes**: up to 14 decaying partials, each with a frequency, a ring time,
+- **modes**: up to 40 decaying partials, each with a frequency, a ring time,
   a phase, how much of it is common to both channels (`side`), how far its
   pitch glides and how much stronger it starts (`early`). They carry
-  everything below about 1 kHz: a drum's body, a cymbal's low cluster.
+  everything below about 1 kHz: a drum's body, a cymbal's low cluster. A
+  piece with a plate also has its strongest partials above that as modes,
+  each pair of a doublet as two modes at their measured frequencies, and
+  each with a `turn`: how far round the right channel hears it ahead of the
+  left, in radians. Two microphones apart hear a partial at two points of
+  its turn, the same in every recording of the piece (the cross spectrum at
+  a ride's partials agrees to 0.9 and more over all its strokes); with every
+  partial in step the pair is mono where the recordings are wide.
 - **bands**: up to 22 bands of noise, each with its own noise per channel,
   a centre, a width, and two decaying parts (`fastMs`, `slowMs`). They carry
   everything above the modes. A two-pole band cannot follow a steep edge, so
@@ -44,6 +51,22 @@ up to four dynamic layers `l<n>`):
   (`lidHz`, `lidMs`), is wide open at each stroke and closes after it to
   where the sustain's spectrum ends: without it the top bands' skirts hold
   the highest octave 15 to 20 dB too loud in every tail.
+- **plate** (the metals, when `plateMs` is not 0): eight delay lines a few
+  milliseconds long that feed each other through a matrix that loses
+  nothing, each with an allpass for the fraction of its length, an allpass
+  that holds its low partials back, a nested allpass and its losses. What
+  goes in rings as some hundreds of partials that are harmonics of nothing,
+  as a cymbal's do; noise through a band has no partials at all. `plateMs`
+  is the mean line (the partials' density), `plateStiff` the dispersion,
+  `plateLowMs`, `plateMidMs`, `plateHighMs` and `plateAirMs` the ring below
+  700 Hz, above it, at 8 kHz and at 12 kHz, `plateUneven` how far the lines'
+  losses differ (a ring that dies in two stages), `plateDriveMs` how long a
+  stroke's noise goes in, `plateIldLow`, `plateIldHigh` and `plateCommon`
+  its two channels, `plateWander` and `plateWanderHz` a slow turning of the
+  lines into each other. A layer gives it the stroke's contact (`strike`),
+  where the stroke lands (`place`: which lines take it), each band's drive
+  (`ring<band>`) and the drive's swell (`bloomRing<part>`). Its losses
+  follow the piece's decay and the hand's choke; nothing in it gains.
 - **parts**: the bands in three ranges (below 300 Hz, to 3 kHz, above), each
   with a level difference between the channels for the fast and slow parts,
   how much of its noise the channels share (`common`), a choke rate and a
@@ -71,13 +94,19 @@ A spec is a text file, one statement a line, `#` for comments:
 | `near <pattern> <ratio> log` | the same, as a ratio either way |
 | `target <recipe> <layer> [open=<0..1>] [weight=<w>] <wav>...` | a stroke's layer and the recordings of it (`*` in a file name); `open` is the hi-hat's pedal |
 | `weights <hit> <body> <level> <fine> <crest> <stereo> <ring> <velocity> [<wave> [<tone>]]` | the score's parts (default `1 1 1 1 1 1 1 0.5 0 0`) |
-| `window <before> <longest>` | seconds compared before the hit, and at most after it (`0.010 2.0`) |
+| `window <before> <longest>` | seconds compared before the hit, and at most after it (`0.010 2.0`; `0.010 7.0` for a plate's piece) |
+| `texture <weight>` / `tail <weight>` | two more parts that average with the six (default `0`) |
+| `ring rank [<slack>]` / `ring bin` | the ring's rule: by rank as well (slack 6 dB), or by bins alone (the default) |
 
 Field names: `m3.hp`, `m3.lidHz`, `m3.lidMs`, `m3.pan`, `m3.offsetMs`, `m3.shimmer`, `m3.chokeMs`,
 `m3.common1`, `m3.ildFast2`, `m3.mode4.hz` (`.ms`, `.phase`, `.wire`, `.side`,
-`.glide`, `.early`), `m3.band7.hz` (`.q`, `.part`, `.fastMs`, `.slowMs`),
+`.glide`, `.early`; `.turn` on a piece with a plate), `m3.band7.hz` (`.q`, `.part`, `.fastMs`, `.slowMs`),
+`m8.plateMs` (`.plateStiff`, `.plateLowMs`, `.plateMidMs`, `.plateHighMs`,
+`.plateAirMs`, `.plateUneven`, `.plateDriveMs`, `.plateIldLow`,
+`.plateIldHigh`, `.plateCommon`, `.plateWander`, `.plateWanderHz`),
 `r7.track`, `r7.l2.level` (`.vel`, `.volume`, `.contact`, `.bend`, `.bendMs`,
-`.damp`, `.dampMs`, `.thump`, `.thumpMs`, `.bloomFast1`, `.mode4`, `.fast7`, `.slow7`),
+`.damp`, `.dampMs`, `.thump`, `.thumpMs`, `.bloomFast1`, `.mode4`, `.fast7`, `.slow7`,
+`.strike`, `.place`, `.bloomRing1`, `.ring7`),
 `hat.fast<step>.<band>`, `hat.slow<step>.<band>`, `hat.modeMs<step>`,
 `room.low`, `room.high`, `room.wet`, `room.cut`, `room.floor`, `tap<j>.ms`, `tap<j>.db`,
 `sym.<from>.<to>`, `wiresym.<from>.<snare>`, `human.level<family>` (`.hit`,
@@ -89,6 +118,7 @@ silent and stays so under `near`.
 ```
 drumlin-fit seed <spec> [--rounds N] [--moderounds N] [--parts 012] [--taus 0|1]
                         [--modes 0|1] [--blooms 0|1] [--step X] [--threads T]
+drumlin-fit plate <spec> [--rounds N]
 drumlin-fit fit <spec> [--evals N] [--seed S] [--sigma X] [--threads T]
 drumlin-fit score <spec>           the kit as the spec leaves it, scored
 drumlin-fit render <spec> <dir>    its renders, as WAVs
@@ -98,7 +128,7 @@ drumlin-fit emit <spec>            the kit as the script's code
 drumlin-fit bench <spec> [--rate Hz] [--block frames] [--seconds S]
 ```
 
-`seed` and `fit` write `<spec>.best` (the spec's pieces and strokes, and any
+`seed`, `plate` and `fit` write `<spec>.best` (the spec's pieces and strokes, and any
 other field the fit moved); a later spec `load`s it. Renders are made with
 the room on, and humanizing and the velocity law off: a target is its
 recordings' own level. The drums do not answer each other unless
@@ -107,7 +137,9 @@ other drums' answers too, which is how a guest partial is fitted (below).
 
 `bench` times the engine a block at a time (96 kHz in 128-frame blocks
 unless told otherwise): a busy bar of every piece, every piece struck at
-once, and six pieces struck together twice a second. Run it on the Debug
+once, six pieces struck together twice a second, and the rides led (both
+rides' bow, bell and edge with the kick, the snare and the hat, twice a
+second: two plates ringing). Run it on the Debug
 build with nothing else running; the plugin's own measure is
 `clap-worstblock` (plugins/FITTING.md).
 
@@ -121,6 +153,13 @@ build with nothing else running; the plugin's own measure is
   leaks a little into its neighbours. A band may be no louder than four
   times what the recordings hold there, and nothing is chased further than
   60 dB under the sound's loudest moment.
+- **plate** shares what each band of a plate's piece holds from 0.3 s after
+  the stroke between its drive into the plate and its slow noise, by how the
+  recordings sound there: a third of an octave whose partials stand apart
+  (its prominences spread 8 dB or more) is the plate's, one that is smooth
+  (3 dB or less) stays noise. Then it moves both, a few damped rounds, until
+  the render's level in the band is the recordings' mean. A band the
+  recordings hold 45 dB under their loudest is their floor, and left alone.
 - **fit** is CMA-ES over the free fields, every candidate rendered and scored
   on `--threads` threads. The cost is the weighted score below plus the
   velocity term.
@@ -151,6 +190,16 @@ every one of them, the parts averaged over the set, each in dB:
   thousandth (what a small cymbal has below 300 Hz is its stand's rumble);
 - **ring**: narrow tones the render has and none of the recordings does
   (below);
+- **texture** (weight 0 unless asked for): in the two late spans of the
+  ring, how far the render's prominences, sorted within each third of an
+  octave from 500 Hz to 12 kHz, lie from the recording's, rank by rank.
+  It hears what no other part does: whether a third of an octave is partials
+  standing apart or smooth noise, wherever the partials are. A ride's old
+  fit of bands scored 6.6 to 8.1 here; two takes of the ride, 1.1;
+- **tail** (weight 0 unless asked for): the levels of twelve bands in 43 ms
+  frames from 2 s after the hit to the window's end, down to 40 dB under
+  the tail's loudest. The body's frames count less the later they are, so a
+  tail hardly counts there;
 - **velocity**: how far the steps between a stroke's layers differ from the
   recordings': each layer's brightness at the hit and in the body, its
   crest and its centroid, against the hardest layer's;
@@ -187,6 +236,21 @@ a mean over some thousand bins, which one loud bin hardly moves.
   over 10 dB (a noise seed's own random peaks reach about that), as the RMS
   over the worst handful, the worst span counting. A partial that any take
   really has costs nothing.
+- **By rank.** A cymbal's sustain is hundreds of partials, a little
+  elsewhere in every cymbal, and a plate's lie where its lines put them, not
+  where the recorded cymbal's are. By bins alone such a render cannot pass,
+  and no more can a real one: a second ride scores 20 to 26 against a ride's
+  recordings, and a take of the ride itself played 3 % higher 40 to 50. With
+  `ring rank` a peak is also allowed where it stands out no further than the
+  recordings' peaks of the same rank in its third of an octave do, by more
+  than 6 dB: the most prominent peak of the third against the recordings'
+  most prominent, the second against their second. A recording left out of
+  its own set then scores 0, the second ride 2, the ride played higher 0.9,
+  and a whistle 24 dB under the peak that the recordings have nothing like
+  6.8. `score` prints both (`ring`, the rule in use, and `ringbin`). Use it
+  for a plate's piece only, with the texture part: a lone tone on a bed of
+  smooth noise is as prominent as a partial among partials, and it is the
+  texture that tells them apart.
 - **Reading it.** A render with no ring scores under 1. Up to 2 passes;
   above that, listen for it and refit. Read every layer's ring before its
   numbers go into the script.
@@ -240,6 +304,37 @@ numbers. Fit in stages, each with few free numbers and many evaluations.
 10. `emit`, and put its output between the script's two marker lines; build
     again and `score` the targets with no `load` at all, so that what is
     scored is what the script holds.
+
+## A piece with a plate
+
+A ride's bow is a ping and then partials, nothing else; fitted with bands
+alone it is noise with the ride's levels. The order that works for it:
+
+1. Modes from the recordings: the strongest partials of each stroke of the
+   piece (some forty), each at its measured frequency and ring, doublets as
+   two. `side` never negative (the partial would cancel in mono) and
+   `early` 0 (the stroke's extra damping is for a drum's modes). Each
+   partial's `turn` and `side` from the recordings: the phase and the level
+   between the channels of the cross spectrum at the partial, summed over
+   every recording of the piece, the turn kept within 2.2 radians so the
+   mono sum loses 7 dB at most. They are measured, not searched: the stereo
+   score is by wide bands and cannot place forty phases.
+2. The bands afresh: the fast part a ping (60 ms at most), the slow part at
+   the measured ring of its third of an octave.
+3. `seed --parts 9 --taus 0 --blooms 0` with the slow noise silent: the
+   modes' amounts alone. A mode whose partial a layer does not have is
+   seeded from its slot's noise; put it back to the layer's median.
+4. `plate`, then the modes and the plate once more.
+5. The contact short and held: no longer than 1000 / (the top partial's Hz)
+   ms, so every partial sits in the pulse's main lobe. The pulse has nulls
+   past 2 / its length; a partial seeded through one gets an amount 30 to
+   60 dB too large, which clicks at the stroke and comes loose the moment
+   the pulse's length changes (Stick, another rate). `score` and `fit`
+   print a `NULL` line for every partial more than 12 dB down the pulse.
+6. `window 0.010 7.0`, `ring rank`, `texture 1`, `tail 1`, the fine part at
+   half weight (it is by bins). Search the plate's numbers, the bands' times
+   and every layer's drive and slow noise together; then each layer's
+   amounts alone; then both once more in a narrower range.
 
 ## What a later pass has to hold
 
