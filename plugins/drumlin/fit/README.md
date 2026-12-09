@@ -328,7 +328,8 @@ with `drumlin-fit fit-cymbals <oh_dir>` (six rounds unless `--rounds N`):
 
 1. **Body & bell modes:** peaks are picked per piece with tailored ceilings
    (10 kHz / 48 modes on Accent Bell; 24 body + 24 bell modes to 5.5 kHz on
-   Rides 1 and 2; 24 modes to 2.4 kHz on Hi-Hat; 12–14 low body modes below
+   Rides 1 and 2; 24 open-hat plus up to 16 foot-splash modes to 2.4 kHz on
+   Hi-Hat; 12–14 low body modes below
    900–950 Hz on Crashes, Chinas and Splash so upper shimmer blooms purely in
    the Weyl sheet), with cross-spectral stereo turns and discrete raised-cosine
    contact-pulse compensation.
@@ -348,11 +349,12 @@ with `drumlin-fit fit-cymbals <oh_dir>` (six rounds unless `--rounds N`):
    closed to open, and `hatModeMs[8]` follows its slowest measured mode.
 3. **Closed-loop refinement:** six rounds render every layer through the
    real C++ engine, adjusting `slow`, `turb`, `fast`, `fastMs`, bloom,
-   `mode` (on bells) and each layer's `decay` (within 0.55–1.35× of what
+   `mode` (on bells and mode-dominated bands) and each layer's `decay` (within 0.55–1.35× of what
    was measured; on the hi-hat, each step's loudest stroke retimes its
    step's tables and every other hat layer retimes its `decay`, down to
    0.3× and against its 140–460 ms fall on short steps or where the late
-   span is silent) across click (0–12 ms), transition (12–32 ms), mid
+   span is silent, and against its 12–32 ms splash burst where a short-lived
+   layer blooms strongly into transition) across click (0–12 ms), transition (12–32 ms), mid
    (30–160 ms), late (0.2–1.5 s), tail (1.5–2.5 s) and onset (0–25 ms, for
    the bands below 500 Hz) spans. Along the way it picks each piece's noise
    high-pass (`hp`, by 80–200 and 200–500 Hz over the first 150 ms), its

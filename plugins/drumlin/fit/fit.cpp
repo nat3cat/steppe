@@ -3978,17 +3978,23 @@ int fitCymbals(const std::string& dir, int rounds) {
         // edge and bell: a line only the edge rings is the edge's), the
         // others' from all their strokes' spectra together.
         const bool isRide = o == E::kRide1 || o == E::kRide2;
+        const bool isHat = o == E::kHat;
         const auto summed = [&](int which) {
-            // which: -1 all, 0 bow, 1 edge, 2 bell
+            // which: -1 all, 0 bow (or open hat), 1 edge (or foot splash), 2 bell
             std::vector<double> sum(kCymFine / 2 + 1, 0.0);
             for (int i : mine) {
                 const int rec = layers[i].t.recipe;
-                if (o == E::kHat && rec != E::rHat + 8) continue;
-                const bool bell = rec == E::rRide1Bell || rec == E::rRide2Bell;
-                const bool edge = rec == E::rRide2Edge;
-                if (which == 0 && (bell || edge)) continue;
-                if (which == 1 && !edge) continue;
-                if (which == 2 && !bell) continue;
+                if (isHat) {
+                    if (which == 0 && rec != E::rHat + 8) continue;
+                    if (which == 1 && rec != E::rHatSplash) continue;
+                    if (which < 0 && rec != E::rHat + 8 && rec != E::rHatSplash) continue;
+                } else {
+                    const bool bell = rec == E::rRide1Bell || rec == E::rRide2Bell;
+                    const bool edge = rec == E::rRide2Edge;
+                    if (which == 0 && (bell || edge)) continue;
+                    if (which == 1 && !edge) continue;
+                    if (which == 2 && !bell) continue;
+                }
                 double top = 0.0;
                 for (double v : layers[i].spectrum) top = std::max(top, v);
                 for (size_t q = 0; q < sum.size(); ++q) sum[q] += layers[i].spectrum[q] / top;
@@ -3999,8 +4005,9 @@ int fitCymbals(const std::string& dir, int rounds) {
         const auto merge = [&](const std::vector<double>& more) {
             for (double f : more) {
                 bool dup = false;
+                const double sep = (isHat && f < 700.0) ? 5.0 : 10.0;
                 for (double e : freqs)
-                    if (std::abs(f - e) < std::max(10.0, 0.008 * e)) {
+                    if (std::abs(f - e) < std::max(sep, 0.008 * e)) {
                         dup = true;
                         break;
                     }
@@ -4015,8 +4022,9 @@ int fitCymbals(const std::string& dir, int rounds) {
             for (int i : mine) hasEdge = hasEdge || layers[i].t.recipe == E::rRide2Edge;
             if (hasEdge) merge(modeFrequencies(summed(1), 32, 140.0, 3800.0, 11.5, 0.010));
             merge(modeFrequencies(summed(2), 32, 140.0, 5500.0, 10.5, 0.008));
-        } else if (o == E::kHat) {
-            freqs = modeFrequencies(summed(-1), 24, 140.0, 2400.0, 12.0, 0.015);
+        } else if (isHat) {
+            merge(modeFrequencies(summed(0), 24, 140.0, 2400.0, 12.0, 0.015));
+            merge(modeFrequencies(summed(1), 16, 140.0, 2400.0, 12.0, 0.010));
         } else if (china) {
             freqs = modeFrequencies(summed(-1), 12, 140.0, 900.0, 12.0, 0.015);
         } else {
@@ -4044,18 +4052,23 @@ int fitCymbals(const std::string& dir, int rounds) {
         for (double hz : freqs) best.push_back({hz, 0.25, 0.002, 0.0, 0.0, 0.0});
         // Each mode's ring and place from the loudest layer that rings it
         // clearly; on rides, below 3.8 kHz a bow or edge stroke's first, so
-        // bell-strike ring times don't override bow ring times.
-        for (int pass = 0; pass < (isRide ? 2 : 1); ++pass) {
+        // bell-strike ring times don't override bow ring times; on the hi-hat,
+        // open-hat strokes first and foot splash only for modes open hat lacks.
+        for (int pass = 0; pass < (isRide || isHat ? 2 : 1); ++pass) {
             for (int i : mine) {
-                if (o == E::kHat && layers[i].t.recipe != E::rHat + 8) continue;
-                const bool isBell =
-                    layers[i].t.recipe == E::rRide1Bell || layers[i].t.recipe == E::rRide2Bell;
+                const int rec = layers[i].t.recipe;
+                if (isHat) {
+                    if (pass == 0 && rec != E::rHat + 8) continue;
+                    if (pass == 1 && rec != E::rHatSplash) continue;
+                }
+                const bool isBell = rec == E::rRide1Bell || rec == E::rRide2Bell;
                 if (isRide && (pass == 0) == isBell) continue;
                 const std::vector<BodyMode> here = measureModes(layers[i], freqs);
                 for (size_t q = 0; q < here.size(); ++q) {
                     if (lineProminence(layers[i].late, freqs[q]) < kModeProminence) continue;
                     if (isRide && pass == 1 && freqs[q] <= 3800.0 && best[q].aL + best[q].aR > 1e-6)
                         continue;
+                    if (isHat && pass == 1 && best[q].aL + best[q].aR > 1e-6) continue;
                     if (here[q].aL + here[q].aR > best[q].aL + best[q].aR) best[q] = here[q];
                 }
             }
@@ -4820,13 +4833,31 @@ int fitCymbals(const std::string& dir, int rounds) {
                 const bool coarse = centre[b] < kCoarseHz;
                 const double stepCap = round < 2 ? 8.0 : 6.0;
                 // Mid drives level while the retime aligns late, unless the
-                // two disagree by more than the retime can mend.
+                // two disagree by more than the retime can mend. Where a
+                // blooming splash peaks strongly in trans (12-32 ms >> click
+                // and >> mid) and trans is starved, pull toward trans too.
+                const bool transBloom = !coarse && !stepOwner && dT != 0.0 && dM != 0.0 &&
+                                        want[i].p[1][b] > 2.5 * want[i].p[0][b] &&
+                                        want[i].p[3][b] < 0.01 * want[i].p[2][b];
+                const bool transPeak = transBloom && want[i].p[1][b] > 4.0 * want[i].p[2][b];
                 double rawCorr = dM;
                 if (dL != 0.0 && std::abs(dL - dM) <= 6.0) rawCorr = (2.0 * dM + dL) / 3.0;
                 if (!timer && dL != 0.0) rawCorr = dL <= dM + 6.0 ? (0.70 * dM + 0.30 * dL) : dM;
+                if (transPeak && dT > dM + 2.0) rawCorr = 0.65 * rawCorr + 0.35 * dT;
                 const double corr = std::clamp(rawCorr, -stepCap, stepCap);
-                if (l.slow[b] > -119.0) l.slow[b] += corr;
-                if (l.turb[b] > -119.0) l.turb[b] += corr;
+                // Refine body modes alongside the sheet on cast/ride bells or any
+                // mode-led band (where a mode stands over the sheet), so closed-loop
+                // corrections scale the resonant modes instead of flooding the band
+                // with broadband wash.
+                double bandModeTop = -120.0;
+                for (int j = 0; j < m.modes; ++j)
+                    if (E::sheetBandOf(m.hz[j]) == b)
+                        bandModeTop = std::max(bandModeTop, l.mode[j]);
+                const bool modeLed =
+                    !bellLike && bandModeTop > -119.0 && bandModeTop > l.slow[b] + 10.0;
+                const double sheetCorr = modeLed && corr > 0.0 ? 0.35 * corr : corr;
+                if (l.slow[b] > -119.0) l.slow[b] += sheetCorr;
+                if (l.turb[b] > -119.0) l.turb[b] += sheetCorr;
                 // When fast-decaying turbulence dominates mid while slow starves late,
                 // rebalance slow vs. turb slightly instead of stretching slowMs unphysically.
                 if (timer && dM != 0.0 && dL > dM + 1.0 && l.slow[b] > -119.0 &&
@@ -4835,8 +4866,14 @@ int fitCymbals(const std::string& dir, int rounds) {
                     l.slow[b] += tilt;
                     l.turb[b] -= tilt;
                 }
-                // On cast bells (and ride bells), also gently refine body modes in band b.
-                if (bellLike && corr != 0.0) {
+                // Conversely, when a blooming 12-32 ms splash burst is starved relative to
+                // mid, shift balance toward the faster-decaying turbulent continuum.
+                if (timer && transBloom && dT > dM + 2.0 && l.turb[b] > -119.0) {
+                    const double tilt = std::clamp(0.35 * (dT - dM), 0.0, 2.5);
+                    l.turb[b] += tilt;
+                    if (l.slow[b] > -119.0) l.slow[b] -= 0.4 * tilt;
+                }
+                if ((bellLike || modeLed) && corr != 0.0) {
                     const double mc = std::clamp(0.65 * corr, -4.5, 4.5);
                     for (int j = 0; j < m.modes; ++j)
                         if (E::sheetBandOf(m.hz[j]) == b && l.mode[j] > -119.0) l.mode[j] += mc;
@@ -4865,6 +4902,11 @@ int fitCymbals(const std::string& dir, int rounds) {
                         timed = true;
                     }
                 }
+                if (transPeak && dT > dM + 2.0) {
+                    const double earlySlope = (dM - dT) / (0.095 - 0.022);
+                    slopeErr = timed ? 0.5 * (slopeErr + earlySlope) : earlySlope;
+                    timed = true;
+                }
                 if (timer && timed) {
                     const double rateErr = std::clamp(0.55 * slopeErr, -4.0, 4.0);
                     const auto retime = [&](double ms) {
@@ -4885,7 +4927,7 @@ int fitCymbals(const std::string& dir, int rounds) {
                         const double base = baseSlowMs(i, b);
                         const double now = base * l.decay[b];
                         const double was = layerMs[i][b];
-                        const double loBound = shortHat ? 0.30 : 0.55;
+                        const double loBound = (shortHat || transPeak) ? 0.30 : 0.55;
                         double next = std::clamp(retime(now), loBound * was, 1.35 * was);
                         if (centre[b] > 15000.0)
                             next = std::min(next, 280.0 * std::pow(15000.0 / centre[b], 1.6));
@@ -4948,7 +4990,10 @@ int fitCymbals(const std::string& dir, int rounds) {
                 if (!coarse && dC != 0.0 && fastPart < 0.25 * got[i].p[0][b]) {
                     const double ring = 0.001 * std::max(baseSlowMs(i, b) * l.decay[b], 1.0);
                     const double most = std::min(140.0, 550.0 * ring);
-                    if (dC < -1.5) {
+                    if (transBloom && dT > 2.0 && l.beta[b] > 0.0) {
+                        l.beta[b] = std::max(0.0, l.beta[b] - 0.08 * dT);
+                        l.bloomMs[b] = std::max(4.0, l.bloomMs[b] * 0.75);
+                    } else if (dC < -1.5 && (!transBloom || dT <= 1.5)) {
                         l.beta[b] = std::min(0.92, std::max(l.beta[b], 0.25) + 0.035 * -dC);
                         if (dT < -1.5 || l.bloomMs[b] < 8.0)
                             l.bloomMs[b] = std::min(most, l.bloomMs[b] * 1.3 + 2.0);
@@ -4958,6 +5003,12 @@ int fitCymbals(const std::string& dir, int rounds) {
                     } else if (dT < -1.5 && l.beta[b] > 0.0) {
                         l.bloomMs[b] = std::min(most, l.bloomMs[b] * 1.2 + 1.0);
                     }
+                }
+                // On non-fastOwner layers whose low-band fastMs comes from another layer,
+                // pull coarse fast down when it spills more than 2 dB into mid (30-160 ms).
+                if (coarse && !fastOwner && dM < -2.0 && l.fast[b] > -119.0 &&
+                    l.fast[b] > l.slow[b] + 15.0) {
+                    l.fast[b] = std::max(-120.0, l.fast[b] + std::clamp(0.5 * dM, -6.0, 0.0));
                 }
                 // The fast attack: driven by early (0-12 ms Hann) while guarding against
                 // overshooting trans (12-32 ms) into a broadband post-impact splash; in
