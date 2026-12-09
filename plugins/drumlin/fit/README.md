@@ -52,7 +52,9 @@ up to four dynamic layers `l<n>`):
   synthesized via an inline 2048-point overlap-add radix-2 IFFT (512-sample
   hop at 48 kHz, scaling with sample rate, 3-term minimum-sidelobe 6-bin
   kernel and Hann post-window) with per-band decay (`slowMs`, `turbMs`),
-  stereo ILD (`bandIld`) and physical bloom (`bloomMs`, `beta`, 4–140 ms).
+  stereo ILD (`bandIld`), physical bloom (`bloomMs`, `beta`, 4–140 ms), and
+  a passive per-layer high-frequency decay scale (`hiDecay`, emitted via
+  `setHiDecay`) for softer cymbal strokes.
   On the hi-hat, `hatSlow`, `hatTurb`,
   `hatFast` and `hatModeMs` interpolate damping smoothly across all nine
   pedal steps.

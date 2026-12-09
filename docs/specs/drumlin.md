@@ -157,9 +157,11 @@ A piece is built from up to five elements driven by its strokes:
   staggered across the cymbal slots to bound per-frame work). Each of 28
   logarithmic bands carries independent decay (`slowMs`, `turbMs`), stereo
   level difference (`bandIld`), and physical post-stroke bloom (`bloomMs`,
-  `beta`), with a zero-latency SVF bridge carrying the first milliseconds
-  while the IFFT frame rises. On rides, `Ride Wash` scales the bow's sheet
-  and continuum drive;
+  `beta`), plus a passive per-layer high-frequency decay scale (`hiDecay`,
+  ramping from 3.5 to 8 kHz+) so softer crash strokes damp their high shimmer
+  faster than hard hits, with a zero-latency SVF bridge carrying the first
+  milliseconds while the IFFT frame rises. On rides, `Ride Wash` scales the
+  bow's sheet and continuum drive;
 - up to 28 **bands** of noise (up to 22 on drums/cowbell, 28 on cymbals),
   each a two-pole resonator over white noise with fast and slow envelopes
   for drum heads, snare wires, and the zero-latency attack bridge on cymbals;
@@ -598,9 +600,10 @@ repository.
   rise times (`riseMs`), decomposing each of the 28 logarithmic bands into
   Weyl-sheet sustain, turbulent continuum, fast attack bridge and physical
   bloom (4–140 ms) with per-band decay ownership across articulations, and
-  running six closed-loop engine-in-the-loop refinement rounds over four
+  running six closed-loop engine-in-the-loop refinement rounds over five
   Hann-windowed spans: click (0–12 ms), transition (12–32 ms), mid
-  (30–160 ms) and late (0.2–1.5 s).
+  (30–160 ms), late (0.2–1.5 s) and tail (1.5–2.5 s), fitting per-layer
+  `hiDecay` on softer layers.
 - **Emit and check.** `drumlin-fit emit` and `fit-cymbals` write the recipe
   table that is pasted into the script; `sheet-check` verifies the IFFT
   overlap-add null test (−73.9 dB) and strictly passive decay to rest across

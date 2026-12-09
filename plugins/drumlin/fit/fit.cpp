@@ -2593,6 +2593,8 @@ void emit(const E::Kit& k) {
                                 num(l.bloomFast[g]).c_str(), num(l.bloomSlow[g]).c_str());
                 if (l.tip > -119.0)
                     std::printf("        setTipLevel(l, %s);\n", num(l.tip).c_str());
+                if (l.hiDecay < 0.995)
+                    std::printf("        setHiDecay(l, %s);\n", num(l.hiDecay).c_str());
                 // A list is as long as the piece's modes, and no shorter than
                 // the fourteen every piece's had before the plate.
                 list("l.mode", &l.mode[0], std::max(m.modes, 14), m.modes, "        ");
@@ -3745,16 +3747,17 @@ void rising(std::vector<double>& v) {
         for (int k = 0; k < count[i]; ++k) v[at++] = std::exp(mean[i]);
 }
 
-// Four spans of a band's power: early (0-12 ms, Hann so incoherent fast noise
+// Five spans of a band's power: early (0-12 ms, Hann so incoherent fast noise
 // matches the 4-10 ms body without puffing up to chase a 2 ms coherent spike),
-// transition (12-32 ms), middle (30-160 ms), and late (200 ms-1.5 s).
-constexpr int kSpans = 4;
+// transition (12-32 ms), middle (30-160 ms), late (200 ms-1.5 s), and tail (1.5-2.5 s).
+constexpr int kSpans = 5;
 struct Spans {
     std::array<std::array<double, E::kBands>, kSpans> p{};
     double peak = 0.0, rms = 0.0;
 };
 
-constexpr double kSpan[kSpans][2] = {{0.0, 0.012}, {0.012, 0.032}, {0.030, 0.160}, {0.200, 1.500}};
+constexpr double kSpan[kSpans][2] = {
+    {0.0, 0.012}, {0.012, 0.032}, {0.030, 0.160}, {0.200, 1.500}, {1.500, 2.500}};
 
 Spans spansOf(const Sound& x) {
     Spans s;
@@ -4256,25 +4259,29 @@ int fitCymbals(const std::string& dir, int rounds) {
             e[q] = std::sqrt(sum / std::max(n, 1));
             counted[q] = n;
         }
-        e[4] = got.rms - want[i].rms;
-        e[5] = got.peak - want[i].peak;
+        e[5] = got.rms - want[i].rms;
+        e[6] = got.peak - want[i].peak;
     };
+    // Preserve the 10-window measured decays so closed-loop retiming stays physically bounded.
+    std::array<std::array<double, E::kBands>, E::kObjects> initSlowMs{};
+    for (int o = E::kHat; o <= E::kBell; ++o)
+        for (int b = 0; b < E::kBands; ++b) initSlowMs[o][b] = k.model[o].slowMs[b];
     for (int round = 0; round <= rounds; ++round) {
         std::vector<Spans> got(kCymCount);
         std::vector<Sound> ys(kCymCount);
         for (int i = 0; i < kCymCount; ++i) got[i] = spansOf(ys[i] = renderOf(i));
         double worst = 0.0;
         for (int i = 0; i < kCymCount; ++i) {
-            double e[6];
+            double e[7];
             errorsOf(i, got[i], e);
             worst = std::max(worst, std::max({e[0], e[1], e[2], e[3]}));
             if (round == rounds || round == 0)
                 std::fprintf(
                     stderr,
                     "CLOSED round %d %-22s click %5.2f (%2d) trans %5.2f (%2d) mid %5.2f (%2d) "
-                    "late %5.2f (%2d) rms %+5.2f peak %+5.2f\n",
+                    "late %5.2f (%2d) tail %5.2f (%2d) rms %+5.2f peak %+5.2f\n",
                     round, layers[i].t.prefix, e[0], counted[0], e[1], counted[1], e[2], counted[2],
-                    e[3], counted[3], e[4], e[5]);
+                    e[3], counted[3], e[4], counted[4], e[5], e[6]);
         }
         std::fprintf(stderr, "CLOSED round %d: worst span error %.2f dB\n", round, worst);
         if (const char* look = std::getenv("DRUMLIN_CYM_DEBUG"))
@@ -4330,13 +4337,26 @@ int fitCymbals(const std::string& dir, int rounds) {
             const double panR = E::panRight(m.pan);
             const bool bellLike =
                 o == E::kBell || t.recipe == E::rRide1Bell || t.recipe == E::rRide2Bell;
+            double hiSlopeSum = 0.0, hiSlopeW = 0.0;
             for (int b = 0; b < E::kBands; ++b) {
                 const auto ratio = [&](int q) {
                     if (!heard(i, q, b, top[q]) || got[i].p[q][b] < 1e-30) return 0.0;
                     return 10.0 * std::log10(want[i].p[q][b] / got[i].p[q][b]);
                 };
-                const double dC = ratio(0), dT = ratio(1), dM = ratio(2), dL = ratio(3);
+                const double dC = ratio(0), dT = ratio(1), dM = ratio(2), dL = ratio(3),
+                             dTail = ratio(4);
                 const double stepCap = round < 2 ? 8.0 : 6.0;
+                // Accumulate high-band (>= 5 kHz) decay slope error on non-owner layers
+                // so softer crash/cymbal strokes can shorten their high-frequency tail
+                // via Layer::hiDecay without perturbing the owner's full-strength decay.
+                if (!owner && o != E::kHat && !bellLike && centre[b] >= 6000.0 && dM != 0.0 &&
+                    dL != 0.0) {
+                    double slope = (dL - dM) / (0.85 - 0.095);
+                    if (dTail != 0.0) slope = 0.5 * slope + 0.5 * (dTail - dM) / (2.0 - 0.095);
+                    const double w = std::sqrt(want[i].p[2][b] / std::max(top[2], 1e-30));
+                    hiSlopeSum += w * slope;
+                    hiSlopeW += w;
+                }
                 // On owner layers, mid drives level while retime aligns late; on non-owner
                 // layers (which share the piece's decay), balance mid and late when late
                 // isn't simply starved by a shorter shared decay (dL >> dM).
@@ -4351,6 +4371,14 @@ int fitCymbals(const std::string& dir, int rounds) {
                 const double corr = std::clamp(rawCorr, -stepCap, stepCap);
                 if (l.slow[b] > -119.0) l.slow[b] += corr;
                 if (l.turb[b] > -119.0) l.turb[b] += corr;
+                // When fast-decaying turbulence dominates mid while slow starves late,
+                // rebalance slow vs. turb slightly instead of stretching slowMs unphysically.
+                if (owner && dM != 0.0 && dL > dM + 1.0 && l.slow[b] > -119.0 &&
+                    l.turb[b] > -119.0 && l.turb[b] > l.slow[b] - 6.0) {
+                    const double tilt = std::clamp(0.25 * (dL - dM), 0.0, 1.5);
+                    l.slow[b] += tilt;
+                    l.turb[b] -= tilt;
+                }
                 // On cast bells (and ride bells), also gently refine body modes in band b.
                 if (bellLike && corr != 0.0) {
                     const double mc = std::clamp(0.65 * corr, -4.5, 4.5);
@@ -4360,7 +4388,10 @@ int fitCymbals(const std::string& dir, int rounds) {
                 // A tail 50 dB under the loudest band's is the recordings'
                 // floor as much as the cymbal: the decay is left as fitted.
                 if (owner && dM != 0.0 && dL != 0.0 && want[i].p[3][b] > top[3] * 1e-5) {
-                    const double rateErr = std::clamp(0.6 * (dL - dM) / (0.85 - 0.095), -4.0, 4.0);
+                    double slopeErr = (dL - dM) / (0.85 - 0.095);
+                    if (dTail != 0.0)
+                        slopeErr = 0.5 * slopeErr + 0.5 * (dTail - dM) / (2.0 - 0.095);
+                    const double rateErr = std::clamp(0.55 * slopeErr, -4.0, 4.0);
                     const auto retime = [&](double ms) {
                         const double rate = 8.686 / (0.001 * ms);
                         return 1000.0 * 8.686 /
@@ -4372,7 +4403,16 @@ int fitCymbals(const std::string& dir, int rounds) {
                         k.hatTurb[s * E::kBands + b] = retime(k.hatTurb[s * E::kBands + b]);
                     } else {
                         const bool china = o == E::kChina1 || o == E::kChina2;
-                        m.slowMs[b] = retime(m.slowMs[b]);
+                        double nextSlow = retime(m.slowMs[b]);
+                        if (centre[b] >= 2500.0 && initSlowMs[o][b] > 0.0) {
+                            nextSlow = std::clamp(nextSlow, 0.55 * initSlowMs[o][b],
+                                                  1.35 * initSlowMs[o][b]);
+                        }
+                        if (centre[b] > 15000.0) {
+                            const double airCap = 280.0 * std::pow(15000.0 / centre[b], 1.6);
+                            nextSlow = std::min(nextSlow, airCap);
+                        }
+                        m.slowMs[b] = nextSlow;
                         m.turbMs[b] = std::min(
                             retime(m.turbMs[b]),
                             std::min(m.slowMs[b] * (china ? 0.92 : 0.58), china ? 3500.0 : 1200.0));
@@ -4440,6 +4480,10 @@ int fitCymbals(const std::string& dir, int rounds) {
                         l.fast[b] = -120.0;
                     }
                 }
+            }
+            if (hiSlopeW > 0.0) {
+                const double avgSlope = std::clamp(hiSlopeSum / hiSlopeW, -8.0, 8.0);
+                l.hiDecay = std::clamp(l.hiDecay * std::exp(0.10 * avgSlope), 0.35, 1.0);
             }
         }
         // The hi-hat's steps grow from closed to open still, within physical step caps.
