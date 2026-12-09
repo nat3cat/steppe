@@ -28,8 +28,8 @@
 // wires. A band is noise through a two-pole filter, its level the sum of a
 // fast and a slow decaying part that strokes add to, each channel with its
 // own noise. A stroke delivers a band's energy through a raised-cosine swell
-// whose length is the band's bloom. The noise passes a high-pass under its
-// lowest band, where the modes are, and a lid over its top: a four-pole
+// whose length is the band's bloom. A drum's noise passes a high-pass under
+// its lowest band, where the modes are, and a lid over its top: a four-pole
 // low-pass that each stroke throws open and that closes after it. A drum's
 // stroke also pushes the air itself: one short cycle, the thud before any
 // mode has turned once.
@@ -57,8 +57,23 @@
 // has risen, each band's noise carries the sheet's level and falls exactly
 // as the frames rise (the two in power always sum to the sheet's), so
 // nothing waits: the stroke is heard at once, with the stick's own fast
-// attack in the same bands. The sheet is passive by construction: every
+// attack in the same bands. That noise is white noise through a band-pass
+// as wide as its band and no wider, running at a steady level under an
+// envelope that starts at once. The sheet is passive by construction: every
 // decay is a keep below one.
+//
+// A cymbal's stroke is one recording of it as measured, and nothing is
+// shared between a piece's strokes but the sheet they ring: each has its
+// own amounts in every band (the partials', the continuum's, the attack's),
+// its own rings for them, its own lean between the channels, its own draw
+// of the sheet (how many partials, how widely their levels spread) and a
+// body of its own, the few clean modes that stand out of its wash, struck
+// at once and ringing in a pool that the piece's strokes share by
+// frequency. A stroke between two velocities, and a hi-hat's between two of
+// the pedal's steps, lies between its recordings' numbers; a band rings as
+// the strokes in it do, each by its power. The hi-hat's pedal then scales
+// what rings by how its steps' rings compare, so a stroke rings exactly as
+// recorded until the pedal moves.
 //
 // Velocity picks the stroke's tone between the measured dynamic layers
 // (contact time, brightness, bend, bloom, the wires' delay) and, apart from
@@ -74,7 +89,7 @@
 // at the session's rate with no latency.
 
 constexpr int kObjects = 18;  // the kit's pieces
-constexpr int kModes = 64;    // a piece's true partials
+constexpr int kModes = 96;    // a piece's true partials (a cymbal's: the ones ringing at once)
 constexpr int kBands = 28;    // its bands of noise
 constexpr int kParts = 3;     // band groups: low, mid and high
 constexpr int kLayers = 4;    // dynamic layers of an articulation
@@ -94,12 +109,15 @@ constexpr int kSheetModes = 1536;  // the most partials a sheet holds
 constexpr int kSheetBuses = 4;     // the cymbals' output groups: hat, rides, crashes, perc
 constexpr int kQClasses = 6;       // decay classes in a sheet's band
 constexpr int kClasses = kBands * kQClasses;
-constexpr int kKicks = 8;            // strokes waiting for a sheet's next frame
-constexpr int kSheetFloor = 12;      // the fewest partials a band of a sheet has
-constexpr double kSheetMost = 0.15;  // the most of its band's power one partial carries
-constexpr int kSlots = 32;           // control ticks in a sheet's hop
-constexpr int kKernel = 6;           // a partial's bins in the spectrum
-constexpr int kSine = 4096;          // the sine table's steps a turn
+constexpr int kKicks = 8;    // strokes waiting for a sheet's next frame
+constexpr int kDraws = 3;    // the ways a sheet's partials are drawn: how many, how spread
+constexpr int kBodies = 40;  // the cymbals' strokes as recorded: each has its own body
+constexpr int kBody = 48;    // the most modes a body has
+constexpr int kSources = 4;  // the recorded strokes one stroke lies between
+constexpr int kProbes = 8;   // the places in a cymbal's pool a mode may take
+constexpr int kSlots = 32;   // control ticks in a sheet's hop
+constexpr int kKernel = 6;   // a partial's bins in the spectrum
+constexpr int kSine = 4096;  // the sine table's steps a turn
 
 constexpr double kFloor = 1e-8;  // an envelope below this is silence
 constexpr double kQuiet = 3e-6;  // a band or a mode below this (-110 dB) is put to rest
@@ -259,7 +277,27 @@ struct Layer {
     Array<double, kBands> bloomMs;    // ms its sheet's reservoir takes to empty, each band
     Array<double, kBands> beta;       // the share of each band that goes into the reservoir
     double tip = -120.0;              // dB of the stick's tip on the bronze
-    Array<double, kBands> decay;      // each band's sheet ring over its piece's (1: the piece's)
+    // A cymbal's stroke is its recording's own: each band's decays, the two
+    // channels' difference, its body's modes and which draw of its sheet.
+    Array<double, kBands> fastMs;  // ms each band's fast attack takes to fall to 1/e
+    Array<double, kBands> slowMs;  // ... its sheet's partials
+    Array<double, kBands> turbMs;  // ... and its continuum
+    Array<double, kBands> ild;     // dB right over left of each band, past the piece's place
+    int body = -1;                 // its body (Kit::body), or none
+    int draw = 0;                  // the draw of its piece's sheet it rings
+};
+
+// A cymbal's body as one recording has it: the clean modes that stand out
+// of its wash, each with its own ring, rise and place between the channels.
+struct Body {
+    int modes = 0;
+    Array<double, kBody> hz;      // each mode's frequency
+    Array<double, kBody> ms;      // its ring, the time to fall to 1/e
+    Array<double, kBody> riseMs;  // the time it takes to rise
+    Array<double, kBody> level;   // dB into it, under its stroke's level
+    Array<double, kBody> side;    // where it sits past the piece's place: radians from all
+                                  // left (0) to all right (a quarter turn)
+    Array<double, kBody> turn;    // radians its right channel runs ahead of its left
 };
 
 // An articulation: a way of striking one piece.
@@ -304,14 +342,14 @@ struct Model {
     double chokeMs = 80.0;          // the time the hand takes to bite
     double grab = -60.0;            // dB: the hand's own sound
     // The sheet: a cymbal's dense partials and its turbulent continuum,
-    // drawn from a seed (sheetModes 0: the piece has none).
-    int sheetModes = 0;             // its partials
-    double sheetSigmaDb = 3.8;      // dB: the spread of their levels
-    double sheetQSpread = 0.26;     // how far its decay classes stand from their band's ring
-    int sheetSeed = 101;            // what draws its partials
-    double sheetDrift = 1.0;        // how far its high partials drift between the channels
-    Array<double, kBands> turbMs;   // each band's continuum decay
-    Array<double, kBands> bandIld;  // dB left over right of each band of the sheet and its noise
+    // drawn from a seed (sheetModes 0: the piece has none). Its strokes ring
+    // one of up to three draws of it: fewer or more of its partials, their
+    // levels spread less or more (a ride's bow is sparser than its edge).
+    int sheetModes = 0;               // its partials: the most a draw has
+    double sheetQSpread = 0.26;       // how far its decay classes stand from their band's ring
+    int sheetSeed = 101;              // what draws its partials
+    Array<int, kDraws> drawModes;     // each draw's partials (0: no such draw)
+    Array<double, kDraws> drawSigma;  // dB: the spread of their levels
     // The stick's tip: a few milliseconds of noise through one wide band
     // (tipHz 0: the piece has none).
     double tipHz = 0.0;
@@ -323,11 +361,14 @@ struct Model {
 struct Kit {
     Array<Model, kObjects> model;
     Array<Recipe, kRecipes> recipe;
+    Array<Body, kBodies> body;  // the cymbals' bodies, each as one recording has it
+    // The hi-hat's pedal: how each band's decays and its modes' ring change
+    // from step to step. A stroke rings as its own recording does; these
+    // say how that changes when the pedal moves under it.
     Array<double, kSteps * kBands> hatFast;  // the hi-hat's band decays at each step, ms
     Array<double, kSteps * kBands> hatSlow;  // ... its sheet's partials'
     Array<double, kSteps * kBands> hatTurb;  // ... and its continuum's
-    Array<double, kSteps> hatModeMs;         // the longest its modes ring at each step
-    double hatSplashTo = 0.5625;             // where a foot splash lets its pedal settle
+    Array<double, kSteps> hatModeMs;         // what its modes ring for at each step
     Array<double, kDrums * kDrums> symDb;    // dB of drum a's stroke that drum b's modes take
     Array<double, kDrums * 2> wireSymDb;     // ... and that each snare's wires take
     Array<double, kFamilies> humanLevel;     // dB: a stroke's deviations, by family
@@ -468,7 +509,16 @@ struct Obj {
     Array<int, kModes> modeOn;
     Array<int, kModes> modeLive;  // it rings above the rest level, or was just struck
     Array<int, kModes> riseLive;  // its blooming counter-phasor is still active
-    Buffer<double> exRe;          // the strokes into each mode, this tick (mode * exStride + i)
+    // A cymbal's modes are a pool: each stroke rings the modes of its own
+    // body, a mode it shares with what already rings adding to it.
+    Array<double, kModes> voiceHz;  // each one's frequency at rest
+    Array<int, kModes> voiceBin;    // ... and the pitch bin it answers to
+    Array<double, kModes> rise;     // 1/s: how fast it rises
+    Array<double, kModes> sl;       // the left channel's share of it
+    Array<double, kModes> sc;       // the right channel's: in step ...
+    Array<double, kModes> ss;       // ... and a quarter turn ahead
+    double modeScale = 1.0;         // what the pedal and its tightness multiply their rates by
+    Buffer<double> exRe;            // the strokes into each mode, this tick (mode * exStride + i)
     Buffer<double> exIm;
     int exStride = 0;
     Array<double, kMaxTick> push;  // the strokes' own push on the air, this tick
@@ -494,7 +544,6 @@ struct Obj {
     Array<double, kBands * 2> s2;
     Array<double, kBands * 2> shim;
     Array<double, kBands * 2> shimTo;
-    Array<double, kBands * 2> bridge;  // a cymbal's sheet carried by its noise, squared, this tick
     Array<double, kBands> b0;
     Array<double, kBands> a1;
     Array<double, kBands> a2;
@@ -533,10 +582,9 @@ struct Obj {
     // A hi-hat's pedal and a hand on a cymbal.
     double open = 0.0;
     double openTo = 0.0;
-    double openMs = 15.0;   // ms the pedal takes from closed to open
-    bool follow = false;    // the pedal follows Half Open
-    double reclose = -1.0;  // where a foot splash lets the pedal settle (-1: nowhere)
-    int recloseWait = 0;    // ... once this many ticks have passed
+    double openMs = 15.0;  // ms the pedal takes from closed to open
+    bool follow = false;   // the pedal follows Half Open
+    double openRef = 0.0;  // where the pedal was for the rings it holds
     double choke = 0.0;
     double chokeTo = 0.0;
     double grabbed = 0.0;  // a hand's sound, waiting for the next tick
@@ -603,9 +651,19 @@ struct Hit {
     // plus a frame, each band's partials' and continuum's envelopes running
     // a tick at a time (the bloom's too), and each channel's gain.
     bool sheeted = false;
+    bool bridged = false;  // its noise still carries the sheet
     int frame = 0;
-    int seed = 0;                 // its partials' phases
-    Array<double, kBands> decay;  // each band's sheet ring over its piece's, this stroke
+    int seed = 0;         // its partials' phases
+    double openAt = 0.0;  // where the hi-hat's pedal is for it
+    double bell = 0.0;    // dB more into its body (a ride's Bell)
+    int bodies = 0;       // the bodies it rings, and how much of each
+    Array<int, kSources> body;
+    Array<double, kSources> bodyGain;
+    Array<double, kDraws> draw;    // how much of each draw of the sheet it rings
+    Array<double, kBands> fastMs;  // each band's decays, this stroke: the fast attack's ...
+    Array<double, kBands> slowMs;  // ... the partials' ...
+    Array<double, kBands> turbMs;  // ... and the continuum's
+    Array<double, kBands> rho;     // each band's right channel over its left, past the place
     Array<double, kBands> sm;
     Array<double, kBands> st;
     Array<double, kBands> sb;
@@ -618,7 +676,7 @@ struct Hit {
     Array<double, kBands> kb;
     Array<double, kBands> cm;  // a bloom's shape: ring / (ring - bloom)
     Array<double, kBands> ct;
-    Array<double, kBands> bl;  // each channel's gain, the noise's level and the stage
+    Array<double, kBands> bl;  // each channel's gain: the stage and the band's difference
     Array<double, kBands> br;
 };
 
@@ -666,47 +724,52 @@ struct Room {
 struct Kick {
     bool ready = false;  // it landed before this hop: the next frame takes it
     int seed = 0;
-    double dt = 0.0;              // s from the stroke to the centre of the frame that takes it
-    Array<double, kBands> decay;  // each band's ring over its piece's
+    double dt = 0.0;               // s from the stroke to the centre of the frame that takes it
+    Array<double, kDraws> draw;    // how much of each draw it rings
+    Array<double, kBands> slowMs;  // each band's partials' ring
+    Array<double, kBands> turbMs;  // ... and its continuum's
+    Array<double, kBands> rho;     // its right channel over its left
     Array<double, kBands> modal;
     Array<double, kBands> turb;
     Array<double, kBands> beta;
     Array<double, kBands> bloomMs;
 };
 
-// A cymbal's sheet: its partials, its continuum, the strokes waiting.
+// A cymbal's sheet: its partials, its continuum, the strokes waiting, and
+// the noise that carries a stroke until its frames have risen.
 struct Sheet {
-    bool on = false;      // the piece has one
-    bool live = false;    // it rings
-    bool runs = false;    // it makes a frame this hop
-    int count = 0;        // its partials
-    int bus = 0;          // the bus its frames go to this hop
-    int kicks = 0;        // strokes waiting
-    int ready = 0;        // ... of which this hop's frame takes the first `ready`
-    int rng = 0;          // the continuum's noise
-    double tune = 0.0;    // the ratio its partials are placed for
-    double offset = 1e9;  // s: the right channel's lag its partials are turned for
-    double power = 0.0;   // what it holds (partials and continuum), summed over this hop's halves
-    double top = 0.0;     // its RMS amplitude lately, for the editor and the hand
-    double gainL = 0.0;   // this hop's place and level, each channel (halved for the partials)
-    double gainR = 0.0;
-    Array<double, kBands> decay;  // each band's ring over its piece's, its strokes' mean
-    Array<double, kBands> held;   // what each band holds a partial, for that mean
-    bool quietTurb = true;        // the continuum is silent this hop
+    bool on = false;     // the piece has one
+    bool live = false;   // it rings
+    bool runs = false;   // it makes a frame this hop
+    bool heard = false;  // its level is up this hop
+    int count = 0;       // its partials
+    int bus = 0;         // the bus its frames go to this hop
+    int kicks = 0;       // strokes waiting
+    int ready = 0;       // ... of which this hop's frame takes the first `ready`
+    int rng = 0;         // the continuum's noise
+    double tune = 0.0;   // the ratio its partials are placed for
+    double power = 0.0;  // what it holds (partials and continuum), summed over this hop's halves
+    double top = 0.0;    // its RMS amplitude lately, for the editor and the hand
+    // Each band as its strokes left it: a stroke brings its own rings and
+    // its own difference between the channels, and a band that still holds
+    // older strokes takes the mean, each by what it brings.
+    Array<double, kBands> slowMs;  // the partials' ring
+    Array<double, kBands> turbMs;  // the continuum's
+    Array<double, kBands> rho;     // the right channel over the left, past the piece's place
+    Array<double, kBands> held;    // what each band holds a partial, for that mean
+    Array<double, kBands> bandL;   // this hop's gain, each channel: level, place and difference
+    Array<double, kBands> bandR;
+    bool quietTurb = true;  // the continuum is silent this hop
     Array<Kick, kKicks> kick;
-    // Each partial: its frequency at rest, band, decay class, each channel's
-    // gain, the right channel's turn at rest and then with its time offset,
-    // its first bin and six bins' kernel, its turn a hop (cycles), its phase
-    // (cycles) and its state: the ringing part and the reservoir.
+    // Each partial: its frequency at rest, band, decay class, its level in
+    // each draw, each channel's own gain (the right one turned), its first
+    // bin and six bins' kernel, its turn a hop (cycles), its phase (cycles)
+    // and its state: the ringing part and the reservoir.
     Buffer<float> hz;
     Buffer<int> band;
     Buffer<int> cls;
+    Buffer<float> w;  // kDraws to a partial
     Buffer<float> gl;
-    Buffer<float> gr;
-    Buffer<float> spin;
-    Buffer<float> drift;   // Hz the right channel runs from the left (0 under 3 kHz)
-    Buffer<double> dstep;  // ... as its turn a hop (cycles)
-    Buffer<double> dphi;   // ... and how far it has turned (cycles)
     Buffer<float> rr;
     Buffer<float> ri;
     Buffer<int> k0;
@@ -729,8 +792,6 @@ struct Sheet {
     Buffer<float> zRIm;
     Array<double, kBands> sTurb;
     Array<double, kBands> yTurb;
-    Array<double, kBands> ildL;  // each band's two channels
-    Array<double, kBands> ildR;
     Array<double, kBands> bloomMs;  // the bloom its last stroke set
     Array<double, kBands> bandPower;
     // This hop's decays: each class's keep and transfer from the reservoir,
@@ -746,6 +807,25 @@ struct Sheet {
     Array<double, kKicks * kBands> kickY;
     Array<double, kBands> turbL;  // this hop's continuum, each channel, a bin's level
     Array<double, kBands> turbR;
+    // The noise: each band a pair of complex poles (a band-pass a quarter
+    // octave wide, 12 dB an octave either side) on white noise, the same
+    // noise at one in RMS whenever it sounds, times the band's level. The
+    // level is each channel's fast attack and, in power, the sheet's own
+    // while its frames rise (the bridge).
+    Array<double, kBands * 2> fast;    // the fast attack's level, each channel
+    Array<double, kBands> fastMs;      // its decay, its strokes' mean
+    Array<double, kBands> keepFast;    // what a tick keeps of it
+    Array<double, kBands * 2> bridge;  // the sheet carried by the noise, squared, this tick
+    Array<double, kBands * 2> env;     // the level now, its step a sample and where it goes
+    Array<double, kBands * 2> envTo;
+    Array<double, kBands * 2> slope;
+    Array<double, kBands * 8> state;  // the two poles' states, each channel (re, im, re, im)
+    Array<int, kBands * 2> seed;
+    Array<int, kBands> bandOn;
+    Array<int, kBands> noisy;        // the band sounds
+    Array<double, kBands * 4> pole;  // the two poles (re, im, re, im)
+    Array<double, kBands> unit;      // what makes the band's noise one in RMS
+    Array<double, kBands * 4> warm;  // the poles' states at rest: sizes, and the second's turn
 };
 
 // An output's spectrum and the ring its frames overlap in.
@@ -810,10 +890,10 @@ void blankKit(Kit& k) {
         m.bandQ.fill(4.0);
         m.fastMs.fill(20.0);
         m.slowMs.fill(200.0);
-        m.turbMs.fill(100.0);
-        m.bandIld.fill(0.0);
         m.ms.fill(100.0);
         m.sheetModes = 0;
+        m.drawModes.fill(0);
+        m.drawSigma.fill(3.8);
     }
     for (int i = 0; i < kRecipes; ++i) {
         Recipe& r = k.recipe[i];
@@ -825,14 +905,19 @@ void blankKit(Kit& k) {
             r.layer[n].turb.fill(-120.0);
             r.layer[n].bloomMs.fill(3.0);
             r.layer[n].beta.fill(0.0);
-            r.layer[n].decay.fill(1.0);
+            r.layer[n].fastMs.fill(12.0);
+            r.layer[n].slowMs.fill(200.0);
+            r.layer[n].turbMs.fill(100.0);
+            r.layer[n].ild.fill(0.0);
+            r.layer[n].body = -1;
+            r.layer[n].draw = 0;
         }
     }
+    for (int i = 0; i < kBodies; ++i) k.body[i].modes = 0;
     k.hatFast.fill(20.0);
     k.hatSlow.fill(200.0);
     k.hatTurb.fill(100.0);
     k.hatModeMs.fill(1000.0);
-    k.hatSplashTo = 0.5625;
     k.symDb.fill(-120.0);
     k.wireSymDb.fill(-120.0);
 }
@@ -890,23 +975,23 @@ void setBand(Model& m, int b, int part, double hz, double q, double fastMs, doub
     m.slowMs[b] = slowMs;
 }
 
-// A cymbal's sheet: its partials, their levels' spread, its decay classes'
-// spread and its seed.
-void setSheet(Model& m, int modes, double sigmaDb, double qSpread, int seed) {
+// A cymbal's sheet: its partials, its decay classes' spread and its seed ...
+void setSheet(Model& m, int modes, double qSpread, int seed) {
     m.sheetModes = modes;
-    m.sheetSigmaDb = sigmaDb;
     m.sheetQSpread = qSpread;
     m.sheetSeed = seed;
 }
 
-// ... how far its high partials drift between the channels (1: 0.6 to
-// 1.5 Hz either way; 0: they hold their phases) ...
-void setSheetDrift(Model& m, double drift) { m.sheetDrift = drift; }
+// ... and one of its draws: how many of its partials, their levels' spread.
+void setDraw(Model& m, int d, int modes, double sigmaDb) {
+    m.drawModes[d] = modes;
+    m.drawSigma[d] = sigmaDb;
+}
 
-// ... and a band's continuum decay and its two channels' difference.
-void setSheetBand(Model& m, int b, double turbMs, double ild) {
-    m.turbMs[b] = turbMs;
-    m.bandIld[b] = ild;
+// A cymbal's stroke: its body and the draw of its sheet it rings.
+void setStrike(Layer& l, int body, int draw) {
+    l.body = body;
+    l.draw = draw;
 }
 
 void setRecipe(Recipe& r, int object, int layers, int wires, double track) {
@@ -945,8 +1030,6 @@ void setTip(Model& m, double hz, double q, double ms) {
 }
 
 void setTipLevel(Layer& l, double tip) { l.tip = tip; }
-// A band of a stroke's sheet ringing longer (over 1) or shorter than its piece's.
-void setDecay(Layer& l, int b, double decay) { l.decay[b] = decay; }
 // --- fitted models begin -------------------------------------------------------------------
 //
 // The kit as measured, written by drumlin-fit (plugins/drumlin/fit): every
@@ -1642,211 +1725,114 @@ void fittedStroke9(Kit& k) {
 
 void fittedPiece7(Kit& k) {
     Model& m = k.model[7];
-    setPiece(m, 31, 28, 0.0, -4.6334, 0.0, 0.0, 0.0, 3.0, 80.0, -40.0);
-    setPart(m, 0, 2.3639, -3.7137, -0.42575, 28.333);
-    setPart(m, 1, -4.6748, 1.9811, 0.91193, 50.0);
-    setPart(m, 2, 5.9883, -5.8519, 0.81489, 143.33);
-    setTip(m, 14492.0, 0.75329, 3.8026);
-    setMode(m, 0, 373.84, 1142.5, 5.0156, 0.0, 1.2387, 0.0, 0.0);
-    setMode(m, 1, 398.11, 4166.4, -3.4368, 0.0, 1.0781, 0.0, 0.0);
-    setMode(m, 2, 445.99, 954.69, -2.2278, 0.0, 0.85267, 0.0, 0.0);
-    setMode(m, 3, 451.76, 939.78, -0.38017, 0.0, 0.85982, 0.0, 0.0);
-    setMode(m, 4, 492.54, 850.51, 5.2902, 0.0, 0.96046, 0.0, 0.0);
-    setMode(m, 5, 513.09, 632.25, -5.1987, 0.0, 0.68561, 0.0, 0.0);
-    setMode(m, 6, 529.23, 1587.7, -3.0716, 0.0, 0.73425, 0.0, 0.0);
-    setMode(m, 7, 553.44, 3024.9, 0.30506, 0.0, 0.6412, 0.0, 0.0);
-    setMode(m, 8, 603.12, 941.0, 1.7282, 0.0, 0.53778, 0.0, 0.0);
-    setMode(m, 9, 625.03, 890.43, 4.229, 0.0, 0.53778, 0.0, 0.0);
-    setMode(m, 10, 639.43, 818.23, -3.0082, 0.0, 0.53778, 0.0, 0.0);
-    setMode(m, 11, 1009.2, 1692.4, 5.2428, 0.0, 0.53778, 0.0, 0.0);
-    setMode(m, 12, 1025.1, 983.41, 4.78, 0.0, 0.53778, 0.0, 0.0);
-    setMode(m, 13, 1060.6, 1375.3, 3.3715, 0.0, 0.73912, 0.0, 0.0);
-    setMode(m, 14, 1080.2, 2059.9, -0.64004, 0.0, 0.53778, 0.0, 0.0);
-    setMode(m, 15, 1336.9, 1511.8, -4.3982, 0.0, 0.67084, 0.0, 0.0);
-    setMode(m, 16, 1369.3, 886.87, -0.85786, 0.0, 0.53778, 0.0, 0.0);
-    setMode(m, 17, 1382.0, 643.26, -5.7407, 0.0, 0.79334, 0.0, 0.0);
-    setMode(m, 18, 1509.7, 977.8, 5.211, 0.0, 1.0015, 0.0, 0.0);
-    setMode(m, 19, 1549.7, 1458.0, 2.6289, 0.0, 2.1511, 0.0, 0.0);
-    setMode(m, 20, 1668.4, 1371.4, 3.2058, 0.0, 0.70074, 0.0, 0.0);
-    setMode(m, 21, 1701.3, 2202.5, -1.8563, 0.0, 1.134, 0.0, 0.0);
-    setMode(m, 22, 1783.5, 1122.5, 3.7363, 0.0, 0.55839, 0.0, 0.0);
-    setMode(m, 23, 1866.9, 1094.2, -0.085289, 0.0, 0.53778, 0.0, 0.0);
-    setMode(m, 24, 1910.2, 1593.2, -2.0957, 0.0, 0.88792, 0.0, 0.0);
-    setMode(m, 25, 1961.5, 1603.0, -1.273, 0.0, 0.62887, 0.0, 0.0);
-    setMode(m, 26, 2140.7, 2646.4, -1.2666, 0.0, 0.72137, 0.0, 0.0);
-    setMode(m, 27, 2188.8, 1610.7, 4.8723, 0.0, 0.53778, 0.0, 0.0);
-    setMode(m, 28, 2266.3, 2143.0, -1.6589, 0.0, 1.001, 0.0, 0.0);
-    setMode(m, 29, 2307.8, 991.96, 0.67643, 0.0, 0.61614, 0.0, 0.0);
-    setMode(m, 30, 2343.1, 960.27, -1.4609, 0.0, 0.53778, 0.0, 0.0);
-    setTurn(m, 0, -0.13989);
-    setTurn(m, 1, 0.046712);
-    setTurn(m, 2, -0.12968);
-    setTurn(m, 3, -0.15501);
-    setTurn(m, 4, -0.15875);
-    setTurn(m, 5, -0.85216);
-    setTurn(m, 6, -0.51541);
-    setTurn(m, 7, -1.0217);
-    setTurn(m, 8, 0.0066787);
-    setTurn(m, 9, -0.30094);
-    setTurn(m, 10, -0.4591);
-    setTurn(m, 11, 0.50365);
-    setTurn(m, 12, -0.28706);
-    setTurn(m, 13, -0.67385);
-    setTurn(m, 14, -0.68654);
-    setTurn(m, 15, -1.7434);
-    setTurn(m, 16, -1.4488);
-    setTurn(m, 17, -0.23054);
-    setTurn(m, 18, 0.76869);
-    setTurn(m, 19, 0.7618);
-    setTurn(m, 20, -0.97031);
-    setTurn(m, 21, -0.50638);
-    setTurn(m, 22, 0.28015);
-    setTurn(m, 23, 0.31429);
-    setTurn(m, 24, -0.074183);
-    setTurn(m, 25, -0.84496);
-    setTurn(m, 26, -0.086391);
-    setTurn(m, 27, -0.38646);
-    setTurn(m, 28, -0.17985);
-    setTurn(m, 29, -0.39639);
-    setTurn(m, 30, -1.767);
-    setRise(m, 1, 120.0);
-    setRise(m, 5, 70.875);
-    setRise(m, 7, 120.0);
-    setRise(m, 18, 70.875);
-    setRise(m, 20, 120.0);
-    setRise(m, 25, 70.875);
-    setBand(m, 0, 0, 152.97, 5.5, 15.1, 622.13);
-    setBand(m, 1, 0, 182.63, 5.6111, 17.571, 777.55);
-    setBand(m, 2, 0, 218.04, 5.7222, 19.371, 301.99);
-    setBand(m, 3, 0, 260.31, 5.8333, 24.568, 386.55);
-    setBand(m, 4, 0, 310.78, 5.9444, 28.0, 451.37);
-    setBand(m, 5, 0, 371.03, 6.0556, 20.755, 1033.6);
-    setBand(m, 6, 0, 442.97, 6.1667, 13.904, 1258.5);
-    setBand(m, 7, 0, 528.85, 6.2778, 28.0, 969.87);
-    setBand(m, 8, 0, 631.39, 6.3889, 13.682, 1490.9);
-    setBand(m, 9, 1, 753.8, 6.5, 16.524, 1176.6);
-    setBand(m, 10, 1, 899.95, 6.6111, 12.433, 1263.3);
-    setBand(m, 11, 1, 1074.4, 6.7222, 12.239, 1272.4);
-    setBand(m, 12, 1, 1282.7, 6.8333, 12.197, 2200.0);
-    setBand(m, 13, 1, 1531.4, 6.9444, 19.912, 1252.4);
-    setBand(m, 14, 1, 1828.4, 7.0556, 12.431, 2052.2);
-    setBand(m, 15, 1, 2182.8, 7.1667, 12.764, 1536.5);
-    setBand(m, 16, 1, 2606.0, 7.2778, 12.61, 1756.3);
-    setBand(m, 17, 1, 3111.3, 7.3889, 28.0, 1463.0);
-    setBand(m, 18, 1, 3714.5, 7.5, 28.0, 1148.9);
-    setBand(m, 19, 1, 4434.7, 7.6111, 13.103, 1241.5);
-    setBand(m, 20, 2, 5294.5, 7.7222, 13.921, 1306.0);
-    setBand(m, 21, 2, 6321.0, 7.8333, 15.063, 992.57);
-    setBand(m, 22, 2, 7546.5, 7.9444, 22.133, 759.62);
-    setBand(m, 23, 2, 9009.6, 8.0556, 28.0, 846.92);
-    setBand(m, 24, 2, 10756.0, 8.1667, 12.0, 794.48);
-    setBand(m, 25, 2, 12842.0, 8.2778, 12.0, 659.91);
-    setBand(m, 26, 2, 15332.0, 8.3889, 12.0, 441.48);
-    setBand(m, 27, 2, 18304.0, 8.5, 12.0, 295.08);
-    setSheet(m, 1400, 3.8, 0.26, 108);
-    setSheetDrift(m, 0.0);
-    setSheetBand(m, 0, 305.12, 2.9992);
-    setSheetBand(m, 1, 366.05, 2.556);
-    setSheetBand(m, 2, 208.65, 1.7136);
-    setSheetBand(m, 3, 244.28, -0.29501);
-    setSheetBand(m, 4, 272.57, -0.70499);
-    setSheetBand(m, 5, 469.5, 2.2775);
-    setSheetBand(m, 6, 576.81, 1.8234);
-    setSheetBand(m, 7, 488.93, 2.3426);
-    setSheetBand(m, 8, 736.25, 3.5);
-    setSheetBand(m, 9, 544.94, 1.717);
-    setSheetBand(m, 10, 504.74, 3.5);
-    setSheetBand(m, 11, 573.98, 2.9858);
-    setSheetBand(m, 12, 1087.3, 3.5);
-    setSheetBand(m, 13, 664.07, 1.589);
-    setSheetBand(m, 14, 895.87, 3.5);
-    setSheetBand(m, 15, 750.33, 2.1615);
-    setSheetBand(m, 16, 669.19, 3.5);
-    setSheetBand(m, 17, 570.25, 2.4587);
-    setSheetBand(m, 18, 494.41, 3.5);
-    setSheetBand(m, 19, 507.13, 3.5);
-    setSheetBand(m, 20, 517.42, 2.759);
-    setSheetBand(m, 21, 460.88, 3.0718);
-    setSheetBand(m, 22, 397.3, 2.1305);
-    setSheetBand(m, 23, 415.97, 3.2848);
-    setSheetBand(m, 24, 410.73, 3.4191);
-    setSheetBand(m, 25, 334.97, 3.1164);
-    setSheetBand(m, 26, 238.88, 2.9462);
-    setSheetBand(m, 27, 159.59, 2.8143);
+    setPiece(m, 0, 28, 0.0, -4.6334, 0.0, 0.0, 0.0, 3.0, 80.0, -40.0);
+    setPart(m, 0, 0.0, 0.0, 0.0, 28.333);
+    setPart(m, 1, 0.0, 0.0, 0.0, 50.0);
+    setPart(m, 2, 0.0, 0.0, 0.0, 143.33);
+    setBand(m, 0, 0, 152.97, 4.0, 11.904, 779.54);
+    setBand(m, 1, 0, 182.63, 4.0, 11.706, 1884.8);
+    setBand(m, 2, 0, 218.04, 4.0, 14.0, 412.65);
+    setBand(m, 3, 0, 260.31, 4.0, 15.688, 1421.1);
+    setBand(m, 4, 0, 310.78, 4.0, 20.312, 1041.3);
+    setBand(m, 5, 0, 371.03, 4.0, 23.803, 2029.7);
+    setBand(m, 6, 0, 442.97, 4.0, 12.0, 2265.8);
+    setBand(m, 7, 0, 528.85, 4.0, 14.0, 1185.4);
+    setBand(m, 8, 0, 631.39, 4.0, 15.841, 1505.7);
+    setBand(m, 9, 1, 753.8, 4.0, 19.235, 1017.2);
+    setBand(m, 10, 1, 899.95, 4.0, 15.843, 1541.6);
+    setBand(m, 11, 1, 1074.4, 4.0, 14.0, 1427.2);
+    setBand(m, 12, 1, 1282.7, 4.0, 12.0, 1266.3);
+    setBand(m, 13, 1, 1531.4, 4.0, 14.757, 2789.6);
+    setBand(m, 14, 1, 1828.4, 4.0, 12.0, 1604.4);
+    setBand(m, 15, 1, 2182.8, 4.0, 33.153, 1405.0);
+    setBand(m, 16, 1, 2606.0, 4.0, 20.361, 1652.0);
+    setBand(m, 17, 1, 3111.3, 4.0, 14.0, 1120.4);
+    setBand(m, 18, 1, 3714.5, 4.0, 13.315, 964.78);
+    setBand(m, 19, 1, 4434.7, 4.0, 14.0, 969.43);
+    setBand(m, 20, 2, 5294.5, 4.0, 12.0, 970.72);
+    setBand(m, 21, 2, 6321.0, 4.0, 45.0, 842.52);
+    setBand(m, 22, 2, 7546.5, 4.0, 18.756, 686.67);
+    setBand(m, 23, 2, 9009.6, 4.0, 14.0, 709.91);
+    setBand(m, 24, 2, 10756.0, 4.0, 14.0, 608.27);
+    setBand(m, 25, 2, 12842.0, 4.0, 43.718, 569.26);
+    setBand(m, 26, 2, 15332.0, 4.0, 14.002, 270.37);
+    setBand(m, 27, 2, 18304.0, 4.0, 9.99, 203.62);
+    setSheet(m, 1400, 0.26, 108);
+    setDraw(m, 0, 1200, 3.8);
+    setDraw(m, 1, 1400, 3.8);
     k.hatFast = {
-        12.0,   12.0,   12.0,   12.0,   12.0,   12.0,   12.0,   12.378, 12.0,   12.0,   14.193,
-        8.0687, 12.983, 12.051, 8.5875, 12.0,   12.0,   12.0,   16.908, 12.0,   12.0,   12.0,
-        12.125, 12.0,   12.0,   12.0,   12.0,   11.586, 12.0,   12.0,   12.0,   12.0,   12.919,
-        3.3005, 12.919, 12.0,   12.0,   12.0,   28.0,   12.051, 12.103, 12.11,  4.8845, 12.058,
-        12.0,   12.0,   12.116, 24.734, 12.614, 7.7723, 16.694, 12.0,   12.0,   12.0,   12.093,
-        12.0,   12.0,   12.251, 12.629, 12.49,  13.044, 3.0,    12.919, 12.0,   12.0,   12.0,
-        17.367, 6.447,  16.087, 12.11,  13.885, 12.125, 11.226, 12.066, 17.601, 13.103, 13.921,
-        10.912, 12.018, 20.514, 12.0,   11.693, 12.093, 10.458, 12.233, 3.0215, 12.874, 12.49,
-        13.044, 3.3005, 13.17,  6.3074, 12.233, 12.0,   12.0,   12.051, 12.103, 12.11,  10.677,
-        18.278, 12.133, 12.901, 28.0,   13.103, 28.0,   11.816, 11.817, 28.0,   12.0,   12.0,
-        12.0,   12.0,   12.233, 12.733, 12.874, 12.98,  4.4579, 14.455, 13.17,  5.8166, 12.233,
-        12.0,   28.0,   21.024, 12.197, 12.11,  14.613, 10.749, 22.565, 17.746, 20.892, 28.0,
-        15.374, 13.193, 28.0,   28.0,   12.0,   12.0,   12.0,   12.0,   15.1,   16.054, 14.253,
-        6.0,    3.0,    15.784, 13.17,  12.471, 12.578, 6.4901, 14.177, 12.239, 12.197, 12.11,
-        24.978, 12.125, 17.667, 23.943, 17.48,  13.103, 13.921, 10.231, 24.2,   12.376, 12.0,
-        12.0,   12.0,   5.4154, 15.1,   17.571, 6.1291, 4.0016, 24.695, 18.994, 13.904, 13.129,
-        11.824, 13.184, 12.433, 12.239, 12.197, 12.11,  12.077, 18.108, 11.567, 24.545, 28.0,
-        13.103, 13.921, 13.193, 18.651, 28.0,   12.0,   12.0,   12.0,   6.9028, 15.1,   17.571,
-        8.1721, 3.7896, 14.374, 3.7049, 13.904, 11.755, 9.9234, 13.184, 12.433, 12.239, 12.197,
-        12.11,  12.431, 26.575, 12.61,  28.0,   22.432, 23.301, 13.921, 11.412, 20.189, 28.0,
-        12.0,   12.0,   12.0,   12.0,   15.1,   17.571, 19.371, 24.568, 28.0,   20.755, 13.904,
-        28.0,   13.682, 16.524, 12.433, 12.239, 12.197, 19.912, 12.431, 12.764, 12.61,  28.0,
-        28.0,   13.103, 13.921, 15.063, 22.133, 28.0,   12.0,   12.0,   12.0,   12.0};
+        10.0,   10.0,   10.0,   10.0,   10.0,   10.0,   10.0,   10.0,   10.0,   10.0,   10.0,
+        10.0,   10.0,   10.0,   10.0,   10.0,   10.0,   10.0,   10.0,   10.0,   10.0,   10.0,
+        10.0,   10.0,   10.0,   10.0,   10.0,   9.99,   10.0,   10.0,   10.0,   10.0,   10.0,
+        10.0,   10.0,   10.0,   10.0,   10.0,   10.0,   10.0,   10.264, 10.371, 10.627, 10.884,
+        10.0,   10.0,   10.0,   10.0,   10.0,   10.0,   10.0,   10.0,   10.0,   10.0,   10.0,
+        9.99,   10.0,   10.0,   11.729, 11.946, 10.0,   10.0,   10.0,   10.954, 10.0,   10.0,
+        10.627, 10.0,   10.264, 10.371, 10.627, 10.884, 10.0,   10.0,   10.0,   10.0,   10.0,
+        10.0,   10.0,   10.0,   10.0,   10.0,   10.627, 9.99,   10.0,   10.954, 11.729, 11.946,
+        10.0,   10.967, 10.0,   10.954, 10.0,   12.0,   10.627, 11.292, 10.264, 10.371, 10.627,
+        10.884, 12.0,   12.0,   10.0,   10.0,   10.0,   10.0,   10.0,   10.0,   10.0,   10.0,
+        10.627, 9.99,   11.904, 10.954, 11.729, 12.0,   20.102, 10.967, 10.0,   10.954, 15.841,
+        12.0,   10.627, 11.292, 10.264, 10.371, 10.954, 10.884, 20.361, 13.719, 10.0,   10.0,
+        10.0,   10.0,   10.954, 10.0,   10.466, 12.0,   10.627, 9.99,   11.904, 11.292, 11.729,
+        12.0,   20.102, 12.0,   10.0,   10.954, 15.841, 19.235, 15.843, 11.292, 10.264, 10.371,
+        10.954, 11.292, 20.361, 13.719, 13.315, 10.954, 10.0,   10.0,   10.954, 10.0,   10.466,
+        12.0,   10.627, 9.99,   11.904, 11.292, 11.729, 14.387, 20.102, 12.0,   12.0,   12.0,
+        15.841, 19.235, 15.843, 12.0,   10.264, 10.954, 10.954, 11.292, 20.361, 13.719, 13.315,
+        10.954, 12.0,   15.154, 18.756, 10.0,   10.466, 12.0,   10.627, 9.99,   11.904, 11.292,
+        11.729, 14.387, 20.312, 12.0,   12.0,   12.0,   15.841, 19.235, 15.843, 12.0,   10.264,
+        10.954, 10.954, 11.292, 20.361, 13.719, 13.315, 12.0,   12.0,   15.154, 18.756, 10.0,
+        10.466, 43.718, 10.627, 9.99,   11.904, 11.706, 14.0,   15.688, 20.312, 23.803, 12.0,
+        14.0,   15.841, 19.235, 15.843, 14.0,   12.0,   14.757, 12.0,   33.153, 20.361, 14.0,
+        13.315, 14.0,   12.0,   45.0,   18.756, 14.0,   14.0,   43.718, 14.002, 9.99};
     k.hatSlow = {
-        55.922, 71.819, 55.134, 50.813, 47.374, 66.029, 50.145, 63.234, 62.105, 54.064, 41.047,
-        49.308, 49.802, 44.722, 45.03,  44.597, 41.83,  45.02,  47.035, 51.195, 49.302, 54.171,
-        45.33,  42.731, 39.563, 36.251, 33.142, 30.658, 55.922, 71.819, 94.033, 64.625, 59.558,
-        76.076, 65.65,  80.467, 69.503, 84.035, 77.589, 77.253, 70.996, 79.948, 79.036, 72.617,
-        66.925, 71.183, 71.904, 71.694, 61.614, 64.514, 68.567, 70.572, 65.181, 63.318, 70.224,
-        73.912, 72.996, 137.82, 153.39, 110.29, 176.51, 151.41, 101.76, 106.99, 90.316, 140.18,
-        103.06, 104.14, 122.94, 108.52, 112.3,  134.68, 110.23, 120.21, 104.97, 119.6,  104.63,
-        99.892, 107.56, 94.983, 104.0,  103.56, 118.51, 106.55, 246.54, 236.71, 216.44, 140.8,
-        210.96, 192.14, 120.59, 181.8,  162.53, 200.11, 152.3,  125.8,  127.44, 180.94, 153.12,
-        150.58, 159.47, 204.22, 161.08, 155.06, 164.62, 160.61, 194.84, 142.11, 158.2,  175.99,
-        237.11, 273.43, 426.25, 388.33, 216.44, 315.09, 239.34, 288.23, 179.15, 243.5,  338.22,
-        343.93, 262.18, 251.47, 240.16, 240.91, 256.07, 328.21, 241.15, 233.76, 239.21, 234.87,
-        247.65, 310.61, 285.13, 250.23, 312.14, 349.23, 341.89, 295.08, 622.13, 388.33, 245.09,
-        315.09, 451.37, 533.24, 226.55, 443.12, 474.32, 456.64, 319.52, 257.62, 365.28, 481.34,
-        556.56, 531.02, 501.76, 642.55, 607.24, 329.94, 433.88, 460.14, 351.19, 374.82, 416.7,
-        423.46, 390.75, 295.08, 622.13, 538.82, 254.95, 365.56, 451.37, 840.19, 435.4,  801.88,
-        934.0,  1130.9, 1091.1, 1230.3, 1161.7, 1128.8, 1300.0, 1300.0, 1082.9, 948.19, 867.24,
-        891.64, 847.56, 888.31, 759.62, 846.92, 775.16, 659.91, 441.48, 295.08, 622.13, 777.55,
-        301.99, 386.55, 451.37, 886.74, 587.03, 833.45, 1490.9, 1176.6, 1263.3, 1272.4, 1271.2,
-        1128.8, 1635.8, 1536.5, 1276.0, 1374.4, 1148.9, 1241.5, 1306.0, 992.57, 759.62, 846.92,
-        794.48, 659.91, 441.48, 295.08, 622.13, 777.55, 301.99, 386.55, 451.37, 1033.6, 1258.5,
-        969.87, 1490.9, 1176.6, 1263.3, 1272.4, 2200.0, 1252.4, 2052.2, 1536.5, 1756.3, 1463.0,
-        1148.9, 1241.5, 1306.0, 992.57, 759.62, 846.92, 794.48, 659.91, 441.48, 295.08};
+        67.413, 111.17, 43.927, 99.176, 27.869, 95.756, 48.025, 55.28,  92.471, 33.483, 29.208,
+        39.885, 44.016, 35.403, 31.959, 31.935, 40.435, 36.588, 52.187, 50.682, 35.953, 58.83,
+        44.356, 42.936, 35.014, 29.079, 27.666, 33.452, 67.413, 111.17, 192.8,  99.176, 115.78,
+        147.72, 56.81,  79.528, 92.471, 71.69,  63.749, 74.851, 53.958, 72.254, 77.535, 71.749,
+        63.444, 85.795, 74.489, 95.728, 91.918, 86.769, 99.255, 88.682, 66.099, 68.926, 65.04,
+        65.622, 82.274, 111.17, 192.8,  108.38, 157.57, 147.72, 90.041, 92.877, 92.471, 90.49,
+        70.339, 93.135, 75.454, 135.75, 104.56, 294.18, 137.08, 152.4,  143.51, 152.11, 115.44,
+        119.41, 99.4,   111.94, 98.495, 86.812, 93.56,  86.797, 214.25, 389.97, 341.15, 246.2,
+        250.89, 173.11, 132.67, 162.7,  148.45, 155.82, 174.74, 121.8,  143.45, 156.63, 144.48,
+        294.18, 172.19, 206.07, 175.11, 152.11, 172.98, 194.22, 158.38, 174.67, 175.89, 172.38,
+        156.5,  138.77, 445.68, 389.97, 341.15, 246.2,  313.72, 276.1,  215.43, 245.42, 232.89,
+        233.5,  283.95, 249.15, 283.87, 307.68, 279.34, 294.18, 266.26, 255.02, 269.06, 272.36,
+        290.53, 279.46, 243.17, 309.3,  279.1,  287.23, 270.37, 203.62, 482.32, 389.97, 388.79,
+        381.03, 776.92, 425.06, 329.05, 281.1,  361.91, 389.39, 381.49, 325.9,  362.39, 343.06,
+        293.67, 294.18, 360.02, 350.83, 312.29, 325.02, 389.45, 330.21, 334.1,  309.3,  292.13,
+        288.5,  270.37, 203.62, 779.54, 841.91, 412.65, 668.68, 776.92, 929.67, 593.47, 508.01,
+        711.62, 1017.2, 742.79, 781.97, 481.13, 814.75, 1065.9, 740.59, 1223.8, 826.16, 887.79,
+        825.02, 837.86, 842.52, 686.67, 709.91, 608.27, 569.26, 270.37, 203.62, 779.54, 869.63,
+        412.65, 732.28, 1041.3, 1060.7, 1188.5, 1067.7, 1495.1, 1017.2, 1179.1, 1072.4, 926.09,
+        1068.4, 1604.4, 914.48, 1652.0, 1120.4, 964.78, 969.43, 970.72, 842.52, 686.67, 709.91,
+        608.27, 569.26, 270.37, 203.62, 779.54, 1884.8, 412.65, 1421.1, 1041.3, 2029.7, 2265.8,
+        1185.4, 1505.7, 1017.2, 1541.6, 1427.2, 1266.3, 2789.6, 1604.4, 1405.0, 1652.0, 1120.4,
+        964.78, 969.43, 970.72, 842.52, 686.67, 709.91, 608.27, 569.26, 270.37, 203.62};
     k.hatTurb = {
-        30.113, 36.293, 31.176, 28.147, 26.096, 32.032, 28.552, 32.641, 31.649, 26.947, 22.263,
-        26.528, 27.241, 23.417, 22.919, 22.367, 20.079, 20.846, 21.264, 21.59,  22.712, 25.747,
-        25.146, 24.821, 22.885, 20.879, 19.011, 17.53,  30.113, 36.794, 42.207, 32.315, 29.285,
-        34.046, 33.608, 39.563, 39.275, 47.517, 45.89,  42.094, 38.345, 38.84,  35.87,  31.346,
-        26.033, 25.721, 25.991, 26.429, 27.238, 28.94,  31.34,  33.523, 34.241, 36.991, 42.318,
-        44.765, 37.028, 52.074, 56.681, 49.201, 68.209, 59.899, 46.893, 49.491, 46.772, 64.551,
-        56.664, 52.114, 52.792, 44.527, 39.401, 40.601, 38.896, 39.207, 35.62,  39.054, 36.913,
-        33.377, 35.158, 36.59,  45.472, 54.571, 64.106, 64.717, 98.182, 92.361, 83.897, 67.175,
-        81.601, 71.576, 56.745, 69.915, 66.423, 75.349, 70.191, 61.159, 59.945, 70.675, 64.782,
-        57.751, 55.587, 67.595, 61.886, 56.573, 61.976, 65.178, 69.108, 59.368, 66.998, 83.408,
-        110.84, 146.91, 191.67, 199.42, 125.14, 181.56, 132.13, 140.67, 109.01, 133.36, 179.95,
-        170.49, 120.65, 119.14, 126.9,  128.17, 125.15, 141.64, 125.62, 124.68, 125.25, 119.11,
-        122.77, 166.8,  138.62, 125.63, 150.22, 178.96, 183.32, 156.24, 305.12, 199.42, 177.07,
-        181.56, 272.57, 288.43, 158.72, 225.17, 260.18, 236.43, 201.99, 171.21, 204.37, 238.67,
-        263.72, 260.7,  257.55, 343.39, 306.26, 194.91, 232.9,  241.18, 201.52, 207.66, 224.67,
-        220.9,  210.56, 158.89, 305.12, 283.34, 180.7,  236.75, 272.57, 447.85, 281.09, 425.69,
-        466.47, 503.87, 465.35, 550.11, 553.08, 479.0,  585.41, 564.94, 471.5,  439.98, 418.67,
-        427.97, 430.4,  442.28, 397.3,  415.97, 406.96, 334.97, 236.8,  158.89, 305.12, 366.05,
-        208.65, 244.28, 272.57, 460.72, 335.91, 447.07, 736.25, 544.94, 504.74, 573.98, 583.29,
-        498.5,  836.14, 750.33, 551.31, 538.39, 494.41, 507.13, 517.42, 460.88, 397.3,  415.97,
-        410.73, 334.97, 236.8,  158.89, 305.12, 366.05, 208.65, 244.28, 272.57, 469.5,  576.81,
-        488.93, 736.25, 544.94, 504.74, 573.98, 1087.3, 664.07, 895.87, 750.33, 669.19, 570.25,
-        494.41, 507.13, 517.42, 460.88, 397.3,  415.97, 410.73, 334.97, 238.88, 159.59};
-    k.hatModeMs = {55.548, 83.748, 113.62, 151.59, 243.07, 455.84, 742.4, 941.6, 12499.0};
-    k.hatSplashTo = 0.75;
+        20.579, 37.48,  14.105, 39.604, 11.559, 73.353, 18.921, 16.584, 47.914, 10.045, 25.602,
+        35.098, 38.132, 29.748, 27.036, 27.243, 23.943, 27.95,  23.678, 32.789, 11.506, 36.139,
+        33.301, 33.438, 26.694, 23.058, 21.766, 29.438, 23.859, 58.96,  81.596, 39.604, 48.827,
+        90.973, 26.376, 65.088, 47.914, 62.883, 55.964, 60.493, 45.255, 49.469, 44.053, 63.139,
+        23.943, 27.95,  25.424, 32.789, 57.717, 36.139, 49.275, 48.945, 58.167, 60.655, 57.235,
+        57.747, 67.156, 61.591, 147.07, 83.665, 127.62, 90.973, 72.72,  75.224, 64.336, 70.896,
+        55.964, 78.992, 51.433, 49.469, 44.053, 103.57, 41.123, 45.719, 43.054, 45.633, 57.717,
+        36.139, 49.275, 48.945, 81.1,   76.394, 82.332, 76.381, 140.49, 293.77, 251.92, 174.16,
+        167.38, 115.42, 90.411, 116.26, 64.336, 75.019, 145.45, 101.38, 51.433, 49.469, 49.868,
+        103.57, 51.656, 64.756, 74.892, 45.633, 90.834, 66.129, 52.413, 62.857, 134.14, 141.56,
+        131.13, 122.12, 324.6,  293.77, 251.92, 198.49, 269.16, 237.49, 179.51, 183.24, 203.81,
+        187.28, 243.12, 209.38, 225.15, 172.3,  245.82, 231.56, 234.31, 224.42, 203.49, 239.67,
+        231.8,  245.93, 213.99, 272.19, 242.38, 252.09, 209.39, 162.68, 328.2,  293.77, 251.92,
+        213.38, 435.07, 374.06, 289.56, 183.24, 203.81, 342.66, 335.71, 271.53, 225.15, 192.11,
+        258.43, 250.53, 303.02, 305.47, 203.49, 286.02, 231.8,  290.59, 294.01, 272.19, 252.4,
+        252.09, 209.39, 162.68, 328.2,  293.77, 251.92, 374.46, 435.07, 520.62, 332.34, 284.48,
+        398.51, 459.78, 553.36, 487.14, 238.99, 362.0,  319.76, 324.62, 493.26, 305.47, 388.04,
+        535.78, 336.5,  397.28, 428.85, 358.76, 440.73, 419.24, 209.39, 162.68, 328.2,  362.92,
+        251.92, 410.07, 546.49, 594.0,  665.57, 591.92, 788.22, 459.78, 553.36, 487.14, 447.85,
+        486.03, 750.58, 710.6,  678.8,  563.55, 438.7,  535.78, 457.63, 515.67, 428.85, 358.76,
+        440.73, 419.24, 209.39, 162.68, 328.2,  835.94, 251.92, 745.85, 546.49, 1043.8, 1112.8,
+        591.92, 788.22, 459.78, 676.0,  650.92, 696.47, 1497.2, 750.58, 712.01, 678.8,  563.55,
+        438.7,  535.78, 457.63, 515.67, 428.85, 358.76, 440.73, 419.24, 209.39, 162.68};
+    k.hatModeMs = {56.606, 134.83, 135.63, 230.74, 230.74, 319.8, 987.34, 1062.4, 1244.6};
 }
 
 void fittedStroke11(Kit& k) {
@@ -1854,89 +1840,80 @@ void fittedStroke11(Kit& k) {
     setRecipe(r, 7, 2, 0, 0.955);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 33.0, -6.3803, -15.0, 0.17571, 0.0, 40.0, 58.267, 13.777);
+        setLayer(l, 33.0, -0.82268, -15.0, 0.17571, 0.0, 40.0, 0.0, 13.777);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 0, 1.2051);
-        setDecay(l, 1, 1.1146);
-        setDecay(l, 2, 1.2013);
-        setDecay(l, 3, 1.2776);
-        setDecay(l, 4, 1.1654);
-        setDecay(l, 5, 1.138);
-        setDecay(l, 6, 1.066);
-        setDecay(l, 8, 0.83814);
-        setDecay(l, 9, 0.74924);
-        setDecay(l, 10, 0.83308);
-        setDecay(l, 11, 1.171);
-        setDecay(l, 12, 0.69566);
-        setDecay(l, 13, 0.84198);
-        setDecay(l, 14, 0.92364);
-        setDecay(l, 15, 0.94349);
-        setDecay(l, 16, 0.88277);
-        setDecay(l, 17, 1.3171);
-        setDecay(l, 18, 1.3734);
-        setDecay(l, 19, 1.4101);
-        setDecay(l, 20, 1.2987);
-        setDecay(l, 21, 1.2448);
-        setDecay(l, 22, 0.82182);
-        setDecay(l, 23, 0.91272);
-        setDecay(l, 24, 0.90313);
-        setDecay(l, 25, 0.82826);
-        setDecay(l, 26, 0.81728);
-        setDecay(l, 27, 0.85841);
-        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+        setStrike(l, 0, 0);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
                   -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
-        l.fast = {-120.0,  -120.0,  -120.0,  -46.24,  -42.874, -120.0,  -109.89,
-                  -120.0,  -35.341, -55.098, -23.671, -95.582, -32.344, -46.819,
-                  -30.055, -26.862, -20.838, -54.311, -32.313, -33.197, -38.835,
-                  -19.772, -18.875, -25.72,  -25.86,  -13.004, -11.045, -15.813};
-        l.slow = {-63.693, -40.099, -36.976, -54.087, -57.733, -39.534, -44.716,
-                  -45.7,   -42.842, -51.704, -42.53,  -58.747, -40.835, -41.112,
-                  -42.86,  -39.149, -36.673, -41.991, -37.563, -37.999, -33.211,
-                  -30.29,  -26.092, -24.305, -24.054, -19.415, -18.198, -23.556};
-        l.turb = {-69.717, -39.168, -36.106, -58.359, -60.43,  -37.447, -44.303,
-                  -49.293, -43.007, -58.129, -39.357, -60.386, -39.276, -40.086,
-                  -39.939, -35.709, -35.592, -41.956, -40.079, -36.958, -34.625,
-                  -27.598, -23.099, -21.245, -22.556, -16.073, -13.518, -19.628};
-        l.bloomMs = {4.0, 4.0, 4.0, 4.0,  4.0, 4.0, 4.0, 11.36, 7.2, 4.0, 4.0, 11.36, 5.76, 5.76,
-                     4.0, 4.0, 4.0, 5.76, 7.2, 7.2, 7.2, 4.0,   4.0, 7.2, 7.2, 5.76,  5.76, 7.2};
-        l.beta = {0.0,     0.0,     0.0,     0.0,     0.0,     0.0,     0.0,
-                  0.64265, 0.41635, 0.0,     0.0,     0.69978, 0.22335, 0.25113,
-                  0.0,     0.0,     0.0,     0.26877, 0.37166, 0.39362, 0.34365,
-                  0.0,     0.0,     0.40533, 0.38977, 0.21904, 0.23809, 0.19655};
+        l.fast = {-120.0,  -120.0, -120.0,  -120.0,  -120.0,  -120.0,  -49.725,
+                  -120.0,  -120.0, -120.0,  -50.688, -120.0,  -120.0,  -120.0,
+                  -120.0,  -120.0, -36.769, -120.0,  -120.0,  -45.686, -120.0,
+                  -34.954, -38.1,  -120.0,  -120.0,  -23.578, -17.901, -24.594};
+        l.slow = {-44.139, -49.407, -50.028, -51.736, -52.259, -56.875, -54.792,
+                  -41.195, -47.08,  -46.075, -48.94,  -54.955, -45.593, -49.389,
+                  -52.109, -45.623, -46.579, -46.674, -40.832, -44.329, -34.768,
+                  -35.61,  -33.607, -33.322, -32.847, -28.41,  -26.347, -30.947};
+        l.turb = {-44.525, -50.278, -51.004, -51.338, -51.267, -55.382, -52.466,
+                  -40.232, -44.746, -43.475, -43.967, -48.715, -38.936, -42.572,
+                  -45.851, -42.06,  -40.893, -40.043, -35.96,  -37.923, -33.512,
+                  -33.235, -29.547, -28.891, -24.799, -22.887, -19.478, -27.23};
+        l.bloomMs = {3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0,
+                     3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                  0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0,   10.0, 10.0, 10.0,
+                    10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 8.2557, 10.0, 10.0, 10.0,
+                    10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0,   10.0};
+        l.slowMs = {29.408, 94.247, 67.159, 56.724, 32.204, 98.18,  54.435, 45.229, 46.339, 32.454,
+                    35.713, 43.827, 32.313, 45.373, 53.078, 34.313, 41.475, 49.434, 47.315, 53.176,
+                    45.122, 57.415, 38.273, 40.18,  38.385, 33.465, 26.188, 26.05};
+        l.turbMs = {13.941, 49.269, 37.609, 31.766, 28.34,  84.067, 42.649, 23.838, 19.699, 12.478,
+                    29.525, 35.788, 25.093, 32.83,  38.809, 30.195, 34.191, 37.705, 37.347, 38.755,
+                    25.268, 50.525, 32.579, 33.659, 26.827, 24.613, 21.764, 22.924};
+        l.ild = {-2.8673, -2.8673, -2.8673, -2.8673, -2.8673, -2.8673, -2.8673,
+                 -2.8673, -2.8673, 0.30639, -2.8673, -1.9747, 1.5756,  -1.8444,
+                 -1.3199, -1.0427, -2.8673, -2.8673, -2.8673, -2.8673, -2.6051,
+                 -2.8673, -2.8673, -2.3858, -2.8673, -2.6442, -2.8355, -1.9434};
     }
     {
         Layer& l = r.layer[1];
-        setLayer(l, 96.0, -1.6852, -15.0, 0.17571, 0.0, 40.0, 72.267, 69.312);
+        setLayer(l, 96.0, -2.6364, -15.0, 0.17571, 0.0, 40.0, 0.0, 69.312);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+        setStrike(l, 1, 0);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
                   -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
-        l.fast = {-120.0,  -120.0,  -120.0, -120.0,  -120.0,  -120.0,  -120.0,
-                  -58.208, -120.0,  -120.0, -47.792, -34.115, -37.321, -120.0,
-                  -28.144, -120.0,  -120.0, -120.0,  -28.577, -120.0,  -120.0,
-                  -120.0,  -32.762, -120.0, -120.0,  -120.0,  -54.452, -26.416};
-        l.slow = {-45.105, -39.803, -36.688, -40.146, -43.266, -43.644, -39.521,
-                  -47.831, -44.73,  -50.756, -40.398, -48.74,  -41.425, -40.049,
-                  -38.076, -39.834, -33.751, -35.155, -29.317, -31.136, -27.927,
-                  -26.508, -25.482, -24.035, -23.677, -19.244, -17.254, -20.763};
-        l.turb = {-45.064, -39.985, -37.114, -39.258, -41.901, -42.717, -38.826,
-                  -50.793, -43.09,  -51.663, -34.533, -44.852, -37.135, -35.55,
-                  -34.093, -33.977, -29.163, -30.375, -28.695, -28.045, -27.439,
-                  -22.363, -20.773, -18.586, -17.951, -12.888, -9.6651, -14.479};
-        l.bloomMs = {4.0,   4.0,    4.0,   4.0,   4.0,   4.0,   4.0,   11.36, 11.36, 16.768,
-                     11.36, 4.0,    11.36, 11.36, 4.0,   11.36, 4.0,   11.36, 7.2,   11.36,
-                     11.36, 25.358, 7.2,   11.36, 11.36, 11.36, 11.36, 11.36};
-        l.beta = {0.0,     0.0,     0.0,     0.0,     0.0,     0.0,     0.0,
-                  0.67312, 0.92,    0.92,    0.49039, 0.0,     0.4386,  0.56924,
-                  0.0,     0.92,    0.0,     0.68694, 0.35773, 0.66852, 0.75791,
-                  0.32234, 0.38553, 0.64314, 0.50543, 0.46546, 0.49391, 0.42748};
+        l.fast = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -42.418, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,  -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.slow = {-46.922, -49.228, -41.135, -49.613, -33.272, -49.249, -42.401,
+                  -42.729, -52.943, -35.759, -37.39,  -45.676, -39.333, -38.816,
+                  -34.843, -33.364, -36.431, -34.262, -30.218, -34.771, -25.453,
+                  -31.241, -28.257, -25.457, -22.698, -17.613, -17.952, -22.035};
+        l.turb = {-41.848, -44.529, -37.024, -46.334, -30.107, -47.211, -39.253,
+                  -35.187, -45.167, -28.221, -33.365, -42.688, -35.309, -33.799,
+                  -31.605, -29.709, -31.21,  -29.055, -28.282, -28.208, -19.459,
+                  -24.545, -21.535, -20.789, -17.114, -11.774, -10.09,  -19.26};
+        l.bloomMs = {3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0,
+                     3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                  0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0,
+                    10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0,
+                    10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0};
+        l.slowMs = {68.597, 124.93, 43.927, 118.09, 27.869, 95.756, 48.025, 55.28,  164.65, 33.483,
+                    29.208, 39.885, 44.016, 35.403, 31.959, 31.935, 40.435, 36.588, 52.187, 50.682,
+                    35.953, 58.83,  44.356, 42.936, 35.014, 29.079, 27.666, 33.452};
+        l.turbMs = {20.579, 37.48,  14.105, 47.415, 11.559, 73.353, 18.921, 16.584, 49.396, 10.045,
+                    25.602, 35.098, 38.132, 29.748, 27.036, 27.243, 30.12,  30.352, 23.678, 37.437,
+                    11.506, 44.766, 33.301, 33.438, 26.694, 23.058, 21.766, 29.438};
+        l.ild = {-2.8483, -2.8673, -2.2768, -2.0496, -1.8041, -1.0384,  -0.94487,
+                 -2.8673, -2.8673, -2.8673, -2.8673, -2.3178, -0.20843, 1.2621,
+                 -2.8673, -2.8673, -1.9462, -1.0912, -2.6823, -1.4555,  -2.0983,
+                 -1.3819, -1.7632, -1.7995, -2.8673, -2.8673, -2.8673,  -2.8673};
     }
 }
 
@@ -1945,88 +1922,82 @@ void fittedStroke12(Kit& k) {
     setRecipe(r, 7, 2, 0, 0.955);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 32.0, -4.9411, -13.0, 0.17571, 0.0, 40.0, 63.52, 76.996);
+        setLayer(l, 32.0, -0.55223, -13.0, 0.17571, 0.0, 40.0, 0.0, 76.996);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 0, 1.8493);
-        setDecay(l, 1, 0.64308);
-        setDecay(l, 2, 0.7726);
-        setDecay(l, 3, 1.4148);
-        setDecay(l, 4, 0.97366);
-        setDecay(l, 5, 1.1622);
-        setDecay(l, 6, 0.6264);
-        setDecay(l, 7, 0.8976);
-        setDecay(l, 8, 0.59989);
-        setDecay(l, 9, 0.86077);
-        setDecay(l, 10, 0.78091);
-        setDecay(l, 11, 0.70843);
-        setDecay(l, 12, 1.1498);
-        setDecay(l, 13, 0.87793);
-        setDecay(l, 14, 0.70654);
-        setDecay(l, 15, 0.824);
-        setDecay(l, 16, 0.88138);
-        setDecay(l, 17, 0.8643);
-        setDecay(l, 18, 0.84262);
-        setDecay(l, 19, 1.0497);
-        setDecay(l, 20, 1.069);
-        setDecay(l, 22, 0.90189);
-        setDecay(l, 23, 0.89671);
-        setDecay(l, 24, 0.92607);
-        setDecay(l, 25, 0.78473);
-        setDecay(l, 26, 0.66027);
-        setDecay(l, 27, 0.57611);
-        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+        setStrike(l, 2, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
                   -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
-        l.fast = {-53.402, -26.751, -33.212, -38.028, -81.045, -120.0,  -120.0,
-                  -105.23, -120.0,  -39.7,   -23.622, -120.0,  -45.857, -120.0,
-                  -120.0,  -29.569, -120.0,  -120.0,  -120.0,  -120.0,  -101.68,
-                  -30.486, -120.0,  -120.0,  -120.0,  -120.0,  -71.85,  -58.035};
-        l.slow = {-61.569, -36.667, -29.34,  -61.645, -45.284, -43.277, -30.777,
-                  -46.154, -35.533, -55.11,  -34.536, -47.164, -34.349, -40.874,
-                  -36.046, -32.333, -28.796, -30.687, -23.937, -27.832, -25.82,
-                  -23.75,  -21.877, -19.943, -21.96,  -16.352, -15.983, -19.172};
-        l.turb = {-65.862, -32.802, -25.389, -68.183, -41.575, -38.439, -26.435,
-                  -45.039, -32.282, -56.768, -32.195, -47.634, -31.29,  -37.591,
-                  -31.696, -29.394, -24.967, -26.229, -20.916, -22.911, -24.038,
-                  -19.466, -16.166, -14.149, -16.934, -10.815, -8.9245, -14.404};
-        l.bloomMs = {4.0,    4.0,    4.0,    4.0,   4.0,    4.0,    27.815, 36.47,  11.36,  4.0,
-                     4.0,    30.219, 16.082, 39.85, 31.873, 4.0,    4.0,    29.558, 26.126, 16.768,
-                     28.173, 35.799, 16.082, 11.36, 21.122, 12.568, 11.36,  4.0};
-        l.beta = {0.0,  0.0,  0.0,      0.0,     0.0,     0.0,     0.5,     0.70088, 0.78923, 0.0,
-                  0.0,  0.92, 0.059863, 0.92,    0.92,    0.0,     0.0,     0.64762, 0.47409, 0.92,
-                  0.92, 0.7,  0.31741,  0.75907, 0.59828, 0.31945, 0.37979, 0.0};
+        l.fast = {-34.553, -34.208, -33.243, -37.568, -39.175, -47.198, -120.0,
+                  -38.869, -120.0,  -28.438, -120.0,  -45.395, -33.763, -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -40.621, -120.0,  -42.39,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -26.248, -25.904, -19.196};
+        l.slow = {-48.367, -44.513, -47.756, -40.376, -47.192, -52.901, -42.89,
+                  -46.48,  -38.719, -50.522, -34.301, -44.949, -45.0,   -40.278,
+                  -38.87,  -37.196, -35.521, -36.019, -32.016, -31.12,  -30.104,
+                  -25.428, -26.717, -25.339, -25.625, -24.316, -22.487, -28.308};
+        l.turb = {-45.696, -41.958, -44.982, -37.25,  -43.81,  -50.681, -41.052,
+                  -42.972, -38.647, -48.072, -33.943, -44.647, -45.473, -39.823,
+                  -34.718, -35.17,  -31.308, -31.82,  -28.92,  -27.85,  -26.736,
+                  -22.509, -21.519, -21.632, -21.204, -19.754, -17.664, -25.772};
+        l.bloomMs = {3.0, 3.0, 3.0, 3.0, 3.0,   3.0, 3.0,   3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0,
+                     3.0, 3.0, 3.0, 3.0, 19.53, 3.0, 19.53, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                  0.0, 0.0, 0.0, 0.0, 0.9, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {10.544, 12.0,  11.864, 12.0, 12.0, 12.0, 10.0, 10.705, 10.0, 5.4991,
+                    10.0,   10.87, 9.6643, 10.0, 10.0, 10.0, 10.0, 10.0,   12.0, 10.0,
+                    12.0,   10.0,  10.0,   10.0, 10.0, 45.0, 12.0, 12.0};
+        l.slowMs = {46.777, 77.364, 250.88, 38.675, 50.951, 106.84, 58.195, 70.712, 38.253, 135.48,
+                    59.448, 65.294, 154.76, 93.343, 68.747, 61.134, 82.787, 84.077, 92.058, 96.346,
+                    84.194, 85.877, 83.962, 73.79,  66.228, 62.63,  54.085, 55.903};
+        l.turbMs = {21.127, 35.135, 110.44, 16.483, 21.9,   83.291, 45.757, 55.288, 32.985, 57.672,
+                    52.314, 53.2,   86.663, 40.72,  21.048, 24.769, 24.836, 32.161, 27.771, 28.904,
+                    37.877, 29.075, 29.994, 54.672, 56.423, 55.115, 47.595, 49.194};
+        l.ild = {-2.4777, -2.725,   -2.5773, -2.5705,  -2.3492, -1.6374, -2.8673,
+                 -2.8673, -2.8673,  -1.0292, -2.8673,  1.5337,  0.3687,  -2.1696,
+                 -2.8673, -0.57883, -1.371,  -0.82907, -1.7661, -2.8673, -2.0197,
+                 -2.8673, -2.1562,  -1.4303, -2.8673,  -2.3751, -2.2627, -2.722};
     }
     {
         Layer& l = r.layer[1];
-        setLayer(l, 96.0, -3.4324, -13.0, 0.17571, 0.0, 40.0, 69.946, 51.552);
+        setLayer(l, 96.0, -0.99877, -13.0, 0.17571, 0.0, 40.0, 0.0, 51.552);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+        setStrike(l, 3, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
                   -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
-        l.fast = {-120.0,  -120.0, -120.0, -120.0,  -120.0,  -107.24, -120.0,
-                  -120.0,  -120.0, -120.0, -32.781, -120.0,  -120.0,  -120.0,
-                  -29.157, -120.0, -120.0, -120.0,  -120.0,  -38.124, -105.16,
-                  -21.835, -45.42, -120.0, -26.752, -19.705, -120.0,  -120.0};
-        l.slow = {-38.218, -34.248, -35.023, -38.927, -37.224, -39.928, -31.058,
-                  -42.818, -38.51,  -48.862, -34.932, -42.418, -35.081, -37.049,
-                  -32.371, -32.302, -26.95,  -27.273, -24.396, -23.886, -19.529,
-                  -20.886, -20.949, -19.303, -19.224, -16.832, -16.722, -20.918};
-        l.turb = {-34.486, -31.04,  -31.615, -34.511, -32.591, -37.396, -26.563,
-                  -40.9,   -34.96,  -48.521, -32.707, -38.093, -30.004, -31.325,
-                  -25.941, -28.26,  -21.498, -21.506, -21.072, -18.977, -16.826,
-                  -16.463, -15.885, -13.805, -15.099, -11.197, -9.1753, -15.529};
-        l.bloomMs = {27.815, 38.428, 38.428, 38.428, 38.428, 38.428, 10.548, 44.257, 11.36,  46.219,
-                     7.6348, 7.2,    28.924, 11.36,  4.0,    7.2,    23.27,  11.36,  38.428, 27.815,
-                     38.428, 38.428, 38.428, 38.428, 38.159, 27.815, 11.36,  4.0};
-        l.beta = {0.5, 0.7, 0.5,     0.3,     0.3,     0.9,     0.9,     0.92,   0.92,    0.92,
-                  0.7, 0.0, 0.59902, 0.71008, 0.0,     0.32012, 0.42762, 0.7962, 0.71795, 0.9,
-                  0.7, 0.9, 0.6002,  0.8143,  0.77571, 0.7,     0.45928, 0.0};
+        l.fast = {-120.0,  -120.0,  -120.0, -120.0, -120.0, -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0, -120.0, -120.0, -37.271, -36.818,
+                  -33.415, -32.514, -120.0, -120.0, -120.0, -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0, -120.0, -120.0, -120.0,  -120.0};
+        l.slow = {-43.805, -49.773, -50.356, -39.275, -44.32,  -53.663, -39.861,
+                  -42.546, -43.268, -48.394, -40.545, -44.029, -32.484, -40.999,
+                  -37.547, -37.6,   -28.931, -32.796, -26.248, -29.65,  -29.055,
+                  -26.605, -29.189, -25.263, -23.329, -22.692, -20.898, -25.636};
+        l.turb = {-40.6,   -47.592, -48.18,  -36.833, -42.092, -52.265, -37.666,
+                  -40.849, -40.939, -46.098, -37.862, -40.193, -29.384, -36.859,
+                  -32.714, -35.521, -24.149, -27.207, -24.222, -25.101, -28.339,
+                  -21.628, -24.369, -21.285, -19.253, -17.086, -15.541, -22.278};
+        l.bloomMs = {3.0,   3.0, 3.0,   3.0, 3.0,   19.53, 19.53, 3.0, 19.53, 19.53,
+                     19.53, 3.0, 19.53, 3.0, 3.0,   3.0,   19.53, 3.0, 19.53, 3.0,
+                     3.0,   3.0, 3.0,   3.0, 19.53, 3.0,   3.0,   3.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.9, 0.0, 0.9, 0.9, 0.9, 0.0, 0.9, 0.0,
+                  0.0, 0.0, 0.9, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0};
+        l.fastMs = {10.0, 10.0, 10.0, 10.0, 10.0, 10.0,   10.0, 10.0, 10.0, 10.0,
+                    10.0, 10.0, 12.0, 12.0, 12.0, 11.695, 10.0, 10.0, 10.0, 10.0,
+                    10.0, 10.0, 10.0, 10.0, 10.0, 10.0,   10.0, 10.0};
+        l.slowMs = {66.249, 148.43, 199.44, 83.293, 115.78, 216.92, 56.81,  79.528, 54.876, 71.69,
+                    63.749, 74.851, 53.958, 72.254, 77.535, 71.749, 63.444, 85.795, 74.489, 95.728,
+                    91.918, 86.769, 99.255, 88.682, 66.099, 68.926, 65.04,  65.622};
+        l.turbMs = {23.859, 58.96,  81.596, 33.08,  48.827, 99.507, 26.376, 65.088, 46.476, 62.883,
+                    56.1,   60.493, 45.255, 63.26,  61.869, 63.139, 19.033, 25.738, 25.424, 28.719,
+                    79.51,  29.43,  74.762, 67.172, 58.167, 60.655, 57.235, 57.747};
+        l.ild = {-2.7751, -2.3826, -1.9702, -1.9454, -1.8092, 1.4465,   -2.8673,
+                 -2.8673, -2.8673, 0.75743, -2.8673, 1.9889,  -0.53113, -2.6962,
+                 -2.8673, -1.8868, -1.8085, -2.067,  -2.8673, -1.3554,  -2.8673,
+                 -2.6759, -2.8673, -2.8244, -2.5678, -2.8224, -2.3904,  -2.8673};
     }
 }
 
@@ -2035,88 +2006,82 @@ void fittedStroke13(Kit& k) {
     setRecipe(r, 7, 2, 0, 0.955);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 32.0, -8.6662, -13.0, 0.17571, 0.0, 40.0, 51.593, 102.86);
+        setLayer(l, 32.0, -0.88634, -13.0, 0.17571, 0.0, 40.0, 0.0, 102.86);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 0, 1.6606);
-        setDecay(l, 1, 0.72884);
-        setDecay(l, 2, 1.0838);
-        setDecay(l, 3, 0.95585);
-        setDecay(l, 4, 0.56917);
-        setDecay(l, 5, 0.66232);
-        setDecay(l, 6, 0.77825);
-        setDecay(l, 7, 1.0221);
-        setDecay(l, 8, 0.76048);
-        setDecay(l, 9, 0.70521);
-        setDecay(l, 11, 0.64259);
-        setDecay(l, 12, 0.98716);
-        setDecay(l, 13, 1.1745);
-        setDecay(l, 14, 0.65117);
-        setDecay(l, 15, 0.84756);
-        setDecay(l, 16, 1.176);
-        setDecay(l, 17, 1.1042);
-        setDecay(l, 18, 0.8301);
-        setDecay(l, 19, 0.87386);
-        setDecay(l, 20, 0.77731);
-        setDecay(l, 21, 0.93425);
-        setDecay(l, 22, 0.75446);
-        setDecay(l, 23, 0.93085);
-        setDecay(l, 24, 0.83459);
-        setDecay(l, 25, 0.76203);
-        setDecay(l, 26, 0.6569);
-        setDecay(l, 27, 0.51676);
-        l.mode = {-120.0, -120.0,  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -120.0, -120.0,  -120.0, -120.0, -120.0, -120.0, -120.0, -86.323,
-                  -120.0, -120.0,  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -120.0, -118.64, -120.0, -120.0, -120.0, -120.0, -120.0};
-        l.fast = {-29.188, -23.147, -23.777, -26.305, -33.592, -120.0,  -120.0,
-                  -102.95, -42.237, -77.483, -19.37,  -120.0,  -26.414, -101.79,
-                  -112.49, -96.268, -21.509, -101.14, -97.549, -120.0,  -120.0,
-                  -120.0,  -120.0,  -120.0,  -120.0,  -52.072, -9.9151, -31.967};
-        l.slow = {-48.619, -42.557, -38.235, -51.602, -44.007, -41.259, -30.826,
-                  -42.796, -36.212, -50.015, -35.655, -41.618, -30.271, -38.976,
-                  -30.498, -35.377, -30.618, -30.271, -23.355, -23.818, -22.284,
-                  -20.099, -18.599, -18.398, -20.306, -15.962, -17.505, -18.519};
-        l.turb = {-45.45,  -37.929, -34.18,  -52.091, -40.631, -36.906, -27.046,
-                  -42.485, -35.838, -54.856, -35.816, -40.762, -28.702, -36.036,
-                  -27.028, -31.985, -27.766, -28.822, -21.391, -20.371, -19.306,
-                  -15.827, -13.303, -13.259, -14.569, -10.612, -10.935, -13.399};
-        l.bloomMs = {4.0,   4.0,    4.0,   4.0,    4.0,    4.0,    4.0, 44.819, 7.2,    4.0,
-                     4.0,   36.915, 4.0,   44.819, 38.159, 20.298, 4.0, 11.36,  10.548, 11.36,
-                     36.47, 20.298, 11.36, 11.36,  23.798, 4.0,    4.0, 4.0};
-        l.beta = {0.0,     0.0,     0.0,     0.0,     0.0,     0.0,     0.0, 0.92, 0.40829, 0.0,
-                  0.0,     0.92,    0.0,     0.92,    0.92,    0.30447, 0.0, 0.92, 0.92,    0.76984,
-                  0.78943, 0.30932, 0.41709, 0.75988, 0.71569, 0.0,     0.0, 0.0};
+        setStrike(l, 4, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-35.579, -32.059, -33.261, -33.775, -39.151, -45.765, -120.0,
+                  -37.086, -36.409, -35.3,   -37.685, -120.0,  -35.315, -38.324,
+                  -120.0,  -120.0,  -43.523, -120.0,  -120.0,  -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -21.281, -13.028, -22.253};
+        l.slow = {-44.867, -49.364, -50.833, -48.897, -52.579, -54.327, -45.826,
+                  -48.319, -44.63,  -46.533, -42.209, -43.373, -37.408, -53.239,
+                  -37.718, -48.394, -43.637, -32.794, -32.44,  -34.763, -30.379,
+                  -30.812, -28.807, -29.606, -29.115, -27.697, -27.48,  -30.629};
+        l.turb = {-42.886, -47.507, -47.986, -46.544, -49.936, -52.102, -44.624,
+                  -48.22,  -44.923, -46.372, -43.496, -43.377, -37.714, -51.584,
+                  -31.572, -43.919, -41.998, -33.101, -30.332, -32.258, -28.188,
+                  -26.93,  -23.58,  -24.841, -25.042, -24.301, -21.15,  -27.17};
+        l.bloomMs = {3.0,  3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0,
+                     42.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                  0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {10.897, 7.2187, 10.407, 9.2453, 12.0, 12.0,   10.0,   12.0,  18.673, 13.251,
+                    12.0,   10.0,   12.0,   14.857, 10.0, 10.0,   12.0,   10.0,  10.0,   10.0,
+                    10.0,   10.0,   10.0,   10.0,   10.0, 11.767, 8.7391, 6.5747};
+        l.slowMs = {32.06,  107.44, 80.944, 52.59,  124.17, 189.57, 67.951, 102.01, 57.461, 66.348,
+                    95.689, 68.493, 65.137, 298.84, 69.352, 175.56, 242.59, 92.221, 105.45, 144.42,
+                    92.916, 103.85, 98.823, 109.13, 86.104, 82.2,   67.377, 61.935};
+        l.turbMs = {15.206, 51.104, 34.762, 40.489, 97.355, 150.97, 59.797, 89.765, 50.566, 37.155,
+                    53.586, 38.356, 57.321, 90.925, 20.805, 52.668, 72.777, 36.649, 31.636, 43.325,
+                    38.501, 31.155, 32.738, 33.658, 75.772, 72.336, 59.292, 54.503};
+        l.ild = {-2.8673, -2.6869, -2.0821,  -0.92863, -0.21124, 1.9442,  -0.49355,
+                 -2.8673, -2.8673, -0.80103, -2.4913,  2.0028,   -2.8673, 0.19487,
+                 -1.6716, 1.9612,  -1.9938,  -2.8673,  -2.5913,  -2.8673, -2.361,
+                 -2.8673, -2.0959, -1.1559,  -2.8673,  -2.7978,  -2.5934, -2.4577};
     }
     {
         Layer& l = r.layer[1];
-        setLayer(l, 96.0, -6.9342, -13.0, 0.11081, 0.0, 40.0, 71.337, 50.401);
+        setLayer(l, 96.0, -1.0233, -13.0, 0.11081, 0.0, 40.0, 0.0, 50.401);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        l.mode = {-120.0,  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -120.0,  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -66.474,
-                  -120.0,  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -98.867, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
-        l.fast = {-120.0,  -120.0,  -44.606, -120.0,  -120.0,  -120.0,  -120.0,
-                  -120.0,  -120.0,  -120.0,  -31.598, -29.929, -31.825, -120.0,
-                  -30.194, -120.0,  -32.149, -120.0,  -17.486, -120.0,  -120.0,
-                  -17.862, -22.815, -29.829, -16.818, -22.818, -120.0,  -37.943};
-        l.slow = {-35.911, -35.996, -39.034, -38.711, -40.783, -37.85,  -28.236,
-                  -35.018, -31.053, -44.915, -30.689, -37.927, -29.924, -31.522,
-                  -26.896, -30.82,  -25.591, -24.553, -18.439, -17.272, -17.182,
-                  -17.327, -16.414, -14.364, -15.886, -13.975, -16.325, -19.796};
-        l.turb = {-32.035, -31.539, -34.401, -33.667, -36.125, -35.907, -23.872,
-                  -35.433, -29.049, -44.738, -28.975, -37.765, -27.09,  -26.859,
-                  -21.116, -27.998, -20.861, -18.5,   -15.77,  -17.477, -14.144,
-                  -11.48,  -10.582, -10.275, -12.839, -8.1515, -8.9571, -14.848};
-        l.bloomMs = {38.428, 53.091, 53.091, 53.091, 4.0,    53.091, 53.091, 53.091, 9.1841, 44.819,
-                     53.091, 27.815, 30.742, 20.133, 38.428, 4.0,    27.815, 11.36,  20.133, 20.944,
-                     36.47,  57.76,  26.346, 53.091, 38.428, 14.632, 7.2,    4.0};
-        l.beta = {0.7,     0.9,     0.9,     0.5,     0.0, 0.9,     0.7,     0.92,   0.88485, 0.722,
-                  0.5,     0.7,     0.65198, 0.85655, 0.5, 0.0,     0.7,     0.3894, 0.9,     0.92,
-                  0.82546, 0.72686, 0.54486, 0.85918, 0.9, 0.40644, 0.35275, 0.0};
+        setStrike(l, 5, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-120.0,  -120.0,  -54.094, -45.723, -120.0, -120.0,  -120.0,
+                  -42.142, -120.0,  -120.0,  -42.028, -120.0, -120.0,  -120.0,
+                  -120.0,  -33.414, -120.0,  -120.0,  -120.0, -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0, -23.347, -120.0};
+        l.slow = {-47.662, -36.839, -53.498, -46.776, -50.823, -42.945, -38.424,
+                  -38.082, -40.302, -46.009, -33.925, -39.715, -32.399, -38.909,
+                  -34.696, -47.38,  -32.352, -31.451, -26.448, -26.499, -25.198,
+                  -25.109, -20.924, -21.147, -22.462, -21.628, -23.198, -26.783};
+        l.turb = {-44.683, -33.799, -50.326, -43.661, -48.207, -41.169, -36.55,
+                  -36.666, -39.944, -43.299, -31.47,  -39.514, -31.52,  -36.244,
+                  -30.147, -43.977, -27.36,  -28.309, -23.917, -22.814, -22.957,
+                  -19.617, -16.59,  -16.715, -19.228, -17.556, -17.212, -22.644};
+        l.bloomMs = {3.0,  42.0, 3.0,   19.53, 3.0, 19.53, 19.53, 19.53, 3.0, 3.0,
+                     42.0, 3.0,  19.53, 3.0,   3.0, 3.0,   3.0,   3.0,   3.0, 3.0,
+                     3.0,  3.0,  3.0,   3.0,   3.0, 3.0,   3.0,   3.0};
+        l.beta = {0.0, 0.9, 0.0, 0.9, 0.0, 0.9, 0.9, 0.9, 0.0, 0.0, 0.9, 0.0, 0.9, 0.0,
+                  0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {10.0, 10.0, 12.0, 14.271, 10.0, 10.0, 10.0, 12.0, 10.0, 10.0,
+                    12.0, 10.0, 10.0, 10.0,   10.0, 12.0, 10.0, 10.0, 10.0, 10.0,
+                    10.0, 10.0, 10.0, 10.0,   10.0, 10.0, 12.0, 10.0};
+        l.slowMs = {82.274, 74.097, 186.39, 108.38, 157.57, 100.6,  90.041, 92.877, 87.511, 90.49,
+                    70.339, 93.135, 75.454, 135.75, 104.56, 583.68, 137.08, 152.4,  143.51, 155.11,
+                    115.44, 119.41, 99.4,   111.94, 98.495, 86.812, 93.56,  86.797};
+        l.turbMs = {67.156, 61.591, 147.07, 83.665, 127.62, 83.171, 72.72,  75.224, 71.532, 70.896,
+                    55.829, 78.992, 61.47,  40.725, 31.368, 192.68, 41.123, 45.719, 43.054, 46.533,
+                    41.898, 35.824, 32.476, 35.664, 81.1,   76.394, 82.332, 76.381};
+        l.ild = {-2.8542, -2.8067, -2.5209,  -1.6963, -1.1892, 0.17394, -2.1518,
+                 -2.1945, -2.8673, -0.28359, -2.8673, 0.17734, -2.8673, -2.3881,
+                 -2.8673, 3.0321,  -1.6861,  -2.8673, -2.8673, -2.8673, -2.8673,
+                 -2.7954, -1.9273, -1.8635,  -2.8673, -2.8673, -2.8673, -2.8673};
     }
 }
 
@@ -2125,91 +2090,82 @@ void fittedStroke14(Kit& k) {
     setRecipe(r, 7, 2, 0, 0.955);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 32.0, -8.1007, -13.0, 0.17571, 0.0, 40.0, 39.131, 25.427);
+        setLayer(l, 32.0, -0.9237, -13.0, 0.17571, 0.0, 40.0, 0.0, 25.427);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 0, 0.83163);
-        setDecay(l, 1, 1.477);
-        setDecay(l, 2, 0.67417);
-        setDecay(l, 3, 0.92369);
-        setDecay(l, 4, 0.98077);
-        setDecay(l, 5, 1.1425);
-        setDecay(l, 6, 0.74645);
-        setDecay(l, 7, 0.8369);
-        setDecay(l, 8, 0.61143);
-        setDecay(l, 9, 0.72157);
-        setDecay(l, 10, 0.83009);
-        setDecay(l, 11, 0.87479);
-        setDecay(l, 12, 1.1358);
-        setDecay(l, 13, 0.61445);
-        setDecay(l, 14, 0.92781);
-        setDecay(l, 15, 0.87625);
-        setDecay(l, 16, 0.74502);
-        setDecay(l, 17, 0.62937);
-        setDecay(l, 18, 0.95811);
-        setDecay(l, 19, 1.0505);
-        setDecay(l, 20, 0.69365);
-        setDecay(l, 21, 1.1432);
-        setDecay(l, 22, 0.74552);
-        setDecay(l, 23, 1.0879);
-        setDecay(l, 24, 0.67582);
-        setDecay(l, 25, 0.69911);
-        setDecay(l, 26, 0.57222);
-        setDecay(l, 27, 0.5026);
-        l.mode = {-120.0, -120.0,  -120.0,  -120.0, -120.0, -120.0, -120.0,  -120.0,
-                  -120.0, -120.0,  -120.0,  -120.0, -120.0, -120.0, -120.0,  -95.887,
-                  -120.0, -82.007, -120.0,  -120.0, -120.0, -120.0, -81.492, -120.0,
-                  -120.0, -120.0,  -97.465, -120.0, -120.0, -120.0, -120.0};
-        l.fast = {-49.338, -24.388, -25.86,  -26.988, -91.4,   -120.0,  -104.56,
-                  -104.12, -37.645, -83.301, -20.91,  -112.48, -22.307, -37.472,
-                  -41.462, -120.0,  -29.231, -38.936, -64.376, -120.0,  -32.135,
-                  -120.0,  -22.615, -120.0,  -120.0,  -10.753, -7.0189, -10.201};
-        l.slow = {-49.466, -52.88,  -38.376, -47.481, -51.325, -42.569, -31.487,
-                  -42.205, -32.573, -50.375, -33.269, -42.493, -31.917, -33.498,
-                  -34.377, -33.413, -28.157, -27.212, -25.543, -24.835, -20.921,
-                  -25.388, -22.316, -20.949, -18.515, -17.68,  -20.186, -25.483};
-        l.turb = {-46.468, -48.695, -33.121, -44.181, -50.212, -38.807, -27.197,
-                  -39.278, -29.63,  -53.266, -33.264, -41.596, -31.172, -31.877,
-                  -27.22,  -30.391, -23.707, -24.986, -25.299, -20.734, -19.82,
-                  -20.267, -16.801, -15.991, -14.97,  -12.408, -13.903, -21.41};
-        l.bloomMs = {4.0,    4.0,    4.0,  4.0,   4.0,    4.0, 53.091, 44.819, 7.2,    9.64,
-                     4.0,    44.819, 7.2,  11.36, 39.818, 7.2, 53.091, 20.133, 14.573, 11.36,
-                     53.091, 25.358, 9.64, 11.36, 57.339, 4.0, 4.0,    4.0};
-        l.beta = {0.0,     0.0,     0.0,     0.0,     0.0,  0.0,     0.7,
-                  0.92,    0.3619,  0.30453, 0.0,     0.92, 0.0,     0.68171,
-                  0.52918, 0.33291, 0.24362, 0.9,     0.92, 0.48504, 0.59722,
-                  0.33675, 0.3281,  0.46132, 0.62096, 0.0,  0.0,     0.0};
+        setStrike(l, 6, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-31.867, -33.203, -30.749, -32.461, -36.74,  -47.709, -120.0,
+                  -120.0,  -37.601, -34.657, -37.222, -47.288, -30.096, -120.0,
+                  -120.0,  -56.24,  -120.0,  -45.059, -120.0,  -120.0,  -38.158,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -24.889, -13.647, -21.036};
+        l.slow = {-59.25,  -42.091, -58.959, -54.1,   -55.224, -53.209, -43.782,
+                  -45.289, -45.284, -51.19,  -43.843, -48.047, -45.217, -38.124,
+                  -39.89,  -41.804, -40.175, -34.757, -30.737, -34.672, -32.592,
+                  -32.63,  -29.956, -28.524, -28.983, -26.489, -29.861, -34.71};
+        l.turb = {-56.215, -120.0,  -55.743, -50.476, -51.164, -49.636, -40.772,
+                  -43.255, -43.354, -50.192, -43.054, -47.459, -44.661, -34.597,
+                  -34.613, -38.989, -36.336, -32.316, -28.12,  -31.041, -29.473,
+                  -28.475, -25.074, -23.736, -24.791, -22.755, -23.632, -31.047};
+        l.bloomMs = {3.0,   3.0, 3.0, 3.0,   3.0, 3.0, 19.53, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0,
+                     19.53, 3.0, 3.0, 19.53, 3.0, 3.0, 19.53, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                  0.9, 0.0, 0.0, 0.9, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {6.2975, 12.0,   6.2457, 9.7498, 12.586, 18.745, 10.0,   10.0,  12.0, 8.0952,
+                    45.0,   35.652, 12.0,   10.0,   10.0,   12.0,   10.0,   12.0,  10.0, 10.0,
+                    12.0,   10.0,   10.0,   10.0,   10.0,   17.921, 10.683, 11.917};
+        l.slowMs = {150.67, 10.0,   184.84, 143.0,  121.92, 119.03, 91.02,  119.34, 98.911, 92.958,
+                    120.59, 106.26, 172.97, 90.728, 127.05, 121.07, 171.03, 132.76, 124.11, 153.79,
+                    133.03, 155.72, 135.43, 138.47, 125.14, 103.71, 114.58, 118.4};
+        l.turbMs = {110.39, 10.0,   135.94, 101.72, 89.707, 90.218, 70.235, 91.903, 76.163, 77.881,
+                    67.528, 59.504, 96.864, 27.218, 38.114, 44.456, 51.31,  39.828, 40.001, 46.136,
+                    49.135, 51.203, 45.168, 46.873, 94.454, 87.382, 98.799, 104.19};
+        l.ild = {-2.1169, -2.8673, -2.7495, -2.4954, -1.8723, -0.75893, -1.0748,
+                 -1.0095, -2.8673, -2.3849, -2.8673, 1.2241,  1.7336,   -2.8673,
+                 -2.8673, -1.1229, -2.6394, -2.8673, -2.8673, -2.326,   -1.7069,
+                 -2.7445, -1.6117, -2.5839, -2.8673, -2.8673, -2.5323,  -2.6377};
     }
     {
         Layer& l = r.layer[1];
-        setLayer(l, 96.0, -5.9129, -13.0, 0.17571, 0.0, 40.0, 7.2995, 69.843);
+        setLayer(l, 96.0, -0.92019, -13.0, 0.17571, 0.0, 40.0, 0.0, 69.843);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        l.mode = {-120.0,  -120.0,  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -120.0,  -120.0,  -120.0, -120.0, -120.0, -120.0, -120.0, -84.018,
-                  -120.0,  -120.0,  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -92.589, -88.316, -120.0, -120.0, -120.0, -120.0, -120.0};
-        l.fast = {-120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,
-                  -118.83, -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,
-                  -25.603, -30.476, -45.327, -31.986, -27.503, -120.0,  -22.491,
-                  -20.196, -42.826, -23.288, -19.95,  -17.549, -14.258, -13.784};
-        l.slow = {-48.872, -43.894, -38.195, -42.778, -42.776, -37.416, -28.017,
-                  -37.407, -32.933, -45.809, -32.419, -37.443, -23.771, -33.476,
-                  -28.303, -29.513, -28.156, -28.257, -22.446, -21.223, -21.69,
-                  -21.277, -19.9,   -17.89,  -19.848, -17.645, -21.38,  -26.41};
-        l.turb = {-43.569, -38.656, -31.3,   -37.188, -37.617, -32.526, -22.312,
-                  -32.459, -29.453, -46.377, -31.65,  -33.864, -21.444, -30.243,
-                  -25.307, -28.035, -22.804, -24.16,  -19.62,  -16.651, -19.696,
-                  -17.464, -14.726, -13.498, -15.31,  -12.691, -14.327, -22.023};
-        l.bloomMs = {73.348, 73.348, 4.0,    73.348, 73.348, 73.348, 38.428, 40.526, 11.36,  28.924,
-                     53.091, 69.191, 20.133, 36.47,  53.091, 73.348, 73.348, 7.2,    73.348, 73.348,
-                     53.091, 81.808, 18.558, 73.348, 53.091, 42.473, 5.76,   4.0};
-        l.beta = {0.7,     0.9,     0.0,     0.5,     0.5,     0.9,     0.7,
-                  0.85926, 0.48661, 0.4109,  0.59309, 0.5,     0.92,    0.63786,
-                  0.55067, 0.5,     0.58048, 0.34811, 0.3942,  0.74245, 0.9,
-                  0.7,     0.44425, 0.79083, 0.9,     0.37463, 0.27887, 0.0};
+        setStrike(l, 7, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-120.0, -54.818, -62.466, -120.0,  -120.0,  -44.958, -120.0,
+                  -120.0, -120.0,  -45.018, -120.0,  -56.068, -120.0,  -120.0,
+                  -120.0, -120.0,  -39.804, -29.426, -120.0,  -120.0,  -120.0,
+                  -120.0, -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -18.867};
+        l.slow = {-53.645, -54.366, -58.663, -50.646, -50.396, -46.027, -38.156,
+                  -41.123, -38.76,  -46.215, -39.577, -40.259, -29.68,  -35.438,
+                  -31.227, -33.988, -31.289, -31.775, -25.947, -23.789, -25.252,
+                  -25.581, -22.197, -22.284, -22.956, -23.124, -23.615, -27.919};
+        l.turb = {-47.216, -48.893, -52.354, -43.718, -43.894, -40.116, -32.362,
+                  -37.544, -35.753, -44.316, -39.48,  -39.5,   -26.2,   -31.757,
+                  -28.787, -32.119, -26.57,  -28.052, -24.825, -19.42,  -24.632,
+                  -21.775, -16.975, -17.724, -19.631, -19.575, -18.287, -24.051};
+        l.bloomMs = {3.0, 82.95, 3.0,   3.0, 3.0,   19.53, 42.0,  3.0,  3.0, 3.0,
+                     3.0, 42.0,  19.53, 3.0, 19.53, 3.0,   19.53, 42.0, 3.0, 19.53,
+                     3.0, 3.0,   3.0,   3.0, 3.0,   3.0,   3.0,   3.0};
+        l.beta = {0.0, 0.9, 0.0, 0.0, 0.0, 0.9, 0.9, 0.0, 0.0, 0.0, 0.0, 0.9, 0.9, 0.0,
+                  0.9, 0.0, 0.9, 0.9, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {10.0, 12.0, 12.0, 10.0, 10.0, 12.0, 10.0, 10.0, 10.0, 12.0,
+                    10.0, 12.0, 10.0, 10.0, 10.0, 10.0, 12.0, 12.0, 10.0, 10.0,
+                    10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 12.0};
+        l.slowMs = {214.25, 464.38, 422.11, 267.93, 250.89, 173.11, 132.67, 162.7,  148.45, 155.82,
+                    174.74, 121.8,  143.45, 156.63, 144.48, 157.42, 172.19, 206.07, 175.11, 149.16,
+                    172.98, 194.22, 158.38, 174.67, 175.89, 172.38, 156.5,  138.77};
+        l.turbMs = {140.49, 302.75, 274.37, 174.16, 167.38, 115.42, 90.411, 116.26, 57.864, 75.019,
+                    145.45, 101.38, 43.036, 46.99,  49.868, 55.67,  51.656, 64.756, 74.892, 44.749,
+                    90.834, 66.129, 52.413, 62.857, 134.14, 141.56, 131.13, 122.12};
+        l.ild = {-2.8673, -2.8673, -2.1615, -1.4471, -0.13516, -0.48489, -2.8673,
+                 -2.8673, -2.8673, -2.7252, -2.8673, -1.0019,  -2.8673,  -2.8673,
+                 -2.8673, -2.7239, -2.8673, -2.5925, -2.317,   -2.8673,  -2.5323,
+                 -1.8474, -2.6849, -1.5099, -2.8673, -2.8673,  -2.7543,  -2.508};
     }
 }
 
@@ -2218,90 +2174,82 @@ void fittedStroke15(Kit& k) {
     setRecipe(r, 7, 2, 0, 0.955);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 32.0, -0.27825, -13.0, 0.17571, 0.0, 40.0, 74.685, 12.908);
+        setLayer(l, 32.0, -0.79244, -13.0, 0.17571, 0.0, 40.0, 0.0, 12.908);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 0, 1.4074);
-        setDecay(l, 1, 0.81872);
-        setDecay(l, 2, 0.59134);
-        setDecay(l, 3, 0.61786);
-        setDecay(l, 4, 1.7814);
-        setDecay(l, 5, 1.3456);
-        setDecay(l, 6, 0.58585);
-        setDecay(l, 7, 0.79309);
-        setDecay(l, 8, 0.53158);
-        setDecay(l, 9, 0.67964);
-        setDecay(l, 10, 0.77272);
-        setDecay(l, 11, 0.45154);
-        setDecay(l, 12, 0.72061);
-        setDecay(l, 13, 1.0053);
-        setDecay(l, 14, 0.54019);
-        setDecay(l, 15, 0.68693);
-        setDecay(l, 16, 0.96017);
-        setDecay(l, 17, 0.67335);
-        setDecay(l, 18, 0.6942);
-        setDecay(l, 19, 1.174);
-        setDecay(l, 20, 0.99089);
-        setDecay(l, 21, 0.86872);
-        setDecay(l, 22, 0.92004);
-        setDecay(l, 23, 0.96234);
-        setDecay(l, 24, 0.76816);
-        setDecay(l, 25, 0.66917);
-        setDecay(l, 26, 0.69732);
-        setDecay(l, 27, 0.69005);
-        l.mode = {-120.0, -120.0,  -120.0,  -120.0, -120.0,  -120.0, -120.0, -120.0,
-                  -120.0, -120.0,  -120.0,  -120.0, -120.0,  -120.0, -120.0, -88.063,
-                  -120.0, -120.0,  -120.0,  -102.9, -81.946, -120.0, -120.0, -120.0,
-                  -120.0, -109.56, -78.285, -120.0, -120.0,  -120.0, -120.0};
-        l.fast = {-43.167, -31.952, -32.198, -34.439, -99.835, -120.0,  -120.0,
-                  -108.74, -120.0,  -106.09, -27.439, -120.0,  -38.992, -120.0,
-                  -120.0,  -43.673, -31.345, -120.0,  -120.0,  -32.788, -33.804,
-                  -120.0,  -24.998, -26.442, -120.0,  -17.683, -14.449, -19.898};
-        l.slow = {-62.798, -60.349, -45.659, -58.074, -57.244, -54.682, -33.14,
-                  -48.418, -42.112, -57.713, -45.062, -47.506, -35.769, -45.202,
-                  -37.091, -41.941, -40.779, -34.832, -30.816, -34.931, -33.377,
-                  -35.962, -32.183, -33.319, -29.988, -30.113, -32.08,  -35.666};
-        l.turb = {-60.233, -56.04,  -42.172, -56.62,  -54.867, -53.641, -30.023,
-                  -47.56,  -42.169, -59.611, -43.416, -45.771, -33.946, -43.54,
-                  -35.549, -39.427, -35.983, -34.27,  -29.708, -33.045, -31.421,
-                  -32.364, -28.122, -29.053, -25.666, -24.753, -25.309, -31.644};
-        l.bloomMs = {4.0, 4.0,    4.0,    4.0,    4.0,    4.0, 4.0, 44.819, 7.2,    32.938,
-                     4.0, 68.792, 12.568, 44.819, 73.348, 4.0, 4.0, 73.348, 73.348, 7.2,
-                     7.2, 25.358, 4.0,    7.2,    7.2,    4.0, 4.0, 4.0};
-        l.beta = {0.0,     0.0,     0.0,     0.0,     0.0,     0.0, 0.0, 0.92,    0.38584, 0.74219,
-                  0.0,     0.92,    0.15801, 0.92,    0.92,    0.0, 0.0, 0.82769, 0.52638, 0.37746,
-                  0.36554, 0.35053, 0.0,     0.32985, 0.35597, 0.0, 0.0, 0.0};
+        setStrike(l, 8, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-31.33,  -30.556, -30.975, -30.674, -36.495, -42.285, -120.0,
+                  -120.0,  -120.0,  -38.419, -42.897, -120.0,  -120.0,  -49.384,
+                  -120.0,  -34.518, -120.0,  -120.0,  -40.575, -120.0,  -120.0,
+                  -37.404, -120.0,  -120.0,  -25.683, -24.675, -15.202, -21.499};
+        l.slow = {-56.026, -57.722, -52.918, -60.0,   -62.532, -48.375, -39.383,
+                  -44.653, -40.133, -50.076, -43.951, -46.025, -30.979, -38.0,
+                  -39.223, -42.805, -40.205, -33.934, -30.387, -29.794, -27.727,
+                  -27.569, -27.187, -25.82,  -23.467, -27.101, -29.117, -32.667};
+        l.turb = {-52.436, -55.107, -50.592, -57.165, -60.037, -45.185, -37.862,
+                  -43.025, -39.219, -49.134, -41.607, -40.592, -28.854, -34.559,
+                  -36.122, -39.913, -36.045, -31.074, -28.923, -27.325, -26.678,
+                  -24.651, -23.091, -21.116, -18.963, -23.412, -23.915, -29.34};
+        l.bloomMs = {3.0,   3.0, 3.0, 3.0, 3.0,  3.0, 3.0, 3.0,   3.0, 3.0, 3.0,   3.0, 3.0, 42.0,
+                     19.53, 3.0, 3.0, 3.0, 42.0, 3.0, 3.0, 19.53, 3.0, 3.0, 19.53, 3.0, 3.0, 3.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9,
+                  0.9, 0.0, 0.0, 0.0, 0.9, 0.0, 0.0, 0.9, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0};
+        l.fastMs = {12.0, 12.0, 12.0, 9.3704, 23.236, 12.0, 10.0,   10.0,  10.0, 12.415,
+                    45.0, 10.0, 10.0, 12.0,   10.0,   12.0, 10.0,   10.0,  12.0, 10.0,
+                    10.0, 12.0, 10.0, 10.0,   44.141, 45.0, 15.273, 17.591};
+        l.slowMs = {10.0,   205.26, 109.45, 234.95, 660.15, 193.86, 121.1,  149.86, 117.62, 153.77,
+                    178.56, 171.96, 162.22, 133.63, 205.58, 248.79, 268.63, 171.75, 210.73, 225.17,
+                    161.62, 177.08, 167.92, 168.92, 159.03, 184.61, 169.64, 154.74};
+        l.turbMs = {10.0,   159.75, 85.696, 182.39, 513.99, 152.42, 103.48, 124.71, 58.055, 73.118,
+                    135.06, 51.587, 53.627, 40.089, 76.964, 74.636, 80.59,  51.526, 63.219, 67.552,
+                    57.82,  54.404, 50.376, 50.677, 56.707, 152.26, 148.61, 136.17};
+        l.ild = {-2.8673, -2.8275,  -2.1873, -2.6254, -2.8673, -2.8673, -2.3155,
+                 -2.8673, -2.8673,  -2.8673, -2.8673, 0.79595, -2.8673, 1.373,
+                 -2.7509, -0.72573, -2.6718, -2.1783, -2.588,  -2.7127, -2.687,
+                 -2.8673, -2.8673,  -1.5745, -2.8673, -2.7021, -2.8673, -2.8673};
     }
     {
         Layer& l = r.layer[1];
-        setLayer(l, 96.0, -9.841, -13.0, 0.17571, 0.0, 40.0, 54.859, 16.47);
+        setLayer(l, 96.0, -0.8196, -13.0, 0.17571, 0.0, 40.0, 0.0, 16.47);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        l.mode = {-120.0, -120.0,  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -120.0, -120.0,  -120.0, -120.0, -120.0, -120.0, -120.0, -69.516,
-                  -120.0, -60.911, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -81.11, -86.093, -120.0, -120.0, -120.0, -120.0, -120.0};
-        l.fast = {-120.0,  -120.0,  -120.0,  -120.0,  -86.998, -120.0,  -120.0,
-                  -102.33, -120.0,  -120.0,  -29.719, -77.912, -120.0,  -120.0,
-                  -21.604, -24.082, -25.656, -73.995, -20.605, -27.248, -22.704,
-                  -120.0,  -16.562, -21.178, -12.937, -11.065, -7.1765, -10.207};
-        l.slow = {-42.749, -44.416, -35.013, -44.902, -37.316, -30.499, -18.82,
-                  -31.653, -33.027, -42.554, -30.514, -37.234, -22.655, -27.5,
-                  -23.341, -29.742, -23.45,  -21.341, -15.705, -15.73,  -16.577,
-                  -18.258, -17.199, -14.32,  -16.402, -17.734, -18.656, -21.626};
-        l.turb = {-39.71,  -40.87,  -32.468, -44.83,  -36.313, -28.609, -16.277,
-                  -29.355, -32.271, -41.589, -28.838, -33.488, -21.512, -26.614,
-                  -20.988, -27.315, -20.011, -18.98,  -14.772, -14.242, -14.215,
-                  -17.851, -14.093, -12.051, -12.259, -12.459, -13.983, -20.761};
-        l.bloomMs = {140.0,  140.0,  4.0,    4.0,    101.33, 101.33, 4.0,    44.819, 26.346, 39.907,
-                     81.068, 92.407, 38.428, 101.33, 73.348, 7.2,    101.33, 101.33, 101.33, 101.33,
-                     101.33, 20.298, 81.068, 81.068, 101.33, 112.0,  5.76,   4.0};
-        l.beta = {0.5,     0.5,     0.0,     0.0,     0.9,     0.5,     0.0,
-                  0.92,    0.54029, 0.92,    0.39908, 0.92,    0.92,    0.51695,
-                  0.44634, 0.33155, 0.5,     0.5756,  0.3,     0.8211,  0.5,
-                  0.25485, 0.63625, 0.73332, 0.5,     0.23373, 0.21094, 0.0};
+        setStrike(l, 9, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-51.494, -120.0,  -48.08,  -52.875, -43.714, -38.051, -120.0,
+                  -37.107, -39.244, -41.701, -120.0,  -47.256, -120.0,  -120.0,
+                  -35.584, -120.0,  -34.661, -30.494, -120.0,  -120.0,  -120.0,
+                  -120.0,  -26.41,  -120.0,  -26.302, -19.02,  -25.168, -120.0};
+        l.slow = {-55.253, -52.304, -51.93,  -46.503, -49.371, -39.844, -33.483,
+                  -37.353, -39.578, -46.169, -41.654, -42.269, -37.287, -37.851,
+                  -34.271, -37.766, -32.166, -30.041, -24.799, -26.151, -27.569,
+                  -25.942, -24.036, -24.644, -22.749, -24.301, -24.988, -27.209};
+        l.turb = {-52.245, -50.835, -51.603, -46.114, -47.898, -38.368, -31.309,
+                  -36.165, -39.502, -43.695, -40.657, -39.678, -37.709, -37.678,
+                  -34.611, -34.964, -30.84,  -29.914, -25.401, -25.426, -26.611,
+                  -24.539, -22.34,  -22.792, -20.289, -20.623, -19.833, -23.872};
+        l.bloomMs = {19.53, 3.0,  3.0,   3.0, 3.0,   42.0,  19.53, 19.53, 19.53, 3.0,
+                     3.0,   42.0, 19.53, 3.0, 19.53, 3.0,   19.53, 19.53, 3.0,   3.0,
+                     3.0,   3.0,  19.53, 3.0, 19.53, 19.53, 3.0,   3.0};
+        l.beta = {0.9, 0.0, 0.0, 0.0, 0.0, 0.9, 0.9, 0.9, 0.9, 0.0, 0.0, 0.9, 0.9, 0.0,
+                  0.9, 0.0, 0.9, 0.9, 0.0, 0.0, 0.0, 0.0, 0.9, 0.0, 0.9, 0.9, 0.0, 0.0};
+        l.fastMs = {12.0, 10.0, 16.994, 12.0, 37.991, 10.023, 10.0, 12.0,   45.0, 12.0,
+                    10.0, 12.0, 10.0,   10.0, 12.0,   10.0,   45.0, 35.428, 10.0, 10.0,
+                    10.0, 10.0, 12.0,   10.0, 12.0,   12.0,   12.0, 10.0};
+        l.slowMs = {445.68, 366.88, 275.73, 226.23, 313.72, 276.1,  215.43, 245.42, 232.89, 233.5,
+                    283.95, 249.15, 283.87, 307.68, 279.34, 286.29, 266.26, 255.02, 269.06, 272.36,
+                    290.53, 279.46, 243.17, 312.68, 279.1,  287.23, 270.37, 203.62};
+        l.turbMs = {324.6,  290.83, 236.52, 198.49, 269.16, 237.49, 179.51, 213.31, 204.95, 187.28,
+                    243.12, 209.38, 249.8,  172.3,  245.82, 231.56, 234.31, 224.42, 236.77, 239.67,
+                    246.38, 245.93, 213.99, 275.15, 242.38, 252.76, 237.89, 178.32};
+        l.ild = {-2.8673,   -2.6064, -2.6744, -1.2464, 0.73091, -1.6737, -2.2622,
+                 -0.021593, -2.8673, 2.7935,  -1.9948, -2.8673, -2.8673, -2.8673,
+                 -2.8673,   0.31117, -2.658,  -1.0555, -2.8673, -2.8673, -2.4847,
+                 -2.8673,   -2.5948, -2.8673, -2.8673, -2.5001, -2.5228, -2.2519};
     }
 }
 
@@ -2310,89 +2258,81 @@ void fittedStroke16(Kit& k) {
     setRecipe(r, 7, 2, 0, 0.955);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 32.0, -10.966, -13.0, 0.061145, 0.0, 40.0, 13.34, 32.153);
+        setLayer(l, 32.0, -0.89345, -13.0, 0.061145, 0.0, 40.0, 0.0, 32.153);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 0, 0.52217);
-        setDecay(l, 1, 0.82562);
-        setDecay(l, 2, 0.39771);
-        setDecay(l, 3, 0.68991);
-        setDecay(l, 4, 0.58503);
-        setDecay(l, 5, 0.8498);
-        setDecay(l, 6, 0.77825);
-        setDecay(l, 7, 0.76242);
-        setDecay(l, 8, 0.85576);
-        setDecay(l, 9, 1.0063);
-        setDecay(l, 10, 0.85785);
-        setDecay(l, 11, 1.3534);
-        setDecay(l, 12, 0.81468);
-        setDecay(l, 13, 0.85873);
-        setDecay(l, 14, 0.4001);
-        setDecay(l, 15, 0.90699);
-        setDecay(l, 16, 1.0705);
-        setDecay(l, 17, 0.84907);
-        setDecay(l, 18, 0.80453);
-        setDecay(l, 19, 1.5813);
-        setDecay(l, 20, 0.52693);
-        setDecay(l, 21, 1.0715);
-        setDecay(l, 22, 1.4666);
-        setDecay(l, 23, 1.2923);
-        setDecay(l, 24, 1.1295);
-        setDecay(l, 25, 1.175);
-        setDecay(l, 26, 0.69193);
-        setDecay(l, 27, 0.69005);
-        l.mode = {-120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0, -120.0,  -120.0,
-                  -57.719, -41.278, -64.286, -120.0,  -120.0,  -70.59, -120.0,  -57.887,
-                  -120.0,  -45.932, -120.0,  -72.197, -59.675, -120.0, -61.452, -71.309,
-                  -64.445, -61.59,  -59.106, -120.0,  -120.0,  -120.0, -63.255};
-        l.fast = {-71.725, -20.852, -20.604, -23.745, -98.131, -107.91, -120.0,
-                  -93.555, -22.446, -63.321, -19.312, -120.0,  -23.661, -22.478,
-                  -120.0,  -22.907, -19.086, -22.672, -16.915, -120.0,  -120.0,
-                  -18.457, -12.234, -15.738, -23.18,  -3.6904, -4.8533, -9.8774};
-        l.slow = {-48.553, -51.841, -33.663, -48.279, -44.302, -37.999, -20.821,
-                  -35.994, -32.121, -49.09,  -32.822, -42.031, -26.834, -35.298,
-                  -23.813, -35.083, -32.113, -29.602, -23.562, -25.028, -19.44,
-                  -24.595, -24.213, -23.157, -22.579, -23.451, -17.89,  -24.23};
-        l.turb = {-47.749, -50.699, -33.628, -52.237, -45.216, -39.12,  -26.888,
-                  -36.242, -34.725, -52.129, -36.317, -39.501, -26.414, -34.71,
-                  -22.548, -33.341, -29.121, -29.852, -25.398, -24.306, -18.385,
-                  -22.462, -22.268, -20.901, -20.44,  -19.491, -23.183, -31.093};
-        l.bloomMs = {4.0,   4.0,    4.0, 4.0,  4.0,    4.0, 4.0, 35.991, 4.0, 4.0,
-                     4.0,   44.819, 7.2, 4.0,  97.352, 4.0, 4.0, 4.0,    4.0, 7.2,
-                     140.0, 4.0,    4.0, 5.76, 7.2,    4.0, 4.0, 4.0};
-        l.beta = {0.0,  0.0,  0.0,     0.0,     0.0,     0.0, 0.0, 0.62215, 0.0, 0.0,
-                  0.0,  0.92, 0.47501, 0.0,     0.92,    0.0, 0.0, 0.0,     0.0, 0.38781,
-                  0.92, 0.0,  0.0,     0.28972, 0.32153, 0.0, 0.0, 0.0};
+        setStrike(l, 10, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-32.866, -32.496, -30.352, -34.997, -33.015, -42.995, -120.0,
+                  -120.0,  -34.467, -39.487, -120.0,  -47.076, -120.0,  -33.986,
+                  -120.0,  -41.896, -120.0,  -120.0,  -120.0,  -120.0,  -41.174,
+                  -120.0,  -120.0,  -28.171, -42.282, -23.132, -11.72,  -26.685};
+        l.slow = {-58.409, -58.485, -60.859, -39.135, -63.663, -47.897, -42.675,
+                  -40.442, -46.371, -59.94,  -46.726, -48.841, -37.196, -46.764,
+                  -32.668, -49.239, -41.215, -37.297, -31.723, -35.482, -33.248,
+                  -32.99,  -32.333, -32.474, -31.841, -30.462, -33.54,  -36.584};
+        l.turb = {-56.846, -57.513, -60.799, -40.853, -64.007, -47.259, -44.474,
+                  -41.253, -49.186, -62.337, -45.196, -46.884, -36.7,   -46.969,
+                  -32.391, -49.183, -37.65,  -36.842, -32.758, -34.176, -32.07,
+                  -32.348, -31.305, -30.798, -29.856, -27.559, -28.424, -33.316};
+        l.bloomMs = {3.0,   3.0, 3.0, 3.0, 3.0, 3.0, 3.0,   3.0, 3.0, 3.0, 3.0, 42.0, 3.0, 3.0,
+                     82.95, 3.0, 3.0, 3.0, 3.0, 3.0, 19.53, 3.0, 3.0, 3.0, 3.0, 3.0,  3.0, 3.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.0, 0.0,
+                  0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {12.0, 12.0, 5.4465, 12.0,   4.8137, 12.0,   10.0,   10.0, 12.0, 8.9866,
+                    10.0, 12.0, 10.0,   7.2612, 10.0,   45.0,   10.0,   10.0, 10.0, 10.0,
+                    12.0, 10.0, 10.0,   22.361, 12.0,   39.174, 9.8426, 12.0};
+        l.slowMs = {297.55, 195.17, 194.95, 10.0,   658.29, 273.67, 251.25, 242.07, 293.63, 1479.0,
+                    311.05, 248.44, 176.12, 457.82, 195.0,  378.55, 424.77, 348.78, 297.47, 448.13,
+                    305.43, 275.73, 298.32, 335.53, 333.5,  277.57, 270.37, 203.62};
+        l.turbMs = {140.87, 156.02, 160.87, 10.0,   362.74, 147.25, 140.7,  135.56, 164.43, 774.18,
+                    143.37, 199.35, 98.628, 256.38, 109.2,  308.94, 174.88, 182.13, 166.58, 222.37,
+                    148.16, 242.64, 252.93, 286.28, 293.48, 244.26, 228.57, 178.72};
+        l.ild = {-2.8673, -2.8673, -2.6183, -2.3591, -1.5403, -1.5118, -1.4725,
+                 -1.1509, -2.8673, -2.8673, -2.7364, -2.4517, -2.8673, -1.1209,
+                 -2.8673, -1.7454, -2.8673, -1.7683, -2.8673, -1.8654, -2.8673,
+                 -2.8673, -1.833,  -2.2236, -2.5353, -2.837,  -2.7734, -2.4412};
     }
     {
         Layer& l = r.layer[1];
-        setLayer(l, 96.0, -6.3862, -13.0, 0.17571, 0.0, 40.0, 16.404, 16.887);
+        setLayer(l, 96.0, -0.82085, -13.0, 0.17571, 0.0, 40.0, 0.0, 16.887);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        l.mode = {-120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,
-                  -48.822, -38.264, -38.879, -120.0,  -120.0,  -56.239, -120.0,  -40.086,
-                  -45.293, -33.684, -120.0,  -57.648, -48.567, -120.0,  -49.331, -120.0,
-                  -120.0,  -50.376, -56.051, -120.0,  -120.0,  -120.0,  -120.0};
-        l.fast = {-48.162, -39.636, -41.943, -115.94, -114.15, -120.0,  -120.0,
-                  -120.0,  -120.0,  -111.07, -27.279, -120.0,  -120.0,  -120.0,
-                  -26.416, -120.0,  -24.673, -34.525, -16.878, -120.0,  -120.0,
-                  -22.541, -22.947, -120.0,  -53.009, -13.279, -11.725, -12.715};
-        l.slow = {-50.368, -47.46,  -40.971, -44.946, -46.385, -35.31,  -19.94,
-                  -35.266, -33.326, -45.124, -33.102, -36.033, -25.553, -33.329,
-                  -29.958, -34.208, -29.18,  -29.328, -22.895, -19.661, -22.745,
-                  -22.837, -20.42,  -19.037, -19.798, -20.353, -19.435, -22.789};
-        l.turb = {-49.786, -47.416, -42.247, -49.01,  -52.447, -35.478, -20.416,
-                  -35.348, -35.594, -45.133, -34.605, -33.133, -27.172, -34.221,
-                  -28.292, -31.778, -26.205, -29.48,  -23.596, -17.968, -21.302,
-                  -20.23,  -16.918, -17.884, -16.596, -16.07,  -21.533, -29.174};
-        l.bloomMs = {4.0,    4.0,   4.0,   4.0,   4.0,   4.0,   4.0,    44.819, 11.36, 44.819,
-                     4.0,    140.0, 11.36, 11.36, 4.0,   7.2,   81.068, 7.2,    4.0,   140.0,
-                     133.74, 140.0, 140.0, 140.0, 140.0, 140.0, 4.0,    4.0};
-        l.beta = {0.0,     0.0,  0.0,  0.0,     0.0, 0.0,     0.0,     0.92,    0.50268, 0.92,
-                  0.0,     0.92, 0.92, 0.88552, 0.0, 0.35202, 0.22622, 0.34812, 0.0,     0.65429,
-                  0.46608, 0.3,  0.5,  0.4209,  0.3, 0.3,     0.0,     0.0};
+        setStrike(l, 11, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-51.427, -52.518, -120.0,  -46.29,  -43.029, -42.321, -120.0,
+                  -120.0,  -120.0,  -47.202, -41.675, -120.0,  -120.0,  -120.0,
+                  -38.89,  -38.84,  -39.622, -120.0,  -25.137, -29.869, -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -29.917, -120.0,  -120.0};
+        l.slow = {-56.906, -57.543, -56.123, -55.515, -52.938, -43.869, -37.855,
+                  -38.464, -44.399, -55.547, -43.044, -46.893, -39.197, -39.155,
+                  -37.033, -37.482, -35.904, -32.936, -24.388, -27.634, -29.77,
+                  -27.406, -27.538, -25.958, -24.643, -25.7,   -27.62,  -29.952};
+        l.turb = {-57.204, -57.099, -56.987, -55.155, -53.494, -44.41,  -38.472,
+                  -38.208, -45.78,  -54.733, -42.483, -43.14,  -42.883, -41.937,
+                  -37.144, -37.343, -32.483, -33.546, -26.534, -28.089, -28.536,
+                  -27.225, -26.047, -24.195, -22.097, -22.053, -22.532, -26.282};
+        l.bloomMs = {19.53, 19.53, 3.0, 3.0, 3.0,   19.53, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0,
+                     19.53, 3.0,   3.0, 3.0, 19.53, 3.0,   3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0};
+        l.beta = {0.9, 0.9, 0.0, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                  0.9, 0.0, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {12.0, 12.0, 10.0, 12.0, 12.0, 12.0, 10.0, 10.0, 10.0,   45.0,
+                    45.0, 10.0, 10.0, 10.0, 12.0, 12.0, 12.0, 10.0, 18.188, 12.0,
+                    10.0, 10.0, 10.0, 10.0, 10.0, 12.0, 10.0, 10.0};
+        l.slowMs = {482.32, 348.1,  388.79, 381.03, 841.51, 425.06, 329.05, 281.1,  361.91, 389.39,
+                    381.49, 325.9,  362.39, 343.06, 293.67, 284.69, 360.02, 350.83, 312.29, 325.02,
+                    389.45, 330.21, 334.1,  305.97, 292.13, 288.5,  270.37, 203.62};
+        l.turbMs = {419.45, 298.01, 342.13, 213.38, 471.24, 374.06, 289.56, 157.42, 202.67, 342.66,
+                    335.71, 271.53, 202.94, 192.11, 258.43, 250.53, 303.02, 308.73, 174.88, 286.02,
+                    218.09, 290.59, 294.01, 269.25, 252.4,  251.43, 231.42, 177.68};
+        l.ild = {-2.7458, -2.3578, -2.0786, -1.4167,  -0.47589, -0.35704, -2.8574,
+                 -1.142,  -2.8673, 1.059,   -2.8673,  -2.8673,  -2.8673,  0.71579,
+                 -2.8673, -2.8673, -2.8673, -0.51582, -2.8673,  -2.7219,  -1.7059,
+                 -2.4309, -2.3942, -2.4463, -2.8673,  -2.8673,  -2.7308,  -2.7938};
     }
 }
 
@@ -2401,89 +2341,82 @@ void fittedStroke17(Kit& k) {
     setRecipe(r, 7, 2, 0, 0.955);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 32.0, -5.6786, -13.0, 0.17571, 0.0, 40.0, 53.23, 27.253);
+        setLayer(l, 32.0, -1.452, -13.0, 0.17571, 0.0, 40.0, 0.0, 27.253);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 0, 1.1222);
-        setDecay(l, 1, 0.35223);
-        setDecay(l, 2, 0.41678);
-        setDecay(l, 3, 0.57732);
-        setDecay(l, 4, 0.4354);
-        setDecay(l, 5, 0.86569);
-        setDecay(l, 6, 1.0106);
-        setDecay(l, 7, 0.91183);
-        setDecay(l, 8, 0.62113);
-        setDecay(l, 9, 0.78879);
-        setDecay(l, 10, 0.76117);
-        setDecay(l, 11, 0.79734);
-        setDecay(l, 12, 0.4273);
-        setDecay(l, 13, 0.72913);
-        setDecay(l, 14, 0.75143);
-        setDecay(l, 15, 0.71648);
-        setDecay(l, 16, 0.82456);
-        setDecay(l, 17, 0.80776);
-        setDecay(l, 18, 0.74377);
-        setDecay(l, 19, 0.91808);
-        setDecay(l, 20, 0.95995);
-        setDecay(l, 21, 0.88663);
-        setDecay(l, 22, 0.89847);
-        setDecay(l, 23, 0.82787);
-        setDecay(l, 24, 0.82722);
-        setDecay(l, 25, 0.93336);
-        setDecay(l, 26, 0.61242);
-        setDecay(l, 27, 0.69005);
-        l.mode = {-120.0,  -48.349, -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,
-                  -44.509, -36.931, -36.657, -120.0,  -42.801, -44.316, -50.942, -40.249,
-                  -35.718, -30.279, -47.077, -51.189, -45.519, -52.514, -36.009, -49.186,
-                  -49.894, -40.353, -50.642, -48.188, -57.402, -42.787, -38.82};
-        l.fast = {-37.06,  -32.845, -31.954, -33.326, -35.349, -77.142, -120.0,
-                  -102.38, -27.052, -31.562, -27.757, -120.0,  -38.6,   -34.377,
-                  -120.0,  -28.966, -23.557, -60.769, -29.522, -27.48,  -73.209,
-                  -16.683, -20.503, -21.481, -28.222, -9.3677, -8.0087, -10.321};
-        l.slow = {-56.213, -47.416, -41.196, -52.673, -53.151, -36.465, -28.736,
-                  -39.504, -35.11,  -50.37,  -43.009, -43.121, -30.172, -39.905,
-                  -35.353, -40.109, -34.106, -32.841, -25.87,  -29.349, -30.68,
-                  -29.696, -28.619, -27.499, -26.952, -28.343, -24.434, -30.367};
-        l.turb = {-58.511, -48.808, -47.177, -62.259, -59.669, -42.715, -36.926,
-                  -45.074, -41.632, -51.467, -44.366, -48.164, -33.247, -43.435,
-                  -38.701, -40.126, -34.496, -35.226, -28.801, -30.164, -31.506,
-                  -29.577, -27.121, -26.592, -25.54,  -24.81,  -30.734, -37.204};
-        l.bloomMs = {4.0, 4.0,   4.0,   4.0, 4.0,   4.0, 4.0, 44.819, 4.0,    4.0,
-                     4.0, 11.36, 9.088, 4.0, 11.36, 4.0, 4.0, 4.0,    22.252, 7.2,
-                     7.2, 4.0,   4.0,   4.0, 4.0,   4.0, 4.0, 4.0};
-        l.beta = {0.0,     0.0,  0.0,     0.0, 0.0,  0.0, 0.0, 0.92, 0.0,     0.0,
-                  0.0,     0.92, 0.54715, 0.0, 0.92, 0.0, 0.0, 0.0,  0.24403, 0.32975,
-                  0.31228, 0.0,  0.0,     0.0, 0.0,  0.0, 0.0, 0.0};
+        setStrike(l, 12, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-34.106, -31.159, -33.186, -34.298, -38.386, -52.055, -120.0,
+                  -39.537, -37.759, -39.323, -44.65,  -120.0,  -120.0,  -30.773,
+                  -120.0,  -36.673, -120.0,  -120.0,  -30.166, -28.896, -120.0,
+                  -26.908, -23.323, -20.353, -23.24,  -18.607, -12.934, -120.0};
+        l.slow = {-57.498, -59.985, -54.782, -55.571, -55.718, -48.55,  -37.165,
+                  -45.501, -37.3,   -51.524, -43.817, -47.915, -32.73,  -40.525,
+                  -39.766, -41.183, -37.266, -35.607, -28.985, -33.143, -33.265,
+                  -32.261, -31.771, -31.096, -29.911, -29.546, -26.072, -26.908};
+        l.turb = {-65.046, -65.971, -67.331, -69.503, -66.708, -60.516, -50.952,
+                  -56.744, -45.328, -52.822, -45.442, -49.311, -34.493, -44.777,
+                  -43.012, -40.214, -38.61,  -37.65,  -32.127, -33.201, -34.809,
+                  -31.993, -30.93,  -30.817, -29.23,  -27.862, -21.943, -22.819};
+        l.bloomMs = {3.0,   3.0, 3.0, 3.0, 3.0,  3.0,   3.0, 82.95, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0,
+                     19.53, 3.0, 3.0, 3.0, 42.0, 19.53, 3.0, 3.0,   3.0, 3.0, 3.0, 3.0, 3.0, 3.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                  0.9, 0.0, 0.0, 0.0, 0.9, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {12.0, 5.4423, 8.487,  10.864, 10.936, 12.0, 10.0, 27.379, 12.0, 10.331,
+                    12.0, 10.0,   10.0,   12.0,   10.0,   12.0, 10.0, 10.0,   45.0, 12.0,
+                    10.0, 31.855, 18.835, 16.237, 12.0,   45.0, 12.0, 10.0};
+        l.slowMs = {414.64, 634.72, 283.37, 645.02, 715.02, 1119.8, 573.11, 765.38, 536.04, 755.9,
+                    522.48, 985.97, 516.21, 636.01, 876.66, 707.82, 999.1,  779.24, 711.39, 753.29,
+                    809.23, 787.29, 707.17, 755.84, 658.08, 539.87, 270.37, 203.62};
+        l.turbMs = {232.2,  355.44, 158.69, 361.21, 400.41, 627.11, 320.94, 428.61, 300.18, 420.81,
+                    292.59, 552.14, 277.31, 356.17, 471.4,  336.71, 540.43, 404.63, 354.52, 609.57,
+                    453.17, 421.62, 571.35, 412.37, 579.11, 475.09, 236.18, 170.3};
+        l.ild = {-2.8029,  -2.4437, -1.6672, -2.217,  -1.9077, 1.7275,  -0.68821,
+                 -0.75413, -2.8673, 1.349,   -1.4505, -1.9318, -2.8673, -0.99103,
+                 -2.8673,  -2.3483, -2.8673, -2.3553, -2.8673, -2.3644, -2.6237,
+                 -2.8673,  -1.5901, -1.7745, -2.8673, -2.5198, -2.8572, -2.4177};
     }
     {
         Layer& l = r.layer[1];
-        setLayer(l, 96.0, -3.1554, -13.0, 0.17571, 0.0, 40.0, 58.502, 93.68);
+        setLayer(l, 96.0, -2.6054, -13.0, 0.17571, 0.0, 40.0, 0.0, 93.68);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        l.mode = {-120.0,  -39.904, -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,
-                  -120.0,  -31.068, -32.853, -40.346, -33.701, -34.16,  -40.358, -27.888,
-                  -25.812, -20.428, -39.602, -46.76,  -38.324, -37.357, -22.887, -32.991,
-                  -35.846, -28.013, -45.406, -43.811, -49.908, -38.669, -33.97};
-        l.fast = {-43.706, -40.022, -78.722, -111.6,  -38.726, -24.703, -35.305,
-                  -120.0,  -31.719, -120.0,  -120.0,  -120.0,  -120.0,  -120.0,
-                  -99.406, -36.269, -37.599, -34.104, -25.508, -120.0,  -120.0,
-                  -120.0,  -29.143, -37.054, -78.99,  -19.873, -17.052, -17.5};
-        l.slow = {-52.859, -49.691, -45.761, -47.496, -50.188, -36.609, -20.175,
-                  -30.997, -33.979, -47.021, -40.46,  -48.105, -44.274, -37.383,
-                  -40.94,  -39.615, -31.232, -29.6,   -24.133, -26.3,   -26.48,
-                  -28.106, -27.026, -26.692, -26.309, -26.744, -25.199, -26.363};
-        l.turb = {-52.129, -50.634, -58.898, -60.783, -63.561, -46.795, -30.624,
-                  -39.048, -40.708, -47.13,  -39.845, -55.835, -51.519, -40.49,
-                  -47.894, -38.437, -29.34,  -31.583, -25.66,  -25.496, -27.596,
-                  -27.229, -25.144, -25.339, -24.421, -23.132, -24.821, -32.855};
-        l.bloomMs = {4.0,   4.0,    4.0,   4.0,   4.0,    4.0, 4.0,   32.938, 4.0, 44.819,
-                     11.36, 16.768, 11.36, 11.36, 32.938, 4.0, 140.0, 4.0,    4.0, 11.36,
-                     4.0,   4.0,    7.2,   7.2,   7.2,    4.0, 4.0,   4.0};
-        l.beta = {0.0,  0.0,  0.0,     0.0,     0.0,     0.0, 0.0, 0.92, 0.0, 0.92,
-                  0.92, 0.92, 0.92,    0.92,    0.86447, 0.0, 0.3, 0.0,  0.0, 0.45093,
-                  0.0,  0.0,  0.31411, 0.35823, 0.35657, 0.0, 0.0, 0.0};
+        setStrike(l, 13, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-43.367, -39.393, -37.23,  -37.109, -35.033, -28.707, -27.842,
+                  -31.558, -45.502, -120.0,  -120.0,  -48.428, -120.0,  -38.3,
+                  -120.0,  -39.626, -37.944, -120.0,  -30.298, -120.0,  -26.568,
+                  -26.336, -27.58,  -120.0,  -120.0,  -26.574, -120.0,  -120.0};
+        l.slow = {-57.462, -54.118, -52.799, -50.476, -51.324, -43.31,  -27.993,
+                  -34.793, -39.613, -51.777, -41.58,  -46.435, -33.315, -40.521,
+                  -37.929, -38.866, -34.452, -30.205, -26.787, -29.737, -28.983,
+                  -30.468, -29.104, -28.371, -27.355, -27.996, -20.34,  -19.05};
+        l.turb = {-52.105, -51.919, -66.083, -63.829, -58.641, -50.665, -35.922,
+                  -42.76,  -47.37,  -51.242, -41.842, -45.353, -35.026, -40.124,
+                  -35.145, -37.446, -32.07,  -29.529, -27.229, -28.086, -28.524,
+                  -28.617, -27.49,  -28.219, -25.587, -24.9,   -14.987, -16.051};
+        l.bloomMs = {3.0,  3.0,   3.0,   3.0, 3.0,   3.0,   42.0,  42.0, 19.53, 42.0,
+                     3.0,  42.0,  42.0,  3.0, 19.53, 19.53, 19.53, 3.0,  42.0,  3.0,
+                     42.0, 19.53, 19.53, 3.0, 3.0,   3.0,   3.0,   3.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.9, 0.9, 0.9, 0.0, 0.9, 0.9, 0.0,
+                  0.9, 0.9, 0.9, 0.0, 0.9, 0.0, 0.9, 0.9, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {12.0, 12.0,   10.642, 17.249, 17.817, 12.0, 12.0, 12.0, 12.0, 10.0,
+                    10.0, 12.0,   10.0,   12.0,   10.0,   12.0, 45.0, 10.0, 12.0, 10.0,
+                    12.0, 22.964, 39.273, 10.0,   10.0,   12.0, 10.0, 10.0};
+        l.slowMs = {832.19, 841.91, 414.1,  668.68, 717.28, 929.67, 593.47, 508.01, 711.62, 1029.4,
+                    742.79, 781.97, 481.13, 814.75, 1065.9, 740.59, 1223.8, 826.16, 887.79, 825.02,
+                    837.86, 853.39, 716.61, 803.79, 668.39, 626.63, 270.37, 203.62};
+        l.turbMs = {260.07, 283.84, 231.89, 374.46, 401.68, 520.62, 332.34, 284.48, 398.51, 482.71,
+                    619.66, 618.92, 238.99, 362.0,  319.76, 324.62, 493.26, 302.24, 388.04, 620.78,
+                    336.5,  397.28, 571.23, 402.32, 544.48, 535.08, 220.33, 179.19};
+        l.ild = {-2.5419, -2.4618, -1.352,  -0.70427, 0.96397, 1.3735,  -1.9014,
+                 -1.0762, -2.8673, 1.2841,  -1.2697,  -2.0343, -2.8673, -2.3694,
+                 -2.8673, -2.2329, -2.8673, -2.7003,  -2.8673, -2.8673, -2.8673,
+                 -2.407,  -2.1809, -2.8673, -2.8673,  -2.8495, -2.8673, -2.8673};
     }
 }
 
@@ -2492,88 +2425,81 @@ void fittedStroke18(Kit& k) {
     setRecipe(r, 7, 2, 0, 0.955);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 32.0, -5.304, -13.0, 0.17571, 0.0, 40.0, 89.667, 12.267);
+        setLayer(l, 32.0, -0.74023, -13.0, 0.17571, 0.0, 40.0, 0.0, 12.267);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 0, 2.3478);
-        setDecay(l, 1, 2.0286);
-        setDecay(l, 2, 0.60199);
-        setDecay(l, 3, 0.79008);
-        setDecay(l, 4, 0.58344);
-        setDecay(l, 5, 1.1789);
-        setDecay(l, 6, 2.3189);
-        setDecay(l, 7, 1.2959);
-        setDecay(l, 8, 0.63495);
-        setDecay(l, 9, 0.89634);
-        setDecay(l, 10, 1.0722);
-        setDecay(l, 11, 1.3884);
-        setDecay(l, 12, 0.52337);
-        setDecay(l, 13, 0.7982);
-        setDecay(l, 15, 0.94);
-        setDecay(l, 16, 0.88622);
-        setDecay(l, 17, 0.90937);
-        setDecay(l, 18, 1.0723);
-        setDecay(l, 19, 0.98693);
-        setDecay(l, 20, 0.84338);
-        setDecay(l, 21, 0.9797);
-        setDecay(l, 22, 1.0926);
-        setDecay(l, 23, 0.86898);
-        setDecay(l, 24, 0.76104);
-        setDecay(l, 25, 1.0124);
-        setDecay(l, 26, 0.61242);
-        setDecay(l, 27, 0.69005);
-        l.mode = {-47.283, -44.072, -120.0,  -29.422, -120.0,  -120.0,  -41.516, -120.0,
-                  -37.721, -31.894, -34.455, -41.863, -39.864, -42.127, -46.951, -29.478,
-                  -26.621, -30.552, -42.271, -48.119, -41.357, -44.834, -29.078, -40.17,
-                  -39.341, -34.656, -45.039, -46.177, -120.0,  -47.346, -39.072};
-        l.fast = {-44.951, -35.998, -37.507, -108.13, -103.72, -28.971, -120.0,
-                  -100.16, -23.429, -28.165, -98.534, -120.0,  -45.447, -30.513,
-                  -120.0,  -37.147, -30.731, -29.652, -120.0,  -21.27,  -21.878,
-                  -19.706, -18.299, -20.495, -76.04,  -11.63,  -8.7147, -12.39};
-        l.slow = {-61.343, -58.524, -46.097, -55.864, -49.563, -51.931, -29.826,
-                  -35.423, -34.909, -50.72,  -46.584, -45.218, -31.791, -38.099,
-                  -45.443, -41.604, -33.982, -35.385, -29.814, -31.534, -32.414,
-                  -31.665, -31.103, -28.198, -28.551, -30.144, -25.08,  -34.856};
-        l.turb = {-59.626, -59.515, -58.847, -69.448, -63.362, -65.576, -43.879,
-                  -45.56,  -43.918, -51.451, -46.325, -49.07,  -36.602, -41.672,
-                  -54.094, -41.49,  -34.469, -37.225, -32.147, -31.26,  -32.456,
-                  -30.8,   -29.726, -28.006, -27.18,  -27.206, -33.363, -41.911};
-        l.bloomMs = {4.0,   4.0,    4.0,    4.0, 4.0,   4.0, 4.0,    11.36, 4.0,   4.0,
-                     11.36, 44.819, 25.358, 4.0, 140.0, 4.0, 53.091, 5.76,  11.36, 4.0,
-                     4.0,   4.0,    4.0,    4.0, 4.0,   4.0, 4.0,    4.0};
-        l.beta = {0.0,     0.0,  0.0,     0.0, 0.0,  0.0, 0.0, 0.92,    0.0,   0.0,
-                  0.67272, 0.92, 0.47903, 0.0, 0.92, 0.0, 0.9, 0.23618, 0.863, 0.0,
-                  0.0,     0.0,  0.0,     0.0, 0.0,  0.0, 0.0, 0.0};
+        setStrike(l, 14, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-38.537, -41.92,  -45.534, -57.013, -49.432, -58.406, -120.0,
+                  -53.673, -34.451, -42.304, -45.457, -52.692, -28.79,  -30.214,
+                  -120.0,  -36.287, -41.899, -120.0,  -120.0,  -32.182, -32.013,
+                  -30.269, -26.608, -25.067, -26.094, -19.116, -12.264, -19.276};
+        l.slow = {-67.104, -63.129, -57.117, -59.025, -57.011, -49.342, -37.9,
+                  -39.035, -42.434, -54.15,  -53.533, -51.862, -37.15,  -45.054,
+                  -45.528, -48.394, -41.777, -38.94,  -33.52,  -35.789, -37.055,
+                  -36.004, -35.945, -33.068, -35.118, -34.942, -33.939, -32.094};
+        l.turb = {-59.329, -60.605, -70.112, -72.736, -70.719, -63.633, -52.277,
+                  -53.406, -56.75,  -54.091, -52.912, -51.668, -43.497, -47.839,
+                  -44.048, -47.365, -40.29,  -44.306, -32.041, -34.321, -37.46,
+                  -33.945, -34.563, -32.713, -33.583, -32.594, -29.055, -29.112};
+        l.bloomMs = {3.0,   3.0, 3.0,  3.0, 3.0, 3.0, 19.53, 19.53, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0,
+                     19.53, 3.0, 42.0, 3.0, 3.0, 3.0, 3.0,   3.0,   3.0, 3.0, 3.0, 3.0, 3.0, 3.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                  0.9, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {8.6691, 15.263, 12.0, 12.0, 12.0, 12.0,   10.0,   12.0, 12.0, 45.0,
+                    45.0,   12.0,   12.0, 12.0, 10.0, 8.5334, 12.0,   10.0, 10.0, 12.0,
+                    31.592, 45.0,   45.0, 12.0, 12.0, 12.0,   10.063, 12.0};
+        l.slowMs = {930.22, 772.25, 326.56, 593.11, 540.75, 931.08, 874.64, 868.11, 961.62, 736.79,
+                    1204.0, 860.73, 728.09, 988.06, 915.85, 1131.1, 1173.0, 1127.5, 1093.5, 998.08,
+                    1065.2, 981.53, 845.68, 830.12, 845.44, 701.85, 270.37, 203.62};
+        l.turbMs = {279.07, 231.68, 182.87, 318.94, 302.82, 521.41, 489.8,  486.14, 538.51, 607.97,
+                    574.12, 694.82, 407.73, 551.19, 338.64, 474.6,  893.37, 558.28, 355.85, 445.25,
+                    491.32, 432.72, 689.42, 436.27, 701.3,  614.6,  228.8,  179.19};
+        l.ild = {-2.8673, -2.8673, -2.6797, -2.8215, -1.5383, -0.46366, -1.3531,
+                 -2.0765, -2.8673, -2.8673, -2.8673, -1.0321, -2.8673,  -0.54975,
+                 -2.8673, -2.4983, -2.8673, -1.8041, -2.8673, -2.248,   -0.78081,
+                 -2.8673, -2.287,  -1.9722, -2.8673, -1.9724, -2.2901,  -1.6181};
     }
     {
         Layer& l = r.layer[1];
-        setLayer(l, 96.0, -6.515, -13.0, 0.17571, 0.0, 40.0, 25.559, 63.136);
+        setLayer(l, 96.0, -1.7682, -13.0, 0.17571, 0.0, 40.0, 0.0, 63.136);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        l.mode = {-38.995, -39.306, -120.0,  -120.0,  -120.0,  -23.223, -33.964, -120.0,
-                  -120.0,  -20.705, -21.668, -32.872, -26.77,  -28.561, -37.076, -23.447,
-                  -26.344, -23.594, -33.207, -41.456, -32.318, -43.087, -25.315, -38.154,
-                  -31.884, -28.666, -38.306, -39.416, -44.346, -35.541, -30.574};
-        l.fast = {-49.86,  -53.718, -99.613, -106.33, -53.473, -23.302, -120.0,
-                  -99.226, -24.947, -120.0,  -120.0,  -120.0,  -120.0,  -120.0,
-                  -120.0,  -30.9,   -120.0,  -34.46,  -19.231, -31.607, -120.0,
-                  -21.402, -22.189, -24.799, -24.918, -12.974, -12.421, -15.25};
-        l.slow = {-54.291, -49.303, -43.868, -48.718, -49.555, -42.249, -15.039,
-                  -24.338, -34.136, -44.047, -39.415, -44.189, -36.822, -32.419,
-                  -31.068, -35.404, -27.099, -28.778, -22.881, -25.046, -26.576,
-                  -25.65,  -24.472, -24.234, -24.438, -25.283, -24.782, -29.185};
-        l.turb = {-55.168, -51.234, -57.019, -62.019, -62.935, -55.634, -28.587,
-                  -35.633, -43.439, -46.565, -39.394, -50.629, -43.363, -33.154,
-                  -37.115, -38.382, -26.389, -28.912, -24.49,  -23.966, -26.122,
-                  -23.653, -23.155, -22.547, -22.315, -21.073, -21.951, -35.693};
-        l.bloomMs = {4.0,   4.0,   4.0,   4.0,   4.0,   4.0,   4.0,   32.615, 4.0,    44.819,
-                     11.36, 11.36, 11.36, 11.36, 140.0, 4.0,   11.36, 7.2,    22.252, 7.2,
-                     11.36, 4.0,   4.0,   7.2,   4.0,   140.0, 140.0, 4.0};
-        l.beta = {0.0,     0.0,  0.0,  0.0,     0.0,  0.0, 0.0,     0.43552, 0.0,     0.92,
-                  0.92,    0.92, 0.92, 0.64765, 0.92, 0.0, 0.48441, 0.30306, 0.21548, 0.32383,
-                  0.43868, 0.0,  0.0,  0.32983, 0.0,  0.3, 0.5,     0.0};
+        setStrike(l, 15, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-47.418, -120.0,  -120.0,  -49.044, -38.289, -31.065, -31.743,
+                  -28.316, -34.754, -40.099, -120.0,  -41.627, -120.0,  -120.0,
+                  -120.0,  -120.0,  -40.07,  -120.0,  -24.702, -30.857, -30.091,
+                  -120.0,  -28.507, -120.0,  -120.0,  -23.658, -120.0,  -120.0};
+        l.slow = {-61.266, -54.545, -53.85,  -52.453, -56.433, -41.271, -30.72,
+                  -32.212, -38.906, -47.61,  -43.75,  -43.076, -35.81,  -36.912,
+                  -39.724, -41.107, -35.117, -33.687, -27.443, -30.742, -31.761,
+                  -32.848, -30.738, -29.535, -30.607, -33.527, -22.324, -20.689};
+        l.turb = {-61.225, -55.925, -67.265, -66.524, -70.888, -55.659, -45.185,
+                  -46.606, -53.5,   -47.584, -42.211, -40.419, -38.707, -37.387,
+                  -40.318, -40.437, -34.449, -33.774, -28.617, -30.802, -31.184,
+                  -31.882, -30.618, -28.235, -29.453, -29.97,  -18.204, -17.519};
+        l.bloomMs = {3.0, 3.0, 3.0,  3.0, 3.0,   3.0, 3.0,   3.0, 3.0,   3.0, 3.0, 42.0, 3.0, 3.0,
+                     3.0, 3.0, 42.0, 3.0, 19.53, 3.0, 19.53, 3.0, 19.53, 3.0, 3.0, 3.0,  3.0, 3.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.0, 0.0,
+                  0.0, 0.0, 0.9, 0.0, 0.9, 0.0, 0.9, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {12.0, 10.0, 10.0, 12.0, 24.844, 12.0, 12.0, 12.0, 12.0, 21.728,
+                    10.0, 12.0, 10.0, 10.0, 10.0,   10.0, 12.0, 10.0, 12.0, 12.0,
+                    12.0, 10.0, 12.0, 10.0, 10.0,   45.0, 10.0, 10.0};
+        l.slowMs = {936.49, 869.63, 446.39, 732.28, 1171.6, 1060.7, 1188.5, 1067.7, 1495.1, 1114.7,
+                    1179.1, 1072.4, 926.09, 1068.4, 1952.6, 914.48, 1977.7, 1274.9, 1202.3, 1279.5,
+                    1150.8, 1059.3, 977.9,  1012.3, 906.85, 920.71, 270.37, 203.62};
+        l.turbMs = {384.65, 362.92, 249.98, 410.07, 656.09, 594.0,  665.57, 597.91, 837.26, 546.7,
+                    494.15, 383.41, 447.85, 486.03, 800.0,  710.6,  823.69, 589.58, 518.44, 613.3,
+                    540.31, 866.79, 543.36, 486.31, 769.91, 783.12, 234.71, 179.19};
+        l.ild = {-2.8576, -2.5953, -2.4235, -2.8484, -1.3921, -1.6649, -1.1412,
+                 -1.4769, -2.8673, 2.2039,  -2.8673, -2.8673, -2.8673, -1.6647,
+                 -2.0905, -2.0631, -2.8673, -2.1442, -2.8673, -2.8673, -2.8673,
+                 -2.5637, -1.3836, -2.4634, -2.8673, -2.8673, -2.7975, -2.1734};
     }
 }
 
@@ -2582,144 +2508,121 @@ void fittedStroke19(Kit& k) {
     setRecipe(r, 7, 3, 0, 0.95001);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 26.0, -15.482, -5.0, 0.17571, 0.0, 40.0, 44.058, 11.001);
+        setLayer(l, 26.0, -0.32745, -5.0, 0.17571, 0.0, 40.0, 0.0, 11.001);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 0, 0.35386);
-        setDecay(l, 2, 0.66236);
-        setDecay(l, 3, 0.50252);
-        setDecay(l, 4, 1.1906);
-        setDecay(l, 6, 2.3082);
-        setDecay(l, 7, 0.64955);
-        setDecay(l, 8, 2.1245);
-        setDecay(l, 9, 1.6278);
-        setDecay(l, 10, 0.61397);
-        setDecay(l, 11, 0.77923);
-        setDecay(l, 12, 0.26282);
-        setDecay(l, 13, 0.64052);
-        setDecay(l, 14, 0.52756);
-        setDecay(l, 15, 0.43313);
-        setDecay(l, 16, 0.62282);
-        setDecay(l, 17, 0.47288);
-        setDecay(l, 18, 0.48646);
-        setDecay(l, 19, 0.41425);
-        setDecay(l, 20, 0.46381);
-        setDecay(l, 21, 0.45044);
-        setDecay(l, 22, 0.4524);
-        setDecay(l, 23, 0.44911);
-        setDecay(l, 24, 0.35379);
-        setDecay(l, 25, 0.32014);
-        setDecay(l, 26, 0.61242);
-        setDecay(l, 27, 0.65868);
-        l.mode = {-43.254, -42.687, -21.979, -20.667, -22.305, -20.019, -29.995, -39.611,
-                  -32.774, -15.147, -20.611, -30.397, -27.727, -32.114, -37.918, -26.499,
-                  -17.285, -20.525, -28.799, -39.724, -33.66,  -35.758, -23.807, -40.903,
-                  -30.352, -26.787, -37.573, -40.678, -34.14,  -34.52,  -35.672};
-        l.fast = {-33.714, -39.723, -49.658, -115.38, -113.88, -120.0,  -120.0,
-                  -102.36, -14.239, -20.547, -93.267, -120.0,  -89.895, -16.55,
-                  -120.0,  -78.35,  -16.312, -48.305, -120.0,  -17.832, -21.441,
-                  -11.283, -10.832, -10.407, -10.228, -2.1458, 1.2802,  -4.9742};
-        l.slow = {-52.922, -48.756, -42.573, -49.614, -56.311, -42.608, -35.407,
-                  -26.422, -26.083, -40.14,  -34.425, -37.993, -23.293, -28.86,
-                  -37.798, -28.58,  -24.116, -22.167, -18.289, -16.412, -20.432,
-                  -17.43,  -17.4,   -17.203, -15.44,  -14.947, -22.659, -30.723};
-        l.turb = {-51.15,  -50.07,  -56.049, -62.931, -69.688, -55.99,  -49.836,
-                  -40.261, -40.617, -54.296, -41.297, -41.442, -31.781, -34.65,
-                  -43.97,  -31.502, -26.873, -28.66,  -22.987, -19.467, -23.08,
-                  -18.539, -18.328, -16.758, -15.479, -13.737, -19.666, -26.623};
-        l.bloomMs = {4.0,    4.0,    4.0,   4.0, 4.0,    4.0,   4.0, 11.36, 4.0, 4.0,
-                     32.938, 44.819, 11.36, 4.0, 44.819, 11.36, 4.0, 7.2,   7.2, 4.0,
-                     4.0,    4.0,    4.0,   4.0, 4.0,    4.0,   4.0, 4.0};
-        l.beta = {0.0,     0.0,  0.0,     0.0, 0.0,  0.0,     0.0, 0.92,    0.0,     0.0,
-                  0.91657, 0.92, 0.53243, 0.0, 0.92, 0.43673, 0.0, 0.30477, 0.34599, 0.0,
-                  0.0,     0.0,  0.0,     0.0, 0.0,  0.0,     0.0, 0.0};
+        setStrike(l, 16, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-50.534, -55.17,  -120.0,  -58.219, -52.74,  -46.129, -120.0,
+                  -36.744, -31.812, -31.909, -41.943, -41.751, -29.678, -29.877,
+                  -44.604, -35.781, -46.017, -36.177, -35.329, -26.804, -31.134,
+                  -30.268, -30.465, -20.974, -24.94,  -15.923, -13.716, -21.298};
+        l.slow = {-65.711, -66.45,  -65.227, -67.311, -64.16,  -55.217, -40.565,
+                  -39.224, -33.701, -51.037, -57.492, -46.46,  -35.892, -41.675,
+                  -45.885, -46.921, -37.488, -36.054, -33.437, -30.287, -35.107,
+                  -32.846, -33.338, -31.406, -29.251, -28.288, -35.652, -43.809};
+        l.turb = {-60.785, -66.595, -77.096, -81.096, -76.752, -69.046, -54.815,
+                  -53.574, -47.962, -65.3,   -62.812, -46.971, -43.499, -47.691,
+                  -50.89,  -49.628, -40.799, -42.636, -38.127, -34.279, -36.966,
+                  -33.966, -32.499, -30.451, -29.184, -26.394, -31.26,  -37.644};
+        l.bloomMs = {4.0,  4.0, 4.0, 4.0, 4.0, 4.0, 21.42, 44.1, 4.0, 4.0, 4.0, 21.42, 21.42, 4.0,
+                     44.1, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0,   4.0,  4.0, 4.0, 4.0, 4.0,   4.0,   4.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.9, 0.0, 0.0, 0.0, 0.9, 0.9, 0.0,
+                  0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {45.0, 14.0, 12.0, 14.0,   31.04, 14.0,   12.0,   14.0,  14.0, 11.658,
+                    14.0, 14.0, 45.0, 16.732, 14.0,  11.478, 13.668, 14.0,  14.0, 45.0,
+                    45.0, 45.0, 45.0, 23.985, 45.0,  20.71,  14.068, 13.503};
+        l.slowMs = {365.54, 1959.1, 282.17, 1012.9, 425.03, 1105.2, 1010.3, 992.84, 1191.3, 1193.7,
+                    4000.0, 1064.7, 1012.7, 1217.7, 2313.9, 1746.1, 1414.7, 837.75, 767.28, 618.09,
+                    736.96, 544.64, 476.73, 406.63, 358.06, 213.26, 270.37, 203.62};
+        l.turbMs = {134.05, 767.3,  106.77, 484.14, 226.67, 513.56, 555.68, 546.06, 655.2,  656.52,
+                    1652.1, 367.33, 457.15, 526.74, 892.68, 716.99, 703.25, 367.3,  367.98, 306.52,
+                    293.22, 274.53, 208.15, 205.28, 195.49, 117.29, 148.02, 110.59};
+        l.ild = {-2.8164, -2.7083, -1.4618, -0.85526, -0.92683, -2.4857, -1.9393,
+                 -1.1541, -2.8673, -2.4034, 1.7281,   -2.8673,  -2.8673, -2.8673,
+                 -2.8673, -2.8673, -2.8673, -1.5097,  -2.8673,  -2.8673, -2.8673,
+                 -2.8673, -2.8673, -1.7068, -2.5772,  -2.8673,  -2.2065, -2.8673};
     }
     {
         Layer& l = r.layer[1];
-        setLayer(l, 70.0, -16.88, -7.0, 0.17571, 0.0, 40.0, 18.009, 27.419);
+        setLayer(l, 70.0, -0.23615, -7.0, 0.17571, 0.0, 40.0, 0.0, 27.419);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 0, 0.36183);
-        setDecay(l, 1, 0.55542);
-        setDecay(l, 2, 0.67185);
-        setDecay(l, 3, 0.75555);
-        setDecay(l, 4, 2.1429);
-        setDecay(l, 5, 1.7353);
-        setDecay(l, 6, 3.9731);
-        setDecay(l, 7, 0.78422);
-        setDecay(l, 8, 0.71454);
-        setDecay(l, 9, 1.1503);
-        setDecay(l, 10, 0.53819);
-        setDecay(l, 11, 1.6796);
-        setDecay(l, 12, 0.63695);
-        setDecay(l, 13, 0.88274);
-        setDecay(l, 14, 0.73217);
-        setDecay(l, 15, 0.57745);
-        setDecay(l, 16, 0.71605);
-        setDecay(l, 17, 0.65983);
-        setDecay(l, 18, 0.69156);
-        setDecay(l, 19, 0.67696);
-        setDecay(l, 20, 0.71914);
-        setDecay(l, 21, 0.64814);
-        setDecay(l, 22, 0.58709);
-        setDecay(l, 23, 0.53937);
-        setDecay(l, 24, 0.47598);
-        setDecay(l, 25, 0.48884);
-        setDecay(l, 26, 0.61242);
-        setDecay(l, 27, 0.69005);
-        l.mode = {-37.46,  -36.636, -12.599, -13.411, -16.21,  -17.565, -24.213, -120.0,
-                  -28.937, -20.767, -21.322, -29.183, -23.846, -29.633, -39.54,  -29.093,
-                  -18.304, -20.083, -29.316, -36.403, -29.274, -35.858, -19.749, -31.406,
-                  -31.235, -26.906, -33.215, -32.637, -40.382, -33.368, -27.887};
-        l.fast = {-28.083, -32.3,   -35.164, -37.681, -32.173,  -24.146, -120.0,
-                  -120.0,  -18.828, -22.541, -120.0,  -120.0,   -90.524, -13.028,
-                  -120.0,  -21.423, -19.327, -23.528, -120.0,   -11.59,  -25.374,
-                  -10.874, -10.147, -14.268, -6.7735, -0.16701, 3.3618,  -0.65651};
-        l.slow = {-44.142, -41.904, -35.997, -44.109, -48.737, -33.357, -27.47,
-                  -20.274, -24.024, -36.262, -33.267, -34.915, -30.608, -27.965,
-                  -39.475, -32.239, -23.586, -22.39,  -18.953, -19.4,   -22.036,
-                  -19.986, -17.579, -16.212, -16.67,  -16.939, -16.682, -24.377};
-        l.turb = {-43.446, -42.964, -49.472, -57.426, -62.115, -47.54,  -42.181,
-                  -34.205, -38.058, -42.34,  -35.803, -36.984, -36.116, -31.301,
-                  -42.776, -33.822, -24.906, -28.466, -22.304, -21.047, -23.002,
-                  -19.535, -16.84,  -15.75,  -15.431, -14.94,  -20.526, -30.625};
-        l.bloomMs = {4.0,   4.0,   4.0,   4.0,  4.0,    4.0, 4.0, 11.36, 4.0,   4.0,
-                     11.36, 11.36, 11.36, 4.0,  44.819, 4.0, 4.0, 5.76,  11.36, 4.0,
-                     7.2,   4.0,   4.0,   5.76, 4.0,    4.0, 4.0, 4.0};
-        l.beta = {0.0,     0.0,  0.0,     0.0,    0.0,  0.0, 0.0, 0.92,    0.0,     0.0,
-                  0.64178, 0.92, 0.56884, 0.0,    0.92, 0.0, 0.0, 0.25383, 0.84489, 0.0,
-                  0.32263, 0.0,  0.0,     0.2892, 0.0,  0.0, 0.0, 0.0};
+        setStrike(l, 17, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-43.253, -45.792, -50.003, -51.464, -44.014, -38.015, -120.0,
+                  -46.537, -34.489, -39.219, -45.205, -44.25,  -120.0,  -42.32,
+                  -120.0,  -35.701, -120.0,  -31.561, -120.0,  -35.602, -120.0,
+                  -29.946, -27.168, -24.553, -25.439, -18.729, -13.159, -14.519};
+        l.slow = {-67.028, -64.723, -61.308, -62.839, -62.976, -50.034, -35.706,
+                  -34.095, -41.684, -49.573, -51.084, -41.803, -39.053, -48.268,
+                  -41.52,  -43.778, -36.969, -36.237, -32.263, -33.286, -36.121,
+                  -34.47,  -31.489, -29.865, -30.704, -30.492, -35.099, -40.721};
+        l.turb = {-65.522, -64.49,  -73.709, -77.161, -76.715, -64.564, -50.323,
+                  -48.265, -56.066, -55.609, -55.275, -46.029, -44.7,   -52.468,
+                  -47.471, -48.083, -38.562, -46.397, -37.718, -39.325, -38.28,
+                  -34.949, -33.36,  -32.027, -30.154, -27.601, -28.981, -35.205};
+        l.bloomMs = {4.0,   4.0,  4.0,   4.0, 4.0,   4.0, 21.42, 84.0,  21.42, 4.0,
+                     21.42, 84.0, 21.42, 4.0, 21.42, 4.0, 4.0,   21.42, 4.0,   4.0,
+                     4.0,   4.0,  4.0,   4.0, 4.0,   4.0, 4.0,   4.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.9, 0.9, 0.0, 0.9, 0.9, 0.9, 0.0,
+                  0.9, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {11.527, 11.706, 14.0, 15.688, 16.607, 23.803, 12.0,   14.0,  15.396, 14.0,
+                    14.0,   14.0,   12.0, 14.757, 12.0,   33.153, 12.0,   14.0,  12.0,   14.0,
+                    12.0,   45.0,   14.0, 14.0,   14.0,   42.473, 14.002, 8.2584};
+        l.slowMs = {607.85, 1884.8, 380.12, 1421.1, 925.45, 2029.7, 2265.8, 1185.4, 1505.7, 917.3,
+                    1541.6, 1427.2, 1266.3, 2789.6, 1318.2, 1405.0, 1379.9, 984.69, 774.18, 734.47,
+                    818.82, 661.53, 462.03, 439.69, 371.3,  319.74, 270.37, 203.62};
+        l.turbMs = {276.5, 835.94, 198.62, 745.85, 455.2,  1043.8, 1112.8, 585.99, 742.05, 368.31,
+                    676.0, 650.92, 696.47, 1497.2, 704.21, 712.01, 559.39, 538.67, 371.22, 403.96,
+                    387.6, 306.78, 254.11, 236.0,  204.22, 175.86, 141.39, 111.99};
+        l.ild = {-2.7816, -2.6379, -1.7287, -1.2262, -2.251,  -1.807,  -1.3899,
+                 0.84458, -2.8673, 1.3719,  -2.8673, -2.8673, -2.8673, 2.7528,
+                 -2.8673, -2.8673, -2.8673, -1.6892, -2.8673, -2.0377, -0.8507,
+                 -2.8673, -2.8673, -2.8673, -2.8673, -2.7118, -2.1804, -2.1679};
     }
     {
         Layer& l = r.layer[2];
-        setLayer(l, 108.0, -13.476, -12.0, 0.17571, 0.0, 40.0, 1.1192, 24.661);
+        setLayer(l, 108.0, -0.8483, -12.0, 0.17571, 0.0, 40.0, 0.0, 24.661);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        l.mode = {-34.614, -32.496, -10.271, -10.515, -120.0,  -120.0,  -120.0,  -120.0,
-                  -120.0,  -15.084, -17.315, -23.356, -19.626, -28.119, -30.122, -19.828,
-                  -19.45,  -19.979, -29.162, -28.574, -24.293, -35.566, -18.331, -30.218,
-                  -24.004, -24.312, -28.776, -30.246, -36.526, -31.871, -23.624};
-        l.fast = {-36.04,  -49.828, -39.945, -33.372, -28.5,   -120.0,  -120.0,
-                  -47.028, -12.061, -120.0,  -120.0,  -120.0,  -120.0,  -25.405,
-                  -120.0,  -120.0,  -120.0,  -21.698, -22.903, -120.0,  -120.0,
-                  -15.443, -16.609, -19.899, -16.737, -9.8043, -5.8606, -9.2466};
-        l.slow = {-43.866, -40.783, -35.935, -44.43,  -37.84,  -28.82,  -29.362,
-                  -13.813, -27.806, -35.253, -32.655, -44.67,  -34.057, -26.872,
-                  -32.799, -32.12,  -22.215, -21.307, -17.462, -17.215, -19.882,
-                  -19.556, -18.516, -18.759, -19.656, -20.221, -19.696, -21.621};
-        l.turb = {-46.18,  -43.337, -49.41,  -57.747, -51.217, -42.202, -42.917,
-                  -27.677, -41.835, -42.865, -31.779, -43.942, -40.57,  -27.182,
-                  -37.576, -31.21,  -22.529, -22.214, -18.784, -19.027, -19.256,
-                  -18.498, -17.351, -17.289, -17.846, -16.539, -18.349, -27.806};
-        l.bloomMs = {4.0,   4.0,   4.0,   4.0, 4.0,    4.0,   4.0,   4.0, 4.0, 44.819,
-                     11.36, 11.36, 140.0, 7.2, 9.1841, 11.36, 11.36, 7.2, 7.2, 7.2,
-                     7.2,   4.0,   4.0,   7.2, 4.0,    4.0,   4.0,   4.0};
-        l.beta = {0.0,     0.0,  0.0,  0.0,     0.0,  0.0,     0.0,     0.0,     0.0,     0.92,
-                  0.92,    0.92, 0.92, 0.32217, 0.92, 0.82906, 0.47892, 0.34742, 0.35617, 0.37495,
-                  0.36752, 0.0,  0.0,  0.33271, 0.0,  0.0,     0.0,     0.0};
+        setStrike(l, 18, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-120.0,  -120.0,  -120.0,  -52.475, -44.474, -120.0,  -120.0,
+                  -120.0,  -33.108, -120.0,  -120.0,  -120.0,  -42.06,  -35.353,
+                  -120.0,  -120.0,  -37.007, -32.182, -120.0,  -26.588, -120.0,
+                  -33.982, -23.98,  -30.674, -26.968, -26.386, -120.0,  -120.0};
+        l.slow = {-62.527, -57.897, -55.494, -53.838, -55.303, -44.901, -24.425,
+                  -24.436, -33.319, -46.603, -43.669, -37.618, -38.879, -40.828,
+                  -37.979, -39.271, -34.536, -30.843, -27.325, -27.221, -31.409,
+                  -32.768, -30.256, -30.88,  -29.119, -32.058, -26.456, -28.366};
+        l.turb = {-60.984, -57.422, -69.039, -66.657, -67.264, -59.262, -37.892,
+                  -38.03,  -47.383, -60.763, -44.116, -37.733, -39.157, -38.645,
+                  -39.156, -36.912, -34.355, -30.962, -27.256, -28.396, -30.026,
+                  -31.339, -29.847, -28.308, -28.032, -28.048, -21.362, -23.353};
+        l.bloomMs = {4.0, 4.0, 4.0,   4.0,   4.0, 4.0,   4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 21.42, 4.0,
+                     4.0, 4.0, 21.42, 21.42, 4.0, 21.42, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0,   4.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.0,
+                  0.0, 0.0, 0.9, 0.9, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {12.0, 12.0,   12.0,   14.0, 14.0, 12.0, 12.0, 12.0, 14.0, 12.0,
+                    12.0, 12.0,   14.0,   14.0, 12.0, 12.0, 14.0, 14.0, 12.0, 14.0,
+                    12.0, 9.3474, 15.393, 14.0, 14.0, 14.0, 12.0, 12.0};
+        l.slowMs = {724.71, 1251.8, 640.96, 633.28, 468.61, 1606.7, 783.56, 772.17, 1075.6, 1061.8,
+                    1042.9, 813.52, 4000.0, 1436.4, 2259.2, 1726.6, 1894.8, 1219.6, 1001.0, 937.46,
+                    1043.7, 949.88, 726.18, 733.05, 619.86, 559.73, 270.37, 203.62};
+        l.turbMs = {281.67, 538.2,  352.53, 289.69, 208.32, 815.27, 382.25, 395.18, 562.33, 583.99,
+                    485.57, 398.06, 1381.8, 445.36, 995.91, 578.02, 790.94, 453.39, 421.41, 405.95,
+                    474.48, 456.7,  393.08, 355.28, 340.92, 307.13, 148.7,  110.67};
+        l.ild = {-2.3646, -2.1729, -1.7617, -0.0084909, 1.0006,  -2.8619, -2.4606,
+                 -2.8673, -2.8673, -2.8673, -2.8673,    -2.8673, -2.8673, 0.090609,
+                 -2.8673, -2.3157, -2.8673, -2.485,     -2.8673, -2.8673, -2.7672,
+                 -2.6099, -1.7467, -2.8673, -2.8673,    -2.8673, -2.8339, -2.3182};
     }
 }
 
@@ -2728,60 +2631,41 @@ void fittedStroke20(Kit& k) {
     setRecipe(r, 7, 1, 0, 0.955);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 70.0, 4.5841, -19.0, 0.17571, 0.0, 40.0, 24.285, 46.405);
+        setLayer(l, 70.0, -6.6254, -19.0, 0.17571, 0.0, 40.0, 0.0, 46.405);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 0, 0.77222);
-        setDecay(l, 1, 0.79961);
-        setDecay(l, 2, 0.44624);
-        setDecay(l, 3, 0.82968);
-        setDecay(l, 4, 1.1601);
-        setDecay(l, 5, 1.1631);
-        setDecay(l, 6, 0.89134);
-        setDecay(l, 7, 1.0382);
-        setDecay(l, 8, 0.58807);
-        setDecay(l, 9, 0.76952);
-        setDecay(l, 10, 0.66208);
-        setDecay(l, 11, 0.69898);
-        setDecay(l, 12, 0.56461);
-        setDecay(l, 13, 0.56707);
-        setDecay(l, 14, 0.77127);
-        setDecay(l, 15, 0.69432);
-        setDecay(l, 16, 0.69928);
-        setDecay(l, 17, 0.71954);
-        setDecay(l, 18, 0.69785);
-        setDecay(l, 19, 0.74552);
-        setDecay(l, 20, 0.88863);
-        setDecay(l, 21, 0.77928);
-        setDecay(l, 22, 0.71386);
-        setDecay(l, 23, 0.78722);
-        setDecay(l, 24, 0.80969);
-        setDecay(l, 25, 0.7081);
-        setDecay(l, 26, 0.68195);
-        setDecay(l, 27, 0.75571);
-        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+        setStrike(l, 19, 0);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
                   -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
-        l.fast = {-104.27, -40.705, -120.0, -120.0,  -97.894, -107.33, -120.0,
-                  -120.0,  -120.0,  -120.0, -107.96, -120.0,  -120.0,  -120.0,
-                  -120.0,  -120.0,  -120.0, -120.0,  -120.0,  -120.0,  -120.0,
-                  -120.0,  -120.0,  -120.0, -120.0,  -120.0,  -120.0,  -120.0};
-        l.slow = {-47.429, -45.093, -28.746, -46.083, -50.429, -52.204, -41.167,
-                  -56.629, -45.648, -53.23,  -39.657, -53.296, -43.247, -40.892,
-                  -46.337, -43.329, -40.014, -39.502, -34.736, -36.893, -36.267,
-                  -35.075, -30.55,  -29.313, -30.721, -22.86,  -20.085, -25.849};
-        l.turb = {-41.075, -39.106, -23.246, -45.568, -47.925, -50.588, -37.874,
-                  -61.201, -37.779, -53.984, -26.94,  -50.501, -36.833, -25.649,
-                  -41.979, -38.857, -30.238, -29.446, -25.166, -28.693, -32.475,
-                  -31.682, -24.071, -23.374, -26.743, -18.343, -13.108, -21.276};
-        l.bloomMs = {4.0,   4.0,    4.0,   4.0,   4.0,    4.0,   4.0,   23.798, 8.52,  22.882,
-                     11.36, 11.36,  11.36, 4.0,   11.36,  11.36, 11.36, 11.36,  11.36, 11.36,
-                     11.36, 16.768, 11.36, 11.36, 16.768, 11.36, 11.36, 13.009};
-        l.beta = {0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,     0.92, 0.62595, 0.92,
-                  0.92, 0.92, 0.92, 0.0,  0.92, 0.92, 0.82905, 0.92, 0.92,    0.92,
-                  0.92, 0.92, 0.92, 0.92, 0.92, 0.92, 0.92,    0.92};
+        l.fast = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -34.428, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,  -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,  -120.0};
+        l.slow = {-27.193, -29.415, -26.338, -31.502, -39.125, -38.796, -41.373,
+                  -42.058, -46.333, -42.359, -32.495, -37.141, -33.008, -33.639,
+                  -32.757, -34.154, -35.389, -30.516, -22.428, -24.667, -22.894,
+                  -26.243, -22.402, -19.536, -20.994, -14.526, -12.594, -14.006};
+        l.turb = {-27.177, -29.869, -26.059, -31.019, -39.245, -39.01,  -41.383,
+                  -35.146, -40.587, -36.956, -27.121, -33.039, -27.788, -27.078,
+                  -26.734, -28.833, -29.41,  -22.741, -20.697, -18.935, -21.581,
+                  -20.355, -18.539, -13.159, -13.899, -9.0626, -3.9943, -7.4086};
+        l.bloomMs = {3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0,
+                     3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                  0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0,
+                    10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0,
+                    10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0};
+        l.slowMs = {24.541, 42.521, 37.392, 46.442, 58.798, 52.65,  56.957, 60.279, 51.936, 45.961,
+                    34.697, 37.229, 37.283, 36.385, 35.195, 38.521, 40.487, 40.282, 36.378, 37.464,
+                    41.364, 45.199, 42.34,  36.627, 38.824, 30.982, 28.305, 24.291};
+        l.turbMs = {21.596, 37.419, 20.94,  26.007, 32.927, 29.484, 50.122, 42.417, 42.68,  38.24,
+                    30.534, 32.761, 31.917, 28.273, 30.972, 32.404, 32.813, 30.249, 31.423, 28.702,
+                    23.164, 38.222, 37.26,  28.046, 31.855, 27.264, 22.431, 20.785};
+        l.ild = {-2.4178, -2.7437, -2.6299, -2.73,   -0.2188, 0.16256, -2.8673,
+                 -2.8673, -2.8673, -2.8673, -2.8673, -2.0596, 2.0897,  0.75192,
+                 -2.8673, -1.4938, -2.8673, -2.5836, -2.8673, -2.5099, -2.514,
+                 -2.8673, -1.9355, -2.397,  -2.8673, -2.8673, -2.7609, -2.667};
     }
 }
 
@@ -2790,228 +2674,84 @@ void fittedStroke21(Kit& k) {
     setRecipe(r, 7, 1, 0, 0.93);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 80.0, -5.842, -20.0, 0.17571, 0.0, 40.0, 18.021, 30.824);
+        setLayer(l, 80.0, 0.04151, -20.0, 0.17571, 0.0, 40.0, 0.0, 30.824);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 0, 0.29129);
-        setDecay(l, 1, 0.2);
-        setDecay(l, 2, 0.24547);
-        setDecay(l, 3, 0.25733);
-        setDecay(l, 4, 0.2);
-        setDecay(l, 5, 0.43613);
-        setDecay(l, 7, 1.3377);
-        setDecay(l, 8, 0.92624);
-        setDecay(l, 9, 0.62123);
-        setDecay(l, 10, 0.31193);
-        setDecay(l, 11, 0.79231);
-        setDecay(l, 12, 0.56174);
-        setDecay(l, 13, 0.63477);
-        setDecay(l, 14, 0.6962);
-        setDecay(l, 15, 1.0853);
-        setDecay(l, 16, 0.67164);
-        setDecay(l, 17, 0.73046);
-        setDecay(l, 18, 0.62513);
-        setDecay(l, 19, 0.65829);
-        setDecay(l, 20, 0.6434);
-        setDecay(l, 21, 0.52169);
-        setDecay(l, 22, 0.47539);
-        setDecay(l, 23, 0.45407);
-        setDecay(l, 24, 0.32554);
-        setDecay(l, 25, 0.2);
-        setDecay(l, 26, 0.2356);
-        setDecay(l, 27, 0.23957);
-        l.mode = {-53.704, -40.524, -36.842, -32.806, -21.436, -26.286, -29.95,  -48.408,
-                  -37.891, -56.277, -47.849, -58.446, -120.0,  -120.0,  -39.806, -44.412,
-                  -31.294, -28.79,  -42.462, -64.558, -120.0,  -44.69,  -37.539, -47.756,
-                  -34.327, -34.093, -36.436, -39.549, -53.798, -38.821, -120.0};
-        l.fast = {-30.276, -25.632, -26.3,   -29.86,  -39.754, -23.907, -120.0,
-                  -120.0,  -120.0,  -64.456, -29.095, -120.0,  -107.49, -120.0,
-                  -120.0,  -98.67,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,
+        setStrike(l, 20, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-31.722, -29.735, -32.085, -32.541, -38.802, -44.243, -45.485,
+                  -40.141, -120.0,  -43.445, -41.35,  -48.125, -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,
                   -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
-        l.slow = {-63.613, -61.971, -65.926, -63.133, -48.844, -36.49,  -26.071,
-                  -39.643, -37.179, -46.171, -40.833, -42.756, -31.561, -36.14,
-                  -32.309, -40.355, -28.972, -30.517, -23.683, -22.877, -25.243,
-                  -25.442, -23.645, -22.35,  -22.447, -16.851, -19.579, -24.291};
-        l.turb = {-70.244, -69.029, -78.212, -75.621, -61.268, -48.95,  -39.321,
-                  -53.147, -50.606, -57.932, -44.202, -46.478, -37.043, -39.275,
-                  -36.541, -43.752, -33.629, -31.958, -29.077, -27.407, -26.535,
-                  -25.64,  -23.518, -23.15,  -21.615, -15.044, -11.285, -13.749};
-        l.bloomMs = {4.0,   4.0,   4.0,   4.0,   4.0,   4.0, 4.0, 44.819, 11.36, 4.0,
-                     4.0,   11.36, 11.36, 11.36, 7.2,   7.2, 7.2, 11.36,  11.36, 11.36,
-                     11.36, 11.36, 11.36, 11.36, 11.36, 5.4, 4.0, 4.7925};
-        l.beta = {0.0,     0.0,     0.0,    0.0,     0.0,     0.0,    0.0,
-                  0.92,    0.92,    0.0,    0.0,     0.85539, 0.8191, 0.44676,
-                  0.3274,  0.31444, 0.3168, 0.91685, 0.70778, 0.92,   0.8719,
-                  0.49514, 0.65042, 0.92,   0.92,    0.31756, 0.0,    0.22439};
+        l.slow = {-45.734, -42.361, -39.402, -43.37,  -44.227, -57.12,  -40.984,
+                  -40.471, -40.597, -51.68,  -52.148, -52.12,  -36.25,  -44.888,
+                  -40.012, -41.664, -34.237, -34.862, -29.505, -30.617, -31.172,
+                  -30.966, -28.535, -26.983, -25.465, -22.042, -21.19,  -22.157};
+        l.turb = {-44.659, -46.004, -48.551, -56.188, -57.06,  -71.655, -54.456,
+                  -54.543, -53.502, -58.17,  -54.294, -55.291, -44.307, -48.764,
+                  -44.998, -43.176, -43.922, -37.885, -35.116, -32.318, -30.65,
+                  -32.209, -27.846, -27.309, -24.363, -20.244, -17.613, -19.123};
+        l.bloomMs = {3.0,   3.0,   3.0,   3.0,   3.0, 42.0, 19.53, 82.95, 3.0,   3.0,
+                     19.53, 19.53, 19.53, 3.0,   3.0, 3.0,  3.0,   19.53, 19.53, 3.0,
+                     19.53, 19.53, 19.53, 19.53, 3.0, 3.0,  3.0,   3.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.9, 0.9, 0.0, 0.0, 0.9, 0.9, 0.9, 0.0,
+                  0.0, 0.0, 0.0, 0.9, 0.9, 0.0, 0.9, 0.9, 0.9, 0.9, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {12.0, 7.2889, 10.896, 12.0, 14.509, 22.811, 12.0, 12.0, 10.0, 12.0,
+                    12.0, 12.0,   10.0,   10.0, 10.0,   10.0,   10.0, 10.0, 10.0, 10.0,
+                    10.0, 10.0,   10.0,   10.0, 10.0,   10.0,   10.0, 10.0};
+        l.slowMs = {45.044, 34.76,  37.021, 43.401, 57.281, 960.41, 254.67, 608.97, 163.48, 688.49,
+                    2146.7, 725.93, 645.3,  665.71, 771.85, 996.88, 906.25, 801.66, 679.01, 748.4,
+                    623.23, 524.72, 390.7,  377.89, 258.1,  163.72, 87.311, 56.883};
+        l.turbMs = {13.726, 17.879, 15.772, 24.305, 32.077, 537.83, 142.62, 341.02, 88.504, 229.42,
+                    644.01, 217.78, 215.09, 199.71, 231.56, 299.06, 271.88, 240.5,  203.7,  224.52,
+                    186.97, 157.41, 117.21, 113.37, 77.431, 67.701, 69.266, 50.057};
+        l.ild = {-0.72588, -2.8673, -2.8673, -1.7455, 1.6491,  -1.6754, -1.624,
+                 -2.5106,  -2.8673, 1.3247,  -1.8697, -2.8673, -2.8673, -1.8065,
+                 -1.7539,  -1.3875, -1.5811, -1.6862, -2.8673, -2.8673, -1.9838,
+                 -2.5281,  -2.551,  -2.449,  -1.9933, -2.8673, -2.5405, -2.5894};
     }
 }
 
 void fittedPiece8(Kit& k) {
     Model& m = k.model[8];
-    setPiece(m, 45, 28, 240.0, -8.0, 0.12, 0.1, 0.0, 3.0, 80.0, -40.0);
-    setPart(m, 0, 0.0, 0.5, 0.25, 28.333);
-    setPart(m, 1, -1.5, -1.5, 0.15, 50.0);
-    setPart(m, 2, -1.5, -1.0, 0.1, 143.33);
-    setTip(m, 13259.0, 0.56869, 4.2826);
-    setMode(m, 0, 356.26, 1485.2, 5.0156, 0.0, 0.94717, 0.0, 0.0);
-    setMode(m, 1, 375.96, 1013.2, -3.4368, 0.0, 1.7558, 0.0, 0.0);
-    setMode(m, 2, 390.97, 1248.3, -2.2278, 0.0, 1.9058, 0.0, 0.0);
-    setMode(m, 3, 464.85, 923.4, -0.38017, 0.0, 1.2644, 0.0, 0.0);
-    setMode(m, 4, 478.96, 875.05, 5.2902, 0.0, 1.2776, 0.0, 0.0);
-    setMode(m, 5, 502.77, 1520.6, -5.1987, 0.0, 2.2686, 0.0, 0.0);
-    setMode(m, 6, 557.23, 1109.1, -3.0716, 0.0, 1.5981, 0.0, 0.0);
-    setMode(m, 7, 602.95, 1058.9, 0.30506, 0.0, 1.1532, 0.0, 0.0);
-    setMode(m, 8, 637.69, 856.73, 1.7282, 0.0, 0.93365, 0.0, 0.0);
-    setMode(m, 9, 652.24, 1085.1, 4.229, 0.0, 2.2333, 0.0, 0.0);
-    setMode(m, 10, 841.8, 1351.1, -3.0082, 0.0, 0.56714, 0.0, 0.0);
-    setMode(m, 11, 909.4, 1005.7, 5.2428, 0.0, 1.4982, 0.0, 0.0);
-    setMode(m, 12, 945.29, 853.74, 4.78, 0.0, 1.1368, 0.0, 0.0);
-    setMode(m, 13, 1237.0, 1062.7, 3.3715, 0.0, 0.95897, 0.0, 0.0);
-    setMode(m, 14, 1304.3, 1007.9, -0.64004, 0.0, 1.9637, 0.0, 0.0);
-    setMode(m, 15, 1343.4, 1417.6, -4.3982, 0.0, 1.9813, 0.0, 0.0);
-    setMode(m, 16, 1360.9, 132.51, -0.85786, 0.0, 2.2686, 0.0, 0.0);
-    setMode(m, 17, 1444.1, 1859.2, -5.7407, 0.0, 0.95462, 0.0, 0.0);
-    setMode(m, 18, 1695.4, 2213.3, 5.211, 0.0, 1.0326, 0.0, 0.0);
-    setMode(m, 19, 1858.8, 330.33, 2.6289, 0.0, 0.56714, 0.0, 0.0);
-    setMode(m, 20, 1898.2, 2078.3, 3.2058, 0.0, 1.1682, 0.0, 0.0);
-    setMode(m, 21, 1926.3, 1199.4, -1.8563, 0.0, 2.2686, 0.0, 0.0);
-    setMode(m, 22, 2004.2, 2748.3, 3.7363, 0.0, 0.56714, 0.0, 0.0);
-    setMode(m, 23, 2035.9, 2138.4, -0.085289, 0.0, 0.56714, 0.0, 0.0);
-    setMode(m, 24, 2301.1, 1968.2, -2.0957, 0.0, 0.56714, 0.0, 0.0);
-    setMode(m, 25, 2491.4, 1533.5, -1.273, 0.0, 0.6173, 0.0, 0.0);
-    setMode(m, 26, 2534.8, 964.67, -1.2666, 0.0, 0.59304, 0.0, 0.0);
-    setMode(m, 27, 2588.5, 821.59, 4.8723, 0.0, 0.56714, 0.0, 0.0);
-    setMode(m, 28, 2705.9, 1592.8, -1.6589, 0.0, 0.56714, 0.0, 0.0);
-    setMode(m, 29, 2832.1, 1011.0, 0.67643, 0.0, 0.68639, 0.0, 0.0);
-    setMode(m, 30, 3305.3, 668.0, -1.4609, 0.0, 0.56714, 0.0, 0.0);
-    setMode(m, 31, 3366.9, 757.79, 4.7172, 0.0, 2.2686, 0.0, 0.0);
-    setMode(m, 32, 3446.9, 1847.0, -3.6291, 0.0, 0.56714, 0.0, 0.0);
-    setMode(m, 33, 3492.6, 1060.9, 3.0406, 0.0, 2.2686, 0.0, 0.0);
-    setMode(m, 34, 3627.9, 936.98, -1.2325, 0.0, 0.63724, 0.0, 0.0);
-    setMode(m, 35, 3670.7, 1383.7, -4.3664, 0.0, 1.3068, 0.0, 0.0);
-    setMode(m, 36, 3720.5, 1362.6, 3.2881, 0.0, 1.988, 0.0, 0.0);
-    setMode(m, 37, 3798.4, 1334.3, 1.727, 0.0, 1.4464, 0.0, 0.0);
-    setMode(m, 38, 4028.4, 729.59, -1.4491, 0.0, 0.73485, 0.0, 0.0);
-    setMode(m, 39, 4250.4, 297.06, -3.2324, 0.0, 1.6878, 0.0, 0.0);
-    setMode(m, 40, 4334.7, 1145.8, -4.484, 0.0, 1.3764, 0.0, 0.0);
-    setMode(m, 41, 4449.2, 1030.6, -6.2199, 0.0, 0.72089, 0.0, 0.0);
-    setMode(m, 42, 4916.9, 1079.4, -3.6479, 0.0, 2.1773, 0.0, 0.0);
-    setMode(m, 43, 5176.7, 152.78, -5.6505, 0.0, 0.58197, 0.0, 0.0);
-    setMode(m, 44, 5339.4, 504.01, 1.8569, 0.0, 1.4026, 0.0, 0.0);
-    setTurn(m, 0, 2.0329);
-    setTurn(m, 1, 0.064799);
-    setTurn(m, 2, 1.8154);
-    setTurn(m, 3, 2.9247);
-    setTurn(m, 4, -3.0797);
-    setTurn(m, 5, 2.9446);
-    setTurn(m, 6, -2.5037);
-    setTurn(m, 7, -2.1067);
-    setTurn(m, 8, 1.2399);
-    setTurn(m, 9, 1.6736);
-    setTurn(m, 10, -1.5896);
-    setTurn(m, 11, -2.4738);
-    setTurn(m, 12, 0.23215);
-    setTurn(m, 13, 1.2508);
-    setTurn(m, 14, -1.9808);
-    setTurn(m, 15, -0.58805);
-    setTurn(m, 16, 2.3612);
-    setTurn(m, 17, -0.50464);
-    setTurn(m, 18, -2.821);
-    setTurn(m, 19, -0.24676);
-    setTurn(m, 20, 2.8703);
-    setTurn(m, 21, 1.5467);
-    setTurn(m, 22, 3.0262);
-    setTurn(m, 23, 0.83604);
-    setTurn(m, 24, 0.45908);
-    setTurn(m, 25, -1.578);
-    setTurn(m, 26, 2.4308);
-    setTurn(m, 27, 0.51478);
-    setTurn(m, 28, 1.1028);
-    setTurn(m, 29, 2.528);
-    setTurn(m, 30, -2.3578);
-    setTurn(m, 31, -1.2401);
-    setTurn(m, 32, -2.247);
-    setTurn(m, 33, -0.79759);
-    setTurn(m, 34, -3.1321);
-    setTurn(m, 35, 2.4181);
-    setTurn(m, 36, 0.84888);
-    setTurn(m, 37, 1.3304);
-    setTurn(m, 38, 3.0758);
-    setTurn(m, 39, 1.0137);
-    setTurn(m, 40, 1.6835);
-    setTurn(m, 41, 2.466);
-    setTurn(m, 42, -3.1008);
-    setTurn(m, 43, 0.060558);
-    setTurn(m, 44, 1.1623);
-    setRise(m, 0, 120.0);
-    setRise(m, 7, 70.875);
-    setRise(m, 12, 120.0);
-    setRise(m, 13, 120.0);
-    setRise(m, 15, 70.875);
-    setRise(m, 18, 120.0);
-    setRise(m, 21, 120.0);
-    setRise(m, 22, 70.875);
-    setRise(m, 31, 120.0);
-    setRise(m, 32, 120.0);
-    setBand(m, 0, 0, 152.97, 5.5, 7.2653, 819.39);
-    setBand(m, 1, 0, 182.63, 5.6111, 8.9572, 323.2);
-    setBand(m, 2, 0, 218.04, 5.7222, 17.428, 379.59);
-    setBand(m, 3, 0, 260.31, 5.8333, 3.0, 994.2);
-    setBand(m, 4, 0, 310.78, 5.9444, 9.1, 981.63);
-    setBand(m, 5, 0, 371.03, 6.0556, 12.0, 1615.7);
-    setBand(m, 6, 0, 442.97, 6.1667, 12.0, 1198.2);
-    setBand(m, 7, 0, 528.85, 6.2778, 28.0, 825.54);
-    setBand(m, 8, 0, 631.39, 6.3889, 28.0, 1848.0);
-    setBand(m, 9, 1, 753.8, 6.5, 6.2143, 990.81);
-    setBand(m, 10, 1, 899.95, 6.6111, 5.9779, 982.67);
-    setBand(m, 11, 1, 1074.4, 6.7222, 3.0, 1461.4);
-    setBand(m, 12, 1, 1282.7, 6.8333, 13.484, 2028.1);
-    setBand(m, 13, 1, 1531.4, 6.9444, 6.6562, 2026.9);
-    setBand(m, 14, 1, 1828.4, 7.0556, 7.0276, 3607.4);
-    setBand(m, 15, 1, 2182.8, 7.1667, 7.7538, 2054.3);
-    setBand(m, 16, 1, 2606.0, 7.2778, 14.92, 1078.2);
-    setBand(m, 17, 1, 3111.3, 7.3889, 28.0, 745.5);
-    setBand(m, 18, 1, 3714.5, 7.5, 19.371, 984.44);
-    setBand(m, 19, 1, 4434.7, 7.6111, 9.0616, 1005.1);
-    setBand(m, 20, 2, 5294.5, 7.7222, 17.07, 931.56);
-    setBand(m, 21, 2, 6321.0, 7.8333, 10.707, 851.35);
-    setBand(m, 22, 2, 7546.5, 7.9444, 28.0, 600.15);
-    setBand(m, 23, 2, 9009.6, 8.0556, 18.727, 396.38);
-    setBand(m, 24, 2, 10756.0, 8.1667, 12.0, 246.41);
-    setBand(m, 25, 2, 12842.0, 8.2778, 9.3014, 78.308);
-    setBand(m, 26, 2, 15332.0, 8.3889, 12.0, 25.817);
-    setBand(m, 27, 2, 18304.0, 8.5, 9.2823, 55.791);
-    setSheet(m, 1088, 5.5, 0.26, 109);
-    setSheetDrift(m, 2.0);
-    setSheetBand(m, 0, 436.36, 0.58079);
-    setSheetBand(m, 1, 159.94, -2.7376);
-    setSheetBand(m, 2, 195.19, -2.1481);
-    setSheetBand(m, 3, 451.08, -2.9105);
-    setSheetBand(m, 4, 469.08, -3.5);
-    setSheetBand(m, 5, 779.35, -3.5);
-    setSheetBand(m, 6, 567.1, -1.9797);
-    setSheetBand(m, 7, 397.79, -3.5);
-    setSheetBand(m, 8, 886.83, -0.05156);
-    setSheetBand(m, 9, 522.77, 1.0136);
-    setSheetBand(m, 10, 535.68, 3.0881);
-    setSheetBand(m, 11, 803.76, 2.9736);
-    setSheetBand(m, 12, 1115.5, -2.5859);
-    setSheetBand(m, 13, 1047.9, -2.547);
-    setSheetBand(m, 14, 1200.0, -3.5);
-    setSheetBand(m, 15, 1129.8, 1.0264);
-    setSheetBand(m, 16, 592.99, -0.81911);
-    setSheetBand(m, 17, 410.02, -0.90725);
-    setSheetBand(m, 18, 494.33, -2.1179);
-    setSheetBand(m, 19, 552.8, 1.0862);
-    setSheetBand(m, 20, 490.54, -1.3922);
-    setSheetBand(m, 21, 437.79, 0.39108);
-    setSheetBand(m, 22, 303.9, 0.53333);
-    setSheetBand(m, 23, 218.01, -1.6068);
-    setSheetBand(m, 24, 135.52, -0.34304);
-    setSheetBand(m, 25, 43.07, 1.3539);
-    setSheetBand(m, 26, 14.199, -0.95195);
-    setSheetBand(m, 27, 30.685, -0.90196);
+    setPiece(m, 0, 28, 0.0, -8.0, 0.0, 0.0, 0.0, 3.0, 80.0, -40.0);
+    setPart(m, 0, 0.0, 0.0, 0.0, 28.333);
+    setPart(m, 1, 0.0, 0.0, 0.0, 50.0);
+    setPart(m, 2, 0.0, 0.0, 0.0, 143.33);
+    setBand(m, 0, 0, 152.97, 4.0, 7.2653, 819.39);
+    setBand(m, 1, 0, 182.63, 4.0, 8.9572, 323.2);
+    setBand(m, 2, 0, 218.04, 4.0, 17.428, 379.59);
+    setBand(m, 3, 0, 260.31, 4.0, 3.0, 994.2);
+    setBand(m, 4, 0, 310.78, 4.0, 9.1, 981.63);
+    setBand(m, 5, 0, 371.03, 4.0, 12.0, 1615.7);
+    setBand(m, 6, 0, 442.97, 4.0, 12.0, 1198.2);
+    setBand(m, 7, 0, 528.85, 4.0, 28.0, 825.54);
+    setBand(m, 8, 0, 631.39, 4.0, 28.0, 1848.0);
+    setBand(m, 9, 1, 753.8, 4.0, 6.2143, 990.81);
+    setBand(m, 10, 1, 899.95, 4.0, 5.9779, 982.67);
+    setBand(m, 11, 1, 1074.4, 4.0, 3.0, 1461.4);
+    setBand(m, 12, 1, 1282.7, 4.0, 13.484, 2028.1);
+    setBand(m, 13, 1, 1531.4, 4.0, 6.6562, 2026.9);
+    setBand(m, 14, 1, 1828.4, 4.0, 7.0276, 3607.4);
+    setBand(m, 15, 1, 2182.8, 4.0, 7.7538, 2054.3);
+    setBand(m, 16, 1, 2606.0, 4.0, 14.92, 1078.2);
+    setBand(m, 17, 1, 3111.3, 4.0, 28.0, 745.5);
+    setBand(m, 18, 1, 3714.5, 4.0, 19.371, 984.44);
+    setBand(m, 19, 1, 4434.7, 4.0, 9.0616, 1005.1);
+    setBand(m, 20, 2, 5294.5, 4.0, 17.07, 931.56);
+    setBand(m, 21, 2, 6321.0, 4.0, 10.707, 851.35);
+    setBand(m, 22, 2, 7546.5, 4.0, 28.0, 600.15);
+    setBand(m, 23, 2, 9009.6, 4.0, 18.727, 396.38);
+    setBand(m, 24, 2, 10756.0, 4.0, 12.0, 246.41);
+    setBand(m, 25, 2, 12842.0, 4.0, 9.3014, 78.308);
+    setBand(m, 26, 2, 15332.0, 4.0, 12.0, 25.817);
+    setBand(m, 27, 2, 18304.0, 4.0, 9.2823, 55.791);
+    setSheet(m, 1152, 0.26, 109);
+    setDraw(m, 0, 1024, 5.5);
+    setDraw(m, 1, 1152, 5.2);
+    setDraw(m, 2, 1024, 5.8);
 }
 
 void fittedStroke22(Kit& k) {
@@ -3019,105 +2759,81 @@ void fittedStroke22(Kit& k) {
     setRecipe(r, 8, 2, 0, 0.955);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 46.0, -9.0921, -12.0, 0.045, 0.0, 40.0, 19.22, 9.1731);
+        setLayer(l, 46.0, -0.55559, -12.0, 0.045, 0.0, 40.0, 0.0, 9.1731);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 1, 0.41024);
-        setDecay(l, 2, 0.25);
-        setDecay(l, 4, 0.28012);
-        setDecay(l, 5, 1.35);
-        setDecay(l, 6, 2.1899);
-        setDecay(l, 7, 0.44851);
-        setDecay(l, 8, 1.2814);
-        setDecay(l, 9, 1.5107);
-        setDecay(l, 10, 0.93454);
-        setDecay(l, 11, 1.2464);
-        setDecay(l, 12, 0.68379);
-        setDecay(l, 13, 1.3491);
-        setDecay(l, 14, 1.35);
-        setDecay(l, 15, 0.73078);
-        setDecay(l, 16, 2.0106);
-        setDecay(l, 17, 0.81084);
-        setDecay(l, 18, 0.98989);
-        setDecay(l, 19, 0.74527);
-        setDecay(l, 20, 0.90488);
-        setDecay(l, 21, 0.79741);
-        setDecay(l, 22, 0.90552);
-        setDecay(l, 23, 0.93665);
-        setDecay(l, 24, 0.80859);
-        setDecay(l, 25, 0.919);
-        setDecay(l, 26, 1.1115);
-        setDecay(l, 27, 0.62852);
-        l.mode = {-39.793, -37.414, -41.991, -40.444, -34.669, -45.474, -45.926, -37.624, -27.907,
-                  -44.223, -32.597, -50.331, -48.062, -40.182, -51.881, -47.502, -45.31,  -46.547,
-                  -42.29,  -53.43,  -56.076, -63.525, -53.986, -54.132, -38.658, -40.983, -42.044,
-                  -35.113, -41.068, -54.357, -55.294, -68.141, -45.566, -44.114, -35.026, -42.915,
-                  -43.994, -42.502, -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
-        l.fast = {-44.326, -47.635, -40.377, -98.846, -32.818, -24.795, -68.242,
-                  -120.0,  -84.991, -23.177, -24.789, -28.666, -30.141, -57.952,
-                  -108.3,  -107.47, -25.969, -103.79, -24.26,  -104.18, -24.136,
-                  -19.938, -22.013, -22.339, -20.715, -8.5613, -18.16,  -22.605};
-        l.slow = {-64.742, -62.286, -52.105, -53.938, -58.601, -35.772, -45.404,
-                  -47.889, -40.975, -56.572, -37.548, -66.998, -41.587, -50.856,
-                  -48.336, -53.649, -48.856, -41.979, -41.037, -37.596, -31.813,
-                  -28.18,  -23.516, -20.15,  -18.017, -20.751, -24.878, -33.653};
-        l.turb = {-79.364, -74.53,  -64.459, -67.562, -70.749, -50.06,  -59.805,
-                  -60.06,  -50.652, -64.875, -49.235, -81.357, -56.289, -65.538,
-                  -54.962, -68.326, -63.333, -55.849, -54.949, -51.59,  -45.839,
-                  -41.757, -36.639, -32.752, -30.573, -33.307, -20.006, -28.284};
-        l.bloomMs = {4.0, 4.0,   4.0, 4.0,   4.0, 4.0, 4.0, 16.768, 9.64, 4.0, 4.0, 4.0, 4.0, 4.0,
-                     4.0, 11.36, 4.0, 11.36, 4.0, 4.0, 4.0, 4.0,    4.0,  4.0, 4.0, 4.0, 4.0, 7.2};
-        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0,     0.0, 0.92,    0.30306, 0.0,
-                  0.0, 0.0, 0.0, 0.0, 0.0, 0.79862, 0.0, 0.81958, 0.0,     0.0,
-                  0.0, 0.0, 0.0, 0.0, 0.0, 0.0,     0.0, 0.18656};
+        setStrike(l, 21, 0);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-46.479, -44.554, -42.218, -31.656, -31.517, -34.25,  -39.523,
+                  -120.0,  -41.052, -39.939, -38.699, -34.551, -36.682, -37.309,
+                  -42.393, -45.166, -35.767, -39.958, -29.83,  -35.417, -33.14,
+                  -31.041, -28.166, -27.61,  -26.81,  -19.054, -120.0,  -31.388};
+        l.slow = {-73.344, -68.636, -46.667, -46.965, -48.621, -47.993, -50.371,
+                  -52.868, -45.211, -40.146, -44.388, -61.509, -52.384, -63.137,
+                  -56.012, -52.308, -47.069, -50.647, -43.87,  -39.8,   -40.768,
+                  -35.092, -31.638, -26.808, -26.13,  -27.057, -29.289, -43.074};
+        l.turb = {-88.0,   -80.505, -57.533, -52.355, -54.149, -54.925, -58.592,
+                  -61.021, -54.305, -52.015, -58.807, -75.708, -67.232, -77.882,
+                  -61.235, -66.925, -61.525, -64.252, -57.447, -53.854, -54.246,
+                  -48.48,  -44.601, -39.22,  -38.686, -39.613, -22.71,  -36.263};
+        l.bloomMs = {4.0, 4.0, 4.0, 4.0, 4.0, 4.0,   4.0, 4.0, 44.1, 4.0, 4.0, 4.0, 4.0, 4.0,
+                     4.0, 4.0, 4.0, 4.0, 4.0, 21.42, 4.0, 4.0, 4.0,  4.0, 4.0, 4.0, 4.0, 4.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0,
+                  0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {6.7318, 12.746, 14.0,   4.0,   5.9189, 15.571, 14.0, 12.0,  38.815, 17.49,
+                    14.0,   10.52,  14.0,   6.122, 14.0,   20.025, 21.1, 14.0,  16.09,  45.0,
+                    18.951, 45.0,   30.914, 45.0,  45.0,   21.064, 12.0, 25.353};
+        l.slowMs = {4000.0, 146.05, 32.954, 40.78,  54.691, 2788.7, 1777.2, 1148.7, 1225.4, 36.479,
+                    1468.2, 1108.6, 4000.0, 2825.1, 1415.7, 2214.4, 1552.9, 667.08, 944.4,  819.33,
+                    1144.6, 760.58, 635.45, 414.84, 210.3,  103.38, 28.492, 61.999};
+        l.turbMs = {1633.0, 56.928, 12.044, 12.539, 21.555, 1054.2, 707.17, 490.61, 534.8,  18.196,
+                    807.5,  609.75, 2200.0, 1553.8, 778.64, 1182.2, 854.07, 366.89, 433.15, 450.63,
+                    453.52, 367.73, 300.49, 216.53, 115.67, 56.857, 15.671, 34.099};
+        l.ild = {4.3445,  2.3982,  2.7065,  2.6889,   4.5944,    4.4854,  3.4489,
+                 4.5944,  -1.3759, 2.1991,  -0.35623, 2.1228,    1.7548,  2.0083,
+                 4.3298,  -2.4056, -1.3721, -0.17813, 3.3461,    -2.4056, -1.0202,
+                 0.37492, 1.6626,  2.38,    1.5259,   -0.091068, 2.0193,  -0.038818};
     }
     {
         Layer& l = r.layer[1];
-        setLayer(l, 109.0, -10.147, -12.0, 0.045, 0.0, 40.0, 14.216, 8.327);
+        setLayer(l, 109.0, -0.24331, -12.0, 0.045, 0.0, 40.0, 0.0, 8.327);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 3, 0.90475);
-        setDecay(l, 4, 0.55);
-        setDecay(l, 5, 1.35);
-        setDecay(l, 8, 0.96766);
-        setDecay(l, 9, 1.35);
-        setDecay(l, 10, 0.65106);
-        setDecay(l, 11, 1.35);
-        setDecay(l, 12, 0.55);
-        setDecay(l, 13, 0.88263);
-        setDecay(l, 14, 0.55917);
-        setDecay(l, 15, 1.35);
-        setDecay(l, 16, 1.0772);
-        setDecay(l, 17, 0.73506);
-        setDecay(l, 18, 0.99262);
-        setDecay(l, 20, 0.83748);
-        setDecay(l, 21, 1.0227);
-        setDecay(l, 22, 0.94242);
-        setDecay(l, 23, 0.92858);
-        setDecay(l, 24, 0.92102);
-        l.mode = {-28.227, -48.022, -31.647, -37.634, -39.511, -53.44,  -49.391, -53.015, -32.726,
-                  -45.564, -30.361, -46.612, -39.315, -29.44,  -37.899, -46.615, -34.979, -42.345,
-                  -41.519, -52.281, -40.758, -43.779, -48.687, -54.665, -37.465, -41.486, -37.301,
-                  -31.602, -45.281, -54.278, -40.076, -54.699, -40.666, -40.063, -32.387, -47.833,
-                  -42.177, -43.862, -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
-        l.fast = {-38.766, -37.154, -35.398, -103.71, -33.855, -120.0,  -120.0,
-                  -109.43, -75.298, -19.646, -23.407, -23.318, -29.764, -55.014,
-                  -44.121, -98.059, -21.442, -103.96, -23.535, -76.632, -18.119,
-                  -25.026, -16.737, -17.021, -24.374, -5.9667, -13.813, -17.166};
-        l.slow = {-69.288, -68.415, -56.666, -73.42,  -45.541, -33.141, -34.31,
-                  -53.13,  -34.778, -54.039, -34.355, -62.106, -45.045, -47.515,
-                  -53.306, -120.0,  -39.243, -32.69,  -40.554, -36.62,  -29.544,
-                  -29.255, -23.445, -19.674, -17.588, -20.234, -20.273, -35.669};
-        l.turb = {-83.082, -80.659, -69.02,  -86.889, -59.284, -41.767, -43.584,
-                  -59.927, -42.309, -65.071, -43.921, -76.522, -59.651, -57.381,
-                  -55.927, -120.0,  -53.417, -46.452, -54.426, -50.726, -43.467,
-                  -43.002, -36.566, -32.261, -30.143, -25.599, -19.191, -37.704};
-        l.bloomMs = {4.0, 4.0,    4.0, 4.0,   4.0, 4.0, 4.0, 11.36, 7.2, 4.0, 4.0, 4.0, 4.0, 4.0,
-                     4.0, 32.938, 4.0, 11.36, 4.0, 4.0, 4.0, 4.0,   4.0, 4.0, 4.0, 4.0, 4.0, 4.0};
-        l.beta = {0.0, 0.0,     0.0, 0.0,  0.0, 0.0, 0.0, 0.92, 0.30869, 0.0, 0.0, 0.0, 0.0, 0.0,
-                  0.0, 0.72781, 0.0, 0.92, 0.0, 0.0, 0.0, 0.0,  0.0,     0.0, 0.0, 0.0, 0.0, 0.0};
+        setStrike(l, 22, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-50.329, -49.203, -46.807, -43.822, -47.416, -120.0,  -120.0,
+                  -49.383, -42.03,  -38.858, -39.491, -38.636, -43.411, -43.851,
+                  -44.908, -49.166, -39.385, -48.503, -36.82,  -48.334, -37.081,
+                  -29.607, -31.311, -29.323, -27.451, -22.998, -120.0,  -37.111};
+        l.slow = {-77.392, -72.464, -69.004, -69.836, -63.282, -45.304, -50.42,
+                  -54.805, -48.598, -60.414, -47.956, -66.155, -49.879, -58.464,
+                  -60.178, -62.776, -45.974, -54.591, -47.01,  -43.927, -42.471,
+                  -40.326, -33.242, -32.64,  -29.353, -30.328, -27.753, -33.575};
+        l.turb = {-92.077, -84.456, -81.218, -83.776, -77.197, -57.475, -61.921,
+                  -64.677, -57.609, -70.221, -62.318, -80.444, -64.35,  -73.081,
+                  -65.304, -72.997, -60.024, -68.58,  -60.624, -57.86,  -56.241,
+                  -53.794, -46.088, -45.226, -41.909, -35.062, -23.746, -30.268};
+        l.bloomMs = {4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 21.42, 4.0, 4.0, 4.0, 4.0, 4.0,
+                     4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0,   4.0, 4.0, 4.0, 4.0, 4.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0,
+                  0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {6.2743, 13.552, 17.351, 12.27,  14.0,   12.0,   12.0,   14.0,  14.0,   26.785,
+                    10.677, 11.029, 45.0,   13.1,   8.5522, 13.175, 35.241, 45.0,  35.653, 14.0,
+                    32.854, 12.326, 45.0,   21.745, 44.87,  28.175, 12.0,   36.332};
+        l.slowMs = {4000.0, 255.64, 397.24, 999.44, 855.23, 2177.5, 1134.4, 1363.7, 1053.0, 1169.5,
+                    1355.7, 1231.4, 1591.0, 2075.8, 4000.0, 2792.3, 950.65, 898.57, 983.67, 855.1,
+                    963.18, 894.06, 568.07, 396.29, 247.87, 95.931, 25.447, 28.988};
+        l.turbMs = {1698.9, 115.07, 194.47, 512.43, 467.12, 1050.7, 532.05, 657.61, 498.51, 550.22,
+                    745.64, 677.29, 875.05, 1141.7, 2200.0, 1535.8, 522.86, 494.21, 447.25, 470.31,
+                    469.8,  406.79, 276.87, 217.96, 136.33, 52.762, 13.996, 15.944};
+        l.ild = {-0.32936, 2.9266,   2.2526, 3.6792,   4.5944,  4.5944,  2.9446,
+                 3.4009,   -0.3192,  2.2961, -0.25436, -2.4056, 1.2741,  2.5955,
+                 1.4446,   -0.28983, 1.0203, 1.4165,   2.9845,  -2.4056, 0.40357,
+                 0.07179,  -2.3337,  2.0666, 2.4529,   -1.1263, 1.1105,  -0.45413};
     }
 }
 
@@ -3126,265 +2842,83 @@ void fittedStroke23(Kit& k) {
     setRecipe(r, 8, 1, 0, 0.93);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 96.0, -6.1385, -12.0, 0.045, 0.0, 40.0, 16.691, 7.8003);
+        setLayer(l, 96.0, -0.22441, -12.0, 0.045, 0.0, 40.0, 0.0, 7.8003);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 3, 0.25);
-        setDecay(l, 4, 0.25);
-        setDecay(l, 5, 0.2);
-        setDecay(l, 6, 0.2);
-        setDecay(l, 7, 0.3375);
-        setDecay(l, 8, 0.2);
-        setDecay(l, 9, 0.25);
-        setDecay(l, 10, 0.2);
-        setDecay(l, 11, 0.25);
-        setDecay(l, 12, 0.21022);
-        setDecay(l, 13, 0.25);
-        setDecay(l, 14, 0.31317);
-        setDecay(l, 15, 0.94381);
-        setDecay(l, 16, 0.50163);
-        setDecay(l, 17, 0.3154);
-        setDecay(l, 18, 0.20836);
-        setDecay(l, 19, 0.27157);
-        setDecay(l, 20, 0.47133);
-        setDecay(l, 21, 0.31508);
-        setDecay(l, 22, 0.65405);
-        setDecay(l, 23, 0.56678);
-        setDecay(l, 24, 0.70628);
-        setDecay(l, 25, 0.42763);
-        setDecay(l, 26, 0.96663);
-        setDecay(l, 27, 0.46701);
-        l.mode = {-37.447, -120.0,  -50.878, -61.051, -49.716, -120.0,  -73.911, -43.067, -38.741,
-                  -62.239, -38.386, -40.404, -56.447, -37.319, -71.538, -46.925, -34.409, -62.156,
-                  -28.894, -44.679, -49.184, -62.522, -39.352, -36.281, -54.651, -54.305, -52.48,
-                  -40.903, -53.96,  -43.697, -57.975, -52.206, -69.615, -50.864, -28.828, -47.039,
-                  -62.031, -43.424, -23.866, -27.325, -42.754, -47.676, -49.981, -16.477, -34.476};
-        l.fast = {-120.0,  -120.0,  -115.14, -112.74, -109.56, -13.019, -16.551,
-                  -88.17,  -17.32,  -32.696, -20.984, -21.118, -29.279, -96.239,
-                  -120.0,  -38.649, -92.313, -120.0,  -8.7844, -66.748, -13.233,
-                  -14.027, -18.138, -11.591, -14.5,   -17.394, -20.59,  -23.928};
-        l.slow = {-70.988, -67.86,  -60.695, -99.656, -91.129, -26.012, -18.53,
-                  -76.5,   -21.904, -91.479, -27.109, -84.888, -32.766, -54.984,
-                  -28.255, -42.534, -37.563, -24.506, -29.646, -30.403, -30.709,
-                  -28.211, -28.91,  -22.286, -26.123, -21.549, -27.303, -34.603};
-        l.turb = {-85.61,  -75.24,  -73.049, -111.67, -103.28, -38.186, -30.653,
-                  -88.671, -34.148, -103.91, -39.638, -97.444, -46.579, -68.399,
-                  -41.63,  -57.109, -51.263, -37.062, -41.931, -42.959, -43.391,
-                  -34.974, -41.22,  -34.842, -35.214, -26.048, -32.332, -40.466};
-        l.bloomMs = {4.0,   4.0, 4.0, 4.0,   4.0, 4.0, 4.0, 16.768, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0,
-                     11.36, 4.0, 4.0, 11.36, 4.0, 4.0, 4.0, 4.0,    4.0, 4.0, 4.0, 4.0, 4.0, 4.0};
-        l.beta = {0.0,     0.0, 0.0, 0.0,  0.0, 0.0, 0.0, 0.78844, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                  0.86559, 0.0, 0.0, 0.92, 0.0, 0.0, 0.0, 0.0,     0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        setStrike(l, 23, 2);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-49.426, -46.439, -55.446, -40.494, -120.0,  -35.851, -120.0,
+                  -40.402, -22.123, -18.451, -26.706, -27.633, -25.566, -22.498,
+                  -43.798, -26.24,  -30.964, -120.0,  -19.485, -19.843, -24.769,
+                  -22.377, -22.518, -20.112, -19.92,  -27.125, -120.0,  -33.542};
+        l.slow = {-77.526, -70.101, -61.998, -52.075, -24.746, -24.897, -23.711,
+                  -39.399, -28.499, -37.734, -33.229, -43.913, -39.575, -37.097,
+                  -36.067, -43.732, -42.976, -28.586, -29.931, -29.095, -30.346,
+                  -32.25,  -30.315, -22.987, -27.299, -27.87,  -30.89,  -43.916};
+        l.turb = {-90.344, -82.919, -74.993, -65.069, -37.564, -37.714, -36.705,
+                  -52.394, -41.493, -50.551, -46.223, -56.907, -53.731, -50.091,
+                  -50.578, -58.474, -50.687, -41.581, -42.748, -41.913, -43.484,
+                  -36.316, -43.133, -35.805, -40.293, -30.858, -27.369, -37.741};
+        l.bloomMs = {3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0,
+                     3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                  0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {6.5036, 7.4892, 12.0, 18.378, 10.0, 12.0,   10.0,   12.0,  12.0, 4.7954,
+                    18.439, 14.161, 12.0, 8.2093, 12.0, 12.0,   32.079, 10.0,  45.0, 12.0,
+                    12.0,   12.0,   45.0, 12.0,   12.0, 33.099, 10.0,   8.9469};
+        l.slowMs = {385.81, 386.46, 149.72, 67.297, 22.688, 117.98, 217.82, 279.24, 245.54, 36.322,
+                    157.39, 72.185, 798.18, 63.781, 1704.4, 2272.3, 627.71, 259.72, 628.27, 272.78,
+                    419.84, 293.41, 309.83, 182.14, 153.32, 46.697, 24.081, 27.908};
+        l.turbMs = {196.02, 167.07, 83.841, 37.686, 12.705, 60.809, 121.98, 156.37, 137.5,  20.341,
+                    88.136, 40.424, 446.98, 35.718, 833.41, 1232.1, 200.86, 145.44, 213.34, 135.62,
+                    225.62, 88.023, 124.02, 83.032, 85.858, 26.15,  21.191, 24.559};
+        l.ild = {-0.45062, 0.22333, 4.5944,  3.3661,  4.5944,  4.5944,  4.5944,
+                 4.5944,   -2.3823, 4.5944,  4.3712,  -1.9834, 4.5944,  4.5944,
+                 4.5944,   1.0677,  -2.3184, -2.4056, 2.3015,  2.001,   2.5955,
+                 0.96896,  4.5944,  0.2957,  4.5944,  -1.207,  -2.4056, 0.25551};
     }
 }
 
 void fittedPiece9(Kit& k) {
     Model& m = k.model[9];
-    setPiece(m, 58, 28, 240.0, 32.789, -0.776, 0.0, 0.0, 3.0, 57.5, -40.0);
-    setPart(m, 0, -7.2366, -7.695, 0.40716, 16.333);
-    setPart(m, 1, 1.6573, 1.0146, 0.451, 39.667);
-    setPart(m, 2, 6.4282, 6.6907, 0.14116, 117.67);
-    setTip(m, 9086.3, 2.3315, 1.5566);
-    setMode(m, 0, 238.18, 1397.5, 5.0156, 0.0, 0.67829, 0.0, 0.0);
-    setMode(m, 1, 302.46, 1294.8, -3.4368, 0.0, 0.7066, 0.0, 0.0);
-    setMode(m, 2, 314.46, 857.92, -2.2278, 0.0, 0.69237, 0.0, 0.0);
-    setMode(m, 3, 329.54, 661.41, -0.38017, 0.0, 0.29153, 0.0, 0.0);
-    setMode(m, 4, 386.57, 659.78, 5.2902, 0.0, 1.0862, 0.0, 0.0);
-    setMode(m, 5, 409.04, 563.07, -5.1987, 0.0, 1.1661, 0.0, 0.0);
-    setMode(m, 6, 428.02, 906.54, -3.0716, 0.0, 1.0788, 0.0, 0.0);
-    setMode(m, 7, 459.4, 1103.7, 0.30506, 0.0, 1.1661, 0.0, 0.0);
-    setMode(m, 8, 541.47, 2252.4, 1.7282, 0.0, 1.1661, 0.0, 0.0);
-    setMode(m, 9, 576.03, 702.88, 4.229, 0.0, 0.95664, 0.0, 0.0);
-    setMode(m, 10, 607.89, 1026.4, -3.0082, 0.0, 0.46377, 0.0, 0.0);
-    setMode(m, 11, 619.73, 758.09, 5.2428, 0.0, 0.29153, 0.0, 0.0);
-    setMode(m, 12, 641.04, 3719.2, 4.78, 0.0, 1.1661, 0.0, 0.0);
-    setMode(m, 13, 667.62, 3268.5, 3.3715, 0.0, 0.59749, 0.0, 0.0);
-    setMode(m, 14, 760.91, 3247.9, -0.64004, 0.0, 0.29153, 0.0, 0.0);
-    setMode(m, 15, 796.2, 858.98, -4.3982, 0.0, 0.29153, 0.0, 0.0);
-    setMode(m, 16, 827.6, 1692.0, -0.85786, 0.0, 0.29153, 0.0, 0.0);
-    setMode(m, 17, 855.47, 864.09, -5.7407, 0.0, 0.33981, 0.0, 0.0);
-    setMode(m, 18, 867.56, 794.63, 5.211, 0.0, 1.1661, 0.0, 0.0);
-    setMode(m, 19, 907.38, 748.04, 2.6289, 0.0, 0.63301, 0.0, 0.0);
-    setMode(m, 20, 1180.8, 1085.4, 3.2058, 0.0, 0.35972, 0.0, 0.0);
-    setMode(m, 21, 1273.1, 1032.4, -1.8563, 0.0, 0.29153, 0.0, 0.0);
-    setMode(m, 22, 1302.4, 959.62, 3.7363, 0.0, 0.40997, 0.0, 0.0);
-    setMode(m, 23, 1330.5, 1038.9, -0.085289, 0.0, 1.1661, 0.0, 0.0);
-    setMode(m, 24, 1349.2, 843.16, -2.0957, 0.0, 1.0471, 0.0, 0.0);
-    setMode(m, 25, 1366.2, 971.73, -1.273, 0.0, 0.29153, 0.0, 0.0);
-    setMode(m, 26, 1384.9, 1625.3, -1.2666, 0.0, 0.54739, 0.0, 0.0);
-    setMode(m, 27, 1422.2, 1911.2, 4.8723, 0.0, 1.1661, 0.0, 0.0);
-    setMode(m, 28, 1458.6, 5000.0, -1.6589, 0.0, 0.29153, 0.0, 0.0);
-    setMode(m, 29, 1480.2, 3484.3, 0.67643, 0.0, 0.68328, 0.0, 0.0);
-    setMode(m, 30, 1787.1, 1908.8, -1.4609, 0.0, 1.1661, 0.0, 0.0);
-    setMode(m, 31, 1834.2, 1044.0, 4.7172, 0.0, 0.43062, 0.0, 0.0);
-    setMode(m, 32, 1896.4, 1165.1, -3.6291, 0.0, 1.1661, 0.0, 0.0);
-    setMode(m, 33, 1919.1, 1632.5, 3.0406, 0.0, 0.85629, 0.0, 0.0);
-    setMode(m, 34, 1944.0, 1275.0, -1.2325, 0.0, 0.5884, 0.0, 0.0);
-    setMode(m, 35, 2056.5, 1218.6, -4.3664, 0.0, 0.39838, 0.0, 0.0);
-    setMode(m, 36, 2158.8, 2804.0, 3.2881, 0.0, 0.39701, 0.0, 0.0);
-    setMode(m, 37, 2186.1, 2174.9, 1.727, 0.0, 0.29153, 0.0, 0.0);
-    setMode(m, 38, 2291.2, 1270.5, -1.4491, 0.0, 0.65509, 0.0, 0.0);
-    setMode(m, 39, 2332.3, 1433.4, -3.2324, 0.0, 0.29153, 0.0, 0.0);
-    setMode(m, 40, 2438.3, 845.9, -4.484, 0.0, 0.36045, 0.0, 0.0);
-    setMode(m, 41, 2506.9, 1147.3, -6.2199, 0.0, 1.1661, 0.0, 0.0);
-    setMode(m, 42, 2580.2, 885.05, -3.6479, 0.0, 0.29153, 0.0, 0.0);
-    setMode(m, 43, 2623.0, 752.16, -5.6505, 0.0, 0.29153, 0.0, 0.0);
-    setMode(m, 44, 2653.4, 1344.1, 1.8569, 0.0, 0.95537, 0.0, 0.0);
-    setMode(m, 45, 2758.7, 1673.4, 4.365, 0.0, 0.46442, 0.0, 0.0);
-    setMode(m, 46, 2864.5, 890.27, 2.2903, 0.0, 0.66196, 0.0, 0.0);
-    setMode(m, 47, 2905.4, 967.12, -4.124, 0.0, 0.36577, 0.0, 0.0);
-    setMode(m, 48, 3068.5, 1174.9, -1.1899, 0.0, 0.4339, 0.0, 0.0);
-    setMode(m, 49, 3110.2, 939.05, -0.99483, 0.0, 0.49977, 0.0, 0.0);
-    setMode(m, 50, 3217.9, 995.83, 5.6214, 0.0, 0.31819, 0.0, 0.0);
-    setMode(m, 51, 3334.8, 1858.5, 5.0691, 0.0, 1.1661, 0.0, 0.0);
-    setMode(m, 52, 3423.4, 912.96, 2.482, 0.0, 1.1661, 0.0, 0.0);
-    setMode(m, 53, 3498.0, 391.09, 1.5456, 0.0, 0.46492, 0.0, 0.0);
-    setMode(m, 54, 3557.8, 3500.8, -1.5409, 0.0, 1.1661, 0.0, 0.0);
-    setMode(m, 55, 3756.3, 719.46, -4.1139, 0.0, 1.1661, 0.0, 0.0);
-    setMode(m, 56, 4222.3, 793.46, -2.1684, 0.0, 0.98179, 0.0, 0.0);
-    setMode(m, 57, 4848.9, 744.94, -2.022, 0.0, 1.1661, 0.0, 0.0);
-    setTurn(m, 0, 1.3334);
-    setTurn(m, 1, 0.79061);
-    setTurn(m, 2, 0.95972);
-    setTurn(m, 3, -2.0108);
-    setTurn(m, 4, 1.6973);
-    setTurn(m, 5, 0.81591);
-    setTurn(m, 6, 2.4754);
-    setTurn(m, 7, -2.9152);
-    setTurn(m, 8, 2.3567);
-    setTurn(m, 9, 3.0601);
-    setTurn(m, 10, -1.4642);
-    setTurn(m, 11, -0.38041);
-    setTurn(m, 12, 2.045);
-    setTurn(m, 13, -1.7905);
-    setTurn(m, 14, -1.281);
-    setTurn(m, 15, -1.8878);
-    setTurn(m, 16, 2.4794);
-    setTurn(m, 17, 0.69371);
-    setTurn(m, 18, 2.5244);
-    setTurn(m, 19, -3.137);
-    setTurn(m, 20, -1.5812);
-    setTurn(m, 21, 1.1822);
-    setTurn(m, 22, -2.7744);
-    setTurn(m, 23, -2.7839);
-    setTurn(m, 24, 1.828);
-    setTurn(m, 25, 0.76065);
-    setTurn(m, 26, -2.7625);
-    setTurn(m, 27, -0.92914);
-    setTurn(m, 28, 1.0666);
-    setTurn(m, 29, -0.6503);
-    setTurn(m, 30, -1.4439);
-    setTurn(m, 31, -0.18036);
-    setTurn(m, 32, 0.65526);
-    setTurn(m, 33, -2.8042);
-    setTurn(m, 34, 0.53123);
-    setTurn(m, 35, -2.9512);
-    setTurn(m, 36, 0.38394);
-    setTurn(m, 37, 1.083);
-    setTurn(m, 38, -1.1768);
-    setTurn(m, 39, -0.98125);
-    setTurn(m, 40, 1.3316);
-    setTurn(m, 41, 2.9036);
-    setTurn(m, 42, 2.9489);
-    setTurn(m, 43, -1.1356);
-    setTurn(m, 44, 1.1164);
-    setTurn(m, 45, -0.0019259);
-    setTurn(m, 46, 1.0851);
-    setTurn(m, 47, 0.54381);
-    setTurn(m, 48, 2.181);
-    setTurn(m, 49, -2.2971);
-    setTurn(m, 50, -1.8886);
-    setTurn(m, 51, 3.0377);
-    setTurn(m, 52, 0.82655);
-    setTurn(m, 53, 2.8099);
-    setTurn(m, 54, -2.0439);
-    setTurn(m, 55, 1.2375);
-    setTurn(m, 56, -2.7198);
-    setTurn(m, 57, 2.6394);
-    setRise(m, 0, 70.875);
-    setRise(m, 7, 70.875);
-    setRise(m, 11, 120.0);
-    setRise(m, 12, 70.875);
-    setRise(m, 14, 120.0);
-    setRise(m, 15, 120.0);
-    setRise(m, 18, 70.875);
-    setRise(m, 20, 70.875);
-    setRise(m, 25, 70.875);
-    setRise(m, 29, 70.875);
-    setRise(m, 30, 120.0);
-    setRise(m, 33, 70.875);
-    setRise(m, 34, 120.0);
-    setRise(m, 35, 120.0);
-    setRise(m, 39, 120.0);
-    setRise(m, 40, 70.875);
-    setRise(m, 42, 70.875);
-    setRise(m, 43, 70.875);
-    setRise(m, 45, 120.0);
-    setRise(m, 46, 70.875);
-    setRise(m, 47, 70.875);
-    setRise(m, 49, 70.875);
-    setRise(m, 51, 120.0);
-    setRise(m, 52, 70.875);
-    setRise(m, 57, 120.0);
-    setBand(m, 0, 0, 152.97, 5.5, 3.2767, 1539.7);
-    setBand(m, 1, 0, 182.63, 5.6111, 3.0, 1073.4);
-    setBand(m, 2, 0, 218.04, 5.7222, 9.1, 643.63);
-    setBand(m, 3, 0, 260.31, 5.8333, 9.1, 1886.5);
-    setBand(m, 4, 0, 310.78, 5.9444, 9.1, 752.69);
-    setBand(m, 5, 0, 371.03, 6.0556, 14.0, 996.86);
-    setBand(m, 6, 0, 442.97, 6.1667, 14.0, 691.21);
-    setBand(m, 7, 0, 528.85, 6.2778, 11.708, 866.94);
-    setBand(m, 8, 0, 631.39, 6.3889, 12.0, 1570.3);
-    setBand(m, 9, 1, 753.8, 6.5, 7.994, 1484.5);
-    setBand(m, 10, 1, 899.95, 6.6111, 7.628, 1372.7);
-    setBand(m, 11, 1, 1074.4, 6.7222, 3.0, 1520.9);
-    setBand(m, 12, 1, 1282.7, 6.8333, 12.0, 2305.2);
-    setBand(m, 13, 1, 1531.4, 6.9444, 28.0, 1433.9);
-    setBand(m, 14, 1, 1828.4, 7.0556, 28.0, 1465.8);
-    setBand(m, 15, 1, 2182.8, 7.1667, 12.0, 1060.9);
-    setBand(m, 16, 1, 2606.0, 7.2778, 24.568, 1559.5);
-    setBand(m, 17, 1, 3111.3, 7.3889, 28.0, 1259.6);
-    setBand(m, 18, 1, 3714.5, 7.5, 28.0, 1000.5);
-    setBand(m, 19, 1, 4434.7, 7.6111, 23.527, 772.97);
-    setBand(m, 20, 2, 5294.5, 7.7222, 18.871, 756.32);
-    setBand(m, 21, 2, 6321.0, 7.8333, 28.0, 719.43);
-    setBand(m, 22, 2, 7546.5, 7.9444, 17.692, 640.74);
-    setBand(m, 23, 2, 9009.6, 8.0556, 12.502, 500.99);
-    setBand(m, 24, 2, 10756.0, 8.1667, 9.0697, 410.66);
-    setBand(m, 25, 2, 12842.0, 8.2778, 3.2861, 265.24);
-    setBand(m, 26, 2, 15332.0, 8.3889, 9.2825, 270.37);
-    setBand(m, 27, 2, 18304.0, 8.5, 12.0, 112.61);
-    setSheet(m, 1088, 5.2, 0.26, 110);
-    setSheetDrift(m, 2.0);
-    setSheetBand(m, 0, 767.83, 3.4047);
-    setSheetBand(m, 1, 502.47, 3.5);
-    setSheetBand(m, 2, 301.65, 3.2136);
-    setSheetBand(m, 3, 873.84, 1.9986);
-    setSheetBand(m, 4, 364.12, 2.9843);
-    setSheetBand(m, 5, 470.21, -1.5564);
-    setSheetBand(m, 6, 348.64, -2.1209);
-    setSheetBand(m, 7, 411.67, 1.7073);
-    setSheetBand(m, 8, 689.8, 3.5);
-    setSheetBand(m, 9, 667.1, 3.5);
-    setSheetBand(m, 10, 632.95, 0.64756);
-    setSheetBand(m, 11, 750.17, 3.5);
-    setSheetBand(m, 12, 991.36, 3.5);
-    setSheetBand(m, 13, 638.36, 3.5);
-    setSheetBand(m, 14, 598.16, 2.0183);
-    setSheetBand(m, 15, 440.9, 3.5);
-    setSheetBand(m, 16, 688.51, 3.1846);
-    setSheetBand(m, 17, 630.48, 3.5);
-    setSheetBand(m, 18, 507.78, 3.5);
-    setSheetBand(m, 19, 406.46, 3.5);
-    setSheetBand(m, 20, 383.16, 3.5);
-    setSheetBand(m, 21, 331.13, 3.5);
-    setSheetBand(m, 22, 284.78, 3.5);
-    setSheetBand(m, 23, 271.27, 3.5);
-    setSheetBand(m, 24, 225.86, 3.5);
-    setSheetBand(m, 25, 145.88, 3.5);
-    setSheetBand(m, 26, 148.7, 3.5);
-    setSheetBand(m, 27, 61.934, 3.2002);
+    setPiece(m, 0, 28, 0.0, 32.789, 0.0, 0.0, 0.0, 3.0, 57.5, -40.0);
+    setPart(m, 0, 0.0, 0.0, 0.0, 16.333);
+    setPart(m, 1, 0.0, 0.0, 0.0, 39.667);
+    setPart(m, 2, 0.0, 0.0, 0.0, 117.67);
+    setBand(m, 0, 0, 152.97, 4.0, 3.2767, 1539.7);
+    setBand(m, 1, 0, 182.63, 4.0, 3.0, 1073.4);
+    setBand(m, 2, 0, 218.04, 4.0, 9.1, 643.63);
+    setBand(m, 3, 0, 260.31, 4.0, 9.1, 1886.5);
+    setBand(m, 4, 0, 310.78, 4.0, 9.1, 752.69);
+    setBand(m, 5, 0, 371.03, 4.0, 14.0, 996.86);
+    setBand(m, 6, 0, 442.97, 4.0, 14.0, 691.21);
+    setBand(m, 7, 0, 528.85, 4.0, 11.708, 866.94);
+    setBand(m, 8, 0, 631.39, 4.0, 12.0, 1570.3);
+    setBand(m, 9, 1, 753.8, 4.0, 7.994, 1484.5);
+    setBand(m, 10, 1, 899.95, 4.0, 7.628, 1372.7);
+    setBand(m, 11, 1, 1074.4, 4.0, 3.0, 1520.9);
+    setBand(m, 12, 1, 1282.7, 4.0, 12.0, 2305.2);
+    setBand(m, 13, 1, 1531.4, 4.0, 28.0, 1433.9);
+    setBand(m, 14, 1, 1828.4, 4.0, 28.0, 1465.8);
+    setBand(m, 15, 1, 2182.8, 4.0, 12.0, 1060.9);
+    setBand(m, 16, 1, 2606.0, 4.0, 24.568, 1559.5);
+    setBand(m, 17, 1, 3111.3, 4.0, 28.0, 1259.6);
+    setBand(m, 18, 1, 3714.5, 4.0, 28.0, 1000.5);
+    setBand(m, 19, 1, 4434.7, 4.0, 23.527, 772.97);
+    setBand(m, 20, 2, 5294.5, 4.0, 18.871, 756.32);
+    setBand(m, 21, 2, 6321.0, 4.0, 28.0, 719.43);
+    setBand(m, 22, 2, 7546.5, 4.0, 17.692, 640.74);
+    setBand(m, 23, 2, 9009.6, 4.0, 12.502, 500.99);
+    setBand(m, 24, 2, 10756.0, 4.0, 9.0697, 410.66);
+    setBand(m, 25, 2, 12842.0, 4.0, 3.2861, 265.24);
+    setBand(m, 26, 2, 15332.0, 4.0, 9.2825, 270.37);
+    setBand(m, 27, 2, 18304.0, 4.0, 12.0, 112.61);
+    setSheet(m, 1400, 0.26, 110);
+    setDraw(m, 0, 1024, 5.2);
+    setDraw(m, 1, 1024, 5.8);
+    setDraw(m, 2, 1400, 3.8);
 }
 
 void fittedStroke24(Kit& k) {
@@ -3392,178 +2926,120 @@ void fittedStroke24(Kit& k) {
     setRecipe(r, 9, 3, 0, 0.955);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 16.0, -4.8497, -12.0, 0.10259, 0.0, 40.0, 74.953, 8.645);
+        setLayer(l, 16.0, -0.24842, -12.0, 0.10259, 0.0, 40.0, 0.0, 8.645);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 0, 1.35);
-        setDecay(l, 1, 0.77718);
-        setDecay(l, 2, 0.29024);
-        setDecay(l, 4, 1.35);
-        setDecay(l, 5, 1.5532);
-        setDecay(l, 6, 0.88346);
-        setDecay(l, 7, 1.2175);
-        setDecay(l, 8, 0.54297);
-        setDecay(l, 9, 1.4448);
-        setDecay(l, 10, 0.56521);
-        setDecay(l, 11, 1.0292);
-        setDecay(l, 12, 1.9632);
-        setDecay(l, 13, 0.75304);
-        setDecay(l, 14, 1.35);
-        setDecay(l, 15, 0.71061);
-        setDecay(l, 16, 0.37221);
-        setDecay(l, 17, 0.39173);
-        setDecay(l, 18, 0.45166);
-        setDecay(l, 19, 0.67154);
-        setDecay(l, 20, 0.58625);
-        setDecay(l, 21, 0.64506);
-        setDecay(l, 22, 0.58108);
-        setDecay(l, 23, 0.50946);
-        setDecay(l, 24, 0.5408);
-        setDecay(l, 25, 0.37972);
-        setDecay(l, 26, 0.25);
-        setDecay(l, 27, 0.28338);
-        l.mode = {-51.357, -38.104, -38.881, -120.0,  -32.011, -120.0,  -120.0,  -120.0,  -59.049,
-                  -36.837, -39.045, -34.466, -31.927, -36.694, -39.17,  -32.564, -44.207, -34.943,
-                  -44.494, -56.052, -57.116, -34.385, -42.207, -40.215, -50.277, -40.434, -44.76,
-                  -38.569, -36.855, -43.381, -70.102, -54.138, -55.403, -62.795, -59.551, -50.779,
-                  -48.253, -50.817, -43.428, -42.464, -59.474, -38.675, -39.415, -35.937, -47.113,
-                  -53.752, -66.612, -41.602, -57.011, -64.117, -45.119, -54.839, -41.091, -40.858,
-                  -51.363, -53.007, -120.0,  -120.0};
-        l.fast = {-48.258, -67.493, -34.513, -32.068, -32.153, -37.245, -42.691,
-                  -72.445, -23.389, -29.823, -26.859, -31.913, -105.44, -120.0,
-                  -111.86, -112.72, -27.862, -98.978, -26.922, -102.7,  -24.164,
-                  -23.378, -22.231, -17.555, -20.234, -12.297, -17.323, -32.665};
-        l.slow = {-51.638, -102.16, -49.655, -53.054, -57.107, -53.018, -45.98,
-                  -45.516, -45.416, -43.772, -41.97,  -68.815, -47.926, -37.059,
-                  -57.237, -44.233, -35.641, -43.103, -35.448, -40.276, -32.239,
-                  -35.131, -32.128, -29.62,  -29.632, -29.875, -41.871, -38.495};
-        l.turb = {-65.714, -115.6,  -61.752, -67.404, -69.986, -67.026, -60.0,
-                  -57.965, -55.172, -54.017, -55.774, -83.113, -62.542, -50.633,
-                  -65.218, -57.829, -48.837, -56.385, -46.144, -41.204, -44.701,
-                  -38.338, -44.088, -42.128, -42.188, -33.359, -36.019, -32.624};
-        l.bloomMs = {4.0, 4.0, 4.0,   4.0,   4.0,    4.0,    4.0, 11.36,  4.0, 4.0,
-                     4.0, 4.0, 11.36, 11.36, 32.938, 44.819, 4.0, 23.798, 4.0, 7.2,
-                     4.0, 4.0, 4.0,   4.0,   4.0,    4.0,    4.0, 5.76};
-        l.beta = {0.0, 0.0, 0.0,     0.0,     0.0,     0.0,  0.0, 0.65813, 0.0, 0.0,
-                  0.0, 0.0, 0.78064, 0.55377, 0.86211, 0.92, 0.0, 0.53135, 0.0, 0.30338,
-                  0.0, 0.0, 0.0,     0.0,     0.0,     0.0,  0.0, 0.23942};
+        setStrike(l, 24, 0);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-43.73,  -37.451, -35.195, -33.105, -34.786, -38.438, -43.136,
+                  -36.589, -33.828, -31.322, -35.948, -35.699, -38.877, -44.573,
+                  -45.774, -45.616, -35.27,  -34.216, -33.353, -34.058, -26.816,
+                  -27.606, -27.778, -22.829, -29.617, -26.945, -30.194, -120.0};
+        l.slow = {-60.791, -66.198, -56.233, -57.207, -45.897, -48.556, -52.61,
+                  -44.397, -41.438, -47.687, -42.94,  -56.902, -42.638, -44.177,
+                  -57.626, -46.548, -39.499, -45.909, -41.874, -41.297, -34.979,
+                  -37.986, -33.891, -33.52,  -33.712, -31.984, -34.742, -38.543};
+        l.turb = {-75.568, -80.016, -68.431, -71.861, -60.576, -62.523, -66.559,
+                  -58.01,  -55.377, -62.247, -56.995, -70.934, -56.799, -58.611,
+                  -64.074, -60.829, -53.103, -59.566, -50.993, -42.669, -47.88,
+                  -41.108, -46.447, -46.076, -46.268, -34.855, -26.508, -30.31};
+        l.bloomMs = {4.0, 4.0,   4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 21.42, 21.42,
+                     4.0, 21.42, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0,   4.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.9,
+                  0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {14.0,   9.7136, 13.753, 18.848, 18.585, 14.0,   20.757, 14.0, 14.0, 13.964,
+                    23.761, 11.766, 45.0,   45.0,   10.134, 45.0,   14.0,   14.0, 45.0, 45.0,
+                    14.284, 45.0,   27.072, 15.784, 35.214, 24.025, 12.671, 12.0};
+        l.slowMs = {4000.0, 846.73, 285.8,  2369.2, 3161.0, 1006.1, 1019.4, 913.43, 1553.3, 2754.1,
+                    1135.8, 1504.6, 1730.6, 1862.7, 2292.0, 1091.4, 957.28, 691.32, 632.99, 473.46,
+                    453.09, 470.04, 332.04, 301.67, 258.24, 100.27, 37.835, 32.813};
+        l.turbMs = {2200.0, 447.96, 139.06, 1271.5, 1713.0, 520.03, 519.57, 431.91, 767.37, 1242.6,
+                    575.93, 649.3,  679.1,  854.69, 973.74, 589.44, 440.22, 380.23, 251.62, 260.4,
+                    249.2,  258.29, 182.62, 165.92, 142.03, 55.146, 20.809, 17.801};
+        l.ild = {-4.2843, -5.7941, -4.108,  -5.3979, -6.2492, -1.1857, -1.1857,
+                 -1.1857, -1.1857, -8.1857, -7.4153, -8.1857, -3.372,  -6.3104,
+                 -5.2655, -1.1857, -1.1857, -8.1857, -5.2144, -1.1857, -6.6538,
+                 -8.1857, -5.4688, -5.4116, -6.4683, -5.0837, -7.1737, -4.5742};
     }
     {
         Layer& l = r.layer[1];
-        setLayer(l, 56.0, -6.6729, -12.0, 0.10259, 0.0, 40.0, 74.986, 6.2444);
+        setLayer(l, 56.0, -0.22163, -12.0, 0.10259, 0.0, 40.0, 0.0, 6.2444);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 1, 0.477);
-        setDecay(l, 2, 0.25);
-        setDecay(l, 3, 0.35477);
-        setDecay(l, 4, 1.35);
-        setDecay(l, 5, 1.1755);
-        setDecay(l, 6, 0.76874);
-        setDecay(l, 7, 0.68922);
-        setDecay(l, 8, 0.70098);
-        setDecay(l, 9, 1.482);
-        setDecay(l, 10, 0.51629);
-        setDecay(l, 11, 1.3157);
-        setDecay(l, 12, 0.6703);
-        setDecay(l, 13, 0.52434);
-        setDecay(l, 14, 1.3101);
-        setDecay(l, 15, 1.0453);
-        setDecay(l, 16, 0.45464);
-        setDecay(l, 17, 0.40072);
-        setDecay(l, 18, 0.42443);
-        setDecay(l, 19, 0.64081);
-        setDecay(l, 20, 0.59085);
-        setDecay(l, 21, 0.53733);
-        setDecay(l, 22, 0.56453);
-        setDecay(l, 23, 0.56709);
-        setDecay(l, 24, 0.62779);
-        setDecay(l, 25, 0.51755);
-        setDecay(l, 26, 0.25);
-        setDecay(l, 27, 0.28709);
-        l.mode = {-60.044, -34.157, -34.125, -120.0,  -31.197, -120.0,  -120.0,  -52.127, -49.212,
-                  -40.941, -36.991, -37.075, -38.008, -39.693, -42.919, -28.176, -36.481, -33.978,
-                  -47.032, -44.707, -47.242, -35.633, -43.252, -47.155, -35.848, -38.539, -42.381,
-                  -37.556, -40.023, -43.022, -67.533, -41.599, -50.962, -61.895, -42.845, -48.348,
-                  -42.212, -40.121, -40.701, -41.056, -52.76,  -47.916, -33.46,  -35.585, -42.485,
-                  -49.464, -51.177, -47.638, -48.837, -50.627, -37.149, -58.068, -39.482, -29.888,
-                  -57.617, -46.532, -120.0,  -120.0};
-        l.fast = {-41.853, -50.914, -37.615, -42.467, -120.0,  -50.4,   -36.737,
-                  -62.595, -28.484, -22.914, -21.619, -27.017, -102.52, -57.159,
-                  -39.507, -110.98, -22.137, -99.315, -22.457, -89.596, -21.613,
-                  -67.398, -18.179, -17.098, -16.008, -8.7982, -15.175, -28.287};
-        l.slow = {-67.504, -86.934, -55.068, -54.216, -47.623, -47.099, -39.298,
-                  -45.588, -35.988, -44.382, -44.496, -57.921, -40.692, -35.402,
-                  -51.57,  -44.568, -36.523, -37.412, -32.345, -36.166, -34.024,
-                  -29.806, -31.104, -26.952, -27.571, -28.073, -39.475, -35.099};
-        l.turb = {-81.807, -99.332, -67.165, -67.207, -61.312, -60.626, -53.158,
-                  -59.38,  -43.666, -48.842, -54.035, -64.393, -54.978, -49.172,
-                  -59.375, -58.404, -49.911, -50.729, -45.094, -35.531, -37.279,
-                  -38.074, -35.262, -37.022, -36.322, -34.774, -35.639, -30.53};
-        l.bloomMs = {4.0, 4.0, 4.0,    4.0, 140.0, 4.0,    4.0, 11.36, 4.0, 4.0,
-                     4.0, 4.0, 12.568, 4.0, 4.0,   44.819, 4.0, 11.36, 4.0, 4.0,
-                     4.0, 4.0, 4.0,    4.0, 4.0,   4.0,    4.0, 4.0};
-        l.beta = {0.0, 0.0, 0.0,     0.0, 0.5, 0.0,  0.0, 0.51047, 0.0, 0.0,
-                  0.0, 0.0, 0.36626, 0.0, 0.0, 0.92, 0.0, 0.85443, 0.0, 0.0,
-                  0.0, 0.0, 0.0,     0.0, 0.0, 0.0,  0.0, 0.0};
+        setStrike(l, 25, 0);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-49.644, -53.602, -45.527, -40.145, -120.0,  -48.995, -41.597,
+                  -37.298, -120.0,  -39.462, -41.797, -32.991, -41.29,  -39.07,
+                  -39.417, -44.378, -30.004, -33.4,   -31.443, -31.387, -29.826,
+                  -29.578, -29.039, -24.378, -26.556, -26.159, -26.1,   -46.453};
+        l.slow = {-71.02,  -74.273, -63.657, -55.453, -42.636, -44.985, -51.24,
+                  -48.267, -43.37,  -49.331, -45.893, -59.683, -45.47,  -49.401,
+                  -45.399, -50.443, -44.313, -37.683, -38.431, -39.276, -41.287,
+                  -35.55,  -36.281, -34.015, -33.06,  -33.856, -34.438, -38.442};
+        l.turb = {-85.777, -87.437, -76.213, -69.248, -57.272, -58.605, -64.947,
+                  -61.775, -50.848, -52.392, -56.163, -66.027, -53.227, -58.613,
+                  -53.719, -64.802, -57.698, -50.881, -51.639, -38.94,  -44.555,
+                  -48.3,   -39.08,  -46.571, -42.214, -35.531, -27.79,  -31.54};
+        l.bloomMs = {4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0,
+                     4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                  0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {6.8937, 23.907, 14.0,   14.0,   12.0,   14.0,   45.0,   15.799, 12.0, 21.185,
+                    45.0,   7.4247, 40.783, 33.081, 14.0,   25.824, 13.347, 14.0,   45.0, 27.109,
+                    21.271, 25.411, 24.284, 12.728, 15.687, 29.497, 9.3483, 34.196};
+        l.slowMs = {4000.0, 621.24, 342.81, 764.25, 2161.0, 673.67, 723.92, 837.62, 1714.0, 1756.6,
+                    1259.2, 2065.5, 1623.4, 2184.7, 1557.3, 1809.7, 646.4,  524.04, 529.57, 495.22,
+                    473.67, 424.07, 363.79, 327.11, 288.7,  108.44, 35.731, 30.881};
+        l.turbMs = {1890.9, 312.6,  188.55, 420.34, 1188.6, 370.52, 396.15, 399.92, 667.98, 552.0,
+                    547.79, 882.55, 692.27, 905.98, 673.73, 862.84, 338.43, 288.22, 290.58, 272.37,
+                    260.52, 233.24, 172.43, 179.91, 156.54, 59.643, 19.652, 16.984};
+        l.ild = {-3.8275, -3.4833, -1.9557, -1.1857, -2.5464, -1.1857, -1.1857,
+                 -1.4573, -1.4333, -8.1857, -6.7839, -8.1857, -1.9321, -4.1142,
+                 -4.4161, -4.7836, -4.0625, -7.8591, -1.9068, -2.1422, -5.9494,
+                 -8.1857, -3.6921, -6.544,  -6.0124, -6.2747, -4.0905, -5.4607};
     }
     {
         Layer& l = r.layer[2];
-        setLayer(l, 104.0, -6.3102, -12.0, 0.10259, 0.0, 40.0, 33.174, 8.7164);
+        setLayer(l, 104.0, -0.1783, -12.0, 0.10259, 0.0, 40.0, 0.0, 8.7164);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 1, 0.26833);
-        setDecay(l, 2, 0.40832);
-        setDecay(l, 3, 0.56872);
-        setDecay(l, 4, 4.0);
-        setDecay(l, 5, 1.4029);
-        setDecay(l, 6, 0.76926);
-        setDecay(l, 7, 0.75922);
-        setDecay(l, 8, 0.50393);
-        setDecay(l, 10, 0.75178);
-        setDecay(l, 11, 1.3865);
-        setDecay(l, 12, 1.1333);
-        setDecay(l, 13, 1.5511);
-        setDecay(l, 14, 1.1028);
-        setDecay(l, 15, 1.0911);
-        setDecay(l, 16, 0.62228);
-        setDecay(l, 17, 0.82564);
-        setDecay(l, 18, 0.4837);
-        setDecay(l, 19, 0.95898);
-        setDecay(l, 20, 0.72308);
-        setDecay(l, 21, 0.5763);
-        setDecay(l, 22, 0.61788);
-        setDecay(l, 23, 0.65145);
-        setDecay(l, 24, 0.66385);
-        setDecay(l, 25, 0.54005);
-        setDecay(l, 26, 0.25);
-        setDecay(l, 27, 0.26292);
-        l.mode = {-54.135, -33.057, -28.924, -34.875, -31.286, -42.091, -39.457, -47.863, -43.423,
-                  -35.8,   -30.165, -27.513, -36.784, -48.297, -48.003, -29.758, -36.505, -32.609,
-                  -42.874, -36.181, -120.0,  -31.636, -32.182, -120.0,  -40.551, -33.341, -41.457,
-                  -38.269, -48.676, -48.286, -52.128, -40.791, -41.758, -51.358, -41.066, -42.493,
-                  -45.763, -39.336, -38.446, -43.617, -41.185, -46.497, -37.731, -28.862, -46.662,
-                  -48.105, -40.845, -44.268, -45.879, -39.853, -37.872, -50.567, -32.835, -31.461,
-                  -57.451, -45.449, -120.0,  -120.0};
-        l.fast = {-42.347, -52.023, -40.642, -35.696, -35.135, -36.886, -37.281,
-                  -37.299, -120.0,  -23.548, -22.758, -21.436, -120.0,  -35.428,
-                  -114.93, -120.0,  -19.957, -101.9,  -24.372, -99.501, -21.288,
-                  -34.837, -18.512, -15.692, -16.809, -7.8813, -12.909, -25.349};
-        l.slow = {-70.869, -92.527, -62.477, -47.863, -42.635, -35.104, -33.285,
-                  -43.134, -48.822, -42.154, -38.816, -52.12,  -42.902, -39.398,
-                  -35.427, -39.559, -38.79,  -36.603, -29.6,   -37.057, -34.859,
-                  -31.215, -32.17,  -30.335, -29.808, -27.578, -38.549, -32.22};
-        l.turb = {-85.172, -104.62, -74.573, -61.302, -57.301, -49.063, -47.145,
-                  -53.286, -54.075, -46.308, -43.504, -58.493, -50.415, -49.513,
-                  -41.631, -49.058, -46.26,  -40.115, -33.623, -36.678, -35.42,
-                  -35.085, -33.324, -31.737, -31.747, -34.254, -35.426, -28.195};
-        l.bloomMs = {4.0, 4.0, 4.0,   4.0, 4.0,   4.0,    4.0, 4.0,   11.36, 4.0,
-                     4.0, 4.0, 11.36, 4.0, 140.0, 44.819, 4.0, 11.36, 4.0,   4.0,
-                     4.0, 4.0, 4.0,   4.0, 4.0,   4.0,    4.0, 4.0};
-        l.beta = {0.0,  0.0,  0.0, 0.0,  0.0, 0.0, 0.0, 0.0, 0.57077, 0.0, 0.0, 0.0, 0.92, 0.0,
-                  0.92, 0.92, 0.0, 0.92, 0.0, 0.0, 0.0, 0.0, 0.0,     0.0, 0.0, 0.0, 0.0,  0.0};
+        setStrike(l, 26, 0);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-48.887, -59.675, -46.889, -40.495, -40.175, -120.0,  -44.894,
+                  -38.375, -120.0,  -36.05,  -40.548, -32.841, -45.389, -38.745,
+                  -45.243, -45.757, -31.413, -36.274, -32.324, -33.048, -26.847,
+                  -25.469, -26.672, -25.719, -28.859, -28.785, -34.182, -34.038};
+        l.slow = {-74.903, -75.366, -63.042, -51.463, -40.926, -41.685, -43.417,
+                  -48.198, -42.097, -49.45,  -40.753, -54.236, -44.126, -45.149,
+                  -43.388, -43.63,  -45.946, -42.863, -39.986, -42.924, -41.873,
+                  -38.399, -40.075, -36.579, -37.516, -35.36,  -30.048, -35.645};
+        l.turb = {-89.53,  -88.699, -76.127, -64.907, -55.587, -54.683, -56.825,
+                  -62.147, -47.315, -54.445, -45.287, -58.373, -49.83,  -56.97,
+                  -48.401, -57.963, -55.049, -49.253, -43.753, -42.204, -43.007,
+                  -41.568, -40.194, -38.534, -38.032, -35.693, -25.321, -29.453};
+        l.bloomMs = {4.0,  4.0,   4.0, 4.0, 21.42, 4.0, 4.0, 4.0, 4.0, 4.0, 151.2, 4.0, 4.0, 4.0,
+                     84.0, 21.42, 4.0, 4.0, 4.0,   4.0, 4.0, 4.0, 4.0, 4.0, 4.0,   4.0, 4.0, 4.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0,
+                  0.9, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {7.1342, 45.0,   14.0,   14.0,   14.0,   12.0,   14.0,   20.797, 12.0, 17.031,
+                    14.0,   7.0041, 14.0,   14.0,   45.0,   32.702, 14.34,  20.825, 14.0, 29.898,
+                    11.998, 12.927, 13.514, 15.547, 19.543, 40.696, 19.451, 11.269};
+        l.slowMs = {4000.0, 950.55, 712.56, 930.67, 3010.9, 696.86, 825.33, 1372.0, 1344.1, 2222.2,
+                    1195.1, 1666.9, 1726.8, 2296.6, 1805.8, 1119.8, 1179.8, 1290.9, 790.63, 685.18,
+                    578.28, 400.71, 360.23, 323.12, 291.6,  116.74, 29.029, 28.529};
+        l.turbMs = {1570.8, 399.57, 327.09, 410.93, 1337.8, 316.39, 384.5,  598.03, 529.59, 917.63,
+                    553.53, 779.62, 652.89, 866.84, 766.05, 615.87, 572.76, 653.86, 376.35, 353.52,
+                    314.74, 217.17, 189.51, 173.26, 144.21, 64.206, 15.966, 15.691};
+        l.ild = {-3.5548, -5.5122, -1.1857, -1.1857, -1.1857, -1.1857, -1.1857,
+                 -5.3587, -7.4524, -3.6623, -3.3093, -7.2739, -2.6909, -8.1857,
+                 -1.407,  -1.9434, -4.8757, -6.099,  -8.1857, -5.4368, -7.9748,
+                 -5.9428, -5.8462, -4.0081, -7.3845, -3.387,  -4.7488, -4.9232};
     }
 }
 
@@ -3572,62 +3048,42 @@ void fittedStroke25(Kit& k) {
     setRecipe(r, 9, 1, 0, 0.93);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 96.0, -1.9454, -12.0, 0.10259, 0.0, 40.0, 13.717, 168.39);
+        setLayer(l, 96.0, -0.43071, -12.0, 0.10259, 0.0, 40.0, 0.0, 168.39);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 1, 0.25);
-        setDecay(l, 2, 0.25);
-        setDecay(l, 3, 0.2);
-        setDecay(l, 4, 0.66749);
-        setDecay(l, 5, 0.32608);
-        setDecay(l, 6, 0.43556);
-        setDecay(l, 7, 0.32345);
-        setDecay(l, 8, 0.26035);
-        setDecay(l, 9, 1.8389);
-        setDecay(l, 10, 0.31812);
-        setDecay(l, 11, 0.92269);
-        setDecay(l, 12, 0.40699);
-        setDecay(l, 13, 0.38171);
-        setDecay(l, 14, 0.45093);
-        setDecay(l, 15, 0.29342);
-        setDecay(l, 16, 0.5154);
-        setDecay(l, 17, 0.32238);
-        setDecay(l, 18, 0.53858);
-        setDecay(l, 19, 0.58155);
-        setDecay(l, 20, 0.53642);
-        setDecay(l, 21, 0.4746);
-        setDecay(l, 22, 0.46793);
-        setDecay(l, 23, 0.44176);
-        setDecay(l, 24, 0.53027);
-        setDecay(l, 25, 0.51159);
-        setDecay(l, 26, 0.25);
-        setDecay(l, 27, 0.47936);
-        l.mode = {-81.487, -36.367, -31.582, -50.953, -42.577, -46.247, -52.748, -52.863, -46.152,
-                  -45.582, -37.781, -33.857, -62.48,  -57.895, -120.0,  -33.655, -53.7,   -40.536,
-                  -40.342, -47.205, -39.987, -38.862, -40.101, -120.0,  -43.516, -44.368, -48.499,
-                  -29.527, -120.0,  -42.853, -58.012, -42.606, -43.173, -59.002, -38.308, -44.274,
-                  -43.784, -45.92,  -35.618, -44.705, -42.867, -53.568, -45.16,  -34.07,  -48.335,
-                  -45.554, -39.291, -37.997, -41.437, -47.76,  -36.811, -47.128, -48.69,  -45.749,
-                  -57.497, -57.838, -44.147, -46.105};
-        l.fast = {-112.62, -118.7,  -115.06, -23.151, -20.604, -41.097, -32.832,
-                  -107.58, -18.81,  -70.628, -32.907, -83.553, -106.64, -120.0,
-                  -25.619, -17.367, -96.44,  -22.412, -95.562, -20.363, -22.654,
-                  -28.365, -26.192, -21.254, -21.326, -12.168, -19.315, -26.932};
-        l.slow = {-78.139, -95.064, -97.695, -37.121, -39.103, -33.646, -29.584,
-                  -34.552, -45.496, -60.004, -34.38,  -79.67,  -39.863, -32.639,
-                  -37.044, -24.412, -34.568, -27.211, -31.51,  -32.162, -32.037,
-                  -31.911, -31.985, -28.303, -30.93,  -30.506, -39.424, -43.52};
-        l.turb = {-92.442, -108.29, -109.79, -49.229, -52.778, -45.76,  -42.465,
-                  -47.011, -58.083, -74.364, -47.618, -91.447, -52.825, -46.114,
-                  -45.897, -36.487, -42.077, -33.152, -36.238, -35.345, -34.872,
-                  -34.887, -34.345, -31.211, -33.886, -38.639, -43.934, -48.031};
-        l.bloomMs = {4.0, 4.0,   4.0,   4.0,   4.0, 4.0, 4.0,    44.819, 4.0,   16.768,
-                     4.0, 11.36, 11.36, 11.36, 4.0, 4.0, 32.938, 4.0,    11.36, 4.0,
-                     4.0, 4.0,   4.0,   4.0,   4.0, 4.0, 4.0,    4.0};
-        l.beta = {0.0, 0.0,     0.0,     0.0,  0.0, 0.0, 0.0,     0.92, 0.0,     0.50526,
-                  0.0, 0.56316, 0.49208, 0.92, 0.0, 0.0, 0.80555, 0.0,  0.35709, 0.0,
-                  0.0, 0.0,     0.0,     0.0,  0.0, 0.0, 0.0,     0.0};
+        setStrike(l, 27, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-59.23,  -48.643, -36.861, -33.268, -26.13,  -24.897, -28.101,
+                  -27.733, -24.823, -22.473, -23.916, -29.634, -29.823, -26.351,
+                  -28.273, -26.13,  -30.368, -24.15,  -22.826, -25.285, -25.663,
+                  -27.068, -25.601, -20.416, -23.601, -24.424, -24.275, -28.646};
+        l.slow = {-77.051, -58.461, -57.06,  -34.319, -37.84,  -38.078, -41.479,
+                  -44.026, -44.041, -47.979, -43.424, -54.865, -41.478, -37.874,
+                  -41.148, -33.478, -39.016, -32.52,  -34.291, -33.172, -35.368,
+                  -33.306, -34.632, -31.136, -32.035, -32.467, -42.165, -38.119};
+        l.turb = {-91.733, -71.287, -70.055, -47.313, -51.994, -51.073, -54.881,
+                  -57.773, -58.232, -62.652, -57.492, -69.259, -49.747, -51.683,
+                  -55.132, -47.796, -43.99,  -38.715, -37.509, -33.173, -34.254,
+                  -37.477, -36.379, -32.409, -33.61,  -32.718, -37.729, -34.935};
+        l.bloomMs = {3.0, 3.0,  3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0,
+                     3.0, 42.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                  0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {45.0,   45.0,   12.0,   12.0,   12.0,   22.76,  29.078, 11.527, 18.549, 7.1678,
+                    5.9077, 13.829, 16.956, 6.4127, 13.211, 16.746, 12.0,   45.0,   15.456, 45.0,
+                    12.0,   18.497, 24.016, 10.89,  18.395, 14.703, 12.244, 8.5703};
+        l.slowMs = {1808.5, 57.116, 261.68, 134.03, 796.31, 210.98, 443.11, 556.14, 829.22, 1773.8,
+                    729.9,  1464.9, 865.67, 971.07, 859.92, 693.42, 846.7,  601.77, 321.74, 330.74,
+                    419.66, 276.54, 306.59, 232.23, 206.9,  114.99, 64.144, 33.149};
+        l.turbMs = {1012.8, 31.985, 146.54, 75.055, 445.93, 118.15, 248.14, 311.44, 464.36, 993.33,
+                    408.74, 705.3,  319.09, 420.76, 429.71, 387.25, 302.72, 283.28, 180.18, 179.13,
+                    194.18, 154.86, 171.69, 129.05, 113.1,  64.396, 56.447, 29.171};
+        l.ild = {-2.6573, -2.1442, -1.9379, -1.5536, -1.4765, -1.1857, -1.1857,
+                 -6.9926, -8.1857, -8.1857, -5.3136, -8.1857, -6.4662, -4.1006,
+                 -6.4873, -6.4144, -6.564,  -7.6321, -4.2008, -5.7021, -4.9555,
+                 -8.0164, -3.2262, -3.6896, -4.8816, -5.0716, -4.5852, -4.0658};
     }
 }
 
@@ -3636,195 +3092,123 @@ void fittedStroke26(Kit& k) {
     setRecipe(r, 9, 2, 0, 0.955);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 30.0, -7.6909, -16.0, 0.10259, 0.0, 40.0, 17.986, 10.618);
+        setLayer(l, 30.0, -0.026882, -16.0, 0.10259, 0.0, 40.0, 0.0, 10.618);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 0, 0.55);
-        setDecay(l, 2, 0.72329);
-        setDecay(l, 3, 0.55);
-        setDecay(l, 4, 0.55);
-        setDecay(l, 5, 0.61465);
-        setDecay(l, 6, 0.55);
-        setDecay(l, 7, 1.35);
-        setDecay(l, 8, 1.35);
-        setDecay(l, 9, 0.64427);
-        setDecay(l, 10, 1.35);
-        setDecay(l, 11, 1.35);
-        setDecay(l, 12, 1.2356);
-        setDecay(l, 13, 0.75757);
-        setDecay(l, 14, 1.2191);
-        setDecay(l, 15, 1.35);
-        setDecay(l, 16, 1.35);
-        setDecay(l, 17, 0.83843);
-        setDecay(l, 18, 0.87813);
-        setDecay(l, 19, 1.9658);
-        setDecay(l, 20, 1.3442);
-        setDecay(l, 21, 1.1622);
-        setDecay(l, 22, 1.1116);
-        setDecay(l, 23, 0.92866);
-        setDecay(l, 24, 0.97245);
-        setDecay(l, 25, 0.87904);
-        setDecay(l, 26, 0.92889);
-        l.mode = {-13.267, -15.814, -13.668, -120.0,  -5.4035, -120.0,  -120.0,  -9.8726, -120.0,
-                  -12.056, -120.0,  -8.976,  -120.0,  -120.0,  -120.0,  -10.956, -120.0,  -16.123,
-                  -19.933, -17.949, -27.832, -14.608, -19.112, -120.0,  -120.0,  -19.118, -20.877,
-                  -35.455, -30.729, -28.344, -24.985, -21.125, -26.95,  -22.685, -22.68,  -16.811,
-                  -120.0,  -27.692, -21.608, -23.103, -20.498, -29.374, -23.056, -21.587, -24.877,
-                  -25.73,  -24.579, -25.677, -22.788, -17.898, -21.117, -28.342, -24.658, -120.0,
-                  -32.279, -120.0,  -120.0,  -120.0};
-        l.fast = {-89.433, -102.03, -120.0,  -120.0,  -120.0,  -120.0,  -120.0,
-                  -120.0,  -120.0,  -17.463, -21.007, -14.719, -89.288, -36.268,
-                  -120.0,  -108.88, -85.93,  -16.995, -120.0,  -24.944, -20.091,
-                  -120.0,  -29.794, -32.536, -71.885, -6.7191, -12.154, -19.397};
-        l.slow = {-44.818, -87.183, -17.006, -20.607, -34.324, -25.93,  -24.567,
-                  -29.994, -32.738, -31.196, -31.033, -33.729, -24.947, -21.713,
-                  -22.547, -29.435, -23.15,  -16.711, -16.328, -22.181, -21.565,
-                  -23.643, -26.681, -22.951, -24.468, -23.215, -31.111, -38.825};
-        l.turb = {-57.294, -93.358, -21.661, -26.821, -39.062, -29.546, -26.93,
-                  -34.934, -36.525, -30.607, -36.092, -36.172, -25.674, -25.068,
-                  -23.772, -36.045, -29.704, -18.318, -18.572, -25.891, -21.844,
-                  -24.139, -25.01,  -22.472, -24.819, -22.46,  -32.468, -34.818};
-        l.bloomMs = {4.0,   4.0,   140.0,  140.0, 140.0, 4.0,   4.0,   11.36, 140.0, 27.815,
-                     140.0, 4.0,   128.56, 140.0, 140.0, 140.0, 140.0, 140.0, 140.0, 4.0,
-                     4.0,   11.36, 4.0,    4.0,   4.0,   4.0,   4.0,   4.0};
-        l.beta = {0.0,  0.0,  0.3, 0.3, 0.3,     0.0, 0.0, 0.92,    0.92, 0.9, 0.3, 0.0, 0.92, 0.9,
-                  0.92, 0.92, 0.9, 0.5, 0.79241, 0.0, 0.0, 0.73375, 0.0,  0.0, 0.0, 0.0, 0.0,  0.0};
+        setStrike(l, 28, 2);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-42.665, -35.74,  -40.404, -120.0,  -120.0,  -28.54,  -120.0,
+                  -31.784, -36.259, -29.944, -120.0,  -120.0,  -27.27,  -49.736,
+                  -32.569, -37.45,  -33.128, -27.632, -27.917, -30.507, -32.69,
+                  -34.526, -37.462, -37.81,  -120.0,  -30.339, -26.832, -31.032};
+        l.slow = {-57.567, -57.193, -27.72,  -33.358, -32.239, -28.474, -26.435,
+                  -34.38,  -29.336, -29.514, -30.053, -39.561, -31.502, -35.992,
+                  -27.208, -29.516, -28.832, -22.924, -27.828, -33.106, -32.464,
+                  -33.266, -36.508, -33.564, -33.394, -34.431, -40.787, -45.013};
+        l.turb = {-65.961, -63.4,   -32.187, -39.01,  -36.696, -31.022, -28.099,
+                  -35.6,   -29.106, -28.537, -30.432, -40.537, -32.745, -41.727,
+                  -27.936, -32.499, -28.59,  -24.898, -29.359, -32.381, -32.212,
+                  -35.798, -35.223, -32.663, -33.668, -32.912, -35.668, -41.923};
+        l.bloomMs = {4.0,  4.0,   151.2, 4.0,  4.0,   44.1,  21.42, 84.0,  44.1, 151.2,
+                     44.1, 4.0,   44.1,  84.0, 151.2, 151.2, 151.2, 151.2, 44.1, 4.0,
+                     4.0,  21.42, 4.0,   4.0,  4.0,   4.0,   4.0,   4.0};
+        l.beta = {0.0, 0.0, 0.9, 0.0, 0.0, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.0, 0.9, 0.9,
+                  0.9, 0.9, 0.9, 0.9, 0.9, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {14.0,   7.1823, 14.0,   12.0, 12.0,   14.0, 12.0,   14.0, 14.0,   14.0,
+                    12.0,   12.0,   8.2438, 14.0, 23.069, 14.0, 45.0,   45.0, 41.977, 24.148,
+                    25.487, 14.0,   14.0,   14.0, 12.0,   14.0, 38.445, 29.04};
+        l.slowMs = {1640.6, 1322.1, 791.58, 2488.7, 1204.1, 938.46, 870.31, 1355.7, 1597.5, 798.85,
+                    1134.2, 1427.3, 1619.0, 4000.0, 1540.7, 1228.6, 1611.5, 1159.8, 1340.0, 1518.0,
+                    1166.4, 918.33, 732.73, 535.65, 414.09, 280.51, 205.35, 114.44};
+        l.turbMs = {705.7,  624.5,  349.25, 1100.7, 561.2,  400.36, 399.08, 583.79, 657.44, 344.24,
+                    564.9,  694.79, 770.86, 1992.1, 534.37, 580.07, 566.14, 594.34, 649.82, 787.61,
+                    631.64, 505.08, 380.26, 277.14, 227.75, 154.28, 112.94, 62.943};
+        l.ild = {-3.9204, -4.1329, -3.3645, -2.3756, -1.1857, -1.1857, -1.1857,
+                 -1.1857, -4.8972, -8.1857, -1.1857, -3.6396, -8.1857, -2.6852,
+                 -1.1857, -7.1075, -3.7741, -7.858,  -5.7758, -7.3802, -6.9945,
+                 -5.3426, -4.5105, -6.4963, -4.9362, -4.866,  -3.4144, -3.7563};
     }
     {
         Layer& l = r.layer[1];
-        setLayer(l, 94.0, -6.1483, -16.0, 0.10259, 0.0, 40.0, 0.24632, 29.984);
+        setLayer(l, 94.0, -0.5587, -16.0, 0.10259, 0.0, 40.0, 0.0, 29.984);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 0, 0.51106);
-        setDecay(l, 1, 0.62568);
-        setDecay(l, 2, 0.32118);
-        setDecay(l, 3, 0.2);
-        setDecay(l, 4, 0.90334);
-        setDecay(l, 5, 1.8424);
-        setDecay(l, 6, 1.3264);
-        setDecay(l, 7, 1.5255);
-        setDecay(l, 8, 0.86845);
-        setDecay(l, 9, 0.65572);
-        setDecay(l, 10, 0.94601);
-        setDecay(l, 11, 0.6953);
-        setDecay(l, 12, 0.77985);
-        setDecay(l, 13, 1.049);
-        setDecay(l, 14, 0.50331);
-        setDecay(l, 15, 0.77147);
-        setDecay(l, 16, 0.67945);
-        setDecay(l, 17, 0.66773);
-        setDecay(l, 18, 0.61127);
-        setDecay(l, 20, 0.93593);
-        setDecay(l, 21, 1.1353);
-        setDecay(l, 22, 1.1335);
-        setDecay(l, 23, 1.2403);
-        setDecay(l, 24, 2.0473);
-        setDecay(l, 25, 2.103);
-        setDecay(l, 27, 1.8082);
-        l.mode = {-8.9967, -120.0,  -120.0,  -120.0,  -120.0,  -12.129, -120.0,  -120.0,  -120.0,
-                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -20.703, -120.0,  -120.0,
-                  -120.0,  -12.352, -120.0,  -120.0,  -20.511, -120.0,  -120.0,  -120.0,  -25.57,
-                  -120.0,  -120.0,  -120.0,  -29.326, -17.794, -22.375, -22.073, -19.596, -20.983,
-                  -120.0,  -20.673, -16.609, -22.843, -19.563, -28.625, -19.827, -17.348, -25.962,
-                  -27.006, -18.586, -19.191, -120.0,  -18.158, -16.884, -120.0,  -19.565, -120.0,
-                  -120.0,  -120.0,  -120.0,  -120.0};
-        l.fast = {-96.437, -70.117, -120.0,  -120.0,  -120.0,  -120.0,  -120.0,
-                  -14.274, -27.15,  -54.462, -120.0,  -17.272, -26.409, -120.0,
-                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -23.1,   -20.962,
-                  -103.84, -25.377, -21.287, -56.357, -9.4832, -13.344, -20.274};
-        l.slow = {-45.082, -86.573, -26.795, -35.344, -21.417, -29.774, -35.183,
-                  -28.291, -23.006, -28.98,  -28.309, -35.427, -24.88,  -27.837,
-                  -35.432, -35.105, -22.345, -15.525, -11.389, -15.179, -15.111,
-                  -16.661, -18.447, -17.81,  -24.868, -26.005, -29.258, -39.425};
-        l.turb = {-47.392, -93.101, -26.767, -36.655, -22.777, -36.078, -34.696,
-                  -28.377, -22.983, -27.099, -26.356, -34.104, -25.036, -28.048,
-                  -35.238, -34.69,  -21.669, -15.968, -12.161, -13.689, -12.374,
-                  -20.332, -21.871, -21.835, -32.003, -28.232, -36.597, -46.482};
-        l.bloomMs = {4.0,   4.0,   4.0,   4.0,   4.0,    4.0,   4.0,   4.0,    4.0,   4.0,
-                     11.36, 4.0,   4.0,   7.2,   73.348, 140.0, 140.0, 101.33, 140.0, 140.0,
-                     140.0, 140.0, 140.0, 140.0, 4.0,    4.0,   4.0,   4.0};
-        l.beta = {0.0,  0.0,  0.0,  0.0,   0.0,  0.0, 0.0, 0.0,  0.0, 0.0, 0.92, 0.0, 0.0, 0.35893,
-                  0.92, 0.92, 0.92, 0.563, 0.92, 0.9, 0.9, 0.92, 0.9, 0.9, 0.0,  0.0, 0.0, 0.0};
+        setStrike(l, 29, 2);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-120.0,  -120.0,  -120.0,  -120.0, -120.0,  -120.0,  -120.0,
+                  -34.147, -120.0,  -33.539, -120.0, -34.975, -120.0,  -47.539,
+                  -120.0,  -120.0,  -120.0,  -120.0, -120.0,  -28.997, -31.14,
+                  -39.295, -38.584, -32.693, -120.0, -30.184, -32.51,  -45.846};
+        l.slow = {-53.806, -50.286, -35.093, -29.665, -26.16,  -32.424, -26.625,
+                  -31.75,  -29.579, -37.246, -31.063, -37.798, -28.802, -32.997,
+                  -31.945, -30.567, -23.537, -18.848, -18.769, -21.256, -21.57,
+                  -24.817, -24.397, -22.822, -36.556, -38.764, -35.055, -42.055};
+        l.turb = {-61.426, -56.418, -43.318, -38.319, -33.121, -35.122, -27.11,
+                  -32.695, -30.599, -35.331, -28.187, -35.399, -27.728, -33.53,
+                  -30.153, -30.609, -23.368, -20.905, -20.095, -20.549, -20.163,
+                  -22.99,  -19.18,  -19.277, -31.305, -33.563, -29.433, -36.089};
+        l.bloomMs = {4.0,   4.0,  21.42, 4.0,   4.0,  4.0,  4.0,   21.42, 4.0,  44.1,
+                     21.42, 4.0,  21.42, 21.42, 84.0, 44.1, 151.2, 44.1,  84.0, 84.0,
+                     151.2, 84.0, 151.2, 151.2, 4.0,  4.0,  4.0,   4.0};
+        l.beta = {0.0, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.9, 0.0, 0.9, 0.9, 0.0, 0.9, 0.9,
+                  0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {12.0, 12.0,  12.0, 12.0,   12.0, 12.0,   12.0, 14.0, 12.0, 14.0,
+                    12.0, 42.93, 12.0, 14.0,   12.0, 12.0,   12.0, 12.0, 12.0, 14.0,
+                    14.0, 14.0,  14.0, 14.888, 12.0, 17.366, 14.0, 14.0};
+        l.slowMs = {287.49, 336.83, 1043.2, 856.79, 776.23, 1072.3, 513.9,  701.37, 1194.7, 1163.0,
+                    1111.5, 870.15, 1371.3, 1516.8, 1671.4, 1865.5, 989.77, 964.12, 784.9,  830.41,
+                    729.47, 744.4,  572.17, 520.76, 858.96, 760.21, 270.37, 203.62};
+        l.turbMs = {158.12, 185.26, 573.76, 471.23, 426.93, 589.76, 282.64, 385.75, 657.1,  550.26,
+                    429.45, 364.36, 604.01, 693.46, 631.3,  728.77, 429.54, 482.77, 431.69, 428.74,
+                    397.5,  371.43, 243.87, 259.23, 367.89, 371.85, 131.61, 108.64};
+        l.ild = {-1.5738, -1.1857, -3.8941, -3.4721, -2.8983, -5.4115, -6.3553,
+                 -1.4786, -3.0796, -8.1857, -1.1857, -3.3554, -1.5152, -7.8547,
+                 -1.1857, -4.2838, -4.3651, -7.8764, -2.4739, -5.1811, -6.4303,
+                 -6.4046, -4.9773, -3.3473, -4.1851, -5.374,  -3.9723, -3.8786};
     }
 }
 
 void fittedPiece10(Kit& k) {
     Model& m = k.model[10];
-    setPiece(m, 5, 28, 240.0, -19.674, 0.0, 1.5, 0.0, 3.0, 66.729, -40.0);
-    setPart(m, 0, 11.386, -0.77042, 0.62999, 55.667);
-    setPart(m, 1, 7.404, -3.3818, -0.49728, 59.333);
-    setPart(m, 2, -1.4911, 0.19243, 0.43738, 168.67);
-    setTip(m, 6954.6, 1.2321, 1.0308);
-    setMode(m, 0, 150.04, 53.068, 5.0156, 0.0, 0.85943, 0.0, 0.0);
-    setMode(m, 1, 165.54, 1881.8, -3.4368, 0.0, 0.73259, 0.0, 0.0);
-    setMode(m, 2, 196.43, 2427.4, -2.2278, 0.0, 0.6845, 0.0, 0.0);
-    setMode(m, 3, 273.59, 1238.1, -0.38017, 0.0, 0.6845, 0.0, 0.0);
-    setMode(m, 4, 452.49, 976.5, 5.2902, 0.0, 0.6845, 0.0, 0.0);
-    setTurn(m, 0, -1.3093);
-    setTurn(m, 1, -0.97592);
-    setTurn(m, 2, -3.1292);
-    setTurn(m, 3, -2.2511);
-    setTurn(m, 4, 2.7739);
-    setRise(m, 2, 120.0);
-    setBand(m, 0, 0, 152.97, 5.5, 3.3223, 697.07);
-    setBand(m, 1, 0, 182.63, 5.6111, 10.5, 645.41);
-    setBand(m, 2, 0, 218.04, 5.7222, 14.0, 545.78);
-    setBand(m, 3, 0, 260.31, 5.8333, 10.5, 1403.7);
-    setBand(m, 4, 0, 310.78, 5.9444, 3.0, 386.06);
-    setBand(m, 5, 0, 371.03, 6.0556, 12.0, 849.66);
-    setBand(m, 6, 0, 442.97, 6.1667, 12.0, 673.16);
-    setBand(m, 7, 0, 528.85, 6.2778, 28.0, 792.8);
-    setBand(m, 8, 0, 631.39, 6.3889, 28.0, 661.13);
-    setBand(m, 9, 1, 753.8, 6.5, 28.0, 568.19);
-    setBand(m, 10, 1, 899.95, 6.6111, 12.0, 843.58);
-    setBand(m, 11, 1, 1074.4, 6.7222, 28.0, 717.79);
-    setBand(m, 12, 1, 1282.7, 6.8333, 28.0, 971.69);
-    setBand(m, 13, 1, 1531.4, 6.9444, 12.0, 763.24);
-    setBand(m, 14, 1, 1828.4, 7.0556, 12.0, 939.46);
-    setBand(m, 15, 1, 2182.8, 7.1667, 24.419, 1257.6);
-    setBand(m, 16, 1, 2606.0, 7.2778, 12.0, 964.55);
-    setBand(m, 17, 1, 3111.3, 7.3889, 12.0, 802.46);
-    setBand(m, 18, 1, 3714.5, 7.5, 12.0, 735.47);
-    setBand(m, 19, 1, 4434.7, 7.6111, 12.0, 679.56);
-    setBand(m, 20, 2, 5294.5, 7.7222, 12.0, 681.0);
-    setBand(m, 21, 2, 6321.0, 7.8333, 10.344, 613.0);
-    setBand(m, 22, 2, 7546.5, 7.9444, 13.488, 643.06);
-    setBand(m, 23, 2, 9009.6, 8.0556, 28.0, 634.43);
-    setBand(m, 24, 2, 10756.0, 8.1667, 12.0, 422.67);
-    setBand(m, 25, 2, 12842.0, 8.2778, 8.0131, 499.13);
-    setBand(m, 26, 2, 15332.0, 8.3889, 3.0, 270.37);
-    setBand(m, 27, 2, 18304.0, 8.5, 6.7561, 203.62);
-    setSheet(m, 1400, 3.6, 0.26, 111);
-    setSheetBand(m, 0, 262.25, 0.13354);
-    setSheetBand(m, 1, 237.06, -2.8391);
-    setSheetBand(m, 2, 176.12, -0.6636);
-    setSheetBand(m, 3, 543.94, 2.9568);
-    setSheetBand(m, 4, 153.48, 3.5);
-    setSheetBand(m, 5, 393.75, 3.5);
-    setSheetBand(m, 6, 321.3, 3.5);
-    setSheetBand(m, 7, 389.02, 0.87678);
-    setSheetBand(m, 8, 318.9, -3.5);
-    setSheetBand(m, 9, 312.5, -3.5);
-    setSheetBand(m, 10, 432.4, 2.1636);
-    setSheetBand(m, 11, 328.11, -3.4636);
-    setSheetBand(m, 12, 403.79, -2.1295);
-    setSheetBand(m, 13, 328.66, -3.5);
-    setSheetBand(m, 14, 443.78, 2.8584);
-    setSheetBand(m, 15, 614.33, -1.8958);
-    setSheetBand(m, 16, 401.06, -1.7616);
-    setSheetBand(m, 17, 415.28, 1.0361);
-    setSheetBand(m, 18, 404.51, -2.0134);
-    setSheetBand(m, 19, 347.76, -0.0061409);
-    setSheetBand(m, 20, 366.09, -0.45772);
-    setSheetBand(m, 21, 315.41, 1.5291);
-    setSheetBand(m, 22, 331.15, -0.026064);
-    setSheetBand(m, 23, 326.6, 0.18456);
-    setSheetBand(m, 24, 229.37, 2.0871);
-    setSheetBand(m, 25, 263.68, -1.0494);
-    setSheetBand(m, 26, 123.49, -1.7273);
-    setSheetBand(m, 27, 94.3, -2.5318);
+    setPiece(m, 0, 28, 0.0, -19.674, 0.0, 0.0, 0.0, 3.0, 66.729, -40.0);
+    setPart(m, 0, 0.0, 0.0, 0.0, 55.667);
+    setPart(m, 1, 0.0, 0.0, 0.0, 59.333);
+    setPart(m, 2, 0.0, 0.0, 0.0, 168.67);
+    setBand(m, 0, 0, 152.97, 4.0, 3.3223, 697.07);
+    setBand(m, 1, 0, 182.63, 4.0, 10.5, 645.41);
+    setBand(m, 2, 0, 218.04, 4.0, 14.0, 545.78);
+    setBand(m, 3, 0, 260.31, 4.0, 10.5, 1403.7);
+    setBand(m, 4, 0, 310.78, 4.0, 3.0, 386.06);
+    setBand(m, 5, 0, 371.03, 4.0, 12.0, 849.66);
+    setBand(m, 6, 0, 442.97, 4.0, 12.0, 673.16);
+    setBand(m, 7, 0, 528.85, 4.0, 28.0, 792.8);
+    setBand(m, 8, 0, 631.39, 4.0, 28.0, 661.13);
+    setBand(m, 9, 1, 753.8, 4.0, 28.0, 568.19);
+    setBand(m, 10, 1, 899.95, 4.0, 12.0, 843.58);
+    setBand(m, 11, 1, 1074.4, 4.0, 28.0, 717.79);
+    setBand(m, 12, 1, 1282.7, 4.0, 28.0, 971.69);
+    setBand(m, 13, 1, 1531.4, 4.0, 12.0, 763.24);
+    setBand(m, 14, 1, 1828.4, 4.0, 12.0, 939.46);
+    setBand(m, 15, 1, 2182.8, 4.0, 24.419, 1257.6);
+    setBand(m, 16, 1, 2606.0, 4.0, 12.0, 964.55);
+    setBand(m, 17, 1, 3111.3, 4.0, 12.0, 802.46);
+    setBand(m, 18, 1, 3714.5, 4.0, 12.0, 735.47);
+    setBand(m, 19, 1, 4434.7, 4.0, 12.0, 679.56);
+    setBand(m, 20, 2, 5294.5, 4.0, 12.0, 681.0);
+    setBand(m, 21, 2, 6321.0, 4.0, 10.344, 613.0);
+    setBand(m, 22, 2, 7546.5, 4.0, 13.488, 643.06);
+    setBand(m, 23, 2, 9009.6, 4.0, 28.0, 634.43);
+    setBand(m, 24, 2, 10756.0, 4.0, 12.0, 422.67);
+    setBand(m, 25, 2, 12842.0, 4.0, 8.0131, 499.13);
+    setBand(m, 26, 2, 15332.0, 4.0, 3.0, 270.37);
+    setBand(m, 27, 2, 18304.0, 4.0, 6.7561, 203.62);
+    setSheet(m, 1400, 0.26, 111);
+    setDraw(m, 0, 1400, 3.8);
+    setDraw(m, 1, 1400, 3.6);
 }
 
 void fittedStroke27(Kit& k) {
@@ -3832,187 +3216,123 @@ void fittedStroke27(Kit& k) {
     setRecipe(r, 10, 2, 0, 0.95);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 30.0, -8.2879, -19.0, 0.17006, 0.0, 40.0, 9.1693, 73.104);
+        setLayer(l, 30.0, 0.045228, -19.0, 0.17006, 0.0, 40.0, 0.0, 73.104);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 1, 0.56622);
-        setDecay(l, 2, 2.2896);
-        setDecay(l, 3, 0.55);
-        setDecay(l, 4, 2.3109);
-        setDecay(l, 5, 0.78438);
-        setDecay(l, 6, 0.69261);
-        setDecay(l, 7, 0.68679);
-        setDecay(l, 8, 1.632);
-        setDecay(l, 9, 1.3303);
-        setDecay(l, 10, 1.3642);
-        setDecay(l, 11, 1.2649);
-        setDecay(l, 12, 1.6807);
-        setDecay(l, 13, 1.1392);
-        setDecay(l, 14, 1.5699);
-        setDecay(l, 15, 0.93267);
-        setDecay(l, 16, 1.1894);
-        setDecay(l, 17, 1.362);
-        setDecay(l, 18, 1.3042);
-        setDecay(l, 19, 1.5381);
-        setDecay(l, 20, 1.6369);
-        setDecay(l, 21, 1.1944);
-        setDecay(l, 22, 1.117);
-        setDecay(l, 23, 0.81765);
-        setDecay(l, 24, 0.84934);
-        setDecay(l, 25, 0.48309);
-        setDecay(l, 26, 0.68315);
-        setDecay(l, 27, 0.33046);
-        l.mode = {-43.232, -43.629, -52.422, -25.887, -5.7798, -120.0, -120.0,
-                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0, -120.0};
-        l.fast = {-63.538, -38.849, -38.66,  -82.278, -31.929, -120.0,  -120.0,
-                  -120.0,  -19.99,  -56.427, -120.0,  -120.0,  -25.433, -120.0,
-                  -120.0,  -101.84, -120.0,  -32.923, -94.491, -31.238, -29.769,
-                  -32.247, -120.0,  -21.936, -57.518, -83.65,  -13.491, -20.376};
-        l.slow = {-39.695, -44.019, -63.809, -33.085, -46.703, -15.396, -34.397,
-                  -20.427, -27.781, -31.585, -31.085, -37.278, -30.016, -34.497,
-                  -26.17,  -25.641, -19.089, -22.024, -25.02,  -21.505, -25.464,
-                  -25.78,  -23.596, -23.384, -22.821, -27.968, -27.458, -38.251};
-        l.turb = {-51.899, -55.888, -76.148, -46.812, -52.756, -18.654, -35.853,
-                  -21.748, -30.066, -29.975, -28.585, -35.691, -30.341, -35.468,
-                  -30.051, -25.319, -25.223, -28.205, -25.798, -20.649, -25.161,
-                  -25.16,  -23.785, -21.435, -21.123, -25.978, -28.064, -36.148};
-        l.bloomMs = {4.0,   4.0,    4.0,    4.0,    4.0,    4.0,   4.0,   11.36, 4.0,   11.36,
-                     11.36, 44.819, 38.428, 44.819, 20.121, 140.0, 140.0, 140.0, 140.0, 140.0,
-                     4.0,   4.0,    4.0,    4.0,    4.0,    4.0,   4.0,   4.0};
-        l.beta = {0.0,     0.0,  0.0, 0.0,  0.0,  0.0,  0.0,     0.92,     0.0, 0.39496,
-                  0.64292, 0.92, 0.9, 0.92, 0.92, 0.92, 0.42876, 0.094268, 0.9, 0.3,
-                  0.0,     0.0,  0.0, 0.0,  0.0,  0.0,  0.0,     0.0};
+        setStrike(l, 30, 0);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-44.843, -45.334, -40.02,  -120.0,  -120.0,  -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -39.536, -57.465, -35.686, -45.449,
+                  -38.099, -43.619, -32.734, -31.836, -35.465, -120.0,  -32.575,
+                  -120.0,  -25.982, -28.528, -31.422, -120.0,  -28.51,  -28.91};
+        l.slow = {-51.59,  -55.904, -58.131, -39.749, -42.964, -29.399, -24.11,
+                  -27.495, -33.138, -37.737, -40.015, -45.686, -43.366, -46.594,
+                  -30.511, -32.66,  -25.254, -26.402, -30.696, -28.709, -31.258,
+                  -34.713, -32.405, -32.937, -31.522, -34.933, -35.717, -45.703};
+        l.turb = {-63.459, -67.773, -70.0,   -53.61,  -55.806, -34.086, -25.8,
+                  -28.855, -34.586, -36.411, -37.792, -43.113, -41.563, -46.044,
+                  -33.801, -31.98,  -32.112, -33.934, -31.121, -27.985, -30.651,
+                  -31.755, -31.743, -30.168, -30.882, -33.24,  -36.09,  -43.848};
+        l.bloomMs = {4.0,  4.0,   4.0,   4.0, 4.0,  21.42, 21.42, 21.42, 4.0,   4.0,
+                     44.1, 21.42, 44.1,  4.0, 84.0, 84.0,  84.0,  84.0,  151.2, 4.0,
+                     44.1, 4.0,   21.42, 4.0, 4.0,  4.0,   4.0,   4.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.9, 0.9, 0.0, 0.0, 0.9, 0.9, 0.9, 0.0,
+                  0.9, 0.9, 0.9, 0.9, 0.9, 0.0, 0.9, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {14.0, 23.301, 14.0,   12.0, 12.0, 12.0,   12.0,   12.0,  12.0,   12.0,
+                    14.0, 14.0,   14.0,   14.0, 14.0, 34.749, 45.0,   45.0,  39.054, 12.0,
+                    14.0, 12.0,   8.9162, 14.0, 14.0, 12.0,   15.515, 10.243};
+        l.slowMs = {229.96, 302.49, 711.98, 1215.5, 619.57, 1059.9, 983.53, 663.12, 774.27, 737.11,
+                    955.83, 753.95, 2127.2, 1128.1, 965.32, 1183.5, 1080.4, 906.26, 1017.0, 1098.5,
+                    1005.7, 917.72, 952.82, 772.12, 436.47, 249.39, 181.3,  67.675};
+        l.turbMs = {82.847, 117.56, 236.65, 543.93, 288.33, 498.4,  455.13, 341.31, 402.2,  391.72,
+                    515.7,  300.74, 671.84, 477.4,  495.34, 534.36, 508.93, 481.86, 477.06, 550.04,
+                    476.48, 417.03, 498.98, 364.95, 240.06, 137.16, 99.712, 37.221};
+        l.ild = {-0.77195, 6.2281,  4.806,    -0.77195, -0.77195, -0.77195, -0.77195,
+                 -0.17052, 0.46288, -0.77195, -0.3718,  4.0441,   0.18568,  5.0872,
+                 -0.77195, 1.9432,  3.8217,   0.34719,  3.9884,   -0.47848, -0.77195,
+                 1.4961,   1.0096,  -0.57438, -0.53043, 1.4499,   0.2832,   2.9475};
     }
     {
         Layer& l = r.layer[1];
-        setLayer(l, 94.0, -8.0981, -12.0, 0.17006, 0.0, 40.0, 1.7605, 116.08);
+        setLayer(l, 94.0, -0.42832, -12.0, 0.17006, 0.0, 40.0, 0.0, 116.08);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 0, 0.55);
-        setDecay(l, 3, 0.27867);
-        setDecay(l, 4, 1.35);
-        setDecay(l, 5, 0.86197);
-        setDecay(l, 6, 1.1296);
-        setDecay(l, 7, 0.73711);
-        setDecay(l, 8, 1.2609);
-        setDecay(l, 9, 1.1);
-        setDecay(l, 10, 0.97832);
-        setDecay(l, 11, 0.88666);
-        setDecay(l, 12, 1.0727);
-        setDecay(l, 13, 0.91614);
-        setDecay(l, 14, 0.93183);
-        setDecay(l, 15, 0.95916);
-        setDecay(l, 16, 1.0446);
-        setDecay(l, 17, 0.71296);
-        setDecay(l, 18, 0.96824);
-        setDecay(l, 19, 0.76149);
-        setDecay(l, 20, 0.79989);
-        setDecay(l, 21, 0.9464);
-        setDecay(l, 22, 1.0903);
-        setDecay(l, 23, 0.98786);
-        setDecay(l, 24, 1.042);
-        setDecay(l, 25, 1.3112);
-        l.mode = {-38.521, -43.063, -63.863, -33.884, -120.0, -120.0, -120.0,
-                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0, -120.0, -120.0};
-        l.fast = {-103.8,  -106.0,  -99.384, -91.616, -91.093, -120.0,  -120.0,
-                  -19.549, -12.733, -14.683, -120.0,  -114.01, -98.177, -120.0,
-                  -120.0,  -109.29, -120.0,  -120.0,  -120.0,  -120.0,  -120.0,
-                  -32.519, -28.067, -22.281, -21.587, -28.2,   -17.09,  -23.604};
-        l.slow = {-54.812, -52.582, -56.09,  -35.498, -45.314, -24.621, -16.244,
-                  -27.933, -30.835, -36.535, -35.71,  -40.482, -34.688, -38.158,
-                  -28.008, -30.477, -22.342, -18.616, -21.329, -13.421, -17.159,
-                  -20.664, -20.878, -21.482, -19.236, -32.09,  -29.1,   -43.295};
-        l.turb = {-67.017, -64.451, -67.959, -47.892, -52.122, -25.126, -17.269,
-                  -26.421, -32.757, -33.909, -31.263, -35.406, -30.726, -34.807,
-                  -27.258, -29.49,  -23.121, -23.13,  -22.518, -11.412, -15.076,
-                  -17.445, -19.491, -17.383, -18.455, -29.879, -35.995, -38.758};
-        l.bloomMs = {4.0,   4.0,   4.0,   4.0,    4.0,   4.0,    4.0,   4.0,   4.0,    4.0,
-                     11.36, 11.36, 11.36, 11.36,  11.36, 72.194, 11.36, 140.0, 52.186, 140.0,
-                     140.0, 140.0, 140.0, 101.33, 140.0, 4.0,    4.0,   4.0};
-        l.beta = {0.0,  0.0,     0.0,  0.0,  0.0,  0.0,  0.0,  0.0,     0.0,  0.0,
-                  0.92, 0.92,    0.92, 0.92, 0.92, 0.92, 0.92, 0.84219, 0.92, 0.789,
-                  0.92, 0.84182, 0.7,  0.9,  0.9,  0.0,  0.0,  0.0};
+        setStrike(l, 31, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-52.586, -120.0,  -44.844, -37.857, -37.59,  -120.0, -120.0,
+                  -120.0,  -34.403, -31.605, -120.0,  -38.899, -120.0, -120.0,
+                  -120.0,  -39.443, -46.177, -120.0,  -120.0,  -120.0, -39.507,
+                  -120.0,  -38.081, -31.25,  -33.829, -120.0,  -120.0, -39.316};
+        l.slow = {-58.171, -54.621, -60.708, -46.857, -42.032, -30.822, -26.164,
+                  -32.097, -36.862, -40.808, -43.693, -47.161, -41.418, -42.835,
+                  -36.379, -35.896, -28.41,  -29.795, -28.301, -24.308, -25.796,
+                  -26.798, -27.186, -27.511, -25.082, -35.577, -36.353, -44.958};
+        l.turb = {-71.192, -66.49,  -72.577, -56.39,  -45.776, -33.568, -25.825,
+                  -32.198, -36.507, -39.867, -38.265, -41.208, -36.745, -38.579,
+                  -35.876, -34.677, -31.416, -30.295, -32.866, -22.139, -25.255,
+                  -25.476, -23.709, -23.576, -22.662, -30.583, -29.529, -39.126};
+        l.bloomMs = {21.42, 4.0,  4.0,  4.0,   4.0,   4.0,  4.0,  4.0,  4.0,   4.0,
+                     4.0,   4.0,  4.0,  4.0,   4.0,   84.0, 44.1, 44.1, 21.42, 44.1,
+                     84.0,  44.1, 84.0, 151.2, 151.2, 4.0,  4.0,  4.0};
+        l.beta = {0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                  0.0, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.0, 0.0, 0.0};
+        l.fastMs = {14.0, 12.0, 14.0, 14.0, 14.0, 12.0, 12.0, 12.0, 14.0, 45.0,
+                    12.0, 14.0, 12.0, 12.0, 12.0, 14.0, 14.0, 12.0, 12.0, 12.0,
+                    14.0, 12.0, 14.0, 14.0, 45.0, 12.0, 12.0, 14.0};
+        l.slowMs = {1041.7, 196.33, 494.61, 898.38, 321.91, 589.18, 673.81, 590.96, 618.01, 636.41,
+                    943.16, 742.22, 666.34, 291.59, 1081.5, 858.33, 827.12, 819.17, 794.33, 717.45,
+                    648.39, 602.64, 643.39, 564.57, 414.87, 412.48, 270.37, 203.62};
+        l.turbMs = {338.98, 72.44,  148.38, 297.36, 146.16, 306.01, 320.3,  296.94, 294.35, 350.03,
+                    464.87, 348.44, 304.97, 133.28, 524.24, 428.42, 396.94, 337.12, 436.88, 358.97,
+                    356.62, 331.45, 326.38, 295.22, 228.18, 226.86, 115.36, 89.629};
+        l.ild = {-0.77195, 0.68186,  2.643,    -0.77195, -0.77195, -0.77195,  -0.77195,
+                 2.1613,   6.1573,   4.4138,   -0.10177, 6.075,    3.5357,    3.4278,
+                 -0.77195, 1.2324,   2.3063,   -0.77195, 1.0159,   0.0085828, -0.54578,
+                 -0.77195, -0.58688, -0.36434, -0.77195, 0.046097, 1.5159,    0.67154};
     }
 }
 
 void fittedPiece11(Kit& k) {
     Model& m = k.model[11];
-    setPiece(m, 6, 28, 0.0, 2.0, -0.15, 0.25, 0.0, 3.0, 93.875, -40.0);
-    setPart(m, 0, 1.5, 1.5, 0.25, 18.333);
-    setPart(m, 1, 0.0, -0.5, 0.15, 47.0);
-    setPart(m, 2, -0.5, -0.5, 0.05, 96.0);
-    setTip(m, 5946.3, 1.0666, 5.543);
-    setMode(m, 0, 150.82, 1098.6, 5.0156, 0.0, 1.9381, 0.0, 0.0);
-    setMode(m, 1, 252.36, 1912.5, -3.4368, 0.0, 0.70981, 0.0, 0.0);
-    setMode(m, 2, 342.85, 655.32, -2.2278, 0.0, 1.3088, 0.0, 0.0);
-    setMode(m, 3, 782.19, 1128.3, -0.38017, 0.0, 0.9402, 0.0, 0.0);
-    setMode(m, 4, 844.15, 835.41, 5.2902, 0.0, 0.6302, 0.0, 0.0);
-    setMode(m, 5, 916.93, 833.42, -5.1987, 0.0, 0.78897, 0.0, 0.0);
-    setTurn(m, 0, 1.5932);
-    setTurn(m, 1, -2.6164);
-    setTurn(m, 2, -1.954);
-    setTurn(m, 3, 3.0672);
-    setTurn(m, 4, -1.4274);
-    setTurn(m, 5, -1.4432);
-    setBand(m, 0, 0, 152.97, 5.5, 3.5016, 1468.9);
-    setBand(m, 1, 0, 182.63, 5.6111, 3.0, 492.96);
-    setBand(m, 2, 0, 218.04, 5.7222, 9.1, 315.76);
-    setBand(m, 3, 0, 260.31, 5.8333, 14.0, 590.94);
-    setBand(m, 4, 0, 310.78, 5.9444, 12.0, 674.85);
-    setBand(m, 5, 0, 371.03, 6.0556, 12.0, 598.11);
-    setBand(m, 6, 0, 442.97, 6.1667, 12.0, 506.24);
-    setBand(m, 7, 0, 528.85, 6.2778, 28.0, 725.98);
-    setBand(m, 8, 0, 631.39, 6.3889, 12.0, 654.29);
-    setBand(m, 9, 1, 753.8, 6.5, 8.8173, 1022.5);
-    setBand(m, 10, 1, 899.95, 6.6111, 12.0, 902.07);
-    setBand(m, 11, 1, 1074.4, 6.7222, 12.0, 1137.1);
-    setBand(m, 12, 1, 1282.7, 6.8333, 12.0, 804.81);
-    setBand(m, 13, 1, 1531.4, 6.9444, 12.0, 1045.7);
-    setBand(m, 14, 1, 1828.4, 7.0556, 12.0, 1007.8);
-    setBand(m, 15, 1, 2182.8, 7.1667, 28.0, 882.49);
-    setBand(m, 16, 1, 2606.0, 7.2778, 4.9779, 1197.4);
-    setBand(m, 17, 1, 3111.3, 7.3889, 9.9008, 798.12);
-    setBand(m, 18, 1, 3714.5, 7.5, 15.307, 735.95);
-    setBand(m, 19, 1, 4434.7, 7.6111, 15.002, 788.91);
-    setBand(m, 20, 2, 5294.5, 7.7222, 16.001, 800.84);
-    setBand(m, 21, 2, 6321.0, 7.8333, 28.0, 638.72);
-    setBand(m, 22, 2, 7546.5, 7.9444, 10.335, 664.57);
-    setBand(m, 23, 2, 9009.6, 8.0556, 15.442, 556.49);
-    setBand(m, 24, 2, 10756.0, 8.1667, 8.1105, 703.63);
-    setBand(m, 25, 2, 12842.0, 8.2778, 10.784, 551.87);
-    setBand(m, 26, 2, 15332.0, 8.3889, 3.1162, 270.37);
-    setBand(m, 27, 2, 18304.0, 8.5, 11.081, 203.62);
-    setSheet(m, 1400, 3.6, 0.26, 112);
-    setSheetBand(m, 0, 706.35, -3.5);
-    setSheetBand(m, 1, 257.53, -3.5);
-    setSheetBand(m, 2, 173.67, -3.5);
-    setSheetBand(m, 3, 324.19, -3.5);
-    setSheetBand(m, 4, 351.43, -3.4316);
-    setSheetBand(m, 5, 309.25, 2.0622);
-    setSheetBand(m, 6, 267.59, -3.5);
-    setSheetBand(m, 7, 394.47, -3.5);
-    setSheetBand(m, 8, 355.35, -1.4574);
-    setSheetBand(m, 9, 489.32, 0.3892);
-    setSheetBand(m, 10, 415.22, -1.0285);
-    setSheetBand(m, 11, 505.93, -1.7216);
-    setSheetBand(m, 12, 366.54, -2.8055);
-    setSheetBand(m, 13, 485.46, -1.3059);
-    setSheetBand(m, 14, 479.64, 2.5867);
-    setSheetBand(m, 15, 402.44, 1.4687);
-    setSheetBand(m, 16, 510.58, 0.2823);
-    setSheetBand(m, 17, 377.61, 0.3561);
-    setSheetBand(m, 18, 383.77, -0.28736);
-    setSheetBand(m, 19, 353.86, 0.5754);
-    setSheetBand(m, 20, 344.74, 0.064837);
-    setSheetBand(m, 21, 315.73, -1.5809);
-    setSheetBand(m, 22, 301.83, -0.050206);
-    setSheetBand(m, 23, 268.04, -0.49742);
-    setSheetBand(m, 24, 325.03, 1.0289);
-    setSheetBand(m, 25, 263.51, 1.7205);
-    setSheetBand(m, 26, 135.28, 0.87058);
-    setSheetBand(m, 27, 111.99, 1.8841);
+    setPiece(m, 0, 28, 0.0, 2.0, 0.0, 0.0, 0.0, 3.0, 93.875, -40.0);
+    setPart(m, 0, 0.0, 0.0, 0.0, 18.333);
+    setPart(m, 1, 0.0, 0.0, 0.0, 47.0);
+    setPart(m, 2, 0.0, 0.0, 0.0, 96.0);
+    setBand(m, 0, 0, 152.97, 4.0, 3.5016, 1468.9);
+    setBand(m, 1, 0, 182.63, 4.0, 3.0, 492.96);
+    setBand(m, 2, 0, 218.04, 4.0, 9.1, 315.76);
+    setBand(m, 3, 0, 260.31, 4.0, 14.0, 590.94);
+    setBand(m, 4, 0, 310.78, 4.0, 12.0, 674.85);
+    setBand(m, 5, 0, 371.03, 4.0, 12.0, 598.11);
+    setBand(m, 6, 0, 442.97, 4.0, 12.0, 506.24);
+    setBand(m, 7, 0, 528.85, 4.0, 28.0, 725.98);
+    setBand(m, 8, 0, 631.39, 4.0, 12.0, 654.29);
+    setBand(m, 9, 1, 753.8, 4.0, 8.8173, 1022.5);
+    setBand(m, 10, 1, 899.95, 4.0, 12.0, 902.07);
+    setBand(m, 11, 1, 1074.4, 4.0, 12.0, 1137.1);
+    setBand(m, 12, 1, 1282.7, 4.0, 12.0, 804.81);
+    setBand(m, 13, 1, 1531.4, 4.0, 12.0, 1045.7);
+    setBand(m, 14, 1, 1828.4, 4.0, 12.0, 1007.8);
+    setBand(m, 15, 1, 2182.8, 4.0, 28.0, 882.49);
+    setBand(m, 16, 1, 2606.0, 4.0, 4.9779, 1197.4);
+    setBand(m, 17, 1, 3111.3, 4.0, 9.9008, 798.12);
+    setBand(m, 18, 1, 3714.5, 4.0, 15.307, 735.95);
+    setBand(m, 19, 1, 4434.7, 4.0, 15.002, 788.91);
+    setBand(m, 20, 2, 5294.5, 4.0, 16.001, 800.84);
+    setBand(m, 21, 2, 6321.0, 4.0, 28.0, 638.72);
+    setBand(m, 22, 2, 7546.5, 4.0, 10.335, 664.57);
+    setBand(m, 23, 2, 9009.6, 4.0, 15.442, 556.49);
+    setBand(m, 24, 2, 10756.0, 4.0, 8.1105, 703.63);
+    setBand(m, 25, 2, 12842.0, 4.0, 10.784, 551.87);
+    setBand(m, 26, 2, 15332.0, 4.0, 3.1162, 270.37);
+    setBand(m, 27, 2, 18304.0, 4.0, 11.081, 203.62);
+    setSheet(m, 1400, 0.26, 112);
+    setDraw(m, 0, 1400, 3.8);
+    setDraw(m, 1, 1400, 3.6);
 }
 
 void fittedStroke28(Kit& k) {
@@ -4020,185 +3340,122 @@ void fittedStroke28(Kit& k) {
     setRecipe(r, 11, 2, 0, 0.95);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 30.0, -2.9068, -18.0, 0.35, 0.0, 40.0, 45.506, 16.722);
+        setLayer(l, 30.0, -0.44907, -18.0, 0.35, 0.0, 40.0, 0.0, 16.722);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 0, 0.25);
-        setDecay(l, 1, 1.1304);
-        setDecay(l, 2, 2.4168);
-        setDecay(l, 3, 1.0298);
-        setDecay(l, 4, 1.0252);
-        setDecay(l, 5, 1.0459);
-        setDecay(l, 6, 1.8329);
-        setDecay(l, 7, 1.2692);
-        setDecay(l, 8, 1.3679);
-        setDecay(l, 9, 0.83257);
-        setDecay(l, 10, 1.5341);
-        setDecay(l, 11, 0.89511);
-        setDecay(l, 12, 1.5634);
-        setDecay(l, 13, 1.413);
-        setDecay(l, 14, 1.9344);
-        setDecay(l, 15, 1.1456);
-        setDecay(l, 16, 3.0014);
-        setDecay(l, 17, 1.0268);
-        setDecay(l, 18, 1.6937);
-        setDecay(l, 19, 1.1331);
-        setDecay(l, 20, 1.4284);
-        setDecay(l, 21, 1.1763);
-        setDecay(l, 22, 1.1431);
-        setDecay(l, 23, 0.91614);
-        setDecay(l, 24, 0.5296);
-        setDecay(l, 25, 0.47384);
-        setDecay(l, 26, 0.78484);
-        setDecay(l, 27, 0.29271);
-        l.mode = {-50.879, -30.413, -19.203, -27.853, -36.426, -39.415, -120.0,
-                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
-        l.fast = {-104.89, -70.224, -24.699, -19.574, -22.377, -120.0,  -120.0,
-                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,
-                  -120.0,  -120.0,  -30.74,  -24.802, -32.389, -120.0,  -33.016,
-                  -120.0,  -24.091, -26.74,  -33.327, -42.32,  -16.269, -29.779};
-        l.slow = {-42.897, -60.384, -51.109, -41.304, -25.622, -23.03,  -26.017,
-                  -29.656, -30.31,  -49.307, -38.877, -29.71,  -34.755, -27.947,
-                  -29.943, -27.574, -38.012, -19.284, -28.927, -24.899, -29.771,
-                  -30.237, -29.601, -29.087, -32.511, -33.644, -41.271, -48.018};
-        l.turb = {-49.941, -66.642, -54.755, -42.993, -25.424, -23.362, -27.236,
-                  -30.823, -32.655, -50.968, -35.958, -30.344, -39.755, -32.566,
-                  -35.928, -29.78,  -43.234, -25.648, -34.98,  -26.921, -33.983,
-                  -30.766, -29.75,  -27.648, -29.23,  -32.043, -41.944, -46.58};
-        l.bloomMs = {4.0,    4.0,    4.0,   4.0,    4.0,    4.0,   4.0, 7.2,   11.36, 44.819,
-                     44.819, 27.815, 11.36, 16.768, 16.768, 140.0, 4.0, 140.0, 7.96,  140.0,
-                     4.0,    140.0,  140.0, 4.0,    7.2,    4.0,   4.0, 4.0};
-        l.beta = {0.0,  0.0,     0.0,    0.0,     0.0,     0.0,     0.0, 0.31509, 0.92,    0.92,
-                  0.92, 0.92,    0.92,   0.70638, 0.78221, 0.87987, 0.0, 0.9,     0.84714, 0.57105,
-                  0.0,  0.44208, 0.2473, 0.0,     0.30462, 0.0,     0.0, 0.0};
+        setStrike(l, 32, 0);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-40.061, -31.063, -25.762, -20.148, -21.672, -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -38.761, -50.796, -38.827,
+                  -37.585, -35.778, -47.069, -34.856, -32.695, -120.0,  -120.0,
+                  -33.185, -120.0,  -120.0,  -120.0,  -120.0,  -29.776, -120.0};
+        l.slow = {-55.528, -54.476, -41.403, -37.487, -25.913, -20.307, -26.711,
+                  -29.137, -37.604, -34.445, -39.557, -30.593, -36.13,  -28.782,
+                  -31.581, -33.067, -40.874, -22.705, -30.748, -32.16,  -32.032,
+                  -35.286, -33.653, -32.201, -34.437, -37.758, -42.094, -44.954};
+        l.turb = {-67.537, -59.514, -44.571, -40.874, -27.388, -22.471, -29.177,
+                  -30.955, -41.145, -36.317, -37.309, -32.072, -44.81,  -34.234,
+                  -36.419, -33.183, -41.986, -28.523, -32.795, -32.314, -34.478,
+                  -34.336, -32.926, -30.856, -31.432, -37.637, -42.39,  -36.721};
+        l.bloomMs = {4.0,  4.0,   4.0,  4.0,   4.0,  4.0,  4.0, 4.0,   21.42, 44.1,
+                     84.0, 151.2, 84.0, 151.2, 84.0, 84.0, 4.0, 151.2, 84.0,  4.0,
+                     4.0,  21.42, 4.0,  4.0,   4.0,  4.0,  4.0, 4.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9,
+                  0.9, 0.9, 0.0, 0.9, 0.9, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {14.0, 11.381, 14.0, 14.0, 14.0, 12.0, 12.0,   12.0, 12.0, 12.0,
+                    12.0, 14.0,   14.0, 14.0, 45.0, 14.0, 14.0,   14.0, 14.0, 12.0,
+                    12.0, 45.0,   12.0, 12.0, 12.0, 12.0, 17.679, 12.0};
+        l.slowMs = {4000.0, 501.52, 407.84, 1739.9, 769.17, 623.75, 730.88, 650.56, 1333.0, 1082.7,
+                    1346.7, 912.15, 1100.5, 1003.1, 1592.0, 1554.1, 2902.4, 928.54, 1009.8, 1281.7,
+                    816.69, 787.48, 648.06, 459.75, 307.3,  301.28, 130.95, 39.289};
+        l.turbMs = {1577.7, 240.36, 205.06, 908.58, 409.31, 339.94, 401.98, 357.81, 733.17, 533.55,
+                    586.51, 405.69, 605.29, 474.58, 723.9,  652.17, 1248.2, 348.77, 534.22, 509.83,
+                    426.63, 322.4,  272.77, 197.66, 137.61, 165.7,  72.023, 21.609};
+        l.ild = {3.2271,   3.2271,   1.8513,   3.2271,    2.5506,    -1.2301,  3.1156,
+                 3.2271,   -0.03351, -3.7729,  -1.1888,   0.0072813, -0.26667, -0.24759,
+                 -2.8687,  -2.9869,  -2.013,   -0.042475, 1.2327,    -1.4793,  -0.25308,
+                 0.045268, -1.0809,  -0.37202, -3.7729,   -1.584,    -1.033,   -1.4652};
     }
     {
         Layer& l = r.layer[1];
-        setLayer(l, 94.0, -5.1422, -17.0, 0.35, 0.0, 40.0, 10.253, 54.106);
+        setLayer(l, 94.0, -0.22376, -17.0, 0.35, 0.0, 40.0, 0.0, 54.106);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 0, 0.55);
-        setDecay(l, 2, 1.35);
-        setDecay(l, 3, 0.55);
-        setDecay(l, 4, 0.8488);
-        setDecay(l, 5, 0.55);
-        setDecay(l, 6, 0.91495);
-        setDecay(l, 7, 1.0081);
-        setDecay(l, 8, 0.88553);
-        setDecay(l, 9, 0.82894);
-        setDecay(l, 10, 0.81018);
-        setDecay(l, 11, 1.0318);
-        setDecay(l, 12, 1.0302);
-        setDecay(l, 13, 0.80838);
-        setDecay(l, 14, 0.88553);
-        setDecay(l, 15, 1.0769);
-        setDecay(l, 16, 0.93358);
-        setDecay(l, 17, 0.85093);
-        setDecay(l, 18, 1.0531);
-        setDecay(l, 19, 1.2878);
-        setDecay(l, 20, 1.0225);
-        setDecay(l, 21, 1.059);
-        setDecay(l, 22, 1.3344);
-        setDecay(l, 23, 1.0291);
-        setDecay(l, 24, 1.0565);
-        setDecay(l, 25, 1.0761);
-        l.mode = {-44.684, -33.666, -18.594, -120.0, -33.44, -120.0, -120.0,
-                  -120.0,  -120.0,  -120.0,  -120.0, -120.0, -120.0, -120.0};
-        l.fast = {-116.03, -51.719, -33.071, -40.068, -120.0,  -120.0,  -120.0,
-                  -19.898, -120.0,  -28.05,  -120.0,  -120.0,  -120.0,  -120.0,
-                  -120.0,  -105.72, -44.122, -93.241, -33.449, -29.654, -36.458,
-                  -101.52, -24.338, -27.218, -27.445, -23.258, -13.138, -24.288};
-        l.slow = {-39.317, -74.335, -44.436, -44.803, -25.206, -37.931, -21.536,
-                  -29.163, -28.346, -33.505, -36.691, -32.542, -33.56,  -25.331,
-                  -25.4,   -25.933, -31.908, -14.297, -19.363, -19.843, -20.811,
-                  -20.167, -21.75,  -20.783, -27.489, -35.016, -31.976, -47.418};
-        l.turb = {-48.221, -80.956, -51.213, -44.375, -26.434, -35.968, -19.559,
-                  -27.871, -28.168, -32.305, -31.948, -31.182, -33.947, -27.216,
-                  -28.452, -26.726, -30.388, -16.773, -20.55,  -23.506, -18.959,
-                  -19.897, -25.534, -20.594, -28.701, -30.578, -38.475, -47.323};
-        l.bloomMs = {4.0,   4.0,    4.0,   4.0,    4.0,   4.0,    4.0,    4.0,   11.36,  4.0,
-                     11.36, 11.36,  11.36, 23.798, 11.36, 53.091, 57.539, 140.0, 53.091, 38.428,
-                     140.0, 101.33, 140.0, 140.0,  4.0,   4.0,    4.0,    4.0};
-        l.beta = {0.0,     0.0,  0.0,  0.0,  0.0,  0.0,  0.0, 0.0,     0.81435, 0.0,
-                  0.42182, 0.92, 0.92, 0.92, 0.92, 0.92, 0.5, 0.68916, 0.9,     0.9,
-                  0.76955, 0.9,  0.3,  0.5,  0.0,  0.0,  0.0, 0.0};
+        setStrike(l, 33, 1);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-52.863, -120.0,  -37.85,  -40.389, -120.0,  -120.0,  -120.0,
+                  -120.0,  -120.0,  -35.93,  -120.0,  -36.71,  -120.0,  -120.0,
+                  -51.36,  -38.331, -31.691, -120.0,  -44.623, -30.12,  -29.79,
+                  -33.87,  -120.0,  -120.0,  -120.0,  -43.269, -25.419, -29.395};
+        l.slow = {-52.45,  -42.468, -41.554, -37.395, -33.912, -28.957, -33.105,
+                  -33.227, -35.836, -42.213, -45.183, -38.666, -39.961, -30.237,
+                  -31.992, -27.97,  -35.424, -17.97,  -23.244, -24.815, -25.733,
+                  -24.347, -31.689, -30.538, -32.285, -36.458, -37.851, -42.702};
+        l.turb = {-56.346, -43.446, -40.538, -37.557, -33.305, -27.62,  -31.663,
+                  -32.434, -35.801, -41.548, -40.541, -37.865, -41.406, -31.704,
+                  -34.852, -28.787, -34.479, -20.511, -24.41,  -23.899, -23.261,
+                  -23.63,  -28.737, -25.77,  -28.224, -32.06,  -35.859, -42.364};
+        l.bloomMs = {21.42, 4.0,   4.0, 4.0,  4.0,   4.0,   4.0,  4.0,  4.0,  21.42,
+                     21.42, 84.0,  4.0, 44.1, 21.42, 151.2, 44.1, 84.0, 44.1, 84.0,
+                     151.2, 151.2, 4.0, 4.0,  4.0,   4.0,   4.0,  4.0};
+        l.beta = {0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.9, 0.9, 0.0, 0.9,
+                  0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {14.0,  12.0, 14.0, 14.0, 12.0, 12.0, 12.0,   12.0,  12.0, 14.0,
+                    12.0,  14.0, 12.0, 12.0, 14.0, 14.0, 14.416, 12.0,  14.0, 45.0,
+                    39.37, 14.0, 12.0, 12.0, 12.0, 14.0, 21.888, 22.015};
+        l.slowMs = {1319.7, 54.721, 284.28, 1055.5, 707.57, 674.12, 612.73, 801.2, 686.05, 1496.2,
+                    1167.0, 731.09, 941.57, 903.99, 1106.5, 793.35, 1286.3, 744.2, 829.41, 883.8,
+                    800.08, 592.54, 1106.1, 685.52, 578.97, 363.38, 254.6,  117.17};
+        l.turbMs = {497.73, 26.671, 141.12, 553.82, 384.5,  347.45, 317.53, 433.3,  365.18, 743.18,
+                    496.53, 340.25, 419.27, 390.93, 491.65, 347.55, 550.64, 313.29, 416.04, 354.22,
+                    326.99, 294.13, 464.48, 318.25, 264.25, 178.7,  136.43, 64.441};
+        l.ild = {3.2271,  3.2271,  3.2271,  2.1359,   1.3183,   -2.1369,  3.2271,
+                 3.2271,  1.6172,  3.1555,  1.2659,   0.032383, -3.7729,  2.1323,
+                 -2.5446, -3.5687, 0.84211, -0.13777, 0.71998,  -0.37022, 1.0909,
+                 2.2452,  1.2741,  -0.4098, -1.5761,  -1.734,   0.68197,  -0.39038};
     }
 }
 
 void fittedPiece12(Kit& k) {
     Model& m = k.model[12];
-    setPiece(m, 4, 28, 240.0, 42.507, -0.739, 0.846, 0.0, 3.0, 80.0, -40.0);
-    setPart(m, 0, -4.6311, -6.0185, -0.44325, 28.333);
-    setPart(m, 1, 1.3452, 8.1661, -0.11022, 50.0);
-    setPart(m, 2, 5.839, 4.0032, 0.19881, 143.33);
-    setTip(m, 5878.4, 0.36464, 5.424);
-    setMode(m, 0, 163.39, 789.53, 5.0156, 0.0, 0.96993, 0.0, 0.0);
-    setMode(m, 1, 231.68, 675.33, -3.4368, 0.0, 0.92081, 0.0, 0.0);
-    setMode(m, 2, 260.37, 1063.6, -2.2278, 0.0, 0.96993, 0.0, 0.0);
-    setMode(m, 3, 494.27, 549.58, -0.38017, 0.0, 0.96993, 0.0, 0.0);
-    setTurn(m, 0, 1.0378);
-    setTurn(m, 1, 1.654);
-    setTurn(m, 2, 0.47742);
-    setTurn(m, 3, 2.6205);
-    setBand(m, 0, 0, 152.97, 5.5, 16.5, 923.76);
-    setBand(m, 1, 0, 182.63, 5.6111, 14.0, 278.28);
-    setBand(m, 2, 0, 218.04, 5.7222, 14.0, 501.97);
-    setBand(m, 3, 0, 260.31, 5.8333, 14.0, 1181.9);
-    setBand(m, 4, 0, 310.78, 5.9444, 14.0, 631.6);
-    setBand(m, 5, 0, 371.03, 6.0556, 14.0, 613.75);
-    setBand(m, 6, 0, 442.97, 6.1667, 14.0, 616.42);
-    setBand(m, 7, 0, 528.85, 6.2778, 22.834, 646.9);
-    setBand(m, 8, 0, 631.39, 6.3889, 6.704, 602.04);
-    setBand(m, 9, 1, 753.8, 6.5, 28.0, 739.73);
-    setBand(m, 10, 1, 899.95, 6.6111, 28.0, 703.36);
-    setBand(m, 11, 1, 1074.4, 6.7222, 12.927, 802.29);
-    setBand(m, 12, 1, 1282.7, 6.8333, 10.252, 903.09);
-    setBand(m, 13, 1, 1531.4, 6.9444, 12.0, 699.43);
-    setBand(m, 14, 1, 1828.4, 7.0556, 22.181, 640.08);
-    setBand(m, 15, 1, 2182.8, 7.1667, 12.0, 648.11);
-    setBand(m, 16, 1, 2606.0, 7.2778, 12.0, 684.18);
-    setBand(m, 17, 1, 3111.3, 7.3889, 12.0, 557.67);
-    setBand(m, 18, 1, 3714.5, 7.5, 12.0, 591.61);
-    setBand(m, 19, 1, 4434.7, 7.6111, 12.084, 477.93);
-    setBand(m, 20, 2, 5294.5, 7.7222, 12.0, 454.36);
-    setBand(m, 21, 2, 6321.0, 7.8333, 12.0, 394.29);
-    setBand(m, 22, 2, 7546.5, 7.9444, 12.0, 370.75);
-    setBand(m, 23, 2, 9009.6, 8.0556, 11.434, 371.49);
-    setBand(m, 24, 2, 10756.0, 8.1667, 8.0, 298.34);
-    setBand(m, 25, 2, 12842.0, 8.2778, 8.0, 328.16);
-    setBand(m, 26, 2, 15332.0, 8.3889, 8.419, 270.37);
-    setBand(m, 27, 2, 18304.0, 8.5, 6.5274, 203.62);
-    setSheet(m, 1400, 3.6, 0.26, 113);
-    setSheetBand(m, 0, 411.45, -1.3455);
-    setSheetBand(m, 1, 127.83, 2.3583);
-    setSheetBand(m, 2, 237.96, 3.3973);
-    setSheetBand(m, 3, 550.39, 3.5);
-    setSheetBand(m, 4, 302.1, 3.5);
-    setSheetBand(m, 5, 296.41, 3.5);
-    setSheetBand(m, 6, 305.23, 1.6107);
-    setSheetBand(m, 7, 323.33, 2.4979);
-    setSheetBand(m, 8, 287.49, 2.8462);
-    setSheetBand(m, 9, 354.3, 3.3782);
-    setSheetBand(m, 10, 319.99, 3.5);
-    setSheetBand(m, 11, 357.91, 3.5);
-    setSheetBand(m, 12, 422.02, 3.5);
-    setSheetBand(m, 13, 355.08, 3.5);
-    setSheetBand(m, 14, 352.04, 3.5);
-    setSheetBand(m, 15, 356.46, 3.5);
-    setSheetBand(m, 16, 331.24, 3.5);
-    setSheetBand(m, 17, 283.86, 3.5);
-    setSheetBand(m, 18, 271.59, 3.5);
-    setSheetBand(m, 19, 258.22, 3.5);
-    setSheetBand(m, 20, 231.46, 3.5);
-    setSheetBand(m, 21, 210.32, 3.5);
-    setSheetBand(m, 22, 194.4, 3.5);
-    setSheetBand(m, 23, 199.56, 3.1087);
-    setSheetBand(m, 24, 159.0, 3.5);
-    setSheetBand(m, 25, 172.25, 3.5);
-    setSheetBand(m, 26, 142.05, 3.3672);
-    setSheetBand(m, 27, 107.6, 2.997);
+    setPiece(m, 0, 28, 0.0, 42.507, 0.0, 0.0, 0.0, 3.0, 80.0, -40.0);
+    setPart(m, 0, 0.0, 0.0, 0.0, 28.333);
+    setPart(m, 1, 0.0, 0.0, 0.0, 50.0);
+    setPart(m, 2, 0.0, 0.0, 0.0, 143.33);
+    setBand(m, 0, 0, 152.97, 4.0, 16.5, 923.76);
+    setBand(m, 1, 0, 182.63, 4.0, 14.0, 278.28);
+    setBand(m, 2, 0, 218.04, 4.0, 14.0, 501.97);
+    setBand(m, 3, 0, 260.31, 4.0, 14.0, 1181.9);
+    setBand(m, 4, 0, 310.78, 4.0, 14.0, 631.6);
+    setBand(m, 5, 0, 371.03, 4.0, 14.0, 613.75);
+    setBand(m, 6, 0, 442.97, 4.0, 14.0, 616.42);
+    setBand(m, 7, 0, 528.85, 4.0, 22.834, 646.9);
+    setBand(m, 8, 0, 631.39, 4.0, 6.704, 602.04);
+    setBand(m, 9, 1, 753.8, 4.0, 28.0, 739.73);
+    setBand(m, 10, 1, 899.95, 4.0, 28.0, 703.36);
+    setBand(m, 11, 1, 1074.4, 4.0, 12.927, 802.29);
+    setBand(m, 12, 1, 1282.7, 4.0, 10.252, 903.09);
+    setBand(m, 13, 1, 1531.4, 4.0, 12.0, 699.43);
+    setBand(m, 14, 1, 1828.4, 4.0, 22.181, 640.08);
+    setBand(m, 15, 1, 2182.8, 4.0, 12.0, 648.11);
+    setBand(m, 16, 1, 2606.0, 4.0, 12.0, 684.18);
+    setBand(m, 17, 1, 3111.3, 4.0, 12.0, 557.67);
+    setBand(m, 18, 1, 3714.5, 4.0, 12.0, 591.61);
+    setBand(m, 19, 1, 4434.7, 4.0, 12.084, 477.93);
+    setBand(m, 20, 2, 5294.5, 4.0, 12.0, 454.36);
+    setBand(m, 21, 2, 6321.0, 4.0, 12.0, 394.29);
+    setBand(m, 22, 2, 7546.5, 4.0, 12.0, 370.75);
+    setBand(m, 23, 2, 9009.6, 4.0, 11.434, 371.49);
+    setBand(m, 24, 2, 10756.0, 4.0, 8.0, 298.34);
+    setBand(m, 25, 2, 12842.0, 4.0, 8.0, 328.16);
+    setBand(m, 26, 2, 15332.0, 4.0, 8.419, 270.37);
+    setBand(m, 27, 2, 18304.0, 4.0, 6.5274, 203.62);
+    setSheet(m, 1400, 0.26, 113);
+    setDraw(m, 0, 1400, 3.6);
 }
 
 void fittedStroke29(Kit& k) {
@@ -4206,146 +3463,82 @@ void fittedStroke29(Kit& k) {
     setRecipe(r, 12, 1, 0, 0.93);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 94.0, -7.6448, -17.0, 0.13435, 0.0, 40.0, 22.745, 24.105);
+        setLayer(l, 94.0, -0.65277, -17.0, 0.13435, 0.0, 40.0, 0.0, 24.105);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 0, 0.55);
-        setDecay(l, 3, 0.94884);
-        setDecay(l, 4, 0.73304);
-        setDecay(l, 5, 0.92509);
-        setDecay(l, 6, 0.98205);
-        setDecay(l, 7, 0.81065);
-        setDecay(l, 8, 1.0866);
-        setDecay(l, 9, 0.92794);
-        setDecay(l, 10, 0.97772);
-        setDecay(l, 11, 0.96366);
-        setDecay(l, 12, 0.8118);
-        setDecay(l, 13, 0.84063);
-        setDecay(l, 14, 0.86795);
-        setDecay(l, 15, 0.8185);
-        setDecay(l, 16, 1.0492);
-        setDecay(l, 17, 0.80886);
-        setDecay(l, 18, 0.83162);
-        setDecay(l, 19, 0.91623);
-        setDecay(l, 20, 0.9909);
-        setDecay(l, 21, 0.92497);
-        setDecay(l, 22, 0.70877);
-        setDecay(l, 23, 0.97955);
-        setDecay(l, 24, 0.82982);
-        setDecay(l, 25, 0.73102);
-        setDecay(l, 26, 0.77901);
-        l.mode = {-41.654, -51.17, -36.729, -20.311, -120.0, -120.0, -120.0,
-                  -120.0,  -120.0, -120.0,  -120.0,  -120.0, -120.0, -120.0};
-        l.fast = {-96.696, -35.578, -29.958, -25.497, -27.692, -22.27,  -14.632,
-                  -11.434, -5.5401, -92.926, -90.048, -14.101, -15.496, -120.0,
-                  -97.889, -120.0,  -120.0,  -120.0,  -120.0,  -21.04,  -120.0,
-                  -120.0,  -120.0,  -25.393, -120.0,  -120.0,  -61.813, -26.691};
-        l.slow = {-59.079, -54.53,  -49.426, -48.577, -30.119, -31.615, -24.476,
-                  -28.203, -30.461, -30.308, -31.307, -27.847, -28.871, -21.497,
-                  -32.863, -21.316, -25.234, -16.455, -16.749, -12.989, -18.446,
-                  -17.325, -15.507, -18.19,  -17.275, -20.51,  -21.306, -23.68};
-        l.turb = {-62.819, -55.37,  -48.737, -49.591, -29.261, -30.223, -22.593,
-                  -25.069, -26.277, -26.328, -26.563, -24.499, -27.738, -21.717,
-                  -38.598, -21.246, -24.127, -17.309, -14.272, -11.431, -13.773,
-                  -13.655, -11.057, -13.244, -11.677, -14.648, -14.421, -16.374};
-        l.bloomMs = {4.0,   4.0,    4.0,   4.0,   4.0,    4.0,    4.0,    4.0,   4.0,    11.36,
-                     11.36, 4.0,    4.0,   7.2,   44.819, 7.2,    16.768, 11.36, 93.863, 14.573,
-                     36.47, 26.346, 140.0, 59.33, 136.16, 133.74, 140.0,  101.33};
-        l.beta = {0.0,     0.0,     0.0,  0.0,     0.0,     0.0,     0.0,     0.0,  0.0,  0.92,
-                  0.67959, 0.0,     0.0,  0.31083, 0.92,    0.35484, 0.92,    0.92, 0.82, 0.9,
-                  0.85198, 0.89909, 0.92, 0.92,    0.90371, 0.92,    0.90608, 0.9};
+        setStrike(l, 34, 0);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-52.247, -56.597, -120.0,  -120.0,  -120.0,  -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -35.227, -28.011, -32.423, -31.424,
+                  -31.721, -35.322, -45.114, -120.0,  -120.0,  -120.0,  -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-54.797, -58.346, -56.519, -44.317, -46.022, -38.262, -29.846,
+                  -30.607, -36.882, -36.722, -37.94,  -37.852, -43.184, -30.723,
+                  -38.587, -30.47,  -30.829, -25.271, -24.597, -20.879, -23.793,
+                  -24.512, -26.097, -25.393, -26.892, -32.512, -29.17,  -28.302};
+        l.turb = {-59.222, -58.86,  -54.483, -44.95,  -45.117, -36.801, -26.777,
+                  -26.738, -31.984, -31.045, -31.524, -34.038, -40.574, -31.38,
+                  -42.456, -31.466, -30.97,  -24.306, -21.278, -20.899, -20.818,
+                  -20.565, -20.763, -19.592, -22.769, -25.471, -23.219, -21.56};
+        l.bloomMs = {4.0,  4.0,   4.0,  4.0,   4.0,   21.42, 4.0,  4.0,  4.0,  4.0,
+                     4.0,  21.42, 4.0,  21.42, 21.42, 44.1,  44.1, 44.1, 44.1, 44.1,
+                     44.1, 44.1,  44.1, 44.1,  44.1,  44.1,  44.1, 44.1};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.0, 0.9,
+                  0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9};
+        l.fastMs = {14.0, 14.0, 12.0, 12.0,   12.0, 12.0, 12.0, 12.0, 12.0, 12.0,
+                    14.0, 14.0, 14.0, 13.675, 14.0, 14.0, 14.0, 12.0, 12.0, 12.0,
+                    12.0, 12.0, 12.0, 12.0,   12.0, 12.0, 12.0, 12.0};
+        l.slowMs = {725.24, 421.65, 436.98, 1119.0, 746.3,  691.9,  462.8,  642.78, 593.1,  826.57,
+                    760.87, 838.36, 944.63, 775.16, 615.01, 662.29, 679.81, 612.15, 593.07, 495.24,
+                    454.69, 401.86, 384.61, 372.38, 346.15, 379.18, 270.37, 203.62};
+        l.turbMs = {380.19, 210.59, 194.5,  547.98, 362.43, 341.68, 240.49, 309.5,  274.2,  352.3,
+                    310.88, 347.24, 431.57, 415.05, 324.37, 364.26, 349.99, 242.06, 221.57, 272.38,
+                    242.38, 217.33, 186.52, 194.32, 190.38, 182.61, 146.97, 111.99};
+        l.ild = {-2.7858, -2.7858, -3.0271, -2.7858, -2.7858, -4.2607, -2.7858,
+                 -2.7858, -4.8308, -4.3593, -5.3001, -4.9229, -3.4489, -3.9018,
+                 -7.8986, -5.3182, -5.426,  -5.658,  -5.8623, -6.0821, -6.4718,
+                 -5.8786, -5.5855, -4.2394, -5.0222, -4.8237, -2.859,  -3.3169};
     }
 }
 
 void fittedPiece13(Kit& k) {
     Model& m = k.model[13];
-    setPiece(m, 12, 28, 0.0, 12.703, -1.775, 0.044, 0.0, 3.0, 100.48, -40.0);
-    setPart(m, 0, -5.6445, -10.621, 0.83046, 25.333);
-    setPart(m, 1, 1.2019, 6.2079, -0.080042, 50.333);
-    setPart(m, 2, 0.77913, 3.54, -0.027511, 167.0);
-    setTip(m, 10565.0, 2.3445, 0.42165);
-    setMode(m, 0, 190.47, 1023.6, 5.0156, 0.0, 1.636, 0.0, 0.0);
-    setMode(m, 1, 217.21, 439.55, -3.4368, 0.0, 1.636, 0.0, 0.0);
-    setMode(m, 2, 246.76, 956.65, -2.2278, 0.0, 1.0661, 0.0, 0.0);
-    setMode(m, 3, 261.3, 1019.5, -0.38017, 0.0, 1.1988, 0.0, 0.0);
-    setMode(m, 4, 347.1, 907.31, 5.2902, 0.0, 1.087, 0.0, 0.0);
-    setMode(m, 5, 415.68, 892.68, -5.1987, 0.0, 1.636, 0.0, 0.0);
-    setMode(m, 6, 460.74, 3207.6, -3.0716, 0.0, 1.5464, 0.0, 0.0);
-    setMode(m, 7, 497.32, 772.95, 0.30506, 0.0, 1.636, 0.0, 0.0);
-    setMode(m, 8, 554.79, 368.0, 1.7282, 0.0, 1.636, 0.0, 0.0);
-    setMode(m, 9, 582.93, 656.32, 4.229, 0.0, 1.636, 0.0, 0.0);
-    setMode(m, 10, 855.71, 905.7, -3.0082, 0.0, 1.636, 0.0, 0.0);
-    setMode(m, 11, 895.71, 531.16, 5.2428, 0.0, 0.66149, 0.0, 0.0);
-    setTurn(m, 0, 2.8736);
-    setTurn(m, 1, 2.6229);
-    setTurn(m, 2, 2.4758);
-    setTurn(m, 3, 2.492);
-    setTurn(m, 4, -1.2473);
-    setTurn(m, 5, -0.55128);
-    setTurn(m, 6, 1.56);
-    setTurn(m, 7, 0.31287);
-    setTurn(m, 8, 0.98988);
-    setTurn(m, 9, -0.15627);
-    setTurn(m, 10, 0.306);
-    setTurn(m, 11, 1.8626);
-    setBand(m, 0, 0, 152.97, 5.5, 6.9712, 199.46);
-    setBand(m, 1, 0, 182.63, 5.6111, 14.793, 741.08);
-    setBand(m, 2, 0, 218.04, 5.7222, 14.0, 498.34);
-    setBand(m, 3, 0, 260.31, 5.8333, 8.4119, 1866.1);
-    setBand(m, 4, 0, 310.78, 5.9444, 3.0, 1054.4);
-    setBand(m, 5, 0, 371.03, 6.0556, 11.15, 1043.3);
-    setBand(m, 6, 0, 442.97, 6.1667, 22.0, 738.33);
-    setBand(m, 7, 0, 528.85, 6.2778, 9.5268, 727.29);
-    setBand(m, 8, 0, 631.39, 6.3889, 28.0, 798.19);
-    setBand(m, 9, 1, 753.8, 6.5, 14.637, 472.17);
-    setBand(m, 10, 1, 899.95, 6.6111, 28.0, 802.54);
-    setBand(m, 11, 1, 1074.4, 6.7222, 14.219, 678.39);
-    setBand(m, 12, 1, 1282.7, 6.8333, 12.063, 791.56);
-    setBand(m, 13, 1, 1531.4, 6.9444, 7.7415, 677.09);
-    setBand(m, 14, 1, 1828.4, 7.0556, 12.0, 665.79);
-    setBand(m, 15, 1, 2182.8, 7.1667, 13.492, 630.11);
-    setBand(m, 16, 1, 2606.0, 7.2778, 28.0, 604.54);
-    setBand(m, 17, 1, 3111.3, 7.3889, 12.0, 476.25);
-    setBand(m, 18, 1, 3714.5, 7.5, 11.067, 469.71);
-    setBand(m, 19, 1, 4434.7, 7.6111, 12.0, 417.67);
-    setBand(m, 20, 2, 5294.5, 7.7222, 12.0, 335.44);
-    setBand(m, 21, 2, 6321.0, 7.8333, 16.67, 330.67);
-    setBand(m, 22, 2, 7546.5, 7.9444, 20.248, 342.47);
-    setBand(m, 23, 2, 9009.6, 8.0556, 28.0, 337.61);
-    setBand(m, 24, 2, 10756.0, 8.1667, 6.749, 297.69);
-    setBand(m, 25, 2, 12842.0, 8.2778, 8.5375, 253.21);
-    setBand(m, 26, 2, 15332.0, 8.3889, 7.674, 270.37);
-    setBand(m, 27, 2, 18304.0, 8.5, 10.5, 203.62);
-    setSheet(m, 1400, 3.6, 0.26, 114);
-    setSheetBand(m, 0, 136.52, -3.5);
-    setSheetBand(m, 1, 481.7, -3.5);
-    setSheetBand(m, 2, 323.92, -3.5);
-    setSheetBand(m, 3, 1284.4, -2.2205);
-    setSheetBand(m, 4, 749.63, -3.5);
-    setSheetBand(m, 5, 763.97, -0.98111);
-    setSheetBand(m, 6, 546.54, -3.5);
-    setSheetBand(m, 7, 560.37, -3.5);
-    setSheetBand(m, 8, 652.76, -0.62936);
-    setSheetBand(m, 9, 392.55, -3.5);
-    setSheetBand(m, 10, 623.05, -1.3882);
-    setSheetBand(m, 11, 475.6, 3.3958);
-    setSheetBand(m, 12, 592.99, 2.4247);
-    setSheetBand(m, 13, 510.43, 1.0822);
-    setSheetBand(m, 14, 480.26, 3.5);
-    setSheetBand(m, 15, 475.95, 0.15118);
-    setSheetBand(m, 16, 461.51, 2.456);
-    setSheetBand(m, 17, 387.33, 3.5);
-    setSheetBand(m, 18, 370.5, 2.8248);
-    setSheetBand(m, 19, 334.88, 0.30925);
-    setSheetBand(m, 20, 279.02, 2.8319);
-    setSheetBand(m, 21, 262.18, 1.1467);
-    setSheetBand(m, 22, 265.61, 0.69338);
-    setSheetBand(m, 23, 253.59, -1.1599);
-    setSheetBand(m, 24, 222.55, -0.22743);
-    setSheetBand(m, 25, 193.62, 1.1648);
-    setSheetBand(m, 26, 210.77, -1.3042);
-    setSheetBand(m, 27, 163.68, 0.46374);
+    setPiece(m, 0, 28, 0.0, 12.703, 0.0, 0.0, 0.0, 3.0, 100.48, -40.0);
+    setPart(m, 0, 0.0, 0.0, 0.0, 25.333);
+    setPart(m, 1, 0.0, 0.0, 0.0, 50.333);
+    setPart(m, 2, 0.0, 0.0, 0.0, 167.0);
+    setBand(m, 0, 0, 152.97, 4.0, 6.9712, 199.46);
+    setBand(m, 1, 0, 182.63, 4.0, 14.793, 741.08);
+    setBand(m, 2, 0, 218.04, 4.0, 14.0, 498.34);
+    setBand(m, 3, 0, 260.31, 4.0, 8.4119, 1866.1);
+    setBand(m, 4, 0, 310.78, 4.0, 3.0, 1054.4);
+    setBand(m, 5, 0, 371.03, 4.0, 11.15, 1043.3);
+    setBand(m, 6, 0, 442.97, 4.0, 22.0, 738.33);
+    setBand(m, 7, 0, 528.85, 4.0, 9.5268, 727.29);
+    setBand(m, 8, 0, 631.39, 4.0, 28.0, 798.19);
+    setBand(m, 9, 1, 753.8, 4.0, 14.637, 472.17);
+    setBand(m, 10, 1, 899.95, 4.0, 28.0, 802.54);
+    setBand(m, 11, 1, 1074.4, 4.0, 14.219, 678.39);
+    setBand(m, 12, 1, 1282.7, 4.0, 12.063, 791.56);
+    setBand(m, 13, 1, 1531.4, 4.0, 7.7415, 677.09);
+    setBand(m, 14, 1, 1828.4, 4.0, 12.0, 665.79);
+    setBand(m, 15, 1, 2182.8, 4.0, 13.492, 630.11);
+    setBand(m, 16, 1, 2606.0, 4.0, 28.0, 604.54);
+    setBand(m, 17, 1, 3111.3, 4.0, 12.0, 476.25);
+    setBand(m, 18, 1, 3714.5, 4.0, 11.067, 469.71);
+    setBand(m, 19, 1, 4434.7, 4.0, 12.0, 417.67);
+    setBand(m, 20, 2, 5294.5, 4.0, 12.0, 335.44);
+    setBand(m, 21, 2, 6321.0, 4.0, 16.67, 330.67);
+    setBand(m, 22, 2, 7546.5, 4.0, 20.248, 342.47);
+    setBand(m, 23, 2, 9009.6, 4.0, 28.0, 337.61);
+    setBand(m, 24, 2, 10756.0, 4.0, 6.749, 297.69);
+    setBand(m, 25, 2, 12842.0, 4.0, 8.5375, 253.21);
+    setBand(m, 26, 2, 15332.0, 4.0, 7.674, 270.37);
+    setBand(m, 27, 2, 18304.0, 4.0, 10.5, 203.62);
+    setSheet(m, 1400, 0.26, 114);
+    setDraw(m, 0, 1400, 3.5);
 }
 
 void fittedStroke30(Kit& k) {
@@ -4353,141 +3546,81 @@ void fittedStroke30(Kit& k) {
     setRecipe(r, 13, 1, 0, 0.93);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 94.0, -1.9591, -10.0, 0.23026, 0.0, 40.0, 41.899, 67.336);
+        setLayer(l, 94.0, -1.1435, -10.0, 0.23026, 0.0, 40.0, 0.0, 67.336);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 1, 0.55);
-        setDecay(l, 2, 1.1637);
-        setDecay(l, 3, 0.55);
-        setDecay(l, 5, 0.6521);
-        setDecay(l, 6, 1.1984);
-        setDecay(l, 7, 1.35);
-        setDecay(l, 8, 0.75347);
-        setDecay(l, 10, 0.78908);
-        setDecay(l, 11, 0.84728);
-        setDecay(l, 12, 0.82866);
-        setDecay(l, 13, 0.84198);
-        setDecay(l, 14, 0.93462);
-        setDecay(l, 15, 0.85694);
-        setDecay(l, 16, 0.98527);
-        setDecay(l, 17, 0.94023);
-        setDecay(l, 18, 0.96432);
-        setDecay(l, 19, 0.96019);
-        setDecay(l, 20, 0.95492);
-        setDecay(l, 21, 0.97228);
-        setDecay(l, 23, 0.90596);
-        setDecay(l, 24, 0.82104);
-        setDecay(l, 25, 0.96279);
-        l.mode = {-49.248, -46.1,  -44.001, -52.409, -51.726, -56.552, -60.765,
-                  -56.401, -47.67, -54.328, -47.08,  -32.232, -120.0,  -120.0};
-        l.fast = {-65.615, -41.824, -38.462, -50.387, -36.164, -29.282, -26.817,
-                  -25.553, -104.92, -102.1,  -20.453, -22.408, -29.057, -40.403,
-                  -120.0,  -20.611, -23.139, -120.0,  -21.789, -120.0,  -120.0,
-                  -29.083, -28.742, -26.308, -88.275, -36.128, -33.687, -43.162};
-        l.slow = {-85.412, -63.464, -59.046, -49.595, -91.892, -51.57,  -47.189,
-                  -59.497, -51.285, -47.144, -36.268, -40.191, -39.803, -39.89,
-                  -34.557, -35.121, -34.962, -32.096, -32.886, -33.069, -33.606,
-                  -36.334, -35.607, -32.008, -35.815, -43.655, -43.949, -54.211};
-        l.turb = {-90.131, -63.405, -57.408, -49.127, -98.349, -50.862, -47.173,
-                  -56.954, -49.581, -47.884, -34.138, -34.733, -33.98,  -35.488,
-                  -30.876, -28.688, -28.051, -24.31,  -24.516, -22.506, -20.31,
-                  -22.448, -23.319, -21.403, -24.853, -29.989, -36.425, -41.036};
-        l.bloomMs = {4.0,    4.0,  4.0,    4.0,    4.0,    4.0,    4.0, 4.0,   11.36, 44.819,
-                     4.0,    4.0,  4.0,    4.0,    11.36,  4.0,    4.0, 11.36, 4.0,   10.548,
-                     73.348, 44.1, 53.091, 73.348, 134.43, 73.348, 4.0, 5.76};
-        l.beta = {0.0,     0.0, 0.0, 0.0, 0.0,     0.0, 0.0, 0.0,     0.81274, 0.92,
-                  0.0,     0.0, 0.0, 0.0, 0.84177, 0.0, 0.0, 0.53429, 0.0,     0.69501,
-                  0.43438, 0.9, 0.9, 0.9, 0.7,     0.9, 0.0, 0.26211};
+        setStrike(l, 35, 0);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-47.097, -42.775, -39.86,  -36.472, -34.412, -28.057, -26.593,
+                  -25.099, -21.83,  -24.177, -28.345, -26.554, -27.731, -29.523,
+                  -120.0,  -120.0,  -32.614, -120.0,  -29.067, -30.695, -32.681,
+                  -30.55,  -120.0,  -120.0,  -33.789, -37.251, -34.149, -43.023};
+        l.slow = {-55.907, -55.674, -53.548, -52.537, -66.698, -54.355, -48.452,
+                  -36.806, -50.107, -42.666, -40.778, -38.818, -43.705, -41.267,
+                  -34.28,  -35.184, -32.626, -32.76,  -31.54,  -29.228, -29.585,
+                  -31.956, -30.891, -30.887, -36.898, -41.707, -44.903, -49.513};
+        l.turb = {-59.248, -57.322, -53.668, -52.972, -67.981, -55.785, -48.314,
+                  -35.541, -49.965, -45.896, -40.123, -35.872, -41.178, -37.902,
+                  -32.264, -32.525, -29.996, -28.736, -27.579, -25.445, -26.245,
+                  -26.279, -25.831, -25.786, -30.97,  -36.185, -39.765, -42.535};
+        l.bloomMs = {3.0, 3.0, 3.0,   3.0, 3.0,   3.0,  3.0,   3.0,  3.0, 3.0, 3.0, 3.0, 3.0, 3.0,
+                     3.0, 3.0, 19.53, 3.0, 19.53, 42.0, 19.53, 42.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                  0.0, 0.0, 0.9, 0.0, 0.9, 0.9, 0.9, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {12.0,   12.0, 12.0,   12.0, 12.0, 9.4092, 30.283, 17.648, 7.5294, 10.047,
+                    25.913, 12.0, 19.716, 12.0, 10.0, 10.0,   12.0,   10.0,   12.0,   12.0,
+                    12.0,   12.0, 10.0,   10.0, 12.0, 12.0,   12.0,   12.0};
+        l.slowMs = {29.448, 487.96, 471.29, 1462.8, 1837.4, 960.99, 528.45, 99.484, 315.07, 385.79,
+                    556.78, 367.35, 697.98, 592.37, 618.63, 603.8,  541.2,  500.23, 435.62, 367.54,
+                    327.51, 326.42, 327.85, 321.33, 332.02, 301.15, 270.37, 189.88};
+        l.turbMs = {10.0,   146.39, 141.39, 470.09, 668.44, 368.67, 203.93, 40.292, 162.47, 210.8,
+                    257.74, 161.95, 510.68, 225.48, 263.7,  433.62, 400.55, 381.08, 341.16, 290.64,
+                    280.48, 250.24, 254.42, 238.22, 237.23, 227.83, 206.55, 149.38};
+        l.ild = {1.7552,  1.7552,  1.7552,  1.7552,   1.7552,  0.96279,  1.7552,
+                 1.7552,  -1.8175, 1.7552,  1.7552,   -3.0213, -4.9218,  0.27532,
+                 -5.2448, 1.6274,  -3.0372, -4.1781,  -3.3517, -0.57127, -3.0529,
+                 -1.3305, -1.2624, 1.3001,  0.099739, -2.0166, 1.2756,   0.87547};
     }
 }
 
 void fittedPiece14(Kit& k) {
     Model& m = k.model[14];
-    setPiece(m, 11, 28, 0.0, -15.371, 0.278, 0.031, 0.0, 3.0, 103.94, -40.0);
-    setPart(m, 0, 5.3158, -5.9863, 0.62245, 39.333);
-    setPart(m, 1, -0.87839, 7.06, -0.2292, 48.667);
-    setPart(m, 2, -0.49622, 3.2788, -0.079338, 140.0);
-    setTip(m, 8930.7, 2.3805, 0.96635);
-    setMode(m, 0, 217.96, 3990.9, 5.0156, 0.0, 1.0115, 0.0, 0.0);
-    setMode(m, 1, 236.33, 1451.9, -3.4368, 0.0, 1.23, 0.0, 0.0);
-    setMode(m, 2, 472.5, 1198.5, -2.2278, 0.0, 1.0424, 0.0, 0.0);
-    setMode(m, 3, 568.35, 2035.8, -0.38017, 0.0, 0.63806, 0.0, 0.0);
-    setMode(m, 4, 618.31, 935.41, 5.2902, 0.0, 0.63806, 0.0, 0.0);
-    setMode(m, 5, 721.61, 1371.2, -5.1987, 0.0, 0.63806, 0.0, 0.0);
-    setMode(m, 6, 747.03, 687.59, -3.0716, 0.0, 0.63806, 0.0, 0.0);
-    setMode(m, 7, 761.85, 357.18, 0.30506, 0.0, 0.63806, 0.0, 0.0);
-    setMode(m, 8, 786.13, 344.53, 1.7282, 0.0, 0.63806, 0.0, 0.0);
-    setMode(m, 9, 825.37, 729.68, 4.229, 0.0, 2.5522, 0.0, 0.0);
-    setMode(m, 10, 855.61, 636.98, -3.0082, 0.0, 2.5522, 0.0, 0.0);
-    setTurn(m, 0, -2.0858);
-    setTurn(m, 1, -2.4631);
-    setTurn(m, 2, 2.6188);
-    setTurn(m, 3, 0.75839);
-    setTurn(m, 4, -3.0923);
-    setTurn(m, 5, 0.27422);
-    setTurn(m, 6, 0.49589);
-    setTurn(m, 7, 0.21384);
-    setTurn(m, 8, -2.6839);
-    setTurn(m, 9, 0.39158);
-    setTurn(m, 10, -2.0026);
-    setBand(m, 0, 0, 152.97, 5.5, 22.0, 823.37);
-    setBand(m, 1, 0, 182.63, 5.6111, 3.0, 1109.2);
-    setBand(m, 2, 0, 218.04, 5.7222, 22.0, 2279.2);
-    setBand(m, 3, 0, 260.31, 5.8333, 18.96, 1129.2);
-    setBand(m, 4, 0, 310.78, 5.9444, 6.6411, 661.1);
-    setBand(m, 5, 0, 371.03, 6.0556, 6.5328, 959.51);
-    setBand(m, 6, 0, 442.97, 6.1667, 4.4391, 1079.3);
-    setBand(m, 7, 0, 528.85, 6.2778, 4.9159, 955.56);
-    setBand(m, 8, 0, 631.39, 6.3889, 10.751, 604.62);
-    setBand(m, 9, 1, 753.8, 6.5, 28.0, 668.01);
-    setBand(m, 10, 1, 899.95, 6.6111, 28.0, 655.15);
-    setBand(m, 11, 1, 1074.4, 6.7222, 28.0, 573.26);
-    setBand(m, 12, 1, 1282.7, 6.8333, 28.0, 531.26);
-    setBand(m, 13, 1, 1531.4, 6.9444, 13.196, 458.07);
-    setBand(m, 14, 1, 1828.4, 7.0556, 12.0, 441.12);
-    setBand(m, 15, 1, 2182.8, 7.1667, 8.1407, 488.69);
-    setBand(m, 16, 1, 2606.0, 7.2778, 12.0, 524.93);
-    setBand(m, 17, 1, 3111.3, 7.3889, 12.0, 538.49);
-    setBand(m, 18, 1, 3714.5, 7.5, 15.934, 447.91);
-    setBand(m, 19, 1, 4434.7, 7.6111, 17.352, 430.58);
-    setBand(m, 20, 2, 5294.5, 7.7222, 12.0, 500.23);
-    setBand(m, 21, 2, 6321.0, 7.8333, 25.219, 493.17);
-    setBand(m, 22, 2, 7546.5, 7.9444, 16.515, 464.78);
-    setBand(m, 23, 2, 9009.6, 8.0556, 28.0, 400.26);
-    setBand(m, 24, 2, 10756.0, 8.1667, 9.06, 432.9);
-    setBand(m, 25, 2, 12842.0, 8.2778, 8.3892, 345.41);
-    setBand(m, 26, 2, 15332.0, 8.3889, 9.0294, 270.37);
-    setBand(m, 27, 2, 18304.0, 8.5, 6.2729, 203.62);
-    setSheet(m, 1400, 3.6, 0.26, 115);
-    setSheetBand(m, 0, 657.24, 3.5);
-    setSheetBand(m, 1, 817.56, 1.279);
-    setSheetBand(m, 2, 1785.8, -3.5);
-    setSheetBand(m, 3, 843.92, -1.1976);
-    setSheetBand(m, 4, 492.38, -0.22586);
-    setSheetBand(m, 5, 700.66, -3.1194);
-    setSheetBand(m, 6, 719.19, -0.56006);
-    setSheetBand(m, 7, 798.8, -1.6482);
-    setSheetBand(m, 8, 495.77, -0.5066);
-    setSheetBand(m, 9, 538.63, 3.5);
-    setSheetBand(m, 10, 517.21, 0.75581);
-    setSheetBand(m, 11, 491.87, 3.1004);
-    setSheetBand(m, 12, 457.31, -1.9359);
-    setSheetBand(m, 13, 381.16, -0.57385);
-    setSheetBand(m, 14, 354.37, 3.4824);
-    setSheetBand(m, 15, 388.39, 1.3476);
-    setSheetBand(m, 16, 393.74, -0.19564);
-    setSheetBand(m, 17, 389.17, 1.5585);
-    setSheetBand(m, 18, 331.77, -0.2581);
-    setSheetBand(m, 19, 337.14, -0.44108);
-    setSheetBand(m, 20, 356.33, -0.11233);
-    setSheetBand(m, 21, 363.54, 0.38796);
-    setSheetBand(m, 22, 333.49, 1.5364);
-    setSheetBand(m, 23, 296.8, 0.8186);
-    setSheetBand(m, 24, 312.21, 3.0237);
-    setSheetBand(m, 25, 254.9, 3.3904);
-    setSheetBand(m, 26, 193.94, 1.5795);
-    setSheetBand(m, 27, 164.51, -0.62273);
+    setPiece(m, 0, 28, 0.0, -15.371, 0.0, 0.0, 0.0, 3.0, 103.94, -40.0);
+    setPart(m, 0, 0.0, 0.0, 0.0, 39.333);
+    setPart(m, 1, 0.0, 0.0, 0.0, 48.667);
+    setPart(m, 2, 0.0, 0.0, 0.0, 140.0);
+    setBand(m, 0, 0, 152.97, 4.0, 22.0, 823.37);
+    setBand(m, 1, 0, 182.63, 4.0, 3.0, 1109.2);
+    setBand(m, 2, 0, 218.04, 4.0, 22.0, 2279.2);
+    setBand(m, 3, 0, 260.31, 4.0, 18.96, 1129.2);
+    setBand(m, 4, 0, 310.78, 4.0, 6.6411, 661.1);
+    setBand(m, 5, 0, 371.03, 4.0, 6.5328, 959.51);
+    setBand(m, 6, 0, 442.97, 4.0, 4.4391, 1079.3);
+    setBand(m, 7, 0, 528.85, 4.0, 4.9159, 955.56);
+    setBand(m, 8, 0, 631.39, 4.0, 10.751, 604.62);
+    setBand(m, 9, 1, 753.8, 4.0, 28.0, 668.01);
+    setBand(m, 10, 1, 899.95, 4.0, 28.0, 655.15);
+    setBand(m, 11, 1, 1074.4, 4.0, 28.0, 573.26);
+    setBand(m, 12, 1, 1282.7, 4.0, 28.0, 531.26);
+    setBand(m, 13, 1, 1531.4, 4.0, 13.196, 458.07);
+    setBand(m, 14, 1, 1828.4, 4.0, 12.0, 441.12);
+    setBand(m, 15, 1, 2182.8, 4.0, 8.1407, 488.69);
+    setBand(m, 16, 1, 2606.0, 4.0, 12.0, 524.93);
+    setBand(m, 17, 1, 3111.3, 4.0, 12.0, 538.49);
+    setBand(m, 18, 1, 3714.5, 4.0, 15.934, 447.91);
+    setBand(m, 19, 1, 4434.7, 4.0, 17.352, 430.58);
+    setBand(m, 20, 2, 5294.5, 4.0, 12.0, 500.23);
+    setBand(m, 21, 2, 6321.0, 4.0, 25.219, 493.17);
+    setBand(m, 22, 2, 7546.5, 4.0, 16.515, 464.78);
+    setBand(m, 23, 2, 9009.6, 4.0, 28.0, 400.26);
+    setBand(m, 24, 2, 10756.0, 4.0, 9.06, 432.9);
+    setBand(m, 25, 2, 12842.0, 4.0, 8.3892, 345.41);
+    setBand(m, 26, 2, 15332.0, 4.0, 9.0294, 270.37);
+    setBand(m, 27, 2, 18304.0, 4.0, 6.2729, 203.62);
+    setSheet(m, 1400, 0.26, 115);
+    setDraw(m, 0, 1400, 3.5);
 }
 
 void fittedStroke31(Kit& k) {
@@ -4495,139 +3628,81 @@ void fittedStroke31(Kit& k) {
     setRecipe(r, 14, 1, 0, 0.93);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 94.0, -1.7006, -8.0, 0.15645, 0.0, 40.0, 46.432, 14.72);
+        setLayer(l, 94.0, -0.27899, -8.0, 0.15645, 0.0, 40.0, 0.0, 14.72);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 2, 1.35);
-        setDecay(l, 3, 0.86935);
-        setDecay(l, 5, 1.1356);
-        setDecay(l, 6, 1.35);
-        setDecay(l, 7, 1.0178);
-        setDecay(l, 8, 0.92112);
-        setDecay(l, 9, 1.0085);
-        setDecay(l, 10, 0.67421);
-        setDecay(l, 11, 0.81188);
-        setDecay(l, 12, 0.75257);
-        setDecay(l, 13, 0.90941);
-        setDecay(l, 14, 0.91012);
-        setDecay(l, 15, 0.90364);
-        setDecay(l, 16, 0.9686);
-        setDecay(l, 17, 0.80815);
-        setDecay(l, 18, 1.012);
-        setDecay(l, 19, 0.8775);
-        setDecay(l, 20, 0.93478);
-        setDecay(l, 21, 0.99161);
-        setDecay(l, 22, 0.98231);
-        setDecay(l, 23, 0.97432);
-        setDecay(l, 24, 1.0162);
-        setDecay(l, 25, 1.0476);
-        l.mode = {-62.498, -58.129, -53.539, -55.665, -51.412, -46.635, -39.025,
-                  -32.175, -31.773, -50.103, -44.99,  -120.0,  -120.0,  -120.0};
-        l.fast = {-52.586, -52.48,  -50.207, -44.248, -48.619, -45.909, -56.576,
-                  -32.454, -33.472, -22.558, -98.977, -28.764, -21.743, -23.309,
-                  -120.0,  -25.322, -120.0,  -120.0,  -38.253, -31.296, -120.0,
-                  -105.34, -30.856, -35.325, -32.615, -42.671, -43.311, -30.26};
-        l.slow = {-56.643, -86.747, -64.183, -64.492, -61.762, -62.78,  -58.214,
-                  -65.445, -64.401, -42.203, -46.858, -30.305, -29.593, -40.261,
-                  -36.876, -39.317, -39.621, -34.622, -37.475, -38.13,  -38.403,
-                  -41.273, -39.792, -37.108, -42.012, -44.632, -46.197, -51.481};
-        l.turb = {-59.904, -93.771, -69.512, -67.079, -62.745, -63.86,  -64.795,
-                  -68.875, -67.639, -45.446, -47.133, -31.417, -29.13,  -34.878,
-                  -32.957, -34.763, -34.589, -29.827, -32.372, -31.854, -31.059,
-                  -34.728, -32.328, -31.436, -33.756, -36.043, -37.781, -43.462};
-        l.bloomMs = {4.0,    4.0,  4.0,    4.0,    4.0,   4.0, 4.0,   4.0,   4.0,    4.0,
-                     11.36,  4.0,  4.0,    4.0,    11.36, 4.0, 11.36, 11.36, 14.573, 20.133,
-                     23.798, 44.1, 20.133, 38.428, 4.0,   7.2, 4.0,   4.0};
-        l.beta = {0.0,     0.0, 0.0, 0.0, 0.0,  0.0,     0.0,     0.0,     0.0,  0.0,
-                  0.56179, 0.0, 0.0, 0.0, 0.92, 0.0,     0.41488, 0.73512, 0.92, 0.9,
-                  0.8487,  0.9, 0.9, 0.9, 0.0,  0.34789, 0.0,     0.0};
+        setStrike(l, 36, 0);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-55.704, -50.005, -46.358, -41.278, -37.101, -34.082, -30.957,
+                  -30.595, -30.254, -33.228, -32.381, -37.254, -38.564, -34.038,
+                  -29.068, -120.0,  -120.0,  -120.0,  -120.0,  -36.933, -38.165,
+                  -51.032, -120.0,  -27.597, -32.878, -28.135, -28.895, -33.738};
+        l.slow = {-69.609, -69.328, -68.388, -67.266, -64.632, -61.807, -57.199,
+                  -58.915, -53.151, -40.764, -44.265, -32.955, -34.846, -40.502,
+                  -42.752, -40.326, -39.92,  -38.227, -36.425, -38.373, -37.989,
+                  -41.008, -38.116, -36.407, -38.08,  -40.441, -43.285, -46.195};
+        l.turb = {-72.246, -70.97,  -75.751, -73.714, -69.015, -65.003, -61.255,
+                  -73.029, -66.669, -46.252, -45.81,  -37.195, -35.596, -40.199,
+                  -40.475, -38.714, -38.339, -35.966, -33.368, -36.202, -33.614,
+                  -37.045, -33.007, -33.397, -34.65,  -37.326, -38.162, -43.167};
+        l.bloomMs = {3.0, 3.0, 3.0, 3.0, 3.0, 3.0,  3.0,  3.0, 3.0, 3.0, 3.0, 19.53, 3.0, 3.0,
+                     3.0, 3.0, 3.0, 3.0, 3.0, 42.0, 42.0, 3.0, 3.0, 3.0, 3.0, 3.0,   3.0, 3.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.0, 0.0,
+                  0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {12.0,   9.376, 9.6983, 7.7231, 5.2685, 9.0886, 8.2307, 7.1419, 9.11, 45.0,
+                    45.0,   12.0,  12.0,   12.0,   12.556, 10.0,   10.0,   10.0,   10.0, 12.0,
+                    26.807, 12.0,  10.0,   12.0,   12.0,   12.0,   12.0,   11.327};
+        l.slowMs = {1143.3, 1423.2, 2721.5, 2126.2, 624.97, 482.79, 816.29, 1233.1, 475.55, 784.71,
+                    602.16, 601.75, 396.7,  429.86, 531.13, 480.64, 476.01, 571.36, 444.24, 397.73,
+                    467.17, 552.99, 495.66, 374.47, 349.13, 304.19, 270.37, 145.76};
+        l.turbMs = {490.52, 542.34, 1366.5, 902.34, 300.9,  209.71, 370.32, 543.71, 266.31, 439.44,
+                    292.96, 336.98, 209.28, 378.28, 399.31, 377.32, 367.75, 229.71, 185.28, 313.27,
+                    187.19, 238.08, 190.04, 170.82, 262.14, 235.54, 95.297, 126.24};
+        l.ild = {-0.52714, 3.8343,  5.6179,  5.6179,  2.2691,  -1.3821,  -1.3821,
+                 -1.3821,  3.2189,  1.2555,  5.6179,  -1.3821, 3.3035,   -0.46316,
+                 -1.3821,  4.7278,  1.9936,  -1.3821, 0.82371, -0.82175, -1.3821,
+                 -1.3821,  0.14696, -0.4439, -1.3821, -1.3821, -1.2293,  -1.3821};
     }
 }
 
 void fittedPiece15(Kit& k) {
     Model& m = k.model[15];
-    setPiece(m, 9, 28, 0.0, -47.655, 0.947, 0.043, 0.0, 3.0, 80.0, -40.0);
-    setPart(m, 0, 9.4251, 23.451, 0.30473, 28.333);
-    setPart(m, 1, -4.3723, 4.1812, 0.18705, 50.0);
-    setPart(m, 2, -8.4167, -1.8776, 0.34281, 143.33);
-    setTip(m, 9170.5, 2.4421, 2.906);
-    setMode(m, 0, 156.19, 5000.0, 5.0156, 0.0, 1.1469, 0.0, 0.0);
-    setMode(m, 1, 312.8, 422.43, -3.4368, 0.0, 2.0693, 0.0, 0.0);
-    setMode(m, 2, 340.64, 540.19, -2.2278, 0.0, 2.6823, 0.0, 0.0);
-    setMode(m, 3, 432.56, 731.17, -0.38017, 0.0, 1.1469, 0.0, 0.0);
-    setMode(m, 4, 540.08, 126.95, 5.2902, 0.0, 4.5876, 0.0, 0.0);
-    setMode(m, 5, 636.53, 179.15, -5.1987, 0.0, 1.3469, 0.0, 0.0);
-    setMode(m, 6, 652.96, 356.73, -3.0716, 0.0, 1.8642, 0.0, 0.0);
-    setMode(m, 7, 810.1, 298.4, 0.30506, 0.0, 1.36, 0.0, 0.0);
-    setMode(m, 8, 882.76, 432.2, 1.7282, 0.0, 1.6428, 0.0, 0.0);
-    setTurn(m, 0, 2.6667);
-    setTurn(m, 1, -1.6351);
-    setTurn(m, 2, -3.0236);
-    setTurn(m, 3, 2.9785);
-    setTurn(m, 4, -1.8399);
-    setTurn(m, 5, -2.9015);
-    setTurn(m, 6, -3.1073);
-    setTurn(m, 7, 2.5642);
-    setTurn(m, 8, 1.2577);
-    setRise(m, 7, 70.875);
-    setBand(m, 0, 0, 152.97, 5.5, 14.0, 776.44);
-    setBand(m, 1, 0, 182.63, 5.6111, 3.0, 570.35);
-    setBand(m, 2, 0, 218.04, 5.7222, 14.0, 220.28);
-    setBand(m, 3, 0, 260.31, 5.8333, 14.0, 756.57);
-    setBand(m, 4, 0, 310.78, 5.9444, 9.1, 799.14);
-    setBand(m, 5, 0, 371.03, 6.0556, 3.0, 293.92);
-    setBand(m, 6, 0, 442.97, 6.1667, 14.0, 704.37);
-    setBand(m, 7, 0, 528.85, 6.2778, 28.0, 480.73);
-    setBand(m, 8, 0, 631.39, 6.3889, 12.0, 497.47);
-    setBand(m, 9, 1, 753.8, 6.5, 8.9278, 303.62);
-    setBand(m, 10, 1, 899.95, 6.6111, 3.858, 330.39);
-    setBand(m, 11, 1, 1074.4, 6.7222, 28.0, 350.26);
-    setBand(m, 12, 1, 1282.7, 6.8333, 28.0, 279.4);
-    setBand(m, 13, 1, 1531.4, 6.9444, 14.056, 265.55);
-    setBand(m, 14, 1, 1828.4, 7.0556, 22.835, 288.02);
-    setBand(m, 15, 1, 2182.8, 7.1667, 28.0, 298.85);
-    setBand(m, 16, 1, 2606.0, 7.2778, 28.0, 394.71);
-    setBand(m, 17, 1, 3111.3, 7.3889, 12.0, 358.14);
-    setBand(m, 18, 1, 3714.5, 7.5, 12.0, 288.73);
-    setBand(m, 19, 1, 4434.7, 7.6111, 12.0, 285.89);
-    setBand(m, 20, 2, 5294.5, 7.7222, 12.0, 256.04);
-    setBand(m, 21, 2, 6321.0, 7.8333, 12.0, 298.17);
-    setBand(m, 22, 2, 7546.5, 7.9444, 12.0, 244.25);
-    setBand(m, 23, 2, 9009.6, 8.0556, 12.0, 183.28);
-    setBand(m, 24, 2, 10756.0, 8.1667, 8.0, 204.69);
-    setBand(m, 25, 2, 12842.0, 8.2778, 7.2541, 176.55);
-    setBand(m, 26, 2, 15332.0, 8.3889, 8.0, 156.16);
-    setBand(m, 27, 2, 18304.0, 8.5, 8.0, 162.19);
-    setSheet(m, 1200, 3.6, 0.26, 116);
-    setSheetBand(m, 0, 328.83, 3.5);
-    setSheetBand(m, 1, 273.03, 3.5);
-    setSheetBand(m, 2, 94.882, 3.5);
-    setSheetBand(m, 3, 375.95, 3.5);
-    setSheetBand(m, 4, 385.14, -3.5);
-    setSheetBand(m, 5, 115.92, -1.4816);
-    setSheetBand(m, 6, 387.4, 2.1962);
-    setSheetBand(m, 7, 264.4, -0.66267);
-    setSheetBand(m, 8, 270.86, -3.5);
-    setSheetBand(m, 9, 134.4, 0.35785);
-    setSheetBand(m, 10, 163.38, -0.16391);
-    setSheetBand(m, 11, 164.31, -3.5);
-    setSheetBand(m, 12, 139.41, -3.5);
-    setSheetBand(m, 13, 111.75, -3.5);
-    setSheetBand(m, 14, 109.26, -3.5);
-    setSheetBand(m, 15, 129.52, -0.20277);
-    setSheetBand(m, 16, 145.94, -2.8181);
-    setSheetBand(m, 17, 139.15, -3.5);
-    setSheetBand(m, 18, 88.599, -3.5);
-    setSheetBand(m, 19, 117.71, -3.5);
-    setSheetBand(m, 20, 78.034, -3.5);
-    setSheetBand(m, 21, 121.33, -3.5);
-    setSheetBand(m, 22, 84.078, -3.5);
-    setSheetBand(m, 23, 70.013, -2.979);
-    setSheetBand(m, 24, 76.652, -3.5);
-    setSheetBand(m, 25, 75.518, -2.792);
-    setSheetBand(m, 26, 56.959, -3.5);
-    setSheetBand(m, 27, 73.987, -3.5);
+    setPiece(m, 0, 28, 0.0, -47.655, 0.0, 0.0, 0.0, 3.0, 80.0, -40.0);
+    setPart(m, 0, 0.0, 0.0, 0.0, 28.333);
+    setPart(m, 1, 0.0, 0.0, 0.0, 50.0);
+    setPart(m, 2, 0.0, 0.0, 0.0, 143.33);
+    setBand(m, 0, 0, 152.97, 4.0, 14.0, 776.44);
+    setBand(m, 1, 0, 182.63, 4.0, 3.0, 570.35);
+    setBand(m, 2, 0, 218.04, 4.0, 14.0, 220.28);
+    setBand(m, 3, 0, 260.31, 4.0, 14.0, 756.57);
+    setBand(m, 4, 0, 310.78, 4.0, 9.1, 799.14);
+    setBand(m, 5, 0, 371.03, 4.0, 3.0, 293.92);
+    setBand(m, 6, 0, 442.97, 4.0, 14.0, 704.37);
+    setBand(m, 7, 0, 528.85, 4.0, 28.0, 480.73);
+    setBand(m, 8, 0, 631.39, 4.0, 12.0, 497.47);
+    setBand(m, 9, 1, 753.8, 4.0, 8.9278, 303.62);
+    setBand(m, 10, 1, 899.95, 4.0, 3.858, 330.39);
+    setBand(m, 11, 1, 1074.4, 4.0, 28.0, 350.26);
+    setBand(m, 12, 1, 1282.7, 4.0, 28.0, 279.4);
+    setBand(m, 13, 1, 1531.4, 4.0, 14.056, 265.55);
+    setBand(m, 14, 1, 1828.4, 4.0, 22.835, 288.02);
+    setBand(m, 15, 1, 2182.8, 4.0, 28.0, 298.85);
+    setBand(m, 16, 1, 2606.0, 4.0, 28.0, 394.71);
+    setBand(m, 17, 1, 3111.3, 4.0, 12.0, 358.14);
+    setBand(m, 18, 1, 3714.5, 4.0, 12.0, 288.73);
+    setBand(m, 19, 1, 4434.7, 4.0, 12.0, 285.89);
+    setBand(m, 20, 2, 5294.5, 4.0, 12.0, 256.04);
+    setBand(m, 21, 2, 6321.0, 4.0, 12.0, 298.17);
+    setBand(m, 22, 2, 7546.5, 4.0, 12.0, 244.25);
+    setBand(m, 23, 2, 9009.6, 4.0, 12.0, 183.28);
+    setBand(m, 24, 2, 10756.0, 4.0, 8.0, 204.69);
+    setBand(m, 25, 2, 12842.0, 4.0, 7.2541, 176.55);
+    setBand(m, 26, 2, 15332.0, 4.0, 8.0, 156.16);
+    setBand(m, 27, 2, 18304.0, 4.0, 8.0, 162.19);
+    setSheet(m, 1200, 0.26, 116);
+    setDraw(m, 0, 1200, 3.6);
 }
 
 void fittedStroke32(Kit& k) {
@@ -4635,276 +3710,120 @@ void fittedStroke32(Kit& k) {
     setRecipe(r, 15, 2, 0, 0.955);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 30.0, -6.287, -27.0, 0.11025, 0.0, 40.0, 26.572, 66.595);
+        setLayer(l, 30.0, -0.74435, -27.0, 0.11025, 0.0, 40.0, 0.0, 66.595);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 0, 0.95911);
-        setDecay(l, 1, 1.35);
-        setDecay(l, 4, 1.35);
-        setDecay(l, 5, 1.7323);
-        setDecay(l, 6, 1.0209);
-        setDecay(l, 8, 1.35);
-        setDecay(l, 9, 0.84725);
-        setDecay(l, 10, 1.1645);
-        setDecay(l, 11, 0.94618);
-        setDecay(l, 12, 1.0664);
-        setDecay(l, 13, 0.79869);
-        setDecay(l, 14, 0.7574);
-        setDecay(l, 15, 0.77909);
-        setDecay(l, 16, 0.68651);
-        setDecay(l, 17, 0.8737);
-        setDecay(l, 18, 1.0417);
-        setDecay(l, 19, 1.0723);
-        setDecay(l, 20, 1.0377);
-        setDecay(l, 21, 1.559);
-        setDecay(l, 22, 1.6002);
-        setDecay(l, 23, 1.8442);
-        setDecay(l, 24, 1.5154);
-        setDecay(l, 25, 1.4315);
-        setDecay(l, 26, 1.2942);
-        setDecay(l, 27, 1.2554);
-        l.mode = {-43.259, -43.016, -120.0, -30.687, -53.529, -17.142, -27.684,
-                  -29.055, -26.009, -120.0, -120.0,  -120.0,  -120.0,  -120.0};
-        l.fast = {-43.986, -45.421, -116.98, -118.93, -118.1,  -58.469, -34.892,
-                  -104.08, -120.0,  -94.523, -14.173, -9.1471, -120.0,  -120.0,
-                  -120.0,  -120.0,  -120.0,  -100.11, -120.0,  -120.0,  -26.556,
-                  -120.0,  -120.0,  -18.376, -29.467, -24.109, -27.669, -46.554};
-        l.slow = {-33.295, -58.326, -49.907, -54.696, -51.175, -88.71,  -32.442,
-                  -55.414, -38.84,  -32.488, -19.017, -11.361, -15.756, -21.587,
-                  -22.217, -17.919, -21.025, -15.491, -21.568, -19.297, -18.482,
-                  -25.478, -22.681, -22.398, -25.477, -33.168, -35.779, -42.645};
-        l.turb = {-34.407, -65.146, -50.619, -57.087, -55.062, -95.287, -37.389,
-                  -62.113, -46.958, -35.922, -24.456, -9.243,  -14.956, -16.975,
-                  -18.165, -17.04,  -20.172, -15.555, -22.87,  -21.432, -16.59,
-                  -29.589, -26.506, -21.509, -24.384, -30.373, -35.434, -41.596};
-        l.bloomMs = {140.0,  4.0,    4.0,    4.0,    4.0,    4.0,    4.0,   44.819, 44.819, 44.819,
-                     4.0,    4.0,    23.126, 116.65, 119.98, 101.33, 140.0, 53.091, 134.42, 36.47,
-                     130.39, 32.615, 28.924, 4.0,    7.2,    4.0,    4.0,   4.0};
-        l.beta = {0.9,     0.0,     0.0,     0.0,  0.0,     0.0,  0.0,  0.92, 0.92, 0.92,
-                  0.0,     0.0,     0.46164, 0.92, 0.92,    0.92, 0.92, 0.92, 0.92, 0.77773,
-                  0.83657, 0.57353, 0.43899, 0.0,  0.34183, 0.0,  0.0,  0.0};
+        setStrike(l, 37, 0);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-120.0,  -49.037, -47.682, -58.706, -50.765, -41.006, -35.763,
+                  -45.68,  -120.0,  -35.425, -26.28,  -120.0,  -19.432, -120.0,
+                  -32.583, -120.0,  -34.251, -43.936, -32.636, -32.187, -30.412,
+                  -120.0,  -120.0,  -18.565, -26.737, -33.349, -36.056, -43.807};
+        l.slow = {-52.46,  -57.254, -61.047, -53.525, -53.896, -58.967, -42.808,
+                  -51.682, -35.525, -31.417, -24.112, -17.324, -20.779, -32.542,
+                  -30.586, -23.682, -30.551, -22.82,  -30.35,  -26.615, -28.762,
+                  -29.812, -27.655, -30.683, -30.86,  -38.906, -41.987, -47.659};
+        l.turb = {-55.112, -59.283, -63.324, -53.925, -55.455, -58.91,  -53.201,
+                  -57.82,  -41.679, -36.0,   -27.288, -15.193, -20.225, -28.219,
+                  -27.948, -23.165, -31.477, -22.261, -29.839, -27.327, -26.541,
+                  -32.662, -27.559, -29.614, -30.686, -36.928, -42.075, -47.355};
+        l.bloomMs = {4.0,  4.0, 4.0, 4.0,   4.0,   4.0,  4.0,   4.0,  21.42, 21.42,
+                     4.0,  4.0, 4.0, 21.42, 21.42, 44.1, 21.42, 84.0, 21.42, 44.1,
+                     44.1, 4.0, 4.0, 4.0,   4.0,   4.0,  4.0,   4.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9, 0.9, 0.0, 0.0, 0.0, 0.9,
+                  0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {12.0, 14.0, 14.0, 14.0,   14.0, 35.143, 10.118, 14.0, 12.0, 14.0,
+                    14.0, 12.0, 14.0, 12.0,   14.0, 12.0,   14.0,   14.0, 14.0, 14.0,
+                    14.0, 12.0, 12.0, 4.2546, 14.0, 32.659, 26.455, 45.0};
+        l.slowMs = {4000.0, 870.07, 696.75, 215.5,  878.34, 438.97, 746.58, 543.06, 514.52, 154.43,
+                    245.65, 293.28, 282.25, 340.36, 328.62, 305.07, 474.27, 351.21, 437.1,  347.04,
+                    372.95, 354.99, 338.36, 352.47, 273.1,  230.84, 191.86, 167.25};
+        l.turbMs = {1834.0, 422.94, 341.09, 95.739, 396.48, 191.69, 410.62, 298.68, 261.68, 78.957,
+                    122.37, 140.55, 148.37, 158.18, 146.81, 132.89, 187.81, 129.62, 131.13, 130.39,
+                    150.43, 181.22, 152.43, 181.17, 144.25, 126.96, 105.52, 91.985};
+        l.ild = {3.7111, 3.7111, 3.7111, 3.7111, 3.7111, 9.1941, 3.7111, 3.7111, 3.9384, 3.7111,
+                 3.7111, 3.8761, 3.7111, 3.7111, 4.7607, 3.7111, 3.7111, 8.4227, 6.1736, 5.5209,
+                 4.6474, 3.7111, 4.5637, 3.7111, 3.7111, 4.7306, 5.6879, 5.0261};
     }
     {
         Layer& l = r.layer[1];
-        setLayer(l, 94.0, -6.5204, -15.0, 0.11025, 0.0, 40.0, 31.006, 95.669);
+        setLayer(l, 94.0, -0.62037, -15.0, 0.11025, 0.0, 40.0, 0.0, 95.669);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 1, 1.4222);
-        setDecay(l, 3, 0.25);
-        setDecay(l, 4, 0.42794);
-        setDecay(l, 6, 0.27138);
-        setDecay(l, 7, 0.38461);
-        setDecay(l, 8, 0.24354);
-        setDecay(l, 9, 0.83593);
-        setDecay(l, 10, 1.2792);
-        setDecay(l, 11, 0.87507);
-        setDecay(l, 12, 0.88536);
-        setDecay(l, 13, 1.0365);
-        setDecay(l, 14, 0.93842);
-        setDecay(l, 15, 1.1977);
-        setDecay(l, 16, 1.0088);
-        setDecay(l, 17, 0.8186);
-        setDecay(l, 18, 0.92935);
-        setDecay(l, 19, 0.85692);
-        setDecay(l, 20, 0.96205);
-        setDecay(l, 21, 0.90604);
-        setDecay(l, 22, 1.0084);
-        setDecay(l, 23, 1.0666);
-        setDecay(l, 24, 0.94669);
-        setDecay(l, 25, 0.82151);
-        setDecay(l, 26, 0.80799);
-        setDecay(l, 27, 0.84151);
-        l.mode = {-120.0,  -120.0,  -59.858, -50.761, -65.601, -120.0, -41.914,
-                  -42.478, -34.445, -120.0,  -120.0,  -120.0,  -120.0, -120.0};
-        l.fast = {-39.343, -40.015, -45.827, -44.265, -38.576, -34.262, -37.795,
-                  -106.56, -120.0,  -65.336, -16.93,  -11.138, -25.673, -18.891,
-                  -12.76,  -25.952, -100.35, -120.0,  -120.0,  -120.0,  -120.0,
-                  -120.0,  -120.0,  -120.0,  -120.0,  -24.507, -120.0,  -120.0};
-        l.slow = {-36.896, -77.355, -50.383, -60.808, -61.301, -72.206, -39.871,
-                  -83.884, -27.162, -36.188, -31.01,  -19.519, -21.141, -29.575,
-                  -30.078, -30.856, -31.091, -21.482, -26.316, -23.434, -22.078,
-                  -23.053, -18.171, -13.752, -14.751, -17.717, -20.11,  -26.775};
-        l.turb = {-34.963, -84.577, -48.138, -59.572, -60.781, -78.579, -42.33,
-                  -92.029, -25.361, -39.312, -36.257, -16.974, -21.16,  -25.35,
-                  -25.371, -29.214, -29.158, -18.36,  -25.275, -22.398, -17.447,
-                  -22.938, -13.957, -8.118,  -11.414, -14.441, -16.281, -23.997};
-        l.bloomMs = {4.0,   4.0,    4.0,    4.0,    4.0,    4.0,    4.0,    44.819, 4.0,    16.768,
-                     4.0,   4.0,    7.2,    4.0,    4.0,    5.76,   11.36,  11.36,  15.712, 15.712,
-                     11.36, 69.876, 40.323, 41.352, 39.996, 46.691, 69.397, 75.068};
-        l.beta = {0.0,  0.0,  0.0,     0.0,     0.0,  0.0,     0.0,     0.92,    0.0,  0.61761,
-                  0.0,  0.0,  0.3409,  0.0,     0.0,  0.23612, 0.47262, 0.72891, 0.92, 0.92,
-                  0.92, 0.92, 0.87807, 0.57624, 0.92, 0.92,    0.88262, 0.92};
+        setStrike(l, 38, 0);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-45.136, -47.93,  -120.0,  -120.0,  -45.983, -42.57,  -49.08,
+                  -42.952, -120.0,  -27.648, -20.027, -21.913, -27.185, -20.484,
+                  -24.094, -28.171, -120.0,  -42.067, -120.0,  -35.945, -120.0,
+                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-55.414, -58.422, -54.185, -35.284, -59.707, -59.905, -45.822,
+                  -52.764, -39.529, -37.534, -35.507, -23.043, -27.352, -35.68,
+                  -36.466, -35.247, -38.214, -28.951, -31.678, -29.327, -26.499,
+                  -28.671, -23.604, -18.856, -21.45,  -26.228, -28.425, -35.855};
+        l.turb = {-53.036, -55.42,  -50.897, -31.886, -56.263, -56.472, -49.861,
+                  -58.084, -40.823, -36.928, -36.916, -20.262, -26.702, -29.447,
+                  -29.742, -30.988, -33.72,  -25.807, -30.014, -32.793, -22.944,
+                  -29.993, -21.24,  -16.662, -17.649, -21.194, -24.15,  -33.27};
+        l.bloomMs = {21.42, 4.0,   4.0,   4.0,   4.0,   4.0,   4.0,   4.0,   4.0, 4.0,
+                     4.0,   4.0,   4.0,   4.0,   4.0,   4.0,   4.0,   21.42, 4.0, 21.42,
+                     21.42, 21.42, 21.42, 21.42, 21.42, 21.42, 21.42, 21.42};
+        l.beta = {0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                  0.0, 0.0, 0.0, 0.9, 0.0, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9};
+        l.fastMs = {14.0, 14.0,   12.0, 12.0,   14.0,   34.162, 39.391, 14.0, 12.0, 41.196,
+                    14.0, 27.898, 14.0, 18.806, 24.878, 45.0,   12.0,   14.0, 12.0, 45.0,
+                    12.0, 12.0,   12.0, 12.0,   12.0,   12.0,   12.0,   12.0};
+        l.slowMs = {456.2,  324.37, 113.61, 27.741, 349.1,  488.15, 93.899, 158.49, 211.54, 188.35,
+                    432.87, 267.59, 226.86, 234.33, 265.72, 337.57, 432.2,  303.94, 276.37, 239.77,
+                    252.36, 301.48, 252.54, 213.82, 200.47, 175.1,  162.29, 180.91};
+        l.turbMs = {180.61, 119.26, 38.196, 12.0,   114.77, 159.22, 47.138, 87.169, 94.404, 70.907,
+                    161.69, 106.0,  114.9,  89.322, 84.919, 101.58, 129.66, 96.488, 94.483, 118.57,
+                    77.965, 121.83, 80.852, 87.708, 66.749, 61.835, 51.833, 85.616};
+        l.ild = {3.7111, 3.7111, 3.7111, 3.7111, 3.7111, 5.7024, 3.7111, 3.7111, 9.4542, 5.1905,
+                 3.7111, 5.3343, 5.3451, 6.1175, 3.9504, 3.7111, 4.401,  7.9837, 5.155,  8.5986,
+                 3.7784, 5.6839, 5.1008, 3.7111, 4.7862, 3.7111, 7.2413, 8.7364};
     }
 }
 
 void fittedPiece16(Kit& k) {
     Model& m = k.model[16];
-    setPiece(m, 47, 28, 340.0, 42.264, 0.0, 0.0, 0.0, 3.0, 80.0, -40.0);
-    setPart(m, 0, -9.3853, 3.399, 0.37726, 28.333);
-    setPart(m, 1, 15.996, 0.73926, -0.70265, 50.0);
-    setPart(m, 2, -1.5006, -2.9107, 0.11776, 143.33);
-    setTip(m, 10022.0, 2.4812, 5.1103);
-    setMode(m, 0, 531.15, 2340.9, 5.0156, 0.0, 0.74109, 0.0, 0.0);
-    setMode(m, 1, 694.21, 1200.0, -3.4368, 0.0, 0.71636, 0.0, 0.0);
-    setMode(m, 2, 897.49, 802.64, -2.2278, 0.0, 0.59252, 0.0, 0.0);
-    setMode(m, 3, 1061.5, 951.93, -0.38017, 0.0, 0.97116, 0.0, 0.0);
-    setMode(m, 4, 1244.4, 608.8, 5.2902, 0.0, 0.46739, 0.0, 0.0);
-    setMode(m, 5, 1356.7, 1307.4, -5.1987, 0.0, 0.48017, 0.0, 0.0);
-    setMode(m, 6, 1428.8, 678.03, -3.0716, 0.0, 0.47988, 0.0, 0.0);
-    setMode(m, 7, 1552.8, 258.03, 0.30506, 0.0, 0.38209, 0.0, 0.0);
-    setMode(m, 8, 1589.5, 666.35, 1.7282, 0.0, 0.83936, 0.0, 0.0);
-    setMode(m, 9, 1795.7, 496.84, 4.229, 0.0, 0.76693, 0.0, 0.0);
-    setMode(m, 10, 1887.7, 807.78, -3.0082, 0.0, 0.44857, 0.0, 0.0);
-    setMode(m, 11, 1908.3, 240.52, 5.2428, 0.0, 0.2998, 0.0, 0.0);
-    setMode(m, 12, 2036.1, 348.34, 4.78, 0.0, 0.69068, 0.0, 0.0);
-    setMode(m, 13, 2200.2, 396.86, 3.3715, 0.0, 0.83439, 0.0, 0.0);
-    setMode(m, 14, 2253.9, 796.23, -0.64004, 0.0, 0.42013, 0.0, 0.0);
-    setMode(m, 15, 2419.7, 548.88, -4.3982, 0.0, 0.97465, 0.0, 0.0);
-    setMode(m, 16, 2454.3, 594.88, -0.85786, 0.0, 0.50632, 0.0, 0.0);
-    setMode(m, 17, 2486.9, 2702.1, -5.7407, 0.0, 0.5914, 0.0, 0.0);
-    setMode(m, 18, 2676.3, 406.06, 5.211, 0.0, 0.84226, 0.0, 0.0);
-    setMode(m, 19, 2713.7, 793.0, 2.6289, 0.0, 0.70336, 0.0, 0.0);
-    setMode(m, 20, 2938.3, 656.07, 3.2058, 0.0, 0.68425, 0.0, 0.0);
-    setMode(m, 21, 2985.8, 260.53, -1.8563, 0.0, 0.67861, 0.0, 0.0);
-    setMode(m, 22, 3245.2, 878.81, 3.7363, 0.0, 0.36359, 0.0, 0.0);
-    setMode(m, 23, 3557.4, 596.64, -0.085289, 0.0, 0.37207, 0.0, 0.0);
-    setMode(m, 24, 3743.6, 347.63, -2.0957, 0.0, 0.97465, 0.0, 0.0);
-    setMode(m, 25, 3777.9, 433.65, -1.273, 0.0, 0.97465, 0.0, 0.0);
-    setMode(m, 26, 3832.3, 311.91, -1.2666, 0.0, 0.63922, 0.0, 0.0);
-    setMode(m, 27, 4087.8, 441.23, 4.8723, 0.0, 0.27644, 0.0, 0.0);
-    setMode(m, 28, 4125.0, 252.43, -1.6589, 0.0, 0.24366, 0.0, 0.0);
-    setMode(m, 29, 4308.6, 410.78, 0.67643, 0.0, 0.52384, 0.0, 0.0);
-    setMode(m, 30, 4432.2, 267.52, -1.4609, 0.0, 0.8696, 0.0, 0.0);
-    setMode(m, 31, 4916.5, 548.03, 4.7172, 0.0, 0.35454, 0.0, 0.0);
-    setMode(m, 32, 5380.9, 267.78, -3.6291, 0.0, 0.32769, 0.0, 0.0);
-    setMode(m, 33, 5446.8, 647.69, 3.0406, 0.0, 0.24366, 0.0, 0.0);
-    setMode(m, 34, 5482.2, 231.07, -1.2325, 0.0, 0.24366, 0.0, 0.0);
-    setMode(m, 35, 5665.7, 468.23, -4.3664, 0.0, 0.24366, 0.0, 0.0);
-    setMode(m, 36, 5708.4, 323.76, 3.2881, 0.0, 0.25072, 0.0, 0.0);
-    setMode(m, 37, 6050.0, 357.51, 1.727, 0.0, 0.24366, 0.0, 0.0);
-    setMode(m, 38, 6120.5, 786.96, -1.4491, 0.0, 0.24366, 0.0, 0.0);
-    setMode(m, 39, 6870.0, 307.25, -3.2324, 0.0, 0.57472, 0.0, 0.0);
-    setMode(m, 40, 7166.8, 595.68, -4.484, 0.0, 0.35565, 0.0, 0.0);
-    setMode(m, 41, 7840.7, 270.5, -6.2199, 0.0, 0.60546, 0.0, 0.0);
-    setMode(m, 42, 8303.8, 565.18, -3.6479, 0.0, 0.24366, 0.0, 0.0);
-    setMode(m, 43, 8950.9, 191.71, -5.6505, 0.0, 0.24366, 0.0, 0.0);
-    setMode(m, 44, 9270.7, 480.09, 1.8569, 0.0, 0.97465, 0.0, 0.0);
-    setMode(m, 45, 9342.6, 437.39, 4.365, 0.0, 0.97465, 0.0, 0.0);
-    setMode(m, 46, 9598.9, 426.73, 2.2903, 0.0, 0.24366, 0.0, 0.0);
-    setTurn(m, 0, 0.53571);
-    setTurn(m, 1, 0.96125);
-    setTurn(m, 2, 1.3246);
-    setTurn(m, 3, 1.1929);
-    setTurn(m, 4, 1.5386);
-    setTurn(m, 5, 1.7462);
-    setTurn(m, 6, 2.2575);
-    setTurn(m, 7, 1.7237);
-    setTurn(m, 8, 2.0065);
-    setTurn(m, 9, 1.6969);
-    setTurn(m, 10, -2.9078);
-    setTurn(m, 11, 1.3515);
-    setTurn(m, 12, 1.6968);
-    setTurn(m, 13, 1.538);
-    setTurn(m, 14, 1.5984);
-    setTurn(m, 15, -1.7898);
-    setTurn(m, 16, -2.6788);
-    setTurn(m, 17, 2.7632);
-    setTurn(m, 18, 2.6222);
-    setTurn(m, 19, 2.6045);
-    setTurn(m, 20, 2.6744);
-    setTurn(m, 21, 2.5258);
-    setTurn(m, 22, -2.1004);
-    setTurn(m, 23, 2.7001);
-    setTurn(m, 24, -2.764);
-    setTurn(m, 25, 3.0324);
-    setTurn(m, 26, 2.7874);
-    setTurn(m, 27, -1.9318);
-    setTurn(m, 28, -0.32189);
-    setTurn(m, 29, -0.30674);
-    setTurn(m, 30, -2.6003);
-    setTurn(m, 31, -2.1567);
-    setTurn(m, 32, 1.3513);
-    setTurn(m, 33, 0.54967);
-    setTurn(m, 34, -1.105);
-    setTurn(m, 35, -2.5392);
-    setTurn(m, 36, 3.022);
-    setTurn(m, 37, -1.7419);
-    setTurn(m, 38, 2.2907);
-    setTurn(m, 39, 0.52675);
-    setTurn(m, 40, -1.7802);
-    setTurn(m, 41, -0.34997);
-    setTurn(m, 42, 0.52205);
-    setTurn(m, 43, 2.7898);
-    setTurn(m, 44, -1.839);
-    setTurn(m, 45, -2.9064);
-    setTurn(m, 46, -0.34668);
-    setRise(m, 2, 70.875);
-    setRise(m, 17, 70.875);
-    setRise(m, 20, 70.875);
-    setRise(m, 25, 70.875);
-    setRise(m, 27, 70.875);
-    setRise(m, 32, 70.875);
-    setRise(m, 33, 70.875);
-    setRise(m, 35, 70.875);
-    setBand(m, 0, 0, 152.97, 5.5, 14.0, 15.0);
-    setBand(m, 1, 0, 182.63, 5.6111, 10.5, 15.0);
-    setBand(m, 2, 0, 218.04, 5.7222, 12.0, 15.0);
-    setBand(m, 3, 0, 260.31, 5.8333, 12.0, 15.0);
-    setBand(m, 4, 0, 310.78, 5.9444, 12.0, 34.384);
-    setBand(m, 5, 0, 371.03, 6.0556, 12.0, 600.0);
-    setBand(m, 6, 0, 442.97, 6.1667, 12.0, 15.0);
-    setBand(m, 7, 0, 528.85, 6.2778, 3.3696, 600.0);
-    setBand(m, 8, 0, 631.39, 6.3889, 6.5854, 1879.8);
-    setBand(m, 9, 1, 753.8, 6.5, 11.179, 1301.2);
-    setBand(m, 10, 1, 899.95, 6.6111, 17.177, 843.65);
-    setBand(m, 11, 1, 1074.4, 6.7222, 17.006, 1032.8);
-    setBand(m, 12, 1, 1282.7, 6.8333, 6.9772, 1402.1);
-    setBand(m, 13, 1, 1531.4, 6.9444, 5.8454, 605.15);
-    setBand(m, 14, 1, 1828.4, 7.0556, 28.0, 523.57);
-    setBand(m, 15, 1, 2182.8, 7.1667, 28.0, 594.41);
-    setBand(m, 16, 1, 2606.0, 7.2778, 3.8396, 189.8);
-    setBand(m, 17, 1, 3111.3, 7.3889, 6.1318, 693.88);
-    setBand(m, 18, 1, 3714.5, 7.5, 7.5878, 390.76);
-    setBand(m, 19, 1, 4434.7, 7.6111, 12.974, 421.23);
-    setBand(m, 20, 2, 5294.5, 7.7222, 20.149, 160.13);
-    setBand(m, 21, 2, 6321.0, 7.8333, 28.0, 224.99);
-    setBand(m, 22, 2, 7546.5, 7.9444, 28.0, 412.67);
-    setBand(m, 23, 2, 9009.6, 8.0556, 7.0419, 190.87);
-    setBand(m, 24, 2, 10756.0, 8.1667, 11.779, 124.48);
-    setBand(m, 25, 2, 12842.0, 8.2778, 12.0, 173.14);
-    setBand(m, 26, 2, 15332.0, 8.3889, 8.8253, 120.13);
-    setBand(m, 27, 2, 18304.0, 8.5, 6.8848, 54.339);
-    setSheet(m, 512, 5.8, 0.26, 117);
-    setSheetBand(m, 0, 8.7, 3.5);
-    setSheetBand(m, 1, 8.7, 3.5);
-    setSheetBand(m, 2, 8.7, 3.5);
-    setSheetBand(m, 3, 8.7, 3.5);
-    setSheetBand(m, 4, 18.911, 3.5);
-    setSheetBand(m, 5, 330.0, 3.5);
-    setSheetBand(m, 6, 8.7, 3.5);
-    setSheetBand(m, 7, 330.0, 3.5);
-    setSheetBand(m, 8, 1033.9, 3.4299);
-    setSheetBand(m, 9, 715.66, 3.5);
-    setSheetBand(m, 10, 464.01, 3.5);
-    setSheetBand(m, 11, 511.1, -0.76399);
-    setSheetBand(m, 12, 763.62, 3.5);
-    setSheetBand(m, 13, 236.56, 3.5);
-    setSheetBand(m, 14, 227.54, 2.7495);
-    setSheetBand(m, 15, 224.77, 3.5);
-    setSheetBand(m, 16, 66.715, -0.07221);
-    setSheetBand(m, 17, 221.29, 3.5);
-    setSheetBand(m, 18, 142.65, 3.3653);
-    setSheetBand(m, 19, 188.09, 3.5);
-    setSheetBand(m, 20, 73.435, 3.5);
-    setSheetBand(m, 21, 95.653, 3.5);
-    setSheetBand(m, 22, 169.85, 3.5);
-    setSheetBand(m, 23, 90.685, 3.2672);
-    setSheetBand(m, 24, 68.465, 3.5);
-    setSheetBand(m, 25, 95.227, 3.5);
-    setSheetBand(m, 26, 66.073, 2.4836);
-    setSheetBand(m, 27, 29.886, 1.3831);
+    setPiece(m, 0, 28, 0.0, 42.264, 0.0, 0.0, 0.0, 3.0, 80.0, -40.0);
+    setPart(m, 0, 0.0, 0.0, 0.0, 28.333);
+    setPart(m, 1, 0.0, 0.0, 0.0, 50.0);
+    setPart(m, 2, 0.0, 0.0, 0.0, 143.33);
+    setBand(m, 0, 0, 152.97, 4.0, 14.0, 15.0);
+    setBand(m, 1, 0, 182.63, 4.0, 10.5, 15.0);
+    setBand(m, 2, 0, 218.04, 4.0, 12.0, 15.0);
+    setBand(m, 3, 0, 260.31, 4.0, 12.0, 15.0);
+    setBand(m, 4, 0, 310.78, 4.0, 12.0, 34.384);
+    setBand(m, 5, 0, 371.03, 4.0, 12.0, 600.0);
+    setBand(m, 6, 0, 442.97, 4.0, 12.0, 15.0);
+    setBand(m, 7, 0, 528.85, 4.0, 3.3696, 600.0);
+    setBand(m, 8, 0, 631.39, 4.0, 6.5854, 1879.8);
+    setBand(m, 9, 1, 753.8, 4.0, 11.179, 1301.2);
+    setBand(m, 10, 1, 899.95, 4.0, 17.177, 843.65);
+    setBand(m, 11, 1, 1074.4, 4.0, 17.006, 1032.8);
+    setBand(m, 12, 1, 1282.7, 4.0, 6.9772, 1402.1);
+    setBand(m, 13, 1, 1531.4, 4.0, 5.8454, 605.15);
+    setBand(m, 14, 1, 1828.4, 4.0, 28.0, 523.57);
+    setBand(m, 15, 1, 2182.8, 4.0, 28.0, 594.41);
+    setBand(m, 16, 1, 2606.0, 4.0, 3.8396, 189.8);
+    setBand(m, 17, 1, 3111.3, 4.0, 6.1318, 693.88);
+    setBand(m, 18, 1, 3714.5, 4.0, 7.5878, 390.76);
+    setBand(m, 19, 1, 4434.7, 4.0, 12.974, 421.23);
+    setBand(m, 20, 2, 5294.5, 4.0, 20.149, 160.13);
+    setBand(m, 21, 2, 6321.0, 4.0, 28.0, 224.99);
+    setBand(m, 22, 2, 7546.5, 4.0, 28.0, 412.67);
+    setBand(m, 23, 2, 9009.6, 4.0, 7.0419, 190.87);
+    setBand(m, 24, 2, 10756.0, 4.0, 11.779, 124.48);
+    setBand(m, 25, 2, 12842.0, 4.0, 12.0, 173.14);
+    setBand(m, 26, 2, 15332.0, 4.0, 8.8253, 120.13);
+    setBand(m, 27, 2, 18304.0, 4.0, 6.8848, 54.339);
+    setSheet(m, 512, 0.26, 117);
+    setDraw(m, 0, 512, 5.8);
 }
 
 void fittedStroke33(Kit& k) {
@@ -4912,46 +3831,42 @@ void fittedStroke33(Kit& k) {
     setRecipe(r, 16, 1, 0, 0.93);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 94.0, -9.8696, -15.0, 0.045, 0.0, 40.0, 22.946, 4.8653);
+        setLayer(l, 94.0, -0.18078, -15.0, 0.045, 0.0, 40.0, 0.0, 4.8653);
         setBloom(l, 0, 0.0, 0.0);
         setBloom(l, 1, 0.0, 0.0);
         setBloom(l, 2, 0.0, 0.0);
-        setDecay(l, 9, 1.35);
-        setDecay(l, 10, 0.70934);
-        setDecay(l, 12, 0.88601);
-        setDecay(l, 13, 0.8357);
-        setDecay(l, 14, 0.77532);
-        setDecay(l, 17, 0.88978);
-        setDecay(l, 18, 0.80761);
-        setDecay(l, 19, 0.72562);
-        setDecay(l, 20, 0.97274);
-        setDecay(l, 21, 1.0824);
-        setDecay(l, 22, 0.92294);
-        setDecay(l, 23, 1.0331);
-        l.mode = {-62.791, -48.293, -32.69,  -28.94,  -40.418, -29.177, -29.235, -14.823,
-                  -14.184, -3.4386, -34.494, -29.29,  -30.444, -37.499, -24.935, -46.868,
-                  -37.922, -46.605, -31.618, -27.0,   -29.161, -25.337, -42.59,  -35.82,
-                  -41.658, -38.948, -21.25,  -19.675, -15.03,  -30.115, -30.911, -30.024,
-                  -20.472, -30.271, -21.928, -12.005, -17.99,  -23.573, -39.063, -29.172,
-                  -30.749, -18.018, -34.117, -18.504, -32.542, -30.563, -35.089};
-        l.fast = {-51.797, -89.325, -120.0,  -120.0,  -120.0,  -120.0,  -120.0,
-                  -119.09, -61.126, -111.19, -100.08, -24.701, -94.353, -18.721,
-                  -4.3326, -89.186, -6.8437, -74.122, -89.291, -97.475, -18.96,
-                  -90.54,  -93.361, -4.7076, -8.9463, -18.626, -15.521, -101.52};
-        l.slow = {-54.557, -48.379, -46.339, -48.273, -54.113, -61.718, -45.274,
-                  -72.48,  -60.615, -72.912, -47.031, -44.624, -42.539, -26.288,
-                  -16.199, -41.402, -29.132, -40.228, -29.055, -30.176, -13.603,
-                  -27.883, -35.775, -28.179, -23.585, -29.635, -32.452, -39.772};
-        l.turb = {-56.826, -50.648, -48.608, -50.543, -56.843, -67.679, -57.143,
-                  -85.918, -75.183, -87.244, -60.948, -58.519, -56.911, -38.254,
-                  -28.273, -53.271, -36.97,  -44.404, -40.924, -42.147, -25.643,
-                  -35.159, -39.77,  -32.155, -31.496, -33.859, -37.676, -45.084};
-        l.bloomMs = {4.0,    4.0,   4.0,    4.0, 4.0, 4.0,    4.0, 44.819, 4.0,    44.819,
-                     44.819, 7.2,   44.819, 4.0, 4.0, 44.819, 4.0, 4.0,    26.346, 44.819,
-                     4.0,    11.36, 11.36,  4.0, 4.0, 4.0,    4.0, 7.2};
-        l.beta = {0.0,  0.0,     0.0,     0.0, 0.0, 0.0,  0.0, 0.92,   0.0,     0.92,
-                  0.92, 0.46508, 0.92,    0.0, 0.0, 0.92, 0.0, 0.0,    0.46826, 0.92,
-                  0.0,  0.92,    0.58847, 0.0, 0.0, 0.0,  0.0, 0.32683};
+        setStrike(l, 39, 0);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-61.902, -63.694, -49.4,   -47.667, -52.932, -49.687, -47.814,
+                  -40.824, -33.645, -34.402, -27.396, -20.332, -22.016, -12.881,
+                  -16.783, -26.727, -16.494, -21.893, -28.83,  -31.146, -25.105,
+                  -30.1,   -25.046, -17.024, -25.723, -30.127, -32.876, -41.607};
+        l.slow = {-59.519, -55.318, -66.342, -63.126, -59.389, -67.284, -54.111,
+                  -71.843, -50.761, -58.704, -52.038, -41.415, -47.406, -30.512,
+                  -21.194, -35.323, -34.638, -42.796, -42.613, -41.587, -31.142,
+                  -37.669, -36.926, -33.995, -30.19,  -40.686, -43.544, -49.748};
+        l.turb = {-64.158, -58.397, -66.706, -62.767, -62.861, -68.136, -66.929,
+                  -86.686, -63.579, -72.84,  -66.758, -55.606, -61.96,  -43.33,
+                  -34.012, -48.141, -44.151, -53.157, -52.46,  -54.405, -43.96,
+                  -50.487, -40.968, -39.144, -39.324, -43.233, -49.092, -49.145};
+        l.bloomMs = {3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0,
+                     3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0};
+        l.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                  0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        l.fastMs = {12.0,   12.0,   4.2073, 3.9958, 12.0, 10.771, 12.0,   5.8676, 3.4718, 9.1147,
+                    6.5484, 8.0283, 12.0,   5.6147, 12.0, 12.0,   12.0,   6.3106, 12.0,   14.939,
+                    28.452, 12.0,   9.7884, 11.148, 45.0, 27.835, 28.098, 37.957};
+        l.slowMs = {10.0,   10.0,   36.437, 21.375, 18.972, 222.42, 18.972, 2963.2, 41.189, 781.69,
+                    1992.3, 959.1,  1504.9, 514.43, 530.19, 197.77, 264.64, 676.67, 469.68, 420.85,
+                    413.02, 313.18, 210.22, 236.3,  109.79, 184.51, 175.33, 60.968};
+        l.turbMs = {10.0,   10.0,   32.022, 18.81,  10.625, 124.56, 10.625, 1659.4, 23.066, 437.75,
+                    1115.7, 502.56, 811.44, 214.65, 212.05, 68.847, 94.136, 223.19, 189.1,  153.78,
+                    191.92, 131.77, 98.16,  111.9,  61.481, 103.32, 98.184, 53.652};
+        l.ild = {-7.2403, -6.1223, -7.143,  -8.5162, -9.7436, -9.7436, -9.7436,
+                 -2.7436, -4.2721, -5.0853, -7.918,  -2.7436, -4.5213, -2.7436,
+                 -2.7436, -9.1992, -2.7436, -4.854,  -5.2967, -9.0736, -6.973,
+                 -9.7436, -5.6022, -3.0136, -7.6217, -5.9135, -2.8268, -2.7436};
     }
 }
 
@@ -5048,6 +3963,901 @@ void fittedStroke34(Kit& k) {
     }
 }
 
+void fittedBody0(Kit& k) {
+    Body& b = k.body[0];
+    b.modes = 2;
+    b.hz = {360.05, 595.59};
+    b.ms = {88.989, 92.524};
+    b.riseMs = {1.5, 1.5};
+    b.level = {-44.791, -49.84};
+    b.side = {0.65657, 0.42852};
+    b.turn = {0.18133, -0.76716};
+}
+
+void fittedBody1(Kit& k) {
+    Body& b = k.body[1];
+    b.modes = 1;
+    b.hz = {261.03};
+    b.ms = {56.606};
+    b.riseMs = {1.5};
+    b.level = {-36.818};
+    b.side = {0.71928};
+    b.turn = {0.059284};
+}
+
+void fittedBody2(Kit& k) {
+    Body& b = k.body[2];
+    b.modes = 24;
+    b.hz = {150.02, 255.36, 274.16, 312.8,  539.76, 649.93, 864.19, 955.83,
+            1197.5, 1246.4, 1306.2, 1336.0, 1375.1, 1451.4, 1567.9, 1628.9,
+            1821.2, 1876.9, 1961.2, 2020.0, 2163.7, 2251.6, 2301.9, 2349.6};
+    b.ms = {971.24, 271.97, 250.0,  165.01, 157.16, 58.062, 167.92, 198.44,
+            74.643, 48.434, 99.403, 99.156, 330.61, 106.32, 255.39, 180.89,
+            171.52, 143.05, 88.461, 172.65, 126.49, 263.03, 172.22, 250.0};
+    b.riseMs = {120.0, 85.5, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0,  85.5, 2.0,
+                2.0,   2.0,  2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 85.5, 2.0,  2.0};
+    b.level = {-77.221, -70.757, -57.434, -61.183, -52.334, -43.115, -44.249, -57.426,
+               -46.875, -38.796, -49.65,  -34.408, -48.559, -55.736, -53.643, -59.412,
+               -61.017, -45.456, -43.46,  -63.792, -56.702, -72.108, -51.379, -56.288};
+    b.side = {0.70077, 0.68289, 0.7034,  1.1356,  0.0,     0.49341, 0.49341, 0.57326,
+              0.94893, 0.62208, 0.51814, 0.65052, 0.49341, 0.49341, 0.49341, 1.5708,
+              1.0503,  0.80662, 0.56879, 0.93548, 1.1018,  0.89967, 0.49727, 1.5708};
+    b.turn = {0.0018538, 0.17923, 0.1298,   -0.53906, -0.18733, -1.1132, -0.40635, 0.31636,
+              -0.14549,  -1.2303, -0.59075, -0.74887, -0.90536, 0.1192,  -0.29415, 0.6698,
+              2.9994,    0.15487, -0.58953, -0.20244, -1.4364,  -2.3638, -2.8854,  -0.016031};
+}
+
+void fittedBody3(Kit& k) {
+    Body& b = k.body[3];
+    b.modes = 11;
+    b.hz = {150.02, 184.81, 234.13, 261.03, 360.05, 562.21, 649.93, 864.19, 1197.5, 1712.4, 2301.9};
+    b.ms = {5000.0, 77.46, 140.88, 134.83, 122.11, 250.0, 40.0, 51.879, 235.3, 92.841, 149.26};
+    b.riseMs = {120.0, 2.0, 85.5, 2.0, 2.0, 85.5, 2.0, 2.0, 2.0, 2.0, 2.0};
+    b.level = {-80.823, -34.568, -46.007, -41.99,  -43.24, -54.966,
+               -33.16,  -30.247, -67.28,  -41.642, -42.921};
+    b.side = {0.73449, 0.62226, 0.69866, 0.73808, 0.49341, 0.61966,
+              0.49341, 0.5092,  1.5708,  0.65367, 1.003};
+    b.turn = {0.070771, 0.07052, 0.35824,   -0.15066,  -0.53098, 0.10331,
+              -0.12474, -0.5183, -0.085258, -0.049282, -0.13554};
+}
+
+void fittedBody4(Kit& k) {
+    Body& b = k.body[4];
+    b.modes = 24;
+    b.hz = {150.02, 249.85, 272.34, 312.8,  448.99, 472.98, 865.69, 1018.8,
+            1338.3, 1375.1, 1528.6, 1563.4, 1628.9, 1676.2, 1780.0, 1876.9,
+            1950.0, 1982.2, 2020.0, 2061.4, 2134.8, 2201.2, 2287.4, 2355.8};
+    b.ms = {1072.9, 124.05, 153.7,  135.34, 139.79, 117.51, 145.26, 489.0,
+            147.88, 356.15, 90.928, 471.41, 127.41, 54.155, 57.163, 430.81,
+            64.092, 66.225, 359.61, 50.5,   142.98, 145.15, 143.62, 140.94};
+    b.riseMs = {120.0, 2.0, 2.0, 2.0,  2.0, 2.0, 2.0,  120.0, 2.0, 2.0, 2.0, 2.0,
+                2.0,   2.0, 2.0, 85.5, 2.0, 2.0, 85.5, 2.0,   2.0, 2.0, 2.0, 2.0};
+    b.level = {-80.895, -64.503, -58.296, -58.901, -50.328, -53.116, -46.628, -78.243,
+               -44.473, -52.367, -47.202, -53.167, -53.183, -34.596, -41.759, -74.928,
+               -43.088, -45.087, -73.103, -40.271, -50.925, -52.093, -44.816, -53.238};
+    b.side = {0.78615, 1.5708,  0.74461, 0.50172, 0.90079, 0.0,     0.49341, 0.89925,
+              0.67786, 0.49341, 0.78883, 0.49341, 1.5708,  0.49341, 0.58119, 1.5708,
+              0.56562, 0.49341, 0.49341, 0.58549, 1.1356,  0.49341, 0.72751, 0.0};
+    b.turn = {-0.0077328, 0.37725, 0.030919, -0.063321, 2.4455,   -1.0515,   -0.37928, -1.1958,
+              -1.1617,    -1.1193, 0.81155,  1.3123,    0.12032,  0.0039842, 0.18331,  -0.20075,
+              -0.52993,   0.29555, 0.38885,  -0.15933,  -0.92765, -2.9315,   0.031067, 2.4242};
+}
+
+void fittedBody5(Kit& k) {
+    Body& b = k.body[5];
+    b.modes = 15;
+    b.hz = {150.02, 865.69, 1018.8, 1338.3, 1375.1, 1399.4, 1526.9, 1563.4,
+            1676.2, 1796.3, 1876.9, 2057.4, 2111.6, 2163.7, 2287.4};
+    b.ms = {250.0,  361.69, 133.33, 135.63, 150.28, 134.68, 104.69, 573.25,
+            141.78, 130.95, 124.17, 378.62, 126.88, 61.859, 206.36};
+    b.riseMs = {2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 85.5, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0};
+    b.level = {-51.542, -47.267, -46.553, -30.664, -41.692, -50.1,   -37.072, -45.141,
+               -39.734, -43.318, -36.751, -45.483, -49.919, -30.888, -46.871};
+    b.side = {0.62162, 0.49341, 0.0,     0.56838, 0.68907, 1.5708,  0.89741, 0.9895,
+              0.49341, 0.5352,  0.56597, 0.75605, 1.1356,  0.49341, 0.0};
+    b.turn = {-0.013713, 0.1379,   -0.53433, -0.93501, -1.2293, 2.9157,   0.69676,  0.29347,
+              -0.41646,  -0.38485, 0.58501,  -0.27415, 0.63839, -0.85254, -0.015531};
+}
+
+void fittedBody6(Kit& k) {
+    Body& b = k.body[6];
+    b.modes = 16;
+    b.hz = {157.53, 184.81, 302.0,  367.4,  445.45, 872.92, 903.32, 1195.3,
+            1336.0, 1391.2, 1451.4, 1571.4, 1855.9, 2140.6, 2287.4, 2373.0};
+    b.ms = {325.56, 250.0,  171.02, 135.74, 161.72, 116.23, 122.94, 223.33,
+            132.73, 182.85, 244.6,  130.67, 549.0,  181.05, 133.15, 190.17};
+    b.riseMs = {2.0, 85.5, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 85.5};
+    b.level = {-61.268, -47.139, -47.949, -49.527, -44.113, -42.57, -41.321, -63.633,
+               -32.857, -54.065, -52.647, -46.154, -67.176, -53.16, -45.377, -47.065};
+    b.side = {0.69094, 0.62199, 0.70438, 0.72021, 0.49341, 0.49341, 0.49341, 0.0,
+              0.51207, 0.49341, 0.88764, 0.49341, 1.5708,  0.91593, 0.57031, 0.87966};
+    b.turn = {-0.077915, 0.042216, -0.022574, -0.42675, -0.55637, -0.22492,  0.39335,  -0.61546,
+              -1.2068,   1.487,    0.0037982, 1.5539,   1.1994,   -0.067492, -0.77366, -0.81414};
+}
+
+void fittedBody7(Kit& k) {
+    Body& b = k.body[7];
+    b.modes = 12;
+    b.hz = {178.23, 903.32, 1338.3, 1522.6, 1563.4, 1780.0,
+            1825.8, 1904.6, 1957.9, 2057.4, 2134.8, 2169.0};
+    b.ms = {182.45, 110.78, 69.241, 147.61, 492.2,  211.43,
+            403.28, 130.92, 256.03, 292.89, 310.53, 273.58};
+    b.riseMs = {2.0, 85.5, 2.0, 2.0, 2.0, 2.0, 120.0, 85.5, 2.0, 2.0, 85.5, 85.5};
+    b.level = {-42.475, -24.9,   -20.546, -37.975, -48.02,  -37.402,
+               -49.905, -26.751, -38.093, -45.562, -47.325, -38.435};
+    b.side = {0.64848, 0.516,   0.49341, 0.73989, 1.5708,  0.50131,
+              0.49341, 0.73886, 0.8117,  0.49341, 0.94607, 0.49341};
+    b.turn = {0.060852, 0.062815, -1.1277,  0.34012,  1.3488,    0.064963,
+              0.050243, -0.17168, 0.074062, -0.28981, 0.0069001, -0.45451};
+}
+
+void fittedBody8(Kit& k) {
+    Body& b = k.body[8];
+    b.modes = 24;
+    b.hz = {146.91, 166.45, 272.34, 326.75, 345.42, 462.98, 616.79, 637.02,
+            874.4,  912.25, 1175.8, 1338.3, 1375.1, 1409.3, 1528.6, 1561.3,
+            1654.4, 1792.8, 1940.6, 2061.4, 2140.6, 2188.6, 2287.4, 2359.7};
+    b.ms = {299.19, 327.2,  66.951, 115.42, 237.65, 149.19, 135.18, 112.46,
+            372.88, 352.91, 523.92, 174.79, 64.242, 159.56, 363.09, 137.83,
+            326.2,  304.91, 168.85, 137.95, 397.99, 341.63, 150.44, 128.79};
+    b.riseMs = {2.0, 2.0, 2.0, 85.5, 2.0, 2.0,  2.0, 2.0, 2.0, 2.0, 85.5, 2.0,
+                2.0, 2.0, 2.0, 2.0,  2.0, 85.5, 2.0, 2.0, 2.0, 2.0, 2.0,  2.0};
+    b.level = {-52.878, -59.73,  -36.562, -36.607, -53.882, -36.925, -38.118, -37.662,
+               -56.69,  -50.576, -56.76,  -28.915, -31.48,  -45.076, -54.511, -39.74,
+               -49.739, -48.262, -37.41,  -42.719, -49.097, -53.084, -42.4,   -38.662};
+    b.side = {0.71681, 0.77582, 0.71462, 0.81837, 0.49341, 0.68849, 0.49341, 0.49341,
+              0.0,     0.85845, 0.49341, 0.49341, 0.49341, 0.49341, 0.50393, 1.0692,
+              0.0,     0.49341, 0.75135, 0.49341, 1.1356,  0.0,     0.96722, 0.93712};
+    b.turn = {-0.070878, 0.079687, 0.16604,  -0.23637, -1.8485,  -0.94565, -0.29985, -0.21948,
+              -1.01,     -0.27133, -0.27553, -1.1209,  -0.6814,  0.21703,  1.6936,   0.85778,
+              1.0477,    0.080326, 0.19397,  -0.47944, -0.56114, 0.12535,  0.20473,  -2.5073};
+}
+
+void fittedBody9(Kit& k) {
+    Body& b = k.body[9];
+    b.modes = 14;
+    b.hz = {172.16, 281.51, 462.98, 621.38, 893.92, 926.36, 1338.3,
+            1384.9, 1554.2, 1678.2, 1908.1, 1964.7, 2061.4, 2169.0};
+    b.ms = {310.37, 614.71, 293.22, 220.6, 430.91, 160.95, 381.47,
+            179.89, 160.82, 162.34, 240.9, 153.46, 159.98, 234.97};
+    b.riseMs = {2.0, 2.0, 85.5, 2.0, 2.0, 120.0, 2.0, 2.0, 2.0, 85.5, 85.5, 2.0, 2.0, 2.0};
+    b.level = {-45.303, -48.057, -33.724, -31.188, -39.839, -29.337, -25.383,
+               -30.884, -29.512, -20.812, -33.504, -26.801, -38.647, -42.229};
+    b.side = {0.62132, 0.53455, 0.58674, 0.49341, 0.49341, 0.51446, 0.49341,
+              0.0,     1.1356,  0.49341, 0.60312, 0.73482, 0.49341, 0.49341};
+    b.turn = {0.059696, 0.70828, 0.2263,   0.015744, 0.66283,  0.25459, -0.94653,
+              -1.5279,  0.80347, -0.39797, 0.042751, -0.25706, 0.79201, -0.83491};
+}
+
+void fittedBody10(Kit& k) {
+    Body& b = k.body[10];
+    b.modes = 24;
+    b.hz = {281.51, 335.04, 466.54, 504.53, 604.58, 637.02, 703.27, 726.48,
+            872.92, 969.67, 1029.3, 1061.3, 1183.9, 1209.4, 1338.3, 1520.1,
+            1561.3, 1678.2, 1783.4, 1869.7, 1957.9, 2142.8, 2287.4, 2346.2};
+    b.ms = {461.53, 386.39, 110.23, 272.7,  348.21, 143.35, 250.0,  216.47,
+            412.44, 324.44, 265.77, 288.86, 373.87, 141.62, 333.28, 289.33,
+            256.52, 191.22, 161.82, 257.22, 264.26, 636.68, 303.45, 224.06};
+    b.riseMs = {2.0, 2.0,  2.0, 2.0, 85.5, 2.0,  120.0, 85.5, 2.0,  2.0, 2.0, 85.5,
+                2.0, 85.5, 2.0, 2.0, 2.0,  85.5, 85.5,  2.0,  85.5, 2.0, 2.0, 2.0};
+    b.level = {-55.071, -49.473, -36.903, -41.533, -51.168, -33.666, -48.391, -45.712,
+               -44.949, -47.631, -45.615, -47.734, -57.317, -46.186, -35.207, -49.048,
+               -44.359, -28.696, -35.6,   -45.194, -40.182, -51.998, -42.651, -37.267};
+    b.side = {0.79721, 0.69076, 0.49341, 0.89703, 0.49341, 0.49341, 1.1283,  0.84329,
+              0.49341, 0.53385, 0.49341, 1.1356,  0.49341, 0.84407, 0.49341, 0.57154,
+              1.5708,  0.49341, 0.61475, 0.49341, 1.0072,  1.5708,  1.068,   0.63663};
+    b.turn = {0.17885,  -0.20303,   -0.65162, -0.79277, 0.0305,  -0.22102, -0.4366,  -0.38925,
+              -0.71283, -0.0047685, -0.12836, -1.3327,  0.91667, -0.2186,  -0.87794, 0.36726,
+              -0.01749, -0.04279,   0.20031,  0.39912,  0.24641, 0.34159,  0.81791,  -2.1451};
+}
+
+void fittedBody11(Kit& k) {
+    Body& b = k.body[11];
+    b.modes = 21;
+    b.hz = {281.51, 464.1,  491.19, 604.58, 638.16, 726.48, 750.61, 1025.2, 1155.0, 1181.6, 1339.6,
+            1384.9, 1526.9, 1549.8, 1681.6, 1758.8, 1867.9, 1905.0, 1957.9, 2040.4, 2169.0};
+    b.ms = {258.88, 462.5, 398.71, 334.16, 460.81, 315.11, 373.37, 346.28, 310.31, 278.39, 306.79,
+            175.72, 319.8, 462.97, 296.54, 294.72, 353.82, 276.63, 256.54, 393.72, 372.68};
+    b.riseMs = {2.0, 2.0, 2.0,  2.0, 2.0,   2.0, 2.0, 2.0, 2.0, 2.0, 85.5,
+                2.0, 2.0, 85.5, 2.0, 120.0, 2.0, 2.0, 2.0, 2.0, 2.0};
+    b.level = {-43.49,  -36.835, -39.566, -40.026, -40.779, -48.533, -50.638,
+               -49.091, -43.138, -47.725, -23.491, -29.883, -44.157, -39.016,
+               -28.043, -38.94,  -40.026, -33.001, -31.631, -38.255, -43.472};
+    b.side = {0.63008, 0.72809, 0.85485, 0.49341, 0.49341, 1.1356,  0.49341,
+              0.55898, 0.89797, 0.0,     0.51603, 0.49341, 0.72817, 1.1356,
+              0.49341, 0.74443, 0.49341, 0.65733, 0.77059, 0.50122, 0.49341};
+    b.turn = {0.2352,    -0.28287, -0.063733, -0.66708, -0.30878, -0.39413, -0.29936,
+              -0.057175, -0.75051, 2.8702,    -0.91478, -1.5125,  0.97451,  0.66434,
+              0.09292,   0.065158, -0.72481,  0.30735,  0.10967,  0.15324,  -0.29789};
+}
+
+void fittedBody12(Kit& k) {
+    Body& b = k.body[12];
+    b.modes = 24;
+    b.hz = {379.38, 399.6,  466.54, 499.81, 625.18, 865.69, 967.5,  1025.2,
+            1060.5, 1338.3, 1369.5, 1510.4, 1539.2, 1568.3, 1678.2, 1783.4,
+            1829.0, 1867.9, 1908.1, 1961.2, 2061.4, 2142.8, 2306.1, 2359.7};
+    b.ms = {796.39, 759.86, 1280.9, 495.55, 442.46, 923.87, 1078.0, 1127.2,
+            534.16, 294.92, 781.06, 615.23, 704.21, 642.63, 939.65, 611.96,
+            713.96, 718.71, 630.68, 602.29, 891.15, 976.55, 713.65, 1342.3};
+    b.riseMs = {2.0, 120.0, 120.0, 85.5, 2.0,  2.0, 2.0, 2.0, 2.0, 2.0,  2.0,  120.0,
+                2.0, 2.0,   2.0,   85.5, 85.5, 2.0, 2.0, 2.0, 2.0, 85.5, 85.5, 2.0};
+    b.level = {-39.4,   -36.501, -39.918, -29.976, -29.892, -43.293, -46.731, -42.353,
+               -41.329, -24.021, -42.364, -43.168, -43.642, -44.297, -34.77,  -35.893,
+               -44.616, -50.703, -42.005, -34.359, -46.731, -43.725, -42.257, -47.607};
+    b.side = {0.62852, 0.972,   0.62216, 0.84926, 0.49341, 0.66565, 0.5863,  0.49341,
+              1.0842,  0.49341, 0.0,     0.79094, 1.1356,  1.0474,  0.49341, 0.61102,
+              0.56438, 0.49341, 1.0445,  0.80751, 0.8254,  0.75282, 0.89422, 0.49341};
+    b.turn = {0.27912,  0.13371, -0.67802, -0.52502, -0.18816, -0.6278,  1.6484,    -0.40258,
+              -0.98313, -1.6042, -0.75476, 1.0452,   0.091733, 2.3979,   -0.082721, 0.22618,
+              0.35651,  0.22728, 0.48534,  -0.5678,  -1.5486,  -0.34047, -0.70205,  -1.89};
+}
+
+void fittedBody13(Kit& k) {
+    Body& b = k.body[13];
+    b.modes = 24;
+    b.hz = {399.6,  499.81, 633.56, 726.48, 967.5,  1008.3, 1060.5, 1209.4,
+            1330.2, 1382.5, 1510.4, 1539.2, 1568.3, 1621.5, 1678.2, 1783.4,
+            1829.0, 1867.9, 1904.6, 1961.2, 2140.6, 2188.6, 2266.0, 2306.1};
+    b.ms = {946.72, 1089.7, 534.98, 1224.1, 649.16, 770.91, 920.99, 1573.2,
+            593.78, 1030.6, 750.31, 620.02, 1028.0, 672.86, 659.48, 1078.2,
+            1047.8, 1558.9, 798.06, 1126.2, 1157.0, 2032.5, 680.0,  1759.2};
+    b.riseMs = {2.0, 2.0, 2.0,   2.0, 2.0, 2.0,  2.0, 120.0, 2.0,  2.0, 85.5, 85.5,
+                2.0, 2.0, 120.0, 2.0, 2.0, 85.5, 2.0, 2.0,   85.5, 2.0, 85.5, 120.0};
+    b.level = {-37.328, -30.624, -27.577, -50.3,   -38.32,  -38.762, -42.428, -48.619,
+               -26.893, -29.912, -40.971, -37.548, -40.084, -40.383, -33.105, -31.726,
+               -47.652, -45.008, -35.804, -37.039, -39.377, -44.792, -42.8,   -46.525};
+    b.side = {0.86478, 0.81595, 0.49341, 1.0327,  0.0,    0.49341, 0.89816, 0.75493,
+              0.56518, 0.49341, 0.87105, 1.5708,  1.131,  0.49341, 0.49341, 0.53953,
+              0.0,     0.49341, 0.701,   0.80687, 1.1003, 0.74496, 0.55162, 1.0726};
+    b.turn = {-1.6076, -0.56465, -0.24513, 0.62642,  0.45263, -0.069054, -1.4404,   -0.17529,
+              -1.6663, 0.74725,  0.90078,  -2.3338,  1.3076,  2.6804,    -0.38838,  0.12491,
+              0.49623, 0.4039,   0.79981,  -0.79792, -1.2639, -0.28137,  -0.029444, -0.66828};
+}
+
+void fittedBody14(Kit& k) {
+    Body& b = k.body[14];
+    b.modes = 24;
+    b.hz = {399.6,  451.35, 483.89, 604.58, 625.18, 701.12, 874.4,  1025.2,
+            1060.5, 1150.6, 1336.0, 1369.5, 1510.4, 1567.9, 1621.5, 1678.2,
+            1783.4, 1867.9, 1904.6, 1961.2, 2061.4, 2169.0, 2290.6, 2334.4};
+    b.ms = {1334.1, 786.24, 1877.4, 1042.9, 1167.2, 1184.7, 694.02, 5000.0,
+            1533.2, 2293.3, 660.27, 696.05, 985.91, 1343.7, 635.11, 1213.2,
+            2196.3, 591.57, 1126.3, 1021.5, 1804.0, 1347.9, 2046.8, 1306.6};
+    b.riseMs = {2.0, 2.0, 2.0, 2.0, 2.0, 2.0,   85.5, 2.0,  2.0, 85.5, 2.0, 2.0,
+                2.0, 2.0, 2.0, 2.0, 2.0, 120.0, 2.0,  85.5, 2.0, 2.0,  2.0, 2.0};
+    b.level = {-43.618, -27.025, -38.845, -46.798, -38.297, -50.923, -40.984, -49.815,
+               -45.4,   -51.02,  -30.738, -28.595, -47.585, -47.627, -53.174, -45.185,
+               -40.722, -44.144, -43.453, -41.563, -50.907, -53.339, -50.674, -48.358};
+    b.side = {0.73547, 0.68354, 0.61814, 0.49341, 0.49341, 1.1356, 0.62142, 0.0,
+              0.89703, 0.83078, 0.49341, 0.59172, 0.82112, 1.1356, 0.49341, 0.49341,
+              0.52741, 0.49341, 0.71691, 0.83544, 0.80388, 0.0,    0.53505, 1.1144};
+    b.turn = {0.28195,  -0.17872, -0.15358, -1.4119,  -0.078232, 0.75237,  -0.51836, -0.72928,
+              -0.95316, -0.41532, -1.5403,  -0.55576, 0.60899,   -0.40706, -2.8456,  -0.74996,
+              0.38447,  0.59193,  0.43833,  -0.862,   -0.241,    -0.89075, 1.4849,   0.74411};
+}
+
+void fittedBody15(Kit& k) {
+    Body& b = k.body[15];
+    b.modes = 24;
+    b.hz = {374.15, 398.2,  445.45, 485.83, 529.13, 633.56, 1025.2, 1060.5,
+            1080.1, 1232.1, 1336.0, 1382.5, 1526.9, 1549.8, 1621.5, 1681.6,
+            1783.4, 1829.0, 1882.9, 1961.2, 2061.4, 2111.6, 2169.0, 2346.2};
+    b.ms = {988.94, 914.4,  522.04, 2428.1, 704.79, 1300.9, 1311.0, 874.15,
+            3841.1, 5000.0, 919.64, 546.03, 1175.2, 770.55, 825.89, 1106.5,
+            556.38, 1674.7, 1609.2, 1190.6, 3216.1, 656.85, 1018.3, 5000.0};
+    b.riseMs = {85.5,  120.0, 2.0,   120.0, 85.5,  2.0,  85.5, 120.0, 120.0, 2.0,   2.0,   2.0,
+                120.0, 120.0, 120.0, 85.5,  120.0, 85.5, 2.0,  85.5,  2.0,   120.0, 120.0, 2.0};
+    b.level = {-41.063, -35.104, -18.639, -31.57,  -30.543, -30.214, -33.842, -33.966,
+               -49.893, -43.247, -29.295, -28.419, -41.25,  -31.264, -39.533, -40.585,
+               -23.966, -45.086, -42.921, -35.636, -49.615, -35.731, -40.312, -42.047};
+    b.side = {0.49341, 0.83491, 0.63891, 0.695,   0.70374, 0.49341, 0.49978, 0.94314,
+              0.61967, 0.55213, 0.7846,  0.5348,  0.49341, 1.1356,  0.5539,  0.49341,
+              0.51869, 0.58935, 0.49341, 0.78373, 0.49341, 0.69672, 0.49341, 0.88959};
+    b.turn = {-0.266,   0.079573, -0.21294, -0.2603, -0.065542, -0.21017, -0.23556, -1.0253,
+              -0.61297, -0.10782, -1.3283,  -1.6419, -0.30991,  0.91924,  2.9743,   -0.55101,
+              0.32422,  0.53393,  0.14814,  -1.4181, 0.20721,   -0.35812, -0.12469, 2.6614};
+}
+
+void fittedBody16(Kit& k) {
+    Body& b = k.body[16];
+    b.modes = 24;
+    b.hz = {398.2,  448.99, 492.47, 513.12, 531.25, 603.18, 625.18, 679.97,
+            750.61, 869.81, 932.15, 1025.2, 1060.5, 1080.1, 1181.6, 1232.1,
+            1336.0, 1357.4, 1382.5, 1526.9, 1568.3, 1667.5, 1701.7, 1783.4};
+    b.ms = {1123.7, 1180.8, 701.59, 512.25, 5000.0, 3020.4, 1796.7, 1035.3,
+            678.97, 2892.6, 1865.6, 1499.2, 708.05, 1327.2, 1294.4, 2153.7,
+            1251.4, 763.22, 750.38, 1445.7, 4395.4, 1086.3, 5000.0, 1082.9};
+    b.riseMs = {120.0, 85.5, 2.0,  85.5, 2.0,  2.0, 85.5, 2.0, 85.5, 85.5, 2.0, 2.0,
+                85.5,  2.0,  85.5, 85.5, 85.5, 2.0, 2.0,  2.0, 2.0,  85.5, 2.0, 2.0};
+    b.level = {-47.002, -30.535, -31.515, -30.207, -48.296, -39.29,  -27.941, -49.142,
+               -47.421, -49.584, -49.374, -39.508, -39.811, -48.469, -54.553, -60.531,
+               -44.109, -30.108, -33.985, -49.342, -48.944, -48.426, -51.953, -42.579};
+    b.side = {0.82968, 0.68959, 0.70122, 0.56657, 0.54888, 0.49341, 0.49341, 1.1356,
+              0.89419, 0.67548, 0.49341, 0.49341, 1.0263,  0.68855, 0.54566, 0.49341,
+              0.83395, 0.49341, 0.80761, 0.61611, 1.1356,  0.89166, 0.94405, 0.62991};
+    b.turn = {0.074103, -0.17564,  -0.029175, -1.063,   -0.65776, -1.1895,  -0.19048, 0.11413,
+              -0.63322, -0.68891,  -0.46372,  0.075142, -1.2343,  -0.70174, -0.37766, -0.21462,
+              -1.8948,  -0.078341, 0.32621,   -0.43212, -0.58225, -0.64529, 0.3733,   0.12984};
+}
+
+void fittedBody17(Kit& k) {
+    Body& b = k.body[17];
+    b.modes = 24;
+    b.hz = {398.2,  448.99, 482.25, 513.12, 536.39, 603.18, 625.18, 679.97,
+            701.12, 726.48, 750.61, 850.56, 1025.2, 1060.5, 1080.1, 1181.6,
+            1336.0, 1369.5, 1391.2, 1510.4, 1539.2, 1567.9, 1667.5, 1783.4};
+    b.ms = {5000.0, 5000.0, 1242.2, 700.66, 3577.3, 1356.3, 1033.9, 5000.0,
+            1023.6, 1731.9, 576.33, 2481.0, 882.69, 852.48, 1995.4, 3029.1,
+            726.31, 2029.2, 773.93, 5000.0, 1113.8, 1005.1, 1071.8, 1247.1};
+    b.riseMs = {120.0, 2.0, 85.5, 2.0,  2.0, 120.0, 2.0, 2.0, 2.0, 120.0, 120.0, 85.5,
+                85.5,  2.0, 2.0,  85.5, 2.0, 2.0,   2.0, 2.0, 2.0, 120.0, 120.0, 2.0};
+    b.level = {-45.85,  -28.536, -34.294, -28.234, -40.723, -49.459, -35.109, -54.441,
+               -42.578, -51.462, -45.161, -50.532, -36.605, -40.929, -50.745, -49.937,
+               -33.932, -36.527, -34.703, -45.659, -41.701, -45.491, -45.072, -39.628};
+    b.side = {0.80532, 0.61387, 0.57497, 0.75208, 0.56276, 0.49341, 0.49341, 1.1356,
+              0.96323, 0.93257, 0.9995,  0.57825, 0.49341, 0.97427, 0.58684, 0.49341,
+              0.49341, 1.5708,  0.58417, 0.82632, 1.1356,  1.0856,  0.54908, 0.49341};
+    b.turn = {0.093516, -0.10619, -0.36453, -0.35939,  -0.41156, -1.3767,  -0.29486, 0.091181,
+              -0.30496, -0.11487, -0.75148, 0.0071041, -0.37618, -1.2251,  -0.73331, -0.48504,
+              -1.7167,  0.51176,  -1.7529,  0.95312,   -0.27036, -0.86796, -0.99361, 0.045693};
+}
+
+void fittedBody18(Kit& k) {
+    Body& b = k.body[18];
+    b.modes = 24;
+    b.hz = {374.15, 398.2,  452.91, 499.81, 529.13, 603.18, 625.18, 658.67,
+            699.91, 726.48, 876.19, 932.15, 1025.2, 1060.5, 1179.1, 1336.0,
+            1377.7, 1399.4, 1436.3, 1526.9, 1567.9, 1667.5, 1701.7, 1783.4};
+    b.ms = {650.02, 5000.0, 1247.0, 843.82, 5000.0, 3108.7, 839.23, 5000.0,
+            1062.9, 1098.8, 1897.6, 1207.1, 648.8,  1627.3, 2242.7, 1265.3,
+            1101.8, 2655.3, 594.71, 1431.5, 1473.5, 992.48, 2427.1, 826.1};
+    b.riseMs = {2.0,  2.0,   2.0,   2.0,   85.5,  2.0,   2.0, 2.0, 2.0, 120.0, 2.0, 2.0,
+                85.5, 120.0, 120.0, 120.0, 120.0, 120.0, 2.0, 2.0, 2.0, 120.0, 2.0, 85.5};
+    b.level = {-39.959, -49.081, -20.144, -20.896, -41.163, -42.441, -25.659, -50.803,
+               -42.939, -49.834, -41.705, -47.425, -25.173, -39.714, -48.695, -30.993,
+               -31.162, -50.21,  -39.257, -38.222, -37.085, -32.445, -45.647, -26.598};
+    b.side = {0.61595, 0.9607,  0.76455, 0.81263, 0.0,     0.49341, 0.49341, 0.49341,
+              0.94572, 0.77054, 1.1135,  1.1356,  0.49341, 1.1217,  0.57612, 0.79564,
+              0.70973, 0.53796, 1.0152,  0.49341, 1.1356,  0.69206, 0.49341, 0.50513};
+    b.turn = {-0.43878,  0.083704, 0.025412, -0.33253,  -0.76933, -0.50802, -0.28962, 0.48077,
+              -0.021026, 0.52478,  -1.9598,  1.0857,    0.043808, -0.8767,  -0.15042, -1.8417,
+              -1.2837,   -1.725,   -0.29068, 0.0052657, -0.22341, -0.90773, 2.1811,   0.66169};
+}
+
+void fittedBody20(Kit& k) {
+    Body& b = k.body[20];
+    b.modes = 24;
+    b.hz = {374.15, 485.83, 529.13, 603.18, 865.69, 977.97, 1029.3, 1080.1,
+            1150.6, 1181.6, 1207.5, 1232.1, 1330.2, 1382.5, 1510.4, 1568.3,
+            1607.5, 1701.7, 1758.8, 1799.1, 1829.0, 1867.9, 1908.1, 1961.2};
+    b.ms = {366.03, 462.99, 1578.9, 1138.3, 786.83, 5000.0, 655.77, 3270.8,
+            514.49, 334.65, 4885.3, 1040.1, 985.43, 566.85, 761.77, 1492.9,
+            1742.3, 1890.2, 312.36, 553.43, 1138.3, 677.25, 2001.3, 1078.3};
+    b.riseMs = {2.0, 120.0, 2.0, 85.5, 2.0,   2.0,   2.0,  2.0, 2.0, 2.0,  85.5, 2.0,
+                2.0, 85.5,  2.0, 2.0,  120.0, 120.0, 85.5, 2.0, 2.0, 85.5, 85.5, 2.0};
+    b.level = {-48.618, -32.525, -39.571, -47.844, -43.881, -68.397, -45.473, -57.026,
+               -54.715, -48.574, -66.187, -53.128, -35.064, -37.421, -48.9,   -44.314,
+               -62.571, -49.911, -39.011, -42.249, -49.89,  -47.187, -42.678, -37.737};
+    b.side = {0.69895, 0.61048, 0.81505, 0.49341, 0.49341, 0.0,     0.49341, 0.71918,
+              0.64636, 0.49341, 1.5708,  0.84675, 0.60512, 0.49341, 0.72383, 1.1356,
+              1.094,   0.62293, 0.49341, 0.49341, 0.50096, 0.49341, 0.54411, 0.76903};
+    b.turn = {0.17362,  -0.20465, -0.50529, -0.9023,   -0.38458, 0.8968,   -0.17189, 0.63413,
+              -0.18993, 0.097637, -0.89363, -0.098418, -0.63526, -0.43707, 0.082089, 1.0324,
+              -0.36663, 0.61454,  0.035423, 0.15215,   0.082909, 0.81835,  0.68445,  -0.041259};
+}
+
+void fittedBody21(Kit& k) {
+    Body& b = k.body[21];
+    b.modes = 48;
+    b.hz = {149.94, 257.91, 321.65, 356.24, 390.89, 460.15, 479.18, 503.05, 554.81, 576.26,
+            603.0,  633.65, 652.43, 726.24, 745.22, 820.54, 841.83, 876.48, 910.27, 945.4,
+            997.57, 1105.3, 1236.9, 1302.6, 1343.4, 1376.5, 1444.3, 1537.7, 1570.2, 1686.9,
+            1898.0, 2004.2, 2035.9, 2139.2, 2301.0, 2491.3, 2534.9, 2576.3, 2695.3, 2832.1,
+            2969.8, 3227.4, 3320.3, 3390.8, 3491.1, 3628.0, 3720.6, 3798.4};
+    b.ms = {5000.0, 1479.0, 1359.7, 1839.2, 2424.4, 1922.5, 2444.5, 2402.2, 1605.2, 3121.2,
+            1086.7, 1295.2, 755.02, 5000.0, 4313.1, 517.83, 1777.0, 952.61, 643.0,  657.79,
+            2287.2, 2247.5, 1604.9, 789.23, 1437.9, 1025.4, 3784.3, 5000.0, 1726.0, 1557.3,
+            2874.4, 2577.3, 2041.7, 1946.6, 2173.6, 1728.1, 534.5,  916.88, 846.03, 1833.5,
+            1796.1, 1801.9, 553.82, 506.64, 918.18, 930.83, 1537.9, 1249.1};
+    b.riseMs = {120.0, 2.0, 120.0, 2.0, 85.5, 2.0, 85.5, 2.0, 2.0,   2.0, 85.5, 2.0,
+                2.0,   2.0, 2.0,   2.0, 2.0,  2.0, 85.5, 2.0, 2.0,   2.0, 2.0,  2.0,
+                120.0, 2.0, 2.0,   2.0, 85.5, 2.0, 2.0,  2.0, 120.0, 2.0, 2.0,  2.0,
+                2.0,   2.0, 120.0, 2.0, 85.5, 2.0, 2.0,  2.0, 2.0,   2.0, 85.5, 2.0};
+    b.level = {-65.034, -62.018, -60.089, -43.972, -40.917, -48.617, -44.608, -61.081,
+               -51.309, -52.7,   -46.065, -40.48,  -41.748, -74.365, -69.996, -53.404,
+               -37.94,  -44.774, -48.522, -48.12,  -59.637, -66.795, -43.811, -50.312,
+               -51.459, -54.683, -57.676, -69.07,  -56.095, -50.267, -57.78,  -60.713,
+               -61.921, -59.223, -45.532, -42.398, -44.739, -41.972, -44.878, -65.329,
+               -55.088, -59.783, -45.673, -46.501, -40.664, -42.934, -52.559, -44.6};
+    b.side = {0.79732, 1.1556,  0.78289, 0.6926,  0.96119, 0.87618, 1.1556,  0.53704,
+              1.1124,  1.0999,  1.0998,  0.51591, 0.53873, 1.5708,  1.5708,  0.89511,
+              0.51591, 0.56291, 0.89775, 0.51591, 0.64285, 0.0,     0.66788, 1.1556,
+              1.0263,  1.1556,  0.85147, 1.1556,  0.61356, 1.0748,  1.1556,  0.71465,
+              0.51591, 0.51591, 0.51591, 0.65953, 0.51591, 0.51591, 0.87398, 0.91862,
+              1.1425,  1.144,   0.93128, 0.87935, 1.1211,  1.1556,  0.76481, 0.6691};
+    b.turn = {0.19229,  0.41453,  1.8945,   1.5864,  2.1091,  -1.3796, 3.0192,   0.26275,
+              3.0819,   1.1887,   -3.1187,  1.7519,  2.4675,  1.4356,  2.448,    -2.6508,
+              0.22761,  -2.6042,  -2.1295,  2.9347,  2.3189,  0.2594,  1.3053,   -1.8999,
+              -0.16428, -1.7971,  -0.15594, 1.0455,  -2.2398, -2.399,  2.7099,   1.8783,
+              1.4577,   -1.0385,  0.32697,  -1.669,  2.9802,  -1.9727, -0.32543, -1.8297,
+              -0.3568,  -0.65196, -2.1344,  -2.1346, -1.442,  3.0051,  0.6315,   0.95873};
+}
+
+void fittedBody22(Kit& k) {
+    Body& b = k.body[22];
+    b.modes = 48;
+    b.hz = {321.65, 356.24, 390.89, 424.86, 460.15, 479.18, 501.07, 556.14, 576.26, 594.69,
+            633.65, 652.43, 726.24, 745.22, 820.54, 841.83, 876.48, 910.27, 945.4,  997.57,
+            1242.0, 1302.6, 1343.4, 1372.5, 1444.3, 1570.2, 1686.9, 1719.0, 1890.8, 1926.7,
+            2004.2, 2139.2, 2280.3, 2315.3, 2491.3, 2534.9, 2588.5, 2695.3, 2832.1, 2938.9,
+            2999.3, 3187.9, 3329.7, 3421.0, 3491.1, 3628.0, 3720.6, 3798.4};
+    b.ms = {747.2,  1456.1, 1143.7, 556.29, 604.19, 1599.1, 646.73, 1372.9, 1729.7, 1480.7,
+            1146.7, 1183.5, 2630.6, 2113.1, 995.01, 1461.6, 867.3,  804.9,  417.41, 2928.6,
+            1607.8, 945.49, 1394.4, 735.78, 2018.9, 1091.1, 2001.8, 1564.7, 1070.9, 1276.8,
+            1142.8, 1650.1, 872.59, 840.7,  3044.0, 842.02, 891.09, 1132.7, 2204.1, 1872.8,
+            1056.3, 1168.7, 704.28, 1408.8, 1009.3, 931.29, 1700.3, 1258.5};
+    b.riseMs = {2.0, 2.0,   85.5, 85.5, 2.0, 2.0,   2.0,   120.0, 2.0, 2.0, 2.0,   2.0,
+                2.0, 2.0,   2.0,  2.0,  2.0, 2.0,   120.0, 2.0,   2.0, 2.0, 120.0, 2.0,
+                2.0, 120.0, 2.0,  2.0,  2.0, 120.0, 120.0, 2.0,   2.0, 2.0, 120.0, 2.0,
+                2.0, 2.0,   2.0,  2.0,  2.0, 2.0,   85.5,  120.0, 2.0, 2.0, 85.5,  2.0};
+    b.level = {-56.409, -39.965, -39.972, -60.131, -46.35,  -56.349, -53.803, -60.825,
+               -57.136, -55.769, -44.02,  -45.854, -68.252, -74.357, -56.577, -41.733,
+               -49.026, -55.814, -40.65,  -63.597, -49.588, -48.26,  -51.961, -48.306,
+               -54.438, -51.52,  -50.991, -58.385, -58.489, -56.617, -61.672, -59.741,
+               -57.909, -56.278, -56.507, -43.229, -41.135, -51.739, -67.13,  -55.545,
+               -54.157, -60.101, -49.316, -51.734, -48.491, -47.035, -49.271, -48.266};
+    b.side = {0.82026, 0.80858, 1.0226,  0.51591, 0.81189, 0.62338, 1.1197,  0.80925,
+              1.5708,  0.7315,  0.51591, 0.6518,  1.0026,  0.66477, 1.0444,  0.90296,
+              1.0518,  1.0505,  1.0322,  1.0297,  0.92238, 0.96601, 0.99915, 1.1556,
+              0.72776, 0.9155,  0.93381, 0.51591, 0.95163, 1.1556,  0.51591, 0.51591,
+              0.74634, 0.0,     0.51591, 0.65675, 0.51591, 0.83011, 0.0,     0.51591,
+              0.51591, 0.73446, 0.73104, 0.57891, 1.1556,  1.0417,  0.70291, 0.55925};
+    b.turn = {1.8963,   1.8851,  2.3787,  1.3877,   2.7365,  -2.1187,  2.8614,  -2.1602,
+              -0.52808, 2.5168,  1.782,   2.4196,   0.22249, -0.22609, 1.2772,  -1.6744,
+              2.779,    -2.5295, 0.13421, 1.7563,   1.5591,  -2.0271,  0.29482, -2.7805,
+              -0.51386, 2.8114,  -2.6147, -1.5547,  2.5161,  0.53802,  1.7669,  -0.64029,
+              1.4941,   1.6465,  -1.9636, 3.0864,   2.1361,  0.20246,  -2.0615, 0.1272,
+              -0.52313, -2.3503, -1.5311, -0.92345, -1.6969, 2.8665,   1.0399,  0.97836};
+}
+
+void fittedBody23(Kit& k) {
+    Body& b = k.body[23];
+    b.modes = 48;
+    b.hz = {149.94, 356.24, 388.95, 424.86, 450.03, 470.13, 495.94, 556.14, 603.0,  633.65,
+            652.43, 841.83, 882.78, 910.27, 932.85, 997.57, 1105.3, 1236.9, 1307.4, 1361.0,
+            1444.3, 1570.2, 1686.9, 1719.0, 1858.8, 1894.5, 1926.7, 2024.2, 2139.2, 2301.0,
+            2491.3, 2534.9, 2576.3, 2695.3, 2832.1, 2999.3, 3195.4, 3329.7, 3390.8, 3491.1,
+            3628.0, 3696.0, 3798.4, 3942.7, 4028.4, 4250.4, 4343.5, 4449.0};
+    b.ms = {5000.0, 348.31, 315.93, 876.03, 95.199, 249.41, 2367.3, 975.14, 1164.2, 229.05,
+            250.0,  1598.2, 132.98, 1176.2, 241.9,  4834.8, 1078.5, 2070.0, 135.32, 296.35,
+            2440.5, 1356.6, 2153.4, 969.5,  221.32, 1384.2, 506.4,  2196.2, 1258.1, 1230.5,
+            1863.7, 485.67, 895.53, 1517.8, 1395.5, 1486.9, 1572.7, 279.21, 326.19, 929.52,
+            1038.3, 91.481, 928.39, 353.05, 955.19, 335.34, 691.2,  1040.7};
+    b.riseMs = {85.5, 2.0, 2.0, 2.0, 2.0, 2.0,   120.0, 120.0, 2.0,  2.0, 2.0, 2.0,
+                2.0,  2.0, 2.0, 2.0, 2.0, 2.0,   2.0,   2.0,   85.5, 2.0, 2.0, 2.0,
+                2.0,  2.0, 2.0, 2.0, 2.0, 120.0, 85.5,  2.0,   2.0,  2.0, 2.0, 2.0,
+                2.0,  2.0, 2.0, 2.0, 2.0, 2.0,   2.0,   2.0,   2.0,  2.0, 2.0, 2.0};
+    b.level = {-72.265, -32.625, -42.304, -42.184, -16.007, -20.207, -57.28,  -48.029,
+               -43.808, -23.652, -27.883, -50.875, -25.909, -49.683, -36.884, -72.866,
+               -59.4,   -40.838, -27.185, -32.861, -57.595, -59.06,  -28.282, -44.212,
+               -34.317, -47.17,  -43.674, -39.241, -60.669, -53.988, -65.198, -43.944,
+               -41.942, -54.392, -52.854, -51.285, -64.703, -31.324, -27.923, -48.537,
+               -36.666, -15.519, -43.355, -32.526, -32.346, -29.292, -36.891, -45.684};
+    b.side = {0.92575, 0.97767, 1.1556,  0.86357, 0.8574,  0.82684, 1.0178,  0.96718,
+              1.5708,  0.51591, 0.51591, 0.55919, 0.51591, 0.0,     1.1556,  1.0681,
+              0.74696, 0.83194, 1.0079,  1.1556,  1.0528,  0.96687, 1.1556,  0.751,
+              0.51591, 0.87505, 1.1556,  1.0839,  0.525,   0.51591, 0.98154, 0.51591,
+              1.0914,  0.74166, 1.0954,  0.51591, 0.51591, 0.66914, 0.81071, 1.1556,
+              0.82532, 1.0726,  0.96261, 0.65764, 0.90334, 0.69455, 1.1556,  0.93113};
+    b.turn = {0.13835,  2.8495,  -0.45406, 0.34161,  2.7497,   -3.1029,  -3.0238, -2.2528,
+              2.42,     1.9806,  1.5722,   -1.4498,  2.059,    1.0573,   -3.044,  3.0485,
+              1.219,    1.0567,  -1.6407,  2.6365,   0.79416,  -2.1225,  1.5015,  3.0751,
+              0.013983, 2.8021,  1.2961,   -0.39714, -1.2185,  0.061581, -2.7538, 2.9139,
+              -0.3187,  -2.8903, -0.9888,  -1.0453,  -0.76996, -0.86934, -2.9968, -1.1956,
+              -0.71815, -1.6175, -1.6944,  0.92873,  -3.0828,  1.1164,   2.373,   2.1796};
+}
+
+void fittedBody24(Kit& k) {
+    Body& b = k.body[24];
+    b.modes = 48;
+    b.hz = {150.22, 240.63, 302.37, 366.48, 386.37, 515.41, 576.0,  612.09, 641.04, 667.66,
+            720.95, 760.95, 802.63, 827.59, 855.44, 877.54, 917.92, 968.35, 1135.8, 1196.4,
+            1273.2, 1301.7, 1330.5, 1366.1, 1422.0, 1458.6, 1500.5, 1602.3, 1896.2, 2047.7,
+            2158.9, 2311.6, 2364.3, 2506.9, 2580.2, 2622.9, 2680.2, 2722.0, 2905.0, 2986.8,
+            3042.9, 3134.7, 3239.0, 3334.8, 3423.6, 3557.2, 3725.8, 3785.0};
+    b.ms = {5000.0, 1932.5, 2884.7, 815.55, 676.69, 880.27, 1143.3, 5000.0, 3380.6, 3552.0,
+            2587.3, 4116.5, 2255.8, 4834.1, 997.95, 800.1,  407.16, 1250.5, 2373.3, 1560.6,
+            1149.7, 1448.7, 2341.0, 1382.3, 2028.4, 2245.3, 3275.3, 3676.3, 4443.2, 1888.8,
+            1627.9, 1686.8, 1906.2, 1101.8, 810.96, 473.88, 1477.3, 1563.5, 1029.8, 1379.2,
+            1219.9, 1008.7, 621.36, 741.64, 732.16, 813.73, 998.46, 1133.9};
+    b.riseMs = {2.0,   2.0,   85.5, 2.0, 2.0,  2.0, 2.0, 2.0, 85.5, 2.0,  2.0, 2.0,
+                120.0, 120.0, 2.0,  2.0, 2.0,  2.0, 2.0, 2.0, 85.5, 85.5, 2.0, 2.0,
+                2.0,   120.0, 2.0,  2.0, 85.5, 2.0, 2.0, 2.0, 2.0,  2.0,  2.0, 2.0,
+                2.0,   85.5,  85.5, 2.0, 2.0,  2.0, 2.0, 2.0, 2.0,  2.0,  2.0, 2.0};
+    b.level = {-53.891, -48.369, -34.064, -40.68,  -37.647, -44.486, -40.308, -41.692,
+               -39.305, -45.378, -53.438, -45.756, -38.01,  -50.299, -38.069, -40.918,
+               -35.135, -51.352, -53.148, -49.48,  -35.504, -45.653, -39.247, -39.896,
+               -36.75,  -38.665, -58.433, -55.291, -55.767, -50.413, -50.246, -43.755,
+               -53.233, -37.53,  -44.408, -29.254, -53.58,  -52.143, -43.421, -53.478,
+               -53.797, -52.35,  -47.513, -45.971, -40.207, -40.257, -41.431, -50.041};
+    b.side = {0.58486, 0.42542, 0.60463, 0.86194, 0.82688, 0.86194, 0.73091, 0.71256,
+              0.86194, 0.4529,  1.5708,  0.28367, 0.28367, 0.28367, 0.78134, 0.86194,
+              0.28367, 0.86194, 0.28367, 0.28367, 0.28367, 0.86194, 0.86194, 0.40784,
+              0.82038, 0.28367, 1.5708,  0.82051, 0.86194, 0.30761, 0.43348, 0.28772,
+              0.86194, 0.71905, 0.86194, 0.0,     0.74801, 0.55045, 0.28367, 0.30335,
+              0.41952, 0.28367, 0.7008,  0.60889, 0.28367, 0.86194, 0.28367, 0.86194};
+    b.turn = {-0.023249, 1.5072,  0.7114,   1.9616,  1.6054,    2.0356,  2.8948,  -2.4251,
+              1.9736,    -2.3215, -1.485,   -1.3208, -1.6241,   -2.7926, 1.6859,  1.2758,
+              -2.784,    1.1782,  -0.10924, 1.6395,  0.93109,   -2.2122, -1.8605, 0.98546,
+              -0.76874,  0.57043, -2.4758,  0.22014, -0.036486, -2.9839, 0.59163, -1.4057,
+              0.29174,   -2.8861, 2.9526,   -2.7965, 0.14224,   -1.4887, -2.7016, 2.0724,
+              -2.4741,   2.7394,  -1.32,    -1.3723, 0.49653,   1.2575,  0.94567, 3.0991};
+}
+
+void fittedBody25(Kit& k) {
+    Body& b = k.body[25];
+    b.modes = 48;
+    b.hz = {312.54, 386.37, 459.52, 517.68, 541.43, 581.78, 616.23, 641.04, 667.66, 701.13,
+            730.35, 760.95, 802.63, 827.59, 855.44, 917.92, 968.35, 1093.8, 1135.8, 1189.9,
+            1214.4, 1273.0, 1301.7, 1349.2, 1373.0, 1422.0, 1472.9, 1580.2, 1786.6, 1834.5,
+            1869.6, 1943.8, 2047.7, 2158.9, 2288.1, 2331.9, 2377.1, 2493.4, 2580.2, 2653.5,
+            2751.3, 2905.0, 3221.5, 3423.6, 3498.0, 3579.8, 3636.2, 3755.7};
+    b.ms = {1010.4, 618.11, 5000.0, 2039.9, 1771.9, 1385.1, 1127.2, 2448.0, 5000.0, 5000.0,
+            2229.9, 2382.7, 1899.4, 4191.1, 2586.9, 334.83, 3377.0, 2740.8, 2458.1, 1784.9,
+            1115.6, 1059.3, 1019.3, 840.67, 1137.4, 1431.0, 1073.7, 757.24, 5000.0, 5000.0,
+            1196.1, 703.9,  5000.0, 1498.1, 1781.4, 1371.7, 1502.3, 1749.0, 855.12, 854.77,
+            1034.4, 4767.8, 903.21, 695.46, 701.84, 543.21, 884.58, 883.07};
+    b.riseMs = {120.0, 85.5, 2.0,   2.0, 85.5, 2.0,  85.5,  85.5,  2.0,  120.0, 2.0,   120.0,
+                85.5,  2.0,  120.0, 2.0, 2.0,  2.0,  2.0,   2.0,   85.5, 2.0,   85.5,  2.0,
+                2.0,   2.0,  2.0,   2.0, 2.0,  85.5, 120.0, 120.0, 2.0,  120.0, 2.0,   2.0,
+                2.0,   85.5, 2.0,   2.0, 2.0,  2.0,  85.5,  2.0,   2.0,  2.0,   120.0, 2.0};
+    b.level = {-33.264, -35.672, -56.986, -56.256, -48.038, -38.831, -39.347, -37.496,
+               -47.319, -54.85,  -45.84,  -47.068, -41.497, -40.282, -42.882, -35.701,
+               -55.391, -54.618, -52.486, -48.844, -50.434, -40.086, -48.419, -39.228,
+               -48.261, -41.514, -41.368, -54.794, -60.202, -56.429, -42.884, -37.871,
+               -53.876, -45.346, -52.638, -43.653, -50.337, -40.774, -43.153, -45.553,
+               -53.389, -56.613, -39.728, -37.014, -36.961, -46.452, -44.477, -45.247};
+    b.side = {0.86194, 0.79234, 0.86194, 0.86194, 0.86194, 0.57471, 0.65372, 0.86194,
+              0.7383,  0.86194, 0.85996, 0.33059, 0.35612, 0.28367, 0.31639, 0.28367,
+              0.50154, 0.4263,  0.28367, 0.28367, 0.33461, 0.28367, 0.47244, 0.86194,
+              0.42588, 0.75719, 0.28367, 0.86194, 0.57018, 0.40793, 0.29881, 0.4259,
+              0.4276,  0.42169, 1.5708,  0.32227, 0.41919, 0.62061, 0.71529, 0.63634,
+              0.86194, 0.86194, 0.46454, 0.28367, 0.62999, 0.43454, 0.32213, 0.28367};
+    b.turn = {2.3106,  1.6962,   2.5384,    1.9405,   2.2836,  2.8634,    3.1281,   1.4903,
+              -1.6166, -0.1618,  1.1732,    -1.0293,  -1.6965, -2.9228,   2.5267,   2.9306,
+              -2.9999, 0.82297,  -0.088888, 0.43132,  2.8386,  0.53656,   -1.5268,  1.1976,
+              -2.6916, -0.35437, -1.0025,   -1.348,   0.45563, -0.70196,  1.7908,   -1.6334,
+              3.0845,  0.74022,  1.1462,    0.03346,  0.29602, 2.0061,    -0.13302, 0.81662,
+              -3.0731, 1.8847,   -0.098879, -0.37511, 2.6674,  -0.069975, 1.041,    0.93148};
+}
+
+void fittedBody26(Kit& k) {
+    Body& b = k.body[26];
+    b.modes = 48;
+    b.hz = {271.53, 302.37, 330.19, 386.37, 407.1,  427.98, 455.5,  541.43, 576.0,  608.45,
+            643.77, 672.43, 701.13, 730.35, 797.49, 837.68, 859.85, 907.38, 938.35, 977.18,
+            1145.5, 1214.4, 1273.0, 1292.3, 1312.4, 1349.2, 1373.0, 1407.4, 1441.4, 1480.3,
+            1580.2, 1786.6, 1825.1, 1896.2, 1954.2, 2047.7, 2311.6, 2493.4, 2574.5, 2622.9,
+            2692.3, 2894.5, 3042.9, 3121.5, 3248.9, 3414.4, 3627.1, 3755.7};
+    b.ms = {1229.7, 1900.4, 740.23, 1267.7, 294.05, 857.07, 2316.9, 1452.0, 974.95, 891.67,
+            2431.9, 2771.4, 1734.2, 2287.1, 1679.0, 723.62, 987.87, 397.52, 1322.1, 5000.0,
+            1246.2, 702.06, 1193.8, 508.34, 1061.4, 1070.3, 646.04, 2249.5, 2948.1, 5000.0,
+            1781.0, 1205.5, 1297.1, 945.06, 1361.8, 1696.6, 696.94, 1214.2, 1705.9, 604.42,
+            1094.9, 1118.1, 667.27, 1110.1, 546.78, 426.36, 531.32, 677.27};
+    b.riseMs = {2.0,   2.0,  85.5, 2.0,   2.0,  2.0,   2.0,   85.5,  2.0,   2.0,   85.5,  120.0,
+                120.0, 2.0,  85.5, 2.0,   85.5, 2.0,   2.0,   120.0, 2.0,   120.0, 2.0,   2.0,
+                120.0, 2.0,  2.0,  120.0, 2.0,  120.0, 120.0, 85.5,  120.0, 120.0, 120.0, 120.0,
+                2.0,   85.5, 2.0,  2.0,   85.5, 85.5,  2.0,   2.0,   2.0,   2.0,   2.0,   2.0};
+    b.level = {-54.164, -33.02,  -34.751, -36.818, -36.628, -44.239, -53.821, -40.964,
+               -44.809, -30.246, -37.265, -52.926, -47.536, -51.615, -38.561, -45.725,
+               -44.266, -33.002, -50.334, -60.273, -48.399, -42.257, -40.544, -43.401,
+               -35.637, -45.273, -36.44,  -38.048, -45.79,  -50.208, -53.726, -45.479,
+               -38.831, -34.6,   -36.355, -43.075, -39.405, -36.977, -44.279, -46.896,
+               -46.334, -45.232, -49.355, -48.709, -36.589, -23.731, -42.304, -45.674};
+    b.side = {1.5708,  0.56734, 0.36735, 0.83221, 0.86194, 0.86194, 0.86194, 0.82085,
+              1.5708,  0.28367, 0.41188, 0.65846, 0.62029, 0.86194, 0.29922, 0.42782,
+              0.29522, 0.35371, 0.78754, 0.31575, 0.44806, 0.29215, 0.31476, 0.86194,
+              0.542,   1.5708,  0.63081, 0.67549, 0.28367, 0.48149, 0.86194, 0.5679,
+              0.32753, 0.42833, 0.31861, 0.28367, 0.42773, 0.28367, 0.86194, 0.28367,
+              0.58197, 0.28367, 0.30509, 0.28367, 0.86194, 0.28367, 0.28367, 0.86194};
+    b.turn = {1.3524,   0.30129, -1.6822,  1.4534,   2.5312,   0.43629, 2.3016,  2.4132,
+              2.437,    -1.2833, 0.8534,   -1.0363,  0.8774,   0.75554, -1.6127, 2.0655,
+              0.63428,  2.1563,  -1.9178,  0.9217,   1.8472,   -3.07,   1.5095,  -2.7087,
+              0.076591, 0.99702, -0.96859, -0.76625, 0.097729, 0.27893, -1.6354, 0.61821,
+              -2.8493,  2.032,   -0.33732, -2.3714,  -0.78011, 2.4949,  -2.5879, -0.8836,
+              -0.5498,  2.6626,  -2.4483,  2.2877,   -0.5895,  0.25033, -1.5326, 1.4735};
+}
+
+void fittedBody27(Kit& k) {
+    Body& b = k.body[27];
+    b.modes = 48;
+    b.hz = {314.48, 383.85, 407.1,  427.98, 541.43, 570.85, 608.45, 627.11, 802.63, 837.68,
+            867.43, 907.38, 938.35, 1093.8, 1180.8, 1273.0, 1301.7, 1349.2, 1373.0, 1422.0,
+            1480.3, 1589.9, 1747.3, 1825.1, 1894.0, 1943.8, 2047.7, 2158.9, 2279.0, 2438.3,
+            2493.4, 2602.9, 2661.0, 2751.3, 2861.9, 2910.2, 3067.7, 3232.0, 3347.8, 3404.9,
+            3470.4, 3567.6, 3815.4, 3893.6, 3966.6, 4036.2, 4222.4, 4418.1};
+    b.ms = {1052.3, 623.09, 224.76, 394.82, 3562.6, 198.37, 741.09, 598.89, 1198.6, 800.94,
+            572.58, 388.19, 1523.3, 5000.0, 1539.7, 1243.0, 585.05, 1167.4, 2834.2, 1438.1,
+            1449.3, 1066.8, 1640.5, 1117.6, 800.36, 1532.1, 5000.0, 5000.0, 394.92, 799.0,
+            1381.1, 1046.5, 570.22, 962.33, 431.16, 1250.6, 1078.1, 528.17, 618.5,  1695.2,
+            389.48, 543.34, 2889.9, 1615.2, 369.96, 544.92, 661.05, 573.36};
+    b.riseMs = {120.0, 2.0,   2.0,  2.0,   120.0, 2.0, 2.0,   2.0, 2.0,   120.0, 120.0, 2.0,
+                2.0,   120.0, 2.0,  85.5,  2.0,   2.0, 120.0, 2.0, 120.0, 120.0, 85.5,  2.0,
+                120.0, 2.0,   2.0,  120.0, 2.0,   2.0, 2.0,   2.0, 2.0,   2.0,   2.0,   85.5,
+                2.0,   85.5,  85.5, 2.0,   2.0,   2.0, 85.5,  2.0, 2.0,   2.0,   2.0,   2.0};
+    b.level = {-34.15,  -42.851, -27.568, -36.389, -53.362, -28.008, -38.459, -40.605,
+               -35.56,  -52.921, -36.584, -33.861, -40.142, -52.875, -42.592, -43.689,
+               -39.689, -40.954, -45.689, -31.74,  -42.409, -53.147, -55.089, -44.788,
+               -40.755, -40.612, -52.456, -54.613, -21.985, -49.353, -43.689, -36.935,
+               -31.894, -38.517, -29.042, -43.223, -47.909, -42.808, -30.379, -39.44,
+               -35.81,  -40.526, -54.228, -50.582, -41.541, -39.456, -37.471, -41.505};
+    b.side = {0.43894, 1.5708,  0.86194, 0.55956, 0.86194, 0.67927, 0.86194, 0.86194,
+              0.28367, 0.28367, 0.56965, 0.29801, 0.0,     0.35146, 0.4735,  0.39065,
+              0.5649,  0.86194, 0.58502, 0.86194, 0.28367, 0.86194, 0.86194, 0.86194,
+              0.86194, 0.28367, 0.28367, 0.29952, 0.29052, 0.67837, 0.7705,  0.28367,
+              0.45375, 0.55141, 0.28367, 0.28367, 0.86194, 1.5708,  0.28367, 0.28367,
+              0.3478,  0.465,   0.86194, 0.86194, 0.86194, 0.8142,  0.56852, 0.85582};
+    b.turn = {-1.4613, 1.3872,   2.0526,    1.9686,  2.2509,     2.6831,  -1.1224, -2.6154,
+              -1.5471, 2.4304,   0.050679,  -2.4028, 1.6222,     0.78241, 1.0882,  0.95892,
+              -2.526,  -0.10758, -0.079985, -1.848,  -0.51973,   -2.3592, -1.5426, 0.59798,
+              0.75728, -0.3536,  2.007,     0.84932, -0.0031607, 1.7587,  0.49822, 1.9269,
+              1.7975,  2.478,    -3.0788,   -1.8265, 2.8608,     0.24157, 2.8881,  -1.5148,
+              0.51308, -0.55039, -2.6631,   2.5149,  -0.52778,   -1.2441, -2.2235, -1.5351};
+}
+
+void fittedBody28(Kit& k) {
+    Body& b = k.body[28];
+    b.modes = 32;
+    b.hz = {238.2,  271.53, 310.67, 383.85, 417.3,  459.52, 571.8,  622.1,  797.49, 867.43, 919.59,
+            977.18, 1093.8, 1135.8, 1203.3, 1268.5, 1292.3, 1312.4, 1340.9, 1373.0, 1407.4, 1493.9,
+            1660.9, 1747.3, 1778.7, 1834.5, 1896.2, 1943.8, 2047.7, 2166.2, 2279.0, 2331.9};
+    b.ms = {1252.1, 1061.6, 921.94, 706.77, 646.31, 962.71, 625.01, 742.32, 648.05, 964.21, 645.93,
+            964.76, 2440.9, 1802.0, 1212.6, 1247.1, 910.74, 1063.5, 5000.0, 1843.5, 5000.0, 3850.3,
+            1128.7, 5000.0, 490.58, 829.06, 1614.2, 1271.7, 4445.3, 1999.3, 672.18, 978.12};
+    b.riseMs = {2.0,   120.0, 2.0,   85.5,  2.0,   2.0,   85.5,  120.0, 120.0, 2.0,  85.5,
+                120.0, 2.0,   2.0,   85.5,  120.0, 85.5,  120.0, 120.0, 2.0,   85.5, 2.0,
+                120.0, 2.0,   120.0, 120.0, 120.0, 120.0, 2.0,   2.0,   120.0, 120.0};
+    b.level = {-21.666, -40.14,  -18.972, -18.847, -18.075, -28.412, -15.315, -16.593,
+               -16.355, -26.999, -19.694, -31.239, -39.175, -40.233, -30.311, -25.495,
+               -24.588, -29.141, -36.211, -26.662, -31.624, -37.993, -39.534, -45.009,
+               -18.875, -25.849, -28.507, -30.063, -32.933, -36.677, -21.375, -28.861};
+    b.side = {0.58528, 1.5708,  0.55934, 0.82392, 0.86194, 0.84711, 0.65654, 0.28367,
+              0.28367, 0.45076, 0.49384, 0.28367, 0.4226,  0.41053, 0.38199, 0.30352,
+              0.28367, 1.5708,  1.5708,  0.61431, 0.37564, 0.86194, 0.45918, 0.84575,
+              0.46966, 0.58333, 0.74105, 0.57076, 0.36014, 0.28367, 0.43005, 0.28367};
+    b.turn = {1.2918,  1.3485,   1.1119,  1.8226,  2.8624,  3.0848,  2.6987,  0.2838,
+              -1.8663, -2.4158,  2.0902,  2.3085,  2.4172,  -1.1479, -2.7131, 1.3591,
+              -2.359,  0.98293,  -3.1249, 1.9844,  0.21267, -1.1784, 2.5816,  -2.514,
+              -1.2468, -0.56287, -1.0395, 0.54539, -2.8972, 1.556,   -1.4818, -0.81525};
+}
+
+void fittedBody29(Kit& k) {
+    Body& b = k.body[29];
+    b.modes = 29;
+    b.hz = {150.22, 175.9,  236.94, 267.0,  288.41, 330.19, 408.87, 460.61, 570.85, 627.11,
+            806.31, 921.4,  969.89, 1189.9, 1278.5, 1385.3, 1580.2, 1610.8, 1710.3, 1747.3,
+            1778.7, 1834.5, 1894.0, 1943.8, 1985.8, 2056.7, 2186.4, 2279.0, 2331.9};
+    b.ms = {714.15, 1597.0, 1063.2, 1180.0, 518.19, 562.32, 917.65, 1303.4, 810.59, 872.2,
+            1584.8, 577.24, 1214.0, 787.83, 1089.0, 1707.1, 2334.5, 1844.8, 968.7,  1601.7,
+            1200.5, 912.84, 729.0,  891.01, 1427.5, 1015.2, 940.49, 656.6,  1118.1};
+    b.riseMs = {2.0,   85.5, 2.0,  2.0,  2.0, 2.0,   2.0,  85.5, 85.5,  2.0,
+                2.0,   2.0,  85.5, 85.5, 2.0, 85.5,  85.5, 2.0,  120.0, 2.0,
+                120.0, 2.0,  2.0,  2.0,  2.0, 120.0, 2.0,  2.0,  2.0};
+    b.level = {-50.037, -57.694, -26.315, -35.179, -21.836, -28.512, -18.672, -31.675,
+               -19.762, -26.371, -27.254, -21.648, -37.17,  -25.38,  -23.501, -32.185,
+               -39.442, -37.674, -41.688, -35.886, -28.884, -25.396, -24.56,  -30.893,
+               -34.756, -36.543, -33.023, -23.629, -39.641};
+    b.side = {0.55611, 0.72603, 0.57559, 0.28367, 0.47311, 0.42397, 0.86194, 0.47449,
+              0.66664, 0.59374, 0.46053, 0.56085, 0.54234, 0.28367, 0.28367, 0.60427,
+              0.58551, 0.86194, 0.33507, 0.58175, 0.3652,  0.28367, 0.5914,  0.55905,
+              0.40518, 0.28367, 0.28367, 0.52497, 0.86194};
+    b.turn = {1.0306,  1.2828,  1.1538,  0.69932,  1.3799,  2.907,    0.37023,  2.7625,
+              2.5925,  -2.2189, -2.8632, 2.9409,   0.95354, -0.25802, -0.35628, 1.4427,
+              -2.7114, 1.1223,  2.7278,  -1.6571,  1.4849,  1.6325,   0.83613,  2.9257,
+              1.6924,  -2.9613, 0.77005, -0.44289, -1.8353};
+}
+
+void fittedBody30(Kit& k) {
+    Body& b = k.body[30];
+    b.modes = 18;
+    b.hz = {165.75, 196.53, 220.27, 273.77, 326.75, 380.07, 437.79, 569.33, 855.38,
+            907.61, 1066.3, 1094.5, 1222.9, 1278.1, 1332.8, 1399.7, 1503.5, 1530.4};
+    b.ms = {1427.6, 1917.1, 1408.7, 1274.6, 795.64, 427.82, 374.5,  5000.0, 848.28,
+            1096.1, 1827.0, 782.56, 973.04, 787.23, 1441.5, 571.71, 806.8,  916.9};
+    b.riseMs = {2.0,  120.0, 2.0, 2.0,   2.0,   2.0,   2.0,   2.0, 120.0,
+                85.5, 2.0,   2.0, 120.0, 120.0, 120.0, 120.0, 2.0, 2.0};
+    b.level = {-50.15,  -60.406, -58.397, -33.361, -41.222, -19.965, -13.124, -42.771, -36.078,
+               -37.974, -51.25,  -37.347, -36.948, -31.83,  -38.445, -34.677, -43.518, -45.375};
+    b.side = {0.60025, 0.60025, 0.60025, 0.60025, 1.2206, 0.60025, 0.60025, 0.60025, 0.95241,
+              0.70595, 0.60025, 1.2206,  0.77372, 0.9667, 0.64662, 1.2206,  0.83867, 0.90412};
+    b.turn = {-1.2677, -3.0534, -0.1208, -2.2401,  -2.3577, -0.11476, -0.95704, 0.19931, 2.406,
+              2.0502,  -1.9858, 1.7892,  -0.46196, -1.1952, -2.1172,  2.6301,   0.74244, 1.8501};
+}
+
+void fittedBody31(Kit& k) {
+    Body& b = k.body[31];
+    b.modes = 10;
+    b.hz = {165.75, 196.53, 218.38, 273.77, 320.31, 459.93, 1222.9, 1278.1, 1404.6, 1514.4};
+    b.ms = {1267.9, 1793.1, 867.91, 738.8, 757.97, 955.22, 925.08, 1098.2, 897.08, 1263.6};
+    b.riseMs = {2.0, 2.0, 120.0, 2.0, 2.0, 2.0, 120.0, 2.0, 2.0, 2.0};
+    b.level = {-49.368, -70.186, -61.247, -40.128, -44.708,
+               -28.219, -43.994, -36.584, -43.955, -43.606};
+    b.side = {0.85524, 0.60025, 1.2206, 0.65716, 1.5708, 0.60025, 0.87764, 1.2206, 1.2206, 0.60025};
+    b.turn = {-1.2852, 1.5147,   1.2546,   -2.2129, 3.0228,
+              -1.5579, -0.73235, -0.68253, 2.1384,  0.10519};
+}
+
+void fittedBody32(Kit& k) {
+    Body& b = k.body[32];
+    b.modes = 24;
+    b.hz = {252.84, 297.18, 342.55, 362.22, 391.45, 419.65, 516.09, 554.81,
+            591.73, 622.55, 661.1,  703.08, 764.88, 787.13, 843.97, 1076.8,
+            1142.9, 1170.7, 1216.8, 1308.1, 1422.4, 1451.9, 1473.7, 1574.6};
+    b.ms = {2469.1, 656.02, 699.69, 918.53, 687.48, 981.08, 933.23, 1110.6,
+            1231.4, 852.58, 635.75, 1804.3, 773.78, 1447.6, 650.44, 1096.7,
+            1003.9, 715.89, 1558.1, 1403.1, 1388.0, 2043.8, 1049.1, 1044.8};
+    b.riseMs = {2.0, 2.0, 2.0, 2.0,   2.0, 85.5, 85.5, 85.5,  120.0, 2.0, 2.0,  2.0,
+                2.0, 2.0, 2.0, 120.0, 2.0, 2.0,  2.0,  120.0, 120.0, 2.0, 85.5, 120.0};
+    b.level = {-32.295, -20.356, -14.537, -20.83,  -22.085, -22.825, -22.765, -28.962,
+               -34.601, -33.919, -30.243, -40.174, -29.514, -27.85,  -30.911, -38.806,
+               -31.165, -30.542, -35.22,  -39.807, -38.902, -34.728, -27.364, -39.692};
+    b.side = {0.74589, 1.0945,  0.81982, 1.0545,  0.4512, 0.70909, 1.0945,  0.54314,
+              0.4512,  0.0,     1.0945,  0.95157, 1.0945, 1.0213,  0.4512,  0.52002,
+              0.4512,  0.79977, 1.0945,  1.076,   1.0945, 0.96335, 0.77157, 0.82415};
+    b.turn = {-2.7798, -2.0468,  -1.9498, -1.5772, -1.7469, -0.34369, 0.39952, -2.6041,
+              2.5787,  -0.28377, -2.5817, -2.4415, -3.0251, -2.9401,  2.9644,  1.2942,
+              1.6372,  -1.0389,  1.7556,  -3.1365, 2.9434,  0.53071,  0.20995, -1.1165};
+}
+
+void fittedBody33(Kit& k) {
+    Body& b = k.body[33];
+    b.modes = 19;
+    b.hz = {150.91, 200.24, 249.88, 315.07, 336.46, 396.66, 437.1,  509.65, 712.14, 790.74,
+            846.18, 925.24, 956.22, 1076.8, 1159.8, 1223.4, 1303.5, 1473.7, 1574.6};
+    b.ms = {1216.2, 852.56, 917.6,  934.61, 358.98, 325.19, 583.2,  631.75, 506.31, 569.97,
+            633.32, 762.09, 990.27, 775.05, 791.78, 574.26, 1122.8, 1047.4, 855.83};
+    b.riseMs = {2.0, 85.5, 2.0, 2.0, 85.5, 2.0,  2.0, 2.0, 120.0, 120.0,
+                2.0, 2.0,  2.0, 2.0, 85.5, 85.5, 2.0, 2.0, 2.0};
+    b.level = {-44.028, -51.763, -27.657, -34.324, -16.445, -17.019, -22.72,
+               -26.778, -33.092, -30.66,  -34.675, -39.987, -40.089, -43.237,
+               -23.986, -27.472, -39.85,  -29.095, -38.711};
+    b.side = {1.0945,  1.0945, 0.62432, 1.0901,  0.87843, 0.74023, 1.0945, 1.0945,  0.8615, 0.50536,
+              0.83938, 0.4512, 0.0,     0.63767, 0.86153, 1.0945,  1.0945, 0.96907, 0.4512};
+    b.turn = {1.561,   -2.7137, 3.1302, 2.8088,   -2.2841, -0.71959, 0.27594,
+              0.43134, -2.5507, 2.7235, -1.5712,  2.1362,  0.41177,  2.8358,
+              -1.4003, 2.6683,  1.7218, -0.64895, 1.0346};
+}
+
+void fittedBody34(Kit& k) {
+    Body& b = k.body[34];
+    b.modes = 10;
+    b.hz = {163.13, 212.18, 230.37, 259.92, 315.77, 494.83, 1122.1, 1309.7, 1377.6, 1537.8};
+    b.ms = {825.48, 882.83, 855.72, 1208.4, 590.86, 497.95, 840.64, 697.72, 880.58, 751.73};
+    b.riseMs = {2.0, 85.5, 2.0, 2.0, 85.5, 2.0, 2.0, 2.0, 2.0, 2.0};
+    b.level = {-46.762, -58.69,  -51.529, -33.537, -33.447,
+               -23.842, -25.871, -33.303, -28.828, -28.303};
+    b.side = {0.77014, 0.23789, 0.0, 0.55814, 0.69544, 0.77014, 0.27125, 0.23789, 0.71977, 0.35138};
+    b.turn = {0.9946, 0.17153, 1.4969, 0.72242, 2.3039, 2.6477, -1.5271, -1.118, 0.19238, 1.9138};
+}
+
+void fittedBody35(Kit& k) {
+    Body& b = k.body[35];
+    b.modes = 20;
+    b.hz = {217.32, 246.79, 347.17, 554.8,  855.94, 895.69, 950.1,  968.55, 998.04, 1087.4,
+            1112.2, 1141.4, 1174.8, 1197.0, 1303.8, 1339.2, 1385.3, 1431.1, 1458.2, 1598.9};
+    b.ms = {554.66, 1060.8, 1154.4, 503.97, 750.21, 356.67, 702.41, 770.9, 855.4,  396.52,
+            567.78, 717.16, 555.02, 780.59, 890.22, 474.13, 738.2,  786.1, 560.65, 783.08};
+    b.riseMs = {2.0, 2.0, 2.0, 2.0,  2.0, 2.0, 85.5, 2.0, 2.0,  2.0,
+                2.0, 2.0, 2.0, 85.5, 2.0, 2.0, 2.0,  2.0, 85.5, 2.0};
+    b.level = {-51.076, -42.399, -50.393, -43.115, -40.162, -31.115, -40.556,
+               -40.334, -39.047, -35.903, -45.418, -44.313, -43.311, -41.392,
+               -44.065, -31.246, -49.114, -39.687, -41.399, -43.751};
+    b.side = {1.0096, 0.63842, 1.0167,  1.0222,  1.0222,  0.89875, 0.70001, 0.70391, 0.0,    1.0222,
+              1.0222, 1.0222,  0.77486, 0.94919, 0.38825, 0.47847, 1.5708,  1.0222,  1.0222, 1.015};
+    b.turn = {2.6602,  2.9454,   -1.2009, 0.70693,   0.50634, 2.8748, 1.1029,
+              0.78023, 0.062434, -1.541,  0.41751,   2.8064,  2.1435, -2.8521,
+              -1.5217, -1.3988,  2.1495,  -0.037146, -1.5066, 1.9941};
+}
+
+void fittedBody36(Kit& k) {
+    Body& b = k.body[36];
+    b.modes = 20;
+    b.hz = {241.42, 567.3,  622.01, 721.1,  743.06, 763.69, 790.99, 820.44, 856.32, 883.71,
+            964.75, 996.81, 1073.5, 1104.1, 1180.5, 1256.8, 1329.9, 1420.5, 1483.6, 1533.1};
+    b.ms = {1702.3, 1450.3, 1312.9, 1089.7, 664.87, 534.78, 370.73, 1204.1, 285.48, 465.12,
+            942.18, 691.29, 533.53, 625.04, 519.81, 968.07, 287.75, 280.24, 358.79, 392.29};
+    b.riseMs = {2.0,   2.0, 2.0, 2.0, 2.0, 120.0, 2.0, 120.0, 2.0, 2.0,
+                120.0, 2.0, 2.0, 2.0, 2.0, 2.0,   2.0, 2.0,   2.0, 2.0};
+    b.level = {-56.108, -53.042, -52.222, -44.114, -39.557, -40.431, -31.721,
+               -55.398, -34.267, -50.155, -54.644, -42.665, -30.838, -28.277,
+               -29.952, -38.547, -32.972, -37.186, -36.424, -47.207};
+    b.side = {1.1974, 0.56794, 1.1974,  0.56794, 0.56794, 0.60388, 0.81865,
+              1.1002, 1.1544,  0.76927, 0.56794, 0.56794, 0.83505, 1.1974,
+              1.0808, 1.1974,  1.1974,  0.88111, 0.77866, 1.1974};
+    b.turn = {0.52544, 0.70827,  -2.9677,  0.27254, 0.41363, 0.48456, -2.783,
+              0.99185, -1.6112,  -0.83199, 0.93571, 1.4716,  -2.1094, 2.6218,
+              -1.0658, -0.62056, 2.7563,   2.6682,  3.0945,  1.6951};
+}
+
+void fittedBody37(Kit& k) {
+    Body& b = k.body[37];
+    b.modes = 23;
+    b.hz = {156.48, 211.6,  249.83, 273.52, 323.55, 388.27, 432.67, 463.73,
+            540.19, 625.45, 652.7,  680.32, 733.22, 812.42, 879.44, 899.68,
+            949.28, 1021.7, 1056.9, 1133.5, 1339.0, 1508.9, 1595.3};
+    b.ms = {5000.0, 878.24, 1414.9, 800.4,  1637.7, 900.54, 836.79, 1248.7,
+            590.44, 124.25, 391.35, 963.32, 357.3,  281.43, 390.23, 593.51,
+            231.14, 231.51, 382.33, 247.2,  169.13, 314.72, 290.81};
+    b.riseMs = {2.0, 2.0,  2.0, 2.0, 2.0, 120.0, 2.0, 85.5, 85.5, 2.0, 2.0, 2.0,
+                2.0, 85.5, 2.0, 2.0, 2.0, 85.5,  2.0, 2.0,  2.0,  2.0, 2.0};
+    b.level = {-45.881, -56.847, -56.804, -63.925, -45.66,  -55.8,  -34.264, -60.896,
+               -52.589, -26.171, -25.521, -54.881, -32.674, -24.05, -22.162, -25.622,
+               -27.302, -8.012,  -10.873, -13.333, -13.265, -26.85, -26.239};
+    b.side = {0.85371, 0.96719, 0.85371, 0.85371, 1.3562,  0.85371, 0.85371, 0.85371,
+              1.194,   0.96728, 1.1766,  1.5708,  0.85371, 0.9145,  0.89536, 0.93943,
+              0.85371, 1.2341,  1.1913,  0.95378, 1.3543,  1.3562,  1.1486};
+    b.turn = {2.6116,   2.5302,  -2.4008,  1.07,   -1.1698, -0.59829, 2.9883,  3.0612,
+              -2.6894,  -2.5127, -2.9795,  1.9115, 1.5422,  2.5255,   1.0301,  1.1373,
+              0.093004, 0.16406, -0.26428, 1.1628, -1.2482, 1.6075,   -0.91137};
+}
+
+void fittedBody38(Kit& k) {
+    Body& b = k.body[38];
+    b.modes = 19;
+    b.hz = {170.26, 211.6,  321.53, 340.79, 385.97, 432.67, 464.74, 492.31, 547.36, 643.41,
+            662.38, 682.07, 813.83, 882.76, 1021.7, 1053.0, 1277.1, 1419.1, 1508.9};
+    b.ms = {4559.9, 755.24, 990.06, 534.95, 1148.1, 702.26, 857.82, 306.57, 228.93, 371.37,
+            335.83, 223.67, 827.47, 616.17, 504.62, 341.34, 590.03, 384.48, 459.5};
+    b.riseMs = {85.5, 85.5, 2.0, 2.0,  85.5, 2.0, 2.0, 2.0, 2.0, 2.0,
+                2.0,  2.0,  2.0, 85.5, 85.5, 2.0, 2.0, 2.0, 2.0};
+    b.level = {-62.84,  -63.479, -60.548, -50.354, -75.827, -54.635, -64.867,
+               -62.092, -54.807, -39.693, -38.534, -39.511, -44.797, -41.58,
+               -30.145, -21.498, -41.339, -36.572, -42.854};
+    b.side = {0.85371, 0.86354, 1.3562, 1.1487,  0.85371, 0.85371, 1.5708, 0.0,     1.257, 1.1989,
+              1.5708,  0.85371, 1.3562, 0.85371, 1.3562,  0.85371, 0.0,    0.85371, 1.3562};
+    b.turn = {-3.0266,  1.0228,   2.6237,  -3.1115, -2.1041,  0.82976, -1.5411,
+              -0.73314, 0.65981,  -2.0631, -2.8543, -0.53301, 1.7799,  0.75475,
+              0.50835,  -0.32415, -2.4133, 0.21774, -2.0902};
+}
+
+void fittedBody39(Kit& k) {
+    Body& b = k.body[39];
+    b.modes = 48;
+    b.hz = {347.13, 531.06, 694.2,  897.43, 1061.5, 1244.2, 1356.8, 1428.5, 1552.9, 1589.4,
+            1703.9, 1795.5, 1887.7, 1923.3, 2036.0, 2200.5, 2253.7, 2419.7, 2487.1, 2590.8,
+            2713.6, 2800.9, 2938.2, 2984.5, 3149.8, 3245.1, 3351.1, 3468.9, 3557.5, 3743.8,
+            3831.8, 4087.9, 4308.5, 4432.3, 4618.8, 4914.4, 5151.8, 5446.8, 5665.6, 6050.0,
+            6197.5, 6870.1, 7166.5, 7842.7, 8303.8, 9057.0, 9342.5, 9524.1};
+    b.ms = {1935.8, 2496.3, 954.32, 1031.5, 1124.3, 709.65, 1426.4, 890.71, 377.52, 870.09,
+            962.09, 724.86, 822.16, 308.59, 383.68, 370.7,  862.54, 458.05, 901.93, 541.96,
+            798.84, 556.82, 871.76, 512.19, 1572.9, 785.85, 368.69, 555.55, 678.67, 433.62,
+            416.0,  667.82, 729.86, 406.21, 551.05, 368.2,  313.81, 553.37, 414.95, 333.73,
+            313.31, 297.1,  701.93, 232.09, 588.06, 542.59, 470.86, 448.59};
+    b.riseMs = {85.5, 2.0,   85.5, 85.5, 2.0, 2.0, 2.0,  2.0, 2.0, 2.0,  2.0, 2.0,
+                2.0,  2.0,   2.0,  2.0,  2.0, 2.0, 85.5, 2.0, 2.0, 85.5, 2.0, 2.0,
+                2.0,  85.5,  2.0,  2.0,  2.0, 2.0, 2.0,  2.0, 2.0, 2.0,  2.0, 2.0,
+                2.0,  120.0, 2.0,  2.0,  2.0, 2.0, 2.0,  2.0, 2.0, 2.0,  2.0, 85.5};
+    b.level = {-60.939, -65.66,  -46.455, -44.348, -34.574, -50.536, -36.721, -41.659,
+               -31.215, -23.237, -56.504, -14.187, -42.576, -40.643, -40.068, -46.387,
+               -35.688, -46.445, -50.64,  -55.455, -31.259, -47.051, -38.675, -35.219,
+               -58.007, -49.05,  -48.285, -56.934, -48.079, -52.463, -34.014, -40.252,
+               -44.597, -42.737, -49.897, -42.937, -41.989, -40.453, -22.362, -30.613,
+               -43.587, -36.155, -41.491, -30.152, -43.863, -42.78,  -36.229, -44.799};
+    b.side = {0.28138, 0.41846, 0.64224, 0.52485, 0.77256, 0.44346, 0.48256, 0.38449,
+              0.52998, 0.77256, 0.23901, 0.6341,  0.77256, 0.23901, 0.53384, 0.71536,
+              0.25636, 0.61166, 0.71813, 0.71854, 0.67229, 0.32623, 0.43282, 0.59373,
+              0.0,     0.23901, 0.23901, 0.62863, 0.25794, 0.77256, 0.41005, 0.34596,
+              0.43103, 0.49215, 0.23901, 0.36647, 0.48744, 0.23901, 0.23901, 0.23901,
+              0.23901, 0.77256, 0.47093, 0.53357, 0.23901, 0.23901, 0.58963, 0.3791};
+    b.turn = {0.77934,  0.23226, 1.0108,   1.2988,  0.9612,  1.2972,   1.8123,  2.7146,
+              1.8185,   1.7445,  3.0716,   1.8037,  -2.3095, -0.90368, 2.0855,  1.6802,
+              -0.36728, 2.6776,  2.8252,   2.175,   2.8235,  -2.4787,  -2.6324, 2.6922,
+              2.6954,   -2.0237, -1.0366,  -2.8068, 2.7905,  -2.9543,  3.1204,  -0.013337,
+              -1.7762,  -2.4945, -0.71102, -2.1144, -2.4513, -1.6966,  3.0862,  -0.28096,
+              1.6719,   0.43044, -2.5193,  1.2826,  -1.5425, -2.092,   -2.3132, -0.20245};
+}
+
 void fittedKit(Kit& k) {
     blankKit(k);
     fittedPiece0(k);
@@ -5099,6 +4909,45 @@ void fittedKit(Kit& k) {
     fittedStroke32(k);
     fittedStroke33(k);
     fittedStroke34(k);
+    fittedBody0(k);
+    fittedBody1(k);
+    fittedBody2(k);
+    fittedBody3(k);
+    fittedBody4(k);
+    fittedBody5(k);
+    fittedBody6(k);
+    fittedBody7(k);
+    fittedBody8(k);
+    fittedBody9(k);
+    fittedBody10(k);
+    fittedBody11(k);
+    fittedBody12(k);
+    fittedBody13(k);
+    fittedBody14(k);
+    fittedBody15(k);
+    fittedBody16(k);
+    fittedBody17(k);
+    fittedBody18(k);
+    fittedBody20(k);
+    fittedBody21(k);
+    fittedBody22(k);
+    fittedBody23(k);
+    fittedBody24(k);
+    fittedBody25(k);
+    fittedBody26(k);
+    fittedBody27(k);
+    fittedBody28(k);
+    fittedBody29(k);
+    fittedBody30(k);
+    fittedBody31(k);
+    fittedBody32(k);
+    fittedBody33(k);
+    fittedBody34(k);
+    fittedBody35(k);
+    fittedBody36(k);
+    fittedBody37(k);
+    fittedBody38(k);
+    fittedBody39(k);
     k.symDb = {-120.0, -120.0, -120.0,  -120.0, -120.0, -120.0, -120.0,  -120.0, -120.0, -120.0,
                -120.0, -120.0, -69.374, -120.0, -120.0, -120.0, -120.0,  -120.0, -120.0, -56.174,
                -120.0, -120.0, -120.0,  -120.0, -120.0, -120.0, -120.0,  -120.0, -120.0, -120.0,
@@ -5147,21 +4996,44 @@ void blendLayers(const Layer& a, const Layer& b, double t, Layer& to) {
         to.turb[j] = lerp(a.turb[j], b.turb[j], t);
         to.bloomMs[j] = lerp(a.bloomMs[j], b.bloomMs[j], t);
         to.beta[j] = lerp(a.beta[j], b.beta[j], t);
-        to.decay[j] = lerp(a.decay[j], b.decay[j], t);
+        to.fastMs[j] = lerp(a.fastMs[j], b.fastMs[j], t);
+        to.slowMs[j] = lerp(a.slowMs[j], b.slowMs[j], t);
+        to.turbMs[j] = lerp(a.turbMs[j], b.turbMs[j], t);
+        to.ild[j] = lerp(a.ild[j], b.ild[j], t);
     }
     to.tip = lerp(a.tip, b.tip, t);
 }
 
-// Recipe r's stroke at a velocity: between the layers either side of it, by
-// the velocity's logarithm; a velocity past the outer layers plays theirs.
-void layerAt(const Recipe& r, double vel, Layer& to) {
-    int a = 0;
+// The layers of recipe r either side of a velocity (the lower one's number;
+// the upper is the next, or the same at the top) and how far between them it
+// lies, by the velocity's logarithm; a velocity past the outer layers plays
+// theirs.
+double layerSpan(const Recipe& r, double vel, int& a) {
+    a = 0;
     while (a + 2 < r.layers && vel >= r.layer[a + 1].vel) ++a;
     const int b = min(a + 1, max(r.layers - 1, 0));
     double t = 0.0;
     if (b > a && r.layer[b].vel > r.layer[a].vel)
         t = log(max(vel, 1.0) / r.layer[a].vel) / log(r.layer[b].vel / r.layer[a].vel);
-    blendLayers(r.layer[a], r.layer[b], clamp(t, 0.0, 1.0), to);
+    return clamp(t, 0.0, 1.0);
+}
+
+// Recipe r's stroke at a velocity: between the layers either side of it.
+void layerAt(const Recipe& r, double vel, Layer& to) {
+    int a = 0;
+    const double t = layerSpan(r, vel, a);
+    blendLayers(r.layer[a], r.layer[min(a + 1, max(r.layers - 1, 0))], t, to);
+}
+
+// One of the recorded strokes a cymbal's stroke lies between, and how much
+// of it: its body, and its draw of the sheet.
+void strokeSource(Hit& h, const Layer& l, double share) {
+    if (share <= 0.0) return;
+    h.draw[clamp(l.draw, 0, kDraws - 1)] += share;
+    if (l.body < 0 || h.bodies >= kSources) return;
+    h.body[h.bodies] = l.body;
+    h.bodyGain[h.bodies] = share;
+    h.bodies += 1;
 }
 
 // The low and high toms, which were not measured: the low one lies half way
@@ -5337,12 +5209,8 @@ void sizeSheets(Engine& e, const Kit& k, double fs, bool all) {
         sh.hz.resize(nm);
         sh.band.resize(nm);
         sh.cls.resize(nm);
+        sh.w.resize(nm * kDraws);
         sh.gl.resize(nm);
-        sh.gr.resize(nm);
-        sh.spin.resize(nm);
-        sh.drift.resize(nm);
-        sh.dstep.resize(nm);
-        sh.dphi.resize(nm);
         sh.rr.resize(nm);
         sh.ri.resize(nm);
         sh.k0.resize(nm);
@@ -5369,7 +5237,6 @@ void clearSheet(Sheet& sh) {
     sh.ready = 0;
     sh.power = 0.0;
     sh.top = 0.0;
-    sh.decay.fill(1.0);
     sh.held.fill(0.0);
     sh.quietTurb = true;
     for (int i = 0; i < sh.sRe.size(); ++i) {
@@ -5383,21 +5250,36 @@ void clearSheet(Sheet& sh) {
     sh.bandPower.fill(0.0);
 }
 
-// A sheet's right channel turned by its partials' own turns and the time
-// the right channel hears it later: e^(j (spin - 2 pi f offset)).
-void turnSheet(Sheet& sh, double offset) {
-    sh.offset = offset;
-    for (int i = 0; i < sh.count; ++i) {
-        const double th = sh.spin[i] - twoPi * sh.hz[i] * sh.tune * offset;
-        sh.rr[i] = static_cast<float>(sh.gr[i] * cos(th));
-        sh.ri[i] = static_cast<float>(sh.gr[i] * sin(th));
-    }
+// ... and its noise.
+void clearNoise(Sheet& sh) {
+    sh.fast.fill(0.0);
+    sh.bridge.fill(0.0);
+    sh.env.fill(0.0);
+    sh.envTo.fill(0.0);
+    sh.slope.fill(0.0);
+    sh.state.fill(0.0);
+    sh.noisy.fill(0);
 }
 
-// A sheet's partials and continuum placed for a tuning: each partial's
-// first bin, its kernel there (the minimum-sidelobe window's transform,
-// alternating in sign to centre the frame) and its turn a hop; each bin's
-// band. A partial at 0.46 of the rate or above is left out.
+// A band's edges: 28 of them, evenly in pitch, from 140 Hz to 20 kHz.
+double sheetEdge(int b) {
+    return kSheetLow * exp(b / static_cast<double>(kBands) * log(kSheetHigh / kSheetLow));
+}
+
+// A sheet's partials, continuum and noise placed for a tuning: each
+// partial's first bin, its kernel there (the minimum-sidelobe window's
+// transform, alternating in sign to centre the frame) and its turn a hop;
+// each bin's band; each band's noise. A partial at 0.46 of the rate or above
+// is left out.
+//
+// A band's noise is white noise, complex, through two complex poles one
+// after the other: a second-order Butterworth band-pass about the band's
+// centre whose -3 dB points are the band's edges, the real part heard. Its
+// power at rest is known exactly (v1 after the first pole, v2 after both),
+// which is what makes it one in RMS; and a band that starts to sound starts
+// from that power, at a phase of its own, so that a stroke's first
+// milliseconds are never the trough a filter rising from nothing would give
+// them.
 void placeSheet(Engine& e, Sheet& sh, double ratio) {
     sh.tune = ratio;
     const int n = e.size;
@@ -5427,8 +5309,6 @@ void placeSheet(Engine& e, Sheet& sh, double ratio) {
         }
         const double cycles = hz * e.hop / e.fs;
         sh.step[i] = cycles - floor(cycles);
-        const double drifts = sh.drift[i] * e.hop / e.fs;
-        sh.dstep[i] = drifts - floor(drifts);
     }
     sh.binsIn.fill(0.0);
     sh.binsTo = 1;
@@ -5440,18 +5320,71 @@ void placeSheet(Engine& e, Sheet& sh, double ratio) {
             sh.binsTo = kb + 1;
         }
     }
+    for (int b = 0; b < kBands; ++b) {
+        const double lo = sheetEdge(b) * ratio;
+        const double hi = sheetEdge(b + 1) * ratio;
+        sh.bandOn[b] = hi < 0.45 * e.fs ? 1 : 0;
+        const double mid = 0.5 * (lo + hi);
+        const double d = 0.5 * (hi - lo) * 0.70710678118654752;
+        const double r = exp(-twoPi * d / e.fs);
+        const double w1 = twoPi * (mid - d) / e.fs;
+        const double w2 = twoPi * (mid + d) / e.fs;
+        const double p1r = r * cos(w1);
+        const double p1i = r * sin(w1);
+        const double p2r = r * cos(w2);
+        const double p2i = r * sin(w2);
+        sh.pole[b * 4] = p1r;
+        sh.pole[b * 4 + 1] = p1i;
+        sh.pole[b * 4 + 2] = p2r;
+        sh.pole[b * 4 + 3] = p2i;
+        // The noise is two uniforms a sample, each of mean square a third
+        // (as whole numbers of 2^23): v1 = (2 / 3) / (1 - r^2), and with
+        // q = p1 p2*, v2 = v1 / (1 - r^2) Re((1 + q) / (1 - q)).
+        const double qr = p1r * p2r + p1i * p2i;
+        const double qi = p1i * p2r - p1r * p2i;
+        const double den = (1.0 - qr) * (1.0 - qr) + qi * qi;
+        const double gain = ((1.0 + qr) * (1.0 - qr) - qi * qi) / den;
+        const double v1 = (2.0 / 3.0) / (1.0 - r * r);
+        const double v2 = v1 / (1.0 - r * r) * gain;
+        sh.unit[b] = sqrt(2.0 / v2) / 8388608.0;
+        // At rest the second pole's state lies arg(1 - q*) behind the first's.
+        const double turn = -atan2(qi, 1.0 - qr);
+        sh.warm[b * 4] = sqrt(v1) * 8388608.0;
+        sh.warm[b * 4 + 1] = sqrt(v2) * 8388608.0 * cos(turn);
+        sh.warm[b * 4 + 2] = sqrt(v2) * 8388608.0 * sin(turn);
+        sh.warm[b * 4 + 3] = 0.0;
+    }
 }
 
-// A sheet drawn from its seed. Its partials: each band given its share of
-// them (a sixth of them log-spaced from 160 Hz to 3.2 kHz, the rest evenly
-// to 19.2 kHz) but never fewer than kSheetFloor, taken from the bands that
-// have more; in each band evenly in pitch, each a little off its place, in
-// order. Then their bands, decay classes and levels (log-normal, within two
-// deviations, no partial over kSheetMost of its band's power, each band's
-// summing to its measured level), each channel's gain (the band's
-// difference and a partial's own), the right channel's own turn and, above
-// 3 kHz, its slow drift from the left (as two microphones a metre apart
-// hear a bending sheet), and their phases.
+// A band's noise as it is at rest, at a phase of its own, each channel.
+void warmBand(Sheet& sh, int b) {
+    for (int ch = 0; ch < 2; ++ch) {
+        int seed = sh.seed[b * 2 + ch];
+        const double th = twoPi * nextUnit(seed);
+        sh.seed[b * 2 + ch] = seed;
+        const double c = cos(th);
+        const double s = sin(th);
+        const int at = b * 8 + ch * 4;
+        sh.state[at] = sh.warm[b * 4] * c;
+        sh.state[at + 1] = sh.warm[b * 4] * s;
+        sh.state[at + 2] = sh.warm[b * 4 + 1] * c - sh.warm[b * 4 + 2] * s;
+        sh.state[at + 3] = sh.warm[b * 4 + 1] * s + sh.warm[b * 4 + 2] * c;
+    }
+}
+
+// A sheet drawn from its seed, as a plate's modes lie (Weyl's law): 16 in a
+// hundred of its partials evenly in pitch from 160 Hz to 3.2 kHz, the rest
+// evenly in frequency from 160 Hz to 19.2 kHz, each a little off its place
+// (from 0.18 to 0.82 of the way to the next). Each has a decay class among
+// six, a level from a log-normal spread kept within two deviations, its own
+// difference between the channels (1.8 dB, within 4) and its own turn of the
+// right channel against the left, anywhere in the circle, and a phase.
+//
+// A stroke rings one of the piece's draws, or lies between two: a draw is
+// how many of the partials (thinned evenly, each run by itself) and how
+// widely their levels spread, and in each draw every band's partials are
+// brought to a mean square of two between them, so that a band's amount is
+// its level whatever the draw.
 void drawSheet(Engine& e, const Kit& k, int o) {
     const int p = sheetOf(o);
     Sheet& sh = e.sheet[p];
@@ -5466,127 +5399,51 @@ void drawSheet(Engine& e, const Kit& k, int o) {
     const double lo = 160.0;
     const double hi = 19200.0;
     const double mid = 3200.0;
-    // Each band's share: what the two runs put in it, the floor, the rest
-    // shared out by the largest remainders.
-    Array<double, kBands> want;
-    Array<int, kBands> n;
-    double over = 0.0;
-    double lack = 0.0;
-    for (int b = 0; b < kBands; ++b) {
-        const double e0 =
-            kSheetLow * exp(b / static_cast<double>(kBands) * log(kSheetHigh / kSheetLow));
-        const double e1 =
-            kSheetLow * exp((b + 1) / static_cast<double>(kBands) * log(kSheetHigh / kSheetLow));
-        double v = 0.0;
-        const double l0 = max(e0, lo);
-        const double l1 = min(e1, hi);
-        if (l1 > l0) v += lins * (l1 - l0) / (hi - lo);
-        const double g0 = max(e0, lo);
-        const double g1 = min(e1, mid);
-        if (g1 > g0) v += logs * log(g1 / g0) / log(mid / lo);
-        want[b] = v;
-        if (v > kSheetFloor) {
-            over += v - kSheetFloor;
-        } else {
-            lack += kSheetFloor - v;
-        }
-    }
-    const double keep = over > 0.0 ? max(0.0, (over - lack) / over) : 0.0;
-    int given = 0;
-    for (int b = 0; b < kBands; ++b) {
-        if (want[b] > kSheetFloor)
-            want[b] = kSheetFloor + (want[b] - kSheetFloor) * keep;
-        else
-            want[b] = kSheetFloor;
-        n[b] = floorToInt(want[b]);
-        given += n[b];
-    }
-    while (given < count) {
-        int best = 0;
-        for (int b = 1; b < kBands; ++b)
-            if (want[b] - n[b] > want[best] - n[best]) best = b;
-        n[best] += 1;
-        want[best] = n[best];
-        given += 1;
-    }
-    while (given > count) {
-        int best = 0;
-        for (int b = 1; b < kBands; ++b)
-            if (n[b] > n[best]) best = b;
-        n[best] -= 1;
-        given -= 1;
-    }
-    int at = 0;
-    for (int b = 0; b < kBands; ++b) {
-        const double e0 =
-            kSheetLow * exp(b / static_cast<double>(kBands) * log(kSheetHigh / kSheetLow));
-        const double e1 = min(
-            kSheetLow * exp((b + 1) / static_cast<double>(kBands) * log(kSheetHigh / kSheetLow)),
-            19800.0);
-        for (int j = 0; j < n[b]; ++j) {
-            const double u = (j + nextUnit(gen) * 0.64 + 0.18) / n[b];
-            sh.hz[at] = static_cast<float>(e0 * pow(e1 / e0, u));
-            at += 1;
-        }
-    }
-    Array<double, kBands> sum;
-    Array<double, kBands> cap;
     sh.modesIn.fill(0.0);
+    Array<double, kBands * kDraws> sum;
+    sum.fill(0.0);
     for (int i = 0; i < count; ++i) {
-        const int b = clamp(sheetBandOf(sh.hz[i]), 0, kBands - 1);
+        const double u = 0.18 + 0.64 * nextUnit(gen);
+        const bool even = i < lins;
+        const int at = even ? i : i - lins;
+        const int run = even ? lins : logs;
+        const double hz =
+            even ? lo + (at + u) / run * (hi - lo) : lo * pow(mid / lo, (at + u) / run);
+        sh.hz[i] = static_cast<float>(hz);
+        const int b = clamp(sheetBandOf(hz), 0, kBands - 1);
         sh.band[i] = b;
         sh.modesIn[b] += 1.0;
         sh.cls[i] = b * kQClasses + min(floorToInt(nextUnit(gen) * kQClasses), kQClasses - 1);
         const double z = clamp(nextGauss(gen), -2.0, 2.0);
-        const double w = dbToGain(z * m.sheetSigmaDb);
-        sh.gl[i] = static_cast<float>(w);
-    }
-    // No partial over kSheetMost of its band: the cap where the capped
-    // band's power, times the share, is the cap.
-    cap.fill(1e30);
-    for (int pass = 0; pass < 12; ++pass) {
-        sum.fill(0.0);
-        for (int i = 0; i < count; ++i) {
-            const double w = sh.gl[i];
-            sum[sh.band[i]] += min(w * w, cap[sh.band[i]]);
+        for (int d = 0; d < kDraws; ++d) {
+            // The draw's own count of the run, taken evenly along it.
+            const int want = min(m.drawModes[d], count);
+            const int wantLogs = idiv(want * 16, 100);
+            const int part = even ? want - wantLogs : wantLogs;
+            const bool kept = idiv((at + 1) * part, run) > idiv(at * part, run);
+            const double w = kept ? dbToGain(z * m.drawSigma[d]) : 0.0;
+            sh.w[i * kDraws + d] = static_cast<float>(w);
+            sum[b * kDraws + d] += w * w;
         }
-        for (int b = 0; b < kBands; ++b) cap[b] = kSheetMost * sum[b];
-    }
-    sum.fill(0.0);
-    for (int i = 0; i < count; ++i) {
-        const double w = min(static_cast<double>(sh.gl[i]), sqrt(cap[sh.band[i]]));
-        sh.gl[i] = static_cast<float>(w);
-        sum[sh.band[i]] += w * w;
-    }
-    for (int b = 0; b < kBands; ++b) {
-        // The band's two channels: R over L is 10^(-ild / 20), and their
-        // mean square is one.
-        const double ild = dbToGain(-clamp(m.bandIld[b], -3.5, 3.5));
-        sh.ildL[b] = sqrt(2.0 / (1.0 + ild * ild));
-        sh.ildR[b] = sh.ildL[b] * ild;
-    }
-    for (int i = 0; i < count; ++i) {
-        const int b = sh.band[i];
-        const double w = 1.41421356237 * sh.gl[i] / sqrt(max(sum[b], 1e-24));
         const double own = dbToGain(clamp(1.8 * nextGauss(gen), -4.0, 4.0));
         const double keepL = sqrt(2.0 / (1.0 + own * own));
-        sh.gl[i] = static_cast<float>(w * sh.ildL[b] * keepL);
-        sh.gr[i] = static_cast<float>(w * sh.ildR[b] * keepL * own);
-        sh.spin[i] = static_cast<float>((nextUnit(gen) * 2.0 - 1.0) * pi);
+        const double spin = (nextUnit(gen) * 2.0 - 1.0) * pi;
+        sh.gl[i] = static_cast<float>(keepL);
+        sh.rr[i] = static_cast<float>(keepL * own * cos(spin));
+        sh.ri[i] = static_cast<float>(keepL * own * sin(spin));
         sh.phi[i] = nextUnit(gen);
-        // The drift: none under 3 kHz, all of it from 8 kHz, 0.6 to 1.5 Hz
-        // either way (times the piece's sheetDrift).
-        const double t = clamp((sh.hz[i] - 3000.0) / 5000.0, 0.0, 1.0);
-        const double ramp = t * t * (3.0 - 2.0 * t);
-        const double size = 1.05 + 0.45 * scatter(m.sheetSeed, i, 7333);
-        const double sign = scatter(m.sheetSeed, i, 7349) < 0.0 ? -1.0 : 1.0;
-        sh.drift[i] = static_cast<float>(ramp * size * sign * clamp(m.sheetDrift, 0.0, 4.0));
-        sh.dphi[i] = 0.0;
     }
+    for (int i = 0; i < count; ++i)
+        for (int d = 0; d < kDraws; ++d) {
+            const int at = i * kDraws + d;
+            const double total = sum[sh.band[i] * kDraws + d];
+            sh.w[at] =
+                total > 0.0 ? static_cast<float>(1.41421356237 * sh.w[at] / sqrt(total)) : 0.0f;
+        }
 }
 
-// What a sheet's band rings for, s, before Decay: the partials' and the
-// continuum's (the hi-hat's at its pedal's place).
+// A hi-hat table's value at a pedal's place, between its steps (in the
+// logarithm).
 double hatTable(const Array<double, kSteps * kBands>& t, int b, double open) {
     const double at = clamp(open, 0.0, 1.0) * (kSteps - 1);
     const int s = min(floorToInt(at), kSteps - 2);
@@ -5595,14 +5452,21 @@ double hatTable(const Array<double, kSteps * kBands>& t, int b, double open) {
     return exp(lerp(log(max(a, 0.01)), log(max(z, 0.01)), at - s));
 }
 
-double sheetRing(const Kit& k, int o, int b, double open, bool turb) {
-    if (o == kHat) return 0.001 * hatTable(turb ? k.hatTurb : k.hatSlow, b, open);
-    return 0.001 * (turb ? k.model[o].turbMs[b] : k.model[o].slowMs[b]);
+// ... and what its modes ring for there, ms.
+double hatModeRing(const Kit& k, double open) {
+    const double at = clamp(open, 0.0, 1.0) * (kSteps - 1);
+    const int s = min(floorToInt(at), kSteps - 2);
+    return exp(lerp(log(max(k.hatModeMs[s], 0.01)), log(max(k.hatModeMs[s + 1], 0.01)), at - s));
 }
 
-// A stroke's own ring of a band over its piece's (each articulation and
-// strength its own; a hi-hat step's loudest stroke stays at 1).
-double strokeRing(double decay) { return clamp(decay, 0.2, 4.0); }
+// The pedal's law. A stroke on the hi-hat rings as its own recording does;
+// when the pedal moves under it, each band's ring is the recorded one times
+// the table's value where the pedal is now over its value where the pedal
+// was for what the band holds (Obj::openRef). 1 for every other piece.
+double pedalLaw(const Array<double, kSteps * kBands>& t, int o, int b, double open, double ref) {
+    if (o != kHat || open == ref) return 1.0;
+    return hatTable(t, b, open) / hatTable(t, b, ref);
+}
 
 // What a closed hi-hat's tightness multiplies its decay rates by.
 double tightOf(const Controls& c, int o, double open) {
@@ -5610,10 +5474,37 @@ double tightOf(const Controls& c, int o, double open) {
     return o == kHat ? exp2(2.0 * (c.hatTight - 0.5) * clamped) : 1.0;
 }
 
+// The hi-hat's pedal at a new place for a stroke there: what the sheet, its
+// waiting strokes, its noise and its modes hold was rung with the pedal
+// elsewhere, and is now counted from here. Nothing changes how it rings.
+void rebaseHat(Engine& e, const Kit& k, double to) {
+    Obj& ob = e.obj[kHat];
+    Sheet& sh = e.sheet[0];
+    const double from = ob.openRef;
+    if (to == from) return;
+    for (int b = 0; b < kBands; ++b) {
+        const double slow = hatTable(k.hatSlow, b, to) / hatTable(k.hatSlow, b, from);
+        const double turb = hatTable(k.hatTurb, b, to) / hatTable(k.hatTurb, b, from);
+        sh.slowMs[b] *= slow;
+        sh.turbMs[b] *= turb;
+        sh.fastMs[b] *= hatTable(k.hatFast, b, to) / hatTable(k.hatFast, b, from);
+        for (int q = 0; q < sh.kicks; ++q) {
+            sh.kick[q].slowMs[b] *= slow;
+            sh.kick[q].turbMs[b] *= turb;
+        }
+    }
+    const double faster = hatModeRing(k, from) / hatModeRing(k, to);
+    for (int j = 0; j < kModes; ++j)
+        if (ob.modeLive[j] != 0) ob.rate[j] *= faster;
+    ob.openRef = to;
+    ob.dirty = true;
+}
+
 // A sheet's decays for this hop: each class's keep and its reservoir's
-// transfer into it, each band's reservoir's keep, the continuum's, for the
-// piece's Decay, its stroke's variation, its pedal and the hand on it. No
-// keep is under -24 dB a hop, so a closing pedal chokes without a click.
+// transfer into it, each band's reservoir's keep, the continuum's, for what
+// its strokes brought, the piece's Decay, its stroke's variation, its pedal
+// and the hand on it. No keep is under -24 dB a hop, so a closing pedal
+// chokes without a click.
 void sheetDecays(Engine& e, const Kit& k, const Controls& c, int o, Sheet& sh) {
     const Obj& ob = e.obj[o];
     const Model& m = k.model[o];
@@ -5624,8 +5515,8 @@ void sheetDecays(Engine& e, const Kit& k, const Controls& c, int o, Sheet& sh) {
     for (int b = 0; b < kBands; ++b) {
         const int g = clamp(m.part[b], 0, kParts - 1);
         const double hand = ob.choke * m.choke[g] / 8.686;
-        const double hi = strokeRing(sh.decay[b]);
-        const double ring = sheetRing(k, o, b, ob.open, false) * hi;
+        const double ring = 0.001 * sh.slowMs[b] * pedalLaw(k.hatSlow, o, b, ob.open, ob.openRef);
+        const double ringT = 0.001 * sh.turbMs[b] * pedalLaw(k.hatTurb, o, b, ob.open, ob.openRef);
         // A hand damps the reservoir too: a long bloom is a second slope.
         const double invB = min(1000.0 / max(sh.bloomMs[b], 0.1) + hand, most);
         const double kY = exp(-dt * invB);
@@ -5640,7 +5531,7 @@ void sheetDecays(Engine& e, const Kit& k, const Controls& c, int o, Sheet& sh) {
             sh.kS[ci] = kS;
             sh.kTr[ci] = abs(diff) > 1e-4 ? invB * (kS - kY) / diff : invB * dt * kS;
         }
-        const double tauT = max(0.012, sheetRing(k, o, b, ob.open, true) * hi) * scale;
+        const double tauT = max(0.012, ringT) * scale;
         const double invT = min(tight / tauT + hand, most);
         const double kSt = exp(-dt * invT);
         const double diffT = invB - invT;
@@ -5651,8 +5542,9 @@ void sheetDecays(Engine& e, const Kit& k, const Controls& c, int o, Sheet& sh) {
 }
 
 // The waiting strokes this hop's frame takes: each one's gain into each
-// class and reservoir, evolved from the stroke to the frame's centre, and
-// into the continuum at once.
+// class and reservoir, evolved from the stroke to the frame's centre by its
+// own rings, and into the continuum at once. Then the band rings on as its
+// strokes do: what it held and what this one brings, each by its power.
 void sheetKicks(Engine& e, const Kit& k, const Controls& c, int o, Sheet& sh) {
     const Obj& ob = e.obj[o];
     const Model& m = k.model[o];
@@ -5664,13 +5556,13 @@ void sheetKicks(Engine& e, const Kit& k, const Controls& c, int o, Sheet& sh) {
         for (int b = 0; b < kBands; ++b) {
             const int g = clamp(m.part[b], 0, kParts - 1);
             const double hand = ob.choke * m.choke[g] / 8.686;
-            const double hi = strokeRing(kk.decay[b]);
             const double beta = kk.beta[b];
             const double a = kk.modal[b];
             const double invB = 1000.0 / max(kk.bloomMs[b], 0.1) + hand;
             const double kY = exp(-dt * invB);
             sh.kickY[q * kBands + b] = a * beta * kY;
-            const double ring = sheetRing(k, o, b, ob.open, false) * hi;
+            const double ring =
+                0.001 * kk.slowMs[b] * pedalLaw(k.hatSlow, o, b, ob.open, ob.openRef);
             for (int j = 0; j < kQClasses; ++j) {
                 const double spread = m.sheetQSpread * (2.0 * j / (kQClasses - 1) - 1.0);
                 const double tau = clamp(ring * exp(spread), 0.015, 5.0) * scale;
@@ -5683,7 +5575,9 @@ void sheetKicks(Engine& e, const Kit& k, const Controls& c, int o, Sheet& sh) {
             // The continuum adds in power: two strokes are 3 dB, not 6.
             const double at = kk.turb[b];
             if (at > 0.0) {
-                const double tauT = max(0.012, sheetRing(k, o, b, ob.open, true) * hi) * scale;
+                const double ringT =
+                    0.001 * kk.turbMs[b] * pedalLaw(k.hatTurb, o, b, ob.open, ob.openRef);
+                const double tauT = max(0.012, ringT) * scale;
                 const double invT = tight / tauT + hand;
                 const double kSt = exp(-dt * invT);
                 const double diffT = invB - invT;
@@ -5695,11 +5589,12 @@ void sheetKicks(Engine& e, const Kit& k, const Controls& c, int o, Sheet& sh) {
             }
             // The reservoir's own keep follows the stroke's bloom from now on.
             if (beta > 0.0 || a > 0.0 || at > 0.0) sh.bloomMs[b] = kk.bloomMs[b];
-            // The band rings on as its strokes do, each by what it brings.
             const double p = a * a + at * at;
             if (p > 0.0) {
                 const double w = p / (sh.held[b] + p);
-                sh.decay[b] = clamp(lerp(sh.decay[b], kk.decay[b], w), 0.2, 4.0);
+                sh.slowMs[b] = lerp(sh.slowMs[b], kk.slowMs[b], w);
+                sh.turbMs[b] = lerp(sh.turbMs[b], kk.turbMs[b], w);
+                sh.rho[b] = lerp(sh.rho[b], kk.rho[b], w);
                 sh.held[b] += p;
             }
         }
@@ -5708,13 +5603,12 @@ void sheetKicks(Engine& e, const Kit& k, const Controls& c, int o, Sheet& sh) {
 
 // Partials `from` to `to` of a sheet for this hop: each one's state a hop on
 // (the reservoir emptying into it), the strokes waiting given to it with a
-// phase of their own, its phase a hop on, and it into its bus's spectrum as
-// six bins of its kernel, the left channel real and the right imaginary.
+// phase of their own at its level in their draw, its phase a hop on, and it
+// into its bus's spectrum as six bins of its kernel, the left channel real
+// and the right imaginary.
 void runSheetModes(Engine& e, Sheet& sh, SheetBus& bus, int from, int to) {
-    const bool heard = sh.gainL != 0.0 || sh.gainR != 0.0;
+    const bool heard = sh.heard;
     const int n = e.size;
-    const double gainL = sh.gainL;
-    const double gainR = sh.gainR;
     const int kicks = sh.ready;
     double power = 0.0;
     for (int i = from; i < to; ++i) {
@@ -5730,11 +5624,15 @@ void runSheetModes(Engine& e, Sheet& sh, SheetBus& bus, int from, int to) {
         yr *= kY;
         yi *= kY;
         for (int q = 0; q < kicks; ++q) {
-            const int at = hashOf(sh.kick[q].seed, i, 77) & (kSine - 1);
+            const Kick& kk = sh.kick[q];
+            double mine = 0.0;
+            for (int d = 0; d < kDraws; ++d) mine += kk.draw[d] * sh.w[i * kDraws + d];
+            if (mine == 0.0) continue;
+            const int at = hashOf(kk.seed, i, 77) & (kSine - 1);
             const double ui = e.sine[at];
             const double ur = e.sine[(at + kSine / 4) & (kSine - 1)];
-            const double gs = sh.kickS[q * kClasses + c];
-            const double gy = sh.kickY[q * kBands + b];
+            const double gs = mine * sh.kickS[q * kClasses + c];
+            const double gy = mine * sh.kickY[q * kBands + b];
             sr += gs * ur;
             si += gs * ui;
             yr += gy * ur;
@@ -5750,14 +5648,8 @@ void runSheetModes(Engine& e, Sheet& sh, SheetBus& bus, int from, int to) {
         double ph = sh.phi[i] + sh.step[i];
         if (ph >= 1.0) ph -= 1.0;
         sh.phi[i] = ph;
-        const double ds = sh.dstep[i];
-        if (ds != 0.0) {
-            double dp = sh.dphi[i] + ds;
-            if (dp >= 1.0) dp -= 1.0;
-            sh.dphi[i] = dp;
-        }
         const int k0 = sh.k0[i];
-        if (!heard || k0 < 0) continue;
+        if (!heard || k0 < 0 || held < 1e-24) continue;
         // e^(j 2 pi phase), from the table.
         const double x = ph * kSine;
         const int w = min(floorToInt(x), kSine - 1);
@@ -5769,25 +5661,11 @@ void runSheetModes(Engine& e, Sheet& sh, SheetBus& bus, int from, int to) {
         const double cs = c0 + f * (e.sine[wc + 1] - c0);
         const double cr = sr * cs - si * sn;
         const double cim = sr * sn + si * cs;
-        const double gl = sh.gl[i] * gainL;
+        const double gl = sh.gl[i] * sh.bandL[b];
         const double lr = cr * gl;
         const double li = cim * gl;
-        double rr0 = sh.rr[i] * gainR;
-        double ri0 = sh.ri[i] * gainR;
-        if (ds != 0.0) {
-            // The right channel turned by its drift.
-            const double y = sh.dphi[i] * kSine;
-            const int wd = min(floorToInt(y), kSine - 1);
-            const double fd = y - wd;
-            const double sd0 = e.sine[wd];
-            const double sd = sd0 + fd * (e.sine[wd + 1] - sd0);
-            const int wdc = (wd + kSine / 4) & (kSine - 1);
-            const double cd0 = e.sine[wdc];
-            const double cd = cd0 + fd * (e.sine[wdc + 1] - cd0);
-            const double tr = rr0 * cd - ri0 * sd;
-            ri0 = rr0 * sd + ri0 * cd;
-            rr0 = tr;
-        }
+        const double rr0 = sh.rr[i] * sh.bandR[b];
+        const double ri0 = sh.ri[i] * sh.bandR[b];
         const double rr = cr * rr0 - cim * ri0;
         const double ri = cr * ri0 + cim * rr0;
         // Positive bins take (L + jR) / 2 and negative ones (L* + jR*) / 2.
@@ -5908,8 +5786,10 @@ void routeSheets(Engine& e) {
 }
 
 // A sheet's first slot of the hop: its decays, its continuum a hop on, the
-// strokes that land in this frame, its place and level, and the first half
-// of its partials.
+// strokes that land in this frame, each band's place and level (the piece's
+// place, the band's own difference between the channels as its strokes
+// brought it, the two brought to the level's power between them), and the
+// first half of its partials.
 void sheetFirst(Engine& e, const Kit& k, const Controls& c, int o, Sheet& sh) {
     const Obj& ob = e.obj[o];
     sh.power = 0.0;
@@ -5922,8 +5802,14 @@ void sheetFirst(Engine& e, const Kit& k, const Controls& c, int o, Sheet& sh) {
     }
     if (sh.ready > 0) sheetKicks(e, k, c, o, sh);
     const double level = e.levels[levelOf(o)];
-    sh.gainL = level > 0.0 ? 0.5 * ob.panL * level : 0.0;
-    sh.gainR = level > 0.0 ? 0.5 * ob.panR * level : 0.0;
+    sh.heard = level > 0.0;
+    for (int b = 0; b < kBands; ++b) {
+        const double l = ob.panL;
+        const double r = ob.panR * sh.rho[b];
+        const double norm = 0.5 * level * 1.41421356237 / sqrt(max(l * l + r * r, 1e-12));
+        sh.bandL[b] = norm * l;
+        sh.bandR[b] = norm * r;
+    }
     runSheetModes(e, sh, e.bus[sh.bus], 0, sh.count / 2);
 }
 
@@ -5943,25 +5829,27 @@ void sheetSecond(Engine& e, Sheet& sh) {
         const double y = sh.yTurb[b];
         turb += s * s + y * y;
         const double a = s * perBin / sqrt(max(sh.binsIn[b], 1.0));
-        sh.turbL[b] = 2.0 * a * sh.ildL[b] * sh.gainL;
-        sh.turbR[b] = 2.0 * a * sh.ildR[b] * sh.gainR;
+        sh.turbL[b] = 2.0 * a * sh.bandL[b];
+        sh.turbR[b] = 2.0 * a * sh.bandR[b];
         heard = max(heard, s);
     }
-    sh.quietTurb = heard < kQuiet * 1e-2 || (sh.gainL == 0.0 && sh.gainR == 0.0);
+    sh.quietTurb = heard < kQuiet * 1e-2 || !sh.heard;
     runSheetTurb(e, sh, bus);
     // The strokes it took are gone; any that landed since wait for the next.
     const int took = sh.ready;
     for (int q = took; q < sh.kicks; ++q) sh.kick[q - took] = sh.kick[q];
     sh.kicks -= took;
     sh.ready = 0;
+    // What each band holds: its partials' mean square is two for a band's
+    // amount of one.
     double held = 0.0;
     for (int b = 0; b < kBands; ++b) {
         const double s = sh.sTurb[b];
-        sh.held[b] = sh.bandPower[b] / max(sh.modesIn[b], 1.0) + s * s;
+        sh.held[b] = 0.5 * sh.bandPower[b] + s * s;
         held += sh.held[b];
     }
     sh.top = sqrt(held);
-    const double mean = sh.power / max(sh.count, 1) + turb;
+    const double mean = 0.5 * sh.power / kBands + turb;
     if (mean > kQuiet * kQuiet * 1e-2 || sh.kicks > 0) {
         sh.live = true;
     } else {
@@ -6127,14 +6015,44 @@ void renderSheetBus(Engine& e, int s, Array<Frame, kMaxTick>& to, int at, int n)
 
 // A piece's filters and gains for the settings: its modes' steps at rest and
 // its bands' filters when its tuning moved (or `all`), its place always.
-// Modes and bands above 0.45 of the rate are left out.
+// Modes and bands above 0.45 of the rate are left out. A cymbal has its
+// sheet (drawn once, placed for the tuning) and its pool of modes.
 void configure(Engine& e, const Kit& k, const Controls& c, int o, bool all) {
     Obj& ob = e.obj[o];
     const Model& m = k.model[o];
     const double ratio = exp2(tuneOf(k, c, o) / 12.0);
     const bool metal = familyOf(o) >= 3;
     const int sp = sheetOf(o);
-    if (all || ratio != ob.tune) {
+    if (all && sp >= 0) drawSheet(e, k, o);
+    const bool sheeted = sp >= 0 && e.sheet[sp].on;
+    const bool moved = all || ratio != ob.tune;
+    ob.decay = decayOf(c, o);
+    const double place = placeOf(k, c, o);
+    ob.panL = panLeft(place);
+    ob.panR = panRight(place);
+    ob.dirty = true;
+    if (sheeted) {
+        Sheet& sh = e.sheet[sp];
+        if (moved) {
+            ob.tune = ratio;
+            placeSheet(e, sh, ratio);
+            for (int j = 0; j < kModes; ++j) {
+                const double hz = ob.voiceHz[j] * ratio;
+                ob.modeOn[j] = hz > 1.0 && hz < 0.45 * e.fs ? 1 : 0;
+                const double w = twoPi * hz / e.fs;
+                ob.angle[j] = w;
+                ob.br[j] = cos(w);
+                ob.bi[j] = sin(w);
+            }
+        }
+        for (int j = 0; j < kModes; ++j) {
+            ob.gl[j] = ob.panL * ob.sl[j];
+            ob.gr[j] = ob.panR * ob.sc[j];
+            ob.gq[j] = ob.panR * ob.ss[j];
+        }
+        return;
+    }
+    if (moved) {
         ob.tune = ratio;
         for (int j = 0; j < m.modes; ++j) {
             const double hz = m.hz[j] * ratio;
@@ -6177,15 +6095,6 @@ void configure(Engine& e, const Kit& k, const Controls& c, int o, bool all) {
         ob.shimDepth = dbToGain(m.shimmer) - 1.0;
         ob.shimPeriod = max(1, roundToInt(1.0 / (max(m.shimmerHz, 0.1) * e.dt)));
         ob.shimChase = ob.shimDepth > 0.0 ? 1.0 - exp(-2.0 / ob.shimPeriod) : 0.0;
-        // The sheet: drawn once, placed for the tuning.
-        if (sp >= 0) {
-            Sheet& sh = e.sheet[sp];
-            if (all) drawSheet(e, k, o);
-            if (sh.on) {
-                placeSheet(e, sh, ratio);
-                sh.offset = 1e9;
-            }
-        }
         // The stick's tip: one wide band, and its few milliseconds.
         const double tipHz = m.tipHz * ratio;
         ob.tipOn = tipHz > 10.0 && tipHz < 0.45 * e.fs;
@@ -6198,16 +6107,6 @@ void configure(Engine& e, const Kit& k, const Controls& c, int o, bool all) {
             ob.tipKeep = exp(-e.dt * 1000.0 / max(m.tipMs, 0.05));
         }
     }
-    if (sp >= 0 && e.sheet[sp].on) {
-        // The right channel hears the sheet's partials later by the piece's offset.
-        Sheet& sh = e.sheet[sp];
-        const double offset = offsetOf(k, c, o);
-        if (offset != sh.offset) turnSheet(sh, offset);
-    }
-    ob.decay = decayOf(c, o);
-    const double place = placeOf(k, c, o);
-    ob.panL = panLeft(place);
-    ob.panR = panRight(place);
     for (int j = 0; j < m.modes; ++j) {
         ob.gl[j] = ob.panL;
         ob.gr[j] = ob.panR * m.side[j];
@@ -6225,7 +6124,6 @@ void configure(Engine& e, const Kit& k, const Controls& c, int o, bool all) {
         ob.mixSame[g] = cos(angle);
         ob.mixCross[g] = sin(angle);
     }
-    ob.dirty = true;
 }
 
 // The engine for a rate: every piece silent and set for the settings.
@@ -6289,7 +6187,6 @@ void prepareEngine(Engine& e, const Kit& k, const Controls& c, double fs) {
         ob.s2.fill(0.0);
         ob.shim.fill(0.0);
         ob.shimTo.fill(0.0);
-        ob.bridge.fill(0.0);
         ob.live.fill(0);
         ob.shimCount = 0;
         ob.shimTurn = 0;
@@ -6302,8 +6199,14 @@ void prepareEngine(Engine& e, const Kit& k, const Controls& c, double fs) {
         ob.openTo = 0.0;
         ob.openMs = 15.0;
         ob.follow = false;
-        ob.reclose = -1.0;
-        ob.recloseWait = 0;
+        ob.openRef = 0.0;
+        ob.modeScale = 1.0;
+        ob.voiceHz.fill(0.0);
+        ob.voiceBin.fill(-1);
+        ob.rise.fill(0.0);
+        ob.sl.fill(1.0);
+        ob.sc.fill(1.0);
+        ob.ss.fill(0.0);
         ob.choke = 0.0;
         ob.chokeTo = 0.0;
         ob.grabbed = 0.0;
@@ -6325,9 +6228,16 @@ void prepareEngine(Engine& e, const Kit& k, const Controls& c, double fs) {
             sh.zRRe.fill(0.0f);
             sh.zRIm.fill(0.0f);
             sh.bloomMs.fill(3.0);
-            sh.offset = 1e9;
-            sh.gainL = 0.0;
-            sh.gainR = 0.0;
+            sh.slowMs.fill(200.0);
+            sh.turbMs.fill(100.0);
+            sh.fastMs.fill(12.0);
+            sh.keepFast.fill(0.0);
+            sh.rho.fill(1.0);
+            sh.bandL.fill(0.0);
+            sh.bandR.fill(0.0);
+            sh.heard = false;
+            clearNoise(sh);
+            for (int i = 0; i < kBands * 2; ++i) sh.seed[i] = hashOf(kSeed, o, 11 + i);
             sh.bus = 0;
         }
         configure(e, k, c, o, true);
@@ -6359,7 +6269,7 @@ void grab(Engine& e, int o, double firm) {
 // The hi-hat's pedal to a position, 0 closed to 1 open. Closing a ringing
 // hi-hat ramps over 15 ms so it chokes without a click; opening (or moving
 // while silent) applies at once so the stroke rings at its true openness
-// from sample 0. Ends a foot splash's settling.
+// from sample 0.
 void pedal(Engine& e, double to, bool follow) {
     Obj& ob = e.obj[kHat];
     const double target = clamp(to, 0.0, 1.0);
@@ -6370,20 +6280,6 @@ void pedal(Engine& e, double to, bool follow) {
         ob.dirty = true;
     }
     ob.follow = follow;
-    ob.reclose = -1.0;
-}
-
-// A foot splash: the cymbals clapped and let ring open, then the foot,
-// still on the pedal, lets them settle part-closed (as far as the kit's
-// hatSplashTo, fitted to the recordings) over kSplashMs, damping the open
-// ring.
-constexpr double kSplashHoldMs = 30.0;  // ms the splash rings fully open
-constexpr double kSplashMs = 150.0;     // ... and then takes to settle
-
-void footSplash(Engine& e, const Kit& k) {
-    Obj& ob = e.obj[kHat];
-    ob.reclose = clamp(k.hatSplashTo, 0.0, 1.0);
-    ob.recloseWait = max(1, roundToInt(0.001 * kSplashHoldMs / e.dt));
 }
 
 // A stroke: hit `slot` becomes articulation `recipe` (or, with hatAt from 0
@@ -6415,6 +6311,17 @@ bool stroke(Engine& e, const Kit& k, const Controls& c, int slot, int recipe, do
         blendLayers(e.scratch[1], e.scratch[2], at - s, l);
         track = lerp(ra.track, rb.track, at - s);
         place = lerp(ra.layer[ra.layers - 1].volume, rb.layer[rb.layers - 1].volume, at - s);
+        // The recorded strokes it lies between: two strengths at each step.
+        h.bodies = 0;
+        h.draw.fill(0.0);
+        int la = 0;
+        const double ta = layerSpan(ra, tone, la);
+        strokeSource(h, ra.layer[la], (1.0 - (at - s)) * (1.0 - ta));
+        strokeSource(h, ra.layer[min(la + 1, ra.layers - 1)], (1.0 - (at - s)) * ta);
+        int lb = 0;
+        const double tb = layerSpan(rb, tone, lb);
+        strokeSource(h, rb.layer[lb], (at - s) * (1.0 - tb));
+        strokeSource(h, rb.layer[min(lb + 1, rb.layers - 1)], (at - s) * tb);
     } else {
         const Recipe& r = k.recipe[recipe];
         if (r.layers < 1) return false;
@@ -6423,6 +6330,12 @@ bool stroke(Engine& e, const Kit& k, const Controls& c, int slot, int recipe, do
         place = r.layer[r.layers - 1].volume;
         o = r.object;
         if (o == kSnare1 || o == kSnare2) wires = r.wires;
+        h.bodies = 0;
+        h.draw.fill(0.0);
+        int la = 0;
+        const double ta = layerSpan(r, tone, la);
+        strokeSource(h, r.layer[la], 1.0 - ta);
+        strokeSource(h, r.layer[min(la + 1, r.layers - 1)], ta);
     }
     const Model& m = k.model[o];
     Obj& ob = e.obj[o];
@@ -6448,7 +6361,6 @@ bool stroke(Engine& e, const Kit& k, const Controls& c, int slot, int recipe, do
 
     h.object = o;
     h.age = 0;
-    if (recipe == rHatSplash) footSplash(e, k);
     h.drum = drum;
     h.amp = amp;
     h.wires = wires;
@@ -6470,14 +6382,15 @@ bool stroke(Engine& e, const Kit& k, const Controls& c, int slot, int recipe, do
     h.pc = cos(0.5 * turn);
     h.ps = sin(0.5 * turn);
 
-    const double bell = o == kRide1 || o == kRide2 ? c.rideBell : 0.0;
+    const int sp = sheetOf(o);
+    const bool sheeted = sp >= 0 && e.sheet[sp].on;
     for (int j = 0; j < kModes; ++j) {
-        if (j >= m.modes || l.mode[j] <= -119.0) {
+        if (sheeted || j >= m.modes || l.mode[j] <= -119.0) {
             h.mr[j] = 0.0;
             h.mi[j] = 0.0;
             continue;
         }
-        const double g = amp * dbToGain(l.mode[j] + bell);
+        const double g = amp * dbToGain(l.mode[j]);
         h.mr[j] = g * ob.er[j];
         h.mi[j] = g * ob.ei[j];
     }
@@ -6503,12 +6416,16 @@ bool stroke(Engine& e, const Kit& k, const Controls& c, int slot, int recipe, do
     const double wash =
         recipe == rRide1 || recipe == rRide2 || recipe == rRide2Edge ? c.rideWash : 1.0;
     const double bloom = o >= kCrash1 && o <= kSplash ? c.crashBloom : 1.0;
-    const int sp = sheetOf(o);
-    const bool sheeted = sp >= 0 && e.sheet[sp].on;
     h.sheeted = sheeted;
+    h.bridged = sheeted;
     h.seed = hashOf(kSeed + o, n, 4243);
+    h.openAt = hatAt >= 0.0 ? clamp(hatAt, 0.0, 1.0) : ob.openTo;
+    h.bell = o == kRide1 || o == kRide2 ? c.rideBell : 0.0;
     for (int b = 0; b < kBands; ++b) {
-        h.decay[b] = clamp(l.decay[b], 0.2, 4.0);
+        h.fastMs[b] = max(l.fastMs[b], 0.5);
+        h.slowMs[b] = max(l.slowMs[b], 1.0);
+        h.turbMs[b] = max(l.turbMs[b], 1.0);
+        h.rho[b] = 1.0;
         h.sm[b] = 0.0;
         h.st[b] = 0.0;
         h.sb[b] = 0.0;
@@ -6523,15 +6440,20 @@ bool stroke(Engine& e, const Kit& k, const Controls& c, int slot, int recipe, do
             continue;
         }
         const int g = clamp(m.part[b], 0, kParts - 1);
-        const double tilt = tiltAt(m.bandHz[b]);
+        const double tilt = tiltAt(sheeted ? sheetBandHz(b) : m.bandHz[b]);
         const double own = human * k.humanBands[family] * deviate(kSeed + o, n, 16 + b);
         const double fdb = l.fast[b] + tiltHit * tilt + own;
         const double f = l.fast[b] > -119.0 ? amp * dbToGain(fdb) : 0.0;
         if (sheeted) {
-            const Sheet& sh = e.sheet[sp];
-            const double fl = dbToGain(0.5 * lean);
-            h.bl[b] = ob.norm[b] * ob.panL * sh.ildL[b] * fl;
-            h.br[b] = ob.norm[b] * ob.panR * sh.ildR[b] / fl;
+            // The band's two channels: the piece's place, the band's own
+            // difference as this stroke's recording has it (and the stroke's
+            // lean), the two brought to a mean square of one.
+            h.rho[b] = dbToGain(clamp(l.ild[b], -12.0, 12.0) - lean);
+            const double pl = ob.panL;
+            const double pr = ob.panR * h.rho[b];
+            const double even = 1.41421356237 / sqrt(max(pl * pl + pr * pr, 1e-12));
+            h.bl[b] = even * pl;
+            h.br[b] = even * pr;
             h.af[b * 2] = f * h.bl[b];
             h.af[b * 2 + 1] = f * h.br[b];
             h.as[b * 2] = 0.0;
@@ -6568,10 +6490,11 @@ bool stroke(Engine& e, const Kit& k, const Controls& c, int slot, int recipe, do
         h.tip[0] = t * ob.panL * tl;
         h.tip[1] = t * ob.panR / tl;
     }
-    // The later channel waits: the cymbals' time offset, drawn in by the
-    // widths; the crashes swing, so theirs varies from stroke to stroke.
-    double offset = m.offsetMs + human * m.offsetSpread * scatter(kSeed + o, n, 7);
-    if (o >= kCrash1 && o <= kSplash) offset *= c.crashWidth;
+    // The later channel waits: a piece's time offset, give or take from
+    // stroke to stroke. (A cymbal's two channels are apart in its sheet's
+    // own turns, and nothing of it waits.)
+    const double offset =
+        sheeted ? 0.0 : m.offsetMs + human * m.offsetSpread * scatter(kSeed + o, n, 7);
     const int wait = roundToInt(abs(offset) * 0.001 / e.dt);
     h.wait[0] = offset < 0.0 ? wait : 0;
     h.wait[1] = offset > 0.0 ? wait : 0;
@@ -6707,9 +6630,7 @@ bool strike(Engine& e, const Kit& k, const Controls& c, int slot, int key, doubl
             recipe = rRide1Bell;
             break;
         case 54:
-            // A light tip on the hi-hat wherever its pedal is (where a foot
-            // splash has left it: the tip ends its settling).
-            e.obj[kHat].reclose = -1.0;
+            // A light tip on the hi-hat wherever its pedal is.
             hatAt = e.obj[kHat].open;
             trim = -6.0;
             tone = max(vel * 0.7, 1.0);
@@ -6756,8 +6677,11 @@ void kickSheet(Engine& e, const Kit& k, const Controls& c, Hit& h) {
         kk.ready = false;
         kk.seed = h.seed;
         kk.dt = (h.frame + 0.5 * e.size) / e.fs;
+        for (int d = 0; d < kDraws; ++d) kk.draw[d] = h.draw[d];
         for (int b = 0; b < kBands; ++b) {
-            kk.decay[b] = h.decay[b];
+            kk.slowMs[b] = h.slowMs[b];
+            kk.turbMs[b] = h.turbMs[b];
+            kk.rho[b] = h.rho[b];
             kk.modal[b] = h.sm[b];
             kk.turb[b] = h.st[b];
             kk.beta[b] = h.sb[b];
@@ -6769,9 +6693,10 @@ void kickSheet(Engine& e, const Kit& k, const Controls& c, Hit& h) {
     const double tight = tightOf(c, o, open);
     const double dt = e.dt;
     for (int b = 0; b < kBands; ++b) {
-        const double hi = strokeRing(h.decay[b]);
-        const double tm = clamp(sheetRing(k, o, b, open, false) * hi, 0.015, 5.0) * scale / tight;
-        const double tt = max(0.012, sheetRing(k, o, b, open, true) * hi) * scale / tight;
+        const double ring = 0.001 * h.slowMs[b] * pedalLaw(k.hatSlow, o, b, open, ob.openRef);
+        const double ringT = 0.001 * h.turbMs[b] * pedalLaw(k.hatTurb, o, b, open, ob.openRef);
+        const double tm = clamp(ring, 0.015, 5.0) * scale / tight;
+        const double tt = max(0.012, ringT) * scale / tight;
         double tb = 0.001 * h.sbl[b];
         if (abs(tm - tb) < 1e-4 * tm) tb = tm * 0.999;
         if (abs(tt - tb) < 1e-4 * tt) tb = tt * 0.999;
@@ -6783,21 +6708,27 @@ void kickSheet(Engine& e, const Kit& k, const Controls& c, Hit& h) {
         h.em[b] = 1.0;
         h.et[b] = 1.0;
         h.eb[b] = 1.0;
+        // The bridge as the stroke lands: what of the band does not bloom.
+        const double keep = 1.0 - h.sb[b];
+        const double p = keep * keep * (h.sm[b] * h.sm[b] + h.st[b] * h.st[b]);
+        sh.envTo[b * 2] = sqrt(sh.envTo[b * 2] * sh.envTo[b * 2] + p * h.bl[b] * h.bl[b]);
+        sh.envTo[b * 2 + 1] =
+            sqrt(sh.envTo[b * 2 + 1] * sh.envTo[b * 2 + 1] + p * h.br[b] * h.br[b]);
     }
 }
 
 // ... and each tick, its bridge: each band's level at the end of the tick,
 // in power, by what the sheet's frames do not yet give.
-void bridgeSheet(Engine& e, Hit& h, int bands) {
-    Obj& ob = e.obj[h.object];
+void bridgeSheet(Engine& e, Hit& h) {
+    Sheet& sh = e.sheet[sheetOf(h.object)];
     const int t = (h.age + 1) * e.tick - h.frame;
     if (t >= e.size) {
-        h.sheeted = false;
+        h.bridged = false;
         return;
     }
     const double rise = t <= 0 ? 0.0 : e.rise[t];
     const double lack = max(0.0, 1.0 - rise * rise);
-    for (int b = 0; b < bands; ++b) {
+    for (int b = 0; b < kBands; ++b) {
         const double em = h.em[b] * h.km[b];
         const double et = h.et[b] * h.kt[b];
         const double eb = h.eb[b] * h.kb[b];
@@ -6810,9 +6741,132 @@ void bridgeSheet(Engine& e, Hit& h, int bands) {
         const double am = h.sm[b] * gm;
         const double at = h.st[b] * gt;
         const double p = lack * (am * am + at * at);
-        ob.bridge[b * 2] += p * h.bl[b] * h.bl[b];
-        ob.bridge[b * 2 + 1] += p * h.br[b] * h.br[b];
+        sh.bridge[b * 2] += p * h.bl[b] * h.bl[b];
+        sh.bridge[b * 2 + 1] += p * h.br[b] * h.br[b];
     }
+}
+
+// A cymbal's stroke into its body: every mode of the recorded strokes it
+// lies between, struck at once (its rise is a counter-phasor that starts
+// opposite and dies in the rise's time, so the mode is e^(-t / ring) less
+// e^(-t / ring - t / rise)), at a phase of the stroke's own. The piece's
+// modes are a pool: a mode goes to the place its pitch has in it (one of a
+// few; a bin is a quarter of a percent wide), adding to what a stroke before
+// left ringing there, or taking a free place, or the quietest.
+void exciteBody(Engine& e, const Kit& k, Hit& h) {
+    Obj& ob = e.obj[h.object];
+    for (int s = 0; s < h.bodies; ++s) {
+        const Body& body = k.body[clamp(h.body[s], 0, kBodies - 1)];
+        const double amp = h.amp * h.bodyGain[s];
+        for (int j = 0; j < body.modes; ++j) {
+            const double hz = body.hz[j];
+            if (hz <= 1.0 || hz * ob.tune >= 0.45 * e.fs || body.ms[j] <= 0.0) continue;
+            const double a = amp * dbToGain(body.level[j] + h.bell);
+            if (a <= kQuiet) continue;
+            const int bin = floorToInt(log(hz) * 400.0);
+            const int start = (hashOf(kSeed, h.object, bin) & 0xFFFFFF) % kModes;
+            int v = -1;
+            int free = -1;
+            int quiet = start;
+            double least = 1e30;
+            for (int q = 0; q < kProbes; ++q) {
+                const int i = (start + q) % kModes;
+                if (ob.modeLive[i] == 0) {
+                    if (free < 0) free = i;
+                    continue;
+                }
+                if (ob.voiceBin[i] == bin) {
+                    v = i;
+                    break;
+                }
+                const double own = ob.zr[i] * ob.zr[i] + ob.zi[i] * ob.zi[i];
+                if (own < least) {
+                    least = own;
+                    quiet = i;
+                }
+            }
+            const double rate = 1000.0 / max(body.ms[j], 0.01);
+            const double rise = 1000.0 / max(body.riseMs[j], 0.05);
+            const double sl = cos(body.side[j]);
+            const double sc = sin(body.side[j]) * cos(body.turn[j]);
+            const double ss = sin(body.side[j]) * sin(body.turn[j]);
+            if (v < 0) {
+                v = free >= 0 ? free : quiet;
+                ob.zr[v] = 0.0;
+                ob.zi[v] = 0.0;
+                ob.rzr[v] = 0.0;
+                ob.rzi[v] = 0.0;
+                ob.voiceBin[v] = bin;
+                ob.voiceHz[v] = hz;
+                ob.rate[v] = rate;
+                ob.rise[v] = rise;
+                ob.sl[v] = sl;
+                ob.sc[v] = sc;
+                ob.ss[v] = ss;
+                const double w = twoPi * hz * ob.tune / e.fs;
+                ob.angle[v] = w;
+                ob.br[v] = cos(w);
+                ob.bi[v] = sin(w);
+                ob.modeOn[v] = 1;
+            } else {
+                // It rings on as its strokes do, each by its power.
+                const double own = ob.zr[v] * ob.zr[v] + ob.zi[v] * ob.zi[v];
+                const double t = a * a / (own + a * a);
+                ob.rate[v] = lerp(ob.rate[v], rate, t);
+                ob.rise[v] = lerp(ob.rise[v], rise, t);
+                ob.sl[v] = lerp(ob.sl[v], sl, t);
+                ob.sc[v] = lerp(ob.sc[v], sc, t);
+                ob.ss[v] = lerp(ob.ss[v], ss, t);
+            }
+            ob.gl[v] = ob.panL * ob.sl[v];
+            ob.gr[v] = ob.panR * ob.sc[v];
+            ob.gq[v] = ob.panR * ob.ss[v];
+            const int at = hashOf(h.seed, bin, 131) & (kSine - 1);
+            const double ui = a * e.sine[at];
+            const double ur = a * e.sine[(at + kSine / 4) & (kSine - 1)];
+            ob.zr[v] += ur;
+            ob.zi[v] += ui;
+            ob.rzr[v] -= ur;
+            ob.rzi[v] -= ui;
+            ob.modeLive[v] = 1;
+            ob.riseLive[v] = 1;
+        }
+    }
+}
+
+// A cymbal's stroke: at its start its fast attack into each band's noise
+// (strokes on a cymbal add as different sounds do, in power: two of them are
+// 3 dB more noise, not 6, or a ride played in eighths grows a sheen that no
+// ride has), its sheet's kick and its body; then its bridge, a tick at a
+// time, until its sheet's frames have risen.
+void tickCymbalHit(Engine& e, const Kit& k, const Controls& c, Hit& h) {
+    Obj& ob = e.obj[h.object];
+    Sheet& sh = e.sheet[sheetOf(h.object)];
+    if (h.age == 0) {
+        ob.pitchOff = h.pitchOff;
+        ob.decayOff = h.decayOff;
+        ob.chokeTo = 0.0;  // a new stroke lifts the hand
+        if (h.object == kHat) rebaseHat(e, k, h.openAt);
+        for (int b = 0; b < kBands; ++b) {
+            const int il = b * 2;
+            const int ir = b * 2 + 1;
+            const double mine = h.af[il] * h.af[il] + h.af[ir] * h.af[ir];
+            if (mine <= 0.0 || sh.bandOn[b] == 0) continue;
+            const double had = sh.fast[il] * sh.fast[il] + sh.fast[ir] * sh.fast[ir];
+            sh.fastMs[b] = lerp(sh.fastMs[b], h.fastMs[b], mine / (had + mine));
+            sh.fast[il] = sqrt(sh.fast[il] * sh.fast[il] + h.af[il] * h.af[il]);
+            sh.fast[ir] = sqrt(sh.fast[ir] * sh.fast[ir] + h.af[ir] * h.af[ir]);
+            // It is there from the stroke's first sample.
+            sh.envTo[il] = sqrt(sh.envTo[il] * sh.envTo[il] + h.af[il] * h.af[il]);
+            sh.envTo[ir] = sqrt(sh.envTo[ir] * sh.envTo[ir] + h.af[ir] * h.af[ir]);
+        }
+        kickSheet(e, k, c, h);
+        exciteBody(e, k, h);
+        ob.dirty = true;
+    }
+    if (h.bridged) bridgeSheet(e, h);
+    h.age += 1;
+    if (h.age >= h.life) h.active = false;
 }
 
 // A stroke's next tick into its piece: the contact into the modes, the next
@@ -6822,6 +6876,10 @@ void tickHit(Engine& e, const Kit& k, const Controls& c, Hit& h) {
     Obj& ob = e.obj[h.object];
     const Model& m = k.model[h.object];
     ob.held = true;
+    if (h.sheeted) {
+        tickCymbalHit(e, k, c, h);
+        return;
+    }
     if (h.age == 0) {
         ob.bend = max(ob.bend, h.bend);
         ob.bendKeep = h.bendKeep;
@@ -6832,16 +6890,6 @@ void tickHit(Engine& e, const Kit& k, const Controls& c, Hit& h) {
         ob.lid = 1.0;
         if (h.wires >= 0) ob.wiresTo = h.wires;
         ob.chokeTo = 0.0;  // a new stroke lifts the hand
-        if (h.sheeted) {
-            // Strokes on a cymbal add as different sounds do, in power: two
-            // of them are 3 dB more noise, not 6. What this one brings to a
-            // band that still sounds is the rest of the way to the root of
-            // the two squares (to a band at rest, all of it); or a ride
-            // played in eighths grows a sheen that no ride has.
-            for (int i = 0; i < m.bands * 2; ++i)
-                h.af[i] = sqrt(ob.fast[i] * ob.fast[i] + h.af[i] * h.af[i]) - ob.fast[i];
-            kickSheet(e, k, c, h);
-        }
         if (ob.tipOn) {
             ob.tip[0] += h.tip[0];
             ob.tip[1] += h.tip[1];
@@ -6934,58 +6982,167 @@ void tickHit(Engine& e, const Kit& k, const Controls& c, Hit& h) {
             ob.slow[i] += h.as[i] * share[ch * kParts * 2 + g * 2 + 1];
         }
     }
-    if (h.sheeted) bridgeSheet(e, h, m.bands);
     h.age += 1;
     if (h.age >= h.life) h.active = false;
 }
 
-// The hi-hat's band decay at its pedal's position, between the measured
-// steps (in the logarithm), ms.
-double hatDecay(const Kit& k, int b, double open, bool slow) {
-    const double at = clamp(open, 0.0, 1.0) * (kSteps - 1);
-    const int s = min(floorToInt(at), kSteps - 2);
-    const double a = slow ? k.hatSlow[s * kBands + b] : k.hatFast[s * kBands + b];
-    const double z = slow ? k.hatSlow[(s + 1) * kBands + b] : k.hatFast[(s + 1) * kBands + b];
-    return exp(lerp(log(max(a, 0.01)), log(max(z, 0.01)), at - s));
-}
-
-// What a tick keeps of each band's two parts, for the piece's settings, its
-// pedal and the hand on it.
+// What a tick keeps of each band's two parts, for the piece's settings and
+// the hand on it.
 void decays(Engine& e, const Kit& k, const Controls& c, int o) {
     Obj& ob = e.obj[o];
     const Model& m = k.model[o];
     const bool snare = o == kSnare1 || o == kSnare2;
-    // A closed hi-hat held tighter dies faster; a looser one rings on.
-    const double tight = tightOf(c, o, ob.open);
     // Looser wires ring longer: a snare's slow part is its wires'.
     const double wire = exp2(1.6 * (0.5 - c.wireTension));
     for (int b = 0; b < m.bands; ++b) {
         const int g = clamp(m.part[b], 0, kParts - 1);
-        double fast = m.fastMs[b];
-        double slow = m.slowMs[b];
-        if (o == kHat) {
-            fast = hatDecay(k, b, ob.open, false);
-            slow = hatDecay(k, b, ob.open, true);
-        }
         const double longer = snare ? wire * ob.decay : ob.decay;
         const double hand = ob.choke * m.choke[g] / 8.686;
-        ob.keepFast[b] = exp(-e.dt * (1000.0 * tight / max(fast * ob.decay, 0.05) + hand));
-        ob.keepSlow[b] = exp(-e.dt * (1000.0 * tight / max(slow * longer, 0.05) + hand));
+        ob.keepFast[b] = exp(-e.dt * (1000.0 / max(m.fastMs[b] * ob.decay, 0.05) + hand));
+        ob.keepSlow[b] = exp(-e.dt * (1000.0 / max(m.slowMs[b] * longer, 0.05) + hand));
     }
-    // The modes under a closed pedal or a hand.
+    // The modes under a hand.
     ob.extra = ob.choke * m.choke[0] / 8.686;
-    if (o == kHat) {
-        const double at = clamp(ob.open, 0.0, 1.0) * (kSteps - 1);
-        const int s = min(floorToInt(at), kSteps - 2);
-        const double ring =
-            exp(lerp(log(max(k.hatModeMs[s], 0.01)), log(max(k.hatModeMs[s + 1], 0.01)), at - s));
-        ob.extra += 1000.0 * tight / ring;
-    }
 }
 
-// A piece's control tick: its pedal, hand and wires a tick on, each band's
-// level for the tick (a cymbal's: its noise and its bridge), the tip, the
-// modes' steps, and its rest once nothing in it sounds.
+// ... and a cymbal's: what a tick keeps of each band's fast attack (as its
+// strokes brought it, for the pedal's place and the hand), and what the
+// pedal, its tightness and the hand do to its modes.
+void cymbalDecays(Engine& e, const Kit& k, const Controls& c, int o) {
+    Obj& ob = e.obj[o];
+    const Model& m = k.model[o];
+    Sheet& sh = e.sheet[sheetOf(o)];
+    const double tight = tightOf(c, o, ob.open);
+    for (int b = 0; b < kBands; ++b) {
+        const int g = clamp(m.part[b], 0, kParts - 1);
+        const double hand = ob.choke * m.choke[g] / 8.686;
+        const double fast = sh.fastMs[b] * pedalLaw(k.hatFast, o, b, ob.open, ob.openRef);
+        sh.keepFast[b] = exp(-e.dt * (1000.0 * tight / max(fast * ob.decay, 0.05) + hand));
+    }
+    ob.extra = ob.choke * m.choke[0] / 8.686;
+    ob.modeScale = tight;
+    if (o == kHat && ob.open != ob.openRef)
+        ob.modeScale *= hatModeRing(k, ob.openRef) / hatModeRing(k, ob.open);
+}
+
+// A cymbal's control tick: its pedal and hand a tick on, each band's noise
+// for the tick (its fast attack and, in power, its bridge), its modes'
+// steps, and its rest once nothing in it sounds.
+void tickCymbal(Engine& e, const Kit& k, const Controls& c, int o) {
+    Obj& ob = e.obj[o];
+    const Model& m = k.model[o];
+    Sheet& sh = e.sheet[sheetOf(o)];
+    if (ob.open != ob.openTo) {
+        const double step = e.dt / (0.001 * ob.openMs);
+        ob.open =
+            ob.open < ob.openTo ? min(ob.open + step, ob.openTo) : max(ob.open - step, ob.openTo);
+        ob.dirty = true;
+    }
+    if (ob.choke != ob.chokeTo) {
+        const double step = 1.5 * e.dt * 1000.0 / max(m.chokeMs, 1.0);
+        ob.choke = ob.choke < ob.chokeTo ? min(ob.choke + step, ob.chokeTo) : ob.chokeTo;
+        ob.dirty = true;
+    }
+    if (ob.dirty) {
+        cymbalDecays(e, k, c, o);
+        ob.dirty = false;
+    }
+    bool any = false;
+    // The hand's own sound: a little of what the sheet's low bands hold.
+    if (ob.grabbed > 0.0) {
+        const double g = dbToGain(m.grab) * ob.grabbed * 0.1 * sh.top;
+        for (int b = 0; b < kBands; ++b) {
+            if (m.part[b] > 1 || sh.bandOn[b] == 0) continue;
+            sh.fast[b * 2] += g;
+            sh.fast[b * 2 + 1] += g;
+        }
+        ob.grabbed = 0.0;
+    }
+    for (int b = 0; b < kBands; ++b) {
+        if (sh.bandOn[b] == 0) continue;
+        bool sounding = false;
+        for (int ch = 0; ch < 2; ++ch) {
+            const int i = b * 2 + ch;
+            const double f = sh.fast[i] * sh.keepFast[b];
+            sh.fast[i] = f;
+            // The bridge adds in power: it and the attack are different sounds.
+            const double to = sqrt(f * f + sh.bridge[i]);
+            sh.bridge[i] = 0.0;
+            sh.env[i] = sh.envTo[i];
+            sh.envTo[i] = to;
+            sh.slope[i] = (to - sh.env[i]) / e.tick;
+            if (to > kQuiet || sh.env[i] > kQuiet) sounding = true;
+        }
+        if (sounding) {
+            if (sh.noisy[b] == 0) warmBand(sh, b);
+            sh.noisy[b] = 1;
+            any = true;
+        } else if (sh.noisy[b] != 0) {
+            // Gone quiet: it starts again from its rest.
+            sh.noisy[b] = 0;
+            for (int ch = 0; ch < 2; ++ch) {
+                const int i = b * 2 + ch;
+                sh.fast[i] = 0.0;
+                sh.env[i] = 0.0;
+                sh.envTo[i] = 0.0;
+                sh.slope[i] = 0.0;
+            }
+        }
+    }
+    // The modes: each one's step for the tick, and its rest once it has
+    // rung out.
+    const double steady = ob.pitchOff == 0.0 ? 0.0 : exp2(ob.pitchOff / 12.0) - 1.0;
+    const double faster = ob.modeScale / max(ob.decay * ob.decayOff, 0.05);
+    double energy = 0.0;
+    for (int j = 0; j < kModes; ++j) {
+        if (ob.modeLive[j] == 0) continue;
+        const double own = ob.zr[j] * ob.zr[j] + ob.zi[j] * ob.zi[j];
+        const double rown = ob.rzr[j] * ob.rzr[j] + ob.rzi[j] * ob.rzi[j];
+        if (own <= kQuiet * kQuiet || ob.modeOn[j] == 0) {
+            ob.modeLive[j] = 0;
+            ob.riseLive[j] = 0;
+            ob.voiceBin[j] = -1;
+            ob.zr[j] = 0.0;
+            ob.zi[j] = 0.0;
+            ob.rzr[j] = 0.0;
+            ob.rzi[j] = 0.0;
+            continue;
+        }
+        energy += own;
+        const double x = min((ob.rate[j] * faster + ob.extra) / e.fs, 1.0);
+        const double r = 1.0 - x + 0.5 * x * x;
+        const double d = clamp(ob.angle[j] * steady, -0.3, 0.3);
+        const double d2 = d * d;
+        const double cd = 1.0 - 0.5 * d2 + d2 * d2 / 24.0;
+        const double sd = d * (1.0 - d2 / 6.0 + d2 * d2 / 120.0);
+        const double crBase = ob.br[j] * cd - ob.bi[j] * sd;
+        const double ciBase = ob.bi[j] * cd + ob.br[j] * sd;
+        ob.cr[j] = r * crBase;
+        ob.ci[j] = r * ciBase;
+        if (rown > 1e-4 * kQuiet * kQuiet) {
+            const double rx = min(x + ob.rise[j] / e.fs, 1.0);
+            const double rr = 1.0 - rx + 0.5 * rx * rx;
+            ob.rcr[j] = rr * crBase;
+            ob.rci[j] = rr * ciBase;
+            ob.riseLive[j] = 1;
+        } else {
+            ob.riseLive[j] = 0;
+            ob.rzr[j] = 0.0;
+            ob.rzi[j] = 0.0;
+        }
+    }
+    ob.energy = energy;
+    if (energy > 0.0) any = true;
+    // A cymbal rings while its sheet does or a stroke waits for it; the
+    // editor sees the sheet's level too.
+    if (sh.live || sh.kicks > 0) any = true;
+    ob.ringing = any || ob.held;
+    ob.level = max(ob.level * e.levelKeep, 1.41421356237 * sh.top);
+}
+
+// A piece's control tick: its hand and wires a tick on, each band's level
+// for the tick, the tip, the modes' steps, and its rest once nothing in it
+// sounds. A cymbal has its own.
 void tickObject(Engine& e, const Kit& k, const Controls& c, int o) {
     Obj& ob = e.obj[o];
     if (!ob.ringing && !ob.held) {
@@ -6994,24 +7151,11 @@ void tickObject(Engine& e, const Kit& k, const Controls& c, int o) {
     }
     const Model& m = k.model[o];
     const int sp = sheetOf(o);
-    const bool sheeted = sp >= 0 && e.sheet[sp].on;
-    // The pedal closes or opens over 15 ms (a foot splash settles over
-    // kSplashMs); a hand bites over its own time; the wires come on or off
-    // over 4 ms.
-    if (ob.reclose >= 0.0) {
-        ob.recloseWait -= 1;
-        if (ob.recloseWait <= 0) {
-            ob.openMs = kSplashMs / max(abs(ob.open - ob.reclose), 0.05);
-            ob.openTo = ob.reclose;
-            ob.reclose = -1.0;
-        }
+    if (sp >= 0 && e.sheet[sp].on) {
+        tickCymbal(e, k, c, o);
+        return;
     }
-    if (ob.open != ob.openTo) {
-        const double step = e.dt / (0.001 * ob.openMs);
-        ob.open =
-            ob.open < ob.openTo ? min(ob.open + step, ob.openTo) : max(ob.open - step, ob.openTo);
-        ob.dirty = true;
-    }
+    // A hand bites over its own time; the wires come on or off over 4 ms.
     if (ob.choke != ob.chokeTo) {
         const double step = 1.5 * e.dt * 1000.0 / max(m.chokeMs, 1.0);
         ob.choke = ob.choke < ob.chokeTo ? min(ob.choke + step, ob.chokeTo) : ob.chokeTo;
@@ -7047,15 +7191,12 @@ void tickObject(Engine& e, const Kit& k, const Controls& c, int o) {
         }
     }
     bool any = false;
-    // The hand's own sound: a little of what the cymbal's low bands (or its
-    // sheet) hold.
+    // The hand's own sound: a little of what its low bands hold.
     if (ob.grabbed > 0.0) {
         const double g = dbToGain(m.grab) * ob.grabbed;
-        const double held = sheeted ? 0.1 * e.sheet[sp].top : 0.0;
         for (int b = 0; b < m.bands; ++b) {
             if (m.part[b] > 1) continue;
-            for (int ch = 0; ch < 2; ++ch)
-                ob.fast[b * 2 + ch] += g * (ob.slow[b * 2 + ch] + held * ob.norm[b]);
+            for (int ch = 0; ch < 2; ++ch) ob.fast[b * 2 + ch] += g * ob.slow[b * 2 + ch];
         }
         ob.grabbed = 0.0;
     }
@@ -7083,13 +7224,7 @@ void tickObject(Engine& e, const Kit& k, const Controls& c, int o) {
             ob.fast[i] = f;
             ob.slow[i] = s;
             ob.shim[i] += (ob.shimTo[i] - ob.shim[i]) * chase;
-            double sum = f + s;
-            if (sheeted) {
-                // The bridge adds in power: it and the noise are different sounds.
-                sum = sqrt(f * f + ob.bridge[i]);
-                ob.bridge[i] = 0.0;
-            }
-            const double to = sum * (1.0 + depth * ob.shim[i]);
+            const double to = (f + s) * (1.0 + depth * ob.shim[i]);
             ob.env[i] = ob.envTo[i];
             ob.envTo[i] = to;
             ob.slope[i] = (to - ob.env[i]) / e.tick;
@@ -7201,16 +7336,8 @@ void tickObject(Engine& e, const Kit& k, const Controls& c, int o) {
         ob.energy = energy;
         if (energy > 0.0 || ob.excited) any = true;
     }
-    // A cymbal rings while its sheet does or a stroke waits for it; the
-    // editor sees the sheet's level too.
-    double level = ob.level * e.levelKeep;
-    if (sheeted) {
-        const Sheet& sh = e.sheet[sp];
-        if (sh.live || sh.kicks > 0) any = true;
-        level = max(level, 1.41421356237 * sh.top);
-    }
     ob.ringing = any || ob.held;
-    ob.level = level;
+    ob.level *= e.levelKeep;
 }
 
 // The kit's control tick, when the tick's phase is 0: the sheets' rings a
@@ -7350,9 +7477,224 @@ void runTip(Obj& ob, Array<Frame, kMaxTick>& to, int n) {
     ob.tipNoise[1] = seedR;
 }
 
+// n frames of a piece's modes added to its frames, from frame `at` of the
+// tick: each a turn and a decay, plus this tick's strokes; a rising mode
+// with its counter-phasor, a turned one with its other half in the right
+// channel.
+void runModes(Engine& e, Obj& ob, int modes, int at, int n) {
+    const int stride = ob.exStride;
+    for (int j = 0; j < modes; ++j) {
+        if (ob.modeOn[j] == 0 || ob.modeLive[j] == 0) continue;
+        const double cr = ob.cr[j];
+        const double ci = ob.ci[j];
+        double zr = ob.zr[j];
+        double zi = ob.zi[j];
+        const int base = j * stride + at;
+        int i = 0;
+        const double gl = ob.gl[j];
+        const double gr = ob.gr[j];
+        const double gq = ob.gq[j];
+        if (ob.riseLive[j] != 0) {
+            const double rcr = ob.rcr[j];
+            const double rci = ob.rci[j];
+            double rzr = ob.rzr[j];
+            double rzi = ob.rzi[j];
+            if (ob.excited) {
+                for (Frame& f : e.out) {
+                    if (i >= n) break;
+                    const double exr = ob.exRe[base + i];
+                    const double exi = ob.exIm[base + i];
+                    const double re = zr * cr - zi * ci + exr;
+                    zi = zr * ci + zi * cr + exi;
+                    zr = re;
+                    const double rre = rzr * rcr - rzi * rci - exr;
+                    rzi = rzr * rci + rzi * rcr - exi;
+                    rzr = rre;
+                    const double sr = zr + rzr;
+                    const double si = zi + rzi;
+                    f.l += gl * si;
+                    f.r += gr * si + gq * sr;
+                    ++i;
+                }
+            } else {
+                for (Frame& f : e.out) {
+                    if (i >= n) break;
+                    const double re = zr * cr - zi * ci;
+                    zi = zr * ci + zi * cr;
+                    zr = re;
+                    const double rre = rzr * rcr - rzi * rci;
+                    rzi = rzr * rci + rzi * rcr;
+                    rzr = rre;
+                    const double sr = zr + rzr;
+                    const double si = zi + rzi;
+                    f.l += gl * si;
+                    f.r += gr * si + gq * sr;
+                    ++i;
+                }
+            }
+            ob.rzr[j] = rzr;
+            ob.rzi[j] = rzi;
+        } else if (gq != 0.0) {
+            // A turned mode: the right channel hears it further round.
+            if (ob.excited) {
+                for (Frame& f : e.out) {
+                    if (i >= n) break;
+                    const double re = zr * cr - zi * ci + ob.exRe[base + i];
+                    zi = zr * ci + zi * cr + ob.exIm[base + i];
+                    zr = re;
+                    f.l += gl * zi;
+                    f.r += gr * zi + gq * zr;
+                    ++i;
+                }
+            } else {
+                for (Frame& f : e.out) {
+                    if (i >= n) break;
+                    const double re = zr * cr - zi * ci;
+                    zi = zr * ci + zi * cr;
+                    zr = re;
+                    f.l += gl * zi;
+                    f.r += gr * zi + gq * zr;
+                    ++i;
+                }
+            }
+        } else if (ob.excited) {
+            for (Frame& f : e.out) {
+                if (i >= n) break;
+                const double re = zr * cr - zi * ci + ob.exRe[base + i];
+                zi = zr * ci + zi * cr + ob.exIm[base + i];
+                zr = re;
+                f.l += gl * zi;
+                f.r += gr * zi;
+                ++i;
+            }
+        } else {
+            for (Frame& f : e.out) {
+                if (i >= n) break;
+                const double re = zr * cr - zi * ci;
+                zi = zr * ci + zi * cr;
+                zr = re;
+                f.l += gl * zi;
+                f.r += gr * zi;
+                ++i;
+            }
+        }
+        ob.zr[j] = zr;
+        ob.zi[j] = zi;
+    }
+}
+
+// n frames of band b of a cymbal's noise added to its frames: each channel
+// its own white noise, complex, through the band's two poles, the real part
+// times the band's level as it ramps (which runs on in `env` from one call
+// to the next, so a tick cut in two by a block's end plays the same
+// samples). The noise itself never changes with the level: the level is the
+// sound's envelope exactly, and the band's filter is never in its way.
+void runNoise(Sheet& sh, int b, Array<Frame, kMaxTick>& to, int n) {
+    const double p1r = sh.pole[b * 4];
+    const double p1i = sh.pole[b * 4 + 1];
+    const double p2r = sh.pole[b * 4 + 2];
+    const double p2i = sh.pole[b * 4 + 3];
+    const double unit = sh.unit[b];
+    const int il = b * 2;
+    const int ir = b * 2 + 1;
+    double levelL = sh.env[il];
+    double levelR = sh.env[ir];
+    const double stepL = sh.slope[il];
+    const double stepR = sh.slope[ir];
+    double l1r = sh.state[b * 8];
+    double l1i = sh.state[b * 8 + 1];
+    double l2r = sh.state[b * 8 + 2];
+    double l2i = sh.state[b * 8 + 3];
+    double r1r = sh.state[b * 8 + 4];
+    double r1i = sh.state[b * 8 + 5];
+    double r2r = sh.state[b * 8 + 6];
+    double r2i = sh.state[b * 8 + 7];
+    int seedL = sh.seed[il];
+    int seedR = sh.seed[ir];
+    int at = 0;
+    for (Frame& f : to) {
+        if (at >= n) break;
+        seedL = seedL * 1664525 + 1013904223;
+        const double xlr = seedL >> 8;
+        seedL = seedL * 1664525 + 1013904223;
+        const double xli = seedL >> 8;
+        seedR = seedR * 1664525 + 1013904223;
+        const double xrr = seedR >> 8;
+        seedR = seedR * 1664525 + 1013904223;
+        const double xri = seedR >> 8;
+        const double a = p1r * l1r - p1i * l1i + xlr;
+        l1i = p1r * l1i + p1i * l1r + xli;
+        l1r = a;
+        const double c = p2r * l2r - p2i * l2i + l1r;
+        l2i = p2r * l2i + p2i * l2r + l1i;
+        l2r = c;
+        const double d = p1r * r1r - p1i * r1i + xrr;
+        r1i = p1r * r1i + p1i * r1r + xri;
+        r1r = d;
+        const double g = p2r * r2r - p2i * r2i + r1r;
+        r2i = p2r * r2i + p2i * r2r + r1i;
+        r2r = g;
+        levelL += stepL;
+        levelR += stepR;
+        f.l += l2r * unit * levelL;
+        f.r += r2r * unit * levelR;
+        ++at;
+    }
+    sh.env[il] = levelL;
+    sh.env[ir] = levelR;
+    sh.state[b * 8] = l1r;
+    sh.state[b * 8 + 1] = l1i;
+    sh.state[b * 8 + 2] = l2r;
+    sh.state[b * 8 + 3] = l2i;
+    sh.state[b * 8 + 4] = r1r;
+    sh.state[b * 8 + 5] = r1i;
+    sh.state[b * 8 + 6] = r2r;
+    sh.state[b * 8 + 7] = r2i;
+    sh.seed[il] = seedL;
+    sh.seed[ir] = seedR;
+}
+
+// A piece's loudest lately, for the editor.
+void topLevel(Engine& e, Obj& ob, int n) {
+    double top = ob.level;
+    int i = 0;
+    for (Frame& f : e.out) {
+        if (i >= n) break;
+        const double a = f.l < 0.0 ? -f.l : f.l;
+        const double b = f.r < 0.0 ? -f.r : f.r;
+        if (a > top) top = a;
+        if (b > top) top = b;
+        ++i;
+    }
+    ob.level = top;
+}
+
+// n frames of a cymbal from frame `at` of the tick: its noise and its
+// modes. (Its sheet's frames play from their bus.)
+void renderCymbal(Engine& e, int o, int at, int n) {
+    Obj& ob = e.obj[o];
+    Sheet& sh = e.sheet[sheetOf(o)];
+    int i = 0;
+    for (Frame& f : e.out) {
+        if (i >= n) break;
+        f.l = 0.0;
+        f.r = 0.0;
+        ++i;
+    }
+    for (int b = 0; b < kBands; ++b)
+        if (sh.noisy[b] != 0) runNoise(sh, b, e.out, n);
+    if (ob.energy > 0.0) runModes(e, ob, kModes, at, n);
+    topLevel(e, ob, n);
+}
+
 void renderObject(Engine& e, const Kit& k, int o, int at, int n) {
     Obj& ob = e.obj[o];
     const Model& m = k.model[o];
+    const int sp = sheetOf(o);
+    if (sp >= 0 && e.sheet[sp].on) {
+        renderCymbal(e, o, at, n);
+        return;
+    }
     bool noisy = false;
     for (int b = 0; b < m.bands; ++b)
         if (ob.live[b] != 0) noisy = true;
@@ -7525,121 +7867,9 @@ void renderObject(Engine& e, const Kit& k, int o, int at, int n) {
             ob.ls[7] = qr2;
         }
     }
-    // The modes: each a turn and a decay, plus this tick's strokes.
-    if (ob.energy > 0.0 || ob.excited) {
-        const int stride = ob.exStride;
-        for (int j = 0; j < m.modes; ++j) {
-            if (ob.modeOn[j] == 0 || ob.modeLive[j] == 0) continue;
-            const double cr = ob.cr[j];
-            const double ci = ob.ci[j];
-            double zr = ob.zr[j];
-            double zi = ob.zi[j];
-            const int base = j * stride + at;
-            int i = 0;
-            const double gl = ob.gl[j];
-            const double gr = ob.gr[j];
-            const double gq = ob.gq[j];
-            if (ob.riseLive[j] != 0) {
-                const double rcr = ob.rcr[j];
-                const double rci = ob.rci[j];
-                double rzr = ob.rzr[j];
-                double rzi = ob.rzi[j];
-                if (ob.excited) {
-                    for (Frame& f : e.out) {
-                        if (i >= n) break;
-                        const double exr = ob.exRe[base + i];
-                        const double exi = ob.exIm[base + i];
-                        const double re = zr * cr - zi * ci + exr;
-                        zi = zr * ci + zi * cr + exi;
-                        zr = re;
-                        const double rre = rzr * rcr - rzi * rci - exr;
-                        rzi = rzr * rci + rzi * rcr - exi;
-                        rzr = rre;
-                        const double sr = zr + rzr;
-                        const double si = zi + rzi;
-                        f.l += gl * si;
-                        f.r += gr * si + gq * sr;
-                        ++i;
-                    }
-                } else {
-                    for (Frame& f : e.out) {
-                        if (i >= n) break;
-                        const double re = zr * cr - zi * ci;
-                        zi = zr * ci + zi * cr;
-                        zr = re;
-                        const double rre = rzr * rcr - rzi * rci;
-                        rzi = rzr * rci + rzi * rcr;
-                        rzr = rre;
-                        const double sr = zr + rzr;
-                        const double si = zi + rzi;
-                        f.l += gl * si;
-                        f.r += gr * si + gq * sr;
-                        ++i;
-                    }
-                }
-                ob.rzr[j] = rzr;
-                ob.rzi[j] = rzi;
-            } else if (gq != 0.0) {
-                // A turned mode: the right channel hears it further round.
-                if (ob.excited) {
-                    for (Frame& f : e.out) {
-                        if (i >= n) break;
-                        const double re = zr * cr - zi * ci + ob.exRe[base + i];
-                        zi = zr * ci + zi * cr + ob.exIm[base + i];
-                        zr = re;
-                        f.l += gl * zi;
-                        f.r += gr * zi + gq * zr;
-                        ++i;
-                    }
-                } else {
-                    for (Frame& f : e.out) {
-                        if (i >= n) break;
-                        const double re = zr * cr - zi * ci;
-                        zi = zr * ci + zi * cr;
-                        zr = re;
-                        f.l += gl * zi;
-                        f.r += gr * zi + gq * zr;
-                        ++i;
-                    }
-                }
-            } else if (ob.excited) {
-                for (Frame& f : e.out) {
-                    if (i >= n) break;
-                    const double re = zr * cr - zi * ci + ob.exRe[base + i];
-                    zi = zr * ci + zi * cr + ob.exIm[base + i];
-                    zr = re;
-                    f.l += gl * zi;
-                    f.r += gr * zi;
-                    ++i;
-                }
-            } else {
-                for (Frame& f : e.out) {
-                    if (i >= n) break;
-                    const double re = zr * cr - zi * ci;
-                    zi = zr * ci + zi * cr;
-                    zr = re;
-                    f.l += gl * zi;
-                    f.r += gr * zi;
-                    ++i;
-                }
-            }
-            ob.zr[j] = zr;
-            ob.zi[j] = zi;
-        }
-    }
+    if (ob.energy > 0.0 || ob.excited) runModes(e, ob, m.modes, at, n);
     if (ob.tipLive) runTip(ob, e.out, n);
-    // Its loudest lately, for the editor.
-    double top = ob.level;
-    int i = 0;
-    for (Frame& f : e.out) {
-        if (i >= n) break;
-        const double a = f.l < 0.0 ? -f.l : f.l;
-        const double b = f.r < 0.0 ? -f.r : f.r;
-        if (a > top) top = a;
-        if (b > top) top = b;
-        ++i;
-    }
-    ob.level = top;
+    topLevel(e, ob, n);
 }
 
 // --- the room ------------------------------------------------------------------------------
@@ -8116,8 +8346,6 @@ struct Drumlin : Instrument {
     double peakL = 0.0;
     double peakR = 0.0;
     int tailNow = 0;
-    Array<double, kObjects * kBands> bloomMost;  // each band's slowest stroke bloom
-    Array<double, kObjects * kBands> decayMost;  // ... and its longest stroke ring over the piece's
 
     // --- What the editor shows, sent by the audio code -------------------------------------
 
@@ -8244,38 +8472,33 @@ struct Drumlin : Instrument {
     // How long the output goes on once the notes stop: the longest ring of
     // any piece at these settings down to -80 dB, and the room after it.
     void reportTail() {
-        bloomMost.fill(0.0);
-        decayMost.fill(1.0);
-        for (int i = 0; i < kRecipes; ++i) {
-            const Recipe& r = kit.recipe[i];
-            for (int n = 0; n < r.layers; ++n)
-                for (int b = 0; b < kBands; ++b) {
-                    const int at = r.object * kBands + b;
-                    bloomMost[at] = max(bloomMost[at], r.layer[n].bloomMs[b]);
-                    decayMost[at] = max(decayMost[at], strokeRing(r.layer[n].decay[b]));
-                }
-        }
         double longest = 0.0;
         for (int o = 0; o < kObjects; ++o) {
             const Model& m = kit.model[o];
+            if (m.sheetModes > 0) continue;
             const double scale = decayOf(ctl, o);
             for (int j = 0; j < m.modes; ++j) longest = max(longest, m.ms[j] * scale);
-            for (int b = 0; b < m.bands; ++b) {
-                double ms = o == kHat ? kit.hatSlow[(kSteps - 1) * kBands + b] : m.slowMs[b];
-                if (m.sheetModes > 0) {
-                    // A sheet's slowest partials ring a little longer than
-                    // its band, and its continuum rings on its own.
-                    // A stroke may ring its band longer than the piece's
-                    // own, no partial past 5 s.
-                    const double turb =
-                        o == kHat ? kit.hatTurb[(kSteps - 1) * kBands + b] : m.turbMs[b];
-                    const double most = decayMost[o * kBands + b];
-                    ms = max(min(1.3 * ms * most, 5000.0), turb * most);
-                    // A bloom slower than the ring is its tail's second
-                    // slope, and Decay does not scale it.
-                    longest = max(longest, bloomMost[o * kBands + b]);
+            for (int b = 0; b < m.bands; ++b) longest = max(longest, m.slowMs[b] * scale);
+        }
+        // A cymbal rings as its strokes do: a sheet's slowest partials a
+        // little longer than their band (none past 5 s), its continuum by
+        // itself, its body's modes. A bloom slower than the ring is its
+        // tail's second slope, and Decay does not scale it.
+        for (int i = 0; i < kRecipes; ++i) {
+            const Recipe& r = kit.recipe[i];
+            if (kit.model[r.object].sheetModes <= 0) continue;
+            const double scale = decayOf(ctl, r.object);
+            for (int n = 0; n < r.layers; ++n) {
+                const Layer& l = r.layer[n];
+                for (int b = 0; b < kBands; ++b) {
+                    if (l.slow[b] > -119.0)
+                        longest = max(longest, min(1.3 * l.slowMs[b], 5000.0) * scale);
+                    if (l.turb[b] > -119.0) longest = max(longest, l.turbMs[b] * scale);
+                    if (l.beta[b] > 0.0) longest = max(longest, l.bloomMs[b]);
                 }
-                longest = max(longest, ms * scale);
+                if (l.body < 0) continue;
+                const Body& body = kit.body[l.body];
+                for (int j = 0; j < body.modes; ++j) longest = max(longest, body.ms[j] * scale);
             }
         }
         const double seconds =

@@ -137,48 +137,75 @@ drums play out.
 
 A piece is built from up to five elements driven by its strokes:
 
-- up to 64 **modes** (up to 14 on drums and cowbell, 12 to 56 on cymbals),
-  each a complex phasor `z ← z·r·e^{jω} + stroke`, for the shell's and the
-  metal's steady partials, with a pitch that can bend down after a hard
-  stroke, an optional two-stage early damping (`early`), and on cymbals a
-  per-partial stereo phase offset (`turn`) so overhead-spaced partials keep
-  their measured stereo width without collapsing in mono plus an optional
-  passive bloom rise (`riseMs`) that cancels the mode's initial step so
-  blooming body partials swell smoothly after the stick strike;
+- **modes**, each a complex phasor `z ← z·r·e^{jω} + stroke`, for the
+  shell's and the metal's steady partials. A drum or the cowbell has up to
+  14, with a pitch that can bend down after a hard stroke and an optional
+  two-stage early damping (`early`). A cymbal has a pool of 96 voices that
+  its strokes' **bodies** ring in. A body is the clean modes of one
+  recorded stroke (up to 48 of them, 40 bodies in all): each a frequency, a
+  ring, a rise, a level, a place between the channels (`side`, radians from
+  all left to all right, past the piece's own place) and the right
+  channel's lead (`turn`). A stroke strikes its body's modes at once (a
+  cymbal's modes have no contact pulse), each at a phase of the stroke's
+  own; a mode that rises (`riseMs`) has its first step cancelled by a
+  second, fast-decaying phasor. A voice is found by its frequency (bins of
+  a quarter of a percent, eight places from a hash of the bin): a stroke of
+  a mode that already rings adds to it, their rings and places blending by
+  power, and with no place free the quietest of the eight is taken. A
+  stroke between two recorded ones (two velocities, two hi-hat steps)
+  strikes each one's body by its share;
 - a **procedural Weyl-sheet and turbulent continuum** on all ten cymbals
   (hi-hat, both rides, crashes 1 to 3, chinas 1 and 2, splash and accent
-  bell): up to 1,400 procedural, un-kicked damped bronze partials
-  (`sheetModes`) distributed with constant modal density (*Weyl's law*,
-  log-normal amplitude spread `sheetSigmaDb`, Q spread `sheetQSpread`) and
-  a paired turbulent spectral continuum (`turb`, `turbMs`), synthesized in
-  the frequency domain via an inline 2048-point overlap-add radix-2 IFFT
-  (scaling to 4096 at 88.2/96 kHz and 8192 at 176.4/192 kHz, 512-sample hop
-  at 48 kHz, 3-term minimum-sidelobe 6-bin kernel and Hann post-window,
-  staggered across the cymbal slots to bound per-frame work). Each of 28
-  logarithmic bands carries independent decay (`slowMs`, `turbMs`), stereo
-  level difference (`bandIld`), and physical post-stroke bloom (`bloomMs`,
-  `beta`), plus a passive per-layer, per-band decay scale (`decay`, 0.2–4×
-  the piece's ring, 1 by default; set with `setDecay` only where it is not
-  1) so each articulation and dynamic rings for its own time (a soft crash
-  damps its high shimmer faster than a hard one; on the hi-hat, each pedal
-  step's loudest stroke owns the monotonic step table at `decay = 1` while
-  softer strokes, pedal chick and foot splash scale over their step table).
-  Overlapping strokes merge their scales per band
-  by energy. Every band holds at least 12 partials (`kSheetFloor`) and no
-  partial carries more than 15 % of its band's power (`kSheetMost`), drawn
-  once at load from `sheetSeed`. Above 3 kHz each partial's right channel
-  drifts in phase against the left by a fixed, deterministic rate (ramping
-  in to 0.6–1.5 Hz either way from 8 kHz, times the piece's `sheetDrift`,
-  0–4; 0 on the hi-hat, 2 on the rides), a unitary rotation that keeps the
-  partial's level in each channel but lets its two channels' coherence fall
-  as the recordings' does. A zero-latency SVF bridge carries the first
-  milliseconds while the IFFT frame rises; the noise's high-pass (`hp`,
-  fitted per piece, 0 to 340 Hz) keeps the bridge's and the attack's
-  two-pole skirts out of the low octaves a cymbal's onset leaves nearly
-  silent. On rides, `Ride Wash` scales the bow's sheet and continuum drive;
-- up to 28 **bands** of noise (up to 22 on drums/cowbell, 28 on cymbals),
-  each a two-pole resonator over white noise with fast and slow envelopes
-  for drum heads, snare wires, and the zero-latency attack bridge on cymbals;
+  bell): up to 1,400 procedural damped bronze partials (`sheetModes`),
+  drawn once at load from `sheetSeed`: 16 % of them log-spaced from 160 Hz
+  to 3.2 kHz and the rest evenly to 19.2 kHz (constant modal density,
+  *Weyl's law*), each 0.18 to 0.82 of the way across its cell, in one of
+  six decay classes about its band's ring (`sheetQSpread`, ±0.26 in the
+  logarithm), with a log-normal level clipped at two deviations and
+  normalized within its band, a level difference of its own between the
+  channels (1.8 dB deviation, ±4 dB at most) and a stereo turn of its own.
+  A piece holds up to three **draws** of its sheet (`setDraw`: how many of
+  the partials sound, taken evenly along the run, and how widely their
+  levels spread), because its articulations were measured with different
+  ones (ride 1: 1,024 at 5.5 dB, 1,152 at 5.2 dB and its bell's 1,024 at
+  5.8 dB), and every layer names its own. The paired turbulent continuum
+  is noise in the same 28 bands, its bins drawn afresh each frame with 0.3
+  of the last frame's in them. Both are synthesized in the frequency domain
+  via an inline 2048-point overlap-add radix-2 IFFT (scaling to 4096 at
+  88.2/96 kHz and 8192 at 176.4/192 kHz, 512-sample hop at 48 kHz, 3-term
+  minimum-sidelobe 6-bin kernel and Hann post-window, staggered across the
+  cymbal slots to bound per-frame work).
+
+  Nothing of this is shared between a piece's strokes but the sheet they
+  ring. Each of a cymbal's 40 layers is one recording as measured (§6) and
+  carries, for each of the 28 quarter-octave bands from 140 Hz to 20 kHz,
+  its amounts (`fast`, `slow`, `turb`), its rings (`fastMs`, `slowMs`,
+  `turbMs`), its level difference between the channels (`ild`) and its
+  bloom (`bloomMs`, `beta`: the share that goes first into a reservoir that
+  empties into the band over the bloom time), with its body and its draw
+  (`setStrike`). A partial rings for its band's `slowMs` times its class
+  (15 ms to 5 s), the continuum for `turbMs` (12 ms at least). A stroke
+  between two layers, or between two hi-hat steps, lies between their
+  numbers (amounts in dB, times linearly); a band that already rings takes
+  the mean of its strokes' rings, each weighted by its power there.
+
+  A zero-latency bridge carries the first milliseconds while the IFFT
+  frame rises: per band and channel, white noise through a band-pass over
+  exactly the band's edges (two complex one-pole sections, a second-order
+  Butterworth band-pass, scaled to unit RMS in closed form and started in
+  its steady state, so a band neither leaks into its neighbours nor fades
+  in), under the envelope `sqrt(fast² + (sheet·B)²)`, where `fast` is the
+  stroke's own attack falling by `fastMs`, `sheet` the level the band's
+  partials and continuum hold, and `B = sqrt(1 − R²)` the complement of
+  the frames' rise `R`, so bridge and frames always sum in power to the
+  sheet's level. The envelope starts at the stroke with no ramp. A cymbal
+  has no noise high-pass, lid, tip or channel delay: its two channels
+  differ as its bands' `ild`, its partials' own differences and turns, and
+  its modes' places do. On rides, `Ride Wash` scales the bow's sheet and
+  continuum drive;
+- up to 22 **bands** of noise on drums and the cowbell, each a two-pole
+  resonator over white noise with fast and slow envelopes, for drum heads
+  and snare wires;
 - a **lid** on drums and cowbell, a fourth-order Butterworth low-pass that
   each stroke opens to the top (20 kHz or 0.45 of the rate) and that closes
   to the piece's fitted frequency with its fitted time; and an **air push**,
@@ -188,9 +215,8 @@ Modes above 0.45 of the rate are left out, and the noise's level is scaled
 by the square root of the rate, so the spectrum below 20 kHz is the same at
 every rate. The two channels come from each part of the spectrum (below
 300 Hz, to 3 kHz, above) with its own fitted level difference and
-correlation, and a cymbal's two channels are a fitted fraction of a
-millisecond apart, as the spaced pair heard it. Pan is constant-power with
-unity at the centre, clamped to ±100 %.
+correlation on drums, and from each band and partial on cymbals (above).
+Pan is constant-power with unity at the centre, clamped to ±100 %.
 
 Control (pitch, damping, the lid's coefficients, the pedal, the hand, the
 wander) runs every 16 frames at 48 kHz, in proportion at other rates (up to
@@ -243,15 +269,20 @@ its true openness from sample 0. Keys 42 and 44 close it, 46 and 24 open it,
 26 puts it at Half Open and has it follow that parameter (ramping over
 15 ms) while the stroke rings, so a wheel or automation opens and closes a
 ringing hat. A stroke plays the blend of the two of the nine steps either
-side of the pedal, and the pedal sets the damping of everything already
-ringing—its modes, its attack bands, its Weyl sheet and its turbulent
-continuum (`hatSlow`, `hatTurb`, `hatFast`, `hatModeMs`)—so
-closing the pedal chokes an open hat as a foot does, with the closing's own
-sound when key 44 does it. The foot splash (key 24) opens the pedal and,
-30 ms later, lets it settle back over 150 ms to the fitted part-open pedal
-(`hatSplashTo`, 0.75 for this library), as a foot that splashes and stays
-resting does; any later hi-hat key or pedal move cancels the settling. Key
-54 is a light tip wherever the pedal is, without moving it.
+side of the pedal, and rings exactly as those recordings do for as long as
+the pedal stays where it was struck. The step tables (`hatSlow`, `hatTurb`,
+`hatFast`, `hatModeMs`: each step's hard stroke's rings, made to grow from
+closed to open) are the pedal's law only: when the pedal moves, each band
+of the Weyl sheet, of the continuum and of the attack, and every ringing
+mode, has its ring multiplied by the table's value at the new place over
+its value at the place it was struck (or last counted from), so closing
+the pedal chokes an open hat as a foot does, with the closing's own sound
+when key 44 does it, and opening it again gives the ring back. The foot
+splash (key 24) opens the pedal and plays its own recording's layer, which
+rings shorter than a stick on the open hat because the recorded foot let
+the cymbals back together; the pedal stays open until a later key or
+pedal move. Key 54 is a light tip wherever the pedal is, without moving
+it.
 
 Each **snare**'s wires are the slow part of its noise. A wires-on stroke
 gives them energy and a wires-off one (keys 27, 29 and 39, or any snare key
@@ -496,7 +527,11 @@ The readout's titles name each piece by its measured size (`KICK 18×18`,
 **Closed loop.** Every one of the 68 layers was rendered through the built
 plugin at Humanize 0 % and measured by the tool that measured the
 recordings (`plugins/drumlin/fit/analyze.py`), against the library's mean
-for that layer:
+for that layer. (The cymbals' figures here were measured before their
+layers were fitted one recording each, §6, and have not been measured
+again; `fit-cymbals` reports the present fit's own: each layer's bands
+within 2.4 to 5.7 dB RMS of its recording over the fit's windows, the
+chick 11.7.)
 
 - Level: mean error −0.95 dB (the plugin's whole level is a choice, §2.2),
   1.16 dB RMS about that mean, worst −5.8 dB (the bright ride's bell).
@@ -548,18 +583,18 @@ pitch and decay are measured through its wires, which hide part of both.
 **Performance** (Debug `build/dev`, this machine, with all ten cymbals on
 the procedural Weyl-sheet and turbulent continuum engine). `clap-worstblock`
 at 96 kHz in 128-frame blocks (1.333 ms) plays a keyboard's scenarios, which
-on this kit are a mixture of pieces. The worst single block is 0.373 ms for
+on this kit are a mixture of pieces. The worst single block is 0.411 ms for
 `chord4` (keys 28, 33, 38 and 43: both snares, a china and the floor tom at
-once), 0.377 ms for `retrigger4` (the same again over their ring), 0.388 ms
-for `chord6` (keys 48, 52 and 55 sound; its other three are silent), 0.743 ms
+once), 0.415 ms for `retrigger4` (the same again over their ring), 0.460 ms
+for `chord6` (keys 48, 52 and 55 sound; its other three are silent), 0.847 ms
 for `pedal16` (sixteen keys at once, of which 36 to 57 in threes sound:
-eight pieces), 0.564 ms for `arp16` (the same in turn) and 0.501 ms for
-`drag` (keys 28 to 43, 40 ms apart, all sounding): 28–29 % of the block for
-chords and 56 % at worst, with no non-finite sample (in Release:
-0.093–0.100 ms for chords, 0.130 ms / 9.7 % for `drag`, and 0.196 ms /
-14.7 % for `pedal16`).
+eight pieces), 0.615 ms for `arp16` (the same in turn) and 0.541 ms for
+`drag` (keys 28 to 43, 40 ms apart, all sounding): 31–35 % of the block for
+chords and 64 % at worst, with no non-finite sample (in Release:
+0.102–0.113 ms for chords, 0.134 ms / 10.1 % for `drag`, and 0.216 ms /
+16.2 % for `pedal16`).
 
-The release `Drumlin.clap` is 2,796,888 bytes on Linux.
+The release `Drumlin.clap` is 2,940,128 bytes on Linux.
 
 **Limits.** The reference is one kit heard by one stereo pair, so there
 are no close microphones: an extra output carries a piece's overhead
@@ -613,28 +648,46 @@ repository.
   by prominence distribution rather than exact bin coincidence). Under 1
   there is no ring; a fit passes up to 2.
 - **Cymbal fit (`fit-cymbals`).** All ten cymbals (40 dynamic layers across
-  hi-hat, rides, crashes, chinas, splash and accent bell) are fitted directly
-  by `drumlin-fit fit-cymbals <oh_dir>`: measuring body/bell modes with
-  per-piece frequency ceilings, cross-spectral stereo turns and mode bloom
-  rise times (`riseMs`), decomposing each of the 28 logarithmic bands into
-  Weyl-sheet sustain, turbulent continuum, fast attack bridge and physical
-  bloom (4–140 ms) with per-band decay ownership across articulations, and
-  running six closed-loop engine-in-the-loop refinement rounds over seven
-  Hann-windowed spans: click (0–12 ms), transition (12–32 ms), mid
-  (30–160 ms), late (0.2–1.5 s), tail (1.5–2.5 s), the part-open hat's fall
-  (140–460 ms) and the onset (0–25 ms, which drives the attack of the bands
-  below 500 Hz that 12 ms windows cannot tell apart). Every layer's
-  per-band `decay` (except a hi-hat pedal step's loudest stroke, which owns
-  its step's monotonic table) is fitted free against its base ring and
-  retimed within 0.55–1.35× of it (0.3–1.35× on the hi-hat, at most 5 s, and
-  the air's own limit above 15 kHz); body modes are kept only where they stand 12 dB over their
-  ±1/6-octave surroundings in the layer's own late window (0.15–1.5 s);
-  where the sheet alone overfills the click, the band's bloom (`beta`,
-  `bloomMs`) grows. Each piece's noise high-pass (`hp`) is chosen against
-  the recordings' 80–200 and 200–500 Hz over the onset and the transition,
-  its `sheetDrift` against their 12–20 kHz coherence (150 ms–1.5 s, where
-  that range is within 45 dB of the loudest band), and the foot splash's
-  resting step (`hatSplashTo`) against its recording's fall.
+  hi-hat, rides, crashes, chinas, splash and accent bell) are fitted by
+  `drumlin-fit fit-cymbals <oh_dir>`, one layer at a time and each from one
+  recording, the layer's first take (`<name>_1.wav`), from 48 frames before
+  its onset (the first frame over 5 % of its peak) for at most 2.8 s. No
+  takes are averaged, no table is shared between a piece's layers, nothing
+  is refined against a render and the room plays no part: a layer is what
+  its recording measures, in closed form.
+  1. *Body.* The lines of the spectrum (80 ms to 1.4 s; 8 to 280 ms for the
+     closed hat and the chick) that stand 12 dB (13) over the median about
+     them, the strongest first and none too near another, up to the
+     articulation's count and ceiling (16 to 48 modes, 1.6 to 10 kHz); each
+     measured in five windows (four) for its ring, whether it rises, its
+     two channels and the right one's lead. No band may give its modes more
+     than 0.72 of what it holds in any of four spans of windows.
+  2. *Bands.* The 28 bands' power in ten windows (0 to 2.6 s; eight to
+     650 ms for the short sounds), less 0.9 of the body's and never under
+     0.05 of the recording's. How peaky each band's spectrum is, early and
+     later (its 95th percentile over its median), sets the continuum's
+     share of the band and how long it rings against the partials. Then
+     partials and continuum are fitted together to the band's power over
+     time, on a grid of 28 rings about a first estimate, with the bloom
+     where the band peaks late; what the first two windows hold over that
+     is the stroke's fast attack; the channels' level difference is the
+     band's over the second to the seventh window, within ±3.5 dB. A band with a single
+     window above its floor keeps its first estimate and stays under what
+     was measured.
+  3. *Level.* The layer as the engine plays it, dry, is set as loud as its
+     recording over their first 1.5 s.
+  The hi-hat, the foot splash, the bells and the chinas are measured with a
+  first window that is flat for its first third (so the onset is not
+  windowed away) and with a continuum that may ring nearly as long as the
+  partials; the crashes, the rides' bows and edge, the splash and the open
+  hat with Hann windows throughout. A piece's layers keep their own bodies;
+  modes of different layers within 0.15 % (1 Hz at least) of each other are
+  given the loudest one's frequency, so they share a voice. The hi-hat's
+  step tables are each step's hard stroke's rings, made to rise from closed
+  to open. `fit-cymbals` reports, per layer, the engine's dry render
+  against the recording (the bands' RMS difference over the fit's windows);
+  `--renders <dir>` writes both as WAVs and `--verbose 1` every fitted
+  number.
 - **Emit and check.** `drumlin-fit emit` and `fit-cymbals` write the recipe
   table that is pasted into the script; `sheet-check` verifies the IFFT
   overlap-add null test (−73.9 dB) and strictly passive decay to rest across
@@ -649,9 +702,13 @@ repository.
   problems with the default signals; keys 24 to 57 and 59 each peak between
   −45 and −3 dBFS and keys 21 to 23, 58 and 60 up are silent; the hardest
   stroke of the kick, the snare, the mid tom, the closed hat and a crash is
-  at least 15 dB over the softest, and within 4 dB of it at Dynamics 0 %;
-  the open hat rings at least 3 s, and under 1 s when the closed hat or the
-  pedal follows 100 ms later; key 26 rings longer at each of Half Open 0,
+  at least 15 dB over the softest, and within 4 dB of it at Dynamics 0 %
+  (the closed hat within 8: its strokes are as loud as their recordings,
+  and a hard one's onset is the sharper); the open hat rings at least 3 s,
+  and under 1 s when the closed hat or the pedal follows 100 ms later; the
+  foot splash rings at least 1.5 s less than the open hat, and at least
+  1.5 s longer with a tip (key 54) 20 ms after it; key 26 rings longer at
+  each of Half Open 0,
   25, 50, 75 and 100 %; a crash rings under 1.2 s with the hand 150 ms in;
   the snare's centroid with its wires on is at least 1.5 times that with
   them off; Tune +7 st raises the kick's and the toms' pitch by 1.4 to 1.6

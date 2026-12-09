@@ -32,34 +32,37 @@ The script's opening comment and `docs/specs/drumlin.md` describe the engine.
 What the fit sets, per piece (`m<object>`) and per stroke (`r<recipe>`, with
 up to four dynamic layers `l<n>`):
 
-- **modes**: up to 64 decaying partials (14 for drums and cowbell, 12 to 56
-  for cymbals), each with a frequency, a ring time, a phase, how much of it
-  is common to both channels (`side`), how far its pitch glides and how much
-  stronger it starts (`early`). On drums they carry the shell and head; on
-  cymbals they carry the low body modes (and dedicated bell/ping partials up
-  to 5.5 kHz on rides and 10 kHz on the accent bell), each with a stereo
-  phase offset (`turn`) measured from the overhead cross-spectrum and an
-  optional passive bloom rise time (`riseMs`, emitted via `setRise`).
-- **bands**: up to 28 bands (22 on drums/cowbell, 28 logarithmic bands on
-  cymbals), each a two-pole resonator over white noise (`fastMs`, `slowMs`).
-  On drums they carry everything above the modes, bounded by a high-pass
-  (`hp`) and a four-pole Butterworth **lid** (`lidHz`, `lidMs`). On cymbals
-  they carry the zero-latency fast attack bridge while the IFFT sheet rises.
+- **modes**: decaying partials. A drum or the cowbell has up to 14, each
+  with a frequency, a ring time, a phase, how much of it is common to both
+  channels (`side`), how far its pitch glides and how much stronger it
+  starts (`early`); they carry the shell and head. A cymbal's are its
+  strokes' **bodies** (`fittedBody<n>`, one for each of its 40 recorded
+  layers, up to 48 modes each): the clean low and bell modes that stand out
+  of the wash, each with a frequency, a ring, a rise (`riseMs`), a level, a
+  place between the channels (`side`, radians from all left to all right,
+  past the piece's own place) and the right channel's lead (`turn`), all
+  measured from that one recording. They ring in the piece's pool of 96
+  voices, found by frequency.
+- **bands**: up to 22 bands on drums and the cowbell, each a two-pole
+  resonator over white noise (`fastMs`, `slowMs`), which carry everything
+  above the modes, bounded by a high-pass (`hp`) and a four-pole
+  Butterworth **lid** (`lidHz`, `lidMs`).
 - **Weyl sheet & turbulent continuum** (all ten cymbals, when `sheetModes`
-  is not 0): up to 1,400 procedural, un-kicked damped partials distributed
-  with constant modal density (`sheetModes`, `sheetSigmaDb`, `sheetQSpread`,
-  `sheetSeed`) paired with a turbulent spectral continuum (`turb`, `turbMs`),
-  synthesized via an inline 2048-point overlap-add radix-2 IFFT (512-sample
-  hop at 48 kHz, scaling with sample rate, 3-term minimum-sidelobe 6-bin
-  kernel and Hann post-window) with per-band decay (`slowMs`, `turbMs`),
-  stereo ILD (`bandIld`), physical bloom (`bloomMs`, `beta`, 4–140 ms), a
-  passive per-layer, per-band decay scale (`decay`, 0.2–4×, emitted via
-  `setDecay` only where it is not 1), at least 12 partials a band with none
-  over 15 % of its power, and a per-hop L/R phase drift on partials above
-  3 kHz (`sheetDrift` scales it, emitted via `setSheetDrift` when not 1).
-  On the hi-hat, `hatSlow`, `hatTurb`,
-  `hatFast` and `hatModeMs` interpolate damping smoothly across all nine
-  pedal steps.
+  is not 0): up to 1,400 procedural damped partials distributed with
+  constant modal density (`setSheet`: `sheetModes`, `sheetQSpread`,
+  `sheetSeed`), of which each of up to three **draws** (`setDraw`: a count
+  and a level spread in dB) sounds its own share, paired with a turbulent
+  spectral continuum and synthesized via an inline 2048-point overlap-add
+  radix-2 IFFT (512-sample hop at 48 kHz, scaling with sample rate, 3-term
+  minimum-sidelobe 6-bin kernel and Hann post-window). Every cymbal layer
+  carries its own 28 bands' amounts (`fast`, `slow`, `turb`), rings
+  (`fastMs`, `slowMs`, `turbMs`), level difference between the channels
+  (`ild`) and bloom (`bloomMs`, `beta`), and names its body and its draw
+  (`setStrike`). The attack and the bridge under the first IFFT frame are
+  band-passed noise over exactly each band's edges. On the hi-hat,
+  `hatSlow`, `hatTurb`, `hatFast` and `hatModeMs` are the pedal's law: how
+  a ring changes when the pedal moves under it, from each step's hard
+  stroke, rising from closed to open.
 - **parts**: the bands in three ranges (below 300 Hz, to 3 kHz, above), each
   with a level difference between the channels for the fast and slow parts,
   how much of its noise the channels share (`common`), a choke rate and a
@@ -112,7 +115,7 @@ silent and stays so under `near`.
 ## Verbs
 
 ```
-drumlin-fit fit-cymbals <oh_dir> [--rounds N] [--threads T]   fit all 10 cymbals & emit code
+drumlin-fit fit-cymbals <oh_dir> [--renders DIR] [--verbose 1]   fit all 10 cymbals & emit code
 drumlin-fit sheet-check [--seconds S]      IFFT null test & 44.1–192 kHz passivity check
 drumlin-fit seed <spec> [--rounds N] [--moderounds N] [--parts 012] [--taus 0|1]
                         [--modes 0|1] [--blooms 0|1] [--step X] [--threads T]
@@ -324,45 +327,89 @@ numbers. Fit in stages, each with few free numbers and many evaluations.
 
 All ten cymbals (40 dynamic layers across hi-hat, rides, crashes, chinas,
 splash and accent bell) are fitted directly from the overhead WAV directory
-with `drumlin-fit fit-cymbals <oh_dir>` (six rounds unless `--rounds N`):
+with `drumlin-fit fit-cymbals <oh_dir>`. It takes some 20 seconds and
+writes the whole fitted block to standard output, a report to standard
+error.
 
-1. **Body & bell modes:** peaks are picked per piece with tailored ceilings
-   (10 kHz / 48 modes on Accent Bell; 24 body + 24 bell modes to 5.5 kHz on
-   Rides 1 and 2; 24 open-hat plus up to 16 foot-splash modes to 2.4 kHz on
-   Hi-Hat; 12–14 low body modes below
-   900–950 Hz on Crashes, Chinas and Splash so upper shimmer blooms purely in
-   the Weyl sheet), with cross-spectral stereo turns and discrete raised-cosine
-   contact-pulse compensation.
-2. **28-band sheet/continuum decomposition:** each band splits its residual
-   energy into Weyl-sheet sustain (`slow`, `slowMs`), turbulent continuum
-   (`turb`, `turbMs`), fast attack bridge (`fast`, `fastMs`) and physical
-   bloom (`bloomMs` capped to 4–140 ms only where the band genuinely rises).
-   Multi-articulation pieces (Rides 1 and 2) assign per-band decay ownership
-   to whichever non-bell articulation excites that band cleanly and still
-   falls (a band at its recording's floor, or hum, owns nothing); every
-   other layer gets its own per-band `decay` (0.25–4× the shared ring, in
-   bands within 30 dB of its loudest). A band's measured ring is capped at
-   1.5× its own decay within 45 dB of its peak, 0.6 s below that. Body modes
-   are kept only where they stand 12 dB over their ±1/6-octave median in
-   the layer's own late window (on rides, found separately on bow, edge and
-   bell). The hi-hat enforces monotonic physical step caps (95–2200 ms) from
-   closed to open, and `hatModeMs[8]` follows its slowest measured mode.
-3. **Closed-loop refinement:** six rounds render every layer through the
-   real C++ engine, adjusting `slow`, `turb`, `fast`, `fastMs`, bloom,
-   `mode` (on bells and mode-dominated bands) and each layer's `decay` (within 0.55–1.35× of what
-   was measured; on the hi-hat, each step's loudest stroke retimes its
-   step's tables and every other hat layer retimes its `decay`, down to
-   0.3× and against its 140–460 ms fall on short steps or where the late
-   span is silent, and against its 12–32 ms splash burst where a short-lived
-   layer blooms strongly into transition) across click (0–12 ms), transition (12–32 ms), mid
-   (30–160 ms), late (0.2–1.5 s), tail (1.5–2.5 s) and onset (0–25 ms, for
-   the bands below 500 Hz) spans. Along the way it picks each piece's noise
-   high-pass (`hp`, by 80–200 and 200–500 Hz over the first 150 ms), its
-   `sheetDrift` (by 12–20 kHz coherence) and the foot splash's resting step
-   (`hatSplashTo`).
-4. **Verification:** splice the emitted code between the marker lines, then
-   run `drumlin-fit sheet-check` (IFFT null test and 44.1–192 kHz passivity)
-   and `drumlin-fit cuts` (sample-for-sample block-split invariance).
+A layer is fitted from one recording, its first take (`<name>_1.wav`), and
+from nothing else: takes are not averaged (two takes of one stroke can
+differ by 15 dB in a band, and their mean is neither), a piece's layers
+share no table, nothing is refined against a render, and the room is not
+in the loop. This is the measuring of the Python prototype the cymbal
+engine was designed with, line for line; what the engine plays dry is then
+that prototype's sound, and the fit of a layer can be checked by hand
+against its recording.
+
+1. **Alignment.** From 48 frames before the onset (the first frame over
+   5 % of the peak), for at most 2.8 s and 60 ms short of the file's end.
+2. **Body modes.** Lines of the spectrum between 80 ms and 1.4 s (8 to
+   280 ms for the closed hat and the chick) that stand 12 dB (13) over the
+   median about them, strongest first, none within 18 Hz or 1.5 % (25 Hz,
+   2 %) of one already taken, up to the articulation's count and ceiling
+   (the table `kCymTargets`: 16 modes to 2.8 kHz on the closed hat and the
+   chick, 24 to 1.6–2.4 kHz on the other hat strokes, crashes and splash,
+   20 to 1.6 kHz on the chinas, 32 to 2.4 kHz on the ride's edge, 48 to
+   3.8 kHz on the rides' bows, to 4.5 kHz on their bells and to 10 kHz on
+   the accent bell). Each mode is then measured in five windows (four) over
+   its own surroundings: its ring from a line through the windows' levels,
+   a rise where its second or third window is the loudest, its two
+   channels, the right one's lead from the cross-spectrum. A band's modes
+   are scaled down wherever they would hold more than 0.72 of the band in
+   any of four spans of windows.
+3. **Bands.** The 28 quarter-octave bands' power in ten windows to 2.6 s
+   (eight to 650 ms for the short sounds), less 0.9 of the body's and never
+   under 0.05 of the recording's. The continuum's share of a band and its
+   ring against the partials' come from how peaky the band's spectrum is
+   early and later (95th percentile over median). Partials and continuum
+   are then fitted together to the band's power over time on a grid of 28
+   rings about a first estimate (a weighted line through the windows from
+   the band's loudest on), with a bloom where the band peaks in its third
+   window or later; what the first two windows hold over the fit is the
+   stroke's fast attack and its time; the channels' level difference is the
+   band's over the second to the seventh window, within ±3.5 dB. Above
+   15 kHz no ring is longer than the air allows, and a top band whose tail
+   has flattened has that floor taken off first.
+4. **Two laws.** The crashes, the rides' bows and edge, the splash and the
+   open hat are measured under Hann windows throughout (law `b`). The other
+   hat strokes, the chick, the foot splash, the bells and the chinas (law
+   `c`) are measured with a first window that is flat for its first third,
+   so the onset is whole, slightly earlier windows, and a continuum that
+   may ring nearly as long as the partials where the spectrum is smooth;
+   the closed hat and the chick (`brief`) with windows that end at 650 ms
+   and no bloom.
+5. **Draws.** Each layer is measured for one draw of the sheet (a count of
+   partials and a spread of their levels, in `kCymTargets`); a piece's
+   distinct ones become its `setDraw` lines.
+6. **Shared voices.** A piece's layers keep their own bodies. Modes of
+   different layers within 0.15 % (1 Hz at least) of each other are given
+   the loudest one's frequency, so a stroke of one adds to the other's
+   voice instead of beating against it.
+7. **The pedal.** The hi-hat's step tables are each step's hard stroke's
+   rings, made to rise from closed to open (the nearest rising list, in the
+   logarithm). A stroke rings as its own layer says; the tables only say
+   how that changes when the pedal moves.
+8. **Level.** Each layer as the engine plays it, dry, is set as loud as its
+   recording over their first 1.5 s.
+
+Two things here are not the prototype's. A band with a single window above
+its floor has no fit to make (every ring matches one point), and the
+prototype's amount for it, run back to the stroke from that window, can
+come out thousands of times too large; such a band keeps the first
+estimate of its ring and stays under what was measured in every window.
+And the prototype plays a layer at whatever level its fit comes to, up to
+a few dB over its recording for a short hard stroke; step 8 levels it.
+
+The report on standard error gives, per layer, its modes and the RMS
+difference between the engine's dry render and the recording over the
+fit's own windows and bands (those within 45 dB of the loudest), with the
+mean difference in three ranges. `--renders <dir>` writes each layer's
+render and aligned recording (`<name>_fit.wav`, `<name>_ref.wav`);
+`--verbose 1` adds every fitted number (`BAND` and `MODE` lines).
+
+**Verification:** splice the emitted code between the marker lines, run
+`tools/ci/format.sh`, build, then run `drumlin-fit sheet-check` (IFFT null
+test and 44.1–192 kHz passivity) and `drumlin-fit cuts` (sample-for-sample
+block-split invariance).
 
 ## What a later pass has to hold
 
