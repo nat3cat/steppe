@@ -179,9 +179,6 @@ Field fieldOf(E::Kit& k, const std::string& name) {
             if (f == "shimmerHz") return {&m.shimmerHz, nullptr};
             if (f == "chokeMs") return {&m.chokeMs, nullptr};
             if (f == "grab") return {&m.grab, nullptr};
-            if (f == "tipHz") return {&m.tipHz, nullptr};
-            if (f == "tipQ") return {&m.tipQ, nullptr};
-            if (f == "tipMs") return {&m.tipMs, nullptr};
             if (f == "sheetModes") return {nullptr, &m.sheetModes};
             if (f == "sheetQSpread") return {&m.sheetQSpread, nullptr};
             if (f == "sheetSeed") return {nullptr, &m.sheetSeed};
@@ -204,7 +201,6 @@ Field fieldOf(E::Kit& k, const std::string& name) {
             if (g == "side") return {&m.side[b], nullptr};
             if (g == "glide") return {&m.glide[b], nullptr};
             if (g == "early") return {&m.early[b], nullptr};
-            if (g == "turn") return {&m.turn[b], nullptr};
         }
         if ((b = indexed(f, "band")) >= 0 && b < E::kBands) {
             if (g == "hz") return {&m.bandHz[b], nullptr};
@@ -239,7 +235,6 @@ Field fieldOf(E::Kit& k, const std::string& name) {
         if (g == "dampMs") return {&l.dampMs, nullptr};
         if (g == "thump") return {&l.thump, nullptr};
         if (g == "thumpMs") return {&l.thumpMs, nullptr};
-        if (g == "tip") return {&l.tip, nullptr};
         if (g == "body") return {nullptr, &l.body};
         if (g == "draw") return {nullptr, &l.draw};
         if ((c = indexed(g, "fastMs")) >= 0 && c < E::kBands) return {&l.fastMs[c], nullptr};
@@ -340,15 +335,12 @@ void modelNames(const E::Kit& k, int o, std::vector<std::string>& out) {
             out.push_back(pre + numbered(f, g));
     const bool sheet = E::sheetOf(o) >= 0;
     if (sheet)
-        for (const char* f :
-             {"tipHz", "tipQ", "tipMs", "sheetModes", "sheetQSpread", "sheetSeed", "drawModes0",
-              "drawModes1", "drawModes2", "drawSigma0", "drawSigma1", "drawSigma2"})
+        for (const char* f : {"sheetModes", "sheetQSpread", "sheetSeed", "drawModes0", "drawModes1",
+                              "drawModes2", "drawSigma0", "drawSigma1", "drawSigma2"})
             out.push_back(pre + f);
     for (int j = 0; j < m.modes; ++j)
         for (const char* f : {"hz", "ms", "phase", "wire", "side", "glide", "early"})
             out.push_back(pre + numbered("mode", j, ".") + f);
-    if (sheet)
-        for (int j = 0; j < m.modes; ++j) out.push_back(pre + numbered("mode", j, ".") + "turn");
     for (int b = 0; b < m.bands; ++b)
         for (const char* f : {"part", "hz", "q", "fastMs", "slowMs"})
             out.push_back(pre + numbered("band", b, ".") + f);
@@ -2542,20 +2534,11 @@ void emit(const E::Kit& k) {
             std::printf("    setPart(m, %d, %s, %s, %s, %s);\n", g, num(m.ildFast[g]).c_str(),
                         num(m.ildSlow[g]).c_str(), num(m.common[g]).c_str(),
                         num(m.choke[g]).c_str());
-        if (m.tipHz > 0.0)
-            std::printf("    setTip(m, %s, %s, %s);\n", num(m.tipHz).c_str(), num(m.tipQ).c_str(),
-                        num(m.tipMs).c_str());
         for (int j = 0; j < m.modes; ++j)
             std::printf("    setMode(m, %d, %s, %s, %s, %s, %s, %s, %s);\n", j,
                         num(m.hz[j]).c_str(), num(m.ms[j]).c_str(), num(m.phase[j]).c_str(),
                         num(m.wire[j]).c_str(), num(m.side[j]).c_str(), num(m.glide[j]).c_str(),
                         num(m.early[j]).c_str());
-        for (int j = 0; j < m.modes; ++j)
-            if (m.turn[j] != 0.0)
-                std::printf("    setTurn(m, %d, %s);\n", j, num(m.turn[j]).c_str());
-        for (int j = 0; j < m.modes; ++j)
-            if (m.riseMs[j] > 0.0)
-                std::printf("    setRise(m, %d, %s);\n", j, num(m.riseMs[j]).c_str());
         for (int b = 0; b < m.bands; ++b)
             std::printf("    setBand(m, %d, %d, %s, %s, %s, %s);\n", b, m.part[b],
                         num(m.bandHz[b]).c_str(), num(m.bandQ[b]).c_str(), num(m.fastMs[b]).c_str(),
@@ -2597,8 +2580,6 @@ void emit(const E::Kit& k) {
                 for (int g = 0; g < E::kParts; ++g)
                     std::printf("        setBloom(l, %d, %s, %s);\n", g,
                                 num(l.bloomFast[g]).c_str(), num(l.bloomSlow[g]).c_str());
-                if (l.tip > -119.0)
-                    std::printf("        setTipLevel(l, %s);\n", num(l.tip).c_str());
                 if (sheet) std::printf("        setStrike(l, %d, %d);\n", l.body, l.draw);
                 // A list is as long as the piece's modes, and no shorter than
                 // the fourteen every piece's had before the plate.
@@ -3887,7 +3868,6 @@ int fitCymbals(const std::string& dir, const std::string& renders, bool verbose)
         m.bands = E::kBands;
         m.hp = 0.0;
         m.lidHz = 0.0;
-        m.tipHz = 0.0;
         m.offsetMs = 0.0;
         m.offsetSpread = 0.0;
         m.shimmer = 0.0;
@@ -3956,7 +3936,6 @@ int fitCymbals(const std::string& dir, const std::string& renders, bool verbose)
             l.bend = 0.0;
             l.damp = 0.0;
             l.thump = -120.0;
-            l.tip = -120.0;
             l.bloomFast.fill(0.0);
             l.bloomSlow.fill(0.0);
             l.mode.fill(-120.0);

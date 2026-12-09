@@ -276,7 +276,6 @@ struct Layer {
     Array<double, kBands> turb;       // dB into a cymbal's turbulent continuum, each band
     Array<double, kBands> bloomMs;    // ms its sheet's reservoir takes to empty, each band
     Array<double, kBands> beta;       // the share of each band that goes into the reservoir
-    double tip = -120.0;              // dB of the stick's tip on the bronze
     // A cymbal's stroke is its recording's own: each band's decays, the two
     // channels' difference, its body's modes and which draw of its sheet.
     Array<double, kBands> fastMs;  // ms each band's fast attack takes to fall to 1/e
@@ -313,15 +312,13 @@ struct Recipe {
 struct Model {
     int modes = 0;
     int bands = 0;
-    Array<double, kModes> hz;      // each mode's frequency
-    Array<double, kModes> ms;      // its ring, the time to fall to 1/e
-    Array<double, kModes> phase;   // its phase at the stroke, radians
-    Array<double, kModes> wire;    // the damping a snare's wires add, 1/s
-    Array<double, kModes> side;    // its sign and share in the right channel
-    Array<double, kModes> glide;   // its share of the pitch bend
-    Array<double, kModes> early;   // its share of the stroke's extra damping
-    Array<double, kModes> turn;    // radians its right channel runs ahead of its left
-    Array<double, kModes> riseMs;  // ms a blooming mode takes to rise (0: instant)
+    Array<double, kModes> hz;     // each mode's frequency
+    Array<double, kModes> ms;     // its ring, the time to fall to 1/e
+    Array<double, kModes> phase;  // its phase at the stroke, radians
+    Array<double, kModes> wire;   // the damping a snare's wires add, 1/s
+    Array<double, kModes> side;   // its sign and share in the right channel
+    Array<double, kModes> glide;  // its share of the pitch bend
+    Array<double, kModes> early;  // its share of the stroke's extra damping
     Array<double, kBands> bandHz;
     Array<double, kBands> bandQ;
     Array<double, kBands> fastMs;   // each band's fast decay
@@ -350,11 +347,6 @@ struct Model {
     int sheetSeed = 101;              // what draws its partials
     Array<int, kDraws> drawModes;     // each draw's partials (0: no such draw)
     Array<double, kDraws> drawSigma;  // dB: the spread of their levels
-    // The stick's tip: a few milliseconds of noise through one wide band
-    // (tipHz 0: the piece has none).
-    double tipHz = 0.0;
-    double tipQ = 0.8;
-    double tipMs = 1.5;  // its decay, to 1/e
 };
 
 // Everything fitted.
@@ -589,20 +581,6 @@ struct Obj {
     double chokeTo = 0.0;
     double grabbed = 0.0;  // a hand's sound, waiting for the next tick
     double level = 0.0;    // its loudest lately, for the editor
-    // The stick's tip, each channel: its level, the level's ramp, the
-    // band's state and noise.
-    bool tipOn = false;
-    bool tipLive = false;
-    double tipKeep = 0.0;
-    double tipB0 = 0.0;
-    double tipA1 = 0.0;
-    double tipA2 = 0.0;
-    Array<double, 2> tip;
-    Array<double, 2> tipEnv;
-    Array<double, 2> tipTo;
-    Array<double, 2> tipSlope;
-    Array<double, 4> tipState;
-    Array<int, 2> tipNoise;
 };
 
 // A stroke on its way into a piece.
@@ -643,7 +621,6 @@ struct Hit {
     Array<double, kParts * 4> delivered;  // the share given so far, by channel
     Array<double, kBands * 2> af;
     Array<double, kBands * 2> as;
-    Array<double, 2> tip;  // the stick's tip, each channel
     // A cymbal's sheet: what the stroke gives each band's partials and
     // continuum, the share that blooms and how slowly. Until the sheet's
     // first frames have risen, its noise carries the sheet: the bridge, from
@@ -885,8 +862,6 @@ void blankKit(Kit& k) {
         m.side.fill(1.0);
         m.glide.fill(1.0);
         m.early.fill(1.0);
-        m.turn.fill(0.0);
-        m.riseMs.fill(0.0);
         m.bandQ.fill(4.0);
         m.fastMs.fill(20.0);
         m.slowMs.fill(200.0);
@@ -960,13 +935,6 @@ void setMode(Model& m, int j, double hz, double ms, double phase, double wire, d
     m.early[j] = early;
 }
 
-// A partial heard by two microphones apart reaches them at different points
-// of its turn: `turn` is how far the right channel is ahead, in radians.
-void setTurn(Model& m, int j, double turn) { m.turn[j] = turn; }
-
-// A blooming partial's rise time (ms): (1 - e^{-t/rise}) e^{-t/tau}.
-void setRise(Model& m, int j, double riseMs) { m.riseMs[j] = riseMs; }
-
 void setBand(Model& m, int b, int part, double hz, double q, double fastMs, double slowMs) {
     m.part[b] = part;
     m.bandHz[b] = hz;
@@ -1022,14 +990,6 @@ void setBloom(Layer& l, int g, double fast, double slow) {
     l.bloomFast[g] = fast;
     l.bloomSlow[g] = slow;
 }
-
-void setTip(Model& m, double hz, double q, double ms) {
-    m.tipHz = hz;
-    m.tipQ = q;
-    m.tipMs = ms;
-}
-
-void setTipLevel(Layer& l, double tip) { l.tip = tip; }
 // --- fitted models begin -------------------------------------------------------------------
 //
 // The kit as measured, written by drumlin-fit (plugins/drumlin/fit): every
@@ -5001,7 +4961,6 @@ void blendLayers(const Layer& a, const Layer& b, double t, Layer& to) {
         to.turbMs[j] = lerp(a.turbMs[j], b.turbMs[j], t);
         to.ild[j] = lerp(a.ild[j], b.ild[j], t);
     }
-    to.tip = lerp(a.tip, b.tip, t);
 }
 
 // The layers of recipe r either side of a velocity (the lower one's number;
@@ -5124,14 +5083,6 @@ double placeOf(const Kit& k, const Controls& c, int o) {
     if (o >= kCrash1 && o <= kSplash) pan *= c.crashWidth;
     if (o >= kBell) pan += c.percPan - 10.0;
     return clamp(pan, -100.0, 100.0);
-}
-
-// The time the right channel hears a cymbal after the left, s: its measured
-// offset, drawn in by Crash Width on the crashes.
-double offsetOf(const Kit& k, const Controls& c, int o) {
-    double ms = k.model[o].offsetMs;
-    if (o >= kCrash1 && o <= kSplash) ms *= c.crashWidth;
-    return ms * 0.001;
 }
 
 // --- the sheet -----------------------------------------------------------------------------
@@ -6095,26 +6046,11 @@ void configure(Engine& e, const Kit& k, const Controls& c, int o, bool all) {
         ob.shimDepth = dbToGain(m.shimmer) - 1.0;
         ob.shimPeriod = max(1, roundToInt(1.0 / (max(m.shimmerHz, 0.1) * e.dt)));
         ob.shimChase = ob.shimDepth > 0.0 ? 1.0 - exp(-2.0 / ob.shimPeriod) : 0.0;
-        // The stick's tip: one wide band, and its few milliseconds.
-        const double tipHz = m.tipHz * ratio;
-        ob.tipOn = tipHz > 10.0 && tipHz < 0.45 * e.fs;
-        if (ob.tipOn) {
-            const double w = twoPi * tipHz / e.fs;
-            const double alpha = sin(w) / (2.0 * max(m.tipQ, 0.1));
-            ob.tipB0 = alpha / (1.0 + alpha);
-            ob.tipA1 = -2.0 * cos(w) / (1.0 + alpha);
-            ob.tipA2 = (1.0 - alpha) / (1.0 + alpha);
-            ob.tipKeep = exp(-e.dt * 1000.0 / max(m.tipMs, 0.05));
-        }
     }
     for (int j = 0; j < m.modes; ++j) {
         ob.gl[j] = ob.panL;
         ob.gr[j] = ob.panR * m.side[j];
         ob.gq[j] = 0.0;
-        if (m.turn[j] != 0.0) {
-            ob.gq[j] = ob.gr[j] * sin(m.turn[j]);
-            ob.gr[j] *= cos(m.turn[j]);
-        }
     }
     // Two channels of independent noise mixed a little into each other
     // have the correlation sin(2 angle).
@@ -6211,13 +6147,6 @@ void prepareEngine(Engine& e, const Kit& k, const Controls& c, double fs) {
         ob.chokeTo = 0.0;
         ob.grabbed = 0.0;
         ob.level = 0.0;
-        ob.tipLive = false;
-        ob.tip.fill(0.0);
-        ob.tipEnv.fill(0.0);
-        ob.tipTo.fill(0.0);
-        ob.tipSlope.fill(0.0);
-        ob.tipState.fill(0.0);
-        for (int ch = 0; ch < 2; ++ch) ob.tipNoise[ch] = hashOf(kSeed, o, 301 + ch);
         const int sp = sheetOf(o);
         if (sp >= 0) {
             Sheet& sh = e.sheet[sp];
@@ -6481,14 +6410,6 @@ bool stroke(Engine& e, const Kit& k, const Controls& c, int slot, int recipe, do
         h.af[b * 2 + 1] = f * ob.panR / fl;
         h.as[b * 2] = s * ob.panL * sl;
         h.as[b * 2 + 1] = s * ob.panR / sl;
-    }
-    // The stick's tip, which a harder stick brightens as it does the hit.
-    h.tip.fill(0.0);
-    if (ob.tipOn && l.tip > -119.0) {
-        const double t = amp * dbToGain(l.tip + tiltHit * tiltAt(m.tipHz));
-        const double tl = dbToGain(0.5 * (m.ildFast[kParts - 1] + lean));
-        h.tip[0] = t * ob.panL * tl;
-        h.tip[1] = t * ob.panR / tl;
     }
     // The later channel waits: a piece's time offset, give or take from
     // stroke to stroke. (A cymbal's two channels are apart in its sheet's
@@ -6890,10 +6811,6 @@ void tickHit(Engine& e, const Kit& k, const Controls& c, Hit& h) {
         ob.lid = 1.0;
         if (h.wires >= 0) ob.wiresTo = h.wires;
         ob.chokeTo = 0.0;  // a new stroke lifts the hand
-        if (ob.tipOn) {
-            ob.tip[0] += h.tip[0];
-            ob.tip[1] += h.tip[1];
-        }
         if (h.drum && c.sympathetic > 0.0) {
             // The other drums answer: their lowest modes, and the snares' wires.
             for (int d = 0; d < kDrums; ++d) {
@@ -7141,8 +7058,8 @@ void tickCymbal(Engine& e, const Kit& k, const Controls& c, int o) {
 }
 
 // A piece's control tick: its hand and wires a tick on, each band's level
-// for the tick, the tip, the modes' steps, and its rest once nothing in it
-// sounds. A cymbal has its own.
+// for the tick, the modes' steps, and its rest once nothing in it sounds.
+// A cymbal has its own.
 void tickObject(Engine& e, const Kit& k, const Controls& c, int o) {
     Obj& ob = e.obj[o];
     if (!ob.ringing && !ob.held) {
@@ -7249,29 +7166,6 @@ void tickObject(Engine& e, const Kit& k, const Controls& c, int o) {
             }
         }
     }
-    // The stick's tip: its level for the tick.
-    if (ob.tipOn) {
-        bool sounding = false;
-        for (int ch = 0; ch < 2; ++ch) {
-            const double to = ob.tip[ch] * ob.tipKeep;
-            ob.tip[ch] = to;
-            ob.tipEnv[ch] = ob.tipTo[ch];
-            ob.tipTo[ch] = to;
-            ob.tipSlope[ch] = (to - ob.tipEnv[ch]) / e.tick;
-            if (to > kQuiet || ob.tipEnv[ch] > kQuiet) sounding = true;
-        }
-        if (sounding) {
-            ob.tipLive = true;
-            any = true;
-        } else if (ob.tipLive) {
-            ob.tipLive = false;
-            ob.tip.fill(0.0);
-            ob.tipEnv.fill(0.0);
-            ob.tipTo.fill(0.0);
-            ob.tipSlope.fill(0.0);
-            ob.tipState.fill(0.0);
-        }
-    }
     // The modes: what other drums put in, the bend and the damping letting
     // go, and each one's step for the tick.
     if (m.modes > 0) {
@@ -7311,26 +7205,6 @@ void tickObject(Engine& e, const Kit& k, const Controls& c, int o) {
                 ob.modeLive[j] = 0;
                 ob.zr[j] = 0.0;
                 ob.zi[j] = 0.0;
-            }
-            const double rise = m.riseMs[j];
-            if (rise > 0.0) {
-                const double rx = x + 1000.0 / (rise * e.fs);
-                const double rr = max(1.0 - rx + 0.5 * rx * rx, 0.0);
-                ob.rcr[j] = rr * crBase;
-                ob.rci[j] = rr * ciBase;
-                const double rown = ob.rzr[j] * ob.rzr[j] + ob.rzi[j] * ob.rzi[j];
-                if (rown > kQuiet * kQuiet || ob.excited) {
-                    ob.riseLive[j] = 1;
-                    energy += rown;
-                } else if (ob.riseLive[j] != 0) {
-                    ob.riseLive[j] = 0;
-                    ob.rzr[j] = 0.0;
-                    ob.rzi[j] = 0.0;
-                }
-            } else if (ob.riseLive[j] != 0) {
-                ob.riseLive[j] = 0;
-                ob.rzr[j] = 0.0;
-                ob.rzi[j] = 0.0;
             }
         }
         ob.energy = energy;
@@ -7426,55 +7300,6 @@ void runBand(Obj& ob, int b, Array<Frame, kMaxTick>& to, int n) {
     ob.s2[ir] = r2;
     ob.noise[il] = seedL;
     ob.noise[ir] = seedR;
-}
-
-// n frames of the stick's tip added to a piece's frames: each channel its
-// own noise at its level's ramp through the tip's band, the two mixed as the
-// piece's top bands are. It is the stroke where it lands, heard before the
-// plate has carried it anywhere: nothing of the piece's filters is in its way.
-void runTip(Obj& ob, Array<Frame, kMaxTick>& to, int n) {
-    const double b0 = ob.tipB0 * ob.scale;
-    const double a1 = ob.tipA1;
-    const double a2 = ob.tipA2;
-    const double same = ob.mixSame[kParts - 1];
-    const double cross = ob.mixCross[kParts - 1];
-    double levelL = ob.tipEnv[0];
-    double levelR = ob.tipEnv[1];
-    const double stepL = ob.tipSlope[0];
-    const double stepR = ob.tipSlope[1];
-    double l1 = ob.tipState[0];
-    double l2 = ob.tipState[1];
-    double r1 = ob.tipState[2];
-    double r2 = ob.tipState[3];
-    int seedL = ob.tipNoise[0];
-    int seedR = ob.tipNoise[1];
-    int at = 0;
-    for (Frame& f : to) {
-        if (at >= n) break;
-        seedL = seedL * 1664525 + 1013904223;
-        seedR = seedR * 1664525 + 1013904223;
-        levelL += stepL;
-        levelR += stepR;
-        const double xl = b0 * levelL * (seedL >> 8);
-        const double xr = b0 * levelR * (seedR >> 8);
-        const double yl = xl + l1;
-        const double yr = xr + r1;
-        l1 = l2 - a1 * yl;
-        r1 = r2 - a1 * yr;
-        l2 = -xl - a2 * yl;
-        r2 = -xr - a2 * yr;
-        f.l += same * yl + cross * yr;
-        f.r += same * yr + cross * yl;
-        ++at;
-    }
-    ob.tipEnv[0] = levelL;
-    ob.tipEnv[1] = levelR;
-    ob.tipState[0] = l1;
-    ob.tipState[1] = l2;
-    ob.tipState[2] = r1;
-    ob.tipState[3] = r2;
-    ob.tipNoise[0] = seedL;
-    ob.tipNoise[1] = seedR;
 }
 
 // n frames of a piece's modes added to its frames, from frame `at` of the
@@ -7868,7 +7693,6 @@ void renderObject(Engine& e, const Kit& k, int o, int at, int n) {
         }
     }
     if (ob.energy > 0.0 || ob.excited) runModes(e, ob, m.modes, at, n);
-    if (ob.tipLive) runTip(ob, e.out, n);
     topLevel(e, ob, n);
 }
 
