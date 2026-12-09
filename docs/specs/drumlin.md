@@ -237,10 +237,12 @@ The pieces' fitted first modes: kick 41.0 Hz, snare 1 205.1 Hz, snare 2
 ### 2.3 The hi-hat, the wires and the hand
 
 The **hi-hat** is one piece with a pedal, a number from 0 (closed) to 1
-(open) that moves over 15 ms to where the last key put it: keys 42 and 44
-close it, 46 and 24 open it, 26 puts it at Half Open and has it follow that
-parameter while the stroke rings, so a wheel or automation opens and closes
-a ringing hat. A stroke plays the blend of the two of the nine steps either
+(open): closing a ringing hat ramps over 15 ms so it chokes without a click,
+while opening—or moving while silent—applies at once so the stroke rings at
+its true openness from sample 0. Keys 42 and 44 close it, 46 and 24 open it,
+26 puts it at Half Open and has it follow that parameter (ramping over
+15 ms) while the stroke rings, so a wheel or automation opens and closes a
+ringing hat. A stroke plays the blend of the two of the nine steps either
 side of the pedal, and the pedal sets the damping of everything already
 ringing—its modes, its attack bands, its Weyl sheet and its turbulent
 continuum (`hatSlow`, `hatTurb`, `hatFast`, `hatModeMs`)—so

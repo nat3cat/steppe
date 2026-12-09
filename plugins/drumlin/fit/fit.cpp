@@ -4853,7 +4853,9 @@ int fitCymbals(const std::string& dir, int rounds) {
                         slopeErr = 0.5 * slopeErr + 0.5 * (dTail - dM) / (2.0 - 0.095);
                     timed = true;
                 }
-                if (o == E::kHat && dTail == 0.0 && dM != 0.0 && got[i].p[5][b] > 1e-30) {
+                const bool shortHat =
+                    o == E::kHat && ((hatStep && (t.recipe - E::rHat) < E::kSteps - 3) || !timed);
+                if (shortHat && dM != 0.0 && got[i].p[5][b] > 1e-30) {
                     const double w5 = want[i].p[5][b], g5 = got[i].p[5][b];
                     const bool above = w5 > 4.0 * floorOf[i][b] && w5 >= top[5] * 1e-6;
                     if (above || g5 > 2.0 * w5) {
@@ -4883,7 +4885,7 @@ int fitCymbals(const std::string& dir, int rounds) {
                         const double base = baseSlowMs(i, b);
                         const double now = base * l.decay[b];
                         const double was = layerMs[i][b];
-                        const double loBound = (o == E::kHat && dTail == 0.0) ? 0.30 : 0.55;
+                        const double loBound = shortHat ? 0.30 : 0.55;
                         double next = std::clamp(retime(now), loBound * was, 1.35 * was);
                         if (centre[b] > 15000.0)
                             next = std::min(next, 280.0 * std::pow(15000.0 / centre[b], 1.6));
@@ -4944,7 +4946,7 @@ int fitCymbals(const std::string& dir, int rounds) {
                                                   (1.0 - std::exp(-2.0 * kSpan[0][1] / tfNow))
                                             : 0.0;
                 if (!coarse && dC != 0.0 && fastPart < 0.25 * got[i].p[0][b]) {
-                    const double ring = 0.001 * std::max(m.slowMs[b] * l.decay[b], 1.0);
+                    const double ring = 0.001 * std::max(baseSlowMs(i, b) * l.decay[b], 1.0);
                     const double most = std::min(140.0, 550.0 * ring);
                     if (dC < -1.5) {
                         l.beta[b] = std::min(0.92, std::max(l.beta[b], 0.25) + 0.035 * -dC);
