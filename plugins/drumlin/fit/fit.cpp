@@ -4172,15 +4172,27 @@ int fitCymbals(const std::string& dir, int rounds) {
                                        std::pow(10.0, -3.5 / 20.0), std::pow(10.0, 3.5 / 20.0));
             }
         };
+        // A band falls when its middle (32-260 ms) stands 6 dB over its
+        // end (1.25-2.6 s): one that does not is its recording's floor.
+        auto falls = [&](int i, int b) {
+            double mid = 0.0, end = 0.0;
+            for (int w = 2; w < 5; ++w)
+                mid += 0.5 * (layers[i].mean.l[w][b] + layers[i].mean.r[w][b]) / 3.0;
+            for (int w = 8; w < kCymWindows; ++w)
+                end += 0.5 * (layers[i].mean.l[w][b] + layers[i].mean.r[w][b]) / (kCymWindows - 8);
+            return mid > 4.0 * end;
+        };
         if (o == E::kHat) {
             // Each step's decays from its louder layer, made to grow from closed to open.
             std::array<std::array<BandFit, E::kBands>, E::kSteps> step{};
+            std::array<int, E::kSteps> stepLoud{};
             for (int s = 0; s < E::kSteps; ++s) {
                 int loud = -1;
                 for (int i : mine)
                     if (layers[i].t.recipe == E::rHat + s &&
                         (loud < 0 || layers[i].t.vel > layers[loud].t.vel))
                         loud = i;
+                stepLoud[s] = loud;
                 fitLayer(loud, false, nullptr);
                 step[s] = fits[loud];
             }
@@ -4234,19 +4246,62 @@ int fitCymbals(const std::string& dir, int rounds) {
             modeMs[E::kSteps - 1] = std::max(modeMs[E::kSteps - 1], 4.0 * slowest);
             rising(modeMs);
             for (int s = 0; s < E::kSteps; ++s) k.hatModeMs[s] = modeMs[s];
-            // Every layer's levels at its step's decays (the chick closed, the stomp open).
+            // Each step's loudest layer keeps decay = 1 (owning its monotonic
+            // step table); softer layers, pedal chick and foot splash get their
+            // own per-band decay scales over their base step table.
             for (int i : mine) {
                 const int rec = layers[i].t.recipe;
+                const bool isStep = rec >= E::rHat && rec < E::rHat + E::kSteps;
+                const bool isOwner = isStep && stepLoud[rec - E::rHat] == i;
                 const int s = rec == E::rHatChick
                                   ? 0
                                   : (rec == E::rHatSplash ? E::kSteps - 1 : rec - E::rHat);
-                std::array<BandFit, E::kBands> at = step[s];
-                for (int b = 0; b < E::kBands; ++b) {
-                    at[b].tm = k.hatSlow[s * E::kBands + b] * 0.001;
-                    at[b].tt = k.hatTurb[s * E::kBands + b] * 0.001;
-                    at[b].tf = k.hatFast[s * E::kBands + b] * 0.001;
+                if (isOwner) {
+                    decayOf[i].fill(1.0);
+                    std::array<BandFit, E::kBands> at = step[s];
+                    for (int b = 0; b < E::kBands; ++b) {
+                        at[b].tm = k.hatSlow[s * E::kBands + b] * 0.001;
+                        at[b].tt = k.hatTurb[s * E::kBands + b] * 0.001;
+                        at[b].tf = k.hatFast[s * E::kBands + b] * 0.001;
+                    }
+                    fitLayer(i, true, &at);
+                } else {
+                    fitLayer(i, false, nullptr);
+                    freeFit[i] = fits[i];
+                    const CymLayer& c = layers[i];
+                    std::array<double, E::kBands> peak{};
+                    double top = 0.0;
+                    for (int b = 0; b < E::kBands; ++b) {
+                        for (int w = 0; w < kCymWindows; ++w)
+                            peak[b] = std::max(peak[b], 0.5 * (c.mean.l[w][b] + c.mean.r[w][b]));
+                        top = std::max(top, peak[b]);
+                    }
+                    std::array<BandFit, E::kBands> at = freeFit[i];
+                    for (int b = 0; b < E::kBands; ++b) {
+                        const double baseS =
+                            0.001 * (rec == E::rHatSplash ? E::hatTable(k.hatSlow, b, k.hatSplashTo)
+                                                          : k.hatSlow[s * E::kBands + b]);
+                        const double baseT =
+                            0.001 * (rec == E::rHatSplash ? E::hatTable(k.hatTurb, b, k.hatSplashTo)
+                                                          : k.hatTurb[s * E::kBands + b]);
+                        const double baseF =
+                            0.001 * (rec == E::rHatSplash ? E::hatTable(k.hatFast, b, k.hatSplashTo)
+                                                          : k.hatFast[s * E::kBands + b]);
+                        double d = 1.0;
+                        if (peak[b] > top * 1e-3 && falls(i, b) && baseS > 1e-4)
+                            d = std::clamp(freeFit[i][b].tm / baseS, 0.2, 4.0);
+                        if (centre[b] > 15000.0) {
+                            const double airCap = 0.28 * std::pow(15000.0 / centre[b], 1.6);
+                            d = std::min(d, std::max(airCap / std::max(baseS, 1e-4), 0.2));
+                        }
+                        d = std::min(d, 5.0 / std::max(baseS, 1e-3));
+                        decayOf[i][b] = d;
+                        at[b].tm = baseS * d;
+                        at[b].tt = baseT * d;
+                        at[b].tf = baseF;
+                    }
+                    fitLayer(i, true, &at);
                 }
-                fitLayer(i, true, &at);
             }
             for (int b = 0; b < E::kBands; ++b) fits[lead][b].ild = step[E::kSteps - 1][b].ild;
         } else {
@@ -4255,17 +4310,6 @@ int fitCymbals(const std::string& dir, int rounds) {
             // in the middle/late sustain, e.g. Ride 2 edge crash at 12-18 kHz).
             std::array<int, E::kBands> bandOwner{};
             bandOwner.fill(lead);
-            // A band falls when its middle (32-260 ms) stands 6 dB over its
-            // end (1.25-2.6 s): one that does not is its recording's floor.
-            auto falls = [&](int i, int b) {
-                double mid = 0.0, end = 0.0;
-                for (int w = 2; w < 5; ++w)
-                    mid += 0.5 * (layers[i].mean.l[w][b] + layers[i].mean.r[w][b]) / 3.0;
-                for (int w = 8; w < kCymWindows; ++w)
-                    end +=
-                        0.5 * (layers[i].mean.l[w][b] + layers[i].mean.r[w][b]) / (kCymWindows - 8);
-                return mid > 4.0 * end;
-            };
             auto bandMid = [&](int i, int b) {
                 double s = 0.0;
                 for (int w = 3; w < 8; ++w)
@@ -4408,7 +4452,7 @@ int fitCymbals(const std::string& dir, int rounds) {
                 l.turb[b] = f.st > 1e-9 ? 20.0 * std::log10(f.st / denom) : -120.0;
                 l.bloomMs[b] = 1000.0 * f.tb;
                 l.beta[b] = f.beta;
-                l.decay[b] = o == E::kHat ? 1.0 : decayOf[i][b];
+                l.decay[b] = decayOf[i][b];
             }
             for (int g = 0; g < E::kParts; ++g) {
                 l.bloomFast[g] = 0.0;
@@ -4508,23 +4552,37 @@ int fitCymbals(const std::string& dir, int rounds) {
     // Each layer's rings as measured (the piece's ring times its scale),
     // and each hi-hat step's: the closed loop moves them no further than
     // 0.55 to 1.35 times (a hi-hat step's 0.3 to 1.35: its fall is fitted).
+    // Each layer's base slow decay (ms) before its own Layer::decay scale.
+    const auto baseSlowMs = [&](int i, int b) {
+        const int rec = layers[i].t.recipe;
+        const int obj = k.recipe[rec].object;
+        if (obj != E::kHat) return k.model[obj].slowMs[b];
+        if (rec == E::rHatChick) return k.hatSlow[b];
+        if (rec == E::rHatSplash) return E::hatTable(k.hatSlow, b, k.hatSplashTo);
+        return k.hatSlow[(rec - E::rHat) * E::kBands + b];
+    };
     std::vector<std::array<double, E::kBands>> layerMs(kCymCount);
     for (int i = 0; i < kCymCount; ++i) {
         const E::Recipe& r = k.recipe[layers[i].t.recipe];
         for (int b = 0; b < E::kBands; ++b)
-            layerMs[i][b] = k.model[r.object].slowMs[b] * r.layer[layers[i].t.layer].decay[b];
+            layerMs[i][b] = baseSlowMs(i, b) * r.layer[layers[i].t.layer].decay[b];
     }
     const auto initHatSlow = k.hatSlow;
     const auto initHatTurb = k.hatTurb;
     // Where the foot splash settles: the step whose fall (late and tail
-    // against middle) its recording's is closest to.
+    // against middle) its recording's is closest to (measured with decay = 1,
+    // then the splash's own per-band decay is rescaled to the chosen step).
     const auto settleSplash = [&]() {
         int sp = -1;
         for (int i = 0; i < kCymCount; ++i)
             if (layers[i].t.recipe == E::rHatSplash) sp = i;
         if (sp < 0) return;
+        E::Layer& sl = k.recipe[layers[sp].t.recipe].layer[layers[sp].t.layer];
+        const double oldTo = k.hatSplashTo;
+        const auto savedDecay = sl.decay;
+        sl.decay.fill(1.0);
         double bestErr = 1e300, bestTo = k.hatSplashTo;
-        for (int s = 2; s < E::kSteps; ++s) {
+        for (int s = 2; s < E::kSteps - 1; ++s) {
             k.hatSplashTo = s / (E::kSteps - 1.0);
             const Spans g = spansOf(renderOf(sp));
             double top[kSpans] = {};
@@ -4547,6 +4605,11 @@ int fitCymbals(const std::string& dir, int rounds) {
             }
         }
         k.hatSplashTo = bestTo;
+        for (int b = 0; b < E::kBands; ++b) {
+            const double wasBase = E::hatTable(k.hatSlow, b, oldTo);
+            const double nowBase = E::hatTable(k.hatSlow, b, bestTo);
+            sl.decay[b] = std::clamp(savedDecay[b] * wasBase / std::max(nowBase, 1e-3), 0.2, 4.0);
+        }
         std::fprintf(stderr, "fit-cymbals: foot splash settles at %.3f\n", bestTo);
     };
     // Each piece's noise high-pass: the noise's bands (its attack and the
@@ -4664,7 +4727,7 @@ int fitCymbals(const std::string& dir, int rounds) {
         }
     };
     for (int round = 0; round <= rounds; ++round) {
-        if (round == 0 || round == 3) settleSplash();
+        if (round == 0) settleSplash();
         if (round == 2) settleDrift();
         if (round == 1 || round == 3) settleHighPass();
         std::vector<Spans> got(kCymCount);
@@ -4733,10 +4796,12 @@ int fitCymbals(const std::string& dir, int rounds) {
             for (int j : mine)
                 if (layers[j].t.recipe == t.recipe && layers[j].t.vel > layers[loud].t.vel)
                     loud = j;
-            // Who sets the rings: a hi-hat step's louder layer (its step's
-            // tables), every other cymbal layer its own; the piece's fast
-            // decays its lead.
-            const bool timer = o == E::kHat ? (hatStep && loud == i) : true;
+            // Who sets the rings: a hi-hat step's loudest layer owns its step's
+            // shared monotonic tables, while every other layer (including
+            // softer hi-hat layers, chick and foot splash) owns its own
+            // per-band Layer::decay; the piece's fast decays its lead.
+            const bool stepOwner = hatStep && loud == i;
+            const bool timer = true;
             const bool fastOwner = hatStep ? loud == i : i == lead;
             double top[kSpans] = {};
             for (int q = 0; q < kSpans; ++q)
@@ -4788,7 +4853,7 @@ int fitCymbals(const std::string& dir, int rounds) {
                         slopeErr = 0.5 * slopeErr + 0.5 * (dTail - dM) / (2.0 - 0.095);
                     timed = true;
                 }
-                if (hatStep && dM != 0.0 && got[i].p[5][b] > 1e-30) {
+                if (o == E::kHat && dTail == 0.0 && dM != 0.0 && got[i].p[5][b] > 1e-30) {
                     const double w5 = want[i].p[5][b], g5 = got[i].p[5][b];
                     const bool above = w5 > 4.0 * floorOf[i][b] && w5 >= top[5] * 1e-6;
                     if (above || g5 > 2.0 * w5) {
@@ -4805,7 +4870,7 @@ int fitCymbals(const std::string& dir, int rounds) {
                         return 1000.0 * 8.686 /
                                std::clamp(rate - rateErr, 8.686 / 5.0, 8.686 / 0.012);
                     };
-                    if (hatStep) {
+                    if (stepOwner) {
                         const int s = t.recipe - E::rHat;
                         double& slow = k.hatSlow[s * E::kBands + b];
                         double& turb = k.hatTurb[s * E::kBands + b];
@@ -4814,11 +4879,12 @@ int fitCymbals(const std::string& dir, int rounds) {
                         turb = std::clamp(retime(turb), 0.30 * initHatTurb[s * E::kBands + b],
                                           1.35 * initHatTurb[s * E::kBands + b]);
                     } else {
-                        // The layer's own ring, as its scale of the piece's.
-                        const double base = m.slowMs[b];
+                        // The layer's own ring, as its scale of its base table.
+                        const double base = baseSlowMs(i, b);
                         const double now = base * l.decay[b];
                         const double was = layerMs[i][b];
-                        double next = std::clamp(retime(now), 0.55 * was, 1.35 * was);
+                        const double loBound = (o == E::kHat && dTail == 0.0) ? 0.30 : 0.55;
+                        double next = std::clamp(retime(now), loBound * was, 1.35 * was);
                         if (centre[b] > 15000.0)
                             next = std::min(next, 280.0 * std::pow(15000.0 / centre[b], 1.6));
                         next = std::min(next, 5000.0);
@@ -4829,7 +4895,7 @@ int fitCymbals(const std::string& dir, int rounds) {
                                 if (E::sheetBandOf(m.hz[j]) == b) m.ms[j] *= r;
                         }
                     }
-                } else if (timer && hatStep && dL == 0.0 && std::min(dC, dT) < -0.8 &&
+                } else if (stepOwner && dL == 0.0 && std::min(dC, dT) < -0.8 &&
                            dM > std::min(dC, dT) + 1.5 && l.fast[b] <= -119.0) {
                     // Short closed-hat steps are silent by 0.2 s (dL == 0): when the sheet
                     // alone (with fast off) overshoots 0-32 ms while starving 30-160 ms, its

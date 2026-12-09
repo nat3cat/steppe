@@ -160,8 +160,10 @@ A piece is built from up to five elements driven by its strokes:
   `beta`), plus a passive per-layer, per-band decay scale (`decay`, 0.2–4×
   the piece's ring, 1 by default; set with `setDecay` only where it is not
   1) so each articulation and dynamic rings for its own time (a soft crash
-  damps its high shimmer faster than a hard one; the hi-hat's steps keep
-  their own tables instead). Overlapping strokes merge their scales per band
+  damps its high shimmer faster than a hard one; on the hi-hat, each pedal
+  step's loudest stroke owns the monotonic step table at `decay = 1` while
+  softer strokes, pedal chick and foot splash scale over their step table).
+  Overlapping strokes merge their scales per band
   by energy. Every band holds at least 12 partials (`kSheetFloor`) and no
   partial carries more than 15 % of its band's power (`kSheetMost`), drawn
   once at load from `sheetSeed`. Above 3 kHz each partial's right channel
@@ -619,10 +621,11 @@ repository.
   Hann-windowed spans: click (0–12 ms), transition (12–32 ms), mid
   (30–160 ms), late (0.2–1.5 s), tail (1.5–2.5 s), the part-open hat's fall
   (140–460 ms) and the onset (0–25 ms, which drives the attack of the bands
-  below 500 Hz that 12 ms windows cannot tell apart). Every non-hat layer's
-  per-band `decay` is fitted free against the piece's shared ring and
-  retimed within 0.55–1.35× of it (at most 5 s, and the air's own limit
-  above 15 kHz); body modes are kept only where they stand 12 dB over their
+  below 500 Hz that 12 ms windows cannot tell apart). Every layer's
+  per-band `decay` (except a hi-hat pedal step's loudest stroke, which owns
+  its step's monotonic table) is fitted free against its base ring and
+  retimed within 0.55–1.35× of it (0.3–1.35× on the hi-hat, at most 5 s, and
+  the air's own limit above 15 kHz); body modes are kept only where they stand 12 dB over their
   ±1/6-octave surroundings in the layer's own late window (0.15–1.5 s);
   where the sheet alone overfills the click, the band's bloom (`beta`,
   `bloomMs`) grows. Each piece's noise high-pass (`hp`) is chosen against

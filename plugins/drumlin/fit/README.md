@@ -349,8 +349,9 @@ with `drumlin-fit fit-cymbals <oh_dir>` (six rounds unless `--rounds N`):
 3. **Closed-loop refinement:** six rounds render every layer through the
    real C++ engine, adjusting `slow`, `turb`, `fast`, `fastMs`, bloom,
    `mode` (on bells) and each layer's `decay` (within 0.55–1.35× of what was
-   measured; a hat step's tables within 0.3–1.35×, against its 140–460 ms
-   fall too) across click (0–12 ms), transition (12–32 ms), mid
+   what was measured; on the hi-hat, each step's loudest stroke retimes its
+   step's tables and every other hat layer retimes its `decay` within
+   0.3–1.35×, against its 140–460 ms fall too) across click (0–12 ms), transition (12–32 ms), mid
    (30–160 ms), late (0.2–1.5 s), tail (1.5–2.5 s) and onset (0–25 ms, for
    the bands below 500 Hz) spans. Along the way it picks each piece's noise
    high-pass (`hp`, by 80–200 and 200–500 Hz over the first 150 ms), its
