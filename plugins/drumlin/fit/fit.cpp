@@ -4197,20 +4197,33 @@ int fitCymbals(const std::string& dir, int rounds) {
         mean.rms = layers[i].rms;
         want[i] = mean;
     }
-    // Each layer's floor in each band: what its takes hold from 1.9 s to
-    // 2.6 s, the room and the recording as much as the cymbal. A span within
-    // 6 dB of it, or 60 dB under the span's loudest band (the late span: 50 dB
-    // under the middle span's loudest), says nothing about the cymbal there,
-    // and is neither corrected nor counted.
+    // Each layer's recording floor in each band: only non-zero when the 1.9-2.6 s
+    // tail has genuinely flattened out (stopped decaying relative to 1.25-1.9 s)
+    // and sits at least 20 dB below the band's peak (or 40 dB below the layer's
+    // loudest band). Long-ringing ride/crash fundamentals are still cymbal energy
+    // at 2 s, not noise floor.
     std::vector<std::array<double, E::kBands>> floorOf(kCymCount);
     std::vector<double> midTop(kCymCount, 0.0), earlyTop(kCymCount, 0.0);
-    for (int i = 0; i < kCymCount; ++i)
+    for (int i = 0; i < kCymCount; ++i) {
         for (int b = 0; b < E::kBands; ++b) {
-            floorOf[i][b] =
-                0.5 * (layers[i].mean.l[kCymWindows - 1][b] + layers[i].mean.r[kCymWindows - 1][b]);
             earlyTop[i] = std::max(earlyTop[i], std::max(want[i].p[0][b], want[i].p[1][b]));
             midTop[i] = std::max(midTop[i], want[i].p[2][b]);
         }
+        const double refTop = std::max(midTop[i], earlyTop[i]);
+        for (int b = 0; b < E::kBands; ++b) {
+            const double pLast =
+                0.5 * (layers[i].mean.l[kCymWindows - 1][b] + layers[i].mean.r[kCymWindows - 1][b]);
+            const double pPrev =
+                0.5 * (layers[i].mean.l[kCymWindows - 2][b] + layers[i].mean.r[kCymWindows - 2][b]);
+            double bandPeak = 0.0;
+            for (int w = 0; w < kCymWindows; ++w)
+                bandPeak =
+                    std::max(bandPeak, 0.5 * (layers[i].mean.l[w][b] + layers[i].mean.r[w][b]));
+            floorOf[i][b] =
+                (pLast > 0.55 * pPrev && (pLast < 0.01 * bandPeak || pLast < 1e-4 * refTop)) ? pLast
+                                                                                             : 0.0;
+        }
+    }
     const auto heard = [&](int i, int q, int b, double top) {
         return want[i].p[q][b] >= top * 1e-6 && want[i].p[q][b] > 4.0 * floorOf[i][b] &&
                (q < 3 || want[i].p[q][b] >= std::max(midTop[i], earlyTop[i]) * 1e-5);
