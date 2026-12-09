@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-08. A concise picture of the present: what works, active
+Updated 2026-12-09. A concise picture of the present: what works, active
 limits, and open items. Keep this file short and current—history lives in git
 and detailed contracts live in `docs/specs/` and `docs/decisions/`.
 
@@ -18,10 +18,11 @@ WASAPI/ASIO/WinMM, Win32).
   embedding probes) pass on `main`.
 - `feat/drumlin-acoustic-kit` replaces Drumlin's drum machine with an acoustic
   stave kit under the same identifiers (ADR-0108, `docs/specs/drumlin.md`),
-  including a dispersive bronze-plate resonator with nonlinear heat/simmer
-  bloom across all ten cymbals (hi-hat through accent bell). Drumlin tests
-  pass in `dev` and `rtsan` after the all-cymbal plate rollout; full 6-preset
-  local CI and native macOS/Windows CI are pending listening sign-off.
+  including a procedural Weyl-sheet (overlap-add IFFT) and turbulent spectral
+  continuum cymbal engine across all ten cymbals (hi-hat through accent bell).
+  Drumlin tests pass in `dev`, `rtsan`, and `gcc` (with `sheet-check` and
+  `cuts` green across 44.1–192 kHz); full 6-preset local CI and native
+  macOS/Windows CI are pending listening sign-off.
 - Distribution packages (`package.yml`, ADR-0048/0049) build and smoke-test
   relocatable Linux tarballs (hidden static C++ runtime), macOS arm64 DMG/zip
   (ad-hoc signed), and Windows per-user NSIS/zip. Packages are unsigned.

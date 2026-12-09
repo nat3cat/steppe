@@ -58,16 +58,16 @@ noise bands, a lid, the stereo picture) and no law ties one sound to the
 next. A search (CMA-ES, in stages) over the recipe's free fields minimizes
 a score against the recordings, rendering with the plugin's own engine.
   `drumlin/fit/README.md` is the reference: its stereo multi-velocity score
-  (hit, body, level, wave, fine, crest, stereo, velocity and tone steps,
-  plus plate-cymbal measures for texture, tail, attack, wash and flutter),
-  taken against all of a layer's round-robin takes rather than one, and above
-  all the **ring** penalty, which catches the thin whistling tones a pure mode
-  on a noisy partial makes and every other part misses. The penalty is
-  set-referenced (and rank-referenced by third of an octave for plated
-  cymbals): a render's spectral peaks (up to 8192 points, over four spans of
-  the ring) are judged against the recorded set, so a real partial costs
-  nothing and an invented one does. Give every fit a ring weight and listen to
-  it.
+  (hit, body, level, wave, fine, crest, stereo, velocity and tone steps) for
+  drums, direct closed-loop 28-band Weyl-sheet + turbulent continuum fitting
+  (`fit-cymbals`) for cymbals, taken against all of a layer's round-robin
+  takes rather than one, and above all the **ring** penalty, which catches
+  the thin whistling tones a pure mode on a noisy partial makes and every
+  other part misses. The penalty is set-referenced (and rank-referenced by
+  third of an octave for dense cymbal sustains): a render's spectral peaks
+  (up to 8192 points, over four spans of the ring) are judged against the
+  recorded set, so a real partial costs nothing and an invented one does.
+  Give every fit a ring weight and listen to it.
 
 Use 2.1 when one mechanism plays many pitches; use 2.2 when each sound is
 its own. A hybrid (a fitted physical engine whose few global constants are
@@ -107,7 +107,7 @@ fastest of 5), worst block in ms:
 | Rowan | 0.352 | 0.453 | 0.320 | 0.858 | 0.430 | 0.178 |
 | Larch | 0.272 | 0.404 | 0.323 | 0.598 | 0.542 | 0.594 |
 | Spruce | 0.289 | 0.432 | 0.284 | 0.538 | 0.513 | 0.638 |
-| Drumlin | 0.244 | 0.253 | 0.303 | 0.497 | 0.414 | 0.587 |
+| Drumlin | 0.369 | 0.368 | 0.410 | 0.745 | 0.582 | 0.517 |
 
 (Rowan's `pedal16`, sixteen notes on four strings, is not a bass's
 playing; its budget is the chord's. Drumlin's scenarios are the same keys,

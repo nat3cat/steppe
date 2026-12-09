@@ -32,58 +32,27 @@ The script's opening comment and `docs/specs/drumlin.md` describe the engine.
 What the fit sets, per piece (`m<object>`) and per stroke (`r<recipe>`, with
 up to four dynamic layers `l<n>`):
 
-- **modes**: up to 64 decaying partials (14 for drums, 22 to 64 for cymbals),
-  each with a frequency, a ring time, a phase, how much of it is common to
-  both channels (`side`), how far its pitch glides and how much stronger it
-  starts (`early`). They carry everything below about 1 kHz: a drum's body,
-  a cymbal's low cluster. A piece with a plate also has its strongest early
-  and late partials above that as modes, each pair of a doublet as two modes
-  at their measured frequencies, and each with a `turn`: how far round the
-  right channel hears it ahead of the left, in radians. Two microphones apart
-  hear a partial at two points of its turn, the same in every recording of
-  the piece (the cross spectrum at a ride's partials agrees to 0.9 and more
-  over all its strokes); with every partial in step the pair is mono where
-  the recordings are wide.
-- **bands**: up to 22 bands of noise, each with its own noise per channel,
-  a centre, a width, and two decaying parts (`fastMs`, `slowMs`). They carry
-  everything above the modes. A two-pole band cannot follow a steep edge, so
-  a piece's lowest band sits above its modal range and a high-pass (`hp`)
-  keeps the noise out of it. At the top a four-pole low-pass, the **lid**
-  (`lidHz`, `lidMs`), is wide open at each stroke and closes after it to
-  where the sustain's spectrum ends: without it the top bands' skirts hold
-  the highest octave 15 to 20 dB too loud in every tail.
-- **plate** (the metals, when `plateMs` is not 0): eight delay lines a few
-  milliseconds long that feed each other through a matrix that loses
-  nothing and sends no line into itself, each with an allpass for the fraction of its length, an allpass
-  that holds its low partials back, a nested allpass and its losses. What
-  goes in rings as some hundreds of partials that are harmonics of nothing,
-  as a cymbal's do; noise through a band has no partials at all. `plateMs`
-  is the mean line (the partials' density), `plateStiff` the dispersion,
-  `plateLowMs`, `plateMidMs`, `plateHighMs` and `plateAirMs` the ring below
-  700 Hz, above it, at 8 kHz and at 12 kHz, `plateUneven` how far the lines'
-  losses differ (a ring that dies in two stages), `plateDriveMs` how long a
-  stroke's noise goes in, `plateIldLow`, `plateIldHigh` and `plateCommon`
-  its two channels, `plateWander` and `plateWanderHz` a slow turning of the
-  lines into each other. A layer gives it the stroke's contact (`strike`),
-  where the stroke lands (`place`: which lines take it), each band's drive
-  (`ring<band>`) and the drive's swell (`bloomRing<part>`). Its losses
-  follow the piece's decay and the hand's choke; nothing in it gains.
-  Struck hard, bronze's partials feed each other, and three more numbers of
-  a layer say how hard that stroke was (the recordings are each at their
-  own level, so the signal does not): `heat`, in dB, is how far pairs of
-  lines are turned into each other by the product of two other lines'
-  sound over the lines' power (energy moving between partials at the rates
-  they beat at; a turn for any angle, so nothing is gained), `simmer` the
-  level at which the plate goes on taking the bands' noise, swelling over
-  `simmerMs` and falling with the heat: a crash's bloom, which comes after
-  the stroke. The piece's `plateHeatMs` is how long the heat lasts,
-  `plateHeatHz` how fast a turn can follow the lines and `plateSimmerTilt`
-  the simmer's tilt in dB an octave.
-- **tip** (when `tipHz` is not 0): the stick's tip on the metal, a few
-  milliseconds (`tipMs`) of noise through one wide band (`tipHz`, `tipQ`)
-  straight to the output at each layer's `tip` dB: the "tah" at the front
-  of a ride's stroke, which the plate's own drive, a few milliseconds
-  round its lines, comes too late and too high for.
+- **modes**: up to 64 decaying partials (14 for drums and cowbell, 12 to 48
+  for cymbals), each with a frequency, a ring time, a phase, how much of it
+  is common to both channels (`side`), how far its pitch glides and how much
+  stronger it starts (`early`). On drums they carry the shell and head; on
+  cymbals they carry the low body modes (and dedicated bell/ping partials up
+  to 5.5 kHz on rides and 10 kHz on the accent bell), each with a stereo
+  phase offset (`turn`) measured from the overhead cross-spectrum.
+- **bands**: up to 28 bands (22 on drums/cowbell, 28 logarithmic bands on
+  cymbals), each a two-pole resonator over white noise (`fastMs`, `slowMs`).
+  On drums they carry everything above the modes, bounded by a high-pass
+  (`hp`) and a four-pole Butterworth **lid** (`lidHz`, `lidMs`). On cymbals
+  they carry the zero-latency fast attack bridge while the IFFT sheet rises.
+- **Weyl sheet & turbulent continuum** (all ten cymbals, when `sheetModes`
+  is not 0): up to 1,400 procedural, un-kicked damped partials distributed
+  with constant modal density (`sheetModes`, `sheetSigmaDb`, `sheetQSpread`,
+  `sheetSeed`) paired with a turbulent spectral continuum (`turb`, `turbMs`),
+  synthesized via 512-point overlap-add IFFT (`supple::script::Stft`) with
+  per-band decay (`slowMs`, `turbMs`), stereo ILD (`bandIld`) and physical
+  bloom (`bloomMs`, `beta`, 4–140 ms). On the hi-hat, `hatSlow`, `hatTurb`,
+  `hatFast` and `hatModeMs` interpolate damping smoothly across all nine
+  pedal steps.
 - **parts**: the bands in three ranges (below 300 Hz, to 3 kHz, above), each
   with a level difference between the channels for the fast and slow parts,
   how much of its noise the channels share (`common`), a choke rate and a
@@ -136,17 +105,17 @@ silent and stays so under `near`.
 ## Verbs
 
 ```
+drumlin-fit fit-cymbals <oh_dir> [--rounds N] [--threads T]   fit all 10 cymbals & emit code
+drumlin-fit sheet-check [--seconds S]      IFFT null test & 44.1–192 kHz passivity check
 drumlin-fit seed <spec> [--rounds N] [--moderounds N] [--parts 012] [--taus 0|1]
                         [--modes 0|1] [--blooms 0|1] [--step X] [--threads T]
-drumlin-fit plate <spec> [--rounds N]
 drumlin-fit fit <spec> [--evals N] [--seed S] [--sigma X] [--threads T]
 drumlin-fit score <spec>           the kit as the spec leaves it, scored
 drumlin-fit render <spec> <dir>    its renders, as WAVs
 drumlin-fit listen <spec> <dir>    a recording, then the render, twice over
 drumlin-fit floor <spec>           each recording scored against the next
 drumlin-fit judge <spec> <dir>     other renders (r<recipe>_l<layer>.wav) scored as its own
-drumlin-fit passive <spec> [--seconds S]   the plate's passivity, checked
-drumlin-fit cuts <spec> [--seconds S]      a tick cut in two plays the same, checked
+drumlin-fit cuts [<spec>] [--seconds S]    a tick cut in two plays the same, checked
 drumlin-fit emit <spec>            the kit as the script's code
 drumlin-fit bench <spec> [--rate Hz] [--block frames] [--seconds S]
 ```
@@ -344,70 +313,31 @@ numbers. Fit in stages, each with few free numbers and many evaluations.
     again and `score` the targets with no `load` at all, so that what is
     scored is what the script holds.
 
-## A piece with a plate
+## Cymbal fitting (`fit-cymbals`)
 
-A ride's bow is a ping and then partials, nothing else; fitted with bands
-alone it is noise with the ride's levels. The order that works for it:
+All ten cymbals (40 dynamic layers across hi-hat, rides, crashes, chinas,
+splash and accent bell) are fitted directly from the overhead WAV directory
+with `drumlin-fit fit-cymbals <oh_dir> --rounds 6 --threads 8`:
 
-1. Modes from the recordings: the strongest partials of each stroke of the
-   piece (some forty; step 7 adds the high ones), each at its measured
-   frequency and ring, doublets as two. `side` never negative (the partial
-   would cancel in mono) and `early` 0 (the stroke's extra damping is for a
-   drum's modes). Each
-   partial's `turn` and `side` from the recordings: the phase and the level
-   between the channels of the cross spectrum at the partial, summed over
-   every recording of the piece, the turn kept within 2.2 radians so the
-   mono sum loses 7 dB at most. They are measured, not searched: the stereo
-   score is by wide bands and cannot place forty phases.
-2. The bands afresh: the fast part a ping (60 ms at most), the slow part at
-   the measured ring of its third of an octave.
-3. `seed --parts 9 --taus 0 --blooms 0` with the slow noise silent: the
-   modes' amounts alone. A mode whose partial a layer does not have is
-   seeded from its slot's noise; put it back to the layer's median.
-4. `plate`, then the modes and the plate once more.
-5. The contact short and held: no longer than 1000 / (the top partial's Hz)
-   ms, so every partial sits in the pulse's main lobe. The pulse has nulls
-   past 2 / its length; a partial seeded through one gets an amount 30 to
-   60 dB too large, which clicks at the stroke and comes loose the moment
-   the pulse's length changes (Stick, another rate). `score` and `fit`
-   print a `NULL` line for every partial more than 12 dB down the pulse.
-6. `window 0.010 7.0`, `ring rank`, `texture 1`, `tail 1`, the fine part at
-   half weight (it is by bins). Search the plate's numbers, the bands' times
-   and every layer's drive and slow noise together; then each layer's
-   amounts alone; then both once more in a narrower range.
-7. The high partials. The strongest partials of a ride are below 4 kHz, and
-   the first forty modes go to them; but between 3.4 and 10 kHz a ride's
-   first second and a half is still partials, a few in each third of an
-   octave standing 30 dB over the rest, and noise or the plate alone is
-   smooth there (the texture's largest part). Take the strongest that
-   stand 12 dB over their neighbourhood in most takes, five a third of an
-   octave at most, up to the 64 modes a piece may have; each at its
-   measured frequency, ring, turn and side, its amounts from a render with
-   them at -10 dB against the recordings' level at the partial. Shorten
-   the contact for the new top partial (step 5) and move the old amounts
-   by what the pulse's spectrum changed. Then each layer's amounts again,
-   the new modes free by 12 dB and the noise and the plate's drive free to
-   come down 14 dB under them.
-8. The stroke's hardness last, with `attack 2`, `wash 1` and `flutter
-   0.5` as well: the tip, the heat's time and rate, and each layer's `tip`,
-   `heat`, `simmer` and `simmerMs` with the plate's numbers; then each
-   layer's alone. Start the heat low (-14 dB for the hardest strokes, -30
-   for the rest) and the simmer lower (-45 and -60): a heat near 0 dB
-   drains the top and flattens the partials, and a simmer above -20 dB is a
-   noise generator. `passive` after any change to the plate: with its
-   losses taken out, what the plate holds must stay what it was to
-   rounding (16 strokes at full velocity, the heat pinned at its most, at
-   44.1 to 192 kHz), and with them it must only fall. `cuts` as well: the
-   same strokes with every control tick cut at an odd frame must come out
-   the same sample for sample.
-9. The first milliseconds alone, every layer of the piece together: a
-   window of half a second, `attack 4`, `wash 0.5`, and only the tip's band
-   and time, the bands' fast times and each layer's `tip` and fast amounts
-   free. The long window cannot place a stick's first millisecond (the
-   rise came out 2 ms late on one ride); this pass can, and gives up a
-   little of the long score for it. Score the long window afterwards and
-   keep the earlier numbers for any layer that lost more there than its
-   attack gained (both rides' bell layers did).
+1. **Body & bell modes:** peaks are picked per piece with tailored ceilings
+   (10 kHz / 48 modes on Accent Bell; 24 body + 24 bell modes to 5.5 kHz on
+   Rides 1 and 2; 24 modes to 2.4 kHz on Hi-Hat; 12–14 low body modes below
+   900–950 Hz on Crashes, Chinas and Splash so upper shimmer blooms purely in
+   the Weyl sheet), with cross-spectral stereo turns and discrete raised-cosine
+   contact-pulse compensation.
+2. **28-band sheet/continuum decomposition:** each band splits its residual
+   energy into Weyl-sheet sustain (`slow`, `slowMs`), turbulent continuum
+   (`turb`, `turbMs`), fast attack bridge (`fast`, `fastMs`) and physical
+   bloom (`bloomMs` capped to 4–140 ms only where the band genuinely rises).
+   Multi-articulation pieces (Rides 1 and 2) assign per-band decay ownership
+   to whichever non-bell articulation excites that band cleanly; the hi-hat
+   enforces monotonic physical step caps (95–2200 ms) from closed to open.
+3. **Closed-loop refinement:** six rounds render every layer through the
+   real C++ engine, adjusting `slow`, `turb`, `fast`, `mode` (on bells) and
+   decays across early (0–25 ms), mid (30–160 ms) and late (0.2–1.5 s) spans.
+4. **Verification:** splice the emitted code between the marker lines, then
+   run `drumlin-fit sheet-check` (IFFT null test and 44.1–192 kHz passivity)
+   and `drumlin-fit cuts` (sample-for-sample block-split invariance).
 
 ## What a later pass has to hold
 

@@ -22,13 +22,17 @@
 //   drumlin-fit listen <spec> <dir>    a recording, then the render, twice over, as WAVs
 //   drumlin-fit floor <spec>           each recording scored against the next
 //   drumlin-fit judge <spec> <dir>     other renders (r<recipe>_l<layer>.wav) scored as its own
-//   drumlin-fit passive <spec> [--seconds S]
-//                                      the plate's passivity, checked
-//   drumlin-fit cuts <spec> [--seconds S]
+//   drumlin-fit sheet-check [<spec>]   the cymbals' sheets checked: one partial's null
+//                                      against its sine, every cymbal's passivity and rest
+//   drumlin-fit cuts [<spec>] [--seconds S]
 //                                      a tick cut in two plays the same, checked
 //   drumlin-fit emit <spec>            the kit as the script's code
 //   drumlin-fit bench <spec> [--rate Hz] [--block frames] [--seconds S]
 //                                      what the engine costs, a block at a time
+//   drumlin-fit fit-cymbals <oh dir> [--rounds N]
+//                                      every cymbal's sheet, noise and modes fitted to
+//                                      the overhead recordings, closed loop; prints the
+//                                      fitted block
 //
 // The recordings never leave the machine they are on: nothing here copies
 // them anywhere but into memory, and the kit's numbers are all that is kept.
@@ -175,36 +179,13 @@ Field fieldOf(E::Kit& k, const std::string& name) {
             if (f == "shimmerHz") return {&m.shimmerHz, nullptr};
             if (f == "chokeMs") return {&m.chokeMs, nullptr};
             if (f == "grab") return {&m.grab, nullptr};
-            if (f == "plateMs") return {&m.plateMs, nullptr};
-            if (f == "plateStiff") return {&m.plateStiff, nullptr};
-            if (f == "plateLowMs") return {&m.plateLowMs, nullptr};
-            if (f == "plateMidMs") return {&m.plateMidMs, nullptr};
-            if (f == "plateHighMs") return {&m.plateHighMs, nullptr};
-            if (f == "plateAirMs") return {&m.plateAirMs, nullptr};
-            if (f == "plateUneven") return {&m.plateUneven, nullptr};
-            if (f == "plateDriveMs") return {&m.plateDriveMs, nullptr};
-            if (f == "plateIldLow") return {&m.plateIldLow, nullptr};
-            if (f == "plateIldHigh") return {&m.plateIldHigh, nullptr};
-            if (f == "plateCommon") return {&m.plateCommon, nullptr};
-            if (f == "plateWander") return {&m.plateWander, nullptr};
-            if (f == "plateWanderHz") return {&m.plateWanderHz, nullptr};
-            if (f == "plateHeatMs") return {&m.plateHeatMs, nullptr};
-            if (f == "plateHeatHz") return {&m.plateHeatHz, nullptr};
-            if (f == "plateSimmerTilt") return {&m.plateSimmerTilt, nullptr};
             if (f == "tipHz") return {&m.tipHz, nullptr};
             if (f == "tipQ") return {&m.tipQ, nullptr};
             if (f == "tipMs") return {&m.tipMs, nullptr};
-            if (f == "modeLiveDb") return {&m.modeLiveDb, nullptr};
-            if (f == "modeVaryDb") return {&m.modeVaryDb, nullptr};
-            if (f == "cloudShare") return {&m.cloudShare, nullptr};
-            if (f == "cloudMinHz") return {&m.cloudMinHz, nullptr};
-            if (f == "cloudMaxHz") return {&m.cloudMaxHz, nullptr};
-            if (f == "cloudDensLow") return {&m.cloudDensLow, nullptr};
-            if (f == "cloudDensHigh") return {&m.cloudDensHigh, nullptr};
-            if (f == "cloudBwHz") return {&m.cloudBwHz, nullptr};
-            if (f == "cloudGainDb") return {&m.cloudGainDb, nullptr};
-            if (f == "cloudPanDb") return {&m.cloudPanDb, nullptr};
-            if (f == "cloudCoh") return {&m.cloudCoh, nullptr};
+            if (f == "sheetModes") return {nullptr, &m.sheetModes};
+            if (f == "sheetSigmaDb") return {&m.sheetSigmaDb, nullptr};
+            if (f == "sheetQSpread") return {&m.sheetQSpread, nullptr};
+            if (f == "sheetSeed") return {nullptr, &m.sheetSeed};
             if ((b = indexed(f, "ildFast")) >= 0 && b < E::kParts) return {&m.ildFast[b], nullptr};
             if ((b = indexed(f, "ildSlow")) >= 0 && b < E::kParts) return {&m.ildSlow[b], nullptr};
             if ((b = indexed(f, "common")) >= 0 && b < E::kParts) return {&m.common[b], nullptr};
@@ -221,7 +202,6 @@ Field fieldOf(E::Kit& k, const std::string& name) {
             if (g == "glide") return {&m.glide[b], nullptr};
             if (g == "early") return {&m.early[b], nullptr};
             if (g == "turn") return {&m.turn[b], nullptr};
-            if (g == "beat") return {&m.beat[b], nullptr};
         }
         if ((b = indexed(f, "band")) >= 0 && b < E::kBands) {
             if (g == "hz") return {&m.bandHz[b], nullptr};
@@ -229,6 +209,8 @@ Field fieldOf(E::Kit& k, const std::string& name) {
             if (g == "fastMs") return {&m.fastMs[b], nullptr};
             if (g == "slowMs") return {&m.slowMs[b], nullptr};
             if (g == "part") return {nullptr, &m.part[b]};
+            if (g == "turbMs") return {&m.turbMs[b], nullptr};
+            if (g == "ild") return {&m.bandIld[b], nullptr};
         }
         return {};
     }
@@ -256,14 +238,10 @@ Field fieldOf(E::Kit& k, const std::string& name) {
         if (g == "dampMs") return {&l.dampMs, nullptr};
         if (g == "thump") return {&l.thump, nullptr};
         if (g == "thumpMs") return {&l.thumpMs, nullptr};
-        if (g == "strike") return {&l.strike, nullptr};
-        if (g == "place") return {&l.place, nullptr};
-        if (g == "heat") return {&l.heat, nullptr};
-        if (g == "simmer") return {&l.simmer, nullptr};
-        if (g == "simmerMs") return {&l.simmerMs, nullptr};
         if (g == "tip") return {&l.tip, nullptr};
-        if ((c = indexed(g, "bloomRing")) >= 0 && c < E::kParts) return {&l.bloomRing[c], nullptr};
-        if ((c = indexed(g, "ring")) >= 0 && c < E::kBands) return {&l.ring[c], nullptr};
+        if ((c = indexed(g, "turb")) >= 0 && c < E::kBands) return {&l.turb[c], nullptr};
+        if ((c = indexed(g, "bloomMs")) >= 0 && c < E::kBands) return {&l.bloomMs[c], nullptr};
+        if ((c = indexed(g, "beta")) >= 0 && c < E::kBands) return {&l.beta[c], nullptr};
         if ((c = indexed(g, "bloomFast")) >= 0 && c < E::kParts) return {&l.bloomFast[c], nullptr};
         if ((c = indexed(g, "bloomSlow")) >= 0 && c < E::kParts) return {&l.bloomSlow[c], nullptr};
         if ((c = indexed(g, "mode")) >= 0 && c < E::kModes) return {&l.mode[c], nullptr};
@@ -278,12 +256,12 @@ Field fieldOf(E::Kit& k, const std::string& name) {
             return {&k.hatFast[a * E::kBands + b], nullptr};
         if ((a = indexed(p[1], "slow")) >= 0 && a < E::kSteps)
             return {&k.hatSlow[a * E::kBands + b], nullptr};
+        if ((a = indexed(p[1], "turb")) >= 0 && a < E::kSteps)
+            return {&k.hatTurb[a * E::kBands + b], nullptr};
         return {};
     }
     if (p[0] == "hat" && p.size() == 2 && (a = indexed(p[1], "modeMs")) >= 0 && a < E::kSteps)
         return {&k.hatModeMs[a], nullptr};
-    if (p[0] == "hat" && p.size() == 2 && (a = indexed(p[1], "plateMs")) >= 0 && a < E::kSteps)
-        return {&k.hatPlateMs[a], nullptr};
     if (p[0] == "room" && p.size() == 2) {
         if (p[1] == "low") return {&k.roomLow, nullptr};
         if (p[1] == "high") return {&k.roomHigh, nullptr};
@@ -353,33 +331,30 @@ void modelNames(const E::Kit& k, int o, std::vector<std::string>& out) {
     for (int g = 0; g < E::kParts; ++g)
         for (const char* f : {"ildFast", "ildSlow", "common", "choke"})
             out.push_back(pre + numbered(f, g));
-    if (E::plateOf(o) >= 0)
+    const bool sheet = E::sheetOf(o) >= 0;
+    if (sheet)
         for (const char* f :
-             {"plateMs",         "plateStiff",  "plateLowMs",    "plateMidMs",  "plateHighMs",
-              "plateAirMs",      "plateUneven", "plateDriveMs",  "plateIldLow", "plateIldHigh",
-              "plateCommon",     "plateWander", "plateWanderHz", "plateHeatMs", "plateHeatHz",
-              "plateSimmerTilt", "tipHz",       "tipQ",          "tipMs",       "modeLiveDb",
-              "modeVaryDb",      "cloudShare",  "cloudMinHz",    "cloudMaxHz",  "cloudDensLow",
-              "cloudDensHigh",   "cloudBwHz",   "cloudGainDb",   "cloudPanDb",  "cloudCoh"})
+             {"tipHz", "tipQ", "tipMs", "sheetModes", "sheetSigmaDb", "sheetQSpread", "sheetSeed"})
             out.push_back(pre + f);
     for (int j = 0; j < m.modes; ++j)
         for (const char* f : {"hz", "ms", "phase", "wire", "side", "glide", "early"})
             out.push_back(pre + numbered("mode", j, ".") + f);
-    if (E::plateOf(o) >= 0)
-        for (int j = 0; j < m.modes; ++j) {
-            out.push_back(pre + numbered("mode", j, ".") + "turn");
-            out.push_back(pre + numbered("mode", j, ".") + "beat");
-        }
+    if (sheet)
+        for (int j = 0; j < m.modes; ++j) out.push_back(pre + numbered("mode", j, ".") + "turn");
     for (int b = 0; b < m.bands; ++b)
         for (const char* f : {"part", "hz", "q", "fastMs", "slowMs"})
             out.push_back(pre + numbered("band", b, ".") + f);
+    if (sheet)
+        for (int b = 0; b < E::kBands; ++b)
+            for (const char* f : {"turbMs", "ild"})
+                out.push_back(pre + numbered("band", b, ".") + f);
     if (o == E::kHat) {
         for (int s = 0; s < E::kSteps; ++s) {
             out.push_back(numbered("hat.modeMs", s));
-            out.push_back(numbered("hat.plateMs", s));
             for (int b = 0; b < m.bands; ++b) {
                 out.push_back(numbered("hat.fast", s, ".") + std::to_string(b));
                 out.push_back(numbered("hat.slow", s, ".") + std::to_string(b));
+                out.push_back(numbered("hat.turb", s, ".") + std::to_string(b));
             }
         }
     }
@@ -404,15 +379,13 @@ void recipeNames(const E::Kit& k, int i, std::vector<std::string>& out) {
             out.push_back(lp + numbered("fast", b));
             out.push_back(lp + numbered("slow", b));
         }
-        if (E::plateOf(r.object) >= 0) {
-            out.push_back(lp + "strike");
-            out.push_back(lp + "place");
-            out.push_back(lp + "heat");
-            out.push_back(lp + "simmer");
-            out.push_back(lp + "simmerMs");
+        if (E::sheetOf(r.object) >= 0) {
             out.push_back(lp + "tip");
-            for (int g = 0; g < E::kParts; ++g) out.push_back(lp + numbered("bloomRing", g));
-            for (int b = 0; b < m.bands; ++b) out.push_back(lp + numbered("ring", b));
+            for (int b = 0; b < m.bands; ++b) {
+                out.push_back(lp + numbered("turb", b));
+                out.push_back(lp + numbered("bloomMs", b));
+                out.push_back(lp + numbered("beta", b));
+            }
         }
     }
 }
@@ -723,8 +696,8 @@ struct Context {
         instance.maxBlockSize = 4096;
         D::CurrentScope scope(&instance);
         E::sizeRoom(room, kRate);
-        // Every plate at its longest, as a fit moves their lengths.
-        E::sizePlates(*engine, *std::make_unique<E::Kit>(), kRate, true);
+        // Every sheet at its largest, as a fit moves its partials' count.
+        E::sizeSheets(*engine, *std::make_unique<E::Kit>(), kRate, true);
     }
 };
 
@@ -746,7 +719,7 @@ Sound render(Context& c, E::Kit& kit, int recipe, int layer, double open, int fr
     if (mute) {
         // Without the listed bands, or with `only` them: no others and no modes.
         for (int b = 0; b < E::kBands; ++b)
-            if (((*mute)[b] != 0) != only) l.fast[b] = l.slow[b] = -120.0;
+            if (((*mute)[b] != 0) != only) l.fast[b] = l.slow[b] = l.turb[b] = -120.0;
         if (only) l.mode.fill(-120.0);
     }
     E::Controls ctl;
@@ -777,6 +750,7 @@ Sound render(Context& c, E::Kit& kit, int recipe, int layer, double open, int fr
                 dry[i].r += e.out[i].r;
             }
         }
+        for (int s = 0; s < E::kSheetBuses; ++s) E::renderSheetBus(e, s, dry, 0, n);
         S::Array<E::Frame, E::kMaxTick> wet = dry;
         E::runRoom(c.room, wet, n);
         for (int i = 0; i < n; ++i) {
@@ -2349,142 +2323,6 @@ void seed(Spec& spec, const Problem& p, const SeedOptions& opt) {
     }
 }
 
-// --- the plate's seeding ------------------------------------------------------------------------
-//
-// Before the search, what each band gives a plate's piece from 0.3 s after
-// the stroke is shared between its drive into the plate and its slow noise
-// by how the recordings sound there: a third of an octave whose partials
-// stand apart (its prominences spread 8 dB or more) is the plate's, one
-// that is smooth (3 dB or less) is noise. Then both are moved, a few rounds,
-// until the render's level in the band is the recordings' mean. A band's
-// fast noise that lasts (100 ms or more) is slow noise here. A band the
-// recordings hold 45 dB under their loudest is their floor, and left as it
-// is; no amount moves more than 45 dB.
-
-// The mean power of mono x from `from` to `to` in each of the bins' ranges.
-std::vector<double> rangePower(const std::vector<double>& x, int from, int to,
-                               const std::vector<int>& lo, const std::vector<int>& hi) {
-    const int n = 4096;
-    std::vector<double> out(lo.size(), 0.0), buf(n);
-    Spectrum spec;
-    int frames = 0;
-    for (int start = from; start + n <= to; start += n / 4) {
-        for (int i = 0; i < n; ++i)
-            buf[i] = at(x, start + i) * (0.5 - 0.5 * std::cos(2.0 * kPi * (i + 0.5) / n));
-        fft(buf, spec);
-        for (size_t s = 0; s < lo.size(); ++s)
-            for (int j = lo[s]; j < hi[s]; ++j) out[s] += std::norm(spec[j]);
-        ++frames;
-    }
-    for (double& v : out) v /= std::max(1, frames);
-    return out;
-}
-
-void seedPlate(Spec& spec, const Problem& p, Context& c, int rounds) {
-    E::Kit& kit = spec.kit;
-    const int from = static_cast<int>(0.3 * kRate), to = static_cast<int>(3.0 * kRate);
-    for (size_t i = 0; i < spec.targets.size(); ++i) {
-        const Target& t = spec.targets[i];
-        const Set& set = p.sets[i];
-        const int o = kit.recipe[t.recipe].object;
-        const E::Model& m = kit.model[o];
-        E::Layer& l = kit.recipe[t.recipe].layer[t.layer];
-        if (E::plateOf(o) < 0 || m.plateMs <= 0.0) {
-            std::fprintf(stderr, "plate: r%d's piece has no plate (set its plateMs)\n", t.recipe);
-            std::exit(1);
-        }
-        // Each band's third of an octave, in the level's bins and the texture's.
-        std::vector<int> lo(m.bands), hi(m.bands);
-        for (int b = 0; b < m.bands; ++b) {
-            lo[b] = std::max(1, static_cast<int>(m.bandHz[b] / 1.1225 * 4096 / kRate));
-            hi[b] = std::min(
-                2048, std::max(lo[b] + 1, static_cast<int>(m.bandHz[b] * 1.1225 * 4096 / kRate)));
-        }
-        std::vector<double> want(m.bands, 0.0), spread(m.bands, 0.0);
-        const Span* span = nullptr;
-        for (const Span& sp : set.spans)
-            if (sp.textured && !span) span = &sp;
-        for (const Reference& r : set.refs) {
-            const int end = std::min(static_cast<int>(r.mono.size()), r.at + to);
-            const auto power = rangePower(r.mono, r.at + from, end, lo, hi);
-            for (int b = 0; b < m.bands; ++b) want[b] += power[b] / set.refs.size();
-            if (!span) continue;
-            const int s0 = r.at + span->from;
-            const auto prom =
-                prominence(fineSpectrum(r.mono, s0, s0 + span->length, span->points), span->points);
-            const int low = fineLow(span->points), n = static_cast<int>(prom.size());
-            for (int b = 0; b < m.bands; ++b) {
-                const double binHz = kRate / span->points;
-                const int a =
-                    std::clamp(static_cast<int>(m.bandHz[b] / 1.1225 / binHz) - low, 0, n);
-                const int z =
-                    std::clamp(static_cast<int>(m.bandHz[b] * 1.1225 / binHz) - low, a, n);
-                double sum = 0.0, sq = 0.0;
-                for (int k = a; k < z; ++k) {
-                    sum += prom[k];
-                    sq += prom[k] * prom[k];
-                }
-                const int count = std::max(1, z - a);
-                spread[b] += std::sqrt(std::max(sq / count - (sum / count) * (sum / count), 0.0)) /
-                             set.refs.size();
-            }
-        }
-        std::vector<char> lasts(m.bands, 0);
-        const double heard = *std::max_element(want.begin(), want.end()) * 3.2e-5;
-        std::vector<double> moved(m.bands, 0.0);
-        for (int b = 0; b < m.bands; ++b) {
-            if (want[b] < heard) continue;
-            // What the band has to share: its noise that lasts as it stands,
-            // or its drive if that is all it has.
-            lasts[b] = m.fastMs[b] >= 100.0 && l.fast[b] >= kSilent;
-            double base = std::max(l.slow[b], lasts[b] ? l.fast[b] : -120.0);
-            if (base < kSilent) base = l.ring[b] - 20.0;
-            if (base < kSilent) continue;
-            const double share = span ? std::clamp((spread[b] - 3.0) / 5.0, 0.0, 1.0) : 1.0;
-            const double less = share < 0.95 ? 10.0 * std::log10(1.0 - share) : -240.0;
-            l.ring[b] = share > 0.05 ? base + 20.0 + 10.0 * std::log10(share) : -120.0;
-            if (l.slow[b] >= kSilent) l.slow[b] = std::max(l.slow[b] + less, -120.0);
-            if (lasts[b]) l.fast[b] = std::max(l.fast[b] + less, -120.0);
-            if (l.slow[b] < kSilent) l.slow[b] = -120.0;
-            if (l.fast[b] < kSilent) l.fast[b] = -120.0;
-        }
-        for (int round = 0; round < rounds; ++round) {
-            const Sound y = render(c, kit, t.recipe, t.layer, t.open, set.length);
-            const auto mono = monoOf(y);
-            const int hit = hitAt(mono);
-            const auto have = rangePower(mono, hit + from,
-                                         std::min(static_cast<int>(mono.size()), hit + to), lo, hi);
-            double worst = 0.0;
-            for (int b = 0; b < m.bands; ++b) {
-                const bool fast = lasts[b] && l.fast[b] >= kSilent;
-                if (want[b] < heard) continue;
-                if (l.ring[b] < kSilent && l.slow[b] < kSilent && !fast) continue;
-                double off = std::clamp(10.0 * std::log10((want[b] + 1e-30) / (have[b] + 1e-30)),
-                                        -15.0, 15.0);
-                worst = std::max(worst, std::abs(off));
-                off = std::clamp(moved[b] + 0.8 * off, -45.0, 45.0) - moved[b];
-                moved[b] += off;
-                off /= 0.8;
-                if (l.ring[b] >= kSilent)
-                    l.ring[b] = std::clamp(l.ring[b] + 0.8 * off, -110.0, 60.0);
-                if (l.slow[b] >= kSilent)
-                    l.slow[b] = std::clamp(l.slow[b] + 0.8 * off, -110.0, 60.0);
-                if (fast) l.fast[b] = std::clamp(l.fast[b] + 0.8 * off, -110.0, 60.0);
-            }
-            std::fprintf(stderr, "plate: r%d l%d round %d, the worst band %.1f dB off\n", t.recipe,
-                         t.layer, round, worst);
-            if (round + 1 == rounds)
-                for (int b = 0; b < m.bands; ++b)
-                    std::fprintf(stderr,
-                                 "plate:   band %d %.0f Hz spread %.1f dB, level %.1f dB off, "
-                                 "ring %.1f slow %.1f fast %.1f\n",
-                                 b, m.bandHz[b], spread[b],
-                                 10.0 * std::log10((want[b] + 1e-30) / (have[b] + 1e-30)),
-                                 l.ring[b], l.slow[b], l.fast[b]);
-        }
-    }
-}
-
 // --- CMA-ES --------------------------------------------------------------------------------------
 
 // Eigen decomposition of a symmetric matrix (Jacobi rotations): a = v diag(d) v'.
@@ -2699,30 +2537,9 @@ void emit(const E::Kit& k) {
             std::printf("    setPart(m, %d, %s, %s, %s, %s);\n", g, num(m.ildFast[g]).c_str(),
                         num(m.ildSlow[g]).c_str(), num(m.common[g]).c_str(),
                         num(m.choke[g]).c_str());
-        if (m.plateMs > 0.0) {
-            std::printf("    setPlate(m, %s, %s, %s, %s, %s, %s, %s, %s);\n",
-                        num(m.plateMs).c_str(), num(m.plateStiff).c_str(),
-                        num(m.plateLowMs).c_str(), num(m.plateMidMs).c_str(),
-                        num(m.plateHighMs).c_str(), num(m.plateAirMs).c_str(),
-                        num(m.plateUneven).c_str(), num(m.plateDriveMs).c_str());
-            std::printf("    setPlateStage(m, %s, %s, %s, %s, %s);\n", num(m.plateIldLow).c_str(),
-                        num(m.plateIldHigh).c_str(), num(m.plateCommon).c_str(),
-                        num(m.plateWander).c_str(), num(m.plateWanderHz).c_str());
-            std::printf("    setPlateHeat(m, %s, %s, %s);\n", num(m.plateHeatMs).c_str(),
-                        num(m.plateHeatHz).c_str(), num(m.plateSimmerTilt).c_str());
-        }
         if (m.tipHz > 0.0)
             std::printf("    setTip(m, %s, %s, %s);\n", num(m.tipHz).c_str(), num(m.tipQ).c_str(),
                         num(m.tipMs).c_str());
-        if (m.modeLiveDb > -119.0 || m.modeVaryDb > 0.0)
-            std::printf("    setModeLive(m, %s, %s);\n", num(m.modeLiveDb).c_str(),
-                        num(m.modeVaryDb).c_str());
-        if (m.cloudShare > 0.0)
-            std::printf(
-                "    setCloud(m, %s, %s, %s, %s, %s, %s, %s, %s, %s);\n", num(m.cloudShare).c_str(),
-                num(m.cloudMinHz).c_str(), num(m.cloudMaxHz).c_str(), num(m.cloudDensLow).c_str(),
-                num(m.cloudDensHigh).c_str(), num(m.cloudBwHz).c_str(), num(m.cloudGainDb).c_str(),
-                num(m.cloudPanDb).c_str(), num(m.cloudCoh).c_str());
         for (int j = 0; j < m.modes; ++j)
             std::printf("    setMode(m, %d, %s, %s, %s, %s, %s, %s, %s);\n", j,
                         num(m.hz[j]).c_str(), num(m.ms[j]).c_str(), num(m.phase[j]).c_str(),
@@ -2731,19 +2548,25 @@ void emit(const E::Kit& k) {
         for (int j = 0; j < m.modes; ++j)
             if (m.turn[j] != 0.0)
                 std::printf("    setTurn(m, %d, %s);\n", j, num(m.turn[j]).c_str());
-        for (int j = 0; j < m.modes; ++j)
-            if (m.beat[j] != 0.0)
-                std::printf("    setBeat(m, %d, %s);\n", j, num(m.beat[j]).c_str());
         for (int b = 0; b < m.bands; ++b)
             std::printf("    setBand(m, %d, %d, %s, %s, %s, %s);\n", b, m.part[b],
                         num(m.bandHz[b]).c_str(), num(m.bandQ[b]).c_str(), num(m.fastMs[b]).c_str(),
                         num(m.slowMs[b]).c_str());
+        const bool sheet = m.sheetModes > 0;
+        if (sheet) {
+            std::printf("    setSheet(m, %d, %s, %s, %d);\n", m.sheetModes,
+                        num(m.sheetSigmaDb).c_str(), num(m.sheetQSpread).c_str(), m.sheetSeed);
+            for (int b = 0; b < E::kBands; ++b)
+                std::printf("    setSheetBand(m, %d, %s, %s);\n", b, num(m.turbMs[b]).c_str(),
+                            num(m.bandIld[b]).c_str());
+        }
         if (o == E::kHat) {
             list("k.hatFast", &k.hatFast[0], E::kSteps * E::kBands, E::kSteps * E::kBands, "    ");
             list("k.hatSlow", &k.hatSlow[0], E::kSteps * E::kBands, E::kSteps * E::kBands, "    ");
+            if (sheet)
+                list("k.hatTurb", &k.hatTurb[0], E::kSteps * E::kBands, E::kSteps * E::kBands,
+                     "    ");
             list("k.hatModeMs", &k.hatModeMs[0], E::kSteps, E::kSteps, "    ");
-            if (m.plateMs > 0.0)
-                list("k.hatPlateMs", &k.hatPlateMs[0], E::kSteps, E::kSteps, "    ");
         }
         std::printf("}\n\n");
         for (int i = 0; i < E::kRecipes; ++i) {
@@ -2765,20 +2588,18 @@ void emit(const E::Kit& k) {
                 for (int g = 0; g < E::kParts; ++g)
                     std::printf("        setBloom(l, %d, %s, %s);\n", g,
                                 num(l.bloomFast[g]).c_str(), num(l.bloomSlow[g]).c_str());
-                if (m.plateMs > 0.0)
-                    std::printf("        setStrike(l, %s, %s, %s, %s, %s);\n",
-                                num(l.strike).c_str(), num(l.place).c_str(),
-                                num(l.bloomRing[0]).c_str(), num(l.bloomRing[1]).c_str(),
-                                num(l.bloomRing[2]).c_str());
-                if (l.heat > -119.0 || l.simmer > -119.0 || l.tip > -119.0)
-                    std::printf("        setHard(l, %s, %s, %s, %s);\n", num(l.heat).c_str(),
-                                num(l.simmer).c_str(), num(l.simmerMs).c_str(), num(l.tip).c_str());
+                if (l.tip > -119.0)
+                    std::printf("        setTipLevel(l, %s);\n", num(l.tip).c_str());
                 // A list is as long as the piece's modes, and no shorter than
                 // the fourteen every piece's had before the plate.
                 list("l.mode", &l.mode[0], std::max(m.modes, 14), m.modes, "        ");
                 list("l.fast", &l.fast[0], E::kBands, m.bands, "        ");
                 list("l.slow", &l.slow[0], E::kBands, m.bands, "        ");
-                if (m.plateMs > 0.0) list("l.ring", &l.ring[0], E::kBands, m.bands, "        ");
+                if (sheet) {
+                    list("l.turb", &l.turb[0], E::kBands, m.bands, "        ");
+                    list("l.bloomMs", &l.bloomMs[0], E::kBands, E::kBands, "        ");
+                    list("l.beta", &l.beta[0], E::kBands, E::kBands, "        ");
+                }
                 std::printf("    }\n");
             }
             std::printf("}\n\n");
@@ -2812,85 +2633,117 @@ void emit(const E::Kit& k) {
         "---------------------------------------------------------------------\n");
 }
 
-// What a plate holds: the squares of everything in its lines, in its nested
-// allpasses' rings (times 1 - g^2) and in its first-order allpasses' states
-// ((in - a out)^2 / (1 - a^2)), which is what each of them keeps of what
-// went in and has not come out. The losses' own states are left out: a
-// fraction of a frame's worth.
-double plateEnergy(const E::Plate& pl) {
-    double sum = 0.0;
-    for (int j = 0; j < E::kWays; ++j) {
-        const E::Way& w = pl.way.items_[j];
-        for (int i = 0; i < w.length; ++i) {
-            const double v = pl.ring.begin()[j * pl.stride + ((pl.at - i) & pl.mask)];
-            sum += v * v;
-        }
-        double nest = 0.0;
-        for (int i = 0; i < w.inner; ++i) {
-            const double v = pl.ring.begin()[(E::kWays + j) * pl.stride + ((pl.at - i) & pl.mask)];
-            nest += v * v;
-        }
-        sum += (1.0 - E::kNest * E::kNest) * nest;
-        const double a = w.partIn - w.part * w.partOut, b = w.stiffIn - w.stiff * w.stiffOut;
-        sum += a * a / (1.0 - w.part * w.part) + b * b / (1.0 - w.stiff * w.stiff);
-    }
-    return sum;
-}
-
-// The most any of a plate's lines passes of anything: its losses' gain, the
-// largest over the lines and over 4096 frequencies up to half the rate.
-double plateGain(const E::Plate& pl) {
-    double most = 0.0;
-    for (const E::Way& w : pl.way)
-        for (int i = 0; i <= 4096; ++i) {
-            const std::complex<double> z = std::polar(1.0, -3.14159265358979323846 * i / 4096.0);
-            const std::complex<double> tilt = w.tilt / (1.0 - (1.0 - w.tilt) * z);
-            const std::complex<double> air =
-                w.air * (1.0 + z) * (1.0 + z) / (1.0 + w.airA1 * z + w.airA2 * z * z);
-            const std::complex<double> low = pl.shelfStep / (1.0 - (1.0 - pl.shelfStep) * z);
-            most = std::max(most, std::abs(w.keep * (low + w.shelf * (1.0 - low)) * tilt * air));
-        }
-    return most;
-}
-
-// The plate's passivity, checked: the spec's piece struck sixteen times at
-// full velocity 25 ms apart with its heat pinned at the most there can be
-// and its wander at its widest, at five rates, three ways. With no losses
-// at all (every line's loss filters made to pass everything), what the
-// plate holds once nothing drives it must stay what it was to rounding,
-// tick after tick for `seconds`: the matrix, the wander's turns, the heat's
-// turns and the allpasses neither lose nor gain. With its losses as fitted,
-// no line may pass more than it was given at any frequency (the gain of
-// its losses, worked out from what the engine set), what it holds may never
-// be more than when the driving stopped, and it must come to rest (from
-// tick to tick the sum can rise a little: it leaves out what the loss
-// filters' own states hold back). And with the strokes 60 dB up, the same
-// again: the turns go by the lines' sound over its own power, so no level
-// changes them. The output must be finite throughout.
-int passive(const Spec& spec, double seconds) {
-    const int o = spec.objects.empty() ? -1 : spec.objects[0];
-    if (o < 0 || E::plateOf(o) < 0 || spec.kit.model[o].plateMs <= 0.0) {
-        std::fprintf(stderr, "passive: the spec's first object has no plate\n");
-        return 2;
-    }
-    std::vector<int> recipes;
-    for (int i = 0; i < E::kRecipes; ++i)
-        if (spec.kit.recipe[i].layers > 0 && spec.kit.recipe[i].object == o) recipes.push_back(i);
-    static const char* const kNames[3] = {"no losses    ", "fitted losses", "60 dB up     "};
+// The sheet, checked. First its pipeline alone: one partial that does not
+// decay, through its kernel, the inverse FFT, the window and the overlap,
+// against the sine it should be (least squares fits its amplitude and phase;
+// what is left over must be 70 dB under it). Then every cymbal's hardest
+// stroke at five rates: nothing in it grows once its blooms are over, and
+// it comes to rest.
+int sheetCheck(const E::Kit& fitted) {
     bool ok = true;
-    for (const double rate : {44100.0, 48000.0, 88200.0, 96000.0, 192000.0}) {
-        for (int way = 0; way < 3; ++way) {
-            auto kit = std::make_unique<E::Kit>(spec.kit);
-            E::Model& m = kit->model[o];
-            m.plateWander = 0.5;
-            m.plateHeatMs = 1e12;
-            for (int i : recipes)
-                for (int n = 0; n < kit->recipe[i].layers; ++n) {
-                    E::Layer& l = kit->recipe[i].layer[n];
-                    l.heat = 40.0;      // far past the most
-                    l.simmer = -120.0;  // nothing goes on driving it
-                    if (way == 2) l.level += 60.0;
+    for (const double rate : {44100.0, 48000.0, 96000.0}) {
+        auto kit = std::make_unique<E::Kit>(fitted);
+        kit->model[E::kRide1].sheetModes = 1;
+        D::Instance instance;
+        instance.sampleRate = rate;
+        instance.maxBlockSize = 4096;
+        D::CurrentScope scope(&instance);
+        auto engine = std::make_unique<E::Engine>();
+        E::Engine& e = *engine;
+        E::Controls ctl;
+        E::sizeSheets(e, *kit, rate, false);
+        E::prepareEngine(e, *kit, ctl, rate);
+        E::Sheet& sh = e.sheet[E::sheetOf(E::kRide1)];
+        E::SheetBus& bus = e.bus[0];
+        double worst = -1e9;
+        for (const double hz : {997.3, 4321.7, 11025.5}) {
+            sh.count = 1;
+            sh.hz[0] = static_cast<float>(hz);
+            sh.band[0] = 0;
+            sh.cls[0] = 0;
+            sh.gl[0] = 1.0f;
+            sh.gr[0] = 0.5f;
+            sh.spin[0] = 0.3f;
+            sh.phi[0] = 0.125;
+            E::placeSheet(e, sh, 1.0);
+            E::turnSheet(sh, 0.0);
+            sh.kS.fill(1.0);
+            sh.kTr.fill(0.0);
+            sh.kY.fill(1.0);
+            sh.sRe[0] = 0.6;
+            sh.sIm[0] = 0.8;
+            sh.yRe[0] = sh.yIm[0] = 0.0;
+            sh.ready = 0;
+            sh.gainL = sh.gainR = 0.5;
+            bus.re.fill(0.0f);
+            bus.im.fill(0.0f);
+            bus.olaL.fill(0.0f);
+            bus.olaR.fill(0.0f);
+            e.writeAt = e.hop;
+            std::vector<double> left, right;
+            const int hops = 24;
+            for (int h = 0; h < hops; ++h) {
+                // The frame made in hop h plays from hop h + 1, as in the engine.
+                E::runSheetModes(e, sh, bus, 0, 1);
+                E::sheetOrder(e, bus, 0, e.size);
+                for (int p = 0; p < E::sheetPasses(e); ++p) E::sheetPass(e, bus, p);
+                E::sheetOverlap(e, bus, 0, e.size);
+                const int from = (h * e.hop) & e.mask;
+                for (int i = 0; i < e.hop; ++i) {
+                    const int at = (from + i) & e.mask;
+                    left.push_back(bus.olaL[at]);
+                    right.push_back(bus.olaR[at]);
+                    bus.olaL[at] = 0.0f;
+                    bus.olaR[at] = 0.0f;
                 }
+                e.writeAt = (e.writeAt + e.hop) & e.mask;
+            }
+            // From hop 6 on every sample has all four of its frames.
+            for (int ch = 0; ch < 2; ++ch) {
+                const std::vector<double>& x = ch == 0 ? left : right;
+                const int a = 6 * e.hop, b = static_cast<int>(x.size());
+                double scc = 0, sss = 0, scs = 0, sxc = 0, sxs = 0, sxx = 0;
+                for (int n = a; n < b; ++n) {
+                    const double w = 2.0 * kPi * hz * n / rate;
+                    const double cn = std::cos(w), sn = std::sin(w);
+                    scc += cn * cn;
+                    sss += sn * sn;
+                    scs += cn * sn;
+                    sxc += x[n] * cn;
+                    sxs += x[n] * sn;
+                    sxx += x[n] * x[n];
+                }
+                const double det = scc * sss - scs * scs;
+                const double ca = (sxc * sss - sxs * scs) / det;
+                const double sa = (sxs * scc - sxc * scs) / det;
+                double res = 0.0;
+                for (int n = a; n < b; ++n) {
+                    const double w = 2.0 * kPi * hz * n / rate;
+                    const double d = x[n] - ca * std::cos(w) - sa * std::sin(w);
+                    res += d * d;
+                }
+                const double amp = std::hypot(ca, sa);
+                const double want = ch == 0 ? 1.0 * 0.5 * 2.0 : 0.5 * 0.5 * 2.0;  // |s| g gain 2
+                const double null = 10.0 * std::log10(res / std::max(sxx, 1e-300) + 1e-300);
+                worst = std::max(worst, null);
+                std::printf(
+                    "SHEET %6.0f Hz partial %8.1f Hz %s: amplitude %.4f (want %.4f), "
+                    "null %.1f dB\n",
+                    rate, hz, ch == 0 ? "L" : "R", amp, want, null);
+                ok = ok && null < -70.0 && std::abs(20.0 * std::log10(amp / want)) < 0.05;
+            }
+        }
+        std::printf("SHEET %6.0f Hz: worst null %.1f dB: %s\n", rate, worst,
+                    worst < -70.0 ? "ok" : "FAILED");
+    }
+    for (const double rate : {44100.0, 48000.0, 88200.0, 96000.0, 192000.0}) {
+        for (int o = E::kHat; o <= E::kBell; ++o) {
+            std::vector<int> recipes;
+            for (int i = 0; i < E::kRecipes; ++i)
+                if (fitted.recipe[i].layers > 0 && fitted.recipe[i].object == o)
+                    recipes.push_back(i);
+            if (recipes.empty() || fitted.model[o].sheetModes <= 0) continue;
+            auto kit = std::make_unique<E::Kit>(fitted);
             D::Instance instance;
             instance.sampleRate = rate;
             instance.maxBlockSize = 4096;
@@ -2898,67 +2751,86 @@ int passive(const Spec& spec, double seconds) {
             auto engine = std::make_unique<E::Engine>();
             E::Engine& e = *engine;
             E::Controls ctl;
-            E::sizePlates(e, *kit, rate, false);
+            E::sizeSheets(e, *kit, rate, false);
             E::prepareEngine(e, *kit, ctl, rate);
-            E::Plate& pl = e.plate[E::plateOf(o)];
-            const int ticks = static_cast<int>(seconds * rate / e.tick);
-            const int gap = std::max(1, static_cast<int>(0.025 * rate / e.tick));
-            double first = 0.0, last = 0.0, rise = 0.0, fall = 0.0, peak = 0.0, top = 0.0;
-            double most = 0.0, gain = 0.0;
-            int counted = 0, struck = 0;
+            if (o == E::kHat) {
+                e.obj[o].open = e.obj[o].openTo = 1.0;
+            }
+            E::Sheet& sh = e.sheet[E::sheetOf(o)];
+            // The longest it may ring: every band's slowest class, its
+            // continuum and its strokes' blooms, to 110 dB under a full-scale
+            // stroke, and a second.
+            double longest = 0.0;
+            for (int b = 0; b < E::kBands; ++b) {
+                longest =
+                    std::max(longest, std::min(5.0, E::sheetRing(*kit, o, b, 1.0, false) *
+                                                        std::exp(kit->model[o].sheetQSpread)));
+                longest = std::max(longest, E::sheetRing(*kit, o, b, 1.0, true));
+            }
+            double bloom = 0.0;
+            for (int i : recipes)
+                for (int n = 0; n < kit->recipe[i].layers; ++n)
+                    for (int b = 0; b < E::kBands; ++b)
+                        bloom = std::max(bloom, 0.001 * kit->recipe[i].layer[n].bloomMs[b]);
+            // A bloom slower than the ring is the tail's second slope.
+            longest = std::max(longest, std::min(bloom, 5.0));
+            const double limit = 110.0 / 8.686 * longest + 1.0;
+            const int ticks = static_cast<int>((limit + 1.0) * rate / e.tick);
+            // The strokes: each articulation's hardest, 30 ms apart.
+            int struck = 0;
+            const int gap = std::max(1, static_cast<int>(0.03 * rate / e.tick));
+            double peak = 0.0, was = -1.0, grew = 0.0;
             bool finite = true, rested = false;
-            for (int t = 0; counted < ticks; ++t) {
-                if (struck < 16 && t % gap == 0) {
-                    E::stroke(e, *kit, ctl, struck % E::kHits, recipes[struck % recipes.size()],
-                              -1.0, 127.0, 127.0, 0.0, true);
+            double restAt = 0.0;
+            const double settled = 0.05 + 0.03 * recipes.size() + 6.0 * bloom + 0.1;
+            for (int t = 0; t < ticks; ++t) {
+                if (struck < static_cast<int>(recipes.size()) && t % gap == 0) {
+                    E::stroke(e, *kit, ctl, struck % E::kHits, recipes[struck], -1.0, 127.0, 127.0,
+                              0.0, true);
                     ++struck;
                 }
                 E::tickEngine(e, *kit, ctl);
-                if (way == 0)
-                    for (E::Way& w : pl.way) {  // a line that passes everything
-                        w.keep = w.shelf = w.tilt = w.air = 1.0;
-                        w.airA1 = 2.0;
-                        w.airA2 = 1.0;
-                    }
-                if (e.obj[o].ringing) E::renderObject(e, *kit, o, 0, e.tick);
+                S::Array<E::Frame, E::kMaxTick> dry;
+                if (e.obj[o].ringing) {
+                    E::renderObject(e, *kit, o, 0, e.tick);
+                    for (int i = 0; i < e.tick; ++i) dry.items_[i] = e.out.items_[i];
+                }
+                for (int s = 0; s < E::kSheetBuses; ++s) E::renderSheetBus(e, s, dry, 0, e.tick);
                 for (int i = 0; i < e.tick; ++i) {
-                    const E::Frame& f = e.out.items_[i];
+                    const E::Frame& f = dry.items_[i];
                     if (!std::isfinite(f.l) || !std::isfinite(f.r)) finite = false;
                     peak = std::max(peak, std::max(std::abs(f.l), std::abs(f.r)));
                 }
-                top = std::max(top, pl.heat);
-                bool busy = pl.driving || pl.pulsed || struck < 16;
+                // What the sheet holds, once a hop, from when its blooms are over.
+                const double now = static_cast<double>(t) * e.tick / rate;
+                if (e.slot == 0 && now > settled) {
+                    double held = 0.0;
+                    for (int i = 0; i < sh.count; ++i)
+                        held += sh.sRe[i] * sh.sRe[i] + sh.sIm[i] * sh.sIm[i] +
+                                sh.yRe[i] * sh.yRe[i] + sh.yIm[i] * sh.yIm[i];
+                    for (int b = 0; b < E::kBands; ++b)
+                        held += sh.sTurb[b] * sh.sTurb[b] + sh.yTurb[b] * sh.yTurb[b];
+                    if (was > 0.0 && held > was * (1.0 + 1e-9))
+                        grew = std::max(grew, 10.0 * std::log10(held / was));
+                    was = held;
+                }
+                bool busy = struck < static_cast<int>(recipes.size());
                 for (int v = 0; v < E::kHits; ++v) busy = busy || e.hit[v].active;
-                if (!busy && !pl.live) {
+                bool live = e.obj[o].ringing || sh.live || sh.kicks > 0;
+                for (const E::SheetBus& b : e.bus) live = live || b.live;
+                if (!busy && !live) {
                     rested = true;
+                    restAt = now;
                     break;
                 }
-                if (busy) continue;
-                const double held = plateEnergy(pl);
-                if (counted == 0) {
-                    first = held;
-                    gain = way == 0 ? 1.0 : plateGain(pl);
-                }
-                most = std::max(most, held);
-                if (counted > 0 && last > 0.0) {
-                    rise = std::max(rise, held / last - 1.0);
-                    fall = std::max(fall, 1.0 - held / last);
-                }
-                last = held;
-                ++counted;
             }
-            const double drift = std::abs(last / (first + 1e-300) - 1.0);
-            const bool pass = finite && top > 0.99 * E::kHeatMost && counted > 0 &&
-                              (way == 0 ? !rested && rise < 1e-9 && fall < 1e-9 && drift < 1e-7
-                                        : rested && gain <= 1.0 && most <= first && rise < 1e-2);
-            ok = ok && pass;
+            const bool good = finite && rested && grew == 0.0 && peak > 0.0;
+            ok = ok && good;
             std::printf(
-                "PASSIVE %6.0f Hz %s: heat %.2f, a line's most gain %.6f, peak %6.1f dBFS, held "
-                "%6.1f dB, %+9.4f dB after %4.1f s%s, a tick's largest rise %.2g, fall %.2g: %s\n",
-                rate, kNames[way], top, gain, 20.0 * std::log10(peak + 1e-300),
-                10.0 * std::log10(first + 1e-300),
-                10.0 * std::log10((last + 1e-300) / (first + 1e-300)), counted * e.tick / rate,
-                rested ? " (at rest)" : "", rise, fall, pass ? "ok" : "FAILED");
+                "PASSIVE %6.0f Hz piece %2d: %zu strokes, peak %.1f dBFS, grew %.2g dB, "
+                "rest at %.2f s (limit %.2f s): %s\n",
+                rate, o, recipes.size(), 20.0 * std::log10(peak + 1e-300), grew, restAt, limit,
+                good ? "ok" : "FAILED");
         }
     }
     return ok ? 0 : 1;
@@ -2984,7 +2856,7 @@ int cuts(const Spec& spec, double seconds) {
             auto engine = std::make_unique<E::Engine>();
             E::Engine& e = *engine;
             E::Controls ctl;
-            E::sizePlates(e, *kit, rate, false);
+            E::sizeSheets(e, *kit, rate, false);
             E::prepareEngine(e, *kit, ctl, rate);
             std::vector<double>& out = pass == 0 ? whole : cut;
             const int ticks = static_cast<int>(seconds * rate / e.tick);
@@ -3015,6 +2887,19 @@ int cuts(const Spec& spec, double seconds) {
                         for (int i = 0; i < n; ++i) {
                             out.push_back(e.out.items_[i].l);
                             out.push_back(e.out.items_[i].r);
+                        }
+                    }
+                }
+                // The sheets' rings, read the same two ways.
+                for (int s = 0; s < E::kSheetBuses; ++s) {
+                    if (!e.bus[s].live) continue;
+                    for (int part = 0; part < (at < e.tick ? 2 : 1); ++part) {
+                        const int from = part == 0 ? 0 : at, n = part == 0 ? at : e.tick - at;
+                        S::Array<E::Frame, E::kMaxTick> ring;
+                        E::renderSheetBus(e, s, ring, from, n);
+                        for (int i = 0; i < n; ++i) {
+                            out.push_back(ring.items_[i].l);
+                            out.push_back(ring.items_[i].r);
                         }
                     }
                 }
@@ -3051,7 +2936,7 @@ void bench(E::Kit& kit, double rate, int block, double seconds) {
     E::sizeRoom(room, rate);
     E::Controls ctl;
     E::deriveToms(kit);  // as the plugin's prepare() does
-    E::sizePlates(*engine, kit, rate, false);
+    E::sizeSheets(*engine, kit, rate, false);
     // Every piece's key: the General MIDI ones, then the third crash, the
     // second china and the accent bell.
     static const int kKeys[] = {36, 42, 38, 42, 36, 46, 38, 42, 49, 51, 45, 43, 41, 57, 52,
@@ -3104,6 +2989,13 @@ void bench(E::Kit& kit, double rate, int block, double seconds) {
                     }
                 }
                 ringing = std::max(ringing, count);
+                S::Array<E::Frame, E::kMaxTick> sheets;
+                for (int s = 0; s < E::kSheetBuses; ++s)
+                    E::renderSheetBus(e, s, sheets, e.phase, n);
+                for (int i = 0; i < n; ++i) {
+                    accL[i] += sheets.items_[i].l;
+                    accR[i] += sheets.items_[i].r;
+                }
                 S::Array<E::Frame, E::kMaxTick> wet;
                 for (int i = 0; i < n; ++i) wet.items_[i] = {accL[i], accR[i]};
                 E::runRoom(room, wet, n);
@@ -3131,26 +3023,1379 @@ void bench(E::Kit& kit, double rate, int block, double seconds) {
     }
 }
 
+// --- the cymbals' fit --------------------------------------------------------------------------
+//
+// fit-cymbals fits every cymbal's sheet, its noise and its body's modes to
+// the overhead recordings: every round-robin take of each dynamic layer,
+// their powers averaged. Each band of 28 (140 Hz to 20 kHz) is measured in
+// ten windows from the stroke (the first under the right half of a Hann, so
+// the onset is whole); the body's clean modes are found in the piece's
+// spectrum (a ride's from its bow, bell and edge together) and taken out;
+// what is left is shared between the sheet's partials and its turbulent
+// continuum by how peaky the early spectrum is, and the two are fitted
+// jointly, with a bloom where a band rises. What the first window holds
+// beyond them is the noise's fast attack. The decays are the piece's own
+// (its loudest layer's); the hi-hat's are fitted at each of its steps and
+// made to grow from closed to open. Then the kit is rendered by the engine
+// itself and each band set right in three spans (0 to 25 ms, 30 to 160 ms,
+// 200 ms to 1.5 s), a few rounds over.
+
+constexpr int kCymWindows = 10;
+constexpr double kCymWin[kCymWindows + 1] = {0.000, 0.012, 0.032, 0.070, 0.140, 0.260,
+                                             0.460, 0.780, 1.250, 1.900, 2.600};
+constexpr int kCymLength = 125280;  // 2.61 s at 48 kHz
+constexpr int kCymPre = 48;         // frames before the onset
+
+struct CymTarget {
+    int recipe;
+    int layer;
+    double vel;
+    const char* prefix;
+};
+
+// Each articulation's layers: the recordings' names and velocities.
+const CymTarget kCymTargets[] = {
+    {E::rHat + 0, 0, 33, "hihatClosed_OH_P"},
+    {E::rHat + 0, 1, 96, "hihatClosed_OH_F"},
+    {E::rHat + 1, 0, 32, "hihatSemiOpen1_OH_P"},
+    {E::rHat + 1, 1, 96, "hihatSemiOpen1_OH_F"},
+    {E::rHat + 2, 0, 32, "hihatSemiOpen2_OH_P"},
+    {E::rHat + 2, 1, 96, "hihatSemiOpen2_OH_F"},
+    {E::rHat + 3, 0, 32, "hihatSemiOpen3_OH_P"},
+    {E::rHat + 3, 1, 96, "hihatSemiOpen3_OH_F"},
+    {E::rHat + 4, 0, 32, "hihatSemiOpen4_OH_P"},
+    {E::rHat + 4, 1, 96, "hihatSemiOpen4_OH_F"},
+    {E::rHat + 5, 0, 32, "hihatSemiOpen5_OH_P"},
+    {E::rHat + 5, 1, 96, "hihatSemiOpen5_OH_F"},
+    {E::rHat + 6, 0, 32, "hihatSemiOpen6_OH_P"},
+    {E::rHat + 6, 1, 96, "hihatSemiOpen6_OH_F"},
+    {E::rHat + 7, 0, 32, "hihatSemiOpen7_OH_P"},
+    {E::rHat + 7, 1, 96, "hihatSemiOpen7_OH_F"},
+    {E::rHat + 8, 0, 26, "hihatOpen_OH_P"},
+    {E::rHat + 8, 1, 70, "hihatOpen_OH_F"},
+    {E::rHat + 8, 2, 108, "hihatOpen_OH_FF"},
+    {E::rHatChick, 0, 70, "hihatFoot_OH_MP"},
+    {E::rHatSplash, 0, 80, "hihatFootStomp_OH_MP"},
+    {E::rRide1, 0, 46, "ride1_OH_MP"},
+    {E::rRide1, 1, 109, "ride1_OH_FF"},
+    {E::rRide1Bell, 0, 96, "ride1Bell_OH_F"},
+    {E::rRide2, 0, 16, "ride2_OH_PP"},
+    {E::rRide2, 1, 56, "ride2_OH_MP"},
+    {E::rRide2, 2, 104, "ride2_OH_FF"},
+    {E::rRide2Bell, 0, 96, "ride2Bell_OH_F"},
+    {E::rRide2Edge, 0, 30, "ride2Crash_OH_MP"},
+    {E::rRide2Edge, 1, 94, "ride2Crash_OH_FF"},
+    {E::rCrash1, 0, 30, "crash1_OH_P"},
+    {E::rCrash1, 1, 94, "crash1_OH_FF"},
+    {E::rCrash2, 0, 30, "crash2_OH_P"},
+    {E::rCrash2, 1, 94, "crash2_OH_FF"},
+    {E::rCrash3, 0, 94, "crash3_OH_FF"},
+    {E::rChina1, 0, 94, "china1_OH_FF"},
+    {E::rChina2, 0, 94, "china2_OH_FF"},
+    {E::rSplash, 0, 30, "splash1_OH_P"},
+    {E::rSplash, 1, 94, "splash1_OH_F"},
+    {E::rBell, 0, 94, "bellchime_F"},
+};
+constexpr int kCymCount = static_cast<int>(sizeof(kCymTargets) / sizeof(kCymTargets[0]));
+
+// Band powers (mean squares) in each window, each channel: [window][band].
+struct BandPowers {
+    std::array<std::array<double, E::kBands>, kCymWindows> l{}, r{};
+};
+
+double cymEdge(int b) {
+    return E::kSheetLow *
+           std::pow(E::kSheetHigh / E::kSheetLow, static_cast<double>(b) / E::kBands);
+}
+
+// The power of each band of x from `from` to `to` (s), each channel, under a
+// Hann (its right half alone when `half`).
+void spanPowers(const Sound& x, double from, double to, bool half,
+                std::array<double, E::kBands>& pl, std::array<double, E::kBands>& pr) {
+    const int a = static_cast<int>(from * kRate);
+    const int b = std::min(x.size(), static_cast<int>(to * kRate));
+    pl.fill(1e-24);
+    pr.fill(1e-24);
+    const int nw = b - a;
+    if (nw < 16) return;
+    int nfft = 4096;
+    while (nfft < nw) nfft *= 2;
+    std::vector<double> w(nw), bl(nfft, 0.0), br(nfft, 0.0);
+    double sw = 0.0;
+    for (int i = 0; i < nw; ++i) {
+        w[i] = half ? 0.5 + 0.5 * std::cos(kPi * i / nw)
+                    : 0.5 - 0.5 * std::cos(2.0 * kPi * (i + 0.5) / nw);
+        sw += w[i] * w[i];
+        bl[i] = x.l[a + i] * w[i];
+        br[i] = x.r[a + i] * w[i];
+    }
+    Spectrum fl, fr;
+    fft(bl, fl);
+    fft(br, fr);
+    const double scale = 2.0 / (nfft * sw);
+    for (size_t k = 1; k < fl.size(); ++k) {
+        const double hz = k * kRate / nfft;
+        const int band = E::sheetBandOf(hz);
+        if (band < 0) continue;
+        pl[band] += std::norm(fl[k]) * scale;
+        pr[band] += std::norm(fr[k]) * scale;
+    }
+}
+
+BandPowers bandPowers(const Sound& x) {
+    BandPowers p;
+    for (int w = 0; w < kCymWindows; ++w)
+        spanPowers(x, kCymWin[w], kCymWin[w + 1], w == 0, p.l[w], p.r[w]);
+    return p;
+}
+
+// A layer as recorded: its takes from just before their onsets, their
+// powers averaged, its mean power spectrum (80 ms to 1.4 s), its peak and
+// its RMS (to 1.5 s).
+struct CymLayer {
+    CymTarget t;
+    std::vector<Sound> takes;
+    BandPowers mean;
+    std::vector<double> spectrum;  // 0.5 (|L|^2 + |R|^2), 65536 points
+    double peak = 0.0, rms = 0.0;
+};
+
+Sound alignedOf(const Sound& x) {
+    double peak = 0.0;
+    for (int i = 0; i < x.size(); ++i) peak = std::max(peak, std::abs(0.5 * (x.l[i] + x.r[i])));
+    int onset = 0;
+    while (onset < x.size() && std::abs(0.5 * (x.l[onset] + x.r[onset])) < 0.05 * peak) ++onset;
+    const int from = std::max(0, onset - kCymPre);
+    Sound y;
+    y.l.assign(kCymLength, 0.0);
+    y.r.assign(kCymLength, 0.0);
+    for (int i = 0; i < kCymLength && from + i < x.size(); ++i) {
+        y.l[i] = x.l[from + i];
+        y.r[i] = x.r[from + i];
+    }
+    return y;
+}
+
+constexpr int kCymFine = 65536;
+
+std::vector<double> powerSpectrum(const Sound& x, double from, double to) {
+    const int a = static_cast<int>(from * kRate),
+              b = std::min(x.size(), static_cast<int>(to * kRate));
+    std::vector<double> bl(kCymFine, 0.0), br(kCymFine, 0.0);
+    const int nw = std::min(b - a, kCymFine);
+    for (int i = 0; i < nw; ++i) {
+        const double w = 0.5 - 0.5 * std::cos(2.0 * kPi * (i + 0.5) / nw);
+        bl[i] = x.l[a + i] * w;
+        br[i] = x.r[a + i] * w;
+    }
+    Spectrum fl, fr;
+    fft(bl, fl);
+    fft(br, fr);
+    std::vector<double> p(fl.size());
+    for (size_t k = 0; k < p.size(); ++k)
+        p[k] = 0.5 * (std::norm(fl[k]) + std::norm(fr[k])) + 1e-30;
+    return p;
+}
+
+double peakOf(const Sound& x) {
+    double p = 0.0;
+    for (int i = 0; i < x.size(); ++i)
+        p = std::max(p, std::max(std::abs(x.l[i]), std::abs(x.r[i])));
+    return p;
+}
+
+double rmsOf(const Sound& x, double to) {
+    const int n = std::min(x.size(), static_cast<int>(to * kRate));
+    double s = 0.0;
+    for (int i = 0; i < n; ++i) s += x.l[i] * x.l[i] + x.r[i] * x.r[i];
+    return std::sqrt(s / std::max(1, 2 * n));
+}
+
+bool loadLayer(const std::string& dir, CymLayer& c) {
+    const std::string prefix = std::string(c.t.prefix) + "_";
+    std::vector<std::string> files;
+    for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+        const std::string name = entry.path().filename().string();
+        if (name.size() <= prefix.size() + 4 || name.compare(0, prefix.size(), prefix) != 0)
+            continue;
+        if (name.compare(name.size() - 4, 4, ".wav") != 0) continue;
+        const std::string digits = name.substr(prefix.size(), name.size() - prefix.size() - 4);
+        if (digits.empty() || !std::all_of(digits.begin(), digits.end(),
+                                           [](char ch) { return ch >= '0' && ch <= '9'; }))
+            continue;
+        files.push_back(entry.path().string());
+    }
+    std::sort(files.begin(), files.end());
+    if (files.empty()) return false;
+    for (const std::string& f : files) c.takes.push_back(alignedOf(readWav(f)));
+    const double n = static_cast<double>(c.takes.size());
+    c.spectrum.assign(kCymFine / 2 + 1, 0.0);
+    for (const Sound& x : c.takes) {
+        const BandPowers p = bandPowers(x);
+        for (int w = 0; w < kCymWindows; ++w)
+            for (int b = 0; b < E::kBands; ++b) {
+                c.mean.l[w][b] += p.l[w][b] / n;
+                c.mean.r[w][b] += p.r[w][b] / n;
+            }
+        const std::vector<double> s = powerSpectrum(x, 0.04, 1.4);
+        for (size_t k = 0; k < s.size(); ++k) c.spectrum[k] += s[k] / n;
+        c.peak += 20.0 * std::log10(peakOf(x) + 1e-12) / n;
+        c.rms += 20.0 * std::log10(rmsOf(x, 1.5) + 1e-12) / n;
+    }
+    return true;
+}
+
+// A body mode: its frequency, ring, rise, each channel's amplitude and the
+// right channel's lead (radians).
+struct BodyMode {
+    double hz, tau, tb, aL, aR, dphi;
+};
+
+double envShape(double t, double ts, double tb, double beta) {
+    if (beta > 0.0 && std::abs(ts - tb) > 1e-4)
+        return (1.0 - beta) * std::exp(-t / ts) +
+               beta * (ts / (ts - tb)) * (std::exp(-t / ts) - std::exp(-t / tb));
+    if (beta > 0.0) return (1.0 - beta) * std::exp(-t / ts) + beta * (t / ts) * std::exp(-t / ts);
+    return std::exp(-t / ts);
+}
+
+// The frequencies of a piece's clean modes in [fMin, fMax]: the peaks that
+// stand `minDb` dB over their neighbourhood in the summed spectrum, strongest first.
+std::vector<double> modeFrequencies(const std::vector<double>& p, int most, double fMin = 140.0,
+                                    double fMax = 1800.0, double minDb = 12.0,
+                                    double sepFrac = 0.015) {
+    const double df = kRate / kCymFine;
+    std::vector<double> db(p.size());
+    for (size_t k = 0; k < p.size(); ++k) db[k] = 10.0 * std::log10(p[k]);
+    const int half = std::max(10, static_cast<int>(std::lround(60.0 / df)));
+    struct Peak {
+        double power, hz;
+    };
+    std::vector<Peak> scored;
+    std::vector<double> near;
+    for (int k = 1; k + 1 < static_cast<int>(p.size()); ++k) {
+        const double hz = k * df;
+        if (hz < fMin || hz > fMax) continue;
+        if (!(p[k] > p[k - 1] && p[k] > p[k + 1])) continue;
+        near.assign(db.begin() + std::max(1, k - half),
+                    db.begin() + std::min(static_cast<int>(p.size()), k + half + 1));
+        std::nth_element(near.begin(), near.begin() + near.size() / 2, near.end());
+        if (db[k] - near[near.size() / 2] < minDb) continue;
+        const double a = std::log(p[k - 1]), b = std::log(p[k]), c = std::log(p[k + 1]);
+        const double d = std::clamp(0.5 * (a - c) / (a - 2.0 * b + c - 1e-30), -0.5, 0.5);
+        scored.push_back({p[k], (k + d) * df});
+    }
+    std::sort(scored.begin(), scored.end(),
+              [](const Peak& x, const Peak& y) { return x.power > y.power; });
+    std::vector<double> chosen;
+    for (const Peak& pk : scored) {
+        const double sep = std::max(14.0, sepFrac * pk.hz);
+        bool close = false;
+        for (double f : chosen) close = close || std::abs(pk.hz - f) < sep;
+        if (close) continue;
+        chosen.push_back(pk.hz);
+        if (static_cast<int>(chosen.size()) >= most) break;
+    }
+    std::sort(chosen.begin(), chosen.end());
+    return chosen;
+}
+
+// Raised-cosine contact pulse gain |H(e^{j w})| at `hz` for `contactMs` at 48 kHz.
+double contactGain(double hz, double contactMs) {
+    const int len = std::max(1, static_cast<int>(std::lround(contactMs * 0.001 * kRate)));
+    const double w = 2.0 * kPi * hz / kRate;
+    double re = 0.0, im = 0.0;
+    for (int k = 0; k < len; ++k) {
+        const double p = (1.0 - std::cos(2.0 * kPi * (k + 0.5) / len)) / len;
+        re += p * std::cos(w * k);
+        im -= p * std::sin(w * k);
+    }
+    return std::sqrt(re * re + im * im);
+}
+
+// Modes at `freqs` in a layer's takes: each one's level in five windows over
+// its neighbourhood's, its ring from its peak on, a rise where it blooms, each
+// channel's amplitude at the start and the right channel's lead.
+std::vector<BodyMode> measureModes(const CymLayer& c, const std::vector<double>& freqs) {
+    static const double wins[5][2] = {
+        {0.008, 0.075}, {0.075, 0.24}, {0.24, 0.60}, {0.60, 1.25}, {1.25, 2.15}};
+    const size_t nf = freqs.size();
+    std::vector<std::array<double, 5>> pl(nf), pr(nf), dphi(nf);
+    for (size_t q = 0; q < nf; ++q) {
+        pl[q].fill(0.0);
+        pr[q].fill(0.0);
+        dphi[q].fill(0.0);
+    }
+    const double takes = static_cast<double>(c.takes.size());
+    for (const Sound& x : c.takes) {
+        for (int wi = 0; wi < 5; ++wi) {
+            const int a = static_cast<int>(wins[wi][0] * kRate),
+                      b = static_cast<int>(wins[wi][1] * kRate);
+            const int nn = b - a;
+            int nfft = 8192;
+            while (nfft < 2 * nn) nfft *= 2;
+            std::vector<double> bl(nfft, 0.0), br(nfft, 0.0);
+            double sw = 0.0;
+            for (int i = 0; i < nn; ++i) {
+                const double w = 0.5 - 0.5 * std::cos(2.0 * kPi * (i + 0.5) / nn);
+                sw += w * w;
+                bl[i] = x.l[a + i] * w;
+                br[i] = x.r[a + i] * w;
+            }
+            Spectrum fl, fr;
+            fft(bl, fl);
+            fft(br, fr);
+            const double scale = 2.0 / (nfft * sw);
+            const double bw = std::max(4.5, 1.2 / (wins[wi][1] - wins[wi][0]));
+            const double df = kRate / nfft;
+            std::vector<double> bgl, bgr;
+            for (size_t q = 0; q < nf; ++q) {
+                const double hz = freqs[q];
+                bgl.clear();
+                bgr.clear();
+                const double bgLo = std::max(bw + 4.0, 14.0);
+                const double bgHi = std::max(45.0, bgLo + 35.0);
+                const int k0 = std::max(1, static_cast<int>((hz - bgHi) / df));
+                const int k1 = std::min(static_cast<int>(fl.size()) - 1,
+                                        static_cast<int>((hz + bgHi) / df) + 1);
+                for (int k = k0; k <= k1; ++k) {
+                    const double d = std::abs(k * df - hz);
+                    if (d >= bgLo && d <= bgHi) {
+                        bgl.push_back(std::norm(fl[k]) * scale);
+                        bgr.push_back(std::norm(fr[k]) * scale);
+                    }
+                }
+                const auto median = [](std::vector<double>& v) {
+                    if (v.empty()) return 0.0;
+                    std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+                    return v[v.size() / 2];
+                };
+                const double ml = median(bgl), mr = median(bgr);
+                double sl = 0.0, sr = 0.0;
+                for (int k = k0; k <= k1; ++k) {
+                    if (std::abs(k * df - hz) > bw) continue;
+                    sl += std::max(0.0, std::norm(fl[k]) * scale - ml);
+                    sr += std::max(0.0, std::norm(fr[k]) * scale - mr);
+                }
+                const int kc = static_cast<int>(std::lround(hz / df));
+                pl[q][wi] += sl / takes;
+                pr[q][wi] += sr / takes;
+                dphi[q][wi] += std::arg(fr[kc] * std::conj(fl[kc])) / takes;
+            }
+        }
+    }
+    std::vector<BodyMode> out;
+    for (size_t q = 0; q < nf; ++q) {
+        double a[5], tc[5];
+        for (int wi = 0; wi < 5; ++wi) {
+            a[wi] = std::sqrt(0.5 * (pl[q][wi] + pr[q][wi]) + 1e-24);
+            tc[wi] = 0.5 * (wins[wi][0] + wins[wi][1]);
+        }
+        int pk = 0;
+        for (int wi = 1; wi < 3; ++wi)
+            if (a[wi] > a[pk]) pk = wi;
+        BodyMode m{freqs[q], 0.25, 0.002, 0.0, 0.0, dphi[q][pk]};
+        if (a[pk] < 1e-5) {
+            out.push_back(m);
+            continue;
+        }
+        std::vector<double> xs, ys;
+        for (int wi = pk; wi < 5; ++wi)
+            if (a[wi] > a[pk] * 0.03) {
+                xs.push_back(tc[wi] - tc[pk]);
+                ys.push_back(std::log(a[wi]));
+            }
+        if (xs.size() >= 2) {
+            double mx = 0, my = 0;
+            for (size_t i = 0; i < xs.size(); ++i) {
+                mx += xs[i] / xs.size();
+                my += ys[i] / xs.size();
+            }
+            double sxy = 0, sxx = 0;
+            for (size_t i = 0; i < xs.size(); ++i) {
+                sxy += (xs[i] - mx) * (ys[i] - my);
+                sxx += (xs[i] - mx) * (xs[i] - mx);
+            }
+            m.tau = std::clamp(-1.0 / std::min(sxy / (sxx + 1e-12), -0.15), 0.04, 5.0);
+        }
+        double g = std::exp(-tc[pk] / m.tau);
+        if (pk >= 1 && a[pk] > a[0] * 1.25) {
+            m.tb = std::clamp(tc[pk] * 0.45, 0.010, 0.12);
+            g = (1.0 - std::exp(-tc[pk] / m.tb)) * std::exp(-tc[pk] / m.tau);
+        }
+        m.aL = std::sqrt(2.0 * pl[q][pk]) / std::max(g, 0.15);
+        m.aR = std::sqrt(2.0 * pr[q][pk]) / std::max(g, 0.15);
+        if (m.aL > 1e-9 && m.aR > 1e-9) {
+            const double ratio = std::clamp(m.aR / m.aL, 0.5, 2.0);
+            const double avg = std::sqrt(0.5 * (m.aL * m.aL + m.aR * m.aR));
+            m.aL = avg * std::sqrt(2.0 / (1.0 + ratio * ratio));
+            m.aR = m.aL * ratio;
+        }
+        out.push_back(m);
+    }
+    return out;
+}
+
+// The body's modes as the engine would ring them (no rise), measured as
+// the recordings are.
+BandPowers modePowers(const std::vector<BodyMode>& modes) {
+    Sound y;
+    y.l.assign(kCymLength, 0.0);
+    y.r.assign(kCymLength, 0.0);
+    int j = 0;
+    for (const BodyMode& m : modes) {
+        const double p0 = 2.0 * kPi * E::scatter(17, j++, 3);
+        const double w = 2.0 * kPi * m.hz / kRate;
+        const double keep = std::exp(-1.0 / (m.tau * kRate));
+        double env = 1.0;
+        for (int n = kCymPre; n < kCymLength; ++n) {
+            const double ph = w * (n - kCymPre) + p0;
+            y.l[n] += env * m.aL * std::sin(ph);
+            y.r[n] += env * m.aR * std::sin(ph + m.dphi);
+            env *= keep;
+        }
+    }
+    return bandPowers(y);
+}
+
+// A band's fit: the fast attack, the partials, the continuum, the bloom.
+struct BandFit {
+    double fa = 0.0, tf = 0.012;
+    double sm = 0.0, tm = 0.3, st = 0.0, tt = 0.15;
+    double tb = 0.004, beta = 0.0;
+    double share = 0.0, ratio = 0.48;
+    double ild = 1.0;  // R over L
+};
+
+double windowCentre(int w) { return 0.5 * (kCymWin[w] + kCymWin[w + 1]); }
+
+// The share of a band that is the continuum, from how peaky the spectrum is
+// early (60 to 420 ms), and how much faster the continuum dies, from how much
+// peakier it grows by the middle (420 ms to 1.3 s).
+void contrasts(const CymLayer& c, bool china, bool bellLike, std::array<double, E::kBands>& share,
+               std::array<double, E::kBands>& ratio) {
+    const int ne = static_cast<int>((0.42 - 0.06) * kRate),
+              nm = static_cast<int>((1.30 - 0.42) * kRate);
+    std::vector<double> early(ne / 2 + 1, 0.0), mid(nm / 2 + 1, 0.0);
+    for (const Sound& x : c.takes) {
+        for (int pass = 0; pass < 2; ++pass) {
+            const int a = static_cast<int>((pass == 0 ? 0.06 : 0.42) * kRate);
+            const int n = pass == 0 ? ne : nm;
+            std::vector<double> buf(n);
+            for (int i = 0; i < n; ++i)
+                buf[i] = 0.5 * (x.l[a + i] + x.r[a + i]) *
+                         (0.5 - 0.5 * std::cos(2.0 * kPi * i / (n - 1)));
+            Spectrum s;
+            fft(buf, s);
+            std::vector<double>& to = pass == 0 ? early : mid;
+            for (size_t k = 0; k < s.size() && k < to.size(); ++k)
+                to[k] += std::norm(s[k]) / c.takes.size();
+        }
+    }
+    auto contrast = [](const std::vector<double>& p, int n, double lo, double hi, double fallback) {
+        std::vector<double> v;
+        for (size_t k = 0; k < p.size(); ++k) {
+            const double f = k * kRate / n;
+            if (f >= lo && f < hi) v.push_back(10.0 * std::log10(p[k] + 1e-30));
+        }
+        if (v.size() <= 20) return fallback;
+        std::sort(v.begin(), v.end());
+        return v[static_cast<size_t>(0.95 * (v.size() - 1))] -
+               v[static_cast<size_t>(0.5 * (v.size() - 1))];
+    };
+    for (int b = 0; b < E::kBands; ++b) {
+        const double lo = cymEdge(b), hi = cymEdge(b + 1), mid0 = std::sqrt(lo * hi);
+        const double wlo = std::max(140.0, std::min(lo, mid0 - 250.0));
+        const double whi = std::min(20000.0, std::max(hi, mid0 + 250.0));
+        const double ce = contrast(early, ne, wlo, whi, 18.0);
+        const double cm = contrast(mid, nm, wlo, whi, 22.0);
+        const double most = bellLike ? 0.22 : (china ? 0.92 : 0.72);
+        double s = china ? std::clamp((24.5 - ce) / 18.0, 0.30, most)
+                         : std::clamp((23.0 - ce) / 21.5, 0.03, most);
+        if (!bellLike && mid0 > 5000.0 && ce < 21.0) s = std::clamp(s + 0.05, 0.03, most + 0.04);
+        share[b] = s;
+        const double baseRatio = china ? 0.88 : 0.55;
+        ratio[b] = std::clamp(baseRatio - 0.03 * std::max(0.0, cm - ce), china ? 0.65 : 0.30,
+                              china ? 0.92 : 0.65);
+    }
+}
+
+// The joint fit of one band's power over the windows (its body taken out):
+// the partials' ring over a grid around a first slope, the continuum's at
+// its ratio, the two in their share at a point early, their level by least
+// squares in the logarithm; then the fast attack from what the first two
+// windows hold beyond them. With `fixed`, the rings and the bloom are kept
+// and only the levels fitted.
+void fitBand(const std::array<double, kCymWindows>& p, double peakGlobal, double centre,
+             double share, double ratio, BandFit& f, bool fixed, bool longBlooms) {
+    double floor = 0.0;
+    if (centre > 10000.0 && p[kCymWindows - 1] > p[kCymWindows - 2] * 0.55 &&
+        p[kCymWindows - 1] < *std::max_element(p.begin(), p.end()) * 0.05)
+        floor = std::min(p[kCymWindows - 1], p[kCymWindows - 2]);
+    std::array<double, kCymWindows> ps{}, a{}, tc{};
+    double most = 0.0;
+    for (int w = 0; w < kCymWindows; ++w) {
+        ps[w] = std::max(0.0, p[w] - 0.85 * floor);
+        a[w] = std::sqrt(ps[w] + 1e-24);
+        tc[w] = windowCentre(w);
+        most = std::max(most, ps[w]);
+    }
+    const double minP = std::max({most * 1.5e-4, peakGlobal * 2.5e-7, floor * 0.40});
+    int pk = 1;
+    for (int w = 2; w < 6; ++w)
+        if (a[w] > a[pk]) pk = w;
+    std::vector<int> valid;
+    for (int w = pk; w < kCymWindows; ++w) {
+        if (ps[w] > minP)
+            valid.push_back(w);
+        else
+            break;
+    }
+    double tsCap = 4.0;
+    if (centre > 15000.0) tsCap = std::min(tsCap, 0.28 * std::pow(15000.0 / centre, 1.6));
+    if (!fixed) {
+        double tsInit = 0.08;
+        if (valid.size() >= 2) {
+            double sw = 0, sx = 0, sy = 0;
+            for (int w : valid) {
+                const double wt = std::exp(-0.35 * (tc[w] - tc[pk]));
+                sw += wt;
+                sx += wt * (tc[w] - tc[pk]);
+                sy += wt * std::log(a[w]);
+            }
+            const double xm = sx / sw, ym = sy / sw;
+            double sxy = 0, sxx = 0;
+            for (int w : valid) {
+                const double wt = std::exp(-0.35 * (tc[w] - tc[pk]));
+                const double x = tc[w] - tc[pk] - xm;
+                sxy += wt * x * (std::log(a[w]) - ym);
+                sxx += wt * x * x;
+            }
+            tsInit = std::clamp(-1.0 / std::min(sxy / (sxx + 1e-12), -0.18), 0.025, 4.0);
+        } else if (a[0] > a[1] * 1.15) {
+            const double s01 =
+                std::log(std::max(a[1], 1e-12) / std::max(a[0], 1e-12)) / (tc[1] - tc[0]);
+            tsInit = std::clamp(-1.0 / std::min(s01, -1.0), 0.015, 0.30);
+        }
+        tsInit = std::min(tsInit, tsCap);
+        if (pk >= 2 && a[pk] > a[0] * 1.12) {
+            f.tb = std::clamp(tc[pk] * 0.42, 0.008, 0.16);
+            f.beta = 0.90;
+        } else {
+            f.tb = 0.004;
+            f.beta = 0.0;
+        }
+        f.tm = tsInit;
+        f.share = share;
+        f.ratio = ratio;
+    }
+    const double kBase = f.share > 1e-4 ? std::sqrt(f.share / std::max(1.0 - f.share, 1e-4)) : 0.0;
+    std::vector<int> idx;
+    if (fixed) {
+        const double maxT = std::max(4.5 * f.tm, 0.25);
+        for (int w : valid)
+            if (tc[w] <= maxT) idx.push_back(w);
+        if (idx.empty()) idx.push_back(pk);
+    } else {
+        idx = valid.size() >= 2 ? valid : std::vector<int>{pk};
+    }
+    std::vector<double> wfit;
+    for (int w : idx) wfit.push_back(std::exp(-0.25 * (tc[w] - tc[idx[0]])));
+    double bestErr = 1e300;
+    double bestSm = a[pk], bestTm = f.tm, bestSt = 0.0, bestTt = std::max(0.012, f.tm * f.ratio);
+    double bestTb = f.tb, bestBeta = f.beta;
+    // The rings over a grid (free) or the piece's (fixed: another layer),
+    // and physical bloom times (4 to 140 ms) only where the band genuinely rises.
+    const int grid = fixed ? 1 : 28;
+    const double gLo = std::max(0.015, f.tm * 0.55),
+                 gHi = std::min(tsCap, std::max(0.05, f.tm * 2.5));
+    std::vector<std::pair<double, double>> blooms{{0.004, 0.0}};
+    const bool rises = (pk >= 2 && a[pk] > a[0] * 1.05) || a[1] > a[0] * 1.08;
+    if (longBlooms && rises) {
+        if (f.beta > 0.0 && f.tb <= std::min(0.140, 0.55 * f.tm)) blooms.push_back({f.tb, f.beta});
+        for (const double beta : {0.3, 0.5, 0.7, 0.9})
+            for (int q = 0; q < 12; ++q) {
+                const double tb = 0.004 * std::pow(35.0, q / 11.0);
+                if (tb <= std::min(0.140, 0.55 * f.tm)) blooms.push_back({tb, beta});
+            }
+    }
+    for (const auto& [tb, beta] : blooms)
+        for (int gi = 0; gi < grid; ++gi) {
+            const double tm = fixed ? f.tm : gLo * std::pow(gHi / gLo, gi / (grid - 1.0));
+            const double tt = fixed ? f.tt : std::max(0.012, tm * f.ratio);
+            double te = std::clamp(std::min(0.14, 0.65 * tt), tc[pk], 0.18);
+            if (valid.size() >= 2) te = std::min(te, tc[valid.back()]);
+            const double gme = envShape(te, tm, tb, beta), gte = envShape(te, tt, tb, beta);
+            const double k =
+                kBase > 0.0 && gte > 1e-5 ? std::clamp(kBase * gme / gte, 0.0, kBase * 1.45) : 0.0;
+            double sw = 0, sl = 0;
+            std::vector<double> h2(idx.size());
+            for (size_t i = 0; i < idx.size(); ++i) {
+                const double gm = envShape(tc[idx[i]], tm, tb, beta);
+                const double gt = envShape(tc[idx[i]], tt, tb, beta);
+                h2[i] = gm * gm + k * k * gt * gt + 1e-30;
+                sw += wfit[i];
+                sl += wfit[i] * (std::log(ps[idx[i]] + 1e-24) - std::log(h2[i]));
+            }
+            const double logSa2 = sl / sw;
+            double err = 0.0;
+            for (size_t i = 0; i < idx.size(); ++i) {
+                const double d = logSa2 + std::log(h2[i]) - std::log(ps[idx[i]] + 1e-24);
+                err += wfit[i] * d * d;
+            }
+            if (err < bestErr) {
+                bestErr = err;
+                bestSm = std::exp(0.5 * logSa2);
+                bestTm = tm;
+                bestSt = bestSm * k;
+                bestTt = tt;
+                bestTb = tb;
+                bestBeta = beta;
+            }
+        }
+    f.tb = bestTb;
+    f.beta = bestBeta;
+    f.sm = bestSm;
+    f.tm = bestTm;
+    f.st = bestSt;
+    f.tt = bestTt;
+    auto total = [&](double t) {
+        const double m = f.sm * envShape(t, f.tm, f.tb, f.beta);
+        const double u = f.st * envShape(t, f.tt, f.tb, f.beta);
+        return m * m + u * u;
+    };
+    // Never more than 3 dB over what any window holds: a ring that dies too
+    // soon for the windows it was fitted over would otherwise be given a
+    // start far louder than the stroke.
+    double over = 0.0;
+    for (int w = 0; w < kCymWindows; ++w)
+        if (ps[w] > minP || w <= pk) over = std::max(over, total(tc[w]) / std::max(ps[w], 1e-24));
+    if (over > 2.0) {
+        const double cut = std::sqrt(2.0 / over);
+        f.sm *= cut;
+        f.st *= cut;
+    }
+    const double rem0 = std::max(0.0, ps[0] - total(tc[0]));
+    const double rem1 = std::max(0.0, ps[1] - total(tc[1]));
+    if (rem0 > 1e-18) {
+        if (!fixed) {
+            f.tf = rem1 > 1e-18 && rem1 < rem0 * 0.85
+                       ? std::clamp(-(tc[1] - tc[0]) / (0.5 * std::log(rem1 / rem0)), 0.004, 0.045)
+                       : 0.014;
+        }
+        const double len = kCymWin[1] - kCymWin[0];
+        const double avg = (f.tf / (2.0 * len)) * (1.0 - std::exp(-2.0 * len / f.tf));
+        f.fa = std::sqrt(rem0 / std::max(avg, 0.05));
+    } else {
+        f.fa = 0.0;
+    }
+}
+
+// Pool-adjacent-violators: v made rising (in the logarithm), each pool its mean.
+void rising(std::vector<double>& v) {
+    std::vector<double> mean, weight;
+    std::vector<int> count;
+    for (double x : v) {
+        mean.push_back(std::log(std::max(x, 1e-6)));
+        weight.push_back(1.0);
+        count.push_back(1);
+        while (mean.size() >= 2 && mean[mean.size() - 2] > mean.back()) {
+            const double w = weight[weight.size() - 2] + weight.back();
+            const double m =
+                (mean[mean.size() - 2] * weight[weight.size() - 2] + mean.back() * weight.back()) /
+                w;
+            const int c = count[count.size() - 2] + count.back();
+            mean.pop_back();
+            weight.pop_back();
+            count.pop_back();
+            mean.back() = m;
+            weight.back() = w;
+            count.back() = c;
+        }
+    }
+    size_t at = 0;
+    for (size_t i = 0; i < mean.size(); ++i)
+        for (int k = 0; k < count[i]; ++k) v[at++] = std::exp(mean[i]);
+}
+
+// Three spans of a band's power: 0 to 25 ms, 30 to 160 ms, 200 ms to 1.5 s.
+struct Spans {
+    std::array<std::array<double, E::kBands>, 3> p{};
+    double peak = 0.0, rms = 0.0;
+};
+
+constexpr double kSpan[3][2] = {{0.0, 0.025}, {0.030, 0.160}, {0.200, 1.500}};
+
+Spans spansOf(const Sound& x) {
+    Spans s;
+    for (int k = 0; k < 3; ++k) {
+        std::array<double, E::kBands> pl, pr;
+        spanPowers(x, kSpan[k][0], kSpan[k][1], k == 0, pl, pr);
+        for (int b = 0; b < E::kBands; ++b) s.p[k][b] = 0.5 * (pl[b] + pr[b]);
+    }
+    s.peak = 20.0 * std::log10(peakOf(x) + 1e-12);
+    s.rms = 20.0 * std::log10(rmsOf(x, 1.5) + 1e-12);
+    return s;
+}
+
+int fitCymbals(const std::string& dir, int rounds) {
+    std::vector<CymLayer> layers;
+    for (const CymTarget& t : kCymTargets) {
+        CymLayer c;
+        c.t = t;
+        if (!loadLayer(dir, c)) {
+            std::fprintf(stderr, "fit-cymbals: no takes of %s in %s\n", t.prefix, dir.c_str());
+            return 1;
+        }
+        std::fprintf(stderr, "fit-cymbals: %-22s %2zu takes\n", t.prefix, c.takes.size());
+        layers.push_back(std::move(c));
+    }
+    auto kit = std::make_unique<E::Kit>();
+    E::fittedKit(*kit);
+    E::Kit& k = *kit;
+    std::array<double, E::kBands> centre{};
+    for (int b = 0; b < E::kBands; ++b) centre[b] = E::sheetBandHz(b);
+    const auto layersOf = [&](int o) {
+        std::vector<int> v;
+        for (int i = 0; i < kCymCount; ++i)
+            if (k.recipe[layers[i].t.recipe].object == o) v.push_back(i);
+        return v;
+    };
+    // The recipes' layers as recorded: count and velocities; their level in
+    // the mix and their tone kept.
+    for (int i = 0; i < kCymCount; ++i) {
+        const CymTarget& t = layers[i].t;
+        E::Recipe& r = k.recipe[t.recipe];
+        const int had = r.layers;
+        r.layers = std::max(t.layer + 1, t.layer < had ? had : 0);
+        E::Layer& l = r.layer[t.layer];
+        if (t.layer >= had) {
+            l = r.layer[std::max(0, had - 1)];
+            l.level = -layers[i].peak;
+        }
+        l.vel = t.vel;
+    }
+    for (int i = 0; i < kCymCount; ++i) {
+        E::Recipe& r = k.recipe[layers[i].t.recipe];
+        int most = 0;
+        for (int j = 0; j < kCymCount; ++j)
+            if (layers[j].t.recipe == layers[i].t.recipe)
+                most = std::max(most, layers[j].t.layer + 1);
+        r.layers = most;
+    }
+    // Each layer's fit, band by band, and each piece's body.
+    std::vector<std::array<BandFit, E::kBands>> fits(kCymCount);
+    std::vector<std::vector<double>> modeAmp(kCymCount);  // each layer's modes' left amplitude
+    for (int o = E::kHat; o <= E::kBell; ++o) {
+        const std::vector<int> mine = layersOf(o);
+        if (mine.empty()) continue;
+        E::Model& m = k.model[o];
+        const bool china = o == E::kChina1 || o == E::kChina2;
+        // The piece's lead layer: the hardest of its first articulation.
+        int lead = mine[0];
+        for (int i : mine)
+            if (layers[i].t.recipe == layers[lead].t.recipe && layers[i].t.vel > layers[lead].t.vel)
+                lead = i;
+        // The body: a ride's from all its strokes' spectra together (plus dedicated
+        // bell/ping modes above 1.8 kHz); an accent bell's all the way to 10 kHz;
+        // crashes/chinas/splash keep only true low body modes so upper bands bloom in the sheet.
+        std::vector<double> sum(kCymFine / 2 + 1, 0.0);
+        std::vector<double> bellSum(kCymFine / 2 + 1, 0.0);
+        for (int i : mine) {
+            if (o == E::kHat && layers[i].t.recipe != E::rHat + 8) continue;
+            double top = 0.0;
+            for (double v : layers[i].spectrum) top = std::max(top, v);
+            for (size_t q = 0; q < sum.size(); ++q) sum[q] += layers[i].spectrum[q] / top;
+            if (layers[i].t.recipe == E::rRide1Bell || layers[i].t.recipe == E::rRide2Bell) {
+                for (size_t q = 0; q < bellSum.size(); ++q)
+                    bellSum[q] += layers[i].spectrum[q] / top;
+            }
+        }
+        std::vector<double> freqs;
+        if (o == E::kBell) {
+            freqs = modeFrequencies(sum, 48, 140.0, 10000.0, 10.0, 0.006);
+        } else if (o == E::kRide1 || o == E::kRide2) {
+            freqs = modeFrequencies(sum, 24, 140.0, 1800.0, 12.0, 0.012);
+            const std::vector<double> hi =
+                modeFrequencies(bellSum, 24, 1800.0, 5500.0, 10.5, 0.008);
+            freqs.insert(freqs.end(), hi.begin(), hi.end());
+            std::sort(freqs.begin(), freqs.end());
+        } else if (o == E::kHat) {
+            freqs = modeFrequencies(sum, 24, 140.0, 2400.0, 12.0, 0.015);
+        } else if (china) {
+            freqs = modeFrequencies(sum, 12, 140.0, 900.0, 12.0, 0.015);
+        } else {
+            freqs = modeFrequencies(sum, 14, 140.0, 950.0, 12.0, 0.015);
+        }
+        std::vector<BodyMode> best;
+        for (double hz : freqs) best.push_back({hz, 0.25, 0.002, 0.0, 0.0, 0.0});
+        for (int i : mine) {
+            if (o == E::kHat && layers[i].t.recipe != E::rHat + 8) continue;
+            const std::vector<BodyMode> here = measureModes(layers[i], freqs);
+            for (size_t q = 0; q < here.size(); ++q)
+                if (here[q].aL + here[q].aR > best[q].aL + best[q].aR) best[q] = here[q];
+        }
+        std::vector<BodyMode> body;
+        for (const BodyMode& bm : best)
+            if (bm.aL > 1e-7 && bm.aR > 1e-7) body.push_back(bm);
+        if (static_cast<int>(body.size()) > E::kModes) body.resize(E::kModes);
+        const double panL = E::panLeft(m.pan);
+        const double panR = E::panRight(m.pan);
+        const double panRatio = panR / std::max(panL, 1e-12);
+        // Each layer: its own modal/continuum contrast, its modes' own levels
+        // (capped higher on cast bells than on washes), and its sheet's bands
+        // with the modes taken out.
+        const auto fitLayer = [&](int i, bool fixed, const std::array<BandFit, E::kBands>* shared) {
+            CymLayer& c = layers[i];
+            const int rec = c.t.recipe;
+            const bool bellLike = o == E::kBell || rec == E::rRide1Bell || rec == E::rRide2Bell;
+            const double modeCap = o == E::kBell ? 0.94 : (bellLike ? 0.90 : 0.72);
+            const bool allowBloom = o != E::kBell && rec != E::rHat && rec != E::rHatChick;
+            std::array<double, E::kBands> share{}, ratio{};
+            contrasts(c, china, bellLike, share, ratio);
+            std::vector<BodyMode> own = body;
+            std::vector<double> hz;
+            for (const BodyMode& bm : own) hz.push_back(bm.hz);
+            const std::vector<BodyMode> here = measureModes(c, hz);
+            for (size_t q = 0; q < own.size(); ++q) {
+                BodyMode& bm = own[q];
+                const double s = std::sqrt((here[q].aL * here[q].aL + here[q].aR * here[q].aR) /
+                                           std::max(bm.aL * bm.aL + bm.aR * bm.aR, 1e-30));
+                bm.aL *= s;
+                bm.aR *= s;
+            }
+            BandPowers td = modePowers(own);
+            std::array<double, E::kBands> scale;
+            scale.fill(1.0);
+            for (int b = 0; b < E::kBands; ++b) {
+                double pk = 0.0;
+                for (int w = 0; w < kCymWindows; ++w)
+                    pk = std::max(pk, 0.5 * (c.mean.l[w][b] + c.mean.r[w][b]));
+                for (const auto& span :
+                     {std::pair{1, 4}, std::pair{3, 6}, std::pair{4, 8}, std::pair{1, 7}}) {
+                    double er = 0.0, et = 0.0;
+                    for (int w = span.first; w < span.second; ++w) {
+                        er += 0.5 * (c.mean.l[w][b] + c.mean.r[w][b]);
+                        et += 0.5 * (td.l[w][b] + td.r[w][b]);
+                    }
+                    if (er > 1e-4 * pk && et > modeCap * er && et > 1e-20)
+                        scale[b] = std::min(scale[b], std::sqrt(modeCap * er / et));
+                }
+            }
+            for (BodyMode& bm : own) {
+                const int b = std::clamp(E::sheetBandOf(bm.hz), 0, E::kBands - 1);
+                bm.aL *= scale[b];
+                bm.aR *= scale[b];
+            }
+            td = modePowers(own);
+            modeAmp[i].clear();
+            for (const BodyMode& bm : own)
+                modeAmp[i].push_back(std::sqrt(0.5 * (bm.aL * bm.aL + bm.aR * bm.aR)));
+            double peakGlobal = 0.0;
+            for (int w = 0; w < kCymWindows; ++w)
+                for (int b = 0; b < E::kBands; ++b)
+                    peakGlobal = std::max(peakGlobal, 0.5 * (c.mean.l[w][b] + c.mean.r[w][b]));
+            for (int b = 0; b < E::kBands; ++b) {
+                std::array<double, kCymWindows> p{};
+                double sl = 0.0, sr = 0.0;
+                for (int w = 0; w < kCymWindows; ++w) {
+                    const double pl =
+                        std::max(c.mean.l[w][b] - 0.90 * td.l[w][b], 0.05 * c.mean.l[w][b]);
+                    const double pr =
+                        std::max(c.mean.r[w][b] - 0.90 * td.r[w][b], 0.05 * c.mean.r[w][b]);
+                    p[w] = 0.5 * (pl + pr);
+                    if (w >= 1 && w < 7) {
+                        sl += pl;
+                        sr += pr;
+                    }
+                }
+                BandFit& f = fits[i][b];
+                if (shared) {
+                    f = (*shared)[b];
+                    f.share = share[b];
+                    f.ratio = ratio[b];
+                }
+                fitBand(p, peakGlobal, centre[b], share[b], ratio[b], f, fixed, allowBloom);
+                if (!fixed)
+                    f.ild = std::clamp(std::sqrt(sr / (sl + 1e-24)) / panRatio,
+                                       std::pow(10.0, -3.5 / 20.0), std::pow(10.0, 3.5 / 20.0));
+            }
+        };
+        if (o == E::kHat) {
+            // Each step's decays from its louder layer, made to grow from closed to open.
+            std::array<std::array<BandFit, E::kBands>, E::kSteps> step{};
+            for (int s = 0; s < E::kSteps; ++s) {
+                int loud = -1;
+                for (int i : mine)
+                    if (layers[i].t.recipe == E::rHat + s &&
+                        (loud < 0 || layers[i].t.vel > layers[loud].t.vel))
+                        loud = i;
+                fitLayer(loud, false, nullptr);
+                step[s] = fits[loud];
+            }
+            static constexpr double kHatCapMs[E::kSteps] = {95.0,   260.0,  420.0,  620.0, 820.0,
+                                                            1050.0, 1300.0, 1650.0, 2200.0};
+            for (int b = 0; b < E::kBands; ++b) {
+                std::vector<double> tm(E::kSteps), tt(E::kSteps), tf(E::kSteps);
+                for (int s = 0; s < E::kSteps; ++s) {
+                    tm[s] = std::min(step[s][b].tm, 0.001 * kHatCapMs[s]);
+                    tt[s] = std::min(step[s][b].tt, 0.001 * kHatCapMs[s]);
+                    tf[s] = step[s][b].tf;
+                }
+                rising(tm);
+                rising(tt);
+                rising(tf);
+                for (int s = 0; s < E::kSteps; ++s) {
+                    step[s][b].tm = tm[s];
+                    step[s][b].tt = tt[s];
+                    step[s][b].tf = tf[s];
+                    k.hatSlow[s * E::kBands + b] = 1000.0 * tm[s];
+                    k.hatTurb[s * E::kBands + b] = 1000.0 * tt[s];
+                    k.hatFast[s * E::kBands + b] = 1000.0 * tf[s];
+                }
+            }
+            // Smoothed across the bands a little (1-2-1 in the logarithm).
+            for (auto* table : {&k.hatSlow, &k.hatTurb, &k.hatFast})
+                for (int s = 0; s < E::kSteps; ++s) {
+                    std::array<double, E::kBands> v{};
+                    for (int b = 0; b < E::kBands; ++b) {
+                        const int lo = std::max(b - 1, 0), hi = std::min(b + 1, E::kBands - 1);
+                        v[b] = std::exp((std::log((*table)[s * E::kBands + lo]) +
+                                         2.0 * std::log((*table)[s * E::kBands + b]) +
+                                         std::log((*table)[s * E::kBands + hi])) /
+                                        4.0);
+                    }
+                    for (int b = 0; b < E::kBands; ++b) (*table)[s * E::kBands + b] = v[b];
+                }
+            std::vector<double> modeMs(E::kSteps);
+            for (int s = 0; s < E::kSteps; ++s) {
+                std::vector<double> low;
+                for (int b = 0; b < E::kBands; ++b)
+                    if (centre[b] < 2000.0) low.push_back(k.hatSlow[s * E::kBands + b]);
+                std::nth_element(low.begin(), low.begin() + low.size() / 2, low.end());
+                modeMs[s] = s == E::kSteps - 1 ? 20000.0 : low[low.size() / 2];
+            }
+            rising(modeMs);
+            for (int s = 0; s < E::kSteps; ++s) k.hatModeMs[s] = modeMs[s];
+            // Every layer's levels at its step's decays (the chick closed, the stomp open).
+            for (int i : mine) {
+                const int rec = layers[i].t.recipe;
+                const int s = rec == E::rHatChick
+                                  ? 0
+                                  : (rec == E::rHatSplash ? E::kSteps - 1 : rec - E::rHat);
+                std::array<BandFit, E::kBands> at = step[s];
+                for (int b = 0; b < E::kBands; ++b) {
+                    at[b].tm = k.hatSlow[s * E::kBands + b] * 0.001;
+                    at[b].tt = k.hatTurb[s * E::kBands + b] * 0.001;
+                    at[b].tf = k.hatFast[s * E::kBands + b] * 0.001;
+                }
+                fitLayer(i, true, &at);
+            }
+            for (int b = 0; b < E::kBands; ++b) fits[lead][b].ild = step[E::kSteps - 1][b].ild;
+        } else {
+            // Each band's decay is fitted from the layer that excites that band
+            // cleanly (lead by default, or a louder articulation when >6 dB hotter
+            // in the middle/late sustain, e.g. Ride 2 edge crash at 12-18 kHz).
+            std::array<int, E::kBands> bandOwner{};
+            bandOwner.fill(lead);
+            auto bandMid = [&](int i, int b) {
+                double s = 0.0;
+                for (int w = 3; w < 8; ++w)
+                    s += 0.5 * (layers[i].mean.l[w][b] + layers[i].mean.r[w][b]);
+                return s;
+            };
+            for (int b = 0; b < E::kBands; ++b) {
+                double bestP = bandMid(lead, b);
+                for (int i : mine) {
+                    if (i == lead) continue;
+                    const int rec = layers[i].t.recipe;
+                    if (rec == E::rRide1Bell || rec == E::rRide2Bell) continue;
+                    const double p = bandMid(i, b);
+                    if (p > 4.0 * bestP) {
+                        bestP = p;
+                        bandOwner[b] = i;
+                    }
+                }
+            }
+            fitLayer(lead, false, nullptr);
+            std::array<BandFit, E::kBands> shared = fits[lead];
+            std::vector<bool> fitted(kCymCount, false);
+            fitted[lead] = true;
+            for (int b = 0; b < E::kBands; ++b) {
+                const int ow = bandOwner[b];
+                if (!fitted[ow]) {
+                    fitLayer(ow, false, nullptr);
+                    fitted[ow] = true;
+                }
+                if (ow != lead) shared[b] = fits[ow][b];
+            }
+            for (int i : mine) fitLayer(i, true, &shared);
+            // Keep shared decays/ILD for piece model setup without overwriting lead's amplitudes.
+            for (int b = 0; b < E::kBands; ++b) {
+                fits[lead][b].tm = shared[b].tm;
+                fits[lead][b].tt = shared[b].tt;
+                fits[lead][b].tf = shared[b].tf;
+                fits[lead][b].ild = shared[b].ild;
+            }
+        }
+        // The piece's model: no lid, no high-pass and no shimmer (its noise
+        // carries the sheet until its frames rise), its bands the sheet's.
+        m.modes = static_cast<int>(body.size());
+        m.bands = E::kBands;
+        m.hp = 0.0;
+        m.lidHz = 0.0;
+        m.shimmer = 0.0;
+        m.sheetModes = o == E::kRide1 ? 1152 : o == E::kSplash ? 1200 : o == E::kBell ? 512 : 1400;
+        m.sheetSigmaDb =
+            o == E::kBell
+                ? 5.8
+                : (o == E::kRide1 ? 5.4 : (o == E::kRide2 ? 5.0 : (o == E::kHat ? 3.8 : 3.6)));
+        m.sheetQSpread = 0.26;
+        m.sheetSeed = 101 + o;
+        std::array<double, E::kBands> panScale{};
+        for (int b = 0; b < E::kBands; ++b) {
+            const BandFit& f = fits[lead][b];
+            m.part[b] = centre[b] < 700.0 ? 0 : (centre[b] < 5000.0 ? 1 : 2);
+            m.bandHz[b] = centre[b];
+            m.bandQ[b] = 5.5;
+            m.fastMs[b] = o == E::kHat ? k.hatFast[(E::kSteps - 1) * E::kBands + b] : 1000.0 * f.tf;
+            m.slowMs[b] = o == E::kHat ? k.hatSlow[(E::kSteps - 1) * E::kBands + b] : 1000.0 * f.tm;
+            m.turbMs[b] = o == E::kHat ? k.hatTurb[(E::kSteps - 1) * E::kBands + b] : 1000.0 * f.tt;
+            m.bandIld[b] = std::clamp(-20.0 * std::log10(f.ild), -3.5, 3.5);
+            const double ild = S::dbToGain(-m.bandIld[b]);
+            const double ildL = std::sqrt(2.0 / (1.0 + ild * ild));
+            const double ildR = ildL * ild;
+            panScale[b] = std::sqrt(0.5 * (panL * panL * ildL * ildL + panR * panR * ildR * ildR));
+        }
+        for (int j = 0; j < m.modes; ++j) {
+            const BodyMode& bm = body[j];
+            m.hz[j] = bm.hz;
+            m.ms[j] = 1000.0 * bm.tau;
+            m.phase[j] = 0.0;
+            m.wire[j] = 0.0;
+            m.side[j] = std::clamp(bm.aR / std::max(bm.aL, 1e-12), 0.5, 2.0) / panR * panL;
+            m.glide[j] = 0.0;
+            m.early[j] = 0.0;
+            m.turn[j] = bm.dphi;
+        }
+        // Each layer's amounts, under its level (with pan-law and contact-pulse gain accounted
+        // for).
+        for (int i : mine) {
+            E::Layer& l = k.recipe[layers[i].t.recipe].layer[layers[i].t.layer];
+            if (o == E::kBell) l.contact = std::min(l.contact, 0.045);
+            const double amp = S::dbToGain(l.level);
+            for (int b = 0; b < E::kBands; ++b) {
+                const BandFit& f = fits[i][b];
+                const double denom = amp * std::max(panScale[b], 0.1);
+                l.fast[b] = f.fa > 1e-9 ? 20.0 * std::log10(f.fa / denom) : -120.0;
+                l.slow[b] = f.sm > 1e-9 ? 20.0 * std::log10(f.sm / denom) : -120.0;
+                l.turb[b] = f.st > 1e-9 ? 20.0 * std::log10(f.st / denom) : -120.0;
+                l.bloomMs[b] = 1000.0 * f.tb;
+                l.beta[b] = f.beta;
+            }
+            for (int g = 0; g < E::kParts; ++g) {
+                l.bloomFast[g] = 0.0;
+                l.bloomSlow[g] = 0.0;
+            }
+            // The stick's tip is in each band's fast attack now.
+            l.tip = -120.0;
+            l.mode.fill(-120.0);
+            for (int j = 0; j < m.modes && j < static_cast<int>(modeAmp[i].size()); ++j)
+                if (modeAmp[i][j] > 1e-9) {
+                    const double ratio = m.side[j] * panR / panL;
+                    const double cg = std::max(contactGain(m.hz[j], l.contact), 0.25);
+                    l.mode[j] =
+                        20.0 * std::log10(modeAmp[i][j] * std::sqrt(2.0 / (1.0 + ratio * ratio)) /
+                                          (panL * amp * cg));
+                }
+        }
+    }
+    // Closed loop: the engine's own renders against the recordings, span by span.
+    Context c;
+    std::vector<Spans> want(kCymCount);
+    for (int i = 0; i < kCymCount; ++i) {
+        Spans mean;
+        for (const Sound& x : layers[i].takes) {
+            const Spans s = spansOf(x);
+            for (int q = 0; q < 3; ++q)
+                for (int b = 0; b < E::kBands; ++b)
+                    mean.p[q][b] += s.p[q][b] / layers[i].takes.size();
+        }
+        mean.peak = layers[i].peak;
+        mean.rms = layers[i].rms;
+        want[i] = mean;
+    }
+    // Each layer's floor in each band: what its takes hold from 1.9 s to
+    // 2.6 s, the room and the recording as much as the cymbal. A span within
+    // 6 dB of it, or 60 dB under the span's loudest band (the late span: 50 dB
+    // under the middle span's loudest), says nothing about the cymbal there,
+    // and is neither corrected nor counted.
+    std::vector<std::array<double, E::kBands>> floorOf(kCymCount);
+    std::vector<double> midTop(kCymCount, 0.0), earlyTop(kCymCount, 0.0);
+    for (int i = 0; i < kCymCount; ++i)
+        for (int b = 0; b < E::kBands; ++b) {
+            floorOf[i][b] =
+                0.5 * (layers[i].mean.l[kCymWindows - 1][b] + layers[i].mean.r[kCymWindows - 1][b]);
+            earlyTop[i] = std::max(earlyTop[i], want[i].p[0][b]);
+            midTop[i] = std::max(midTop[i], want[i].p[1][b]);
+        }
+    const auto heard = [&](int i, int q, int b, double top) {
+        return want[i].p[q][b] >= top * 1e-6 && want[i].p[q][b] > 4.0 * floorOf[i][b] &&
+               (q < 2 || want[i].p[q][b] >= std::max(midTop[i], earlyTop[i]) * 1e-5);
+    };
+    const auto renderOf = [&](int i) {
+        const CymTarget& t = layers[i].t;
+        const double open = t.recipe >= E::rHat && t.recipe < E::rHat + E::kSteps
+                                ? (t.recipe - E::rHat) / (E::kSteps - 1.0)
+                                : (t.recipe == E::rHatSplash ? 1.0 : 0.0);
+        Sound y = render(c, k, t.recipe, t.layer, open, kCymLength - kCymPre);
+        y.l.insert(y.l.begin(), kCymPre, 0.0);
+        y.r.insert(y.r.begin(), kCymPre, 0.0);
+        return y;
+    };
+    std::array<int, 3> counted{};
+    const auto errorsOf = [&](int i, const Spans& got, double* e) {
+        // Each span's RMS error over the bands that hold something (within
+        // 60 dB of the layer's loudest band in that span), dB.
+        for (int q = 0; q < 3; ++q) {
+            double top = 0.0;
+            for (int b = 0; b < E::kBands; ++b) top = std::max(top, want[i].p[q][b]);
+            double sum = 0.0;
+            int n = 0;
+            for (int b = 0; b < E::kBands; ++b) {
+                if (!heard(i, q, b, top)) continue;
+                const double d = 10.0 * std::log10(got.p[q][b] / want[i].p[q][b]);
+                sum += d * d;
+                ++n;
+            }
+            e[q] = std::sqrt(sum / std::max(n, 1));
+            counted[q] = n;
+        }
+        e[3] = got.rms - want[i].rms;
+        e[4] = got.peak - want[i].peak;
+    };
+    for (int round = 0; round <= rounds; ++round) {
+        std::vector<Spans> got(kCymCount);
+        std::vector<Sound> ys(kCymCount);
+        for (int i = 0; i < kCymCount; ++i) got[i] = spansOf(ys[i] = renderOf(i));
+        double worst = 0.0;
+        for (int i = 0; i < kCymCount; ++i) {
+            double e[5];
+            errorsOf(i, got[i], e);
+            worst = std::max(worst, std::max(e[0], std::max(e[1], e[2])));
+            if (round == rounds || round == 0)
+                std::fprintf(
+                    stderr,
+                    "CLOSED round %d %-22s early %5.2f dB (%2d) mid %5.2f dB (%2d) late %5.2f dB "
+                    "(%2d) rms %+5.2f dB peak %+5.2f dB\n",
+                    round, layers[i].t.prefix, e[0], counted[0], e[1], counted[1], e[2], counted[2],
+                    e[3], e[4]);
+        }
+        std::fprintf(stderr, "CLOSED round %d: worst span error %.2f dB\n", round, worst);
+        if (const char* look = std::getenv("DRUMLIN_CYM_DEBUG"))
+            for (int i = 0; i < kCymCount; ++i) {
+                if (std::strcmp(look, layers[i].t.prefix) != 0) continue;
+                const E::Layer& l = k.recipe[layers[i].t.recipe].layer[layers[i].t.layer];
+                double modeTop = -120.0;
+                for (int j = 0; j < E::kModes; ++j) modeTop = std::max(modeTop, l.mode[j]);
+                std::fprintf(stderr, "DEBUG level %.2f modes %d top mode %.2f dB\n", l.level,
+                             k.model[k.recipe[layers[i].t.recipe].object].modes, modeTop);
+                for (int b = 0; b < E::kBands; ++b)
+                    std::fprintf(stderr,
+                                 "DEBUG b%2d %7.0f Hz want %6.1f %6.1f %6.1f got %6.1f %6.1f %6.1f "
+                                 "fast %6.1f slow %6.1f turb %6.1f beta %.2f bloom %5.1f ms %6.0f "
+                                 "%6.0f %5.1f\n",
+                                 b, centre[b], 10 * std::log10(want[i].p[0][b]),
+                                 10 * std::log10(want[i].p[1][b]), 10 * std::log10(want[i].p[2][b]),
+                                 10 * std::log10(got[i].p[0][b] + 1e-30),
+                                 10 * std::log10(got[i].p[1][b] + 1e-30),
+                                 10 * std::log10(got[i].p[2][b] + 1e-30), l.fast[b], l.slow[b],
+                                 l.turb[b], l.beta[b], l.bloomMs[b],
+                                 k.model[k.recipe[layers[i].t.recipe].object].slowMs[b],
+                                 k.model[k.recipe[layers[i].t.recipe].object].turbMs[b],
+                                 k.model[k.recipe[layers[i].t.recipe].object].fastMs[b]);
+            }
+        if (round == rounds) break;
+        // The corrections: each band's sheet by its middle and late spans, the
+        // piece's decays (its lead layer's, or each hi-hat step's) by how the
+        // two disagree, its fast attack by what the first span lacks.
+        for (int i = 0; i < kCymCount; ++i) {
+            const CymTarget& t = layers[i].t;
+            const int o = k.recipe[t.recipe].object;
+            E::Model& m = k.model[o];
+            E::Layer& l = k.recipe[t.recipe].layer[t.layer];
+            const std::vector<int> mine = layersOf(o);
+            int lead = mine[0];
+            for (int j : mine)
+                if (layers[j].t.recipe == layers[lead].t.recipe &&
+                    layers[j].t.vel > layers[lead].t.vel)
+                    lead = j;
+            const bool hatStep = t.recipe >= E::rHat && t.recipe < E::rHat + E::kSteps;
+            int loud = i;
+            for (int j : mine)
+                if (layers[j].t.recipe == t.recipe && layers[j].t.vel > layers[loud].t.vel)
+                    loud = j;
+            const bool owner = hatStep ? loud == i : i == lead;
+            double top[3] = {};
+            for (int q = 0; q < 3; ++q)
+                for (int b = 0; b < E::kBands; ++b) top[q] = std::max(top[q], want[i].p[q][b]);
+            const double panL = E::panLeft(m.pan);
+            const double panR = E::panRight(m.pan);
+            const bool bellLike =
+                o == E::kBell || t.recipe == E::rRide1Bell || t.recipe == E::rRide2Bell;
+            for (int b = 0; b < E::kBands; ++b) {
+                const auto ratio = [&](int q) {
+                    if (!heard(i, q, b, top[q]) || got[i].p[q][b] < 1e-30) return 0.0;
+                    return 10.0 * std::log10(want[i].p[q][b] / got[i].p[q][b]);
+                };
+                const double dE = ratio(0), dM = ratio(1), dL = ratio(2);
+                const double stepCap = round < 2 ? 8.0 : 6.0;
+                // On owner layers, mid drives level while retime aligns late; on non-owner
+                // layers (which share the piece's decay), balance mid and late when late
+                // isn't simply starved by a shorter shared decay (dL >> dM).
+                double rawCorr = dM;
+                if (dL != 0.0) {
+                    if (!owner) {
+                        rawCorr = dL <= dM + 6.0 ? 0.5 * (dM + dL) : dM;
+                    } else if (std::abs(dL - dM) <= 6.0) {
+                        rawCorr = (2.0 * dM + dL) / 3.0;
+                    }
+                }
+                const double corr = std::clamp(rawCorr, -stepCap, stepCap);
+                if (l.slow[b] > -119.0) l.slow[b] += corr;
+                if (l.turb[b] > -119.0) l.turb[b] += corr;
+                // On cast bells (and ride bells), also gently refine body modes in band b.
+                if (bellLike && corr != 0.0) {
+                    const double mc = std::clamp(0.65 * corr, -4.5, 4.5);
+                    for (int j = 0; j < m.modes; ++j)
+                        if (E::sheetBandOf(m.hz[j]) == b && l.mode[j] > -119.0) l.mode[j] += mc;
+                }
+                // A tail 50 dB under the loudest band's is the recordings'
+                // floor as much as the cymbal: the decay is left as fitted.
+                if (owner && dM != 0.0 && dL != 0.0 && want[i].p[2][b] > top[2] * 1e-5) {
+                    const double rateErr = std::clamp(0.6 * (dL - dM) / (0.85 - 0.095), -4.0, 4.0);
+                    const auto retime = [&](double ms) {
+                        const double rate = 8.686 / (0.001 * ms);
+                        return 1000.0 * 8.686 /
+                               std::clamp(rate - rateErr, 8.686 / 5.0, 8.686 / 0.012);
+                    };
+                    if (hatStep) {
+                        const int s = t.recipe - E::rHat;
+                        k.hatSlow[s * E::kBands + b] = retime(k.hatSlow[s * E::kBands + b]);
+                        k.hatTurb[s * E::kBands + b] = retime(k.hatTurb[s * E::kBands + b]);
+                    } else {
+                        m.slowMs[b] = retime(m.slowMs[b]);
+                        m.turbMs[b] = retime(m.turbMs[b]);
+                        if (o == E::kBell) {
+                            for (int j = 0; j < m.modes; ++j)
+                                if (E::sheetBandOf(m.hz[j]) == b) m.ms[j] = retime(m.ms[j]);
+                        }
+                    }
+                } else if (owner && hatStep && dL == 0.0 && dE < -0.5 && dM > dE + 1.0) {
+                    // Short closed-hat steps are silent by 0.2 s (dL == 0): when the sheet
+                    // alone already overshoots 0-25 ms while starving 30-160 ms, its decay
+                    // is too short and needs lengthening directly from dM - dE.
+                    const int s = t.recipe - E::rHat;
+                    const double grow = std::clamp(std::exp(0.10 * (dM - dE)), 1.0, 1.35);
+                    const double cap = s == 0 ? 95.0 : 5000.0;
+                    k.hatSlow[s * E::kBands + b] =
+                        std::min(k.hatSlow[s * E::kBands + b] * grow, cap);
+                    k.hatTurb[s * E::kBands + b] =
+                        std::min(k.hatTurb[s * E::kBands + b] * grow, cap);
+                }
+                // The fast attack: what the first span lacks or has too much of,
+                // given what the attack itself gives there (accounting for pan/ILD).
+                if (dE != 0.0) {
+                    const double ild = S::dbToGain(-m.bandIld[b]);
+                    const double ildL = std::sqrt(2.0 / (1.0 + ild * ild));
+                    const double ildR = ildL * ild;
+                    const double panSq =
+                        0.5 * (panL * panL * ildL * ildL + panR * panR * ildR * ildR);
+                    const double need = want[i].p[0][b] - got[i].p[0][b];
+                    const double tf =
+                        0.001 *
+                        (hatStep ? k.hatFast[(t.recipe - E::rHat) * E::kBands + b] : m.fastMs[b]);
+                    const double len = kSpan[0][1];
+                    const double avg = (tf / (2.0 * len)) * (1.0 - std::exp(-2.0 * len / tf));
+                    const double amp = S::dbToGain(l.level);
+                    const double fa = l.fast[b] > -119.0 ? amp * S::dbToGain(l.fast[b]) : 0.0;
+                    const double has = panSq * fa * fa * avg;
+                    const double will = std::max(has + 0.85 * need, has * 0.0625);
+                    if (will > 1e-20 * top[0] + 1e-30) {
+                        const double nf = std::sqrt(will / std::max(panSq * avg, 1e-6));
+                        l.fast[b] = std::clamp(20.0 * std::log10(nf / amp), -120.0, 40.0);
+                    } else if (need < 0.0) {
+                        l.fast[b] = -120.0;
+                    }
+                }
+            }
+        }
+        // The hi-hat's steps grow from closed to open still, within physical step caps.
+        static constexpr double kHatCapMs[E::kSteps] = {95.0,   260.0,  420.0,  620.0, 820.0,
+                                                        1050.0, 1300.0, 1650.0, 2200.0};
+        for (int b = 0; b < E::kBands; ++b)
+            for (auto* table : {&k.hatSlow, &k.hatTurb}) {
+                std::vector<double> v(E::kSteps);
+                for (int s = 0; s < E::kSteps; ++s)
+                    v[s] = std::min((*table)[s * E::kBands + b], kHatCapMs[s]);
+                rising(v);
+                for (int s = 0; s < E::kSteps; ++s) (*table)[s * E::kBands + b] = v[s];
+            }
+        for (int b = 0; b < E::kBands; ++b) {
+            k.model[E::kHat].slowMs[b] = k.hatSlow[(E::kSteps - 1) * E::kBands + b];
+            k.model[E::kHat].turbMs[b] = k.hatTurb[(E::kSteps - 1) * E::kBands + b];
+        }
+    }
+    emit(k);
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    // The verbs that need no spec: the compiled-in kit, every articulation.
+    const std::string first = argc > 1 ? argv[1] : "";
+    const bool bare = argc < 3 || std::strncmp(argv[2], "--", 2) == 0;
+    if (first == "fit-cymbals") {
+        if (argc < 3) {
+            std::fprintf(stderr, "usage: drumlin-fit fit-cymbals <oh dir> [--rounds N]\n");
+            return 2;
+        }
+        int rounds = 4;
+        for (int i = 3; i + 1 < argc; ++i)
+            if (std::strcmp(argv[i], "--rounds") == 0) rounds = std::atoi(argv[i + 1]);
+        return fitCymbals(argv[2], rounds);
+    }
+    if ((first == "sheet-check" || first == "cuts") && bare) {
+        Spec spec;
+        E::fittedKit(spec.kit);
+        E::deriveToms(spec.kit);
+        for (int o = 0; o < E::kObjects; ++o) spec.objects.push_back(o);
+        for (int i = 0; i < E::kRecipes; ++i)
+            if (spec.kit.recipe[i].layers > 0) spec.recipes.push_back(i);
+        double seconds = 6.0;
+        for (int i = 2; i + 1 < argc; ++i)
+            if (std::strcmp(argv[i], "--seconds") == 0) seconds = std::atof(argv[i + 1]);
+        return first == "cuts" ? cuts(spec, seconds) : sheetCheck(spec.kit);
+    }
     if (argc < 3) {
         std::fprintf(
             stderr,
             "usage: drumlin-fit "
-            "seed|plate|fit|score|render|listen|floor|judge|passive|cuts|emit|bench "
+            "seed|fit|score|render|listen|floor|judge|sheet-check|cuts|emit|bench|fit-cymbals "
             "<spec> [...]\n"
             "  seed <spec> [--rounds N] [--parts 012] [--taus 0|1] [--modes 0|1] "
             "[--blooms 0|1] [--threads T]\n"
-            "  plate <spec> [--rounds N]\n"
             "  fit <spec> [--evals N] [--seed S] [--sigma X] [--threads T]\n"
             "  score <spec>\n  render <spec> <dir>\n  listen <spec> <dir>\n  floor <spec>\n"
-            "  judge <spec> <dir>\n  passive <spec> [--seconds S]\n  cuts <spec> [--seconds S]\n"
-            "  emit <spec>\n  bench <spec> [--rate Hz] [--block frames] [--seconds S]\n");
+            "  judge <spec> <dir>\n  sheet-check [<spec>]\n  cuts [<spec>] [--seconds S]\n"
+            "  emit <spec>\n  bench <spec> [--rate Hz] [--block frames] [--seconds S]\n"
+            "  fit-cymbals <oh dir> [--rounds N]\n");
         return 2;
     }
     const std::string verb = argv[1];
-    Spec spec = readSpec(argv[2], verb != "emit" && verb != "bench");
+    Spec spec = readSpec(
+        argv[2], verb != "emit" && verb != "bench" && verb != "sheet-check" && verb != "cuts");
     if (verb == "emit") {
         emit(spec.kit);
         return 0;
@@ -3215,8 +4460,8 @@ int main(int argc, char** argv) {
         if (verb == "render") report(p, spec.kit, c);
         return 0;
     }
-    if (verb == "passive") return passive(spec, option("--seconds", 20.0));
-    if (verb == "cuts") return cuts(spec, option("--seconds", 6.0));
+    if (verb == "sheet-check") return sheetCheck(spec.kit);
+    if (verb == "cuts") return cuts(spec, option("seconds", 6.0));
     if (verb == "floor") {
         // Each recording scored as if it were a render of the next one: how
         // far two real takes lie apart, the least a fit can expect.
@@ -3273,13 +4518,6 @@ int main(int argc, char** argv) {
         if (options.count("parts")) opt.parts = options["parts"];
         report(p, spec.kit, c);
         seed(spec, p, opt);
-        writeBest(spec.path + ".best", spec, spec.kit);
-        report(p, spec.kit, c);
-        return 0;
-    }
-    if (verb == "plate") {
-        report(p, spec.kit, c);
-        seedPlate(spec, p, c, static_cast<int>(option("rounds", 6)));
         writeBest(spec.path + ".best", spec, spec.kit);
         report(p, spec.kit, c);
         return 0;
