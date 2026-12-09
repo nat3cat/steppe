@@ -270,6 +270,8 @@ Field fieldOf(E::Kit& k, const std::string& name) {
     }
     if (p[0] == "hat" && p.size() == 2 && (a = indexed(p[1], "modeMs")) >= 0 && a < E::kSteps)
         return {&k.hatModeMs[a], nullptr};
+    if (p[0] == "hat" && p.size() == 2 && (a = indexed(p[1], "plateMs")) >= 0 && a < E::kSteps)
+        return {&k.hatPlateMs[a], nullptr};
     if (p[0] == "room" && p.size() == 2) {
         if (p[1] == "low") return {&k.roomLow, nullptr};
         if (p[1] == "high") return {&k.roomHigh, nullptr};
@@ -357,6 +359,7 @@ void modelNames(const E::Kit& k, int o, std::vector<std::string>& out) {
     if (o == E::kHat) {
         for (int s = 0; s < E::kSteps; ++s) {
             out.push_back(numbered("hat.modeMs", s));
+            out.push_back(numbered("hat.plateMs", s));
             for (int b = 0; b < m.bands; ++b) {
                 out.push_back(numbered("hat.fast", s, ".") + std::to_string(b));
                 out.push_back(numbered("hat.slow", s, ".") + std::to_string(b));
@@ -1226,10 +1229,11 @@ std::vector<double> attackSpans(const std::vector<double>& map, int bands) {
     return out;
 }
 
-// The wash: the tail's twelve bands from 0.1 s to 2 s, every frame counted
-// alike. The body's weights fall with time (a sixth at 0.4 s), so a top that
-// dies 5 dB early between 0.15 and 1 s costs the body little.
-constexpr int kWashFrom = 4800, kWashTo = 96000;
+// The wash: the tail's twelve bands from 30 ms to 2 s, every frame counted
+// alike. The body's weights fall with time (a sixth at 0.4 s), so a crash's
+// 30-150 ms bloom rise or a top that dies 5 dB early between 0.15 and 1 s
+// costs the body little.
+constexpr int kWashFrom = 1440, kWashTo = 96000;
 constexpr double kWashFloor = 50.0;
 
 // The flutter: how far each third octave's level (1 to 8 kHz, 21 ms frames
@@ -1396,7 +1400,7 @@ Set measure(const Spec& spec, const Target& t) {
             span.textureFrom = count;
             span.textureTo = 0;
             for (int e = 0; e < count; ++e) {
-                if ((lo + span.edges[e]) * binHz < 500.0 ||
+                if ((lo + span.edges[e]) * binHz < 300.0 ||
                     (lo + span.edges[e + 1]) * binHz > 12000.0)
                     continue;
                 span.textureFrom = std::min(span.textureFrom, e);
@@ -2709,6 +2713,8 @@ void emit(const E::Kit& k) {
             list("k.hatFast", &k.hatFast[0], E::kSteps * E::kBands, E::kSteps * E::kBands, "    ");
             list("k.hatSlow", &k.hatSlow[0], E::kSteps * E::kBands, E::kSteps * E::kBands, "    ");
             list("k.hatModeMs", &k.hatModeMs[0], E::kSteps, E::kSteps, "    ");
+            if (m.plateMs > 0.0)
+                list("k.hatPlateMs", &k.hatPlateMs[0], E::kSteps, E::kSteps, "    ");
         }
         std::printf("}\n\n");
         for (int i = 0; i < E::kRecipes; ++i) {

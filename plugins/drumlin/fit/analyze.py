@@ -861,7 +861,7 @@ TAIL_FROM, TAIL_SIZE, TAIL_HOP, TAIL_FLOOR_DB = 2.0, 4096, 2048, 40.0
 # A plate's three further parts (the fitter's `attack`, `wash` and `flutter`), in frames at 48 kHz.
 ATTACK_SIZE, ATTACK_HOP, ATTACK_FRAMES, ATTACK_PRE, ATTACK_FLOOR_DB = 128, 24, 33, 48, 40.0
 ATTACK_SPANS = (1, 5, 10, 19, 33)  # each span's first frame: to 1 ms after the hit, 3.5, 8 and 15 ms
-WASH_FROM, WASH_TO, WASH_FLOOR_DB = 4800, 96000, 50.0
+WASH_FROM, WASH_TO, WASH_FLOOR_DB = 1440, 96000, 50.0
 FLUTTER_FROM, FLUTTER_TO, FLUTTER_SIZE, FLUTTER_HOP = 14400, 168000, 1024, 240
 
 
@@ -940,7 +940,7 @@ def texture_of(pa, pb, points, sr):
     lo, edges = int(150.0 * points / sr), thirds(points, len(pa), sr)
     ra, rb, d = ranked(pa, edges), ranked(pb, edges), []
     for a, b in zip(edges[:-1], edges[1:]):
-        if (lo + a) * sr / points < 500.0 or (lo + b) * sr / points > 12000.0:
+        if (lo + a) * sr / points < 300.0 or (lo + b) * sr / points > 12000.0:
             continue
         d.append(float(np.mean(np.abs(ra[a:b] - rb[a:b]))))
     return math.sqrt(float(np.mean(np.square(d)))) if d else 0.0
