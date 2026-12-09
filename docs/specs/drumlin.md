@@ -142,7 +142,9 @@ A piece is built from up to five elements driven by its strokes:
   metal's steady partials, with a pitch that can bend down after a hard
   stroke, an optional two-stage early damping (`early`), and on cymbals a
   per-partial stereo phase offset (`turn`) so overhead-spaced partials keep
-  their measured stereo width without collapsing in mono;
+  their measured stereo width without collapsing in mono plus an optional
+  passive bloom rise (`riseMs`) that cancels the mode's initial step so
+  blooming body partials swell smoothly after the stick strike;
 - a **procedural Weyl-sheet and turbulent continuum** on all ten cymbals
   (hi-hat, both rides, crashes 1 to 3, chinas 1 and 2, splash and accent
   bell): up to 1,400 procedural, un-kicked damped bronze partials
@@ -525,18 +527,18 @@ pitch and decay are measured through its wires, which hide part of both.
 **Performance** (Debug `build/dev`, this machine, with all ten cymbals on
 the procedural Weyl-sheet and turbulent continuum engine). `clap-worstblock`
 at 96 kHz in 128-frame blocks (1.333 ms) plays a keyboard's scenarios, which
-on this kit are a mixture of pieces. The worst single block is 0.381 ms for
+on this kit are a mixture of pieces. The worst single block is 0.373 ms for
 `chord4` (keys 28, 33, 38 and 43: both snares, a china and the floor tom at
-once), 0.383 ms for `retrigger4` (the same again over their ring), 0.391 ms
-for `chord6` (keys 48, 52 and 55 sound; its other three are silent), 0.755 ms
+once), 0.377 ms for `retrigger4` (the same again over their ring), 0.388 ms
+for `chord6` (keys 48, 52 and 55 sound; its other three are silent), 0.743 ms
 for `pedal16` (sixteen keys at once, of which 36 to 57 in threes sound:
-eight pieces), 0.555 ms for `arp16` (the same in turn) and 0.504 ms for
-`drag` (keys 28 to 43, 40 ms apart, all sounding): 29 % of the block for
-chords and 57 % at worst, with no non-finite sample (in Release:
-0.097–0.103 ms for chords, 0.129 ms / 9.7 % for `drag`, and 0.196 ms /
+eight pieces), 0.564 ms for `arp16` (the same in turn) and 0.501 ms for
+`drag` (keys 28 to 43, 40 ms apart, all sounding): 28–29 % of the block for
+chords and 56 % at worst, with no non-finite sample (in Release:
+0.093–0.100 ms for chords, 0.130 ms / 9.7 % for `drag`, and 0.196 ms /
 14.7 % for `pedal16`).
 
-The release `Drumlin.clap` is 2,792,656 bytes on Linux.
+The release `Drumlin.clap` is 2,796,888 bytes on Linux.
 
 **Limits.** The reference is one kit heard by one stereo pair, so there
 are no close microphones: an extra output carries a piece's overhead
@@ -592,12 +594,13 @@ repository.
 - **Cymbal fit (`fit-cymbals`).** All ten cymbals (40 dynamic layers across
   hi-hat, rides, crashes, chinas, splash and accent bell) are fitted directly
   by `drumlin-fit fit-cymbals <oh_dir>`: measuring body/bell modes with
-  per-piece frequency ceilings and cross-spectral stereo turns, decomposing
-  each of the 28 logarithmic bands into Weyl-sheet sustain, turbulent
-  continuum, fast attack bridge and physical bloom (4–140 ms) with per-band
-  decay ownership across articulations, and running six closed-loop
-  engine-in-the-loop refinement rounds over early (0–25 ms), mid (30–160 ms)
-  and late (0.2–1.5 s) band powers.
+  per-piece frequency ceilings, cross-spectral stereo turns and mode bloom
+  rise times (`riseMs`), decomposing each of the 28 logarithmic bands into
+  Weyl-sheet sustain, turbulent continuum, fast attack bridge and physical
+  bloom (4–140 ms) with per-band decay ownership across articulations, and
+  running six closed-loop engine-in-the-loop refinement rounds over four
+  Hann-windowed spans: click (0–12 ms), transition (12–32 ms), mid
+  (30–160 ms) and late (0.2–1.5 s).
 - **Emit and check.** `drumlin-fit emit` and `fit-cymbals` write the recipe
   table that is pasted into the script; `sheet-check` verifies the IFFT
   overlap-add null test (−73.9 dB) and strictly passive decay to rest across

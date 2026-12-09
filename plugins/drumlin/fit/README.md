@@ -38,7 +38,8 @@ up to four dynamic layers `l<n>`):
   stronger it starts (`early`). On drums they carry the shell and head; on
   cymbals they carry the low body modes (and dedicated bell/ping partials up
   to 5.5 kHz on rides and 10 kHz on the accent bell), each with a stereo
-  phase offset (`turn`) measured from the overhead cross-spectrum.
+  phase offset (`turn`) measured from the overhead cross-spectrum and an
+  optional passive bloom rise time (`riseMs`, emitted via `setRise`).
 - **bands**: up to 28 bands (22 on drums/cowbell, 28 logarithmic bands on
   cymbals), each a two-pole resonator over white noise (`fastMs`, `slowMs`).
   On drums they carry everything above the modes, bounded by a high-pass
