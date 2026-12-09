@@ -17,9 +17,11 @@ WASAPI/ASIO/WinMM, Win32).
   macOS arm64, Windows clang-cl, including stock CLAP validation and editor
   embedding probes) pass on `main`.
 - `feat/drumlin-acoustic-kit` replaces Drumlin's drum machine with an acoustic
-  stave kit under the same identifiers (ADR-0108, `docs/specs/drumlin.md`).
-  Its Drumlin tests pass in the six local Linux presets; native macOS and
-  Windows CI is pending on that branch.
+  stave kit under the same identifiers (ADR-0108, `docs/specs/drumlin.md`),
+  including a dispersive bronze-plate resonator with nonlinear heat/simmer
+  bloom across all ten cymbals (hi-hat through accent bell). Drumlin tests
+  pass in `dev` and `rtsan` after the all-cymbal plate rollout; full 6-preset
+  local CI and native macOS/Windows CI are pending listening sign-off.
 - Distribution packages (`package.yml`, ADR-0048/0049) build and smoke-test
   relocatable Linux tarballs (hidden static C++ runtime), macOS arm64 DMG/zip
   (ad-hoc signed), and Windows per-user NSIS/zip. Packages are unsigned.

@@ -32,17 +32,18 @@ The script's opening comment and `docs/specs/drumlin.md` describe the engine.
 What the fit sets, per piece (`m<object>`) and per stroke (`r<recipe>`, with
 up to four dynamic layers `l<n>`):
 
-- **modes**: up to 40 decaying partials, each with a frequency, a ring time,
-  a phase, how much of it is common to both channels (`side`), how far its
-  pitch glides and how much stronger it starts (`early`). They carry
-  everything below about 1 kHz: a drum's body, a cymbal's low cluster. A
-  piece with a plate also has its strongest partials above that as modes,
-  each pair of a doublet as two modes at their measured frequencies, and
-  each with a `turn`: how far round the right channel hears it ahead of the
-  left, in radians. Two microphones apart hear a partial at two points of
-  its turn, the same in every recording of the piece (the cross spectrum at
-  a ride's partials agrees to 0.9 and more over all its strokes); with every
-  partial in step the pair is mono where the recordings are wide.
+- **modes**: up to 64 decaying partials (14 for drums, 22 to 64 for cymbals),
+  each with a frequency, a ring time, a phase, how much of it is common to
+  both channels (`side`), how far its pitch glides and how much stronger it
+  starts (`early`). They carry everything below about 1 kHz: a drum's body,
+  a cymbal's low cluster. A piece with a plate also has its strongest early
+  and late partials above that as modes, each pair of a doublet as two modes
+  at their measured frequencies, and each with a `turn`: how far round the
+  right channel hears it ahead of the left, in radians. Two microphones apart
+  hear a partial at two points of its turn, the same in every recording of
+  the piece (the cross spectrum at a ride's partials agrees to 0.9 and more
+  over all its strokes); with every partial in step the pair is mono where
+  the recordings are wide.
 - **bands**: up to 22 bands of noise, each with its own noise per channel,
   a centre, a width, and two decaying parts (`fastMs`, `slowMs`). They carry
   everything above the modes. A two-pole band cannot follow a steep edge, so
@@ -126,6 +127,7 @@ Field names: `m3.hp`, `m3.lidHz`, `m3.lidMs`, `m3.pan`, `m3.offsetMs`, `m3.shimm
 `.damp`, `.dampMs`, `.thump`, `.thumpMs`, `.bloomFast1`, `.mode4`, `.fast7`, `.slow7`,
 `.strike`, `.place`, `.bloomRing1`, `.ring7`, `.heat`, `.simmer`, `.simmerMs`, `.tip`),
 `hat.fast<step>.<band>`, `hat.slow<step>.<band>`, `hat.modeMs<step>`,
+`hat.plateMs<step>`,
 `room.low`, `room.high`, `room.wet`, `room.cut`, `room.floor`, `tap<j>.ms`, `tap<j>.db`,
 `sym.<from>.<to>`, `wiresym.<from>.<snare>`, `human.level<family>` (`.hit`,
 `.body`, `.bands`, `.decay`, `.pitch`, `.place`). An amount below -119 dB is
@@ -213,7 +215,7 @@ every one of them, the parts averaged over the set, each in dB:
   (below);
 - **texture** (weight 0 unless asked for): in the spans of the ring from
   60 ms on, how far the render's prominences, sorted within each third of an
-  octave from 500 Hz to 12 kHz, lie from the recording's, rank by rank.
+  octave from 300 Hz to 12 kHz, lie from the recording's, rank by rank.
   It hears what no other part does: whether a third of an octave is partials
   standing apart or smooth noise, wherever the partials are. A ride's old
   fit of bands scored 6.6 to 8.1 here; two takes of the ride, 1.1;
@@ -229,10 +231,10 @@ every one of them, the parts averaged over the set, each in dB:
   octave too high, costs it nothing, and is the first thing heard. (Frame
   by frame, the bands of a few milliseconds of noise are chance: a score
   of them is 5 dB at best and moves no search);
-- **wash** (weight 0 unless asked for): the tail's bands from 0.1 s to 2 s,
+- **wash** (weight 0 unless asked for): the tail's bands from 30 ms to 2 s,
   frame by frame, down to 50 dB under the loudest and every frame the same
-  weight: where a crash blooms and how its top holds on, which the body's
-  falling weights let go;
+  weight: where a crash blooms (including its 30–150 ms rise) and how its top
+  holds on, which the body's falling weights let go;
 - **flutter** (weight 0 unless asked for): how far each third of an octave
   from 1 to 8 kHz moves about its own smooth decay (a parabola in dB)
   between 0.3 s and 3.5 s, against the recording's: a wash that stands

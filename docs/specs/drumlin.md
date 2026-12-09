@@ -135,16 +135,33 @@ whose slot is taken while it is still delivering (33 at once) gives up
 what it has not yet delivered, without a click. A note-off does nothing:
 drums play out.
 
-A piece is three things driven by its strokes:
+A piece is built from up to five elements driven by its strokes:
 
-- up to 14 **modes**, each a complex phasor `z ← z·r·e^{jω} + stroke`, for
-  the shell's and the metal's steady partials, with a pitch that can bend
-  down after a hard stroke and a damping that is heavier at first;
+- up to 64 **modes** (up to 14 on drums and cowbell, 22 to 64 on cymbals),
+  each a complex phasor `z ← z·r·e^{jω} + stroke`, for the shell's and the
+  metal's steady partials, with a pitch that can bend down after a hard
+  stroke, an optional two-stage early damping (`early`), and on cymbals a
+  per-partial stereo phase offset (`turn`) so overhead-spaced partials keep
+  their measured stereo width without collapsing in mono;
+- a **dispersive bronze plate** on all ten cymbals (hi-hat, both rides,
+  crashes 1 to 3, chinas 1 and 2, splash and accent bell): an eight-line
+  coupled feedback network with an orthogonal lossless scattering matrix,
+  fractional-delay allpasses, dispersion allpasses, nested allpasses,
+  four-band frequency-dependent damping (`plateLowMs`, `plateMidMs`,
+  `plateHighMs`, `plateAirMs`), uneven per-line losses, slow inter-line
+  wander, and energy-preserving nonlinear mode-coupling (`heat`) plus a
+  post-stroke spectral bloom (`simmer`). A stroke feeds the plate with its
+  contact pulse (`strike`, distributed across the lines by strike position
+  `place`) and band-shaped noise drives (`ring`) that swell on a raised
+  cosine (`bloomRing`). On rides, `Ride Wash` scales the bow's plate drive
+  and simmer;
+- a **stick-tip** transient on cymbals (`tipHz`, `tipQ`, `tipMs`): a short
+  wide-band contact burst routed straight to the output for the crisp first
+  milliseconds of stick-on-bronze impact;
 - up to 22 **bands** of noise, each a two-pole resonator over white noise
   with a fast and a slow level that decay separately, for everything
-  inharmonic: the stick, the wires, a cymbal's wash. A cymbal's slow part
-  swells after the stroke (a raised-cosine bloom) rather than starting at
-  full level, and its levels wander a little as it rings (the shimmer);
+  inharmonic: drum heads, snare wires, attack transients, and an optional
+  controlled high-frequency shimmer bed alongside a cymbal's plate;
 - a **lid**, a fourth-order Butterworth low-pass that each stroke opens to
   the top (20 kHz or 0.45 of the rate) and that closes to the piece's
   fitted frequency with its fitted time, which is how a struck head or
@@ -209,9 +226,10 @@ close it, 46 and 24 open it, 26 puts it at Half Open and has it follow that
 parameter while the stroke rings, so a wheel or automation opens and closes
 a ringing hat. A stroke plays the blend of the two of the nine steps either
 side of the pedal, and the pedal sets the damping of everything already
-ringing, so closing the pedal chokes an open hat as a foot does, with the
-closing's own sound when key 44 does it. Key 54 is a light tip wherever the
-pedal is, without moving it.
+ringing—its modes, its noise bands and its bronze plate (`hatPlateMs`)—so
+closing the pedal chokes an open hat as a foot does, with the closing's own
+sound when key 44 does it. Key 54 is a light tip wherever the pedal is,
+without moving it.
 
 Each **snare**'s wires are the slow part of its noise. A wires-on stroke
 gives them energy and a wires-off one (keys 27, 29 and 39, or any snare key
@@ -219,11 +237,12 @@ with that snare's Wires at 0) does not; they go on and off over 4 ms. Wires
 scales the bed and Tension shortens and brightens it.
 
 A **hand** (keys 21 to 23) is not a stroke. It lays a damping on the
-cymbals of its set that bites over the piece's fitted time (57 to 104 ms,
-80 where none was measured) at fitted rates for each part of the spectrum
-(28, 50 and 143 dB/s by default, low to high), firmer with velocity, and
-adds the grab's own small sound. The next stroke on a choked cymbal lifts
-the hand.
+cymbals of its set (their modes, bands and bronze plates) that bites over
+the piece's fitted time (57 to 104 ms, 80 where none was measured) at fitted
+rates for each part of the spectrum (28, 50 and 143 dB/s by default, low to
+high), firmer with velocity, and adds the grab's own small sound from the
+cymbal's low bands and plate energy. The next stroke on a choked cymbal
+lifts the hand.
 
 ### 2.4 Humanize
 
@@ -504,21 +523,23 @@ piece draws the same twelve deviates, so twelve strokes sample a spread
 only coarsely (the kick's twelve happen to be wide in pitch), and a snare's
 pitch and decay are measured through its wires, which hide part of both.
 
-**Performance** (Debug `build/dev`, this machine). `clap-worstblock` at
-96 kHz in 128-frame blocks (1.333 ms) plays a keyboard's scenarios, which
-on this kit are a mixture of pieces. The worst single block is 0.211 ms for
-`chord4` (keys 28, 33, 38 and 43: both snares, a china and the floor tom at
-once), 0.207 ms for `retrigger4` (the same again over their ring), 0.213 ms
-for `chord6` (keys 48, 52 and 55 sound; its other three are silent),
-0.339 ms for `pedal16` (sixteen keys at once, of which 36 to 57 in threes
-sound: eight pieces), 0.245 ms for `arp16` (the same in turn) and 0.331 ms
-for `drag` (keys 28 to 43, 40 ms apart, all sounding): 16 % of the block
-for a chord and 25 % at worst, with no non-finite sample. `clap-bench`
-(48 kHz): 4.3 % of a core at the defaults (14.0 refs), 3.5 % (Wires Off
-Tribal) to 4.8 % (Separate Outs) over the factory patches (13.9 refs mean),
-7.1 % with every parameter automated.
+**Performance** (Debug `build/dev`, this machine, with all ten cymbals on
+the dispersive bronze plate). `clap-worstblock` at 96 kHz in 128-frame
+blocks (1.333 ms) plays a keyboard's scenarios, which on this kit are a
+mixture of pieces. The worst single block is 0.244 ms for `chord4` (keys
+28, 33, 38 and 43: both snares, a china and the floor tom at once),
+0.253 ms for `retrigger4` (the same again over their ring), 0.303 ms for
+`chord6` (keys 48, 52 and 55 sound; its other three are silent), 0.497 ms
+for `pedal16` (sixteen keys at once, of which 36 to 57 in threes sound:
+eight pieces), 0.414 ms for `arp16` (the same in turn) and 0.587 ms for
+`drag` (keys 28 to 43, 40 ms apart, all sounding): 18–23 % of the block
+for chords and 44 % at worst, with no non-finite sample (in Release:
+0.064–0.075 ms for chords and 0.144 ms, 10.8 %, for `drag`). `clap-bench`
+(Debug, 48 kHz): 5.8 % of a core at the defaults (19.4 refs), 4.9 % (Wires
+Off Tribal) to 6.3 % (Separate Outs) over the factory patches (19.1 refs
+mean), 9.2 % with every parameter automated.
 
-The release `Drumlin.clap` is 2,666,456 bytes on Linux.
+The release `Drumlin.clap` is 2,762,120 bytes on Linux.
 
 **Limits.** The reference is one kit heard by one stereo pair, so there
 are no close microphones: an extra output carries a piece's overhead
@@ -550,23 +571,33 @@ repository.
   alone against its own takes; the drums' answers to each other; and the
   hi-hat's nine pedal steps as one object, their decays made to grow step
   by step.
-- **Score.** Nine parts between a render and the takes: the hit (28 bands
-  in 6 ms frames), the body (44 bands from 25 Hz in 43 ms frames), the
-  level's curve (8 ms windows every 2 ms, to 50 dB down), the waveform at
-  the hit, the fine spectrum (23 Hz bins), the crest (5 ms), the stereo
+- **Score.** Nine base parts between a render and the takes: the hit (28
+  bands in 6 ms frames), the body (44 bands from 25 Hz in 43 ms frames),
+  the level's curve (8 ms windows every 2 ms, to 50 dB down), the waveform
+  at the hit, the fine spectrum (23 Hz bins), the crest (5 ms), the stereo
   picture (level difference and correlation in three ranges), then the
-  velocity and tone trends across a recipe's layers. The total is the mean
-  of hit, body, level, fine, crest and stereo, plus the ring penalty.
+  velocity and tone trends across a recipe's layers. Plated cymbals add
+  five bronze-specific parts: `texture` (rank-sorted partial prominence per
+  third of an octave from 300 Hz to 12 kHz), `tail` (late sustain from 2 s
+  to window end), `attack` (four spans over the first 15 ms), `wash`
+  (unweighted frames from 30 ms to 2 s capturing crash bloom), and
+  `flutter` (third-octave level churn from 0.3 to 3.5 s). The total is the
+  mean of hit, body, level, fine, crest and stereo, plus the ring penalty.
 - **Ring penalty.** Fitted modes can add up to a pitch the recording does
   not have, which no band measure hears and every listener does. Over four
   spans of the ring (5–60 ms, 60–250 ms, 250 ms–1.5 s, 1.5–6 s), in spectra
   of up to 8192 points, each peak's height over its third-octave
-  surroundings is compared with the largest such height anywhere in the
-  recorded set for that layer; a render pays for every peak more than
-  10 dB beyond it. Under 1 there is no ring; a fit passes up to 2.
+  surroundings is compared with the recorded set for that layer (by bin on
+  drums, and by prominence rank within each third of an octave via
+  `ring rank` on plated cymbals so dense natural plate partials are judged
+  by prominence distribution rather than exact bin coincidence). Under 1
+  there is no ring; a fit passes up to 2.
 - **Emit and check.** `drumlin-fit emit` writes the recipe table that is
-  pasted into the script, and `bench` times it. The closed loop (§5) then
-  measures the built plugin, not the fitter's renderer.
+  pasted into the script; `passive` verifies lossless energy conservation
+  and strictly passive decay across 44.1–192 kHz, `cuts` verifies
+  block-split invariance across control ticks, and `bench` times it. The
+  closed loop (§5) then measures the built plugin, not the fitter's
+  renderer.
 
 ## 7. Tests
 
