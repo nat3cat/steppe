@@ -137,7 +137,7 @@ drums play out.
 
 A piece is built from up to five elements driven by its strokes:
 
-- up to 64 **modes** (up to 14 on drums and cowbell, 12 to 48 on cymbals),
+- up to 64 **modes** (up to 14 on drums and cowbell, 12 to 56 on cymbals),
   each a complex phasor `z ← z·r·e^{jω} + stroke`, for the shell's and the
   metal's steady partials, with a pitch that can bend down after a hard
   stroke, an optional two-stage early damping (`early`), and on cymbals a
@@ -149,14 +149,15 @@ A piece is built from up to five elements driven by its strokes:
   (`sheetModes`) distributed with constant modal density (*Weyl's law*,
   log-normal amplitude spread `sheetSigmaDb`, Q spread `sheetQSpread`) and
   a paired turbulent spectral continuum (`turb`, `turbMs`), synthesized in
-  the frequency domain via 512-point overlap-add IFFT (`supple::script::Stft`
-  with a 6-bin minimum-sidelobe kernel, 128-sample hop at 48 kHz, staggered
-  across the cymbal slots to bound per-frame work). Each of 28 logarithmic
-  bands carries independent decay (`slowMs`, `turbMs`), stereo level
-  difference (`bandIld`), and physical post-stroke bloom (`bloomMs`, `beta`),
-  with a zero-latency SVF bridge carrying the first milliseconds while the
-  IFFT frame rises. On rides, `Ride Wash` scales the bow's sheet and
-  continuum drive;
+  the frequency domain via an inline 2048-point overlap-add radix-2 IFFT
+  (scaling to 4096 at 88.2/96 kHz and 8192 at 176.4/192 kHz, 512-sample hop
+  at 48 kHz, 3-term minimum-sidelobe 6-bin kernel and Hann post-window,
+  staggered across the cymbal slots to bound per-frame work). Each of 28
+  logarithmic bands carries independent decay (`slowMs`, `turbMs`), stereo
+  level difference (`bandIld`), and physical post-stroke bloom (`bloomMs`,
+  `beta`), with a zero-latency SVF bridge carrying the first milliseconds
+  while the IFFT frame rises. On rides, `Ride Wash` scales the bow's sheet
+  and continuum drive;
 - up to 28 **bands** of noise (up to 22 on drums/cowbell, 28 on cymbals),
   each a two-pole resonator over white noise with fast and slow envelopes
   for drum heads, snare wires, and the zero-latency attack bridge on cymbals;
@@ -524,18 +525,18 @@ pitch and decay are measured through its wires, which hide part of both.
 **Performance** (Debug `build/dev`, this machine, with all ten cymbals on
 the procedural Weyl-sheet and turbulent continuum engine). `clap-worstblock`
 at 96 kHz in 128-frame blocks (1.333 ms) plays a keyboard's scenarios, which
-on this kit are a mixture of pieces. The worst single block is 0.369 ms for
+on this kit are a mixture of pieces. The worst single block is 0.381 ms for
 `chord4` (keys 28, 33, 38 and 43: both snares, a china and the floor tom at
-once), 0.368 ms for `retrigger4` (the same again over their ring), 0.410 ms
-for `chord6` (keys 48, 52 and 55 sound; its other three are silent), 0.745 ms
+once), 0.383 ms for `retrigger4` (the same again over their ring), 0.391 ms
+for `chord6` (keys 48, 52 and 55 sound; its other three are silent), 0.755 ms
 for `pedal16` (sixteen keys at once, of which 36 to 57 in threes sound:
-eight pieces), 0.582 ms for `arp16` (the same in turn) and 0.517 ms for
-`drag` (keys 28 to 43, 40 ms apart, all sounding): 28–31 % of the block
-for chords and 56 % at worst, with no non-finite sample (in Release:
-0.095–0.101 ms for chords, 0.133 ms / 9.9 % for `drag`, and 0.204 ms /
-15.3 % for `pedal16`).
+eight pieces), 0.555 ms for `arp16` (the same in turn) and 0.504 ms for
+`drag` (keys 28 to 43, 40 ms apart, all sounding): 29 % of the block for
+chords and 57 % at worst, with no non-finite sample (in Release:
+0.097–0.103 ms for chords, 0.129 ms / 9.7 % for `drag`, and 0.196 ms /
+14.7 % for `pedal16`).
 
-The release `Drumlin.clap` is 2,796,752 bytes on Linux.
+The release `Drumlin.clap` is 2,792,656 bytes on Linux.
 
 **Limits.** The reference is one kit heard by one stereo pair, so there
 are no close microphones: an extra output carries a piece's overhead

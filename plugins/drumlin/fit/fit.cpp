@@ -3320,11 +3320,12 @@ std::vector<BodyMode> measureModes(const CymLayer& c, const std::vector<double>&
     static const double wins[5][2] = {
         {0.008, 0.075}, {0.075, 0.24}, {0.24, 0.60}, {0.60, 1.25}, {1.25, 2.15}};
     const size_t nf = freqs.size();
-    std::vector<std::array<double, 5>> pl(nf), pr(nf), dphi(nf);
+    std::vector<std::array<double, 5>> pl(nf), pr(nf);
+    std::vector<std::array<std::complex<double>, 5>> cross(nf);
     for (size_t q = 0; q < nf; ++q) {
         pl[q].fill(0.0);
         pr[q].fill(0.0);
-        dphi[q].fill(0.0);
+        cross[q].fill(std::complex<double>(0.0, 0.0));
     }
     const double takes = static_cast<double>(c.takes.size());
     for (const Sound& x : c.takes) {
@@ -3380,7 +3381,7 @@ std::vector<BodyMode> measureModes(const CymLayer& c, const std::vector<double>&
                 const int kc = static_cast<int>(std::lround(hz / df));
                 pl[q][wi] += sl / takes;
                 pr[q][wi] += sr / takes;
-                dphi[q][wi] += std::arg(fr[kc] * std::conj(fl[kc])) / takes;
+                cross[q][wi] += fr[kc] * std::conj(fl[kc]);
             }
         }
     }
@@ -3394,7 +3395,7 @@ std::vector<BodyMode> measureModes(const CymLayer& c, const std::vector<double>&
         int pk = 0;
         for (int wi = 1; wi < 3; ++wi)
             if (a[wi] > a[pk]) pk = wi;
-        BodyMode m{freqs[q], 0.25, 0.002, 0.0, 0.0, dphi[q][pk]};
+        BodyMode m{freqs[q], 0.25, 0.002, 0.0, 0.0, std::arg(cross[q][pk])};
         if (a[pk] < 1e-5) {
             out.push_back(m);
             continue;
@@ -3476,6 +3477,21 @@ void contrasts(const CymLayer& c, bool china, bool bellLike, std::array<double, 
                std::array<double, E::kBands>& ratio) {
     const int ne = static_cast<int>((0.42 - 0.06) * kRate),
               nm = static_cast<int>((1.30 - 0.42) * kRate);
+    auto contrast = [](const std::vector<double>& p, int n, double lo, double hi, double fallback) {
+        std::vector<double> v;
+        for (size_t k = 0; k < p.size(); ++k) {
+            const double f = k * kRate / n;
+            if (f >= lo && f < hi) v.push_back(10.0 * std::log10(p[k] + 1e-30));
+        }
+        if (v.size() <= 20) return fallback;
+        std::sort(v.begin(), v.end());
+        return v[static_cast<size_t>(0.95 * (v.size() - 1))] -
+               v[static_cast<size_t>(0.5 * (v.size() - 1))];
+    };
+    // Measure spectral contrast (p95 - p50) per take, then average across takes:
+    // averaging power spectra first blurs inter-partial valleys and inflates broadband noise.
+    std::array<double, E::kBands> ceSum{}, cmSum{};
+    const double invTakes = 1.0 / std::max<size_t>(c.takes.size(), 1);
     std::vector<double> early(ne / 2 + 1, 0.0), mid(nm / 2 + 1, 0.0);
     for (const Sound& x : c.takes) {
         for (int pass = 0; pass < 2; ++pass) {
@@ -3488,27 +3504,20 @@ void contrasts(const CymLayer& c, bool china, bool bellLike, std::array<double, 
             Spectrum s;
             fft(buf, s);
             std::vector<double>& to = pass == 0 ? early : mid;
-            for (size_t k = 0; k < s.size() && k < to.size(); ++k)
-                to[k] += std::norm(s[k]) / c.takes.size();
+            for (size_t k = 0; k < s.size() && k < to.size(); ++k) to[k] = std::norm(s[k]);
+        }
+        for (int b = 0; b < E::kBands; ++b) {
+            const double lo = cymEdge(b), hi = cymEdge(b + 1), mid0 = std::sqrt(lo * hi);
+            const double wlo = std::max(140.0, std::min(lo, mid0 - 250.0));
+            const double whi = std::min(20000.0, std::max(hi, mid0 + 250.0));
+            ceSum[b] += contrast(early, ne, wlo, whi, 18.0) * invTakes;
+            cmSum[b] += contrast(mid, nm, wlo, whi, 22.0) * invTakes;
         }
     }
-    auto contrast = [](const std::vector<double>& p, int n, double lo, double hi, double fallback) {
-        std::vector<double> v;
-        for (size_t k = 0; k < p.size(); ++k) {
-            const double f = k * kRate / n;
-            if (f >= lo && f < hi) v.push_back(10.0 * std::log10(p[k] + 1e-30));
-        }
-        if (v.size() <= 20) return fallback;
-        std::sort(v.begin(), v.end());
-        return v[static_cast<size_t>(0.95 * (v.size() - 1))] -
-               v[static_cast<size_t>(0.5 * (v.size() - 1))];
-    };
     for (int b = 0; b < E::kBands; ++b) {
         const double lo = cymEdge(b), hi = cymEdge(b + 1), mid0 = std::sqrt(lo * hi);
-        const double wlo = std::max(140.0, std::min(lo, mid0 - 250.0));
-        const double whi = std::min(20000.0, std::max(hi, mid0 + 250.0));
-        const double ce = contrast(early, ne, wlo, whi, 18.0);
-        const double cm = contrast(mid, nm, wlo, whi, 22.0);
+        const double ce = ceSum[b];
+        const double cm = cmSum[b];
         const double most = bellLike ? 0.22 : (china ? 0.92 : 0.72);
         double s = china ? std::clamp((24.5 - ce) / 18.0, 0.30, most)
                          : std::clamp((23.0 - ce) / 21.5, 0.03, most);
@@ -3815,10 +3824,18 @@ int fitCymbals(const std::string& dir, int rounds) {
         if (o == E::kBell) {
             freqs = modeFrequencies(sum, 48, 140.0, 10000.0, 10.0, 0.006);
         } else if (o == E::kRide1 || o == E::kRide2) {
-            freqs = modeFrequencies(sum, 24, 140.0, 1800.0, 12.0, 0.012);
+            freqs = modeFrequencies(sum, 32, 140.0, 3800.0, 11.5, 0.010);
             const std::vector<double> hi =
                 modeFrequencies(bellSum, 24, 1800.0, 5500.0, 10.5, 0.008);
-            freqs.insert(freqs.end(), hi.begin(), hi.end());
+            for (double f : hi) {
+                bool dup = false;
+                for (double e : freqs)
+                    if (std::abs(f - e) < std::max(10.0, 0.008 * e)) {
+                        dup = true;
+                        break;
+                    }
+                if (!dup) freqs.push_back(f);
+            }
             std::sort(freqs.begin(), freqs.end());
         } else if (o == E::kHat) {
             freqs = modeFrequencies(sum, 24, 140.0, 2400.0, 12.0, 0.015);
@@ -4045,11 +4062,13 @@ int fitCymbals(const std::string& dir, int rounds) {
         m.hp = 0.0;
         m.lidHz = 0.0;
         m.shimmer = 0.0;
-        m.sheetModes = o == E::kRide1 ? 1152 : o == E::kSplash ? 1200 : o == E::kBell ? 512 : 1400;
+        m.sheetModes = (o == E::kRide1 || o == E::kRide2)
+                           ? 1088
+                           : (o == E::kSplash ? 1200 : (o == E::kBell ? 512 : 1400));
         m.sheetSigmaDb =
             o == E::kBell
                 ? 5.8
-                : (o == E::kRide1 ? 5.4 : (o == E::kRide2 ? 5.0 : (o == E::kHat ? 3.8 : 3.6)));
+                : (o == E::kRide1 ? 5.5 : (o == E::kRide2 ? 5.2 : (o == E::kHat ? 3.8 : 3.6)));
         m.sheetQSpread = 0.26;
         m.sheetSeed = 101 + o;
         std::array<double, E::kBands> panScale{};
@@ -4060,7 +4079,10 @@ int fitCymbals(const std::string& dir, int rounds) {
             m.bandQ[b] = 5.5;
             m.fastMs[b] = o == E::kHat ? k.hatFast[(E::kSteps - 1) * E::kBands + b] : 1000.0 * f.tf;
             m.slowMs[b] = o == E::kHat ? k.hatSlow[(E::kSteps - 1) * E::kBands + b] : 1000.0 * f.tm;
-            m.turbMs[b] = o == E::kHat ? k.hatTurb[(E::kSteps - 1) * E::kBands + b] : 1000.0 * f.tt;
+            m.turbMs[b] =
+                o == E::kHat ? k.hatTurb[(E::kSteps - 1) * E::kBands + b]
+                             : std::min(1000.0 * f.tt, std::min(m.slowMs[b] * (china ? 0.92 : 0.58),
+                                                                china ? 3500.0 : 1200.0));
             m.bandIld[b] = std::clamp(-20.0 * std::log10(f.ild), -3.5, 3.5);
             const double ild = S::dbToGain(-m.bandIld[b]);
             const double ildL = std::sqrt(2.0 / (1.0 + ild * ild));
@@ -4284,8 +4306,11 @@ int fitCymbals(const std::string& dir, int rounds) {
                         k.hatSlow[s * E::kBands + b] = retime(k.hatSlow[s * E::kBands + b]);
                         k.hatTurb[s * E::kBands + b] = retime(k.hatTurb[s * E::kBands + b]);
                     } else {
+                        const bool china = o == E::kChina1 || o == E::kChina2;
                         m.slowMs[b] = retime(m.slowMs[b]);
-                        m.turbMs[b] = retime(m.turbMs[b]);
+                        m.turbMs[b] = std::min(
+                            retime(m.turbMs[b]),
+                            std::min(m.slowMs[b] * (china ? 0.92 : 0.58), china ? 3500.0 : 1200.0));
                         if (o == E::kBell) {
                             for (int j = 0; j < m.modes; ++j)
                                 if (E::sheetBandOf(m.hz[j]) == b) m.ms[j] = retime(m.ms[j]);

@@ -32,7 +32,7 @@ The script's opening comment and `docs/specs/drumlin.md` describe the engine.
 What the fit sets, per piece (`m<object>`) and per stroke (`r<recipe>`, with
 up to four dynamic layers `l<n>`):
 
-- **modes**: up to 64 decaying partials (14 for drums and cowbell, 12 to 48
+- **modes**: up to 64 decaying partials (14 for drums and cowbell, 12 to 56
   for cymbals), each with a frequency, a ring time, a phase, how much of it
   is common to both channels (`side`), how far its pitch glides and how much
   stronger it starts (`early`). On drums they carry the shell and head; on
@@ -48,9 +48,11 @@ up to four dynamic layers `l<n>`):
   is not 0): up to 1,400 procedural, un-kicked damped partials distributed
   with constant modal density (`sheetModes`, `sheetSigmaDb`, `sheetQSpread`,
   `sheetSeed`) paired with a turbulent spectral continuum (`turb`, `turbMs`),
-  synthesized via 512-point overlap-add IFFT (`supple::script::Stft`) with
-  per-band decay (`slowMs`, `turbMs`), stereo ILD (`bandIld`) and physical
-  bloom (`bloomMs`, `beta`, 4–140 ms). On the hi-hat, `hatSlow`, `hatTurb`,
+  synthesized via an inline 2048-point overlap-add radix-2 IFFT (512-sample
+  hop at 48 kHz, scaling with sample rate, 3-term minimum-sidelobe 6-bin
+  kernel and Hann post-window) with per-band decay (`slowMs`, `turbMs`),
+  stereo ILD (`bandIld`) and physical bloom (`bloomMs`, `beta`, 4–140 ms).
+  On the hi-hat, `hatSlow`, `hatTurb`,
   `hatFast` and `hatModeMs` interpolate damping smoothly across all nine
   pedal steps.
 - **parts**: the bands in three ranges (below 300 Hz, to 3 kHz, above), each
