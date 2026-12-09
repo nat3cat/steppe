@@ -4,7 +4,8 @@
 # saved): the kit sounds on General MIDI's drum keys and on its own keys below
 # them and nowhere else, a harder stroke is louder and differs in tone,
 # Dynamics 0 % evens the levels out, the closed hat and the pedal choke the
-# open hat, Half Open moves the hat's ring from closed to open in order, a
+# open hat, the foot splash settles part-closed unless a tip stops it, Half
+# Open moves the hat's ring from closed to open in order, a
 # hand on key 22 stops a crash, the wires brighten the snare, Tune moves the
 # kick's and the toms' pitch, Decay the toms' ring, the hall rings longest and
 # widest, Width 0 % is mono, a level at its minimum is off, and a piece on an
@@ -158,6 +159,21 @@ if(rings LESS 3000 OR closed GREATER 1000 OR pedalled GREATER 1000)
                         "${pedalled} ms after the pedal (want 3000 or more, and under 1000)")
 endif()
 message(STATUS "the open hat: ${rings} ms; ${closed} ms after the closed hat, ${pedalled} ms after the pedal")
+
+# The foot splash (key 24): the pedal settles part-closed, so it rings
+# shorter than the open hat; a tip (key 54) before it settles keeps the hat
+# where the splash left it, open, ringing longer.
+set(splash "{\"key\":24,\"velocity\":0.8,\"start_s\":0,\"length_s\":0.05}")
+played("{}" "[${splash}]" 4 peak settled)
+played("{}" "[${splash},{\"key\":54,\"velocity\":0.5,\"start_s\":0.02,\"length_s\":0.05}]" 4 peak held)
+math(EXPR settledMost "${rings} - 1500")
+math(EXPR heldLeast "${settled} + 1500")
+if(settled GREATER settledMost OR held LESS heldLeast)
+    message(FATAL_ERROR "the foot splash rings ${settled} ms settling and ${held} ms held by a tip "
+                        "(want 1500 ms or more under the open hat's ${rings}, and 1500 ms or more "
+                        "over its own)")
+endif()
+message(STATUS "the foot splash: ${settled} ms settled, ${held} ms held open by a tip")
 
 # Half Open: key 26's ring grows with it, each step longer than the last.
 set(before 0)

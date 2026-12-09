@@ -157,11 +157,23 @@ A piece is built from up to five elements driven by its strokes:
   staggered across the cymbal slots to bound per-frame work). Each of 28
   logarithmic bands carries independent decay (`slowMs`, `turbMs`), stereo
   level difference (`bandIld`), and physical post-stroke bloom (`bloomMs`,
-  `beta`), plus a passive per-layer high-frequency decay scale (`hiDecay`,
-  ramping from 3.5 to 8 kHz+) so softer crash strokes damp their high shimmer
-  faster than hard hits, with a zero-latency SVF bridge carrying the first
-  milliseconds while the IFFT frame rises. On rides, `Ride Wash` scales the
-  bow's sheet and continuum drive;
+  `beta`), plus a passive per-layer, per-band decay scale (`decay`, 0.2–4×
+  the piece's ring, 1 by default; set with `setDecay` only where it is not
+  1) so each articulation and dynamic rings for its own time (a soft crash
+  damps its high shimmer faster than a hard one; the hi-hat's steps keep
+  their own tables instead). Overlapping strokes merge their scales per band
+  by energy. Every band holds at least 12 partials (`kSheetFloor`) and no
+  partial carries more than 15 % of its band's power (`kSheetMost`), drawn
+  once at load from `sheetSeed`. Above 3 kHz each partial's right channel
+  drifts in phase against the left by a fixed, deterministic rate (ramping
+  in to 0.6–1.5 Hz either way from 8 kHz, times the piece's `sheetDrift`,
+  0–4; 0 on the hi-hat, 2 on the rides), a unitary rotation that keeps the
+  partial's level in each channel but lets its two channels' coherence fall
+  as the recordings' does. A zero-latency SVF bridge carries the first
+  milliseconds while the IFFT frame rises; the noise's high-pass (`hp`,
+  fitted per piece, 0 to 340 Hz) keeps the bridge's and the attack's
+  two-pole skirts out of the low octaves a cymbal's onset leaves nearly
+  silent. On rides, `Ride Wash` scales the bow's sheet and continuum drive;
 - up to 28 **bands** of noise (up to 22 on drums/cowbell, 28 on cymbals),
   each a two-pole resonator over white noise with fast and slow envelopes
   for drum heads, snare wires, and the zero-latency attack bridge on cymbals;
@@ -231,8 +243,11 @@ side of the pedal, and the pedal sets the damping of everything already
 ringing—its modes, its attack bands, its Weyl sheet and its turbulent
 continuum (`hatSlow`, `hatTurb`, `hatFast`, `hatModeMs`)—so
 closing the pedal chokes an open hat as a foot does, with the closing's own
-sound when key 44 does it. Key 54 is a light tip wherever the pedal is,
-without moving it.
+sound when key 44 does it. The foot splash (key 24) opens the pedal and,
+30 ms later, lets it settle back over 150 ms to the fitted part-open pedal
+(`hatSplashTo`, 0.75 for this library), as a foot that splashes and stays
+resting does; any later hi-hat key or pedal move cancels the settling. Key
+54 is a light tip wherever the pedal is, without moving it.
 
 Each **snare**'s wires are the slow part of its noise. A wires-on stroke
 gives them energy and a wires-off one (keys 27, 29 and 39, or any snare key
@@ -600,10 +615,21 @@ repository.
   rise times (`riseMs`), decomposing each of the 28 logarithmic bands into
   Weyl-sheet sustain, turbulent continuum, fast attack bridge and physical
   bloom (4–140 ms) with per-band decay ownership across articulations, and
-  running six closed-loop engine-in-the-loop refinement rounds over five
+  running six closed-loop engine-in-the-loop refinement rounds over seven
   Hann-windowed spans: click (0–12 ms), transition (12–32 ms), mid
-  (30–160 ms), late (0.2–1.5 s) and tail (1.5–2.5 s), fitting per-layer
-  `hiDecay` on softer layers.
+  (30–160 ms), late (0.2–1.5 s), tail (1.5–2.5 s), the part-open hat's fall
+  (140–460 ms) and the onset (0–25 ms, which drives the attack of the bands
+  below 500 Hz that 12 ms windows cannot tell apart). Every non-hat layer's
+  per-band `decay` is fitted free against the piece's shared ring and
+  retimed within 0.55–1.35× of it (at most 5 s, and the air's own limit
+  above 15 kHz); body modes are kept only where they stand 12 dB over their
+  ±1/6-octave surroundings in the layer's own late window (0.15–1.5 s);
+  where the sheet alone overfills the click, the band's bloom (`beta`,
+  `bloomMs`) grows. Each piece's noise high-pass (`hp`) is chosen against
+  the recordings' 80–200 and 200–500 Hz over the onset and the transition,
+  its `sheetDrift` against their 12–20 kHz coherence (150 ms–1.5 s, where
+  that range is within 45 dB of the loudest band), and the foot splash's
+  resting step (`hatSplashTo`) against its recording's fall.
 - **Emit and check.** `drumlin-fit emit` and `fit-cymbals` write the recipe
   table that is pasted into the script; `sheet-check` verifies the IFFT
   overlap-add null test (−73.9 dB) and strictly passive decay to rest across

@@ -52,9 +52,11 @@ up to four dynamic layers `l<n>`):
   synthesized via an inline 2048-point overlap-add radix-2 IFFT (512-sample
   hop at 48 kHz, scaling with sample rate, 3-term minimum-sidelobe 6-bin
   kernel and Hann post-window) with per-band decay (`slowMs`, `turbMs`),
-  stereo ILD (`bandIld`), physical bloom (`bloomMs`, `beta`, 4–140 ms), and
-  a passive per-layer high-frequency decay scale (`hiDecay`, emitted via
-  `setHiDecay`) for softer cymbal strokes.
+  stereo ILD (`bandIld`), physical bloom (`bloomMs`, `beta`, 4–140 ms), a
+  passive per-layer, per-band decay scale (`decay`, 0.2–4×, emitted via
+  `setDecay` only where it is not 1), at least 12 partials a band with none
+  over 15 % of its power, and a per-hop L/R phase drift on partials above
+  3 kHz (`sheetDrift` scales it, emitted via `setSheetDrift` when not 1).
   On the hi-hat, `hatSlow`, `hatTurb`,
   `hatFast` and `hatModeMs` interpolate damping smoothly across all nine
   pedal steps.
@@ -322,7 +324,7 @@ numbers. Fit in stages, each with few free numbers and many evaluations.
 
 All ten cymbals (40 dynamic layers across hi-hat, rides, crashes, chinas,
 splash and accent bell) are fitted directly from the overhead WAV directory
-with `drumlin-fit fit-cymbals <oh_dir> --rounds 6 --threads 8`:
+with `drumlin-fit fit-cymbals <oh_dir>` (six rounds unless `--rounds N`):
 
 1. **Body & bell modes:** peaks are picked per piece with tailored ceilings
    (10 kHz / 48 modes on Accent Bell; 24 body + 24 bell modes to 5.5 kHz on
@@ -335,11 +337,25 @@ with `drumlin-fit fit-cymbals <oh_dir> --rounds 6 --threads 8`:
    (`turb`, `turbMs`), fast attack bridge (`fast`, `fastMs`) and physical
    bloom (`bloomMs` capped to 4–140 ms only where the band genuinely rises).
    Multi-articulation pieces (Rides 1 and 2) assign per-band decay ownership
-   to whichever non-bell articulation excites that band cleanly; the hi-hat
-   enforces monotonic physical step caps (95–2200 ms) from closed to open.
+   to whichever non-bell articulation excites that band cleanly and still
+   falls (a band at its recording's floor, or hum, owns nothing); every
+   other layer gets its own per-band `decay` (0.25–4× the shared ring, in
+   bands within 30 dB of its loudest). A band's measured ring is capped at
+   1.5× its own decay within 45 dB of its peak, 0.6 s below that. Body modes
+   are kept only where they stand 12 dB over their ±1/6-octave median in
+   the layer's own late window (on rides, found separately on bow, edge and
+   bell). The hi-hat enforces monotonic physical step caps (95–2200 ms) from
+   closed to open, and `hatModeMs[8]` follows its slowest measured mode.
 3. **Closed-loop refinement:** six rounds render every layer through the
-   real C++ engine, adjusting `slow`, `turb`, `fast`, `mode` (on bells) and
-   decays across early (0–25 ms), mid (30–160 ms) and late (0.2–1.5 s) spans.
+   real C++ engine, adjusting `slow`, `turb`, `fast`, `fastMs`, bloom,
+   `mode` (on bells) and each layer's `decay` (within 0.55–1.35× of what was
+   measured; a hat step's tables within 0.3–1.35×, against its 140–460 ms
+   fall too) across click (0–12 ms), transition (12–32 ms), mid
+   (30–160 ms), late (0.2–1.5 s), tail (1.5–2.5 s) and onset (0–25 ms, for
+   the bands below 500 Hz) spans. Along the way it picks each piece's noise
+   high-pass (`hp`, by 80–200 and 200–500 Hz over the first 150 ms), its
+   `sheetDrift` (by 12–20 kHz coherence) and the foot splash's resting step
+   (`hatSplashTo`).
 4. **Verification:** splice the emitted code between the marker lines, then
    run `drumlin-fit sheet-check` (IFFT null test and 44.1–192 kHz passivity)
    and `drumlin-fit cuts` (sample-for-sample block-split invariance).

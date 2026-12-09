@@ -186,6 +186,7 @@ Field fieldOf(E::Kit& k, const std::string& name) {
             if (f == "sheetSigmaDb") return {&m.sheetSigmaDb, nullptr};
             if (f == "sheetQSpread") return {&m.sheetQSpread, nullptr};
             if (f == "sheetSeed") return {nullptr, &m.sheetSeed};
+            if (f == "sheetDrift") return {&m.sheetDrift, nullptr};
             if ((b = indexed(f, "ildFast")) >= 0 && b < E::kParts) return {&m.ildFast[b], nullptr};
             if ((b = indexed(f, "ildSlow")) >= 0 && b < E::kParts) return {&m.ildSlow[b], nullptr};
             if ((b = indexed(f, "common")) >= 0 && b < E::kParts) return {&m.common[b], nullptr};
@@ -333,8 +334,8 @@ void modelNames(const E::Kit& k, int o, std::vector<std::string>& out) {
             out.push_back(pre + numbered(f, g));
     const bool sheet = E::sheetOf(o) >= 0;
     if (sheet)
-        for (const char* f :
-             {"tipHz", "tipQ", "tipMs", "sheetModes", "sheetSigmaDb", "sheetQSpread", "sheetSeed"})
+        for (const char* f : {"tipHz", "tipQ", "tipMs", "sheetModes", "sheetSigmaDb",
+                              "sheetQSpread", "sheetSeed", "sheetDrift"})
             out.push_back(pre + f);
     for (int j = 0; j < m.modes; ++j)
         for (const char* f : {"hz", "ms", "phase", "wire", "side", "glide", "early"})
@@ -2559,6 +2560,8 @@ void emit(const E::Kit& k) {
         if (sheet) {
             std::printf("    setSheet(m, %d, %s, %s, %d);\n", m.sheetModes,
                         num(m.sheetSigmaDb).c_str(), num(m.sheetQSpread).c_str(), m.sheetSeed);
+            if (m.sheetDrift != 1.0)
+                std::printf("    setSheetDrift(m, %s);\n", num(m.sheetDrift).c_str());
             for (int b = 0; b < E::kBands; ++b)
                 std::printf("    setSheetBand(m, %d, %s, %s);\n", b, num(m.turbMs[b]).c_str(),
                             num(m.bandIld[b]).c_str());
@@ -2570,6 +2573,7 @@ void emit(const E::Kit& k) {
                 list("k.hatTurb", &k.hatTurb[0], E::kSteps * E::kBands, E::kSteps * E::kBands,
                      "    ");
             list("k.hatModeMs", &k.hatModeMs[0], E::kSteps, E::kSteps, "    ");
+            std::printf("    k.hatSplashTo = %s;\n", num(k.hatSplashTo).c_str());
         }
         std::printf("}\n\n");
         for (int i = 0; i < E::kRecipes; ++i) {
@@ -2593,8 +2597,9 @@ void emit(const E::Kit& k) {
                                 num(l.bloomFast[g]).c_str(), num(l.bloomSlow[g]).c_str());
                 if (l.tip > -119.0)
                     std::printf("        setTipLevel(l, %s);\n", num(l.tip).c_str());
-                if (l.hiDecay < 0.995)
-                    std::printf("        setHiDecay(l, %s);\n", num(l.hiDecay).c_str());
+                for (int b = 0; b < E::kBands; ++b)
+                    if (std::abs(l.decay[b] - 1.0) > 0.005)
+                        std::printf("        setDecay(l, %d, %s);\n", b, num(l.decay[b]).c_str());
                 // A list is as long as the piece's modes, and no shorter than
                 // the fourteen every piece's had before the plate.
                 list("l.mode", &l.mode[0], std::max(m.modes, 14), m.modes, "        ");
@@ -2670,6 +2675,10 @@ int sheetCheck(const E::Kit& fitted) {
             sh.gr[0] = 0.5f;
             sh.spin[0] = 0.3f;
             sh.phi[0] = 0.125;
+            // A still partial: no drift between the channels (the null is
+            // against a fixed sinusoid in each).
+            sh.drift[0] = 0.0f;
+            sh.dphi[0] = 0.0;
             E::placeSheet(e, sh, 1.0);
             E::turnSheet(sh, 0.0);
             sh.kS.fill(1.0);
@@ -3157,6 +3166,71 @@ void spanPowers(const Sound& x, double from, double to, bool flat,
     }
 }
 
+// The power of x from `from` to `to` (s) between lo and hi Hz, both
+// channels, under a Hann: the audit's own measure of a range.
+double rangePower(const Sound& x, double from, double to, double lo, double hi) {
+    const int a = static_cast<int>(from * kRate);
+    const int b = std::min(x.size(), static_cast<int>(to * kRate));
+    const int nw = b - a;
+    if (nw < 16) return 1e-24;
+    int nfft = 2048;
+    while (nfft < 2 * nw) nfft *= 2;
+    std::vector<double> bl(nfft, 0.0), br(nfft, 0.0);
+    double sw = 0.0;
+    for (int i = 0; i < nw; ++i) {
+        const double w = 0.5 - 0.5 * std::cos(2.0 * kPi * (i + 0.5) / nw);
+        sw += w * w;
+        bl[i] = x.l[a + i] * w;
+        br[i] = x.r[a + i] * w;
+    }
+    Spectrum fl, fr;
+    fft(bl, fl);
+    fft(br, fr);
+    double p = 1e-24;
+    for (size_t k = 1; k < fl.size(); ++k) {
+        const double hz = k * kRate / nfft;
+        if (hz >= lo && hz < hi) p += std::norm(fl[k]) + std::norm(fr[k]);
+    }
+    return p * 2.0 / (nfft * sw);
+}
+
+// The power-weighted magnitude-squared coherence of x's channels from
+// `from` to `to` (s) between lo and hi Hz (Welch: Hann segments of nseg,
+// half overlapped), the audit's measure; -1 when the span is too short.
+double coherenceOf(const Sound& x, double from, double to, double lo, double hi, int nseg) {
+    const int a = static_cast<int>(from * kRate);
+    const int b = std::min(x.size(), static_cast<int>(to * kRate));
+    if (b - a < nseg) return -1.0;
+    const size_t bins = static_cast<size_t>(nseg / 2 + 1);
+    std::vector<double> sxx(bins, 0.0), syy(bins, 0.0);
+    std::vector<std::complex<double>> sxy(bins, 0.0);
+    std::vector<double> w(nseg), sl(nseg), sr(nseg);
+    for (int i = 0; i < nseg; ++i) w[i] = 0.5 - 0.5 * std::cos(2.0 * kPi * i / (nseg - 1));
+    for (int s0 = a; s0 + nseg <= b; s0 += nseg / 2) {
+        for (int i = 0; i < nseg; ++i) {
+            sl[i] = x.l[s0 + i] * w[i];
+            sr[i] = x.r[s0 + i] * w[i];
+        }
+        Spectrum fl, fr;
+        fft(sl, fl);
+        fft(sr, fr);
+        for (size_t k = 0; k < bins; ++k) {
+            sxx[k] += std::norm(fl[k]);
+            syy[k] += std::norm(fr[k]);
+            sxy[k] += fl[k] * std::conj(fr[k]);
+        }
+    }
+    double num = 0.0, den = 1e-40;
+    for (size_t k = 0; k < bins; ++k) {
+        const double hz = k * kRate / nseg;
+        if (hz < lo || hz >= hi) continue;
+        const double c = std::norm(sxy[k]) / (sxx[k] * syy[k] + 1e-40);
+        num += c * (sxx[k] + syy[k]);
+        den += sxx[k] + syy[k];
+    }
+    return num / den;
+}
+
 BandPowers bandPowers(const Sound& x) {
     BandPowers p;
     for (int w = 0; w < kCymWindows; ++w)
@@ -3172,6 +3246,7 @@ struct CymLayer {
     std::vector<Sound> takes;
     BandPowers mean;
     std::vector<double> spectrum;  // 0.5 (|L|^2 + |R|^2), 65536 points
+    std::vector<double> late;      // ... from 150 ms to 1.5 s (a short hi-hat's 30 to 400 ms)
     double peak = 0.0, rms = 0.0;
 };
 
@@ -3245,6 +3320,9 @@ bool loadLayer(const std::string& dir, CymLayer& c) {
     for (const std::string& f : files) c.takes.push_back(alignedOf(readWav(f)));
     const double n = static_cast<double>(c.takes.size());
     c.spectrum.assign(kCymFine / 2 + 1, 0.0);
+    c.late.assign(kCymFine / 2 + 1, 0.0);
+    const bool short_ = c.t.recipe == E::rHat || c.t.recipe == E::rHat + 1 ||
+                        c.t.recipe == E::rHat + 2 || c.t.recipe == E::rHatChick;
     for (const Sound& x : c.takes) {
         const BandPowers p = bandPowers(x);
         for (int w = 0; w < kCymWindows; ++w)
@@ -3254,6 +3332,9 @@ bool loadLayer(const std::string& dir, CymLayer& c) {
             }
         const std::vector<double> s = powerSpectrum(x, 0.04, 1.4);
         for (size_t k = 0; k < s.size(); ++k) c.spectrum[k] += s[k] / n;
+        const std::vector<double> t =
+            short_ ? powerSpectrum(x, 0.03, 0.40) : powerSpectrum(x, 0.15, 1.5);
+        for (size_t k = 0; k < t.size(); ++k) c.late[k] += t[k] / n;
         c.peak += 20.0 * std::log10(peakOf(x) + 1e-12) / n;
         c.rms += 20.0 * std::log10(rmsOf(x, 1.5) + 1e-12) / n;
     }
@@ -3264,6 +3345,9 @@ bool loadLayer(const std::string& dir, CymLayer& c) {
 // right channel's lead (radians).
 struct BodyMode {
     double hz, tau, tb, aL, aR, dphi;
+    // As measured in five windows: the line's power over its neighbourhood
+    // and what the neighbourhood alone puts under it (mean of the channels).
+    std::array<double, 5> line{}, under{};
 };
 
 double envShape(double t, double ts, double tb, double beta) {
@@ -3315,6 +3399,26 @@ std::vector<double> modeFrequencies(const std::vector<double>& p, int most, doub
     return chosen;
 }
 
+// How far a line at `hz` stands over its neighbourhood in a power spectrum
+// of kCymFine points (dB): its peak (within three bins) over the median of
+// the sixth of an octave either side (no less than 40 Hz).
+constexpr double kModeProminence = 12.0;  // dB a mode stands out in a layer for it to play it
+
+double lineProminence(const std::vector<double>& p, double hz) {
+    const double df = kRate / kCymFine;
+    const int n = static_cast<int>(p.size());
+    const int kc = static_cast<int>(std::lround(hz / df));
+    if (kc < 4 || kc + 4 >= n) return -120.0;
+    double top = 0.0;
+    for (int k = kc - 3; k <= kc + 3; ++k) top = std::max(top, p[k]);
+    const double half = std::max(40.0, hz * (std::pow(2.0, 1.0 / 6.0) - 1.0));
+    const int k0 = std::max(1, static_cast<int>((hz - half) / df));
+    const int k1 = std::min(n - 1, static_cast<int>((hz + half) / df));
+    std::vector<double> near(p.begin() + k0, p.begin() + k1 + 1);
+    std::nth_element(near.begin(), near.begin() + near.size() / 2, near.end());
+    return 10.0 * std::log10(top / std::max(near[near.size() / 2], 1e-30));
+}
+
 // Raised-cosine contact pulse gain |H(e^{j w})| at `hz` for `contactMs` at 48 kHz.
 double contactGain(double hz, double contactMs) {
     const int len = std::max(1, static_cast<int>(std::lround(contactMs * 0.001 * kRate)));
@@ -3335,11 +3439,12 @@ std::vector<BodyMode> measureModes(const CymLayer& c, const std::vector<double>&
     static const double wins[5][2] = {
         {0.008, 0.075}, {0.075, 0.24}, {0.24, 0.60}, {0.60, 1.25}, {1.25, 2.15}};
     const size_t nf = freqs.size();
-    std::vector<std::array<double, 5>> pl(nf), pr(nf);
+    std::vector<std::array<double, 5>> pl(nf), pr(nf), bg(nf);
     std::vector<std::array<std::complex<double>, 5>> cross(nf);
     for (size_t q = 0; q < nf; ++q) {
         pl[q].fill(0.0);
         pr[q].fill(0.0);
+        bg[q].fill(0.0);
         cross[q].fill(std::complex<double>(0.0, 0.0));
     }
     const double takes = static_cast<double>(c.takes.size());
@@ -3387,12 +3492,20 @@ std::vector<BodyMode> measureModes(const CymLayer& c, const std::vector<double>&
                     return v[v.size() / 2];
                 };
                 const double ml = median(bgl), mr = median(bgr);
+                // The line's power over its neighbourhood's, unbiased: the
+                // bins' sum less what the neighbourhood would put there (a
+                // bin-by-bin max(0, .) counts every bump of noise as line).
                 double sl = 0.0, sr = 0.0;
+                int bins = 0;
                 for (int k = k0; k <= k1; ++k) {
                     if (std::abs(k * df - hz) > bw) continue;
-                    sl += std::max(0.0, std::norm(fl[k]) * scale - ml);
-                    sr += std::max(0.0, std::norm(fr[k]) * scale - mr);
+                    sl += std::norm(fl[k]) * scale - ml;
+                    sr += std::norm(fr[k]) * scale - mr;
+                    ++bins;
                 }
+                bg[q][wi] += 0.5 * (ml + mr) * bins / takes;
+                sl = std::max(0.0, sl);
+                sr = std::max(0.0, sr);
                 const int kc = static_cast<int>(std::lround(hz / df));
                 pl[q][wi] += sl / takes;
                 pr[q][wi] += sr / takes;
@@ -3410,7 +3523,11 @@ std::vector<BodyMode> measureModes(const CymLayer& c, const std::vector<double>&
         int pk = 0;
         for (int wi = 1; wi < 3; ++wi)
             if (a[wi] > a[pk]) pk = wi;
-        BodyMode m{freqs[q], 0.25, 0.002, 0.0, 0.0, std::arg(cross[q][pk])};
+        BodyMode m{freqs[q], 0.25, 0.002, 0.0, 0.0, std::arg(cross[q][pk]), {}, {}};
+        for (int wi = 0; wi < 5; ++wi) {
+            m.line[wi] = 0.5 * (pl[q][wi] + pr[q][wi]);
+            m.under[wi] = bg[q][wi];
+        }
         if (a[pk] < 1e-5) {
             out.push_back(m);
             continue;
@@ -3555,12 +3672,20 @@ void contrasts(const CymLayer& c, bool china, bool bellLike, std::array<double, 
 // squares in the logarithm; then the fast attack from what the first two
 // windows hold beyond them. With `fixed`, the rings and the bloom are kept
 // and only the levels fitted.
-void fitBand(const std::array<double, kCymWindows>& p, double peakGlobal, double centre,
-             double share, double ratio, BandFit& f, bool fixed, bool longBlooms) {
+void fitBand(const std::array<double, kCymWindows>& p, const std::array<double, kCymWindows>& raw,
+             double peakGlobal, double centre, double share, double ratio, BandFit& f, bool fixed,
+             bool longBlooms) {
+    // A band whose last two windows have stopped falling, 13 dB under its
+    // loudest, has reached the recording's floor (or its hum): judged on the
+    // band as recorded (`raw`), as taking out the modes can leave a falling
+    // band's rest uneven.
     double floor = 0.0;
-    if (centre > 10000.0 && p[kCymWindows - 1] > p[kCymWindows - 2] * 0.55 &&
-        p[kCymWindows - 1] < *std::max_element(p.begin(), p.end()) * 0.05)
-        floor = std::min(p[kCymWindows - 1], p[kCymWindows - 2]);
+    const double loudest = *std::max_element(raw.begin(), raw.end());
+    if (raw[kCymWindows - 1] > raw[kCymWindows - 2] * 0.7 && raw[kCymWindows - 1] < loudest * 0.05)
+        floor = std::min(
+            {raw[kCymWindows - 1], raw[kCymWindows - 2], p[kCymWindows - 1], p[kCymWindows - 2]});
+    // ... and one that never falls 6 dB from its loudest is the floor alone.
+    const bool still = raw[kCymWindows - 1] > loudest * 0.25;
     std::array<double, kCymWindows> ps{}, a{}, tc{};
     double most = 0.0;
     for (int w = 0; w < kCymWindows; ++w) {
@@ -3573,15 +3698,22 @@ void fitBand(const std::array<double, kCymWindows>& p, double peakGlobal, double
     int pk = 1;
     for (int w = 2; w < 6; ++w)
         if (a[w] > a[pk]) pk = w;
+    // The windows it rings through, from its peak: one window lost under
+    // the floor (or to the modes taken out) is passed over.
     std::vector<int> valid;
     for (int w = pk; w < kCymWindows; ++w) {
         if (ps[w] > minP)
             valid.push_back(w);
-        else
+        else if (w + 1 >= kCymWindows || ps[w + 1] <= minP)
             break;
     }
-    double tsCap = 4.0;
-    if (centre > 15000.0) tsCap = std::min(tsCap, 0.28 * std::pow(15000.0 / centre, 1.6));
+    // The longest ring a band may be given: half as long again as it is
+    // measured to ring (no more than 4 s), 0.6 s for a band 45 dB under the
+    // layer's loudest (near its floor, its slope is the floor's), and above
+    // 15 kHz the air's own damping.
+    const double airCap = centre > 15000.0 ? 0.28 * std::pow(15000.0 / centre, 1.6) : 4.0;
+    const bool loudBand = most > peakGlobal * std::pow(10.0, -4.5);
+    double tsCap = std::min(4.0, airCap);
     if (!fixed) {
         double tsInit = 0.08;
         if (valid.size() >= 2) {
@@ -3606,6 +3738,7 @@ void fitBand(const std::array<double, kCymWindows>& p, double peakGlobal, double
                 std::log(std::max(a[1], 1e-12) / std::max(a[0], 1e-12)) / (tc[1] - tc[0]);
             tsInit = std::clamp(-1.0 / std::min(s01, -1.0), 0.015, 0.30);
         }
+        tsCap = std::min(airCap, loudBand && !still ? std::min(4.0, 1.5 * tsInit) : 0.6);
         tsInit = std::min(tsInit, tsCap);
         if (pk >= 2 && a[pk] > a[0] * 1.12) {
             f.tb = std::clamp(tc[pk] * 0.42, 0.008, 0.16);
@@ -3747,17 +3880,23 @@ void rising(std::vector<double>& v) {
         for (int k = 0; k < count[i]; ++k) v[at++] = std::exp(mean[i]);
 }
 
-// Five spans of a band's power: early (0-12 ms, Hann so incoherent fast noise
+// Six spans of a band's power: early (0-12 ms, Hann so incoherent fast noise
 // matches the 4-10 ms body without puffing up to chase a 2 ms coherent spike),
-// transition (12-32 ms), middle (30-160 ms), late (200 ms-1.5 s), and tail (1.5-2.5 s).
-constexpr int kSpans = 5;
+// transition (12-32 ms), middle (30-160 ms), late (200 ms-1.5 s), tail
+// (1.5-2.5 s), the fall (140-460 ms) a part-open hi-hat dies in, and the
+// onset (0-25 ms), which tells the low bands' attacks apart.
+constexpr int kSpans = 7;
 struct Spans {
     std::array<std::array<double, E::kBands>, kSpans> p{};
     double peak = 0.0, rms = 0.0;
 };
 
-constexpr double kSpan[kSpans][2] = {
-    {0.0, 0.012}, {0.012, 0.032}, {0.030, 0.160}, {0.200, 1.500}, {1.500, 2.500}};
+constexpr double kSpan[kSpans][2] = {{0.0, 0.012},   {0.012, 0.032}, {0.030, 0.160}, {0.200, 1.500},
+                                     {1.500, 2.500}, {0.140, 0.460}, {0.0, 0.025}};
+// The bands the click and transition spans are too short to tell apart
+// (a Hann over 12 ms smears 170 Hz either way): below this their attack is
+// fitted by the onset (0-25 ms) instead.
+constexpr double kCoarseHz = 500.0;
 
 Spans spansOf(const Sound& x) {
     Spans s;
@@ -3819,6 +3958,9 @@ int fitCymbals(const std::string& dir, int rounds) {
     // Each layer's fit, band by band, and each piece's body.
     std::vector<std::array<BandFit, E::kBands>> fits(kCymCount);
     std::vector<std::vector<double>> modeAmp(kCymCount);  // each layer's modes' left amplitude
+    std::vector<std::array<BandFit, E::kBands>> freeFit(kCymCount);  // each layer's own rings
+    std::vector<std::array<double, E::kBands>> decayOf(kCymCount);   // ... over its piece's
+    for (auto& d : decayOf) d.fill(1.0);
     for (int o = E::kHat; o <= E::kBell; ++o) {
         const std::vector<int> mine = layersOf(o);
         if (mine.empty()) continue;
@@ -3832,26 +3974,30 @@ int fitCymbals(const std::string& dir, int rounds) {
         // The body: a ride's from all its strokes' spectra together (plus dedicated
         // bell/ping modes above 1.8 kHz); an accent bell's all the way to 10 kHz;
         // crashes/chinas/splash keep only true low body modes so upper bands bloom in the sheet.
-        std::vector<double> sum(kCymFine / 2 + 1, 0.0);
-        std::vector<double> bellSum(kCymFine / 2 + 1, 0.0);
-        for (int i : mine) {
-            if (o == E::kHat && layers[i].t.recipe != E::rHat + 8) continue;
-            double top = 0.0;
-            for (double v : layers[i].spectrum) top = std::max(top, v);
-            for (size_t q = 0; q < sum.size(); ++q) sum[q] += layers[i].spectrum[q] / top;
-            if (layers[i].t.recipe == E::rRide1Bell || layers[i].t.recipe == E::rRide2Bell) {
-                for (size_t q = 0; q < bellSum.size(); ++q)
-                    bellSum[q] += layers[i].spectrum[q] / top;
+        // A ride's candidates from each way of striking it apart (bow,
+        // edge and bell: a line only the edge rings is the edge's), the
+        // others' from all their strokes' spectra together.
+        const bool isRide = o == E::kRide1 || o == E::kRide2;
+        const auto summed = [&](int which) {
+            // which: -1 all, 0 bow, 1 edge, 2 bell
+            std::vector<double> sum(kCymFine / 2 + 1, 0.0);
+            for (int i : mine) {
+                const int rec = layers[i].t.recipe;
+                if (o == E::kHat && rec != E::rHat + 8) continue;
+                const bool bell = rec == E::rRide1Bell || rec == E::rRide2Bell;
+                const bool edge = rec == E::rRide2Edge;
+                if (which == 0 && (bell || edge)) continue;
+                if (which == 1 && !edge) continue;
+                if (which == 2 && !bell) continue;
+                double top = 0.0;
+                for (double v : layers[i].spectrum) top = std::max(top, v);
+                for (size_t q = 0; q < sum.size(); ++q) sum[q] += layers[i].spectrum[q] / top;
             }
-        }
+            return sum;
+        };
         std::vector<double> freqs;
-        if (o == E::kBell) {
-            freqs = modeFrequencies(sum, 48, 140.0, 10000.0, 10.0, 0.006);
-        } else if (o == E::kRide1 || o == E::kRide2) {
-            freqs = modeFrequencies(sum, 32, 140.0, 3800.0, 11.5, 0.010);
-            const std::vector<double> hi =
-                modeFrequencies(bellSum, 24, 1800.0, 5500.0, 10.5, 0.008);
-            for (double f : hi) {
+        const auto merge = [&](const std::vector<double>& more) {
+            for (double f : more) {
                 bool dup = false;
                 for (double e : freqs)
                     if (std::abs(f - e) < std::max(10.0, 0.008 * e)) {
@@ -3860,19 +4006,45 @@ int fitCymbals(const std::string& dir, int rounds) {
                     }
                 if (!dup) freqs.push_back(f);
             }
-            std::sort(freqs.begin(), freqs.end());
+        };
+        if (o == E::kBell) {
+            freqs = modeFrequencies(summed(-1), 48, 140.0, 10000.0, 10.0, 0.006);
+        } else if (isRide) {
+            merge(modeFrequencies(summed(0), 32, 140.0, 3800.0, 11.5, 0.010));
+            bool hasEdge = false;
+            for (int i : mine) hasEdge = hasEdge || layers[i].t.recipe == E::rRide2Edge;
+            if (hasEdge) merge(modeFrequencies(summed(1), 32, 140.0, 3800.0, 11.5, 0.010));
+            merge(modeFrequencies(summed(2), 32, 140.0, 5500.0, 10.5, 0.008));
         } else if (o == E::kHat) {
-            freqs = modeFrequencies(sum, 24, 140.0, 2400.0, 12.0, 0.015);
+            freqs = modeFrequencies(summed(-1), 24, 140.0, 2400.0, 12.0, 0.015);
         } else if (china) {
-            freqs = modeFrequencies(sum, 12, 140.0, 900.0, 12.0, 0.015);
+            freqs = modeFrequencies(summed(-1), 12, 140.0, 900.0, 12.0, 0.015);
         } else {
-            freqs = modeFrequencies(sum, 14, 140.0, 950.0, 12.0, 0.015);
+            freqs = modeFrequencies(summed(-1), 14, 140.0, 950.0, 12.0, 0.015);
+        }
+        // Each candidate as each layer rings it: how far it stands out in
+        // that layer's own late spectrum. A line no layer rings clearly is
+        // the wash's, not a mode; the rest ranked by how far they stand out
+        // at most, the kModes clearest kept.
+        {
+            std::vector<std::pair<double, double>> ranked;
+            for (double f : freqs) {
+                double most = -120.0;
+                for (int i : mine) most = std::max(most, lineProminence(layers[i].late, f));
+                if (most >= kModeProminence) ranked.push_back({most, f});
+            }
+            std::sort(ranked.begin(), ranked.end(),
+                      [](const auto& x, const auto& y) { return x.first > y.first; });
+            if (static_cast<int>(ranked.size()) > E::kModes) ranked.resize(E::kModes);
+            freqs.clear();
+            for (const auto& r : ranked) freqs.push_back(r.second);
+            std::sort(freqs.begin(), freqs.end());
         }
         std::vector<BodyMode> best;
         for (double hz : freqs) best.push_back({hz, 0.25, 0.002, 0.0, 0.0, 0.0});
-        // On rides, measure shared modes <= 3.8 kHz from bow/edge strokes first so
+        // Each mode's ring and place from the loudest layer that rings it
+        // clearly; on rides, below 3.8 kHz a bow or edge stroke's first, so
         // bell-strike ring times don't override bow ring times.
-        const bool isRide = o == E::kRide1 || o == E::kRide2;
         for (int pass = 0; pass < (isRide ? 2 : 1); ++pass) {
             for (int i : mine) {
                 if (o == E::kHat && layers[i].t.recipe != E::rHat + 8) continue;
@@ -3881,6 +4053,7 @@ int fitCymbals(const std::string& dir, int rounds) {
                 if (isRide && (pass == 0) == isBell) continue;
                 const std::vector<BodyMode> here = measureModes(layers[i], freqs);
                 for (size_t q = 0; q < here.size(); ++q) {
+                    if (lineProminence(layers[i].late, freqs[q]) < kModeProminence) continue;
                     if (isRide && pass == 1 && freqs[q] <= 3800.0 && best[q].aL + best[q].aR > 1e-6)
                         continue;
                     if (here[q].aL + here[q].aR > best[q].aL + best[q].aR) best[q] = here[q];
@@ -3912,13 +4085,32 @@ int fitCymbals(const std::string& dir, int rounds) {
             const bool rideBow = rec == E::rRide1 || rec == E::rRide2 || rec == E::rRide2Edge;
             for (size_t q = 0; q < own.size(); ++q) {
                 BodyMode& bm = own[q];
-                if (rideBow && bm.hz > 3800.0) {
+                // A mode this layer does not ring clearly, it does not play.
+                if ((rideBow && bm.hz > 3800.0) ||
+                    lineProminence(c.late, bm.hz) < kModeProminence) {
                     bm.aL = 0.0;
                     bm.aR = 0.0;
                     continue;
                 }
-                const double s = std::sqrt((here[q].aL * here[q].aL + here[q].aR * here[q].aR) /
-                                           std::max(bm.aL * bm.aL + bm.aR * bm.aR, 1e-30));
+                double s = std::sqrt((here[q].aL * here[q].aL + here[q].aR * here[q].aR) /
+                                     std::max(bm.aL * bm.aL + bm.aR * bm.aR, 1e-30));
+                // The piece's ring may be longer than this layer's own (a
+                // bell stroke damps the bow's modes): never louder from 240
+                // ms on than this layer's line (3 dB over it, or over half
+                // what its neighbourhood puts there).
+                static constexpr double kModeWin[5] = {0.0415, 0.1575, 0.42, 0.925, 1.70};
+                const double a2 = 0.5 * (bm.aL * bm.aL + bm.aR * bm.aR) * s * s;
+                double cut = 1.0;
+                for (int wi = 2; wi < 5; ++wi) {
+                    const double t = kModeWin[wi];
+                    double env = std::exp(-t / bm.tau);
+                    if (bm.tb > 0.005) env *= 1.0 - std::exp(-t / bm.tb);
+                    const double model = 0.5 * a2 * env * env;
+                    const double allow = 2.0 * here[q].line[wi] + 0.5 * here[q].under[wi];
+                    if (model > allow && model > 1e-30)
+                        cut = std::min(cut, std::sqrt(allow / model));
+                }
+                s *= cut;
                 bm.aL *= s;
                 bm.aR *= s;
             }
@@ -3954,9 +4146,10 @@ int fitCymbals(const std::string& dir, int rounds) {
                 for (int b = 0; b < E::kBands; ++b)
                     peakGlobal = std::max(peakGlobal, 0.5 * (c.mean.l[w][b] + c.mean.r[w][b]));
             for (int b = 0; b < E::kBands; ++b) {
-                std::array<double, kCymWindows> p{};
+                std::array<double, kCymWindows> p{}, raw{};
                 double sl = 0.0, sr = 0.0;
                 for (int w = 0; w < kCymWindows; ++w) {
+                    raw[w] = 0.5 * (c.mean.l[w][b] + c.mean.r[w][b]);
                     const double pl =
                         std::max(c.mean.l[w][b] - 0.90 * td.l[w][b], 0.05 * c.mean.l[w][b]);
                     const double pr =
@@ -3973,7 +4166,7 @@ int fitCymbals(const std::string& dir, int rounds) {
                     f.share = share[b];
                     f.ratio = ratio[b];
                 }
-                fitBand(p, peakGlobal, centre[b], share[b], ratio[b], f, fixed, allowBloom);
+                fitBand(p, raw, peakGlobal, centre[b], share[b], ratio[b], f, fixed, allowBloom);
                 if (!fixed)
                     f.ild = std::clamp(std::sqrt(sr / (sl + 1e-24)) / panRatio,
                                        std::pow(10.0, -3.5 / 20.0), std::pow(10.0, 3.5 / 20.0));
@@ -4031,8 +4224,14 @@ int fitCymbals(const std::string& dir, int rounds) {
                 for (int b = 0; b < E::kBands; ++b)
                     if (centre[b] < 2000.0) low.push_back(k.hatSlow[s * E::kBands + b]);
                 std::nth_element(low.begin(), low.begin() + low.size() / 2, low.end());
-                modeMs[s] = s == E::kSteps - 1 ? 20000.0 : low[low.size() / 2];
+                modeMs[s] = low[low.size() / 2];
             }
+            // Open, the modes ring as the open recordings do: the step's ring
+            // is four times the slowest measured mode's, and each mode's own
+            // ring is lengthened to make up for it (below).
+            double slowest = 0.0;
+            for (const BodyMode& bm : body) slowest = std::max(slowest, 1000.0 * bm.tau);
+            modeMs[E::kSteps - 1] = std::max(modeMs[E::kSteps - 1], 4.0 * slowest);
             rising(modeMs);
             for (int s = 0; s < E::kSteps; ++s) k.hatModeMs[s] = modeMs[s];
             // Every layer's levels at its step's decays (the chick closed, the stomp open).
@@ -4056,6 +4255,17 @@ int fitCymbals(const std::string& dir, int rounds) {
             // in the middle/late sustain, e.g. Ride 2 edge crash at 12-18 kHz).
             std::array<int, E::kBands> bandOwner{};
             bandOwner.fill(lead);
+            // A band falls when its middle (32-260 ms) stands 6 dB over its
+            // end (1.25-2.6 s): one that does not is its recording's floor.
+            auto falls = [&](int i, int b) {
+                double mid = 0.0, end = 0.0;
+                for (int w = 2; w < 5; ++w)
+                    mid += 0.5 * (layers[i].mean.l[w][b] + layers[i].mean.r[w][b]) / 3.0;
+                for (int w = 8; w < kCymWindows; ++w)
+                    end +=
+                        0.5 * (layers[i].mean.l[w][b] + layers[i].mean.r[w][b]) / (kCymWindows - 8);
+                return mid > 4.0 * end;
+            };
             auto bandMid = [&](int i, int b) {
                 double s = 0.0;
                 for (int w = 3; w < 8; ++w)
@@ -4065,7 +4275,7 @@ int fitCymbals(const std::string& dir, int rounds) {
             for (int b = 0; b < E::kBands; ++b) {
                 double bestP = bandMid(lead, b);
                 for (int i : mine) {
-                    if (i == lead) continue;
+                    if (i == lead || !falls(i, b)) continue;
                     const int rec = layers[i].t.recipe;
                     if (rec == E::rRide1Bell || rec == E::rRide2Bell) continue;
                     const double p = bandMid(i, b);
@@ -4075,28 +4285,53 @@ int fitCymbals(const std::string& dir, int rounds) {
                     }
                 }
             }
-            fitLayer(lead, false, nullptr);
-            std::array<BandFit, E::kBands> shared = fits[lead];
-            std::vector<bool> fitted(kCymCount, false);
-            fitted[lead] = true;
+            // Every layer fitted free: its own rings, as its recording has them.
+            for (int i : mine) {
+                fitLayer(i, false, nullptr);
+                freeFit[i] = fits[i];
+            }
+            // The piece's rings: each band's owner's (the fast decay the
+            // lead's).
+            std::array<BandFit, E::kBands> shared = freeFit[lead];
             for (int b = 0; b < E::kBands; ++b) {
                 const int ow = bandOwner[b];
-                if (!fitted[ow]) {
-                    fitLayer(ow, false, nullptr);
-                    fitted[ow] = true;
-                }
                 if (ow != lead) {
-                    const double leadTf = shared[b].tf;
-                    shared[b] = fits[ow][b];
-                    shared[b].tf = leadTf;
-                    if (isRide && centre[b] > 14000.0) {
-                        const double hiCap = centre[b] > 16500.0 ? 0.070 : 0.110;
-                        shared[b].tm = std::min(shared[b].tm, hiCap);
-                        shared[b].tt = std::min(shared[b].tt, hiCap * 0.58);
-                    }
+                    shared[b] = freeFit[ow][b];
+                    shared[b].tf = freeFit[lead][b].tf;
                 }
             }
-            for (int i : mine) fitLayer(i, true, &shared);
+            // Each layer's own ring of each band over the piece's, where the
+            // band is within 30 dB of the layer's loudest (elsewhere the
+            // piece's); then its levels at those rings, its blooms its own.
+            for (int i : mine) {
+                const CymLayer& c = layers[i];
+                std::array<double, E::kBands> peak{};
+                double top = 0.0;
+                for (int b = 0; b < E::kBands; ++b) {
+                    for (int w = 0; w < kCymWindows; ++w)
+                        peak[b] = std::max(peak[b], 0.5 * (c.mean.l[w][b] + c.mean.r[w][b]));
+                    top = std::max(top, peak[b]);
+                }
+                std::array<BandFit, E::kBands> at = freeFit[i];
+                for (int b = 0; b < E::kBands; ++b) {
+                    double d = 1.0;
+                    if (peak[b] > top * 1e-3 && falls(i, b) && shared[b].tm > 1e-4)
+                        d = std::clamp(freeFit[i][b].tm / shared[b].tm, 0.25, 4.0);
+                    if (centre[b] > 15000.0) {
+                        const double airCap = 0.28 * std::pow(15000.0 / centre[b], 1.6);
+                        d = std::min(d, std::max(airCap / shared[b].tm, 0.25));
+                    }
+                    d = std::min(d, 5.0 / std::max(shared[b].tm, 1e-3));
+                    decayOf[i][b] = d;
+                    const double turb =
+                        std::min(shared[b].tt,
+                                 std::min(shared[b].tm * (china ? 0.92 : 0.58), china ? 3.5 : 1.2));
+                    at[b].tm = shared[b].tm * d;
+                    at[b].tt = turb * d;
+                    at[b].tf = shared[b].tf;
+                }
+                fitLayer(i, true, &at);
+            }
             // Keep shared decays/ILD for piece model setup without overwriting lead's amplitudes.
             for (int b = 0; b < E::kBands; ++b) {
                 fits[lead][b].tm = shared[b].tm;
@@ -4145,6 +4380,12 @@ int fitCymbals(const std::string& dir, int rounds) {
             const BodyMode& bm = body[j];
             m.hz[j] = bm.hz;
             m.ms[j] = 1000.0 * bm.tau;
+            if (o == E::kHat) {
+                // The open step's extra damping made up for, so that open
+                // the mode rings as measured.
+                const double ring = k.hatModeMs[E::kSteps - 1];
+                m.ms[j] = 1.0 / std::max(1.0 / m.ms[j] - 1.0 / ring, 1.0 / (4.0 * m.ms[j]));
+            }
             m.phase[j] = 2.0 * kPi * E::scatter(17, j, 3);
             m.wire[j] = 0.0;
             m.side[j] = std::clamp(bm.aR / std::max(bm.aL, 1e-12), 0.5, 2.0) / panR * panL;
@@ -4167,6 +4408,7 @@ int fitCymbals(const std::string& dir, int rounds) {
                 l.turb[b] = f.st > 1e-9 ? 20.0 * std::log10(f.st / denom) : -120.0;
                 l.bloomMs[b] = 1000.0 * f.tb;
                 l.beta[b] = f.beta;
+                l.decay[b] = o == E::kHat ? 1.0 : decayOf[i][b];
             }
             for (int g = 0; g < E::kParts; ++g) {
                 l.bloomFast[g] = 0.0;
@@ -4229,7 +4471,7 @@ int fitCymbals(const std::string& dir, int rounds) {
     }
     const auto heard = [&](int i, int q, int b, double top) {
         return want[i].p[q][b] >= top * 1e-6 && want[i].p[q][b] > 4.0 * floorOf[i][b] &&
-               (q < 3 || want[i].p[q][b] >= std::max(midTop[i], earlyTop[i]) * 1e-5);
+               (q < 3 || q == 6 || want[i].p[q][b] >= std::max(midTop[i], earlyTop[i]) * 1e-5);
     };
     const auto renderOf = [&](int i) {
         const CymTarget& t = layers[i].t;
@@ -4259,29 +4501,189 @@ int fitCymbals(const std::string& dir, int rounds) {
             e[q] = std::sqrt(sum / std::max(n, 1));
             counted[q] = n;
         }
-        e[5] = got.rms - want[i].rms;
-        e[6] = got.peak - want[i].peak;
+        e[kSpans] = got.rms - want[i].rms;
+        e[kSpans + 1] = got.peak - want[i].peak;
     };
     // Preserve the 10-window measured decays so closed-loop retiming stays physically bounded.
-    std::array<std::array<double, E::kBands>, E::kObjects> initSlowMs{};
-    for (int o = E::kHat; o <= E::kBell; ++o)
-        for (int b = 0; b < E::kBands; ++b) initSlowMs[o][b] = k.model[o].slowMs[b];
+    // Each layer's rings as measured (the piece's ring times its scale),
+    // and each hi-hat step's: the closed loop moves them no further than
+    // 0.55 to 1.35 times (a hi-hat step's 0.3 to 1.35: its fall is fitted).
+    std::vector<std::array<double, E::kBands>> layerMs(kCymCount);
+    for (int i = 0; i < kCymCount; ++i) {
+        const E::Recipe& r = k.recipe[layers[i].t.recipe];
+        for (int b = 0; b < E::kBands; ++b)
+            layerMs[i][b] = k.model[r.object].slowMs[b] * r.layer[layers[i].t.layer].decay[b];
+    }
+    const auto initHatSlow = k.hatSlow;
+    const auto initHatTurb = k.hatTurb;
+    // Where the foot splash settles: the step whose fall (late and tail
+    // against middle) its recording's is closest to.
+    const auto settleSplash = [&]() {
+        int sp = -1;
+        for (int i = 0; i < kCymCount; ++i)
+            if (layers[i].t.recipe == E::rHatSplash) sp = i;
+        if (sp < 0) return;
+        double bestErr = 1e300, bestTo = k.hatSplashTo;
+        for (int s = 2; s < E::kSteps; ++s) {
+            k.hatSplashTo = s / (E::kSteps - 1.0);
+            const Spans g = spansOf(renderOf(sp));
+            double top[kSpans] = {};
+            for (int q = 0; q < kSpans; ++q)
+                for (int b = 0; b < E::kBands; ++b) top[q] = std::max(top[q], want[sp].p[q][b]);
+            double err = 0.0;
+            for (int b = 0; b < E::kBands; ++b) {
+                if (!heard(sp, 2, b, top[2]) || g.p[2][b] < 1e-30) continue;
+                const double dM = 10.0 * std::log10(want[sp].p[2][b] / g.p[2][b]);
+                const double w = std::sqrt(want[sp].p[2][b] / top[2]);
+                for (int q : {3, 4, 5}) {
+                    if (!heard(sp, q, b, top[q]) || g.p[q][b] < 1e-30) continue;
+                    const double d = 10.0 * std::log10(want[sp].p[q][b] / g.p[q][b]) - dM;
+                    err += w * d * d;
+                }
+            }
+            if (err < bestErr) {
+                bestErr = err;
+                bestTo = k.hatSplashTo;
+            }
+        }
+        k.hatSplashTo = bestTo;
+        std::fprintf(stderr, "fit-cymbals: foot splash settles at %.3f\n", bestTo);
+    };
+    // Each piece's noise high-pass: the noise's bands (its attack and the
+    // bridge into its sheet) are two-pole, and their skirts spill an octave
+    // and more below them, where a cymbal's onset is nearly silent. The
+    // corner is the one whose renders best match the recordings' low ranges
+    // (80-200 and 200-500 Hz) over the onset and the transition; the
+    // closed loop then refits the attack under it.
+    struct LowRange {
+        double from, to, lo, hi;
+    };
+    static constexpr LowRange kLow[4] = {{0.0, 0.025, 80.0, 200.0},
+                                         {0.0, 0.025, 200.0, 500.0},
+                                         {0.025, 0.150, 80.0, 200.0},
+                                         {0.025, 0.150, 200.0, 500.0}};
+    std::vector<std::array<double, 4>> wantLow(kCymCount);
+    for (int i = 0; i < kCymCount; ++i)
+        for (int q = 0; q < 4; ++q) {
+            double sum = 0.0;
+            for (const Sound& x : layers[i].takes)
+                sum += rangePower(x, kLow[q].from, kLow[q].to, kLow[q].lo, kLow[q].hi);
+            wantLow[i][q] = sum / layers[i].takes.size();
+        }
+    const auto settleHighPass = [&]() {
+        static constexpr double kCorners[] = {0.0, 120.0, 170.0, 240.0, 340.0};
+        for (int o = 0; o < E::kObjects; ++o) {
+            const std::vector<int> mine = layersOf(o);
+            if (mine.empty()) continue;
+            E::Model& m = k.model[o];
+            double bestCost = 1e300, bestHp = m.hp;
+            for (double hp : kCorners) {
+                m.hp = hp;
+                double cost = 0.0;
+                for (int i : mine) {
+                    const Sound y = renderOf(i);
+                    for (int q = 0; q < 4; ++q) {
+                        const double d = 10.0 * std::log10(rangePower(y, kLow[q].from, kLow[q].to,
+                                                                      kLow[q].lo, kLow[q].hi) /
+                                                           wantLow[i][q]);
+                        // Too much (a thump the onset lacks) counts in
+                        // full; too little, a quarter.
+                        cost += d > 0.0 ? d * d : 0.25 * d * d;
+                    }
+                }
+                // A corner must earn its place: ties keep the lower.
+                if (cost < 0.9 * bestCost) {
+                    bestCost = cost;
+                    bestHp = hp;
+                }
+            }
+            m.hp = bestHp;
+            std::fprintf(stderr, "fit-cymbals: piece %d noise high-pass %.0f Hz\n", o, bestHp);
+        }
+    };
+    // Each piece's drift: how far its high partials' phases wander between
+    // the channels, by how the renders' 12-20 kHz coherence (150-500 ms and
+    // 0.5-1.5 s) matches the recordings', where the recordings hold that
+    // range within 45 dB of their loudest band (below it, the coherence is
+    // the recording's floor's), on four such spans or more.
+    struct CohSpan {
+        double from, to;
+    };
+    static constexpr CohSpan kCoh[2] = {{0.15, 0.5}, {0.5, 1.5}};
+    std::vector<std::array<double, 2>> wantCoh(kCymCount);
+    for (int i = 0; i < kCymCount; ++i) {
+        const Sound& x = layers[i].takes[0];
+        double top = 0.0;
+        static constexpr double kEdges[9] = {80.0,   200.0,  500.0,   1000.0, 2000.0,
+                                             4000.0, 8000.0, 12000.0, 20000.0};
+        for (const CohSpan& c : kCoh)
+            for (int r = 0; r < 8; ++r)
+                top = std::max(top, rangePower(x, c.from, c.to, kEdges[r], kEdges[r + 1]));
+        for (int q = 0; q < 2; ++q) {
+            const double air = rangePower(x, kCoh[q].from, kCoh[q].to, 12000.0, 20000.0);
+            wantCoh[i][q] = air > top * std::pow(10.0, -4.5)
+                                ? coherenceOf(x, kCoh[q].from, kCoh[q].to, 12000.0, 20000.0, 4096)
+                                : -1.0;
+        }
+    }
+    const auto settleDrift = [&]() {
+        static constexpr double kDrifts[] = {1.0, 0.5, 0.0, 2.0};
+        for (int o = 0; o < E::kObjects; ++o) {
+            const std::vector<int> mine = layersOf(o);
+            E::Model& m = k.model[o];
+            if (mine.empty() || m.sheetModes <= 0) continue;
+            double bestCost = 1e300, bestDrift = m.sheetDrift;
+            int counted = 0;
+            for (double d : kDrifts) {
+                m.sheetDrift = d;
+                double cost = 0.0;
+                counted = 0;
+                for (int i : mine) {
+                    if (wantCoh[i][0] < 0.0 && wantCoh[i][1] < 0.0) continue;
+                    const Sound y = renderOf(i);
+                    for (int q = 0; q < 2; ++q) {
+                        if (wantCoh[i][q] < 0.0) continue;
+                        const double got =
+                            coherenceOf(y, kCoh[q].from, kCoh[q].to, 12000.0, 20000.0, 4096);
+                        if (got < 0.0) continue;
+                        cost += (got - wantCoh[i][q]) * (got - wantCoh[i][q]);
+                        ++counted;
+                    }
+                }
+                if (counted == 0) break;
+                // A drift must earn its place: ties keep the one before.
+                if (cost < bestCost - 0.01 * counted) {
+                    bestCost = cost;
+                    bestDrift = d;
+                }
+            }
+            // Too few spans to tell, the drift stays as drawn.
+            m.sheetDrift = counted < 4 ? 1.0 : bestDrift;
+            std::fprintf(stderr, "fit-cymbals: piece %d sheet drift %.2f (%d spans)\n", o,
+                         m.sheetDrift, counted);
+        }
+    };
     for (int round = 0; round <= rounds; ++round) {
+        if (round == 0 || round == 3) settleSplash();
+        if (round == 2) settleDrift();
+        if (round == 1 || round == 3) settleHighPass();
         std::vector<Spans> got(kCymCount);
         std::vector<Sound> ys(kCymCount);
         for (int i = 0; i < kCymCount; ++i) got[i] = spansOf(ys[i] = renderOf(i));
         double worst = 0.0;
         for (int i = 0; i < kCymCount; ++i) {
-            double e[7];
+            double e[kSpans + 2];
             errorsOf(i, got[i], e);
             worst = std::max(worst, std::max({e[0], e[1], e[2], e[3]}));
             if (round == rounds || round == 0)
                 std::fprintf(
                     stderr,
                     "CLOSED round %d %-22s click %5.2f (%2d) trans %5.2f (%2d) mid %5.2f (%2d) "
-                    "late %5.2f (%2d) tail %5.2f (%2d) rms %+5.2f peak %+5.2f\n",
+                    "late %5.2f (%2d) tail %5.2f (%2d) fall %5.2f (%2d) onset %5.2f (%2d) "
+                    "rms %+5.2f peak %+5.2f\n",
                     round, layers[i].t.prefix, e[0], counted[0], e[1], counted[1], e[2], counted[2],
-                    e[3], counted[3], e[4], counted[4], e[5], e[6]);
+                    e[3], counted[3], e[4], counted[4], e[5], counted[5], e[6], counted[6],
+                    e[kSpans], e[kSpans + 1]);
         }
         std::fprintf(stderr, "CLOSED round %d: worst span error %.2f dB\n", round, worst);
         if (const char* look = std::getenv("DRUMLIN_CYM_DEBUG"))
@@ -4310,9 +4712,11 @@ int fitCymbals(const std::string& dir, int rounds) {
                         k.model[k.recipe[layers[i].t.recipe].object].fastMs[b]);
             }
         if (round == rounds) break;
-        // The corrections: each band's sheet by its middle and late spans, the
-        // piece's decays (its lead layer's, or each hi-hat step's) by how the
-        // two disagree, its fast attack and fastMs by click (0-8 ms) and trans (8-25 ms).
+        // The corrections: each band's sheet by its middle and late spans;
+        // each layer's own rings (a hi-hat step's: its louder layer's) by
+        // how the two disagree, within 0.55 to 1.35 of what was measured;
+        // the piece's fast attack and fastMs by click (0-12 ms) and trans
+        // (12-32 ms).
         for (int i = 0; i < kCymCount; ++i) {
             const CymTarget& t = layers[i].t;
             const int o = k.recipe[t.recipe].object;
@@ -4329,7 +4733,11 @@ int fitCymbals(const std::string& dir, int rounds) {
             for (int j : mine)
                 if (layers[j].t.recipe == t.recipe && layers[j].t.vel > layers[loud].t.vel)
                     loud = j;
-            const bool owner = hatStep ? loud == i : i == lead;
+            // Who sets the rings: a hi-hat step's louder layer (its step's
+            // tables), every other cymbal layer its own; the piece's fast
+            // decays its lead.
+            const bool timer = o == E::kHat ? (hatStep && loud == i) : true;
+            const bool fastOwner = hatStep ? loud == i : i == lead;
             double top[kSpans] = {};
             for (int q = 0; q < kSpans; ++q)
                 for (int b = 0; b < E::kBands; ++b) top[q] = std::max(top[q], want[i].p[q][b]);
@@ -4337,43 +4745,26 @@ int fitCymbals(const std::string& dir, int rounds) {
             const double panR = E::panRight(m.pan);
             const bool bellLike =
                 o == E::kBell || t.recipe == E::rRide1Bell || t.recipe == E::rRide2Bell;
-            double hiSlopeSum = 0.0, hiSlopeW = 0.0;
             for (int b = 0; b < E::kBands; ++b) {
                 const auto ratio = [&](int q) {
                     if (!heard(i, q, b, top[q]) || got[i].p[q][b] < 1e-30) return 0.0;
                     return 10.0 * std::log10(want[i].p[q][b] / got[i].p[q][b]);
                 };
                 const double dC = ratio(0), dT = ratio(1), dM = ratio(2), dL = ratio(3),
-                             dTail = ratio(4);
+                             dTail = ratio(4), dA = ratio(6);
+                const bool coarse = centre[b] < kCoarseHz;
                 const double stepCap = round < 2 ? 8.0 : 6.0;
-                // Accumulate high-band (>= 5 kHz) decay slope error on non-owner layers
-                // so softer crash/cymbal strokes can shorten their high-frequency tail
-                // via Layer::hiDecay without perturbing the owner's full-strength decay.
-                if (!owner && o != E::kHat && !bellLike && centre[b] >= 6000.0 && dM != 0.0 &&
-                    dL != 0.0) {
-                    double slope = (dL - dM) / (0.85 - 0.095);
-                    if (dTail != 0.0) slope = 0.5 * slope + 0.5 * (dTail - dM) / (2.0 - 0.095);
-                    const double w = std::sqrt(want[i].p[2][b] / std::max(top[2], 1e-30));
-                    hiSlopeSum += w * slope;
-                    hiSlopeW += w;
-                }
-                // On owner layers, mid drives level while retime aligns late; on non-owner
-                // layers (which share the piece's decay), balance mid and late when late
-                // isn't simply starved by a shorter shared decay (dL >> dM).
+                // Mid drives level while the retime aligns late, unless the
+                // two disagree by more than the retime can mend.
                 double rawCorr = dM;
-                if (dL != 0.0) {
-                    if (!owner) {
-                        rawCorr = dL <= dM + 6.0 ? (0.70 * dM + 0.30 * dL) : dM;
-                    } else if (std::abs(dL - dM) <= 6.0) {
-                        rawCorr = (2.0 * dM + dL) / 3.0;
-                    }
-                }
+                if (dL != 0.0 && std::abs(dL - dM) <= 6.0) rawCorr = (2.0 * dM + dL) / 3.0;
+                if (!timer && dL != 0.0) rawCorr = dL <= dM + 6.0 ? (0.70 * dM + 0.30 * dL) : dM;
                 const double corr = std::clamp(rawCorr, -stepCap, stepCap);
                 if (l.slow[b] > -119.0) l.slow[b] += corr;
                 if (l.turb[b] > -119.0) l.turb[b] += corr;
                 // When fast-decaying turbulence dominates mid while slow starves late,
                 // rebalance slow vs. turb slightly instead of stretching slowMs unphysically.
-                if (owner && dM != 0.0 && dL > dM + 1.0 && l.slow[b] > -119.0 &&
+                if (timer && dM != 0.0 && dL > dM + 1.0 && l.slow[b] > -119.0 &&
                     l.turb[b] > -119.0 && l.turb[b] > l.slow[b] - 6.0) {
                     const double tilt = std::clamp(0.25 * (dL - dM), 0.0, 1.5);
                     l.slow[b] += tilt;
@@ -4385,12 +4776,29 @@ int fitCymbals(const std::string& dir, int rounds) {
                     for (int j = 0; j < m.modes; ++j)
                         if (E::sheetBandOf(m.hz[j]) == b && l.mode[j] > -119.0) l.mode[j] += mc;
                 }
-                // A tail 50 dB under the loudest band's is the recordings'
-                // floor as much as the cymbal: the decay is left as fitted.
-                if (owner && dM != 0.0 && dL != 0.0 && want[i].p[3][b] > top[3] * 1e-5) {
-                    double slopeErr = (dL - dM) / (0.85 - 0.095);
+                // The slope error: late (and tail) against mid. A part-open
+                // hi-hat's fall (140-460 ms) counts too, even where its
+                // recording has reached its floor: a render louder than the
+                // floor rings too long.
+                double slopeErr = 0.0;
+                bool timed = false;
+                if (dM != 0.0 && dL != 0.0 && want[i].p[3][b] > top[3] * 1e-5) {
+                    slopeErr = (dL - dM) / (0.85 - 0.095);
                     if (dTail != 0.0)
                         slopeErr = 0.5 * slopeErr + 0.5 * (dTail - dM) / (2.0 - 0.095);
+                    timed = true;
+                }
+                if (hatStep && dM != 0.0 && got[i].p[5][b] > 1e-30) {
+                    const double w5 = want[i].p[5][b], g5 = got[i].p[5][b];
+                    const bool above = w5 > 4.0 * floorOf[i][b] && w5 >= top[5] * 1e-6;
+                    if (above || g5 > 2.0 * w5) {
+                        const double dF = 10.0 * std::log10(w5 / g5);
+                        const double fall = (dF - dM) / (0.30 - 0.095);
+                        slopeErr = timed ? 0.5 * (slopeErr + fall) : fall;
+                        timed = true;
+                    }
+                }
+                if (timer && timed) {
                     const double rateErr = std::clamp(0.55 * slopeErr, -4.0, 4.0);
                     const auto retime = [&](double ms) {
                         const double rate = 8.686 / (0.001 * ms);
@@ -4399,29 +4807,29 @@ int fitCymbals(const std::string& dir, int rounds) {
                     };
                     if (hatStep) {
                         const int s = t.recipe - E::rHat;
-                        k.hatSlow[s * E::kBands + b] = retime(k.hatSlow[s * E::kBands + b]);
-                        k.hatTurb[s * E::kBands + b] = retime(k.hatTurb[s * E::kBands + b]);
+                        double& slow = k.hatSlow[s * E::kBands + b];
+                        double& turb = k.hatTurb[s * E::kBands + b];
+                        const double was = initHatSlow[s * E::kBands + b];
+                        slow = std::clamp(retime(slow), 0.30 * was, 1.35 * was);
+                        turb = std::clamp(retime(turb), 0.30 * initHatTurb[s * E::kBands + b],
+                                          1.35 * initHatTurb[s * E::kBands + b]);
                     } else {
-                        const bool china = o == E::kChina1 || o == E::kChina2;
-                        double nextSlow = retime(m.slowMs[b]);
-                        if (centre[b] >= 2500.0 && initSlowMs[o][b] > 0.0) {
-                            nextSlow = std::clamp(nextSlow, 0.55 * initSlowMs[o][b],
-                                                  1.35 * initSlowMs[o][b]);
-                        }
-                        if (centre[b] > 15000.0) {
-                            const double airCap = 280.0 * std::pow(15000.0 / centre[b], 1.6);
-                            nextSlow = std::min(nextSlow, airCap);
-                        }
-                        m.slowMs[b] = nextSlow;
-                        m.turbMs[b] = std::min(
-                            retime(m.turbMs[b]),
-                            std::min(m.slowMs[b] * (china ? 0.92 : 0.58), china ? 3500.0 : 1200.0));
+                        // The layer's own ring, as its scale of the piece's.
+                        const double base = m.slowMs[b];
+                        const double now = base * l.decay[b];
+                        const double was = layerMs[i][b];
+                        double next = std::clamp(retime(now), 0.55 * was, 1.35 * was);
+                        if (centre[b] > 15000.0)
+                            next = std::min(next, 280.0 * std::pow(15000.0 / centre[b], 1.6));
+                        next = std::min(next, 5000.0);
+                        l.decay[b] = std::clamp(next / std::max(base, 1e-3), 0.2, 4.0);
                         if (o == E::kBell) {
+                            const double r = next / std::max(now, 1e-3);
                             for (int j = 0; j < m.modes; ++j)
-                                if (E::sheetBandOf(m.hz[j]) == b) m.ms[j] = retime(m.ms[j]);
+                                if (E::sheetBandOf(m.hz[j]) == b) m.ms[j] *= r;
                         }
                     }
-                } else if (owner && hatStep && dL == 0.0 && std::min(dC, dT) < -0.8 &&
+                } else if (timer && hatStep && dL == 0.0 && std::min(dC, dT) < -0.8 &&
                            dM > std::min(dC, dT) + 1.5 && l.fast[b] <= -119.0) {
                     // Short closed-hat steps are silent by 0.2 s (dL == 0): when the sheet
                     // alone (with fast off) overshoots 0-32 ms while starving 30-160 ms, its
@@ -4437,11 +4845,15 @@ int fitCymbals(const std::string& dir, int rounds) {
                 }
                 // Retime fastMs on owner layers from early (0-12 ms) vs trans (12-32 ms),
                 // and shorten fastMs whenever fast noise spills into mid (30-160 ms).
-                if (owner && l.fast[b] > -119.0) {
+                if (fastOwner && l.fast[b] > -119.0) {
                     double& fms =
                         hatStep ? k.hatFast[(t.recipe - E::rHat) * E::kBands + b] : m.fastMs[b];
                     const double fCap = centre[b] > 10000.0 ? 12.0 : 28.0;
-                    if (dC != 0.0 && dT != 0.0) {
+                    if (coarse) {
+                        // Too low for click against transition: a fast part
+                        // that overfills the onset rings too long.
+                        if (dA < -2.0) fms *= 0.75;
+                    } else if (dC != 0.0 && dT != 0.0) {
                         const double fErr = std::clamp(0.45 * (dT - dC) / 0.016, -200.0, 200.0);
                         const double rate = 8.686 / (0.001 * fms);
                         fms = 1000.0 * 8.686 /
@@ -4452,38 +4864,65 @@ int fitCymbals(const std::string& dir, int rounds) {
                     }
                     fms = std::clamp(fms, 3.0, fCap);
                 }
+                // The bloom: where the sheet and continuum alone (the fast
+                // part adds little) overfill the click, more of the band
+                // blooms (beta), and it rises more slowly where they
+                // overfill the transition too. The bloom keeps the band's
+                // later level, so the middle and late spans stay put.
+                const double tfNow =
+                    0.001 *
+                    (hatStep ? k.hatFast[(t.recipe - E::rHat) * E::kBands + b] : m.fastMs[b]);
+                const double fastPart = l.fast[b] > -119.0
+                                            ? S::dbToGain(2.0 * (l.level + l.fast[b])) *
+                                                  (tfNow / (2.0 * kSpan[0][1])) *
+                                                  (1.0 - std::exp(-2.0 * kSpan[0][1] / tfNow))
+                                            : 0.0;
+                if (!coarse && dC != 0.0 && fastPart < 0.25 * got[i].p[0][b]) {
+                    const double ring = 0.001 * std::max(m.slowMs[b] * l.decay[b], 1.0);
+                    const double most = std::min(140.0, 550.0 * ring);
+                    if (dC < -1.5) {
+                        l.beta[b] = std::min(0.92, std::max(l.beta[b], 0.25) + 0.035 * -dC);
+                        if (dT < -1.5 || l.bloomMs[b] < 8.0)
+                            l.bloomMs[b] = std::min(most, l.bloomMs[b] * 1.3 + 2.0);
+                    } else if (dC > 1.5 && l.beta[b] > 0.0) {
+                        l.beta[b] = std::max(0.0, l.beta[b] - 0.035 * dC);
+                        if (dT > 1.5) l.bloomMs[b] = std::max(4.0, l.bloomMs[b] * 0.8);
+                    } else if (dT < -1.5 && l.beta[b] > 0.0) {
+                        l.bloomMs[b] = std::min(most, l.bloomMs[b] * 1.2 + 1.0);
+                    }
+                }
                 // The fast attack: driven by early (0-12 ms Hann) while guarding against
-                // overshooting trans (12-32 ms) into a broadband post-impact splash.
-                if (dC != 0.0) {
+                // overshooting trans (12-32 ms) into a broadband post-impact splash; in
+                // the coarse bands, by the onset (0-25 ms).
+                if (coarse ? dA != 0.0 : dC != 0.0) {
                     const double ild = S::dbToGain(-m.bandIld[b]);
                     const double ildL = std::sqrt(2.0 / (1.0 + ild * ild));
                     const double ildR = ildL * ild;
                     const double panSq =
                         0.5 * (panL * panL * ildL * ildL + panR * panR * ildR * ildR);
-                    const double needC = want[i].p[0][b] - got[i].p[0][b];
+                    const int q0 = coarse ? 6 : 0;
+                    const double needC = want[i].p[q0][b] - got[i].p[q0][b];
                     const double tf =
                         0.001 *
                         (hatStep ? k.hatFast[(t.recipe - E::rHat) * E::kBands + b] : m.fastMs[b]);
-                    const double len = kSpan[0][1];
+                    const double len = kSpan[q0][1];
                     const double avg = (tf / (2.0 * len)) * (1.0 - std::exp(-2.0 * len / tf));
                     const double amp = S::dbToGain(l.level);
                     const double fa = l.fast[b] > -119.0 ? amp * S::dbToGain(l.fast[b]) : 0.0;
                     const double has = panSq * fa * fa * avg;
-                    double delta = 0.70 * needC;
-                    if (delta > 0.0 && dT < -1.5) delta = 0.0;
-                    if (dT < -2.0 && needC < 0.0) delta = std::min(delta, 0.85 * needC);
+                    // The onset only lowers a coarse band's fast part: what it
+                    // lacks there arrives later, as the sheet's bloom.
+                    double delta = coarse ? std::min(0.0, 0.70 * needC) : 0.70 * needC;
+                    if (!coarse && delta > 0.0 && dT < -1.5) delta = 0.0;
+                    if (!coarse && dT < -2.0 && needC < 0.0) delta = std::min(delta, 0.85 * needC);
                     const double will = std::max(has + delta, has * 0.0625);
-                    if (will > 1e-20 * top[0] + 1e-30) {
+                    if (will > 1e-20 * top[q0] + 1e-30) {
                         const double nf = std::sqrt(will / std::max(panSq * avg, 1e-6));
                         l.fast[b] = std::clamp(20.0 * std::log10(nf / amp), -120.0, 40.0);
                     } else if (needC < 0.0) {
                         l.fast[b] = -120.0;
                     }
                 }
-            }
-            if (hiSlopeW > 0.0) {
-                const double avgSlope = std::clamp(hiSlopeSum / hiSlopeW, -8.0, 8.0);
-                l.hiDecay = std::clamp(l.hiDecay * std::exp(0.10 * avgSlope), 0.35, 1.0);
             }
         }
         // The hi-hat's steps grow from closed to open still, within physical step caps.
@@ -4518,7 +4957,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "usage: drumlin-fit fit-cymbals <oh dir> [--rounds N]\n");
             return 2;
         }
-        int rounds = 4;
+        int rounds = 6;
         for (int i = 3; i + 1 < argc; ++i)
             if (std::strcmp(argv[i], "--rounds") == 0) rounds = std::atoi(argv[i + 1]);
         return fitCymbals(argv[2], rounds);
