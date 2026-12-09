@@ -90,7 +90,7 @@
 // at the session's rate with no latency.
 
 constexpr int kObjects = 18;  // the kit's pieces
-constexpr int kModes = 64;    // a piece's true partials
+constexpr int kModes = 144;   // a piece's true partials
 constexpr int kBands = 22;    // its bands of noise
 constexpr int kParts = 3;     // band groups: low, mid and high
 constexpr int kLayers = 4;    // dynamic layers of an articulation
@@ -100,13 +100,14 @@ constexpr int kHits = 32;     // strokes delivering at once
 constexpr int kMaxTick = 64;  // frames between control updates at 192 kHz
 constexpr int kDrums = 7;     // the pieces with heads: they drive each other
 constexpr int kFamilies = 7;
-constexpr int kLevels = 9;   // the level parameters
-constexpr int kOuts = 7;     // the output groups
-constexpr int kBuses = 9;    // the main output and Out 1 to Out 8
-constexpr int kLines = 8;    // the room's feedback lines
-constexpr int kTaps = 4;     // its early reflections
-constexpr int kPlates = 10;  // the pieces that may have a plate: the hi-hat to the accent bell
-constexpr int kWays = 8;     // a plate's lines
+constexpr int kLevels = 9;        // the level parameters
+constexpr int kOuts = 7;          // the output groups
+constexpr int kBuses = 9;         // the main output and Out 1 to Out 8
+constexpr int kLines = 8;         // the room's feedback lines
+constexpr int kTaps = 4;          // its early reflections
+constexpr int kPlates = 10;       // the pieces that may have a plate/cloud: hi-hat to accent bell
+constexpr int kWays = 8;          // a plate's lines
+constexpr int kCloudLines = 280;  // maximum live sparse partials in a cymbal's wash cloud
 
 constexpr double kFloor = 1e-8;     // an envelope below this is silence
 constexpr double kQuiet = 3e-6;     // a band or a mode below this (-110 dB) is put to rest
@@ -185,6 +186,16 @@ double deviate(int a, int b, int c) {
     return scatter(a, b, c) + scatter(a, b, c + 7919) + scatter(a, b, c + 104729);
 }
 
+// Fast deterministic unit-variance zero-mean Gaussian from an LCG state.
+double nextGauss(int& seed) {
+    double sum = 0.0;
+    for (int i = 0; i < 6; ++i) {
+        seed = seed * 1664525 + 1013904223;
+        sum += ((seed >> 8) & 0xFFFFFF) * (1.0 / 16777216.0);
+    }
+    return (sum - 3.0) * 1.4142135623730951;
+}
+
 // A constant-power pan (-100 left .. 100 right) as the two channels' gains,
 // the centre leaving both as they are.
 double panLeft(double pan) { return 1.41421356237 * cos((pan * 0.01 + 1.0) * 0.25 * pi); }
@@ -261,6 +272,9 @@ struct Model {
     Array<double, kModes> glide;  // its share of the pitch bend
     Array<double, kModes> early;  // its share of the stroke's extra damping
     Array<double, kModes> turn;   // radians its right channel runs ahead of its left
+    Array<double, kModes> beat;   // beating doublet partner ratio (0: static single partial)
+    double modeLiveDb = -120.0;   // dB: subtle live OU breath on struck partials (<= -119: off)
+    double modeVaryDb = 0.0;      // dB: per-stroke per-partial level scatter under Humanize
     Array<double, kBands> bandHz;
     Array<double, kBands> bandQ;
     Array<double, kBands> fastMs;   // each band's fast decay
@@ -303,6 +317,17 @@ struct Model {
     double tipHz = 0.0;
     double tipQ = 0.8;
     double tipMs = 1.5;  // its decay, to 1/e
+    // The live-line cloud: sparse, stochastically nudged quadrature partials driven by
+    // each band's slow envelope (cloudShare 0: off).
+    double cloudShare = 0.0;      // share of band slow power routed to live lines (0 .. 1)
+    double cloudMinHz = 350.0;    // lowest band center routed to cloud
+    double cloudMaxHz = 14500.0;  // highest band center routed to cloud
+    double cloudDensLow = 26.0;   // live lines per kHz at 1 kHz
+    double cloudDensHigh = 18.0;  // live lines per kHz at 10 kHz
+    double cloudBwHz = 1.5;       // partial linewidth in Hz (tau = 1 / (pi * bw))
+    double cloudGainDb = 8.0;     // log-normal partial level spread, dB
+    double cloudPanDb = 6.0;      // zero-mean per-partial stereo ILD scatter, dB
+    double cloudCoh = 0.0;        // coherent stroke-kick share on cloud lines (0 .. 1)
 };
 
 // Everything fitted.
@@ -447,15 +472,32 @@ struct Obj {
     Array<double, kModes>
         gq;  // the right channel's share of the mode's other half, when it is turned
     Array<int, kModes> modeOn;
-    Array<int, kModes> modeLive;               // it rings above the rest level, or was just struck
-    Array<Array<Drive, kMaxTick>, kModes> ex;  // the strokes into each mode, this tick
-    Array<double, kMaxTick> push;              // the strokes' own push on the air, this tick
-    Array<double, 2> symr;  // what other drums' strokes put into its lowest modes
-    double bend = 0.0;      // semitones above rest, now
-    double bendKeep = 0.0;  // what a tick keeps of it
-    double pitchOff = 0.0;  // semitones off rest for this stroke (humanize)
-    double decayOff = 1.0;  // mode ring scale for this stroke (humanize)
-    double damp = 0.0;      // the stroke's extra damping, now
+    Array<int, kModes> modeLive;  // it rings above the rest level, or was just struck
+    Buffer<double> exRe;          // the strokes into each mode, this tick (mode * exStride + i)
+    Buffer<double> exIm;
+    int exStride = 0;
+    bool modeLiveOn = false;  // struck partials use tick-rate beating / live OU modulation
+    int modeRng = 0;
+    double modeLiveRho = 0.99;
+    double modeLiveSig = 0.0;
+    double modeLiveAmt = 0.0;
+    Buffer<double> beatAng;
+    Buffer<double> beatStep;
+    Buffer<double> liveR;
+    Buffer<double> liveI;
+    Buffer<double> mEnvL;
+    Buffer<double> mEnvRc;
+    Buffer<double> mEnvRs;
+    Buffer<double> mSlpL;
+    Buffer<double> mSlpRc;
+    Buffer<double> mSlpRs;
+    Array<double, kMaxTick> push;  // the strokes' own push on the air, this tick
+    Array<double, 2> symr;         // what other drums' strokes put into its lowest modes
+    double bend = 0.0;             // semitones above rest, now
+    double bendKeep = 0.0;         // what a tick keeps of it
+    double pitchOff = 0.0;         // semitones off rest for this stroke (humanize)
+    double decayOff = 1.0;         // mode ring scale for this stroke (humanize)
+    double damp = 0.0;             // the stroke's extra damping, now
     double dampKeep = 0.0;
     double extra = 0.0;       // damping from a closed pedal or a hand, 1/s
     double extraPlate = 0.0;  // hi-hat pedal damping on its plate, 1/s
@@ -726,6 +768,41 @@ struct Room {
     double tail = 0.0;  // its decay, s
 };
 
+// A cymbal's live-line cloud: sparse, heavy-tailed, zero-mean-stereo quadrature
+// oscillators driven once per control tick by the piece's slow band envelopes.
+struct Cloud {
+    bool on = false;
+    bool live = false;
+    bool halfRate = false;
+    int count = 0;
+    int rng = 0;
+    int halfPhase = 0;
+    double fsCloud = 48000.0;
+    double noiseKeep = 1.0;
+    double prevL = 0.0;
+    double prevR = 0.0;
+    double curL = 0.0;
+    double curR = 0.0;
+    double top = 0.0;
+    Array<int, kBands> bandIn;
+    Array<double, kBands> bandRms;
+    Array<double, kBands> bandPrevP;
+    Array<double, kBands> bandKick;
+    Array<double, kBands> bandScale;
+    Array<double, kBands> bandPanL;
+    Array<double, kBands> bandPanR;
+    Buffer<int> lineBand;
+    Buffer<double> lineHz;
+    Buffer<double> lineE;
+    Buffer<double> lineGain;
+    Buffer<double> lineGL;
+    Buffer<double> lineGRc;
+    Buffer<double> lineGRs;
+    Buffer<double> lineX1;
+    Buffer<double> lineX2;
+    Buffer<double> lineCohPh;
+};
+
 struct Engine {
     double fs = 48000.0;
     int tick = 16;           // frames between control updates
@@ -737,10 +814,12 @@ struct Engine {
     Array<Hit, kHits> hit;
     Array<Layer, 3> scratch;
     Array<Frame, kMaxTick> out;                  // the piece just rendered
+    Array<Frame, kMaxTick> halfBuf;              // scratch for half-rate cloud rendering
     Array<Array<Frame, kMaxTick>, kParts> part;  // its groups of bands, before they are mixed
     Array<double, kMaxTick> pulse;               // a stroke's contact, this tick
     Array<double, 2 * kBands> wireShape;  // what other drums' strokes put into each snare's wires
     Array<Plate, kPlates> plate;          // the cymbals' plates
+    Array<Cloud, kPlates> cloud;          // the cymbals' live-line clouds
     Array<double, kMaxTick> drive;        // what goes into the plate just rendered
 };
 
@@ -758,6 +837,7 @@ void blankKit(Kit& k) {
         m.fastMs.fill(20.0);
         m.slowMs.fill(200.0);
         m.ms.fill(100.0);
+        m.beat.fill(0.0);
     }
     for (int i = 0; i < kRecipes; ++i) {
         Recipe& r = k.recipe[i];
@@ -818,6 +898,26 @@ void setMode(Model& m, int j, double hz, double ms, double phase, double wire, d
 // A partial heard by two microphones apart reaches them at different points
 // of its turn: `turn` is how far the right channel is ahead, in radians.
 void setTurn(Model& m, int j, double turn) { m.turn[j] = turn; }
+
+void setBeat(Model& m, int j, double beat) { m.beat[j] = beat; }
+
+void setModeLive(Model& m, double liveDb, double varyDb) {
+    m.modeLiveDb = liveDb;
+    m.modeVaryDb = varyDb;
+}
+
+void setCloud(Model& m, double share, double minHz, double maxHz, double densLow, double densHigh,
+              double bwHz, double gainDb, double panDb, double coh) {
+    m.cloudShare = share;
+    m.cloudMinHz = minHz;
+    m.cloudMaxHz = maxHz;
+    m.cloudDensLow = densLow;
+    m.cloudDensHigh = densHigh;
+    m.cloudBwHz = bwHz;
+    m.cloudGainDb = gainDb;
+    m.cloudPanDb = panDb;
+    m.cloudCoh = coh;
+}
 
 void setBand(Model& m, int b, int part, double hz, double q, double fastMs, double slowMs) {
     m.part[b] = part;
@@ -2164,161 +2264,451 @@ void fittedStroke21(Kit& k) {
 
 void fittedPiece8(Kit& k) {
     Model& m = k.model[8];
-    setPiece(m, 64, 18, 390.7, -10.127, -0.84, 0.0, 0.6, 3.0, 80.0, -40.0);
-    setLid(m, 9178.3, 261.75);
-    setPart(m, 0, -7.8616, -2.0647, 0.57363, 28.333);
-    setPart(m, 1, -7.2592, -2.2794, -0.20565, 50.0);
-    setPart(m, 2, -6.6364, -11.036, 0.96665, 143.33);
-    setPlate(m, 6.2801, 0.017223, 5808.6, 1382.4, 813.9, 91.734, 0.41309, 6.8635);
-    setPlateStage(m, -1.9544, 0.057876, 0.75951, 0.0072305, 1.0712);
-    setPlateHeat(m, 185.28, 757.63, 12.702);
-    setTip(m, 9704.2, 2.0654, 5.4229);
-    setMode(m, 0, 356.31, 2160.2, 0.0, 0.0, 1.0411, 0.0, 0.0);
-    setMode(m, 1, 375.81, 2357.6, 0.0, 0.0, 3.0, 0.0, 0.0);
-    setMode(m, 2, 378.06, 3108.5, 0.0, 0.0, 2.455, 0.0, 0.0);
-    setMode(m, 3, 633.15, 1103.0, 0.0, 0.0, 0.47024, 0.0, 0.0094927);
-    setMode(m, 4, 839.0, 1293.7, 0.0, 0.0, 0.55733, 0.0, 0.0);
-    setMode(m, 5, 841.59, 1494.3, 0.0, 0.0, 0.53788, 0.0, 0.0);
-    setMode(m, 6, 1237.3, 1119.9, 0.0, 0.0, 0.91284, 0.0, 0.64083);
-    setMode(m, 7, 1242.0, 1956.6, 0.0, 0.0, 2.0347, 0.0, 0.0);
-    setMode(m, 8, 1343.4, 2245.2, 0.0, 0.0, 1.8885, 0.0, 0.0);
-    setMode(m, 9, 1443.7, 1719.5, 0.0, 0.0, 0.9955, 0.0, 0.0);
-    setMode(m, 10, 1686.9, 1815.7, 0.0, 0.0, 3.0, 0.0, 0.59564);
-    setMode(m, 11, 1695.2, 1088.5, 0.0, 0.0, 1.1157, 0.0, 1.0427);
-    setMode(m, 12, 2004.2, 1678.1, 0.0, 0.0, 0.76414, 0.0, 2.0774);
-    setMode(m, 13, 2024.2, 2576.4, 0.0, 0.0, 1.3826, 0.0, 0.0);
-    setMode(m, 14, 2035.9, 1141.5, 0.0, 0.0, 1.7561, 0.0, 0.75693);
-    setMode(m, 15, 2491.5, 2091.9, 0.0, 0.0, 0.48877, 0.0, 0.0);
-    setMode(m, 16, 2573.9, 1328.9, 0.0, 0.0, 1.4264, 0.0, 0.0);
-    setMode(m, 17, 2576.3, 1217.1, 0.0, 0.0, 1.3972, 0.0, 0.0);
-    setMode(m, 18, 2588.5, 989.65, 0.0, 0.0, 0.73423, 0.0, 0.0);
-    setMode(m, 19, 3492.2, 1156.2, 0.0, 0.0, 3.0, 0.0, 0.0);
-    setMode(m, 20, 3627.8, 597.56, 0.0, 0.0, 0.41113, 0.0, 0.0);
-    setMode(m, 21, 3720.6, 1725.7, 0.0, 0.0, 0.93014, 0.0, 0.0);
-    setMode(m, 22, 4048.3, 937.33, 0.0, 0.0, 0.80688, 0.0, 0.0);
-    setMode(m, 23, 4250.4, 372.83, 0.0, 0.0, 1.0407, 0.0, 0.0);
-    setMode(m, 24, 4334.7, 1756.1, 0.0, 0.0, 1.2499, 0.0, 0.0);
-    setMode(m, 25, 4344.2, 1056.0, 0.0, 0.0, 2.0937, 0.0, 0.0);
-    setMode(m, 26, 4855.1, 1169.7, 0.0, 0.0, 0.78598, 0.0, 0.0);
-    setMode(m, 27, 4916.9, 704.34, 0.0, 0.0, 1.0293, 0.0, 0.0);
-    setMode(m, 28, 5105.1, 894.29, 0.0, 0.0, 1.146, 0.0, 0.0);
-    setMode(m, 29, 5153.6, 1044.1, 0.0, 0.0, 2.2912, 0.0, 0.0);
-    setMode(m, 30, 5586.1, 619.65, 0.0, 0.0, 0.73302, 0.0, 0.0);
-    setMode(m, 31, 5738.8, 574.22, 0.0, 0.0, 1.6194, 0.0, 0.0);
-    setMode(m, 32, 5968.5, 1314.6, 0.0, 0.0, 0.39973, 0.0, 0.0);
-    setMode(m, 33, 6312.0, 796.13, 0.0, 0.0, 1.2943, 0.0, 0.0);
-    setMode(m, 34, 6610.5, 1169.5, 0.0, 0.0, 0.3, 0.0, 0.0);
-    setMode(m, 35, 6680.2, 873.8, 0.0, 0.0, 0.62151, 0.0, 0.0);
-    setMode(m, 36, 7423.3, 879.13, 0.0, 0.0, 0.93322, 0.0, 0.0);
-    setMode(m, 37, 7558.1, 542.63, 0.0, 0.0, 0.72475, 0.0, 0.0);
-    setMode(m, 38, 7672.4, 522.53, 0.0, 0.0, 0.4661, 0.0, 0.0);
-    setMode(m, 39, 7822.4, 683.83, 0.0, 0.0, 0.61751, 0.0, 0.0);
-    setMode(m, 40, 3420.6, 2087.0, 0.0, 0.0, 0.64625, 0.0, 0.0);
-    setMode(m, 41, 3670.9, 1483.0, 0.0, 0.0, 0.3, 0.0, 0.0);
-    setMode(m, 42, 3798.4, 1484.0, 0.0, 0.0, 0.89873, 0.0, 0.0);
-    setMode(m, 43, 3942.7, 1480.0, 0.0, 0.0, 0.41275, 0.0, 0.0);
-    setMode(m, 44, 4001.9, 759.0, 0.0, 0.0, 1.0976, 0.0, 0.0);
-    setMode(m, 45, 4407.8, 332.0, 0.0, 0.0, 0.63805, 0.0, 0.0);
-    setMode(m, 46, 4975.5, 623.0, 0.0, 0.0, 1.1334, 0.0, 0.0);
-    setMode(m, 47, 5176.7, 635.0, 0.0, 0.0, 0.35148, 0.0, 0.0);
-    setMode(m, 48, 5339.3, 565.0, 0.0, 0.0, 0.96959, 0.0, 0.0);
-    setMode(m, 49, 5434.4, 682.0, 0.0, 0.0, 1.9052, 0.0, 0.0);
-    setMode(m, 50, 931.83, 350.0, 0.0, 0.0, 3.0, 0.0, 0.54151);
-    setMode(m, 51, 1857.3, 193.18, 0.0, 0.0, 0.40428, 0.0, 0.67447);
-    setMode(m, 52, 6238.6, 855.0, 0.0, 0.0, 1.0584, 0.0, 0.0);
-    setMode(m, 53, 1356.5, 334.01, 0.0, 0.0, 2.1565, 0.0, 0.20263);
-    setMode(m, 54, 7590.3, 426.0, 0.0, 0.0, 2.8445, 0.0, 0.0);
-    setMode(m, 55, 2534.7, 106.78, 0.0, 0.0, 0.42732, 0.0, 0.20251);
-    setMode(m, 56, 879.2, 105.17, 0.0, 0.0, 0.36347, 0.0, 0.26785);
-    setMode(m, 57, 1306.5, 140.57, 0.0, 0.0, 1.4548, 0.0, 1.4137);
-    setMode(m, 58, 8422.1, 363.0, 0.0, 0.0, 0.77256, 0.0, 0.0);
-    setMode(m, 59, 8583.1, 471.0, 0.0, 0.0, 0.6657, 0.0, 0.0);
-    setMode(m, 60, 8677.0, 558.0, 0.0, 0.0, 1.0613, 0.0, 0.0);
-    setMode(m, 61, 8817.5, 266.0, 0.0, 0.0, 0.99125, 0.0, 0.0);
-    setMode(m, 62, 8981.1, 345.0, 0.0, 0.0, 0.96673, 0.0, 0.0);
-    setMode(m, 63, 9115.6, 236.0, 0.0, 0.0, 1.6731, 0.0, 0.0);
-    setTurn(m, 0, 1.8473);
-    setTurn(m, 1, 1.7993);
-    setTurn(m, 2, 1.6443);
-    setTurn(m, 3, 2.0075);
-    setTurn(m, 4, -1.3825);
-    setTurn(m, 5, -1.3818);
-    setTurn(m, 6, 1.1448);
-    setTurn(m, 7, 1.1851);
-    setTurn(m, 8, -0.17614);
-    setTurn(m, 9, -1.0577);
-    setTurn(m, 10, 2.2);
-    setTurn(m, 11, 2.2);
-    setTurn(m, 12, 1.9142);
-    setTurn(m, 13, -0.23801);
-    setTurn(m, 14, 2.009);
-    setTurn(m, 15, -1.9009);
-    setTurn(m, 16, -0.80456);
-    setTurn(m, 17, -0.84416);
-    setTurn(m, 18, 0.97011);
-    setTurn(m, 19, -0.80563);
-    setTurn(m, 20, -2.2);
-    setTurn(m, 21, 0.67965);
-    setTurn(m, 22, 1.7492);
-    setTurn(m, 23, 1.0095);
-    setTurn(m, 24, 2.0734);
-    setTurn(m, 25, -1.8943);
-    setTurn(m, 26, -1.9619);
-    setTurn(m, 27, 1.0947);
-    setTurn(m, 28, -0.069568);
-    setTurn(m, 29, -2.102);
-    setTurn(m, 30, -0.94757);
-    setTurn(m, 31, -0.83563);
-    setTurn(m, 32, -1.1629);
-    setTurn(m, 33, -0.23737);
-    setTurn(m, 34, 1.7823);
-    setTurn(m, 35, 0.6408);
-    setTurn(m, 36, 1.9535);
-    setTurn(m, 37, 0.59412);
-    setTurn(m, 38, -0.35465);
-    setTurn(m, 39, 0.78084);
-    setTurn(m, 40, -0.67641);
-    setTurn(m, 41, 2.187);
-    setTurn(m, 42, 1.4867);
-    setTurn(m, 43, -1.3818);
-    setTurn(m, 44, 2.2);
-    setTurn(m, 45, -1.6794);
-    setTurn(m, 46, 0.43238);
-    setTurn(m, 47, 0.50419);
-    setTurn(m, 48, 1.8088);
-    setTurn(m, 49, -0.016722);
-    setTurn(m, 50, -2.2);
-    setTurn(m, 51, 0.19244);
-    setTurn(m, 52, 1.1129);
-    setTurn(m, 53, 2.2);
-    setTurn(m, 54, -0.021454);
-    setTurn(m, 55, -2.2);
+    setPiece(m, 144, 18, 250.0, -8.0, 0.12, 0.1, 0.0, 3.0, 80.0, -40.0);
+    setLid(m, 17589.0, 488.91);
+    setPart(m, 0, 0.0, 0.5, 0.25, 28.333);
+    setPart(m, 1, -1.5, -1.5, 0.15, 50.0);
+    setPart(m, 2, -1.5, -1.0, 0.1, 143.33);
+    setTip(m, 13259.0, 0.56869, 4.2826);
+    setModeLive(m, -10.613, 3.0);
+    setCloud(m, 0.85, 400.0, 14000.0, 14.0, 10.0, 2.9726, 8.0, 5.5, 0.0);
+    setMode(m, 0, 321.53, 1867.9, 0.0, 0.0, 0.90139, 0.0, 0.0);
+    setMode(m, 1, 356.21, 1872.2, 0.0, 0.0, 0.87859, 0.0, 0.0);
+    setMode(m, 2, 366.97, 3174.5, 0.0, 0.0, 1.6017, 0.0, 0.0);
+    setMode(m, 3, 376.0, 3024.3, 0.0, 0.0, 2.1, 0.0, 0.0);
+    setMode(m, 4, 391.02, 4800.0, 0.0, 0.0, 1.2482, 0.0, 0.0);
+    setMode(m, 5, 415.25, 912.32, 0.0, 0.0, 2.1, 0.0, 0.0);
+    setMode(m, 6, 425.42, 2099.1, 0.0, 0.0, 1.1064, 0.0, 0.0);
+    setMode(m, 7, 458.64, 260.11, 0.0, 0.0, 1.2189, 0.0, 0.0);
+    setMode(m, 8, 470.2, 300.96, 0.0, 0.0, 1.1979, 0.0, 0.0);
+    setMode(m, 9, 479.0, 1968.4, 0.0, 0.0, 2.0159, 0.0, 0.0);
+    setMode(m, 10, 485.48, 3364.8, 0.0, 0.0, 1.5904, 0.0, 0.0);
+    setMode(m, 11, 496.01, 2946.2, 0.0, 0.0, 1.8598, 0.0, 0.0);
+    setMode(m, 12, 502.72, 2946.2, 0.0, 0.0, 2.1, 0.0, 0.0);
+    setMode(m, 13, 557.27, 1324.3, 0.0, 0.0, 1.5444, 0.0, 0.0);
+    setMode(m, 14, 576.34, 4172.2, 0.0, 0.0, 2.1, 0.0, 0.0);
+    setMode(m, 15, 587.58, 4800.0, 0.0, 0.0, 1.329, 0.0, 0.0);
+    setMode(m, 16, 593.91, 1048.0, 0.0, 0.0, 0.99551, 0.0, 0.0);
+    setMode(m, 17, 602.91, 1414.6, 0.0, 0.0, 0.49321, 0.0, 0.0);
+    setMode(m, 18, 633.48, 787.13, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 19, 642.54, 1625.8, 0.0, 0.0, 1.9098, 0.0, 0.0);
+    setMode(m, 20, 652.4, 1985.1, 0.0, 0.0, 1.0173, 0.0, 0.0);
+    setMode(m, 21, 666.96, 2759.1, 0.0, 0.0, 1.5767, 0.0, 0.0);
+    setMode(m, 22, 841.75, 1181.0, 0.0, 0.0, 0.49712, 0.0, 0.0);
+    setMode(m, 23, 876.24, 808.6, 0.0, 0.0, 0.76765, 0.0, 0.0);
+    setMode(m, 24, 882.27, 796.9, 0.0, 0.0, 0.4821, 0.0, 0.0);
+    setMode(m, 25, 909.67, 883.45, 0.0, 0.0, 0.71472, 0.0, 0.0);
+    setMode(m, 26, 944.84, 1320.8, 0.0, 0.0, 0.72329, 0.0, 0.0);
+    setMode(m, 27, 997.35, 2358.2, 0.0, 0.0, 0.61461, 0.0, 0.0);
+    setMode(m, 28, 1231.0, 2703.1, 0.0, 0.0, 0.8037, 0.0, 0.0);
+    setMode(m, 29, 1237.0, 1874.1, 0.0, 0.0, 0.80883, 0.0, 0.0);
+    setMode(m, 30, 1304.4, 1220.1, 0.0, 0.0, 0.95386, 0.0, 0.0);
+    setMode(m, 31, 1343.3, 1629.5, 0.0, 0.0, 1.49, 0.0, 0.0);
+    setMode(m, 32, 1444.2, 1928.4, 0.0, 0.0, 0.87331, 0.0, 0.0);
+    setMode(m, 33, 1568.9, 2499.4, 0.0, 0.0, 0.84959, 0.0, 0.0);
+    setMode(m, 34, 1686.9, 1821.8, 0.0, 0.0, 2.1, 0.0, 0.0);
+    setMode(m, 35, 1695.4, 1821.8, 0.0, 0.0, 1.0022, 0.0, 0.0);
+    setMode(m, 36, 1719.6, 2117.0, 0.0, 0.0, 0.95653, 0.0, 0.0);
+    setMode(m, 37, 1898.2, 1431.8, 0.0, 0.0, 1.3058, 0.0, 0.0);
+    setMode(m, 38, 1926.3, 1140.8, 0.0, 0.0, 2.1, 0.0, 0.0);
+    setMode(m, 39, 2004.4, 1964.9, 0.0, 0.0, 0.58703, 0.0, 0.0);
+    setMode(m, 40, 2024.2, 2346.8, 0.0, 0.0, 1.192, 0.0, 0.0);
+    setMode(m, 41, 2035.9, 2338.7, 0.0, 0.0, 1.5158, 0.0, 0.0);
+    setMode(m, 42, 2139.1, 2062.2, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 43, 2280.3, 2154.1, 0.0, 0.0, 2.1, 0.0, 0.0);
+    setMode(m, 44, 2301.2, 2030.9, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 45, 2491.4, 1815.7, 0.0, 0.0, 0.48504, 0.0, 0.0);
+    setMode(m, 46, 2497.8, 1815.7, 0.0, 0.0, 0.77963, 0.0, 0.0);
+    setMode(m, 47, 2534.9, 1387.8, 0.0, 0.0, 0.52465, 0.0, 0.0);
+    setMode(m, 48, 2576.2, 937.12, 0.0, 0.0, 1.0874, 0.0, 0.0);
+    setMode(m, 49, 2588.5, 896.47, 0.0, 0.0, 0.58325, 0.0, 0.0);
+    setMode(m, 50, 2609.8, 604.62, 0.0, 0.0, 0.99431, 0.0, 0.0);
+    setMode(m, 51, 2695.4, 1540.2, 0.0, 0.0, 0.96357, 0.0, 0.0);
+    setMode(m, 52, 2705.8, 1749.6, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 53, 2938.7, 1839.9, 0.0, 0.0, 0.74663, 0.0, 0.0);
+    setMode(m, 54, 2969.8, 1784.4, 0.0, 0.0, 2.1, 0.0, 0.0);
+    setMode(m, 55, 2999.2, 1650.5, 0.0, 0.0, 0.51218, 0.0, 0.0);
+    setMode(m, 56, 3185.9, 1597.1, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 57, 3330.3, 913.28, 0.0, 0.0, 0.6451, 0.0, 0.0);
+    setMode(m, 58, 3344.0, 608.4, 0.0, 0.0, 2.1, 0.0, 0.0);
+    setMode(m, 59, 3366.9, 521.98, 0.0, 0.0, 0.91818, 0.0, 0.0);
+    setMode(m, 60, 3390.6, 932.3, 0.0, 0.0, 0.86848, 0.0, 0.0);
+    setMode(m, 61, 3420.6, 1596.9, 0.0, 0.0, 0.55059, 0.0, 0.0);
+    setMode(m, 62, 3446.9, 1844.1, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 63, 3492.7, 1108.7, 0.0, 0.0, 2.1, 0.0, 0.0);
+    setMode(m, 64, 3502.5, 1446.4, 0.0, 0.0, 0.94019, 0.0, 0.0);
+    setMode(m, 65, 3627.8, 904.07, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 66, 3670.7, 1491.0, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 67, 3677.4, 1497.3, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 68, 3720.6, 1535.8, 0.0, 0.0, 0.82583, 0.0, 0.0);
+    setMode(m, 69, 3771.8, 1502.2, 0.0, 0.0, 0.7349, 0.0, 0.0);
+    setMode(m, 70, 3781.4, 1504.4, 0.0, 0.0, 1.163, 0.0, 0.0);
+    setMode(m, 71, 3798.4, 1548.5, 0.0, 0.0, 0.92834, 0.0, 0.0);
+    setMode(m, 72, 3799.5, 1434.6, 0.0, 0.0, 0.96287, 0.0, 0.0);
+    setMode(m, 73, 3942.7, 1484.0, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 74, 4028.4, 1057.5, 0.0, 0.0, 0.78893, 0.0, 0.0);
+    setMode(m, 75, 4791.4, 1279.4, 0.0, 0.0, 0.79626, 0.0, 0.0);
+    setMode(m, 76, 4855.2, 1448.3, 0.0, 0.0, 0.63794, 0.0, 0.0);
+    setMode(m, 77, 4916.9, 1136.0, 0.0, 0.0, 1.1177, 0.0, 0.0);
+    setMode(m, 78, 4975.4, 1148.1, 0.0, 0.0, 0.59963, 0.0, 0.0);
+    setMode(m, 79, 5105.1, 1304.2, 0.0, 0.0, 0.98191, 0.0, 0.0);
+    setMode(m, 80, 5153.5, 1204.2, 0.0, 0.0, 1.9058, 0.0, 0.0);
+    setMode(m, 81, 5176.7, 732.01, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 82, 5194.1, 1354.2, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 83, 5739.2, 783.09, 0.0, 0.0, 1.2374, 0.0, 0.0);
+    setMode(m, 84, 5946.8, 988.04, 0.0, 0.0, 0.90784, 0.0, 0.0);
+    setMode(m, 85, 5968.6, 890.38, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 86, 6048.6, 1246.1, 0.0, 0.0, 0.83244, 0.0, 0.0);
+    setMode(m, 87, 6177.0, 937.25, 0.0, 0.0, 0.82095, 0.0, 0.0);
+    setMode(m, 88, 6234.5, 915.72, 0.0, 0.0, 0.5456, 0.0, 0.0);
+    setMode(m, 89, 6247.4, 854.17, 0.0, 0.0, 1.3186, 0.0, 0.0);
+    setMode(m, 90, 6290.3, 804.6, 0.0, 0.0, 0.77821, 0.0, 0.0);
+    setMode(m, 91, 6397.5, 1079.8, 0.0, 0.0, 1.0438, 0.0, 0.0);
+    setMode(m, 92, 6448.0, 885.21, 0.0, 0.0, 0.58297, 0.0, 0.0);
+    setMode(m, 93, 6594.6, 669.96, 0.0, 0.0, 0.74066, 0.0, 0.0);
+    setMode(m, 94, 6601.4, 830.25, 0.0, 0.0, 0.5249, 0.0, 0.0);
+    setMode(m, 95, 6610.6, 840.01, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 96, 6662.2, 784.47, 0.0, 0.0, 0.94981, 0.0, 0.0);
+    setMode(m, 97, 6680.2, 1167.4, 0.0, 0.0, 0.53718, 0.0, 0.0);
+    setMode(m, 98, 6748.6, 860.07, 0.0, 0.0, 0.81793, 0.0, 0.0);
+    setMode(m, 99, 7316.3, 538.95, 0.0, 0.0, 2.1, 0.0, 0.0);
+    setMode(m, 100, 7403.1, 841.4, 0.0, 0.0, 0.7168, 0.0, 0.0);
+    setMode(m, 101, 7423.3, 763.09, 0.0, 0.0, 0.55183, 0.0, 0.0);
+    setMode(m, 102, 7429.8, 794.92, 0.0, 0.0, 0.50993, 0.0, 0.0);
+    setMode(m, 103, 7447.9, 814.81, 0.0, 0.0, 0.71696, 0.0, 0.0);
+    setMode(m, 104, 7558.1, 679.08, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 105, 7590.7, 426.32, 0.0, 0.0, 2.1, 0.0, 0.0);
+    setMode(m, 106, 7677.4, 578.1, 0.0, 0.0, 2.0727, 0.0, 0.0);
+    setMode(m, 107, 7713.8, 1351.9, 0.0, 0.0, 0.91053, 0.0, 0.0);
+    setMode(m, 108, 7782.1, 739.04, 0.0, 0.0, 0.78834, 0.0, 0.0);
+    setMode(m, 109, 7822.4, 525.53, 0.0, 0.0, 0.61346, 0.0, 0.0);
+    setMode(m, 110, 7840.4, 703.02, 0.0, 0.0, 0.62101, 0.0, 0.0);
+    setMode(m, 111, 7888.3, 533.98, 0.0, 0.0, 0.62444, 0.0, 0.0);
+    setMode(m, 112, 8050.9, 485.29, 0.0, 0.0, 0.60037, 0.0, 0.0);
+    setMode(m, 113, 8088.8, 659.99, 0.0, 0.0, 1.0444, 0.0, 0.0);
+    setMode(m, 114, 8096.1, 664.52, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 115, 8165.8, 558.55, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 116, 8178.5, 577.74, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 117, 8216.3, 568.51, 0.0, 0.0, 1.3857, 0.0, 0.0);
+    setMode(m, 118, 8228.8, 595.99, 0.0, 0.0, 2.1, 0.0, 0.0);
+    setMode(m, 119, 8239.6, 652.35, 0.0, 0.0, 1.4154, 0.0, 0.0);
+    setMode(m, 120, 8261.7, 684.97, 0.0, 0.0, 1.7946, 0.0, 0.0);
+    setMode(m, 121, 8391.2, 539.62, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 122, 8456.3, 519.43, 0.0, 0.0, 2.1, 0.0, 0.0);
+    setMode(m, 123, 8510.9, 603.05, 0.0, 0.0, 2.1, 0.0, 0.0);
+    setMode(m, 124, 8582.6, 504.47, 0.0, 0.0, 0.61016, 0.0, 0.0);
+    setMode(m, 125, 8630.3, 401.34, 0.0, 0.0, 0.86086, 0.0, 0.0);
+    setMode(m, 126, 8676.8, 555.8, 0.0, 0.0, 0.83028, 0.0, 0.0);
+    setMode(m, 127, 8980.8, 392.39, 0.0, 0.0, 1.2167, 0.0, 0.0);
+    setMode(m, 128, 9014.0, 381.82, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 129, 9056.4, 1553.5, 0.0, 0.0, 1.7448, 0.0, 0.0);
+    setMode(m, 130, 9112.2, 347.27, 0.0, 0.0, 2.1, 0.0, 0.0);
+    setMode(m, 131, 9118.7, 368.83, 0.0, 0.0, 0.89787, 0.0, 0.0);
+    setMode(m, 132, 9233.0, 471.55, 0.0, 0.0, 1.7851, 0.0, 0.0);
+    setMode(m, 133, 9383.6, 577.91, 0.0, 0.0, 1.6393, 0.0, 0.0);
+    setMode(m, 134, 9447.0, 327.87, 0.0, 0.0, 0.59871, 0.0, 0.0);
+    setMode(m, 135, 9453.1, 364.52, 0.0, 0.0, 0.59044, 0.0, 0.0);
+    setMode(m, 136, 9470.9, 359.19, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 137, 9505.2, 242.89, 0.0, 0.0, 0.91078, 0.0, 0.0);
+    setMode(m, 138, 9569.6, 293.62, 0.0, 0.0, 0.48, 0.0, 0.0);
+    setMode(m, 139, 9711.4, 268.78, 0.0, 0.0, 0.49194, 0.0, 0.0);
+    setMode(m, 140, 9805.6, 351.11, 0.0, 0.0, 1.8314, 0.0, 0.0);
+    setMode(m, 141, 9832.0, 240.2, 0.0, 0.0, 1.975, 0.0, 0.0);
+    setMode(m, 142, 9862.1, 327.15, 0.0, 0.0, 0.68717, 0.0, 0.0);
+    setMode(m, 143, 9914.8, 372.15, 0.0, 0.0, 0.54067, 0.0, 0.0);
+    setTurn(m, 0, 1.8476);
+    setTurn(m, 1, 1.9028);
+    setTurn(m, 2, 2.2);
+    setTurn(m, 3, 1.8416);
+    setTurn(m, 4, 2.1862);
+    setTurn(m, 5, 1.2278);
+    setTurn(m, 6, 1.322);
+    setTurn(m, 7, 2.2);
+    setTurn(m, 8, -2.2);
+    setTurn(m, 9, 2.2);
+    setTurn(m, 10, -2.2);
+    setTurn(m, 11, -2.2);
+    setTurn(m, 12, -2.2);
+    setTurn(m, 13, -2.2);
+    setTurn(m, 14, -1.8232);
+    setTurn(m, 15, 2.2);
+    setTurn(m, 16, -2.2);
+    setTurn(m, 17, -2.2);
+    setTurn(m, 18, 2.017);
+    setTurn(m, 19, 1.4159);
+    setTurn(m, 20, 1.7981);
+    setTurn(m, 21, 1.2457);
+    setTurn(m, 22, -1.3194);
+    setTurn(m, 23, 1.6646);
+    setTurn(m, 24, 2.2);
+    setTurn(m, 25, -2.0027);
+    setTurn(m, 26, 0.090565);
+    setTurn(m, 27, -2.2);
+    setTurn(m, 28, 1.0027);
+    setTurn(m, 29, 1.1918);
+    setTurn(m, 30, -1.4461);
+    setTurn(m, 31, -0.10982);
+    setTurn(m, 32, -0.33908);
+    setTurn(m, 33, -1.8312);
+    setTurn(m, 34, 2.2);
+    setTurn(m, 35, 2.2);
+    setTurn(m, 36, -1.8437);
+    setTurn(m, 37, 2.2);
+    setTurn(m, 38, 1.3954);
+    setTurn(m, 39, 1.9561);
+    setTurn(m, 40, -0.23506);
+    setTurn(m, 41, 2.0064);
+    setTurn(m, 42, -0.72645);
+    setTurn(m, 43, 0.38076);
+    setTurn(m, 44, 0.15413);
+    setTurn(m, 45, -1.7843);
+    setTurn(m, 46, 2.2);
+    setTurn(m, 47, 2.2);
+    setTurn(m, 48, -0.97223);
+    setTurn(m, 49, 1.1232);
+    setTurn(m, 50, 2.2);
+    setTurn(m, 51, -0.68624);
+    setTurn(m, 52, 2.0729);
+    setTurn(m, 53, 0.067031);
+    setTurn(m, 54, -0.87463);
+    setTurn(m, 55, -1.1591);
     setTurn(m, 56, 2.2);
-    setTurn(m, 57, -1.7926);
-    setTurn(m, 58, 0.46417);
-    setTurn(m, 59, -0.26718);
-    setTurn(m, 60, 1.4946);
-    setTurn(m, 61, -0.54233);
-    setTurn(m, 62, -0.76996);
-    setTurn(m, 63, -0.011459);
-    setBand(m, 0, 1, 330.0, 3.8727, 19.104, 2173.7);
-    setBand(m, 1, 1, 416.12, 3.8727, 21.159, 3187.7);
-    setBand(m, 2, 1, 524.71, 3.8727, 18.204, 3525.6);
-    setBand(m, 3, 1, 661.64, 3.8727, 16.092, 2083.4);
-    setBand(m, 4, 1, 834.3, 3.8727, 6.1841, 1942.7);
-    setBand(m, 5, 1, 1052.0, 3.8727, 2.2645, 1348.3);
-    setBand(m, 6, 1, 1326.6, 3.8727, 14.72, 1354.3);
-    setBand(m, 7, 1, 1672.7, 3.8727, 0.71711, 997.88);
-    setBand(m, 8, 1, 2109.3, 3.8727, 5.0856, 1224.5);
-    setBand(m, 9, 1, 2659.7, 3.8727, 29.66, 1549.3);
-    setBand(m, 10, 2, 3353.8, 3.8727, 11.374, 660.91);
-    setBand(m, 11, 2, 4229.0, 3.8727, 97.672, 1887.0);
-    setBand(m, 12, 2, 5332.6, 3.8727, 80.413, 710.33);
-    setBand(m, 13, 2, 6724.2, 3.8727, 50.362, 651.23);
-    setBand(m, 14, 2, 8479.0, 3.8727, 56.591, 1141.7);
-    setBand(m, 15, 2, 10692.0, 3.8727, 143.24, 1170.0);
-    setBand(m, 16, 2, 13482.0, 3.8727, 31.524, 408.45);
-    setBand(m, 17, 2, 17000.0, 3.8727, 3.1949, 2371.1);
+    setTurn(m, 57, -0.6981);
+    setTurn(m, 58, -0.10325);
+    setTurn(m, 59, -1.3033);
+    setTurn(m, 60, -2.2);
+    setTurn(m, 61, -0.64452);
+    setTurn(m, 62, -2.0988);
+    setTurn(m, 63, -1.6452);
+    setTurn(m, 64, -0.68011);
+    setTurn(m, 65, -2.2);
+    setTurn(m, 66, 2.1142);
+    setTurn(m, 67, 2.2);
+    setTurn(m, 68, 0.71125);
+    setTurn(m, 69, 2.2);
+    setTurn(m, 70, -1.4605);
+    setTurn(m, 71, 1.9727);
+    setTurn(m, 72, 2.2);
+    setTurn(m, 73, -1.4495);
+    setTurn(m, 74, 2.2);
+    setTurn(m, 75, 2.2);
+    setTurn(m, 76, -2.2);
+    setTurn(m, 77, 1.0424);
+    setTurn(m, 78, 0.52386);
+    setTurn(m, 79, 0.0040974);
+    setTurn(m, 80, -2.2);
+    setTurn(m, 81, 0.48539);
+    setTurn(m, 82, 2.2);
+    setTurn(m, 83, -0.85106);
+    setTurn(m, 84, -0.64248);
+    setTurn(m, 85, -1.3104);
+    setTurn(m, 86, 1.2428);
+    setTurn(m, 87, 2.2);
+    setTurn(m, 88, 2.2);
+    setTurn(m, 89, -1.9548);
+    setTurn(m, 90, 2.2);
+    setTurn(m, 91, -0.25886);
+    setTurn(m, 92, -1.6486);
+    setTurn(m, 93, 0.067897);
+    setTurn(m, 94, 1.451);
+    setTurn(m, 95, 1.7591);
+    setTurn(m, 96, -1.8995);
+    setTurn(m, 97, 0.53621);
+    setTurn(m, 98, -1.9712);
+    setTurn(m, 99, -2.1796);
+    setTurn(m, 100, -0.68361);
+    setTurn(m, 101, 1.8704);
+    setTurn(m, 102, -0.35925);
+    setTurn(m, 103, 2.2);
+    setTurn(m, 104, 0.51145);
+    setTurn(m, 105, 0.1659);
+    setTurn(m, 106, 2.2);
+    setTurn(m, 107, -2.1893);
+    setTurn(m, 108, 2.2);
+    setTurn(m, 109, 0.91024);
+    setTurn(m, 110, -2.2);
+    setTurn(m, 111, 0.81514);
+    setTurn(m, 112, -1.5051);
+    setTurn(m, 113, -1.8855);
+    setTurn(m, 114, 2.2);
+    setTurn(m, 115, 2.2);
+    setTurn(m, 116, 1.6327);
+    setTurn(m, 117, 0.59982);
+    setTurn(m, 118, 2.2);
+    setTurn(m, 119, -1.3916);
+    setTurn(m, 120, -2.2);
+    setTurn(m, 121, -2.2);
+    setTurn(m, 122, 0.65043);
+    setTurn(m, 123, -1.9891);
+    setTurn(m, 124, 0.35828);
+    setTurn(m, 125, -0.96232);
+    setTurn(m, 126, 1.3823);
+    setTurn(m, 127, -0.48766);
+    setTurn(m, 128, -2.2);
+    setTurn(m, 129, -2.2);
+    setTurn(m, 130, -1.5357);
+    setTurn(m, 131, 1.6197);
+    setTurn(m, 132, -0.8694);
+    setTurn(m, 133, -0.89618);
+    setTurn(m, 134, -2.2);
+    setTurn(m, 135, 1.4708);
+    setTurn(m, 136, -2.2);
+    setTurn(m, 137, 1.5541);
+    setTurn(m, 138, 2.2);
+    setTurn(m, 139, 0.64048);
+    setTurn(m, 140, -0.496);
+    setTurn(m, 141, -2.1242);
+    setTurn(m, 142, -0.69181);
+    setTurn(m, 143, -0.090436);
+    setBeat(m, 0, 0.20621);
+    setBeat(m, 1, 0.05811);
+    setBeat(m, 2, 0.11287);
+    setBeat(m, 3, 0.024347);
+    setBeat(m, 4, 0.21908);
+    setBeat(m, 5, 0.12475);
+    setBeat(m, 6, 0.2719);
+    setBeat(m, 7, 0.24986);
+    setBeat(m, 8, 0.18442);
+    setBeat(m, 9, 0.14887);
+    setBeat(m, 10, 0.24686);
+    setBeat(m, 11, 0.12865);
+    setBeat(m, 12, 0.12865);
+    setBeat(m, 13, 0.085988);
+    setBeat(m, 14, 0.0078879);
+    setBeat(m, 15, 0.18578);
+    setBeat(m, 16, 0.18672);
+    setBeat(m, 17, 0.16318);
+    setBeat(m, 18, 0.38);
+    setBeat(m, 19, 0.15751);
+    setBeat(m, 20, 0.33931);
+    setBeat(m, 21, 0.071611);
+    setBeat(m, 22, 0.069959);
+    setBeat(m, 23, 0.29453);
+    setBeat(m, 24, 0.31897);
+    setBeat(m, 25, 0.19248);
+    setBeat(m, 26, 0.3102);
+    setBeat(m, 27, 0.27318);
+    setBeat(m, 28, 0.20411);
+    setBeat(m, 29, 0.30695);
+    setBeat(m, 30, 0.36018);
+    setBeat(m, 31, 0.16715);
+    setBeat(m, 32, 0.16635);
+    setBeat(m, 33, 0.12073);
+    setBeat(m, 36, 0.15303);
+    setBeat(m, 37, 0.25017);
+    setBeat(m, 38, 0.29912);
+    setBeat(m, 39, 0.12104);
+    setBeat(m, 41, 0.034978);
+    setBeat(m, 42, 0.13357);
+    setBeat(m, 44, 0.083969);
+    setBeat(m, 45, 0.11951);
+    setBeat(m, 46, 0.11951);
+    setBeat(m, 47, 0.1521);
+    setBeat(m, 48, 0.17404);
+    setBeat(m, 49, 0.078545);
+    setBeat(m, 50, 0.31289);
+    setBeat(m, 51, 0.17364);
+    setBeat(m, 52, 0.027339);
+    setBeat(m, 53, 0.066709);
+    setBeat(m, 54, 0.1484);
+    setBeat(m, 56, 0.13712);
+    setBeat(m, 57, 0.3288);
+    setBeat(m, 58, 0.38);
+    setBeat(m, 59, 0.38);
+    setBeat(m, 60, 0.38);
+    setBeat(m, 62, 0.080068);
+    setBeat(m, 63, 0.15884);
+    setBeat(m, 64, 0.089826);
+    setBeat(m, 65, 0.15465);
+    setBeat(m, 66, 0.023137);
+    setBeat(m, 67, 0.029687);
+    setBeat(m, 69, 0.092258);
+    setBeat(m, 70, 0.082736);
+    setBeat(m, 71, 0.067568);
+    setBeat(m, 72, 0.11368);
+    setBeat(m, 73, 0.0037629);
+    setBeat(m, 74, 0.076736);
+    setBeat(m, 75, 0.08616);
+    setBeat(m, 76, 0.20884);
+    setBeat(m, 77, 0.030329);
+    setBeat(m, 78, 0.13083);
+    setBeat(m, 79, 0.0055664);
+    setBeat(m, 80, 0.19858);
+    setBeat(m, 81, 0.14408);
+    setBeat(m, 83, 0.088938);
+    setBeat(m, 84, 0.14653);
+    setBeat(m, 85, 0.034495);
+    setBeat(m, 86, 0.025058);
+    setBeat(m, 87, 0.090785);
+    setBeat(m, 88, 0.028322);
+    setBeat(m, 89, 0.18149);
+    setBeat(m, 90, 0.0071833);
+    setBeat(m, 92, 0.02076);
+    setBeat(m, 93, 0.21107);
+    setBeat(m, 94, 0.0082275);
+    setBeat(m, 95, 0.0074049);
+    setBeat(m, 96, 0.065806);
+    setBeat(m, 97, 0.0040395);
+    setBeat(m, 98, 0.034643);
+    setBeat(m, 99, 0.070561);
+    setBeat(m, 100, 0.27432);
+    setBeat(m, 101, 0.12051);
+    setBeat(m, 102, 0.063968);
+    setBeat(m, 103, 0.21158);
+    setBeat(m, 104, 0.016118);
+    setBeat(m, 105, 0.17039);
+    setBeat(m, 106, 0.098651);
+    setBeat(m, 107, 0.2639);
+    setBeat(m, 108, 0.38);
+    setBeat(m, 109, 0.081781);
+    setBeat(m, 110, 0.0061429);
+    setBeat(m, 112, 0.10352);
+    setBeat(m, 113, 0.068547);
+    setBeat(m, 114, 0.057199);
+    setBeat(m, 115, 0.16199);
+    setBeat(m, 116, 0.098963);
+    setBeat(m, 117, 0.080944);
+    setBeat(m, 118, 0.090037);
+    setBeat(m, 119, 0.1217);
+    setBeat(m, 120, 0.0029229);
+    setBeat(m, 122, 0.059028);
+    setBeat(m, 123, 0.026317);
+    setBeat(m, 124, 0.1912);
+    setBeat(m, 125, 0.28535);
+    setBeat(m, 126, 0.067877);
+    setBeat(m, 127, 0.26963);
+    setBeat(m, 128, 0.31471);
+    setBeat(m, 129, 0.38);
+    setBeat(m, 130, 0.28353);
+    setBeat(m, 131, 0.1307);
+    setBeat(m, 133, 0.36747);
+    setBeat(m, 134, 0.038771);
+    setBeat(m, 135, 0.11963);
+    setBeat(m, 136, 0.058412);
+    setBeat(m, 137, 0.039348);
+    setBeat(m, 138, 0.071551);
+    setBeat(m, 140, 0.059774);
+    setBeat(m, 141, 0.12147);
+    setBeat(m, 142, 0.38);
+    setBeat(m, 143, 0.038918);
+    setBand(m, 0, 0, 330.0, 3.8727, 10.519, 900.0);
+    setBand(m, 1, 0, 415.77, 3.8727, 4.4541, 900.0);
+    setBand(m, 2, 0, 523.84, 3.8727, 13.126, 900.0);
+    setBand(m, 3, 0, 660.0, 3.8727, 16.762, 900.0);
+    setBand(m, 4, 0, 831.55, 3.8727, 3.7382, 900.0);
+    setBand(m, 5, 1, 1047.7, 3.8727, 13.911, 900.0);
+    setBand(m, 6, 1, 1320.0, 3.8727, 18.748, 900.0);
+    setBand(m, 7, 1, 1663.1, 3.8727, 12.04, 650.0);
+    setBand(m, 8, 1, 2095.4, 3.8727, 13.618, 650.0);
+    setBand(m, 9, 2, 2640.0, 3.8727, 4.2689, 650.0);
+    setBand(m, 10, 2, 3326.2, 3.8727, 39.542, 650.0);
+    setBand(m, 11, 2, 4190.7, 3.8727, 8.3452, 650.0);
+    setBand(m, 12, 2, 5280.0, 3.8727, 16.47, 650.0);
+    setBand(m, 13, 2, 6652.4, 3.8727, 8.8812, 340.0);
+    setBand(m, 14, 2, 8381.5, 3.8727, 20.395, 340.0);
+    setBand(m, 15, 2, 10560.0, 3.8727, 43.367, 340.0);
+    setBand(m, 16, 2, 13305.0, 3.8727, 4.8661, 340.0);
+    setBand(m, 17, 2, 16763.0, 3.8727, 30.592, 340.0);
 }
 
 void fittedStroke22(Kit& k) {
@@ -2326,55 +2716,63 @@ void fittedStroke22(Kit& k) {
     setRecipe(r, 8, 2, 0, 0.955);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 46.0, -11.793, -12.0, 0.1097, 0.0, 40.0, 19.22, 9.1731);
-        setBloom(l, 0, 0.0, 0.0);
-        setBloom(l, 1, 0.0, 183.35);
-        setBloom(l, 2, 0.0, 0.0);
-        setStrike(l, -81.367, 0.25444, 18.207, 8.9138, 5.3805);
-        setHard(l, -11.203, -46.401, 267.49, 4.1965);
-        l.mode = {-39.629, -54.012, -33.342, -25.998, -29.454, -49.156, -34.46,  -46.087,
-                  -51.294, -44.511, -49.033, -39.263, -80.707, -74.852, -58.973, -46.141,
-                  -34.874, -42.412, -41.801, -44.1,   -24.121, -45.716, -66.191, -36.925,
-                  -33.331, -41.393, -39.891, -34.521, -41.702, -40.796, -63.725, -61.799,
-                  -91.121, -74.588, -29.925, -35.19,  -28.559, -29.805, -65.706, -39.957,
-                  -53.517, -30.157, -42.578, -52.406, -41.138, -29.327, -42.647, -27.177,
-                  -42.977, -46.569, -120.0,  -120.0,  -40.381, -120.0,  -27.729, -120.0,
-                  -120.0,  -120.0,  -19.554, -36.061, -34.41,  -29.907, -15.306, -34.171};
-        l.fast = {-14.646, -15.267, -15.039, -28.475, -31.856, 11.26,   -27.482, 7.3555,
-                  -88.2,   -7.7959, -7.6726, -26.154, -17.851, -5.4901, -6.9407, -8.0188,
-                  -2.6331, 8.2002,  -120.0,  -120.0,  -120.0,  -120.0};
-        l.slow = {-120.0,  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -120.0,  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -109.05, -19.27, -120.0, -120.0, -120.0, -120.0};
-        l.ring = {-26.108, -2.4038, -15.509, -3.4589, -36.498, -112.86, -32.967, -102.08,
-                  -12.384, -33.808, -41.427, -19.045, -32.948, -15.876, 6.0158,  12.132,
-                  -120.0,  -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+        setLayer(l, 46.0, -9.0921, -12.0, 0.045, 0.0, 40.0, 19.22, 9.1731);
+        setBloom(l, 0, 1.0, 20.0);
+        setBloom(l, 1, 1.0, 59.889);
+        setBloom(l, 2, 1.0, 78.403);
+        setHard(l, -120.0, -120.0, 267.49, 4.4341);
+        l.mode = {-58.812, -38.028, -57.79,  -36.584, -34.459, -54.001, -53.04,  -29.065, -27.173,
+                  -39.773, -53.433, -52.85,  -47.581, -49.218, -54.788, -56.734, -41.302, -39.573,
+                  -27.73,  -43.649, -38.619, -47.102, -31.773, -49.54,  -64.905, -41.237, -43.015,
+                  -54.933, -45.65,  -36.4,   -56.546, -48.569, -44.314, -53.71,  -54.919, -36.672,
+                  -53.725, -51.22,  -60.256, -51.118, -66.784, -58.357, -53.883, -59.424, -38.481,
+                  -36.146, -47.17,  -40.905, -39.132, -35.302, -51.021, -39.875, -41.058, -55.797,
+                  -60.773, -55.159, -58.301, -50.856, -56.918, -53.916, -50.098, -49.93,  -48.088,
+                  -44.018, -48.046, -31.861, -39.509, -49.619, -44.019, -43.563, -46.02,  -43.612,
+                  -44.194, -42.747, -75.396, -48.037, -40.18,  -41.745, -42.256, -41.692, -38.282,
+                  -31.744, -37.035, -44.427, -42.935, -43.589, -47.471, -36.385, -34.799, -39.469,
+                  -35.188, -43.46,  -38.718, -35.514, -37.962, -30.405, -37.926, -41.735, -41.234,
+                  -42.652, -39.911, -39.988, -36.291, -36.931, -30.53,  -39.153, -34.833, -42.433,
+                  -39.284, -25.322, -28.124, -32.762, -33.349, -33.39,  -31.832, -32.604, -30.978,
+                  -35.856, -36.372, -40.118, -36.844, -24.729, -37.278, -40.561, -37.596, -31.98,
+                  -35.944, -37.26,  -34.69,  -51.273, -36.161, -31.73,  -35.115, -28.472, -27.465,
+                  -31.272, -25.189, -25.28,  -28.721, -23.423, -30.843, -31.399, -28.641, -31.12};
+        l.fast = {-64.958, 4.0496,  -50.877, -24.327, -42.128, -35.528, -11.598, -2.4879,
+                  -37.515, -22.795, -46.506, -8.4641, -22.368, -12.736, -48.861, -5.9926,
+                  -41.606, -1.4393, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-120.0,  -38.405, -37.573, -19.568, -23.232, -29.454, -44.974, -44.127,
+                  -49.847, -23.835, -27.213, -20.979, -10.43,  -40.983, -14.793, -7.4729,
+                  -55.707, -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
     }
     {
         Layer& l = r.layer[1];
-        setLayer(l, 109.0, -11.919, -12.0, 0.069706, 0.0, 40.0, 14.216, 8.327);
-        setBloom(l, 0, 0.0, 0.0);
-        setBloom(l, 1, 0.0, 220.5);
-        setBloom(l, 2, 0.0, 365.13);
-        setStrike(l, -25.972, 0.18067, 8.2569, 1.9088, 3.5813);
-        setHard(l, -12.477, -53.473, 108.98, 4.9188);
-        l.mode = {-28.469, -72.611, -35.233, -25.165, -48.52,  -26.148, -29.633, -43.721,
-                  -51.869, -40.563, -47.872, -34.606, -41.829, -82.9,   -52.213, -37.519,
-                  -37.812, -56.781, -59.649, -55.575, -25.409, -43.345, -46.251, -44.717,
-                  -39.041, -39.111, -31.425, -35.858, -43.599, -54.82,  -42.127, -34.33,
-                  -37.447, -41.089, -78.217, -34.29,  -31.35,  -23.989, -26.128, -38.034,
-                  -45.644, -50.526, -42.487, -50.596, -42.229, -38.284, -48.946, -40.265,
-                  -50.616, -55.203, -120.0,  -120.0,  -35.228, -120.0,  -29.994, -120.0,
-                  -120.0,  -120.0,  -33.636, -37.481, -24.1,   -21.486, -31.096, -31.664};
-        l.fast = {-22.627, -29.021, -1.5195, -8.1967, -11.214, -4.5856, -24.788, 9.3681,
-                  -7.4316, -5.3361, -8.9225, -39.136, -17.906, -3.9372, -8.889,  -6.1445,
-                  1.253,   8.7977,  -120.0,  -120.0,  -120.0,  -120.0};
-        l.slow = {-120.0,  -120.0,  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -120.0,  -120.0,  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -40.772, -24.134, -120.0, -120.0, -120.0, -120.0};
-        l.ring = {-2.7074, -7.0525, -65.119, -4.242,  -33.429, -77.0,   -17.091, -107.15,
-                  -2.9979, -89.212, -7.2671, -7.9264, -11.881, -7.4112, 7.7213,  11.839,
-                  -20.3,   -6.3597, -120.0,  -120.0,  -120.0,  -120.0};
+        setLayer(l, 109.0, -10.147, -12.0, 0.045, 0.0, 40.0, 14.216, 8.327);
+        setBloom(l, 0, 1.0, 20.0);
+        setBloom(l, 1, 1.0, 39.92);
+        setBloom(l, 2, 1.0, 24.036);
+        setHard(l, -120.0, -120.0, 108.98, 7.8581);
+        l.mode = {-46.756, -29.017, -47.886, -49.461, -27.257, -63.093, -44.552, -29.045, -30.783,
+                  -52.928, -48.938, -53.666, -55.782, -53.472, -54.734, -52.151, -47.407, -47.637,
+                  -26.644, -42.845, -34.176, -50.915, -30.945, -40.927, -39.866, -41.323, -39.407,
+                  -50.742, -51.167, -31.805, -40.361, -47.297, -40.964, -50.171, -47.607, -40.877,
+                  -47.04,  -44.161, -43.389, -43.295, -70.366, -59.375, -48.016, -60.673, -38.767,
+                  -37.862, -49.796, -35.12,  -42.29,  -33.207, -45.988, -42.255, -45.83,  -47.7,
+                  -58.81,  -51.588, -50.375, -36.288, -43.516, -45.026, -43.916, -45.345, -45.39,
+                  -40.128, -47.55,  -30.002, -40.06,  -56.29,  -44.55,  -50.041, -50.173, -46.243,
+                  -46.021, -42.298, -64.265, -48.184, -36.235, -42.657, -40.282, -43.671, -41.089,
+                  -38.858, -43.88,  -36.38,  -39.337, -30.595, -38.138, -32.449, -40.204, -47.208,
+                  -48.55,  -47.058, -38.53,  -54.435, -45.102, -43.42,  -40.392, -48.09,  -48.691,
+                  -42.688, -36.859, -30.662, -39.54,  -42.564, -33.1,   -33.819, -48.3,   -61.126,
+                  -38.004, -26.288, -36.623, -35.024, -44.071, -38.305, -41.043, -40.659, -39.008,
+                  -38.302, -38.444, -41.254, -41.112, -40.282, -59.485, -45.04,  -33.218, -26.386,
+                  -28.188, -31.509, -28.185, -44.15,  -36.413, -25.965, -59.303, -39.73,  -33.759,
+                  -27.531, -29.773, -32.594, -33.789, -30.254, -42.607, -34.025, -33.583, -29.243};
+        l.fast = {4.2519,  -21.431, -10.809, -29.246, -34.029, -23.652, -5.593,  -3.9478,
+                  -7.4746, -46.885, -17.491, -3.8224, -48.143, -43.197, -46.504, 4.2477,
+                  0.38267, -44.007, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-120.0,  -17.708, -28.631, -46.827, -42.464, -52.539, -30.754, -49.472,
+                  -28.638, -30.069, -24.802, -27.055, -19.902, -30.841, -6.7314, -8.9763,
+                  -38.519, -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
     }
 }
 
@@ -2383,29 +2781,33 @@ void fittedStroke23(Kit& k) {
     setRecipe(r, 8, 1, 0, 0.93);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 64.0, -7.7762, -12.0, 0.1097, 0.0, 40.0, 16.691, 7.8003);
-        setBloom(l, 0, 0.0, 0.0);
-        setBloom(l, 1, 0.0, 0.0);
-        setBloom(l, 2, 0.0, 233.41);
-        setStrike(l, -56.317, 0.083078, 0.91987, 7.7402, 67.401);
-        setHard(l, -16.511, -53.993, 36.135, 4.0117);
-        l.mode = {-40.47,  -91.142, -50.728, -36.237, -54.413, -41.564, -38.865, -43.786,
-                  -45.555, -42.644, -26.401, -23.241, -28.863, -40.109, -35.827, -48.998,
-                  -52.541, -51.138, -42.513, -85.455, -18.688, -48.706, -41.611, -25.396,
-                  -38.479, -36.076, -86.484, -32.914, -35.731, -41.799, -35.956, -35.475,
-                  -68.595, -56.695, -113.55, -32.594, -34.336, -38.77,  -56.117, -58.543,
-                  -59.33,  -31.821, -41.06,  -61.162, -38.145, -44.125, -51.583, -34.79,
-                  -23.982, -50.419, -43.294, -23.319, -53.378, -29.341, -27.925, -40.599,
-                  -15.342, -22.296, -25.05,  -33.134, -51.919, -28.831, -37.986, -29.227};
-        l.fast = {-36.661, 15.317,  -42.121, 2.1987,  -40.057, -16.064, -3.2877, 7.2317,
-                  -41.542, -22.956, 5.2099,  -5.8468, 0.38076, -3.11,   -38.644, -25.072,
-                  -19.859, -31.363, -120.0,  -120.0,  -120.0,  -120.0};
-        l.slow = {-120.0,  -120.0,  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -120.0,  -120.0,  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
-                  -51.902, -29.767, -120.0, -120.0, -120.0, -120.0};
-        l.ring = {-47.752, -63.976, -7.9277, -89.899, -49.04,  -98.202, -17.768, -37.018,
-                  -14.71,  -33.638, -9.2649, -20.514, -13.154, -50.365, -7.3468, -6.8203,
-                  -29.433, -120.0,  -120.0,  -120.0,  -120.0,  -120.0};
+        setLayer(l, 64.0, -6.1385, -12.0, 0.045, 0.0, 40.0, 16.691, 7.8003);
+        setBloom(l, 0, 1.0, 20.0);
+        setBloom(l, 1, 1.0, 96.129);
+        setBloom(l, 2, 1.0, 20.05);
+        setHard(l, -120.0, -120.0, 36.135, -9.3721);
+        l.mode = {-85.0,   -45.513, -69.564, -79.744, -46.187, -78.454, -56.421, -31.168, -17.91,
+                  -62.122, -76.935, -62.107, -81.269, -54.41,  -77.06,  -72.027, -66.894, -52.058,
+                  -27.923, -66.874, -60.927, -69.1,   -47.838, -75.504, -50.623, -42.531, -61.39,
+                  -65.84,  -62.956, -37.192, -60.704, -53.322, -50.017, -68.351, -31.667, -27.971,
+                  -55.77,  -48.768, -53.495, -34.188, -43.625, -40.437, -56.152, -83.654, -52.812,
+                  -55.653, -77.428, -48.916, -46.806, -46.451, -59.351, -46.983, -59.909, -66.854,
+                  -78.706, -53.146, -76.715, -39.485, -45.217, -31.198, -40.715, -59.027, -76.758,
+                  -56.801, -81.409, -27.386, -48.099, -59.676, -69.914, -69.33,  -66.341, -50.923,
+                  -50.994, -53.598, -32.804, -68.847, -73.299, -48.867, -61.081, -53.019, -51.86,
+                  -39.356, -67.178, -37.878, -47.409, -60.117, -65.123, -47.318, -59.023, -53.988,
+                  -63.056, -62.415, -57.482, -60.827, -72.508, -62.934, -60.104, -79.009, -51.063,
+                  -49.437, -56.532, -64.794, -58.386, -55.49,  -56.658, -38.792, -63.247, -73.555,
+                  -63.901, -47.179, -55.251, -44.556, -54.24,  -71.217, -62.366, -68.592, -52.869,
+                  -60.315, -59.8,   -76.16,  -65.265, -33.553, -46.238, -51.971, -45.679, -47.474,
+                  -49.869, -48.819, -52.483, -72.947, -44.166, -47.008, -60.064, -49.468, -44.993,
+                  -53.448, -47.971, -37.944, -54.649, -38.506, -61.558, -53.706, -52.252, -50.178};
+        l.fast = {-56.355, -35.146, -47.162, -32.328, -43.952, -57.406, -65.575,  8.4007,
+                  -30.01,  -34.15,  6.5795,  -7.0382, -23.826, -23.597, -0.93346, -1.0888,
+                  -32.345, -28.941, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {-120.0,  -120.0,  -120.0,  -120.0, -120.0,  -120.0,  -120.0,  -30.557,
+                  -19.025, -25.514, -22.298, -19.31, -24.367, -15.605, -17.942, -24.946,
+                  -53.521, -120.0,  -120.0,  -120.0, -120.0,  -120.0};
     }
 }
 
@@ -2876,91 +3278,31 @@ void fittedStroke27(Kit& k) {
 
 void fittedPiece11(Kit& k) {
     Model& m = k.model[11];
-    setPiece(m, 29, 18, 264.0, 31.013, -0.408, 1.5, 0.6, 3.0, 93.875, -40.0);
-    setLid(m, 10955.0, 181.52);
-    setPart(m, 0, -12.335, 1.5357, 0.37995, 18.333);
-    setPart(m, 1, -4.3858, 12.923, 0.45588, 47.0);
-    setPart(m, 2, 3.7582, 6.5608, -0.54972, 96.0);
-    setPlate(m, 5.8777, 0.0081259, 3479.3, 952.71, 752.21, 113.35, 0.35244, 21.899);
-    setPlateStage(m, 15.641, 12.151, 0.45349, 0.42327, 0.82055);
-    setPlateHeat(m, 1218.0, 737.37, -2.3669);
-    setTip(m, 9266.4, 2.3611, 1.0599);
-    setMode(m, 0, 151.83, 370.5, 0.0, 0.0, 2.3131, 0.0, 0.29501);
-    setMode(m, 1, 297.21, 654.98, 0.0, 0.0, 3.0, 0.0, 0.25388);
-    setMode(m, 2, 345.28, 1061.7, 0.0, 0.0, 1.2401, 0.0, 0.61458);
-    setMode(m, 3, 391.36, 454.8, 0.0, 0.0, 0.73652, 0.0, 0.10676);
-    setMode(m, 4, 423.32, 739.7, 0.0, 0.0, 0.60194, 0.0, 1.1262);
-    setMode(m, 5, 437.0, 534.85, 0.0, 0.0, 2.942, 0.0, 0.7981);
-    setMode(m, 6, 509.74, 998.19, 0.0, 0.0, 3.0, 0.0, 0.11898);
-    setMode(m, 7, 517.09, 667.97, 0.0, 0.0, 2.6149, 0.0, 1.5887);
-    setMode(m, 8, 1159.0, 768.72, 0.0, 0.0, 1.0251, 0.0, 1.1835);
-    setMode(m, 9, 1170.6, 608.8, 0.0, 0.0, 0.5255, 0.0, 0.70942);
-    setMode(m, 10, 1215.7, 212.73, 0.0, 0.0, 1.8019, 0.0, 0.43884);
-    setMode(m, 11, 1474.7, 906.6, 0.0, 0.0, 1.1781, 0.0, 1.0504);
-    setMode(m, 12, 1660.7, 615.11, 0.0, 0.0, 0.90803, 0.0, 0.0);
-    setMode(m, 13, 1707.9, 1226.7, 0.0, 0.0, 0.62529, 0.0, 0.0);
-    setMode(m, 14, 1933.1, 300.0, 0.0, 0.0, 0.42738, 0.0, 0.0);
-    setMode(m, 15, 2215.3, 1243.2, 0.0, 0.0, 0.64058, 0.0, 0.0);
-    setMode(m, 16, 2291.0, 918.19, 0.0, 0.0, 0.79901, 0.0, 0.0);
-    setMode(m, 17, 2873.9, 919.87, 0.0, 0.0, 0.88855, 0.0, 0.0);
-    setMode(m, 18, 2908.1, 634.29, 0.0, 0.0, 2.0495, 0.0, 0.0);
-    setMode(m, 19, 3096.7, 450.0, 0.0, 0.0, 1.2566, 0.0, 0.0);
-    setMode(m, 20, 3606.5, 300.0, 0.0, 0.0, 0.61371, 0.0, 0.0);
-    setMode(m, 21, 3745.7, 493.2, 0.0, 0.0, 0.88282, 0.0, 0.0);
-    setMode(m, 22, 3887.6, 439.33, 0.0, 0.0, 1.5915, 0.0, 0.0);
-    setMode(m, 23, 4165.9, 450.0, 0.0, 0.0, 1.0105, 0.0, 0.0);
-    setMode(m, 24, 4547.0, 527.78, 0.0, 0.0, 0.34722, 0.0, 0.0);
-    setMode(m, 25, 4806.5, 651.14, 0.0, 0.0, 1.3661, 0.0, 0.0);
-    setMode(m, 26, 4930.1, 300.0, 0.0, 0.0, 1.7163, 0.0, 0.0);
-    setMode(m, 27, 5815.5, 401.74, 0.0, 0.0, 1.8388, 0.0, 0.0);
-    setMode(m, 28, 6303.3, 522.16, 0.0, 0.0, 1.2072, 0.0, 0.0);
-    setTurn(m, 0, 1.6501);
-    setTurn(m, 1, -1.1096);
-    setTurn(m, 2, -1.9252);
-    setTurn(m, 3, -0.94065);
-    setTurn(m, 4, -0.26788);
-    setTurn(m, 5, -0.116);
-    setTurn(m, 6, 0.36815);
-    setTurn(m, 7, 0.46038);
-    setTurn(m, 8, -1.2769);
-    setTurn(m, 9, -0.75625);
-    setTurn(m, 10, 1.3682);
-    setTurn(m, 11, 0.076207);
-    setTurn(m, 12, -0.46125);
-    setTurn(m, 13, 1.0175);
-    setTurn(m, 14, -2.2);
-    setTurn(m, 15, 2.2);
-    setTurn(m, 16, 1.2534);
-    setTurn(m, 17, 1.5728);
-    setTurn(m, 18, 0.17252);
-    setTurn(m, 19, -2.2);
-    setTurn(m, 20, 1.9387);
-    setTurn(m, 21, 1.1051);
-    setTurn(m, 22, -1.1587);
-    setTurn(m, 23, -0.71852);
-    setTurn(m, 24, -1.2703);
-    setTurn(m, 25, 1.1728);
-    setTurn(m, 26, 2.1029);
-    setTurn(m, 27, 0.19153);
-    setTurn(m, 28, -1.6063);
-    setBand(m, 0, 1, 330.0, 3.8727, 14.108, 3401.5);
-    setBand(m, 1, 1, 416.12, 3.8727, 17.164, 1878.0);
-    setBand(m, 2, 1, 524.71, 3.8727, 2.0601, 909.37);
-    setBand(m, 3, 1, 661.64, 3.8727, 17.011, 1412.7);
-    setBand(m, 4, 1, 834.3, 3.8727, 5.8187, 2209.8);
-    setBand(m, 5, 1, 1052.0, 3.8727, 4.2043, 1173.5);
-    setBand(m, 6, 1, 1326.6, 3.8727, 12.016, 1806.1);
-    setBand(m, 7, 1, 1672.7, 3.8727, 5.1247, 1498.3);
-    setBand(m, 8, 1, 2109.3, 3.8727, 53.393, 1089.7);
-    setBand(m, 9, 1, 2659.7, 3.8727, 47.333, 976.6);
-    setBand(m, 10, 2, 3353.8, 3.8727, 60.497, 1382.6);
-    setBand(m, 11, 2, 4229.0, 3.8727, 49.874, 915.6);
-    setBand(m, 12, 2, 5332.6, 3.8727, 49.297, 701.34);
-    setBand(m, 13, 2, 6724.2, 3.8727, 49.084, 83.427);
-    setBand(m, 14, 2, 8479.0, 3.8727, 52.088, 657.64);
-    setBand(m, 15, 2, 10692.0, 3.8727, 64.102, 134.19);
-    setBand(m, 16, 2, 13482.0, 3.8727, 49.147, 591.13);
-    setBand(m, 17, 2, 17000.0, 3.8727, 22.552, 370.22);
+    setPiece(m, 0, 18, 240.0, 2.0, -0.15, 0.25, 0.0, 3.0, 93.875, -40.0);
+    setLid(m, 10306.0, 157.91);
+    setPart(m, 0, 1.5, 1.5, 0.25, 18.333);
+    setPart(m, 1, 0.0, -0.5, 0.15, 47.0);
+    setPart(m, 2, -0.5, -0.5, 0.05, 96.0);
+    setTip(m, 5946.3, 1.0666, 5.543);
+    setCloud(m, 0.79193, 350.0, 14800.0, 26.0, 18.0, 2.5854, 8.0, 6.0, 0.13359);
+    setBand(m, 0, 0, 330.0, 3.8727, 55.0, 818.38);
+    setBand(m, 1, 0, 415.77, 3.8727, 55.0, 808.39);
+    setBand(m, 2, 0, 523.84, 3.8727, 55.0, 819.85);
+    setBand(m, 3, 0, 660.0, 3.8727, 55.0, 555.24);
+    setBand(m, 4, 0, 831.55, 3.8727, 54.618, 480.85);
+    setBand(m, 5, 1, 1047.7, 3.8727, 55.0, 1338.7);
+    setBand(m, 6, 1, 1320.0, 3.8727, 55.0, 1368.5);
+    setBand(m, 7, 1, 1663.1, 3.8727, 55.0, 1378.9);
+    setBand(m, 8, 1, 2095.4, 3.8727, 55.0, 164.26);
+    setBand(m, 9, 2, 2640.0, 3.8727, 37.373, 939.51);
+    setBand(m, 10, 2, 3326.2, 3.8727, 55.0, 440.85);
+    setBand(m, 11, 2, 4190.7, 3.8727, 44.763, 719.64);
+    setBand(m, 12, 2, 5280.0, 3.8727, 34.691, 495.24);
+    setBand(m, 13, 2, 6652.4, 3.8727, 55.0, 607.19);
+    setBand(m, 14, 2, 8381.5, 3.8727, 45.007, 397.8);
+    setBand(m, 15, 2, 10560.0, 3.8727, 55.0, 220.98);
+    setBand(m, 16, 2, 13305.0, 3.8727, 55.0, 322.67);
+    setBand(m, 17, 2, 16763.0, 3.8727, 15.374, 1390.0);
 }
 
 void fittedStroke28(Kit& k) {
@@ -2968,47 +3310,35 @@ void fittedStroke28(Kit& k) {
     setRecipe(r, 11, 2, 0, 0.95);
     {
         Layer& l = r.layer[0];
-        setLayer(l, 30.0, -4.141, -18.0, 0.13485, 0.0, 40.0, 45.506, 16.722);
-        setBloom(l, 0, 0.0, 0.0);
-        setBloom(l, 1, 1.5581, 213.55);
-        setBloom(l, 2, 2.6564, 111.04);
-        setStrike(l, 7.3477, 0.80821, 3.5612, 22.494, 7.8118);
-        setHard(l, -3.8277, -28.61, 121.7, 1.3248);
-        l.mode = {-72.831, -27.882, -22.76,  -32.959, -24.455, -73.101, -72.761, -64.591,
-                  -50.84,  -25.935, -51.83,  -38.765, -28.554, -49.314, -49.474, -56.988,
-                  -34.719, -41.661, -32.078, -46.736, -22.201, -46.826, -20.404, -38.552,
-                  -38.129, -40.61,  -44.546, -27.059, -39.598};
-        l.fast = {-20.617, -10.161, -42.463, -11.093, -33.576, -13.557, -35.454, -41.02,
-                  -49.696, -20.475, -38.823, -13.126, -21.494, -12.701, -8.0353, -7.2106,
-                  -4.2655, -7.009,  -120.0,  -120.0,  -120.0,  -120.0};
-        l.slow = {-120.0,  -120.0, -120.0,  -120.0,  -120.0,  -120.0,  -28.109, -23.518,
-                  -26.139, -20.23, -28.035, -22.318, -21.562, -55.664, -55.586, -50.395,
-                  -38.567, -38.97, -120.0,  -120.0,  -120.0,  -120.0};
-        l.ring = {-9.1446, 10.248,  1.8812, 7.4334,  1.3463,  -7.1562, -6.248,  -1.5191,
-                  -63.493, -23.926, -10.87, -1.6848, -40.722, -47.996, -7.7018, -22.764,
-                  -29.271, -46.298, -120.0, -120.0,  -120.0,  -120.0};
+        setLayer(l, 30.0, -2.9068, -18.0, 0.35, 0.0, 40.0, 45.506, 16.722);
+        setBloom(l, 0, 2.0, 90.426);
+        setBloom(l, 1, 2.0, 59.677);
+        setBloom(l, 2, 30.0, 131.08);
+        setHard(l, -120.0, -120.0, 121.7, -3.8507);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {14.383,  -5.6036, -5.7169, -50.052, -25.055, -31.726,  -15.354,   -11.613,
+                  -32.166, -13.412, -60.378, -21.249, -2.8938, -0.71857, -0.087767, -37.824,
+                  -30.742, -26.855, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {11.242,  -2.2757, -6.9426, 2.4476,  -23.966, -24.82,  -7.2392, -1.6335,
+                  -8.6995, -1.9435, 0.55188, -4.7208, -6.8507, -11.111, -11.891, -42.216,
+                  -46.835, -47.245, -120.0,  -120.0,  -120.0,  -120.0};
     }
     {
         Layer& l = r.layer[1];
-        setLayer(l, 94.0, -7.6681, -17.0, 0.13485, 0.0, 40.0, 10.253, 54.106);
-        setBloom(l, 0, 0.0, 0.0);
-        setBloom(l, 1, 3.7649, 47.76);
-        setBloom(l, 2, 0.0, 61.832);
-        setStrike(l, -57.756, 0.77562, 90.561, 8.1482, 13.956);
-        setHard(l, 0.89617, -32.666, 16.446, -16.193);
-        l.mode = {-49.338, -34.256, -19.078, -26.87,  -47.777, -56.98,  -68.413, -24.706,
-                  -48.915, -26.467, -46.744, -39.994, -48.961, -29.7,   -48.525, -57.09,
-                  -29.297, -13.01,  -32.336, -60.438, -32.372, -28.677, -59.215, -45.329,
-                  -27.176, -19.941, -23.143, -23.663, -17.91};
-        l.fast = {18.02,  -0.51466, 6.3355, -31.225, -55.065, -41.714, -19.485, -15.66,
-                  -57.03, -45.639,  -6.997, -43.607, -6.5905, -11.812, -32.878, -8.1921,
-                  1.2876, -5.8653,  -120.0, -120.0,  -120.0,  -120.0};
-        l.slow = {-120.0,  -120.0,  -120.0, -120.0,  -120.0,  -120.0,  -15.301, -52.916,
-                  -44.187, -59.54,  -27.25, -15.493, -10.967, -50.462, -22.314, -56.969,
-                  -54.879, -33.532, -120.0, -120.0,  -120.0,  -120.0};
-        l.ring = {-46.653, -20.327, 8.7595, -51.656, -28.768, -7.6347, -13.308, -2.2299,
-                  -29.36,  -14.513, 13.068, -8.2208, 3.8019,  -59.419, -24.941, -8.1962,
-                  -14.965, -41.02,  -120.0, -120.0,  -120.0,  -120.0};
+        setLayer(l, 94.0, -5.1422, -17.0, 0.35, 0.0, 40.0, 10.253, 54.106);
+        setBloom(l, 0, 4.0, 82.362);
+        setBloom(l, 1, 30.0, 94.96);
+        setBloom(l, 2, 0.0, 231.07);
+        setHard(l, -120.0, -120.0, 16.446, -21.678);
+        l.mode = {-120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0,
+                  -120.0, -120.0, -120.0, -120.0, -120.0, -120.0, -120.0};
+        l.fast = {-28.747, 7.5696,  2.6769,  -4.4706, -66.055, -8.3376, -4.2185, -7.8912,
+                  4.551,   -34.93,  0.33329, -12.89,  -26.64,  -23.803, -8.1215, -10.985,
+                  -5.4654, -23.442, -120.0,  -120.0,  -120.0,  -120.0};
+        l.slow = {0.47372, 14.24,   1.6328, -1.2952, -14.606, -57.908, -10.208, 0.16127,
+                  3.0805,  -1.772,  8.674,  6.5272,  9.0971,  -26.263, -31.071, -29.706,
+                  -33.629, -11.622, -120.0, -120.0,  -120.0,  -120.0};
     }
 }
 
@@ -3917,20 +4247,167 @@ double wayInner(int i) {
     return r[i];
 }
 
-// The plates' rings for a rate: each long enough for its longest line an
-// octave down (`all`: for any plate, as the fitter needs).
+// The plates' rings, live-line clouds, and per-object mode buffers for a rate
+// (`all`: allocate every piece at its widest, as the fitter needs).
 void sizePlates(Engine& e, const Kit& k, double fs, bool all) {
+    const int tick = 16 * clamp(roundToInt(fs / 48000.0), 1, 4);
+    for (int o = 0; o < kObjects; ++o) {
+        Obj& ob = e.obj[o];
+        const Model& m = k.model[o];
+        const int nm = all ? kModes : m.modes;
+        ob.exStride = tick;
+        if (nm > 0) {
+            ob.exRe.resize(nm * tick);
+            ob.exIm.resize(nm * tick);
+        }
+        bool needLive = all || m.modeLiveDb > -119.0;
+        if (!needLive) {
+            for (int j = 0; j < m.modes; ++j)
+                if (m.beat[j] > 0.0) {
+                    needLive = true;
+                    break;
+                }
+        }
+        if (needLive && nm > 0) {
+            ob.beatAng.resize(nm);
+            ob.beatStep.resize(nm);
+            ob.liveR.resize(nm);
+            ob.liveI.resize(nm);
+            ob.mEnvL.resize(nm);
+            ob.mEnvRc.resize(nm);
+            ob.mEnvRs.resize(nm);
+            ob.mSlpL.resize(nm);
+            ob.mSlpRc.resize(nm);
+            ob.mSlpRs.resize(nm);
+        }
+    }
     for (int p = 0; p < kPlates; ++p) {
         Plate& pl = e.plate[p];
         const double ms = all ? kPlateMost : min(k.model[kHat + p].plateMs, kPlateMost);
         pl.stride = 0;
         pl.mask = 0;
-        if (ms <= 0.0) continue;
-        int stride = 256;
-        while (stride < 2.1 * wayLength(kWays - 1) * ms * 0.001 * fs + 16.0) stride *= 2;
-        pl.ring.resize((2 * kWays + 1) * stride);
-        pl.stride = stride;
-        pl.mask = stride - 1;
+        if (ms > 0.0) {
+            int stride = 256;
+            while (stride < 2.1 * wayLength(kWays - 1) * ms * 0.001 * fs + 16.0) stride *= 2;
+            pl.ring.resize((2 * kWays + 1) * stride);
+            pl.stride = stride;
+            pl.mask = stride - 1;
+        }
+        Cloud& cl = e.cloud[p];
+        if (all || k.model[kHat + p].cloudShare > 0.0) {
+            cl.lineBand.resize(kCloudLines);
+            cl.lineHz.resize(kCloudLines);
+            cl.lineE.resize(kCloudLines);
+            cl.lineGain.resize(kCloudLines);
+            cl.lineGL.resize(kCloudLines);
+            cl.lineGRc.resize(kCloudLines);
+            cl.lineGRs.resize(kCloudLines);
+            cl.lineX1.resize(kCloudLines);
+            cl.lineX2.resize(kCloudLines);
+            cl.lineCohPh.resize(kCloudLines);
+        }
+    }
+}
+
+void clearCloud(Cloud& cl) {
+    cl.live = false;
+    cl.halfPhase = 0;
+    cl.prevL = 0.0;
+    cl.prevR = 0.0;
+    cl.curL = 0.0;
+    cl.curR = 0.0;
+    cl.top = 0.0;
+    cl.bandPrevP.fill(0.0);
+    cl.bandKick.fill(0.0);
+    cl.bandScale.fill(0.0);
+    cl.bandPanL.fill(1.0);
+    cl.bandPanR.fill(1.0);
+    if (cl.lineX1.size() >= kCloudLines) {
+        cl.lineX1.fill(0.0);
+        cl.lineX2.fill(0.0);
+    }
+}
+
+// Build or retune a cymbal's procedural live-line cloud deterministically.
+void shapeCloud(Engine& e, const Kit& k, int o, double ratio, bool rebuild) {
+    const int p = plateOf(o);
+    if (p < 0) return;
+    Cloud& cl = e.cloud[p];
+    const Model& m = k.model[o];
+    const Obj& ob = e.obj[o];
+    cl.on = m.cloudShare > 0.0 && cl.lineHz.size() >= kCloudLines;
+    if (!cl.on) {
+        cl.count = 0;
+        cl.live = false;
+        cl.noiseKeep = 1.0;
+        cl.bandIn.fill(0);
+        return;
+    }
+    cl.halfRate = e.fs >= 88000.0;
+    cl.fsCloud = cl.halfRate ? 0.5 * e.fs : e.fs;
+    cl.noiseKeep = sqrt(max(1.0 - clamp(m.cloudShare, 0.0, 1.0), 0.0));
+    for (int b = 0; b < m.bands; ++b)
+        cl.bandRms[b] = ob.bandOn[b] != 0 ? sqrt(max(ob.b0[b], 0.0) / 3.0) * e.noise : 0.0;
+    if (!rebuild && cl.count > 0) {
+        for (int i = 0; i < cl.count; ++i) {
+            const double hz = min(cl.lineHz[i] * ratio, 0.36 * cl.fsCloud);
+            cl.lineE[i] = 2.0 * sin(pi * hz / cl.fsCloud);
+        }
+        return;
+    }
+    cl.bandIn.fill(0);
+    cl.count = 0;
+    int gen = hashOf(kSeed, o, 4099);
+    const double log1k = log(1000.0);
+    const double logSpan = log(10000.0) - log1k;
+    for (int b = 0; b < m.bands; ++b) {
+        const double fc = m.bandHz[b];
+        if (fc < m.cloudMinHz || fc > m.cloudMaxHz || ob.bandOn[b] == 0) continue;
+        const double lo = fc * 0.89089871814;  // 2^(-1/6)
+        const double hi = min(fc * 1.12246204831, 0.34 * cl.fsCloud / max(ratio, 0.5));
+        if (hi <= lo) continue;
+        const double tLog = clamp((log(fc) - log1k) / logSpan, 0.0, 1.0);
+        const double dens = m.cloudDensLow + tLog * (m.cloudDensHigh - m.cloudDensLow);
+        int cnt = max(2, roundToInt(dens * (hi - lo) / 1000.0));
+        if (cl.count + cnt > kCloudLines) cnt = max(0, kCloudLines - cl.count);
+        if (cnt == 0) continue;
+        cl.bandIn[b] = 1;
+        const int start = cl.count;
+        double g2sum = 0.0;
+        double ildMean = 0.0;
+        for (int j = 0; j < cnt; ++j) {
+            const double g = dbToGain(nextGauss(gen) * m.cloudGainDb);
+            cl.lineGain[start + j] = g;
+            g2sum += g * g;
+            const double ild = clamp(nextGauss(gen) * m.cloudPanDb, -14.0, 14.0);
+            cl.lineGL[start + j] = ild;  // temp store
+            ildMean += ild;
+        }
+        ildMean /= cnt;
+        const double invG = 1.0 / sqrt(max(g2sum, 1e-30));
+        for (int j = 0; j < cnt; ++j) {
+            const int idx = start + j;
+            gen = gen * 1664525 + 1013904223;
+            const double u = ((gen >> 8) & 0xFFFFFF) * (1.0 / 16777216.0);
+            const double hz = lo + (j + 0.15 + 0.70 * u) * (hi - lo) / cnt;
+            cl.lineBand[idx] = b;
+            cl.lineHz[idx] = hz;
+            cl.lineE[idx] = 2.0 * sin(pi * min(hz * ratio, 0.36 * cl.fsCloud) / cl.fsCloud);
+            cl.lineGain[idx] *= invG;
+            // Zero-mean per-band stereo scatter (no systematic L/R bias!)
+            const double d = cl.lineGL[idx] - ildMean;
+            const double gR = dbToGain(0.5 * d);
+            const double gL = 1.0 / gR;
+            const double nrm = sqrt(2.0 / (gL * gL + gR * gR));
+            gen = gen * 1664525 + 1013904223;
+            const double ph = ((gen >> 8) & 0xFFFFFF) * (twoPi / 16777216.0);
+            cl.lineGL[idx] = gL * nrm;
+            cl.lineGRc[idx] = gR * nrm * cos(ph);
+            cl.lineGRs[idx] = gR * nrm * sin(ph);
+            gen = gen * 1664525 + 1013904223;
+            cl.lineCohPh[idx] = ((gen >> 8) & 0xFFFFFF) * (twoPi / 16777216.0);
+        }
+        cl.count += cnt;
     }
 }
 
@@ -4110,6 +4587,31 @@ void configure(Engine& e, const Kit& k, const Controls& c, int o, bool all) {
         ob.shimPeriod = max(1, roundToInt(1.0 / (max(m.shimmerHz, 0.1) * e.dt)));
         ob.shimChase = ob.shimDepth > 0.0 ? 1.0 - exp(-2.0 / ob.shimPeriod) : 0.0;
         shapePlate(e, k, o, ratio);
+        shapeCloud(e, k, o, ratio, all);
+        // Live struck modes: tick-rate beating doublets + subtle OU breath.
+        bool liveModes = m.modeLiveDb > -119.0;
+        if (!liveModes) {
+            for (int j = 0; j < m.modes; ++j)
+                if (m.beat[j] > 0.0) {
+                    liveModes = true;
+                    break;
+                }
+        }
+        ob.modeLiveOn = liveModes && ob.beatAng.size() >= m.modes && m.modes > 0;
+        if (ob.modeLiveOn) {
+            ob.modeLiveRho = exp(-pi * 2.5 * e.dt);
+            ob.modeLiveSig = sqrt(0.5 * (1.0 - ob.modeLiveRho * ob.modeLiveRho));
+            ob.modeLiveAmt = m.modeLiveDb > -119.0 ? dbToGain(m.modeLiveDb) : 0.0;
+            if (all) {
+                for (int j = 0; j < m.modes; ++j) {
+                    const double s1 = scatter(kSeed, o, 700 + j);
+                    const double s2 = scatter(kSeed, o, 1700 + j);
+                    const double df =
+                        (s1 < 0.0 ? -1.0 : 1.0) * pow(10.0, -0.3 + 0.8 * (0.5 * s2 + 0.5));
+                    ob.beatStep[j] = twoPi * df * e.dt;
+                }
+            }
+        }
         // The stick's tip: one wide band, and its few milliseconds.
         const double tipHz = m.tipHz * ratio;
         ob.tipOn = tipHz > 10.0 && tipHz < 0.45 * e.fs;
@@ -4179,11 +4681,24 @@ void prepareEngine(Engine& e, const Kit& k, const Controls& c, double fs) {
         ob.zr.fill(0.0);
         ob.zi.fill(0.0);
         ob.modeLive.fill(0);
-        for (int j = 0; j < kModes; ++j)
-            for (Drive& d : ob.ex[j]) {
-                d.re = 0.0;
-                d.im = 0.0;
+        if (ob.exRe.size() > 0) {
+            ob.exRe.fill(0.0);
+            ob.exIm.fill(0.0);
+        }
+        ob.modeRng = hashOf(kSeed, o, 6011);
+        if (ob.beatAng.size() > 0) {
+            for (int j = 0; j < ob.beatAng.size(); ++j) {
+                ob.beatAng[j] = (0.5 * scatter(kSeed, o, 2700 + j) + 0.5) * twoPi;
+                ob.liveR[j] = 0.0;
+                ob.liveI[j] = 0.0;
+                ob.mEnvL[j] = 0.0;
+                ob.mEnvRc[j] = 0.0;
+                ob.mEnvRs[j] = 0.0;
+                ob.mSlpL[j] = 0.0;
+                ob.mSlpRc[j] = 0.0;
+                ob.mSlpRs[j] = 0.0;
             }
+        }
         ob.symr.fill(0.0);
         ob.bend = 0.0;
         ob.pitchOff = 0.0;
@@ -4240,6 +4755,9 @@ void prepareEngine(Engine& e, const Kit& k, const Controls& c, double fs) {
             pl.turnCos.fill(1.0);
             pl.turnSin.fill(0.0);
             for (int b = 0; b < kBands; ++b) pl.noise[b] = hashOf(kSeed, o, 211 + b);
+            Cloud& cl = e.cloud[plate];
+            clearCloud(cl);
+            cl.rng = hashOf(kSeed, o, 5011);
         }
         configure(e, k, c, o, true);
     }
@@ -4358,9 +4876,24 @@ bool stroke(Engine& e, const Kit& k, const Controls& c, int slot, int recipe, do
     h.ps = sin(0.5 * turn);
     const double bell = o == kRide1 || o == kRide2 ? c.rideBell : 0.0;
     for (int j = 0; j < kModes; ++j) {
-        const double g = j < m.modes && l.mode[j] > -119.0 ? amp * dbToGain(l.mode[j] + bell) : 0.0;
-        h.mr[j] = g * ob.er[j];
-        h.mi[j] = g * ob.ei[j];
+        if (j >= m.modes || l.mode[j] <= -119.0) {
+            h.mr[j] = 0.0;
+            h.mi[j] = 0.0;
+            continue;
+        }
+        const double vary = m.modeVaryDb > 0.0 && human > 0.0
+                                ? human * m.modeVaryDb * deviate(kSeed + o, n, 900 + j)
+                                : 0.0;
+        const double bNorm = m.beat[j] > 0.0 ? 1.0 / sqrt(1.0 + m.beat[j] * m.beat[j]) : 1.0;
+        const double g = amp * bNorm * dbToGain(l.mode[j] + bell + vary);
+        if (ob.modeLiveOn) {
+            const double ph = m.phase[j] + (0.5 * scatter(kSeed + o, n, 3100 + j) + 0.5) * twoPi;
+            h.mr[j] = g * cos(ph);
+            h.mi[j] = g * sin(ph);
+        } else {
+            h.mr[j] = g * ob.er[j];
+            h.mi[j] = g * ob.ei[j];
+        }
     }
 
     // The stroke's own push on the air: a harder beater's is shorter.
@@ -4662,6 +5195,30 @@ void tickHit(Engine& e, const Kit& k, const Controls& c, Hit& h) {
             }
             for (int b = 0; b < m.bands; ++b)
                 h.am[b] = sqrt(pl.simmer[b] * pl.simmer[b] + h.am[b] * h.am[b]) - pl.simmer[b];
+        } else if (woken >= 0 && e.cloud[woken].on) {
+            // Cloud cymbals also stack strokes in power (+3 dB instead of +6 dB).
+            Cloud& cl = e.cloud[woken];
+            for (int i = 0; i < m.bands * 2; ++i) {
+                h.af[i] = sqrt(ob.fast[i] * ob.fast[i] + h.af[i] * h.af[i]) - ob.fast[i];
+                h.as[i] = sqrt(ob.slow[i] * ob.slow[i] + h.as[i] * h.as[i]) - ob.slow[i];
+            }
+            if (m.cloudCoh > 0.0 && cl.count > 0) {
+                const double cAmp = sqrt(m.cloudCoh * m.cloudShare) * 0.35;
+                for (int i = 0; i < cl.count; ++i) {
+                    const int b = cl.lineBand[i];
+                    const double sL = h.as[b * 2];
+                    const double sR = h.as[b * 2 + 1];
+                    const double sM = sqrt(0.5 * (sL * sL + sR * sR));
+                    const double a = sM * cl.bandRms[b] * cl.lineGain[i] * cAmp;
+                    if (a > kQuiet) {
+                        const double ph =
+                            cl.lineCohPh[i] + 0.4 * scatter(kSeed + h.object, ob.strokes, i);
+                        cl.lineX1[i] += a * cos(ph);
+                        cl.lineX2[i] += a * sin(ph);
+                        cl.live = true;
+                    }
+                }
+            }
         }
         if (ob.tipOn) {
             ob.tip[0] += h.tip[0];
@@ -4711,13 +5268,11 @@ void tickHit(Engine& e, const Kit& k, const Controls& c, Hit& h) {
             const double gr = h.mr[j];
             const double gi = h.mi[j];
             if (gr == 0.0 && gi == 0.0) continue;
-            int i = 0;
-            for (Drive& d : ob.ex[j]) {
-                if (i >= n) break;
+            const int base = j * ob.exStride;
+            for (int i = 0; i < n; ++i) {
                 const double p = e.pulse[i];
-                d.re += gr * p;
-                d.im += gi * p;
-                ++i;
+                ob.exRe[base + i] += gr * p;
+                ob.exIm[base + i] += gi * p;
             }
         }
         if (h.strike != 0.0) {
@@ -4925,6 +5480,68 @@ bool tickPlate(Engine& e, const Model& m, const Obj& ob, Plate& pl, int o) {
     return true;
 }
 
+// A live-line cloud's control tick: exact OU power tracking against ob.slow[b],
+// following Decay, Hand Choke, and Hi-Hat Pedal seamlessly.
+bool tickCloud(Engine& e, const Model& m, const Obj& ob, Cloud& cl) {
+    if (!cl.on || cl.count <= 0) return false;
+    const double chokeRate = ob.choke * m.choke[kParts - 1] / 8.686;
+    const double rho = exp(-e.dt * (pi * max(m.cloudBwHz, 0.1) / max(ob.decay * ob.decayOff, 0.05) +
+                                    ob.extraPlate + chokeRate));
+    const double rho2 = rho * rho;
+    bool hasTarget = false;
+    for (int b = 0; b < m.bands; ++b) {
+        if (cl.bandIn[b] == 0) {
+            cl.bandKick[b] = 0.0;
+            cl.bandScale[b] = 0.0;
+            continue;
+        }
+        const double sL = ob.slow[b * 2];
+        const double sR = ob.slow[b * 2 + 1];
+        const double pMean = 0.5 * (sL * sL + sR * sR);
+        const double rms = cl.bandRms[b];
+        const double targetP = m.cloudShare * pMean * rms * rms;
+        const double predP = rho2 * cl.bandPrevP[b];
+        if (targetP > 1e-18) hasTarget = true;
+        if (pMean > 1e-18) {
+            const double invM = 1.0 / sqrt(pMean);
+            cl.bandPanL[b] = clamp(sL * invM, 0.25, 2.5);
+            cl.bandPanR[b] = clamp(sR * invM, 0.25, 2.5);
+        }
+        if (targetP > predP) {
+            cl.bandKick[b] = sqrt(2.0 * (targetP - predP));
+            cl.bandScale[b] = rho;
+        } else if (predP > 1e-24) {
+            cl.bandKick[b] = 0.0;
+            cl.bandScale[b] = rho * sqrt(targetP / predP);
+        } else {
+            cl.bandKick[b] = 0.0;
+            cl.bandScale[b] = 0.0;
+        }
+        cl.bandPrevP[b] = targetP;
+    }
+    if (!cl.live && !hasTarget) return false;
+    double top = 0.0;
+    for (int i = 0; i < cl.count; ++i) {
+        const int b = cl.lineBand[i];
+        const double sc = cl.bandScale[b];
+        double x1 = cl.lineX1[i] * sc;
+        double x2 = cl.lineX2[i] * sc;
+        const double k = cl.bandKick[b] * cl.lineGain[i];
+        if (k > 1e-12) x2 += k * nextGauss(cl.rng);
+        cl.lineX1[i] = x1;
+        cl.lineX2[i] = x2;
+        const double a = abs(x1) + abs(x2);
+        if (a > top) top = a;
+    }
+    cl.top = top;
+    if (hasTarget || top > kQuiet) {
+        cl.live = true;
+        return true;
+    }
+    clearCloud(cl);
+    return false;
+}
+
 // A piece's control tick: its pedal and hand, each band's level for the
 // next tick, each mode's step.
 void tickObject(Engine& e, const Kit& k, const Controls& c, int o) {
@@ -5003,9 +5620,14 @@ void tickObject(Engine& e, const Kit& k, const Controls& c, int o) {
                 ob.shimTo[i] = scatter(kSeed + 101 * (o + 1), ob.shimTurn, i);
         }
     }
+    const int cIdx = plateOf(o);
+    const bool clOn = cIdx >= 0 && e.cloud[cIdx].on;
     for (int b = 0; b < m.bands; ++b) {
         if (ob.bandOn[b] == 0) continue;
+        const bool inCloud = clOn && e.cloud[cIdx].bandIn[b] != 0;
+        const double nKeep = inCloud ? e.cloud[cIdx].noiseKeep : 1.0;
         bool sounding = false;
+        bool slowAlive = false;
         for (int ch = 0; ch < 2; ++ch) {
             const int i = b * 2 + ch;
             const double f = ob.fast[i] * ob.keepFast[b];
@@ -5013,11 +5635,12 @@ void tickObject(Engine& e, const Kit& k, const Controls& c, int o) {
             ob.fast[i] = f;
             ob.slow[i] = s;
             ob.shim[i] += (ob.shimTo[i] - ob.shim[i]) * chase;
-            const double to = (f + s) * (1.0 + depth * ob.shim[i]);
+            const double to = (f + s * nKeep) * (1.0 + depth * ob.shim[i]);
             ob.env[i] = ob.envTo[i];
             ob.envTo[i] = to;
             ob.slope[i] = (to - ob.env[i]) / e.tick;
             if (to > kQuiet || ob.env[i] > kQuiet) sounding = true;
+            if (s > kQuiet) slowAlive = true;
         }
         if (sounding) {
             ob.live[b] = 1;
@@ -5028,13 +5651,16 @@ void tickObject(Engine& e, const Kit& k, const Controls& c, int o) {
             for (int ch = 0; ch < 2; ++ch) {
                 const int i = b * 2 + ch;
                 ob.fast[i] = 0.0;
-                ob.slow[i] = 0.0;
+                if (!slowAlive) ob.slow[i] = 0.0;
                 ob.env[i] = 0.0;
                 ob.envTo[i] = 0.0;
                 ob.slope[i] = 0.0;
                 ob.s1[i] = 0.0;
                 ob.s2[i] = 0.0;
             }
+        } else if (!slowAlive && inCloud) {
+            ob.slow[b * 2] = 0.0;
+            ob.slow[b * 2 + 1] = 0.0;
         }
     }
     // The stick's tip: its level for the tick.
@@ -5093,10 +5719,42 @@ void tickObject(Engine& e, const Kit& k, const Controls& c, int o) {
             if (own > kQuiet * kQuiet || ob.excited) {
                 ob.modeLive[j] = 1;
                 energy += own;
+                if (ob.modeLiveOn) {
+                    double ang = ob.beatAng[j] + ob.beatStep[j];
+                    if (ang > twoPi) ang -= twoPi;
+                    if (ang < 0.0) ang += twoPi;
+                    ob.beatAng[j] = ang;
+                    double mr = 1.0 + m.beat[j] * cos(ang);
+                    double mi = m.beat[j] * sin(ang);
+                    if (ob.modeLiveAmt > 0.0) {
+                        const double gr = nextGauss(ob.modeRng);
+                        const double gi = nextGauss(ob.modeRng);
+                        const double lr = ob.modeLiveRho * ob.liveR[j] + ob.modeLiveSig * gr;
+                        const double li = ob.modeLiveRho * ob.liveI[j] + ob.modeLiveSig * gi;
+                        ob.liveR[j] = lr;
+                        ob.liveI[j] = li;
+                        mr += ob.modeLiveAmt * lr;
+                        mi += ob.modeLiveAmt * li;
+                    }
+                    const double toL = ob.gl[j] * mr;
+                    const double toRc = ob.gr[j] * mr - ob.gq[j] * mi;
+                    const double toRs = ob.gr[j] * mi + ob.gq[j] * mr;
+                    ob.mSlpL[j] = (toL - ob.mEnvL[j]) / e.tick;
+                    ob.mSlpRc[j] = (toRc - ob.mEnvRc[j]) / e.tick;
+                    ob.mSlpRs[j] = (toRs - ob.mEnvRs[j]) / e.tick;
+                }
             } else if (ob.modeLive[j] != 0) {
                 ob.modeLive[j] = 0;
                 ob.zr[j] = 0.0;
                 ob.zi[j] = 0.0;
+                if (ob.modeLiveOn) {
+                    ob.mEnvL[j] = 0.0;
+                    ob.mEnvRc[j] = 0.0;
+                    ob.mEnvRs[j] = 0.0;
+                    ob.mSlpL[j] = 0.0;
+                    ob.mSlpRc[j] = 0.0;
+                    ob.mSlpRs[j] = 0.0;
+                }
             }
         }
         ob.energy = energy;
@@ -5104,6 +5762,7 @@ void tickObject(Engine& e, const Kit& k, const Controls& c, int o) {
     }
     const int plate = plateOf(o);
     if (plate >= 0 && e.plate[plate].on && tickPlate(e, m, ob, e.plate[plate], o)) any = true;
+    if (plate >= 0 && e.cloud[plate].on && tickCloud(e, m, ob, e.cloud[plate])) any = true;
     ob.ringing = any || ob.held;
     ob.level *= e.levelKeep;
 }
@@ -5117,13 +5776,12 @@ void tickEngine(Engine& e, const Kit& k, const Controls& c) {
         ob.held = false;
         if (ob.excited) {
             const int modes = k.model[o].modes;
+            const int stride = ob.exStride;
             for (int j = 0; j < modes; ++j) {
-                int i = 0;
-                for (Drive& d : ob.ex[j]) {
-                    if (i >= e.tick) break;
-                    d.re = 0.0;
-                    d.im = 0.0;
-                    ++i;
+                const int base = j * stride;
+                for (int i = 0; i < e.tick; ++i) {
+                    ob.exRe[base + i] = 0.0;
+                    ob.exIm[base + i] = 0.0;
                 }
             }
             ob.push.fill(0.0);
@@ -5489,6 +6147,98 @@ void runPlate(Engine& e, const Obj& ob, Plate& pl, int at, int n) {
     pl.top = max(top, abs(splitL) + abs(splitR));
 }
 
+// n frames of a cymbal's live-line cloud added to e.out. Runs at half rate
+// from 88.2 kHz up (with exact halfPhase tracking for bit-exact block cuts).
+void runCloud(Engine& e, Cloud& cl, int n) {
+    if (!cl.live || cl.count <= 0) return;
+    if (!cl.halfRate) {
+        for (int idx = 0; idx < cl.count; ++idx) {
+            double x1 = cl.lineX1[idx];
+            double x2 = cl.lineX2[idx];
+            if (abs(x1) + abs(x2) < 1e-9) continue;
+            const int b = cl.lineBand[idx];
+            const double ev = cl.lineE[idx];
+            const double gL = cl.lineGL[idx] * cl.bandPanL[b];
+            const double gRc = cl.lineGRc[idx] * cl.bandPanR[b];
+            const double gRs = cl.lineGRs[idx] * cl.bandPanR[b];
+            int i = 0;
+            for (Frame& f : e.out) {
+                if (i >= n) break;
+                x1 -= ev * x2;
+                x2 += ev * x1;
+                f.l += gL * x1;
+                f.r += gRc * x1 + gRs * x2;
+                ++i;
+            }
+            cl.lineX1[idx] = x1;
+            cl.lineX2[idx] = x2;
+        }
+        return;
+    }
+    // Half rate (fs >= 88.2 kHz): step oscillators only on even cloud frames.
+    const int steps = cl.halfPhase == 0 ? (n + 1) / 2 : n / 2;
+    if (steps > 0) {
+        int k = 0;
+        for (Frame& h : e.halfBuf) {
+            if (k >= steps) break;
+            h.l = 0.0;
+            h.r = 0.0;
+            ++k;
+        }
+        for (int idx = 0; idx < cl.count; ++idx) {
+            double x1 = cl.lineX1[idx];
+            double x2 = cl.lineX2[idx];
+            if (abs(x1) + abs(x2) < 1e-9) continue;
+            const int b = cl.lineBand[idx];
+            const double ev = cl.lineE[idx];
+            const double gL = cl.lineGL[idx] * cl.bandPanL[b];
+            const double gRc = cl.lineGRc[idx] * cl.bandPanR[b];
+            const double gRs = cl.lineGRs[idx] * cl.bandPanR[b];
+            int s = 0;
+            for (Frame& h : e.halfBuf) {
+                if (s >= steps) break;
+                x1 -= ev * x2;
+                x2 += ev * x1;
+                h.l += gL * x1;
+                h.r += gRc * x1 + gRs * x2;
+                ++s;
+            }
+            cl.lineX1[idx] = x1;
+            cl.lineX2[idx] = x2;
+        }
+    }
+    double prevL = cl.prevL;
+    double prevR = cl.prevR;
+    double curL = cl.curL;
+    double curR = cl.curR;
+    int hp = cl.halfPhase;
+    int stepAt = 0;
+    int i = 0;
+    for (Frame& f : e.out) {
+        if (i >= n) break;
+        if (hp == 0) {
+            prevL = curL;
+            prevR = curR;
+            curL = e.halfBuf[stepAt].l;
+            curR = e.halfBuf[stepAt].r;
+            ++stepAt;
+            f.l += 0.5 * (prevL + curL);
+            f.r += 0.5 * (prevR + curR);
+            hp = 1;
+        } else {
+            f.l += curL;
+            f.r += curR;
+            hp = 0;
+        }
+        ++i;
+    }
+    cl.prevL = prevL;
+    cl.prevR = prevR;
+    cl.curL = curL;
+    cl.curR = curR;
+    cl.halfPhase = hp;
+}
+
 // n frames of piece o from frame `at` of the tick, into e.out. The loops
 // over frames walk their arrays rather than index them: an index is checked,
 // which an unoptimized build pays for at every sample.
@@ -5669,28 +6419,87 @@ void renderObject(Engine& e, const Kit& k, int o, int at, int n) {
     }
     // The modes: each a turn and a decay, plus this tick's strokes.
     if (ob.energy > 0.0 || ob.excited) {
+        const int stride = ob.exStride;
         for (int j = 0; j < m.modes; ++j) {
             if (ob.modeOn[j] == 0 || ob.modeLive[j] == 0) continue;
             const double cr = ob.cr[j];
             const double ci = ob.ci[j];
-            const double gl = ob.gl[j];
-            const double gr = ob.gr[j];
-            const double gq = ob.gq[j];
             double zr = ob.zr[j];
             double zi = ob.zi[j];
+            const int base = j * stride + at;
             int i = 0;
-            if (gq != 0.0) {
-                // A turned mode: the right channel hears it further round.
+            if (ob.modeLiveOn) {
+                double eL = ob.mEnvL[j];
+                double eRc = ob.mEnvRc[j];
+                double eRs = ob.mEnvRs[j];
+                const double sL = ob.mSlpL[j];
+                const double sRc = ob.mSlpRc[j];
+                const double sRs = ob.mSlpRs[j];
                 if (ob.excited) {
-                    auto& drive = ob.ex[j];
                     for (Frame& f : e.out) {
                         if (i >= n) break;
-                        const Drive& d = drive[at + i];
-                        const double re = zr * cr - zi * ci + d.re;
-                        zi = zr * ci + zi * cr + d.im;
+                        const double re = zr * cr - zi * ci + ob.exRe[base + i];
+                        zi = zr * ci + zi * cr + ob.exIm[base + i];
+                        zr = re;
+                        eL += sL;
+                        eRc += sRc;
+                        eRs += sRs;
+                        f.l += eL * zi;
+                        f.r += eRc * zi + eRs * zr;
+                        ++i;
+                    }
+                } else {
+                    for (Frame& f : e.out) {
+                        if (i >= n) break;
+                        const double re = zr * cr - zi * ci;
+                        zi = zr * ci + zi * cr;
+                        zr = re;
+                        eL += sL;
+                        eRc += sRc;
+                        eRs += sRs;
+                        f.l += eL * zi;
+                        f.r += eRc * zi + eRs * zr;
+                        ++i;
+                    }
+                }
+                ob.mEnvL[j] = eL;
+                ob.mEnvRc[j] = eRc;
+                ob.mEnvRs[j] = eRs;
+            } else {
+                const double gl = ob.gl[j];
+                const double gr = ob.gr[j];
+                const double gq = ob.gq[j];
+                if (gq != 0.0) {
+                    // A turned mode: the right channel hears it further round.
+                    if (ob.excited) {
+                        for (Frame& f : e.out) {
+                            if (i >= n) break;
+                            const double re = zr * cr - zi * ci + ob.exRe[base + i];
+                            zi = zr * ci + zi * cr + ob.exIm[base + i];
+                            zr = re;
+                            f.l += gl * zi;
+                            f.r += gr * zi + gq * zr;
+                            ++i;
+                        }
+                    } else {
+                        for (Frame& f : e.out) {
+                            if (i >= n) break;
+                            const double re = zr * cr - zi * ci;
+                            zi = zr * ci + zi * cr;
+                            zr = re;
+                            f.l += gl * zi;
+                            f.r += gr * zi + gq * zr;
+                            ++i;
+                        }
+                    }
+                } else if (ob.excited) {
+                    for (Frame& f : e.out) {
+                        if (i >= n) break;
+                        const double re = zr * cr - zi * ci + ob.exRe[base + i];
+                        zi = zr * ci + zi * cr + ob.exIm[base + i];
                         zr = re;
                         f.l += gl * zi;
-                        f.r += gr * zi + gq * zr;
+                        f.r += gr * zi;
                         ++i;
                     }
                 } else {
@@ -5700,40 +6509,19 @@ void renderObject(Engine& e, const Kit& k, int o, int at, int n) {
                         zi = zr * ci + zi * cr;
                         zr = re;
                         f.l += gl * zi;
-                        f.r += gr * zi + gq * zr;
+                        f.r += gr * zi;
                         ++i;
                     }
-                }
-            } else if (ob.excited) {
-                auto& drive = ob.ex[j];
-                for (Frame& f : e.out) {
-                    if (i >= n) break;
-                    const Drive& d = drive[at + i];
-                    const double re = zr * cr - zi * ci + d.re;
-                    zi = zr * ci + zi * cr + d.im;
-                    zr = re;
-                    f.l += gl * zi;
-                    f.r += gr * zi;
-                    ++i;
-                }
-            } else {
-                for (Frame& f : e.out) {
-                    if (i >= n) break;
-                    const double re = zr * cr - zi * ci;
-                    zi = zr * ci + zi * cr;
-                    zr = re;
-                    f.l += gl * zi;
-                    f.r += gr * zi;
-                    ++i;
                 }
             }
             ob.zr[j] = zr;
             ob.zi[j] = zi;
         }
     }
-    // Its plate.
+    // Its plate or live-line cloud.
     const int plate = plateOf(o);
     if (plate >= 0 && e.plate[plate].live) runPlate(e, ob, e.plate[plate], at, n);
+    if (plate >= 0 && e.cloud[plate].live) runCloud(e, e.cloud[plate], n);
     if (ob.tipLive) runTip(ob, e.out, n);
     // Its loudest lately, for the editor.
     double top = ob.level;

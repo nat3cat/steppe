@@ -194,6 +194,17 @@ Field fieldOf(E::Kit& k, const std::string& name) {
             if (f == "tipHz") return {&m.tipHz, nullptr};
             if (f == "tipQ") return {&m.tipQ, nullptr};
             if (f == "tipMs") return {&m.tipMs, nullptr};
+            if (f == "modeLiveDb") return {&m.modeLiveDb, nullptr};
+            if (f == "modeVaryDb") return {&m.modeVaryDb, nullptr};
+            if (f == "cloudShare") return {&m.cloudShare, nullptr};
+            if (f == "cloudMinHz") return {&m.cloudMinHz, nullptr};
+            if (f == "cloudMaxHz") return {&m.cloudMaxHz, nullptr};
+            if (f == "cloudDensLow") return {&m.cloudDensLow, nullptr};
+            if (f == "cloudDensHigh") return {&m.cloudDensHigh, nullptr};
+            if (f == "cloudBwHz") return {&m.cloudBwHz, nullptr};
+            if (f == "cloudGainDb") return {&m.cloudGainDb, nullptr};
+            if (f == "cloudPanDb") return {&m.cloudPanDb, nullptr};
+            if (f == "cloudCoh") return {&m.cloudCoh, nullptr};
             if ((b = indexed(f, "ildFast")) >= 0 && b < E::kParts) return {&m.ildFast[b], nullptr};
             if ((b = indexed(f, "ildSlow")) >= 0 && b < E::kParts) return {&m.ildSlow[b], nullptr};
             if ((b = indexed(f, "common")) >= 0 && b < E::kParts) return {&m.common[b], nullptr};
@@ -210,6 +221,7 @@ Field fieldOf(E::Kit& k, const std::string& name) {
             if (g == "glide") return {&m.glide[b], nullptr};
             if (g == "early") return {&m.early[b], nullptr};
             if (g == "turn") return {&m.turn[b], nullptr};
+            if (g == "beat") return {&m.beat[b], nullptr};
         }
         if ((b = indexed(f, "band")) >= 0 && b < E::kBands) {
             if (g == "hz") return {&m.bandHz[b], nullptr};
@@ -343,16 +355,21 @@ void modelNames(const E::Kit& k, int o, std::vector<std::string>& out) {
             out.push_back(pre + numbered(f, g));
     if (E::plateOf(o) >= 0)
         for (const char* f :
-             {"plateMs", "plateStiff", "plateLowMs", "plateMidMs", "plateHighMs", "plateAirMs",
-              "plateUneven", "plateDriveMs", "plateIldLow", "plateIldHigh", "plateCommon",
-              "plateWander", "plateWanderHz", "plateHeatMs", "plateHeatHz", "plateSimmerTilt",
-              "tipHz", "tipQ", "tipMs"})
+             {"plateMs",         "plateStiff",  "plateLowMs",    "plateMidMs",  "plateHighMs",
+              "plateAirMs",      "plateUneven", "plateDriveMs",  "plateIldLow", "plateIldHigh",
+              "plateCommon",     "plateWander", "plateWanderHz", "plateHeatMs", "plateHeatHz",
+              "plateSimmerTilt", "tipHz",       "tipQ",          "tipMs",       "modeLiveDb",
+              "modeVaryDb",      "cloudShare",  "cloudMinHz",    "cloudMaxHz",  "cloudDensLow",
+              "cloudDensHigh",   "cloudBwHz",   "cloudGainDb",   "cloudPanDb",  "cloudCoh"})
             out.push_back(pre + f);
     for (int j = 0; j < m.modes; ++j)
         for (const char* f : {"hz", "ms", "phase", "wire", "side", "glide", "early"})
             out.push_back(pre + numbered("mode", j, ".") + f);
     if (E::plateOf(o) >= 0)
-        for (int j = 0; j < m.modes; ++j) out.push_back(pre + numbered("mode", j, ".") + "turn");
+        for (int j = 0; j < m.modes; ++j) {
+            out.push_back(pre + numbered("mode", j, ".") + "turn");
+            out.push_back(pre + numbered("mode", j, ".") + "beat");
+        }
     for (int b = 0; b < m.bands; ++b)
         for (const char* f : {"part", "hz", "q", "fastMs", "slowMs"})
             out.push_back(pre + numbered("band", b, ".") + f);
@@ -2697,6 +2714,15 @@ void emit(const E::Kit& k) {
         if (m.tipHz > 0.0)
             std::printf("    setTip(m, %s, %s, %s);\n", num(m.tipHz).c_str(), num(m.tipQ).c_str(),
                         num(m.tipMs).c_str());
+        if (m.modeLiveDb > -119.0 || m.modeVaryDb > 0.0)
+            std::printf("    setModeLive(m, %s, %s);\n", num(m.modeLiveDb).c_str(),
+                        num(m.modeVaryDb).c_str());
+        if (m.cloudShare > 0.0)
+            std::printf(
+                "    setCloud(m, %s, %s, %s, %s, %s, %s, %s, %s, %s);\n", num(m.cloudShare).c_str(),
+                num(m.cloudMinHz).c_str(), num(m.cloudMaxHz).c_str(), num(m.cloudDensLow).c_str(),
+                num(m.cloudDensHigh).c_str(), num(m.cloudBwHz).c_str(), num(m.cloudGainDb).c_str(),
+                num(m.cloudPanDb).c_str(), num(m.cloudCoh).c_str());
         for (int j = 0; j < m.modes; ++j)
             std::printf("    setMode(m, %d, %s, %s, %s, %s, %s, %s, %s);\n", j,
                         num(m.hz[j]).c_str(), num(m.ms[j]).c_str(), num(m.phase[j]).c_str(),
@@ -2705,6 +2731,9 @@ void emit(const E::Kit& k) {
         for (int j = 0; j < m.modes; ++j)
             if (m.turn[j] != 0.0)
                 std::printf("    setTurn(m, %d, %s);\n", j, num(m.turn[j]).c_str());
+        for (int j = 0; j < m.modes; ++j)
+            if (m.beat[j] != 0.0)
+                std::printf("    setBeat(m, %d, %s);\n", j, num(m.beat[j]).c_str());
         for (int b = 0; b < m.bands; ++b)
             std::printf("    setBand(m, %d, %d, %s, %s, %s, %s);\n", b, m.part[b],
                         num(m.bandHz[b]).c_str(), num(m.bandQ[b]).c_str(), num(m.fastMs[b]).c_str(),
