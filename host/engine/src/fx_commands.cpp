@@ -69,6 +69,7 @@ struct FxDescription {
     std::optional<std::int64_t> sidechainChannels;  // a key input (ADR-0018)
     std::optional<std::int64_t> latencySamples;     // the instance's reported latency
     std::optional<bool> outputsNotes;               // note output ports (ADR-0068)
+    std::optional<json::Value> noteNames;           // CLAP_EXT_NOTE_NAME (live MIDI note map)
     std::optional<std::string> isolationEffective;  // where it runs (ADR-0081)
     std::optional<std::string> loadOverride;        // this run's override: bridge or disable
 };
@@ -637,7 +638,8 @@ void registerFxCommands(cmd::Registry& registry) {
         c.name = "fx.describe";
         c.kind = Kind::Query;
         c.exposure = cmd::Exposure::McpTool;
-        c.summary = "Describe an instance and its live problems; full adds parameters and patch.";
+        c.summary =
+            "Describe an instance, live problems and note names; full adds params and patch.";
         c.tags = {"fx"};
         c.args = schema::object<FxDescribeArgs>("fx_describe_args")
                      .field("fx", &FxDescribeArgs::fx, idArg("fx", "Plugin instance"))
@@ -682,6 +684,11 @@ void registerFxCommands(cmd::Registry& registry) {
                 .field("outputs_notes", &FxDescription::outputsNotes,
                        schema::boolean().doc("The loaded plug-in sends notes or MIDI: fx.set "
                                              "midi_output chooses replace or merge"))
+                .field("note_names", &FxDescription::noteNames,
+                       schema::any().doc(
+                           "Active MIDI note map (CLAP note-name), when the plugin declares one: "
+                           "array of {key (0-127), note (C4=60, usable in midi.write as n<key> "
+                           "or <note>), name, and optional channel/port}."))
                 .field("params_total", &FxDescription::paramsTotal,
                        schema::integer().doc("Plain parameters matching; at most " +
                                              std::to_string(kMaxListedParams) + " are listed."))
@@ -742,6 +749,23 @@ void registerFxCommands(cmd::Registry& registry) {
             if (auto key = app.fxSidechainChannels(fx); key && *key > 0) r.sidechainChannels = *key;
             if (auto latency = app.fxLatencySamples(*id, fx)) r.latencySamples = *latency;
             if (auto notes = app.fxOutputsNotes(*id, fx); notes && *notes) r.outputsNotes = true;
+            if (auto names = app.fxNoteNames(*id, fx); names && !names->empty()) {
+                static constexpr const char* kPitch[] = {"C",  "C#", "D",  "D#", "E",  "F",
+                                                         "F#", "G",  "G#", "A",  "A#", "B"};
+                json::Value arr = json::Value::array();
+                for (const auto& n : *names) {
+                    json::Value e = json::Value::object();
+                    e["key"] = static_cast<std::int64_t>(n.key);
+                    if (n.key >= 0 && n.key <= 127)
+                        e["note"] =
+                            std::string(kPitch[n.key % 12]) + std::to_string(n.key / 12 - 1);
+                    e["name"] = n.name;
+                    if (n.channel >= 0) e["channel"] = static_cast<std::int64_t>(n.channel);
+                    if (n.port >= 0) e["port"] = static_cast<std::int64_t>(n.port);
+                    arr.push_back(std::move(e));
+                }
+                r.noteNames = std::move(arr);
+            }
             switch (app.effectiveIsolation(*id)) {
                 case model::Isolation::SharedBridge:
                     r.isolationEffective = "shared_bridge";

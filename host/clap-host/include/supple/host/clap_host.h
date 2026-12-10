@@ -122,6 +122,13 @@ struct HostIdentity {
     std::string version = "0.1.0";
 };
 
+// A key's name as a CLAP plugin reports it (CLAP_EXT_NOTE_NAME): e.g. a drum
+// kit's articulation on each MIDI note. -1 for port/channel/key means any.
+struct NoteNameInfo {
+    std::string name;
+    std::int16_t port = -1, channel = -1, key = -1;
+};
+
 struct ParamInfo {
     std::uint32_t id;
     std::string name, module;
@@ -508,6 +515,8 @@ class Instance {
     Result<json::Value> pluginStatus();
     // Canonical read-only factory patches; empty when not offered. Main thread.
     Result<json::Value> factoryPatches();
+    // Active note names (CLAP_EXT_NOTE_NAME); empty when not offered. Main thread, bridged too.
+    Result<std::vector<NoteNameInfo>> noteNames();
 
     // --- the editor without a window (com.suppleaudio.editor-picture/1, in process) ---
     struct Picture {
@@ -741,6 +750,7 @@ class Instance {
     const clap_plugin_supple_trace_t* extTrace_ = nullptr;
     const clap_plugin_gui_t* extGui_ = nullptr;
     const clap_plugin_posix_fd_support_t* extFd_ = nullptr;
+    const clap_plugin_note_name_t* extNoteName_ = nullptr;
     bool editorOpen_ = false;
     double editorScale_ = 1;  // the factor the open editor last received
     std::optional<EditorFrame> closedFrame_;

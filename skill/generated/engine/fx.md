@@ -486,7 +486,7 @@ Result:
 
 ## `fx.describe@1`
 
-Describe an instance and its live problems; full adds parameters and patch.
+Describe an instance, live problems and note names; full adds params and patch.
 
 
 
@@ -546,6 +546,9 @@ Kind: `query`. Exposure: `mcp-tool`.
     "outputs_notes": {
       "type": "boolean",
       "description": "The loaded plug-in sends notes or MIDI: fx.set midi_output chooses replace or merge"
+    },
+    "note_names": {
+      "description": "Active MIDI note map (CLAP note-name), when the plugin declares one: array of {key (0-127), note (C4=60, usable in midi.write as n<key> or <note>), name, and optional channel/port}."
     },
     "params_total": {
       "type": "integer",

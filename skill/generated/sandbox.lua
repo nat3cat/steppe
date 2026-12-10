@@ -244,6 +244,7 @@ q = nil
 ---@field status_available boolean The instance supplied its current problems
 ---@field problems? any Current plugin problems: code, message, scope, line when known, hint, silent; scope host when unreadable
 ---@field inactive? string[] Parameters that do not apply now
+---@field note_names? any Active MIDI note map (CLAP note-name), when the plugin declares one: array of {key, note, name[, channel, port]}.
 ---@field warnings? table[]
 
 ---@class Steppe.plugin_list_args

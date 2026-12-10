@@ -577,6 +577,8 @@ class EngineApp : public cmd::Host {
     Result<bool> fxOutputsNotes(model::Id id, const model::FxInstance& fx);
     // It has an input note port: the live instance's answer, else a scratch's.
     Result<bool> fxAcceptsNotes(model::Id id, const model::FxInstance& fx);
+    // Active MIDI note names (CLAP_EXT_NOTE_NAME): live instance's, else a scratch's with patch.
+    Result<std::vector<host::NoteNameInfo>> fxNoteNames(model::Id id, const model::FxInstance& fx);
     // The plug-in's output ports past the main one (a multi-out instrument's),
     // ADR-0021.
     Result<std::vector<host::AudioPortInfo>> fxAuxOutputs(const model::FxInstance& fx);

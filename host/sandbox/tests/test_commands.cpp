@@ -618,3 +618,50 @@ TEST_CASE("render previews are 16-bit WAVs named in inline_audio (ADR-0105)") {
     CHECK_FALSE(fs::exists(small));
     CHECK_FALSE(fs::exists(wav));
 }
+
+TEST_CASE("plugin.describe exposes live CLAP note_names for Drumlin and tracks MIDI map edits") {
+    const auto stock = host::stockPluginDir();
+    if (!stock || !fs::exists(*stock / "Drumlin.clap")) {
+        MESSAGE("Drumlin.clap not built: skipping Drumlin plugin.describe note_names test");
+        return;
+    }
+    Root root;
+    SessionOptions options;
+    options.workdir = root.path;
+    options.pluginPath = {*stock, fs::path(FIXTURE_CLAP_PATH)};
+    auto opened = Session::open(options);
+    REQUIRE(opened);
+    SandboxHost host(std::move(*opened));
+    cmd::Registry registry;
+    registerCommands(registry);
+    cmd::Dispatcher bus(registry, host);
+    REQUIRE(bus.execute({"plugin.load", j(R"({"plugin":"com.suppleaudio.drumlin"})"), kTest}));
+    REQUIRE(bus.execute({"plugin.load", j(R"({"plugin":"com.suppleaudio.test.gain"})"), kTest}));
+
+    auto gainDesc = bus.execute({"plugin.describe", j(R"({"instance":"in_2"})"), kTest});
+    REQUIRE(gainDesc);
+    CHECK_FALSE(gainDesc->find("note_names"));
+
+    auto desc = bus.execute({"plugin.describe", j(R"({"instance":"in_1"})"), kTest});
+    REQUIRE(desc);
+    REQUIRE(desc->find("note_names"));
+    CHECK((*desc)["note_names"].size() == 38);
+
+    REQUIRE(bus.execute(
+        {"patch.merge",
+         j(R"({"instance":"in_1","patch":{"params":{"map_kick":60,"map_snare":-1}}})"), kTest}));
+    auto after = bus.execute({"plugin.describe", j(R"({"instance":"in_1"})"), kTest});
+    REQUIRE(after);
+    REQUIRE(after->find("note_names"));
+    CHECK((*after)["note_names"].size() == 37);
+    bool found60 = false, found36 = false, found38 = false;
+    for (const auto& e : (*after)["note_names"].asArray()) {
+        const auto k = e.find("key")->asInt();
+        if (k == 60) found60 = *e.find("note") == "C4" && *e.find("name") == "Kick (Hard)";
+        if (k == 36) found36 = true;
+        if (k == 38) found38 = true;
+    }
+    CHECK(found60);
+    CHECK_FALSE(found36);
+    CHECK_FALSE(found38);
+}

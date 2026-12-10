@@ -258,6 +258,19 @@ Result<bool> EngineApp::fxAcceptsNotes(model::Id id, const model::FxInstance& fx
     return (*in)->acceptsNotes();
 }
 
+Result<std::vector<host::NoteNameInfo>> EngineApp::fxNoteNames(model::Id id,
+                                                               const model::FxInstance& fx) {
+    if (host::Instance* live = instanceOf(id)) return live->noteNames();
+    auto inr = scratch(fx);
+    if (!inr) return std::move(inr).error();
+    host::Instance& in = **inr;
+    if (in.info().semantic) {
+        auto patch = mergedPatch(fx, json::Value::object(), false);
+        if (!patch) return std::move(patch).error();
+    }
+    return in.noteNames();
+}
+
 Result<std::vector<host::AudioPortInfo>> EngineApp::fxAuxOutputs(const model::FxInstance& fx) {
     auto in = scratch(fx);
     if (!in) return std::move(in).error();

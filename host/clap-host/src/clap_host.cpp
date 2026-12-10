@@ -368,6 +368,7 @@ struct HostCallbacks {
         return CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI;
     }
     static void CLAP_ABI noteRescan(const clap_host_t*, uint32_t) {}
+    static void CLAP_ABI noteNamesChanged(const clap_host_t*) {}
 
     // clap.timer-support (main thread)
     static bool CLAP_ABI registerTimer(const clap_host_t* h, uint32_t periodMs, clap_id* id) {
@@ -609,6 +610,7 @@ const clap_host_audio_ports_t kHostAudioPorts = {HostCallbacks::audioPortsRescan
                                                  HostCallbacks::audioPortsRescan};
 const clap_host_note_ports_t kHostNotePorts = {HostCallbacks::noteDialects,
                                                HostCallbacks::noteRescan};
+const clap_host_note_name_t kHostNoteName = {HostCallbacks::noteNamesChanged};
 const clap_host_timer_support_t kHostTimer = {HostCallbacks::registerTimer,
                                               HostCallbacks::unregisterTimer};
 const clap_host_gui_t kHostGui = {HostCallbacks::guiResizeHintsChanged,
@@ -687,6 +689,7 @@ const void* CLAP_ABI HostCallbacks::getExtension(const clap_host_t*, const char*
     if (!std::strcmp(id, CLAP_EXT_TAIL)) return &kHostTail;
     if (!std::strcmp(id, CLAP_EXT_AUDIO_PORTS)) return &kHostAudioPorts;
     if (!std::strcmp(id, CLAP_EXT_NOTE_PORTS)) return &kHostNotePorts;
+    if (!std::strcmp(id, CLAP_EXT_NOTE_NAME)) return &kHostNoteName;
     if (!std::strcmp(id, CLAP_EXT_TIMER_SUPPORT)) return &kHostTimer;
     if (!std::strcmp(id, CLAP_EXT_GUI)) return &kHostGui;
 #if !defined(_WIN32)
@@ -950,6 +953,9 @@ Result<std::unique_ptr<Instance>> Instance::create(const PluginInfo& info,
     if (self->extTrace_ && (self->extTrace_->struct_size < sizeof(clap_plugin_supple_trace_t) ||
                             !self->extTrace_->start || !self->extTrace_->read))
         self->extTrace_ = nullptr;
+    self->extNoteName_ = static_cast<const clap_plugin_note_name_t*>(ext(CLAP_EXT_NOTE_NAME));
+    if (self->extNoteName_ && (!self->extNoteName_->count || !self->extNoteName_->get))
+        self->extNoteName_ = nullptr;
 
     // Port configuration: prefer stereo main in/out (or stereo out for instruments).
     if (auto* cfg = static_cast<const clap_plugin_audio_ports_config_t*>(
@@ -1890,6 +1896,54 @@ Result<json::Value> Instance::factoryPatches() {
                      "The plugin returned invalid factory patches.", {},
                      "Restart or replace the plugin; it must report supple.factory-patches/1.0.");
     return *patches;
+}
+
+Result<std::vector<NoteNameInfo>> Instance::noteNames() {
+    MainEntry diagEntry(cell_.id(), remote_ != nullptr, diagctx::Entry::Semantic);
+    if (remote_) {
+        auto text = remote_->text(bridge::Op::NoteNames);
+        if (!text) return std::move(text).error();
+        auto doc = json::parse(*text);
+        if (!doc || !doc->isArray())
+            return Error("host.note_names", "The bridge returned invalid note names.");
+        std::vector<NoteNameInfo> out;
+        for (const auto& entry : doc->asArray()) {
+            if (!entry.isObject()) continue;
+            const auto* name = entry.find("name");
+            const auto* key = entry.find("key");
+            if (!name || !name->isString() || name->asString().empty() || !key || !key->isInt())
+                continue;
+            const auto k = key->asInt();
+            if (k < -1 || k > 127) continue;
+            NoteNameInfo info;
+            info.name = name->asString();
+            info.key = static_cast<std::int16_t>(k);
+            if (const auto* ch = entry.find("channel"); ch && ch->isInt())
+                info.channel = static_cast<std::int16_t>(ch->asInt());
+            if (const auto* port = entry.find("port"); port && port->isInt())
+                info.port = static_cast<std::int16_t>(port->asInt());
+            out.push_back(std::move(info));
+        }
+        return out;
+    }
+    if (!extNoteName_) return std::vector<NoteNameInfo>{};
+    constexpr std::uint32_t kMaxNoteNames = 4096;
+    const std::uint32_t count = std::min(extNoteName_->count(plugin_), kMaxNoteNames);
+    std::vector<NoteNameInfo> out;
+    out.reserve(count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        clap_note_name_t nn{};
+        if (!extNoteName_->get(plugin_, i, &nn)) continue;
+        nn.name[sizeof(nn.name) - 1] = '\0';
+        if (!nn.name[0] || nn.key < -1 || nn.key > 127) continue;
+        NoteNameInfo info;
+        info.name = nn.name;
+        info.port = nn.port;
+        info.channel = nn.channel;
+        info.key = nn.key;
+        out.push_back(std::move(info));
+    }
+    return out;
 }
 
 Status Instance::startTrace(std::uint32_t interval, std::uint32_t bins) {

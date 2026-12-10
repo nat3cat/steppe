@@ -822,6 +822,20 @@ struct Bridge {
                 return replyOr(instance->factoryPatches(), [](Writer& w, const json::Value& v) {
                     w.str(json::writeCanonical(v));
                 });
+            case Op::NoteNames:
+                return replyOr(instance->noteNames(),
+                               [](Writer& w, const std::vector<NoteNameInfo>& list) {
+                                   json::Value arr = json::Value::array();
+                                   for (const auto& n : list) {
+                                       json::Value e = json::Value::object();
+                                       e["name"] = n.name;
+                                       e["key"] = static_cast<std::int64_t>(n.key);
+                                       e["channel"] = static_cast<std::int64_t>(n.channel);
+                                       e["port"] = static_cast<std::int64_t>(n.port);
+                                       arr.push_back(std::move(e));
+                                   }
+                                   w.str(json::writeCompact(arr));
+                               });
             case Op::GetPatch:
                 return replyOr(instance->getPatch(r.u8() != 0),
                                [](Writer& w, const std::string& s) { w.str(s); });

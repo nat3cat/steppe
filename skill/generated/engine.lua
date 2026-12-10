@@ -704,6 +704,7 @@ q = nil
 ---@field isolation_effective? string Where the instance runs: in_process, shared_bridge or dedicated; inherit resolves to the plug-in isolation preference (stock plug-ins in process), as the instance is made
 ---@field override? string This run's plugin.override for the plug-in, when it is not normal: bridge (it runs on a dedicated bridge) or disable (it is not loaded: the strip passes audio through, a rack module is silent, and there is no isolation_effective or parameter section)
 ---@field outputs_notes? boolean The loaded plug-in sends notes or MIDI: fx.set midi_output chooses replace or merge
+---@field note_names? any Active MIDI note map (CLAP note-name), when the plugin declares one: array of {key (0-127), note (C4=60, usable in midi.write as n<key> or <note>), name, and optional channel/port}.
 ---@field params_total? integer Plain parameters matching; at most 512 are listed.
 ---@field warnings? table[]
 
@@ -2810,7 +2811,7 @@ q = nil
 ---@class Steppe.fx
 ---@field add fun(args: Steppe.fx_add_args): Steppe.fx_add_result Insert a plugin into a track's (or a take's) FX chain and return its id.
 ---@field copy fun(args: Steppe.fx_copy_args): Steppe.fx_copy_result Copy a plugin and its current settings into a track's FX chain.
----@field describe fun(args: Steppe.fx_describe_args): Steppe.fx_describe_result Describe an instance and its live problems; full adds parameters and patch.
+---@field describe fun(args: Steppe.fx_describe_args): Steppe.fx_describe_result Describe an instance, live problems and note names; full adds params and patch.
 ---@field meters fun(args: Steppe.fx_meters_args): Steppe.fx_meters_result Read a plugin's meters and readouts, playing now or as a render ended.
 ---@field move fun(args: Steppe.fx_move_args): Steppe.fx_move_result Move a plugin within a track chain or to another track.
 ---@field remove fun(args: Steppe.fx_remove_args): Steppe.fx_remove_result Remove a plugin instance (and its envelopes).

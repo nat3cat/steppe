@@ -146,6 +146,7 @@ struct DescribeResult {
     bool statusAvailable = false;
     std::optional<json::Value> problems;
     std::optional<std::vector<std::string>> inactive;
+    std::optional<json::Value> noteNames;
 };
 
 struct ParamGetArgs {
@@ -287,6 +288,22 @@ Result<DescribeResult> describePlugin(Session& s, const DescribeArgs& a) {
     else if (!status->isNull()) {
         r.statusAvailable = true;
         r.problems = *status->find("problems");
+    }
+    if (auto names = in.noteNames(); names && !names->empty()) {
+        static constexpr const char* kPitch[] = {"C",  "C#", "D",  "D#", "E",  "F",
+                                                 "F#", "G",  "G#", "A",  "A#", "B"};
+        json::Value arr = json::Value::array();
+        for (const auto& n : *names) {
+            json::Value e = json::Value::object();
+            e["key"] = static_cast<std::int64_t>(n.key);
+            if (n.key >= 0 && n.key <= 127)
+                e["note"] = std::string(kPitch[n.key % 12]) + std::to_string(n.key / 12 - 1);
+            e["name"] = n.name;
+            if (n.channel >= 0) e["channel"] = static_cast<std::int64_t>(n.channel);
+            if (n.port >= 0) e["port"] = static_cast<std::int64_t>(n.port);
+            arr.push_back(std::move(e));
+        }
+        r.noteNames = std::move(arr);
     }
     const bool full = a.detail == Detail::Full;
     if (in.info().semantic) {
@@ -639,6 +656,10 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
                                                 "unreadable"))
                        .field("inactive", &DescribeResult::inactive,
                               stringList().doc("Parameters that do not apply now"))
+                       .field("note_names", &DescribeResult::noteNames,
+                              schema::any().doc(
+                                  "Active MIDI note map (CLAP note-name), when the plugin "
+                                  "declares one: array of {key, note, name[, channel, port]}."))
                        .build();
         c.examples = {
             {"Summarize the effect", obj(R"({"instance": "in_2"})"),

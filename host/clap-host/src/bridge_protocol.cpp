@@ -289,6 +289,7 @@ bool validRequest(Op op, Reader r) {
         case Op::SemanticSchema:
         case Op::PluginStatus:
         case Op::FactoryPatches:
+        case Op::NoteNames:
         case Op::SaveState:
         case Op::Service:
         case Op::Destroy:
@@ -346,6 +347,7 @@ bool validReply(Op op, Reader r) {
         case Op::SemanticSchema:
         case Op::PluginStatus:
         case Op::FactoryPatches:
+        case Op::NoteNames:
         case Op::GetPatch:
         case Op::Describe:
         case Op::SaveState:

@@ -1053,9 +1053,9 @@ TEST_CASE(
     "a Create reply carries the instance's place in the bridge's table, and no less or more") {
     // Protocol 26 on POSIX, 27 on Windows, gave the reply its tail; the number is now one higher.
 #if defined(_WIN32)
-    CHECK(bridge::kVersion == 28);
+    CHECK(bridge::kVersion == 29);
 #else
-    CHECK(bridge::kVersion == 27);
+    CHECK(bridge::kVersion == 28);
 #endif
     bridge::Writer w;
     w.u32(3);  // the instance id
@@ -1086,6 +1086,69 @@ TEST_CASE(
     CHECK(r.u32() == 7);
     CHECK(r.u16() == 5);
     CHECK(r.u64() == 0x7f0000001000ULL);
+}
+
+TEST_CASE("CLAP note names travel through both in-process and bridged instances") {
+    const auto stock = stockPluginDir();
+    if (!stock || !std::filesystem::exists(*stock / "Drumlin.clap")) {
+        MESSAGE("Drumlin.clap not built: skipping Drumlin note-name test");
+        return;
+    }
+    const PluginInfo drumlin = nativePlugin(*stock / "Drumlin.clap", "com.suppleaudio.drumlin");
+    const PluginInfo gain = nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.gain");
+
+    auto checkInstance = [&](Instance& inst) {
+        auto before = inst.noteNames();
+        REQUIRE_MESSAGE(before, (before ? "" : before.error().toString()));
+        CHECK(before->size() == 38);
+        auto findKey = [](const std::vector<NoteNameInfo>& list, int key) -> const NoteNameInfo* {
+            for (const auto& n : list)
+                if (n.key == key) return &n;
+            return nullptr;
+        };
+        const auto* kick = findKey(*before, 36);
+        REQUIRE(kick != nullptr);
+        CHECK(kick->name == "Kick (Hard)");
+        CHECK(findKey(*before, 43) != nullptr);  // GM alias for Floor Tom
+
+        REQUIRE(inst.setPatch(R"({"params":{"map_kick":60,"map_snare":-1,"map_tom_floor":72}})",
+                              CLAP_SUPPLE_SET_MERGE));
+        auto after = inst.noteNames();
+        REQUIRE_MESSAGE(after, (after ? "" : after.error().toString()));
+        CHECK(after->size() == 36);
+        CHECK(findKey(*after, 36) == nullptr);
+        CHECK(findKey(*after, 38) == nullptr);
+        CHECK(findKey(*after, 41) == nullptr);
+        CHECK(findKey(*after, 43) == nullptr);
+        const auto* movedKick = findKey(*after, 60);
+        REQUIRE(movedKick != nullptr);
+        CHECK(movedKick->name == "Kick (Hard)");
+        const auto* movedTom = findKey(*after, 72);
+        REQUIRE(movedTom != nullptr);
+        CHECK(movedTom->name == "Floor Tom");
+    };
+
+    SUBCASE("in process") {
+        auto in = Instance::create(drumlin, {});
+        REQUIRE(in);
+        checkInstance(**in);
+        auto plain = Instance::create(gain, {});
+        REQUIRE(plain);
+        auto empty = (*plain)->noteNames();
+        REQUIRE(empty);
+        CHECK(empty->empty());
+    }
+    SUBCASE("bridged") {
+        setBridgeExecutable(BRIDGE_PATH);
+        auto in = Instance::create(drumlin, {}, true);
+        REQUIRE(in);
+        checkInstance(**in);
+        auto plain = Instance::create(gain, {}, true);
+        REQUIRE(plain);
+        auto empty = (*plain)->noteNames();
+        REQUIRE(empty);
+        CHECK(empty->empty());
+    }
 }
 
 #if defined(_WIN32)

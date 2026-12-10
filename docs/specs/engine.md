@@ -3591,6 +3591,11 @@ an array of `code`, `message`, `scope`, optional source `line`, `hint` and
 `silent` (audio silenced because of that problem). Queries never clear
 observations. Without a live instance or extension, status is unavailable
 and `problems` is omitted; a scratch instance cannot establish live health.
+When the plugin implements CLAP's `CLAP_EXT_NOTE_NAME` extension and reports
+active entries (such as a drum kit's MIDI note map), `fx.describe` also
+returns `note_names` in both summary and full modes: an array of `{key,
+note, name}` objects (plus `channel` and/or `port` when scoped), queried from
+the live instance or from a scratch instance with the saved patch applied.
 A failed status query (a crashed bridge, an invalid document) still
 describes the plugin: status is unavailable and `problems` holds one entry
 with scope `host` and the error's code and hint.

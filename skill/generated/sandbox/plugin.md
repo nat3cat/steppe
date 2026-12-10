@@ -61,6 +61,9 @@ Kind: `query`. Exposure: `mcp-tool`.
       },
       "description": "Parameters that do not apply now"
     },
+    "note_names": {
+      "description": "Active MIDI note map (CLAP note-name), when the plugin declares one: array of {key, note, name[, channel, port]}."
+    },
     "warnings": {
       "type": "array",
       "items": {

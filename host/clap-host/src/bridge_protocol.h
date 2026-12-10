@@ -67,10 +67,11 @@ inline constexpr std::uint32_t kMagic = 0x31474253;  // "SBG1"
 // (cell, generation) and an address in the plug-in's binary (crash reports, ADR-0083 topic 6b).
 // 27/28: AttachCaptureSlot hands the bridge the shared-memory slot it writes its own crash
 // capsule into (ADR-0083 topic 6c).
+// 28/29: NoteNames queries CLAP_EXT_NOTE_NAME over the control plane.
 #if defined(_WIN32)
-inline constexpr std::uint32_t kVersion = 28;  // Windows runs one ahead: native control handles
+inline constexpr std::uint32_t kVersion = 29;  // Windows runs one ahead: native control handles
 #else
-inline constexpr std::uint32_t kVersion = 27;
+inline constexpr std::uint32_t kVersion = 28;
 #endif
 inline constexpr int kControlFd = 3;  // the bridge's end of the socketpair
 inline constexpr std::uint32_t kMaxChannels = 16;
@@ -131,6 +132,7 @@ enum class Op : std::uint32_t {
     EditorScale,             // f64 scale → the size for the window (as EditorOpen)
     AttachCaptureSlot,       // process id 0: u32 slot version + one shared-memory resource → u32
                              // slot version (the bridge's crash-capsule slot, topic 6c)
+    NoteNames,               // no payload → JSON array of {key, name[, channel, port]}
 };
 
 enum class Reply : std::uint32_t { Ok = 0, Error = 1 };

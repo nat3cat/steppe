@@ -492,8 +492,8 @@
   },
   {
     "name": "fx_describe",
-    "title": "Describe an instance and its live problems; full adds parameters and patch.",
-    "description": "Describe an instance and its live problems; full adds parameters and patch. See describe for errors and examples.",
+    "title": "Describe an instance, live problems and note names; full adds params and patch.",
+    "description": "Describe an instance, live problems and note names; full adds params and patch. See describe for errors and examples.",
     "inputSchema": {
       "type": "object",
       "title": "fx_describe_args",
