@@ -3604,6 +3604,25 @@ TEST_CASE("Help opens the folder picker directly and shows compact results") {
     CHECK(a.root->find("help.agent.command")->valueText().find(" -- ") != std::string::npos);
     CHECK(a.root->find("help.agent.skill")->valueText().find(".gemini") != std::string::npos);
     CHECK(a.root->find("help.status")->valueText().find("Hermes enables") == std::string::npos);
+    REQUIRE(a.root->click("help.agent.pi"));
+    CHECK(dynamic_cast<ui::Toggle*>(a.root->find("help.agent.pi"))->on());
+    CHECK_FALSE(dynamic_cast<ui::Toggle*>(a.root->find("help.agent.antigravity"))->on());
+    CHECK(a.root->find("help.agent.command")->valueText().starts_with("pi mcp add "));
+    CHECK(a.root->find("help.agent.command")->valueText().find(" -- ") != std::string::npos);
+    {
+        const auto piFolders = gui::help::skillFolders(gui::help::Harness::Pi);
+        REQUIRE_FALSE(piFolders.empty());
+        const auto shown = (piFolders.front() / std::string(product::kSlug)).u8string();
+        CHECK(a.root->find("help.agent.skill")
+                  ->valueText()
+                  .find(std::string(shown.begin(), shown.end())) != std::string::npos);
+    }
+    // All five harnesses fit on one row inside the panel.
+    a.root->frame(false);
+    CHECK(a.root->find("help.agent.pi")->bounds().right() <=
+          a.root->find("help.panel")->bounds().right());
+    CHECK(a.root->find("help.agent.pi")->bounds().y ==
+          a.root->find("help.agent.claude")->bounds().y);
     REQUIRE(a.root->click("help.agent.claude"));
     CHECK(a.root->find("help.status")->valueText().find("Hermes enables") == std::string::npos);
     a.root->frame(false);

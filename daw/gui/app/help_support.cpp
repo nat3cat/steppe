@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <thread>
 #include "supple/base/paths.h"
 #include "supple/host/child_process.h"
@@ -208,6 +209,8 @@ std::string harnessCommand(Harness h) {
             return "hermes";
         case Harness::Antigravity:
             return "agy";
+        case Harness::Pi:
+            return "pi";
     }
     return {};
 }
@@ -384,6 +387,11 @@ fs::path findHarness(Harness h, const std::function<bool()>& cancelled) {
              {".local/bin", ".npm-global/bin", ".volta/bin", ".cargo/bin", "bin"})
             dirs.push_back(home / relative);
     }
+    // Pi's installer keeps its launcher (pi, or pi.cmd on Windows) in <agent folder>/bin.
+    if (h == Harness::Pi)
+        if (auto agent = piAgentFolder(nativePlatform(), [](const char* n) { return env(n); });
+            !agent.empty())
+            dirs.push_back(agent / "bin");
     for (const auto* dir : {"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"})
         dirs.emplace_back(dir);
     for (const auto& dir : dirs) {
@@ -452,6 +460,13 @@ Result<ProcessResult> registerHarness(Harness harness, const fs::path& executabl
                 return current;
             }
         }
+    }
+    if (harness == Harness::Pi) {
+        // `pi mcp add` replaces an entry of the same name, so its file is read first.
+        const auto agent = piAgentFolder(nativePlatform(), [](const char* n) { return env(n); });
+        if (!agent.empty() && piConfigHasServer(agent / "mcp.json"))
+            return ProcessResult{0, "Server already exists in " + utf8(agent / "mcp.json") +
+                                        ". Review its path in Pi before replacing it."};
     }
     if (cancelled && cancelled())
         return Error("help.cancelled", "connection cancelled", "/command", "try connecting again");
@@ -544,21 +559,49 @@ Result<fs::path> exportSkill(const fs::path& source, const fs::path& parent, boo
     }
     return target;
 }
+namespace {
+// Decided by spelling rather than fs::path, so either platform's rules can be checked anywhere.
+bool absoluteFor(Platform platform, const std::string& text) {
+    if (platform == Platform::Posix) return text.starts_with('/');
+    const auto separator = [](char c) { return c == '\\' || c == '/'; };
+    return (text.size() >= 3 && std::isalpha(static_cast<unsigned char>(text[0])) &&
+            text[1] == ':' && separator(text[2])) ||
+           (text.size() >= 2 && separator(text[0]) && separator(text[1]));
+}
+fs::path homeFor(Platform platform, const std::function<std::string(const char*)>& env) {
+    const auto value = env(platform == Platform::Windows ? "USERPROFILE" : "HOME");
+    return absoluteFor(platform, value) ? fromUtf8(value) : fs::path();
+}
+}  // namespace
+
+fs::path piAgentFolder(Platform platform, const std::function<std::string(const char*)>& env) {
+    const auto home = homeFor(platform, env);
+    auto value = env("PI_CODING_AGENT_DIR");
+    // Pi expands "~", "~/…" and, on Windows, "~\…" against the home folder.
+    if (value == "~") return home;
+    if (value.starts_with("~/") || (platform == Platform::Windows && value.starts_with("~\\")))
+        return home.empty() ? home : home / fromUtf8(value.substr(2));
+    if (absoluteFor(platform, value)) return fromUtf8(value);
+    return home.empty() ? home : home / ".pi" / "agent";
+}
+
+bool piConfigHasServer(const fs::path& mcpJson) {
+    std::ifstream in(mcpJson, std::ios::binary);
+    if (!in) return false;
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const auto doc = json::parse(text);
+    if (!doc || !doc->isObject()) return false;
+    const auto* servers = doc->find("mcpServers");
+    return servers && servers->isObject() && servers->find(product::kSlug) != nullptr;
+}
+
 std::vector<fs::path> skillFolders(Harness harness, Platform platform,
                                    const std::function<std::string(const char*)>& env) {
-    // Decided by spelling rather than fs::path, so either platform's rules can be checked anywhere.
-    const auto absolute = [platform](const std::string& text) {
-        if (platform == Platform::Posix) return text.starts_with('/');
-        const auto separator = [](char c) { return c == '\\' || c == '/'; };
-        return (text.size() >= 3 && std::isalpha(static_cast<unsigned char>(text[0])) &&
-                text[1] == ':' && separator(text[2])) ||
-               (text.size() >= 2 && separator(text[0]) && separator(text[1]));
-    };
     const auto variable = [&](const char* name) {
         auto value = env(name);
-        return absolute(value) ? fromUtf8(value) : fs::path();
+        return absoluteFor(platform, value) ? fromUtf8(value) : fs::path();
     };
-    const auto home = variable(platform == Platform::Windows ? "USERPROFILE" : "HOME");
+    const auto home = homeFor(platform, env);
     const auto below = [&](const char* name, const fs::path& fallback) -> fs::path {
         if (auto dir = variable(name); !dir.empty()) return dir / "skills";
         return fallback.empty() ? fs::path() : fallback / "skills";
@@ -589,6 +632,12 @@ std::vector<fs::path> skillFolders(Harness harness, Platform platform,
         case Harness::Antigravity:
             // `agy mcp add` replaces an entry of the same name, so no list check precedes it.
             if (!home.empty()) add(home / ".gemini" / "config" / "skills");
+            break;
+        case Harness::Pi:
+            // `pi mcp add` replaces an entry of the same name; registerHarness reads mcp.json
+            // first.
+            if (auto agent = piAgentFolder(platform, env); !agent.empty()) add(agent / "skills");
+            if (!home.empty()) add(home / ".agents" / "skills");
             break;
     }
     return folders;

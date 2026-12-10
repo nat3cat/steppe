@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 #include <fstream>
 #include <map>
+#include <optional>
 #include "chrome.h"
 #include "help_support.h"
 #include "supple/product.h"
@@ -38,6 +39,9 @@ TEST_CASE("Help constructs each harness registration without splitting paths") {
     CHECK(help::registrationArgs(help::Harness::Antigravity, server) ==
           std::vector<std::string>{"mcp", "add", slug, "--", server});
     CHECK(help::harnessCommand(help::Harness::Antigravity) == "agy");
+    CHECK(help::registrationArgs(help::Harness::Pi, server) ==
+          std::vector<std::string>{"mcp", "add", slug, "--", server});
+    CHECK(help::harnessCommand(help::Harness::Pi) == "pi");
     CHECK(help::commandText("cli", {server}, help::Platform::Posix) ==
           "cli '/a path/it'\\''s a server/$HOME-mcp'");
     CHECK(help::commandText("C:\\a b\\cli.cmd", {"it's"}, help::Platform::Windows) ==
@@ -224,6 +228,43 @@ TEST_CASE("Help protects an existing Codex registration and accepts Hermes tool 
     CHECK(result->exitCode == 0);
     CHECK(result->text.find("Saved to config") != std::string::npos);
 }
+TEST_CASE("Help protects an existing Pi registration in its mcp.json") {
+    // `pi mcp add` replaces a same-named server, so Pi's file is read first.
+    Folder f;
+    const auto cli = f.path / "pi";
+    const auto marker = f.path / "added";
+    std::ofstream(cli) << "#!/bin/sh\ntouch '" << marker.string() << "'\necho added\n";
+    fs::permissions(cli, fs::perms::owner_all);
+    const auto agent = f.path / "agent";
+    fs::create_directories(agent);
+    const char* previous = std::getenv("PI_CODING_AGENT_DIR");
+    const std::optional<std::string> saved =
+        previous ? std::optional<std::string>(previous) : std::nullopt;
+    ::setenv("PI_CODING_AGENT_DIR", agent.string().c_str(), 1);
+    const std::string slug(product::kSlug);
+    std::ofstream(agent / "mcp.json")
+        << R"({"mcpServers":{")" << slug << R"(":{"command":"original"}}})";
+    auto result = help::registerHarness(help::Harness::Pi, cli, "/tmp/new-mcp");
+    REQUIRE(result);
+    CHECK(result->text.find("already exists") != std::string::npos);
+    CHECK(result->text.find("mcp.json") != std::string::npos);
+    CHECK_FALSE(fs::exists(marker));
+    // Another server only, or no file: Pi's own command adds it.
+    std::ofstream(agent / "mcp.json") << R"({"mcpServers":{"other":{"command":"x"}}})";
+    result = help::registerHarness(help::Harness::Pi, cli, "/tmp/new-mcp");
+    REQUIRE(result);
+    CHECK(result->text.find("added") != std::string::npos);
+    CHECK(fs::exists(marker));
+    fs::remove(marker);
+    fs::remove(agent / "mcp.json");
+    result = help::registerHarness(help::Harness::Pi, cli, "/tmp/new-mcp");
+    REQUIRE(result);
+    CHECK(fs::exists(marker));
+    if (saved)
+        ::setenv("PI_CODING_AGENT_DIR", saved->c_str(), 1);
+    else
+        ::unsetenv("PI_CODING_AGENT_DIR");
+}
 TEST_CASE("Help cancels and reaps a running child") {
     const auto result = help::runCaptured("/bin/sh", {"-c", "sleep 10"}, [] { return true; });
     REQUIRE(result);
@@ -326,12 +367,52 @@ TEST_CASE("Help finds each harness's user skill folders on both platforms") {
           std::vector{p("/home/me") / ".gemini" / "config" / "skills"});
     CHECK(folders(H::Antigravity, windows) ==
           std::vector{p("C:\\Users\\me") / ".gemini" / "config" / "skills"});
+    // Pi: its agent folder's skills, then the shared ~/.agents/skills it also scans.
+    CHECK(folders(H::Pi, posix) == std::vector{p("/home/me") / ".pi" / "agent" / "skills",
+                                               p("/home/me") / ".agents" / "skills"});
+    CHECK(folders(H::Pi, windows) == std::vector{p("C:\\Users\\me") / ".pi" / "agent" / "skills",
+                                                 p("C:\\Users\\me") / ".agents" / "skills"});
+    vars["PI_CODING_AGENT_DIR"] = "/config/pi";
+    CHECK(folders(H::Pi, posix)[0] == p("/config/pi") / "skills");
+    CHECK(folders(H::Pi, windows)[0] == p("C:\\Users\\me") / ".pi" / "agent" / "skills");
+    vars["PI_CODING_AGENT_DIR"] = "D:\\pi";
+    CHECK(folders(H::Pi, windows)[0] == p("D:\\pi") / "skills");
+    CHECK(folders(H::Pi, posix)[0] == p("/home/me") / ".pi" / "agent" / "skills");
+    // A leading ~ expands as Pi expands it ("~\\" on Windows only).
+    vars["PI_CODING_AGENT_DIR"] = "~/profiles/pi";
+    CHECK(folders(H::Pi, posix)[0] == p("/home/me") / "profiles/pi" / "skills");
+    CHECK(folders(H::Pi, windows)[0] == p("C:\\Users\\me") / "profiles/pi" / "skills");
+    vars["PI_CODING_AGENT_DIR"] = "~\\pi";
+    CHECK(folders(H::Pi, windows)[0] == p("C:\\Users\\me") / "pi" / "skills");
+    vars["PI_CODING_AGENT_DIR"] = "~";
+    CHECK(folders(H::Pi, posix)[0] == p("/home/me") / "skills");
+    vars["PI_CODING_AGENT_DIR"] = "relative/pi";
+    CHECK(folders(H::Pi, posix)[0] == p("/home/me") / ".pi" / "agent" / "skills");
+    CHECK(help::piAgentFolder(posix, env) == p("/home/me") / ".pi" / "agent");
+    vars = {{"HOME", "relative"}};
+    CHECK(folders(H::Pi, posix).empty());
+    vars["PI_CODING_AGENT_DIR"] = "/config/pi";
+    CHECK(folders(H::Pi, posix) == std::vector{p("/config/pi") / "skills"});
     vars = {{"HOME", "relative"}};
     CHECK(folders(H::Antigravity, posix).empty());
     CHECK(folders(H::Claude, posix).empty());
     CHECK(folders(H::Codex, posix).empty());
     vars["CODEX_HOME"] = "/codex";
     CHECK(folders(H::Codex, posix) == std::vector{p("/codex") / "skills"});
+}
+TEST_CASE("Help reads whether Pi's mcp.json already names the server") {
+    Folder f;
+    const std::string slug(product::kSlug);
+    const auto file = f.path / "mcp.json";
+    CHECK_FALSE(help::piConfigHasServer(file));  // missing
+    f.write("mcp.json", "{bad");
+    CHECK_FALSE(help::piConfigHasServer(file));  // unreadable: pi mcp add reports it
+    f.write("mcp.json", R"({"mcpServers":[]})");
+    CHECK_FALSE(help::piConfigHasServer(file));
+    f.write("mcp.json", R"({"mcpServers":{"other":{"command":"x"}}})");
+    CHECK_FALSE(help::piConfigHasServer(file));
+    f.write("mcp.json", R"({"mcpServers":{")" + slug + R"(":{"command":"x"}}})");
+    CHECK(help::piConfigHasServer(file));
 }
 TEST_CASE("Help links a harness skill once and never replaces what is there") {
     Folder f;

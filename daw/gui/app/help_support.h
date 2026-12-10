@@ -10,7 +10,7 @@
 
 namespace supple::gui::help {
 enum class Platform { Posix, Windows };
-enum class Harness { Claude, Codex, Hermes, Antigravity };
+enum class Harness { Claude, Codex, Hermes, Antigravity, Pi };
 Platform nativePlatform();
 bool isTranslocated(std::string_view executable);
 std::filesystem::path ownExecutable();
@@ -64,10 +64,19 @@ Result<std::filesystem::path> exportSkill(
 // Codex: ~/.agents/skills, then its deprecated <$CODEX_HOME or ~/.codex>/skills.
 // Hermes: <$HERMES_HOME or ~/.hermes>/skills; %LOCALAPPDATA%\hermes on Windows.
 // Antigravity (agy): ~/.gemini/config/skills; %USERPROFILE%\.gemini\config\skills on Windows.
+// Pi: <pi agent folder>/skills, then the shared ~/.agents/skills it also scans.
 // Relative variable values are ignored. Empty when no home folder is known.
 std::vector<std::filesystem::path> skillFolders(Harness harness, Platform platform,
                                                 const std::function<std::string(const char*)>& env);
 std::vector<std::filesystem::path> skillFolders(Harness harness);
+// Pi's agent folder, holding its mcp.json, skills and managed-install bin:
+// $PI_CODING_AGENT_DIR (a leading ~ expands to the home folder, as Pi does),
+// else ~/.pi/agent (%USERPROFILE%\.pi\agent on Windows). Empty when unknown.
+std::filesystem::path piAgentFolder(Platform platform,
+                                    const std::function<std::string(const char*)>& env);
+// Whether a Pi mcp.json names a server <product slug> under mcpServers. A
+// missing or unreadable file names none (`pi mcp add` reports a bad file).
+bool piConfigHasServer(const std::filesystem::path& mcpJson);
 enum class SkillLink {
     Created,   // a new link to the bundled skill
     Current,   // already a link to the bundled skill

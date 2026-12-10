@@ -160,7 +160,7 @@ void HelpActions::status(const std::string& text) {
 void HelpActions::refreshButtons() {
     for (const auto* id :
          {"help.agent.claude", "help.agent.codex", "help.agent.hermes", "help.agent.antigravity",
-          "help.agent.connect", "help.skill.choose", "help.skill.replace"})
+          "help.agent.pi", "help.agent.connect", "help.skill.choose", "help.skill.replace"})
         if (auto* button = root_.find(id)) button->enabled = !busy_;
     root_.damageAll();
 }
@@ -338,8 +338,8 @@ void HelpActions::mcp() {
     row(content, "help.mcp.json.buttons")
         .emplace<ui::Button>("help.mcp.json.copy", "Copy JSON", [this, text] { copy(text); });
     paragraph(content, "help.mcp.skill",
-              "Help > Connect an agent also links the skill for Claude Code, Codex, Hermes and "
-              "Antigravity. "
+              "Help > Connect an agent also links the skill for Claude Code, Codex, Hermes, "
+              "Antigravity and Pi. "
               "For other clients, use Help > Download skill or Download skill link.");
     paragraph(*form, "help.status", "");
     form->find("help.status")->visible = false;
@@ -375,6 +375,10 @@ void HelpActions::agents() {
         .emplace<ui::Toggle>("help.agent.antigravity", "Antigravity", "accent",
                              [this](bool) { select(help::Harness::Antigravity); })
         .layout.width = ui::SizeRule::content();
+    choices
+        .emplace<ui::Toggle>("help.agent.pi", "Pi", "accent",
+                             [this](bool) { select(help::Harness::Pi); })
+        .layout.width = ui::SizeRule::content();
     paragraph(*form, "help.agent.command", "");
     paragraph(*form, "help.agent.skill", "");
     auto& scroll = form->emplace<OutputScroll>("help.agent.output");
@@ -396,7 +400,8 @@ void HelpActions::select(help::Harness harness) {
     for (const auto& entry : {std::pair{"help.agent.claude", help::Harness::Claude},
                               std::pair{"help.agent.codex", help::Harness::Codex},
                               std::pair{"help.agent.hermes", help::Harness::Hermes},
-                              std::pair{"help.agent.antigravity", help::Harness::Antigravity}})
+                              std::pair{"help.agent.antigravity", help::Harness::Antigravity},
+                              std::pair{"help.agent.pi", help::Harness::Pi}})
         if (auto* button = dynamic_cast<ui::Toggle*>(root_.find(entry.first)))
             button->setOn(entry.second == harness);
     if (auto* label = dynamic_cast<ui::TextBlock*>(root_.find("help.agent.command")))

@@ -2296,7 +2296,7 @@ the full plugin ID.
 ### Connecting from the app
 
 **Help > Connect an agent…** registers this copy's MCP server with Claude
-Code, Codex, Hermes or Antigravity:
+Code, Codex, Hermes, Antigravity or Pi:
 
 1. Choose the agent and review the command shown.
 2. Click **Connect**, or **Copy command** to run it yourself. Copied commands
@@ -2305,6 +2305,8 @@ Code, Codex, Hermes or Antigravity:
 
 The result shows the command's exit status and output. If a server of that
 name is already registered, check its path in the agent before replacing it.
+Pi's `pi mcp add` would replace one silently, so for Pi Connect reads its
+`mcp.json` first and leaves an existing `steppe` entry alone.
 
 Connect also links the bundled skill into the agent's user skills folder, as
 `steppe/`:
@@ -2315,10 +2317,12 @@ Connect also links the bundled skill into the agent's user skills folder, as
 | Codex | `~/.agents/skills` |
 | Hermes | `~/.hermes/skills` (or `$HERMES_HOME/skills`; `%LOCALAPPDATA%\hermes\skills` on Windows) |
 | Antigravity | `~/.gemini/config/skills` (`%USERPROFILE%\.gemini\config\skills` on Windows) |
+| Pi | `~/.pi/agent/skills` (or `$PI_CODING_AGENT_DIR/skills`; `%USERPROFILE%\.pi\agent\skills` on Windows) |
 
 The dialog shows the path before you click. If a skill of that name is
 already there, or in Codex's older `~/.codex/skills` (or `$CODEX_HOME/skills`),
-Connect leaves it as it is and says so.
+or, for Pi, in the shared `~/.agents/skills` it also reads, Connect leaves it
+as it is and says so.
 
 **Help > MCP server…** shows this copy's absolute paths, a headless command
 and stdio/JSON instructions for any MCP client. **Help > Download skill…**
@@ -2358,6 +2362,7 @@ ln -s "$PWD/skill" ~/.claude/skills/steppe
 codex mcp add steppe -- "$PWD/build/release/mcp/steppe-mcp"
 hermes mcp add steppe --command "$PWD/build/release/mcp/steppe-mcp"
 agy mcp add steppe -- "$PWD/build/release/mcp/steppe-mcp"
+pi mcp add steppe -- "$PWD/build/release/mcp/steppe-mcp"
 ```
 
 Start Steppe first, then the agent (in Claude Code, `/mcp` reconnects). If

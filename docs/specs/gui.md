@@ -4196,11 +4196,20 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   adjacent helpers always take precedence. It includes common `mcpServers`
   JSON, stdio instructions, app-first startup, automatic reconnect and
   `--instance NAME`.
-  **Connect an agent…** offers Claude Code, Codex, Hermes and Antigravity
-  (`help.agent.antigravity`, the `agy` CLI), with a copyable registration
+  **Connect an agent…** offers Claude Code, Codex, Hermes, Antigravity
+  (`help.agent.antigravity`, the `agy` CLI) and Pi (`help.agent.pi`, the `pi`
+  CLI), with a copyable registration
   command and Connect. Claude Code uses user scope; all use the current MCP
   executable. Antigravity runs `agy mcp add <slug> -- <mcp>`, which adds or
-  updates the entry, so no list check precedes it. Connect searches PATH, common user install
+  updates the entry, so no list check precedes it. Pi runs its built-in
+  `pi mcp add <slug> -- <mcp>`, which writes the global
+  `<pi agent folder>/mcp.json` and silently replaces a same-named entry, so
+  Connect first reads that file and reports an existing `mcpServers.<slug>`
+  instead of running the command (a missing or unparsable file goes to Pi,
+  which reports a bad file itself). Pi's agent folder is
+  `$PI_CODING_AGENT_DIR` (a leading `~` expanded as Pi does), else
+  `~/.pi/agent` (`%USERPROFILE%\.pi\agent` on Windows); Connect also looks for
+  Pi's installer launcher in its `bin` folder. Connect searches PATH, common user install
   folders, and the login shell on POSIX (including Finder launches). Windows
   searches `.exe`, `.cmd` and `.bat`; npm shims run through a temporary batch
   file with percent expansion escaped and delayed expansion disabled. The
@@ -4220,7 +4229,9 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   checking its deprecated `<$CODEX_HOME or ~/.codex>/skills`; Hermes
   `<$HERMES_HOME or ~/.hermes>/skills`, `%LOCALAPPDATA%\hermes\skills` on
   Windows; Antigravity `~/.gemini/config/skills`
-  (`%USERPROFILE%\.gemini\config\skills` on Windows). The variables come from
+  (`%USERPROFILE%\.gemini\config\skills` on Windows); Pi
+  `<pi agent folder>/skills`, also checking the shared `~/.agents/skills` it
+  scans. The variables come from
   the app's own environment (a Finder or
   desktop launch may not see ones set only in a shell profile); relative values
   are ignored. The folder is created when missing. An existing `<slug>` entry
