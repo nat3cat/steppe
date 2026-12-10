@@ -346,7 +346,9 @@ bool Roll::handle(const ui::PointerEvent& e) {
     if (e.type == T::Down) s_.gestureVersion = editor_.beginGesture();
     if (e.type == T::Wheel) {
         // What each combination does is the mouse map's (midi.wheel).
-        const std::string_view behaviour = editor_.wheelBehaviour(e.mods);
+        std::string_view behaviour = editor_.wheelBehaviour(e.mods);
+        // A waveform has no pitch axis: scrolling it vertically moves in time.
+        if (s_.audio && behaviour == "scroll_pitch") behaviour = "scroll_time";
         if (behaviour == "zoom" && e.wheelX != 0) {  // a sideways wheel scrolls in time
             s_.scrollBeat -= static_cast<double>(e.wheelX) * 60 / s_.pixelsPerBeat;
         } else if (behaviour == "zoom") {  // zoom in time around the pointer
@@ -357,8 +359,8 @@ bool Roll::handle(const ui::PointerEvent& e) {
             editor_.zoomRows(e.wheelY != 0 ? e.wheelY : e.wheelX, e.pos.y);
         } else if (behaviour == "scroll_time") {
             s_.scrollBeat -= static_cast<double>(e.wheelY + e.wheelX) * 60 / s_.pixelsPerBeat;
-        } else {
-            s_.topPitch = std::clamp(s_.topPitch + static_cast<double>(e.wheelY) * 3, 12.0, 127.0);
+        } else {  // scroll_pitch; a sideways wheel scrolls in time
+            editor_.scrollPitch(e.wheelY);
             s_.scrollBeat -= static_cast<double>(e.wheelX) * 60 / s_.pixelsPerBeat;
         }
         repaintAll();

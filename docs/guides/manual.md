@@ -752,9 +752,11 @@ hides it too; the envelope keeps playing while hidden.
 
 ### Moving around
 
-The wheel zooms in time around the pointer. With Shift it scrolls in time,
-with Ctrl it scrolls up and down the keys, and with Alt it makes the keys
-and rows taller or lower. **Edit > Mouse modifiers…** can change these.
+The wheel scrolls up and down the keys over the roll or the keyboard (a
+sideways wheel or trackpad swipe scrolls in time). With Shift it scrolls in
+time, with Ctrl (Cmd on macOS) it zooms in time around the pointer, and with
+Alt it makes the keys and rows taller or lower. **Edit > Mouse modifiers…**
+can change these.
 
 ### Notation and the event list
 

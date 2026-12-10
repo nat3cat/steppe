@@ -888,6 +888,12 @@ void MidiEditor::zoomRows(float wheel, float anchorY) {
     if (keys_) keys_->invalidate();
 }
 
+void MidiEditor::scrollPitch(float wheel) {
+    state_.topPitch = std::clamp(state_.topPitch + static_cast<double>(wheel) * 3, 12.0, 127.0);
+    if (roll_) roll_->invalidate();
+    if (keys_) keys_->invalidate();
+}
+
 // A clip's take lanes, in its unit (beats, or seconds for an audio clip);
 // an item's are on the timeline.
 void MidiEditor::collectEnvLanes(const MidiOwner& owner) {

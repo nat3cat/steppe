@@ -862,8 +862,9 @@ TEST_CASE("the mouse modifiers dialog edits the live map and saves it (gap log #
     CHECK(a.root->find("mouse.set.ctrl")->valueText() == "scroll the tracks");
     dialog.open("midi.wheel");
     a.root->frame(false);
-    CHECK(a.root->find("mouse.set.")->valueText() == "zoom in time");
-    CHECK(a.root->find("mouse.set.ctrl")->valueText() == "scroll the pitches");
+    CHECK(a.root->find("mouse.set.")->valueText() == "scroll the pitches");
+    CHECK(a.root->find("mouse.set.shift")->valueText() == "scroll in time");
+    CHECK(a.root->find("mouse.set.ctrl")->valueText() == "zoom in time");
     CHECK(a.root->find("mouse.set.alt")->valueText() == "zoom the keys and rows");
     a.snapshot("mouse-midi-wheel.png");
 }

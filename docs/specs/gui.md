@@ -2472,9 +2472,14 @@ taller; up to nearly the whole window, always leaving the transport and a strip
 of arrange, and clamped again whenever the window shrinks or a neighbouring
 dock grows), double-clicking resets it to the default height. The height and the lanes
 shown (`velocity`, and `cc`: the controller, 0 for none) are UI state (the
-`midi` section of the sidecar, §1.2). Wheel in the roll, as over
-the arrangement: zooms time around the pointer (a sideways wheel scrolls time);
-Shift scrolls time; Ctrl scrolls pitch; **Alt zooms the key/row height** around the pointer's pitch (4–48 px per key), and also works
+`midi` section of the sidecar, §1.2). Wheel in the roll, as in the Rack's
+space: **scrolls pitch** (three keys a notch, up for higher notes, fractional
+trackpad deltas in proportion; the top row stays within 12–127) and a sideways
+wheel scrolls time; over the keys it scrolls pitch too (not over the lanes or
+header, which have no pitches); on an audio clip's waveform, which has no
+pitch axis, it scrolls time. Shift scrolls time; Ctrl (Cmd on macOS) zooms
+time around the pointer (a sideways wheel scrolls time); **Alt zooms the
+key/row height** around the pointer's pitch (4–48 px per key), and also works
 over the keys, lanes and header. Row height is not persisted. These are the
 defaults of the `midi.wheel` mouse context (§6), which can bind any
 combination to scroll the pitches, scroll in time, zoom in time or zoom the
@@ -4248,7 +4253,12 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   (its former single setting) is ignored on load.
   TCP wheel defaults are plain scroll, and Ctrl and Alt resize all; over the
   lanes Alt resizes too, so Alt+wheel resizes every track wherever the pointer
-  is over the arrange view. Each modifier combination can be rebound.
+  is over the arrange view. MIDI editor wheel defaults are plain scroll the
+  pitches, Shift scroll in time, Ctrl zoom in time and Alt zoom the keys and
+  rows, as a scrolling canvas does (the Rack's space); until 2026-12 the plain
+  wheel zoomed and Ctrl scrolled. A `mouse.json` keeps only what differed from
+  the defaults when saved, so files without a `midi.wheel` entry take the new
+  ones. Each modifier combination can be rebound.
   Saved `zoom_height` bindings are ignored on load, retaining current defaults
   and unrelated customizations without changing the mouse file schema.
 - **Preferences** (Edit > Preferences…): app-wide settings, never project

@@ -347,6 +347,9 @@ class MidiEditor {
     // Row (key) height zoom, anchored at the window y whose pitch stays put.
     static constexpr float kMinRowHeight = 4, kMaxRowHeight = 48;
     void zoomRows(float wheel, float anchorY);
+    // Scrolls the pitch axis by `wheel` notches, 3 keys each (up shows higher
+    // notes), keeping the top row within the roll's range (12..127).
+    void scrollPitch(float wheel);
     // The mouse modifiers (Edit > Mouse modifiers): what the wheel does here
     // for `mods`, from its midi.wheel bindings (the defaults when unset).
     void setMouseMap(const views::MouseMap* map) { mouse_ = map; }
@@ -372,6 +375,7 @@ class MidiEditor {
     // Tests and the actions.
     RollState& state() { return state_; }
     ui::Node* roll() const { return roll_; }
+    ui::Node* keys() const { return keys_; }
     // The bars the strip above the roll numbered in its last paint, left to
     // right, and the chords its chord row named (tests).
     const std::vector<int>& barLabels() const { return barLabels_; }

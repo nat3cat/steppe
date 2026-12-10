@@ -172,11 +172,12 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         return {b.x + static_cast<float>((itemBeat - s.scrollBeat) * s.pixelsPerBeat),
                 b.y + static_cast<float>(s.topPitch - pitch) * s.rowHeight + s.rowHeight / 2};
     }
-    void wheel(ui::Point p, float y, unsigned mods) {
+    void wheel(ui::Point p, float y, unsigned mods, float x = 0) {
         ui::PointerEvent e;
         e.type = ui::PointerEvent::Type::Wheel;
         e.pos = p;
         e.wheelY = y;
+        e.wheelX = x;
         e.mods = mods;
         root->pointer(e);
         frame();
@@ -709,7 +710,7 @@ TEST_CASE("MIDI editor: Alt+wheel zooms the rows around the pointer's pitch") {
     f.wheel(at, 100, alt);
 
     // Over the keys and the velocity lane too (anywhere in the editor); the
-    // plain wheel zooms time instead, and Ctrl scrolls pitch.
+    // plain wheel scrolls pitch instead, and Ctrl zooms time.
     s.rowHeight = 12;
     const ui::Rect keys = f.root->find("midi.keys")->bounds();
     f.wheel({keys.x + 10, keys.y + 40}, 2, alt);
@@ -719,13 +720,13 @@ TEST_CASE("MIDI editor: Alt+wheel zooms the rows around the pointer's pitch") {
     f.wheel({vel.x + 200, vel.y + 20}, 2, alt);
     CHECK(s.rowHeight > 12);
     s.rowHeight = 12;
-    f.wheel(at, 2, 0);
+    f.wheel(at, 2, ui::kCtrl);
     CHECK(s.rowHeight == near(12));
     CHECK(s.pixelsPerBeat > ppb);
     const double top = s.topPitch;
-    f.wheel(at, 1, ui::kCtrl);
+    f.wheel(at, -1, 0);
     CHECK(s.rowHeight == near(12));
-    CHECK(s.topPitch == near(top + 3));
+    CHECK(s.topPitch == near(top - 3));
     f.snapshot("midi-editor-row-zoom.png");
 }
 
@@ -753,9 +754,79 @@ TEST_CASE("MIDI editor: the wheel follows the mouse map") {
     f.editor->setMouseMap(nullptr);
     s.rowHeight = 12;
     const double zoomed = s.pixelsPerBeat;
-    f.wheel({b.x + 200, b.y + 90}, 1, 0);  // the defaults again: plain zooms time
-    CHECK(s.pixelsPerBeat > zoomed);
+    const double top = s.topPitch;
+    f.wheel({b.x + 200, b.y + 90}, -1, 0);  // the defaults again: plain scrolls pitch
+    CHECK(s.topPitch == near(top - 3));
+    CHECK(s.pixelsPerBeat == near(zoomed));
     CHECK(s.rowHeight == near(12));
+}
+
+TEST_CASE("MIDI editor: the plain wheel scrolls the pitches over the roll and keys") {
+    Fixture f;
+    if (!f.ok) {
+        MESSAGE("skipped: no offscreen GL");
+        return;
+    }
+    REQUIRE(f.editor->open(f.item));
+    f.frame();
+    auto& s = f.editor->state();
+    const ui::Rect b = f.editor->roll()->bounds();
+    const ui::Point at{b.x + 200, b.y + 90};
+    s.topPitch = 84;
+    const double beat = s.scrollBeat, ppb = s.pixelsPerBeat;
+    const float rows = s.rowHeight;
+
+    // Three keys a notch, up showing higher notes; fractional (trackpad)
+    // deltas scroll in proportion. Time and row height stay put.
+    f.wheel(at, 1, 0);
+    CHECK(s.topPitch == near(87));
+    f.wheel(at, -2, 0);
+    CHECK(s.topPitch == near(81));
+    f.wheel(at, 0.5f, 0);
+    CHECK(s.topPitch == near(82.5));
+    CHECK(s.scrollBeat == near(beat));
+    CHECK(s.pixelsPerBeat == near(ppb));
+    CHECK(s.rowHeight == near(rows));
+
+    // Clamped to the roll's range both ways.
+    f.wheel(at, 100, 0);
+    CHECK(s.topPitch == near(127));
+    f.wheel(at, -100, 0);
+    CHECK(s.topPitch == near(12));
+    s.topPitch = 60;
+
+    // A sideways wheel (a trackpad's horizontal swipe) scrolls in time only.
+    f.wheel(at, 0, 0, -1);
+    CHECK(s.scrollBeat > beat);
+    CHECK(s.topPitch == near(60));
+    s.scrollBeat = beat;
+
+    // Over the keys too: they share the roll's pitch axis.
+    const ui::Rect keys = f.root->find("midi.keys")->bounds();
+    f.wheel({keys.x + 10, keys.y + 40}, 1, 0);
+    CHECK(s.topPitch == near(63));
+    f.wheel({keys.x + 10, keys.y + 40}, -1, 0);
+    CHECK(s.topPitch == near(60));
+
+    // Not over the velocity lane, which has no pitches.
+    const ui::Rect vel = f.root->find("midi.velocity")->bounds();
+    f.wheel({vel.x + 200, vel.y + 20}, 1, 0);
+    CHECK(s.topPitch == near(60));
+    CHECK(s.pixelsPerBeat == near(ppb));
+
+    // The modifiers keep their gestures: Shift scrolls time, Ctrl (Cmd on
+    // macOS) zooms time around the pointer, Alt zooms the rows.
+    f.wheel(at, -1, ui::kShift);
+    CHECK(s.scrollBeat > beat);
+    CHECK(s.topPitch == near(60));
+    const double under = beat + static_cast<double>(at.x - b.x) / ppb;
+    s.scrollBeat = beat;
+    f.wheel(at, 2, ui::kCtrl);
+    CHECK(s.pixelsPerBeat > ppb);
+    CHECK(s.scrollBeat + static_cast<double>(at.x - b.x) / s.pixelsPerBeat == near(under));
+    CHECK(s.topPitch == near(60));
+    f.wheel(at, 2, ui::kAlt);
+    CHECK(s.rowHeight > rows);
 }
 
 TEST_CASE("MIDI editor: an empty roll can marquee without a note anchor") {
