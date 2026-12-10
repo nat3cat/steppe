@@ -384,7 +384,10 @@ against its recording.
 6. **Shared voices.** A piece's layers keep their own bodies. Modes of
    different layers within 0.15 % (1 Hz at least) of each other are given
    the loudest one's frequency, so a stroke of one adds to the other's
-   voice instead of beating against it.
+   voice instead of beating against it. Step 9's lines never move a mode:
+   a line takes the frequency of a body mode within that distance, and
+   lines left over pool among themselves, so a layer with `sheetMix` 1
+   comes out the same whatever lines the short strokes have.
 7. **The pedal.** The hi-hat's step tables are each step's hard stroke's
    rings as step 3 measured them (before step 9 touches a short stroke's),
    made to rise from closed to open (the nearest rising list, in the
@@ -438,10 +441,55 @@ against its recording.
    once where the recording holds level for 15 ms, and a chick, whose
    plates take 10 to 20 ms to meet, started at full level (11.7 dB RMS from
    its recording over the windows; 4.8 now).
+   - *Onsets.* For each group of bands (low, mid, high), how long its
+     power takes to come within 6 dB of its loudest in the first 80 ms
+     (Hann windows of 1024, 256 and 128 frames, 8 apart, a tenth of a
+     window allowed for). A stick is there in 0 to 4 ms; the chick's
+     groups take 7 to 15 ms. Nothing else tells the two apart, and no
+     articulation is named.
+   - *Lines.* Band noise has no pitch, and a struck hat has: the closed
+     hat's spectrum over its first 100 ms holds two to three dozen lines
+     up to 16 kHz, the same ones take after take (4.93, 5.95, 10.1,
+     11.8 kHz…), and a fit without them sounds like paper (its
+     twelfth-octave ripple from 2.5 to 16 kHz was 1.0 to 1.2 dB against
+     the recordings' 2.1 to 2.7). In every group whose onset is 6 ms or
+     less (`kLineOnsetMs`), the spectrum of the first half decay time (60
+     to 500 ms, from 1 ms after the onset, Hann) is searched from 150 Hz
+     to 16 kHz (`kLineLowest`, `kLineHighest`) for peaks standing 9 dB
+     (`kLineStands`) over the median within 5 % (80 Hz at least),
+     strongest first, none within 0.5 % (2.5 bins at least) of a mode or
+     line already taken, until the body holds 48. Of each:
+       - its *ring*, from the same span moved later by 0, ¼, ½, 1, 2 and 4
+         of its length: a line through the log level of the spans it still
+         stands over its surroundings in (within 30 dB of the first), never
+         longer than what the later spans' whole power allows, 15 ms to
+         0.35 s (times decay time / 210 ms where that is over 1). Shorter
+         windows cannot be used: they do not part lines 20 to 150 Hz
+         apart, and a ring read off two of them came out half as long;
+       - its *rise*, 1.5 to 30 ms on a grid of eight (no shorter than 1.45
+         of its group's onset, the longest stretched like the ring): the
+         one for which a unit line gives the ratio the recording has
+         between the line under the Hann span and under a window falling
+         from the onset. The lines are not there at the stick; run back to
+         the stroke as plain decays they came out 5 to 14 dB too loud and
+         whistled over the attack;
+       - its *level*, what the Hann span holds of it (five bins, less the
+         median about it) for a unit line of that ring and rise, times
+         √(1 − `sheetMix`); its two channels and the right one's lead as
+         for a mode.
+     Step 2's cap and step 3 are then made again with the lines in the
+     body, the cap counting the first windows too, so the bands give up
+     what the lines hold. The pedal law (step 7) keeps the rings of the
+     first pass, so it is what it was. 9 dB is where the count stops
+     following the takes: at 10 the soft closed hat keeps 17 lines of the
+     29 peaks its recording shows, at 8 the hard one takes on peaks its
+     second take does not have.
    - Each band's power under Hann windows as short as its width allows
      (three bins in the band: 128 frames above 6 kHz, 2048 below 700 Hz),
-     an eighth of a window apart, less the body's as in step 3, over 2.2
-     decay times (0.3 to 1.6 s).
+     an eighth of a window apart, over 2.2 decay times (0.3 to 1.6 s). The
+     body's modes and lines, played as the engine plays them and measured
+     under the same windows, stand beside the noise: the two together are
+     set against the recording.
    - Against it, the band's envelope as the engine makes it: tick by tick
      (16 frames), amounts arriving through their swells in power, the
      reservoir as the engine steps it, then under the same windows. The
@@ -453,7 +501,11 @@ against its recording.
      each band at its best attack decay (1.5 to 28 ms) and ring (0.5 to 2
      times step 3's), the louder bands counting more; a swell is taken only
      where it buys more than its length costs (a quarter of the difference
-     for 40 ms). They are the layer's `setBloom` lines.
+     for 40 ms), and an attack's swell is no longer than three times its
+     group's onset (`kSwellPerOnset`): without that a hard closed hat's
+     high bands were given 16 ms to arrive, where the stick is there in
+     0.1 ms, and the chick's 22 and 30 ms are untouched. They are the
+     layer's `setBloom` lines.
    - *Bands.* Under those swells each band's attack (amount and decay) and
      body (level and rings) again. In the measure the stroke is noise
      (1 − `sheetMix`) the fit is free with what only the sheet can tell
@@ -492,13 +544,13 @@ the prototype rings every stroke through its sheet; steps 8 and 9 are for
 the strokes too short for one, and leave every other stroke's numbers as
 the prototype's.
 
-The report on standard error gives, per layer, its modes and the RMS
+The report on standard error gives, per layer, its modes and lines and the RMS
 difference between the engine's dry render and the recording over the
 fit's own windows and bands (those within 45 dB of the loudest), with the
 mean difference in three ranges; then its decay time and `sheetMix`, and
 for a layer under 1 the RMS difference in time (step 9's own measure), how
 far the recording's loudest tick stands over the fit's, its click, its
-swells (attack/body for each group) and its `common`. `--renders <dir>`
+swells (attack/body for each group), its groups' onsets and its `common`. `--renders <dir>`
 writes each layer's
 render and aligned recording (`<name>_fit.wav`, `<name>_ref.wav`);
 `--verbose 1` adds every fitted number (`BAND` and `MODE` lines).

@@ -226,8 +226,18 @@ A piece is built from up to five elements driven by its strokes:
   layers or two pedal steps has a `sheetMix` between theirs and nothing
   switches; a stroke with `sheetMix` 1 is computed exactly as without any
   of this, and one with 0 never starts its sheet or its bridge (no IFFT
-  work). On this kit the closed hat and the chick are 0, the hat's first
-  four half-open steps 0.05 to 0.73, and every other cymbal stroke 1;
+  work). A band stays awake until the swells of a stroke that brought it
+  grain are through, however little their first ticks hold. On this kit
+  the closed hat and the chick are 0, the hat's first four half-open steps
+  0.05 to 0.73, and every other cymbal stroke 1.
+
+  Noise alone has no pitch, and a struck closed hat has: two or three
+  dozen damped partials from a few hundred Hz to 16 kHz, each ringing 15
+  to 60 ms. A layer with `sheetMix` under 1 therefore carries those
+  **lines** in its body, after the body's own modes and by the same
+  means (§6 step 4), at the share (1 − `sheetMix`, in power) of what the
+  recording holds of them, and its bands hold only what is left. A layer
+  with `sheetMix` 1 has none, and plays as it did;
 - up to 22 **bands** of noise on drums and the cowbell, each a two-pole
   resonator over white noise with fast and slow envelopes, for drum heads
   and snare wires;
@@ -726,14 +736,44 @@ repository.
      No articulation is named: another kit's strokes fall where their
      decay times put them. The default Half Open (45 %: 0.4 of step 3 and
      0.6 of step 4) plays 0.51 (soft) to 0.64 (hard) through its sheet.
-  4. *In time.* A layer with `sheetMix` under 1 is measured again where it
-     is heard: each band's power under Hann windows as short as its width
+  4. *Lines and time.* A layer with `sheetMix` under 1 is measured again
+     where it is heard. First its lines. Each group of bands (low, mid,
+     high) has an onset time: how long its power (Hann windows of 1024,
+     256 and 128 frames, 8 apart) takes to come within 6 dB of its loudest
+     in the first 80 ms. A group that takes more than 6 ms was not struck
+     (plates meeting, a pedal) and gets no lines. In the others, the
+     spectrum of the stroke's first half decay time (60 to 500 ms, from
+     1 ms after the onset, under a Hann window) is searched from 150 Hz to
+     16 kHz for peaks standing 9 dB over the median within 5 % (80 Hz at
+     least) of them, strongest first, none within 0.5 % of a mode or line
+     already there, until the body is full (48). A line's ring is a line
+     through its level in that span moved later by 0, ¼, ½, 1, 2 and 4 of
+     its length (the spans it stands over its surroundings in, within
+     30 dB of the first), never longer than what the later spans hold
+     allows, 15 ms to 0.35 s (longer in proportion for a decay time over
+     210 ms). Its rise (1.5 to 30 ms, no shorter than 1.45 of its group's
+     onset time) is the one that gives the ratio the recording has
+     between the line under the Hann window and under one falling from
+     the onset: these partials are not there at the stick, they come up
+     over 10 to 30 ms. Its level is what the Hann span holds of it, times
+     √(1 − `sheetMix`). Steps 1 and 2 are then made again with the lines
+     in the body (so the bands give up the lines' power, and no band's
+     modes pass 0.72 of it, counted in the first windows as well); the
+     hi-hat's pedal law keeps the rings of the first pass, and modes of
+     `sheetMix` 1 layers pool as if no lines existed. On this kit: 28 and
+     15 lines on the closed hat (soft, hard: 197 Hz to 15.6 kHz), 24 to
+     37 on the first four half-open steps (1.3 to 15.6 kHz), none on the
+     chick (onsets 7 to 15 ms).
+
+     Then its noise in time: each band's power under Hann windows as short as its width
      allows (128 frames above 6 kHz to 2048 below 700 Hz, an eighth of a
      window apart, over 2.2 decay times), against the engine's own envelope
-     for the band, tick by tick, under the same windows; the difference in
-     dB, the earlier frames the more, down to 50 dB under the band's
+     for the band, tick by tick, under the same windows, beside the
+     body's modes and lines as they play; the difference in dB, the earlier frames the more, down to 50 dB under the band's
      loudest. Fitted: each group's two swells (0 to 40 ms, taken only where
-     worth their length), each band's attack (amount, 1.5 to 28 ms decay)
+     worth their length, and the attack's no longer than three times the
+     group's onset time, so a stick's attack is there at once and a
+     chick's still swells over 22 to 30 ms), each band's attack (amount, 1.5 to 28 ms decay)
      and body (level, and rings 0.5 to 2 times those of step 2); and in the
      measure the stroke is noise, the partials' amount against the
      continuum's (±24 dB at `sheetMix` 0), the continuum's ring against the

@@ -21,7 +21,8 @@ WASAPI/ASIO/WinMM, Win32).
   including a procedural Weyl-sheet (overlap-add IFFT) and turbulent spectral
   continuum cymbal engine across all ten cymbals (hi-hat through accent bell);
   strokes too short for the sheet (closed hat, chick, the first half-open
-  steps) play as band noise in time by a decay-time rule (`sheetMix`).
+  steps) play as band noise in time by a decay-time rule (`sheetMix`), with
+  their struck partials as damped lines in the stroke's body.
   Drumlin tests pass in `dev`, `rtsan`, and `gcc` (with `sheet-check` and
   `cuts` green across 44.1–192 kHz); full 6-preset local CI and native
   macOS/Windows CI are pending listening sign-off.
