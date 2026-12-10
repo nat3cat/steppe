@@ -285,3 +285,18 @@ if(off GREATER -150 OR away GREATER -150 OR room LESS -90 OR NOT room LESS kick)
 endif()
 message(STATUS "the kick: ${kick} dBFS; off at its level's minimum; on Out 1 the main output is silent dry "
                "and has its room (${room} dBFS) in the studio")
+
+# MIDI map: remapping moves articulations to any MIDI key (0..127), -1 disables
+# them, and moving Floor Tom away from 41 also frees its GM compatibility alias
+# on key 43.
+set(remap "{\"space\":\"dry\",\"map_kick\":60,\"map_snare\":-1,\"map_tom_floor\":72}")
+foreach(key 36 38 41 43 60 72)
+    stroke(${key} 0.8 notes)
+    played("${remap}" "${notes}" 2 peak_${key} release)
+endforeach()
+if(peak_36 GREATER -150 OR peak_38 GREATER -150 OR peak_41 GREATER -150 OR peak_43 GREATER -150 OR
+   peak_60 LESS -45 OR peak_60 GREATER -3 OR peak_72 LESS -45 OR peak_72 GREATER -3)
+    message(FATAL_ERROR "MIDI remap peaks: 36=${peak_36}, 38=${peak_38}, 41=${peak_41}, 43=${peak_43}, "
+                        "60=${peak_60}, 72=${peak_72} dBFS (want 36/38/41/43 silent and 60/72 in -45..-3)")
+endif()
+message(STATUS "MIDI remap: kick->60 (${peak_60} dBFS), floor tom->72 (${peak_72} dBFS); 36, 38, 41, 43 silent")

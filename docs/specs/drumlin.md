@@ -28,11 +28,14 @@ Creative Commons licensed stereo overhead recording library of such a kit
 
 ## 1. Parameters
 
-Sixty-one parameters in ten groups. Every `*_tune` is in semitones, −12 to
+Ninety-six parameters in eleven groups: sixty-one sound, space and bus
+controls in ten groups, plus thirty-five non-automatable MIDI-map note
+assignments in `MIDI Map` (§3). Every `*_tune` is in semitones, −12 to
 +12, 0 by default. Every `*_decay` is 25 to 200 %, 100 % the fitted ring.
 Every `*_level` is −60 to +12 dB, 0 dB by default, smoothed over 20 ms and
 off at its minimum. Every `*_output` chooses `main` (the default) or `out1`
-to `out8`.
+to `out8`. Every `map_*` is an integer MIDI note number, −1 (`Off`,
+unmapped) to 127, defaulting to the GM and extended keys in §3.
 
 | Group | Key | Name | Range | Default | Notes |
 |---|---|---|---|---|---|
@@ -411,51 +414,61 @@ sized in `prepare`. The only randomness is hashes of a fixed seed, the
 piece and its stroke count, and stroke-time state never depends on where a
 block splits, so renders are deterministic and block-size invariant.
 
-## 3. MIDI keys and chokes
+## 3. MIDI keys, remappable map and chokes
 
-The kit plays General MIDI's drum keys where GM has the piece, so a drum
-part written for any GM kit plays as written; the further articulations and
-the hands are on keys 21 to 34, below GM's range. Velocity 1 to 127; key 58
-and every key not listed are silent.
+By default the kit plays General MIDI's drum keys where GM has the piece, so
+a drum part written for any GM kit plays as written; the further articulations
+and the hands are on keys 21 to 34, below GM's range. Every articulation has
+a non-automatable integer parameter in the `MIDI Map` group (`map_*`, range
+−1 to 127, with −1 = `Off` / unmapped), so any piece can be placed on any
+MIDI note or disabled.
 
-| Key | GM name | Plays |
-|---:|---|---|
-| 21 | | A hand on both rides (a choke; no sound of its own but the grab) |
-| 22 | | A hand on the three crashes, the splash and the accent bell |
-| 23 | | A hand on both chinas |
-| 24 | | Hi-hat foot splash (the pedal opens) |
-| 25 | | Snare 1 ghost note |
-| 26 | | Hi-hat half open (the pedal goes to Half Open and follows it) |
-| 27 | | Snare 1, wires off |
-| 28 | | Snare 2 ghost note |
-| 29 | | Snare 2, wires off |
-| 30 | | Dark ride, bell |
-| 31 | | Dark ride, crashed on the edge |
-| 32 | | Crash 3 |
-| 33 | | China 2 |
-| 34 | | Accent bell |
-| 35 | Acoustic bass drum | Kick, round beater |
-| 36 | Bass drum 1 | Kick, hard beater |
-| 37 | Side stick | Snare 1 cross-stick |
-| 38 | Acoustic snare | Snare 1 |
-| 39 | Hand clap | Snare 1, wires off |
-| 40 | Electric snare | Snare 2 |
-| 41, 43 | Low and high floor tom | Floor tom |
-| 42 | Closed hi-hat | Hi-hat closed (the pedal closes) |
-| 44 | Pedal hi-hat | Hi-hat foot chick (the pedal closes) |
-| 45 | Low tom | Low tom |
-| 46 | Open hi-hat | Hi-hat open (the pedal opens) |
-| 47, 48 | Low-mid and hi-mid tom | Mid tom |
-| 49 | Crash cymbal 1 | Crash 1 |
-| 50 | High tom | High tom |
-| 51 | Ride cymbal 1 | Bright ride, bow |
-| 52 | Chinese cymbal | China 1 |
-| 53 | Ride bell | Bright ride, bell |
-| 54 | Tambourine | A light tip on the hi-hat, wherever its pedal is |
-| 55 | Splash cymbal | Splash |
-| 56 | Cowbell | Cowbell |
-| 57 | Crash cymbal 2 | Crash 2 |
-| 59 | Ride cymbal 2 | Dark ride, bow |
+Drumlin exposes its live mapping through CLAP's `CLAP_EXT_NOTE_NAME`
+extension (`plugins/drumlin/Layer.cpp`), and Steppe surfaces it to agents as
+`note_names` in `fx.describe` and `plugin.describe` (key, C4=60 note name,
+and articulation name, reflecting any current remapping). Explicit `map_*`
+entries take precedence; while `map_snare_off`, `map_tom_floor` or
+`map_tom_mid` remain at their defaults (27, 41, 47) and no other articulation
+claims keys 39, 43 or 48, those three keys remain active as GM compatibility
+aliases. Velocity 1 to 127; key 58 and every unmapped key are silent.
+
+| Default | Param key | GM name | Plays |
+|---:|---|---|---|
+| 21 | `map_choke_ride` | | A hand on both rides (a choke; no sound of its own but the grab) |
+| 22 | `map_choke_crash` | | A hand on the three crashes, the splash and the accent bell |
+| 23 | `map_choke_china` | | A hand on both chinas |
+| 24 | `map_hat_splash` | | Hi-hat foot splash (the pedal opens) |
+| 25 | `map_snare_ghost` | | Snare 1 ghost note |
+| 26 | `map_hat_half` | | Hi-hat half open (the pedal goes to Half Open and follows it) |
+| 27 (39) | `map_snare_off` | Hand clap (39) | Snare 1, wires off |
+| 28 | `map_snare2_ghost` | | Snare 2 ghost note |
+| 29 | `map_snare2_off` | | Snare 2, wires off |
+| 30 | `map_ride2_bell` | | Dark ride, bell |
+| 31 | `map_ride2_edge` | | Dark ride, crashed on the edge |
+| 32 | `map_crash3` | | Crash 3 |
+| 33 | `map_china2` | | China 2 |
+| 34 | `map_bell` | | Accent bell |
+| 35 | `map_kick_round` | Acoustic bass drum | Kick, round beater |
+| 36 | `map_kick` | Bass drum 1 | Kick, hard beater |
+| 37 | `map_snare_stick` | Side stick | Snare 1 cross-stick |
+| 38 | `map_snare` | Acoustic snare | Snare 1 |
+| 40 | `map_snare2` | Electric snare | Snare 2 |
+| 41 (43) | `map_tom_floor` | Low/high floor tom | Floor tom |
+| 42 | `map_hat_closed` | Closed hi-hat | Hi-hat closed (the pedal closes) |
+| 44 | `map_hat_chick` | Pedal hi-hat | Hi-hat foot chick (the pedal closes) |
+| 45 | `map_tom_low` | Low tom | Low tom |
+| 46 | `map_hat_open` | Open hi-hat | Hi-hat open (the pedal opens) |
+| 47 (48) | `map_tom_mid` | Low-mid/hi-mid tom | Mid tom |
+| 49 | `map_crash1` | Crash cymbal 1 | Crash 1 |
+| 50 | `map_tom_high` | High tom | High tom |
+| 51 | `map_ride` | Ride cymbal 1 | Bright ride, bow |
+| 52 | `map_china1` | Chinese cymbal | China 1 |
+| 53 | `map_ride_bell` | Ride bell | Bright ride, bell |
+| 54 | `map_hat_tip` | Tambourine | A light tip on the hi-hat, wherever its pedal is |
+| 55 | `map_splash` | Splash cymbal | Splash |
+| 56 | `map_cowbell` | Cowbell | Cowbell |
+| 57 | `map_crash2` | Crash cymbal 2 | Crash 2 |
+| 59 | `map_ride2` | Ride cymbal 2 | Dark ride, bow |
 
 - **Keys 39 and 54** have no clap and no tambourine to play in an acoustic
   kit. They carry the nearest things a drummer would play in their place in
@@ -534,11 +547,20 @@ there is no right-click. Pieces glow and ripple with `energy`; the snares'
 wires are drawn rattling with `wires1` and `wires2`; the hi-hat's pedal
 stands at Half Open at rest and at `hatOpen` while it rings.
 
-**Console** (y 476–720, charcoal slate). Left (x 20–610): seven tabs at
-y 486, `KICK`, `SNARE`, `TOMS`, `HI-HAT`, `RIDE`, `CRASH`, `PERC`, each
-with a lamp that follows its pieces, and under them the chosen group's
-controls in emerald: a row of large knobs (radius 21, y 598), or for the
-snares' ten two rows of five (radius 14, y 556 and 648). An output is a
+**Console** (y 476–720, charcoal slate). Left (x 20–610): eight tabs at
+y 486 — `KICK`, `SNARE`, `TOMS`, `HI-HAT`, `RIDE`, `CRASH`, `PERC` (each
+with a lamp that follows its pieces) and `MAP`. Under the seven piece tabs
+are that group's controls in emerald: a row of large knobs (radius 21,
+y 598), or for the snares' ten two rows of five (radius 14, y 556 and 648).
+Under `MAP` is a 4×9 grid of all thirty-five articulations with their live
+note names and MIDI numbers (emerald when remapped, amber border with
+`SHARED NOTE` in the readout when two articulations share a note, dim `OFF`
+when unmapped) plus a `RESET GM` button in the bottom-right slot: click to
+audition, drag vertically or scroll to change the note (Shift steps finely
+on drag or by octaves on wheel), and double-click to reset one entry.
+Hovering or playing a piece on the stage also shows its current mapped note
+in the header readout, and clicking a piece sends its currently mapped key.
+An output is a
 name between two arrows: a click on its left or right half steps it, as do
 a drag (14 units a step) and the wheel. Right, always there, with amber
 knobs of radius 14: `KIT` (x 630–772: Humanize, Dynamics, Stick,
@@ -702,6 +724,13 @@ targets, see `docs/specs/fitting.md`.
   than Dry, and the hall is less correlated than Dry; Width 0 % is mono
   (correlation ≥ 0.99) and 100 % is not (< 0.98); Kick Level at its
   minimum is silent; with Sympathetic at 0 %, the kick on `out1` leaves
-  the main output silent in Dry and with its room alone in the studio.
+  the main output silent in Dry and with its room alone in the studio;
+  remapping `map_kick`, `map_snare` and `map_tom_floor` moves playback to
+  the new keys, silences disabled keys (`-1`) and frees Floor Tom's GM
+  alias (43).
+- Host and agent integration: `clap-host.tests` verifies `CLAP_EXT_NOTE_NAME`
+  both in-process and over the bridge; `engine.tests` and `sandbox.tests`
+  verify live `note_names` in `fx.describe` and `plugin.describe` before
+  and after `fx.patch.merge` / `patch.merge`.
 - The checks every stock plugin has: catalog, smoke, reset, reset-stepped,
   blocks, state, semantic, unload, validator.

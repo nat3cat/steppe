@@ -22,10 +22,14 @@ WASAPI/ASIO/WinMM, Win32).
   continuum cymbal engine across all ten cymbals (hi-hat through accent bell);
   strokes too short for the sheet (closed hat, chick, the first half-open
   steps) play as band noise in time by a decay-time rule (`sheetMix`), with
-  their struck partials as damped lines in the stroke's body.
-  Drumlin tests pass in `dev`, `rtsan`, and `gcc` (with `sheet-check` and
-  `cuts` green across 44.1–192 kHz); full 6-preset local CI and native
-  macOS/Windows CI are pending listening sign-off.
+  their struck partials as damped lines in the stroke's body; a remappable
+  35-articulation MIDI map (`map_*` parameters and `MAP` editor tab) exposed
+  via `CLAP_EXT_NOTE_NAME` and surfaced as live `note_names` in `fx.describe`
+  and `plugin.describe` (in-process and bridged).
+  Drumlin, `clap-host`, engine and sandbox checks pass locally in `dev`,
+  `rtsan`, and `gcc` (with `sheet-check` and `cuts` green across
+  44.1–192 kHz); full 6-preset local CI and native macOS/Windows CI remain
+  due before merge.
 - Distribution packages (`package.yml`, ADR-0048/0049) build and smoke-test
   relocatable Linux tarballs (hidden static C++ runtime), macOS arm64 DMG/zip
   (ad-hoc signed), and Windows per-user NSIS/zip. Packages are unsigned.

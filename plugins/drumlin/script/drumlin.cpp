@@ -117,6 +117,7 @@ constexpr int kLayers = 4;      // dynamic layers of an articulation
 constexpr int kRecipes = 35;    // articulations
 constexpr int kSteps = 9;       // the hi-hat's measured positions, closed to open
 constexpr int kHits = 32;       // strokes delivering at once
+constexpr int kArts = 35;       // remappable MIDI articulations and chokes
 constexpr int kMaxTick = 64;    // frames between control updates at 192 kHz
 constexpr int kDrums = 7;       // the pieces with heads: they drive each other
 constexpr int kFamilies = 7;
@@ -412,6 +413,44 @@ struct Kit {
     double roomFloor = 0.0;   // Hz: what its early reflections carry is above this (0: all)
 };
 
+// Remappable MIDI articulation indices (0..33 match the editor's stage
+// articulations; 34 is the hi-hat light tip).
+constexpr int aKickHard = 0;
+constexpr int aKickRound = 1;
+constexpr int aSnare1 = 2;
+constexpr int aSnare1Ghost = 3;
+constexpr int aSnare1Stick = 4;
+constexpr int aSnare1Off = 5;
+constexpr int aSnare2 = 6;
+constexpr int aSnare2Ghost = 7;
+constexpr int aSnare2Off = 8;
+constexpr int aTomFloor = 9;
+constexpr int aTomLow = 10;
+constexpr int aTomMid = 11;
+constexpr int aTomHigh = 12;
+constexpr int aHatClosed = 13;
+constexpr int aHatHalf = 14;
+constexpr int aHatOpen = 15;
+constexpr int aHatChick = 16;
+constexpr int aHatSplash = 17;
+constexpr int aRide1 = 18;
+constexpr int aRide1Bell = 19;
+constexpr int aRide2 = 20;
+constexpr int aRide2Bell = 21;
+constexpr int aRide2Edge = 22;
+constexpr int aCrash1 = 23;
+constexpr int aCrash2 = 24;
+constexpr int aCrash3 = 25;
+constexpr int aChina1 = 26;
+constexpr int aChina2 = 27;
+constexpr int aSplash = 28;
+constexpr int aBell = 29;
+constexpr int aCowbell = 30;
+constexpr int aChokeRide = 31;
+constexpr int aChokeCrash = 32;
+constexpr int aChokeChina = 33;
+constexpr int aHatTip = 34;
+
 // The settings the audio code reads, in the units it uses.
 struct Controls {
     double kickTune = 0.0;
@@ -451,6 +490,10 @@ struct Controls {
     double dynamics = 1.0;
     double stick = 0.5;
     double sympathetic = 1.0;
+    // MIDI key (0..127, or -1 off) for each articulation aKickHard..aHatTip.
+    Array<int, kArts> noteMap = {36, 35, 38, 25, 37, 27, 40, 28, 29, 41, 45, 47,
+                                 50, 42, 26, 46, 44, 24, 51, 53, 59, 30, 31, 49,
+                                 57, 32, 52, 33, 55, 34, 56, 21, 22, 23, 54};
 };
 
 // Which family a piece varies as (kick, snare, tom, hat, ride, crash, perc),
@@ -6748,138 +6791,151 @@ bool stroke(Engine& e, const Kit& k, const Controls& c, int slot, int recipe, do
     return true;
 }
 
+// Resolves an incoming MIDI key (0..127) to its mapped articulation, or -1.
+// Explicit noteMap entries take precedence; when unclaimed and the primary
+// articulation is still at its GM default, keys 39 (GM clap), 43 (high floor
+// tom) and 48 (hi-mid tom) act as GM compatibility aliases.
+int artForKey(const Controls& c, int key) {
+    if (key < 0 || key > 127) return -1;
+    for (int a = 0; a < kArts; ++a)
+        if (c.noteMap[a] == key) return a;
+    if (key == 39 && c.noteMap[aSnare1Off] == 27) return aSnare1Off;
+    if (key == 43 && c.noteMap[aTomFloor] == 41) return aTomFloor;
+    if (key == 48 && c.noteMap[aTomMid] == 47) return aTomMid;
+    return -1;
+}
+
 // A note: hit `slot` becomes its stroke. False when the key makes none (a
 // choke, or a key the kit does not have).
 bool strike(Engine& e, const Kit& k, const Controls& c, int slot, int key, double velocity) {
     e.hit[slot].active = false;
+    const int art = artForKey(c, key);
+    if (art < 0) return false;
     const double vel = clamp(velocity * 127.0, 1.0, 127.0);
     double tone = vel;  // the velocity its tone is played at
     double trim = 0.0;  // dB
     int recipe = -1;
     double hatAt = -1.0;  // a stick on the hi-hat at this openness
-    switch (key) {
-        case 21:
+    switch (art) {
+        case aChokeRide:
             grab(e, kRide1, velocity);
             grab(e, kRide2, velocity);
             return false;
-        case 22:
+        case aChokeCrash:
             grab(e, kCrash1, velocity);
             grab(e, kCrash2, velocity);
             grab(e, kCrash3, velocity);
             grab(e, kSplash, velocity);
             grab(e, kBell, velocity);
             return false;
-        case 23:
+        case aChokeChina:
             grab(e, kChina1, velocity);
             grab(e, kChina2, velocity);
             return false;
-        case 24:
+        case aHatSplash:
             recipe = rHatSplash;
             pedal(e, 1.0, false);
             break;
-        case 25:
+        case aSnare1Ghost:
             recipe = c.snareWires > 0.0 ? rSnare1 : rSnare1Off;
             tone = min(vel, k.recipe[recipe].layer[0].vel);
             break;
-        case 26:
+        case aHatHalf:
             pedal(e, c.hatHalf, true);
             hatAt = c.hatHalf;
             break;
-        case 27:
-        case 39:
+        case aSnare1Off:
             recipe = rSnare1Off;
             break;
-        case 28:
+        case aSnare2Ghost:
             recipe = c.snare2Wires > 0.0 ? rSnare2 : rSnare2Off;
             tone = min(vel, k.recipe[recipe].layer[0].vel);
             break;
-        case 29:
+        case aSnare2Off:
             recipe = rSnare2Off;
             break;
-        case 30:
+        case aRide2Bell:
             recipe = rRide2Bell;
             break;
-        case 31:
+        case aRide2Edge:
             recipe = rRide2Edge;
             break;
-        case 32:
+        case aCrash3:
             recipe = rCrash3;
             break;
-        case 33:
+        case aChina2:
             recipe = rChina2;
             break;
-        case 34:
+        case aBell:
             recipe = rBell;
             break;
-        case 35:
+        case aKickRound:
             recipe = rKickRound;
             break;
-        case 36:
+        case aKickHard:
             recipe = rKickHard;
             break;
-        case 37:
+        case aSnare1Stick:
             recipe = rSnare1Stick;
             break;
-        case 38:
+        case aSnare1:
             recipe = c.snareWires > 0.0 ? rSnare1 : rSnare1Off;
             break;
-        case 40:
+        case aSnare2:
             recipe = c.snare2Wires > 0.0 ? rSnare2 : rSnare2Off;
             break;
-        case 41:
-        case 43:
+        case aTomFloor:
             recipe = rTomFloor;
             break;
-        case 42:
+        case aHatClosed:
             pedal(e, 0.0, false);
             hatAt = 0.0;
             break;
-        case 44:
+        case aHatChick:
             recipe = rHatChick;
             pedal(e, 0.0, false);
             break;
-        case 45:
+        case aTomLow:
             recipe = rTomLow;
             break;
-        case 46:
+        case aHatOpen:
             pedal(e, 1.0, false);
             hatAt = 1.0;
             break;
-        case 47:
-        case 48:
+        case aTomMid:
             recipe = rTomMid;
             break;
-        case 49:
+        case aCrash1:
             recipe = rCrash1;
             break;
-        case 50:
+        case aTomHigh:
             recipe = rTomHigh;
             break;
-        case 51:
+        case aRide1:
             recipe = rRide1;
             break;
-        case 52:
+        case aChina1:
             recipe = rChina1;
             break;
-        case 53:
+        case aRide1Bell:
             recipe = rRide1Bell;
             break;
-        case 54:
+        case aHatTip:
             // A light tip on the hi-hat wherever its pedal is.
             hatAt = e.obj[kHat].open;
             trim = -6.0;
             tone = max(vel * 0.7, 1.0);
             break;
-        case 55:
+        case aSplash:
             recipe = rSplash;
             break;
-        case 56:
+        case aCowbell:
             recipe = rCowbell;
             break;
-        case 57:
+        case aCrash2:
             recipe = rCrash2;
             break;
-        case 59:
+        case aRide2:
             recipe = rRide2;
             break;
         default:
@@ -8348,7 +8404,8 @@ struct Drumlin : Instrument {
         .description =
             "Acoustic drum kit, synthesized without samples: a kick, two snares, four toms, a "
             "hi-hat with a pedal, two rides, three crashes, two chinas, a splash, an accent bell "
-            "and a cowbell on General MIDI's drum keys, in a room, with eight extra outputs.",
+            "and a cowbell on remappable General MIDI drum keys, in a room, with eight extra "
+            "outputs.",
         .features = {"drum-machine", "synthesizer"},
         .outputs = {"Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7", "Out 8"},
         .voices = kHits,
@@ -8611,6 +8668,235 @@ struct Drumlin : Instrument {
                        .role({"level"})
                        .help("The level out.");
 
+    // --- MIDI Map -----------------------------------------------------------------------
+    // Each articulation's MIDI note number (0..127; -1 = Off). Defaults follow
+    // General MIDI (35..59) plus extended articulations and chokes (21..34).
+
+    Param mapKick = integer("Kick Note", -1, 127, 36)
+                        .withKey("map_kick")
+                        .offAtMin()
+                        .notAutomatable()
+                        .in("MIDI Map")
+                        .help("MIDI note for Kick, hard beater (-1 = Off, default 36 / C2).");
+    Param mapKickRound = integer("Kick Round Note", -1, 127, 35)
+                             .withKey("map_kick_round")
+                             .offAtMin()
+                             .notAutomatable()
+                             .in("MIDI Map")
+                             .help("MIDI note for Kick, round beater (-1 = Off, default 35 / B1).");
+    Param mapSnare = integer("Snare 1 Note", -1, 127, 38)
+                         .withKey("map_snare")
+                         .offAtMin()
+                         .notAutomatable()
+                         .in("MIDI Map")
+                         .help("MIDI note for Snare 1 (-1 = Off, default 38 / D2).");
+    Param mapSnareGhost =
+        integer("Snare 1 Ghost Note", -1, 127, 25)
+            .withKey("map_snare_ghost")
+            .offAtMin()
+            .notAutomatable()
+            .in("MIDI Map")
+            .help("MIDI note for Snare 1 ghost note (-1 = Off, default 25 / C#1).");
+    Param mapSnareStick =
+        integer("Snare 1 Cross-Stick Note", -1, 127, 37)
+            .withKey("map_snare_stick")
+            .offAtMin()
+            .notAutomatable()
+            .in("MIDI Map")
+            .help("MIDI note for Snare 1 cross-stick (-1 = Off, default 37 / C#2).");
+    Param mapSnareOff =
+        integer("Snare 1 Wires Off Note", -1, 127, 27)
+            .withKey("map_snare_off")
+            .offAtMin()
+            .notAutomatable()
+            .in("MIDI Map")
+            .help("MIDI note for Snare 1 wires off (-1 = Off, default 27 / D#1; GM alias 39).");
+    Param mapSnare2 = integer("Snare 2 Note", -1, 127, 40)
+                          .withKey("map_snare2")
+                          .offAtMin()
+                          .notAutomatable()
+                          .in("MIDI Map")
+                          .help("MIDI note for Snare 2 (-1 = Off, default 40 / E2).");
+    Param mapSnare2Ghost =
+        integer("Snare 2 Ghost Note", -1, 127, 28)
+            .withKey("map_snare2_ghost")
+            .offAtMin()
+            .notAutomatable()
+            .in("MIDI Map")
+            .help("MIDI note for Snare 2 ghost note (-1 = Off, default 28 / E1).");
+    Param mapSnare2Off = integer("Snare 2 Wires Off Note", -1, 127, 29)
+                             .withKey("map_snare2_off")
+                             .offAtMin()
+                             .notAutomatable()
+                             .in("MIDI Map")
+                             .help("MIDI note for Snare 2 wires off (-1 = Off, default 29 / F1).");
+    Param mapTomFloor =
+        integer("Floor Tom Note", -1, 127, 41)
+            .withKey("map_tom_floor")
+            .offAtMin()
+            .notAutomatable()
+            .in("MIDI Map")
+            .help("MIDI note for Floor Tom (-1 = Off, default 41 / F2; GM alias 43).");
+    Param mapTomLow = integer("Low Tom Note", -1, 127, 45)
+                          .withKey("map_tom_low")
+                          .offAtMin()
+                          .notAutomatable()
+                          .in("MIDI Map")
+                          .help("MIDI note for Low Tom (-1 = Off, default 45 / A2).");
+    Param mapTomMid = integer("Mid Tom Note", -1, 127, 47)
+                          .withKey("map_tom_mid")
+                          .offAtMin()
+                          .notAutomatable()
+                          .in("MIDI Map")
+                          .help("MIDI note for Mid Tom (-1 = Off, default 47 / B2; GM alias 48).");
+    Param mapTomHigh = integer("High Tom Note", -1, 127, 50)
+                           .withKey("map_tom_high")
+                           .offAtMin()
+                           .notAutomatable()
+                           .in("MIDI Map")
+                           .help("MIDI note for High Tom (-1 = Off, default 50 / D3).");
+    Param mapHatClosed = integer("Hi-Hat Closed Note", -1, 127, 42)
+                             .withKey("map_hat_closed")
+                             .offAtMin()
+                             .notAutomatable()
+                             .in("MIDI Map")
+                             .help("MIDI note for Hi-Hat Closed (-1 = Off, default 42 / F#2).");
+    Param mapHatHalf =
+        integer("Hi-Hat Half Open Note", -1, 127, 26)
+            .withKey("map_hat_half")
+            .offAtMin()
+            .notAutomatable()
+            .in("MIDI Map")
+            .help(
+                "MIDI note for Hi-Hat Half Open, following hat_half_open (-1 = Off, default 26 "
+                "/ D1).");
+    Param mapHatOpen = integer("Hi-Hat Open Note", -1, 127, 46)
+                           .withKey("map_hat_open")
+                           .offAtMin()
+                           .notAutomatable()
+                           .in("MIDI Map")
+                           .help("MIDI note for Hi-Hat Open (-1 = Off, default 46 / A#2).");
+    Param mapHatChick = integer("Hi-Hat Chick Note", -1, 127, 44)
+                            .withKey("map_hat_chick")
+                            .offAtMin()
+                            .notAutomatable()
+                            .in("MIDI Map")
+                            .help("MIDI note for Hi-Hat Foot Chick (-1 = Off, default 44 / G#2).");
+    Param mapHatSplash = integer("Hi-Hat Foot Splash Note", -1, 127, 24)
+                             .withKey("map_hat_splash")
+                             .offAtMin()
+                             .notAutomatable()
+                             .in("MIDI Map")
+                             .help("MIDI note for Hi-Hat Foot Splash (-1 = Off, default 24 / C1).");
+    Param mapHatTip =
+        integer("Hi-Hat Tip Note", -1, 127, 54)
+            .withKey("map_hat_tip")
+            .offAtMin()
+            .notAutomatable()
+            .in("MIDI Map")
+            .help("MIDI note for Hi-Hat light tip at current pedal (-1 = Off, default 54 / F#3).");
+    Param mapRide = integer("Bright Ride Note", -1, 127, 51)
+                        .withKey("map_ride")
+                        .offAtMin()
+                        .notAutomatable()
+                        .in("MIDI Map")
+                        .help("MIDI note for Bright Ride bow (-1 = Off, default 51 / D#3).");
+    Param mapRideBell = integer("Bright Ride Bell Note", -1, 127, 53)
+                            .withKey("map_ride_bell")
+                            .offAtMin()
+                            .notAutomatable()
+                            .in("MIDI Map")
+                            .help("MIDI note for Bright Ride bell (-1 = Off, default 53 / F3).");
+    Param mapRide2 = integer("Dark Ride Note", -1, 127, 59)
+                         .withKey("map_ride2")
+                         .offAtMin()
+                         .notAutomatable()
+                         .in("MIDI Map")
+                         .help("MIDI note for Dark Ride bow (-1 = Off, default 59 / B3).");
+    Param mapRide2Bell = integer("Dark Ride Bell Note", -1, 127, 30)
+                             .withKey("map_ride2_bell")
+                             .offAtMin()
+                             .notAutomatable()
+                             .in("MIDI Map")
+                             .help("MIDI note for Dark Ride bell (-1 = Off, default 30 / F#1).");
+    Param mapRide2Edge = integer("Dark Ride Edge Note", -1, 127, 31)
+                             .withKey("map_ride2_edge")
+                             .offAtMin()
+                             .notAutomatable()
+                             .in("MIDI Map")
+                             .help(
+                                 "MIDI note for Dark Ride edge crash (-1 = Off, default 31 / "
+                                 "G1).");
+    Param mapCrash1 = integer("Crash 1 Note", -1, 127, 49)
+                          .withKey("map_crash1")
+                          .offAtMin()
+                          .notAutomatable()
+                          .in("MIDI Map")
+                          .help("MIDI note for Crash 1 (-1 = Off, default 49 / C#3).");
+    Param mapCrash2 = integer("Crash 2 Note", -1, 127, 57)
+                          .withKey("map_crash2")
+                          .offAtMin()
+                          .notAutomatable()
+                          .in("MIDI Map")
+                          .help("MIDI note for Crash 2 (-1 = Off, default 57 / A3).");
+    Param mapCrash3 = integer("Crash 3 Note", -1, 127, 32)
+                          .withKey("map_crash3")
+                          .offAtMin()
+                          .notAutomatable()
+                          .in("MIDI Map")
+                          .help("MIDI note for Crash 3 (-1 = Off, default 32 / G#1).");
+    Param mapChina1 = integer("China 1 Note", -1, 127, 52)
+                          .withKey("map_china1")
+                          .offAtMin()
+                          .notAutomatable()
+                          .in("MIDI Map")
+                          .help("MIDI note for China 1 (-1 = Off, default 52 / E3).");
+    Param mapChina2 = integer("China 2 Note", -1, 127, 33)
+                          .withKey("map_china2")
+                          .offAtMin()
+                          .notAutomatable()
+                          .in("MIDI Map")
+                          .help("MIDI note for China 2 (-1 = Off, default 33 / A1).");
+    Param mapSplash = integer("Splash Note", -1, 127, 55)
+                          .withKey("map_splash")
+                          .offAtMin()
+                          .notAutomatable()
+                          .in("MIDI Map")
+                          .help("MIDI note for Splash (-1 = Off, default 55 / G3).");
+    Param mapBell = integer("Accent Bell Note", -1, 127, 34)
+                        .withKey("map_bell")
+                        .offAtMin()
+                        .notAutomatable()
+                        .in("MIDI Map")
+                        .help("MIDI note for Accent Bell (-1 = Off, default 34 / A#1).");
+    Param mapCowbell = integer("Cowbell Note", -1, 127, 56)
+                           .withKey("map_cowbell")
+                           .offAtMin()
+                           .notAutomatable()
+                           .in("MIDI Map")
+                           .help("MIDI note for Cowbell (-1 = Off, default 56 / G#3).");
+    Param mapChokeRide = integer("Choke Rides Note", -1, 127, 21)
+                             .withKey("map_choke_ride")
+                             .offAtMin()
+                             .notAutomatable()
+                             .in("MIDI Map")
+                             .help("MIDI note to choke both rides (-1 = Off, default 21 / A0).");
+    Param mapChokeCrash =
+        integer("Choke Crashes Note", -1, 127, 22)
+            .withKey("map_choke_crash")
+            .offAtMin()
+            .notAutomatable()
+            .in("MIDI Map")
+            .help(
+                "MIDI note to choke crashes, splash and accent bell (-1 = Off, default 22 / "
+                "A#0).");
+    Param mapChokeChina = integer("Choke Chinas Note", -1, 127, 23)
+                              .withKey("map_choke_china")
+                              .offAtMin()
+                              .notAutomatable()
+                              .in("MIDI Map")
+                              .help("MIDI note to choke both chinas (-1 = Off, default 23 / B0).");
+
     // --- State --------------------------------------------------------------------------
 
     Kit kit;
@@ -8746,6 +9032,41 @@ struct Drumlin : Instrument {
         ctl.dynamics = dynamics;
         ctl.stick = stick;
         ctl.sympathetic = sympathetic;
+        ctl.noteMap[aKickHard] = clamp(roundToInt(mapKick), -1, 127);
+        ctl.noteMap[aKickRound] = clamp(roundToInt(mapKickRound), -1, 127);
+        ctl.noteMap[aSnare1] = clamp(roundToInt(mapSnare), -1, 127);
+        ctl.noteMap[aSnare1Ghost] = clamp(roundToInt(mapSnareGhost), -1, 127);
+        ctl.noteMap[aSnare1Stick] = clamp(roundToInt(mapSnareStick), -1, 127);
+        ctl.noteMap[aSnare1Off] = clamp(roundToInt(mapSnareOff), -1, 127);
+        ctl.noteMap[aSnare2] = clamp(roundToInt(mapSnare2), -1, 127);
+        ctl.noteMap[aSnare2Ghost] = clamp(roundToInt(mapSnare2Ghost), -1, 127);
+        ctl.noteMap[aSnare2Off] = clamp(roundToInt(mapSnare2Off), -1, 127);
+        ctl.noteMap[aTomFloor] = clamp(roundToInt(mapTomFloor), -1, 127);
+        ctl.noteMap[aTomLow] = clamp(roundToInt(mapTomLow), -1, 127);
+        ctl.noteMap[aTomMid] = clamp(roundToInt(mapTomMid), -1, 127);
+        ctl.noteMap[aTomHigh] = clamp(roundToInt(mapTomHigh), -1, 127);
+        ctl.noteMap[aHatClosed] = clamp(roundToInt(mapHatClosed), -1, 127);
+        ctl.noteMap[aHatHalf] = clamp(roundToInt(mapHatHalf), -1, 127);
+        ctl.noteMap[aHatOpen] = clamp(roundToInt(mapHatOpen), -1, 127);
+        ctl.noteMap[aHatChick] = clamp(roundToInt(mapHatChick), -1, 127);
+        ctl.noteMap[aHatSplash] = clamp(roundToInt(mapHatSplash), -1, 127);
+        ctl.noteMap[aRide1] = clamp(roundToInt(mapRide), -1, 127);
+        ctl.noteMap[aRide1Bell] = clamp(roundToInt(mapRideBell), -1, 127);
+        ctl.noteMap[aRide2] = clamp(roundToInt(mapRide2), -1, 127);
+        ctl.noteMap[aRide2Bell] = clamp(roundToInt(mapRide2Bell), -1, 127);
+        ctl.noteMap[aRide2Edge] = clamp(roundToInt(mapRide2Edge), -1, 127);
+        ctl.noteMap[aCrash1] = clamp(roundToInt(mapCrash1), -1, 127);
+        ctl.noteMap[aCrash2] = clamp(roundToInt(mapCrash2), -1, 127);
+        ctl.noteMap[aCrash3] = clamp(roundToInt(mapCrash3), -1, 127);
+        ctl.noteMap[aChina1] = clamp(roundToInt(mapChina1), -1, 127);
+        ctl.noteMap[aChina2] = clamp(roundToInt(mapChina2), -1, 127);
+        ctl.noteMap[aSplash] = clamp(roundToInt(mapSplash), -1, 127);
+        ctl.noteMap[aBell] = clamp(roundToInt(mapBell), -1, 127);
+        ctl.noteMap[aCowbell] = clamp(roundToInt(mapCowbell), -1, 127);
+        ctl.noteMap[aChokeRide] = clamp(roundToInt(mapChokeRide), -1, 127);
+        ctl.noteMap[aChokeCrash] = clamp(roundToInt(mapChokeCrash), -1, 127);
+        ctl.noteMap[aChokeChina] = clamp(roundToInt(mapChokeChina), -1, 127);
+        ctl.noteMap[aHatTip] = clamp(roundToInt(mapHatTip), -1, 127);
     }
 
     void readOutputs() {
@@ -8816,7 +9137,7 @@ struct Drumlin : Instrument {
     // --- Notes --------------------------------------------------------------------------
 
     void startVoice(int v) {
-        if (voiceKey(v) == 26) ctl.hatHalf = hatHalfOpen.routed(0);
+        if (artForKey(ctl, voiceKey(v)) == aHatHalf) ctl.hatHalf = hatHalfOpen.routed(0);
         strike(eng, kit, ctl, v, voiceKey(v), voiceVelocity(v));
     }
 
@@ -9239,17 +9560,14 @@ struct Drumlin : Instrument {
     Array<double, 18> standY = {0.0,   0.0,   0.0,   0.0,   0.0,   0.0,   0.0, 0.0, 372.0,
                                 272.0, 270.0, 252.0, 424.0, 268.0, 256.0, 0.0, 0.0, 0.0};
 
-    // The articulations a click plays, and their keys: 0 the kick's hard
-    // beater, 1 its round one, 2 the snare's centre, 3 its ghost ring, 4 a
-    // cross-stick, 5 wires off, 6 the second snare, 7 its ghost, 8 its wires
-    // off, 9 .. 12 the toms from the floor up, 13 the hi-hat closed, 14 half
-    // open, 15 open, 16 the foot's chick, 17 its splash, 18 the bright
-    // ride's bow, 19 its bell, 20 the dark ride's bow, 21 its bell, 22 its
-    // edge, 23 .. 25 the crashes, 26 and 27 the chinas, 28 the splash, 29
-    // the accent bell, 30 the cowbell, 31 .. 33 a hand on the rides, the
-    // crashes and the chinas.
-    Array<int, 34> artKey = {36, 35, 38, 25, 37, 39, 40, 28, 29, 41, 45, 47, 50, 42, 26, 46, 44,
-                             24, 51, 53, 59, 30, 31, 49, 57, 32, 52, 33, 55, 34, 56, 21, 22, 23};
+    // Default MIDI keys for the 35 remappable articulations (aKickHard..aHatTip).
+    Array<int, kArts> artDefault = {36, 35, 38, 25, 37, 27, 40, 28, 29, 41, 45, 47,
+                                    50, 42, 26, 46, 44, 24, 51, 53, 59, 30, 31, 49,
+                                    57, 32, 52, 33, 55, 34, 56, 21, 22, 23, 54};
+    // Column-major display order on the MAP tab (4 columns x 9 rows; slot 35 is RESET GM).
+    Array<int, kArts> mapOrder = {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11,
+                                  12, 13, 14, 15, 16, 17, 34, 18, 19, 20, 21, 22,
+                                  23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33};
 
     // The console: each group's first control and how many it has, in the
     // parameters' order (0 Kick Tune .. 60 Output).
@@ -9261,18 +9579,21 @@ struct Drumlin : Instrument {
     Array<int, 12> globalRow = {0, 0, 1, 1, 1, 0, 1, 1, 0, 0, 1, 1};
 
     // The editor's own state.
-    int selGroup = 0;
+    int selGroup = 0;  // 0..6 piece groups, 7 MIDI Map
     int hotCtl = -1;
     int hotPill = -1;
     int hotTab = -1;
+    int hotMap = -1;  // 0..34 map cell (slot index), 35 RESET GM button
     int hotPiece = -1;
     int hotArt = -1;
     double hotVel = 0.0;
     double hotInner = 0.0;  // the zone under the pointer, as shares of the radius
     double hotOuter = 0.0;
     bool hotPedal = false;
-    int dragging = 0;  // 1 a knob, 2 a piece held, 3 the hi-hat's pedal, 4 a hand, 5 an output
+    int dragging = 0;  // 1 knob, 2 piece, 3 hat pedal, 4 hand, 5 output, 6 map cell
     int dragCtl = -1;
+    int dragMap = -1;
+    bool dragMoved = false;
     double dragPos = 0.0;
     double dragSteps = 0.0;
     int heldKey = -1;
@@ -9553,9 +9874,169 @@ struct Drumlin : Instrument {
         return true;
     }
 
+    // Current mapped MIDI key (-1..127) for articulation a (aKickHard..aHatTip).
+    int mapKey(int a) const {
+        if (a == 0) return clamp(roundToInt(mapKick.value()), -1, 127);
+        if (a == 1) return clamp(roundToInt(mapKickRound.value()), -1, 127);
+        if (a == 2) return clamp(roundToInt(mapSnare.value()), -1, 127);
+        if (a == 3) return clamp(roundToInt(mapSnareGhost.value()), -1, 127);
+        if (a == 4) return clamp(roundToInt(mapSnareStick.value()), -1, 127);
+        if (a == 5) return clamp(roundToInt(mapSnareOff.value()), -1, 127);
+        if (a == 6) return clamp(roundToInt(mapSnare2.value()), -1, 127);
+        if (a == 7) return clamp(roundToInt(mapSnare2Ghost.value()), -1, 127);
+        if (a == 8) return clamp(roundToInt(mapSnare2Off.value()), -1, 127);
+        if (a == 9) return clamp(roundToInt(mapTomFloor.value()), -1, 127);
+        if (a == 10) return clamp(roundToInt(mapTomLow.value()), -1, 127);
+        if (a == 11) return clamp(roundToInt(mapTomMid.value()), -1, 127);
+        if (a == 12) return clamp(roundToInt(mapTomHigh.value()), -1, 127);
+        if (a == 13) return clamp(roundToInt(mapHatClosed.value()), -1, 127);
+        if (a == 14) return clamp(roundToInt(mapHatHalf.value()), -1, 127);
+        if (a == 15) return clamp(roundToInt(mapHatOpen.value()), -1, 127);
+        if (a == 16) return clamp(roundToInt(mapHatChick.value()), -1, 127);
+        if (a == 17) return clamp(roundToInt(mapHatSplash.value()), -1, 127);
+        if (a == 18) return clamp(roundToInt(mapRide.value()), -1, 127);
+        if (a == 19) return clamp(roundToInt(mapRideBell.value()), -1, 127);
+        if (a == 20) return clamp(roundToInt(mapRide2.value()), -1, 127);
+        if (a == 21) return clamp(roundToInt(mapRide2Bell.value()), -1, 127);
+        if (a == 22) return clamp(roundToInt(mapRide2Edge.value()), -1, 127);
+        if (a == 23) return clamp(roundToInt(mapCrash1.value()), -1, 127);
+        if (a == 24) return clamp(roundToInt(mapCrash2.value()), -1, 127);
+        if (a == 25) return clamp(roundToInt(mapCrash3.value()), -1, 127);
+        if (a == 26) return clamp(roundToInt(mapChina1.value()), -1, 127);
+        if (a == 27) return clamp(roundToInt(mapChina2.value()), -1, 127);
+        if (a == 28) return clamp(roundToInt(mapSplash.value()), -1, 127);
+        if (a == 29) return clamp(roundToInt(mapBell.value()), -1, 127);
+        if (a == 30) return clamp(roundToInt(mapCowbell.value()), -1, 127);
+        if (a == 31) return clamp(roundToInt(mapChokeRide.value()), -1, 127);
+        if (a == 32) return clamp(roundToInt(mapChokeCrash.value()), -1, 127);
+        if (a == 33) return clamp(roundToInt(mapChokeChina.value()), -1, 127);
+        if (a == 34) return clamp(roundToInt(mapHatTip.value()), -1, 127);
+        return -1;
+    }
+
+    // how: 2 reset to default, 3 set integer MIDI key (-1..127).
+    void mapSet(int a, int how, int key) {
+        const int v = clamp(key, -1, 127);
+        if (a == 0) ctlOne(mapKick, how, v);
+        if (a == 1) ctlOne(mapKickRound, how, v);
+        if (a == 2) ctlOne(mapSnare, how, v);
+        if (a == 3) ctlOne(mapSnareGhost, how, v);
+        if (a == 4) ctlOne(mapSnareStick, how, v);
+        if (a == 5) ctlOne(mapSnareOff, how, v);
+        if (a == 6) ctlOne(mapSnare2, how, v);
+        if (a == 7) ctlOne(mapSnare2Ghost, how, v);
+        if (a == 8) ctlOne(mapSnare2Off, how, v);
+        if (a == 9) ctlOne(mapTomFloor, how, v);
+        if (a == 10) ctlOne(mapTomLow, how, v);
+        if (a == 11) ctlOne(mapTomMid, how, v);
+        if (a == 12) ctlOne(mapTomHigh, how, v);
+        if (a == 13) ctlOne(mapHatClosed, how, v);
+        if (a == 14) ctlOne(mapHatHalf, how, v);
+        if (a == 15) ctlOne(mapHatOpen, how, v);
+        if (a == 16) ctlOne(mapHatChick, how, v);
+        if (a == 17) ctlOne(mapHatSplash, how, v);
+        if (a == 18) ctlOne(mapRide, how, v);
+        if (a == 19) ctlOne(mapRideBell, how, v);
+        if (a == 20) ctlOne(mapRide2, how, v);
+        if (a == 21) ctlOne(mapRide2Bell, how, v);
+        if (a == 22) ctlOne(mapRide2Edge, how, v);
+        if (a == 23) ctlOne(mapCrash1, how, v);
+        if (a == 24) ctlOne(mapCrash2, how, v);
+        if (a == 25) ctlOne(mapCrash3, how, v);
+        if (a == 26) ctlOne(mapChina1, how, v);
+        if (a == 27) ctlOne(mapChina2, how, v);
+        if (a == 28) ctlOne(mapSplash, how, v);
+        if (a == 29) ctlOne(mapBell, how, v);
+        if (a == 30) ctlOne(mapCowbell, how, v);
+        if (a == 31) ctlOne(mapChokeRide, how, v);
+        if (a == 32) ctlOne(mapChokeCrash, how, v);
+        if (a == 33) ctlOne(mapChokeChina, how, v);
+        if (a == 34) ctlOne(mapHatTip, how, v);
+    }
+
+    bool mapDuplicate(int a) const {
+        const int k = mapKey(a);
+        if (k < 0) return false;
+        for (int b = 0; b < kArts; ++b)
+            if (b != a && mapKey(b) == k) return true;
+        return false;
+    }
+
+    // Draws a MIDI key as "C2 36" (or "OFF" when < 0).
+    void drawNoteLabel(Canvas& g, int key, double x, double y) const {
+        if (key < 0) {
+            g.fillText("OFF", x, y);
+            return;
+        }
+        const int n = key % 12;
+        const int oct = key / 12 - 1;
+        if (n == 0) g.fillText(format("C%d %d", oct, key), x, y);
+        if (n == 1) g.fillText(format("C#%d %d", oct, key), x, y);
+        if (n == 2) g.fillText(format("D%d %d", oct, key), x, y);
+        if (n == 3) g.fillText(format("D#%d %d", oct, key), x, y);
+        if (n == 4) g.fillText(format("E%d %d", oct, key), x, y);
+        if (n == 5) g.fillText(format("F%d %d", oct, key), x, y);
+        if (n == 6) g.fillText(format("F#%d %d", oct, key), x, y);
+        if (n == 7) g.fillText(format("G%d %d", oct, key), x, y);
+        if (n == 8) g.fillText(format("G#%d %d", oct, key), x, y);
+        if (n == 9) g.fillText(format("A%d %d", oct, key), x, y);
+        if (n == 10) g.fillText(format("A#%d %d", oct, key), x, y);
+        if (n == 11) g.fillText(format("B%d %d", oct, key), x, y);
+    }
+
+    void mapShortName(Canvas& g, int a, double x, double y) const {
+        const Array<const char*, kArts> names = {
+            "Kick",     "Kick Rnd", "Snare 1",   "S1 Ghost",  "S1 Stick",  "S1 Off",    "Snare 2",
+            "S2 Ghost", "S2 Off",   "Floor Tom", "Low Tom",   "Mid Tom",   "High Tom",  "HH Closed",
+            "HH Half",  "HH Open",  "HH Chick",  "HH Splash", "Ride 1",    "R1 Bell",   "Ride 2",
+            "R2 Bell",  "R2 Edge",  "Crash 1",   "Crash 2",   "Crash 3",   "China 1",   "China 2",
+            "Splash",   "Bell",     "Cowbell",   "Chk Ride",  "Chk Crash", "Chk China", "HH Tip"};
+        g.fillText(names[a], x, y);
+    }
+
+    void mapFullName(Canvas& g, int a, double x, double y) const {
+        const Array<const char*, kArts> names = {"Kick (Hard)",
+                                                 "Kick (Round)",
+                                                 "Snare 1",
+                                                 "Snare 1 Ghost",
+                                                 "Snare 1 Cross-Stick",
+                                                 "Snare 1 Wires Off",
+                                                 "Snare 2",
+                                                 "Snare 2 Ghost",
+                                                 "Snare 2 Wires Off",
+                                                 "Floor Tom",
+                                                 "Low Tom",
+                                                 "Mid Tom",
+                                                 "High Tom",
+                                                 "Hi-Hat Closed",
+                                                 "Hi-Hat Half Open",
+                                                 "Hi-Hat Open",
+                                                 "Hi-Hat Chick",
+                                                 "Hi-Hat Foot Splash",
+                                                 "Bright Ride",
+                                                 "Bright Ride Bell",
+                                                 "Dark Ride",
+                                                 "Dark Ride Bell",
+                                                 "Dark Ride Edge",
+                                                 "Crash 1",
+                                                 "Crash 2",
+                                                 "Crash 3",
+                                                 "China 1",
+                                                 "China 2",
+                                                 "Splash",
+                                                 "Accent Bell",
+                                                 "Cowbell",
+                                                 "Choke Rides",
+                                                 "Choke Crashes",
+                                                 "Choke Chinas",
+                                                 "Hi-Hat Tip"};
+        g.fillText(names[a], x, y);
+    }
+
     // On the console now: the chosen group's, and Kit, Space and Bus.
     bool ctlShown(int k) const {
         if (k >= 49) return true;
+        if (selGroup >= 7) return false;
         return k >= groupFirst[selGroup] && k < groupFirst[selGroup] + groupCount[selGroup];
     }
 
@@ -9576,7 +10057,23 @@ struct Drumlin : Instrument {
         return kRowMid;
     }
     double ctlRadius(int k) const { return k >= 49 || selGroup == 1 ? 14.0 : 21.0; }
-    double tabX(int j) const { return kInsLeft + (kInsRight - kInsLeft) * j / 7.0; }
+    double tabX(int j) const { return kInsLeft + (kInsRight - kInsLeft) * j / 8.0; }
+
+    // 4-column x 9-row grid for the MIDI Map tab (slots 0..34, plus 35 RESET GM).
+    static constexpr double kMapTop = 516.0;
+    static constexpr double kMapRowH = 21.8;
+    double mapCellW() const { return (kInsRight - kInsLeft) / 4.0; }
+    double mapCellX(int slot) const { return kInsLeft + (slot / 9) * mapCellW(); }
+    double mapCellY(int slot) const { return kMapTop + (slot % 9) * kMapRowH; }
+
+    int mapAt(double x, double y) const {
+        if (selGroup != 7) return -1;
+        if (x < kInsLeft || x >= kInsRight || y < kMapTop || y >= kMapTop + 9.0 * kMapRowH)
+            return -1;
+        const int col = clamp(floorToInt((x - kInsLeft) / mapCellW()), 0, 3);
+        const int row = clamp(floorToInt((y - kMapTop) / kMapRowH), 0, 8);
+        return col * 9 + row;
+    }
 
     int ctlAt(double x, double y) const {
         for (int k = 0; k < kCtls; ++k) {
@@ -9605,7 +10102,7 @@ struct Drumlin : Instrument {
     int tabAt(double x, double y) const {
         if (y < kTabTop - 2.0 || y >= kTabTop + kTabH + 3.0) return -1;
         if (x < kInsLeft || x >= kInsRight) return -1;
-        return clamp(floorToInt((x - kInsLeft) * 7.0 / (kInsRight - kInsLeft)), 0, 6);
+        return clamp(floorToInt((x - kInsLeft) * 8.0 / (kInsRight - kInsLeft)), 0, 7);
     }
 
     // --- The kit's geometry -----------------------------------------------------------------
@@ -11123,8 +11620,8 @@ struct Drumlin : Instrument {
         return art >= 0 && (art < 9 || (art > 12 && art < 23) || art > 30);
     }
     void groupTitle(Canvas& g, int j, double x, double y) const {
-        const Array<const char*, 7> names = {"KICK", "SNARE", "TOMS", "HI-HAT",
-                                             "RIDE", "CRASH", "PERC"};
+        const Array<const char*, 8> names = {"KICK", "SNARE", "TOMS", "HI-HAT",
+                                             "RIDE", "CRASH", "PERC", "MAP"};
         g.fillText(names[j], x, y);
     }
 
@@ -11231,9 +11728,35 @@ struct Drumlin : Instrument {
         g.textBaseline(TextBaseline::Middle);
         const int k =
             dragging == 1 || dragging == 5 ? dragCtl : (dragging == 3 ? kHalfOpenCtl : hotCtl);
+        const int ms = dragging == 6 ? dragMap : (dragging == 0 ? hotMap : -1);
         const bool held = dragging == 2 || dragging == 4;
         const int o = held ? heldPiece : (dragging == 0 ? hotPiece : -1);
-        if (k >= 0) {
+        if (ms >= 0) {
+            g.fillStyle(kBrass);
+            g.boldFont(9.5);
+            g.textAlign(TextAlign::Left);
+            if (ms == 35) {
+                g.fillText("MIDI Map", lx, cy);
+                g.fillStyle(kBrassLit);
+                g.monoFont(11.5);
+                g.textAlign(TextAlign::Right);
+                g.fillText("CLICK TO RESET TO GM", rx, cy);
+            } else {
+                const int a = mapOrder[ms];
+                const int mk = mapKey(a);
+                mapFullName(g, a, lx, cy);
+                if (mapDuplicate(a)) {
+                    g.fillStyle(kAmber);
+                    g.boldFont(7.5);
+                    g.textAlign(TextAlign::Center);
+                    g.fillText("SHARED NOTE", 0.5 * (x0 + x1) + 46.0, cy);
+                }
+                g.fillStyle(mk < 0 ? 0x8a7a5c : (mk != artDefault[a] ? kEmerald : kBrassLit));
+                g.monoFont(12.5);
+                g.textAlign(TextAlign::Right);
+                drawNoteLabel(g, mk, rx, cy);
+            }
+        } else if (k >= 0) {
             g.fillStyle(kBrass);
             g.boldFont(9.5);
             g.textAlign(TextAlign::Left);
@@ -11287,6 +11810,13 @@ struct Drumlin : Instrument {
                 artTitle(g, art, x, cy);
             }
             g.textAlign(TextAlign::Right);
+            if (art >= 0 && art < kArts) {
+                const int mk = mapKey(art);
+                const double noteX = art <= 30 ? rx - 62.0 : rx;
+                g.fillStyle(mk < 0 ? 0x8a7a5c : (mk != artDefault[art] ? kEmerald : 0xc9ad74));
+                g.monoFont(10.5);
+                drawNoteLabel(g, mk, noteX, cy);
+            }
             if (art <= 30) {
                 g.fillStyle(held ? kBrassLit : (live ? 0xcdb98c : 0x9a8660));
                 g.monoFont(12.0);
@@ -11440,6 +11970,7 @@ struct Drumlin : Instrument {
         }
         drawTabs(g);
         drawPills(g);
+        if (selGroup == 7) drawMap(g);
         for (int k = 0; k < kCtls; ++k) {
             if (!ctlShown(k) || k == kSpaceCtl) continue;
             if (ctlChoice(k))
@@ -11449,17 +11980,68 @@ struct Drumlin : Instrument {
         }
     }
 
-    // The seven groups' tabs: the chosen one in lit brass, each with a lamp
-    // that follows its pieces.
+    // The 4x9 MIDI Map grid: 35 remappable articulations plus RESET GM in the
+    // bottom-right slot. Drag vertically or wheel to change a note; double-click
+    // resets one entry; click auditions.
+    void drawMap(Canvas& g) {
+        const double cw = mapCellW() - 3.0;
+        const double ch = kMapRowH - 2.4;
+        g.textBaseline(TextBaseline::Middle);
+        for (int slot = 0; slot < 36; ++slot) {
+            const double x = mapCellX(slot) + 1.0;
+            const double y = mapCellY(slot) + 1.0;
+            const bool hot =
+                (slot == hotMap && dragging == 0) || (dragging == 6 && slot == dragMap);
+            if (slot == 35) {
+                g.linearGradient(0, y, 0, y + ch, hot ? 0x453520 : 0x2a231c,
+                                 hot ? 0x261d10 : 0x16120e);
+                g.beginPath();
+                g.roundRect(x, y, cw, ch, 3.0);
+                g.fill();
+                g.strokeStyle(hot ? kBrassLit : 0x5c4b2e);
+                g.lineWidth(hot ? 1.0 : 0.75);
+                g.stroke();
+                g.boldFont(7.5);
+                g.textAlign(TextAlign::Center);
+                g.fillStyle(hot ? kBrassLit : kBrass);
+                g.fillText("RESET GM", x + cw * 0.5, y + ch * 0.5 + 0.5);
+                continue;
+            }
+            const int a = mapOrder[slot];
+            const int mk = mapKey(a);
+            const bool changed = mk != artDefault[a];
+            const bool dup = mapDuplicate(a);
+            const bool off = mk < 0;
+            g.linearGradient(0, y, 0, y + ch, hot ? 0x342d26 : (changed ? 0x182b22 : 0x211d1a),
+                             hot ? 0x1c1814 : (changed ? 0x0f1c16 : 0x13110f));
+            g.beginPath();
+            g.roundRect(x, y, cw, ch, 3.0);
+            g.fill();
+            g.strokeStyle(hot ? kBrassLit : (dup ? kAmber : (changed ? 0x3b7a5a : 0x393126)));
+            g.lineWidth(hot || dup ? 1.0 : 0.7);
+            g.stroke();
+            g.boldFont(7.5);
+            g.textAlign(TextAlign::Left);
+            g.fillStyle(off ? 0x766c5e : (hot ? 0xffffff : kCream));
+            mapShortName(g, a, x + 5.5, y + ch * 0.5 + 0.5);
+            g.monoFont(8.0);
+            g.textAlign(TextAlign::Right);
+            g.fillStyle(off ? 0x766c5e : (dup ? kAmber : (changed ? 0x8ef0bc : kBrassLit)));
+            drawNoteLabel(g, mk, x + cw - 5.0, y + ch * 0.5 + 0.5);
+        }
+        g.textAlign(TextAlign::Left);
+    }
+
+    // The seven piece groups' tabs plus the MIDI Map tab.
     void drawTabs(Canvas& g) {
-        const double w = (kInsRight - kInsLeft) / 7.0 - 4.0;
+        const double w = (kInsRight - kInsLeft) / 8.0 - 3.5;
         g.fillStyle(0x000000);
         g.globalAlpha(0.5);
         g.beginPath();
         g.roundRect(kInsLeft - 3.0, kTabTop - 3.0, kInsRight - kInsLeft + 2.0, kTabH + 6.0, 6.0);
         g.fill();
         g.globalAlpha(1.0);
-        for (int j = 0; j < 7; ++j) {
+        for (int j = 0; j < 8; ++j) {
             const double x = tabX(j) + 1.0, y = kTabTop;
             const bool on = j == selGroup;
             const bool hot = j == hotTab && dragging == 0;
@@ -11479,22 +12061,24 @@ struct Drumlin : Instrument {
                 g.fillRect(x + 5.0, y + 1.2, w - 10.0, 1.0);
                 g.globalAlpha(1.0);
             }
-            g.boldFont(9.0);
+            g.boldFont(8.5);
             g.textAlign(TextAlign::Center);
             g.textBaseline(TextBaseline::Middle);
             g.fillStyle(on ? 0x221606 : (hot ? kBrassLit : 0xc9ad74));
-            groupTitle(g, j, x + w * 0.5 + 3.0, y + kTabH * 0.5 + 0.5);
-            // The lamp.
-            const double e = groupEnergy(j);
-            g.fillStyle(on ? 0x3a2a0c : 0x0a0908);
-            g.beginPath();
-            g.circle(x + 9.0, y + kTabH * 0.5, 2.6);
-            g.fill();
-            g.fillStyle(mixColour(on ? 0x6a4c18 : 0x3a3020, on ? 0xfff6d8 : kAmber, e));
-            g.beginPath();
-            g.circle(x + 9.0, y + kTabH * 0.5, 1.8);
-            g.fill();
-            if (e > 0.02 && !on) glow(g, x + 9.0, y + kTabH * 0.5, 9.0, kAmber, 0.25 * e, 5);
+            groupTitle(g, j, x + w * 0.5 + (j < 7 ? 3.5 : 0.0), y + kTabH * 0.5 + 0.5);
+            // The piece-activity lamp (groups 0..6 only).
+            if (j < 7) {
+                const double e = groupEnergy(j);
+                g.fillStyle(on ? 0x3a2a0c : 0x0a0908);
+                g.beginPath();
+                g.circle(x + 8.0, y + kTabH * 0.5, 2.4);
+                g.fill();
+                g.fillStyle(mixColour(on ? 0x6a4c18 : 0x3a3020, on ? 0xfff6d8 : kAmber, e));
+                g.beginPath();
+                g.circle(x + 8.0, y + kTabH * 0.5, 1.7);
+                g.fill();
+                if (e > 0.02 && !on) glow(g, x + 8.0, y + kTabH * 0.5, 9.0, kAmber, 0.25 * e, 5);
+            }
         }
     }
 
@@ -11733,6 +12317,7 @@ struct Drumlin : Instrument {
             hotCtl = -1;
             hotPill = -1;
             hotTab = -1;
+            hotMap = -1;
             hotPiece = -1;
             return;
         }
@@ -11760,30 +12345,54 @@ struct Drumlin : Instrument {
                     dragSteps -= steps;
                     ctlSet(dragCtl, 3, clamp(ctlIndex(dragCtl) + steps, 0, 8));
                 }
+            } else if (dragging == 6 && dragMap >= 0 && dragMap < 35) {
+                // A MIDI map cell: drag up/down to change the assigned note.
+                dragSteps -= p.dy() / (p.shift() ? 12.0 : 4.0);
+                const int steps = toInt(dragSteps);
+                if (steps != 0) {
+                    dragSteps -= steps;
+                    dragMoved = true;
+                    const int a = mapOrder[dragMap];
+                    mapSet(a, 3, mapKey(a) + steps);
+                }
             } else if (dragging == 2) {
                 // A stick drawn across the kit plays what it comes to.
                 const int o = pieceAt(p.x(), p.y(), p.shift(), false);
                 if (o >= 0 && !hitPedal && (o != heldPiece || hitArt != heldArt)) {
-                    playNote(heldKey, 0.0, false);
+                    if (heldKey >= 0) playNote(heldKey, 0.0, false);
                     strikePiece(o);
                 }
             }
             return;
         }
         if (act == PointerAction::Release) {
+            if (dragging == 6 && !dragMoved && dragMap >= 0 && dragMap < 35) {
+                const int k = mapKey(mapOrder[dragMap]);
+                if (k >= 0) {
+                    playNote(k, 0.85, true);
+                    playNote(k, 0.0, false);
+                }
+            }
             if (heldKey >= 0) playNote(heldKey, 0.0, false);
             dragging = 0;
             dragCtl = -1;
+            dragMap = -1;
+            dragMoved = false;
             heldKey = -1;
             heldPiece = -1;
             hover(p);
             return;
         }
         if (act == PointerAction::Wheel) {
+            const int ms = mapAt(p.x(), p.y());
             const int k = ctlAt(p.x(), p.y());
             const int notches =
                 p.wheel() > 0.0 ? max(1, roundToInt(p.wheel())) : min(-1, roundToInt(p.wheel()));
-            if (k >= 0 && ctlChoice(k))
+            if (ms >= 0 && ms < 35) {
+                const int a = mapOrder[ms];
+                const int step = p.shift() ? 12 : 1;
+                mapSet(a, 3, mapKey(a) + notches * step);
+            } else if (k >= 0 && ctlChoice(k))
                 ctlSet(k, 3, clamp(ctlIndex(k) + notches, 0, 8));
             else if (k >= 0)
                 ctlSet(k, 1, ctlNorm(k) + p.wheel() * 0.025 * fine);
@@ -11799,12 +12408,12 @@ struct Drumlin : Instrument {
         heldPiece = o;
         heldArt = hitArt;
         heldVel = hitVel;
-        heldKey = artKey[hitArt];
+        heldKey = mapKey(hitArt);
         lastPiece = o;
         lastArt = hitArt;
         lastVel = hitVel;
-        selGroup = pieceGroup[o];
-        playNote(heldKey, heldVel, true);
+        if (selGroup < 7) selGroup = pieceGroup[o];
+        if (heldKey >= 0) playNote(heldKey, heldVel, true);
     }
 
     void hover(const Pointer& p) {
@@ -11812,6 +12421,7 @@ struct Drumlin : Instrument {
         hotCtl = ctlAt(x, y);
         hotPill = pillAt(x, y);
         hotTab = tabAt(x, y);
+        hotMap = mapAt(x, y);
         hotPiece = pieceAt(x, y, p.shift(), p.alt() || p.ctrl());
         hotArt = hitArt;
         hotVel = hitVel;
@@ -11823,6 +12433,21 @@ struct Drumlin : Instrument {
     void pressed(const Pointer& p) {
         const double x = p.x();
         hover(p);
+        if (hotMap >= 0) {
+            if (hotMap == 35) {
+                for (int a = 0; a < kArts; ++a) mapSet(a, 2, 0);
+                return;
+            }
+            if (p.doubleClick()) {
+                mapSet(mapOrder[hotMap], 2, 0);
+                return;
+            }
+            dragging = 6;
+            dragMap = hotMap;
+            dragMoved = false;
+            dragSteps = 0.0;
+            return;
+        }
         const int k = hotCtl;
         if (k >= 0 && ctlChoice(k)) {
             // An output: its left half steps back, its right half on.

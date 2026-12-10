@@ -15,52 +15,59 @@ Up to 0.7.3 Drumlin was a drum machine with sixteen pads. Its `padN.*`
 parameters are gone and a patch that names one is refused
 (`params.unknown_key`); see Troubleshooting for a project saved with it.
 
-## Which note plays what
+## Which note plays what (and remapping)
 
-The kit sits on General MIDI's drum keys, the notation's drum names, so a
-part written with `voice drums ch 10 grid s` and `kick`, `snare`, `hat` …
-plays as written. The other articulations are on keys 21 to 34; write them
-as `n25`, `n26` and so on.
+Call `fx_describe {"fx": "<id>"}` (or `plugin_describe` in the sandbox) to
+read the instance's live `note_names` array — each entry gives the exact
+currently mapped MIDI `key` (0–127), `note` (C4 = 60, usable in `midi_write`
+as `n<key>` or `<note>`), and articulation `name`. Always check `note_names`
+on an existing session in case the user remapped pieces.
 
-| key | notation | plays |
-|---:|---|---|
-| 36 | `kick` | Kick, hard beater |
-| 35 | `kick2` | Kick, round beater (softer, rounder) |
-| 38 | `snare` | Snare 1 |
-| 40 | `snare2` | Snare 2 (deeper and drier) |
-| 37 | `rim` | Snare 1 cross-stick |
-| 25 | `n25` | Snare 1 ghost note |
-| 28 | `n28` | Snare 2 ghost note |
-| 27, 39 | `n27`, `clap` | Snare 1 with its wires off |
-| 29 | `n29` | Snare 2 with its wires off |
-| 42 | `hat` | Hi-hat closed |
-| 26 | `n26` | Hi-hat half open (as far as `hat_half_open` says) |
-| 46 | `ohat` | Hi-hat open |
-| 44 | `pedal` | Hi-hat foot chick (closes it) |
-| 24 | `n24` | Hi-hat foot splash (opens it) |
-| 54 | `tamb` | A light tip on the hi-hat, wherever its pedal is |
-| 41, 43 | `tom_floor`, `n43` | Floor tom |
-| 45 | `tom_low` | Low tom |
-| 47, 48 | `tom_mid`, `n48` | Mid tom |
-| 50 | `tom_high` | High tom |
-| 49 | `crash` | Crash 1 |
-| 57 | `crash2` | Crash 2 |
-| 32 | `n32` | Crash 3 |
-| 55 | `splash` | Splash |
-| 52 | `china` | China 1 |
-| 33 | `n33` | China 2 |
-| 51 | `ride` | Bright ride, bow |
-| 53 | `ride_bell` | Bright ride, bell |
-| 59 | `n59` | Dark ride, bow |
-| 30 | `n30` | Dark ride, bell |
-| 31 | `n31` | Dark ride, crashed on its edge |
-| 34 | `n34` | Accent bell |
-| 56 | `cowbell` | Cowbell |
-| 21 | `n21` | A hand on both rides: stops them |
-| 22 | `n22` | A hand on the crashes, the splash and the accent bell |
-| 23 | `n23` | A hand on both chinas |
+By default, the kit sits on General MIDI's drum keys (the notation's drum
+names `kick`, `snare`, `hat`, …) plus extended articulations and chokes on
+keys 21–34 (`n25`, `n26`, …). Every articulation can be remapped to any MIDI
+key `0`–`127` or disabled (`-1`) via its `map_*` parameter in the `MIDI Map`
+group (`fx_patch_merge` or the editor's `MAP` tab):
 
-Every other key is silent (`shaker`, `clave`, `cabasa`, 58, 60 and up).
+| default | param key | notation | plays |
+|---:|---|---|---|
+| 36 | `map_kick` | `kick` | Kick, hard beater |
+| 35 | `map_kick_round` | `kick2` | Kick, round beater (softer, rounder) |
+| 38 | `map_snare` | `snare` | Snare 1 |
+| 40 | `map_snare2` | `snare2` | Snare 2 (deeper and drier) |
+| 37 | `map_snare_stick` | `rim` | Snare 1 cross-stick |
+| 25 | `map_snare_ghost` | `n25` | Snare 1 ghost note |
+| 28 | `map_snare2_ghost` | `n28` | Snare 2 ghost note |
+| 27 (39) | `map_snare_off` | `n27`, `clap` | Snare 1 with its wires off (39 is GM alias while at 27) |
+| 29 | `map_snare2_off` | `n29` | Snare 2 with its wires off |
+| 42 | `map_hat_closed` | `hat` | Hi-hat closed |
+| 26 | `map_hat_half` | `n26` | Hi-hat half open (as far as `hat_half_open` says) |
+| 46 | `map_hat_open` | `ohat` | Hi-hat open |
+| 44 | `map_hat_chick` | `pedal` | Hi-hat foot chick (closes it) |
+| 24 | `map_hat_splash` | `n24` | Hi-hat foot splash (opens it) |
+| 54 | `map_hat_tip` | `tamb` | A light tip on the hi-hat, wherever its pedal is |
+| 41 (43) | `map_tom_floor` | `tom_floor`, `n43` | Floor tom (43 is GM alias while at 41) |
+| 45 | `map_tom_low` | `tom_low` | Low tom |
+| 47 (48) | `map_tom_mid` | `tom_mid`, `n48` | Mid tom (48 is GM alias while at 47) |
+| 50 | `map_tom_high` | `tom_high` | High tom |
+| 49 | `map_crash1` | `crash` | Crash 1 |
+| 57 | `map_crash2` | `crash2` | Crash 2 |
+| 32 | `map_crash3` | `n32` | Crash 3 |
+| 55 | `map_splash` | `splash` | Splash |
+| 52 | `map_china1` | `china` | China 1 |
+| 33 | `map_china2` | `n33` | China 2 |
+| 51 | `map_ride` | `ride` | Bright ride, bow |
+| 53 | `map_ride_bell` | `ride_bell` | Bright ride, bell |
+| 59 | `map_ride2` | `n59` | Dark ride, bow |
+| 30 | `map_ride2_bell` | `n30` | Dark ride, bell |
+| 31 | `map_ride2_edge` | `n31` | Dark ride, crashed on its edge |
+| 34 | `map_bell` | `n34` | Accent bell |
+| 56 | `map_cowbell` | `cowbell` | Cowbell |
+| 21 | `map_choke_ride` | `n21` | A hand on both rides: stops them |
+| 22 | `map_choke_crash` | `n22` | A hand on the crashes, the splash and the accent bell |
+| 23 | `map_choke_china` | `n23` | A hand on both chinas |
+
+Every other key is silent (`shaker`, `clave`, `cabasa`, 58, 60 and up at defaults).
 Note lengths do not matter: drums play out.
 
 ## Playing it like a drummer

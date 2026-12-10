@@ -13,7 +13,7 @@
 set(PRODUCT_NAME        "Drumlin")
 set(PRODUCT_ID          "com.suppleaudio.drumlin")
 set(PRODUCT_VERSION     "1.0.0")
-set(PRODUCT_DESCRIPTION "Acoustic drum kit, synthesized without samples: a kick, two snares, four toms, a hi-hat with a pedal, two rides, three crashes, two chinas, a splash, an accent bell and a cowbell on General MIDI's drum keys, in a room, with eight extra outputs.")
+set(PRODUCT_DESCRIPTION "Acoustic drum kit, synthesized without samples: a kick, two snares, four toms, a hi-hat with a pedal, two rides, three crashes, two chinas, a splash, an accent bell and a cowbell on remappable General MIDI drum keys, in a room, with eight extra outputs.")
 set(PRODUCT_VENDOR      "Supple Audio")
 set(PRODUCT_URL         "")
 set(PRODUCT_COPYRIGHT   "Copyright (c) 2026 Supple Audio")
