@@ -3,7 +3,7 @@
 **Status:** Accepted, 2026-12-08; implemented (`plugins/drumlin`). Amends
 ADR-0047 decision 5, which named Drumlin "the drum machine". Builds on
 ADR-0033 (licensing) and on `plugins/FITTING.md` (no audio in the
-repository, no brand names).
+repository, no brand names; moved to `docs/specs/fitting.md` on 2026-12-09).
 Contracts: `docs/specs/drumlin.md`; `docs/specs/effects.md` (the stock
 plugins' identifiers, unchanged).
 

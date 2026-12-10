@@ -84,4 +84,4 @@ player, and every check the other stock plugins have.
    in `docs/specs/stock-effects.md`.
 
 A new synthesized instrument fitted to recordings (Alder, Rowan, Larch,
-Spruce, Drumlin) follows `FITTING.md`.
+Spruce, Drumlin) follows `docs/specs/fitting.md`.

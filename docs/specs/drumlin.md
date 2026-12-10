@@ -235,9 +235,10 @@ A piece is built from up to five elements driven by its strokes:
   dozen damped partials from a few hundred Hz to 16 kHz, each ringing 15
   to 60 ms. A layer with `sheetMix` under 1 therefore carries those
   **lines** in its body, after the body's own modes and by the same
-  means (§6 step 4), at the share (1 − `sheetMix`, in power) of what the
-  recording holds of them, and its bands hold only what is left. A layer
-  with `sheetMix` 1 has none, and plays as it did;
+  mechanism (`plugins/drumlin/fit/README.md`), at the share
+  (1 − `sheetMix`, in power) of what the recording holds of them, and its
+  bands hold only what is left. A layer with `sheetMix` 1 has none, and
+  plays as it did;
 - up to 22 **bands** of noise on drums and the cowbell, each a two-pole
   resonator over white noise with fast and slow envelopes, for drum heads
   and snare wires;
@@ -617,21 +618,21 @@ only coarsely (the kick's twelve happen to be wide in pitch), and a snare's
 pitch and decay are measured through its wires, which hide part of both.
 
 **Performance** (Debug `build/dev`, this machine, with all ten cymbals on
-the procedural Weyl-sheet and turbulent continuum engine). `clap-worstblock`
-at 96 kHz in 128-frame blocks (1.333 ms) plays a keyboard's scenarios, which
-on this kit are a mixture of pieces. The worst single block is 0.411 ms for
+the procedural Weyl-sheet and turbulent continuum engine and short hi-hat
+strokes on the hybrid grain/line path). `clap-worstblock` at 96 kHz in
+128-frame blocks (1.333 ms) plays a keyboard's scenarios, which on this
+kit are a mixture of pieces. The worst single block is 0.422 ms for
 `chord4` (keys 28, 33, 38 and 43: both snares, a china and the floor tom at
-once), 0.415 ms for `retrigger4` (the same again over their ring), 0.460 ms
-for `chord6` (keys 48, 52 and 55 sound; its other three are silent), 0.847 ms
+once), 0.423 ms for `retrigger4` (the same again over their ring), 0.470 ms
+for `chord6` (keys 48, 52 and 55 sound; its other three are silent), 0.694 ms
 for `pedal16` (sixteen keys at once, of which 36 to 57 in threes sound:
-eight pieces), 0.615 ms for `arp16` (the same in turn) and 0.541 ms for
-`drag` (keys 28 to 43, 40 ms apart, all sounding): 31–35 % of the block for
-chords and 64 % at worst, with no non-finite sample (in Release, measured
-again since the short hi-hat strokes left the sheet: 0.107–0.120 ms for
-chords, 0.137 ms / 10.3 % for `drag`, and 0.168 ms / 12.6 % for `pedal16`,
-whose closed hat no longer starts an IFFT frame).
+eight pieces), 0.600 ms for `arp16` (the same in turn) and 0.564 ms for
+`drag` (keys 28 to 43, 40 ms apart, all sounding): 32–35 % of the block for
+chords and 52 % at worst, with no non-finite sample. In Release
+(`build/release`): 0.107–0.120 ms for chords, 0.143 ms (10.7 %) for `drag`,
+0.153 ms (11.5 %) for `arp16` and 0.179 ms (13.5 %) for `pedal16`.
 
-The release `Drumlin.clap` is 2,939,808 bytes on Linux.
+The release `Drumlin.clap` is 2,943,904 bytes on Linux.
 
 **Limits.** The reference is one kit heard by one stereo pair, so there
 are no close microphones: an extra output carries a piece's overhead
@@ -644,168 +645,42 @@ pairs of drums only.
 
 ## 6. Fitting
 
-`plugins/drumlin/fit` (its `README.md`; `plugins/FITTING.md` §2.2) builds
-`drumlin-fit`, which holds a copy of the script's recipe model and of the
-piece's renderer, and `analyze.py`, which measures a recording or a render.
-Neither is part of the plugin, and the recordings stay outside the
-repository.
+Drumlin's kit constants are fitted offline by `plugins/drumlin/fit`
+(`drumlin-fit`, which compiles `plugins/drumlin/script/drumlin.cpp`
+directly, and `analyze.py`, which measures recordings and renders in
+Python). Neither tool ships in the plugin, and the reference recordings
+(48 kHz stereo overheads, one hit a file, in dynamic layers of round-robin
+takes) stay outside the repository (`docs/specs/fitting.md` §1). Only the
+emitted constants live between `// --- fitted models begin ---` and
+`// --- fitted models end ---` in the script.
 
-- **Target.** One hit a file, stereo at 48 kHz, in dynamic layers of
-  round-robin takes. The target of a layer is all of its takes, not one:
-  what the takes share is the piece, and how they differ is Humanize's
-  numbers (§2.4).
-- **Search.** CMA-ES, in stages, since a piece has some 200 numbers and a
-  search over all of them does not converge: a base from the measurements
-  (the picked partials as modes, bands above them, the stereo measures, the
-  layers' velocities); all layers of the piece's main stroke together, then
-  its other strokes with the times held; the room, once, from the driest
-  pieces; the piece's shared numbers over all of its targets; each layer
-  alone against its own takes; the drums' answers to each other; and the
-  hi-hat's nine pedal steps as one object, their decays made to grow step
-  by step.
-- **Score.** Nine base parts between a render and the takes: the hit (28
-  bands in 6 ms frames), the body (44 bands from 25 Hz in 43 ms frames),
-  the level's curve (8 ms windows every 2 ms, to 50 dB down), the waveform
-  at the hit, the fine spectrum (23 Hz bins), the crest (5 ms), the stereo
-  picture (level difference and correlation in three ranges), then the
-  velocity and tone trends across a recipe's layers. Plated cymbals add
-  five bronze-specific parts: `texture` (rank-sorted partial prominence per
-  third of an octave from 300 Hz to 12 kHz), `tail` (late sustain from 2 s
-  to window end), `attack` (four spans over the first 15 ms), `wash`
-  (unweighted frames from 30 ms to 2 s capturing crash bloom), and
-  `flutter` (third-octave level churn from 0.3 to 3.5 s). The total is the
-  mean of hit, body, level, fine, crest and stereo, plus the ring penalty.
-- **Ring penalty.** Fitted modes can add up to a pitch the recording does
-  not have, which no band measure hears and every listener does. Over four
-  spans of the ring (5–60 ms, 60–250 ms, 250 ms–1.5 s, 1.5–6 s), in spectra
-  of up to 8192 points, each peak's height over its third-octave
-  surroundings is compared with the recorded set for that layer (by bin on
-  drums, and by prominence rank within each third of an octave via
-  `ring rank` on plated cymbals so dense natural plate partials are judged
-  by prominence distribution rather than exact bin coincidence). Under 1
-  there is no ring; a fit passes up to 2.
-- **Cymbal fit (`fit-cymbals`).** All ten cymbals (40 dynamic layers across
-  hi-hat, rides, crashes, chinas, splash and accent bell) are fitted by
-  `drumlin-fit fit-cymbals <oh_dir>`, one layer at a time and each from one
-  recording, the layer's first take (`<name>_1.wav`), from 48 frames before
-  its onset (the first frame over 5 % of its peak) for at most 2.8 s. No
-  takes are averaged, no table is shared between a piece's layers, nothing
-  is refined against a render and the room plays no part: a layer is what
-  its recording measures, in closed form.
-  1. *Body.* The lines of the spectrum (80 ms to 1.4 s; 8 to 280 ms for the
-     closed hat and the chick) that stand 12 dB (13) over the median about
-     them, the strongest first and none too near another, up to the
-     articulation's count and ceiling (16 to 48 modes, 1.6 to 10 kHz); each
-     measured in five windows (four) for its ring, whether it rises, its
-     two channels and the right one's lead. No band may give its modes more
-     than 0.72 of what it holds in any of four spans of windows.
-  2. *Bands.* The 28 bands' power in ten windows (0 to 2.6 s; eight to
-     650 ms for the short sounds), less 0.9 of the body's and never under
-     0.05 of the recording's. How peaky each band's spectrum is, early and
-     later (its 95th percentile over its median), sets the continuum's
-     share of the band and how long it rings against the partials. Then
-     partials and continuum are fitted together to the band's power over
-     time, on a grid of 28 rings about a first estimate, with the bloom
-     where the band peaks late; what the first two windows hold over that
-     is the stroke's fast attack; the channels' level difference is the
-     band's over the second to the seventh window, within ±3.5 dB. A band with a single
-     window above its floor keeps its first estimate and stays under what
-     was measured.
-  3. *Decay time.* The layer's `sheetMix` is read off its recording's
-     decay time: from 48 frames before the onset, the time after which what
-     is left of the energy (both channels, every frequency; Schroeder's
-     backward integral) is 40 dB under the whole, the recording's own floor
-     (its quietest 20 ms after the onset) taken off first and the integral
-     stopped at the first 20 ms after the loudest that are within 6 dB of
-     it. `sheetMix = clamp((decay − 240 ms) / (1250 ms − 240 ms), 0, 1)`:
+Two fitting paths cover the kit:
 
-     | stroke (first take) | decay time, ms | `sheetMix` |
-     |---|---:|---:|
-     | closed hat, soft / hard | 201 / 214 | 0 / 0 |
-     | pedal chick | 218 | 0 |
-     | hat step 1 (`SemiOpen1`), soft / hard | 385 / 294 | 0.14 / 0.05 |
-     | hat step 2, soft / hard | 632 / 710 | 0.39 / 0.46 |
-     | hat step 3, soft / hard | 568 / 743 | 0.32 / 0.50 |
-     | hat step 4, soft / hard | 881 / 976 | 0.63 / 0.73 |
-     | hat step 5, soft / hard | 1492 / 1339 | 1 / 1 |
-     | hat steps 6 and 7 | 2535 to 4571 | 1 |
-     | open hat (three layers), foot splash | 6463 to 7309 | 1 |
-     | splash, soft / hard | 2088 / 1295 | 1 / 1 |
-     | rides, crashes, chinas, bells | 3514 to 10080 | 1 |
+- **Drums, cowbell, room and sympathetic coupling** (staged search):
+  seeded directly against each layer's full round-robin take set (`seed`)
+  and refined in stages by CMA-ES (`fit`) across attack, body, envelope,
+  waveform, fine spectrum, crest, stereo, velocity and tone scores plus a
+  set-referenced **ring** penalty that catches invented narrow tones
+  (under 1 means no ring; a fit passes up to 2). Take-to-take spread sets
+  the Humanize table (§2.4).
+- **Cymbals** (direct closed-form fit): `drumlin-fit fit-cymbals <oh_dir>`
+  extracts all 40 cymbal layers directly from each layer's first take, with
+  no take averaging and no room in the loop: body modes, 28-band
+  Weyl-sheet and continuum envelopes, Schroeder 40 dB decay-time
+  `sheetMix` (0 at ≤ 240 ms, 1 at ≥ 1250 ms, linear between; no
+  articulation is named), and—for `sheetMix` under 1—onset-gated damped
+  metallic lines up to 16 kHz plus time-domain swells, stick click and
+  stereo correlation.
+- **Verification:** `drumlin-fit sheet-check` checks the overlap-add IFFT
+  null test (−73.9 dB at 44.1 kHz, −77.1 dB at 48/96 kHz) and strictly
+  passive decay to rest across all ten cymbals from 44.1 to 192 kHz;
+  `drumlin-fit cuts` checks sample-for-sample block-split invariance
+  across control ticks; and the closed loop (§5) measures the built plugin.
 
-     No articulation is named: another kit's strokes fall where their
-     decay times put them. The default Half Open (45 %: 0.4 of step 3 and
-     0.6 of step 4) plays 0.51 (soft) to 0.64 (hard) through its sheet.
-  4. *Lines and time.* A layer with `sheetMix` under 1 is measured again
-     where it is heard. First its lines. Each group of bands (low, mid,
-     high) has an onset time: how long its power (Hann windows of 1024,
-     256 and 128 frames, 8 apart) takes to come within 6 dB of its loudest
-     in the first 80 ms. A group that takes more than 6 ms was not struck
-     (plates meeting, a pedal) and gets no lines. In the others, the
-     spectrum of the stroke's first half decay time (60 to 500 ms, from
-     1 ms after the onset, under a Hann window) is searched from 150 Hz to
-     16 kHz for peaks standing 9 dB over the median within 5 % (80 Hz at
-     least) of them, strongest first, none within 0.5 % of a mode or line
-     already there, until the body is full (48). A line's ring is a line
-     through its level in that span moved later by 0, ¼, ½, 1, 2 and 4 of
-     its length (the spans it stands over its surroundings in, within
-     30 dB of the first), never longer than what the later spans hold
-     allows, 15 ms to 0.35 s (longer in proportion for a decay time over
-     210 ms). Its rise (1.5 to 30 ms, no shorter than 1.45 of its group's
-     onset time) is the one that gives the ratio the recording has
-     between the line under the Hann window and under one falling from
-     the onset: these partials are not there at the stick, they come up
-     over 10 to 30 ms. Its level is what the Hann span holds of it, times
-     √(1 − `sheetMix`). Steps 1 and 2 are then made again with the lines
-     in the body (so the bands give up the lines' power, and no band's
-     modes pass 0.72 of it, counted in the first windows as well); the
-     hi-hat's pedal law keeps the rings of the first pass, and modes of
-     `sheetMix` 1 layers pool as if no lines existed. On this kit: 28 and
-     15 lines on the closed hat (soft, hard: 197 Hz to 15.6 kHz), 24 to
-     37 on the first four half-open steps (1.3 to 15.6 kHz), none on the
-     chick (onsets 7 to 15 ms).
-
-     Then its noise in time: each band's power under Hann windows as short as its width
-     allows (128 frames above 6 kHz to 2048 below 700 Hz, an eighth of a
-     window apart, over 2.2 decay times), against the engine's own envelope
-     for the band, tick by tick, under the same windows, beside the
-     body's modes and lines as they play; the difference in dB, the earlier frames the more, down to 50 dB under the band's
-     loudest. Fitted: each group's two swells (0 to 40 ms, taken only where
-     worth their length, and the attack's no longer than three times the
-     group's onset time, so a stick's attack is there at once and a
-     chick's still swells over 22 to 30 ms), each band's attack (amount, 1.5 to 28 ms decay)
-     and body (level, and rings 0.5 to 2 times those of step 2); and in the
-     measure the stroke is noise, the partials' amount against the
-     continuum's (±24 dB at `sheetMix` 0), the continuum's ring against the
-     partials' (to 0.3) and both rings longer (to four times). `common` is
-     the two channels' spectral correlation in each group over the stroke
-     (0.73 to 0.95 here). `click` is measured above 11.6 kHz: the
-     recording's loudest third of a millisecond in its first two against
-     the fit's loudest tick; past 4 dB it is a click, what is over 2 dB is
-     its power, and the attack there gives up as much energy.
-  5. *Level.* The layer as the engine plays it, dry, is set as loud as its
-     recording over their first 1.5 s.
-  The hi-hat, the foot splash, the bells and the chinas are measured with a
-  first window that is flat for its first third (so the onset is not
-  windowed away) and with a continuum that may ring nearly as long as the
-  partials; the crashes, the rides' bows and edge, the splash and the open
-  hat with Hann windows throughout. A piece's layers keep their own bodies;
-  modes of different layers within 0.15 % (1 Hz at least) of each other are
-  given the loudest one's frequency, so they share a voice. The hi-hat's
-  step tables are each step's hard stroke's rings as its windows measured
-  them (step 2), made to rise from closed to open. `fit-cymbals` reports,
-  per layer, the engine's dry render against the recording (the bands' RMS
-  difference over the fit's windows), its decay time and `sheetMix`, and
-  what step 4 found;
-  `--renders <dir>` writes both as WAVs and `--verbose 1` every fitted
-  number.
-- **Emit and check.** `drumlin-fit emit` and `fit-cymbals` write the recipe
-  table that is pasted into the script; `sheet-check` verifies the IFFT
-  overlap-add null test (−73.9 dB) and strictly passive decay to rest across
-  all ten cymbals from 44.1 to 192 kHz, `cuts` verifies sample-for-sample
-  block-split invariance across control ticks, and `bench` times it. The
-  closed loop (§5) then measures the built plugin, not the fitter's
-  renderer.
+For CLI usage, spec-file syntax, field names, score definitions, staged
+drum-fitting order and the full `fit-cymbals` algorithm, see
+`plugins/drumlin/fit/README.md`. For project-wide fitting rules and CPU
+targets, see `docs/specs/fitting.md`.
 
 ## 7. Tests
 
