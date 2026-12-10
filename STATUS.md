@@ -19,7 +19,9 @@ WASAPI/ASIO/WinMM, Win32).
 - `feat/drumlin-acoustic-kit` replaces Drumlin's drum machine with an acoustic
   stave kit under the same identifiers (ADR-0108, `docs/specs/drumlin.md`),
   including a procedural Weyl-sheet (overlap-add IFFT) and turbulent spectral
-  continuum cymbal engine across all ten cymbals (hi-hat through accent bell).
+  continuum cymbal engine across all ten cymbals (hi-hat through accent bell);
+  strokes too short for the sheet (closed hat, chick, the first half-open
+  steps) play as band noise in time by a decay-time rule (`sheetMix`).
   Drumlin tests pass in `dev`, `rtsan`, and `gcc` (with `sheet-check` and
   `cuts` green across 44.1–192 kHz); full 6-preset local CI and native
   macOS/Windows CI are pending listening sign-off.

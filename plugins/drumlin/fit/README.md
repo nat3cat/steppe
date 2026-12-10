@@ -104,7 +104,8 @@ Field names: `m3.hp`, `m3.lidHz`, `m3.lidMs`, `m3.pan`, `m3.offsetMs`, `m3.shimm
 `.plateHeatMs`, `.plateHeatHz`, `.plateSimmerTilt`, `.tipHz`, `.tipQ`, `.tipMs`),
 `r7.track`, `r7.l2.level` (`.vel`, `.volume`, `.contact`, `.bend`, `.bendMs`,
 `.damp`, `.dampMs`, `.thump`, `.thumpMs`, `.bloomFast1`, `.mode4`, `.fast7`, `.slow7`,
-`.strike`, `.place`, `.bloomRing1`, `.ring7`, `.heat`, `.simmer`, `.simmerMs`, `.tip`),
+`.strike`, `.place`, `.bloomRing1`, `.ring7`, `.heat`, `.simmer`, `.simmerMs`, `.tip`,
+`.sheetMix`, `.click`, `.common1`),
 `hat.fast<step>.<band>`, `hat.slow<step>.<band>`, `hat.modeMs<step>`,
 `hat.plateMs<step>`,
 `room.low`, `room.high`, `room.wet`, `room.cut`, `room.floor`, `tap<j>.ms`, `tap<j>.db`,
@@ -385,24 +386,120 @@ against its recording.
    the loudest one's frequency, so a stroke of one adds to the other's
    voice instead of beating against it.
 7. **The pedal.** The hi-hat's step tables are each step's hard stroke's
-   rings, made to rise from closed to open (the nearest rising list, in the
+   rings as step 3 measured them (before step 9 touches a short stroke's),
+   made to rise from closed to open (the nearest rising list, in the
    logarithm). A stroke rings as its own layer says; the tables only say
    how that changes when the pedal moves.
-8. **Level.** Each layer as the engine plays it, dry, is set as loud as its
-   recording over their first 1.5 s.
+8. **The decay-time rule.** How much of a stroke its sheet rings
+   (`sheetMix`) is read off how long its recording rings, and off nothing
+   else: no articulation is named. The measure is the stroke's **decay
+   time**: from 48 frames before the onset, the time after which what is
+   left of its energy (both channels, every frequency; Schroeder's backward
+   integral) is 40 dB under the whole. The recording's own floor is taken
+   off first (the mean power of its quietest 20 ms after the onset) and the
+   integral stops at the first 20 ms after the loudest that are within 6 dB
+   of that floor, so a long file's noise adds nothing. Then
 
-Two things here are not the prototype's. A band with a single window above
-its floor has no fit to make (every ring matches one point), and the
+       sheetMix = clamp((decay − 240 ms) / (1250 ms − 240 ms), 0, 1)
+
+   (`kDecayNoiseMs`, `kDecaySheetMs`): a stroke gone in 240 ms is all noise
+   in time, one that rings 1250 ms or longer is all sheet, and in between
+   the sheet's share rises evenly with the time. The reasons for the two
+   numbers: a frame of the sheet is 43 ms and a partial rings 15 ms at the
+   least, so nothing over in a quarter of a second has partials to show;
+   and from a second and a quarter on a stroke's partials are heard as
+   partials. 40 dB is used and not 30 because it parts this library's
+   strokes cleanly (closed strokes and chicks 201 to 238 ms over every
+   take, the first half-open step 294 and up; step 4 at most 999, the
+   splash 1200 and up, step 5 1339 and up), where at 30 dB a hard step 4
+   and a hard splash measure the same.
+
+   | stroke (first take) | decay time, ms | `sheetMix` |
+   |---|---:|---:|
+   | closed hat, soft / hard | 201 / 214 | 0 / 0 |
+   | pedal chick | 218 | 0 |
+   | hat step 1 (`SemiOpen1`), soft / hard | 385 / 294 | 0.14 / 0.05 |
+   | hat step 2, soft / hard | 632 / 710 | 0.39 / 0.46 |
+   | hat step 3, soft / hard | 568 / 743 | 0.32 / 0.50 |
+   | hat step 4, soft / hard | 881 / 976 | 0.63 / 0.73 |
+   | hat step 5, soft / hard | 1492 / 1339 | 1 / 1 |
+   | hat steps 6 and 7 | 2535 to 4571 | 1 |
+   | open hat (three layers), foot splash | 6463 to 7309 | 1 |
+   | splash, soft / hard | 2088 / 1295 | 1 / 1 |
+   | rides, crashes, chinas, bells | 3514 to 10080 | 1 |
+
+   A stroke between two layers or two pedal steps has a `sheetMix` between
+   theirs: the default Half Open (45 %: 0.4 of step 3 and 0.6 of step 4)
+   plays 0.51 (soft) to 0.64 (hard) through its sheet.
+9. **In time.** A layer with `sheetMix` under 1 is measured once more, in
+   time, because that is where it is heard: step 3's windows are 8 ms and
+   longer, and run back to the stroke from them a closed hat's attack came
+   out 5 dB over the recording's for its first millisecond and decayed at
+   once where the recording holds level for 15 ms, and a chick, whose
+   plates take 10 to 20 ms to meet, started at full level (11.7 dB RMS from
+   its recording over the windows; 4.8 now).
+   - Each band's power under Hann windows as short as its width allows
+     (three bins in the band: 128 frames above 6 kHz, 2048 below 700 Hz),
+     an eighth of a window apart, less the body's as in step 3, over 2.2
+     decay times (0.3 to 1.6 s).
+   - Against it, the band's envelope as the engine makes it: tick by tick
+     (16 frames), amounts arriving through their swells in power, the
+     reservoir as the engine steps it, then under the same windows. The
+     difference is in dB, every frame of the first 30 ms and ever fewer
+     after (one in a twelfth of the time since the stroke), down to 50 dB
+     under the band's loudest.
+   - *Swells.* For each group of bands (low, mid, high) the pair of swells
+     (attack, body; 0 to 40 ms) its bands lie nearest the recording with,
+     each band at its best attack decay (1.5 to 28 ms) and ring (0.5 to 2
+     times step 3's), the louder bands counting more; a swell is taken only
+     where it buys more than its length costs (a quarter of the difference
+     for 40 ms). They are the layer's `setBloom` lines.
+   - *Bands.* Under those swells each band's attack (amount and decay) and
+     body (level and rings) again. In the measure the stroke is noise
+     (1 − `sheetMix`) the fit is free with what only the sheet can tell
+     apart: the partials' amount against the continuum's (24 dB either way
+     at `sheetMix` 0), the continuum's ring against the partials' (down to
+     0.3 of it), and both rings longer (to four times), so a short stroke's
+     low, late tail is fitted and not cut off. What the sheet rings keeps
+     the balance its spectrum showed.
+   - *Click.* A stick's click is a quarter of a millisecond and nearly all
+     above 12 kHz (85 to 99 % of its energy on these recordings), under
+     anything a band's window can show. In the bands from 11.6 kHz up, the
+     recording's loudest third of a millisecond in its first two (32 frames
+     under a Hann window) is set against the loudest of the fit's first
+     three ticks: past 4 dB (2.5 times) it is a click, what is over 2 dB is
+     its power, the attack of those bands gives up that energy (0.6 of its
+     own at most), and `click` is how many times the attack that is left
+     the stroke's first sample stands over it (8 at most), falling back
+     over one tick.
+   - *Channels.* `common`, for each group: the correlation of the two
+     channels' spectra over the stroke (its decay time, 100 to 600 ms), at
+     no lag, 0.95 at most. The recordings' are 0.73 to 0.95; noise from two
+     generators has none.
+   A layer with `sheetMix` 1 skips all of this and is emitted as it always
+   was; one under 1 has a `setGrain(l, sheetMix, click, common…)` line.
+10. **Level.** Each layer as the engine plays it, dry, is set as loud as
+    its recording over their first 1.5 s.
+
+Three things here are not the prototype's. A band with a single window
+above its floor has no fit to make (every ring matches one point), and the
 prototype's amount for it, run back to the stroke from that window, can
 come out thousands of times too large; such a band keeps the first
 estimate of its ring and stays under what was measured in every window.
-And the prototype plays a layer at whatever level its fit comes to, up to
-a few dB over its recording for a short hard stroke; step 8 levels it.
+The prototype plays a layer at whatever level its fit comes to, up to a
+few dB over its recording for a short hard stroke; step 10 levels it. And
+the prototype rings every stroke through its sheet; steps 8 and 9 are for
+the strokes too short for one, and leave every other stroke's numbers as
+the prototype's.
 
 The report on standard error gives, per layer, its modes and the RMS
 difference between the engine's dry render and the recording over the
 fit's own windows and bands (those within 45 dB of the loudest), with the
-mean difference in three ranges. `--renders <dir>` writes each layer's
+mean difference in three ranges; then its decay time and `sheetMix`, and
+for a layer under 1 the RMS difference in time (step 9's own measure), how
+far the recording's loudest tick stands over the fit's, its click, its
+swells (attack/body for each group) and its `common`. `--renders <dir>`
+writes each layer's
 render and aligned recording (`<name>_fit.wav`, `<name>_ref.wav`);
 `--verbose 1` adds every fitted number (`BAND` and `MODE` lines).
 

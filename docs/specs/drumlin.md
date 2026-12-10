@@ -202,7 +202,32 @@ A piece is built from up to five elements driven by its strokes:
   has no noise high-pass, lid, tip or channel delay: its two channels
   differ as its bands' `ild`, its partials' own differences and turns, and
   its modes' places do. On rides, `Ride Wash` scales the bow's sheet and
-  continuum drive;
+  continuum drive.
+
+  How long a stroke rings decides how much of it the sheet makes. A frame
+  of the sheet is 43 ms and a partial rings 15 ms at the least, so a closed
+  hi-hat, most of it gone in 35 ms, is over before the sheet can shape it.
+  Each layer therefore carries `sheetMix`, the share (in power) of every
+  band's partials and continuum that its sheet rings, set by the fit from
+  the recording's decay time alone (§6: 0 at 240 ms or less, 1 at 1250 ms
+  or more, evenly between; 1 where a layer names none). The rest is the
+  layer's **grain**: the same band-pass noise as the bridge, under the
+  band's own amounts, rings (`slowMs` for the partials' share, 15 ms to
+  5 s; `turbMs` for the continuum's, 12 ms at least), reservoir, pedal law,
+  Tightness and hand, stepped every control tick. A grain's energy arrives
+  through its group's swell (`setBloom`: a raised cosine of the attack's
+  and of the body's, 0 to 40 ms, delivered in power), its two channels
+  share the part of their noise the recording's do (`common`, each group:
+  each channel's noise mixed into the other's by half the angle whose sine
+  that share is, the bridge counting as unshared), and the stroke may open
+  with the stick's click (`click`: the attack of the bands from 11.6 kHz
+  up that many times over at the first sample, back within one tick). The
+  sheet's and the grain's shares add in power, so a stroke between two
+  layers or two pedal steps has a `sheetMix` between theirs and nothing
+  switches; a stroke with `sheetMix` 1 is computed exactly as without any
+  of this, and one with 0 never starts its sheet or its bridge (no IFFT
+  work). On this kit the closed hat and the chick are 0, the hat's first
+  four half-open steps 0.05 to 0.73, and every other cymbal stroke 1;
 - up to 22 **bands** of noise on drums and the cowbell, each a two-pole
   resonator over white noise with fast and slow envelopes, for drum heads
   and snare wires;
@@ -530,8 +555,9 @@ recordings (`plugins/drumlin/fit/analyze.py`), against the library's mean
 for that layer. (The cymbals' figures here were measured before their
 layers were fitted one recording each, §6, and have not been measured
 again; `fit-cymbals` reports the present fit's own: each layer's bands
-within 2.4 to 5.7 dB RMS of its recording over the fit's windows, the
-chick 11.7.)
+within 2.4 to 5.7 dB RMS of its recording over the fit's windows, and the
+eleven layers fitted in time, §6, within 2.6 to 4.6 dB RMS of theirs
+there.)
 
 - Level: mean error −0.95 dB (the plugin's whole level is a choice, §2.2),
   1.16 dB RMS about that mean, worst −5.8 dB (the bright ride's bell).
@@ -590,11 +616,12 @@ for `chord6` (keys 48, 52 and 55 sound; its other three are silent), 0.847 ms
 for `pedal16` (sixteen keys at once, of which 36 to 57 in threes sound:
 eight pieces), 0.615 ms for `arp16` (the same in turn) and 0.541 ms for
 `drag` (keys 28 to 43, 40 ms apart, all sounding): 31–35 % of the block for
-chords and 64 % at worst, with no non-finite sample (in Release:
-0.102–0.113 ms for chords, 0.134 ms / 10.1 % for `drag`, and 0.216 ms /
-16.2 % for `pedal16`).
+chords and 64 % at worst, with no non-finite sample (in Release, measured
+again since the short hi-hat strokes left the sheet: 0.107–0.120 ms for
+chords, 0.137 ms / 10.3 % for `drag`, and 0.168 ms / 12.6 % for `pedal16`,
+whose closed hat no longer starts an IFFT frame).
 
-The release `Drumlin.clap` is 2,940,128 bytes on Linux.
+The release `Drumlin.clap` is 2,939,808 bytes on Linux.
 
 **Limits.** The reference is one kit heard by one stereo pair, so there
 are no close microphones: an extra output carries a piece's overhead
@@ -674,7 +701,49 @@ repository.
      band's over the second to the seventh window, within ±3.5 dB. A band with a single
      window above its floor keeps its first estimate and stays under what
      was measured.
-  3. *Level.* The layer as the engine plays it, dry, is set as loud as its
+  3. *Decay time.* The layer's `sheetMix` is read off its recording's
+     decay time: from 48 frames before the onset, the time after which what
+     is left of the energy (both channels, every frequency; Schroeder's
+     backward integral) is 40 dB under the whole, the recording's own floor
+     (its quietest 20 ms after the onset) taken off first and the integral
+     stopped at the first 20 ms after the loudest that are within 6 dB of
+     it. `sheetMix = clamp((decay − 240 ms) / (1250 ms − 240 ms), 0, 1)`:
+
+     | stroke (first take) | decay time, ms | `sheetMix` |
+     |---|---:|---:|
+     | closed hat, soft / hard | 201 / 214 | 0 / 0 |
+     | pedal chick | 218 | 0 |
+     | hat step 1 (`SemiOpen1`), soft / hard | 385 / 294 | 0.14 / 0.05 |
+     | hat step 2, soft / hard | 632 / 710 | 0.39 / 0.46 |
+     | hat step 3, soft / hard | 568 / 743 | 0.32 / 0.50 |
+     | hat step 4, soft / hard | 881 / 976 | 0.63 / 0.73 |
+     | hat step 5, soft / hard | 1492 / 1339 | 1 / 1 |
+     | hat steps 6 and 7 | 2535 to 4571 | 1 |
+     | open hat (three layers), foot splash | 6463 to 7309 | 1 |
+     | splash, soft / hard | 2088 / 1295 | 1 / 1 |
+     | rides, crashes, chinas, bells | 3514 to 10080 | 1 |
+
+     No articulation is named: another kit's strokes fall where their
+     decay times put them. The default Half Open (45 %: 0.4 of step 3 and
+     0.6 of step 4) plays 0.51 (soft) to 0.64 (hard) through its sheet.
+  4. *In time.* A layer with `sheetMix` under 1 is measured again where it
+     is heard: each band's power under Hann windows as short as its width
+     allows (128 frames above 6 kHz to 2048 below 700 Hz, an eighth of a
+     window apart, over 2.2 decay times), against the engine's own envelope
+     for the band, tick by tick, under the same windows; the difference in
+     dB, the earlier frames the more, down to 50 dB under the band's
+     loudest. Fitted: each group's two swells (0 to 40 ms, taken only where
+     worth their length), each band's attack (amount, 1.5 to 28 ms decay)
+     and body (level, and rings 0.5 to 2 times those of step 2); and in the
+     measure the stroke is noise, the partials' amount against the
+     continuum's (±24 dB at `sheetMix` 0), the continuum's ring against the
+     partials' (to 0.3) and both rings longer (to four times). `common` is
+     the two channels' spectral correlation in each group over the stroke
+     (0.73 to 0.95 here). `click` is measured above 11.6 kHz: the
+     recording's loudest third of a millisecond in its first two against
+     the fit's loudest tick; past 4 dB it is a click, what is over 2 dB is
+     its power, and the attack there gives up as much energy.
+  5. *Level.* The layer as the engine plays it, dry, is set as loud as its
      recording over their first 1.5 s.
   The hi-hat, the foot splash, the bells and the chinas are measured with a
   first window that is flat for its first third (so the onset is not
@@ -683,9 +752,11 @@ repository.
   hat with Hann windows throughout. A piece's layers keep their own bodies;
   modes of different layers within 0.15 % (1 Hz at least) of each other are
   given the loudest one's frequency, so they share a voice. The hi-hat's
-  step tables are each step's hard stroke's rings, made to rise from closed
-  to open. `fit-cymbals` reports, per layer, the engine's dry render
-  against the recording (the bands' RMS difference over the fit's windows);
+  step tables are each step's hard stroke's rings as its windows measured
+  them (step 2), made to rise from closed to open. `fit-cymbals` reports,
+  per layer, the engine's dry render against the recording (the bands' RMS
+  difference over the fit's windows), its decay time and `sheetMix`, and
+  what step 4 found;
   `--renders <dir>` writes both as WAVs and `--verbose 1` every fitted
   number.
 - **Emit and check.** `drumlin-fit emit` and `fit-cymbals` write the recipe
@@ -702,9 +773,8 @@ repository.
   problems with the default signals; keys 24 to 57 and 59 each peak between
   −45 and −3 dBFS and keys 21 to 23, 58 and 60 up are silent; the hardest
   stroke of the kick, the snare, the mid tom, the closed hat and a crash is
-  at least 15 dB over the softest, and within 4 dB of it at Dynamics 0 %
-  (the closed hat within 8: its strokes are as loud as their recordings,
-  and a hard one's onset is the sharper); the open hat rings at least 3 s,
+  at least 15 dB over the softest, and within 4 dB of it at Dynamics 0 %;
+  the open hat rings at least 3 s,
   and under 1 s when the closed hat or the pedal follows 100 ms later; the
   foot splash rings at least 1.5 s less than the open hat, and at least
   1.5 s longer with a tip (key 54) 20 ms after it; key 26 rings longer at

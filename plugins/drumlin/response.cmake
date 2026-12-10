@@ -132,14 +132,9 @@ message(STATUS "keys 24 to 57 and 59 play; 21 to 23, 58 and 60 up are silent")
 
 # The stroke: on the kick, the snare, a tom, the closed hat and a crash the
 # hardest is 15 dB or more louder than a soft one, and with Dynamics at 0 %
-# within 4 dB of it. (The closed hat within 8: its strokes are as loud as
-# their recordings, but a hard one's onset is sharper than a soft one's by
-# more than the recordings' peaks are, and it is peaks that are read here.)
+# within 4 dB of it.
 foreach(key 36 38 47 42 49)
     set(within 4)
-    if(key EQUAL 42)
-        set(within 8)
-    endif()
     stroke(${key} 0.1 soft)
     stroke(${key} 1.0 hard)
     played("{\"space\":\"dry\",\"humanize\":0}" "${soft}" 2 soft_p release)
