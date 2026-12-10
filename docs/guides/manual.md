@@ -752,11 +752,12 @@ hides it too; the envelope keeps playing while hidden.
 
 ### Moving around
 
-The wheel scrolls up and down the keys over the roll or the keyboard (a
-sideways wheel or trackpad swipe scrolls in time). With Shift it scrolls in
-time, with Ctrl (Cmd on macOS) it zooms in time around the pointer, and with
-Alt it makes the keys and rows taller or lower. **Edit > Mouse modifiers…**
-can change these.
+Over the piano roll grid, the wheel zooms in time around the pointer (a
+sideways wheel or trackpad swipe scrolls in time); with Shift it scrolls in
+time, with Ctrl (Cmd on macOS) it scrolls up and down the keys, and with Alt
+it makes the keys and rows taller or lower. Hovering over the keyboard on the
+left and scrolling the wheel scrolls up and down the keys directly (Alt still
+zooms the key/row height). **Edit > Mouse modifiers…** can change these.
 
 ### Notation and the event list
 

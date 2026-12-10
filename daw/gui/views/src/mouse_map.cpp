@@ -40,7 +40,7 @@ const std::vector<MouseMap::Context>& table() {
          {"zoom", "scroll_time", "scroll", "resize_all"}},
         {"midi.wheel",
          "Wheel over the MIDI editor",
-         {"scroll_pitch", "scroll_time", "zoom", "zoom_rows"}},
+         {"zoom", "scroll_time", "scroll_pitch", "zoom_rows"}},
     };
     return t;
 }
@@ -80,7 +80,7 @@ constexpr std::array kDefaults = {
     Default{"arrange.wheel", ui::kCtrl, "scroll"},
     Default{"arrange.wheel", ui::kAlt, "resize_all"},
     Default{"midi.wheel", ui::kShift, "scroll_time"},
-    Default{"midi.wheel", ui::kCtrl, "zoom"},
+    Default{"midi.wheel", ui::kCtrl, "scroll_pitch"},
     Default{"midi.wheel", ui::kAlt, "zoom_rows"},
 };
 

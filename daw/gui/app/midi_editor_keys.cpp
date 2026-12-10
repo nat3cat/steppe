@@ -21,9 +21,20 @@ std::string pitchName(int pitch) { return harmony::spell(pitch); }
 
 }  // namespace
 
-Keys::Keys(RollState& s) : Node("midi.keys"), s_(s) {
+Keys::Keys(RollState& s, MidiEditor& editor) : Node("midi.keys"), s_(s), editor_(editor) {
+    interactive = true;
     layout.width = ui::SizeRule::fixed(kKeysWidth);
     layout.height = ui::SizeRule::fraction();
+}
+
+bool Keys::onPointer(const ui::PointerEvent& e) {
+    if (e.type != ui::PointerEvent::Type::Wheel || s_.audio || e.wheelY == 0) return false;
+    const std::string_view behaviour = editor_.wheelBehaviour(e.mods);
+    if (behaviour == "zoom_rows")
+        return false;  // Panel handles row zoom around the pointer's pitch
+    if (e.mods != 0 && behaviour != "scroll_pitch") return false;
+    editor_.scrollPitch(e.wheelY);
+    return true;
 }
 
 void Keys::paint(ui::Canvas& c) {

@@ -415,7 +415,7 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     auto& rollRow = left.emplace<ui::Node>("midi.rollrow");
     rollRow.layout.dir = ui::Layout::Dir::Row;
     rollRow.layout.height = ui::SizeRule::fraction();
-    auto& keys = rollRow.emplace<Keys>(state_);
+    auto& keys = rollRow.emplace<Keys>(state_, *this);
     keys_ = &keys;
     auto& roll = rollRow.emplace<Roll>(state_, *this);
     roll_ = &roll;

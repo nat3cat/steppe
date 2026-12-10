@@ -170,11 +170,13 @@ class Roll : public ui::Node {
 
 class Keys : public ui::Node {
   public:
-    explicit Keys(RollState& s);
+    Keys(RollState& s, MidiEditor& editor);
     void paint(ui::Canvas& c) override;
+    bool onPointer(const ui::PointerEvent& e) override;
 
   private:
     RollState& s_;
+    MidiEditor& editor_;
 };
 
 // ----------------------------------------------------------------- bar strip

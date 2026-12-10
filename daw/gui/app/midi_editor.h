@@ -375,7 +375,6 @@ class MidiEditor {
     // Tests and the actions.
     RollState& state() { return state_; }
     ui::Node* roll() const { return roll_; }
-    ui::Node* keys() const { return keys_; }
     // The bars the strip above the roll numbered in its last paint, left to
     // right, and the chords its chord row named (tests).
     const std::vector<int>& barLabels() const { return barLabels_; }
