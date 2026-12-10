@@ -1,8 +1,8 @@
 # Spec: Coppice — the stock sampler
 
 **Status:** Implemented: the three play modes, the voice, its modulation
-and its editor, with seven factory samples. The sampler guide
-(`skill/guides/sampler.md`) describes it for agents.
+and its editor, with seven factory samples. Agents inspect its parameters and
+schema live via `fx_describe` / `plugin_describe`.
 **Plugin:** `plugins/coppice`, CLAP id `com.suppleaudio.coppice`,
 instrument. A DSP script compiled natively (ADR-0047),
 `plugins/coppice/script/coppice.cpp`.

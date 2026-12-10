@@ -1,0 +1,333 @@
+{
+  "schema": "supple.marram-recipes/1.0",
+  "recipes": [
+    {
+      "title": "Anatomy",
+      "patch": {
+        "schema": "supple.marram-patch/1.0",
+        "params": {
+          "voice.unison": 3,
+          "voice.unison_detune": "12 ct",
+          "osc1.type": "analog",
+          "osc1.wave": "saw",
+          "osc2.type": "sub",
+          "osc2.wave": "sine",
+          "osc2.level": "-9 dB",
+          "filter1.type": "ladder",
+          "filter1.cutoff": "900 Hz",
+          "filter1.resonance": "30 %",
+          "filter1.env": "+2.5 oct",
+          "amp.attack": "5 ms",
+          "amp.decay": "400 ms",
+          "amp.sustain": "60 %",
+          "amp.release": "300 ms",
+          "env2.decay": "250 ms",
+          "env2.sustain": 0
+        },
+        "routes": {
+          "velocity>filter1.cutoff": {
+            "amount": "+1 oct"
+          }
+        }
+      }
+    },
+    {
+      "title": "Warm pad",
+      "patch": {
+        "schema": "supple.marram-patch/1.0",
+        "params": {
+          "voice.unison": 3,
+          "voice.unison_spread": "70 %",
+          "voice.drift": "25 %",
+          "osc1.fine": "-7 ct",
+          "osc2.type": "analog",
+          "osc2.fine": "+7 ct",
+          "filter1.cutoff": "1.2 kHz",
+          "filter1.resonance": "25 %",
+          "amp.attack": "600 ms",
+          "amp.decay": "1.2 s",
+          "amp.release": "1.5 s",
+          "env2.attack": "1.5 s",
+          "env2.decay": "3 s",
+          "env2.sustain": "30 %",
+          "env2.release": "2 s",
+          "lfo1.rate": "0.12 Hz",
+          "lfo1.mode": "free"
+        },
+        "routes": {
+          "lfo1>filter1.cutoff": {
+            "amount": "+0.6 oct"
+          },
+          "modwheel>filter1.cutoff": {
+            "amount": "+1.5 oct"
+          }
+        }
+      }
+    },
+    {
+      "title": "Plucky bass with a filter snap",
+      "patch": {
+        "schema": "supple.marram-patch/1.0",
+        "params": {
+          "osc1.level": "1 dB",
+          "osc1.retrigger": true,
+          "osc2.type": "sub",
+          "osc2.level": "-2 dB",
+          "osc2.wave": "sine",
+          "osc2.retrigger": true,
+          "filter1.cutoff": "600 Hz",
+          "filter1.resonance": "30 %",
+          "filter1.keytrack": "50 %",
+          "filter1.env": "+3.5 oct",
+          "amp.decay": "450 ms",
+          "amp.sustain": "50 %",
+          "amp.release": "120 ms",
+          "amp.velocity": "60 %",
+          "env2.decay": "250 ms",
+          "env2.sustain": "0 %",
+          "env2.release": "200 ms"
+        }
+      }
+    },
+    {
+      "title": "Acid bass (legato, glide, resonant snap)",
+      "patch": {
+        "schema": "supple.marram-patch/1.0",
+        "params": {
+          "voice.mode": "legato",
+          "voice.glide": "70 ms",
+          "osc1.level": "0 dB",
+          "osc1.retrigger": true,
+          "filter1.cutoff": "320 Hz",
+          "filter1.resonance": "80 %",
+          "filter1.env": "+3 oct",
+          "filter1.velocity": "+1 oct",
+          "filter2.type": "ladder",
+          "filter2.cutoff": "20 kHz",
+          "filter2.resonance": "0 %",
+          "filter2.slope": "db12",
+          "filter2.drive": "9 dB",
+          "amp.level": "+1.2 dB",
+          "amp.decay": "300 ms",
+          "amp.sustain": "70 %",
+          "amp.release": "60 ms",
+          "env2.decay": "220 ms",
+          "env2.sustain": "0 %"
+        }
+      }
+    },
+    {
+      "title": "Sub bass (a clean fundamental)",
+      "patch": {
+        "schema": "supple.marram-patch/1.0",
+        "params": {
+          "osc1.level": "-10 dB",
+          "osc1.wave": "sine",
+          "osc1.retrigger": true,
+          "filter1.type": "off",
+          "amp.attack": "3 ms",
+          "amp.decay": "300 ms",
+          "amp.sustain": "100 %",
+          "amp.release": "120 ms",
+          "amp.velocity": "30 %"
+        }
+      }
+    },
+    {
+      "title": "Supersaw lead",
+      "patch": {
+        "schema": "supple.marram-patch/1.0",
+        "params": {
+          "voice.unison": 7,
+          "voice.unison_detune": "28 ct",
+          "voice.unison_spread": "90 %",
+          "osc1.level": "-4.5 dB",
+          "filter1.cutoff": "6 kHz",
+          "filter1.resonance": "5 %",
+          "filter1.slope": "db12",
+          "filter1.env": "+1 oct",
+          "amp.attack": "5 ms",
+          "amp.decay": "500 ms",
+          "amp.sustain": "85 %",
+          "amp.release": "400 ms",
+          "env2.decay": "800 ms",
+          "env2.sustain": "40 %"
+        },
+        "routes": {
+          "modwheel>filter1.cutoff": {
+            "amount": "+2 oct"
+          }
+        }
+      }
+    },
+    {
+      "title": "Metallic bell (inharmonic partials)",
+      "patch": {
+        "schema": "supple.marram-patch/1.0",
+        "params": {
+          "osc1.type": "fm",
+          "osc1.level": "-7 dB",
+          "osc1.fm": 3.5,
+          "osc1.retrigger": true,
+          "osc2.type": "fm",
+          "osc2.level": "-60 dB",
+          "osc2.ratio": 3.5,
+          "osc2.retrigger": true,
+          "filter1.type": "off",
+          "amp.attack": "1 ms",
+          "amp.decay": "6 s",
+          "amp.sustain": "0 %",
+          "amp.release": "2.5 s",
+          "env2.attack": "0 ms",
+          "env2.decay": "2.5 s",
+          "env2.sustain": "0 %",
+          "env2.release": "2.5 s",
+          "env2.fm": 70.0
+        }
+      }
+    },
+    {
+      "title": "FM electric piano",
+      "patch": {
+        "schema": "supple.marram-patch/1.0",
+        "params": {
+          "osc1.type": "fm",
+          "osc1.level": "-1 dB",
+          "osc1.fm": 2.5,
+          "osc1.retrigger": true,
+          "osc2.type": "fm",
+          "osc2.level": "-60 dB",
+          "osc2.retrigger": true,
+          "osc3.type": "fm",
+          "osc3.level": "-34 dB",
+          "osc3.ratio": 14.0,
+          "osc3.retrigger": true,
+          "filter1.type": "off",
+          "amp.attack": "1 ms",
+          "amp.decay": "4.5 s",
+          "amp.sustain": "0 %",
+          "amp.release": "450 ms",
+          "amp.velocity": "70 %",
+          "env2.attack": "0 ms",
+          "env2.decay": "1.6 s",
+          "env2.sustain": "15 %",
+          "env2.release": "400 ms",
+          "env2.fm": 100.0,
+          "lfo1.rate": "3.5 Hz",
+          "lfo1.mode": "free"
+        },
+        "routes": {
+          "lfo1>amp.pan": {
+            "amount": "+35 %",
+            "via": "modwheel"
+          },
+          "velocity>osc1.fm": {
+            "amount": 1.5
+          }
+        }
+      }
+    },
+    {
+      "title": "Noise snare",
+      "patch": {
+        "schema": "supple.marram-patch/1.0",
+        "params": {
+          "osc1.type": "noise",
+          "osc1.level": "0 dB",
+          "osc2.type": "analog",
+          "osc2.level": "-3 dB",
+          "osc2.coarse": -5,
+          "osc2.wave": "triangle",
+          "osc2.to": "direct",
+          "osc2.retrigger": true,
+          "filter1.type": "svf",
+          "filter1.cutoff": "6 kHz",
+          "filter1.env": "+0 oct",
+          "filter2.type": "svf",
+          "filter2.cutoff": "350 Hz",
+          "filter2.mode": "highpass",
+          "amp.attack": "0 ms",
+          "amp.decay": "190 ms",
+          "amp.sustain": "0 %",
+          "amp.release": "120 ms",
+          "amp.velocity": "60 %",
+          "env2.attack": "0 ms",
+          "env2.decay": "45 ms",
+          "env2.sustain": "0 %",
+          "env2.pitch": "+12 st"
+        }
+      }
+    },
+    {
+      "title": "Vowel lead (a formant filter that moves)",
+      "patch": {
+        "schema": "supple.marram-patch/1.0",
+        "params": {
+          "voice.mode": "legato",
+          "voice.glide": "40 ms",
+          "voice.unison": 2,
+          "voice.unison_detune": "8 ct",
+          "voice.unison_spread": "30 %",
+          "osc1.level": "-2 dB",
+          "filter1.type": "formant",
+          "filter1.vowel": 1.5,
+          "filter1.keytrack": "30 %",
+          "amp.attack": "30 ms",
+          "amp.decay": "400 ms",
+          "amp.sustain": "85 %",
+          "lfo1.rate": "5.5 Hz",
+          "lfo1.delay": "350 ms",
+          "lfo2.rate": "0.3 Hz",
+          "lfo2.mode": "free",
+          "lfo2.phase": "90 deg"
+        },
+        "routes": {
+          "lfo1>voice.tune": {
+            "amount": "+25 ct"
+          },
+          "modwheel>filter1.vowel": {
+            "amount": 2.0
+          },
+          "lfo2>filter1.vowel": {
+            "amount": 0.5
+          }
+        }
+      }
+    },
+    {
+      "title": "String ensemble",
+      "patch": {
+        "schema": "supple.marram-patch/1.0",
+        "params": {
+          "voice.unison": 5,
+          "voice.unison_detune": "18 ct",
+          "voice.unison_spread": "80 %",
+          "voice.drift": "35 %",
+          "osc1.level": "-9 dB",
+          "osc2.type": "analog",
+          "osc2.level": "-13 dB",
+          "osc2.wave": "pulse",
+          "osc2.width": "30 %",
+          "filter1.type": "svf",
+          "filter1.cutoff": "3.5 kHz",
+          "filter1.keytrack": "40 %",
+          "filter1.env": "+0 oct",
+          "amp.attack": "350 ms",
+          "amp.decay": "1 ms",
+          "amp.sustain": "100 %",
+          "amp.release": "900 ms",
+          "lfo1.rate": "5.2 Hz",
+          "lfo1.delay": "600 ms"
+        },
+        "routes": {
+          "lfo1>voice.tune": {
+            "amount": "+10 ct"
+          },
+          "modwheel>filter1.cutoff": {
+            "amount": "+1 oct"
+          }
+        }
+      }
+    }
+  ]
+}

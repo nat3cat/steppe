@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Render every synth recipe in skill/guides/sound-design.md to a WAV for a
-human listening check, through the sandbox's MCP server (the same path an
+"""Render every synth recipe in tools/eval-harness/marram-recipes.json to a WAV
+for a human listening check, through the sandbox's MCP server (the same path an
 agent uses). Usage:
   tools/listening/render_synth_recipes.py [--sandbox PATH] [--plugin PATH] [--out DIR]
 Defaults: build/release binaries and the stock synth, renders/listening/synth-recipes/.
@@ -75,13 +75,12 @@ class Mcp:
 
 
 def recipes():
-    text = open(os.path.join(ROOT, "skill/guides/sound-design.md")).read()
-    # A bold title, perhaps a line of notes, then the patch.
-    for m in re.finditer(r"^\*\*([^*\n]+)\*\*[^\n]*\n(?:[^`\n][^\n]*\n)*```json\n(.*?)```", text,
-                         re.S | re.M):
-        title = m.group(1).strip()
+    with open(os.path.join(ROOT, "tools/eval-harness/marram-recipes.json"), encoding="utf-8") as f:
+        data = json.load(f)
+    for entry in data["recipes"]:
+        title = entry["title"]
         if title in PHRASES:
-            yield title, json.loads(m.group(2))
+            yield title, entry["patch"]
 
 
 def main():

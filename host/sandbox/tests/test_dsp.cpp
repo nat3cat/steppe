@@ -555,16 +555,19 @@ TEST_CASE("dsp.edit replaces text in a script in order, and saves nothing when a
     CHECK(readTextFile(file).value().find("36, 6);\r\n    void process") != std::string::npos);
 }
 
-TEST_CASE("every patch in the synth guide plays on Marram") {
+TEST_CASE("every eval recipe patch plays on Marram") {
     if (!fs::exists(kStock / "Marram.clap")) {
         MESSAGE("skipped: no Marram in " << kStock.string());
         return;
     }
-    std::ifstream in(fs::path(SUPPLE_SKILL_GUIDES) / "sound-design.md");
+    std::ifstream in(SUPPLE_MARRAM_RECIPES);
     REQUIRE(in);
-    std::stringstream guide;
-    guide << in.rdbuf();
-    const std::string text = guide.str();
+    std::stringstream raw;
+    raw << in.rdbuf();
+    const auto doc = json::parse(raw.str());
+    REQUIRE(doc);
+    const auto* recipes = doc->find("recipes");
+    REQUIRE((recipes && recipes->isArray()));
     Root root;
     SessionOptions o;
     o.workdir = root.path;
@@ -582,12 +585,12 @@ TEST_CASE("every patch in the synth guide plays on Marram") {
     };
     call("plugin.load", R"({"plugin":"com.suppleaudio.marram"})");
     int patches = 0;
-    for (size_t at = text.find("```json\n"); at != std::string::npos;
-         at = text.find("```json\n", at)) {
-        at += 8;
-        const std::string patch = text.substr(at, text.find("\n```", at) - at);
-        INFO(patch.substr(0, 120));
-        call("patch.set", R"({"instance":"in_1","patch":)" + patch + "}");
+    for (const auto& entry : recipes->asArray()) {
+        const auto* patch = entry.find("patch");
+        REQUIRE(patch);
+        const std::string text = json::write(*patch).value();
+        INFO(text.substr(0, 120));
+        call("patch.set", R"({"instance":"in_1","patch":)" + text + "}");
         CHECK(call("render", R"({"notation":"1: C3:q r:*","tail_s":0})")["peak_dbfs"].asDouble() >
               -40);
         ++patches;

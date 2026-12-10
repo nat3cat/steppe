@@ -1,7 +1,7 @@
 # Spec: Marram — the stock synthesizer
 
 **Status:** Implemented: the voice, its modulation and its editor. The
-synth guide (`skill/guides/sound-design.md`) and the evaluation tasks use
+evaluation tasks (`tools/eval-harness/marram-recipes.json`) use
 it; Orrery, the hand-written synthesizer it replaced, was removed on
 2026-10-21.
 **Plugin:** `plugins/marram`, CLAP id `com.suppleaudio.marram`,

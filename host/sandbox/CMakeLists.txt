@@ -27,7 +27,7 @@ if(SUPPLE_BUILD_TESTS)
                              FIXTURE_VST3_PATH="${CMAKE_BINARY_DIR}/host/clap-host/test-vst3.vst3"
                              STOCK_CLAP_DIR="${CMAKE_BINARY_DIR}/plugins/clap"
                              SUPPLE_SCRIPT_EXAMPLES="${PROJECT_SOURCE_DIR}/plugins/suite/examples"
-                             SUPPLE_SKILL_GUIDES="${PROJECT_SOURCE_DIR}/skill/guides"
+                             SUPPLE_MARRAM_RECIPES="${PROJECT_SOURCE_DIR}/tools/eval-harness/marram-recipes.json"
                              SUPPLE_EDITORS=$<BOOL:${SUPPLE_BUILD_GUI}>)
   # The optimizer end to end with the real synth (slow-ish; single-threaded).
   add_executable(sandbox-optimize.tests tests/test_optimize.cpp)

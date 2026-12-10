@@ -12,8 +12,8 @@ edited by hand:
 - `engine/` (the same split for the headless DAW, `<slug>-engine registry …`) and
   `engine-mcp-tools.json`.
 - `engine.lua`, `sandbox.lua` — LuaLS annotations of the scripting bindings
-  (`<slug>-engine registry --lua`): the `q` table of a script, generated from
-  the same schemas (`guides/lua.md`).
+  (`<slug>-engine registry --lua`): the `q` table of a `script.run` script,
+  generated from the same schemas.
 
 Regenerate with `tools/gen/update-generated.sh`.
 - `plugins/<plugin>.md` — from each stock plugin's semantic schema.

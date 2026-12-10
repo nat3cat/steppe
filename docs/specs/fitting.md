@@ -211,9 +211,9 @@ tmpfs and can vanish; keep a copy of anything expensive to recompute):
 3. Render `dsp.preview` across its states (rest, hover, drag, played keys,
    each switch) and check the built `.clap` editor too, inspecting every
    image.
-4. Write `skill/guides/<name>.md` (and its row in `skill/SKILL.md`),
-   `docs/specs/<name>.md`, the row in `docs/specs/effects.md`, and the
-   tables in `plugins/README.md` and `plugins/AGENTS.md`.
+4. Write `docs/specs/<name>.md`, the row in `docs/specs/effects.md`, and the
+   tables in `plugins/README.md` and `plugins/AGENTS.md` (ensure every parameter
+   has `.help()` so agents discover it directly via `fx_describe`).
 5. Run `dev`, the whole `gcc` tree and `rtsan` for the plugin.
 
 ## 5. Oversampling

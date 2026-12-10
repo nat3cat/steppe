@@ -2,8 +2,8 @@
 
 **Status:** Implemented: the synthesis engine, its calibration, ten
 factory patches, the plugin's scaffolding (phase 1) and its own editor, a
-drawn stage piano with a playable keyboard (phase 2, §5). The agent guide
-is `skill/guides/alder.md`.
+drawn stage piano with a playable keyboard (phase 2, §5). Agents inspect its
+parameters and schema live via `fx_describe` / `plugin_describe`.
 **Plugin:** `plugins/alder`, CLAP id `com.suppleaudio.alder`, instrument,
 32 voices. A DSP script compiled natively (ADR-0047),
 `plugins/alder/script/alder.cpp`. State tag `VKOu` (the player's for the id),

@@ -1,134 +1,56 @@
 ---
 name: steppe
-description: Operate the Steppe DAW and its stock plugins (synth, EQ, dynamics, effects) through their MCP tools — write MIDI in Steppe notation, program synth patches, render and analyze audio, mix, route, render stems. Use whenever a task involves making or changing music, sounds or mixes in Steppe or its plugin sandbox.
+description: Companion guide to the Steppe DAW and plugin sandbox MCP server — exploring sessions, commands, plugins, racks, MIDI notation, audio rendering/analysis, and writing custom DSP plugins and rack modules. Use whenever working with Steppe through its MCP tools.
 ---
 
 # Steppe
 
-Steppe is a DAW driven through typed commands. You drive it through
-MCP tools (in the sandbox: `plugin_*`, `patch_*`, `render`, `analyze`, …; in
-the DAW: dedicated command tools plus `describe` / `exec` / `query` for the rest).
-Humans use the same commands through the GUI. Session edits enter the undo
-history; queries and rendering alone do not.
+Steppe is a DAW (and optional standalone plugin sandbox) driven by typed commands shared with the GUI. Session edits enter the undo history; queries, previews, and renders do not.
 
-## Tools: core set + describe/exec/query
+The MCP server is self-describing. Explore the live session, commands, plugins, and modules directly instead of guessing.
 
-The engine lists 39 common command tools plus `describe`, `exec` and `query` by
-default. A proxy to the GUI also lists its existing `gui_selection` tool. Dedicated
-tools need no lookup. To find any other command, walk `describe` in three steps:
-`describe {}` lists the command groups, one line each (`fx`, `track`, `render`, ...);
-`describe {"group": "fx"}` lists that group's commands (name, kind, summary);
-`describe {"command": "fx.patch.list"}` gives its arguments, result schema, errors
-and examples. `describe {"text": "patch"}` searches names and summaries across groups, in any case
-(a long answer says `truncated`: add `group` or a longer text). Call the command with
-`exec {"command": "fx.patch.list", "args": {"fx": "fx_2"}}`, or use `query`
-with the same arguments for read-only commands. Dedicated tools omit result
-schemas; use `describe {"command": ...}` when you need one. Clients that defer tool loading can
-start `steppe-mcp --tools all` or `steppe-engine --mcp --tools all` to list every
-non-Internal command as a dedicated tool. The sandbox's dedicated set is unchanged.
+## Discovering and calling commands
 
-Guides use dotted registry names (`render.mix`) and dedicated MCP tool names
-(`render_mix`). For any registered command, use
-`exec {"command": "render.mix", "args": {"analyze": "summary"}}`. Only names
-listed by `tools/list` are directly callable tools.
+Dedicated MCP tools cover common operations (`session_describe`, `track_*`, `item_*`, `midi_*`, `fx_*`, `route_add`, `env_*`, `modulate`, `render_*`, `analyze_*`, `branch_*`, `transport_*`, `batch`, `gui_selection`). For everything else:
 
-| Task | Sandbox tool | DAW tool |
+1. `describe {}` — lists every command group with a one-line summary.
+2. `describe {"group": "rack"}` or `describe {"text": "preset"}` — lists matching commands.
+3. `describe {"command": "rack.patch"}` — returns full argument/result schemas, errors, and examples.
+4. Run mutating commands with `exec {"command": "...", "args": {...}}`, or read-only ones with `query {"command": "...", "args": {...}}`.
+
+Registry commands use dotted names (`fx.patch.list`); dedicated MCP tools use underscores (`fx_patch_get`). Only names in `tools/list` are callable directly.
+
+| Operation | DAW tool | Sandbox tool |
 |---|---|---|
-| Render and analyze | `render` with `analyze: "summary"` | `render_mix` with `analyze: "summary"` |
-| Audition / listen (audio models) | `render` with `preview: true, include_audio: true` | `render_audition {start_bar, bars, solo?, before?}` (or `preview: true, include_audio: true` on `render_mix`, or `render.stems` through `exec`) |
-| Inspect a render | `analyze {source: <render id>}` | `analyze_render {render: <render id>}` |
-| Compare | `compare {reference, test}` | `analyze_compare {reference, test}` |
-| Merge a patch | `patch_merge {instance, patch}` | `fx_patch_merge {fx, patch}` |
-| Read changed values | `patch_get {instance, detail: "changed"}` | `fx_patch_get {fx, changed_only: true}` |
+| Render | `render_mix` / `render_audition` | `render` |
+| Analyze / compare | `analyze_render`, `analyze_track`, `analyze_compare` | `analyze`, `compare` |
+| Read / merge patch | `fx_patch_get`, `fx_patch_merge` | `patch_get`, `patch_merge` |
+| Describe plugin | `fx_describe` (or `plugin.describe`) | `plugin_describe` |
 
-Braced calls with bare names or angle brackets are argument sketches: replace
-them with actual values. Fenced JSON examples are JSON; pass them to the named
-tool (or as `args` through `exec`).
+## Practical mechanics
 
-## Rules that matter more than anything below
+- **Orient first.** `session_describe` summarizes tracks, FX chains, routes, and console settings; `gui_selection` shows what the user currently has selected in the app.
+- **Inspect plugins and modules live.** `plugin_list` lists every available plugin (stock, third-party CLAP, and custom DSP scripts). On a loaded instance, `fx_describe {"fx": "fx_1", "full": true}` returns all parameter keys, physical units, ranges, choices, `active_when` conditions, descriptions, live problems, drum/key note names, and the patch schema. `fx_patch_get {"fx": "fx_1", "changed_only": true}` shows only non-default values. For modular racks, use `module.list`, `module.describe`, and `module.get` (which returns any built-in or library module's full source).
+- **Physical units and merge patches.** Semantic plugins accept physical units (`"-3 dB"`, `"1.2 kHz"`, `"5 ms"`, `"50%"`) or plain numbers in their canonical unit. Pass only the keys you want to change to `fx_patch_merge`; `null` removes a key. Plain (non-semantic) plugins use `fx.param.set`.
+- **Atomic batches and Lua scripting.** `batch` runs multiple commands as one atomic undo step; later steps can reference earlier results with `"${step_as.field}"` (for example, `"track": "${t.track}"`). For loops, conditionals, or math over the command bus, `script.run` executes sandboxed Lua 5.4 (`q.<group>.<cmd>{...}`, `q.batch(label, fn)`).
+- **Listen, measure, and branch.** `render_audition` renders bars (with optional temporary `solo`, or `before` for stitched A/B clips) and returns inline audio (for audio-capable models) plus `bars`/`markers` timestamp maps without editing the session. Pair listening with `analyze_render` / `analyze_track` / `analyze_compare` (in the sandbox, `render` with `preview: true, include_audio: true` and `analyze: "summary"`). Use `branch_*` to try alternatives non-destructively so the user can A/B them.
+- **Read errors.** Every error includes `code`, `path`, and an actionable `hint`—follow it rather than guessing.
 
-1. **Measure and listen — don't guess.** After every change that affects
-   sound, render and read the analysis report, then compare against a
-   reference using the tools for your host in the table above. **If your model
-   can process audio, listen too:** pair numbers (loudness, true peak, mono
-   compatibility, masking) with your ears (timbre, groove, arrangement,
-   transitions, vibe). In the DAW, use `render_audition` (`start_bar`, `bars`,
-   optional temporary `solo`, and `before` for stitched A/B clips — returns a
-   compact MP3 inline by default) and the `bars`/`markers` timestamp maps in
-   render results to jump straight from a timestamp you hear to the bar to
-   edit; in the sandbox, pass `preview: true, include_audio: true` to `render`.
-   If your model is text-only, rely on the analysis reports and comparisons.
-2. **Use real units.** Values are physical: `"cutoff": "1.2 kHz"`,
-   `"attack": "5 ms"`, `"gain": "-3 dB"`, `"fine": "+7 ct"`. Plain numbers
-   are in the parameter's canonical unit (Hz, ms, dB, st, ct, %).
-3. **Change small things with merge patches.** Use your host's patch-merge
-   tool with only the members you want to change;
-   `null` deletes a member. Read the current patch first; the changed-values
-   forms above are short.
-4. **Group related steps into one `batch`** — atomic (all or nothing), one
-   undo step, and later steps can reference earlier results with
-   `"${name.field}"`.
-5. **Read errors; they tell you the fix.** Every error has a `path` and a
-   `hint` (valid range, closest valid name, an example). Fix exactly what it
-   says and retry once; don't guess around it. A `path` is usually a pointer
-   into your arguments; some errors give a locator that does not resolve there
-   (`take.comp` names the edit-group member that stopped it as
-   `/args/members/tr_2/items/it_5`): read it as where, not as a place in your
-   call.
-6. **Taste is the human's.** Numbers — and your own listening, if audio-capable —
-   tell you whether you hit a target, not whether the human loves it. When a
-   result matters, say what you aimed for, what the numbers (and listening)
-   show, and ask the human to listen. In the DAW, propose changes on a branch
-   so they can A/B and accept or reject.
-7. **Let the optimizer tune numbers.** You choose the structure (which
-   modules, which routes, which parameters matter); the sandbox's
-   `optimize_start` tunes up to 32 active, writable, modulatable float parameters against a reference
-   or a target profile.
-   Don't hand-tweak ten knobs one at a time.
+## What Steppe offers (explore via `describe`)
 
-## Where to read next (load only what the task needs)
+- **Arrangement & MIDI:** `track`, `item`, `midi`, `take`, `audio`, `tempo`, `timesig`, `marker`, `region`
+- **Clip launcher & song context:** `scene`, `clip`, `launch`, `arrangement`; `context`, `key`, `chord` (takes and clips can follow the song's key or chords)
+- **Plugins, routing & automation:** `plugin`, `fx` (track, input, and take chains), `route` (sends, sidechain keys, MIDI routes), `group`, `vca`, `env`, `autoitem`
+- **Modular racks & modulation:** `rack` (`rack.patch` adds named modules and cables together; `rack.probe` measures signals; `rack.capture` prints rack CV/gate to MIDI), `module`, `cable`, `modulate`, `modulation`
+- **Custom plugins & rack modules:** `dsp` (`dsp.write`, `dsp.edit`, `dsp.check`, `dsp.test`, `dsp.preview`, `dsp.export`) compiles single-file C++ effects and instruments on save and hot-reloads them live; `module.write` and `module.fork` do the same for custom rack modules. Once compiled, custom plugins and modules work identically to built-in ones.
+- **Transport, rendering & tuning:** `transport`, `render`, `analyze`, `branch`, `history`; in the sandbox, `optimize_*` can tune up to 32 active continuous parameters against a reference or target profile.
 
-| Task | Read |
-|---|---|
-| Writing melodies, chords, drums, bass lines, controller moves | `guides/notation.md` |
-| The project's key, chords and sections: reading and setting them, how notes are spelled | `guides/harmony.md` |
-| Moving a parameter or a level with an LFO, a random source, a macro or another track's level (ducking): `modulate`, `modulation.*`, and how to measure it | `guides/modulation.md` |
-| Trying ideas as scenes of clips, launching them, and turning scenes into a song with sections: `scene.*`, `clip.*`, `launch.*`, `arrangement.build` | `guides/launcher.md` |
-| Several takes of one part (loop-recorded passes): choosing one per stretch with crossfaded seams (a `take.comp` without `crossfade` keeps the seams it does not touch; it no longer resets them to 10 ms), flattening a comp: `take.comp`, `take.activate` | `guides/takes.md` |
-| The sandbox loop: load a plugin, program it, render, analyze, iterate | `guides/sandbox-loop.md` |
-| EQ: rumble, masking, harshness, de-essing, dynamic and mid/side bands (Yarrow) | `guides/eq.md` |
-| A real room or hall: its size, materials, where the sound and the listener stand, decay, clarity, held ambience (Ghyll) | `guides/reverb.md` |
-| Designing a synth sound: oscillators, filters, envelopes, LFOs, routes, factory starting points (Marram) | `guides/sound-design.md`, then `plugin_describe` / `fx_describe` for exact fields |
-| Playing a sample: a file or a factory sample pitched with a loop, as a one-shot, or sliced onto keys (Coppice) | `guides/sampler.md` |
-| A drum kit from samples: sixteen pads on the GM keys, factory kits, choke groups, variation per hit, extra outputs (Pollard) | `guides/drum-sampler.md` |
-| An acoustic drum kit: a stave kit and cymbals synthesized, GM and extended drum keys, a continuous hi-hat pedal, snare wires on and off, cymbal chokes, humanize, rooms, 8 aux outputs (Drumlin) | `guides/drum-machine.md` |
-| An electric piano: a 73-key stage tine piano synthesized, bark, bell, preamp, mono-safe stereo double, per-note or cabinet vibrato (Alder) | `guides/alder.md` |
-| An electric bass: a dual-pickup bass synthesized, finger-to-thumb pluck, clank, growl, palm mute, split stereo, tube drive and cabinet (Rowan) | `guides/rowan.md` |
-| An acoustic piano: an antique honky-tonk saloon upright synthesized, 88 keys, beating unisons, hammer and knock, sympathetic ring, saloon or parlor room, wobble (Larch) | `guides/larch.md` |
-| A concert grand piano: a modern concert grand synthesized, 88 keys, sixteen strike strengths, felt hammers, stretched tuning, duplex shimmer and sympathetic harp, lid, spaced stereo pair, studio, hall or close room (Spruce) | `guides/spruce.md` |
-| Corrective mixing (levels, rumble, masking, loudness targets) and automation | `guides/mixing.md` |
-| Compressing (six characters, upward too), external-key ducking, catching peaks (Sundew/compressor) | `guides/comp.md` |
-| Limiting the master to a true-peak ceiling, loudness targets (LUFS), level-matched comparison (Treeline/limiter) | `guides/limiter.md` |
-| Gain staging, polarity, channel checks, width, balance, bass mono, lining tracks up (Hickory/utility) | `guides/utility.md` |
-| A level change at one point in an FX chain: driving a plugin harder, trimming after one (Gain) | `guides/gain.md` |
-| Cleaning spill or noise with a gate or expander, finding its threshold (Sorrel/gate) | `guides/gate.md` |
-| Saturation and distortion, from subtle colour to folding, crushing and tuned feedback (Teasel) | `guides/drive.md` |
-| Onset punch, softer attacks, shorter or longer decays (Gorse, the transient shaper) | `guides/transient.md` |
-| Writing a Lua script (loops, conditionals, subscriptions, one transaction) | `guides/lua.md`, `generated/engine.lua` |
-| Writing a plugin of your own: an effect or an instrument as a DSP script (`exec {"command": "dsp.write"}`, then `fx_add`) | `guides/dsp-workflow.md`, `guides/dsp-language.md`, `generated/dsp-examples.md` |
-| Modular racks: modules and cables on a channel, generative patches, a plug-in in a rack, a rack as an effect, rack presets | `guides/rack.md`, `generated/rack-modules.md` |
-| Writing a rack module of your own (`exec {"command": "module.write"}`, then `exec {"command": "rack.patch"}`) | `guides/modules.md` |
-| Exact command arguments and results | `generated/sandbox/index.md` (sandbox) or `generated/engine/index.md` (DAW): read the index, then one group's file (`generated/engine/fx.md`); or the `describe` tool |
-| A stock plugin's parameters and patch format | its guide, and `plugin_describe` (sandbox) or `fx_describe` (DAW) for every field, unit and range |
-| Echoes: in time or free, ping-pong, groove, tape and analog, pitch-shifted, reversed or smeared, ducked or frozen (Bracken) | `guides/delay.md` |
-| Chorus, stereo widening, string ensemble, multi-voice doubling and vibrato, with lows kept dry (Withy) | `guides/chorus.md` |
-| Phasing: swirls, resonant sweeps, a photocell vibe's throb, envelope and tempo sweeps, an endless barber pole (Pollia) | `guides/phaser.md` |
-| Tape: a mix's peaks gently rounded, drums pushed into tape, head bump, wow and flutter, hiss, a worn machine or a cassette (Umber) | `guides/tape.md` |
-| Guitar or bass DI into an amp and a miked cabinet: cleans to high gain, the tone stack, mic placement, the cabinet or the amp alone (Hornbeam) | `guides/amp.md` |
-| Measuring loudness, peaks, tonal balance, stereo and key at any point in a chain, and reading any plugin's meters (Lichen, `fx.meters`) | `guides/analyzer.md` |
-| What the analysis numbers mean | `guides/analysis.md` |
+## Language references
 
-Files under `generated/` are produced from the code for this skill version.
-If a guide and a generated reference disagree, prefer the generated reference.
-If the running host is a different version, use its live `describe` and
-`tools/list` schemas.
+Read these only when writing in one of Steppe's three DSLs (the parts `describe` cannot spell out in full):
+
+- **MIDI notation:** `guides/notation.md` (and `generated/notation-reference.md` for complete duration, chord, drum, and CC tables)
+- **Custom DSP plugins (`Effect` / `Instrument`):** `guides/dsp-language.md` (and `generated/dsp-examples.md` for tested example scripts)
+- **Custom rack modules (`Module`):** `guides/modules.md` (plus `module.get` on any built-in module)
+
+`generated/` also holds build-verified offline snapshots of command docs, Lua stubs, and built-in rack modules; prefer live `describe` and `module.describe` against the running host.

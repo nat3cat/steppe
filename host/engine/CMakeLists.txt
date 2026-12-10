@@ -139,7 +139,7 @@ if(SUPPLE_BUILD_TESTS)
                              BRIDGE_PATH="$<TARGET_FILE:${PRODUCT_SLUG}-bridge>"
                              STOCK_CLAP_DIR="${CMAKE_BINARY_DIR}/plugins/clap"
                              SUPPLE_SCRIPT_EXAMPLES="${PROJECT_SOURCE_DIR}/plugins/suite/examples"
-                             SUPPLE_RACK_GUIDE="${PROJECT_SOURCE_DIR}/skill/guides/rack.md"
+                             SUPPLE_RACK_RECIPES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/rack_recipes.md"
                              SUPPLE_EDITORS=$<BOOL:${SUPPLE_BUILD_GUI}>)
   # Only Linux builds locally: this catches a POSIX-only header or call, or the
   # JACK fixtures, outside a conditional in the portable list before native CI.

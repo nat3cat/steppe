@@ -104,9 +104,9 @@ DSP and patch contracts: `docs/specs/stock-effects.md` (the effects) and
 `docs/specs/marram.md` (the synthesizer). `docs/specs/fitting.md` is how a
 synthesized instrument is fitted to reference recordings (Alder, Rowan,
 Larch, Spruce, Drumlin): measurement, engine and CPU budget, the build
-phases, and the checks. The agent
-guides in `skill/guides/<id>.md` describe each plugin's patches for agents;
-update them when a patch format or a parameter's meaning changes.
+phases, and the checks. Keep every parameter's `.help()`, units, ranges and
+`.activeWhen` conditions accurate—agents discover plugins live through
+`fx_describe` / `plugin_describe` rather than per-plugin skill files.
 
 ## Checks
 

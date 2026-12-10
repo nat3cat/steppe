@@ -80,8 +80,8 @@ player, and every check the other stock plugins have.
    parameter key and the id: sessions and patches find them by name.
 3. Build (`cmake --build build/dev --target plugin-<name>`), run
    `ctest -R plugin.<name>`, regenerate `Catalog.cpp` if a parameter came
-   or went, and update the plugin's guide in `skill/guides/` and its section
-   in `docs/specs/stock-effects.md`.
+   or went, and update its section in `docs/specs/stock-effects.md` (keep
+   parameter `.help()` text current for `fx_describe` / `plugin_describe`).
 
 A new synthesized instrument fitted to recordings (Alder, Rowan, Larch,
 Spruce, Drumlin) follows `docs/specs/fitting.md`.

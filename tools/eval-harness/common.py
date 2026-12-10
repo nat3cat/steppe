@@ -242,9 +242,8 @@ def setup(client, task):
 
 
 def recipe_patch(task):
-    text = (ROOT / "skill/guides/sound-design.md").read_text(encoding="utf-8")
-    recipes = [json.loads(block) for block in re.findall(r"```json\n(.*?)\n```", text, re.S)]
-    return recipes[task["recipe_index"]]
+    data = json.loads((ROOT / "tools/eval-harness/marram-recipes.json").read_text(encoding="utf-8"))
+    return data["recipes"][task["recipe_index"]]["patch"]
 
 
 def validate_task(task):

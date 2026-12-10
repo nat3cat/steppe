@@ -4,7 +4,7 @@ The canonical reference for DSP scripts (ADR-0032): plugins written as one
 C++ file, compiled when they are saved and run by the player plugin. The
 same file also compiles as ordinary C++ against `<supple/script.h>`, which
 is how a script becomes a standalone plugin, and it means the same thing
-both ways. Workflow and commands: `guides/dsp-workflow.md`.
+both ways. Commands: `describe {"group": "dsp"}`; tested examples: `generated/dsp-examples.md`.
 
 ## A script
 

@@ -177,12 +177,11 @@ In the engine library (monorepo, all presets):
 In the plugin copy (as Orrery): `host_smoke`, `editor_input`, the template's host contract, and the clap-validator run
 (`plugin.<id>.validator`, label `slow`).
 
-### 1.8 Skill and docs
+### 1.8 Docs and self-description
 
-- `skill/guides/<id>.md`: what the plugin is for, every key with its unit
-  and range, three short recipes (e.g. the EQ: remove rumble, carve a
-  masking region reported by `analyze.masking`, de-harsh), and honest limits.
-  Linked from `skill/SKILL.md` and `skill/guides/mixing.md`.
+- Every parameter carries `.help("...")`, clear units, ranges, and `.activeWhen`
+  conditions so agents discover the plugin directly via `fx_describe` /
+  `plugin_describe` (no per-plugin guide in `skill/guides/`).
 - `plugins/<id>/STEPPE.md` (deviations from the template) and a STATUS row.
 
 ## 2. EQ — Yarrow [`yarrow`] (`stock-effects.md` §1)

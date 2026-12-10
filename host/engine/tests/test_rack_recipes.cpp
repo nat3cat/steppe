@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The recipes in the agents' rack guide (skill/guides/rack.md, "Recipes"),
-// run as printed: each JSON block goes to rack.patch on a fresh rack, and
-// what it cables into the Out is probed, so a renamed module, port, param or
-// choice key breaks this test instead of the guide.
+// End-to-end rack patching and generative composition fixtures
+// (host/engine/tests/fixtures/rack_recipes.md): each JSON block goes to
+// rack.patch on a fresh rack, and what it cables into the Out is probed, so a
+// renamed module, port, param or choice key breaks this test.
 #include <doctest/doctest.h>
 
 #include <algorithm>
@@ -34,8 +34,8 @@ struct Recipe {
 
 // Every recipe with a JSON block, in the guide's order.
 std::vector<Recipe> recipes() {
-    auto text = readTextFile(SUPPLE_RACK_GUIDE, 1 << 20);
-    REQUIRE_MESSAGE(text, "the rack guide is missing: " << SUPPLE_RACK_GUIDE);
+    auto text = readTextFile(SUPPLE_RACK_RECIPES, 1 << 20);
+    REQUIRE_MESSAGE(text, "the rack recipes fixture is missing: " << SUPPLE_RACK_RECIPES);
     const std::string& t = *text;
     const auto begin = t.find("\n## Recipes");
     REQUIRE(begin != std::string::npos);
@@ -199,7 +199,7 @@ struct Step {
 
 // The calls of "Compose with a rack", in order: every ```json <command> block.
 std::vector<Step> composeSteps() {
-    auto text = readTextFile(SUPPLE_RACK_GUIDE, 1 << 20);
+    auto text = readTextFile(SUPPLE_RACK_RECIPES, 1 << 20);
     REQUIRE(text);
     const std::string& t = *text;
     const auto begin = t.find("\n## Compose with a rack");

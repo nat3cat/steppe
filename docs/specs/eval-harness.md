@@ -18,8 +18,8 @@ coverage, not usability.
 Task files are `tools/eval-harness/tasks/<suite>/<task>.json`, schema
 `supple.eval-task/1.0`. Required fields: `id`, `suite`, `prompt`, `phrase`,
 `setup` (typed command/args pairs), `settings`, `render`, `score`, `limits`,
-`listening`, and `recipe_index` (one-based JSON recipe number in
-`skill/guides/sound-design.md`; the introductory anatomy example is number 0).
+`listening`, and `recipe_index` (one-based index in
+`tools/eval-harness/marram-recipes.json`; the introductory anatomy example is index 0).
 Every task plays Marram (`com.suppleaudio.marram`), loaded by its `setup`
 as `in_1`.
 A task's complete JSON is hashed into the report. Unknown selectors, malformed
