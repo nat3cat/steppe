@@ -16,9 +16,8 @@ from process_tree import spawn_group
 
 
 def preamble(task, reference=None, blind=False):
-    files = ["SKILL.md", "guides/sandbox-loop.md", "guides/analysis.md", "guides/notation.md"]
-    if task["suite"] != "notation":
-        files.append("guides/sound-design.md")
+    # SKILL.md names the sandbox tools; notation is the one language a task writes in.
+    files = ["SKILL.md", "guides/notation.md"]
     skill = "\n\n".join((ROOT / "skill" / name).read_text(encoding="utf-8") for name in files)
     prompt = ("You are being evaluated using only the sandbox MCP tools. The following is the "
               "bundled product skill (guides are supplied here because file tools are disabled).\n\n"

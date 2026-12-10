@@ -4,8 +4,9 @@
 /skill/generated/** text eol=lf
 /plugins/suite/examples/** text eol=lf
 # Read byte for byte: the factory rack patches are checked canonical, and the
-# rack guide's recipes are parsed out of the Markdown.
+# rack recipes fixture is parsed out of the Markdown.
 /modules/patches/** text eol=lf
 /skill/guides/** text eol=lf
+/host/engine/tests/fixtures/rack_recipes.md text eol=lf
 # Replayed line by line by the plan-swap soak's ctest entries.
 /tests/fuzz/plan-soak-corpus/** text eol=lf

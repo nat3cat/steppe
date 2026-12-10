@@ -4,7 +4,7 @@ Generated from `plugins/suite/examples` by `tools/gen/update-generated.sh`.
 Every one is tested: compiled to machine code, interpreted and compiled as
 C++, with the same output, and played by the script player. Start from the
 closest, change it, and keep what works (`guides/dsp-language.md` is the
-language, `guides/dsp-workflow.md` the commands).
+language; `describe {"group": "dsp"}` lists the commands).
 
 | Example | What it is |
 |---|---|

@@ -11,6 +11,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../../../tests/file_platform.h"
@@ -32,11 +33,19 @@ struct Recipe {
     std::string json;   // its ```json block, as printed
 };
 
-// Every recipe with a JSON block, in the guide's order.
-std::vector<Recipe> recipes() {
+// The fixture's text with LF line ends: a CRLF checkout (Windows autocrlf)
+// reads the same.
+std::string fixtureText() {
     auto text = readTextFile(SUPPLE_RACK_RECIPES, 1 << 20);
     REQUIRE_MESSAGE(text, "the rack recipes fixture is missing: " << SUPPLE_RACK_RECIPES);
-    const std::string& t = *text;
+    std::string t = std::move(*text);
+    std::erase(t, '\r');
+    return t;
+}
+
+// Every recipe with a JSON block, in the guide's order.
+std::vector<Recipe> recipes() {
+    const std::string t = fixtureText();
     const auto begin = t.find("\n## Recipes");
     REQUIRE(begin != std::string::npos);
     const auto end = t.find("\n## ", begin + 1);
@@ -199,9 +208,7 @@ struct Step {
 
 // The calls of "Compose with a rack", in order: every ```json <command> block.
 std::vector<Step> composeSteps() {
-    auto text = readTextFile(SUPPLE_RACK_RECIPES, 1 << 20);
-    REQUIRE(text);
-    const std::string& t = *text;
+    const std::string t = fixtureText();
     const auto begin = t.find("\n## Compose with a rack");
     REQUIRE(begin != std::string::npos);
     const auto end = t.find("\n## ", begin + 1);

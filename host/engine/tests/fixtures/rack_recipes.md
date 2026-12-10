@@ -292,7 +292,7 @@ the lead, bass and chords, Drumlin for the drums.
   {"command": "fx.add", "args": {"track": "tr_5", "plugin": "com.suppleaudio.drumlin"}}]}
 ```
 
-Then mix and render as for any song (`guides/mixing.md`). To hear the
+Then mix and render as for any song. To hear the
 patch itself while you shape it, cable voices into the Out as in the
 recipes, then remove them before you capture, or keep the rack as one
 more part.

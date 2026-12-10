@@ -27,7 +27,7 @@ string(APPEND text "Generated from `plugins/suite/examples` by `tools/gen/update
 string(APPEND text "Every one is tested: compiled to machine code, interpreted and compiled as\n")
 string(APPEND text "C++, with the same output, and played by the script player. Start from the\n")
 string(APPEND text "closest, change it, and keep what works (`guides/dsp-language.md` is the\n")
-string(APPEND text "language, `guides/dsp-workflow.md` the commands).\n\n")
+string(APPEND text "language; `describe {\"group\": \"dsp\"}` lists the commands).\n\n")
 string(APPEND text "| Example | What it is |\n|---|---|\n")
 set(sections "")
 foreach(name IN LISTS order)
