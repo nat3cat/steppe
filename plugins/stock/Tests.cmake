@@ -77,11 +77,7 @@ function(stock_tests name artifact id knob)
         target_compile_definitions(${probe} PRIVATE PROBE_PLAIN_PARAM="${knob}")
         supple_defaults(${probe})
       endif()
-      add_test(NAME ${t}.embedding COMMAND ${CMAKE_COMMAND} -DPROBE=$<TARGET_FILE:${probe}>
-        "-DPLUGIN=${clap}" -DNAME=${name} -DEXTRA=${extra}
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/../EditorProbes.cmake")
-      set_tests_properties(${t}.embedding PROPERTIES RESOURCE_LOCK plugin-editor-screen
-        LABELS tsan-skip SKIP_REGULAR_EXPRESSION "editor probes skipped")
+      editor_test(${name} stock $<TARGET_FILE:${probe}> "${clap}" ${name} ${extra})
     endif()
     add_dependencies(plugin-${name} ${probe})
   endif()

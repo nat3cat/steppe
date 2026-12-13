@@ -32,6 +32,14 @@ if(SUPPLE_BUILD_PLUGINS)
   # supple_add_template_product): one copy of their names, for the products' own suites and for
   # the exported projects' nested run (plugin.export.source).
   set(on_screen "^(x11-embedding|x11-embedding-overlapped|win32-embedding|win32-embedding-no-host-timer)$")
+  # Screen probes share one display. The player has its own nested tests.
+  function(editor_test name)
+    add_test(NAME plugin.${name}.embedding
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/editor_probes.py" ${ARGN})
+    set_tests_properties(plugin.${name}.embedding PROPERTIES
+      RESOURCE_LOCK plugin-editor-screen LABELS tsan-skip SKIP_RETURN_CODE 77)
+  endfunction()
+
   # supple_add_template_product(<name> <product> <artifact>): a product of
   # the plugin template at framework 1.16.1 or later, built from the template's
   # tree (plugins/template) with plugins/<product> as its product folder, as
@@ -131,34 +139,12 @@ if(SUPPLE_BUILD_PLUGINS)
       DEPENDEES build
       ALWAYS TRUE)
     if(SUPPLE_BUILD_TESTS)
-      # The X11 and Win32 embedding probes open a real editor in a window at
-      # a fixed spot on the screen and read its pixels back, and every
-      # product's suite shares one screen (one Xvfb on Linux CI). A covered
-      # window can read back the window over it: the X11 probe guards
-      # against that itself (framework 1.33.5), but the Win32 probe's
-      # fallback reads the screen. They run as plugin.<name>.embedding, one
-      # product at a time, beside the rest of the suite. macOS's probe
-      # captures its own window by number, so it stays in the suite.
-      #
-      # They also take over a window on whatever screen the suite runs on, so
-      # on a developer's desktop they are skipped unless
-      # SUPPLE_EDITOR_PROBE_TEST=1 (EditorProbes.cmake); native CI sets it.
-      # With the switch on, a selection that finds no probe fails where the platform
-      # has them (everywhere but macOS), so a renamed probe cannot pass silently.
-      # SUPPLE_GUI_DISPLAY_TEST is not the switch: it also opens the daw/gui
-      # and clap-host display tests, which CI leaves off (ADR-0040).
       add_test(NAME plugin.${name}.ctest
         COMMAND ${CMAKE_CTEST_COMMAND} --test-dir "${plugin_build}" --output-on-failure -E "${on_screen}")
-      add_test(NAME plugin.${name}.embedding
-        COMMAND ${CMAKE_COMMAND} -DCTEST=${CMAKE_CTEST_COMMAND} "-DTEST_DIR=${plugin_build}"
-                "-DREGEX=${on_screen}" "-DEXPECT_PROBES=$<NOT:$<BOOL:${APPLE}>>"
-                -P "${CMAKE_CURRENT_LIST_DIR}/EditorProbes.cmake")
-      # tsan-skip: one at a time, on the software renderer the tsan preset
-      # draws with, they take twelve minutes; the template's own tsan preset
-      # leaves the editor out as well.
-      set_tests_properties(plugin.${name}.embedding PROPERTIES RESOURCE_LOCK plugin-editor-screen
-                           LABELS tsan-skip
-                           SKIP_REGULAR_EXPRESSION "editor probes skipped")
+      # macOS captures its own window in the ordinary suite. On X11 and
+      # Win32 require the separate on-screen selection to match a test.
+      editor_test(${name} "${CMAKE_CTEST_COMMAND}" --test-dir "${plugin_build}"
+        --output-on-failure -R "${on_screen}" "--no-tests=$<IF:$<BOOL:${APPLE}>,ignore,error>")
     endif()
     set(${name}_clap "${staged}/${artifact}.clap" PARENT_SCOPE)
   endfunction()
