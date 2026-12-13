@@ -4,6 +4,7 @@
 // events through the root; the model read back; one history entry each.
 #include <doctest/doctest.h>
 #include "gui_fixture.h"
+#include "image_checks.h"
 #include "test_support.h"
 
 #include <filesystem>
@@ -236,10 +237,7 @@ TEST_CASE(
 
 TEST_CASE("arrange gestures: select, move (snapped, free, across tracks), trim, slip, fades") {
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
+    if (!f.ok) return;
     auto& g = f.view->gestures();
     const model::Id a = f.itemOnRow(0), b = f.itemOnRow(1);
     const ui::Rect ra = f.rectOf(a);
@@ -1137,9 +1135,7 @@ TEST_CASE("automation lanes: an item's take FX parameter gets a lane on the item
     }
     CHECK(static_cast<double>(dimmedWidth()) ==
           doctest::Approx(static_cast<double>(visible - played)).epsilon(0.01));
-    if (const char* out = std::getenv("SUPPLE_TEST_SNAPSHOTS"))
-        REQUIRE(gui::writePng(std::filesystem::path(out) / "take-fx-lane-dimmed.png",
-                              f.root->readBack()));
+    gui::test::snapshot(*f.root, "take-fx-lane-dimmed.png");
     const std::size_t lanesBefore = f.view->trackLayout().rows().size();
     // Another take active: the effect plays nowhere, so all of the lane is dimmed.
     auto second = f.dispatcher->execute(
@@ -2356,9 +2352,7 @@ TEST_CASE("arrange item menu splits at the edit cursor and disables zero crossin
     CHECK(rows[menuIndex(f, "Split item at prior zero crossing")].label ==
           "Split item at prior zero crossing");
     CHECK(rows[menuIndex(f, "Split item at prior zero crossing")].enabled);
-    if (const char* out = std::getenv("SUPPLE_TEST_SNAPSHOTS"))
-        REQUIRE(
-            gui::writePng(std::filesystem::path(out) / "item-split-menu.png", f.root->readBack()));
+    gui::test::snapshot(*f.root, "item-split-menu.png");
     // Export… is in the menu bar's Item menu.
     barMenu(f, audio);
     CHECK(ui::menuItems(*f.root->find("item.menu"))[menuIndex(f, "Export")].enabled);
@@ -2403,9 +2397,7 @@ TEST_CASE("the Item menu inserts a stretch marker at the cursor and skips MIDI")
     CHECK(rows[menuIndex(f, "Add stretch marker at cursor")].label ==
           "Add stretch marker at cursor");
     CHECK(rows[menuIndex(f, "Add stretch marker at cursor")].enabled);
-    if (const char* out = std::getenv("SUPPLE_TEST_SNAPSHOTS"))
-        REQUIRE(gui::writePng(std::filesystem::path(out) / "stretch-marker-menu.png",
-                              f.root->readBack()));
+    gui::test::snapshot(*f.root, "stretch-marker-menu.png");
     const auto steps = f.steps();
     pick(f, "Add stretch marker at cursor");
     const auto& markers = f.app->head().takes.find(take)->stretchMarkers;
@@ -2473,9 +2465,7 @@ TEST_CASE("arrange menu consolidates audio and heals compatible splits with shar
     CHECK(heal == consolidate + 1);
     CHECK(rows[consolidate].enabled);
     CHECK(rows[heal].enabled);
-    if (const char* out = std::getenv("SUPPLE_TEST_SNAPSHOTS"))
-        REQUIRE(gui::writePng(std::filesystem::path(out) / "consolidate-heal-menu.png",
-                              f.root->readBack()));
+    gui::test::snapshot(*f.root, "consolidate-heal-menu.png");
     const auto steps = f.steps();
     pick(f, "Heal splits");
     CHECK(f.steps() == steps + 1);
@@ -2534,8 +2524,7 @@ TEST_CASE("takes: show all takes spreads them out; a lane is heard, deleted from
     const ui::Rect r = f.rectOf(it);
     REQUIRE(views::Lanes::showsTakeLanes(r, 4));
     REQUIRE(f.view->lanesRect().contains(laneAt(f, it, 3)));
-    if (const char* out = std::getenv("SUPPLE_TEST_SNAPSHOTS"))
-        (void)gui::writePng(std::filesystem::path(out) / "takes-expanded.png", f.root->readBack());
+    gui::test::snapshot(*f.root, "takes-expanded.png");
     CHECK(f.view->trackLayout().heightOf(row) == doctest::Approx(bar + 4 * base));
     // A click on the third lane hears the third take.
     f.click(laneAt(f, it, 2));
@@ -3360,9 +3349,7 @@ TEST_CASE("automation points: select, move together, marquee, menu, clipboard, s
     CHECK(g.selectedPoints().size() == 3);
     // Rows: Insert point, rule, Select all, Copy, Cut, Paste, Delete, Point shape.
     rightClick({at(3).x + 40, area.y + area.h / 2});
-    if (const char* out = std::getenv("SUPPLE_TEST_SNAPSHOTS"))
-        (void)gui::writePng(std::filesystem::path(out) / "automation-points-menu.png",
-                            f.root->readBack());
+    gui::test::snapshot(*f.root, "automation-points-menu.png");
     f.menuRow("env.menu", 6);
     CHECK(f.steps() == steps + 2);
     REQUIRE(points().size() == 1);
@@ -3727,7 +3714,5 @@ TEST_CASE("modulation: an item's take FX route has its lane, and the item's name
     f.sync();
     CHECK(marks() == (views::kTakeNameMarksShown ? lit : none));
     CHECK(views::takeNameMark(f.app->head(), heard()).mark == views::kModMark);
-    if (const char* out = std::getenv("SUPPLE_TEST_SNAPSHOTS"))
-        REQUIRE(gui::writePng(std::filesystem::path(out) / "take-fx-modulated-item.png",
-                              f.root->readBack()));
+    gui::test::snapshot(*f.root, "take-fx-modulated-item.png");
 }

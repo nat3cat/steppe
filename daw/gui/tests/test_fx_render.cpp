@@ -6,9 +6,9 @@
 
 #include <SDL3/SDL.h>
 #include <doctest/doctest.h>
-#include <stb_image.h>
 #include "generated_media.h"
 #include "gui_fixture.h"
+#include "image_checks.h"
 #include "product_fixture.h"
 
 #include <algorithm>
@@ -136,6 +136,15 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     Result<json::Value> run(const char* command, json::Value args) {
         return dispatcher->execute({command, std::move(args), kTestOrigin});
     }
+    // run, which must succeed: its result. `exec` takes the arguments as JSON text.
+    json::Value call(const char* command, json::Value args) {
+        auto r = run(command, std::move(args));
+        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
+        return *r;
+    }
+    json::Value exec(const char* command, std::string_view args) {
+        return call(command, json::parse(args).value());
+    }
     json::Value args(std::initializer_list<std::pair<const char*, json::Value>> fields) {
         json::Value o = json::Value::object();
         for (const auto& [k, v] : fields) o[k] = v;
@@ -215,54 +224,29 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         return label ? label->text() : std::string();
     }
     void snapshot(const char* name) {
-        const char* out = std::getenv("SUPPLE_TEST_SNAPSHOTS");
-        if (!out) return;
+        if (!std::getenv("SUPPLE_TEST_SNAPSHOTS")) return;
         frame();
-        (void)gui::writePng(std::filesystem::path(out) / name, uiRoot().readBack());
+        gui::test::snapshot(uiRoot().readBack(), name);
     }
-    void golden(const char* name) {
-        const gui::Image image = uiRoot().readBack();
-#if !defined(__linux__)
-        REQUIRE(image.width > 0);
-        REQUIRE(image.height > 0);
-        REQUIRE(image.rgba.size() == static_cast<std::size_t>(image.width * image.height * 4));
-        bool varied = false;
-        for (std::size_t i = 4; i < image.rgba.size(); i += 4)
-            if (image.rgba[i] != image.rgba[0] || image.rgba[i + 1] != image.rgba[1] ||
-                image.rgba[i + 2] != image.rgba[2]) {
-                varied = true;
-                break;
-            }
-        CHECK(varied);
-        return;
-#endif
-
-        const auto path = std::filesystem::path(SUPPLE_GUI_GOLDEN_DIR) / name;
-        if (std::getenv("SUPPLE_UPDATE_GOLDEN") || !std::filesystem::exists(path)) {
-            REQUIRE(gui::writePng(path, image));
-            MESSAGE("golden written: " << path.string());
-            return;
-        }
-        int w = 0, h = 0, n = 0;
-        unsigned char* data = stbi_load(path.string().c_str(), &w, &h, &n, 4);
-        REQUIRE(data);
-        REQUIRE(w == image.width);
-        REQUIRE(h == image.height);
-        std::size_t off = 0;
-        for (std::size_t i = 0; i < image.rgba.size(); i += 4) {
-            int d = 0;
-            for (int c = 0; c < 3; ++c)
-                d = std::max(d, std::abs(int(image.rgba[i + c]) - int(data[i + c])));
-            off += d > 48;
-        }
-        stbi_image_free(data);
-        CHECK(off < image.rgba.size() / 4 / 200);
-    }
+    void golden(const char* name) { gui::test::checkGolden(uiRoot().readBack(), name); }
     // The stock plugins build with ALL: a partial build has none, and the FX
-    // tests skip rather than fail.
+    // tests skip rather than fail (false, said as a skip).
     bool stockPlugins() {
         auto r = run("plugin.list", json::Value::object());
-        return r && !(*r)["plugins"].asArray().empty();
+        if (r && !(*r)["plugins"].asArray().empty()) return true;
+        MESSAGE("skipped: no stock plugins (a partial build)");
+        return false;
+    }
+    // The first parameter of `effect` that fx.describe marks modulatable (a
+    // semantic plug-in's, by key), or empty.
+    std::string modulatableParam(model::Id effect) {
+        auto described = run("fx.describe", args({{"fx", effect.str()}, {"full", true}}));
+        REQUIRE(described);
+        if ((*described)["params"].isObject())
+            for (const auto& m : (*described)["params"].asObject())
+                if (const json::Value* mod = m.value.find("modulatable"); mod && mod->asBool())
+                    return m.key;
+        return {};
     }
     // Finds a stock plugin id by display name (the scan ordering varies).
     std::string pluginId(const char* name) {
@@ -274,6 +258,18 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         }
         FAIL("no plugin named " << name);
         return {};
+    }
+};
+
+// The engine and the app's commands without a window, for the tests of
+// words alone (they need the session and the registry, nothing drawn).
+struct Words : gui::test::ScratchDir, gui::test::TestEngine {
+    gui::UiState ui;
+    Words() : ScratchDir("fx-words") {
+        engine::AppOptions options;
+        options.workdir = path;
+        startEngine(std::move(options), gui::test::Attach::Yes,
+                    [this](cmd::Registry& r) { gui::registerGuiCommands(r, ui); });
     }
 };
 
@@ -317,25 +313,19 @@ TEST_CASE("FX and render hidden subpanels release focus; popup close releases it
 TEST_CASE("the render dialog says renders leave out the clips playing now") {
     Fixture f;
     if (!f.ok) return;
-    const auto run = [&](const char* name, std::string_view args) {
-        auto r = f.dispatcher->execute({name, json::parse(args).value(), kTestOrigin});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-    };
-    run("track.add", R"({"name": "Bass"})");
-    run("scene.add", R"({"name": "A"})");
-    run("clip.add", R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:q r:*"})");
+    f.exec("track.add", R"({"name": "Bass"})");
+    f.exec("scene.add", R"({"name": "A"})");
+    f.exec("clip.add",
+           R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:q r:*"})");
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
-    struct StopEngine {
-        engine::EngineApp& app;
-        ~StopEngine() { app.stopEngine(); }
-    } stop{*f.app};
+    gui::test::EngineStop stop{*f.app};
     REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
                                {.anticipative = false}));
     f.render->open();
     f.frame();
     CHECK_FALSE(f.uiRoot().find("render.clips.note"));  // every track on the arrangement
     f.render->close();
-    run("launch.clip", R"({"clip": "cl_1"})");
+    f.exec("launch.clip", R"({"clip": "cl_1"})");
     backend.run(4);
     f.app->tick();
     f.render->open();
@@ -344,14 +334,14 @@ TEST_CASE("the render dialog says renders leave out the clips playing now") {
     f.snapshot("render-clips-note.png");
     // While it stays open, the line follows the launches.
     CHECK(f.app->launchState().size() == 1);
-    run("launch.arrangement", "{}");
+    f.exec("launch.arrangement", "{}");
     backend.run(96000 / 256 + 4);
     f.app->tick();
     f.render->tick();  // the app's frame pass
     f.frame();
     CHECK(f.app->launchState().at(0).plays == engine::Engine::TrackLaunch::Plays::Arrangement);
     CHECK_FALSE(f.uiRoot().find("render.clips.note"));
-    run("launch.clip", R"({"clip": "cl_1"})");
+    f.exec("launch.clip", R"({"clip": "cl_1"})");
     backend.run(96000 / 256 + 4);
     f.app->tick();
     f.render->tick();  // the app's frame pass
@@ -367,15 +357,13 @@ TEST_CASE("the render dialog's Plays row: a performance renders its own range, o
     // file name gets an editable " performance", never written.
     Fixture f;
     if (!f.ok) return;
-    const auto run = [&](const char* name, std::string_view args) {
-        auto r = f.dispatcher->execute({name, json::parse(args).value(), kTestOrigin});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-    };
-    run("track.add", R"({"name": "Bass"})");
-    run("scene.add", R"({"name": "A"})");
-    run("clip.add", R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:q r:*"})");
+    f.exec("track.add", R"({"name": "Bass"})");
+    f.exec("scene.add", R"({"name": "A"})");
+    f.exec("clip.add",
+           R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:q r:*"})");
     // Saved with a seamless loop and a tail, and a saved range.
-    run("project.set",
+    f.exec(
+        "project.set",
         R"({"render": {"seamless_loop": true, "tail_s": 2, "bounds": "custom", "start_beat": 4, "end_beat": 12}})");
     f.render->open();
     f.frame();
@@ -450,16 +438,13 @@ TEST_CASE("the render dialog: a performance's file name follows Source until one
     // stems need {track}, or every stem lands on one file (render.path).
     Fixture f;
     if (!f.ok) return;
-    const auto run = [&](const char* name, std::string_view args) {
-        auto r = f.dispatcher->execute({name, json::parse(args).value(), kTestOrigin});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return r ? *r : json::Value();
-    };
-    run("track.add", R"({"name": "Bass"})");
-    run("track.add", R"({"name": "Keys"})");
-    run("scene.add", R"({"name": "A"})");
-    run("clip.add", R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:q r:*"})");
-    run("clip.add", R"({"track": "tr_2", "scene": "sc_1", "notation": "voice keys; 1: C4:q r:*"})");
+    f.exec("track.add", R"({"name": "Bass"})");
+    f.exec("track.add", R"({"name": "Keys"})");
+    f.exec("scene.add", R"({"name": "A"})");
+    f.exec("clip.add",
+           R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:q r:*"})");
+    f.exec("clip.add",
+           R"({"track": "tr_2", "scene": "sc_1", "notation": "voice keys; 1: C4:q r:*"})");
     f.render->open();
     f.render->setPlays(gui::RenderDialog::Plays::Launcher);
     const std::string mix = f.render->pattern();
@@ -499,13 +484,10 @@ TEST_CASE("the render dialog: the launcher's Start and End are checked as one ra
     // order never reaches the engine after Plays switches away and back.
     Fixture f;
     if (!f.ok) return;
-    const auto run = [&](const char* name, std::string_view args) {
-        auto r = f.dispatcher->execute({name, json::parse(args).value(), kTestOrigin});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-    };
-    run("track.add", R"({"name": "Bass"})");
-    run("scene.add", R"({"name": "A"})");
-    run("clip.add", R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:q r:*"})");
+    f.exec("track.add", R"({"name": "Bass"})");
+    f.exec("scene.add", R"({"name": "A"})");
+    f.exec("clip.add",
+           R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:q r:*"})");
     f.render->open();
     f.render->setDebounceMs(0);
     f.render->setPlays(gui::RenderDialog::Plays::Launcher);  // bars 1 to 5
@@ -843,22 +825,16 @@ TEST_CASE("the render dialog: Render and the queue say a refusal in the dialog's
     // without the command, the clip's id or the engine's text.
     Fixture f;
     if (!f.ok) return;
-    const auto run = [&](const char* name, std::string_view args) {
-        auto r = f.dispatcher->execute({name, json::parse(args).value(), kTestOrigin});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-    };
-    run("track.add", R"({"name": "Bass"})");
-    run("scene.add", R"({"name": "A"})");
+    f.exec("track.add", R"({"name": "Bass"})");
+    f.exec("scene.add", R"({"name": "A"})");
     const std::uint64_t before = f.app->head().version;
-    run("clip.add", R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:q r:*"})");
+    f.exec("clip.add",
+           R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:q r:*"})");
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
-    struct StopEngine {
-        engine::EngineApp& app;
-        ~StopEngine() { app.stopEngine(); }
-    } stop{*f.app};
+    gui::test::EngineStop stop{*f.app};
     REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
                                {.anticipative = false}));
-    run("launch.clip", R"({"clip": "cl_1"})");
+    f.exec("launch.clip", R"({"clip": "cl_1"})");
     backend.run(4);
     f.app->tick();
     std::vector<std::string> logged;
@@ -900,25 +876,17 @@ TEST_CASE("the render dialog: Render and the queue say a refusal in the dialog's
 TEST_CASE("the render dialog's Launcher range starts at the playhead's bar, for the clip playing") {
     Fixture f;
     if (!f.ok) return;
-    const auto run = [&](const char* name, std::string_view args) {
-        auto r = f.dispatcher->execute({name, json::parse(args).value(), kTestOrigin});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return r ? *r : json::Value();
-    };
-    run("track.add", R"({"name": "Bass"})");
-    run("scene.add", R"({"name": "A"})");
+    f.exec("track.add", R"({"name": "Bass"})");
+    f.exec("scene.add", R"({"name": "A"})");
     // Six beats: the range rounds up to whole bars (two).
-    run("clip.add",
-        R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:w | C3:h r:h"})");
-    run("clip.set", R"({"clip": "cl_1", "length": 6})");
+    f.exec("clip.add",
+           R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:w | C3:h r:h"})");
+    f.exec("clip.set", R"({"clip": "cl_1", "length": 6})");
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
-    struct StopEngine {
-        engine::EngineApp& app;
-        ~StopEngine() { app.stopEngine(); }
-    } stop{*f.app};
+    gui::test::EngineStop stop{*f.app};
     REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
                                {.anticipative = false}));
-    run("launch.clip", R"({"clip": "cl_1"})");
+    f.exec("launch.clip", R"({"clip": "cl_1"})");
     backend.run(4);
     f.app->tick();
     f.render->open();
@@ -939,31 +907,24 @@ TEST_CASE("the render dialog's Last capture: as heard, on the version it played 
     // asks the dry run before the render and shows why not in its words.
     Fixture f;
     if (!f.ok) return;
-    const auto run = [&](const char* name, std::string_view args) {
-        auto r = f.dispatcher->execute({name, json::parse(args).value(), kTestOrigin});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return r ? *r : json::Value();
-    };
-    run("track.add", R"({"name": "Bass"})");
-    run("scene.add", R"({"name": "A"})");
-    run("clip.add", R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:q r:*"})");
+    f.exec("track.add", R"({"name": "Bass"})");
+    f.exec("scene.add", R"({"name": "A"})");
+    f.exec("clip.add",
+           R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:q r:*"})");
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
-    struct StopEngine {
-        engine::EngineApp& app;
-        ~StopEngine() { app.stopEngine(); }
-    } stop{*f.app};
+    gui::test::EngineStop stop{*f.app};
     REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
                                {.anticipative = false}));
     const auto take = [&](bool edit) {
-        run("launch.capture", R"({"on": true})");
-        run("launch.clip", R"({"clip": "cl_1"})");
+        f.exec("launch.capture", R"({"on": true})");
+        f.exec("launch.clip", R"({"clip": "cl_1"})");
         // Stopped, a launch only queues: play (the second take follows a stop).
-        if (!run("launch.state", "{}")["playing"].asBool()) run("transport.play", "{}");
+        if (!f.exec("launch.state", "{}")["playing"].asBool()) f.exec("transport.play", "{}");
         backend.run(96000 / 256);
         f.app->tick();
         // An edit that compiles a plan (a mix parameter alone does not).
         if (edit) {
-            run("item.add", R"({"track": "tr_1", "bar": 3, "notation": "voice bass; 1: E3:w"})");
+            f.exec("item.add", R"({"track": "tr_1", "bar": 3, "notation": "voice bass; 1: E3:w"})");
             // The engine loads it once its sources are prepared (a worker),
             // on a later pass.
             const auto start = std::chrono::steady_clock::now();
@@ -976,7 +937,7 @@ TEST_CASE("the render dialog's Last capture: as heard, on the version it played 
         }
         backend.run(96000 / 256);
         f.app->tick();
-        run("transport.stop", "{}");
+        f.exec("transport.stop", "{}");
         backend.run(1);  // the stop heard, so the next take sees it stopped
         f.app->tick();
     };
@@ -1006,8 +967,8 @@ TEST_CASE("the render dialog's Last capture: as heard, on the version it played 
     json::Value theirs = json::Value::object();
     theirs["performance"] = "captured";
     theirs["operation"] = "mix";
-    json::Value dryMine = run("render.dry-run", json::writeCompact(mine));
-    json::Value dryTheirs = run("render.dry-run", json::writeCompact(theirs));
+    json::Value dryMine = f.exec("render.dry-run", json::writeCompact(mine));
+    json::Value dryTheirs = f.exec("render.dry-run", json::writeCompact(theirs));
     CHECK(json::writeCompact(dryMine["performance"]) ==
           json::writeCompact(dryTheirs["performance"]));
     // Back to the arrangement: the as-heard line goes with the rebuild, and a
@@ -1058,8 +1019,7 @@ TEST_CASE(
     // be made is not told to add {track}.
     Fixture f;
     if (!f.ok) return;
-    REQUIRE(f.dispatcher->execute(
-        {"track.add", json::parse(R"({"name": "Bass"})").value(), kTestOrigin}));
+    f.exec("track.add", R"({"name": "Bass"})");
     f.render->open();
     f.render->setDebounceMs(0);
     f.frame();
@@ -1119,14 +1079,16 @@ TEST_CASE(
     f.render->close();
 }
 
-TEST_CASE("the render dialog: a refusal of the preview outlives an action's success") {
+TEST_CASE("the render dialog: a refused preview outlives actions and their refusals") {
     // Round 179 F1 (probe B): Save as default rebuilds nothing, so nothing
     // asks the preview again; the refusal of the render the files describe
-    // stays on the red line, as Render is still refused.
+    // stays on the red line, as Render is still refused. Round 181 F1 (probe
+    // E): the preview's refusal changes only when a preview answers. An
+    // action's refusal shows over it; the action's later success clears that
+    // and the preview's reason comes back.
     Fixture f;
     if (!f.ok) return;
-    REQUIRE(f.dispatcher->execute(
-        {"track.add", json::parse(R"({"name": "Bass"})").value(), kTestOrigin}));
+    f.exec("track.add", R"({"name": "Bass"})");
     f.render->open();
     f.render->setDebounceMs(0);
     f.frame();
@@ -1136,8 +1098,8 @@ TEST_CASE("the render dialog: a refusal of the preview outlives an action's succ
     f.render->setSource(gui::RenderDialog::Source::Regions);  // no region: nothing to render
     f.render->refreshPreview();
     f.frame();
-    const std::string refused = f.render->refusal();
-    REQUIRE(refused == "No checked region has anything to render.");
+    const std::string refused = "No checked region has anything to render.";
+    REQUIRE(f.render->refusal() == refused);
     REQUIRE(f.render->preview().empty());
     for (int i = 0; i < 12; ++i) {
         f.render->tick();
@@ -1145,52 +1107,21 @@ TEST_CASE("the render dialog: a refusal of the preview outlives an action's succ
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
     REQUIRE(f.render->refusal() == refused);
-    REQUIRE(f.click("render.default"));
-    for (int i = 0; i < 3; ++i) {
-        f.render->tick();
-        f.frame();
-    }
-    CHECK(f.render->statusText() == "saved as your default");
-    CHECK(f.render->refusal() == refused);
-    f.render->close();
-}
-
-TEST_CASE("the render dialog: an action's refusal over a refused preview gives it back") {
-    // Round 181 F1 (probe E): the preview's refusal changes only when a
-    // preview answers. An action's refusal shows over it; the action's later
-    // success clears that and the preview's reason comes back.
-    Fixture f;
-    if (!f.ok) return;
-    REQUIRE(f.dispatcher->execute(
-        {"track.add", json::parse(R"({"name": "Bass"})").value(), kTestOrigin}));
-    f.render->open();
-    f.render->setDebounceMs(0);
-    f.frame();
-    f.render->setField("render.end", "3");
-    f.render->refreshPreview();
-    REQUIRE_FALSE(f.render->preview().empty());
-    f.render->setSource(gui::RenderDialog::Source::Regions);
-    f.render->refreshPreview();
-    f.frame();
-    const std::string refused = "No checked region has anything to render.";
-    REQUIRE(f.render->refusal() == refused);
-    for (int i = 0; i < 12; ++i) {
-        f.render->tick();
-        f.frame();
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    }
-    REQUIRE(f.render->refusal() == refused);
+    const auto saveDefault = [&] {  // succeeds, rebuilds nothing
+        REQUIRE(f.click("render.default"));
+        for (int i = 0; i < 3; ++i) {
+            f.render->tick();
+            f.frame();
+        }
+        CHECK(f.render->statusText() == "saved as your default");
+        CHECK(f.render->refusal() == refused);
+    };
+    saveDefault();
     auto* preset = dynamic_cast<ui::Dropdown*>(f.uiRoot().find("render.preset"));
     REQUIRE(preset);
     preset->onChange("gone");
     REQUIRE(f.render->refusal() == "That preset is not found.");
-    REQUIRE(f.click("render.default"));  // succeeds, rebuilds nothing
-    for (int i = 0; i < 3; ++i) {
-        f.render->tick();
-        f.frame();
-    }
-    CHECK(f.render->statusText() == "saved as your default");
-    CHECK(f.render->refusal() == refused);
+    saveDefault();
     CHECK(f.uiRoot().find("render.diagnostic")->valueText() == refused);
     f.render->close();
 }
@@ -1273,15 +1204,12 @@ TEST_CASE("the render dialog: a refused preset choice leaves Delete on the prese
             if (p.find("name") && p.find("name")->asString() == name) return true;
         return false;
     };
-    REQUIRE(f.dispatcher->execute(
-        {"render.preset.save", json::parse(R"({"name":"other","settings":{"tail_s":1}})").value(),
-         kTestOrigin}));
+    f.exec("render.preset.save", R"({"name":"other","settings":{"tail_s":1}})");
     f.render->open();
     f.frame();
     REQUIRE(f.render->savePreset("mine"));
     f.frame();
-    REQUIRE(f.dispatcher->execute(
-        {"render.preset.delete", json::parse(R"({"name":"other"})").value(), kTestOrigin}));
+    f.exec("render.preset.delete", R"({"name":"other"})");
     auto* preset = dynamic_cast<ui::Dropdown*>(f.uiRoot().find("render.preset"));
     REQUIRE(preset);
     preset->choose("other");
@@ -1314,12 +1242,8 @@ TEST_CASE("the render dialog: the Preset dropdown shows what Delete preset delet
             if (c.value == name) return true;
         return false;
     };
-    REQUIRE(f.dispatcher->execute({"render.preset.save",
-                                   json::parse(R"({"name":"A","settings":{"tail_s":1}})").value(),
-                                   kTestOrigin}));
-    REQUIRE(f.dispatcher->execute(
-        {"render.preset.save", json::parse(R"({"name":"gone","settings":{"tail_s":2}})").value(),
-         kTestOrigin}));
+    f.exec("render.preset.save", R"({"name":"A","settings":{"tail_s":1}})");
+    f.exec("render.preset.save", R"({"name":"gone","settings":{"tail_s":2}})");
     f.render->open();
     f.frame();
     auto* preset = dynamic_cast<ui::Dropdown*>(f.uiRoot().find("render.preset"));
@@ -1333,8 +1257,7 @@ TEST_CASE("the render dialog: the Preset dropdown shows what Delete preset delet
     CHECK(preset->value() == "B");
     CHECK(preset->label() == "B (yours)");
     // A refused choice: the list drops it and the label is the preset in use.
-    REQUIRE(f.dispatcher->execute(
-        {"render.preset.delete", json::parse(R"({"name":"gone"})").value(), kTestOrigin}));
+    f.exec("render.preset.delete", R"({"name":"gone"})");
     preset->choose("gone");
     f.frame();
     CHECK(f.render->refusal() == "That preset is not found.");
@@ -1412,9 +1335,7 @@ TEST_CASE("the render dialog: Save as default lists the presets a broken default
     // member that cannot be used, at /args/default/settings/….
     Fixture f;
     if (!f.ok) return;
-    REQUIRE(f.dispatcher->execute(
-        {"render.preset.save", json::parse(R"({"name":"mine","settings":{"tail_s":1}})").value(),
-         kTestOrigin}));
+    f.exec("render.preset.save", R"({"name":"mine","settings":{"tail_s":1}})");
     f.render->open();
     f.frame();
     REQUIRE(f.render->saveAsDefault());
@@ -1577,9 +1498,7 @@ TEST_CASE("the render dialog: a preset that cannot be read says so, as a read") 
     // read, never a write.
     Fixture f;
     if (!f.ok) return;
-    REQUIRE(f.dispatcher->execute({"render.preset.save",
-                                   json::parse(R"({"name":"p","settings":{"tail_s":1}})").value(),
-                                   kTestOrigin}));
+    f.exec("render.preset.save", R"({"name":"p","settings":{"tail_s":1}})");
     std::filesystem::path file;
     for (const auto& e : std::filesystem::recursive_directory_iterator(f.dir))
         if (e.path().filename() == "p.json") file = e.path();
@@ -1651,8 +1570,7 @@ TEST_CASE("the render dialog: a running job's refusals stay on the red line") {
     // line, and the job's progress lines never clear a refusal.
     Fixture f;
     if (!f.ok) return;
-    REQUIRE(f.dispatcher->execute(
-        {"track.add", json::parse(R"({"name": "Bass"})").value(), kTestOrigin}));
+    f.exec("track.add", R"({"name": "Bass"})");
     f.render->open();
     f.render->setDebounceMs(0);
     f.frame();
@@ -1691,28 +1609,21 @@ TEST_CASE("the render dialog: a looped capture's range ends at the loop's end") 
     // before the dry run answers and after, and so does the queue's label.
     Fixture f;
     if (!f.ok) return;
-    const auto run = [&](const char* name, std::string_view args) {
-        auto r = f.dispatcher->execute({name, json::parse(args).value(), kTestOrigin});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return r ? *r : json::Value();
-    };
-    run("track.add", R"({"name": "Bass"})");
-    run("scene.add", R"({"name": "A"})");
-    run("clip.add", R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:q r:*"})");
-    run("transport.loop", R"({"start_beat": 0, "end_beat": 4, "enabled": true})");
+    f.exec("track.add", R"({"name": "Bass"})");
+    f.exec("scene.add", R"({"name": "A"})");
+    f.exec("clip.add",
+           R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:q r:*"})");
+    f.exec("transport.loop", R"({"start_beat": 0, "end_beat": 4, "enabled": true})");
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
-    struct StopEngine {
-        engine::EngineApp& app;
-        ~StopEngine() { app.stopEngine(); }
-    } stop{*f.app};
+    gui::test::EngineStop stop{*f.app};
     REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
                                {.anticipative = false}));
-    run("launch.capture", R"({"on": true})");
-    run("launch.clip", R"({"clip": "cl_1"})");
-    if (!run("launch.state", "{}")["playing"].asBool()) run("transport.play", "{}");
+    f.exec("launch.capture", R"({"on": true})");
+    f.exec("launch.clip", R"({"clip": "cl_1"})");
+    if (!f.exec("launch.state", "{}")["playing"].asBool()) f.exec("transport.play", "{}");
     backend.run(3 * 48000 / 256);  // six beats at 120: one wrap of the bar
     f.app->tick();
-    run("transport.stop", "{}");
+    f.exec("transport.stop", "{}");
     backend.run(1);
     f.app->tick();
     const auto capture = f.app->launchCapture();
@@ -1758,30 +1669,23 @@ TEST_CASE("the render dialog: a capture begun past the loop's end is not clamped
     // label names them all, not only the first.
     Fixture f;
     if (!f.ok) return;
-    const auto run = [&](const char* name, std::string_view args) {
-        auto r = f.dispatcher->execute({name, json::parse(args).value(), kTestOrigin});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return r ? *r : json::Value();
-    };
-    run("track.add", R"({"name": "Bass"})");
-    run("scene.add", R"({"name": "A"})");
-    run("clip.add", R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:q r:*"})");
-    run("transport.loop", R"({"start_beat": 0, "end_beat": 4, "enabled": true})");
+    f.exec("track.add", R"({"name": "Bass"})");
+    f.exec("scene.add", R"({"name": "A"})");
+    f.exec("clip.add",
+           R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:q r:*"})");
+    f.exec("transport.loop", R"({"start_beat": 0, "end_beat": 4, "enabled": true})");
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
-    struct StopEngine {
-        engine::EngineApp& app;
-        ~StopEngine() { app.stopEngine(); }
-    } stop{*f.app};
+    gui::test::EngineStop stop{*f.app};
     REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
                                {.anticipative = false}));
-    run("transport.seek", R"({"seconds": 4})");  // beat 8, bar 3: past the loop
+    f.exec("transport.seek", R"({"seconds": 4})");  // beat 8, bar 3: past the loop
     backend.run(1);
-    run("launch.capture", R"({"on": true})");
-    run("launch.clip", R"({"clip": "cl_1"})");
-    if (!run("launch.state", "{}")["playing"].asBool()) run("transport.play", "{}");
+    f.exec("launch.capture", R"({"on": true})");
+    f.exec("launch.clip", R"({"clip": "cl_1"})");
+    if (!f.exec("launch.state", "{}")["playing"].asBool()) f.exec("transport.play", "{}");
     backend.run(4 * 48000 / 256);  // two bars at 120
     f.app->tick();
-    run("transport.stop", "{}");
+    f.exec("transport.stop", "{}");
     backend.run(1);
     f.app->tick();
     const auto capture = f.app->launchCapture();
@@ -1808,27 +1712,21 @@ TEST_CASE("the render dialog: a capture begun past the loop's end is not clamped
 TEST_CASE("the render dialog: a capture at another sample rate is not offered") {
     Fixture f;
     if (!f.ok) return;
-    const auto run = [&](const char* name, std::string_view args) {
-        auto r = f.dispatcher->execute({name, json::parse(args).value(), kTestOrigin});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-    };
-    run("track.add", R"({"name": "Bass"})");
-    run("scene.add", R"({"name": "A"})");
-    run("clip.add", R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:q r:*"})");
+    f.exec("track.add", R"({"name": "Bass"})");
+    f.exec("scene.add", R"({"name": "A"})");
+    f.exec("clip.add",
+           R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:q r:*"})");
     // The device grants 44100 where the project runs at 48000.
     engine::DummyBackend backend(
         {.mode = engine::DummyBackend::Mode::Manual, .grantedRate = 44100});
-    struct StopEngine {
-        engine::EngineApp& app;
-        ~StopEngine() { app.stopEngine(); }
-    } stop{*f.app};
+    gui::test::EngineStop stop{*f.app};
     REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
                                {.anticipative = false}));
-    run("launch.capture", R"({"on": true})");
-    run("launch.clip", R"({"clip": "cl_1"})");
+    f.exec("launch.capture", R"({"on": true})");
+    f.exec("launch.clip", R"({"clip": "cl_1"})");
     backend.run(88200 / 256);
     f.app->tick();
-    run("transport.stop", "{}");
+    f.exec("transport.stop", "{}");
     f.app->tick();
     REQUIRE(f.app->launchCapture());
     REQUIRE(f.app->launchCapture()->sampleRate == 44100);
@@ -1972,14 +1870,7 @@ TEST_CASE("render Start and End are bars and beats as the ruler writes them, typ
 
 TEST_CASE("the FX chain: browser, bypass/offline, reorder, remove, parameters, favourites") {
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
-    if (!f.stockPlugins()) {
-        MESSAGE("skipped: no stock plugins (a partial build)");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     const model::Id track = f.addTrack("Guitar");
     const std::string hickory = f.pluginId("Hickory");
     const std::string yarrow = f.pluginId("Yarrow");
@@ -2159,14 +2050,7 @@ TEST_CASE(
     "the FX chain: Ctrl and Shift+click select several for bypass, offline and remove; a double "
     "click opens one editor") {
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
-    if (!f.stockPlugins()) {
-        MESSAGE("skipped: no stock plugins (a partial build)");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     std::vector<model::Id> opened;
     f.fx = std::make_unique<gui::FxWindow>(*f.app, *f.dispatcher, *f.root, *f.panel,
                                            gui::FxWindow::Hooks{[&](model::Id id) -> Status {
@@ -2280,14 +2164,7 @@ TEST_CASE("FX selection drops toggled and moved effects") {
 
 TEST_CASE("the FX window's MIDI button learns a controller for a parameter (fx.learn.set)") {
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
-    if (!f.stockPlugins()) {
-        MESSAGE("skipped: no stock plugins (a partial build)");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     f.fx = std::make_unique<gui::FxWindow>(*f.app, *f.dispatcher, *f.root, *f.panel,
                                            gui::FxWindow::Hooks{{},
                                                                 {},
@@ -2360,14 +2237,7 @@ TEST_CASE("the FX window's MIDI button learns a controller for a parameter (fx.l
 TEST_CASE(
     "the FX window's parameter menu: MIDI learn, Modulate (greyed unless modulatable), lane") {
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
-    if (!f.stockPlugins()) {
-        MESSAGE("skipped: no stock plugins (a partial build)");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     const model::Id track = f.addTrack("Keys");
     // A stock plug-in that marks a parameter modulatable (fx.describe), and
     // one writable parameter of it that is not.
@@ -2507,10 +2377,7 @@ TEST_CASE("a plain CLAP plug-in's modulatable parameter is editable in the FX wi
     // a modulatable one gets a slider over its declared range (fx.param.set by
     // id, a drag one undo step) and the menu's Modulate.
     Fixture f(true);
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
+    if (!f.ok) return;
     const model::Id track = f.addTrack("Raw");
     auto made = f.run(
         "fx.add", f.args({{"track", track.str()}, {"plugin", "com.suppleaudio.test.raw-gain"}}));
@@ -2595,10 +2462,7 @@ TEST_CASE("a parameter reached through its envelope takes Modulate; an idle rout
     // modulate adds the one-point envelope that carries the route, and with
     // that envelope off the route is idle and the menu names the reason.
     Fixture f(true);
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
+    if (!f.ok) return;
     const model::Id track = f.addTrack("Fixed");
     auto made = f.run(
         "fx.add", f.args({{"track", track.str()}, {"plugin", "com.suppleaudio.test.fixed-gain"}}));
@@ -2738,14 +2602,7 @@ TEST_CASE("a parameter reached through its envelope takes Modulate; an idle rout
 
 TEST_CASE("a knob bound to the last touched parameter follows the panel's last edit") {
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
-    if (!f.stockPlugins()) {
-        MESSAGE("skipped: no stock plugins (a partial build)");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     const model::Id track = f.addTrack("Keys");
     auto made =
         f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Hickory")}}));
@@ -2807,11 +2664,7 @@ TEST_CASE("a knob bound to the last touched parameter follows the panel's last e
 
 TEST_CASE("golden image: the FX chain") {
     Fixture f;
-    if (!f.ok) return;
-    if (!f.stockPlugins()) {
-        MESSAGE("skipped: no stock plugins (a partial build)");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     gui::test::linkGeneratedMedia(f.app->mediaDir());
     REQUIRE(gui::generateSession(*f.dispatcher, f.app->mediaDir(), 2));
     const model::Id track = f.firstChannel();
@@ -2922,11 +2775,7 @@ TEST_CASE("the plugin browser with no track given adds to every selected track")
 
 TEST_CASE("the side panel's browser adds to the selected tracks, and stays") {
     Fixture f;
-    if (!f.ok) return;
-    if (!f.stockPlugins()) {
-        MESSAGE("skipped: no stock plugins (a partial build)");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     const model::Id one = f.addTrack("One"), two = f.addTrack("Two");
     gui::SidePanel side(*f.root);
     int shown = 0;
@@ -3098,11 +2947,7 @@ TEST_CASE("the side panel's browser adds to the selected tracks, and stays") {
 
 TEST_CASE("the side panel's browser has kinds: saved FX chains go on tracks by Add or by a drag") {
     Fixture f;
-    if (!f.ok) return;
-    if (!f.stockPlugins()) {
-        MESSAGE("skipped: no stock plugins (a partial build)");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     const model::Id source = f.addTrack("Source"), one = f.addTrack("One"), two = f.addTrack("Two");
     auto chain = [&](const model::Id& track) {
         return f.app->head().tracks.find(track)->chain.size();
@@ -3544,11 +3389,6 @@ TEST_CASE("the side panel's browser lists a folder's files; a file is added or d
 TEST_CASE("the side panel's browser lists the project's media; one is added or dragged") {
     Fixture f;
     if (!f.ok) return;
-    auto exec = [&](const char* command, const json::Value& args) {
-        auto r = f.run(command, args);
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
     // Three files outside the project: twelve seconds, 65 seconds, a third.
     const std::filesystem::path sounds = f.dir / "sounds";
     std::filesystem::create_directories(sounds);
@@ -3564,13 +3404,13 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
     const auto bass = tone("Bass.wav", 65, 0.5f);
     const auto pad = tone("pad.wav", 1, 0.125f);
     const std::string track =
-        exec("track.add", json::parse(R"({"name":"Keys"})").value())["track"].asString();
+        f.call("track.add", json::parse(R"({"name":"Keys"})").value())["track"].asString();
     auto import = [&](const std::filesystem::path& file, double position) {
         json::Value add = json::Value::object();
         add["track"] = track;
         add["audio_file"] = file.string();
         add["position"] = position;
-        return exec("item.add", add);
+        return f.call("item.add", add);
     };
 
     gui::PluginDrag drag(*f.root, *f.dispatcher);
@@ -3650,7 +3490,7 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
     f.root->pointer({ui::PointerEvent::Type::Up, rowPoint(1), 1, 1});
     f.root->frame(false);
     CHECK(add->enabled);
-    (void)exec("track.add", json::parse(R"({"name":"Other"})").value());
+    (void)f.call("track.add", json::parse(R"({"name":"Other"})").value());
     pass();
     REQUIRE(list->selected());
     CHECK(*list->selected() == 1);
@@ -3719,7 +3559,7 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
     // said to be missing when the page comes into view again; the others
     // are as they were.
     std::filesystem::remove(pad);
-    (void)exec("track.add", json::parse(R"({"name":"Elsewhere"})").value());
+    (void)f.call("track.add", json::parse(R"({"name":"Elsewhere"})").value());
     pass();
     CHECK(names() == std::vector<std::string>{"Bass.wav|WAV \u00b7 1:05",
                                               "kick.wav|WAV \u00b7 0:12",
@@ -3732,7 +3572,7 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
     // It comes back: still "missing" after an edit elsewhere, found again
     // when the project takes in another source, and at an undo of that.
     (void)tone("pad.wav", 1, 0.125f);
-    (void)exec("track.add", json::parse(R"({"name":"Elsewhere"})").value());
+    (void)f.call("track.add", json::parse(R"({"name":"Elsewhere"})").value());
     pass();
     CHECK(browser.mediaRow(2).detail == "missing");
     (void)import(tone("hat.wav", 3, 0.25f), 80);
@@ -3740,7 +3580,7 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
     CHECK(names() == std::vector<std::string>{"Bass.wav|WAV \u00b7 1:05", "hat.wav|WAV \u00b7 0:03",
                                               "kick.wav|WAV \u00b7 0:12",
                                               "pad.wav|WAV \u00b7 0:01"});
-    (void)exec("history.undo", json::Value::object());
+    (void)f.call("history.undo", json::Value::object());
     pass();
     CHECK(browser.mediaCount() == 3);
     // The other kinds are a click away, and the page comes back as it was.
@@ -3763,15 +3603,10 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
 TEST_CASE("the side panel's browser finds a project's own copy of its media") {
     Fixture f;
     if (!f.ok) return;
-    auto exec = [&](const char* command, const json::Value& args) {
-        auto r = f.run(command, args);
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
     f.app->setCopyImportedMedia(true);
     json::Value save = json::Value::object();
     save["path"] = (f.dir / "song" / "song.json").string();
-    (void)exec("project.save", save);
+    (void)f.call("project.save", save);
     REQUIRE_FALSE(f.app->projectDir().empty());
     audio::AudioData audio;
     audio.sampleRate = 8000;
@@ -3780,13 +3615,13 @@ TEST_CASE("the side panel's browser finds a project's own copy of its media") {
     const auto outside = f.dir / "sounds" / "clap.wav";
     REQUIRE(audio::writeWav(outside, audio));
     const std::string track =
-        exec("track.add", json::parse(R"({"name":"Keys"})").value())["track"].asString();
+        f.call("track.add", json::parse(R"({"name":"Keys"})").value())["track"].asString();
     auto import = [&](const std::filesystem::path& file, double position) {
         json::Value add = json::Value::object();
         add["track"] = track;
         add["audio_file"] = file.string();
         add["position"] = position;
-        (void)exec("item.add", add);
+        (void)f.call("item.add", add);
     };
     import(outside, 0);
     REQUIRE(f.app->head().media.size() == 1);
@@ -3828,9 +3663,9 @@ TEST_CASE("the side panel's browser finds a project's own copy of its media") {
     // sources are found there from the next pass after an edit on.
     const std::filesystem::path was = f.app->mediaDir();
     save["path"] = (f.dir / "elsewhere" / "song.json").string();
-    (void)exec("project.save", save);
+    (void)f.call("project.save", save);
     REQUIRE(f.app->mediaDir() != was);
-    (void)exec("track.add", json::parse(R"({"name":"Other"})").value());
+    (void)f.call("track.add", json::parse(R"({"name":"Other"})").value());
     browser.sync();
     f.root->frame(false);
     REQUIRE(browser.mediaCount() == 1);
@@ -3848,11 +3683,6 @@ TEST_CASE("the side panel's browser finds a project's own copy of its media") {
 TEST_CASE("the side panel's browser lists the opened project's media, not the last one's") {
     Fixture f;
     if (!f.ok) return;
-    auto exec = [&](const char* command, const json::Value& args) {
-        auto r = f.run(command, args);
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
     const std::filesystem::path sounds = f.dir / "sounds";
     std::filesystem::create_directories(sounds);
     auto tone = [&](const char* name, int seconds) {
@@ -3867,10 +3697,10 @@ TEST_CASE("the side panel's browser lists the opened project's media, not the la
     auto project = [&](const std::filesystem::path& audio, const char* file) {
         json::Value add = json::Value::object();
         add["track"] =
-            exec("track.add", json::parse(R"({"name":"Keys"})").value())["track"].asString();
+            f.call("track.add", json::parse(R"({"name":"Keys"})").value())["track"].asString();
         add["audio_file"] = audio.string();
         add["position"] = 0.0;
-        (void)exec("item.add", add);
+        (void)f.call("item.add", add);
         REQUIRE(f.app->save(f.dir / file));
     };
     project(tone("kick.wav", 2), "one.json");
@@ -3935,11 +3765,6 @@ TEST_CASE("the side panel's browser lists the opened project's media, not the la
 TEST_CASE("the side panel's browser plays the chosen audio file until something ends it") {
     Fixture f;
     if (!f.ok) return;
-    auto exec = [&](const char* command, const json::Value& args) {
-        auto r = f.run(command, args);
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
     // A folder with a folder, two short audio files and a MIDI file.
     const std::filesystem::path sounds = f.dir / "sounds";
     std::filesystem::create_directories(sounds / "Loops");
@@ -4013,10 +3838,7 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     CHECK(browser.auditioned().empty());
 
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
-    struct StopEngine {
-        engine::EngineApp& app;
-        ~StopEngine() { app.stopEngine(); }
-    } stop{*f.app};
+    gui::test::EngineStop stop{*f.app};
     REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
                                {.anticipative = false}));
     // The file is read off this thread: waited for by its state, not the clock.
@@ -4141,7 +3963,7 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     press(play);
     json::Value other = json::Value::object();
     other["path"] = snare.string();
-    (void)exec("audition.play", other);
+    (void)f.call("audition.play", other);
     pass();
     CHECK(text(play) == "Play");
     CHECK(browser.auditioned().empty());
@@ -4149,17 +3971,17 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     choose(files, 1);
     CHECK(f.app->auditionStatus().playing);
     CHECK(std::filesystem::path(f.app->auditionStatus().path) == snare);
-    (void)exec("audition.stop", json::Value::object());
+    (void)f.call("audition.stop", json::Value::object());
     // The same when a row is chosen before the loop's next pass: the page
     // gives up its own, and does not stop the other.
     press(play);
     CHECK(browser.auditioned() == kick);
-    (void)exec("audition.play", other);
+    (void)f.call("audition.play", other);
     choose(files, 2);
     CHECK(text(play) == "Play");
     CHECK(f.app->auditionStatus().playing);
     CHECK(std::filesystem::path(f.app->auditionStatus().path) == snare);
-    (void)exec("audition.stop", json::Value::object());
+    (void)f.call("audition.stop", json::Value::object());
     choose(files, 1);
 
     // A file the engine could not read after all (its audition.error event)
@@ -4176,17 +3998,17 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     browser.auditionFailed(failed);
     CHECK(text(play) == "Play");
     CHECK(text(status) == "kick.wav: its data cannot be read");
-    (void)exec("audition.stop", json::Value::object());
+    (void)f.call("audition.stop", json::Value::object());
 
     // The Media page has the same button for the project's own audio.
     const std::string track =
-        exec("track.add", json::parse(R"({"name":"Keys"})").value())["track"].asString();
+        f.call("track.add", json::parse(R"({"name":"Keys"})").value())["track"].asString();
     auto import = [&](const std::filesystem::path& file, double position) {
         json::Value add = json::Value::object();
         add["track"] = track;
         add["audio_file"] = file.string();
         add["position"] = position;
-        (void)exec("item.add", add);
+        (void)f.call("item.add", add);
     };
     import(kick, 0);
     import(snare, 16);
@@ -4206,7 +4028,7 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     f.snapshot("side-browser-media-playing.png");
     // The project changing elsewhere, and a source listed before the chosen
     // one, leave it playing: the same source is still chosen.
-    (void)exec("track.add", json::parse(R"({"name":"Other"})").value());
+    (void)f.call("track.add", json::parse(R"({"name":"Other"})").value());
     pass();
     CHECK(text(mediaPlay) == "Stop");
     import(tone("alpha.wav", 0.125f), 32);
@@ -4216,7 +4038,7 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     CHECK(text(mediaPlay) == "Stop");
     CHECK(f.app->auditionStatus().playing);
     // Another project opened ends it in the engine; the button follows.
-    (void)exec("project.new", json::Value::object());
+    (void)f.call("project.new", json::Value::object());
     CHECK_FALSE(f.app->auditionStatus().playing);
     pass();
     CHECK(text(mediaPlay) == "Play");
@@ -4231,11 +4053,7 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
 
 TEST_CASE("the plugin browser finds a stock plugin by what it is") {
     Fixture f;
-    if (!f.ok) return;
-    if (!f.stockPlugins()) {
-        MESSAGE("skipped: no stock plugins (a partial build)");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     const model::Id track = f.addTrack("Guitar");
     REQUIRE(f.fx->open(track));
     f.click("fx.add");
@@ -4659,10 +4477,7 @@ TEST_CASE("the render dialog: FLAC, a second file, and the render queue") {
 
 TEST_CASE("FX chain preset buttons save, append and Shift-replace through the bus") {
     Fixture f;
-    if (!f.ok || !f.stockPlugins()) {
-        MESSAGE("skipped: no GUI or stock plugins");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     const auto source = f.addTrack("Source");
     const auto target = f.addTrack("Target");
     REQUIRE(f.run("fx.add", f.args({{"track", source.str()},
@@ -4723,10 +4538,7 @@ TEST_CASE("FX chain preset buttons save, append and Shift-replace through the bu
 
 TEST_CASE("FX chain preset buttons toggle their popups; a right click deletes a preset") {
     Fixture f;
-    if (!f.ok || !f.stockPlugins()) {
-        MESSAGE("skipped: no GUI or stock plugins");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     const auto track = f.addTrack("Source");
     REQUIRE(f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Hickory")}})));
     REQUIRE(f.fx->open(track));
@@ -4793,10 +4605,7 @@ TEST_CASE("the render dialog shows the renders folder and follows a new choice")
 
 TEST_CASE("the FX window shows a take's chain (take FX): add, reorder, no input chain") {
     Fixture f;
-    if (!f.ok || !f.stockPlugins()) {
-        MESSAGE("skipped: no GUI or stock plugins");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     const auto track = f.addTrack("Synth");
     auto item = f.run(
         "item.add",
@@ -4824,10 +4633,7 @@ TEST_CASE("the FX window shows a take's chain (take FX): add, reorder, no input 
 
 TEST_CASE("the FX window shows a launcher clip's take chain") {
     Fixture f;
-    if (!f.ok || !f.stockPlugins()) {
-        MESSAGE("skipped: no GUI or stock plugins");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     const auto track = f.addTrack("Keys");
     auto scene = f.run("scene.add", f.args({{"name", "Chorus"}}));
     REQUIRE(scene);
@@ -4868,10 +4674,7 @@ TEST_CASE("FX latency badge follows an effect edit and undo without reopening") 
     values["lookahead"] = "ms2";
     REQUIRE(f.run("fx.param.set", f.args({{"fx", effect.str()}, {"values", values}})));
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
-    struct StopEngine {
-        engine::EngineApp& app;
-        ~StopEngine() { app.stopEngine(); }
-    } stop{*f.app};
+    gui::test::EngineStop stop{*f.app};
     REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
                                {.anticipative = false}));
 
@@ -4988,10 +4791,7 @@ TEST_CASE("render preview has one deadline only while an open dialog is dirty") 
 
 TEST_CASE("an effect's presets menu loads factory presets and saves and deletes the user's") {
     Fixture f;
-    if (!f.ok || !f.stockPlugins()) {
-        MESSAGE("skipped: no GUI or stock plugins");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     const auto track = f.addTrack("Source");
     REQUIRE(f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Hickory")}})));
     REQUIRE(f.fx->open(track));
@@ -5457,27 +5257,23 @@ TEST_CASE(
         *f.app, *f.dispatcher, *f.root, *f.panel,
         gui::FxWindow::Hooks{.openRack = [&](model::Id rack) { opened.push_back(rack); }},
         gui::Favourites::defaultFile(gui::test::slug()));
-    auto exec = [&](const char* command, const std::string& args) {
-        auto r = f.run(command, json::parse(args).value());
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
-    json::Value made = exec("rack.add", R"({"name":"Lead"})");
+    json::Value made = f.exec("rack.add", R"({"name":"Lead"})");
     const std::string rack = made["rack"].asString(), track = made["track"].asString();
     auto add = [&](const char* type, const char* label) {
-        return exec("module.add", R"({"rack":")" + rack + R"(","type":")" + type +
-                                      R"(","label":")" + label + R"("})")["module"]
+        return f
+            .exec("module.add", R"({"rack":")" + rack + R"(","type":")" + type + R"(","label":")" +
+                                    label + R"("})")["module"]
             .asString();
     };
     const std::string filter = add("filter", "Filter"), amp = add("vca", "Amp");
     const std::string macro = add("macro", "Performance");
     add("macro", "Spare");  // nothing cabled: not shown
-    exec("cable.add",
-         R"({"from":")" + macro + R"(.out_1","to":")" + filter + R"(.cutoff","amount":24})");
-    exec("cable.add", R"({"from":")" + macro + R"(.out_2","to":")" + amp + R"(.cv"})");
-    exec("cable.add",
-         R"({"from":")" + macro + R"(.out_2","to":")" + filter + R"(.resonance","amount":0.3})");
-    exec("module.set", R"({"module":")" + macro + R"(","params":{"macro_2":40}})");
+    f.exec("cable.add",
+           R"({"from":")" + macro + R"(.out_1","to":")" + filter + R"(.cutoff","amount":24})");
+    f.exec("cable.add", R"({"from":")" + macro + R"(.out_2","to":")" + amp + R"(.cv"})");
+    f.exec("cable.add",
+           R"({"from":")" + macro + R"(.out_2","to":")" + filter + R"(.resonance","amount":0.3})");
+    f.exec("module.set", R"({"module":")" + macro + R"(","params":{"macro_2":40}})");
     REQUIRE(f.fx->open(*model::Id::parse(track)));
     f.frame();
     auto devices = f.fx->rackDevices();
@@ -5559,25 +5355,20 @@ TEST_CASE("a Rack device's refusals are in the GUI's words, never the engine's")
     f.fx = std::make_unique<gui::FxWindow>(*f.app, *f.dispatcher, *f.root, *f.panel,
                                            gui::FxWindow::Hooks{},
                                            gui::Favourites::defaultFile(gui::test::slug()));
-    auto exec = [&](const char* command, const std::string& args) {
-        auto r = f.run(command, json::parse(args).value());
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
-    json::Value made = exec("rack.add", R"({"name":"Lead"})");
+    json::Value made = f.exec("rack.add", R"({"name":"Lead"})");
     const std::string rack = made["rack"].asString(), track = made["track"].asString();
     const std::string filter =
-        exec("module.add",
-             R"({"rack":")" + rack + R"(","type":"filter","label":"Filter"})")["module"]
+        f.exec("module.add",
+               R"({"rack":")" + rack + R"(","type":"filter","label":"Filter"})")["module"]
             .asString();
     const std::string macro =
-        exec("module.add",
-             R"({"rack":")" + rack + R"(","type":"macro","label":"Performance"})")["module"]
+        f.exec("module.add",
+               R"({"rack":")" + rack + R"(","type":"macro","label":"Performance"})")["module"]
             .asString();
-    exec("cable.add", R"({"from":")" + macro + R"(.out_1","to":")" + filter + R"(.cutoff"})");
-    exec("module.learn.set",
-         R"({"module":")" + macro +
-             R"(","param":"macro_1","midi":{"kind":"cc","channel":1,"number":21}})");
+    f.exec("cable.add", R"({"from":")" + macro + R"(.out_1","to":")" + filter + R"(.cutoff"})");
+    f.exec("module.learn.set",
+           R"({"module":")" + macro +
+               R"(","param":"macro_1","midi":{"kind":"cc","channel":1,"number":21}})");
     REQUIRE(f.fx->open(*model::Id::parse(track)));
     f.frame();
     // The knob's menu, then `row` run after another client (an agent) has
@@ -5600,7 +5391,7 @@ TEST_CASE("a Rack device's refusals are in the GUI's words, never the engine's")
         REQUIRE(run);
         f.panel->root().closePopups();
         f.root->closePopups();
-        exec(command, args);
+        f.exec(command, args);
         run();
         return f.fxStatus();
     };
@@ -5622,8 +5413,7 @@ TEST_CASE("a Rack device's refusals are in the GUI's words, never the engine's")
 }
 
 TEST_CASE("every refusal a rack knob's commands declare or answer has the GUI's words") {
-    Fixture f;
-    if (!f.ok) return;
+    Words f;
     const model::Session& s = f.app->head();
     const std::string text = "the engine's message", hint = "the engine's hint";
     // What their runs answer for the arguments the GUI gives (a module or
@@ -5673,15 +5463,10 @@ TEST_CASE("every refusal a rack knob's commands declare or answer has the GUI's 
 TEST_CASE("a rack knob's rack.param refusal is worded by the argument it is refused at") {
     Fixture f;
     if (!f.ok) return;
-    auto exec = [&](const char* command, const std::string& args) {
-        auto r = f.run(command, json::parse(args).value());
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
-    const std::string rack = exec("rack.add", R"({"name":"Lead"})")["rack"].asString();
+    const std::string rack = f.exec("rack.add", R"({"name":"Lead"})")["rack"].asString();
     const auto add = [&](const char* type) {
-        return exec("module.add",
-                    R"({"rack":")" + rack + R"(","type":")" + type + R"("})")["module"]
+        return f
+            .exec("module.add", R"({"rack":")" + rack + R"(","type":")" + type + R"("})")["module"]
             .asString();
     };
     const std::string filter = add("filter"), adsr = add("adsr");
@@ -5727,15 +5512,10 @@ TEST_CASE("a rack knob's rack.param refusal is worded by the argument it is refu
 TEST_CASE("a Rack device without Macro modules shows its name and Open; knobs follow playback") {
     Fixture f;
     if (!f.ok) return;
-    auto exec = [&](const char* command, const std::string& args) {
-        auto r = f.run(command, json::parse(args).value());
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
-    json::Value made = exec("rack.add", R"({"name":"Plain"})");
+    json::Value made = f.exec("rack.add", R"({"name":"Plain"})");
     const std::string rack = made["rack"].asString(), track = made["track"].asString();
     const std::string vco =
-        exec("module.add", R"({"rack":")" + rack + R"(","type":"vco"})")["module"].asString();
+        f.exec("module.add", R"({"rack":")" + rack + R"(","type":"vco"})")["module"].asString();
     REQUIRE(f.fx->open(*model::Id::parse(track)));
     f.frame();
     REQUIRE(f.fx->rackDevices().size() == 1);
@@ -5745,11 +5525,11 @@ TEST_CASE("a Rack device without Macro modules shows its name and Open; knobs fo
     f.snapshot("fx-rack-plain.png");
     // A Macro whose first knob is automated from 0 to 100 % over 4 beats.
     const std::string macro =
-        exec("module.add", R"({"rack":")" + rack + R"(","type":"macro"})")["module"].asString();
-    exec("cable.add", R"({"from":")" + macro + R"(.out_1","to":")" + vco + R"(.exp_fm"})");
-    exec("env.add",
-         R"({"module":")" + macro +
-             R"(","param":"macro_1","points":[{"beat":0,"value":0},{"beat":4,"value":100}]})");
+        f.exec("module.add", R"({"rack":")" + rack + R"(","type":"macro"})")["module"].asString();
+    f.exec("cable.add", R"({"from":")" + macro + R"(.out_1","to":")" + vco + R"(.exp_fm"})");
+    f.exec("env.add",
+           R"({"module":")" + macro +
+               R"(","param":"macro_1","points":[{"beat":0,"value":0},{"beat":4,"value":100}]})");
     f.fx->tick();
     f.frame();
     REQUIRE(f.fx->rackDevices().size() == 1);
@@ -5780,14 +5560,7 @@ TEST_CASE("a modulated row's mark dims on a frozen track, as the mixer slot's do
     // gui.md §2: the mark is drawn dimmed while every route is off or its
     // track is frozen; the accessible text keeps "(modulated)".
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
-    if (!f.stockPlugins()) {
-        MESSAGE("skipped: no stock plugins (a partial build)");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     const model::Id track = f.addTrack("Keys");
     REQUIRE(f.run("item.add",
                   f.args({{"track", track.str()}, {"bar", 1}, {"notation", "voice v; 1: E4:w"}})));
@@ -5795,14 +5568,7 @@ TEST_CASE("a modulated row's mark dims on a frozen track, as the mixer slot's do
         f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Hickory")}}));
     REQUIRE(made);
     const model::Id fx = *model::Id::parse((*made)["fx"].asString());
-    auto described = f.run("fx.describe", f.args({{"fx", fx.str()}, {"full", true}}));
-    REQUIRE(described);
-    std::string key;
-    if ((*described)["params"].isObject())
-        for (const auto& m : (*described)["params"].asObject())
-            if (const json::Value* mod = m.value.find("modulatable");
-                key.empty() && mod && mod->asBool())
-                key = m.key;
+    const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
         MESSAGE("skipped: Hickory has no modulatable parameter in this build");
         return;
@@ -5835,14 +5601,7 @@ TEST_CASE("a take's FX: Modulate leaves out its own track, and an unheard take's
     // FX of a take the plan does not play is inert "take" (modulation.list),
     // worded from the model: another take heard, or the item muted.
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
-    if (!f.stockPlugins()) {
-        MESSAGE("skipped: no stock plugins (a partial build)");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");
     (void)f.addTrack("Pad");
     auto added = f.run(
@@ -5853,14 +5612,7 @@ TEST_CASE("a take's FX: Modulate leaves out its own track, and an unheard take's
     auto made = f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Hickory")}}));
     REQUIRE(made);
     const model::Id fx = *model::Id::parse((*made)["fx"].asString());
-    auto described = f.run("fx.describe", f.args({{"fx", fx.str()}, {"full", true}}));
-    REQUIRE(described);
-    std::string key;
-    if ((*described)["params"].isObject())
-        for (const auto& m : (*described)["params"].asObject())
-            if (const json::Value* mod = m.value.find("modulatable");
-                key.empty() && mod && mod->asBool())
-                key = m.key;
+    const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
         MESSAGE("skipped: Hickory has no modulatable parameter in this build");
         return;
@@ -5935,11 +5687,7 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
     // is in neither list fails here until it is placed in one. The cycle's
     // words are walked by session-model's table of the edits that can close
     // one, row by row (round 199).
-    Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
+    Words f;
     // The commands the GUI runs that copy, move or join takes, each with the
     // argument a copy's limit refusal is at (session-model, "the argument
     // that names what a command copies").
@@ -6175,14 +5923,7 @@ TEST_CASE("modulation words: the warnings say which route and why, from the mode
     // their own words), and the note says the first in full and counts the
     // rest.
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
-    if (!f.stockPlugins()) {
-        MESSAGE("skipped: no stock plugins (a partial build)");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");
     auto added = f.run(
         "item.add", f.args({{"track", keys.str()}, {"bar", 1}, {"notation", "voice v; 1: E4:w"}}));
@@ -6192,14 +5933,7 @@ TEST_CASE("modulation words: the warnings say which route and why, from the mode
     auto made = f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Hickory")}}));
     REQUIRE(made);
     const model::Id fx = *model::Id::parse((*made)["fx"].asString());
-    auto described = f.run("fx.describe", f.args({{"fx", fx.str()}, {"full", true}}));
-    REQUIRE(described);
-    std::string key;
-    if ((*described)["params"].isObject())
-        for (const auto& m : (*described)["params"].asObject())
-            if (const json::Value* mod = m.value.find("modulatable");
-                key.empty() && mod && mod->asBool())
-                key = m.key;
+    const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
         MESSAGE("skipped: Hickory has no modulatable parameter in this build");
         return;
@@ -6309,26 +6043,8 @@ TEST_CASE("modulation words: a delete that takes routes with it names them in a 
     // note names the route from the session before the delete, at each
     // delete path: here the FX window's Remove and Item: remove selected.
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
-    if (!f.stockPlugins()) {
-        MESSAGE("skipped: no stock plugins (a partial build)");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");
-    auto modulatable = [&](model::Id fx) {
-        auto described = f.run("fx.describe", f.args({{"fx", fx.str()}, {"full", true}}));
-        REQUIRE(described);
-        std::string key;
-        if ((*described)["params"].isObject())
-            for (const auto& m : (*described)["params"].asObject())
-                if (const json::Value* mod = m.value.find("modulatable");
-                    key.empty() && mod && mod->asBool())
-                    key = m.key;
-        return key;
-    };
     auto modulate = [&](model::Id fx, const std::string& key) {
         json::Value target = json::Value::object();
         target["fx"] = fx.str();
@@ -6341,7 +6057,7 @@ TEST_CASE("modulation words: a delete that takes routes with it names them in a 
     auto made = f.run("fx.add", f.args({{"track", keys.str()}, {"plugin", f.pluginId("Hickory")}}));
     REQUIRE(made);
     const model::Id fx = *model::Id::parse((*made)["fx"].asString());
-    const std::string key = modulatable(fx);
+    const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
         MESSAGE("skipped: Hickory has no modulatable parameter in this build");
         return;
@@ -6405,14 +6121,7 @@ TEST_CASE("names: a copy of a named take reads apart from the original") {
     // a name two takes of one item share adds each one's place, wherever a
     // take is named: its plug-in's name, the take FX lane's note, the label.
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
-    if (!f.stockPlugins()) {
-        MESSAGE("skipped: no stock plugins (a partial build)");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");
     auto added = f.run(
         "item.add", f.args({{"track", keys.str()}, {"bar", 1}, {"notation", "voice v; 1: E4:w"}}));
@@ -6422,14 +6131,7 @@ TEST_CASE("names: a copy of a named take reads apart from the original") {
     auto made = f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Hickory")}}));
     REQUIRE(made);
     const model::Id fx = *model::Id::parse((*made)["fx"].asString());
-    auto described = f.run("fx.describe", f.args({{"fx", fx.str()}, {"full", true}}));
-    REQUIRE(described);
-    std::string key;
-    if ((*described)["params"].isObject())
-        for (const auto& m : (*described)["params"].asObject())
-            if (const json::Value* mod = m.value.find("modulatable");
-                key.empty() && mod && mod->asBool())
-                key = m.key;
+    const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
         MESSAGE("skipped: Hickory has no modulatable parameter in this build");
         return;
@@ -6469,10 +6171,7 @@ TEST_CASE("modulation words: a built-in action's own words stand on the action p
     // again with no command ("The copy would…"). (A bound action, with a
     // command of its own, is worded by it: the walk's words, per command.)
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
+    if (!f.ok) return;
     std::vector<std::string> said;
     f.actions->onError = [&](const std::string& message) { said.push_back(message); };
     const std::string own =
@@ -6499,27 +6198,13 @@ TEST_CASE(
     // track its rack hears is refused (modulation.cycle); the GUI says it
     // as a plug-in's move, not a take's.
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
-    if (!f.stockPlugins()) {
-        MESSAGE("skipped: no stock plugins (a partial build)");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");
     const model::Id drums = f.addTrack("Drums");
     auto made = f.run("fx.add", f.args({{"track", keys.str()}, {"plugin", f.pluginId("Hickory")}}));
     REQUIRE(made);
     const model::Id fx = *model::Id::parse((*made)["fx"].asString());
-    auto described = f.run("fx.describe", f.args({{"fx", fx.str()}, {"full", true}}));
-    REQUIRE(described);
-    std::string key;
-    if ((*described)["params"].isObject())
-        for (const auto& m : (*described)["params"].asObject())
-            if (const json::Value* mod = m.value.find("modulatable");
-                key.empty() && mod && mod->asBool())
-                key = m.key;
+    const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
         MESSAGE("skipped: Hickory has no modulatable parameter in this build");
         return;
@@ -6542,32 +6227,13 @@ TEST_CASE(
     CHECK(said.hint.empty());
 }
 
-namespace {
-// The first modulatable parameter of `fx`, "" when it has none.
-std::string firstModulatable(Fixture& f, model::Id fx) {
-    auto described = f.run("fx.describe", f.args({{"fx", fx.str()}, {"full", true}}));
-    if (!described || !(*described)["params"].isObject()) return {};
-    for (const auto& m : (*described)["params"].asObject())
-        if (const json::Value* mod = m.value.find("modulatable"); mod && mod->asBool())
-            return m.key;
-    return {};
-}
-}  // namespace
-
 TEST_CASE("modulation words: a send or a track move that would loop says so as itself") {
     // Round 196 F1: route.add and track.move answer modulation.cycle when the
     // edit closes a loop; the GUI says it as a send's or a track's move,
     // never a take's (the mixer, the routing matrix and the track panel run
     // them). From the engine's real refusals.
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
-    if (!f.stockPlugins()) {
-        MESSAGE("skipped: no stock plugins (a partial build)");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");
     auto buss = f.run("track.add", f.args({{"name", "Listened"}, {"type", "buss"}}));
     REQUIRE(buss);
@@ -6575,7 +6241,7 @@ TEST_CASE("modulation words: a send or a track move that would loop says so as i
     auto made = f.run("fx.add", f.args({{"track", keys.str()}, {"plugin", f.pluginId("Hickory")}}));
     REQUIRE(made);
     const model::Id fx = *model::Id::parse((*made)["fx"].asString());
-    const std::string key = firstModulatable(f, fx);
+    const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
         MESSAGE("skipped: Hickory has no modulatable parameter in this build");
         return;
@@ -6615,14 +6281,7 @@ TEST_CASE("modulation words: a macro's refused step is worded by the step's comm
     // worded by the command that refused it (actions::Runner::
     // refusedCommand); a built-in's own words stand, alone or as a step.
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
-    if (!f.stockPlugins()) {
-        MESSAGE("skipped: no stock plugins (a partial build)");
-        return;
-    }
+    if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");
     const model::Id drums = f.addTrack("Drums");
     auto added = f.run(
@@ -6633,7 +6292,7 @@ TEST_CASE("modulation words: a macro's refused step is worded by the step's comm
     auto made = f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Hickory")}}));
     REQUIRE(made);
     const model::Id fx = *model::Id::parse((*made)["fx"].asString());
-    const std::string key = firstModulatable(f, fx);
+    const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
         MESSAGE("skipped: Hickory has no modulatable parameter in this build");
         return;
@@ -6702,11 +6361,7 @@ TEST_CASE("modulation words: every route warning reason has its own words") {
     // (model::kRouteWarningReasons, the one list its emitters and the
     // record.warning schema use), so a reason added there fails here until
     // it is worded.
-    Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
+    Words f;
     const model::Session s = f.app->head();
     std::size_t checked = 0;
     for (const auto& [reason, word] : model::kRouteWarningReasons) {
@@ -6741,10 +6396,7 @@ TEST_CASE("modulation words: deleting a track a Notes module plays, when that wo
     // what the rack modulates reaches that channel, the delete is refused.
     // Track: delete selected says so in the GUI's words.
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
+    if (!f.ok) return;
     const model::Id alpha = f.addTrack("Alpha");
     const model::Id bravo = f.addTrack("Bravo");
     json::Value target = json::Value::object();

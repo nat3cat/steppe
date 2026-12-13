@@ -6,6 +6,7 @@
 #include <doctest/doctest.h>
 
 #include "gui_fixture.h"
+#include "image_checks.h"
 #include "product_fixture.h"
 #include "test_support.h"
 
@@ -41,8 +42,6 @@
 #include "supple/ui/text_field.h"
 #include "supple/ui/widgets.h"
 #include "supple/views/track_layout.h"
-
-#include <stb_image.h>
 
 using namespace supple;
 
@@ -249,44 +248,9 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
             }
         return false;
     }
-    void snapshot(const char* name) {
-        const char* out = std::getenv("SUPPLE_TEST_SNAPSHOTS");
-        if (!out) return;
-        r().damageAll();
-        r().frame(false);
-        (void)gui::writePng(std::filesystem::path(out) / name, r().readBack());
-    }
-    // Regenerate with a full run of the suite (SUPPLE_UPDATE_GOLDEN=1).
-    void golden(const char* name) {
-        r().damageAll();
-        r().frame(false);
-        const gui::Image image = r().readBack();
-#if !defined(__linux__)
-        CHECK(image.width > 0);
-        return;
-#endif
-        const auto path = std::filesystem::path(SUPPLE_GUI_GOLDEN_DIR) / name;
-        if (std::getenv("SUPPLE_UPDATE_GOLDEN") || !std::filesystem::exists(path)) {
-            REQUIRE(gui::writePng(path, image));
-            MESSAGE("golden written: " << path.string());
-            return;
-        }
-        int w = 0, h = 0, n = 0;
-        unsigned char* data = stbi_load(path.string().c_str(), &w, &h, &n, 4);
-        REQUIRE(data);
-        REQUIRE(w == image.width);
-        REQUIRE(h == image.height);
-        std::size_t off = 0;
-        for (std::size_t i = 0; i < image.rgba.size(); i += 4) {
-            int d = 0;
-            for (int c = 0; c < 3; ++c)
-                d = std::max(d, std::abs(int(image.rgba[i + c]) - int(data[i + c])));
-            if (d > 24) ++off;
-        }
-        stbi_image_free(data);
-        // Font rasterization and AA differ slightly between drivers.
-        CHECK(off < image.rgba.size() / 4 / 200);
-    }
+    void snapshot(const char* name) { gui::test::snapshot(r(), name); }
+    // Racks hold their goldens closer than the default (a channel off by 24).
+    void golden(const char* name) { gui::test::golden(r(), name, 24); }
 };
 
 // A patch: Notes into an oscillator, through a VCA to the Out; the

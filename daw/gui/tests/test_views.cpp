@@ -6,7 +6,6 @@
 // alignment, the playhead overlay and virtualization.
 #include <SDL3/SDL.h>
 #include <doctest/doctest.h>
-#include <stb_image.h>
 
 #include <algorithm>
 #include <array>
@@ -23,6 +22,7 @@
 #include <tuple>
 #include <vector>
 #include "gui_fixture.h"
+#include "image_checks.h"
 #include "supple/base/files.h"
 #include "supple/views/item_body.h"
 #include "supple/views/launcher.h"
@@ -166,44 +166,7 @@ views::ArrangeView* mount(ui::Root& root) {
 // it: renames, mute/solo, faders), so regenerate goldens with a FULL run
 // (SUPPLE_UPDATE_GOLDEN=1, no -tc filter) — a single-test run would write them
 // from a different session state.
-void golden(ui::Root& root, const char* name) {
-    const gui::Image image = root.readBack();
-#if !defined(__linux__)
-    REQUIRE(image.width > 0);
-    REQUIRE(image.height > 0);
-    REQUIRE(image.rgba.size() == static_cast<std::size_t>(image.width * image.height * 4));
-    bool varied = false;
-    for (std::size_t i = 4; i < image.rgba.size(); i += 4)
-        if (image.rgba[i] != image.rgba[0] || image.rgba[i + 1] != image.rgba[1] ||
-            image.rgba[i + 2] != image.rgba[2]) {
-            varied = true;
-            break;
-        }
-    CHECK(varied);
-    return;
-#endif
-
-    const auto path = std::filesystem::path(SUPPLE_GUI_GOLDEN_DIR) / name;
-    if (std::getenv("SUPPLE_UPDATE_GOLDEN") || !std::filesystem::exists(path)) {
-        REQUIRE(gui::writePng(path, image));
-        MESSAGE("golden written: " << path.string());
-        return;
-    }
-    int w = 0, h = 0, n = 0;
-    unsigned char* data = stbi_load(path.string().c_str(), &w, &h, &n, 4);
-    REQUIRE(data);
-    REQUIRE(w == image.width);
-    REQUIRE(h == image.height);
-    std::size_t off = 0;
-    for (std::size_t i = 0; i < image.rgba.size(); i += 4) {
-        int d = 0;
-        for (int c = 0; c < 3; ++c)
-            d = std::max(d, std::abs(int(image.rgba[i + c]) - int(data[i + c])));
-        off += d > 48;
-    }
-    stbi_image_free(data);
-    CHECK(off < image.rgba.size() / 4 / 200);  // < 0.5 % of pixels
-}
+void golden(ui::Root& root, const char* name) { gui::test::checkGolden(root.readBack(), name); }
 
 }  // namespace
 
@@ -857,9 +820,7 @@ TEST_CASE("an old arrange sidecar clamps tiny heights and keeps the TCP top line
             REQUIRE(control);
             CHECK_FALSE(control->visible);
         }
-        if (const char* out = std::getenv("SUPPLE_TEST_SNAPSHOTS"))
-            REQUIRE(
-                gui::writePng(std::filesystem::path(out) / "minimum-height.png", root.readBack()));
+        gui::test::snapshot(root, "minimum-height.png");
         REQUIRE(persistence.flush(project));
     }
     arrange->trackLayout().setTrackHeight(track, 120);

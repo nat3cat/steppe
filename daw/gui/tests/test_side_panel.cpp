@@ -4,6 +4,7 @@
 // tab and the inspector's account of the selection.
 #include <doctest/doctest.h>
 #include "gui_fixture.h"
+#include "image_checks.h"
 #include "product_fixture.h"
 #include "test_support.h"
 
@@ -1341,11 +1342,7 @@ TEST_CASE("inspector: a launcher clip's fields each run clip.set; several clips 
     CHECK(f.field("inspector.clip.gain_db").text() == "0.0 dB");
     CHECK(f.text("inspector.clip.mode") == "Loop");
     CHECK(f.text("inspector.clip.quantize") == "Project's quantize");
-    if (const char* out = std::getenv("SUPPLE_TEST_SNAPSHOTS")) {  // a look, not a golden
-        f.root->damageAll();
-        f.root->frame(false);
-        (void)gui::writePng(std::filesystem::path(out) / "inspector-clip.png", f.root->readBack());
-    }
+    gui::test::snapshot(*f.root, "inspector-clip.png");
     auto before = f.steps();
     f.type("inspector.clip.name", "Pedal");
     CHECK(clip().name == "Pedal");
@@ -1442,11 +1439,7 @@ TEST_CASE(
     CHECK(f.steps() == before + 4);
     CHECK(clip().fadeIn.length == 0.25);  // the fade-out's edits left the fade-in
     auto look = [&](const char* name) {   // a look, not a golden
-        if (const char* out = std::getenv("SUPPLE_TEST_SNAPSHOTS")) {
-            f.root->damageAll();
-            f.root->frame(false);
-            (void)gui::writePng(std::filesystem::path(out) / name, f.root->readBack());
-        }
+        gui::test::snapshot(*f.root, name);
     };
     look("inspector-clip-fades.png");
     // Undo takes back one edit: the fade-out's shape.

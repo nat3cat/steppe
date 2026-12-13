@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <system_error>
 #include "offscreen.h"
 #include "supple/gui/window.h"
 #include "test_support.h"
@@ -24,6 +25,19 @@ inline std::filesystem::path freshConfigDir(const std::string& stem) {
     testConfigHome(dir / "config");
     return dir;
 }
+
+// freshConfigDir(stem), made, for a test that needs no window; removed when
+// it goes.
+struct ScratchDir {
+    std::filesystem::path path;
+    explicit ScratchDir(const std::string& stem) : path(freshConfigDir(stem)) {
+        std::filesystem::create_directories(path);
+    }
+    ~ScratchDir() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+};
 
 // The platform, one window and the app's fonts.
 struct OffscreenWindow {
@@ -57,11 +71,42 @@ struct OffscreenWindow {
 // only the platform and the UI toolkit).
 #if __has_include("supple/engine/app.h")
 #include <functional>
+#include <map>
 #include <utility>
+#include <vector>
 #include "supple/cmd/bus.h"
 #include "supple/engine/app.h"
+#include "supple/host/clap_host.h"
 
 namespace supple::gui::test {
+
+// Gives `app` the catalogue of `path`, scanned once per test process and
+// shared by every fixture that searches the same folders, as
+// EngineApp::plugins() would scan it (the stock folder's modules load in
+// process: a scan per fixture loaded every one of them again).
+inline void installScanned(engine::EngineApp& app, const std::vector<std::filesystem::path>& path) {
+    struct Scan {
+        std::vector<host::PluginInfo> list;
+        host::ScanReport report;
+    };
+    static std::map<std::vector<std::filesystem::path>, Scan> scans;
+    auto it = scans.find(path);
+    if (it == scans.end()) {
+        Scan scan;
+        auto list = host::scan(path, host::ScanOptions{}, &scan.report);
+        if (!list) return;  // the engine's own scan says why, when it is asked
+        scan.list = std::move(*list);
+        it = scans.emplace(path, std::move(scan)).first;
+    }
+    app.installPlugins(it->second.list, it->second.report);
+}
+
+// Stops the engine a test started on a backend of its own before that
+// backend goes, on a failed check's early exit too.
+struct EngineStop {
+    engine::EngineApp& app;
+    ~EngineStop() { app.stopEngine(); }
+};
 
 // Whether the engine's scripts reach the fixture's dispatcher
 // (EngineApp::attachCommands), as the app's do.
@@ -75,11 +120,14 @@ struct TestEngine {
     // Creates the engine from `options` and registers its commands, then
     // `extra`'s (the GUI's, for fixtures that use them), before the
     // dispatcher is made.
+    // An explicit plug-in path is scanned once per process (installScanned).
     void startEngine(engine::AppOptions options, Attach attach,
                      const std::function<void(cmd::Registry&)>& extra = {}) {
+        const auto pluginPath = options.pluginPath;
         auto a = engine::EngineApp::create(std::move(options));
         REQUIRE(a);
         app = std::move(*a);
+        if (!pluginPath.empty()) installScanned(*app, pluginPath);
         engine::registerEngineCommands(registry);
         if (extra) extra(registry);
         dispatcher = std::make_unique<cmd::Dispatcher>(registry, *app);

@@ -5,8 +5,8 @@
 // reorder-index helper the TCP shares.
 #include <SDL3/SDL_keycode.h>
 #include <doctest/doctest.h>
-#include <stb_image.h>
 #include "gui_fixture.h"
+#include "image_checks.h"
 #include "product_fixture.h"
 #include "test_support.h"
 
@@ -185,55 +185,8 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     }
     // A point on a strip no control uses: its name.
     ui::Point empty(const std::string& track) { return centre(node("mixer.name." + track)); }
-    void snapshot(const char* name) {
-        const char* out = std::getenv("SUPPLE_TEST_SNAPSHOTS");
-        if (!out) return;
-        root->damageAll();
-        root->frame(false);
-        (void)gui::writePng(std::filesystem::path(out) / name, root->readBack());
-    }
-    // The window against tests/golden/<name>: written by SUPPLE_UPDATE_GOLDEN=1
-    // or when missing; off Linux the picture is only checked to hold something.
-    void golden(const char* name) {
-        root->damageAll();
-        root->frame(false);
-        const gui::Image image = root->readBack();
-#if !defined(__linux__)
-        REQUIRE(image.width > 0);
-        REQUIRE(image.height > 0);
-        REQUIRE(image.rgba.size() == static_cast<std::size_t>(image.width * image.height * 4));
-        bool varied = false;
-        for (std::size_t i = 4; i < image.rgba.size(); i += 4)
-            if (image.rgba[i] != image.rgba[0] || image.rgba[i + 1] != image.rgba[1] ||
-                image.rgba[i + 2] != image.rgba[2]) {
-                varied = true;
-                break;
-            }
-        CHECK(varied);
-        return;
-#endif
-
-        const auto path = std::filesystem::path(SUPPLE_GUI_GOLDEN_DIR) / name;
-        if (std::getenv("SUPPLE_UPDATE_GOLDEN") || !std::filesystem::exists(path)) {
-            REQUIRE(gui::writePng(path, image));
-            MESSAGE("golden written: " << path.string());
-            return;
-        }
-        int w = 0, h = 0, n = 0;
-        unsigned char* data = stbi_load(path.string().c_str(), &w, &h, &n, 4);
-        REQUIRE(data);
-        REQUIRE(w == image.width);
-        REQUIRE(h == image.height);
-        std::size_t off = 0;
-        for (std::size_t i = 0; i < image.rgba.size(); i += 4) {
-            int d = 0;
-            for (int c = 0; c < 3; ++c)
-                d = std::max(d, std::abs(int(image.rgba[i + c]) - int(data[i + c])));
-            off += d > 48;
-        }
-        stbi_image_free(data);
-        CHECK(off < image.rgba.size() / 4 / 200);
-    }
+    void snapshot(const char* name) { gui::test::snapshot(*root, name); }
+    void golden(const char* name) { gui::test::golden(*root, name); }
 };
 
 }  // namespace
@@ -1932,12 +1885,7 @@ TEST_CASE("preferences: remembered plug-in choices are listed, forgotten one by 
     const float edge = f.node("prefs.monitor.set")->bounds().right();
     CHECK(std::abs(f.node("prefs.remembered.row.0.forget")->bounds().right() - edge) < 2.0f);
     CHECK(std::abs(f.node("prefs.remembered.forget_all")->bounds().right() - edge) < 2.0f);
-    if (const char* out = std::getenv("SUPPLE_TEST_SNAPSHOTS")) {
-        f.root->damageAll();
-        f.root->frame(false);
-        (void)gui::writePng(std::filesystem::path(out) / "prefs-remembered.png",
-                            f.root->readBack());
-    }
+    gui::test::snapshot(*f.root, "prefs-remembered.png");
     // Forget the middle one: saved, the rest keep their order.
     REQUIRE(f.root->click("prefs.remembered.row.1.forget"));
     f.root->frame(false);
@@ -2338,16 +2286,15 @@ TEST_CASE("preferences: a newer version's file is kept before the first save, an
 }
 
 TEST_CASE("preferences: canonical round trip, older schemas and rejected values") {
-    Fixture f;
-    REQUIRE(f.ok);
-    const auto file = f.dir / "preferences.json";
+    gui::test::ScratchDir scratch("prefs");
+    const auto file = scratch.path / "preferences.json";
     // Every setting set: saving what was loaded writes the same bytes.
     gui::Preferences values;
     values.defaultMonitor = model::Monitor::Auto;
     values.audioThreads = 3;
     values.lockMemory = true;
     values.preventDeepIdle = true;
-    values.renderDirectory = f.dir / "renders";
+    values.renderDirectory = scratch.path / "renders";
     values.copyImports = false;
     values.stackRecordedTakes = false;
     values.pluginIsolation = model::Isolation::Dedicated;
@@ -2376,7 +2323,7 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
     CHECK(loaded->audioThreads == 3);
     CHECK(loaded->lockMemory);
     CHECK(loaded->preventDeepIdle);
-    CHECK(loaded->renderDirectory == f.dir / "renders");
+    CHECK(loaded->renderDirectory == scratch.path / "renders");
     CHECK_FALSE(loaded->copyImports);
     CHECK_FALSE(loaded->stackRecordedTakes);  // 1.11, ADR-0103
     CHECK(loaded->pluginIsolation == model::Isolation::Dedicated);
@@ -4238,10 +4185,7 @@ TEST_CASE("pan controls: a mixer's second bar records a writing envelope") {
             .asString());
     f.exec("env.set", R"({"env":")" + lane.str() + R"(","mode":"latch"})");
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
-    struct Stop {
-        engine::EngineApp& app;
-        ~Stop() { app.stopEngine(); }
-    } stop{*f.app};
+    gui::test::EngineStop stop{*f.app};
     REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
                                {.anticipative = false, .workers = 0}));
     f.exec("transport.play", "{}");
@@ -4284,9 +4228,8 @@ TEST_CASE("preferences: stale GUI snapshots preserve engine-owned MIDI records")
 }
 
 TEST_CASE("preferences: malformed MIDI records do not block GUI startup") {
-    Fixture f;
-    REQUIRE(f.ok);
-    const auto file = f.dir / "bad-midi-preferences.json";
+    gui::test::ScratchDir scratch("prefs-midi");
+    const auto file = scratch.path / "bad-midi-preferences.json";
     REQUIRE(writeFileAtomic(
         file,
         R"({"schema":"supple.preferences/1.6","midi_outputs":{"Bad":{"offset_ms":2000},"Good":{"enabled":false}},"midi_inputs":{"Bad":{"enabled":"yes"},"Good":{"offset_ms":5}}})"));

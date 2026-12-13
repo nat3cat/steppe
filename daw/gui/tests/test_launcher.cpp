@@ -4,8 +4,8 @@
 // same pointer paths as the app.
 #include <SDL3/SDL_keycode.h>
 #include <doctest/doctest.h>
-#include <stb_image.h>
 #include "gui_fixture.h"
+#include "image_checks.h"
 #include "test_support.h"
 
 #include <algorithm>
@@ -157,6 +157,31 @@ struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
                  << (transport ? json::writeCompact(*transport) : transport.error().toString()));
         return false;
     }
+    // Whether the engine plays a clip on `track` (its launch state).
+    bool playsClip(const char* track) {
+        const model::Id id = *model::Id::parse(track);
+        for (const auto& t : app->launchState())
+            if (t.track == id && t.plays == engine::Engine::TrackLaunch::Plays::Clip) return true;
+        return false;
+    }
+    // Launches `clip` (`name`) on `track` and runs until the engine plays it,
+    // then until the transport is `beats` past where it launched, `pass` each
+    // time (as the shell's pass). Where it launched.
+    double hear(const char* clip, const char* track, const std::string& name,
+                const std::function<void()>& pass, double beats = 1) {
+        const double at =
+            exec("launch.clip", std::string(R"({"clip":")") + clip + R"("})")["beat"].asDouble();
+        REQUIRE(runUntil([&] { return playsClip(track); }, at, name + " heard", pass));
+        REQUIRE(runUntil([&] { return playingBeat() >= at + beats; }, at, "into " + name, pass));
+        return at;
+    }
+    // Whether an arrangement item lies on `track`.
+    bool laidOn(const char* track) {
+        const model::Id id = *model::Id::parse(track);
+        for (const auto& e : app->head().items)
+            if (e.value->track == id) return true;
+        return false;
+    }
     void pointer(Pointer type, ui::Point p, unsigned mods = 0, int clicks = 1, int button = 1) {
         ui::PointerEvent e;
         e.type = type;
@@ -178,46 +203,8 @@ struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         pointer(Pointer::Up, to, mods);
         sync();
     }
-    void snapshot(const char* name) {
-        const char* out = std::getenv("SUPPLE_TEST_SNAPSHOTS");
-        if (!out) return;
-        root->damageAll();
-        root->frame(false);
-        (void)gui::writePng(std::filesystem::path(out) / name, root->readBack());
-    }
-    // The window against a committed image (tests/golden; SUPPLE_UPDATE_GOLDEN
-    // rewrites it): at most 1 pixel in 200 off by more than 48 in a channel.
-    // Elsewhere than Linux the drivers differ: the frame must only be drawn.
-    void golden(const char* name) {
-        root->damageAll();
-        root->frame(false);
-        const gui::Image image = root->readBack();
-#if !defined(__linux__)
-        REQUIRE(image.width > 0);
-        REQUIRE(image.height > 0);
-        return;
-#endif
-        const auto path = std::filesystem::path(SUPPLE_GUI_GOLDEN_DIR) / name;
-        if (std::getenv("SUPPLE_UPDATE_GOLDEN") || !std::filesystem::exists(path)) {
-            REQUIRE(gui::writePng(path, image));
-            MESSAGE("golden written: " << path.string());
-            return;
-        }
-        int w = 0, h = 0, n = 0;
-        unsigned char* data = stbi_load(path.string().c_str(), &w, &h, &n, 4);
-        REQUIRE(data);
-        REQUIRE(w == image.width);
-        REQUIRE(h == image.height);
-        std::size_t off = 0;
-        for (std::size_t i = 0; i < image.rgba.size(); i += 4) {
-            int d = 0;
-            for (int c = 0; c < 3; ++c)
-                d = std::max(d, std::abs(int(image.rgba[i + c]) - int(data[i + c])));
-            off += d > 48;
-        }
-        stbi_image_free(data);
-        CHECK(off < image.rgba.size() / 4 / 200);
-    }
+    void snapshot(const char* name) { gui::test::snapshot(*root, name); }
+    void golden(const char* name) { gui::test::golden(*root, name); }
     // A song with three channels, a buss, three scenes and clips in some cells.
     void song() {
         for (const char* name : {"Drums", "Bass", "Keys"})
@@ -1355,18 +1342,9 @@ TEST_CASE("launcher: Capture arms while lit; a stop commits the performance, one
     REQUIRE(capture.set(true));
     CHECK(capture.armed());
     CHECK(f.app->launchCapturing());
-    const double at = f.exec("launch.clip", R"({"clip":"cl_1"})")["beat"].asDouble();
     const model::Id drums = *model::Id::parse("tr_1");
-    auto playing = [&] {
-        for (const auto& t : f.app->launchState())
-            if (t.track == drums && t.plays == engine::Engine::TrackLaunch::Plays::Clip)
-                return true;
-        return false;
-    };
     // Until the engine hears it, and a beat after, as the app's loop sees it.
-    const auto service = [&] { capture.service(); };
-    REQUIRE(f.runUntil(playing, at, "Kit A heard", service));
-    REQUIRE(f.runUntil([&] { return f.playingBeat() >= at + 1; }, at, "a beat of Kit A", service));
+    f.hear("cl_1", "tr_1", "Kit A", [&] { capture.service(); });
     CHECK(f.app->head().items.empty());
     const std::uint64_t before = f.app->head().version;
     // A stop ends the capture on the main thread (the transport relocates):
@@ -1375,9 +1353,7 @@ TEST_CASE("launcher: Capture arms while lit; a stop commits the performance, one
     f.app->tick();
     capture.service();
     CHECK(refused.empty());
-    bool laid = false;
-    for (const auto& e : f.app->head().items) laid = laid || e.value->track == drums;
-    CHECK(laid);
+    CHECK(f.laidOn("tr_1"));
     CHECK(f.app->head().version == before + 1);  // one undo step
     // Committed while stopped: the tracks return to the arrangement where
     // playing starts, so play plays the take, not Kit A again.
@@ -1416,17 +1392,8 @@ TEST_CASE("launcher: a take kept across Restart audio is committed by the pane")
     capture.onError = [&](const Error& e) { refused.push_back(e); };
     f.exec("engine.start", R"({"backend":"dummy"})");
     REQUIRE(capture.set(true));
-    const double at = f.exec("launch.clip", R"({"clip":"cl_1"})")["beat"].asDouble();
-    const model::Id drums = *model::Id::parse("tr_1");
-    auto playing = [&] {
-        for (const auto& t : f.app->launchState())
-            if (t.track == drums && t.plays == engine::Engine::TrackLaunch::Plays::Clip)
-                return true;
-        return false;
-    };
     const auto service = [&] { capture.service(); };
-    REQUIRE(f.runUntil(playing, at, "Kit A heard", service));
-    REQUIRE(f.runUntil([&] { return f.playingBeat() >= at + 1; }, at, "a beat of Kit A", service));
+    f.hear("cl_1", "tr_1", "Kit A", service);
     CHECK(f.app->head().items.empty());
     const std::uint64_t before = f.app->head().version;
     // Restart audio: the engine stops (the take is kept, and said) and starts.
@@ -1442,9 +1409,7 @@ TEST_CASE("launcher: a take kept across Restart audio is committed by the pane")
     // Nothing arms by itself after an engine stop (round 170 F3).
     CHECK_FALSE(capture.armed());
     CHECK_FALSE(f.app->launchCapturing());
-    bool laid = false;
-    for (const auto& e : f.app->head().items) laid = laid || e.value->track == drums;
-    CHECK(laid);
+    CHECK(f.laidOn("tr_1"));
     CHECK_FALSE(f.app->captureUncommitted());
     // Not written twice: a later pass finds it committed.
     capture.service();
@@ -1473,22 +1438,7 @@ namespace {
 // app's loop sees it (the shell's pass: service).
 void captureKitA(LauncherFixture& f, gui::CaptureControl& capture) {
     REQUIRE(capture.set(true));
-    const double at = f.exec("launch.clip", R"({"clip":"cl_1"})")["beat"].asDouble();
-    const model::Id drums = *model::Id::parse("tr_1");
-    auto playing = [&] {
-        for (const auto& t : f.app->launchState())
-            if (t.track == drums && t.plays == engine::Engine::TrackLaunch::Plays::Clip)
-                return true;
-        return false;
-    };
-    const auto service = [&] { capture.service(); };
-    REQUIRE(f.runUntil(playing, at, "Kit A heard", service));
-    REQUIRE(f.runUntil([&] { return f.playingBeat() >= at + 1; }, at, "a beat of Kit A", service));
-}
-bool laidOnDrums(const model::Session& s) {
-    bool laid = false;
-    for (const auto& e : s.items) laid = laid || e.value->track == *model::Id::parse("tr_1");
-    return laid;
+    f.hear("cl_1", "tr_1", "Kit A", [&] { capture.service(); });
 }
 }  // namespace
 
@@ -1512,7 +1462,7 @@ TEST_CASE("launcher: Stop audio, then Start: the pane commits the kept take and 
     capture.service();
     CHECK(refused.empty());
     CHECK(f.app->head().version == before + 1);
-    CHECK(laidOnDrums(f.app->head()));
+    CHECK(f.laidOn("tr_1"));
     CHECK_FALSE(f.app->captureUncommitted());
     CHECK_FALSE(capture.armed());
     CHECK_FALSE(capture.lit());
@@ -1565,10 +1515,7 @@ TEST_CASE("launcher: a device restart while capturing commits the take; nothing 
     capture.onError = [&](const Error& e) { refused.push_back(e); };
     capture.onNotice = [&](const std::string& n) { said.push_back(n); };
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Thread, .paced = true});
-    struct Stop {
-        engine::EngineApp& app;
-        ~Stop() { app.stopEngine(); }
-    } stop{*f.app};
+    gui::test::EngineStop stop{*f.app};
     REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256}, {}));
     captureKitA(f, capture);
     const std::uint64_t before = f.app->head().version;
@@ -1582,7 +1529,7 @@ TEST_CASE("launcher: a device restart while capturing commits the take; nothing 
     }
     CHECK(refused.empty());
     CHECK(f.app->head().version == before + 1);
-    CHECK(laidOnDrums(f.app->head()));
+    CHECK(f.laidOn("tr_1"));
     CHECK_FALSE(f.app->captureUncommitted());
     CHECK_FALSE(capture.armed());
     CHECK_FALSE(f.app->launchCapturing());
@@ -1933,7 +1880,7 @@ TEST_CASE("launcher: a take whose commit was undone is declined: a click arms ov
     REQUIRE(
         f.runUntil([&] { return !capture.lit(); }, f.playingBeat() + 4, "the end heard", service));
     f.exec("transport.stop", "{}");
-    REQUIRE(laidOnDrums(f.app->head()));
+    REQUIRE(f.laidOn("tr_1"));
     f.exec("history.undo", "{}");
     REQUIRE(f.app->launchCapture());
     CHECK(f.app->launchCapture()->commit == engine::EngineApp::CaptureCommit::Undone);
@@ -1972,17 +1919,8 @@ TEST_CASE("launcher: Capture turned off while playing ends on the next bar, then
     capture.onError = [&](const Error& e) { refused.push_back(e); };
     f.exec("engine.start", R"({"backend":"dummy"})");
     REQUIRE(capture.set(true));
-    const double at = f.exec("launch.clip", R"({"clip":"cl_1"})")["beat"].asDouble();
-    const model::Id drums = *model::Id::parse("tr_1");
-    auto playing = [&] {
-        for (const auto& t : f.app->launchState())
-            if (t.track == drums && t.plays == engine::Engine::TrackLaunch::Plays::Clip)
-                return true;
-        return false;
-    };
     const auto service = [&] { capture.service(); };
-    REQUIRE(f.runUntil(playing, at, "Kit A heard", service));
-    REQUIRE(f.runUntil([&] { return f.playingBeat() >= at + 1; }, at, "a beat of Kit A", service));
+    const double at = f.hear("cl_1", "tr_1", "Kit A", service);
     const std::uint64_t before = f.app->head().version;
     REQUIRE(capture.set(false));
     const auto pending = f.app->engine()->launchCapture();
@@ -2004,9 +1942,7 @@ TEST_CASE("launcher: Capture turned off while playing ends on the next bar, then
     CHECK_FALSE(capture.armed());
     CHECK_FALSE(f.app->launchCapturing());
     CHECK(f.app->head().version == before + 1);  // one undo step
-    bool laid = false;
-    for (const auto& e : f.app->head().items) laid = laid || e.value->track == drums;
-    CHECK(laid);
+    CHECK(f.laidOn("tr_1"));
     // It ended on that boundary exactly.
     const auto done = f.app->engine()->launchCapture();
     REQUIRE(done);
@@ -2043,16 +1979,7 @@ TEST_CASE("launcher: the ending Capture cell is dashed; a second click ends it a
     CHECK(capture.armed());
     CHECK(header.stats.captureLit);
     CHECK_FALSE(header.stats.captureEnding);
-    const double at = f.exec("launch.clip", R"({"clip":"cl_1"})")["beat"].asDouble();
-    const model::Id drums = *model::Id::parse("tr_1");
-    auto playing = [&] {
-        for (const auto& t : f.app->launchState())
-            if (t.track == drums && t.plays == engine::Engine::TrackLaunch::Plays::Clip)
-                return true;
-        return false;
-    };
-    REQUIRE(f.runUntil(playing, at, "Kit A heard", show));
-    REQUIRE(f.runUntil([&] { return f.playingBeat() >= at + 1; }, at, "a beat of Kit A", show));
+    f.hear("cl_1", "tr_1", "Kit A", show);
     const std::uint64_t before = f.app->head().version;
     f.click(centre(header.captureRect()));  // off: ending on the next bar
     show();
@@ -2064,9 +1991,7 @@ TEST_CASE("launcher: the ending Capture cell is dashed; a second click ends it a
     CHECK(header.stats.captureLit);
     CHECK(header.stats.captureEnding);
     CHECK(f.app->head().version == before);
-    if (const char* out = std::getenv("SUPPLE_TEST_SNAPSHOTS"))
-        REQUIRE(gui::writePng(std::filesystem::path(out) / "launcher-capture-ending.png",
-                              f.root->readBack()));
+    gui::test::snapshot(*f.root, "launcher-capture-ending.png");
     f.click(centre(header.captureRect()));  // again: ends now
     show();
     CHECK(refused.empty());
@@ -2114,16 +2039,7 @@ TEST_CASE("launcher: an agent's quantized capture end dashes the cell; a click e
     CHECK_FALSE(capture.armed());
     CHECK(header.stats.captureLit);
     CHECK_FALSE(header.stats.captureEnding);
-    const double at = f.exec("launch.clip", R"({"clip":"cl_1"})")["beat"].asDouble();
-    const model::Id drums = *model::Id::parse("tr_1");
-    auto playing = [&] {
-        for (const auto& t : f.app->launchState())
-            if (t.track == drums && t.plays == engine::Engine::TrackLaunch::Plays::Clip)
-                return true;
-        return false;
-    };
-    REQUIRE(f.runUntil(playing, at, "Kit A heard", show));
-    REQUIRE(f.runUntil([&] { return f.playingBeat() >= at + 0.25; }, at, "into Kit A", show));
+    f.hear("cl_1", "tr_1", "Kit A", show, 0.25);
     const std::uint64_t before = f.app->head().version;
     const double ends =
         f.exec("launch.capture", R"({"on":false,"quantize":"beat"})")["ends_at"].asDouble();
@@ -2163,16 +2079,8 @@ TEST_CASE("launcher: a Capture commit says which clips it copied under another k
     f.exec("engine.start", R"({"backend":"dummy"})");
     REQUIRE(capture.set(true));
     // Root (Bass), written in D minor, launched under C minor.
-    const double at = f.exec("launch.clip", R"({"clip":"cl_3"})")["beat"].asDouble();
-    const model::Id bass = *model::Id::parse("tr_2");
-    auto playing = [&] {
-        for (const auto& t : f.app->launchState())
-            if (t.track == bass && t.plays == engine::Engine::TrackLaunch::Plays::Clip) return true;
-        return false;
-    };
     const auto service = [&] { capture.service(); };
-    REQUIRE(f.runUntil(playing, at, "Root heard", service));
-    REQUIRE(f.runUntil([&] { return f.playingBeat() >= at + 1; }, at, "a beat of Root", service));
+    f.hear("cl_3", "tr_2", "Root", service);
     f.exec("transport.stop", "{}");
     f.app->tick();
     capture.service();
@@ -2181,17 +2089,7 @@ TEST_CASE("launcher: a Capture commit says which clips it copied under another k
     CHECK(notices[0] ==
           "Committed: Root is laid as written: its key D minor differs from C minor at bar 1");
     // Kit A, with no key, commits with nothing to say.
-    const double kit = f.exec("launch.clip", R"({"clip":"cl_1"})")["beat"].asDouble();
-    const model::Id drums = *model::Id::parse("tr_1");
-    auto kitPlaying = [&] {
-        for (const auto& t : f.app->launchState())
-            if (t.track == drums && t.plays == engine::Engine::TrackLaunch::Plays::Clip)
-                return true;
-        return false;
-    };
-    REQUIRE(f.runUntil(kitPlaying, kit, "Kit A heard", service));
-    REQUIRE(
-        f.runUntil([&] { return f.playingBeat() >= kit + 1; }, kit, "a beat of Kit A", service));
+    f.hear("cl_1", "tr_1", "Kit A", service);
     REQUIRE(capture.set(false));
     CHECK(notices.size() == 1);
     f.exec("engine.stop", "{}");
@@ -2222,17 +2120,8 @@ TEST_CASE("launcher: a refused capture commit keeps the performance; a click com
     // Kit A launched and heard, then a stop. The bounds only keep a broken
     // build from hanging.
     auto perform = [&](const std::string& take) {
-        const double at = f.exec("launch.clip", R"({"clip":"cl_1"})")["beat"].asDouble();
-        auto playing = [&] {
-            for (const auto& t : f.app->launchState())
-                if (t.track == drums && t.plays == engine::Engine::TrackLaunch::Plays::Clip)
-                    return true;
-            return false;
-        };
         const auto service = [&] { capture.service(); };
-        REQUIRE(f.runUntil(playing, at, take + ": Kit A heard", service));
-        REQUIRE(f.runUntil([&] { return f.playingBeat() >= at + 1; }, at,
-                           take + ": a beat of Kit A", service));
+        f.hear("cl_1", "tr_1", take + ": Kit A", service);
         // The stop ends the capture on the main thread; the next pass commits.
         f.exec("transport.stop", "{}");
         f.app->tick();
@@ -2320,16 +2209,7 @@ TEST_CASE(
     CHECK_FALSE(capture.armed());
     CHECK(capture.lit());
     CHECK(header.stats.captureLit);
-    const double at = f.exec("launch.clip", R"({"clip":"cl_1"})")["beat"].asDouble();
-    const model::Id drums = *model::Id::parse("tr_1");
-    auto playing = [&] {
-        for (const auto& t : f.app->launchState())
-            if (t.track == drums && t.plays == engine::Engine::TrackLaunch::Plays::Clip)
-                return true;
-        return false;
-    };
-    REQUIRE(f.runUntil(playing, at, "Kit A heard", show));
-    REQUIRE(f.runUntil([&] { return f.playingBeat() >= at + 1; }, at, "a beat of Kit A", show));
+    f.hear("cl_1", "tr_1", "Kit A", show);
     // A click on the lit cell ends that capture on the next launch quantize
     // boundary, as the toggle's own; the cell stays lit until it is heard,
     // then the app commits it.
@@ -2350,9 +2230,7 @@ TEST_CASE(
     CHECK_FALSE(capture.lit());
     CHECK_FALSE(header.stats.captureLit);
     CHECK(f.app->head().version == before + 1);
-    bool laid = false;
-    for (const auto& e : f.app->head().items) laid = laid || e.value->track == drums;
-    CHECK(laid);
+    CHECK(f.laidOn("tr_1"));
     f.exec("engine.stop", "{}");
     CHECK(f.errors.empty());
 }

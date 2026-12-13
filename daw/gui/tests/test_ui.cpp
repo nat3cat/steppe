@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "gui_fixture.h"
+#include "image_checks.h"
 #include "supple/gui/png.h"
 #include "supple/json/parse.h"
 #include "supple/ui/controls.h"
@@ -577,8 +578,7 @@ TEST_CASE(
     pan.setModulation(0, with(modulationSpan(std::array{ModulationRoute{50, false}}), -20));
     pan.setModulation(1, with(modulationSpan(std::array{ModulationRoute{-60, true}}), -30));
     root.frame(false);
-    if (const char* out = std::getenv("SUPPLE_TEST_SNAPSHOTS"))
-        (void)gui::writePng(std::filesystem::path(out) / "modulated-controls.png", root.readBack());
+    gui::test::snapshot(root, "modulated-controls.png");
     // The bar beside the fader's track, between the base and the live value,
     // is signal-cv; the unmodulated fader has nothing there.
     const ui::Rect bar = fader.modulationBar();
@@ -2021,6 +2021,23 @@ TEST_CASE("audit3: popup restoration refuses hidden or disabled prior focus") {
         root.closePopup();
         CHECK(root.focused() == (mode == 2 ? &field : nullptr));
     }
+}
+
+TEST_CASE("audit3: popup close cannot restore focus into a hidden dock") {
+    REQUIRE_GL();
+    auto& f = fixture();
+    Root root(*f.window, f.fonts, Theme::dark());
+    auto content = std::make_unique<Node>("window");
+    auto& dock = content->emplace<Node>("dock");
+    auto& field = dock.emplace<TextField>("dock.field");
+    root.setContent(std::move(content));
+    root.frame(false);
+    root.focus(&field);
+    root.openPopup(std::make_unique<Node>("popup"), {}, Placement::Center);
+    dock.visible = false;
+    root.releaseWithin(&dock);
+    root.closePopup();
+    CHECK(root.focused() == nullptr);
 }
 
 TEST_CASE("audit3: theme colours and sizes are strictly validated") {

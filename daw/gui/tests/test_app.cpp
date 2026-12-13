@@ -5,6 +5,7 @@
 #include <SDL3/SDL.h>
 #include <doctest/doctest.h>
 #include "gui_fixture.h"
+#include "image_checks.h"
 #include "product_fixture.h"
 
 #include <chrono>
@@ -204,29 +205,46 @@ struct App : gui::test::OffscreenWindow, gui::test::TestEngine {
         root->text(text);
         root->frame(false);
     }
-    // SUPPLE_TEST_SNAPSHOTS=DIR writes what the test sees, for review.
-    void snapshot(const char* name) {
-        const char* out = std::getenv("SUPPLE_TEST_SNAPSHOTS");
-        if (!out) return;
-        root->damageAll();
-        root->frame(false);
-        (void)gui::writePng(std::filesystem::path(out) / name, root->readBack());
-    }
+    void snapshot(const char* name) { gui::test::snapshot(*root, name); }
     void key(const char* chord) {
         const auto c = actions::parseChord(chord);
         REQUIRE(c);
         root->key(c->key, c->mods);
         root->frame(false);
     }
+    // Runs `command` with `args` (JSON text) from `origin`; it must succeed.
+    json::Value exec(const std::string& command, std::string_view args = "{}",
+                     cmd::Origin origin = {}) {
+        auto r = dispatcher->execute({command, json::parse(args).value(), std::move(origin)});
+        INFO(command << ": " << (r ? std::string() : r.error().toString()));
+        REQUIRE(r);
+        return *r;
+    }
+};
+
+// The shell as the app builds it on `a`, over a peak service that runs its
+// jobs at once (`runPeaks` false: never). The root lets go of the shell's
+// views before the shell goes.
+struct AppShell {
+    peaks::PeakService peaks;
+    gui::MeterFeed meters;
+    gui::Shell shell;
+    ui::Root& root;
+    explicit AppShell(App& a, gui::Shell::InputsSource inputs = {}, bool runPeaks = true)
+        : peaks(a.dir / "cache",
+                [runPeaks](std::function<void()> job) {
+                    if (runPeaks) job();
+                }),
+          shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters, std::move(inputs)),
+          root(*a.root) {}
+    ~AppShell() { root.setContent(std::make_unique<ui::Node>("detached")); }
 };
 
 TEST_CASE("recording writer errors stay visible while healthy targets continue") {
     App a;
     REQUIRE(a.ok);
-    peaks::PeakService peaks(peaks::defaultCacheDir(gui::test::slug()),
-                             [](std::function<void()> f) { f(); });
-    gui::MeterFeed meters;
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
+    AppShell rig(a);
+    gui::Shell& shell = rig.shell;
     a.root->setContent(shell.build(*a.root, *a.actions));
     auto payload = json::Value::object();
     payload["file"] = "media/rec/Vocal-1.wav";
@@ -249,13 +267,9 @@ TEST_CASE("recording writer errors stay visible while healthy targets continue")
 // refusals in the status line, and the Capture toggle's capture keeps it off.
 TEST_CASE("audio device: the app's wiring says Refresh's refusals in the status line") {
     App a;
-    if (!a.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
-    peaks::PeakService peaks(a.dir / "cache", [](std::function<void()> f) { f(); });
-    gui::MeterFeed meters;
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
+    if (!a.ok) return;
+    AppShell rig(a);
+    gui::Shell& shell = rig.shell;
     a.root->setContent(shell.build(*a.root, *a.actions));
     gui::AudioDeviceSettings settings;
     settings.backend = "portaudio";
@@ -313,13 +327,9 @@ TEST_CASE("audio device: the app's wiring says Refresh's refusals in the status 
 // keys that do the same.
 TEST_CASE("the status line names the control under the pointer and its keys") {
     App a;
-    if (!a.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
-    peaks::PeakService peaks(a.dir / "cache", [](std::function<void()> f) { f(); });
-    gui::MeterFeed meters;
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
+    if (!a.ok) return;
+    AppShell rig(a);
+    gui::Shell& shell = rig.shell;
     auto frame = std::make_unique<ui::Node>("window");
     frame->layout.dir = ui::Layout::Dir::Column;
     frame->add(gui::makeChrome(*a.root, *a.actions, gui::ChromeLayout::defaults()));
@@ -468,10 +478,7 @@ struct RateApp : App {
 
 TEST_CASE("app actions: keys, the actions list, prompts, key binding and menus") {
     App a;
-    if (!a.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
+    if (!a.ok) return;
     const std::size_t channels = a.tracks("channel");
     a.key("Ctrl+T");  // default binding → track.add:channel
     CHECK(a.tracks("channel") == channels + 1);
@@ -591,10 +598,7 @@ TEST_CASE("app actions: the context reads the playhead without servicing the eng
     gui::AppActions actions(registry, dispatcher, app, ui,
                             actions::Keymap::defaultFile(gui::test::slug()));
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
-    struct StopEngine {
-        engine::EngineApp& app;
-        ~StopEngine() { app.stopEngine(); }
-    } stop{app};
+    gui::test::EngineStop stop{app};
     REQUIRE(
         app.startEngine(backend, {.sampleRate = 48000, .blockSize = 64}, {.anticipative = false}));
     REQUIRE(app.transport("play"));
@@ -673,12 +677,12 @@ TEST_CASE("the Item menu is built by its source; an older file's item entries ar
 }
 
 TEST_CASE("a saved layout gains defaults added since, in their place, but not ones removed") {
-    App a;
-    if (!a.ok) return;
+    gui::test::ScratchDir scratch("layout");
+    const auto& dir = scratch.path;
     // Saved before the rack window: no "known"; Racks appears where the
     // defaults put it: in View. The toolbar no longer has it by default, so
     // the file's own toolbar is kept as it was.
-    const auto old = a.dir / "old.json";
+    const auto old = dir / "old.json";
     REQUIRE(writeFileAtomic(old, R"({"schema":"supple.menus/1.0","menus":[{"title":"View",
         "items":["ui.mixer","ui.routing","ui.history"]}],
         "toolbar":["history.undo","track.add:channel","ui.actions"]})"));
@@ -692,7 +696,7 @@ TEST_CASE("a saved layout gains defaults added since, in their place, but not on
     const json::Value saved = layout->toJson();
     REQUIRE(saved.find("known"));
     // The user then removes it: it stays removed.
-    const auto later = a.dir / "later.json";
+    const auto later = dir / "later.json";
     REQUIRE(writeFileAtomic(later, R"({"schema":"supple.menus/1.0","menus":[{"title":"View",
         "items":["ui.mixer","ui.routing","ui.history"]}],
         "toolbar":["history.undo","track.add:channel","ui.actions"],
@@ -705,7 +709,7 @@ TEST_CASE("a saved layout gains defaults added since, in their place, but not on
     CHECK(layout->toolbar ==
           std::vector<std::string>{"history.undo", "track.add:channel", "ui.actions"});
     // A saved toolbar that still matches a previous default moves to the new one.
-    const auto prevDefault = a.dir / "prev-default.json";
+    const auto prevDefault = dir / "prev-default.json";
     REQUIRE(writeFileAtomic(prevDefault,
                             R"({"schema":"supple.menus/1.0","menus":[],
             "toolbar":["history.undo","history.redo","track.add:channel","ui.rack","ui.actions"],
@@ -715,7 +719,7 @@ TEST_CASE("a saved layout gains defaults added since, in their place, but not on
     REQUIRE(layout);
     CHECK(layout->toolbar ==
           std::vector<std::string>{"history.undo", "history.redo", "ui.actions"});
-    const auto preRackDefault = a.dir / "pre-rack-default.json";
+    const auto preRackDefault = dir / "pre-rack-default.json";
     REQUIRE(writeFileAtomic(preRackDefault,
                             R"({"schema":"supple.menus/1.0","menus":[],
             "toolbar":["history.undo","history.redo","track.add:channel","ui.actions"]})"));
@@ -725,7 +729,7 @@ TEST_CASE("a saved layout gains defaults added since, in their place, but not on
           std::vector<std::string>{"history.undo", "history.redo", "ui.actions"});
     // The warm / ink switch became the accent picker: it takes the old
     // entry's place, once, in the menus and the toolbar.
-    const auto palette = a.dir / "palette.json";
+    const auto palette = dir / "palette.json";
     REQUIRE(writeFileAtomic(palette, R"({"schema":"supple.menus/1.0","menus":[{"title":"View",
         "items":["ui.mixer","ui.theme.palette","ui.theme.mode"]}],
         "toolbar":["ui.theme.palette"],"known":["ui.mixer","ui.theme.palette","ui.theme.mode"]})"));
@@ -1082,9 +1086,6 @@ TEST_CASE("file actions: stale discard buttons cannot affect a replacement proje
         *a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
         [&](auto task) { posted.push_back(std::move(task)); },
         [&](const auto&, auto done) { saveAnswer = std::move(done); });
-    auto exec = [&](const char* name, const char* args = "{}") {
-        REQUIRE(a.dispatcher->execute({name, json::parse(args).value(), {}}));
-    };
     a.key("Ctrl+T");
     const auto version = a.app->head().version;
     REQUIRE(a.actions->run("ui.file.new"));
@@ -1093,8 +1094,8 @@ TEST_CASE("file actions: stale discard buttons cannot affect a replacement proje
         REQUIRE(a.root->click("file.confirm.save"));
         REQUIRE(saveAnswer);
     }
-    exec("project.new");
-    exec("track.add", R"({"name":"Replacement"})");
+    a.exec("project.new");
+    a.exec("track.add", R"({"name":"Replacement"})");
     // Reused version/branch values must not disguise the new project.
     REQUIRE(a.app->head().version == version);
     const auto generation = a.app->projectGeneration();
@@ -1105,8 +1106,8 @@ TEST_CASE("file actions: stale discard buttons cannot affect a replacement proje
     if (recording) {
         REQUIRE(a.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2},
                                    {.anticipative = false}));
-        exec("track.set", R"({"track":"tr_1","armed":true,"record_input":[1,2]})");
-        exec("transport.record");
+        a.exec("track.set", R"({"track":"tr_1","armed":true,"record_input":[1,2]})");
+        a.exec("transport.record");
         backend.run(2);
     }
     std::string notice;
@@ -1128,7 +1129,7 @@ TEST_CASE("file actions: stale discard buttons cannot affect a replacement proje
     CHECK_FALSE(a.root->popupOpen());
     if (recording) {
         CHECK(a.app->engine()->recording());
-        exec("transport.stop");
+        a.exec("transport.stop");
         a.app->stopEngine();
     }
 }
@@ -1137,6 +1138,7 @@ TEST_CASE("file actions: a late recording renews the discard decision before sav
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
     App a;
     REQUIRE(a.ok);
+    const cmd::Origin origin{cmd::Origin::Type::Ui, "gui", {}};
     const char* button = "file.confirm.save";
     bool stopFails = false, saveAsCompletion = false;
     SUBCASE("Save") {}
@@ -1145,13 +1147,8 @@ TEST_CASE("file actions: a late recording renews the discard decision before sav
     SUBCASE("Save As completion") { saveAsCompletion = true; }
     REQUIRE(a.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2},
                                {.anticipative = false}));
-    auto exec = [&](const char* name, const char* args = "{}") {
-        auto result = a.dispatcher->execute(
-            {name, json::parse(args).value(), {cmd::Origin::Type::Ui, "gui", {}}});
-        REQUIRE(result);
-    };
-    exec("track.add", R"({"name":"Recorded"})");
-    exec("track.set", R"({"track":"tr_1","armed":true,"record_input":[1,2]})");
+    a.exec("track.add", R"({"name":"Recorded"})", origin);
+    a.exec("track.set", R"({"track":"tr_1","armed":true,"record_input":[1,2]})", origin);
     std::function<void(gui::DialogLifetime::Paths)> saveAnswer;
     std::vector<std::function<void()>> posted;
     gui::FileActions files(
@@ -1166,7 +1163,7 @@ TEST_CASE("file actions: a late recording renews the discard decision before sav
         task();
     };
     if (!saveAsCompletion) files.saveAs(a.dir / "recorded");
-    exec("track.set", R"({"track":"tr_1","name":"Changed"})");
+    a.exec("track.set", R"({"track":"tr_1","name":"Changed"})", origin);
     bool quit = false;
     files.registerQuit([&] { quit = true; });
     REQUIRE(a.actions->run("ui.quit"));
@@ -1176,7 +1173,7 @@ TEST_CASE("file actions: a late recording renews the discard decision before sav
         REQUIRE(a.root->click("file.confirm.save"));
         REQUIRE(saveAnswer);
     }
-    exec("transport.record");
+    a.exec("transport.record", "{}", origin);
     backend.run(2);
     a.root->frame(false);
     std::string error;
@@ -1198,7 +1195,7 @@ TEST_CASE("file actions: a late recording renews the discard decision before sav
     if (stopFails) {
         CHECK(a.app->engine()->recording());
         CHECK(error.find("cannot stop recording") != std::string::npos);
-        exec("transport.stop");
+        a.exec("transport.stop", "{}", origin);
     } else {
         CHECK_FALSE(a.app->engine()->recording());
         CHECK(a.app->head().items.size() == 1);
@@ -1227,9 +1224,8 @@ TEST_CASE("the status line shows a recording's warnings, whoever stopped it") {
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
     App a;
     REQUIRE(a.ok);
-    peaks::PeakService peaks(a.dir / "cache", [](std::function<void()> f) { f(); });
-    gui::MeterFeed meters;
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
+    AppShell rig(a);
+    gui::Shell& shell = rig.shell;
     a.root->setContent(shell.build(*a.root, *a.actions));
     auto status = [&] {
         shell.sync();
@@ -1263,13 +1259,8 @@ TEST_CASE("the status line shows a recording's warnings, whoever stopped it") {
     REQUIRE(a.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2},
                                {.anticipative = false}));
     const cmd::Origin agent{cmd::Origin::Type::Agent, "agent", {}};
-    auto exec = [&](const char* name, const std::string& args) {
-        auto result = a.dispatcher->execute({name, json::parse(args).value(), agent});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
-    };
-    exec("track.add", R"({"name":"Recorded"})");
-    exec("track.set", R"({"track":"tr_1","armed":true,"record_input":[1,2]})");
+    a.exec("track.add", R"({"name":"Recorded"})", agent);
+    a.exec("track.set", R"({"track":"tr_1","armed":true,"record_input":[1,2]})", agent);
     audio::AudioData tone;
     tone.channels.assign(2, std::vector<float>(96000, 0.25f));
     REQUIRE(writeFileAtomic(a.dir / "held.wav",
@@ -1278,21 +1269,21 @@ TEST_CASE("the status line shows a recording's warnings, whoever stopped it") {
     add["track"] = "tr_1";
     add["audio_file"] = (a.dir / "held.wav").string();
     add["position"] = 0;
-    const std::string item = exec("item.add", json::writeCompact(add))["item"].asString();
-    exec("item.set", R"({"item":")" + item + R"(","locked":true})");
+    const std::string item = a.exec("item.add", json::writeCompact(add), agent)["item"].asString();
+    a.exec("item.set", R"({"item":")" + item + R"(","locked":true})", agent);
     for (const bool halt : {false, true}) {
         CAPTURE(halt);
         shell.setStatus("");
-        exec("transport.seek", R"({"seconds":0.5})");
-        exec("transport.record", "{}");
+        a.exec("transport.seek", R"({"seconds":0.5})", agent);
+        a.exec("transport.record", "{}", agent);
         backend.run(8);
         shell.engineEvents(a.app->takeEvents());
         CHECK(shell.statusNote().empty());  // nothing while it records
         if (halt)
             a.app->stopEngine();  // the engine's own stop: no command, no reply
         else
-            exec("transport.stop", "{}");         // an agent's: the GUI did not ask
-        shell.engineEvents(a.app->takeEvents());  // what the app does each pass
+            a.exec("transport.stop", "{}", agent);  // an agent's: the GUI did not ask
+        shell.engineEvents(a.app->takeEvents());    // what the app does each pass
         // The note, which the status line shows once the new item's audio is prepared.
         const std::string text = shell.statusNote();
         // The item by name, never its id (views::objectNames).
@@ -1309,9 +1300,8 @@ TEST_CASE("the status line shows a recording's warnings, whoever stopped it") {
 TEST_CASE("the status line's note goes after a while and with its project") {
     App a;
     REQUIRE(a.ok);
-    peaks::PeakService peaks(a.dir / "cache", [](std::function<void()> f) { f(); });
-    gui::MeterFeed meters;
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
+    AppShell rig(a);
+    gui::Shell& shell = rig.shell;
     // The shell's own clock, stepped by hand (no real time decides this test).
     std::chrono::steady_clock::time_point now{std::chrono::hours(1)};
     shell.clock = [&] { return now; };
@@ -1395,18 +1385,12 @@ TEST_CASE(
     files.setCapture(&capture);
     bool quit = false;
     files.registerQuit([&] { quit = true; });
-    auto run = [&](const std::string& command, const std::string& args) {
-        auto r = a.dispatcher->execute({command, json::parse(args).value(), {}});
-        INFO(command << ": " << (r ? std::string() : r.error().toString()));
-        REQUIRE(r);
-        return *r;
-    };
-    run("track.add", R"({"type":"channel","name":"Drums"})");
-    run("scene.add", R"({"name":"Intro"})");
-    run("clip.add",
-        R"({"track":"tr_1","scene":"sc_1","notation":"voice d; 1: C2:q D2:q C2:q D2:q"})");
-    run("item.add",
-        R"({"track":"tr_1","bar":1,"notation":"voice d; 1: C2:w | C2:w | C2:w | C2:w"})");
+    a.exec("track.add", R"({"type":"channel","name":"Drums"})");
+    a.exec("scene.add", R"({"name":"Intro"})");
+    a.exec("clip.add",
+           R"({"track":"tr_1","scene":"sc_1","notation":"voice d; 1: C2:q D2:q C2:q D2:q"})");
+    a.exec("item.add",
+           R"({"track":"tr_1","bar":1,"notation":"voice d; 1: C2:w | C2:w | C2:w | C2:w"})");
     const std::string item = a.app->head().items.begin()->id.str();
     const bool locked = [&] {
         bool lock = false;
@@ -1414,12 +1398,12 @@ TEST_CASE(
         SUBCASE("refused") { lock = true; }
         return lock;
     }();
-    if (locked) run("item.set", R"({"item":")" + item + R"(","locked":true})");
+    if (locked) a.exec("item.set", R"({"item":")" + item + R"(","locked":true})");
     files.saveAs(a.dir / "capture");
     REQUIRE_FALSE(files.dirty());
-    run("engine.start", R"({"backend":"dummy"})");
+    a.exec("engine.start", R"({"backend":"dummy"})");
     REQUIRE(capture.set(true));
-    run("launch.clip", R"({"clip":"cl_1"})");
+    a.exec("launch.clip", R"({"clip":"cl_1"})");
     // A beat of it heard (the bound only stops an engine that never runs).
     const auto start = std::chrono::steady_clock::now();
     for (;;) {
@@ -1467,7 +1451,7 @@ TEST_CASE(
         CHECK(a.app->captureUncommitted());
         // With unsaved changes too, Save / Don't save / Cancel, and the
         // take's line says Save keeps the project without it.
-        run("track.add", R"({"type":"channel","name":"Bass"})");
+        a.exec("track.add", R"({"type":"channel","name":"Bass"})");
         REQUIRE(a.actions->run("ui.quit"));
         a.root->frame(false);
         const std::string both = a.root->find("file.confirm.text")->valueText();
@@ -1480,7 +1464,7 @@ TEST_CASE(
         REQUIRE(a.root->click("file.confirm.cancel"));
         CHECK_FALSE(quit);
         // Unlocked meanwhile: the next Quit commits it, and asks as usual.
-        run("item.set", R"({"item":")" + item + R"(","locked":false})");
+        a.exec("item.set", R"({"item":")" + item + R"(","locked":false})");
         REQUIRE(a.actions->run("ui.quit"));
         a.root->frame(false);
         CHECK_FALSE(a.app->captureUncommitted());
@@ -1488,7 +1472,7 @@ TEST_CASE(
         REQUIRE(a.root->click("file.confirm.discard"));
         CHECK(quit);
     }
-    run("engine.stop", "{}");
+    a.exec("engine.stop", "{}");
     a.root->setContent(std::make_unique<ui::Node>("detached"));
 }
 
@@ -1501,20 +1485,14 @@ TEST_CASE("file actions: a take whose commit was undone is not counted by Quit")
     files.setCapture(&capture);
     bool quit = false;
     files.registerQuit([&] { quit = true; });
-    auto run = [&](const std::string& command, const std::string& args) {
-        auto r = a.dispatcher->execute({command, json::parse(args).value(), {}});
-        INFO(command << ": " << (r ? std::string() : r.error().toString()));
-        REQUIRE(r);
-        return *r;
-    };
-    run("track.add", R"({"type":"channel","name":"Drums"})");
-    run("scene.add", R"({"name":"Intro"})");
-    run("clip.add",
-        R"({"track":"tr_1","scene":"sc_1","notation":"voice d; 1: C2:q D2:q C2:q D2:q"})");
+    a.exec("track.add", R"({"type":"channel","name":"Drums"})");
+    a.exec("scene.add", R"({"name":"Intro"})");
+    a.exec("clip.add",
+           R"({"track":"tr_1","scene":"sc_1","notation":"voice d; 1: C2:q D2:q C2:q D2:q"})");
     files.saveAs(a.dir / "declined");
-    run("engine.start", R"({"backend":"dummy"})");
+    a.exec("engine.start", R"({"backend":"dummy"})");
     REQUIRE(capture.set(true));
-    run("launch.clip", R"({"clip":"cl_1"})");
+    a.exec("launch.clip", R"({"clip":"cl_1"})");
     const auto start = std::chrono::steady_clock::now();
     for (;;) {
         a.app->tick();
@@ -1531,9 +1509,9 @@ TEST_CASE("file actions: a take whose commit was undone is not counted by Quit")
         REQUIRE(std::chrono::steady_clock::now() - start < std::chrono::minutes(2));
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
-    run("transport.stop", "{}");
+    a.exec("transport.stop", "{}");
     REQUIRE_FALSE(a.app->captureUncommitted());  // committed by the toggle's end
-    run("history.undo", "{}");
+    a.exec("history.undo", "{}");
     REQUIRE(a.app->launchCapture()->commit == engine::EngineApp::CaptureCommit::Undone);
     // Saved as undone: only the declined take could make Quit ask.
     files.saveAs(a.dir / "declined");
@@ -1543,7 +1521,7 @@ TEST_CASE("file actions: a take whose commit was undone is not counted by Quit")
     REQUIRE(a.actions->run("ui.quit"));
     CHECK(quit);  // no question: the project is clean and the take declined
     CHECK(a.app->head().version == undone);
-    run("engine.stop", "{}");
+    a.exec("engine.stop", "{}");
     a.root->setContent(std::make_unique<ui::Node>("detached"));
 }
 
@@ -1559,18 +1537,12 @@ TEST_CASE("file dialogs: Open asks again for a capture begun or refused while th
                            [&](auto task) { posted.push_back(std::move(task)); });
     gui::CaptureControl capture(*a.app, *a.dispatcher);
     files.setCapture(&capture);
-    auto run = [&](const std::string& command, const std::string& args) {
-        auto r = a.dispatcher->execute({command, json::parse(args).value(), {}});
-        INFO(command << ": " << (r ? std::string() : r.error().toString()));
-        REQUIRE(r);
-        return *r;
-    };
-    run("track.add", R"({"type":"channel","name":"Drums"})");
-    run("scene.add", R"({"name":"Intro"})");
-    run("clip.add",
-        R"({"track":"tr_1","scene":"sc_1","notation":"voice d; 1: C2:q D2:q C2:q D2:q"})");
-    run("item.add",
-        R"({"track":"tr_1","bar":1,"notation":"voice d; 1: C2:w | C2:w | C2:w | C2:w"})");
+    a.exec("track.add", R"({"type":"channel","name":"Drums"})");
+    a.exec("scene.add", R"({"name":"Intro"})");
+    a.exec("clip.add",
+           R"({"track":"tr_1","scene":"sc_1","notation":"voice d; 1: C2:q D2:q C2:q D2:q"})");
+    a.exec("item.add",
+           R"({"track":"tr_1","bar":1,"notation":"voice d; 1: C2:w | C2:w | C2:w | C2:w"})");
     const std::string item = a.app->head().items.begin()->id.str();
     const bool refusedMeanwhile = [&] {
         bool refuse = false;
@@ -1578,10 +1550,10 @@ TEST_CASE("file dialogs: Open asks again for a capture begun or refused while th
         SUBCASE("the pane's take is refused while the dialog is open") { refuse = true; }
         return refuse;
     }();
-    if (refusedMeanwhile) run("item.set", R"({"item":")" + item + R"(","locked":true})");
+    if (refusedMeanwhile) a.exec("item.set", R"({"item":")" + item + R"(","locked":true})");
     files.saveAs(a.dir / "open-capture");
     REQUIRE_FALSE(files.dirty());
-    run("engine.start", R"({"backend":"dummy"})");
+    a.exec("engine.start", R"({"backend":"dummy"})");
     // Open's question found nothing to ask: the native dialog opens.
     int delivered = 0;
     auto result = files.guardDialog([&](auto) { ++delivered; }, true);
@@ -1590,8 +1562,8 @@ TEST_CASE("file dialogs: Open asks again for a capture begun or refused while th
     if (refusedMeanwhile)
         REQUIRE(capture.set(true));
     else
-        run("launch.capture", R"({"on":true})");
-    run("launch.clip", R"({"clip":"cl_1"})");
+        a.exec("launch.capture", R"({"on":true})");
+    a.exec("launch.clip", R"({"clip":"cl_1"})");
     const auto start = std::chrono::steady_clock::now();
     for (;;) {
         a.app->tick();
@@ -1603,7 +1575,7 @@ TEST_CASE("file dialogs: Open asks again for a capture begun or refused while th
     }
     const std::uint64_t before = a.app->head().version;
     if (refusedMeanwhile) {
-        run("transport.stop", "{}");
+        a.exec("transport.stop", "{}");
         a.app->tick();
         capture.service();
         REQUIRE(capture.kept());
@@ -1631,7 +1603,7 @@ TEST_CASE("file dialogs: Open asks again for a capture begun or refused while th
     }
     REQUIRE(a.root->click("file.confirm.discard"));
     CHECK(delivered == 1);
-    run("engine.stop", "{}");
+    a.exec("engine.stop", "{}");
     a.root->setContent(std::make_unique<ui::Node>("detached"));
 }
 
@@ -1669,18 +1641,13 @@ TEST_CASE("file actions: recording is finalized before discard decisions") {
     REQUIRE(a.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2},
                                {.anticipative = false}));
     const cmd::Origin origin{cmd::Origin::Type::Ui, "gui", {}};
-    auto exec = [&](const char* command, const char* args = "{}") {
-        auto result = a.dispatcher->execute({command, json::parse(args).value(), origin});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
-    };
-    exec("track.add", R"({"name":"Recorded"})");
-    exec("track.set", R"({"track":"tr_1","armed":true,"record_input":[1,2]})");
+    a.exec("track.add", R"({"name":"Recorded"})", origin);
+    a.exec("track.set", R"({"track":"tr_1","armed":true,"record_input":[1,2]})", origin);
     gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
                            [](std::function<void()> f) { f(); });
     files.saveAs(a.dir / "recorded");
     REQUIRE_FALSE(files.dirty());
-    exec("transport.record");
+    a.exec("transport.record", "{}", origin);
     backend.run(2);  // deterministic input, no device or wall-clock deadline
     REQUIRE(a.app->engine()->recording());
     REQUIRE_FALSE(files.dirty());
@@ -1702,7 +1669,7 @@ TEST_CASE("file actions: recording is finalized before discard decisions") {
         CHECK_FALSE(a.root->popupOpen());
         CHECK(error.find("cannot stop the recording") != std::string::npos);
         CHECK(a.app->engine()->recording());
-        exec("transport.stop");
+        a.exec("transport.stop", "{}", origin);
     }
     SUBCASE("registered Quit commits one undoable take and Cancel retains it") {
         files.registerQuit([&] { continued = true; });
@@ -1714,7 +1681,7 @@ TEST_CASE("file actions: recording is finalized before discard decisions") {
         a.root->frame(false);
         REQUIRE(a.root->click("file.confirm.cancel"));
         CHECK_FALSE(continued);
-        exec("history.undo");
+        a.exec("history.undo", "{}", origin);
         CHECK(a.app->head().items.empty());
         CHECK_FALSE(files.dirty());
     }
@@ -1757,13 +1724,9 @@ TEST_CASE(
     CHECK_FALSE(files.dirty());
     // An edit on another branch is unsaved too, though main is as saved: the
     // file keeps every branch (ADR-0076).
-    auto run = [&](const char* name, const char* args) {
-        auto r = a.dispatcher->execute({name, json::parse(args).value(), {}});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-    };
-    run("branch.create", R"({"name": "agent/claude/idea"})");
-    run("track.add", R"({"name": "Idea"})");
-    run("branch.switch", R"({"name": "main"})");
+    a.exec("branch.create", R"({"name": "agent/claude/idea"})");
+    a.exec("track.add", R"({"name": "Idea"})");
+    a.exec("branch.switch", R"({"name": "main"})");
     CHECK(files.dirty());
     files.saveAs(a.dir / "song");
     CHECK_FALSE(files.dirty());
@@ -2389,10 +2352,7 @@ TEST_CASE("MIDI learn: a knob learned for a press-only action gets a warning") {
 
 TEST_CASE("an action binds the selected tracks ($selection.track)") {
     App a;
-    if (!a.ok) {
-        MESSAGE("skipped: no offscreen GL in this environment");
-        return;
-    }
+    if (!a.ok) return;
     json::Value add = json::Value::object();
     add["name"] = "Doomed";
     auto added = a.dispatcher->execute(
@@ -2502,9 +2462,8 @@ TEST_CASE("the top bar shows the engine readout left of the Sidebar button") {
     REQUIRE(a.ok);
     bool side = false;
     a.actions->addUi("ui.sidebar", "View: side panel", [&] { side = !side; });
-    peaks::PeakService peaks(a.dir / "cache", [](std::function<void()> f) { f(); });
-    gui::MeterFeed meters;
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
+    AppShell rig(a);
+    gui::Shell& shell = rig.shell;
     gui::Chrome chrome(*a.root, *a.actions, gui::ChromeLayout::defaults(), {});
     struct Detach {
         ui::Root& root;
@@ -2751,10 +2710,7 @@ TEST_CASE("playrate transport: all display ranges center unity and persist outsi
 
 TEST_CASE("the transport bar drives the transport, the tempo and the meter (P5.5)") {
     App a;
-    if (!a.ok) {
-        MESSAGE("skipped: no offscreen GL in this environment");
-        return;
-    }
+    if (!a.ok) return;
     const cmd::Origin ui{cmd::Origin::Type::Ui, "gui", {}};
     json::Value start = json::Value::object();
     start["backend"] = "dummy";  // no device: the transport still moves
@@ -2876,13 +2832,8 @@ void pressAt(ui::Root& root, const ui::Node& node) {
 TEST_CASE("the transport bar's follow button cycles how the view follows the playhead") {
     App a;
     REQUIRE(a.ok);
-    peaks::PeakService peaks(a.dir / "cache", [](std::function<void()> f) { f(); });
-    gui::MeterFeed meters;
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
-    struct Detach {
-        ui::Root& root;
-        ~Detach() { root.setContent(std::make_unique<ui::Node>("detached")); }
-    } detach{*a.root};
+    AppShell rig(a);
+    gui::Shell& shell = rig.shell;
     a.root->setContent(shell.build(*a.root, *a.actions));
     shell.sync();
     a.root->frame(false);
@@ -2923,9 +2874,8 @@ TEST_CASE("the transport bar's follow button cycles how the view follows the pla
 TEST_CASE("playrate envelope: main-master menu creates, edits and hides its ratio lane") {
     App a;
     REQUIRE(a.ok);
-    peaks::PeakService peaks(a.dir / "cache", [](std::function<void()> f) { f(); });
-    gui::MeterFeed meters;
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
+    AppShell rig(a);
+    gui::Shell& shell = rig.shell;
     struct Detach {
         ui::Root& root;
         ~Detach() {
@@ -3059,10 +3009,7 @@ TEST_CASE("playrate envelope: main-master menu creates, edits and hides its rati
 
 TEST_CASE("the TCP's input menu lists the device's ports and picks one (P5.13)") {
     App a;
-    if (!a.ok) {
-        MESSAGE("skipped: no offscreen GL in this environment");
-        return;
-    }
+    if (!a.ok) return;
     // What engine.inputs answers: three capture ports and two MIDI devices,
     // named the way PipeWire's JACK reports them; empty while stopped.
     bool running = true;
@@ -3086,10 +3033,8 @@ TEST_CASE("the TCP's input menu lists the device's ports and picks one (P5.13)")
         v["midi"] = std::move(midi);
         return v;
     };
-    peaks::PeakService peaks(peaks::defaultCacheDir(gui::test::slug()),
-                             [](std::function<void()> f) { f(); });
-    gui::MeterFeed meters;
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters, inputs);
+    AppShell rig(a, inputs);
+    gui::Shell& shell = rig.shell;
     a.root->setContent(shell.build(*a.root, *a.actions));
     const cmd::Origin ui{cmd::Origin::Type::Ui, "gui-test", {}};
     json::Value add = json::Value::object();
@@ -3218,9 +3163,8 @@ TEST_CASE("audit3: same-version project replacement resnapshots the arrange") {
     REQUIRE(add("New project") == id);
     REQUIRE(a.app->save(a.dir / "new.json"));
     REQUIRE(a.app->open(a.dir / "old.json"));
-    peaks::PeakService peaks(a.dir / "peaks", [](auto) {});
-    gui::MeterFeed meters;
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
+    AppShell rig(a, {}, false);
+    gui::Shell& shell = rig.shell;
     a.root->setContent(shell.build(*a.root, *a.actions));
     shell.sync();
     const auto shown = shell.arrange()->session().version;
@@ -3229,28 +3173,6 @@ TEST_CASE("audit3: same-version project replacement resnapshots the arrange") {
     shell.sync();
     CHECK(a.app->head().tracks.find(id)->name == "New project");
     CHECK(shell.arrange()->session().tracks.find(id)->name == "New project");
-}
-
-TEST_CASE("audit3: missing sidecar restores defaults") {
-    App a;
-    REQUIRE(a.ok);
-    const auto first = a.dir / "first.json", second = a.dir / "second.json";
-    int value = 1;
-    gui::UiPersistence persistence;
-    persistence.add(
-        "value", [&] { return json::Value(value); },
-        [&](const auto& v) { value = static_cast<int>(v.asInt()); });
-    persistence.tick(first);
-    value = 123;
-    REQUIRE(persistence.flush(first));
-    persistence.tick(second);
-    CHECK(value == 1);
-    REQUIRE(persistence.flush(second));
-    auto bytes = readFile(gui::UiPersistence::fileFor(second));
-    REQUIRE(bytes);
-    const auto doc = json::parse(std::string(bytes->begin(), bytes->end()));
-    REQUIRE(doc);
-    CHECK(doc->find("value")->asInt() == 1);
 }
 
 TEST_CASE("audit3: project replacement clears the item clipboard") {
@@ -3272,9 +3194,8 @@ TEST_CASE("audit3: project replacement clears the item clipboard") {
                          *model::Id::parse(i["item"].asString())};
     };
     const auto [track, item] = make("OLD CLIPBOARD");
-    peaks::PeakService peaks(a.dir / "peaks", [](auto) {});
-    gui::MeterFeed meters;
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
+    AppShell rig(a, {}, false);
+    gui::Shell& shell = rig.shell;
     a.root->setContent(shell.build(*a.root, *a.actions));
     shell.sync();
     auto& gestures = shell.arrange()->gestures();
@@ -3298,22 +3219,6 @@ TEST_CASE("audit3: project replacement clears the item clipboard") {
     const auto version = a.app->head().version;
     REQUIRE(gestures.paste(8, track));
     CHECK(a.app->head().version == version);
-}
-
-TEST_CASE("audit3: popup close cannot restore focus into a hidden dock") {
-    App a;
-    REQUIRE(a.ok);
-    auto frame = std::make_unique<ui::Node>("window");
-    auto& dock = frame->emplace<ui::Node>("dock");
-    auto& field = dock.emplace<ui::TextField>("dock.field");
-    a.root->setContent(std::move(frame));
-    a.root->frame(false);
-    a.root->focus(&field);
-    a.root->openPopup(std::make_unique<ui::Node>("popup"), {}, ui::Placement::Center);
-    dock.visible = false;
-    a.root->releaseWithin(&dock);
-    a.root->closePopup();
-    CHECK(a.root->focused() == nullptr);
 }
 
 TEST_CASE("audit3: screenset import trims names and keeps the first collision") {
@@ -3347,80 +3252,6 @@ TEST_CASE("audit3: history notices branches that share the current head") {
     REQUIRE(a.dispatcher->execute({"branch.delete", args, {}}));
     panel.sync();
     CHECK(panel.branches() == std::vector<std::string>{"main"});
-}
-
-TEST_CASE(
-    "audit3: sidecars flush before replacement, reset missing sections and preserve Save As") {
-    App a;
-    REQUIRE(a.ok);
-    const auto one = a.dir / "one.json", two = a.dir / "two.json", copy = a.dir / "copy.json";
-    int zoom = 40, panel = 0;
-    gui::UiPersistence p;
-    p.add(
-        "zoom", [&] { return json::Value(zoom); },
-        [&](const auto& v) { zoom = static_cast<int>(v.asInt()); });
-    p.add(
-        "panel", [&] { return json::Value(panel); },
-        [&](const auto& v) { panel = static_cast<int>(v.asInt()); });
-    p.tick(one, 1);
-    zoom = 123;
-    panel = 1;
-    p.prepareProjectSwitch();  // still the old UI, before file-action callbacks clear it
-    zoom = 99;
-    panel = 9;
-    REQUIRE(writeFileAtomic(gui::UiPersistence::fileFor(two),
-                            R"({"schema":"supple.ui/1.0","zoom":80})"));
-    p.tick(two, 2);
-    CHECK(zoom == 80);
-    CHECK(panel == 0);
-    auto bytes = readFile(gui::UiPersistence::fileFor(one));
-    REQUIRE(bytes);
-    auto old = json::parse(std::string(bytes->begin(), bytes->end()));
-    REQUIRE(old);
-    CHECK((*old)["zoom"].asInt() == 123);
-    CHECK((*old)["panel"].asInt() == 1);
-    zoom = 160;
-    panel = 1;
-    REQUIRE(writeFileAtomic(gui::UiPersistence::fileFor(copy),
-                            R"({"schema":"supple.ui/1.0","zoom":12,"panel":0})"));
-    p.tick(copy, 2);
-    CHECK(zoom == 160);
-    CHECK(panel == 1);
-    REQUIRE(p.flush(copy));
-    p.tick(one, 3);
-    CHECK(zoom == 123);
-    CHECK(panel == 1);
-    // Reopening the same pathname is also a replacement.
-    REQUIRE(writeFileAtomic(gui::UiPersistence::fileFor(one),
-                            R"({"schema":"supple.ui/1.0","zoom":65})"));
-    p.prepareProjectSwitch();  // updates the old sidecar first
-    REQUIRE(writeFileAtomic(gui::UiPersistence::fileFor(one),
-                            R"({"schema":"supple.ui/1.0","zoom":65})"));
-    p.tick(one, 4);
-    CHECK(zoom == 65);
-    CHECK(panel == 0);
-}
-TEST_CASE("audit3: unsupported sidecar major resets defaults and stays byte-identical") {
-    App a;
-    REQUIRE(a.ok);
-    const auto project = a.dir / "future.json";
-    const std::string future = R"({"schema":"supple.ui/2.0","zoom":777})";
-    REQUIRE(writeFileAtomic(gui::UiPersistence::fileFor(project), future));
-    int zoom = 40;
-    gui::UiPersistence p;
-    p.add(
-        "zoom", [&] { return json::Value(zoom); },
-        [&](const auto& v) { zoom = static_cast<int>(v.asInt()); });
-    zoom = 123;
-    p.tick(project, 1);
-    CHECK(zoom == 40);
-    zoom = 160;
-    REQUIRE(p.flush(project));
-    p.prepareProjectSwitch();
-    p.tick(a.dir / "next.json", 2);
-    auto bytes = readFile(gui::UiPersistence::fileFor(project));
-    REQUIRE(bytes);
-    CHECK(std::string(bytes->begin(), bytes->end()) == future);
 }
 
 TEST_CASE("mixer and MIDI editor key bindings run when their section is active") {
@@ -4118,23 +3949,16 @@ TEST_CASE("input menu: No input clears channels in a mixed strip selection") {
     App a;
     if (!a.ok) return;
     const cmd::Origin origin{cmd::Origin::Type::Test, "inputs", {}};
-    auto call = [&](const char* command, const std::string& text) {
-        auto r = a.dispatcher->execute({command, *json::parse(text), origin});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
-    auto rack = call("rack.add", R"({"name":"Voice"})");
+    auto rack = a.exec("rack.add", R"({"name":"Voice"})", origin);
     const auto channel = rack["track"].asString();
-    const auto midi = call("track.add", R"({"name":"Keys"})")["track"].asString();
-    const auto buss = call("track.add", R"({"type":"buss"})")["track"].asString();
-    call("track.set", R"({"track":")" + midi + R"(","record_midi":"*"})");
+    const auto midi = a.exec("track.add", R"({"name":"Keys"})", origin)["track"].asString();
+    const auto buss = a.exec("track.add", R"({"type":"buss"})", origin)["track"].asString();
+    a.exec("track.set", R"({"track":")" + midi + R"(","record_midi":"*"})", origin);
     const auto channelId = *model::Id::parse(channel), midiId = *model::Id::parse(midi);
     const auto input = a.app->head().tracks.find(channelId)->record.input;
     a.ui.selectedTracks = {channel, midi, buss, "tr_0"};
-    peaks::PeakService peaks(peaks::defaultCacheDir(gui::test::slug()),
-                             [](std::function<void()> f) { f(); });
-    gui::MeterFeed meters;
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
+    AppShell rig(a);
+    gui::Shell& shell = rig.shell;
     std::string error;
     shell.onError = [&](const std::string& text) { error = text; };
     a.root->setContent(shell.build(*a.root, *a.actions));
@@ -4153,7 +3977,7 @@ TEST_CASE("input menu: No input clears channels in a mixed strip selection") {
     CHECK_FALSE(a.app->head().tracks.find(channelId)->record.input);
     CHECK_FALSE(a.app->head().tracks.find(midiId)->record.midiInput);
     if (error.empty()) {
-        call("history.undo", "{}");
+        a.exec("history.undo", "{}", origin);
         CHECK(a.app->head().tracks.find(channelId)->record.input == input);
         CHECK(model::midiInputRoute(a.app->head(), midiId));
     }
@@ -4164,19 +3988,12 @@ TEST_CASE("shell: a refused edit from the track panel or the timeline reaches th
     App a;
     if (!a.ok) return;
     const cmd::Origin origin{cmd::Origin::Type::Test, "refusals", {}};
-    auto call = [&](const char* command, const std::string& text) {
-        auto r = a.dispatcher->execute({command, *json::parse(text), origin});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
-    const auto midi = call("track.add", R"({"name":"Keys"})")["track"].asString();
-    call("track.set", R"({"track":")" + midi + R"(","record_midi":"*"})");
+    const auto midi = a.exec("track.add", R"({"name":"Keys"})", origin)["track"].asString();
+    a.exec("track.set", R"({"track":")" + midi + R"(","record_midi":"*"})", origin);
     a.ui.selectedTracks = {midi};
-    peaks::PeakService peaks(peaks::defaultCacheDir(gui::test::slug()),
-                             [](std::function<void()> f) { f(); });
-    gui::MeterFeed meters;
     // The app sets no hook of its own: the shell's default is the status line.
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
+    AppShell rig(a);
+    gui::Shell& shell = rig.shell;
     a.root->setContent(shell.build(*a.root, *a.actions));
     shell.sync();
     a.root->frame(false);
@@ -4191,7 +4008,7 @@ TEST_CASE("shell: a refused edit from the track panel or the timeline reaches th
     REQUIRE(menu);
     const auto clear = ui::menuItems(*menu).front().run;
     a.root->closePopups();
-    call("project.new", "{}");
+    a.exec("project.new", "{}", origin);
     clear();
     CHECK(status->text() == "the project changed; edit the control again");
     // The timeline's gestures report there too.
@@ -4208,23 +4025,16 @@ TEST_CASE("input menu: replacing selected rack Outs reports the affected channel
     App a;
     if (!a.ok) return;
     const cmd::Origin origin{cmd::Origin::Type::Test, "inputs", {}};
-    auto call = [&](const char* command, const std::string& text) {
-        auto r = a.dispatcher->execute({command, *json::parse(text), origin});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
-    const auto voice = call("rack.add", R"({"name":"Voice"})")["track"].asString();
-    const auto pad = call("rack.add", R"({"name":"Pad"})")["track"].asString();
-    const auto channel = call("track.add", R"({"name":"Keys"})")["track"].asString();
+    const auto voice = a.exec("rack.add", R"({"name":"Voice"})", origin)["track"].asString();
+    const auto pad = a.exec("rack.add", R"({"name":"Pad"})", origin)["track"].asString();
+    const auto channel = a.exec("track.add", R"({"name":"Keys"})", origin)["track"].asString();
     a.ui.selectedTracks = {channel, voice, pad};
     auto inputs = [] {
         return *json::parse(
             R"({"running":true,"audio":[{"channel":1,"port":"Mic"}],"midi":["Keyboard"]})");
     };
-    peaks::PeakService peaks(peaks::defaultCacheDir(gui::test::slug()),
-                             [](std::function<void()> f) { f(); });
-    gui::MeterFeed meters;
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters, inputs);
+    AppShell rig(a, inputs);
+    gui::Shell& shell = rig.shell;
     a.root->setContent(shell.build(*a.root, *a.actions));
     for (const char* label : {"Keyboard", "Mic"}) {
         shell.sync();
@@ -4252,7 +4062,7 @@ TEST_CASE("input menu: replacing selected rack Outs reports the affected channel
             CHECK_FALSE(a.app->head().routes.find(*t->record.input)->from.module);
         }
         a.snapshot("input-replacements.png");
-        call("history.undo", "{}");
+        a.exec("history.undo", "{}", origin);
     }
     a.root->setContent(std::make_unique<ui::Node>("detached"));
 }
@@ -4261,13 +4071,8 @@ TEST_CASE("input menu: single-track changes preserve an earlier status note") {
     App a;
     if (!a.ok) return;
     const cmd::Origin origin{cmd::Origin::Type::Test, "inputs", {}};
-    auto call = [&](const char* command, const std::string& text) {
-        auto r = a.dispatcher->execute({command, *json::parse(text), origin});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
-    const auto channel = call("track.add", R"({"name":"Keys"})")["track"].asString();
-    const auto rack = call("rack.add", R"({"name":"Voice"})");
+    const auto channel = a.exec("track.add", R"({"name":"Keys"})", origin)["track"].asString();
+    const auto rack = a.exec("rack.add", R"({"name":"Voice"})", origin);
     const auto out = *model::Id::parse(rack.find("out")->asString());
     const auto id = *model::Id::parse(channel);
     const auto outLabel = "Voice \u00bb " + model::moduleLabel(a.app->head(), out);
@@ -4276,10 +4081,8 @@ TEST_CASE("input menu: single-track changes preserve an earlier status note") {
         return *json::parse(
             R"({"running":true,"audio":[{"channel":1,"port":"Mic"}],"midi":["Keyboard"]})");
     };
-    peaks::PeakService peaks(peaks::defaultCacheDir(gui::test::slug()),
-                             [](std::function<void()> f) { f(); });
-    gui::MeterFeed meters;
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters, inputs);
+    AppShell rig(a, inputs);
+    gui::Shell& shell = rig.shell;
     a.root->setContent(shell.build(*a.root, *a.actions));
     for (const auto& label :
          {std::string("Keyboard"), std::string("Mic"), outLabel, std::string("No input")}) {
@@ -4391,17 +4194,12 @@ TEST_CASE("file actions: opening a saved project offers its newer autosave, neve
     // open; Open autosave brings it back unsaved, under the file's path.
     App a;
     REQUIRE(a.ok);
-    auto exec = [&](const char* name, const char* args = "{}") {
-        auto r = a.dispatcher->execute({name, json::parse(args).value(), {}});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return *r;
-    };
     const auto file = a.dir / "song" / "song.json";
     a.app->setFixedClock(1'000'000);
-    exec("project.set", R"({"name":"Saved"})");
+    a.exec("project.set", R"({"name":"Saved"})");
     REQUIRE(a.app->save(file));
-    exec("project.set", R"({"name":"After the save"})");
-    exec("track.add", R"({"name":"Late idea"})");
+    a.exec("project.set", R"({"name":"After the save"})");
+    a.exec("track.add", R"({"name":"Late idea"})");
     a.app->setFixedClock(1'061'000);
     a.app->tick();
     REQUIRE(!a.app->newerAutosave(file).empty());
@@ -4441,20 +4239,15 @@ TEST_CASE("file actions: saving first still opens the autosave that was offered"
     // opened. The popup's autosave is opened by name.
     App a;
     REQUIRE(a.ok);
-    auto exec = [&](const char* name, const char* args) {
-        auto r = a.dispatcher->execute({name, json::parse(args).value(), {}});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return *r;
-    };
     const auto file = a.dir / "song" / "song.json";
     a.app->setFixedClock(1'000'000);
-    exec("project.set", R"({"name":"Saved"})");
+    a.exec("project.set", R"({"name":"Saved"})");
     REQUIRE(a.app->save(file));
     // Coarse file clocks: the save, the autosave and the next save must
     // order the same way on every file system.
     std::filesystem::last_write_time(
         file, std::filesystem::file_time_type::clock::now() - std::chrono::hours(2));
-    exec("project.set", R"({"name":"Autosaved work"})");
+    a.exec("project.set", R"({"name":"Autosaved work"})");
     a.app->setFixedClock(1'061'000);
     a.app->tick();
     const auto autosave = a.app->newerAutosave(file);
@@ -4468,7 +4261,7 @@ TEST_CASE("file actions: saving first still opens the autosave that was offered"
     files.openPath(file);
     a.root->frame(false);
     REQUIRE(a.root->find("file.recover.autosave"));
-    exec("project.set", R"({"name":"Current work to keep"})");
+    a.exec("project.set", R"({"name":"Current work to keep"})");
     REQUIRE(files.dirty());
     REQUIRE(a.root->click("file.recover.autosave.open"));
     a.root->frame(false);
@@ -4544,11 +4337,7 @@ TEST_CASE("file actions: Save before Open autosave works after a first save") {
     a.app->setFixedClock(1'000'000);
     const auto file = a.dir / "A" / "song.json";
     const auto old = std::filesystem::file_time_type::clock::now() - std::chrono::hours(2);
-    auto run = [&](const char* command, const char* args) {
-        auto r = a.dispatcher->execute({command, json::parse(args).value(), {}});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-    };
-    run("project.set", R"({"name":"Saved"})");
+    a.exec("project.set", R"({"name":"Saved"})");
     setFileSyncHookForTesting([&](const std::filesystem::path& f) {
         for (const auto& e : std::filesystem::directory_iterator(f.parent_path()))
             if (e.path().filename().string().starts_with(f.filename().string() + "."))
@@ -4562,7 +4351,7 @@ TEST_CASE("file actions: Save before Open autosave works after a first save") {
     a.actions->onError = [&](const std::string& e) { errors.push_back(e); };
     gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
                            [](auto task) { task(); });
-    run("project.set", R"({"name":"Autosaved"})");
+    a.exec("project.set", R"({"name":"Autosaved"})");
     a.app->setFixedClock(1'061'000);
     a.app->tick();
     const auto offered = a.app->newerAutosave(file);
@@ -4570,7 +4359,7 @@ TEST_CASE("file actions: Save before Open autosave works after a first save") {
     std::filesystem::last_write_time(offered, old + std::chrono::hours(1));
     files.openRecovery();
     a.root->frame(false);
-    run("project.set", R"({"name":"Current"})");
+    a.exec("project.set", R"({"name":"Current"})");
     REQUIRE(a.root->click("file.recover.autosave.open"));
     a.root->frame(false);
     REQUIRE(a.root->click("file.confirm.save"));
@@ -4749,13 +4538,9 @@ TEST_CASE("the restart notice sits under the transport and Dismiss acknowledges 
 TEST_CASE("an empty project takes a dropped file and has + track; both track counts agree") {
     App a(1200, 800);
     REQUIRE(a.ok);
-    peaks::PeakService peaks(a.dir / "cache", [](std::function<void()> f) { f(); });
-    gui::MeterFeed meters;
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
-    struct Detach {
-        ui::Root& root;
-        ~Detach() { root.setContent(std::make_unique<ui::Node>("detached")); }
-    } detach{*a.root};
+    const cmd::Origin origin{cmd::Origin::Type::Test, "t", {}};
+    AppShell rig(a);
+    gui::Shell& shell = rig.shell;
     a.root->setContent(shell.build(*a.root, *a.actions));
     shell.sync();
     a.root->frame(false);
@@ -4782,15 +4567,11 @@ TEST_CASE("an empty project takes a dropped file and has + track; both track cou
     a.root->frame(false);
     // The status line counts the tracks (the panel's header has no count):
     // channels and busses, not the master, and not an automation lane.
-    auto exec = [&](const char* command, const char* args) {
-        auto done = a.dispatcher->execute(
-            {command, json::parse(args).value(), {cmd::Origin::Type::Test, "t", {}}});
-        REQUIRE_MESSAGE(done, (done ? "" : done.error().toString()));
-    };
-    exec("track.add", R"({"name":"Keys"})");
-    exec("track.add", R"({"type":"buss","name":"Band"})");
-    exec("track.add", R"({"type":"master","name":"Cue"})");
-    exec("env.add", R"({"track":"tr_1","param":"volume","points":[{"bar":1,"value":0}]})");
+    a.exec("track.add", R"({"name":"Keys"})", origin);
+    a.exec("track.add", R"({"type":"buss","name":"Band"})", origin);
+    a.exec("track.add", R"({"type":"master","name":"Cue"})", origin);
+    a.exec("env.add", R"({"track":"tr_1","param":"volume","points":[{"bar":1,"value":0}]})",
+           origin);
     shell.sync();
     a.root->frame(false);
     CHECK(views::countTracks(a.app->head()) == 3);
@@ -4803,13 +4584,8 @@ TEST_CASE("an empty project takes a dropped file and has + track; both track cou
 TEST_CASE("the track list's heading adds tracks and toggles the mixer, racks, chords and clips") {
     App a(1200, 800);
     REQUIRE(a.ok);
-    peaks::PeakService peaks(a.dir / "cache", [](std::function<void()> f) { f(); });
-    gui::MeterFeed meters;
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
-    struct Detach {
-        ui::Root& root;
-        ~Detach() { root.setContent(std::make_unique<ui::Node>("detached")); }
-    } detach{*a.root};
+    AppShell rig(a);
+    gui::Shell& shell = rig.shell;
     // The mixer's and the rack window's actions, as the app has them (their
     // windows are not built here): the header's toggles run them and are lit
     // while they are checked.
@@ -4909,34 +4685,25 @@ TEST_CASE("the track list's heading adds tracks and toggles the mixer, racks, ch
 TEST_CASE("the track list's \"fx\" takes the warning colour by the mixer's rule") {
     App a(1200, 800);
     REQUIRE(a.ok);
-    peaks::PeakService peaks(a.dir / "cache", [](std::function<void()> f) { f(); });
-    gui::MeterFeed meters;
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
-    struct Detach {
-        ui::Root& root;
-        ~Detach() { root.setContent(std::make_unique<ui::Node>("detached")); }
-    } detach{*a.root};
+    const cmd::Origin origin{cmd::Origin::Type::Test, "t", {}};
+    AppShell rig(a);
+    gui::Shell& shell = rig.shell;
     a.root->setContent(shell.build(*a.root, *a.actions));
     shell.attention().now = [] { return std::chrono::steady_clock::time_point{}; };
-    auto exec = [&](const char* command, const std::string& args) {
-        auto done = a.dispatcher->execute(
-            {command, json::parse(args).value(), {cmd::Origin::Type::Test, "t", {}}});
-        REQUIRE_MESSAGE(done, (done ? "" : done.error().toString()));
-        return *done;
-    };
     // Any installed plug-in will do: both tracks hold one of it (a partial build has none).
-    auto listed = exec("plugin.list", "{}");
+    auto listed = a.exec("plugin.list", "{}", origin);
     if (listed["plugins"].asArray().empty()) {
         MESSAGE("skipped: no plugins (a partial build)");
         return;
     }
     const std::string plugin = listed["plugins"].asArray().front()["id"].asString();
-    const std::string track = exec("track.add", R"({"name":"Bass"})")["track"].asString();
-    const std::string quiet = exec("track.add", R"({"name":"Keys"})")["track"].asString();
+    const std::string track = a.exec("track.add", R"({"name":"Bass"})", origin)["track"].asString();
+    const std::string quiet = a.exec("track.add", R"({"name":"Keys"})", origin)["track"].asString();
     const std::string fx =
-        exec("fx.add", R"({"track":")" + track + R"(","plugin":")" + plugin + R"("})")["fx"]
+        a.exec("fx.add", R"({"track":")" + track + R"(","plugin":")" + plugin + R"("})",
+               origin)["fx"]
             .asString();
-    (void)exec("fx.add", R"({"track":")" + quiet + R"(","plugin":")" + plugin + R"("})");
+    (void)a.exec("fx.add", R"({"track":")" + quiet + R"(","plugin":")" + plugin + R"("})", origin);
     shell.sync();
     a.root->frame(false);
     auto colour = [&](const std::string& id) {
@@ -4947,12 +4714,12 @@ TEST_CASE("the track list's \"fx\" takes the warning colour by the mixer's rule"
     };
     CHECK(colour(track).empty());
     // Disabled: both tracks hold Hickory, so both marks; the rule is the chain's, as in the mixer.
-    exec("plugin.override", R"({"plugin":")" + plugin + R"(","mode":"disable"})");
+    a.exec("plugin.override", R"({"plugin":")" + plugin + R"(","mode":"disable"})", origin);
     shell.sync();
     a.root->frame(false);
     CHECK(colour(track) == "meter-hot");
     CHECK(colour(quiet) == "meter-hot");
-    exec("plugin.override", R"({"plugin":")" + plugin + R"(","mode":"normal"})");
+    a.exec("plugin.override", R"({"plugin":")" + plugin + R"(","mode":"normal"})", origin);
     shell.sync();
     CHECK(colour(track).empty());
     // Failed counts the same, and only for the track that holds the failed plug-in.
@@ -4968,18 +4735,21 @@ TEST_CASE("the track list's \"fx\" takes the warning colour by the mixer's rule"
     CHECK(colour(track).empty());
     // The rule is for both chains: a plug-in only in a track's input chain marks "fx" as well
     // (round 6c-a E8: the input chain was left out of the rule and no test noticed).
-    const std::string voice = exec("track.add", R"({"name":"Voice"})")["track"].asString();
-    const std::string tap = exec("fx.add", R"({"track":")" + voice + R"(","plugin":")" + plugin +
-                                               R"(","chain":"input"})")["fx"]
-                                .asString();
+    const std::string voice =
+        a.exec("track.add", R"({"name":"Voice"})", origin)["track"].asString();
+    const std::string tap =
+        a.exec("fx.add",
+               R"({"track":")" + voice + R"(","plugin":")" + plugin + R"(","chain":"input"})",
+               origin)["fx"]
+            .asString();
     shell.sync();
     a.root->frame(false);
     CHECK(colour(voice).empty());
-    exec("plugin.override", R"({"plugin":")" + plugin + R"(","mode":"disable"})");
+    a.exec("plugin.override", R"({"plugin":")" + plugin + R"(","mode":"disable"})", origin);
     shell.sync();
     a.root->frame(false);
     CHECK(colour(voice) == "meter-hot");
-    exec("plugin.override", R"({"plugin":")" + plugin + R"(","mode":"normal"})");
+    a.exec("plugin.override", R"({"plugin":")" + plugin + R"(","mode":"normal"})", origin);
     shell.sync();
     CHECK(colour(voice).empty());
     status.failedFx = {tap};
@@ -4996,27 +4766,22 @@ TEST_CASE("the track list's \"fx\" takes the warning colour by the mixer's rule"
 TEST_CASE("a plugin dragged from the browser lands on the track row or strip under the pointer") {
     App a(1200, 800);
     REQUIRE(a.ok);
-    peaks::PeakService peaks(a.dir / "cache", [](std::function<void()> f) { f(); });
-    gui::MeterFeed meters;
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
-    gui::Mixer mixer(*a.root, *a.actions, *a.dispatcher, *a.app, meters);
+    const cmd::Origin origin{cmd::Origin::Type::Test, "t", {}};
+    AppShell rig(a);
+    gui::Shell& shell = rig.shell;
+    gui::Mixer mixer(*a.root, *a.actions, *a.dispatcher, *a.app, rig.meters);
     struct Detach {
         ui::Root& root;
         ~Detach() { root.setContent(std::make_unique<ui::Node>("detached")); }
     } detach{*a.root};
-    auto exec = [&](const char* command, const std::string& args) {
-        auto r = a.dispatcher->execute(
-            {command, json::parse(args).value(), {cmd::Origin::Type::Test, "t", {}}});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
     const model::Id bass =
-        *model::Id::parse(exec("track.add", R"({"name":"Bass"})")["track"].asString());
+        *model::Id::parse(a.exec("track.add", R"({"name":"Bass"})", origin)["track"].asString());
     const model::Id keys =
-        *model::Id::parse(exec("track.add", R"({"name":"Keys"})")["track"].asString());
+        *model::Id::parse(a.exec("track.add", R"({"name":"Keys"})", origin)["track"].asString());
     // Keys' volume is automated: its lane is a row of its own under it.
-    exec("env.add",
-         R"({"track":")" + keys.str() + R"(","param":"volume","points":[{"bar":1,"value":0}]})");
+    a.exec("env.add",
+           R"({"track":")" + keys.str() + R"(","param":"volume","points":[{"bar":1,"value":0}]})",
+           origin);
     auto frame = std::make_unique<ui::Node>("window");
     frame->layout.dir = ui::Layout::Dir::Column;
     frame->add(shell.build(*a.root, *a.actions));
@@ -5066,7 +4831,7 @@ TEST_CASE("a plugin dragged from the browser lands on the track row or strip und
     // A file lands in a lane that holds items, or under the last row (a new
     // track); not on the control panel, an automation lane or a buss.
     const model::Id buss = *model::Id::parse(
-        exec("track.add", R"({"name":"Verb","type":"buss"})")["track"].asString());
+        a.exec("track.add", R"({"name":"Verb","type":"buss"})", origin)["track"].asString());
     sync();
     const auto bussRow = arrange.trackLayout().indexOf(buss);
     REQUIRE(bussRow);
@@ -5123,7 +4888,7 @@ TEST_CASE("a plugin dragged from the browser lands on the track row or strip und
     auto chain = [&](const model::Id& track) {
         return a.app->head().tracks.find(track)->chain.size();
     };
-    auto steps = [&] { return exec("history.list", "{}")["versions"].size(); };
+    auto steps = [&] { return a.exec("history.list", "{}", origin)["versions"].size(); };
     const ui::Point nowhere = centre(a.root->find("transport.play")->bounds());
     const auto overlays = a.root->overlay().children().size();
     auto before = steps();
@@ -5211,7 +4976,7 @@ TEST_CASE("a plugin dragged from the browser lands on the track row or strip und
 
     // With a plugin that is installed: one fx.add, one undo step, on the
     // track under the pointer only.
-    auto listed = exec("plugin.list", "{}");
+    auto listed = a.exec("plugin.list", "{}", origin);
     if (listed["plugins"].asArray().empty()) {
         MESSAGE("skipped the successful drop: no plugins (a partial build)");
         return;
@@ -5902,6 +5667,10 @@ TEST_CASE("safe-load: a suspect plug-in is asked about before File > Open loads,
     CHECK(r.a.root->find("safeload.caveat")->bounds().y >
           r.a.root->find("safeload.normal")->bounds().y);  // under the options
     CHECK(r.a.root->find("safeload")->bounds().w == doctest::Approx(520.0));
+    // Up at the top stays.
+    r.a.root->key(SDLK_UP, 0);
+    CHECK(r.a.root->focused() == r.a.root->find("safeload.bridge"));
+    CHECK(r.a.root->find("safeload.bridge")->valueText().rfind("(x) ", 0) == 0);
 
     SUBCASE("a click only chooses; Continue acts") {
         REQUIRE(r.a.root->click("safeload.normal"));
@@ -5933,10 +5702,6 @@ TEST_CASE("safe-load: a suspect plug-in is asked about before File > Open loads,
         REQUIRE(r.overrides.size() == 1);
         CHECK(r.overrides[0].second == "disable");
         CHECK(r.name() == "Saved");
-    }
-    SUBCASE("Up at the top stays") {
-        r.a.root->key(SDLK_UP, 0);
-        CHECK(r.a.root->focused() == r.a.root->find("safeload.bridge"));
     }
     SUBCASE("Normal settles the reports and overrides nothing") {
         r.pick("safeload.normal");
@@ -6370,14 +6135,10 @@ TEST_CASE(
     "read") {
     SafeLoadRig r;
     r.listed = false;  // opening the file as saved asks nothing
-    auto exec = [&](const char* name, const char* args) {
-        auto done = r.a.dispatcher->execute({name, json::parse(args).value(), {}});
-        REQUIRE_MESSAGE(done, (done ? std::string() : done.error().toString()));
-    };
     r.a.app->setFixedClock(1'000'000);
-    exec("project.set", R"({"name":"Saved"})");
+    r.a.exec("project.set", R"({"name":"Saved"})");
     REQUIRE(r.a.app->save(r.file));
-    exec("project.set", R"({"name":"After the save"})");
+    r.a.exec("project.set", R"({"name":"After the save"})");
     r.a.app->setFixedClock(1'061'000);
     r.a.app->tick();
     REQUIRE_FALSE(r.a.app->newerAutosave(r.file).empty());
@@ -6413,7 +6174,7 @@ TEST_CASE(
         REQUIRE(r.lastArgs.find("autosave_file"));
         const std::string asked = r.lastArgs.find("autosave_file")->asString();
         CHECK(std::filesystem::path(asked).filename() == r.a.app->newerAutosave(r.file).filename());
-        exec("project.set", R"({"name":"Even later"})");
+        r.a.exec("project.set", R"({"name":"Even later"})");
         r.a.app->setFixedClock(1'125'000);
         r.a.app->tick();
         r.pick("safeload.disable");
@@ -6518,21 +6279,16 @@ TEST_CASE("safe-load: a capture an agent starts while the question is open is fi
     SafeLoadRig r;
     gui::CaptureControl capture(*r.a.app, *r.a.dispatcher);
     r.files->setCapture(&capture);
-    auto run = [&](const std::string& command, const std::string& args) {
-        auto res = r.a.dispatcher->execute({command, json::parse(args).value(), {}});
-        INFO(command << ": " << (res ? std::string() : res.error().toString()));
-        REQUIRE(res);
-    };
-    run("track.add", R"({"type":"channel","name":"Drums"})");
-    run("scene.add", R"({"name":"Intro"})");
-    run("clip.add",
-        R"({"track":"tr_1","scene":"sc_1","notation":"voice d; 1: C2:q D2:q C2:q D2:q"})");
-    run("engine.start", R"({"backend":"dummy"})");
+    r.a.exec("track.add", R"({"type":"channel","name":"Drums"})");
+    r.a.exec("scene.add", R"({"name":"Intro"})");
+    r.a.exec("clip.add",
+             R"({"track":"tr_1","scene":"sc_1","notation":"voice d; 1: C2:q D2:q C2:q D2:q"})");
+    r.a.exec("engine.start", R"({"backend":"dummy"})");
     r.ask();  // past the unsaved changes' question
     REQUIRE(r.a.root->find("safeload"));
     // While the question is open, an agent captures.
-    run("launch.capture", R"({"on":true})");
-    run("launch.clip", R"({"clip":"cl_1"})");
+    r.a.exec("launch.capture", R"({"on":true})");
+    r.a.exec("launch.clip", R"({"clip":"cl_1"})");
     const auto start = std::chrono::steady_clock::now();
     for (;;) {
         r.a.app->tick();
@@ -6557,20 +6313,16 @@ TEST_CASE("safe-load: a capture an agent starts while the question is open is fi
     r.pick("safeload.bridge");
     CHECK(r.name() == "Saved");
     CHECK(r.mode(r.canaryId) == "bridge");
-    run("engine.stop", "{}");
+    r.a.exec("engine.stop", "{}");
 }
 
 TEST_CASE("safe-load: two suspects on a recovery path are asked one after the other") {
     SafeLoadRig r;
     r.listed = false;
-    auto exec = [&](const char* name, const char* args) {
-        auto done = r.a.dispatcher->execute({name, json::parse(args).value(), {}});
-        REQUIRE_MESSAGE(done, (done ? std::string() : done.error().toString()));
-    };
     r.a.app->setFixedClock(1'000'000);
-    exec("project.set", R"({"name":"Saved"})");
+    r.a.exec("project.set", R"({"name":"Saved"})");
     REQUIRE(r.a.app->save(r.file));
-    exec("project.set", R"({"name":"After the save"})");
+    r.a.exec("project.set", R"({"name":"After the save"})");
     r.a.app->setFixedClock(1'061'000);
     r.a.app->tick();
     r.files->openPath(r.file);
@@ -6678,16 +6430,13 @@ TEST_CASE("edit.delete removes the launcher's selected clips in one undo step") 
     App a;
     if (!a.ok) return;
     const cmd::Origin origin{cmd::Origin::Type::Test, "t", {}};
-    auto run = [&](const char* name, const char* args) {
-        auto r = a.dispatcher->execute({name, json::parse(args).value(), origin});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
-    run("track.add", R"({"type":"channel"})");
-    run("scene.add", "{}");
-    run("scene.add", "{}");
-    run("clip.add", R"({"track":"tr_1","scene":"sc_1","notation":"voice midi; 1: c4:q r:*"})");
-    run("clip.add", R"({"track":"tr_1","scene":"sc_2","notation":"voice midi; 1: d4:q r:*"})");
+    a.exec("track.add", R"({"type":"channel"})", origin);
+    a.exec("scene.add", "{}", origin);
+    a.exec("scene.add", "{}", origin);
+    a.exec("clip.add", R"({"track":"tr_1","scene":"sc_1","notation":"voice midi; 1: c4:q r:*"})",
+           origin);
+    a.exec("clip.add", R"({"track":"tr_1","scene":"sc_2","notation":"voice midi; 1: d4:q r:*"})",
+           origin);
     // Tracks selected last: Delete would take them; a launcher click hands it the clips.
     a.ui.selectedTracks = {"tr_1"};
     a.ui.tracksFocused = true;
@@ -6699,11 +6448,12 @@ TEST_CASE("edit.delete removes the launcher's selected clips in one undo step") 
     CHECK(a.app->head().clips.size() == 0);
     CHECK(a.app->head().tracks.size() == tracks);  // the track stays
     CHECK(a.ui.selectedClips.empty());
-    run("history.undo", "{}");
+    a.exec("history.undo", "{}", origin);
     CHECK(a.app->head().clips.size() == 2);  // both back in one step
     // A launcher click that left no clip selected (an empty cell): Delete
     // removes nothing, not the items selected before on the timeline.
-    run("item.add", R"({"track":"tr_1","position":0,"notation":"voice v; 1: c4:q r:*"})");
+    a.exec("item.add", R"({"track":"tr_1","position":0,"notation":"voice v; 1: c4:q r:*"})",
+           origin);
     a.ui.selectedItems = {"it_1"};
     a.ui.selectedClips.clear();
     a.ui.clipsFocused = true;
@@ -6765,13 +6515,9 @@ TEST_CASE("a scene inserted from the launcher says in the status line what its c
     // gui.md §4.15, wired as the app wires it: onNotice to Shell::setStatus.
     App a(1400, 900);
     REQUIRE(a.ok);
-    peaks::PeakService peaks(a.dir / "cache", [](std::function<void()> f) { f(); });
-    gui::MeterFeed meters;
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
-    struct Detach {
-        ui::Root& root;
-        ~Detach() { root.setContent(std::make_unique<ui::Node>("detached")); }
-    } detach{*a.root};
+    const cmd::Origin origin{cmd::Origin::Type::Ui, "gui", {}};
+    AppShell rig(a);
+    gui::Shell& shell = rig.shell;
     a.root->setContent(shell.build(*a.root, *a.actions));
     views::ArrangeView& arrange = *shell.arrange();
     std::vector<std::string> errors;
@@ -6783,22 +6529,22 @@ TEST_CASE("a scene inserted from the launcher says in the status line what its c
     callbacks.onError = [&](const Error& e) { errors.push_back(e.message); };
     callbacks.onNotice = [&](const std::string& notice) { shell.setStatus(notice); };
     arrange.setLauncherCallbacks(callbacks);
-    auto exec = [&](const char* command, const std::string& args) {
-        auto r = a.dispatcher->execute(
-            {command, json::parse(args).value(), {cmd::Origin::Type::Ui, "gui", {}}});
-        INFO(command << ": " << (r ? std::string() : r.error().toString()));
-        REQUIRE(r);
-    };
     for (const char* name : {"Drums", "Bass", "Keys"})
-        exec("track.add", std::string(R"({"type":"channel","name":")") + name + R"("})");
-    exec("scene.add", R"({"name":"Verse"})");
-    exec("key.set", R"({"at": 0, "tonic": "D", "scale": "minor"})");
-    exec("clip.add", R"({"track":"tr_1","scene":"sc_1","name":"Kit",)"
-                     R"("notation":"voice d; 1: C2:q D2:q C2:q D2:q"})");
-    exec("clip.add", R"({"track":"tr_2","scene":"sc_1","name":"Bass","follow":"key",)"
-                     R"("context":"1: key C minor ~:w","notation":"voice b; 1: C2:h G1:h"})");
-    exec("clip.add", R"({"track":"tr_3","scene":"sc_1","name":"Keys",)"
-                     R"("context":"1: key C minor ~:w","notation":"voice k; 1: [C4 Eb4 G4]:w"})");
+        a.exec("track.add", std::string(R"({"type":"channel","name":")") + name + R"("})", origin);
+    a.exec("scene.add", R"({"name":"Verse"})", origin);
+    a.exec("key.set", R"({"at": 0, "tonic": "D", "scale": "minor"})", origin);
+    a.exec("clip.add",
+           R"({"track":"tr_1","scene":"sc_1","name":"Kit",)"
+           R"("notation":"voice d; 1: C2:q D2:q C2:q D2:q"})",
+           origin);
+    a.exec("clip.add",
+           R"({"track":"tr_2","scene":"sc_1","name":"Bass","follow":"key",)"
+           R"("context":"1: key C minor ~:w","notation":"voice b; 1: C2:h G1:h"})",
+           origin);
+    a.exec("clip.add",
+           R"({"track":"tr_3","scene":"sc_1","name":"Keys",)"
+           R"("context":"1: key C minor ~:w","notation":"voice k; 1: [C4 Eb4 G4]:w"})",
+           origin);
     shell.sync();
     a.root->frame(false);
     // Verse's menu: Insert at playhead, at bar 1.
@@ -6838,9 +6584,8 @@ TEST_CASE("status: a recording's dropped modulation routes are said in the GUI's
     // trimToLimit; the reason since 9047d42a).
     App a;
     REQUIRE(a.ok);
-    peaks::PeakService peaks(a.dir / "cache", [](std::function<void()> f) { f(); });
-    gui::MeterFeed meters;
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
+    AppShell rig(a);
+    gui::Shell& shell = rig.shell;
     a.root->setContent(shell.build(*a.root, *a.actions));
     auto warning = [](const std::string& route) {
         json::Value w = json::Value::object();
@@ -6886,25 +6631,20 @@ TEST_CASE("input menu: a rack's Out that would loop a modulation is refused in t
     App a;
     if (!a.ok) return;
     const cmd::Origin origin{cmd::Origin::Type::Test, "inputs", {}};
-    auto call = [&](const char* command, const std::string& text) {
-        auto r = a.dispatcher->execute({command, *json::parse(text), origin});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
-    const auto cee = call("track.add", R"({"name":"Cee"})")["track"].asString();
-    const auto tee = call("track.add", R"({"name":"Tee"})")["track"].asString();
-    call("modulate", R"({"target":{"track":")" + tee +
-                         R"(","param":"volume"},"source":"follower","from":")" + cee + R"("})");
-    auto rack = call("rack.add", R"({"name":"Synth"})");
+    const auto cee = a.exec("track.add", R"({"name":"Cee"})", origin)["track"].asString();
+    const auto tee = a.exec("track.add", R"({"name":"Tee"})", origin)["track"].asString();
+    a.exec("modulate",
+           R"({"target":{"track":")" + tee + R"(","param":"volume"},"source":"follower","from":")" +
+               cee + R"("})",
+           origin);
+    auto rack = a.exec("rack.add", R"({"name":"Synth"})", origin);
     const std::string home = rack["track"].asString(), out = rack["out"].asString();
-    call("module.add", R"({"rack":")" + rack["rack"].asString() + R"(","type":"notes"})");
-    call("route.add", R"({"from":")" + tee + R"(","to":")" + home + R"(","midi":{}})");
+    a.exec("module.add", R"({"rack":")" + rack["rack"].asString() + R"(","type":"notes"})", origin);
+    a.exec("route.add", R"({"from":")" + tee + R"(","to":")" + home + R"(","midi":{}})", origin);
     const auto ceeId = *model::Id::parse(cee);
     a.ui.selectedTracks = {cee};
-    peaks::PeakService peaks(peaks::defaultCacheDir(gui::test::slug()),
-                             [](std::function<void()> f) { f(); });
-    gui::MeterFeed meters;
-    gui::Shell shell(*a.app, *a.dispatcher, a.ui, "", peaks, meters);
+    AppShell rig(a);
+    gui::Shell& shell = rig.shell;
     std::string error;
     shell.onError = [&](const std::string& text) { error = text; };
     a.root->setContent(shell.build(*a.root, *a.actions));

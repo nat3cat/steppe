@@ -4,6 +4,7 @@
 #include <SDL3/SDL_keycode.h>
 #include <doctest/doctest.h>
 #include "gui_fixture.h"
+#include "image_checks.h"
 #include "test_support.h"
 
 #include <algorithm>
@@ -1075,8 +1076,7 @@ TEST_CASE("TCP: a modulated fader shows its route, and a drag on its bar sets th
     // Beside the playhead's own line, within the 5-unit dot.
     CHECK(brightIn(px + 1.75f));
     CHECK_FALSE(brightIn(px + 40));
-    if (const char* out = std::getenv("SUPPLE_TEST_SNAPSHOTS"))
-        (void)gui::writePng(std::filesystem::path(out) / "lane-live.png", image);
+    gui::test::snapshot(image, "lane-live.png");
     f.view().setModulationOffsets({});
     CHECK_FALSE(fader->modulation()->live);
 }
@@ -1159,12 +1159,7 @@ TEST_CASE("TCP: a right-click on a strip's fader or button opens its parameter m
     CHECK(a.learn[1].control.number == 7);
     // The menu names what is bound.
     rightClick("fader");
-    if (const char* out = std::getenv("SUPPLE_TEST_SNAPSHOTS")) {
-        f.root->damageAll();
-        f.root->frame(false);
-        (void)gui::writePng(std::filesystem::path(out) / "param-menu-tcp-fader.png",
-                            f.root->readBack());
-    }
+    gui::test::snapshot(*f.root, "param-menu-tcp-fader.png");
     CHECK(labels().front() == "MIDI learn: Volume… (CC 7 · ch 1)");
     f.root->closePopup();
     // Show lane: a volume envelope flat at the fader's value, its lane under
@@ -1268,10 +1263,7 @@ TEST_CASE("pan controls: a TCP second bar records its writing envelope") {
     args["mode"] = "latch";
     f.exec("env.set", args);
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
-    struct Stop {
-        engine::EngineApp& app;
-        ~Stop() { app.stopEngine(); }
-    } stop{*f.app};
+    gui::test::EngineStop stop{*f.app};
     REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
                                {.anticipative = false, .workers = 0}));
     f.exec("transport.play");

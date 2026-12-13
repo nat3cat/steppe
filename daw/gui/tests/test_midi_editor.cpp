@@ -4,11 +4,11 @@
 // notation panel typed into, the session read back through commands.
 #include <doctest/doctest.h>
 #include "gui_fixture.h"
+#include "image_checks.h"
 #include "product_fixture.h"
 #include "test_support.h"
 
 #include <SDL3/SDL.h>
-#include <stb_image.h>
 
 #include <array>
 #include <chrono>
@@ -186,44 +186,9 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         const ui::Rect b = root->find("midi.grip")->bounds();
         return {b.x + b.w / 2, b.y + b.h / 2};
     }
-    // The window against daw/gui/tests/golden/<name> (Linux; written when
-    // missing or under SUPPLE_UPDATE_GOLDEN), as the launcher's tests do.
-    void golden(const char* name) {
-        root->damageAll();
-        root->frame(false);
-        const gui::Image image = root->readBack();
-#if !defined(__linux__)
-        REQUIRE(image.width > 0);
-        return;
-#endif
-        const auto path = std::filesystem::path(SUPPLE_GUI_GOLDEN_DIR) / name;
-        if (std::getenv("SUPPLE_UPDATE_GOLDEN") || !std::filesystem::exists(path)) {
-            REQUIRE(gui::writePng(path, image));
-            MESSAGE("golden written: " << path.string());
-            return;
-        }
-        int w = 0, h = 0, n = 0;
-        unsigned char* data = stbi_load(path.string().c_str(), &w, &h, &n, 4);
-        REQUIRE(data);
-        REQUIRE(w == image.width);
-        REQUIRE(h == image.height);
-        std::size_t off = 0;
-        for (std::size_t i = 0; i < image.rgba.size(); i += 4) {
-            int d = 0;
-            for (int c = 0; c < 3; ++c)
-                d = std::max(d, std::abs(int(image.rgba[i + c]) - int(data[i + c])));
-            off += d > 48;
-        }
-        stbi_image_free(data);
-        CHECK(off < image.rgba.size() / 4 / 200);
-    }
+    void golden(const char* name) { gui::test::golden(*root, name); }
     void snapshot(const char* name, ui::Root* source = nullptr) {
-        const char* out = std::getenv("SUPPLE_TEST_SNAPSHOTS");
-        if (!out) return;
-        auto& target = source ? *source : *root;
-        target.damageAll();
-        target.frame(false);
-        (void)gui::writePng(std::filesystem::path(out) / name, target.readBack());
+        gui::test::snapshot(source ? *source : *root, name);
     }
 };
 
@@ -607,10 +572,7 @@ TEST_CASE("MIDI CC lane edits only its displayed channel in one undo step") {
 
 TEST_CASE("MIDI editor: dragging the top border resizes the panel; double-click resets") {
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
+    if (!f.ok) return;
     REQUIRE(f.editor->open(f.item));
     f.frame();
     ui::Node* panel = f.root->find("midi.editor");
@@ -649,10 +611,7 @@ TEST_CASE("MIDI editor: dragging the top border resizes the panel; double-click 
 
 TEST_CASE("MIDI editor: the panel height persists, and a too-large one is shown clamped") {
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
+    if (!f.ok) return;
     REQUIRE(f.editor->open(f.item));
     f.frame();
     f.editor->setHeight(300);
@@ -676,10 +635,7 @@ TEST_CASE("MIDI editor: the panel height persists, and a too-large one is shown 
 
 TEST_CASE("MIDI editor: Alt+wheel zooms the rows around the pointer's pitch") {
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
+    if (!f.ok) return;
     REQUIRE(f.editor->open(f.item));
     f.frame();
     auto& s = f.editor->state();
@@ -761,10 +717,7 @@ TEST_CASE("MIDI editor: the wheel follows the mouse map") {
 
 TEST_CASE("MIDI editor: the plain wheel scrolls pitch over the keys and zooms time over the roll") {
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
+    if (!f.ok) return;
     REQUIRE(f.editor->open(f.item));
     f.frame();
     auto& s = f.editor->state();
@@ -1101,10 +1054,7 @@ TEST_CASE("keys act where the pointer is: Alt+C deletes notes over the editor, i
 
 TEST_CASE("MIDI editor: open, draw, select, move, resize, transpose, delete, velocity") {
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
+    if (!f.ok) return;
     REQUIRE(f.editor->open(f.item));
     f.frame();
     auto& s = f.editor->state();
@@ -2120,10 +2070,7 @@ json::Value eventCcs(Fixture& f) {
 
 TEST_CASE("MIDI event list: toggle, ordered rows, formatting and shared selection") {
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
+    if (!f.ok) return;
     f.exec("midi.edit", R"({"item":")" + f.item + R"(","ops":[
       {"op":"cc.set","number":64,"channel":2,"points":[{"beat":0,"value":127}]},
       {"op":"cc.set","number":1,"points":[{"beat":0.5,"value":32}]}]})");
@@ -2158,10 +2105,7 @@ TEST_CASE("MIDI event list: toggle, ordered rows, formatting and shared selectio
 TEST_CASE(
     "MIDI event list: text edits each commit one version, invalid input and Escape commit none") {
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
+    if (!f.ok) return;
     showEventList(f);
     using Col = gui::MidiEventList::Column;
     const auto initial = eventSteps(f);
@@ -2205,10 +2149,7 @@ TEST_CASE(
 
 TEST_CASE("MIDI event list: multi-row Delete and quarter-note addition") {
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
+    if (!f.ok) return;
     f.exec("midi.edit", R"({"item":")" + f.item + R"(","ops":[
       {"op":"cc.set","number":1,"channel":2,"points":[{"beat":0.5,"value":32},{"beat":0.5010416667,"value":48}]},
       {"op":"cc.set","number":1,"points":[{"beat":0.5,"value":64}]}]})");
@@ -2258,10 +2199,7 @@ TEST_CASE("MIDI event list: multi-row Delete and quarter-note addition") {
 
 TEST_CASE("MIDI event list: CC text edits preserve controller channels and neighbors") {
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
+    if (!f.ok) return;
     f.exec("midi.edit", R"({"item":")" + f.item + R"(","ops":[
       {"op":"cc.set","number":11,"channel":3,"points":[{"beat":0.5,"value":32},{"beat":0.5010416667,"value":48}]}]})");
     showEventList(f);
@@ -2284,10 +2222,7 @@ TEST_CASE("MIDI event list: CC text edits preserve controller channels and neigh
 
 TEST_CASE("MIDI event list: project meter, source offset and playrate, virtualization") {
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
+    if (!f.ok) return;
     f.exec("timesig.set", R"({"bar":2,"meter":"3/8"})");
     auto take = f.app->head().items.find(*model::Id::parse(f.item))->activeTake;
     REQUIRE(take);
@@ -2321,10 +2256,7 @@ TEST_CASE("MIDI event list: project meter, source offset and playrate, virtualiz
 
 TEST_CASE("MIDI event list: stale inline edits and closing cannot target hidden rows") {
     Fixture f;
-    if (!f.ok) {
-        MESSAGE("skipped: no offscreen GL");
-        return;
-    }
+    if (!f.ok) return;
     showEventList(f);
     const auto p = eventCell(f, 0, gui::MidiEventList::Column::Value);
     f.pointer(ui::PointerEvent::Type::Down, p, 2);
@@ -2750,10 +2682,7 @@ TEST_CASE("routing matrix: output offset previews the prepared shared audio lead
     Fixture f;
     if (!f.ok) return;
     engine::DummyBackend backend({.midiOutputPorts = {"Synth"}});
-    struct Stop {
-        engine::EngineApp& app;
-        ~Stop() { app.stopEngine(); }
-    } stop{*f.app};
+    gui::test::EngineStop stop{*f.app};
     REQUIRE(f.app->startEngine(backend, {.blockSize = 64, .midiOutputs = true},
                                {.anticipative = false, .workers = 0}));
     const auto source = f.exec("track.add", R"({"name":"Hardware notes"})")["track"].asString();
@@ -2783,10 +2712,7 @@ TEST_CASE("routing matrix: an output header's menu sets clock output, its mark s
     Fixture f;
     if (!f.ok) return;
     engine::DummyBackend backend({.midiOutputPorts = {"Synth", "Drums"}});
-    struct Stop {
-        engine::EngineApp& app;
-        ~Stop() { app.stopEngine(); }
-    } stop{*f.app};
+    gui::test::EngineStop stop{*f.app};
     REQUIRE(f.app->startEngine(backend, {.blockSize = 64, .midiOutputs = true},
                                {.anticipative = false, .workers = 0}));
     gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Panel", 1000,
@@ -2885,16 +2811,20 @@ TEST_CASE("routing matrix: a single wildcard input cell can be removed") {
 }
 
 namespace {
+// A manual device naming its first ports, running `app`'s engine with
+// `inputs` and `outputs` channels until it goes.
 struct AudioGridDevice : engine::DummyBackend {
-    AudioGridDevice() : DummyBackend({.mode = Mode::Manual}) {}
+    engine::EngineApp& app;
+    AudioGridDevice(engine::EngineApp& engineApp, std::uint32_t inputs, std::uint32_t outputs)
+        : DummyBackend({.mode = Mode::Manual}), app(engineApp) {
+        REQUIRE(app.startEngine(*this, {.blockSize = 64, .inputs = inputs, .outputs = outputs},
+                                {.anticipative = false, .workers = 0}));
+    }
+    ~AudioGridDevice() override { app.stopEngine(); }
     std::vector<std::string> inputNames() const override { return {"Mic left", "Mic right"}; }
     std::vector<std::string> outputNames() const override {
         return {"Monitor left", "Monitor right"};
     }
-};
-struct StopGridDevice {
-    engine::EngineApp& app;
-    ~StopGridDevice() { app.stopEngine(); }
 };
 std::size_t audioRow(const gui::RoutingMatrix& matrix, const std::string& signal, int side = 0) {
     const auto& rows = matrix.model().sources;
@@ -2926,10 +2856,7 @@ std::vector<int> audioOutput(const Fixture& f, const std::string& master = "tr_0
 TEST_CASE("Hardware Audio: assignments replace inputs, edit masters and warn about LTC") {
     Fixture f;
     REQUIRE(f.ok);
-    AudioGridDevice backend;
-    StopGridDevice stop{*f.app};
-    REQUIRE(f.app->startEngine(backend, {.blockSize = 64, .inputs = 4, .outputs = 4},
-                               {.anticipative = false, .workers = 0}));
+    AudioGridDevice device(*f.app, 4, 4);
     const auto channel = f.exec("track.add", R"({"name":"Vocal input"})")["track"].asString();
     const auto bus = f.exec("track.add", R"({"name":"Bus","type":"buss"})")["track"].asString();
     f.exec("track.set", R"({"track":")" + channel + R"(","record_midi":"Keyboard"})");
@@ -3018,10 +2945,7 @@ TEST_CASE("Hardware Audio: assignments replace inputs, edit masters and warn abo
 TEST_CASE("Hardware Audio: per-signal and whole-tab split edit only representable sides") {
     Fixture f;
     REQUIRE(f.ok);
-    AudioGridDevice backend;
-    StopGridDevice stop{*f.app};
-    REQUIRE(f.app->startEngine(backend, {.blockSize = 64, .inputs = 4, .outputs = 4},
-                               {.anticipative = false, .workers = 0}));
+    AudioGridDevice device(*f.app, 4, 4);
     const auto channel = f.exec("track.add", R"({"name":"Stereo input"})")["track"].asString();
     gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 1000,
                              560, 800, 360);
@@ -3107,10 +3031,7 @@ TEST_CASE("Hardware Audio: per-signal and whole-tab split edit only representabl
 TEST_CASE("Hardware Audio: conflicting selections refuse atomically, input sides need a pair") {
     Fixture f;
     REQUIRE(f.ok);
-    AudioGridDevice backend;
-    StopGridDevice stop{*f.app};
-    REQUIRE(f.app->startEngine(backend, {.blockSize = 64, .inputs = 4, .outputs = 4},
-                               {.anticipative = false, .workers = 0}));
+    AudioGridDevice device(*f.app, 4, 4);
     const auto channel = f.exec("track.add", R"({"name":"Unassigned input"})")["track"].asString();
     gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 1000,
                              560, 800, 360);
@@ -3151,10 +3072,7 @@ TEST_CASE("Hardware Audio: conflicting selections refuse atomically, input sides
 TEST_CASE("Hardware Audio: a 64-channel device stays addressable and refreshes on stop") {
     Fixture f;
     REQUIRE(f.ok);
-    AudioGridDevice backend;
-    StopGridDevice stop{*f.app};
-    REQUIRE(f.app->startEngine(backend, {.blockSize = 64, .inputs = 64, .outputs = 64},
-                               {.anticipative = false, .workers = 0}));
+    AudioGridDevice device(*f.app, 64, 64);
     const auto channel = f.exec("track.add", R"({"name":"Last pair"})")["track"].asString();
     gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 1000,
                              560, 800, 360);
@@ -3191,7 +3109,7 @@ TEST_CASE("Hardware Audio: a 64-channel device stays addressable and refreshes o
     matrix.sync();
     CHECK(matrix.model().sources[audioRow(matrix, "audio_in:63", 2)].name.find("engine stopped") !=
           std::string::npos);
-    REQUIRE(f.app->startEngine(backend, {.blockSize = 64, .inputs = 2, .outputs = 2},
+    REQUIRE(f.app->startEngine(device, {.blockSize = 64, .inputs = 2, .outputs = 2},
                                {.anticipative = false, .workers = 0}));
     matrix.sync();
     CHECK(matrix.model().sources[audioRow(matrix, "audio_in:63", 2)].name.find("unavailable") !=
@@ -3210,10 +3128,7 @@ TEST_CASE("Hardware Audio: a 64-channel device stays addressable and refreshes o
 TEST_CASE("Hardware Audio: mono signals and odd device channels stay joined") {
     Fixture f;
     REQUIRE(f.ok);
-    AudioGridDevice backend;
-    StopGridDevice stop{*f.app};
-    REQUIRE(f.app->startEngine(backend, {.blockSize = 64, .inputs = 3, .outputs = 3},
-                               {.anticipative = false, .workers = 0}));
+    AudioGridDevice device(*f.app, 3, 3);
     const auto mono = f.exec("track.add", R"({"name":"Mono","channels":1})")["track"].asString();
     gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 1000,
                              560, 800, 360);
@@ -3232,10 +3147,7 @@ TEST_CASE("Hardware Audio: mono signals and odd device channels stay joined") {
 TEST_CASE("Hardware Audio: LTC resolves the unavailable default to output two") {
     Fixture f;
     REQUIRE(f.ok);
-    AudioGridDevice backend;
-    StopGridDevice stop{*f.app};
-    REQUIRE(f.app->startEngine(backend, {.blockSize = 64, .inputs = 2, .outputs = 2},
-                               {.anticipative = false, .workers = 0}));
+    AudioGridDevice device(*f.app, 2, 2);
     gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 1000,
                              560, 800, 360);
     gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
@@ -3277,10 +3189,7 @@ TEST_CASE("Hardware Audio: LTC resolves the unavailable default to output two") 
 TEST_CASE("Hardware Audio: swap sides atomically and refuse mixed blocked selections") {
     Fixture f;
     REQUIRE(f.ok);
-    AudioGridDevice backend;
-    StopGridDevice stop{*f.app};
-    REQUIRE(f.app->startEngine(backend, {.blockSize = 64, .inputs = 2, .outputs = 4},
-                               {.anticipative = false, .workers = 0}));
+    AudioGridDevice device(*f.app, 2, 4);
     gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 1000,
                              560, 800, 360);
     gui::RoutingMatrix matrix(panel, *f.actions, *f.dispatcher, *f.app);
@@ -3311,10 +3220,7 @@ TEST_CASE("Hardware Audio: swap sides atomically and refuse mixed blocked select
 TEST_CASE("Hardware Audio: joined mono cells identify mono and double-click restores the pair") {
     Fixture f;
     REQUIRE(f.ok);
-    AudioGridDevice backend;
-    StopGridDevice stop{*f.app};
-    REQUIRE(f.app->startEngine(backend, {.blockSize = 64, .inputs = 2, .outputs = 6},
-                               {.anticipative = false, .workers = 0}));
+    AudioGridDevice device(*f.app, 2, 6);
     const auto channel = f.exec("track.add", R"({"name":"Mono input"})")["track"].asString();
     f.exec("track.set", R"({"track":")" + channel + R"(","record_input":[1]})");
     f.exec("track.set", R"({"track":"tr_0","hw_output":[5]})");
@@ -3354,10 +3260,7 @@ TEST_CASE(
     "Hardware Audio: widen mono record inputs for side edits but preserve mono master refusal") {
     Fixture f;
     REQUIRE(f.ok);
-    AudioGridDevice backend;
-    StopGridDevice stop{*f.app};
-    REQUIRE(f.app->startEngine(backend, {.blockSize = 64, .inputs = 4, .outputs = 4},
-                               {.anticipative = false, .workers = 0}));
+    AudioGridDevice device(*f.app, 4, 4);
     const auto channel = f.exec("track.add", R"({"name":"Mono input"})")["track"].asString();
     f.exec("track.set", R"({"track":")" + channel + R"(","record_input":[1]})");
     f.exec("track.set", R"({"track":"tr_0","hw_output":[1]})");
@@ -3423,10 +3326,7 @@ TEST_CASE("Hardware Audio: split button eligibility requires a stereo signal") {
 TEST_CASE("Hardware Audio: stale deleted targets refuse the whole selection") {
     Fixture f;
     REQUIRE(f.ok);
-    AudioGridDevice backend;
-    StopGridDevice stop{*f.app};
-    REQUIRE(f.app->startEngine(backend, {.blockSize = 64, .inputs = 2, .outputs = 4},
-                               {.anticipative = false, .workers = 0}));
+    AudioGridDevice device(*f.app, 2, 4);
     const auto channel = f.exec("track.add", R"({"name":"Removed input"})")["track"].asString();
     gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Routing", 1000,
                              560, 800, 360);
@@ -3447,10 +3347,7 @@ TEST_CASE("Hardware Audio: stale deleted targets refuse the whole selection") {
 TEST_CASE("Hardware Audio: lit multi-channel input cells preserve the complete recording map") {
     Fixture f;
     REQUIRE(f.ok);
-    AudioGridDevice backend;
-    StopGridDevice stop{*f.app};
-    REQUIRE(f.app->startEngine(backend, {.blockSize = 64, .inputs = 6, .outputs = 2},
-                               {.anticipative = false, .workers = 0}));
+    AudioGridDevice device(*f.app, 6, 2);
     const auto channel =
         f.exec("track.add", R"({"name":"Four inputs","channels":4})")["track"].asString();
     f.exec("track.set", R"({"track":")" + channel + R"(","record_input":[1,2,3,4]})");
