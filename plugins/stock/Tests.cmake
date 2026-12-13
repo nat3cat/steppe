@@ -57,6 +57,7 @@ function(stock_tests name artifact id knob)
   endif()
 
   if(SUPPLE_BUILD_GUI)
+    set(probe stock-probe)
     if(APPLE)
       file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${name}-probe")
       add_test(NAME ${t}.embedding
@@ -65,7 +66,6 @@ function(stock_tests name artifact id knob)
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${name}-probe")
       set_tests_properties(${t}.embedding PROPERTIES RESOURCE_LOCK plugin-editor-screen TIMEOUT 1200)
     else()
-      set(probe stock-probe)
       set(extra OFF)
       if(name STREQUAL "gain" OR EXISTS "${folder}/Layer.cpp")
         set(extra ON) # one standard editor and each custom layer
@@ -77,13 +77,13 @@ function(stock_tests name artifact id knob)
         target_compile_definitions(${probe} PRIVATE PROBE_PLAIN_PARAM="${knob}")
         supple_defaults(${probe})
       endif()
-      add_dependencies(plugin-${name} ${probe})
       add_test(NAME ${t}.embedding COMMAND ${CMAKE_COMMAND} -DPROBE=$<TARGET_FILE:${probe}>
         "-DPLUGIN=${clap}" -DNAME=${name} -DEXTRA=${extra}
         -P "${CMAKE_CURRENT_SOURCE_DIR}/../EditorProbes.cmake")
       set_tests_properties(${t}.embedding PROPERTIES RESOURCE_LOCK plugin-editor-screen
         LABELS tsan-skip SKIP_REGULAR_EXPRESSION "editor probes skipped")
     endif()
+    add_dependencies(plugin-${name} ${probe})
   endif()
 
   add_test(NAME ${t}.reset COMMAND clap-reset-check "${clap}")
