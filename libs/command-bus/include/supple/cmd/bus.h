@@ -83,6 +83,7 @@ class Context {
     // (CommandInfo::invoke) leaves them as they were (InvocationScope).
     void setResolvedArgs(json::Value value) { resolvedArgs_ = std::move(value); }
     const std::optional<json::Value>& resolvedArgs() const { return resolvedArgs_; }
+    std::optional<json::Value> takeResolvedArgs() { return std::move(resolvedArgs_); }
 
     // Marks one CommandInfo::invoke on this context. A nested one (inside another
     // command's run) puts the resolved arguments back as it found them on the way out, on
@@ -161,9 +162,21 @@ struct CommandInfo {
     json::Value argsSchema, resultSchema;
     std::vector<ErrorSpec> errors;
     std::vector<Example> examples;
-    std::function<Result<json::Value>(const json::Value&, Context&)> invoke;
-    std::function<Status(const json::Value&)> validate;
+    Status validate(const json::Value&) const;
+    Result<json::Value> invoke(const json::Value&, Context&) const;
     std::function<Status(const json::Value&)> validateResult;
+
+  private:
+    friend class Registry;
+    friend class Dispatcher;
+    // Decode before entering the transaction. A prepared call borrows the
+    // registered handler and input for this synchronous dispatch only.
+    struct Prepared {
+        std::vector<Warning> warnings;
+        std::function<Result<json::Value>(Context&)> run;
+        Result<json::Value> operator()(Context&) const;
+    };
+    std::function<Result<Prepared>(const json::Value&)> prepare;
 };
 
 class Registry {
@@ -187,24 +200,24 @@ class Registry {
         info.resultSchema = result.jsonSchema();
         info.errors = std::move(command.errors);
         info.examples = std::move(command.examples);
-        info.validate = [args](const json::Value& value) { return args.validate(value); };
         info.validateResult = [result](const json::Value& value) { return result.validate(value); };
-        info.invoke = [args, result, resolve = std::move(command.resolve),
-                       run = std::move(command.run)](const json::Value& value,
-                                                     Context& context) -> Result<json::Value> {
-            Context::InvocationScope scope(context);
-            std::vector<schema::Warning> warnings;
-            auto decoded = args.decode(value, {}, &warnings);
-            for (const auto& warning : warnings)
-                context.warn(warning.code, warning.message, warning.path);
-            if (!decoded) return decoded.error();
-            if (resolve) {
-                SUPPLE_TRY(resolve(*decoded, context));
-                context.setResolvedArgs(args.encode(*decoded));
-            }
-            auto output = run(*decoded, context);
-            if (!output) return output.error();
-            return result.encode(*output);
+        info.prepare = [args, result, resolve = std::move(command.resolve),
+                        run = std::move(command.run)](
+                           const json::Value& value) -> Result<CommandInfo::Prepared> {
+            CommandInfo::Prepared call;
+            auto decoded = args.decode(value, {}, &call.warnings);
+            if (!decoded) return std::move(decoded).error();
+            call.run =
+                [&, input = std::move(*decoded)](Context& context) mutable -> Result<json::Value> {
+                if (resolve) {
+                    SUPPLE_TRY(resolve(input, context));
+                    context.setResolvedArgs(args.encode(input));
+                }
+                auto output = run(input, context);
+                if (!output) return std::move(output).error();
+                return result.encode(*output);
+            };
+            return call;
         };
         addInfo(std::move(info));
     }
@@ -397,7 +410,7 @@ class Dispatcher {
     void flushJobEvents();
 
   private:
-    Result<json::Value> dispatch(const Invocation&, bool inBatch, bool preResolved = false);
+    Result<json::Value> dispatch(const Invocation&);
     Result<json::Value> batch(const json::Value&, const Origin&);
     const Registry& registry_;
     Host& host_;

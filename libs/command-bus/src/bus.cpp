@@ -409,6 +409,24 @@ bool matches(const json::Value& expected, const json::Value& actual) {
 }
 }  // namespace
 
+Result<json::Value> CommandInfo::Prepared::operator()(Context& context) const {
+    Context::InvocationScope scope(context);
+    for (const auto& w : warnings) context.warn(w.code, w.message, w.path);
+    return run(context);
+}
+
+Status CommandInfo::validate(const json::Value& input) const {
+    auto call = prepare(input);
+    if (!call) return std::move(call).error();
+    return {};
+}
+
+Result<json::Value> CommandInfo::invoke(const json::Value& input, Context& context) const {
+    auto call = prepare(input);
+    if (!call) return std::move(call).error();
+    return (*call)(context);
+}
+
 Registry::Registry() {
     auto addMeta = [&](std::string name, Kind kind, Exposure exposure, std::string summary,
                        json::Value argsSchema, json::Value resultSchema,
@@ -423,9 +441,12 @@ Registry::Registry() {
         info.description = info.summary;
         info.argsSchema = std::move(argsSchema);
         info.resultSchema = std::move(resultSchema);
-        info.validate = std::move(validate);
         info.validateResult = [](const json::Value&) -> Status { return {}; };
-        info.invoke = std::move(invoke);
+        info.prepare = [validate = std::move(validate), invoke = std::move(invoke)](
+                           const json::Value& input) -> Result<CommandInfo::Prepared> {
+            SUPPLE_TRY(validate(input));
+            return CommandInfo::Prepared{{}, [&](Context& ctx) { return invoke(input, ctx); }};
+        };
         info.examples.push_back(std::move(example));
         addInfo(std::move(info));
     };
@@ -855,7 +876,7 @@ Dispatcher::Dispatcher(const Registry& registry, Host& host) : registry_(registr
 }
 
 Result<json::Value> Dispatcher::execute(const Invocation& invocation) {
-    auto result = dispatch(invocation, false);
+    auto result = dispatch(invocation);
     flushJobEvents();
     host_.commandFinished();
     return result;
@@ -935,10 +956,10 @@ Result<json::Value> Dispatcher::transact(std::string_view label, const Origin& o
     }
     return result;
 }
-Result<json::Value> Dispatcher::dispatch(const Invocation& invocation, bool inBatch, bool) {
+Result<json::Value> Dispatcher::dispatch(const Invocation& invocation) {
     for (const auto& admit : admissions_)
         if (auto allowed = admit(invocation); !allowed) return allowed.error();
-    inBatch = inBatch || transactionDepth_ > 0;
+    const bool inBatch = transactionDepth_ > 0;
     if (inBatch && transactionFailure_) return *transactionFailure_;
     const auto start = std::chrono::steady_clock::now();
     auto parsed = parseCommand(invocation.command);
@@ -952,10 +973,10 @@ Result<json::Value> Dispatcher::dispatch(const Invocation& invocation, bool inBa
         log.origin = invocation.origin;
         log.command = name;
         log.version = info ? info->version : parsed ? parsed->second : 0;
-        log.args = resolvedArgs.value_or(invocation.args);
+        log.args = resolvedArgs ? std::move(*resolvedArgs) : invocation.args;
         log.ok = result.ok();
         if (result) {
-            log.resultDigest = json::writeCompact(*result).substr(0, 200);
+            log.resultDigest = json::writeCompactPrefix(*result, 200);
         } else {
             log.errorCode = result.error().code;
         }
@@ -982,11 +1003,11 @@ Result<json::Value> Dispatcher::dispatch(const Invocation& invocation, bool inBa
     // name returned above and never enters.
     const diagctx::CommandScope breadcrumb(breadcrumbs_, info->id,
                                            breadcrumbOrigin(invocation.origin.type));
-    auto validation = info->validate(invocation.args);
-    if (!validation) {
+    auto prepared = info->prepare(invocation.args);
+    if (!prepared) {
         Error error("command.invalid_args", "invalid arguments for " + name, "/args",
                     "fix the listed argument errors");
-        auto inner = validation.error();
+        auto inner = std::move(prepared).error();
         if (inner.details.empty()) {
             prefixError(inner, "/args");
             error.details.push_back(std::move(inner));
@@ -1025,8 +1046,8 @@ Result<json::Value> Dispatcher::dispatch(const Invocation& invocation, bool inBa
             }
             return error;
         };
-        auto result = info->invoke(invocation.args, context);
-        resolvedArgs = context.resolvedArgs();
+        auto result = (*prepared)(context);
+        resolvedArgs = context.takeResolvedArgs();
         if (!result) {
             auto error = result.error();
             if (!error.path.empty() && error.path.front() == '/' &&
@@ -1042,7 +1063,8 @@ Result<json::Value> Dispatcher::dispatch(const Invocation& invocation, bool inBa
             return fail(std::move(error));
         }
         if (info->kind != Kind::Query)
-            host_.invoked(name, info->version, resolvedArgs.value_or(invocation.args), info->kind);
+            host_.invoked(name, info->version, resolvedArgs ? *resolvedArgs : invocation.args,
+                          info->kind);
         return result;
     };
     Result<json::Value> result = Error("command.internal", "unreachable");
@@ -1096,7 +1118,7 @@ Result<json::Value> Dispatcher::batch(const json::Value& args, const Origin& ori
                 resolveReference(rawArgs ? *rawArgs : json::Value::object(), saved, path + "/args");
             if (!resolved) return resolved.error();
             Invocation invocation{step.find("command")->asString(), std::move(*resolved), origin};
-            auto output = dispatch(invocation, true, true);
+            auto output = dispatch(invocation);
             if (!output) {
                 auto detail = output.error();
                 prefixError(detail, path);

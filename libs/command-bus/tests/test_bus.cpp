@@ -892,10 +892,12 @@ TEST_CASE("context and decoder warnings reach successful replies without weakeni
                       .field("value", &Amount::value, schema::integerOf<int>())
                       .build();
     auto exported = amount.jsonSchema();
+    int decodes = 0;
     schema::Schema<Amount> decoding(
         "warn_args",
-        [amount](const json::Value& v, Amount& out, schema::DecodeCtx& ctx,
-                 const std::string& path) {
+        [amount, &decodes](const json::Value& v, Amount& out, schema::DecodeCtx& ctx,
+                           const std::string& path) {
+            ++decodes;
             if (!amount.decodeInto(v, out, ctx, path)) return false;
             if (ctx.warnings)
                 ctx.warnings->push_back({"args.coerced", "argument was normalized", "/value"});
@@ -919,6 +921,7 @@ TEST_CASE("context and decoder warnings reach successful replies without weakeni
     FakeHost host;
     Dispatcher dispatcher(registry, host);
     auto result = dispatcher.execute({"toy.warn", obj(R"({"value":3})"), testOrigin});
+    CHECK(decodes == 1);
     REQUIRE(result);
     CHECK((*result)["count"] == 3);
     REQUIRE((*result)["warnings"].size() == 2);

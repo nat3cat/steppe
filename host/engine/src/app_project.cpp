@@ -755,9 +755,8 @@ Status EngineApp::replayableFromFile(const cmd::Registry& registry,
     if (!info) return refuse("not a command of this program");
     if (info->kind != cmd::Kind::Edit || invocation.command == "batch")
         return refuse("not an edit of the session, so a saved step may not run it");
-    if (info->validate)
-        if (Status fits = info->validate(invocation.args); !fits)
-            return refuse("its arguments do not fit the command: " + fits.error().message);
+    if (Status fits = info->validate(invocation.args); !fits)
+        return refuse("its arguments do not fit the command: " + fits.error().message);
     return okStatus();
 }
 

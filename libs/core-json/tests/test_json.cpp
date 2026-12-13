@@ -353,6 +353,11 @@ TEST_CASE("keys that write the same once repaired are refused, or the first kept
         CHECK(refused.error().code == "json.write.duplicate_key");
         CHECK(!refused.error().hint.empty());
     }
+    object["tail"] = Array{std::string("text\t\n🌾"), 1.25, false, "end"};
+    const auto serialized = writeCompact(object);
+    for (std::size_t bytes = 0; bytes <= serialized.size() + 1; ++bytes)
+        CHECK(writeCompactPrefix(object, bytes) == serialized.substr(0, bytes));
+    object.asObject().erase("tail");
     auto compact = parse(writeCompact(object));
     REQUIRE(compact);
     CHECK(compact->asObject().size() == 1);

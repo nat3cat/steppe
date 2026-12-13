@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <regex>
 using namespace supple;
 using namespace supple::schema;
 struct Filter {
@@ -110,6 +111,11 @@ TEST_CASE("schema constraints and warnings") {
     s = str.decode(json::Value("AA"));
     REQUIRE_FALSE(s);
     CHECK(s.error().code == "schema.pattern");
+    auto upper = str.pattern("^[A-Z]+$", "uppercase letters");
+    CHECK(upper.validate("AA"));
+    CHECK_FALSE(str.validate("AA"));
+    CHECK(str.validate("aa"));
+    CHECK_FALSE(upper.validate("aa"));
     auto arr = arrayOf(integerOf<int>()).uniqueItems();
     auto d = json::parse("[1,2,1]");
     REQUIRE(d);
