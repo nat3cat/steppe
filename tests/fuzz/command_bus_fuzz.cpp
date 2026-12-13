@@ -34,7 +34,7 @@ struct Host final : supple::cmd::Host {
             return supple::okStatus();
         });
     }
-    void log(const supple::cmd::LogRecord&) override {}
+    void log(supple::cmd::LogRecord) override {}
     void emit(std::string_view, supple::json::Value) override {}
 };
 }  // namespace

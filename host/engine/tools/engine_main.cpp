@@ -147,7 +147,7 @@ bool parseNumber(std::string_view text, T& value) {
            std::isfinite(static_cast<double>(value));
 }
 
-int play(cmd::Registry& registry, const std::vector<std::string>& args) {
+int play(const cmd::Registry& registry, const std::vector<std::string>& args) {
     if (args.size() < 2) return usage();
     const fs::path project = fs::absolute(args[1]);
     engine::AppOptions options = cliOptions();
@@ -253,8 +253,7 @@ int frontendMain(int argc, char** argv) {
     if (args.empty()) return usage();
     // The plugin bridge (isolated fx).
     (void)host::locateBridgeExecutable(std::string(product::kSlug) + "-bridge");
-    cmd::Registry registry;
-    engine::registerEngineCommands(registry);
+    const auto& registry = engine::engineCommands();
     if (args[0] == "--mcp" || args[0] == "serve") {
         const bool rpcMode = args[0] == "serve";
         mcp::ToolSet tools = mcp::ToolSet::Core;

@@ -44,7 +44,7 @@ struct Host : cmd::Host {
             return okStatus();
         });
     }
-    void log(const cmd::LogRecord&) override {}
+    void log(cmd::LogRecord) override {}
     void emit(std::string_view topic, json::Value payload) override {
         if (events) events(topic, payload);
     }

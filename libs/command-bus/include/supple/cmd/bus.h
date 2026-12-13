@@ -215,7 +215,7 @@ class Registry {
                 }
                 auto output = run(input, context);
                 if (!output) return std::move(output).error();
-                return result.encode(*output);
+                return result.encode(std::move(*output));
             };
             return call;
         };
@@ -251,7 +251,9 @@ class Registry {
 
   private:
     void addInfo(CommandInfo info);
-    std::map<std::pair<std::string, int>, CommandInfo> commands_;
+    // Registrations are immutable once published. Copies can add their own
+    // entries without copying every schema, example and handler.
+    std::map<std::pair<std::string, int>, std::shared_ptr<CommandInfo>> commands_;
     std::map<std::string, std::string> groups_;
     std::uint32_t nextId_ = 0;
 };
@@ -344,7 +346,7 @@ class Host {
     virtual Result<std::function<Status()>> invocationSavepoint() {
         return std::function<Status()>{};
     }
-    virtual void log(const LogRecord&) = 0;
+    virtual void log(LogRecord) = 0;
     virtual void emit(std::string_view topic, json::Value payload) = 0;
     // Called on the model thread when a top-level command has finished (its
     // transaction committed or rolled back, its job events flushed) and, in a

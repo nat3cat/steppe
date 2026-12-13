@@ -27,9 +27,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     options.pluginPath = {FIXTURE_CLAP_PATH};
     auto app = supple::engine::EngineApp::create(std::move(options));
     if (!app) std::abort();
-    supple::cmd::Registry registry;
-    supple::engine::registerEngineCommands(registry);
-    supple::cmd::Dispatcher bus(registry, **app);
+    supple::cmd::Dispatcher bus(supple::engine::engineCommands(), **app);
     auto result = supple::test::historySequence(**app, bus, std::span(data, size));
     if (!result) std::abort();
     return 0;

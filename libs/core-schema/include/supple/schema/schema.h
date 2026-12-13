@@ -87,6 +87,10 @@ struct SchemaInfo {
 }  // namespace detail
 
 template <class T>
+class Schema;
+const Schema<json::Value>& any();
+
+template <class T>
 class Schema {
   public:
     using Decoder = std::function<bool(const json::Value&, T&, DecodeCtx&, const std::string&)>;
@@ -103,6 +107,13 @@ class Schema {
     std::shared_ptr<const Definition> data_;
     Schema(std::shared_ptr<Definition> d) : data_(std::move(d)) {}
     auto copy() const { return std::make_shared<Definition>(*data_); }
+    bool isAny() const {
+        if constexpr (std::is_same_v<T, json::Value>) {
+            const Schema& raw = any();
+            return data_ == raw.data_;
+        }
+        return false;
+    }
 
   public:
     Schema() : data_(std::make_shared<Definition>()) {}
@@ -155,7 +166,16 @@ class Schema {
         return e;
     }
     json::Value encode(const T& v) const { return data_->encoder_(v); }
+    // A raw JSON reply is already encoded. Only the unmodified any() schema
+    // can bypass the codec. Adding a check creates a different definition.
+    json::Value encode(T&& v) const
+        requires std::is_same_v<T, json::Value>
+    {
+        if (isAny()) return std::move(v);
+        return encode(v);
+    }
     Status validate(const json::Value& v, const DecodeOptions& o = {}) const {
+        if (o.maxErrors && isAny()) return {};
         auto r = decode(v, o);
         return r ? Status{} : Status{r.error()};
     }
@@ -368,7 +388,6 @@ inline void wrongType(DecodeCtx& c, const std::string& path, std::string expecte
 }
 Schema<bool> boolean();
 Schema<std::string> string();
-Schema<json::Value> any();
 Schema<double> number();
 Schema<std::int64_t> integer();
 template <class I>

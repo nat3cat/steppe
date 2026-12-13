@@ -396,8 +396,7 @@ TEST_CASE("an editor follows its effect onto a replacement instance (needs a dis
     options.identity = host::HostIdentity{gui::test::name(), "Supple Audio", "", "0"};
     auto app = engine::EngineApp::create(options);
     REQUIRE(app);
-    cmd::Registry registry;
-    engine::registerEngineCommands(registry);
+    auto registry = engine::engineCommands();
     cmd::Dispatcher dispatcher(registry, **app);
     (*app)->attachCommands(dispatcher);
     const cmd::Origin origin{cmd::Origin::Type::Test, "editor-replace-test", {}};
@@ -508,8 +507,7 @@ TEST_CASE("an effect's editor reopens where it was moved and at its size (needs 
     options.identity = host::HostIdentity{gui::test::name(), "Supple Audio", "", "0"};
     auto app = engine::EngineApp::create(options);
     REQUIRE(app);
-    cmd::Registry registry;
-    engine::registerEngineCommands(registry);
+    auto registry = engine::engineCommands();
     cmd::Dispatcher dispatcher(registry, **app);
     (*app)->attachCommands(dispatcher);
     const cmd::Origin origin{cmd::Origin::Type::Test, "editor-place-test", {}};

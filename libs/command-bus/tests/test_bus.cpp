@@ -79,7 +79,7 @@ struct FakeHost : Host, RefResolver {
             return okStatus();
         });
     }
-    void log(const LogRecord& record) override { records.push_back(record); }
+    void log(LogRecord record) override { records.push_back(std::move(record)); }
     void emit(std::string_view topic, json::Value) override { events.emplace_back(topic); }
     Result<std::string> resolve(std::string_view kind, const Ref& ref) override {
         if (kind == "toy" && ref.value.isObject() && ref.value.find("name") &&

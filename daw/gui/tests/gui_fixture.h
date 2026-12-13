@@ -114,7 +114,7 @@ enum class Attach : bool { No, Yes };
 
 struct TestEngine {
     std::unique_ptr<engine::EngineApp> app;
-    cmd::Registry registry;
+    cmd::Registry registry = engine::engineCommands();
     std::unique_ptr<cmd::Dispatcher> dispatcher;
 
     // Creates the engine from `options` and registers its commands, then
@@ -128,7 +128,6 @@ struct TestEngine {
         REQUIRE(a);
         app = std::move(*a);
         if (!pluginPath.empty()) installScanned(*app, pluginPath);
-        engine::registerEngineCommands(registry);
         if (extra) extra(registry);
         dispatcher = std::make_unique<cmd::Dispatcher>(registry, *app);
         if (attach == Attach::Yes) app->attachCommands(*dispatcher);

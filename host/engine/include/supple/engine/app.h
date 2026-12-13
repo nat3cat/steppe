@@ -1080,7 +1080,7 @@ class EngineApp : public cmd::Host {
     Status commitTransaction(std::uint64_t id) override;
     Status rollbackTransaction(std::uint64_t id) override;
     Result<std::function<Status()>> invocationSavepoint() override;
-    void log(const cmd::LogRecord& record) override;
+    void log(cmd::LogRecord record) override;
     void emit(std::string_view topic, json::Value payload) override;
     void commandFinished() override;
     bool actionTransactional(std::string_view command) const override;
@@ -1517,6 +1517,8 @@ void unpoolCopiedSource(model::Take& take, const model::Session& s, model::EditT
 // Registers the engine's command catalogue (session-model §7): project.*,
 // track.*, item.*, midi.*, fx.*, render.mix, history.*, session.describe, …
 void registerEngineCommands(cmd::Registry& registry);
+// Shared by project validation and the dispatcher. Copy to add GUI commands.
+const cmd::Registry& engineCommands();
 
 // Compact text description of the session for LLMs (session-model §4).
 std::string describeSession(const model::Session& s);

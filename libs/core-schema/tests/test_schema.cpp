@@ -216,6 +216,11 @@ TEST_CASE("schema error codes") {
     REQUIRE_FALSE(required);
     CHECK(required.error().code == "schema.invalid");
     CHECK(required.error().details.back().code == "schema.too_many_errors");
+    auto checkedJson = any().check([](const json::Value& v, CheckCtx& c) {
+        if (!v.isArray()) c.error("schema.check.array", "expected array", "pass an array");
+    });
+    CHECK(any().validate(false));
+    CHECK_FALSE(checkedJson.validate(false));
     auto check = number()
                      .check([](double numberValue, CheckCtx& c) {
                          if (numberValue > 0)

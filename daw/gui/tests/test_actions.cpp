@@ -30,7 +30,7 @@ namespace {
 struct Engine {
     std::filesystem::path dir;
     std::unique_ptr<engine::EngineApp> app;
-    cmd::Registry registry;
+    cmd::Registry registry = engine::engineCommands();
     std::unique_ptr<cmd::Dispatcher> dispatcher;
     Engine() {
         dir = std::filesystem::temp_directory_path() /
@@ -42,7 +42,6 @@ struct Engine {
         auto created = engine::EngineApp::create(options);
         REQUIRE(created);
         app = std::move(*created);
-        engine::registerEngineCommands(registry);
         dispatcher = std::make_unique<cmd::Dispatcher>(registry, *app);
         app->attachCommands(*dispatcher);
     }

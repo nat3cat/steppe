@@ -34,7 +34,7 @@ inline supple::model::Session recompiled(const supple::model::Session& session,
 // dispatcher sees them (registerEngineCommands). Usable wherever a
 // cmd::Registry is: `EngineRegistry registry; cmd::Dispatcher bus(registry, *app);`.
 struct EngineRegistry : supple::cmd::Registry {
-    EngineRegistry() { supple::engine::registerEngineCommands(*this); }
+    EngineRegistry() : Registry(supple::engine::engineCommands()) {}
 };
 
 // EngineApp::create with the same arguments, REQUIREd to succeed (the error,

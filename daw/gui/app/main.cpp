@@ -348,8 +348,7 @@ int frontendMain(int argc, char** argv) {
             return 1;
         }
     }
-    cmd::Registry registry;
-    engine::registerEngineCommands(registry);
+    auto registry = engine::engineCommands();
     gui::UiState uiState;
     gui::registerGuiCommands(registry, uiState);
     cmd::Dispatcher dispatcher(registry, **app);

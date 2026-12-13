@@ -56,7 +56,7 @@ class SandboxHost : public cmd::Host {
     Status commitTransaction(std::uint64_t) override;
     Status rollbackTransaction(std::uint64_t) override;
     Result<std::function<Status()>> invocationSavepoint() override;
-    void log(const cmd::LogRecord&) override;
+    void log(cmd::LogRecord) override;
     void emit(std::string_view topic, json::Value payload) override;
     void commandFinished() override;
     bool actionTransactional(std::string_view command) const override;

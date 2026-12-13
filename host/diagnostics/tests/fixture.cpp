@@ -412,7 +412,7 @@ int body(int argc, char** argv) {
             }
             supple::Status commitTransaction(std::uint64_t) override { return {}; }
             supple::Status rollbackTransaction(std::uint64_t) override { return {}; }
-            void log(const cmd::LogRecord&) override {}
+            void log(cmd::LogRecord) override {}
             void emit(std::string_view, supple::json::Value) override {}
         };
         const auto count = supple::schema::object<Count>("count")

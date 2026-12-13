@@ -35,7 +35,7 @@ struct Host : cmd::Host {
     Result<std::function<Status()>> invocationSavepoint() override {
         return std::function<Status()>([] { return okStatus(); });
     }
-    void log(const cmd::LogRecord&) override {}
+    void log(cmd::LogRecord) override {}
     void emit(std::string_view, json::Value) override {}
 };
 

@@ -592,21 +592,22 @@ Registry::Registry() {
             return ctx.service<JobManager>().list();
         },
         {"List jobs", json::Value::object(), json::Value::object(), "empty"});
-    auto& listExample = commands_.at({"registry.list", 1}).examples.front();
+    const auto builtin = [&](const char* name) -> CommandInfo& { return *commands_.at({name, 1}); };
+    auto& listExample = builtin("registry.list").examples.front();
     listExample.args["text"] = "registry.list";
     listExample.result["commands"] = json::Value::array();
     json::Value listed = json::Value::object();
-    const auto& self = commands_.at({"registry.list", 1});
+    const auto& self = builtin("registry.list");
     listed["name"] = self.name;
     listed["version"] = self.version;
     listed["kind"] = kindName(self.kind);
     listed["summary"] = self.summary;
     listed["exposure"] = exposureName(self.exposure);
     listExample.result["commands"].push_back(std::move(listed));
-    auto& describe = commands_.at({"registry.describe", 1}).examples.front();
+    auto& describe = builtin("registry.describe").examples.front();
     describe.args["command"] = "registry.list";
-    describe.result = commandJson(commands_.at({"registry.list", 1}));
-    auto& groupsExample = commands_.at({"registry.groups", 1}).examples.front();
+    describe.result = commandJson(builtin("registry.list"));
+    auto& groupsExample = builtin("registry.groups").examples.front();
     groupsExample.args["group"] = "registry";
     groupsExample.result["groups"] = json::Value::array();
     json::Value oneGroup = json::Value::object();
@@ -614,12 +615,12 @@ Registry::Registry() {
     oneGroup["count"] = 3;
     oneGroup["summary"] = groups_.at("registry");
     groupsExample.result["groups"].push_back(std::move(oneGroup));
-    auto& batchExample = commands_.at({"batch", 1}).examples.front();
+    auto& batchExample = builtin("batch").examples.front();
     batchExample.args["steps"] = json::Value::array();
     batchExample.result["label"] = "";
     batchExample.result["results"] = json::Value::array();
     for (auto name : {"job.status", "job.get", "job.wait", "job.cancel"}) {
-        auto& ex = commands_.at({name, 1}).examples.front();
+        auto& ex = builtin(name).examples.front();
         ex.args["job"] = "jb_1";
         ex.result["job"] = "jb_1";
         ex.result["status"] = name == std::string_view("job.cancel") ? "cancelled" : "running";
@@ -629,15 +630,15 @@ Registry::Registry() {
         if (name == std::string_view("job.wait")) ex.args["timeout_s"] = 0;
     }
     // job.wait says what a large timeout_s does (the arg is clamped, not rejected).
-    commands_.at({"job.wait", 1}).description =
+    builtin("job.wait").description =
         "Wait for a job. Blocks for up to timeout_s seconds (default 30) until the job finishes; "
         "a larger timeout_s is accepted and clamped to 30, and the result then carries "
         "\"timeout_clamped_s\": 30. Otherwise the result is what job.status returns.";
-    commands_.at({"job.list", 1}).examples.front().result["jobs"] = json::Value::array();
+    builtin("job.list").examples.front().result["jobs"] = json::Value::array();
 }
 std::vector<std::string_view> Registry::namesById() const {
     std::vector<std::string_view> names(nextId_);
-    for (const auto& [key, info] : commands_) names[info.id] = info.name;
+    for (const auto& [key, info] : commands_) names[info->id] = info->name;
     return names;
 }
 void Registry::addInfo(CommandInfo info) {
@@ -647,26 +648,27 @@ void Registry::addInfo(CommandInfo info) {
     auto key = std::pair{info.name, info.version};
     assert(!commands_.contains(key));
     info.id = nextId_++;
-    commands_.emplace(std::move(key), std::move(info));
+    commands_.emplace(std::move(key), std::make_shared<CommandInfo>(std::move(info)));
 }
 const CommandInfo* Registry::find(std::string_view name, int version) const {
     if (version) {
         auto it = commands_.find({std::string(name), version});
-        return it == commands_.end() ? nullptr : &it->second;
+        return it == commands_.end() ? nullptr : it->second.get();
     }
     const CommandInfo* found = nullptr;
     auto it = commands_.lower_bound({std::string(name), 0});
     while (it != commands_.end() && it->first.first == name) {
-        found = &it->second;
+        found = it->second.get();
         ++it;
     }
     return found;
 }
 std::vector<const CommandInfo*> Registry::all() const {
     std::vector<const CommandInfo*> out;
+    out.reserve(commands_.size());
     for (const auto& [key, value] : commands_) {
         (void)key;
-        out.push_back(&value);
+        out.push_back(value.get());
     }
     return out;
 }
@@ -775,7 +777,7 @@ std::vector<Registry::GroupInfo> Registry::groupInfos() const {
     std::map<std::string, std::size_t> counts;
     std::string last;
     for (const auto& [key, info] : commands_) {
-        if (info.exposure == Exposure::Internal || key.first == last) continue;
+        if (info->exposure == Exposure::Internal || key.first == last) continue;
         last = key.first;  // a command with several versions counts once
         ++counts[groupOf(key.first)];
     }
@@ -984,7 +986,7 @@ Result<json::Value> Dispatcher::dispatch(const Invocation& invocation) {
             static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
                                            std::chrono::steady_clock::now() - start)
                                            .count());
-        host_.log(log);
+        host_.log(std::move(log));
     };
     auto finish = [&](Result<json::Value> result) {
         record(result);

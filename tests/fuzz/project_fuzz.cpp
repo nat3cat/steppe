@@ -12,18 +12,9 @@ namespace {
 
 namespace model = supple::model;
 
-const supple::cmd::Registry& commands() {
-    static const supple::cmd::Registry* registry = [] {
-        auto* r = new supple::cmd::Registry;
-        supple::engine::registerEngineCommands(*r);
-        return r;
-    }();
-    return *registry;
-}
-
 // The rule project.open applies to every saved step (ADR-0076).
 supple::Status replayable(const model::Invocation& step) {
-    return supple::engine::EngineApp::replayableFromFile(commands(), step);
+    return supple::engine::EngineApp::replayableFromFile(supple::engine::engineCommands(), step);
 }
 
 void checkHead(const model::VersionStore& store) {
@@ -67,7 +58,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         return model::Replayed{std::move(*session), {}, {}};
     };
     const auto schemas = [](std::string_view command) -> const supple::json::Value* {
-        const auto* info = commands().find(command);
+        const auto* info = supple::engine::engineCommands().find(command);
         return info ? &info->argsSchema : nullptr;
     };
     int merges = 0;

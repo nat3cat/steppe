@@ -24,9 +24,7 @@ Status buildSession(EngineApp& app, json::Value recipe, int tracks) {
         recipe["tempo"] != json::Value(120))
         return Error("bench.recipe", "expected a capacity-session/1.0 recipe and positive N", "",
                      "use host/engine/bench/session.json");
-    cmd::Registry registry;
-    registerEngineCommands(registry);
-    cmd::Dispatcher bus(registry, app);
+    cmd::Dispatcher bus(engineCommands(), app);
     auto run = [&](std::string name, json::Value args) {
         return bus.execute({std::move(name),
                             std::move(args),
@@ -82,9 +80,7 @@ Status buildEffectSession(EngineApp& app, const std::string& plugin,
         return Error("bench.input", "expected four seconds of stereo audio at 48 kHz",
                      input.string(),
                      "generate the original fixture with tools/reaper-check/check.py::test_signal");
-    cmd::Registry registry;
-    registerEngineCommands(registry);
-    cmd::Dispatcher bus(registry, app);
+    cmd::Dispatcher bus(engineCommands(), app);
     auto run = [&](std::string name, json::Value args) {
         return bus.execute({std::move(name),
                             std::move(args),
@@ -121,9 +117,7 @@ Status buildEffectSession(EngineApp& app, const std::string& plugin,
 }
 
 Status isolateAll(EngineApp& app, const std::string& isolation) {
-    cmd::Registry registry;
-    registerEngineCommands(registry);
-    cmd::Dispatcher bus(registry, app);
+    cmd::Dispatcher bus(engineCommands(), app);
     std::vector<model::Id> ids;
     for (const auto& entry : app.head().fx) ids.push_back(entry.id);
     for (const model::Id id : ids) {

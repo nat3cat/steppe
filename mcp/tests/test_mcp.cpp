@@ -76,15 +76,15 @@ struct Host : cmd::Host {
             return okStatus();
         });
     }
-    void log(const cmd::LogRecord&) override {}
+    void log(cmd::LogRecord) override {}
     void emit(std::string_view, json::Value) override {}
 };
 struct RecordingHost : Host {
     std::mutex logMutex;
     std::vector<cmd::LogRecord> records;
-    void log(const cmd::LogRecord& record) override {
+    void log(cmd::LogRecord record) override {
         std::lock_guard lock(logMutex);
-        records.push_back(record);
+        records.push_back(std::move(record));
     }
     std::vector<cmd::LogRecord> takeLog() {
         std::lock_guard lock(logMutex);
@@ -643,7 +643,7 @@ TEST_CASE("restarted catalogues refresh query admission and notify the MCP clien
 TEST_CASE("an edit whose reply is lost is not resent after catalogue refresh") {
     struct StopAfterEdit : Host {
         std::function<void()> afterEdit;
-        void log(const cmd::LogRecord& record) override {
+        void log(cmd::LogRecord record) override {
             if (record.command == "counter.add" && record.ok && afterEdit) {
                 auto stop = std::move(afterEdit);
                 stop();  // after commit, before RPC can enqueue the reply

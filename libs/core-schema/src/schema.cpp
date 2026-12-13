@@ -126,13 +126,15 @@ Schema<std::string> string() {
             },
             [](const std::string& v) { return json::Value(v); }, typeExport("string")};
 }
-Schema<json::Value> any() {
-    return {"value",
-            [](const json::Value& v, json::Value& out, DecodeCtx&, const std::string&) {
-                out = v;
-                return true;
-            },
-            [](const json::Value& v) { return v; }, json::Value::object()};
+const Schema<json::Value>& any() {
+    static const Schema<json::Value> schema{
+        "value",
+        [](const json::Value& v, json::Value& out, DecodeCtx&, const std::string&) {
+            out = v;
+            return true;
+        },
+        [](const json::Value& v) { return v; }, json::Value::object()};
+    return schema;
 }
 Schema<double> number() {
     return {"number",

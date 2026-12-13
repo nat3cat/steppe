@@ -86,8 +86,7 @@ namespace {
 using namespace supple;
 
 TEST_CASE("the app's command groups, the engine's and its own, each have a line") {
-    cmd::Registry registry;
-    engine::registerEngineCommands(registry);
+    auto registry = engine::engineCommands();
     gui::UiState ui;
     gui::registerGuiCommands(registry, ui);
     std::set<std::string> prefixes;
@@ -583,8 +582,7 @@ TEST_CASE("app actions: the context reads the playhead without servicing the eng
     auto created = engine::EngineApp::create(options);
     REQUIRE(created);
     auto& app = **created;
-    cmd::Registry registry;
-    engine::registerEngineCommands(registry);
+    auto registry = engine::engineCommands();
     gui::UiState ui;
     gui::registerGuiCommands(registry, ui);
     cmd::Dispatcher dispatcher(registry, app);
@@ -6483,8 +6481,7 @@ TEST_CASE("the FX window's lane lookup finds an envelope added by the parameter'
     auto created = engine::EngineApp::create(options);
     REQUIRE(created);
     auto& app = **created;
-    cmd::Registry registry;
-    engine::registerEngineCommands(registry);
+    auto registry = engine::engineCommands();
     cmd::Dispatcher dispatcher(registry, app);
     const cmd::Origin origin{cmd::Origin::Type::Ui, "test", {}};
     auto exec = [&](const char* command, json::Value args) {

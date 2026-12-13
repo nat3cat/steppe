@@ -126,7 +126,7 @@ struct ToyHost : cmd::Host {
                 return okStatus();
             });
     }
-    void log(const cmd::LogRecord& record) override { records.push_back(record); }
+    void log(cmd::LogRecord record) override { records.push_back(std::move(record)); }
     void emit(std::string_view topic, json::Value payload) override {
         events.emplace_back(std::string(topic), std::move(payload));
         if (runtime) runtime->event(topic, events.back().second);

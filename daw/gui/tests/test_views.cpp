@@ -78,7 +78,7 @@ Gl& gl() {
 struct Session {
     std::filesystem::path dir;
     std::unique_ptr<engine::EngineApp> app;
-    cmd::Registry registry;
+    cmd::Registry registry = engine::engineCommands();
     std::unique_ptr<cmd::Dispatcher> dispatcher;
     std::unique_ptr<peaks::PeakService> peaks;
     std::vector<std::function<void()>> posted;
@@ -96,7 +96,6 @@ struct Session {
         auto a = engine::EngineApp::create(options);
         if (!a) return false;
         app = std::move(*a);
-        engine::registerEngineCommands(registry);
         dispatcher = std::make_unique<cmd::Dispatcher>(registry, *app);
         app->attachCommands(*dispatcher);
         gui::test::linkGeneratedMedia(app->mediaDir());

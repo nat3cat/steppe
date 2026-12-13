@@ -59,19 +59,6 @@ namespace supple::engine {
 namespace fs = std::filesystem;
 using model::Id;
 
-namespace {
-// The engine's own commands, for checking a file's logged steps before any
-// dispatcher exists (open() may run without one).
-const cmd::Registry& engineCommands() {
-    static const cmd::Registry* registry = [] {
-        auto* r = new cmd::Registry;  // never destroyed: a static's exit order is unknown
-        registerEngineCommands(*r);
-        return r;
-    }();
-    return *registry;
-}
-}  // namespace
-
 // Every project file the engine reads (opened, autosaves listed or
 // recovered) checks its saved steps with the same rule (ADR-0076).
 Status replayableStep(const model::Invocation& step) {
@@ -435,22 +422,23 @@ Result<std::function<Status()>> EngineApp::invocationSavepoint() {
     if (!txn_) return std::function<Status()>{};
     auto scriptEvents = scripts_ ? scripts_->eventSavepoint() : std::function<void()>{};
     return std::function<Status()>([this, saved = *txn_, count = record_.invocations.size(),
-                                    writing = autoWrite_, events = events_, mark = pendingCommit_,
+                                    writing = autoWrite_, eventCount = events_.size(),
+                                    mark = pendingCommit_,
                                     scriptEvents = std::move(scriptEvents)]() mutable {
         *txn_ = std::move(saved);
-        // Invocations only append. Do not duplicate every preceding step's JSON.
+        // Invocations and events append. Keep all earlier JSON in place.
         record_.invocations.resize(count);
         pendingCommit_ = mark;  // a launch.commit undone with its step
         autoWrite_ = std::move(writing);
-        events_ = std::move(events);
+        if (events_.size() > eventCount) events_.resize(eventCount);
         if (scriptEvents) scriptEvents();
         return okStatus();
     });
 }
 
-void EngineApp::log(const cmd::LogRecord& record) {
+void EngineApp::log(cmd::LogRecord record) {
     if (record.command == "log.list") return;  // reading the log is not news
-    records_.push_back(record);
+    records_.push_back(std::move(record));
     while (records_.size() > kMaxRecords) records_.pop_front();
 }
 

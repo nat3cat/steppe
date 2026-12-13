@@ -2711,8 +2711,7 @@ TEST_CASE("the plugin browser names the plugin's file and marks a shadowed copy"
     options.identity = host::HostIdentity{gui::test::name(), "Supple Audio", "", "0"};
     auto app = engine::EngineApp::create(options);
     REQUIRE(app);
-    cmd::Registry registry;
-    engine::registerEngineCommands(registry);
+    auto registry = engine::engineCommands();
     cmd::Dispatcher bus(registry, **app);
     (*app)->attachCommands(bus);
     gui::PluginBrowser browser(**app, bus, *f.root,

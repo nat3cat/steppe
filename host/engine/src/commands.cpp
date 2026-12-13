@@ -197,6 +197,16 @@ void registerEngineCommands(cmd::Registry& registry) {
     registerLaunchCommands(registry);
 }
 
+const cmd::Registry& engineCommands() {
+    // Engine handlers take all session state from their dispatch context.
+    static const cmd::Registry registry = [] {
+        cmd::Registry r;
+        registerEngineCommands(r);
+        return r;
+    }();
+    return registry;
+}
+
 // --- describe ----------------------------------------------------------------------------------
 
 std::string describeSession(const model::Session& s) {
