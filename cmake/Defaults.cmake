@@ -17,14 +17,17 @@ if(SUPPLE_PLATFORM_LINUX AND NOT CMAKE_CROSSCOMPILING AND NOT DEFINED CMAKE_LINK
   endif()
 endif()
 
-# Precompile heavily reused headers privately. A compiler cache already skips
-# parsing on hits and may reject PCH compiles without unsafe cache settings.
+# Most compiler caches skip parsing on hits. ccache cannot cache our
+# clang-cl /clang: options, so use precompiled headers on those targets.
 function(supple_precompile target)
-  if(NOT CMAKE_CXX_COMPILER_LAUNCHER)
-    foreach(header IN LISTS ARGN)
-      target_precompile_headers(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:<${header}$<ANGLE-R>>")
-    endforeach()
+  if(MSVC AND CMAKE_CXX_COMPILER_LAUNCHER STREQUAL "ccache")
+    set_property(TARGET ${target} PROPERTY CXX_COMPILER_LAUNCHER "")
+  elseif(CMAKE_CXX_COMPILER_LAUNCHER)
+    return()
   endif()
+  foreach(header IN LISTS ARGN)
+    target_precompile_headers(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:<${header}$<ANGLE-R>>")
+  endforeach()
 endfunction()
 
 # Keep long DSP loops usable in ordinary Debug sessions. Symbols and
