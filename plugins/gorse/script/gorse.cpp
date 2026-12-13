@@ -846,72 +846,10 @@ struct Gorse : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void panel(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, Theme::surface, kGroundBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 10);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-        g.strokeStyle(Theme::lineLit);
-        g.globalAlpha(0.5);
-        g.beginPath();
-        g.moveTo(x + 10, y + 0.5);
-        g.lineTo(x + w - 10, y + 0.5);
-        g.stroke();
-        g.globalAlpha(1.0);
-    }
-
-    void well(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, kGraphTop, kGraphBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 6);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-    }
-
-    void heading(Canvas& g, const char* text, double x, double y) {
-        g.fillStyle(Theme::text);
-        g.serifFont(14);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void aside(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.serifItalicFont(10.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void label(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
     void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
               int colour, bool hot) {
-        g.fillStyle(lit ? colour : (hot ? 0x3A2F27 : Theme::raised));
-        g.beginPath();
-        g.roundRect(x, y, w, h, h * 0.5);
-        g.fill();
-        if (!lit) {
-            g.strokeStyle(Theme::line);
-            g.lineWidth(1);
-            g.stroke();
-        }
-        g.fillStyle(lit ? kInk : Theme::textMuted);
-        g.boldFont(9.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
+                     lit ? kInk : Theme::textMuted, 9.5);
         g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
     }
 
@@ -921,15 +859,11 @@ struct Gorse : Effect {
               bool hot, const char* name) {
         const double start = 0.75 * pi, sweep = 1.5 * pi;
         g.lineCap(LineCap::Round);
-        g.strokeStyle(kInk);
-        g.lineWidth(r > 34 ? 6 : 5);
-        g.beginPath();
-        g.arc(x, y, r, start, start + sweep);
-        g.stroke();
+        g.setStroke(kInk, r > 34 ? 6 : 5);
+        g.strokeArc(x, y, r, start, start + sweep);
         const double at = start + sweep * clamp(norm, 0.0, 1.0);
         const double from = bipolar ? start + 0.5 * sweep : start;
-        g.strokeStyle(colour);
-        g.lineWidth(r > 34 ? 4.5 : 3.5);
+        g.setStroke(colour, r > 34 ? 4.5 : 3.5);
         g.beginPath();
         if (abs(at - from) > 0.001) {
             if (at >= from)
@@ -939,27 +873,20 @@ struct Gorse : Effect {
             g.stroke();
         }
         g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
-        g.beginPath();
-        g.circle(x, y, r - 7);
-        g.fill();
-        g.strokeStyle(Theme::text);
-        g.lineWidth(2);
-        g.beginPath();
-        g.moveTo(x + cos(at) * (r - 16), y + sin(at) * (r - 16));
-        g.lineTo(x + cos(at) * (r - 9), y + sin(at) * (r - 9));
-        g.stroke();
+        g.fillCircle(x, y, r - 7);
+        g.setStroke(Theme::text, 2);
+        g.strokeLine(x + cos(at) * (r - 16), y + sin(at) * (r - 16), x + cos(at) * (r - 9),
+                     y + sin(at) * (r - 9));
         g.fillStyle(Theme::textFaint);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(name, x, y - r - 12);
     }
 
     void valueStyle(Canvas& g, double size) {
         g.fillStyle(Theme::text);
         g.monoFont(size);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
     }
 
     // A signed level, where the fill style and alignment are set; one that
@@ -992,22 +919,15 @@ struct Gorse : Effect {
             const double u = 0.12 + k * 0.13;
             const double bx = x - 9 + 16 * u, by = y + 14 - 27 * u;
             const double side = imod(k, 2) == 0 ? -1.0 : 1.0;
-            g.beginPath();
-            g.moveTo(bx, by);
-            g.lineTo(bx + side * 5.5, by - 2.5 + side * 1.5);
-            g.stroke();
+            g.strokeLine(bx, by, bx + side * 5.5, by - 2.5 + side * 1.5);
         }
         Array<double, 5> fx = {-4.0, 3.5, -1.0, 7.0, 1.5};
         Array<double, 5> fy = {4.5, 0.0, -6.0, -8.5, -13.0};
         for (int k = 0; k < 5; ++k) {
             g.fillStyle(kGorse);
-            g.beginPath();
-            g.ellipse(x + fx[k], y + fy[k], 3.0, 2.3);
-            g.fill();
+            g.fillEllipse(x + fx[k], y + fy[k], 3.0, 2.3);
             g.fillStyle(0xF6D98A);
-            g.beginPath();
-            g.circle(x + fx[k] - 0.8, y + fy[k] - 0.6, 1.0);
-            g.fill();
+            g.fillCircle(x + fx[k] - 0.8, y + fy[k] - 0.6, 1.0);
         }
     }
 
@@ -1015,30 +935,15 @@ struct Gorse : Effect {
 
     void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
                    const char* name) {
-        label(g, name, x - 8, y + 4, TextAlign::Right);
-        for (int c = 0; c < 2; ++c) {
-            const double db = c == 0 ? left : right;
-            const double my = y + c * 6;
-            g.fillStyle(kInk);
-            g.beginPath();
-            g.roundRect(x, my, w, 4, 2);
-            g.fill();
-            const double t = clamp((db + 60.0) / 60.0, 0.0, 1.0);
-            if (t > 0.0) {
-                g.linearGradient(x, 0, x + w, 0, kMeterLow, db > -0.1 ? Theme::alert : kMeterHigh);
-                g.beginPath();
-                g.roundRect(x, my, w * t, 4, 2);
-                g.fill();
-            }
-        }
+        g.label(name, x - 8, y + 4, TextAlign::Right);
+        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
     }
 
     void drawHeader(Canvas& g) {
         drawMark(g, 31, 30);
         g.fillStyle(Theme::text);
         g.serifFont(23);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         g.fillText("Gorse", 52, 37);
         const double tw = g.measureText("Gorse");
         g.fillStyle(Theme::textMuted);
@@ -1151,15 +1056,14 @@ struct Gorse : Effect {
     }
 
     void drawHitView(Canvas& g) {
-        panel(g, vx, vy, vw, vh);
+        g.shadedPanel(vx, vy, vw, vh, kGroundBottom);
         const bool model = hitsShown.get() == 0;
         if (model) refreshModel();
-        heading(g, "The hit", vx + 16, vy + 20);
-        aside(g,
-              model ? "a model hit, until hits play"
-                    : "the last hits, laid over each other at their onsets",
-              vx + vw - 16, vy + 20, TextAlign::Right);
-        well(g, px, py, pw, ph);
+        g.heading("The hit", vx + 16, vy + 20, 14);
+        g.aside(model ? "a model hit, until hits play"
+                      : "the last hits, laid over each other at their onsets",
+                vx + vw - 16, vy + 20, TextAlign::Right, 10.5);
+        g.shadedWell(px, py, pw, ph, kGraphTop, kGraphBottom);
         const double lx = lengthX();
         const bool live = dragging == 0 && p0over(hoverX, hoverY, px, py, pw, ph);
         const bool hotLength = dragging == 2 || (live && abs(hoverX - lx) < 7);
@@ -1181,21 +1085,14 @@ struct Gorse : Effect {
         for (int k = 0; k < 5; ++k) {
             const double db = 12.0 - 12.0 * k;
             const double y = hitY(db);
-            g.strokeStyle(db == 0.0 ? 0x4C3F34 : kGrid);
-            g.lineWidth(1);
-            g.beginPath();
-            g.moveTo(px, y + 0.5);
-            g.lineTo(px + pw, y + 0.5);
-            g.stroke();
+            g.setStroke(db == 0.0 ? 0x4C3F34 : kGrid, 1);
+            g.strokeLine(px, y + 0.5, px + pw, y + 0.5);
         }
         Array<double, 9> marks = {0.0, 1.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0};
         for (int k = 0; k < 9; ++k) {
             const double x = hitX(binAt(marks[k]));
             g.strokeStyle(k == 0 ? 0x4C3F34 : kGrid);
-            g.beginPath();
-            g.moveTo(x + 0.5, py);
-            g.lineTo(x + 0.5, py + ph);
-            g.stroke();
+            g.strokeLine(x + 0.5, py, x + 0.5, py + ph);
         }
         // How far the hits reach before the next one comes.
         int n = kBins;
@@ -1266,24 +1163,19 @@ struct Gorse : Effect {
             const double x = hitX(n - 1);
             g.fillStyle(Theme::textFaint);
             for (double y = py + 4; y < py + ph - 4; y += 6) g.fillRect(x, y, 1, 2);
-            aside(g, "the next hit", x - 6, py + 34, TextAlign::Right);
+            g.aside("the next hit", x - 6, py + 34, TextAlign::Right, 10.5);
         }
         // Length's handle.
         g.strokeStyle(Theme::accent2);
         g.globalAlpha(hotLength ? 1.0 : 0.7);
         g.lineWidth(hotLength ? 2.0 : 1.2);
-        g.beginPath();
-        g.moveTo(lx + 0.5, py + 22);
-        g.lineTo(lx + 0.5, py + ph);
-        g.stroke();
+        g.strokeLine(lx + 0.5, py + 22, lx + 0.5, py + ph);
         g.globalAlpha(1.0);
         g.restore();
         // The handle's tab, and each part's change.
         g.fillStyle(kInk);
         g.globalAlpha(0.9);
-        g.beginPath();
-        g.roundRect(lx - 34, py + 4, 68, 16, 4);
-        g.fill();
+        g.fillRoundRect(lx - 34, py + 4, 68, 16, 4);
         g.globalAlpha(1.0);
         g.strokeStyle(Theme::accent2);
         g.globalAlpha(0.6);
@@ -1292,8 +1184,7 @@ struct Gorse : Effect {
         g.globalAlpha(1.0);
         g.fillStyle(Theme::accent2);
         g.monoFont(9);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         fillTime(g, length, lx, py + 12.5);
         const double onset = model ? modelOnset : onsetShown.get();
         const double tail = model ? modelTail : tailShown.get();
@@ -1322,22 +1213,22 @@ struct Gorse : Effect {
         g.globalAlpha(0.5);
         g.fillRect(px + 2, lgY - 0.5, 12, 1);
         g.globalAlpha(1.0);
-        label(g, "IN", px + 19, lgY, TextAlign::Left);
+        g.label("IN", px + 19, lgY, TextAlign::Left);
         g.fillStyle(kCurve);
         g.fillRect(px + 42, lgY - 1, 12, 2);
-        label(g, "OUT", px + 59, lgY, TextAlign::Left);
+        g.label("OUT", px + 59, lgY, TextAlign::Left);
         g.fillStyle(kGorse);
         g.globalAlpha(0.6);
         g.fillRect(px + 88, lgY - 3, 10, 6);
         g.globalAlpha(1.0);
-        label(g, "ATTACK", px + 103, lgY, TextAlign::Left);
+        g.label("ATTACK", px + 103, lgY, TextAlign::Left);
         g.fillStyle(kMoss);
         g.globalAlpha(0.6);
         g.fillRect(px + 148, lgY - 3, 10, 6);
         g.globalAlpha(1.0);
-        label(g, "SUSTAIN", px + 163, lgY, TextAlign::Left);
-        aside(g, "drag a part up or down; drag the line for Length", px + pw, lgY,
-              TextAlign::Right);
+        g.label("SUSTAIN", px + 163, lgY, TextAlign::Left);
+        g.aside("drag a part up or down; drag the line for Length", px + pw, lgY, TextAlign::Right,
+                10.5);
     }
 
     // A part's name and its change, at the plot's top right.
@@ -1345,18 +1236,13 @@ struct Gorse : Effect {
         const double right = px + pw - 10;
         g.fillStyle(kInk);
         g.globalAlpha(0.75);
-        g.beginPath();
-        g.roundRect(right - 104, y - 8, 108, 16, 8);
-        g.fill();
+        g.fillRoundRect(right - 104, y - 8, 108, 16, 8);
         g.globalAlpha(1.0);
         g.fillStyle(colour);
         g.globalAlpha(hot ? 1.0 : 0.85);
-        g.beginPath();
-        g.circle(right - 95, y, 3);
-        g.fill();
+        g.fillCircle(right - 95, y, 3);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         g.fillText(name, right - 86, y + 0.5);
         g.monoFont(9.5);
         g.textAlign(TextAlign::Right);
@@ -1384,9 +1270,9 @@ struct Gorse : Effect {
     double knobR(int k) const { return k < 2 ? 44 : (k < 4 ? 30 : 32); }
 
     void drawShape(Canvas& g) {
-        panel(g, sx, vy, sw, vh);
-        heading(g, "Shape", sx + 16, vy + 20);
-        aside(g, "the same at any level", sx + sw - 16, vy + 20, TextAlign::Right);
+        g.shadedPanel(sx, vy, sw, vh, kGroundBottom);
+        g.heading("Shape", sx + 16, vy + 20, 14);
+        g.aside("the same at any level", sx + sw - 16, vy + 20, TextAlign::Right, 10.5);
         dial(g, knobX(0), knobY(0), knobR(0), attack.normalized(), kGorse, true, hotKnob == 0,
              "ATTACK");
         dial(g, knobX(1), knobY(1), knobR(1), sustain.normalized(), kMoss, true, hotKnob == 1,
@@ -1402,7 +1288,7 @@ struct Gorse : Effect {
         fillTime(g, length, knobX(2), knobY(2) + 44);
         g.fillText(format("%.0f%%", sensitivity * 100.0), knobX(3), knobY(3) + 44);
         // Focus: what the detector hears.
-        label(g, "FOCUS", sx + 18, focusY + 11, TextAlign::Left);
+        g.label("FOCUS", sx + 18, focusY + 11, TextAlign::Left);
         const int f = focus.index();
         for (int k = 0; k < 4; ++k) {
             const double x = sx + 70 + k * 68;
@@ -1414,12 +1300,12 @@ struct Gorse : Effect {
                             : f == 1 ? "it hears below 150 Hz: the kick, the bass"
                             : f == 2 ? "it hears 250 Hz to 4 kHz: the snare, the voice"
                                      : "it hears above 5 kHz: the hats, the picking";
-        aside(g, hears, sx + 70, focusY + 38, TextAlign::Left);
+        g.aside(hears, sx + 70, focusY + 38, TextAlign::Left, 10.5);
     }
 
     void drawOutput(Canvas& g) {
-        panel(g, ox, hy, ow, hh);
-        heading(g, "Output", ox + 16, hy + 20);
+        g.shadedPanel(ox, hy, ow, hh, kGroundBottom);
+        g.heading("Output", ox + 16, hy + 20, 14);
         dial(g, knobX(4), knobY(4), knobR(4), mix.normalized(), Theme::text, false, hotKnob == 4,
              "MIX");
         dial(g, knobX(5), knobY(5), knobR(5), output.normalized(), Theme::text, true, hotKnob == 5,
@@ -1431,25 +1317,17 @@ struct Gorse : Effect {
         const bool on = clip.on();
         const double cx = clipX, top = hy + 66, side = 68;
         const bool hot = dragging == 0 && p0over(hoverX, hoverY, cx - 38, top - 4, 76, 112);
-        label(g, "CLIP", cx, top - 12, TextAlign::Center);
-        well(g, cx - side * 0.5, top, side, side);
+        g.label("CLIP", cx, top - 12, TextAlign::Center);
+        g.shadedWell(cx - side * 0.5, top, side, side, kGraphTop, kGraphBottom);
         const double x0 = cx - side * 0.5 + 6, y0 = top + side - 6, span = side - 12;
-        g.strokeStyle(kGrid);
-        g.lineWidth(1);
-        g.beginPath();
-        g.moveTo(x0, y0);
-        g.lineTo(x0 + span, y0 - span);
-        g.stroke();
+        g.setStroke(kGrid, 1);
+        g.strokeLine(x0, y0, x0 + span, y0 - span);
         // Full scale, where the curve flattens.
         g.strokeStyle(Theme::alert);
         g.globalAlpha(0.35);
-        g.beginPath();
-        g.moveTo(x0, y0 - span / 1.6);
-        g.lineTo(x0 + span, y0 - span / 1.6);
-        g.stroke();
+        g.strokeLine(x0, y0 - span / 1.6, x0 + span, y0 - span / 1.6);
         g.globalAlpha(1.0);
-        g.strokeStyle(on ? Theme::accent : Theme::textFaint);
-        g.lineWidth(1.6);
+        g.setStroke(on ? Theme::accent : Theme::textFaint, 1.6);
         g.lineJoin(LineJoin::Round);
         g.beginPath();
         for (int k = 0; k <= 40; ++k) {
@@ -1463,10 +1341,9 @@ struct Gorse : Effect {
         }
         g.stroke();
         pill(g, cx - 30, top + side + 12, 60, 22, on ? "ON" : "OFF", on, Theme::accent, hot);
-        aside(g,
-              on ? "last of all: nothing under -6 dBFS changes, nothing passes 0 dBFS"
-                 : "off: the peaks the shaping raises pass as they are",
-              ox + 16, hy + hh - 22, TextAlign::Left);
+        g.aside(on ? "last of all: nothing under -6 dBFS changes, nothing passes 0 dBFS"
+                   : "off: the peaks the shaping raises pass as they are",
+                ox + 16, hy + hh - 22, TextAlign::Left, 10.5);
     }
 
     // --- the history ----------------------------------------------------------------------
@@ -1529,12 +1406,12 @@ struct Gorse : Effect {
     }
 
     void drawHistory(Canvas& g) {
-        panel(g, hx, hy, hwid, hh);
-        heading(g, "History", hx + 16, hy + 18);
-        aside(g, "four seconds, each dot a hit it found", hx + hwid - 16, hy + 18,
-              TextAlign::Right);
-        well(g, gx, gy, gw, gh);
-        well(g, gx, ly, gw, lh);
+        g.shadedPanel(hx, hy, hwid, hh, kGroundBottom);
+        g.heading("History", hx + 16, hy + 18, 14);
+        g.aside("four seconds, each dot a hit it found", hx + hwid - 16, hy + 18, TextAlign::Right,
+                10.5);
+        g.shadedWell(gx, gy, gw, gh, kGraphTop, kGraphBottom);
+        g.shadedWell(gx, ly, gw, lh, kGraphTop, kGraphBottom);
         const int head = hHead.get();
         const int count = min(hFilled.get(), kShown);
         const double step = gw / (kShown - 1.0);
@@ -1544,12 +1421,8 @@ struct Gorse : Effect {
             const double db = 6.0 - 6.0 * k;
             if (db >= kTop || db <= kFloor) continue;
             const double y = levelY(db);
-            g.strokeStyle(db == 0.0 ? 0x4C3F34 : (imod(k, 2) == 0 ? kGridLit : kGrid));
-            g.lineWidth(1);
-            g.beginPath();
-            g.moveTo(gx, y + 0.5);
-            g.lineTo(gx + gw, y + 0.5);
-            g.stroke();
+            g.setStroke(db == 0.0 ? 0x4C3F34 : (imod(k, 2) == 0 ? kGridLit : kGrid), 1);
+            g.strokeLine(gx, y + 0.5, gx + gw, y + 0.5);
         }
         for (int j = 0; j < count; ++j) {
             const double beat = hBeat[wrap(head - 1 - j, kCols)];
@@ -1558,10 +1431,7 @@ struct Gorse : Effect {
             g.strokeStyle(beat > 1.5 ? 0x4C3F34 : kGridLit);
             g.globalAlpha(beat > 1.5 ? 0.9 : 0.5);
             g.lineWidth(1);
-            g.beginPath();
-            g.moveTo(x, gy);
-            g.lineTo(x, gy + gh);
-            g.stroke();
+            g.strokeLine(x, gy, x, gy + gh);
             g.globalAlpha(1.0);
         }
         if (count > 1) {
@@ -1589,15 +1459,12 @@ struct Gorse : Effect {
             g.fillStyle(kGorse);
             for (int j = 0; j < count; ++j) {
                 if (hHit[wrap(head - 1 - j, kCols)] < 0.5) continue;
-                g.beginPath();
-                g.circle(gx + gw - j * step, gy + 8, 2.4);
-                g.fill();
+                g.fillCircle(gx + gw - j * step, gy + 8, 2.4);
             }
         }
         g.restore();
         g.monoFont(8.5);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         g.fillStyle(Theme::textFaint);
         for (int k = 0; k < 4; ++k) {
             const double db = -12.0 * k;
@@ -1608,12 +1475,8 @@ struct Gorse : Effect {
         g.clip(gx, ly, gw, lh);
         for (int k = -1; k <= 1; ++k) {
             const double y = laneY(6.0 * k);
-            g.strokeStyle(k == 0 ? 0x4C3F34 : kGrid);
-            g.lineWidth(1);
-            g.beginPath();
-            g.moveTo(gx, y + 0.5);
-            g.lineTo(gx + gw, y + 0.5);
-            g.stroke();
+            g.setStroke(k == 0 ? 0x4C3F34 : kGrid, 1);
+            g.strokeLine(gx, y + 0.5, gx + gw, y + 0.5);
         }
         if (count > 1) {
             lanePart(g, head, count, step, true);
@@ -1626,7 +1489,7 @@ struct Gorse : Effect {
         g.fillText("+6", gx + gw + 6, laneY(6.0));
         g.fillText("0", gx + gw + 6, laneY(0.0));
         g.fillText("-6", gx + gw + 6, laneY(-6.0));
-        label(g, "GAIN", gx + 8, ly + 10, TextAlign::Left);
+        g.label("GAIN", gx + 8, ly + 10, TextAlign::Left);
     }
 
     void draw(Canvas& g) {

@@ -2458,25 +2458,17 @@ struct Rowan : Instrument {
     void screw(Canvas& g, double x, double y, double r, int seed) {
         g.fillStyle(0x000000);
         g.globalAlpha(0.3);
-        g.beginPath();
-        g.circle(x + 0.5, y + 0.8, r + 0.6);
-        g.fill();
+        g.fillCircle(x + 0.5, y + 0.8, r + 0.6);
         g.globalAlpha(1.0);
         g.radialGradient(x - r * 0.35, y - r * 0.4, 0.2, r * 1.4, 0xfbfcfd, 0x7d838b);
-        g.beginPath();
-        g.circle(x, y, r);
-        g.fill();
-        g.strokeStyle(0x4d5359);
-        g.lineWidth(0.6);
+        g.fillCircle(x, y, r);
+        g.setStroke(0x4d5359, 0.6);
         g.stroke();
         const double a = grainAt(seed) * pi;
-        g.strokeStyle(0x3a3f45);
-        g.lineWidth(max(0.7, r * 0.28));
+        g.setStroke(0x3a3f45, max(0.7, r * 0.28));
         g.lineCap(LineCap::Butt);
-        g.beginPath();
-        g.moveTo(x - cos(a) * r * 0.75, y - sin(a) * r * 0.75);
-        g.lineTo(x + cos(a) * r * 0.75, y + sin(a) * r * 0.75);
-        g.stroke();
+        g.strokeLine(x - cos(a) * r * 0.75, y - sin(a) * r * 0.75, x + cos(a) * r * 0.75,
+                     y + sin(a) * r * 0.75);
     }
 
     // Polished chrome: the light from above, a bright reflection, the dark
@@ -2484,36 +2476,23 @@ struct Rowan : Instrument {
     void chrome(Canvas& g, double x, double y, double w, double h, double r) {
         g.fillStyle(0x000000);
         g.globalAlpha(0.35);
-        g.beginPath();
-        g.roundRect(x + 1.2, y + 2.2, w, h, r);
-        g.fill();
+        g.fillRoundRect(x + 1.2, y + 2.2, w, h, r);
         g.globalAlpha(1.0);
         g.linearGradient(0, y, 0, y + h, 0xf2f4f6, 0x6f767e);
-        g.beginPath();
-        g.roundRect(x, y, w, h, r);
-        g.fill();
+        g.fillRoundRect(x, y, w, h, r);
         g.fillStyle(0xffffff);
         g.globalAlpha(0.55);
-        g.beginPath();
-        g.roundRect(x + 2.0, y + h * 0.14, w - 4.0, h * 0.16, min(r, h * 0.08));
-        g.fill();
+        g.fillRoundRect(x + 2.0, y + h * 0.14, w - 4.0, h * 0.16, min(r, h * 0.08));
         g.fillStyle(0x2f343a);
         g.globalAlpha(0.32);
-        g.beginPath();
-        g.roundRect(x + 1.5, y + h * 0.56, w - 3.0, h * 0.1, min(r, h * 0.05));
-        g.fill();
+        g.fillRoundRect(x + 1.5, y + h * 0.56, w - 3.0, h * 0.1, min(r, h * 0.05));
         g.globalAlpha(1.0);
-        g.strokeStyle(0x3b4046);
-        g.lineWidth(0.8);
-        g.beginPath();
-        g.roundRect(x, y, w, h, r);
-        g.stroke();
+        g.setStroke(0x3b4046, 0.8);
+        g.strokeRoundRect(x, y, w, h, r);
         g.strokeStyle(0xffffff);
         g.globalAlpha(0.6);
         g.lineWidth(0.7);
-        g.beginPath();
-        g.roundRect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, max(0.5, r - 1.0));
-        g.stroke();
+        g.strokeRoundRect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, max(0.5, r - 1.0));
         g.globalAlpha(1.0);
     }
 
@@ -2523,26 +2502,18 @@ struct Rowan : Instrument {
             g.fillStyle(kAccent);
             for (int i = 0; i < 4; ++i) {
                 g.globalAlpha(lit * (0.2 - 0.045 * i));
-                g.beginPath();
-                g.circle(x, y, r + 2.0 + 3.2 * i);
-                g.fill();
+                g.fillCircle(x, y, r + 2.0 + 3.2 * i);
             }
         }
         g.globalAlpha(1.0);
         g.radialGradient(x - r * 0.3, y - r * 0.35, 0.3, r * 1.6, 0xfbfcfd, 0x6a7078);
-        g.beginPath();
-        g.circle(x, y, r + 1.8);
-        g.fill();
+        g.fillCircle(x, y, r + 1.8);
         g.radialGradient(x - r * 0.25, y - r * 0.3, 0.2, r * 1.2,
                          mixColour(0x7a1e14, 0xfff0c0, lit), mixColour(0x2a0604, 0xc4520e, lit));
-        g.beginPath();
-        g.circle(x, y, r);
-        g.fill();
+        g.fillCircle(x, y, r);
         g.fillStyle(0xffffff);
         g.globalAlpha(0.55);
-        g.beginPath();
-        g.ellipse(x - r * 0.3, y - r * 0.38, r * 0.34, r * 0.2);
-        g.fill();
+        g.fillEllipse(x - r * 0.3, y - r * 0.38, r * 0.34, r * 0.2);
         g.globalAlpha(1.0);
     }
 
@@ -2567,16 +2538,11 @@ struct Rowan : Instrument {
         const double x = 18.0, y = 14.0, w = 272.0, h = 24.0;
         g.fillStyle(0xffffff);
         g.globalAlpha(0.06);
-        g.beginPath();
-        g.roundRect(x - 0.5, y - 0.5, w + 1, h + 2, 12.5);
-        g.fill();
+        g.fillRoundRect(x - 0.5, y - 0.5, w + 1, h + 2, 12.5);
         g.globalAlpha(1.0);
         g.linearGradient(0, y, 0, y + h, 0x050405, 0x0d0b0c);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 12);
-        g.fill();
-        g.strokeStyle(0x2c2627);
-        g.lineWidth(1);
+        g.fillRoundRect(x, y, w, h, 12);
+        g.setStroke(0x2c2627, 1);
         g.stroke();
         g.textBaseline(TextBaseline::Middle);
         const double cy = y + h * 0.5 + 0.5;
@@ -2642,9 +2608,7 @@ struct Rowan : Instrument {
         for (int b = 0; b < 2; ++b) {
             const double by = b == 0 ? cy - 5.2 : cy + 2.2;
             g.fillStyle(0x221d1e);
-            g.beginPath();
-            g.roundRect(mx, by, mw, 3.2, 1.6);
-            g.fill();
+            g.fillRoundRect(mx, by, mw, 3.2, 1.6);
             const double db = b == 0 ? neckLevel.get() : bridgeLevel.get();
             const double level = clamp((db + 48.0) / 48.0, 0.0, 1.0);
             if (level > 0.0) {
@@ -2652,9 +2616,7 @@ struct Rowan : Instrument {
                     g.linearGradient(mx, 0, mx + mw, 0, 0x7a4a1c, kAccent);
                 else
                     g.linearGradient(mx, 0, mx + mw, 0, 0x5d646c, 0xe9edf1);
-                g.beginPath();
-                g.roundRect(mx, by, max(3.2, mw * level), 3.2, 1.6);
-                g.fill();
+                g.fillRoundRect(mx, by, max(3.2, mw * level), 3.2, 1.6);
             }
         }
     }
@@ -2809,8 +2771,7 @@ struct Rowan : Instrument {
         outline(g, slot, 0, 0);
         g.stroke();
         g.globalAlpha(1.0);
-        g.strokeStyle(0xf1eadb);
-        g.lineWidth(3.2);
+        g.setStroke(0xf1eadb, 3.2);
         outline(g, slot, 0, 0);
         g.stroke();
         g.strokeStyle(0xffffff);
@@ -2832,13 +2793,11 @@ struct Rowan : Instrument {
         g.linearGradient(150, 124, 400, 330, 0xfaf8f3, 0xe3ded2);
         outline(g, 1, 0, 0);
         g.fill();
-        g.strokeStyle(0xb9b1a2);
-        g.lineWidth(1.6);
+        g.setStroke(0xb9b1a2, 1.6);
         g.lineJoin(LineJoin::Round);
         outline(g, 1, 0, 0);
         g.stroke();
-        g.strokeStyle(0xffffff);
-        g.lineWidth(0.8);
+        g.setStroke(0xffffff, 0.8);
         g.globalAlpha(0.9);
         outline(g, 1, 0.5, 0.7);
         g.stroke();
@@ -2873,8 +2832,7 @@ struct Rowan : Instrument {
         g.linearGradient(0, kMid - 40.0, 0, kMid + 40.0, 0xf2f4f6, 0x6f767e);
         tailpiece(g, 0.0, 0.0);
         g.fill();
-        g.strokeStyle(0x3b4046);
-        g.lineWidth(0.8);
+        g.setStroke(0x3b4046, 0.8);
         g.stroke();
         g.fillStyle(0xffffff);
         g.globalAlpha(0.5);
@@ -2884,11 +2842,8 @@ struct Rowan : Instrument {
         g.fillRect(57.0, kMid + 6.0, 40.0, 6.0);
         g.globalAlpha(1.0);
         g.linearGradient(70.0, 0, 86.0, 0, 0xfdfdfe, 0x9aa1a8);
-        g.beginPath();
-        g.roundRect(72.0, kMid - 30.0, 14.0, 60.0, 5.0);
-        g.fill();
-        g.strokeStyle(0x5b6168);
-        g.lineWidth(0.6);
+        g.fillRoundRect(72.0, kMid - 30.0, 14.0, 60.0, 5.0);
+        g.setStroke(0x5b6168, 0.6);
         g.stroke();
         g.strokeStyle(0xffffff);
         g.globalAlpha(0.6);
@@ -2903,30 +2858,17 @@ struct Rowan : Instrument {
             const double x = saddleX(k);
             g.fillStyle(0x000000);
             g.globalAlpha(0.35);
-            g.beginPath();
-            g.roundRect(x - 6.0 + 0.8, y - 5.0 + 1.4, 11.0, 10.0, 2.0);
-            g.fill();
+            g.fillRoundRect(x - 6.0 + 0.8, y - 5.0 + 1.4, 11.0, 10.0, 2.0);
             g.globalAlpha(1.0);
             g.linearGradient(x - 6.0, 0, x + 5.0, 0, 0xfdfdfe, 0x8a9198);
-            g.beginPath();
-            g.roundRect(x - 6.0, y - 5.0, 11.0, 10.0, 2.0);
-            g.fill();
-            g.strokeStyle(0x454b52);
-            g.lineWidth(0.6);
+            g.fillRoundRect(x - 6.0, y - 5.0, 11.0, 10.0, 2.0);
+            g.setStroke(0x454b52, 0.6);
             g.stroke();
-            g.strokeStyle(0x2c3036);
-            g.lineWidth(1.0);
-            g.beginPath();
-            g.moveTo(x - 4.0, y);
-            g.lineTo(x + 3.0, y);
-            g.stroke();
+            g.setStroke(0x2c3036, 1.0);
+            g.strokeLine(x - 4.0, y, x + 3.0, y);
             // Its intonation screw back to the plate's edge.
-            g.strokeStyle(0x5c636a);
-            g.lineWidth(1.4);
-            g.beginPath();
-            g.moveTo(x + 5.0, y + 0.5);
-            g.lineTo(128.0, y + 0.5);
-            g.stroke();
+            g.setStroke(0x5c636a, 1.4);
+            g.strokeLine(x + 5.0, y + 0.5, 128.0, y + 0.5);
         }
         screw(g, 115.0, kMid - 36.0, 2.4, 7);
         screw(g, 115.0, kMid + 36.0, 2.4, 8);
@@ -2957,9 +2899,7 @@ struct Rowan : Instrument {
             g.globalAlpha((0.15 - 0.032 * i) * (0.7 + 0.6 * live));
             g.lineWidth(2.4);
             const double e = 1.5 + 2.4 * i;
-            g.beginPath();
-            g.roundRect(x - e, y - e, w + 2.0 * e, h + 2.0 * e, r + e);
-            g.stroke();
+            g.strokeRoundRect(x - e, y - e, w + 2.0 * e, h + 2.0 * e, r + e);
         }
         g.globalAlpha(1.0);
     }
@@ -2971,27 +2911,19 @@ struct Rowan : Instrument {
         chrome(g, x, y, w, h, 10.0);
         // The black surround, glossy.
         g.fillStyle(0x0b0b0c);
-        g.beginPath();
-        g.roundRect(x + 8.0, y + 9.0, w - 16.0, h - 18.0, 6.0);
-        g.fill();
+        g.fillRoundRect(x + 8.0, y + 9.0, w - 16.0, h - 18.0, 6.0);
         g.fillStyle(0xffffff);
         g.globalAlpha(0.09);
-        g.beginPath();
-        g.roundRect(x + 9.0, y + 10.0, w - 18.0, (h - 18.0) * 0.42, 5.0);
-        g.fill();
+        g.fillRoundRect(x + 9.0, y + 10.0, w - 18.0, (h - 18.0) * 0.42, 5.0);
         g.globalAlpha(1.0);
         // The pickup's chrome cover and its pole pieces under the strings.
         chrome(g, kBridgePickup - 10.0, y + 13.0, 20.0, h - 26.0, 5.0);
         for (int k = 0; k < kStrings; ++k) {
             const double py = stringY(k, kBridgePickup);
             g.fillStyle(0x30353b);
-            g.beginPath();
-            g.circle(kBridgePickup, py, 3.4);
-            g.fill();
+            g.fillCircle(kBridgePickup, py, 3.4);
             g.radialGradient(kBridgePickup - 1.0, py - 1.2, 0.2, 3.6, 0xffffff, 0x8b9299);
-            g.beginPath();
-            g.circle(kBridgePickup, py, 2.6);
-            g.fill();
+            g.fillCircle(kBridgePickup, py, 2.6);
         }
         screw(g, x + 5.5, y + 5.5, 2.1, 21);
         screw(g, x + w - 5.5, y + 5.5, 2.1, 22);
@@ -3006,11 +2938,8 @@ struct Rowan : Instrument {
         chrome(g, x, y, w, h, 9.0);
         // The slotted cover: two banks of slots either side of a polished bar.
         g.linearGradient(0, y + 6.0, 0, y + h - 6.0, 0xdfe3e7, 0x8f969d);
-        g.beginPath();
-        g.roundRect(x + 6.0, y + 6.0, w - 12.0, h - 12.0, 5.0);
-        g.fill();
-        g.strokeStyle(0x50565d);
-        g.lineWidth(0.7);
+        g.fillRoundRect(x + 6.0, y + 6.0, w - 12.0, h - 12.0, 5.0);
+        g.setStroke(0x50565d, 0.7);
         g.stroke();
         for (int bank = 0; bank < 2; ++bank) {
             const double sy = bank == 0 ? y + 10.0 : y + h * 0.5 + 4.0;
@@ -3041,8 +2970,7 @@ struct Rowan : Instrument {
         const Array<double, 3> lx = {x + 32.0, x, x - 32.0};
         const Array<double, 3> ly = {y - 26.0, y - 32.0, y - 26.0};
         g.boldFont(7.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         for (int j = 0; j < 3; ++j) {
             const bool on = j == at;
             const bool hot = hotSwitch == 0 && hotOption == j;
@@ -3050,9 +2978,7 @@ struct Rowan : Instrument {
             g.fillText(names[j], lx[j], ly[j]);
             if (on) {
                 g.fillStyle(0xc4520e);
-                g.beginPath();
-                g.circle(lx[j], ly[j] + 7.5, 1.6);
-                g.fill();
+                g.fillCircle(lx[j], ly[j] + 7.5, 1.6);
             }
         }
         g.fillStyle(0x8f857a);
@@ -3061,21 +2987,14 @@ struct Rowan : Instrument {
         // The ring nut.
         g.fillStyle(0x000000);
         g.globalAlpha(0.3);
-        g.beginPath();
-        g.circle(x + 1.0, y + 2.0, 10.0);
-        g.fill();
+        g.fillCircle(x + 1.0, y + 2.0, 10.0);
         g.globalAlpha(1.0);
         g.radialGradient(x - 3.0, y - 3.5, 0.5, 12.0, 0xffffff, 0x737a82);
-        g.beginPath();
-        g.circle(x, y, 9.0);
-        g.fill();
-        g.strokeStyle(0x4b5158);
-        g.lineWidth(0.7);
+        g.fillCircle(x, y, 9.0);
+        g.setStroke(0x4b5158, 0.7);
         g.stroke();
         g.radialGradient(x + 1.0, y + 1.0, 0.5, 6.0, 0x9aa1a8, 0x3b4046);
-        g.beginPath();
-        g.circle(x, y, 4.6);
-        g.fill();
+        g.fillCircle(x, y, 4.6);
         // The bat, tilted to its position, its shadow first.
         const double tilt = at == 0 ? 0.62 : (at == 2 ? -0.62 : 0.0);
         const double ux = sin(tilt), uy = -cos(tilt);
@@ -3084,30 +3003,16 @@ struct Rowan : Instrument {
         g.strokeStyle(0x000000);
         g.globalAlpha(0.25);
         g.lineWidth(4.6);
-        g.beginPath();
-        g.moveTo(x + 2.0, y + 3.0);
-        g.lineTo(x + ux * len * 0.8 + 6.0, y + uy * len * 0.8 + 8.0);
-        g.stroke();
+        g.strokeLine(x + 2.0, y + 3.0, x + ux * len * 0.8 + 6.0, y + uy * len * 0.8 + 8.0);
         g.globalAlpha(1.0);
-        g.strokeStyle(0x5f666d);
-        g.lineWidth(4.4);
-        g.beginPath();
-        g.moveTo(x, y);
-        g.lineTo(x + ux * len, y + uy * len);
-        g.stroke();
-        g.strokeStyle(0xf3f5f7);
-        g.lineWidth(1.6);
-        g.beginPath();
-        g.moveTo(x - uy * 0.9, y + ux * 0.9);
-        g.lineTo(x + ux * len - uy * 0.9, y + uy * len + ux * 0.9);
-        g.stroke();
+        g.setStroke(0x5f666d, 4.4);
+        g.strokeLine(x, y, x + ux * len, y + uy * len);
+        g.setStroke(0xf3f5f7, 1.6);
+        g.strokeLine(x - uy * 0.9, y + ux * 0.9, x + ux * len - uy * 0.9, y + uy * len + ux * 0.9);
         const double tx = x + ux * len, ty = y + uy * len;
         g.radialGradient(tx - 1.2, ty - 1.4, 0.3, 4.6, 0xffffff, 0x6b727a);
-        g.beginPath();
-        g.circle(tx, ty, 3.4);
-        g.fill();
-        g.strokeStyle(0x454b52);
-        g.lineWidth(0.6);
+        g.fillCircle(tx, ty, 3.4);
+        g.setStroke(0x454b52, 0.6);
         g.stroke();
         g.lineCap(LineCap::Butt);
     }
@@ -3119,9 +3024,7 @@ struct Rowan : Instrument {
             g.strokeStyle(kAccent);
             g.globalAlpha(0.9);
             g.lineWidth(1.3);
-            g.beginPath();
-            g.roundRect(x - 1.5, y - 1.5, w + 3.0, h + 3.0, h * 0.5 + 1.5);
-            g.stroke();
+            g.strokeRoundRect(x - 1.5, y - 1.5, w + 3.0, h + 3.0, h * 0.5 + 1.5);
             g.globalAlpha(1.0);
         }
     }
@@ -3133,8 +3036,7 @@ struct Rowan : Instrument {
         jewel(g, kCapX + 10.5, cy, 4.0, vintageCap.on() ? 1.0 : 0.0);
         g.fillStyle(0x23272c);
         g.boldFont(7.5);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         g.fillText("VINTAGE CAP", kCapX + 21.0, cy + 0.5);
         // Output: two jacks, the second lit in split stereo, and the mode.
         plate(g, kOutX, kOutY, kOutW, kPlateH, hotSwitch == 2);
@@ -3144,20 +3046,14 @@ struct Rowan : Instrument {
             const double jx = kOutX + 10.0 + 12.0 * j;
             const bool live = j == 0 || split;
             g.radialGradient(jx - 1.5, oy - 1.8, 0.3, 7.0, 0xffffff, 0x5c636a);
-            g.beginPath();
-            g.circle(jx, oy, 4.8);
-            g.fill();
+            g.fillCircle(jx, oy, 4.8);
             g.fillStyle(0x08090a);
-            g.beginPath();
-            g.circle(jx, oy, 2.5);
-            g.fill();
+            g.fillCircle(jx, oy, 2.5);
             if (live) {
                 g.strokeStyle(kAccent);
                 g.globalAlpha(0.85);
                 g.lineWidth(1.0);
-                g.beginPath();
-                g.circle(jx, oy, 3.7);
-                g.stroke();
+                g.strokeCircle(jx, oy, 3.7);
                 g.globalAlpha(1.0);
             }
         }
@@ -3228,10 +3124,7 @@ struct Rowan : Instrument {
             g.strokeStyle(side == 0 ? 0xffffff : 0x9a8f7c);
             g.globalAlpha(0.7);
             g.lineWidth(0.6);
-            g.beginPath();
-            g.moveTo(x0, ya + (side == 0 ? 0.3 : -0.3));
-            g.lineTo(x1, yb + (side == 0 ? 0.3 : -0.3));
-            g.stroke();
+            g.strokeLine(x0, ya + (side == 0 ? 0.3 : -0.3), x1, yb + (side == 0 ? 0.3 : -0.3));
             g.globalAlpha(1.0);
         }
         g.fillStyle(0x000000);
@@ -3322,10 +3215,7 @@ struct Rowan : Instrument {
             g.strokeStyle(0xffffff);
             g.globalAlpha(0.75);
             g.lineWidth(1.0);
-            g.beginPath();
-            g.moveTo(xl + 2.0, yt + 6.0);
-            g.lineTo(xl + 0.62 * (xr - xl), yt + 0.86 * (yb - yt));
-            g.stroke();
+            g.strokeLine(xl + 2.0, yt + 6.0, xl + 0.62 * (xr - xl), yt + 0.86 * (yb - yt));
             g.strokeStyle(0x8f8470);
             g.globalAlpha(0.7);
             g.lineWidth(0.6);
@@ -3345,15 +3235,12 @@ struct Rowan : Instrument {
         const double sa = edge - dir * 6.0;
         g.fillStyle(0x000000);
         g.globalAlpha(0.3);
-        g.beginPath();
-        g.circle(x + 1.5, ky + 2.5, 6.5);
-        g.fill();
+        g.fillCircle(x + 1.5, ky + 2.5, 6.5);
         g.globalAlpha(1.0);
         // The shaft, with its collar at the headstock's edge.
         g.linearGradient(x - 2.6, 0, x + 2.6, 0, 0xf2f4f6, 0x5f666e);
         g.fillRect(x - 2.4, min(sa, ky), 4.8, abs(ky - sa));
-        g.strokeStyle(0x454b52);
-        g.lineWidth(0.6);
+        g.setStroke(0x454b52, 0.6);
         g.strokeRect(x - 2.4, min(sa, ky), 4.8, abs(ky - sa));
         g.linearGradient(x - 4.0, 0, x + 4.0, 0, 0xf6f8f9, 0x666d75);
         g.fillRect(x - 3.6, edge + dir * 1.0 - 1.6, 7.2, 3.2);
@@ -3365,11 +3252,8 @@ struct Rowan : Instrument {
         g.circle(x + 2.9, ky + 2.9, 3.4);
         g.circle(x, ky, 3.6);
         g.fill();
-        g.strokeStyle(0x4b5158);
-        g.lineWidth(0.6);
-        g.beginPath();
-        g.circle(x, ky, 1.6);
-        g.stroke();
+        g.setStroke(0x4b5158, 0.6);
+        g.strokeCircle(x, ky, 1.6);
     }
 
     // Each string's post: D and G above, A and E below (G and E outermost).
@@ -3407,8 +3291,7 @@ struct Rowan : Instrument {
         g.linearGradient(0, kMid - 14.0, 0, kMid + 14.0, 0xffffff, 0xe2ddd2);
         nameplate(g, x0, x1, 0.0);
         g.fill();
-        g.strokeStyle(0x6e675c);
-        g.lineWidth(0.7);
+        g.setStroke(0x6e675c, 0.7);
         g.stroke();
         screw(g, x0 + 4.0, kMid, 1.6, 31);
         screw(g, x1 - 5.0, kMid, 1.6, 32);
@@ -3416,8 +3299,7 @@ struct Rowan : Instrument {
         g.translate(888.0, kMid + 0.5);
         g.rotate(-0.05);
         g.serifItalicFont(15.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillStyle(0x141112);
         g.fillText("Rowan", 0, 0);
         g.fillText("Rowan", 0.45, 0);
@@ -3427,33 +3309,21 @@ struct Rowan : Instrument {
             const double px = postX(k), py = postY(k);
             g.fillStyle(0x000000);
             g.globalAlpha(0.35);
-            g.beginPath();
-            g.circle(px + 1.0, py + 1.8, 7.6);
-            g.fill();
+            g.fillCircle(px + 1.0, py + 1.8, 7.6);
             g.globalAlpha(1.0);
             g.radialGradient(px - 2.4, py - 2.8, 0.5, 10.0, 0xffffff, 0x6f767e);
-            g.beginPath();
-            g.circle(px, py, 7.0);
-            g.fill();
-            g.strokeStyle(0x484e55);
-            g.lineWidth(0.7);
+            g.fillCircle(px, py, 7.0);
+            g.setStroke(0x484e55, 0.7);
             g.stroke();
             g.radialGradient(px - 1.0, py - 1.2, 0.3, 5.0, 0xe9ecef, 0x575e65);
-            g.beginPath();
-            g.circle(px, py, 3.8);
-            g.fill();
-            g.strokeStyle(0x2c3035);
-            g.lineWidth(0.8);
-            g.beginPath();
-            g.moveTo(px - 2.6, py);
-            g.lineTo(px + 2.6, py);
-            g.stroke();
+            g.fillCircle(px, py, 3.8);
+            g.setStroke(0x2c3035, 0.8);
+            g.strokeLine(px - 2.6, py, px + 2.6, py);
         }
         // The nut: bone, slotted.
         g.linearGradient(kNut, 0, kNut + 6.0, 0, 0xfbf7ec, 0xd7cfbd);
         g.fillRect(kNut, boardTop(kNut) - 0.5, 6.0, boardBottom(kNut) - boardTop(kNut) + 1.0);
-        g.strokeStyle(0x8e8471);
-        g.lineWidth(0.6);
+        g.setStroke(0x8e8471, 0.6);
         g.strokeRect(kNut, boardTop(kNut) - 0.5, 6.0, boardBottom(kNut) - boardTop(kNut) + 1.0);
     }
 
@@ -3484,18 +3354,11 @@ struct Rowan : Instrument {
             g.strokeStyle(0x000000);
             g.globalAlpha(0.4);
             g.lineWidth(w + 0.6);
-            g.beginPath();
-            g.moveTo(xa + 1.2, ya + 2.6);
-            g.lineTo(xb + 1.2, yb + 2.6);
-            g.stroke();
+            g.strokeLine(xa + 1.2, ya + 2.6, xb + 1.2, yb + 2.6);
         }
         g.globalAlpha(1.0);
-        g.strokeStyle(0x6e737a);
-        g.lineWidth(w);
-        g.beginPath();
-        g.moveTo(xa, ya);
-        g.lineTo(xb, yb);
-        g.stroke();
+        g.setStroke(0x6e737a, w);
+        g.strokeLine(xa, ya, xb, yb);
         // The roundwound winding: fine slanted ticks.
         const double len = sqrt((xb - xa) * (xb - xa) + (yb - ya) * (yb - ya));
         const double step = 1.2 + 0.45 * w;
@@ -3516,10 +3379,7 @@ struct Rowan : Instrument {
         g.globalAlpha(0.85);
         g.lineWidth(max(0.6, w * 0.32));
         g.lineCap(LineCap::Round);
-        g.beginPath();
-        g.moveTo(xa + uy * w * 0.2, ya - ux * w * 0.2);
-        g.lineTo(xb + uy * w * 0.2, yb - ux * w * 0.2);
-        g.stroke();
+        g.strokeLine(xa + uy * w * 0.2, ya - ux * w * 0.2, xb + uy * w * 0.2, yb - ux * w * 0.2);
         g.globalAlpha(1.0);
     }
 
@@ -3529,9 +3389,7 @@ struct Rowan : Instrument {
             const double sx = saddleX(k);
             // The ball end in the tailpiece.
             g.radialGradient(64.0, yb - 1.0, 0.3, 4.5, 0xe6c67a, 0x7a5a22);
-            g.beginPath();
-            g.circle(66.0, yb, 3.2);
-            g.fill();
+            g.fillCircle(66.0, yb, 3.2);
             stringRun(g, k, 68.0, yb, sx, yb, false);
             stringRun(g, k, sx, yb, kNut + 3.0, yn, true);
             // Past the nut to the post's closest side.
@@ -3539,11 +3397,8 @@ struct Rowan : Instrument {
             const double side = py < kMid ? 3.4 : -3.4;
             stringRun(g, k, kNut + 3.0, yn, px - 1.0, py + side, true);
             // Its turns round the post.
-            g.strokeStyle(0x9aa0a6);
-            g.lineWidth(1.0);
-            g.beginPath();
-            g.circle(px, py, 4.4);
-            g.stroke();
+            g.setStroke(0x9aa0a6, 1.0);
+            g.strokeCircle(px, py, 4.4);
         }
     }
 
@@ -3563,10 +3418,7 @@ struct Rowan : Instrument {
             g.strokeStyle(kAccent);
             g.globalAlpha(dragging == 2 ? 0.55 : 0.28);
             g.lineWidth(stringWidth(s) + 3.0);
-            g.beginPath();
-            g.moveTo(xa, stringY(s, xa));
-            g.lineTo(xb, stringY(s, xb));
-            g.stroke();
+            g.strokeLine(xa, stringY(s, xa), xb, stringY(s, xb));
             g.globalAlpha(1.0);
             if (dragging == 2)
                 fretDot(g, s, f, 1.0);
@@ -3616,23 +3468,16 @@ struct Rowan : Instrument {
         g.fillStyle(kAccent);
         for (int i = 0; i < 3; ++i) {
             g.globalAlpha(lit * (0.22 - 0.06 * i));
-            g.beginPath();
-            g.circle(x, y, 6.0 + 2.6 * i);
-            g.fill();
+            g.fillCircle(x, y, 6.0 + 2.6 * i);
         }
         g.globalAlpha(1.0);
         g.radialGradient(x - 1.4, y - 1.6, 0.3, 6.0, 0xfff6de, 0xe08a2a);
-        g.beginPath();
-        g.circle(x, y, 4.6);
-        g.fill();
-        g.strokeStyle(0x7a3c0c);
-        g.lineWidth(0.7);
+        g.fillCircle(x, y, 4.6);
+        g.setStroke(0x7a3c0c, 0.7);
         g.stroke();
         g.fillStyle(0xffffff);
         g.globalAlpha(0.8);
-        g.beginPath();
-        g.circle(x - 1.4, y - 1.6, 1.3);
-        g.fill();
+        g.fillCircle(x - 1.4, y - 1.6, 1.3);
         g.globalAlpha(1.0);
     }
 
@@ -3641,9 +3486,7 @@ struct Rowan : Instrument {
         g.strokeStyle(0xffe2b0);
         g.globalAlpha(0.85);
         g.lineWidth(1.2);
-        g.beginPath();
-        g.circle(x, y, 5.0);
-        g.stroke();
+        g.strokeCircle(x, y, 5.0);
         g.globalAlpha(1.0);
     }
 
@@ -3669,21 +3512,14 @@ struct Rowan : Instrument {
             const double r1 = r + (longTick ? 8.0 : 5.5);
             g.globalAlpha(fade * (onGuard ? 0.75 : (longTick ? 0.8 : 0.5)));
             g.lineWidth(longTick ? 1.3 : 0.9);
-            g.beginPath();
-            g.moveTo(x + cos(a) * r0, y + sin(a) * r0);
-            g.lineTo(x + cos(a) * r1, y + sin(a) * r1);
-            g.stroke();
+            g.strokeLine(x + cos(a) * r0, y + sin(a) * r0, x + cos(a) * r1, y + sin(a) * r1);
         }
         // Its shadow.
         g.fillStyle(0x000000);
         g.globalAlpha((onGuard ? 0.16 : 0.4) * fade);
-        g.beginPath();
-        g.circle(x + 1.6, y + 3.2, r + 2.0);
-        g.fill();
+        g.fillCircle(x + 1.6, y + 3.2, r + 2.0);
         g.globalAlpha((onGuard ? 0.25 : 0.5) * fade);
-        g.beginPath();
-        g.circle(x + 0.8, y + 1.6, r + 0.8);
-        g.fill();
+        g.fillCircle(x + 0.8, y + 1.6, r + 0.8);
         // The skirt: brushed silver, two bright lobes and the light from above.
         g.globalAlpha(fade);
         const int n = 28;
@@ -3699,24 +3535,17 @@ struct Rowan : Instrument {
             g.closePath();
             g.fill();
         }
-        g.strokeStyle(0x50565d);
-        g.lineWidth(0.8);
-        g.beginPath();
-        g.circle(x, y, r);
-        g.stroke();
+        g.setStroke(0x50565d, 0.8);
+        g.strokeCircle(x, y, r);
         g.strokeStyle(0xffffff);
         g.globalAlpha(0.7 * fade);
         g.lineWidth(0.9);
-        g.beginPath();
-        g.arc(x, y, r - 0.9, 1.05 * pi, 1.95 * pi);
-        g.stroke();
+        g.strokeArc(x, y, r - 0.9, 1.05 * pi, 1.95 * pi);
         // The cap: its shadow, its flutes, its silver top.
         const double rc = r * 0.68;
         g.fillStyle(0x000000);
         g.globalAlpha(0.45 * fade);
-        g.beginPath();
-        g.circle(x + 0.6, y + 1.4, rc + 1.0);
-        g.fill();
+        g.fillCircle(x + 0.6, y + 1.4, rc + 1.0);
         g.globalAlpha(fade);
         g.fillStyle(0x111214);
         g.beginPath();
@@ -3730,8 +3559,7 @@ struct Rowan : Instrument {
         }
         g.closePath();
         g.fill();
-        g.strokeStyle(0xffffff);
-        g.lineWidth(0.6);
+        g.setStroke(0xffffff, 0.6);
         g.beginPath();
         for (int j = 0; j < 16; ++j) {
             const double a = twoPi * (j + 0.5) / 16.0;
@@ -3744,35 +3572,23 @@ struct Rowan : Instrument {
         g.globalAlpha(fade);
         const double ri = rc * 0.55;
         g.radialGradient(x - ri * 0.4, y - ri * 0.5, 0.3, ri * 1.6, 0xffffff, 0x80878f);
-        g.beginPath();
-        g.circle(x, y, ri);
-        g.fill();
-        g.strokeStyle(0x2a2d31);
-        g.lineWidth(0.6);
+        g.fillCircle(x, y, ri);
+        g.setStroke(0x2a2d31, 0.6);
         g.stroke();
         // The pointer: white on the black, edged dark where it crosses the silver.
         const double a = start + sweep * clamp(knobNorm(k), 0.0, 1.0);
         const double ca = cos(a), sa = sin(a);
         g.lineCap(LineCap::Round);
-        g.strokeStyle(0x08090a);
-        g.lineWidth(max(2.6, r * 0.2));
-        g.beginPath();
-        g.moveTo(x + ca * rc * 0.9, y + sa * rc * 0.9);
-        g.lineTo(x + ca * (r - 1.4), y + sa * (r - 1.4));
-        g.stroke();
-        g.strokeStyle(0xf6f6f2);
-        g.lineWidth(max(1.3, r * 0.09));
-        g.beginPath();
-        g.moveTo(x + ca * (ri + 0.8), y + sa * (ri + 0.8));
-        g.lineTo(x + ca * (r - 1.8), y + sa * (r - 1.8));
-        g.stroke();
+        g.setStroke(0x08090a, max(2.6, r * 0.2));
+        g.strokeLine(x + ca * rc * 0.9, y + sa * rc * 0.9, x + ca * (r - 1.4), y + sa * (r - 1.4));
+        g.setStroke(0xf6f6f2, max(1.3, r * 0.09));
+        g.strokeLine(x + ca * (ri + 0.8), y + sa * (ri + 0.8), x + ca * (r - 1.8),
+                     y + sa * (r - 1.8));
         if (hot) {
             g.strokeStyle(kAccent);
             g.globalAlpha(0.9);
             g.lineWidth(1.4);
-            g.beginPath();
-            g.circle(x, y, r + 1.8);
-            g.stroke();
+            g.strokeCircle(x, y, r + 1.8);
         }
         // The name.
         g.globalAlpha(fade);
@@ -3781,8 +3597,7 @@ struct Rowan : Instrument {
         else
             g.fillStyle(hot ? 0xffffff : kInkConsole);
         g.boldFont(onGuard ? 7.0 : 8.0);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         knobLabel(g, k, x, y + r + (onGuard ? 11.5 : 17.0));
         g.globalAlpha(1.0);
         g.lineCap(LineCap::Butt);
@@ -3795,14 +3610,10 @@ struct Rowan : Instrument {
         const double y = 357.0, h = 104.0;
         g.fillStyle(0xffffff);
         g.globalAlpha(0.05);
-        g.beginPath();
-        g.roundRect(x - 0.5, y - 0.5, w + 1.0, h + 1.5, 7.0);
-        g.fill();
+        g.fillRoundRect(x - 0.5, y - 0.5, w + 1.0, h + 1.5, 7.0);
         g.globalAlpha(1.0);
         g.linearGradient(0, y, 0, y + h, 0x1f1c1d, 0x141213);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 6.0);
-        g.fill();
+        g.fillRoundRect(x, y, w, h, 6.0);
         g.strokeStyle(0x000000);
         g.globalAlpha(0.7);
         g.lineWidth(1.0);
@@ -3821,8 +3632,7 @@ struct Rowan : Instrument {
         g.globalAlpha(1.0);
         g.fillStyle(0xe2d6bc);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         g.fillText(title, x + 14.0, y + 11.0);
         const double tx = x + 14.0 + g.measureText(title) + 8.0;
         g.fillStyle(0xe2d6bc);
@@ -3841,24 +3651,18 @@ struct Rowan : Instrument {
             if (on) {
                 g.fillStyle(kAccent);
                 g.globalAlpha(0.18);
-                g.beginPath();
-                g.roundRect(x - 2.0, y - 2.0, kRowW + 4.0, kRowH + 4.0, 10.0);
-                g.fill();
+                g.fillRoundRect(x - 2.0, y - 2.0, kRowW + 4.0, kRowH + 4.0, 10.0);
                 g.globalAlpha(1.0);
                 g.linearGradient(0, y, 0, y + kRowH, 0xf6eedb, 0xd6c9aa);
             } else {
                 g.linearGradient(0, y, 0, y + kRowH, 0x2a2627, 0x1a1718);
             }
-            g.beginPath();
-            g.roundRect(x, y, kRowW, kRowH, 8.0);
-            g.fill();
-            g.strokeStyle(on ? 0x8a6a34 : (hot ? kAccent : 0x3a3435));
-            g.lineWidth(hot ? 1.2 : 0.8);
+            g.fillRoundRect(x, y, kRowW, kRowH, 8.0);
+            g.setStroke(on ? 0x8a6a34 : (hot ? kAccent : 0x3a3435), hot ? 1.2 : 0.8);
             g.stroke();
             g.fillStyle(on ? 0x1c1612 : (hot ? 0xffffff : 0xc9bfa9));
             g.boldFont(7.5);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             g.fillText(j == 0 ? a : (j == 1 ? b : c), x + kRowW * 0.5, y + kRowH * 0.5 + 0.5);
         }
         g.fillStyle(hotSwitch == s ? 0xffffff : kInkConsole);
@@ -3877,30 +3681,23 @@ struct Rowan : Instrument {
             if (on) {
                 g.fillStyle(kAccent);
                 g.globalAlpha(0.18);
-                g.beginPath();
-                g.roundRect(x - 1.5, kOsY - 1.5, kOsW + 3.0, kOsH + 3.0, 7.0);
-                g.fill();
+                g.fillRoundRect(x - 1.5, kOsY - 1.5, kOsW + 3.0, kOsH + 3.0, 7.0);
                 g.globalAlpha(1.0);
                 g.linearGradient(0, kOsY, 0, kOsY + kOsH, 0xf6eedb, 0xd6c9aa);
             } else {
                 g.linearGradient(0, kOsY, 0, kOsY + kOsH, 0x2a2627, 0x1a1718);
             }
-            g.beginPath();
-            g.roundRect(x + 0.5, kOsY, kOsW - 1.0, kOsH, 6.0);
-            g.fill();
-            g.strokeStyle(on ? 0x8a6a34 : (hot ? kAccent : 0x3a3435));
-            g.lineWidth(hot ? 1.2 : 0.8);
+            g.fillRoundRect(x + 0.5, kOsY, kOsW - 1.0, kOsH, 6.0);
+            g.setStroke(on ? 0x8a6a34 : (hot ? kAccent : 0x3a3435), hot ? 1.2 : 0.8);
             g.stroke();
             g.fillStyle(on ? 0x1c1612 : (hot ? 0xffffff : 0xc9bfa9));
             g.boldFont(7.0);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             g.fillText(j == 0 ? "OFF" : "2×", x + kOsW * 0.5, kOsY + kOsH * 0.5 + 0.5);
         }
         g.fillStyle(hotSwitch == 5 ? 0xffffff : 0xe2d6bc);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Right);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Right, TextBaseline::Middle);
         g.fillText("OS", kOsX - 7.0, kOsY + kOsH * 0.5);
     }
 
@@ -3908,14 +3705,10 @@ struct Rowan : Instrument {
         // The strip: dark tolex with cream piping.
         g.fillStyle(0x000000);
         g.globalAlpha(0.5);
-        g.beginPath();
-        g.roundRect(17.0, 353.0, 968.0, 118.0, 11.0);
-        g.fill();
+        g.fillRoundRect(17.0, 353.0, 968.0, 118.0, 11.0);
         g.globalAlpha(1.0);
         g.linearGradient(0, 350, 0, 468, 0x161314, 0x0c0a0b);
-        g.beginPath();
-        g.roundRect(16.0, 350.0, 968.0, 118.0, 10.0);
-        g.fill();
+        g.fillRoundRect(16.0, 350.0, 968.0, 118.0, 10.0);
         g.fillStyle(0xffffff);
         g.globalAlpha(0.03);
         g.beginPath();
@@ -3926,9 +3719,7 @@ struct Rowan : Instrument {
         g.strokeStyle(0xe6dcc4);
         g.globalAlpha(0.42);
         g.lineWidth(1.0);
-        g.beginPath();
-        g.roundRect(19.5, 353.5, 961.0, 111.0, 8.0);
-        g.stroke();
+        g.strokeRoundRect(19.5, 353.5, 961.0, 111.0, 8.0);
         g.globalAlpha(1.0);
         bay(g, 24.0, 490.0, "PLAYING", 0.0);
         bay(g, 534.0, 442.0, "BASS AMP", 976.0 - 14.0 - kOsX + 26.0);

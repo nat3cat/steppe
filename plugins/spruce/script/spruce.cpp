@@ -2183,9 +2183,7 @@ struct Spruce : Instrument {
         for (int i = 0; i < steps; ++i) {
             const double t = 1.0 - static_cast<double>(i) / steps;
             g.globalAlpha(clamp(strength, 0.0, 1.0) / steps * 2.2);
-            g.beginPath();
-            g.circle(x, y, radius * t * t + 1.0);
-            g.fill();
+            g.fillCircle(x, y, radius * t * t + 1.0);
         }
         g.globalAlpha(1.0);
     }
@@ -2216,9 +2214,7 @@ struct Spruce : Instrument {
     // studio light's reflection as a soft band.
     void lacquer(Canvas& g, double x, double y, double w, double h, double radius) {
         g.linearGradient(0, y, 0, y + h, 0x1d1d20, 0x060607);
-        g.beginPath();
-        g.roundRect(x, y, w, h, radius);
-        g.fill();
+        g.fillRoundRect(x, y, w, h, radius);
         g.fillStyle(0xffffff);
         g.globalAlpha(0.32);
         g.fillRect(x + radius, y + 0.6, w - 2.0 * radius, 0.8);
@@ -2353,32 +2349,19 @@ struct Spruce : Instrument {
         const double x1 = 846.0, y1 = 90.0 - 0.84 * rise;
         g.lineCap(LineCap::Round);
         g.globalAlpha(0.35 * show);
-        g.strokeStyle(0x2a2014);
-        g.lineWidth(5.0);
-        g.beginPath();
-        g.moveTo(x0 + 6.0, y0 + 2.0);
-        g.lineTo(x1 + 12.0, y1 + 4.0);
-        g.stroke();
+        g.setStroke(0x2a2014, 5.0);
+        g.strokeLine(x0 + 6.0, y0 + 2.0, x1 + 12.0, y1 + 4.0);
         g.globalAlpha(show);
-        g.strokeStyle(0x060607);
-        g.lineWidth(4.6);
-        g.beginPath();
-        g.moveTo(x0, y0);
-        g.lineTo(x1, y1);
-        g.stroke();
+        g.setStroke(0x060607, 4.6);
+        g.strokeLine(x0, y0, x1, y1);
         g.strokeStyle(0xb8b8bc);
         g.globalAlpha(0.55 * show);
         g.lineWidth(0.9);
-        g.beginPath();
-        g.moveTo(x0 - 1.2, y0 - 1.0);
-        g.lineTo(x1 - 1.2, y1 - 1.0);
-        g.stroke();
+        g.strokeLine(x0 - 1.2, y0 - 1.0, x1 - 1.2, y1 - 1.0);
         // Its brass cup on the rim.
         g.globalAlpha(show);
         g.radialGradient(x0 - 1.0, y0 - 1.0, 0.3, 5.0, 0xfbe6b0, 0x7a5a22);
-        g.beginPath();
-        g.ellipse(x0, y0 + 1.0, 5.0, 2.6);
-        g.fill();
+        g.fillEllipse(x0, y0 + 1.0, 5.0, 2.6);
         g.globalAlpha(1.0);
         g.lineCap(LineCap::Butt);
     }
@@ -2435,17 +2418,11 @@ struct Spruce : Instrument {
         g.strokeStyle(0x0a0a0b);
         g.globalAlpha(1.0);
         g.lineWidth(1.6);
-        g.beginPath();
-        g.moveTo(64.0, caseTop(64.0));
-        g.lineTo(128.0, hy - 0.42 * rise);
-        g.stroke();
+        g.strokeLine(64.0, caseTop(64.0), 128.0, hy - 0.42 * rise);
         g.strokeStyle(0xc9a862);
         g.globalAlpha(0.7);
         g.lineWidth(1.6);
-        g.beginPath();
-        g.moveTo(70.0, caseTop(70.0) - 1.2);
-        g.lineTo(896.0, caseTop(896.0) - 1.2);
-        g.stroke();
+        g.strokeLine(70.0, caseTop(70.0) - 1.2, 896.0, caseTop(896.0) - 1.2);
         g.fillStyle(0x3a2a0e);
         g.globalAlpha(0.6);
         g.beginPath();
@@ -2577,22 +2554,15 @@ struct Spruce : Instrument {
     // through it, and the casting's lit lip.
     void soundhole(Canvas& g, double x, double y, double rx, double ry) {
         g.fillStyle(0x3a240c);
-        g.beginPath();
-        g.ellipse(x, y, rx, ry);
-        g.fill();
+        g.fillEllipse(x, y, rx, ry);
         g.linearGradient(0, y - ry, 0, y + ry, 0x4a2a0e, 0x9a6430);
-        g.beginPath();
-        g.ellipse(x + 0.6, y + 1.6, rx - 2.4, ry - 2.6);
-        g.fill();
+        g.fillEllipse(x + 0.6, y + 1.6, rx - 2.4, ry - 2.6);
         g.strokeStyle(0xfff0c4);
         g.globalAlpha(0.6);
         g.lineWidth(1.0);
-        g.beginPath();
-        g.arc(x, y, rx + 0.4, 0.15 * pi, 0.85 * pi);
-        g.stroke();
+        g.strokeArc(x, y, rx + 0.4, 0.15 * pi, 0.85 * pi);
         g.globalAlpha(1.0);
-        g.strokeStyle(0x4a3410);
-        g.lineWidth(0.8);
+        g.setStroke(0x4a3410, 0.8);
         g.beginPath();
         g.ellipse(x, y, rx, ry);
         g.stroke();
@@ -2722,8 +2692,7 @@ struct Spruce : Instrument {
         stringPaths(g, 0);
         g.stroke();
         g.globalAlpha(1.0);
-        g.strokeStyle(0x8a4a1c);
-        g.lineWidth(2.2);
+        g.setStroke(0x8a4a1c, 2.2);
         stringPaths(g, 1);
         g.stroke();
         g.strokeStyle(0xf0a868);
@@ -2828,8 +2797,7 @@ struct Spruce : Instrument {
         }
         g.globalAlpha(1.0);
         // The rim's inner wall, its wood lit along the far edge.
-        g.strokeStyle(0x6a3e1a);
-        g.lineWidth(5.0);
+        g.setStroke(0x6a3e1a, 5.0);
         g.lineJoin(LineJoin::Round);
         g.beginPath();
         g.moveTo(46.0, kRimTop);
@@ -2990,9 +2958,7 @@ struct Spruce : Instrument {
         const double level = clamp((outLevel.get() + 60.0) / 60.0, 0.0, 1.0);
         g.fillStyle(0x000000);
         g.globalAlpha(0.6);
-        g.beginPath();
-        g.roundRect(x0 - 2.0, y - 4.0, x1 - x0 + 4.0, 8.0, 2.0);
-        g.fill();
+        g.fillRoundRect(x0 - 2.0, y - 4.0, x1 - x0 + 4.0, 8.0, 2.0);
         g.globalAlpha(1.0);
         for (int i = 0; i < segs; ++i) {
             const double sx = x0 + i * sw;
@@ -3000,15 +2966,11 @@ struct Spruce : Instrument {
             const double t = static_cast<double>(i) / (segs - 1);
             const int hue = i >= segs - 2 ? 0xffb35a : mixColour(0xa8681e, 0xffe2a0, t);
             g.fillStyle(lit ? hue : 0x262320);
-            g.beginPath();
-            g.roundRect(sx + 0.6, y - 2.2, sw - 1.6, 4.4, 1.0);
-            g.fill();
+            g.fillRoundRect(sx + 0.6, y - 2.2, sw - 1.6, 4.4, 1.0);
             if (lit) {
                 g.fillStyle(hue);
                 g.globalAlpha(0.22);
-                g.beginPath();
-                g.roundRect(sx - 0.6, y - 4.0, sw + 0.8, 8.0, 2.0);
-                g.fill();
+                g.fillRoundRect(sx - 0.6, y - 4.0, sw + 0.8, 8.0, 2.0);
                 g.globalAlpha(1.0);
             }
         }
@@ -3027,9 +2989,7 @@ struct Spruce : Instrument {
         lacquer(g, kCaseLeft + 2.0, kRimTop, kCaseRight - kCaseLeft - 4.0, 9.0, 2.0);
         // The deck: satin ebony, finely brushed, with a gold hairline frame.
         g.linearGradient(0, y, 0, y + h, 0x18181a, 0x0b0b0c);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 4.0);
-        g.fill();
+        g.fillRoundRect(x, y, w, h, 4.0);
         g.fillStyle(0xffffff);
         g.globalAlpha(0.025);
         g.beginPath();
@@ -3045,9 +3005,7 @@ struct Spruce : Instrument {
         g.strokeStyle(kChampagne);
         g.globalAlpha(0.5);
         g.lineWidth(0.8);
-        g.beginPath();
-        g.roundRect(x + 5.5, y + 5.5, w - 11.0, h - 11.0, 2.5);
-        g.stroke();
+        g.strokeRoundRect(x + 5.5, y + 5.5, w - 11.0, h - 11.0, 2.5);
         g.globalAlpha(1.0);
         // The dividers between the sections.
         for (int j = 1; j < 3; ++j) {
@@ -3061,8 +3019,7 @@ struct Spruce : Instrument {
         // The section titles between their rules.
         const Array<const char*, 3> titles = {"PIANO", "STRINGS", "SPACE"};
         g.boldFont(8.0);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         for (int j = 0; j < 3; ++j) {
             const double cx = sectionX[j] + 0.5 * sectionW[j];
             const double ty = y + 17.0;
@@ -3080,9 +3037,7 @@ struct Spruce : Instrument {
         // The recess the pills sit in.
         g.fillStyle(0x000000);
         g.globalAlpha(0.55);
-        g.beginPath();
-        g.roundRect(kSelX - 4.0, kSelTop - 4.0, kSelW + 8.0, 3.0 * kSelStep + kSelH + 8.0, 6.0);
-        g.fill();
+        g.fillRoundRect(kSelX - 4.0, kSelTop - 4.0, kSelW + 8.0, 3.0 * kSelStep + kSelH + 8.0, 6.0);
         g.globalAlpha(1.0);
         g.strokeStyle(kChampagne);
         g.globalAlpha(0.3);
@@ -3099,23 +3054,17 @@ struct Spruce : Instrument {
             } else {
                 g.linearGradient(0, y, 0, y + kSelH, 0x242427, 0x121214);
             }
-            g.beginPath();
-            g.roundRect(x, y, kSelW, kSelH, 0.5 * kSelH);
-            g.fill();
-            g.strokeStyle(hot ? kChampagneLit : (on ? 0x8a6a2c : 0x3a3428));
-            g.lineWidth(hot ? 1.3 : 0.8);
+            g.fillRoundRect(x, y, kSelW, kSelH, 0.5 * kSelH);
+            g.setStroke(hot ? kChampagneLit : (on ? 0x8a6a2c : 0x3a3428), hot ? 1.3 : 0.8);
             g.stroke();
             if (on) {
                 g.fillStyle(0xffffff);
                 g.globalAlpha(0.5);
-                g.beginPath();
-                g.roundRect(x + 7.0, y + 1.6, kSelW - 14.0, 4.0, 2.0);
-                g.fill();
+                g.fillRoundRect(x + 7.0, y + 1.6, kSelW - 14.0, 4.0, 2.0);
                 g.globalAlpha(1.0);
             }
             g.boldFont(7.5);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             g.fillStyle(on ? 0x1e1406 : (hot ? kChampagneLit : 0xc4ab78));
             g.fillText(names[j], x + 0.5 * kSelW, y + 0.5 * kSelH + 0.5);
         }
@@ -3133,38 +3082,26 @@ struct Spruce : Instrument {
         const double ra = r + 5.5;
         g.lineCap(LineCap::Round);
         g.globalAlpha(fade);
-        g.strokeStyle(0x2c2a26);
-        g.lineWidth(2.6);
-        g.beginPath();
-        g.arc(x, y, ra, start, start + sweep);
-        g.stroke();
+        g.setStroke(0x2c2a26, 2.6);
+        g.strokeArc(x, y, ra, start, start + sweep);
         const double from = knobBipolar(k) ? start + 0.5 * sweep : start;
         const double to = start + sweep * v;
         if (abs(to - from) > 0.01) {
-            g.strokeStyle(hot ? kChampagneLit : kChampagne);
-            g.lineWidth(2.6);
-            g.beginPath();
-            g.arc(x, y, ra, min(from, to), max(from, to));
-            g.stroke();
+            g.setStroke(hot ? kChampagneLit : kChampagne, 2.6);
+            g.strokeArc(x, y, ra, min(from, to), max(from, to));
         }
         if (knobBipolar(k)) {
             g.fillStyle(kChampagne);
-            g.beginPath();
-            g.circle(x, y - ra - 4.0, 1.2);
-            g.fill();
+            g.fillCircle(x, y - ra - 4.0, 1.2);
         }
         // Its shadow on the deck.
         g.fillStyle(0x000000);
         g.globalAlpha(0.5 * fade);
-        g.beginPath();
-        g.circle(x + 1.0, y + 2.4, r + 1.0);
-        g.fill();
+        g.fillCircle(x + 1.0, y + 2.4, r + 1.0);
         // The skirt, knurled.
         g.globalAlpha(fade);
         g.radialGradient(x - r * 0.3, y - r * 0.4, 1.0, r * 1.2, 0x3e3d3a, 0x0a0a0a);
-        g.beginPath();
-        g.circle(x, y, r);
-        g.fill();
+        g.fillCircle(x, y, r);
         for (int pass = 0; pass < 2; ++pass) {
             g.strokeStyle(pass == 0 ? 0xffffff : 0x000000);
             g.globalAlpha((pass == 0 ? 0.13 : 0.4) * fade);
@@ -3180,59 +3117,39 @@ struct Spruce : Instrument {
         g.strokeStyle(0xffffff);
         g.globalAlpha(0.3 * fade);
         g.lineWidth(0.9);
-        g.beginPath();
-        g.arc(x, y, r - 0.5, 1.1 * pi, 1.85 * pi);
-        g.stroke();
+        g.strokeArc(x, y, r - 0.5, 1.1 * pi, 1.85 * pi);
         // The brushed-gold collar and the satin cap.
         const double rc = r * 0.66;
         g.globalAlpha(fade);
         g.linearGradient(x - rc, y - rc, x + rc, y + rc, 0xf6e2b0, 0x8a6a2e);
-        g.beginPath();
-        g.circle(x, y, rc + 1.4);
-        g.fill();
+        g.fillCircle(x, y, rc + 1.4);
         g.radialGradient(x - rc * 0.3, y - rc * 0.35, 0.5, rc * 1.2, 0x37363a, 0x0d0d0e);
-        g.beginPath();
-        g.circle(x, y, rc - 0.4);
-        g.fill();
+        g.fillCircle(x, y, rc - 0.4);
         g.strokeStyle(0xffffff);
         g.globalAlpha(0.05 * fade);
         g.lineWidth(0.5);
-        g.beginPath();
-        g.circle(x, y, rc * 0.45);
-        g.stroke();
-        g.beginPath();
-        g.circle(x, y, rc * 0.75);
-        g.stroke();
+        g.strokeCircle(x, y, rc * 0.45);
+        g.strokeCircle(x, y, rc * 0.75);
         // The pointer, across cap and collar.
         const double a = start + sweep * v;
         const double ca = cos(a), sa = sin(a);
         g.globalAlpha(fade);
-        g.strokeStyle(0x000000);
-        g.lineWidth(3.2);
-        g.beginPath();
-        g.moveTo(x + ca * rc * 0.2, y + sa * rc * 0.2);
-        g.lineTo(x + ca * (r - 1.5), y + sa * (r - 1.5));
-        g.stroke();
-        g.strokeStyle(hot ? kChampagneLit : 0xf0d494);
-        g.lineWidth(1.7);
-        g.beginPath();
-        g.moveTo(x + ca * rc * 0.22, y + sa * rc * 0.22);
-        g.lineTo(x + ca * (r - 2.0), y + sa * (r - 2.0));
-        g.stroke();
+        g.setStroke(0x000000, 3.2);
+        g.strokeLine(x + ca * rc * 0.2, y + sa * rc * 0.2, x + ca * (r - 1.5), y + sa * (r - 1.5));
+        g.setStroke(hot ? kChampagneLit : 0xf0d494, 1.7);
+        g.strokeLine(x + ca * rc * 0.22, y + sa * rc * 0.22, x + ca * (r - 2.0),
+                     y + sa * (r - 2.0));
         if (hot) {
             g.strokeStyle(kChampagneLit);
             g.globalAlpha(0.8 * fade);
             g.lineWidth(1.0);
-            g.beginPath();
-            g.circle(x, y, r + 1.6);
-            g.stroke();
+            g.strokeCircle(x, y, r + 1.6);
             glow(g, x, y, r + 16.0, kGlowGold, 0.1 * fade, 8);
         }
         // The name and the value.
         g.globalAlpha(fade);
         g.boldFont(7.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillStyle(hot ? kChampagneLit : kChampagne);
         knobLabel(g, k, x, y + r + 16.0);
         g.monoFont(9.0);
@@ -3256,8 +3173,7 @@ struct Spruce : Instrument {
         // The name, inlaid in gold.
         const Array<const char*, 6> letters = {"S", "P", "R", "U", "C", "E"};
         g.serifFont(15.0);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         const double gap = 5.0;
         double total = 0.0;
         for (int i = 0; i < 6; ++i) total += g.measureText(letters[i]);
@@ -3313,20 +3229,14 @@ struct Spruce : Instrument {
             const double h = kFloorTop - top;
             g.fillStyle(0x000000);
             g.globalAlpha(0.5);
-            g.beginPath();
-            g.roundRect(x0 - 1.0, top - 1.0, w + 2.0, h + 2.0, 6.0);
-            g.fill();
+            g.fillRoundRect(x0 - 1.0, top - 1.0, w + 2.0, h + 2.0, 6.0);
             g.globalAlpha(1.0);
             g.linearGradient(x0, 0, x0 + w, 0, side == 0 ? 0x26262a : 0x0a0a0b,
                              side == 0 ? 0x0a0a0b : 0x202024);
-            g.beginPath();
-            g.roundRect(x0, top, w, h, 6.0);
-            g.fill();
+            g.fillRoundRect(x0, top, w, h, 6.0);
             // The rounded top catching the light, and the long reflection.
             g.linearGradient(0, top, 0, top + 12.0, 0x3a3a3e, 0x0e0e10);
-            g.beginPath();
-            g.roundRect(x0, top, w, 12.0, 6.0);
-            g.fill();
+            g.fillRoundRect(x0, top, w, 12.0, 6.0);
             g.fillStyle(0xffffff);
             g.globalAlpha(0.4);
             g.fillRect(x0 + 4.0, top + 1.0, w - 8.0, 0.9);
@@ -3399,9 +3309,7 @@ struct Spruce : Instrument {
         g.fillRect(x, top, w, lipTop - top);
         // The front lip, a little rounded.
         g.linearGradient(0, lipTop, 0, bottom, faceLow, 0xb4ac9c);
-        g.beginPath();
-        g.roundRect(x, lipTop, w, bottom - lipTop - 0.5, 1.8);
-        g.fill();
+        g.fillRoundRect(x, lipTop, w, bottom - lipTop - 0.5, 1.8);
         g.fillStyle(0xffffff);
         g.globalAlpha(down ? 0.3 : 0.75);
         g.fillRect(x + 0.5, lipTop, w - 1, 0.8);
@@ -3428,8 +3336,7 @@ struct Spruce : Instrument {
         if (note % 12 == 0 && note >= 24 && note <= 96) {
             g.fillStyle(down ? 0x7a5a2a : 0xa49c8c);
             g.font(7);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             g.fillText(format("C%d", idiv(note, 12) - 1), x + w * 0.5, lipTop - 8.0);
         }
     }
@@ -3442,19 +3349,13 @@ struct Spruce : Instrument {
         const double end = top + kBlackLength;
         const double faceEnd = down ? end - 4.0 : end - 8.5;
         g.fillStyle(0x050506);
-        g.beginPath();
-        g.roundRect(x, top - 2, w, kBlackLength + 2, 1.6);
-        g.fill();
+        g.fillRoundRect(x, top - 2, w, kBlackLength + 2, 1.6);
         // Satin ebony, its sides falling away, a sheen down its length.
         g.linearGradient(0, top, 0, faceEnd, down ? 0x141416 : 0x18181b,
                          down ? 0x26262a : 0x34343a);
-        g.beginPath();
-        g.roundRect(x + 1.4, top, w - 2.8, faceEnd - top, 1.2);
-        g.fill();
+        g.fillRoundRect(x + 1.4, top, w - 2.8, faceEnd - top, 1.2);
         g.linearGradient(0, faceEnd, 0, end, 0x4a4a50, 0x08080a);
-        g.beginPath();
-        g.roundRect(x + 0.8, faceEnd, w - 1.6, end - faceEnd - 0.6, 1.4);
-        g.fill();
+        g.fillRoundRect(x + 0.8, faceEnd, w - 1.6, end - faceEnd - 0.6, 1.4);
         g.fillStyle(0xffffff);
         g.globalAlpha(down ? 0.08 : 0.16);
         g.fillRect(x + 2.0, top + 4, 1.0, faceEnd - top - 7);

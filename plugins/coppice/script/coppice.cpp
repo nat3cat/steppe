@@ -2388,57 +2388,6 @@ struct Coppice : Instrument {
 
     // --- drawing --------------------------------------------------------------------------------
 
-    void panel(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, Theme::surface, kGroundBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 10);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-        g.strokeStyle(Theme::lineLit);
-        g.globalAlpha(0.5);
-        g.beginPath();
-        g.moveTo(x + 10, y + 0.5);
-        g.lineTo(x + w - 10, y + 0.5);
-        g.stroke();
-        g.globalAlpha(1.0);
-    }
-
-    void well(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, kGraphTop, kGraphBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 6);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-    }
-
-    void heading(Canvas& g, const char* text, double x, double y) {
-        g.fillStyle(Theme::text);
-        g.serifFont(15);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void aside(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.serifItalicFont(10.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void label(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
     bool hovered(double x, double y, double w, double h) const {
         return dragging == 0 && hoverX >= x && hoverX < x + w && hoverY >= y && hoverY < y + h;
     }
@@ -2452,15 +2401,11 @@ struct Coppice : Instrument {
         if (!dialLive[k]) g.globalAlpha(0.35);
         const double from0 = 0.75 * pi, sweep = 1.5 * pi;
         g.lineCap(LineCap::Round);
-        g.strokeStyle(kInk);
-        g.lineWidth(r > 16 ? 5.0 : 4.0);
-        g.beginPath();
-        g.arc(x, y, r, from0, from0 + sweep);
-        g.stroke();
+        g.setStroke(kInk, r > 16 ? 5.0 : 4.0);
+        g.strokeArc(x, y, r, from0, from0 + sweep);
         const double at = from0 + sweep * clamp(readParam(code, 0), 0.0, 1.0);
         const double from = bipolar(code) ? from0 + 0.5 * sweep : from0;
-        g.strokeStyle(dialColour[k]);
-        g.lineWidth(r > 16 ? 3.6 : 3.0);
+        g.setStroke(dialColour[k], r > 16 ? 3.6 : 3.0);
         if (abs(at - from) > 0.001) {
             g.beginPath();
             if (at >= from)
@@ -2470,19 +2415,13 @@ struct Coppice : Instrument {
             g.stroke();
         }
         g.radialGradient(x, y - r * 0.25, 2, r - 3, hot ? kKnobHot : kKnobLight, kKnobDark);
-        g.beginPath();
-        g.circle(x, y, r - 5.5);
-        g.fill();
-        g.strokeStyle(Theme::text);
-        g.lineWidth(1.8);
-        g.beginPath();
-        g.moveTo(x + cos(at) * (r - 12), y + sin(at) * (r - 12));
-        g.lineTo(x + cos(at) * (r - 7), y + sin(at) * (r - 7));
-        g.stroke();
+        g.fillCircle(x, y, r - 5.5);
+        g.setStroke(Theme::text, 1.8);
+        g.strokeLine(x + cos(at) * (r - 12), y + sin(at) * (r - 12), x + cos(at) * (r - 7),
+                     y + sin(at) * (r - 7));
         g.fillStyle(Theme::textFaint);
         g.boldFont(8);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         fillDialName(g, code, x, y - r - 9);
         g.fillStyle(hot ? Theme::text : Theme::textMuted);
         g.monoFont(9.5);
@@ -2501,25 +2440,14 @@ struct Coppice : Instrument {
 
     // A button's face, and the style its text takes.
     void pill(Canvas& g, double x, double y, double w, double h, bool lit, int colour, bool hot) {
-        g.fillStyle(lit ? colour : (hot ? 0x3A2F27 : Theme::raised));
-        g.beginPath();
-        g.roundRect(x, y, w, h, min(h * 0.5, 11.0));
-        g.fill();
-        if (!lit) {
-            g.strokeStyle(Theme::line);
-            g.lineWidth(1);
-            g.stroke();
-        }
-        g.fillStyle(lit ? kInk : (hot ? Theme::text : Theme::textMuted));
-        g.boldFont(9);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.buttonFace(x, y, w, h, min(h * 0.5, 11.0),
+                     lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
+                     lit ? kInk : (hot ? Theme::text : Theme::textMuted), 9);
     }
 
     // An LFO shape's icon: a cycle of it.
     void shapeIcon(Canvas& g, int shape, double x, double y, double w, double h, int colour) {
-        g.strokeStyle(colour);
-        g.lineWidth(1.4);
+        g.setStroke(colour, 1.4);
         g.lineJoin(LineJoin::Round);
         g.beginPath();
         for (int i = 0; i <= 24; ++i) {
@@ -2541,11 +2469,8 @@ struct Coppice : Instrument {
         const bool lit = buttonLit(k);
         if (style == bShape) {
             g.fillStyle(lit ? 0x3A2F3F : (hot ? 0x3A2F27 : Theme::raised));
-            g.beginPath();
-            g.roundRect(x, y, w, h, 6);
-            g.fill();
-            g.strokeStyle(lit ? buttonColour[k] : Theme::line);
-            g.lineWidth(1);
+            g.fillRoundRect(x, y, w, h, 6);
+            g.setStroke(lit ? buttonColour[k] : Theme::line, 1);
             g.stroke();
             shapeIcon(g, buttonValue[k], x + 8, y + 4, w - 16, h - 8,
                       lit ? buttonColour[k] : (hot ? Theme::text : Theme::textFaint));
@@ -2555,24 +2480,6 @@ struct Coppice : Instrument {
         pill(g, x, y, w, h, lit, buttonColour[k], hot);
         fillButton(g, buttonCode[k], buttonValue[k], x + w * 0.5, y + h * 0.5 + 0.5);
         g.globalAlpha(1.0);
-    }
-
-    void drawLevel(Canvas& g, double x, double y, double w, double left, double right) {
-        for (int c = 0; c < 2; ++c) {
-            const double db = c == 0 ? left : right;
-            const double y0 = y + c * 6;
-            g.fillStyle(kInk);
-            g.beginPath();
-            g.roundRect(x, y0, w, 4, 2);
-            g.fill();
-            const double t = clamp((db + 60.0) / 60.0, 0.0, 1.0);
-            if (t > 0.0) {
-                g.linearGradient(x, 0, x + w, 0, kMeterLow, db > -0.1 ? Theme::alert : kMeterHigh);
-                g.beginPath();
-                g.roundRect(x, y0, w * t, 4, 2);
-                g.fill();
-            }
-        }
     }
 
     // --- the mark and the header --------------------------------------------------------------
@@ -2589,17 +2496,14 @@ struct Coppice : Instrument {
         g.closePath();
         g.fill();
         g.fillStyle(kHazel);
-        g.beginPath();
-        g.ellipse(x, y + 11, 11, 3);
-        g.fill();
+        g.fillEllipse(x, y + 11, 11, 3);
         const int playing = soundingNow.get();
         g.lineCap(LineCap::Round);
         for (int k = 0; k < 7; ++k) {
             const double base = x - 8 + k * 2.7;
             const double lean = (k - 3) * 2.6;
             const double tall = 18 + 5 * sin(k * 2.1);
-            g.strokeStyle(k < playing ? kLinen : (imod(k, 2) == 0 ? kShoot : 0x8A9A57));
-            g.lineWidth(1.5);
+            g.setStroke(k < playing ? kLinen : (imod(k, 2) == 0 ? kShoot : 0x8A9A57), 1.5);
             g.beginPath();
             g.moveTo(base, y + 10);
             g.quadraticCurveTo(base + lean * 0.2, y + 10 - tall * 0.6, base + lean, y + 10 - tall);
@@ -2611,8 +2515,7 @@ struct Coppice : Instrument {
     void drawSummary(Canvas& g, double x, double y) {
         g.fillStyle(Theme::textMuted);
         g.serifItalicFont(13);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         if (fileFrames.get() == 0) {
             g.fillText("no sound: choose a file", x, y);
             return;
@@ -2642,19 +2545,17 @@ struct Coppice : Instrument {
         drawMark(g, 34, 30);
         g.fillStyle(Theme::text);
         g.serifFont(25);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         g.fillText("Coppice", 60, 41);
         drawSummary(g, 68 + g.measureText("Coppice"), 41);
-        label(g, "VOICES", 1032, 24, TextAlign::Center);
+        g.label("VOICES", 1032, 24, TextAlign::Center);
         g.fillStyle(Theme::text);
         g.monoFont(13);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         const int most = choiceOf(21) == 0 ? roundToInt(valueOf(22)) : 1;
         g.fillText(format("%d / %d", soundingNow.get(), most), 1032, 42);
-        label(g, "OUT", 1080, 30, TextAlign::Right);
-        drawLevel(g, 1088, 25, 120, outLeft.get(), outRight.get());
+        g.label("OUT", 1080, 30, TextAlign::Right);
+        g.stereoMeter(1088, 25, 120, outLeft.get(), outRight.get(), kInk, kMeterLow, kMeterHigh);
     }
 
     // --- the sample ---------------------------------------------------------------------------
@@ -2693,13 +2594,13 @@ struct Coppice : Instrument {
     }
 
     void drawWave(Canvas& g) {
-        well(g, wavX, wavY, wavW, wavH);
+        g.shadedWell(wavX, wavY, wavW, wavH, kGraphTop, kGraphBottom);
         const int n = fileFrames.get();
         if (n == 0) {
-            aside(g,
-                  "no file: drop one on the box above, click it to choose, or pick a factory "
-                  "patch",
-                  wavX + wavW * 0.5, wavY + wavH * 0.5, TextAlign::Center);
+            g.aside(
+                "no file: drop one on the box above, click it to choose, or pick a factory "
+                "patch",
+                wavX + wavW * 0.5, wavY + wavH * 0.5, TextAlign::Center, 10.5);
             return;
         }
         const int m = choiceOf(1);
@@ -2737,8 +2638,7 @@ struct Coppice : Instrument {
             g.globalAlpha(0.07);
             g.fillRect(la, laneTop, max(lb - la, 1.0), laneBottom - laneTop);
             g.globalAlpha(1.0);
-            g.strokeStyle(kShoot);
-            g.lineWidth(hotHandle == -10 || (dragging == 5) ? 2.4 : 1.6);
+            g.setStroke(kShoot, hotHandle == -10 || (dragging == 5) ? 2.4 : 1.6);
             g.beginPath();
             g.moveTo(la, laneBottom);
             g.lineTo(la, y);
@@ -2749,12 +2649,10 @@ struct Coppice : Instrument {
                 const double x = k == 0 ? la : lb;
                 const bool hot = hotHandle == 11 + k || (dragging == 4 && handle == 11 + k);
                 g.fillStyle(hot ? kLinen : kShoot);
-                g.beginPath();
-                g.roundRect(x - 4, y - 5, 8, 10, 2);
-                g.fill();
+                g.fillRoundRect(x - 4, y - 5, 8, 10, 2);
             }
             if (choiceOf(10) == kPingPong)
-                aside(g, "back and forth", (la + lb) * 0.5, y - 1, TextAlign::Center);
+                g.aside("back and forth", (la + lb) * 0.5, y - 1, TextAlign::Center, 10.5);
         }
         // The slices, numbered, with the keys that play them.
         if (m == kSlice) {
@@ -2768,16 +2666,12 @@ struct Coppice : Instrument {
                 g.strokeStyle(lit ? kLinen : kShoot);
                 g.globalAlpha(lit ? 1.0 : 0.6);
                 g.lineWidth(lit ? 1.6 : 1.0);
-                g.beginPath();
-                g.moveTo(x + 0.5, wavY + flagH + 2);
-                g.lineTo(x + 0.5, laneBottom);
-                g.stroke();
+                g.strokeLine(x + 0.5, wavY + flagH + 2, x + 0.5, laneBottom);
                 g.globalAlpha(1.0);
                 if (x - lastLabel >= 24.0) {
                     g.fillStyle(lit ? kLinen : kShoot);
                     g.boldFont(8);
-                    g.textAlign(TextAlign::Left);
-                    g.textBaseline(TextBaseline::Middle);
+                    g.align(TextAlign::Left, TextBaseline::Middle);
                     g.fillText(format("%d", k + 1), x + 3, wavY + flagH + loopH * 0.5 + 1);
                     g.fillStyle(lit ? kLinen : Theme::textFaint);
                     g.monoFont(8);
@@ -2787,28 +2681,20 @@ struct Coppice : Instrument {
             }
         }
         // Where each voice plays.
-        g.strokeStyle(kLinen);
-        g.lineWidth(1);
+        g.setStroke(kLinen, 1);
         g.globalAlpha(0.8);
         for (int v = 0; v < kVoices; ++v) {
             if (heads[v] < 0.0) continue;
             const double x = xOfFrame(heads[v]);
-            g.beginPath();
-            g.moveTo(x + 0.5, laneTop);
-            g.lineTo(x + 0.5, laneBottom);
-            g.stroke();
+            g.strokeLine(x + 0.5, laneTop, x + 0.5, laneBottom);
         }
         g.globalAlpha(1.0);
         // The start and end flags.
         for (int k = 0; k < 2; ++k) {
             const double x = xOfShare(valueOf(2 + k));
             const bool hot = hotHandle == 2 + k || (dragging == 4 && handle == 2 + k);
-            g.strokeStyle(hot ? kLinen : kHazel);
-            g.lineWidth(hot ? 1.6 : 1.1);
-            g.beginPath();
-            g.moveTo(x + 0.5, wavY + 3);
-            g.lineTo(x + 0.5, laneBottom);
-            g.stroke();
+            g.setStroke(hot ? kLinen : kHazel, hot ? 1.6 : 1.1);
+            g.strokeLine(x + 0.5, wavY + 3, x + 0.5, laneBottom);
             const double d = k == 0 ? 1.0 : -1.0;
             g.fillStyle(hot ? kLinen : kHazel);
             g.beginPath();
@@ -2819,20 +2705,18 @@ struct Coppice : Instrument {
             g.fill();
             g.fillStyle(kInk);
             g.boldFont(7);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             g.fillText(k == 0 ? "S" : "E", x + 0.5 + 3.5 * d, wavY + 8.5);
         }
     }
 
     // A close-up: kPane points of the sound from `from`, scaled to fill it.
     void drawPane(Canvas& g, double x, int from, const char* name) {
-        label(g, name, x + 2, paneY - 8, TextAlign::Left);
-        aside(g, "2.5 ms each way", x + paneW - 2, paneY - 8, TextAlign::Right);
-        well(g, x, paneY, paneW, paneH);
+        g.label(name, x + 2, paneY - 8, TextAlign::Left);
+        g.aside("2.5 ms each way", x + paneW - 2, paneY - 8, TextAlign::Right, 10.5);
+        g.shadedWell(x, paneY, paneW, paneH, kGraphTop, kGraphBottom);
         const double mid = paneY + paneH * 0.5;
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
+        g.setStroke(Theme::line, 1);
         g.beginPath();
         g.moveTo(x + 4, mid);
         g.lineTo(x + paneW - 4, mid);
@@ -2842,8 +2726,7 @@ struct Coppice : Instrument {
         if (fileFrames.get() == 0) return;
         double most = 0.05;
         for (int j = 0; j < kPane; ++j) most = max(most, abs(pane[from + j]));
-        g.strokeStyle(kHazel);
-        g.lineWidth(1.4);
+        g.setStroke(kHazel, 1.4);
         g.lineJoin(LineJoin::Round);
         g.beginPath();
         for (int j = 0; j < kPane; ++j) {
@@ -2858,20 +2741,20 @@ struct Coppice : Instrument {
     }
 
     void drawSamplePanel(Canvas& g) {
-        panel(g, smpX, smpY, smpW, smpH);
-        heading(g, "Sample", smpX + 18, smpY + 25);
+        g.shadedPanel(smpX, smpY, smpW, smpH, kGroundBottom);
+        g.heading("Sample", smpX + 18, smpY + 25, 15);
         drawWave(g);
         const int m = choiceOf(1);
-        if (m == kClassic) label(g, "LOOP", smpX + 326, rowY - 26, TextAlign::Center);
+        if (m == kClassic) g.label("LOOP", smpX + 326, rowY - 26, TextAlign::Center);
         if (m == kSlice) {
-            label(g, "SLICE BY", smpX + 288, rowY - 26, TextAlign::Center);
-            label(g, "PLAY", smpX + 623, rowY - 26, TextAlign::Center);
+            g.label("SLICE BY", smpX + 288, rowY - 26, TextAlign::Center);
+            g.label("PLAY", smpX + 623, rowY - 26, TextAlign::Center);
         }
         if (m == kOneShot) {
-            aside(g, "plays the region whole at each key, whatever the key does after", smpX + 200,
-                  rowY - 8, TextAlign::Left);
-            aside(g, "(so the amp's release does not apply)", smpX + 200, rowY + 8,
-                  TextAlign::Left);
+            g.aside("plays the region whole at each key, whatever the key does after", smpX + 200,
+                    rowY - 8, TextAlign::Left, 10.5);
+            g.aside("(so the amp's release does not apply)", smpX + 200, rowY + 8, TextAlign::Left,
+                    10.5);
         }
         // Reversed, the start is the region's end (or the slice's), and the
         // end its start.
@@ -2890,12 +2773,12 @@ struct Coppice : Instrument {
     // --- pitch, voice and the filter ----------------------------------------------------------
 
     void drawPitchPanel(Canvas& g) {
-        panel(g, pitX, pitY, pitW, pitH);
-        heading(g, "Pitch & Voice", pitX + 18, pitY + 25);
-        label(g, "MODE", pitX + 494, pRow1 - 26, TextAlign::Center);
-        label(g, "OVERSAMPLING", pitX + 494, pRow2 - 26, TextAlign::Center);
+        g.shadedPanel(pitX, pitY, pitW, pitH, kGroundBottom);
+        g.heading("Pitch & Voice", pitX + 18, pitY + 25, 15);
+        g.label("MODE", pitX + 494, pRow1 - 26, TextAlign::Center);
+        g.label("OVERSAMPLING", pitX + 494, pRow2 - 26, TextAlign::Center);
         if (choiceOf(1) == kSlice)
-            aside(g, "a slice keeps its own pitch", pitX + 176, pRow2, TextAlign::Left);
+            g.aside("a slice keeps its own pitch", pitX + 176, pRow2, TextAlign::Left, 10.5);
     }
 
     double hzAt(double x) const { return 20.0 * exp2((x - curveX) / curveW * log2(1000.0)); }
@@ -2949,25 +2832,21 @@ struct Coppice : Instrument {
     }
 
     void drawFilterPanel(Canvas& g) {
-        panel(g, filX, filY, filW, filH);
-        heading(g, "Filter", filX + 18, filY + 25);
-        well(g, curveX, curveY, curveW, curveH);
+        g.shadedPanel(filX, filY, filW, filH, kGroundBottom);
+        g.heading("Filter", filX + 18, filY + 25, 15);
+        g.shadedWell(curveX, curveY, curveW, curveH, kGraphTop, kGraphBottom);
         g.frequencyGrid(curveX, curveY, curveW, curveH, 20, 20000);
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.beginPath();
-        g.moveTo(curveX + 4, dbY(0.0));
-        g.lineTo(curveX + curveW - 4, dbY(0.0));
-        g.stroke();
+        g.setStroke(Theme::line, 1);
+        g.strokeLine(curveX + 4, dbY(0.0), curveX + curveW - 4, dbY(0.0));
         const int type = choiceOf(30);
         const double cx = fCol + fStep + 40 + 68;
         if (type == kOff) g.globalAlpha(0.35);
-        if (type != kSvf) label(g, "SLOPE", cx, fRow1 - 26, TextAlign::Center);
+        if (type != kSvf) g.label("SLOPE", cx, fRow1 - 26, TextAlign::Center);
         g.globalAlpha(1.0);
-        if (type == kSvf) label(g, "MODE", cx, fRow1 - 36, TextAlign::Center);
+        if (type == kSvf) g.label("MODE", cx, fRow1 - 36, TextAlign::Center);
         if (type == kOff) {
-            aside(g, "off: the sample plays as it is", curveX + curveW * 0.5,
-                  curveY + curveH * 0.5 - 14, TextAlign::Center);
+            g.aside("off: the sample plays as it is", curveX + curveW * 0.5,
+                    curveY + curveH * 0.5 - 14, TextAlign::Center, 10.5);
             return;
         }
         g.save();
@@ -2991,8 +2870,7 @@ struct Coppice : Instrument {
                 g.fill();
                 g.globalAlpha(1.0);
             } else {
-                g.strokeStyle(kSand);
-                g.lineWidth(1.8);
+                g.setStroke(kSand, 1.8);
                 g.lineJoin(LineJoin::Round);
                 g.stroke();
             }
@@ -3002,11 +2880,8 @@ struct Coppice : Instrument {
         const double ny = curveY + curveH - 12 - (curveH - 24) * clamp(valueOf(32), 0.0, 1.0);
         const bool hot = dragging == 2 || hovered(nx - 10, ny - 10, 20, 20);
         g.fillStyle(kInk);
-        g.beginPath();
-        g.circle(nx, ny, hot ? 7.5 : 6.5);
-        g.fill();
-        g.strokeStyle(kSand);
-        g.lineWidth(2);
+        g.fillCircle(nx, ny, hot ? 7.5 : 6.5);
+        g.setStroke(kSand, 2);
         g.stroke();
     }
 
@@ -3032,9 +2907,9 @@ struct Coppice : Instrument {
     double levelY(double level) const { return shapeY + shapeH - 8 - (shapeH - 18) * level; }
 
     void drawEnvPanel(Canvas& g) {
-        panel(g, envX, envY, envW, envH);
-        heading(g, "Envelopes", envX + 18, envY + 25);
-        well(g, shapeX, shapeY, shapeW, shapeH);
+        g.shadedPanel(envX, envY, envW, envH, kGroundBottom);
+        g.heading("Envelopes", envX + 18, envY + 25, 15);
+        g.shadedWell(shapeX, shapeY, shapeW, shapeH, kGraphTop, kGraphBottom);
         const int base = envBase(envTab);
         const int colour = envColour(envTab);
         const double s = valueOf(base + 2);
@@ -3059,8 +2934,7 @@ struct Coppice : Instrument {
         g.globalAlpha(0.12);
         g.fill();
         g.globalAlpha(1.0);
-        g.strokeStyle(colour);
-        g.lineWidth(1.8);
+        g.setStroke(colour, 1.8);
         g.lineJoin(LineJoin::Round);
         g.stroke();
         for (int k = 0; k < 3; ++k) {
@@ -3068,11 +2942,8 @@ struct Coppice : Instrument {
             const double hy = k == 0 ? top : k == 1 ? sy : bottom;
             const bool hot = (dragging == 3 && handle == k) || hovered(hx - 9, hy - 9, 18, 18);
             g.fillStyle(kInk);
-            g.beginPath();
-            g.circle(hx, hy, hot ? 6 : 5);
-            g.fill();
-            g.strokeStyle(colour);
-            g.lineWidth(1.8);
+            g.fillCircle(hx, hy, hot ? 6 : 5);
+            g.setStroke(colour, 1.8);
             g.stroke();
         }
         // Where the newest note is.
@@ -3086,27 +2957,21 @@ struct Coppice : Instrument {
             if (stage == 3) x = xd + 0.5 * (xs - xd);
             if (stage == 4) x = xs + (xr - xs) * clamp(1.0 - cbrt(level / max(s, 1e-6)), 0.0, 1.0);
             g.fillStyle(kLinen);
-            g.beginPath();
-            g.circle(x, levelY(level), 3.5);
-            g.fill();
+            g.fillCircle(x, levelY(level), 3.5);
         }
     }
 
     // --- the LFOs -----------------------------------------------------------------------------
 
     void drawLfoPanel(Canvas& g) {
-        panel(g, lfoX, lfoY, lfoW, lfoH);
-        heading(g, "LFOs", lfoX + 18, lfoY + 25);
-        well(g, cycleX, cycleY, cycleW, cycleH);
+        g.shadedPanel(lfoX, lfoY, lfoW, lfoH, kGroundBottom);
+        g.heading("LFOs", lfoX + 18, lfoY + 25, 15);
+        g.shadedWell(cycleX, cycleY, cycleW, cycleH, kGraphTop, kGraphBottom);
         const int l = lfoTab;
         const int shape = choiceOf(lc(l, 0));
         const double mid = cycleY + cycleH * 0.5, half = cycleH * 0.38;
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.beginPath();
-        g.moveTo(cycleX + 6, mid);
-        g.lineTo(cycleX + cycleW - 6, mid);
-        g.stroke();
+        g.setStroke(Theme::line, 1);
+        g.strokeLine(cycleX + 6, mid, cycleX + cycleW - 6, mid);
         // Two cycles from a note's start, fading in over the delay.
         const bool synced = valueOf(lc(l, 1)) > 0.5;
         const double hz = synced ? 2.0 / divisionBeats(choiceOf(lc(l, 3))) : valueOf(lc(l, 2));
@@ -3139,17 +3004,15 @@ struct Coppice : Instrument {
             const double total = from + 2.0 * t;
             const double v = lfoWave(shape, total - floor(total), floorToInt(total), 7);
             g.fillStyle(kLinen);
-            g.beginPath();
-            g.circle(cycleX + 8 + t * (cycleW - 16), mid - v * half, 3.5);
-            g.fill();
+            g.fillCircle(cycleX + 8 + t * (cycleW - 16), mid - v * half, 3.5);
         }
     }
 
     void drawModPanel(Canvas& g) {
-        panel(g, modX, modY, modW, modH);
-        heading(g, "Modulation", modX + 18, modY + 25);
-        aside(g, "a source moves a setting by its amount", modX + modW - 18, modY + 25,
-              TextAlign::Right);
+        g.shadedPanel(modX, modY, modW, modH, kGroundBottom);
+        g.heading("Modulation", modX + 18, modY + 25, 15);
+        g.aside("a source moves a setting by its amount", modX + modW - 18, modY + 25,
+                TextAlign::Right, 10.5);
     }
 
     void draw(Canvas& g) {
@@ -3201,10 +3064,8 @@ struct Coppice : Instrument {
                 const int key = first + k;
                 if (key < kLowKey || key > kHighKey) continue;
                 g.fillStyle(key == newestKey.get() ? kLinen : kShoot);
-                g.beginPath();
-                g.roundRect(keyLeft(key) + 1, stripY + (black(key) ? 0 : 6), keyWidth(key) - 2, 6,
-                            1.5);
-                g.fill();
+                g.fillRoundRect(keyLeft(key) + 1, stripY + (black(key) ? 0 : 6), keyWidth(key) - 2,
+                                6, 1.5);
             }
             return;
         }

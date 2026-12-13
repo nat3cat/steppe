@@ -1535,6 +1535,111 @@ void Canvas::fillText(const char* text, double x, double y) {
 double Canvas::measureText(const char* text) const {
     return painter_ && text ? painter_->measureText(text) : 0.0;
 }
+void Canvas::setStroke(int colour, double width) {
+    strokeStyle(colour);
+    lineWidth(width);
+}
+void Canvas::align(TextAlign horizontal, TextBaseline vertical) {
+    textAlign(horizontal);
+    textBaseline(vertical);
+}
+void Canvas::strokeLine(double x1, double y1, double x2, double y2) {
+    beginPath();
+    moveTo(x1, y1);
+    lineTo(x2, y2);
+    stroke();
+}
+void Canvas::fillRoundRect(double x, double y, double w, double h, double radius) {
+    beginPath();
+    roundRect(x, y, w, h, radius);
+    fill();
+}
+void Canvas::strokeRoundRect(double x, double y, double w, double h, double radius) {
+    beginPath();
+    roundRect(x, y, w, h, radius);
+    stroke();
+}
+void Canvas::fillCircle(double x, double y, double radius) {
+    beginPath();
+    circle(x, y, radius);
+    fill();
+}
+void Canvas::strokeCircle(double x, double y, double radius) {
+    beginPath();
+    circle(x, y, radius);
+    stroke();
+}
+void Canvas::fillEllipse(double x, double y, double radiusX, double radiusY) {
+    beginPath();
+    ellipse(x, y, radiusX, radiusY);
+    fill();
+}
+void Canvas::strokeArc(double x, double y, double radius, double startAngle, double endAngle) {
+    beginPath();
+    arc(x, y, radius, startAngle, endAngle);
+    stroke();
+}
+void Canvas::shadedPanel(double x, double y, double w, double h, int bottom) {
+    linearGradient(0, y, 0, y + h, Theme::surface, bottom);
+    fillRoundRect(x, y, w, h, 10);
+    setStroke(Theme::line, 1);
+    stroke();
+    strokeStyle(Theme::lineLit);
+    globalAlpha(.5);
+    strokeLine(x + 10, y + .5, x + w - 10, y + .5);
+    globalAlpha(1);
+}
+void Canvas::shadedWell(double x, double y, double w, double h, int top, int bottom) {
+    linearGradient(0, y, 0, y + h, top, bottom);
+    fillRoundRect(x, y, w, h, 6);
+    setStroke(Theme::line, 1);
+    stroke();
+}
+void Canvas::heading(const char* text, double x, double y, double size) {
+    fillStyle(Theme::text);
+    serifFont(size);
+    align(TextAlign::Left, TextBaseline::Middle);
+    fillText(text, x, y);
+}
+void Canvas::aside(const char* text, double x, double y, TextAlign edge, double size) {
+    fillStyle(Theme::textFaint);
+    serifItalicFont(size);
+    align(edge, TextBaseline::Middle);
+    fillText(text, x, y);
+}
+void Canvas::label(const char* text, double x, double y, TextAlign edge) {
+    fillStyle(Theme::textFaint);
+    boldFont(8.5);
+    align(edge, TextBaseline::Middle);
+    fillText(text, x, y);
+}
+void Canvas::buttonFace(double x, double y, double w, double h, double radius, int background,
+                        bool outline, int ink, double size) {
+    fillStyle(background);
+    fillRoundRect(x, y, w, h, radius);
+    if (outline) {
+        setStroke(Theme::line, 1);
+        stroke();
+    }
+    fillStyle(ink);
+    boldFont(size);
+    align(TextAlign::Center, TextBaseline::Middle);
+}
+void Canvas::stereoMeter(double x, double y, double w, double leftDb, double rightDb,
+                         int background, int low, int high) {
+    for (int channel = 0; channel < 2; ++channel) {
+        const double db = channel == 0 ? leftDb : rightDb;
+        const double row = y + channel * 6;
+        fillStyle(background);
+        fillRoundRect(x, row, w, 4, 2);
+        const double t = clamp((db + 60.) / 60., 0., 1.);
+        if (t > 0.) {
+            linearGradient(x, 0, x + w, 0, low, db > -.1 ? Theme::alert : high);
+            fillRoundRect(x, row, w * t, 4, 2);
+        }
+    }
+}
+
 void Canvas::panel(double x, double y, double w, double h, const char* title) {
     if (painter_) painter_->panel(x, y, w, h, title ? title : "");
 }

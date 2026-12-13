@@ -495,72 +495,10 @@ struct Hickory : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void panel(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, Theme::surface, kGroundBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 10);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-        g.strokeStyle(Theme::lineLit);
-        g.globalAlpha(0.5);
-        g.beginPath();
-        g.moveTo(x + 10, y + 0.5);
-        g.lineTo(x + w - 10, y + 0.5);
-        g.stroke();
-        g.globalAlpha(1.0);
-    }
-
-    void well(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, kGraphTop, kGraphBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 6);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-    }
-
-    void heading(Canvas& g, const char* text, double x, double y) {
-        g.fillStyle(Theme::text);
-        g.serifFont(14);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void aside(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.serifItalicFont(10.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void label(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
     void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
               int colour, bool hot) {
-        g.fillStyle(lit ? colour : (hot ? 0x3A2F27 : Theme::raised));
-        g.beginPath();
-        g.roundRect(x, y, w, h, h * 0.5);
-        g.fill();
-        if (!lit) {
-            g.strokeStyle(Theme::line);
-            g.lineWidth(1);
-            g.stroke();
-        }
-        g.fillStyle(lit ? kInk : Theme::textMuted);
-        g.boldFont(9.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
+                     lit ? kInk : Theme::textMuted, 9.5);
         g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
     }
 
@@ -573,15 +511,11 @@ struct Hickory : Effect {
               bool hot, const char* name) {
         const double start = 0.75 * pi, sweep = 1.5 * pi;
         g.lineCap(LineCap::Round);
-        g.strokeStyle(kInk);
-        g.lineWidth(r > 32 ? 6 : 5);
-        g.beginPath();
-        g.arc(x, y, r, start, start + sweep);
-        g.stroke();
+        g.setStroke(kInk, r > 32 ? 6 : 5);
+        g.strokeArc(x, y, r, start, start + sweep);
         const double at = start + sweep * clamp(norm, 0.0, 1.0);
         const double base = start + sweep * clamp(from, 0.0, 1.0);
-        g.strokeStyle(colour);
-        g.lineWidth(r > 32 ? 4.5 : 3.5);
+        g.setStroke(colour, r > 32 ? 4.5 : 3.5);
         if (abs(at - base) > 0.001) {
             g.beginPath();
             if (at >= base)
@@ -591,27 +525,20 @@ struct Hickory : Effect {
             g.stroke();
         }
         g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
-        g.beginPath();
-        g.circle(x, y, r - 7);
-        g.fill();
-        g.strokeStyle(Theme::text);
-        g.lineWidth(2);
-        g.beginPath();
-        g.moveTo(x + cos(at) * (r - 16), y + sin(at) * (r - 16));
-        g.lineTo(x + cos(at) * (r - 9), y + sin(at) * (r - 9));
-        g.stroke();
+        g.fillCircle(x, y, r - 7);
+        g.setStroke(Theme::text, 2);
+        g.strokeLine(x + cos(at) * (r - 16), y + sin(at) * (r - 16), x + cos(at) * (r - 9),
+                     y + sin(at) * (r - 9));
         g.fillStyle(Theme::textFaint);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(name, x, y - r - 12);
     }
 
     void valueStyle(Canvas& g, double size) {
         g.fillStyle(Theme::text);
         g.monoFont(size);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
     }
 
     // The mark: a hickory leaf, its leaflets in pairs and one at the tip.
@@ -646,39 +573,22 @@ struct Hickory : Effect {
             leaflet(g, bx, by, -0.2, len);
         }
         g.fillStyle(kHickory);
-        g.beginPath();
-        g.circle(x - 7, y + 13, 2.6);
-        g.fill();
+        g.fillCircle(x - 7, y + 13, 2.6);
     }
 
     // --- the header ---------------------------------------------------------------------------
 
     void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
                    const char* name) {
-        label(g, name, x - 8, y + 4, TextAlign::Right);
-        for (int c = 0; c < 2; ++c) {
-            const double db = c == 0 ? left : right;
-            const double my = y + c * 6;
-            g.fillStyle(kInk);
-            g.beginPath();
-            g.roundRect(x, my, w, 4, 2);
-            g.fill();
-            const double t = clamp((db + 60.0) / 60.0, 0.0, 1.0);
-            if (t > 0.0) {
-                g.linearGradient(x, 0, x + w, 0, kMeterLow, db > -0.1 ? Theme::alert : kMeterHigh);
-                g.beginPath();
-                g.roundRect(x, my, w * t, 4, 2);
-                g.fill();
-            }
-        }
+        g.label(name, x - 8, y + 4, TextAlign::Right);
+        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
     }
 
     void drawHeader(Canvas& g) {
         drawMark(g, 31, 30);
         g.fillStyle(Theme::text);
         g.serifFont(23);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         g.fillText("Hickory", 52, 37);
         const double tw = g.measureText("Hickory");
         g.fillStyle(Theme::textMuted);
@@ -695,43 +605,32 @@ struct Hickory : Effect {
     void drawBar(Canvas& g, double y, double t, int colour, const char* name, const char* left,
                  const char* right) {
         const double bx = sx + 52, bw = ss - 52 - 74;
-        label(g, name, sx, y, TextAlign::Left);
-        label(g, left, bx - 6, y, TextAlign::Right);
-        label(g, right, bx + bw + 6, y, TextAlign::Left);
+        g.label(name, sx, y, TextAlign::Left);
+        g.label(left, bx - 6, y, TextAlign::Right);
+        g.label(right, bx + bw + 6, y, TextAlign::Left);
         g.fillStyle(kInk);
-        g.beginPath();
-        g.roundRect(bx, y - 2.5, bw, 5, 2.5);
-        g.fill();
+        g.fillRoundRect(bx, y - 2.5, bw, 5, 2.5);
         const double mid = bx + bw * 0.5, at = bx + bw * 0.5 * (1.0 + clamp(t, -1.0, 1.0));
         g.fillStyle(colour);
-        g.beginPath();
-        g.roundRect(min(mid, at), y - 2.5, abs(at - mid), 5, 2.5);
-        g.fill();
+        g.fillRoundRect(min(mid, at), y - 2.5, abs(at - mid), 5, 2.5);
         g.fillStyle(Theme::textMuted);
         g.fillRect(mid - 0.5, y - 5, 1, 10);
         g.fillStyle(Theme::text);
-        g.beginPath();
-        g.circle(at, y, 3.5);
-        g.fill();
+        g.fillCircle(at, y, 3.5);
     }
 
     void drawImage(Canvas& g) {
-        panel(g, ix, iy, iw, ih);
-        heading(g, "Image", ix + 16, iy + 18);
-        aside(g, "the mid up, the side across", ix + iw - 16, iy + 18, TextAlign::Right);
-        well(g, sx, sy, ss, ss);
+        g.shadedPanel(ix, iy, iw, ih, kGroundBottom);
+        g.heading("Image", ix + 16, iy + 18, 14);
+        g.aside("the mid up, the side across", ix + iw - 16, iy + 18, TextAlign::Right, 10.5);
+        g.shadedWell(sx, sy, ss, ss, kGraphTop, kGraphBottom);
         const double r = ss * 0.5 - 14;
         g.save();
         g.clip(sx, sy, ss, ss);
         // The guides: the mid and the side, and the two channels on the diagonals.
-        g.strokeStyle(kGrid);
-        g.lineWidth(1);
-        g.beginPath();
-        g.circle(scx, scy, r);
-        g.stroke();
-        g.beginPath();
-        g.circle(scx, scy, r * 0.5);
-        g.stroke();
+        g.setStroke(kGrid, 1);
+        g.strokeCircle(scx, scy, r);
+        g.strokeCircle(scx, scy, r * 0.5);
         g.strokeStyle(kGridLit);
         g.beginPath();
         g.moveTo(scx, scy - r);
@@ -776,15 +675,14 @@ struct Hickory : Effect {
         }
         g.globalAlpha(1.0);
         g.restore();
-        label(g, "M", scx, sy + 8, TextAlign::Center);
-        label(g, "L", scx - d - 6, scy - d - 6, TextAlign::Center);
-        label(g, "R", scx + d + 6, scy - d - 6, TextAlign::Center);
-        label(g, "S", sx + 8, scy - 8, TextAlign::Left);
+        g.label("M", scx, sy + 8, TextAlign::Center);
+        g.label("L", scx - d - 6, scy - d - 6, TextAlign::Center);
+        g.label("R", scx + d + 6, scy - d - 6, TextAlign::Center);
+        g.label("S", sx + 8, scy - 8, TextAlign::Left);
         if (top > 1e-5) {
             g.fillStyle(Theme::textFaint);
             g.monoFont(8.5);
-            g.textAlign(TextAlign::Right);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Right, TextBaseline::Middle);
             g.fillText(format("%+.0f dB", gainToDb(zoom)), sx + ss - 8, sy + ss - 10);
         }
         // Under it: the correlation and the balance, as they are now.
@@ -816,13 +714,13 @@ struct Hickory : Effect {
     double crossX() const { return freqX(monoBelow); }
 
     void drawWidth(Canvas& g) {
-        panel(g, fx, fy, fw, fh);
-        heading(g, "Width by frequency", fx + 16, fy + 18);
+        g.shadedPanel(fx, fy, fw, fh, kGroundBottom);
+        g.heading("Width by frequency", fx + 16, fy + 18, 14);
         const bool on = bassMono.on();
         pill(g, bassX, bassY, 108, 22, "BASS MONO", on, kLeaf, hovering(bassX, bassY, 108, 22));
-        aside(g, "how alike the two sides are, an octave at a time", bassX - 12, fy + 18,
-              TextAlign::Right);
-        well(g, wx, wy, ww, wh);
+        g.aside("how alike the two sides are, an octave at a time", bassX - 12, fy + 18,
+                TextAlign::Right, 10.5);
+        g.shadedWell(wx, wy, ww, wh, kGraphTop, kGraphBottom);
         g.save();
         g.clip(wx, wy, ww, wh);
         const double xm = crossX();
@@ -835,12 +733,8 @@ struct Hickory : Effect {
         // The three levels, and the octaves.
         for (int k = 0; k < 3; ++k) {
             const double y = corrY(1.0 - k);
-            g.strokeStyle(k == 1 ? kGridLit : kGrid);
-            g.lineWidth(1);
-            g.beginPath();
-            g.moveTo(wx, y + 0.5);
-            g.lineTo(wx + ww, y + 0.5);
-            g.stroke();
+            g.setStroke(k == 1 ? kGridLit : kGrid, 1);
+            g.strokeLine(wx, y + 0.5, wx + ww, y + 0.5);
         }
         g.fillStyle(kRust);
         g.globalAlpha(0.04);
@@ -855,41 +749,28 @@ struct Hickory : Effect {
             const double top = corrY(1.0), at = corrY(c), mid = corrY(0.0);
             g.fillStyle(kInk);
             g.globalAlpha(0.6);
-            g.beginPath();
-            g.roundRect(cx - bw * 0.5, top, bw, corrY(-1.0) - top, 3);
-            g.fill();
+            g.fillRoundRect(cx - bw * 0.5, top, bw, corrY(-1.0) - top, 3);
             g.globalAlpha(1.0);
             if (alpha <= 0.0) continue;
             g.globalAlpha(0.25 + 0.75 * alpha);
             g.fillStyle(kHickory);
-            g.beginPath();
-            g.roundRect(cx - bw * 0.5, top, bw, max(2.0, min(at, mid) - top), 3);
-            g.fill();
+            g.fillRoundRect(cx - bw * 0.5, top, bw, max(2.0, min(at, mid) - top), 3);
             if (c < 0.0) {
                 g.fillStyle(kRust);
-                g.beginPath();
-                g.roundRect(cx - bw * 0.5, mid, bw, at - mid, 3);
-                g.fill();
+                g.fillRoundRect(cx - bw * 0.5, mid, bw, at - mid, 3);
             }
             g.fillStyle(Theme::text);
             g.fillRect(cx - bw * 0.5, at - 1, bw, 2);
             g.globalAlpha(1.0);
         }
         // The crossover.
-        g.strokeStyle(on ? kLeaf : Theme::textFaint);
-        g.lineWidth(on ? 1.6 : 1.0);
+        g.setStroke(on ? kLeaf : Theme::textFaint, on ? 1.6 : 1.0);
         g.globalAlpha(on ? 1.0 : 0.6);
         if (on) {
-            g.beginPath();
-            g.moveTo(xm, wy);
-            g.lineTo(xm, wy + wh);
-            g.stroke();
+            g.strokeLine(xm, wy, xm, wy + wh);
         } else {
             for (int k = 0; k < 24; ++k) {
-                g.beginPath();
-                g.moveTo(xm, wy + k * 8.5);
-                g.lineTo(xm, wy + k * 8.5 + 4);
-                g.stroke();
+                g.strokeLine(xm, wy + k * 8.5, xm, wy + k * 8.5 + 4);
             }
         }
         g.globalAlpha(1.0);
@@ -905,13 +786,12 @@ struct Hickory : Effect {
                        wy + 10);
         g.restore();
         // The scales.
-        label(g, "MONO", wx + 6, corrY(1.0) - 8, TextAlign::Left);
-        label(g, "UNRELATED", wx + 6, corrY(0.0) - 8, TextAlign::Left);
-        label(g, "INVERTED", wx + 6, corrY(-1.0) + 9, TextAlign::Left);
+        g.label("MONO", wx + 6, corrY(1.0) - 8, TextAlign::Left);
+        g.label("UNRELATED", wx + 6, corrY(0.0) - 8, TextAlign::Left);
+        g.label("INVERTED", wx + 6, corrY(-1.0) + 9, TextAlign::Left);
         g.fillStyle(Theme::textFaint);
         g.monoFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         for (int k = 0; k < kBands; ++k) {
             const double hz = bandHz(k);
             if (hz < 1000.0)
@@ -989,8 +869,8 @@ struct Hickory : Effect {
     }
 
     void drawLevelPanel(Canvas& g) {
-        panel(g, lx, ly, lw, lh);
-        heading(g, "Level", lx + 16, ly + 18);
+        g.shadedPanel(lx, ly, lw, lh, kGroundBottom);
+        g.heading("Level", lx + 16, ly + 18, 14);
         dial(g, knobX(0), knobY(0), knobR(0), gain.normalized(), 60.0 / 84.0, kHickory,
              hotKnob == 0, "GAIN");
         dial(g, knobX(1), knobY(1), knobR(1), delay.normalized(), 0.0, kHickory, hotKnob == 1,
@@ -1010,10 +890,10 @@ struct Hickory : Effect {
     }
 
     void drawStereoPanel(Canvas& g) {
-        panel(g, tx, ty, tw, th);
-        heading(g, "Stereo", tx + 16, ty + 18);
-        aside(g, "polarity first, then the routing, width and balance", tx + tw - 16, ty + 18,
-              TextAlign::Right);
+        g.shadedPanel(tx, ty, tw, th, kGroundBottom);
+        g.heading("Stereo", tx + 16, ty + 18, 14);
+        g.aside("polarity first, then the routing, width and balance", tx + tw - 16, ty + 18,
+                TextAlign::Right, 10.5);
         const int mode = channels.index();
         for (int k = 0; k < 6; ++k) {
             const double x = tx + 16 + k * 88;
@@ -1034,7 +914,7 @@ struct Hickory : Effect {
              bassMono.on() ? kLeaf : kBark, hotKnob == 4, "MONO BELOW");
         for (int k = 2; k < 5; ++k) drawKnobValue(g, k);
         const double px = tx + 290;
-        label(g, "POLARITY", px + 50, knobY(2) - knobR(2) - 12, TextAlign::Center);
+        g.label("POLARITY", px + 50, knobY(2) - knobR(2) - 12, TextAlign::Center);
         pill(g, px, knobY(2) - 30, 100, 24, "INVERT L", invertLeft.on(), kRust,
              hovering(px, knobY(2) - 30, 100, 24));
         pill(g, px, knobY(2) + 6, 100, 24, "INVERT R", invertRight.on(), kRust,

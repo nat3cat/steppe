@@ -900,65 +900,11 @@ struct Sundew : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void panel(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, Theme::surface, kGroundBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 10);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-        g.strokeStyle(Theme::lineLit);
-        g.globalAlpha(0.5);
-        g.beginPath();
-        g.moveTo(x + 10, y + 0.5);
-        g.lineTo(x + w - 10, y + 0.5);
-        g.stroke();
-        g.globalAlpha(1.0);
-    }
-
-    void well(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, kGraphTop, kGraphBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 6);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-    }
-
-    void heading(Canvas& g, const char* text, double x, double y) {
-        g.fillStyle(Theme::text);
-        g.serifFont(14);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void label(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
     void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
               int colour, bool enabled) {
         g.globalAlpha(enabled ? 1.0 : 0.35);
-        g.fillStyle(lit ? colour : Theme::raised);
-        g.beginPath();
-        g.roundRect(x, y, w, h, h * 0.5);
-        g.fill();
-        if (!lit) {
-            g.strokeStyle(Theme::line);
-            g.lineWidth(1);
-            g.stroke();
-        }
-        g.fillStyle(lit ? kInk : Theme::textMuted);
-        g.boldFont(9.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : Theme::raised, !lit,
+                     lit ? kInk : Theme::textMuted, 9.5);
         g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
         g.globalAlpha(1.0);
     }
@@ -970,15 +916,11 @@ struct Sundew : Effect {
         const double start = 0.75 * pi, sweep = 1.5 * pi;
         g.globalAlpha(enabled ? 1.0 : 0.35);
         g.lineCap(LineCap::Round);
-        g.strokeStyle(kInk);
-        g.lineWidth(5);
-        g.beginPath();
-        g.arc(x, y, r, start, start + sweep);
-        g.stroke();
+        g.setStroke(kInk, 5);
+        g.strokeArc(x, y, r, start, start + sweep);
         const double at = start + sweep * clamp(norm, 0.0, 1.0);
         const double from = bipolar ? start + 0.5 * sweep : start;
-        g.strokeStyle(colour);
-        g.lineWidth(3.5);
+        g.setStroke(colour, 3.5);
         g.beginPath();
         if (at >= from)
             g.arc(x, y, r, from, at);
@@ -986,19 +928,13 @@ struct Sundew : Effect {
             g.arc(x, y, r, at, from);
         g.stroke();
         g.radialGradient(x, y - 6, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
-        g.beginPath();
-        g.circle(x, y, r - 6);
-        g.fill();
-        g.strokeStyle(Theme::text);
-        g.lineWidth(2);
-        g.beginPath();
-        g.moveTo(x + cos(at) * (r - 14), y + sin(at) * (r - 14));
-        g.lineTo(x + cos(at) * (r - 8), y + sin(at) * (r - 8));
-        g.stroke();
+        g.fillCircle(x, y, r - 6);
+        g.setStroke(Theme::text, 2);
+        g.strokeLine(x + cos(at) * (r - 14), y + sin(at) * (r - 14), x + cos(at) * (r - 8),
+                     y + sin(at) * (r - 8));
         g.fillStyle(Theme::textFaint);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(name, x, y - r - 11);
         g.globalAlpha(1.0);
     }
@@ -1007,8 +943,7 @@ struct Sundew : Effect {
         g.globalAlpha(enabled ? 1.0 : 0.4);
         g.fillStyle(Theme::text);
         g.monoFont(10.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(text, x, y);
         g.globalAlpha(1.0);
     }
@@ -1016,25 +951,16 @@ struct Sundew : Effect {
     // A small horizontal slider: a track lit to the value and a round thumb.
     void slider(Canvas& g, double x, double y, double w, double norm, int colour) {
         g.fillStyle(kInk);
-        g.beginPath();
-        g.roundRect(x, y - 3, w, 6, 3);
-        g.fill();
+        g.fillRoundRect(x, y - 3, w, 6, 3);
         const double at = x + w * clamp(norm, 0.0, 1.0);
         g.fillStyle(colour);
         g.globalAlpha(0.85);
-        g.beginPath();
-        g.roundRect(x, y - 3, at - x, 6, 3);
-        g.fill();
+        g.fillRoundRect(x, y - 3, at - x, 6, 3);
         g.globalAlpha(1.0);
         g.radialGradient(at, y - 2, 1, 7, 0x6B5B4C, kKnobDark);
-        g.beginPath();
-        g.circle(at, y, 6.5);
-        g.fill();
-        g.strokeStyle(Theme::text);
-        g.lineWidth(1.2);
-        g.beginPath();
-        g.circle(at, y, 6.5);
-        g.stroke();
+        g.fillCircle(at, y, 6.5);
+        g.setStroke(Theme::text, 1.2);
+        g.strokeCircle(at, y, 6.5);
     }
 
     // The mark: a sundew's round leaf, its tentacles each holding a drop of dew.
@@ -1047,23 +973,15 @@ struct Sundew : Effect {
         g.quadraticCurveTo(x - 4, y + 11, x - 9, y + 15);
         g.stroke();
         g.fillStyle(0x6E7A4B);
-        g.beginPath();
-        g.circle(x, y, 5.2);
-        g.fill();
+        g.fillCircle(x, y, 5.2);
         for (int k = 0; k < 11; ++k) {
             const double a = -pi * 0.5 + (k - 5) * 0.27;
             const double len = 6.5 + (k == 5 ? 2.0 : (imod(k, 2) == 0 ? 0.5 : 1.4));
             const double ex = x + cos(a) * (5.0 + len), ey = y + sin(a) * (5.0 + len);
-            g.strokeStyle(0xB86B4B);
-            g.lineWidth(0.9);
-            g.beginPath();
-            g.moveTo(x + cos(a) * 4.5, y + sin(a) * 4.5);
-            g.lineTo(ex, ey);
-            g.stroke();
+            g.setStroke(0xB86B4B, 0.9);
+            g.strokeLine(x + cos(a) * 4.5, y + sin(a) * 4.5, ex, ey);
             g.fillStyle(k == 5 ? Theme::accent : Theme::text);
-            g.beginPath();
-            g.circle(ex, ey, k == 5 ? 1.6 : 1.2);
-            g.fill();
+            g.fillCircle(ex, ey, k == 5 ? 1.6 : 1.2);
         }
     }
 
@@ -1071,30 +989,15 @@ struct Sundew : Effect {
 
     void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
                    const char* name) {
-        label(g, name, x - 8, y + 4, TextAlign::Right);
-        for (int c = 0; c < 2; ++c) {
-            const double db = c == 0 ? left : right;
-            const double my = y + c * 6;
-            g.fillStyle(kInk);
-            g.beginPath();
-            g.roundRect(x, my, w, 4, 2);
-            g.fill();
-            const double t = clamp((db + 60.0) / 60.0, 0.0, 1.0);
-            if (t > 0.0) {
-                g.linearGradient(x, 0, x + w, 0, kMeterLow, db > -0.1 ? Theme::alert : kMeterHigh);
-                g.beginPath();
-                g.roundRect(x, my, w * t, 4, 2);
-                g.fill();
-            }
-        }
+        g.label(name, x - 8, y + 4, TextAlign::Right);
+        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
     }
 
     void drawHeader(Canvas& g) {
         drawMark(g, 30, 30);
         g.fillStyle(Theme::text);
         g.serifFont(23);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         g.fillText("Sundew", 52, 37);
         const double tw = g.measureText("Sundew");
         g.fillStyle(Theme::textMuted);
@@ -1162,8 +1065,8 @@ struct Sundew : Effect {
     }
 
     void drawHistory(Canvas& g) {
-        panel(g, hx, hy, hwid, hh);
-        well(g, gx, gy, gw, gh);
+        g.shadedPanel(hx, hy, hwid, hh, kGroundBottom);
+        g.shadedWell(gx, gy, gw, gh, kGraphTop, kGraphBottom);
         const int c = character.index();
         const int colour = characterColour(c);
         g.save();
@@ -1171,12 +1074,8 @@ struct Sundew : Effect {
         // The level grid, every 6 dB, and the bars and beats.
         for (int k = 1; k < 8; ++k) {
             const double y = levelY(-6.0 * k);
-            g.strokeStyle(imod(k, 2) == 0 ? kGridLit : kGrid);
-            g.lineWidth(1);
-            g.beginPath();
-            g.moveTo(gx, y + 0.5);
-            g.lineTo(gx + gw, y + 0.5);
-            g.stroke();
+            g.setStroke(imod(k, 2) == 0 ? kGridLit : kGrid, 1);
+            g.strokeLine(gx, y + 0.5, gx + gw, y + 0.5);
         }
         const int head = hHead.get();
         const int count = min(hFilled.get(), kShown);
@@ -1189,10 +1088,7 @@ struct Sundew : Effect {
             g.strokeStyle(beat > 1.5 ? 0x4C3F34 : kGridLit);
             g.globalAlpha(beat > 1.5 ? 0.9 : 0.55);
             g.lineWidth(1);
-            g.beginPath();
-            g.moveTo(x, gy);
-            g.lineTo(x, gy + gh);
-            g.stroke();
+            g.strokeLine(x, gy, x, gy + gh);
             g.globalAlpha(1.0);
         }
         if (count > 1) {
@@ -1229,8 +1125,7 @@ struct Sundew : Effect {
             g.lineWidth(4.5);
             g.stroke();
             g.globalAlpha(1.0);
-            g.strokeStyle(colour);
-            g.lineWidth(2);
+            g.setStroke(colour, 2);
             g.stroke();
         }
         // The threshold: where the history's levels start to be worked on.
@@ -1241,10 +1136,7 @@ struct Sundew : Effect {
         g.globalAlpha(hotLine ? 1.0 : 0.75);
         g.lineWidth(hotLine ? 1.6 : 1.1);
         for (double x = gx + 4; x < gx + gw - 40; x += 9) {
-            g.beginPath();
-            g.moveTo(x, ty + 0.5);
-            g.lineTo(x + 5, ty + 0.5);
-            g.stroke();
+            g.strokeLine(x, ty + 0.5, x + 5, ty + 0.5);
         }
         g.globalAlpha(1.0);
         g.restore();
@@ -1259,14 +1151,11 @@ struct Sundew : Effect {
         const double labelY = ty - (ty < gy + 14 ? -10 : 10);
         g.fillStyle(kInk);
         g.globalAlpha(0.85);
-        g.beginPath();
-        g.roundRect(gx + gw - 50, labelY - 7, 40, 14, 4);
-        g.fill();
+        g.fillRoundRect(gx + gw - 50, labelY - 7, 40, 14, 4);
         g.globalAlpha(1.0);
         g.fillStyle(Theme::accent2);
         g.monoFont(9.5);
-        g.textAlign(TextAlign::Right);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Right, TextBaseline::Middle);
         g.fillText(format("%.1f", threshold.value()), gx + gw - 14, labelY);
         // The scales: level on the left in the margin, gain on the right.
         g.monoFont(8.5);
@@ -1292,15 +1181,15 @@ struct Sundew : Effect {
         g.globalAlpha(0.4);
         g.fillRect(gx + 12, ly - 0.5, 12, 1);
         g.globalAlpha(1.0);
-        label(g, "INPUT", gx + 30, ly, TextAlign::Left);
+        g.label("INPUT", gx + 30, ly, TextAlign::Left);
         g.fillStyle(0x6A5F52);
         g.fillRect(gx + 78, ly - 3, 12, 6);
         g.fillStyle(kCurve);
         g.fillRect(gx + 78, ly - 3, 12, 1);
-        label(g, "OUTPUT", gx + 96, ly, TextAlign::Left);
+        g.label("OUTPUT", gx + 96, ly, TextAlign::Left);
         g.fillStyle(colour);
         g.fillRect(gx + 152, ly - 1, 12, 2);
-        label(g, c == kBloom ? "LIFT" : "GAIN REDUCTION", gx + 170, ly, TextAlign::Left);
+        g.label(c == kBloom ? "LIFT" : "GAIN REDUCTION", gx + 170, ly, TextAlign::Left);
     }
 
     // --- the transfer curve ---------------------------------------------------------------------
@@ -1309,8 +1198,8 @@ struct Sundew : Effect {
     double tY(double db) const { return tqy + ts * clamp(-db / 60.0, 0.0, 1.0); }
 
     void drawTransfer(Canvas& g) {
-        panel(g, tx, hy, 300, hh);
-        well(g, tqx, tqy, ts, ts);
+        g.shadedPanel(tx, hy, 300, hh, kGroundBottom);
+        g.shadedWell(tqx, tqy, ts, ts, kGraphTop, kGraphBottom);
         const int c = character.index();
         const int colour = characterColour(c);
         Law shown;
@@ -1318,30 +1207,16 @@ struct Sundew : Effect {
         g.save();
         g.clip(tqx, tqy, ts, ts);
         for (int k = 1; k < 5; ++k) {
-            g.strokeStyle(kGrid);
-            g.lineWidth(1);
-            g.beginPath();
-            g.moveTo(tX(-12.0 * k) + 0.5, tqy);
-            g.lineTo(tX(-12.0 * k) + 0.5, tqy + ts);
-            g.stroke();
-            g.beginPath();
-            g.moveTo(tqx, tY(-12.0 * k) + 0.5);
-            g.lineTo(tqx + ts, tY(-12.0 * k) + 0.5);
-            g.stroke();
+            g.setStroke(kGrid, 1);
+            g.strokeLine(tX(-12.0 * k) + 0.5, tqy, tX(-12.0 * k) + 0.5, tqy + ts);
+            g.strokeLine(tqx, tY(-12.0 * k) + 0.5, tqx + ts, tY(-12.0 * k) + 0.5);
         }
         // Unity, then the threshold's cross.
-        g.strokeStyle(kGridLit);
-        g.lineWidth(1);
-        g.beginPath();
-        g.moveTo(tqx, tqy + ts);
-        g.lineTo(tqx + ts, tqy);
-        g.stroke();
+        g.setStroke(kGridLit, 1);
+        g.strokeLine(tqx, tqy + ts, tqx + ts, tqy);
         g.strokeStyle(Theme::accent2);
         g.globalAlpha(0.35);
-        g.beginPath();
-        g.moveTo(tX(threshold) + 0.5, tqy);
-        g.lineTo(tX(threshold) + 0.5, tqy + ts);
-        g.stroke();
+        g.strokeLine(tX(threshold) + 0.5, tqy, tX(threshold) + 0.5, tqy + ts);
         g.globalAlpha(1.0);
         // The curve, with a glow under it.
         for (int pass = 0; pass < 2; ++pass) {
@@ -1375,23 +1250,17 @@ struct Sundew : Effect {
             const int at = wrap(trailAt - k, 24);
             g.fillStyle(colour);
             g.globalAlpha(0.5 * (1.0 - k / 25.0));
-            g.beginPath();
-            g.circle(trailX[at], trailY[at], 2.2);
-            g.fill();
+            g.fillCircle(trailX[at], trailY[at], 2.2);
         }
         g.globalAlpha(1.0);
         if (level > -59.0) {
             const double x = tX(level), y = tY(level + change);
             g.radialGradient(x, y, 0, 11, colour, kGraphBottom);
             g.globalAlpha(0.6);
-            g.beginPath();
-            g.circle(x, y, 11);
-            g.fill();
+            g.fillCircle(x, y, 11);
             g.globalAlpha(1.0);
             g.fillStyle(kCurve);
-            g.beginPath();
-            g.circle(x, y, 3.4);
-            g.fill();
+            g.fillCircle(x, y, 3.4);
         }
         g.restore();
         // The scales, and what the curve is.
@@ -1417,8 +1286,8 @@ struct Sundew : Effect {
         g.fillStyle(Theme::textMuted);
         g.monoFont(9.5);
         g.fillText(format("knee %.0f dB", shown.width()), tqx + 10, tqy + 32);
-        label(g, "IN", tqx + ts, tqy + ts + 24, TextAlign::Right);
-        label(g, "OUT", tqx - 6, tqy - 10, TextAlign::Right);
+        g.label("IN", tqx + ts, tqy + ts + 24, TextAlign::Right);
+        g.label("OUT", tqx - 6, tqy - 10, TextAlign::Right);
         drawGainBar(g, tqx + ts + 22, tqy, ts, change, colour, c == kBloom);
     }
 
@@ -1442,9 +1311,7 @@ struct Sundew : Effect {
     void drawGainBar(Canvas& g, double x, double y, double h, double change, int colour,
                      bool lift) {
         g.fillStyle(kInk);
-        g.beginPath();
-        g.roundRect(x, y, 8, h, 4);
-        g.fill();
+        g.fillRoundRect(x, y, 8, h, 4);
         const double depth = clamp(abs(change) / 24.0, 0.0, 1.0) * h;
         if (depth > 0.5) {
             g.fillStyle(colour);
@@ -1478,16 +1345,14 @@ struct Sundew : Effect {
     static constexpr double kSliderW = 96;
 
     void drawKeyStrip(Canvas& g) {
-        panel(g, hx, ky, 968, 52);
+        g.shadedPanel(hx, ky, 968, 52, kGroundBottom);
         const double ly = ky + 15, cy = ky + 35;
         const bool ext = key.index() == 1;
-        label(g, "KEY", kKey, ly, TextAlign::Left);
+        g.label("KEY", kKey, ly, TextAlign::Left);
         if (ext) {
             const bool live = keyLive.get();
             g.fillStyle(live ? Theme::accent2 : Theme::textFaint);
-            g.beginPath();
-            g.circle(kKey + 26, ly, 2.6);
-            g.fill();
+            g.fillCircle(kKey + 26, ly, 2.6);
             g.fillStyle(live ? Theme::textMuted : Theme::textFaint);
             g.serifItalicFont(10);
             g.textAlign(TextAlign::Left);
@@ -1496,7 +1361,7 @@ struct Sundew : Effect {
         pill(g, kKey, cy - 11, 70, 22, "INTERNAL", !ext, Theme::accent, true);
         pill(g, kKey + 76, cy - 11, 70, 22, "EXTERNAL", ext, Theme::accent, true);
 
-        label(g, "KEY HPF", kHpf, ly, TextAlign::Left);
+        g.label("KEY HPF", kHpf, ly, TextAlign::Left);
         slider(g, kHpf, cy, kSliderW, keyHpf.normalized(), Theme::accent2);
         g.fillStyle(keyHpf > 20.5 ? Theme::text : Theme::textFaint);
         g.monoFont(10);
@@ -1504,18 +1369,18 @@ struct Sundew : Effect {
         g.fillText(keyHpf > 20.5 ? format("%.0f Hz", keyHpf.value()) : "off", kHpf + kSliderW + 12,
                    cy);
 
-        label(g, "LINK", kLink, ly, TextAlign::Left);
+        g.label("LINK", kLink, ly, TextAlign::Left);
         slider(g, kLink, cy, kSliderW, link.normalized(), Theme::accent2);
         g.fillStyle(Theme::text);
         g.monoFont(10);
         g.textAlign(TextAlign::Left);
         g.fillText(format("%.0f%%", link * 100.0), kLink + kSliderW + 12, cy);
 
-        label(g, "STEREO", kStereo, ly, TextAlign::Left);
+        g.label("STEREO", kStereo, ly, TextAlign::Left);
         pill(g, kStereo, cy - 11, 44, 22, "L / R", stereo.index() == 0, Theme::accent, true);
         pill(g, kStereo + 50, cy - 11, 44, 22, "M / S", stereo.index() == 1, Theme::accent, true);
 
-        label(g, "LOOKAHEAD", kAhead, ly, TextAlign::Left);
+        g.label("LOOKAHEAD", kAhead, ly, TextAlign::Left);
         const int la = lookahead.index();
         pill(g, kAhead, cy - 11, 36, 22, "OFF", la == 0, Theme::accent, true);
         pill(g, kAhead + 40, cy - 11, 30, 22, "1", la == 1, Theme::accent, true);
@@ -1526,7 +1391,7 @@ struct Sundew : Effect {
         g.textAlign(TextAlign::Left);
         g.fillText("ms", kAhead + 142, cy);
 
-        label(g, "LISTEN", kListen, ly, TextAlign::Left);
+        g.label("LISTEN", kListen, ly, TextAlign::Left);
         const int li = listen.index();
         pill(g, kListen, cy - 11, 40, 22, "OFF", li == 0, Theme::alert, true);
         pill(g, kListen + 44, cy - 11, 44, 22, "KEY", li == 1, Theme::alert, true);
@@ -1606,8 +1471,7 @@ struct Sundew : Effect {
     }
 
     void drawIcon(Canvas& g, int c, double x, double y, double w, double h, int colour) {
-        g.strokeStyle(colour);
-        g.lineWidth(1.5);
+        g.setStroke(colour, 1.5);
         g.lineCap(LineCap::Round);
         g.lineJoin(LineJoin::Round);
         g.beginPath();
@@ -1626,8 +1490,8 @@ struct Sundew : Effect {
 
     void drawCharacters(Canvas& g) {
         if (!iconsReady) makeIcons();
-        panel(g, cx0, by, cw, bh);
-        heading(g, "Character", cx0 + 16, by + 20);
+        g.shadedPanel(cx0, by, cw, bh, kGroundBottom);
+        g.heading("Character", cx0 + 16, by + 20, 14);
         const int now = character.index();
         for (int c = 0; c < 6; ++c) {
             const double y = rowY + c * rowH;
@@ -1637,9 +1501,7 @@ struct Sundew : Effect {
                              hoverY >= y && hoverY < y + rowH - 3;
             if (lit || hot) {
                 g.fillStyle(lit ? Theme::raised : 0x352B23);
-                g.beginPath();
-                g.roundRect(cx0 + 8, y, cw - 16, rowH - 3, 7);
-                g.fill();
+                g.fillRoundRect(cx0 + 8, y, cw - 16, rowH - 3, 7);
                 if (lit) {
                     g.strokeStyle(colour);
                     g.globalAlpha(0.8);
@@ -1649,14 +1511,11 @@ struct Sundew : Effect {
                 }
             }
             g.fillStyle(kInk);
-            g.beginPath();
-            g.roundRect(cx0 + 16, y + 5, 42, rowH - 13, 4);
-            g.fill();
+            g.fillRoundRect(cx0 + 16, y + 5, 42, rowH - 13, 4);
             drawIcon(g, c, cx0 + 20, y + 9, 34, rowH - 21, lit ? colour : 0x7A6A5B);
             g.fillStyle(lit ? Theme::text : Theme::textMuted);
             g.serifFont(13);
-            g.textAlign(TextAlign::Left);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Left, TextBaseline::Middle);
             characterName(g, c, cx0 + 68, y + 11);
             g.fillStyle(lit ? colour : Theme::textFaint);
             g.serifItalicFont(10);
@@ -1699,13 +1558,12 @@ struct Sundew : Effect {
         g.globalAlpha(enabled ? 1.0 : 0.4);
         g.fillStyle(Theme::text);
         g.monoFont(10.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
     }
 
     void drawDynamics(Canvas& g) {
-        panel(g, dx0, by, dw, bh);
-        heading(g, "Dynamics", dx0 + 16, by + 20);
+        g.shadedPanel(dx0, by, dw, bh, kGroundBottom);
+        g.heading("Dynamics", dx0 + 16, by + 20, 14);
         const int c = character.index();
         const int colour = characterColour(c);
         g.fillStyle(colour);
@@ -1736,12 +1594,8 @@ struct Sundew : Effect {
         g.globalAlpha(1.0);
         value(g, format("%.1f dB", knee.value()), knobX(4), knobY + 36, true);
         value(g, format("%.0f dB", range.value()), knobX(5), knobY + 36, true);
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.beginPath();
-        g.moveTo(dx0 + 14, by + 136);
-        g.lineTo(dx0 + dw - 14, by + 136);
-        g.stroke();
+        g.setStroke(Theme::line, 1);
+        g.strokeLine(dx0 + 14, by + 136, dx0 + dw - 14, by + 136);
         drawBallistics(g, c, colour);
         drawSync(g);
     }
@@ -1769,12 +1623,12 @@ struct Sundew : Effect {
 
     void drawBallistics(Canvas& g, int c, int colour) {
         refreshGlyph(c);
-        label(g, "BALLISTICS", glx, gly - 14, TextAlign::Left);
+        g.label("BALLISTICS", glx, gly - 14, TextAlign::Left);
         g.fillStyle(Theme::textFaint);
         g.serifItalicFont(10);
         g.textAlign(TextAlign::Right);
         g.fillText("a hit, then a held note, through this cell", glx + glw, gly - 14);
-        well(g, glx, gly, glw, glh);
+        g.shadedWell(glx, gly, glw, glh, kGraphTop, kGraphBottom);
         const bool lift = c == kBloom;
         const double top = gly + 16, depth = glh - 26;
         // The hit and the held note, behind, with what they are.
@@ -1786,8 +1640,7 @@ struct Sundew : Effect {
             g.globalAlpha(1.0);
             g.fillStyle(Theme::textFaint);
             g.serifItalicFont(9.5);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             g.fillText(seg == 1 ? "hit" : "held", 0.5 * (x0 + x1), gly + 9);
         }
         // The rests' lengths, faintly, at their feet.
@@ -1827,7 +1680,7 @@ struct Sundew : Effect {
     }
 
     void drawSync(Canvas& g) {
-        label(g, "RELEASE SYNC", sx, sy - 0, TextAlign::Left);
+        g.label("RELEASE SYNC", sx, sy - 0, TextAlign::Left);
         const int s = sync.index();
         for (int k = 0; k < 7; ++k) {
             const double x = sx + imod(k, 4) * 36;
@@ -1844,8 +1697,7 @@ struct Sundew : Effect {
         }
         g.fillStyle(Theme::textFaint);
         g.monoFont(9);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         if (s > 0)
             g.fillText(format("%.0f ms at %.0f bpm", releaseNow(),
                               tempoShown.get() > 0 ? tempoShown.get() : 120.0),
@@ -1863,13 +1715,9 @@ struct Sundew : Effect {
     // A moving-coil meter for the gain change, on a lamp-lit face.
     void drawNeedle(Canvas& g, double x, double y, double w, double h, int colour) {
         g.fillStyle(kInk);
-        g.beginPath();
-        g.roundRect(x - 3, y - 3, w + 6, h + 6, 9);
-        g.fill();
+        g.fillRoundRect(x - 3, y - 3, w + 6, h + 6, 9);
         g.radialGradient(x + w * 0.5, y + h * 0.95, 10, w * 0.75, kFaceTop, kFaceBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 7);
-        g.fill();
+        g.fillRoundRect(x, y, w, h, 7);
         const double px = x + w * 0.5, py = y + h + 34;  // the pivot, below the face
         const double rr = h + 10;
         g.save();
@@ -1878,35 +1726,26 @@ struct Sundew : Effect {
         const double a0 = -0.88, a1 = 0.88;
         g.lineWidth(1.1);
         g.strokeStyle(kFaceInk);
-        g.beginPath();
-        g.arc(px, py, rr - 26, -pi * 0.5 + a0, -pi * 0.5 + a1);
-        g.stroke();
+        g.strokeArc(px, py, rr - 26, -pi * 0.5 + a0, -pi * 0.5 + a1);
         g.lineWidth(3);
         g.strokeStyle(0xB2563C);
         g.globalAlpha(0.65);
-        g.beginPath();
-        g.arc(px, py, rr - 22, -pi * 0.5 + a0, -pi * 0.5 + a0 + (a1 - a0) * meterPos(0.0));
-        g.stroke();
+        g.strokeArc(px, py, rr - 22, -pi * 0.5 + a0, -pi * 0.5 + a0 + (a1 - a0) * meterPos(0.0));
         g.strokeStyle(0x6E7A4B);
-        g.beginPath();
-        g.arc(px, py, rr - 22, -pi * 0.5 + a0 + (a1 - a0) * meterPos(0.0), -pi * 0.5 + a1);
-        g.stroke();
+        g.strokeArc(px, py, rr - 22, -pi * 0.5 + a0 + (a1 - a0) * meterPos(0.0), -pi * 0.5 + a1);
         g.globalAlpha(1.0);
         Array<double, 11> marks = {-20, -15, -10, -7, -5, -3, -2, -1, 0, 3, 6};
         g.monoFont(8);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         for (int k = 0; k < 11; ++k) {
             const double db = marks[k];
             const double a = -pi * 0.5 + a0 + (a1 - a0) * meterPos(db);
             const bool big = db == -20 || db == -10 || db == -5 || db == -3 || db == -1 ||
                              db == 0 || db == 3 || db == 6;
-            g.strokeStyle(kFaceInk);
-            g.lineWidth(big ? 1.3 : 0.9);
-            g.beginPath();
-            g.moveTo(px + cos(a) * (rr - 26), py + sin(a) * (rr - 26));
-            g.lineTo(px + cos(a) * (rr - (big ? 17 : 21)), py + sin(a) * (rr - (big ? 17 : 21)));
-            g.stroke();
+            g.setStroke(kFaceInk, big ? 1.3 : 0.9);
+            g.strokeLine(px + cos(a) * (rr - 26), py + sin(a) * (rr - 26),
+                         px + cos(a) * (rr - (big ? 17 : 21)),
+                         py + sin(a) * (rr - (big ? 17 : 21)));
             if (big) {
                 g.fillStyle(kFaceInk);
                 g.fillText(db > 0 ? format("+%.0f", db) : format("%.0f", db),
@@ -1925,28 +1764,21 @@ struct Sundew : Effect {
             g.strokeStyle(pass == 0 ? 0x8C7552 : kFaceInk);
             g.globalAlpha(pass == 0 ? 0.35 : 1.0);
             g.lineWidth(pass == 0 ? 2.0 : 1.4);
-            g.beginPath();
-            g.moveTo(px + o + cos(a) * 30, py + o + sin(a) * 30);
-            g.lineTo(px + o + cos(a) * (rr - 12), py + o + sin(a) * (rr - 12));
-            g.stroke();
+            g.strokeLine(px + o + cos(a) * 30, py + o + sin(a) * 30, px + o + cos(a) * (rr - 12),
+                         py + o + sin(a) * (rr - 12));
         }
         g.globalAlpha(1.0);
         // The peak, a small clay tick on the arc.
         if (needlePeak < -0.3) {
             const double pa = -pi * 0.5 + a0 + (a1 - a0) * meterPos(needlePeak);
-            g.strokeStyle(colour);
-            g.lineWidth(2.2);
-            g.beginPath();
-            g.moveTo(px + cos(pa) * (rr - 30), py + sin(pa) * (rr - 30));
-            g.lineTo(px + cos(pa) * (rr - 24), py + sin(pa) * (rr - 24));
-            g.stroke();
+            g.setStroke(colour, 2.2);
+            g.strokeLine(px + cos(pa) * (rr - 30), py + sin(pa) * (rr - 30),
+                         px + cos(pa) * (rr - 24), py + sin(pa) * (rr - 24));
         }
         g.restore();
         // The cover over the pivot, with the number.
         g.fillStyle(kInk);
-        g.beginPath();
-        g.roundRect(x + w * 0.5 - 46, y + h - 22, 92, 22, 5);
-        g.fill();
+        g.fillRoundRect(x + w * 0.5 - 46, y + h - 22, 92, 22, 5);
         g.fillStyle(abs(needle) > 0.05 ? kCurve : Theme::textMuted);
         g.monoFont(11);
         g.textAlign(TextAlign::Center);
@@ -1963,8 +1795,8 @@ struct Sundew : Effect {
     }
 
     void drawOutput(Canvas& g) {
-        panel(g, ox, by, ow, bh);
-        heading(g, "Output", ox + 16, by + 20);
+        g.shadedPanel(ox, by, ow, bh, kGroundBottom);
+        g.heading("Output", ox + 16, by + 20, 14);
         pill(g, ox + ow - 82, by + 9, 66, 22, "MATCH", match.on(), Theme::accent, true);
         const int c = character.index();
         const int tone = characterColour(c);
@@ -1980,12 +1812,12 @@ struct Sundew : Effect {
         drawNeedle(g, ox + 18, by + 40, ow - 36, 104, tone);
         // Loudness, in and out.
         const double loud = loudShown.get();
-        label(g, "LOUDNESS CHANGE", ox + 18, by + 164, TextAlign::Left);
+        g.label("LOUDNESS CHANGE", ox + 18, by + 164, TextAlign::Left);
         g.fillStyle(Theme::text);
         g.monoFont(10.5);
         g.textAlign(TextAlign::Right);
         fillDb(g, loud, ox + ow - 18, by + 164);
-        label(g, "MATCH ADDS", ox + 18, by + 180, TextAlign::Left);
+        g.label("MATCH ADDS", ox + 18, by + 180, TextAlign::Left);
         g.fillStyle(match.on() ? Theme::accent : Theme::textFaint);
         g.textAlign(TextAlign::Right);
         if (match.on())

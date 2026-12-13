@@ -2278,57 +2278,6 @@ struct Hornbeam : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void panel(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, Theme::surface, kGroundBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 10);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-        g.strokeStyle(Theme::lineLit);
-        g.globalAlpha(0.5);
-        g.beginPath();
-        g.moveTo(x + 10, y + 0.5);
-        g.lineTo(x + w - 10, y + 0.5);
-        g.stroke();
-        g.globalAlpha(1.0);
-    }
-
-    void well(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, kGraphTop, kGraphBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 6);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-    }
-
-    void heading(Canvas& g, const char* text, double x, double y) {
-        g.fillStyle(Theme::text);
-        g.serifFont(15);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void aside(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.serifItalicFont(11);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void label(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
     // The editor's words, by group and index (drawn where they are made).
     void words(Canvas& g, int group, int k, double x, double y) {
         if (group == 0) {
@@ -2512,18 +2461,14 @@ struct Hornbeam : Effect {
     void choicePill(Canvas& g, double x, double y, double w, double h, int group, int k, bool lit,
                     int colour) {
         g.fillStyle(lit ? colour : (hovered(x, y, w, h) ? 0x3A2F27 : Theme::raised));
-        g.beginPath();
-        g.roundRect(x, y, w, h, h * 0.5);
-        g.fill();
+        g.fillRoundRect(x, y, w, h, h * 0.5);
         if (!lit) {
-            g.strokeStyle(Theme::line);
-            g.lineWidth(1);
+            g.setStroke(Theme::line, 1);
             g.stroke();
         }
         g.fillStyle(lit ? kInk : Theme::textMuted);
         g.boldFont(9.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         words(g, group, k, x + w * 0.5, y + h * 0.5 + 0.5);
     }
 
@@ -2536,61 +2481,34 @@ struct Hornbeam : Effect {
               int name) {
         const double start = 0.75 * pi, sweep = 1.5 * pi;
         g.lineCap(LineCap::Round);
-        g.strokeStyle(kInk);
-        g.lineWidth(5);
-        g.beginPath();
-        g.arc(x, y, r, start, start + sweep);
-        g.stroke();
+        g.setStroke(kInk, 5);
+        g.strokeArc(x, y, r, start, start + sweep);
         const double at = start + sweep * clamp(norm, 0.0, 1.0);
-        g.strokeStyle(colour);
-        g.lineWidth(3.5);
+        g.setStroke(colour, 3.5);
         if (at - start > 0.001) {
-            g.beginPath();
-            g.arc(x, y, r, start, at);
-            g.stroke();
+            g.strokeArc(x, y, r, start, at);
         }
         g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
-        g.beginPath();
-        g.circle(x, y, r - 7);
-        g.fill();
-        g.strokeStyle(Theme::text);
-        g.lineWidth(2);
-        g.beginPath();
-        g.moveTo(x + cos(at) * (r - 16), y + sin(at) * (r - 16));
-        g.lineTo(x + cos(at) * (r - 9), y + sin(at) * (r - 9));
-        g.stroke();
+        g.fillCircle(x, y, r - 7);
+        g.setStroke(Theme::text, 2);
+        g.strokeLine(x + cos(at) * (r - 16), y + sin(at) * (r - 16), x + cos(at) * (r - 9),
+                     y + sin(at) * (r - 9));
         g.fillStyle(Theme::textFaint);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         words(g, 6, name, x, y - r - 12);
     }
 
     void valueStyle(Canvas& g) {
         g.fillStyle(Theme::text);
         g.monoFont(10.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
     }
 
     void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
                    const char* name) {
-        label(g, name, x - 8, y + 4, TextAlign::Right);
-        for (int c = 0; c < 2; ++c) {
-            const double db = c == 0 ? left : right;
-            const double my0 = y + c * 6;
-            g.fillStyle(kInk);
-            g.beginPath();
-            g.roundRect(x, my0, w, 4, 2);
-            g.fill();
-            const double t = clamp((db + 60.0) / 60.0, 0.0, 1.0);
-            if (t > 0.0) {
-                g.linearGradient(x, 0, x + w, 0, kMeterLow, db > -0.1 ? Theme::alert : kMeterHigh);
-                g.beginPath();
-                g.roundRect(x, my0, w * t, 4, 2);
-                g.fill();
-            }
-        }
+        g.label(name, x - 8, y + 4, TextAlign::Right);
+        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
     }
 
     // A hornbeam leaf: ovate, double-toothed, its veins straight and parallel.
@@ -2615,12 +2533,8 @@ struct Hornbeam : Effect {
         }
         g.closePath();
         g.fill();
-        g.strokeStyle(0xC9CF9E);
-        g.lineWidth(1.0);
-        g.beginPath();
-        g.moveTo(0, -14);
-        g.lineTo(0, 18);
-        g.stroke();
+        g.setStroke(0xC9CF9E, 1.0);
+        g.strokeLine(0, -14, 0, 18);
         g.lineWidth(0.7);
         for (int k = 0; k < 7; ++k) {
             const double yy = -10 + k * 3.6;
@@ -2640,8 +2554,7 @@ struct Hornbeam : Effect {
         drawMark(g, 30, 29);
         g.fillStyle(Theme::text);
         g.serifFont(23);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         g.fillText("Hornbeam", 54, 37);
         const double nameWidth = g.measureText("Hornbeam");
         g.fillStyle(Theme::textMuted);
@@ -2668,16 +2581,15 @@ struct Hornbeam : Effect {
 
     void drawAmp(Canvas& g) {
         const bool on = chain.index() != 2;
-        panel(g, 16, 64, 1048, 232);
-        heading(g, "Amp", 32, 86);
+        g.shadedPanel(16, 64, 1048, 232, kGroundBottom);
+        g.heading("Amp", 32, 86, 15);
         if (on) {
             g.fillStyle(Theme::textFaint);
             g.serifItalicFont(11);
-            g.textAlign(TextAlign::Left);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Left, TextBaseline::Middle);
             words(g, 7, voice.index(), 72, 87);
         } else {
-            aside(g, "out of the chain: the cabinet alone", 72, 87, TextAlign::Left);
+            g.aside("out of the chain: the cabinet alone", 72, 87, TextAlign::Left, 11);
         }
         g.globalAlpha(on ? 1.0 : 0.45);
         for (int k = 0; k < 5; ++k)
@@ -2699,13 +2611,12 @@ struct Hornbeam : Effect {
         }
         // The tone: the stack, presence and the bright cap, as the amp has them.
         refreshTone();
-        well(g, tgx, tgy, tgw, tgh);
+        g.shadedWell(tgx, tgy, tgw, tgh, kGraphTop, kGraphBottom);
         g.save();
         g.clip(tgx, tgy, tgw, tgh);
         g.frequencyGrid(tgx, tgy, tgw, tgh, 20, 20000);
         g.levelGrid(tgx, tgy, tgw, tgh, -30, 18, 6);
-        g.strokeStyle(Theme::accent2);
-        g.lineWidth(2);
+        g.setStroke(Theme::accent2, 2);
         g.beginPath();
         for (int k = 0; k <= 240; ++k) {
             const double x = hzToX(plotHz(k), 20, 20000, tgx, tgw);
@@ -2718,12 +2629,13 @@ struct Hornbeam : Effect {
         g.stroke();
         g.restore();
         scales(g, tgx, tgy, tgw, tgh, -30, 18, 6);
-        aside(g, "the tone stack, presence and bright cap", tgx, tgy + tgh + 24, TextAlign::Left);
-        label(g, "DISTORTION", tgx + 200, tgy + tgh + 24, TextAlign::Left);
+        g.aside("the tone stack, presence and bright cap", tgx, tgy + tgh + 24, TextAlign::Left,
+                11);
+        g.label("DISTORTION", tgx + 200, tgy + tgh + 24, TextAlign::Left);
         valueStyle(g);
         g.textAlign(TextAlign::Left);
         g.fillText(format("%.0f%%", distortion.value() * 100.0), tgx + 264, tgy + tgh + 24);
-        label(g, "SAG", tgx + 200, tgy + tgh + 40, TextAlign::Left);
+        g.label("SAG", tgx + 200, tgy + tgh + 40, TextAlign::Left);
         g.textAlign(TextAlign::Left);
         const double sagDb = sagNow.value();
         if (sagDb > -0.05)
@@ -2743,11 +2655,8 @@ struct Hornbeam : Effect {
         const double s = 70.0;  // px per metre... of a 0.8 m box in 56 px
         const double bw = cb.width * s, bh = (cb.count == 4 ? 0.74 : 0.5) * s;
         g.fillStyle(0x2E241D);
-        g.beginPath();
-        g.roundRect(x, y, bw, bh, 3);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
+        g.fillRoundRect(x, y, bw, bh, 3);
+        g.setStroke(Theme::line, 1);
         g.stroke();
         const double r = 0.127 * cb.inches / 12.0 * s;
         const double mx = x + bw * 0.5 - (cb.count > 1 ? 0.5 * cb.dx[0] * s : 0.0);
@@ -2756,27 +2665,19 @@ struct Hornbeam : Effect {
             const double sx = mx + (j < 0 ? 0.0 : cb.dx[j] * s);
             const double sy = my - (j < 0 ? 0.0 : cb.dy[j] * s);
             g.fillStyle(j < 0 ? 0x6B5440 : 0x3A2F27);
-            g.beginPath();
-            g.circle(sx, sy, r);
-            g.fill();
+            g.fillCircle(sx, sy, r);
         }
         g.fillStyle(Theme::accent);
-        g.beginPath();
-        g.circle(mx + position.value() * r, my, 2.2);
-        g.fill();
+        g.fillCircle(mx + position.value() * r, my, 2.2);
     }
 
     void drawCone(Canvas& g) {
         // The baffle, then the cone's rings out from the cap, each lit by its
         // share of what the mic hears.
         g.fillStyle(0x221B16);
-        g.beginPath();
-        g.roundRect(ccx - cr - 16, ccy - cr - 16, 2 * cr + 32, 2 * cr + 32, 8);
-        g.fill();
+        g.fillRoundRect(ccx - cr - 16, ccy - cr - 16, 2 * cr + 32, 2 * cr + 32, 8);
         g.radialGradient(ccx, ccy - 20, 10, cr, 0x5A4636, 0x2F251D);
-        g.beginPath();
-        g.circle(ccx, ccy, cr);
-        g.fill();
+        g.fillCircle(ccx, ccy, cr);
         Array<double, 6> edges;
         edges[0] = 0.0;
         edges[1] = 0.2;
@@ -2791,47 +2692,30 @@ struct Hornbeam : Effect {
             g.strokeStyle(Theme::accent);
             g.globalAlpha(0.08 + 0.42 * share);
             g.lineWidth(r1 - r0);
-            g.beginPath();
-            g.circle(ccx, ccy, 0.5 * (r0 + r1));
-            g.stroke();
+            g.strokeCircle(ccx, ccy, 0.5 * (r0 + r1));
         }
         g.globalAlpha(1.0);
-        g.strokeStyle(0x1F1813);
-        g.lineWidth(1);
+        g.setStroke(0x1F1813, 1);
         for (int k = 2; k < 6; ++k) {
-            g.beginPath();
-            g.circle(ccx, ccy, edges[k] * cr);
-            g.stroke();
+            g.strokeCircle(ccx, ccy, edges[k] * cr);
         }
         // The surround, the cap.
-        g.strokeStyle(0x4A3B2F);
-        g.lineWidth(6);
-        g.beginPath();
-        g.circle(ccx, ccy, cr - 3);
-        g.stroke();
+        g.setStroke(0x4A3B2F, 6);
+        g.strokeCircle(ccx, ccy, cr - 3);
         g.radialGradient(ccx - 6, ccy - 8, 2, 0.2 * cr, 0x6E5A48, 0x3A2E24);
-        g.beginPath();
-        g.circle(ccx, ccy, 0.2 * cr);
-        g.fill();
+        g.fillCircle(ccx, ccy, 0.2 * cr);
         // The mic, seen from the front, where it points.
         const double mx = ccx + position.value() * cr;
         g.fillStyle(0x000000);
         g.globalAlpha(0.35);
-        g.beginPath();
-        g.circle(mx + 2, ccy + 3, 11);
-        g.fill();
+        g.fillCircle(mx + 2, ccy + 3, 11);
         g.globalAlpha(1.0);
         g.radialGradient(mx - 3, ccy - 3, 1, 11, 0xD9CDB8, 0x8C8170);
-        g.beginPath();
-        g.circle(mx, ccy, 10);
-        g.fill();
-        g.strokeStyle(0x5A5146);
-        g.lineWidth(0.8);
+        g.fillCircle(mx, ccy, 10);
+        g.setStroke(0x5A5146, 0.8);
         for (int k = -2; k <= 2; ++k) {
-            g.beginPath();
-            g.moveTo(mx + k * 3.2, ccy - sqrt(max(0.0, 100.0 - k * k * 10.24)));
-            g.lineTo(mx + k * 3.2, ccy + sqrt(max(0.0, 100.0 - k * k * 10.24)));
-            g.stroke();
+            g.strokeLine(mx + k * 3.2, ccy - sqrt(max(0.0, 100.0 - k * k * 10.24)), mx + k * 3.2,
+                         ccy + sqrt(max(0.0, 100.0 - k * k * 10.24)));
         }
         valueStyle(g);
         g.fillText(format("%.0f%% across the cone", position.value() * 100.0), ccx, ccy + cr + 28);
@@ -2862,8 +2746,7 @@ struct Hornbeam : Effect {
         const double depthPx = sp.depth * 1000.0 * kSideScale * cb.inches / 12.0;
         g.fillStyle(0x221B16);
         g.fillRect(bx - 3, svy + 24, 4, svh - 64);
-        g.strokeStyle(0x6B5440);
-        g.lineWidth(3);
+        g.setStroke(0x6B5440, 3);
         g.lineJoin(LineJoin::Round);
         g.beginPath();
         g.moveTo(bx, cy - half);
@@ -2875,44 +2758,29 @@ struct Hornbeam : Effect {
         g.fillRect(bx - depthPx - 9, cy - 0.14 * half, 9, 0.28 * half);
         // The ruler.
         const double ry0 = svy + svh - 30;
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.beginPath();
-        g.moveTo(distX(0.01), ry0);
-        g.lineTo(distX(1.0), ry0);
-        g.stroke();
+        g.setStroke(Theme::line, 1);
+        g.strokeLine(distX(0.01), ry0, distX(1.0), ry0);
         for (int k = 0; k < 5; ++k) {
             const double x = distX(0.01 * pow(10.0, 0.5 * k));
-            g.beginPath();
-            g.moveTo(x, ry0 - 3);
-            g.lineTo(x, ry0 + 3);
-            g.stroke();
+            g.strokeLine(x, ry0 - 3, x, ry0 + 3);
             g.fillStyle(Theme::textFaint);
             g.boldFont(8.5);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             words(g, 8, k, x, ry0 + 12);
         }
-        label(g, "CM", distX(1.0) + 14, ry0 + 12, TextAlign::Left);
+        g.label("CM", distX(1.0) + 14, ry0 + 12, TextAlign::Left);
         // The mic: its capsule faces the cone, at the position's height.
         const double mx = distX(distance.value());
         const double my = cy - position.value() * half;
         g.strokeStyle(Theme::accent);
         g.globalAlpha(0.35);
         g.lineWidth(1);
-        g.beginPath();
-        g.moveTo(bx, my);
-        g.lineTo(mx, my);
-        g.stroke();
+        g.strokeLine(bx, my, mx, my);
         g.globalAlpha(1.0);
         g.fillStyle(0x8C8170);
-        g.beginPath();
-        g.roundRect(mx, my - 5, 26, 10, 4);
-        g.fill();
+        g.fillRoundRect(mx, my - 5, 26, 10, 4);
         g.radialGradient(mx, my - 2, 1, 8, 0xD9CDB8, 0x8C8170);
-        g.beginPath();
-        g.circle(mx, my, 7);
-        g.fill();
+        g.fillCircle(mx, my, 7);
         valueStyle(g);
         const double d = distance.value();
         if (d < 0.1)
@@ -2931,14 +2799,13 @@ struct Hornbeam : Effect {
         g.fillText("100", hzToX(100, 20, 20000, x, w), y + h + 3);
         g.fillText("1k", hzToX(1000, 20, 20000, x, w), y + h + 3);
         g.fillText("10k", hzToX(10000, 20, 20000, x, w), y + h + 3);
-        g.textAlign(TextAlign::Right);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Right, TextBaseline::Middle);
         for (double db = low + step; db < high; db += step)
             g.fillText(format("%.0f", db), x - 4, dbToY(db, low, high, y, h));
     }
 
     void drawResponse(Canvas& g) {
-        well(g, rx, ry, rw, rh);
+        g.shadedWell(rx, ry, rw, rh, kGraphTop, kGraphBottom);
         g.save();
         g.clip(rx, ry, rw, rh);
         g.frequencyGrid(rx, ry, rw, rh, 20, 20000);
@@ -2954,8 +2821,7 @@ struct Hornbeam : Effect {
         g.closePath();
         g.fill();
         g.globalAlpha(1.0);
-        g.strokeStyle(Theme::accent);
-        g.lineWidth(2);
+        g.setStroke(Theme::accent, 2);
         g.beginPath();
         for (int k = 0; k <= 240; ++k) {
             const double x = hzToX(plotHz(k), 20, 20000, rx, rw);
@@ -2969,20 +2835,19 @@ struct Hornbeam : Effect {
         g.restore();
         scales(g, rx, ry, rw, rh, -36, 12, 12);
         const int ch = chain.index();
-        aside(g,
-              ch == 1 ? "the speaker load the amp drives (the cabinet is out)"
-                      : (ch == 2 ? "the cabinet and mic, driven clean"
-                                 : "the cabinet and mic, driven by the amp"),
-              rx, ry + rh + 24, TextAlign::Left);
+        g.aside(ch == 1 ? "the speaker load the amp drives (the cabinet is out)"
+                        : (ch == 2 ? "the cabinet and mic, driven clean"
+                                   : "the cabinet and mic, driven by the amp"),
+                rx, ry + rh + 24, TextAlign::Left, 11);
     }
 
     void drawCab(Canvas& g) {
         refreshCab();
         const bool on = chain.index() != 1;
-        panel(g, 16, 308, 1048, 364);
-        heading(g, "Cabinet", 32, 330);
-        aside(g, on ? "a speaker of masses on springs, heard by its mic" : "out of the chain", 96,
-              331, TextAlign::Left);
+        g.shadedPanel(16, 308, 1048, 364, kGroundBottom);
+        g.heading("Cabinet", 32, 330, 15);
+        g.aside(on ? "a speaker of masses on springs, heard by its mic" : "out of the chain", 96,
+                331, TextAlign::Left, 11);
         g.globalAlpha(on ? 1.0 : 0.45);
         drawCone(g);
         drawThumb(g, 36, 346);
@@ -2990,15 +2855,15 @@ struct Hornbeam : Effect {
         g.globalAlpha(1.0);
         drawResponse(g);
         g.globalAlpha(on ? 1.0 : 0.45);
-        label(g, "CABINET", rx, kRowY + 12 + 32, TextAlign::Left);
+        g.label("CABINET", rx, kRowY + 12 + 32, TextAlign::Left);
         for (int k = 0; k < 6; ++k)
             choicePill(g, rx + 66 + k * 82, kRowY + 32, 78, 24, 1, k, cabinet.index() == k,
                        Theme::accent);
-        label(g, "SPEAKER", rx, kRowY + 12 + 64, TextAlign::Left);
+        g.label("SPEAKER", rx, kRowY + 12 + 64, TextAlign::Left);
         for (int k = 0; k < 4; ++k)
             choicePill(g, rx + 66 + k * 82, kRowY + 64, 78, 24, 2, k, speaker.index() == k,
                        Theme::accent2);
-        label(g, "MIC", rx, kRowY + 12 + 96, TextAlign::Left);
+        g.label("MIC", rx, kRowY + 12 + 96, TextAlign::Left);
         for (int k = 0; k < 3; ++k)
             choicePill(g, rx + 66 + k * 82, kRowY + 96, 78, 24, 3, k, mic.index() == k,
                        Theme::accent2);
@@ -3011,12 +2876,12 @@ struct Hornbeam : Effect {
     }
 
     void drawFooter(Canvas& g) {
-        panel(g, 16, kFootY, 1048, 76);
-        label(g, "CHAIN", 32, kFootY + 22, TextAlign::Left);
+        g.shadedPanel(16, kFootY, 1048, 76, kGroundBottom);
+        g.label("CHAIN", 32, kFootY + 22, TextAlign::Left);
         for (int k = 0; k < 3; ++k)
             choicePill(g, 32 + k * 100, kFootY + 34, 96, 24, 4, k, chain.index() == k,
                        Theme::accent);
-        label(g, "CHANNELS", 344, kFootY + 22, TextAlign::Left);
+        g.label("CHANNELS", 344, kFootY + 22, TextAlign::Left);
         for (int k = 0; k < 2; ++k)
             choicePill(g, 344 + k * 68, kFootY + 34, 64, 24, 9, k, channelMode.index() == k,
                        Theme::accent2);
@@ -3033,7 +2898,7 @@ struct Hornbeam : Effect {
             g.fillText(format("%+.1f dB", output.value()), dialX(9) + 26, dialY(9));
         const bool amp = chain.index() != 2;
         g.globalAlpha(amp ? 1.0 : 0.45);
-        label(g, "OVERSAMPLING", 730, kFootY + 22, TextAlign::Left);
+        g.label("OVERSAMPLING", 730, kFootY + 22, TextAlign::Left);
         for (int k = 0; k < 5; ++k)
             choicePill(g, 730 + k * 48, kFootY + 34, 44, 24, 5, k, quality.index() == k,
                        Theme::accent2);

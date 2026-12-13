@@ -1603,72 +1603,10 @@ struct Teasel : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void panel(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, Theme::surface, kGroundBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 10);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-        g.strokeStyle(Theme::lineLit);
-        g.globalAlpha(0.5);
-        g.beginPath();
-        g.moveTo(x + 10, y + 0.5);
-        g.lineTo(x + w - 10, y + 0.5);
-        g.stroke();
-        g.globalAlpha(1.0);
-    }
-
-    void well(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, kGraphTop, kGraphBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 6);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-    }
-
-    void heading(Canvas& g, const char* text, double x, double y) {
-        g.fillStyle(Theme::text);
-        g.serifFont(14);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void aside(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.serifItalicFont(10.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void label(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
     void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
               int colour, bool hot) {
-        g.fillStyle(lit ? colour : (hot ? 0x3A2F27 : Theme::raised));
-        g.beginPath();
-        g.roundRect(x, y, w, h, h * 0.5);
-        g.fill();
-        if (!lit) {
-            g.strokeStyle(Theme::line);
-            g.lineWidth(1);
-            g.stroke();
-        }
-        g.fillStyle(lit ? kInk : Theme::textMuted);
-        g.boldFont(9.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
+                     lit ? kInk : Theme::textMuted, 9.5);
         g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
     }
 
@@ -1682,15 +1620,11 @@ struct Teasel : Effect {
               bool hot, const char* name) {
         const double start = 0.75 * pi, sweep = 1.5 * pi;
         g.lineCap(LineCap::Round);
-        g.strokeStyle(kInk);
-        g.lineWidth(r > 34 ? 6 : 5);
-        g.beginPath();
-        g.arc(x, y, r, start, start + sweep);
-        g.stroke();
+        g.setStroke(kInk, r > 34 ? 6 : 5);
+        g.strokeArc(x, y, r, start, start + sweep);
         const double at = start + sweep * clamp(norm, 0.0, 1.0);
         const double from = bipolar ? start + 0.5 * sweep : start;
-        g.strokeStyle(colour);
-        g.lineWidth(r > 34 ? 4.5 : 3.5);
+        g.setStroke(colour, r > 34 ? 4.5 : 3.5);
         if (abs(at - from) > 0.001) {
             g.beginPath();
             if (at >= from)
@@ -1700,27 +1634,20 @@ struct Teasel : Effect {
             g.stroke();
         }
         g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
-        g.beginPath();
-        g.circle(x, y, r - 7);
-        g.fill();
-        g.strokeStyle(Theme::text);
-        g.lineWidth(2);
-        g.beginPath();
-        g.moveTo(x + cos(at) * (r - 16), y + sin(at) * (r - 16));
-        g.lineTo(x + cos(at) * (r - 9), y + sin(at) * (r - 9));
-        g.stroke();
+        g.fillCircle(x, y, r - 7);
+        g.setStroke(Theme::text, 2);
+        g.strokeLine(x + cos(at) * (r - 16), y + sin(at) * (r - 16), x + cos(at) * (r - 9),
+                     y + sin(at) * (r - 9));
         g.fillStyle(Theme::textFaint);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(name, x, y - r - 12);
     }
 
     void valueStyle(Canvas& g) {
         g.fillStyle(Theme::text);
         g.monoFont(10.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
     }
 
     void fillHz(Canvas& g, double hz, double x, double y) {
@@ -1931,15 +1858,13 @@ struct Teasel : Effect {
         const double reach = 0.65 + 0.35 * clamp((drive.value() + 12.0) / 60.0, 0.0, 1.0);
         const int warm = familyColour(style.index());
         g.lineCap(LineCap::Round);
-        g.strokeStyle(kStem);
-        g.lineWidth(1.8);
+        g.setStroke(kStem, 1.8);
         g.beginPath();
         g.moveTo(x, y + 10);
         g.quadraticCurveTo(x + 1.5, y + 18, x - 1, y + 26);
         g.stroke();
         // The spines from the base, curving up past the head.
-        g.strokeStyle(0xB49A6E);
-        g.lineWidth(1.2);
+        g.setStroke(0xB49A6E, 1.2);
         for (int k = 0; k < 4; ++k) {
             const double side = k < 2 ? -1.0 : 1.0;
             const double spread = (imod(k, 2) == 0 ? 12.0 : 8.5) * reach;
@@ -1951,28 +1876,20 @@ struct Teasel : Effect {
         }
         // The head.
         g.radialGradient(x - 2, y - 5, 1, 13, 0xC8A878, kHead);
-        g.beginPath();
-        g.ellipse(x, y - 1, 7, 12);
-        g.fill();
+        g.fillEllipse(x, y - 1, 7, 12);
         g.fillStyle(warm);
         g.globalAlpha(0.15 + 0.75 * heat);
-        g.beginPath();
-        g.ellipse(x, y - 1, 7, 12);
-        g.fill();
+        g.fillEllipse(x, y - 1, 7, 12);
         g.globalAlpha(1.0);
         // Its rows of hooked bracts.
-        g.strokeStyle(0x5E4630);
-        g.lineWidth(0.9);
+        g.setStroke(0x5E4630, 0.9);
         for (int row = 0; row < 7; ++row) {
             const double ry = y - 10.5 + row * 3.3;
             const double half = 6.6 * sqrt(max(0.0, 1.0 - pow((ry - y + 1.0) / 12.0, 2.0)));
             for (int k = -3; k <= 3; ++k) {
                 const double bx = x + k * 2.4 + (imod(row, 2) == 0 ? 0.0 : 1.2);
                 if (abs(bx - x) > half - 0.8) continue;
-                g.beginPath();
-                g.moveTo(bx - 0.7, ry + 0.8);
-                g.lineTo(bx + 0.5, ry - 0.9);
-                g.stroke();
+                g.strokeLine(bx - 0.7, ry + 0.8, bx + 0.5, ry - 0.9);
             }
         }
     }
@@ -1981,30 +1898,15 @@ struct Teasel : Effect {
 
     void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
                    const char* name) {
-        label(g, name, x - 8, y + 4, TextAlign::Right);
-        for (int c = 0; c < 2; ++c) {
-            const double db = c == 0 ? left : right;
-            const double my0 = y + c * 6;
-            g.fillStyle(kInk);
-            g.beginPath();
-            g.roundRect(x, my0, w, 4, 2);
-            g.fill();
-            const double t = clamp((db + 60.0) / 60.0, 0.0, 1.0);
-            if (t > 0.0) {
-                g.linearGradient(x, 0, x + w, 0, kMeterLow, db > -0.1 ? Theme::alert : kMeterHigh);
-                g.beginPath();
-                g.roundRect(x, my0, w * t, 4, 2);
-                g.fill();
-            }
-        }
+        g.label(name, x - 8, y + 4, TextAlign::Right);
+        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
     }
 
     void drawHeader(Canvas& g) {
         drawMark(g, 30, 27);
         g.fillStyle(Theme::text);
         g.serifFont(23);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         g.fillText("Teasel", 54, 37);
         const double nameWidth = g.measureText("Teasel");
         g.fillStyle(Theme::textMuted);
@@ -2049,7 +1951,7 @@ struct Teasel : Effect {
     }
 
     void drawSpectrum(Canvas& g) {
-        well(g, gx, gy, gw, gh);
+        g.shadedWell(gx, gy, gw, gh, kGraphTop, kGraphBottom);
         g.save();
         g.clip(gx, gy, gw, gh);
         g.lineWidth(1);
@@ -2061,20 +1963,14 @@ struct Teasel : Effect {
                 const double x = bandX(hz);
                 g.strokeStyle(m == 1 ? kGridLit : kGrid);
                 g.globalAlpha(m == 1 || m == 2 || m == 5 ? 1.0 : 0.45);
-                g.beginPath();
-                g.moveTo(x + 0.5, gy);
-                g.lineTo(x + 0.5, gy + gh);
-                g.stroke();
+                g.strokeLine(x + 0.5, gy, x + 0.5, gy + gh);
             }
         }
         g.globalAlpha(1.0);
         for (int k = 1; k < 8; ++k) {
             const double y = specY(-12.0 * k);
             g.strokeStyle(kGrid);
-            g.beginPath();
-            g.moveTo(gx, y + 0.5);
-            g.lineTo(gx + gw, y + 0.5);
-            g.stroke();
+            g.strokeLine(gx, y + 0.5, gx + gw, y + 0.5);
         }
         const int colour = familyColour(style.index());
         if (haveSpectrum) {
@@ -2106,8 +2002,7 @@ struct Teasel : Effect {
             g.globalAlpha(1.0);
             g.beginPath();
             specPath(g, showOut, true);
-            g.strokeStyle(kCurve);
-            g.lineWidth(1.6);
+            g.setStroke(kCurve, 1.6);
             g.stroke();
         }
         // The band: outside it dimmed, its edges as handles.
@@ -2136,14 +2031,9 @@ struct Teasel : Effect {
         g.strokeStyle(set ? colour : Theme::textFaint);
         g.globalAlpha(set ? (hot ? 1.0 : 0.8) : (hot ? 0.8 : 0.35));
         g.lineWidth(hot ? 1.8 : 1.2);
-        g.beginPath();
-        g.moveTo(x + 0.5, gy + 4);
-        g.lineTo(x + 0.5, gy + gh - 4);
-        g.stroke();
+        g.strokeLine(x + 0.5, gy + 4, x + 0.5, gy + gh - 4);
         g.fillStyle(set ? colour : Theme::textFaint);
-        g.beginPath();
-        g.roundRect(x - 3.5, gy + 10, 8, 22, 4);
-        g.fill();
+        g.fillRoundRect(x - 3.5, gy + 10, 8, 22, 4);
         g.globalAlpha(1.0);
     }
 
@@ -2158,9 +2048,9 @@ struct Teasel : Effect {
     }
 
     void drawTop(Canvas& g) {
-        panel(g, 16, 60, 1048, 272);
-        heading(g, "Spectrum", 32, 80);
-        aside(g, "in, out, and what the curve adds", gx + gw, 80, TextAlign::Right);
+        g.shadedPanel(16, 60, 1048, 272, kGroundBottom);
+        g.heading("Spectrum", 32, 80, 14);
+        g.aside("in, out, and what the curve adds", gx + gw, 80, TextAlign::Right, 10.5);
         drawSpectrum(g);
         const int colour = familyColour(style.index());
         const double lgY = 320;
@@ -2168,20 +2058,20 @@ struct Teasel : Effect {
         g.globalAlpha(0.5);
         g.fillRect(gx + 2, lgY - 0.5, 12, 1);
         g.globalAlpha(1.0);
-        label(g, "IN", gx + 19, lgY, TextAlign::Left);
+        g.label("IN", gx + 19, lgY, TextAlign::Left);
         g.fillStyle(kCurve);
         g.fillRect(gx + 42, lgY - 1, 12, 2);
-        label(g, "OUT", gx + 59, lgY, TextAlign::Left);
+        g.label("OUT", gx + 59, lgY, TextAlign::Left);
         g.fillStyle(colour);
         g.globalAlpha(0.6);
         g.fillRect(gx + 88, lgY - 3, 10, 6);
         g.globalAlpha(1.0);
-        label(g, "ADDED", gx + 103, lgY, TextAlign::Left);
+        g.label("ADDED", gx + 103, lgY, TextAlign::Left);
         g.fillStyle(Theme::textMuted);
         g.monoFont(9.5);
         g.textAlign(TextAlign::Left);
         if (bandOn()) {
-            label(g, "BAND", gx + 160, lgY, TextAlign::Left);
+            g.label("BAND", gx + 160, lgY, TextAlign::Left);
             valueStyle(g);
             g.textAlign(TextAlign::Left);
             if (bandLow > 20.5)
@@ -2194,8 +2084,8 @@ struct Teasel : Effect {
             else
                 g.fillText("20 kHz", gx + 268, lgY);
         }
-        aside(g, "drag an edge in to drive only a band; drag between them to move it", gx + gw, lgY,
-              TextAlign::Right);
+        g.aside("drag an edge in to drive only a band; drag between them to move it", gx + gw, lgY,
+                TextAlign::Right, 10.5);
         drawTone(g);
     }
 
@@ -2260,8 +2150,8 @@ struct Teasel : Effect {
     double knobR(int k) const { return k == 0 ? 38.0 : (k == 11 || k == 12 ? 26.0 : 24.0); }
 
     void drawTone(Canvas& g) {
-        heading(g, "Tone", 772, 80);
-        aside(g, "around the curve", 1048, 80, TextAlign::Right);
+        g.heading("Tone", 772, 80, 14);
+        g.aside("around the curve", 1048, 80, TextAlign::Right, 10.5);
         dial(g, knobX(8), knobY(8), knobR(8), emphasis.normalized(), kWarm, true, hotKnob == 8,
              "EMPHASIS");
         dial(g, knobX(9), knobY(9), knobR(9), lowCut.normalized(), kLinen, false, hotKnob == 9,
@@ -2278,8 +2168,8 @@ struct Teasel : Effect {
             g.fillText("off", knobX(10), knobY(10) + 38);
         else
             fillHz(g, highCut, knobX(10), knobY(10) + 38);
-        heading(g, "Feedback", 772, 206);
-        aside(g, "a tuned ring through the curve", 1048, 206, TextAlign::Right);
+        g.heading("Feedback", 772, 206, 14);
+        g.aside("a tuned ring through the curve", 1048, 206, TextAlign::Right, 10.5);
         dial(g, knobX(6), knobY(6), knobR(6), feedback.normalized(), kWild, true, hotKnob == 6,
              "FEEDBACK");
         g.globalAlpha(abs(feedback.value()) > 0.0005 ? 1.0 : 0.4);
@@ -2294,8 +2184,8 @@ struct Teasel : Effect {
         g.serifFont(22);
         g.textAlign(TextAlign::Center);
         fillNote(g, feedbackPitch, 1000, knobY(7) - 4);
-        label(g, feedback.value() < -0.0005 ? "AN OCTAVE DOWN" : "RINGS AT", 1000, knobY(7) + 20,
-              TextAlign::Center);
+        g.label(feedback.value() < -0.0005 ? "AN OCTAVE DOWN" : "RINGS AT", 1000, knobY(7) + 20,
+                TextAlign::Center);
     }
 
     // --- the curve panel ----------------------------------------------------------------------
@@ -2310,12 +2200,9 @@ struct Teasel : Effect {
         const bool hot = hovered(x, y, w, h);
         const int colour = familyColour(st);
         g.fillStyle(lit ? colour : (hot ? 0x3A2F27 : Theme::raised));
-        g.beginPath();
-        g.roundRect(x, y, w, h, 8);
-        g.fill();
+        g.fillRoundRect(x, y, w, h, 8);
         if (!lit) {
-            g.strokeStyle(Theme::line);
-            g.lineWidth(1);
+            g.setStroke(Theme::line, 1);
             g.stroke();
         }
         // The glyph: the curve over -3..3, with its character as set.
@@ -2338,8 +2225,7 @@ struct Teasel : Effect {
         g.globalAlpha(1.0);
         g.fillStyle(lit ? kInk : Theme::textMuted);
         g.boldFont(9.5);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         switch (st) {
             case 0:
                 g.fillText("SOFT", x + 38, y + h * 0.5 + 0.5);
@@ -2380,11 +2266,11 @@ struct Teasel : Effect {
     }
 
     void drawCurvePanel(Canvas& g) {
-        panel(g, ax, py, aw, ph);
-        heading(g, "Curve", ax + 16, py + 20);
-        label(g, "WARM", ax + 16, styleY(0) + 18, TextAlign::Left);
-        label(g, "BITE", ax + 16, styleY(4) + 18, TextAlign::Left);
-        label(g, "WILD", ax + 16, styleY(8) + 18, TextAlign::Left);
+        g.shadedPanel(ax, py, aw, ph, kGroundBottom);
+        g.heading("Curve", ax + 16, py + 20, 14);
+        g.label("WARM", ax + 16, styleY(0) + 18, TextAlign::Left);
+        g.label("BITE", ax + 16, styleY(4) + 18, TextAlign::Left);
+        g.label("WILD", ax + 16, styleY(8) + 18, TextAlign::Left);
         for (int st = 0; st < kStyles; ++st) stylePill(g, st);
         drawTransfer(g);
         drawHarmonics(g);
@@ -2421,7 +2307,7 @@ struct Teasel : Effect {
     // included, both on one scale zoomed to where the music has been, so
     // the diagonal is unity; the music's own path over it.
     void drawTransfer(Canvas& g) {
-        well(g, tx, ty, ts, ts);
+        g.shadedWell(tx, ty, ts, ts, kGraphTop, kGraphBottom);
         const int colour = familyColour(style.index());
         const int head = traceHead.get();
         // The zoom: just above the loudest level heard lately.
@@ -2437,8 +2323,7 @@ struct Teasel : Effect {
         const double sx = ts * 0.5 / zoom, sy = sx;
         g.save();
         g.clip(tx, ty, ts, ts);
-        g.strokeStyle(kGrid);
-        g.lineWidth(1);
+        g.setStroke(kGrid, 1);
         g.beginPath();
         g.moveTo(tx, cym + 0.5);
         g.lineTo(tx + ts, cym + 0.5);
@@ -2490,8 +2375,7 @@ struct Teasel : Effect {
         // The music's path over the last 20 ms, oldest faintest.
         g.lineJoin(LineJoin::Round);
         g.lineCap(LineCap::Round);
-        g.strokeStyle(colour);
-        g.lineWidth(1.4);
+        g.setStroke(colour, 1.4);
         for (int part = 0; part < 4; ++part) {
             g.globalAlpha(0.15 + 0.2 * part);
             g.beginPath();
@@ -2525,8 +2409,7 @@ struct Teasel : Effect {
             g.globalAlpha(1.0);
         }
         // The curve as set.
-        g.strokeStyle(kCurve);
-        g.lineWidth(1.6);
+        g.setStroke(kCurve, 1.6);
         g.beginPath();
         for (int k = 0; k <= 160; ++k) {
             const double xin = zoom * (-1.0 + 2.0 * k / 160.0);
@@ -2539,13 +2422,11 @@ struct Teasel : Effect {
         }
         g.stroke();
         g.restore();
-        label(g, "IN", tx + ts - 4, ty + ts - 8, TextAlign::Right);
-        label(g, "OUT", tx + 5, ty + 9, TextAlign::Left);
+        g.label("IN", tx + ts - 4, ty + ts - 8, TextAlign::Right);
+        g.label("OUT", tx + 5, ty + 9, TextAlign::Left);
         g.fillStyle(kInk);
         g.globalAlpha(0.8);
-        g.beginPath();
-        g.roundRect(tx + 3, ty + ts - 16, 70, 13, 6.5);
-        g.fill();
+        g.fillRoundRect(tx + 3, ty + ts - 16, 70, 13, 6.5);
         g.globalAlpha(1.0);
         g.fillStyle(Theme::textFaint);
         g.monoFont(8.5);
@@ -2556,17 +2437,13 @@ struct Teasel : Effect {
     // The harmonics of the probe's sine: second to twelfth, the even ones in
     // the family's colour.
     void drawHarmonics(Canvas& g) {
-        well(g, hx, ty, hw, ts);
+        g.shadedWell(hx, ty, hw, ts, kGraphTop, kGraphBottom);
         const int colour = familyColour(style.index());
         const double base = ty + ts - 18, top = ty + 26, span = base - top;
-        g.strokeStyle(kGrid);
-        g.lineWidth(1);
+        g.setStroke(kGrid, 1);
         for (int k = 0; k <= 4; ++k) {
             const double y = base - span * k / 4.0;
-            g.beginPath();
-            g.moveTo(hx + 6, y + 0.5);
-            g.lineTo(hx + hw - 6, y + 0.5);
-            g.stroke();
+            g.strokeLine(hx + 6, y + 0.5, hx + hw - 6, y + 0.5);
         }
         const double step = (hw - 16) / 11.0;
         for (int h = 1; h < 12; ++h) {
@@ -2576,9 +2453,7 @@ struct Teasel : Effect {
             g.fillStyle(imod(h, 2) == 1 ? colour : kLinen);
             g.globalAlpha(imod(h, 2) == 1 ? 0.95 : 0.6);
             if (t > 0.0) {
-                g.beginPath();
-                g.roundRect(x + 1, base - span * t, step - 3, span * t, 1.5);
-                g.fill();
+                g.fillRoundRect(x + 1, base - span * t, step - 3, span * t, 1.5);
             }
             g.globalAlpha(1.0);
             g.fillStyle(Theme::textFaint);
@@ -2586,12 +2461,12 @@ struct Teasel : Effect {
             g.textAlign(TextAlign::Center);
             g.fillText(format("%d", h + 1), x + step * 0.5 - 0.5, base + 9);
         }
-        label(g, "HARMONICS", hx + 8, ty + 11, TextAlign::Left);
+        g.label("HARMONICS", hx + 8, ty + 11, TextAlign::Left);
         // The readouts, under the plots.
         const double ry = ty + ts + 18;
-        label(g, "THD", tx, ry, TextAlign::Left);
-        label(g, "EVEN", tx + 92, ry, TextAlign::Left);
-        label(g, "ON THE MUSIC", hx + 30, ry, TextAlign::Left);
+        g.label("THD", tx, ry, TextAlign::Left);
+        g.label("EVEN", tx + 92, ry, TextAlign::Left);
+        g.label("ON THE MUSIC", hx + 30, ry, TextAlign::Left);
         g.fillStyle(Theme::text);
         g.monoFont(11);
         g.textAlign(TextAlign::Left);
@@ -2599,7 +2474,7 @@ struct Teasel : Effect {
         g.fillText(format("%.0f%%", evenShare.value() * 100.0), tx + 92, ry + 16);
         g.fillStyle(colour);
         fillPercent(g, distShown.get(), hx + 30, ry + 16);
-        aside(g, "a 100 Hz sine at -18 dBFS RMS", tx, ry + 32, TextAlign::Left);
+        g.aside("a 100 Hz sine at -18 dBFS RMS", tx, ry + 32, TextAlign::Left, 10.5);
     }
 
     // --- the movement panel ------------------------------------------------------------------
@@ -2607,7 +2482,7 @@ struct Teasel : Effect {
     // One hit, sketched: its envelope, and the drive dynamics gives it.
     void drawDynamics(Canvas& g) {
         const double sx0 = 632, sy0 = py + 40, sw0 = 168, sh0 = 70;
-        well(g, sx0, sy0, sw0, sh0);
+        g.shadedWell(sx0, sy0, sw0, sh0, kGraphTop, kGraphBottom);
         const double d = dynamics.value();
         // A synthetic hit through the two followers (in ms steps).
         double fast = 0.0, slow = 0.0;
@@ -2635,8 +2510,7 @@ struct Teasel : Effect {
         fast = 0.0;
         slow = 0.0;
         const double mid = sy0 + sh0 * 0.5;
-        g.strokeStyle(kBite);
-        g.lineWidth(1.6);
+        g.setStroke(kBite, 1.6);
         g.beginPath();
         for (int k = 0; k <= 80; ++k) {
             const double ms = k * 5.0;
@@ -2657,34 +2531,31 @@ struct Teasel : Effect {
         g.stroke();
         g.globalAlpha(1.0);
         g.restore();
-        label(g, "DRIVE", sx0 + sw0 - 6, sy0 + 10, TextAlign::Right);
-        aside(g,
-              d > 0.005    ? "attacks driven harder"
-              : d < -0.005 ? "sustain driven harder, attacks clean"
-                           : "the drive holds still",
-              sx0 + sw0, sy0 + sh0 + 12, TextAlign::Right);
+        g.label("DRIVE", sx0 + sw0 - 6, sy0 + 10, TextAlign::Right);
+        g.aside(d > 0.005    ? "attacks driven harder"
+                : d < -0.005 ? "sustain driven harder, attacks clean"
+                             : "the drive holds still",
+                sx0 + sw0, sy0 + sh0 + 12, TextAlign::Right, 10.5);
     }
 
     // The LFO's wave over two cycles, a dot where it is: it crosses both,
     // and the wave is drawn again as it wraps, every second cycle.
     void drawWave(Canvas& g) {
-        well(g, wx, wy, ww, wh);
+        g.shadedWell(wx, wy, ww, wh, kGraphTop, kGraphBottom);
         const int shape = motionShape.index();
         const double depth = motion.value();
         const int cycle = lfoCycleShown.get();
         const int first = 2 * floorToInt(cycle * 0.5);
         g.save();
         g.clip(wx, wy, ww, wh);
-        g.strokeStyle(kGrid);
-        g.lineWidth(1);
+        g.setStroke(kGrid, 1);
         g.beginPath();
         g.moveTo(wx, wy + wh * 0.5 + 0.5);
         g.lineTo(wx + ww, wy + wh * 0.5 + 0.5);
         g.moveTo(wx + ww * 0.5 + 0.5, wy);
         g.lineTo(wx + ww * 0.5 + 0.5, wy + wh);
         g.stroke();
-        g.strokeStyle(kWild);
-        g.lineWidth(1.6);
+        g.setStroke(kWild, 1.6);
         g.lineJoin(LineJoin::Round);
         g.globalAlpha(depth > 0.0005 ? 1.0 : 0.4);
         g.beginPath();
@@ -2702,10 +2573,8 @@ struct Teasel : Effect {
         if (depth > 0.0005) {
             const double ph = lfoPhaseShown.get();
             g.fillStyle(kCurve);
-            g.beginPath();
-            g.circle(wx + ww * 0.5 * (cycle - first + ph),
-                     wy + wh * 0.5 - lfoShown.get() * (wh * 0.5 - 7), 3.5);
-            g.fill();
+            g.fillCircle(wx + ww * 0.5 * (cycle - first + ph),
+                         wy + wh * 0.5 - lfoShown.get() * (wh * 0.5 - 7), 3.5);
         }
         g.globalAlpha(1.0);
         g.restore();
@@ -2713,8 +2582,7 @@ struct Teasel : Effect {
 
     // The wave buttons: each its shape, small.
     void shapeGlyph(Canvas& g, int shape, double x, double y, double w, double h, bool lit) {
-        g.strokeStyle(lit ? kInk : Theme::textMuted);
-        g.lineWidth(1.3);
+        g.setStroke(lit ? kInk : Theme::textMuted, 1.3);
         g.beginPath();
         for (int k = 0; k <= 24; ++k) {
             const double ph = k / 24.0;
@@ -2735,8 +2603,8 @@ struct Teasel : Effect {
     static constexpr double kTargetY = wy + wh + 34;
 
     void drawMovement(Canvas& g) {
-        panel(g, mvx, py, mvw, ph);
-        heading(g, "Movement", mvx + 16, py + 20);
+        g.shadedPanel(mvx, py, mvw, ph, kGroundBottom);
+        g.heading("Movement", mvx + 16, py + 20, 14);
         dial(g, knobX(3), knobY(3), knobR(3), dynamics.normalized(), kBite, true, hotKnob == 3,
              "DYNAMICS");
         valueStyle(g);
@@ -2745,20 +2613,17 @@ struct Teasel : Effect {
         else
             g.fillText(format("%+.0f%%", dynamics.value() * 100.0), knobX(3), knobY(3) + 38);
         drawDynamics(g);
-        label(g, "MOTION", wx, wy - 12, TextAlign::Left);
-        aside(g, "an LFO, free or in time", wx + ww, wy - 12, TextAlign::Right);
+        g.label("MOTION", wx, wy - 12, TextAlign::Left);
+        g.aside("an LFO, free or in time", wx + ww, wy - 12, TextAlign::Right, 10.5);
         drawWave(g);
         for (int k = 0; k < 7; ++k) {
             const double x = shapeX(k);
             const bool lit = motionShape.index() == k;
             const bool hot = hovered(x, kShapeY, 32, 20);
             g.fillStyle(lit ? kWild : (hot ? 0x3A2F27 : Theme::raised));
-            g.beginPath();
-            g.roundRect(x, kShapeY, 32, 20, 10);
-            g.fill();
+            g.fillRoundRect(x, kShapeY, 32, 20, 10);
             if (!lit) {
-                g.strokeStyle(Theme::line);
-                g.lineWidth(1);
+                g.setStroke(Theme::line, 1);
                 g.stroke();
             }
             shapeGlyph(g, k, x + 7, kShapeY + 3, 18, 14, lit);
@@ -2786,33 +2651,30 @@ struct Teasel : Effect {
         g.globalAlpha(1.0);
         // The sync: a stepper, its arrows each side.
         const double sx0 = 744, sy0 = knobY(5) - 22, sw0 = 60;
-        label(g, "SYNC", sx0 + sw0 * 0.5, sy0 - 12, TextAlign::Center);
+        g.label("SYNC", sx0 + sw0 * 0.5, sy0 - 12, TextAlign::Center);
         g.fillStyle(synced ? kWild : Theme::raised);
-        g.beginPath();
-        g.roundRect(sx0, sy0, sw0, 22, 11);
-        g.fill();
+        g.fillRoundRect(sx0, sy0, sw0, 22, 11);
         if (!synced) {
-            g.strokeStyle(Theme::line);
-            g.lineWidth(1);
+            g.setStroke(Theme::line, 1);
             g.stroke();
         }
         g.fillStyle(synced ? kInk : Theme::textMuted);
         g.boldFont(9);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         fillSync(g, motionSync.index(), sx0 + sw0 * 0.5, sy0 + 11.5);
         g.globalAlpha(0.6);
         g.fillText("<", sx0 + 8, sy0 + 11);
         g.fillText(">", sx0 + sw0 - 8, sy0 + 11);
         g.globalAlpha(1.0);
-        aside(g, synced ? "to the song" : "free", sx0 + sw0 * 0.5, sy0 + 34, TextAlign::Center);
+        g.aside(synced ? "to the song" : "free", sx0 + sw0 * 0.5, sy0 + 34, TextAlign::Center,
+                10.5);
     }
 
     // --- the output panel --------------------------------------------------------------------
 
     void drawOutput(Canvas& g) {
-        panel(g, ox, py, ow, ph);
-        heading(g, "Output", ox + 16, py + 20);
+        g.shadedPanel(ox, py, ow, ph, kGroundBottom);
+        g.heading("Output", ox + 16, py + 20, 14);
         dial(g, knobX(11), knobY(11), knobR(11), mix.normalized(), kLinen, false, hotKnob == 11,
              "MIX");
         dial(g, knobX(12), knobY(12), knobR(12), output.normalized(), kLinen, true, hotKnob == 12,
@@ -2823,14 +2685,14 @@ struct Teasel : Effect {
         const double x = ox + 16, w = ow - 32;
         pill(g, x, py + 136, w, 22, autoGain.on() ? "AUTO GAIN ON" : "AUTO GAIN OFF", autoGain.on(),
              kLinen, hovered(x, py + 136, w, 22));
-        label(g, "CHANNELS", x, py + kChannelsY - 10, TextAlign::Left);
+        g.label("CHANNELS", x, py + kChannelsY - 10, TextAlign::Left);
         for (int k = 0; k < 3; ++k) {
             const double px = x + k * (w + 4) / 3.0;
             const char* name = k == 0 ? "STEREO" : (k == 1 ? "MID" : "SIDE");
             pill(g, px, py + kChannelsY, (w + 4) / 3.0 - 4, 22, name, channelMode.index() == k,
                  kLinen, hovered(px, py + kChannelsY, (w + 4) / 3.0 - 4, 22));
         }
-        label(g, "OVERSAMPLING", x, py + kOverY - 10, TextAlign::Left);
+        g.label("OVERSAMPLING", x, py + kOverY - 10, TextAlign::Left);
         for (int k = 0; k < 5; ++k) {
             const double px = x + k * (w + 4) / 5.0;
             const char* name =
@@ -2838,13 +2700,13 @@ struct Teasel : Effect {
             pill(g, px, py + kOverY, (w + 4) / 5.0 - 4, 22, name, quality.index() == k, kLinen,
                  hovered(px, py + kOverY, (w + 4) / 5.0 - 4, 22));
         }
-        label(g, "PHASE", x, py + kPhaseY - 10, TextAlign::Left);
+        g.label("PHASE", x, py + kPhaseY - 10, TextAlign::Left);
         for (int k = 0; k < 2; ++k) {
             const double px = x + k * (w + 4) / 2.0;
             pill(g, px, py + kPhaseY, (w + 4) / 2.0 - 4, 22, k == 0 ? "MINIMUM" : "LINEAR",
                  phase.index() == k, kLinen, hovered(px, py + kPhaseY, (w + 4) / 2.0 - 4, 22));
         }
-        label(g, "LISTEN", x, py + kListenY - 10, TextAlign::Left);
+        g.label("LISTEN", x, py + kListenY - 10, TextAlign::Left);
         for (int k = 0; k < 3; ++k) {
             const double px = x + k * (w + 4) / 3.0;
             const char* name = k == 0 ? "OFF" : (k == 1 ? "BAND" : "DELTA");
@@ -2856,7 +2718,7 @@ struct Teasel : Effect {
                            : listen.index() == 2 ? "playing only what the drive changes"
                            : autoGain.on()       ? "level held as the drive moves"
                                                  : "level rises with the drive";
-        aside(g, says, x, py + kListenY + 38, TextAlign::Left);
+        g.aside(says, x, py + kListenY + 38, TextAlign::Left, 10.5);
         g.fillStyle(Theme::textFaint);
         g.monoFont(9);
         g.textAlign(TextAlign::Left);

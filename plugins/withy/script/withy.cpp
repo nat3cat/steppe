@@ -1275,72 +1275,10 @@ struct Withy : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void panel(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, Theme::surface, kGroundBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 10);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-        g.strokeStyle(Theme::lineLit);
-        g.globalAlpha(0.5);
-        g.beginPath();
-        g.moveTo(x + 10, y + 0.5);
-        g.lineTo(x + w - 10, y + 0.5);
-        g.stroke();
-        g.globalAlpha(1.0);
-    }
-
-    void well(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, kGraphTop, kGraphBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 6);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-    }
-
-    void heading(Canvas& g, const char* text, double x, double y) {
-        g.fillStyle(Theme::text);
-        g.serifFont(14);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void aside(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.serifItalicFont(10.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void label(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
     void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
               int colour, bool hot) {
-        g.fillStyle(lit ? colour : (hot ? 0x3A2F27 : Theme::raised));
-        g.beginPath();
-        g.roundRect(x, y, w, h, h * 0.5);
-        g.fill();
-        if (!lit) {
-            g.strokeStyle(Theme::line);
-            g.lineWidth(1);
-            g.stroke();
-        }
-        g.fillStyle(lit ? kInk : Theme::textMuted);
-        g.boldFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
+                     lit ? kInk : Theme::textMuted, 8.5);
         g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
     }
 
@@ -1355,15 +1293,11 @@ struct Withy : Effect {
         const double start = 0.75 * pi, sweep = 1.5 * pi;
         g.globalAlpha(live ? 1.0 : 0.4);
         g.lineCap(LineCap::Round);
-        g.strokeStyle(kInk);
-        g.lineWidth(r > 30 ? 6 : 5);
-        g.beginPath();
-        g.arc(x, y, r, start, start + sweep);
-        g.stroke();
+        g.setStroke(kInk, r > 30 ? 6 : 5);
+        g.strokeArc(x, y, r, start, start + sweep);
         const double at = start + sweep * clamp(norm, 0.0, 1.0);
         const double from = bipolar ? start + 0.5 * sweep : start;
-        g.strokeStyle(colour);
-        g.lineWidth(r > 30 ? 4.5 : 3.5);
+        g.setStroke(colour, r > 30 ? 4.5 : 3.5);
         if (abs(at - from) > 0.001) {
             g.beginPath();
             if (at >= from)
@@ -1373,19 +1307,13 @@ struct Withy : Effect {
             g.stroke();
         }
         g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
-        g.beginPath();
-        g.circle(x, y, r - 7);
-        g.fill();
-        g.strokeStyle(Theme::text);
-        g.lineWidth(2);
-        g.beginPath();
-        g.moveTo(x + cos(at) * (r - 15), y + sin(at) * (r - 15));
-        g.lineTo(x + cos(at) * (r - 9), y + sin(at) * (r - 9));
-        g.stroke();
+        g.fillCircle(x, y, r - 7);
+        g.setStroke(Theme::text, 2);
+        g.strokeLine(x + cos(at) * (r - 15), y + sin(at) * (r - 15), x + cos(at) * (r - 9),
+                     y + sin(at) * (r - 9));
         g.fillStyle(Theme::textFaint);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(name, x, y - r - 11);
         g.globalAlpha(1.0);
     }
@@ -1393,8 +1321,7 @@ struct Withy : Effect {
     void valueStyle(Canvas& g, bool live) {
         g.fillStyle(live ? Theme::text : Theme::textFaint);
         g.monoFont(10.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
     }
 
     void fillHz(Canvas& g, double hz, double x, double y) {
@@ -1471,22 +1398,8 @@ struct Withy : Effect {
 
     void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
                    const char* name) {
-        label(g, name, x - 8, y + 4, TextAlign::Right);
-        for (int c = 0; c < 2; ++c) {
-            const double db = c == 0 ? left : right;
-            const double y0 = y + c * 6;
-            g.fillStyle(kInk);
-            g.beginPath();
-            g.roundRect(x, y0, w, 4, 2);
-            g.fill();
-            const double t = clamp((db + 60.0) / 60.0, 0.0, 1.0);
-            if (t > 0.0) {
-                g.linearGradient(x, 0, x + w, 0, kMeterLow, db > -0.1 ? Theme::alert : kMeterHigh);
-                g.beginPath();
-                g.roundRect(x, y0, w * t, 4, 2);
-                g.fill();
-            }
-        }
+        g.label(name, x - 8, y + 4, TextAlign::Right);
+        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
     }
 
     // A voice's sway now, -1..1: where it reads within its range of the last 3 s.
@@ -1502,18 +1415,10 @@ struct Withy : Effect {
     // three), passing in front of one stake and behind the next, each bending
     // as its voice sways. Willow leaves sprout from two of the stakes.
     void drawStake(Canvas& g, double x, double y0, double y1) {
-        g.strokeStyle(kInk);
-        g.lineWidth(4.2);
-        g.beginPath();
-        g.moveTo(x, y0);
-        g.lineTo(x, y1);
-        g.stroke();
-        g.strokeStyle(kBark);
-        g.lineWidth(2.6);
-        g.beginPath();
-        g.moveTo(x, y0);
-        g.lineTo(x, y1);
-        g.stroke();
+        g.setStroke(kInk, 4.2);
+        g.strokeLine(x, y0, x, y1);
+        g.setStroke(kBark, 2.6);
+        g.strokeLine(x, y0, x, y1);
     }
 
     double weaveY(int v, int n, double x, double cx0, double cy0) const {
@@ -1532,17 +1437,14 @@ struct Withy : Effect {
                 g.translate(sx0, y - 17);
                 g.rotate((leaf == 0 ? -0.55 : 0.5) + (k == 0 ? -0.15 : 0.15));
                 g.fillStyle(leaf == 0 ? kLeaf : 0x8E9F68);
-                g.beginPath();
-                g.ellipse(0, -6, 1.9, 6.2);
-                g.fill();
+                g.fillEllipse(0, -6, 1.9, 6.2);
                 g.restore();
             }
         }
         for (int s = 0; s < 4; ++s) drawStake(g, x - 15 + s * 10, y - 17, y + 21);
         for (int v = 0; v < n; ++v)
             for (int pass = 0; pass < 2; ++pass) {
-                g.strokeStyle(pass == 0 ? kInk : voiceColour(v));
-                g.lineWidth(pass == 0 ? 4.8 : 2.8);
+                g.setStroke(pass == 0 ? kInk : voiceColour(v), pass == 0 ? 4.8 : 2.8);
                 g.beginPath();
                 for (int k = 0; k <= 20; ++k) {
                     const double px = x - 21 + k * 2.1;
@@ -1568,8 +1470,7 @@ struct Withy : Effect {
         drawMark(g, 34, 32);
         g.fillStyle(Theme::text);
         g.serifFont(23);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         g.fillText("Withy", 66, 41);
         const double nameWidth = g.measureText("Withy");
         g.fillStyle(Theme::textMuted);
@@ -1629,7 +1530,7 @@ struct Withy : Effect {
     }
 
     void drawStrandGrid(Canvas& g) {
-        well(g, sx, sy, sw, sh);
+        g.shadedWell(sx, sy, sw, sh, kGraphTop, kGraphBottom);
         const double span = highMs - lowMs;
         double step = 0.1;
         if (span > 0.8) step = 0.2;
@@ -1639,35 +1540,28 @@ struct Withy : Effect {
         if (span > 20.0) step = 5.0;
         g.lineWidth(1);
         g.monoFont(9);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         for (int k = ceilToInt(lowMs / step); k * step <= highMs; ++k) {
             const double y = strandY(k * step);
             if (y < sy + 22 || y > sy + sh - 26) continue;
             g.strokeStyle(kGrid);
-            g.beginPath();
-            g.moveTo(sx + 1, y);
-            g.lineTo(sx + sw - 1, y);
-            g.stroke();
+            g.strokeLine(sx + 1, y, sx + sw - 1, y);
             g.fillStyle(Theme::textFaint);
             if (step < 1.0)
                 g.fillText(format("%.1f", k * step), sx + 6, y - 6);
             else
                 g.fillText(format("%.0f", k * step), sx + 6, y - 6);
         }
-        label(g, "MS", sx + 6, sy + 10, TextAlign::Left);
+        g.label("MS", sx + 6, sy + 10, TextAlign::Left);
         // Half seconds back from now, at the right.
         for (int k = 0; k <= 6; ++k) {
             const double x = sx + sw - k * sw / 6.0;
             g.strokeStyle(k == 0 ? kGridLit : kGrid);
-            g.beginPath();
-            g.moveTo(x, sy + 1);
-            g.lineTo(x, sy + sh - 22);
-            g.stroke();
+            g.strokeLine(x, sy + 1, x, sy + sh - 22);
         }
-        label(g, "NOW", sx + sw - 4, sy + sh + 12, TextAlign::Right);
-        label(g, "3 S AGO", sx + 4, sy + sh + 12, TextAlign::Left);
-        label(g, "1.5 S", sx + sw * 0.5, sy + sh + 12, TextAlign::Center);
+        g.label("NOW", sx + sw - 4, sy + sh + 12, TextAlign::Right);
+        g.label("3 S AGO", sx + 4, sy + sh + 12, TextAlign::Left);
+        g.label("1.5 S", sx + sw * 0.5, sy + sh + 12, TextAlign::Center);
     }
 
     // The input's level along the foot, so each new note shows where it came.
@@ -1705,10 +1599,7 @@ struct Withy : Effect {
             g.globalAlpha(0.45);
             g.lineWidth(1);
             for (int k = 0; k < 66; k += 2) {
-                g.beginPath();
-                g.moveTo(sx + k * 10, y);
-                g.lineTo(sx + k * 10 + 10, y);
-                g.stroke();
+                g.strokeLine(sx + k * 10, y, sx + k * 10 + 10, y);
             }
             g.globalAlpha(1.0);
         }
@@ -1717,8 +1608,7 @@ struct Withy : Effect {
         g.lineJoin(LineJoin::Round);
         for (int v = 0; v < n; ++v)
             for (int pass = 0; pass < 2; ++pass) {
-                g.strokeStyle(pass == 0 ? kInk : voiceColour(v));
-                g.lineWidth(pass == 0 ? 5.0 : 2.4);
+                g.setStroke(pass == 0 ? kInk : voiceColour(v), pass == 0 ? 5.0 : 2.4);
                 g.beginPath();
                 bool started = false;
                 for (int k = 0; k < kTrail; ++k) {
@@ -1740,29 +1630,23 @@ struct Withy : Effect {
         for (int v = 0; v < n; ++v) {
             const double y = strandY(delayShown[v]);
             g.fillStyle(kInk);
-            g.beginPath();
-            g.circle(sx + sw - 6, y, 5.5);
-            g.fill();
+            g.fillCircle(sx + sw - 6, y, 5.5);
             g.fillStyle(voiceColour(v));
-            g.beginPath();
-            g.circle(sx + sw - 6, y, 3.8);
-            g.fill();
+            g.fillCircle(sx + sw - 6, y, 3.8);
         }
         g.restore();
-        aside(
-            g,
+        g.aside(
             "each voice's delay, the last 3 s: drag across for the rate, up and down for the depth",
-            sx + 4, sy + sh + 30, TextAlign::Left);
+            sx + 4, sy + sh + 30, TextAlign::Left, 10.5);
     }
 
     // --- the readouts and the stereo field ----------------------------------------------------
 
     void readout(Canvas& g, const char* name, double x, double y) {
-        label(g, name, x, y, TextAlign::Left);
+        g.label(name, x, y, TextAlign::Left);
         g.fillStyle(Theme::text);
         g.monoFont(15);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
     }
 
     void drawReadouts(Canvas& g) {
@@ -1793,40 +1677,28 @@ struct Withy : Effect {
         // Bloom: how far the voices may sway now.
         if (bloom.value() > 0.0 && sync.index() == 0) {
             const double s = speedShown.get();
-            label(g, "BLOOM", x0, 212, TextAlign::Left);
+            g.label("BLOOM", x0, 212, TextAlign::Left);
             g.fillStyle(kInk);
-            g.beginPath();
-            g.roundRect(x0 + 72, 209, 100, 6, 3);
-            g.fill();
+            g.fillRoundRect(x0 + 72, 209, 100, 6, 3);
             g.fillStyle(Theme::accent2);
-            g.beginPath();
-            g.roundRect(x0 + 72, 209, 100 * clamp(s, 0.0, 1.0), 6, 3);
-            g.fill();
-            aside(g, s < 0.98 ? "holding still for the note" : "swaying", x0 + 182, 212,
-                  TextAlign::Left);
+            g.fillRoundRect(x0 + 72, 209, 100 * clamp(s, 0.0, 1.0), 6, 3);
+            g.aside(s < 0.98 ? "holding still for the note" : "swaying", x0 + 182, 212,
+                    TextAlign::Left, 10.5);
         }
     }
 
     // Each voice's pitch now against the dry, flat to the left, sharp to the right.
     void drawPitchNow(Canvas& g, double x, double y) {
-        label(g, "PITCH NOW", x, y, TextAlign::Left);
+        g.label("PITCH NOW", x, y, TextAlign::Left);
         const double left = x + 72, right = x + 316;
         const double reach = max(5.0, ceil(detune.value() * 1.15 / 5.0) * 5.0);
-        g.strokeStyle(kGridLit);
-        g.lineWidth(1);
-        g.beginPath();
-        g.moveTo(left, y);
-        g.lineTo(right, y);
-        g.stroke();
+        g.setStroke(kGridLit, 1);
+        g.strokeLine(left, y, right, y);
         const double mid = 0.5 * (left + right);
-        g.beginPath();
-        g.moveTo(mid, y - 6);
-        g.lineTo(mid, y + 6);
-        g.stroke();
+        g.strokeLine(mid, y - 6, mid, y + 6);
         g.fillStyle(Theme::textFaint);
         g.monoFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(format("-%.0f", reach), left, y + 11);
         g.fillText(format("+%.0f ct", reach), right - 6, y + 11);
         const int n = shownVoices();
@@ -1834,13 +1706,9 @@ struct Withy : Effect {
             const double c = clamp(pitchShown[v] / reach, -1.0, 1.0);
             const double px = mid + c * 0.5 * (right - left);
             g.fillStyle(kInk);
-            g.beginPath();
-            g.circle(px, y, 5.2);
-            g.fill();
+            g.fillCircle(px, y, 5.2);
             g.fillStyle(voiceColour(v));
-            g.beginPath();
-            g.circle(px, y, 3.6);
-            g.fill();
+            g.fillCircle(px, y, 3.6);
         }
     }
 
@@ -1848,24 +1716,16 @@ struct Withy : Effect {
     // voice further back is later, and its pitch falls as it moves away.
     void drawField(Canvas& g) {
         const double r = fr;
-        g.strokeStyle(kGrid);
-        g.lineWidth(1);
+        g.setStroke(kGrid, 1);
         for (int k = 1; k <= 3; ++k) {
-            g.beginPath();
-            g.arc(fx, fy, r * k / 3.0, pi, twoPi);
-            g.stroke();
+            g.strokeArc(fx, fy, r * k / 3.0, pi, twoPi);
         }
-        g.beginPath();
-        g.moveTo(fx - r - 8, fy);
-        g.lineTo(fx + r + 8, fy);
-        g.stroke();
-        label(g, "L", fx - r - 14, fy, TextAlign::Center);
-        label(g, "R", fx + r + 14, fy, TextAlign::Center);
+        g.strokeLine(fx - r - 8, fy, fx + r + 8, fy);
+        g.label("L", fx - r - 14, fy, TextAlign::Center);
+        g.label("R", fx + r + 14, fy, TextAlign::Center);
         // The listener.
         g.fillStyle(Theme::textMuted);
-        g.beginPath();
-        g.circle(fx, fy - 2, 4);
-        g.fill();
+        g.fillCircle(fx, fy - 2, 4);
         const int n = shownVoices();
         const double wd = width.value();
         for (int v = 0; v < n; ++v) {
@@ -1880,33 +1740,23 @@ struct Withy : Effect {
             g.strokeStyle(voiceColour(v));
             g.globalAlpha(0.35);
             g.lineWidth(1.2);
-            g.beginPath();
-            g.moveTo(fx, fy - 2);
-            g.lineTo(x, y);
-            g.stroke();
+            g.strokeLine(fx, fy - 2, x, y);
             g.globalAlpha(1.0);
             g.fillStyle(kInk);
-            g.beginPath();
-            g.circle(x, y, size + 1.8);
-            g.fill();
+            g.fillCircle(x, y, size + 1.8);
             g.fillStyle(voiceColour(v));
-            g.beginPath();
-            g.circle(x, y, size);
-            g.fill();
+            g.fillCircle(x, y, size);
             // A voice turned over on the other side (dimension): a ring there.
             const double cross = l * rr < 0.0 ? min(al, ar) / max(al, ar) : 0.0;
             if (cross > 0.0) {
                 const double back = pi + 0.5 * pi * (1.0 - 0.8 * place);
                 const double bx = fx + cos(back) * reach, by = fy + sin(back) * reach;
-                g.strokeStyle(voiceColour(v));
-                g.lineWidth(1.4);
-                g.beginPath();
-                g.circle(bx, by, size * sqrt(cross) + 1.0);
-                g.stroke();
+                g.setStroke(voiceColour(v), 1.4);
+                g.strokeCircle(bx, by, size * sqrt(cross) + 1.0);
             }
         }
-        aside(g, "the voices from where you sit; further back is later", fx, fy + 16,
-              TextAlign::Center);
+        g.aside("the voices from where you sit; further back is later", fx, fy + 16,
+                TextAlign::Center, 10.5);
     }
 
     // --- the voices panel ---------------------------------------------------------------------
@@ -1915,39 +1765,22 @@ struct Withy : Effect {
     void styleGlyph(Canvas& g, int st, double x, double y, bool lit) {
         const int colour = lit ? kInk : Theme::textMuted;
         g.fillStyle(colour);
-        g.strokeStyle(colour);
-        g.lineWidth(1.3);
+        g.setStroke(colour, 1.3);
         if (st == 0) {
-            g.beginPath();
-            g.circle(x - 8, y, 3);
-            g.fill();
-            g.beginPath();
-            g.circle(x + 8, y, 3);
-            g.fill();
+            g.fillCircle(x - 8, y, 3);
+            g.fillCircle(x + 8, y, 3);
         } else if (st == 1) {
-            g.beginPath();
-            g.circle(x - 8, y, 3);
-            g.fill();
-            g.beginPath();
-            g.circle(x + 8, y, 3);
-            g.fill();
-            g.beginPath();
-            g.circle(x - 8, y, 5.5);
-            g.stroke();
-            g.beginPath();
-            g.circle(x + 8, y, 5.5);
-            g.stroke();
+            g.fillCircle(x - 8, y, 3);
+            g.fillCircle(x + 8, y, 3);
+            g.strokeCircle(x - 8, y, 5.5);
+            g.strokeCircle(x + 8, y, 5.5);
         } else if (st == 2) {
             for (int k = 0; k < 3; ++k) {
-                g.beginPath();
-                g.circle(x - 9 + k * 9, y + (k == 1 ? -2 : 1), 2.8);
-                g.fill();
+                g.fillCircle(x - 9 + k * 9, y + (k == 1 ? -2 : 1), 2.8);
             }
         } else if (st == 3) {
             for (int k = 0; k < 6; ++k) {
-                g.beginPath();
-                g.circle(x - 11 + k * 4.4, y + (k % 2 == 0 ? -2.5 : 2.5), 1.9);
-                g.fill();
+                g.fillCircle(x - 11 + k * 4.4, y + (k % 2 == 0 ? -2.5 : 2.5), 1.9);
             }
         } else {
             g.beginPath();
@@ -1964,27 +1797,23 @@ struct Withy : Effect {
     }
 
     void drawVoicesPanel(Canvas& g) {
-        panel(g, vx, py, vw, ph);
-        heading(g, "Voices", vx + 16, py + 20);
+        g.shadedPanel(vx, py, vw, ph, kGroundBottom);
+        g.heading("Voices", vx + 16, py + 20, 14);
         const int st = style.index();
         for (int k = 0; k < 5; ++k) {
             const double y = py + 36 + k * 30;
             const bool lit = st == k;
             const bool hot = hovered(vx + 12, y, vw - 24, 26);
             g.fillStyle(lit ? Theme::accent : (hot ? 0x3A2F27 : Theme::raised));
-            g.beginPath();
-            g.roundRect(vx + 12, y, vw - 24, 26, 13);
-            g.fill();
+            g.fillRoundRect(vx + 12, y, vw - 24, 26, 13);
             if (!lit) {
-                g.strokeStyle(Theme::line);
-                g.lineWidth(1);
+                g.setStroke(Theme::line, 1);
                 g.stroke();
             }
             styleGlyph(g, k, vx + 36, y + 13, lit);
             g.fillStyle(lit ? kInk : Theme::text);
             g.boldFont(10);
-            g.textAlign(TextAlign::Left);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Left, TextBaseline::Middle);
             fillStyleName(g, k, vx + 58, y + 13.5);
             g.fillStyle(lit ? 0x3B2A20 : Theme::textFaint);
             g.serifItalicFont(10);
@@ -2003,13 +1832,10 @@ struct Withy : Effect {
             const double x = vx + 16 + (k - 2) * 31;
             g.globalAlpha(multi ? 1.0 : 0.4);
             g.fillStyle(n == k ? Theme::accent2 : Theme::raised);
-            g.beginPath();
-            g.roundRect(x, py + 194, 27, 18, 9);
-            g.fill();
+            g.fillRoundRect(x, py + 194, 27, 18, 9);
             g.fillStyle(n == k ? kInk : Theme::textMuted);
             g.monoFont(10);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             g.fillText(format("%d", k), x + 13.5, py + 203.5);
             g.globalAlpha(1.0);
         }
@@ -2024,7 +1850,7 @@ struct Withy : Effect {
 
     // One voice's motion over two cycles of the sway, as the settings make it.
     void drawMotionWave(Canvas& g) {
-        well(g, wx, wy, ww, wh);
+        g.shadedWell(wx, wy, ww, wh, kGraphTop, kGraphBottom);
         const double hz = max(rateNowHz(), 0.001);
         const double r = exp2(depth.value() / 1200.0) - 1.0;
         const double a = r / (hz * shapeSlope(shape.index()));
@@ -2032,8 +1858,7 @@ struct Withy : Effect {
             (exp2(depth.value() * shimmer.value() / 1200.0) - 1.0) / (kShimmerHz * twoPi);
         const double ad = (exp2(depth.value() * drift.value() / 1200.0) - 1.0) / (pi * 0.37 * hz);
         const double total = max(a + a2 + ad, 1e-9);
-        g.strokeStyle(voiceColour(0));
-        g.lineWidth(1.6);
+        g.setStroke(voiceColour(0), 1.6);
         g.lineJoin(LineJoin::Round);
         g.beginPath();
         for (int k = 0; k <= 120; ++k) {
@@ -2054,26 +1879,23 @@ struct Withy : Effect {
                 g.lineTo(x, y);
         }
         g.stroke();
-        aside(g, "one voice, two cycles", wx + ww, wy - 10, TextAlign::Right);
+        g.aside("one voice, two cycles", wx + ww, wy - 10, TextAlign::Right, 10.5);
     }
 
     void drawMotionPanel(Canvas& g) {
-        panel(g, mx, py, mw, ph);
-        heading(g, "Motion", mx + 16, py + 20);
-        aside(g, "the sway, free or in time", mx + mw - 16, py + 20, TextAlign::Right);
+        g.shadedPanel(mx, py, mw, ph, kGroundBottom);
+        g.heading("Motion", mx + 16, py + 20, 14);
+        g.aside("the sway, free or in time", mx + mw - 16, py + 20, TextAlign::Right, 10.5);
         const int k0 = sync.index();
         for (int k = 0; k < 14; ++k) {
             const double x = syncCellX(k), y = syncCellY(k);
             const bool lit = k0 == k;
             const bool hot = hovered(x, y, 40, 20);
             g.fillStyle(lit ? Theme::accent2 : (hot ? 0x3A2F27 : Theme::raised));
-            g.beginPath();
-            g.roundRect(x, y, 40, 20, 10);
-            g.fill();
+            g.fillRoundRect(x, y, 40, 20, 10);
             g.fillStyle(lit ? kInk : Theme::textMuted);
             g.boldFont(8.5);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             fillSync(g, k, x + 20, y + 10.5);
         }
         knobAndValue(g, 2);
@@ -2192,16 +2014,12 @@ struct Withy : Effect {
     double respY(double db) const { return dbToY(clamp(db, -24.0, 12.0), -24.0, 12.0, gy, gh); }
 
     void drawResponse(Canvas& g) {
-        well(g, gx, gy, gw, gh);
+        g.shadedWell(gx, gy, gw, gh, kGraphTop, kGraphBottom);
         g.save();
         g.clip(gx + 1, gy + 1, gw - 2, gh - 2);
         g.frequencyGrid(gx, gy, gw, gh, 20, 20000);
-        g.strokeStyle(kGridLit);
-        g.lineWidth(1);
-        g.beginPath();
-        g.moveTo(gx, respY(0.0));
-        g.lineTo(gx + gw, respY(0.0));
-        g.stroke();
+        g.setStroke(kGridLit, 1);
+        g.strokeLine(gx, respY(0.0), gx + gw, respY(0.0));
         // The low keep's and the high cut's regions, shaded.
         if (lowKeep.value() > 20.5) {
             const double x = hzToX(lowKeep.value(), 20, 20000, gx, gw);
@@ -2215,8 +2033,7 @@ struct Withy : Effect {
         for (int v = 0; v < shownVoices(); ++v) longest = max(longest, delayShown[v] * 0.001);
         for (int pass = 0; pass < 2; ++pass) {
             const bool mono = pass == 1;
-            g.strokeStyle(mono ? Theme::accent : Theme::accent2);
-            g.lineWidth(mono ? 1.8 : 1.3);
+            g.setStroke(mono ? Theme::accent : Theme::accent2, mono ? 1.8 : 1.3);
             g.globalAlpha(mono ? 1.0 : 0.75);
             g.beginPath();
             for (int k = 0; k <= 180; ++k) {
@@ -2249,29 +2066,24 @@ struct Withy : Effect {
             g.strokeStyle(on ? Theme::textMuted : Theme::textFaint);
             g.globalAlpha(on ? 0.9 : 0.4);
             g.lineWidth(1);
-            g.beginPath();
-            g.moveTo(x, gy + 14);
-            g.lineTo(x, gy + gh - 2);
-            g.stroke();
+            g.strokeLine(x, gy + 14, x, gy + gh - 2);
             g.fillStyle(on ? Theme::text : Theme::textFaint);
-            g.beginPath();
-            g.roundRect(x - 4, gy + 4, 8, 10, 3);
-            g.fill();
+            g.fillRoundRect(x - 4, gy + 4, 8, 10, 3);
             g.globalAlpha(1.0);
         }
         g.restore();
-        label(g, "STEREO", gx + 6, gy + gh + 11, TextAlign::Left);
+        g.label("STEREO", gx + 6, gy + gh + 11, TextAlign::Left);
         g.fillStyle(Theme::accent2);
         g.fillRect(gx + 44, gy + gh + 10, 12, 2);
-        label(g, "MONO", gx + 70, gy + gh + 11, TextAlign::Left);
+        g.label("MONO", gx + 70, gy + gh + 11, TextAlign::Left);
         g.fillStyle(Theme::accent);
         g.fillRect(gx + 100, gy + gh + 10, 12, 2);
-        aside(g, "the sound now", gx + gw, gy + gh + 11, TextAlign::Right);
+        g.aside("the sound now", gx + gw, gy + gh + 11, TextAlign::Right, 10.5);
     }
 
     void drawColourPanel(Canvas& g) {
-        panel(g, cx, py, cw, ph);
-        heading(g, "Colour", cx + 16, py + 20);
+        g.shadedPanel(cx, py, cw, ph, kGroundBottom);
+        g.heading("Colour", cx + 16, py + 20, 14);
         pill(g, cx + 80, py + 11, 60, 20, "CLEAN", medium.index() == 0, Theme::accent2,
              hovered(cx + 80, py + 11, 60, 20));
         pill(g, cx + 146, py + 11, 128, 20, "BUCKET BRIGADE", medium.index() == 1, kBark,
@@ -2284,8 +2096,8 @@ struct Withy : Effect {
     }
 
     void drawOutputPanel(Canvas& g) {
-        panel(g, ox, py, ow, ph);
-        heading(g, "Output", ox + 16, py + 20);
+        g.shadedPanel(ox, py, ow, ph, kGroundBottom);
+        g.heading("Output", ox + 16, py + 20, 14);
         knobAndValue(g, 11);
         knobAndValue(g, 12);
     }
@@ -2445,7 +2257,7 @@ struct Withy : Effect {
         g.linearGradient(0, 0, 0, kH, kGroundTop, kGroundBottom);
         g.fillRect(0, 0, kW, kH);
         drawHeader(g);
-        panel(g, 16, 64, kW - 32, 300);
+        g.shadedPanel(16, 64, kW - 32, 300, kGroundBottom);
         drawStrands(g);
         drawReadouts(g);
         drawField(g);

@@ -10278,9 +10278,7 @@ struct Drumlin : Instrument {
         for (int i = 0; i < steps; ++i) {
             const double t = 1.0 - static_cast<double>(i) / steps;
             g.globalAlpha(clamp(strength, 0.0, 1.0) / steps * 2.2);
-            g.beginPath();
-            g.circle(x, y, radius * t * t + 1.0);
-            g.fill();
+            g.fillCircle(x, y, radius * t * t + 1.0);
         }
         g.globalAlpha(1.0);
     }
@@ -10326,24 +10324,14 @@ struct Drumlin : Instrument {
         g.strokeStyle(0x0a0a0b);
         g.globalAlpha(0.55);
         g.lineWidth(w + 1.6);
-        g.beginPath();
-        g.moveTo(x0 + 1.2, y0 + 1.6);
-        g.lineTo(x1 + 1.2, y1 + 1.6);
-        g.stroke();
+        g.strokeLine(x0 + 1.2, y0 + 1.6, x1 + 1.2, y1 + 1.6);
         g.globalAlpha(1.0);
-        g.strokeStyle(0x3b3d42);
-        g.lineWidth(w);
-        g.beginPath();
-        g.moveTo(x0, y0);
-        g.lineTo(x1, y1);
-        g.stroke();
+        g.setStroke(0x3b3d42, w);
+        g.strokeLine(x0, y0, x1, y1);
         g.strokeStyle(0xaeb2b8);
         g.globalAlpha(0.55);
         g.lineWidth(max(0.6, w * 0.28));
-        g.beginPath();
-        g.moveTo(x0 - w * 0.2, y0);
-        g.lineTo(x1 - w * 0.2, y1);
-        g.stroke();
+        g.strokeLine(x0 - w * 0.2, y0, x1 - w * 0.2, y1);
         g.globalAlpha(1.0);
         g.lineCap(LineCap::Butt);
     }
@@ -10418,8 +10406,7 @@ struct Drumlin : Instrument {
         rugQuad(g, -0.006, -0.02, 1.006, 1.012);
         g.fill();
         g.globalAlpha(1.0);
-        g.strokeStyle(0xd9c8a0);
-        g.lineWidth(0.9);
+        g.setStroke(0xd9c8a0, 0.9);
         g.globalAlpha(0.75);
         g.beginPath();
         for (int i = 0; i <= 150; ++i) {
@@ -10641,48 +10628,33 @@ struct Drumlin : Instrument {
     void headDisc(Canvas& g, int o, double r, double wear) {
         const double e = liveEnergy(o);
         g.linearGradient(0, -r - 4.0, 0, r + 4.0, 0x9a4e2c, 0x4a1e10);
-        g.beginPath();
-        g.circle(0, 0, r + 3.4);
-        g.fill();
+        g.fillCircle(0, 0, r + 3.4);
         g.strokeStyle(0xd58a58);
         g.globalAlpha(0.5);
         g.lineWidth(0.8);
-        g.beginPath();
-        g.arc(0, 0, r + 2.9, 1.02 * pi, 1.7 * pi);
-        g.stroke();
+        g.strokeArc(0, 0, r + 2.9, 1.02 * pi, 1.7 * pi);
         g.globalAlpha(1.0);
         g.fillStyle(0xb9ab8a);
-        g.beginPath();
-        g.circle(0, 0, r);
-        g.fill();
+        g.fillCircle(0, 0, r);
         g.radialGradient(-0.3 * r, -0.36 * r, 0.1 * r, 1.25 * r, 0xfbf5e4, 0xd6c8a6);
-        g.beginPath();
-        g.circle(0, 0, r - 2.2);
-        g.fill();
+        g.fillCircle(0, 0, r - 2.2);
         // Where the sticks land.
         glow(g, 0.0, 0.0, wear * r, 0x6e5f48, 0.11, 7);
         g.strokeStyle(0x8f8061);
         g.globalAlpha(0.3);
         g.lineWidth(0.6);
-        g.beginPath();
-        g.circle(0, 0, r - 5.5);
-        g.stroke();
+        g.strokeCircle(0, 0, r - 5.5);
         g.globalAlpha(1.0);
         if (e > 0.004) {
             g.fillStyle(kAmber);
             g.globalAlpha(0.34 * e);
-            g.beginPath();
-            g.circle(0, 0, r - 2.2);
-            g.fill();
+            g.fillCircle(0, 0, r - 2.2);
             // A ripple running out as the drum dies away.
-            g.strokeStyle(0xfff0c4);
-            g.lineWidth(1.3);
+            g.setStroke(0xfff0c4, 1.3);
             for (int ring = 0; ring < 2; ++ring) {
                 const double at = clamp(1.0 - e * (ring == 0 ? 0.9 : 0.55), 0.06, 1.0);
                 g.globalAlpha(0.75 * e);
-                g.beginPath();
-                g.circle(0, 0, (r - 4.0) * at);
-                g.stroke();
+                g.strokeCircle(0, 0, (r - 4.0) * at);
             }
             g.globalAlpha(1.0);
         }
@@ -10697,15 +10669,11 @@ struct Drumlin : Instrument {
             g.strokeStyle(kAmber);
             g.globalAlpha(0.2);
             g.lineWidth(6.0);
-            g.beginPath();
-            g.circle(0, 0, r + 5.0);
-            g.stroke();
+            g.strokeCircle(0, 0, r + 5.0);
             g.strokeStyle(kBrassLit);
             g.globalAlpha(0.85);
             g.lineWidth(1.1);
-            g.beginPath();
-            g.circle(0, 0, r + 5.0);
-            g.stroke();
+            g.strokeCircle(0, 0, r + 5.0);
             g.globalAlpha(1.0);
         }
         if (!hot) return;
@@ -10713,18 +10681,12 @@ struct Drumlin : Instrument {
             g.strokeStyle(0xffffff);
             g.globalAlpha(0.16);
             g.lineWidth((hotOuter - hotInner) * r);
-            g.beginPath();
-            g.circle(0, 0, 0.5 * (hotOuter + hotInner) * r);
-            g.stroke();
+            g.strokeCircle(0, 0, 0.5 * (hotOuter + hotInner) * r);
             g.globalAlpha(0.5);
             g.lineWidth(0.7);
-            g.beginPath();
-            g.circle(0, 0, hotOuter * r);
-            g.stroke();
+            g.strokeCircle(0, 0, hotOuter * r);
             if (hotInner > 0.0) {
-                g.beginPath();
-                g.circle(0, 0, hotInner * r);
-                g.stroke();
+                g.strokeCircle(0, 0, hotInner * r);
             }
         }
         if (!held && o == kKick && (hotInner == -1.0 || hotInner == -2.0)) {
@@ -10743,9 +10705,7 @@ struct Drumlin : Instrument {
         g.strokeStyle(0xffffff);
         g.globalAlpha(0.9);
         g.lineWidth(1.3);
-        g.beginPath();
-        g.circle(0, 0, r + 1.6);
-        g.stroke();
+        g.strokeCircle(0, 0, r + 1.6);
         g.globalAlpha(1.0);
     }
 
@@ -10856,12 +10816,9 @@ struct Drumlin : Instrument {
         const double sx = pieceX[o] + pieceR[o] * 0.98 * cos(a);
         const double sy = pieceY[o] + pieceR[o] * pieceFlat[o] * sin(a) + pieceDepth[o] * 0.5;
         g.linearGradient(0, sy - 7.0, 0, sy + 7.0, 0xb9bcc2, 0x44464b);
-        g.beginPath();
-        g.roundRect(sx - 3.2, sy - 6.0, 6.4, 12.0, 1.5);
-        g.fill();
+        g.fillRoundRect(sx - 3.2, sy - 6.0, 6.4, 12.0, 1.5);
         g.lineCap(LineCap::Round);
-        g.strokeStyle(on ? 0xe6eaef : 0x7b7f86);
-        g.lineWidth(2.0);
+        g.setStroke(on ? 0xe6eaef : 0x7b7f86, 2.0);
         g.beginPath();
         g.moveTo(sx, sy - 2.0);
         if (on)
@@ -10871,9 +10828,7 @@ struct Drumlin : Instrument {
         g.stroke();
         g.lineCap(LineCap::Butt);
         g.fillStyle(on ? mixColour(0xcfd6de, 0xffffff, rattle) : 0x3a2a22);
-        g.beginPath();
-        g.circle(sx, sy + 3.2, 1.3);
-        g.fill();
+        g.fillCircle(sx, sy + 3.2, 1.3);
     }
 
     // Three chrome legs under a drum, to the floor.
@@ -10937,10 +10892,7 @@ struct Drumlin : Instrument {
         g.strokeStyle(0xd8ffc0);
         g.globalAlpha(0.1);
         g.lineWidth(9.0);
-        g.beginPath();
-        g.moveTo(cx - fx * 0.36, fy - fry * 0.93);
-        g.lineTo(cx - rx * 0.36, cy - ry * 0.93);
-        g.stroke();
+        g.strokeLine(cx - fx * 0.36, fy - fry * 0.93, cx - rx * 0.36, cy - ry * 0.93);
         g.globalAlpha(1.0);
         // The far hoop and the near one's edge, as bands over the top.
         for (int end = 0; end < 2; ++end) {
@@ -10975,9 +10927,7 @@ struct Drumlin : Instrument {
         const double py = cy + ry;
         g.fillStyle(0x000000);
         g.globalAlpha(0.45);
-        g.beginPath();
-        g.roundRect(cx - 12.0, py + 2.0, 30.0, 37.0, 4.0);
-        g.fill();
+        g.fillRoundRect(cx - 12.0, py + 2.0, 30.0, 37.0, 4.0);
         g.globalAlpha(1.0);
         g.linearGradient(cx - 13.0, 0, cx + 13.0, 0, 0x7d8188, 0x2c2e32);
         g.beginPath();
@@ -10999,30 +10949,22 @@ struct Drumlin : Instrument {
         g.stroke();
         g.globalAlpha(1.0);
         g.fillStyle(0x191a1d);
-        g.beginPath();
-        g.roundRect(cx - 13.5, py + 28.0, 27.0, 9.0, 2.5);
-        g.fill();
+        g.fillRoundRect(cx - 13.5, py + 28.0, 27.0, 9.0, 2.5);
         const double by = cy + 30.0 - 20.0 * clamp(e * 1.6, 0.0, 1.0);
         tube(g, cx, py - 2.0, cx, by + 6.0, 2.4);
         g.fillStyle(0x000000);
         g.globalAlpha(0.35);
-        g.beginPath();
-        g.ellipse(cx + 3.0, by + 4.0, 9.0, 8.0);
-        g.fill();
+        g.fillEllipse(cx + 3.0, by + 4.0, 9.0, 8.0);
         g.globalAlpha(1.0);
         g.linearGradient(cx - 8.0, 0, cx + 8.0, 0, 0xf4ecd8, 0x9c8f76);
-        g.beginPath();
-        g.roundRect(cx - 7.5, by - 8.0, 15.0, 15.0, 5.0);
-        g.fill();
+        g.fillRoundRect(cx - 7.5, by - 8.0, 15.0, 15.0, 5.0);
         g.strokeStyle(0x5b5140);
         g.globalAlpha(0.5);
         g.lineWidth(0.7);
         g.stroke();
         g.globalAlpha(1.0);
         g.linearGradient(0, py - 8.0, 0, py + 2.0, 0xb9bcc2, 0x3b3d42);
-        g.beginPath();
-        g.roundRect(cx - 9.0, py - 7.0, 18.0, 8.0, 2.0);
-        g.fill();
+        g.fillRoundRect(cx - 9.0, py - 7.0, 18.0, 8.0, 2.0);
     }
 
     // The toms' mount on the kick: a post and a bar, with the arms that the
@@ -11047,9 +10989,7 @@ struct Drumlin : Instrument {
         g.rotate(0.2);
         g.fillStyle(0x000000);
         g.globalAlpha(0.4);
-        g.beginPath();
-        g.roundRect(-15.0, -7.0, 36.0, 22.0, 3.0);
-        g.fill();
+        g.fillRoundRect(-15.0, -7.0, 36.0, 22.0, 3.0);
         g.globalAlpha(1.0);
         g.linearGradient(0, -11.0, 0, 12.0, 0xd9b869, 0x6a4a1c);
         g.beginPath();
@@ -11066,16 +11006,11 @@ struct Drumlin : Instrument {
         g.globalAlpha(1.0);
         // Its mouth, and the light along its upper edge.
         g.fillStyle(0x1c1206);
-        g.beginPath();
-        g.ellipse(18.0, 0.3, 3.4, 10.4);
-        g.fill();
+        g.fillEllipse(18.0, 0.3, 3.4, 10.4);
         g.strokeStyle(0xfff0c0);
         g.globalAlpha(0.6);
         g.lineWidth(0.9);
-        g.beginPath();
-        g.moveTo(-16.0, -5.6);
-        g.lineTo(16.5, -9.5);
-        g.stroke();
+        g.strokeLine(-16.0, -5.6, 16.5, -9.5);
         if (e > 0.004) {
             g.fillStyle(kBrassLit);
             g.globalAlpha(0.5 * e);
@@ -11091,9 +11026,7 @@ struct Drumlin : Instrument {
             g.strokeStyle(0xffffff);
             g.globalAlpha(0.9);
             g.lineWidth(1.3);
-            g.beginPath();
-            g.roundRect(-20.0, -13.5, 42.0, 27.5, 4.0);
-            g.stroke();
+            g.strokeRoundRect(-20.0, -13.5, 42.0, 27.5, 4.0);
         }
         g.globalAlpha(1.0);
         g.restore();
@@ -11119,9 +11052,7 @@ struct Drumlin : Instrument {
             tube(g, bx, by - 8.0, bx, elbow, 3.6);
             tube(g, bx, elbow, pieceX[o], pieceY[o] + 2.0, 2.6);
             g.fillStyle(0x17181a);
-            g.beginPath();
-            g.circle(bx, elbow, 3.6);
-            g.fill();
+            g.fillCircle(bx, elbow, 3.6);
         }
         // The hi-hat's, from its pedal, and the snares' and the floor tom's.
         tripod(g, pieceX[kHat], kPedalToe - 2.0, 20.0);
@@ -11140,20 +11071,14 @@ struct Drumlin : Instrument {
         const double bell = pieceBell[o] * r;
         const double thick = 1.7 / pieceFlat[o];
         g.fillStyle(0x3a2710);
-        g.beginPath();
-        g.circle(0, thick, r);
-        g.fill();
+        g.fillCircle(0, thick, r);
         g.radialGradient(-0.2 * r, -0.3 * r, 0.12 * r, 1.2 * r, mixColour(lit, deep, 0.25), deep);
-        g.beginPath();
-        g.circle(0, 0, r);
-        g.fill();
+        g.fillCircle(0, 0, r);
         if (under) {
             g.strokeStyle(lit);
             g.globalAlpha(0.5);
             g.lineWidth(0.9);
-            g.beginPath();
-            g.arc(0, 0, r - 0.5, 0.05 * pi, 0.95 * pi);
-            g.stroke();
+            g.strokeArc(0, 0, r - 0.5, 0.05 * pi, 0.95 * pi);
             g.globalAlpha(1.0);
             return;
         }
@@ -11165,9 +11090,7 @@ struct Drumlin : Instrument {
             g.lineWidth(pass == 0 ? 0.9 : 0.6);
             for (int j = 0; j < rings; ++j) {
                 const double at = (j + 0.25 + 0.5 * grainAt(o * 17 + j) + pass * 0.4) / rings;
-                g.beginPath();
-                g.circle(0, 0, bell + (r - bell) * clamp(at, 0.02, 0.985));
-                g.stroke();
+                g.strokeCircle(0, 0, bell + (r - bell) * clamp(at, 0.02, 0.985));
             }
         }
         // The hammer's marks.
@@ -11225,82 +11148,56 @@ struct Drumlin : Instrument {
             g.strokeStyle(0x3a2208);
             g.globalAlpha(0.42);
             g.lineWidth(0.17 * r);
-            g.beginPath();
-            g.arc(0, 0, 0.9 * r, -0.08 * pi, 1.08 * pi);
-            g.stroke();
+            g.strokeArc(0, 0, 0.9 * r, -0.08 * pi, 1.08 * pi);
             g.strokeStyle(0xfff3c6);
             g.globalAlpha(0.28);
-            g.beginPath();
-            g.arc(0, 0, 0.9 * r, 1.14 * pi, 1.86 * pi);
-            g.stroke();
+            g.strokeArc(0, 0, 0.9 * r, 1.14 * pi, 1.86 * pi);
             g.globalAlpha(0.85);
             g.lineWidth(1.1);
-            g.beginPath();
-            g.circle(0, 0, 0.805 * r);
-            g.stroke();
+            g.strokeCircle(0, 0, 0.805 * r);
             g.globalAlpha(1.0);
         }
         // The edge's light.
         g.strokeStyle(lit);
         g.globalAlpha(0.75);
         g.lineWidth(1.0);
-        g.beginPath();
-        g.circle(0, 0, r - 0.5);
-        g.stroke();
+        g.strokeCircle(0, 0, r - 0.5);
         g.strokeStyle(0xfffbe6);
         g.globalAlpha(0.8);
         g.lineWidth(1.2);
-        g.beginPath();
-        g.arc(0, 0, r - 0.6, 1.08 * pi, 1.5 * pi);
-        g.stroke();
+        g.strokeArc(0, 0, r - 0.6, 1.08 * pi, 1.5 * pi);
         g.globalAlpha(1.0);
         // The bell: its foot's shade, and the dome (a china's has a flat
         // top), raised toward the lamp.
         const double rise = bell * 0.3 / pieceFlat[o];
         g.fillStyle(0x1e1203);
         g.globalAlpha(0.4);
-        g.beginPath();
-        g.circle(0.06 * bell, 0.1 * bell, bell * 1.07);
-        g.fill();
+        g.fillCircle(0.06 * bell, 0.1 * bell, bell * 1.07);
         g.globalAlpha(1.0);
         g.radialGradient(-0.32 * bell, -rise - 0.36 * bell, 0.08 * bell, 1.25 * bell,
                          mixColour(lit, 0xffffff, 0.35), deep);
-        g.beginPath();
-        g.circle(0, -rise * 0.5, bell);
-        g.fill();
+        g.fillCircle(0, -rise * 0.5, bell);
         if (kind == 2) {
             g.linearGradient(0, -rise - bell, 0, -rise + bell, mixColour(lit, 0xffffff, 0.3),
                              mixColour(lit, deep, 0.6));
-            g.beginPath();
-            g.circle(0, -rise, bell * 0.72);
-            g.fill();
+            g.fillCircle(0, -rise, bell * 0.72);
         }
         g.fillStyle(0xffffff);
         g.globalAlpha(0.5);
-        g.beginPath();
-        g.circle(-0.34 * bell, -rise * 0.5 - 0.4 * bell, bell * 0.2);
-        g.fill();
+        g.fillCircle(-0.34 * bell, -rise * 0.5 - 0.4 * bell, bell * 0.2);
         g.globalAlpha(1.0);
     }
 
     // The felt and the wing nut on a plate's middle.
     void wingNut(Canvas& g, double y) {
         g.fillStyle(0x0b0b0c);
-        g.beginPath();
-        g.ellipse(0, y, 4.6, 2.6);
-        g.fill();
+        g.fillEllipse(0, y, 4.6, 2.6);
         g.lineCap(LineCap::Round);
-        g.strokeStyle(0xc5c9cf);
-        g.lineWidth(1.5);
-        g.beginPath();
-        g.moveTo(-4.2, y - 3.4);
-        g.lineTo(4.2, y - 1.8);
-        g.stroke();
+        g.setStroke(0xc5c9cf, 1.5);
+        g.strokeLine(-4.2, y - 3.4, 4.2, y - 1.8);
         g.lineCap(LineCap::Butt);
         g.fillStyle(0xeef0f3);
-        g.beginPath();
-        g.circle(0, y - 2.6, 1.5);
-        g.fill();
+        g.fillCircle(0, y - 2.6, 1.5);
     }
 
     // A cymbal on its stand: it tips and shines as it rings, and a hand on
@@ -11322,23 +11219,17 @@ struct Drumlin : Instrument {
         if (e > 0.004) {
             g.fillStyle(kBrassLit);
             g.globalAlpha(0.3 * e);
-            g.beginPath();
-            g.circle(0, 0, r);
-            g.fill();
+            g.fillCircle(0, 0, r);
             g.strokeStyle(0xffffff);
             g.globalAlpha(0.5 * e);
             g.lineWidth(1.4);
-            g.beginPath();
-            g.circle(0, 0, r * clamp(1.0 - 0.6 * e, 0.3, 1.0));
-            g.stroke();
+            g.strokeCircle(0, 0, r * clamp(1.0 - 0.6 * e, 0.3, 1.0));
             g.globalAlpha(1.0);
         }
         if (damped) {
             g.fillStyle(0x0a0603);
             g.globalAlpha(0.45);
-            g.beginPath();
-            g.circle(0, 0, r);
-            g.fill();
+            g.fillCircle(0, 0, r);
             g.globalAlpha(1.0);
         }
         marks(g, o, r);
@@ -11368,9 +11259,7 @@ struct Drumlin : Instrument {
             g.moveTo(x + 9.0 + off, y + 5.0 + off);
             g.lineTo(x + 15.0 + off, y - 1.0 + off);
             g.stroke();
-            g.beginPath();
-            g.ellipse(x + off, y + 6.0 + off, 10.5, 7.0);
-            g.fill();
+            g.fillEllipse(x + off, y + 6.0 + off, 10.5, 7.0);
         }
         g.globalAlpha(1.0);
         g.lineCap(LineCap::Butt);
@@ -11400,9 +11289,7 @@ struct Drumlin : Instrument {
             g.scale(1.0, pieceFlat[o]);
             g.fillStyle(0x070504);
             g.globalAlpha(0.55);
-            g.beginPath();
-            g.circle(0, 0, r - 2.0);
-            g.fill();
+            g.fillCircle(0, 0, r - 2.0);
             g.globalAlpha(1.0);
             g.restore();
         }
@@ -11414,15 +11301,11 @@ struct Drumlin : Instrument {
         if (e > 0.004) {
             g.fillStyle(kBrassLit);
             g.globalAlpha(0.3 * e);
-            g.beginPath();
-            g.circle(0, 0, r);
-            g.fill();
+            g.fillCircle(0, 0, r);
             g.strokeStyle(0xffffff);
             g.globalAlpha(0.5 * e);
             g.lineWidth(1.4);
-            g.beginPath();
-            g.circle(0, 0, r * clamp(1.0 - 0.6 * e, 0.3, 1.0));
-            g.stroke();
+            g.strokeCircle(0, 0, r * clamp(1.0 - 0.6 * e, 0.3, 1.0));
             g.globalAlpha(1.0);
         }
         marks(g, o, r);
@@ -11431,13 +11314,9 @@ struct Drumlin : Instrument {
         const double top = pieceY[o] + 3.0 - gap - pieceBell[o] * r * 0.3;
         tube(g, pieceX[o], top, pieceX[o], top - 24.0, 2.0);
         g.linearGradient(pieceX[o] - 4.0, 0, pieceX[o] + 4.0, 0, 0xd0d4da, 0x4a4c51);
-        g.beginPath();
-        g.roundRect(pieceX[o] - 3.6, top - 7.0, 7.2, 7.0, 1.5);
-        g.fill();
+        g.fillRoundRect(pieceX[o] - 3.6, top - 7.0, 7.2, 7.0, 1.5);
         g.fillStyle(0x0b0b0c);
-        g.beginPath();
-        g.ellipse(pieceX[o], top, 4.6, 2.4);
-        g.fill();
+        g.fillEllipse(pieceX[o], top, 4.6, 2.4);
     }
 
     // The hi-hat's pedal: hinged at the heel, its toe as high as the pedal
@@ -11460,9 +11339,7 @@ struct Drumlin : Instrument {
         g.fill();
         g.globalAlpha(1.0);
         g.fillStyle(0x191a1d);
-        g.beginPath();
-        g.roundRect(x - 13.5, kPedalHeel - 9.0, 27.0, 13.0, 3.0);
-        g.fill();
+        g.fillRoundRect(x - 13.5, kPedalHeel - 9.0, 27.0, 13.0, 3.0);
         // The board.
         g.linearGradient(x - 12.0, 0, x + 12.0, 0, 0x9da1a8, 0x34363b);
         g.beginPath();
@@ -11497,10 +11374,7 @@ struct Drumlin : Instrument {
         g.strokeStyle(0xaeb2b8);
         g.globalAlpha(0.8);
         g.lineWidth(1.2);
-        g.beginPath();
-        g.moveTo(x - 1.0, toe);
-        g.lineTo(pieceX[kHat], kPedalToe - 12.0 - 4.0 * up);
-        g.stroke();
+        g.strokeLine(x - 1.0, toe, pieceX[kHat], kPedalToe - 12.0 - 4.0 * up);
         g.globalAlpha(1.0);
     }
 
@@ -11513,29 +11387,17 @@ struct Drumlin : Instrument {
             g.strokeStyle(0x000000);
             g.globalAlpha(0.4);
             g.lineWidth(4.4);
-            g.beginPath();
-            g.moveTo(x0 + 2.0, y0 + 3.0);
-            g.lineTo(x1 + 2.0, y1 + 3.0);
-            g.stroke();
+            g.strokeLine(x0 + 2.0, y0 + 3.0, x1 + 2.0, y1 + 3.0);
             g.globalAlpha(1.0);
-            g.strokeStyle(0xc9a56c);
-            g.lineWidth(3.6);
-            g.beginPath();
-            g.moveTo(x0, y0);
-            g.lineTo(x1, y1);
-            g.stroke();
+            g.setStroke(0xc9a56c, 3.6);
+            g.strokeLine(x0, y0, x1, y1);
             g.strokeStyle(0xf3ddb0);
             g.globalAlpha(0.7);
             g.lineWidth(1.0);
-            g.beginPath();
-            g.moveTo(x0, y0 - 0.9);
-            g.lineTo(x1, y1 - 0.9);
-            g.stroke();
+            g.strokeLine(x0, y0 - 0.9, x1, y1 - 0.9);
             g.globalAlpha(1.0);
             g.fillStyle(0xd9b87e);
-            g.beginPath();
-            g.ellipse(x1 + 2.0, y1 - 0.5, 3.4, 2.4);
-            g.fill();
+            g.fillEllipse(x1 + 2.0, y1 - 0.5, 3.4, 2.4);
             g.lineCap(LineCap::Butt);
         }
     }
@@ -11652,14 +11514,10 @@ struct Drumlin : Instrument {
         const double px = 16.0, py = 8.0, pw = 156.0, ph = 30.0;
         g.fillStyle(0x000000);
         g.globalAlpha(0.5);
-        g.beginPath();
-        g.roundRect(px + 1.0, py + 2.0, pw, ph, 4.0);
-        g.fill();
+        g.fillRoundRect(px + 1.0, py + 2.0, pw, ph, 4.0);
         g.globalAlpha(1.0);
         g.linearGradient(0, py, 0, py + ph, 0xf0d896, 0x9a7630);
-        g.beginPath();
-        g.roundRect(px, py, pw, ph, 4.0);
-        g.fill();
+        g.fillRoundRect(px, py, pw, ph, 4.0);
         g.fillStyle(0xffffff);
         g.globalAlpha(0.1);
         g.beginPath();
@@ -11675,25 +11533,16 @@ struct Drumlin : Instrument {
         g.strokeStyle(0x5a3f12);
         g.globalAlpha(0.55);
         g.lineWidth(0.7);
-        g.beginPath();
-        g.roundRect(px + 3.0, py + 3.0, pw - 6.0, ph - 6.0, 2.5);
-        g.stroke();
+        g.strokeRoundRect(px + 3.0, py + 3.0, pw - 6.0, ph - 6.0, 2.5);
         g.globalAlpha(1.0);
         for (int k = 0; k < 2; ++k) {
             const double sx = k == 0 ? px + 10.0 : px + pw - 10.0;
             g.radialGradient(sx - 0.8, py + ph * 0.5 - 0.8, 0.3, 3.2, 0xfff0c0, 0x6a4c18);
-            g.beginPath();
-            g.circle(sx, py + ph * 0.5, 2.3);
-            g.fill();
-            g.strokeStyle(0x3a2608);
-            g.lineWidth(0.7);
-            g.beginPath();
-            g.moveTo(sx - 1.5, py + ph * 0.5 - 1.0);
-            g.lineTo(sx + 1.5, py + ph * 0.5 + 1.0);
-            g.stroke();
+            g.fillCircle(sx, py + ph * 0.5, 2.3);
+            g.setStroke(0x3a2608, 0.7);
+            g.strokeLine(sx - 1.5, py + ph * 0.5 - 1.0, sx + 1.5, py + ph * 0.5 + 1.0);
         }
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.serifFont(18.0);
         g.fillStyle(0xfff4cc);
         g.globalAlpha(0.7);
@@ -11717,9 +11566,7 @@ struct Drumlin : Instrument {
         const double lx = x0 + 16.0, rx = x1 - 16.0;
         // A dark glass window in the walnut.
         g.linearGradient(0, y0, 0, y0 + h, 0x070605, 0x15110d);
-        g.beginPath();
-        g.roundRect(x0, y0, x1 - x0, h, 5.0);
-        g.fill();
+        g.fillRoundRect(x0, y0, x1 - x0, h, 5.0);
         g.strokeStyle(kBrass);
         g.globalAlpha(0.4);
         g.lineWidth(0.8);
@@ -11858,9 +11705,7 @@ struct Drumlin : Instrument {
         const double sw = (x1 - x0) / segs;
         g.fillStyle(0x000000);
         g.globalAlpha(0.55);
-        g.beginPath();
-        g.roundRect(x0 - 4.0, 5.5, x1 - x0 + 8.0, 22.5, 3.0);
-        g.fill();
+        g.fillRoundRect(x0 - 4.0, 5.5, x1 - x0 + 8.0, 22.5, 3.0);
         g.globalAlpha(1.0);
         g.strokeStyle(kBrass);
         g.globalAlpha(0.35);
@@ -11957,8 +11802,7 @@ struct Drumlin : Instrument {
         const Array<double, 3> left = {630.0, 790.0, 1040.0};
         const Array<double, 3> right = {772.0, 1022.0, 1180.0};
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         for (int j = 0; j < 3; ++j) {
             const double cx = 0.5 * (left[j] + right[j]);
             const double ty = kTabTop + kTabH * 0.5;
@@ -11995,11 +11839,8 @@ struct Drumlin : Instrument {
             if (slot == 35) {
                 g.linearGradient(0, y, 0, y + ch, hot ? 0x453520 : 0x2a231c,
                                  hot ? 0x261d10 : 0x16120e);
-                g.beginPath();
-                g.roundRect(x, y, cw, ch, 3.0);
-                g.fill();
-                g.strokeStyle(hot ? kBrassLit : 0x5c4b2e);
-                g.lineWidth(hot ? 1.0 : 0.75);
+                g.fillRoundRect(x, y, cw, ch, 3.0);
+                g.setStroke(hot ? kBrassLit : 0x5c4b2e, hot ? 1.0 : 0.75);
                 g.stroke();
                 g.boldFont(7.5);
                 g.textAlign(TextAlign::Center);
@@ -12014,11 +11855,9 @@ struct Drumlin : Instrument {
             const bool off = mk < 0;
             g.linearGradient(0, y, 0, y + ch, hot ? 0x342d26 : (changed ? 0x182b22 : 0x211d1a),
                              hot ? 0x1c1814 : (changed ? 0x0f1c16 : 0x13110f));
-            g.beginPath();
-            g.roundRect(x, y, cw, ch, 3.0);
-            g.fill();
-            g.strokeStyle(hot ? kBrassLit : (dup ? kAmber : (changed ? 0x3b7a5a : 0x393126)));
-            g.lineWidth(hot || dup ? 1.0 : 0.7);
+            g.fillRoundRect(x, y, cw, ch, 3.0);
+            g.setStroke(hot ? kBrassLit : (dup ? kAmber : (changed ? 0x3b7a5a : 0x393126)),
+                        hot || dup ? 1.0 : 0.7);
             g.stroke();
             g.boldFont(7.5);
             g.textAlign(TextAlign::Left);
@@ -12037,9 +11876,8 @@ struct Drumlin : Instrument {
         const double w = (kInsRight - kInsLeft) / 8.0 - 3.5;
         g.fillStyle(0x000000);
         g.globalAlpha(0.5);
-        g.beginPath();
-        g.roundRect(kInsLeft - 3.0, kTabTop - 3.0, kInsRight - kInsLeft + 2.0, kTabH + 6.0, 6.0);
-        g.fill();
+        g.fillRoundRect(kInsLeft - 3.0, kTabTop - 3.0, kInsRight - kInsLeft + 2.0, kTabH + 6.0,
+                        6.0);
         g.globalAlpha(1.0);
         for (int j = 0; j < 8; ++j) {
             const double x = tabX(j) + 1.0, y = kTabTop;
@@ -12049,11 +11887,8 @@ struct Drumlin : Instrument {
                 g.linearGradient(0, y, 0, y + kTabH, 0xf6e0a6, 0xb58a42);
             else
                 g.linearGradient(0, y, 0, y + kTabH, hot ? 0x3a322a : 0x2a2420, 0x16130f);
-            g.beginPath();
-            g.roundRect(x, y, w, kTabH, 4.0);
-            g.fill();
-            g.strokeStyle(on ? 0x6a4c18 : (hot ? kBrassLit : 0x4a3f2c));
-            g.lineWidth(hot && !on ? 1.1 : 0.8);
+            g.fillRoundRect(x, y, w, kTabH, 4.0);
+            g.setStroke(on ? 0x6a4c18 : (hot ? kBrassLit : 0x4a3f2c), hot && !on ? 1.1 : 0.8);
             g.stroke();
             if (on) {
                 g.fillStyle(0xffffff);
@@ -12062,21 +11897,16 @@ struct Drumlin : Instrument {
                 g.globalAlpha(1.0);
             }
             g.boldFont(8.5);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             g.fillStyle(on ? 0x221606 : (hot ? kBrassLit : 0xc9ad74));
             groupTitle(g, j, x + w * 0.5 + (j < 7 ? 3.5 : 0.0), y + kTabH * 0.5 + 0.5);
             // The piece-activity lamp (groups 0..6 only).
             if (j < 7) {
                 const double e = groupEnergy(j);
                 g.fillStyle(on ? 0x3a2a0c : 0x0a0908);
-                g.beginPath();
-                g.circle(x + 8.0, y + kTabH * 0.5, 2.4);
-                g.fill();
+                g.fillCircle(x + 8.0, y + kTabH * 0.5, 2.4);
                 g.fillStyle(mixColour(on ? 0x6a4c18 : 0x3a3020, on ? 0xfff6d8 : kAmber, e));
-                g.beginPath();
-                g.circle(x + 8.0, y + kTabH * 0.5, 1.7);
-                g.fill();
+                g.fillCircle(x + 8.0, y + kTabH * 0.5, 1.7);
                 if (e > 0.02 && !on) glow(g, x + 8.0, y + kTabH * 0.5, 9.0, kAmber, 0.25 * e, 5);
             }
         }
@@ -12088,9 +11918,8 @@ struct Drumlin : Instrument {
         const Array<const char*, 5> names = {"STUDIO", "BOOTH", "LIVE", "HALL", "DRY"};
         g.fillStyle(0x000000);
         g.globalAlpha(0.5);
-        g.beginPath();
-        g.roundRect(kPillX - 4.0, kPillY - 4.0, 4.0 * kPillStep + kPillW + 8.0, kPillH + 8.0, 7.0);
-        g.fill();
+        g.fillRoundRect(kPillX - 4.0, kPillY - 4.0, 4.0 * kPillStep + kPillW + 8.0, kPillH + 8.0,
+                        7.0);
         g.globalAlpha(1.0);
         for (int j = 0; j < 5; ++j) {
             const double x = kPillX + j * kPillStep, y = kPillY;
@@ -12100,15 +11929,11 @@ struct Drumlin : Instrument {
                 g.linearGradient(0, y, 0, y + kPillH, 0xf6e0a6, 0xb58a42);
             else
                 g.linearGradient(0, y, 0, y + kPillH, hot ? 0x3a322a : 0x2a2420, 0x16130f);
-            g.beginPath();
-            g.roundRect(x, y, kPillW, kPillH, 5.0);
-            g.fill();
-            g.strokeStyle(on ? 0x6a4c18 : (hot ? kBrassLit : 0x4a3f2c));
-            g.lineWidth(hot && !on ? 1.1 : 0.8);
+            g.fillRoundRect(x, y, kPillW, kPillH, 5.0);
+            g.setStroke(on ? 0x6a4c18 : (hot ? kBrassLit : 0x4a3f2c), hot && !on ? 1.1 : 0.8);
             g.stroke();
             g.boldFont(7.5);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             g.fillStyle(on ? 0x221606 : (hot ? kBrassLit : 0xc9ad74));
             g.fillText(names[j], x + kPillW * 0.5, y + kPillH * 0.5 + 0.5);
         }
@@ -12128,17 +11953,12 @@ struct Drumlin : Instrument {
         const int at = ctlIndex(k);
         g.fillStyle(0x000000);
         g.globalAlpha(0.5);
-        g.beginPath();
-        g.roundRect(x - w * 0.5 - 3.0, y - h * 0.5 - 3.0, w + 6.0, h + 6.0, 7.0);
-        g.fill();
+        g.fillRoundRect(x - w * 0.5 - 3.0, y - h * 0.5 - 3.0, w + 6.0, h + 6.0, 7.0);
         g.globalAlpha(1.0);
         g.linearGradient(0, y - h * 0.5, 0, y + h * 0.5, at > 0 ? 0x23483a : 0x2a2420,
                          at > 0 ? 0x0f2219 : 0x16130f);
-        g.beginPath();
-        g.roundRect(x - w * 0.5, y - h * 0.5, w, h, 5.0);
-        g.fill();
-        g.strokeStyle(hot ? kBrassLit : (at > 0 ? 0x3f8a66 : 0x4a3f2c));
-        g.lineWidth(hot ? 1.1 : 0.8);
+        g.fillRoundRect(x - w * 0.5, y - h * 0.5, w, h, 5.0);
+        g.setStroke(hot ? kBrassLit : (at > 0 ? 0x3f8a66 : 0x4a3f2c), hot ? 1.1 : 0.8);
         g.stroke();
         // The arrows: dim at the list's ends.
         for (int side = 0; side < 2; ++side) {
@@ -12156,8 +11976,7 @@ struct Drumlin : Instrument {
         }
         g.globalAlpha(1.0);
         g.boldFont(9.0);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillStyle(at > 0 ? 0xbff2d6 : (hot ? kBrassLit : kCream));
         ctlText(g, k, false, x, y + 0.5);
         g.boldFont(7.5);
@@ -12181,42 +12000,28 @@ struct Drumlin : Instrument {
         const int arcLit = k >= 49 ? 0xffd590 : 0x9af0c0;
         g.lineCap(LineCap::Round);
         g.globalAlpha(fade);
-        g.strokeStyle(0x070605);
-        g.lineWidth(compact ? 3.4 : 4.0);
-        g.beginPath();
-        g.arc(x, y, ra, start, start + sweep);
-        g.stroke();
-        g.strokeStyle(0x2e2924);
-        g.lineWidth(compact ? 2.2 : 2.8);
-        g.beginPath();
-        g.arc(x, y, ra, start, start + sweep);
-        g.stroke();
+        g.setStroke(0x070605, compact ? 3.4 : 4.0);
+        g.strokeArc(x, y, ra, start, start + sweep);
+        g.setStroke(0x2e2924, compact ? 2.2 : 2.8);
+        g.strokeArc(x, y, ra, start, start + sweep);
         const double from = ctlBipolar(k) ? start + 0.5 * sweep : start;
         const double to = start + sweep * v;
         if (abs(to - from) > 0.01) {
             g.strokeStyle(hot ? arcLit : arc);
-            g.beginPath();
-            g.arc(x, y, ra, min(from, to), max(from, to));
-            g.stroke();
+            g.strokeArc(x, y, ra, min(from, to), max(from, to));
         }
         if (ctlBipolar(k)) {
             g.fillStyle(kBrass);
-            g.beginPath();
-            g.circle(x, y - ra - 4.5, 1.1);
-            g.fill();
+            g.fillCircle(x, y - ra - 4.5, 1.1);
         }
         // Its shadow on the slate.
         g.fillStyle(0x000000);
         g.globalAlpha(0.55 * fade);
-        g.beginPath();
-        g.circle(x + 1.0, y + 2.6, r + 1.0);
-        g.fill();
+        g.fillCircle(x + 1.0, y + 2.6, r + 1.0);
         // The skirt: brushed metal, knurled.
         g.globalAlpha(fade);
         g.radialGradient(x - r * 0.35, y - r * 0.45, 1.0, r * 1.3, 0x9a968e, 0x2a2826);
-        g.beginPath();
-        g.circle(x, y, r);
-        g.fill();
+        g.fillCircle(x, y, r);
         const int teeth = compact ? 32 : 44;
         for (int pass = 0; pass < 2; ++pass) {
             g.strokeStyle(pass == 0 ? 0xffffff : 0x000000);
@@ -12233,51 +12038,38 @@ struct Drumlin : Instrument {
         g.strokeStyle(0xffffff);
         g.globalAlpha(0.4 * fade);
         g.lineWidth(0.9);
-        g.beginPath();
-        g.arc(x, y, r - 0.5, 1.08 * pi, 1.82 * pi);
-        g.stroke();
+        g.strokeArc(x, y, r - 0.5, 1.08 * pi, 1.82 * pi);
         // The brass ring and the warm dark cap.
         const double rc = r * 0.68;
         g.globalAlpha(fade);
         g.linearGradient(x - rc, y - rc, x + rc, y + rc, 0xf2dca4, 0x86662a);
-        g.beginPath();
-        g.circle(x, y, rc + 1.2);
-        g.fill();
+        g.fillCircle(x, y, rc + 1.2);
         g.radialGradient(x - rc * 0.3, y - rc * 0.4, 0.5, rc * 1.25, 0x5a4332, 0x1a100a);
-        g.beginPath();
-        g.circle(x, y, rc - 0.2);
-        g.fill();
+        g.fillCircle(x, y, rc - 0.2);
         // The pointer, across cap and skirt.
         const double a = start + sweep * v;
         const double ca = cos(a), sa = sin(a);
         g.strokeStyle(0x000000);
         g.globalAlpha(0.8 * fade);
         g.lineWidth(compact ? 2.8 : 3.4);
-        g.beginPath();
-        g.moveTo(x + ca * rc * 0.25, y + sa * rc * 0.25);
-        g.lineTo(x + ca * (r - 1.6), y + sa * (r - 1.6));
-        g.stroke();
+        g.strokeLine(x + ca * rc * 0.25, y + sa * rc * 0.25, x + ca * (r - 1.6),
+                     y + sa * (r - 1.6));
         g.strokeStyle(hot ? 0xffffff : kCream);
         g.globalAlpha(fade);
         g.lineWidth(compact ? 1.5 : 1.9);
-        g.beginPath();
-        g.moveTo(x + ca * rc * 0.28, y + sa * rc * 0.28);
-        g.lineTo(x + ca * (r - 2.2), y + sa * (r - 2.2));
-        g.stroke();
+        g.strokeLine(x + ca * rc * 0.28, y + sa * rc * 0.28, x + ca * (r - 2.2),
+                     y + sa * (r - 2.2));
         if (hot) {
             g.strokeStyle(kBrassLit);
             g.globalAlpha(0.8 * fade);
             g.lineWidth(1.0);
-            g.beginPath();
-            g.circle(x, y, r + 1.6);
-            g.stroke();
+            g.strokeCircle(x, y, r + 1.6);
             glow(g, x, y, r + 16.0, arc, 0.1 * fade, 8);
         }
         // The name and the value.
         g.globalAlpha(fade);
         g.boldFont(7.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillStyle(hot ? kBrassLit : kBrass);
         ctlLabel(g, k, x, y + r + (compact ? 13.0 : 17.0));
         g.monoFont(compact ? 8.5 : 9.5);

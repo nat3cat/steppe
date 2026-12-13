@@ -1858,72 +1858,10 @@ struct Ghyll : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void panel(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, Theme::surface, kGroundBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 10);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-        g.strokeStyle(Theme::lineLit);
-        g.globalAlpha(0.5);
-        g.beginPath();
-        g.moveTo(x + 10, y + 0.5);
-        g.lineTo(x + w - 10, y + 0.5);
-        g.stroke();
-        g.globalAlpha(1.0);
-    }
-
-    void well(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, kGraphTop, kGraphBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 6);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-    }
-
-    void heading(Canvas& g, const char* text, double x, double y) {
-        g.fillStyle(Theme::text);
-        g.serifFont(14);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void aside(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.serifItalicFont(10.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void label(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
     void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
               int colour, bool hot) {
-        g.fillStyle(lit ? colour : (hot ? 0x38352A : Theme::raised));
-        g.beginPath();
-        g.roundRect(x, y, w, h, h * 0.5);
-        g.fill();
-        if (!lit) {
-            g.strokeStyle(Theme::line);
-            g.lineWidth(1);
-            g.stroke();
-        }
-        g.fillStyle(lit ? kInk : Theme::textMuted);
-        g.boldFont(9.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : (hot ? 0x38352A : Theme::raised), !lit,
+                     lit ? kInk : Theme::textMuted, 9.5);
         g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
     }
 
@@ -1937,15 +1875,11 @@ struct Ghyll : Effect {
               bool hot, const char* name) {
         const double start = 0.75 * pi, sweep = 1.5 * pi;
         g.lineCap(LineCap::Round);
-        g.strokeStyle(kInk);
-        g.lineWidth(r > 24 ? 6 : 5);
-        g.beginPath();
-        g.arc(x, y, r, start, start + sweep);
-        g.stroke();
+        g.setStroke(kInk, r > 24 ? 6 : 5);
+        g.strokeArc(x, y, r, start, start + sweep);
         const double at = start + sweep * clamp(norm, 0.0, 1.0);
         const double from = bipolar ? start + 0.5 * sweep : start;
-        g.strokeStyle(colour);
-        g.lineWidth(r > 24 ? 4.5 : 3.5);
+        g.setStroke(colour, r > 24 ? 4.5 : 3.5);
         if (abs(at - from) > 0.001) {
             g.beginPath();
             if (at >= from)
@@ -1955,27 +1889,20 @@ struct Ghyll : Effect {
             g.stroke();
         }
         g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5B5444 : kKnobLight, kKnobDark);
-        g.beginPath();
-        g.circle(x, y, r - 7);
-        g.fill();
-        g.strokeStyle(Theme::text);
-        g.lineWidth(2);
-        g.beginPath();
-        g.moveTo(x + cos(at) * (r - 15), y + sin(at) * (r - 15));
-        g.lineTo(x + cos(at) * (r - 9), y + sin(at) * (r - 9));
-        g.stroke();
+        g.fillCircle(x, y, r - 7);
+        g.setStroke(Theme::text, 2);
+        g.strokeLine(x + cos(at) * (r - 15), y + sin(at) * (r - 15), x + cos(at) * (r - 9),
+                     y + sin(at) * (r - 9));
         g.fillStyle(Theme::textFaint);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(name, x, y - r - 11);
     }
 
     void valueStyle(Canvas& g) {
         g.fillStyle(Theme::text);
         g.monoFont(10.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
     }
 
     void fillHz(Canvas& g, double hz, double x, double y) {
@@ -2005,22 +1932,8 @@ struct Ghyll : Effect {
 
     void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
                    const char* name) {
-        label(g, name, x - 8, y + 4, TextAlign::Right);
-        for (int c = 0; c < 2; ++c) {
-            const double db = c == 0 ? left : right;
-            const double y0 = y + c * 6;
-            g.fillStyle(kInk);
-            g.beginPath();
-            g.roundRect(x, y0, w, 4, 2);
-            g.fill();
-            const double t = clamp((db + 60.0) / 60.0, 0.0, 1.0);
-            if (t > 0.0) {
-                g.linearGradient(x, 0, x + w, 0, kMeterLow, db > -0.1 ? Theme::alert : kMeterHigh);
-                g.beginPath();
-                g.roundRect(x, y0, w * t, 4, 2);
-                g.fill();
-            }
-        }
+        g.label(name, x - 8, y + 4, TextAlign::Right);
+        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
     }
 
     // --- the mark -----------------------------------------------------------------------------
@@ -2044,16 +1957,13 @@ struct Ghyll : Effect {
             g.fill();
             for (int k = 0; k < 3; ++k) {
                 g.fillStyle(blend(imod(k, 2) == 0 ? kMoss : kLeaf, kSun, 0.3 * glow));
-                g.beginPath();
-                g.circle(x + (10.5 + 3 * k) * s, y - 11.5 - s, 2.4 - 0.3 * k);
-                g.fill();
+                g.fillCircle(x + (10.5 + 3 * k) * s, y - 11.5 - s, 2.4 - 0.3 * k);
             }
         }
         const int water = blend(kSky, kFrost, glow);
         g.lineCap(LineCap::Round);
         g.globalAlpha(0.7 + 0.3 * glow);
-        g.strokeStyle(water);
-        g.lineWidth(2.4);
+        g.setStroke(water, 2.4);
         g.beginPath();
         g.moveTo(x - 1, y - 9);
         g.bezierCurveTo(x + 3, y - 3, x - 3, y + 5, x + 0.5, y + 16);
@@ -2066,12 +1976,8 @@ struct Ghyll : Effect {
         g.bezierCurveTo(x + 2.5, y - 2, x - 2, y + 5, x + 1, y + 14);
         g.stroke();
         g.globalAlpha(0.7 + 0.3 * glow);
-        g.strokeStyle(water);
-        g.lineWidth(1.6);
-        g.beginPath();
-        g.moveTo(x - 3.5, y + 18.5);
-        g.lineTo(x + 4.5, y + 18.5);
-        g.stroke();
+        g.setStroke(water, 1.6);
+        g.strokeLine(x - 3.5, y + 18.5, x + 4.5, y + 18.5);
         g.globalAlpha(1.0);
     }
 
@@ -2079,8 +1985,7 @@ struct Ghyll : Effect {
         drawMark(g, 30, 26);
         g.fillStyle(Theme::text);
         g.serifFont(23);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         g.fillText("Ghyll", 56, 37);
         const double nameWidth = g.measureText("Ghyll");
         g.fillStyle(Theme::textMuted);
@@ -2110,8 +2015,7 @@ struct Ghyll : Effect {
         g.lineCap(LineCap::Round);
         if (m == 10) {
             // Open: a dashed line, the sound goes through.
-            g.strokeStyle(materialColour(m));
-            g.lineWidth(1.5);
+            g.setStroke(materialColour(m), 1.5);
             g.globalAlpha(0.7);
             const double len = sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
             const int n = max(1, toInt(len / 9.0));
@@ -2125,18 +2029,10 @@ struct Ghyll : Effect {
             g.globalAlpha(1.0);
             return;
         }
-        g.strokeStyle(blend(materialColour(m), kInk, 0.35));
-        g.lineWidth(6);
-        g.beginPath();
-        g.moveTo(x0, y0);
-        g.lineTo(x1, y1);
-        g.stroke();
-        g.strokeStyle(materialColour(m));
-        g.lineWidth(2.5);
-        g.beginPath();
-        g.moveTo(x0, y0);
-        g.lineTo(x1, y1);
-        g.stroke();
+        g.setStroke(blend(materialColour(m), kInk, 0.35), 6);
+        g.strokeLine(x0, y0, x1, y1);
+        g.setStroke(materialColour(m), 2.5);
+        g.strokeLine(x0, y0, x1, y1);
     }
 
     // A first-order path in the plan or section: source, bounce, listener.
@@ -2152,9 +2048,7 @@ struct Ghyll : Effect {
         g.lineTo(lx, ly);
         g.stroke();
         g.fillStyle(colour);
-        g.beginPath();
-        g.circle(bx, by, 2.2);
-        g.fill();
+        g.fillCircle(bx, by, 2.2);
         g.globalAlpha(1.0);
     }
 
@@ -2177,17 +2071,12 @@ struct Ghyll : Effect {
             g.strokeStyle(kSun);
             g.globalAlpha((0.35 - 0.1 * k) * (0.4 + 0.6 * pulse));
             g.lineWidth(1.2);
-            g.beginPath();
-            g.circle(x, y, 9.0 + 6.0 * k + 10.0 * (1.0 - pulse) * (since < 0.6 ? 1.0 : 0.0));
-            g.stroke();
+            g.strokeCircle(x, y, 9.0 + 6.0 * k + 10.0 * (1.0 - pulse) * (since < 0.6 ? 1.0 : 0.0));
         }
         g.globalAlpha(1.0);
         g.radialGradient(x, y - 2, 1, 8, 0xF6E3B4, kSun);
-        g.beginPath();
-        g.circle(x, y, 6.5);
-        g.fill();
-        g.strokeStyle(kInk);
-        g.lineWidth(1.5);
+        g.fillCircle(x, y, 6.5);
+        g.setStroke(kInk, 1.5);
         g.stroke();
     }
 
@@ -2198,18 +2087,14 @@ struct Ghyll : Effect {
         const double rxv = -fy, ryv = fx;
         if (m == 2 && !section) {
             g.fillStyle(kLinen);
-            g.beginPath();
-            g.circle(x, y, 7.0);
-            g.fill();
+            g.fillCircle(x, y, 7.0);
             g.fillStyle(kLinen);
             g.beginPath();
             g.circle(x + fx * 7.0, y + fy * 7.0, 2.2);  // the nose
             g.fill();
             for (int s = -1; s <= 1; s += 2) {
                 g.fillStyle(kBark);
-                g.beginPath();
-                g.circle(x + s * rxv * 7.0, y + s * ryv * 7.0, 2.4);
-                g.fill();
+                g.fillCircle(x + s * rxv * 7.0, y + s * ryv * 7.0, 2.4);
             }
             return;
         }
@@ -2221,22 +2106,16 @@ struct Ghyll : Effect {
             const double ax0 = fx * cos(ang) + s * rxv * sin(ang) * 1.0;
             const double ay0 = fy * cos(ang) + s * ryv * sin(ang) * 1.0;
             g.fillStyle(kLinen);
-            g.beginPath();
-            g.circle(cx0, cy0, 4.2);
-            g.fill();
+            g.fillCircle(cx0, cy0, 4.2);
             if (!section && m == 0) {
-                g.strokeStyle(kLinen);
-                g.lineWidth(1.6);
-                g.beginPath();
-                g.moveTo(cx0, cy0);
-                g.lineTo(cx0 + ax0 * 9.0, cy0 + ay0 * 9.0);
-                g.stroke();
+                g.setStroke(kLinen, 1.6);
+                g.strokeLine(cx0, cy0, cx0 + ax0 * 9.0, cy0 + ay0 * 9.0);
             }
         }
     }
 
     void drawPlan(Canvas& g) {
-        well(g, planX, planY, planW, planH);
+        g.shadedWell(planX, planY, planW, planH, kGraphTop, kGraphBottom);
         const double x0 = toX(0.0), y0 = toY(0.0), x1 = toX(shown.w), y1 = toY(shown.d);
         // The floor, its material faintly.
         g.fillStyle(materialColour(floor.index()));
@@ -2246,8 +2125,7 @@ struct Ghyll : Effect {
         // A metre grid, or five, inside.
         const double stepM =
             shown.w > 30.0 || shown.d > 30.0 ? 5.0 : (shown.w > 8.0 || shown.d > 8.0 ? 2.0 : 1.0);
-        g.strokeStyle(kGrid);
-        g.lineWidth(1);
+        g.setStroke(kGrid, 1);
         g.beginPath();
         for (double m = stepM; m < shown.w - 1e-6; m += stepM) {
             g.moveTo(toX(m), y0);
@@ -2278,9 +2156,7 @@ struct Ghyll : Effect {
         g.stroke();
         g.fillStyle(kSun);
         g.globalAlpha(0.035);
-        g.beginPath();
-        g.circle(sxp, syp, rc);
-        g.fill();
+        g.fillCircle(sxp, syp, rc);
         g.globalAlpha(1.0);
         g.restore();
         // The first-order paths off the four walls.
@@ -2299,10 +2175,7 @@ struct Ghyll : Effect {
         g.strokeStyle(kSun);
         g.globalAlpha(0.8);
         g.lineWidth(1.5);
-        g.beginPath();
-        g.moveTo(sxp, syp);
-        g.lineTo(lxp, lyp);
-        g.stroke();
+        g.strokeLine(sxp, syp, lxp, lyp);
         g.globalAlpha(1.0);
         // The walls.
         const int wm = walls.index();
@@ -2314,32 +2187,28 @@ struct Ghyll : Effect {
         if (hotThing == 5 || dragging == 5) handle(g, 0.5 * (x0 + x1), y1, false);
         drawSource(g, sxp, syp);
         drawListener(g, lxp, lyp, false);
-        label(g, "SOURCE", sxp, syp + (syp < lyp ? -22 : 22), TextAlign::Center);
-        label(g, "LISTENER", lxp, lyp + (lyp <= syp ? -18 : 18), TextAlign::Center);
+        g.label("SOURCE", sxp, syp + (syp < lyp ? -22 : 22), TextAlign::Center);
+        g.label("LISTENER", lxp, lyp + (lyp <= syp ? -18 : 18), TextAlign::Center);
         // Sizes along the walls; the front wall named.
         g.fillStyle(Theme::textMuted);
         g.monoFont(10);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Bottom);
+        g.align(TextAlign::Center, TextBaseline::Bottom);
         g.fillText(format("%.1f m", shown.w), 0.5 * (x0 + x1), y0 - 6);
         g.save();
         g.translate(x1 + 8, 0.5 * (y0 + y1));
         g.rotate(0.5 * pi);
         g.fillText(format("%.1f m", shown.d), 0, 0);
         g.restore();
-        label(g, "FRONT", x0, y0 - 11, TextAlign::Left);
+        g.label("FRONT", x0, y0 - 11, TextAlign::Left);
         // The distance on the direct path.
         const double mxp = 0.5 * (sxp + lxp), myp = 0.5 * (syp + lyp);
         g.fillStyle(kInk);
         g.globalAlpha(0.75);
-        g.beginPath();
-        g.roundRect(mxp - 25, myp - 8, 50, 16, 8);
-        g.fill();
+        g.fillRoundRect(mxp - 25, myp - 8, 50, 16, 8);
         g.globalAlpha(1.0);
         g.fillStyle(kSun);
         g.monoFont(9.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(format("%.1f m", shown.r0), mxp, myp);
     }
 
@@ -2358,8 +2227,7 @@ struct Ghyll : Effect {
     void drawPath(Canvas& g, int i, bool section) {
         Array<double, 5> px, py, pz;
         const int n = shown.path(i, px, py, pz);
-        g.strokeStyle(orderColour(shown.order[i]));
-        g.lineWidth(2);
+        g.setStroke(orderColour(shown.order[i]), 2);
         g.lineJoin(LineJoin::Round);
         g.beginPath();
         for (int k = 0; k < n; ++k) {
@@ -2372,15 +2240,13 @@ struct Ghyll : Effect {
         g.stroke();
         g.fillStyle(orderColour(shown.order[i]));
         for (int k = 1; k + 1 < n; ++k) {
-            g.beginPath();
-            g.circle(toX(px[k]), section ? toZ(pz[k]) : toY(py[k]), 3);
-            g.fill();
+            g.fillCircle(toX(px[k]), section ? toZ(pz[k]) : toY(py[k]), 3);
         }
     }
 
     // The section across the room: its height, the floor and the ceiling.
     void drawSection(Canvas& g) {
-        well(g, planX, cutY, planW, cutH);
+        g.shadedWell(planX, cutY, planW, cutH, kGraphTop, kGraphBottom);
         const double x0 = toX(0.0), x1 = toX(shown.w);
         const double fy = floorY(), cy = toZ(shown.h);
         g.fillStyle(materialColour(walls.index()));
@@ -2407,36 +2273,29 @@ struct Ghyll : Effect {
         g.strokeStyle(kSun);
         g.globalAlpha(0.5);
         g.lineWidth(1.2);
-        g.beginPath();
-        g.moveTo(sxp, szp);
-        g.lineTo(lxp, lzp);
-        g.stroke();
+        g.strokeLine(sxp, szp, lxp, lzp);
         g.globalAlpha(1.0);
         g.fillStyle(kSun);
-        g.beginPath();
-        g.circle(sxp, szp, 4.5);
-        g.fill();
+        g.fillCircle(sxp, szp, 4.5);
         drawListener(g, lxp, lzp, true);
         g.fillStyle(Theme::textMuted);
         g.monoFont(10);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         g.fillText(format("%.1f m", shown.h), x1 + 8, 0.5 * (fy + cy));
-        label(g, "SECTION", planX + 8, cutY + 10, TextAlign::Left);
+        g.label("SECTION", planX + 8, cutY + 10, TextAlign::Left);
     }
 
     void drawMaterials(Canvas& g) {
         for (int row = 0; row < 3; ++row) {
             const int now = row == 0 ? walls.index() : (row == 1 ? floor.index() : ceiling.index());
             const double y = chipY + row * 46;
-            label(g, row == 0 ? "WALLS" : (row == 1 ? "FLOOR" : "CEILING"), planX, y,
-                  TextAlign::Left);
+            g.label(row == 0 ? "WALLS" : (row == 1 ? "FLOOR" : "CEILING"), planX, y,
+                    TextAlign::Left);
             // What it absorbs, low, mid and high: the hovered chip's or the chosen one's.
             const int show = hotChip >= 0 && idiv(hotChip, 16) == row ? imod(hotChip, 16) : now;
             g.fillStyle(Theme::textFaint);
             g.monoFont(9);
-            g.textAlign(TextAlign::Right);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Right, TextBaseline::Middle);
             g.fillText(format("absorbs %.0f%% low, %.0f%% mid, %.0f%% high",
                               100.0 * bandAbsorption(show, 0), 100.0 * bandAbsorption(show, 1),
                               100.0 * bandAbsorption(show, 2)),
@@ -2446,12 +2305,9 @@ struct Ghyll : Effect {
                 const bool lit = m == now;
                 const bool hot = hotChip == row * 16 + m;
                 g.fillStyle(lit ? materialColour(m) : (hot ? 0x38352A : Theme::raised));
-                g.beginPath();
-                g.roundRect(x, y + 8, 44, 24, 5);
-                g.fill();
+                g.fillRoundRect(x, y + 8, 44, 24, 5);
                 if (!lit) {
-                    g.strokeStyle(Theme::line);
-                    g.lineWidth(1);
+                    g.setStroke(Theme::line, 1);
                     g.stroke();
                     // Its colour, a sliver.
                     g.fillStyle(materialColour(m));
@@ -2461,8 +2317,7 @@ struct Ghyll : Effect {
                 }
                 g.fillStyle(lit ? kInk : (hot ? Theme::text : Theme::textMuted));
                 g.boldFont(7);
-                g.textAlign(TextAlign::Center);
-                g.textBaseline(TextBaseline::Middle);
+                g.align(TextAlign::Center, TextBaseline::Middle);
                 fillMaterial(g, m, x + 22, y + 19);
             }
         }
@@ -2477,18 +2332,17 @@ struct Ghyll : Effect {
     double levelY(double db) const { return gy + 12.0 + (gh - 34.0) * clamp(-db / 48.0, 0.0, 1.0); }
 
     void drawReflections(Canvas& g) {
-        panel(g, rx, 72, rw, 300);
-        heading(g, "Reflections", rx + 16, 92);
+        g.shadedPanel(rx, 72, rw, 300, kGroundBottom);
+        g.heading("Reflections", rx + 16, 92, 14);
         // The seat's acoustics, as an acoustician would give them.
         g.fillStyle(Theme::textMuted);
         g.monoFont(9.5);
-        g.textAlign(TextAlign::Right);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Right, TextBaseline::Middle);
         g.fillText(format("first %.1f ms   C80 %+.1f dB   D50 %.0f%%",
                           (shown.first + shown.predelay) * 1000.0,
                           clamp(shown.clarity(), -30.0, 30.0), 100.0 * shown.definition()),
                    rx + rw - 16, 92);
-        well(g, gx, gy, gw, gh);
+        g.shadedWell(gx, gy, gw, gh, kGraphTop, kGraphBottom);
         // The span: the paths, and a little of the tail.
         double last = 0.0;
         for (int i = 0; i < shown.images; ++i) last = max(last, stemTime(i));
@@ -2498,8 +2352,7 @@ struct Ghyll : Effect {
         const double stepS =
             span > 0.8 ? 0.2
                        : (span > 0.4 ? 0.1 : (span > 0.15 ? 0.05 : (span > 0.06 ? 0.02 : 0.01)));
-        g.strokeStyle(kGrid);
-        g.lineWidth(1);
+        g.setStroke(kGrid, 1);
         g.beginPath();
         for (double t = stepS; t < span; t += stepS) {
             g.moveTo(timeX(t), gy + 6);
@@ -2512,8 +2365,7 @@ struct Ghyll : Effect {
         g.stroke();
         g.fillStyle(Theme::textFaint);
         g.monoFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         for (double t = stepS; t < span - 0.5 * stepS; t += stepS)
             g.fillText(format("%.0f", t * 1000.0), timeX(t), gy + gh - 10);
         g.textAlign(TextAlign::Left);
@@ -2546,13 +2398,9 @@ struct Ghyll : Effect {
                 g.fill();
                 g.globalAlpha(1.0);
             }
-            g.strokeStyle(b == 0 ? kBark : (b == 1 ? kLeaf : kSky));
-            g.lineWidth(b == 1 ? 1.8 : 1.2);
+            g.setStroke(b == 0 ? kBark : (b == 1 ? kLeaf : kSky), b == 1 ? 1.8 : 1.2);
             g.globalAlpha(b == 1 ? 0.9 : 0.6);
-            g.beginPath();
-            g.moveTo(timeX(t0), y0);
-            g.lineTo(timeX(span), y1);
-            g.stroke();
+            g.strokeLine(timeX(t0), y0, timeX(span), y1);
             g.globalAlpha(1.0);
         }
         // The playhead from the last sound in; each path lights as it passes.
@@ -2568,14 +2416,9 @@ struct Ghyll : Effect {
                 g.strokeStyle(hot ? kSun : (lit ? 0xFFF4DA : orderColour(k)));
                 g.globalAlpha(hot || lit ? 1.0 : (k == 1 ? 0.95 : (k == 2 ? 0.75 : 0.5)));
                 g.lineWidth(hot ? 2.4 : (k == 1 ? 2.0 : 1.4));
-                g.beginPath();
-                g.moveTo(x, gy + gh - 20);
-                g.lineTo(x, top);
-                g.stroke();
+                g.strokeLine(x, gy + gh - 20, x, top);
                 g.fillStyle(hot ? kSun : orderColour(k));
-                g.beginPath();
-                g.circle(x, top, k == 1 ? 2.6 : 1.8);
-                g.fill();
+                g.fillCircle(x, top, k == 1 ? 2.6 : 1.8);
             }
         g.globalAlpha(1.0);
         if (since < span) {
@@ -2583,10 +2426,7 @@ struct Ghyll : Effect {
             g.strokeStyle(kSun);
             g.globalAlpha(0.6);
             g.lineWidth(1);
-            g.beginPath();
-            g.moveTo(x, gy + 6);
-            g.lineTo(x, gy + gh - 20);
-            g.stroke();
+            g.strokeLine(x, gy + 6, x, gy + gh - 20);
             g.globalAlpha(1.0);
         }
         // The predelay and the first reflection.
@@ -2597,8 +2437,7 @@ struct Ghyll : Effect {
             g.globalAlpha(1.0);
         }
         // What the hovered path is, or the key.
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         if (hotStem >= 0) {
             const int i = hotStem;
             g.fillStyle(Theme::text);
@@ -2619,9 +2458,7 @@ struct Ghyll : Effect {
 
     void key(Canvas& g, double x, double y, int colour, const char* text) {
         g.fillStyle(colour);
-        g.beginPath();
-        g.circle(x + 3, y, 3);
-        g.fill();
+        g.fillCircle(x + 3, y, 3);
         g.fillStyle(Theme::textFaint);
         g.monoFont(9);
         g.textAlign(TextAlign::Left);
@@ -2687,12 +2524,11 @@ struct Ghyll : Effect {
     }
 
     void drawDecay(Canvas& g) {
-        panel(g, rx, 384, rw, 176);
-        heading(g, "Decay", rx + 16, 404);
-        aside(g, "each octave's reverberation time", dx0 + dw, 404, TextAlign::Right);
-        well(g, dx0, dy0, dw, dh);
-        g.strokeStyle(kGrid);
-        g.lineWidth(1);
+        g.shadedPanel(rx, 384, rw, 176, kGroundBottom);
+        g.heading("Decay", rx + 16, 404, 14);
+        g.aside("each octave's reverberation time", dx0 + dw, 404, TextAlign::Right, 10.5);
+        g.shadedWell(dx0, dy0, dw, dh, kGraphTop, kGraphBottom);
+        g.setStroke(kGrid, 1);
         g.beginPath();
         for (int b = -2; b < 7; ++b) {
             g.moveTo(hzX(octaveHz(b)), dy0 + 6);
@@ -2703,8 +2539,7 @@ struct Ghyll : Effect {
         g.stroke();
         g.fillStyle(Theme::textFaint);
         g.monoFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         for (int b = -2; b < 7; b += 1) {
             const double hz = octaveHz(b);
             const double named = b == -2 ? 31.0 : (b == -1 ? 63.0 : hz);
@@ -2747,10 +2582,7 @@ struct Ghyll : Effect {
             g.strokeStyle(kBark);
             g.globalAlpha(0.35 + 0.6 * t);
             g.lineWidth(1.5);
-            g.beginPath();
-            g.moveTo(x, base);
-            g.lineTo(x, base - 6 - 34 * t);
-            g.stroke();
+            g.strokeLine(x, base, x, base - 6 - 34 * t);
         }
         g.globalAlpha(1.0);
         // The curve and the area under it.
@@ -2763,8 +2595,7 @@ struct Ghyll : Effect {
         g.closePath();
         g.fill();
         g.globalAlpha(1.0);
-        g.strokeStyle(dragging == 7 || hotThing == 7 ? kSun : kLeaf);
-        g.lineWidth(2);
+        g.setStroke(dragging == 7 || hotThing == 7 ? kSun : kLeaf, 2);
         g.lineJoin(LineJoin::Round);
         g.beginPath();
         for (int b = 0; b < 7; ++b) {
@@ -2776,15 +2607,14 @@ struct Ghyll : Effect {
         g.stroke();
         for (int b = 0; b < 7; ++b) {
             g.fillStyle(b == 0 ? kBark : (b == 5 ? kSky : kLeaf));
-            g.beginPath();
-            g.circle(hzX(octaveHz(b)), rtY(shown.rt[b]), b == 0 || b == 5 || b == 3 ? 3.2 : 2.2);
-            g.fill();
+            g.fillCircle(hzX(octaveHz(b)), rtY(shown.rt[b]),
+                         b == 0 || b == 5 || b == 3 ? 3.2 : 2.2);
         }
         // The three numbers.
         const double nx = dx0 + dw + 16;
-        label(g, "LOW", nx, 428, TextAlign::Left);
-        label(g, "MID", nx, 468, TextAlign::Left);
-        label(g, "HIGH", nx, 508, TextAlign::Left);
+        g.label("LOW", nx, 428, TextAlign::Left);
+        g.label("MID", nx, 468, TextAlign::Left);
+        g.label("HIGH", nx, 508, TextAlign::Left);
         g.fillStyle(Theme::text);
         g.monoFont(11);
         g.textAlign(TextAlign::Left);
@@ -2820,9 +2650,10 @@ struct Ghyll : Effect {
     // --------------------------------------------------------------------------
 
     void drawSound(Canvas& g) {
-        panel(g, rx, 572, rw, 172);
-        heading(g, "Listening", rx + 16, 592);
-        aside(g, "how the room is heard, and how much of it", rx + rw - 16, 592, TextAlign::Right);
+        g.shadedPanel(rx, 572, rw, 172, kGroundBottom);
+        g.heading("Listening", rx + 16, 592, 14);
+        g.aside("how the room is heard, and how much of it", rx + rw - 16, 592, TextAlign::Right,
+                10.5);
         for (int k = 0; k < 4; ++k) {
             const double x = 604 + k * 112;
             pill(g, x, 606, 104, 22,
@@ -2871,10 +2702,10 @@ struct Ghyll : Effect {
     }
 
     void drawRoomPanel(Canvas& g) {
-        panel(g, 16, 72, 560, 672);
-        heading(g, "The room", 32, 92);
-        aside(g, "drag the source, the listener and the walls; the wheel sizes the room", 560, 92,
-              TextAlign::Right);
+        g.shadedPanel(16, 72, 560, 672, kGroundBottom);
+        g.heading("The room", 32, 92, 14);
+        g.aside("drag the source, the listener and the walls; the wheel sizes the room", 560, 92,
+                TextAlign::Right, 10.5);
         drawPlan(g);
         drawSection(g);
         drawMaterials(g);

@@ -628,55 +628,11 @@ struct Sedge : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void panel(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, Theme::surface, kGroundBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 10);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-        g.strokeStyle(Theme::lineLit);
-        g.globalAlpha(0.5);
-        g.beginPath();
-        g.moveTo(x + 10, y + 0.5);
-        g.lineTo(x + w - 10, y + 0.5);
-        g.stroke();
-        g.globalAlpha(1.0);
-    }
-
-    void heading(Canvas& g, const char* text, double x, double y) {
-        g.fillStyle(Theme::text);
-        g.serifFont(14);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void label(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
     void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
               int colour, bool hot, bool dim) {
         g.globalAlpha(dim ? 0.4 : 1.0);
-        g.fillStyle(lit ? colour : (hot ? 0x3A3127 : Theme::raised));
-        g.beginPath();
-        g.roundRect(x, y, w, h, h * 0.5);
-        g.fill();
-        if (!lit) {
-            g.strokeStyle(Theme::line);
-            g.lineWidth(1);
-            g.stroke();
-        }
-        g.fillStyle(lit ? kInk : Theme::textMuted);
-        g.boldFont(9.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : (hot ? 0x3A3127 : Theme::raised), !lit,
+                     lit ? kInk : Theme::textMuted, 9.5);
         g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
         g.globalAlpha(1.0);
     }
@@ -690,15 +646,11 @@ struct Sedge : Effect {
         const double r = knobR;
         const double start = 0.75 * pi, sweep = 1.5 * pi;
         g.lineCap(LineCap::Round);
-        g.strokeStyle(kInk);
-        g.lineWidth(5);
-        g.beginPath();
-        g.arc(x, y, r, start, start + sweep);
-        g.stroke();
+        g.setStroke(kInk, 5);
+        g.strokeArc(x, y, r, start, start + sweep);
         const double at = start + sweep * clamp(norm, 0.0, 1.0);
         const double base0 = start + sweep * clamp(from, 0.0, 1.0);
-        g.strokeStyle(kSedge);
-        g.lineWidth(3.5);
+        g.setStroke(kSedge, 3.5);
         if (abs(at - base0) > 0.001) {
             g.beginPath();
             if (at >= base0)
@@ -708,16 +660,11 @@ struct Sedge : Effect {
             g.stroke();
         }
         g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x635646 : kKnobLight, kKnobDark);
-        g.beginPath();
-        g.circle(x, y, r - 7);
-        g.fill();
-        g.strokeStyle(Theme::text);
-        g.lineWidth(2);
-        g.beginPath();
-        g.moveTo(x + cos(at) * (r - 15), y + sin(at) * (r - 15));
-        g.lineTo(x + cos(at) * (r - 9), y + sin(at) * (r - 9));
-        g.stroke();
-        label(g, name, x, y - r - 11, TextAlign::Center);
+        g.fillCircle(x, y, r - 7);
+        g.setStroke(Theme::text, 2);
+        g.strokeLine(x + cos(at) * (r - 15), y + sin(at) * (r - 15), x + cos(at) * (r - 9),
+                     y + sin(at) * (r - 9));
+        g.label(name, x, y - r - 11, TextAlign::Center);
     }
 
     // A blade of sedge: narrow, leaning, to a point.
@@ -737,17 +684,14 @@ struct Sedge : Effect {
         blade(g, x + 4, y + 14, 12, 19, 1.6);
         blade(g, x - 1, y + 14, -6, 26, 1.6);
         blade(g, x + 1, y + 14, 5, 24, 1.6);
-        g.strokeStyle(kSeed);
-        g.lineWidth(1.2);
+        g.setStroke(kSeed, 1.2);
         g.lineCap(LineCap::Round);
         g.beginPath();
         g.moveTo(x, y + 14);
         g.quadraticCurveTo(x + 1, y - 1, x + 2, y - 13);
         g.stroke();
         g.fillStyle(kSeed);
-        g.beginPath();
-        g.ellipse(x + 2.2, y - 16, 2.3, 5.0);
-        g.fill();
+        g.fillEllipse(x + 2.2, y - 16, 2.3, 5.0);
     }
 
     // The colour of a pitch `c` cents off: the blades' green within the
@@ -769,27 +713,22 @@ struct Sedge : Effect {
         drawMark(g, 30, 25, tuned);
         g.fillStyle(Theme::text);
         g.serifFont(23);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         g.fillText("Sedge", 52, 37);
         const double tw = g.measureText("Sedge");
         g.fillStyle(Theme::textMuted);
         g.serifItalicFont(13);
         g.fillText("chromatic tuner", 60 + tw, 37);
         // The input, and on it the threshold below which nothing is read.
-        label(g, "INPUT", ix - 10, iy + 2, TextAlign::Right);
+        g.label("INPUT", ix - 10, iy + 2, TextAlign::Right);
         const double db = inputDb.get();
         g.fillStyle(kInk);
-        g.beginPath();
-        g.roundRect(ix, iy - 2, iw, 8, 4);
-        g.fill();
+        g.fillRoundRect(ix, iy - 2, iw, 8, 4);
         const double t = clamp((db + 90.0) / 90.0, 0.0, 1.0);
         if (t > 0.0) {
             g.linearGradient(ix, 0, ix + iw, 0, kMeterLow, db > -0.1 ? Theme::alert : kMeterHigh);
             g.globalAlpha(db >= threshold.value() ? 1.0 : 0.4);
-            g.beginPath();
-            g.roundRect(ix, iy - 2, iw * t, 8, 4);
-            g.fill();
+            g.fillRoundRect(ix, iy - 2, iw * t, 8, 4);
             g.globalAlpha(1.0);
         }
         const double tx = thresholdX();
@@ -804,8 +743,7 @@ struct Sedge : Effect {
         g.fillRect(tx - 0.75, iy - 3, 1.5, 10);
         g.fillStyle(Theme::textFaint);
         g.monoFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(format("%.0f dB", threshold.value()), clamp(tx, ix + 16, ix + iw - 16), iy + 17);
         pill(g, muteX, muteY, muteW, pillH, "MUTE", mute.on(), Theme::alert,
              hovering(muteX, muteY, muteW, pillH), false);
@@ -828,8 +766,7 @@ struct Sedge : Effect {
         if (white == 11) letter = "B";
         g.fillStyle(colour);
         g.serifFont(76);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Center, TextBaseline::Alphabetic);
         g.fillText(letter, cx, ry + 104);
         const double half = g.measureText(letter) * 0.5;
         g.textAlign(TextAlign::Left);
@@ -865,18 +802,13 @@ struct Sedge : Effect {
     void drawCell(Canvas& g, double x, double y, double w, double h, bool lit, int colour,
                   double fade) {
         g.fillStyle(kCell);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 3);
-        g.fill();
-        g.strokeStyle(kCellEdge);
-        g.lineWidth(1);
+        g.fillRoundRect(x, y, w, h, 3);
+        g.setStroke(kCellEdge, 1);
         g.stroke();
         if (!lit) return;
         g.globalAlpha(fade);
         g.fillStyle(colour);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 3);
-        g.fill();
+        g.fillRoundRect(x, y, w, h, 3);
         g.globalAlpha(1.0);
     }
 
@@ -915,8 +847,7 @@ struct Sedge : Effect {
         }
         g.fillStyle(Theme::textFaint);
         g.monoFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         for (int k = -kFineCells; k <= kFineCells; k += 5) {
             const double x = cx + k * step;
             if (k == 0)
@@ -952,19 +883,18 @@ struct Sedge : Effect {
             g.fill();
             g.globalAlpha(1.0);
         }
-        label(g, "FLAT", rowX, rowY + rowH + 16, TextAlign::Left);
-        label(g, "SHARP", rowX + rowW, rowY + rowH + 16, TextAlign::Right);
+        g.label("FLAT", rowX, rowY + rowH + 16, TextAlign::Left);
+        g.label("SHARP", rowX + rowW, rowY + rowH + 16, TextAlign::Right);
         g.fillStyle(Theme::textFaint);
         g.monoFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(format("±%.1f", tolerance.value()), cx, rowY + rowH + 16);
         g.fillText("-25", rowAt(-25.0), rowY + rowH + 16);
         g.fillText("+25", rowAt(25.0), rowY + rowH + 16);
     }
 
     void drawReading(Canvas& g, bool tuned) {
-        panel(g, rx, ry, rw, rh);
+        g.shadedPanel(rx, ry, rw, rh, kGroundBottom);
         const int n = showNote.get();
         const bool shown = n > 0;
         const bool now = live.get();
@@ -973,8 +903,7 @@ struct Sedge : Effect {
         // What the notes are tuned to, top left; the window, top right.
         g.fillStyle(Theme::textMuted);
         g.serifItalicFont(11.5);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         double at = rx + 16;
         if (temperament.index() == 0) {
             g.fillText("equal temperament", at, ry + 18);
@@ -998,14 +927,12 @@ struct Sedge : Effect {
         } else {
             g.fillStyle(Theme::textFaint);
             g.serifItalicFont(22);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Alphabetic);
+            g.align(TextAlign::Center, TextBaseline::Alphabetic);
             g.fillText("play a note", cx, ry + 92);
         }
         // Cents to the left, hertz to the right.
         const double lx = rx + 150, hx = rx + rw - 150;
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Center, TextBaseline::Alphabetic);
         g.globalAlpha(shown ? fade : 0.35);
         g.fillStyle(shown ? shade(c) : Theme::textFaint);
         g.monoFont(28);
@@ -1022,13 +949,12 @@ struct Sedge : Effect {
         else
             g.fillText("--", hx, ry + 90);
         g.globalAlpha(1.0);
-        label(g, "CENTS", lx, ry + 108, TextAlign::Center);
-        label(g, "HZ", hx, ry + 108, TextAlign::Center);
+        g.label("CENTS", lx, ry + 108, TextAlign::Center);
+        g.label("HZ", hx, ry + 108, TextAlign::Center);
         // What it makes of it, under the note.
         g.fillStyle(Theme::textFaint);
         g.serifItalicFont(12);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         const char* state = "";
         if (shown && now) state = tuned ? "in tune" : (c > 0.0 ? "sharp" : "flat");
         if (shown && !now) state = "holding the last note";
@@ -1046,11 +972,11 @@ struct Sedge : Effect {
     double keyX(int k) const { return pillX + keyStep * k; }
 
     void drawSettings(Canvas& g) {
-        panel(g, tx, sy, tw, sh);
-        heading(g, "Tuning", tx + 16, sy + 18);
-        panel(g, lx, sy, lw, sh);
-        heading(g, "Listening", lx + 16, sy + 18);
-        label(g, "TEMPERAMENT", pillX, tempY - 8, TextAlign::Left);
+        g.shadedPanel(tx, sy, tw, sh, kGroundBottom);
+        g.heading("Tuning", tx + 16, sy + 18, 14);
+        g.shadedPanel(lx, sy, lw, sh, kGroundBottom);
+        g.heading("Listening", lx + 16, sy + 18, 14);
+        g.label("TEMPERAMENT", pillX, tempY - 8, TextAlign::Left);
         const int t = temperament.index();
         for (int k = 0; k < 6; ++k) {
             const char* name = "EQUAL";
@@ -1062,7 +988,7 @@ struct Sedge : Effect {
             pill(g, tempX(k), tempY, tempW, pillH, name, t == k, kSedge,
                  hovering(tempX(k), tempY, tempW, pillH), false);
         }
-        label(g, "KEY", pillX, keyY - 8, TextAlign::Left);
+        g.label("KEY", pillX, keyY - 8, TextAlign::Left);
         const int k0 = key.index();
         for (int k = 0; k < 12; ++k) {
             const char* name = "C";
@@ -1088,8 +1014,7 @@ struct Sedge : Effect {
         dial(g, knobX(3), knobY, tolerance.normalized(), 0.0, hotKnob == 3, "TOLERANCE");
         g.fillStyle(Theme::text);
         g.monoFont(10);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(format("%.1f Hz", reference.value()), knobX(0), knobY + knobR + 11);
         g.fillText(format("%.0f ms", window.value()), knobX(1), knobY + knobR + 11);
         g.fillText(format("%.0f dB", threshold.value()), knobX(2), knobY + knobR + 11);

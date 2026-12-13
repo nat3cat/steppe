@@ -1438,72 +1438,10 @@ struct Bracken : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void panel(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, Theme::surface, kGroundBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 10);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-        g.strokeStyle(Theme::lineLit);
-        g.globalAlpha(0.5);
-        g.beginPath();
-        g.moveTo(x + 10, y + 0.5);
-        g.lineTo(x + w - 10, y + 0.5);
-        g.stroke();
-        g.globalAlpha(1.0);
-    }
-
-    void well(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, kGraphTop, kGraphBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 6);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-    }
-
-    void heading(Canvas& g, const char* text, double x, double y) {
-        g.fillStyle(Theme::text);
-        g.serifFont(14);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void aside(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.serifItalicFont(10.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void label(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
     void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
               int colour, bool hot) {
-        g.fillStyle(lit ? colour : (hot ? 0x3A2F27 : Theme::raised));
-        g.beginPath();
-        g.roundRect(x, y, w, h, h * 0.5);
-        g.fill();
-        if (!lit) {
-            g.strokeStyle(Theme::line);
-            g.lineWidth(1);
-            g.stroke();
-        }
-        g.fillStyle(lit ? kInk : Theme::textMuted);
-        g.boldFont(9.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
+                     lit ? kInk : Theme::textMuted, 9.5);
         g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
     }
 
@@ -1517,15 +1455,11 @@ struct Bracken : Effect {
               bool hot, const char* name) {
         const double start = 0.75 * pi, sweep = 1.5 * pi;
         g.lineCap(LineCap::Round);
-        g.strokeStyle(kInk);
-        g.lineWidth(r > 34 ? 6 : 5);
-        g.beginPath();
-        g.arc(x, y, r, start, start + sweep);
-        g.stroke();
+        g.setStroke(kInk, r > 34 ? 6 : 5);
+        g.strokeArc(x, y, r, start, start + sweep);
         const double at = start + sweep * clamp(norm, 0.0, 1.0);
         const double from = bipolar ? start + 0.5 * sweep : start;
-        g.strokeStyle(colour);
-        g.lineWidth(r > 34 ? 4.5 : 3.5);
+        g.setStroke(colour, r > 34 ? 4.5 : 3.5);
         if (abs(at - from) > 0.001) {
             g.beginPath();
             if (at >= from)
@@ -1535,27 +1469,20 @@ struct Bracken : Effect {
             g.stroke();
         }
         g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
-        g.beginPath();
-        g.circle(x, y, r - 7);
-        g.fill();
-        g.strokeStyle(Theme::text);
-        g.lineWidth(2);
-        g.beginPath();
-        g.moveTo(x + cos(at) * (r - 16), y + sin(at) * (r - 16));
-        g.lineTo(x + cos(at) * (r - 9), y + sin(at) * (r - 9));
-        g.stroke();
+        g.fillCircle(x, y, r - 7);
+        g.setStroke(Theme::text, 2);
+        g.strokeLine(x + cos(at) * (r - 16), y + sin(at) * (r - 16), x + cos(at) * (r - 9),
+                     y + sin(at) * (r - 9));
         g.fillStyle(Theme::textFaint);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(name, x, y - r - 12);
     }
 
     void valueStyle(Canvas& g) {
         g.fillStyle(Theme::text);
         g.monoFont(10.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
     }
 
     void fillHz(Canvas& g, double hz, double x, double y) {
@@ -1695,8 +1622,7 @@ struct Bracken : Effect {
     void drawMark(Canvas& g, double x, double y) {
         const int leafColour = blend(kFrond, kCopper, age.value());
         g.lineCap(LineCap::Round);
-        g.strokeStyle(kStem);
-        g.lineWidth(1.6);
+        g.setStroke(kStem, 1.6);
         g.beginPath();
         g.moveTo(x - 6, y + 22);
         g.bezierCurveTo(x - 6, y + 6, x + 0, y - 14, x + 12, y - 18);
@@ -1719,9 +1645,7 @@ struct Bracken : Effect {
                 g.save();
                 g.translate(px, pyy);
                 g.rotate(s * 1.05 - 0.35 - 0.06 * k);
-                g.beginPath();
-                g.ellipse(size * 0.55 * s, 0, size * 0.62, size * 0.24);
-                g.fill();
+                g.fillEllipse(size * 0.55 * s, 0, size * 0.62, size * 0.24);
                 g.restore();
             }
         }
@@ -1730,30 +1654,15 @@ struct Bracken : Effect {
 
     void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
                    const char* name) {
-        label(g, name, x - 8, y + 4, TextAlign::Right);
-        for (int c = 0; c < 2; ++c) {
-            const double db = c == 0 ? left : right;
-            const double y0 = y + c * 6;
-            g.fillStyle(kInk);
-            g.beginPath();
-            g.roundRect(x, y0, w, 4, 2);
-            g.fill();
-            const double t = clamp((db + 60.0) / 60.0, 0.0, 1.0);
-            if (t > 0.0) {
-                g.linearGradient(x, 0, x + w, 0, kMeterLow, db > -0.1 ? Theme::alert : kMeterHigh);
-                g.beginPath();
-                g.roundRect(x, y0, w * t, 4, 2);
-                g.fill();
-            }
-        }
+        g.label(name, x - 8, y + 4, TextAlign::Right);
+        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
     }
 
     void drawHeader(Canvas& g) {
         drawMark(g, 28, 28);
         g.fillStyle(Theme::text);
         g.serifFont(23);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         g.fillText("Bracken", 54, 37);
         const double nameWidth = g.measureText("Bracken");
         g.fillStyle(Theme::textMuted);
@@ -1855,15 +1764,11 @@ struct Bracken : Effect {
                 if (x > mx + mw - 4) break;
                 const bool bar = imod(k, 4) == 0;
                 g.strokeStyle(bar ? kGridLit : kGrid);
-                g.beginPath();
-                g.moveTo(x, my + 4);
-                g.lineTo(x, my + mh - 4);
-                g.stroke();
+                g.strokeLine(x, my + 4, x, my + mh - 4);
                 if (bar || beats <= 16) {
                     g.fillStyle(bar ? Theme::textMuted : Theme::textFaint);
                     g.monoFont(8.5);
-                    g.textAlign(TextAlign::Center);
-                    g.textBaseline(TextBaseline::Middle);
+                    g.align(TextAlign::Center, TextBaseline::Middle);
                     if (bar)
                         g.fillText(format("bar %d", idiv(k, 4) + 1), x, my + mh - 9);
                     else
@@ -1878,33 +1783,23 @@ struct Bracken : Effect {
             for (int k = 1; k <= count; ++k) {
                 const double x = timeX(k * step);
                 g.strokeStyle(kGrid);
-                g.beginPath();
-                g.moveTo(x, my + 4);
-                g.lineTo(x, my + mh - 4);
-                g.stroke();
+                g.strokeLine(x, my + 4, x, my + mh - 4);
                 g.fillStyle(Theme::textFaint);
                 g.monoFont(8.5);
-                g.textAlign(TextAlign::Center);
-                g.textBaseline(TextBaseline::Middle);
+                g.align(TextAlign::Center, TextBaseline::Middle);
                 fillSeconds(g, k * step, x, my + mh - 9);
             }
         }
         // The axis, and the -24 dB lines either side.
         g.strokeStyle(kGridLit);
-        g.beginPath();
-        g.moveTo(mx + 8, axis);
-        g.lineTo(mx + mw - 8, axis);
-        g.stroke();
+        g.strokeLine(mx + 8, axis, mx + mw - 8, axis);
         g.strokeStyle(kGrid);
         for (int s = -1; s <= 1; s += 2) {
             const double y = axis + s * stemHeight(-24.0);
-            g.beginPath();
-            g.moveTo(mx + 8, y);
-            g.lineTo(mx + mw - 8, y);
-            g.stroke();
+            g.strokeLine(mx + 8, y, mx + mw - 8, y);
         }
-        label(g, "L", mx + 8, my + 12, TextAlign::Left);
-        label(g, "R", mx + 8, my + mh - 24, TextAlign::Left);
+        g.label("L", mx + 8, my + 12, TextAlign::Left);
+        g.label("R", mx + 8, my + mh - 24, TextAlign::Left);
     }
 
     void drawStem(Canvas& g, int i, double axis, double since) {
@@ -1947,17 +1842,11 @@ struct Bracken : Effect {
             // The stem browns as the loop darkens the echo.
             if (!frozen) colour = blend(colour, kCopper, echoDark[i]);
             g.globalAlpha(lit ? 1.0 : 0.9);
-            g.strokeStyle(lit ? Theme::text : colour);
-            g.lineWidth(lit ? 2.5 : 1.8);
-            g.beginPath();
-            g.moveTo(x, axis);
-            g.lineTo(x, tip);
-            g.stroke();
+            g.setStroke(lit ? Theme::text : colour, lit ? 2.5 : 1.8);
+            g.strokeLine(x, axis, x, tip);
             g.globalAlpha(1.0);
             g.fillStyle(lit ? Theme::text : colour);
-            g.beginPath();
-            g.circle(x, tip, lit ? 4.5 : 3.2);
-            g.fill();
+            g.fillCircle(x, tip, lit ? 4.5 : 3.2);
         }
         // Each echo's pitch, when the loop shifts it.
         const double sh = shift.value();
@@ -1966,8 +1855,7 @@ struct Bracken : Effect {
             if (abs(total) <= 36.0) {
                 g.fillStyle(Theme::textMuted);
                 g.monoFont(8.5);
-                g.textAlign(TextAlign::Center);
-                g.textBaseline(TextBaseline::Middle);
+                g.align(TextAlign::Center, TextBaseline::Middle);
                 const double y = side == 1 ? axis + h + 10 : axis - h - 10;
                 if (abs(total - roundToInt(total)) < 0.05)
                     g.fillText(format("%+.0f", total), x, y);
@@ -1978,23 +1866,19 @@ struct Bracken : Effect {
     }
 
     void drawMap(Canvas& g) {
-        panel(g, 16, 64, 748, 292);
-        heading(g, "Echoes", 32, 84);
-        aside(g, "drag across for the time, up and down for the feedback", 748, 84,
-              TextAlign::Right);
-        well(g, mx, my, mw, mh);
+        g.shadedPanel(16, 64, 748, 292, kGroundBottom);
+        g.heading("Echoes", 32, 84, 14);
+        g.aside("drag across for the time, up and down for the feedback", 748, 84, TextAlign::Right,
+                10.5);
+        g.shadedWell(mx, my, mw, mh, kGraphTop, kGraphBottom);
         g.save();
         g.clip(mx, my, mw, mh);
         drawMapGrid(g);
         const double axis = my + 0.5 * mh;
         const double since = sinceHitShown.get();
         // The sound itself, at 0.
-        g.strokeStyle(Theme::textFaint);
-        g.lineWidth(1.5);
-        g.beginPath();
-        g.moveTo(timeX(0), axis - stemHeight(0.0));
-        g.lineTo(timeX(0), axis + stemHeight(0.0));
-        g.stroke();
+        g.setStroke(Theme::textFaint, 1.5);
+        g.strokeLine(timeX(0), axis - stemHeight(0.0), timeX(0), axis + stemHeight(0.0));
         for (int i = echoes - 1; i >= 0; --i) drawStem(g, i, axis, since);
         // The playhead, from the last sound that came in.
         if (since < span && !frozenShown.get()) {
@@ -2002,10 +1886,7 @@ struct Bracken : Effect {
             g.strokeStyle(kFrond);
             g.globalAlpha(0.6);
             g.lineWidth(1.5);
-            g.beginPath();
-            g.moveTo(x, my + 6);
-            g.lineTo(x, my + mh - 18);
-            g.stroke();
+            g.strokeLine(x, my + 6, x, my + mh - 18);
             g.globalAlpha(1.0);
         }
         if (frozenShown.get()) {
@@ -2013,8 +1894,8 @@ struct Bracken : Effect {
             g.globalAlpha(0.06);
             g.fillRect(mx, my, mw, mh);
             g.globalAlpha(1.0);
-            aside(g, "held: the loop repeats as it is, forever", mx + mw - 10, my + 14,
-                  TextAlign::Right);
+            g.aside("held: the loop repeats as it is, forever", mx + mw - 10, my + 14,
+                    TextAlign::Right, 10.5);
         }
         g.restore();
         drawMapFoot(g);
@@ -2024,8 +1905,7 @@ struct Bracken : Effect {
         const double y = my + mh + 18;
         g.fillStyle(Theme::textMuted);
         g.monoFont(10);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         const double t = echoTime.value() * 0.001;
         if (sync.index() > 0)
             g.fillText(format("every %.0f ms at %.1f BPM", t * 1000.0, bpm()), mx, y);
@@ -2058,14 +1938,13 @@ struct Bracken : Effect {
     }
 
     void drawTime(Canvas& g) {
-        panel(g, 776, 64, 288, 292);
-        heading(g, "Time", 792, 84);
+        g.shadedPanel(776, 64, 288, 292, kGroundBottom);
+        g.heading("Time", 792, 84, 14);
         const bool synced = sync.index() > 0;
         // The time, in its own terms, and in the other's.
         g.fillStyle(Theme::text);
         g.serifFont(26);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         if (synced)
             fillNote(g, sync.index(), 792, 128);
         else
@@ -2100,18 +1979,14 @@ struct Bracken : Effect {
                 const bool lit = sync.index() == k;
                 const bool hot = hovered(x, y, w, cellH);
                 g.fillStyle(lit ? kFrond : (hot ? 0x3A2F27 : Theme::raised));
-                g.beginPath();
-                g.roundRect(x, y, w, cellH, 5);
-                g.fill();
+                g.fillRoundRect(x, y, w, cellH, 5);
                 if (!lit) {
-                    g.strokeStyle(Theme::line);
-                    g.lineWidth(1);
+                    g.setStroke(Theme::line, 1);
                     g.stroke();
                 }
                 g.fillStyle(lit ? kInk : Theme::textMuted);
                 g.boldFont(9.5);
-                g.textAlign(TextAlign::Center);
-                g.textBaseline(TextBaseline::Middle);
+                g.align(TextAlign::Center, TextBaseline::Middle);
                 fillNote(g, k, x + w * 0.5, y + cellH * 0.5 + 0.5);
             }
         dial(g, knobX(0), knobY(0), knobR(0), time.normalized(), kLinen, false, hotKnob == 0,
@@ -2137,7 +2012,7 @@ struct Bracken : Effect {
     // --- the loop panel -----------------------------------------------------------------------
 
     void drawToneGraph(Canvas& g) {
-        well(g, tgx, tgy, tgw, tgh);
+        g.shadedWell(tgx, tgy, tgw, tgh, kGraphTop, kGraphBottom);
         g.save();
         g.clip(tgx, tgy, tgw, tgh);
         g.frequencyGrid(tgx, tgy, tgw, tgh, 20, 20000);
@@ -2170,25 +2045,20 @@ struct Bracken : Effect {
         // The legend: which echo is which.
         for (int n = 0; n < 4; ++n) {
             const double x = tgx + tgw - 150 + n * 36;
-            g.strokeStyle(n == 0 ? kLinen : (n == 1 ? kFrond : (n == 2 ? kStraw : kCopper)));
-            g.lineWidth(2);
-            g.beginPath();
-            g.moveTo(x, tgy + 12);
-            g.lineTo(x + 12, tgy + 12);
-            g.stroke();
+            g.setStroke(n == 0 ? kLinen : (n == 1 ? kFrond : (n == 2 ? kStraw : kCopper)), 2);
+            g.strokeLine(x, tgy + 12, x + 12, tgy + 12);
             g.fillStyle(Theme::textMuted);
             g.monoFont(8.5);
-            g.textAlign(TextAlign::Left);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Left, TextBaseline::Middle);
             g.fillText(n == 0 ? "1st" : (n == 1 ? "2nd" : (n == 2 ? "4th" : "8th")), x + 15,
                        tgy + 12);
         }
     }
 
     void drawLoop(Canvas& g) {
-        panel(g, lx, py, lw, ph);
-        heading(g, "Loop", lx + 16, py + 20);
-        aside(g, "what every echo passes through", lx + lw - 16, py + 20, TextAlign::Right);
+        g.shadedPanel(lx, py, lw, ph, kGroundBottom);
+        g.heading("Loop", lx + 16, py + 20, 14);
+        g.aside("what every echo passes through", lx + lw - 16, py + 20, TextAlign::Right, 10.5);
         dial(g, knobX(3), knobY(3), knobR(3), feedback.normalized(), kFrond, false, hotKnob == 3,
              "FEEDBACK");
         dial(g, knobX(4), knobY(4), knobR(4), lowCut.normalized(), kLinen, false, hotKnob == 4,
@@ -2214,16 +2084,16 @@ struct Bracken : Effect {
             g.fillText("0 st", knobX(7), knobY(7) + 33);
         else
             g.fillText(format("%+.1f st", shift.value()), knobX(7), knobY(7) + 33);
-        label(g, "EACH ECHO'S TONE", tgx, tgy - 12, TextAlign::Left);
+        g.label("EACH ECHO'S TONE", tgx, tgy - 12, TextAlign::Left);
         drawToneGraph(g);
-        label(g, "ROUTING", tgx, py + 334, TextAlign::Left);
+        g.label("ROUTING", tgx, py + 334, TextAlign::Left);
         for (int k = 0; k < 3; ++k) {
             const double x = tgx + k * 84;
             const char* name = k == 0 ? "STEREO" : (k == 1 ? "PING-PONG" : "MONO");
             pill(g, x, py + 344, 80, 22, name, routing.index() == k, kLinen,
                  hovered(x, py + 344, 80, 22));
         }
-        label(g, "DIRECTION", tgx + 270, py + 334, TextAlign::Left);
+        g.label("DIRECTION", tgx + 270, py + 334, TextAlign::Left);
         pill(g, tgx + 270, py + 344, 118, 22, reverse.on() ? "REVERSED" : "FORWARD", reverse.on(),
              kStraw, hovered(tgx + 270, py + 344, 118, 22));
     }
@@ -2254,17 +2124,10 @@ struct Bracken : Effect {
         } else if (m == 1) {
             for (int s = 0; s < 2; ++s) {
                 const double rx = x + 7 + s * 16;
-                g.beginPath();
-                g.circle(rx, y - 2, 6);
-                g.stroke();
-                g.beginPath();
-                g.circle(rx, y - 2, 1.6);
-                g.fill();
+                g.strokeCircle(rx, y - 2, 6);
+                g.fillCircle(rx, y - 2, 1.6);
             }
-            g.beginPath();
-            g.moveTo(x + 1, y + 4);
-            g.lineTo(x + 29, y + 4);
-            g.stroke();
+            g.strokeLine(x + 1, y + 4, x + 29, y + 4);
         } else {
             for (int k = 0; k < 5; ++k) {
                 const double bx = x + k * 6.5;
@@ -2279,26 +2142,22 @@ struct Bracken : Effect {
     }
 
     void drawMedium(Canvas& g) {
-        panel(g, cx, py, cw, ph);
-        heading(g, "Medium", cx + 16, py + 20);
+        g.shadedPanel(cx, py, cw, ph, kGroundBottom);
+        g.heading("Medium", cx + 16, py + 20, 14);
         const int m = medium.index();
         for (int k = 0; k < 3; ++k) {
             const double x = cx + 16 + k * 92, y = py + 38;
             const bool lit = m == k;
             g.fillStyle(lit ? mediumColour(k) : (hovered(x, y, 84, 58) ? 0x3A2F27 : Theme::raised));
-            g.beginPath();
-            g.roundRect(x, y, 84, 58, 8);
-            g.fill();
+            g.fillRoundRect(x, y, 84, 58, 8);
             if (!lit) {
-                g.strokeStyle(Theme::line);
-                g.lineWidth(1);
+                g.setStroke(Theme::line, 1);
                 g.stroke();
             }
             mediumGlyph(g, k, x + 27, y + 22, lit);
             g.fillStyle(lit ? kInk : Theme::textMuted);
             g.boldFont(9.5);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             g.fillText(k == 0 ? "CLEAN" : (k == 1 ? "TAPE" : "ANALOG"), x + 42, y + 44);
         }
         dial(g, knobX(8), knobY(8), knobR(8), age.normalized(), mediumColour(m), false,
@@ -2315,8 +2174,7 @@ struct Bracken : Effect {
         const double mid = cx + cw * 0.5;
         g.fillStyle(Theme::textMuted);
         g.monoFont(9.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         const double a = age.value();
         if (m == 0) {
             if (a < 0.02)
@@ -2333,12 +2191,11 @@ struct Bracken : Effect {
                               bbdHz(clock, rateNow()) * 0.001),
                        mid, py + 214);
         }
-        aside(g,
-              m == 0   ? "early digital: fewer bits, a narrower band"
-              : m == 1 ? "worn tape: duller and less steady"
-                       : "longer times darker, as a bucket brigade's",
-              mid, py + 232, TextAlign::Center);
-        label(g, "MODULATION", wvx, wvy - 12, TextAlign::Left);
+        g.aside(m == 0   ? "early digital: fewer bits, a narrower band"
+                : m == 1 ? "worn tape: duller and less steady"
+                         : "longer times darker, as a bucket brigade's",
+                mid, py + 232, TextAlign::Center, 10.5);
+        g.label("MODULATION", wvx, wvy - 12, TextAlign::Left);
         drawWave(g);
         dial(g, knobX(10), knobY(10), knobR(10), modulation.normalized(), mediumColour(m), false,
              hotKnob == 10, "DEPTH");
@@ -2351,24 +2208,19 @@ struct Bracken : Effect {
             g.fillText(format("%.2f Hz", modRate.value()), knobX(11), knobY(11) + 32);
         else
             g.fillText(format("%.1f Hz", modRate.value()), knobX(11), knobY(11) + 32);
-        aside(g, m == 1 ? "tape adds wow and flutter with age" : "how far the time wanders", wvx,
-              wvy + wvh + 18, TextAlign::Left);
+        g.aside(m == 1 ? "tape adds wow and flutter with age" : "how far the time wanders", wvx,
+                wvy + wvh + 18, TextAlign::Left, 10.5);
     }
 
     // The modulation's wave over two of its cycles, the dot where it is.
     void drawWave(Canvas& g) {
-        well(g, wvx, wvy, wvw, wvh);
+        g.shadedWell(wvx, wvy, wvw, wvh, kGraphTop, kGraphBottom);
         const int m = medium.index();
         const double depth = modulation.value();
         const double mid = wvy + wvh * 0.5;
-        g.strokeStyle(kGrid);
-        g.lineWidth(1);
-        g.beginPath();
-        g.moveTo(wvx + 4, mid);
-        g.lineTo(wvx + wvw - 4, mid);
-        g.stroke();
-        g.strokeStyle(mediumColour(m));
-        g.lineWidth(1.6);
+        g.setStroke(kGrid, 1);
+        g.strokeLine(wvx + 4, mid, wvx + wvw - 4, mid);
+        g.setStroke(mediumColour(m), 1.6);
         g.globalAlpha(depth > 0.0 ? 1.0 : 0.35);
         g.beginPath();
         for (int p = 0; p <= 100; ++p) {
@@ -2397,9 +2249,7 @@ struct Bracken : Effect {
             else
                 v = sin(twoPi * ph1);
             g.fillStyle(Theme::text);
-            g.beginPath();
-            g.circle(wvx + 4 + (wvw - 8) * at, mid - v * (wvh * 0.5 - 6) * depth, 3);
-            g.fill();
+            g.fillCircle(wvx + 4 + (wvw - 8) * at, mid - v * (wvh * 0.5 - 6) * depth, 3);
         }
     }
 
@@ -2408,7 +2258,7 @@ struct Bracken : Effect {
     // The last four seconds: the input (faint), the echoes, and how far they
     // were ducked (shaded from the top).
     void drawTrail(Canvas& g) {
-        well(g, trx, tryy, trw, trh);
+        g.shadedWell(trx, tryy, trw, trh, kGraphTop, kGraphBottom);
         g.save();
         g.clip(trx, tryy, trw, trh);
         const int head = trailHead.get();
@@ -2417,8 +2267,7 @@ struct Bracken : Effect {
                 g.fillStyle(kCopper);
                 g.globalAlpha(0.35);
             } else {
-                g.strokeStyle(pass == 1 ? Theme::textFaint : kFrond);
-                g.lineWidth(pass == 1 ? 1.0 : 1.6);
+                g.setStroke(pass == 1 ? Theme::textFaint : kFrond, pass == 1 ? 1.0 : 1.6);
                 g.globalAlpha(1.0);
             }
             g.beginPath();
@@ -2448,13 +2297,13 @@ struct Bracken : Effect {
         }
         g.globalAlpha(1.0);
         g.restore();
-        label(g, "DUCKING, LAST 4 S", trx + 8, tryy + 10, TextAlign::Left);
+        g.label("DUCKING, LAST 4 S", trx + 8, tryy + 10, TextAlign::Left);
     }
 
     void drawOutput(Canvas& g) {
-        panel(g, ox, py, ow, ph);
-        heading(g, "Output", ox + 16, py + 20);
-        aside(g, "ducking, width and level", ox + ow - 16, py + 20, TextAlign::Right);
+        g.shadedPanel(ox, py, ow, ph, kGroundBottom);
+        g.heading("Output", ox + 16, py + 20, 14);
+        g.aside("ducking, width and level", ox + ow - 16, py + 20, TextAlign::Right, 10.5);
         drawTrail(g);
         dial(g, knobX(12), knobY(12), knobR(12), duck.normalized(), kCopper, false, hotKnob == 12,
              "DUCK");

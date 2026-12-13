@@ -858,72 +858,10 @@ struct Pollia : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void panel(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, Theme::surface, kGroundBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 10);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-        g.strokeStyle(Theme::lineLit);
-        g.globalAlpha(0.5);
-        g.beginPath();
-        g.moveTo(x + 10, y + 0.5);
-        g.lineTo(x + w - 10, y + 0.5);
-        g.stroke();
-        g.globalAlpha(1.0);
-    }
-
-    void well(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, kGraphTop, kGraphBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 6);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-    }
-
-    void heading(Canvas& g, const char* text, double x, double y) {
-        g.fillStyle(Theme::text);
-        g.serifFont(14);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void aside(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.serifItalicFont(10.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void label(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
     void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
               int colour, bool hot) {
-        g.fillStyle(lit ? colour : (hot ? 0x3A2F27 : Theme::raised));
-        g.beginPath();
-        g.roundRect(x, y, w, h, h * 0.5);
-        g.fill();
-        if (!lit) {
-            g.strokeStyle(Theme::line);
-            g.lineWidth(1);
-            g.stroke();
-        }
-        g.fillStyle(lit ? kInk : Theme::textMuted);
-        g.boldFont(9.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
+                     lit ? kInk : Theme::textMuted, 9.5);
         g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
     }
 
@@ -937,15 +875,11 @@ struct Pollia : Effect {
               bool hot, const char* name) {
         const double start = 0.75 * pi, sweep = 1.5 * pi;
         g.lineCap(LineCap::Round);
-        g.strokeStyle(kInk);
-        g.lineWidth(r > 26 ? 6 : 5);
-        g.beginPath();
-        g.arc(x, y, r, start, start + sweep);
-        g.stroke();
+        g.setStroke(kInk, r > 26 ? 6 : 5);
+        g.strokeArc(x, y, r, start, start + sweep);
         const double at = start + sweep * clamp(norm, 0.0, 1.0);
         const double from = bipolar ? start + 0.5 * sweep : start;
-        g.strokeStyle(colour);
-        g.lineWidth(r > 26 ? 4.5 : 3.5);
+        g.setStroke(colour, r > 26 ? 4.5 : 3.5);
         if (abs(at - from) > 0.001) {
             g.beginPath();
             if (at >= from)
@@ -955,27 +889,20 @@ struct Pollia : Effect {
             g.stroke();
         }
         g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
-        g.beginPath();
-        g.circle(x, y, r - 7);
-        g.fill();
-        g.strokeStyle(Theme::text);
-        g.lineWidth(2);
-        g.beginPath();
-        g.moveTo(x + cos(at) * (r - 15), y + sin(at) * (r - 15));
-        g.lineTo(x + cos(at) * (r - 9), y + sin(at) * (r - 9));
-        g.stroke();
+        g.fillCircle(x, y, r - 7);
+        g.setStroke(Theme::text, 2);
+        g.strokeLine(x + cos(at) * (r - 15), y + sin(at) * (r - 15), x + cos(at) * (r - 9),
+                     y + sin(at) * (r - 9));
         g.fillStyle(Theme::textFaint);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(name, x, y - r - 12);
     }
 
     void valueStyle(Canvas& g) {
         g.fillStyle(Theme::text);
         g.monoFont(10.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
     }
 
     void fillHz(Canvas& g, double hz, double x, double y) {
@@ -1241,8 +1168,7 @@ struct Pollia : Effect {
 
     void drawMark(Canvas& g, double x, double y) {
         g.lineCap(LineCap::Round);
-        g.strokeStyle(kStem);
-        g.lineWidth(1.4);
+        g.setStroke(kStem, 1.4);
         g.beginPath();
         g.moveTo(x + 15, y - 24);
         g.quadraticCurveTo(x + 6, y - 18, x + 1, y - 9);
@@ -1257,13 +1183,9 @@ struct Pollia : Effect {
         for (int i = 0; i < 7; ++i) {
             const double bx = x + berryX(i), by = y + berryY(i), r = berryR(i);
             g.fillStyle(kInk);
-            g.beginPath();
-            g.circle(bx, by, r + 0.8);
-            g.fill();
+            g.fillCircle(bx, by, r + 0.8);
             g.radialGradient(bx - r * 0.3, by - r * 0.35, 1, r, kBerryLight, kBerry);
-            g.beginPath();
-            g.circle(bx, by, r);
-            g.fill();
+            g.fillCircle(bx, by, r);
             // The sheen: a glow of shifting colour, carried round by the motion.
             const double ang = a + i * 0.9;
             const int sheen = blend(blend(kSheenBlue, kSheenHeather, 0.5 + 0.5 * sin(ang)),
@@ -1271,30 +1193,22 @@ struct Pollia : Effect {
             g.globalAlpha(0.45 + 0.5 * lit);
             g.radialGradient(bx + cos(ang) * r * 0.38, by + sin(ang) * r * 0.38, 0.5, r * 0.95,
                              sheen, kBerry);
-            g.beginPath();
-            g.circle(bx, by, r - 0.4);
-            g.fill();
+            g.fillCircle(bx, by, r - 0.4);
             g.globalAlpha(0.85);
             g.fillStyle(0xF4ECDF);
-            g.beginPath();
-            g.circle(bx - r * 0.38, by - r * 0.42, max(0.9, r * 0.15));
-            g.fill();
+            g.fillCircle(bx - r * 0.38, by - r * 0.42, max(0.9, r * 0.15));
             g.globalAlpha(1.0);
         }
     }
 
     void drawLevel(Canvas& g, double x, double y, double w, double db, const char* name) {
-        label(g, name, x - 8, y + 2, TextAlign::Right);
+        g.label(name, x - 8, y + 2, TextAlign::Right);
         g.fillStyle(kInk);
-        g.beginPath();
-        g.roundRect(x, y, w, 5, 2.5);
-        g.fill();
+        g.fillRoundRect(x, y, w, 5, 2.5);
         const double t = clamp((db + 60.0) / 60.0, 0.0, 1.0);
         if (t > 0.0) {
             g.linearGradient(x, 0, x + w, 0, kMeterLow, db > -0.1 ? Theme::alert : kMeterHigh);
-            g.beginPath();
-            g.roundRect(x, y, w * t, 5, 2.5);
-            g.fill();
+            g.fillRoundRect(x, y, w * t, 5, 2.5);
         }
     }
 
@@ -1302,8 +1216,7 @@ struct Pollia : Effect {
         drawMark(g, 30, 32);
         g.fillStyle(Theme::text);
         g.serifFont(23);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         g.fillText("Pollia", 60, 39);
         const double nameWidth = g.measureText("Pollia");
         g.fillStyle(Theme::textMuted);
@@ -1321,11 +1234,10 @@ struct Pollia : Effect {
     // --- the notches --------------------------------------------------------------------------
 
     void drawGraph(Canvas& g) {
-        well(g, gx, gy, gw, gh);
+        g.shadedWell(gx, gy, gw, gh, kGraphTop, kGraphBottom);
         g.save();
         g.clip(gx, gy, gw, gh);
-        g.strokeStyle(kGrid);
-        g.lineWidth(1);
+        g.setStroke(kGrid, 1);
         g.beginPath();
         for (int d = 0; d < 4; ++d)
             for (int k = 1; k < 10; ++k) {
@@ -1360,8 +1272,7 @@ struct Pollia : Effect {
         const int n = stages.index();
         const int slot = headShown.get();
         const double base = c * exp2(histLeft[slot]);
-        g.strokeStyle(kSheenBlue);
-        g.lineWidth(1.5);
+        g.setStroke(kSheenBlue, 1.5);
         g.beginPath();
         for (int k = 0; k < n; ++k) {
             const double x = hzX(clamp(base * exp2(placeNow[k]), 20.0, 20000.0));
@@ -1374,8 +1285,7 @@ struct Pollia : Effect {
         const bool both = stereo.value() > 0.5;
         if (both) {
             respond(histRight[slot], histTurn[slot] + stereo.value() / 360.0, histSpin[slot]);
-            g.strokeStyle(kRight);
-            g.lineWidth(1.5);
+            g.setStroke(kRight, 1.5);
             g.globalAlpha(0.8);
             g.beginPath();
             for (int j = 0; j < kPoints; ++j) {
@@ -1408,8 +1318,7 @@ struct Pollia : Effect {
         g.closePath();
         g.fill();
         g.globalAlpha(1.0);
-        g.strokeStyle(kLinen);
-        g.lineWidth(2);
+        g.setStroke(kLinen, 2);
         g.lineJoin(LineJoin::Round);
         g.beginPath();
         for (int j = 0; j < kPoints; ++j) {
@@ -1426,19 +1335,14 @@ struct Pollia : Effect {
         for (int k = 0; k < notchesNow; ++k) {
             const double x = hzX(notchNow[k]);
             g.fillStyle(kBerryLight);
-            g.beginPath();
-            g.circle(x, gy + gh - 16, 3.5);
-            g.fill();
+            g.fillCircle(x, gy + gh - 16, 3.5);
             g.fillStyle(kSheenBlue);
-            g.beginPath();
-            g.circle(x - 1, gy + gh - 17, 1.2);
-            g.fill();
+            g.fillCircle(x - 1, gy + gh - 17, 1.2);
         }
         g.restore();
         g.fillStyle(Theme::textFaint);
         g.monoFont(9);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText("50", hzX(50), gy + gh + 10);
         g.fillText("100", hzX(100), gy + gh + 10);
         g.fillText("200", hzX(200), gy + gh + 10);
@@ -1447,9 +1351,9 @@ struct Pollia : Effect {
         g.fillText("2k", hzX(2000), gy + gh + 10);
         g.fillText("5k", hzX(5000), gy + gh + 10);
         g.fillText("10k", hzX(10000), gy + gh + 10);
-        label(g, "+12", gx + gw - 6, dbToY(12, kBottomDb, kTopDb, gy, gh) + 7, TextAlign::Right);
-        label(g, "0 DB", gx + gw - 6, zero - 7, TextAlign::Right);
-        label(g, "-36", gx + gw - 6, dbToY(-36, kBottomDb, kTopDb, gy, gh) - 7, TextAlign::Right);
+        g.label("+12", gx + gw - 6, dbToY(12, kBottomDb, kTopDb, gy, gh) + 7, TextAlign::Right);
+        g.label("0 DB", gx + gw - 6, zero - 7, TextAlign::Right);
+        g.label("-36", gx + gw - 6, dbToY(-36, kBottomDb, kTopDb, gy, gh) - 7, TextAlign::Right);
     }
 
     // The history runs across, the newest row at the right; frequency up.
@@ -1460,8 +1364,7 @@ struct Pollia : Effect {
     // the row before, fading with age.
     void drawTrails(Canvas& g, int side, int colour, double width) {
         const int now = headShown.get();
-        g.strokeStyle(colour);
-        g.lineWidth(width);
+        g.setStroke(colour, width);
         g.lineCap(LineCap::Round);
         g.lineJoin(LineJoin::Round);
         for (int band = 0; band < 4; ++band) {
@@ -1525,11 +1428,10 @@ struct Pollia : Effect {
         const bool still = motion.index() == 0 && range.value() < 0.01;
         const double hz = max(hzShown.get(), 0.01);
         shownRows = still ? kRows : clamp(roundToInt(36.0 / hz), 24, kRows);
-        well(g, gx, wy, gw, wh);
+        g.shadedWell(gx, wy, gw, wh, kGraphTop, kGraphBottom);
         g.save();
         g.clip(gx, wy, gw, wh);
-        g.strokeStyle(kGrid);
-        g.lineWidth(1);
+        g.setStroke(kGrid, 1);
         g.beginPath();
         for (int d = 0; d < 3; ++d) {
             // 100 Hz, 1 kHz, 10 kHz.
@@ -1547,21 +1449,20 @@ struct Pollia : Effect {
         if (stereo.value() > 0.5) drawTrails(g, 1, kRight, 1.6);
         drawTrails(g, 0, kLeft, 2.0);
         g.restore();
-        label(g, "NOW", gx + gw - 6, wy + 10, TextAlign::Right);
-        label(g, format("%.1f S AGO", shownRows / 24.0), gx + 6, wy + wh - 9, TextAlign::Left);
+        g.label("NOW", gx + gw - 6, wy + 10, TextAlign::Right);
+        g.label(format("%.1f S AGO", shownRows / 24.0), gx + 6, wy + wh - 9, TextAlign::Left);
         g.fillStyle(Theme::textFaint);
         g.monoFont(8.5);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         g.fillText("100", gx + 6, fracY(log2(5.0) / log2(1000.0)) - 7);
         g.fillText("1k", gx + 6, fracY(log2(50.0) / log2(1000.0)) - 7);
         g.fillText("10k", gx + 6, fracY(log2(500.0) / log2(1000.0)) - 7);
     }
 
     void drawNotches(Canvas& g) {
-        panel(g, 16, 64, 684, 364);
-        heading(g, "Notches", 32, 82);
-        aside(g, "now, and where they went", gx + gw, 82, TextAlign::Right);
+        g.shadedPanel(16, 64, 684, 364, kGroundBottom);
+        g.heading("Notches", 32, 82, 14);
+        g.aside("now, and where they went", gx + gw, 82, TextAlign::Right, 10.5);
         drawGraph(g);
         drawHistory(g);
     }
@@ -1570,7 +1471,7 @@ struct Pollia : Effect {
 
     void drawWave(Canvas& g) {
         const double x = mx + 16, y = 134, w = mw - 32, h = 62;
-        well(g, x, y, w, h);
+        g.shadedWell(x, y, w, h, kGraphTop, kGraphBottom);
         g.save();
         g.clip(x, y, w, h);
         const int mode = motion.index();
@@ -1602,8 +1503,7 @@ struct Pollia : Effect {
             if (cell) simulateCell(sh);
             g.lineJoin(LineJoin::Round);
             for (int pass = 0; pass < (cell ? 2 : 1); ++pass) {
-                g.strokeStyle(pass == 0 ? kLeft : kLamp);
-                g.lineWidth(pass == 0 && cell ? 1.2 : 2);
+                g.setStroke(pass == 0 ? kLeft : kLamp, pass == 0 && cell ? 1.2 : 2);
                 g.globalAlpha(pass == 0 && cell ? 0.45 : 1.0);
                 g.beginPath();
                 for (int i = 0; i <= 120; ++i) {
@@ -1621,10 +1521,9 @@ struct Pollia : Effect {
             const int at = clamp(roundToInt(ph * 60.0), 0, 120);
             const double v = cell ? cellWave[at] : lfoShape(sh, ph, 0);
             g.fillStyle(kLinen);
-            g.beginPath();
-            g.circle(x + 8 + (w - 16) * ph * 0.5, y + h * 0.5 - v * (h * 0.5 - 8), 3.5);
-            g.fill();
-            if (cell) aside(g, "where the cell takes it", x + w - 8, y + h - 9, TextAlign::Right);
+            g.fillCircle(x + 8 + (w - 16) * ph * 0.5, y + h * 0.5 - v * (h * 0.5 - 8), 3.5);
+            if (cell)
+                g.aside("where the cell takes it", x + w - 8, y + h - 9, TextAlign::Right, 10.5);
         }
         g.restore();
     }
@@ -1649,15 +1548,15 @@ struct Pollia : Effect {
     }
 
     void drawMotion(Canvas& g) {
-        panel(g, mx, 64, mw, 364);
-        heading(g, "Motion", mx + 16, 82);
+        g.shadedPanel(mx, 64, mw, 364, kGroundBottom);
+        g.heading("Motion", mx + 16, 82, 14);
         const int mode = motion.index();
         const bool synced = sync.index() > 0;
         if (mode == 0)
-            aside(g, synced ? "a sweep in time" : "a sweep, free", mx + mw - 16, 82,
-                  TextAlign::Right);
+            g.aside(synced ? "a sweep in time" : "a sweep, free", mx + mw - 16, 82,
+                    TextAlign::Right, 10.5);
         else
-            aside(g, "a barber pole", mx + mw - 16, 82, TextAlign::Right);
+            g.aside("a barber pole", mx + mw - 16, 82, TextAlign::Right, 10.5);
         pill(g, mx + 16, 100, 88, 24, "SWEEP", mode == 0, kLeft, hovered(mx + 16, 100, 88, 24));
         pill(g, mx + 112, 100, 88, 24, "RISE", mode == 1, kSheenBlue,
              hovered(mx + 112, 100, 88, 24));
@@ -1680,13 +1579,10 @@ struct Pollia : Effect {
             const double cx = mx + 108 + col * 48, cy = 220 + row * 24;
             const bool on = sync.index() == k;
             g.fillStyle(on ? kLeft : (hovered(cx, cy, 44, 20) ? 0x3A2F27 : Theme::raised));
-            g.beginPath();
-            g.roundRect(cx, cy, 44, 20, 5);
-            g.fill();
+            g.fillRoundRect(cx, cy, 44, 20, 5);
             g.fillStyle(on ? kInk : Theme::textMuted);
             g.boldFont(8.5);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             fillSync(g, k, cx + 22, cy + 10.5);
         }
         g.globalAlpha(mode == 0 ? 1.0 : 0.35);
@@ -1694,13 +1590,10 @@ struct Pollia : Effect {
             const double cx = mx + 16 + k * 47.5;
             const bool on = shape.index() == k;
             g.fillStyle(on ? kLeft : (hovered(cx, 322, 44, 20) ? 0x3A2F27 : Theme::raised));
-            g.beginPath();
-            g.roundRect(cx, 322, 44, 20, 10);
-            g.fill();
+            g.fillRoundRect(cx, 322, 44, 20, 10);
             g.fillStyle(on ? kInk : Theme::textMuted);
             g.boldFont(8.5);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             fillShape(g, k, cx + 22, 332.5);
         }
         g.globalAlpha(1.0);
@@ -1718,9 +1611,7 @@ struct Pollia : Effect {
         const double glow = cell ? cellShown.get() : 0.0;
         g.radialGradient(mx + 172, 399, 1, 9, blend(Theme::raised, 0xFFE7B0, glow),
                          blend(Theme::raised, kLamp, glow * 0.7));
-        g.beginPath();
-        g.circle(mx + 172, 399, 6);
-        g.fill();
+        g.fillCircle(mx + 172, 399, 6);
     }
 
     // --- stages, envelope, output -------------------------------------------------------------
@@ -1747,34 +1638,30 @@ struct Pollia : Effect {
     }
 
     void drawStages(Canvas& g) {
-        panel(g, 16, py, 404, ph);
-        heading(g, "Stages", 32, py + 20);
+        g.shadedPanel(16, py, 404, ph, kGroundBottom);
+        g.heading("Stages", 32, py + 20, 14);
         const int n = stages.index();
         if (n == 1)
-            aside(g, "one stage: a tilt, no notch", 404, py + 20, TextAlign::Right);
+            g.aside("one stage: a tilt, no notch", 404, py + 20, TextAlign::Right, 10.5);
         else if (n < 4)
-            aside(g, "one notch", 404, py + 20, TextAlign::Right);
+            g.aside("one notch", 404, py + 20, TextAlign::Right, 10.5);
         else
-            aside(g, format("%.0f notches", idiv(n, 2) * 1.0), 404, py + 20, TextAlign::Right);
+            g.aside(format("%.0f notches", idiv(n, 2) * 1.0), 404, py + 20, TextAlign::Right, 10.5);
         for (int k = 0; k < 8; ++k) {
             const double cx = 32 + k * 47;
             const bool on = n == stagePick(k);
             g.fillStyle(on ? kSheenBlue
                            : (hovered(cx, py + 38, 43, 22) ? 0x3A2F27 : Theme::raised));
-            g.beginPath();
-            g.roundRect(cx, py + 38, 43, 22, 11);
-            g.fill();
+            g.fillRoundRect(cx, py + 38, 43, 22, 11);
             g.fillStyle(on ? kInk : Theme::textMuted);
             g.boldFont(9.5);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             g.fillText(format("%.0f", stagePick(k) * 1.0), cx + 21.5, py + 49.5);
         }
         // The stages' corners at the middle of the sweep.
         g.fillStyle(Theme::textMuted);
         g.monoFont(10);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         const double c = centre.value(), sp = spread.value();
         if (n > 1 && sp > 0.01) {
             fillHz(g, c * exp2(-0.5 * sp), 0, -100);
@@ -1799,17 +1686,17 @@ struct Pollia : Effect {
         fillOctaves(g, range.value(), knobX(1), knobY(1) + 40, false);
         fillOctaves(g, spread.value(), knobX(2), knobY(2) + 40, false);
         g.fillText(format("%+.0f%%", feedback.value() * 100.0), knobX(3), knobY(3) + 46);
-        aside(g, motion.index() == 0 ? "the sweep's reach" : "still while the phase turns",
-              knobX(1), knobY(1) + 56, TextAlign::Center);
+        g.aside(motion.index() == 0 ? "the sweep's reach" : "still while the phase turns", knobX(1),
+                knobY(1) + 56, TextAlign::Center, 10.5);
     }
 
     void drawEnvelope(Canvas& g) {
         const double x = 432, w = 280;
-        panel(g, x, py, w, ph);
-        heading(g, "Envelope", x + 16, py + 20);
-        aside(g, "the playing moves the stages", x + w - 16, py + 20, TextAlign::Right);
+        g.shadedPanel(x, py, w, ph, kGroundBottom);
+        g.heading("Envelope", x + 16, py + 20, 14);
+        g.aside("the playing moves the stages", x + w - 16, py + 20, TextAlign::Right, 10.5);
         const double sx = x + 16, sy = py + 38, sw = w - 32, sh = 62;
-        well(g, sx, sy, sw, sh);
+        g.shadedWell(sx, sy, sw, sh, kGraphTop, kGraphBottom);
         const int now = headShown.get();
         g.save();
         g.clip(sx, sy, sw, sh);
@@ -1844,9 +1731,9 @@ struct Pollia : Effect {
 
     void drawOutput(Canvas& g) {
         const double x = 724, w = 300;
-        panel(g, x, py, w, ph);
-        heading(g, "Output", x + 16, py + 20);
-        aside(g, "50% is the deepest notch", x + w - 16, py + 20, TextAlign::Right);
+        g.shadedPanel(x, py, w, ph, kGroundBottom);
+        g.heading("Output", x + 16, py + 20, 14);
+        g.aside("50% is the deepest notch", x + w - 16, py + 20, TextAlign::Right, 10.5);
         dial(g, knobX(10), knobY(10), knobR(10), keepBelow.normalized(), kLinen, false,
              hotKnob == 10, "KEEP BELOW");
         dial(g, knobX(11), knobY(11), knobR(11), mix.normalized(), kLeft, false, hotKnob == 11,
@@ -1861,11 +1748,10 @@ struct Pollia : Effect {
         g.fillText(format("%.0f%%", mix.value() * 100.0), knobX(11), knobY(11) + 44);
         fillDb(g, output.value(), knobX(12), knobY(12) + 44);
         // Where the notches are now.
-        label(g, "NOTCHES NOW", x + 16, py + 196, TextAlign::Left);
+        g.label("NOTCHES NOW", x + 16, py + 196, TextAlign::Left);
         g.fillStyle(Theme::text);
         g.monoFont(10.5);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         if (notchesNow == 0) {
             g.fillStyle(Theme::textFaint);
             g.fillText(mix.value() > 0.97 ? "none: the wet alone" : "none deeper than 8 dB", x + 16,

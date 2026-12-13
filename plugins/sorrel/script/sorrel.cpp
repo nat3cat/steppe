@@ -832,72 +832,10 @@ struct Sorrel : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void panel(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, Theme::surface, kGroundBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 10);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-        g.strokeStyle(Theme::lineLit);
-        g.globalAlpha(0.5);
-        g.beginPath();
-        g.moveTo(x + 10, y + 0.5);
-        g.lineTo(x + w - 10, y + 0.5);
-        g.stroke();
-        g.globalAlpha(1.0);
-    }
-
-    void well(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, kGraphTop, kGraphBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 6);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-    }
-
-    void heading(Canvas& g, const char* text, double x, double y) {
-        g.fillStyle(Theme::text);
-        g.serifFont(14);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void aside(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.serifItalicFont(10.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void label(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
     void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
               int colour, bool hot) {
-        g.fillStyle(lit ? colour : (hot ? 0x3A2F27 : Theme::raised));
-        g.beginPath();
-        g.roundRect(x, y, w, h, h * 0.5);
-        g.fill();
-        if (!lit) {
-            g.strokeStyle(Theme::line);
-            g.lineWidth(1);
-            g.stroke();
-        }
-        g.fillStyle(lit ? kInk : Theme::textMuted);
-        g.boldFont(9.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
+                     lit ? kInk : Theme::textMuted, 9.5);
         g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
     }
 
@@ -910,41 +848,28 @@ struct Sorrel : Effect {
               const char* name) {
         const double start = 0.75 * pi, sweep = 1.5 * pi;
         g.lineCap(LineCap::Round);
-        g.strokeStyle(kInk);
-        g.lineWidth(5);
-        g.beginPath();
-        g.arc(x, y, r, start, start + sweep);
-        g.stroke();
+        g.setStroke(kInk, 5);
+        g.strokeArc(x, y, r, start, start + sweep);
         const double at = start + sweep * clamp(norm, 0.0, 1.0);
-        g.strokeStyle(colour);
-        g.lineWidth(3.5);
+        g.setStroke(colour, 3.5);
         if (at - start > 0.001) {
-            g.beginPath();
-            g.arc(x, y, r, start, at);
-            g.stroke();
+            g.strokeArc(x, y, r, start, at);
         }
         g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
-        g.beginPath();
-        g.circle(x, y, r - 7);
-        g.fill();
-        g.strokeStyle(Theme::text);
-        g.lineWidth(2);
-        g.beginPath();
-        g.moveTo(x + cos(at) * (r - 16), y + sin(at) * (r - 16));
-        g.lineTo(x + cos(at) * (r - 9), y + sin(at) * (r - 9));
-        g.stroke();
+        g.fillCircle(x, y, r - 7);
+        g.setStroke(Theme::text, 2);
+        g.strokeLine(x + cos(at) * (r - 16), y + sin(at) * (r - 16), x + cos(at) * (r - 9),
+                     y + sin(at) * (r - 9));
         g.fillStyle(Theme::textFaint);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(name, x, y - r - 12);
     }
 
     void valueStyle(Canvas& g) {
         g.fillStyle(Theme::text);
         g.monoFont(10.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
     }
 
     void fillTime(Canvas& g, double ms, double x, double y) {
@@ -1012,15 +937,11 @@ struct Sorrel : Effect {
         leaflet(g, x, y, pi / 6.0 + droop, reach, width);
         leaflet(g, x, y, 5.0 * pi / 6.0 - droop, reach, width);
         g.globalAlpha(1.0);
-        g.strokeStyle(0x5D7440);
-        g.lineWidth(0.8);
+        g.setStroke(0x5D7440, 0.8);
         for (int k = 0; k < 3; ++k) {
             const double a =
                 k == 0 ? -0.5 * pi : (k == 1 ? pi / 6.0 + droop : 5.0 * pi / 6.0 - droop);
-            g.beginPath();
-            g.moveTo(x, y);
-            g.lineTo(x + cos(a) * reach * 0.78, y + sin(a) * reach * 0.78);
-            g.stroke();
+            g.strokeLine(x, y, x + cos(a) * reach * 0.78, y + sin(a) * reach * 0.78);
         }
     }
 
@@ -1028,30 +949,15 @@ struct Sorrel : Effect {
 
     void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
                    const char* name) {
-        label(g, name, x - 8, y + 4, TextAlign::Right);
-        for (int c = 0; c < 2; ++c) {
-            const double db = c == 0 ? left : right;
-            const double my0 = y + c * 6;
-            g.fillStyle(kInk);
-            g.beginPath();
-            g.roundRect(x, my0, w, 4, 2);
-            g.fill();
-            const double t = clamp((db + 60.0) / 60.0, 0.0, 1.0);
-            if (t > 0.0) {
-                g.linearGradient(x, 0, x + w, 0, kMeterLow, db > -0.1 ? Theme::alert : kMeterHigh);
-                g.beginPath();
-                g.roundRect(x, my0, w * t, 4, 2);
-                g.fill();
-            }
-        }
+        g.label(name, x - 8, y + 4, TextAlign::Right);
+        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
     }
 
     void drawHeader(Canvas& g) {
         drawMark(g, 30, 22, openness.get());
         g.fillStyle(Theme::text);
         g.serifFont(23);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         g.fillText("Sorrel", 52, 37);
         const double nameWidth = g.measureText("Sorrel");
         g.fillStyle(Theme::textMuted);
@@ -1107,12 +1013,8 @@ struct Sorrel : Effect {
     void grid(Canvas& g, double x, double w) {
         for (int k = 0; k <= 7; ++k) {
             const double y = levelY(-12.0 * k);
-            g.strokeStyle(k == 0 ? 0x4C3F34 : (imod(k, 2) == 0 ? kGridLit : kGrid));
-            g.lineWidth(1);
-            g.beginPath();
-            g.moveTo(x, y + 0.5);
-            g.lineTo(x + w, y + 0.5);
-            g.stroke();
+            g.setStroke(k == 0 ? 0x4C3F34 : (imod(k, 2) == 0 ? kGridLit : kGrid), 1);
+            g.strokeLine(x, y + 0.5, x + w, y + 0.5);
         }
     }
 
@@ -1136,23 +1038,17 @@ struct Sorrel : Effect {
         g.strokeStyle(kLeaf);
         g.globalAlpha(1.0);
         g.lineWidth(hotOpen ? 2.2 : 1.5);
-        g.beginPath();
-        g.moveTo(x, ty + 0.5);
-        g.lineTo(x + w, ty + 0.5);
-        g.stroke();
+        g.strokeLine(x, ty + 0.5, x + w, ty + 0.5);
     }
 
     void tag(Canvas& g, const char* name, double db, double x, double y, int colour, bool hot) {
         g.fillStyle(kInk);
         g.globalAlpha(0.85);
-        g.beginPath();
-        g.roundRect(x - 92, y - 8, 92, 16, 8);
-        g.fill();
+        g.fillRoundRect(x - 92, y - 8, 92, 16, 8);
         g.globalAlpha(hot ? 1.0 : 0.85);
         g.fillStyle(colour);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         g.fillText(name, x - 84, y + 0.5);
         g.monoFont(9.5);
         g.textAlign(TextAlign::Right);
@@ -1164,12 +1060,12 @@ struct Sorrel : Effect {
     }
 
     void drawMain(Canvas& g) {
-        panel(g, mx, my, mw, mh);
-        heading(g, "The gate", mx + 16, my + 20);
-        aside(g, "four seconds: what came in, what goes out, and what it took", gx + gw, my + 20,
-              TextAlign::Right);
-        well(g, gx, gy, gw, gh);
-        well(g, gx, ly, gw, lh);
+        g.shadedPanel(mx, my, mw, mh, kGroundBottom);
+        g.heading("The gate", mx + 16, my + 20, 14);
+        g.aside("four seconds: what came in, what goes out, and what it took", gx + gw, my + 20,
+                TextAlign::Right, 10.5);
+        g.shadedWell(gx, gy, gw, gh, kGraphTop, kGraphBottom);
+        g.shadedWell(gx, ly, gw, lh, kGraphTop, kGraphBottom);
         const bool exp = mode.index() == 1;
         const double ty = levelY(threshold), cy = levelY(closeLevel());
         const bool inPlot = hovered(gx, gy, gw, gh) || hovered(bx, gy, bw, gh);
@@ -1205,8 +1101,7 @@ struct Sorrel : Effect {
             g.globalAlpha(1.0);
             g.beginPath();
             historyPath(g, hOut, head, count, step, false);
-            g.strokeStyle(kCurve);
-            g.lineWidth(1.2);
+            g.setStroke(kCurve, 1.2);
             g.stroke();
             if (keyShaped()) {
                 g.beginPath();
@@ -1226,8 +1121,7 @@ struct Sorrel : Effect {
             tag(g, "CLOSE", closeLevel(), gx + gw - 8, min(cy + 11, gy + gh - 10), kLeaf, hotClose);
         // The scale, between the plot and the histogram.
         g.monoFont(8.5);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         g.fillStyle(Theme::textFaint);
         for (int k = 0; k <= 7; ++k) {
             const double db = -12.0 * k;
@@ -1241,22 +1135,22 @@ struct Sorrel : Effect {
         g.globalAlpha(0.6);
         g.fillRect(gx + 2, lgY - 0.5, 12, 1);
         g.globalAlpha(1.0);
-        label(g, "IN", gx + 19, lgY, TextAlign::Left);
+        g.label("IN", gx + 19, lgY, TextAlign::Left);
         g.fillStyle(kCurve);
         g.fillRect(gx + 42, lgY - 1, 12, 2);
-        label(g, "OUT", gx + 59, lgY, TextAlign::Left);
+        g.label("OUT", gx + 59, lgY, TextAlign::Left);
         g.fillStyle(kPetal);
         g.globalAlpha(0.6);
         g.fillRect(gx + 88, lgY - 3, 10, 6);
         g.globalAlpha(1.0);
-        label(g, "TAKEN", gx + 103, lgY, TextAlign::Left);
+        g.label("TAKEN", gx + 103, lgY, TextAlign::Left);
         if (keyShaped()) {
             g.fillStyle(Theme::accent2);
             g.fillRect(gx + 146, lgY - 0.5, 12, 1);
-            label(g, "KEY", gx + 163, lgY, TextAlign::Left);
+            g.label("KEY", gx + 163, lgY, TextAlign::Left);
         }
-        aside(g, "drag a line, or click a level for the threshold; drag the gain for the range",
-              gx + gw, lgY, TextAlign::Right);
+        g.aside("drag a line, or click a level for the threshold; drag the gain for the range",
+                gx + gw, lgY, TextAlign::Right, 10.5);
     }
 
     // The gain lane: open at the top, the range at the bottom.
@@ -1284,7 +1178,7 @@ struct Sorrel : Effect {
         dashed(g, gx, gx + gw, laneY(range) + 0.5, 5, 4);
         g.globalAlpha(1.0);
         g.restore();
-        label(g, "GAIN", gx + 8, ly + 11, TextAlign::Left);
+        g.label("GAIN", gx + 8, ly + 11, TextAlign::Left);
         tag(g, "RANGE", range, gx + gw - 8, laneY(range) > ly + lh * 0.5 ? ly + 13 : ly + lh - 13,
             kPetal, hot);
         g.monoFont(8.5);
@@ -1295,9 +1189,9 @@ struct Sorrel : Effect {
     }
 
     void drawHistogram(Canvas& g, bool hotOpen, bool hotClose) {
-        heading(g, "Levels", bx, my + 20);
-        aside(g, "the key, ten seconds", bx + bw, my + 20, TextAlign::Right);
-        well(g, bx, gy, bw, gh);
+        g.heading("Levels", bx, my + 20, 14);
+        g.aside("the key, ten seconds", bx + bw, my + 20, TextAlign::Right, 10.5);
+        g.shadedWell(bx, gy, bw, gh, kGraphTop, kGraphBottom);
         const bool exp = mode.index() == 1;
         const double ty = levelY(threshold), cy = exp ? ty : levelY(closeLevel());
         g.save();
@@ -1356,16 +1250,16 @@ struct Sorrel : Effect {
             g.fill();
         }
         g.restore();
-        if (!any) aside(g, "nothing heard yet", bx + bw * 0.5, gy + gh * 0.5, TextAlign::Center);
+        if (!any)
+            g.aside("nothing heard yet", bx + bw * 0.5, gy + gh * 0.5, TextAlign::Center, 10.5);
         // The readouts, under the histogram.
         const double fl = floorShown.get(), ld = loudShown.get();
-        label(g, "FLOOR", bx, ly + 8, TextAlign::Left);
-        label(g, "LOUD", bx + 100, ly + 8, TextAlign::Left);
-        label(g, "SUGGESTS", bx, ly + 38, TextAlign::Left);
+        g.label("FLOOR", bx, ly + 8, TextAlign::Left);
+        g.label("LOUD", bx + 100, ly + 8, TextAlign::Left);
+        g.label("SUGGESTS", bx, ly + 38, TextAlign::Left);
         g.fillStyle(Theme::text);
         g.monoFont(10);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         if (fl > -95.0) {
             g.fillText(format("%.0f dB", fl), bx + 34, ly + 8.5);
             g.fillText(format("%.0f dB", ld), bx + 128, ly + 8.5);
@@ -1402,8 +1296,8 @@ struct Sorrel : Effect {
     static constexpr double kKnobR = 26;
 
     void drawGate(Canvas& g) {
-        panel(g, ax, py, aw, ph);
-        heading(g, "Gate", ax + 16, py + 20);
+        g.shadedPanel(ax, py, aw, ph, kGroundBottom);
+        g.heading("Gate", ax + 16, py + 20, 14);
         const bool exp = mode.index() == 1;
         for (int m = 0; m < 2; ++m) {
             const double x = ax + aw - 160 + m * 76;
@@ -1437,20 +1331,21 @@ struct Sorrel : Effect {
         // What the settings mean, in words.
         const double wx = cx + cw + 16;
         if (exp) {
-            aside(g, format("under %.0f dBFS,", threshold.value()), wx, py + 78, TextAlign::Left);
-            aside(g, format("each dB becomes %.1f", ratioSet.value()), wx, py + 96,
-                  TextAlign::Left);
+            g.aside(format("under %.0f dBFS,", threshold.value()), wx, py + 78, TextAlign::Left,
+                    10.5);
+            g.aside(format("each dB becomes %.1f", ratioSet.value()), wx, py + 96, TextAlign::Left,
+                    10.5);
         } else {
-            aside(g, format("opens above %.0f dBFS,", threshold.value()), wx, py + 78,
-                  TextAlign::Left);
-            aside(g, format("closes under %.0f after %.0f ms", closeLevel(), hold.value()), wx,
-                  py + 96, TextAlign::Left);
+            g.aside(format("opens above %.0f dBFS,", threshold.value()), wx, py + 78,
+                    TextAlign::Left, 10.5);
+            g.aside(format("closes under %.0f after %.0f ms", closeLevel(), hold.value()), wx,
+                    py + 96, TextAlign::Left, 10.5);
         }
         if (range <= -79.95)
-            aside(g, "and is silent closed", wx, py + 114, TextAlign::Left);
+            g.aside("and is silent closed", wx, py + 114, TextAlign::Left, 10.5);
         else
-            aside(g, format("and turns down %.0f dB closed", -range.value()), wx, py + 114,
-                  TextAlign::Left);
+            g.aside(format("and turns down %.0f dB closed", -range.value()), wx, py + 114,
+                    TextAlign::Left, 10.5);
     }
 
     // The transfer plot: level out for level in. The gate's two branches,
@@ -1464,30 +1359,23 @@ struct Sorrel : Effect {
     double curveY(double db) const { return cy + ch * clamp(-db / 100.0, 0.0, 1.0); }
 
     void drawTransfer(Canvas& g) {
-        well(g, cx, cy, cw, ch);
+        g.shadedWell(cx, cy, cw, ch, kGraphTop, kGraphBottom);
         const bool exp = mode.index() == 1;
         const double closed = range <= -79.95 ? -200.0 : range.value();
         const double t = threshold, c = closeLevel();
         g.save();
         g.clip(cx, cy, cw, ch);
-        g.strokeStyle(kGrid);
-        g.lineWidth(1);
+        g.setStroke(kGrid, 1);
         for (int k = 1; k < 4; ++k) {
             g.beginPath();
             g.moveTo(curveX(-20.0 * k) + 0.5, cy);
             g.lineTo(curveX(-20.0 * k) + 0.5, cy + ch);
         }
         for (int k = 1; k < 5; ++k) {
-            g.beginPath();
-            g.moveTo(cx, curveY(-20.0 * k) + 0.5);
-            g.lineTo(cx + cw, curveY(-20.0 * k) + 0.5);
-            g.stroke();
+            g.strokeLine(cx, curveY(-20.0 * k) + 0.5, cx + cw, curveY(-20.0 * k) + 0.5);
         }
         g.strokeStyle(kGridLit);
-        g.beginPath();
-        g.moveTo(curveX(-80.0), curveY(-80.0));
-        g.lineTo(curveX(0.0), curveY(0.0));
-        g.stroke();
+        g.strokeLine(curveX(-80.0), curveY(-80.0), curveX(0.0), curveY(0.0));
         g.lineJoin(LineJoin::Round);
         g.lineWidth(1.6);
         if (exp) {
@@ -1505,28 +1393,16 @@ struct Sorrel : Effect {
         } else {
             // Closed: the input turned down, up to the threshold, then the jump.
             g.strokeStyle(kPetal);
-            g.beginPath();
-            g.moveTo(curveX(-80.0), curveY(-80.0 + closed));
-            g.lineTo(curveX(t), curveY(t + closed));
-            g.stroke();
+            g.strokeLine(curveX(-80.0), curveY(-80.0 + closed), curveX(t), curveY(t + closed));
             // Open: from the close level up, and the fall back at it.
             g.strokeStyle(kLeaf);
-            g.beginPath();
-            g.moveTo(curveX(c), curveY(c));
-            g.lineTo(curveX(0.0), curveY(0.0));
-            g.stroke();
+            g.strokeLine(curveX(c), curveY(c), curveX(0.0), curveY(0.0));
             g.lineWidth(1);
             g.globalAlpha(0.7);
             g.strokeStyle(kLeaf);
-            g.beginPath();
-            g.moveTo(curveX(t) + 0.5, curveY(t + closed));
-            g.lineTo(curveX(t) + 0.5, curveY(t) + 4);
-            g.stroke();
+            g.strokeLine(curveX(t) + 0.5, curveY(t + closed), curveX(t) + 0.5, curveY(t) + 4);
             g.strokeStyle(kPetal);
-            g.beginPath();
-            g.moveTo(curveX(c) + 0.5, curveY(c));
-            g.lineTo(curveX(c) + 0.5, curveY(c + closed) - 4);
-            g.stroke();
+            g.strokeLine(curveX(c) + 0.5, curveY(c), curveX(c) + 0.5, curveY(c + closed) - 4);
             g.globalAlpha(1.0);
             arrowHead(g, curveX(t) + 0.5, curveY(t) + 2, -1.0, kLeaf);
             arrowHead(g, curveX(c) + 0.5, curveY(c + closed) - 2, 1.0, kPetal);
@@ -1535,13 +1411,11 @@ struct Sorrel : Effect {
         const double lv = keyNow.get();
         if (lv > -80.0) {
             g.fillStyle(Theme::accent);
-            g.beginPath();
-            g.circle(curveX(lv), curveY(lv + gainShown.get()), 3.2);
-            g.fill();
+            g.fillCircle(curveX(lv), curveY(lv + gainShown.get()), 3.2);
         }
         g.restore();
-        label(g, "IN", cx + cw - 4, cy + ch - 8, TextAlign::Right);
-        label(g, "OUT", cx + 5, cy + 9, TextAlign::Left);
+        g.label("IN", cx + cw - 4, cy + ch - 8, TextAlign::Right);
+        g.label("OUT", cx + 5, cy + 9, TextAlign::Left);
     }
 
     void arrowHead(Canvas& g, double x, double y, double dir, int colour) {
@@ -1570,7 +1444,7 @@ struct Sorrel : Effect {
     // One event, sketched: the opening landing on the onset, the sound, the
     // hold, then the fade (and with Follow the span it may take).
     void drawSketch(Canvas& g) {
-        well(g, sx, sy, sw, sh);
+        g.shadedWell(sx, sy, sw, sh, kGraphTop, kGraphBottom);
         const bool exp = mode.index() == 1;
         const double closed = range <= -79.95 ? kSilence : range.value();
         const double la = lookMs(), at = attack;
@@ -1590,8 +1464,7 @@ struct Sorrel : Effect {
         g.save();
         g.clip(sx, sy, sw, sh);
         // The onset, and the lookahead before it.
-        g.strokeStyle(Theme::textFaint);
-        g.lineWidth(1);
+        g.setStroke(Theme::textFaint, 1);
         g.globalAlpha(0.6);
         g.beginPath();
         for (double y = sy + 6; y < sy + sh - 4; y += 6) {
@@ -1620,8 +1493,7 @@ struct Sorrel : Effect {
             g.closePath();
             g.fill();
             g.globalAlpha(0.6);
-            g.strokeStyle(kLeaf);
-            g.lineWidth(1);
+            g.setStroke(kLeaf, 1);
             g.beginPath();
             g.moveTo(holdEnd, top);
             g.lineTo(holdEnd + slow, bottom);
@@ -1645,31 +1517,29 @@ struct Sorrel : Effect {
         g.quadraticCurveTo(holdEnd + 3, top, holdEnd + 5, sketchY(closed * 5 / fadeW, closed));
         g.lineTo(holdEnd + fadeW, bottom);
         g.lineTo(right + 10, bottom);
-        g.strokeStyle(kCurve);
-        g.lineWidth(1.6);
+        g.setStroke(kCurve, 1.6);
         g.lineJoin(LineJoin::Round);
         g.stroke();
         g.restore();
         // The hold, marked under the open stretch.
-        g.strokeStyle(Theme::textFaint);
-        g.lineWidth(1);
+        g.setStroke(Theme::textFaint, 1);
         g.beginPath();
         g.moveTo(soundEnd, top - 6);
         g.lineTo(soundEnd, top - 3);
         g.lineTo(holdEnd, top - 3);
         g.lineTo(holdEnd, top - 6);
         g.stroke();
-        label(g, "HOLD", holdEnd + 4, top - 4, TextAlign::Left);
-        label(g, "ONSET", onset - 4, sy + 9, TextAlign::Right);
+        g.label("HOLD", holdEnd + 4, top - 4, TextAlign::Left);
+        g.label("ONSET", onset - 4, sy + 9, TextAlign::Right);
         if (follow.on() && !exp)
-            label(g, "FOLLOW", holdEnd + 12 + 96 * sqrt(min(fadeMs * 4.0, 3000.0) / 3000.0) + 6,
-                  bottom - 8, TextAlign::Left);
+            g.label("FOLLOW", holdEnd + 12 + 96 * sqrt(min(fadeMs * 4.0, 3000.0) / 3000.0) + 6,
+                    bottom - 8, TextAlign::Left);
     }
 
     void drawTiming(Canvas& g) {
-        panel(g, tx, py, tw, ph);
-        heading(g, "Timing", tx + 16, py + 20);
-        aside(g, "one sound, sketched", tx + tw - 16, py + 20, TextAlign::Right);
+        g.shadedPanel(tx, py, tw, ph, kGroundBottom);
+        g.heading("Timing", tx + 16, py + 20, 14);
+        g.aside("one sound, sketched", tx + tw - 16, py + 20, TextAlign::Right, 10.5);
         drawSketch(g);
         const bool exp = mode.index() == 1;
         dial(g, knobX(4), knobY(4), kKnobR, attack.normalized(), Theme::accent2, hotKnob == 4,
@@ -1687,7 +1557,7 @@ struct Sorrel : Effect {
         pill(g, fx, knobY(6) - 11, 56, 22, "FOLLOW", follow.on(), kLeaf,
              hovered(fx, knobY(6) - 11, 56, 22));
         g.globalAlpha(1.0);
-        label(g, "LOOKAHEAD", tx + 16, py + ph - 24, TextAlign::Left);
+        g.label("LOOKAHEAD", tx + 16, py + ph - 24, TextAlign::Left);
         for (int k = 0; k < 4; ++k) {
             const double x = tx + 92 + k * 58;
             const char* name = k == 0 ? "OFF" : (k == 1 ? "1 ms" : (k == 2 ? "2 ms" : "5 ms"));
@@ -1699,8 +1569,8 @@ struct Sorrel : Effect {
     // --- the key panel -----------------------------------------------------------------------
 
     void drawKey(Canvas& g) {
-        panel(g, kx, py, kw, ph);
-        heading(g, "Key", kx + 16, py + 20);
+        g.shadedPanel(kx, py, kw, ph, kGroundBottom);
+        g.heading("Key", kx + 16, py + 20, 14);
         const bool ext = key.index() == 1;
         for (int k = 0; k < 2; ++k) {
             const double x = kx + 16 + k * 102;
@@ -1721,7 +1591,7 @@ struct Sorrel : Effect {
             g.fillText("off", knobX(8), knobY(8) + 42);
         else
             fillHz(g, keyLpf, knobX(8), knobY(8) + 42);
-        label(g, "LISTEN", kx + 16, py + 196, TextAlign::Left);
+        g.label("LISTEN", kx + 16, py + 196, TextAlign::Left);
         for (int k = 0; k < 3; ++k) {
             const double x = kx + 16 + k * 68;
             const char* name = k == 0 ? "OFF" : (k == 1 ? "KEY" : "DELTA");
@@ -1733,7 +1603,7 @@ struct Sorrel : Effect {
                            : ext && !keyLive.get() ? "external, but nothing is routed to it"
                                                    : (ext ? "listening to the sidechain"
                                                           : "listening to its own input");
-        aside(g, says, kx + 16, py + ph - 18, TextAlign::Left);
+        g.aside(says, kx + 16, py + ph - 18, TextAlign::Left, 10.5);
     }
 
     void draw(Canvas& g) {

@@ -1479,25 +1479,17 @@ struct Alder : Instrument {
     void screw(Canvas& g, double x, double y, double r, int seed) {
         g.fillStyle(0x000000);
         g.globalAlpha(0.25);
-        g.beginPath();
-        g.circle(x + 0.5, y + 0.8, r + 0.6);
-        g.fill();
+        g.fillCircle(x + 0.5, y + 0.8, r + 0.6);
         g.globalAlpha(1.0);
         g.radialGradient(x - r * 0.35, y - r * 0.4, 0.2, r * 1.4, 0xfbfcfd, 0x7d838b);
-        g.beginPath();
-        g.circle(x, y, r);
-        g.fill();
-        g.strokeStyle(0x4d5359);
-        g.lineWidth(0.6);
+        g.fillCircle(x, y, r);
+        g.setStroke(0x4d5359, 0.6);
         g.stroke();
         const double a = grainAt(seed) * pi;
-        g.strokeStyle(0x3a3f45);
-        g.lineWidth(max(0.8, r * 0.28));
+        g.setStroke(0x3a3f45, max(0.8, r * 0.28));
         g.lineCap(LineCap::Butt);
-        g.beginPath();
-        g.moveTo(x - cos(a) * r * 0.75, y - sin(a) * r * 0.75);
-        g.lineTo(x + cos(a) * r * 0.75, y + sin(a) * r * 0.75);
-        g.stroke();
+        g.strokeLine(x - cos(a) * r * 0.75, y - sin(a) * r * 0.75, x + cos(a) * r * 0.75,
+                     y + sin(a) * r * 0.75);
     }
 
     // Chrome lettering: a cast shadow, a dark edge, the bright face and its
@@ -1525,9 +1517,7 @@ struct Alder : Instrument {
         g.fillRect(0, 0, kEdW, kEdH);
         // The rounded top catching the light, then the lid's face.
         g.linearGradient(0, 0, 0, 24, 0x2b2d31, 0x16171a);
-        g.beginPath();
-        g.roundRect(0, 0, kEdW, 40, 12);
-        g.fill();
+        g.fillRoundRect(0, 0, kEdW, 40, 12);
         g.linearGradient(0, 24, 0, 96, 0x16171a, 0x0d0e10);
         g.fillRect(0, 24, kEdW, 72);
         tolex(g, 0, 2, kEdW, 94, 101);
@@ -1559,8 +1549,7 @@ struct Alder : Instrument {
         g.translate(852, 64);
         g.rotate(-0.07);
         g.serifItalicFont(30);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         chromeText(g, "Seventy Three", 0, 0, 30, 2.2);
         // A glint on the capital's upper curve.
         const double gx = -0.5 * g.measureText("Seventy Three") + 16.0, gy = -10.0;
@@ -1576,9 +1565,7 @@ struct Alder : Instrument {
         g.stroke();
         g.fillStyle(0xffffff);
         g.globalAlpha(0.3);
-        g.beginPath();
-        g.circle(gx, gy, 2.2);
-        g.fill();
+        g.fillCircle(gx, gy, 2.2);
         g.globalAlpha(1.0);
         g.lineCap(LineCap::Butt);
         g.restore();
@@ -1589,16 +1576,11 @@ struct Alder : Instrument {
         const double x = 24.0, y = 42.0, w = 236.0, h = 24.0;
         g.fillStyle(0xffffff);
         g.globalAlpha(0.06);
-        g.beginPath();
-        g.roundRect(x - 0.5, y - 0.5, w + 1, h + 2, 12.5);
-        g.fill();
+        g.fillRoundRect(x - 0.5, y - 0.5, w + 1, h + 2, 12.5);
         g.globalAlpha(1.0);
         g.linearGradient(0, y, 0, y + h, 0x050506, 0x0c0d0f);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 12);
-        g.fill();
-        g.strokeStyle(0x26292e);
-        g.lineWidth(1);
+        g.fillRoundRect(x, y, w, h, 12);
+        g.setStroke(0x26292e, 1);
         g.stroke();
         g.textBaseline(TextBaseline::Middle);
         const double cy = y + h * 0.5 + 0.5;
@@ -1663,15 +1645,11 @@ struct Alder : Instrument {
         g.fillText(format("STAGE 73  ·  %d VOICES", kVoices), x + 14, cy);
         const double mx = x + w - 70.0, mw = 56.0;
         g.fillStyle(0x1b1d21);
-        g.beginPath();
-        g.roundRect(mx, cy - 2.5, mw, 5, 2.5);
-        g.fill();
+        g.fillRoundRect(mx, cy - 2.5, mw, 5, 2.5);
         const double level = clamp((outLevel.get() + 48.0) / 48.0, 0.0, 1.0);
         if (level > 0.0) {
             g.linearGradient(mx, 0, mx + mw, 0, 0x7a4a1c, kAccent);
-            g.beginPath();
-            g.roundRect(mx, cy - 2.5, max(5.0, mw * level), 5, 2.5);
-            g.fill();
+            g.fillRoundRect(mx, cy - 2.5, max(5.0, mw * level), 5, 2.5);
         }
     }
 
@@ -1711,14 +1689,10 @@ struct Alder : Instrument {
     void plate(Canvas& g, double x, double y, double w, double h, int seed) {
         g.fillStyle(0xffffff);
         g.globalAlpha(0.7);
-        g.beginPath();
-        g.roundRect(x - 0.5, y + 0.5, w + 1, h + 1, 6.5);
-        g.fill();
+        g.fillRoundRect(x - 0.5, y + 0.5, w + 1, h + 1, 6.5);
         g.globalAlpha(1.0);
         g.linearGradient(0, y, 0, y + h, 0xe8ebee, 0xd0d4d9);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 6);
-        g.fill();
+        g.fillRoundRect(x, y, w, h, 6);
         brushed(g, x + 2, y + 2, w - 4, h - 4, seed);
         g.fillStyle(0x000000);
         g.globalAlpha(0.13);
@@ -1726,11 +1700,8 @@ struct Alder : Instrument {
         g.globalAlpha(0.06);
         g.fillRect(x + 4, y + 2.5, w - 8, 1.5);
         g.globalAlpha(1.0);
-        g.strokeStyle(0x3b3f45);
-        g.lineWidth(1);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 6);
-        g.stroke();
+        g.setStroke(0x3b3f45, 1);
+        g.strokeRoundRect(x, y, w, h, 6);
         screw(g, x + 8, y + 8, 3.2, seed + 1);
         screw(g, x + w - 8, y + 8, 3.2, seed + 2);
         screw(g, x + 8, y + h - 8, 3.2, seed + 3);
@@ -1741,8 +1712,7 @@ struct Alder : Instrument {
         plate(g, 18, 110, 290, 168, 300);
         // The lettering.
         g.fillStyle(kInk);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         g.serifItalicFont(16);
         g.fillText("MARK I", 33, 140);
         g.boldFont(7.5);
@@ -1764,16 +1734,11 @@ struct Alder : Instrument {
         const double x = kOsX, y = kOsY;
         const double left = x - 18.0, right = x + 18.0;
         g.linearGradient(left, y - 8, right, y + 8, 0xf6f7f8, 0x777d85);
-        g.beginPath();
-        g.roundRect(left, y - 8, right - left, 16, 5);
-        g.fill();
-        g.strokeStyle(0x4a4f56);
-        g.lineWidth(0.7);
+        g.fillRoundRect(left, y - 8, right - left, 16, 5);
+        g.setStroke(0x4a4f56, 0.7);
         g.stroke();
         g.linearGradient(left + 3, 0, right - 3, 0, 0x050506, 0x1d1f23);
-        g.beginPath();
-        g.roundRect(left + 3.5, y - 3.2, right - left - 7, 6.4, 3);
-        g.fill();
+        g.fillRoundRect(left + 3.5, y - 3.2, right - left - 7, 6.4, 3);
         // The stops' names.
         g.textBaseline(TextBaseline::Middle);
         g.boldFont(8);
@@ -1791,32 +1756,21 @@ struct Alder : Instrument {
         const double lx = x + (on ? kOsTravel : -kOsTravel);
         g.fillStyle(0x000000);
         g.globalAlpha(0.35);
-        g.beginPath();
-        g.roundRect(lx - 6.5, y - 5.5, 14, 13, 3);
-        g.fill();
+        g.fillRoundRect(lx - 6.5, y - 5.5, 14, 13, 3);
         g.globalAlpha(1.0);
         g.linearGradient(0, y - 7, 0, y + 6, 0xfdfdfe, 0x7a8088);
-        g.beginPath();
-        g.roundRect(lx - 7, y - 7, 14, 13, 3);
-        g.fill();
-        g.strokeStyle(0x454a50);
-        g.lineWidth(0.7);
+        g.fillRoundRect(lx - 7, y - 7, 14, 13, 3);
+        g.setStroke(0x454a50, 0.7);
         g.stroke();
-        g.strokeStyle(0x5d636a);
-        g.lineWidth(0.6);
+        g.setStroke(0x5d636a, 0.6);
         for (int j = 0; j < 3; ++j) {
-            g.beginPath();
-            g.moveTo(lx - 2.5 + j * 2.5, y - 4);
-            g.lineTo(lx - 2.5 + j * 2.5, y + 3.5);
-            g.stroke();
+            g.strokeLine(lx - 2.5 + j * 2.5, y - 4, lx - 2.5 + j * 2.5, y + 3.5);
         }
         if (hotOs) {
             g.strokeStyle(kAccent);
             g.globalAlpha(0.7);
             g.lineWidth(1);
-            g.beginPath();
-            g.roundRect(left - 1.5, y - 9.5, right - left + 3, 19, 6);
-            g.stroke();
+            g.strokeRoundRect(left - 1.5, y - 9.5, right - left + 3, 19, 6);
             g.globalAlpha(1.0);
         }
     }
@@ -1825,9 +1779,7 @@ struct Alder : Instrument {
     void drawJack(Canvas& g, double x, double y) {
         g.fillStyle(0x000000);
         g.globalAlpha(0.22);
-        g.beginPath();
-        g.circle(x + 1.2, y + 2.4, 14);
-        g.fill();
+        g.fillCircle(x + 1.2, y + 2.4, 14);
         g.globalAlpha(1.0);
         g.linearGradient(x - 12, y - 12, x + 12, y + 12, 0xfafbfc, 0x7f858d);
         g.beginPath();
@@ -1840,8 +1792,7 @@ struct Alder : Instrument {
         }
         g.closePath();
         g.fill();
-        g.strokeStyle(0x50565d);
-        g.lineWidth(0.8);
+        g.setStroke(0x50565d, 0.8);
         g.stroke();
         // Facets: the nut's flats lit from above.
         g.strokeStyle(0xffffff);
@@ -1854,28 +1805,17 @@ struct Alder : Instrument {
         g.globalAlpha(1.0);
         // The collar.
         g.radialGradient(x - 3, y - 4, 0.5, 11, 0xf0f2f4, 0x6e747b);
-        g.beginPath();
-        g.circle(x, y, 8.6);
-        g.fill();
-        g.strokeStyle(0x3d4248);
-        g.lineWidth(0.7);
+        g.fillCircle(x, y, 8.6);
+        g.setStroke(0x3d4248, 0.7);
         for (int j = 0; j < 28; ++j) {
             const double a = twoPi * j / 28.0;
-            g.beginPath();
-            g.moveTo(x + cos(a) * 6.6, y + sin(a) * 6.6);
-            g.lineTo(x + cos(a) * 8.4, y + sin(a) * 8.4);
-            g.stroke();
+            g.strokeLine(x + cos(a) * 6.6, y + sin(a) * 6.6, x + cos(a) * 8.4, y + sin(a) * 8.4);
         }
         // The hole.
         g.radialGradient(x + 0.6, y + 1.0, 0.5, 4.8, 0x000000, 0x24272b);
-        g.beginPath();
-        g.circle(x, y, 4.6);
-        g.fill();
-        g.strokeStyle(0xc9cdd2);
-        g.lineWidth(0.6);
-        g.beginPath();
-        g.arc(x, y, 4.9, 0.1 * pi, 0.9 * pi);
-        g.stroke();
+        g.fillCircle(x, y, 4.6);
+        g.setStroke(0xc9cdd2, 0.6);
+        g.strokeArc(x, y, 4.9, 0.1 * pi, 0.9 * pi);
     }
 
     // The emblem: chrome on black enamel, a little keyboard beneath.
@@ -1884,38 +1824,24 @@ struct Alder : Instrument {
         const double x = cx - 84.0, y = 114.0, w = 168.0, h = 58.0;
         g.fillStyle(0x000000);
         g.globalAlpha(0.28);
-        g.beginPath();
-        g.roundRect(x + 1.5, y + 3, w, h, 9);
-        g.fill();
+        g.fillRoundRect(x + 1.5, y + 3, w, h, 9);
         g.globalAlpha(1.0);
         g.linearGradient(x, y, x + w * 0.4, y + h * 1.6, 0xfdfdfe, 0x6f757d);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 9);
-        g.fill();
+        g.fillRoundRect(x, y, w, h, 9);
         g.linearGradient(x, y + h, x + w, y, 0x8a9098, 0xe9ecef);
-        g.beginPath();
-        g.roundRect(x + 2.2, y + 2.2, w - 4.4, h - 4.4, 7);
-        g.fill();
-        g.strokeStyle(0x454a51);
-        g.lineWidth(0.8);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 9);
-        g.stroke();
+        g.fillRoundRect(x + 2.2, y + 2.2, w - 4.4, h - 4.4, 7);
+        g.setStroke(0x454a51, 0.8);
+        g.strokeRoundRect(x, y, w, h, 9);
         // The enamel.
         g.linearGradient(0, y + 4, 0, y + h - 4, 0x1e2024, 0x050506);
-        g.beginPath();
-        g.roundRect(x + 4.5, y + 4.5, w - 9, h - 9, 5.5);
-        g.fill();
+        g.fillRoundRect(x + 4.5, y + 4.5, w - 9, h - 9, 5.5);
         g.fillStyle(0xffffff);
         g.globalAlpha(0.07);
-        g.beginPath();
-        g.roundRect(x + 6, y + 6, w - 12, 12, 4);
-        g.fill();
+        g.fillRoundRect(x + 6, y + 6, w - 12, 12, 4);
         g.globalAlpha(1.0);
         // The word, with chrome rules either side, stopping short of it.
         g.serifFont(24);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         chromeText(g, "ALDER", cx, y + 23.5, 24, 1.5);
         const double gap = 0.5 * g.measureText("ALDER") + 7.0;
         g.linearGradient(x + 12, 0, cx - gap, 0, 0x2a2d31, 0xdfe3e7);
@@ -1934,8 +1860,7 @@ struct Alder : Instrument {
             if (d == 2 || d == 6) continue;
             g.fillRect(kx + (j + 1) * ww - ww * 0.3, ky, ww * 0.6, kh * 0.6);
         }
-        g.strokeStyle(0xb8bec5);
-        g.lineWidth(0.7);
+        g.setStroke(0xb8bec5, 0.7);
         g.strokeRect(kx - 0.5, ky - 0.5, kw + 1, kh + 1);
     }
 
@@ -1943,8 +1868,7 @@ struct Alder : Instrument {
         const double y = 196.0;
         g.fillStyle(kInk);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText("V O I C I N G", 490, y);
         g.fillStyle(kInk);
         g.globalAlpha(0.6);
@@ -1957,8 +1881,7 @@ struct Alder : Instrument {
         plate(g, 672, 110, 290, 168, 700);
         g.fillStyle(kInk);
         g.boldFont(8);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText("S T E R E O   ·   V I B R A T O", 817, 121);
         drawLamp(g);
         g.fillStyle(kInk);
@@ -1977,42 +1900,28 @@ struct Alder : Instrument {
             g.fillStyle(0xff7a2a);
             for (int i = 0; i < 6; ++i) {
                 g.globalAlpha(0.05 * glow);
-                g.beginPath();
-                g.circle(x, y, 12.0 + 3.0 * i);
-                g.fill();
+                g.fillCircle(x, y, 12.0 + 3.0 * i);
             }
             g.globalAlpha(1.0);
         }
         // The bezel.
         g.fillStyle(0x000000);
         g.globalAlpha(0.25);
-        g.beginPath();
-        g.circle(x + 1, y + 2.2, 14.5);
-        g.fill();
+        g.fillCircle(x + 1, y + 2.2, 14.5);
         g.globalAlpha(1.0);
         g.linearGradient(x - 14, y - 14, x + 12, y + 14, 0xfcfdfd, 0x6c727a);
-        g.beginPath();
-        g.circle(x, y, 14);
-        g.fill();
+        g.fillCircle(x, y, 14);
         g.linearGradient(x - 10, y - 10, x + 10, y + 10, 0x6f757c, 0xf1f3f5);
-        g.beginPath();
-        g.circle(x, y, 11.6);
-        g.fill();
-        g.strokeStyle(0x4a4f56);
-        g.lineWidth(0.7);
-        g.beginPath();
-        g.circle(x, y, 14);
-        g.stroke();
+        g.fillCircle(x, y, 11.6);
+        g.setStroke(0x4a4f56, 0.7);
+        g.strokeCircle(x, y, 14);
         // The glass.
         const int rim = mixColour(0x3a0507, 0xb01810, glow);
         const int core = mixColour(0x8c1a1c, 0xffd27a, glow);
         g.radialGradient(x - 1.2, y - 1.5, 0.5, 10.5, core, rim);
-        g.beginPath();
-        g.circle(x, y, 9.6);
-        g.fill();
+        g.fillCircle(x, y, 9.6);
         // Its facets.
-        g.strokeStyle(0xffffff);
-        g.lineWidth(0.6);
+        g.setStroke(0xffffff, 0.6);
         g.globalAlpha(0.18 + 0.12 * glow);
         g.beginPath();
         for (int j = 0; j < 8; ++j) {
@@ -2026,16 +1935,11 @@ struct Alder : Instrument {
         g.stroke();
         for (int j = 0; j < 8; ++j) {
             const double a = j * pi / 4.0 + pi / 8.0;
-            g.beginPath();
-            g.moveTo(x + cos(a) * 5.2, y + sin(a) * 5.2);
-            g.lineTo(x + cos(a) * 9.4, y + sin(a) * 9.4);
-            g.stroke();
+            g.strokeLine(x + cos(a) * 5.2, y + sin(a) * 5.2, x + cos(a) * 9.4, y + sin(a) * 9.4);
         }
         g.fillStyle(0xffffff);
         g.globalAlpha(0.75);
-        g.beginPath();
-        g.ellipse(x - 3.4, y - 4.2, 2.6, 1.5);
-        g.fill();
+        g.fillEllipse(x - 3.4, y - 4.2, 2.6, 1.5);
         g.globalAlpha(1.0);
     }
 
@@ -2045,19 +1949,13 @@ struct Alder : Instrument {
         const double x = kSwitchX;
         const double top = switchY[0] - 11.0, bottom = switchY[2] + 11.0;
         g.linearGradient(x - 8, top, x + 8, bottom, 0xf6f7f8, 0x777d85);
-        g.beginPath();
-        g.roundRect(x - 8, top, 16, bottom - top, 5);
-        g.fill();
-        g.strokeStyle(0x4a4f56);
-        g.lineWidth(0.7);
+        g.fillRoundRect(x - 8, top, 16, bottom - top, 5);
+        g.setStroke(0x4a4f56, 0.7);
         g.stroke();
         g.linearGradient(0, top + 3, 0, bottom - 3, 0x050506, 0x1d1f23);
-        g.beginPath();
-        g.roundRect(x - 3.2, top + 3.5, 6.4, bottom - top - 7, 3);
-        g.fill();
+        g.fillRoundRect(x - 3.2, top + 3.5, 6.4, bottom - top - 7, 3);
         // The detent ticks and the positions' names.
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         g.boldFont(8);
         const Array<const char*, 3> names = {"OFF", "PER-NOTE", "SUITCASE"};
         for (int j = 0; j < 3; ++j) {
@@ -2071,32 +1969,21 @@ struct Alder : Instrument {
         const double ly = switchY[clamp(mode, 0, 2)];
         g.fillStyle(0x000000);
         g.globalAlpha(0.35);
-        g.beginPath();
-        g.roundRect(x - 6.5, ly - 5.5, 14, 13, 3);
-        g.fill();
+        g.fillRoundRect(x - 6.5, ly - 5.5, 14, 13, 3);
         g.globalAlpha(1.0);
         g.linearGradient(0, ly - 7, 0, ly + 6, 0xfdfdfe, 0x7a8088);
-        g.beginPath();
-        g.roundRect(x - 7, ly - 7, 14, 13, 3);
-        g.fill();
-        g.strokeStyle(0x454a50);
-        g.lineWidth(0.7);
+        g.fillRoundRect(x - 7, ly - 7, 14, 13, 3);
+        g.setStroke(0x454a50, 0.7);
         g.stroke();
-        g.strokeStyle(0x5d636a);
-        g.lineWidth(0.6);
+        g.setStroke(0x5d636a, 0.6);
         for (int j = 0; j < 3; ++j) {
-            g.beginPath();
-            g.moveTo(x - 4.5, ly - 3 + j * 2.5);
-            g.lineTo(x + 4.5, ly - 3 + j * 2.5);
-            g.stroke();
+            g.strokeLine(x - 4.5, ly - 3 + j * 2.5, x + 4.5, ly - 3 + j * 2.5);
         }
         if (hotMode >= 0) {
             g.strokeStyle(kAccent);
             g.globalAlpha(0.7);
             g.lineWidth(1);
-            g.beginPath();
-            g.roundRect(x - 9.5, top - 1.5, 19, bottom - top + 3, 6);
-            g.stroke();
+            g.strokeRoundRect(x - 9.5, top - 1.5, 19, bottom - top + 3, 6);
             g.globalAlpha(1.0);
         }
     }
@@ -2121,21 +2008,14 @@ struct Alder : Instrument {
             const double r0 = r + 3.5;
             const double r1 = r + (longTick ? 9.0 : 6.5);
             g.lineWidth(longTick ? 1.4 : 1.0);
-            g.beginPath();
-            g.moveTo(x + cos(a) * r0, y + sin(a) * r0);
-            g.lineTo(x + cos(a) * r1, y + sin(a) * r1);
-            g.stroke();
+            g.strokeLine(x + cos(a) * r0, y + sin(a) * r0, x + cos(a) * r1, y + sin(a) * r1);
         }
         // Its shadow on the rail.
         g.fillStyle(0x000000);
         g.globalAlpha(0.13 * fade);
-        g.beginPath();
-        g.circle(x + 1.6, y + 3.4, r + 2.2);
-        g.fill();
+        g.fillCircle(x + 1.6, y + 3.4, r + 2.2);
         g.globalAlpha(0.22 * fade);
-        g.beginPath();
-        g.circle(x + 0.8, y + 1.8, r + 0.8);
-        g.fill();
+        g.fillCircle(x + 0.8, y + 1.8, r + 0.8);
         // The skirt: a cone of brushed metal, two bright lobes and the light
         // from above.
         g.globalAlpha(fade);
@@ -2153,34 +2033,24 @@ struct Alder : Instrument {
             g.fill();
         }
         // Lathe rings.
-        g.strokeStyle(0x5e646b);
-        g.lineWidth(0.5);
+        g.setStroke(0x5e646b, 0.5);
         g.globalAlpha(0.18 * fade);
         for (int j = 0; j < 3; ++j) {
-            g.beginPath();
-            g.circle(x, y, r * (0.72 + 0.09 * j));
-            g.stroke();
+            g.strokeCircle(x, y, r * (0.72 + 0.09 * j));
         }
         // The rim.
         g.globalAlpha(fade);
-        g.strokeStyle(0x50565d);
-        g.lineWidth(0.8);
-        g.beginPath();
-        g.circle(x, y, r);
-        g.stroke();
+        g.setStroke(0x50565d, 0.8);
+        g.strokeCircle(x, y, r);
         g.strokeStyle(0xffffff);
         g.globalAlpha(0.75 * fade);
         g.lineWidth(1);
-        g.beginPath();
-        g.arc(x, y, r - 1.0, 1.05 * pi, 1.95 * pi);
-        g.stroke();
+        g.strokeArc(x, y, r - 1.0, 1.05 * pi, 1.95 * pi);
         // The cap: its shadow, its flutes, its face.
         const double rc = r * 0.6;
         g.fillStyle(0x000000);
         g.globalAlpha(0.4 * fade);
-        g.beginPath();
-        g.circle(x + 0.7, y + 1.6, rc + 1.2);
-        g.fill();
+        g.fillCircle(x + 0.7, y + 1.6, rc + 1.2);
         g.globalAlpha(fade);
         g.fillStyle(0x121316);
         g.beginPath();
@@ -2194,58 +2064,42 @@ struct Alder : Instrument {
         }
         g.closePath();
         g.fill();
-        g.strokeStyle(0xffffff);
-        g.lineWidth(0.7);
+        g.setStroke(0xffffff, 0.7);
         for (int j = 0; j < 16; ++j) {
             const double a = twoPi * (j + 0.5) / 16.0;
             const double lit = max(0.0, -sin(a - 0.4));
             g.globalAlpha((0.05 + 0.3 * lit) * fade);
-            g.beginPath();
-            g.moveTo(x + cos(a) * rc * 0.8, y + sin(a) * rc * 0.8);
-            g.lineTo(x + cos(a) * (rc - 0.6), y + sin(a) * (rc - 0.6));
-            g.stroke();
+            g.strokeLine(x + cos(a) * rc * 0.8, y + sin(a) * rc * 0.8, x + cos(a) * (rc - 0.6),
+                         y + sin(a) * (rc - 0.6));
         }
         g.globalAlpha(fade);
         g.radialGradient(x - rc * 0.3, y - rc * 0.35, 0.5, rc * 1.1, 0x3b3e44, 0x0d0e10);
-        g.beginPath();
-        g.circle(x, y, rc * 0.76);
-        g.fill();
+        g.fillCircle(x, y, rc * 0.76);
         g.fillStyle(0xffffff);
         g.globalAlpha(0.14 * fade);
-        g.beginPath();
-        g.ellipse(x - rc * 0.18, y - rc * 0.4, rc * 0.42, rc * 0.2);
-        g.fill();
+        g.fillEllipse(x - rc * 0.18, y - rc * 0.4, rc * 0.42, rc * 0.2);
         // The pointer: white, edged dark where it crosses the silver.
         const double a = start + sweep * clamp(knobNorm(k), 0.0, 1.0);
         const double ca = cos(a), sa = sin(a);
         g.globalAlpha(fade);
         g.lineCap(LineCap::Round);
-        g.strokeStyle(0x08090a);
-        g.lineWidth(3.6);
-        g.beginPath();
-        g.moveTo(x + ca * rc * 0.82, y + sa * rc * 0.82);
-        g.lineTo(x + ca * (r - 1.6), y + sa * (r - 1.6));
-        g.stroke();
-        g.strokeStyle(0xf6f6f2);
-        g.lineWidth(1.8);
-        g.beginPath();
-        g.moveTo(x + ca * rc * 0.25, y + sa * rc * 0.25);
-        g.lineTo(x + ca * (r - 2.0), y + sa * (r - 2.0));
-        g.stroke();
+        g.setStroke(0x08090a, 3.6);
+        g.strokeLine(x + ca * rc * 0.82, y + sa * rc * 0.82, x + ca * (r - 1.6),
+                     y + sa * (r - 1.6));
+        g.setStroke(0xf6f6f2, 1.8);
+        g.strokeLine(x + ca * rc * 0.25, y + sa * rc * 0.25, x + ca * (r - 2.0),
+                     y + sa * (r - 2.0));
         if (hot) {
             g.strokeStyle(kAccent);
             g.globalAlpha(0.85);
             g.lineWidth(1.4);
-            g.beginPath();
-            g.circle(x, y, r + 1.6);
-            g.stroke();
+            g.strokeCircle(x, y, r + 1.6);
         }
         // The name.
         g.globalAlpha(fade);
         g.fillStyle(hot ? 0x000000 : kInk);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         knobLabel(g, k, x, y + r + 16.0);
         g.globalAlpha(1.0);
         g.lineCap(LineCap::Butt);
@@ -2350,9 +2204,7 @@ struct Alder : Instrument {
         g.fillRect(x, top, w, lipTop - top);
         // The front lip, a little rounded.
         g.linearGradient(0, lipTop, 0, bottom, down ? 0xd8d0bb : 0xf1ece0, 0xb9b09a);
-        g.beginPath();
-        g.roundRect(x, lipTop, w, bottom - lipTop - 0.5, 1.8);
-        g.fill();
+        g.fillRoundRect(x, lipTop, w, bottom - lipTop - 0.5, 1.8);
         g.fillStyle(0xffffff);
         g.globalAlpha(down ? 0.35 : 0.85);
         g.fillRect(x + 0.5, lipTop, w - 1, 0.8);
@@ -2378,8 +2230,7 @@ struct Alder : Instrument {
         if (note % 12 == 0) {
             g.fillStyle(down ? 0x9a8f78 : 0xb3aa95);
             g.font(7);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             g.fillText(format("C%d", idiv(note, 12) - 1), x + w * 0.5, lipTop - 8.0);
         }
     }
@@ -2392,20 +2243,14 @@ struct Alder : Instrument {
         const double end = top + kBlackLength;
         const double faceEnd = down ? end - 3.5 : end - 8.0;
         g.fillStyle(0x060607);
-        g.beginPath();
-        g.roundRect(x, top - 2, w, kBlackLength + 2, 1.6);
-        g.fill();
+        g.fillRoundRect(x, top - 2, w, kBlackLength + 2, 1.6);
         // The top face, lighter towards the player.
         g.linearGradient(0, top, 0, faceEnd, down ? 0x101114 : 0x141518,
                          down ? 0x24262b : 0x2c2e34);
-        g.beginPath();
-        g.roundRect(x + 1.4, top, w - 2.8, faceEnd - top, 1.2);
-        g.fill();
+        g.fillRoundRect(x + 1.4, top, w - 2.8, faceEnd - top, 1.2);
         // The front bevel.
         g.linearGradient(0, faceEnd, 0, end, 0x3a3d44, 0x0a0a0c);
-        g.beginPath();
-        g.roundRect(x + 0.8, faceEnd, w - 1.6, end - faceEnd - 0.6, 1.4);
-        g.fill();
+        g.fillRoundRect(x + 0.8, faceEnd, w - 1.6, end - faceEnd - 0.6, 1.4);
         // Speculars: down the left edge, and along the face's end.
         g.fillStyle(0xffffff);
         g.globalAlpha(down ? 0.1 : 0.2);
@@ -2448,8 +2293,7 @@ struct Alder : Instrument {
             g.lineTo(x0, kEdH);
             g.closePath();
             g.fill();
-            g.strokeStyle(0x3d4248);
-            g.lineWidth(0.8);
+            g.setStroke(0x3d4248, 0.8);
             g.stroke();
             // The polish: the bend's highlight, a bright band and the case's
             // dark reflection low down.
@@ -2464,9 +2308,7 @@ struct Alder : Instrument {
             g.stroke();
             g.fillStyle(0xffffff);
             g.globalAlpha(0.35);
-            g.beginPath();
-            g.ellipse(x0 + dir * 12.0, y0 + 9.0, 9.0, 3.0);
-            g.fill();
+            g.fillEllipse(x0 + dir * 12.0, y0 + 9.0, 9.0, 3.0);
             g.fillStyle(0x15171a);
             g.globalAlpha(0.3);
             g.fillRect(side == 0 ? x0 : inner, 441.0, 30.0, 4.0);

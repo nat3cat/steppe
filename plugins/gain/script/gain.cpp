@@ -79,13 +79,9 @@ struct Gain : Effect {
         const double at = start + sweep * clamp(gain.normalized(), 0.0, 1.0);
         const double base = start + sweep * 0.5;
         g.lineCap(LineCap::Round);
-        g.strokeStyle(kInk);
-        g.lineWidth(8);
-        g.beginPath();
-        g.arc(kX, kY, kR, start, start + sweep);
-        g.stroke();
-        g.strokeStyle(kClay);
-        g.lineWidth(6);
+        g.setStroke(kInk, 8);
+        g.strokeArc(kX, kY, kR, start, start + sweep);
+        g.setStroke(kClay, 6);
         if (abs(at - base) > 0.001) {
             g.beginPath();
             if (at >= base)
@@ -95,28 +91,18 @@ struct Gain : Effect {
             g.stroke();
         }
         // 0 dB: a notch outside the track.
-        g.strokeStyle(Theme::textFaint);
-        g.lineWidth(1.5);
-        g.beginPath();
-        g.moveTo(kX, kY - kR - 7);
-        g.lineTo(kX, kY - kR - 11);
-        g.stroke();
+        g.setStroke(Theme::textFaint, 1.5);
+        g.strokeLine(kX, kY - kR - 7, kX, kY - kR - 11);
 
         // The cap, and its pointer.
         g.radialGradient(kX, kY - kR * 0.25, 2, kR - 6, hot || dragging ? kKnobHot : kKnobLight,
                          kKnobDark);
-        g.beginPath();
-        g.circle(kX, kY, kR - 10);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
+        g.fillCircle(kX, kY, kR - 10);
+        g.setStroke(Theme::line, 1);
         g.stroke();
-        g.strokeStyle(Theme::text);
-        g.lineWidth(2.5);
-        g.beginPath();
-        g.moveTo(kX + cos(at) * (kR - 26), kY + sin(at) * (kR - 26));
-        g.lineTo(kX + cos(at) * (kR - 15), kY + sin(at) * (kR - 15));
-        g.stroke();
+        g.setStroke(Theme::text, 2.5);
+        g.strokeLine(kX + cos(at) * (kR - 26), kY + sin(at) * (kR - 26), kX + cos(at) * (kR - 15),
+                     kY + sin(at) * (kR - 15));
 
         // The value, and its unit smaller, centred together under the knob.
         const double db = gain.value();
@@ -126,8 +112,7 @@ struct Gain : Effect {
         g.monoFont(11);
         const double left = kX - (nw + 4 + g.measureText("dB")) * 0.5;
         const double baseline = kY + kR + 28;
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         g.fillStyle(Theme::text);
         g.monoFont(18);
         if (zero)

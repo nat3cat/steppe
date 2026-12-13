@@ -1076,72 +1076,10 @@ struct Treeline : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void panel(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, Theme::surface, kGroundBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 10);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-        g.strokeStyle(Theme::lineLit);
-        g.globalAlpha(0.5);
-        g.beginPath();
-        g.moveTo(x + 10, y + 0.5);
-        g.lineTo(x + w - 10, y + 0.5);
-        g.stroke();
-        g.globalAlpha(1.0);
-    }
-
-    void well(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, kGraphTop, kGraphBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 6);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-    }
-
-    void heading(Canvas& g, const char* text, double x, double y) {
-        g.fillStyle(Theme::text);
-        g.serifFont(14);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void aside(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.serifItalicFont(10.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void label(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
     void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
               int colour) {
-        g.fillStyle(lit ? colour : Theme::raised);
-        g.beginPath();
-        g.roundRect(x, y, w, h, h * 0.5);
-        g.fill();
-        if (!lit) {
-            g.strokeStyle(Theme::line);
-            g.lineWidth(1);
-            g.stroke();
-        }
-        g.fillStyle(lit ? kInk : Theme::textMuted);
-        g.boldFont(9.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : Theme::raised, !lit,
+                     lit ? kInk : Theme::textMuted, 9.5);
         g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
     }
 
@@ -1150,63 +1088,41 @@ struct Treeline : Effect {
               const char* name) {
         const double start = 0.75 * pi, sweep = 1.5 * pi;
         g.lineCap(LineCap::Round);
-        g.strokeStyle(kInk);
-        g.lineWidth(r > 34 ? 6 : 5);
-        g.beginPath();
-        g.arc(x, y, r, start, start + sweep);
-        g.stroke();
+        g.setStroke(kInk, r > 34 ? 6 : 5);
+        g.strokeArc(x, y, r, start, start + sweep);
         const double at = start + sweep * clamp(norm, 0.0, 1.0);
-        g.strokeStyle(colour);
-        g.lineWidth(r > 34 ? 4.5 : 3.5);
-        g.beginPath();
-        g.arc(x, y, r, start, max(start + 0.001, at));
-        g.stroke();
+        g.setStroke(colour, r > 34 ? 4.5 : 3.5);
+        g.strokeArc(x, y, r, start, max(start + 0.001, at));
         g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
-        g.beginPath();
-        g.circle(x, y, r - 7);
-        g.fill();
-        g.strokeStyle(Theme::text);
-        g.lineWidth(2);
-        g.beginPath();
-        g.moveTo(x + cos(at) * (r - 16), y + sin(at) * (r - 16));
-        g.lineTo(x + cos(at) * (r - 9), y + sin(at) * (r - 9));
-        g.stroke();
+        g.fillCircle(x, y, r - 7);
+        g.setStroke(Theme::text, 2);
+        g.strokeLine(x + cos(at) * (r - 16), y + sin(at) * (r - 16), x + cos(at) * (r - 9),
+                     y + sin(at) * (r - 9));
         g.fillStyle(Theme::textFaint);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(name, x, y - r - 12);
     }
 
     void valueStyle(Canvas& g, double size) {
         g.fillStyle(Theme::text);
         g.monoFont(size);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
     }
 
     // A small horizontal slider: a track lit to the value and a round thumb.
     void slider(Canvas& g, double x, double y, double w, double norm, int colour) {
         g.fillStyle(kInk);
-        g.beginPath();
-        g.roundRect(x, y - 3, w, 6, 3);
-        g.fill();
+        g.fillRoundRect(x, y - 3, w, 6, 3);
         const double at = x + w * clamp(norm, 0.0, 1.0);
         g.fillStyle(colour);
         g.globalAlpha(0.85);
-        g.beginPath();
-        g.roundRect(x, y - 3, at - x, 6, 3);
-        g.fill();
+        g.fillRoundRect(x, y - 3, at - x, 6, 3);
         g.globalAlpha(1.0);
         g.radialGradient(at, y - 2, 1, 7, 0x6B5B4C, kKnobDark);
-        g.beginPath();
-        g.circle(at, y, 6.5);
-        g.fill();
-        g.strokeStyle(Theme::text);
-        g.lineWidth(1.2);
-        g.beginPath();
-        g.circle(at, y, 6.5);
-        g.stroke();
+        g.fillCircle(at, y, 6.5);
+        g.setStroke(Theme::text, 1.2);
+        g.strokeCircle(at, y, 6.5);
     }
 
     // A signed level, where the fill style and alignment are set; one that
@@ -1248,13 +1164,9 @@ struct Treeline : Effect {
         g.lineTo(x + 0.6, y - 9.6);
         g.closePath();
         g.fill();
-        g.strokeStyle(Theme::accent2);
-        g.lineWidth(1.1);
+        g.setStroke(Theme::accent2, 1.1);
         for (double dx = -12; dx < 13; dx += 4) {
-            g.beginPath();
-            g.moveTo(x + dx, y + 0.5);
-            g.lineTo(x + dx + 2.2, y + 0.5);
-            g.stroke();
+            g.strokeLine(x + dx, y + 0.5, x + dx + 2.2, y + 0.5);
         }
         Array<double, 6> tx = {-12.0, -7.5, -3.0, 2.0, 6.5, 11.0};
         Array<double, 6> ts = {4.2, 5.6, 6.6, 6.0, 5.2, 4.0};
@@ -1274,30 +1186,15 @@ struct Treeline : Effect {
 
     void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
                    const char* name) {
-        label(g, name, x - 8, y + 4, TextAlign::Right);
-        for (int c = 0; c < 2; ++c) {
-            const double db = c == 0 ? left : right;
-            const double my = y + c * 6;
-            g.fillStyle(kInk);
-            g.beginPath();
-            g.roundRect(x, my, w, 4, 2);
-            g.fill();
-            const double t = clamp((db + 60.0) / 60.0, 0.0, 1.0);
-            if (t > 0.0) {
-                g.linearGradient(x, 0, x + w, 0, kMeterLow, db > -0.1 ? Theme::alert : kMeterHigh);
-                g.beginPath();
-                g.roundRect(x, my, w * t, 4, 2);
-                g.fill();
-            }
-        }
+        g.label(name, x - 8, y + 4, TextAlign::Right);
+        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
     }
 
     void drawHeader(Canvas& g) {
         drawMark(g, 32, 30);
         g.fillStyle(Theme::text);
         g.serifFont(23);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         g.fillText("Treeline", 56, 37);
         const double tw = g.measureText("Treeline");
         g.fillStyle(Theme::textMuted);
@@ -1351,9 +1248,9 @@ struct Treeline : Effect {
     }
 
     void drawHistory(Canvas& g) {
-        panel(g, hx, hy, hwid, hh);
-        well(g, gx, gy, gw, gh);
-        well(g, gx, ly, gw, lh);
+        g.shadedPanel(hx, hy, hwid, hh, kGroundBottom);
+        g.shadedWell(gx, gy, gw, gh, kGraphTop, kGraphBottom);
+        g.shadedWell(gx, ly, gw, lh, kGraphTop, kGraphBottom);
         const int head = hHead.get();
         const int count = min(hFilled.get(), kShown);
         const double step = gw / (kShown - 1.0);
@@ -1370,12 +1267,8 @@ struct Treeline : Effect {
             const double db = 6.0 - 6.0 * k;
             if (db >= kTop || db <= kFloor) continue;
             const double y = levelY(db);
-            g.strokeStyle(db == 0.0 ? 0x4C3F34 : (imod(k, 2) == 0 ? kGridLit : kGrid));
-            g.lineWidth(1);
-            g.beginPath();
-            g.moveTo(gx, y + 0.5);
-            g.lineTo(gx + gw, y + 0.5);
-            g.stroke();
+            g.setStroke(db == 0.0 ? 0x4C3F34 : (imod(k, 2) == 0 ? kGridLit : kGrid), 1);
+            g.strokeLine(gx, y + 0.5, gx + gw, y + 0.5);
         }
         // Bars and beats.
         for (int j = 0; j < count; ++j) {
@@ -1385,10 +1278,7 @@ struct Treeline : Effect {
             g.strokeStyle(beat > 1.5 ? 0x4C3F34 : kGridLit);
             g.globalAlpha(beat > 1.5 ? 0.9 : 0.5);
             g.lineWidth(1);
-            g.beginPath();
-            g.moveTo(x, gy);
-            g.lineTo(x, gy + gh);
-            g.stroke();
+            g.strokeLine(x, gy, x, gy + gh);
             g.globalAlpha(1.0);
         }
         if (count > 1) {
@@ -1431,8 +1321,7 @@ struct Treeline : Effect {
             g.lineWidth(4);
             g.stroke();
             g.globalAlpha(1.0);
-            g.strokeStyle(kMarigold);
-            g.lineWidth(1.6);
+            g.setStroke(kMarigold, 1.6);
             g.stroke();
         }
         // The target, dotted, in the loudness's colour.
@@ -1451,10 +1340,7 @@ struct Treeline : Effect {
         g.strokeStyle(Theme::accent2);
         g.globalAlpha(hotCeiling ? 1.0 : 0.85);
         g.lineWidth(hotCeiling ? 2.0 : 1.4);
-        g.beginPath();
-        g.moveTo(gx, cy + 0.5);
-        g.lineTo(gx + gw, cy + 0.5);
-        g.stroke();
+        g.strokeLine(gx, cy + 0.5, gx + gw, cy + 0.5);
         g.globalAlpha(1.0);
         g.restore();
         // The ceiling's and the target's tags, at the right.
@@ -1462,8 +1348,7 @@ struct Treeline : Effect {
         tag(g, gx + gw - 58, ty, kMarigold, false);
         // The level scale, in the margin.
         g.monoFont(8.5);
-        g.textAlign(TextAlign::Right);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Right, TextBaseline::Middle);
         for (int k = 0; k < 6; ++k) {
             const double db = 6.0 - 6.0 * k;
             g.fillStyle(Theme::textFaint);
@@ -1474,37 +1359,33 @@ struct Treeline : Effect {
         const double lgY = gy + 13;
         g.fillStyle(kInk);
         g.globalAlpha(0.72);
-        g.beginPath();
-        g.roundRect(gx + 6, lgY - 9, 404, 18, 9);
-        g.fill();
+        g.fillRoundRect(gx + 6, lgY - 9, 404, 18, 9);
         g.globalAlpha(1.0);
         g.fillStyle(kClay);
         g.globalAlpha(0.6);
         g.fillRect(gx + 14, lgY - 3, 10, 6);
         g.globalAlpha(1.0);
-        label(g, "HELD DOWN", gx + 29, lgY, TextAlign::Left);
+        g.label("HELD DOWN", gx + 29, lgY, TextAlign::Left);
         g.fillStyle(0x6A5F52);
         g.fillRect(gx + 94, lgY - 3, 10, 6);
         g.fillStyle(kCurve);
         g.fillRect(gx + 94, lgY - 3, 10, 1);
-        label(g, "OUTPUT", gx + 109, lgY, TextAlign::Left);
+        g.label("OUTPUT", gx + 109, lgY, TextAlign::Left);
         g.fillStyle(kMarigold);
         g.fillRect(gx + 156, lgY - 1, 10, 2);
-        label(g, "LOUDNESS", gx + 171, lgY, TextAlign::Left);
+        g.label("LOUDNESS", gx + 171, lgY, TextAlign::Left);
         g.fillStyle(kMoss);
         g.fillRect(gx + 230, lgY - 3, 10, 6);
-        label(g, "SUSTAINED GR", gx + 245, lgY, TextAlign::Left);
+        g.label("SUSTAINED GR", gx + 245, lgY, TextAlign::Left);
         g.fillStyle(kClay);
         g.fillRect(gx + 324, lgY - 1, 10, 2);
-        label(g, "PEAKS' GR", gx + 339, lgY, TextAlign::Left);
+        g.label("PEAKS' GR", gx + 339, lgY, TextAlign::Left);
         // Listening to something else: say so, plainly.
         const int mode = listen.index();
         if (mode > 0) {
             g.fillStyle(kInk);
             g.globalAlpha(0.85);
-            g.beginPath();
-            g.roundRect(gx + gw - 236, gy + 6, 170, 18, 9);
-            g.fill();
+            g.fillRoundRect(gx + gw - 236, gy + 6, 170, 18, 9);
             g.globalAlpha(1.0);
             g.fillStyle(Theme::accent);
             g.boldFont(8.5);
@@ -1522,9 +1403,7 @@ struct Treeline : Effect {
         const double at = clamp(y, gy + 8, gy + gh - 8);
         g.fillStyle(kInk);
         g.globalAlpha(0.9);
-        g.beginPath();
-        g.roundRect(x, at - 8, 56, 16, 4);
-        g.fill();
+        g.fillRoundRect(x, at - 8, 56, 16, 4);
         g.globalAlpha(1.0);
         g.strokeStyle(colour);
         g.globalAlpha(0.6);
@@ -1533,8 +1412,7 @@ struct Treeline : Effect {
         g.globalAlpha(1.0);
         g.fillStyle(colour);
         g.monoFont(9);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         if (isCeiling)
             g.fillText(format("%.1f TP", ceiling.value()), x + 28, at + 0.5);
         else
@@ -1547,12 +1425,8 @@ struct Treeline : Effect {
         g.clip(gx, ly, gw, lh);
         for (int k = 1; k < 3; ++k) {
             const double y = laneY(-3.0 * k);
-            g.strokeStyle(kGrid);
-            g.lineWidth(1);
-            g.beginPath();
-            g.moveTo(gx, y + 0.5);
-            g.lineTo(gx + gw, y + 0.5);
-            g.stroke();
+            g.setStroke(kGrid, 1);
+            g.strokeLine(gx, y + 0.5, gx + gw, y + 0.5);
         }
         if (count > 1) {
             g.beginPath();
@@ -1569,15 +1443,13 @@ struct Treeline : Effect {
             g.globalAlpha(1.0);
             g.beginPath();
             trace(g, hGr, head, count, step, true, false);
-            g.strokeStyle(kClay);
-            g.lineWidth(1.6);
+            g.setStroke(kClay, 1.6);
             g.lineJoin(LineJoin::Round);
             g.stroke();
         }
         g.restore();
         g.monoFont(8.5);
-        g.textAlign(TextAlign::Right);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Right, TextBaseline::Middle);
         g.fillStyle(Theme::textFaint);
         for (int k = 1; k < 3; ++k)
             g.fillText(format("%.0f", -3.0 * k), gx + gw + 30, laneY(-3.0 * k));
@@ -1605,27 +1477,22 @@ struct Treeline : Effect {
     }
 
     void loudBar(Canvas& g, double y, double lu, const char* name) {
-        label(g, name, mx + 18, y, TextAlign::Left);
+        g.label(name, mx + 18, y, TextAlign::Left);
         g.fillStyle(kInk);
-        g.beginPath();
-        g.roundRect(mx + 34, y - 4, mw - 52, 8, 4);
-        g.fill();
+        g.fillRoundRect(mx + 34, y - 4, mw - 52, 8, 4);
         if (lu > -40.0) {
             g.linearGradient(mx + 34, 0, mx + mw - 18, 0, 0x7A5E2E, kMarigold);
-            g.beginPath();
-            g.roundRect(mx + 34, y - 4, barX(lu) - mx - 34, 8, 4);
-            g.fill();
+            g.fillRoundRect(mx + 34, y - 4, barX(lu) - mx - 34, 8, 4);
         }
         g.fillStyle(Theme::text);
         g.fillRect(barX(target) - 0.75, y - 7, 1.5, 14);
     }
 
     void row(Canvas& g, double y, const char* name) {
-        label(g, name, mx + 18, y, TextAlign::Left);
+        g.label(name, mx + 18, y, TextAlign::Left);
         g.fillStyle(Theme::text);
         g.monoFont(10.5);
-        g.textAlign(TextAlign::Right);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Right, TextBaseline::Middle);
     }
 
     // The timer and its clock: accumulating since play started (a running
@@ -1633,8 +1500,7 @@ struct Treeline : Effect {
     void drawClock(Canvas& g) {
         const bool on = accumulate.on();
         const double right = mx + mw - 16;
-        g.textAlign(TextAlign::Right);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Right, TextBaseline::Middle);
         double tw = 0.0;
         if (on) {
             const int whole = toInt(secondsShown.get());
@@ -1655,16 +1521,11 @@ struct Treeline : Effect {
         if (on) {
             g.fillStyle(kMarigold);
             g.globalAlpha(0.18);
-            g.beginPath();
-            g.circle(clockX, clockY, 6);
-            g.fill();
+            g.fillCircle(clockX, clockY, 6);
             g.globalAlpha(1.0);
         }
-        g.strokeStyle(colour);
-        g.lineWidth(1.3);
-        g.beginPath();
-        g.circle(clockX, clockY, 5.5);
-        g.stroke();
+        g.setStroke(colour, 1.3);
+        g.strokeCircle(clockX, clockY, 5.5);
         g.lineWidth(1.2);
         g.beginPath();
         g.moveTo(clockX, clockY - 3.4);
@@ -1678,16 +1539,15 @@ struct Treeline : Effect {
     }
 
     void drawLoudness(Canvas& g) {
-        panel(g, mx, hy, mw, hh);
-        heading(g, "Loudness", mx + 16, hy + 20);
+        g.shadedPanel(mx, hy, mw, hh, kGroundBottom);
+        g.heading("Loudness", mx + 16, hy + 20, 14);
         drawClock(g);
         const double integ = integratedShown.get();
         const bool measured = integ > -70.0;
-        label(g, "INTEGRATED", mx + 18, hy + 48, TextAlign::Left);
+        g.label("INTEGRATED", mx + 18, hy + 48, TextAlign::Left);
         g.fillStyle(measured ? Theme::text : Theme::textFaint);
         g.serifFont(40);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         if (measured)
             g.fillText(format("%.1f", integ), mx + 16, hy + 94);
         else
@@ -1700,31 +1560,30 @@ struct Treeline : Effect {
         // Against the target.
         const double off = integ - target;
         if (!measured) {
-            aside(g,
-                  accumulate.on() ? "plays to measure, from the start of play"
-                                  : "plays to measure, over the last 30 s",
-                  mx + 18, hy + 116, TextAlign::Left);
+            g.aside(accumulate.on() ? "plays to measure, from the start of play"
+                                    : "plays to measure, over the last 30 s",
+                    mx + 18, hy + 116, TextAlign::Left, 10.5);
         } else if (abs(off) < 0.5) {
             g.fillStyle(kMarigold);
             g.boldFont(10);
             g.textAlign(TextAlign::Left);
             g.fillText("ON TARGET", mx + 18, hy + 116);
-            aside(g, format("within half a unit of %.0f LUFS", target.value()), mx + 18, hy + 133,
-                  TextAlign::Left);
+            g.aside(format("within half a unit of %.0f LUFS", target.value()), mx + 18, hy + 133,
+                    TextAlign::Left, 10.5);
         } else if (off > 0.0) {
             g.fillStyle(kMarigold);
             g.boldFont(10);
             g.textAlign(TextAlign::Left);
             g.fillText(format("%.1f LU OVER TARGET", off), mx + 18, hy + 116);
-            aside(g, format("a %.0f LUFS service plays it %.1f dB quieter", target.value(), off),
-                  mx + 18, hy + 133, TextAlign::Left);
+            g.aside(format("a %.0f LUFS service plays it %.1f dB quieter", target.value(), off),
+                    mx + 18, hy + 133, TextAlign::Left, 10.5);
         } else {
             g.fillStyle(kMarigold);
             g.boldFont(10);
             g.textAlign(TextAlign::Left);
             g.fillText(format("%.1f LU UNDER TARGET", -off), mx + 18, hy + 116);
-            aside(g, format("about %+.1f dB more gain reaches it", -off), mx + 18, hy + 133,
-                  TextAlign::Left);
+            g.aside(format("about %+.1f dB more gain reaches it", -off), mx + 18, hy + 133,
+                    TextAlign::Left, 10.5);
         }
         // One click towards the target: the gain the difference suggests.
         const double step = suggestedGain() - gain;
@@ -1762,7 +1621,7 @@ struct Treeline : Effect {
         g.fillStyle(n > 0 ? Theme::alert : Theme::accent2);
         g.fillText(n > 0 ? format("%d samples", n) : "none", mx + mw - 18, hy + 306);
         // The target's slider.
-        label(g, "TARGET", mx + 18, sliderY, TextAlign::Left);
+        g.label("TARGET", mx + 18, sliderY, TextAlign::Left);
         slider(g, sliderX, sliderY, sliderW, target.normalized(), kMarigold);
         g.fillStyle(kMarigold);
         g.monoFont(9.5);
@@ -1776,9 +1635,9 @@ struct Treeline : Effect {
     double knobR(int k) const { return k == 0 ? 42 : 31; }
 
     void drawControls(Canvas& g) {
-        panel(g, hx, by, cw, bh);
-        heading(g, "Limiter", hx + 16, by + 20);
-        aside(g, "drive it up into the ceiling", hx + cw - 16, by + 20, TextAlign::Right);
+        g.shadedPanel(hx, by, cw, bh, kGroundBottom);
+        g.heading("Limiter", hx + 16, by + 20, 14);
+        g.aside("drive it up into the ceiling", hx + cw - 16, by + 20, TextAlign::Right, 10.5);
         dial(g, knobX(0), knobY, knobR(0), gain.normalized(), Theme::accent, hotKnob == 0, "GAIN");
         dial(g, knobX(1), knobY, knobR(1), ceiling.normalized(), Theme::accent2, hotKnob == 1,
              "CEILING");
@@ -1788,7 +1647,7 @@ struct Treeline : Effect {
         valueStyle(g, 10.5);
         g.fillText(format("%.1f dBTP", ceiling.value()), knobX(1), knobY + 48);
         fillTime(g, release, knobX(2), knobY + 48);
-        label(g, "LISTEN", hx + 18, pillY + 11, TextAlign::Left);
+        g.label("LISTEN", hx + 18, pillY + 11, TextAlign::Left);
         const int mode = listen.index();
         pill(g, hx + 72, pillY, 90, 22, "OUTPUT", mode == 0, Theme::text);
         pill(g, hx + 170, pillY, 90, 22, "MATCHED", mode == 1, Theme::accent);
@@ -1804,9 +1663,9 @@ struct Treeline : Effect {
     }
 
     void drawEngine(Canvas& g) {
-        panel(g, ex, by, ew, bh);
-        heading(g, "Engine", ex + 16, by + 20);
-        aside(g, "what it hears, and how it answers", ex + ew - 16, by + 20, TextAlign::Right);
+        g.shadedPanel(ex, by, ew, bh, kGroundBottom);
+        g.heading("Engine", ex + 16, by + 20, 14);
+        g.aside("what it hears, and how it answers", ex + ew - 16, by + 20, TextAlign::Right, 10.5);
         // Eased at the editor's frame rate; the first frame starts where the audio is.
         const double follow = drawn ? 0.25 : 1.0;
         sharpEased += follow * (sharpShown.get() - sharpEased);
@@ -1819,20 +1678,16 @@ struct Treeline : Effect {
     }
 
     void plotTitle(Canvas& g, const char* name, double x, double y) {
-        label(g, name, x, y - 9, TextAlign::Left);
+        g.label(name, x, y - 9, TextAlign::Left);
     }
 
     // The attack: the broad curve and the sharp one into a peak, and the blend it uses now.
     void drawAttack(Canvas& g, double x, double y, double w, double h) {
         plotTitle(g, "ATTACK", x, y);
-        well(g, x, y, w, h);
+        g.shadedWell(x, y, w, h, kGraphTop, kGraphBottom);
         const double peakX = x + w * 0.78, top = y + 14, depth = h - 26;
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.beginPath();
-        g.moveTo(peakX + 0.5, y + 4);
-        g.lineTo(peakX + 0.5, y + h - 4);
-        g.stroke();
+        g.setStroke(Theme::line, 1);
+        g.strokeLine(peakX + 0.5, y + 4, peakX + 0.5, y + h - 4);
         const double span = (peakX - x - 6) / kBroadMs;  // px per ms
         for (int pass = 0; pass < 3; ++pass) {
             const double mix = pass == 0 ? 0.0 : (pass == 1 ? 1.0 : sharpEased);
@@ -1857,8 +1712,7 @@ struct Treeline : Effect {
         }
         g.fillStyle(Theme::textFaint);
         g.serifItalicFont(9.5);
-        g.textAlign(TextAlign::Right);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Right, TextBaseline::Middle);
         g.fillText("peak", peakX - 4, y + 9);
         const bool hit = sharpEased > 0.5;
         g.fillStyle(Theme::text);
@@ -1869,13 +1723,13 @@ struct Treeline : Effect {
         g.monoFont(9.5);
         g.fillText(format("%.1f ms to the peak", kBroadMs + sharpEased * (kSharpMs - kBroadMs)), x,
                    y + h + 32);
-        aside(g, "keeps a hit's snap, a tone's purity", x, y + h + 48, TextAlign::Left);
+        g.aside("keeps a hit's snap, a tone's purity", x, y + h + 48, TextAlign::Left, 10.5);
     }
 
     // The bass guard: the bass it hears and the hold that spans a cycle of it.
     void drawGuard(Canvas& g, double x, double y, double w, double h) {
         plotTitle(g, "BASS GUARD", x, y);
-        well(g, x, y, w, h);
+        g.shadedWell(x, y, w, h, kGraphTop, kGraphBottom);
         const double hz = bassShown.get();
         const bool on = guardEased > 0.5 && hz > 0.0;
         const double holdMs = holdShown.get();
@@ -1900,8 +1754,7 @@ struct Treeline : Effect {
         // The hold, a bracket from the first trough.
         const double x0 = x + 6, x1 = min(x + w - 6, x0 + holdMs * pxPerMs);
         const double hy0 = y + h - 12;
-        g.strokeStyle(on ? Theme::accent2 : Theme::textMuted);
-        g.lineWidth(1.4);
+        g.setStroke(on ? Theme::accent2 : Theme::textMuted, 1.4);
         g.beginPath();
         g.moveTo(x0, hy0 - 4);
         g.lineTo(x0, hy0);
@@ -1910,13 +1763,12 @@ struct Treeline : Effect {
         g.stroke();
         g.fillStyle(Theme::text);
         g.boldFont(10);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         g.fillText(on ? format("FOLLOWING %.0f HZ", hz) : "NO BASS LEADS", x, y + h + 16);
         g.fillStyle(Theme::textMuted);
         g.monoFont(9.5);
         g.fillText(format("holds %.0f ms", holdMs), x, y + h + 32);
-        aside(g, "never rides the bass waveform", x, y + h + 48, TextAlign::Left);
+        g.aside("never rides the bass waveform", x, y + h + 48, TextAlign::Left, 10.5);
     }
 
     // The release: the way back from the last peak (the deepest reduction of
@@ -1925,7 +1777,7 @@ struct Treeline : Effect {
     // and that over seconds; at rest, a faint example of the shape.
     void drawRecovery(Canvas& g, double x, double y, double w, double h) {
         plotTitle(g, "RELEASE", x, y);
-        well(g, x, y, w, h);
+        g.shadedWell(x, y, w, h, kGraphTop, kGraphBottom);
         const double rel = releaseShown.get(), sus = sustainShown.get();
         const double total = 2.0 * sus;  // ms across
         const double p0 = plateauShown.get();
@@ -1966,8 +1818,7 @@ struct Treeline : Effect {
         }
         g.fillStyle(Theme::textFaint);
         g.monoFont(8);
-        g.textAlign(TextAlign::Right);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Right, TextBaseline::Middle);
         g.fillText(format("-%.0f dB", recoveryScale), x + w - 5, y + h - 7);
         g.fillStyle(Theme::text);
         g.boldFont(10);
@@ -1976,7 +1827,7 @@ struct Treeline : Effect {
         g.fillStyle(Theme::textMuted);
         g.monoFont(9.5);
         g.fillText(format("peaks %.0f ms, body %.1f s", rel, sus * 0.001), x, y + h + 32);
-        aside(g, "no pumping, no dent after a hit", x, y + h + 48, TextAlign::Left);
+        g.aside("no pumping, no dent after a hit", x, y + h + 48, TextAlign::Left, 10.5);
     }
 
     // The reduction now: the sustained part and the peaks' part, with the peak held.
@@ -1989,25 +1840,19 @@ struct Treeline : Effect {
         } else {
             grAge += 1;
         }
-        label(g, "GAIN REDUCTION", x, y, TextAlign::Left);
+        g.label("GAIN REDUCTION", x, y, TextAlign::Left);
         const double bx = x + 100, bw = w - 176;
         g.fillStyle(kInk);
-        g.beginPath();
-        g.roundRect(bx, y - 5, bw, 10, 5);
-        g.fill();
+        g.fillRoundRect(bx, y - 5, bw, 10, 5);
         const double scale = bw / 12.0;
         const double total = min(12.0, -grEased), body = min(total, -plat);
         if (total > 0.02) {
             g.fillStyle(kClay);
-            g.beginPath();
-            g.roundRect(bx, y - 5, total * scale, 10, 5);
-            g.fill();
+            g.fillRoundRect(bx, y - 5, total * scale, 10, 5);
         }
         if (body > 0.02) {
             g.fillStyle(kMoss);
-            g.beginPath();
-            g.roundRect(bx, y - 5, body * scale, 10, 5);
-            g.fill();
+            g.fillRoundRect(bx, y - 5, body * scale, 10, 5);
         }
         const double pk = min(12.0, -grPeak);
         if (pk > 0.05) {
@@ -2016,8 +1861,7 @@ struct Treeline : Effect {
         }
         g.fillStyle(Theme::textFaint);
         g.monoFont(8);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         for (int k = 0; k <= 4; ++k)
             g.fillText(k == 0 ? "0" : format("%.0f", -3.0 * k), bx + 3.0 * k * scale, y + 14);
         g.fillStyle(abs(grEased) > 0.05 ? kCurve : Theme::textMuted);

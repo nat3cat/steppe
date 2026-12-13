@@ -1620,72 +1620,10 @@ struct Lichen : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void panel(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, Theme::surface, kGroundBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 10);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-        g.strokeStyle(Theme::lineLit);
-        g.globalAlpha(0.5);
-        g.beginPath();
-        g.moveTo(x + 10, y + 0.5);
-        g.lineTo(x + w - 10, y + 0.5);
-        g.stroke();
-        g.globalAlpha(1.0);
-    }
-
-    void well(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, kGraphTop, kGraphBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 6);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-    }
-
-    void heading(Canvas& g, const char* text, double x, double y) {
-        g.fillStyle(Theme::text);
-        g.serifFont(14);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void aside(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.serifItalicFont(10.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void label(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
     void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
               int colour, bool hot) {
-        g.fillStyle(lit ? colour : (hot ? 0x38352A : Theme::raised));
-        g.beginPath();
-        g.roundRect(x, y, w, h, h * 0.5);
-        g.fill();
-        if (!lit) {
-            g.strokeStyle(Theme::line);
-            g.lineWidth(1);
-            g.stroke();
-        }
-        g.fillStyle(lit ? kInk : Theme::textMuted);
-        g.boldFont(9);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : (hot ? 0x38352A : Theme::raised), !lit,
+                     lit ? kInk : Theme::textMuted, 9);
         g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
     }
 
@@ -1696,8 +1634,7 @@ struct Lichen : Effect {
     void valueStyle(Canvas& g, double size) {
         g.fillStyle(Theme::text);
         g.monoFont(size);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
     }
 
     void fillHz(Canvas& g, double hz, double x, double y) {
@@ -1903,22 +1840,8 @@ struct Lichen : Effect {
 
     void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
                    const char* name) {
-        label(g, name, x - 8, y + 3, TextAlign::Right);
-        for (int c = 0; c < 2; ++c) {
-            const double db = c == 0 ? left : right;
-            const double y0 = y + c * 6;
-            g.fillStyle(kInk);
-            g.beginPath();
-            g.roundRect(x, y0, w, 4, 2);
-            g.fill();
-            const double t = clamp((db + 60.0) / 60.0, 0.0, 1.0);
-            if (t > 0.0) {
-                g.linearGradient(x, 0, x + w, 0, kMeterLow, db > -0.1 ? Theme::alert : kMeterHigh);
-                g.beginPath();
-                g.roundRect(x, y0, w * t, 4, 2);
-                g.fill();
-            }
-        }
+        g.label(name, x - 8, y + 3, TextAlign::Right);
+        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
     }
 
     // --- the mark and the header ----------------------------------------------------------------
@@ -1931,24 +1854,16 @@ struct Lichen : Effect {
             const double a = twoPi * k / 9.0 + 0.3;
             const double r = 9.5 + 1.5 * imod(k, 2);
             g.fillStyle(blend(kLichenDeep, kLichen, 0.55 + 0.45 * glow));
-            g.beginPath();
-            g.circle(x + r * cos(a), y + r * sin(a), 5.2 - 0.6 * imod(k, 2));
-            g.fill();
+            g.fillCircle(x + r * cos(a), y + r * sin(a), 5.2 - 0.6 * imod(k, 2));
         }
         g.fillStyle(kLichenDeep);
-        g.beginPath();
-        g.circle(x, y, 8);
-        g.fill();
+        g.fillCircle(x, y, 8);
         g.fillStyle(blend(kLichenDeep, kLichen, 0.3 + 0.3 * glow));
-        g.beginPath();
-        g.circle(x, y, 5);
-        g.fill();
+        g.fillCircle(x, y, 5);
         for (int k = 0; k < 3; ++k) {
             const double a = twoPi * k / 3.0 + 1.1;
             g.fillStyle(blend(kBark, kRust, 0.4 + 0.6 * glow));
-            g.beginPath();
-            g.circle(x + 6.5 * cos(a), y + 6.5 * sin(a), 1.9);
-            g.fill();
+            g.fillCircle(x + 6.5 * cos(a), y + 6.5 * sin(a), 1.9);
         }
     }
 
@@ -1956,8 +1871,7 @@ struct Lichen : Effect {
         drawMark(g, 32, 27);
         g.fillStyle(Theme::text);
         g.serifFont(23);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         g.fillText("Lichen", 58, 37);
         const double nameWidth = g.measureText("Lichen");
         g.fillStyle(Theme::textMuted);
@@ -1982,8 +1896,7 @@ struct Lichen : Effect {
     // time it covers), or following the last 60 s. A click on either switches.
     void drawClock(Canvas& g) {
         const bool on = accumulate.on();
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         if (on) {
             const int whole = toInt(0.001 * measured.value());
             g.fillStyle(Theme::textMuted);
@@ -2001,16 +1914,11 @@ struct Lichen : Effect {
         if (on) {
             g.fillStyle(kMarigold);
             g.globalAlpha(0.18);
-            g.beginPath();
-            g.circle(clockX, clockY, 6);
-            g.fill();
+            g.fillCircle(clockX, clockY, 6);
             g.globalAlpha(1.0);
         }
-        g.strokeStyle(colour);
-        g.lineWidth(1.3);
-        g.beginPath();
-        g.circle(clockX, clockY, 5.5);
-        g.stroke();
+        g.setStroke(colour, 1.3);
+        g.strokeCircle(clockX, clockY, 5.5);
         g.lineWidth(1.2);
         g.beginPath();
         g.moveTo(clockX, clockY - 3.4);
@@ -2026,18 +1934,14 @@ struct Lichen : Effect {
     // --- loudness -------------------------------------------------------------------------------
 
     void loudBar(Canvas& g, double y, double v, double top, const char* name) {
-        label(g, name, lx + 16, y, TextAlign::Left);
+        g.label(name, lx + 16, y, TextAlign::Left);
         const double bx = lx + 98, bw = 186;
         g.fillStyle(kInk);
-        g.beginPath();
-        g.roundRect(bx, y - 3, bw, 6, 3);
-        g.fill();
+        g.fillRoundRect(bx, y - 3, bw, 6, 3);
         const double t = clamp((v + 45.0) / 45.0, 0.0, 1.0);
         if (v > -69.95 && t > 0.0) {
             g.linearGradient(bx, 0, bx + bw, 0, kLichenDeep, kMarigold);
-            g.beginPath();
-            g.roundRect(bx, y - 3, bw * t, 6, 3);
-            g.fill();
+            g.fillRoundRect(bx, y - 3, bw * t, 6, 3);
         }
         if (top > -69.95) {
             const double mx = bx + bw * clamp((top + 45.0) / 45.0, 0.0, 1.0);
@@ -2058,20 +1962,19 @@ struct Lichen : Effect {
     }
 
     void reading(Canvas& g, double x, double y, const char* name) {
-        label(g, name, x, y, TextAlign::Left);
+        g.label(name, x, y, TextAlign::Left);
         valueStyle(g, 12);
     }
 
     void drawLoudness(Canvas& g) {
-        panel(g, lx, ly, lw, lh);
-        heading(g, "Loudness", lx + 16, ly + 20);
-        aside(g, "BS.1770, EBU R128", lx + lw - 16, ly + 20, TextAlign::Right);
-        label(g, "INTEGRATED", lx + 16, ly + 42, TextAlign::Left);
+        g.shadedPanel(lx, ly, lw, lh, kGroundBottom);
+        g.heading("Loudness", lx + 16, ly + 20, 14);
+        g.aside("BS.1770, EBU R128", lx + lw - 16, ly + 20, TextAlign::Right, 10.5);
+        g.label("INTEGRATED", lx + 16, ly + 42, TextAlign::Left);
         const double i = integrated.value();
         g.fillStyle(Theme::text);
         g.monoFont(30);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         fillLoud(g, i, lx + 14, ly + 76);
         const double iw = i > -69.95 ? g.measureText(format("%.1f", i)) : g.measureText("–");
         g.fillStyle(Theme::textMuted);
@@ -2119,7 +2022,7 @@ struct Lichen : Effect {
         reading(g, c2, r1, "LOUDEST 0.4 S");
         fillLoud(g, momentaryMax.value(), c2, r1 + 16);
         // The target: four usual ones, and the value to drag.
-        label(g, "TARGET", lx + 16, chipY + chipH * 0.5, TextAlign::Left);
+        g.label("TARGET", lx + 16, chipY + chipH * 0.5, TextAlign::Left);
         for (int k = 0; k < 4; ++k) {
             const double v = chipValue(k);
             const double x = chipX + k * (chipW + 6);
@@ -2159,43 +2062,37 @@ struct Lichen : Effect {
     }
 
     void drawHistory(Canvas& g) {
-        panel(g, hx, hy, hw, hh);
-        heading(g, "The last minute", hx + 16, hy + 20);
+        g.shadedPanel(hx, hy, hw, hh, kGroundBottom);
+        g.heading("The last minute", hx + 16, hy + 20, 14);
         // Its key.
         g.fillStyle(kMarigold);
         g.fillRect(hx + 330, hy + 19, 14, 2);
-        label(g, "SHORT-TERM", hx + 350, hy + 20, TextAlign::Left);
+        g.label("SHORT-TERM", hx + 350, hy + 20, TextAlign::Left);
         g.fillStyle(kLichen);
         g.globalAlpha(0.5);
         g.fillRect(hx + 430, hy + 15, 14, 10);
         g.globalAlpha(1.0);
-        label(g, "MOMENTARY", hx + 450, hy + 20, TextAlign::Left);
+        g.label("MOMENTARY", hx + 450, hy + 20, TextAlign::Left);
         g.fillStyle(kLinen);
         g.globalAlpha(0.45);
         g.fillRect(hx + 526, hy + 19, 14, 1);
         g.globalAlpha(1.0);
-        label(g, "TRUE PEAK", hx + 546, hy + 20, TextAlign::Left);
-        label(g, "SPREAD", dx + dw * 0.5, hy + 20, TextAlign::Center);
+        g.label("TRUE PEAK", hx + 546, hy + 20, TextAlign::Left);
+        g.label("SPREAD", dx + dw * 0.5, hy + 20, TextAlign::Center);
 
-        well(g, gx, gy, gw, gh);
-        well(g, dx, gy, dw, gh);
+        g.shadedWell(gx, gy, gw, gh, kGraphTop, kGraphBottom);
+        g.shadedWell(dx, gy, dw, gh, kGraphTop, kGraphBottom);
         g.save();
         g.clip(gx, gy, gw, gh);
         g.lineWidth(1);
         for (int k = 1; k < 8; ++k) {
             const double y = loudY(-6.0 * k);
             g.strokeStyle(kGrid);
-            g.beginPath();
-            g.moveTo(gx, y);
-            g.lineTo(gx + gw, y);
-            g.stroke();
+            g.strokeLine(gx, y, gx + gw, y);
         }
         for (int k = 1; k < 4; ++k) {
             const double x = gx + gw * k / 4.0;
-            g.beginPath();
-            g.moveTo(x, gy);
-            g.lineTo(x, gy + gh);
-            g.stroke();
+            g.strokeLine(x, gy, x, gy + gh);
         }
         // The range: where the middle of the play's short-term loudness lies.
         if (lra.value() > 0.05 && lraHighShown.get() > -69.0) {
@@ -2246,17 +2143,12 @@ struct Lichen : Effect {
             const double x = gx + gw - back * step;
             g.strokeStyle(Theme::textFaint);
             g.globalAlpha(0.6);
-            g.beginPath();
-            g.moveTo(x, gy);
-            g.lineTo(x, gy + gh);
-            g.stroke();
+            g.strokeLine(x, gy, x, gy + gh);
             g.globalAlpha(1.0);
             const double bx = x > gx + gw - 170 ? x - 166 : x + 8;
             g.fillStyle(kInk);
             g.globalAlpha(0.85);
-            g.beginPath();
-            g.roundRect(bx, gy + 8, 158, 52, 5);
-            g.fill();
+            g.fillRoundRect(bx, gy + 8, 158, 52, 5);
             g.globalAlpha(1.0);
             valueStyle(g, 9.5);
             g.fillStyle(Theme::textMuted);
@@ -2275,8 +2167,7 @@ struct Lichen : Effect {
         // The scale, and the time.
         g.fillStyle(Theme::textFaint);
         g.monoFont(8.5);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         for (int k = 1; k < 8; ++k) g.fillText(format("%d", -6 * k), gx + 4, loudY(-6.0 * k) - 6);
         g.textAlign(TextAlign::Center);
         g.fillText("-60 s", gx + 14, gy + gh + 11);
@@ -2336,8 +2227,7 @@ struct Lichen : Effect {
         }
         if (lra.value() > 0.05 && lraHighShown.get() > -69.0) {
             const double y0 = loudY(lraHighShown.get()), y1 = loudY(lraLowShown.get());
-            g.strokeStyle(kMarigold);
-            g.lineWidth(1.2);
+            g.setStroke(kMarigold, 1.2);
             g.beginPath();
             g.moveTo(dx + dw - 9, y0);
             g.lineTo(dx + dw - 5, y0);
@@ -2348,8 +2238,7 @@ struct Lichen : Effect {
         g.restore();
         g.fillStyle(Theme::textFaint);
         g.monoFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(format("LRA %.1f", lra.value()), dx + dw * 0.5, gy + gh + 11);
     }
 
@@ -2426,8 +2315,8 @@ struct Lichen : Effect {
 
     void drawSpectrum(Canvas& g) {
         ease();
-        panel(g, sx, sy, sw, sh);
-        heading(g, "Spectrum", sx + 16, sy + 20);
+        g.shadedPanel(sx, sy, sw, sh, kGroundBottom);
+        g.heading("Spectrum", sx + 16, sy + 20, 14);
         g.textBaseline(TextBaseline::Middle);
         valueStyle(g, 10);
         g.fillStyle(Theme::textMuted);
@@ -2444,19 +2333,19 @@ struct Lichen : Effect {
         g.globalAlpha(0.5);
         g.fillRect(sx + 470, sy + 15, 14, 10);
         g.globalAlpha(1.0);
-        label(g, "NOW, MID", sx + 490, sy + 20, TextAlign::Left);
+        g.label("NOW, MID", sx + 490, sy + 20, TextAlign::Left);
         g.fillStyle(kSky);
         g.fillRect(sx + 560, sy + 19, 14, 2);
-        label(g, "SIDE", sx + 580, sy + 20, TextAlign::Left);
+        g.label("SIDE", sx + 580, sy + 20, TextAlign::Left);
         g.fillStyle(kMarigold);
         g.fillRect(sx + 622, sy + 19, 14, 2);
-        label(g, accumulate.on() ? "SINCE PLAY" : "LAST 60 S", sx + 642, sy + 20, TextAlign::Left);
+        g.label(accumulate.on() ? "SINCE PLAY" : "LAST 60 S", sx + 642, sy + 20, TextAlign::Left);
         g.fillStyle(kLinen);
         g.globalAlpha(0.3);
         g.fillRect(sx + 716, sy + 19, 14, 1);
         g.globalAlpha(1.0);
-        label(g, "PEAK", sx + 736, sy + 20, TextAlign::Left);
-        label(g, "SLOPE", slopeX - 8, slopeY + 9, TextAlign::Right);
+        g.label("PEAK", sx + 736, sy + 20, TextAlign::Left);
+        g.label("SLOPE", slopeX - 8, slopeY + 9, TextAlign::Right);
         pill(g, slopeX, slopeY, 46, 18, "FLAT", slope.index() == 0, kLinen,
              hovered(slopeX, slopeY, 46, 18));
         pill(g, slopeX + 52, slopeY, 46, 18, "3 dB", slope.index() == 1, kLinen,
@@ -2464,7 +2353,7 @@ struct Lichen : Effect {
         pill(g, slopeX + 104, slopeY, 56, 18, "4.5 dB", slope.index() == 2, kLinen,
              hovered(slopeX + 104, slopeY, 56, 18));
 
-        well(g, fx, fy, fw, fh);
+        g.shadedWell(fx, fy, fw, fh, kGraphTop, kGraphBottom);
         g.save();
         g.clip(fx, fy, fw, fh);
         g.lineWidth(1);
@@ -2476,20 +2365,14 @@ struct Lichen : Effect {
                 const double x = hzToX(hz, 20, 20000, fx, fw);
                 g.strokeStyle(m == 1 ? kGridLit : kGrid);
                 g.globalAlpha(m == 1 || m == 2 || m == 5 ? 1.0 : 0.45);
-                g.beginPath();
-                g.moveTo(x, fy);
-                g.lineTo(x, fy + fh);
-                g.stroke();
+                g.strokeLine(x, fy, x, fy + fh);
             }
         }
         g.globalAlpha(1.0);
         for (int k = 1; k < 8; ++k) {
             const double y = specY(-12.0 * k);
             g.strokeStyle(kGrid);
-            g.beginPath();
-            g.moveTo(fx, y);
-            g.lineTo(fx + fw, y);
-            g.stroke();
+            g.strokeLine(fx, y, fx + fw, y);
         }
         if (specValid.get()) {
             curve(g, eNowM, kLinen, 0.28, 0.0, true);
@@ -2513,8 +2396,7 @@ struct Lichen : Effect {
         // The scale.
         g.fillStyle(Theme::textFaint);
         g.monoFont(8.5);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         for (int k = 1; k < 8; ++k) g.fillText(format("%d", -12 * k), fx + 4, specY(-12.0 * k) - 6);
         drawBands(g);
         if (hovered(fx, fy, fw, fh)) drawProbe(g);
@@ -2531,14 +2413,11 @@ struct Lichen : Effect {
             const double v = bandValue(n);
             const double t = toneValid.get() ? clamp((v + 30.0) / 30.0, 0.0, 1.0) : 0.0;
             g.fillStyle(blend(kInk, kLichenDeep, 0.35 + 0.65 * t));
-            g.beginPath();
-            g.roundRect(x0, by, x1 - x0, bh, 5);
-            g.fill();
+            g.fillRoundRect(x0, by, x1 - x0, bh, 5);
             const double mx = 0.5 * (x0 + x1);
             g.fillStyle(t > 0.6 ? kInk : Theme::textFaint);
             g.boldFont(8.5);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             if (n == 0) g.fillText("SUB", mx, by + 10);
             if (n == 1) g.fillText("LOW", mx, by + 10);
             if (n == 2) g.fillText("LOW MID", mx, by + 10);
@@ -2582,17 +2461,12 @@ struct Lichen : Effect {
         g.strokeStyle(Theme::textFaint);
         g.globalAlpha(0.6);
         g.lineWidth(1);
-        g.beginPath();
-        g.moveTo(hoverX, fy);
-        g.lineTo(hoverX, fy + fh);
-        g.stroke();
+        g.strokeLine(hoverX, fy, hoverX, fy + fh);
         g.globalAlpha(1.0);
         const double bx = hoverX > fx + fw - 180 ? hoverX - 176 : hoverX + 8;
         g.fillStyle(kInk);
         g.globalAlpha(0.88);
-        g.beginPath();
-        g.roundRect(bx, fy + 8, 168, 56, 5);
-        g.fill();
+        g.fillRoundRect(bx, fy + 8, 168, 56, 5);
         g.globalAlpha(1.0);
         valueStyle(g, 9.5);
         g.fillStyle(Theme::text);
@@ -2615,12 +2489,10 @@ struct Lichen : Effect {
     // needle, the play's as a tick.
     void stereoBar(Canvas& g, double y, double now, double all, double span, const char* name,
                    bool phase) {
-        label(g, name, cx, y - 10, TextAlign::Left);
+        g.label(name, cx, y - 10, TextAlign::Left);
         const double bx = cx, bw = cw - 52;
         g.fillStyle(kInk);
-        g.beginPath();
-        g.roundRect(bx, y - 3, bw, 6, 3);
-        g.fill();
+        g.fillRoundRect(bx, y - 3, bw, 6, 3);
         const double mid0 = bx + bw * 0.5;
         g.fillStyle(kGridLit);
         g.fillRect(mid0 - 0.5, y - 5, 1, 10);
@@ -2648,10 +2520,10 @@ struct Lichen : Effect {
     }
 
     void drawStereo(Canvas& g) {
-        panel(g, ox, oy, ow, oh);
-        heading(g, "Stereo", ox + 16, oy + 20);
-        aside(g, accumulate.on() ? "bars now, ticks since play" : "bars now, ticks the last 60 s",
-              ox + ow - 16, oy + 20, TextAlign::Right);
+        g.shadedPanel(ox, oy, ow, oh, kGroundBottom);
+        g.heading("Stereo", ox + 16, oy + 20, 14);
+        g.aside(accumulate.on() ? "bars now, ticks since play" : "bars now, ticks the last 60 s",
+                ox + ow - 16, oy + 20, TextAlign::Right, 10.5);
         drawScope(g);
         stereoBar(g, oy + 52, corrNeedle.get(), correlation.value(), 1.0, "CORRELATION", true);
         stereoBar(g, oy + 84, balanceNeedle.get(), balance.value(), 12.0, "BALANCE", false);
@@ -2666,15 +2538,12 @@ struct Lichen : Effect {
     }
 
     void drawScope(Canvas& g) {
-        well(g, vx, vy, vs, vs);
+        g.shadedWell(vx, vy, vs, vs, kGraphTop, kGraphBottom);
         const double scx = vx + vs * 0.5, scy = vy + vs * 0.5, r = vs * 0.5 - 12;
         g.save();
         g.clip(vx, vy, vs, vs);
-        g.strokeStyle(kGrid);
-        g.lineWidth(1);
-        g.beginPath();
-        g.circle(scx, scy, r);
-        g.stroke();
+        g.setStroke(kGrid, 1);
+        g.strokeCircle(scx, scy, r);
         g.strokeStyle(kGridLit);
         g.beginPath();
         g.moveTo(scx, scy - r);
@@ -2718,8 +2587,8 @@ struct Lichen : Effect {
         }
         g.globalAlpha(1.0);
         g.restore();
-        label(g, "L", scx - d - 5, scy - d - 5, TextAlign::Center);
-        label(g, "R", scx + d + 5, scy - d - 5, TextAlign::Center);
+        g.label("L", scx - d - 5, scy - d - 5, TextAlign::Center);
+        g.label("R", scx + d + 5, scy - d - 5, TextAlign::Center);
     }
 
     double bandCellW() const { return (cw + 0.0) / kThirds; }
@@ -2727,7 +2596,7 @@ struct Lichen : Effect {
     // Third octave by third octave: how alike the two channels are there.
     void drawBandPhase(Canvas& g) {
         const double y = oy + 150, h = 20;
-        label(g, "BY BAND", cx, y - 9, TextAlign::Left);
+        g.label("BY BAND", cx, y - 9, TextAlign::Left);
         const double cell = bandCellW();
         for (int b = 0; b < kThirds; ++b) {
             const double c = corrNowBand[b], all = corrAllBand[b];
@@ -2737,9 +2606,7 @@ struct Lichen : Effect {
                 colour =
                     c < 0.0 ? blend(kRust, kClay, -c) : blend(kRust, kLichen, min(1.0, c * 2.0));
             g.fillStyle(colour);
-            g.beginPath();
-            g.roundRect(x + 0.5, y, cell - 1, h, 2);
-            g.fill();
+            g.fillRoundRect(x + 0.5, y, cell - 1, h, 2);
             if (all < 1.5) {
                 g.fillStyle(all < 0.0 ? kClay : kMarigold);
                 g.fillRect(x + 1, y + h + 2, cell - 2, 2);
@@ -2747,8 +2614,7 @@ struct Lichen : Effect {
         }
         g.fillStyle(Theme::textFaint);
         g.monoFont(8);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText("20", cx + 0.5 * cell, y + h + 11);
         g.fillText("200", cx + 10.5 * cell, y + h + 11);
         g.fillText("2k", cx + 20.5 * cell, y + h + 11);
@@ -2757,9 +2623,7 @@ struct Lichen : Effect {
             const int b = clamp(floorToInt((hoverX - cx) / cell), 0, kThirds - 1);
             g.fillStyle(kInk);
             g.globalAlpha(0.9);
-            g.beginPath();
-            g.roundRect(cx + 50, y - 19, cw - 50, 15, 4);
-            g.fill();
+            g.fillRoundRect(cx + 50, y - 19, cw - 50, 15, 4);
             g.globalAlpha(1.0);
             valueStyle(g, 9);
             g.textAlign(TextAlign::Left);
@@ -2782,8 +2646,8 @@ struct Lichen : Effect {
     }
 
     void drawHarmony(Canvas& g) {
-        panel(g, ax, ay, aw, ah);
-        heading(g, "Harmony", ax + 16, ay + 20);
+        g.shadedPanel(ax, ay, aw, ah, kGroundBottom);
+        g.heading("Harmony", ax + 16, ay + 20, 14);
         const int k = key.index() - 1;
         double most = 0.0;
         for (int c = 0; c < 12; ++c) most = max(most, static_cast<double>(chromaShown[c]));
@@ -2791,14 +2655,9 @@ struct Lichen : Effect {
         for (int c = 0; c < 12; ++c) mostNow = max(mostNow, static_cast<double>(chromaNowShown[c]));
         // The wheel: pitch classes round the circle of fifths, each petal as
         // long as its share of the play.
-        g.strokeStyle(kGrid);
-        g.lineWidth(1);
-        g.beginPath();
-        g.circle(wx, wy, wr);
-        g.stroke();
-        g.beginPath();
-        g.circle(wx, wy, wr * 0.5);
-        g.stroke();
+        g.setStroke(kGrid, 1);
+        g.strokeCircle(wx, wy, wr);
+        g.strokeCircle(wx, wy, wr * 0.5);
         for (int i = 0; i < 12; ++i) {
             const int pc = imod(7 * i, 12);
             const double a = -0.5 * pi + twoPi * i / 12.0;
@@ -2810,32 +2669,26 @@ struct Lichen : Effect {
             g.rotate(a);
             g.fillStyle(lit ? kLichen : kBark);
             g.globalAlpha(most > 0.0 ? 0.35 + 0.55 * share : 0.2);
-            g.beginPath();
-            g.ellipse(len * 0.5 + 3, 0, len * 0.5, 3.5 + 3.0 * share);
-            g.fill();
+            g.fillEllipse(len * 0.5 + 3, 0, len * 0.5, 3.5 + 3.0 * share);
             g.globalAlpha(1.0);
             if (mostNow > 0.0) {
                 const double rn = 8.0 + (wr - 8.0) * chromaNowShown[pc] / mostNow;
                 g.fillStyle(kLinen);
-                g.beginPath();
-                g.circle(rn + 3, 0, 1.8);
-                g.fill();
+                g.fillCircle(rn + 3, 0, 1.8);
             }
             g.restore();
             g.fillStyle(k >= 0 && pc == imod(k, 12) ? kMarigold
                                                     : (lit ? Theme::text : Theme::textFaint));
             g.boldFont(8.5);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             fillPitch(g, pc, wx + (wr + 11) * cos(a), wy + (wr + 11) * sin(a));
         }
         // The key, and the next likeliest.
         const double tx = ax + 158;
-        label(g, "KEY", tx, ay + 52, TextAlign::Left);
+        g.label("KEY", tx, ay + 52, TextAlign::Left);
         g.fillStyle(k >= 0 ? Theme::text : Theme::textFaint);
         g.serifFont(16);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         if (k >= 0)
             fillKey(g, k, tx, ay + 72);
         else
@@ -2858,7 +2711,7 @@ struct Lichen : Effect {
             }
         }
         if (specAllValid.get() && first >= 0 && keyShown[first] > 0.3f) {
-            label(g, "ALSO LIKELY", tx, ay + 116, TextAlign::Left);
+            g.label("ALSO LIKELY", tx, ay + 116, TextAlign::Left);
             const int a1 = k == first ? second : first;
             const int a2 = k == first ? third : second;
             g.fillStyle(Theme::textMuted);
@@ -2884,7 +2737,7 @@ struct Lichen : Effect {
                            ax + aw - 16, ay + 152);
             }
         }
-        aside(g, "a guess from the notes heard", ax + aw - 16, ay + ah - 14, TextAlign::Right);
+        g.aside("a guess from the notes heard", ax + aw - 16, ay + ah - 14, TextAlign::Right, 10.5);
     }
 
     // --- health
@@ -2896,13 +2749,10 @@ struct Lichen : Effect {
         const int colour =
             state < 0 ? kGridLit : (state == 0 ? kLichen : (state == 1 ? kRust : kClay));
         g.fillStyle(colour);
-        g.beginPath();
-        g.circle(ex + 22, y, 4);
-        g.fill();
+        g.fillCircle(ex + 22, y, 4);
         g.fillStyle(state > 0 ? Theme::text : Theme::textMuted);
         g.font(10.5);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         g.fillText(name, ex + 34, y);
         valueStyle(g, 10.5);
         g.fillStyle(state > 0 ? colour : Theme::textMuted);
@@ -2910,10 +2760,10 @@ struct Lichen : Effect {
     }
 
     void drawHealth(Canvas& g) {
-        panel(g, ex, ey, ew, eh);
-        heading(g, "Health", ex + 16, ey + 20);
-        aside(g, accumulate.on() ? "since play" : "last 60 s", ex + ew - 16, ey + 20,
-              TextAlign::Right);
+        g.shadedPanel(ex, ey, ew, eh, kGroundBottom);
+        g.heading("Health", ex + 16, ey + 20, 14);
+        g.aside(accumulate.on() ? "since play" : "last 60 s", ex + ew - 16, ey + 20,
+                TextAlign::Right, 10.5);
         const bool any = samplePeak.value() > -69.95;
         const double vx0 = ex + ew - 16;
         const double tp = truePeak.value();

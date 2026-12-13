@@ -1613,6 +1613,30 @@ class Canvas {
     void fillText(const char* text, double x, double y);
     double measureText(const char* text) const;  // its width
 
+    // A path shortcut starts a new path and leaves it available for
+    // another fill or stroke. Styles persist, as in the primitive calls.
+    void setStroke(int colour, double width);
+    void align(TextAlign horizontal, TextBaseline vertical);
+    void strokeLine(double x1, double y1, double x2, double y2);
+    void fillRoundRect(double x, double y, double w, double h, double radius);
+    void strokeRoundRect(double x, double y, double w, double h, double radius);
+    void fillCircle(double x, double y, double radius);
+    void strokeCircle(double x, double y, double radius);
+    void fillEllipse(double x, double y, double radiusX, double radiusY);
+    void strokeArc(double x, double y, double radius, double startAngle, double endAngle);
+
+    // Themed editor components. buttonFace also sets up the caption style.
+    void shadedPanel(double x, double y, double w, double h, int bottom);
+    void shadedWell(double x, double y, double w, double h, int top, int bottom);
+    void heading(const char* text, double x, double y, double size);
+    void aside(const char* text, double x, double y, TextAlign edge, double size);
+    void label(const char* text, double x, double y, TextAlign edge);
+    void buttonFace(double x, double y, double w, double h, double radius, int background,
+                    bool outline, int ink, double size);
+    // Two horizontal dBFS bars from -60 to 0, with red above -0.1 dB.
+    void stereoMeter(double x, double y, double w, double leftDb, double rightDb, int background,
+                     int low, int high);
+
     // The editor's furniture, in its palette: a raised panel with a title
     // ("" for none), a recessed well, a level meter (dBFS, -72 to +6), and a
     // graph's grid lines, at 1, 2 and 5 of each decade from lowHz to highHz

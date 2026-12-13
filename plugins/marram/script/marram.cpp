@@ -3941,57 +3941,6 @@ struct Marram : Instrument {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void panel(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, Theme::surface, kGroundBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 10);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-        g.strokeStyle(Theme::lineLit);
-        g.globalAlpha(0.5);
-        g.beginPath();
-        g.moveTo(x + 10, y + 0.5);
-        g.lineTo(x + w - 10, y + 0.5);
-        g.stroke();
-        g.globalAlpha(1.0);
-    }
-
-    void well(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, kGraphTop, kGraphBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 6);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-    }
-
-    void heading(Canvas& g, const char* text, double x, double y) {
-        g.fillStyle(Theme::text);
-        g.serifFont(15);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void aside(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.serifItalicFont(10.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void label(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
     bool hovered(double x, double y, double w, double h) const {
         return dragging == 0 && hoverX >= x && hoverX < x + w && hoverY >= y && hoverY < y + h;
     }
@@ -4005,15 +3954,11 @@ struct Marram : Instrument {
         if (!dialLive[k]) g.globalAlpha(0.35);
         const double start = 0.75 * pi, sweep = 1.5 * pi;
         g.lineCap(LineCap::Round);
-        g.strokeStyle(kInk);
-        g.lineWidth(r > 20 ? 5.5 : 4.5);
-        g.beginPath();
-        g.arc(x, y, r, start, start + sweep);
-        g.stroke();
+        g.setStroke(kInk, r > 20 ? 5.5 : 4.5);
+        g.strokeArc(x, y, r, start, start + sweep);
         const double at = start + sweep * clamp(readParam(code, 0), 0.0, 1.0);
         const double from = bipolar(code) ? start + 0.5 * sweep : start;
-        g.strokeStyle(dialColour[k]);
-        g.lineWidth(r > 20 ? 4.0 : 3.2);
+        g.setStroke(dialColour[k], r > 20 ? 4.0 : 3.2);
         if (abs(at - from) > 0.001) {
             g.beginPath();
             if (at >= from)
@@ -4023,24 +3968,17 @@ struct Marram : Instrument {
             g.stroke();
         }
         g.radialGradient(x, y - r * 0.25, 2, r - 3, hot ? kKnobHot : kKnobLight, kKnobDark);
-        g.beginPath();
-        g.circle(x, y, r - 6);
-        g.fill();
-        g.strokeStyle(Theme::text);
-        g.lineWidth(1.8);
-        g.beginPath();
-        g.moveTo(x + cos(at) * (r - 13), y + sin(at) * (r - 13));
-        g.lineTo(x + cos(at) * (r - 7.5), y + sin(at) * (r - 7.5));
-        g.stroke();
+        g.fillCircle(x, y, r - 6);
+        g.setStroke(Theme::text, 1.8);
+        g.strokeLine(x + cos(at) * (r - 13), y + sin(at) * (r - 13), x + cos(at) * (r - 7.5),
+                     y + sin(at) * (r - 7.5));
         g.fillStyle(Theme::textFaint);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         fillDialName(g, code, x, y - r - 9);
         g.fillStyle(hot ? Theme::text : Theme::textMuted);
         g.monoFont(9.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         fillParam(g, code, x, y + r + 9);
         g.globalAlpha(1.0);
     }
@@ -4062,25 +4000,14 @@ struct Marram : Instrument {
 
     // A button's face, and the style its text takes.
     void pill(Canvas& g, double x, double y, double w, double h, bool lit, int colour, bool hot) {
-        g.fillStyle(lit ? colour : (hot ? 0x3A2F27 : Theme::raised));
-        g.beginPath();
-        g.roundRect(x, y, w, h, min(h * 0.5, 11.0));
-        g.fill();
-        if (!lit) {
-            g.strokeStyle(Theme::line);
-            g.lineWidth(1);
-            g.stroke();
-        }
-        g.fillStyle(lit ? kInk : (hot ? Theme::text : Theme::textMuted));
-        g.boldFont(9);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.buttonFace(x, y, w, h, min(h * 0.5, 11.0),
+                     lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
+                     lit ? kInk : (hot ? Theme::text : Theme::textMuted), 9);
     }
 
     // An LFO shape's icon: a cycle of it.
     void shapeIcon(Canvas& g, int shape, double x, double y, double w, double h, int colour) {
-        g.strokeStyle(colour);
-        g.lineWidth(1.4);
+        g.setStroke(colour, 1.4);
         g.lineJoin(LineJoin::Round);
         g.beginPath();
         for (int i = 0; i <= 24; ++i) {
@@ -4102,8 +4029,7 @@ struct Marram : Instrument {
         const bool hot = k == hotButton;
         const bool lit = buttonLit(k);
         if (style == bStep) {
-            g.strokeStyle(hot ? Theme::text : Theme::textMuted);
-            g.lineWidth(1.6);
+            g.setStroke(hot ? Theme::text : Theme::textMuted, 1.6);
             g.lineCap(LineCap::Round);
             const double cx = x + w * 0.5, cy = y + h * 0.5, d = buttonValue[k] < 0 ? 1.0 : -1.0;
             g.beginPath();
@@ -4115,11 +4041,8 @@ struct Marram : Instrument {
         }
         if (style == bShape) {
             g.fillStyle(lit ? 0x3A2F3F : (hot ? 0x3A2F27 : Theme::raised));
-            g.beginPath();
-            g.roundRect(x, y, w, h, 6);
-            g.fill();
-            g.strokeStyle(lit ? buttonColour[k] : Theme::line);
-            g.lineWidth(1);
+            g.fillRoundRect(x, y, w, h, 6);
+            g.setStroke(lit ? buttonColour[k] : Theme::line, 1);
             g.stroke();
             shapeIcon(g, buttonValue[k], x + 8, y + 4, w - 16, h - 8,
                       lit ? buttonColour[k] : (hot ? Theme::text : Theme::textFaint));
@@ -4137,24 +4060,16 @@ struct Marram : Instrument {
         const bool lit = buttonLit(k);
         const bool hot = k == hotButton;
         g.fillStyle(lit ? Theme::raised : (hot ? 0x2E251E : kInk));
-        g.beginPath();
-        g.roundRect(x, y, w, h, 7);
-        g.fill();
-        g.strokeStyle(lit ? Theme::lineLit : Theme::line);
-        g.lineWidth(1);
+        g.fillRoundRect(x, y, w, h, 7);
+        g.setStroke(lit ? Theme::lineLit : Theme::line, 1);
         g.stroke();
         if (lit) {
-            g.strokeStyle(buttonColour[k]);
-            g.lineWidth(2);
-            g.beginPath();
-            g.moveTo(x + 10, y + h - 1.5);
-            g.lineTo(x + w - 10, y + h - 1.5);
-            g.stroke();
+            g.setStroke(buttonColour[k], 2);
+            g.strokeLine(x + 10, y + h - 1.5, x + w - 10, y + h - 1.5);
         }
         g.fillStyle(lit ? Theme::text : Theme::textMuted);
         g.boldFont(10.5);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         if (osc)
             fillOsc(g, buttonValue[k], x + 12, y + 13);
         else
@@ -4166,31 +4081,10 @@ struct Marram : Instrument {
         else
             fillFilter(g, type, x + 12, y + 27);
         g.fillStyle(on ? buttonColour[k] : kInk);
-        g.beginPath();
-        g.circle(x + w - 14, y + h * 0.5, 3.5);
-        g.fill();
+        g.fillCircle(x + w - 14, y + h * 0.5, 3.5);
         if (!on) {
-            g.strokeStyle(Theme::lineLit);
-            g.lineWidth(1);
+            g.setStroke(Theme::lineLit, 1);
             g.stroke();
-        }
-    }
-
-    void drawLevel(Canvas& g, double x, double y, double w, double left, double right) {
-        for (int c = 0; c < 2; ++c) {
-            const double db = c == 0 ? left : right;
-            const double y0 = y + c * 6;
-            g.fillStyle(kInk);
-            g.beginPath();
-            g.roundRect(x, y0, w, 4, 2);
-            g.fill();
-            const double t = clamp((db + 60.0) / 60.0, 0.0, 1.0);
-            if (t > 0.0) {
-                g.linearGradient(x, 0, x + w, 0, kMeterLow, db > -0.1 ? Theme::alert : kMeterHigh);
-                g.beginPath();
-                g.roundRect(x, y0, w * t, 4, 2);
-                g.fill();
-            }
         }
     }
 
@@ -4211,8 +4105,7 @@ struct Marram : Instrument {
             const double base = x - 9 + k * 3.2;
             const double tall = 22 + 6 * sin(k * 1.7);
             const double lean = 5 + k * 1.3;
-            g.strokeStyle(k < playing ? kLinen : (imod(k, 2) == 0 ? kGrass : 0x8A9A57));
-            g.lineWidth(1.5);
+            g.setStroke(k < playing ? kLinen : (imod(k, 2) == 0 ? kGrass : 0x8A9A57), 1.5);
             g.beginPath();
             g.moveTo(base, y + 12);
             g.quadraticCurveTo(base + lean * 0.2, y + 12 - tall * 0.6, base + lean, y + 12 - tall);
@@ -4225,8 +4118,7 @@ struct Marram : Instrument {
     void drawSummary(Canvas& g, double x, double y) {
         g.fillStyle(Theme::textMuted);
         g.serifItalicFont(13);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         int any = 0;
         for (int o = 0; o < 4; ++o) {
             const int t = choiceOf(oc(o, oType));
@@ -4276,20 +4168,18 @@ struct Marram : Instrument {
         drawMark(g, 32, 30);
         g.fillStyle(Theme::text);
         g.serifFont(25);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         g.fillText("Marram", 62, 41);
         drawSummary(g, 70 + g.measureText("Marram"), 41);
         // The voices playing, of how many.
-        label(g, "VOICES", 880, 24, TextAlign::Center);
+        g.label("VOICES", 880, 24, TextAlign::Center);
         g.fillStyle(Theme::text);
         g.monoFont(13);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         const int most = choiceOf(cMode) == 0 ? roundToInt(valueOf(cPolyphony)) : 1;
         g.fillText(format("%d / %d", soundingNow.get(), most), 880, 42);
-        label(g, "OUT", 1004, 30, TextAlign::Right);
-        drawLevel(g, 1012, 25, 200, outLeft.get(), outRight.get());
+        g.label("OUT", 1004, 30, TextAlign::Right);
+        g.stereoMeter(1012, 25, 200, outLeft.get(), outRight.get(), kInk, kMeterLow, kMeterHigh);
     }
 
     // --- the oscillators ----------------------------------------------------------------------
@@ -4347,18 +4237,14 @@ struct Marram : Instrument {
 
     void drawWave(Canvas& g) {
         const double x = waveX, y = waveY, w = waveW, h = waveH;
-        well(g, x, y, w, h);
+        g.shadedWell(x, y, w, h, kGraphTop, kGraphBottom);
         const int o = oscTab;
         const int type = choiceOf(oc(o, oType));
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.beginPath();
-        g.moveTo(x + 8, y + h * 0.5);
-        g.lineTo(x + w - 8, y + h * 0.5);
-        g.stroke();
+        g.setStroke(Theme::line, 1);
+        g.strokeLine(x + 8, y + h * 0.5, x + w - 8, y + h * 0.5);
         if (type == kOff) {
-            aside(g, "off: choose what it is above", x + w * 0.5, y + h * 0.5 - 14,
-                  TextAlign::Center);
+            g.aside("off: choose what it is above", x + w * 0.5, y + h * 0.5 - 14,
+                    TextAlign::Center, 10.5);
             return;
         }
         // Two cycles, as tall as its level.
@@ -4395,8 +4281,7 @@ struct Marram : Instrument {
             for (int i = 0; i <= 120; ++i) peak = max(peak, abs(wavePoint(o, type, i / 120.0, i)));
             peak = max(peak, 1e-6);
         }
-        g.strokeStyle(kGrass);
-        g.lineWidth(1.8);
+        g.setStroke(kGrass, 1.8);
         g.lineJoin(LineJoin::Round);
         g.beginPath();
         for (int i = 0; i <= 240; ++i) {
@@ -4412,16 +4297,15 @@ struct Marram : Instrument {
         if (type == kWavetable) {
             g.fillStyle(Theme::text);
             g.boldFont(9.5);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             fillTable(g, choiceOf(oc(o, oTable)), x + w * 0.5, y + h + 19);
         }
     }
 
     void drawOscPanel(Canvas& g) {
-        panel(g, oscX, oscY, oscW, oscH);
-        heading(g, "Oscillators", oscX + 18, oscY + 24);
-        aside(g, "what each note is made of", oscX + oscW - 18, oscY + 24, TextAlign::Right);
+        g.shadedPanel(oscX, oscY, oscW, oscH, kGroundBottom);
+        g.heading("Oscillators", oscX + 18, oscY + 24, 15);
+        g.aside("what each note is made of", oscX + oscW - 18, oscY + 24, TextAlign::Right, 10.5);
         for (int k = 0; k < buttons; ++k)
             if (buttonCode[k] == eOscTab) {
                 const int o = buttonValue[k];
@@ -4432,10 +4316,10 @@ struct Marram : Instrument {
         const int type = choiceOf(oc(oscTab, oType));
         if (type == kOff) return;
         const double by = oscY + oscH - 38;
-        label(g, "TO", oscX + 18, by + 11, TextAlign::Left);
+        g.label("TO", oscX + 18, by + 11, TextAlign::Left);
         if (type == kAnalog || type == kWavetable || type == kFm)
-            label(g, "FM FROM", oscX + 330, by + 11, TextAlign::Right);
-        if (type == kSub) label(g, "OCTAVE", oscX + 312 + 39, oscY + 214, TextAlign::Center);
+            g.label("FM FROM", oscX + 330, by + 11, TextAlign::Right);
+        if (type == kSub) g.label("OCTAVE", oscX + 312 + 39, oscY + 214, TextAlign::Center);
     }
 
     // --- the filters --------------------------------------------------------------------------
@@ -4554,8 +4438,7 @@ struct Marram : Instrument {
             }
         }
         g.globalAlpha(alpha);
-        g.strokeStyle(colour);
-        g.lineWidth(fill ? 1.8 : 1.2);
+        g.setStroke(colour, fill ? 1.8 : 1.2);
         g.lineJoin(LineJoin::Round);
         g.stroke();
         g.globalAlpha(1.0);
@@ -4577,8 +4460,8 @@ struct Marram : Instrument {
     }
 
     void drawFilterPanel(Canvas& g) {
-        panel(g, filX, filY, filW, filH);
-        heading(g, "Filters", filX + 18, filY + 24);
+        g.shadedPanel(filX, filY, filW, filH, kGroundBottom);
+        g.heading("Filters", filX + 18, filY + 24, 15);
         for (int k = 0; k < buttons; ++k)
             if (buttonCode[k] == eFilterTab) {
                 const int f = buttonValue[k];
@@ -4589,19 +4472,13 @@ struct Marram : Instrument {
         const double rx = filX + 400, ry = filY + 61;
         const bool both = choiceOf(fc(0, fType)) != kOff && choiceOf(fc(1, fType)) != kOff;
         const bool serial = choiceOf(cRouting) == 0;
-        g.strokeStyle(both ? kSand : Theme::lineLit);
-        g.lineWidth(1.2);
+        g.setStroke(both ? kSand : Theme::lineLit, 1.2);
         g.globalAlpha(both ? 0.9 : 0.5);
         if (serial) {
-            g.beginPath();
-            g.moveTo(rx, ry);
-            g.lineTo(rx + 160, ry);
-            g.stroke();
+            g.strokeLine(rx, ry, rx + 160, ry);
             for (int k = 0; k < 2; ++k) {
                 g.fillStyle(Theme::raised);
-                g.beginPath();
-                g.roundRect(rx + 30 + k * 70, ry - 9, 34, 18, 4);
-                g.fill();
+                g.fillRoundRect(rx + 30 + k * 70, ry - 9, 34, 18, 4);
                 g.stroke();
             }
         } else {
@@ -4621,29 +4498,22 @@ struct Marram : Instrument {
             g.stroke();
             for (int k = 0; k < 2; ++k) {
                 g.fillStyle(Theme::raised);
-                g.beginPath();
-                g.roundRect(rx + 63, ry - 18 + k * 20, 34, 16, 4);
-                g.fill();
+                g.fillRoundRect(rx + 63, ry - 18 + k * 20, 34, 16, 4);
                 g.stroke();
             }
         }
         g.globalAlpha(1.0);
         g.fillStyle(Theme::textMuted);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText("1", serial ? rx + 47 : rx + 80, serial ? ry : ry - 10);
         g.fillText("2", serial ? rx + 117 : rx + 80, serial ? ry : ry + 10);
 
         // The response.
-        well(g, curveX, curveY, curveW, curveH);
+        g.shadedWell(curveX, curveY, curveW, curveH, kGraphTop, kGraphBottom);
         g.frequencyGrid(curveX, curveY, curveW, curveH, 20, 20000);
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.beginPath();
-        g.moveTo(curveX + 4, dbY(0.0));
-        g.lineTo(curveX + curveW - 4, dbY(0.0));
-        g.stroke();
+        g.setStroke(Theme::line, 1);
+        g.strokeLine(curveX + 4, dbY(0.0), curveX + curveW - 4, dbY(0.0));
         const int f = filterTab;
         const int type = choiceOf(fc(f, fType));
         g.save();
@@ -4653,28 +4523,25 @@ struct Marram : Instrument {
         if (type != kOff) drawCurve(g, f, kSand, 1.0, true);
         g.restore();
         if (type == kOff) {
-            aside(g, "off: the oscillators sent here pass through", curveX + curveW * 0.5,
-                  curveY + curveH * 0.5 - 16, TextAlign::Center);
+            g.aside("off: the oscillators sent here pass through", curveX + curveW * 0.5,
+                    curveY + curveH * 0.5 - 16, TextAlign::Center, 10.5);
             return;
         }
         const double nx = nodeX(f), ny = nodeY(f);
         const bool hot = dragging == 2 || hovered(nx - 10, ny - 10, 20, 20);
         g.fillStyle(kInk);
-        g.beginPath();
-        g.circle(nx, ny, hot ? 7.5 : 6.5);
-        g.fill();
-        g.strokeStyle(kSand);
-        g.lineWidth(2);
+        g.fillCircle(nx, ny, hot ? 7.5 : 6.5);
+        g.setStroke(kSand, 2);
         g.stroke();
         // The names over the choices, as a dial's.
         const double cx = fCol + 2.5 * fStep;
-        if (type == kLadder) label(g, "SLOPE", cx, fRow1 - 30, TextAlign::Center);
-        if (type == kSvf) label(g, "MODE", cx, fRow1 - 30, TextAlign::Center);
-        if (type == kFormant) label(g, "VOWEL", cx, fRow1 - 30, TextAlign::Center);
+        if (type == kLadder) g.label("SLOPE", cx, fRow1 - 30, TextAlign::Center);
+        if (type == kSvf) g.label("MODE", cx, fRow1 - 30, TextAlign::Center);
+        if (type == kFormant) g.label("VOWEL", cx, fRow1 - 30, TextAlign::Center);
         if (type == kComb) {
-            label(g, "POLARITY", fCol + 3 * fStep, fRow1 - 30, TextAlign::Center);
-            aside(g, "a comb tuned to its pitch: keytrack 100 % plays the note",
-                  curveX + curveW * 0.5, curveY + curveH + 34, TextAlign::Center);
+            g.label("POLARITY", fCol + 3 * fStep, fRow1 - 30, TextAlign::Center);
+            g.aside("a comb tuned to its pitch: keytrack 100 % plays the note",
+                    curveX + curveW * 0.5, curveY + curveH + 34, TextAlign::Center, 10.5);
         }
     }
 
@@ -4701,9 +4568,9 @@ struct Marram : Instrument {
     double levelY(double level) const { return shapeY + shapeH - 10 - (shapeH - 22) * level; }
 
     void drawEnvPanel(Canvas& g) {
-        panel(g, envX, envY, envW, envH);
-        heading(g, "Envelopes", envX + 18, envY + 24);
-        well(g, shapeX, shapeY, shapeW, shapeH);
+        g.shadedPanel(envX, envY, envW, envH, kGroundBottom);
+        g.heading("Envelopes", envX + 18, envY + 24, 15);
+        g.shadedWell(shapeX, shapeY, shapeW, shapeH, kGraphTop, kGraphBottom);
         const int base = envBase(envTab);
         const int colour = envColour(envTab);
         const double s = valueOf(base + 2);
@@ -4728,8 +4595,7 @@ struct Marram : Instrument {
         g.globalAlpha(0.12);
         g.fill();
         g.globalAlpha(1.0);
-        g.strokeStyle(colour);
-        g.lineWidth(1.8);
+        g.setStroke(colour, 1.8);
         g.lineJoin(LineJoin::Round);
         g.stroke();
         // The handles: the attack's peak, the decay's end, the release's.
@@ -4738,11 +4604,8 @@ struct Marram : Instrument {
             const double hy = k == 0 ? top : k == 1 ? sy : bottom;
             const bool hot = (dragging == 3 && handle == k) || hovered(hx - 9, hy - 9, 18, 18);
             g.fillStyle(kInk);
-            g.beginPath();
-            g.circle(hx, hy, hot ? 6 : 5);
-            g.fill();
-            g.strokeStyle(colour);
-            g.lineWidth(1.8);
+            g.fillCircle(hx, hy, hot ? 6 : 5);
+            g.setStroke(colour, 1.8);
             g.stroke();
         }
         // Where the newest note is.
@@ -4756,37 +4619,31 @@ struct Marram : Instrument {
             if (stage == 3) x = xd + 0.5 * (xs - xd);
             if (stage == 4) x = xs + (xr - xs) * clamp(1.0 - cbrt(level / max(s, 1e-6)), 0.0, 1.0);
             g.fillStyle(kLinen);
-            g.beginPath();
-            g.circle(x, levelY(level), 3.5);
-            g.fill();
+            g.fillCircle(x, levelY(level), 3.5);
         }
         if (envTab == 1) {
             const double mid = (eColA + eColB) * 0.5;
-            aside(g, "it moves each cutoff", mid, eRow2 - 8, TextAlign::Center);
-            aside(g, "by its filter's Env 2", mid, eRow2 + 8, TextAlign::Center);
+            g.aside("it moves each cutoff", mid, eRow2 - 8, TextAlign::Center, 10.5);
+            g.aside("by its filter's Env 2", mid, eRow2 + 8, TextAlign::Center, 10.5);
         }
         if (envTab == 2) {
             const double mid = (eColA + eColB) * 0.5;
-            aside(g, "a source for routes alone:", mid, eRow1 - 8, TextAlign::Center);
-            aside(g, "route env3 to anything", mid, eRow1 + 8, TextAlign::Center);
+            g.aside("a source for routes alone:", mid, eRow1 - 8, TextAlign::Center, 10.5);
+            g.aside("route env3 to anything", mid, eRow1 + 8, TextAlign::Center, 10.5);
         }
     }
 
     // --- the LFOs -----------------------------------------------------------------------------
 
     void drawLfoPanel(Canvas& g) {
-        panel(g, lfoX, lfoY, lfoW, lfoH);
-        heading(g, "LFOs", lfoX + 18, lfoY + 24);
-        well(g, cycleX, cycleY, cycleW, cycleH);
+        g.shadedPanel(lfoX, lfoY, lfoW, lfoH, kGroundBottom);
+        g.heading("LFOs", lfoX + 18, lfoY + 24, 15);
+        g.shadedWell(cycleX, cycleY, cycleW, cycleH, kGraphTop, kGraphBottom);
         const int l = lfoTab;
         const int shape = choiceOf(lc(l, lShape));
         const double mid = cycleY + cycleH * 0.5, half = cycleH * 0.38;
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.beginPath();
-        g.moveTo(cycleX + 6, mid);
-        g.lineTo(cycleX + cycleW - 6, mid);
-        g.stroke();
+        g.setStroke(Theme::line, 1);
+        g.strokeLine(cycleX + 6, mid, cycleX + cycleW - 6, mid);
         // Two cycles from a note's start, fading in over the delay.
         const bool synced = valueOf(lc(l, lSync)) > 0.5;
         const double hz =
@@ -4821,26 +4678,24 @@ struct Marram : Instrument {
             const double total = start + 2.0 * t;
             const double v = lfoWave(shape, total - floor(total), floorToInt(total), 7);
             g.fillStyle(kLinen);
-            g.beginPath();
-            g.circle(cycleX + 8 + t * (cycleW - 16), mid - v * half, 3.5);
-            g.fill();
+            g.fillCircle(cycleX + 8 + t * (cycleW - 16), mid - v * half, 3.5);
         }
     }
 
     // --- the routes and the voice -------------------------------------------------------------
 
     void drawModPanel(Canvas& g) {
-        panel(g, modX, modY, modW, modH);
-        heading(g, "Modulation", modX + 18, modY + 22);
-        aside(g, "a source moves a setting by an amount in the setting's own unit",
-              modX + modW - 18, modY + 22, TextAlign::Right);
+        g.shadedPanel(modX, modY, modW, modH, kGroundBottom);
+        g.heading("Modulation", modX + 18, modY + 22, 15);
+        g.aside("a source moves a setting by an amount in the setting's own unit", modX + modW - 18,
+                modY + 22, TextAlign::Right, 10.5);
     }
 
     void drawVoicePanel(Canvas& g) {
-        panel(g, voiX, voiY, voiW, voiH);
-        heading(g, "Voice", voiX + 18, voiY + 24);
-        label(g, "MODE", voiX + 121, vRow1 - 26, TextAlign::Center);
-        label(g, "OVERSAMPLING", voiX + 121, vRow2 - 26, TextAlign::Center);
+        g.shadedPanel(voiX, voiY, voiW, voiH, kGroundBottom);
+        g.heading("Voice", voiX + 18, voiY + 24, 15);
+        g.label("MODE", voiX + 121, vRow1 - 26, TextAlign::Center);
+        g.label("OVERSAMPLING", voiX + 121, vRow2 - 26, TextAlign::Center);
     }
 
     void draw(Canvas& g) {

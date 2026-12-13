@@ -1771,11 +1771,8 @@ struct Yarrow : Effect {
 
     void drawGrid(Canvas& g) {
         g.linearGradient(0, gy, 0, gy + gh, kGraphTop, kGraphBottom);
-        g.beginPath();
-        g.roundRect(gx, gy, gw, gh, 6);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
+        g.fillRoundRect(gx, gy, gw, gh, 6);
+        g.setStroke(Theme::line, 1);
         g.stroke();
         g.save();
         g.clip(gx, gy, gw, gh);
@@ -1789,10 +1786,7 @@ struct Yarrow : Effect {
                 const double x = hzToX(hz, 20, 20000, gx, gw);
                 g.strokeStyle(m == 1 ? kGridLit : kGrid);
                 g.globalAlpha(m == 1 || m == 2 || m == 5 ? 1.0 : 0.45);
-                g.beginPath();
-                g.moveTo(x, gy);
-                g.lineTo(x, gy + gh);
-                g.stroke();
+                g.strokeLine(x, gy, x, gy + gh);
             }
         }
         g.globalAlpha(1.0);
@@ -1801,10 +1795,7 @@ struct Yarrow : Effect {
         for (double db = -r; db <= r + 0.001; db += step) {
             const double y = dbToY(db, -r, r, gy, gh);
             g.strokeStyle(abs(db) < 0.001 ? kGridLit : kGrid);
-            g.beginPath();
-            g.moveTo(gx, y);
-            g.lineTo(gx + gw, y);
-            g.stroke();
+            g.strokeLine(gx, y, gx + gw, y);
         }
         g.restore();
         // Labels: frequencies along the foot, the curve's dB down the right.
@@ -1820,8 +1811,7 @@ struct Yarrow : Effect {
         drawHzLabel(g, 2000, "2k");
         drawHzLabel(g, 5000, "5k");
         drawHzLabel(g, 10000, "10k");
-        g.textAlign(TextAlign::Right);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Right, TextBaseline::Middle);
         for (double db = -r + step; db <= r - step + 0.001; db += step) {
             const double y = dbToY(db, -r, r, gy, gh);
             g.fillText(db > 0.001 ? format("+%.0f", db) : format("%.0f", db), gx + gw - 6, y - 6);
@@ -1865,8 +1855,7 @@ struct Yarrow : Effect {
                 g.fill();
             }
             g.globalAlpha(0.55);
-            g.strokeStyle(bandColour(selected));
-            g.lineWidth(1.2);
+            g.setStroke(bandColour(selected), 1.2);
             g.beginPath();
             for (int k = 0; k <= steps; ++k) {
                 const double x = gx + gw * k / steps;
@@ -1912,8 +1901,7 @@ struct Yarrow : Effect {
         }
         g.stroke();
         g.globalAlpha(1.0);
-        g.strokeStyle(kCurve);
-        g.lineWidth(2);
+        g.setStroke(kCurve, 2);
         g.stroke();
         g.restore();
     }
@@ -1956,32 +1944,23 @@ struct Yarrow : Effect {
                     const double yNow =
                         dbToY(clamp(static_cast<double>(uiLive[b]), -r, r), -r, r, gy, gh);
                     g.globalAlpha(1.0);
-                    g.strokeStyle(bandColour(b));
-                    g.lineWidth(2);
-                    g.beginPath();
-                    g.circle(x, yNow, 4.5);
-                    g.stroke();
+                    g.setStroke(bandColour(b), 2);
+                    g.strokeCircle(x, yNow, 4.5);
                 }
                 if (b == selected) {
                     g.strokeStyle(Theme::text);
                     g.globalAlpha(s.on ? 0.9 : 0.5);
                     g.lineWidth(1.5);
-                    g.beginPath();
-                    g.circle(x, y, radius + 4);
-                    g.stroke();
+                    g.strokeCircle(x, y, radius + 4);
                 }
                 g.globalAlpha(s.on ? 1.0 : 0.55);
                 g.fillStyle(s.on ? bandColour(b) : kInk);
-                g.strokeStyle(bandColour(b));
-                g.lineWidth(1.6);
-                g.beginPath();
-                g.circle(x, y, radius);
-                g.fill();
+                g.setStroke(bandColour(b), 1.6);
+                g.fillCircle(x, y, radius);
                 g.stroke();
                 g.fillStyle(s.on ? kInk : bandColour(b));
                 g.boldFont(10);
-                g.textAlign(TextAlign::Center);
-                g.textBaseline(TextBaseline::Middle);
+                g.align(TextAlign::Center, TextBaseline::Middle);
                 g.fillText(format("%.0f", b + 1.0), x, y + 0.5);
                 // Where it works, when that is not both channels.
                 if (s.place != kStereo) {
@@ -2076,10 +2055,7 @@ struct Yarrow : Effect {
         g.strokeStyle(Theme::text);
         g.globalAlpha(0.22);
         g.lineWidth(1);
-        g.beginPath();
-        g.moveTo(hoverX, gy);
-        g.lineTo(hoverX, gy + gh);
-        g.stroke();
+        g.strokeLine(hoverX, gy, hoverX, gy + gh);
         g.globalAlpha(1.0);
         const double midi = 69.0 + 12.0 * log2(hz / 440.0);
         const int key = roundToInt(midi);
@@ -2107,16 +2083,12 @@ struct Yarrow : Effect {
         if (ty < gy + 4) ty = y + 14;
         g.fillStyle(kTip);
         g.globalAlpha(0.94);
-        g.beginPath();
-        g.roundRect(tx, ty, w, h, 5);
-        g.fill();
+        g.fillRoundRect(tx, ty, w, h, 5);
         g.globalAlpha(1.0);
-        g.strokeStyle(bandColour(b));
-        g.lineWidth(1);
+        g.setStroke(bandColour(b), 1);
         g.stroke();
         g.monoFont(10.5);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         g.fillStyle(Theme::text);
         drawHz(g, s.hz, tx + 9, ty + 12);
         g.fillStyle(Theme::textMuted);
@@ -2144,93 +2116,49 @@ struct Yarrow : Effect {
             const double db = c == 0 ? left : right;
             const double mx = x + c * 7;
             g.fillStyle(kInk);
-            g.beginPath();
-            g.roundRect(mx, top, 5, h, 2.5);
-            g.fill();
+            g.fillRoundRect(mx, top, 5, h, 2.5);
             const double t = clamp((db + 60.0) / 66.0, 0.0, 1.0);
             if (t > 0.0) {
                 g.linearGradient(0, top + h, 0, top, kMeterLow,
                                  db > -0.1 ? Theme::alert : kMeterHigh);
-                g.beginPath();
-                g.roundRect(mx, top + h * (1.0 - t), 5, h * t, 2.5);
-                g.fill();
+                g.fillRoundRect(mx, top + h * (1.0 - t), 5, h * t, 2.5);
             }
         }
         g.fillStyle(Theme::textFaint);
         g.monoFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(label, x + 6, gy + gh - 6);
     }
 
     // --- controls -------------------------------------------------------------------
 
     // A raised panel: lit a little from above, with a hairline edge.
-    void panel(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, Theme::surface, kGroundBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 10);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-        g.strokeStyle(Theme::lineLit);
-        g.globalAlpha(0.5);
-        g.beginPath();
-        g.moveTo(x + 10, y + 0.5);
-        g.lineTo(x + w - 10, y + 0.5);
-        g.stroke();
-        g.globalAlpha(1.0);
-    }
-
     // The mark: a yarrow's flat-topped head, clusters of florets on stems
     // that branch from one point.
     void drawMark(Canvas& g, double cx, double cy) {
-        g.strokeStyle(Theme::accent2);
-        g.lineWidth(1.1);
+        g.setStroke(Theme::accent2, 1.1);
         g.lineCap(LineCap::Round);
-        g.beginPath();
-        g.moveTo(cx, cy + 15);
-        g.lineTo(cx, cy + 6);
-        g.stroke();
+        g.strokeLine(cx, cy + 15, cx, cy + 6);
         for (int k = 0; k < 5; ++k) {
             const double hx = cx + (k - 2) * 5.0, hy = cy - 4 + abs(k - 2) * abs(k - 2) * 0.7;
-            g.beginPath();
-            g.moveTo(cx, cy + 6);
-            g.lineTo(hx, hy + 1.5);
-            g.stroke();
+            g.strokeLine(cx, cy + 6, hx, hy + 1.5);
         }
         for (int k = 0; k < 5; ++k) {
             const double hx = cx + (k - 2) * 5.0, hy = cy - 4 + abs(k - 2) * abs(k - 2) * 0.7;
             for (int j = 0; j < 4; ++j) {
                 g.fillStyle(Theme::text);
-                g.beginPath();
-                g.circle(hx + (j - 1.5) * 1.9, hy - (j == 1 || j == 2 ? 1.7 : 0.4), 1.25);
-                g.fill();
+                g.fillCircle(hx + (j - 1.5) * 1.9, hy - (j == 1 || j == 2 ? 1.7 : 0.4), 1.25);
             }
         }
         g.fillStyle(Theme::accent);
-        g.beginPath();
-        g.circle(cx, cy - 6.3, 1.25);
-        g.fill();
+        g.fillCircle(cx, cy - 6.3, 1.25);
     }
 
     void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
               int colour, bool enabled) {
         g.globalAlpha(enabled ? 1.0 : 0.35);
-        g.fillStyle(lit ? colour : Theme::raised);
-        g.beginPath();
-        g.roundRect(x, y, w, h, h * 0.5);
-        g.fill();
-        if (!lit) {
-            g.strokeStyle(Theme::line);
-            g.lineWidth(1);
-            g.stroke();
-        }
-        g.fillStyle(lit ? kInk : Theme::textMuted);
-        g.boldFont(9.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : Theme::raised, !lit,
+                     lit ? kInk : Theme::textMuted, 9.5);
         g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
         g.globalAlpha(1.0);
     }
@@ -2243,15 +2171,11 @@ struct Yarrow : Effect {
         const double start = 0.75 * pi, sweep = 1.5 * pi;
         g.globalAlpha(enabled ? 1.0 : 0.35);
         g.lineCap(LineCap::Round);
-        g.strokeStyle(kInk);
-        g.lineWidth(5);
-        g.beginPath();
-        g.arc(cx, cy, r, start, start + sweep);
-        g.stroke();
+        g.setStroke(kInk, 5);
+        g.strokeArc(cx, cy, r, start, start + sweep);
         const double at = start + sweep * clamp(norm, 0.0, 1.0);
         const double from = bipolar ? start + 0.5 * sweep : start;
-        g.strokeStyle(colour);
-        g.lineWidth(3.5);
+        g.setStroke(colour, 3.5);
         g.beginPath();
         if (at >= from)
             g.arc(cx, cy, r, from, at);
@@ -2259,19 +2183,13 @@ struct Yarrow : Effect {
             g.arc(cx, cy, r, at, from);
         g.stroke();
         g.radialGradient(cx, cy - 6, 2, r - 4, kKnobLight, kKnobDark);
-        g.beginPath();
-        g.circle(cx, cy, r - 6);
-        g.fill();
-        g.strokeStyle(Theme::text);
-        g.lineWidth(2);
-        g.beginPath();
-        g.moveTo(cx + cos(at) * (r - 14), cy + sin(at) * (r - 14));
-        g.lineTo(cx + cos(at) * (r - 8), cy + sin(at) * (r - 8));
-        g.stroke();
+        g.fillCircle(cx, cy, r - 6);
+        g.setStroke(Theme::text, 2);
+        g.strokeLine(cx + cos(at) * (r - 14), cy + sin(at) * (r - 14), cx + cos(at) * (r - 8),
+                     cy + sin(at) * (r - 8));
         g.fillStyle(Theme::textFaint);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(label, cx, cy - r - 11);
         g.globalAlpha(1.0);
     }
@@ -2335,20 +2253,16 @@ struct Yarrow : Effect {
     void drawBandPanel(Canvas& g) {
         const Setting& s = ui[selected];
         const int colour = bandColour(selected);
-        panel(g, bx, by, bw, bh);
+        g.shadedPanel(bx, by, bw, bh, kGroundBottom);
 
         // The band: its number, name and switch.
         g.fillStyle(s.on ? colour : kInk);
-        g.strokeStyle(colour);
-        g.lineWidth(1.6);
-        g.beginPath();
-        g.circle(bx + 26, rowY + 13, 13);
-        g.fill();
+        g.setStroke(colour, 1.6);
+        g.fillCircle(bx + 26, rowY + 13, 13);
         g.stroke();
         g.fillStyle(s.on ? kInk : colour);
         g.boldFont(13);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(format("%.0f", selected + 1.0), bx + 26, rowY + 13.5);
         g.textAlign(TextAlign::Left);
         g.fillStyle(Theme::text);
@@ -2365,16 +2279,12 @@ struct Yarrow : Effect {
             const double x = typeX + k * 35;
             const bool lit = s.kind == k;
             g.fillStyle(lit ? Theme::raised : kInk);
-            g.beginPath();
-            g.roundRect(x, rowY + 1, 31, 24, 5);
-            g.fill();
+            g.fillRoundRect(x, rowY + 1, 31, 24, 5);
             if (lit) {
-                g.strokeStyle(colour);
-                g.lineWidth(1);
+                g.setStroke(colour, 1);
                 g.stroke();
             }
-            g.strokeStyle(lit ? colour : Theme::textFaint);
-            g.lineWidth(1.6);
+            g.setStroke(lit ? colour : Theme::textFaint, 1.6);
             g.lineCap(LineCap::Round);
             g.lineJoin(LineJoin::Round);
             typeIcon(g, k, x, rowY + 1, 31, 24);
@@ -2385,18 +2295,14 @@ struct Yarrow : Effect {
             const double x = chanX + k * 31;
             const bool lit = s.place == k;
             g.fillStyle(lit ? Theme::raised : kInk);
-            g.beginPath();
-            g.roundRect(x, rowY + 1, 28, 24, 5);
-            g.fill();
+            g.fillRoundRect(x, rowY + 1, 28, 24, 5);
             if (lit) {
-                g.strokeStyle(colour);
-                g.lineWidth(1);
+                g.setStroke(colour, 1);
                 g.stroke();
             }
             g.fillStyle(lit ? colour : Theme::textFaint);
             g.boldFont(9.5);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             if (k == kStereo) g.fillText("ST", x + 14, rowY + 13.5);
             if (k == kMid) g.fillText("M", x + 14, rowY + 13.5);
             if (k == kSide) g.fillText("S", x + 14, rowY + 13.5);
@@ -2404,12 +2310,8 @@ struct Yarrow : Effect {
             if (k == kRight) g.fillText("R", x + 14, rowY + 13.5);
         }
 
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.beginPath();
-        g.moveTo(bx + 14, by + 46);
-        g.lineTo(bx + bw - 14, by + 46);
-        g.stroke();
+        g.setStroke(Theme::line, 1);
+        g.strokeLine(bx + 14, by + 46, bx + bw - 14, by + 46);
 
         // Frequency, gain, Q.
         dial(g, knobX(0), knobY, normOf(selected, fFreq), colour, false, true, "FREQUENCY");
@@ -2418,8 +2320,7 @@ struct Yarrow : Effect {
              s.kind == kTilt ? "SLOPE" : "Q");
         g.monoFont(10.5);
         g.fillStyle(Theme::text);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         drawHz(g, s.hz, knobX(0), knobY + 34);
         g.globalAlpha(hasGain(s.kind) ? 1.0 : 0.35);
         g.fillText(format("%+.1f dB", s.db), knobX(1), knobY + 34);
@@ -2446,10 +2347,7 @@ struct Yarrow : Effect {
         }
 
         g.strokeStyle(Theme::line);
-        g.beginPath();
-        g.moveTo(dynX - 14, by + 60);
-        g.lineTo(dynX - 14, by + bh - 14);
-        g.stroke();
+        g.strokeLine(dynX - 14, by + 60, dynX - 14, by + bh - 14);
 
         // Dynamics.
         const bool can = canBeDynamic(s.kind);
@@ -2458,23 +2356,15 @@ struct Yarrow : Effect {
         const double mx = dynX, my = knobY + 2, mw = 150;
         g.globalAlpha(dyn ? 1.0 : 0.35);
         g.fillStyle(kInk);
-        g.beginPath();
-        g.roundRect(mx, my, mw, 8, 4);
-        g.fill();
+        g.fillRoundRect(mx, my, mw, 8, 4);
         const double level = levelDb[selected];
         if (dyn && level > -60.0) {
             g.fillStyle(level > s.threshold ? colour : kIdle);
-            g.beginPath();
-            g.roundRect(mx, my, mw * clamp((level + 60.0) / 60.0, 0.0, 1.0), 8, 4);
-            g.fill();
+            g.fillRoundRect(mx, my, mw * clamp((level + 60.0) / 60.0, 0.0, 1.0), 8, 4);
         }
         const double tx = mx + mw * clamp((s.threshold + 60.0) / 60.0, 0.0, 1.0);
-        g.strokeStyle(Theme::text);
-        g.lineWidth(2);
-        g.beginPath();
-        g.moveTo(tx, my - 4);
-        g.lineTo(tx, my + 12);
-        g.stroke();
+        g.setStroke(Theme::text, 2);
+        g.strokeLine(tx, my - 4, tx, my + 12);
         g.monoFont(10);
         g.textAlign(TextAlign::Left);
         g.fillStyle(Theme::textMuted);
@@ -2519,19 +2409,14 @@ struct Yarrow : Effect {
     }
 
     void drawOutputPanel(Canvas& g) {
-        panel(g, ox, by, ow, bh);
+        g.shadedPanel(ox, by, ow, bh, kGroundBottom);
         g.fillStyle(Theme::text);
         g.serifFont(14);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         g.fillText("Output", ox + 16, rowY + 13);
         pill(g, ox + ow - 104, rowY + 2, 88, 22, "AUTO GAIN", autoGain.on(), Theme::accent, true);
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.beginPath();
-        g.moveTo(ox + 14, by + 46);
-        g.lineTo(ox + ow - 14, by + 46);
-        g.stroke();
+        g.setStroke(Theme::line, 1);
+        g.strokeLine(ox + 14, by + 46, ox + ow - 14, by + 46);
         dial(g, knobX(4), knobY, scale.normalized(), Theme::accent, false, true, "GAIN SCALE");
         dial(g, knobX(5), knobY, output.normalized(), Theme::accent, true, true, "OUTPUT");
         g.monoFont(10.5);
@@ -2557,8 +2442,7 @@ struct Yarrow : Effect {
         drawMark(g, 30, 29);
         g.fillStyle(Theme::text);
         g.serifFont(23);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         g.fillText("Yarrow", 50, 37);
         const double tw = g.measureText("Yarrow");
         g.fillStyle(Theme::textMuted);
@@ -2571,9 +2455,7 @@ struct Yarrow : Effect {
             const Setting& s = ui[b];
             g.fillStyle(s.on ? bandColour(b) : kInk);
             g.globalAlpha(s.on ? 1.0 : 0.8);
-            g.beginPath();
-            g.roundRect(x, y, 36, 26, 6);
-            g.fill();
+            g.fillRoundRect(x, y, 36, 26, 6);
             g.strokeStyle(b == selected ? Theme::text : bandColour(b));
             g.globalAlpha(b == selected ? 1.0 : (s.on ? 0.0 : 0.55));
             g.lineWidth(b == selected ? 1.6 : 1.0);

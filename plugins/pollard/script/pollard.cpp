@@ -3382,57 +3382,6 @@ struct Pollard : Instrument {
 
     // --- drawing --------------------------------------------------------------------------------
 
-    void panel(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, Theme::surface, kGroundBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 10);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-        g.strokeStyle(Theme::lineLit);
-        g.globalAlpha(0.5);
-        g.beginPath();
-        g.moveTo(x + 10, y + 0.5);
-        g.lineTo(x + w - 10, y + 0.5);
-        g.stroke();
-        g.globalAlpha(1.0);
-    }
-
-    void well(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, kGraphTop, kGraphBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 6);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-    }
-
-    void heading(Canvas& g, const char* text, double x, double y) {
-        g.fillStyle(Theme::text);
-        g.serifFont(15);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void aside(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.serifItalicFont(10.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void label(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
     // A dial: an arc from 7 to 5 o'clock, lit to the value (a bipolar one
     // from the top), its name over it and its value under it.
     void drawDial(Canvas& g, int k) {
@@ -3442,15 +3391,11 @@ struct Pollard : Instrument {
         if (!dialLive[k]) g.globalAlpha(0.35);
         const double from0 = 0.75 * pi, sweep = 1.5 * pi;
         g.lineCap(LineCap::Round);
-        g.strokeStyle(kInk);
-        g.lineWidth(r > 16 ? 5.0 : 4.0);
-        g.beginPath();
-        g.arc(x, y, r, from0, from0 + sweep);
-        g.stroke();
+        g.setStroke(kInk, r > 16 ? 5.0 : 4.0);
+        g.strokeArc(x, y, r, from0, from0 + sweep);
         const double at = from0 + sweep * clamp(readParam(code, 0), 0.0, 1.0);
         const double from = bipolar(code) ? from0 + 0.5 * sweep : from0;
-        g.strokeStyle(dialColour[k]);
-        g.lineWidth(r > 16 ? 3.6 : 3.0);
+        g.setStroke(dialColour[k], r > 16 ? 3.6 : 3.0);
         if (abs(at - from) > 0.001) {
             g.beginPath();
             if (at >= from)
@@ -3460,19 +3405,13 @@ struct Pollard : Instrument {
             g.stroke();
         }
         g.radialGradient(x, y - r * 0.25, 2, r - 3, hot ? kKnobHot : kKnobLight, kKnobDark);
-        g.beginPath();
-        g.circle(x, y, r - 5.5);
-        g.fill();
-        g.strokeStyle(Theme::text);
-        g.lineWidth(1.8);
-        g.beginPath();
-        g.moveTo(x + cos(at) * (r - 12), y + sin(at) * (r - 12));
-        g.lineTo(x + cos(at) * (r - 7), y + sin(at) * (r - 7));
-        g.stroke();
+        g.fillCircle(x, y, r - 5.5);
+        g.setStroke(Theme::text, 1.8);
+        g.strokeLine(x + cos(at) * (r - 12), y + sin(at) * (r - 12), x + cos(at) * (r - 7),
+                     y + sin(at) * (r - 7));
         g.fillStyle(Theme::textFaint);
         g.boldFont(8);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         fillDialName(g, code, x, y - r - 9);
         g.fillStyle(hot ? Theme::text : Theme::textMuted);
         g.monoFont(9.5);
@@ -3487,19 +3426,9 @@ struct Pollard : Instrument {
 
     // A button's face, and the style its text takes.
     void pill(Canvas& g, double x, double y, double w, double h, bool lit, int colour, bool hot) {
-        g.fillStyle(lit ? colour : (hot ? 0x3A2F27 : Theme::raised));
-        g.beginPath();
-        g.roundRect(x, y, w, h, min(h * 0.5, 11.0));
-        g.fill();
-        if (!lit) {
-            g.strokeStyle(Theme::line);
-            g.lineWidth(1);
-            g.stroke();
-        }
-        g.fillStyle(lit ? kInk : (hot ? Theme::text : Theme::textMuted));
-        g.boldFont(9);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.buttonFace(x, y, w, h, min(h * 0.5, 11.0),
+                     lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
+                     lit ? kInk : (hot ? Theme::text : Theme::textMuted), 9);
     }
 
     void drawButton(Canvas& g, int k) {
@@ -3508,24 +3437,6 @@ struct Pollard : Instrument {
         pill(g, x, y, w, h, buttonLit(k), buttonColour[k], k == hotButton);
         fillButton(g, buttonCode[k], buttonValue[k], x + w * 0.5, y + h * 0.5 + 0.5);
         g.globalAlpha(1.0);
-    }
-
-    void drawLevel(Canvas& g, double x, double y, double w, double left, double right) {
-        for (int c = 0; c < 2; ++c) {
-            const double db = c == 0 ? left : right;
-            const double y0 = y + c * 6;
-            g.fillStyle(kInk);
-            g.beginPath();
-            g.roundRect(x, y0, w, 4, 2);
-            g.fill();
-            const double t = clamp((db + 60.0) / 60.0, 0.0, 1.0);
-            if (t > 0.0) {
-                g.linearGradient(x, 0, x + w, 0, kMeterLow, db > -0.1 ? Theme::alert : kMeterHigh);
-                g.beginPath();
-                g.roundRect(x, y0, w * t, 4, 2);
-                g.fill();
-            }
-        }
     }
 
     // --- the mark and the header --------------------------------------------------------------
@@ -3548,8 +3459,7 @@ struct Pollard : Instrument {
             const double base = x - 7 + k * 0.93;
             const double lean = (k - 7.5) * 1.5;
             const double tall = 14 + 4 * sin(k * 2.3);
-            g.strokeStyle(glow[k] > 0.001 ? kLinen : (imod(k, 2) == 0 ? kShoot : 0x8A9A57));
-            g.lineWidth(1.1);
+            g.setStroke(glow[k] > 0.001 ? kLinen : (imod(k, 2) == 0 ? kShoot : 0x8A9A57), 1.1);
             g.beginPath();
             g.moveTo(base, y + 1);
             g.quadraticCurveTo(base + lean * 0.2, y + 1 - tall * 0.6, base + lean, y + 1 - tall);
@@ -3561,22 +3471,20 @@ struct Pollard : Instrument {
         drawMark(g, 34, 34);
         g.fillStyle(Theme::text);
         g.serifFont(25);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         g.fillText("Pollard", 60, 41);
         const double x = 68 + g.measureText("Pollard");
         g.fillStyle(Theme::textMuted);
         g.serifItalicFont(13);
         g.fillText("sixteen pads from ", x, 41);
         fillNote(g, choiceOf(cFirstKey), x + g.measureText("sixteen pads from "), 41);
-        label(g, "VOICES", 1032, 24, TextAlign::Center);
+        g.label("VOICES", 1032, 24, TextAlign::Center);
         g.fillStyle(Theme::text);
         g.monoFont(13);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(format("%d / %d", soundingNow.get(), kVoices), 1032, 42);
-        label(g, "MAIN", 1080, 30, TextAlign::Right);
-        drawLevel(g, 1088, 25, 120, outLeft.get(), outRight.get());
+        g.label("MAIN", 1080, 30, TextAlign::Right);
+        g.stereoMeter(1088, 25, 120, outLeft.get(), outRight.get(), kInk, kMeterLow, kMeterHigh);
     }
 
     // --- the pads -----------------------------------------------------------------------------
@@ -3619,27 +3527,19 @@ struct Pollard : Instrument {
         const bool hot = p == hotPad || (dragging == 3 && playedKey - choiceOf(cFirstKey) == p);
         const double lit = glow[p];
         g.linearGradient(0, y, 0, y + faceH, hot ? 0x3A2F27 : Theme::raised, kInk);
-        g.beginPath();
-        g.roundRect(x, y, cellW, faceH, 7);
-        g.fill();
+        g.fillRoundRect(x, y, cellW, faceH, 7);
         if (lit > 0.001) {
             g.fillStyle(kShoot);
             g.globalAlpha(0.10 + 0.30 * lit);
-            g.beginPath();
-            g.roundRect(x, y, cellW, faceH, 7);
-            g.fill();
+            g.fillRoundRect(x, y, cellW, faceH, 7);
             g.globalAlpha(1.0);
         }
-        g.strokeStyle(sel ? kWillow : Theme::line);
-        g.lineWidth(sel ? 1.6 : 1.0);
-        g.beginPath();
-        g.roundRect(x + 0.5, y + 0.5, cellW - 1, faceH - 1, 7);
-        g.stroke();
+        g.setStroke(sel ? kWillow : Theme::line, sel ? 1.6 : 1.0);
+        g.strokeRoundRect(x + 0.5, y + 0.5, cellW - 1, faceH - 1, 7);
         // Its number and key; its group and output.
         g.fillStyle(sel ? kWillow : Theme::text);
         g.boldFont(10);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         g.fillText(format("%d", p + 1), x + 8, y + 12);
         g.fillStyle(Theme::textFaint);
         g.monoFont(8.5);
@@ -3658,7 +3558,7 @@ struct Pollard : Instrument {
             g.fillText("REV", x + cellW - 8, y + faceH - 10);
         }
         if (framesShown[p] == 0) {
-            aside(g, "no sound", x + cellW * 0.5, y + faceH * 0.5 + 6, TextAlign::Center);
+            g.aside("no sound", x + cellW * 0.5, y + faceH * 0.5 + 6, TextAlign::Center, 10.5);
             return;
         }
         drawPeaks(g, p, x + 8, y + faceH * 0.5 + 8, cellW - 16, faceH * 0.5 - 22,
@@ -3666,10 +3566,10 @@ struct Pollard : Instrument {
     }
 
     void drawPadsPanel(Canvas& g) {
-        panel(g, padsX, padsY, padsW, padsH);
-        heading(g, "Pads", padsX + 18, padsY + 25);
-        aside(g, "press to play, higher is harder; drop a file on a pad's name", padsX + padsW - 18,
-              padsY + 25, TextAlign::Right);
+        g.shadedPanel(padsX, padsY, padsW, padsH, kGroundBottom);
+        g.heading("Pads", padsX + 18, padsY + 25, 15);
+        g.aside("press to play, higher is harder; drop a file on a pad's name", padsX + padsW - 18,
+                padsY + 25, TextAlign::Right, 10.5);
         for (int p = 0; p < kPads; ++p) drawPad(g, p);
     }
 
@@ -3680,27 +3580,23 @@ struct Pollard : Instrument {
     double xOfShare(double p) const { return inX + inW * clamp(p, 0.0, 1.0); }
 
     void drawWave(Canvas& g) {
-        well(g, wavX, wavY, wavW, wavH);
+        g.shadedWell(wavX, wavY, wavW, wavH, kGraphTop, kGraphBottom);
         const int n = framesShown[selected];
         if (n == 0) {
-            aside(g,
-                  "no file: drop one on the pad's name, click it to choose, or pick a factory hit",
-                  wavX + wavW * 0.5, wavY + wavH * 0.5, TextAlign::Center);
+            g.aside(
+                "no file: drop one on the pad's name, click it to choose, or pick a factory hit",
+                wavX + wavW * 0.5, wavY + wavH * 0.5, TextAlign::Center, 10.5);
             return;
         }
         const double mid = wavY + flagH + (wavH - flagH - 10) * 0.5;
         drawPeaks(g, selected, inX, mid, inW, (wavH - flagH - 14) * 0.5, kWillow, false);
         // Where each of its voices plays.
-        g.strokeStyle(kLinen);
-        g.lineWidth(1);
+        g.setStroke(kLinen, 1);
         g.globalAlpha(0.8);
         for (int v = 0; v < kVoices; ++v) {
             if (heads[v] < 0.0 || headPad[v] != selected) continue;
             const double x = inX + inW * clamp(heads[v] / n, 0.0, 1.0);
-            g.beginPath();
-            g.moveTo(x + 0.5, wavY + flagH + 2);
-            g.lineTo(x + 0.5, wavY + wavH - 6);
-            g.stroke();
+            g.strokeLine(x + 0.5, wavY + flagH + 2, x + 0.5, wavY + wavH - 6);
         }
         g.globalAlpha(1.0);
         // The start and end flags.
@@ -3708,12 +3604,8 @@ struct Pollard : Instrument {
             const int code = k == 0 ? cStart : cEnd;
             const double x = xOfShare(valueOf(code));
             const bool hot = hotHandle == code || (dragging == 2 && handle == code);
-            g.strokeStyle(hot ? kLinen : kWillow);
-            g.lineWidth(hot ? 1.6 : 1.1);
-            g.beginPath();
-            g.moveTo(x + 0.5, wavY + 3);
-            g.lineTo(x + 0.5, wavY + wavH - 6);
-            g.stroke();
+            g.setStroke(hot ? kLinen : kWillow, hot ? 1.6 : 1.1);
+            g.strokeLine(x + 0.5, wavY + 3, x + 0.5, wavY + wavH - 6);
             const double d = k == 0 ? 1.0 : -1.0;
             g.fillStyle(hot ? kLinen : kWillow);
             g.beginPath();
@@ -3724,8 +3616,7 @@ struct Pollard : Instrument {
             g.fill();
             g.fillStyle(kInk);
             g.boldFont(7);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             g.fillText(k == 0 ? "S" : "E", x + 0.5 + 3.5 * d, wavY + 8.5);
         }
     }
@@ -3733,12 +3624,11 @@ struct Pollard : Instrument {
     // Where the selected pad starts, 2.5 ms each way: reversed, the region's end.
     void drawPane(Canvas& g) {
         const bool back = valueOf(cReverse) > 0.5;
-        label(g, back ? "START, FROM THE END" : "START", paneX + 2, paneY - 8, TextAlign::Left);
-        aside(g, "2.5 ms each way", paneX + paneW - 2, paneY - 8, TextAlign::Right);
-        well(g, paneX, paneY, paneW, paneH);
+        g.label(back ? "START, FROM THE END" : "START", paneX + 2, paneY - 8, TextAlign::Left);
+        g.aside("2.5 ms each way", paneX + paneW - 2, paneY - 8, TextAlign::Right, 10.5);
+        g.shadedWell(paneX, paneY, paneW, paneH, kGraphTop, kGraphBottom);
         const double mid = paneY + paneH * 0.5;
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
+        g.setStroke(Theme::line, 1);
         g.beginPath();
         g.moveTo(paneX + 4, mid);
         g.lineTo(paneX + paneW - 4, mid);
@@ -3749,8 +3639,7 @@ struct Pollard : Instrument {
         const int from = selected * kPane;
         double most = 0.05;
         for (int j = 0; j < kPane; ++j) most = max(most, abs(pane[from + j]));
-        g.strokeStyle(kWillow);
-        g.lineWidth(1.4);
+        g.setStroke(kWillow, 1.4);
         g.lineJoin(LineJoin::Round);
         g.beginPath();
         for (int j = 0; j < kPane; ++j) {
@@ -3767,15 +3656,14 @@ struct Pollard : Instrument {
     // The envelope as it plays: up over the attack, down over the decay,
     // and for a gated pad the release after a held key.
     void drawShape(Canvas& g, double x, double y, double w, double h) {
-        well(g, x, y, w, h);
+        g.shadedWell(x, y, w, h, kGraphTop, kGraphBottom);
         const double a = valueOf(cAttack), d = valueOf(cDecay), rel = valueOf(cRelease);
         const bool full = d >= kFull;
         const bool gated = choiceOf(cPlay) == kGated;
         const double span = a + (full ? 400.0 : min(d, 2000.0)) + (gated ? min(rel, 1000.0) : 0.0);
         const double top = y + 8, bottom = y + h - 8;
         const double sx = (w - 16) / max(span, 1.0);
-        g.strokeStyle(kWillow);
-        g.lineWidth(1.6);
+        g.setStroke(kWillow, 1.6);
         g.lineJoin(LineJoin::Round);
         g.beginPath();
         g.moveTo(x + 8, bottom);
@@ -3797,40 +3685,39 @@ struct Pollard : Instrument {
             }
         }
         g.stroke();
-        if (full) aside(g, "to its end", x + w - 10, top + 6, TextAlign::Right);
+        if (full) g.aside("to its end", x + w - 10, top + 6, TextAlign::Right, 10.5);
     }
 
     void drawSelectedPanel(Canvas& g) {
-        panel(g, selX, selY, selW, selH);
+        g.shadedPanel(selX, selY, selW, selH, kGroundBottom);
         g.fillStyle(Theme::text);
         g.serifFont(15);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         g.fillText(format("Pad %d", selected + 1), selX + 18, selY + 25);
         g.fillStyle(Theme::textMuted);
         g.monoFont(11);
         fillNote(g, choiceOf(cFirstKey) + selected, selX + 82, selY + 25);
-        aside(g, "drag the flags for the region it plays", selX + selW - 18, selY + 25,
-              TextAlign::Right);
+        g.aside("drag the flags for the region it plays", selX + selW - 18, selY + 25,
+                TextAlign::Right, 10.5);
         drawWave(g);
         drawPane(g);
-        label(g, "SOUND", selX + 18, soundY - 40, TextAlign::Left);
-        label(g, "ENVELOPE", selX + 18, envY - 40, TextAlign::Left);
+        g.label("SOUND", selX + 18, soundY - 40, TextAlign::Left);
+        g.label("ENVELOPE", selX + 18, envY - 40, TextAlign::Left);
         drawShape(g, selX + 214, envY - 30, 168, 62);
-        label(g, "FILTER", selX + 18, filterY - 32, TextAlign::Left);
-        label(g, "CHOKE", selX + 18, routeY - 20, TextAlign::Left);
-        label(g, "OUTPUT", selX + 18, routeY + 12, TextAlign::Left);
+        g.label("FILTER", selX + 18, filterY - 32, TextAlign::Left);
+        g.label("CHOKE", selX + 18, routeY - 20, TextAlign::Left);
+        g.label("OUTPUT", selX + 18, routeY + 12, TextAlign::Left);
         if (choiceOf(cOutput) > 0)
-            aside(g, "out of the main mix", selX + 404, routeY + 12, TextAlign::Left);
+            g.aside("out of the main mix", selX + 404, routeY + 12, TextAlign::Left, 10.5);
         if (choiceOf(cChoke) > 0)
-            aside(g, "cuts its group, itself too", selX + 404, routeY - 20, TextAlign::Left);
+            g.aside("cuts its group, itself too", selX + 404, routeY - 20, TextAlign::Left, 10.5);
     }
 
     void drawBar(Canvas& g) {
-        panel(g, padsX, barY, kW - 32, barH);
-        label(g, "OVERSAMPLING", padsX + 255, barY + 12, TextAlign::Center);
-        aside(g, "settings for every pad; a pad's own are above", kW - 34, barY + barH * 0.5,
-              TextAlign::Right);
+        g.shadedPanel(padsX, barY, kW - 32, barH, kGroundBottom);
+        g.label("OVERSAMPLING", padsX + 255, barY + 12, TextAlign::Center);
+        g.aside("settings for every pad; a pad's own are above", kW - 34, barY + barH * 0.5,
+                TextAlign::Right, 10.5);
     }
 
     void draw(Canvas& g) {

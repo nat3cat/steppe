@@ -1838,72 +1838,10 @@ struct Umber : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void panel(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, Theme::surface, kGroundBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 10);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-        g.strokeStyle(Theme::lineLit);
-        g.globalAlpha(0.5);
-        g.beginPath();
-        g.moveTo(x + 10, y + 0.5);
-        g.lineTo(x + w - 10, y + 0.5);
-        g.stroke();
-        g.globalAlpha(1.0);
-    }
-
-    void well(Canvas& g, double x, double y, double w, double h) {
-        g.linearGradient(0, y, 0, y + h, kGraphTop, kGraphBottom);
-        g.beginPath();
-        g.roundRect(x, y, w, h, 6);
-        g.fill();
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.stroke();
-    }
-
-    void heading(Canvas& g, const char* text, double x, double y) {
-        g.fillStyle(Theme::text);
-        g.serifFont(14);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void aside(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.serifItalicFont(10.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
-    void label(Canvas& g, const char* text, double x, double y, TextAlign align) {
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.textAlign(align);
-        g.textBaseline(TextBaseline::Middle);
-        g.fillText(text, x, y);
-    }
-
     void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
               int colour, bool hot) {
-        g.fillStyle(lit ? colour : (hot ? 0x3A2F27 : Theme::raised));
-        g.beginPath();
-        g.roundRect(x, y, w, h, h * 0.5);
-        g.fill();
-        if (!lit) {
-            g.strokeStyle(Theme::line);
-            g.lineWidth(1);
-            g.stroke();
-        }
-        g.fillStyle(lit ? kInk : Theme::textMuted);
-        g.boldFont(9.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
+                     lit ? kInk : Theme::textMuted, 9.5);
         g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
     }
 
@@ -1916,15 +1854,11 @@ struct Umber : Effect {
               bool hot) {
         const double start = 0.75 * pi, sweep = 1.5 * pi;
         g.lineCap(LineCap::Round);
-        g.strokeStyle(kInk);
-        g.lineWidth(r > 30 ? 6 : 5);
-        g.beginPath();
-        g.arc(x, y, r, start, start + sweep);
-        g.stroke();
+        g.setStroke(kInk, r > 30 ? 6 : 5);
+        g.strokeArc(x, y, r, start, start + sweep);
         const double at = start + sweep * clamp(norm, 0.0, 1.0);
         const double base = start + sweep * clamp(from, 0.0, 1.0);
-        g.strokeStyle(colour);
-        g.lineWidth(r > 30 ? 4.5 : 3.5);
+        g.setStroke(colour, r > 30 ? 4.5 : 3.5);
         if (abs(at - base) > 0.001) {
             g.beginPath();
             if (at >= base)
@@ -1934,78 +1868,47 @@ struct Umber : Effect {
             g.stroke();
         }
         g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
-        g.beginPath();
-        g.circle(x, y, r - 7);
-        g.fill();
-        g.strokeStyle(Theme::text);
-        g.lineWidth(2);
-        g.beginPath();
-        g.moveTo(x + cos(at) * (r - 14), y + sin(at) * (r - 14));
-        g.lineTo(x + cos(at) * (r - 9), y + sin(at) * (r - 9));
-        g.stroke();
+        g.fillCircle(x, y, r - 7);
+        g.setStroke(Theme::text, 2);
+        g.strokeLine(x + cos(at) * (r - 14), y + sin(at) * (r - 14), x + cos(at) * (r - 9),
+                     y + sin(at) * (r - 9));
         g.fillStyle(Theme::textFaint);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
     }
 
     void valueStyle(Canvas& g, double size) {
         g.fillStyle(Theme::text);
         g.monoFont(size);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
     }
 
     // The mark: a reel of tape, its pack in umber.
     void drawMark(Canvas& g, double x, double y) {
         g.fillStyle(kOxide);
-        g.beginPath();
-        g.circle(x, y, 12);
-        g.fill();
-        g.strokeStyle(kUmber);
-        g.lineWidth(1.5);
-        g.beginPath();
-        g.circle(x, y, 12);
-        g.stroke();
+        g.fillCircle(x, y, 12);
+        g.setStroke(kUmber, 1.5);
+        g.strokeCircle(x, y, 12);
         g.fillStyle(kGroundTop);
         for (int k = 0; k < 3; ++k) {
             const double a = -pi * 0.5 + k * twoPi / 3.0;
-            g.beginPath();
-            g.circle(x + cos(a) * 6.5, y + sin(a) * 6.5, 2.6);
-            g.fill();
+            g.fillCircle(x + cos(a) * 6.5, y + sin(a) * 6.5, 2.6);
         }
         g.fillStyle(kUmber);
-        g.beginPath();
-        g.circle(x, y, 2.2);
-        g.fill();
+        g.fillCircle(x, y, 2.2);
     }
 
     void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
                    const char* name) {
-        label(g, name, x - 8, y + 4, TextAlign::Right);
-        for (int c = 0; c < 2; ++c) {
-            const double db = c == 0 ? left : right;
-            const double my = y + c * 6;
-            g.fillStyle(kInk);
-            g.beginPath();
-            g.roundRect(x, my, w, 4, 2);
-            g.fill();
-            const double t = clamp((db + 60.0) / 60.0, 0.0, 1.0);
-            if (t > 0.0) {
-                g.linearGradient(x, 0, x + w, 0, kMeterLow, db > -0.1 ? Theme::alert : kMeterHigh);
-                g.beginPath();
-                g.roundRect(x, my, w * t, 4, 2);
-                g.fill();
-            }
-        }
+        g.label(name, x - 8, y + 4, TextAlign::Right);
+        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
     }
 
     void drawHeader(Canvas& g) {
         drawMark(g, 31, 30);
         g.fillStyle(Theme::text);
         g.serifFont(23);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Alphabetic);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
         g.fillText("Umber", 52, 37);
         const double tw = g.measureText("Umber");
         g.fillStyle(Theme::textMuted);
@@ -2023,22 +1926,15 @@ struct Umber : Effect {
     void drawReel(Canvas& g, double x, double y, double pack, double angle, const char* name) {
         g.fillStyle(kInk);
         g.globalAlpha(0.55);
-        g.beginPath();
-        g.circle(x + 3, y + 5, reelR);
-        g.fill();
+        g.fillCircle(x + 3, y + 5, reelR);
         g.globalAlpha(1.0);
         // The pack, seen through the flange.
         g.radialGradient(x, y, 18, pack, 0x5B3A25, kOxide);
-        g.beginPath();
-        g.circle(x, y, pack);
-        g.fill();
-        g.strokeStyle(0x8E5C3C);
-        g.lineWidth(0.6);
+        g.fillCircle(x, y, pack);
+        g.setStroke(0x8E5C3C, 0.6);
         g.globalAlpha(0.45);
         for (int r = 26; r < pack; r += 6) {
-            g.beginPath();
-            g.circle(x, y, r);
-            g.stroke();
+            g.strokeCircle(x, y, r);
         }
         g.globalAlpha(1.0);
         // The flange: a metal disc with windows onto the pack.
@@ -2057,27 +1953,18 @@ struct Umber : Effect {
             g.fill();
         }
         g.globalAlpha(1.0);
-        g.strokeStyle(0x9C9083);
-        g.lineWidth(1.5);
-        g.beginPath();
-        g.circle(0, 0, reelR);
-        g.stroke();
+        g.setStroke(0x9C9083, 1.5);
+        g.strokeCircle(0, 0, reelR);
         g.fillStyle(0x8C8073);
-        g.beginPath();
-        g.circle(0, 0, 19);
-        g.fill();
+        g.fillCircle(0, 0, 19);
         g.fillStyle(kInk);
         for (int k = 0; k < 3; ++k) {
             const double a = pi / 3.0 + k * twoPi / 3.0;
-            g.beginPath();
-            g.roundRect(cos(a) * 8 - 3, sin(a) * 8 - 3, 6, 6, 2);
-            g.fill();
+            g.fillRoundRect(cos(a) * 8 - 3, sin(a) * 8 - 3, 6, 6, 2);
         }
         g.restore();
         g.fillStyle(kCream);
-        g.beginPath();
-        g.circle(x, y, 5);
-        g.fill();
+        g.fillCircle(x, y, 5);
         g.fillStyle(Theme::textMuted);
         g.boldFont(8);
         g.textAlign(TextAlign::Center);
@@ -2087,12 +1974,10 @@ struct Umber : Effect {
     // A head: a block the tape wraps, its gap a line at the top.
     void drawHead(Canvas& g, double x, const char* name, bool lit) {
         g.linearGradient(0, tapeY, 0, tapeY + 24, 0x8C8073, 0x4A4239);
-        g.beginPath();
-        g.roundRect(x - 12, tapeY + 2, 24, 20, 4);
-        g.fill();
+        g.fillRoundRect(x - 12, tapeY + 2, 24, 20, 4);
         g.fillStyle(lit ? kUmber : kInk);
         g.fillRect(x - 0.6, tapeY + 2, 1.2, 7);
-        label(g, name, x, tapeY + 29, TextAlign::Center);
+        g.label(name, x, tapeY + 29, TextAlign::Center);
     }
 
     // A VU meter: a cream face, the scale in volts (as VU meters are), a red
@@ -2105,41 +1990,27 @@ struct Umber : Effect {
 
     void drawMeter(Canvas& g, double x, double y, double needle, const char* name) {
         g.fillStyle(kInk);
-        g.beginPath();
-        g.roundRect(x - 4, y - 4, meterW + 8, meterH + 8, 8);
-        g.fill();
+        g.fillRoundRect(x - 4, y - 4, meterW + 8, meterH + 8, 8);
         g.linearGradient(0, y, 0, y + meterH, kCream, 0xD9CBB0);
-        g.beginPath();
-        g.roundRect(x, y, meterW, meterH, 5);
-        g.fill();
+        g.fillRoundRect(x, y, meterW, meterH, 5);
         const double cx = x + meterW * 0.5, cy = y + meterH + 31, r = 120;
         g.save();
         g.clip(x, y, meterW, meterH);
         // The red zone.
-        g.strokeStyle(0xB8452A);
-        g.lineWidth(5);
-        g.beginPath();
-        g.arc(cx, cy, r - 3, vuAngle(0.0), vuAngle(3.0));
-        g.stroke();
-        g.strokeStyle(0x3B2F26);
-        g.lineWidth(1.2);
-        g.beginPath();
-        g.arc(cx, cy, r, vuAngle(-20.0), vuAngle(0.0));
-        g.stroke();
+        g.setStroke(0xB8452A, 5);
+        g.strokeArc(cx, cy, r - 3, vuAngle(0.0), vuAngle(3.0));
+        g.setStroke(0x3B2F26, 1.2);
+        g.strokeArc(cx, cy, r, vuAngle(-20.0), vuAngle(0.0));
         Array<double, 11> ticks = {-20, -10, -7, -5, -3, -2, -1, 0, 1, 2, 3};
         for (int k = 0; k < 11; ++k) {
             const double a = vuAngle(ticks[k]);
             const bool red = ticks[k] > 0.0;
-            g.strokeStyle(red ? 0xB8452A : 0x3B2F26);
-            g.lineWidth(1.2);
-            g.beginPath();
-            g.moveTo(cx + cos(a) * r, cy + sin(a) * r);
-            g.lineTo(cx + cos(a) * (r + 7), cy + sin(a) * (r + 7));
-            g.stroke();
+            g.setStroke(red ? 0xB8452A : 0x3B2F26, 1.2);
+            g.strokeLine(cx + cos(a) * r, cy + sin(a) * r, cx + cos(a) * (r + 7),
+                         cy + sin(a) * (r + 7));
             g.fillStyle(red ? 0xB8452A : 0x3B2F26);
             g.font(8.5);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             const double lx2 = cx + cos(a) * (r + 15), ly2 = cy + sin(a) * (r + 15);
             if (ticks[k] == 0.0)
                 g.fillText("0", lx2, ly2);
@@ -2155,12 +2026,9 @@ struct Umber : Effect {
         g.fillText(name, cx, y + meterH - 18);
         // The needle.
         const double a = vuAngle(needle);
-        g.strokeStyle(0x1E1813);
-        g.lineWidth(1.4);
-        g.beginPath();
-        g.moveTo(cx + cos(a) * 36, cy + sin(a) * 36);
-        g.lineTo(cx + cos(a) * (r + 5), cy + sin(a) * (r + 5));
-        g.stroke();
+        g.setStroke(0x1E1813, 1.4);
+        g.strokeLine(cx + cos(a) * 36, cy + sin(a) * 36, cx + cos(a) * (r + 5),
+                     cy + sin(a) * (r + 5));
         g.restore();
         // The pivot's cover.
         g.fillStyle(0x3B2F26);
@@ -2170,7 +2038,7 @@ struct Umber : Effect {
     }
 
     void drawFace(Canvas& g) {
-        panel(g, fx, fy, fw, fh);
+        g.shadedPanel(fx, fy, fw, fh, kGroundBottom);
         const double metres = tapeMetres.get();
         // The reels: a 30-minute reel's tape, wound from left to right.
         const double whole = 686.0, hub = 22.0, full = 68.0;
@@ -2184,8 +2052,7 @@ struct Umber : Effect {
         const double rightAngle = metres / (right * scale);
         // The tape's path: off the left pack, round a guide, over the heads,
         // between the capstan and its roller, round a guide, onto the right.
-        g.strokeStyle(kOxide);
-        g.lineWidth(3);
+        g.setStroke(kOxide, 3);
         g.lineCap(LineCap::Round);
         g.beginPath();
         g.moveTo(leftReelX - left * 0.2, reelY + left * 0.98);
@@ -2199,30 +2066,21 @@ struct Umber : Effect {
         drawReel(g, rightReelX, reelY, right, -rightAngle, "TAKE-UP");
         // Guides, the heads, the capstan and its pinch roller.
         g.fillStyle(0x8C8073);
-        g.beginPath();
-        g.circle(226, tapeY - 12, 7);
-        g.fill();
-        g.beginPath();
-        g.circle(974, tapeY - 12, 7);
-        g.fill();
+        g.fillCircle(226, tapeY - 12, 7);
+        g.fillCircle(974, tapeY - 12, 7);
         const bool lit = running.get();
         drawHead(g, 262, "ERASE", false);
         drawHead(g, 314, "RECORD", lit);
         drawHead(g, 366, "PLAY", lit);
         g.fillStyle(0xB5AA9C);
-        g.beginPath();
-        g.circle(900, tapeY - 9, 7);
-        g.fill();
+        g.fillCircle(900, tapeY - 9, 7);
         g.fillStyle(0x2E2620);
-        g.beginPath();
-        g.circle(900, tapeY + 9, 11);
-        g.fill();
-        label(g, "CAPSTAN", 912, tapeY + 29, TextAlign::Left);
+        g.fillCircle(900, tapeY + 9, 11);
+        g.label("CAPSTAN", 912, tapeY + 29, TextAlign::Left);
         // The settings, as a tape box's label would say them.
         g.fillStyle(Theme::textMuted);
         g.monoFont(10);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         const int s = speed.index();
         const char* eq = emphasis.index() == 0 ? "NAB" : "IEC";
         if (s == 0) eq = "AES";
@@ -2239,17 +2097,13 @@ struct Umber : Effect {
         // The peak lamp: the loudest recent peak over the tape's 3% limit.
         const bool over = headroom.value() < 0.0;
         g.fillStyle(over ? Theme::alert : 0x3A2B22);
-        g.beginPath();
-        g.circle(meterLX - 24, meterY + 12, 5);
-        g.fill();
+        g.fillCircle(meterLX - 24, meterY + 12, 5);
         if (over) {
             g.globalAlpha(0.3);
-            g.beginPath();
-            g.circle(meterLX - 24, meterY + 12, 10);
-            g.fill();
+            g.fillCircle(meterLX - 24, meterY + 12, 10);
             g.globalAlpha(1.0);
         }
-        label(g, "PEAK", meterLX - 24, meterY + 28, TextAlign::Center);
+        g.label("PEAK", meterLX - 24, meterY + 28, TextAlign::Center);
     }
 
     // --- the knobs ----------------------------------------------------------------------------
@@ -2460,24 +2314,21 @@ struct Umber : Effect {
     // --- record and heads ---------------------------------------------------------------------
 
     void drawRecord(Canvas& g) {
-        panel(g, leftX, topY, sideW, topH);
-        heading(g, "Record", leftX + 16, topY + 18);
-        aside(g, "how hard, onto what, through what", leftX + sideW - 16, topY + 18,
-              TextAlign::Right);
+        g.shadedPanel(leftX, topY, sideW, topH, kGroundBottom);
+        g.heading("Record", leftX + 16, topY + 18, 14);
+        g.aside("how hard, onto what, through what", leftX + sideW - 16, topY + 18,
+                TextAlign::Right, 10.5);
         for (int k = 0; k < 7; ++k) drawKnob(g, k);
         // Readouts: the headroom left and how much the peaks were rounded.
         const double ry = topY + 248;
         for (int k = 0; k < 2; ++k) {
             const double x = leftX + 16 + k * 116;
             g.fillStyle(Theme::recess);
-            g.beginPath();
-            g.roundRect(x, ry, 108, 44, 6);
-            g.fill();
-            label(g, k == 0 ? "HEADROOM" : "ROUNDED", x + 10, ry + 12, TextAlign::Left);
+            g.fillRoundRect(x, ry, 108, 44, 6);
+            g.label(k == 0 ? "HEADROOM" : "ROUNDED", x + 10, ry + 12, TextAlign::Left);
             g.fillStyle(Theme::text);
             g.monoFont(14);
-            g.textAlign(TextAlign::Left);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Left, TextBaseline::Middle);
             if (k == 0) {
                 const double h = headroom.value();
                 if (h >= 47.9)
@@ -2495,20 +2346,21 @@ struct Umber : Effect {
     }
 
     void drawHeads(Canvas& g) {
-        panel(g, leftX, lowY, sideW, lowH);
-        heading(g, "Heads and tape", leftX + 16, lowY + 18);
-        aside(g, "alignment, wear and the reel", leftX + sideW - 16, lowY + 18, TextAlign::Right);
+        g.shadedPanel(leftX, lowY, sideW, lowH, kGroundBottom);
+        g.heading("Heads and tape", leftX + 16, lowY + 18, 14);
+        g.aside("alignment, wear and the reel", leftX + sideW - 16, lowY + 18, TextAlign::Right,
+                10.5);
         for (int k = 7; k < 15; ++k) drawKnob(g, k);
     }
 
     // --- the scope ----------------------------------------------------------------------------
 
     void drawScope(Canvas& g) {
-        panel(g, mx, topY, mw, mh);
-        heading(g, "Magnetism", mx + 16, topY + 18);
-        aside(g, "the field recorded against the flux played", mx + mw - 16, topY + 18,
-              TextAlign::Right);
-        well(g, lx, ly, ls, ls);
+        g.shadedPanel(mx, topY, mw, mh, kGroundBottom);
+        g.heading("Magnetism", mx + 16, topY + 18, 14);
+        g.aside("the field recorded against the flux played", mx + mw - 16, topY + 18,
+                TextAlign::Right, 10.5);
+        g.shadedWell(lx, ly, ls, ls, kGraphTop, kGraphBottom);
         // The trail's extent sets each axis's scale on its own, so the shape
         // fills the glass at any level: up at once, down over half a second.
         const int head = scopeHead.get();
@@ -2526,8 +2378,7 @@ struct Umber : Effect {
         g.save();
         g.clip(lx, ly, ls, ls);
         // A graticule, and the axes.
-        g.strokeStyle(kGrid);
-        g.lineWidth(1);
+        g.setStroke(kGrid, 1);
         g.beginPath();
         for (int k = 1; k < 8; ++k) {
             g.moveTo(lx + ls * k / 8.0, ly);
@@ -2550,22 +2401,16 @@ struct Umber : Effect {
             if (spanH > 1.0) {
                 g.strokeStyle(kGridLit);
                 g.globalAlpha(0.9);
-                g.beginPath();
-                g.moveTo(cx + side * sx, ly + 6);
-                g.lineTo(cx + side * sx, ly + ls - 6);
-                g.stroke();
+                g.strokeLine(cx + side * sx, ly + 6, cx + side * sx, ly + ls - 6);
             }
             if (spanH > mol) {
                 g.strokeStyle(kRust);
                 g.globalAlpha(0.55);
-                g.beginPath();
-                g.moveTo(cx + side * mol * sx, ly + 6);
-                g.lineTo(cx + side * mol * sx, ly + ls - 6);
-                g.stroke();
+                g.strokeLine(cx + side * mol * sx, ly + 6, cx + side * mol * sx, ly + ls - 6);
             }
         }
         g.globalAlpha(1.0);
-        if (spanH > 1.0) label(g, "0 VU", cx + sx + 4, ly + 14, TextAlign::Left);
+        if (spanH > 1.0) g.label("0 VU", cx + sx + 4, ly + 14, TextAlign::Left);
         if (spanH > mol) {
             g.fillStyle(kRust);
             g.boldFont(8.5);
@@ -2602,17 +2447,13 @@ struct Umber : Effect {
         const double nx = cx + scopeH[last] * sx, ny = cy - scopeM[last] * sy;
         g.fillStyle(kCream);
         g.globalAlpha(0.25 * shine);
-        g.beginPath();
-        g.circle(nx, ny, 6);
-        g.fill();
+        g.fillCircle(nx, ny, 6);
         g.globalAlpha(shine);
-        g.beginPath();
-        g.circle(nx, ny, 2.4);
-        g.fill();
+        g.fillCircle(nx, ny, 2.4);
         g.globalAlpha(1.0);
         g.restore();
-        label(g, "FIELD", lx + 8, ly + ls - 12, TextAlign::Left);
-        label(g, "FLUX", lx + 8, ly + 12, TextAlign::Left);
+        g.label("FIELD", lx + 8, ly + ls - 12, TextAlign::Left);
+        g.label("FLUX", lx + 8, ly + 12, TextAlign::Left);
         g.fillStyle(Theme::textFaint);
         g.monoFont(9);
         g.textAlign(TextAlign::Right);
@@ -2622,22 +2463,18 @@ struct Umber : Effect {
         const char* about = "biased: the oxide follows the curve, and only the peaks bend";
         if (b < 0.9) about = "underbiased: the loop opens, and quiet sounds turn grainy";
         if (b > 1.1) about = "overbiased: cleaner, with less top";
-        aside(g, about, mx + mw * 0.5, ly + ls + 18, TextAlign::Center);
-        aside(g, "drag: across for drive, up and down for bias", mx + mw * 0.5, ly + ls + 34,
-              TextAlign::Center);
+        g.aside(about, mx + mw * 0.5, ly + ls + 18, TextAlign::Center, 10.5);
+        g.aside("drag: across for drive, up and down for bias", mx + mw * 0.5, ly + ls + 34,
+                TextAlign::Center, 10.5);
         drawQuality(g);
     }
 
     // Oversampling and latency, under the scope.
     void drawQuality(Canvas& g) {
         const double qy = ly + ls + 54;
-        g.strokeStyle(Theme::line);
-        g.lineWidth(1);
-        g.beginPath();
-        g.moveTo(mx + 16, qy);
-        g.lineTo(mx + mw - 16, qy);
-        g.stroke();
-        label(g, "OVERSAMPLING", mx + 16, qy + 16, TextAlign::Left);
+        g.setStroke(Theme::line, 1);
+        g.strokeLine(mx + 16, qy, mx + mw - 16, qy);
+        g.label("OVERSAMPLING", mx + 16, qy + 16, TextAlign::Left);
         const int os = oversampling.index();
         for (int k = 0; k < 5; ++k) {
             const double x = mx + 16 + k * 70;
@@ -2650,11 +2487,10 @@ struct Umber : Effect {
         const bool good = inside >= 170.0 && inside <= 400.0;
         g.fillStyle(good ? Theme::textMuted : kRust);
         g.monoFont(9.5);
-        g.textAlign(TextAlign::Left);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Left, TextBaseline::Middle);
         g.fillText(format("tape at %.0f kHz", inside), mx + 16, qy + 62);
-        aside(g, "best 176 to 384 kHz", mx + mw - 16, qy + 62, TextAlign::Right);
-        label(g, "LATENCY", mx + 16, qy + 86, TextAlign::Left);
+        g.aside("best 176 to 384 kHz", mx + mw - 16, qy + 62, TextAlign::Right, 10.5);
+        g.label("LATENCY", mx + 16, qy + 86, TextAlign::Left);
         pill(g, mx + 86, qy + 75, 72, 22, "FULL", latency.index() == 0, kMoss,
              hovering(mx + 86, qy + 75, 72, 22));
         pill(g, mx + 164, qy + 75, 72, 22, "LOW", latency.index() == 1, kMoss,
@@ -2693,16 +2529,12 @@ struct Umber : Effect {
     double responseY(double db) const { return dbToY(db, -12.0, 6.0, gy, gh); }
 
     void drawResponse(Canvas& g) {
-        well(g, gx, gy, gw, gh);
+        g.shadedWell(gx, gy, gw, gh, kGraphTop, kGraphBottom);
         g.save();
         g.clip(gx, gy, gw, gh);
         g.frequencyGrid(gx, gy, gw, gh, 20, 20000);
-        g.strokeStyle(kGridLit);
-        g.lineWidth(1);
-        g.beginPath();
-        g.moveTo(gx, responseY(0.0));
-        g.lineTo(gx + gw, responseY(0.0));
-        g.stroke();
+        g.setStroke(kGridLit, 1);
+        g.strokeLine(gx, responseY(0.0), gx + gw, responseY(0.0));
         const int s = speed.index();
         const bool nab = emphasis.index() == 0 && s != 0;
         const double r = sampleRateNow.get() > 1000.0 ? sampleRateNow.get() : 48000.0;
@@ -2725,8 +2557,7 @@ struct Umber : Effect {
             // ceiling and saturate first.
             const double level = dbToGain(pass == 0 ? -20.0 : 10.0);
             const double amp = fieldRef * level;
-            g.strokeStyle(pass == 0 ? Theme::textMuted : kUmber);
-            g.lineWidth(pass == 0 ? 1.4 : 2.0);
+            g.setStroke(pass == 0 ? Theme::textMuted : kUmber, pass == 0 ? 1.4 : 2.0);
             g.beginPath();
             for (int i = 0; i <= 96; ++i) {
                 const double hz = 20.0 * pow(1000.0, i / 96.0);
@@ -2748,18 +2579,17 @@ struct Umber : Effect {
         g.restore();
         g.fillStyle(Theme::textMuted);
         g.boldFont(8);
-        g.textAlign(TextAlign::Right);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Right, TextBaseline::Middle);
         g.fillText("-20 VU", gx + gw - 52, gy + 10);
         g.fillStyle(kUmber);
         g.fillText("+10 VU", gx + gw - 8, gy + 10);
     }
 
     void drawPlayback(Canvas& g) {
-        panel(g, rightX, topY, sideW, topH);
-        heading(g, "Playback", rightX + 16, topY + 18);
-        aside(g, "the speed, the standard, the head", rightX + sideW - 16, topY + 18,
-              TextAlign::Right);
+        g.shadedPanel(rightX, topY, sideW, topH, kGroundBottom);
+        g.heading("Playback", rightX + 16, topY + 18, 14);
+        g.aside("the speed, the standard, the head", rightX + sideW - 16, topY + 18,
+                TextAlign::Right, 10.5);
         const int s = speed.index();
         for (int k = 0; k < 4; ++k) {
             const double x = rightX + 16 + k * 88;
@@ -2777,8 +2607,7 @@ struct Umber : Effect {
         const double tau = speedTau(s, emphasis.index() == 0 && s != 0) * 1e6;
         g.fillStyle(Theme::textMuted);
         g.monoFont(9.5);
-        g.textAlign(TextAlign::Right);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Right, TextBaseline::Middle);
         g.fillText(format("%.1f us, bump %.0f Hz", tau, bumpFreq.value() * speedIps(s) / 15.0),
                    rightX + sideW - 16, topY + 81);
         drawResponse(g);
@@ -2786,26 +2615,22 @@ struct Umber : Effect {
     }
 
     void drawTransport(Canvas& g) {
-        panel(g, rightX, lowY, sideW, lowH);
-        heading(g, "Transport", rightX + 16, lowY + 18);
-        aside(g, "the tape's motion, the mains", rightX + sideW - 16, lowY + 18, TextAlign::Right);
+        g.shadedPanel(rightX, lowY, sideW, lowH, kGroundBottom);
+        g.heading("Transport", rightX + 16, lowY + 18, 14);
+        g.aside("the tape's motion, the mains", rightX + sideW - 16, lowY + 18, TextAlign::Right,
+                10.5);
         for (int k = 19; k < 23; ++k) drawKnob(g, k);
         // The tape's displacement from where it should be, over four seconds.
-        well(g, tx, ty, tw, th);
+        g.shadedWell(tx, ty, tw, th, kGraphTop, kGraphBottom);
         const int head = trailHead.get();
         double most = 0.0;
         for (int j = 0; j < kTrail; ++j) most = max(most, abs(static_cast<double>(trail[j])));
         const double span = max(most * 1.2, 0.5);
         g.save();
         g.clip(tx, ty, tw, th);
-        g.strokeStyle(kGridLit);
-        g.lineWidth(1);
-        g.beginPath();
-        g.moveTo(tx, ty + th * 0.5);
-        g.lineTo(tx + tw, ty + th * 0.5);
-        g.stroke();
-        g.strokeStyle(kMoss);
-        g.lineWidth(1.4);
+        g.setStroke(kGridLit, 1);
+        g.strokeLine(tx, ty + th * 0.5, tx + tw, ty + th * 0.5);
+        g.setStroke(kMoss, 1.4);
         g.beginPath();
         for (int j = 0; j < kTrail; ++j) {
             const int idx = wrap(head + j, kTrail);
@@ -2818,7 +2643,7 @@ struct Umber : Effect {
         }
         g.stroke();
         g.restore();
-        label(g, "DISPLACEMENT", tx + 8, ty + 12, TextAlign::Left);
+        g.label("DISPLACEMENT", tx + 8, ty + 12, TextAlign::Left);
         g.fillStyle(Theme::textFaint);
         g.monoFont(9);
         g.textAlign(TextAlign::Right);
@@ -2830,7 +2655,7 @@ struct Umber : Effect {
         }
         // The mains, for the hum.
         const bool humOn = hum.value() > -100.0;
-        label(g, "MAINS", rightX + 324, ty + 10, TextAlign::Center);
+        g.label("MAINS", rightX + 324, ty + 10, TextAlign::Center);
         g.globalAlpha(humOn ? 1.0 : 0.45);
         pill(g, rightX + 292, ty + 24, 64, 22, "50 HZ", mains.index() == 0, kUmber,
              hovering(rightX + 292, ty + 24, 64, 22));

@@ -44,6 +44,25 @@ std::vector<Abi> abiList(R (*)(A...)) {
     return {abiOf<R>(), abiOf<A>()...};
 }
 
+// The JIT passes enums and booleans as int. Direct member bindings keep
+// that calling convention without a second hand-written signature per method.
+template <class T>
+using Wire = std::conditional_t<std::is_enum_v<T> || std::is_same_v<T, bool>, int, T>;
+
+template <auto Member, class R, class C, class... A>
+Wire<R> callMember(C* self, Wire<A>... args) {
+    return static_cast<Wire<R>>((self->*Member)(static_cast<A>(args)...));
+}
+
+template <auto Member, class R, class C, class... A>
+auto thunkFor(R (C::*)(A...)) {
+    return &callMember<Member, R, C, A...>;
+}
+template <auto Member, class R, class C, class... A>
+auto thunkFor(R (C::*)(A...) const) {
+    return &callMember<Member, R, const C, A...>;
+}
+
 [[noreturn]] void fail(const std::string& what) {
     std::fprintf(stderr, "script compiler: bad built-in declaration: %s\n", what.c_str());
     std::abort();
@@ -203,6 +222,12 @@ struct Registrar {
         m.doc = text;
         check(text, m.params, m.result, true, m.abi);
         c->methods.push_back(std::move(m));
+    }
+
+    template <auto Member>
+    void method(BuiltinClass* c, const std::string& text,
+                std::uint8_t contexts = kInit | kAudio | kUi) {
+        method(c, text, thunkFor<Member>(Member), Writes::Self, contexts);
     }
 
     void inlineMethod(BuiltinClass* c, const std::string& text, Intrinsic which,
@@ -410,34 +435,19 @@ void Builtins::addClasses() {
     r.inlineMethod(param, "int index() const", Intrinsic::ParamIndex);
     r.inlineMethod(param, "bool on() const", Intrinsic::ParamOn);
     r.inlineMethod(param, "bool changed() const", Intrinsic::ParamChanged);
-    r.method(
-        param, "double forVoice(int v) const",
-        +[](const S::Param* p, int v) { return p->forVoice(v); });
-    r.method(
-        param, "double routed(int i) const",
-        +[](const S::Param* p, int i) { return p->routed(i); });
+    r.method<&S::Param::forVoice>(param, "double forVoice(int v) const");
+    r.method<&S::Param::routed>(param, "double routed(int i) const");
     r.inlineMethod(param, "void set(double value)", Intrinsic::ParamSet, Writes::Self);
-    r.method(param, "double gain() const", +[](const S::Param* p) { return p->gain(); });
+    r.method<&S::Param::gain>(param, "double gain() const");
     // The editor's.
-    r.method(
-        param, "const char* text() const", +[](const S::Param* p) { return p->text(); },
-        Writes::Nothing, kUi);
-    r.method(
-        param, "const char* name() const", +[](const S::Param* p) { return p->name(); },
-        Writes::Nothing, kUi);
-    r.method(
-        param, "double normalized() const", +[](const S::Param* p) { return p->normalized(); },
-        Writes::Nothing, kUi);
+    r.method<&S::Param::text>(param, "const char* text() const", kUi);
+    r.method<&S::Param::name>(param, "const char* name() const", kUi);
+    r.method<&S::Param::normalized>(param, "double normalized() const", kUi);
     // pointer()'s (editorRules() keeps them there): the host's value, not
     // the member's, is what they change.
-    r.method(
-        param, "void edit(double value) const", +[](const S::Param* p, double v) { p->edit(v); },
-        Writes::Nothing, kUi);
-    r.method(
-        param, "void editNormalized(double position) const",
-        +[](const S::Param* p, double v) { p->editNormalized(v); }, Writes::Nothing, kUi);
-    r.method(
-        param, "void reset() const", +[](const S::Param* p) { p->reset(); }, Writes::Nothing, kUi);
+    r.method<&S::Param::edit>(param, "void edit(double value) const", kUi);
+    r.method<&S::Param::editNormalized>(param, "void editNormalized(double position) const", kUi);
+    r.method<&S::Param::reset>(param, "void reset() const", kUi);
     param_ = param;
     (void)L::paramValue;
 
@@ -473,78 +483,37 @@ void Builtins::addClasses() {
     r.inlineMethod(plugin, "bool offline() const", Intrinsic::Offline);
     // An instrument's (sema allows them in instruments only): the plugin
     // struct is an Instrument, whose base is at its start.
-    r.method(
-        plugin, "int voiceCount() const", +[](const S::Instrument* p) { return p->voiceCount(); });
-    r.method(
-        plugin, "bool voicePlaying(int v) const",
-        +[](const S::Instrument* p, int v) -> int { return p->voicePlaying(v); });
-    r.method(
-        plugin, "int voiceKey(int v) const",
-        +[](const S::Instrument* p, int v) { return p->voiceKey(v); });
-    r.method(
-        plugin, "int voiceChannel(int v) const",
-        +[](const S::Instrument* p, int v) { return p->voiceChannel(v); });
-    r.method(
-        plugin, "double voiceVelocity(int v) const",
-        +[](const S::Instrument* p, int v) { return p->voiceVelocity(v); });
-    r.method(
-        plugin, "double voicePitch(int v, int i) const",
-        +[](const S::Instrument* p, int v, int i) { return p->voicePitch(v, i); });
-    r.method(
-        plugin, "double voiceHz(int v, int i) const",
-        +[](const S::Instrument* p, int v, int i) { return p->voiceHz(v, i); });
-    r.method(
-        plugin, "double voiceVolume(int v) const",
-        +[](const S::Instrument* p, int v) { return p->voiceVolume(v); });
-    r.method(
-        plugin, "double voicePan(int v) const",
-        +[](const S::Instrument* p, int v) { return p->voicePan(v); });
-    r.method(
-        plugin, "double voiceVibrato(int v) const",
-        +[](const S::Instrument* p, int v) { return p->voiceVibrato(v); });
-    r.method(
-        plugin, "double voiceExpression(int v) const",
-        +[](const S::Instrument* p, int v) { return p->voiceExpression(v); });
-    r.method(
-        plugin, "double voiceBrightness(int v) const",
-        +[](const S::Instrument* p, int v) { return p->voiceBrightness(v); });
-    r.method(
-        plugin, "double voicePressure(int v) const",
-        +[](const S::Instrument* p, int v) { return p->voicePressure(v); });
-    r.method(
-        plugin, "void voiceFinished(int v)", +[](S::Instrument* p, int v) { p->voiceFinished(v); });
-    r.method(
-        plugin, "void setVoiceMode(VoiceMode mode)",
-        +[](S::Instrument* p, int m) { p->setVoiceMode(static_cast<S::VoiceMode>(m)); });
-    r.method(
-        plugin, "void setGlide(double ms)", +[](S::Instrument* p, double ms) { p->setGlide(ms); });
-    r.method(
-        plugin, "void setBendRange(double semitones)",
-        +[](S::Instrument* p, double st) { p->setBendRange(st); });
-    r.method(
-        plugin, "void setVoiceLimit(int voices)",
-        +[](S::Instrument* p, int n) { p->setVoiceLimit(n); });
+    r.method<&S::Instrument::voiceCount>(plugin, "int voiceCount() const");
+    r.method<&S::Instrument::voicePlaying>(plugin, "bool voicePlaying(int v) const");
+    r.method<&S::Instrument::voiceKey>(plugin, "int voiceKey(int v) const");
+    r.method<&S::Instrument::voiceChannel>(plugin, "int voiceChannel(int v) const");
+    r.method<&S::Instrument::voiceVelocity>(plugin, "double voiceVelocity(int v) const");
+    r.method<&S::Instrument::voicePitch>(plugin, "double voicePitch(int v, int i) const");
+    r.method<&S::Instrument::voiceHz>(plugin, "double voiceHz(int v, int i) const");
+    r.method<&S::Instrument::voiceVolume>(plugin, "double voiceVolume(int v) const");
+    r.method<&S::Instrument::voicePan>(plugin, "double voicePan(int v) const");
+    r.method<&S::Instrument::voiceVibrato>(plugin, "double voiceVibrato(int v) const");
+    r.method<&S::Instrument::voiceExpression>(plugin, "double voiceExpression(int v) const");
+    r.method<&S::Instrument::voiceBrightness>(plugin, "double voiceBrightness(int v) const");
+    r.method<&S::Instrument::voicePressure>(plugin, "double voicePressure(int v) const");
+    r.method<&S::Instrument::voiceFinished>(plugin, "void voiceFinished(int v)");
+    r.method<&S::Instrument::setVoiceMode>(plugin, "void setVoiceMode(VoiceMode mode)");
+    r.method<&S::Instrument::setGlide>(plugin, "void setGlide(double ms)");
+    r.method<&S::Instrument::setBendRange>(plugin, "void setBendRange(double semitones)");
+    r.method<&S::Instrument::setVoiceLimit>(plugin, "void setVoiceLimit(int voices)");
     // The voices are the audio code's: the editor's copy of the plugin has none.
     for (BuiltinMethod& m : plugin->methods) {
         m.instrument = m.intrinsic == Intrinsic::None;
         if (m.instrument) m.contexts = kInit | kAudio;
     }
     // pointer()'s (editorRules() keeps it there), an instrument's only.
-    r.method(
-        plugin, "void playNote(int key, double velocity, bool on) const",
-        +[](const S::Instrument* p, int key, double velocity, int on) {
-            p->playNote(key, velocity, on != 0);
-        },
-        Writes::Nothing, kUi);
+    r.method<&S::Instrument::playNote>(
+        plugin, "void playNote(int key, double velocity, bool on) const", kUi);
     plugin->methods.back().instrument = true;
     // Every plugin's, in prepare().
-    r.method(
-        plugin, "void setLatency(int samples)", +[](S::Plugin* p, int n) { p->setLatency(n); },
-        Writes::Self, kInit);
+    r.method<&S::Plugin::setLatency>(plugin, "void setLatency(int samples)", kInit);
     // And in the audio hooks too: a tail may follow the tempo.
-    r.method(
-        plugin, "void setTail(int samples)", +[](S::Plugin* p, int n) { p->setTail(n); },
-        Writes::Self, kInit | kAudio);
+    r.method<&S::Plugin::setTail>(plugin, "void setTail(int samples)", kInit | kAudio);
     // Debugging, for a host that traces the plugin; the audio code's.
     r.method(
         plugin, "void trace(const char* name, double value) const",
@@ -564,110 +533,60 @@ void Builtins::addClasses() {
     plugin->methods.back().module = true;
     r.inlineMethod(plugin, "Transport gridTransport() const", Intrinsic::ModuleGridTransport);
     plugin->methods.back().module = true;
-    r.method(plugin, "int seed() const", +[](const S::Module* p) { return p->seed(); });
+    r.method<&S::Module::seed>(plugin, "int seed() const");
     plugin->methods.back().module = true;
     auto* in = addClass("Input", sizeof(S::Input), alignof(S::Input));
-    r.method(
-        in, "int channels() const", +[](const S::Input* p) { return p->channels(); },
-        Writes::Nothing, kInit | kAudio);
-    r.method(
-        in, "bool connected() const", +[](const S::Input* p) -> int { return p->connected(); },
-        Writes::Nothing, kInit | kAudio);
+    r.method<&S::Input::channels>(in, "int channels() const", kInit | kAudio);
+    r.method<&S::Input::connected>(in, "bool connected() const", kInit | kAudio);
     auto* out = addClass("Output", sizeof(S::Output), alignof(S::Output));
-    r.method(
-        out, "int channels() const", +[](const S::Output* p) { return p->channels(); },
-        Writes::Nothing, kInit | kAudio);
-    r.method(
-        out, "void setChannels(int n)", +[](S::Output* p, int n) { p->setChannels(n); },
-        Writes::Self, kAudio);
+    r.method<&S::Output::channels>(out, "int channels() const", kInit | kAudio);
+    r.method<&S::Output::setChannels>(out, "void setChannels(int n)", kAudio);
 
     // DSP objects.
     auto* biquad = addClass("Biquad", sizeof(S::Biquad), alignof(S::Biquad));
     r.lifetime<S::Biquad>(biquad);
-    r.method(
-        biquad, "void lowpass(double hz, double q)",
-        +[](S::Biquad* f, double hz, double q) { f->lowpass(hz, q); });
-    r.method(
-        biquad, "void highpass(double hz, double q)",
-        +[](S::Biquad* f, double hz, double q) { f->highpass(hz, q); });
-    r.method(
-        biquad, "void bandpass(double hz, double q)",
-        +[](S::Biquad* f, double hz, double q) { f->bandpass(hz, q); });
-    r.method(
-        biquad, "void notch(double hz, double q)",
-        +[](S::Biquad* f, double hz, double q) { f->notch(hz, q); });
-    r.method(
-        biquad, "void allpass(double hz, double q)",
-        +[](S::Biquad* f, double hz, double q) { f->allpass(hz, q); });
-    r.method(
-        biquad, "void peak(double hz, double q, double gainDb)",
-        +[](S::Biquad* f, double hz, double q, double g) { f->peak(hz, q, g); });
-    r.method(
-        biquad, "void lowShelf(double hz, double q, double gainDb)",
-        +[](S::Biquad* f, double hz, double q, double g) { f->lowShelf(hz, q, g); });
-    r.method(
-        biquad, "void highShelf(double hz, double q, double gainDb)",
-        +[](S::Biquad* f, double hz, double q, double g) { f->highShelf(hz, q, g); });
-    r.method(
-        biquad, "double process(double x)", +[](S::Biquad* f, double x) { return f->process(x); });
-    r.method(biquad, "void clear()", +[](S::Biquad* f) { f->clear(); });
-    r.method(
-        biquad, "double responseDb(double hz) const",
-        +[](const S::Biquad* f, double hz) { return f->responseDb(hz); });
+    r.method<&S::Biquad::lowpass>(biquad, "void lowpass(double hz, double q)");
+    r.method<&S::Biquad::highpass>(biquad, "void highpass(double hz, double q)");
+    r.method<&S::Biquad::bandpass>(biquad, "void bandpass(double hz, double q)");
+    r.method<&S::Biquad::notch>(biquad, "void notch(double hz, double q)");
+    r.method<&S::Biquad::allpass>(biquad, "void allpass(double hz, double q)");
+    r.method<&S::Biquad::peak>(biquad, "void peak(double hz, double q, double gainDb)");
+    r.method<&S::Biquad::lowShelf>(biquad, "void lowShelf(double hz, double q, double gainDb)");
+    r.method<&S::Biquad::highShelf>(biquad, "void highShelf(double hz, double q, double gainDb)");
+    r.method<&S::Biquad::process>(biquad, "double process(double x)");
+    r.method<&S::Biquad::clear>(biquad, "void clear()");
+    r.method<&S::Biquad::responseDb>(biquad, "double responseDb(double hz) const");
 
     auto* onePole = addClass("OnePole", sizeof(S::OnePole), alignof(S::OnePole));
     r.lifetime<S::OnePole>(onePole);
-    r.method(
-        onePole, "void setCutoff(double hz)", +[](S::OnePole* f, double hz) { f->setCutoff(hz); });
-    r.method(
-        onePole, "double lowpass(double x)",
-        +[](S::OnePole* f, double x) { return f->lowpass(x); });
-    r.method(
-        onePole, "double highpass(double x)",
-        +[](S::OnePole* f, double x) { return f->highpass(x); });
-    r.method(onePole, "void clear()", +[](S::OnePole* f) { f->clear(); });
+    r.method<&S::OnePole::setCutoff>(onePole, "void setCutoff(double hz)");
+    r.method<&S::OnePole::lowpass>(onePole, "double lowpass(double x)");
+    r.method<&S::OnePole::highpass>(onePole, "double highpass(double x)");
+    r.method<&S::OnePole::clear>(onePole, "void clear()");
 
     auto* follower =
         addClass("EnvelopeFollower", sizeof(S::EnvelopeFollower), alignof(S::EnvelopeFollower));
     r.lifetime<S::EnvelopeFollower>(follower);
-    r.method(
-        follower, "void set(double attackMs, double releaseMs)",
-        +[](S::EnvelopeFollower* f, double attack, double release) { f->set(attack, release); });
-    r.method(
-        follower, "double process(double x)",
-        +[](S::EnvelopeFollower* f, double x) { return f->process(x); });
-    r.method(
-        follower, "double level() const", +[](const S::EnvelopeFollower* f) { return f->level(); });
-    r.method(follower, "void clear()", +[](S::EnvelopeFollower* f) { f->clear(); });
+    r.method<&S::EnvelopeFollower::set>(follower, "void set(double attackMs, double releaseMs)");
+    r.method<&S::EnvelopeFollower::process>(follower, "double process(double x)");
+    r.method<&S::EnvelopeFollower::level>(follower, "double level() const");
+    r.method<&S::EnvelopeFollower::clear>(follower, "void clear()");
 
     // File members: a pointer the glue sets (no construction; copied as bytes).
     auto* file = addClass("AudioFile", sizeof(S::AudioFile), alignof(S::AudioFile));
     audioFile_ = file;
-    r.method(
-        file, "bool loaded() const", +[](const S::AudioFile* f) -> int { return f->loaded(); });
-    r.method(file, "int channels() const", +[](const S::AudioFile* f) { return f->channels(); });
-    r.method(file, "int frames() const", +[](const S::AudioFile* f) { return f->frames(); });
-    r.method(
-        file, "double sample(int channel, int frame) const",
-        +[](const S::AudioFile* f, int c, int i) { return f->sample(c, i); });
-    r.method(
-        file, "double read(int channel, double frame) const",
-        +[](const S::AudioFile* f, int c, double at) { return f->read(c, at); });
-    r.method(
-        file, "double peak(int channel, int from, int to) const",
-        +[](const S::AudioFile* f, int c, int a, int b) { return f->peak(c, a, b); });
-    r.method(
-        file, "double rms(int channel, int from, int to) const",
-        +[](const S::AudioFile* f, int c, int a, int b) { return f->rms(c, a, b); });
+    r.method<&S::AudioFile::loaded>(file, "bool loaded() const");
+    r.method<&S::AudioFile::channels>(file, "int channels() const");
+    r.method<&S::AudioFile::frames>(file, "int frames() const");
+    r.method<&S::AudioFile::sample>(file, "double sample(int channel, int frame) const");
+    r.method<&S::AudioFile::read>(file, "double read(int channel, double frame) const");
+    r.method<&S::AudioFile::peak>(file, "double peak(int channel, int from, int to) const");
+    r.method<&S::AudioFile::rms>(file, "double rms(int channel, int from, int to) const");
     auto* convolver = addClass("Convolver", sizeof(S::Convolver), alignof(S::Convolver));
     convolver_ = convolver;
-    r.method(
-        convolver, "bool loaded() const",
-        +[](const S::Convolver* f) -> int { return f->loaded(); });
-    r.method(convolver, "int length() const", +[](const S::Convolver* f) { return f->length(); });
-    r.method(
-        convolver, "double process(int channel, double x)",
-        +[](S::Convolver* f, int c, double x) { return f->process(c, x); });
+    r.method<&S::Convolver::loaded>(convolver, "bool loaded() const");
+    r.method<&S::Convolver::length>(convolver, "int length() const");
+    r.method<&S::Convolver::process>(convolver, "double process(int channel, double x)");
 
     // Source members: values the audio code sets for the patch's routes to
     // read (the glue reads them where they are; constructed by Program).
@@ -679,23 +598,17 @@ void Builtins::addClasses() {
     r.method(
         source, "void set(int v, double value)",
         +[](S::Source* s, int v, double x) { s->set(v, x); }, Writes::Self, kInit | kAudio);
-    r.method(
-        source, "double get(int v) const", +[](const S::Source* s, int v) { return s->get(v); },
-        Writes::Nothing, kInit | kAudio);
+    r.method<&S::Source::get>(source, "double get(int v) const", kInit | kAudio);
     auto* sourceSpec = addClass("SourceSpec", sizeof(S::SourceSpec), alignof(S::SourceSpec));
     sourceSpec->declarable = false;
 
     auto* delay = addClass("DelayLine", sizeof(S::DelayLine), alignof(S::DelayLine));
     delay->resource = true;
     r.lifetime<S::DelayLine>(delay);
-    r.method(
-        delay, "void prepare(int maxDelaySamples)", +[](S::DelayLine* d, int n) { d->prepare(n); },
-        Writes::Self, kInit);
-    r.method(delay, "void push(double x)", +[](S::DelayLine* d, double x) { d->push(x); });
-    r.method(
-        delay, "double read(double delaySamples) const",
-        +[](const S::DelayLine* d, double samples) { return d->read(samples); });
-    r.method(delay, "void clear()", +[](S::DelayLine* d) { d->clear(); });
+    r.method<&S::DelayLine::prepare>(delay, "void prepare(int maxDelaySamples)", kInit);
+    r.method<&S::DelayLine::push>(delay, "void push(double x)");
+    r.method<&S::DelayLine::read>(delay, "double read(double delaySamples) const");
+    r.method<&S::DelayLine::clear>(delay, "void clear()");
 
     // Oversampler::Phase.
     auto phase = std::make_unique<BuiltinEnum>();
@@ -724,81 +637,61 @@ void Builtins::addClasses() {
         },
         Writes::Self, kInit);
     enums_.push_back(std::move(phase));
-    r.method(over, "int factor() const", +[](const S::Oversampler* o) { return o->factor(); });
-    r.method(over, "int latency() const", +[](const S::Oversampler* o) { return o->latency(); });
-    r.method(over, "void up(double x)", +[](S::Oversampler* o, double x) { o->up(x); });
-    r.method(
-        over, "double sample(int k) const",
-        +[](const S::Oversampler* o, int k) { return o->sample(k); });
-    r.method(
-        over, "void set(int k, double value)",
-        +[](S::Oversampler* o, int k, double v) { o->set(k, v); });
-    r.method(over, "double down()", +[](S::Oversampler* o) { return o->down(); });
-    r.method(over, "void clear()", +[](S::Oversampler* o) { o->clear(); });
+    r.method<&S::Oversampler::factor>(over, "int factor() const");
+    r.method<&S::Oversampler::latency>(over, "int latency() const");
+    r.method<&S::Oversampler::up>(over, "void up(double x)");
+    r.method<&S::Oversampler::sample>(over, "double sample(int k) const");
+    r.method<&S::Oversampler::set>(over, "void set(int k, double value)");
+    r.method<&S::Oversampler::down>(over, "double down()");
+    r.method<&S::Oversampler::clear>(over, "void clear()");
 
     auto* stft = addClass("Stft", sizeof(S::Stft), alignof(S::Stft));
     stft->resource = true;
     r.lifetime<S::Stft>(stft);
-    r.method(
-        stft, "void prepare(int size, int overlap)",
-        +[](S::Stft* s, int size, int overlap) { s->prepare(size, overlap); }, Writes::Self, kInit);
-    r.method(
-        stft, "void prepareAnalysis(int size, int overlap)",
-        +[](S::Stft* s, int size, int overlap) { s->prepareAnalysis(size, overlap); }, Writes::Self,
-        kInit);
-    r.method(stft, "int size() const", +[](const S::Stft* s) { return s->size(); });
-    r.method(stft, "int bins() const", +[](const S::Stft* s) { return s->bins(); });
-    r.method(stft, "int hop() const", +[](const S::Stft* s) { return s->hop(); });
-    r.method(stft, "int latency() const", +[](const S::Stft* s) { return s->latency(); });
-    r.method(
-        stft, "double binHz(int k) const", +[](const S::Stft* s, int k) { return s->binHz(k); });
-    r.method(stft, "bool push(double x)", +[](S::Stft* s, double x) -> int { return s->push(x); });
-    r.method(stft, "double pull()", +[](S::Stft* s) { return s->pull(); });
-    r.method(stft, "double real(int k) const", +[](const S::Stft* s, int k) { return s->real(k); });
-    r.method(stft, "double imag(int k) const", +[](const S::Stft* s, int k) { return s->imag(k); });
-    r.method(
-        stft, "double magnitude(int k) const",
-        +[](const S::Stft* s, int k) { return s->magnitude(k); });
-    r.method(
-        stft, "double phase(int k) const", +[](const S::Stft* s, int k) { return s->phase(k); });
-    r.method(
-        stft, "void set(int k, double real, double imag)",
-        +[](S::Stft* s, int k, double re, double im) { s->set(k, re, im); });
-    r.method(
-        stft, "void setPolar(int k, double magnitude, double phase)",
-        +[](S::Stft* s, int k, double m, double p) { s->setPolar(k, m, p); });
-    r.method(
-        stft, "void scale(int k, double gain)",
-        +[](S::Stft* s, int k, double g) { s->scale(k, g); });
-    r.method(stft, "void clear()", +[](S::Stft* s) { s->clear(); });
+    r.method<&S::Stft::prepare>(stft, "void prepare(int size, int overlap)", kInit);
+    r.method<&S::Stft::prepareAnalysis>(stft, "void prepareAnalysis(int size, int overlap)", kInit);
+    r.method<&S::Stft::size>(stft, "int size() const");
+    r.method<&S::Stft::bins>(stft, "int bins() const");
+    r.method<&S::Stft::hop>(stft, "int hop() const");
+    r.method<&S::Stft::latency>(stft, "int latency() const");
+    r.method<&S::Stft::binHz>(stft, "double binHz(int k) const");
+    r.method<&S::Stft::push>(stft, "bool push(double x)");
+    r.method<&S::Stft::pull>(stft, "double pull()");
+    r.method<&S::Stft::real>(stft, "double real(int k) const");
+    r.method<&S::Stft::imag>(stft, "double imag(int k) const");
+    r.method<&S::Stft::magnitude>(stft, "double magnitude(int k) const");
+    r.method<&S::Stft::phase>(stft, "double phase(int k) const");
+    r.method<&S::Stft::set>(stft, "void set(int k, double real, double imag)");
+    r.method<&S::Stft::setPolar>(stft, "void setPolar(int k, double magnitude, double phase)");
+    r.method<&S::Stft::scale>(stft, "void scale(int k, double gain)");
+    r.method<&S::Stft::clear>(stft, "void clear()");
 
     auto* trigger = addClass("Trigger", sizeof(S::Trigger), alignof(S::Trigger));
     r.lifetime<S::Trigger>(trigger);
-    r.method(
-        trigger, "bool rose(double x)", +[](S::Trigger* p, double x) -> int { return p->rose(x); });
-    r.method(trigger, "bool high() const", +[](const S::Trigger* p) -> int { return p->high(); });
-    r.method(trigger, "void clear()", +[](S::Trigger* p) { p->clear(); });
+    r.method<&S::Trigger::rose>(trigger, "bool rose(double x)");
+    r.method<&S::Trigger::high>(trigger, "bool high() const");
+    r.method<&S::Trigger::clear>(trigger, "void clear()");
     auto* pulse = addClass("Pulse", sizeof(S::Pulse), alignof(S::Pulse));
     r.lifetime<S::Pulse>(pulse);
     r.method(pulse, "void fire()", +[](S::Pulse* p) { p->fire(); });
     r.method(pulse, "void fire(int frames)", +[](S::Pulse* p, int n) { p->fire(n); });
-    r.method(pulse, "double next()", +[](S::Pulse* p) { return p->next(); });
-    r.method(pulse, "void clear()", +[](S::Pulse* p) { p->clear(); });
+    r.method<&S::Pulse::next>(pulse, "double next()");
+    r.method<&S::Pulse::clear>(pulse, "void clear()");
 
     auto* random = addClass("Random", sizeof(S::Random), alignof(S::Random));
     r.lifetime<S::Random>(random);
-    r.method(random, "void seed(int seed)", +[](S::Random* g, int s) { g->seed(s); });
-    r.method(random, "double next()", +[](S::Random* g) { return g->next(); });
-    r.method(random, "double bipolar()", +[](S::Random* g) { return g->bipolar(); });
-    r.method(random, "double gaussian()", +[](S::Random* g) { return g->gaussian(); });
-    r.method(random, "int below(int n)", +[](S::Random* g, int n) { return g->below(n); });
+    r.method<&S::Random::seed>(random, "void seed(int seed)");
+    r.method<&S::Random::next>(random, "double next()");
+    r.method<&S::Random::bipolar>(random, "double bipolar()");
+    r.method<&S::Random::gaussian>(random, "double gaussian()");
+    r.method<&S::Random::below>(random, "int below(int n)");
 
     auto* noise = addClass("Noise", sizeof(S::Noise), alignof(S::Noise));
     r.lifetime<S::Noise>(noise);
-    r.method(noise, "void seed(int seed)", +[](S::Noise* g, int s) { g->seed(s); });
-    r.method(noise, "double white()", +[](S::Noise* g) { return g->white(); });
-    r.method(noise, "double pink()", +[](S::Noise* g) { return g->pink(); });
-    r.method(noise, "double brown()", +[](S::Noise* g) { return g->brown(); });
+    r.method<&S::Noise::seed>(noise, "void seed(int seed)");
+    r.method<&S::Noise::white>(noise, "double white()");
+    r.method<&S::Noise::pink>(noise, "double pink()");
+    r.method<&S::Noise::brown>(noise, "double brown()");
 
     // Oscillator::Shape.
     auto shape = std::make_unique<BuiltinEnum>();
@@ -816,35 +709,25 @@ void Builtins::addClasses() {
     auto* osc = addClass("Oscillator", sizeof(S::Oscillator), alignof(S::Oscillator));
     osc->nestedTypes["Shape"] = shape->type;
     r.lifetime<S::Oscillator>(osc);
-    r.method(
-        osc, "void setShape(Shape shape)",
-        +[](S::Oscillator* o, int s) { o->setShape(static_cast<S::Oscillator::Shape>(s)); });
-    r.method(
-        osc, "void setFrequency(double hz)",
-        +[](S::Oscillator* o, double hz) { o->setFrequency(hz); });
-    r.method(
-        osc, "void setPulseWidth(double width)",
-        +[](S::Oscillator* o, double w) { o->setPulseWidth(w); });
-    r.method(
-        osc, "void setPhase(double phase)", +[](S::Oscillator* o, double p) { o->setPhase(p); });
-    r.method(osc, "double phase() const", +[](const S::Oscillator* o) { return o->phase(); });
-    r.method(osc, "double next()", +[](S::Oscillator* o) { return o->next(); });
+    r.method<&S::Oscillator::setShape>(osc, "void setShape(Shape shape)");
+    r.method<&S::Oscillator::setFrequency>(osc, "void setFrequency(double hz)");
+    r.method<&S::Oscillator::setPulseWidth>(osc, "void setPulseWidth(double width)");
+    r.method<&S::Oscillator::setPhase>(osc, "void setPhase(double phase)");
+    r.method<&S::Oscillator::phase>(osc, "double phase() const");
+    r.method<&S::Oscillator::next>(osc, "double next()");
     enums_.push_back(std::move(shape));
 
     auto* adsr = addClass("Adsr", sizeof(S::Adsr), alignof(S::Adsr));
     r.lifetime<S::Adsr>(adsr);
-    r.method(
-        adsr, "void set(double attackMs, double decayMs, double sustain, double releaseMs)",
-        +[](S::Adsr* e, double a, double d, double s, double rl) { e->set(a, d, s, rl); });
-    r.method(
-        adsr, "void setCurves(double attack, double decayRelease)",
-        +[](S::Adsr* e, double a, double d) { e->setCurves(a, d); });
-    r.method(adsr, "void gate(bool on)", +[](S::Adsr* e, int on) { e->gate(on != 0); });
-    r.method(adsr, "void retrigger()", +[](S::Adsr* e) { e->retrigger(); });
-    r.method(adsr, "void kill()", +[](S::Adsr* e) { e->kill(); });
-    r.method(adsr, "double next()", +[](S::Adsr* e) { return e->next(); });
-    r.method(adsr, "double level() const", +[](const S::Adsr* e) { return e->level(); });
-    r.method(adsr, "bool active() const", +[](const S::Adsr* e) -> int { return e->active(); });
+    r.method<&S::Adsr::set>(
+        adsr, "void set(double attackMs, double decayMs, double sustain, double releaseMs)");
+    r.method<&S::Adsr::setCurves>(adsr, "void setCurves(double attack, double decayRelease)");
+    r.method<&S::Adsr::gate>(adsr, "void gate(bool on)");
+    r.method<&S::Adsr::retrigger>(adsr, "void retrigger()");
+    r.method<&S::Adsr::kill>(adsr, "void kill()");
+    r.method<&S::Adsr::next>(adsr, "double next()");
+    r.method<&S::Adsr::level>(adsr, "double level() const");
+    r.method<&S::Adsr::active>(adsr, "bool active() const");
 }
 
 void Builtins::addEditor() {
@@ -852,9 +735,7 @@ void Builtins::addEditor() {
         Registrar r{*this};
         auto* panel = addClass("Panel", sizeof(S::Panel), alignof(S::Panel));
         panel->declarable = false;
-        r.method(
-            panel, "void size(double w, double h)",
-            +[](S::Panel* p, double w, double h) { p->size(w, h); }, Writes::Self, kUi);
+        r.method<&S::Panel::size>(panel, "void size(double w, double h)", kUi);
         r.method(
             panel, "void knob(const Param& v, double x, double y)",
             +[](S::Panel* p, const S::Param* v, double x, double y) { p->knob(*v, x, y); },
@@ -898,10 +779,8 @@ void Builtins::addEditor() {
             panel, "void output(const Output& v, double x, double y)",
             +[](S::Panel* p, const S::Output* v, double x, double y) { p->output(*v, x, y); },
             Writes::Self, kUi);
-        r.method(
-            panel, "void display(double x, double y, double w, double h)",
-            +[](S::Panel* p, double x, double y, double w, double h) { p->display(x, y, w, h); },
-            Writes::Self, kUi);
+        r.method<&S::Panel::display>(panel, "void display(double x, double y, double w, double h)",
+                                     kUi);
     }
 
     Registrar r{*this};
@@ -946,168 +825,103 @@ void Builtins::addEditor() {
     canvas_ = g;
     const std::uint8_t ui = kUi;
     using C = S::Canvas;
-    r.method(
-        g, "double width() const", +[](const C* c) { return c->width(); }, Writes::Nothing, ui);
-    r.method(
-        g, "double height() const", +[](const C* c) { return c->height(); }, Writes::Nothing, ui);
-    r.method(g, "void save()", +[](C* c) { c->save(); }, Writes::Self, ui);
-    r.method(g, "void restore()", +[](C* c) { c->restore(); }, Writes::Self, ui);
-    r.method(
-        g, "void translate(double x, double y)",
-        +[](C* c, double x, double y) { c->translate(x, y); }, Writes::Self, ui);
-    r.method(
-        g, "void rotate(double radians)", +[](C* c, double a) { c->rotate(a); }, Writes::Self, ui);
-    r.method(
-        g, "void scale(double x, double y)", +[](C* c, double x, double y) { c->scale(x, y); },
-        Writes::Self, ui);
-    r.method(
-        g, "void fillStyle(int colour)", +[](C* c, int v) { c->fillStyle(v); }, Writes::Self, ui);
-    r.method(
-        g, "void strokeStyle(int colour)", +[](C* c, int v) { c->strokeStyle(v); }, Writes::Self,
-        ui);
-    r.method(
-        g, "void globalAlpha(double alpha)", +[](C* c, double a) { c->globalAlpha(a); },
-        Writes::Self, ui);
-    r.method(
-        g, "void lineWidth(double width)", +[](C* c, double w) { c->lineWidth(w); }, Writes::Self,
-        ui);
-    r.method(
-        g, "void lineCap(LineCap cap)",
-        +[](C* c, int v) { c->lineCap(static_cast<S::LineCap>(v)); }, Writes::Self, ui);
-    r.method(
-        g, "void lineJoin(LineJoin join)",
-        +[](C* c, int v) { c->lineJoin(static_cast<S::LineJoin>(v)); }, Writes::Self, ui);
-    r.method(
-        g, "void linearGradient(double x0, double y0, double x1, double y1, int from, int to)",
-        +[](C* c, double x0, double y0, double x1, double y1, int a, int b) {
-            c->linearGradient(x0, y0, x1, y1, a, b);
-        },
-        Writes::Self, ui);
-    r.method(
-        g,
-        "void radialGradient(double x, double y, double innerRadius, double outerRadius, int from, "
-        "int to)",
-        +[](C* c, double x, double y, double ri, double ro, int a, int b) {
-            c->radialGradient(x, y, ri, ro, a, b);
-        },
-        Writes::Self, ui);
-    r.method(
-        g, "void fillRect(double x, double y, double w, double h)",
-        +[](C* c, double x, double y, double w, double h) { c->fillRect(x, y, w, h); },
-        Writes::Self, ui);
-    r.method(
-        g, "void strokeRect(double x, double y, double w, double h)",
-        +[](C* c, double x, double y, double w, double h) { c->strokeRect(x, y, w, h); },
-        Writes::Self, ui);
-    r.method(
-        g, "void clearRect(double x, double y, double w, double h)",
-        +[](C* c, double x, double y, double w, double h) { c->clearRect(x, y, w, h); },
-        Writes::Self, ui);
-    r.method(g, "void beginPath()", +[](C* c) { c->beginPath(); }, Writes::Self, ui);
-    r.method(g, "void closePath()", +[](C* c) { c->closePath(); }, Writes::Self, ui);
-    r.method(
-        g, "void moveTo(double x, double y)", +[](C* c, double x, double y) { c->moveTo(x, y); },
-        Writes::Self, ui);
-    r.method(
-        g, "void lineTo(double x, double y)", +[](C* c, double x, double y) { c->lineTo(x, y); },
-        Writes::Self, ui);
-    r.method(
+    r.method<&C::width>(g, "double width() const", ui);
+    r.method<&C::height>(g, "double height() const", ui);
+    r.method<&C::save>(g, "void save()", ui);
+    r.method<&C::restore>(g, "void restore()", ui);
+    r.method<&C::translate>(g, "void translate(double x, double y)", ui);
+    r.method<&C::rotate>(g, "void rotate(double radians)", ui);
+    r.method<&C::scale>(g, "void scale(double x, double y)", ui);
+    r.method<&C::fillStyle>(g, "void fillStyle(int colour)", ui);
+    r.method<&C::strokeStyle>(g, "void strokeStyle(int colour)", ui);
+    r.method<&C::globalAlpha>(g, "void globalAlpha(double alpha)", ui);
+    r.method<&C::lineWidth>(g, "void lineWidth(double width)", ui);
+    r.method<&C::lineCap>(g, "void lineCap(LineCap cap)", ui);
+    r.method<&C::lineJoin>(g, "void lineJoin(LineJoin join)", ui);
+    r.method<&C::linearGradient>(
+        g, "void linearGradient(double x0, double y0, double x1, double y1, int from, int to)", ui);
+    r.method<&C::radialGradient>(g,
+                                 "void radialGradient(double x, double y, double innerRadius, "
+                                 "double outerRadius, int from, int to)",
+                                 ui);
+    r.method<&C::fillRect>(g, "void fillRect(double x, double y, double w, double h)", ui);
+    r.method<&C::strokeRect>(g, "void strokeRect(double x, double y, double w, double h)", ui);
+    r.method<&C::clearRect>(g, "void clearRect(double x, double y, double w, double h)", ui);
+    r.method<&C::beginPath>(g, "void beginPath()", ui);
+    r.method<&C::closePath>(g, "void closePath()", ui);
+    r.method<&C::moveTo>(g, "void moveTo(double x, double y)", ui);
+    r.method<&C::lineTo>(g, "void lineTo(double x, double y)", ui);
+    r.method<&C::bezierCurveTo>(
         g, "void bezierCurveTo(double c1x, double c1y, double c2x, double c2y, double x, double y)",
-        +[](C* c, double a, double b, double d, double e, double x, double y) {
-            c->bezierCurveTo(a, b, d, e, x, y);
-        },
-        Writes::Self, ui);
-    r.method(
-        g, "void quadraticCurveTo(double cx, double cy, double x, double y)",
-        +[](C* c, double cx, double cy, double x, double y) { c->quadraticCurveTo(cx, cy, x, y); },
-        Writes::Self, ui);
-    r.method(
-        g, "void arc(double x, double y, double radius, double startAngle, double endAngle)",
-        +[](C* c, double x, double y, double rad, double a0, double a1) {
-            c->arc(x, y, rad, a0, a1);
-        },
-        Writes::Self, ui);
-    r.method(
-        g, "void arcTo(double x1, double y1, double x2, double y2, double radius)",
-        +[](C* c, double x1, double y1, double x2, double y2, double rad) {
-            c->arcTo(x1, y1, x2, y2, rad);
-        },
-        Writes::Self, ui);
-    r.method(
-        g, "void rect(double x, double y, double w, double h)",
-        +[](C* c, double x, double y, double w, double h) { c->rect(x, y, w, h); }, Writes::Self,
         ui);
-    r.method(
-        g, "void roundRect(double x, double y, double w, double h, double radius)",
-        +[](C* c, double x, double y, double w, double h, double rad) {
-            c->roundRect(x, y, w, h, rad);
-        },
-        Writes::Self, ui);
-    r.method(
-        g, "void ellipse(double x, double y, double radiusX, double radiusY)",
-        +[](C* c, double x, double y, double rx, double ry) { c->ellipse(x, y, rx, ry); },
-        Writes::Self, ui);
-    r.method(
-        g, "void circle(double x, double y, double radius)",
-        +[](C* c, double x, double y, double rad) { c->circle(x, y, rad); }, Writes::Self, ui);
-    r.method(g, "void fill()", +[](C* c) { c->fill(); }, Writes::Self, ui);
-    r.method(g, "void stroke()", +[](C* c) { c->stroke(); }, Writes::Self, ui);
-    r.method(
-        g, "void clip(double x, double y, double w, double h)",
-        +[](C* c, double x, double y, double w, double h) { c->clip(x, y, w, h); }, Writes::Self,
-        ui);
-    r.method(g, "void font(double size)", +[](C* c, double v) { c->font(v); }, Writes::Self, ui);
-    r.method(
-        g, "void boldFont(double size)", +[](C* c, double v) { c->boldFont(v); }, Writes::Self, ui);
-    r.method(
-        g, "void monoFont(double size)", +[](C* c, double v) { c->monoFont(v); }, Writes::Self, ui);
-    r.method(
-        g, "void serifFont(double size)", +[](C* c, double v) { c->serifFont(v); }, Writes::Self,
-        ui);
-    r.method(
-        g, "void serifItalicFont(double size)", +[](C* c, double v) { c->serifItalicFont(v); },
-        Writes::Self, ui);
-    r.method(
-        g, "void textAlign(TextAlign align)",
-        +[](C* c, int v) { c->textAlign(static_cast<S::TextAlign>(v)); }, Writes::Self, ui);
-    r.method(
-        g, "void textBaseline(TextBaseline baseline)",
-        +[](C* c, int v) { c->textBaseline(static_cast<S::TextBaseline>(v)); }, Writes::Self, ui);
-    r.method(
-        g, "void fillText(const char* text, double x, double y)",
-        +[](C* c, const char* t, double x, double y) { c->fillText(t, x, y); }, Writes::Self, ui);
-    r.method(
-        g, "double measureText(const char* text) const",
-        +[](const C* c, const char* t) { return c->measureText(t); }, Writes::Nothing, ui);
-    r.method(
-        g, "void panel(double x, double y, double w, double h, const char* title)",
-        +[](C* c, double x, double y, double w, double h, const char* t) {
-            c->panel(x, y, w, h, t);
-        },
-        Writes::Self, ui);
-    r.method(
-        g, "void well(double x, double y, double w, double h)",
-        +[](C* c, double x, double y, double w, double h) { c->well(x, y, w, h); }, Writes::Self,
-        ui);
-    r.method(
-        g, "void meter(double levelDb, double x, double y, double w, double h)",
-        +[](C* c, double db, double x, double y, double w, double h) { c->meter(db, x, y, w, h); },
-        Writes::Self, ui);
-    r.method(
+    r.method<&C::quadraticCurveTo>(
+        g, "void quadraticCurveTo(double cx, double cy, double x, double y)", ui);
+    r.method<&C::arc>(
+        g, "void arc(double x, double y, double radius, double startAngle, double endAngle)", ui);
+    r.method<&C::arcTo>(g, "void arcTo(double x1, double y1, double x2, double y2, double radius)",
+                        ui);
+    r.method<&C::rect>(g, "void rect(double x, double y, double w, double h)", ui);
+    r.method<&C::roundRect>(
+        g, "void roundRect(double x, double y, double w, double h, double radius)", ui);
+    r.method<&C::ellipse>(g, "void ellipse(double x, double y, double radiusX, double radiusY)",
+                          ui);
+    r.method<&C::circle>(g, "void circle(double x, double y, double radius)", ui);
+    r.method<&C::fill>(g, "void fill()", ui);
+    r.method<&C::stroke>(g, "void stroke()", ui);
+    r.method<&C::clip>(g, "void clip(double x, double y, double w, double h)", ui);
+    r.method<&C::font>(g, "void font(double size)", ui);
+    r.method<&C::boldFont>(g, "void boldFont(double size)", ui);
+    r.method<&C::monoFont>(g, "void monoFont(double size)", ui);
+    r.method<&C::serifFont>(g, "void serifFont(double size)", ui);
+    r.method<&C::serifItalicFont>(g, "void serifItalicFont(double size)", ui);
+    r.method<&C::textAlign>(g, "void textAlign(TextAlign align)", ui);
+    r.method<&C::textBaseline>(g, "void textBaseline(TextBaseline baseline)", ui);
+    r.method<&C::fillText>(g, "void fillText(const char* text, double x, double y)", ui);
+    r.method<&C::measureText>(g, "double measureText(const char* text) const", ui);
+    r.method<&C::panel>(g, "void panel(double x, double y, double w, double h, const char* title)",
+                        ui);
+    r.method<&C::well>(g, "void well(double x, double y, double w, double h)", ui);
+    r.method<&C::meter>(g, "void meter(double levelDb, double x, double y, double w, double h)",
+                        ui);
+    r.method<&C::frequencyGrid>(
         g,
         "void frequencyGrid(double x, double y, double w, double h, double lowHz, double highHz)",
-        +[](C* c, double x, double y, double w, double h, double lo, double hi) {
-            c->frequencyGrid(x, y, w, h, lo, hi);
-        },
-        Writes::Self, ui);
-    r.method(
-        g,
-        "void levelGrid(double x, double y, double w, double h, double lowDb, double highDb, "
-        "double stepDb)",
-        +[](C* c, double x, double y, double w, double h, double lo, double hi, double step) {
-            c->levelGrid(x, y, w, h, lo, hi, step);
-        },
-        Writes::Self, ui);
+        ui);
+    r.method<&C::levelGrid>(g,
+                            "void levelGrid(double x, double y, double w, double h, double lowDb, "
+                            "double highDb, double stepDb)",
+                            ui);
+
+    r.method<&C::setStroke>(g, "void setStroke(int colour, double width)", ui);
+    r.method<&C::align>(g, "void align(TextAlign horizontal, TextBaseline vertical)", ui);
+    r.method<&C::strokeLine>(g, "void strokeLine(double x1, double y1, double x2, double y2)", ui);
+    r.method<&C::fillRoundRect>(
+        g, "void fillRoundRect(double x, double y, double w, double h, double radius)", ui);
+    r.method<&C::strokeRoundRect>(
+        g, "void strokeRoundRect(double x, double y, double w, double h, double radius)", ui);
+    r.method<&C::fillCircle>(g, "void fillCircle(double x, double y, double radius)", ui);
+    r.method<&C::strokeCircle>(g, "void strokeCircle(double x, double y, double radius)", ui);
+    r.method<&C::fillEllipse>(
+        g, "void fillEllipse(double x, double y, double radiusX, double radiusY)", ui);
+    r.method<&C::strokeArc>(
+        g, "void strokeArc(double x, double y, double radius, double startAngle, double endAngle)",
+        ui);
+    r.method<&C::shadedPanel>(
+        g, "void shadedPanel(double x, double y, double w, double h, int bottom)", ui);
+    r.method<&C::shadedWell>(
+        g, "void shadedWell(double x, double y, double w, double h, int top, int bottom)", ui);
+    r.method<&C::heading>(g, "void heading(const char* text, double x, double y, double size)", ui);
+    r.method<&C::aside>(
+        g, "void aside(const char* text, double x, double y, TextAlign edge, double size)", ui);
+    r.method<&C::label>(g, "void label(const char* text, double x, double y, TextAlign edge)", ui);
+    r.method<&C::buttonFace>(g,
+                             "void buttonFace(double x, double y, double w, double h, double "
+                             "radius, int background, bool outline, int ink, double size)",
+                             ui);
+    r.method<&C::stereoMeter>(g,
+                              "void stereoMeter(double x, double y, double w, double leftDb, "
+                              "double rightDb, int background, int low, int high)",
+                              ui);
 
     // Pointer: pointer()'s.
     addEnum("PointerAction",
@@ -1117,38 +931,18 @@ void Builtins::addEditor() {
     pt->declarable = false;
     pointer_ = pt;
     using Pt = S::Pointer;
-    r.method(
-        pt, "PointerAction action() const",
-        +[](const Pt* p) { return static_cast<int>(p->action()); }, Writes::Nothing, ui);
-    r.method(pt, "double x() const", +[](const Pt* p) { return p->x(); }, Writes::Nothing, ui);
-    r.method(pt, "double y() const", +[](const Pt* p) { return p->y(); }, Writes::Nothing, ui);
-    r.method(pt, "double dx() const", +[](const Pt* p) { return p->dx(); }, Writes::Nothing, ui);
-    r.method(pt, "double dy() const", +[](const Pt* p) { return p->dy(); }, Writes::Nothing, ui);
-    r.method(
-        pt, "double wheel() const", +[](const Pt* p) { return p->wheel(); }, Writes::Nothing, ui);
-    r.method(
-        pt, "bool doubleClick() const", +[](const Pt* p) -> int { return p->doubleClick(); },
-        Writes::Nothing, ui);
-    r.method(
-        pt, "bool shift() const", +[](const Pt* p) -> int { return p->shift(); }, Writes::Nothing,
-        ui);
-    r.method(
-        pt, "bool ctrl() const", +[](const Pt* p) -> int { return p->ctrl(); }, Writes::Nothing,
-        ui);
-    r.method(
-        pt, "bool alt() const", +[](const Pt* p) -> int { return p->alt(); }, Writes::Nothing, ui);
-    r.method(
-        pt, "bool over(double x, double y, double w, double h) const",
-        +[](const Pt* p, double x, double y, double w, double h) -> int {
-            return p->over(x, y, w, h);
-        },
-        Writes::Nothing, ui);
-    r.method(
-        pt, "bool within(double x, double y, double radius) const",
-        +[](const Pt* p, double x, double y, double radius) -> int {
-            return p->within(x, y, radius);
-        },
-        Writes::Nothing, ui);
+    r.method<&Pt::action>(pt, "PointerAction action() const", ui);
+    r.method<&Pt::x>(pt, "double x() const", ui);
+    r.method<&Pt::y>(pt, "double y() const", ui);
+    r.method<&Pt::dx>(pt, "double dx() const", ui);
+    r.method<&Pt::dy>(pt, "double dy() const", ui);
+    r.method<&Pt::wheel>(pt, "double wheel() const", ui);
+    r.method<&Pt::doubleClick>(pt, "bool doubleClick() const", ui);
+    r.method<&Pt::shift>(pt, "bool shift() const", ui);
+    r.method<&Pt::ctrl>(pt, "bool ctrl() const", ui);
+    r.method<&Pt::alt>(pt, "bool alt() const", ui);
+    r.method<&Pt::over>(pt, "bool over(double x, double y, double w, double h) const", ui);
+    r.method<&Pt::within>(pt, "bool within(double x, double y, double radius) const", ui);
 
     // Editor: editor()'s.
     auto* e = addClass("Editor", sizeof(S::Editor), alignof(S::Editor));
@@ -1156,9 +950,7 @@ void Builtins::addEditor() {
     editor_ = e;
     using E = S::Editor;
     using P = S::Param;
-    r.method(
-        e, "void size(double width, double height)",
-        +[](E* x, double w, double h) { x->size(w, h); }, Writes::Self, ui);
+    r.method<&E::size>(e, "void size(double width, double height)", ui);
     r.method(
         e, "void knob(const Param& p, double x, double y, double w, double h)",
         +[](E* d, const P* p, double x, double y, double w, double h) { d->knob(*p, x, y, w, h); },
@@ -1214,20 +1006,10 @@ void Builtins::addEditor() {
             d->file(*f, x, y, w, h);
         },
         Writes::Self, ui);
-    r.method(
-        e, "void keyboard(int lowKey, int highKey, double x, double y, double w, double h)",
-        +[](E* d, int lo, int hi, double x, double y, double w, double h) {
-            d->keyboard(lo, hi, x, y, w, h);
-        },
-        Writes::Self, ui);
-    r.method(
-        e, "void meters(double x, double y, double w, double h)",
-        +[](E* d, double x, double y, double w, double h) { d->meters(x, y, w, h); }, Writes::Self,
-        ui);
-    r.method(
-        e, "void routes(double x, double y, double w, double h)",
-        +[](E* d, double x, double y, double w, double h) { d->routes(x, y, w, h); }, Writes::Self,
-        ui);
+    r.method<&E::keyboard>(
+        e, "void keyboard(int lowKey, int highKey, double x, double y, double w, double h)", ui);
+    r.method<&E::meters>(e, "void meters(double x, double y, double w, double h)", ui);
+    r.method<&E::routes>(e, "void routes(double x, double y, double w, double h)", ui);
 }
 
 void Builtins::addFunctions() {

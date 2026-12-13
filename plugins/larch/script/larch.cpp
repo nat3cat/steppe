@@ -1846,8 +1846,7 @@ struct Larch : Instrument {
         }
         // Figure: long waves where the growth rings cross the board.
         const int lines = max(2, roundToInt(h / 11.0));
-        g.strokeStyle(0x120702);
-        g.lineWidth(0.7);
+        g.setStroke(0x120702, 0.7);
         g.globalAlpha(0.22);
         g.beginPath();
         for (int i = 0; i < lines; ++i) {
@@ -1964,9 +1963,7 @@ struct Larch : Instrument {
         for (int i = 0; i < steps; ++i) {
             const double t = 1.0 - static_cast<double>(i) / steps;
             g.globalAlpha(clamp(strength, 0.0, 1.0) / steps * 2.2);
-            g.beginPath();
-            g.circle(x, y, radius * t * t + 1.0);
-            g.fill();
+            g.fillCircle(x, y, radius * t * t + 1.0);
         }
         g.globalAlpha(1.0);
     }
@@ -2074,16 +2071,11 @@ struct Larch : Instrument {
     void rivet(Canvas& g, double x, double y, double r) {
         g.fillStyle(0x000000);
         g.globalAlpha(0.4);
-        g.beginPath();
-        g.circle(x + 0.4, y + 0.7, r + 0.5);
-        g.fill();
+        g.fillCircle(x + 0.4, y + 0.7, r + 0.5);
         g.globalAlpha(1.0);
         g.radialGradient(x - r * 0.35, y - r * 0.4, 0.2, r * 1.5, 0xfff0bc, 0x6a4c1c);
-        g.beginPath();
-        g.circle(x, y, r);
-        g.fill();
-        g.strokeStyle(0x3a2a0e);
-        g.lineWidth(0.5);
+        g.fillCircle(x, y, r);
+        g.setStroke(0x3a2a0e, 0.5);
         g.stroke();
     }
 
@@ -2091,14 +2083,10 @@ struct Larch : Instrument {
     void brassPlate(Canvas& g, double x, double y, double w, double h, double radius, int seed) {
         g.fillStyle(0x000000);
         g.globalAlpha(0.45);
-        g.beginPath();
-        g.roundRect(x + 0.8, y + 1.6, w, h, radius);
-        g.fill();
+        g.fillRoundRect(x + 0.8, y + 1.6, w, h, radius);
         g.globalAlpha(1.0);
         g.linearGradient(x, y, x + w * 0.35, y + h * 1.6, 0xf6dc96, 0x8a6424);
-        g.beginPath();
-        g.roundRect(x, y, w, h, radius);
-        g.fill();
+        g.fillRoundRect(x, y, w, h, radius);
         g.save();
         g.clip(x, y, w, h);
         g.fillStyle(0x3a2c10);
@@ -2120,18 +2108,12 @@ struct Larch : Instrument {
         g.fill();
         g.restore();
         g.globalAlpha(1.0);
-        g.strokeStyle(0x4a3410);
-        g.lineWidth(0.9);
-        g.beginPath();
-        g.roundRect(x, y, w, h, radius);
-        g.stroke();
+        g.setStroke(0x4a3410, 0.9);
+        g.strokeRoundRect(x, y, w, h, radius);
         g.strokeStyle(0xfff4cc);
         g.globalAlpha(0.5);
         g.lineWidth(0.8);
-        g.beginPath();
-        g.moveTo(x + radius, y + 1.0);
-        g.lineTo(x + w - radius, y + 1.0);
-        g.stroke();
+        g.strokeLine(x + radius, y + 1.0, x + w - radius, y + 1.0);
         g.globalAlpha(1.0);
     }
 
@@ -2187,8 +2169,7 @@ struct Larch : Instrument {
         const int ochre = mixColour(0xe2a53c, kCrimson, 0.18);
         const int ochreDeep = mixColour(0xc98a2a, kCrimson, 0.3);
         // The medallions' frames (stroked) and their filled leaf borders.
-        g.strokeStyle(ochre);
-        g.lineWidth(2.2);
+        g.setStroke(ochre, 2.2);
         g.beginPath();
         for (int row = 0; row < 18; ++row)
             for (int col = 0; col < 22; ++col) {
@@ -2197,8 +2178,7 @@ struct Larch : Instrument {
                 if (wallVisible(x, y)) medallion(g, x, y);
             }
         g.stroke();
-        g.strokeStyle(ochreDeep);
-        g.lineWidth(0.9);
+        g.setStroke(ochreDeep, 0.9);
         g.beginPath();
         for (int row = 0; row < 18; ++row)
             for (int col = 0; col < 22; ++col) {
@@ -2292,10 +2272,8 @@ struct Larch : Instrument {
         wood(g, kCaseLeft - 8.0, kLidTop, kCaseRight - kCaseLeft + 16.0, 8.0, 1401, 0x7b5434,
              0x60402a);
         g.linearGradient(0, kLidTop + 8.0, 0, kCorniceTop, 0x6a4529, 0x2c1a0d);
-        g.beginPath();
-        g.roundRect(kCaseLeft - 8.0, kLidTop + 7.0, kCaseRight - kCaseLeft + 16.0,
-                    kCorniceTop - kLidTop - 7.0, 3.0);
-        g.fill();
+        g.fillRoundRect(kCaseLeft - 8.0, kLidTop + 7.0, kCaseRight - kCaseLeft + 16.0,
+                        kCorniceTop - kLidTop - 7.0, 3.0);
         wood(g, kCaseLeft - 8.0, kLidTop + 8.0, kCaseRight - kCaseLeft + 16.0, 9.0, 1451, 0x6a4529,
              0x2c1a0d);
         g.fillStyle(0xffd9a0);
@@ -2383,8 +2361,7 @@ struct Larch : Instrument {
         const Array<const char*, 3> titles = {"PIANO", "CHARACTER", "SPACE"};
         const double cx = x + w * 0.5, ty = y + 15.0;
         g.serifFont(12.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         goldText(g, titles[j], cx, ty, kGold);
         const double half = 0.5 * g.measureText(titles[j]);
         giltRule(g, cx - half - 10.0, cx - half - 52.0, ty + 0.5, 0.5);
@@ -2416,9 +2393,7 @@ struct Larch : Instrument {
         const double ex = 0.5 * (kKeysLeft + kKeysRight), ey = 0.5 * (kFallTop + kFeltTop) - 1.0;
         g.fillStyle(0x000000);
         g.globalAlpha(0.45);
-        g.beginPath();
-        g.ellipse(ex + 0.6, ey + 1.4, 6.5, 9.5);
-        g.fill();
+        g.fillEllipse(ex + 0.6, ey + 1.4, 6.5, 9.5);
         g.globalAlpha(1.0);
         g.radialGradient(ex - 2.0, ey - 4.0, 0.5, 11.0, 0xf6dc96, 0x7a5520);
         g.beginPath();
@@ -2429,13 +2404,10 @@ struct Larch : Instrument {
         g.bezierCurveTo(ex - 7.0, ey - 4.0, ex - 4.0, ey - 7.0, ex, ey - 10.0);
         g.closePath();
         g.fill();
-        g.strokeStyle(0x3e2a0c);
-        g.lineWidth(0.7);
+        g.setStroke(0x3e2a0c, 0.7);
         g.stroke();
         g.fillStyle(0x140a04);
-        g.beginPath();
-        g.circle(ex, ey - 1.8, 1.8);
-        g.fill();
+        g.fillCircle(ex, ey - 1.8, 1.8);
         g.beginPath();
         g.moveTo(ex - 1.0, ey - 1.0);
         g.lineTo(ex + 1.0, ey - 1.0);
@@ -2455,9 +2427,7 @@ struct Larch : Instrument {
         rivet(g, x - 0.5, y + h * 0.5, 1.3);
         rivet(g, x + w + 0.5, y + h * 0.5, 1.3);
         g.linearGradient(0, y, 0, y + h, 0x120904, 0x24140a);
-        g.beginPath();
-        g.roundRect(x + 4.0, y, w - 8.0, h, 3.0);
-        g.fill();
+        g.fillRoundRect(x + 4.0, y, w - 8.0, h, 3.0);
         g.strokeStyle(0x000000);
         g.globalAlpha(0.8);
         g.lineWidth(1.0);
@@ -2530,15 +2500,11 @@ struct Larch : Instrument {
             const bool lit = level * segs > i + 0.05;
             const int hue = mixColour(0xb8661c, 0xffd27a, static_cast<double>(i) / (segs - 1));
             g.fillStyle(lit ? hue : 0x2e1c0e);
-            g.beginPath();
-            g.roundRect(sx + 0.6, cy - 3.5, sw - 1.6, 7.0, 1.2);
-            g.fill();
+            g.fillRoundRect(sx + 0.6, cy - 3.5, sw - 1.6, 7.0, 1.2);
             if (lit) {
                 g.fillStyle(hue);
                 g.globalAlpha(0.25);
-                g.beginPath();
-                g.roundRect(sx - 0.6, cy - 5.0, sw + 0.8, 10.0, 2.5);
-                g.fill();
+                g.fillRoundRect(sx - 0.6, cy - 5.0, sw + 0.8, 10.0, 2.5);
                 g.globalAlpha(1.0);
             }
         }
@@ -2553,21 +2519,14 @@ struct Larch : Instrument {
         // other light, and onto the lid.
         g.fillStyle(0x000000);
         g.globalAlpha(0.35);
-        g.beginPath();
-        g.ellipse(x + 3.0, foot + 1.5, 19.0, 3.4);
-        g.fill();
+        g.fillEllipse(x + 3.0, foot + 1.5, 19.0, 3.4);
         g.globalAlpha(1.0);
         // The foot: a dished brass base.
         g.linearGradient(x - 17.0, 0, x + 17.0, 0, 0x6a4a18, 0xf4d88e);
-        g.beginPath();
-        g.ellipse(x, foot, 17.0, 4.2);
-        g.fill();
+        g.fillEllipse(x, foot, 17.0, 4.2);
         g.linearGradient(x - 17.0, 0, x + 17.0, 0, 0xe8c87a, 0x5a3e14);
-        g.beginPath();
-        g.ellipse(x, foot - 1.6, 14.5, 3.0);
-        g.fill();
-        g.strokeStyle(0x3a2808);
-        g.lineWidth(0.6);
+        g.fillEllipse(x, foot - 1.6, 14.5, 3.0);
+        g.setStroke(0x3a2808, 0.6);
         g.stroke();
         // The turned stem: a knop and a taper up to the drip pan.
         const double pan = 40.0;
@@ -2582,31 +2541,20 @@ struct Larch : Instrument {
         g.closePath();
         g.fill();
         g.linearGradient(x - 5.0, 0, x + 5.0, 0, 0x6e4e18, 0xffe7a8);
-        g.beginPath();
-        g.ellipse(x, foot - 12.0, 4.6, 2.6);
-        g.fill();
-        g.beginPath();
-        g.ellipse(x, pan + 5.0, 3.8, 1.8);
-        g.fill();
+        g.fillEllipse(x, foot - 12.0, 4.6, 2.6);
+        g.fillEllipse(x, pan + 5.0, 3.8, 1.8);
         // The drip pan.
         g.linearGradient(x - 11.0, 0, x + 11.0, 0, 0x6a4a18, 0xf4d88e);
-        g.beginPath();
-        g.ellipse(x, pan + 1.5, 11.0, 2.8);
-        g.fill();
-        g.strokeStyle(0x3a2808);
-        g.lineWidth(0.5);
+        g.fillEllipse(x, pan + 1.5, 11.0, 2.8);
+        g.setStroke(0x3a2808, 0.5);
         g.stroke();
         // The wax: ivory, lit on the flame's side, a drip down its front.
         const double cw = 5.0, top = 23.0;
         g.linearGradient(x - cw, 0, x + cw, 0, 0xd9cdb0, 0xfff9ea);
-        g.beginPath();
-        g.roundRect(x - cw, top, 2.0 * cw, pan + 1.0 - top, 1.2);
-        g.fill();
+        g.fillRoundRect(x - cw, top, 2.0 * cw, pan + 1.0 - top, 1.2);
         g.fillStyle(0xfffdf5);
         g.globalAlpha(0.7);
-        g.beginPath();
-        g.ellipse(x, top + 0.8, cw - 0.4, 1.4);
-        g.fill();
+        g.fillEllipse(x, top + 0.8, cw - 0.4, 1.4);
         g.beginPath();
         g.moveTo(x - 2.2, top + 1.0);
         g.bezierCurveTo(x - 2.6, top + 6.0, x - 3.2, top + 8.0, x - 2.4, top + 11.0);
@@ -2617,12 +2565,8 @@ struct Larch : Instrument {
         // The flame: a blue root, a warm body, a white heart; it sways.
         const double sway = 0.9 * sin(flicker * 0.37) + 0.5 * sin(flicker * 1.13 + 1.0);
         const double tall = 13.0 * (1.0 + 0.06 * sin(flicker * 0.71) + 0.12 * room);
-        g.strokeStyle(0x1a0e06);
-        g.lineWidth(0.9);
-        g.beginPath();
-        g.moveTo(x, top + 0.5);
-        g.lineTo(x + 0.3, top - 3.0);
-        g.stroke();
+        g.setStroke(0x1a0e06, 0.9);
+        g.strokeLine(x, top + 0.5, x + 0.3, top - 3.0);
         glow(g, x + sway * 0.3, kFlameY, 22.0, 0xffc060, 0.5 + 0.2 * room, 10);
         const double fb = top - 1.0;
         g.fillStyle(0xff9a2a);
@@ -2641,14 +2585,10 @@ struct Larch : Instrument {
         g.closePath();
         g.fill();
         g.fillStyle(0xfffcf0);
-        g.beginPath();
-        g.ellipse(x + sway * 0.25, fb - tall * 0.28, 1.5, 3.2);
-        g.fill();
+        g.fillEllipse(x + sway * 0.25, fb - tall * 0.28, 1.5, 3.2);
         g.fillStyle(0x4a78d0);
         g.globalAlpha(0.6);
-        g.beginPath();
-        g.ellipse(x, fb - 0.8, 1.8, 1.4);
-        g.fill();
+        g.fillEllipse(x, fb - 0.8, 1.8, 1.4);
         g.globalAlpha(1.0);
     }
 
@@ -2661,14 +2601,10 @@ struct Larch : Instrument {
         g.strokeStyle(0x3e2c0e);
         g.globalAlpha(0.7);
         g.lineWidth(0.8);
-        g.beginPath();
-        g.roundRect(x + 4.5, y + 4.5, w - 9.0, h - 9.0, 2.0);
-        g.stroke();
+        g.strokeRoundRect(x + 4.5, y + 4.5, w - 9.0, h - 9.0, 2.0);
         g.strokeStyle(0xfff0c0);
         g.globalAlpha(0.35);
-        g.beginPath();
-        g.roundRect(x + 5.3, y + 5.3, w - 9.0, h - 9.0, 2.0);
-        g.stroke();
+        g.strokeRoundRect(x + 5.3, y + 5.3, w - 9.0, h - 9.0, 2.0);
         g.globalAlpha(1.0);
         rivet(g, x + 9.5, y + 9.5, 1.8);
         rivet(g, x + w - 9.5, y + 9.5, 1.8);
@@ -2677,8 +2613,7 @@ struct Larch : Instrument {
         // The name, cut into the brass.
         const double cx = 520.0, cy = y + h * 0.5 + 0.5;
         g.serifFont(25);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillStyle(0xfff2c4);
         g.globalAlpha(0.55);
         g.fillText("LARCH", cx + 0.4, cy + 1.0);
@@ -2732,18 +2667,13 @@ struct Larch : Instrument {
             } else {
                 g.linearGradient(0, y, 0, y + kSelH, 0x1c1108, 0x2e1d10);
             }
-            g.beginPath();
-            g.roundRect(x, y, kSelW, kSelH, kSelH * 0.5);
-            g.fill();
-            g.strokeStyle(hot ? kAmber : (on ? 0x8a5a1c : 0x120904));
-            g.lineWidth(hot ? 1.4 : 0.9);
+            g.fillRoundRect(x, y, kSelW, kSelH, kSelH * 0.5);
+            g.setStroke(hot ? kAmber : (on ? 0x8a5a1c : 0x120904), hot ? 1.4 : 0.9);
             g.stroke();
             if (on) {
                 g.fillStyle(0xffffff);
                 g.globalAlpha(0.55);
-                g.beginPath();
-                g.roundRect(x + 6.0, y + 2.0, kSelW - 12.0, 5.0, 2.5);
-                g.fill();
+                g.fillRoundRect(x + 6.0, y + 2.0, kSelW - 12.0, 5.0, 2.5);
                 g.globalAlpha(1.0);
             } else {
                 g.fillStyle(0x000000);
@@ -2752,8 +2682,7 @@ struct Larch : Instrument {
                 g.globalAlpha(1.0);
             }
             g.boldFont(8.5);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             g.fillStyle(on ? 0x2a1606 : (hot ? kGoldLit : 0xc9ad74));
             g.fillText(names[j], x + kSelW * 0.5, y + kSelH * 0.5 + 0.5);
         }
@@ -2777,10 +2706,7 @@ struct Larch : Instrument {
             g.strokeStyle(kGold);
             g.globalAlpha((longTick ? 0.85 : 0.55) * fade);
             g.lineWidth(longTick ? 1.5 : 1.0);
-            g.beginPath();
-            g.moveTo(x + cos(a) * r0, y + sin(a) * r0);
-            g.lineTo(x + cos(a) * r1, y + sin(a) * r1);
-            g.stroke();
+            g.strokeLine(x + cos(a) * r0, y + sin(a) * r0, x + cos(a) * r1, y + sin(a) * r1);
         }
         const double from = knobBipolar(k) ? start + 0.5 * sweep : start;
         const double to = start + sweep * v;
@@ -2788,20 +2714,14 @@ struct Larch : Instrument {
             g.strokeStyle(hot ? kAmber : 0xd9a650);
             g.globalAlpha((hot ? 0.9 : 0.55) * fade);
             g.lineWidth(1.6);
-            g.beginPath();
-            g.arc(x, y, r + 4.0, min(from, to), max(from, to));
-            g.stroke();
+            g.strokeArc(x, y, r + 4.0, min(from, to), max(from, to));
         }
         // Its shadow on the panel.
         g.fillStyle(0x000000);
         g.globalAlpha(0.3 * fade);
-        g.beginPath();
-        g.circle(x + 1.8, y + 3.6, r + 1.8);
-        g.fill();
+        g.fillCircle(x + 1.8, y + 3.6, r + 1.8);
         g.globalAlpha(0.4 * fade);
-        g.beginPath();
-        g.circle(x + 0.8, y + 1.6, r + 0.6);
-        g.fill();
+        g.fillCircle(x + 0.8, y + 1.6, r + 0.6);
         // The bezel: flutes of cast brass, lit from above left.
         g.globalAlpha(fade);
         const int n = 36;
@@ -2830,68 +2750,44 @@ struct Larch : Instrument {
         g.fill();
         // The rim.
         g.globalAlpha(fade);
-        g.strokeStyle(0x2a1c08);
-        g.lineWidth(0.9);
-        g.beginPath();
-        g.circle(x, y, r);
-        g.stroke();
+        g.setStroke(0x2a1c08, 0.9);
+        g.strokeCircle(x, y, r);
         g.strokeStyle(0xfff0c0);
         g.globalAlpha(0.55 * fade);
         g.lineWidth(1.0);
-        g.beginPath();
-        g.arc(x, y, r - 1.0, 1.05 * pi, 1.9 * pi);
-        g.stroke();
+        g.strokeArc(x, y, r - 1.0, 1.05 * pi, 1.9 * pi);
         // The cap: its shadow, a brass collar, the bronze dome.
         const double rc = r * 0.64;
         g.fillStyle(0x000000);
         g.globalAlpha(0.5 * fade);
-        g.beginPath();
-        g.circle(x + 0.6, y + 1.5, rc + 1.4);
-        g.fill();
+        g.fillCircle(x + 0.6, y + 1.5, rc + 1.4);
         g.globalAlpha(fade);
         g.linearGradient(x - rc, y - rc, x + rc, y + rc, 0xe8c87c, 0x4e3610);
-        g.beginPath();
-        g.circle(x, y, rc + 0.8);
-        g.fill();
+        g.fillCircle(x, y, rc + 0.8);
         g.radialGradient(x - rc * 0.32, y - rc * 0.38, 0.5, rc * 1.15, 0x6e4c2a, 0x160c05);
-        g.beginPath();
-        g.circle(x, y, rc - 0.6);
-        g.fill();
+        g.fillCircle(x, y, rc - 0.6);
         g.fillStyle(0xffe6b0);
         g.globalAlpha(0.16 * fade);
-        g.beginPath();
-        g.ellipse(x - rc * 0.2, y - rc * 0.42, rc * 0.46, rc * 0.2);
-        g.fill();
+        g.fillEllipse(x - rc * 0.2, y - rc * 0.42, rc * 0.46, rc * 0.2);
         // The pointer: ivory, edged dark across the brass.
         const double a = start + sweep * v;
         const double ca = cos(a), sa = sin(a);
         g.globalAlpha(fade);
-        g.strokeStyle(0x0c0702);
-        g.lineWidth(3.6);
-        g.beginPath();
-        g.moveTo(x + ca * rc * 0.3, y + sa * rc * 0.3);
-        g.lineTo(x + ca * (r - 1.6), y + sa * (r - 1.6));
-        g.stroke();
-        g.strokeStyle(0xf6ead0);
-        g.lineWidth(1.8);
-        g.beginPath();
-        g.moveTo(x + ca * rc * 0.3, y + sa * rc * 0.3);
-        g.lineTo(x + ca * (r - 2.0), y + sa * (r - 2.0));
-        g.stroke();
+        g.setStroke(0x0c0702, 3.6);
+        g.strokeLine(x + ca * rc * 0.3, y + sa * rc * 0.3, x + ca * (r - 1.6), y + sa * (r - 1.6));
+        g.setStroke(0xf6ead0, 1.8);
+        g.strokeLine(x + ca * rc * 0.3, y + sa * rc * 0.3, x + ca * (r - 2.0), y + sa * (r - 2.0));
         if (hot) {
             g.strokeStyle(kAmber);
             g.globalAlpha(0.9);
             g.lineWidth(1.5);
-            g.beginPath();
-            g.circle(x, y, r + 1.8);
-            g.stroke();
+            g.strokeCircle(x, y, r + 1.8);
             glow(g, x, y, r + 16.0, kAmber, 0.12, 8);
         }
         // The name, in gold leaf.
         g.globalAlpha(fade);
         g.boldFont(8.5);
-        g.textAlign(TextAlign::Center);
-        g.textBaseline(TextBaseline::Middle);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillStyle(0x000000);
         g.globalAlpha(0.6 * fade);
         knobLabel(g, k, x + 0.5, y + r + 15.9);
@@ -2944,9 +2840,7 @@ struct Larch : Instrument {
             const double top = kFallTop + 12.0;
             g.fillStyle(0x000000);
             g.globalAlpha(0.45);
-            g.beginPath();
-            g.roundRect(x0 - 1.0, top - 1.0, w + 2.0, kEdH - top + 2.0, 5.0);
-            g.fill();
+            g.fillRoundRect(x0 - 1.0, top - 1.0, w + 2.0, kEdH - top + 2.0, 5.0);
             g.globalAlpha(1.0);
             g.save();
             g.beginPath();
@@ -2956,9 +2850,7 @@ struct Larch : Instrument {
             g.restore();
             // Its rounded top and the edge the light finds.
             g.linearGradient(0, top, 0, top + 10.0, 0x8a6040, 0x4a2e18);
-            g.beginPath();
-            g.roundRect(x0, top, w, 10.0, 5.0);
-            g.fill();
+            g.fillRoundRect(x0, top, w, 10.0, 5.0);
             g.fillStyle(0xffd9a0);
             g.globalAlpha(0.3);
             g.fillRect(x0 + 3.0, top + 1.0, w - 6.0, 1.0);
@@ -3057,9 +2949,7 @@ struct Larch : Instrument {
         g.globalAlpha(1.0);
         // The front lip, a little rounded.
         g.linearGradient(0, lipTop, 0, bottom, down ? ivoryLow : ivory, 0xa8936a);
-        g.beginPath();
-        g.roundRect(x, lipTop, w, bottom - lipTop - 0.5, 1.8);
-        g.fill();
+        g.fillRoundRect(x, lipTop, w, bottom - lipTop - 0.5, 1.8);
         g.fillStyle(0xffffff);
         g.globalAlpha(down ? 0.25 : 0.6);
         g.fillRect(x + 0.5, lipTop, w - 1, 0.8);
@@ -3083,8 +2973,7 @@ struct Larch : Instrument {
         if (note % 12 == 0 && note >= 24 && note <= 96) {
             g.fillStyle(down ? 0x7a5a2a : 0x9c8458);
             g.font(7);
-            g.textAlign(TextAlign::Center);
-            g.textBaseline(TextBaseline::Middle);
+            g.align(TextAlign::Center, TextBaseline::Middle);
             g.fillText(format("C%d", idiv(note, 12) - 1), x + w * 0.5, lipTop - 8.0);
         }
     }
@@ -3097,25 +2986,17 @@ struct Larch : Instrument {
         const double end = top + kBlackLength;
         const double faceEnd = down ? end - 3.5 : end - 8.0;
         g.fillStyle(0x0a0705);
-        g.beginPath();
-        g.roundRect(x, top - 2, w, kBlackLength + 2, 1.6);
-        g.fill();
+        g.fillRoundRect(x, top - 2, w, kBlackLength + 2, 1.6);
         // Matte ebony, worn paler where fingers land.
         g.linearGradient(0, top, 0, faceEnd, down ? 0x15100c : 0x1a140f,
                          down ? 0x2a211a : 0x3a2e24);
-        g.beginPath();
-        g.roundRect(x + 1.4, top, w - 2.8, faceEnd - top, 1.2);
-        g.fill();
+        g.fillRoundRect(x + 1.4, top, w - 2.8, faceEnd - top, 1.2);
         g.fillStyle(0x8a7258);
         g.globalAlpha(0.08 + 0.06 * grainAt(k * 23));
-        g.beginPath();
-        g.ellipse(x + w * 0.5, faceEnd - 16.0, w * 0.26, 10.0);
-        g.fill();
+        g.fillEllipse(x + w * 0.5, faceEnd - 16.0, w * 0.26, 10.0);
         g.globalAlpha(1.0);
         g.linearGradient(0, faceEnd, 0, end, 0x4a3c30, 0x0c0806);
-        g.beginPath();
-        g.roundRect(x + 0.8, faceEnd, w - 1.6, end - faceEnd - 0.6, 1.4);
-        g.fill();
+        g.fillRoundRect(x + 0.8, faceEnd, w - 1.6, end - faceEnd - 0.6, 1.4);
         g.fillStyle(0xffe8c8);
         g.globalAlpha(down ? 0.06 : 0.12);
         g.fillRect(x + 1.6, top + 4, 0.8, faceEnd - top - 6);
