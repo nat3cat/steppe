@@ -5,7 +5,7 @@
 #include "supple/console9/console9.h"
 #include <algorithm>
 #include <cmath>
-#include <type_traits>
+#include "../../console_dither.h"
 
 namespace supple::console9 {
 namespace {
@@ -14,12 +14,6 @@ double shape(double gain) {
     if (gain > 1.0) gain *= gain;
     if (gain < 1.0) gain = 1.0 - std::pow(1.0 - gain, 2);
     return gain;
-}
-uint64_t splitmix(uint64_t& state) {
-    uint64_t z = (state += 0x9e3779b97f4a7c15ULL);
-    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
-    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
-    return z ^ (z >> 31);
 }
 template <bool Encode>
 double curve(double sample) {
@@ -32,23 +26,6 @@ double curve(double sample) {
         sample = -1.0;
     else if (sample < 0.0)
         sample = std::expm1(std::log1p(sample) * exponent);
-    return sample;
-}
-template <class T>
-double dither(double sample, uint32_t& state) {
-    int expon = 0;
-    if constexpr (std::is_same_v<T, float>) ::frexpf(static_cast<float>(sample), &expon);
-    state ^= state << 13;
-    state ^= state >> 17;
-    state ^= state << 5;
-    if constexpr (std::is_same_v<T, float>) {
-        // Keep the reference's long-double expression and final double rounding.
-        sample =
-            static_cast<double>(static_cast<long double>(sample) +
-                                (static_cast<long double>(double(state) - uint32_t(0x7fffffff)) *
-                                 5.5e-36l * static_cast<long double>(std::ldexp(1.0, expon + 62))));
-    }
-    // Reference double I/O advances the RNG, but its additive dither is commented out.
     return sample;
 }
 }  // namespace
@@ -67,11 +44,7 @@ void panGains(double angle, double& left, double& right) SUPPLE_RT {
     left = std::sin(1.57079633 - angle);
 }
 Seeds seedsFor(uint64_t projectSeed, uint64_t salt) SUPPLE_RT {
-    uint64_t saltState = salt;
-    uint64_t state = projectSeed ^ splitmix(saltState);
-    // Fixed work, no rejection loop on the audio path.
-    return {std::max(uint32_t(splitmix(state)), uint32_t(16386)),
-            std::max(uint32_t(splitmix(state)), uint32_t(16386))};
+    return console::streams<Seeds>(projectSeed, salt);
 }
 
 namespace detail {
@@ -96,7 +69,7 @@ Stage<E, S>::Stage() SUPPLE_RT {
 }
 template <bool E, bool S>
 void Stage<E, S>::reset(Seeds seeds) SUPPLE_RT {
-    seeds_ = {std::max(seeds.left, uint32_t(16386)), std::max(seeds.right, uint32_t(16386))};
+    seeds_ = console::clamped(seeds);
 }
 template <bool E, bool S>
 void Stage<E, S>::setLinear(bool linear) SUPPLE_RT {
@@ -160,7 +133,7 @@ void Stage<E, S>::render(const T* left, const T* right, T* outLeft, T* outRight,
                 x *= 0.618033988749895;
                 x = curve<true>(x);
             }
-            if constexpr (!Linear) x = dither<T>(x, c == 0 ? seeds_.left : seeds_.right);
+            if constexpr (!Linear) x = console::dither<T>(x, c == 0 ? seeds_.left : seeds_.right);
             const T result = static_cast<T>(x);
             if (c == 0)
                 outLeft[i] = result;

@@ -17,6 +17,13 @@
 
 namespace supple {
 
+inline std::uint64_t splitmix64(std::uint64_t& x) SUPPLE_RT {
+    std::uint64_t z = (x += 0x9e3779b97f4a7c15ULL);
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31);
+}
+
 class Rng {
     __extension__ using U128 = unsigned __int128;  // GCC/Clang; silences -Wpedantic
 
@@ -89,13 +96,6 @@ class Rng {
     static std::uint64_t rotl(std::uint64_t x, int k) SUPPLE_RT {
         return (x << k) | (x >> (64 - k));
     }
-    static std::uint64_t splitmix64(std::uint64_t& x) SUPPLE_RT {
-        std::uint64_t z = (x += 0x9e3779b97f4a7c15ULL);
-        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
-        z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
-        return z ^ (z >> 31);
-    }
-
     std::uint64_t s_[4]{};
 };
 

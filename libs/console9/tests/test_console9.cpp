@@ -10,6 +10,7 @@
 #include <numbers>
 #include <type_traits>
 #include <vector>
+#include "../../console_dither.h"
 #include "reference.h"
 #include "supple/base/rng.h"
 #include "supple/console9/console9.h"
@@ -417,8 +418,18 @@ TEST_CASE("Console9 mono kernels have no pan and match stereo at hard left") {
         }
     }
 }
-TEST_CASE("Console9 pow power-of-two equivalence across all float exponents") {
-    for (int e = -149; e <= 128; ++e) CHECK(std::pow(2, e + 62) == std::ldexp(1., e + 62));
+TEST_CASE("console dither matches the reference at every float exponent") {
+    const auto check = [](float x) {
+        int e = 0;
+        std::frexp(x, &e);
+        CHECK(supple::console::ditherScale(x) == std::pow(2, e + 62));
+    };
+    check(0.f);
+    check(-0.f);
+    for (int e = -149; e <= 127; ++e) {
+        check(std::ldexp(1.f, e));
+        check(std::ldexp(-1.75f, e));
+    }
 }
 TEST_CASE("Console9 caller-sized fader ramp is linear and zero-length processing is inert") {
     MonoBuss stage, neutral;

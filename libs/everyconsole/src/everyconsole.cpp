@@ -7,16 +7,10 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
-#include <type_traits>
+#include "../../console_dither.h"
 
 namespace supple::everyconsole {
 namespace {
-uint64_t splitmix(uint64_t& state) {
-    uint64_t z = (state += 0x9e3779b97f4a7c15ULL);
-    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
-    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
-    return z ^ (z >> 31);
-}
 // Symmetric clamp in the upstream form: two comparisons, NaN passes through.
 double limit(double x, double c) {
     if (x > c) x = c;
@@ -146,35 +140,13 @@ decltype(auto) select(Algorithm a, Staging s, F&& f) {
     }
     return pick.template operator()<Algorithm::Original>();
 }
-template <class T>
-double dither(double sample, uint32_t& state) {
-    int expon = 0;
-    if constexpr (std::is_same_v<T, float>) ::frexpf(static_cast<float>(sample), &expon);
-    state ^= state << 13;
-    state ^= state >> 17;
-    state ^= state << 5;
-    if constexpr (std::is_same_v<T, float>) {
-        // Keep the reference's long-double expression and final double rounding;
-        // ldexp(1, e) is pow(2, e) exactly (console9 proves it for every float exponent).
-        sample =
-            static_cast<double>(static_cast<long double>(sample) +
-                                (static_cast<long double>(double(state) - uint32_t(0x7fffffff)) *
-                                 5.5e-36l * static_cast<long double>(std::ldexp(1.0, expon + 62))));
-    }
-    // Reference double I/O advances the RNG, but its additive dither is commented out.
-    return sample;
-}
 Algorithm checked(Algorithm a) {
     return static_cast<unsigned>(a) < kAlgorithms ? a : Algorithm::Original;
 }
 }  // namespace
 
 Seeds seedsFor(uint64_t projectSeed, uint64_t salt) SUPPLE_RT {
-    uint64_t saltState = salt;
-    uint64_t state = projectSeed ^ splitmix(saltState);
-    // Fixed work, no rejection loop on the audio path.
-    return {std::max(uint32_t(splitmix(state)), uint32_t(16386)),
-            std::max(uint32_t(splitmix(state)), uint32_t(16386))};
+    return console::streams<Seeds>(projectSeed, salt);
 }
 double encodeCurve(Algorithm algorithm, Staging staging, double x) SUPPLE_RT {
     return select(checked(algorithm), staging,
@@ -196,7 +168,7 @@ void Stage<E>::setStaging(Staging staging) SUPPLE_RT {
 }
 template <bool E>
 void Stage<E>::reset(Seeds seeds) SUPPLE_RT {
-    streams_ = {std::max(seeds.left, uint32_t(16386)), std::max(seeds.right, uint32_t(16386))};
+    streams_ = console::clamped(seeds);
 }
 template <bool E>
 template <class T, Algorithm A, Staging S>
@@ -212,7 +184,7 @@ void Stage<E>::render(const T* inL, const T* inR, T* outL, T* outR, uint32_t fra
             if constexpr (E) x *= gain;
             x = curve<E, A, S>(x);
             if constexpr (!E) x *= gain;
-            x = dither<T>(x, state);
+            x = console::dither<T>(x, state);
             (c == 0 ? outL : outR)[i] = static_cast<T>(x);
         }
     }
