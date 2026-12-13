@@ -55,6 +55,10 @@ struct GroupsHost {
 TEST_CASE("groups commands: relative overlap, bypass, suspension and one undo step") {
     GroupsHost h;
     h.tracks();
+    auto missing = h.execute("group.add", R"({"name":"Missing","members":["tr_99"]})");
+    REQUIRE_FALSE(missing);
+    CHECK(missing.error().code == "group.member");
+    CHECK(missing.error().path == "/args/groups/gr_1/members");
     h.run("track.set", R"({"track":"tr_2","volume_db":-9,"pan":0.2})");
     h.run("group.add",
           R"({"name":"AB","members":["tr_2","tr_1"],"links":["volume","pan","mute"]})");

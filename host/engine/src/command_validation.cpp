@@ -393,7 +393,7 @@ void prepareLinked(std::string_view name, json::Value& fields) {
 // Validate derived values before the invocation succeeds. A Lua caller
 // may catch a failure and continue with the rest of the transaction.
 Status finishEdit(std::string_view name, bool edit, const model::Session& before,
-                  const json::Value& fields, cmd::Context& ctx, bool last) {
+                  const json::Value& fields, cmd::Context& ctx, const json::Value* finalArgs) {
     auto& app = ctx.service<EngineApp>();
     // The routes this edit's copies made (ADR-0096 M5), settled now
     // that the copies are placed: one the destination cannot keep is
@@ -475,17 +475,10 @@ Status finishEdit(std::string_view name, bool edit, const model::Session& before
     }
     if (!edit) return {};
     SUPPLE_TRY(model::validateFrozenTransition(before, after));
-    if (!last) return {};
+    SUPPLE_TRY(model::validateFrozenState(after));
+    if (!finalArgs) return {};
     const auto* engine = app.engine();
-    if (auto valid = app.txn().validateEdit(engine ? engine->config().sampleRate : 0); !valid) {
-        Error error = valid.error();
-        // When an argument directly sets this field, identify that argument.
-        const auto slash = error.path.rfind('/');
-        const auto field = error.path.substr(slash == std::string::npos ? 0 : slash + 1);
-        if (fields.find(field)) error.path = "/" + field;
-        return error;
-    }
-    return {};
+    return app.txn().validateEdit(engine ? engine->config().sampleRate : 0, *finalArgs);
 }
 
 }  // namespace detail

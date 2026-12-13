@@ -262,7 +262,7 @@ class EditTxn {
 
     // Step-local checks are visible to a script that catches a command error.
     // Only a successful check at the project rate carries through to commit.
-    Status validateEdit(double playbackRate);
+    Status validateEdit(double playbackRate, const json::Value& fields = {});
 
     // Commands surface strip errors with the offending argument and a remedy.
     // Direct model callers get invariant errors. Either way the txn is spent.

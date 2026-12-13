@@ -235,7 +235,7 @@ Status validateFrozenTransition(const Session& before, const Session& after) {
         const auto* next = after.tracks.find(e.id);
         if (next && next->freeze) frozen.push_back(e.id);
     }
-    if (frozen.empty()) return validateFrozenState(after);
+    if (frozen.empty()) return {};
     if (timing(before) != timing(after)) {
         std::string labels;
         for (Id id : frozen) {
@@ -256,6 +256,6 @@ Status validateFrozenTransition(const Session& before, const Session& after) {
             !validateFreezeInput(after, id))
             return frozenError(before, id, "/tracks/" + id.str());
     }
-    return validateFrozenState(after);
+    return {};
 }
 }  // namespace supple::model

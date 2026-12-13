@@ -17,5 +17,7 @@ std::optional<Id> frozenRackHome(const Session&, Id object);
 Error frozenError(const Session&, Id track, std::string path = {});
 Status validateFreezeInput(const Session&, Id track);
 Status validateFrozenState(const Session&);
+// Checks locks across the edit. Call validateFrozenState separately so a
+// malformed saved project can report the bad input before a lock violation.
 Status validateFrozenTransition(const Session& before, const Session& after);
 }  // namespace supple::model

@@ -108,6 +108,12 @@ TEST_CASE("freeze: exact pre-fader capture, live mixer, history and save reopen"
     REQUIRE(f.app->save(f.dir / "song.project"));
     REQUIRE(f.app->open(f.dir / "song.project"));
     REQUIRE(f.app->head().tracks.find(track)->freeze);
+    model::EditTxn invalid(f.app->head(), 0);
+    REQUIRE(invalid.modify<model::Track>(track, [](auto& t) { t.record.armed = true; }));
+    const auto loaded = invalid.commit();
+    REQUIRE_FALSE(loaded);
+    CHECK(loaded.error().code == "freeze.unsupported");
+    CHECK(loaded.error().path == "/track");
     auto reopened = f.app->renderSession(f.app->head(), settings);
     REQUIRE(reopened);
     CHECK(reopened->audio.channels == reference->audio.channels);

@@ -78,7 +78,7 @@ Status checkLinked(std::string_view name, const model::Session& before, const js
                    std::vector<model::Id>& linked);
 void prepareLinked(std::string_view name, json::Value& fields);
 Status finishEdit(std::string_view name, bool edit, const model::Session& before,
-                  const json::Value& fields, cmd::Context& ctx, bool last);
+                  const json::Value& fields, cmd::Context& ctx, const json::Value* finalArgs);
 }  // namespace detail
 
 // Run guards on the typed command after selector resolution. Each step,
@@ -98,7 +98,8 @@ void addChecked(cmd::Registry& registry, cmd::Command<Args, Output> command) {
                 SUPPLE_TRY(detail::checkFrozen(name, prior, stepFields));
                 auto result = run(a, ctx);
                 if (!result) return std::move(result).error();
-                SUPPLE_TRY(detail::finishEdit(name, edit, prior, fields, ctx, last));
+                SUPPLE_TRY(detail::finishEdit(name, edit, prior, stepFields, ctx,
+                                              last ? &fields : nullptr));
                 return result;
             };
             if constexpr (requires {

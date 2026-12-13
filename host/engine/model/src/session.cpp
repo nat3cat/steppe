@@ -230,20 +230,27 @@ Session EditTxn::preview() const {
     return draft_;
 }
 
-Status EditTxn::validateEdit(double playbackRate) {
+Status EditTxn::validateEdit(double playbackRate, const json::Value& fields) {
     // Permit a step to leave intermediate tempo edits for a later step to finish.
     if (!updateViews()) draft_.timeMap = base_.timeMap;
-    if (playbackRate > draft_.project->sampleRate) {
-        auto live = draft_;
-        auto project = *live.project;
+    const bool live = playbackRate > draft_.project->sampleRate;
+    auto check = [&]() -> Status {
+        if (!live) return validateNumeric(draft_);
+        auto session = draft_;
+        auto project = *session.project;
         project.sampleRate = playbackRate;
-        live.project = std::make_shared<const Project>(std::move(project));
-        SUPPLE_TRY(validateNumeric(live));
-        return validateGroups(live);
+        session.project = std::make_shared<const Project>(std::move(project));
+        return validateNumeric(session);
+    };
+    if (auto valid = check(); !valid) {
+        // Only numeric errors point at supplied fields. Group errors keep the full model path.
+        auto error = std::move(valid).error();
+        const auto field = error.path.substr(error.path.rfind('/') + 1);
+        if (fields.find(field)) error.path = "/" + field;
+        return error;
     }
-    SUPPLE_TRY(validateNumeric(draft_));
     SUPPLE_TRY(validateGroups(draft_));
-    editValidated_ = true;
+    editValidated_ = !live;
     return {};
 }
 
@@ -1134,6 +1141,7 @@ Result<Session> EditTxn::commit(Source source) {
     if (source == Source::Command) SUPPLE_TRY(validateStripRules(draft_));
     SUPPLE_TRY(updateViews());
     SUPPLE_TRY(checkStructure(draft_, editValidated_, source));
+    SUPPLE_TRY(validateFrozenState(draft_));
     SUPPLE_TRY(validateFrozenTransition(base_, draft_));
     return draft_;
 }
