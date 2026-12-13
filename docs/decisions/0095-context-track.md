@@ -5,6 +5,10 @@
 *(Note, 2026-11-22: [ADR-0100](0100-chord-tone-spelling.md) adds a chord to the inputs of `spell`:
 a chord tone is named by its degree and `PitchClass` holds up to two accidentals. The rule below is the rule for a place with no chord.)*
 
+*(Note, 2026-12-13: [ADR-0110](0110-shared-state-live-metadata-and-block-faders.md)
+folds unfollowed context edits into the unified live-edit classifier alongside
+other metadata edits.)*
+
 Contracts: `specs/session-model.md` "Context track (schema 2.17)" (the model, the
 file, errors, describe), §1.10, §3, §7 (commands); `specs/harmony.md` (the library); `specs/notation.md`
 ("Chord symbols"). Part of the headline design in `designs/headline-core.md`

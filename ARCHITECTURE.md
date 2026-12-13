@@ -161,10 +161,17 @@ app/panel deadline. Playback frames and transport counters stop with transport;
 meters animate only while moving, and arm one activity wake at rest. Input and
 commands arm a coalesced UI sidecar check; writer completion posts to main.
 
-Model → audio: a `RenderPlan` with an immutable graph, swapped with an
-atomic pointer; level and pan edits published into its mix slots (ADR-0060);
-parameter changes and transport commands via bounded SPSC queues. Audio →
-model: two kinds of channel, never confused:
+Model → audio swaps an immutable `RenderPlan` graph with an atomic pointer.
+Metadata-only edits keep the running plan without recompiling, mix-value edits
+publish into atomic mix slots (ADR-0060, ADR-0093, ADR-0110), patch-only FX
+edits update existing instances (ADR-0092), and scalar playrate edits,
+parameter changes and transport commands travel through bounded SPSC queues
+(ADR-0046). Inside the mixer and playback path, steady non-ramping strip and
+send faders and console stages process full blocks in one call (`strip.h`,
+`plan_process.cpp`), while tape playrate conversion shares one process-wide
+coefficient table and filters four independent frames together with identical
+tap summation order (`playrate_dsp.cpp`). Audio → model uses two kinds of
+channel, never confused:
 
 - **Reliable, coalescing** channels for anything that is state: parameter
   changes made inside plugin GUIs, plugin "state dirty" and "latency changed"
@@ -213,9 +220,14 @@ only case where a client reads state instead of receiving it.
 
 ## 4. Session model, undo and branches (ADR-0008)
 
-The session is an immutable tree with structural sharing. Each edit command
-or batch produces a new **version**; a **branch** is a named ref to a version;
-**undo** is per-branch and linear. Objects have short stable IDs (`tr_12`,
+The session is an immutable tree with structural sharing. `EditTxn` mutates a
+copy-on-write `Session` draft whose `IdMap<T>` collections, `BlobStore`,
+`extraSections` and `SessionTimeMap` stay shared across snapshots until
+changed, while step-local command guards and scoped commit validation avoid
+redundant numeric, group and strip passes (ADR-0110). Invocation savepoints
+truncate invocation logs and queued events in place on rollback. Each edit
+command or batch produces a new **version**, a **branch** is a named ref to a
+version, and **undo** is per-branch and linear. Objects have short stable IDs (`tr_12`,
 `it_40`, `fx_7`) from per-kind counters. Agents work on
 `agent/<agent>/<topic>` branches; the human reviews an object-level diff,
 A/B-compares offline renders (deterministic, sample-aligned, instant
@@ -223,10 +235,11 @@ switching) or live-reconciled graphs, and accepts (fast-forward or replay of
 the branch's logged invocations onto `main`, with ID remapping and conflict
 reports) or rejects.
 
-The engine never reads the model directly; it runs compiled plans. Plugin
-instances are reconciled against model versions: unchanged instances are
-kept, changed state is loaded, removed ones are torn down on the model
-thread.
+The engine runs compiled plans and reconciles plugin instances on the model
+thread. A unified conservative classifier (`mix_runtime.cpp`) keeps the running
+plan for metadata, mix, patch and scalar playrate edits while recompiling for
+structural changes or unknown fields, keeping unchanged instances alive,
+loading changed state and tearing down removed instances after audio release.
 
 ## 5. The command bus (ADR-0007)
 
@@ -234,8 +247,14 @@ Commands are declared once in C++ with typed argument structs bound through
 core-schema. Each has a dotted name (`track.add`), version, kind
 (`query`/`edit`/`action`), docs, argument/result schemas with units and
 examples, error codes with hints, and an MCP exposure class. Examples double
-as tests. The registry supplies MCP tools, Lua bindings, the GUI's public
-command actions and protocol dispatch at runtime. The skill's command
+as tests. The registry shares immutable `CommandInfo` entries across copies
+(with one shared process-wide `engineCommands()` reused by project validation,
+dispatch and the GUI) and supplies MCP tools, Lua bindings, the GUI's public
+command actions and protocol dispatch at runtime (ADR-0110). Dispatch decodes
+and validates arguments once through a prepared call before opening a
+transaction, retains result-schema checks on handler output, formats bounded
+200-byte result digests via `json::writeCompactPrefix` and moves each
+`LogRecord` by value into the host. The skill's command
 references, MCP tool schemas and Lua annotations are generated and committed,
 with drift tests.
 

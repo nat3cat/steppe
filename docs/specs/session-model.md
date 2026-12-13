@@ -2,7 +2,8 @@
 
 **Status:** Implemented; amended with each change (dated notes and ADRs).
 **Decision records:** ADR-0007 (bus), ADR-0008 (model, IDs, undo, branches),
-ADR-0009 (formats), ADR-0010 (value domains).
+ADR-0009 (formats), ADR-0010 (value domains), ADR-0110 (copy-on-write drafts
+and scoped validation).
 **Libraries:** `libs/timeline` (`supple::time`: tempo/meter maps and time
 conversion — pure, reusable by notation and the sandbox), `host/engine/model`
 (`supple::model`: session types, edits, versions, branches, diff, project
@@ -60,17 +61,18 @@ counters are written once they pass 1 (a project without racks keeps its 2.6
 its earlier ones). Every prefix is distinct and non-empty; the
 build checks it.
 
-Adding a kind or a `Session` collection leaves no list to forget: the build
-fails until each hand-kept one names it. `forEachCollection` (one binding of
-every `Session` member) drives the counters check, `diff`, revision sharing on
-load and retained-size accounting; the `Kind` switches and `diffRank` name
-every kind (`-Wswitch`, checked under Clang and GCC); the scalar, mix and
-patch comparisons and the transaction builders bind every member. The
-file-section lists, which a compiler cannot see, are checked by a test that
-writes one object per collection: the loader's known sections and
-`objectDepth` (what a saved branch's state names) must agree with the document.
-Events inside containers (MIDI notes, envelope points, stretch markers) are
-not objects (ADR-0008).
+Adding a kind or a `Session` collection leaves no list to forget because the
+build fails until each hand-kept list names it. `forEachCollection` binds every
+`Session` member and drives the counters check, `diff`, revision sharing on
+load, retained-size accounting and the engine's live-edit collection filter
+(`detail::sameInputsExcept`). The `Kind` switches and `diffRank` name every
+kind (`-Wswitch`, checked under Clang and GCC). `EditTxn` operates directly on
+a copy-on-write `Session` draft through `Traits<T>`, so new collections need no
+separate transaction builder list. The file-section lists, which a compiler
+cannot see, are checked by a test that writes one object per collection so the
+loader's known sections and `objectDepth` (what a saved branch's state names)
+agree with the document. Events inside containers (MIDI notes, envelope points,
+stretch markers) are not objects (ADR-0008).
 
 ### 1.2 Project
 
@@ -131,7 +133,10 @@ MIDI and automation follow the same fractional clock (engine.md, ADR-0045).
   fraction}`, `beatOf(bar, beat)`, `bpmAt(beat)`, `meterAt(bar)`,
   `samplesAt(seconds, rate)`. Round-trip `beatAt(secondsAt(b))` within 1e-9
   beats; property tests over random maps; ramps tested against numeric
-  integration.
+  integration. On `Session`, `SessionTimeMap` extends `time::TimeMap` by
+  retaining its source `tempo` and `meters` maps so previews, commits and
+  loaded revisions detect unchanged timing inputs in constant time via
+  `sameStorage` and reuse the existing `TimeMap`.
 
 ### 1.4 Tracks (typed strips)
 
@@ -853,35 +858,52 @@ array cells as track IDs, and `stems.tracks` entries as track IDs. Merge replay
 and conflict checks remap these references; the `project` key and free text such
 as `pattern` remain unchanged.
 
-### 1.11 Blobs
+### 1.11 Blobs and unknown sections
 
-`blobs`: map from `sha256:<hex>` to `{size, encoding: "base64", data}` in the
-project file (or sidecar files beyond 1 MiB, §5.3). Immutable,
-deduplicated, reference-counted across versions.
+`blobs` maps `sha256:<hex>` to `{size, encoding: "base64", data}` in the
+project file (or sidecar files beyond 1 MiB, §5.3). In memory, `BlobStore`
+stores a copy-on-write shared map (`std::shared_ptr<std::map<std::string,
+std::shared_ptr<const Blob>>>`) of immutable `Blob` payloads. Cloning a
+`Session` shares both the lookup table and every blob payload, and
+`BlobStore::put` skips detaching when the key already maps to the same payload
+pointer. Unknown top-level project sections (`Session::extraSections`) are
+likewise stored behind `std::shared_ptr<const json::Value>` (null when empty)
+so snapshots share them across versions. Loading deduplicates both `blobs` and
+`extraSections` across revisions via `shareRevisions`, and retained-size
+accounting counts each shared blob and `extraSections` pointer once.
 
 ---
 
 ## 2. In-memory representation
 
-- Every object type is an immutable C++ value struct; collections are
-  `IdMap<T>` (`supple/model/idmap.h`): a sorted vector of `{id, rev,
-  std::shared_ptr<const T>}`. Copying a map is a pointer copy; an edit copies
-  the entry vector once per transaction and shares every untouched object.
-  *(21 Nov 2026: the text before this said a persistent HAMT beyond 256
-  entries and a `ChunkedArray<T>` of 4096-element chunks for MIDI events and
-  envelope points. Neither was built. Both are plain `std::vector`s inside
-  their object, ``midi::Sequence::notes` and `Envelope::points`, so editing one
-  note or point copies that object's whole array. The interface leaves room for a
-  persistent trie (ADR-0008 allows `immer`); nothing needs one at the limits
-  the model enforces, and one is to be added only for a measured cost.)*
-- `Session` holds the root pointers; edits produce a new `Session` sharing
-  everything untouched. Readers on any thread hold a `std::shared_ptr<const
-  Session>`; nothing is ever mutated in place.
-- `EditTxn` is the only way to build a new version: typed setters that
-  copy-on-write the path, assign IDs from counters, stamp `rev`, and record a
-  per-object change list for events and diffs.
+- Every object type is an immutable C++ value struct stored in `IdMap<T>`
+  (`supple/model/idmap.h`), which holds a `std::shared_ptr<std::vector<Entry>>`
+  of ID-sorted `{id, rev, std::shared_ptr<const T>}` entries. Readers only see
+  the `const` interface. `EditTxn` and `IdMap::Builder` (used by loaders) edit
+  a private vector and detach it on the first write after sharing
+  (`use_count() != 1`), leaving all published snapshots and untouched objects
+  shared. MIDI events (`midi::Sequence::notes`) and envelope points
+  (`Envelope::points`) are stored as plain `std::vector`s inside their objects,
+  and `sameStorage` lets diffs and classifiers skip untouched collections in
+  constant time.
+- `Session` holds immutable root pointers (`project`, `extraSections`,
+  `timeMap`, `contextView`), `BlobStore`, ID counters and `IdMap<T>`
+  collections. Readers on any thread hold a `std::shared_ptr<const Session>`
+  and never mutate published state.
+- `EditTxn` is the only way to build a new version. It keeps `base_` and a
+  copy-on-write `Session draft_` initialized from `base_`, assigns IDs from
+  counters, stamps `rev`, records coalesced per-object changes and creation
+  order, and reads `draft_` directly in `get<T>` and `exists<T>`.
+- `EditTxn::updateViews()` refreshes `contextView` only when `context` storage
+  changed and rebuilds `SessionTimeMap` only when `tempo` or `meters` storage
+  differs from `timeMap->sourceTempo` or `timeMap->sourceMeters`. `preview()`
+  refreshes views (falling back to `base_.timeMap` if an intermediate batch
+  step leaves tempo or meter edits incomplete) and returns a snapshot sharing
+  `draft_`, with any subsequent write detaching only the modified collection.
 
-## 3. Validation invariants (checked after every edit, in debug builds after every command; always before save)
+## 3. Validation invariants and command guards
+
+### 3.1 Structural invariants
 
 The track tree is a forest rooted at the masters (`project.masters`, tr_0
 first, all of type `master`, parent null); every other track's parent is a
@@ -899,9 +921,68 @@ routes obey "Modulation" (a Mod Out source, an existing target, no cycle
 through their edges, no duplicates); context points have finite beats ≥ 0, at
 most one point of a type at a beat and at most 4096 of a type (that a symbol
 parses is not an invariant: it is data, ADR-0095); counters exceed every used
-ID; tempo map has a point at
-beat 0 and meters at bar starts. A violation is a bug (`model.invariant`),
-never a user error — user errors are caught by command validation first.
+ID; tempo map has a point at beat 0 and meters at bar starts. A violation
+returns `model.invariant` and indicates a command bug, as user errors are
+caught by command validation first.
+
+### 3.2 Scoped validation and command guard flow
+
+Non-query engine commands register through `addChecked`
+(`host/engine/src/command_validation.h`, `command_validation.cpp`), which
+declares wrapper-owned `modulation.limit` and `modulation.cycle` errors and
+wraps each handler after selector resolution.
+
+1. **Pre-step guards.** Each step captures one `before` snapshot and its own
+   step-local `stepFields` object (the encoded command arguments on the primary
+   step, and per-peer `peerFields` with `"item"` updated and per-item
+   presentation fields stripped by `prepareLinked` on each linked peer).
+   `checkFrozen` checks those step-local fields and refuses edits touching
+   frozen tracks or their locked contents, permitting mix, visibility, routing,
+   envelope, clip, scene, and launcher commands. For linked item commands
+   (`item.set`, `item.move`, `item.split`, `item.remove`, `item.duplicate`)
+   without `bypass_groups`, `checkLinked` resolves all linked peers upfront,
+   refuses cross-track moves and locked peers atomically, runs the primary item
+   first, and applies each peer in order.
+2. **Post-step checks (`finishEdit`).** After the handler runs, `finishEdit`
+   receives the step-local `stepFields` and, on the final step only, a pointer
+   to the top-level command arguments (`finalArgs`). It settles copied
+   modulation routes (`modulation.not_copied` warnings), enforces
+   `kMaxModulations` (`modulation.limit`), and uses those step-local fields to
+   govern modulation-cycle checks (`modulation.cycle` pinned to the offending
+   argument path and hint) and `launch.commit` root-path selection. It then
+   cascade-removes modulations whose source or target disappeared or became
+   unfit (`modulation.removed` warnings), checks
+   `validateFrozenTransition(before, after)` followed by
+   `validateFrozenState(after)`, and on the final step calls
+   `EditTxn::validateEdit(playbackRate, *finalArgs)`.
+3. **Scoped commit (`EditTxn::validateEdit` and `EditTxn::commit`).**
+   `validateEdit(playbackRate, fields)` refreshes views (falling back to
+   `base_.timeMap` for incomplete intermediate tempo steps) and runs
+   `validateNumeric` followed by `validateGroups(draft_)`. When `playbackRate`
+   exceeds `project.sampleRate`, `validateNumeric` runs on a temporary copy at
+   `playbackRate` and `editValidated_` stays false. When `playbackRate` does
+   not exceed `project.sampleRate` and both checks succeed, `editValidated_`
+   records that numeric and group checks are clean for the current draft (any
+   subsequent mutation clears `editValidated_`). Path remapping applies only to
+   `validateNumeric` errors, replacing `error.path` with `/<field>` when the
+   trailing path segment matches a key in `fields`. Errors from
+   `validateGroups(draft_)` retain their full group and VCA model paths (such
+   as `/groups/<id>/members` or `/tracks/<id>`) unmodified.
+   `EditTxn::commit(Source)` accepts `Source::Command` (used by
+   `EngineApp::commitTransaction` and `EngineApp::replay`) or `Source::Model`
+   (default). `Source::Command` runs `validateStripRules` before structural
+   checks so strip errors keep their actionable `track.strip_type` and
+   `route.strip_type` codes. `Source::Model` runs strip rules inside
+   `checkStructure` as `model.invariant`. Commit always refreshes views, checks
+   `validateAudioWarp` and all structural invariants, skips repeating
+   `validateNumbers` and `validateGroups` when `editValidated_` is set, and
+   runs `validateFrozenState(draft_)` before
+   `validateFrozenTransition(base_, draft_)`. Separating `validateFrozenState`
+   from `validateFrozenTransition` lets model commits (such as malformed saved
+   projects) report freeze-state errors ahead of lock violations, and lets the
+   command wrapper (`finishEdit`) run `validateFrozenTransition(before, after)`
+   before `validateFrozenState(after)` so interactive edits surface lock
+   violations first.
 
 ## 4. Diff and describe
 
@@ -1290,8 +1371,8 @@ undone version stays as the branch's redo target until a new edit);
 persisted estimated history byte budget (default 1 GiB, positive integer).
 Above it, oldest eligible linear steps on each branch combine into one
 `earlier history` step; intermediate snapshots are released and undo/redo crosses
-the combined step as one operation. Shared MIDI/blob/object/collection payloads
-are counted once. A model-thread reference-counted size index is updated only
+the combined step as one operation. Shared MIDI, blob, `extraSections`,
+object and collection payloads are counted once. A model-thread reference-counted size index is updated only
 for added/replaced/removed snapshots (including metadata completion and
 squashing); queries reuse its total. Ordinary append commits do not remeasure
 retained versions or retrace unchanged reachability. New snapshot/container
@@ -1354,12 +1435,13 @@ source branch's transactions (in order) onto `into`'s head:
 
 ### 6.5 Engine reconciliation
 
-`RenderPlan` compilation (engine spec) diffs the previous compiled version
-against the new one: unchanged plugin instances are reused as-is; instances
-whose `patch`/`state` changed get it applied (`set_patch`/`state.load` on
-the main thread); new instances are created and activated off the RT path;
-removed instances are deactivated and destroyed after the audio thread has
-released the old plan.
+`Engine::load` first checks whether the running plan can stay through its
+unified live-edit classifier (metadata-only edits, mix values, patch-only FX
+edits and scalar playrate controls, `docs/specs/engine.md` §1.6). Structural
+changes compile a fresh `RenderPlan` while reusing unchanged plugin instances,
+applying changed `patch` or `state` on the main thread, creating and activating
+new instances off the RT path, and deactivating and destroying removed
+instances only after the audio thread releases the old plan.
 
 ---
 
@@ -1667,8 +1749,13 @@ eviction; blob dedup.
 - Project fields are represented in changes/diffs by the singleton `project`.
   Concurrent changes to the same project field conflict only when their new
   values differ; disjoint fields replay normally.
-- Each invocation inside a batch has a savepoint. A caught failure restores
-  that invocation's model/history/event changes while successful siblings remain.
+- Each invocation inside a transaction or batch has a savepoint.
+  `EngineApp::invocationSavepoint()` copies the copy-on-write `*txn_`,
+  automation-write state, pending launch commit and script event savepoint,
+  while recording only the current sizes of `record_.invocations` and
+  `events_`. On failure, restoration puts those fields back and truncates
+  `record_.invocations` and `events_` in place so all earlier invocation JSON
+  and queued events stay intact while successful siblings remain.
 - `project.new/open` stops and finishes recording, cancels and joins project jobs,
   then increments `project.get.generation` and resets session caches/scripts.
   Device and render-ahead settings persist. Deferred completions check generation;

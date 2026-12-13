@@ -128,3 +128,4 @@ current state.
 | [0107](0107-unified-executor-lifecycle.md) | One executor lifecycle, typed executors, Engine state by thread | Accepted |
 | [0108](0108-drumlin-acoustic-kit-replacement.md) | Drumlin becomes an acoustic drum kit, replaced in place | Accepted |
 | [0109](0109-shared-stock-plugin-build.md) | Shared static build for stock plugins | Accepted |
+| [0110](0110-shared-state-live-metadata-and-block-faders.md) | Shared command registries, copy-on-write drafts, unified live-edit classification and block faders | Accepted |

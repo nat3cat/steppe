@@ -1,7 +1,7 @@
 # Spec: command bus, control protocol and MCP adapter
 
 **Status:** Implemented. Interface changes go through an ADR.
-**Decision record:** ADR-0007, ADR-0063, ADR-0077, ADR-0079.
+**Decision record:** ADR-0007, ADR-0063, ADR-0077, ADR-0079, ADR-0110.
 **Libraries:** `libs/command-bus` (`supple::cmd`), `libs/control-protocol`
 (`supple::rpc`), `mcp/` (`supple::mcp`). All run on the model thread only
 (transports marshal requests onto it). Depend on core-json and core-schema.
@@ -49,6 +49,7 @@ struct Command {
     schema::Schema<Res> result;
     std::vector<ErrorSpec> errors;
     std::vector<Example> examples;          // ≥ 1 required for every non-Internal command
+    std::function<Status(Args&, Context&)> resolve;  // optional selector resolution to IDs
     std::function<Result<Res>(const Args&, Context&)> run;
 };
 
@@ -56,27 +57,37 @@ struct NoArgs {};   // with schema::object<NoArgs>("no_args").build()
 }
 ```
 
-`Context` is supplied by the host application (sandbox, engine):
+`Context` is supplied by the host application (sandbox, engine) through `Host::makeContext` and carries typed services registered with `Context::provide`. The dispatcher adds `const Registry`, `JobManager` and `Dispatcher` before running a handler.
 
 ```cpp
 class Context {
   public:
     const Origin& origin() const;
-    template <class S> S& service();                // typed services registered by the host; asserts presence
-    void warn(std::string code, std::string message, std::string path = {});
+    template <class S> void provide(S& service);
+    template <class S> bool has() const;
+    template <class S> S& service() const;            // asserts presence and constness
+    void warn(std::string code, std::string message, std::string path = {},
+              std::string reason = {});
     const std::vector<Warning>& warnings() const;
+    void setResolvedArgs(json::Value value);
+    const std::optional<json::Value>& resolvedArgs() const;
+    std::optional<json::Value> takeResolvedArgs();
+    class InvocationScope;                            // restores outer resolved args on nested invoke
 };
 
 struct Origin {
-    enum class Type : std::uint8_t { Ui, Lua, Mcp, Rpc, Test, Internal } type;
+    enum class Type : std::uint8_t { Ui, Lua, Mcp, Rpc, Test, Internal, Agent } type;
     std::string client;   // "claude-code", "gui", "script:tidy.lua"
     std::string agent;    // agent/session label if any
+    std::string gesture;  // non-empty UI gesture key for coalesced undo
 };
 ```
 
+Commands that accept object selectors use `Ref` (an ID string or selector object) resolved through a host-provided `RefResolver` inside the optional `Command::resolve` hook. Resolution mutates the decoded `Args` to stable IDs and stores the resolved JSON on `Context` for logging and replay history. A handler may call another command directly through `CommandInfo::invoke` on its own `Context`. `Context::InvocationScope` saves and restores the outer resolved arguments on every exit path, so the command log and `Host::invoked` keep the caller's command and arguments without recording the inner call separately.
+
 `Edit` commands mutate host state through services (the engine's
-`SessionService` makes them pure `(Session, Args) → Session` functions under
-the hood; ADR-0008). The bus itself is state-agnostic.
+`EngineApp` and `EditTxn` make them pure `(Session, Args) → Session` functions under
+the hood, ADR-0008). The bus itself is state-agnostic.
 
 ### 1.3 Registry
 
@@ -91,14 +102,18 @@ class Registry {
 };
 
 struct CommandInfo {
+    std::uint32_t id = 0;                       // registration index for crash breadcrumbs
     std::string name; int version; Kind kind; Exposure exposure;
     std::string summary, description; std::vector<std::string> tags;
     json::Value argsSchema, resultSchema;       // JSON Schema 2020-12
     std::vector<ErrorSpec> errors; std::vector<Example> examples;
-    Result<json::Value> invoke(const json::Value& args, Context&) const;   // validate → run → encode
     Status validate(const json::Value& args) const;
+    Result<json::Value> invoke(const json::Value& args, Context&) const;
+    std::function<Status(const json::Value&)> validateResult;
 };
 ```
+
+Each registered `CommandInfo` lives behind an immutable `std::shared_ptr<CommandInfo>`. Copying a `Registry` shares all existing schemas, examples and handlers while allowing the copy to register additional commands (such as the GUI copying the engine registry to append UI commands). In the engine, `supple::engine::engineCommands()` exposes one process-wide immutable registry reused by project file step validation, headless dispatch, the GUI and benchmarks. Underneath, `core-schema` shares immutable schema descriptors across fluent modifiers and compiles regex patterns once on first match with `std::call_once`, keeping shared registries cheap to copy and safe for concurrent readers.
 
 The library registers its own meta commands: `registry.list` (filter by
 tag/kind/text/group; returns name, version, kind, summary, exposure), `registry.describe`
@@ -153,27 +168,29 @@ class Host {    // implemented by the application
     virtual Result<std::uint64_t> beginTransaction(const Origin&, std::string_view label) = 0;
     virtual Status commitTransaction(std::uint64_t) = 0;
     virtual Status rollbackTransaction(std::uint64_t) = 0;
-    virtual Result<std::function<Status()>> invocationSavepoint() = 0;
-    virtual void log(const LogRecord&) = 0;          // audit/command log (§1.7)
-    virtual void emit(std::string_view topic, json::Value payload) = 0;   // events (§3.4)
+    virtual Result<std::function<Status()>> invocationSavepoint() { return {}; }
+    virtual void log(LogRecord) = 0;                                       // audit/command log (§1.7)
+    virtual void emit(std::string_view topic, json::Value payload) = 0;    // events (§3)
+    virtual void commandFinished() {}
+    virtual bool actionTransactional(std::string_view) const { return false; }
+    virtual void invoked(std::string_view command, int version, const json::Value& args, Kind) {}
+    virtual void stopJobs() {}
+    virtual void dispatcherAttached(Dispatcher*) {}
+    virtual void workQueued() {}
 };
 ```
 
-`execute`: resolve name (unknown → `command.unknown` with up to 3 closest
-names in the hint); parse `@version` (unknown version → `command.version`
-listing available versions); validate args with the command's schema (all
-problems, as `command.invalid_args` whose `details` are the schema errors,
-paths relative to the args object); for `Edit` commands wrap in a single-step
-transaction; run; encode the result through the result schema (a handler
-returning a value that fails its own result schema is a bug: `command.
-bad_result`, logged loudly, and a test failure in examples); log; return.
-Handler errors pass through unchanged (their own codes), with `path`
-prefixed by `/args` when it is a slash path that does not already start with
-`/args` (every such path, whether or not it resolves in the arguments). A
-handler's path may be a locator that does not resolve in the input, as
-`take.comp`'s refusals for a member of an edit group, which name the member
-(`/members/<track id>[/items/<item id>]`, delivered as `/args/members/...`);
-a consumer reads a path as text and never resolves it against the input.
+`Dispatcher::execute` runs through one prepared-call path on the model thread.
+
+1. Run any active scoped admission checks installed via `Dispatcher::guarded` (these apply to nested batch and Lua calls as well).
+2. Resolve the command name and optional `@version` (`command.unknown` with up to three closest names in the hint, or `command.version` listing available versions).
+3. Decode and validate `args` once through `CommandInfo::prepare` before opening any transaction. Failure returns `command.invalid_args` with all schema errors in `details` and `/args`-prefixed paths. Success produces a synchronous `Prepared` call holding decode warnings and the decoded typed input (`CommandInfo::validate` and `CommandInfo::invoke` share this same path).
+4. Reject non-transactional `Action` commands and nested `batch` calls inside an open transaction (`batch.not_transactional`).
+5. Wrap top-level `Edit` commands in a single-step transaction (`transact`). Inside an open transaction or batch, request a host `invocationSavepoint()` before running the command. Capture failure refuses the invocation.
+6. Run the prepared call inside `Context::InvocationScope`, emit its decode warnings, run optional `resolve`, run the handler, and encode the output through the result schema. Handler errors pass through with their own codes, with any leading-slash `path` that does not already start with `/args` prefixed by `/args` (a handler path may be a text locator such as `take.comp`'s `/members/<track id>[/items/<item id>]`, delivered as `/args/members/...`, which consumers read as text without resolving against the input).
+7. Validate the encoded raw output with `CommandInfo::validateResult` before recording `Host::invoked`. A mismatch returns `command.bad_result` and triggers savepoint restoration.
+8. On failure inside a transaction, run the savepoint restore closure. If restoration itself fails, attach the restore error to `details` and poison the outer transaction so it rolls back with `transaction.restore_failed` even if a script catches the invocation error. Subsequent calls in a poisoned transaction fail immediately until the outer transaction ends.
+9. After transaction commit and on success, append any context warnings, move a `LogRecord` into `Host::log(LogRecord)`, flush job events and posted work (`flushJobEvents`), and call `Host::commandFinished`.
 
 Successful replies may have a `warnings` array. After validating the raw
 handler result and committing any transaction, dispatch appends each
@@ -287,32 +304,68 @@ results checked by a drift test):
 
 ### 1.7 Command log
 
-Every executed invocation (including each batch step) produces a
-`LogRecord {seq, time_ms (host clock; tests use a fixed clock), origin,
-command, version, args (after reference resolution), ok, error code,
-result digest (first 200 chars), duration_us}`. The host writes it (the
-sandbox to an NDJSON file per session; the engine into the session history).
+Every executed invocation (including each batch step) builds a `LogRecord`
+containing `seq`, `time_ms` (from the host clock, fixed in tests), `origin`,
+`command`, `version`, `args` (moving resolved arguments from `Context::takeResolvedArgs()`
+when present), `ok`, `errorCode`, `resultDigest` and `duration_us`.
+`resultDigest` is formatted directly with `json::writeCompactPrefix(*result, 200)`
+so large replies stop serializing at 200 bytes (a prefix may end inside a UTF-8
+sequence). `Dispatcher` moves the finished `LogRecord` by value into
+`Host::log(LogRecord)` so the host can store it without copying (the sandbox
+writes an NDJSON file per session and the engine stores records in its bounded
+in-memory log).
 
 ### 1.8 Examples are tests
 
 `runExamples(const Registry&, FixtureFactory, FixtureAvailable = {})` (test
 helper in the library) executes every example against
-`factory(example.fixture)` and checks the result matches (`"<any>"`
-wildcards allowed); every Example of every non-Internal command must pass.
+`factory(example.fixture)`, calling `Host::setupFixture(dispatcher, example.fixture)`
+before running the command, and checks the result matches (`"<any>"`
+wildcards allowed). Every `Example` of every non-Internal command must pass.
 Each application registers its fixtures. `available(fixture)`, when given,
 says whether this build can provide a fixture, and examples whose fixture it
-cannot are skipped: `dsp_player_editor`, a script player with its editor,
-in builds without a GUI (the `rtsan` preset). Editor-enabled builds run
-its PNG and pointer examples on Linux, macOS and Windows; CI requires the
-native offscreen renderer to succeed. The binary `dsp_player_export` fixture runs on Linux, macOS and Windows.
+cannot are skipped (such as `dsp_player_editor`, a script player with its editor,
+in builds without a GUI like the `rtsan` preset). Editor-enabled builds run
+its PNG and pointer examples on Linux, macOS and Windows, and CI requires the
+native offscreen renderer to succeed. The binary `dsp_player_export` fixture runs
+on Linux, macOS and Windows. Deterministic registry, MCP tool and Markdown
+outputs are checked against committed goldens under `libs/command-bus/tests/golden/`.
 
 ### 1.9 Error codes owned by the bus
 
 `command.unknown`, `command.version`, `command.invalid_args` (also an unknown
 `registry.list` `kind` or `tag`), `command.unknown_group` (a `group` that no public command
-has: `registry.list`, `registry.groups`, MCP `describe`), `command.bad_result`, `batch.step_failed`, `batch.bad_reference`,
+has across `registry.list`, `registry.groups` and MCP `describe`), `command.bad_result`,
+`transaction.restore_failed`, `batch.step_failed`, `batch.bad_reference`,
 `batch.too_many_steps`, `batch.not_transactional` (an Action that is not
 transaction-safe inside a batch), `rpc.*` (§3), `mcp.*` (§4).
+
+### 1.10 Jobs and posted work
+
+`Dispatcher` owns a thread-safe `JobManager` and installs a waker calling
+`Host::workQueued()` after releasing the job store lock whenever an event is
+queued. Handlers create jobs via `ctx.service<JobManager>().create()` and return
+the job ID while host-owned workers run off the model thread. `~Dispatcher` calls
+`Host::stopJobs()` so workers stop and join before the `JobManager` is destroyed.
+
+- `job.get` reads status and progress (`job.status` is an alias). `job.cancel`
+  marks a job cancelled immediately and sets its cancellation flag. `job.wait`
+  blocks up to `timeout_s` seconds (default and cap 30, reporting
+  `timeout_clamped_s` when clamped) while flushing posted service work so
+  completions can finish on the model thread.
+- Progress events throttle to 2 Hz while retaining the latest progress snapshot.
+  `JobManager::fail` and `cancel` accept an optional partial `result` (such as
+  files already written by a render job) so failed or cancelled snapshots can
+  carry both `error` and `result`.
+- `Dispatcher::post(label, work, PostKind)` queues model-thread follow-up work
+  and wakes the host via `Host::workQueued()` outside the queue lock.
+  `Dispatcher::flushJobEvents()` drains posted work and pending job events after
+  every `execute()` and on loop ticks, emitting `bus.post_failed` if a posted
+  callback returns an error. Work posted with `PostKind::Edit` (such as a render
+  job's `add_to_project` import) stays queued while a `transact()` transaction
+  is open so a batch or script waiting in `job.wait` sees the job finish without
+  pulling the import into its own undo step or rollback. `PostKind::Service` runs
+  at any flush.
 
 ---
 
@@ -591,303 +644,145 @@ committed as `docs/demos/mcp-synth-session.md` and drift-tested on Linux
 (`mcp.demo`). Native runs retain every structured-result assertion and record
 an informational Linux-reference diff; DSP values are deterministic per platform.
 
-## Implementation notes (2026-09-26, Task A)
+## 5. Runtime boundaries, scripting and scheduling
 
-- The host implements `Host::makeContext` and registers typed services with
-  `Context::provide(service)`. The dispatcher adds `const Registry` and
-  `JobManager` services before invoking a handler. The sandbox can therefore
-  register its session and render services without a bus dependency on host
-  code. `Host::actionTransactional(name)` declares whether an Action can run
-  inside a batch; it defaults to false.
-- `Ref` accepts an ID string or selector object. A host supplies
-  `RefResolver`; commands with selectors use the optional `Command::resolve`
-  hook before the handler. The hook replaces selectors in the typed args with
-  IDs, and the command log stores the resolved encoding.
-- A handler may run another command through the registry
-  (`CommandInfo::invoke`) on its own `Context`. The resolved encoding belongs to
-  the command the caller ran: an inner command's `resolve` step does not replace
-  it (`Context::InvocationScope` puts it back as it found it, on every path), so
-  the log and `Host::invoked` (history, replayed on a branch merge) carry the
-  outer command's arguments, whether or not it has a `resolve` step itself.
-  The inner command is not logged or recorded on its own.
-- The bus owns job state for each `Dispatcher`. A handler may create a job via
-  `ctx.service<JobManager>().create()` and return its ID; the host owns the
-  worker and must stop/join workers before destroying the dispatcher. Job
-  updates are thread-safe. Progress and completion events queue for the model
-  thread, which calls `Dispatcher::flushJobEvents()` (also called after every
-  `execute`). Model-thread follow-ups go through `Dispatcher::post`;
-  work posted as `PostKind::Edit` (a render's `add_to_project` import) stays
-  queued while a `transact()` transaction is open, so a batch or script
-  waiting in `job.wait` sees the job finish but does not take the import into
-  its own undo step or rollback: the import runs as its own step once that
-  transaction closes. `job.get` reads status and progress (`job.status` remains an
-  alias). `job.cancel` marks a job cancelled immediately and sets its
-  cancellation flag for the worker. The most recent progress is retained even
-  when progress events are throttled to 2 Hz. A job's snapshot (`job.get`,
-  `job.wait`, `job.done`) carries `result` when it is done, and also when
-  it failed or was cancelled after doing something its caller must know
-  about: `JobManager::fail` and `cancel` take that partial result (a render
-  job's files written before it stopped, `docs/specs/engine.md` §5). A
-  failed job's snapshot then has both `error` and `result`.
-- `runExamples` calls `Host::setupFixture(dispatcher, fixture)` after creating
-  the host. This lets fixtures seed jobs and host services as well as ordinary
-  session state. The test library commits deterministic registry, MCP tool and
-  Markdown output under `libs/command-bus/tests/golden/` and compares them on
-  every run.
-- A libFuzzer target exercises JSON invocations, including batches and step
-  references. Its smoke corpus runs in CTest when `SUPPLE_BUILD_FUZZERS=ON`.
+### 5.1 Transport ownership, framing and Lua boundaries
 
-## Implementation notes (2026-09-26, Task B)
+- **Endpoint ownership and CLI serving.** Headless CLIs expose `serve` with
+  optional `--instance` (default `default`) and `--socket`, plus `--mcp`.
+  `rpc::Server` owns its endpoint through an exclusive non-waiting lock on
+  `<socket>.lock` (ADR-0089, `LockFileEx` on Windows) held until shutdown
+  unlinks the socket. A held lock or a live connect probe reports
+  `rpc.address_in_use`, and only refused or missing sockets are treated as
+  stale. The connect probe is nonblocking on every platform. On macOS, a
+  connect to a full backlog returns refused just like a dead socket, so a
+  listener without the lock is only protected while its backlog has room.
+  Failed bind never unlinks the path, and shutdown checks device and inode
+  (volume and file identity on Windows) before unlinking. macOS socket paths
+  must fit 104 bytes including the terminator, Windows uses AF_UNIX over
+  Winsock with UTF-8 paths and inherited user-profile ACLs, and explicit socket
+  directories must be private to the user.
+- **Per-peer, response and client bounds.** `rpc::Server` frames NDJSON up to
+  16 MiB and enforces per-peer caps of 16 posted requests, 32 MiB of posted
+  request frames and 32 MiB of unsent output, removing `POLLIN` while full.
+  Oversized or queue-exhausting replies return `rpc.response_too_large`
+  (`-32000`) with a hint to narrow the query. `rpc::Server` assigns per-topic
+  event sequence numbers and publishes only on the model thread. `rpc::Client`
+  is synchronous, belongs off the server's model thread, carries source `loc`
+  with structured errors, enforces the response size bound before parsing, and
+  disconnects after timeout, interruption or framing errors so the next call
+  reconnects and repeats `rpc.hello`. RPC distinguishes invalid top-level JSON
+  (`-32600`, `id: null`) from malformed `params` (`-32602`, structured
+  `rpc.invalid_params` data).
+- **MCP framing and versions.** `mcp::Server` supports MCP `2025-06-18` and
+  `2025-11-25`, falling back to `2025-11-25` for incompatible newer revisions.
+  Stdio framing retains at most 16 MiB per line, discards the rest of an
+  oversized frame through newline or EOF, and replies `-32600`.
+- **Lua sandbox boundaries (`libs/lua-bus`).** Dynamic loading uses a text-only
+  `load` wrapper for string and reader-function chunks, rejecting modes
+  containing `b` with `nil` and an error while preserving chunk names and
+  custom environments. `dofile`, `loadfile`, `require` and `package` are
+  absent. Initialization, host JSON pushes and raw error decoding guard against
+  memory and stack failures. Error decoding bounds host expansion to 1,000,000
+  values and 16 MiB of text, counting shared details once per use and returning
+  `script.value_too_large` when exceeded. Once the instruction budget expires,
+  every subsequent hook check raises until the outermost run returns (a
+  deterministic instruction cap is available to embedding tests). The time
+  budget excludes time spent inside called commands and counts in-script event
+  handlers. `print` and `q.log` keep at most 64 KiB per line with a visible
+  ` ... [truncated N bytes]` suffix, and retained logs hold at most 1 MiB of
+  text and the configured line limit (default 1000), evicting oldest lines and
+  counting evictions in `log_dropped` until script state is discarded
+  (truncated lines do not count as evicted). Schema `$ref` resolution uses
+  bounded root JSON Pointer lookup with local `$defs` fallback, and LuaLS types
+  derive their namespace from generated product metadata.
+- **Provider SSE and credentials.** Provider SSE fields are type-checked and
+  incomplete streams refuse unless the provider completion marker arrived.
+  Credential files publish through an exclusive 0600 temporary file and atomic
+  rename.
+- **Fuzzing.** A libFuzzer target exercises JSON invocations including batches
+  and step references, with a smoke corpus under `SUPPLE_BUILD_FUZZERS=ON`.
 
-- `rpc::Server` owns Unix socket I/O and frames NDJSON up to 16 MiB. A caller
-  supplies `rpc::Post` to schedule requests onto its model thread; only that
-  thread executes `Dispatcher` commands and calls `Server::publish` from its
-  host event sink. The server uses bounded per-connection output queues,
-  reports dropped events, and assigns per-topic event sequence numbers. The
-  path helper uses `$XDG_RUNTIME_DIR/<slug>/<instance>.sock`; created product
-  directories and sockets have modes 0700 and 0600.
-- `rpc::Client` is synchronous and belongs on a thread other than the server's
-  model thread. `mcp::Server` uses the same MCP stdio handler over either a
-  local `Dispatcher` or this client, with the proxy discovering tool schemas
-  from `registry.list` and `registry.describe` over RPC.
-- The MCP handshake implementation supports `2025-06-18` and `2025-11-25`.
-  Requests for incompatible newer revisions fall back to `2025-11-25`.
-  `initialize` supplies client identity to `Origin`; the proxy updates its RPC
-  handshake with that identity before forwarding calls.
-- Both headless CLIs expose `--mcp`. `tests/integration/mcp_client.py` checks
-  initialize, tools/list, a successful tools/call and a structured command
-  error against each binary.
+### 5.2 Main-thread scheduling and portable wait sources (ADR-0030, ADR-0035)
 
-## Implementation notes (2026-09-26, Task B round 4)
+`ModelLoop::watch(Waitable, pollEvents, callback)` returns a cancellable watch
+(retaining POSIX descriptor calls through `Waitable`'s implicit constructor),
+and `at(steadyDeadline, callback)` returns a one-shot `Timer`. `run()` polls
+the wake source and watched sources until the earliest deadline, or
+indefinitely without a timer, and `pump()` handles ready sources without
+blocking. Positive sub-millisecond waits round up and huge waits clamp.
+Model-thread cancellation suppresses callbacks even within an already-ready
+pass, so owners cancel before freeing state or reusing descriptors.
+Cross-thread cancellation can leave one callback that already passed its final
+check, requiring owner destruction to synchronize with the model thread.
+`waitable()` borrows the loop's native wake source (`wakeFd()` remains for
+POSIX compatibility and returns `-1` on Windows). Signals write the wake source
+directly without invoking an embedding waker, so native embedders watch it even
+with no timer active. Windows accepts up to 64 unique manual-reset event
+handles including the loop's own wake source.
 
-- Both headless CLIs expose `serve` with optional `--instance` and `--socket`.
-  The default instance is `default`; `rpc::socketPath` places it below the
-  generated product slug in `$XDG_RUNTIME_DIR` (or `/tmp` when unset).
-  The main thread runs a pipe-woken model queue and handles SIGINT/SIGTERM.
-  The proxy accepts the same path options. Socket integration tests start
-  sandbox and engine children; the sandbox test loads the test instrument and
-  renders through the MCP proxy. Both tests terminate and wait for children.
-- A socket response can fill a 16 MiB frame. Larger responses and responses
-  that would exhaust the outbound queue produce `rpc.response_too_large`
-  (`-32000`) with a hint to narrow the query. Each peer has at most 16 posted
-  requests, 32 MiB of posted request frames and 32 MiB of unsent output;
-  the I/O thread removes `POLLIN` while full. Events retain the existing
-  drop-and-notify behavior.
-- A server owns its socket through an exclusive lock on `<socket>.lock`, taken
-  without waiting before startup inspects the path and held until the server
-  has stopped and removed its socket; the OS releases it if the process dies.
-  A lock held elsewhere reports `rpc.address_in_use`, whatever the socket
-  answers. With the lock in hand, a connected address also reports
-  `rpc.address_in_use`; only refused or missing sockets are stale. The connect
-  probe is nonblocking on every platform; a pending connect or failed probe
-  setup means occupied, never stale, and so does a full backlog on Linux and
-  Windows. macOS refuses a connect to a full backlog as it does a dead socket,
-  so there a listener that does not hold the lock is protected only while its
-  backlog has room. Failed bind never unlinks the path, and shutdown checks
-  the socket's device and inode before unlinking.
-- MCP stdio framing retains no more than 16 MiB of one line. It discards the
-  rest of an oversized frame through newline (or EOF) and returns `-32600`.
-  RPC distinguishes invalid top-level JSON values (`-32600`, null id) from
-  malformed `params` (`-32602`, structured `rpc.invalid_params` data).
+MCP `Tick` keeps its legacy `fn` and periodic `interval` while optional
+`watches` (carrying `source: Waitable`) and `deadline` suppliers select
+event-and-deadline scheduling. The descriptor reader polls stdin with those
+watches and checks readiness at frame boundaries, every 4 KiB of buffered input
+and whenever buffering empties, preventing partial frames or continuous input
+from starving asynchronous service. On Windows, the descriptor reader uses a
+joined bounded input thread to keep service responsive during partial frames
+and targets pipes or file-backed descriptors (interactive console input is a
+known limit because `CancelSynchronousIo` may wait for a keypress on teardown).
+Windows signal teardown clears the borrowed wake handle and joins lock-free
+handler claims before closing the event. Stream overloads remain synchronous
+for tests and embedding.
 
-## Follow-up boundary guarantees (2026-10-04)
+### 5.3 Boundary budgets and FD-backed output (ADR-0087)
 
-Each command invocation inside a transaction is atomic through a host savepoint;
-Lua `pcall` can catch an error without retaining that call's partial edits.
-The savepoint hook returns `Result<std::function<Status()>>`: capture failure
-refuses the invocation; restore failure is attached to the invocation error's
-details and makes the outer transaction roll back even if the script catches
-the error. Its outer failure is `transaction.restore_failed`; a failed outer
-rollback retains this error in its details. Subsequent calls in a poisoned
-transaction refuse, and the failure state is cleared at transaction end. Scoped
-dispatch admission applies to nested batch/Lua invocations too.
-
-Lua dynamic loading uses a text-only `load` wrapper for string and reader-function
-chunks; explicit modes containing `b` return `nil` and an explanatory error.
-Chunk names and custom environments retain Lua's behavior. `dofile`, `loadfile`,
-`require` and `package` are unavailable. Lua initialization, host JSON pushes
-and structured error decoding are protected
-against memory/stack failures; error fields are read raw. Error decoding also
-bounds expansion into host memory to 1,000,000 values and 16 MiB of text,
-counting shared details once per use, and returns `script.value_too_large`
-when that budget is exceeded. Once the instruction
-budget expires, every subsequent hook check raises until the outermost run returns.
-The time budget measures the script's own work: time spent inside the commands
-it calls does not count, while event handlers those commands run in the same
-script do.
-`print` and `q.log` retain at most 64 KiB per line, including a visible
-` ... [truncated N bytes]` suffix counting omitted source bytes. The retained
-log holds at most 1 MiB of text and the configured line limit (1000 by default),
-evicting oldest lines until both limits hold. `script.run.log` contains the
-retained lines printed by that run; `log_dropped` is the cumulative number
-of lines evicted from this named script's log, including prior runs and event
-handlers. It resets when the script state is discarded. Truncated lines are
-not counted as evicted. These host-owned text limits are separate from the
-Lua allocator cap.
-A deterministic instruction cap is available to embedding tests. Schema `$ref`s
-use bounded root JSON Pointer resolution (with the schema library's local `$defs`
-compatibility); named arrays convert as arrays. LuaLS types use the same references
-and derive their namespace from generated product metadata.
-
-RPC carries source `loc` with structured errors. Clients enforce the response
-size bound before parsing and disconnect after timeout/interruption/framing errors;
-the next call reconnects and repeats the handshake. Positive sub-millisecond waits
-round up, huge waits clamp. Timer cancellation on the model thread prevents later
-callbacks in the same due pass; cross-thread cancellation can leave one invocation
-that already passed its final check, so owner destruction must synchronize with the
-model thread.
-
-Provider SSE fields are type-checked and incomplete streams refuse unless the
-provider completion marker arrived. Credential configuration publishes through an
-exclusive 0600 temporary file and atomic rename.
-
-
-### Main-thread scheduling (ADR-0030)
-
-`Host::workQueued()` wakes the model thread after `Dispatcher::post` publishes
-work outside the posted-work lock. JobManager's optional `setWaker` is installed
-before workers start and outlives them; queued progress/completion/failure/cancel
-events invoke it after releasing the store lock. Rate-limited progress retains
-its 500 ms publication limit. Raw progress flags remain available for snapshots;
-engine offline jobs also publish progress events through the callback in
-OfflineSettings. Wakers signal only; consumers call `flushJobEvents()` on main.
-EngineApp's service flushes these events before delivering Lua subscribers.
-
-`ModelLoop::watch(fd, pollEvents, callback)` returns a cancellable FdWatch;
-`at(steadyDeadline, callback)` returns a one-shot Timer, inactive before its
-callback starts. Already due deadlines execute on the next pass. `run()` polls
-the wake pipe and watched descriptors until the earliest timer, indefinitely
-without a timer. `pump()` handles ready descriptors without blocking. FD watches
-have the timer's cancellation guarantee: model-thread cancellation suppresses
-callbacks even from an already-ready snapshot, so cancel before freeing owners
-or reusing descriptors. Cross-thread cancellation requires the same owner
-synchronization as timers. New work/registration changes wake the pipe/embedding
-waker. `wakeFd()` borrows the loop's read descriptor for embedding: watch for
-POLLIN, then call `pump()` (only pump/run drains it), and stop watching before
-destroying the loop. Signals write this pipe without calling the embedding
-waker, so native owners watch it even when no timer exists.
-
-MCP Tick retains its legacy `fn`/periodic `interval`. Optional `watches` and
-`deadline` suppliers select event/deadline scheduling instead; sources are
-recomputed after requests/service. The fd reader polls stdin plus those watches,
-and checks deadlines/readiness at frame boundaries, every 4 KiB of buffered input
-and whenever input buffering empties. Partial frames cannot block asynchronous
-service; continuous buffered requests cannot starve it. The istream overload
-retains blocking stream behavior. No MCP or control wire schema changes.
-
-### Portable control and service sources (2026-10-14, ADR-0035)
-
-`ModelLoop::watch(Waitable, events, callback)` retains descriptor calls through
-Waitable's implicit POSIX descriptor constructor. `waitable()` borrows the loop's
-native wake source; `wakeFd()` remains POSIX compatibility (-1 on Windows).
-Cancellation, timer deadlines and ready-snapshot ordering are unchanged. Windows
-accepts manual-reset event handles, up to 64 unique handles including the loop's
-own wake source. MCP Tick::Watch carries `source: Waitable` instead of `fd: int`.
-The Windows fd reader uses a joined, bounded input thread to allow service during
-partial stdio frames. Stream overloads retain their existing blocking behavior.
-
-Control transport remains AF_UNIX and protocol 1, with Winsock on Windows. macOS
-paths must fit 104 bytes including the terminator; other native sun_path limits
-are enforced at runtime. Windows paths use UTF-8 and endpoint cleanup checks the
-volume/file identity. LockFileEx serializes competing starts. Default directories
-come from paths::runtime() plus the generated slug; Linux XDG_RUNTIME_DIR and
-/tmp behavior is unchanged. POSIX mode checks remain; Windows inherits its user
-profile directory ACL. Explicit socket directories must be private to the user.
-
-Windows MCP is intended for pipes or file descriptors backed by files. Interactive
-console input is a known limit: CancelSynchronousIo is not guaranteed to interrupt
-a console read during reader teardown, so shutdown can await a keypress. Pipe-based
-MCP clients are the tested transport contract. Windows signal teardown clears the
-borrowed wake handle and joins lock-free handler claims before the event can close;
-Linux retains its existing signal/descriptor lifecycle.
-
-### Explicit local delivery (2026-11-16, ADR-0087 D4)
-
-`rpc::Client::callWithDelivery` returns `{result, delivery}`; `Delivery::Unsent`
-means no complete newline-terminated command frame was transmitted, and
-`Delivery::Sent` means it may have executed. A reconnect handshake has separate
-delivery state. The existing `call` API returns just `result` and never retries.
-Remote structured errors preserve their code/path/hint and carry Sent provenance.
-The proxy retries once only on Unsent, after refreshing/rerouting; error-code
-strings never authorize replay. Local adapter validation does not authorize retry.
-
-### Request ID budget (ADR-0087 D5)
-
-RPC and MCP request IDs must fit in 1,024 bytes of compact serialized JSON,
-including quotes and escape expansion. Longer IDs receive -32600 with id:null
-and structured rpc.id_size at /id, before handshake/dispatch or identity changes.
-IDs are never truncated. RPC rechecks final fallback frame bounds; with a bounded
-ID even its response-too-large/queue-full errors fit the 16 MiB wire limit.
-
-### Optional null leniency (ADR-0087 D7)
-
-Exported argument schemas deliberately describe a narrower client subset for
-optional members: callers should omit an optional value rather than send null.
-The decoder nevertheless accepts null as omitted, for LLM caller leniency.
-This does not admit other wrong types or bypass numeric constraints on present
-values. Exported schemas and tool-list byte budgets remain unchanged. The
-schema-driven corpus keeps probing null and exempts it only in its conservative
-exported-contract oracle.
-
-### Untrusted JSON value budget (ADR-0087 D3)
-
-RPC request/response frames and MCP stdin frames admit at most 1,000,000 JSON
-values (containers and primitives, not object keys), checked before constructing
-the next value. Refusal is a parse error with structured json.parse.too_many_values
-and a corrective hint; the next newline-delimited frame remains usable. Raw byte
-and depth limits remain. Trusted files keep the parser's unlimited value default.
-MCP handle takes ownership of its request; transports move parsed requests/params
-rather than deep-copying them. Embedders passing lvalues retain ordinary copy
-semantics. No bad_alloc catch is introduced.
-
-### Global admission (ADR-0087 D1)
-
-A server admits at most 1,024 posted-but-unexecuted requests and 64 MiB of frame
-bytes globally, including disconnected peers. Credits return when execution
-begins or the last unexecuted closure is destroyed; per-peer credits also return
-on destruction. Closure copies share frame/credit ownership. Admitted work still
-runs after disconnect; stop/destruction retains its existing lifecycle rules.
-Excess work is not posted or executed: a live peer receives structured rpc.busy
-with its bounded ID and a retry-later hint. A bounded, serialized I/O preflight
-extracts the ID without model dispatch. Existing per-peer16 limits remain; no
-additional fairness scheme is added. Each peer admits at most 64 subscriptions;
-excess returns rpc.subscriptions with an unsubscribe hint.
-
-### FD-backed output (ADR-0087 D2)
-
-Production engine, sandbox and proxy stdio use `serve(inputFd, outputFd, Tick)`.
-A joined native writer owns a noninheritable output duplicate. The single producer
-reserves one complete packet's worst-case capacity before dispatch: queued plus
-in-flight serialized bytes (notifications followed by reply, including newlines)
-never exceed 64 MiB. This conservative full-packet reservation pauses even buffered
-stdin admission while output is pending; it does not wait for a consumer or take
-a writer-held mutex in enqueue. Packet ownership uses an atomic SPSC publication
-and native wakes; storage is freed before capacity returns.
-
-During backpressure/drain the serving thread waits on writer progress plus Tick
-watches/deadlines, excluding stdin, and continues model service. Windows pauses
-new input reads; one already-buffered/in-flight64 KiB read-ahead may remain.
-POSIX duplicates share status flags: this API requires exclusive transport use,
-adds nonblocking output and restores its original nonblocking bit after join.
-The writer blocks SIGPIPE only on its owned POSIX thread; on macOS, which
-raises SIGPIPE for the whole process, it also opts the output descriptor out
-(`F_SETNOSIGPIPE`) and restores that setting after join. Windows abort teardown
-retries CancelSynchronousIo across the entry race, retaining handles through join.
-Invalid descriptors and read/write/wait failures return actionable structured
-transport errors. Pending delivery may be incomplete after an I/O error; an edit
-may already have executed and is never replayed on that basis.
-
-Normal EOF drains all replies while servicing Tick, then joins. A consumer that
-keeps stdout open but never reads can delay lossless completion indefinitely;
-there is no finite drain timeout or silent reply drop. Engine capture finalization
-follows serve's return, so it is likewise deferred by an undrained connection.
-The current API has no owner-triggered abort token; error teardown cancels/joins.
-Arbitrary device/filesystem cancellation latency and Windows console input retain
-their existing platform limits. No audio-thread work or system configuration changes.
-
-Bounded/counting serialization precedes wire allocation. A single oversized or
-over-deep reply becomes an explicit mcp.response_too_large error retaining its
-bounded ID; final fallback packet bounds are checked. Tool result text/structured
-content are both charged, without charging a fictitious additional escaping layer.
-The `serve(istream, ostream, Tick)` and `serve(inputFd, ostream, Tick)` overloads
-remain synchronous for tests/embedding only; they are not production stdio.
+- **Explicit local delivery (D4).** `rpc::Client::callWithDelivery` returns
+  `{result, delivery}` where `Delivery::Unsent` proves no complete
+  newline-terminated command frame was transmitted and `Delivery::Sent` means
+  it may have executed. Reconnect handshakes track delivery separately. Plain
+  `call` returns only `result` and never retries. Remote structured errors
+  preserve their code, path and hint with `Sent` provenance. The proxy retries
+  once only on `Unsent` after refreshing and rerouting, never on error-code
+  strings or local adapter validation failures.
+- **Request ID budget (D5).** RPC and MCP request IDs must fit within 1,024
+  bytes of compact serialized JSON including quotes and escape expansion.
+  Longer IDs fail with `-32600`, `id: null` and structured `rpc.id_size` at
+  `/id` before handshake, dispatch or identity updates. IDs are never
+  truncated, ensuring even fallback error frames fit the 16 MiB wire limit.
+- **Optional null leniency (D7).** Exported argument schemas describe optional
+  members without `null` so callers omit absent fields, while the decoder
+  accepts `null` as omitted for LLM caller leniency without relaxing other
+  types or numeric bounds on present values.
+- **Untrusted JSON value budget (D3).** RPC frames and MCP stdin frames admit
+  at most 1,000,000 JSON values (containers and primitives, excluding object
+  keys), checked before constructing each value. Excess fails with
+  `json.parse.too_many_values` while keeping subsequent newline-delimited
+  frames usable. Trusted file loads keep the parser's unlimited default. MCP
+  `handle` and transports move parsed requests and params to avoid deep copies
+  (lvalue overloads still copy).
+- **Global admission (D1).** `rpc::Server` admits at most 1,024 posted
+  unexecuted requests and 64 MiB of frame bytes globally across all peers,
+  including disconnected ones. Credits return when execution starts or an
+  unexecuted closure is destroyed (closure copies share credit ownership).
+  Excess live requests fail in bounded I/O preflight with structured `rpc.busy`
+  and the request's bounded ID without model dispatch. Each peer may hold at
+  most 64 subscriptions (`rpc.subscriptions` on excess).
+- **FD-backed output (D2).** Production engine, sandbox and proxy stdio run
+  `serve(inputFd, outputFd, Tick)`. A joined writer thread owns a
+  noninheritable output duplicate, and the single producer reserves one
+  complete packet's worst-case byte size before dispatch so queued plus
+  in-flight bytes (notifications and reply with newlines) never exceed 64 MiB.
+  Packet ownership uses atomic SPSC publication and native wakes, freeing
+  storage before returning capacity. During backpressure or drain, the serving
+  thread waits on writer progress and `Tick` watches/deadlines without reading
+  more stdin (Windows may keep one already-buffered 64 KiB read-ahead). POSIX
+  requires exclusive descriptor use, sets nonblocking output and restores that
+  flag after join, and blocks `SIGPIPE` on the writer thread (also setting and
+  restoring `F_SETNOSIGPIPE` on macOS). Windows abort teardown retries
+  `CancelSynchronousIo` across the entry race and retains handles until join.
+  Normal EOF drains all replies while servicing `Tick` before joining (an
+  unread open stdout delays completion without silently dropping replies).
+  Counting serialization precedes wire allocation so oversized or over-deep
+  replies become structured `mcp.response_too_large` errors retaining their
+  bounded ID, charging both text and structured content once. The `istream` and
+  `ostream` `serve` overloads stay synchronous for tests and embedding.

@@ -3,6 +3,12 @@
 **Status:** Accepted, 2026-09-26. Detailed contract lands in
 `docs/specs/session-model.md` before Phase 4.
 
+**Amendment, 2026-12-13:** [ADR-0110](0110-shared-state-live-metadata-and-block-faders.md)
+moves `EditTxn` to copy-on-write `Session` drafts, shares `BlobStore` tables
+and `extraSections` across snapshots, caches `SessionTimeMap` inputs, truncates
+invocation savepoint logs in place and scopes validation across command guards
+and commit.
+
 ## Context
 
 Principles 2 and 3: the session is a queryable tree with stable IDs; commands

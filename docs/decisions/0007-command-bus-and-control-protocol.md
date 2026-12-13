@@ -2,6 +2,11 @@
 
 **Status:** Accepted, 2026-09-26. Detailed contract: `docs/specs/command-bus.md`.
 
+**Amendment, 2026-12-13:** [ADR-0110](0110-shared-state-live-metadata-and-block-faders.md)
+shares immutable `CommandInfo` entries across copied registries, decodes
+arguments once through prepared calls, passes `LogRecord` by value to
+`Host::log` and bounds `resultDigest` with `json::writeCompactPrefix`.
+
 ## Context
 
 Principle 1: every state mutation is a named, typed, JSON-schema'd command;

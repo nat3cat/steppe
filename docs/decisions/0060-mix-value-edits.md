@@ -12,6 +12,11 @@ instances, detected by the same whole-object comparison.
 adds FX wet and bypass, track mute and solo, VCA mute and solo, and route
 mute where the send stays encoded.
 
+**Amendment, 2026-12-13:** [ADR-0110](0110-shared-state-live-metadata-and-block-faders.md)
+unifies metadata, context, scalar playrate, patch-only FX and mix-value
+shortcuts under one conservative classifier in `mix_runtime.cpp` and keeps the
+running plan for metadata-only edits.
+
 ## Context
 
 A fader or pan drag sends one `track.set` per pointer motion event, and every

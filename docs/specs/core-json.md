@@ -155,6 +155,7 @@ struct WriteOptions {
 };
 Result<std::string> write(const Value&, const WriteOptions& = {});  // error: NaN/Inf, colliding keys
 std::string writeCompact(const Value&);    // pretty=false
+std::string writeCompactPrefix(const Value&, std::size_t bytes);  // first bytes of writeCompact, for logs
 std::string writeCanonical(const Value&);  // pretty, insertion order, ADR-0009 rules
 // writeCompact/writeCanonical require finite numbers (callers validate
 // documents through a schema first). A non-finite double trips a debug
@@ -181,6 +182,14 @@ keys of one object that write the same once repaired (`"\x80"` and
 `write()` refuses them with `json.write.duplicate_key`, and
 `writeCompact`/`writeCanonical` write only the first of them, in insertion
 order. *(Amended 2026-10-27.)*
+
+`writeCompactPrefix(v, bytes)` emits the exact prefix
+`writeCompact(v).substr(0, bytes)` and stops serializing once `bytes` bytes
+are buffered, keeping bounded log digests proportional to the prefix size
+(ADR-0110). Output may end inside a JSON token or a multi-byte UTF-8 sequence.
+It follows the permissive rules of `writeCompact` and `writeCanonical` for
+finite numbers, U+FFFD repair of invalid UTF-8 bytes, and keeping the first
+member when repaired keys collide.
 
 **Invariant (tested, fuzzed):** for any `v` that writes successfully and
 whose strings are UTF-8, `identical(parse(writeCanonical(v)), v)` (same
@@ -254,7 +263,7 @@ Schema<std::int64_t>  integer();                 // also int / uint32_t via inte
 template <class I> Schema<I> integerOf();
 Schema<double>        number();
 Schema<std::string>   string();
-Schema<json::Value>   any();                     // free-form JSON (validated by optional callback)
+const Schema<json::Value>& any();                // free-form JSON singleton (modifiers copy)
 
 // Enums: C++ enum <-> string choices. Order is the documented order.
 template <class E> Schema<E> enumeration(std::initializer_list<std::pair<E, std::string_view>> choices);
@@ -356,6 +365,7 @@ template <class T> class Schema {
   public:
     Result<T> decode(const json::Value&, const DecodeOptions& = {}, std::vector<Warning>* warnings = nullptr) const;
     json::Value encode(const T&) const;             // canonical member order
+    json::Value encode(T&&) const requires std::is_same_v<T, json::Value>;  // moves through for unmodified any()
     Status validate(const json::Value&, const DecodeOptions& = {}) const;  // decode without keeping the value
     json::Value jsonSchema() const;                 // draft 2020-12, see B.4
     // ... builder modifiers from B.1
@@ -509,9 +519,26 @@ files log them).
 
 ### B.6 Performance and safety
 
-Decoding a 1 MB document must take well under 50 ms in Release. No global
-state; schemas are immutable after `build()` and safe to share across
-threads. Recursion depth bounded by core-json's parse depth.
+Decoding a 1 MB document must take well under 50 ms in Release. Each
+`Schema<T>` holds its immutable descriptor (`Definition`, inheriting
+`detail::SchemaInfo`) behind `std::shared_ptr<const Definition>`. Built object
+schemas share `detail::ObjectLayout` behind `std::shared_ptr<const detail::ObjectLayout>`,
+and built variant schemas share their alternative list behind
+`std::shared_ptr<const std::vector<Alternative>>` (ADR-0110). Copying a
+`Schema<T>` shares the descriptor without cloning child schemas, and fluent
+modifiers copy only the outer `Definition`, keeping child schemas and pattern
+handles shared. Regex patterns for `.pattern()` and `.keyPattern()` live behind
+`std::shared_ptr<const Pattern>` and compile lazily on first match under
+`std::call_once`, making them safe to share across copies and concurrent
+readers.
+
+`any()` returns a reference to one process-wide immutable `Schema<json::Value>`
+singleton. For that unmodified singleton, `encode(json::Value&&)` moves the
+value directly without copying and `validate()` returns immediately when
+`maxErrors > 0`. Applying `.check(...)` or any other modifier creates a
+distinct `Definition` so custom checks execute normally. Schemas remain
+immutable after `build()` and safe to share across threads, with recursion
+depth bounded by core-json's parse depth.
 
 ---
 

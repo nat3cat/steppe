@@ -2,7 +2,8 @@
 
 **Status:** Implemented; amended with each change (dated sections and ADRs).
 **Decision records:** ADR-0004 (backends), ADR-0008 (model/plan
-separation), ARCHITECTURE §3 (threads, channels, RT rules, main-thread
+separation), ADR-0110 (unified live-edit classification, block faders and
+shared tape table), ARCHITECTURE §3 (threads, channels, RT rules, main-thread
 budget), §6 (bridging, latency changes).
 **Code:** `host/engine` (`supple::engine`), with plugin hosting and the
 bridge process in `host/clap-host`.
@@ -35,13 +36,13 @@ processing, flexible isolation).
 ## 1. Compilation: Session version → RenderPlan
 
 The model thread (or a worker it delegates to) compiles a version into a
-`RenderPlan` whose graph and setup are immutable: a structural change means a
-new plan, compiled complete from the session; instances, recycled rings and
-state carry over from the previous one (§1.6).
-Its DSP state belongs to the executors, and strip, send and VCA levels and
-pans, FX wet and bypass, and mute and solo arrive through its mix slots
-(ADR-0060, ADR-0093, §1.6) without a new plan, as patch-only FX edits reach the
-instances (ADR-0092, §1.6).
+`RenderPlan` whose graph and setup are immutable. A structural change compiles
+a complete new plan from the session while carrying instances, recycled rings,
+recycled buffers and runtime state across the swap (§1.6). Metadata-only edits,
+mix-value edits, patch-only FX edits and scalar playrate edits flow through one
+conservative live-edit classifier (`Engine::tryLiveEdit` in `mix_runtime.cpp`,
+ADR-0046, ADR-0060, ADR-0092, ADR-0093, ADR-0110) that keeps the running plan
+whenever no graph or timing rebuild is needed.
 
 ### 1.1 Nodes
 
@@ -77,6 +78,19 @@ instances (ADR-0092, §1.6).
   channel. The node keeps its output before them (`mix`) for a recording.
   The plan checker requires channels' items before the chain, masters' after
   the plain stage, and none on busses.
+  **Block-rate faders and console stages (`plan_process.cpp`, `strip.h`).**
+  `stripFader` and `sendFader` drive gain, pan and mute through
+  `FaderControl::run`. When no envelope, modulation, VCA or mute curve varies
+  across the block and all gain, gate and pan smoothers have finished ramping
+  (`left == 0`), `FaderControl::run` renders the full block in one constant-level
+  span. Whenever automation, modulation, VCA evaluation, a mute curve or an
+  active ramp applies, it steps sample by sample. Likewise,
+  `ConsoleStage::process` runs a constant-gain span through the active console
+  algorithm (`console9` or `libs/everyconsole`) in one block call outside an
+  algorithm crossfade (`left == 0` and `n > 1`), and falls back to per-sample
+  processing while crossfading between algorithms. Strip meters read post-pan
+  before encoding on channels and busses, and decoded output including master
+  items on masters.
 - **SendEncoder** per route into a buss/master that cannot share the
   source's `post_fader` tap: the route's polarity/mono, then its own C9
   Channel (fader = send level, plus the strip's fader for post-fader
@@ -1810,142 +1824,67 @@ before constructing its latency request.
 
 ### 1.6 Plan rebuild and swap
 
-Every compile is complete: `Engine::load` builds a whole new plan from the
-session, every node, stage, buffer and event list, except for the edits that
-publish values instead (mix values below, ADR-0060, and the playrate scalar,
-ADR-0046) and patch-only FX edits (below, ADR-0092). Plugin instances are not rebuilt: the instance pool keeps each
-FX's instance while its plug-in and isolation stay the same, and applies a
-changed patch or state to it on the main thread during the compile
-(`InstancePool::get`). State crosses the swap when the executor adopts the
-new plan, matching nodes by id: fader, wet and Console 9 ramps
-(`carryMix`), held notes (`carryLiveNotes`, `carryRackMidi`), each
-modulated parameter's last sent `PARAM_MOD` value (§1.4.1), and delay
-histories, a rack's plug-in stages' (wet ramp, dry delay, oversampling
-filters) as a chain's. Held timeline notes carry only when the receiving instrument
-instance is retained. Route and parent edge delay histories carry when
-source, destination, tap, kind and delay length match; changed lengths start
-empty. New plugins are instantiated and activated on the main thread before
-the swap. Edits are being made cheaper in stages (route E: rings, then the
-FX identity test, then patch edits without a plan swap, each stage
-specified here as it lands); so far:
+`Engine::load` first checks `tryLiveEdit` (below) to keep the running plan when
+an edit needs no graph rebuild. When compilation runs, `Engine::load` builds a
+complete new plan from the session while reusing plugin instances, recycled
+rings and recycled buffers from earlier plans. `InstancePool::get` keeps each
+FX's instance while its plug-in and isolation stay the same and applies changed
+patches or state on the main thread during compile. Returning to a version with
+neither patch nor state after applying saved FX settings recreates the
+factory-default instance while keeping the old instance alive until both
+executors release its plan.
 
-- **Rings are recycled** (stage 1). A frontier or record ring of a plan
-  both executors have left goes to a main-thread pool when plans are
-  collected, and the next compile takes a ring of the shape it needs from
-  there, resetting its indices; old chunk contents are never read, since
-  the producer writes every field of a chunk before publishing it. A ring
-  of a plan an executor may still adopt or play is never reused. The pool
-  keeps as many rings as the plans still in use hold. Every ring has room
-  for the render-ahead time at 192 kHz in chunks of the render quantum,
-  plus two. At lower rates that room is the slack for short chunks: no
-  chunk crosses a loop wrap, so a loop shorter than the quantum makes every
-  chunk that short. The renderer still gets its whole lead with a loop down
-  to the render-ahead time divided by the ring's chunk count (about 3 ms
-  with the defaults, at any rate); a shorter loop holds it closer to the
-  callback. A recycled ring is not zero-filled again: its pages were
-  committed when it was first built.
-- **An unchanged FX is not serialized** (stage 2). `InstancePool::get`
-  remembers the session's FX object it last configured an instance from
-  (and keeps it, so the address is not reused). Given that same object
-  again it knows the patch and state are unchanged; given another, or a
-  copy that is not the session's, it compares the patch's canonical text
-  as before, and applies that text when it differs. It forgets the object
-  when it recreates the instance and when the app acknowledges a patch or
-  state the plug-in produced, since the object then no longer describes
-  the instance.
-- **A patch-only edit publishes no plan** (stage 3, ADR-0092): see
-  "Patch-only FX edits" below.
-- **A context-only edit publishes no plan** (ADR-0095): see "Context edits"
-  below.
-- **A plan has a canonical dump** (stage 5; `plan_dump.h`). `dumpPlan`
-  (main thread, before publication) writes every field of a prepared plan
-  that compile and prepare decide, one per line in plan order: nodes and
-  their stages, lanes, latencies, pins, delay lengths and buffer sizes,
-  events, clips and take chains, edges, racks, the live and frontier sets,
-  the task graphs, the instances (named by FX or module, never by address)
-  and the mix slots. Runtime state (cursors, ramps, voices, held notes,
-  queues, buffer contents, meters, the executors' handoff fields) is left
-  out. Each struct it walks is first decomposed into all its fields by name,
-  so a field added to `Plan`, `Node`, `Stage`, `Edge` or the others stops
-  the file compiling until it is dumped or named as runtime state. With
-  `EngineOptions::verifyPlans` (tests; off by default) the engine compiles
-  each plan a second time and fails the load with `engine.plan_differs` and
-  the first differing line when the two dumps differ, publishing nothing
-  (a test changes the second compile to see it); the plan-swap soak runs
-  with it on. A compile services the instances it takes, so a plug-in
-  restart asked for or completed between the two changes the second: the
-  pool counts those changes (`InstancePool::availabilityChanges`), and when
-  the count moved the later compile becomes the plan and is checked against
-  another, up to three times, instead of refusing the load. This is the
-  check a partial compile (stage 7) will be held to. The soak also plays its sequences again on a manual device with
-  two plan swaps that change nothing after each edit, a marker added inside
-  the edit's ramps and removed later, and wants the output unchanged sample
-  for sample in both executors: whatever a swap fails to carry is heard.
-- **Carries look nodes and edges up by id** (stage 6). The compile indexes
-  each plan last (`indexForCarry`, main thread): its nodes sorted by id
-  (a plan has one node per id, asserted there in debug builds), each edge's
-  source id, each node's in-edges sorted by source id (ties in
-  `in` order). At adoption the executor finds a node's counterpart by
-  binary search (`findNode`, `carriedNode`), and an in-edge's or a MIDI
-  send's predecessor among the old node's in-edges from the same source, the
-  first in `in` order that matches (`matchInEdge`, `matchSend`). These are
-  the pairs the earlier scans of every node and edge pair found, whichever
-  earlier plan the executor carries from (the callback can skip plans, the
-  live region lags); the soak and a MIDI-send test compare them with those
-  scans, the latter also with a key route retargeted to another FX.
-  Nothing is allocated on the audio thread. At 192 tracks the callback's
-  carry compares about 7,400 entries per adoption instead of 75,000; its
-  time is the carry's own work, linear in the plan.
-- **A compile's cost is linear in its plug-ins** (the compile profile's
-  step 1, in place of stage 7). `prepare` takes the restarting instances
-  from the pool once (`InstancePool::restartingInstances`, one pass, sorted)
-  and looks each plan instance and stage up in that list; it asked the pool
-  for each, which scanned every entry. A test counts the entries visited
-  per compile (`restartLookups`); another makes two instances restart whose
-  addresses run against their ids, the case an unsorted list gets wrong,
-  and checks that both leave the plan.
-- **Note sources are built by sorting, once per node** (step 2). A note's
-  ordinal counts the earlier note-ons with the same origin, port, channel
-  and key (a keyless note's written key, below): `prepare` sorts a stage's note-ons by that address and arrival
-  and numbers each run, where it kept a map of counts per stage, and the
-  chain's note target copies the MIDI stage's sources (the same events). A
-  test compares every stage's sources and index with the map-based build.
-- **A compile reuses retired plans' buffers** (step 3; `buffer_pool.h`).
-  When `collectPlans` retires a plan (no executor can reach it, the rule
-  its rings follow) the engine's `BufferPool` takes its stage, node, edge,
-  rack-binding and record-tap buffers, its voice lists and its output event
-  storage; the next `prepare` takes buffers of the size it needs from there
-  and clears each as a new one would be (zeros, empty, default events), and
-  allocates only what the pool lacks. After each collection the pool keeps
-  as many of each size as the last `prepare` took. Offline renders allocate
-  as before. A reused buffer never sounds: its contents are cleared on the
-  main thread, and the executors also clear an uncarried stage's delays when
-  they adopt a plan, so the first guard alone is checked at the plan: a
-  retired plan's buffers, filled with garbage as they enter the pool, serve
-  a compile of the same session that must hand each out fresh, take all of
-  them from the pool and dump as a compile without it. Engine tests fill the
-  pool the same way (`EngineOptions::poisonRecycledBuffers`) and compare runs
-  with and without reuse (`recycleBuffers`) sample for sample in both
-  executors, across plan swaps that carry a rack's plug-in stage, a newly
-  inserted latent stage, seeks, and plans with fewer and more channels and
-  strips; a steady compile allocates none. The cost is memory: between
-  compiles the pool holds about one plan's worth of buffers, which were
-  freed once a plan retired. In engine-bench's generated sessions that is
-  70 MB at 96 tracks and 139 MB at 192, most of it (114 MB at 192) the
-  voice lists, two per stage that takes notes with room for 4,096 voices
-  each, whether or not a plug-in holds one. It does not grow: a test
-  compiles at block sizes from 32 to 1024 in turn, and a one-channel
-  session between compiles of the rich one, retiring each plan as the next
-  goes live, and checks that the pool never holds more audio buffers, voice
-  lists or output event buffers than the last compile took.
-Returning to a version with neither patch nor state after applying saved FX
-settings recreates the factory-default instance. The old instance remains alive
-until both executors release its plan, as with a changed opaque state.
-The swap: `std::atomic<const RenderPlan*>` exchanged by the model thread;
-the RT thread picks up the new pointer at the next cycle start and
-acknowledges via an epoch counter; the model thread destroys the old plan
-(and deactivates removed plugins) only after the acknowledgement. Nothing on
-the RT thread frees memory.
+State crosses a plan swap when each executor adopts the new plan, matching
+nodes by ID. Fader, wet and Console 9 ramps (`carryMix`), held notes
+(`carryLiveNotes`, `carryRackMidi`), each modulated parameter's last sent
+`PARAM_MOD` value (§1.4.1), and delay histories (including a rack's plug-in
+stage wet ramps, dry delays and oversampling filters) carry across. Held
+timeline notes carry only when the receiving instrument instance is retained.
+Route and parent edge delay histories carry when source, destination, tap, kind
+and delay length match, and changed lengths start empty. New plugins are
+instantiated and activated on the main thread before publication.
+
+Plan compilation and retirement reuse resources and bound per-compile work.
+
+- **Ring recycling.** Frontier and record rings of plans that both executors
+  have left return to a main-thread pool on plan collection and are reused on
+  the next compile with reset indices (old chunk contents are never read, and
+  already-committed pages avoid re-zeroing). Every ring fits the render-ahead
+  span at 192 kHz in render-quantum chunks plus two, leaving slack for short
+  loop-clipped chunks at lower rates. The pool retains at most as many rings as
+  active plans hold.
+- **Buffer recycling (`buffer_pool.h`).** When `collectPlans` retires a plan,
+  `BufferPool` reclaims its stage, node, edge, rack-binding and record-tap
+  buffers, voice lists and output event storage. `prepare` takes matching-size
+  buffers from the pool, clears them on the main thread (and executors also
+  clear uncarried stage delays at adoption), and allocates only what is absent.
+  Pool retention caps at the counts taken by the last `prepare`. Offline
+  renders allocate fresh buffers. `EngineOptions::recycleBuffers` and
+  `EngineOptions::poisonRecycledBuffers` provide test controls.
+- **Unchanged FX identity check.** `InstancePool::get` retains the session FX
+  object it last configured an instance from, skipping canonical patch
+  serialization when the exact same object pointer returns. It clears that
+  cached reference when recreating the instance or acknowledging plug-in-originated
+  patch or state changes.
+- **Linear compile indexing.** `prepare` snapshots restarting instances from
+  `InstancePool::restartingInstances` once in sorted order (`restartLookups`
+  counts visits in tests), builds note ordinals by sorting each stage's
+  note-ons once per node, and indexes nodes and in-edges by ID (`indexForCarry`)
+  so adoption matches counterparts by binary search (`findNode`, `carriedNode`,
+  `matchInEdge`, `matchSend`) without audio-thread allocation.
+- **Canonical plan verification (`plan_dump.h`).** `dumpPlan` serializes every
+  compiled and prepared plan field in deterministic order while omitting
+  runtime state, decomposing every plan struct by name so added fields fail to
+  compile until classified. With `EngineOptions::verifyPlans` enabled in tests,
+  each load compiles twice and fails with `engine.plan_differs` on mismatch
+  (retrying up to three times if `InstancePool::availabilityChanges` moves
+  between passes due to a concurrent plug-in restart).
+
+The swap exchanges `std::atomic<const RenderPlan*>` from the model thread. The
+RT thread adopts the new pointer at the next cycle start and acknowledges
+through an epoch counter, and the model thread destroys retired plans and
+deactivates removed plugins only after acknowledgement. Nothing on the RT
+thread frees memory.
 
 **One adoption routine (ADR-0107).** Every executor (§2.5) adopts a plan
 through `Engine::adopt(ExecutorState&, Plan*, AdoptArgs)`, in one order:
@@ -2024,137 +1963,85 @@ collecting on the model thread and require the published generation to stay
 unchanged through collection. A callback acknowledgement arriving after an
 earlier collection does not imply that collection already freed its old plan.
 
-**Mix-value edits (ADR-0060).** A session that differs from the last one
-`Engine::load` took only in strip `volume_db`/`pan`/`width`/`pan_left`/`pan_right`,
-send `volume_db`/`pan`, VCA `volume_db`, and since ADR-0093 FX `wet`/`bypass`
-(not `offline`, which decides whether an instance exists), track `mute` and
-`solo`, VCA `mute` and `solo`, a modulation route's `depth` and `enabled`
-(ADR-0096), and route `mute` where the send is encoded
-anyway (a tap before the fader, a level other than 0 dB, its own pan, mono
-or polarity; MIDI routes and rack sends are never encoded) (and in the
-points of envelopes a write pass holds, including the new pan targets,
-§1.4) is not compiled. The comparison copies each changed track, route,
-group, FX and envelope with those fields taken from the new one and
-compares the whole object, so any other change (a name, an item's mute, an
-FX's plug-in or pins, a route's tap) compiles. A send whose level moves to or from exactly 0 dB, or whose pan
-starts or stops following its source, compiles: that decides whether it is
-encoded. A rack send is never encoded, so any change of its `volume_db` is
-a mix value (ADR-0075). An unchanged session is a maintenance reload and compiles too. A
-qualifying edit writes the values into the newest plan's mix slots (per
-node, per route edge, per VCA, per stage for wet and bypass, numbered node by
-node in `forEachStage` order from `Node::stageSlot`; parent sends carry no
-values) between an odd and an even sequence number. Each executor, at the start of a block
-(`syncMix`, `SUPPLE_RT`), copies the slots its nodes and edges read when the
-sequence moved: a node's own values; an edge's for its encoder (source side)
-or, for a key route, its destination; the source level a send's static gain
-needs comes from the slot, not the other executor's node. The static gains
-come from the same functions compile uses, so the plan then holds exactly
-what compiling the session would, and the fader ramps carry the change over
-the smoothing time as a plan swap does (an edit while playing is
-bit-identical to a compiled reload at the same block). A copy that raced a
-publication keeps its old sequence and repeats at the next block: for that
-block the executor can play a mixture of the old and new values (each a
-whole atomic value, ramped as usual), and the plan matches the compiled
-session from the first block whose copy completes. The edit
-publishes no plan, prepares no rate transition and changes no epoch, also
-after rate scheduling has started (§ Master playrate); a plan still queued
-for adoption takes the values when it is adopted.
-A solo edit publishes each strip's silenced flag, from
-`model::soloSilencedTracks` (the function compile uses), and a rack send
-copies its home channel's mute and flag. A stage's wet and bypass reach it
-the same way, and its own wet ramp crossfades the change as after a compile. No compile-time decision depends
-on them: a stage's latency, dry delay, MIDI bus slot and note target are
-the same bypassed or not, and whether it takes part in the MIDI bus is
-decided each block (ADR-0093). In the anticipative executor a rendered node
-takes a value edit at the next block the renderer renders, and a compiled
-reload hands over at the renderer's position. With the renderer full and
-waiting for the callback when the edit is made, both start at the same
-block, so an edit heard only on rendered nodes is bit-identical to the
-compiled reload. A live node takes it at its next callback block, the
-render-ahead rounded up to a render block earlier than the reload reaches
-it, and the two are identical once the reload's ramp is done. A renderer still filling renders with the
-old plan while the compile runs, so a compiled reload is only ever later.
-In the anticipative executor (`detail::changedExecutors`, ADR-0093) an edit
-compiles when it changes these values both where the callback reads them and
-where the renderer does (a node's executor, an edge's owner, a hardware MIDI
-route's source), or where the callback reads them while an earlier edit the
-renderer reads is still ahead of the playhead: the callback has not yet
-played, in that epoch, to where the renderer was rendering when it was
-published plus one render block. The two take values at different stream
-positions, and in between would play neither session's mix, such as silence
-when solo moves from a monitored track to a rendered one, in one edit or
-two. ADR-0060's level and pan edits and ADR-0092's patch edits are not
-gated.
+**Live edits without recompiling (`tryLiveEdit`, `mix_runtime.cpp`, ADR-0046,
+ADR-0060, ADR-0092, ADR-0093, ADR-0095, ADR-0110).** All non-recompiling live
+edit paths share one entry point (`Engine::tryLiveEdit`) and one conservative
+classifier (`classify`). `Engine::loadNow` calls `tryLiveEdit` only when MIDI
+settings are clean, no released write hold exposes a stale compiled curve, a
+backend, `latest_` session and `latestPlan_` exist, `projectDir` matches the
+running plan, and no rate seek, rate loop change, notification reload or
+deferred rate edit is active.
 
-**Context edits (ADR-0095).** The plan does not read the context track (the
-`cx` collection), so a session that differs from the last one `Engine::load`
-took only in that collection is not compiled: the `cx` storage differs, every
-other collection, the project, the blobs and the unknown sections have the
-same storage, and `latest_` takes the new session. It is a shortcut of its
-own and, like the others, runs only when nothing forces a compile, and never
-while an edit is deferred or for the reload that ends a deferral (the guards
-of `loadScalarRate`; there `latest_` is the deferred session, and a session
-identical to it is not a context edit). It is tried before the scalar, mix and
-patch ones, and its list of `Session` members is bound in the code as theirs
-are; the three equivalence checks do not list the
-context, because each of them qualifies a fast path only when something it
-handles changed, so an edit that changes nothing they handle falls through
-them to a compile. A context edit that comes with any other change compiles
-as that change does. When something in the plan reads the context (a note
-source, a rack module), an edit compiles only if the plan reads it.
-*(Amended 2026-11-21, ADR-0098 "Amendment: following is playback": while a take
-or a clip in the session follows, the plan reads the context, and a context-only
-edit compiles; see "Following at playback".)*
-
-What the tests pin, and what they do not (the reader of `loadContextOnly`'s guards
-should know which is which). `a context-only edit compiles nothing and the same
-session again does` (`test_mix_edits.cpp`) pins: a chord edit, and an edit of a
-point's content and a new point together, compile no plan; the same session again is
-a maintenance reload that compiles (the shortcut never takes it: the `cx` storage
-does not differ); a context edit together with a track edit compiles as the track
-edit does. `a context edit made while a structural edit is deferred does not swallow
-it` (`test_module_library.cpp`) pins the outcome: with a future non-unity plan and an
-FX removal waiting, a chord edit compiles nothing, and the removal still compiles and
-plays once its span has passed, with no engine error. **It does not pin the deferral
-guards.** The test also passes with the guards removed: the shortcut adopts the whole
-new session as `latest_`, which holds the waiting edit, and the deferral's own retry
-compiles it either way. Both tests fail when the "`cx` storage differs" check is
-removed. No test makes the guards alone matter. They are kept so the shortcut has the
-same guards as the three it sits beside. They are redundant by construction (round 57
-review: removing every one leaves the whole `engine.tests` suite passing, and the argument
-holds): every path they protect reloads `latest_` itself, the reload that ends a deferral,
-a rate seek or loop and the recovery seek each load `*latest_`, and a session whose `cx`
-storage is the running one's is refused by the storage rule, so the rule does what the
-guards were first thought to do. A later change that made adopting `latest_` insufficient
-would have to revisit them; no test stands behind them.
-
-**Patch-only FX edits (ADR-0092).** A session that differs from the last one
-`Engine::load` took only in FX `patch` values, each of those FX having a
-patch before and after, is not compiled. Every other collection must have
-the same storage, and each changed FX is compared whole with its patch taken
-from the new one, so a change of anything else (wet, bypass, pins, a
-plug-in, a name elsewhere) compiles; an unchanged session compiles. The
-edit also compiles when a guard of the mix-value path holds (a deferred or
-rate-seeking edit, a queued scalar, a notification reload), when an edited
-FX has no instance the pool can patch (none, failed, waiting on a restart,
-another plug-in or isolation, configured from a state blob), belongs to a
-frozen track or has an active envelope (a new plan resends automated values
-at its first block), or when any instance has automation its plug-in
-cleared (a compile restores it). Otherwise `InstancePool::applyPatch` applies
-each patch as `get()` would and services the instance; a rescan of the
-parameter list (INFO, ALL or no flags; a values or text rescan is not one) or
-a clear, a latency change, a restart request or failure, a change of
-activation or of ports then makes it a compile, which finds the patches
-applied. When the patch is heard is unchanged: it reaches the instance on
-the main thread inside `load` as before, and a plan swap neither drops nor
-re-renders chunks rendered ahead, so a live node plays it from its next
-block and a node the renderer runs after the chunks it had rendered. The
-real-time output is bit-identical to a compiled reload of the same edit at
-the same block. The patch sequence (`Engine::patchSequence()`) moves by one
-before the patches are applied and by one after; every executor reads it
-before processing a block and stamps that block's plug-in outputs with it,
-and the app drops outputs stamped with any value other than the current
-one (see plug-in outputs below). `Engine::patchEdits()` counts these edits.
+- **Conservative classification.** `detail::sameInputsExcept` requires
+  identical `blobs` and `extraSections` and walks `model::forEachCollection` so
+  every collection outside the explicit allowlist (including any collection
+  added to `Session` in the future) forces a full compile. Within each allowed
+  collection, `classify` copies only accepted fields from the new object onto a
+  copy of the old object (`accept`) and compares whole objects for equality
+  (`x == y`). Any unknown or newly added field therefore defaults to
+  recompiling.
+- **Single publication mechanism and maintenance reloads.** An edit needing two
+  distinct publication mechanisms (such as scalar playrate combined with mix
+  values or FX patches, or FX patches combined with mix values) falls back to a
+  full compile so both changes switch atomically. Metadata changes may stand
+  alone or accompany any single publication mechanism. Loading an identical
+  unchanged session returns false so maintenance reloads still compile. On
+  success, `tryLiveEdit` updates `control().latest_` and `loadNow` runs
+  `applyPendingHolds()`.
+- **Metadata-only edits (keep the running plan with no audio publication).**
+  Changes limited to the following fields keep the running plan without
+  publishing mix slots or restarting converters.
+  - `Project` fields `name`, `title`, `author`, `notes`, `historyBudgetBytes`
+    and `render`
+  - `Track` fields `name`, `color`, `notes`, `locked`, `hiddenTcp`,
+    `hiddenMixer` and `folderCompact`
+  - `Item` fields `color`, `notes`, `locked` and `snapOffset`
+  - `Scene`, `Clip` and `TrackGroup` fields `name` and `color`
+  - `RackModule` fields `x`, `y` and `label`
+  - `Marker` and `Region` collections
+  - `Context` collection when `plan.follow` is false and no active item take
+    has `follow != ClipFollow::None` (while any clip or active take follows
+    musical context, context edits recompile per ADR-0098)
+- **Mix-value edits (`applyMixValues`, ADR-0060, ADR-0093, ADR-0096).** Covers
+  strip `volumeDb`, `pan`, `width`, `panLeft`, `panRight`, `mute` and `solo`,
+  VCA `volumeDb`, `mute` and `solo`, modulation `depth` and `enabled`, rack
+  module `params`, FX `wet` and `bypass` (excluding `offline`), non-device MIDI
+  route `mute`, rack send `volumeDb` and `mute`, strip send `volumeDb`, `pan`
+  and `mute` when encoding stays unchanged (non-zero level stays non-zero, pan
+  follow state stays unchanged, route mute changes only on a track send that
+  stays encoded via tap, non-zero level, own pan, mono or polarity), and the
+  points of writing-mode held mix envelopes (tracked in `staleCurves_`, keeping
+  route envelope emptiness unchanged). `applyMixValues` writes values into the
+  newest plan's atomic mix slots between odd and even seqlock sequence numbers
+  and updates rack module parameters (`plugins_.racks().applyParams`). Solo
+  silencing uses `model::soloSilencedTracks` (shared with compile) and rack
+  sends mirror their home channel. Each executor reads its owned slots at block
+  start via `syncMix` (`SUPPLE_RT`), repeating on the next block if a copy
+  raced a publication, and existing fader and wet ramps smooth the change
+  identically to a compiled reload. An edit falls back to compiling if a
+  changed FX modulation targets an FX with disabled modulation (ADR-0096 M-d),
+  or in the anticipative executor (`detail::changedExecutors`, ADR-0093) if it
+  changes values read by both executors or changes live-executor values while
+  an earlier rendered-executor edit in the same epoch is still ahead of the
+  playhead (`renderedStream_ + renderBlock`). `Engine::mixEdits()` counts these
+  updates.
+- **Patch-only FX edits (`applyPatches`, ADR-0092).** Covers FX `patch` changes
+  where each modified FX has a patch before and after. Eligibility requires no
+  cleared automation on any instance, no modified FX on a frozen track, a
+  patchable pool instance (`plugins_.patchable`), and no active automation or
+  modulation on the modified FX. `applyPatches` increments `patchSeq_` before
+  and after applying patches (executors stamp block outputs with `patchSeq_` so
+  stale plug-in outputs are dropped) and calls `InstancePool::applyPatch`. If
+  the plug-in reports a parameter-list rescan (`INFO`, `ALL` or no flags,
+  whereas values or text rescans stay live), parameter clear, latency change,
+  restart request or error, activation change or port change, the edit falls
+  back to compiling with the patches already applied. Real-time output matches
+  a compiled reload at the same block. `Engine::patchSequence()` exposes the
+  sequence and `Engine::patchEdits()` counts these updates.
+- **Scalar playrate edits (`applyScalarRate`, ADR-0046).** Covers
+  `project.playrate.rate` (and `setSyncRate` chase-scale updates via
+  `scalarPending_`) on a rate-enabled plan as detailed under Master playrate
+  DSP building blocks below.
 
 ### Following at playback (ADR-0098 amended; the contract for X4a and X4c)
 
@@ -4001,7 +3888,11 @@ harness. See the tooling README for schemas, limits and invocation details.
   such a cycle: the final callback stops every live instance whatever it
   holds. The final callback also stops whatever the in-callback executor
   still holds, and `Engine::stop()` stops any instance still processing
-  once every audio thread has joined. So a stop never leaves an instance
+  once both the renderer and backend have joined. `Engine::stop()` computes
+  `stoppedOnAudioThread_` after those joins by sampling
+  `shared_.shutdown.shutDown_` and checking whether any executor still held
+  processing instances, avoiding races when a callback services
+  `shutdownRequested_` immediately. So a stop never leaves an instance
   processing without an owner, which an engine restarted on the same pool
   could never claim. Pause and
   seek `reset()` the plugins (no hanging notes); seek re-locates event and
@@ -4980,7 +4871,8 @@ level in the tests); MIDI clock without follow tempo and LTC output alone
 play the same samples as without sync. LTC output alone compiles no sync
 plan. A change of `listens()` or `chases()` reloads; `setSync` resets the
 scale to 1 when nothing chases. `setSyncRate(scale)` (0.25..4) publishes saved × scale as a scalar
-control through `loadScalarRate` (ADR-0046: ramp, 150 ms low-pass, both
+control through `tryLiveEdit` and `applyScalarRate` (ADR-0046, ramp, 150 ms
+low-pass, both
 executors); on a plan without renderer nodes the control lands after the
 consumed position plus headroom, not the render-ahead. The saved rate and
 `transport.playrate.get`'s `requested_rate` never change; `setSyncRate` does
@@ -5241,12 +5133,27 @@ inverse boundary crossings. Manual scalar changes can ramp over a caller-supplie
 number of device frames; authored envelope values replace the scalar immediately.
 Timeline positions retain their fractional part across arbitrary caller blocks.
 
-Tape conversion uses a shared, control-thread-prepared table: 256-tap Blackman
-windowed sinc, 1024 fractional phases, and 13 anti-alias cutoff banks covering
-1..4x in quarter-rate steps. Banks round up in rate (conservative cutoff), with
-a 6% transition guard. Ratios below unity use the 1x cutoff. Integer source
-positions at exactly unity read the original samples directly. Both channels
-share phase and cutoff; file padding/looping belongs to the source reader.
+Tape conversion (`TapeReader`) uses one process-wide `static const` coefficient
+table built on first construction (256-tap Blackman-windowed sinc, 1024
+fractional phases and 13 anti-alias cutoff banks covering 1..4x in quarter-rate
+steps) and stored as a raw `const float*`, shared across arrangement clips,
+rate transitions and launched clip players without per-plan table ownership.
+Banks round up in rate (conservative cutoff) with a 6% transition guard, and
+ratios below unity use the 1x cutoff. `TapeReader::process` precomputes the 64
+frame phases for the quantum once (validating every increment in `[0.25, 4.0]`
+before integer conversion and marking exact integer unity positions for direct
+passthrough), fetches one contiguous window per channel, and filters groups of
+four independent frames together (`convolve<4>` with 4-wide float vectors and
+`memcpy` for unaligned loads) whenever every frame in the quantum is filtered.
+Each lane sums the exact same 256 taps in the exact same order as single-frame
+filtering for sample-equivalent output. Mixed quanta containing unity
+passthrough frames filter individually (`convolve<1>`) and copy unity samples
+directly. Both channels share phase and cutoff, and file padding or looping
+belongs to the source reader. In `playRateClip` (`rate_sources.cpp`),
+non-looping tape-only passes skip reading and filtering entirely when a linear
+pass falls outside a clip's span, and skip individual frames outside the clip
+when pitch-preserving stretch is inactive (stretch still runs every quantum to
+keep phase aligned).
 
 Pitch-preserving conversion configures Signalsmith Stretch for all source channels before
 publication and processes only 64-frame output quanta. The channel count is unrestricted and phase is linked across all channels.
@@ -5318,9 +5225,11 @@ retains per-frame precision. Clicks are synthesized in device time at mapped bea
 crossings, retaining their pitch and 40 ms duration. Count-in freezes the timeline
 and uses the selected rate at its start.
 
-Compatible scalar-only live edits (ADR-0046) retain the current graph and source
-converters. Persistent collection identity detects that only the project scalar
-changed, without traversing tracks. Unchanged-session and plugin maintenance
+Compatible scalar-only live edits (ADR-0046) flow through `tryLiveEdit` into
+`applyScalarRate` and retain the current graph and source converters.
+`detail::sameInputsExcept` and `classify` detect that only the project scalar
+(and optional metadata) changed without traversing unrelated collections.
+Unchanged-session and plugin maintenance
 reloads retain graph compilation. A rate-enabled plan glides through exactly
 1.0 like any value (a MIDI knob's centre lands there), on the converters it was
 compiled with; once rate scheduling has started the engine keeps rate-enabled
@@ -5330,9 +5239,9 @@ Each structural edit then prepares a rate plan; level and pan edits do not
 While a prepared rate plan covers audio not yet played, `load()` defers a
 structural edit: it returns success at once, and the edit compiles once that
 span has played (in `service()`, or in whichever `load()` comes first). That
-load always compiles: neither the scalar nor the mix shortcut takes it, even
-when a playrate move is still pending from a full queue (the compile carries
-the pending value). If that compile fails, the edit never played. The engine then keeps the session
+load always compiles because `tryLiveEdit` declines deferred reloads even when
+a playrate move is still pending from a full queue (the compile carries the
+pending value). If that compile fails, the edit never played. The engine then keeps the session
 it plays as its latest, for later reloads, the mix and scalar shortcuts and
 the instance prune, with a playrate move that a full queue refused before
 the deferral still pending (it is published once the queue has room), and
