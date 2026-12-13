@@ -23,6 +23,9 @@ endif()
 
 if(SUPPLE_BUILD_PLUGINS)
   include(ExternalProject)
+  if(POLICY CMP0225)
+    cmake_policy(SET CMP0225 NEW)
+  endif()
   option(SUPPLE_PLUGIN_VST3 "Also build VST3 versions of the stock plugins" OFF)
   set(VST3_SDK_ROOT "" CACHE PATH "Complete VST3 SDK for opt-in stock-plugin builds")
   # The template's X11 and Win32 editor probes open a real editor window on the screen (see
@@ -214,113 +217,27 @@ if(SUPPLE_BUILD_PLUGINS)
     add_test(NAME plugin.player.examples.reset COMMAND clap-reset-check "${player_clap}")
     set_tests_properties(plugin.player.examples.reset PROPERTIES LABELS "rt;plugin-reset" TIMEOUT 300
       ENVIRONMENT "SUPPLE_SCRIPT_LIBRARY=${example_library}")
-    # Fresh source exports of every example plus the non-default library
-    # tilt regression: each its own tests, semantic conformance and player audio parity.
+    # Reserve the jobs used by the nested standalone builds. Other tests
+    # can run alongside them, except for probes sharing the same display.
+    if(APPLE)
+      set(export_jobs 2)
+    else()
+      set(export_jobs 3)
+    endif()
     add_test(NAME plugin.export.source
-      COMMAND ${CMAKE_COMMAND} -DSANDBOX=$<TARGET_FILE:${PRODUCT_SLUG}-sandbox>
-              -DPLAYER=${player_clap} -DKIT=${CMAKE_BINARY_DIR}/plugins/script-export
-              -DSCRIPT=${player_scripts}/library/tilt/tilt.cpp
-              -DEXAMPLES=${CMAKE_CURRENT_SOURCE_DIR}/suite/examples
-              -DGAIN_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/suite/examples/gain.cpp
-              -DCONFORMANCE=$<TARGET_FILE:semantic-conformance>
-              "-DPATCH={\"tilt\": 4.5, \"pivot\": 700, \"output\": -2}"
-              -DWORK=${CMAKE_BINARY_DIR}/plugins/export-test -DTHIRD_PARTY=${CMAKE_SOURCE_DIR}/third_party
-              -DCC=${CMAKE_C_COMPILER} -DCXX=${CMAKE_CXX_COMPILER} -DBUILD_TYPE=${CMAKE_BUILD_TYPE}
-              "-DON_SCREEN=${on_screen}"
-              -DTOOLCHAIN=${CMAKE_TOOLCHAIN_FILE}
-              -DDEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}
-              -DARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}
-              -DCONFIGURE_JOBS=$<IF:$<BOOL:${APPLE}>,2,3>
-              -P ${CMAKE_CURRENT_SOURCE_DIR}/suite/tests/source_export.cmake)
-    # Nested builds use three jobs too; do not overlap them with other tests.
-    set_tests_properties(plugin.export.source PROPERTIES LABELS slow TIMEOUT 3600 RUN_SERIAL TRUE)
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/suite/tests/source_export.py
+              --sandbox $<TARGET_FILE:${PRODUCT_SLUG}-sandbox> --player "${player_clap}"
+              --conformance $<TARGET_FILE:semantic-conformance>
+              --kit "${CMAKE_BINARY_DIR}/plugins/script-export" --work "${CMAKE_BINARY_DIR}/plugins/export-test"
+              --cmake "${CMAKE_COMMAND}" --ctest "${CMAKE_CTEST_COMMAND}" --jobs ${export_jobs}
+              --cc "${CMAKE_C_COMPILER}" --cxx "${CMAKE_CXX_COMPILER}" --config "${CMAKE_BUILD_TYPE}"
+              "--on_screen=${on_screen}" "--toolchain=${CMAKE_TOOLCHAIN_FILE}"
+              "--deployment=${CMAKE_OSX_DEPLOYMENT_TARGET}" "--architectures=${CMAKE_OSX_ARCHITECTURES}")
+    set_tests_properties(plugin.export.source PROPERTIES LABELS slow TIMEOUT 3600
+      PROCESSORS ${export_jobs} COST 1000 RESOURCE_LOCK plugin-editor-screen)
   endif()
 
-  # The stock plugins written as DSP scripts (plugins/README.md): each
-  # folder is a source export's product folder holding its script, built
-  # from the template like the player, with the checks every stock plugin
-  # has. supple_add_stock_script(<folder> <artifact> <CLAP id>).
-  function(supple_add_stock_script name artifact id)
-    supple_add_template_product(${name} ${name} "${artifact}")
-    if(SUPPLE_BUILD_TESTS)
-      set(clap "${CMAKE_BINARY_DIR}/plugins/clap/${artifact}.clap")
-      add_test(NAME plugin.${name}.reset COMMAND clap-reset-check "${clap}")
-      # Again with its switches and choices moved too: a script whose default
-      # state is a passthrough (an EQ with every band off) shows its state there.
-      add_test(NAME plugin.${name}.reset-stepped COMMAND clap-reset-check "${clap}" ${id} --stepped)
-      # --stepped builds one instance per switch and choice (Pollard 82, Marram 62; made once, for
-      # both block sizes), so it is the long one: about 8 s for Pollard and Marram in dev.
-      # ThreadSanitizer runs it seven to ten times slower (144 s alone, before the instances were
-      # shared, and a timeout at 180 s on a busy machine), so that preset gets room; the others
-      # keep 180 s.
-      set(reset_timeout 180)
-      if(SUPPLE_SANITIZE STREQUAL "thread")
-        set(reset_timeout 600)
-      endif()
-      set_tests_properties(plugin.${name}.reset plugin.${name}.reset-stepped PROPERTIES
-        LABELS "rt;plugin-reset" TIMEOUT ${reset_timeout})
-      # Bit-identical output in any host blocks, with every parameter automated.
-      add_test(NAME plugin.${name}.blocks COMMAND clap-block-check "${clap}" ${id})
-      set_tests_properties(plugin.${name}.blocks PROPERTIES LABELS rt TIMEOUT 180)
-      # Damaged saved state: refused with nothing changed, or accepted whole.
-      add_test(NAME plugin.${name}.state COMMAND clap-state-check "${clap}" ${id})
-      set_tests_properties(plugin.${name}.state PROPERTIES LABELS rt TIMEOUT 300)
-      add_test(NAME plugin.${name}.semantic COMMAND semantic-conformance "${clap}" ${id})
-      # Catalog.cpp, the folder's one generated file, still matches the script.
-      add_test(NAME plugin.${name}.catalog
-        COMMAND ${CMAKE_COMMAND} -DSANDBOX=$<TARGET_FILE:${PRODUCT_SLUG}-sandbox> -DNAME=${name}
-                -DDIR=${CMAKE_CURRENT_SOURCE_DIR}/${name}
-                -DWORK=${CMAKE_BINARY_DIR}/plugins/stock-test/${name}-catalog
-                -P ${CMAKE_CURRENT_SOURCE_DIR}/catalog.cmake)
-      # The plugin's own measurements, where it has them.
-      if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${name}/response.cmake")
-        add_test(NAME plugin.${name}.response
-          COMMAND ${CMAKE_COMMAND} -DSANDBOX=$<TARGET_FILE:${PRODUCT_SLUG}-sandbox> -DPLUGIN=${clap}
-                  -DWORK=${CMAKE_BINARY_DIR}/plugins/stock-test/${name}-response
-                  -P ${CMAKE_CURRENT_SOURCE_DIR}/${name}/response.cmake)
-      endif()
-      if(UNIX AND NOT APPLE)
-        add_test(NAME plugin.${name}.unload COMMAND clap-unload-probe "${clap}")
-        set_tests_properties(plugin.${name}.unload PROPERTIES LABELS "rt;plugin-unload" TIMEOUT 30)
-      endif()
-      if(NOT SUPPLE_SANITIZE AND SUPPLE_BASH)
-        # Factory presets: clap-validator 0.4.1 deadlocks in preset discovery.
-        add_test(NAME plugin.${name}.validator
-          COMMAND "${SUPPLE_BASH}" "${CMAKE_SOURCE_DIR}/tools/validator/run.sh"
-                  --exclude "^preset-discovery-(crawl|load)$" "${clap}")
-        # Debug builds take minutes: the validator activates each plug-in
-        # dozens of times, and a sample instrument resamples its kit on every
-        # activation away from the kit's rate (Pollard: 5 of the 10 minutes
-        # the presets allow, on a slow runner more).
-        set_tests_properties(plugin.${name}.validator PROPERTIES LABELS slow SKIP_RETURN_CODE 77
-                             TIMEOUT 1500)
-      endif()
-    endif()
-  endfunction()
-  supple_add_stock_script(yarrow Yarrow com.suppleaudio.yarrow)
-  supple_add_stock_script(sundew Sundew com.suppleaudio.sundew)
-  supple_add_stock_script(treeline Treeline com.suppleaudio.treeline)
-  supple_add_stock_script(gorse Gorse com.suppleaudio.gorse)
-  supple_add_stock_script(hickory Hickory com.suppleaudio.hickory)
-  supple_add_stock_script(sorrel Sorrel com.suppleaudio.sorrel)
-  supple_add_stock_script(teasel Teasel com.suppleaudio.teasel)
-  supple_add_stock_script(bracken Bracken com.suppleaudio.bracken)
-  supple_add_stock_script(ghyll Ghyll com.suppleaudio.ghyll)
-  supple_add_stock_script(lichen Lichen com.suppleaudio.lichen)
-  supple_add_stock_script(marram Marram com.suppleaudio.marram)
-  supple_add_stock_script(withy Withy com.suppleaudio.withy)
-  supple_add_stock_script(pollia Pollia com.suppleaudio.pollia)
-  supple_add_stock_script(umber Umber com.suppleaudio.umber)
-  supple_add_stock_script(sedge Sedge com.suppleaudio.sedge)
-  supple_add_stock_script(gain Gain com.suppleaudio.gain)
-  supple_add_stock_script(hornbeam Hornbeam com.suppleaudio.hornbeam)
-  supple_add_stock_script(coppice Coppice com.suppleaudio.coppice)
-  supple_add_stock_script(pollard Pollard com.suppleaudio.pollard)
-  supple_add_stock_script(drumlin Drumlin com.suppleaudio.drumlin)
-  supple_add_stock_script(alder Alder com.suppleaudio.alder)
-  supple_add_stock_script(rowan Rowan com.suppleaudio.rowan)
-  supple_add_stock_script(larch Larch com.suppleaudio.larch)
-  supple_add_stock_script(spruce Spruce com.suppleaudio.spruce)
+  add_subdirectory(stock)
   if(SUPPLE_BUILD_TESTS)
     # Pollard plays its pads with Coppice's engine, kept in both scripts.
     add_test(NAME plugin.pollard.engine-copy

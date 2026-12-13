@@ -25,6 +25,7 @@ endif()
 
 include(cmake/Platforms.cmake)
 include(cmake/Defaults.cmake)
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
 if(SUPPLE_BUILD_TESTS)
   enable_testing()
@@ -71,7 +72,6 @@ supple_check_license_isolation()
 
 # License gate: fails the build when a dependency is not declared. Python is
 # required (building.md lists it on every platform), so the gate is never skipped.
-find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_custom_target(license-check ALL
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/license-check/check.py --root ${CMAKE_SOURCE_DIR}
   COMMENT "Checking third-party licenses"

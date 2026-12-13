@@ -22,7 +22,6 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
-#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -34,6 +33,7 @@
 #include "supple/base/files.h"
 #include "supple/cmd/bus.h"
 #include "supple/host/clap_host.h"
+#include "supple/script_catalog.hpp"
 #include "supple/script_export.hpp"
 
 namespace supple::dsp_commands {
@@ -163,16 +163,6 @@ inline std::string manufacturerCode(const std::string& vendor) {
     return code;
 }
 
-inline std::string substitute(std::string text, const std::map<std::string, std::string>& values) {
-    for (const auto& [key, value] : values) {
-        const std::string mark = "@" + key + "@";
-        for (size_t at = text.find(mark); at != std::string::npos;
-             at = text.find(mark, at + value.size()))
-            text.replace(at, mark.size(), value);
-    }
-    return text;
-}
-
 // The parameter the project's host tests move, an eighth of its range up
 // from its default, expecting an effect's output to differ from its input:
 // a level in decibels when there is one (a neutral bell stays neutral
@@ -214,16 +204,6 @@ inline Status writeSource(const fs::path& kit, const fs::path& dest, const std::
     std::string channels;
     for (int w : noteEffect ? std::vector<int>{} : widths)
         channels += (channels.empty() ? "" : " ") + std::to_string(w);
-    std::string keys;
-    for (const scriptc::ParamModel& p : program.params())
-        keys += "                {&Script::" + p.member + ", \"" + p.key + "\"},\n";
-    if (!keys.empty()) keys.pop_back();
-    std::string fileKeys;
-    for (const scriptc::FileModel& f : program.files())
-        fileKeys += "                {&Script::" + f.member + ", \"" + f.key + "\"},\n";
-    for (const scriptc::SourceModel& s : program.sources())
-        fileKeys += "                {&Script::" + s.member + ", \"" + s.key + "\"},\n";
-    if (!fileKeys.empty()) fileKeys.pop_back();
     std::string code;
     for (const char c : name)
         if (std::isalnum(static_cast<unsigned char>(c))) code += c;
@@ -242,38 +222,34 @@ inline Status writeSource(const fs::path& kit, const fs::path& dest, const std::
     if (outputs.empty()) outputs = "\"\"";
     const bool gpl = license == License::Gpl3;
     const std::string holder = cmakeText(vendor);
-    const std::map<std::string, std::string> values = {
-        {"NAME", info.name},
-        {"ID", info.id},
-        {"VERSION", info.version},
-        {"DESCRIPTION",
-         cmakeText(info.description.empty() ? info.name + ", a DSP script." : info.description)},
-        {"VENDOR", holder},
-        {"URL", cmakeText(info.url)},
-        {"YEAR", year},
-        {"HOLDER", holder},
-        {"COPYRIGHT", "Copyright (c) " + year + " " + holder},
-        {"CODE", code},
-        {"KIND", instrument   ? "instrument"
-                 : noteEffect ? "note-effect"
-                              : "effect"},
-        {"CHANNELS", channels},
-        {"FEATURES", features},
-        {"AUX_OUTPUTS", outputs},
-        {"MANUFACTURER", manufacturerCode(vendor)},
-        {"TAG", script::detail::stateTag(info.id)},
-        {"SMOKE_PARAM", smoke},
-        {"FILE", name + ".cpp"},
-        {"TYPE", program.typeName()},
-        {"KEYS", keys},
-        {"FILE_KEYS", fileKeys},
-        {"LICENSE", gpl ? "GPL-3.0-or-later" : "MIT"},
-        {"LICENSE_TEXT", gpl ? info.name +
-                                   " is free software, licensed under the GNU General Public "
-                                   "License version 3 or (at your option) any later version; see "
-                                   "[LICENSE](LICENSE)."
-                             : info.name + " is MIT licensed; see [LICENSE](LICENSE)."},
-        {"FRAMEWORK_VERSION", *version}};
+    auto values = scriptc::catalogFields(program, name + ".cpp");
+    values.insert(
+        {{"ID", info.id},
+         {"VERSION", info.version},
+         {"DESCRIPTION",
+          cmakeText(info.description.empty() ? info.name + ", a DSP script." : info.description)},
+         {"VENDOR", holder},
+         {"URL", cmakeText(info.url)},
+         {"YEAR", year},
+         {"HOLDER", holder},
+         {"COPYRIGHT", "Copyright (c) " + year + " " + holder},
+         {"CODE", code},
+         {"KIND", instrument   ? "instrument"
+                  : noteEffect ? "note-effect"
+                               : "effect"},
+         {"CHANNELS", channels},
+         {"FEATURES", features},
+         {"AUX_OUTPUTS", outputs},
+         {"MANUFACTURER", manufacturerCode(vendor)},
+         {"TAG", script::detail::stateTag(info.id)},
+         {"SMOKE_PARAM", smoke},
+         {"LICENSE", gpl ? "GPL-3.0-or-later" : "MIT"},
+         {"LICENSE_TEXT", gpl ? info.name +
+                                    " is free software, licensed under the GNU General Public "
+                                    "License version 3 or (at your option) any later version; see "
+                                    "[LICENSE](LICENSE)."
+                              : info.name + " is MIT licensed; see [LICENSE](LICENSE)."},
+         {"FRAMEWORK_VERSION", *version}});
 
     std::error_code ec;
     const auto copyTree = [&](const fs::path& from, const fs::path& to) -> Status {
@@ -293,7 +269,7 @@ inline Status writeSource(const fs::path& kit, const fs::path& dest, const std::
         if (rel.extension() == ".in") rel.replace_extension();
         auto text = readTextFile(it->path(), std::size_t(1) << 20);
         if (!text) return std::move(text).error();
-        SUPPLE_TRY(writeFileAtomic(dest / rel, substitute(std::move(*text), values)));
+        SUPPLE_TRY(writeFileAtomic(dest / rel, scriptc::substitute(std::move(*text), values)));
     }
     if (ec) return Error("file.read", "cannot read the export kit: " + ec.message());
     SUPPLE_TRY(writeFileAtomic(dest / "product" / "script" / (name + ".cpp"), source));
