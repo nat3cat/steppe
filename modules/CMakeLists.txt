@@ -124,7 +124,10 @@ supple_target_defaults(rack-stock)
 # As a source export builds a script: no contraction, signed overflow wraps,
 # so the C++ build plays the same bits as the JIT (ADR-0032).
 supple_compile_options(rack-stock PRIVATE -ffp-contract=off -fwrapv)
-set_target_properties(rack-stock PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# Generated wrappers live in per-module namespaces. Group them so the
+# compiler parses the script runtime once per batch of modules.
+set_target_properties(rack-stock PROPERTIES POSITION_INDEPENDENT_CODE ON
+                                           UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 10)
 add_library(supple::rack-stock ALIAS rack-stock)
 
 if(SUPPLE_BUILD_TESTS)
@@ -134,4 +137,5 @@ if(SUPPLE_BUILD_TESTS)
   supple_add_tests(rack-stock SOURCES tests/test_stock.cpp tests/test_jit.cpp ${_stock_tests}
                    DEPS supple::script-compiler supple::rack LABELS rack SPLIT)
   target_include_directories(rack-stock.tests PRIVATE tests)
+  supple_precompile(rack-stock.tests doctest/doctest.h module_harness.h)
 endif()

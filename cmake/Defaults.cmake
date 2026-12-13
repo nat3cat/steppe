@@ -7,6 +7,26 @@ set(SUPPLE_SANITIZE "" CACHE STRING
     "Sanitizer set for first-party targets: '', address, undefined, thread, realtime (comma-separated)")
 option(SUPPLE_WERROR "Treat warnings as errors on first-party targets" OFF)
 
+# The engine is linked into several tools and tests. Let an explicitly
+# selected linker win, and use LLD for native Linux builds when available.
+if(SUPPLE_PLATFORM_LINUX AND NOT CMAKE_CROSSCOMPILING AND NOT DEFINED CMAKE_LINKER_TYPE
+   AND NOT CMAKE_EXE_LINKER_FLAGS MATCHES "fuse-ld" AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.29)
+  find_program(SUPPLE_LLD ld.lld)
+  if(SUPPLE_LLD)
+    set(CMAKE_LINKER_TYPE LLD)
+  endif()
+endif()
+
+# Precompile heavily reused headers privately. A compiler cache already skips
+# parsing on hits and may reject PCH compiles without unsafe cache settings.
+function(supple_precompile target)
+  if(NOT CMAKE_CXX_COMPILER_LAUNCHER)
+    foreach(header IN LISTS ARGN)
+      target_precompile_headers(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:<${header}$<ANGLE-R>>")
+    endforeach()
+  endif()
+endfunction()
+
 if(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
   include(CheckCXXCompilerFlag)
   check_cxx_compiler_flag(-Wno-perf-constraint-implies-noexcept SUPPLE_APPLE_RT_NOEXCEPT_WARNING)

@@ -11,11 +11,8 @@ namespace supple::script::stock_@NAME@ {
 
 namespace supple::rack::stock {
 
-namespace {
-const unsigned char kSource[] = {@HEX@};
-}  // namespace
-
 const StockModule& module_@NAME@() {
+    static constexpr unsigned char kSource[] = {@HEX@};
     using S = script::stock_@NAME@::@STRUCT@;
     using Code = script::detail::NativeModuleCode<S>;
     static const StockModule module{

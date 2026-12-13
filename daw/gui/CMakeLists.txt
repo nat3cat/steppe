@@ -91,6 +91,7 @@ target_include_directories(gui-app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
 target_link_libraries(gui-app PUBLIC supple::gui-persistence supple::gui-service-watcher supple::gui-actions supple::gui-views supple::gui-ui supple::gui-platform
                       supple::engine supple::diagnostics supple::control-protocol supple::core-params supple::product-info SDL3::SDL3)
 supple_target_defaults(gui-app)
+supple_precompile(gui-app supple/engine/app.h supple/ui/root.h)
 
 add_executable(${PRODUCT_SLUG} app/main.cpp)
 if(WIN32)
@@ -159,6 +160,7 @@ if(SUPPLE_BUILD_TESTS)
                       tests/test_midi_editor.cpp tests/test_fx_render.cpp tests/test_ruler.cpp tests/test_launcher.cpp tests/test_tcp_sends.cpp
                       tests/test_mixer.cpp tests/test_racks.cpp tests/test_sync.cpp tests/test_side_panel.cpp)
   supple_add_tests(gui-app SOURCES ${gui_app_sources} DEPS supple::script-compiler LABELS gui SPLIT)
+  supple_precompile(gui-app.tests doctest/doctest.h supple/engine/app.h supple/ui/root.h)
   target_compile_definitions(gui-app.tests PRIVATE SUPPLE_GUI_FONTS_DIR="${PROJECT_SOURCE_DIR}/assets/fonts"
                              SUPPLE_CLAP_DIR="${CMAKE_BINARY_DIR}/plugins/clap"
                              FIXTURE_CLAP_PATH="$<TARGET_FILE:clap-host-fixtures>"
