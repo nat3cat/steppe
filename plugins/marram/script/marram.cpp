@@ -2976,12 +2976,203 @@ struct Marram : Instrument {
 
     // --- parameters by code -------------------------------------------------------------------
 
-    double readOn(const Param& p, int how) const {
+    int oc(int o, int field) const { return 100 + 20 * o + field; }
+    int fc(int f, int field) const { return 200 + 20 * f + field; }
+    int lc(int l, int field) const { return 50 + 10 * l + field; }
+    int choiceOf(int code) const { return roundToInt(readParam(code, 2)); }
+    double valueOf(int code) const { return readParam(code, 1); }
+
+    // Each control resolves to the same parameter when drawn, read and edited.
+    // A code for a tab or another editor-only control has no parameter.
+    const Param& parameter(int code, bool& found) const {
+        found = true;
+        if (code == 1) return mode;
+        if (code == 2) return polyphony;
+        if (code == 3) return glide;
+        if (code == 4) return bendRange;
+        if (code == 5) return tune;
+        if (code == 6) return unison;
+        if (code == 7) return detune;
+        if (code == 8) return spread;
+        if (code == 9) return drift;
+        if (code == 10) return oversampling;
+        if (code == 11) return routing;
+
+        if (code == 20) return ampAttack;
+        if (code == 21) return ampDecay;
+        if (code == 22) return ampSustain;
+        if (code == 23) return ampRelease;
+        if (code == 24) return ampVelocity;
+        if (code == 25) return ampLevel;
+        if (code == 26) return ampPan;
+
+        if (code == 30) return envAttack;
+        if (code == 31) return envDecay;
+        if (code == 32) return envSustain;
+        if (code == 33) return envRelease;
+        if (code == 34) return envPitch;
+        if (code == 35) return envFm;
+
+        if (code == 40) return env3Attack;
+        if (code == 41) return env3Decay;
+        if (code == 42) return env3Sustain;
+        if (code == 43) return env3Release;
+
+        if (code == 50) return l1Shape;
+        if (code == 51) return l1Sync;
+        if (code == 52) return l1Rate;
+        if (code == 53) return l1Division;
+        if (code == 54) return l1Mode;
+        if (code == 55) return l1Phase;
+        if (code == 56) return l1Delay;
+
+        if (code == 60) return l2Shape;
+        if (code == 61) return l2Sync;
+        if (code == 62) return l2Rate;
+        if (code == 63) return l2Division;
+        if (code == 64) return l2Mode;
+        if (code == 65) return l2Phase;
+        if (code == 66) return l2Delay;
+
+        if (code == 70) return l3Shape;
+        if (code == 71) return l3Sync;
+        if (code == 72) return l3Rate;
+        if (code == 73) return l3Division;
+        if (code == 74) return l3Mode;
+        if (code == 75) return l3Phase;
+        if (code == 76) return l3Delay;
+
+        if (code == 80) return m1;
+        if (code == 81) return m2;
+        if (code == 82) return m3;
+        if (code == 83) return m4;
+        if (code == 84) return output;
+
+        if (code == 100) return o1Type;
+        if (code == 101) return o1Level;
+        if (code == 102) return o1Pan;
+        if (code == 103) return o1Coarse;
+        if (code == 104) return o1Fine;
+        if (code == 105) return o1Wave;
+        if (code == 106) return o1Width;
+        if (code == 108) return o1Table;
+        if (code == 109) return o1Position;
+
+        if (code == 110) return o1Ratio;
+        if (code == 111) return o1Feedback;
+        if (code == 112) return o1Color;
+        if (code == 113) return o1Octave;
+        if (code == 114) return o1Fm;
+        if (code == 115) return o1FmFrom;
+        if (code == 116) return o1To;
+        if (code == 117) return o1Retrigger;
+
+        if (code == 120) return o2Type;
+        if (code == 121) return o2Level;
+        if (code == 122) return o2Pan;
+        if (code == 123) return o2Coarse;
+        if (code == 124) return o2Fine;
+        if (code == 125) return o2Wave;
+        if (code == 126) return o2Width;
+        if (code == 127) return o2Sync;
+        if (code == 128) return o2Table;
+        if (code == 129) return o2Position;
+
+        if (code == 130) return o2Ratio;
+        if (code == 131) return o2Feedback;
+        if (code == 132) return o2Color;
+        if (code == 133) return o2Octave;
+        if (code == 134) return o2Fm;
+        if (code == 135) return o2FmFrom;
+        if (code == 136) return o2To;
+        if (code == 137) return o2Retrigger;
+
+        if (code == 140) return o3Type;
+        if (code == 141) return o3Level;
+        if (code == 142) return o3Pan;
+        if (code == 143) return o3Coarse;
+        if (code == 144) return o3Fine;
+        if (code == 145) return o3Wave;
+        if (code == 146) return o3Width;
+        if (code == 147) return o3Sync;
+        if (code == 148) return o3Table;
+        if (code == 149) return o3Position;
+
+        if (code == 150) return o3Ratio;
+        if (code == 151) return o3Feedback;
+        if (code == 152) return o3Color;
+        if (code == 153) return o3Octave;
+        if (code == 154) return o3Fm;
+        if (code == 155) return o3FmFrom;
+        if (code == 156) return o3To;
+        if (code == 157) return o3Retrigger;
+
+        if (code == 160) return o4Type;
+        if (code == 161) return o4Level;
+        if (code == 162) return o4Pan;
+        if (code == 163) return o4Coarse;
+        if (code == 164) return o4Fine;
+        if (code == 165) return o4Wave;
+        if (code == 166) return o4Width;
+        if (code == 167) return o4Sync;
+        if (code == 168) return o4Table;
+        if (code == 169) return o4Position;
+
+        if (code == 170) return o4Ratio;
+        if (code == 171) return o4Feedback;
+        if (code == 172) return o4Color;
+        if (code == 173) return o4Octave;
+        if (code == 174) return o4Fm;
+        if (code == 175) return o4FmFrom;
+        if (code == 176) return o4To;
+        if (code == 177) return o4Retrigger;
+
+        if (code == 200) return f1Type;
+        if (code == 201) return f1Cutoff;
+        if (code == 202) return f1Resonance;
+        if (code == 203) return f1Slope;
+        if (code == 204) return f1Mode;
+        if (code == 205) return f1Feedback;
+        if (code == 206) return f1Damping;
+        if (code == 207) return f1Vowel;
+        if (code == 208) return f1Shift;
+        if (code == 209) return f1Keytrack;
+
+        if (code == 210) return f1Env;
+        if (code == 211) return f1Velocity;
+        if (code == 212) return f1Drive;
+
+        if (code == 220) return f2Type;
+        if (code == 221) return f2Cutoff;
+        if (code == 222) return f2Resonance;
+        if (code == 223) return f2Slope;
+        if (code == 224) return f2Mode;
+        if (code == 225) return f2Feedback;
+        if (code == 226) return f2Damping;
+        if (code == 227) return f2Vowel;
+        if (code == 228) return f2Shift;
+        if (code == 229) return f2Keytrack;
+
+        if (code == 230) return f2Env;
+        if (code == 231) return f2Velocity;
+        if (code == 232) return f2Drive;
+        found = false;
+        return mode;
+    }
+
+    double readParam(int code, int how) const {
+        bool found = false;
+        const auto& p = parameter(code, found);
+        if (!found) return 0.0;
         if (how == 0) return p.normalized();
         if (how == 1) return p.value();
         return p.index();
     }
-    void editOn(const Param& p, int how, double v) {
+
+    void editParam(int code, int how, double v) {
+        bool found = false;
+        const auto& p = parameter(code, found);
+        if (!found) return;
         if (how == 0)
             p.edit(v);
         else if (how == 1)
@@ -2990,1245 +3181,10 @@ struct Marram : Instrument {
             p.reset();
     }
 
-    int oc(int o, int field) const { return 100 + 20 * o + field; }
-    int fc(int f, int field) const { return 200 + 20 * f + field; }
-    int lc(int l, int field) const { return 50 + 10 * l + field; }
-    int choiceOf(int code) const { return roundToInt(readParam(code, 2)); }
-    double valueOf(int code) const { return readParam(code, 1); }
-
-    // Parameter `code`'s position on its dial (how 0), value in its unit
-    // (1), or choice (2).
-    double readParam(int code, int how) const {
-        switch (code) {
-            case 1:
-                return readOn(mode, how);
-            case 2:
-                return readOn(polyphony, how);
-            case 3:
-                return readOn(glide, how);
-            case 4:
-                return readOn(bendRange, how);
-            case 5:
-                return readOn(tune, how);
-            case 6:
-                return readOn(unison, how);
-            case 7:
-                return readOn(detune, how);
-            case 8:
-                return readOn(spread, how);
-            case 9:
-                return readOn(drift, how);
-            case 10:
-                return readOn(oversampling, how);
-            case 11:
-                return readOn(routing, how);
-            case 20:
-                return readOn(ampAttack, how);
-            case 21:
-                return readOn(ampDecay, how);
-            case 22:
-                return readOn(ampSustain, how);
-            case 23:
-                return readOn(ampRelease, how);
-            case 24:
-                return readOn(ampVelocity, how);
-            case 25:
-                return readOn(ampLevel, how);
-            case 26:
-                return readOn(ampPan, how);
-            case 30:
-                return readOn(envAttack, how);
-            case 31:
-                return readOn(envDecay, how);
-            case 32:
-                return readOn(envSustain, how);
-            case 33:
-                return readOn(envRelease, how);
-            case 34:
-                return readOn(envPitch, how);
-            case 35:
-                return readOn(envFm, how);
-            case 40:
-                return readOn(env3Attack, how);
-            case 41:
-                return readOn(env3Decay, how);
-            case 42:
-                return readOn(env3Sustain, how);
-            case 43:
-                return readOn(env3Release, how);
-            case 50:
-                return readOn(l1Shape, how);
-            case 51:
-                return readOn(l1Sync, how);
-            case 52:
-                return readOn(l1Rate, how);
-            case 53:
-                return readOn(l1Division, how);
-            case 54:
-                return readOn(l1Mode, how);
-            case 55:
-                return readOn(l1Phase, how);
-            case 56:
-                return readOn(l1Delay, how);
-            case 60:
-                return readOn(l2Shape, how);
-            case 61:
-                return readOn(l2Sync, how);
-            case 62:
-                return readOn(l2Rate, how);
-            case 63:
-                return readOn(l2Division, how);
-            case 64:
-                return readOn(l2Mode, how);
-            case 65:
-                return readOn(l2Phase, how);
-            case 66:
-                return readOn(l2Delay, how);
-            case 70:
-                return readOn(l3Shape, how);
-            case 71:
-                return readOn(l3Sync, how);
-            case 72:
-                return readOn(l3Rate, how);
-            case 73:
-                return readOn(l3Division, how);
-            case 74:
-                return readOn(l3Mode, how);
-            case 75:
-                return readOn(l3Phase, how);
-            case 76:
-                return readOn(l3Delay, how);
-            case 80:
-                return readOn(m1, how);
-            case 81:
-                return readOn(m2, how);
-            case 82:
-                return readOn(m3, how);
-            case 83:
-                return readOn(m4, how);
-            case 84:
-                return readOn(output, how);
-            case 100:
-                return readOn(o1Type, how);
-            case 101:
-                return readOn(o1Level, how);
-            case 102:
-                return readOn(o1Pan, how);
-            case 103:
-                return readOn(o1Coarse, how);
-            case 104:
-                return readOn(o1Fine, how);
-            case 105:
-                return readOn(o1Wave, how);
-            case 106:
-                return readOn(o1Width, how);
-            case 108:
-                return readOn(o1Table, how);
-            case 109:
-                return readOn(o1Position, how);
-            case 110:
-                return readOn(o1Ratio, how);
-            case 111:
-                return readOn(o1Feedback, how);
-            case 112:
-                return readOn(o1Color, how);
-            case 113:
-                return readOn(o1Octave, how);
-            case 114:
-                return readOn(o1Fm, how);
-            case 115:
-                return readOn(o1FmFrom, how);
-            case 116:
-                return readOn(o1To, how);
-            case 117:
-                return readOn(o1Retrigger, how);
-            case 120:
-                return readOn(o2Type, how);
-            case 121:
-                return readOn(o2Level, how);
-            case 122:
-                return readOn(o2Pan, how);
-            case 123:
-                return readOn(o2Coarse, how);
-            case 124:
-                return readOn(o2Fine, how);
-            case 125:
-                return readOn(o2Wave, how);
-            case 126:
-                return readOn(o2Width, how);
-            case 127:
-                return readOn(o2Sync, how);
-            case 128:
-                return readOn(o2Table, how);
-            case 129:
-                return readOn(o2Position, how);
-            case 130:
-                return readOn(o2Ratio, how);
-            case 131:
-                return readOn(o2Feedback, how);
-            case 132:
-                return readOn(o2Color, how);
-            case 133:
-                return readOn(o2Octave, how);
-            case 134:
-                return readOn(o2Fm, how);
-            case 135:
-                return readOn(o2FmFrom, how);
-            case 136:
-                return readOn(o2To, how);
-            case 137:
-                return readOn(o2Retrigger, how);
-            case 140:
-                return readOn(o3Type, how);
-            case 141:
-                return readOn(o3Level, how);
-            case 142:
-                return readOn(o3Pan, how);
-            case 143:
-                return readOn(o3Coarse, how);
-            case 144:
-                return readOn(o3Fine, how);
-            case 145:
-                return readOn(o3Wave, how);
-            case 146:
-                return readOn(o3Width, how);
-            case 147:
-                return readOn(o3Sync, how);
-            case 148:
-                return readOn(o3Table, how);
-            case 149:
-                return readOn(o3Position, how);
-            case 150:
-                return readOn(o3Ratio, how);
-            case 151:
-                return readOn(o3Feedback, how);
-            case 152:
-                return readOn(o3Color, how);
-            case 153:
-                return readOn(o3Octave, how);
-            case 154:
-                return readOn(o3Fm, how);
-            case 155:
-                return readOn(o3FmFrom, how);
-            case 156:
-                return readOn(o3To, how);
-            case 157:
-                return readOn(o3Retrigger, how);
-            case 160:
-                return readOn(o4Type, how);
-            case 161:
-                return readOn(o4Level, how);
-            case 162:
-                return readOn(o4Pan, how);
-            case 163:
-                return readOn(o4Coarse, how);
-            case 164:
-                return readOn(o4Fine, how);
-            case 165:
-                return readOn(o4Wave, how);
-            case 166:
-                return readOn(o4Width, how);
-            case 167:
-                return readOn(o4Sync, how);
-            case 168:
-                return readOn(o4Table, how);
-            case 169:
-                return readOn(o4Position, how);
-            case 170:
-                return readOn(o4Ratio, how);
-            case 171:
-                return readOn(o4Feedback, how);
-            case 172:
-                return readOn(o4Color, how);
-            case 173:
-                return readOn(o4Octave, how);
-            case 174:
-                return readOn(o4Fm, how);
-            case 175:
-                return readOn(o4FmFrom, how);
-            case 176:
-                return readOn(o4To, how);
-            case 177:
-                return readOn(o4Retrigger, how);
-            case 200:
-                return readOn(f1Type, how);
-            case 201:
-                return readOn(f1Cutoff, how);
-            case 202:
-                return readOn(f1Resonance, how);
-            case 203:
-                return readOn(f1Slope, how);
-            case 204:
-                return readOn(f1Mode, how);
-            case 205:
-                return readOn(f1Feedback, how);
-            case 206:
-                return readOn(f1Damping, how);
-            case 207:
-                return readOn(f1Vowel, how);
-            case 208:
-                return readOn(f1Shift, how);
-            case 209:
-                return readOn(f1Keytrack, how);
-            case 210:
-                return readOn(f1Env, how);
-            case 211:
-                return readOn(f1Velocity, how);
-            case 212:
-                return readOn(f1Drive, how);
-            case 220:
-                return readOn(f2Type, how);
-            case 221:
-                return readOn(f2Cutoff, how);
-            case 222:
-                return readOn(f2Resonance, how);
-            case 223:
-                return readOn(f2Slope, how);
-            case 224:
-                return readOn(f2Mode, how);
-            case 225:
-                return readOn(f2Feedback, how);
-            case 226:
-                return readOn(f2Damping, how);
-            case 227:
-                return readOn(f2Vowel, how);
-            case 228:
-                return readOn(f2Shift, how);
-            case 229:
-                return readOn(f2Keytrack, how);
-            case 230:
-                return readOn(f2Env, how);
-            case 231:
-                return readOn(f2Velocity, how);
-            case 232:
-                return readOn(f2Drive, how);
-            default:
-                return 0.0;
-        }
-    }
-
-    // Parameter `code` set as a user would: to a value in its unit (how 0),
-    // a position on its dial (1), or its default (2).
-    void editParam(int code, int how, double v) {
-        switch (code) {
-            case 1:
-                editOn(mode, how, v);
-                return;
-            case 2:
-                editOn(polyphony, how, v);
-                return;
-            case 3:
-                editOn(glide, how, v);
-                return;
-            case 4:
-                editOn(bendRange, how, v);
-                return;
-            case 5:
-                editOn(tune, how, v);
-                return;
-            case 6:
-                editOn(unison, how, v);
-                return;
-            case 7:
-                editOn(detune, how, v);
-                return;
-            case 8:
-                editOn(spread, how, v);
-                return;
-            case 9:
-                editOn(drift, how, v);
-                return;
-            case 10:
-                editOn(oversampling, how, v);
-                return;
-            case 11:
-                editOn(routing, how, v);
-                return;
-            case 20:
-                editOn(ampAttack, how, v);
-                return;
-            case 21:
-                editOn(ampDecay, how, v);
-                return;
-            case 22:
-                editOn(ampSustain, how, v);
-                return;
-            case 23:
-                editOn(ampRelease, how, v);
-                return;
-            case 24:
-                editOn(ampVelocity, how, v);
-                return;
-            case 25:
-                editOn(ampLevel, how, v);
-                return;
-            case 26:
-                editOn(ampPan, how, v);
-                return;
-            case 30:
-                editOn(envAttack, how, v);
-                return;
-            case 31:
-                editOn(envDecay, how, v);
-                return;
-            case 32:
-                editOn(envSustain, how, v);
-                return;
-            case 33:
-                editOn(envRelease, how, v);
-                return;
-            case 34:
-                editOn(envPitch, how, v);
-                return;
-            case 35:
-                editOn(envFm, how, v);
-                return;
-            case 40:
-                editOn(env3Attack, how, v);
-                return;
-            case 41:
-                editOn(env3Decay, how, v);
-                return;
-            case 42:
-                editOn(env3Sustain, how, v);
-                return;
-            case 43:
-                editOn(env3Release, how, v);
-                return;
-            case 50:
-                editOn(l1Shape, how, v);
-                return;
-            case 51:
-                editOn(l1Sync, how, v);
-                return;
-            case 52:
-                editOn(l1Rate, how, v);
-                return;
-            case 53:
-                editOn(l1Division, how, v);
-                return;
-            case 54:
-                editOn(l1Mode, how, v);
-                return;
-            case 55:
-                editOn(l1Phase, how, v);
-                return;
-            case 56:
-                editOn(l1Delay, how, v);
-                return;
-            case 60:
-                editOn(l2Shape, how, v);
-                return;
-            case 61:
-                editOn(l2Sync, how, v);
-                return;
-            case 62:
-                editOn(l2Rate, how, v);
-                return;
-            case 63:
-                editOn(l2Division, how, v);
-                return;
-            case 64:
-                editOn(l2Mode, how, v);
-                return;
-            case 65:
-                editOn(l2Phase, how, v);
-                return;
-            case 66:
-                editOn(l2Delay, how, v);
-                return;
-            case 70:
-                editOn(l3Shape, how, v);
-                return;
-            case 71:
-                editOn(l3Sync, how, v);
-                return;
-            case 72:
-                editOn(l3Rate, how, v);
-                return;
-            case 73:
-                editOn(l3Division, how, v);
-                return;
-            case 74:
-                editOn(l3Mode, how, v);
-                return;
-            case 75:
-                editOn(l3Phase, how, v);
-                return;
-            case 76:
-                editOn(l3Delay, how, v);
-                return;
-            case 80:
-                editOn(m1, how, v);
-                return;
-            case 81:
-                editOn(m2, how, v);
-                return;
-            case 82:
-                editOn(m3, how, v);
-                return;
-            case 83:
-                editOn(m4, how, v);
-                return;
-            case 84:
-                editOn(output, how, v);
-                return;
-            case 100:
-                editOn(o1Type, how, v);
-                return;
-            case 101:
-                editOn(o1Level, how, v);
-                return;
-            case 102:
-                editOn(o1Pan, how, v);
-                return;
-            case 103:
-                editOn(o1Coarse, how, v);
-                return;
-            case 104:
-                editOn(o1Fine, how, v);
-                return;
-            case 105:
-                editOn(o1Wave, how, v);
-                return;
-            case 106:
-                editOn(o1Width, how, v);
-                return;
-            case 108:
-                editOn(o1Table, how, v);
-                return;
-            case 109:
-                editOn(o1Position, how, v);
-                return;
-            case 110:
-                editOn(o1Ratio, how, v);
-                return;
-            case 111:
-                editOn(o1Feedback, how, v);
-                return;
-            case 112:
-                editOn(o1Color, how, v);
-                return;
-            case 113:
-                editOn(o1Octave, how, v);
-                return;
-            case 114:
-                editOn(o1Fm, how, v);
-                return;
-            case 115:
-                editOn(o1FmFrom, how, v);
-                return;
-            case 116:
-                editOn(o1To, how, v);
-                return;
-            case 117:
-                editOn(o1Retrigger, how, v);
-                return;
-            case 120:
-                editOn(o2Type, how, v);
-                return;
-            case 121:
-                editOn(o2Level, how, v);
-                return;
-            case 122:
-                editOn(o2Pan, how, v);
-                return;
-            case 123:
-                editOn(o2Coarse, how, v);
-                return;
-            case 124:
-                editOn(o2Fine, how, v);
-                return;
-            case 125:
-                editOn(o2Wave, how, v);
-                return;
-            case 126:
-                editOn(o2Width, how, v);
-                return;
-            case 127:
-                editOn(o2Sync, how, v);
-                return;
-            case 128:
-                editOn(o2Table, how, v);
-                return;
-            case 129:
-                editOn(o2Position, how, v);
-                return;
-            case 130:
-                editOn(o2Ratio, how, v);
-                return;
-            case 131:
-                editOn(o2Feedback, how, v);
-                return;
-            case 132:
-                editOn(o2Color, how, v);
-                return;
-            case 133:
-                editOn(o2Octave, how, v);
-                return;
-            case 134:
-                editOn(o2Fm, how, v);
-                return;
-            case 135:
-                editOn(o2FmFrom, how, v);
-                return;
-            case 136:
-                editOn(o2To, how, v);
-                return;
-            case 137:
-                editOn(o2Retrigger, how, v);
-                return;
-            case 140:
-                editOn(o3Type, how, v);
-                return;
-            case 141:
-                editOn(o3Level, how, v);
-                return;
-            case 142:
-                editOn(o3Pan, how, v);
-                return;
-            case 143:
-                editOn(o3Coarse, how, v);
-                return;
-            case 144:
-                editOn(o3Fine, how, v);
-                return;
-            case 145:
-                editOn(o3Wave, how, v);
-                return;
-            case 146:
-                editOn(o3Width, how, v);
-                return;
-            case 147:
-                editOn(o3Sync, how, v);
-                return;
-            case 148:
-                editOn(o3Table, how, v);
-                return;
-            case 149:
-                editOn(o3Position, how, v);
-                return;
-            case 150:
-                editOn(o3Ratio, how, v);
-                return;
-            case 151:
-                editOn(o3Feedback, how, v);
-                return;
-            case 152:
-                editOn(o3Color, how, v);
-                return;
-            case 153:
-                editOn(o3Octave, how, v);
-                return;
-            case 154:
-                editOn(o3Fm, how, v);
-                return;
-            case 155:
-                editOn(o3FmFrom, how, v);
-                return;
-            case 156:
-                editOn(o3To, how, v);
-                return;
-            case 157:
-                editOn(o3Retrigger, how, v);
-                return;
-            case 160:
-                editOn(o4Type, how, v);
-                return;
-            case 161:
-                editOn(o4Level, how, v);
-                return;
-            case 162:
-                editOn(o4Pan, how, v);
-                return;
-            case 163:
-                editOn(o4Coarse, how, v);
-                return;
-            case 164:
-                editOn(o4Fine, how, v);
-                return;
-            case 165:
-                editOn(o4Wave, how, v);
-                return;
-            case 166:
-                editOn(o4Width, how, v);
-                return;
-            case 167:
-                editOn(o4Sync, how, v);
-                return;
-            case 168:
-                editOn(o4Table, how, v);
-                return;
-            case 169:
-                editOn(o4Position, how, v);
-                return;
-            case 170:
-                editOn(o4Ratio, how, v);
-                return;
-            case 171:
-                editOn(o4Feedback, how, v);
-                return;
-            case 172:
-                editOn(o4Color, how, v);
-                return;
-            case 173:
-                editOn(o4Octave, how, v);
-                return;
-            case 174:
-                editOn(o4Fm, how, v);
-                return;
-            case 175:
-                editOn(o4FmFrom, how, v);
-                return;
-            case 176:
-                editOn(o4To, how, v);
-                return;
-            case 177:
-                editOn(o4Retrigger, how, v);
-                return;
-            case 200:
-                editOn(f1Type, how, v);
-                return;
-            case 201:
-                editOn(f1Cutoff, how, v);
-                return;
-            case 202:
-                editOn(f1Resonance, how, v);
-                return;
-            case 203:
-                editOn(f1Slope, how, v);
-                return;
-            case 204:
-                editOn(f1Mode, how, v);
-                return;
-            case 205:
-                editOn(f1Feedback, how, v);
-                return;
-            case 206:
-                editOn(f1Damping, how, v);
-                return;
-            case 207:
-                editOn(f1Vowel, how, v);
-                return;
-            case 208:
-                editOn(f1Shift, how, v);
-                return;
-            case 209:
-                editOn(f1Keytrack, how, v);
-                return;
-            case 210:
-                editOn(f1Env, how, v);
-                return;
-            case 211:
-                editOn(f1Velocity, how, v);
-                return;
-            case 212:
-                editOn(f1Drive, how, v);
-                return;
-            case 220:
-                editOn(f2Type, how, v);
-                return;
-            case 221:
-                editOn(f2Cutoff, how, v);
-                return;
-            case 222:
-                editOn(f2Resonance, how, v);
-                return;
-            case 223:
-                editOn(f2Slope, how, v);
-                return;
-            case 224:
-                editOn(f2Mode, how, v);
-                return;
-            case 225:
-                editOn(f2Feedback, how, v);
-                return;
-            case 226:
-                editOn(f2Damping, how, v);
-                return;
-            case 227:
-                editOn(f2Vowel, how, v);
-                return;
-            case 228:
-                editOn(f2Shift, how, v);
-                return;
-            case 229:
-                editOn(f2Keytrack, how, v);
-                return;
-            case 230:
-                editOn(f2Env, how, v);
-                return;
-            case 231:
-                editOn(f2Velocity, how, v);
-                return;
-            case 232:
-                editOn(f2Drive, how, v);
-                return;
-            default:
-                return;
-        }
-    }
-
-    // Parameter `code`'s value as hosts show it.
     void fillParam(Canvas& g, int code, double x, double y) const {
-        switch (code) {
-            case 1:
-                g.fillText(mode.text(), x, y);
-                return;
-            case 2:
-                g.fillText(polyphony.text(), x, y);
-                return;
-            case 3:
-                g.fillText(glide.text(), x, y);
-                return;
-            case 4:
-                g.fillText(bendRange.text(), x, y);
-                return;
-            case 5:
-                g.fillText(tune.text(), x, y);
-                return;
-            case 6:
-                g.fillText(unison.text(), x, y);
-                return;
-            case 7:
-                g.fillText(detune.text(), x, y);
-                return;
-            case 8:
-                g.fillText(spread.text(), x, y);
-                return;
-            case 9:
-                g.fillText(drift.text(), x, y);
-                return;
-            case 10:
-                g.fillText(oversampling.text(), x, y);
-                return;
-            case 11:
-                g.fillText(routing.text(), x, y);
-                return;
-            case 20:
-                g.fillText(ampAttack.text(), x, y);
-                return;
-            case 21:
-                g.fillText(ampDecay.text(), x, y);
-                return;
-            case 22:
-                g.fillText(ampSustain.text(), x, y);
-                return;
-            case 23:
-                g.fillText(ampRelease.text(), x, y);
-                return;
-            case 24:
-                g.fillText(ampVelocity.text(), x, y);
-                return;
-            case 25:
-                g.fillText(ampLevel.text(), x, y);
-                return;
-            case 26:
-                g.fillText(ampPan.text(), x, y);
-                return;
-            case 30:
-                g.fillText(envAttack.text(), x, y);
-                return;
-            case 31:
-                g.fillText(envDecay.text(), x, y);
-                return;
-            case 32:
-                g.fillText(envSustain.text(), x, y);
-                return;
-            case 33:
-                g.fillText(envRelease.text(), x, y);
-                return;
-            case 34:
-                g.fillText(envPitch.text(), x, y);
-                return;
-            case 35:
-                g.fillText(envFm.text(), x, y);
-                return;
-            case 40:
-                g.fillText(env3Attack.text(), x, y);
-                return;
-            case 41:
-                g.fillText(env3Decay.text(), x, y);
-                return;
-            case 42:
-                g.fillText(env3Sustain.text(), x, y);
-                return;
-            case 43:
-                g.fillText(env3Release.text(), x, y);
-                return;
-            case 50:
-                g.fillText(l1Shape.text(), x, y);
-                return;
-            case 51:
-                g.fillText(l1Sync.text(), x, y);
-                return;
-            case 52:
-                g.fillText(l1Rate.text(), x, y);
-                return;
-            case 53:
-                g.fillText(l1Division.text(), x, y);
-                return;
-            case 54:
-                g.fillText(l1Mode.text(), x, y);
-                return;
-            case 55:
-                g.fillText(l1Phase.text(), x, y);
-                return;
-            case 56:
-                g.fillText(l1Delay.text(), x, y);
-                return;
-            case 60:
-                g.fillText(l2Shape.text(), x, y);
-                return;
-            case 61:
-                g.fillText(l2Sync.text(), x, y);
-                return;
-            case 62:
-                g.fillText(l2Rate.text(), x, y);
-                return;
-            case 63:
-                g.fillText(l2Division.text(), x, y);
-                return;
-            case 64:
-                g.fillText(l2Mode.text(), x, y);
-                return;
-            case 65:
-                g.fillText(l2Phase.text(), x, y);
-                return;
-            case 66:
-                g.fillText(l2Delay.text(), x, y);
-                return;
-            case 70:
-                g.fillText(l3Shape.text(), x, y);
-                return;
-            case 71:
-                g.fillText(l3Sync.text(), x, y);
-                return;
-            case 72:
-                g.fillText(l3Rate.text(), x, y);
-                return;
-            case 73:
-                g.fillText(l3Division.text(), x, y);
-                return;
-            case 74:
-                g.fillText(l3Mode.text(), x, y);
-                return;
-            case 75:
-                g.fillText(l3Phase.text(), x, y);
-                return;
-            case 76:
-                g.fillText(l3Delay.text(), x, y);
-                return;
-            case 80:
-                g.fillText(m1.text(), x, y);
-                return;
-            case 81:
-                g.fillText(m2.text(), x, y);
-                return;
-            case 82:
-                g.fillText(m3.text(), x, y);
-                return;
-            case 83:
-                g.fillText(m4.text(), x, y);
-                return;
-            case 84:
-                g.fillText(output.text(), x, y);
-                return;
-            case 100:
-                g.fillText(o1Type.text(), x, y);
-                return;
-            case 101:
-                g.fillText(o1Level.text(), x, y);
-                return;
-            case 102:
-                g.fillText(o1Pan.text(), x, y);
-                return;
-            case 103:
-                g.fillText(o1Coarse.text(), x, y);
-                return;
-            case 104:
-                g.fillText(o1Fine.text(), x, y);
-                return;
-            case 105:
-                g.fillText(o1Wave.text(), x, y);
-                return;
-            case 106:
-                g.fillText(o1Width.text(), x, y);
-                return;
-            case 108:
-                g.fillText(o1Table.text(), x, y);
-                return;
-            case 109:
-                g.fillText(o1Position.text(), x, y);
-                return;
-            case 110:
-                g.fillText(o1Ratio.text(), x, y);
-                return;
-            case 111:
-                g.fillText(o1Feedback.text(), x, y);
-                return;
-            case 112:
-                g.fillText(o1Color.text(), x, y);
-                return;
-            case 113:
-                g.fillText(o1Octave.text(), x, y);
-                return;
-            case 114:
-                g.fillText(o1Fm.text(), x, y);
-                return;
-            case 115:
-                g.fillText(o1FmFrom.text(), x, y);
-                return;
-            case 116:
-                g.fillText(o1To.text(), x, y);
-                return;
-            case 117:
-                g.fillText(o1Retrigger.text(), x, y);
-                return;
-            case 120:
-                g.fillText(o2Type.text(), x, y);
-                return;
-            case 121:
-                g.fillText(o2Level.text(), x, y);
-                return;
-            case 122:
-                g.fillText(o2Pan.text(), x, y);
-                return;
-            case 123:
-                g.fillText(o2Coarse.text(), x, y);
-                return;
-            case 124:
-                g.fillText(o2Fine.text(), x, y);
-                return;
-            case 125:
-                g.fillText(o2Wave.text(), x, y);
-                return;
-            case 126:
-                g.fillText(o2Width.text(), x, y);
-                return;
-            case 127:
-                g.fillText(o2Sync.text(), x, y);
-                return;
-            case 128:
-                g.fillText(o2Table.text(), x, y);
-                return;
-            case 129:
-                g.fillText(o2Position.text(), x, y);
-                return;
-            case 130:
-                g.fillText(o2Ratio.text(), x, y);
-                return;
-            case 131:
-                g.fillText(o2Feedback.text(), x, y);
-                return;
-            case 132:
-                g.fillText(o2Color.text(), x, y);
-                return;
-            case 133:
-                g.fillText(o2Octave.text(), x, y);
-                return;
-            case 134:
-                g.fillText(o2Fm.text(), x, y);
-                return;
-            case 135:
-                g.fillText(o2FmFrom.text(), x, y);
-                return;
-            case 136:
-                g.fillText(o2To.text(), x, y);
-                return;
-            case 137:
-                g.fillText(o2Retrigger.text(), x, y);
-                return;
-            case 140:
-                g.fillText(o3Type.text(), x, y);
-                return;
-            case 141:
-                g.fillText(o3Level.text(), x, y);
-                return;
-            case 142:
-                g.fillText(o3Pan.text(), x, y);
-                return;
-            case 143:
-                g.fillText(o3Coarse.text(), x, y);
-                return;
-            case 144:
-                g.fillText(o3Fine.text(), x, y);
-                return;
-            case 145:
-                g.fillText(o3Wave.text(), x, y);
-                return;
-            case 146:
-                g.fillText(o3Width.text(), x, y);
-                return;
-            case 147:
-                g.fillText(o3Sync.text(), x, y);
-                return;
-            case 148:
-                g.fillText(o3Table.text(), x, y);
-                return;
-            case 149:
-                g.fillText(o3Position.text(), x, y);
-                return;
-            case 150:
-                g.fillText(o3Ratio.text(), x, y);
-                return;
-            case 151:
-                g.fillText(o3Feedback.text(), x, y);
-                return;
-            case 152:
-                g.fillText(o3Color.text(), x, y);
-                return;
-            case 153:
-                g.fillText(o3Octave.text(), x, y);
-                return;
-            case 154:
-                g.fillText(o3Fm.text(), x, y);
-                return;
-            case 155:
-                g.fillText(o3FmFrom.text(), x, y);
-                return;
-            case 156:
-                g.fillText(o3To.text(), x, y);
-                return;
-            case 157:
-                g.fillText(o3Retrigger.text(), x, y);
-                return;
-            case 160:
-                g.fillText(o4Type.text(), x, y);
-                return;
-            case 161:
-                g.fillText(o4Level.text(), x, y);
-                return;
-            case 162:
-                g.fillText(o4Pan.text(), x, y);
-                return;
-            case 163:
-                g.fillText(o4Coarse.text(), x, y);
-                return;
-            case 164:
-                g.fillText(o4Fine.text(), x, y);
-                return;
-            case 165:
-                g.fillText(o4Wave.text(), x, y);
-                return;
-            case 166:
-                g.fillText(o4Width.text(), x, y);
-                return;
-            case 167:
-                g.fillText(o4Sync.text(), x, y);
-                return;
-            case 168:
-                g.fillText(o4Table.text(), x, y);
-                return;
-            case 169:
-                g.fillText(o4Position.text(), x, y);
-                return;
-            case 170:
-                g.fillText(o4Ratio.text(), x, y);
-                return;
-            case 171:
-                g.fillText(o4Feedback.text(), x, y);
-                return;
-            case 172:
-                g.fillText(o4Color.text(), x, y);
-                return;
-            case 173:
-                g.fillText(o4Octave.text(), x, y);
-                return;
-            case 174:
-                g.fillText(o4Fm.text(), x, y);
-                return;
-            case 175:
-                g.fillText(o4FmFrom.text(), x, y);
-                return;
-            case 176:
-                g.fillText(o4To.text(), x, y);
-                return;
-            case 177:
-                g.fillText(o4Retrigger.text(), x, y);
-                return;
-            case 200:
-                g.fillText(f1Type.text(), x, y);
-                return;
-            case 201:
-                g.fillText(f1Cutoff.text(), x, y);
-                return;
-            case 202:
-                g.fillText(f1Resonance.text(), x, y);
-                return;
-            case 203:
-                g.fillText(f1Slope.text(), x, y);
-                return;
-            case 204:
-                g.fillText(f1Mode.text(), x, y);
-                return;
-            case 205:
-                g.fillText(f1Feedback.text(), x, y);
-                return;
-            case 206:
-                g.fillText(f1Damping.text(), x, y);
-                return;
-            case 207:
-                g.fillText(f1Vowel.text(), x, y);
-                return;
-            case 208:
-                g.fillText(f1Shift.text(), x, y);
-                return;
-            case 209:
-                g.fillText(f1Keytrack.text(), x, y);
-                return;
-            case 210:
-                g.fillText(f1Env.text(), x, y);
-                return;
-            case 211:
-                g.fillText(f1Velocity.text(), x, y);
-                return;
-            case 212:
-                g.fillText(f1Drive.text(), x, y);
-                return;
-            case 220:
-                g.fillText(f2Type.text(), x, y);
-                return;
-            case 221:
-                g.fillText(f2Cutoff.text(), x, y);
-                return;
-            case 222:
-                g.fillText(f2Resonance.text(), x, y);
-                return;
-            case 223:
-                g.fillText(f2Slope.text(), x, y);
-                return;
-            case 224:
-                g.fillText(f2Mode.text(), x, y);
-                return;
-            case 225:
-                g.fillText(f2Feedback.text(), x, y);
-                return;
-            case 226:
-                g.fillText(f2Damping.text(), x, y);
-                return;
-            case 227:
-                g.fillText(f2Vowel.text(), x, y);
-                return;
-            case 228:
-                g.fillText(f2Shift.text(), x, y);
-                return;
-            case 229:
-                g.fillText(f2Keytrack.text(), x, y);
-                return;
-            case 230:
-                g.fillText(f2Env.text(), x, y);
-                return;
-            case 231:
-                g.fillText(f2Velocity.text(), x, y);
-                return;
-            case 232:
-                g.fillText(f2Drive.text(), x, y);
-                return;
-            default:
-                g.fillText("", x, y);
-                return;
-        }
+        bool found = false;
+        const auto& p = parameter(code, found);
+        g.fillText(found ? p.text() : "", x, y);
     }
 
     // --- layout -------------------------------------------------------------------------------

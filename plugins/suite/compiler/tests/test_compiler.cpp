@@ -440,6 +440,49 @@ TEST_CASE("a gain script compiles and applies its gain") {
     }
 }
 
+TEST_CASE("a read-only selector returns a parameter belonging to this instance") {
+    auto source = [](const std::string& selector) {
+        return R"(#include <supple/script.h>
+struct T : Effect {
+    static constexpr Info info = {.name = "T", .id = "com.example.t"};
+    Param a = decibels("A", -24, 24, 0);
+    Param b = decibels("B", -24, 24, 0);
+    double read(const Param& p) const { return p.value(); }
+    )" + selector +
+               R"(
+    void process(Block& io) {
+        for (int i = 0; i < io.frames; ++i) {
+            const auto& selected = pick(i);
+            io[0][i] = read(selected) + pick(i).value();
+        }
+    }
+};
+)";
+    };
+    for (bool interpret : {false, true}) {
+        CAPTURE(interpret);
+        auto code =
+            compileOk(source("const Param& pick(int i) const { if (i == 0) return a; return b; }"),
+                      {.interpret = interpret});
+        JitRunner run(code.program);
+        run.prepare();
+        run.set(0, -3);
+        run.set(1, 4);
+        run.update();
+        Audio audio(2, 4);
+        run.process(audio, 4);
+        CHECK(audio.data[0][0] == -6);
+        CHECK(audio.data[0][1] == 8);
+    }
+    for (const char* invalid :
+         {"Param& pick(int i) { return a; }", "const Param& pick(int i) const { return i; }",
+          "const Param& pick(int i) const { const auto& p = a; return p; }",
+          "const Param& pick(const Param& p) const { return p; }"})
+        CHECK(firstError(source(invalid)) == "script.function.result_reference");
+    CHECK(firstError(source("const Param& pick(int i) const { if (i == 0) return a; }")) ==
+          "script.return.missing_path");
+}
+
 TEST_CASE("a local or a result may start from braces") {
     for (bool interpret : {false, true}) {
         CAPTURE(interpret);

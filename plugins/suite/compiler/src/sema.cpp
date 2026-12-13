@@ -892,10 +892,14 @@ void Sema::signature(FunctionDecl* f) {
                         "(Canvas& g, double x, double y) that calls g.fillText()"
                   : "fill a struct passed by reference instead: void " + f->name + "(" + r->name +
                         "& out)");
-    if (f->result->isRef)
+    // A parameter lives as long as the plugin. A selector can share it with
+    // the caller without copying it or exposing a reference into a stack frame.
+    if (f->result->isRef &&
+        !(f->owner && !f->isStatic && f->owner->base != PluginKind::None && f->result->isConst &&
+          r && r->kind == TypeKind::Object && r->builtin == b_.param()))
         error(f->result->loc, "script.function.result_reference",
-              "functions cannot return references in the subset",
-              "return an index, or do the work where the object is");
+              "only a plugin method selecting a const Param& may return a reference",
+              "return a parameter member by name, or return an index instead");
     if (f->isConstexpr)
         error(f->loc, "script.unsupported.constexpr_function",
               "constexpr functions are not in the subset",
@@ -1395,6 +1399,17 @@ void Sema::checkStmt(Stmt* s) {
                       "end with return and a value: return x;");
                 return;
             }
+            if (rt.isRef) {
+                r->value = check(r->value);
+                const auto* n =
+                    r->value->kind == ExprKind::Name ? static_cast<NameExpr*>(r->value) : nullptr;
+                if (!n || n->ref != RefKind::Field || n->field->owner != fn_->owner ||
+                    n->field->isStatic || n->type() != rt.type)
+                    error(r->loc, "script.function.result_reference",
+                          "a parameter selector must return a parameter of this plugin",
+                          "return the member by name, for example: return gain;");
+                return;
+            }
             const bool braced = r->value->kind == ExprKind::InitList;
             r->value = convert(check(r->value), QualType{rt.type, false, false}, r->loc,
                                "the result of " + fn_->name + "()", braced);
@@ -1467,7 +1482,13 @@ void Sema::checkFunction(FunctionDecl* f) {
         declareLocal(p);
     }
     if (f->body) checkBlock(f->body, true);
-    if (f->resultType.type && !f->resultType.type->isVoid() && !returns(f->body))
+    // Reference results need a concrete fallback even when a switch breaks
+    // out of a nested condition. No normal path can return a null pointer.
+    if (f->resultType.isRef && f->body &&
+        (f->body->body.empty() || f->body->body.back()->kind != StmtKind::Return))
+        error(f->loc, "script.return.missing_path", f->name + "() needs a final parameter",
+              "end the selector with an unconditional return of a parameter member");
+    else if (f->resultType.type && !f->resultType.type->isVoid() && !returns(f->body))
         error(
             f->loc, "script.return.missing_path",
             f->name + "() can reach its end without returning a value (C++ leaves that undefined)",

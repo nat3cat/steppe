@@ -554,7 +554,10 @@ Codegen::Place Codegen::placeOf(Expr* e) {
 // The address of a value of class type, materialised when it is a temporary.
 MIR_reg_t Codegen::aggregate(Expr* e) {
     const Type* t = e->type();
-    if (e->lvalue && e->kind != ExprKind::Call) return addressOf(placeOf(e));
+    if (e->lvalue) {
+        if (e->kind == ExprKind::Call) return toReg(call(static_cast<CallExpr*>(e)), VK::I);
+        return addressOf(placeOf(e));
+    }
     int offset = 0;
     MIR_reg_t addr = frameSlot(t->size, t->align, offset);
     if (e->kind == ExprKind::Call) {
@@ -1705,7 +1708,8 @@ void Codegen::statement(Stmt* s) {
         case StmtKind::Return: {
             auto* r = static_cast<ReturnStmt*>(s);
             if (r->value && fn_->resultType.type && !fn_->resultType.type->isVoid()) {
-                MIR_op_t v = value(r->value);
+                MIR_op_t v =
+                    fn_->resultType.isRef ? reg(addressOf(placeOf(r->value))) : value(r->value);
                 emit(MIR_new_ret_insn(ctx_, 1, v));
             } else {
                 if (r->value) value(r->value);
@@ -1741,7 +1745,9 @@ void Codegen::function(FunctionDecl* f) {
         vars.push_back(MIR_var_t{t, owned.back().c_str(), 0});
     }
     const Type* rt = f->resultType.type;
-    MIR_type_t res = rt && !rt->isVoid() ? regType(kindOf(rt)) : MIR_T_I64;
+    MIR_type_t res = f->resultType.isRef   ? MIR_T_P
+                     : rt && !rt->isVoid() ? regType(kindOf(rt))
+                                           : MIR_T_I64;
     const std::string& name = functionNames_[f];
     func_ = MIR_new_func_arr(ctx_, name.c_str(), rt && !rt->isVoid() ? 1 : 0, &res, vars.size(),
                              vars.data());
@@ -1841,7 +1847,8 @@ std::shared_ptr<const Program> Codegen::run() {
         forwards_[f] = MIR_new_forward(ctx_, functionNames_[f].c_str());
         std::vector<Abi> abi;
         const Type* rt = f->resultType.type;
-        abi.push_back(!rt || rt->isVoid()   ? Abi::Void
+        abi.push_back(f->resultType.isRef   ? Abi::Ptr
+                      : !rt || rt->isVoid() ? Abi::Void
                       : kindOf(rt) == VK::D ? Abi::F64
                       : kindOf(rt) == VK::F ? Abi::F32
                                             : Abi::I64);
