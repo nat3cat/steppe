@@ -114,6 +114,7 @@ class Schedule {
     };
     struct ParamPlan {
         std::vector<Source> sources;
+        double* modulation = nullptr;
         bool octaves = false;
         double scale = 1.0, low = 0.0, high = 1.0;
     };
@@ -121,13 +122,13 @@ class Schedule {
         Instance* instance = nullptr;
         bool bypass = false;
         std::vector<InputPlan> inputs;
-        std::vector<ParamPlan> params;
+        std::vector<double> automated;             // NaN reads the knob
+        std::vector<ParamPlan> params;             // only for modules with parameter cables
         std::vector<std::vector<double>> outputs;  // kPortFrames each
         std::vector<int> channels;                 // per output
         std::vector<int> lastChannels;             // zeroed last block
         std::vector<std::pair<int, ParamCurve*>> automation;
-        std::vector<double> automated;  // per parameter: this grid interval's, NaN for the slot's
-        std::vector<char> passed;       // bypass: inputs already passed through
+        std::vector<char> passed;  // bypass: inputs already passed through
         int width = 1;
     };
     void beginBlock(ModulePlan& m, std::int64_t grid, int frames, bool sampleAutomation) SUPPLE_RT;

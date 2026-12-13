@@ -25,7 +25,7 @@ std::unique_ptr<Instance> Instance::make(std::shared_ptr<const ModuleType> type,
     in->setup_ = setup;
     in->self_ = in->type_->code()->create();
     sd::Instance::bind(*reinterpret_cast<script::Plugin*>(in->self_), &in->record_);
-    in->bindMembers();
+    in->initialize();
     in->prepare();
     return in;
 }
@@ -53,7 +53,7 @@ std::unique_ptr<Instance> Instance::make(std::shared_ptr<const ModuleType> type,
         else
             in->hostInputs_.push_back(std::make_unique<script::Input>(script::PortSpec{}));
     }
-    in->bindMembers();
+    in->initialize();
     in->prepare();
     return in;
 }
@@ -71,12 +71,15 @@ void Instance::bindMembers() {
     const auto& params = t.params();
     unsigned char* base = static_cast<unsigned char*>(self_);
     for (std::size_t i = 0; i < params.size(); ++i) {
-        script::Param* p =
+        auto& state = params_[i];
+        state.member =
             base ? reinterpret_cast<script::Param*>(base + params[i].offset) : hostParams_[i].get();
-        sd::ParamBinding::setSlot(*p, static_cast<int>(i));
-        sd::ParamBinding::setRange(*p, params[i].min * scaleOf(params[i]), params[i].offAtMinimum);
-        params_.push_back(p);
+        sd::ParamBinding::setSlot(*state.member, static_cast<int>(i));
+        sd::ParamBinding::setRange(*state.member, params[i].min * state.scale,
+                                   params[i].offAtMinimum);
     }
+    inputs_.clear();
+    outputs_.clear();
     for (const sd::PortModel& p : t.ports()) {
         if (p.output) {
             script::Output* o = base ? reinterpret_cast<script::Output*>(base + p.offset)
@@ -90,28 +93,30 @@ void Instance::bindMembers() {
             inputs_.push_back(in);
         }
     }
-    // restart()'s room for the bindings, so it never allocates.
-    for (const script::Param* p : params_) heldParams_.push_back(*p);
-    for (const script::Input* in : inputs_) heldInputs_.push_back(*in);
-    for (const script::Output* o : outputs_) heldOutputs_.push_back(*o);
+}
+
+void Instance::initialize() {
+    const ModuleType& t = *type_;
+    const auto& params = t.params();
     const std::size_t n = params.size();
     targets_ = std::make_unique<std::atomic<double>[]>(n);
-    scale_.resize(n);
-    value_.resize(n);
-    smoothed_.resize(n);
-    coefficient_.resize(n);
-    glide_.resize(n);
-    mod_.resize(n);
+    params_.resize(n);
     for (std::size_t i = 0; i < n; ++i) {
-        const sd::ParamModel& m = params[i];
-        scale_[i] = scaleOf(m);
+        const auto& m = params[i];
+        auto& state = params_[i];
         targets_[i].store(m.def, std::memory_order_relaxed);
-        value_[i] = smoothed_[i] = m.def * scale_[i];
-        const double samples = m.smoothingMs * 0.001 * setup_.sampleRate;
-        coefficient_[i] = m.smoothingMs > 0 ? std::exp(-1.0 / std::max(1.0, samples)) : 0.0;
-        glide_[i].fill(value_[i]);
-        mod_[i].fill(0.0);
+        state.scale = scaleOf(m);
+        if (m.smoothingMs > 0) {
+            const double samples = m.smoothingMs * 0.001 * setup_.sampleRate;
+            state.coefficient = std::exp(-1.0 / std::max(1.0, samples));
+            state.glide = std::make_unique<double[]>(kGrid);
+        }
     }
+    bindMembers();
+    // restart()'s room for the bindings, so it never allocates.
+    for (const auto& state : params_) heldParams_.push_back(*state.member);
+    for (const auto* in : inputs_) heldInputs_.push_back(*in);
+    for (const auto* out : outputs_) heldOutputs_.push_back(*out);
     // Telemetry slots, sized once.
     std::size_t sharedBytes = 0;
     if (t.code())
@@ -183,24 +188,7 @@ void Instance::reset() {
     code.destroy(self_);
     self_ = code.create();
     sd::Instance::bind(*reinterpret_cast<script::Plugin*>(self_), &record_);
-    // Rebind the members the new struct holds, keeping the knobs.
-    unsigned char* base = static_cast<unsigned char*>(self_);
-    const auto& params = type_->params();
-    for (std::size_t i = 0; i < params.size(); ++i) {
-        params_[i] = reinterpret_cast<script::Param*>(base + params[i].offset);
-        sd::ParamBinding::setSlot(*params_[i], static_cast<int>(i));
-        sd::ParamBinding::setRange(*params_[i], params[i].min * scale_[i], params[i].offAtMinimum);
-    }
-    std::size_t k = 0, o = 0;
-    for (const sd::PortModel& p : type_->ports()) {
-        if (p.output) {
-            outputs_[o] = reinterpret_cast<script::Output*>(base + p.offset);
-            sd::PortBinding::setSlot(*outputs_[o++], p.index);
-        } else {
-            inputs_[k] = reinterpret_cast<script::Input*>(base + p.offset);
-            sd::PortBinding::setSlot(*inputs_[k++], p.index);
-        }
-    }
+    bindMembers();
     record_.status.clear();
     record_.status.memoryRefused.store(false, std::memory_order_relaxed);
     prepare();
@@ -217,11 +205,11 @@ void Instance::restart() SUPPLE_RT {
     if (!pristine_) return;
     // The members hold the schedule's bindings (buffers, glides, slots):
     // keep them across the copy, which would bring back prepare()'s.
-    for (std::size_t i = 0; i < params_.size(); ++i) heldParams_[i] = *params_[i];
+    for (std::size_t i = 0; i < params_.size(); ++i) heldParams_[i] = *params_[i].member;
     for (std::size_t k = 0; k < inputs_.size(); ++k) heldInputs_[k] = *inputs_[k];
     for (std::size_t o = 0; o < outputs_.size(); ++o) heldOutputs_[o] = *outputs_[o];
     type_->code()->copy(self_, pristine_);
-    for (std::size_t i = 0; i < params_.size(); ++i) *params_[i] = heldParams_[i];
+    for (std::size_t i = 0; i < params_.size(); ++i) *params_[i].member = heldParams_[i];
     for (std::size_t k = 0; k < inputs_.size(); ++k) *inputs_[k] = heldInputs_[k];
     for (std::size_t o = 0; o < outputs_.size(); ++o) *outputs_[o] = heldOutputs_[o];
     record_.tail = pristineTail_;
@@ -240,34 +228,47 @@ double Instance::param(int index) const {
     return targets_[static_cast<std::size_t>(index)].load(std::memory_order_relaxed);
 }
 
-bool Instance::beginParam(int i, double automation, int frames) SUPPLE_RT {
-    const auto u = static_cast<std::size_t>(i);
-    const sd::ParamModel& m = type_->params()[u];
-    double physical =
-        std::isnan(automation) ? targets_[u].load(std::memory_order_relaxed) : automation;
-    physical = std::isfinite(physical) ? std::clamp(physical, m.min, m.max) : m.def;
-    if (m.kind != sd::ParamModel::Kind::Continuous) physical = std::round(physical);
-    const double v = physical * scale_[u];
-    const bool changed = first_ || v != value_[u];
-    value_[u] = v;
-    double s = first_ ? v : smoothed_[u];
-    const double k = coefficient_[u];
-    if (k > 0.0 && s != v) {
-        const double epsilon = std::max(1e-12, 1e-9 * (m.max - m.min) * scale_[u]);
-        for (int f = 0; f < frames; ++f) {
-            s = v + k * (s - v);
-            if (std::abs(s - v) < epsilon) s = v;
-            glide_[u][static_cast<std::size_t>(f)] = s;
+double* Instance::prepareModulation(std::size_t i) {
+    auto& buffer = params_[i].modulation;
+    if (!buffer) buffer = std::make_unique<double[]>(kPortFrames);
+    return buffer.get();
+}
+
+bool Instance::beginParams(const std::vector<double>& automation, int frames) SUPPLE_RT {
+    const auto& models = type_->params();
+    bool anyChanged = false;
+    for (std::size_t u = 0; u < params_.size(); ++u) {
+        const auto& m = models[u];
+        double physical =
+            std::isnan(automation[u]) ? targets_[u].load(std::memory_order_relaxed) : automation[u];
+        physical = std::isfinite(physical) ? std::clamp(physical, m.min, m.max) : m.def;
+        if (m.kind != sd::ParamModel::Kind::Continuous) physical = std::round(physical);
+        auto& state = params_[u];
+        auto& p = *state.member;
+        const double v = physical * state.scale;
+        const bool changed = first_ || v != state.value;
+        state.value = v;
+        double s = first_ ? v : state.smoothed;
+        state.moving = state.coefficient > 0.0 && s != v;
+        if (state.moving) {
+            const double epsilon = std::max(1e-12, 1e-9 * (m.max - m.min) * state.scale);
+            for (int f = 0; f < frames; ++f) {
+                s = v + state.coefficient * (s - v);
+                if (std::abs(s - v) < epsilon) s = v;
+                state.glide[static_cast<std::size_t>(f)] = s;
+            }
         }
-    } else {
-        s = v;
-        for (int f = 0; f < frames; ++f) glide_[u][static_cast<std::size_t>(f)] = v;
+        state.smoothed = state.moving ? s : v;
+        sd::ParamBinding::setValue(p, v, changed);
+        sd::ParamBinding::setGlide(p, state.ramp(), frames);
+        anyChanged |= changed;
     }
-    smoothed_[u] = s;
-    script::Param& p = *params_[u];
-    sd::ParamBinding::setValue(p, v, changed);
-    sd::ParamBinding::setGlide(p, glide_[u].data(), frames);
-    return changed;
+    return anyChanged;
+}
+
+void Instance::bindGlides(int offset, int frames) SUPPLE_RT {
+    for (auto& state : params_)
+        sd::ParamBinding::setGlide(*state.member, state.ramp(offset), frames);
 }
 
 void Instance::observe(int frames) SUPPLE_RT {
@@ -312,8 +313,8 @@ void Instance::publish(int frames) SUPPLE_RT {
     }
     const auto& params = type_->params();
     for (std::size_t i = 0; i < params.size(); ++i) {
-        const script::Param& p = *params_[i];
-        t.params[i] = p.at(std::max(frames, 1) - 1, 0) / scale_[i];
+        const script::Param& p = *params_[i].member;
+        t.params[i] = p.at(std::max(frames, 1) - 1, 0) / params_[i].scale;
     }
     if (self_ && type_->code()) {
         std::size_t at = 0;

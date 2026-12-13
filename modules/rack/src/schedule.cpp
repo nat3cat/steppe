@@ -13,10 +13,6 @@ namespace supple::rack {
 namespace {
 constexpr std::int64_t kHookBudget = std::int64_t{1} << 22;
 constexpr std::int64_t kFrameBudget = 65536;
-
-double scaleOf(const sd::ParamModel& m) {
-    return m.unit == sd::ParamModel::Unit::Percent ? 0.01 : 1.0;
-}
 }  // namespace
 
 Schedule::~Schedule() = default;
@@ -40,19 +36,10 @@ std::unique_ptr<Schedule> Schedule::build(Patch patch, std::string* error) {
         plan.inputs.resize(t.inputs().size());
         for (std::size_t k = 0; k < plan.inputs.size(); ++k)
             plan.inputs[k].normal.assign(kGrid, t.input(static_cast<int>(k)).normal);
-        plan.params.resize(t.params().size());
-        for (std::size_t i = 0; i < plan.params.size(); ++i) {
-            const sd::ParamModel& p = t.params()[i];
-            ParamPlan& pp = plan.params[i];
-            pp.octaves = p.unit == sd::ParamModel::Unit::Hertz;
-            pp.scale = scaleOf(p);
-            pp.low = p.min * pp.scale;
-            pp.high = p.max * pp.scale;
-        }
+        plan.automated.assign(t.params().size(), std::numeric_limits<double>::quiet_NaN());
         plan.outputs.assign(t.outputs().size(), std::vector<double>(kPortFrames, 0.0));
         plan.channels.assign(t.outputs().size(), 1);
         plan.lastChannels.assign(t.outputs().size(), kChannels);
-        plan.automated.assign(t.params().size(), std::numeric_limits<double>::quiet_NaN());
         plan.passed.assign(t.inputs().size(), 0);
         for (const auto& [index, curve] : pm.automation)
             if (index < 0 || static_cast<std::size_t>(index) >= t.params().size() || !curve)
@@ -167,9 +154,18 @@ std::unique_ptr<Schedule> Schedule::build(Patch patch, std::string* error) {
         s->feedback_[k] = feedback;
         Source src{static_cast<int>(k), c.from, c.output, feedback, c.amount};
         ModulePlan& to = s->modules_[static_cast<std::size_t>(c.to)];
-        if (c.param)
-            to.params[static_cast<std::size_t>(c.index)].sources.push_back(src);
-        else
+        if (c.param) {
+            const auto i = static_cast<std::size_t>(c.index);
+            if (to.params.empty()) to.params.resize(to.automated.size());
+            auto& param = to.params[i];
+            param.sources.push_back(src);
+            const auto& model = to.instance->type().params()[i];
+            param.modulation = to.instance->prepareModulation(i);
+            param.octaves = model.unit == sd::ParamModel::Unit::Hertz;
+            param.scale = to.instance->params_[i].scale;
+            param.low = model.min * param.scale;
+            param.high = model.max * param.scale;
+        } else
             to.inputs[static_cast<std::size_t>(c.index)].sources.push_back(src);
     }
     for (ModulePlan& m : s->modules_)
@@ -223,9 +219,7 @@ void Schedule::beginBlock(ModulePlan& m, std::int64_t grid, int frames,
         for (const auto& [index, curve] : m.automation)
             m.automated[static_cast<std::size_t>(index)] = curve->at(grid);
     }
-    bool changed = false;
-    for (std::size_t i = 0; i < m.params.size(); ++i)
-        changed = in.beginParam(static_cast<int>(i), m.automated[i], frames) || changed;
+    const bool changed = in.beginParams(m.automated, frames);
     if (!changed || in.host() || m.bypass || in.status().silent.load(std::memory_order_relaxed))
         return;
     if (auto hook = in.type().code()->update()) {
@@ -269,24 +263,31 @@ void Schedule::run(ModulePlan& m, int f0, int n, const HostContext& ctx) SUPPLE_
                                    n);
         width = std::max(width, ch);
     }
+    // A reused instance can enter a schedule without its old cables.
+    // Otherwise leave ordinary, uncabled blocks entirely on their base values.
+    if (m.params.empty() && in.modulated_) {
+        for (auto& state : in.params_)
+            sd::ParamBinding::setModulation(*state.member, nullptr, 0, 0);
+    }
+    in.modulated_ = !m.params.empty();
+    if (n == 1) in.bindGlides(f0, 1);  // feedback groups take one frame at a time
     for (std::size_t i = 0; i < m.params.size(); ++i) {
         ParamPlan& pp = m.params[i];
         script::Param& p = in.paramMember(static_cast<int>(i));
-        const double* glide = in.glide(static_cast<int>(i));
-        sd::ParamBinding::setGlide(p, glide + f0, n);
-        if (pp.sources.empty()) {
+        if (!pp.modulation) {
             sd::ParamBinding::setModulation(p, nullptr, 0, 0);
             continue;
         }
+        const double* glide = in.params_[i].ramp();
         int ch = 0;
         for (const Source& s : pp.sources) ch = std::max(ch, sourceChannels(s));
         ch = std::max(ch, 1);
-        double* mod = in.modBuffer(static_cast<int>(i));
+        double* mod = pp.modulation;
         for (int c = 0; c < ch; ++c)
             for (int f = f0; f < f0 + n; ++f) {
                 double x = 0.0;
                 for (const Source& s : pp.sources) x += s.amount * value(s, c, f);
-                const double base = glide[f];
+                const double base = glide ? glide[f] : p.value();
                 const double v = pp.octaves ? base * std::exp2(x) : base + x * pp.scale;
                 mod[c * kGrid + f] = std::isfinite(v) ? std::clamp(v, pp.low, pp.high) : base;
             }
@@ -363,10 +364,10 @@ void Schedule::restart() SUPPLE_RT {
         for (auto& out : m.outputs) std::fill(out.begin(), out.end(), 0.0);
         std::fill(m.channels.begin(), m.channels.end(), 1);
         std::fill(m.lastChannels.begin(), m.lastChannels.end(), kChannels);
-        std::fill(m.automated.begin(), m.automated.end(), std::numeric_limits<double>::quiet_NaN());
     }
     for (auto& carried : carry_) carried.fill(0.0);
     std::fill(carryChannels_.begin(), carryChannels_.end(), 0);
+    // The next block samples every automation curve, even mid-grid.
     expected_ = INT64_MIN;
     lastFrames_ = 0;
 }
@@ -403,6 +404,12 @@ void Schedule::process(std::int64_t position, int frames, Clock& clock) SUPPLE_R
             }
             for (int f = 0; f < n; ++f)
                 for (int mi : step.modules) run(modules_[static_cast<std::size_t>(mi)], f, 1, ctx);
+            // Only feedback groups bind one-frame slices. Restore their full
+            // grid view before telemetry reads the last frame.
+            for (int mi : step.modules) {
+                auto& m = modules_[static_cast<std::size_t>(mi)];
+                if (m.instance) m.instance->bindGlides(0, n);
+            }
         }
         for (std::size_t k = 0; k < feedback_.size(); ++k) {
             if (!feedback_[k]) continue;
@@ -421,9 +428,6 @@ void Schedule::process(std::int64_t position, int frames, Clock& clock) SUPPLE_R
                 sd::PortBinding::bindOutput(m.instance->outputMember(static_cast<int>(o)),
                                             m.outputs[o].data(), spare_.data(), kGrid,
                                             m.channels[o], n);
-            for (std::size_t i = 0; i < m.params.size(); ++i)
-                sd::ParamBinding::setGlide(m.instance->paramMember(static_cast<int>(i)),
-                                           m.instance->glide(static_cast<int>(i)), n);
             m.instance->observe(n);
             m.instance->publish(n);
         }

@@ -127,26 +127,28 @@ class Instance {
     void restart() SUPPLE_RT;
 
     // --- the schedule's (audio thread) ----------------------------------------
-    script::Param& paramMember(int i) const { return *params_[static_cast<std::size_t>(i)]; }
+    script::Param& paramMember(int i) const { return *params_[static_cast<std::size_t>(i)].member; }
     script::Input& inputMember(int k) const { return *inputs_[static_cast<std::size_t>(k)]; }
     script::Output& outputMember(int k) const { return *outputs_[static_cast<std::size_t>(k)]; }
     sd::Instance& record() { return record_; }
     void* self() const { return self_; }
 
-    // A parameter's value this block, in the script's units, given the
-    // target from the slot or the host's automation (physical; NaN: the
-    // slot's). Fills the glide for `frames` and returns whether it changed.
-    bool beginParam(int i, double automation, int frames) SUPPLE_RT;
-    const double* glide(int i) const { return glide_[static_cast<std::size_t>(i)].data(); }
-    // Modulation buffers, one per parameter (kPortFrames).
-    double* modBuffer(int i) { return mod_[static_cast<std::size_t>(i)].data(); }
+    // Slot targets or automation in physical units. A steady knob has no
+    // glide buffer bound and Param::at() reads its scalar value directly.
+    bool beginParams(const std::vector<double>& automation, int frames) SUPPLE_RT;
+    void bindGlides(int offset, int frames) SUPPLE_RT;
     // Telemetry at the end of a block.
     void observe(int frames) SUPPLE_RT;
     void publish(int frames) SUPPLE_RT;
     bool watched() const { return watched_.load(std::memory_order_relaxed); }
 
   private:
+    friend class Schedule;
+    // Schedule::build, on the main thread. Keep each cable buffer with the
+    // instance, so a binding stays valid when the old schedule is retired.
+    double* prepareModulation(std::size_t i);
     Instance() = default;
+    void initialize();
     void bindMembers();
     void prepare();
 
@@ -163,7 +165,14 @@ class Instance {
     std::vector<script::Param> heldParams_;
     std::vector<script::Input> heldInputs_;
     std::vector<script::Output> heldOutputs_;
-    std::vector<script::Param*> params_;
+    struct ParamState {
+        script::Param* member = nullptr;
+        double scale = 1.0, value = 0.0, smoothed = 0.0, coefficient = 0.0;
+        bool moving = false;
+        std::unique_ptr<double[]> glide, modulation;
+        const double* ramp(int offset = 0) const { return moving ? glide.get() + offset : nullptr; }
+    };
+    std::vector<ParamState> params_;
     std::vector<script::Input*> inputs_;
     std::vector<script::Output*> outputs_;
     // A host module's own members.
@@ -172,11 +181,8 @@ class Instance {
     std::vector<std::unique_ptr<script::Output>> hostOutputs_;
 
     std::unique_ptr<std::atomic<double>[]> targets_;  // physical
-    std::vector<double> scale_;                       // physical to script units
-    std::vector<double> value_, smoothed_, coefficient_;
-    std::vector<std::array<double, kGrid>> glide_;
-    std::vector<std::array<double, kPortFrames>> mod_;
     bool first_ = true;
+    bool modulated_ = false;  // last processed schedule had cables into knobs
 
     std::unique_ptr<std::atomic<float>[]> outputLevels_;  // sized in bindMembers()
 

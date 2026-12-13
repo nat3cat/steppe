@@ -79,6 +79,18 @@ TEST_CASE("rack: modules run in cable order and Out takes the audio") {
     // The beat phase ramps 0..1 every half second at 120 BPM.
     CHECK(l[6000] == doctest::Approx(0.25).epsilon(1e-3));
     CHECK(l[23999] == doctest::Approx(1.0).epsilon(1e-3));
+
+    // Add a cable to the steady level knob, then return to the old
+    // schedule with the same live instances. No modulation may leak back.
+    auto patch = rig.schedule->patch();
+    patch.cables.push_back({0, 6, 1, true, 0, -12.0});
+    auto original = std::move(rig.schedule);
+    rig.schedule = Schedule::build(patch);
+    REQUIRE(rig.schedule);
+    rig.render(32, 32, clock, 12000);
+    CHECK(rig.vca->paramMember(0).at(0) == doctest::Approx(-6.0));
+    rig.schedule = std::move(original);
+    CHECK(rig.render(32, 32, clock, 12000).front() == doctest::Approx(0.5));
 }
 
 TEST_CASE("rack: the output does not depend on the host's block") {
