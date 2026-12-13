@@ -1,29 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Recordings left by a crash, unsaved sessions left behind (ADR-0078) and scratch media.
-#include "app_internal.h"
-#include "audition_loader.h"
-#include "clip_launcher.h"
-#include "file_platform.h"
-#include "launch_commit.h"
-#include "media_files.h"
-#include "module_library.h"
-#include "rack_runtime.h"
-#include "runtime_protection.h"
-#include "session_lock.h"
-#include "source_preparation.h"
-#include "supple/engine/app.h"
-#include "supple/model/comp.h"
-#include "supple/model/freeze.h"
-#include "supple/model/groups.h"
-#include "supple/model/numeric.h"
-#include "suspects.h"
-
 #include <algorithm>
 #include <cctype>
 #include <charconv>
 #include <chrono>
-#include <cmath>
 #include <condition_variable>
 #include <cstdlib>
 #include <ctime>
@@ -31,29 +12,23 @@
 #include <functional>
 #include <iterator>
 #include <mutex>
-#include <numbers>
 #include <set>
 #include <string_view>
 #include <thread>
 #include <tuple>
-
-#include "supple/audio/audio_file.h"
+#include "app_internal.h"
+#include "audition_loader.h"
+#include "file_platform.h"
+#include "media_files.h"
+#include "rack_runtime.h"
+#include "recording.h"
+#include "session_lock.h"
+#include "source_preparation.h"
 #include "supple/audio/wav_stream.h"
-#include "supple/base/closest.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
-#include "supple/clap/semantic_params.h"
-#include "supple/diagnostics/reports.h"
-#include "supple/dsp/oversampler.h"
-#include "supple/engine/jack.h"
-#include "supple/model/env_shape.h"
+#include "supple/engine/app.h"
 #include "supple/model/project_file.h"
-#include "supple/model/schemas.h"
-#include "supple/product.h"
-
-#include "../../dsp-commands/script_library.h"
-#include "meters.h"
-#include "recording.h"
 
 namespace supple::engine {
 
