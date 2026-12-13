@@ -27,23 +27,22 @@ TEST_CASE("a capture under a master playrate commits by the song positions heard
     // by up to the level cut there (a stated limit, bounded at its measure).
     // Variant 1: the envelope. Blocks 128 and 512, both executors, pairwise
     // (each combination with SUPPLE_TESTS_FULL=1).
-    for (const Combo& c : pairwise(2, {128u, 512u})) {
-        const bool envelope = c.variant == 1;
-        INFO("envelope " << envelope << ", block " << c.block << ", anticipative "
-                         << c.options.anticipative);
+    for (const auto& [envelope, block, options] :
+         pairwise({false, true}, {128u, 512u}, kInCallback, kAnticipative)) {
+        INFO("envelope " << envelope << ", block " << block << ", anticipative "
+                         << options.anticipative);
         Project p;
         twoTracks(p);
         underRate(p, envelope);
-        const Captured cap =
-            captureAndCommit(p, c.options, c.block, 12.0, false, [&](AppLive& live) {
-                p.run("launch.scene", R"({"scene": "sc_1"})");  // bar 2
-                live.untilLogged(2, 48000 * 10);
-                p.run("launch.arrangement", R"({"track": "tr_1"})");  // bar 3
-                p.run("launch.stop", R"({"track": "tr_2"})");
-                live.untilLogged(4, 48000 * 10);
-                p.run("launch.clip", R"({"clip": "cl_2"})");  // bar 4
-                live.untilLogged(5, 48000 * 10);
-            });
+        const Captured cap = captureAndCommit(p, options, block, 12.0, false, [&](AppLive& live) {
+            p.run("launch.scene", R"({"scene": "sc_1"})");  // bar 2
+            live.untilLogged(2, 48000 * 10);
+            p.run("launch.arrangement", R"({"track": "tr_1"})");  // bar 3
+            p.run("launch.stop", R"({"track": "tr_2"})");
+            live.untilLogged(4, 48000 * 10);
+            p.run("launch.clip", R"({"clip": "cl_2"})");  // bar 4
+            live.untilLogged(5, 48000 * 10);
+        });
         CHECK(cap.done.find("from")->asDouble() == 0);
         json::Value history = p.run("log.list", R"({"limit": 1})");
         const json::Value& last = history["entries"].at(history["entries"].size() - 1);

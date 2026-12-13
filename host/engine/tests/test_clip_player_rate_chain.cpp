@@ -20,10 +20,10 @@ TEST_CASE("a capture of a clip with a take chain under a master playrate commits
     // except within the kernel's reach of it (bounded at its measure).
     // Variant 1: the envelope. Blocks 128 and 512, both executors, pairwise
     // (each combination with SUPPLE_TESTS_FULL=1).
-    for (const Combo& c : pairwise(2, {128u, 512u})) {
-        const bool envelope = c.variant == 1;
-        INFO("envelope " << envelope << ", block " << c.block << ", anticipative "
-                         << c.options.anticipative);
+    for (const auto& [envelope, block, options] :
+         pairwise({false, true}, {128u, 512u}, kInCallback, kAnticipative)) {
+        INFO("envelope " << envelope << ", block " << block << ", anticipative "
+                         << options.anticipative);
         Project p;
         latentClip(p);
         // 0.3 s, so no period wrap falls in a switch's fade-out.
@@ -32,15 +32,14 @@ TEST_CASE("a capture of a clip with a take chain under a master playrate commits
         item["audio_file"] = p.ramp("item.wav", 240000).string();
         p.runArgs("item.add", item);
         underRate(p, envelope);
-        const Captured cap =
-            captureAndCommit(p, c.options, c.block, 12.0, false, [&](AppLive& live) {
-                p.run("launch.clip", R"({"clip": "cl_1"})");  // bar 2
-                live.untilLogged(1, 48000 * 10);
-                p.run("launch.arrangement", R"({"track": "tr_1"})");  // bar 3
-                live.untilLogged(2, 48000 * 10);
-                p.run("launch.clip", R"({"clip": "cl_1"})");  // bar 4
-                live.untilLogged(3, 48000 * 10);
-            });
+        const Captured cap = captureAndCommit(p, options, block, 12.0, false, [&](AppLive& live) {
+            p.run("launch.clip", R"({"clip": "cl_1"})");  // bar 2
+            live.untilLogged(1, 48000 * 10);
+            p.run("launch.arrangement", R"({"track": "tr_1"})");  // bar 3
+            live.untilLogged(2, 48000 * 10);
+            p.run("launch.clip", R"({"clip": "cl_1"})");  // bar 4
+            live.untilLogged(3, 48000 * 10);
+        });
         for (std::size_t k = 0; k < 3; ++k)
             CHECK(cap.log[k].songFrame == std::int64_t(96000 * (k + 1)));
         const double rate = envelope ? 0.6 : 0.75;

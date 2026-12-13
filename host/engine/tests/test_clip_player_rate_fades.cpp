@@ -19,26 +19,25 @@ TEST_CASE("a capture of clips with fades under a playrate commits as heard" *
     // stand-in included, and within 1e-6 through them. Variant 1: the
     // envelope. Blocks 128 and 512, both executors, pairwise (each
     // combination with SUPPLE_TESTS_FULL=1).
-    for (const Combo& c : pairwise(2, {128u, 512u})) {
-        const bool envelope = c.variant == 1;
-        INFO("envelope " << envelope << ", block " << c.block << ", anticipative "
-                         << c.options.anticipative);
+    for (const auto& [envelope, block, options] :
+         pairwise({false, true}, {128u, 512u}, kInCallback, kAnticipative)) {
+        INFO("envelope " << envelope << ", block " << block << ", anticipative "
+                         << options.anticipative);
         Project p;
         fadingClips(p);
         underRate(p, envelope);
         const double rate = envelope ? 0.6 : 0.75;  // from song 192000
-        const Captured cap =
-            captureAndCommit(p, c.options, c.block, 14.0, true, [&](AppLive& live) {
-                fadingPerformance(p, [&](int n) {
-                    if (n < 0) {  // until song sample -n, after the third launch
-                        const LaunchLogEntry& third = p.app->engine()->launchLog().at(2);
-                        live.until(third.runningFrame +
-                                   std::llround(double(-n - third.anchorSample) / rate));
-                        return;
-                    }
-                    live.untilLogged(std::size_t(n), 48000 * 13);
-                });
+        const Captured cap = captureAndCommit(p, options, block, 14.0, true, [&](AppLive& live) {
+            fadingPerformance(p, [&](int n) {
+                if (n < 0) {  // until song sample -n, after the third launch
+                    const LaunchLogEntry& third = p.app->engine()->launchLog().at(2);
+                    live.until(third.runningFrame +
+                               std::llround(double(-n - third.anchorSample) / rate));
+                    return;
+                }
+                live.untilLogged(std::size_t(n), 48000 * 13);
             });
+        });
         const std::vector<LaunchLogEntry>& log = cap.log;
         REQUIRE(log.size() == 4);
         CHECK(log[1].anchorSample == 192000);

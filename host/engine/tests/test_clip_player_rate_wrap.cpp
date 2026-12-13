@@ -25,12 +25,12 @@ TEST_CASE("a switch on a period wrap: the clip going out reads on in its pass, l
     // capture's last sample (at rate 1 exactly at the edge; under a rate
     // within the kernel's reach of it, bounded), except under a rate just
     // before the return (below).
-    for (const Combo& c : pairwise(3, {128u, 512u})) {
-        const int rated = c.variant;  // 0: rate 1, 1: 0.75, 2: the envelope
+    for (const auto& [rated, block, options] :
+         pairwise({0, 1, 2}, {128u, 512u}, kInCallback, kAnticipative)) {
         INFO("rate " << (rated == 0   ? "1"
                          : rated == 1 ? "0.75"
                                       : "envelope")
-                     << ", block " << c.block << ", anticipative " << c.options.anticipative);
+                     << ", block " << block << ", anticipative " << options.anticipative);
         Project p;
         auto args = j(R"({"track": "tr_1", "scene": "sc_1"})");
         args["audio_file"] = p.ramp("ramp.wav", 48000).string();
@@ -40,15 +40,14 @@ TEST_CASE("a switch on a period wrap: the clip going out reads on in its pass, l
         item["audio_file"] = p.ramp("item.wav", 240000).string();
         p.runArgs("item.add", item);
         if (rated) underRate(p, rated == 2);
-        const Captured cap =
-            captureAndCommit(p, c.options, c.block, 12.0, true, [&](AppLive& live) {
-                p.run("launch.clip", R"({"clip": "cl_1"})");  // bar 2
-                live.untilLogged(1, 48000 * 10);
-                p.run("launch.arrangement", R"({"track": "tr_1"})");  // bar 3: on a wrap
-                live.untilLogged(2, 48000 * 10);
-                p.run("launch.clip", R"({"clip": "cl_1"})");  // bar 4
-                live.untilLogged(3, 48000 * 10);
-            });
+        const Captured cap = captureAndCommit(p, options, block, 12.0, true, [&](AppLive& live) {
+            p.run("launch.clip", R"({"clip": "cl_1"})");  // bar 2
+            live.untilLogged(1, 48000 * 10);
+            p.run("launch.arrangement", R"({"track": "tr_1"})");  // bar 3: on a wrap
+            live.untilLogged(2, 48000 * 10);
+            p.run("launch.clip", R"({"clip": "cl_1"})");  // bar 4
+            live.untilLogged(3, 48000 * 10);
+        });
         const std::vector<LaunchLogEntry>& log = cap.log;
         for (std::size_t k = 0; k < 3; ++k)
             CHECK(log[k].songFrame == std::int64_t(96000 * (k + 1)));

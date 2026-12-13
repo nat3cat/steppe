@@ -24,6 +24,7 @@
 #include "supple/model/groups.h"
 #include "supple/model/schemas.h"
 #include "supple/params/params.h"
+#include "test_sets.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -32,13 +33,26 @@ using model::kMaster;
 
 namespace {
 
+// Exercise the other worker count in the paired case, both in the full run.
+std::vector<EngineOptions> rackExecutors(int workers, bool callbackHelpers = false) {
+    std::vector<EngineOptions> result{{.anticipative = false, .workers = 0}, {.workers = workers}};
+    if (engine::test::fullSet()) {
+        result.push_back({.workers = 2 - workers});
+        if (callbackHelpers) result.push_back({.anticipative = false, .workers = 2});
+    }
+    return result;
+}
+
 const std::filesystem::path kFixture = FIXTURE_CLAP_PATH;
 
+// Pools that find the fixture's plug-ins. The fixture is scanned once per
+// process: every lookup used to scan it again, a supervised child or a cache
+// read each time, and none of these tests is about scanning.
 InstancePool makePool() {
     return InstancePool([](const model::PluginRef& ref) -> Result<host::PluginInfo> {
-        auto list = host::scan(std::span<const std::filesystem::path>(&kFixture, 1));
-        if (!list) return std::move(list).error();
-        for (auto& p : *list)
+        static const auto list = host::scan(std::span<const std::filesystem::path>(&kFixture, 1));
+        if (!list) return list.error();
+        for (const auto& p : *list)
             if (p.id == ref.id) return p;
         return Error("engine.plugin_missing", "plugin " + ref.id + " not found");
     });
@@ -299,20 +313,23 @@ TEST_CASE("racks: real-time output equals the offline render" * doctest::descrip
     env.points = {{0.0, -20.0}, {4.0, 6.0}};
     t.create(env);
     std::uint32_t block = 96;
+    std::vector<EngineOptions> executors{EngineOptions{.anticipative = false, .workers = 0},
+                                         EngineOptions{.workers = 0}, EngineOptions{.workers = 3}};
     SUBCASE("playback rack") {}
     SUBCASE("live rack with host blocks coprime to the rack grid") {
         // An explicitly configured MIDI device puts the rack on the live
         // callback path when anticipation is enabled; the timeline still
-        // supplies the notes, so no real MIDI device is needed.
+        // supplies the notes, so no real MIDI device is needed. Without
+        // anticipation everything is on the callback already, as in the
+        // playback subcase, so only the anticipative executors run here.
         t.modify<model::RackModule>(notes, [](model::RackModule& m) { m.device = ""; });
         block = 37;
+        if (!engine::test::fullSet()) executors.erase(executors.begin());
     }
     const auto s = commit(t);
     InstancePool offlinePool = makePool();
     auto offline = renderOffline(s, offlinePool, {.startSeconds = 0, .endSeconds = 2.0}).value();
-    for (const EngineOptions& options :
-         {EngineOptions{.anticipative = false, .workers = 0}, EngineOptions{.workers = 0},
-          EngineOptions{.workers = 3}}) {
+    for (const EngineOptions& options : executors) {
         INFO("anticipative " << options.anticipative << ", workers " << options.workers);
         InstancePool pool = makePool();
         MediaCache media;
@@ -428,34 +445,34 @@ TEST_CASE("racks: a plugin module on a bridge plays as in process, offline and l
         for (const auto* instance : pool.instances()) CHECK(instance->isolated());
         CHECK_FALSE(pool.instances().empty());
     }
-    for (bool anticipative : {false, true})
-        for (int workers : {0, 2}) {
-            CAPTURE(anticipative);
-            CAPTURE(workers);
-            InstancePool livePool = makePool();
-            livePool.setOverrides(overrides);
-            MediaCache liveMedia;
-            DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 25000});
-            Engine engine(
-                livePool, liveMedia,
-                engine::test::patient({.anticipative = anticipative, .workers = workers}));
-            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 37}));
-            REQUIRE(engine.load(s));
-            engine.play();
-            for (int i = 0; i < 660; ++i) {
-                if (anticipative) REQUIRE(engine.awaitRendered(37));
-                backend.run(1);
-            }
-            CHECK(engine.bridgeLateCycles() == 0);
-            engine.stop();
-            CHECK(engine.processErrors() == 0);
-            REQUIRE_FALSE(livePool.instances().empty());
-            for (const auto* instance : livePool.instances()) CHECK(instance->isolated());
-            const auto latency = engine.outputLatency();
-            const auto& cap = backend.capture().channels[0];
-            REQUIRE(cap.size() >= latency + inProcess.size());
-            CHECK(std::equal(inProcess.begin(), inProcess.end(), cap.begin() + latency));
+    for (const EngineOptions& options : rackExecutors(2, true)) {
+        const bool anticipative = options.anticipative;
+        const int workers = options.workers;
+        CAPTURE(anticipative);
+        CAPTURE(workers);
+        InstancePool livePool = makePool();
+        livePool.setOverrides(overrides);
+        MediaCache liveMedia;
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 25000});
+        Engine engine(livePool, liveMedia,
+                      engine::test::patient({.anticipative = anticipative, .workers = workers}));
+        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 37}));
+        REQUIRE(engine.load(s));
+        engine.play();
+        for (int i = 0; i < 660; ++i) {
+            if (anticipative) REQUIRE(engine.awaitRendered(37));
+            backend.run(1);
         }
+        CHECK(engine.bridgeLateCycles() == 0);
+        engine.stop();
+        CHECK(engine.processErrors() == 0);
+        REQUIRE_FALSE(livePool.instances().empty());
+        for (const auto* instance : livePool.instances()) CHECK(instance->isolated());
+        const auto latency = engine.outputLatency();
+        const auto& cap = backend.capture().channels[0];
+        REQUIRE(cap.size() >= latency + inProcess.size());
+        CHECK(std::equal(inProcess.begin(), inProcess.end(), cap.begin() + latency));
+    }
 }
 
 TEST_CASE("racks: Notes' pitch and gate play a plugin module's instrument") {
@@ -1076,19 +1093,34 @@ struct NoteRouteScene {
 
 TEST_CASE("racks: Note Out matches MIDI items offline and in both real-time executors" *
           doctest::description("rt")) {
+    // Each subcase in two executors, each executor in at least two subcases.
+    // The callback runs the scene whole whether or not the rack is live, so
+    // the rack's own subcases take the renderer with and without helpers.
+    const EngineOptions kCallback{.anticipative = false, .workers = 0}, kAhead{.workers = 0},
+        kAheadHelped{.workers = 2};
     bool live = false, compensated = false, rackLatency = false;
-    SUBCASE("delay compensation and fan-out") { compensated = true; }
-    SUBCASE("rack latency pads Note Out") { rackLatency = true; }
-    SUBCASE("anticipative rack") {}
-    SUBCASE("live rack") { live = true; }
+    std::vector<EngineOptions> executors;
+    SUBCASE("delay compensation and fan-out") {
+        compensated = true;
+        executors = {kCallback, kAheadHelped};
+    }
+    SUBCASE("rack latency pads Note Out") {
+        rackLatency = true;
+        executors = {kCallback, kAhead};
+    }
+    SUBCASE("anticipative rack") { executors = {kAhead, kAheadHelped}; }
+    SUBCASE("live rack") {
+        live = true;
+        executors = {kAhead, kAheadHelped};
+    }
+    if (engine::test::fullSet()) executors = {kCallback, kAhead, kAheadHelped};
     NoteRouteScene scene(live, compensated, rackLatency);
     const auto reference = renderLeft(scene.itemReference, 2.0, 512);
     const auto stem = renderLeft(scene.itemReference, 0.2, 37, scene.target);
     CHECK(bool(renderLeft(scene.session, 0.2, 37, scene.target) == stem));
     CHECK(bool(renderLeft(scene.session, 2.0, 512) == reference));
     CHECK(bool(renderLeft(scene.session, 2.0, 37) == reference));
-    for (const auto& options : {EngineOptions{.anticipative = false, .workers = 0},
-                                EngineOptions{.workers = 0}, EngineOptions{.workers = 2}}) {
+    for (const auto& options : executors) {
         INFO("live " << live << ", anticipative " << options.anticipative << ", workers "
                      << options.workers);
         auto pool = makePool();
@@ -1433,8 +1465,11 @@ TEST_CASE("racks: feed-forward latency aligns independent Outs with reference im
         CHECK(bool(heard == ref));
     }
     const auto offline = renderLeft(s, .15, 37);
-    for (bool anticipative : {false, true})
+    // Both executors in each subcase; the renderer's helpers in one subcase
+    // and the callback's in the other (each bridged run starts a bridge).
+    for (const bool anticipative : {false, true})
         for (int workers : {0, 2}) {
+            if (!engine::test::fullSet() && (workers == 0) != (anticipative == bridged)) continue;
             CAPTURE(anticipative);
             CAPTURE(workers);
             auto livePool = makePool();
@@ -2648,7 +2683,9 @@ TEST_CASE("racks: a plan swap carries a rack plug-in stage's dry delay, oversamp
     // plays on. A fresh timeline swaps the plan at block 101 (101
     // with a wet edit a block before, still ramping); the output must be
     // the run's without the swap, sample for sample, in both executors,
-    // in process and through the shared bridge.
+    // in process and through the shared bridge. In process every case runs
+    // in both executors; through the bridge (a bridge per run) each case runs
+    // in one, alternately, so each executor meets the bridge twice.
     struct Case {
         const char* name;
         bool instrument = false;  // the sine, a note per beat, else the gain on a ramp
@@ -2750,8 +2787,11 @@ TEST_CASE("racks: a plan swap carries a rack plug-in stage's dry delay, oversamp
                 engine.stop();
                 return backend.capture().channels[0];
             };
-            for (const EngineOptions& options : {EngineOptions{.anticipative = false, .workers = 0},
-                                                 EngineOptions{.workers = 0}}) {
+            std::vector<EngineOptions> executors{EngineOptions{.anticipative = false, .workers = 0},
+                                                 EngineOptions{.workers = 0}};
+            if (bridged && !engine::test::fullSet())
+                executors.erase(executors.begin() + (&c - cases) % 2);
+            for (const EngineOptions& options : executors) {
                 CAPTURE(options.anticipative);
                 const auto swapped = play(options, true), kept = play(options, false);
                 CHECK(*std::max_element(kept.begin(), kept.end()) > 0.01f);
@@ -3823,9 +3863,12 @@ TEST_CASE("rack sends: real-time output equals the offline render" * doctest::de
     InstancePool offlinePool = makePool();
     auto offline = renderOffline(s, offlinePool, {.startSeconds = 0, .endSeconds = 2.0}).value();
     const std::uint32_t block = live == 1 ? 37 : 96;
-    for (const EngineOptions& options :
-         {EngineOptions{.anticipative = false, .workers = 0}, EngineOptions{.workers = 0},
-          EngineOptions{.workers = 3}}) {
+    // Without anticipation nothing is live: the callback runs every node as
+    // in the playback subcases, so it plays the playback ones only.
+    std::vector<EngineOptions> executors{EngineOptions{.workers = 0}, EngineOptions{.workers = 3}};
+    if (live == 0 || engine::test::fullSet())
+        executors.push_back({.anticipative = false, .workers = 0});
+    for (const EngineOptions& options : executors) {
         INFO("anticipative " << options.anticipative << ", workers " << options.workers);
         InstancePool pool = makePool();
         MediaCache media;
@@ -3916,7 +3959,8 @@ TEST_CASE("rack sends: a loop wrap and a seek leave the rack's executor its send
         liveBuss(t, r.buss);
     });
     constexpr std::uint32_t kBlock = 128;
-    constexpr std::int64_t kCycles = 48000 * 3 / kBlock;
+    // The two seconds compared (three wraps) and room for the output latency.
+    constexpr std::int64_t kCycles = (48000 * 2 + 4096) / kBlock;
     std::vector<float> reference;
     for (const EngineOptions& options :
          {EngineOptions{.anticipative = false, .workers = 0}, EngineOptions{.workers = 0},
@@ -3999,9 +4043,7 @@ TEST_CASE("rack sends: a write pass holds the send's level over its curve (ADR-0
         t.create(env);
     });
     constexpr std::uint32_t kBlock = 256;
-    for (const EngineOptions& options :
-         {EngineOptions{.anticipative = false, .workers = 0}, EngineOptions{.workers = 0},
-          EngineOptions{.workers = 2}}) {
+    for (const EngineOptions& options : rackExecutors(2)) {
         INFO("anticipative " << options.anticipative << ", workers " << options.workers);
         InstancePool pool = makePool();
         MediaCache media;
@@ -4056,9 +4098,7 @@ TEST_CASE("rack sends: home mute and send level are mix edits beside a hardware 
         return t.commit().value();
     }();
     constexpr std::uint32_t kBlock = 256;
-    for (const EngineOptions& options :
-         {EngineOptions{.anticipative = false, .workers = 0}, EngineOptions{.workers = 0},
-          EngineOptions{.workers = 2}}) {
+    for (const EngineOptions& options : rackExecutors(0)) {
         INFO("anticipative " << options.anticipative << ", workers " << options.workers);
         InstancePool pool = makePool();
         MediaCache media;

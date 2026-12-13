@@ -608,37 +608,8 @@ inline std::vector<Step> serviced(std::vector<Step> steps, std::int64_t from, st
 
 inline const EngineOptions kAnticipative{.workers = 0};
 
-// The full cross product of a case's variants with SUPPLE_TESTS_FULL=1 (the
-// release preset in tools/ci/run-all.sh); by default and under the
-// sanitizers, the representative subset the case names.
-inline bool fullSet() {
-    return supple::engine::test::testSet() == supple::engine::test::TestSet::Full;
-}
-
-// One run of a case: its variant, block size and executor.
-struct Combo {
-    int variant;
-    std::uint32_t block;
-    EngineOptions options;
-};
-// `variants` x `blocks` x both executors. The full set plays each; by default
-// each variant plays each block once, the executor alternating with variant
-// and block, so with two variants or more every pair of values of any two
-// factors still meets: both executors at every block, and each variant at
-// both blocks and in both executors.
-inline std::vector<Combo> pairwise(int variants, std::initializer_list<std::uint32_t> blocks) {
-    std::vector<Combo> out;
-    for (int v = 0; v < variants; ++v) {
-        int b = 0;
-        for (const std::uint32_t block : blocks) {
-            for (const bool anticipative : {false, true})
-                if (fullSet() || anticipative == bool((v + b) % 2))
-                    out.push_back({v, block, anticipative ? kAnticipative : kInCallback});
-            ++b;
-        }
-    }
-    return out;
-}
+using supple::engine::test::fullSet;
+using supple::engine::test::pairwise;
 
 // --- A captured performance, committed (ADR-0097 L4) ---
 

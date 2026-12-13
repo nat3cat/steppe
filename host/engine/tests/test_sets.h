@@ -10,7 +10,10 @@
 #pragma once
 
 #include <cstdlib>
+#include <initializer_list>
 #include <string>
+#include <tuple>
+#include <vector>
 
 namespace supple::engine::test {
 
@@ -34,6 +37,27 @@ inline TestSet testSet() {
     if (full == "sanitizer") return TestSet::Full;
     if (kSanitized) return TestSet::Reduced;
     return full == "1" ? TestSet::Full : TestSet::Short;
+}
+
+inline bool fullSet() { return testSet() == TestSet::Full; }
+
+// For two dimensions of at least two values each, alternating the last
+// choice covers every pair. The full set keeps the entire cross product.
+template <class A, class B, class C>
+auto pairwise(std::initializer_list<A> rows, std::initializer_list<B> cols, C first, C second) {
+    std::vector<std::tuple<A, B, C>> runs;
+    const bool full = fullSet() || rows.size() < 2 || cols.size() < 2;
+    bool alternate = false;
+    for (const auto& row : rows) {
+        bool other = alternate;
+        for (const auto& col : cols) {
+            if (full || !other) runs.emplace_back(row, col, first);
+            if (full || other) runs.emplace_back(row, col, second);
+            other = !other;
+        }
+        alternate = !alternate;
+    }
+    return runs;
 }
 
 }  // namespace supple::engine::test

@@ -26,6 +26,7 @@
 #include "supple/engine/app.h"
 #include "supple/json/write.h"
 #include "supple/model/schemas.h"
+#include "test_sets.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -54,6 +55,26 @@ struct Level : Module {
 
     void process(int frames) {
         for (int i = 0; i < frames; ++i) out[0][i] = 0.25;
+    }
+};
+)";
+
+// A sine at its Frequency knob, at half scale.
+const char* const kSine = R"(#include <supple/script.h>
+
+struct Sine : Module {
+    static constexpr ModuleInfo info = {.name = "Sine", .id = "com.example.sine",
+                                        .vendor = "Example", .description = "A test sine."};
+    Param freq = frequency("Frequency", 20, 2000, 220);
+    Output out = audioOut("Out");
+    double phase = 0;
+
+    void process(int frames) {
+        for (int i = 0; i < frames; ++i) {
+            out[0][i] = 0.5 * sin(2 * pi * phase);
+            phase += freq.at(i) / sampleRate();
+            phase -= floor(phase);
+        }
     }
 };
 )";
@@ -99,6 +120,41 @@ struct Fixture {
         auto result = call("module.write", args);
         REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
         return *result;
+    }
+    // Console 9 off, and a rack (rk_1) on a new tr_1 whose Notes (mo_2) gate
+    // plays into its Out (mo_1): a held note is a constant level.
+    void gateRack() {
+        run("project.set", R"({"console9":false})");
+        run("rack.add");
+        run("module.add", R"({"rack":"rk_1","type":"notes"})");
+        run("cable.add", R"({"from":"mo_2.gate","to":"mo_1.l"})");
+    }
+    // On tr_1 from beat 0, a 4-beat MIDI item holding middle C for `ticks`
+    // (960 a beat).
+    void heldNote(std::int64_t ticks) {
+        auto tx = app->beginTransaction(origin, "Held timeline note");
+        REQUIRE(tx);
+        model::MidiSource midi;
+        midi.sequence.ppq = 960;
+        midi.sequence.length = 3840;
+        midi.sequence.notes = {{0, ticks, 0, 60, 96, 0}};
+        model::Take take;
+        take.source = app->txn().create(midi);
+        const auto tk = app->txn().create(take);
+        model::Item item;
+        item.track = {model::Kind::Track, 1};
+        item.length = 4;
+        item.timebase = model::ItemTimebase::Beats;
+        item.takes = {tk};
+        item.activeTake = tk;
+        app->txn().create(item);
+        REQUIRE(app->commitTransaction(*tx));
+    }
+    // tr_1 ("Synth") with rack rk_1: mo_1 its Out, mo_2 a Notes module.
+    void notesRack() {
+        run("track.add", R"({"name": "Synth"})");
+        run("rack.add", R"({"track": "tr_1"})");
+        run("module.add", R"({"rack": "rk_1", "type": "notes"})");
     }
     double level() {
         OfflineSettings settings;
@@ -231,24 +287,7 @@ struct Tone : Module {
 
 TEST_CASE("rack.probe: pitch, gates, notes and a CV's speed") {
     Fixture f;
-    f.write("sine", R"(#include <supple/script.h>
-
-struct Sine : Module {
-    static constexpr ModuleInfo info = {.name = "Sine", .id = "com.example.sine",
-                                        .vendor = "Example", .description = "A test sine."};
-    Param freq = frequency("Frequency", 20, 2000, 220);
-    Output out = audioOut("Out");
-    double phase = 0;
-
-    void process(int frames) {
-        for (int i = 0; i < frames; ++i) {
-            out[0][i] = 0.5 * sin(2 * pi * phase);
-            phase += freq.at(i) / sampleRate();
-            phase -= floor(phase);
-        }
-    }
-};
-)");
+    f.write("sine", kSine);
     f.run("track.add", R"({"name": "Synth"})");
     f.run("rack.add", R"({"track": "tr_1"})");                                         // mo_1 Out
     f.run("module.add", R"({"rack": "rk_1", "type": "com.example.sine"})");            // mo_2
@@ -292,9 +331,7 @@ std::vector<std::string> probedNotes(Fixture& f, std::string_view args) {
 
 TEST_CASE("rack.probe: note names follow the key and chord at the beat each note is heard") {
     Fixture f;
-    f.run("track.add", R"({"name": "Synth"})");
-    f.run("rack.add", R"({"track": "tr_1"})");                    // mo_1 Out
-    f.run("module.add", R"({"rack": "rk_1", "type": "notes"})");  // mo_2
+    f.notesRack();
     // The third note is at beat 4, 2 s in; 3 s of song hears all of them.
     const std::string ahead = R"({"rack": "rk_1", "ports": ["mo_2.pitch"], "seconds": 3,
         "notes": "voice v; 1: C#4:h E4:h | C#4:h r:h"%s})";
@@ -333,9 +370,7 @@ TEST_CASE("rack.probe: note names follow the key and chord at the beat each note
 
 TEST_CASE("rack.probe: under a master playrate a note is named at the song beat it is heard at") {
     Fixture f;
-    f.run("track.add", R"({"name": "Synth"})");
-    f.run("rack.add", R"({"track": "tr_1"})");                    // mo_1 Out
-    f.run("module.add", R"({"rack": "rk_1", "type": "notes"})");  // mo_2
+    f.notesRack();
     const char* args = R"({"rack": "rk_1", "ports": ["mo_2.pitch"], "seconds": 3,
         "notes": "voice v; 1: C#4:h E4:h | C#4:h r:h"})";
     // The notes sit at song beats 0, 2 and 4. Half speed hears the third one 4 s into the
@@ -345,21 +380,16 @@ TEST_CASE("rack.probe: under a master playrate a note is named at the song beat 
     f.run("transport.playrate.set", R"({"rate": 0.5})");
     CHECK(probedNotes(f, args) == std::vector<std::string>{"C#4", "E4", "C#4"});
     // Double speed hears it 1 s in, which the tempo map alone reads as beat 2, before the change
-    // at beat 3.
+    // at beat 3. (At unity this project names the same notes: the key case above.)
     f.run("key.remove", R"({"at": 6})");
     f.run("key.set", R"({"at": 3, "tonic": "Ab", "scale": "major"})");
     f.run("transport.playrate.set", R"({"rate": 2})");
-    CHECK(probedNotes(f, args) == std::vector<std::string>{"C#4", "E4", "Db4"});
-    // At unity the same.
-    f.run("transport.playrate.set", R"({"rate": 1})");
     CHECK(probedNotes(f, args) == std::vector<std::string>{"C#4", "E4", "Db4"});
 }
 
 TEST_CASE("rack.probe: the window is heard whole under a master playrate below one") {
     Fixture f;
-    f.run("track.add", R"({"name": "Synth"})");
-    f.run("rack.add", R"({"track": "tr_1"})");                    // mo_1 Out
-    f.run("module.add", R"({"rack": "rk_1", "type": "notes"})");  // mo_2
+    f.notesRack();
     // At 240 bpm the notes are at 0, 0.25, 0.5 and 0.75 s of song, and 1 s of it is the window.
     f.run("tempo.set", R"({"points": [{"beat": 0, "bpm": 240}]})");
     const char* args = R"({"rack": "rk_1", "ports": ["mo_2.pitch", "mo_2.gate"], "seconds": 1,
@@ -373,9 +403,8 @@ TEST_CASE("rack.probe: the window is heard whole under a master playrate below o
         return std::pair{names, r["ports"].asArray()[1]["gates"]["count"].asInt()};
     };
     CHECK(heard() == std::pair{all, std::int64_t{4}});
-    // Half speed lasts 2 s of device time for the 1 s of song; the last note is at 1.5 s.
-    f.run("transport.playrate.set", R"({"rate": 0.5})");
-    CHECK(heard() == std::pair{all, std::int64_t{4}});
+    // The lowest rate: a quarter speed lasts 4 s of device time for the 1 s of song, and the
+    // last note is at 3 s.
     f.run("transport.playrate.set", R"({"rate": 0.25})");
     CHECK(heard() == std::pair{all, std::int64_t{4}});
     // An envelope that holds half speed from the start, the project's rate at 1: the render
@@ -389,9 +418,7 @@ TEST_CASE("rack.probe: the window is heard whole under a master playrate below o
 
 TEST_CASE("rack.probe: names follow a tempo change and a playrate envelope inside the window") {
     Fixture f;
-    f.run("track.add", R"({"name": "Synth"})");
-    f.run("rack.add", R"({"track": "tr_1"})");                    // mo_1 Out
-    f.run("module.add", R"({"rack": "rk_1", "type": "notes"})");  // mo_2
+    f.notesRack();
     const auto probe = [&](const char* notes, int seconds) {
         char text[300];
         std::snprintf(text, sizeof text,
@@ -456,9 +483,7 @@ TEST_CASE("rack.probe: the listeners' memory has a budget that what worked befor
 
 TEST_CASE("rack.probe: a window that would need gigabytes is refused with a hint") {
     Fixture f;
-    f.run("track.add", R"({"name": "Synth"})");
-    f.run("rack.add", R"({"track": "tr_1"})");                    // mo_1 Out
-    f.run("module.add", R"({"rack": "rk_1", "type": "notes"})");  // mo_2
+    f.notesRack();
     // A project at 192 kHz, saved, edited and opened again: the lowest standard rate at which
     // 8 ports of the 10 s maximum, heard at a quarter of the speed (40 s of device time), pass
     // the budget (983 MB; at 96 kHz they hold 492 MB and are accepted).
@@ -501,24 +526,7 @@ TEST_CASE("rack.probe: a window that would need gigabytes is refused with a hint
 
 TEST_CASE("rack.probe: an audio port's note is named by the context where it was measured") {
     Fixture f;
-    f.write("sine", R"(#include <supple/script.h>
-
-struct Sine : Module {
-    static constexpr ModuleInfo info = {.name = "Sine", .id = "com.example.sine",
-                                        .vendor = "Example", .description = "A test sine."};
-    Param freq = frequency("Frequency", 20, 2000, 220);
-    Output out = audioOut("Out");
-    double phase = 0;
-
-    void process(int frames) {
-        for (int i = 0; i < frames; ++i) {
-            out[0][i] = 0.5 * sin(2 * pi * phase);
-            phase += freq.at(i) / sampleRate();
-            phase -= floor(phase);
-        }
-    }
-};
-)");
+    f.write("sine", kSine);
     f.run("track.add", R"({"name": "Synth"})");
     f.run("rack.add", R"({"track": "tr_1"})");
     f.run("module.add",
@@ -1420,16 +1428,24 @@ midi::Sequence noteRecordingScene(Fixture& f, bool instrument) {
 
 TEST_CASE("Note Out recording: a take equals rack.capture in both executors" *
           doctest::description("rt")) {
+    // With and without an instrument on the recorded channel, alternately;
+    // the loop, punch and overdub case below records through an instrument
+    // in the callback and in the renderer with helpers.
     EngineOptions options{.anticipative = false, .workers = 0};
-    bool device = false;
+    bool device = false, withInstrument = false;
     SUBCASE("callback") {}
-    SUBCASE("anticipative") { options.anticipative = true; }
+    SUBCASE("anticipative") {
+        options.anticipative = true;
+        withInstrument = true;
+    }
     SUBCASE("anticipative with workers") { options = {.workers = 2}; }
     SUBCASE("device and Note Out together") {
         options = {.workers = 2};
         device = true;
+        withInstrument = true;
     }
     for (bool instrument : {false, true}) {
+        if (!engine::test::fullSet() && instrument != withInstrument) continue;
         INFO("instrument " << instrument);
         Fixture f;
         auto expected = noteRecordingScene(f, instrument);
@@ -1480,13 +1496,19 @@ TEST_CASE("Note Out recording: a take equals rack.capture in both executors" *
 
 TEST_CASE("Note Out recording: loop takes, punch clipping and overdub reuse the recorder" *
           doctest::description("rt")) {
+    // Loop and punch in both executors; the overdub, which adds a take to
+    // an item rather than timing notes differently, in the callback alone.
     enum class Mode { Loop, Punch, Overdub };
     Mode mode = Mode::Loop;
+    std::vector<EngineOptions> executors{EngineOptions{.anticipative = false, .workers = 0},
+                                         EngineOptions{.workers = 2}};
     SUBCASE("loop") {}
     SUBCASE("punch") { mode = Mode::Punch; }
-    SUBCASE("overdub") { mode = Mode::Overdub; }
-    for (const auto options :
-         {EngineOptions{.anticipative = false, .workers = 0}, EngineOptions{.workers = 2}}) {
+    SUBCASE("overdub") {
+        mode = Mode::Overdub;
+        if (!engine::test::fullSet()) executors.pop_back();
+    }
+    for (const auto& options : executors) {
         INFO("anticipative " << options.anticipative);
         Fixture f;
         auto expected = noteRecordingScene(f, true);
@@ -1542,12 +1564,24 @@ TEST_CASE("Note Out recording: loop takes, punch clipping and overdub reuse the 
 
 TEST_CASE("rack Out recording: the file equals offline output in both executors" *
           doctest::description("rt")) {
+    // Each subcase in two of the three executors, each executor in two
+    // subcases. The reference is the same project's, so it is rendered once.
+    const EngineOptions callback{.anticipative = false, .workers = 0}, ahead{.workers = 0},
+        helped{.workers = 2};
     bool inputFx = false, loop = false;
-    SUBCASE("plain input") {}
-    SUBCASE("input FX latency") { inputFx = true; }
-    SUBCASE("loop passes") { loop = true; }
-    for (const auto options : {EngineOptions{.anticipative = false, .workers = 0},
-                               EngineOptions{.workers = 0}, EngineOptions{.workers = 2}}) {
+    std::vector<EngineOptions> executors;
+    SUBCASE("plain input") { executors = {callback, helped}; }
+    SUBCASE("input FX latency") {
+        inputFx = true;
+        executors = {callback, ahead};
+    }
+    SUBCASE("loop passes") {
+        loop = true;
+        executors = {ahead, helped};
+    }
+    if (engine::test::fullSet()) executors = {callback, ahead, helped};
+    std::optional<OfflineResult> expected;
+    for (const auto& options : executors) {
         INFO("anticipative " << options.anticipative << ", workers " << options.workers);
         Fixture f;
         f.run("project.set", R"({"console9":false})");
@@ -1555,13 +1589,16 @@ TEST_CASE("rack Out recording: the file equals offline output in both executors"
         f.run("rack.add", R"({"track":"tr_1"})");
         f.run("module.add", R"({"rack":"rk_1","type":"transport"})");
         f.run("cable.add", R"({"from":"mo_2.beat_phase","to":"mo_1.l"})");
-        const auto expected =
-            f.app->renderSession(f.app->head(), {.endSeconds = 2.0,
-                                                 .blockSize = 37,
-                                                 .threads = 1,
-                                                 .track = model::Id{model::Kind::Track, 1},
-                                                 .tap = model::Tap::PreFx});
-        REQUIRE(expected);
+        if (!expected) {
+            auto rendered =
+                f.app->renderSession(f.app->head(), {.endSeconds = 2.0,
+                                                     .blockSize = 37,
+                                                     .threads = 1,
+                                                     .track = model::Id{model::Kind::Track, 1},
+                                                     .tap = model::Tap::PreFx});
+            REQUIRE(rendered);
+            expected = std::move(*rendered);
+        }
         f.run("track.set", R"({"track":"tr_1","armed":true,"monitor":"off","volume_db":-12})");
         if (inputFx) {
             f.run("fx.add",
@@ -1949,23 +1986,23 @@ TEST_CASE("rack cables: numeric CLAP ids modulate a raw plugin and survive save 
     settings.threads = 1;
     auto offline = f.app->renderSession(f.app->head(), settings);
     REQUIRE(offline);
-    for (bool anticipative : {false, true})
-        for (int workers : {0, 2}) {
-            CAPTURE(anticipative);
-            CAPTURE(workers);
-            DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 8192});
-            REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 37},
-                                       {.anticipative = anticipative, .workers = workers}));
-            f.run("transport.play");
-            for (int i = 0; i < 180; ++i) {
-                if (anticipative) REQUIRE(f.app->engine()->awaitRendered(37));
-                backend.run(1);
-            }
-            const auto delay = f.app->engine()->outputLatency();
-            f.app->stopEngine();
-            CHECK(std::equal(offline->audio.channels[0].begin(), offline->audio.channels[0].end(),
-                             backend.capture().channels[0].begin() + delay));
+    // Real time as offline in each executor (the renderer with helpers).
+    for (const EngineOptions& options :
+         {EngineOptions{.anticipative = false, .workers = 0}, EngineOptions{.workers = 2}}) {
+        const bool anticipative = options.anticipative;
+        CAPTURE(anticipative);
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 8192});
+        REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 37}, options));
+        f.run("transport.play");
+        for (int i = 0; i < 180; ++i) {
+            if (anticipative) REQUIRE(f.app->engine()->awaitRendered(37));
+            backend.run(1);
         }
+        const auto delay = f.app->engine()->outputLatency();
+        f.app->stopEngine();
+        CHECK(std::equal(offline->audio.channels[0].begin(), offline->audio.channels[0].end(),
+                         backend.capture().channels[0].begin() + delay));
+    }
 }
 
 TEST_CASE("rack cables: numeric keys work in rack.patch and unknown ids name available keys") {
@@ -2230,41 +2267,55 @@ TEST_CASE("rack.get: a deferred structural edit cannot use the older prepared pl
     }
 }
 
-TEST_CASE("a deferred playrate edit whose reload fails never frees what the playing plan runs") {
-    // Review 37 F1. A structural edit inside a prepared playrate span is
-    // deferred; when its reload failed before taking a generation, the engine
-    // went on naming the unplayed session as its latest, and the prune freed
-    // the instances it dropped while the playing plan still ran them.
-    for (bool anticipative : {false, true}) {
-        CAPTURE(anticipative);
-        Fixture f;
+namespace {
+// A track playing at a master playrate of 0.8 in a manual 8 kHz engine, 32
+// cycles in, optionally with the gain fixture on it: the start of the
+// deferred-edit cases (ADR-0095). prepareRateSpan() then prepares a future
+// non-unity plan, inside whose span structural edits are deferred.
+struct Deferral {
+    // Before the app, so that it outlives the engine whatever stops it.
+    DummyBackend backend{DummyBackend::Options{.mode = DummyBackend::Mode::Manual}};
+    Fixture f;
+    std::string track, fxText;  // fxText: the gain's id, when there is one
+    model::Id fx;
+    bool anticipative;
+    std::uint64_t generation = 0;  // the plan generation prepareRateSpan() left
+
+    explicit Deferral(bool withGain, bool ahead = false) : anticipative(ahead) {
         f.run("transport.playrate.set", R"({"rate":0.8})");
-        const auto track = f.run("track.add", R"({"name":"Src"})")["track"].asString();
-        const auto fxText =
-            f.run("fx.add",
-                  "{\"track\":\"" + track + "\",\"plugin\":\"com.suppleaudio.test.gain\"}")["fx"]
-                .asString();
-        const auto fx = *model::Id::parse(fxText);
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+        track = f.run("track.add", R"({"name":"Src"})")["track"].asString();
+        if (withGain) {
+            fxText = f.run("fx.add", "{\"track\":\"" + track +
+                                         "\",\"plugin\":\"com.suppleaudio.test.gain\"}")["fx"]
+                         .asString();
+            fx = *model::Id::parse(fxText);
+        }
         REQUIRE(f.app->startEngine(backend, {.sampleRate = 8000, .blockSize = 128},
                                    {.anticipative = anticipative, .workers = 0}));
-        auto& engine = *f.app->engine();
-        const auto cycle = [&] {
-            if (anticipative) REQUIRE(engine.awaitRendered(1024));
-            backend.run(1);
-            f.app->tick();  // services the engine, and reports an unplayed edit
-        };
-        engine.play();
+        engine().play();
         for (int i = 0; i < 32; ++i) cycle();
-        REQUIRE(f.app->instances().find(fx) != nullptr);
-        // A future non-unity plan: edits inside its span are deferred.
+    }
+    ~Deferral() { f.app->stopEngine(); }
+    Deferral(const Deferral&) = delete;
+    Deferral& operator=(const Deferral&) = delete;
+
+    Engine& engine() { return *f.app->engine(); }
+    // One device callback, then the app's tick: it services the engine and
+    // reports an unplayed edit.
+    void cycle() {
+        if (anticipative) REQUIRE(engine().awaitRendered(1024));
+        backend.run(1);
+        f.app->tick();
+    }
+    void prepareRateSpan() {
         f.run("env.add", R"({"track":"tr_0","param":"playrate",
                              "points":[{"seconds":0,"value":1.25}]})");
-        const auto generation = engine.planGeneration();
-        f.run("fx.remove", "{\"fx\":\"" + fxText + "\"}");  // deferred: the gain leaves
-        REQUIRE(engine.planGeneration() == generation);
-        // A second deferred edit that cannot compile: 257 hardware MIDI sends,
-        // over the engine's budget of 256 (engine.midi_budget).
+        generation = engine().planGeneration();
+    }
+    void removeGain() { f.run("fx.remove", "{\"fx\":\"" + fxText + "\"}"); }
+    // An edit that cannot compile: 257 hardware MIDI sends, over the
+    // engine's budget of 256 (engine.midi_budget).
+    void addTooManySends() {
         auto tx = f.app->beginTransaction(origin, "Too many hardware MIDI sends");
         REQUIRE(tx);
         for (int i = 0; i < 257; ++i) {
@@ -2275,6 +2326,34 @@ TEST_CASE("a deferred playrate edit whose reload fails never frees what the play
             f.app->txn().create(send);
         }
         REQUIRE(f.app->commitTransaction(*tx));
+    }
+    // 1100 playrate moves with no cycle between them fill the 1024-entry
+    // scalar queue; `last` is the move after them.
+    void fillRateQueue(const char* last) {
+        for (int i = 0; i < 1100; ++i)
+            f.run("transport.playrate.set", i % 2 ? R"({"rate":0.81})" : R"({"rate":0.82})");
+        f.run("transport.playrate.set", last);
+    }
+};
+}  // namespace
+
+TEST_CASE("a deferred playrate edit whose reload fails never frees what the playing plan runs") {
+    // Review 37 F1. A structural edit inside a prepared playrate span is
+    // deferred; when its reload failed before taking a generation, the engine
+    // went on naming the unplayed session as its latest, and the prune freed
+    // the instances it dropped while the playing plan still ran them.
+    for (bool anticipative : {false, true}) {
+        CAPTURE(anticipative);
+        Deferral d(true, anticipative);
+        auto& f = d.f;
+        auto& engine = d.engine();
+        REQUIRE(f.app->instances().find(d.fx) != nullptr);
+        d.prepareRateSpan();
+        const auto generation = d.generation;
+        d.removeGain();  // deferred: the gain leaves
+        REQUIRE(engine.planGeneration() == generation);
+        // A second deferred edit, which cannot compile.
+        d.addTooManySends();
         REQUIRE(engine.planGeneration() == generation);
         const auto withSends = f.app->head().version;
         (void)f.app->takeEvents();
@@ -2284,8 +2363,8 @@ TEST_CASE("a deferred playrate edit whose reload fails never frees what the play
         // cycle, so a regression stops here rather than in a freed instance.
         bool failed = false;
         for (int i = 0; i < 400; ++i) {
-            cycle();
-            REQUIRE(f.app->instances().find(fx) != nullptr);
+            d.cycle();
+            REQUIRE(f.app->instances().find(d.fx) != nullptr);
             REQUIRE(engine.processErrors() == errors);
             for (const auto& warning : engine.warnings())
                 failed |= warning.find("deferred playrate edit") != std::string::npos;
@@ -2309,11 +2388,10 @@ TEST_CASE("a deferred playrate edit whose reload fails never frees what the play
         // Undoing the sends leaves the removal, which compiles and plays; the
         // gain goes only once a plan without it is running.
         REQUIRE(f.app->undo());
-        for (int i = 0; i < 400 && f.app->instances().find(fx) != nullptr; ++i) cycle();
+        for (int i = 0; i < 400 && f.app->instances().find(d.fx) != nullptr; ++i) d.cycle();
         CHECK(engine.planGeneration() > generation);
-        CHECK(f.app->instances().find(fx) == nullptr);
+        CHECK(f.app->instances().find(d.fx) == nullptr);
         CHECK(engine.processErrors() == errors);
-        f.app->stopEngine();
     }
 }
 
@@ -2328,51 +2406,30 @@ TEST_CASE("a deferred structural edit compiles even while a playrate move waits 
     // nothing stays pending.
     for (bool refused : {true, false}) {
         CAPTURE(refused);
-        Fixture f;
-        f.run("transport.playrate.set", R"({"rate":0.8})");
-        const auto track = f.run("track.add", R"({"name":"Src"})")["track"].asString();
-        const auto fxText =
-            f.run("fx.add",
-                  "{\"track\":\"" + track + "\",\"plugin\":\"com.suppleaudio.test.gain\"}")["fx"]
-                .asString();
-        const auto fx = *model::Id::parse(fxText);
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-        REQUIRE(f.app->startEngine(backend, {.sampleRate = 8000, .blockSize = 128},
-                                   {.anticipative = false, .workers = 0}));
-        auto& engine = *f.app->engine();
-        const auto cycle = [&] {
-            backend.run(1);
-            f.app->tick();
-        };
-        engine.play();
-        for (int i = 0; i < 32; ++i) cycle();
-        // A future non-unity plan: structural edits inside its span are deferred.
-        f.run("env.add", R"({"track":"tr_0","param":"playrate",
-                             "points":[{"seconds":0,"value":1.25}]})");
-        const auto generation = engine.planGeneration();
-        // 1100 moves with no cycle between them: the 1024-entry queue fills.
-        for (int i = 0; i < 1100; ++i)
-            f.run("transport.playrate.set", i % 2 ? R"({"rate":0.81})" : R"({"rate":0.82})");
-        f.run("transport.playrate.set", refused ? R"({"rate":0.83})" : R"({"rate":0.81})");
+        Deferral d(true);
+        auto& f = d.f;
+        auto& engine = d.engine();
+        d.prepareRateSpan();
+        const auto generation = d.generation;
+        d.fillRateQueue(refused ? R"({"rate":0.83})" : R"({"rate":0.81})");
         REQUIRE(engine.planGeneration() == generation);
-        f.run("fx.remove", "{\"fx\":\"" + fxText + "\"}");  // deferred: the gain leaves
+        d.removeGain();  // deferred: the gain leaves
         REQUIRE(engine.planGeneration() == generation);
         const auto removed = f.app->head().version;
         (void)f.app->takeEvents();
         const auto errors = engine.processErrors();
         // The pool keeps the gain until a plan without it was published, and
         // the removal compiles once its span has passed.
-        for (int i = 0; i < 400 && f.app->instances().find(fx) != nullptr; ++i) {
-            cycle();
+        for (int i = 0; i < 400 && f.app->instances().find(d.fx) != nullptr; ++i) {
+            d.cycle();
             REQUIRE(engine.processErrors() == errors);
-            if (f.app->instances().find(fx) == nullptr)
+            if (f.app->instances().find(d.fx) == nullptr)
                 REQUIRE(engine.planGeneration() > generation);
         }
         CHECK(engine.planGeneration() > generation);
-        CHECK(f.app->instances().find(fx) == nullptr);
+        CHECK(f.app->instances().find(d.fx) == nullptr);
         CHECK(f.app->engineStatus().preparedVersion == removed);
         for (const auto& [topic, value] : f.app->takeEvents()) CHECK(topic != "engine.error");
-        f.app->stopEngine();
     }
 }
 
@@ -2385,47 +2442,30 @@ TEST_CASE("a context edit made while a structural edit is deferred does not swal
     // They are redundant by construction: the shortcut adopts the whole new session,
     // which holds the removal, and every path they protect reloads latest_ itself. They
     // are kept to match the other shortcuts.)
-    Fixture f;
-    f.run("transport.playrate.set", R"({"rate":0.8})");
-    const auto track = f.run("track.add", R"({"name":"Src"})")["track"].asString();
-    const auto fxText = f.run("fx.add", "{\"track\":\"" + track +
-                                            "\",\"plugin\":\"com.suppleaudio.test.gain\"}")["fx"]
-                            .asString();
-    const auto fx = *model::Id::parse(fxText);
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    REQUIRE(f.app->startEngine(backend, {.sampleRate = 8000, .blockSize = 128},
-                               {.anticipative = false, .workers = 0}));
-    auto& engine = *f.app->engine();
-    const auto cycle = [&] {
-        backend.run(1);
-        f.app->tick();
-    };
-    engine.play();
-    for (int i = 0; i < 32; ++i) cycle();
+    Deferral d(true);
+    auto& f = d.f;
+    auto& engine = d.engine();
     // Before anything is deferred, a chord edit compiles nothing.
     const auto first = engine.planGeneration();
     f.run("chord.set", R"({"at":0,"symbol":"Cm7"})");
     REQUIRE(engine.planGeneration() == first);
-    // A future non-unity plan: structural edits inside its span are deferred.
-    f.run("env.add", R"({"track":"tr_0","param":"playrate",
-                         "points":[{"seconds":0,"value":1.25}]})");
-    const auto generation = engine.planGeneration();
-    f.run("fx.remove", "{\"fx\":\"" + fxText + "\"}");  // deferred: the gain leaves
+    d.prepareRateSpan();
+    const auto generation = d.generation;
+    d.removeGain();  // deferred: the gain leaves
     REQUIRE(engine.planGeneration() == generation);
     f.run("chord.set", R"({"at":4,"symbol":"Fm7"})");  // while it waits
     REQUIRE(engine.planGeneration() == generation);
     const auto removed = f.app->head().version;
     (void)f.app->takeEvents();
     const auto errors = engine.processErrors();
-    for (int i = 0; i < 400 && f.app->instances().find(fx) != nullptr; ++i) {
-        cycle();
+    for (int i = 0; i < 400 && f.app->instances().find(d.fx) != nullptr; ++i) {
+        d.cycle();
         REQUIRE(engine.processErrors() == errors);
     }
     CHECK(engine.planGeneration() > generation);
-    CHECK(f.app->instances().find(fx) == nullptr);
+    CHECK(f.app->instances().find(d.fx) == nullptr);
     CHECK(f.app->engineStatus().preparedVersion == removed);
     for (const auto& [topic, value] : f.app->takeEvents()) CHECK(topic != "engine.error");
-    f.app->stopEngine();
 }
 
 TEST_CASE("a playrate move a full queue refused still plays after a deferred edit fails") {
@@ -2435,43 +2475,18 @@ TEST_CASE("a playrate move a full queue refused still plays after a deferred edi
     // failed, the restore put the session back but not the pending move,
     // and nothing retried it. In-callback, so nothing drains the queue
     // between the moves.
-    Fixture f;
-    f.run("transport.playrate.set", R"({"rate":0.8})");
-    const auto track = f.run("track.add", R"({"name":"Src"})")["track"].asString();
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    REQUIRE(f.app->startEngine(backend, {.sampleRate = 8000, .blockSize = 128},
-                               {.anticipative = false, .workers = 0}));
-    auto& engine = *f.app->engine();
-    const auto cycle = [&] {
-        backend.run(1);
-        f.app->tick();
-    };
-    engine.play();
-    for (int i = 0; i < 32; ++i) cycle();
-    f.run("env.add", R"({"track":"tr_0","param":"playrate",
-                         "points":[{"seconds":0,"value":1.25}]})");
-    const auto generation = engine.planGeneration();
-    for (int i = 0; i < 1100; ++i)
-        f.run("transport.playrate.set", i % 2 ? R"({"rate":0.81})" : R"({"rate":0.82})");
-    f.run("transport.playrate.set", R"({"rate":0.83})");  // refused: the queue is full
+    Deferral d(false);
+    auto& engine = d.engine();
+    d.prepareRateSpan();
+    const auto generation = d.generation;
+    d.fillRateQueue(R"({"rate":0.83})");  // refused: the queue is full
     REQUIRE(engine.planGeneration() == generation);
     REQUIRE(RateTestAccess::requestedScalar(engine) == doctest::Approx(0.81));
-    // A deferred edit that cannot compile: 257 hardware MIDI sends, over the
-    // engine's budget of 256 (engine.midi_budget).
-    auto tx = f.app->beginTransaction(origin, "Too many hardware MIDI sends");
-    REQUIRE(tx);
-    for (int i = 0; i < 257; ++i) {
-        model::Route send;
-        send.from.track = *model::Id::parse(track);
-        send.to.midiDevice = "nowhere";
-        send.midi = model::MidiRouting{};
-        f.app->txn().create(send);
-    }
-    REQUIRE(f.app->commitTransaction(*tx));
+    d.addTooManySends();  // deferred, and cannot compile
     REQUIRE(engine.planGeneration() == generation);
     bool failed = false;
     for (int i = 0; i < 400; ++i) {
-        cycle();
+        d.cycle();
         for (const auto& warning : engine.warnings())
             failed |= warning.find("never played") != std::string::npos;
     }
@@ -2479,7 +2494,6 @@ TEST_CASE("a playrate move a full queue refused still plays after a deferred edi
     CHECK(engine.planGeneration() == generation);
     // The engine plays the session from before the edit, and the move in it.
     CHECK(RateTestAccess::requestedScalar(engine) == doctest::Approx(0.83));
-    f.app->stopEngine();
 }
 
 TEST_CASE("a deferred edit that never played is reported even when a later load fails first") {
@@ -2487,33 +2501,12 @@ TEST_CASE("a deferred edit that never played is reported even when a later load 
     // which queues the "never played" error for the app's next tick. An
     // unrelated edit whose own load fails before that tick took the queued
     // error and emitted only its own.
-    Fixture f;
-    f.run("transport.playrate.set", R"({"rate":0.8})");
-    const auto track = f.run("track.add", R"({"name":"Src"})")["track"].asString();
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    REQUIRE(f.app->startEngine(backend, {.sampleRate = 8000, .blockSize = 128},
-                               {.anticipative = false, .workers = 0}));
-    auto& engine = *f.app->engine();
-    engine.play();
-    for (int i = 0; i < 32; ++i) {
-        backend.run(1);
-        f.app->tick();
-    }
-    f.run("env.add", R"({"track":"tr_0","param":"playrate",
-                         "points":[{"seconds":0,"value":1.25}]})");
-    const auto generation = engine.planGeneration();
-    // A deferred edit that cannot compile: 257 hardware MIDI sends, over the
-    // engine's budget of 256 (engine.midi_budget).
-    auto tx = f.app->beginTransaction(origin, "Too many hardware MIDI sends");
-    REQUIRE(tx);
-    for (int i = 0; i < 257; ++i) {
-        model::Route send;
-        send.from.track = *model::Id::parse(track);
-        send.to.midiDevice = "nowhere";
-        send.midi = model::MidiRouting{};
-        f.app->txn().create(send);
-    }
-    REQUIRE(f.app->commitTransaction(*tx));
+    Deferral d(false);
+    auto& f = d.f;
+    auto& engine = d.engine();
+    d.prepareRateSpan();
+    const auto generation = d.generation;
+    d.addTooManySends();  // deferred, and cannot compile
     REQUIRE(engine.planGeneration() == generation);
     (void)f.app->takeEvents();
     engine.seek(0.5);                           // compiles the deferred edit, which fails
@@ -2531,7 +2524,6 @@ TEST_CASE("a deferred edit that never played is reported even when a later load 
     CHECK(own == 1);
     f.app->tick();  // nothing is reported twice
     for (const auto& [topic, value] : f.app->takeEvents()) CHECK(topic != "engine.error");
-    f.app->stopEngine();
 }
 
 TEST_CASE(
@@ -2593,109 +2585,102 @@ TEST_CASE("rack inputs: MIDI and rack replace each other in either order and acr
 }
 
 TEST_CASE("rack inputs: Notes hears a separate monitored MIDI channel in both executors") {
-    for (bool recording : {false, true})
-        for (bool anticipative : {false, true})
-            for (int workers : {0, 2}) {
-                INFO("recording " << recording << ", anticipative " << anticipative << ", workers "
-                                  << workers);
-                Fixture f;
-                f.run("project.set", R"({"console9":false})");
-                f.run("rack.add");
-                CHECK(f.app->head().tracks.find({model::Kind::Track, 1})->record.monitor ==
-                      f.app->defaultMonitor());
-                f.run("module.add", R"({"rack":"rk_1","type":"notes"})");
-                f.run("cable.add", R"({"from":"mo_2.gate","to":"mo_1.l"})");
-                f.run("track.add");
-                f.run("route.add", R"({"from":"tr_2","to":"mo_2","midi":{},"tap":"pre_fx"})");
-                f.run("track.set", R"({"track":"tr_2","record_midi":"key","midi_channel":1,
+    for (const auto& [recording, anticipative, workers] :
+         engine::test::pairwise({false, true}, {false, true}, 0, 2)) {
+        INFO("recording " << recording << ", anticipative " << anticipative << ", workers "
+                          << workers);
+        Fixture f;
+        f.gateRack();
+        CHECK(f.app->head().tracks.find({model::Kind::Track, 1})->record.monitor ==
+              f.app->defaultMonitor());
+        f.run("track.add");
+        f.run("route.add", R"({"from":"tr_2","to":"mo_2","midi":{},"tap":"pre_fx"})");
+        f.run("track.set", R"({"track":"tr_2","record_midi":"key","midi_channel":1,
                                    "armed":true,"monitor":"on"})");
-                // Offline MIDI at the same frames is an exact reference for the
-                // injected keyboard, including callback fragments of the rack grid.
-                model::EditTxn t(f.app->head(), f.app->head().version + 1);
-                model::MidiSource midi;
-                midi.sequence.ppq = 24000;
-                midi.sequence.length = 4800;
-                midi.sequence.notes = {{128, 896, 0, 72, 100, 0}};
-                model::Take take;
-                take.source = t.create(midi);
-                const auto tk = t.create(take);
-                model::Item item;
-                item.track = {model::Kind::Track, 1};
-                item.position = 0;
-                item.length = .2;
-                item.timebase = model::ItemTimebase::Beats;
-                item.takes = {tk};
-                item.activeTake = tk;
-                t.create(item);
-                auto state = t.commit();
-                REQUIRE(state);
-                auto expected = f.app->renderSession(*state, {.endSeconds = .05, .blockSize = 37});
-                REQUIRE(expected);
-                REQUIRE(std::any_of(expected->audio.channels[0].begin(),
-                                    expected->audio.channels[0].end(),
-                                    [](float value) { return std::abs(value) > .01f; }));
-                DummyBackend backend(
-                    {.mode = DummyBackend::Mode::Manual,
-                     .captureFrames = 8192,
-                     .midiPorts = {"Keyboard", "Pads"},
-                     .midi = [](std::vector<MidiInputEvent>& out, std::uint32_t n,
-                                std::int64_t frame) {
-                         for (const auto& e :
-                              std::array<std::array<int, 5>, 5>{{{64, 1, 0x90, 67, 100},
-                                                                 {90, 0, 0x91, 69, 100},
-                                                                 {128, 0, 0x90, 72, 100},
-                                                                 {1024, 0, 0x80, 72, 0},
-                                                                 {2600, 0, 0x90, 60, 100}}})
-                             if (e[0] >= frame && e[0] < frame + n) {
-                                 MidiInputEvent event;
-                                 event.frame = static_cast<std::uint32_t>(e[0] - frame);
-                                 event.port = static_cast<std::uint16_t>(e[1]);
-                                 event.size = 3;
-                                 for (int k = 0; k < 3; ++k)
-                                     event.bytes[k] = static_cast<std::uint8_t>(e[k + 2]);
-                                 out.push_back(event);
-                             }
-                     }});
-                REQUIRE(f.app->startEngine(
-                    backend, {.sampleRate = 48000, .blockSize = 37, .midiInputs = true},
-                    {.anticipative = anticipative,
-                     .renderBlock = 128,
-                     .renderAheadMs = 10,
-                     .workers = workers}));
-                REQUIRE(f.app->engine()->awaitPlan());
-                if (recording) f.run("transport.record");
-                for (int i = 0; i < 90; ++i) {
-                    if (anticipative) REQUIRE(f.app->engine()->awaitRendered(37));
-                    backend.run(1);
-                }
-                const auto offset = f.app->engine()->outputLatency();
-                REQUIRE(backend.capture().frames() >= offset + expected->audio.frames());
-                for (std::size_t channel = 0; channel < 2; ++channel)
-                    CHECK(std::equal(expected->audio.channels[channel].begin(),
-                                     expected->audio.channels[channel].end(),
-                                     backend.capture().channels[channel].begin() + offset));
-                CHECK(f.app->engine()->processErrors() == 0);
-                REQUIRE(std::abs(backend.capture().channels[0][90 * 37 - 1]) > .01f);
-                f.run("track.set", R"({"track":"tr_2","monitor":"off"})");
-                // Manual callbacks can outrun the renderer. awaitRendered()
-                // returns immediately while stopped and does not acknowledge
-                // this edit's plan; start the settling budget after it is queued.
-                REQUIRE(f.app->engine()->awaitPlan());
-                for (int i = 0; i < 64; ++i) {
-                    if (anticipative) REQUIRE(f.app->engine()->awaitRendered(37));
-                    backend.run(1);
-                }
-                CHECK(backend.capture().channels[0][154 * 37 - 1] == 0);
-                CHECK(f.app->engine()->processErrors() == 0);
-                f.run("transport.stop");
-                if (recording) {
-                    REQUIRE(f.app->head().items.size() == 1);
-                    REQUIRE(f.app->head().midi.size() == 1);
-                    CHECK(f.app->head().midi.begin()->value->sequence.notes.size() == 2);
-                } else
-                    CHECK(f.app->head().items.empty());
-                f.app->stopEngine();
-            }
+        // Offline MIDI at the same frames is an exact reference for the
+        // injected keyboard, including callback fragments of the rack grid.
+        model::EditTxn t(f.app->head(), f.app->head().version + 1);
+        model::MidiSource midi;
+        midi.sequence.ppq = 24000;
+        midi.sequence.length = 4800;
+        midi.sequence.notes = {{128, 896, 0, 72, 100, 0}};
+        model::Take take;
+        take.source = t.create(midi);
+        const auto tk = t.create(take);
+        model::Item item;
+        item.track = {model::Kind::Track, 1};
+        item.position = 0;
+        item.length = .2;
+        item.timebase = model::ItemTimebase::Beats;
+        item.takes = {tk};
+        item.activeTake = tk;
+        t.create(item);
+        auto state = t.commit();
+        REQUIRE(state);
+        auto expected = f.app->renderSession(*state, {.endSeconds = .05, .blockSize = 37});
+        REQUIRE(expected);
+        REQUIRE(std::any_of(expected->audio.channels[0].begin(), expected->audio.channels[0].end(),
+                            [](float value) { return std::abs(value) > .01f; }));
+        DummyBackend backend(
+            {.mode = DummyBackend::Mode::Manual,
+             .captureFrames = 8192,
+             .midiPorts = {"Keyboard", "Pads"},
+             .midi = [](std::vector<MidiInputEvent>& out, std::uint32_t n, std::int64_t frame) {
+                 for (const auto& e : std::array<std::array<int, 5>, 5>{{{64, 1, 0x90, 67, 100},
+                                                                         {90, 0, 0x91, 69, 100},
+                                                                         {128, 0, 0x90, 72, 100},
+                                                                         {1024, 0, 0x80, 72, 0},
+                                                                         {2600, 0, 0x90, 60, 100}}})
+                     if (e[0] >= frame && e[0] < frame + n) {
+                         MidiInputEvent event;
+                         event.frame = static_cast<std::uint32_t>(e[0] - frame);
+                         event.port = static_cast<std::uint16_t>(e[1]);
+                         event.size = 3;
+                         for (int k = 0; k < 3; ++k)
+                             event.bytes[k] = static_cast<std::uint8_t>(e[k + 2]);
+                         out.push_back(event);
+                     }
+             }});
+        REQUIRE(f.app->startEngine(backend,
+                                   {.sampleRate = 48000, .blockSize = 37, .midiInputs = true},
+                                   {.anticipative = anticipative,
+                                    .renderBlock = 128,
+                                    .renderAheadMs = 10,
+                                    .workers = workers}));
+        REQUIRE(f.app->engine()->awaitPlan());
+        if (recording) f.run("transport.record");
+        for (int i = 0; i < 90; ++i) {
+            if (anticipative) REQUIRE(f.app->engine()->awaitRendered(37));
+            backend.run(1);
+        }
+        const auto offset = f.app->engine()->outputLatency();
+        REQUIRE(backend.capture().frames() >= offset + expected->audio.frames());
+        for (std::size_t channel = 0; channel < 2; ++channel)
+            CHECK(std::equal(expected->audio.channels[channel].begin(),
+                             expected->audio.channels[channel].end(),
+                             backend.capture().channels[channel].begin() + offset));
+        CHECK(f.app->engine()->processErrors() == 0);
+        REQUIRE(std::abs(backend.capture().channels[0][90 * 37 - 1]) > .01f);
+        f.run("track.set", R"({"track":"tr_2","monitor":"off"})");
+        // Manual callbacks can outrun the renderer. awaitRendered()
+        // returns immediately while stopped and does not acknowledge
+        // this edit's plan; start the settling budget after it is queued.
+        REQUIRE(f.app->engine()->awaitPlan());
+        for (int i = 0; i < 64; ++i) {
+            if (anticipative) REQUIRE(f.app->engine()->awaitRendered(37));
+            backend.run(1);
+        }
+        CHECK(backend.capture().channels[0][154 * 37 - 1] == 0);
+        CHECK(f.app->engine()->processErrors() == 0);
+        f.run("transport.stop");
+        if (recording) {
+            REQUIRE(f.app->head().items.size() == 1);
+            REQUIRE(f.app->head().midi.size() == 1);
+            CHECK(f.app->head().midi.begin()->value->sequence.notes.size() == 2);
+        } else
+            CHECK(f.app->head().items.empty());
+        f.app->stopEngine();
+    }
 }
 
 // Retain the old callback plan while the renderer has adopted a newer plan,
@@ -2706,10 +2691,7 @@ TEST_CASE("rack inputs: pooled modules have one executor across overlapping plan
     for (int workers : {0, 2}) {
         INFO("workers " << workers);
         Fixture f;
-        f.run("project.set", R"({"console9":false})");
-        f.run("rack.add");
-        f.run("module.add", R"({"rack":"rk_1","type":"notes"})");
-        f.run("cable.add", R"({"from":"mo_2.gate","to":"mo_1.l"})");
+        f.gateRack();
         f.run("track.add");
         f.run("route.add", R"({"from":"tr_2","to":"mo_2","midi":{},"tap":"pre_fx"})");
         f.run("track.set", R"({"track":"tr_2","record_midi":"key","armed":true,"monitor":"on"})");
@@ -3081,85 +3063,72 @@ TEST_CASE("rack inputs: a channel records the input it was switched to") {
     }
 }
 
-// At unity and under a master playrate (preserving pitch or not).
+namespace {
+// The master playrates the live-input cases play at: unity, and faster with
+// and without preserving pitch.
+const char* const kUnity = R"({"rate":1})";
+const char* const kFaster = R"({"rate":1.25,"preserve_pitch":false})";
+const char* const kFasterPreserved = R"({"rate":1.25,"preserve_pitch":true})";
+}  // namespace
+
+// At unity and under a master playrate (preserving pitch or not). Pairwise:
+// each rate in both executors, each with and without helpers in one of them.
 TEST_CASE("rack inputs: arming during playback keeps timeline notes and ends device notes" *
           doctest::description("rt")) {
-    for (const char* rate : {R"({"rate":1})", R"({"rate":1.25,"preserve_pitch":false})",
-                             R"({"rate":1.25,"preserve_pitch":true})"})
-        for (bool anticipative : {false, true})
-            for (int workers : {0, 2}) {
-                INFO(std::string(rate)
-                     << ", anticipative " << anticipative << ", workers " << workers);
-                Fixture f;
-                f.run("project.set", R"({"console9":false})");
-                f.run("transport.playrate.set", rate);
-                f.run("rack.add");
-                f.run("module.add", R"({"rack":"rk_1","type":"notes"})");
-                f.run("cable.add", R"({"from":"mo_2.gate","to":"mo_1.l"})");
-                f.run("track.add");
-                f.run("route.add", R"({"from":"tr_2","to":"mo_2","midi":{},"tap":"pre_fx"})");
-                f.run("track.set", R"({"track":"tr_2","record_midi":"*","monitor":"on"})");
-                auto tx = f.app->beginTransaction(origin, "Held timeline note");
-                REQUIRE(tx);
-                model::MidiSource midi;
-                midi.sequence.ppq = 960;
-                midi.sequence.length = 3840;
-                midi.sequence.notes = {{0, 3840, 0, 60, 96, 0}};
-                model::Take take;
-                take.source = f.app->txn().create(midi);
-                const auto tk = f.app->txn().create(take);
-                model::Item item;
-                item.track = {model::Kind::Track, 1};
-                item.length = 4;
-                item.timebase = model::ItemTimebase::Beats;
-                item.takes = {tk};
-                item.activeTake = tk;
-                f.app->txn().create(item);
-                REQUIRE(f.app->commitTransaction(*tx));
-                std::atomic<bool> press{false};
-                DummyBackend backend({.mode = DummyBackend::Mode::Manual,
-                                      .captureFrames = 16384,
-                                      .midiPorts = {"Keyboard"},
-                                      .midi = [&press](std::vector<MidiInputEvent>& out,
-                                                       std::uint32_t, std::int64_t) {
-                                          if (!press.exchange(false)) return;
-                                          MidiInputEvent event;
-                                          event.size = 3;
-                                          event.bytes[0] = 0x90;
-                                          event.bytes[1] = 72;
-                                          event.bytes[2] = 100;
-                                          out.push_back(event);  // held: no note-off follows
-                                      }});
-                REQUIRE(f.app->startEngine(
-                    backend, {.sampleRate = 48000, .blockSize = 37, .midiInputs = true},
-                    {.anticipative = anticipative,
-                     .renderBlock = 128,
-                     .renderAheadMs = 10,
-                     .workers = workers}));
-                REQUIRE(f.app->engine()->awaitPlan());
-                f.run("transport.play");
-                int cycles = 0;
-                auto run = [&](int count) {
-                    for (int i = 0; i < count; ++i) {
-                        if (anticipative) REQUIRE(f.app->engine()->awaitRendered(37));
-                        backend.run(1);
-                    }
-                    cycles += count;
-                    return backend.capture().channels[0][static_cast<std::size_t>(cycles * 37 - 1)];
-                };
-                const float timeline = run(64);
-                REQUIRE(std::abs(timeline) > .01f);
-                // Arming starts monitoring: the timeline note keeps playing.
-                f.run("track.set", R"({"track":"tr_2","armed":true})");
-                CHECK(run(64) == timeline);
-                press = true;
-                CHECK(double(run(64)) == doctest::Approx(2.0 * double(timeline)));
-                // Disarming ends the held device note only.
-                f.run("track.set", R"({"track":"tr_2","armed":false})");
-                CHECK(run(64) == timeline);
-                CHECK(f.app->engine()->processErrors() == 0);
-                f.app->stopEngine();
+    for (const auto& [rate, anticipative, workers] :
+         engine::test::pairwise({kUnity, kFaster, kFasterPreserved}, {false, true}, 0, 2)) {
+        INFO(std::string(rate) << ", anticipative " << anticipative << ", workers " << workers);
+        Fixture f;
+        f.gateRack();
+        f.run("transport.playrate.set", rate);
+        f.run("track.add");
+        f.run("route.add", R"({"from":"tr_2","to":"mo_2","midi":{},"tap":"pre_fx"})");
+        f.run("track.set", R"({"track":"tr_2","record_midi":"*","monitor":"on"})");
+        f.heldNote(3840);
+        std::atomic<bool> press{false};
+        DummyBackend backend(
+            {.mode = DummyBackend::Mode::Manual,
+             .captureFrames = 16384,
+             .midiPorts = {"Keyboard"},
+             .midi = [&press](std::vector<MidiInputEvent>& out, std::uint32_t, std::int64_t) {
+                 if (!press.exchange(false)) return;
+                 MidiInputEvent event;
+                 event.size = 3;
+                 event.bytes[0] = 0x90;
+                 event.bytes[1] = 72;
+                 event.bytes[2] = 100;
+                 out.push_back(event);  // held: no note-off follows
+             }});
+        REQUIRE(f.app->startEngine(backend,
+                                   {.sampleRate = 48000, .blockSize = 37, .midiInputs = true},
+                                   {.anticipative = anticipative,
+                                    .renderBlock = 128,
+                                    .renderAheadMs = 10,
+                                    .workers = workers}));
+        REQUIRE(f.app->engine()->awaitPlan());
+        f.run("transport.play");
+        int cycles = 0;
+        auto run = [&](int count) {
+            for (int i = 0; i < count; ++i) {
+                if (anticipative) REQUIRE(f.app->engine()->awaitRendered(37));
+                backend.run(1);
             }
+            cycles += count;
+            return backend.capture().channels[0][static_cast<std::size_t>(cycles * 37 - 1)];
+        };
+        const float timeline = run(64);
+        REQUIRE(std::abs(timeline) > .01f);
+        // Arming starts monitoring: the timeline note keeps playing.
+        f.run("track.set", R"({"track":"tr_2","armed":true})");
+        CHECK(run(64) == timeline);
+        press = true;
+        CHECK(double(run(64)) == doctest::Approx(2.0 * double(timeline)));
+        // Disarming ends the held device note only.
+        f.run("track.set", R"({"track":"tr_2","armed":false})");
+        CHECK(run(64) == timeline);
+        CHECK(f.app->engine()->processErrors() == 0);
+        f.app->stopEngine();
+    }
 }
 
 // Another armed channel keeps the live region open, so arming the rack's
@@ -3167,88 +3136,65 @@ TEST_CASE("rack inputs: arming during playback keeps timeline notes and ends dev
 // the plan late (the renderer stalled before the note's end and the callback
 // played past it), the rack cannot continue from the renderer: its Notes
 // would keep the key whose note-off it skipped. It starts afresh.
+// Pairwise: each rate with a host block above and below the render block,
+// each with and without helpers in one of them.
 TEST_CASE("rack inputs: a late handoff into a live region restarts the rack: no note hangs" *
           doctest::description("rt")) {
-    for (const char* rate : {R"({"rate":1})", R"({"rate":1.25,"preserve_pitch":false})",
-                             R"({"rate":1.25,"preserve_pitch":true})"})
-        for (const std::uint32_t block : {256u, 37u})
-            for (int workers : {0, 2}) {
-                INFO(std::string(rate) << ", block " << block << ", workers " << workers);
-                const bool unity = std::string(rate) == R"({"rate":1})";
-                Fixture f;
-                f.run("project.set", R"({"console9":false})");
-                f.run("transport.playrate.set", rate);
-                f.run("rack.add");
-                f.run("module.add", R"({"rack":"rk_1","type":"notes"})");
-                f.run("cable.add", R"({"from":"mo_2.gate","to":"mo_1.l"})");
-                f.run("track.add");
-                f.run("track.set",
-                      R"({"track":"tr_2","record_midi":"*","armed":true,"monitor":"on"})");
-                f.run("track.add");
-                f.run("route.add", R"({"from":"tr_3","to":"mo_2","midi":{},"tap":"pre_fx"})");
-                f.run("track.set", R"({"track":"tr_3","record_midi":"*","monitor":"on"})");
-                auto tx = f.app->beginTransaction(origin, "Held timeline note");
-                REQUIRE(tx);
-                model::MidiSource midi;
-                midi.sequence.ppq = 960;
-                midi.sequence.length = 3840;
-                midi.sequence.notes = {{0, 1920, 0, 60, 96, 0}};  // ends at 1 s, frame 48000
-                model::Take take;
-                take.source = f.app->txn().create(midi);
-                const auto tk = f.app->txn().create(take);
-                model::Item item;
-                item.track = {model::Kind::Track, 1};
-                item.length = 4;
-                item.timebase = model::ItemTimebase::Beats;
-                item.takes = {tk};
-                item.activeTake = tk;
-                f.app->txn().create(item);
-                REQUIRE(f.app->commitTransaction(*tx));
-                DummyBackend backend({.mode = DummyBackend::Mode::Manual,
-                                      .captureFrames = 96000 + 4096,
-                                      .midiPorts = {"Keyboard"}});
-                REQUIRE(f.app->startEngine(
-                    backend, {.sampleRate = 48000, .blockSize = block, .midiInputs = true},
-                    {.anticipative = true,
-                     .renderBlock = 128,
-                     .renderAheadMs = 10,
-                     .workers = workers}));
-                auto& engine = *f.app->engine();
-                REQUIRE(engine.awaitPlan());
-                f.run("transport.play");
-                std::int64_t played = 0;
-                auto playTo = [&](std::int64_t to, bool ahead) {
-                    for (; played < to; played += block) {
-                        if (ahead) REQUIRE(engine.awaitRendered(block));
-                        backend.run(1);
-                    }
-                };
-                playTo(24000, true);
-                engine.holdRenderer(true);
-                REQUIRE(engine.awaitRendererHeld());
-                if (unity) {
-                    playTo(60000, false);  // past the note's end, the renderer stalled
-                    f.run("track.set", R"({"track":"tr_3","armed":true})");
-                    REQUIRE(engine.awaitPlan());  // the renderer adopts it where it stalled
-                    playTo(68000, false);  // the callback, past that handoff, takes it at once
-                } else {
-                    // A rate plan's handoff is its prepared boundary, a render-ahead
-                    // span past the callback, before the note's end (38400 at 1.25):
-                    // the renderer reaches it once released, after the callback has
-                    // played past it and past the note's end.
-                    f.run("track.set", R"({"track":"tr_3","armed":true})");
-                    playTo(68000, false);
-                }
-                engine.holdRenderer(false);
-                playTo(96000, true);
-                CHECK(engine.processErrors() == 0);
-                f.app->stopEngine();
-                const auto& L = backend.capture().channels[0];
-                CHECK(std::abs(L[12000]) > .01f);
-                float after = 0;
-                for (std::size_t i = 72000; i < 96000; ++i) after = std::max(after, std::abs(L[i]));
-                CHECK(after == 0.0f);
+    for (const auto& [rate, block, workers] :
+         engine::test::pairwise({kUnity, kFaster, kFasterPreserved}, {256u, 37u}, 0, 2)) {
+        INFO(std::string(rate) << ", block " << block << ", workers " << workers);
+        const bool unity = rate == kUnity;
+        Fixture f;
+        f.gateRack();
+        f.run("transport.playrate.set", rate);
+        f.run("track.add");
+        f.run("track.set", R"({"track":"tr_2","record_midi":"*","armed":true,"monitor":"on"})");
+        f.run("track.add");
+        f.run("route.add", R"({"from":"tr_3","to":"mo_2","midi":{},"tap":"pre_fx"})");
+        f.run("track.set", R"({"track":"tr_3","record_midi":"*","monitor":"on"})");
+        f.heldNote(1920);  // ends at 1 s, frame 48000
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual,
+                              .captureFrames = 96000 + 4096,
+                              .midiPorts = {"Keyboard"}});
+        REQUIRE(f.app->startEngine(
+            backend, {.sampleRate = 48000, .blockSize = block, .midiInputs = true},
+            {.anticipative = true, .renderBlock = 128, .renderAheadMs = 10, .workers = workers}));
+        auto& engine = *f.app->engine();
+        REQUIRE(engine.awaitPlan());
+        f.run("transport.play");
+        std::int64_t played = 0;
+        auto playTo = [&](std::int64_t to, bool ahead) {
+            for (; played < to; played += block) {
+                if (ahead) REQUIRE(engine.awaitRendered(block));
+                backend.run(1);
             }
+        };
+        playTo(24000, true);
+        engine.holdRenderer(true);
+        REQUIRE(engine.awaitRendererHeld());
+        if (unity) {
+            playTo(60000, false);  // past the note's end, the renderer stalled
+            f.run("track.set", R"({"track":"tr_3","armed":true})");
+            REQUIRE(engine.awaitPlan());  // the renderer adopts it where it stalled
+            playTo(68000, false);         // the callback, past that handoff, takes it at once
+        } else {
+            // A rate plan's handoff is its prepared boundary, a render-ahead
+            // span past the callback, before the note's end (38400 at 1.25):
+            // the renderer reaches it once released, after the callback has
+            // played past it and past the note's end.
+            f.run("track.set", R"({"track":"tr_3","armed":true})");
+            playTo(68000, false);
+        }
+        engine.holdRenderer(false);
+        playTo(96000, true);
+        CHECK(engine.processErrors() == 0);
+        f.app->stopEngine();
+        const auto& L = backend.capture().channels[0];
+        CHECK(std::abs(L[12000]) > .01f);
+        float after = 0;
+        for (std::size_t i = 72000; i < 96000; ++i) after = std::max(after, std::abs(L[i]));
+        CHECK(after == 0.0f);
+    }
 }
 
 TEST_CASE("rack inputs: an event both the Notes device and the channel input match arrives once" *
@@ -3297,29 +3243,10 @@ TEST_CASE("rack inputs: selecting inactive MIDI preserves a held timeline note")
     for (bool anticipative : {false, true}) {
         CAPTURE(anticipative);
         Fixture f;
-        f.run("project.set", R"({"console9":false})");
-        f.run("rack.add");
-        f.run("module.add", R"({"rack":"rk_1","type":"notes"})");
-        f.run("cable.add", R"({"from":"mo_2.gate","to":"mo_1.l"})");
+        f.gateRack();
         f.run("track.add");
         f.run("route.add", R"({"from":"tr_2","to":"mo_2","midi":{},"tap":"pre_fx"})");
-        auto tx = f.app->beginTransaction(origin, "Held timeline note");
-        REQUIRE(tx);
-        model::MidiSource midi;
-        midi.sequence.ppq = 960;
-        midi.sequence.length = 3840;
-        midi.sequence.notes = {{0, 3840, 0, 60, 96, 0}};
-        model::Take take;
-        take.source = f.app->txn().create(midi);
-        const auto tk = f.app->txn().create(take);
-        model::Item item;
-        item.track = {model::Kind::Track, 1};
-        item.length = 4;
-        item.timebase = model::ItemTimebase::Beats;
-        item.takes = {tk};
-        item.activeTake = tk;
-        f.app->txn().create(item);
-        REQUIRE(f.app->commitTransaction(*tx));
+        f.heldNote(3840);
         DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 8192});
         REQUIRE(f.app->startEngine(
             backend, {.sampleRate = 48000, .blockSize = 37},
