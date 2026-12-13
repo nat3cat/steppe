@@ -11,6 +11,24 @@
 #include <set>
 
 namespace supple::cmd {
+json::Value encodeError(const Error& error, ErrorFormat format) {
+    auto out = json::Value::object();
+    out["code"] = error.code;
+    out["message"] = error.message;
+    if (format != ErrorFormat::Cli || !error.path.empty()) out["path"] = error.path;
+    if (format != ErrorFormat::Cli || !error.hint.empty()) out["hint"] = error.hint;
+    if (format != ErrorFormat::Command && error.loc) {
+        out["line"] = error.loc->line;
+        out["column"] = error.loc->column;
+    }
+    if (!error.details.empty()) {
+        auto details = json::Value::array();
+        for (const auto& detail : error.details) details.push_back(encodeError(detail, format));
+        out["details"] = std::move(details);
+    }
+    return out;
+}
+
 namespace {
 std::string kindName(Kind kind) {
     switch (kind) {

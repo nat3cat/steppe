@@ -215,7 +215,7 @@ std::optional<double> EngineApp::moveKnob(
                              "midi:" + id.str() + ":" + key + ":" + std::to_string(state.serial)};
     if (!commands_) return std::nullopt;
     if (auto set = commands_->execute({"module.set", std::move(args), origin}); !set) {
-        emit("engine.error", pluginErrorJson(set.error()));
+        emit("engine.error", cmd::encodeError(set.error()));
         return std::nullopt;
     }
     return rack::knobPosition(p, to);
@@ -293,7 +293,7 @@ std::optional<double> EngineApp::moveParam(
             "midi:" + id.str() + ":" + param + ":" + std::to_string(state.serial)};
         if (!commands_) return std::nullopt;
         if (auto set = commands_->execute({"fx.param.set", std::move(args), origin}); !set) {
-            emit("engine.error", pluginErrorJson(set.error()));
+            emit("engine.error", cmd::encodeError(set.error()));
             return std::nullopt;
         }
         return to;
@@ -307,7 +307,7 @@ std::optional<double> EngineApp::moveParam(
     mainWake_.notify();  // rest deadline was published above
     if (live)
         if (auto set = live->setParam(target.id, value); !set) {
-            emit("engine.error", pluginErrorJson(set.error()));
+            emit("engine.error", cmd::encodeError(set.error()));
             return std::nullopt;
         }
     return to;
@@ -369,7 +369,7 @@ void EngineApp::commitLearned(bool all) {
             committingLearn_ = true;
             auto st = commitOutputGesture(key, gesture);
             committingLearn_ = false;
-            if (!st) emit("engine.error", pluginErrorJson(st.error()));
+            if (!st) emit("engine.error", cmd::encodeError(st.error()));
             continue;
         }
         if (!commands_) continue;
@@ -380,7 +380,7 @@ void EngineApp::commitLearned(bool all) {
         args["values"] = std::move(values);
         auto set = commands_->execute(
             {"fx.param.set", std::move(args), {cmd::Origin::Type::Internal, "midi", ""}});
-        if (!set) emit("engine.error", pluginErrorJson(set.error()));
+        if (!set) emit("engine.error", cmd::encodeError(set.error()));
     }
 }
 

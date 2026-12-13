@@ -544,7 +544,7 @@ std::optional<double> EngineApp::moveControl(
     if (auto set =
             commands_->execute({std::string(owner.prefix) + ".set", std::move(args), origin});
         !set) {
-        emit("engine.error", pluginErrorJson(set.error()));
+        emit("engine.error", cmd::encodeError(set.error()));
         return std::nullopt;
     }
     return to;

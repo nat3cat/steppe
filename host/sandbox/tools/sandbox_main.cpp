@@ -15,8 +15,6 @@
 //   <slug>-sandbox serve [--workdir DIR] [--plugin-path P]... [--instance NAME] [--socket PATH]
 //       Serve the command bus on a Unix socket from the model thread.
 #if defined(_WIN32)
-#include <fcntl.h>
-#include <io.h>
 #include <process.h>
 #define getpid _getpid
 #else
@@ -24,6 +22,7 @@
 #endif
 
 #include <supple/base/paths.h>
+#include <supple/cmd/cli.h>
 #include <supple/mcp/server.h>
 #include <supple/rpc/model_loop.h>
 #include <chrono>
@@ -43,21 +42,7 @@ using namespace supple;
 namespace fs = std::filesystem;
 
 namespace {
-int inputDescriptor() {
-#if defined(_WIN32)
-    return _fileno(stdin);
-#else
-    return ::fileno(stdin);
-#endif
-}
-
-int outputDescriptor() {
-#if defined(_WIN32)
-    return _fileno(stdout);
-#else
-    return ::fileno(stdout);
-#endif
-}
+using cmd::cli::print;
 
 int usage() {
     std::fprintf(
@@ -101,47 +86,18 @@ void addDefaultPlugins(sandbox::SessionOptions& options) {
     for (const auto& path : host::defaultSearchPath()) options.pluginPath.push_back(path);
 }
 
-json::Value errorJson(const Error& e) {
-    json::Value v = json::Value::object();
-    v["code"] = e.code;
-    v["message"] = e.message;
-    if (!e.path.empty()) v["path"] = e.path;
-    if (!e.hint.empty()) v["hint"] = e.hint;
-    if (e.loc) {
-        v["line"] = e.loc->line;
-        v["column"] = e.loc->column;
-    }
-    if (!e.details.empty()) {
-        json::Value d = json::Value::array();
-        for (const auto& x : e.details) d.push_back(errorJson(x));
-        v["details"] = std::move(d);
-    }
-    return v;
-}
-
-void print(const json::Value& v) {
-    std::string text = json::writeCanonical(v);
-    std::fwrite(text.data(), 1, text.size(), stdout);
-    std::fputc('\n', stdout);
-}
-
 }  // namespace
 
 int main(int argc, char** argv) {
-#if defined(_WIN32)
-    _setmode(_fileno(stdin), _O_BINARY);
-    _setmode(_fileno(stdout), _O_BINARY);
-#endif
-
-    std::vector<std::string> args(argv + 1, argv + argc);
+    auto args = cmd::cli::arguments(argc, argv);
     if (args.empty()) return usage();
     // Offline evaluation tooling, outside the frozen command/MCP registry.
     if (args[0] == "eval-reference") {
         if (args.size() != 2) return usage();
         auto request = json::parse(args[1]);
         if (!request || !request->isObject()) {
-            print(errorJson(Error("eval.arguments", "expected an object", {},
-                                  "reference, test, reference_note_off_s, test_note_off_s")));
+            print(Error("eval.arguments", "expected an object", {},
+                        "reference, test, reference_note_off_s, test_note_off_s"));
             return 1;
         }
         auto read = [&](std::string_view fileKey, std::string_view endKey,
@@ -160,19 +116,19 @@ int main(int argc, char** argv) {
         double referenceNoteOff = 0.0, testNoteOff = 0.0;
         auto reference = read("reference", "reference_note_off_s", referenceNoteOff);
         if (!reference) {
-            print(errorJson(reference.error()));
+            print(reference.error());
             return 1;
         }
         auto test = read("test", "test_note_off_s", testNoteOff);
         if (!test) {
-            print(errorJson(test.error()));
+            print(test.error());
             return 1;
         }
         // The same scored comparison `compare` reports (optimize_loss.h).
         const auto scored =
             sandbox::detail::referenceScore(*reference, referenceNoteOff, *test, testNoteOff);
         if (!scored) {
-            print(errorJson(scored.error()));
+            print(scored.error());
             return 1;
         }
         json::Value result = json::Value::object();
@@ -251,7 +207,7 @@ int main(int argc, char** argv) {
         }
         mcp::Server server(registry, dispatcher);
         // The tick drains the host's events: MCP has no event channel.
-        auto status = server.serve(inputDescriptor(), outputDescriptor(),
+        auto status = server.serve(cmd::cli::inputDescriptor(), cmd::cli::outputDescriptor(),
                                    mcp::Tick{[&] {
                                                  host.tick();
                                                  host.takeEvents();
@@ -264,38 +220,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    if (args[0] == "registry") {
-        if (args.size() == 1) {
-            print(registry.exportJson());
-        } else if (args[1] == "--markdown") {
-            const std::string md = cmd::markdownReference(registry);
-            std::fwrite(md.data(), 1, md.size(), stdout);
-        } else if (args[1] == "--mcp-tools") {
-            print(cmd::mcpToolList(registry));
-        } else if (args[1] == "--markdown-dir" && args.size() == 3) {
-            if (auto written = cmd::writeMarkdownDirectory(registry, args[2]); !written) {
-                print(errorJson(written.error()));
-                return 1;
-            }
-        } else if (args[1] == "--groups" && args.size() == 2) {
-            auto groups = registry.groupsResult();
-            print(cmd::groupIndex(*groups));
-        } else if (args[1] == "--group" && args.size() == 3) {
-            auto listed = registry.listResult("", "", "", args[2]);
-            if (!listed) {
-                print(errorJson(listed.error()));
-                return 1;
-            }
-            print(cmd::rowIndex(*listed));
-        } else if (args[1] == "--lua") {
-            const std::string stubs = cmd::luaStubs(registry);
-            std::fwrite(stubs.data(), 1, stubs.size(), stdout);
-        } else {
-            return usage();
-        }
-        return 0;
-    }
-
+    if (args[0] == "registry") return cmd::cli::showRegistry(registry, args, usage);
     if (args[0] == "exec") {
         if (args.size() < 2) return usage();
         sandbox::SessionOptions options;
@@ -319,36 +244,24 @@ int main(int argc, char** argv) {
         addDefaultPlugins(options);
         auto parsed = json::parse(args[1]);
         if (!parsed || !parsed->isObject()) {
-            print(errorJson(parsed ? Error("cli.invocation", "the invocation must be an object", {},
-                                           R"({"command": "plugin.list", "args": {}})")
-                                   : parsed.error()));
+            print(parsed ? Error("cli.invocation", "the invocation must be an object", {},
+                                 R"({"command": "plugin.list", "args": {}})")
+                         : parsed.error());
             return 1;
         }
         auto session = sandbox::Session::open(options);
         if (!session) {
-            print(errorJson(session.error()));
+            print(session.error());
             return 1;
         }
         const fs::path log = options.workdir / "commands.ndjson";
         sandbox::SandboxHost host(std::move(*session), log);
         cmd::Dispatcher dispatcher(registry, host);
         host.attachCommands(dispatcher);
-        cmd::Invocation inv;
-        inv.origin = {cmd::Origin::Type::Rpc, "cli", ""};
-        if (const json::Value* batch = parsed->find("batch")) {
-            inv.command = "batch";
-            inv.args = *batch;
-        } else if (const json::Value* c = parsed->find("command"); c && c->isString()) {
-            inv.command = c->asString();
-            if (const json::Value* a = parsed->find("args")) inv.args = *a;
-        } else {
-            print(errorJson(Error("cli.invocation", "missing \"command\" or \"batch\"", {},
-                                  R"({"command": "plugin.list", "args": {}})")));
-            return 1;
-        }
-        auto result = dispatcher.execute(inv);
+        auto result = cmd::cli::execute(dispatcher, std::move(*parsed),
+                                        R"({"command": "plugin.list", "args": {}})");
         if (!result) {
-            print(errorJson(result.error()));
+            print(result.error());
             return 1;
         }
         print(*result);

@@ -1335,7 +1335,6 @@ class EngineApp : public cmd::Host {
     // Whose outputs were dropped since the last recovery (all: unknown).
     std::vector<model::Id> overflowFx_;
     bool overflowAll_ = false;
-    static json::Value pluginErrorJson(const Error& error);
     std::vector<model::Id> pendingDirtyStates_;
     std::vector<host::Instance*> serviceInstances() const;
     void consumePluginOutputs();

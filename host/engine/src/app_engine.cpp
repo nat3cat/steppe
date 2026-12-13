@@ -840,7 +840,7 @@ EngineStatus EngineApp::engineStatus() {
         auto failure = json::Value::object();
         failure["fx"] = id.str();
         failure["reason"] = error.message;
-        failure["error"] = pluginErrorJson(error);
+        failure["error"] = cmd::encodeError(error);
         if (auto incident = pool_->failureIncident(id); !incident.empty())
             failure["incident"] = std::move(incident);
         st.failedErrors.asArray().push_back(std::move(failure));

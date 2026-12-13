@@ -1,26 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "supple/commands/scan.h"
+#include <supple/cmd/bus.h>
 
 namespace supple::plugin_commands {
 namespace {
 ScanReason scanReason(const Error& e) {
     ScanReason r{e.code, e.message, e.path, e.hint, {}};
     if (!e.details.empty()) {
-        auto encode = [](auto&& self, const Error& error) -> json::Value {
-            json::Value v = json::Value::object();
-            v["code"] = error.code;
-            v["message"] = error.message;
-            v["path"] = error.path;
-            v["hint"] = error.hint;
-            if (!error.details.empty()) {
-                v["details"] = json::Value::array();
-                for (const auto& d : error.details) v["details"].push_back(self(self, d));
-            }
-            return v;
-        };
         r.details = std::vector<json::Value>{};
-        for (const auto& d : e.details) r.details->push_back(encode(encode, d));
+        for (const auto& d : e.details) r.details->push_back(cmd::encodeError(d));
     }
     return r;
 }

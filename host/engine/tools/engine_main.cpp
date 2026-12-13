@@ -22,13 +22,10 @@
 //       seconds; Ctrl-C stops), then print engine.status.
 #include "supple/diagnostics/frontend.h"
 #include "supple/diagnostics/reports.h"
-#if defined(_WIN32)
-#include <fcntl.h>
-#include <io.h>
-#endif
 
 #include <supple/base/chars.h>
 #include <supple/base/paths.h>
+#include <supple/cmd/cli.h>
 #include <supple/mcp/server.h>
 #include <supple/rpc/model_loop.h>
 #include <atomic>
@@ -54,21 +51,7 @@ using namespace supple;
 namespace fs = std::filesystem;
 
 namespace {
-int inputDescriptor() {
-#if defined(_WIN32)
-    return _fileno(stdin);
-#else
-    return ::fileno(stdin);
-#endif
-}
-
-int outputDescriptor() {
-#if defined(_WIN32)
-    return _fileno(stdout);
-#else
-    return ::fileno(stdout);
-#endif
-}
+using cmd::cli::print;
 
 int usage() {
     const auto slug = std::string(product::kSlug);
@@ -87,30 +70,6 @@ int usage() {
         "[--input-device NAME] [--rate HZ] [--inputs N] [--outputs N] [--plugin-path P]...\n",
         slug.c_str(), slug.c_str(), slug.c_str(), slug.c_str(), slug.c_str(), slug.c_str());
     return 2;
-}
-
-json::Value errorJson(const Error& e) {
-    json::Value v = json::Value::object();
-    v["code"] = e.code;
-    v["message"] = e.message;
-    if (!e.path.empty()) v["path"] = e.path;
-    if (!e.hint.empty()) v["hint"] = e.hint;
-    if (e.loc) {
-        v["line"] = e.loc->line;
-        v["column"] = e.loc->column;
-    }
-    if (!e.details.empty()) {
-        json::Value d = json::Value::array();
-        for (const auto& x : e.details) d.push_back(errorJson(x));
-        v["details"] = std::move(d);
-    }
-    return v;
-}
-
-void print(const json::Value& v) {
-    const std::string text = json::writeCanonical(v);
-    std::fwrite(text.data(), 1, text.size(), stdout);
-    std::fputc('\n', stdout);
 }
 
 fs::path defaultWorkdir() {
@@ -166,9 +125,9 @@ int play(const cmd::Registry& registry, const std::vector<std::string>& args) {
             double real = 0;
             if (!(integer ? parseNumber(text, whole) : parseNumber(text, real)) ||
                 (option == "--seconds" && real < 0)) {
-                print(errorJson(Error("cli.number", "invalid number for " + option, "/" + key,
-                                      integer ? "provide a complete decimal integer"
-                                              : "provide a complete finite nonnegative number")));
+                print(Error("cli.number", "invalid number for " + option, "/" + key,
+                            integer ? "provide a complete decimal integer"
+                                    : "provide a complete finite nonnegative number"));
                 return 2;
             }
             if (option == "--bar")
@@ -197,11 +156,11 @@ int play(const cmd::Registry& registry, const std::vector<std::string>& args) {
     for (auto& p : host::defaultSearchPath()) options.pluginPath.push_back(p);
     auto app = engine::EngineApp::create(options);
     if (!app) {
-        print(errorJson(app.error()));
+        print(app.error());
         return 1;
     }
     if (auto st = (*app)->open(project); !st) {
-        print(errorJson(st.error()));
+        print(st.error());
         return 1;
     }
     cmd::Dispatcher dispatcher(registry, **app);
@@ -214,7 +173,7 @@ int play(const cmd::Registry& registry, const std::vector<std::string>& args) {
     for (auto [command, a] : {std::pair{"engine.start", start}, std::pair{"transport.seek", seek},
                               std::pair{"transport.play", json::Value::object()}}) {
         if (auto r = run(command, a); !r) {
-            print(errorJson(r.error()));
+            print(r.error());
             return 1;
         }
     }
@@ -234,7 +193,7 @@ int play(const cmd::Registry& registry, const std::vector<std::string>& args) {
     auto status = run("engine.status", json::Value::object());
     (void)run("engine.stop", json::Value::object());
     if (!status) {
-        print(errorJson(status.error()));
+        print(status.error());
         return 1;
     }
     print(*status);
@@ -244,12 +203,7 @@ int play(const cmd::Registry& registry, const std::vector<std::string>& args) {
 }  // namespace
 
 int frontendMain(int argc, char** argv) {
-#if defined(_WIN32)
-    _setmode(_fileno(stdin), _O_BINARY);
-    _setmode(_fileno(stdout), _O_BINARY);
-#endif
-
-    std::vector<std::string> args(argv + 1, argv + argc);
+    auto args = cmd::cli::arguments(argc, argv);
     if (args.empty()) return usage();
     // The plugin bridge (isolated fx).
     (void)host::locateBridgeExecutable(std::string(product::kSlug) + "-bridge");
@@ -393,7 +347,7 @@ int frontendMain(int argc, char** argv) {
             return watches;
         };
         tick.fn();
-        auto status = server.serve(inputDescriptor(), outputDescriptor(), tick);
+        auto status = server.serve(cmd::cli::inputDescriptor(), cmd::cli::outputDescriptor(), tick);
         (*app)->stopEngine();  // EOF/error still finishes audio and MIDI takes on the model thread
         if (!status) {
             std::fprintf(stderr, "%s\n", status.error().toString().c_str());
@@ -402,36 +356,7 @@ int frontendMain(int argc, char** argv) {
         (*app)->settleCleanSuspects();  // a run that ended well clears what it loaded normally
         return 0;
     }
-    if (args[0] == "registry") {
-        if (args.size() == 1)
-            print(registry.exportJson());
-        else if (args[1] == "--markdown") {
-            const std::string md = cmd::markdownReference(registry);
-            std::fwrite(md.data(), 1, md.size(), stdout);
-        } else if (args[1] == "--mcp-tools")
-            print(cmd::mcpToolList(registry));
-        else if (args[1] == "--markdown-dir" && args.size() == 3) {
-            if (auto written = cmd::writeMarkdownDirectory(registry, args[2]); !written) {
-                print(errorJson(written.error()));
-                return 1;
-            }
-        } else if (args[1] == "--groups" && args.size() == 2) {
-            auto groups = registry.groupsResult();
-            print(cmd::groupIndex(*groups));
-        } else if (args[1] == "--group" && args.size() == 3) {
-            auto listed = registry.listResult("", "", "", args[2]);
-            if (!listed) {
-                print(errorJson(listed.error()));
-                return 1;
-            }
-            print(cmd::rowIndex(*listed));
-        } else if (args[1] == "--lua") {
-            const std::string stubs = cmd::luaStubs(registry);
-            std::fwrite(stubs.data(), 1, stubs.size(), stdout);
-        } else
-            return usage();
-        return 0;
-    }
+    if (args[0] == "registry") return cmd::cli::showRegistry(registry, args, usage);
     if (args[0] == "modules") {
         if (args.size() != 2 || args[1] != "--markdown") return usage();
         const std::string md = engine::moduleReference();
@@ -464,51 +389,39 @@ int frontendMain(int argc, char** argv) {
     for (auto& p : host::defaultSearchPath()) options.pluginPath.push_back(p);
     auto app = engine::EngineApp::create(options);
     if (!app) {
-        print(errorJson(app.error()));
+        print(app.error());
         return 1;
     }
     if (!project.empty() && fs::exists(project)) {
         auto st = (*app)->open(project);
         if (!st) {
-            print(errorJson(st.error()));
+            print(st.error());
             return 1;
         }
     }
     auto parsed = json::parse(args[1]);
     if (!parsed || !parsed->isObject()) {
-        print(errorJson(parsed ? Error("cli.invocation", "the invocation must be an object")
-                               : parsed.error()));
+        print(parsed ? Error("cli.invocation", "the invocation must be an object")
+                     : parsed.error());
         return 1;
     }
     cmd::Dispatcher dispatcher(registry, **app);
     (*app)->attachCommands(dispatcher);
-    cmd::Invocation inv;
-    inv.origin = {cmd::Origin::Type::Rpc, "cli", ""};
-    if (const json::Value* batch = parsed->find("batch")) {
-        inv.command = "batch";
-        inv.args = *batch;
-    } else if (const json::Value* c = parsed->find("command"); c && c->isString()) {
-        inv.command = c->asString();
-        if (const json::Value* a = parsed->find("args")) inv.args = *a;
-    } else {
-        print(errorJson(Error("cli.invocation", "missing \"command\" or \"batch\"", {},
-                              R"({"command": "session.describe", "args": {}})")));
-        return 1;
-    }
-    auto result = dispatcher.execute(inv);
+    auto result = cmd::cli::execute(dispatcher, std::move(*parsed),
+                                    R"({"command": "session.describe", "args": {}})");
     if (!result) {
-        print(errorJson(result.error()));
+        print(result.error());
         return 1;
     }
     if (save) {
         const fs::path target = project.empty() ? (*app)->projectPath() : project;
         if (target.empty()) {
-            print(errorJson(Error("cli.save", "--save needs --project FILE")));
+            print(Error("cli.save", "--save needs --project FILE"));
             return 1;
         }
         auto st = (*app)->save(target);
         if (!st) {
-            print(errorJson(st.error()));
+            print(st.error());
             return 1;
         }
     }

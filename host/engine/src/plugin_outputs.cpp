@@ -21,20 +21,6 @@ bool global(const host::OutputEvent& e) {
 
 }  // namespace
 
-json::Value EngineApp::pluginErrorJson(const Error& e) {
-    auto out = json::Value::object();
-    out["code"] = e.code;
-    out["message"] = e.message;
-    out["path"] = e.path;
-    out["hint"] = e.hint;
-    if (!e.details.empty()) {
-        out["details"] = json::Value::array();
-        for (const auto& detail : e.details)
-            out["details"].asArray().push_back(pluginErrorJson(detail));
-    }
-    return out;
-}
-
 Status EngineApp::commitOutputGesture(const OutputKey& key, const OutputGesture& gesture) {
     if (!gesture.latest || model::frozenOwner(head(), key.first)) return {};
     const auto* fx = head().fx.find(key.first);
@@ -357,7 +343,7 @@ void EngineApp::consumePluginOutputs() {
     if (txn_) return;
     auto commit = [&](const OutputKey& key, const OutputGesture& gesture) {
         auto result = commitOutputGesture(key, gesture);
-        if (!result) emit("engine.error", pluginErrorJson(result.error()));
+        if (!result) emit("engine.error", cmd::encodeError(result.error()));
         // Our own rebuild does not make the rest of this drain stale. External
         // changes are detected at the next entry, before another drain is used.
         outputGeneration_ = engine_ ? engine_->planGeneration() : 0;
@@ -488,7 +474,7 @@ void EngineApp::checkFailures() {
         auto payload = json::Value::object();
         payload["fx"] = id.str();
         payload["reason"] = error.message;
-        payload["error"] = pluginErrorJson(error);
+        payload["error"] = cmd::encodeError(error);
         if (auto incident = pool_->failureIncident(id); !incident.empty())
             payload["incident"] = std::move(incident);
         emit("fx.failed", std::move(payload));

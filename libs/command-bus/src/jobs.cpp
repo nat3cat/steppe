@@ -6,21 +6,6 @@
 #include <exception>
 
 namespace supple::cmd {
-namespace {
-json::Value errorJson(const Error& error) {
-    json::Value value = json::Value::object();
-    value["code"] = error.code;
-    value["message"] = error.message;
-    value["path"] = error.path;
-    value["hint"] = error.hint;
-    if (!error.details.empty()) {
-        value["details"] = json::Value::array();
-        for (const auto& detail : error.details) value["details"].push_back(errorJson(detail));
-    }
-    return value;
-}
-}  // namespace
-
 json::Value JobManager::snapshot(const Job& job) {
     json::Value value = json::Value::object();
     value["job"] = job.id;
@@ -28,7 +13,7 @@ json::Value JobManager::snapshot(const Job& job) {
     value["progress"] = job.progress;
     value["progress"]["fraction"] = job.fraction->load(std::memory_order_relaxed);
     if (job.status == "done" || !job.result.isNull()) value["result"] = job.result;
-    if (job.status == "failed") value["error"] = errorJson(job.error);
+    if (job.status == "failed") value["error"] = encodeError(job.error);
     return value;
 }
 std::string JobManager::create() {

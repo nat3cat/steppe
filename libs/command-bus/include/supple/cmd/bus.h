@@ -23,6 +23,11 @@
 
 namespace supple::cmd {
 
+// Command results and events use fixed path and hint fields. RPC adds source
+// locations. The CLI includes locations but omits empty path and hint fields.
+enum class ErrorFormat { Command, Rpc, Cli };
+json::Value encodeError(const Error&, ErrorFormat = ErrorFormat::Command);
+
 enum class Kind : std::uint8_t { Query, Edit, Action };
 enum class Exposure : std::uint8_t { McpTool, McpExec, Internal };
 struct ErrorSpec {

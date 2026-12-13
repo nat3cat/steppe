@@ -1172,19 +1172,7 @@ Status SandboxHost::rollbackTransaction(std::uint64_t id) {
 Result<std::function<Status()>> SandboxHost::invocationSavepoint() {
     if (!session_->inTransaction()) return std::function<Status()>{};
     auto report = [this](const Error& error) {
-        auto encode = [](auto&& self, const Error& e) -> json::Value {
-            json::Value value = json::Value::object();
-            value["code"] = e.code;
-            value["message"] = e.message;
-            value["path"] = e.path;
-            value["hint"] = e.hint;
-            if (!e.details.empty()) {
-                value["details"] = json::Value::array();
-                for (const auto& detail : e.details) value["details"].push_back(self(self, detail));
-            }
-            return value;
-        };
-        emit("sandbox.savepoint_failed", encode(encode, error));
+        emit("sandbox.savepoint_failed", cmd::encodeError(error));
     };
     auto saved = session_->invocationSavepoint();
     if (!saved) {

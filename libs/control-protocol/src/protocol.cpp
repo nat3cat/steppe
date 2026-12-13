@@ -48,22 +48,7 @@ bool requestIdFits(const json::Value& id) {
     if (id.isString() && id.asString().size() > kMaxRequestIdBytes - 2) return false;
     return json::writeCompact(id).size() <= kMaxRequestIdBytes;
 }
-json::Value errorJson(const Error& error) {
-    json::Value out = json::Value::object();
-    out["code"] = error.code;
-    out["message"] = error.message;
-    out["path"] = error.path;
-    out["hint"] = error.hint;
-    if (error.loc) {
-        out["line"] = error.loc->line;
-        out["column"] = error.loc->column;
-    }
-    if (!error.details.empty()) {
-        out["details"] = json::Value::array();
-        for (const auto& detail : error.details) out["details"].push_back(errorJson(detail));
-    }
-    return out;
-}
+json::Value errorJson(const Error& error) { return cmd::encodeError(error, cmd::ErrorFormat::Rpc); }
 Error errorFromJson(const json::Value& value) {
     if (!value.isObject()) return Error("rpc.remote", "remote error has no structured data");
     auto get = [&](std::string_view key) {
