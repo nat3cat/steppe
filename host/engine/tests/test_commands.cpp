@@ -33,10 +33,16 @@ struct Workdir : ProcessTempDir {
     Workdir() : ProcessTempDir("supple-engine-commands-", true) {}
 };
 
-std::unique_ptr<EngineApp> makeApp(const fs::path& path) {
+// Every folder a command may write sits in the test's own, never the user's config.
+std::unique_ptr<EngineApp> makeApp(const fs::path& path,
+                                   std::vector<fs::path> plugins = {FIXTURE_CLAP_PATH}) {
     AppOptions options;
     options.workdir = path;
-    options.pluginPath = {FIXTURE_CLAP_PATH};
+    options.chainDir = path / "chains";
+    options.presetDir = path / "presets";
+    options.templateDir = path / "templates";
+    options.projectTemplateDir = path / "project-templates";
+    options.pluginPath = std::move(plugins);
     return createApp(options, model::Project::linear());
 }
 
@@ -47,6 +53,17 @@ json::Value run(cmd::Dispatcher& bus, std::string name, std::string_view args) {
     REQUIRE_MESSAGE(result, (result ? std::string() : result.error().toString()));
     return *result;
 }
+// Runs a command that must fail and returns its error.
+Error failure(cmd::Dispatcher& bus, std::string name, std::string_view args) {
+    auto result = bus.execute({std::move(name), j(args), kOrigin});
+    REQUIRE_FALSE(result);
+    return result.error();
+}
+// Runs a command that must fail and returns its error code ("" when it worked).
+std::string fails(cmd::Dispatcher& bus, std::string name, std::string_view args) {
+    auto result = bus.execute({std::move(name), j(args), kOrigin});
+    return result ? std::string() : result.error().code;
+}
 void checkUndoContent(const model::Session& current, const std::string& before) {
     auto previous = model::parseProject(before);
     REQUIRE(previous);
@@ -56,6 +73,19 @@ void checkUndoContent(const model::Session& current, const std::string& before) 
     content.next = previous->next;
     CHECK(model::serializeProject(content) == before);
 }
+// One app over the bus in a folder of its own: most tests here need no more.
+struct Commands {
+    explicit Commands(std::vector<fs::path> plugins = {FIXTURE_CLAP_PATH})
+        : app(makeApp(dir.path, std::move(plugins))) {}
+    Workdir dir;
+    std::unique_ptr<EngineApp> app;
+    EngineRegistry registry;
+    cmd::Dispatcher bus{registry, *app};
+};
+// The same over the test VST3 alone.
+struct Vst3Commands : Commands {
+    Vst3Commands() : Commands({FIXTURE_VST3_PATH}) {}
+};
 double peak(const fs::path& path) {
     auto audio = audio::readAudio(path);
     REQUIRE(audio);
@@ -65,21 +95,6 @@ double peak(const fs::path& path) {
 }
 }  // namespace
 
-TEST_CASE("every engine command group has its line, and every line a group") {
-    EngineRegistry registry;
-    std::set<std::string> prefixes;
-    for (const auto& group : registry.groupInfos()) {
-        INFO("group " << group.name << " has no line: add it to registerEngineGroups");
-        CHECK_FALSE(group.summary.empty());
-        CHECK(group.summary.size() <= cmd::Registry::kMaxGroupSummary);
-        prefixes.insert(group.name);
-    }
-    for (const auto& [name, line] : registry.groups()) {
-        INFO("group line " << name << " has no commands: remove it or restore them");
-        CHECK(prefixes.count(name) == 1);
-    }
-    CHECK(registry.groups().size() == prefixes.size());
-}
 TEST_CASE("project.set schema remaps render matrix references") {
     EngineRegistry registry;
     const auto* command = registry.find("project.set");
@@ -94,11 +109,7 @@ TEST_CASE("project.set schema remaps render matrix references") {
     CHECK(model::remapIds(args, command->argsSchema, remap) == expected);
 }
 
-TEST_CASE("project.set names the command that sets the tempo, meter or key") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands, "project.set names the command that sets the tempo, meter or key") {
     for (const auto& [member, command] :
          {std::pair{"tempo", "tempo.set"}, std::pair{"meter", "timesig.set"},
           std::pair{"key", "key.set"}}) {
@@ -112,16 +123,11 @@ TEST_CASE("project.set names the command that sets the tempo, meter or key") {
         CHECK(detail.hint.find(command) != std::string::npos);
         CHECK(detail.hint.find("valid members: name") != std::string::npos);
     }
-    auto other = bus.execute({"project.set", j(R"({"nope":1})"), kOrigin});
-    REQUIRE_FALSE(other);
-    CHECK(other.error().details[0].hint.find("set with") == std::string::npos);
+    const auto other = failure(bus, "project.set", R"({"nope":1})");
+    CHECK(other.details[0].hint.find("set with") == std::string::npos);
 }
 
-TEST_CASE("render patterns reject embedded NUL bytes before planning files") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands, "render patterns reject embedded NUL bytes before planning files") {
     for (const char* command : {"render.mix", "render.stems", "render.dry-run"}) {
         if (std::string_view(command) == "render.stems") run(bus, "track.add", "{}");
         auto result =
@@ -137,11 +143,7 @@ TEST_CASE("render patterns reject embedded NUL bytes before planning files") {
     CHECK_FALSE(expandRenderPattern("{track}", context));
 }
 
-TEST_CASE("unknown MIDI items and copied FX suggest existing commands") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands, "unknown MIDI items and copied FX suggest existing commands") {
     auto item = bus.execute({"midi.notes", j(R"({"item":"it_999"})"), kOrigin});
     REQUIRE_FALSE(item);
     CHECK(item.error().hint.find("track.list") != std::string::npos);
@@ -154,28 +156,21 @@ TEST_CASE("unknown MIDI items and copied FX suggest existing commands") {
     CHECK(registry.find("fx.add"));
 }
 
-TEST_CASE("invalid project, tempo, marker and normalization calls explain how to fix them") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(
+    Commands, "invalid project, tempo, marker and normalization calls explain how to fix them") {
     for (const auto& [command, args] : std::vector<std::pair<std::string, std::string>>{
              {"project.open", "{}"},
              {"tempo.set", R"({"points":[{"beat":1,"bpm":120}]})"},
              {"marker.add", "{}"},
              {"render.mix", R"({"end_beat":1,"normalize":{"mode":"peak","target":"bad"}})"}}) {
-        auto result = bus.execute({command, j(args), kOrigin});
-        REQUIRE_FALSE(result);
-        INFO(command, result.error().toString());
-        CHECK_FALSE(result.error().hint.empty());
+        const auto result = failure(bus, command, args);
+        INFO(command, result.toString());
+        CHECK_FALSE(result.hint.empty());
     }
 }
 
-TEST_CASE("project.set timecode: rate and start, alone or together, undoable (ADR-0071)") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "project.set timecode: rate and start, alone or together, undoable (ADR-0071)") {
     auto info = run(bus, "project.get", "{}");
     CHECK(info["timecode"]["rate"].asString() == "30");
     CHECK(info["timecode"]["start"].asString() == "00:00:00:00");
@@ -192,11 +187,9 @@ TEST_CASE("project.set timecode: rate and start, alone or together, undoable (AD
              {R"({"timecode": {"start": "00:01:00;00"}})", "/args/timecode/start"},
              {R"({"timecode": {"start": "1 hour"}})", "/args/timecode/start"},
              {R"({"timecode": {"rate": "29.97 df"}})", "/args/timecode/rate"}}) {
-        auto refused = bus.execute({"project.set", j(args), kOrigin});
-        REQUIRE_FALSE(refused);
-        INFO(args, refused.error().toString());
-        const Error& e =
-            refused.error().details.empty() ? refused.error() : refused.error().details.front();
+        const auto refused = failure(bus, "project.set", args);
+        INFO(args, refused.toString());
+        const Error& e = refused.details.empty() ? refused : refused.details.front();
         CHECK(e.path == path);
         CHECK_FALSE(e.hint.empty());
     }
@@ -215,12 +208,9 @@ TEST_CASE("project.set timecode: rate and start, alone or together, undoable (AD
     CHECK(reopened->project->timecode == app->head().project->timecode);
 }
 
-TEST_CASE("project.set console_encode and console_decode, the console9 shorthand (ADR-0106)") {
+TEST_CASE_FIXTURE(
+    Commands, "project.set console_encode and console_decode, the console9 shorthand (ADR-0106)") {
     using A = model::ConsoleAlgorithm;
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
     run(bus, "project.set", R"({"console9": true})");  // the fixture starts linear
     const auto stages = [&] {
         return std::pair{app->head().project->consoleEncode, app->head().project->consoleDecode};
@@ -244,19 +234,16 @@ TEST_CASE("project.set console_encode and console_decode, the console9 shorthand
     // Not both forms in one call; an unknown algorithm names the choices.
     for (const char* args : {R"({"console9": true, "console_encode": "console6"})",
                              R"({"console9": false, "console_decode": "none"})"}) {
-        auto refused = bus.execute({"project.set", j(args), kOrigin});
-        REQUIRE_FALSE(refused);
-        INFO(args, refused.error().toString());
-        CHECK(refused.error().code == "project.console_conflict");
-        CHECK(refused.error().path == "/args/console9");
-        CHECK_FALSE(refused.error().message.empty());
-        CHECK(refused.error().hint.find("console_encode") != std::string::npos);
+        const auto refused = failure(bus, "project.set", args);
+        INFO(args, refused.toString());
+        CHECK(refused.code == "project.console_conflict");
+        CHECK(refused.path == "/args/console9");
+        CHECK_FALSE(refused.message.empty());
+        CHECK(refused.hint.find("console_encode") != std::string::npos);
     }
     CHECK(stages() == std::pair{A::Console9, A::Console9});
-    auto unknown = bus.execute({"project.set", j(R"({"console_encode": "console8"})"), kOrigin});
-    REQUIRE_FALSE(unknown);
-    const Error& e =
-        unknown.error().details.empty() ? unknown.error() : unknown.error().details.front();
+    const auto unknown = failure(bus, "project.set", R"({"console_encode": "console8"})");
+    const Error& e = unknown.details.empty() ? unknown : unknown.details.front();
     CHECK(e.path == "/args/console_encode");
     CHECK(e.hint.find("console_zero") != std::string::npos);
     // One undo step each.
@@ -277,11 +264,8 @@ TEST_CASE("project.set console_encode and console_decode, the console9 shorthand
     CHECK(reopened->project->consoleDecode == A::BShifty);
 }
 
-TEST_CASE("track.add colours a new channel or buss; the choice is the session's alone") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "track.add colours a new channel or buss; the choice is the session's alone") {
     auto colorOf = [&](std::string_view id) {
         return app->head().tracks.find(*model::Id::parse(id))->color;
     };
@@ -309,11 +293,10 @@ TEST_CASE("track.add colours a new channel or buss; the choice is the session's 
     run(bus, "history.undo", "{}");
     CHECK(colorOf(run(bus, "track.add", "{}")["track"].asString()) == "red");
     // A colour the palette does not hold is refused, with the choices.
-    auto bad = bus.execute({"track.add", j(R"({"color":"pink"})"), kOrigin});
-    REQUIRE_FALSE(bad);
-    CHECK(bad.error().code == "track.color");
-    CHECK(bad.error().path == "/args/color");
-    CHECK(bad.error().hint.find("violet") != std::string::npos);
+    const auto bad = failure(bus, "track.add", R"({"color":"pink"})");
+    CHECK(bad.code == "track.color");
+    CHECK(bad.path == "/args/color");
+    CHECK(bad.hint.find("violet") != std::string::npos);
     CHECK(model::nextTrackColor(model::Session::create(model::Project{})) == "red");
     // rack.add without a track makes its own channel, coloured as track.add
     // colours one: the next hue, which a track.add at the same point takes.
@@ -324,11 +307,8 @@ TEST_CASE("track.add colours a new channel or buss; the choice is the session's 
     CHECK(model::nextTrackColor(app->head()) != next);  // it counts as used
 }
 
-TEST_CASE("auxiliary channels over the bus: channels, routes to 3/4, key pins (ADR-0020)") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "auxiliary channels over the bus: channels, routes to 3/4, key pins (ADR-0020)") {
     run(bus, "track.add", R"({"name":"Source"})");
     run(bus, "track.add", R"({"name":"Bus","type":"buss"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"Test Sine"})");
@@ -336,12 +316,10 @@ TEST_CASE("auxiliary channels over the bus: channels, routes to 3/4, key pins (A
     run(bus, "item.add", R"({"track":"tr_1","notation":"voice a; 1: C4:w"})");
     run(bus, "track.set", R"({"track":"tr_1","parent_send":false})");
     // A stereo buss has no channel 3.
-    auto narrow = bus.execute(
-        {"route.add", j(R"({"from":"tr_1","to":"tr_2","channels":{"from":[1,2],"to":[3,4]}})"),
-         kOrigin});
-    REQUIRE_FALSE(narrow);
-    CHECK(narrow.error().code == "route.channels");
-    CHECK(narrow.error().path == "/args/channels/to/0");
+    const auto narrow = failure(
+        bus, "route.add", R"({"from":"tr_1","to":"tr_2","channels":{"from":[1,2],"to":[3,4]}})");
+    CHECK(narrow.code == "route.channels");
+    CHECK(narrow.path == "/args/channels/to/0");
     auto pins = bus.execute({"fx.set", j(R"({"fx":"fx_2","pins":{"key":[3,4]}})"), kOrigin});
     REQUIRE_FALSE(pins);
     CHECK(pins.error().code == "fx.pins");
@@ -363,13 +341,14 @@ TEST_CASE("auxiliary channels over the bus: channels, routes to 3/4, key pins (A
     // Strips stay within 1-128 channels.
     run(bus, "track.set", R"({"track":"tr_2","channels":9})");
     CHECK_FALSE(bus.execute({"track.set", j(R"({"track":"tr_2","channels":129})"), kOrigin}));
+    // A new strip takes them too, but a buss is never mono.
+    run(bus, "track.add", R"({"channels":8})");
+    CHECK(app->head().tracks.find(*model::Id::parse("tr_3"))->channels == 8);
+    CHECK(failure(bus, "track.add", R"({"type":"buss","channels":1})").code == "track.channels");
 }
 
-TEST_CASE("a multi-out instrument grows its track and pins its outputs (ADR-0021)") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "a multi-out instrument grows its track and pins its outputs (ADR-0021)") {
     auto track = [&](const char* id) { return *app->head().tracks.find(*model::Id::parse(id)); };
     auto fx = [&](const char* id) { return *app->head().fx.find(*model::Id::parse(id)); };
     run(bus, "track.add", R"({"name":"Drums"})");
@@ -409,20 +388,15 @@ TEST_CASE("a multi-out instrument grows its track and pins its outputs (ADR-0021
     run(bus, "route.add", R"({"from":"tr_1","to":"tr_3","channels":{"from":[3,4],"to":[1,2]}})");
     // fx.set: 0 leaves an auxiliary output unconnected, never a main one.
     run(bus, "fx.set", R"({"fx":"fx_1","pins":{"out":[1,2,0,0,5,6]}})");
-    auto zero = bus.execute({"fx.set", j(R"({"fx":"fx_1","pins":{"out":[0,2]}})"), kOrigin});
-    REQUIRE_FALSE(zero);
-    CHECK(zero.error().code == "fx.pins");
+    const auto zero = failure(bus, "fx.set", R"({"fx":"fx_1","pins":{"out":[0,2]}})");
+    CHECK(zero.code == "fx.pins");
     auto beyond =
         bus.execute({"fx.set", j(R"({"fx":"fx_1","pins":{"out":[1,2,3,4,7,8]}})"), kOrigin});
     REQUIRE_FALSE(beyond);
     CHECK(beyond.error().path == "/args/pins/out/4");
 }
 
-TEST_CASE("tempo and meter edits see previous steps in the same batch") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands, "tempo and meter edits see previous steps in the same batch") {
     const auto before = model::serializeProject(app->head());
     run(bus, "batch", R"({"steps":[
         {"command":"tempo.set","args":{"points":[{"beat":0,"bpm":90}]}},
@@ -440,11 +414,7 @@ TEST_CASE("tempo and meter edits see previous steps in the same batch") {
     checkUndoContent(app->head(), before);
 }
 
-TEST_CASE("FX descriptions reset shared scratch instances") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands, "FX descriptions reset shared scratch instances") {
     run(bus, "track.add", R"({"name":"FX"})");
     run(bus, "fx.add",
         R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain","patch":{"params":{"gain":-6}}})");
@@ -463,10 +433,7 @@ TEST_CASE("fx.describe exposes live CLAP note_names for Drumlin and tracks MIDI 
         return;
     }
     Workdir dir;
-    AppOptions options;
-    options.workdir = dir.path;
-    options.pluginPath = {*stock, fs::path(FIXTURE_CLAP_PATH)};
-    auto app = createApp(options, model::Project::linear());
+    auto app = makeApp(dir.path, {*stock, FIXTURE_CLAP_PATH});
     EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     run(bus, "track.add", R"({"name":"Drums"})");
@@ -499,11 +466,7 @@ TEST_CASE("fx.describe exposes live CLAP note_names for Drumlin and tracks MIDI 
     CHECK(*movedKick->find("name") == "Kick (Hard)");
 }
 
-TEST_CASE("MIDI bus: fx.set chooses a note-output plug-in's replace or merge") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands, "MIDI bus: fx.set chooses a note-output plug-in's replace or merge") {
     run(bus, "track.add", R"({"name":"Arp"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.note-echo"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.sine"})");
@@ -543,16 +506,8 @@ TEST_CASE("MIDI bus: fx.set chooses a note-output plug-in's replace or merge") {
     CHECK(app->head().fx.find(id)->midiOutput == model::MidiOutputMode::Replace);
 }
 
-TEST_CASE("MIDI bus: track.set chain_midi turns a chain's bus off and on, with templates") {
-    Workdir dir;
-    AppOptions options;
-    options.workdir = dir.path;
-    options.templateDir = dir.path / "templates";
-    options.projectTemplateDir = dir.path / "project-templates";
-    options.pluginPath = {FIXTURE_CLAP_PATH};
-    auto app = createApp(options, model::Project::linear());
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "MIDI bus: track.set chain_midi turns a chain's bus off and on, with templates") {
     run(bus, "track.add", R"({"name":"Layers"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.sine"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
@@ -580,11 +535,8 @@ TEST_CASE("MIDI bus: track.set chain_midi turns a chain's bus off and on, with t
     CHECK(app->head().tracks.find(track)->chainMidi == model::ChainMidi::Bus);
 }
 
-TEST_CASE("route sends through a gain bus, rejects cycles and replays in a branch merge") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "route sends through a gain bus, rejects cycles and replays in a branch merge") {
     run(bus, "track.add", R"({"name":"Source"})");
     run(bus, "track.add", R"({"name":"Bus","type":"buss"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"Test Sine"})");
@@ -603,9 +555,8 @@ TEST_CASE("route sends through a gain bus, rejects cycles and replays in a branc
     auto cycle = bus.execute({"route.add", j(R"({"from":"tr_2","to":"tr_1"})"), kOrigin});
     REQUIRE_FALSE(cycle);
     CHECK(cycle.error().code == "route.cycle");
-    auto self = bus.execute({"route.add", j(R"({"from":"tr_1","to":"tr_1"})"), kOrigin});
-    REQUIRE_FALSE(self);
-    CHECK(self.error().code == "route.cycle");
+    const auto self = failure(bus, "route.add", R"({"from":"tr_1","to":"tr_1"})");
+    CHECK(self.code == "route.cycle");
 
     run(bus, "branch.create", R"({"name":"agent/test/route"})");
     run(bus, "route.set", R"({"route":"sd_1","volume_db":-3})");
@@ -616,8 +567,7 @@ TEST_CASE("route sends through a gain bus, rejects cycles and replays in a branc
     CHECK(app->head().markers.size() == 1);
 }
 
-TEST_CASE("audio split is sample exact and take activation changes the render") {
-    Workdir dir;
+TEST_CASE_FIXTURE(Commands, "audio split is sample exact and take activation changes the render") {
     audio::AudioData source;
     source.sampleRate = 48000;
     source.channels = {std::vector<float>(48000)};
@@ -625,9 +575,6 @@ TEST_CASE("audio split is sample exact and take activation changes the render") 
         source.channels[0][i] =
             static_cast<float>(0.25 * std::sin(2 * 3.141592653589793 * 440 * double(i) / 48000));
     REQUIRE(audio::writeWav(dir.path / "source.wav", source));
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
     run(bus, "track.add", R"({"name":"Audio"})");
     const std::string add = "{\"track\":\"tr_1\",\"audio_file\":" +
                             json::writeCompact(json::Value((dir.path / "source.wav").string())) +
@@ -675,11 +622,7 @@ TEST_CASE("audio split is sample exact and take activation changes the render") 
     CHECK(bad.error().details[0].hint.find("signalsmith") != std::string::npos);
 }
 
-TEST_CASE("FX order is audible and rulers survive save and reopen") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands, "FX order is audible and rulers survive save and reopen") {
     run(bus, "track.add", R"({"name":"Tone"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"Test Sine"})");
     run(bus, "fx.add",
@@ -715,11 +658,7 @@ TEST_CASE("FX order is audible and rulers survive save and reopen") {
     CHECK(app->head().markers.find(*model::Id::parse("mk_1"))->name == "Start");
 }
 
-TEST_CASE("MIDI split keeps held notes audible on both sides") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands, "MIDI split keeps held notes audible on both sides") {
     run(bus, "track.add", R"({"name":"Tone"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"Test Sine"})");
     run(bus, "item.add", R"({"track":"tr_1","notation":"voice a; 1: C4:h r:h"})");
@@ -745,14 +684,8 @@ TEST_CASE("MIDI split keeps held notes audible on both sides") {
     CHECK(app->head().takes.find(*model::Id::parse("tk_2"))->startOffset == 0);
 }
 
-TEST_CASE("a VST3 is listed with its format and describes its plain parameters") {
-    Workdir dir;
-    AppOptions options;
-    options.workdir = dir.path;
-    options.pluginPath = {FIXTURE_VST3_PATH};
-    auto app = createApp(options, model::Project::linear());
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Vst3Commands,
+                  "a VST3 is listed with its format and describes its plain parameters") {
     json::Value listed = run(bus, "plugin.list", R"({"filter":"Sidechain"})");
     REQUIRE(listed["plugins"].asArray().size() == 1);
     json::Value plugin = listed["plugins"].asArray()[0];
@@ -780,11 +713,6 @@ TEST_CASE("a VST3 is listed with its format and describes its plain parameters")
 }
 
 namespace {
-// Runs a command that must fail and returns its error code ("" when it worked).
-std::string fails(cmd::Dispatcher& bus, std::string name, std::string_view args) {
-    auto result = bus.execute({std::move(name), j(args), kOrigin});
-    return result ? std::string() : result.error().code;
-}
 std::vector<model::Id> childrenOf(const model::Session& s, std::string_view track) {
     const auto id = model::Id::parse(track);
     REQUIRE(id);
@@ -794,11 +722,7 @@ std::vector<model::Id> childrenOf(const model::Session& s, std::string_view trac
 }
 }  // namespace
 
-TEST_CASE("track.move re-parents, reorders, and refuses a cycle (review 14 D5)") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands, "track.move re-parents, reorders, and refuses a cycle (review 14 D5)") {
     run(bus, "track.add", R"({"name":"A","type":"buss"})");  // tr_1
     run(bus, "track.add", R"({"name":"B","type":"buss"})");  // tr_2
     run(bus, "track.add", R"({"name":"C","index":0})");      // tr_3, first under the master
@@ -835,11 +759,8 @@ TEST_CASE("track.move re-parents, reorders, and refuses a cycle (review 14 D5)")
     CHECK(back[2].str() == "tr_2");
 }
 
-TEST_CASE("item.set rejects a conflicting position and a zero length (review 14 D1)") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "item.set rejects a conflicting position and a zero length (review 14 D1)") {
     run(bus, "track.add", R"({"name":"A"})");
     run(bus, "item.add", R"({"track":"tr_1","notation":"voice a; 1: C4:w"})");
     CHECK(fails(bus, "item.set", R"({"item":"it_1","position":1,"bar":2})") == "item.position");
@@ -851,11 +772,8 @@ TEST_CASE("item.set rejects a conflicting position and a zero length (review 14 
     CHECK(app->view().items.find(*model::Id::parse("it_1"))->position > 0);
 }
 
-TEST_CASE("fx.move names a real command in its hint, and stops at the first chain (D2)") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "fx.move names a real command in its hint, and stops at the first chain (D2)") {
     run(bus, "track.add", R"({"name":"A"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.sine"})");
     run(bus, "item.add", R"({"track":"tr_1","notation":"voice a; 1: C4:w"})");
@@ -874,11 +792,8 @@ TEST_CASE("fx.move names a real command in its hint, and stops at the first chai
     CHECK(fails(bus, "fx.move", R"({"fx":"fx_1","index":9})") == "fx.index");
 }
 
-TEST_CASE("fx.add {chain:\"input\"} fills the input chain; fx.move/remove work on it") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "fx.add {chain:\"input\"} fills the input chain; fx.move/remove work on it") {
     run(bus, "track.add", R"({"name":"A"})");
     auto strip = [&] { return *app->view().tracks.find(*model::Id::parse("tr_1")); };
     // The input chain is separate from the track's chain.
@@ -913,11 +828,8 @@ TEST_CASE("fx.add {chain:\"input\"} fills the input chain; fx.move/remove work o
             .empty());
 }
 
-TEST_CASE("key routes over the bus: route.add {fx}, validation, listing, removal (ADR-0018)") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(
+    Commands, "key routes over the bus: route.add {fx}, validation, listing, removal (ADR-0018)") {
     run(bus, "track.add", R"({"name":"Kick"})");
     run(bus, "track.add", R"({"name":"Bass"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"Test Sine"})");
@@ -933,10 +845,9 @@ TEST_CASE("key routes over the bus: route.add {fx}, validation, listing, removal
         bus.execute({"route.add", j(R"({"from":"tr_1","fx":")" + gain + R"("})"), kOrigin});
     REQUIRE_FALSE(noKey);
     CHECK(noKey.error().code == "route.no_sidechain");
-    auto wrongTrack = bus.execute(
-        {"route.add", j(R"({"from":"tr_1","to":"tr_1","fx":")" + keyMix + R"("})"), kOrigin});
-    REQUIRE_FALSE(wrongTrack);
-    CHECK(wrongTrack.error().code == "route.endpoint");
+    const auto wrongTrack =
+        failure(bus, "route.add", R"({"from":"tr_1","to":"tr_1","fx":")" + keyMix + R"("})");
+    CHECK(wrongTrack.code == "route.endpoint");
     json::Value made =
         run(bus, "route.add", R"({"from":"tr_1","fx":")" + keyMix + R"(","tap":"pre_fader"})");
     const std::string route = made["id"].asString();
@@ -963,11 +874,8 @@ TEST_CASE("key routes over the bus: route.add {fx}, validation, listing, removal
     CHECK(after["routes"].asArray().empty());
 }
 
-TEST_CASE("typed strip commands: rejected edits roll back and masters render independently") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(
+    Commands, "typed strip commands: rejected edits roll back and masters render independently") {
     run(bus, "track.add", R"({"name":"Alt","type":"master","parent":null})");
     run(bus, "track.add", R"({"name":"Group","type":"buss","parent":"tr_1"})");
     run(bus, "track.add", R"({"name":"Tone","parent":"tr_2"})");
@@ -977,10 +885,9 @@ TEST_CASE("typed strip commands: rejected edits roll back and masters render ind
     CHECK(masters == std::vector<model::Id>{model::kMaster, *model::Id::parse("tr_1")});
     auto rejected = [&](const char* command, const char* args, const char* code) {
         const auto version = app->head().version;
-        auto result = bus.execute({command, j(args), kOrigin});
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == code);
-        CHECK_FALSE(result.error().hint.empty());
+        const auto result = failure(bus, command, args);
+        CHECK(result.code == code);
+        CHECK_FALSE(result.hint.empty());
         CHECK(app->head().version == version);
         CHECK(model::checkInvariants(app->head()));
     };
@@ -1051,15 +958,11 @@ TEST_CASE("typed strip commands: rejected edits roll back and masters render ind
     CHECK(app->head().project->masters == masters);
 }
 
-TEST_CASE("project.open returns migration warnings in its load report") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
+TEST_CASE_FIXTURE(Commands, "project.open returns migration warnings in its load report") {
     auto doc = model::projectToJson(app->head());
     doc["schema"] = "supple.project/1.0";
     doc["project"]["pan_law_db"] = -3;
     REQUIRE(writeFileAtomic(dir.path / "legacy.json", json::writeCanonical(doc)));
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
     auto loaded = run(bus, "project.open", R"({"path":"legacy.json"})");
     REQUIRE(loaded.find("warnings"));
     CHECK(loaded["warnings"].size() == 2);
@@ -1752,24 +1655,30 @@ TEST_CASE("FX chain opaque states have content hashes across SHA-256 block bound
     }
 }
 
-TEST_CASE("item.add hashes the file, reads its header, and adds one source per file") {
-    Workdir dir;
+namespace {
+// An audio track and a second of 440 Hz stereo sine in source.wav, with the
+// item.add arguments that place the file on the track.
+struct SineFile : Commands {
+    fs::path file = dir.path / "source.wav";
     audio::AudioData source;
-    source.sampleRate = 48000;
-    source.channels.assign(2, std::vector<float>(48000));  // 1 s stereo
-    for (std::size_t i = 0; i < source.frames(); ++i)
-        source.channels[0][i] = source.channels[1][i] =
-            static_cast<float>(0.5 * std::sin(2 * 3.141592653589793 * 440.0 * double(i) / 48000));
-    const fs::path file = dir.path / "source.wav";
-    REQUIRE(audio::writeWav(file, source));
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
-    run(bus, "track.add", R"({"name":"Audio"})");
-    const std::string add =
-        "{\"track\":\"tr_1\",\"audio_file\":" + json::writeCompact(json::Value(file.string())) +
-        "}";
+    std::string add;
+    SineFile() {
+        source.sampleRate = 48000;
+        source.channels.assign(2, std::vector<float>(48000));
+        for (std::size_t i = 0; i < source.frames(); ++i)
+            source.channels[0][i] = source.channels[1][i] = static_cast<float>(
+                0.5 * std::sin(2 * 3.141592653589793 * 440.0 * double(i) / 48000));
+        REQUIRE(audio::writeWav(file, source));
+        run(bus, "track.add", R"({"name":"Audio"})");
+        add =
+            "{\"track\":\"tr_1\",\"audio_file\":" + json::writeCompact(json::Value(file.string())) +
+            "}";
+    }
+};
+}  // namespace
 
+TEST_CASE_FIXTURE(SineFile,
+                  "item.add hashes the file, reads its header, and adds one source per file") {
     audio::resetDecodeCountForTests();
     const auto first = run(bus, "item.add", add);
     CHECK(first.find("source")->asString() == "md_1");
@@ -1803,25 +1712,9 @@ TEST_CASE("item.add hashes the file, reads its header, and adds one source per f
     CHECK(again->hash == md->hash);
 }
 
-TEST_CASE("item.add reuses a pre-hash source for the same file and backfills its hash") {
-    Workdir dir;
-    audio::AudioData source;
-    source.sampleRate = 48000;
-    source.channels.assign(2, std::vector<float>(48000));  // 1 s stereo
-    for (std::size_t i = 0; i < source.frames(); ++i)
-        source.channels[0][i] = source.channels[1][i] =
-            static_cast<float>(0.5 * std::sin(2 * 3.141592653589793 * 440.0 * double(i) / 48000));
-    const fs::path file = dir.path / "source.wav";
-    REQUIRE(audio::writeWav(file, source));
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
-    run(bus, "track.add", R"({"name":"Audio"})");
-    const std::string add =
-        "{\"track\":\"tr_1\",\"audio_file\":" + json::writeCompact(json::Value(file.string())) +
-        "}";
+TEST_CASE_FIXTURE(SineFile,
+                  "item.add reuses a pre-hash source for the same file and backfills its hash") {
     run(bus, "item.add", add);
-
     // A project saved before MediaSource::hash existed: the source keeps the
     // file's path and header, and has no hash.
     auto doc = model::projectToJson(app->head());
@@ -1855,11 +1748,9 @@ TEST_CASE("item.add reuses a pre-hash source for the same file and backfills its
     CHECK(app->head().media.size() == 2);
 }
 
-TEST_CASE("timebase: items keep their place when it changes, and follow it when the tempo does") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(
+    Commands,
+    "timebase: items keep their place when it changes, and follow it when the tempo does") {
     run(bus, "track.add", R"({"name":"A"})");  // tr_1
     run(bus, "track.add", R"({"name":"B"})");  // tr_2
     // At 120 BPM: beat 4 = 2 s, two beats long = 1 s.
@@ -1922,11 +1813,8 @@ TEST_CASE("timebase: items keep their place when it changes, and follow it when 
     CHECK(app->head().items.find(c)->position == doctest::Approx(2.0));
 }
 
-TEST_CASE("renders: FLAC files, a secondary format, and a queue pinned to its versions") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "renders: FLAC files, a secondary format, and a queue pinned to its versions") {
     run(bus, "track.add", R"({"name":"Synth"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"Test Sine"})");
     run(bus, "item.add", R"({"track":"tr_1","position":0,"length":4,"notation":"1: C4:w"})");
@@ -1955,10 +1843,9 @@ TEST_CASE("renders: FLAC files, a secondary format, and a queue pinned to its ve
     CHECK(fs::path(file.find("secondary_path")->asString()).filename() == "stem-Synth.24.flac");
     CHECK(fs::exists(file.find("secondary_path")->asString()));
     // FLAC is 16 or 24 bit: a contradiction in the settings (engine.md §3).
-    auto refused = bus.execute({"render.mix", j(R"({"format":"flac","bit_depth":32})"), kOrigin});
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "render.args");
-    CHECK(refused.error().path == "/args/outputs/0/bit_depth");
+    const auto refused = failure(bus, "render.mix", R"({"format":"flac","bit_depth":32})");
+    CHECK(refused.code == "render.args");
+    CHECK(refused.path == "/args/outputs/0/bit_depth");
     // The queue: q1 now, then the track 12 dB down and q2; q1 still renders loud.
     const auto q1 = run(bus, "render.queue.add",
                         R"({"command":"render.mix","args":{"name":"before","end_beat":2}})");
@@ -1985,11 +1872,8 @@ TEST_CASE("renders: FLAC files, a secondary format, and a queue pinned to its ve
     CHECK(bus.execute({"render.queue.run", j("{}"), kOrigin}).error().code == "render.queue_empty");
 }
 
-TEST_CASE("take FX and take envelopes over the bus: add, reorder, copy with the item, remove") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(
+    Commands, "take FX and take envelopes over the bus: add, reorder, copy with the item, remove") {
     run(bus, "track.add", R"({"name":"Synth"})");
     run(bus, "item.add", R"({"track":"tr_1","position":0,"length":4,"notation":"1: C4:w"})");
     // A MIDI take's envelope needs an instrument in its take FX.
@@ -2013,12 +1897,10 @@ TEST_CASE("take FX and take envelopes over the bus: add, reorder, copy with the 
               .code == "env.position");
     // A take's pitch is a constant (take.set); its envelope is not offered, as the engine does
     // not play one (engine.md, ItemPlayer).
-    const auto pitchEnvelope = bus.execute(
-        {"env.add", j(R"({"take":"tk_1","param":"pitch","points":[{"beat":0,"value":0}]})"),
-         kOrigin});
-    REQUIRE_FALSE(pitchEnvelope);
-    CHECK(pitchEnvelope.error().code == "env.param");
-    CHECK(pitchEnvelope.error().hint == "volume, pan, mute");
+    const auto pitchEnvelope = failure(
+        bus, "env.add", R"({"take":"tk_1","param":"pitch","points":[{"beat":0,"value":0}]})");
+    CHECK(pitchEnvelope.code == "env.param");
+    CHECK(pitchEnvelope.hint == "volume, pan, mute");
     run(bus, "env.add",
         R"({"take":"tk_1","param":"volume","points":[{"beat":0,"value":0},{"beat":4,"value":-12}]})");
     run(bus, "env.add", R"({"fx":"fx_2","param":"gain","points":[{"beat":0,"value":0}]})");
@@ -2051,11 +1933,9 @@ TEST_CASE("take FX and take envelopes over the bus: add, reorder, copy with the 
     CHECK(left == 0);
 }
 
-TEST_CASE("automation items: an item replaces the envelope in a render; a pool edits together") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(
+    Commands,
+    "automation items: an item replaces the envelope in a render; a pool edits together") {
     run(bus, "track.add", R"({"name":"Synth"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"Test Sine"})");
     run(bus, "item.add", R"({"track":"tr_1","position":0,"length":8,"notation":"1: A4:w | A4:w"})");
@@ -2100,11 +1980,7 @@ TEST_CASE("automation items: an item replaces the envelope in a render; a pool e
     CHECK(app->head().autoItems.size() == 2);
 }
 
-TEST_CASE("track removal cascades envelopes and automation items on input FX") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands, "track removal cascades envelopes and automation items on input FX") {
     run(bus, "track.add", "{}");
     run(bus, "fx.add", R"({"track":"tr_1","chain":"input","plugin":"com.suppleaudio.test.gain"})");
     run(bus, "env.add", R"({"fx":"fx_1","param":"gain","points":[{"beat":0,"value":-3}]})");
@@ -2121,11 +1997,8 @@ TEST_CASE("track removal cascades envelopes and automation items on input FX") {
     CHECK(app->head().autoItems.empty());
 }
 
-TEST_CASE("render planning refuses collisions between primary and secondary files") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "render planning refuses collisions between primary and secondary files") {
     run(bus, "track.add", R"({"name":"one"})");
     run(bus, "track.add", R"({"name":"one.16"})");
     for (const char* command : {"render.dry-run", "render.stems"}) {
@@ -2140,11 +2013,7 @@ TEST_CASE("render planning refuses collisions between primary and secondary file
         R"({"operation":"stems","end_beat":1,"pattern":"{counter}-{track}","secondary":{"format":"wav","bit_depth":16}})");
 }
 
-TEST_CASE("audio item splits advance source offsets by the take play rate") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands, "audio item splits advance source offsets by the take play rate") {
     run(bus, "track.add", "{}");
     run(bus, "item.add", R"({"track":"tr_1","length":8})");
     run(bus, "take.set", R"({"take":"tk_1","start_offset":0.25,"playrate":2})");
@@ -2157,11 +2026,7 @@ TEST_CASE("audio item splits advance source offsets by the take play rate") {
     checkUndoContent(app->head(), before);
 }
 
-TEST_CASE("MIDI queries report item length in beats for time-based items") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands, "MIDI queries report item length in beats for time-based items") {
     run(bus, "track.add", "{}");
     run(bus, "item.add", R"({"track":"tr_1","notation":"voice a; 1: C4:w"})");
     run(bus, "item.set", R"({"item":"it_1","timebase":"time"})");
@@ -2178,11 +2043,7 @@ TEST_CASE("MIDI queries report item length in beats for time-based items") {
     CHECK(note.length == 1);
 }
 
-TEST_CASE("merge remaps creations within a batch and versions project metadata") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands, "merge remaps creations within a batch and versions project metadata") {
     run(bus, "branch.create", R"({"name":"agent","switch":false})");
     run(bus, "track.add", R"({"name":"Human"})");
     run(bus, "project.set", R"({"author":"Human"})");
@@ -2211,23 +2072,7 @@ TEST_CASE("merge remaps creations within a batch and versions project metadata")
     run(bus, "branch.merge", R"({"from":"other","into":"main"})");
 }
 
-TEST_CASE("track add accepts auxiliary channels and rejects mono busses") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
-    run(bus, "track.add", R"({"channels":8})");
-    CHECK(app->head().tracks.find(*model::Id::parse("tr_1"))->channels == 8);
-    auto bad = bus.execute({"track.add", j(R"({"type":"buss","channels":1})"), kOrigin});
-    REQUIRE_FALSE(bad);
-    CHECK(bad.error().code == "track.channels");
-}
-
-TEST_CASE("MIDI extreme numbers and automation expansions refuse without edits") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands, "MIDI extreme numbers and automation expansions refuse without edits") {
     run(bus, "track.add", "{}");
     run(bus, "item.add", R"({"track":"tr_1","notation":"voice a; 1: C4:w"})");
     const auto before = model::serializeProject(app->head());
@@ -2241,20 +2086,15 @@ TEST_CASE("MIDI extreme numbers and automation expansions refuse without edits")
         CHECK(model::serializeProject(app->head()) == before);
     }
     run(bus, "env.add", R"({"track":"tr_1","param":"volume"})");
-    auto bad = bus.execute(
-        {"autoitem.add",
-         j(R"({"env":"en_1","position":0,"length":1e9,"source_length":0.000001,"loop":true})"),
-         kOrigin});
-    REQUIRE_FALSE(bad);
-    CHECK(bad.error().code == "automation.budget");
+    const auto bad =
+        failure(bus, "autoitem.add",
+                R"({"env":"en_1","position":0,"length":1e9,"source_length":0.000001,"loop":true})");
+    CHECK(bad.code == "automation.budget");
     CHECK(app->head().autoItems.empty());
 }
 
-TEST_CASE("take copies clone FX envelopes and pooled items and split shaped boundaries") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "take copies clone FX envelopes and pooled items and split shaped boundaries") {
     run(bus, "track.add", "{}");
     run(bus, "item.add", R"({"track":"tr_1","notation":"voice a; 1: C4:w"})");
     const auto source = app->head();
@@ -2300,16 +2140,13 @@ TEST_CASE("take copies clone FX envelopes and pooled items and split shaped boun
     REQUIRE(model::checkInvariants(app->head()));
 }
 
-TEST_CASE("ruler lists expose timebase and descriptions convert seconds to beats") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
+TEST_CASE_FIXTURE(Commands,
+                  "ruler lists expose timebase and descriptions convert seconds to beats") {
     auto transaction = app->beginTransaction(kOrigin, "time rulers");
     REQUIRE(transaction);
     app->txn().create(model::Marker{2, model::Timebase::Time, "Second bar", ""});
     app->txn().create(model::Region{2, 4, model::Timebase::Time, "Region", ""});
     REQUIRE(app->commitTransaction(*transaction));
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
     const auto markers = run(bus, "marker.list", "{}");
     CHECK(*markers.find("markers")->at(0).find("timebase") == "time");
     const auto description = describeSession(app->head());
@@ -2317,11 +2154,8 @@ TEST_CASE("ruler lists expose timebase and descriptions convert seconds to beats
     CHECK(description.find("Region\" bar 2") != std::string::npos);
 }
 
-TEST_CASE("unheaded notation follows the item's project meter through later changes") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "unheaded notation follows the item's project meter through later changes") {
     run(bus, "track.add", R"({"name":"Meter"})");
     run(bus, "timesig.set", R"({"bar":1,"meter":"3/4"})");
     run(bus, "timesig.set", R"({"bar":3,"meter":"5/8"})");
@@ -2339,11 +2173,8 @@ TEST_CASE("unheaded notation follows the item's project meter through later chan
           5.5);
 }
 
-TEST_CASE("commands reject numeric overflow and impossible derived work without edits") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "commands reject numeric overflow and impossible derived work without edits") {
     run(bus, "track.add", R"({"name":"Numbers"})");
     run(bus, "item.add", R"({"track":"tr_1","notation":"voice a; 1: C4:w"})");
     run(bus, "env.add", R"({"track":"tr_1","param":"volume"})");
@@ -2383,11 +2214,8 @@ TEST_CASE("commands reject numeric overflow and impossible derived work without 
     }
 }
 
-TEST_CASE("a queued render keeps a discarded redo version until the queue releases it") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "a queued render keeps a discarded redo version until the queue releases it") {
     run(bus, "track.add", R"({"name":"Pinned"})");
     run(bus, "item.add", R"({"track":"tr_1","length":1})");
     const auto queuedVersion = app->head().version;
@@ -2401,17 +2229,13 @@ TEST_CASE("a queued render keeps a discarded redo version until the queue releas
     app->versions().collectUnused();
     CHECK_FALSE(app->versions().version(queuedVersion));
     CHECK(weak.expired());
-    auto nested = bus.execute(
-        {"render.queue.add", j(R"({"command":"render.mix","args":{"end_beat":1e300}})"), kOrigin});
-    REQUIRE_FALSE(nested);
-    CHECK(nested.error().path == "/args/args/end_beat");
+    const auto nested =
+        failure(bus, "render.queue.add", R"({"command":"render.mix","args":{"end_beat":1e300}})");
+    CHECK(nested.path == "/args/args/end_beat");
 }
 
-TEST_CASE("numeric sample bounds use the actual rate and recheck device-rate changes") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "numeric sample bounds use the actual rate and recheck device-rate changes") {
     run(bus, "project.new", R"({"sample_rate":8000})");
     run(bus, "tempo.set", R"({"points":[{"beat":0,"bpm":1}]})");
     run(bus, "timesig.set", R"({"bar":1,"meter":"64/1"})");
@@ -2431,18 +2255,14 @@ TEST_CASE("numeric sample bounds use the actual rate and recheck device-rate cha
     REQUIRE(app->startEngine(backend, {.sampleRate = 384000, .blockSize = 64},
                              {.anticipative = false}));
     const auto before = model::serializeProject(app->head());
-    auto edit = bus.execute({"marker.add", j(R"({"pos":500000000000})"), kOrigin});
-    REQUIRE_FALSE(edit);
-    CHECK(edit.error().path == "/args/pos");
+    const auto edit = failure(bus, "marker.add", R"({"pos":500000000000})");
+    CHECK(edit.path == "/args/pos");
     CHECK(model::serializeProject(app->head()) == before);
     app->stopEngine();
 }
 
-TEST_CASE("automation duplication refuses pool-id overflow without changing either item") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "automation duplication refuses pool-id overflow without changing either item") {
     run(bus, "track.add", R"({"name":"Pools"})");
     run(bus, "env.add", R"({"track":"tr_1","param":"volume"})");
     run(bus, "autoitem.add", R"({"env":"en_1","position":0,"length":4})");
@@ -2453,17 +2273,13 @@ TEST_CASE("automation duplication refuses pool-id overflow without changing eith
         *model::Id::parse("ai_1"), [](auto& ai) { ai.pool = std::numeric_limits<int>::max(); });
     REQUIRE(app->commitTransaction(*txn));
     const auto before = model::serializeProject(app->head());
-    auto r = bus.execute({"autoitem.duplicate", j(R"({"item":"ai_2"})"), kOrigin});
-    REQUIRE_FALSE(r);
-    CHECK(r.error().code == "autoitem.pool");
+    const auto r = failure(bus, "autoitem.duplicate", R"({"item":"ai_2"})");
+    CHECK(r.code == "autoitem.pool");
     CHECK(model::serializeProject(app->head()) == before);
 }
 
-TEST_CASE("project history budget is persisted and history lists an earlier-history step") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "project history budget is persisted and history lists an earlier-history step") {
     run(bus, "project.set", R"({"history_budget_bytes":1})");
     run(bus, "track.add", R"({"name":"A"})");
     run(bus, "track.set", R"({"track":"tr_1","name":"B"})");
@@ -2537,11 +2353,7 @@ TEST_CASE(
     CHECK(retained["scan"]["warnings"].isArray());
 }
 
-TEST_CASE("MIDI selections apply each original note once") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands, "MIDI selections apply each original note once") {
     run(bus, "track.add", "{}");
     run(bus, "item.add", R"({"track":"tr_1","notation":"1: C4:w"})");
     run(bus, "midi.edit",
@@ -2556,7 +2368,8 @@ TEST_CASE("MIDI selections apply each original note once") {
     CHECK(notes.find("notes")->size() == 1);
 }
 
-TEST_CASE("normalization rejects nonfinite derived gain and samples before mutation") {
+TEST_CASE_FIXTURE(Commands,
+                  "normalization rejects nonfinite derived gain and samples before mutation") {
     for (double target : {1e308, 800.0}) {
         audio::AudioData data;
         data.sampleRate = 48000;
@@ -2584,10 +2397,6 @@ TEST_CASE("normalization rejects nonfinite derived gain and samples before mutat
         CHECK(data.channels[0][0] == 0.25f);
         CHECK(data.channels[1][0] == 0.25f);
     }
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
     run(bus, "track.add", "{}");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"Test Sine"})");
     run(bus, "item.add", R"({"track":"tr_1","notation":"1: C4:w"})");
@@ -2606,11 +2415,7 @@ TEST_CASE("normalization rejects nonfinite derived gain and samples before mutat
     CHECK_FALSE(fs::exists(app->rendersDir() / "overflow.wav"));
 }
 
-TEST_CASE("render aliases collide by parent identity and filename") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands, "render aliases collide by parent identity and filename") {
     fs::create_directories(app->rendersDir() / "real");
     fs::create_directory_symlink("real", app->rendersDir() / "alias");
     run(bus, "track.add", R"({"name":"real/same"})");
@@ -2636,11 +2441,7 @@ TEST_CASE("render aliases collide by parent identity and filename") {
     CHECK(distinct);
 }
 
-TEST_CASE("routes map channel 128 and survive saving and reopening") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands, "routes map channel 128 and survive saving and reopening") {
     run(bus, "track.add", R"({"channels":128})");
     run(bus, "track.add", R"({"type":"buss","channels":128})");
     auto result = bus.execute(
@@ -2665,16 +2466,8 @@ TEST_CASE("routes map channel 128 and survive saving and reopening") {
     CHECK_FALSE(tooWide);
 }
 
-TEST_CASE("track templates preserve channel count and accept legacy stereo templates") {
-    Workdir dir;
-    AppOptions options;
-    options.workdir = dir.path;
-    options.templateDir = dir.path / "templates";
-    options.projectTemplateDir = dir.path / "project-templates";
-    options.pluginPath = {FIXTURE_CLAP_PATH};
-    auto app = createApp(options, model::Project::linear());
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "track templates preserve channel count and accept legacy stereo templates") {
     run(bus, "track.add", R"({"channels":4})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
     run(bus, "fx.set", R"({"fx":"fx_1","pins":{"in":[3,4]}})");
@@ -2703,14 +2496,9 @@ TEST_CASE("track templates preserve channel count and accept legacy stereo templ
           2);
 }
 
-TEST_CASE("track.duplicate copies a strip after itself with its FX, items, sends and automation") {
-    Workdir dir;
-    AppOptions options;
-    options.workdir = dir.path;
-    options.pluginPath = {FIXTURE_CLAP_PATH};
-    auto app = createApp(options, model::Project::linear());
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(
+    Commands,
+    "track.duplicate copies a strip after itself with its FX, items, sends and automation") {
     run(bus, "track.add", R"({"name":"Bass"})");                // tr_1
     run(bus, "track.add", R"({"name":"Keys"})");                // tr_2
     run(bus, "track.add", R"({"type":"buss","name":"Verb"})");  // tr_3
@@ -2759,9 +2547,8 @@ TEST_CASE("track.duplicate copies a strip after itself with its FX, items, sends
     // One undo step; a master is refused.
     run(bus, "history.undo", "{}");
     CHECK_FALSE(app->head().tracks.find(copy));
-    const auto master = bus.execute({"track.duplicate", j(R"({"tracks":["tr_0"]})"), kOrigin});
-    REQUIRE_FALSE(master);
-    CHECK(master.error().code == "track.strip_type");
+    const auto master = failure(bus, "track.duplicate", R"({"tracks":["tr_0"]})");
+    CHECK(master.code == "track.strip_type");
 }
 
 TEST_CASE("render filters respect pipes and braces inside quoted replacements") {
@@ -2778,11 +2565,7 @@ TEST_CASE("render filters respect pipes and braces inside quoted replacements") 
     if (!malformed) CHECK_FALSE(malformed.error().hint.empty());
 }
 
-TEST_CASE("masking errors identify the selector that needs repair") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands, "masking errors identify the selector that needs repair") {
     for (const char* field : {"masker_track", "maskee_track"}) {
         auto args = j(R"({"masker_track":"tr_0","maskee_track":"tr_0","end_beat":1})");
         args[field] = "tr_999";
@@ -2794,11 +2577,7 @@ TEST_CASE("masking errors identify the selector that needs repair") {
     }
 }
 
-TEST_CASE("command repairs name the invalid fields and valid alternatives") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands, "command repairs name the invalid fields and valid alternatives") {
     run(bus, "track.add", "{}");
     run(bus, "item.add", R"({"track":"tr_1","notation":"1: C4:w"})");
     for (const auto& [command, args] : std::vector<std::pair<std::string, std::string>>{
@@ -2810,28 +2589,14 @@ TEST_CASE("command repairs name the invalid fields and valid alternatives") {
              {"render.mix", R"({"end_beat":1,"normalize":{}})"},
              {"render.mix",
               R"({"end_beat":1,"normalize":{"mode":"peak","limit_true_peak_db":"bad"}})"}}) {
-        auto result = bus.execute({command, j(args), kOrigin});
-        REQUIRE_FALSE(result);
-        INFO(command, result.error().toString());
-        CHECK_FALSE(result.error().path.empty());
-        CHECK_FALSE(result.error().hint.empty());
+        const auto result = failure(bus, command, args);
+        INFO(command, result.toString());
+        CHECK_FALSE(result.path.empty());
+        CHECK_FALSE(result.hint.empty());
     }
 }
 
-TEST_CASE("fx.copy declares the same usable ID hint it returns") {
-    EngineRegistry registry;
-    const auto* command = registry.find("fx.copy");
-    REQUIRE(command);
-    bool found = false;
-    for (const auto& error : command->errors)
-        if (error.code == "fx.unknown") {
-            found = true;
-            CHECK(error.hint == "use an fx id returned by fx.add, fx.copy or fx.chain.load");
-        }
-    CHECK(found);
-}
-
-TEST_CASE("MIDI tick arithmetic reports overflow at the operation field") {
+TEST_CASE_FIXTURE(Commands, "MIDI tick arithmetic reports overflow at the operation field") {
     constexpr auto max = std::numeric_limits<std::int64_t>::max();
     constexpr auto min = std::numeric_limits<std::int64_t>::min();
     for (auto [a, b] : {std::pair{max, std::int64_t{1}},
@@ -2846,21 +2611,15 @@ TEST_CASE("MIDI tick arithmetic reports overflow at the operation field") {
     }
     CHECK(detail::addMidiTicks(max - 1, 1, "/ops").value() == max);
     CHECK(detail::addMidiTicks(min + 1, -1, "/ops").value() == min);
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
     run(bus, "track.add", "{}");
     run(bus, "item.add", R"({"track":"tr_1","notation":"1: C4:w"})");
     const auto before = model::serializeProject(app->head());
-    auto bad = bus.execute(
-        {"midi.edit",
-         j(R"({"item":"it_1","ops":[{"op":"move","notes":[0],"beats":1},{"op":"resize","notes":[0],"length_delta":1e308}]})"),
-         kOrigin});
-    REQUIRE_FALSE(bad);
-    CHECK(bad.error().code == "midi.range");
-    CHECK(bad.error().path == "/args/ops/1/length_delta");
-    CHECK_FALSE(bad.error().hint.empty());
+    const auto bad = failure(
+        bus, "midi.edit",
+        R"({"item":"it_1","ops":[{"op":"move","notes":[0],"beats":1},{"op":"resize","notes":[0],"length_delta":1e308}]})");
+    CHECK(bad.code == "midi.range");
+    CHECK(bad.path == "/args/ops/1/length_delta");
+    CHECK_FALSE(bad.hint.empty());
     CHECK(model::serializeProject(app->head()) == before);
 }
 
@@ -2898,11 +2657,7 @@ TEST_CASE("chain repairs name missing patch state and valid oversampling") {
     }
 }
 
-TEST_CASE("transport range repairs point to the supplied end domain") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands, "transport range repairs point to the supplied end domain") {
     for (const char* domain : {"seconds", "beat", "bar"}) {
         auto args = json::Value::object();
         args[std::string("start_") + domain] = 2;
@@ -2915,11 +2670,7 @@ TEST_CASE("transport range repairs point to the supplied end domain") {
     }
 }
 
-TEST_CASE("a locked item refuses every edit until it is unlocked") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands, "a locked item refuses every edit until it is unlocked") {
     run(bus, "track.add", "{}");
     run(bus, "item.add", R"({"track":"tr_1","notation":"1: C4:w"})");
     const std::string take = app->view().items.find(*model::Id::parse("it_1"))->takes[0].str();
@@ -2936,21 +2687,17 @@ TEST_CASE("a locked item refuses every edit until it is unlocked") {
              {"take.activate", R"({"item":"it_1","index":0})"},
              {"take.set", R"({"take":")" + take + R"(","gain_db":-3})"}}) {
         INFO(command);
-        auto result = bus.execute({command, j(args), kOrigin});
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "item.locked");
-        CHECK(result.error().hint.find("locked: false") != std::string::npos);
+        const auto result = failure(bus, command, args);
+        CHECK(result.code == "item.locked");
+        CHECK(result.hint.find("locked: false") != std::string::npos);
     }
     CHECK(app->versions().headVersion("main") == version);  // nothing changed
     run(bus, "item.set", R"({"item":"it_1","locked":false})");
     run(bus, "item.move", R"({"item":"it_1","position":2})");
 }
 
-TEST_CASE("MIDI query values read back land on the same ticks at a fast playrate") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "MIDI query values read back land on the same ticks at a fast playrate") {
     run(bus, "track.add", "{}");
     run(bus, "item.add", R"({"track":"tr_1","notation":"1: C4:w"})");
     run(bus, "take.set", R"({"take":"tk_1","playrate":100})");
@@ -3000,16 +2747,23 @@ TEST_CASE("plugin.scan in the background returns at once and installs the catalo
     CHECK(run(bus, "plugin.list", "{}")["plugins"].size() == before);
 }
 
-TEST_CASE("rack sends: commands send an Out to a buss, refuse the rest, and reopen") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
-    run(bus, "track.add", R"({"name":"Pad"})");                 // tr_1
-    run(bus, "track.add", R"({"name":"Verb","type":"buss"})");  // tr_2
-    run(bus, "track.add", R"({"name":"Other"})");               // tr_3
-    const auto added = run(bus, "rack.add", R"({"track":"tr_1"})");
-    const auto rack = added.find("rack")->asString(), out = added.find("out")->asString();
+namespace {
+// Pad (tr_1) with a rack whose Out may send, Verb a buss (tr_2), and Other (tr_3).
+struct RackSends : Commands {
+    std::string rack, out;
+    RackSends() {
+        run(bus, "track.add", R"({"name":"Pad"})");
+        run(bus, "track.add", R"({"name":"Verb","type":"buss"})");
+        run(bus, "track.add", R"({"name":"Other"})");
+        const auto added = run(bus, "rack.add", R"({"track":"tr_1"})");
+        rack = added.find("rack")->asString();
+        out = added.find("out")->asString();
+    }
+};
+}  // namespace
+
+TEST_CASE_FIXTURE(RackSends,
+                  "rack sends: commands send an Out to a buss, refuse the rest, and reopen") {
     const auto in =
         run(bus, "module.add", "{\"rack\":\"" + rack + "\",\"type\":\"in\"}")["module"].asString();
     auto refused = [&](const char* command, json::Value args, const char* code,
@@ -3138,16 +2892,8 @@ TEST_CASE("rack sends: commands send an Out to a buss, refuse the rest, and reop
     CHECK_FALSE(app->head().routes.find(*model::Id::parse(send)));
 }
 
-TEST_CASE("rack sends: removing the home moves the rack and says where its sends follow") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
-    run(bus, "track.add", R"({"name":"Pad"})");                 // tr_1
-    run(bus, "track.add", R"({"name":"Verb","type":"buss"})");  // tr_2
-    run(bus, "track.add", R"({"name":"Other"})");               // tr_3
-    const auto added = run(bus, "rack.add", R"({"track":"tr_1"})");
-    const auto rack = added.find("rack")->asString(), out = added.find("out")->asString();
+TEST_CASE_FIXTURE(RackSends,
+                  "rack sends: removing the home moves the rack and says where its sends follow") {
     run(bus, "track.set", "{\"track\":\"tr_3\",\"record_rack\":\"" + out + "\"}");
     const auto send =
         run(bus, "route.add", "{\"from\":{\"module\":\"" + out + "\"},\"to\":\"tr_2\"}")["id"]
@@ -3166,15 +2912,8 @@ TEST_CASE("rack sends: removing the home moves the rack and says where its sends
     CHECK(app->head().routes.find(*model::Id::parse(send)));
 }
 
-TEST_CASE("rack sends: choosing another input on the home leaves its sends (ADR-0074)") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
-    run(bus, "track.add", R"({"name":"Pad"})");                 // tr_1
-    run(bus, "track.add", R"({"name":"Verb","type":"buss"})");  // tr_2
-    const auto added = run(bus, "rack.add", R"({"track":"tr_1"})");
-    const auto rack = added.find("rack")->asString(), out = added.find("out")->asString();
+TEST_CASE_FIXTURE(RackSends,
+                  "rack sends: choosing another input on the home leaves its sends (ADR-0074)") {
     const model::Id pad = *model::Id::parse("tr_1"), outId = *model::Id::parse(out);
     // The Out is the home's one input and also a send source.
     const auto sendId = *model::Id::parse(
@@ -3235,11 +2974,8 @@ TEST_CASE("rack sends: choosing another input on the home leaves its sends (ADR-
     sendIntact();
 }
 
-TEST_CASE("MIDI sends: commands validate endpoints, controls, cycles and mute-only learn") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "MIDI sends: commands validate endpoints, controls, cycles and mute-only learn") {
     run(bus, "track.add", R"({"name":"Source"})");
     run(bus, "track.add", R"({"name":"Target"})");
     run(bus, "track.add", R"({"name":"Buss","type":"buss"})");
@@ -3350,32 +3086,36 @@ TEST_CASE("MIDI sends: Notes source None does not prevent branch id remapping") 
     }
 }
 
-TEST_CASE("module.set: a knob takes text in its own unit, as other parameters do") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
-    run(bus, "track.add", R"({"name":"Keys"})");
-    const auto rack = run(bus, "rack.add", R"({"track":"tr_1"})")["rack"].asString();
-    const auto macro =
-        run(bus, "module.add",
-            "{\"rack\":\"" + rack + "\",\"type\":\"com.suppleaudio.rack.macro\"}")["module"]
-            .asString();
-    const auto lfo =
-        run(bus, "module.add",
-            "{\"rack\":\"" + rack + "\",\"type\":\"com.suppleaudio.rack.lfo\"}")["module"]
-            .asString();
-    const auto knob = [&](const std::string& module, const char* key) {
+namespace {
+// A rack on a track with a macro module (percent knobs) and an LFO (a rate in Hz).
+struct ModuleKnobs : Commands {
+    std::string rack, macro, lfo;
+    ModuleKnobs() {
+        run(bus, "track.add", R"({"name":"Keys"})");
+        rack = run(bus, "rack.add", R"({"track":"tr_1"})")["rack"].asString();
+        macro = add("com.suppleaudio.rack.macro");
+        lfo = add("com.suppleaudio.rack.lfo");
+    }
+    std::string add(const std::string& type) {
+        const auto args = "{\"rack\":\"" + rack + "\",\"type\":\"" + type + "\"}";
+        return run(bus, "module.add", args)["module"].asString();
+    }
+    double knob(const std::string& module, const char* key) const {
         const auto* m = app->head().modules.find(*model::Id::parse(module));
         const json::Value* v = m->params.isObject() ? m->params.find(key) : nullptr;
         return v ? v->asDouble() : -1.0;
-    };
-    const auto set = [&](const std::string& module, const char* params) {
+    }
+    Result<json::Value> set(const std::string& module, const char* params) {
         auto args = json::Value::object();
         args["module"] = module;
         args["params"] = j(params);
         return bus.execute({"module.set", args, kOrigin});
-    };
+    }
+};
+}  // namespace
+
+TEST_CASE_FIXTURE(ModuleKnobs,
+                  "module.set: a knob takes text in its own unit, as other parameters do") {
     // A percent knob: "80 %" is 80, as the number 80 is (0 to 100).
     REQUIRE(set(macro, R"({"macro_1": "80 %"})"));
     CHECK(knob(macro, "macro_1") == 80.0);
@@ -3428,32 +3168,8 @@ TEST_CASE("module.set: a knob takes text in its own unit, as other parameters do
     CHECK(choice.error().code == "rack.param");
 }
 
-TEST_CASE("module.set: a number outside the knob's range is refused, not clamped") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
-    run(bus, "track.add", R"({"name":"Keys"})");
-    const auto rack = run(bus, "rack.add", R"({"track":"tr_1"})")["rack"].asString();
-    const auto macro =
-        run(bus, "module.add",
-            "{\"rack\":\"" + rack + "\",\"type\":\"com.suppleaudio.rack.macro\"}")["module"]
-            .asString();
-    const auto lfo =
-        run(bus, "module.add",
-            "{\"rack\":\"" + rack + "\",\"type\":\"com.suppleaudio.rack.lfo\"}")["module"]
-            .asString();
-    const auto knob = [&](const std::string& module, const char* key) {
-        const auto* m = app->head().modules.find(*model::Id::parse(module));
-        const json::Value* v = m->params.isObject() ? m->params.find(key) : nullptr;
-        return v ? v->asDouble() : -1.0;
-    };
-    const auto set = [&](const std::string& module, const char* params) {
-        auto args = json::Value::object();
-        args["module"] = module;
-        args["params"] = j(params);
-        return bus.execute({"module.set", args, kOrigin});
-    };
+TEST_CASE_FIXTURE(ModuleKnobs,
+                  "module.set: a number outside the knob's range is refused, not clamped") {
     REQUIRE(set(macro, R"({"macro_1": 40})"));
     // Above, below, and as text: the code and the hint are the plug-in parameters'.
     for (const char* wrong :
@@ -3483,11 +3199,8 @@ TEST_CASE("module.set: a number outside the knob's range is refused, not clamped
     CHECK(added.error().code == "params.out_of_range");
 }
 
-TEST_CASE("fx.patch.merge on an instance never saved reports only what the patch changed") {
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
+TEST_CASE_FIXTURE(Commands,
+                  "fx.patch.merge on an instance never saved reports only what the patch changed") {
     run(bus, "track.add", R"({"name":"Bus"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
     REQUIRE_FALSE(app->head().fx.find(*model::Id::parse("fx_1"))->patch);  // never saved
@@ -3521,11 +3234,6 @@ TEST_CASE("fx.patch.merge on an instance never saved reports only what the patch
 // Plug-in parameter references (session-model; review round 72 D1 to D4)
 
 namespace {
-Error failure(cmd::Dispatcher& bus, std::string name, std::string_view args) {
-    auto result = bus.execute({std::move(name), j(args), kOrigin});
-    REQUIRE_FALSE(result);
-    return result.error();
-}
 bool hasWarning(const std::vector<schema::Warning>& warnings, std::string_view code) {
     return std::any_of(warnings.begin(), warnings.end(),
                        [&](const auto& w) { return w.code == code; });
@@ -3591,17 +3299,12 @@ TEST_CASE("plug-in parameter references: one resolver for keys, ids and names") 
     CHECK(resolveParam(list, &idless, "2", "P")->canonical == "2");
 }
 
-TEST_CASE("plug-in parameter references: a VST3's parameter is one parameter however named") {
+TEST_CASE_FIXTURE(
+    Vst3Commands,
+    "plug-in parameter references: a VST3's parameter is one parameter however named") {
     // D1: an envelope by id, then by name, made two lanes; D2: a name in
     // another case was refused by envelopes and taken by routes. Both are
     // stored as the canonical id and answered with the display name.
-    Workdir dir;
-    AppOptions options;
-    options.workdir = dir.path;
-    options.pluginPath = {FIXTURE_VST3_PATH};
-    auto app = createApp(options, model::Project::linear());
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
     json::Value listed = run(bus, "plugin.list", R"({"filter":"Test VST3 Gain"})");
     std::string plugin;
     for (const auto& p : listed["plugins"].asArray())
@@ -3645,14 +3348,11 @@ TEST_CASE("plug-in parameter references: a VST3's parameter is one parameter how
     CHECK(duplicate.code == "modulation.duplicate");
 }
 
-TEST_CASE("plug-in parameter references: an ambiguous name is refused and warned of at open") {
+TEST_CASE_FIXTURE(
+    Commands, "plug-in parameter references: an ambiguous name is refused and warned of at open") {
     // D3: two parameters named "Gain". A command refuses the name and lists
     // the ids; the id works. An older file that stored the name opens, binds
     // the first, and says so; two envelopes on one parameter are warned of.
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
     run(bus, "track.add", R"({"name":"Fx"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.twin-gain"})");
     const auto env =
@@ -3699,14 +3399,12 @@ TEST_CASE("plug-in parameter references: an ambiguous name is refused and warned
     run(bus, "render.mix", R"({"pattern":"older","end_beat":1})");
 }
 
-TEST_CASE("plug-in parameter references: an older spelling on a semantic plug-in is warned of") {
+TEST_CASE_FIXTURE(
+    Commands,
+    "plug-in parameter references: an older spelling on a semantic plug-in is warned of") {
     // Review round 75: an older file's envelope by id, and a route by name,
     // on a semantic plug-in play, but no lookup by parameter finds them. The
     // warning at open says what does not work and how to fix it.
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
     run(bus, "track.add", R"({"name":"Fx"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
     run(bus, "env.add", R"({"fx":"fx_1","param":"gain","points":[{"beat":0,"value":-6}]})");
@@ -3748,13 +3446,10 @@ TEST_CASE("plug-in parameter references: an older spelling on a semantic plug-in
     CHECK_FALSE(hasWarning(warnings, "param.spelling"));
 }
 
-TEST_CASE("plug-in parameter references: a parameter the plug-in does not automate") {
+TEST_CASE_FIXTURE(Commands,
+                  "plug-in parameter references: a parameter the plug-in does not automate") {
     // D4: the refusal no longer tells the caller to automate what cannot be
     // automated, and env.add refuses it too; fx.param.set still sets it.
-    Workdir dir;
-    auto app = makeApp(dir.path);
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, *app);
     run(bus, "track.add", R"({"name":"Fx"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.manual-gain"})");
     const auto route =

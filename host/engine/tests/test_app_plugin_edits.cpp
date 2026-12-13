@@ -44,6 +44,7 @@
 #if defined(SUPPLE_TEST_JACK)
 #include "fake_jack.h"
 #endif
+#include "app_rig.h"
 #include "app_test_support.h"
 #include "audition_loader.h"
 #include "bridge_patience.h"
@@ -61,6 +62,66 @@ namespace fs = std::filesystem;
 using namespace app_test;
 
 namespace {
+// An app over the test VST3s alone; `bridged` sets the plug-in bridge first,
+// for runs that isolate the plug-in.
+struct Vst3App {
+    explicit Vst3App(bool bridged = false) {
+        if (bridged) host::setBridgeExecutable(BRIDGE_PATH);
+        AppOptions options;
+        options.workdir = root.path;
+        options.pluginPath = {FIXTURE_VST3_PATH};
+        made = createApp(options, model::Project::linear());
+        bus = std::make_unique<cmd::Dispatcher>(registry, *made);
+    }
+    Root root;
+    std::unique_ptr<EngineApp> made;
+    EngineApp& app() { return *made; }
+    EngineRegistry registry;
+    std::unique_ptr<cmd::Dispatcher> bus;
+    json::Value run(const char* command, Args args = "{}") {
+        auto result = bus->execute({command, std::move(args.value), kTest});
+        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
+        return *result;
+    }
+};
+
+// The engine started on a backend the test steps by hand, at 48 kHz in
+// blocks of `block`: cycles() runs and ticks blocks, first waiting for the
+// renderer when the executor renders ahead.
+struct Stepped {
+    Stepped(EngineApp& engineApp, std::uint32_t blockSize, const EngineOptions& options)
+        : app(engineApp), block(blockSize), anticipative(options.anticipative) {
+        REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = block}, options));
+    }
+    void cycles(int n) {
+        for (int i = 0; i < n; ++i) {
+            if (anticipative) (void)app.engine()->awaitRendered(4096);
+            backend.run(1);
+            app.tick();
+        }
+    }
+    void seconds(double s) { cycles(int(s * 48000 / block)); }
+    EngineApp& app;
+    DummyBackend backend{DummyBackend::Options{.mode = DummyBackend::Mode::Manual}};
+    std::uint32_t block;
+    bool anticipative;
+};
+
+// Test VST3 Stepped Echo on a new track, its Level on an envelope (at 0.5) in
+// `mode`: the envelope.
+model::Id levelLane(Vst3App& rig, const char* mode) {
+    rig.run("track.add");
+    rig.run("fx.add", R"({"track":"tr_1","plugin":"Test VST3 Stepped Echo"})");
+    const json::Value added =
+        rig.run("env.add", R"({"fx":"fx_1","param":"Level","points":[{"beat":0,"value":0.5}]})");
+    const auto env = *model::Id::parse(added.find("env")->asString());
+    json::Value set = json::Value::object();
+    set["env"] = env.str();
+    set["mode"] = mode;
+    rig.run("env.set", set);
+    return env;
+}
+
 // An app with a track, a plug-in modulated through its envelope by a fast LFO
 // (ADR-0096 M4), the plug-in echoing each value it is sent (the gui-lead's
 // second walk, defect 1). `clap`: the edge fixture in its echo mode (36), its
@@ -93,13 +154,7 @@ struct EchoRig {
         call("track.add", j("{}"));
         if (clap) {
             call("fx.add", j(R"({"track":"tr_1","plugin":"com.suppleaudio.test.edge"})"));
-            auto echo = app->beginTransaction(kTest, "Echo mode");
-            REQUIRE(echo);
-            std::vector<std::uint8_t> state{echoMode, 0, 0, 0};
-            const auto hash = "sha256:" + sha256Hex(state);
-            app->txn().putBlob(hash, std::make_shared<const model::Blob>(model::Blob{state}));
-            app->txn().modify<model::FxInstance>(fx, [&](auto& f) { f.state = hash; });
-            REQUIRE(app->commitTransaction(*echo));
+            setEdgeMode(*app, fx, echoMode);
             call("env.add", j(R"({"fx":"fx_1","param":"7","points":[{"beat":0,"value":500}]})"));
             // The others as 7's (the commands read the fixture in its default
             // state, where only 7 exists).
@@ -188,27 +243,18 @@ TEST_CASE("the values the host sends a plug-in are not its edits, though it echo
                 CAPTURE(run.isolation != nullptr);
                 EchoRig rig(clap, mode, run.isolation);
                 EngineApp& app = *rig.app;
-                DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-                REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 512},
-                                        {.anticipative = run.anticipative}));
-                const auto seconds = [&](double s) {
-                    for (int i = 0; i < int(s * 48000 / 512); ++i) {
-                        if (run.anticipative) (void)app.engine()->awaitRendered(4096);
-                        backend.run(1);
-                        app.tick();
-                    }
-                };
-                seconds(0.5);
+                Stepped blocks(app, 512, {.anticipative = run.anticipative});
+                blocks.seconds(0.5);
                 const auto version = app.head().version;
                 // The newest history entry (a flood adds "Plug-in parameter edit"s).
                 const auto newest = [&] { return app.versions().history(1).front()->id; };
                 const auto history = newest();
                 const auto points = app.head().envelopes.find(rig.env)->points.size();
                 REQUIRE(app.modulationOffsets().count(*model::Id::parse(rig.modulation)));
-                seconds(2);  // stopped: the LFO runs on
+                blocks.seconds(2);  // stopped: the LFO runs on
                 CHECK(app.head().version == version);
                 REQUIRE(app.transport("play"));
-                seconds(2);
+                blocks.seconds(2);
                 CHECK(app.head().version == version);
                 CHECK(newest() == history);
                 CHECK(app.head().envelopes.find(rig.env)->points.size() == points);
@@ -226,24 +272,16 @@ TEST_CASE("a plug-in's own edit during modulation is still recorded, once") {
         CAPTURE(std::string(mode));
         EchoRig rig(true, mode, nullptr);
         EngineApp& app = *rig.app;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-        REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 512},
-                                {.anticipative = false}));
-        const auto cycles = [&](int n) {
-            for (int i = 0; i < n; ++i) {
-                backend.run(1);
-                app.tick();
-            }
-        };
+        Stepped blocks(app, 512, {.anticipative = false});
         REQUIRE(app.transport("play"));
-        cycles(50);
+        blocks.cycles(50);
         const auto version = app.head().version;
         auto* instance = app.instanceOf(rig.fx);
         REQUIRE(instance);
         REQUIRE(instance->openEditor({nativeWindowKind(), 0x123456789abULL}, 1));
-        cycles(50);
+        blocks.cycles(50);
         instance->closeEditor();
-        cycles(50);
+        blocks.cycles(50);
         CHECK(app.head().version == version + 1);
         CHECK(app.versions().history(1).front()->txn.label == "Plug-in parameter edit");
         REQUIRE(app.transport("stop"));
@@ -269,24 +307,15 @@ TEST_CASE("echoes of several moving lanes, at once or a block late, are not edit
         CAPTURE(run.anticipative);
         EchoRig rig(true, "touch", nullptr, run.echoMode, {"7", "20", "21"});
         EngineApp& app = *rig.app;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-        REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = run.block},
-                                {.anticipative = run.anticipative}));
-        const auto seconds = [&](double s) {
-            for (int i = 0; i < int(s * 48000 / run.block); ++i) {
-                if (run.anticipative) (void)app.engine()->awaitRendered(4096);
-                backend.run(1);
-                app.tick();
-            }
-        };
-        seconds(0.5);
+        Stepped blocks(app, run.block, {.anticipative = run.anticipative});
+        blocks.seconds(0.5);
         const auto version = app.head().version;
         const auto newest = [&] { return app.versions().history(1).front()->id; };
         const auto history = newest();
-        seconds(1);
+        blocks.seconds(1);
         CHECK(app.head().version == version);
         REQUIRE(app.transport("play"));
-        seconds(1.5);
+        blocks.seconds(1.5);
         CHECK(app.head().version == version);
         CHECK(newest() == history);
         REQUIRE(app.transport("stop"));
@@ -301,37 +330,18 @@ TEST_CASE("a stepped VST3 parameter on a ramp reports its steps, and they are no
     // executors.
     for (const bool anticipative : {false, true}) {
         CAPTURE(anticipative);
-        Root root;
-        AppOptions options;
-        options.workdir = root.path;
-        options.pluginPath = {FIXTURE_VST3_PATH};
-        auto made = createApp(options, model::Project::linear());
-        EngineApp& app = *made;
-        EngineRegistry registry;
-        cmd::Dispatcher bus(registry, app);
-        const auto call = [&](const char* command, const char* args) {
-            auto result = bus.execute({command, j(args), kTest});
-            REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        };
-        call("track.add", "{}");
-        call("fx.add", R"({"track":"tr_1","plugin":"Test VST3 Stepped Echo"})");
-        call(
+        Vst3App rig;
+        EngineApp& app = rig.app();
+        rig.run("track.add");
+        rig.run("fx.add", R"({"track":"tr_1","plugin":"Test VST3 Stepped Echo"})");
+        rig.run(
             "env.add",
             R"({"fx":"fx_1","param":"Steps","points":[{"beat":0,"value":0},{"beat":4,"value":1}]})");
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-        REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 512},
-                                {.anticipative = anticipative}));
-        const auto seconds = [&](double s) {
-            for (int i = 0; i < int(s * 48000 / 512); ++i) {
-                if (anticipative) (void)app.engine()->awaitRendered(4096);
-                backend.run(1);
-                app.tick();
-            }
-        };
-        seconds(0.2);
+        Stepped blocks(app, 512, {.anticipative = anticipative});
+        blocks.seconds(0.2);
         const auto version = app.head().version;
         REQUIRE(app.transport("play"));
-        seconds(2.5);  // the ramp crosses every step
+        blocks.seconds(2.5);  // the ramp crosses every step
         CHECK(app.head().version == version);
         REQUIRE(app.transport("stop"));
         app.stopEngine();
@@ -364,47 +374,17 @@ TEST_CASE("a VST3 editor's edit of a parameter no lane is sending is one step, i
                 CAPTURE(isolation != nullptr);
                 CAPTURE(int(hand));
                 const bool drag = hand != Hand::OneShot;
-                host::setBridgeExecutable(BRIDGE_PATH);
-                Root root;
-                AppOptions options;
-                options.workdir = root.path;
-                options.pluginPath = {FIXTURE_VST3_PATH};
-                auto made = createApp(options, model::Project::linear());
-                EngineApp& app = *made;
-                EngineRegistry registry;
-                cmd::Dispatcher bus(registry, app);
-                const auto call = [&](const char* command, json::Value args) {
-                    auto result = bus.execute({command, std::move(args), kTest});
-                    REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-                    return *result;
-                };
-                call("track.add", j("{}"));
-                call("fx.add", j(R"({"track":"tr_1","plugin":"Test VST3 Stepped Echo"})"));
-                const json::Value added =
-                    call("env.add",
-                         j(R"({"fx":"fx_1","param":"Level","points":[{"beat":0,"value":0.5}]})"));
-                const auto env = *model::Id::parse(added.find("env")->asString());
-                json::Value set = json::Value::object();
-                set["env"] = env.str();
-                set["mode"] = mode;
-                call("env.set", set);
+                Vst3App rig(true);
+                EngineApp& app = rig.app();
+                const model::Id env = levelLane(rig, mode);
                 if (isolation) {
                     json::Value iso = j(R"({"fx":"fx_1"})");
                     iso["isolation"] = isolation;
-                    call("fx.set", iso);
+                    rig.run("fx.set", iso);
                 }
-                DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-                REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 512},
-                                        engine::test::patient({.anticipative = anticipative})));
-                const auto cycles = [&](int n) {
-                    for (int i = 0; i < n; ++i) {
-                        if (anticipative) (void)app.engine()->awaitRendered(4096);
-                        backend.run(1);
-                        app.tick();
-                    }
-                };
+                Stepped blocks(app, 512, engine::test::patient({.anticipative = anticipative}));
                 REQUIRE(app.transport("play"));
-                cycles(50);
+                blocks.cycles(50);
                 const auto version = app.head().version;
                 const auto points = app.head().envelopes.find(env)->points.size();
                 auto* instance = app.instanceOf(*model::Id::parse("fx_1"));
@@ -414,18 +394,18 @@ TEST_CASE("a VST3 editor's edit of a parameter no lane is sending is one step, i
                     REQUIRE(instance->openEditor({nativeWindowKind(), 0x123456789abULL}, 1));
                 if (drag) {
                     REQUIRE(instance->setParam(2, 0.05));
-                    cycles(10);
+                    blocks.cycles(10);
                     REQUIRE(instance->setParam(2, 0.3));
-                    cycles(10);
+                    blocks.cycles(10);
                     REQUIRE(instance->setParam(2, 0.5));
-                    cycles(10);
+                    blocks.cycles(10);
                     if (hand == Hand::Closed)
                         instance->closeEditor();  // ends the grab
                     else
                         REQUIRE(instance->setParam(2, 0.95));
                 } else
                     REQUIRE(instance->setParam(2, 0.7));
-                cycles(50);
+                blocks.cycles(50);
                 CHECK(app.head().version == version + 1);
                 CHECK(app.versions().history(1).front()->txn.label == "Plug-in parameter edit");
                 // A write is a step: the value held just before, then each
@@ -454,49 +434,21 @@ TEST_CASE("a VST3 editor closed right after a move ends its drag after that move
         for (const bool anticipative : {false, true}) {
             CAPTURE(std::string(mode));
             CAPTURE(anticipative);
-            Root root;
-            AppOptions options;
-            options.workdir = root.path;
-            options.pluginPath = {FIXTURE_VST3_PATH};
-            auto made = createApp(options, model::Project::linear());
-            EngineApp& app = *made;
-            EngineRegistry registry;
-            cmd::Dispatcher bus(registry, app);
-            const auto call = [&](const char* command, json::Value args) {
-                auto result = bus.execute({command, std::move(args), kTest});
-                REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-                return *result;
-            };
-            call("track.add", j("{}"));
-            call("fx.add", j(R"({"track":"tr_1","plugin":"Test VST3 Stepped Echo"})"));
-            const json::Value added = call(
-                "env.add", j(R"({"fx":"fx_1","param":"Level","points":[{"beat":0,"value":0.5}]})"));
-            const auto env = *model::Id::parse(added.find("env")->asString());
-            json::Value set = json::Value::object();
-            set["env"] = env.str();
-            set["mode"] = mode;
-            call("env.set", set);
-            DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-            REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 512},
-                                    {.anticipative = anticipative}));
-            const auto cycles = [&](int n) {
-                for (int i = 0; i < n; ++i) {
-                    if (anticipative) (void)app.engine()->awaitRendered(4096);
-                    backend.run(1);
-                    app.tick();
-                }
-            };
+            Vst3App rig;
+            EngineApp& app = rig.app();
+            const model::Id env = levelLane(rig, mode);
+            Stepped blocks(app, 512, {.anticipative = anticipative});
             REQUIRE(app.transport("play"));
-            cycles(50);
+            blocks.cycles(50);
             const auto version = app.head().version;
             const auto points = app.head().envelopes.find(env)->points.size();
             auto* instance = app.instanceOf(*model::Id::parse("fx_1"));
             REQUIRE(instance);
             REQUIRE(instance->openEditor({nativeWindowKind(), 0x123456789abULL}, 1));
             REQUIRE(instance->setParam(2, 0.05));  // grabs Level
-            cycles(10);
+            blocks.cycles(10);
             REQUIRE(instance->setParam(2, 0.3));
-            cycles(10);
+            blocks.cycles(10);
             // The last move and the close reach the processor in one block.
             if (anticipative) {
                 app.engine()->holdRenderer(true);
@@ -505,7 +457,7 @@ TEST_CASE("a VST3 editor closed right after a move ends its drag after that move
             REQUIRE(instance->setParam(2, 0.5));
             instance->closeEditor();
             if (anticipative) app.engine()->holdRenderer(false);
-            cycles(50);
+            blocks.cycles(50);
             CHECK(app.head().version == version + 1);
             CHECK(app.versions().history(1).front()->txn.label == "Plug-in parameter edit");
             const auto& now = app.head().envelopes.find(env)->points;
@@ -532,43 +484,23 @@ TEST_CASE("a bypassed VST3's editor edit is the plug-in's, recorded once") {
          {Run{false, nullptr}, Run{true, nullptr}, Run{false, "shared_bridge"}}) {
         CAPTURE(anticipative);
         CAPTURE(isolation != nullptr);
-        host::setBridgeExecutable(BRIDGE_PATH);
-        Root root;
-        AppOptions options;
-        options.workdir = root.path;
-        options.pluginPath = {FIXTURE_VST3_PATH};
-        auto made = createApp(options, model::Project::linear());
-        EngineApp& app = *made;
-        EngineRegistry registry;
-        cmd::Dispatcher bus(registry, app);
-        const auto call = [&](json::Value args, const char* command) {
-            auto result = bus.execute({command, std::move(args), kTest});
-            REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        };
-        call(j("{}"), "track.add");
-        call(j(R"({"track":"tr_1","plugin":"Test VST3 Stepped Echo"})"), "fx.add");
+        Vst3App rig(true);
+        EngineApp& app = rig.app();
+        rig.run("track.add");
+        rig.run("fx.add", R"({"track":"tr_1","plugin":"Test VST3 Stepped Echo"})");
         json::Value set = j(R"({"fx":"fx_1","bypass":true})");
         if (isolation) set["isolation"] = isolation;
-        call(set, "fx.set");
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-        REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 512},
-                                engine::test::patient({.anticipative = anticipative})));
-        const auto cycles = [&](int n) {
-            for (int i = 0; i < n; ++i) {
-                if (anticipative) (void)app.engine()->awaitRendered(4096);
-                backend.run(1);
-                app.tick();
-            }
-        };
+        rig.run("fx.set", set);
+        Stepped blocks(app, 512, engine::test::patient({.anticipative = anticipative}));
         REQUIRE(app.transport("play"));
-        cycles(50);
+        blocks.cycles(50);
         const auto version = app.head().version;
         auto* instance = app.instanceOf(*model::Id::parse("fx_1"));
         REQUIRE(instance);
         // The editor moves Level, with nothing sent by the host (which would
         // ask the stage to process by itself).
         REQUIRE(instance->paramText(2, 0.7));
-        cycles(100);
+        blocks.cycles(100);
         CHECK(app.head().version == version + 1);
         CHECK(app.versions().history(1).front()->txn.label == "Plug-in parameter edit");
         REQUIRE(app.transport("stop"));
@@ -581,40 +513,21 @@ TEST_CASE("an editor edit a plan swap drops before it is heard is kept as the pl
     // one plan and drained after another replaced it is dropped with that
     // plan's outputs. The plug-in's state is captured instead, so the edit
     // reaches the model and the history.
-    Root root;
-    AppOptions options;
-    options.workdir = root.path;
-    options.pluginPath = {FIXTURE_VST3_PATH};
-    auto made = createApp(options, model::Project::linear());
-    EngineApp& app = *made;
-    EngineRegistry registry;
-    cmd::Dispatcher bus(registry, app);
-    const auto call = [&](json::Value args, const char* command) {
-        auto result = bus.execute({command, std::move(args), kTest});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-    };
-    call(j("{}"), "track.add");
-    call(j(R"({"track":"tr_1","plugin":"Test VST3 Stepped Echo"})"), "fx.add");
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    REQUIRE(
-        app.startEngine(backend, {.sampleRate = 48000, .blockSize = 512}, {.anticipative = true}));
-    const auto cycles = [&](int n) {
-        for (int i = 0; i < n; ++i) {
-            (void)app.engine()->awaitRendered(4096);
-            backend.run(1);
-            app.tick();
-        }
-    };
+    Vst3App rig;
+    EngineApp& app = rig.app();
+    rig.run("track.add");
+    rig.run("fx.add", R"({"track":"tr_1","plugin":"Test VST3 Stepped Echo"})");
+    Stepped blocks(app, 512, {.anticipative = true});
     REQUIRE(app.transport("play"));
-    cycles(50);
+    blocks.cycles(50);
     auto* instance = app.instanceOf(*model::Id::parse("fx_1"));
     REQUIRE(instance);
     const auto before = app.head().fx.find(*model::Id::parse("fx_1"))->state;
     REQUIRE(instance->setParam(2, 0.7));      // the editor moves Level
     (void)app.engine()->awaitRendered(4096);  // rendered, not heard
-    call(j("{}"), "track.add");               // a new plan
+    rig.run("track.add");                     // a new plan
     const auto version = app.head().version;
-    cycles(100);
+    blocks.cycles(100);
     CHECK(app.head().version == version + 1);
     CHECK(app.head().fx.find(*model::Id::parse("fx_1"))->state != before);
     REQUIRE(app.transport("stop"));
@@ -641,23 +554,14 @@ TEST_CASE("a VST3 editor's edit during modulation is the plug-in's, recorded onc
             CAPTURE(isolation != nullptr);
             EchoRig rig(false, mode, isolation, 36, {}, "Test VST3 Stepped Echo", "Level");
             EngineApp& app = *rig.app;
-            DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-            REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 512},
-                                    engine::test::patient({.anticipative = anticipative})));
-            const auto cycles = [&](int n) {
-                for (int i = 0; i < n; ++i) {
-                    if (anticipative) (void)app.engine()->awaitRendered(4096);
-                    backend.run(1);
-                    app.tick();
-                }
-            };
+            Stepped blocks(app, 512, engine::test::patient({.anticipative = anticipative}));
             REQUIRE(app.transport("play"));
-            cycles(50);
+            blocks.cycles(50);
             const auto version = app.head().version;
             auto* instance = app.instanceOf(rig.fx);
             REQUIRE(instance);
             REQUIRE(instance->setParam(2, 0.7));  // the editor moves Level
-            cycles(100);
+            blocks.cycles(100);
             CHECK(app.head().version == version + 1);
             CHECK(app.versions().history(1).front()->txn.label == "Plug-in parameter edit");
             REQUIRE(app.transport("stop"));

@@ -44,6 +44,7 @@
 #if defined(SUPPLE_TEST_JACK)
 #include "fake_jack.h"
 #endif
+#include "app_rig.h"
 #include "app_test_support.h"
 #include "audition_loader.h"
 #include "bridge_patience.h"
@@ -60,17 +61,9 @@ using namespace engine_fixture;
 namespace fs = std::filesystem;
 using namespace app_test;
 
-TEST_CASE("modulation commands: add, a depth drag as one undo step, list and remove") {
-    Root root;
-    auto app = makeApp(root.path);
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *app);
+TEST_CASE_FIXTURE(AppRig,
+                  "modulation commands: add, a depth drag as one undo step, list and remove") {
     app->setupFixture(d, "song_with_mod_out");
-    auto run = [&](std::string name, std::string_view args, cmd::Origin origin = kTest) {
-        auto r = d.execute({std::move(name), j(args), std::move(origin)});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
     auto added = run("modulation.add", R"({"source": {"module": "mo_2", "input": "in_1"},
         "target": {"fx": "fx_1", "param": "gain"}, "depth": 0.25})");
     CHECK(added["modulation"].asString() == "mr_1");
@@ -81,19 +74,18 @@ TEST_CASE("modulation commands: add, a depth drag as one undo step, list and rem
     for (double v : {0.3, 0.4, 0.5}) {
         json::Value args = j(R"({"modulation": "mr_1"})");
         args["depth"] = v;
-        auto r = d.execute({"modulation.set", std::move(args), drag});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
+        run("modulation.set", std::move(args), drag);
     }
     CHECK(depth() == 0.5);
-    run("history.undo", "{}");
+    run("history.undo");
     CHECK(depth() == 0.25);  // the drag was one step
-    run("history.redo", "{}");
+    run("history.redo");
     // Nothing is cabled into mo_2.in_1 yet: the route carries nothing.
     CHECK(run("modulation.list", R"({"fx": "fx_1"})")["modulations"]
               .at(0)
               .find("inert")
               ->asString() == "source");
-    const auto telemetry = run("modulation.telemetry", "{}")["modulations"].at(0);
+    const auto telemetry = run("modulation.telemetry")["modulations"].at(0);
     CHECK_FALSE(telemetry.find("low"));
     CHECK_FALSE(telemetry.find("high"));
     const std::string lfo =
@@ -101,14 +93,14 @@ TEST_CASE("modulation commands: add, a depth drag as one undo step, list and rem
     json::Value cable = json::Value::object();
     cable["from"] = lfo + ".out";
     cable["to"] = "mo_2.in_1";
-    REQUIRE(d.execute({"cable.add", cable, kTest}));
+    run("cable.add", cable);
     auto listed = run("modulation.list", R"({"fx": "fx_1"})");
     REQUIRE(listed["modulations"].size() == 1);
     auto row = listed["modulations"].at(0);
     REQUIRE(row["fed_by"].asArray().size() == 1);
     CHECK(row["fed_by"].at(0).find("module")->asString() == lfo);
     CHECK(row["fed_by"].at(0).find("type")->asString() == "com.suppleaudio.rack.lfo");
-    CHECK(run("modulation.telemetry", "{}")["modulations"].at(0).find("low"));
+    CHECK(run("modulation.telemetry")["modulations"].at(0).find("low"));
     CHECK(row["modulation"].asString() == "mr_1");
     CHECK(row["source"]["module"].asString() == "mo_2");
     CHECK(row["target"]["fx"].asString() == "fx_1");
@@ -118,7 +110,7 @@ TEST_CASE("modulation commands: add, a depth drag as one undo step, list and rem
     CHECK_FALSE(row.find("inert"));
     CHECK(run("modulation.list", R"({"rack": "rk_1"})")["modulations"].size() == 1);
     CHECK(run("modulation.list", R"({"track": "tr_1"})")["modulations"].size() == 1);
-    const auto text = run("session.describe", "{}")["text"].asString();
+    const auto text = run("session.describe")["text"].asString();
     CHECK(text.find("modulation: mr_1 mo_2.in_1→fx_1 gain +0.5") != std::string::npos);
     run("modulation.set", R"({"modulation": "mr_1", "enabled": false, "lane": false})");
     CHECK_FALSE(app->view().modulations.find(route)->enabled);
@@ -127,20 +119,15 @@ TEST_CASE("modulation commands: add, a depth drag as one undo step, list and rem
     CHECK(app->view().modulations.empty());
 }
 
-TEST_CASE("modulation commands refuse what cannot be modulated, with a hint") {
-    Root root;
-    auto app = makeApp(root.path);
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *app);
+TEST_CASE_FIXTURE(AppRig, "modulation commands refuse what cannot be modulated, with a hint") {
     app->setupFixture(d, "song_with_modulation");
     const auto refused = [&](std::string name, std::string_view args, std::string_view code,
                              std::string_view path) {
         CAPTURE(args);
-        auto r = d.execute({std::move(name), j(args), kTest});
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == code);
-        CHECK(r.error().path == "/args" + std::string(path));  // the bus adds /args
-        CHECK_FALSE(r.error().hint.empty());
+        const auto r = refusal(std::move(name), args);
+        CHECK(r.code == code);
+        CHECK(r.path == "/args" + std::string(path));  // the bus adds /args
+        CHECK_FALSE(r.hint.empty());
     };
     const std::string from = R"("source": {"module": "mo_2", "input": "in_2"})";
     refused(
@@ -187,44 +174,27 @@ TEST_CASE("modulation commands refuse what cannot be modulated, with a hint") {
     CHECK(app->view().modulations.size() == 1);
 }
 
-TEST_CASE("modulation commands: a modulated track analyzes and renders as a stem") {
+TEST_CASE_FIXTURE(AppRig, "modulation commands: a modulated track analyzes and renders as a stem") {
     // The builder's journey: modulate made a Modulators rack on its own
     // channel, which a track's upstream session once dropped while keeping
     // the route (engine.cycle). A stem keeps it as an unheard dependency.
-    Root root;
-    auto app = makeApp(root.path);
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_item");
-    auto run = [&](std::string name, std::string_view args) {
-        auto r = d.execute({std::move(name), j(args), kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
     run("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.gain"})");
     const std::string fx = app->view().tracks.find(*model::Id::parse("tr_1"))->chain.back().str();
     json::Value args = j(R"({"target": {"param": "gain"}, "source": "lfo"})");
     args["target"]["fx"] = fx;
-    REQUIRE(d.execute({"modulate", args, kTest}));
+    run("modulate", args);
     run("analyze.track", R"({"track": "tr_1"})");
     run("render.stems", R"({"end_beat": 4, "tracks": ["tr_1"]})");
 }
 
-TEST_CASE(
+TEST_CASE_FIXTURE(
+    AppRig,
     "modulation commands: a parameter that is not modulatable takes a route through its "
     "envelope") {
     // ADR-0096 step M4: the fixed gain's gain is automatable, continuous and
     // not modulatable; its latency is a choice, so it stays refused.
-    Root root;
-    auto app = makeApp(root.path);
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_mod_out");
-    auto run = [&](std::string name, std::string_view args) {
-        auto r = d.execute({std::move(name), j(args), kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
     run("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.fixed-gain"})");  // fx_2
     // Something in the route's input, so its target alone decides.
     const std::string lfo =
@@ -232,7 +202,7 @@ TEST_CASE(
     json::Value cable = json::Value::object();
     cable["from"] = lfo + ".out";
     cable["to"] = "mo_2.in_1";
-    REQUIRE(d.execute({"cable.add", cable, kTest}));
+    run("cable.add", cable);
     const json::Value described = run("fx.describe", R"({"fx": "fx_2", "full": true})");
     const auto param = [&](double id) {
         for (const json::Value& p : described.find("params")->asArray())
@@ -245,37 +215,31 @@ TEST_CASE(
     CHECK_FALSE(param(1).find("modulatable_by_envelope"));  // a choice
     const std::string add =
         R"({"source": {"module": "mo_2", "input": "in_1"}, "target": {"fx": "fx_2", "param": "0"}, "depth": 0.1})";
-    auto refused = d.execute({"modulation.add", j(add), kTest});
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "modulation.envelope");
-    CHECK(refused.error().path == "/args/target/param");
-    CHECK(refused.error().hint.find("env.add") != std::string::npos);
-    auto latency = d.execute(
-        {"modulation.add",
-         j(R"({"source": {"module": "mo_2", "input": "in_1"}, "target": {"fx": "fx_2", "param": "1"}, "depth": 0.1})"),
-         kTest});
-    REQUIRE_FALSE(latency);
-    CHECK(latency.error().code == "modulation.target");
+    const auto refused = refusal("modulation.add", add);
+    CHECK(refused.code == "modulation.envelope");
+    CHECK(refused.path == "/args/target/param");
+    CHECK(refused.hint.find("env.add") != std::string::npos);
+    const auto latency = refusal(
+        "modulation.add",
+        R"({"source": {"module": "mo_2", "input": "in_1"}, "target": {"fx": "fx_2", "param": "1"}, "depth": 0.1})");
+    CHECK(latency.code == "modulation.target");
     // A choice is refused as such, its hint not the envelope a route through
     // it would want (review 63 F1): adding one changes nothing.
-    CHECK(latency.error().message == "Latency is stepped (or a list), so a route cannot move it");
-    CHECK(latency.error().hint ==
+    CHECK(latency.message == "Latency is stepped (or a list), so a route cannot move it");
+    CHECK(latency.hint ==
           "automate it with envelope points instead (env.add {fx, param, points}); routes take "
           "continuous parameters, which fx.describe marks modulatable or modulatable_by_envelope");
-    auto choice = d.execute(
-        {"modulate", j(R"({"target": {"fx": "fx_2", "param": "1"}, "source": "lfo"})"), kTest});
-    REQUIRE_FALSE(choice);
-    CHECK(choice.error().code == "modulation.target");
-    CHECK(choice.error().message == latency.error().message);
+    const auto choice =
+        refusal("modulate", R"({"target": {"fx": "fx_2", "param": "1"}, "source": "lfo"})");
+    CHECK(choice.code == "modulation.target");
+    CHECK(choice.message == latency.message);
     // A name it lacks: the hint names what an envelope reaches, as such
     // (review 64 F1), though no parameter takes a route directly.
-    auto unknown = d.execute(
-        {"modulation.add",
-         j(R"({"source": {"module": "mo_2", "input": "in_1"}, "target": {"fx": "fx_2", "param": "nope"}, "depth": 0.1})"),
-         kTest});
-    REQUIRE_FALSE(unknown);
-    CHECK(unknown.error().code == "modulation.target");
-    CHECK(unknown.error().hint ==
+    const auto unknown = refusal(
+        "modulation.add",
+        R"({"source": {"module": "mo_2", "input": "in_1"}, "target": {"fx": "fx_2", "param": "nope"}, "depth": 0.1})");
+    CHECK(unknown.code == "modulation.target");
+    CHECK(unknown.hint ==
           "through an active envelope (modulate adds one): 0; fx.describe marks them "
           "(modulatable_by_envelope) and lists their ranges");
     // With an envelope it is taken, and listed as playable until the
@@ -285,12 +249,12 @@ TEST_CASE(
             .find("env")
             ->asString();
     run("modulation.add", add);
-    CHECK_FALSE(run("modulation.list", "{}").find("modulations")->at(0).find("inert"));
+    CHECK_FALSE(run("modulation.list").find("modulations")->at(0).find("inert"));
     json::Value off = json::Value::object();
     off["env"] = env;
     off["active"] = false;
-    REQUIRE(d.execute({"env.set", off, kTest}));
-    CHECK(run("modulation.list", "{}").find("modulations")->at(0).find("inert")->asString() ==
+    run("env.set", off);
+    CHECK(run("modulation.list").find("modulations")->at(0).find("inert")->asString() ==
           "envelope");
     // modulate gives a fresh one its envelope: one point, at its value now.
     run("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.fixed-gain"})");  // fx_3
@@ -310,20 +274,16 @@ TEST_CASE(
     CHECK(model::checkInvariants(s));
 }
 
-TEST_CASE("modulation commands: removing a route's source or target removes it, with a warning") {
-    Root root;
-    auto app = makeApp(root.path);
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *app);
+TEST_CASE_FIXTURE(
+    AppRig, "modulation commands: removing a route's source or target removes it, with a warning") {
     app->setupFixture(d, "song_with_modulation");
     // Each names its cause (round 193, the GUI): the FX is the target; the
     // rack and its Mod Out (the source) go with the module, rack or track.
     const auto removedBy = [&](std::string name, std::string_view args, const char* reason) {
         CAPTURE(name);
-        auto r = d.execute({name, j(args), kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
+        const auto r = run(name, args);
         CHECK(app->view().modulations.empty());
-        const json::Value* warnings = r->find("warnings");
+        const json::Value* warnings = r.find("warnings");
         REQUIRE(warnings);
         bool named = false;
         for (auto w : warnings->asArray())
@@ -332,7 +292,7 @@ TEST_CASE("modulation commands: removing a route's source or target removes it, 
                      w["path"].asString() == "/modulations/mr_1" && w.find("reason") &&
                      w["reason"].asString() == reason;
         CHECK(named);
-        REQUIRE(d.execute({"history.undo", j("{}"), kTest}));
+        run("history.undo");
         CHECK(app->view().modulations.size() == 1);  // undo brings the route back
     };
     removedBy("fx.remove", R"({"fx": "fx_1"})", "target_removed");
@@ -353,19 +313,16 @@ TEST_CASE("modulation commands: removing a route's source or target removes it, 
     CHECK(stranded[0].atSource);
 }
 
-TEST_CASE("modulation commands: a modulated send turned MIDI loses its route, with a warning") {
+TEST_CASE_FIXTURE(
+    AppRig, "modulation commands: a modulated send turned MIDI loses its route, with a warning") {
     // Review round 52, F1. Commands cannot add a mixer target before step M2,
     // but a file can hold one; the route goes the way a removed target's does.
-    Root root;
-    auto app = makeApp(root.path);
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_mod_out");
-    REQUIRE(d.execute({"track.add", j(R"({"name": "Verb", "type": "buss"})"), kTest}));
-    REQUIRE(d.execute({"track.add", j(R"({"name": "Keys"})"), kTest}));
-    auto send = d.execute({"route.add", j(R"({"from": "tr_3", "to": "tr_2"})"), kTest});
-    REQUIRE(send);
-    const std::string sendId = (*send)["id"].asString();  // the rack's output is a route too
+    run("track.add", R"({"name": "Verb", "type": "buss"})");
+    run("track.add", R"({"name": "Keys"})");
+    // The rack's output is a route too.
+    const std::string sendId =
+        run("route.add", R"({"from": "tr_3", "to": "tr_2"})")["id"].asString();
     auto txn = app->beginTransaction(kTest, "file");
     REQUIRE(txn);
     model::Modulation m;
@@ -376,13 +333,12 @@ TEST_CASE("modulation commands: a modulated send turned MIDI loses its route, wi
     auto committed = app->commitTransaction(*txn);
     REQUIRE_MESSAGE(committed, (committed ? "" : committed.error().toString()));
     REQUIRE(app->view().modulations.size() == 1);
-    REQUIRE(d.execute({"track.add", j(R"({"name": "Synth"})"), kTest}));
+    run("track.add", R"({"name": "Synth"})");
     json::Value args = j(R"({"to": "tr_4", "midi": {}})");  // MIDI sends go to channels
     args["route"] = sendId;
-    auto r = d.execute({"route.set", std::move(args), kTest});
-    REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
+    const auto r = run("route.set", std::move(args));
     CHECK(app->view().modulations.empty());
-    const json::Value* warnings = r->find("warnings");
+    const json::Value* warnings = r.find("warnings");
     REQUIRE(warnings);
     REQUIRE(warnings->size() == 1);
     auto w = warnings->at(0);
@@ -392,17 +348,9 @@ TEST_CASE("modulation commands: a modulated send turned MIDI loses its route, wi
     CHECK(w["reason"].asString() == "target_unfit");  // the send stays, unfit
 }
 
-TEST_CASE("modulation commands: a track's volume, pan and width, and a send's level") {
-    Root root;
-    auto app = makeApp(root.path);
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *app);
+TEST_CASE_FIXTURE(AppRig,
+                  "modulation commands: a track's volume, pan and width, and a send's level") {
     app->setupFixture(d, "song_with_mod_out");
-    auto run = [&](std::string name, std::string_view args) {
-        auto r = d.execute({std::move(name), j(args), kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
     run("modulation.add", R"({"source": {"module": "mo_2", "input": "in_1"},
         "target": {"track": "tr_1", "param": "volume"}, "depth": -6})");
     run("modulation.add", R"({"source": {"module": "mo_2", "input": "in_1"},
@@ -416,8 +364,7 @@ TEST_CASE("modulation commands: a track's volume, pan and width, and a send's le
     args["target"] = json::Value::object();
     args["target"]["route"] = send;
     args["target"]["param"] = "volume";
-    auto added = d.execute({"modulation.add", std::move(args), kTest});
-    REQUIRE_MESSAGE(added, (added ? "" : added.error().toString()));
+    const auto added = run("modulation.add", std::move(args));
     CHECK(app->view().modulations.size() == 4);
     // Something in each input, so each route's own target decides.
     const std::string lfo =
@@ -426,9 +373,9 @@ TEST_CASE("modulation commands: a track's volume, pan and width, and a send's le
         json::Value cable = json::Value::object();
         cable["from"] = lfo + ".out";
         cable["to"] = input;
-        REQUIRE(d.execute({"cable.add", cable, kTest}));
+        run("cable.add", cable);
     }
-    auto listed = run("modulation.list", "{}");
+    auto listed = run("modulation.list");
     REQUIRE(listed["modulations"].size() == 4);
     for (std::size_t i = 0; i < 4; ++i) CHECK_FALSE(listed["modulations"].at(i).find("inert"));
     auto last = listed["modulations"].at(3);
@@ -441,23 +388,14 @@ TEST_CASE("modulation commands: a track's volume, pan and width, and a send's le
     midi["target"] = json::Value::object();
     midi["target"]["route"] = notes;
     midi["target"]["param"] = "volume";
-    auto refused = d.execute({"modulation.add", std::move(midi), kTest});
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "modulation.target");
-    CHECK(refused.error().path == "/args/target/route");
+    const auto refused = refusal("modulation.add", std::move(midi));
+    CHECK(refused.code == "modulation.target");
+    CHECK(refused.path == "/args/target/route");
 }
 
-TEST_CASE("modulate: the whole gesture in one undo step, reusing the rack it made") {
-    Root root;
-    auto app = makeApp(root.path);
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *app);
+TEST_CASE_FIXTURE(AppRig,
+                  "modulate: the whole gesture in one undo step, reusing the rack it made") {
     app->setupFixture(d, "song");
-    auto run = [&](std::string name, std::string_view args) {
-        auto r = d.execute({std::move(name), j(args), kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
     run("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.gain"})");
     // No rack with a Mod Out: a Modulators channel and rack, a Mod Out, an LFO.
     auto first = run("modulate", R"({"target": {"fx": "fx_1", "param": "gain"},
@@ -506,24 +444,16 @@ TEST_CASE("modulate: the whole gesture in one undo step, reusing the rack it mad
         *app->view().modules.find(*model::Id::parse(macro["module"].asString()));
     CHECK(made.type == "com.suppleaudio.rack.macro");
     CHECK(macro["knob"].asString().find("macro") != std::string::npos);
-    run("history.undo", "{}");
+    run("history.undo");
     // One undo step takes all of it back.
-    run("history.undo", "{}");
+    run("history.undo");
     CHECK(app->view().modulations.size() == 1);
     CHECK(app->view().modules.size() == modules);
 }
 
-TEST_CASE("modulate: a second route of the same kind onto one target is allowed and warns") {
-    Root root;
-    auto app = makeApp(root.path);
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *app);
+TEST_CASE_FIXTURE(
+    AppRig, "modulate: a second route of the same kind onto one target is allowed and warns") {
     app->setupFixture(d, "song");
-    auto run = [&](std::string name, std::string_view args) {
-        auto r = d.execute({std::move(name), j(args), kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
     const auto stacked = [](const json::Value& result) {
         std::string out;
         if (const json::Value* w = result.find("warnings"))
@@ -563,21 +493,13 @@ TEST_CASE("modulate: a second route of the same kind onto one target is allowed 
               .empty());
 }
 
-TEST_CASE("modulate: a shared rack that would close a loop is passed over for another") {
+TEST_CASE_FIXTURE(AppRig,
+                  "modulate: a shared rack that would close a loop is passed over for another") {
     // ADR-0096 (2026-11-20): modulate refuses only a real cycle. The
     // Modulators rack drives Drums, so a follower on Drums cannot live in
     // it; nor can an LFO on Keys once that rack hears Keys. Each takes
     // another rack, and the session stays acyclic.
-    Root root;
-    auto app = makeApp(root.path);
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song");
-    auto run = [&](std::string name, std::string_view args) {
-        auto r = d.execute({std::move(name), j(args), kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
     run("track.add", R"({"name": "Drums"})");  // tr_2
     run("track.add", R"({"name": "Keys"})");   // tr_3
     auto shared = run("modulate", R"({"target": {"track": "tr_2", "param": "volume"},
@@ -610,21 +532,12 @@ TEST_CASE("modulate: a shared rack that would close a loop is passed over for an
     CHECK(model::checkInvariants(app->view()));
 }
 
-TEST_CASE("modulate: a follower listens through a send, and not to the track it modulates") {
-    Root root;
-    auto app = makeApp(root.path);
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *app);
+TEST_CASE_FIXTURE(
+    AppRig, "modulate: a follower listens through a send, and not to the track it modulates") {
     app->setupFixture(d, "song_with_mod_out");
-    auto run = [&](std::string name, std::string_view args) {
-        auto r = d.execute({std::move(name), j(args), kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
     auto refuse = [&](std::string_view args) {
-        auto r = d.execute({"modulate", j(args), kTest});
-        REQUIRE_FALSE(r);
-        return r.error();
+        const auto r = refusal("modulate", args);
+        return r;
     };
     run("track.add", R"({"name": "Drums"})");  // tr_2
     // On Bass's own rack (rk_1, homed on the target's track), from Drums.
@@ -667,36 +580,45 @@ TEST_CASE("modulate: a follower listens through a send, and not to the track it 
           50.0);
 }
 
-TEST_CASE("modulation commands: a route into a take that does not play is inert: take (M5)") {
-    Root root;
-    auto app = makeApp(root.path);
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *app);
-    app->setupFixture(d, "song_with_mod_out");
-    auto run = [&](std::string name, const json::Value& args) {
-        auto r = d.execute({std::move(name), args, kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
+namespace {
+// "song_with_mod_out" with an item on tr_1 (Bass): FX go into its take's
+// chain, and routes from mo_2.in_1 (the rack's modulator) into them.
+struct TakeRoutes : AppRig {
+    std::string item, take;
+    TakeRoutes() {
+        app->setupFixture(d, "song_with_mod_out");
+        const auto added =
+            run("item.add", R"({"track": "tr_1", "bar": 1, "notation": "voice v; 1: C4:w"})");
+        item = added.find("item")->asString();
+        take = added.find("take")->asString();
+    }
+    std::string takeFx(const char* plugin) {
+        json::Value args = json::Value::object();
+        args["take"] = take;
+        args["plugin"] = plugin;
+        return run("fx.add", args).find("fx")->asString();
+    }
+    std::string route(const std::string& fx, const char* param, double depth) {
+        json::Value add = j(R"({"source": {"module": "mo_2", "input": "in_1"}})");
+        add["depth"] = depth;
+        add["target"] = json::Value::object();
+        add["target"]["fx"] = fx;
+        add["target"]["param"] = param;
+        return run("modulation.add", add).find("modulation")->asString();
+    }
+};
+}  // namespace
+
+TEST_CASE_FIXTURE(
+    TakeRoutes, "modulation commands: a route into a take that does not play is inert: take (M5)") {
     // Transport's `playing` into mo_2.in_1, so a route is fed (no `source`).
-    run("module.add", j(R"({"rack": "rk_1", "type": "transport"})"));  // mo_3
-    run("cable.add", j(R"({"from": "mo_3.playing", "to": "mo_2.in_1"})"));
-    const auto added =
-        run("item.add", j(R"({"track": "tr_1", "bar": 1, "notation": "voice v; 1: C4:w"})"));
-    const std::string item = added.find("item")->asString(), take = added.find("take")->asString();
-    json::Value fxArgs = json::Value::object();
-    fxArgs["take"] = take;
-    fxArgs["plugin"] = "com.suppleaudio.test.gain";
-    const std::string fx = run("fx.add", fxArgs).find("fx")->asString();
-    json::Value add = j(R"({"source": {"module": "mo_2", "input": "in_1"}, "depth": 0.25})");
-    add["target"] = json::Value::object();
-    add["target"]["fx"] = fx;
-    add["target"]["param"] = "gain";
-    run("modulation.add", add);
+    run("module.add", R"({"rack": "rk_1", "type": "transport"})");  // mo_3
+    run("cable.add", R"({"from": "mo_3.playing", "to": "mo_2.in_1"})");
+    route(takeFx("com.suppleaudio.test.gain"), "gain", 0.25);
     // Each route on tr_1: its owner's item, and its inert reason or "".
     const auto rows = [&] {
         std::vector<std::pair<std::string, std::string>> out;
-        const json::Value listed = run("modulation.list", j(R"({"track": "tr_1"})"));
+        const json::Value listed = run("modulation.list", R"({"track": "tr_1"})");
         for (const auto& row : listed.find("modulations")->asArray()) {
             const json::Value* owner = row.find("owner");
             REQUIRE(owner);
@@ -750,29 +672,11 @@ TEST_CASE("modulation commands: a route into a take that does not play is inert:
     CHECK(pieces[firstFirst ? 1 : 0].second == "take");
 }
 
-TEST_CASE("modulation commands: take.add {from} copies the routes into the FX it copies (M5)") {
-    Root root;
-    auto app = makeApp(root.path);
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *app);
-    app->setupFixture(d, "song_with_mod_out");
-    auto run = [&](std::string name, const json::Value& args) {
-        auto r = d.execute({std::move(name), args, kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
-    const auto added =
-        run("item.add", j(R"({"track": "tr_1", "bar": 1, "notation": "voice v; 1: C4:w"})"));
-    const std::string item = added.find("item")->asString(), take = added.find("take")->asString();
-    json::Value fxArgs = json::Value::object();
-    fxArgs["take"] = take;
-    fxArgs["plugin"] = "com.suppleaudio.test.gain";
-    const std::string fx = run("fx.add", fxArgs).find("fx")->asString();
-    json::Value add = j(R"({"source": {"module": "mo_2", "input": "in_1"}, "depth": 0.25})");
-    add["target"] = json::Value::object();
-    add["target"]["fx"] = fx;
-    add["target"]["param"] = "gain";
-    run("modulation.add", add);
+TEST_CASE_FIXTURE(
+    TakeRoutes,
+    "modulation commands: take.add {from} copies the routes into the FX it copies (M5)") {
+    const std::string fx = takeFx("com.suppleaudio.test.gain");
+    route(fx, "gain", 0.25);
     // A copy of the take within its item: its FX's copy carries the route,
     // with the same source, parameter and depth, in the same undo step.
     json::Value copy = json::Value::object();
@@ -789,49 +693,31 @@ TEST_CASE("modulation commands: take.add {from} copies the routes into the FX it
     REQUIRE(made->chain.size() == 1);
     const auto onCopy = model::modulationsInto(s, made->chain[0]);
     REQUIRE(onCopy.size() == 1);
-    const model::Modulation& route = *s.modulations.find(onCopy[0]);
-    CHECK(route.source.module == model::Id::parse("mo_2"));
-    CHECK(route.source.input == "in_1");
-    CHECK(route.target.param == "gain");
-    CHECK(route.depth == 0.25);
+    const model::Modulation& copiedRoute = *s.modulations.find(onCopy[0]);
+    CHECK(copiedRoute.source.module == model::Id::parse("mo_2"));
+    CHECK(copiedRoute.source.input == "in_1");
+    CHECK(copiedRoute.target.param == "gain");
+    CHECK(copiedRoute.depth == 0.25);
     CHECK(model::modulationsInto(s, *model::Id::parse(fx)).size() == 1);
     REQUIRE(app->undo());
     CHECK(app->view().modulations.size() == 1);
     CHECK_FALSE(app->view().takes.contains(*second));
 }
 
-TEST_CASE(
+TEST_CASE_FIXTURE(
+    TakeRoutes,
     "modulation commands: take.add {from} copies the take's envelopes, so a route through one "
     "stays live (M5)") {
     // The copy is a copy like any other (copyTake): its FX and take carry
     // their envelopes, so a route into a parameter reached through its
     // envelope (the fixed gain's gain, ADR-0096 M4) plays on the copy too,
     // and the whole survives a save and reopen.
-    Root root;
-    auto app = makeApp(root.path);
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *app);
-    app->setupFixture(d, "song_with_mod_out");
-    auto run = [&](std::string name, const json::Value& args) {
-        auto r = d.execute({std::move(name), args, kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
     const std::string lfo =
-        run("module.add", j(R"({"rack": "rk_1", "type": "lfo"})")).find("module")->asString();
+        run("module.add", R"({"rack": "rk_1", "type": "lfo"})").find("module")->asString();
     json::Value cable = json::Value::object();
     cable["from"] = lfo + ".out";
     cable["to"] = "mo_2.in_1";
     run("cable.add", cable);
-    const auto added =
-        run("item.add", j(R"({"track": "tr_1", "bar": 1, "notation": "voice v; 1: C4:w"})"));
-    const std::string item = added.find("item")->asString(), take = added.find("take")->asString();
-    const auto takeFx = [&](const char* plugin) {
-        json::Value args = json::Value::object();
-        args["take"] = take;
-        args["plugin"] = plugin;
-        return run("fx.add", args).find("fx")->asString();
-    };
     takeFx("com.suppleaudio.test.sine");  // an instrument, for the take envelope
     const std::string gain = takeFx("com.suppleaudio.test.fixed-gain");
     json::Value fxEnv = j(R"({"param": "0", "points": [{"bar": 1, "value": 0.5}]})");
@@ -840,11 +726,7 @@ TEST_CASE(
     json::Value takeEnv = j(R"({"param": "volume", "points": [{"beat": 0, "value": -6}]})");
     takeEnv["take"] = take;
     run("env.add", takeEnv);
-    json::Value add = j(R"({"source": {"module": "mo_2", "input": "in_1"}, "depth": 0.1})");
-    add["target"] = json::Value::object();
-    add["target"]["fx"] = gain;
-    add["target"]["param"] = "0";
-    run("modulation.add", add);
+    route(gain, "0", 0.1);
     const std::size_t envelopes = app->view().envelopes.size();
 
     json::Value copy = json::Value::object();
@@ -885,7 +767,7 @@ TEST_CASE(
         return out;
     };
     CHECK(inert(d) == std::vector<std::string>{"take", ""});
-    run("project.save", j(R"({"path": "copied.json"})"));
+    run("project.save", R"({"path": "copied.json"})");
     auto reopened = makeApp(root.path);
     cmd::Dispatcher d2(registry, *reopened);
     REQUIRE(d2.execute({"project.open", j(R"({"path": "copied.json"})"), kTest}));
@@ -1032,31 +914,23 @@ TEST_CASE("each command declares the modulation codes it answers (ADR-0096 M5)")
     CHECK(unraisable.empty());
 }
 
-TEST_CASE(
+TEST_CASE_FIXTURE(
+    AppRig,
     "modulation commands: track.duplicate copies every route into the track (round 192 F1 f)") {
     // Its fader, pan and width, its send's level, its chain FX and its take
     // FX: each route onto the copy's counterpart, with the same source and
     // depth, in one undo step. A route into another track is not copied.
-    Root root;
-    auto app = makeApp(root.path);
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_mod_out");
-    auto run = [&](std::string name, const json::Value& args) {
-        auto r = d.execute({std::move(name), args, kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
-    run("track.add", j(R"({"name": "Verb", "type": "buss"})"));  // tr_2
-    run("track.add", j(R"({"name": "Keys"})"));                  // tr_3
+    run("track.add", R"({"name": "Verb", "type": "buss"})");  // tr_2
+    run("track.add", R"({"name": "Keys"})");                  // tr_3
     const std::string send =
-        run("route.add", j(R"({"from": "tr_3", "to": "tr_2"})")).find("id")->asString();
+        run("route.add", R"({"from": "tr_3", "to": "tr_2"})").find("id")->asString();
     const std::string chainFx =
-        run("fx.add", j(R"({"track": "tr_3", "plugin": "com.suppleaudio.test.gain"})"))
+        run("fx.add", R"({"track": "tr_3", "plugin": "com.suppleaudio.test.gain"})")
             .find("fx")
             ->asString();
     const auto added =
-        run("item.add", j(R"({"track": "tr_3", "bar": 1, "notation": "voice v; 1: C4:w"})"));
+        run("item.add", R"({"track": "tr_3", "bar": 1, "notation": "voice v; 1: C4:w"})");
     json::Value takeFxArgs = json::Value::object();
     takeFxArgs["take"] = added.find("take")->asString();
     takeFxArgs["plugin"] = "com.suppleaudio.test.gain";
@@ -1089,7 +963,7 @@ TEST_CASE(
     REQUIRE(app->view().modulations.size() == 7);
 
     const std::string copy =
-        run("track.duplicate", j(R"({"tracks": ["tr_3"]})")).find("tracks")->at(0).asString();
+        run("track.duplicate", R"({"tracks": ["tr_3"]})").find("tracks")->at(0).asString();
     const model::Session s = app->view();
     CHECK(s.modulations.size() == 13);
     const model::Id copied = *model::Id::parse(copy);
@@ -1127,41 +1001,21 @@ TEST_CASE(
     CHECK(app->view().modulations.size() == 7);
 }
 
-TEST_CASE("modulation: a route through a take FX's envelope moves it, at any block size (M5, R3)") {
+TEST_CASE_FIXTURE(
+    TakeRoutes,
+    "modulation: a route through a take FX's envelope moves it, at any block size (M5, R3)") {
     // The fixed gain's gain is reached only through its envelope (ADR-0096
     // M4). In a take's chain the lane runs on the plan's grid as a track
     // chain's does, so the route moves the print, the same at 37, 128 and
     // 512, and a disabled route leaves the envelope's level.
-    Root root;
-    auto app = makeApp(root.path);
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *app);
-    app->setupFixture(d, "song_with_mod_out");
-    auto run = [&](std::string name, const json::Value& args) {
-        auto r = d.execute({std::move(name), args, kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
-    run("module.add", j(R"({"rack": "rk_1", "type": "transport"})"));  // mo_3
-    run("cable.add", j(R"({"from": "mo_3.playing", "to": "mo_2.in_1"})"));
-    const auto added =
-        run("item.add", j(R"({"track": "tr_1", "bar": 1, "notation": "voice v; 1: C4:w"})"));
-    const auto takeFx = [&](const char* plugin) {
-        json::Value args = json::Value::object();
-        args["take"] = added.find("take")->asString();
-        args["plugin"] = plugin;
-        return run("fx.add", args).find("fx")->asString();
-    };
+    run("module.add", R"({"rack": "rk_1", "type": "transport"})");  // mo_3
+    run("cable.add", R"({"from": "mo_3.playing", "to": "mo_2.in_1"})");
     takeFx("com.suppleaudio.test.sine");
     const std::string gain = takeFx("com.suppleaudio.test.fixed-gain");
     json::Value env = j(R"({"param": "0", "points": [{"bar": 1, "value": 0.5}]})");
     env["fx"] = gain;
     run("env.add", env);
-    json::Value add = j(R"({"source": {"module": "mo_2", "input": "in_1"}, "depth": -0.2})");
-    add["target"] = json::Value::object();
-    add["target"]["fx"] = gain;
-    add["target"]["param"] = "0";
-    const std::string route = run("modulation.add", add).find("modulation")->asString();
+    const std::string modulation = route(gain, "0", -0.2);
     const auto mix = [&](std::uint32_t block) {
         OfflineSettings settings;
         settings.endSeconds = 1.0;
@@ -1174,7 +1028,7 @@ TEST_CASE("modulation: a route through a take FX's envelope moves it, at any blo
     CHECK(mix(37) == routed);
     CHECK(mix(512) == routed);
     json::Value off = json::Value::object();
-    off["modulation"] = route;
+    off["modulation"] = modulation;
     off["enabled"] = false;
     run("modulation.set", off);
     const auto level = mix(128);
@@ -1182,18 +1036,9 @@ TEST_CASE("modulation: a route through a take FX's envelope moves it, at any blo
     CHECK(level != routed);
 }
 
-TEST_CASE(
+TEST_CASE_FIXTURE(
+    TakeRoutes,
     "modulation commands: a take FX is a target, and copies of its take keep its routes (M5)") {
-    Root root;
-    auto app = makeApp(root.path);
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *app);
-    app->setupFixture(d, "song_with_mod_out");
-    auto run = [&](std::string name, std::string_view args) {
-        auto r = d.execute({std::move(name), j(args), kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
     const auto warned = [](const json::Value& r, std::string_view code,
                            std::string_view reason = {}) {
         const json::Value* warnings = r.find("warnings");
@@ -1205,22 +1050,7 @@ TEST_CASE(
         return false;
     };
     // Bass (tr_1) holds an item whose take has a gain in its chain.
-    const auto added =
-        run("item.add", R"({"track": "tr_1", "bar": 1, "notation": "voice v; 1: C4:w"})");
-    const std::string item = added.find("item")->asString(), take = added.find("take")->asString();
-    json::Value fxArgs = json::Value::object();
-    fxArgs["take"] = take;
-    fxArgs["plugin"] = "com.suppleaudio.test.gain";
-    auto fxAdded = d.execute({"fx.add", fxArgs, kTest});
-    REQUIRE_MESSAGE(fxAdded, (fxAdded ? "" : fxAdded.error().toString()));
-    const std::string takeFx = fxAdded->find("fx")->asString();
-
-    json::Value add = j(R"({"source": {"module": "mo_2", "input": "in_1"}, "depth": 0.25})");
-    add["target"] = json::Value::object();
-    add["target"]["fx"] = takeFx;
-    add["target"]["param"] = "gain";
-    auto routed = d.execute({"modulation.add", add, kTest});
-    REQUIRE_MESSAGE(routed, (routed ? "" : routed.error().toString()));
+    route(takeFx("com.suppleaudio.test.gain"), "gain", 0.25);
     const auto listed = run("modulation.list", R"({"track": "tr_1"})")["modulations"];
     REQUIRE(listed.size() == 1);
     auto row = listed.at(0);
@@ -1244,17 +1074,16 @@ TEST_CASE(
     json::Value dup = json::Value::object();
     dup["item"] = item;
     dup["to"] = 8.0;
-    const auto duplicated = d.execute({"item.duplicate", dup, kTest});
-    REQUIRE_MESSAGE(duplicated, (duplicated ? "" : duplicated.error().toString()));
-    CHECK_FALSE(warned(*duplicated, "modulation.not_copied"));
+    const auto duplicated = run("item.duplicate", dup);
+    CHECK_FALSE(warned(duplicated, "modulation.not_copied"));
     CHECK(routesOnCopies() == 2);
     json::Value split = json::Value::object();
     split["item"] = item;
     split["at"] = 2.0;
-    REQUIRE(d.execute({"item.split", split, kTest}));
+    run("item.split", split);
     CHECK(routesOnCopies() == 3);  // both halves keep it
-    REQUIRE(d.execute({"history.undo", j("{}"), kTest}));
-    REQUIRE(d.execute({"history.undo", j("{}"), kTest}));
+    run("history.undo");
+    run("history.undo");
     CHECK(routesOnCopies() == 1);
 
     // Drums (tr_2) is heard by Bass's rack (a follower), so the route cannot
@@ -1270,66 +1099,66 @@ TEST_CASE(
     one["position"] = 16.0;
     paste["items"].push_back(one);
     const auto before = app->view().modulations.size();
-    const auto pasted = d.execute({"item.paste", paste, kTest});
-    REQUIRE_MESSAGE(pasted, (pasted ? "" : pasted.error().toString()));
-    CHECK(warned(*pasted, "modulation.not_copied", "cycle"));
+    const auto pasted = run("item.paste", paste);
+    CHECK(warned(pasted, "modulation.not_copied", "cycle"));
     CHECK(app->view().modulations.size() == before);
-    REQUIRE(d.execute({"history.undo", j("{}"), kTest}));
+    run("history.undo");
     json::Value move = json::Value::object();
     move["item"] = item;
     move["track"] = "tr_2";
-    const auto moved = d.execute({"item.move", move, kTest});
-    REQUIRE_FALSE(moved);
-    CHECK(moved.error().code == "modulation.cycle");
-    CHECK(moved.error().path == "/args/track");
-    CHECK(moved.error().hint.find("another track") != std::string::npos);
+    const auto moved = refusal("item.move", move);
+    CHECK(moved.code == "modulation.cycle");
+    CHECK(moved.path == "/args/track");
+    CHECK(moved.hint.find("another track") != std::string::npos);
     CHECK(app->view().items.find(*model::Id::parse(item))->track == model::Id::parse("tr_1"));
 }
 
-TEST_CASE("modulation commands: fx.move onto a track the rack hears is refused (round 193 R2)") {
+namespace {
+// The "song" project with a gain on tr_1 that a follower of a new track,
+// Listened, modulates through its rack (rounds 193 to 204).
+struct FollowedGain : AppRig {
+    std::string listened, gain, rack;
+    void follow(const char* listenedArgs) {
+        app->setupFixture(d, "song");
+        listened = run("track.add", listenedArgs)["track"].asString();
+        gain = run("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.gain"})")["fx"]
+                   .asString();
+        json::Value modulate = j(R"({"source": "follower", "depth": 0.2})");
+        modulate["from"] = listened;
+        modulate["target"] = json::Value::object();
+        modulate["target"]["fx"] = gain;
+        modulate["target"]["param"] = "gain";
+        rack = run("modulate", modulate)["rack"].asString();
+    }
+};
+// One of the Notes module and rack input variants below, on a rig of its own.
+struct CycleVariant : FollowedGain {
+    void refuse(int variant);
+};
+}  // namespace
+
+TEST_CASE_FIXTURE(
+    FollowedGain,
+    "modulation commands: fx.move onto a track the rack hears is refused (round 193 R2)") {
     // A gain on tr_1 modulated by a follower of Listened: moved onto
     // Listened, the rack would hear the FX it moves. The refusal is the
     // declared modulation.cycle at the moved-to track, and nothing moves.
-    Root root;
-    auto app = makeApp(root.path);
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *app);
-    app->setupFixture(d, "song");
-    auto run = [&](std::string name, const json::Value& args) {
-        auto r = d.execute({std::move(name), args, kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
-    const std::string listened = run("track.add", j(R"({"name": "Listened"})"))["track"].asString();
-    const std::string gain =
-        run("fx.add", j(R"({"track": "tr_1", "plugin": "com.suppleaudio.test.gain"})"))["fx"]
-            .asString();
-    json::Value modulate = j(R"({"source": "follower", "depth": 0.2})");
-    modulate["from"] = listened;
-    modulate["target"] = json::Value::object();
-    modulate["target"]["fx"] = gain;
-    modulate["target"]["param"] = "gain";
-    run("modulate", modulate);
-    const cmd::CommandInfo* info = registry.find("fx.move");
-    REQUIRE(info);
-    CHECK(std::any_of(info->errors.begin(), info->errors.end(),
-                      [](const cmd::ErrorSpec& e) { return e.code == "modulation.cycle"; }));
+    follow(R"({"name": "Listened"})");
     json::Value move = json::Value::object();
     move["fx"] = gain;
     move["track"] = listened;
     move["index"] = 0;
-    const auto moved = d.execute({"fx.move", move, kTest});
-    REQUIRE_FALSE(moved);
-    CHECK(moved.error().code == "modulation.cycle");
-    CHECK(moved.error().path == "/args/track");
-    CHECK(moved.error().hint == "remove the route, or choose another track");
+    const auto moved = refusal("fx.move", move);
+    CHECK(moved.code == "modulation.cycle");
+    CHECK(moved.path == "/args/track");
+    CHECK(moved.hint == "remove the route, or choose another track");
     const auto& chain = app->view().tracks.find(*model::Id::parse("tr_1"))->chain;
     CHECK(std::find(chain.begin(), chain.end(), *model::Id::parse(gain)) != chain.end());
 }
 
-TEST_CASE(
-    "modulation commands: a send or parent send into what the rack hears is refused "
-    "(round 195 F2)") {
+TEST_CASE_FIXTURE(FollowedGain,
+                  "modulation commands: a send or parent send into what the rack hears is refused "
+                  "(round 195 F2)") {
     // A gain on tr_1 modulated by a follower of the buss Listened. Each edit
     // that would feed Listened from tr_1 closes a cycle (tr_1 -> Listened ->
     // the rack -> tr_1): a send (route.add, route.set re-targeted), tr_1
@@ -1337,40 +1166,15 @@ TEST_CASE(
     // turned on under it. Each is refused with the declared
     // modulation.cycle at the argument that makes the edge, and changes
     // nothing.
-    Root root;
-    auto app = makeApp(root.path);
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *app);
-    app->setupFixture(d, "song");
-    auto run = [&](std::string name, const json::Value& args) {
-        auto r = d.execute({std::move(name), args, kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
-    const std::string listened =
-        run("track.add", j(R"({"name": "Listened", "type": "buss"})"))["track"].asString();
-    const std::string gain =
-        run("fx.add", j(R"({"track": "tr_1", "plugin": "com.suppleaudio.test.gain"})"))["fx"]
-            .asString();
-    json::Value modulate = j(R"({"source": "follower", "depth": 0.2})");
-    modulate["from"] = listened;
-    modulate["target"] = json::Value::object();
-    modulate["target"]["fx"] = gain;
-    modulate["target"]["param"] = "gain";
-    run("modulate", modulate);
+    follow(R"({"name": "Listened", "type": "buss"})");
     const auto refused = [&](const char* name, const json::Value& args, const char* path,
                              const char* hintWord) {
         INFO(name << " " << json::writeCompact(args));
-        const cmd::CommandInfo* info = registry.find(name);
-        REQUIRE(info);
-        CHECK(std::any_of(info->errors.begin(), info->errors.end(),
-                          [](const cmd::ErrorSpec& e) { return e.code == "modulation.cycle"; }));
         const std::string before = model::serializeProject(app->view());
-        const auto r = d.execute({name, args, kTest});
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == "modulation.cycle");
-        CHECK(r.error().path == std::string("/args") + path);
-        CHECK(r.error().hint.find(hintWord) != std::string::npos);
+        const auto r = refusal(name, args);
+        CHECK(r.code == "modulation.cycle");
+        CHECK(r.path == std::string("/args") + path);
+        CHECK(r.hint.find(hintWord) != std::string::npos);
         CHECK(model::serializeProject(app->view()) == before);
     };
     json::Value send = j(R"({"from": "tr_1"})");
@@ -1378,7 +1182,7 @@ TEST_CASE(
     refused("route.add", send, "/to", "send to another track");
     // A send to the master, then re-targeted at Listened.
     const std::string route =
-        run("route.add", j(R"({"from": "tr_1", "to": "tr_0"})"))["id"].asString();
+        run("route.add", R"({"from": "tr_1", "to": "tr_0"})")["id"].asString();
     json::Value retarget = json::Value::object();
     retarget["route"] = route;
     retarget["to"] = listened;
@@ -1388,7 +1192,7 @@ TEST_CASE(
     refused("track.move", move, "/parent", "another parent");
     // Under Listened with the parent send off: no edge, so it moves. Turned
     // on there, the parent send closes the cycle.
-    run("track.set", j(R"({"track": "tr_1", "parent_send": false})"));
+    run("track.set", R"({"track": "tr_1", "parent_send": false})");
     run("track.move", move);
     refused("track.set", j(R"({"track": "tr_1", "parent_send": true})"), "/parent_send",
             "parent send off");
@@ -1424,226 +1228,194 @@ TEST_CASE(
     // nothing.
     for (int variant = 0; variant < 13; ++variant) {
         INFO("variant " << variant);
-        Root root;
-        auto app = makeApp(root.path);
-        EngineRegistry registry;
-        cmd::Dispatcher d(registry, *app);
-        app->setupFixture(d, "song");
-        auto run = [&](std::string name, const json::Value& args) {
-            auto r = d.execute({std::move(name), args, kTest});
-            REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-            return *r;
-        };
-        const std::string listened =
-            run("track.add", j(R"({"name": "Listened", "type": "buss"})"))["track"].asString();
-        const std::string gain =
-            run("fx.add", j(R"({"track": "tr_1", "plugin": "com.suppleaudio.test.gain"})"))["fx"]
-                .asString();
-        json::Value modulate = j(R"({"source": "follower", "depth": 0.2})");
-        modulate["from"] = listened;
-        modulate["target"] = json::Value::object();
-        modulate["target"]["fx"] = gain;
-        modulate["target"]["param"] = "gain";
-        const std::string rack = run("modulate", modulate)["rack"].asString();
-        const std::string other = run("track.add", j(R"({"name": "Other"})"))["track"].asString();
-        const auto midiSend = [&](const std::string& to) {
-            json::Value send = j(R"({"from": "tr_1", "midi": {}})");
-            send["to"] = to;
-            run("route.add", send);
-        };
-        const auto notesIn = [&](const std::string& in, const std::string& source) {
-            json::Value notes = j(R"({"type": "notes"})");
-            notes["rack"] = in;
-            if (!source.empty()) notes["source"] = source;
-            return run("module.add", notes)["module"].asString();
-        };
-        const char* name = "";
-        std::string path;
-        const char* rowCommand = nullptr;  // the row whose hint it answers, when not name's
-        std::string rowPath;
-        json::Value args = json::Value::object();
-        const auto onOther = [&] {
-            json::Value move = json::Value::object();
-            move["rack"] = rack;
-            move["track"] = other;
-            run("rack.set", move);
-            midiSend(other);
-        };
-        if (variant == 0) {  // made following Other
-            midiSend(other);
-            name = "module.add";
-            path = "/source";
-            args = j(R"({"type": "notes"})");
-            args["rack"] = rack;
-            args["source"] = other;
-        } else if (variant == 1) {  // following Fourth, then Other
-            midiSend(other);
-            const std::string fourth =
-                run("track.add", j(R"({"name": "Fourth"})"))["track"].asString();
-            name = "module.set";
-            path = "/source";
-            args["module"] = notesIn(rack, fourth);
-            args["source"] = other;
-        } else if (variant == 2) {  // following Other, its sends off, then on
-            const std::string module = notesIn(rack, other);
-            json::Value offSends = j(R"({"source_sends": false})");
-            offSends["module"] = module;
-            run("module.set", offSends);
-            midiSend(other);
-            name = "module.set";
-            path = "/source_sends";
-            args["module"] = module;
-            args["source_sends"] = true;
-        } else if (variant == 3) {  // a sourceless Notes module follows its rack's channel
-            midiSend(other);
-            notesIn(rack, "");
-            name = "rack.set";
-            path = "/track";
-            args["rack"] = rack;
-            args["track"] = other;
-        } else if (variant == 5) {  // a pasted Notes module that follows Other
-            midiSend(other);
-            const std::string fourth =
-                run("track.add", j(R"({"name": "Fourth"})"))["track"].asString();
-            json::Value addRack = json::Value::object();
-            addRack["track"] = fourth;
-            json::Value copy = json::Value::object();
-            copy["modules"] = json::Value::array();
-            copy["modules"].push_back(notesIn(run("rack.add", addRack)["rack"].asString(), other));
-            run("module.copy", copy);
-            name = "rack.paste";
-            path = "/rack";
-            args["rack"] = rack;
-        } else if (variant == 6) {  // a preset's sourceless Notes module
-            const std::string fourth =
-                run("track.add", j(R"({"name": "Fourth"})"))["track"].asString();
-            json::Value addRack = json::Value::object();
-            addRack["track"] = fourth;
-            const std::string keys = run("rack.add", addRack)["rack"].asString();
-            notesIn(keys, "");
-            json::Value save = j(R"({"name": "Keys"})");
-            save["rack"] = keys;
-            run("rack.preset.save", save);
-            onOther();
-            name = "rack.preset.load";
-            path = "/rack";
-            args = j(R"({"name": "Keys"})");
-            args["rack"] = rack;
-        } else if (variant == 7) {  // a patched-in sourceless Notes module
-            onOther();
-            name = "rack.patch";
-            path = "/modules/keys/rack";
-            rowCommand = "module.add";
-            rowPath = "/rack";
-            args = j(R"({"modules": {"keys": {"type": "notes"}}})");
-            args["rack"] = rack;
-        } else if (variant == 11) {  // a send's source moved to tr_1, its destination kept
-            json::Value send = json::Value::object();
-            send["from"] = other;
-            send["to"] = listened;
-            name = "route.set";
-            path = "/from";
-            args["route"] = run("route.add", send)["id"].asString();
-            args["from"] = "tr_1";
-            args["to"] = listened;
-        } else if (variant == 12) {  // following Other, sends off; its source given again
-            const std::string module = notesIn(rack, other);
-            json::Value offSends = j(R"({"source_sends": false})");
-            offSends["module"] = module;
-            run("module.set", offSends);
-            midiSend(other);
-            name = "module.set";
-            path = "/source_sends";
-            args["module"] = module;
-            args["source"] = other;
-            args["source_sends"] = true;
-        } else {  // Synth's Out as Other's input (round 199 probe I; 8, 9 round 200 F3; 10)
-            const std::string synth =
-                run("track.add", j(R"({"name": "Synth"})"))["track"].asString();
-            json::Value addRack = json::Value::object();
-            addRack["track"] = synth;
-            json::Value made = run("rack.add", addRack);
-            const std::string synthRack = made["rack"].asString();
-            notesIn(synthRack, "");
-            midiSend(synth);
-            json::Value send = json::Value::object();
-            send["from"] = other;
-            send["to"] = listened;
-            run("route.add", send);
-            const std::string out = made["out"].asString();
-            name = "track.set";
-            path = "/record_rack";
-            args["track"] = other;
-            args["record_rack"] = out;
-            if (variant == 8) args["parent_send"] = false;
-            if (variant == 9) args["parent_send"] = true;  // on already: no new edge
-            if (variant == 10) {  // under Listened, its parent send off, then on
-                json::Value move = json::Value::object();
-                move["track"] = other;
-                move["parent"] = listened;
-                run("track.move", move);
-                json::Value off = j(R"({"parent_send": false})");
-                off["track"] = other;
-                run("track.set", off);
-                args["parent_send"] = true;
-            }
-            // Every kind of edge the check walks is in this project.
-            std::set<model::CycleEdgeKind> kinds;
-            for (const model::CycleEdge& e : model::cycleEdges(app->view())) kinds.insert(e.kind);
-            CHECK(kinds.size() == model::kCycleEdgeKinds.size());
-        }
-        const cmd::CommandInfo* info = registry.find(name);
-        REQUIRE(info);
-        CHECK(std::any_of(info->errors.begin(), info->errors.end(),
-                          [](const cmd::ErrorSpec& e) { return e.code == "modulation.cycle"; }));
-        const std::string before = model::serializeProject(app->view());
-        const auto r = d.execute({name, args, kTest});
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == "modulation.cycle");
-        CHECK(r.error().path == "/args" + path);
-        const std::string_view wantCommand = rowCommand ? rowCommand : name;
-        const std::string_view wantPath = rowCommand ? std::string_view(rowPath) : path;
-        const auto row = std::find_if(detail::kCycleRows.begin(), detail::kCycleRows.end(),
-                                      [&](const detail::CycleRow& x) {
-                                          return x.by == detail::CycleBy::Wrapper &&
-                                                 x.command == wantCommand && x.path == wantPath;
-                                      });
-        CHECK_MESSAGE(row != detail::kCycleRows.end(), "no row " << wantCommand << " " << wantPath);
-        if (row != detail::kCycleRows.end()) CHECK(r.error().hint == row->hint);
-        CHECK(model::serializeProject(app->view()) == before);
-        if (variant == 10) {  // its hint followed: the record rack left out
-            json::Value parentOnly = j(R"({"parent_send": true})");
-            parentOnly["track"] = args["track"];
-            const auto followed = d.execute({"track.set", parentOnly, kTest});
-            CHECK_MESSAGE(followed, (followed ? "" : followed.error().toString()));
-        }
-        if (variant == 11 || variant == 12) {  // its hint followed: that argument left out
-            json::Value kept = args;
-            kept.asObject().erase(variant == 11 ? "from" : "source_sends");
-            const auto followed = d.execute({name, kept, kTest});
-            CHECK_MESSAGE(followed, (followed ? "" : followed.error().toString()));
-        }
+        CycleVariant rig;
+        rig.refuse(variant);
     }
 }
 
-TEST_CASE("modulation commands: exploding takes onto tracks may not close a cycle (M5, G2)") {
-    Root root;
-    auto app = makeApp(root.path);
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *app);
-    app->setupFixture(d, "song");
-    auto run = [&](std::string name, const json::Value& args) {
-        auto r = d.execute({std::move(name), args, kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
+void CycleVariant::refuse(int variant) {
+    follow(R"({"name": "Listened", "type": "buss"})");
+    const std::string other = run("track.add", R"({"name": "Other"})")["track"].asString();
+    const auto midiSend = [&](const std::string& to) {
+        json::Value send = j(R"({"from": "tr_1", "midi": {}})");
+        send["to"] = to;
+        run("route.add", send);
     };
+    const auto notesIn = [&](const std::string& in, const std::string& source) {
+        json::Value notes = j(R"({"type": "notes"})");
+        notes["rack"] = in;
+        if (!source.empty()) notes["source"] = source;
+        return run("module.add", notes)["module"].asString();
+    };
+    const char* name = "";
+    std::string path;
+    const char* rowCommand = nullptr;  // the row whose hint it answers, when not name's
+    std::string rowPath;
+    json::Value args = json::Value::object();
+    const auto onOther = [&] {
+        json::Value move = json::Value::object();
+        move["rack"] = rack;
+        move["track"] = other;
+        run("rack.set", move);
+        midiSend(other);
+    };
+    if (variant == 0) {  // made following Other
+        midiSend(other);
+        name = "module.add";
+        path = "/source";
+        args = j(R"({"type": "notes"})");
+        args["rack"] = rack;
+        args["source"] = other;
+    } else if (variant == 1) {  // following Fourth, then Other
+        midiSend(other);
+        const std::string fourth = run("track.add", R"({"name": "Fourth"})")["track"].asString();
+        name = "module.set";
+        path = "/source";
+        args["module"] = notesIn(rack, fourth);
+        args["source"] = other;
+    } else if (variant == 2) {  // following Other, its sends off, then on
+        const std::string module = notesIn(rack, other);
+        json::Value offSends = j(R"({"source_sends": false})");
+        offSends["module"] = module;
+        run("module.set", offSends);
+        midiSend(other);
+        name = "module.set";
+        path = "/source_sends";
+        args["module"] = module;
+        args["source_sends"] = true;
+    } else if (variant == 3) {  // a sourceless Notes module follows its rack's channel
+        midiSend(other);
+        notesIn(rack, "");
+        name = "rack.set";
+        path = "/track";
+        args["rack"] = rack;
+        args["track"] = other;
+    } else if (variant == 5) {  // a pasted Notes module that follows Other
+        midiSend(other);
+        const std::string fourth = run("track.add", R"({"name": "Fourth"})")["track"].asString();
+        json::Value addRack = json::Value::object();
+        addRack["track"] = fourth;
+        json::Value copy = json::Value::object();
+        copy["modules"] = json::Value::array();
+        copy["modules"].push_back(notesIn(run("rack.add", addRack)["rack"].asString(), other));
+        run("module.copy", copy);
+        name = "rack.paste";
+        path = "/rack";
+        args["rack"] = rack;
+    } else if (variant == 6) {  // a preset's sourceless Notes module
+        const std::string fourth = run("track.add", R"({"name": "Fourth"})")["track"].asString();
+        json::Value addRack = json::Value::object();
+        addRack["track"] = fourth;
+        const std::string keys = run("rack.add", addRack)["rack"].asString();
+        notesIn(keys, "");
+        json::Value save = j(R"({"name": "Keys"})");
+        save["rack"] = keys;
+        run("rack.preset.save", save);
+        onOther();
+        name = "rack.preset.load";
+        path = "/rack";
+        args = j(R"({"name": "Keys"})");
+        args["rack"] = rack;
+    } else if (variant == 7) {  // a patched-in sourceless Notes module
+        onOther();
+        name = "rack.patch";
+        path = "/modules/keys/rack";
+        rowCommand = "module.add";
+        rowPath = "/rack";
+        args = j(R"({"modules": {"keys": {"type": "notes"}}})");
+        args["rack"] = rack;
+    } else if (variant == 11) {  // a send's source moved to tr_1, its destination kept
+        json::Value send = json::Value::object();
+        send["from"] = other;
+        send["to"] = listened;
+        name = "route.set";
+        path = "/from";
+        args["route"] = run("route.add", send)["id"].asString();
+        args["from"] = "tr_1";
+        args["to"] = listened;
+    } else if (variant == 12) {  // following Other, sends off; its source given again
+        const std::string module = notesIn(rack, other);
+        json::Value offSends = j(R"({"source_sends": false})");
+        offSends["module"] = module;
+        run("module.set", offSends);
+        midiSend(other);
+        name = "module.set";
+        path = "/source_sends";
+        args["module"] = module;
+        args["source"] = other;
+        args["source_sends"] = true;
+    } else {  // Synth's Out as Other's input (round 199 probe I; 8, 9 round 200 F3; 10)
+        const std::string synth = run("track.add", R"({"name": "Synth"})")["track"].asString();
+        json::Value addRack = json::Value::object();
+        addRack["track"] = synth;
+        json::Value made = run("rack.add", addRack);
+        const std::string synthRack = made["rack"].asString();
+        notesIn(synthRack, "");
+        midiSend(synth);
+        json::Value send = json::Value::object();
+        send["from"] = other;
+        send["to"] = listened;
+        run("route.add", send);
+        const std::string out = made["out"].asString();
+        name = "track.set";
+        path = "/record_rack";
+        args["track"] = other;
+        args["record_rack"] = out;
+        if (variant == 8) args["parent_send"] = false;
+        if (variant == 9) args["parent_send"] = true;  // on already: no new edge
+        if (variant == 10) {  // under Listened, its parent send off, then on
+            json::Value move = json::Value::object();
+            move["track"] = other;
+            move["parent"] = listened;
+            run("track.move", move);
+            json::Value off = j(R"({"parent_send": false})");
+            off["track"] = other;
+            run("track.set", off);
+            args["parent_send"] = true;
+        }
+        // Every kind of edge the check walks is in this project.
+        std::set<model::CycleEdgeKind> kinds;
+        for (const model::CycleEdge& e : model::cycleEdges(app->view())) kinds.insert(e.kind);
+        CHECK(kinds.size() == model::kCycleEdgeKinds.size());
+    }
+    const std::string before = model::serializeProject(app->view());
+    const auto r = refusal(name, args);
+    CHECK(r.code == "modulation.cycle");
+    CHECK(r.path == "/args" + path);
+    const std::string_view wantCommand = rowCommand ? rowCommand : name;
+    const std::string_view wantPath = rowCommand ? std::string_view(rowPath) : path;
+    const auto row = std::find_if(detail::kCycleRows.begin(), detail::kCycleRows.end(),
+                                  [&](const detail::CycleRow& x) {
+                                      return x.by == detail::CycleBy::Wrapper &&
+                                             x.command == wantCommand && x.path == wantPath;
+                                  });
+    CHECK_MESSAGE(row != detail::kCycleRows.end(), "no row " << wantCommand << " " << wantPath);
+    if (row != detail::kCycleRows.end()) CHECK(r.hint == row->hint);
+    CHECK(model::serializeProject(app->view()) == before);
+    if (variant == 10) {  // its hint followed: the record rack left out
+        json::Value parentOnly = j(R"({"parent_send": true})");
+        parentOnly["track"] = args["track"];
+        const auto followed = d.execute({"track.set", parentOnly, kTest});
+        CHECK_MESSAGE(followed, (followed ? "" : followed.error().toString()));
+    }
+    if (variant == 11 || variant == 12) {  // its hint followed: that argument left out
+        json::Value kept = args;
+        kept.asObject().erase(variant == 11 ? "from" : "source_sends");
+        const auto followed = d.execute({name, kept, kTest});
+        CHECK_MESSAGE(followed, (followed ? "" : followed.error().toString()));
+    }
+}
+
+TEST_CASE_FIXTURE(
+    AppRig, "modulation commands: exploding takes onto tracks may not close a cycle (M5, G2)") {
+    app->setupFixture(d, "song");
     // T (tr_3) sits in the buss F (tr_2) with its parent send off, so a rack
     // on T may follow F and modulate an FX on T's second take: T does not
     // feed F. A new channel for that take, under F with its send on, would.
-    run("track.add", j(R"({"name": "F", "type": "buss"})"));
-    run("track.add", j(R"({"name": "T", "parent": "tr_2"})"));
-    run("track.set", j(R"({"track": "tr_3", "parent_send": false})"));
-    const auto added = run("item.add", j(R"({"track": "tr_3", "bar": 1, "notation": "1: C4:w"})"));
+    run("track.add", R"({"name": "F", "type": "buss"})");
+    run("track.add", R"({"name": "T", "parent": "tr_2"})");
+    run("track.set", R"({"track": "tr_3", "parent_send": false})");
+    const auto added = run("item.add", R"({"track": "tr_3", "bar": 1, "notation": "1: C4:w"})");
     const std::string item = added.find("item")->asString();
     json::Value copy = json::Value::object();
     copy["item"] = item;
@@ -1662,11 +1434,10 @@ TEST_CASE("modulation commands: exploding takes onto tracks may not close a cycl
     const auto tracks = app->view().tracks.size();
     json::Value explode = json::Value::object();
     explode["item"] = item;
-    auto refused = d.execute({"item.explode-takes", explode, kTest});
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "modulation.cycle");
-    CHECK(refused.error().path == "/args/item");
-    CHECK(refused.error().hint == "remove the route, or use mode serial");
+    const auto refused = refusal("item.explode-takes", explode);
+    CHECK(refused.code == "modulation.cycle");
+    CHECK(refused.path == "/args/item");
+    CHECK(refused.hint == "remove the route, or use mode serial");
     CHECK(app->view().tracks.size() == tracks);  // no channel made
     // Serial keeps every take on T: allowed, the route still on its FX.
     explode["mode"] = "serial";
@@ -1675,20 +1446,12 @@ TEST_CASE("modulation commands: exploding takes onto tracks may not close a cycl
     CHECK(model::trackOfTakeFx(app->view(), *model::Id::parse(gain)) == model::Id::parse("tr_3"));
 }
 
-TEST_CASE(
+TEST_CASE_FIXTURE(
+    AppRig,
     "modulation commands: a copy past 4096 routes is refused whole; a recording's is trimmed "
     "(M5)") {
-    Root root;
-    auto app = makeApp(root.path);
-    EngineRegistry registry;
-    cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_mod_out");
-    auto run = [&](std::string name, const json::Value& args) {
-        auto r = d.execute({std::move(name), args, kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
-    };
-    const auto added = run("item.add", j(R"({"track": "tr_1", "bar": 1, "notation": "1: C4:w"})"));
+    const auto added = run("item.add", R"({"track": "tr_1", "bar": 1, "notation": "1: C4:w"})");
     const std::string item = added.find("item")->asString();
     json::Value fx = json::Value::object();
     fx["take"] = added.find("take")->asString();
@@ -1711,19 +1474,18 @@ TEST_CASE(
         REQUIRE_MESSAGE(full, (full ? "" : full.error().toString()));
         REQUIRE(writeFileAtomic(root.path / "full.json", model::serializeProject(*full)));
     }
-    run("project.open", j(R"({"path": "full.json"})"));
+    run("project.open", R"({"path": "full.json"})");
     REQUIRE(app->head().modulations.size() == model::kMaxModulations);
     for (const char* command : {"item.duplicate", "item.split"}) {
         CAPTURE(command);
         json::Value args = json::Value::object();
         args["item"] = item;
         if (std::string_view(command) == "item.split") args["at"] = 2.0;
-        auto refused = d.execute({command, args, kTest});
-        REQUIRE_FALSE(refused);
-        CHECK(refused.error().code == "modulation.limit");
-        CHECK(refused.error().path == "/args/item");
-        CHECK(refused.error().message.find("4097") != std::string::npos);
-        CHECK(refused.error().hint.find("remove at least 1 ") != std::string::npos);
+        const auto refused = refusal(command, args);
+        CHECK(refused.code == "modulation.limit");
+        CHECK(refused.path == "/args/item");
+        CHECK(refused.message.find("4097") != std::string::npos);
+        CHECK(refused.hint.find("remove at least 1 ") != std::string::npos);
         CHECK(app->head().items.size() == 1);  // nothing made
     }
     // The overdub's settling trims instead: the copy's route goes, named
