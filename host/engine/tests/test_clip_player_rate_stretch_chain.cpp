@@ -87,7 +87,10 @@ TEST_CASE("a launched audio clip with take FX under a pitch-keeping playrate pla
     // stopped on bar 6. Each launch of cl_3 warms its chain's second
     // converter up from its lead (128) plus launchWarm before its switch,
     // the same live and offline, so live is the replay bit for bit, at both
-    // block sizes, under the rate envelope, and with the chain modulated.
+    // block sizes, under the rate envelope, and with the chain modulated:
+    // plain at 128 in the callback and 512 anticipative, the envelope
+    // anticipative, modulated in the callback (each executor at each with
+    // SUPPLE_TESTS_FULL=1).
     enum class Variant { Plain, Envelope, Modulated };
     for (const Variant variant : {Variant::Plain, Variant::Envelope, Variant::Modulated}) {
         Project p;
@@ -109,8 +112,9 @@ TEST_CASE("a launched audio clip with take FX under a pitch-keeping playrate pla
         const double seconds = envelope ? 12.5 : 10.5;
         Replays replays;
         for (const std::uint32_t block : {128u, 512u})
-            for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+            for (const EngineOptions& options : {kInCallback, kAnticipative}) {
                 if (variant != Variant::Plain && block != 128) continue;
+                if (!fullSet() && options.anticipative != (envelope || block == 512)) continue;
                 INFO("variant " << int(variant) << ", block " << block << ", anticipative "
                                 << options.anticipative);
                 Engine::LaunchRequest stop = backTo("tr_2");
@@ -142,9 +146,12 @@ TEST_CASE("a launched take-FX clip's converter warms up ahead of its input, a pr
     // input reads the lead ahead (384 here, six latent gains), so a warm-up
     // of launchWarm alone would reach the input a prime per 64 frames of
     // lead short, primed there at once (6). Also after a seek, where the
-    // device runs ahead of the stream.
+    // device runs ahead of the stream: from 0 anticipative, after the seek
+    // in the callback (each in both with SUPPLE_TESTS_FULL=1; the plain
+    // clip's case plays all four).
     for (const double seek : {0.0, 3.0})
-        for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+        for (const EngineOptions& options : {kInCallback, kAnticipative}) {
+            if (!fullSet() && options.anticipative == (seek > 0)) continue;
             INFO("sought to " << seek << " s, anticipative " << options.anticipative);
             Project p;
             chainedTracks(p, 6);
@@ -200,7 +207,7 @@ TEST_CASE("a take-FX clip's converters carry over a plan swap during its warm-up
     // warm-up (from 124928), and another while it plays, carry its chain's
     // converters with their history: the warm-up is not started again (45
     // primes in all) and what plays is the replay bit for bit.
-    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+    for (const EngineOptions& options : {kInCallback, kAnticipative}) {
         INFO("anticipative " << options.anticipative);
         Project p;
         chainedTracks(p);
@@ -213,23 +220,15 @@ TEST_CASE("a take-FX clip's converters carry over a plan swap during its warm-up
         // (as the shift case in test_clip_player_rate_stretch.cpp).
         const std::int64_t lag = options.anticipative ? 9793 : 9601;
         const std::uint64_t start = detail::stretchPrimes();
-        std::uint64_t most = 0;
-        const auto run = [&](std::int64_t to) {
-            for (std::int64_t c = live.cycles + 1; c <= to / 128; ++c) {
-                const std::uint64_t before = detail::stretchPrimes();
-                live.until(c * 128);
-                most = std::max(most, detail::stretchPrimes() - before);
-            }
-        };
-        run(128000 - lag - 1500);
+        std::uint64_t most = live.mostPrimesUntil(128000 - lag - 1500);
         p.run("track.add", R"({"name": "Empty"})");
         const std::int64_t handAt = EngineTestAccess::latestPlan(*p.app->engine()).handAt;
         INFO("handed over at " << handAt);
         CHECK(handAt > 128000 - 2944 - 128);
         CHECK(handAt < 128000);
-        run(128000 + 24000);
+        most = std::max(most, live.mostPrimesUntil(128000 + 24000));
         p.run("track.add", R"({"name": "Empty 2"})");
-        run(300000);
+        most = std::max(most, live.mostPrimesUntil(300000));
         const std::uint64_t total = detail::stretchPrimes() - start;
         const std::vector<LaunchLogEntry> log = p.app->engine()->launchLog();
         REQUIRE(log.size() == 1);
@@ -252,7 +251,7 @@ TEST_CASE("a plan that moves a track's shift during a take-FX clip's warm-up kee
     // chained, and a latent gain added to tr_3 inside its warm-up moves its
     // shift. The warm-up's switch is the bare stream target, so the new plan
     // reads it at the same frame: 45 primes in all, two a callback at most.
-    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+    for (const EngineOptions& options : {kInCallback, kAnticipative}) {
         INFO("anticipative " << options.anticipative);
         Project p;
         twoTracks(p);
@@ -266,15 +265,7 @@ TEST_CASE("a plan that moves a track's shift during a take-FX clip's warm-up kee
         p.run("launch.clip", R"({"clip": "cl_3"})");  // bar 2: running frame 128000
         const std::int64_t lag = options.anticipative ? 9793 : 9601;
         const std::uint64_t start = detail::stretchPrimes();
-        std::uint64_t most = 0;
-        const auto run = [&](std::int64_t to) {
-            for (std::int64_t c = live.cycles + 1; c <= to / 128; ++c) {
-                const std::uint64_t before = detail::stretchPrimes();
-                live.until(c * 128);
-                most = std::max(most, detail::stretchPrimes() - before);
-            }
-        };
-        run(128000 - lag - 1500);
+        std::uint64_t most = live.mostPrimesUntil(128000 - lag - 1500);
         const auto shiftOf = [&] {
             const detail::Plan& plan = EngineTestAccess::latestPlan(*p.app->engine());
             return std::find_if(plan.nodes.begin(), plan.nodes.end(),
@@ -293,7 +284,7 @@ TEST_CASE("a plan that moves a track's shift during a take-FX clip's warm-up kee
         CHECK(shiftOf() != before);
         CHECK(handAt > 128000 - 2944 - 128);
         CHECK(handAt < 128000);
-        run(200000);
+        most = std::max(most, live.mostPrimesUntil(200000));
         const std::uint64_t total = detail::stretchPrimes() - start;
         const auto log = p.app->engine()->launchLog();
         REQUIRE(log.size() == 1);
@@ -341,7 +332,7 @@ TEST_CASE("a take-FX clip playing across a change of the trajectory stays contin
         out.latency = live.latency;
         return out;
     };
-    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+    for (const EngineOptions& options : {kInCallback, kAnticipative}) {
         INFO("anticipative " << options.anticipative);
         std::vector<std::pair<std::int64_t, std::uint64_t>> primes;
         const ChangeRun same = changeRun(options, false, nullptr);

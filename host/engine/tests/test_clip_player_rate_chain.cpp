@@ -18,62 +18,42 @@ TEST_CASE("a capture of a clip with a take chain under a master playrate commits
     // bar 3, launched again on bar 4, under a constant 0.75 and under the
     // envelope: the commit meets the standard to the capture's last sample,
     // except within the kernel's reach of it (bounded at its measure).
-    for (const bool envelope : {false, true})
-        for (const std::uint32_t block : {128u, 512u})
-            for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
-                INFO("envelope " << envelope << ", block " << block << ", anticipative "
-                                 << options.anticipative);
-                Project p;
-                latentClip(p);
-                // 0.3 s, so no period wrap falls in a switch's fade-out.
-                p.run("clip.set", R"({"clip": "cl_1", "length": 0.3})");
-                auto item = j(R"({"track": "tr_1", "bar": 1})");
-                item["audio_file"] = p.ramp("item.wav", 240000).string();
-                p.runArgs("item.add", item);
-                underRate(p, envelope);
-                AppLive live(p, options, block, 48000 * 12 + 16384);
-                const auto logged = [&](std::size_t n) {
-                    while (p.app->engine()->launchLog().size() < n &&
-                           live.cycles * block < 48000 * 10)
-                        live.until((live.cycles + 16) * block);
-                    REQUIRE(p.app->engine()->launchLog().size() == n);
-                };
-                CHECK(p.run("launch.capture", R"({"on": true})")["from"].asDouble() == 0);
-                REQUIRE(p.app->transport("play"));
-                live.until(20 * block);
+    // Variant 1: the envelope. Blocks 128 and 512, both executors, pairwise
+    // (each combination with SUPPLE_TESTS_FULL=1).
+    for (const Combo& c : pairwise(2, {128u, 512u})) {
+        const bool envelope = c.variant == 1;
+        INFO("envelope " << envelope << ", block " << c.block << ", anticipative "
+                         << c.options.anticipative);
+        Project p;
+        latentClip(p);
+        // 0.3 s, so no period wrap falls in a switch's fade-out.
+        p.run("clip.set", R"({"clip": "cl_1", "length": 0.3})");
+        auto item = j(R"({"track": "tr_1", "bar": 1})");
+        item["audio_file"] = p.ramp("item.wav", 240000).string();
+        p.runArgs("item.add", item);
+        underRate(p, envelope);
+        const Captured cap =
+            captureAndCommit(p, c.options, c.block, 12.0, false, [&](AppLive& live) {
                 p.run("launch.clip", R"({"clip": "cl_1"})");  // bar 2
-                logged(1);
+                live.untilLogged(1, 48000 * 10);
                 p.run("launch.arrangement", R"({"track": "tr_1"})");  // bar 3
-                logged(2);
+                live.untilLogged(2, 48000 * 10);
                 p.run("launch.clip", R"({"clip": "cl_1"})");  // bar 4
-                logged(3);
-                // 200 blocks past the last launch as played: the anticipative
-                // renderer logs it ahead of the device, by however far it ran.
-                live.until(p.app->engine()->launchLog().back().runningFrame +
-                           200 * std::int64_t(block));
-                const std::vector<LaunchLogEntry> log = p.app->engine()->launchLog();
-                const std::vector<float> plain = arrangement(p, 12.0, block);
-                json::Value done = p.run("launch.commit", "{}");
-                for (std::size_t k = 0; k < 3; ++k)
-                    CHECK(log[k].songFrame == std::int64_t(96000 * (k + 1)));
-                live.until((live.cycles + 20) * block);  // past the capture's end
-                const std::vector<float> heard = live.stop();
-                const std::vector<float> committed = arrangement(p, 12.0, block);
-                const double rate = envelope ? 0.6 : 0.75;
-                const std::int64_t end =
-                    log.back().runningFrame +
-                    std::llround((done["to"].asDouble() * double(kBeat) - 288000.0) / rate);
-                REQUIRE(end + std::int64_t(live.latency) <= std::int64_t(heard.size()));
-                REQUIRE(end <= std::int64_t(committed.size()));
-                REQUIRE(end > log.back().runningFrame + 20000);
-                const CommitResidual r = commitResidual(heard, live.latency, committed, log, 0, end,
-                                                        std::llround(128 / rate) + 64);
-                MESSAGE("worst within the crossfades " << r.fading << ", at the capture's end "
-                                                       << r.edges);
-                CHECK(r.away == 0.0);
-                CHECK(r.fading <= 1e-6);
-                CHECK(r.edges > 0.0);
-                CHECK(r.edges <= 0.004);  // measured 0.0037 (the cut audio's level)
-                CHECK(compare(heard, live.latency, plain, 0, end).first >= 0);
-            }
+                live.untilLogged(3, 48000 * 10);
+            });
+        for (std::size_t k = 0; k < 3; ++k)
+            CHECK(cap.log[k].songFrame == std::int64_t(96000 * (k + 1)));
+        const double rate = envelope ? 0.6 : 0.75;
+        const std::int64_t end = cap.end(288000, rate);
+        REQUIRE(end + std::int64_t(cap.latency) <= std::int64_t(cap.heard.size()));
+        REQUIRE(end <= std::int64_t(cap.committed.size()));
+        REQUIRE(end > cap.log.back().runningFrame + 20000);
+        const CommitResidual r = commitResidual(cap.heard, cap.latency, cap.committed, cap.log, 0,
+                                                end, std::llround(128 / rate) + 64);
+        MESSAGE("worst within the crossfades " << r.fading << ", at the capture's end " << r.edges);
+        CHECK(r.away == 0.0);
+        CHECK(r.fading <= 1e-6);
+        CHECK(r.edges > 0.0);
+        CHECK(r.edges <= 0.004);  // measured 0.0037 (the cut audio's level)
+    }
 }

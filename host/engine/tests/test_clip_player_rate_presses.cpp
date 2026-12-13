@@ -17,7 +17,9 @@ TEST_CASE("a press during an audio launch's warm-up lands after its switch, and 
     // before its switch (unquantized) or on the same frame (on Bar), and the
     // earlier audio launch would then play over the later press. Each lands
     // after the switch instead (unquantized a frame after at least, on Bar
-    // on bar 3), and the track ends on it; live is the replay.
+    // on bar 3), and the track ends on it; live is the replay. Each press
+    // both ways, the executor alternating so each press and each way meets
+    // both (every combination with SUPPLE_TESTS_FULL=1).
     Project p;
     twoTracks(p);
     p.run("scene.add", "{}");  // sc_2
@@ -33,9 +35,13 @@ TEST_CASE("a press during an audio launch's warm-up lands after its switch, and 
     const std::pair<const char*, Engine::LaunchRequest> presses[] = {
         {"stop", stop}, {"return", backTo("tr_2")}, {"MIDI clip", notes}};
     Replays replays;
-    for (const auto& [name, later] : presses)
+    int pressNumber = 0;
+    for (const auto& [name, later] : presses) {
+        ++pressNumber;
         for (const bool quantized : {false, true})
-            for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+            for (const EngineOptions& options : {kInCallback, kAnticipative}) {
+                if (!fullSet() && options.anticipative != bool((pressNumber + quantized) % 2))
+                    continue;
                 const std::string what = name;
                 INFO(what << ", quantized " << quantized << ", anticipative "
                           << options.anticipative);
@@ -61,6 +67,7 @@ TEST_CASE("a press during an audio launch's warm-up lands after its switch, and 
                 }
                 liveIsReplay(s, p.app->projectDir(), live, 7.0, 300000, replays);
             }
+    }
 }
 
 TEST_CASE("a launch made during another's warm-up lands after it, and plays as the replay" *
@@ -71,7 +78,8 @@ TEST_CASE("a launch made during another's warm-up lands after it, and plays as t
     // inside that warm-up is placed no earlier than launchWarm after the
     // first's switch, so the first still comes in warm. Unquantized it would
     // otherwise land within it (about 127000 + 128 + 2944). Then cl_2 again
-    // on bar 4. Live is the replay throughout.
+    // on bar 4. Live is the replay throughout. Each block once, the
+    // executors alternating (each pair with SUPPLE_TESTS_FULL=1).
     Project p;
     twoTracks(p);
     auto args = j(R"({"track": "tr_2", "scene": "sc_2"})");
@@ -83,9 +91,10 @@ TEST_CASE("a launch made during another's warm-up lands after it, and plays as t
     constexpr std::int64_t kWarm = 2944;  // at 48 kHz (the plan-level case above)
     Replays replays;
     for (const std::uint32_t block : {32u, 128u, 512u})
-        for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+        for (const EngineOptions& options : {kInCallback, kAnticipative}) {
             // Blocks under a quantum (round 139) in the callback executor.
             if (block == 32 && options.anticipative) continue;
+            if (!fullSet() && options.anticipative != (block == 128)) continue;
             INFO("block " << block << ", anticipative " << options.anticipative);
             const std::vector<Step> steps = serviced(
                 {{2560 / block, {request("tr_2", "cl_2")}},

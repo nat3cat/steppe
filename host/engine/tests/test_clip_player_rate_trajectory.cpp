@@ -7,6 +7,9 @@
 // a warm-up's primes. Its own ctest entry.
 #include <functional>
 #include <limits>
+#include <map>
+#include <tuple>
+
 #include "clip_player_support.h"
 
 using namespace supple;
@@ -55,18 +58,31 @@ TEST_CASE("launched audio stays continuous across a change of the trajectory" *
     // Before step D4 the readers restarted cold where they played: a click
     // of about ten times the material's own step, stretch to stretch and
     // stretch to tape. Now the old reading plays to the switch and
-    // crossfades into the new one.
+    // crossfades into the new one. Each change at block 128, the envelope
+    // also at 32 (under a quantum) and 512; by default in the executors
+    // `executors` names (1: in the callback, 2: anticipative, 3: both), in
+    // both with SUPPLE_TESTS_FULL=1.
     struct Case {
         Change kind;
         std::uint32_t block;
+        int executors;
     };
-    for (const Case c :
-         {Case{Change::Envelope, 128}, Case{Change::ToTape, 128}, Case{Change::FromTape, 128},
-          Case{Change::Envelope, 32}, Case{Change::Envelope, 512}})
-        for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+    // The run without a change, by whether it starts on tape, its block and
+    // executor: the same for an envelope and a change to tape.
+    std::map<std::tuple<bool, std::uint32_t, bool>, ChangeRun> unchanged;
+    for (const Case c : {Case{Change::Envelope, 128, 3}, Case{Change::ToTape, 128, 1},
+                         Case{Change::FromTape, 128, 2}, Case{Change::Envelope, 32, 1},
+                         Case{Change::Envelope, 512, 2}})
+        for (const EngineOptions& options : {kInCallback, kAnticipative}) {
+            if (!fullSet() && !(c.executors & (options.anticipative ? 2 : 1))) continue;
             INFO("change " << int(c.kind) << ", block " << c.block << ", anticipative "
                            << options.anticipative);
-            const ChangeRun same = changeRun(options, c.block, c.kind, false, 200000);
+            const auto key = std::tuple{c.kind == Change::FromTape, c.block, options.anticipative};
+            auto found = unchanged.find(key);
+            if (found == unchanged.end())
+                found = unchanged.emplace(key, changeRun(options, c.block, c.kind, false, 200000))
+                            .first;
+            const ChangeRun& same = found->second;
             const ChangeRun moved = changeRun(options, c.block, c.kind, true, 200000);
             std::int64_t first = -1;
             for (std::int64_t k = 0; k < 280000; ++k)
@@ -400,7 +416,7 @@ TEST_CASE("a launched clip restarting cold just before its first wrap keeps the 
     const std::int64_t wrap = (anchor + static_cast<std::int64_t>(ring) - 500) / 4 * 4;
     const std::int64_t songFrames = wrap * 3 / 4;  // the loop, at 0.75
     INFO("ring " << ring << ", first wrap at " << wrap);
-    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+    for (const EngineOptions& options : {kInCallback, kAnticipative}) {
         INFO("anticipative " << options.anticipative);
         const std::int64_t unmute = wrap - 1500 - (options.anticipative ? 9824 : 9632);
         Project p;
@@ -517,7 +533,7 @@ TEST_CASE("a launched clip unread across a trajectory change catches up within i
     // a reading that is behind by more than the catch-up (32 quanta) starts
     // again where it is read, as a primed one does, instead of running every
     // quantum from S in one block.
-    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+    for (const EngineOptions& options : {kInCallback, kAnticipative}) {
         INFO("anticipative " << options.anticipative);
         Project p;
         twoTracks(p);

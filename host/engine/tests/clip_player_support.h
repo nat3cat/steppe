@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
-// What the clip launcher's player tests share (test_clip_player.cpp and
-// test_clip_player_rate.cpp, which runs as its own ctest entry beside it).
+// What the clip launcher's player tests share (test_clip_player*.cpp, each
+// its own ctest entry).
 #include <doctest/doctest.h>
 #include <supple/audio/audio_file.h>
 #include <supple/engine/app.h>
@@ -23,6 +23,7 @@
 #include "engine_fixture.h"
 #include "plan.h"
 #include "realtime_common.h"
+#include "test_sets.h"
 
 namespace supple::engine {
 // test_launch_access.cpp (EngineTestAccess): runs `hook` in launch() between
@@ -469,6 +470,24 @@ struct AppLive {
         while (!p.app->engine()->awaitRendered(std::numeric_limits<std::int64_t>::max()))
             MESSAGE("the renderer has not settled yet");
     }
+    // Runs 16 blocks at a time, while under `limit` frames, until the engine
+    // has logged `n` launches.
+    void untilLogged(std::size_t n, std::int64_t limit) {
+        while (p.app->engine()->launchLog().size() < n && cycles * block < limit)
+            until((cycles + 16) * block);
+        REQUIRE(p.app->engine()->launchLog().size() == n);
+    }
+    // Plays one cycle at a time to `frame`; the most stretch converter primes
+    // (detail::stretchPrimes) any one of those cycles made.
+    std::uint64_t mostPrimesUntil(std::int64_t frame) {
+        std::uint64_t most = 0;
+        for (std::int64_t c = cycles + 1; c <= frame / block; ++c) {
+            const std::uint64_t before = detail::stretchPrimes();
+            until(c * block);
+            most = std::max(most, detail::stretchPrimes() - before);
+        }
+        return most;
+    }
     std::vector<float> stop() {
         CHECK(p.app->engine()->anticipationMisses() == 0);
         latency = p.app->engine()->outputLatency();
@@ -583,6 +602,86 @@ inline std::vector<Step> serviced(std::vector<Step> steps, std::int64_t from, st
     std::stable_sort(steps.begin(), steps.end(),
                      [](const Step& a, const Step& b) { return a.cycle < b.cycle; });
     return steps;
+}
+
+// --- Which runs a case plays ---
+
+inline const EngineOptions kAnticipative{.workers = 0};
+
+// The full cross product of a case's variants with SUPPLE_TESTS_FULL=1 (the
+// release preset in tools/ci/run-all.sh); by default and under the
+// sanitizers, the representative subset the case names.
+inline bool fullSet() {
+    return supple::engine::test::testSet() == supple::engine::test::TestSet::Full;
+}
+
+// One run of a case: its variant, block size and executor.
+struct Combo {
+    int variant;
+    std::uint32_t block;
+    EngineOptions options;
+};
+// `variants` x `blocks` x both executors. The full set plays each; by default
+// each variant plays each block once, the executor alternating with variant
+// and block, so with two variants or more every pair of values of any two
+// factors still meets: both executors at every block, and each variant at
+// both blocks and in both executors.
+inline std::vector<Combo> pairwise(int variants, std::initializer_list<std::uint32_t> blocks) {
+    std::vector<Combo> out;
+    for (int v = 0; v < variants; ++v) {
+        int b = 0;
+        for (const std::uint32_t block : blocks) {
+            for (const bool anticipative : {false, true})
+                if (fullSet() || anticipative == bool((v + b) % 2))
+                    out.push_back({v, block, anticipative ? kAnticipative : kInCallback});
+            ++b;
+        }
+    }
+    return out;
+}
+
+// --- A captured performance, committed (ADR-0097 L4) ---
+
+struct Captured {
+    std::vector<LaunchLogEntry> log;
+    std::vector<float> replayed;  // the log's replay, rendered before the commit
+    std::vector<float> heard;
+    std::uint32_t latency = 0;
+    std::vector<float> committed;  // the arrangement after the commit
+    json::Value done;              // launch.commit's answer
+    double to = 0;                 // the commit's end, in beats
+    // The capture's end as a device frame: the last launch's running frame
+    // and the song from its anchor (`song`) to the commit's end at `rate`.
+    std::int64_t end(std::int64_t song, double rate) const {
+        return log.back().runningFrame + std::llround((to * double(kBeat) - double(song)) / rate);
+    }
+};
+// The app's engine plays `seconds` from 0 with a launch capture on;
+// `perform(live)` makes the launches (AppLive::untilLogged waits for each);
+// it plays on 200 blocks past the last launch as played (the anticipative
+// renderer logs it ahead of the device, by however far it ran), replays the
+// log offline (with `replayLog`), commits, plays 20 blocks past the
+// capture's end, and renders the arrangement the commit left.
+template <typename Perform>
+inline Captured captureAndCommit(Project& p, const EngineOptions& options, std::uint32_t block,
+                                 double seconds, bool replayLog, Perform&& perform) {
+    AppLive live(p, options, block, std::int64_t(48000 * seconds) + 16384);
+    CHECK(p.run("launch.capture", R"({"on": true})")["from"].asDouble() == 0);
+    REQUIRE(p.app->transport("play"));
+    live.until(20 * block);
+    perform(live);
+    REQUIRE_FALSE(p.app->engine()->launchLog().empty());
+    live.until(p.app->engine()->launchLog().back().runningFrame + 200 * std::int64_t(block));
+    Captured c;
+    c.log = p.app->engine()->launchLog();
+    if (replayLog) c.replayed = replay(p, seconds, c.log, block);
+    c.done = p.run("launch.commit", "{}");
+    c.to = c.done["to"].asDouble();
+    live.until((live.cycles + 20) * block);  // past the capture's end
+    c.heard = live.stop();
+    c.latency = live.latency;
+    c.committed = arrangement(p, seconds, block);
+    return c;
 }
 
 }  // namespace clip_player_test

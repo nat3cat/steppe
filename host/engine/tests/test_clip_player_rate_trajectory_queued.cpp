@@ -24,14 +24,18 @@ TEST_CASE("a launch queued across a trajectory change" * doctest::description("r
     // - d > 0 in the callback: the change voids the launch, not yet applied,
     //   and placement keeps it clear of the pending change: it lands a bar
     //   later (the app's service places it again).
+    // d = -2000 in the callback plays with SUPPLE_TESTS_FULL=1 only; by
+    // default -2000 anticipative and -300 in both cover the d <= 0 side.
     struct Case {
         bool anticipative;
         std::int64_t d;
         double beat;  // where it lands: bar 3, or bar 4
+        bool full = false;
     };
     for (const Case c :
-         {Case{false, -2000, 8}, Case{false, -300, 8}, Case{true, -2000, 8}, Case{true, -300, 8},
-          Case{true, 200, 8}, Case{true, 2500, 8}, Case{false, 2500, 12}}) {
+         {Case{false, -2000, 8, true}, Case{false, -300, 8}, Case{true, -2000, 8},
+          Case{true, -300, 8}, Case{true, 200, 8}, Case{true, 2500, 8}, Case{false, 2500, 12}}) {
+        if (c.full && !fullSet()) continue;
         INFO("anticipative " << c.anticipative << ", d " << c.d);
         Project p;
         twoTracks(p);
@@ -40,7 +44,7 @@ TEST_CASE("a launch queued across a trajectory change" * doctest::description("r
         p.runArgs("clip.add", args);  // cl_3
         p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
         constexpr std::uint32_t block = 128;
-        const EngineOptions options = c.anticipative ? EngineOptions{.workers = 0} : kInCallback;
+        const EngineOptions options = c.anticipative ? kAnticipative : kInCallback;
         AppLive live(p, options, block, 48000 * 9 + 16384);
         REQUIRE(p.app->transport("play"));
         live.until(20 * block);
@@ -84,8 +88,11 @@ TEST_CASE("a launch switching just before a change of preserve pitch" *
     // trajectory from its switch (a tape plan warms nothing). Neither adds a
     // click to the switch's own (cl_3 starts with a step of its own): its
     // launch crossfade covers its start, and nothing is crossfaded at S.
+    // To tape in the callback, from tape anticipative (each in both with
+    // SUPPLE_TESTS_FULL=1).
     for (const bool toTape : {true, false})
-        for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+        for (const EngineOptions& options : {kInCallback, kAnticipative}) {
+            if (!fullSet() && options.anticipative == toTape) continue;
             INFO("to tape " << toTape << ", anticipative " << options.anticipative);
             const auto play = [&](bool toggle) {
                 Project p;
@@ -148,8 +155,11 @@ TEST_CASE("turning preserve pitch on just after a launch in a later loop cycle" 
     // The renderer settles before each edit: S follows the frontier the
     // edit finds, and one still catching up (the machine loaded) moved S of
     // one cycle by a rate quantum and failed the comparison (Linux CI).
+    // One quantum after anticipative, 448 frames in the callback (each in
+    // both with SUPPLE_TESTS_FULL=1).
     for (const std::int64_t after : {115, 500})
-        for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+        for (const EngineOptions& options : {kInCallback, kAnticipative}) {
+            if (!fullSet() && options.anticipative != (after == 115)) continue;
             INFO("S about " << after << " after the switch, anticipative " << options.anticipative);
             ChangeRun runs[2];
             std::int64_t S[2] = {};
@@ -209,10 +219,14 @@ TEST_CASE("a launch not yet begun when the rate changes, after a seek and withou
     //   same bar, sooner, by the same frames with and without the seek. A
     //   compiled change (a rate envelope) voids it and placement keeps it
     //   clear of the change: a bar later.
-    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+    // Anticipative, where both changes keep the launch, the scalar edit
+    // from 0 and the envelope after the seek (each both ways with
+    // SUPPLE_TESTS_FULL=1).
+    for (const EngineOptions& options : {kInCallback, kAnticipative})
         for (const bool scalar : {true, false}) {
             std::int64_t twinMoved = INT64_MIN;
             for (const double seek : {0.0, 3.0}) {
+                if (!fullSet() && options.anticipative && scalar != (seek == 0)) continue;
                 INFO("anticipative " << options.anticipative << ", scalar " << scalar
                                      << ", sought to " << seek);
                 Project p;
