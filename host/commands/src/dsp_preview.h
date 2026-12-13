@@ -7,7 +7,6 @@
 // pointer actions given (clicks, drags, turns of the wheel), is drawn
 // without a window (com.suppleaudio.editor-picture/1) and saved as a PNG for
 // an agent to look at, with what the actions edited as a merge patch.
-// Renders as dsp.test does (TestTraits<Host>).
 #pragma once
 
 #include <cmath>
@@ -105,8 +104,7 @@ inline std::vector<clap_supple_pointer_input_t> pointerInput(
 
 }  // namespace preview
 
-template <class Host>
-void registerDspPreview(cmd::Registry& registry, cmd::Exposure exposure = cmd::Exposure::McpTool) {
+void registerDspPreview(cmd::Registry& registry, Access app, cmd::Exposure exposure) {
     using namespace test;
     using namespace preview;
     using cmd::Command;
@@ -237,9 +235,8 @@ void registerDspPreview(cmd::Registry& registry, cmd::Exposure exposure = cmd::E
                                      "log":"<any>"})"),
                        "dsp_player_editor"}};
     }
-    c.run = [](const PreviewArgs& a, Context& ctx) -> Result<PreviewResult> {
-        Host& s = ctx.service<Host>();
-        using Traits = TestTraits<Host>;
+    c.run = [app](const PreviewArgs& a, Context& ctx) -> Result<PreviewResult> {
+        const auto s = app(ctx);
         if (a.plugin.has_value() == a.script.has_value())
             return Error("dsp.args", "give exactly one of plugin and script", "",
                          "plugin is an id from plugin.list; script is a name from dsp.list");
@@ -254,29 +251,10 @@ void registerDspPreview(cmd::Registry& registry, cmd::Exposure exposure = cmd::E
                 return Error("dsp.pointer", "a drag needs where it ends",
                              "/pointer/" + std::to_string(i),
                              "give to_x and to_y: the drag goes from (x, y) to there");
-        std::string id;
-        if (a.plugin) {
-            id = *a.plugin;
-        } else {
-            auto text = detail::readScript(s, *a.script, "/script");
-            if (!text) return std::move(text).error();
-            auto compiled = detail::compile(*text);
-            if (!compiled.plugin)
-                return Error("dsp.compile", "the script does not compile", "/script",
-                             "dsp.check {name: \"" + *a.script + "\"} gives its diagnostics");
-            id = compiled.plugin->id;
-            SUPPLE_TRY(detail::uniqueId(s, id, *a.script, "/script"));
-        }
-        auto info = s.findPlugin(id);
-        if (!info && a.script) {
-            (void)s.plugins(true);  // a script written since the last scan
-            info = s.findPlugin(id);
-            if (!info)
-                return Error("dsp.not_listed", "no plugin has the id " + id, "/script",
-                             "the script player must be on the plugin path (--plugin-path)");
-        }
-        if (!info) return std::move(info).error().at("/plugin");
-        auto created = host::Instance::create(*info, Traits::identity(s));
+        auto info = detail::resolvePlugin(
+            s, a.plugin, a.script, "the script player must be on the plugin path (--plugin-path)");
+        if (!info) return std::move(info).error();
+        auto created = host::Instance::create(*info, s.identity);
         if (!created) return std::move(created).error();
         host::Instance& instance = **created;
         if (!instance.drawsEditor())
@@ -312,7 +290,7 @@ void registerDspPreview(cmd::Registry& registry, cmd::Exposure exposure = cmd::E
         out.plugin = info->id;
         SUPPLE_TRY(instance.watchEditor(true));
         if (a.seconds > 0.0 || sig == Signal::File) {
-            const sandbox::RenderSettings settings = Traits::settings(s);
+            const sandbox::RenderSettings settings = s.settings;
             audio::AudioData input;
             if (sig == Signal::File) {
                 auto loaded = fileSignal(*a.audioFile, settings.sampleRate, out.log);
@@ -369,7 +347,7 @@ void registerDspPreview(cmd::Registry& registry, cmd::Exposure exposure = cmd::E
             out.log.push_back(info->name + ": " + line);
         }
         const std::filesystem::path file =
-            Traits::outputDir(s) / ("dsp-preview-" + artifactId(info->id) + ".png");
+            s.outputDir / ("dsp-preview-" + artifactId(info->id) + ".png");
         SUPPLE_TRY(png::write(file, picture->width, picture->height, picture->rgba));
         out.path = file.string();
         out.width = picture->width;

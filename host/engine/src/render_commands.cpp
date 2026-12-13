@@ -21,12 +21,12 @@
 
 #include <supple/product.h>
 #include <tuple>
-#include "../../analysis-commands/analysis_shared.h"
 #include "analysis_commands.h"
 #include "render_performance.h"
 #include "render_settings.h"
 #include "supple/base/files.h"
 #include "supple/cmd/inline_audio.h"
+#include "supple/commands/analysis.h"
 #include "supple/engine/app.h"
 #include "supple/time/timeline.h"
 

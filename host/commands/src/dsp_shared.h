@@ -2,12 +2,9 @@
 // Copyright (c) 2026 Supple Audio
 // DSP scripts (ADR-0032), shared by the engine and the sandbox: the commands
 // that write, edit, check, read and list the scripts the script player turns into
-// plugins. A script is <library>/<name>/<name>.cpp (Host::scriptDir()); once
+// plugins. A script is <library>/<name>/<name>.cpp; once
 // it compiles, plugin.list shows it under its own id and it is loaded, set
 // and saved like any other plugin. Live instances follow edits by themselves.
-//
-// Host needs scriptDir() and plugins(bool rescan), and is the Context's
-// service: the engine's app in the engine, the session in the sandbox.
 #pragma once
 
 #include <algorithm>
@@ -16,9 +13,9 @@
 #include <string>
 #include <vector>
 
-#include "script_library.h"
 #include "supple/base/files.h"
 #include "supple/cmd/bus.h"
+#include "supple/commands/dsp.h"
 #include "supple/script_compiler.hpp"
 #include "supple/script_program.hpp"
 
@@ -66,9 +63,6 @@ struct WriteResult {
     std::vector<Diagnostic> diagnostics;
     std::optional<PluginSummary> plugin;
     bool listed = false;
-};
-struct Replacement {
-    std::string before, after;
 };
 struct EditArgs {
     std::string name;
@@ -188,25 +182,29 @@ inline Status validName(const std::string& name, const std::string& path) {
     return {};
 }
 
-template <class Host>
 fs::path scriptPath(const Host& a, const std::string& name) {
-    return a.scriptDir() / name / (name + ".cpp");
+    return a.scriptDir / name / (name + ".cpp");
 }
 
-template <class Host>
+std::vector<std::string> scriptNames(const Host& a) {
+    std::vector<std::string> names;
+    std::error_code ec;
+    for (fs::directory_iterator it(a.scriptDir, ec), end; !ec && it != end; it.increment(ec)) {
+        auto name = it->path().filename().string();
+        if (fs::is_regular_file(scriptPath(a, name), ec)) names.push_back(std::move(name));
+    }
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
 Result<std::string> readScript(const Host& a, const std::string& name, const std::string& path) {
     SUPPLE_TRY(validName(name, path));
     const fs::path file = scriptPath(a, name);
     std::error_code ec;
     if (!fs::is_regular_file(file, ec)) {
-        std::vector<std::string> names;
-        for (fs::directory_iterator it(a.scriptDir(), ec), end; !ec && it != end; it.increment(ec))
-            if (fs::is_regular_file(it->path() / (it->path().filename().string() + ".cpp"), ec))
-                names.push_back(it->path().filename().string());
-        std::sort(names.begin(), names.end());
         std::string known;
-        for (const auto& n : names) known += (known.empty() ? "" : ", ") + n;
-        return Error("dsp.unknown", "no script '" + name + "' in " + a.scriptDir().string(), path,
+        for (const auto& n : scriptNames(a)) known += (known.empty() ? "" : ", ") + n;
+        return Error("dsp.unknown", "no script '" + name + "' in " + a.scriptDir.string(), path,
                      known.empty() ? "write one with dsp.write" : "the library has: " + known);
     }
     return readTextFile(file, kMaxScriptBytes);
@@ -215,26 +213,20 @@ Result<std::string> readScript(const Host& a, const std::string& name, const std
 // The library's other scripts whose plugin has `id`, by name. The player
 // offers one plugin per ID (the first it finds), so a name among them may
 // not be the code that plays.
-template <class Host>
 std::vector<std::string> scriptsWithId(const Host& a, const std::string& id,
                                        const std::string& except) {
     std::vector<std::string> out;
-    std::error_code ec;
-    for (fs::directory_iterator it(a.scriptDir(), ec), end; !ec && it != end; it.increment(ec)) {
-        const std::string name = it->path().filename().string();
-        const fs::path file = it->path() / (name + ".cpp");
-        if (name == except || !fs::is_regular_file(file, ec)) continue;
-        auto text = readTextFile(file, kMaxScriptBytes);
+    for (const auto& name : scriptNames(a)) {
+        if (name == except) continue;
+        auto text = readTextFile(scriptPath(a, name), kMaxScriptBytes);
         if (!text) continue;
         const scriptc::Result r = scriptc::compile(*text);
         if (r.program && r.program->info().id == id) out.push_back(name);
     }
-    std::sort(out.begin(), out.end());
     return out;
 }
 
 // An error when another script in the library has the plugin ID `id`.
-template <class Host>
 Status uniqueId(const Host& a, const std::string& id, const std::string& name,
                 const std::string& path) {
     const std::vector<std::string> others = scriptsWithId(a, id, name);
@@ -247,97 +239,35 @@ Status uniqueId(const Host& a, const std::string& id, const std::string& name,
                  path, "give Info.id a value no other script in the library has");
 }
 
-// The line, from 1, that holds byte `at` of `text`.
-inline std::int64_t lineAt(const std::string& text, std::size_t at) {
-    return 1 + std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(at), '\n');
+Result<host::PluginInfo> scriptPlugin(const Host& s, const std::string& id, const char* hint) {
+    if (auto info = s.findPlugin(id)) return info;
+    (void)s.rescan();  // A script may have been written since the last scan.
+    if (auto info = s.findPlugin(id)) return info;
+    return Error("dsp.not_listed", "no plugin has the id " + id, "/script", hint);
 }
 
-// A few characters of `text` from `at`, line breaks and tabs shown.
-inline std::string excerpt(const std::string& text, std::size_t at) {
-    std::string out;
-    for (std::size_t i = at; i < text.size() && i < at + 24; ++i)
-        out += text[i] == '\n'   ? "\\n"
-               : text[i] == '\r' ? "\\r"
-               : text[i] == '\t' ? "\\t"
-                                 : std::string(1, text[i]);
-    return out;
-}
-
-// `text` after `edits`, each replacing the one place its old text is in the
-// script as the edits before it left it; an error at the first edit whose old
-// text is nowhere, or in more than one place.
-// The edits in turn, each old text found exactly once; errors carry `code`
-// and name `getter`, the command that shows the text as it stands.
-inline Result<std::string> applyEdits(std::string text, const std::vector<Replacement>& edits,
-                                      const std::string& code = "dsp.edit",
-                                      const std::string& getter = "dsp.get") {
-    // Plain line ends as Windows ones, where the script has those.
-    auto crlf = [](const std::string& from) {
-        std::string out;
-        for (std::size_t i = 0; i < from.size(); ++i) {
-            if (from[i] == '\n' && (i == 0 || from[i - 1] != '\r')) out += '\r';
-            out += from[i];
-        }
-        return out;
-    };
-    for (std::size_t k = 0; k < edits.size(); ++k) {
-        std::string old = edits[k].before, replacement = edits[k].after;
-        // A script saved with Windows line ends, edited with text copied
-        // without them (as a caller usually has it).
-        if (text.find(old) == std::string::npos && old.find('\n') != std::string::npos &&
-            old.find('\r') == std::string::npos && text.find("\r\n") != std::string::npos) {
-            old = crlf(old);
-            replacement = crlf(replacement);
-        }
-        const std::string path = "/edits/" + std::to_string(k) + "/old";
-        const std::string which = "edit " + std::to_string(k) + "'s old text";
-        const std::size_t at = text.find(old);
-        if (at == std::string::npos) {
-            // The longest start of it that the script has, to say where it
-            // parts, when that start is in one place.
-            std::size_t lo = 0, hi = old.size();
-            while (lo < hi) {
-                const std::size_t mid = (lo + hi + 1) / 2;
-                if (text.find(old.data(), 0, mid) != std::string::npos)
-                    lo = mid;
-                else
-                    hi = mid - 1;
-            }
-            std::string message = which + " is not in the script";
-            const std::size_t from = lo > 0 ? text.find(old.data(), 0, lo) : std::string::npos;
-            if (from != std::string::npos &&
-                text.find(old.data(), from + 1, lo) == std::string::npos) {
-                message += ": its first " + std::to_string(lo) + " characters are, at line " +
-                           std::to_string(lineAt(text, from)) + ", where the script goes on \"" +
-                           excerpt(text, from + lo) + "\" and old with \"" + excerpt(old, lo) +
-                           "\"";
-            }
-            return Error(code, message, path,
-                         getter +
-                             " gives the script as it stands; copy old from it exactly, "
-                             "spaces and line breaks included");
-        }
-        if (text.find(old, at + 1) != std::string::npos) {
-            std::string lines;
-            std::size_t count = 0;
-            for (std::size_t p = at; p != std::string::npos; p = text.find(old, p + 1))
-                if (++count <= 5)
-                    lines += (lines.empty() ? "" : ", ") + std::to_string(lineAt(text, p));
-            return Error(code,
-                         which + " is in the script " + std::to_string(count) +
-                             " times (at lines " + lines + (count > 5 ? ", ..." : "") + ")",
-                         path, "give old more of the text around the place, so it is in one place");
-        }
-        text.replace(at, old.size(), replacement);
+Result<host::PluginInfo> resolvePlugin(const Host& s, const std::optional<std::string>& plugin,
+                                       const std::optional<std::string>& script, const char* hint) {
+    if (plugin) {
+        auto info = s.findPlugin(*plugin);
+        if (!info) return std::move(info).error().at("/plugin");
+        return info;
     }
-    return text;
+    auto text = readScript(s, *script, "/script");
+    if (!text) return std::move(text).error();
+    auto compiled = compile(*text);
+    if (!compiled.plugin)
+        return Error("dsp.compile", "the script does not compile", "/script",
+                     "dsp.check {name: \"" + *script + "\"} gives its diagnostics");
+    const auto& id = compiled.plugin->id;
+    SUPPLE_TRY(uniqueId(s, id, *script, "/script"));
+    return scriptPlugin(s, id, hint);
 }
 
 // Saves `source` as the library's script `name` and compiles it: what
 // dsp.write and dsp.edit return. `path` is the argument the source came from.
-template <class Host>
-Result<WriteResult> saveScript(Host& owner, const std::string& name, const std::string& source,
-                               const std::string& path) {
+Result<WriteResult> saveScript(const Host& owner, const std::string& name,
+                               const std::string& source, const std::string& path) {
     if (source.size() > kMaxScriptBytes)
         return Error("dsp.size",
                      "the script is " + std::to_string(source.size()) + " bytes, more than 1 MiB",
@@ -354,7 +284,7 @@ Result<WriteResult> saveScript(Host& owner, const std::string& name, const std::
                     false};
     if (out.plugin) {
         // The player lists the library afresh at each scan.
-        auto found = owner.plugins(true);
+        auto found = owner.rescan();
         if (found)
             out.listed = std::any_of(found->begin(), found->end(),
                                      [&](const auto& p) { return p.id == out.plugin->id; });
@@ -421,28 +351,13 @@ inline schema::Schema<WriteResult> writeResultSchema() {
         .build();
 }
 
-inline const char* const kGain = R"(#include <supple/script.h>
-
-struct Gain : Effect {
-    static constexpr Info info = {.name = "Gain", .id = "com.example.gain"};
-    Param gain = decibels("Gain", -24, 24, 0).smoothed(20).help("The level change.");
-
-    void process(Block& io) {
-        for (int c = 0; c < io.channels; ++c)
-            for (int i = 0; i < io.frames; ++i) io[c][i] *= dbToGain(gain.at(i));
-    }
-};
-)";
-
 }  // namespace detail
 
-template <class Host>
-void registerDspCommands(cmd::Registry& registry, cmd::Exposure exposure = cmd::Exposure::McpTool) {
+void registerScripts(cmd::Registry& registry, Access app, cmd::Exposure exposure) {
     using namespace detail;
     using cmd::Command;
     using cmd::Context;
     using cmd::Kind;
-    const auto app = [](Context& ctx) -> Host& { return ctx.service<Host>(); };
     const auto gainArgs = [] {
         json::Value a = json::Value::object();
         a["name"] = "gain";
@@ -522,7 +437,7 @@ void registerDspCommands(cmd::Registry& registry, cmd::Exposure exposure = cmd::
                              "plugin":"<any>","listed":"<any>"})"),
                        "dsp_script"}};
         c.run = [app](const EditArgs& a, Context& ctx) -> Result<WriteResult> {
-            Host& owner = app(ctx);
+            const auto owner = app(ctx);
             auto text = readScript(owner, a.name, "/name");
             if (!text) return std::move(text).error();
             auto edited = applyEdits(std::move(*text), a.edits);
@@ -587,9 +502,10 @@ void registerDspCommands(cmd::Registry& registry, cmd::Exposure exposure = cmd::
         c.examples = {{"Read a script", j(R"({"name":"gain"})"),
                        j(R"({"name":"gain","path":"<any>","source":"<any>"})"), "dsp_script"}};
         c.run = [app](const NameArgs& a, Context& ctx) -> Result<GetResult> {
-            auto text = readScript(app(ctx), a.name, "/name");
+            const auto owner = app(ctx);
+            auto text = readScript(owner, a.name, "/name");
             if (!text) return std::move(text).error();
-            return GetResult{a.name, scriptPath(app(ctx), a.name).string(), std::move(*text)};
+            return GetResult{a.name, scriptPath(owner, a.name).string(), std::move(*text)};
         };
         registry.add(std::move(c));
     }
@@ -616,19 +532,11 @@ void registerDspCommands(cmd::Registry& registry, cmd::Exposure exposure = cmd::
         c.examples = {
             {"An empty library", j("{}"), j(R"({"library":"<any>","scripts":[]})"), "empty"}};
         c.run = [app](const ListArgs&, Context& ctx) -> Result<ListResult> {
-            const Host& owner = app(ctx);
-            ListResult out{owner.scriptDir().string(), {}};
-            std::error_code ec;
-            std::vector<fs::path> files;
-            for (fs::directory_iterator it(owner.scriptDir(), ec), end; !ec && it != end;
-                 it.increment(ec)) {
-                const fs::path file = it->path() / (it->path().filename().string() + ".cpp");
-                if (fs::is_regular_file(file, ec)) files.push_back(file);
-            }
-            std::sort(files.begin(), files.end());
-            for (const fs::path& file : files) {
-                ListEntry e{
-                    file.parent_path().filename().string(), file.string(), false, 0, {}, {}};
+            const auto owner = app(ctx);
+            ListResult out{owner.scriptDir.string(), {}};
+            for (const auto& name : scriptNames(owner)) {
+                const auto file = scriptPath(owner, name);
+                ListEntry e{name, file.string(), false, 0, {}, {}};
                 if (auto text = readTextFile(file, kMaxScriptBytes)) {
                     const Compiled compiled = compile(*text);
                     e.ok = compiled.ok;

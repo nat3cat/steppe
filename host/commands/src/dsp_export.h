@@ -12,9 +12,6 @@
 //     template's framework and the suite from the export kit staged beside
 //     the stock plugins (plugins/suite/CMakeLists.txt), the script verbatim,
 //     and the product's files made from the kit's (plugins/suite/export).
-//
-// Host is the Context's service and has scriptDir(), findPlugin(id) and
-// plugins(rescan).
 #pragma once
 
 #include <algorithm>
@@ -291,8 +288,7 @@ inline Status writeSource(const fs::path& kit, const fs::path& dest, const std::
 
 }  // namespace exporting
 
-template <class Host>
-void registerDspExport(cmd::Registry& registry, cmd::Exposure exposure = cmd::Exposure::McpTool) {
+void registerDspExport(cmd::Registry& registry, Access app, cmd::Exposure exposure) {
     using namespace exporting;
     using cmd::Command;
     using cmd::Context;
@@ -382,8 +378,8 @@ void registerDspExport(cmd::Registry& registry, cmd::Exposure exposure = cmd::Ex
                                      "format":"source"})"),
                        "dsp_script"}};
     }
-    c.run = [](const ExportArgs& a, Context& ctx) -> Result<ExportResult> {
-        Host& s = ctx.service<Host>();
+    c.run = [app](const ExportArgs& a, Context& ctx) -> Result<ExportResult> {
+        const auto s = app(ctx);
         if (a.folder && !binary_export::path(*a.folder).is_absolute())
             return Error("dsp.path", "'" + *a.folder + "' is not an absolute folder", "/folder",
                          "give the whole path, such as /home/<you>/.clap");
@@ -413,9 +409,9 @@ void registerDspExport(cmd::Registry& registry, cmd::Exposure exposure = cmd::Ex
                              "may not hold quotes, backslashes, $, ; or @");
             auto kit = exportKit();
             if (!kit) return std::move(kit).error();
-            const fs::path dest =
-                a.folder ? fs::path(*a.folder)
-                         : s.scriptDir() / a.script / "export" / (a.script + "-source");
+            const fs::path dest = a.folder
+                                      ? fs::path(*a.folder)
+                                      : s.scriptDir / a.script / "export" / (a.script + "-source");
             std::error_code ec;
             if (fs::exists(dest, ec) && !fs::is_empty(dest, ec))
                 return Error("dsp.path", dest.string() + " is not empty", "/folder",
@@ -426,14 +422,8 @@ void registerDspExport(cmd::Registry& registry, cmd::Exposure exposure = cmd::Ex
         }
 
         const std::string& id = program.info().id;
-        auto info = s.findPlugin(id);
-        if (!info) {
-            (void)s.plugins(true);  // a script written since the last scan
-            info = s.findPlugin(id);
-        }
-        if (!info)
-            return Error("dsp.not_listed", "no plugin has the id " + id, "/script",
-                         "the script player must be on the plugin path");
+        auto info = detail::scriptPlugin(s, id, "the script player must be on the plugin path");
+        if (!info) return std::move(info).error();
         if (info->format != "clap" || info->path.extension() != ".clap")
             return Error("dsp.player",
                          id + " is played by " + binary_export::text(info->path) + ", not a .clap",
@@ -470,7 +460,7 @@ void registerDspExport(cmd::Registry& registry, cmd::Exposure exposure = cmd::Ex
         payload["name"] = a.script;
         payload["source"] = *text;
         const fs::path folder =
-            a.folder ? binary_export::path(*a.folder) : s.scriptDir() / a.script / "export";
+            a.folder ? binary_export::path(*a.folder) : s.scriptDir / a.script / "export";
         const fs::path file =
             folder / binary_export::path(fileName(program.info().name, a.script) + ".clap");
         std::int64_t byteCount = 0;

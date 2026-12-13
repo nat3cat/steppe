@@ -21,6 +21,7 @@
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
+#include "supple/commands/dsp.h"
 #include "supple/engine/app.h"
 #include "supple/engine/racks.h"
 #include "supple/midi/midi.h"
@@ -53,7 +54,6 @@ void registerCompCommands(cmd::Registry& registry);
 void registerSyncCommands(cmd::Registry& registry);
 void registerLearnCommands(cmd::Registry& registry);
 void registerControlLearnCommands(cmd::Registry& registry);
-void registerDspCommands(cmd::Registry& registry);
 void registerRackCommands(cmd::Registry& registry);
 void registerRackClipCommands(cmd::Registry& registry);
 void registerRackLevelCommands(cmd::Registry& registry);
@@ -172,7 +172,14 @@ void registerEngineCommands(cmd::Registry& registry) {
     registerSyncCommands(registry);
     registerLearnCommands(registry);
     registerControlLearnCommands(registry);
-    registerDspCommands(registry);
+    dsp_commands::registerCommands(
+        registry,
+        [](cmd::Context& ctx) {
+            auto& engine = ctx.service<EngineApp>();
+            return dsp_commands::Host(engine, {.sampleRate = engine.head().project->sampleRate},
+                                      engine.rendersDir());
+        },
+        "com.suppleaudio.test.gain", cmd::Exposure::McpExec);
     registerRackCommands(registry);
     registerRackClipCommands(registry);
     registerRackLevelCommands(registry);

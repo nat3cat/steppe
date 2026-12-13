@@ -3,9 +3,9 @@
 // Sandbox analysis commands (sandbox.md §4): analyze, compare, masking,
 // profile.evaluate — over renders (rd_<n>) or audio files.
 #include "analysis_commands.h"
-#include "../../analysis-commands/analysis_shared.h"
 #include "optimize_loss.h"
 #include "source_ref.h"
+#include "supple/commands/analysis.h"
 
 #include "supple/analysis/analysis.h"
 #include "supple/audio/audio_file.h"

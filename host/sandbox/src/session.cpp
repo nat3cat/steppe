@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/sandbox/session.h"
 
-#include "../../dsp-commands/script_library.h"
 #include "schema_params.h"
+#include "supple/commands/script_library.h"
 
 #include <algorithm>
 #include <cctype>

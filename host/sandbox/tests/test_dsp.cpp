@@ -17,8 +17,8 @@
 #include <sstream>
 #include <string>
 
-#include "../../dsp-commands/artifact_name.h"
-#include "../../dsp-commands/dsp_export_platform.h"
+#include "../../commands/src/artifact_name.h"
+#include "../../commands/src/dsp_export_platform.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/sandbox/commands.h"

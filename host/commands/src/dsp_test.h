@@ -5,10 +5,6 @@
 // into an instrument (a script's, through the script player, or any other),
 // each measured, with what looks wrong said in words. It renders with the sandbox's offline
 // renderer (supple/sandbox/render.h), the same in both.
-//
-// Host is the Context's service and has findPlugin(id), plugins(rescan) and
-// scriptDir(); TestTraits<Host> gives the render settings, the host identity
-// and the folder for saved outputs.
 #pragma once
 
 #include <algorithm>
@@ -34,9 +30,6 @@
 #include "supple/sandbox/render.h"
 
 namespace supple::dsp_commands {
-
-template <class Host>
-struct TestTraits;  // static settings(h), identity(h), outputDir(h)
 
 namespace test {
 namespace fs = std::filesystem;
@@ -592,9 +585,8 @@ inline std::string fixed(double v, int digits = 1) {
 
 }  // namespace test
 
-template <class Host>
-void registerDspTest(cmd::Registry& registry, const std::string& exampleEffect,
-                     cmd::Exposure exposure = cmd::Exposure::McpTool) {
+void registerDspTest(cmd::Registry& registry, Access app, const std::string& exampleEffect,
+                     cmd::Exposure exposure) {
     using namespace test;
     using cmd::Command;
     using cmd::Context;
@@ -854,36 +846,16 @@ void registerDspTest(cmd::Registry& registry, const std::string& exampleEffect,
                                        {"key":67,"velocity":0.6,"start_s":0.303,"length_s":0.4}]})"),
                               expected, "empty"});
     }
-    c.run = [](const TestArgs& a, Context& ctx) -> Result<TestResult> {
-        Host& s = ctx.service<Host>();
-        using Traits = TestTraits<Host>;
+    c.run = [app](const TestArgs& a, Context& ctx) -> Result<TestResult> {
+        const auto s = app(ctx);
         if (a.plugin.has_value() == a.script.has_value())
             return Error("dsp.args", "give exactly one of plugin and script", "",
                          "plugin is an id from plugin.list; script is a name from dsp.list");
-        std::string id;
-        if (a.plugin) {
-            id = *a.plugin;
-        } else {
-            auto text = detail::readScript(s, *a.script, "/script");
-            if (!text) return std::move(text).error();
-            auto compiled = detail::compile(*text);
-            if (!compiled.plugin)
-                return Error("dsp.compile", "the script does not compile", "/script",
-                             "dsp.check {name: \"" + *a.script + "\"} gives its diagnostics");
-            id = compiled.plugin->id;
-            SUPPLE_TRY(detail::uniqueId(s, id, *a.script, "/script"));
-        }
-        auto info = s.findPlugin(id);
-        if (!info && a.script) {
-            (void)s.plugins(true);  // a script written since the last scan
-            info = s.findPlugin(id);
-            if (!info)
-                return Error("dsp.not_listed", "no plugin has the id " + id, "/script",
-                             "the script player must be on the sandbox's plugin path "
-                             "(--plugin-path)");
-        }
-        if (!info) return std::move(info).error().at("/plugin");
-        auto created = host::Instance::create(*info, Traits::identity(s));
+        auto info = detail::resolvePlugin(
+            s, a.plugin, a.script,
+            "the script player must be on the sandbox's plugin path (--plugin-path)");
+        if (!info) return std::move(info).error();
+        auto created = host::Instance::create(*info, s.identity);
         if (!created) return std::move(created).error();
         host::Instance& instance = **created;
         const bool instrument = instance.audioInputChannels() == 0;
@@ -954,7 +926,7 @@ void registerDspTest(cmd::Registry& registry, const std::string& exampleEffect,
         if (playsFile && !a.audioFile)
             return Error("dsp.file", "the file signal plays audio_file, which is not given",
                          "/audio_file", "give audio_file a WAV, FLAC or MP3 to play");
-        sandbox::RenderSettings settings = Traits::settings(s);
+        sandbox::RenderSettings settings = s.settings;
         if (a.sampleRate) settings.sampleRate = *a.sampleRate;
         std::optional<audio::AudioData> file;
         if (playsFile) {
@@ -1019,7 +991,7 @@ void registerDspTest(cmd::Registry& registry, const std::string& exampleEffect,
         auto renderPass = [&](const sandbox::RenderRequest& request,
                               std::optional<json::Value>* trace =
                                   nullptr) -> Result<sandbox::RenderResult> {
-            auto fresh = host::Instance::create(*info, Traits::identity(s));
+            auto fresh = host::Instance::create(*info, s.identity);
             if (!fresh) return std::move(fresh).error();
             if (a.patch) {
                 auto applied =
@@ -1175,8 +1147,8 @@ void registerDspTest(cmd::Registry& registry, const std::string& exampleEffect,
                 m.sidechain = metric;
             }
             if (a.save) {
-                const fs::path saved = Traits::outputDir(s) / ("dsp-test-" + artifactId(info->id) +
-                                                               "-" + m.signal + ".wav");
+                const fs::path saved =
+                    s.outputDir / ("dsp-test-" + artifactId(info->id) + "-" + m.signal + ".wav");
                 SUPPLE_TRY(audio::writeWav(saved, r->audio));
                 m.path = saved.string();
             }

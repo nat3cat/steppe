@@ -4,7 +4,7 @@
 
 #include <algorithm>
 
-#include "../../analysis-commands/analysis_shared.h"
+#include "supple/commands/analysis.h"
 #include "supple/engine/app.h"
 
 namespace supple::engine {

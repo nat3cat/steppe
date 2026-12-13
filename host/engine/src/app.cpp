@@ -6,7 +6,6 @@
 #include <functional>
 #include <mutex>
 #include <string_view>
-#include "../../dsp-commands/script_library.h"
 #include "app_internal.h"
 #include "audition_loader.h"
 #include "clip_launcher.h"
@@ -16,6 +15,7 @@
 #include "session_lock.h"
 #include "source_preparation.h"
 #include "supple/base/files.h"
+#include "supple/commands/script_library.h"
 #include "supple/model/freeze.h"
 
 namespace supple::engine {

@@ -3,4 +3,5 @@
 add_subdirectory(diagnostics)
 add_subdirectory(clap-host)
 add_subdirectory(sandbox)
+add_subdirectory(commands)
 add_subdirectory(engine)

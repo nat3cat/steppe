@@ -6,9 +6,9 @@
 // and modules playing it are rebuilt with the new code.
 #include <algorithm>
 
-#include "../../dsp-commands/dsp_shared.h"
 #include "module_library.h"
 #include "supple/base/files.h"
+#include "supple/commands/dsp.h"
 #include "supple/engine/app.h"
 
 namespace supple::engine {
@@ -23,7 +23,7 @@ namespace fs = std::filesystem;
 using cmd::Command;
 using cmd::Context;
 using cmd::Kind;
-using dsp_commands::detail::Replacement;
+using dsp_commands::Replacement;
 
 json::Value j(std::string_view text) { return json::parse(text).value(); }
 EngineApp& app(Context& ctx) { return ctx.service<EngineApp>(); }
@@ -276,8 +276,8 @@ void registerModuleCommands(cmd::Registry& registry) {
             }
             auto text = project ? Result<std::string>(*project) : readModule(e, name, "/name");
             if (!text) return std::move(text).error();
-            auto edited = dsp_commands::detail::applyEdits(std::move(*text), a.edits, "module.edit",
-                                                           "module.get");
+            auto edited =
+                dsp_commands::applyEdits(std::move(*text), a.edits, "module.edit", "module.get");
             if (!edited) return std::move(edited).error();
             return save(e, name, *edited, "/edits");
         };
