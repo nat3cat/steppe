@@ -54,6 +54,11 @@ framework, script runtime, GUI, CLAP and default-layer objects from
 `plugins/template/` and `plugins/suite/` compile once, and each plugin links
 into its own CLAP module under `build/<preset>/plugins/clap/` (plus an optional
 VST3 module when `SUPPLE_PLUGIN_VST3=ON` and `SUPPLE_PACKAGE_ONLY` is off).
+`product-core` also compiles `plugins/suite/glue/src/script_files.cpp` so
+scripted stock samplers and convolution plugins share off-thread exact-phase
+sample resampling (`supple::script::detail::resampleFile`, matching
+`dsp::resample` sample for sample with framework fallback and no audio-thread
+changes, verified by `plugins/coppice/test/resample.cpp`).
 
 Each plugin folder `plugins/<name>/` contains `script/<name>.cpp` along with
 optional `test/*.cpp` or `tests/*.cpp` (processor unit tests), `samples/*.flac`
@@ -112,7 +117,12 @@ Scripted stock plugins draw their editors through `editor()`, `draw()` and
 `pointer()` on the shared framework canvas, using the warm stock palette
 (`docs/specs/stock-effects.md` §0) or a bespoke instrument panel. Every edit is
 a gesture-bracketed parameter change, and `dsp.preview` renders editors
-offscreen with scripted pointer actions.
+offscreen with scripted pointer actions. Stock editors share the `Canvas`
+style/path shortcuts and themed components (`shadedPanel`, `shadedWell`,
+`heading`, `aside`, `label`, `buttonFace`, `stereoMeter`) from
+`plugins/suite/runtime/include/supple/script.h` (bound directly in
+`plugins/suite/compiler/src/builtins.cpp`) and use `const Param&` selector
+methods for uniform parameter lookup across drawing and pointer editing.
 
 ### 1.6 `describe()`
 

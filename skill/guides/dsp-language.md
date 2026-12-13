@@ -430,6 +430,23 @@ Files are members of the plugin struct only, one per member (no arrays),
 and never assigned: read them, or keep what you need in members of your
 own.
 
+**Loading and resampling.** `ScriptProcessor::loadFile` decodes audio on the
+framework's loading thread (up to 20 seconds for `Convolver` impulse responses
+and 600 seconds for `AudioFile` samples), rejects empty files with zero frames
+or zero channels, resamples rate mismatches with
+`supple::script::detail::resampleFile`
+(`plugins/suite/glue/src/script_files.cpp`), builds the `peak()` and `rms()`
+block pyramids, and prepares `dsp::Convolution` for impulse responses. The
+audio thread receives the finished `FileContents` at block start with no
+audio-thread changes. `resampleFile` matches the framework's 100 dB
+Kaiser-windowed sinc resampler (`dsp::resample`) sample for sample. It shares
+one static 8,192-step Kaiser window table across loads and allocates a
+conversion-local phase table sized by `period = rate / gcd(in.sampleRate, rate)`.
+Each slot records its exact `double` phase and recomputes taps whenever
+floating-point division yields a different phase value. Non-integral rates,
+rates outside `8000..768000` Hz, short outputs with `frames <= period`, and
+tables exceeding 4 MiB fall back to `dsp::resample`.
+
 **Factory files.** A native plugin built from a script can embed audio assets
 inside its binary. Stock plugins embed any `samples/*.flac` files in their
 plugin folder automatically through `plugins/stock/CMakeLists.txt`. Standalone
@@ -530,7 +547,16 @@ row under a 22-unit header, scrolling when they do not fit). `e.size(w, h)`: 480
 | `save()` `restore()` `translate` `rotate` `scale` `clip(x, y, w, h)` | Transforms and a rectangular clip |
 | `font(size)` `boldFont(size)` `monoFont(size)` `serifFont(size)` `serifItalicFont(size)` `textAlign(TextAlign::Center)` `textBaseline(TextBaseline::Middle)` `fillText(text, x, y)` `measureText(text)` | Text: Inter, `monoFont` (Plex Mono) for numbers, `serifFont` (Fraunces SemiBold) for a name or heading, `serifItalicFont` for an aside |
 | `panel(x, y, w, h, "Title")` `well` `meter(levelDb, ...)` `frequencyGrid(x, y, w, h, lowHz, highHz)` `levelGrid(x, y, w, h, lowDb, highDb, stepDb)` | The editor's furniture, in its look |
+| `setStroke(colour, width)` `align(horizontal, vertical)` `strokeLine(x1, y1, x2, y2)` `fillRoundRect(x, y, w, h, r)` `strokeRoundRect(x, y, w, h, r)` `fillCircle(x, y, r)` `strokeCircle(x, y, r)` `fillEllipse(x, y, rx, ry)` `strokeArc(x, y, r, start, end)` | Style and path shortcuts. Each path helper calls `beginPath()`, builds and paints the shape, and leaves that path active for a follow-up `fill()` or `stroke()`. Style state persists across calls |
+| `shadedPanel(x, y, w, h, bottom)` `shadedWell(x, y, w, h, top, bottom)` `heading(text, x, y, size)` `aside(text, x, y, edge, size)` `label(text, x, y, edge)` `buttonFace(x, y, w, h, r, bg, outline, ink, size)` `stereoMeter(x, y, w, leftDb, rightDb, bg, low, high)` | Themed editor components in the `Theme` palette. `shadedPanel` draws a vertical gradient from `Theme::surface` to `bottom` with radius 10, a 1 px `Theme::line` border, and a 0.5-alpha `Theme::lineLit` top highlight. `shadedWell` draws a vertical gradient from `top` to `bottom` with radius 6 and a 1 px `Theme::line` border. `heading`, `aside`, and `label` draw middle-aligned `Theme::text` serif, `Theme::textFaint` italic serif, and `Theme::textFaint` bold 8.5 text. `buttonFace` fills a rounded button, adds an optional 1 px `Theme::line` outline, and leaves `ink`, `boldFont(size)`, and center/middle alignment ready for a following `fillText`. `stereoMeter` draws two 4-unit horizontal dBFS bars from -60 to 0 dBFS spaced 6 units apart, switching the top colour to `Theme::alert` above -0.1 dB |
 | `width()` `height()` | The editor's size |
+
+The shared `Canvas` helpers are declared in
+`plugins/suite/runtime/include/supple/script.h`, implemented in
+`plugins/suite/runtime/src/runtime.cpp`, restricted to UI hooks (`draw()`),
+and bound directly to `Canvas` member pointers in
+`plugins/suite/compiler/src/builtins.cpp`, so native builds and `Script Player`
+run the same implementations.
 
 Text is a string literal, `format("%.1f dB", x)` (printf's number
 conversions, up to four values), or a parameter's `p.text()` (its value as
@@ -617,6 +643,20 @@ mouse.
   A function's local storage, including temporaries, is limited to 64 KiB,
   and the functions along any chain of calls to 256 KiB together; keep
   larger arrays and structs as plugin members.
+- Parameter selector methods may return `const Param&` to select one of the
+  plugin's own parameters as an lvalue (`const auto& p = pick(i);`,
+  `pick(i).value()`, `pick(i).edit(...)` inside `pointer()`, or passing
+  `pick(i)` to a `const Param&` helper). Only a non-static member function of
+  the plugin struct itself (`Effect`, `Instrument`, or `Module`) may return a
+  reference, and only of type `const Param&`. Free functions, static methods,
+  plain-struct methods, mutable `Param&` returns, and reference returns of any
+  other type fail with `script.function.result_reference`. Every `return`
+  statement in a selector must name a direct non-static `Param` member of that
+  plugin struct, excluding function parameters, local references, indexed
+  elements, and other expressions (`script.function.result_reference`). The
+  selector body must also end with a top-level unconditional `return`
+  statement naming a `Param` member so every normal path returns a concrete
+  parameter (`script.return.missing_path`).
 - Expressions, blocks and types nest at most a few hundred deep (a chain
   such as `a + b + c` counts a level per link).
 - `if`/`else`, `switch`, `for`, range-based `for`, `while`, `do`, `break`,

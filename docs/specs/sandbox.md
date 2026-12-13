@@ -976,6 +976,50 @@ Script-player source reads require a regular file before opening the bounded
 (1 MiB) stream; directories are rejected even where ifstream reports an empty
 EOF.
 
+### Script compiler, editor helpers and sample loading
+
+Non-static member functions on a plugin struct (`Effect`, `Instrument`, or
+`Module`) may return `const Param&` lvalues, returning the selected member's
+address across native C++, JIT, and interpreter execution
+(`plugins/suite/compiler/src/sema.cpp`, `codegen.cpp`). Free functions, static
+methods, plain-struct methods, mutable `Param&` returns, and reference returns
+of any other type fail with `script.function.result_reference`. Every `return`
+statement in a selector must name a direct non-static `Param` member of that
+plugin struct, rejecting parameters, local references, indexed elements, and
+other expressions with `script.function.result_reference`. The body must end
+with a top-level unconditional `return` statement naming a `Param` member so no
+normal path can return a null pointer (`script.return.missing_path`).
+
+`Canvas` (`plugins/suite/runtime/include/supple/script.h`,
+`plugins/suite/runtime/src/runtime.cpp`) exposes UI-only style and path
+shortcuts (`setStroke`, `align`, `strokeLine`, `fillRoundRect`,
+`strokeRoundRect`, `fillCircle`, `strokeCircle`, `fillEllipse`, `strokeArc`)
+and themed editor components (`shadedPanel`, `shadedWell`, `heading`, `aside`,
+`label`, `buttonFace`, `stereoMeter`). Each path shortcut calls `beginPath()`
+and leaves the constructed path active for another fill or stroke with styles
+persisting across calls. The script compiler binds `Canvas` and other built-in
+methods directly to member pointers through thunks marshaling enums and
+booleans as `int` (`plugins/suite/compiler/src/builtins.cpp`), keeping `Script
+Player` and native exports on identical implementations.
+
+`ScriptProcessor::loadFile`
+(`plugins/suite/glue/include/supple/suite/script_processor.h`) runs on the
+framework's loading thread, decoding up to 20 seconds for `Convolver` impulse
+responses and 600 seconds for `AudioFile` samples, rejecting zero-frame or
+zero-channel audio, resampling rate mismatches through
+`supple::script::detail::resampleFile`
+(`plugins/suite/glue/src/script_files.cpp`), computing `peak()` and `rms()`
+block pyramids, and preparing `dsp::Convolution` for impulse responses. The
+audio thread receives the finished `FileContents` at block start with no
+audio-thread changes. `resampleFile` matches `dsp::resample` sample for sample
+using one shared static 8,192-step Kaiser window table (100 dB beta) and a
+conversion-local tap table indexed by `n % period` where
+`period = rate / gcd(in.sampleRate, rate)`. Each slot stores its exact `double`
+phase and recomputes taps whenever floating-point division produces a different
+phase value. Non-integral rates, rates outside `8000..768000` Hz, short outputs
+with `frames <= period`, and phase tables above 4 MiB fall back to
+`dsp::resample`.
+
 The real-synth MCP demo runs its raw structured-result assertions through stdio
 and proxy on native systems. Its exact numeric documentation transcript remains
 a Linux drift check: DSP is deterministic per platform, not bit-identical
