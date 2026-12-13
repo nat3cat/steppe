@@ -30,12 +30,18 @@ function(supple_precompile target)
   endforeach()
 endfunction()
 
-# Keep long DSP loops usable in ordinary Debug sessions. Symbols and
-# assertions stay enabled. Sanitizers use the same flags as the caller.
-function(supple_dsp_kernels)
-  if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT SUPPLE_SANITIZE)
+# Give the sample loops and checksums a little optimization in Debug.
+# Keep symbols, assertions and strict floating point. Leave sanitizer
+# flags alone, and keep unity builds together with a target-level option.
+set(_supple_kernel_flags "")
+if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT SUPPLE_SANITIZE)
+  set(_supple_kernel_flags "-O2")
+endif()
+
+function(supple_hot_sources)
+  if(_supple_kernel_flags)
     set_source_files_properties(${ARGN} PROPERTIES SKIP_PRECOMPILE_HEADERS ON
-      COMPILE_OPTIONS "$<IF:$<BOOL:${MSVC}>,/clang:-O2,-O2>")
+      COMPILE_OPTIONS "$<$<BOOL:${MSVC}>:/clang:>${_supple_kernel_flags}")
   endif()
 endfunction()
 

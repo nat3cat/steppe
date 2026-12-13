@@ -16,7 +16,7 @@ supple_add_library(engine
   PRIVATE_DEPS supple::diagnostics supple::image-identity supple::rack-stock supple::product-info supple::script-compiler supple::host-commands supple::audio-codecs ${CMAKE_DL_LIBS})
 
 supple_precompile(engine supple/engine/app.h)
-supple_dsp_kernels(src/playrate_dsp.cpp src/stretch.cpp)
+supple_hot_sources(src/playrate_dsp.cpp src/stretch.cpp src/plan_process.cpp)
 target_include_directories(engine SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/portaudio-19.7.0/include)
 if(APPLE)
   target_sources(engine PRIVATE src/midi_input_mac.mm)

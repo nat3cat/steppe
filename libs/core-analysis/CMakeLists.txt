@@ -3,11 +3,7 @@
 supple_add_library(core-analysis
   SOURCES src/loudness.cpp src/analysis.cpp src/compare.cpp
   DEPS supple::core-base supple::core-dsp supple::core-json)
-# Optimizer runs call this offline library hundreds of times in dev builds.
-# Keep sanitizer builds unoptimized for diagnostics.
-if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT SUPPLE_SANITIZE)
-  target_compile_options(core-analysis PRIVATE -O2)
-endif()
+supple_compile_options(core-analysis PRIVATE ${_supple_kernel_flags})
 # Single-threaded signal suites: ThreadSanitizer adds nothing but minutes.
 supple_add_tests(core-analysis SOURCES tests/test_loudness.cpp tests/test_analysis.cpp LABELS rt tsan-skip)
 if(SUPPLE_BUILD_TESTS)

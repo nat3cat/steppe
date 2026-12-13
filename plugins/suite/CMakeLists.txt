@@ -14,6 +14,7 @@ target_include_directories(script-runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/run
 target_include_directories(script-runtime SYSTEM PRIVATE ${SUPPLE_TEMPLATE_FRAMEWORK})
 set_target_properties(script-runtime PROPERTIES POSITION_INDEPENDENT_CODE ON)
 supple_target_defaults(script-runtime)
+supple_hot_sources(runtime/src/runtime.cpp)
 add_library(supple::script-runtime ALIAS script-runtime)
 
 # The compiler: front end and MIR code generation (supple/script_compiler.hpp).

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (c) 2026 Supple Audio
 supple_add_library(everyconsole SOURCES src/everyconsole.cpp DEPS supple::core-base)
+supple_hot_sources(src/everyconsole.cpp)
 
 if(SUPPLE_BUILD_TESTS)
   set(reference "${PROJECT_SOURCE_DIR}/third_party/airwindows-everyconsole")
