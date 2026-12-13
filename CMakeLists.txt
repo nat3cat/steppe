@@ -4,6 +4,11 @@ cmake_minimum_required(VERSION 3.25)
 
 include(cmake/Product.cmake)
 project(${PRODUCT_SLUG} VERSION ${PRODUCT_VERSION} LANGUAGES C CXX)
+if(APPLE)
+  # Enable Objective-C first. Otherwise Objective-C++ also claims .m,
+  # including the stock editors' C-based Metal renderer.
+  enable_language(OBJC OBJCXX)
+endif()
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
