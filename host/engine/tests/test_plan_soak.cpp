@@ -154,11 +154,7 @@ void replayRetirementCheckpoint() {
     engine.service();
     REQUIRE(EngineTestAccess::plans(engine) == 1);
 
-    model::EditTxn edit(original, original.version + 1);
-    edit.modify<model::Track>(kMaster, [](auto& track) { track.name = "Checkpoint"; });
-    auto changed = edit.commit();
-    REQUIRE(changed);
-    REQUIRE(engine.load(*changed));
+    REQUIRE(engine.load(engine_fixture::recompiled(original)));
     planReady(engine);
     // Renderer ready, callback still using the preceding plan. Collection
     // must retain it until that callback has released it.
@@ -883,11 +879,11 @@ struct Soak {
 // heads play in turn on a manual device, one every kStepCycles callbacks
 // from a fixed cycle, the renderer full at each load, so that every run
 // takes each plan at the same position of both executors. With `noOps`, two
-// swaps that change nothing follow each edit: a marker added two cycles
-// after it (inside its 10 ms ramps) and removed at cycle 13. The two runs
+// swaps that change nothing follow each edit: a fresh timeline two cycles
+// after it (inside its 10 ms ramps) and the original at cycle 13. The two runs
 // must be the same, sample for sample: whatever a swap fails to carry
 // (a ramp, a delay history, a voice, a rack's plug-in stage) is heard.
-constexpr std::int64_t kStepCycles = 24, kMarkerAt = 2, kUnmarkAt = 13;
+constexpr std::int64_t kStepCycles = 24, kRebuildAt = 2, kRestoreAt = 13;
 struct Played {
     std::vector<std::vector<float>> channels;
     std::uint64_t noOps = 0;  // swaps that changed nothing
@@ -950,13 +946,9 @@ Played playHeads(const std::vector<model::Session>& heads, bool ahead, bool noOp
     for (std::size_t i = 0; i < heads.size(); ++i) {
         const std::int64_t start = static_cast<std::int64_t>(i) * kStepCycles;
         if (i > 0) load(heads[i], false);
-        runTo(start + kMarkerAt);
-        if (noOps) {
-            model::EditTxn t(heads[i], heads[i].version + 1);
-            t.create(model::Marker{});
-            load(t.commit().value(), true);
-        }
-        runTo(start + kUnmarkAt);
+        runTo(start + kRebuildAt);
+        if (noOps) load(engine_fixture::recompiled(heads[i]), true);
+        runTo(start + kRestoreAt);
         if (noOps) load(heads[i], true);
         played.noOps += noOps ? 2 : 0;
         runTo(start + kStepCycles);

@@ -199,7 +199,7 @@ TEST_CASE("a plan swap mid-note with other pitch tables leaves no following note
         p.runArgs("context.write", contextText("1: key C minor ~:w\n2: ~:w\n3: ~:w"));
         const model::Session before = p.app->head();
         p.runArgs("context.write", contextText("1: key E minor ~:w\n2: ~:w\n3: ~:w"));
-        p.run("track.set", R"({"track": "tr_1", "name": "Moved"})");  // a compile, not a shortcut
+        p.run("track.set", R"({"track": "tr_1", "channels": 4})");  // a compile, not a shortcut
         const model::Session after = p.app->head();
         constexpr std::uint32_t block = 128;
         const std::int64_t frames = 10 * kBeat + 8192;
@@ -259,7 +259,15 @@ TEST_CASE(
             engine.service();
             const auto generation = engine.planGeneration();
             REQUIRE(engine.load(after, p.app->projectDir()));
-            CHECK((engine.planGeneration() > generation) == (std::string(follow) != "none"));
+            const bool follows = std::string(follow) != "none";
+            CHECK((engine.planGeneration() > generation) == follows);
+            // Return to the first key in the same transaction as a fader move.
+            // A mix change must not hide a change to the follow tables.
+            model::EditTxn both(before, after.version + 1);
+            REQUIRE(both.modify<model::Track>(model::kMaster, [](auto& t) { t.volumeDb = -1; }));
+            const auto previous = engine.planGeneration();
+            REQUIRE(engine.load(both.commit().value(), p.app->projectDir()));
+            CHECK((engine.planGeneration() > previous) == follows);
             engine.stop();
         }
         if (std::string(follow) == "none") continue;
@@ -576,7 +584,7 @@ TEST_CASE("launching a clip the follow budget holds back warns launch.follow_bud
 namespace {
 // The project's context before a swap: C minor, a chord a bar.
 constexpr const char* kCMinor = "1: key C minor {Cm}:w\n2: {Cm}:w\n3: {Cm}:w";
-// What makes the swap: a context edit, an edit elsewhere (a track renamed), or
+// What makes the swap: a context edit, an edit elsewhere (extra track channels), or
 // new pitch tables (the clip's own context, or the laid take's).
 enum class SwapBy { ContextEdit, TrackSet, TableChange };
 const char* nameOf(SwapBy by) {
@@ -590,7 +598,7 @@ void swapEdit(Project& p, SwapBy by, const std::optional<model::Id>& take = std:
             p.runArgs("context.write", contextText("1: key E minor {Em}:w\n2: {Em}:w\n3: {Em}:w"));
             break;
         case SwapBy::TrackSet:
-            p.run("track.set", R"({"track": "tr_1", "name": "Moved"})");
+            p.run("track.set", R"({"track": "tr_1", "channels": 4})");
             break;
         case SwapBy::TableChange: {
             json::Value set = j(R"({"context": "1: key G minor {Gm}:w"})");
@@ -914,7 +922,7 @@ TEST_CASE("a clip played by its take's own instrument holds its chord across a p
             p.runArgs("fx.add", fx);
             const model::Session before = p.app->head();
             swapEdit(p, SwapBy::ContextEdit);
-            p.run("track.set", R"({"track": "tr_1", "name": "Moved"})");  // a compile either way
+            p.run("track.set", R"({"track": "tr_1", "channels": 4})");  // a compile either way
             const model::Session after = p.app->head();
             constexpr std::uint32_t block = 128;
             const Live live =

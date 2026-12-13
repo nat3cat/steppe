@@ -12,12 +12,23 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
 #include "../../../tests/file_platform.h"
 
 namespace engine_fixture {
+
+// Give the plan a fresh tempo collection with exactly the same values.
+// This forces the structural path without changing any sample or timing.
+inline supple::model::Session recompiled(const supple::model::Session& session,
+                                         std::optional<std::uint64_t> version = {}) {
+    const auto& point = *session.tempo.begin();
+    supple::model::EditTxn edit(session, version.value_or(session.version + 1));
+    REQUIRE(edit.put(point.id, *point.value));
+    return edit.commit().value();
+}
 
 // A command registry with every engine command registered, as the app's own
 // dispatcher sees them (registerEngineCommands). Usable wherever a

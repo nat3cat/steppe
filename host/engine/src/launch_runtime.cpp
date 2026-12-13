@@ -2140,31 +2140,13 @@ bool sameEnvelopes(const model::Session& a, const model::Session& b, Pick pick) 
     return n == 0;
 }
 
-// Whether two sessions are the same apart from the master playrate (its
-// scalar, preserve pitch and envelopes). As rate_runtime.cpp's scalarOnly
-// does, this names every Session member, so one added is a build error here
-// until it says how it is compared; `context` and `contextView` are not
-// compared: no plan reads them (ADR-0095).
+// Capture reports rate edits separately. Context changes are accounted
+// for by the follow tables. Keep other edits, including markers, in its log.
 bool sameApartFromPlayrate(const model::Session& a, const model::Session& b) {
-    {
-        [[maybe_unused]] const auto& [project, next, tempo, meters, timeMap, tracks, groups, items,
-                                      takes, media, midi, fx, routes, envelopes, autoItems, markers,
-                                      regions, racks, modules, cables, modulations, context,
-                                      contextView, scenes, clips, blobs, extraSections, version] =
-            a;
-    }
-    model::Project x = *a.project;
+    auto x = *a.project;
     x.playrate = b.project->playrate;
-    return x == *b.project && a.tempo.sameStorage(b.tempo) && a.meters.sameStorage(b.meters) &&
-           a.tracks.sameStorage(b.tracks) && a.groups.sameStorage(b.groups) &&
-           a.items.sameStorage(b.items) && a.takes.sameStorage(b.takes) &&
-           a.media.sameStorage(b.media) && a.midi.sameStorage(b.midi) && a.fx.sameStorage(b.fx) &&
-           a.routes.sameStorage(b.routes) && a.autoItems.sameStorage(b.autoItems) &&
-           a.markers.sameStorage(b.markers) && a.regions.sameStorage(b.regions) &&
-           a.racks.sameStorage(b.racks) && a.modules.sameStorage(b.modules) &&
-           a.cables.sameStorage(b.cables) && a.modulations.sameStorage(b.modulations) &&
-           a.scenes.sameStorage(b.scenes) && a.clips.sameStorage(b.clips) && a.blobs == b.blobs &&
-           a.extraSections == b.extraSections &&
+    return x == *b.project &&
+           detail::sameInputsExcept(a, b, {model::Kind::Context, model::Kind::Envelope}) &&
            sameEnvelopes(a, b, [](const model::Envelope& e) { return !playrateEnvelope(e); });
 }
 }  // namespace

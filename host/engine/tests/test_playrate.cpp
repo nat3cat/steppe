@@ -1570,13 +1570,12 @@ TEST_CASE("master playrate scalar control: a knob glides through and away from 1
                 rate(1);
                 run(384);
                 CHECK(engine.effectivePlayrate() == 1);
-                model::EditTxn rename(session, session.version + 1);
-                rename.modify<model::Track>({model::Kind::Track, 1},
-                                            [](auto& track) { track.name = "Renamed"; });
-                session = rename.commit().value();
+                const auto beforeRebuild = engine.planGeneration();
+                session = recompiled(session);
                 REQUIRE(engine.load(session));
                 run(64);
                 const auto compiled = engine.planGeneration();
+                REQUIRE(compiled != beforeRebuild);
                 mark = heard.size();
                 for (const double value : {1.02, 1.04}) {
                     rate(value);

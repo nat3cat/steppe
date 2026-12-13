@@ -49,8 +49,8 @@ TEST_CASE("undo to an FX without saved settings restores its factory state") {
         auto changed = original;
         changed.state = "sha256:changed";
         auto saved = session;
-        saved.blobs[*changed.state] =
-            std::make_shared<const model::Blob>(model::Blob{{0, 7, 0, 0}});
+        saved.blobs.put(*changed.state,
+                        std::make_shared<const model::Blob>(model::Blob{{0, 7, 0, 0}}));
         auto edited = pool.get(id, changed, saved);
         REQUIRE(edited);
         CHECK((*edited)->tail() == 7);

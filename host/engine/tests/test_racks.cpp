@@ -5,6 +5,7 @@
 // envelopes move module knobs, and the output does not depend on the block.
 #include <doctest/doctest.h>
 #include <set>
+#include "engine_fixture.h"
 
 #include <supple/audio/audio_file.h>
 #include <chrono>
@@ -2508,9 +2509,7 @@ TEST_CASE("MIDI sends: a source mute or a route mute while playing needs no plan
         const auto generation = engine.planGeneration();
         if (run == 0) REQUIRE(engine.load(next));
         if (run == 1) {
-            model::EditTxn marker(next, next.version + 1);
-            marker.create(model::Marker{});
-            REQUIRE(engine.load(commit(marker)));
+            REQUIRE(engine.load(engine_fixture::recompiled(next)));
         }
         // The renderer takes the plan where it stands, full: it takes a plan
         // at the top of its next pass, and one still finishing the pass that
@@ -2599,9 +2598,7 @@ TEST_CASE("racks: a rack FX's wet or bypass edit while playing sounds like a com
         const auto generation = engine.planGeneration();
         if (run == 0) REQUIRE(engine.load(next));
         if (run == 1) {
-            model::EditTxn marker(next, next.version + 1);
-            marker.create(model::Marker{});
-            REQUIRE(engine.load(commit(marker)));
+            REQUIRE(engine.load(engine_fixture::recompiled(next)));
         }
         // The renderer takes the plan where it stands, full: it takes a plan
         // at the top of its next pass, and one still finishing the pass that
@@ -2648,7 +2645,7 @@ TEST_CASE("racks: a plan swap carries a rack plug-in stage's dry delay, oversamp
           doctest::description("rt")) {
     // A swap carries a rack's plug-in stages as it carries a chain's, by
     // instance: what each holds from block to block outside its plug-in
-    // plays on. A marker edit compiles and swaps the plan at block 101 (101
+    // plays on. A fresh timeline swaps the plan at block 101 (101
     // with a wet edit a block before, still ramping); the output must be
     // the run's without the swap, sample for sample, in both executors,
     // in process and through the shared bridge.
@@ -2740,9 +2737,7 @@ TEST_CASE("racks: a plan swap carries a rack plug-in stage's dry delay, oversamp
                 }
                 const auto generation = engine.planGeneration();
                 if (swap) {
-                    model::EditTxn marker(s, s.version + 1);
-                    marker.create(model::Marker{});
-                    REQUIRE(engine.load(commit(marker)));
+                    REQUIRE(engine.load(engine_fixture::recompiled(s)));
                     // Taken where the full renderer stands (round 65 F1).
                     if (options.anticipative)
                         while (!engine.awaitPlan()) {
@@ -2833,9 +2828,7 @@ TEST_CASE("racks: a seek clears a rack plug-in stage's dry delay and oversamplin
                 engine.seek(double(seek) / 48000);
                 if (swap) {
                     const auto generation = engine.planGeneration();
-                    model::EditTxn marker(scene, scene.version + 1);
-                    marker.create(model::Marker{});
-                    REQUIRE(engine.load(commit(marker)));
+                    REQUIRE(engine.load(engine_fixture::recompiled(scene)));
                     CHECK(engine.planGeneration() == generation + 1);
                 }
                 runCycles(engine, backend, anticipative, 64, 128);
@@ -3703,9 +3696,7 @@ TEST_CASE("rack sends: a home mute, a solo or a send mute while playing needs no
         const auto generation = engine.planGeneration();
         if (run == 0) REQUIRE(engine.load(next));
         if (run == 1) {
-            model::EditTxn t(next, next.version + 1);
-            t.create(model::Marker{});
-            REQUIRE(engine.load(commit(t)));
+            REQUIRE(engine.load(engine_fixture::recompiled(next)));
         }
         CHECK(engine.planGeneration() == generation + (run == 1 ? 1 : 0));
         backend.run(200);
@@ -4316,12 +4307,6 @@ void samePooled(const model::Session& start, const std::vector<std::pair<int, Po
     }
 }
 
-model::Session marked(const model::Session& s) {
-    model::EditTxn t(s, s.version + 1);
-    t.create(model::Marker{});
-    return commit(t);
-}
-
 // A new latent gain at half wet at the end of the first strip's chain: a
 // stage nothing is carried into, whose dry delay plays out what its buffer
 // held, the stale tail a reuse must never let through.
@@ -4344,7 +4329,7 @@ PoolAction insertGain() {
 PoolAction compileEdit() {
     return [](Engine& engine, const model::Session& s) {
         const auto generation = engine.planGeneration();
-        auto next = marked(s);
+        auto next = engine_fixture::recompiled(s);
         REQUIRE(engine.load(next));
         REQUIRE(engine.planGeneration() == generation + 1);
         return next;
@@ -4415,7 +4400,7 @@ TEST_CASE("reused buffers: a seek hears nothing they held (compile step 3)" *
     };
     const PoolAction seekAndSwap = [](Engine& engine, const model::Session& s) {
         engine.seek(1.25);
-        auto next = marked(s);
+        auto next = engine_fixture::recompiled(s);
         REQUIRE(engine.load(next));
         return next;
     };
@@ -4498,13 +4483,13 @@ TEST_CASE("reused buffers: a steady compile allocates none (compile step 3)") {
     for (int i = 0; i < 4; ++i) {  // swaps, each adopted, the one before retired
         backend.run(2);
         engine.service();
-        s = marked(s);
+        s = engine_fixture::recompiled(s);
         REQUIRE(engine.load(s));
     }
     backend.run(2);
     engine.service();
     const auto made = engine.buffersMade(), reused = engine.buffersReused();
-    REQUIRE(engine.load(marked(s)));
+    REQUIRE(engine.load(engine_fixture::recompiled(s)));
     CHECK(engine.buffersMade() == made);
     CHECK(engine.buffersReused() > reused);
     engine.stop();

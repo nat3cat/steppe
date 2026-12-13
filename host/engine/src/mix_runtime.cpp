@@ -12,6 +12,21 @@
 #include "supple/model/freeze.h"
 
 namespace supple::engine {
+// Derived views follow their source collections. The callers compare the
+// project and the selected collections by value. All other inputs must be
+// unchanged, including any collection added to Session in the future.
+bool detail::sameInputsExcept(const model::Session& a, const model::Session& b,
+                              std::initializer_list<model::Kind> allowed) {
+    if (a.blobs != b.blobs || a.extraSections != b.extraSections) return false;
+    bool same = true;
+    model::forEachCollection(a, [&]<class T>(const model::IdMap<T>& entries) {
+        if (same && !entries.sameStorage(model::Traits<T>::map(b)))
+            same =
+                std::find(allowed.begin(), allowed.end(), model::Traits<T>::kind) != allowed.end();
+    });
+    return same;
+}
+
 namespace {
 
 bool contains(const std::vector<model::EnvTarget>& targets, const model::EnvTarget& t) {
@@ -31,116 +46,117 @@ bool entriesMatch(const model::IdMap<T>& a, const model::IdMap<T>& b, F&& same) 
     if (a.size() != b.size()) return false;
     for (auto x = a.begin(), y = b.begin(); x != a.end(); ++x, ++y) {
         if (x->id != y->id) return false;
-        if (x->value != y->value && !same(*x->value, *y->value)) return false;
+        if (x->value != y->value && !same(x->id, *x->value, *y->value)) return false;
     }
     return true;
 }
 
-// Whether `b` differs from `a` only in what a running plan takes without
-// compiling: strip levels, pans, widths and dual pans, send levels and pans that keep the send's
-// encoding, VCA levels, FX wet and bypass, track and VCA mute and solo, modulation depth
-// and enabled, route mutes that keep the send's encoding, and the points of held volume/pan
-// envelopes in a writing mode. Every other field is compared whole, so a field added to one of
-// these objects can never pass as a mix edit. `changed`: something did change; `stale` gains the
-// held targets whose curves the plan no longer matches. Keep the collections in step with
-// model::Session.
-bool mixOnly(const model::Session& a, const model::Session& b,
-             const std::vector<model::EnvTarget>& holds, bool& changed,
-             std::vector<model::EnvTarget>& stale) {
-    {  // This list names every Session member: one added to Session is a build
-       // error here until mixOnly says how it is compared.
-       // `context` and `contextView` are not compared: the plan does not read them
-       // (ADR-0095), so an edit of the context rides along with any of these.
-        [[maybe_unused]] const auto& [project, next, tempo, meters, timeMap, tracks, groups, items,
-                                      takes, media, midi, fx, routes, envelopes, autoItems, markers,
-                                      regions, racks, modules, cables, modulations, context,
-                                      contextView, scenes, clips, blobs, extraSections, version] =
-            a;
-    }
-    if (!(a.project == b.project || *a.project == *b.project)) return false;
-    if (!a.tempo.sameStorage(b.tempo) || !a.meters.sameStorage(b.meters) ||
-        !a.items.sameStorage(b.items) || !a.takes.sameStorage(b.takes) ||
-        !a.media.sameStorage(b.media) || !a.midi.sameStorage(b.midi) ||
-        !a.autoItems.sameStorage(b.autoItems) || !a.markers.sameStorage(b.markers) ||
-        !a.regions.sameStorage(b.regions) || !a.racks.sameStorage(b.racks) ||
-        !a.cables.sameStorage(b.cables) || !a.scenes.sameStorage(b.scenes) ||
-        !a.clips.sameStorage(b.clips) || a.blobs != b.blobs || a.extraSections != b.extraSections)
+// Copy only the fields a running plan accepts, then compare the complete
+// object. A new field defaults to requiring a new plan.
+template <class T, class... Fields>
+void accept(bool& changed, T& old, const T& next, Fields... fields) {
+    changed |= ((old.*fields != next.*fields) || ...);
+    ((old.*fields = next.*fields), ...);
+}
+
+struct PlanEdit {
+    bool metadata = false;
+    bool scalar = false;
+    bool mix = false;
+    std::vector<model::Id> patches;
+    std::vector<model::EnvTarget> stale;
+};
+
+bool classify(const model::Session& a, const model::Session& b, const detail::Plan& plan,
+              const std::vector<model::EnvTarget>& holds, PlanEdit& edit) {
+    using enum model::Kind;
+    if (!detail::sameInputsExcept(a, b,
+                                  {Track, Group, Item, Fx, Module, Modulation, Route, Envelope,
+                                   Context, Marker, Region, Scene, Clip}))
         return false;
-    // A modulation route's depth and enabled are mix values (ADR-0096, M-h);
-    // its source, target and lane compile.
-    const bool modulations = entriesMatch(
-        a.modulations, b.modulations, [&](model::Modulation x, const model::Modulation& y) {
-            changed |= x.depth != y.depth || x.enabled != y.enabled;
-            x.depth = y.depth;
-            x.enabled = y.enabled;
+    // Following clips and takes read the musical context at compile time.
+    // Check this even when the same transaction changed a fader or patch.
+    if (!a.context.sameStorage(b.context)) {
+        if (plan.follow) return false;
+        for (const auto& e : b.items)
+            if (e.value->activeTake)
+                if (const auto* take = b.takes.find(*e.value->activeTake);
+                    take && take->follow != model::ClipFollow::None)
+                    return false;
+        edit.metadata = true;
+    }
+    edit.metadata |= !a.markers.sameStorage(b.markers) || !a.regions.sameStorage(b.regions);
+    if (a.project != b.project) {
+        using P = model::Project;
+        P x = *a.project;
+        accept(edit.metadata, x, *b.project, &P::name, &P::title, &P::author, &P::notes,
+               &P::historyBudgetBytes, &P::render);
+        edit.scalar = x.playrate.rate != b.project->playrate.rate;
+        x.playrate.rate = b.project->playrate.rate;
+        if (x != *b.project) return false;
+    }
+    if (!entriesMatch(a.tracks, b.tracks, [&](model::Id, model::Track x, const auto& y) {
+            using T = model::Track;
+            accept(edit.metadata, x, y, &T::name, &T::color, &T::notes, &T::locked, &T::hiddenTcp,
+                   &T::hiddenMixer, &T::folderCompact);
+            accept(edit.mix, x, y, &T::volumeDb, &T::pan, &T::width, &T::panLeft, &T::panRight,
+                   &T::mute, &T::solo);
             return x == y;
-        });
-    if (!modulations) return false;
-    // A module's knobs reach its instance without a compile (RackPool::
-    // applyParams); where it sits and what it is called are the window's.
-    const bool modules =
-        entriesMatch(a.modules, b.modules, [&](model::RackModule x, const model::RackModule& y) {
-            changed |= x.params != y.params || x.x != y.x || x.y != y.y || x.label != y.label;
-            x.params = y.params;
-            x.x = y.x;
-            x.y = y.y;
-            x.label = y.label;
+        }))
+        return false;
+    if (!entriesMatch(a.items, b.items, [&](model::Id, model::Item x, const auto& y) {
+            using T = model::Item;
+            accept(edit.metadata, x, y, &T::color, &T::notes, &T::locked, &T::snapOffset);
             return x == y;
-        });
-    if (!modules) return false;
-    // An FX's wet and bypass (ADR-0093): every stage that runs it has a slot.
-    // `offline` decides whether an instance exists, so it compiles.
-    const bool fx = entriesMatch(a.fx, b.fx, [&](model::FxInstance x, const model::FxInstance& y) {
-        changed |= x.wet != y.wet || x.bypass != y.bypass;
-        x.wet = y.wet;
-        x.bypass = y.bypass;
+        }))
+        return false;
+    const auto named = [&]<class T>(model::Id, T x, const T& y) {
+        accept(edit.metadata, x, y, &T::name, &T::color);
         return x == y;
-    });
-    if (!fx) return false;
-    // Mute and solo (ADR-0093): mute is a slot; solo is published as each
-    // node's silenced flag from model::soloSilencedTracks.
-    const bool tracks =
-        entriesMatch(a.tracks, b.tracks, [&](model::Track x, const model::Track& y) {
-            changed |= x.volumeDb != y.volumeDb || x.pan != y.pan || x.width != y.width ||
-                       x.panLeft != y.panLeft || x.panRight != y.panRight || x.mute != y.mute ||
-                       x.solo != y.solo;
-            x.mute = y.mute;
-            x.solo = y.solo;
-            x.volumeDb = y.volumeDb;
-            x.pan = y.pan;
-            x.width = y.width;  // pan positions (ADR-0066); mode and law compile
-            x.panLeft = y.panLeft;
-            x.panRight = y.panRight;
+    };
+    if (!entriesMatch(a.scenes, b.scenes, named) || !entriesMatch(a.clips, b.clips, named))
+        return false;
+    if (!entriesMatch(a.groups, b.groups, [&](model::Id, model::TrackGroup x, const auto& y) {
+            accept(edit.metadata, x, y, &model::TrackGroup::name, &model::TrackGroup::color);
+            using V = model::Vca;
+            if (x.vca && y.vca) accept(edit.mix, *x.vca, *y.vca, &V::volumeDb, &V::mute, &V::solo);
             return x == y;
-        });
-    if (!tracks) return false;
-    const bool groups =
-        entriesMatch(a.groups, b.groups, [&](model::TrackGroup x, const model::TrackGroup& y) {
-            if (x.vca && y.vca) {
-                changed |= x.vca->volumeDb != y.vca->volumeDb || x.vca->mute != y.vca->mute ||
-                           x.vca->solo != y.vca->solo;
-                x.vca->volumeDb = y.vca->volumeDb;
-                x.vca->mute = y.vca->mute;
-                x.vca->solo = y.vca->solo;
+        }))
+        return false;
+    if (!entriesMatch(
+            a.modulations, b.modulations, [&](model::Id, model::Modulation x, const auto& y) {
+                accept(edit.mix, x, y, &model::Modulation::depth, &model::Modulation::enabled);
+                return x == y;
+            }))
+        return false;
+    if (!entriesMatch(a.modules, b.modules, [&](model::Id, model::RackModule x, const auto& y) {
+            using T = model::RackModule;
+            accept(edit.metadata, x, y, &T::x, &T::y, &T::label);
+            accept(edit.mix, x, y, &T::params);
+            return x == y;
+        }))
+        return false;
+    if (!entriesMatch(a.fx, b.fx, [&](model::Id id, model::FxInstance x, const auto& y) {
+            accept(edit.mix, x, y, &model::FxInstance::wet, &model::FxInstance::bypass);
+            if (x.patch && y.patch && *x.patch != *y.patch) {
+                x.patch = y.patch;
+                edit.patches.push_back(id);
             }
             return x == y;
-        });
-    if (!groups) return false;
+        }))
+        return false;
     const bool routes =
-        entriesMatch(a.routes, b.routes, [&](model::Route x, const model::Route& y) {
+        entriesMatch(a.routes, b.routes, [&](model::Id, model::Route x, const model::Route& y) {
             // A MIDI route is never encoded: its mute is a value.
             if (x.midi && !x.from.midiDevice) {
-                changed |= x.mute != y.mute;
-                x.mute = y.mute;
+                accept(edit.mix, x, y, &model::Route::mute);
                 return x == y;
             }
             // A rack send's level and mute (ADR-0075): it is never encoded,
             // so any level is a mix value (publishMix, syncMix).
             if (!x.midi && x.from.module && model::rackSendHome(a, x) &&
                 model::rackSendHome(b, y)) {
-                changed |= x.volumeDb != y.volumeDb || x.mute != y.mute;
-                x.volumeDb = y.volumeDb;
-                x.mute = y.mute;
+                accept(edit.mix, x, y, &model::Route::volumeDb, &model::Route::mute);
                 return x == y;
             }
             // Only sends between strips are plan edges; a level of exactly 0 dB
@@ -154,7 +170,7 @@ bool mixOnly(const model::Session& a, const model::Session& b,
                        r.mono || r.phaseInvert;
             };
             if (x.mute != y.mute && !(x.to.track && encoded(x) && encoded(y))) return false;
-            changed |=
+            edit.mix |=
                 x.volumeDb != y.volumeDb || x.pan.percent != y.pan.percent || x.mute != y.mute;
             x.mute = y.mute;
             x.volumeDb = y.volumeDb;
@@ -162,81 +178,59 @@ bool mixOnly(const model::Session& a, const model::Session& b,
             return x == y;
         });
     if (!routes) return false;
-    return entriesMatch(a.envelopes, b.envelopes, [&](model::Envelope x, const model::Envelope& y) {
-        const model::EnvTarget& t = y.target;
-        const auto kind = t.object.kind;
-        const bool mix = (kind == model::Kind::Track || kind == model::Kind::Route)
-                             ? (t.param == "volume" || t.param == "pan" ||
-                                (kind == model::Kind::Track &&
-                                 (t.param == "width" || t.param == "pan_left" ||
-                                  t.param == "pan_right" || t.param == "pan_boost")))
-                             : kind == model::Kind::Group && t.param == "volume";
-        if (!mix || !writing(y.mode) || !contains(holds, t)) return false;
-        // A route envelope's presence decides its send's encoding.
-        if (kind == model::Kind::Route && x.points.empty() != y.points.empty()) return false;
-        x.points = y.points;
-        if (!(x == y)) return false;
-        changed = true;
-        if (!contains(stale, t)) stale.push_back(t);
-        return true;
-    });
-}
-
-// Whether `b` differs from `a` only in FX patches, each FX keeping a patch:
-// every other collection has the same storage, and each changed FX is
-// compared whole with its patch taken from `b`, so a field added later can
-// never pass as a patch edit. `changed` gains the FX whose patch differs.
-// Keep the collections in step with model::Session.
-bool patchOnly(const model::Session& a, const model::Session& b, std::vector<model::Id>& changed) {
-    {  // This list names every Session member: one added to Session is a build
-       // error here until patchOnly says how it is compared.
-       // `context` and `contextView` are not compared: the plan does not read them
-       // (ADR-0095), so an edit of the context rides along with any of these.
-        [[maybe_unused]] const auto& [project, next, tempo, meters, timeMap, tracks, groups, items,
-                                      takes, media, midi, fx, routes, envelopes, autoItems, markers,
-                                      regions, racks, modules, cables, modulations, context,
-                                      contextView, scenes, clips, blobs, extraSections, version] =
-            a;
-    }
-    if (!(a.project == b.project || *a.project == *b.project)) return false;
-    if (!a.tempo.sameStorage(b.tempo) || !a.meters.sameStorage(b.meters) ||
-        !a.tracks.sameStorage(b.tracks) || !a.groups.sameStorage(b.groups) ||
-        !a.items.sameStorage(b.items) || !a.takes.sameStorage(b.takes) ||
-        !a.media.sameStorage(b.media) || !a.midi.sameStorage(b.midi) ||
-        !a.routes.sameStorage(b.routes) || !a.envelopes.sameStorage(b.envelopes) ||
-        !a.autoItems.sameStorage(b.autoItems) || !a.markers.sameStorage(b.markers) ||
-        !a.regions.sameStorage(b.regions) || !a.racks.sameStorage(b.racks) ||
-        !a.modules.sameStorage(b.modules) || !a.cables.sameStorage(b.cables) ||
-        !a.modulations.sameStorage(b.modulations) || !a.scenes.sameStorage(b.scenes) ||
-        !a.clips.sameStorage(b.clips) || a.blobs != b.blobs || a.extraSections != b.extraSections)
-        return false;
-    if (a.fx.sameStorage(b.fx) || a.fx.size() != b.fx.size()) return false;
-    for (auto x = a.fx.begin(), y = b.fx.begin(); x != a.fx.end(); ++x, ++y) {
-        if (x->id != y->id) return false;
-        if (x->value == y->value) continue;
-        const model::FxInstance& to = *y->value;
-        if (!x->value->patch || !to.patch) return false;
-        model::FxInstance from = *x->value;
-        const bool differs = *from.patch != *to.patch;
-        from.patch = to.patch;
-        if (!(from == to)) return false;
-        if (differs) changed.push_back(y->id);
-    }
-    return true;
+    return entriesMatch(
+        a.envelopes, b.envelopes, [&](model::Id, model::Envelope x, const model::Envelope& y) {
+            const model::EnvTarget& t = y.target;
+            const auto kind = t.object.kind;
+            const bool mix = (kind == model::Kind::Track || kind == model::Kind::Route)
+                                 ? (t.param == "volume" || t.param == "pan" ||
+                                    (kind == model::Kind::Track &&
+                                     (t.param == "width" || t.param == "pan_left" ||
+                                      t.param == "pan_right" || t.param == "pan_boost")))
+                                 : kind == model::Kind::Group && t.param == "volume";
+            if (!mix || !writing(y.mode) || !contains(holds, t)) return false;
+            // A route envelope's presence decides its send's encoding.
+            if (kind == model::Kind::Route && x.points.empty() != y.points.empty()) return false;
+            x.points = y.points;
+            if (!(x == y)) return false;
+            edit.mix = true;
+            if (!contains(edit.stale, t)) edit.stale.push_back(t);
+            return true;
+        });
 }
 
 }  // namespace
 
-bool Engine::loadPatches(const model::Session& session, const std::filesystem::path& dir) {
+// Every shortcut shares the same eligibility check. In particular, latest_
+// can be the deferred edit itself until a replacement plan is published.
+bool Engine::tryLiveEdit(const model::Session& session, const std::filesystem::path& dir) {
     auto* p = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
-    // The guards of loadMixValues: never while an edit is deferred, for the
-    // reload that ends the deferral, or for a plug-in's notification reload.
     if (!control().backend_ || !control().latest_ || !p || control().rateSeekTarget_ ||
         control().rateLoopTarget_ || control().notificationReload_ || control().rateDeferred_ ||
-        control().rateDeferredFrom_ || control().scalarPending_ || dir != p->projectDir)
+        control().rateDeferredFrom_ || dir != p->projectDir)
         return false;
-    std::vector<model::Id> changed;
-    if (!patchOnly(*control().latest_, session, changed) || changed.empty()) return false;
+    PlanEdit edit;
+    if (!classify(*control().latest_, session, *p, control().writeHolds_, edit)) return false;
+    // A change needing two publication mechanisms must switch atomically.
+    if (edit.scalar || control().scalarPending_) {
+        if (edit.mix || !edit.patches.empty() || !p->rateEnabled ||
+            !applyScalarRate(*p, session.project->playrate.rate))
+            return false;
+    } else if (!edit.patches.empty()) {
+        if (edit.mix || !applyPatches(session, edit.patches)) return false;
+    } else if (edit.mix) {
+        if (!applyMixValues(*p, session)) return false;
+        for (const auto& target : edit.stale)
+            if (!contains(control().staleCurves_, target)) control().staleCurves_.push_back(target);
+    } else if (!edit.metadata) {
+        // Loading an unchanged session explicitly is a maintenance reload.
+        return false;
+    }
+    control().latest_ = std::make_shared<const model::Session>(session);
+    return true;
+}
+
+bool Engine::applyPatches(const model::Session& session, const std::vector<model::Id>& changed) {
     // A compile resends every automated value at the new plan's first block
     // and lets automation the plug-in cleared play again (resetAutomation):
     // an FX with automation, or any cleared automation, compiles as before.
@@ -280,26 +274,11 @@ bool Engine::loadPatches(const model::Session& session, const std::filesystem::p
             active != instance.active() || before != ports())
             return false;
     }
-    control().latest_ = std::make_shared<const model::Session>(session);
     ++control().patchEdits_;
     return true;
 }
 
-bool Engine::loadMixValues(const model::Session& session, const std::filesystem::path& dir) {
-    auto* p = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
-    // As loadScalarRate: never while an edit is deferred or for the reload
-    // that ends the deferral (review 37b F1).
-    if (!control().backend_ || !control().latest_ || !p || control().rateSeekTarget_ ||
-        control().rateLoopTarget_ || control().notificationReload_ || control().rateDeferred_ ||
-        control().rateDeferredFrom_ || control().scalarPending_ || dir != p->projectDir)
-        return false;
-    // A hold can end in headChanged alongside an unrelated mix edit. Its
-    // stale curve must be compiled before that edit may take the fast path.
-    if (releasesStaleCurve()) return false;
-    bool changed = false;
-    std::vector<model::EnvTarget> stale = control().staleCurves_;
-    if (!mixOnly(*control().latest_, session, control().writeHolds_, changed, stale) || !changed)
-        return false;
+bool Engine::applyMixValues(detail::Plan& plan, const model::Session& session) {
     // Editing a route into an FX whose routes a latency change turned off
     // turns them on again (ADR-0096, M-d): that takes a compile.
     if (!control().latest_->modulations.sameStorage(session.modulations))
@@ -315,12 +294,12 @@ bool Engine::loadMixValues(const model::Session& session, const std::filesystem:
     // earlier one the renderer reads is still ahead of what the callback has
     // played: until then the two would play neither session. Either way both
     // then switch at the handover.
-    const auto changes = detail::changedExecutors(*p, session);
+    const auto changes = detail::changedExecutors(plan, session);
     const auto epoch = shared_.xport.epoch_.load(std::memory_order_acquire);
     const bool renderedAhead = control().renderedAheadEpoch_ == epoch &&
                                playedStream(epoch) < control().renderedAheadUntil_;
     if (changes.live && (changes.rendered || renderedAhead)) return false;
-    detail::publishMix(*p, session, control().writeHolds_);
+    detail::publishMix(plan, session, control().writeHolds_);
     // The renderer takes it no later than the start of its next block.
     if (changes.rendered) {
         control().renderedAheadEpoch_ = epoch;
@@ -330,62 +309,7 @@ bool Engine::loadMixValues(const model::Session& session, const std::filesystem:
     }
     plugins_.racks().applyParams(session);
     control().holdsPending_ = false;
-    control().staleCurves_ = std::move(stale);
-    control().latest_ = std::make_shared<const model::Session>(session);
     ++control().mixEdits_;
-    return true;
-}
-
-namespace {
-// Whether `b` differs from `a` in the context points and nothing else: the plan does
-// not read them (ADR-0095). The points' storage must really differ: a session equal
-// to the last one is no context edit (the reload that ends a deferral compares a
-// session with itself). Every other member has the same storage, so a field added
-// to Session can never pass as a context edit.
-bool contextOnly(const model::Session& a, const model::Session& b) {
-    {  // This list names every Session member: one added to Session is a build
-       // error here until contextOnly says how it is compared.
-        [[maybe_unused]] const auto& [project, next, tempo, meters, timeMap, tracks, groups, items,
-                                      takes, media, midi, fx, routes, envelopes, autoItems, markers,
-                                      regions, racks, modules, cables, modulations, context,
-                                      contextView, scenes, clips, blobs, extraSections, version] =
-            a;
-    }
-    if (a.context.sameStorage(b.context)) return false;
-    return (a.project == b.project || *a.project == *b.project) && a.tempo.sameStorage(b.tempo) &&
-           a.meters.sameStorage(b.meters) && a.tracks.sameStorage(b.tracks) &&
-           a.groups.sameStorage(b.groups) && a.items.sameStorage(b.items) &&
-           a.takes.sameStorage(b.takes) && a.media.sameStorage(b.media) &&
-           a.midi.sameStorage(b.midi) && a.fx.sameStorage(b.fx) && a.routes.sameStorage(b.routes) &&
-           a.envelopes.sameStorage(b.envelopes) && a.autoItems.sameStorage(b.autoItems) &&
-           a.markers.sameStorage(b.markers) && a.regions.sameStorage(b.regions) &&
-           a.racks.sameStorage(b.racks) && a.modules.sameStorage(b.modules) &&
-           a.cables.sameStorage(b.cables) && a.modulations.sameStorage(b.modulations) &&
-           a.scenes.sameStorage(b.scenes) && a.clips.sameStorage(b.clips) && a.blobs == b.blobs &&
-           a.extraSections == b.extraSections;
-}
-}  // namespace
-
-bool Engine::loadContextOnly(const model::Session& session, const std::filesystem::path& dir) {
-    auto* p = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
-    // As loadScalarRate and loadMixValues: never while an edit is deferred or for the
-    // reload that ends the deferral, where latest_ is the deferred session itself and a
-    // deferred playrate move must reach the compile (review 37b F1, round 53 F2).
-    if (!control().backend_ || !control().latest_ || !p || control().rateSeekTarget_ ||
-        control().rateLoopTarget_ || control().notificationReload_ || control().rateDeferred_ ||
-        control().rateDeferredFrom_ || control().scalarPending_ || dir != p->projectDir)
-        return false;
-    if (!contextOnly(*control().latest_, session)) return false;
-    // A launched clip that follows reads the context through its pitch
-    // tables (ADR-0098 X4), and a following take's notes are mapped at
-    // compile (X4c): the edit compiles them.
-    if (p->follow) return false;
-    for (const auto& e : session.items)
-        if (e.value->activeTake)
-            if (const model::Take* take = session.takes.find(*e.value->activeTake);
-                take && take->follow != model::ClipFollow::None)
-                return false;
-    control().latest_ = std::make_shared<const model::Session>(session);
     return true;
 }
 

@@ -3,6 +3,7 @@
 #include <clap/plugin.h>
 #include <doctest/doctest.h>
 #include "../../../tests/file_platform.h"
+#include "engine_fixture.h"
 #include "supple/engine/bench_probe.h"
 
 #include <algorithm>
@@ -4629,12 +4630,6 @@ void requirePlansKept(const Engine& engine) {
     for (const auto& ring : EngineTestAccess::latestPlan(engine).frontierRings)
         REQUIRE(std::find(live.begin(), live.end(), ring.get()) == live.end());
 }
-// The same session, needing a compile (a marker), at `version`.
-model::Session recompiled(const model::Session& s, std::uint64_t version) {
-    model::EditTxn t(s, version);
-    t.create(model::Marker{});
-    return t.commit().value();
-}
 }  // namespace
 
 TEST_CASE("plan swaps reuse retired plans' frontier rings: none is allocated per edit" *
@@ -4658,7 +4653,7 @@ TEST_CASE("plan swaps reuse retired plans' frontier rings: none is allocated per
     engine.play();
     std::uint64_t version = 10;
     const auto edit = [&](int cycles) {
-        REQUIRE(engine.load(recompiled(session, version++)));
+        REQUIRE(engine.load(engine_fixture::recompiled(session, version++)));
         requirePlansKept(engine);
         runAhead(engine, backend, cycles, 256);
     };
@@ -4692,7 +4687,7 @@ TEST_CASE("a frontier ring is reused only once both executors have left its plan
     // Each gets rings of its own.
     for (int edit = 0; edit < 4; ++edit) {
         const auto before = detail::chunkRingAllocations();
-        REQUIRE(engine.load(recompiled(session, version++)));
+        REQUIRE(engine.load(engine_fixture::recompiled(session, version++)));
         requirePlansKept(engine);
         CHECK(detail::chunkRingAllocations() == before + 2);
         auto rings = EngineTestAccess::planRings(engine);
@@ -4708,7 +4703,7 @@ TEST_CASE("a frontier ring is reused only once both executors have left its plan
     for (const auto& ring : EngineTestAccess::latestPlan(engine).frontierRings)
         current.push_back(ring.get());
     const auto before = detail::chunkRingAllocations();
-    REQUIRE(engine.load(recompiled(session, version++)));
+    REQUIRE(engine.load(engine_fixture::recompiled(session, version++)));
     requirePlansKept(engine);
     CHECK(detail::chunkRingAllocations() == before);
     for (const auto& ring : EngineTestAccess::latestPlan(engine).frontierRings) {
@@ -4741,7 +4736,7 @@ TEST_CASE("plans retired while newer ones are in flight leave the pool what thos
     runAhead(engine, backend, 64, 256);
     std::uint64_t version = 10;
     const auto publish = [&] {
-        REQUIRE(engine.load(recompiled(session, version++)));
+        REQUIRE(engine.load(engine_fixture::recompiled(session, version++)));
         requirePlansKept(engine);
         REQUIRE(engine.awaitPlan());  // the renderer took it: its handoff is set
         return EngineTestAccess::latestPlan(engine).generation;
@@ -5867,11 +5862,10 @@ TEST_CASE("live multiprocessing: delayed departure protects plans during transpo
             engine.seek(0.125);
             engine.setLoop(0.125, 0.129, true);  // non-block-aligned wrap
             model::EditTxn edit(session, 3);
-            // A rename makes the level edit compile (ADR-0060): a plan reload.
-            edit.modify<model::Track>(Id{model::Kind::Track, 1}, [](model::Track& t) {
-                t.volumeDb = -21;
-                t.name = "reloaded";
-            });
+            edit.modify<model::Track>(Id{model::Kind::Track, 1},
+                                      [](model::Track& t) { t.volumeDb = -21; });
+            const auto& point = *session.tempo.begin();
+            edit.put(point.id, *point.value);  // force a plan reload
             REQUIRE(engine.load(edit.commit().value()));
             engine.service();
             if (delayed) {
@@ -6975,9 +6969,7 @@ TEST_CASE("realtime: a second compile that differs fails the load (verifyPlans, 
     // plan its second compile does not reproduce is refused, with the first
     // line that differs, and never published.
     const auto s = model::Session::create(model::Project::linear());
-    model::EditTxn t(s, s.version + 1);
-    t.create(model::Marker{});
-    const auto marked = t.commit().value();
+    const auto rebuilt = engine_fixture::recompiled(s);
     for (bool ahead : {false, true}) {
         INFO("anticipative " << ahead);
         auto pool = makePool();
@@ -6992,7 +6984,7 @@ TEST_CASE("realtime: a second compile that differs fails the load (verifyPlans, 
         const auto generation = engine.planGeneration();
         EngineTestAccess::secondCompile(
             engine, [](detail::Plan& p) { p.warnings.push_back("only in the second compile"); });
-        const auto refused = engine.load(marked);
+        const auto refused = engine.load(rebuilt);
         REQUIRE_FALSE(refused);
         CHECK(refused.error().code == "engine.plan_differs");
         INFO(refused.error().message);
@@ -7002,7 +6994,7 @@ TEST_CASE("realtime: a second compile that differs fails the load (verifyPlans, 
         CHECK(engine.planGeneration() == generation);
         // The same session loads once the compiles agree again.
         EngineTestAccess::secondCompile(engine, nullptr);
-        REQUIRE(engine.load(marked));
+        REQUIRE(engine.load(rebuilt));
         CHECK(engine.verifiedPlans() == 2);
         CHECK(engine.planGeneration() == generation + 1);
         engine.stop();
@@ -7021,9 +7013,7 @@ TEST_CASE(
     Id gain;
     for (const auto& e : s.fx)
         if (e.value->plugin.id == "com.suppleaudio.test.gain") gain = e.id;
-    model::EditTxn t(s, s.version + 1);
-    t.create(model::Marker{});
-    const auto marked = t.commit().value();
+    const auto rebuilt = engine_fixture::recompiled(s);
     for (bool ahead : {false, true}) {
         INFO("anticipative " << ahead);
         auto pool = makePool();
@@ -7059,7 +7049,7 @@ TEST_CASE(
             },
             instance);
         const auto generation = engine.planGeneration();
-        const auto loaded = engine.load(marked);
+        const auto loaded = engine.load(rebuilt);
         EngineTestAccess::betweenCompiles(engine, nullptr, nullptr);
         INFO((loaded ? std::string() : loaded.error().message));
         REQUIRE(loaded);

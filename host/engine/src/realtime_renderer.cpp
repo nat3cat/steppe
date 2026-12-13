@@ -492,7 +492,6 @@ void Engine::rendererLoop(std::uint64_t seen) {
     rx.processing_.clear();
     rx.playing_ = false;
     shared_.played.reportedPlaying_.store(false);
-    shared_.shutdown.stoppedOnAudioThread_ = true;
     shared_.shutdown.shutDown_.store(true);
     notifyMain();
 }

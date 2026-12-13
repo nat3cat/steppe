@@ -132,13 +132,6 @@ model::Session moved(const Mix& m, std::uint64_t version = 2) {
     return t.commit().value();
 }
 
-// The same session with an audible no-op that needs a compile (a marker).
-model::Session withMarker(const model::Session& s, std::uint64_t version) {
-    model::EditTxn t(s, version);
-    t.create(model::Marker{});
-    return t.commit().value();
-}
-
 double maxDiff(const std::vector<float>& a, std::size_t aFrom, const std::vector<float>& b,
                std::size_t n) {
     double worst = 0;
@@ -213,7 +206,7 @@ TEST_CASE("a mix-only edit while playing sounds exactly like a compiled reload" 
         engine.play();
         backend.run(100);
         const auto generation = engine.planGeneration();
-        REQUIRE(engine.load(compiled ? withMarker(next, 3) : next));
+        REQUIRE(engine.load(compiled ? engine_fixture::recompiled(next, 3) : next));
         CHECK(engine.planGeneration() == generation + (compiled ? 1 : 0));
         backend.run(200);
         engine.stop();
@@ -305,10 +298,26 @@ TEST_CASE("what a running plan cannot take still compiles") {
     }));
     CHECK(compiles(
         [&](auto& t) { t.template modify<model::Route>(m.sendA, [](auto& r) { r.pan = {}; }); }));
+    CHECK_FALSE(compiles([&](auto& t) {
+        t.template modify<model::Track>(m.a, [](auto& x) {
+            x.volumeDb = -1;
+            x.name = "renamed";
+        });
+    }));
+    CHECK_FALSE(compiles([&](auto& t) {
+        t.template modify<model::Track>(m.a, [](auto& x) {
+            x.name = "Lead";
+            x.notes = "second chorus";
+            x.color = "#ac0522";
+            x.hiddenMixer = true;
+        });
+    }));
+    CHECK_FALSE(compiles([](auto& t) { t.create(model::Marker{}); }));
+    CHECK_FALSE(compiles([](auto& t) { t.create(model::Region{.end = 4}); }));
     CHECK(compiles([&](auto& t) {
         t.template modify<model::Track>(m.a, [](auto& x) {
             x.volumeDb = -1;
-            x.name = "renamed";  // with anything else, the whole edit compiles
+            x.channels = 4;
         });
     }));
     // A curve on a level, unless a write pass holds it (ADR-0061).
@@ -433,7 +442,7 @@ TEST_CASE("a context-only edit compiles nothing and the same session again does"
     // A context edit with a change the plan reads compiles that change.
     model::EditTxn both(edited, version++);
     both.create(point(8, "G7"));
-    both.modify<model::Track>(m.a, [](model::Track& t) { t.name = "renamed"; });
+    both.modify<model::Track>(m.a, [](model::Track& t) { t.channels = 4; });
     const auto generation = engine.planGeneration();
     REQUIRE(engine.load(both.commit().value()));
     CHECK(engine.planGeneration() > generation);
@@ -832,7 +841,7 @@ TEST_CASE("mix edits reach live and rendered nodes alike, across the frontier" *
             REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2}));
             REQUIRE(engine.load(m.session));
             const auto generation = engine.planGeneration();
-            REQUIRE(engine.load(compiled ? withMarker(next, 5) : next));
+            REQUIRE(engine.load(compiled ? engine_fixture::recompiled(next, 5) : next));
             CHECK(engine.planGeneration() == generation + (compiled ? 1 : 0));
             engine.play();
             if (options.anticipative)
@@ -945,7 +954,7 @@ std::vector<float> playEdit(const model::Session& base, const model::Session& ne
     if (options.anticipative) awaitFull(engine);
     const auto generation = engine.planGeneration();
     if (run == 0) REQUIRE(engine.load(next));
-    if (run == 1) REQUIRE(engine.load(withMarker(next, next.version + 1)));
+    if (run == 1) REQUIRE(engine.load(engine_fixture::recompiled(next, next.version + 1)));
     if (options.anticipative) awaitAdopted(engine);
     const bool fast = run == 0 && valueEdit;
     CHECK(engine.planGeneration() == generation + (run == 2 || fast ? 0 : 1));
@@ -1057,7 +1066,7 @@ TwoEdits playTwo(const model::Session& base, const model::Session& first,
     for (int i = 0; i < 2; ++i) {
         if (i == 1) cycles(gap);
         const model::Session& s = *edits[i];
-        REQUIRE(engine.load(compiled ? withMarker(s, s.version + 1) : s));
+        REQUIRE(engine.load(compiled ? engine_fixture::recompiled(s, s.version + 1) : s));
         if (options.anticipative) awaitAdopted(engine);
         r.mixEdits[i] = engine.mixEdits();
         r.plans[i] = engine.planGeneration() - generation;
@@ -1216,14 +1225,16 @@ TEST_CASE(
         processHold.hold(1);
         backend.run(8);
         while (processHold.held() == entered) std::this_thread::yield();
-        REQUIRE(engine.load(compiled ? withMarker(unmuted, unmuted.version + 1) : unmuted));
+        REQUIRE(engine.load(compiled ? engine_fixture::recompiled(unmuted, unmuted.version + 1)
+                                     : unmuted));
         r.mixEdits[0] = engine.mixEdits();
         r.plans[0] = engine.planGeneration() - generation;
         processHold.hold(0);
         runAhead(engine, backend, 40, 256);
         full();
-        REQUIRE(
-            engine.load(compiled ? withMarker(vocalMuted, vocalMuted.version + 1) : vocalMuted));
+        REQUIRE(engine.load(compiled
+                                ? engine_fixture::recompiled(vocalMuted, vocalMuted.version + 1)
+                                : vocalMuted));
         awaitAdopted(engine);
         r.mixEdits[1] = engine.mixEdits();
         r.plans[1] = engine.planGeneration() - generation;
@@ -1602,10 +1613,10 @@ TEST_CASE("a mute or solo edit compiles where it changes what a plan holds") {
             if (item.value->track == m.a)
                 t.template modify<model::Item>(item.id, [](auto& x) { x.mute = true; });
     }));
-    CHECK(compiles([&](auto& t) {
+    CHECK_FALSE(compiles([&](auto& t) {
         t.template modify<model::Track>(m.a, [](auto& x) {
             x.mute = true;
-            x.name = "renamed";  // with anything else, the whole edit compiles
+            x.name = "renamed";
         });
     }));
     engine.stop();

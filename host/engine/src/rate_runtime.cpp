@@ -73,37 +73,6 @@ void Engine::publishRateClock(detail::Plan& p, std::int64_t device, std::int64_t
     shared_.played.rateClockSequence_.store(seq + 2, std::memory_order_release);
 }
 
-namespace {
-// Persistent collections make scalar-only detection independent of track count.
-// The whole project compares equal apart from the scalar rate, so a field added
-// to model::Project can never pass as a scalar edit. Keep the collections in
-// step with model::Session.
-bool scalarOnly(const model::Session& a, const model::Session& b) {
-    {  // This list names every Session member: one added to Session is a build
-       // error here until scalarOnly says how it is compared.
-       // `context` and `contextView` are not compared: the plan does not read them
-       // (ADR-0095), so an edit of the context rides along with any of these.
-        [[maybe_unused]] const auto& [project, next, tempo, meters, timeMap, tracks, groups, items,
-                                      takes, media, midi, fx, routes, envelopes, autoItems, markers,
-                                      regions, racks, modules, cables, modulations, context,
-                                      contextView, scenes, clips, blobs, extraSections, version] =
-            a;
-    }
-    model::Project x = *a.project;
-    x.playrate.rate = b.project->playrate.rate;
-    return x == *b.project && a.tempo.sameStorage(b.tempo) && a.meters.sameStorage(b.meters) &&
-           a.tracks.sameStorage(b.tracks) && a.groups.sameStorage(b.groups) &&
-           a.items.sameStorage(b.items) && a.takes.sameStorage(b.takes) &&
-           a.media.sameStorage(b.media) && a.midi.sameStorage(b.midi) && a.fx.sameStorage(b.fx) &&
-           a.routes.sameStorage(b.routes) && a.envelopes.sameStorage(b.envelopes) &&
-           a.autoItems.sameStorage(b.autoItems) && a.markers.sameStorage(b.markers) &&
-           a.regions.sameStorage(b.regions) && a.racks.sameStorage(b.racks) &&
-           a.modules.sameStorage(b.modules) && a.cables.sameStorage(b.cables) &&
-           a.modulations.sameStorage(b.modulations) && a.scenes.sameStorage(b.scenes) &&
-           a.clips.sameStorage(b.clips) && a.blobs == b.blobs && a.extraSections == b.extraSections;
-}
-}  // namespace
-
 double Engine::effectivePlayrate() const {
     const detail::Plan* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     if (plan && plan->rateEnabled && !plan->syncRate && plan->timelines[0]->points().empty() &&
@@ -112,57 +81,40 @@ double Engine::effectivePlayrate() const {
     return shared_.played.effectivePlayrate_.load(std::memory_order_relaxed);
 }
 
-bool Engine::loadScalarRate(const model::Session& session, const std::filesystem::path& dir) {
-    auto* p = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
-    // Never while an edit is deferred, nor for the reload that ends the
-    // deferral (rateDeferredFrom_ is set until a plan is published): latest_
-    // is then the deferred session itself, so scalarOnly() would compare it
-    // with itself, and a pending value would let it through uncompiled
-    // (review 37b F1). The compile carries the pending value.
-    if (!control().backend_ || !control().latest_ || !p || !p->rateEnabled ||
-        control().rateSeekTarget_ || control().rateLoopTarget_ || control().notificationReload_ ||
-        control().rateDeferred_ || control().rateDeferredFrom_ || dir != p->projectDir ||
-        !scalarOnly(*control().latest_, session))
-        return false;
-    const auto saved = session.project->playrate.rate;
-    // An unchanged session can be an explicit maintenance reload. Only value
-    // edits (or retrying a coalesced value) qualify for the control shortcut.
-    if (!control().scalarPending_ && saved == control().latest_->project->playrate.rate)
-        return false;
+bool Engine::applyScalarRate(detail::Plan& plan, double saved) {
     // A chasing sync plan plays the saved rate times the chase scale (ADR-0071).
-    const auto value = p->syncRate ? std::clamp(saved * control().syncScale_, .25, 4.) : saved;
+    const auto value = plan.syncRate ? std::clamp(saved * control().syncScale_, .25, 4.) : saved;
     // A rate-enabled plan glides through exactly 1.0 like any other value (a
     // MIDI knob's centre lands there), on the converters it was compiled with.
     // A preserve-pitch plan compiled at exactly 1.0 reads its sources as tape
     // (exact at unity, plan_compile.cpp): leaving 1.0 needs the stretch converter, so
     // that prepares a plan, as leaving the unity bypass does.
-    if (value != 1 && p->masterPlayrate.preservePitch && p->masterPlayrate.rate == 1 &&
-        p->timelines[0]->points().empty() && !p->syncRate)
+    if (value != 1 && plan.masterPlayrate.preservePitch && plan.masterPlayrate.rate == 1 &&
+        plan.timelines[0]->points().empty() && !plan.syncRate)
         return false;
     if (!std::isfinite(value) || value < .25 || value > 4) return false;
-    if (value != p->requestedScalar) {
+    if (value != plan.requestedScalar) {
         // Keep controls newer than the consumed anchor for structural prediction.
         const auto words = readRateClock();
         const auto consumed = std::bit_cast<std::int64_t>(words[6]);
-        if (words[9] == p->generation)
-            std::erase_if(p->scalarHistory,
+        if (words[9] == plan.generation)
+            std::erase_if(plan.scalarHistory,
                           [&](const auto& old) { return old.device <= consumed; });
         // A bounded queue never loses the final request: defer/coalesce only
         // on saturation, and retry from service once output advances.
-        if (p->timelines[0]->scalarEdits.free() == 0 || p->timelines[1]->scalarEdits.free() == 0 ||
-            p->scalarHistory.size() == 1024) {
-            control().latest_ = std::make_shared<const model::Session>(session);
-            control().rateDeferredDir_ = dir;
+        if (plan.timelines[0]->scalarEdits.free() == 0 ||
+            plan.timelines[1]->scalarEdits.free() == 0 || plan.scalarHistory.size() == 1024) {
+            control().rateDeferredDir_ = plan.projectDir;
             control().scalarPending_ = true;
             shared_.rate.rateDeferredWake_.store(true);
             return true;
         }
-        const auto sequence = p->scalarPublication->load(std::memory_order_relaxed) + 1;
+        const auto sequence = plan.scalarPublication->load(std::memory_order_relaxed) + 1;
 
         // History storage is reserved before plan publication. Only fixed
         // queue writes and the commit follow this frontier read.
-        auto frontier =
-            std::max({p->timelines[0]->frontier(), p->timelines[1]->frontier(), p->rateSafeDevice});
+        auto frontier = std::max(
+            {plan.timelines[0]->frontier(), plan.timelines[1]->frontier(), plan.rateSafeDevice});
         // A renderer behind its render-ahead target may catch up past a
         // frontier read now before it takes the edit, which would arrive late
         // and force a recovery seek. Place the edit beyond everything it may
@@ -172,13 +124,14 @@ bool Engine::loadScalarRate(const model::Session& session, const std::filesystem
         // callback, so the edit lands after the device's latency (ADR-0071).
         if (start_.options_.anticipative &&
             words[8] == shared_.xport.epoch_.load(std::memory_order_acquire) &&
-            !p->rendererNodes.empty())
-            frontier = std::max(
-                frontier, consumed + start_.aheadFrames_ + static_cast<std::int64_t>(p->block) +
-                              p->rateDeviceMargin + static_cast<std::int64_t>(p->rate * .15) + 128);
+            !plan.rendererNodes.empty())
+            frontier = std::max(frontier, consumed + start_.aheadFrames_ +
+                                              static_cast<std::int64_t>(plan.block) +
+                                              plan.rateDeviceMargin +
+                                              static_cast<std::int64_t>(plan.rate * .15) + 128);
         // A callback can free a whole device block at once. Allow one such
         // refill burst (and at least two canonical quanta) before the edit.
-        const auto headroom = std::max({p->block, start_.config_.blockSize, 128u});
+        const auto headroom = std::max({plan.block, start_.config_.blockSize, 128u});
         const auto device = (frontier + headroom + 63) / 64 * 64;
         // Each move ramps over half as long again as the audio played since
         // the previous one (at least one device block, at most 300 ms), so the
@@ -193,22 +146,22 @@ bool Engine::loadScalarRate(const model::Session& session, const std::filesystem
         const auto epoch = shared_.xport.epoch_.load(std::memory_order_acquire);
         const auto heard = playedStream(epoch);
         const auto longest =
-            std::max<std::int64_t>(detail::scalarRampFrames(p->rate), p->smoothFrames);
+            std::max<std::int64_t>(detail::scalarRampFrames(plan.rate), plan.smoothFrames);
         const auto shortest = std::min<std::int64_t>(
-            longest, std::max<std::int64_t>(p->smoothFrames, start_.config_.blockSize));
+            longest, std::max<std::int64_t>(plan.smoothFrames, start_.config_.blockSize));
         std::int64_t ramp = longest;
         if (control().scalarHeardEpoch_ == epoch && heard >= control().scalarHeard_)
             ramp = std::clamp((heard - control().scalarHeard_) * 3 / 2, shortest, longest);
         control().scalarHeard_ = heard;
         control().scalarHeardEpoch_ = epoch;
-        const auto smoothing = detail::scalarSmoothingFrames(p->rate);
+        const auto smoothing = detail::scalarSmoothingFrames(plan.rate);
         const detail::ScalarRateEdit edit{device, value, sequence, static_cast<std::uint32_t>(ramp),
                                           smoothing};
-        p->scalarHistory.push_back(edit);
-        p->timelines[0]->scalarEdits.push(edit);
-        p->timelines[1]->scalarEdits.push(edit);
-        p->scalarPublication->store(sequence, std::memory_order_release);
-        p->requestedScalar = value;
+        plan.scalarHistory.push_back(edit);
+        plan.timelines[0]->scalarEdits.push(edit);
+        plan.timelines[1]->scalarEdits.push(edit);
+        plan.scalarPublication->store(sequence, std::memory_order_release);
+        plan.requestedScalar = value;
         // Launches placed on the old trajectory past the edit move with it
         // (S3): service places them again.
         voidRateLaunches(device);
@@ -222,7 +175,6 @@ bool Engine::loadScalarRate(const model::Session& session, const std::filesystem
             control().preparedSeekStale_ = true;
     }
     control().scalarPending_ = false;
-    control().latest_ = std::make_shared<const model::Session>(session);
     wakeRenderer();
     return true;
 }
@@ -239,7 +191,7 @@ void Engine::setSyncRate(double scale) {
     control().scalarPending_ = true;  // publish even though the saved rate is unchanged
     const auto dir = p->projectDir;
     const auto session = control().latest_;
-    if (!loadScalarRate(*session, dir)) control().scalarPending_ = false;
+    if (!tryLiveEdit(*session, dir)) control().scalarPending_ = false;
 }
 
 Status Engine::prepareRatePlan(detail::Plan& p) {

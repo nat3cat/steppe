@@ -1742,14 +1742,11 @@ class Engine {
                           std::uint64_t epoch, bool live) SUPPLE_RT;
     std::array<std::uint64_t, 13> readRateClock() const;
     Status prepareRatePlan(detail::Plan& plan);
-    bool loadScalarRate(const model::Session& session, const std::filesystem::path& projectDir);
-    // ADR-0095 (main thread): an edit of only the context points compiles nothing.
-    bool loadContextOnly(const model::Session& session, const std::filesystem::path& projectDir);
-    // ADR-0060/0061 (main thread): the mix-only edit path of load(), the
-    // write holds, and the held targets whose compiled curves are stale.
-    bool loadMixValues(const model::Session& session, const std::filesystem::path& projectDir);
-    // ADR-0092 (main thread): the patch-only edit path of load().
-    bool loadPatches(const model::Session& session, const std::filesystem::path& projectDir);
+    // Classify a live edit once, before publishing any part of it.
+    bool tryLiveEdit(const model::Session& session, const std::filesystem::path& projectDir);
+    bool applyScalarRate(detail::Plan& plan, double saved);
+    bool applyMixValues(detail::Plan& plan, const model::Session& session);
+    bool applyPatches(const model::Session& session, const std::vector<model::Id>& changed);
     bool releasesStaleCurve() const;  // a load must compile
     void applyPendingHolds();         // after a shortcut that publishes no plan
 
@@ -1900,7 +1897,7 @@ class Engine {
         std::uint64_t mixEdits_ = 0;
         std::uint64_t verifiedPlans_ = 0;
         // ADR-0093: the stream position, in this epoch, by which the renderer has
-        // taken the last published edit it reads (loadMixValues).
+        // taken the last published edit it reads (applyMixValues).
         std::uint64_t renderedAheadEpoch_ = 0;
         std::int64_t renderedAheadUntil_ = 0;
         std::uint64_t patchEdits_ = 0;
@@ -1957,7 +1954,7 @@ class Engine {
             // before publication; the renderer preserves these scheduled trajectories.
             SpscRing<detail::Plan*, 1024> ratePlanRequests_;
             std::atomic<detail::LiveWorkers*> liveWorkersReady_{nullptr};
-            // Moved before and after loadPatches applies patches (odd in between);
+            // Moved before and after applyPatches applies patches (odd in between);
             // executors read it before each block they process and stamp that
             // block's plug-in outputs with it. The app drops any other stamp.
             std::atomic<std::uint64_t> patchSeq_{0};
@@ -2184,7 +2181,8 @@ class Engine {
         Recording recording;
 
         // Shutdown: the main thread asks (shutdownRequested_, rendererQuit_); the
-        // audio thread reports (shutDown_, stoppedOnAudioThread_).
+        // audio thread acknowledges (shutDown_). The main thread records the
+        // outcome (stoppedOnAudioThread_) once the executors have joined.
         struct Shutdown {
             std::atomic<bool> shutdownRequested_{false};
             std::atomic<bool> shutDown_{false};

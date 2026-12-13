@@ -3,6 +3,7 @@
 // Route E stage 5: the plan dump (plan_dump.h) and the engine's check of each
 // compiled plan against a second compile (EngineOptions::verifyPlans).
 #include <doctest/doctest.h>
+#include "engine_fixture.h"
 
 #include <algorithm>
 #include <functional>
@@ -279,9 +280,7 @@ TEST_CASE("plan dump: a change to any compiled field shows in the dump (route E 
 TEST_CASE("plan dump: the engine compiles each plan twice and finds them equal (verifyPlans)" *
           doctest::description("rt")) {
     const auto s = richSession();
-    model::EditTxn t(s, s.version + 1);
-    t.create(model::Marker{});
-    const auto marked = commit(t);
+    const auto rebuilt = engine_fixture::recompiled(s);
     for (bool ahead : {false, true}) {
         INFO("anticipative " << ahead);
         auto pool = makePool();
@@ -294,7 +293,7 @@ TEST_CASE("plan dump: the engine compiles each plan twice and finds them equal (
         REQUIRE(engine.load(s));
         engine.play();
         backend.run(20);
-        REQUIRE(engine.load(marked));
+        REQUIRE(engine.load(rebuilt));
         backend.run(20);
         engine.stop();
         CHECK(engine.processErrors() == 0);

@@ -3,6 +3,7 @@
 // Patch-only FX edits reach the running instances without a plan (route E
 // stage 3, ADR-0092): dummy devices and the fixture plug-ins only.
 #include <doctest/doctest.h>
+#include "engine_fixture.h"
 
 #include <filesystem>
 #include <limits>
@@ -74,13 +75,6 @@ model::Session repatched(const Patched& p, std::uint64_t version) {
     model::EditTxn t(p.session, version);
     t.modify<model::FxInstance>(p.trackGain, [](auto& fx) { fx.patch = gainPatch(-14); });
     t.modify<model::FxInstance>(p.masterGain, [](auto& fx) { fx.patch = gainPatch(-9); });
-    return t.commit().value();
-}
-
-// The same session with an audible no-op that needs a compile (a marker).
-model::Session withMarker(const model::Session& s, std::uint64_t version) {
-    model::EditTxn t(s, version);
-    t.create(model::Marker{});
     return t.commit().value();
 }
 
@@ -172,7 +166,7 @@ TEST_CASE("a patch-only edit while playing sounds exactly like a compiled reload
                         }
                     const auto generation = engine.planGeneration();
                     if (run == 0) REQUIRE(engine.load(next));
-                    if (run == 1) REQUIRE(engine.load(withMarker(next, 4)));
+                    if (run == 1) REQUIRE(engine.load(engine_fixture::recompiled(next, 4)));
                     // The renderer takes the compiled plan where it stands,
                     // full: one still finishing the pass that filled it would
                     // otherwise render one more block from the old plan once
@@ -274,8 +268,8 @@ TEST_CASE("a patch edit a running instance cannot take compiles") {
         };
     };
     CHECK_FALSE(compiles(patch(-12)));
-    // With anything else, the whole edit compiles.
-    CHECK(compiles([&](auto& t) {
+    // A rename can travel with a patch. A mix change needs an atomic swap.
+    CHECK_FALSE(compiles([&](auto& t) {
         patch(-12)(t);
         t.template modify<model::Track>(p.track, [](auto& x) { x.name = "renamed"; });
     }));
@@ -481,7 +475,7 @@ TEST_CASE("a bridged FX's patch-only edit costs no more bridge requests than its
         t.modify<model::FxInstance>(p.trackGain, [](auto& fx) { fx.patch = gainPatch(-14); });
         const auto next = t.commit().value();
         const auto before = host::bridgeRequests();
-        REQUIRE(engine.load(compiled ? withMarker(next, 4) : next));
+        REQUIRE(engine.load(compiled ? engine_fixture::recompiled(next, 4) : next));
         backend.run(2);
         for (int i = 0; i < 3; ++i) engine.service();
         const auto used = host::bridgeRequests() - before;

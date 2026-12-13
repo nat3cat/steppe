@@ -501,7 +501,6 @@ void Engine::stop() {
     // Silence from the next cycle on, then stop the backend: its final
     // zero-frame callback stops every plugin on the audio thread.
     shared_.shutdown.shutdownRequested_.store(true, std::memory_order_release);
-    shared_.shutdown.stoppedOnAudioThread_ = false;
     if (control().renderer_.joinable()) {  // the renderer stops every plugin as it ends
         shared_.shutdown.rendererQuit_.store(true, std::memory_order_release);
         wakeRenderer();
@@ -529,15 +528,19 @@ void Engine::stop() {
     // contract, or that ran a cycle after the request) here.
     // (The executor running every node or the rendered ones: in-callback, the
     // callback's; anticipative, the renderer's. The other is empty.)
+    // Sample the acknowledgement after both joins. A callback can service the
+    // request immediately, before the control thread even enters stop().
+    bool audioStopped = shared_.shutdown.shutDown_.load();
     for (const Executor whole : {Executor::Callback, Executor::Renderer})
         for (host::Instance* in : exec(whole).processing_)
             if (in->processing()) {
-                shared_.shutdown.stoppedOnAudioThread_ = false;
+                audioStopped = false;
                 in->stopProcessing();
             }
     ExecutorState& lx = exec(Executor::Live);
-    if (!lx.processing_.empty()) shared_.shutdown.stoppedOnAudioThread_ = false;
+    if (!lx.processing_.empty()) audioStopped = false;
     for (host::Instance* in : lx.processing_) in->stopProcessing();
+    shared_.shutdown.stoppedOnAudioThread_ = audioStopped;
     for (ExecutorState& x : exec_) {
         for (host::Instance* in : x.processing_) in->setOwner(nullptr);
         x.processing_.clear();
@@ -620,16 +623,8 @@ Status Engine::load(const model::Session& session, const std::filesystem::path& 
 
 Status Engine::loadNow(const model::Session& session, const std::filesystem::path& projectDir) {
     if (recording()) SUPPLE_TRY(model::validateRecordingPlayrate(session));
-    // Neither shortcut may release a hold whose compiled curve is stale; the
-    // scalar one publishes no mix values, so it carries pending holds after.
-    const bool compile = control().midiSettingsDirty_ || releasesStaleCurve();
-    if (!compile && loadContextOnly(session, projectDir)) return {};
-    if (!compile && loadScalarRate(session, projectDir)) {
-        applyPendingHolds();
-        return {};
-    }
-    if (!compile && loadMixValues(session, projectDir)) return {};
-    if (!compile && loadPatches(session, projectDir)) {
+    if (!control().midiSettingsDirty_ && !releasesStaleCurve() &&
+        tryLiveEdit(session, projectDir)) {
         applyPendingHolds();
         return {};
     }
@@ -1476,7 +1471,7 @@ void Engine::service() {
     if (control().scalarPending_ && control().latest_) {
         const auto session = control().latest_;
         const auto dir = control().rateDeferredDir_;
-        loadScalarRate(*session, dir);
+        tryLiveEdit(*session, dir);
     }
     serviceLaunches();  // the clip launcher's acks and misses (ADR-0097)
     placeCapture();
@@ -1970,7 +1965,6 @@ void Engine::cycle(const float* const* in, float* const* out, std::uint32_t fram
         }
         if (!shared_.shutdown.shutDown_.load()) {
             whole.playing_ = false;
-            shared_.shutdown.stoppedOnAudioThread_ = true;
             shared_.shutdown.shutDown_.store(true);
         }
         return;
@@ -2212,7 +2206,6 @@ void Engine::cycleBody(const float* const* in, float* const* out, std::uint32_t 
             }
             cx.processing_.clear();
             cx.playing_ = false;
-            shared_.shutdown.stoppedOnAudioThread_ = true;
             shared_.shutdown.shutDown_.store(true);
         }
         silence(out, 0, frames);

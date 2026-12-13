@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -1757,6 +1758,8 @@ struct ExecutorChanges {
     bool live = false, rendered = false;
 };
 ExecutorChanges changedExecutors(const Plan& p, const model::Session& s);
+bool sameInputsExcept(const model::Session& a, const model::Session& b,
+                      std::initializer_list<model::Kind> allowed);
 // An executor's copy of the published values into the nodes and edges its
 // class reads (`cls` as for wrapTo), at the start of a block.
 void syncMix(Plan& p, NodeClass cls) SUPPLE_RT;
