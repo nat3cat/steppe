@@ -51,8 +51,30 @@ struct FaderControl {
         for (int i = 0; i < 4; ++i) pan[i].set(c[i], automated ? 0 : frames);
         gate.set(muted ? 0 : 1, frames);
     }
-    PanMatrix nextPan() SUPPLE_RT {
-        return {pan[0].next(), pan[1].next(), pan[2].next(), pan[3].next()};
+    struct Level {
+        double gain, gate;
+        PanMatrix pan;
+    };
+    Level next() SUPPLE_RT {
+        const double g = gate.next();
+        return {gain.next() * g, g, {pan[0].next(), pan[1].next(), pan[2].next(), pan[3].next()}};
+    }
+    // Controls are constant between callbacks unless an envelope or modulation
+    // drives them. A static edit can still be ramping towards its new target.
+    void run(std::uint32_t n, bool varying, auto update, auto render) SUPPLE_RT {
+        if (!n) return;
+        if (!varying) {
+            update(0);
+            if (!(gain.left || gate.left || pan[0].left || pan[1].left || pan[2].left ||
+                  pan[3].left)) {
+                render(0, n, next());
+                return;
+            }
+        }
+        for (std::uint32_t i = 0; i < n; ++i) {
+            if (varying) update(i);
+            render(i, i + 1, next());
+        }
     }
     void reset() SUPPLE_RT { *this = {}; }
 };
@@ -214,6 +236,23 @@ struct ConsoleStage {
             const float t = static_cast<float>(fadeFrom + (1 - fadeFrom) * (span - --left) / span);
             ol = pl + (ol - pl) * t;
             or_ = pr + (or_ - pr) * t;
+        }
+        lastGain = gain;
+    }
+    // A constant-gain span can go through either library in one call. During
+    // an algorithm crossfade the two stages still advance sample by sample.
+    void process(float* l, float* r, std::uint32_t n, double gain = 1) SUPPLE_RT {
+        if (left || n <= 1) {
+            for (std::uint32_t i = 0; i < n; ++i) sample(l[i], r[i], l[i], r[i], gain);
+            return;
+        }
+        const float* in[] = {l, r};
+        float* out[] = {l, r};
+        if (Slot::native(current.algorithm)) {
+            if (lastGain != gain) current.console9.set(gain);
+            current.console9.process(in, out, n);
+        } else {
+            current.every.process(in, out, n, gain);
         }
         lastGain = gain;
     }

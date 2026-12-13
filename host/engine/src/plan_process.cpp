@@ -1367,6 +1367,176 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
     return true;
 }
 
+// Strip meters read the post-pan signal before encoding. A master meters
+// the decoded output, including its own items.
+struct StripMeter {
+    double peakL = 0, peakR = 0, sumL = 0, sumR = 0;
+    void add(double l, double r) SUPPLE_RT {
+        peakL = std::max(peakL, std::fabs(l));
+        peakR = std::max(peakR, std::fabs(r));
+        sumL += l * l;
+        sumR += r * r;
+    }
+    void publish(Node& node) const SUPPLE_RT {
+        node.meterPeak[0] = static_cast<float>(peakL);
+        node.meterPeak[1] = static_cast<float>(peakR);
+        node.meterSumSq[0] = static_cast<float>(sumL);
+        node.meterSumSq[1] = static_cast<float>(sumR);
+    }
+};
+
+void stripFader(Node& node, std::int64_t pos, std::uint32_t n, std::uint32_t smooth,
+                bool postItems) SUPPLE_RT {
+    const bool volumeCurve = node.volumeCurve(), panCurve = node.panCurve();
+    const bool automated = volumeCurve || node.vcas.automated() || panCurve ||
+                           node.extraPanCurve() || !node.mixMods.empty();
+    const auto update = [&](std::uint32_t i) {
+        const auto at = pos + i;
+        double db = volumeCurve ? node.autoVolume.at(at) : node.volumeDb;
+        // Modulation adds after automation; the sum stays in range (M-i).
+        if (node.modVolume >= 0 && db > model::kSilenceDb)
+            db = std::clamp(db + node.modOffset(node.modVolume, i), model::kSilenceDb, kMixMaxDb);
+        PanSettings panSettings = node.panSettings;
+        panSettings.pan = panCurve ? node.autoPan.at(at) : node.pan;
+        if (node.modPan >= 0)
+            panSettings.pan =
+                std::clamp(panSettings.pan + node.modOffset(node.modPan, i), -100., 100.);
+        if (node.autoWidth.active() && !node.holdWidth) panSettings.width = node.autoWidth.at(at);
+        if (node.modWidth >= 0)
+            panSettings.width =
+                std::clamp(panSettings.width + node.modOffset(node.modWidth, i), -100., 100.);
+        if (node.autoPanLeft.active() && !node.holdPanLeft)
+            panSettings.left = node.autoPanLeft.at(at);
+        if (node.autoPanRight.active() && !node.holdPanRight)
+            panSettings.right = node.autoPanRight.at(at);
+        if (node.autoPanBoost.active() && !node.holdPanBoost)
+            panSettings.law.boost = node.autoPanBoost.at(at) >= .5;
+        const PanMatrix& panTarget = node.panCache.at(panSettings);
+        bool ownMuted = node.autoMute.active() ? node.autoMute.at(at) >= .5 : node.mute;
+        node.vcas.evaluate(at, db, ownMuted);
+        if (!node.vcas.empty()) db = std::min(db, model::kFaderCeilingDb);
+        const bool muted = node.soloSilenced || ownMuted;
+        const double g = volumeCurve || node.modVolume >= 0 || !node.vcas.empty()
+                             ? stripGain(node.master, db)
+                             : node.staticGain;
+        node.fader.set(g, panTarget, muted, automated, smooth);
+        if (node.postKeyed) node.keyFader.set(g, panTarget, ownMuted, automated, smooth);
+    };
+
+    StripMeter meter;
+    const bool metered = node.meterSlot != 0xffff;
+    const auto render = [&](std::uint32_t first, std::uint32_t end,
+                            const FaderControl::Level& level) {
+        for (auto i = first; i < end; ++i) {
+            if (!node.vcas.empty()) node.auxPostGain[i] = static_cast<float>(level.gain);
+            const float l = node.sum.l[i], r = node.sum.r[i];
+            if (node.master) {
+                // A balance (pan mode, 0 dB law): one gain per side. Items on
+                // the master are already mixed, so only the mute ramps them.
+                const auto balance = [&](Stereo& out, const FaderControl::Level& f) {
+                    out.l[i] = l * static_cast<float>(f.gain * f.pan.ll);
+                    out.r[i] = r * static_cast<float>(f.gain * f.pan.rr);
+                    if (postItems) {
+                        if (&out == &node.post) {
+                            node.mix.l[i] = out.l[i];
+                            node.mix.r[i] = out.r[i];
+                        }
+                        out.l[i] += node.items.l[i] * static_cast<float>(f.gate);
+                        out.r[i] += node.items.r[i] * static_cast<float>(f.gate);
+                    }
+                };
+                balance(node.post, level);
+                if (node.postKeyed) balance(node.postKey, node.keyFader.next());
+                if (metered) meter.add(double(node.post.l[i]), double(node.post.r[i]));
+            } else {
+                double pl, pr;
+                applyPan(level.pan, l, r, pl, pr);
+                node.post.l[i] = static_cast<float>(pl);
+                node.post.r[i] = static_cast<float>(pr);
+                if (metered) meter.add(pl * level.gain, pr * level.gain);
+                if (node.postKeyed) {
+                    const auto key = node.keyFader.next();
+                    applyPan(key.pan, l, r, pl, pr);
+                    node.keyEncoder.sample(static_cast<float>(pl), static_cast<float>(pr),
+                                           node.postKey.l[i], node.postKey.r[i], key.gain);
+                }
+            }
+        }
+        if (!node.master)
+            node.encoder.process(node.post.l.data() + first, node.post.r.data() + first,
+                                 end - first, level.gain);
+    };
+    // A mute curve changes the gate without disabling smoothing of the gain.
+    node.fader.run(n, automated || node.autoMute.active() || !node.vcas.empty(), update, render);
+    if (metered) meter.publish(node);
+}
+
+void sendFader(Node& node, Edge& e, std::int64_t pos, std::uint32_t n,
+               std::uint32_t smooth) SUPPLE_RT {
+    const Stereo& input = e.tap == model::Tap::PreFx ? node.preFx : node.preFader;
+    const bool post = e.tap == model::Tap::PostFader;
+    const bool volumeCurve = e.volumeCurve(), panCurve = e.panCurve();
+    const bool stripVolumeCurve = e.stripVolumeCurve(), stripPanCurve = e.stripPanCurve();
+    const bool automated = volumeCurve || panCurve || e.modVolume >= 0 ||
+                           (post && (stripVolumeCurve || e.vcas.automated())) ||
+                           (e.followPan && stripPanCurve) || e.extraPanCurve();
+    const auto update = [&](std::uint32_t i) {
+        const auto at = pos + i;
+        double sourceDb = stripVolumeCurve ? e.stripVolume.at(at) : node.volumeDb;
+        bool sourceMute = e.stripMute.active() ? e.stripMute.at(at) >= .5 : node.mute;
+        if (post) {
+            e.vcas.evaluate(at, sourceDb, sourceMute);
+            // A post-fader send starts from the member's applied level;
+            // attenuation cannot recover gain beyond the member's ceiling.
+            if (!e.vcas.empty()) sourceDb = std::min(sourceDb, model::kFaderCeilingDb);
+        }
+        double routeDb = volumeCurve ? e.autoVolume.at(at) : e.volumeDb;
+        if (e.modVolume >= 0 && routeDb > model::kSilenceDb)
+            routeDb =
+                std::clamp(routeDb + node.modOffset(e.modVolume, i), model::kSilenceDb, kMixMaxDb);
+        const double sourcePan = stripPanCurve ? e.stripPan.at(at) : node.pan;
+        const double pan = panCurve ? e.autoPan.at(at) : e.followPan ? sourcePan : e.pan;
+        const bool muted = node.soloSilenced || (post && sourceMute) ||
+                           (e.autoMute.active() ? e.autoMute.at(at) >= .5 : e.muted);
+        // -inf plus a send boost remains -inf.
+        const double db = (routeDb <= model::kSilenceDb || (post && sourceDb <= model::kSilenceDb))
+                              ? model::kSilenceDb
+                              : routeDb + (post ? sourceDb : 0);
+        const double g =
+            volumeCurve || e.modVolume >= 0 || (post && (stripVolumeCurve || !e.vcas.empty()))
+                ? db <= model::kSilenceDb ? 0.0 : console9::faderGain(db)
+                : e.staticGain;
+        // A following send takes the strip's mode, positions and law (ADR-0066).
+        const PanMatrix& panTarget = e.panCache.at(e.panSettings(pan, at));
+        e.fader.set(g, panTarget, muted, automated, smooth);
+    };
+    const auto render = [&](std::uint32_t first, std::uint32_t end,
+                            const FaderControl::Level& level) {
+        // A rack input is a linear tap with route controls and no console.
+        const double scale = e.rackIn >= 0 ? std::clamp(level.gain, 0., 4.) : 1.;
+        for (auto i = first; i < end; ++i) {
+            float l = input.l[i], r = input.r[i];
+            if (e.mono) l = r = .5f * (l + r);
+            if (e.invert) {
+                l = -l;
+                r = -r;
+            }
+            double pl, pr;
+            applyPan(level.pan, l, r, pl, pr);
+            e.encoded.l[i] = static_cast<float>(pl * scale);
+            e.encoded.r[i] = static_cast<float>(pr * scale);
+        }
+        if (e.rackIn < 0)
+            e.encoder.process(e.encoded.l.data() + first, e.encoded.r.data() + first, end - first,
+                              level.gain);
+    };
+    e.fader.run(
+        n, automated || e.autoMute.active() || (post && (e.stripMute.active() || !e.vcas.empty())),
+        update, render);
+    // The channel map moves the encoded channels, after the pan.
+    if (e.mapped)
+        for (std::uint32_t i = 0; i < n; ++i) e.applyMap(e.encoded.l[i], e.encoded.r[i]);
+}
 }  // namespace
 
 void rackTimelineEvents(Plan& p, Node& node, NotesFeed& feed, std::int64_t pos,
@@ -1506,9 +1676,7 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
         if (r)
             for (std::uint32_t i = 0; i < n; ++i) node.sum.r[i] += r[i];
     }
-    if (node.decodeInput)
-        for (std::uint32_t i = 0; i < n; ++i)
-            node.decoder.sample(node.sum.l[i], node.sum.r[i], node.sum.l[i], node.sum.r[i]);
+    if (node.decodeInput) node.decoder.process(node.sum.l.data(), node.sum.r.data(), n);
     // Rack sends (ADR-0075): never encoded, so added after the decode, each
     // through its compensation delay.
     for (std::size_t ei : node.in)
@@ -1756,175 +1924,9 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
             node.utility.process(node.sum.l.data(), node.sum.r.data(), n);
     }
     node.preFader.copyFrom(node.sum, n);
-    // Metering (P5.3c): a strip's meter shows the signal before the console
-    // encode — after the fader and after the pan law (one multiply per channel
-    // per sample, with the pan gains computed from libs/console9 when the pan
-    // moves); a master's meter is its output, the signal the device is given.
-    const bool metered = node.meterSlot != 0xffff;
-    double meterPeakL = 0.0, meterPeakR = 0.0, meterSumL = 0.0, meterSumR = 0.0;
-    // Fader controls, pan and mute act before the channel encode; masters balance decoded audio.
-    for (std::uint32_t i = 0; i < n; ++i) {
-        const auto at = pos + i;
-        const bool volumeCurve = node.volumeCurve(), panCurve = node.panCurve();
-        double db = volumeCurve ? node.autoVolume.at(at) : node.volumeDb;
-        // Modulation adds after automation; the sum stays in range (M-i).
-        if (node.modVolume >= 0 && db > model::kSilenceDb)
-            db = std::clamp(db + node.modOffset(node.modVolume, i), model::kSilenceDb, kMixMaxDb);
-        PanSettings panSettings = node.panSettings;
-        panSettings.pan = panCurve ? node.autoPan.at(at) : node.pan;
-        if (node.modPan >= 0)
-            panSettings.pan =
-                std::clamp(panSettings.pan + node.modOffset(node.modPan, i), -100., 100.);
-        if (node.autoWidth.active() && !node.holdWidth) panSettings.width = node.autoWidth.at(at);
-        if (node.modWidth >= 0)
-            panSettings.width =
-                std::clamp(panSettings.width + node.modOffset(node.modWidth, i), -100., 100.);
-        if (node.autoPanLeft.active() && !node.holdPanLeft)
-            panSettings.left = node.autoPanLeft.at(at);
-        if (node.autoPanRight.active() && !node.holdPanRight)
-            panSettings.right = node.autoPanRight.at(at);
-        if (node.autoPanBoost.active() && !node.holdPanBoost)
-            panSettings.law.boost = node.autoPanBoost.at(at) >= .5;
-        const PanMatrix& panTarget = node.panCache.at(panSettings);
-        bool ownMuted = node.autoMute.active() ? node.autoMute.at(at) >= .5 : node.mute;
-        node.vcas.evaluate(at, db, ownMuted);
-        if (!node.vcas.empty()) db = std::min(db, model::kFaderCeilingDb);
-        const bool muted = node.soloSilenced || ownMuted;
-        const double g = volumeCurve || node.modVolume >= 0 || !node.vcas.empty()
-                             ? stripGain(node.master, db)
-                             : node.staticGain;
-        const bool automated = volumeCurve || node.vcas.automated() || panCurve ||
-                               node.extraPanCurve() || !node.mixMods.empty();
-        node.fader.set(g, panTarget, muted, automated, p.smoothFrames);
-        const double gate = node.fader.gate.next();
-        const double gain = node.fader.gain.next() * gate;
-        const PanMatrix pan = node.fader.nextPan();
-        if (!node.vcas.empty()) node.auxPostGain[i] = static_cast<float>(gain);
-        double keyGain = 0, keyGate = 0;
-        PanMatrix keyPan = pan;
-        if (node.postKeyed) {
-            node.keyFader.set(g, panTarget, ownMuted, automated, p.smoothFrames);
-            keyGate = node.keyFader.gate.next();
-            keyGain = node.keyFader.gain.next() * keyGate;
-            keyPan = node.keyFader.nextPan();
-        }
-        if (node.master) {
-            // A balance (pan mode, 0 dB law): one gain per side.
-            node.post.l[i] = node.sum.l[i] * static_cast<float>(gain * pan.ll);
-            node.post.r[i] = node.sum.r[i] * static_cast<float>(gain * pan.rr);
-            if (node.postKeyed) {
-                node.postKey.l[i] = node.sum.l[i] * static_cast<float>(keyGain * keyPan.ll);
-                node.postKey.r[i] = node.sum.r[i] * static_cast<float>(keyGain * keyPan.rr);
-            }
-            // Its own items (ADR-0057): already mixed, so only the mute ramps them.
-            if (postItems) {
-                node.mix.l[i] = node.post.l[i];
-                node.mix.r[i] = node.post.r[i];
-                node.post.l[i] += node.items.l[i] * static_cast<float>(gate);
-                node.post.r[i] += node.items.r[i] * static_cast<float>(gate);
-                if (node.postKeyed) {
-                    node.postKey.l[i] += node.items.l[i] * static_cast<float>(keyGate);
-                    node.postKey.r[i] += node.items.r[i] * static_cast<float>(keyGate);
-                }
-            }
-            if (metered) {
-                meterPeakL = std::max(meterPeakL, std::fabs(double(node.post.l[i])));
-                meterPeakR = std::max(meterPeakR, std::fabs(double(node.post.r[i])));
-                meterSumL += double(node.post.l[i]) * double(node.post.l[i]);
-                meterSumR += double(node.post.r[i]) * double(node.post.r[i]);
-            }
-        } else {
-            double pl, pr;
-            applyPan(pan, node.sum.l[i], node.sum.r[i], pl, pr);
-            if (node.postKeyed) {
-                double kl, kr;
-                applyPan(keyPan, node.sum.l[i], node.sum.r[i], kl, kr);
-                node.keyEncoder.sample(static_cast<float>(kl), static_cast<float>(kr),
-                                       node.postKey.l[i], node.postKey.r[i], keyGain);
-            }
-            node.encoder.sample(static_cast<float>(pl), static_cast<float>(pr), node.post.l[i],
-                                node.post.r[i], gain);
-            if (metered) {
-                const double l = pl * gain, r = pr * gain;
-                meterPeakL = std::max(meterPeakL, std::fabs(l));
-                meterPeakR = std::max(meterPeakR, std::fabs(r));
-                meterSumL += l * l;
-                meterSumR += r * r;
-            }
-        }
-    }
-    if (metered) {
-        node.meterPeak[0] = static_cast<float>(meterPeakL);
-        node.meterPeak[1] = static_cast<float>(meterPeakR);
-        node.meterSumSq[0] = static_cast<float>(meterSumL);
-        node.meterSumSq[1] = static_cast<float>(meterSumR);
-    }
+    stripFader(node, pos, n, p.smoothFrames, postItems);
     // Independent encoders run at the source, before PDC and frontier publication.
-    for (std::size_t ei : node.out) {
-        Edge& e = p.edges[ei];
-        const Stereo& input = e.tap == model::Tap::PreFx ? node.preFx : node.preFader;
-        for (std::uint32_t i = 0; i < n; ++i) {
-            const auto at = pos + i;
-            const bool post = e.tap == model::Tap::PostFader;
-            const bool volumeCurve = e.volumeCurve(), panCurve = e.panCurve();
-            const bool stripVolumeCurve = e.stripVolumeCurve(), stripPanCurve = e.stripPanCurve();
-            double sourceDb = stripVolumeCurve ? e.stripVolume.at(at) : node.volumeDb;
-            bool sourceMute = e.stripMute.active() ? e.stripMute.at(at) >= .5 : node.mute;
-            if (post) {
-                e.vcas.evaluate(at, sourceDb, sourceMute);
-                // A post-fader send starts from the member's applied level;
-                // attenuation cannot recover gain beyond the member's ceiling.
-                if (!e.vcas.empty()) sourceDb = std::min(sourceDb, model::kFaderCeilingDb);
-            }
-            double routeDb = volumeCurve ? e.autoVolume.at(at) : e.volumeDb;
-            if (e.modVolume >= 0 && routeDb > model::kSilenceDb)
-                routeDb = std::clamp(routeDb + node.modOffset(e.modVolume, i), model::kSilenceDb,
-                                     kMixMaxDb);
-            const double sourcePan = stripPanCurve ? e.stripPan.at(at) : node.pan;
-            const double pan = panCurve ? e.autoPan.at(at) : e.followPan ? sourcePan : e.pan;
-            const bool muted = node.soloSilenced || (post && sourceMute) ||
-                               (e.autoMute.active() ? e.autoMute.at(at) >= .5 : e.muted);
-            // -inf plus a send boost remains -inf.
-            const double db =
-                (routeDb <= model::kSilenceDb || (post && sourceDb <= model::kSilenceDb))
-                    ? model::kSilenceDb
-                    : routeDb + (post ? sourceDb : 0);
-            const double g =
-                volumeCurve || e.modVolume >= 0 || (post && (stripVolumeCurve || !e.vcas.empty()))
-                    ? db <= model::kSilenceDb ? 0.0 : console9::faderGain(db)
-                    : e.staticGain;
-            // A following send takes the strip's mode, positions and law (ADR-0066).
-            const PanMatrix& panTarget = e.panCache.at(e.panSettings(pan, at));
-            e.fader.set(g, panTarget, muted,
-                        volumeCurve || panCurve || e.modVolume >= 0 ||
-                            (post && (stripVolumeCurve || e.vcas.automated())) ||
-                            (e.followPan && stripPanCurve) || e.extraPanCurve(),
-                        p.smoothFrames);
-            float l = input.l[i], r = input.r[i];
-            if (e.mono) l = r = .5f * (l + r);
-            if (e.invert) {
-                l = -l;
-                r = -r;
-            }
-            const double sendLevel = e.fader.gain.next() * e.fader.gate.next();
-            const PanMatrix sendPan = e.fader.nextPan();
-            double pl, pr;
-            applyPan(sendPan, l, r, pl, pr);
-            if (e.rackIn >= 0) {
-                // A rack input is a linear tap, including its route controls,
-                // and has no console encoder (rack.md §2.4).
-                const double level = std::clamp(sendLevel, 0., 4.);
-                e.encoded.l[i] = static_cast<float>(pl * level);
-                e.encoded.r[i] = static_cast<float>(pr * level);
-            } else {
-                e.encoder.sample(static_cast<float>(pl), static_cast<float>(pr), e.encoded.l[i],
-                                 e.encoded.r[i], sendLevel);
-            }
-            // The channel map acts on the send's output (after its pan): the
-            // encode is per channel, so moving encoded channels is exact.
-            e.applyMap(e.encoded.l[i], e.encoded.r[i]);
-        }
-    }
+    for (std::size_t ei : node.out) sendFader(node, p.edges[ei], pos, n, p.smoothFrames);
     if (p.rateEnabled)
         for (const auto& clip : node.clips)
             if (clip.rateState->failed ||
