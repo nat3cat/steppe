@@ -197,6 +197,28 @@ TEST_CASE("a new session: master, one tempo point, one meter, counters past them
     CHECK(checkInvariants(s));
 }
 
+TEST_CASE("a successful edit check applies only to its own draft") {
+    const Session base = Session::create();
+    EditTxn edit(base, 1);
+    REQUIRE(edit.validateEdit(base.project->sampleRate));
+    EditTxn saved = edit;
+    auto project = edit.project();
+    project.playrate.rate = 42;
+    edit.setProject(project);
+    auto invalidRate = edit.commit();
+    REQUIRE_FALSE(invalidRate);
+    CHECK(invalidRate.error().code == "playrate.range");
+
+    edit = saved;
+    TrackGroup group;
+    group.members = {kMaster, kMaster};
+    edit.create(group);
+    auto invalidGroup = edit.commit();
+    REQUIRE_FALSE(invalidGroup);
+    CHECK(invalidGroup.error().code == "group.member");
+    CHECK(saved.commit());
+}
+
 TEST_CASE("transactions: new IDs, change lists, revisions, structural sharing") {
     const Session s0 = Session::create();
     EditTxn t(s0, 7);
@@ -205,7 +227,14 @@ TEST_CASE("transactions: new IDs, change lists, revisions, structural sharing") 
     CHECK(a == Id{Kind::Track, 1});
     CHECK(b == Id{Kind::Track, 2});
     CHECK(t.get<Track>(a)->name == "A");  // reads see the transaction's edits
+    auto before = t.preview();
+    auto saved = t;
+    CHECK(before.tracks.sameStorage(t.preview().tracks));
+    CHECK(before.timeMap == s0.timeMap);
     const Id c = addTrack(t, "C");
+    CHECK_FALSE(before.tracks.contains(c));
+    CHECK_FALSE(saved.get<Track>(c));
+    CHECK(saved.preview().tracks.sameStorage(before.tracks));
     t.modify<Track>(kMaster, [&](Track& m) { m.children.erase(m.children.end() - 1); });
     t.remove<Track>(c);  // created and removed: no change recorded
     auto changes = t.changes();
@@ -216,6 +245,8 @@ TEST_CASE("transactions: new IDs, change lists, revisions, structural sharing") 
     auto s1 = t.commit();
     REQUIRE(s1);
     CHECK(s1->version == 7);
+    CHECK(s1->timeMap == s0.timeMap);
+    CHECK(s1->tracks.sameStorage(t.preview().tracks));
     CHECK(s1->tracks.entry(a)->rev == 7);
     CHECK(s1->next[Kind::Track] == 4);       // tr_3 was used (then removed): never reused
     CHECK(s1->items.sameStorage(s0.items));  // untouched collections are shared

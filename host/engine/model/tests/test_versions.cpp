@@ -634,7 +634,7 @@ TEST_CASE(
     auto commitBlob = [&](const std::string& key) {
         auto state = *vs.head();
         state.version = vs.nextVersion();
-        state.blobs.clear();
+        state.blobs = {};
         auto source = std::make_shared<MidiSource>();
         source->sequence.length = 960;
         source->sequence.notes.resize(8000);
@@ -642,7 +642,7 @@ TEST_CASE(
         state.next[Kind::Midi] = 2;
         auto data = std::make_shared<Blob>();
         data->data.resize(128 * 1024);
-        state.blobs.emplace(key, data);
+        state.blobs.put(key, data);
         REQUIRE(vs.commit(std::move(state), {key, "test", {}, {}}, {}, {}));
         return std::weak_ptr<const Blob>(data);
     };

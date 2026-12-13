@@ -606,9 +606,8 @@ struct VersionStore::RetainedSize {
     void add(const Version& v) {
         const auto& s = *v.session;
         std::uint64_t metadata = sizeof(v) + sizeof(s) + v.changes.size() * sizeof(Change) +
-                                 v.created.size() * sizeof(Id) + jsonBytes(s.extraSections) +
-                                 v.txn.label.size() + v.txn.origin.size() +
-                                 v.txn.coalesceKey.size();
+                                 v.created.size() * sizeof(Id) + v.txn.label.size() +
+                                 v.txn.origin.size() + v.txn.coalesceKey.size();
         for (const auto& invocation : v.txn.invocations)
             metadata += sizeof(invocation) + invocation.command.size() + jsonBytes(invocation.args);
         for (const auto& [id, fields] : v.squashedFields) {
@@ -618,6 +617,7 @@ struct VersionStore::RetainedSize {
         metadata += v.mergeRemap.size() * sizeof(std::pair<const Id, Id>);
         metadataBytes.emplace(v.id, metadata);
         bytes += metadata;
+        if (s.extraSections) add(v.id, s.extraSections.get(), jsonBytes(*s.extraSections));
         add(v.id, s.project.get(), measured(s.project));
         forEachCollection(s, [&](const auto& objects) { map(v.id, objects); });
         for (const auto& [hash, blob] : s.blobs)

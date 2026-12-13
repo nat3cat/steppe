@@ -1101,7 +1101,7 @@ class Ruler : public ui::Node {
     // The map without the meter change being dragged: where its bar lines
     // fall is where the change can land.
     time::TimeMap meterRest() const {
-        const auto& tm = *view_.session().timeMap;
+        const time::TimeMap& tm = *view_.session().timeMap;
         std::vector<time::MeterChange> rest;
         for (const auto& m : tm.meter())
             if (m.bar != static_cast<int>(originalStart_)) rest.push_back(m);

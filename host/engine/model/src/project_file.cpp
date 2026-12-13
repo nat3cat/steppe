@@ -264,8 +264,12 @@ void shareRevisions(Session& s, const Session* p) {
     if (toJson(*s.project) == toJson(*p->project)) s.project = p->project;
     if (s.tempo.sameStorage(p->tempo) && s.meters.sameStorage(p->meters)) s.timeMap = p->timeMap;
     if (s.context.sameStorage(p->context)) s.contextView = p->contextView;
-    for (auto& [hash, blob] : s.blobs)
-        if (const auto found = p->blobs.find(hash); found != p->blobs.end()) blob = found->second;
+    if (s.extraSections && p->extraSections && json::identical(*s.extraSections, *p->extraSections))
+        s.extraSections = p->extraSections;
+    for (const auto& [hash, blob] : s.blobs)
+        if (const auto found = p->blobs.find(hash); found != p->blobs.end())
+            s.blobs.put(hash, found->second);
+    if (s.blobs == p->blobs) s.blobs = p->blobs;
 }
 
 Result<Version> versionFrom(const json::Value& e, std::uint64_t id, const Reader& r,

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/model/groups.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <set>
@@ -14,6 +15,7 @@ bool has(const std::vector<T>& values, const T& v) {
 }
 std::set<Id> controllers(const Session& s, Id target) {
     std::set<Id> out;
+    if (s.groups.empty()) return out;
     std::vector<Id> pending{target};
     while (!pending.empty()) {
         const Id at = pending.back();
@@ -77,6 +79,9 @@ std::vector<Id> vcaControllers(const Session& s, Id target) {
     return {out.begin(), out.end()};
 }
 Status validateGroups(const Session& s) {
+    static constexpr std::array<std::string_view, 8> attributes{
+        "volume", "pan", "mute", "solo", "armed", "monitor", "selection", "edit"};
+    bool hasVca = false;
     auto fail = [](std::string code, std::string message, std::string path, std::string hint) {
         return Status(Error(std::move(code), std::move(message), std::move(path), std::move(hint)));
     };
@@ -91,16 +96,15 @@ Status validateGroups(const Session& s) {
             if (!s.tracks.contains(id) || !seen.insert(id).second)
                 return fail("group.member", "missing or repeated track " + id.str(),
                             path + "/members", "use each existing track once");
-        std::set<std::string> links;
+        std::set<std::string_view> links;
         for (const auto& link : g.links)
-            if (!has(std::vector<std::string>{"volume", "pan", "mute", "solo", "armed", "monitor",
-                                              "selection", "edit"},
-                     link) ||
+            if (std::ranges::find(attributes, link) == attributes.end() ||
                 !links.insert(link).second)
                 return fail(
                     "group.attribute", "unknown or repeated link " + link, path + "/links",
                     "use volume, pan, mute, solo, armed, monitor, selection or edit once each");
         if (!g.vca) continue;
+        hasVca = true;
         if (!std::isfinite(g.vca->volumeDb) || g.vca->volumeDb < kSilenceDb || g.vca->volumeDb > 12)
             return fail("vca.level", "VCA volume is out of range", path + "/vca/volume_db",
                         "use -150 through +12 dB");
@@ -117,10 +121,11 @@ Status validateGroups(const Session& s) {
             return fail("vca.limit", "too many nested VCA controls", path + "/vca/followers",
                         "use at most 32 controls including this VCA");
     }
-    for (const auto& e : s.tracks)
-        if (controllers(s, e.id).size() > kMaxVcaControllers)
-            return fail("vca.limit", "more than 32 VCAs control " + e.id.str(),
-                        "/tracks/" + e.id.str(), "remove a VCA membership or nesting link");
+    if (hasVca)
+        for (const auto& e : s.tracks)
+            if (controllers(s, e.id).size() > kMaxVcaControllers)
+                return fail("vca.limit", "more than 32 VCAs control " + e.id.str(),
+                            "/tracks/" + e.id.str(), "remove a VCA membership or nesting link");
     for (const auto& e : s.envelopes) {
         const auto& env = *e.value;
         if (env.target.object.kind != Kind::Group) continue;

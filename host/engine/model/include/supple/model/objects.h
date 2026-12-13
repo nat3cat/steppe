@@ -311,6 +311,7 @@ struct Item {
     double snapOffset = 0.0;
     std::optional<Id> group;
     std::string color, notes;
+    bool operator==(const Item&) const = default;
 };
 
 enum class ChannelMode : std::uint8_t { Normal, ReverseStereo, MonoMix, Left, Right };

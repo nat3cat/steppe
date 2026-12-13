@@ -104,6 +104,12 @@ std::optional<Id> Id::parse(std::string_view text) {
 
 // --- session ------------------------------------------------------------------------------
 
+void BlobStore::put(const std::string& key, std::shared_ptr<const Blob> blob) {
+    if (auto it = find(key); it != end() && it->second == blob) return;
+    if (data_.use_count() != 1) data_ = std::make_shared<Map>(*data_);
+    (*data_)[key] = std::move(blob);
+}
+
 Session Session::create(Project project) {
     Session s;
     s.project = std::make_shared<const Project>(std::move(project));
@@ -121,23 +127,23 @@ Session Session::create(Project project) {
 
 // --- transactions --------------------------------------------------------------------------
 
-EditTxn::EditTxn(const Session& base, std::uint64_t version)
-    : base_(base),
-      version_(version),
-      next_(base.next),
-      project_(base.project),
-      blobs_(base.blobs) {}
+EditTxn::EditTxn(const Session& base, std::uint64_t version) : base_(base), draft_(base) {
+    draft_.version = version;
+}
 
 void EditTxn::setProject(Project p) {
-    project_ = std::make_shared<const Project>(std::move(p));
+    editValidated_ = false;
+    draft_.project = std::make_shared<const Project>(std::move(p));
     projectChanged_ = true;
 }
 
 void EditTxn::putBlob(const std::string& hash, std::shared_ptr<const Blob> blob) {
-    blobs_[hash] = std::move(blob);
+    editValidated_ = false;
+    draft_.blobs.put(hash, std::move(blob));
 }
 
 void EditTxn::record(Change::Op op, Id id) {
+    editValidated_ = false;
     auto it = changes_.find(id);
     if (it == changes_.end()) {
         changes_.emplace(id, op);
@@ -159,49 +165,6 @@ std::vector<Change> EditTxn::changes() const {
     if (projectChanged_) out.push_back({Change::Op::Update, kProject});
     return out;
 }
-
-namespace {
-template <class T>
-void apply(IdMap<T>& map, const std::optional<typename IdMap<T>::Builder>& slot) {
-    if (slot && slot->touched()) map = slot->build();
-}
-
-// Applies every collection's builder. The binding names every TxnBuilders member:
-// one added there is a build error here until it is applied below.
-void applyAll(Session& s, TxnBuilders& b) {
-    const auto& [tempo, meters, tracks, groups, items, takes, media, midi, fx, routes, envelopes,
-                 autoItems, markers, regions, racks, modules, cables, modulations, context, scenes,
-                 clips] = b;
-    apply(s.tempo, tempo);
-    apply(s.meters, meters);
-    apply(s.tracks, tracks);
-    apply(s.groups, groups);
-    apply(s.items, items);
-    apply(s.takes, takes);
-    apply(s.media, media);
-    apply(s.midi, midi);
-    apply(s.fx, fx);
-    apply(s.routes, routes);
-    apply(s.envelopes, envelopes);
-    apply(s.autoItems, autoItems);
-    apply(s.markers, markers);
-    apply(s.regions, regions);
-    apply(s.racks, racks);
-    apply(s.modules, modules);
-    apply(s.cables, cables);
-    apply(s.modulations, modulations);
-    apply(s.context, context);
-    apply(s.scenes, scenes);
-    apply(s.clips, clips);
-}
-
-// The context view follows the points: rebuilt only when their storage is not the
-// storage the view was built from (a load builds the points before any view).
-void refreshContextView(Session& s) {
-    if (!s.context.sameStorage(s.contextView->source))
-        s.contextView = std::make_shared<const ContextView>(buildContextView(s.context));
-}
-}  // namespace
 
 void EditTxn::removeItemsOn(Id envelope) {
     std::vector<Id> on;
@@ -230,43 +193,14 @@ void EditTxn::removeModulationsOn(Id object) {
     for (Id id : on) remove<Modulation>(id);
 }
 
-Session EditTxn::preview() const {
-    Session s = base_;
-    applyAll(s, builders_);
-    refreshContextView(s);
-    s.project = project_;
-    s.blobs = blobs_;
-    s.next = next_;
-    s.version = version_;
-    if ((builders_.tempo && builders_.tempo->touched()) ||
-        (builders_.meters && builders_.meters->touched())) {
-        std::vector<time::TempoPoint> tempo;
-        for (const auto& e : s.tempo)
-            tempo.push_back({e.value->beat, e.value->bpm,
-                             e.value->ramp ? time::TempoShape::Ramp : time::TempoShape::Step});
-        std::sort(tempo.begin(), tempo.end(),
-                  [](const auto& a, const auto& b) { return a.beat < b.beat; });
-        std::vector<time::MeterChange> meter;
-        for (const auto& e : s.meters)
-            meter.push_back({e.value->bar, e.value->numerator, e.value->denominator});
-        std::sort(meter.begin(), meter.end(),
-                  [](const auto& a, const auto& b) { return a.bar < b.bar; });
-        if (auto map = time::TimeMap::create(std::move(tempo), std::move(meter)))
-            s.timeMap = std::make_shared<const time::TimeMap>(std::move(*map));
-    }
-    return s;
-}
+Status EditTxn::updateViews() const {
+    auto& s = draft_;
+    if (!s.context.sameStorage(s.contextView->source))
+        s.contextView = std::make_shared<const ContextView>(buildContextView(s.context));
+    if (!s.tempo.empty() && !s.meters.empty() && s.tempo.sameStorage(s.timeMap->sourceTempo) &&
+        s.meters.sameStorage(s.timeMap->sourceMeters))
+        return {};
 
-Result<Session> EditTxn::commit() {
-    if (committed_) return Error("model.txn", "transaction already committed");
-    committed_ = true;
-    Session s = base_;
-    applyAll(s, builders_);
-    refreshContextView(s);
-    s.project = project_;
-    s.blobs = blobs_;
-    s.next = next_;
-    s.version = version_;
     // Derive the time map from the tempo points and meter changes.
     std::vector<time::TempoPoint> tempo;
     for (const auto& e : s.tempo)
@@ -285,10 +219,32 @@ Result<Session> EditTxn::commit() {
         e.code = "model.invariant";
         return e;
     }
-    s.timeMap = std::make_shared<const time::TimeMap>(std::move(*map));
-    SUPPLE_TRY(checkInvariants(s));
-    SUPPLE_TRY(validateFrozenTransition(base_, s));
-    return s;
+    s.timeMap =
+        std::make_shared<const SessionTimeMap>(SessionTimeMap{std::move(*map), s.tempo, s.meters});
+    return {};
+}
+
+Session EditTxn::preview() const {
+    // An incomplete tempo edit still previews against the base timeline.
+    if (!updateViews()) draft_.timeMap = base_.timeMap;
+    return draft_;
+}
+
+Status EditTxn::validateEdit(double playbackRate) {
+    // Permit a step to leave intermediate tempo edits for a later step to finish.
+    if (!updateViews()) draft_.timeMap = base_.timeMap;
+    if (playbackRate > draft_.project->sampleRate) {
+        auto live = draft_;
+        auto project = *live.project;
+        project.sampleRate = playbackRate;
+        live.project = std::make_shared<const Project>(std::move(project));
+        SUPPLE_TRY(validateNumeric(live));
+        return validateGroups(live);
+    }
+    SUPPLE_TRY(validateNumeric(draft_));
+    SUPPLE_TRY(validateGroups(draft_));
+    editValidated_ = true;
+    return {};
 }
 
 // --- invariants ----------------------------------------------------------------------------
@@ -909,8 +865,8 @@ Status automationExpansionBudget(const Session& s) {
     return {};
 }
 
-Status validateNumeric(const Session& s) {
-    SUPPLE_TRY(validateAudioWarp(s, false));
+namespace {
+Status validateNumbers(const Session& s) {
     const auto validPlayrate = [](double rate, const std::string& path) -> Status {
         if (!std::isfinite(rate) || rate < kMinPlayrate || rate > kMaxPlayrate)
             return Error("playrate.range", "master playrate is outside 0.25..4.0", path,
@@ -1128,18 +1084,20 @@ Status validateNumeric(const Session& s) {
     return automationExpansionBudget(s);
 }
 
-Status checkInvariants(const Session& s) {
+Status checkStructure(const Session& s, bool editValidated, EditTxn::Source source) {
     SUPPLE_TRY(validateAudioWarp(s));
-    SUPPLE_TRY(validateNumeric(s));
+    if (!editValidated) SUPPLE_TRY(validateNumbers(s));
     Checker c{s, {}, {}, nullptr};
     if (!(s.project->sampleRate >= 8000 && s.project->sampleRate <= 384000))
         c.fail("/project/sample_rate", "sample rate out of range");
-    if (auto strips = validateStripRules(s); !strips) {
-        Error error = std::move(strips).error();
-        error.code = "model.invariant";
-        return error;
+    if (source == EditTxn::Source::Model) {
+        if (auto strips = validateStripRules(s); !strips) {
+            Error error = std::move(strips).error();
+            error.code = "model.invariant";
+            return error;
+        }
     }
-    SUPPLE_TRY(validateGroups(s));
+    if (!editValidated) SUPPLE_TRY(validateGroups(s));
     c.counters();
     c.tracks();
     c.itemsAndTakes();
@@ -1151,11 +1109,33 @@ Status checkInvariants(const Session& s) {
     c.envelopes();
     checkLauncher(s, c.errors);     // scenes and clips (ADR-0097)
     checkTakeContext(s, c.errors);  // a take's context and follow (ADR-0098)
-    if (c.errors.empty()) return validateFrozenState(s);
+    if (c.errors.empty()) return {};
     if (c.errors.size() == 1) return c.errors.front();
     Error e("model.invariant", std::to_string(c.errors.size()) + " invariant violations");
     e.details = std::move(c.errors);
     return e;
+}
+
+}  // namespace
+
+Status validateNumeric(const Session& s) {
+    SUPPLE_TRY(validateAudioWarp(s, false));
+    return validateNumbers(s);
+}
+
+Status checkInvariants(const Session& s) {
+    SUPPLE_TRY(checkStructure(s, false, EditTxn::Source::Model));
+    return validateFrozenState(s);
+}
+
+Result<Session> EditTxn::commit(Source source) {
+    if (committed_) return Error("model.txn", "transaction already committed");
+    committed_ = true;
+    if (source == Source::Command) SUPPLE_TRY(validateStripRules(draft_));
+    SUPPLE_TRY(updateViews());
+    SUPPLE_TRY(checkStructure(draft_, editValidated_, source));
+    SUPPLE_TRY(validateFrozenTransition(base_, draft_));
+    return draft_;
 }
 
 // --- diff ------------------------------------------------------------------------------------

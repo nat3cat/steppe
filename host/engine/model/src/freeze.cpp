@@ -3,6 +3,7 @@
 #include "supple/model/freeze.h"
 #include <algorithm>
 #include <set>
+#include <vector>
 #include "supple/base/sha256.h"
 #include "supple/model/schemas.h"
 #include "supple/model/versions.h"
@@ -228,29 +229,32 @@ Status validateFrozenState(const Session& s) {
 }
 
 Status validateFrozenTransition(const Session& before, const Session& after) {
-    std::string frozen;
-    for (const auto& e : before.tracks)
-        if (const auto* next = after.tracks.find(e.id); e.value->freeze && next && next->freeze) {
-            if (!frozen.empty()) frozen += ", ";
-            frozen += trackLabel(before, e.id) + " (" + e.id.str() + ")";
-        }
-    if (!frozen.empty() && timing(before) != timing(after))
-        return Error("track.frozen", "timing is locked by frozen tracks: " + frozen, "/project",
-                     "use track.unfreeze on " + frozen + " before changing timing");
+    std::vector<Id> frozen;
     for (const auto& e : before.tracks) {
+        if (!e.value->freeze) continue;
         const auto* next = after.tracks.find(e.id);
-        if (!e.value->freeze || !next || !next->freeze) continue;
-        // A modulation route goes with its source module, wherever that is:
-        // the source lies outside the print, as a sidechain's does
-        // (ADR-0096). Editing or removing the route itself stays locked.
-        std::set<Id> sourceGone;
-        for (const auto& m : before.modulations)
-            if (!after.modulations.find(m.id) && !after.modules.find(m.value->source.module))
-                sourceGone.insert(m.id);
-        if (dependencyHash(before, e.id, sourceGone) != freezeDependencyHash(after, e.id))
-            return frozenError(before, e.id, "/tracks/" + e.id.str());
-        if (auto allowed = validateFreezeInput(after, e.id); !allowed)
-            return frozenError(before, e.id, "/tracks/" + e.id.str());
+        if (next && next->freeze) frozen.push_back(e.id);
+    }
+    if (frozen.empty()) return validateFrozenState(after);
+    if (timing(before) != timing(after)) {
+        std::string labels;
+        for (Id id : frozen) {
+            if (!labels.empty()) labels += ", ";
+            labels += trackLabel(before, id) + " (" + id.str() + ")";
+        }
+        return Error("track.frozen", "timing is locked by frozen tracks: " + labels, "/project",
+                     "use track.unfreeze on " + labels + " before changing timing");
+    }
+    // A modulation source lies outside the print. Removing it may take
+    // its routes with it, but a direct edit to a route stays locked.
+    std::set<Id> sourceGone;
+    for (const auto& m : before.modulations)
+        if (!after.modulations.find(m.id) && !after.modules.find(m.value->source.module))
+            sourceGone.insert(m.id);
+    for (Id id : frozen) {
+        if (dependencyHash(before, id, sourceGone) != freezeDependencyHash(after, id) ||
+            !validateFreezeInput(after, id))
+            return frozenError(before, id, "/tracks/" + id.str());
     }
     return validateFrozenState(after);
 }

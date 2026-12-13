@@ -404,8 +404,7 @@ Status EngineApp::commitTransaction(std::uint64_t id) {
         return okStatus();  // nothing to record
     }
     auto created = t->created();
-    SUPPLE_TRY(model::validateStripRules(t->preview()));
-    auto s = t->commit();
+    auto s = t->commit(model::EditTxn::Source::Command);
     if (!s) return std::move(s).error();
     if (engine_ && engine_->recording()) SUPPLE_TRY(model::validateRecordingPlayrate(*s));
     auto v = versions_->commit(std::move(*s), std::move(record_), std::move(changes),
@@ -435,11 +434,12 @@ Status EngineApp::rollbackTransaction(std::uint64_t id) {
 Result<std::function<Status()>> EngineApp::invocationSavepoint() {
     if (!txn_) return std::function<Status()>{};
     auto scriptEvents = scripts_ ? scripts_->eventSavepoint() : std::function<void()>{};
-    return std::function<Status()>([this, saved = *txn_, record = record_, writing = autoWrite_,
-                                    events = events_, mark = pendingCommit_,
+    return std::function<Status()>([this, saved = *txn_, count = record_.invocations.size(),
+                                    writing = autoWrite_, events = events_, mark = pendingCommit_,
                                     scriptEvents = std::move(scriptEvents)]() mutable {
         *txn_ = std::move(saved);
-        record_ = std::move(record);
+        // Invocations only append. Do not duplicate every preceding step's JSON.
+        record_.invocations.resize(count);
         pendingCommit_ = mark;  // a launch.commit undone with its step
         autoWrite_ = std::move(writing);
         events_ = std::move(events);

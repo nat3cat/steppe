@@ -424,7 +424,7 @@ Status EngineApp::validatePluginMod(model::Id id, const model::FxInstance& fx,
     // The fx's own state and parameters, put on `probe` (which must then be checked at once).
     auto prepare = [&](host::Instance& probe) -> Status {
         auto state = validation ? validation->session : view();
-        if (blob && fx.state) state.blobs[*fx.state] = blob;
+        if (blob && fx.state) state.blobs.put(*fx.state, blob);
         SUPPLE_TRY(restoreFx(probe, fx, state));
         if (!fx.params.empty()) {
             if (probe.active()) probe.deactivate();  // a borrowed probe may have been used

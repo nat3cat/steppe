@@ -26,12 +26,37 @@ struct Blob {
     std::vector<std::uint8_t> data;
 };
 
+// State payloads are immutable. Cloning a version shares their lookup table
+// too, until a capture or load adds a different hash.
+class BlobStore {
+    using Map = std::map<std::string, std::shared_ptr<const Blob>>;
+    std::shared_ptr<Map> data_ = std::make_shared<Map>();
+
+  public:
+    auto begin() const { return data_->cbegin(); }
+    auto end() const { return data_->cend(); }
+    auto find(const std::string& key) const { return std::as_const(*data_).find(key); }
+    bool contains(const std::string& key) const { return data_->contains(key); }
+    const auto& at(const std::string& key) const { return data_->at(key); }
+    void put(const std::string& key, std::shared_ptr<const Blob> blob);
+    bool operator==(const BlobStore& other) const {
+        return data_ == other.data_ || *data_ == *other.data_;
+    }
+};
+
+// Like ContextView, retain the inputs so previews and commits can tell in
+// constant time when this derived view is still valid, even after loading.
+struct SessionTimeMap final : time::TimeMap {
+    IdMap<TempoPointObj> sourceTempo;
+    IdMap<MeterObj> sourceMeters;
+};
+
 struct Session {
     std::shared_ptr<const Project> project = std::make_shared<const Project>();
     Counters next;  // next ID per kind (project.next_ids in the file)
     IdMap<TempoPointObj> tempo;
     IdMap<MeterObj> meters;
-    std::shared_ptr<const time::TimeMap> timeMap = std::make_shared<const time::TimeMap>();
+    std::shared_ptr<const SessionTimeMap> timeMap = std::make_shared<const SessionTimeMap>();
     IdMap<Track> tracks;
     IdMap<TrackGroup> groups;
     IdMap<Item> items;
@@ -51,12 +76,12 @@ struct Session {
     IdMap<ContextPoint> context;
     // Derived from `context`: rebuilt when its storage changes (EditTxn).
     std::shared_ptr<const ContextView> contextView = std::make_shared<const ContextView>();
-    IdMap<Scene> scenes;                                       // sc_* (ADR-0097)
-    IdMap<Clip> clips;                                         // cl_*
-    std::map<std::string, std::shared_ptr<const Blob>> blobs;  // "sha256:<hex>"
+    IdMap<Scene> scenes;  // sc_* (ADR-0097)
+    IdMap<Clip> clips;    // cl_*
+    BlobStore blobs;      // "sha256:<hex>"
     // Unknown top-level project sections (including extensions) survive
     // load/save; UI state belongs to the separate .ui.json sidecar.
-    json::Value extraSections = json::Value::object();
+    std::shared_ptr<const json::Value> extraSections;
     std::uint64_t version = 0;  // the version that produced this state
 
     // A new project: master track tr_0, 120 BPM at beat 0 (tp_1), 4/4 at
@@ -100,41 +125,15 @@ void forEachCollection(S& s, F&& f) {
     f(clips);
 }
 
-// An EditTxn's per-collection builders (created on first touch).
-struct TxnBuilders {
-    std::optional<IdMap<TempoPointObj>::Builder> tempo;
-    std::optional<IdMap<MeterObj>::Builder> meters;
-    std::optional<IdMap<Track>::Builder> tracks;
-    std::optional<IdMap<TrackGroup>::Builder> groups;
-    std::optional<IdMap<Item>::Builder> items;
-    std::optional<IdMap<Take>::Builder> takes;
-    std::optional<IdMap<MediaSource>::Builder> media;
-    std::optional<IdMap<MidiSource>::Builder> midi;
-    std::optional<IdMap<FxInstance>::Builder> fx;
-    std::optional<IdMap<Route>::Builder> routes;
-    std::optional<IdMap<Envelope>::Builder> envelopes;
-    std::optional<IdMap<AutomationItem>::Builder> autoItems;
-    std::optional<IdMap<Marker>::Builder> markers;
-    std::optional<IdMap<Region>::Builder> regions;
-    std::optional<IdMap<Rack>::Builder> racks;
-    std::optional<IdMap<RackModule>::Builder> modules;
-    std::optional<IdMap<Cable>::Builder> cables;
-    std::optional<IdMap<Modulation>::Builder> modulations;
-    std::optional<IdMap<ContextPoint>::Builder> context;
-    std::optional<IdMap<Scene>::Builder> scenes;
-    std::optional<IdMap<Clip>::Builder> clips;
-};
-
 // Which map of the Session holds objects of type T, and their ID kind.
 template <class T>
 struct Traits;
-#define SUPPLE_MODEL_TRAITS(T, K, member)                                                  \
-    template <>                                                                            \
-    struct Traits<T> {                                                                     \
-        static constexpr Kind kind = Kind::K;                                              \
-        static IdMap<T>& map(Session& s) { return s.member; }                              \
-        static const IdMap<T>& map(const Session& s) { return s.member; }                  \
-        static std::optional<IdMap<T>::Builder>& slot(TxnBuilders& b) { return b.member; } \
+#define SUPPLE_MODEL_TRAITS(T, K, member)                                 \
+    template <>                                                           \
+    struct Traits<T> {                                                    \
+        static constexpr Kind kind = Kind::K;                             \
+        static IdMap<T>& map(Session& s) { return s.member; }             \
+        static const IdMap<T>& map(const Session& s) { return s.member; } \
     };
 SUPPLE_MODEL_TRAITS(TempoPointObj, TempoPoint, tempo)
 SUPPLE_MODEL_TRAITS(MeterObj, Meter, meters)
@@ -176,11 +175,11 @@ class EditTxn {
     EditTxn(const Session& base, std::uint64_t version);
 
     const Session& base() const { return base_; }
-    std::uint64_t version() const { return version_; }
+    std::uint64_t version() const { return draft_.version; }
 
     template <class T>
     const T* get(Id id) const {
-        return builder<T>().find(id);
+        return Traits<T>::map(draft_).find(id);
     }
     template <class T>
     bool exists(Id id) const {
@@ -189,8 +188,8 @@ class EditTxn {
     // Creates an object with the next ID of its kind.
     template <class T>
     Id create(T value) {
-        const Id id{Traits<T>::kind, next_[Traits<T>::kind]++};
-        builder<T>().put(id, version_, std::make_shared<const T>(std::move(value)));
+        const Id id{Traits<T>::kind, draft_.next[Traits<T>::kind]++};
+        Traits<T>::map(draft_).put(id, draft_.version, std::make_shared<const T>(std::move(value)));
         record(Change::Op::Add, id);
         created_.push_back(id);
         return id;
@@ -199,10 +198,10 @@ class EditTxn {
     // false if the ID is taken. Counters move past it.
     template <class T>
     bool insert(Id id, T value) {
-        auto& b = builder<T>();
+        auto& b = Traits<T>::map(draft_);
         if (id.kind != Traits<T>::kind || b.find(id)) return false;
-        b.put(id, version_, std::make_shared<const T>(std::move(value)));
-        if (next_[id.kind] <= id.n) next_[id.kind] = id.n + 1;
+        b.put(id, draft_.version, std::make_shared<const T>(std::move(value)));
+        if (draft_.next[id.kind] <= id.n) draft_.next[id.kind] = id.n + 1;
         record(Change::Op::Add, id);
         created_.push_back(id);
         return true;
@@ -210,9 +209,9 @@ class EditTxn {
     // Replaces an existing object (false if it does not exist).
     template <class T>
     bool put(Id id, T value) {
-        auto& b = builder<T>();
+        auto& b = Traits<T>::map(draft_);
         if (!b.find(id)) return false;
-        b.put(id, version_, std::make_shared<const T>(std::move(value)));
+        b.put(id, draft_.version, std::make_shared<const T>(std::move(value)));
         record(Change::Op::Update, id);
         return true;
     }
@@ -227,7 +226,7 @@ class EditTxn {
     }
     template <class T>
     bool remove(Id id) {
-        if (!builder<T>().erase(id)) return false;
+        if (!Traits<T>::map(draft_).erase(id)) return false;
         record(Change::Op::Remove, id);
         if constexpr (std::is_same_v<T, Envelope>) removeItemsOn(id);  // its automation items
         // A modulation route goes with its source module or its target (ADR-0096).
@@ -237,7 +236,7 @@ class EditTxn {
         return true;
     }
 
-    const Project& project() const { return *project_; }
+    const Project& project() const { return *draft_.project; }
     void setProject(Project p);
     bool projectChanged() const { return projectChanged_; }
     void putBlob(const std::string& hash, std::shared_ptr<const Blob> blob);
@@ -261,30 +260,28 @@ class EditTxn {
     void routeLivesOn(Id route) { routesLivingOn_.push_back(route); }
     const std::vector<Id>& routesLivingOn() const { return routesLivingOn_; }
 
-    // Validates and returns the new session. The transaction is spent.
-    Result<Session> commit();
+    // Step-local checks are visible to a script that catches a command error.
+    // Only a successful check at the project rate carries through to commit.
+    Status validateEdit(double playbackRate);
+
+    // Commands surface strip errors with the offending argument and a remedy.
+    // Direct model callers get invariant errors. Either way the txn is spent.
+    enum class Source { Model, Command };
+    Result<Session> commit(Source source = Source::Model);
 
   private:
     void removeItemsOn(Id envelope);
     void removeModulationsOn(Id object);
-    template <class T>
-    typename IdMap<T>::Builder& builder() const {
-        auto& slot = Traits<T>::slot(builders_);
-        if (!slot) slot.emplace(Traits<T>::map(base_));
-        return *slot;
-    }
     void record(Change::Op op, Id id);
+    Status updateViews() const;
 
     Session base_;
-    std::uint64_t version_;
-    Counters next_;
-    std::shared_ptr<const Project> project_;
-    std::map<std::string, std::shared_ptr<const Blob>> blobs_;
-    mutable TxnBuilders builders_;
+    mutable Session draft_;  // only the derived views change on read
     std::map<Id, Change::Op> changes_;
     std::vector<Id> created_;
     std::vector<std::pair<Id, Id>> copiedRoutes_;  // (made, original)
     std::vector<Id> routesLivingOn_;
+    bool editValidated_ = false;
     bool committed_ = false;
     bool projectChanged_ = false;
 };

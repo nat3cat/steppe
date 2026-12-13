@@ -802,12 +802,7 @@ Result<model::Replayed> EngineApp::replay(const cmd::Registry& registry, const m
     model::Replayed out;
     out.changes = txn_->changes();
     out.created = txn_->created();
-    auto validation = model::validateStripRules(txn_->preview());
-    if (!validation) {
-        restore();
-        return std::move(validation).error();
-    }
-    auto s = txn_->commit();
+    auto s = txn_->commit(model::EditTxn::Source::Command);
     restore();
     if (!s) return std::move(s).error();
     out.session = std::move(*s);

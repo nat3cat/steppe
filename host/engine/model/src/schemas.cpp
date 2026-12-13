@@ -1646,7 +1646,8 @@ json::Value projectToJson(const Session& s) {
         blobs[hash] = std::move(b);
     }
     doc["blobs"] = std::move(blobs);
-    for (const auto& section : s.extraSections.asObject()) doc[section.key] = section.value;
+    if (s.extraSections)
+        for (const auto& section : s.extraSections->asObject()) doc[section.key] = section.value;
     return doc;
 }
 
@@ -1819,6 +1820,7 @@ Result<Session> projectFromJson(const json::Value& input, std::vector<schema::Wa
     options.unknownMembers = schema::UnknownMembers::Ignore;
     std::vector<Error> errors;
     Session s;
+    auto extra = json::Value::object();
     s.version = 0;
     auto warn = [&](std::string code, std::string message, std::string path) {
         if (warnings) warnings->push_back({std::move(code), std::move(message), std::move(path)});
@@ -1831,13 +1833,14 @@ Result<Session> projectFromJson(const json::Value& input, std::vector<schema::Wa
             if (section.key == "extensions" && !section.value.isObject())
                 errors.emplace_back("schema.type", "expected an extensions object", path);
             else {
-                s.extraSections[section.key] = section.value;
+                extra[section.key] = section.value;
                 if (section.key == "groups")
                     warn("project.groups_unsupported", "track groups are not yet implemented",
                          path);
             }
         }
     }
+    if (extra.size()) s.extraSections = std::make_shared<const json::Value>(std::move(extra));
     auto unknown = [&](const json::Value& value, const std::set<std::string_view>& names,
                        const std::string& path) {
         if (value.isObject())
@@ -2004,7 +2007,7 @@ Result<Session> projectFromJson(const json::Value& input, std::vector<schema::Wa
                                     path + "/size");
                 continue;
             }
-            s.blobs[m.key] = std::move(blob);
+            s.blobs.put(m.key, std::move(blob));
         }
     } else if (doc.find("blobs")) {
         errors.emplace_back("schema.type", "expected a blobs object", "/blobs");
