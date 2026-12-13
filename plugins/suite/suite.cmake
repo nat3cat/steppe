@@ -31,7 +31,8 @@ target_sources(product-core PRIVATE
     ${suite_chars}/src/chars.cpp
     ${SUPPLE_SUITE}/semantic/src/json.cpp
     ${SUPPLE_SUITE}/semantic/src/semantics.cpp
-    ${SUPPLE_SUITE}/glue/src/script_definition.cpp)
+    ${SUPPLE_SUITE}/glue/src/script_definition.cpp
+    ${SUPPLE_SUITE}/glue/src/script_files.cpp)
 target_include_directories(product-core PUBLIC ${SUPPLE_SUITE}/semantic/include ${SUPPLE_SUITE}/glue/include)
 target_include_directories(product-core PRIVATE ${suite_chars}/include)
 target_include_directories(product-core SYSTEM PRIVATE ${suite_fast_float}/include)

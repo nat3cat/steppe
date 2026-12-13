@@ -290,14 +290,14 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
     // response's convolution, prepared for the session's channels.
     static std::unique_ptr<D::FileContents> loadFile(const FileRequest& r, std::string& error) {
         const bool impulse = r.kind == static_cast<uint32_t>(D::FileModel::Kind::Impulse);
-        auto audio = ProcessorBase<ScriptProcessor>::loadFile(r, error, impulse ? 20.0 : 600.0);
-        if (!audio) return nullptr;
-        if (audio->frames() == 0 || audio->channels() == 0) {
+        auto contents = std::make_unique<D::FileContents>();
+        auto& audio = contents->audio;
+        if (!dsp::loadAudioFile(r.path, audio, &error, impulse ? 20.0 : 600.0)) return nullptr;
+        if (!audio.frames() || !audio.channels()) {
             error = "the file holds no audio";
             return nullptr;
         }
-        auto contents = std::make_unique<D::FileContents>();
-        contents->audio = std::move(*audio);
+        if (audio.sampleRate != r.sampleRate) audio = D::resampleFile(audio, r.sampleRate);
         contents->measure();
         if (impulse) {
             const dsp::AudioData& ir = contents->audio;

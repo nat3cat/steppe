@@ -17,6 +17,8 @@
 
 namespace supple::script::detail {
 
+dsp::AudioData resampleFile(const dsp::AudioData& in, double rate);
+
 struct FileContents {
     // The file's audio, at the session's rate.
     dsp::AudioData audio;
