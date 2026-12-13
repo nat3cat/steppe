@@ -19,12 +19,7 @@ supple_add_library(engine
   PRIVATE_DEPS supple::diagnostics supple::image-identity supple::rack-stock supple::product-info supple::script-compiler supple::sandbox-render supple::audio-codecs ZLIB::ZLIB ${CMAKE_DL_LIBS})
 
 supple_precompile(engine supple/engine/app.h)
-# As for core-dsp, keep the resampler and stretch kernels fast enough to
-# audition a session in Debug. Debug symbols and assertions stay enabled.
-if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT SUPPLE_SANITIZE)
-  set_source_files_properties(src/playrate_dsp.cpp src/stretch.cpp PROPERTIES
-    SKIP_PRECOMPILE_HEADERS ON COMPILE_OPTIONS "$<IF:$<BOOL:${MSVC}>,/clang:-O2,-O2>")
-endif()
+supple_dsp_kernels(src/playrate_dsp.cpp src/stretch.cpp)
 target_include_directories(engine SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/portaudio-19.7.0/include)
 if(APPLE)
   enable_language(OBJCXX)

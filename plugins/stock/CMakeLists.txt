@@ -78,6 +78,7 @@ target_include_directories(product-core PUBLIC ${fw} ${CMAKE_CURRENT_SOURCE_DIR}
 target_compile_definitions(product-core PUBLIC SUPPLE_PRODUCT_RUNTIME=1)
 target_link_libraries(product-core PUBLIC supple-drlibs Threads::Threads)
 supple_defaults(product-core)
+supple_dsp_kernels(${SUPPLE_SUITE}/glue/src/script_files.cpp)
 add_library(product-impl STATIC ${fw}/plugin/Plugin.cpp ${fw}/plugin/PresetDiscovery.cpp)
 target_link_libraries(product-impl PUBLIC product-core clap)
 target_include_directories(product-impl PRIVATE ${clap-wrapper_SOURCE_DIR}/include)

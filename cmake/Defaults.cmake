@@ -27,6 +27,15 @@ function(supple_precompile target)
   endif()
 endfunction()
 
+# Keep long DSP loops usable in ordinary Debug sessions. Symbols and
+# assertions stay enabled. Sanitizers use the same flags as the caller.
+function(supple_dsp_kernels)
+  if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT SUPPLE_SANITIZE)
+    set_source_files_properties(${ARGN} PROPERTIES SKIP_PRECOMPILE_HEADERS ON
+      COMPILE_OPTIONS "$<IF:$<BOOL:${MSVC}>,/clang:-O2,-O2>")
+  endif()
+endfunction()
+
 if(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
   include(CheckCXXCompilerFlag)
   check_cxx_compiler_flag(-Wno-perf-constraint-implies-noexcept SUPPLE_APPLE_RT_NOEXCEPT_WARNING)
