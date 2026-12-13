@@ -34,7 +34,6 @@ struct Source {
 int main() {
     constexpr double sampleRate = 48000, rate = 1.137;
     constexpr std::size_t tracks = 30, quanta = 750;
-    auto table = std::make_shared<TapeTable>();
     std::vector<Source> sources(tracks);
     std::vector<TapeReader> tape;
     std::vector<StretchReader> stretch;
@@ -45,7 +44,7 @@ int main() {
                 channel[i] =
                     static_cast<float>(.1 * std::sin(double(i) * (.02 + .001 * double(track))));
         }
-        tape.emplace_back(table, 2);
+        tape.emplace_back(2);
         stretch.emplace_back(sampleRate, 2);
         const RateSource source{&sources[track], Source::fetch, 2};
         stretch.back().seek(source, 0, rate);

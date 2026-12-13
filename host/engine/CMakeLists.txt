@@ -18,6 +18,13 @@ supple_add_library(engine
        supple::core-dsp supple::signalsmith-stretch supple::console9 supple::everyconsole supple::rack
   PRIVATE_DEPS supple::diagnostics supple::image-identity supple::rack-stock supple::product-info supple::script-compiler supple::sandbox-render supple::audio-codecs ZLIB::ZLIB ${CMAKE_DL_LIBS})
 
+supple_precompile(engine supple/engine/app.h)
+# As for core-dsp, keep the resampler and stretch kernels fast enough to
+# audition a session in Debug. Debug symbols and assertions stay enabled.
+if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT SUPPLE_SANITIZE)
+  set_source_files_properties(src/playrate_dsp.cpp src/stretch.cpp PROPERTIES
+    SKIP_PRECOMPILE_HEADERS ON COMPILE_OPTIONS "$<IF:$<BOOL:${MSVC}>,/clang:-O2,-O2>")
+endif()
 target_include_directories(engine SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/portaudio-19.7.0/include)
 if(APPLE)
   enable_language(OBJCXX)
@@ -133,6 +140,7 @@ if(SUPPLE_BUILD_TESTS)
   set_tests_properties(engine.tests.test_module_library PROPERTIES TIMEOUT 1200)
   target_include_directories(engine.tests PRIVATE src ${PROJECT_SOURCE_DIR}/plugins/common/include)
   target_include_directories(engine.tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/fuzz)
+  supple_precompile(engine.tests doctest/doctest.h supple/engine/app.h)
   add_dependencies(engine.tests clap-host-fixtures clap-host-vst3-fixtures ${PRODUCT_SLUG}-scanner ${PRODUCT_SLUG}-bridge)
   target_compile_definitions(engine.tests PRIVATE FIXTURE_CLAP_PATH="$<TARGET_FILE:clap-host-fixtures>"
                              FIXTURE_VST3_PATH="${CMAKE_BINARY_DIR}/host/clap-host/test-vst3.vst3"

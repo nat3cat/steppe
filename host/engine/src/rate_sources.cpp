@@ -311,12 +311,11 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
         for (auto& clip : node.clips) {
             // Prepared fallback for newly added/replaced sources. Existing sources
             // transfer their running converter at the executor's adoption boundary.
-            static const auto table = std::make_shared<const TapeTable>();
             const bool mode =
                 previous && previous->masterPlayrate.preservePitch &&
                 (previous->masterPlayrate.rate != 1 || !old.points().empty() || previous->syncRate);
             clip.rateState->previous =
-                std::make_unique<RateClipState>(table, clip.data->channelCount(), p.rate, mode);
+                std::make_unique<RateClipState>(clip.data->channelCount(), p.rate, mode);
         }
     if (changed) p.scalarHistory.clear();
     return primeRateSources(p, device);
@@ -378,17 +377,27 @@ void playRateClip(Plan& p, Clip& clip, Stereo& into, std::int64_t pos, std::uint
     auto& selected = *clip.rateState;
     auto& clock = *p.timelines[live ? 1 : 0];
     const auto channels = clip.data->channelCount();
-    if (channels == 0) return;
+    if (channels == 0 || !frames) return;
+    const auto start = double(clip.start - clip.deviceShift) + clock.origin();
+    const auto first = pos + ahead - clip.deviceShift;
+    // Tape has no history. A linear pass that misses the item needs no
+    // reads at all. Stretch still needs every quantum to stay in phase.
+    if (!selected.preserve && !(selected.previous && selected.previous->preserve) &&
+        !clock.looping() &&
+        (clock.absolutePosition(first + frames - 1) < start ||
+         clock.absolutePosition(first) - start >= double(clip.length)))
+        return;
     for (std::uint32_t i = 0; i < frames; ++i) {
-        const auto device = pos + i + ahead - clip.deviceShift;
-        const auto q = quantumAt(p, device);
+        const auto device = first + i;
+        const double k = clock.absolutePosition(device) - start;
+        const bool inside = k >= 0 && k < double(clip.length);
         const bool before = selected.previous && device < p.rateSwitchDevice;
         auto& state = before ? *selected.previous : selected;
+        if (!inside && !state.preserve) continue;
+        const auto q = quantumAt(p, device);
         auto& trajectory = before ? *p.previousTimelines[live ? 1 : 0] : clock;
         if (q != state.quantum || stale(state, clip)) processQuantum(state, clip, trajectory, q);
-        const double k = clock.absolutePosition(device) -
-                         (double(clip.start - clip.deviceShift) + clock.origin());
-        if (k < 0 || k >= double(clip.length)) continue;
+        if (!inside) continue;
         const auto index = static_cast<std::size_t>(device - q);
         float left = state.output[0][index], right = state.output[channels > 1 ? 1 : 0][index];
         if (!before && selected.previous && device < p.rateSwitchDevice + p.smoothFrames) {

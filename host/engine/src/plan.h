@@ -826,9 +826,8 @@ struct RateClipState {
     std::int64_t gateFrom = INT64_MIN, gateUntil = INT64_MAX;  // the quantum's (Clip::gateFrom)
     bool primed = false, failed = false;
     bool preserve = false;
-    RateClipState(std::shared_ptr<const TapeTable> table, std::size_t channels, double rate,
-                  bool mode)
-        : tape(std::move(table), channels),
+    RateClipState(std::size_t channels, double rate, bool mode)
+        : tape(channels),
           stretch(mode ? std::make_unique<StretchReader>(rate, channels) : nullptr),
           output(channels),
           pointers(channels),

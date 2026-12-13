@@ -1226,7 +1226,6 @@ Status prepareRate(Plan& p) {
         timeline =
             std::make_unique<PlayrateTimeline>(capacity, p.masterPlayrate.rate, points,
                                                double(time::samplesAt(p.startSeconds, p.rate)));
-    static const auto table = std::make_shared<const TapeTable>();
     for (auto& node : p.nodes) {
         auto* timeline = p.timelines[node.live ? 1 : 0].get();
         for (Automation* lane :
@@ -1247,7 +1246,7 @@ Status prepareRate(Plan& p) {
                     lane->timeline = timeline;
         for (auto& clip : node.clips)
             clip.rateState = std::make_unique<RateClipState>(
-                table, clip.data->channelCount(), p.rate,
+                clip.data->channelCount(), p.rate,
                 p.masterPlayrate.preservePitch &&
                     (p.masterPlayrate.rate != 1 || !points.empty() || p.syncRate));
     }

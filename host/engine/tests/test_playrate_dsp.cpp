@@ -145,7 +145,7 @@ TEST_CASE(
 TEST_CASE(
     "tape reader: exact unity, fractional DC, stereo linking and "
     "anti-alias cutoff") {
-    TapeReader tape(std::make_shared<TapeTable>(), 2);
+    TapeReader tape(2);
     auto tapeAt = [&](RateSource source, double pos, double rate) {
         std::array<double, 65> positions{};
         for (std::size_t i = 0; i < positions.size(); ++i) positions[i] = pos + double(i) * rate;
@@ -178,6 +178,16 @@ TEST_CASE(
     for (std::size_t i = 0; i < pass.size(); ++i)
         pass[i] = tapeAt(source.reader(), double(i) * 4., 4)[0];
     CHECK(amplitude(pass, .04) > .39);
+
+    // Invalid boundaries must be rejected before converting them to sample indices.
+    std::array<double, kRateQuantum + 1> positions{};
+    for (std::size_t i = 0; i < positions.size(); ++i) positions[i] = double(i);
+    float* outputs[] = {pass.data(), pass.data() + kRateQuantum};
+    for (const double bad : {std::numeric_limits<double>::quiet_NaN(),
+                             std::numeric_limits<double>::infinity(), 1e100, -1.}) {
+        positions[3] = bad;
+        CHECK_FALSE(tape.process(source.reader(), positions, outputs));
+    }
 }
 
 TEST_CASE(
@@ -279,7 +289,6 @@ TEST_CASE(
             return scratch.data();
         }
     };
-    auto table = std::make_shared<TapeTable>();
     for (std::size_t channels : {1u, 2u, 6u}) {
         CAPTURE(channels);
         Memory memory;
@@ -289,7 +298,7 @@ TEST_CASE(
                 memory.channels[c][i] =
                     static_cast<float>((c + 1) * .01 * std::sin(double(i) * .04));
         const RateSource source{&memory, Memory::fetch, channels};
-        TapeReader tape(table, channels);
+        TapeReader tape(channels);
         StretchReader stretch(48000, channels);
         std::vector<std::array<float, 64>> data(channels);
         std::vector<float*> outputs(channels);

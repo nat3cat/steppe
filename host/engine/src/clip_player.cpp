@@ -147,18 +147,11 @@ std::pair<std::size_t, std::size_t> midiSizing(const ClipPlayer& pl, double beat
     return {most, window + 1};
 }
 
-// The tape table the launched players' readers share (PlayerReader).
-const std::shared_ptr<const TapeTable>& launchTapeTable() {
-    static const auto table = std::make_shared<const TapeTable>();
-    return table;
-}
-
 // A reader on the playrate path (PlayerReader): its sources are read as
 // stereo (playerFrame's channels), by the tape converter, or with the pitch
 // preserved by a stretch converter (S3 step D).
 void makeReader(PlayerReader& r, const Plan& p) {
-    if (!r.state)
-        r.state = std::make_unique<RateClipState>(launchTapeTable(), 2, p.rate, p.rateStretch);
+    if (!r.state) r.state = std::make_unique<RateClipState>(2, p.rate, p.rateStretch);
     // Room for the previous plan's reading across a trajectory change (S3
     // step D4); its state comes from that plan at adoption.
     if (!r.previous) r.previous = std::make_unique<PlayerReader>();

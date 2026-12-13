@@ -78,29 +78,17 @@ struct RateSource {
     std::size_t channels = 0;
 };
 
-class TapeReader;
-// Original polyphase sinc table, shared by every source in a plan.
-class TapeTable {
-  public:
-    TapeTable();
-
-  private:
-    friend class TapeReader;
-    static constexpr int kTaps = 256, kPhases = 1024, kBanks = 13;
-    std::vector<float> coefficients_;
-};
-
 // Any channel count; one shared phase and cutoff trajectory. Scratch is sized
 // before publication. positions contains 65 monotonically increasing source
 // boundaries, each increment in [.25,4]. Output is 64 frames per channel.
 class TapeReader {
   public:
-    TapeReader(std::shared_ptr<const TapeTable> table, std::size_t channels);
+    explicit TapeReader(std::size_t channels);
     bool process(RateSource source, std::span<const double, kRateQuantum + 1> positions,
                  std::span<float* const> output) SUPPLE_RT;
 
   private:
-    std::shared_ptr<const TapeTable> table_;
+    const float* coefficients_;  // immutable table shared by all readers, built before publication
     std::size_t channels_;
     std::vector<float> scratch_;
 };

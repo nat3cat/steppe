@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <numbers>
 
 #include "signalsmith-stretch/signalsmith-stretch.h"
@@ -85,7 +86,13 @@ std::size_t PlayrateClock::crossing(std::span<const double> boundaries, double t
         std::lower_bound(boundaries.begin(), boundaries.end(), timeline) - boundaries.begin());
 }
 
-TapeTable::TapeTable() : coefficients_(kTaps * kPhases * kBanks) {
+namespace {
+constexpr int kTaps = 256, kPhases = 1024, kBanks = 13;
+constexpr int kLeft = kTaps / 2 - 1;
+constexpr std::size_t kWindow = kTaps + kRateQuantum * 4;
+
+std::vector<float> makeTapeTable() {
+    std::vector<float> coefficients(kTaps * kPhases * kBanks);
     for (int bank = 0; bank < kBanks; ++bank) {
         // Guard band for the finite window, also at rate <= 1. Unity's exact
         // integer path below bypasses filtering entirely.
@@ -100,66 +107,88 @@ TapeTable::TapeTable() : coefficients_(kTaps * kPhases * kBanks) {
                 const double sinc = std::abs(a) < 1e-12 ? 1. : std::sin(a) / a;
                 const double w = .42 + .5 * std::cos(2 * std::numbers::pi * x / kTaps) +
                                  .08 * std::cos(4 * std::numbers::pi * x / kTaps);
-                coefficients_[base + static_cast<std::size_t>(tap)] =
+                coefficients[base + static_cast<std::size_t>(tap)] =
                     static_cast<float>(cutoff * sinc * w);
                 sum += cutoff * sinc * w;
             }
             for (int tap = 0; tap < kTaps; ++tap)
-                coefficients_[base + static_cast<std::size_t>(tap)] /= static_cast<float>(sum);
+                coefficients[base + static_cast<std::size_t>(tap)] /= static_cast<float>(sum);
         }
     }
+    return coefficients;
 }
-TapeReader::TapeReader(std::shared_ptr<const TapeTable> table, std::size_t channels)
-    : table_(std::move(table)), channels_(channels), scratch_(channels * 512) {}
+
+struct Phase {
+    const float* coefficients;
+    std::size_t first;
+};
+
+// Filter independent frames together to hide the add latency. The four
+// lanes within a frame still sum exactly the same taps in the same order.
+// memcpy permits any source alignment without aliasing the sample buffer.
+using Four = float __attribute__((vector_size(16)));
+template <std::size_t N>
+void convolve(const Phase* phases, const float* input, float* output) SUPPLE_RT {
+    Four sum[N]{};
+    for (int tap = 0; tap < kTaps; tap += 4) {
+        for (std::size_t i = 0; i < N; ++i) {
+            Four weights, samples;
+            std::memcpy(&weights, phases[i].coefficients + tap, sizeof(Four));
+            std::memcpy(&samples, input + phases[i].first + tap, sizeof(Four));
+            sum[i] += weights * samples;
+        }
+    }
+    for (std::size_t i = 0; i < N; ++i)
+        output[i] = (sum[i][0] + sum[i][1]) + (sum[i][2] + sum[i][3]);
+}
+}  // namespace
+
+TapeReader::TapeReader(std::size_t channels) : channels_(channels), scratch_(channels * kWindow) {
+    static const auto table = makeTapeTable();
+    coefficients_ = table.data();
+}
+
 bool TapeReader::process(RateSource source, std::span<const double, kRateQuantum + 1> positions,
                          std::span<float* const> output) SUPPLE_RT {
     if (source.channels != channels_ || output.size() != channels_) return false;
-    for (double p : positions)
-        if (!std::isfinite(p)) return false;
-    struct Phase {
-        const float* coefficients;
-        std::size_t first;
-        bool unity;
-    };
     std::array<Phase, kRateQuantum> phases;
-    const auto begin = static_cast<std::int64_t>(std::floor(positions.front())) - 127;
-    const auto count =
-        static_cast<std::int64_t>(std::floor(positions[kRateQuantum - 1])) + 129 - begin;
-    if (count <= 0 || count > 512) return false;
-    for (int i = 0; i < kRateQuantum; ++i) {
-        const double position = positions[static_cast<std::size_t>(i)];
+    bool allFiltered = true;
+    const double origin = std::floor(positions.front());
+    for (std::size_t i = 0; i < phases.size(); ++i) {
+        const double position = positions[i];
+        const double rate = positions[i + 1] - position;
+        // Validate before converting any position to an integer. Non-finite
+        // and unrepresentably large positions cannot give a legal increment.
+        if (!(rate >= .25 && rate <= 4.)) return false;
         const double whole = std::floor(position);
-        const double rate = positions[static_cast<std::size_t>(i + 1)] - position;
-        if (!std::isfinite(position) || !std::isfinite(rate) || rate < .25 || rate > 4.)
-            return false;
-        const auto phase = std::min(TapeTable::kPhases - 1,
-                                    static_cast<int>((position - whole) * TapeTable::kPhases));
-        const auto bank =
-            std::clamp(static_cast<int>(std::ceil((rate - 1.) * 4)), 0, TapeTable::kBanks - 1);
-        const auto base =
-            static_cast<std::size_t>((bank * TapeTable::kPhases + phase) * TapeTable::kTaps);
-        phases[static_cast<std::size_t>(i)] = {
-            table_->coefficients_.data() + base,
-            static_cast<std::size_t>(static_cast<std::int64_t>(whole) - 127 - begin),
-            rate == 1. && position == whole};
+        const auto first = static_cast<std::size_t>(whole - origin);
+        if (rate == 1. && position == whole) {
+            allFiltered = false;
+            phases[i] = {nullptr, first};
+            continue;
+        }
+        const int phase = std::min(kPhases - 1, static_cast<int>((position - whole) * kPhases));
+        const int bank = std::max(0, static_cast<int>(std::ceil((rate - 1.) * 4)));
+        phases[i] = {coefficients_ + (bank * kPhases + phase) * kTaps, first};
     }
+    const auto begin = static_cast<std::int64_t>(origin) - kLeft;
+    const auto count = phases.back().first + kTaps;
     for (std::size_t c = 0; c < channels_; ++c) {
         const float* input =
-            source.fetch(source.context, c, begin,
-                         std::span(scratch_).subspan(c * 512, static_cast<std::size_t>(count)));
-        for (int i = 0; i < kRateQuantum; ++i) {
-            const auto& phase = phases[static_cast<std::size_t>(i)];
-            const float* in = input + phase.first;
-            if (phase.unity) {
-                output[c][i] = in[127];
-                continue;
+            source.fetch(source.context, c, begin, std::span(scratch_).subspan(c * kWindow, count));
+        float* out = output[c];
+        if (allFiltered) {
+            static_assert(kRateQuantum % 4 == 0);
+            for (std::size_t i = 0; i < phases.size(); i += 4)
+                convolve<4>(phases.data() + i, input, out + i);
+        } else {
+            for (const auto& phase : phases) {
+                if (phase.coefficients)
+                    convolve<1>(&phase, input, out);
+                else
+                    *out = input[phase.first + kLeft];
+                ++out;
             }
-            // Independent lanes let the compiler vectorize without changing
-            // the specified addition order or enabling fast-math.
-            float sums[4]{};
-            for (int tap = 0; tap < TapeTable::kTaps; tap += 4)
-                for (int j = 0; j < 4; ++j) sums[j] += phase.coefficients[tap + j] * in[tap + j];
-            output[c][i] = (sums[0] + sums[1]) + (sums[2] + sums[3]);
         }
     }
     return true;
