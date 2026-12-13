@@ -9,7 +9,6 @@
 #include <string>
 #include <thread>
 #include <vector>
-#include "../src/inventory.h"
 #include "supple/diagcap/native.h"
 #include "supple/diagcap/selfcapture.h"
 #if !defined(_WIN32)
@@ -28,78 +27,15 @@
 #endif
 #include <windows.h>
 #endif
+#include "support.h"
 using namespace supple::diagnostics::detail;
+using namespace supple::diagnostics::detail::test;
 namespace diagctx = supple::diagctx;
 namespace json = supple::json;
 namespace {
-Packet base() {
-    Packet p;
-    p.role = 3;
-    std::fill(p.incident.begin(), p.incident.begin() + 32, '0');
-    p.kind = Message::Instance;
-    return p;
-}
-void setText(Packet& p, std::size_t field, std::string_view text) {
-    const auto n = std::min<std::size_t>(text.size(), sizeof(p.instance.text[field]));
-    std::memcpy(p.instance.text[field], text.data(), n);
-    p.instance.length[field] = static_cast<std::uint8_t>(n);
-}
-Packet add(std::uint32_t cell, std::uint16_t generation, diagctx::InstanceState state,
-           std::string_view name = "Gain", std::string_view vendor = "Acme") {
-    Packet p = base();
-    auto& r = p.instance;
-    r.cell = cell;
-    r.generation = generation;
-    r.event = static_cast<std::uint8_t>(diagctx::EventKind::Add);
-    r.kind = static_cast<std::uint8_t>(diagctx::InstanceKind::Clap);
-    r.origin = static_cast<std::uint8_t>(diagctx::InstanceOrigin::Foreign);
-    r.mode = static_cast<std::uint8_t>(diagctx::InstanceMode::InProcess);
-    r.state = static_cast<std::uint8_t>(state);
-    r.image = 0x7000;
-    setText(p, 0, name);
-    setText(p, 1, vendor);
-    setText(p, 2, "1.2");
-    setText(p, 3, "com.acme.gain");
-    return p;
-}
-Packet change(std::uint32_t cell, std::uint16_t generation, diagctx::EventKind event,
-              diagctx::InstanceState state) {
-    Packet p = base();
-    p.instance.cell = cell;
-    p.instance.generation = generation;
-    p.instance.event = static_cast<std::uint8_t>(event);
-    p.instance.state = static_cast<std::uint8_t>(state);
-    return p;
-}
-Packet addIn(std::uint32_t cell, std::uint16_t generation, std::uint16_t bridge,
-             std::string_view name = "Gain") {
-    Packet p = add(cell, generation, diagctx::InstanceState::Active, name);
-    p.instance.bridge = bridge;
-    p.instance.mode = static_cast<std::uint8_t>(diagctx::InstanceMode::Bridged);
-    return p;
-}
-Packet bridgeEvent(std::uint16_t bridge, diagctx::BridgeHow how = diagctx::BridgeHow::None,
-                   std::int32_t status = 0) {
-    Packet p = base();
-    p.instance.event = static_cast<std::uint8_t>(diagctx::EventKind::Bridge);
-    p.instance.bridge = bridge;
-    p.instance.how = static_cast<std::uint8_t>(how);
-    p.instance.status = status;
-    return p;
-}
-Packet childEvent(std::uint32_t cell, std::uint16_t generation, std::uint32_t childCell,
-                  std::uint16_t childGeneration, std::uint64_t image) {
-    Packet p = base();
-    p.instance.event = static_cast<std::uint8_t>(diagctx::EventKind::Child);
-    p.instance.cell = cell;
-    p.instance.generation = generation;
-    p.instance.childCell = childCell;
-    p.instance.childGeneration = childGeneration;
-    p.instance.image = image;
-    return p;
-}
 using diagctx::EventKind;
 using diagctx::InstanceState;
+json::Value parse(std::string_view text) { return json::parse(text).value(); }
 }  // namespace
 
 TEST_CASE("inventory text is bounded, valid UTF-8 and free of control characters") {
@@ -620,18 +556,6 @@ TEST_CASE("the dropped counts accept an older report's seven and refuse anything
     CHECK_FALSE(droppedShape(missing));
 }
 
-namespace {
-// A bridge with one member that has ended the way `how` says.
-Inventory withEnded(std::uint16_t bridge, diagctx::BridgeHow how, std::int32_t status,
-                    std::string_view name = "Reverb") {
-    Inventory inventory;
-    REQUIRE(inventory.apply(bridgeEvent(bridge)));
-    REQUIRE(inventory.apply(addIn(bridge, 0, bridge, name)));
-    REQUIRE(inventory.apply(bridgeEvent(bridge, how, status)));
-    return inventory;
-}
-}  // namespace
-
 TEST_CASE("only a bridge that died of a signal or an exception is reported, and only once") {
     using diagctx::BridgeHow;
     for (const auto how : {BridgeHow::Exit, BridgeHow::Host}) {
@@ -655,32 +579,25 @@ TEST_CASE("only a bridge that died of a signal or an exception is reported, and 
 TEST_CASE("a run writes at most three bridge reports, none that repeats one, and counts the rest") {
     using diagctx::BridgeHow;
     Inventory inventory;
+    const auto member = [](std::uint16_t id, std::string_view name, std::string_view pluginId) {
+        auto p = addIn(id, 0, id, name);
+        setText(p, 3, pluginId);
+        return p;
+    };
     // The same plug-in dying the same way, over and over, is one report.
     for (std::uint16_t id = 1; id <= 4; ++id) {
-        REQUIRE(inventory.apply(bridgeEvent(id)));
-        REQUIRE(inventory.apply(addIn(id, 0, id, "Reverb")));
-        REQUIRE(inventory.apply(bridgeEvent(id, BridgeHow::Signal, 11)));
+        endedBridge(inventory, id, BridgeHow::Signal, 11, addIn(id, 0, id, "Reverb"));
         CHECK(inventory.admitBridgeReport(id) == (id == 1));
     }
     CHECK(inventory.bridgeReportsSuppressed() == 3);
     // Another status, or another plug-in, is a different death.
-    REQUIRE(inventory.apply(bridgeEvent(5)));
-    REQUIRE(inventory.apply(addIn(5, 0, 5, "Reverb")));
-    REQUIRE(inventory.apply(bridgeEvent(5, BridgeHow::Signal, 6)));
+    endedBridge(inventory, 5, BridgeHow::Signal, 6, addIn(5, 0, 5, "Reverb"));
     CHECK(inventory.admitBridgeReport(5));
-    REQUIRE(inventory.apply(bridgeEvent(6)));
-    auto delay = addIn(6, 0, 6, "Delay");
-    setText(delay, 3, "com.acme.delay");
-    REQUIRE(inventory.apply(delay));
-    REQUIRE(inventory.apply(bridgeEvent(6, BridgeHow::Signal, 11)));
+    endedBridge(inventory, 6, BridgeHow::Signal, 11, member(6, "Delay", "com.acme.delay"));
     CHECK(inventory.admitBridgeReport(6));
     CHECK(inventory.bridgeReportsSuppressed() == 3);
     // The limit: three were written, so every further kind of death is only counted.
-    REQUIRE(inventory.apply(bridgeEvent(7)));
-    auto chorus = addIn(7, 0, 7, "Chorus");
-    setText(chorus, 3, "com.acme.chorus");
-    REQUIRE(inventory.apply(chorus));
-    REQUIRE(inventory.apply(bridgeEvent(7, BridgeHow::Exception, 3)));
+    endedBridge(inventory, 7, BridgeHow::Exception, 3, member(7, "Chorus", "com.acme.chorus"));
     CHECK_FALSE(inventory.admitBridgeReport(7));
     CHECK(inventory.bridgeReportsSuppressed() == 4);
     CHECK(inventory.droppedJson(nullptr).find("bridge_reports")->asInt() == 4);
@@ -786,37 +703,79 @@ TEST_CASE("the Windows inventory ring counts full and empty across the counter's
 }
 
 #if !defined(_WIN32)
+namespace {
+// One end of the channel as a worker, the other as the supervisor.
+struct Channel {
+    int pair[2]{-1, -1};
+    Native sender, receiver;
+    Channel() {
+        REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+        sender = Native{pair[0]};
+        receiver = Native{pair[1]};
+        receiver.exited = true;  // receive() then drains what is queued and ends, without waitpid
+    }
+    ~Channel() {
+        ::close(pair[0]);
+        ::close(pair[1]);
+    }
+    // Sends `packet` the way publishWithResource() does, but with `descriptors` attached (any
+    // number) at the first byte, or after `plainFirst` plain bytes (a descriptor on a later one).
+    void sendRaw(const Packet& packet, const std::vector<int>& descriptors,
+                 std::size_t plainFirst = 0) {
+        const auto* bytes = reinterpret_cast<const char*>(&packet);
+        if (plainFirst)
+            REQUIRE(::send(pair[0], bytes, plainFirst, 0) == static_cast<ssize_t>(plainFirst));
+        iovec part{const_cast<char*>(bytes) + plainFirst, sizeof(packet) - plainFirst};
+        msghdr message{};
+        message.msg_iov = &part;
+        message.msg_iovlen = 1;
+        std::vector<char> control(CMSG_SPACE(sizeof(int) * (descriptors.size() + 1)));
+        if (!descriptors.empty()) {
+            message.msg_control = control.data();
+            message.msg_controllen = CMSG_SPACE(sizeof(int) * descriptors.size());
+            cmsghdr* header = CMSG_FIRSTHDR(&message);
+            header->cmsg_level = SOL_SOCKET;
+            header->cmsg_type = SCM_RIGHTS;
+            header->cmsg_len = CMSG_LEN(sizeof(int) * descriptors.size());
+            std::memcpy(CMSG_DATA(header), descriptors.data(), sizeof(int) * descriptors.size());
+        }
+        REQUIRE(::sendmsg(pair[0], &message, 0) == static_cast<ssize_t>(part.iov_len));
+    }
+    // What is waiting to be read at the supervisor's end, without blocking.
+    std::vector<char> pending() const {
+        std::vector<char> got(sizeof(Packet) + 16);
+        const auto n = ::recv(pair[1], got.data(), got.size(), MSG_DONTWAIT);
+        got.resize(n > 0 ? static_cast<std::size_t>(n) : 0);
+        return got;
+    }
+};
+}  // namespace
+
 TEST_CASE("a full channel drops whole packets and never tears one") {
-    int pair[2];
-    REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
-    Native sender{pair[0]};
-    Native receiver{pair[1]};
-    receiver.exited = true;  // receive() then drains what is queued and ends, without waitpid
+    Channel channel;
     // The worker's descriptor is blocking, as launch() leaves it. publish() must still refuse
     // a full channel instead of waiting (macOS decides from the socket's own state, not from
     // MSG_DONTWAIT; a hang here is that), and must hand the descriptor back as it found it.
-    const int before = ::fcntl(pair[0], F_GETFL);
+    const int before = ::fcntl(channel.pair[0], F_GETFL);
     REQUIRE(before >= 0);
     REQUIRE((before & O_NONBLOCK) == 0);
     std::uint32_t sent = 0;
     for (; sent < 100000; ++sent) {
         auto packet = add(sent % kMaxPlugins, 0, InstanceState::Active);
         packet.instance.image = sent;
-        if (!publish(sender, packet)) break;
+        if (!publish(channel.sender, packet)) break;
     }
     REQUIRE(sent > 10);      // something fit
     REQUIRE(sent < 100000);  // and the buffer did fill: the send refused instead of waiting
-    CHECK(::fcntl(pair[0], F_GETFL) == before);
+    CHECK(::fcntl(channel.pair[0], F_GETFL) == before);
     std::uint32_t received = 0;
     Packet packet;
-    while (receive(receiver, packet)) {
+    while (receive(channel.receiver, packet)) {
         CHECK(packet.kind == Message::Instance);
         CHECK(packet.instance.image == received);  // in order, none torn or lost in between
         ++received;
     }
     CHECK(received == sent);
-    ::close(pair[0]);
-    ::close(pair[1]);
 }
 #endif
 
@@ -832,9 +791,8 @@ bool hookPublish(Native& native, const Packet&) noexcept {
 
 TEST_CASE("a torn stream closes the sink for good; a merely full one does not") {
     Native native;
-    Packet boot = base();
     resetInventoryForTests(&hookPublish);
-    installInventory(native, boot);
+    installInventory(native, base());
     gHookCalls = 0;
 
     gHookTears = false;  // a full channel: this event is lost, the next may still go
@@ -866,9 +824,8 @@ bool slowPublish(Native&, const Packet&) noexcept {
 
 TEST_CASE("closing the inventory waits out a send as long as a part-sent packet can take") {
     Native native;
-    Packet boot = base();
     resetInventoryForTests(&slowPublish);
-    installInventory(native, boot);
+    installInventory(native, base());
     gSlowStarted.store(false);
     gSlowFinished.store(false);
     std::thread announcer([] { diagctx::announceState(1, diagctx::InstanceState::Active); });
@@ -906,9 +863,8 @@ bool cutoffPublish(Native&, const Packet&) noexcept {
 
 TEST_CASE("closing the inventory publishes one deadline for the sends it waits out") {
     Native native;
-    Packet boot = base();
     resetInventoryForTests(&cutoffPublish);
-    installInventory(native, boot);
+    installInventory(native, base());
     CHECK(partSendCutoffNs() == 0);  // nothing is closing
     gCutStarted.store(false);
     gCutSeen.store(0);
@@ -933,21 +889,6 @@ TEST_CASE("closing the inventory publishes one deadline for the sends it waits o
 // sent"; the rest could go at once (the buffer is empty), so the only thing that can stop it is
 // the deadline, and it is already past when the loop starts: an ordering check, not a timing one.
 namespace {
-struct SocketPair {
-    int fd[2]{-1, -1};
-    SocketPair() { REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0); }
-    ~SocketPair() {
-        for (const int one : fd)
-            if (one >= 0) ::close(one);
-    }
-    // What is waiting to be read on the far end, without blocking.
-    std::vector<char> pending() const {
-        std::vector<char> got(sizeof(Packet) + 16);
-        const auto n = ::recv(fd[1], got.data(), got.size(), MSG_DONTWAIT);
-        got.resize(n > 0 ? static_cast<std::size_t>(n) : 0);
-        return got;
-    }
-};
 Packet patterned() {
     Packet packet = base();
     for (std::size_t i = 0; i < sizeof(packet.instance.text[0]); ++i)
@@ -966,36 +907,30 @@ TEST_CASE(
     resetInventoryForTests(nullptr);
     {
         // No close in progress: the rest goes out, whole and in order.
-        SocketPair pair;
-        Native native;
-        native.channel = pair.fd[0];
-        CHECK(finishPartSend(native, packet, kSent));
-        CHECK_FALSE(native.torn);
-        const auto got = pair.pending();
+        Channel channel;
+        CHECK(finishPartSend(channel.sender, packet, kSent));
+        CHECK_FALSE(channel.sender.torn);
+        const auto got = channel.pending();
         REQUIRE(got.size() == sizeof(Packet) - kSent);
         CHECK(std::equal(got.begin(), got.end(), bytes + kSent));
     }
     {
         // A deadline still ahead does not stop it either.
-        SocketPair pair;
-        Native native;
-        native.channel = pair.fd[0];
+        Channel channel;
         setPartSendCutoffForTests(now + 10'000'000'000ULL);
-        CHECK(finishPartSend(native, packet, kSent));
-        CHECK_FALSE(native.torn);
-        CHECK(pair.pending().size() == sizeof(Packet) - kSent);
+        CHECK(finishPartSend(channel.sender, packet, kSent));
+        CHECK_FALSE(channel.sender.torn);
+        CHECK(channel.pending().size() == sizeof(Packet) - kSent);
     }
     {
         // A deadline already past stops it before it sends anything more: the stream is torn, and
         // nothing follows the part already sent (the terminal packet must not land inside this one,
         // and the close has given up waiting for it).
-        SocketPair pair;
-        Native native;
-        native.channel = pair.fd[0];
+        Channel channel;
         setPartSendCutoffForTests(now - 1);
-        CHECK_FALSE(finishPartSend(native, packet, kSent));
-        CHECK(native.torn);
-        CHECK(pair.pending().empty());
+        CHECK_FALSE(finishPartSend(channel.sender, packet, kSent));
+        CHECK(channel.sender.torn);
+        CHECK(channel.pending().empty());
     }
     resetInventoryForTests(nullptr);
 }
@@ -1003,14 +938,13 @@ TEST_CASE(
 
 TEST_CASE("closing the inventory says when a send left the stream torn") {
     Native native;
-    Packet boot = base();
     resetInventoryForTests(&hookPublish);
-    installInventory(native, boot);
+    installInventory(native, base());
     gHookTears = false;
     diagctx::announceState(1, diagctx::InstanceState::Active);  // lost, but the stream is whole
     CHECK(closeInventory());
     resetInventoryForTests(&hookPublish);
-    installInventory(native, boot);
+    installInventory(native, base());
     gHookTears = true;
     diagctx::announceState(1, diagctx::InstanceState::Active);
     CHECK_FALSE(closeInventory());  // the terminal packet must not be sent into it
@@ -1028,9 +962,8 @@ bool capturePublish(Native&, const Packet& packet) noexcept {
 
 TEST_CASE("the worker sends a bridge's start, its end and the bridge each instance runs in") {
     Native native;
-    Packet boot = base();
     resetInventoryForTests(&capturePublish);
-    installInventory(native, boot);
+    installInventory(native, base());
     gSent.clear();
     diagctx::announceBridge(1);
     diagctx::announce(4, diagctx::InstanceKind::Clap, diagctx::InstanceOrigin::Foreign,
@@ -1203,7 +1136,6 @@ TEST_CASE("the report's commands array names each entry, or says unknown, and va
         CHECK(limit.find("could not be read") == std::string::npos);
 
     // Shapes the writer never makes.
-    const auto parse = [](std::string_view text) { return json::parse(text).value(); };
     const char* good = R"({"seq":1,"name":"a.b","origin":"ui","state":"begun"})";
     CHECK(commandsShape(parse(std::string("[") + good + "]")));
     const char* bad[] = {
@@ -1259,9 +1191,10 @@ void inside(TraceSnapshot& trace, std::size_t thread, std::uint32_t cell) {
     trace.threads[thread].entryCell = cell;
     trace.threads[thread].entryGeneration = 0;
 }
-// The attribution of a trace, checked for the validator's agreement on the way.
-std::pair<std::string, long long> attributed(const Inventory& inventory,
-                                             const TraceSnapshot& trace) {
+// The attribution of a trace, checked for the validator's agreement on the way: its level, and
+// the plug-in it names (-1: none).
+using Claim = std::pair<std::string, long long>;
+Claim attributed(const Inventory& inventory, const TraceSnapshot& trace) {
     const auto attribution = inventory.attributionJson(&trace);
     const auto modules = modulesJson(trace);
     CHECK(attributionShape(attribution, inventory.pluginsJson(&trace),
@@ -1276,11 +1209,10 @@ TEST_CASE("attribution: the faulting instruction in a plug-in's binary names tha
     REQUIRE(inventory.apply(addAt(4, 0x5100)));  // id 0
     REQUIRE(inventory.apply(addAt(5, 0x1100)));  // id 1, in the other module
     const auto trace = faultTrace(1);
-    CHECK(attributed(inventory, trace) == std::pair<std::string, long long>{"fault_in_image", 0});
+    CHECK(attributed(inventory, trace) == Claim{"fault_in_image", 0});
     // The program's own module, or none at all, is not a plug-in's.
     CHECK(attributed(inventory, faultTrace(-1)).first == "unknown");
-    CHECK(attributed(inventory, faultTrace(0)) ==
-          std::pair<std::string, long long>{"fault_in_image", 1});
+    CHECK(attributed(inventory, faultTrace(0)) == Claim{"fault_in_image", 1});
 }
 
 TEST_CASE(
@@ -1291,27 +1223,24 @@ TEST_CASE(
     REQUIRE(inventory.apply(addAt(5, 0x5200)));  // id 1, the same binary
     auto trace = faultTrace(1);
     // Two alive and nothing to choose between them: the image is the evidence, no plug-in named.
-    CHECK(attributed(inventory, trace) == std::pair<std::string, long long>{"fault_in_image", -1});
+    CHECK(attributed(inventory, trace) == Claim{"fault_in_image", -1});
     inside(trace, 0, 5);  // the faulting thread is inside the second one
-    CHECK(attributed(inventory, trace) == std::pair<std::string, long long>{"fault_in_image", 1});
+    CHECK(attributed(inventory, trace) == Claim{"fault_in_image", 1});
     // One gone: the one left alive.
     Packet remove = base();
     remove.instance.event = static_cast<std::uint8_t>(diagctx::EventKind::Remove);
     remove.instance.cell = 4;
     REQUIRE(inventory.apply(remove));
-    CHECK(attributed(inventory, faultTrace(1)) ==
-          std::pair<std::string, long long>{"fault_in_image", 1});
+    CHECK(attributed(inventory, faultTrace(1)) == Claim{"fault_in_image", 1});
 }
 
 TEST_CASE("attribution: a library entry is blamed only when no instance can be") {
     Inventory inventory;
     const auto library = static_cast<std::uint8_t>(diagctx::InstanceKind::ClapLibrary);
     REQUIRE(inventory.apply(addAt(1, 0x5100, InstanceState::Active, library)));  // id 0
-    CHECK(attributed(inventory, faultTrace(1)) ==
-          std::pair<std::string, long long>{"fault_in_image", 0});
+    CHECK(attributed(inventory, faultTrace(1)) == Claim{"fault_in_image", 0});
     REQUIRE(inventory.apply(addAt(2, 0x5100)));  // id 1: an instance from it
-    CHECK(attributed(inventory, faultTrace(1)) ==
-          std::pair<std::string, long long>{"fault_in_image", 1});
+    CHECK(attributed(inventory, faultTrace(1)) == Claim{"fault_in_image", 1});
 }
 
 TEST_CASE("attribution: a token, concurrent activity, a recent command, or nothing") {
@@ -1322,20 +1251,18 @@ TEST_CASE("attribution: a token, concurrent activity, a recent command, or nothi
     trace.modules[0].id.reset();  // the fault is in a module with no identity
     CHECK(attributed(inventory, trace).first == "unknown");
     trace.commands = {{3, 0, diagctx::CommandOrigin::Mcp, diagctx::CommandState::Begun}};
-    CHECK(attributed(inventory, trace) == std::pair<std::string, long long>{"recent_command", -1});
+    CHECK(attributed(inventory, trace) == Claim{"recent_command", -1});
     inside(trace, 2, 5);  // another thread is inside instance 1
-    CHECK(attributed(inventory, trace) ==
-          std::pair<std::string, long long>{"concurrent_activity", 1});
+    CHECK(attributed(inventory, trace) == Claim{"concurrent_activity", 1});
     inside(trace, 1, 4);  // and a second thread inside instance 0: activity, nobody blamed
-    CHECK(attributed(inventory, trace) ==
-          std::pair<std::string, long long>{"concurrent_activity", -1});
+    CHECK(attributed(inventory, trace) == Claim{"concurrent_activity", -1});
     inside(trace, 0, 4);  // the faulting thread itself
-    CHECK(attributed(inventory, trace) == std::pair<std::string, long long>{"active_token", 0});
+    CHECK(attributed(inventory, trace) == Claim{"active_token", 0});
     // A token for an instance the inventory never heard of names nobody.
     inside(trace, 0, 900);
     trace.threads[1].entry = diagctx::Entry::None;
     trace.threads[2].entry = diagctx::Entry::None;
-    CHECK(attributed(inventory, trace) == std::pair<std::string, long long>{"recent_command", -1});
+    CHECK(attributed(inventory, trace) == Claim{"recent_command", -1});
     // No capsule, or one that does not start with the fault thread: nothing is concluded.
     CHECK(inventory.attributionJson(nullptr).find("confidence")->asString() == "unknown");
     TraceSnapshot odd = trace;
@@ -1350,7 +1277,6 @@ TEST_CASE("the attribution validator refuses a claim the report's own evidence d
     inside(trace, 2, 4);  // another thread is inside it
     const auto plugins = inventory.pluginsJson(&trace);
     auto commands = inventory.commandsJson(&trace);
-    const auto parse = [](std::string_view text) { return json::parse(text).value(); };
     const auto threads = threadsJson(trace);
     const auto modules = modulesJson(trace);
     const auto accepts = [&](const char* text) {
@@ -1390,7 +1316,6 @@ TEST_CASE("the attribution validator holds fault_in_image to the plug-in's build
     REQUIRE(inventory.apply(addAt(4, 0x5100)));  // id 0: in module 1, which has an id
     REQUIRE(inventory.apply(addAt(5, 0x1100)));  // id 1: in module 0
     REQUIRE(inventory.apply(addAt(6, 0x9100)));  // id 2: in no module, so no build
-    const auto parse = [](std::string_view text) { return json::parse(text).value(); };
     const auto check = [&](const TraceSnapshot& trace, const char* claim) {
         const auto modules = modulesJson(trace);
         return attributionShape(parse(claim), inventory.pluginsJson(&trace),
@@ -1455,20 +1380,18 @@ TEST_CASE(
     const auto none = inventory.droppedJson(nullptr);
     CHECK(none.find("threads")->asInt() == 0);
     CHECK(none.find("messages")->asInt() == 9);
-    const auto parse = [](std::string_view text) { return json::parse(text).value(); };
     CHECK(droppedShape(parse("0")));
     CHECK(droppedShape(parse("12")));
     CHECK_FALSE(droppedShape(parse("-1")));
     CHECK_FALSE(droppedShape(parse("\"3\"")));
     CHECK_FALSE(droppedShape(parse("{}")));
-    CHECK_FALSE(droppedShape(parse(
-        R"({"threads":0,"unregistered_threads":0,"plugins":0,"commands":0,"cells":0,"messages":0})")));
-    CHECK_FALSE(droppedShape(parse(
-        R"({"threads":0,"unregistered_threads":0,"plugins":0,"commands":0,"cells":0,"messages":0,"untracked":-1})")));
-    CHECK_FALSE(droppedShape(parse(
-        R"({"threads":0,"unregistered_threads":0,"plugins":0,"commands":0,"cells":0,"messages":0,"untracked":"0"})")));
-    CHECK_FALSE(droppedShape(parse(
-        R"({"threads":0,"unregistered_threads":0,"plugins":0,"commands":0,"cells":0,"messages":0,"untracked":0,"extra":0})")));
+    // The seven counts, each but the last required, and nothing unknown.
+    const std::string six =
+        R"({"threads":0,"unregistered_threads":0,"plugins":0,"commands":0,"cells":0,"messages":0)";
+    CHECK(droppedShape(parse(six + R"(,"untracked":0})")));
+    for (const char* rest :
+         {"}", R"(,"untracked":-1})", R"(,"untracked":"0"})", R"(,"untracked":0,"extra":0})"})
+        CHECK_FALSE(droppedShape(parse(six + rest)));
 }
 
 TEST_CASE(
@@ -1674,16 +1597,23 @@ capture::SlotHeader headerFor(std::uint32_t ordinal) {
     header.ordinal = ordinal;
     return header;
 }
-#if !defined(_WIN32)
 // Writes `bytes` at the start of a shared-memory object through a mapping: macOS cannot write(2)
 // or pwrite(2) the object a slot is made from, and a mapping writes it on every platform.
-void writeThroughMapping(int fd, const void* data, std::size_t bytes) {
-    void* map = ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+void writeMapped(Resource resource, const void* data, std::size_t bytes) {
+#if defined(_WIN32)
+    void* view =
+        MapViewOfFile(reinterpret_cast<HANDLE>(resource), FILE_MAP_ALL_ACCESS, 0, 0, bytes);
+    REQUIRE(view);
+    std::memcpy(view, data, bytes);
+    UnmapViewOfFile(view);
+#else
+    void* map =
+        ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, static_cast<int>(resource), 0);
     REQUIRE(map != MAP_FAILED);
     std::memcpy(map, data, bytes);
     ::munmap(map, bytes);
-}
 #endif
+}
 // A shared-memory object of `bytes` the way the host makes one (sealed on Linux), optionally with
 // an empty slot's header for bridge `ordinal` written in it.
 Resource memory(std::size_t bytes, bool header, std::uint32_t ordinal, bool seal = true) {
@@ -1693,14 +1623,7 @@ Resource memory(std::size_t bytes, bool header, std::uint32_t ordinal, bool seal
                                         static_cast<DWORD>(static_cast<std::uint64_t>(bytes) >> 32),
                                         static_cast<DWORD>(bytes), nullptr);
     REQUIRE(section);
-    if (header) {
-        void* view = MapViewOfFile(section, FILE_MAP_ALL_ACCESS, 0, 0, bytes);
-        REQUIRE(view);
-        const auto written = headerFor(ordinal);
-        std::memcpy(view, &written, sizeof written);
-        UnmapViewOfFile(view);
-    }
-    return reinterpret_cast<Resource>(section);
+    const auto resource = reinterpret_cast<Resource>(section);
 #else
 #if defined(__linux__)
     const int fd = ::memfd_create("slot-test", MFD_CLOEXEC | MFD_ALLOW_SEALING);
@@ -1717,12 +1640,13 @@ Resource memory(std::size_t bytes, bool header, std::uint32_t ordinal, bool seal
 #else
     (void)seal;
 #endif
-    if (header) {
-        const auto slotHeader = headerFor(ordinal);
-        writeThroughMapping(fd, &slotHeader, sizeof slotHeader);
-    }
-    return fd;
+    const Resource resource = fd;
 #endif
+    if (header) {
+        const auto written = headerFor(ordinal);
+        writeMapped(resource, &written, sizeof written);
+    }
+    return resource;
 }
 Resource slotMemory(std::uint32_t ordinal) { return memory(capture::kSlotBytes, true, ordinal); }
 // A second handle on the same object, as the bridge's own mapping is one.
@@ -1738,28 +1662,21 @@ Resource duplicateOf(Resource resource) {
     return copy;
 #endif
 }
-// What a bridge does at a fault: the capsule, then the state last (here, `state`). Through
-// `writer`, a handle on the slot's object that is not the supervisor's.
-void bridgeWrites(Resource writer, const std::vector<unsigned char>& capsule, std::uint32_t state) {
+// Writes the whole slot through `writer`, a handle on the slot's object that is not the
+// supervisor's: `header`, then `capsule`, then zeros.
+void slotWrites(Resource writer, const capture::SlotHeader& header,
+                const std::vector<unsigned char>& capsule = {}) {
     std::vector<unsigned char> block(capture::kSlotBytes);
-    capture::SlotHeader header{};
-    header.magic = capture::kSlotMagic;
-    header.version = capture::kSlotVersion;
-    header.state = state;
-    header.length = static_cast<std::uint32_t>(capsule.size());
-    header.capacity = static_cast<std::uint32_t>(capture::kSlotBytes);
-    header.ordinal = 1;
     std::memcpy(block.data(), &header, sizeof header);
     std::copy(capsule.begin(), capsule.end(), block.begin() + sizeof header);
-#if defined(_WIN32)
-    void* view = MapViewOfFile(reinterpret_cast<HANDLE>(writer), FILE_MAP_ALL_ACCESS, 0, 0,
-                               capture::kSlotBytes);
-    REQUIRE(view);
-    std::memcpy(view, block.data(), block.size());
-    UnmapViewOfFile(view);
-#else
-    writeThroughMapping(static_cast<int>(writer), block.data(), block.size());
-#endif
+    writeMapped(writer, block.data(), block.size());
+}
+// What a bridge does at a fault: the capsule, then the state last (here, `state`).
+void bridgeWrites(Resource writer, const std::vector<unsigned char>& capsule, std::uint32_t state) {
+    auto header = headerFor(1);
+    header.state = state;
+    header.length = static_cast<std::uint32_t>(capsule.size());
+    slotWrites(writer, header, capsule);
 }
 Packet slotEvent(std::uint16_t bridge) {
     Packet p = base();
@@ -1772,31 +1689,37 @@ std::vector<unsigned char> sampleCapsule() {
     for (std::size_t i = 0; i < capsule.size(); ++i) capsule[i] = static_cast<unsigned char>(i * 7);
     return capsule;
 }
+// Bridge 1 starts and `inventory` takes its slot. Returns the bridge's own end of the object.
+Resource startWithSlot(Inventory& inventory) {
+    REQUIRE(inventory.apply(bridgeEvent(1)));
+    Resource slot = slotMemory(1);
+    const Resource writer = duplicateOf(slot);
+    REQUIRE(inventory.apply(slotEvent(1), &slot));
+    CHECK(slot == -1);  // taken: the caller has nothing to close
+    return writer;
+}
+// Bridge 1's slot read while it is empty, while the bridge writes and once it has written.
+void readSlotAsWritten() {
+    Inventory inventory;
+    const Resource writer = startWithSlot(inventory);
+    CHECK(inventory.slotsHeld() == 1);
+    CHECK_FALSE(inventory.slotCapsule(1));  // empty: nothing was written
+    bridgeWrites(writer, sampleCapsule(), capture::kSlotWriting);
+    CHECK_FALSE(inventory.slotCapsule(1));  // died mid-write: nothing is used
+    bridgeWrites(writer, sampleCapsule(), capture::kSlotComplete);
+    const auto capsule = inventory.slotCapsule(1);
+    REQUIRE(capsule);
+    CHECK(*capsule == sampleCapsule());     // exactly the bytes the header's length says
+    CHECK_FALSE(inventory.slotCapsule(2));  // another bridge has none
+    closeResource(writer);
+    CHECK(inventory.rejected() == 0);
+}
 }  // namespace
 
 TEST_CASE("a bridge's slot is kept for the bridge it names and read once the bridge is gone") {
     const long baseline = openResources();
-    {
-        Inventory inventory;
-        REQUIRE(inventory.apply(bridgeEvent(1)));
-        Resource slot = slotMemory(1);
-        const Resource writer = duplicateOf(slot);  // the bridge's own end of the object
-        REQUIRE(inventory.apply(slotEvent(1), &slot));
-        CHECK(slot == -1);  // taken: the caller has nothing to close
-        CHECK(inventory.slotsHeld() == 1);
-        CHECK_FALSE(inventory.slotCapsule(1));  // empty: nothing was written
-        bridgeWrites(writer, sampleCapsule(), capture::kSlotWriting);
-        CHECK_FALSE(inventory.slotCapsule(1));  // died mid-write: nothing is used
-        bridgeWrites(writer, sampleCapsule(), capture::kSlotComplete);
-        const auto capsule = inventory.slotCapsule(1);
-        REQUIRE(capsule);
-        CHECK(*capsule == sampleCapsule());     // exactly the bytes the header's length says
-        CHECK_FALSE(inventory.slotCapsule(2));  // another bridge has none
-        closeResource(writer);
-        CHECK(inventory.rejected() == 0);
-    }
-    // Destroying the inventory closes the slot it held.
-    CHECK(openResources() == baseline);
+    readSlotAsWritten();
+    CHECK(openResources() == baseline);  // destroying the inventory closes the slot it held
 }
 
 #if !defined(_WIN32)
@@ -1816,22 +1739,7 @@ struct MappedReads {
 TEST_CASE("a slot is read through a mapping where the object cannot be read (macOS)") {
     MappedReads mapped;
     const long baseline = openResources();
-    {
-        Inventory inventory;
-        REQUIRE(inventory.apply(bridgeEvent(1)));
-        Resource slot = slotMemory(1);
-        const Resource writer = duplicateOf(slot);
-        REQUIRE(inventory.apply(slotEvent(1), &slot));  // adopt reads the header by mapping
-        CHECK(slot == -1);
-        CHECK_FALSE(inventory.slotCapsule(1));  // empty
-        bridgeWrites(writer, sampleCapsule(), capture::kSlotWriting);
-        CHECK_FALSE(inventory.slotCapsule(1));  // died mid-write
-        bridgeWrites(writer, sampleCapsule(), capture::kSlotComplete);
-        const auto capsule = inventory.slotCapsule(1);
-        REQUIRE(capsule);
-        CHECK(*capsule == sampleCapsule());
-        closeResource(writer);
-    }
+    readSlotAsWritten();  // taking the slot reads its header by mapping too
     // Nothing stays mapped or open: the mapping of a read is gone when it returns.
     CHECK(openResources() == baseline);
     {
@@ -1894,10 +1802,7 @@ TEST_CASE(
     const auto bridgeWith = [&](Inventory& inventory, diagctx::BridgeHow how,
                                 std::uint32_t state = capture::kSlotComplete,
                                 const std::vector<unsigned char>& bytes = bridgeCapsuleBytes()) {
-        REQUIRE(inventory.apply(bridgeEvent(1)));
-        Resource slot = slotMemory(1);
-        const Resource writer = duplicateOf(slot);
-        REQUIRE(inventory.apply(slotEvent(1), &slot));
+        const Resource writer = startWithSlot(inventory);
         bridgeWrites(writer, bytes, state);
         closeResource(writer);
         if (how != diagctx::BridgeHow::None) REQUIRE(inventory.apply(bridgeEvent(1, how, 11)));
@@ -1953,32 +1858,15 @@ TEST_CASE(
 
 TEST_CASE("a slot header that stopped being a slot's is never read") {
     Inventory inventory;
-    REQUIRE(inventory.apply(bridgeEvent(1)));
-    Resource slot = slotMemory(1);
-    const Resource writer = duplicateOf(slot);
-    REQUIRE(inventory.apply(slotEvent(1), &slot));
+    const Resource writer = startWithSlot(inventory);
     // A length past the slot, a wrong capacity, a wrong magic, and a state past complete: each
     // is a plug-in writing where the bridge's handler should, and each reads as no capsule.
     auto write = [&](auto change) {
-        std::vector<unsigned char> block(capture::kSlotBytes);
-        capture::SlotHeader header{};
-        header.magic = capture::kSlotMagic;
-        header.version = capture::kSlotVersion;
+        auto header = headerFor(1);
         header.state = capture::kSlotComplete;
         header.length = 16;
-        header.capacity = static_cast<std::uint32_t>(capture::kSlotBytes);
-        header.ordinal = 1;
         change(header);
-        std::memcpy(block.data(), &header, sizeof header);
-#if defined(_WIN32)
-        void* view = MapViewOfFile(reinterpret_cast<HANDLE>(writer), FILE_MAP_ALL_ACCESS, 0, 0,
-                                   capture::kSlotBytes);
-        REQUIRE(view);
-        std::memcpy(view, block.data(), block.size());
-        UnmapViewOfFile(view);
-#else
-        writeThroughMapping(static_cast<int>(writer), block.data(), block.size());
-#endif
+        slotWrites(writer, header);
     };
     write([](capture::SlotHeader&) {});
     CHECK(inventory.slotCapsule(1));  // the unchanged one is readable
@@ -2143,44 +2031,6 @@ TEST_CASE("the worker announces a slot once, with the resource beside the packet
 
 #if !defined(_WIN32)
 namespace {
-// One end of the channel as a worker, the other as the supervisor.
-struct Channel {
-    int pair[2]{-1, -1};
-    Native sender, receiver;
-    Channel() {
-        REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
-        sender = Native{pair[0]};
-        receiver = Native{pair[1]};
-        receiver.exited = true;  // receive() then drains what is queued and ends, without waitpid
-    }
-    ~Channel() {
-        ::close(pair[0]);
-        ::close(pair[1]);
-    }
-    // Sends `packet` the way publishWithResource() does, but with `descriptors` attached (any
-    // number) at the first byte, or after `plainFirst` plain bytes (a descriptor on a later one).
-    void sendRaw(const Packet& packet, const std::vector<int>& descriptors,
-                 std::size_t plainFirst = 0) {
-        const auto* bytes = reinterpret_cast<const char*>(&packet);
-        if (plainFirst)
-            REQUIRE(::send(pair[0], bytes, plainFirst, 0) == static_cast<ssize_t>(plainFirst));
-        iovec part{const_cast<char*>(bytes) + plainFirst, sizeof(packet) - plainFirst};
-        msghdr message{};
-        message.msg_iov = &part;
-        message.msg_iovlen = 1;
-        std::vector<char> control(CMSG_SPACE(sizeof(int) * (descriptors.size() + 1)));
-        if (!descriptors.empty()) {
-            message.msg_control = control.data();
-            message.msg_controllen = CMSG_SPACE(sizeof(int) * descriptors.size());
-            cmsghdr* header = CMSG_FIRSTHDR(&message);
-            header->cmsg_level = SOL_SOCKET;
-            header->cmsg_type = SCM_RIGHTS;
-            header->cmsg_len = CMSG_LEN(sizeof(int) * descriptors.size());
-            std::memcpy(CMSG_DATA(header), descriptors.data(), sizeof(int) * descriptors.size());
-        }
-        REQUIRE(::sendmsg(pair[0], &message, 0) == static_cast<ssize_t>(part.iov_len));
-    }
-};
 bool sameObject(int a, int b) {
     struct stat x{}, y{};
     return ::fstat(a, &x) == 0 && ::fstat(b, &y) == 0 && x.st_dev == y.st_dev &&
@@ -2260,8 +2110,7 @@ TEST_CASE(
     {
         Channel channel;
         resetInventoryForTests(nullptr);
-        Packet boot = base();
-        installInventory(channel.sender, boot);
+        installInventory(channel.sender, base());
         Inventory inventory;
         Packet packet;
         Resource got = -1;
