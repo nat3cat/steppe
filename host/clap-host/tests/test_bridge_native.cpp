@@ -52,10 +52,42 @@ PluginInfo nativePlugin(const std::filesystem::path& module, std::string_view id
     FAIL("native bridge fixture not found");
     return {};
 }
+// A fixture CLAP plug-in in a bridge: its own, or `process` when given.
+std::unique_ptr<Instance> bridged(std::string_view id,
+                                  std::shared_ptr<BridgeProcess> process = {}) {
+    auto made = Instance::create(nativePlugin(FIXTURE_CLAP_PATH, id), {}, true, std::move(process));
+    REQUIRE_MESSAGE(made, (made ? "" : made.error().toString()));
+    return std::move(*made);
+}
+void activateAndStart(Instance& p) {
+    REQUIRE(p.activate(48000, 1, 64));
+    REQUIRE(p.startProcessing());
+}
+void stopAndDeactivate(Instance& p) {
+    p.stopProcessing();
+    p.deactivate();
+}
+// The process-wide bridge deadline, restored to what the test found.
+struct RestoreDeadline {
+    const int ms = bridgeDeadlineMs();
+    ~RestoreDeadline() { setBridgeDeadlineMs(ms); }
+};
+// A bridge kill grace for the test, then the product's again.
+struct KillGrace {
+    explicit KillGrace(long long ns) { setBridgeKillGraceForTests(ns); }
+    ~KillGrace() { setBridgeKillGraceForTests(-1); }
+};
 struct Audio {
     std::array<float, 64> left{}, right{}, outLeft{}, outRight{};
     const float* in[2]{left.data(), right.data()};
     float* out[2]{outLeft.data(), outRight.data()};
+    explicit Audio(float level = 0) {
+        left.fill(level);
+        right.fill(level);
+    }
+    bool silent() const {
+        return std::all_of(outLeft.begin(), outLeft.end(), [](float v) { return v == 0; });
+    }
     ProcessBlock block() {
         ProcessBlock b;
         b.inputs = in;
@@ -158,6 +190,39 @@ void awaitWake(MainThreadWake& wake) {
     REQUIRE(waitFor(std::span(&item, 1), 60000) ==
             1);  // guard against a lost event, not a timing assertion
     REQUIRE(wake.drain());
+}
+// The bridged crash fixture told to hang in its next block, then given blocks whose live
+// deadlines have already passed (none waits) until their lateness fails it, which takes 50 ms
+// of them; the guard only keeps a broken build from looping.
+struct LateFailure {
+    std::unique_ptr<Instance> instance = bridged("com.suppleaudio.test.crash");
+    int blocks = 0;
+    bool silent = true;  // every late block was silence
+    explicit LateFailure(MainThreadWake* wake = nullptr) {
+        Instance& c = *instance;
+        if (wake) c.setMainThreadWake(*wake);
+        activateAndStart(c);
+        REQUIRE(c.setParam(1, 2));  // hangs in the next block
+        Audio audio;
+        const auto guard = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (!c.failed() && std::chrono::steady_clock::now() < guard) {
+            LiveBridgeDeadline deadline(steadyNanoseconds());
+            REQUIRE(c.process(audio.block()));
+            ++blocks;
+            silent = silent && audio.silent();
+        }
+        REQUIRE(c.failed());
+    }
+};
+// Services main, as each reap of a failure does, until the watched bridge has exited or 30 s
+// have passed (a safety stop, not a timing assertion).
+bool reaped(Instance& c, const ExitWatch& watch) {
+    const auto guard = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!watch.exited() && std::chrono::steady_clock::now() < guard) {
+        c.serviceMainThread();
+        std::this_thread::yield();
+    }
+    return watch.exited();
 }
 }  // namespace
 #if defined(__linux__)
@@ -267,92 +332,64 @@ TEST_CASE("native bridge crashes isolate shared members and preserve a dedicated
     setBridgeExecutable(BRIDGE_PATH);
     auto shared = createBridgeProcess();
     REQUIRE_MESSAGE(shared, (shared ? "" : shared.error().toString()));
-    const auto gain = nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.gain");
-    const auto crash = nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.crash");
-    auto first = Instance::create(gain, {}, true, *shared);
-    auto second = Instance::create(crash, {}, true, *shared);
-    auto dedicated = Instance::create(gain, {}, true);
-    REQUIRE(first);
-    REQUIRE(second);
-    REQUIRE(dedicated);
-    CHECK((*first)->bridgePid() == (*second)->bridgePid());
-    CHECK((*first)->bridgePid() != (*dedicated)->bridgePid());
-    for (auto* instance : {first->get(), second->get(), dedicated->get()}) {
-        REQUIRE(instance->activate(48000, 1, 64));
-        REQUIRE(instance->startProcessing());
-    }
-    Audio audio;
-    audio.left.fill(0.25f);
-    audio.right.fill(0.25f);
-    REQUIRE((*second)->setParam(1, 1));
-    REQUIRE((*second)->process(audio.block()));
-    CHECK((*first)->failed());
-    CHECK((*second)->failed());
-    CHECK_FALSE((*dedicated)->failed());
-    CHECK(std::all_of(audio.outLeft.begin(), audio.outLeft.end(), [](float v) { return v == 0; }));
-    REQUIRE((*dedicated)->process(audio.block()));
+    auto first = bridged("com.suppleaudio.test.gain", *shared);
+    auto second = bridged("com.suppleaudio.test.crash", *shared);
+    auto dedicated = bridged("com.suppleaudio.test.gain");
+    CHECK(first->bridgePid() == second->bridgePid());
+    CHECK(first->bridgePid() != dedicated->bridgePid());
+    for (auto* instance : {first.get(), second.get(), dedicated.get()}) activateAndStart(*instance);
+    Audio audio(0.25f);
+    REQUIRE(second->setParam(1, 1));
+    REQUIRE(second->process(audio.block()));
+    CHECK(first->failed());
+    CHECK(second->failed());
+    CHECK_FALSE(dedicated->failed());
+    CHECK(audio.silent());
+    REQUIRE(dedicated->process(audio.block()));
     CHECK(audio.outLeft[0] == doctest::Approx(0.25));
-    auto failure = (*second)->paramValue(1);
+    auto failure = second->paramValue(1);
     REQUIRE_FALSE(failure);
     CHECK(failure.error().code == "host.bridge_failed");
-    for (auto* instance : {first->get(), second->get(), dedicated->get()}) {
-        instance->stopProcessing();
-        instance->deactivate();
-    }
+    for (auto* instance : {first.get(), second.get(), dedicated.get()})
+        stopAndDeactivate(*instance);
 }
 TEST_CASE("native bridge deadlines kill a hung audio worker and return silence") {
     setBridgeExecutable(BRIDGE_PATH);
     // The deadline is process-wide (review round 26: tests that compare
     // bridged renders raise it); a hang fails at whatever it is set to.
-    const int previous = bridgeDeadlineMs();
-    struct Restore {
-        int ms;
-        ~Restore() { setBridgeDeadlineMs(ms); }
-    } restore{previous};
-    CHECK(previous >= 1);
+    const RestoreDeadline restore;
+    CHECK(restore.ms >= 1);
     setBridgeDeadlineMs(0);
     CHECK(bridgeDeadlineMs() == 1);
-    setBridgeDeadlineMs(previous);
-    auto remote =
-        Instance::create(nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.crash"), {}, true);
-    REQUIRE(remote);
-    REQUIRE((*remote)->activate(48000, 1, 64));
-    REQUIRE((*remote)->startProcessing());
-    REQUIRE((*remote)->setParam(1, 2));
+    setBridgeDeadlineMs(restore.ms);
+    auto remote = bridged("com.suppleaudio.test.crash");
+    activateAndStart(*remote);
+    REQUIRE(remote->setParam(1, 2));
     // Only the call that hangs meets the short deadline: the lifecycle
     // commands before it keep theirs, so a stall cannot fail them (review
     // round 30).
     setBridgeDeadlineMs(100);
     Audio audio;
-    REQUIRE((*remote)->process(audio.block()));
-    CHECK((*remote)->failed());
-    CHECK((*remote)->failure().find("stopped responding") != std::string::npos);
-    CHECK(std::all_of(audio.outLeft.begin(), audio.outLeft.end(), [](float v) { return v == 0; }));
+    REQUIRE(remote->process(audio.block()));
+    CHECK(remote->failed());
+    CHECK(remote->failure().find("stopped responding") != std::string::npos);
+    CHECK(audio.silent());
 }
 TEST_CASE("a bridged instance's own call deadline outlasts a stall the process-wide one fails") {
     // An instance's own deadline replaces the process-wide one. The bridge
     // stops for 1.5 s, three times the process-wide deadline here and far
     // inside the instance's own; the outcome decides.
     setBridgeExecutable(BRIDGE_PATH);
-    const int previous = bridgeDeadlineMs();
-    struct Restore {
-        int ms;
-        ~Restore() { setBridgeDeadlineMs(ms); }
-    } restore{previous};
+    const RestoreDeadline restore;
     for (const bool own : {false, true}) {
         CAPTURE(own);
-        setBridgeDeadlineMs(previous);
-        auto remote = Instance::create(
-            nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.crash"), {}, true);
-        REQUIRE(remote);
-        Instance& c = **remote;
-        REQUIRE(c.activate(48000, 1, 64));
-        REQUIRE(c.startProcessing());
+        setBridgeDeadlineMs(restore.ms);
+        auto remote = bridged("com.suppleaudio.test.crash");
+        Instance& c = *remote;
+        activateAndStart(c);
         if (own) c.setCallDeadlineMs(60'000);
         setBridgeDeadlineMs(500);
-        Audio audio;
-        audio.left.fill(0.25f);
-        audio.right.fill(0.25f);
+        Audio audio(0.25f);
         const int pid = c.bridgePid();
         REQUIRE(pid > 0);
         std::mutex lock;
@@ -383,8 +420,7 @@ TEST_CASE("a bridged instance's own call deadline outlasts a stall the process-w
         CHECK(c.failed() == !own);
         if (own) {
             CHECK(audio.outLeft[0] == doctest::Approx(0.25));
-            c.stopProcessing();
-            c.deactivate();
+            stopAndDeactivate(c);
         }
     }
 }
@@ -393,15 +429,10 @@ TEST_CASE("a bridged plug-in late for the callback's deadline is silent for that
     // request stays outstanding and is answered before the next one; the
     // process is not checked or killed by the audio thread.
     setBridgeExecutable(BRIDGE_PATH);
-    auto remote =
-        Instance::create(nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.crash"), {}, true);
-    REQUIRE(remote);
-    Instance& c = **remote;
-    REQUIRE(c.activate(48000, 1, 64));
-    REQUIRE(c.startProcessing());
-    Audio audio;
-    audio.left.fill(0.25f);
-    audio.right.fill(0.25f);
+    auto remote = bridged("com.suppleaudio.test.crash");
+    Instance& c = *remote;
+    activateAndStart(c);
+    Audio audio(0.25f);
     REQUIRE(c.process(audio.block()));
     REQUIRE(audio.outLeft[0] == doctest::Approx(0.25));
     const auto before = bridgeLateCalls();
@@ -410,7 +441,7 @@ TEST_CASE("a bridged plug-in late for the callback's deadline is silent for that
         LiveBridgeDeadline deadline(steadyNanoseconds() + 1'000'000);
         REQUIRE(c.process(audio.block()));
     }
-    CHECK(std::all_of(audio.outLeft.begin(), audio.outLeft.end(), [](float v) { return v == 0; }));
+    CHECK(audio.silent());
     CHECK(bridgeLateCalls() == before + 1);
     CHECK_FALSE(c.failed());
     REQUIRE(c.setParam(1, 0));  // passes again from the next block
@@ -422,48 +453,24 @@ TEST_CASE("a bridged plug-in late for the callback's deadline is silent for that
     CHECK(audio.outLeft[0] == doctest::Approx(0.25));
     CHECK(bridgeLateCalls() == before + 1);
     CHECK_FALSE(c.failed());
-    c.stopProcessing();
-    c.deactivate();
+    stopAndDeactivate(c);
 }
 TEST_CASE("a hung bridged plug-in fails after 50 ms of late blocks; main kills its process") {
     setBridgeExecutable(BRIDGE_PATH);
-    auto remote =
-        Instance::create(nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.crash"), {}, true);
-    REQUIRE(remote);
-    Instance& c = **remote;
-    REQUIRE(c.activate(48000, 1, 64));
-    REQUIRE(c.startProcessing());
-    REQUIRE(c.setParam(1, 2));  // hangs in the next block
-    Audio audio;
     const auto before = bridgeLateCalls();
-    int blocks = 0;
-    // Deadlines already past: no block waits. The instance fails once its
-    // late blocks span 50 ms; the guard only keeps a broken build from looping.
-    const auto guard = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    bool silent = true;
-    while (!c.failed() && std::chrono::steady_clock::now() < guard) {
-        LiveBridgeDeadline deadline(steadyNanoseconds());
-        REQUIRE(c.process(audio.block()));
-        ++blocks;
-        silent = silent && std::all_of(audio.outLeft.begin(), audio.outLeft.end(),
-                                       [](float v) { return v == 0; });
-    }
-    CHECK(silent);
+    const LateFailure late;
+    Instance& c = *late.instance;
+    CHECK(late.silent);
     // It failed through late blocks, none of which waited for the hang.
-    CHECK(blocks > 1);
-    CHECK(bridgeLateCalls() - before == static_cast<std::uint64_t>(blocks));
-    REQUIRE(c.failed());
+    CHECK(late.blocks > 1);
+    CHECK(bridgeLateCalls() - before == static_cast<std::uint64_t>(late.blocks));
     CHECK(c.failure().find("stopped responding") != std::string::npos);
     const int pid = c.bridgePid();
     REQUIRE(pid > 0);
     ExitWatch watch(pid);  // opened while the bridge is hung and not yet killed
     REQUIRE(watch.valid());
     CHECK_FALSE(watch.exited());  // the audio thread killed nothing
-    while (!watch.exited() && std::chrono::steady_clock::now() < guard) {
-        c.serviceMainThread();  // main reaps the failure, killing the bridge
-        std::this_thread::yield();
-    }
-    CHECK(watch.exited());
+    CHECK(reaped(c, watch));      // main reaps the failure, killing the bridge
 }
 TEST_CASE("a bridge failed by late blocks is left to finish a capsule for the handler's budget") {
     // Late blocks fail a bridge after 50 ms, the shortest deadline the host has on one; the main
@@ -472,24 +479,9 @@ TEST_CASE("a bridge failed by late blocks is left to finish a capsule for the ha
     // test, not measured by the clock: with a long one nothing kills it however often main looks,
     // and with none the next look does.
     setBridgeExecutable(BRIDGE_PATH);
-    struct Grace {
-        ~Grace() { setBridgeKillGraceForTests(-1); }
-    } restore;
-    setBridgeKillGraceForTests(3600LL * 1'000'000'000);
-    auto remote =
-        Instance::create(nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.crash"), {}, true);
-    REQUIRE(remote);
-    Instance& c = **remote;
-    REQUIRE(c.activate(48000, 1, 64));
-    REQUIRE(c.startProcessing());
-    REQUIRE(c.setParam(1, 2));  // hangs in the next block
-    Audio audio;
-    const auto guard = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (!c.failed() && std::chrono::steady_clock::now() < guard) {
-        LiveBridgeDeadline deadline(steadyNanoseconds());
-        REQUIRE(c.process(audio.block()));
-    }
-    REQUIRE(c.failed());
+    const KillGrace grace(3600LL * 1'000'000'000);
+    const LateFailure late;
+    Instance& c = *late.instance;
     const int pid = c.bridgePid();
     REQUIRE(pid > 0);
     ExitWatch watch(pid);
@@ -503,11 +495,7 @@ TEST_CASE("a bridge failed by late blocks is left to finish a capsule for the ha
     }
     CHECK_FALSE(watch.exited());  // main looked for 300 ms and killed nothing
     setBridgeKillGraceForTests(0);
-    while (!watch.exited() && std::chrono::steady_clock::now() < guard) {
-        c.serviceMainThread();
-        std::this_thread::yield();
-    }
-    CHECK(watch.exited());
+    CHECK(reaped(c, watch));
 }
 
 TEST_CASE("a hung bridge in an engine nobody queries is killed once the grace is over") {
@@ -516,26 +504,10 @@ TEST_CASE("a hung bridge in an engine nobody queries is killed once the grace is
     // failure is announced once, inside the grace; the kill must not wait for anyone to ask
     // (engine.status, a restart) after that.
     setBridgeExecutable(BRIDGE_PATH);
-    struct Grace {
-        ~Grace() { setBridgeKillGraceForTests(-1); }
-    } restore;
-    setBridgeKillGraceForTests(50LL * 1'000'000);
+    const KillGrace grace(50LL * 1'000'000);
     MainThreadWake wake;
-    auto remote =
-        Instance::create(nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.crash"), {}, true);
-    REQUIRE(remote);
-    Instance& c = **remote;
-    c.setMainThreadWake(wake);
-    REQUIRE(c.activate(48000, 1, 64));
-    REQUIRE(c.startProcessing());
-    REQUIRE(c.setParam(1, 2));  // hangs in the next block
-    Audio audio;
-    const auto guard = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (!c.failed() && std::chrono::steady_clock::now() < guard) {
-        LiveBridgeDeadline deadline(steadyNanoseconds());
-        REQUIRE(c.process(audio.block()));
-    }
-    REQUIRE(c.failed());
+    const LateFailure late(&wake);
+    Instance& c = *late.instance;
     const int pid = c.bridgePid();
     REQUIRE(pid > 0);
     ExitWatch watch(pid);
@@ -553,29 +525,25 @@ TEST_CASE("a hung bridge in an engine nobody queries is killed once the grace is
 TEST_CASE("native bridge notifications ACK and rearm without periodic parent polling") {
     setBridgeExecutable(BRIDGE_PATH);
     MainThreadWake wake;
-    auto remote =
-        Instance::create(nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.edge"), {}, true);
-    REQUIRE(remote);
-    (*remote)->setMainThreadWake(wake);
+    auto remote = bridged("com.suppleaudio.test.edge");
+    remote->setMainThreadWake(wake);
     awaitWake(wake);
-    (*remote)->serviceMainThread();
-    (void)(*remote)->takeNotifications();
-    REQUIRE((*remote)->activate(48000, 1, 64));
-    REQUIRE((*remote)->startProcessing());
+    remote->serviceMainThread();
+    (void)remote->takeNotifications();
+    activateAndStart(*remote);
     Audio audio;
     for (int round = 0; round < 3; ++round) {
-        REQUIRE((*remote)->loadState(std::array<std::uint8_t, 4>{44, 0, 0, 0}));
-        REQUIRE((*remote)->process(audio.block()));
+        REQUIRE(remote->loadState(std::array<std::uint8_t, 4>{44, 0, 0, 0}));
+        REQUIRE(remote->process(audio.block()));
         bool dirty = false;
         while (!dirty) {
             awaitWake(wake);
-            (*remote)->serviceMainThread();
-            dirty = (*remote)->takeNotifications().stateDirty;
+            remote->serviceMainThread();
+            dirty = remote->takeNotifications().stateDirty;
         }
-        CHECK_FALSE((*remote)->failed());
+        CHECK_FALSE(remote->failed());
     }
-    (*remote)->stopProcessing();
-    (*remote)->deactivate();
+    stopAndDeactivate(*remote);
 }
 
 TEST_CASE("removing one plug-in from a stalled shared bridge leaves the others alive") {
@@ -585,12 +553,9 @@ TEST_CASE("removing one plug-in from a stalled shared bridge leaves the others a
     setBridgeExecutable(BRIDGE_PATH);
     auto process = createBridgeProcess();
     REQUIRE(process);
-    const auto info = nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.crash");
-    auto x = Instance::create(info, {}, true, *process);
-    auto y = Instance::create(info, {}, true, *process);
-    REQUIRE(x);
-    REQUIRE(y);
-    Instance& kept = **y;
+    auto x = bridged("com.suppleaudio.test.crash", *process);
+    auto y = bridged("com.suppleaudio.test.crash", *process);
+    Instance& kept = *y;
     const int pid = kept.bridgePid();
     REQUIRE(pid > 0);
     REQUIRE(supple::test::pauseProcess(pid));
@@ -598,18 +563,14 @@ TEST_CASE("removing one plug-in from a stalled shared bridge leaves the others a
         std::this_thread::sleep_for(std::chrono::milliseconds(3000));
         if (!kept.failed()) supple::test::resumeProcess(pid);  // a killed one stays killed
     });
-    x->reset();  // Destroy, answered once the bridge goes on
+    x.reset();  // Destroy, answered once the bridge goes on
     resume.join();
     CHECK_FALSE(kept.failed());
-    REQUIRE(kept.activate(48000, 1, 64));
-    REQUIRE(kept.startProcessing());
-    Audio audio;
-    audio.left.fill(0.25f);
-    audio.right.fill(0.25f);
+    activateAndStart(kept);
+    Audio audio(0.25f);
     REQUIRE(kept.process(audio.block()));
     CHECK(audio.outLeft[0] == doctest::Approx(0.25));
-    kept.stopProcessing();
-    kept.deactivate();
+    stopAndDeactivate(kept);
 }
 TEST_CASE("a publication from a bridged audio thread reaches its instance through the named ACK") {
     // Review round 26 (F1): every other test that sees a bridge-side
@@ -623,34 +584,29 @@ TEST_CASE("a publication from a bridged audio thread reaches its instance throug
     MainThreadWake wake;
     auto process = createBridgeProcess();
     REQUIRE(process);
-    const auto info = nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.edge");
-    auto x = Instance::create(info, {}, true, *process);
-    auto y = Instance::create(info, {}, true, *process);
-    REQUIRE(x);
-    REQUIRE(y);
-    (*x)->setMainThreadWake(wake);
-    (*y)->setMainThreadWake(wake);
-    REQUIRE((*x)->loadState(std::array<std::uint8_t, 4>{44, 0, 0, 0}));
-    REQUIRE((*x)->activate(48000, 1, 64));
-    REQUIRE((*x)->startProcessing());
+    auto x = bridged("com.suppleaudio.test.edge", *process);
+    auto y = bridged("com.suppleaudio.test.edge", *process);
+    x->setMainThreadWake(wake);
+    y->setMainThreadWake(wake);
+    REQUIRE(x->loadState(std::array<std::uint8_t, 4>{44, 0, 0, 0}));
+    activateAndStart(*x);
     awaitWake(wake);
-    for (Instance* i : {x->get(), y->get()}) {  // consumes the queued own-request pulls
+    for (Instance* i : {x.get(), y.get()}) {  // consumes the queued own-request pulls
         i->serviceMainThread();
         (void)i->takeNotifications();
     }
     Audio audio;
-    REQUIRE((*x)->process(audio.block()));
+    REQUIRE(x->process(audio.block()));
     bool dirty = false;
     while (!dirty) {
         awaitWake(wake);
-        (*y)->serviceMainThread();  // another member's consumer runs the pass first
-        (void)(*y)->takeNotifications();
-        (*x)->serviceMainThread();
-        dirty = (*x)->takeNotifications().stateDirty;
+        y->serviceMainThread();  // another member's consumer runs the pass first
+        (void)y->takeNotifications();
+        x->serviceMainThread();
+        dirty = x->takeNotifications().stateDirty;
     }
-    CHECK_FALSE((*x)->failed());
-    (*x)->stopProcessing();
-    (*x)->deactivate();
+    CHECK_FALSE(x->failed());
+    stopAndDeactivate(*x);
 }
 
 TEST_CASE("a destroyed bridged instance is not named by the next ACK") {
@@ -659,14 +615,11 @@ TEST_CASE("a destroyed bridged instance is not named by the next ACK") {
     setBridgeExecutable(BRIDGE_PATH);
     auto process = createBridgeProcess();
     REQUIRE(process);
-    const auto info = nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.edge");
-    auto x = Instance::create(info, {}, true, *process);
-    auto y = Instance::create(info, {}, true, *process);
-    REQUIRE(x);
-    REQUIRE(y);
-    for (auto* i : {x->get(), y->get()})  // each requests a flush: a publication
+    auto x = bridged("com.suppleaudio.test.edge", *process);
+    auto y = bridged("com.suppleaudio.test.edge", *process);
+    for (auto* i : {x.get(), y.get()})  // each requests a flush: a publication
         REQUIRE(i->loadState(std::array<std::uint8_t, 4>{0, 0, 0, 0}));
-    x->reset();
+    x.reset();
     auto reply = (*process)->call(bridge::Op::AckNotifications, 0, bridge::Writer{});
     REQUIRE(reply);
     bridge::Reader r(reply->data(), reply->size());
@@ -681,9 +634,7 @@ TEST_CASE("native bridge malformed payloads and unexpected resources close clean
     setBridgeExecutable(BRIDGE_PATH);
     auto process = createBridgeProcess();
     REQUIRE(process);
-    auto instance = Instance::create(nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.gain"),
-                                     {}, true, *process);
-    REQUIRE(instance);
+    auto instance = bridged("com.suppleaudio.test.gain", *process);
     const auto memory = bridge::createMemory(sizeof(bridge::Header));
     REQUIRE(memory != bridge::noResource);
     auto malformed = (*process)->call(bridge::Op::Activate, 1, bridge::Writer{}, memory);
@@ -694,7 +645,7 @@ TEST_CASE("native bridge malformed payloads and unexpected resources close clean
     REQUIRE_FALSE(unexpected);
     CHECK(unexpected.error().code == "bridge.fd");
     CHECK_FALSE((*process)->failed());
-    REQUIRE((*instance)->paramValue(0));
+    REQUIRE(instance->paramValue(0));
 }
 TEST_CASE("a bridge takes the capture slot once, and every damaged attach is refused cleanly") {
     namespace capture = diagnostics::selfcapture;
@@ -937,22 +888,19 @@ TEST_CASE("native idle process death wakes every subscribed parent") {
     MainThreadWake firstWake, secondWake;
     auto process = createBridgeProcess();
     REQUIRE(process);
-    const auto info = nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.gain");
-    auto first = Instance::create(info, {}, true, *process);
-    auto second = Instance::create(info, {}, true, *process);
-    REQUIRE(first);
-    REQUIRE(second);
-    (*first)->setMainThreadWake(firstWake);
-    (*second)->setMainThreadWake(secondWake);
+    auto first = bridged("com.suppleaudio.test.gain", *process);
+    auto second = bridged("com.suppleaudio.test.gain", *process);
+    first->setMainThreadWake(firstWake);
+    second->setMainThreadWake(secondWake);
     awaitWake(firstWake);
     awaitWake(secondWake);
-    (*first)->serviceMainThread();
-    (*second)->serviceMainThread();
+    first->serviceMainThread();
+    second->serviceMainThread();
     (*process)->killBridge();
     awaitWake(firstWake);
     awaitWake(secondWake);
-    CHECK((*first)->failed());
-    CHECK((*second)->failed());
+    CHECK(first->failed());
+    CHECK(second->failed());
 }
 #if defined(_WIN32)
 TEST_CASE("Windows bridge reads enforce deadlines even with buffered input") {
@@ -1016,28 +964,22 @@ TEST_CASE("abandoning a bridge returns a call waiting on it from another thread"
         CAPTURE(activating);
         std::optional<supple::test::LifecycleGate> gate(std::in_place, call);
         REQUIRE(gate->mapped());
-        auto remote = Instance::create(nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.gain"),
-                                       {}, true);
-        REQUIRE(remote);
+        auto remote = bridged("com.suppleaudio.test.gain");
         gate->hide();
-        Instance& gain = **remote;
+        Instance& gain = *remote;
         gain.setCallDeadlineMs(60'000);
         std::thread watch([&] {
             if (gate->entered()) gain.abandonBridge();
         });
-        Audio audio;
-        audio.left.fill(0.25f);
-        audio.right.fill(0.25f);
+        Audio audio(0.25f);
         if (activating) {
             // A control request: its socket closes.
             CHECK_FALSE(gain.activate(48000, 1, 64));
         } else {
             // A data-plane wait: it sees the bridge failed at its next step.
-            REQUIRE(gain.activate(48000, 1, 64));
-            REQUIRE(gain.startProcessing());
+            activateAndStart(gain);
             CHECK(gain.process(audio.block()));
-            CHECK(std::all_of(audio.outLeft.begin(), audio.outLeft.end(),
-                              [](float v) { return v == 0; }));
+            CHECK(audio.silent());
         }
         watch.join();
         REQUIRE(gate->entered());

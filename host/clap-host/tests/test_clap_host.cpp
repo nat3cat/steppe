@@ -162,6 +162,32 @@ double gainClap(double db) {
     return (db + 60.0) / 72.0;
 }
 
+PluginInfo findVst3(const std::string& name) {
+    auto list = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
+    REQUIRE(list);
+    for (auto& p : *list)
+        if (p.name == name) return p;
+    FAIL("VST3 fixture plugin not found: ", name);
+    return {};
+}
+
+std::unique_ptr<Instance> create(const PluginInfo& info, bool isolated = false,
+                                 std::shared_ptr<BridgeProcess> bridge = {}) {
+    auto made = Instance::create(info, {}, isolated, std::move(bridge));
+    REQUIRE_MESSAGE(made, (made ? "" : made.error().toString()));
+    return std::move(*made);
+}
+
+void activateAndStart(Instance& p) {
+    REQUIRE(p.activate(48000, 1, 64));
+    REQUIRE(p.startProcessing());
+}
+
+void stopAndDeactivate(Instance& p) {
+    p.stopProcessing();
+    p.deactivate();
+}
+
 // The fixture module's controller-call watch (it is dlopen'd by the host and
 // by this test). Returns null when the module is not built (VST3 disabled).
 struct ControllerWatch {
@@ -181,21 +207,15 @@ struct ControllerWatch {
 
 TEST_CASE("a VST3 instrument's auxiliary output buses are active and reach the block") {
     setBridgeExecutable(BRIDGE_PATH);
-    auto found = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(found);
-    auto multi = std::find_if(found->begin(), found->end(),
-                              [](const PluginInfo& p) { return p.name == "Test VST3 Multi-Out"; });
-    REQUIRE(multi != found->end());
+    const auto multi = findVst3("Test VST3 Multi-Out");
     for (bool isolated : {false, true}) {
         CAPTURE(isolated);
-        auto made = Instance::create(*multi, {}, isolated);
-        REQUIRE(made);
-        Instance& p = **made;
+        auto made = create(multi, isolated);
+        Instance& p = *made;
         REQUIRE(p.auxOutputPorts().size() == 1);
         CHECK(p.auxOutputPorts()[0].name == "Kick");
         CHECK(p.auxOutputChannels() == 2);
-        REQUIRE(p.activate(48000, 1, 64));
-        REQUIRE(p.startProcessing());
+        activateAndStart(p);
         Buffers buf(32);
         std::vector<float> kl(32), kr(32);
         float* aux[2] = {kl.data(), kr.data()};
@@ -206,78 +226,59 @@ TEST_CASE("a VST3 instrument's auxiliary output buses are active and reach the b
         CHECK(buf.ol[0] == 0.125f);
         CHECK(kl[0] == 0.25f);
         CHECK(kr[31] == 0.25f);
-        p.stopProcessing();
-        p.deactivate();
+        stopAndDeactivate(p);
     }
 }
 
 TEST_CASE("VST3 fixture notes, latency, and bridge") {
-    auto found = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(found);
-    auto named = [&](std::string_view name) {
-        return std::find_if(found->begin(), found->end(),
-                            [&](const PluginInfo& p) { return p.name == name; });
-    };
-    auto sine = named("Test VST3 Sine");
-    REQUIRE(sine != found->end());
-    CHECK(sine->instrument);
-    auto instrument = Instance::create(*sine, {});
-    REQUIRE(instrument);
-    REQUIRE((*instrument)->acceptsNotes());
-    REQUIRE((*instrument)->activate(48000, 1, 64));
-    REQUIRE((*instrument)->startProcessing());
+    const auto sine = findVst3("Test VST3 Sine");
+    CHECK(sine.instrument);
+    auto instrument = create(sine);
+    REQUIRE(instrument->acceptsNotes());
+    activateAndStart(*instrument);
     Buffers buf(64);
     Event note{.kind = Event::Kind::NoteOn, .time = 10, .key = 69, .noteId = 7};
-    REQUIRE((*instrument)->process(buf.block(64, std::span<const Event>(&note, 1), false)));
+    REQUIRE(instrument->process(buf.block(64, std::span<const Event>(&note, 1), false)));
     CHECK(buf.ol[4] == 0);
     CHECK(std::abs(buf.ol[14]) > 0.01f);
-    (*instrument)->stopProcessing();
-    (*instrument)->deactivate();
+    stopAndDeactivate(*instrument);
 
-    auto latency = named("Test VST3 Latency");
-    REQUIRE(latency != found->end());
-    auto delay = Instance::create(*latency, {});
-    REQUIRE(delay);
-    REQUIRE((*delay)->activate(48000, 1, 64));
-    CHECK((*delay)->latency() == 0);
-    REQUIRE((*delay)->setParam(1, 1));
-    CHECK((*delay)->serviceMainThread());
-    CHECK((*delay)->takeNotifications().latencyChanged);
-    CHECK((*delay)->latency() == 64);
-    CHECK_FALSE((*delay)->restartPending());  // not processing: reactivated at once
+    auto delay = create(findVst3("Test VST3 Latency"));
+    REQUIRE(delay->activate(48000, 1, 64));
+    CHECK(delay->latency() == 0);
+    REQUIRE(delay->setParam(1, 1));
+    CHECK(delay->serviceMainThread());
+    CHECK(delay->takeNotifications().latencyChanged);
+    CHECK(delay->latency() == 64);
+    CHECK_FALSE(delay->restartPending());  // not processing: reactivated at once
     // kLatencyChanged while processing: the reactivation VST3 asks for waits.
-    REQUIRE((*delay)->startProcessing());
-    REQUIRE((*delay)->setParam(1, 0));
-    (*delay)->serviceMainThread();
-    CHECK((*delay)->restartPending());
-    CHECK((*delay)->active());
-    (*delay)->stopProcessing();
-    CHECK((*delay)->serviceMainThread());
-    CHECK_FALSE((*delay)->restartPending());
-    CHECK((*delay)->active());
-    CHECK((*delay)->latency() == 0);
-    (*delay)->deactivate();
+    REQUIRE(delay->startProcessing());
+    REQUIRE(delay->setParam(1, 0));
+    delay->serviceMainThread();
+    CHECK(delay->restartPending());
+    CHECK(delay->active());
+    delay->stopProcessing();
+    CHECK(delay->serviceMainThread());
+    CHECK_FALSE(delay->restartPending());
+    CHECK(delay->active());
+    CHECK(delay->latency() == 0);
+    delay->deactivate();
 
-    auto gain = named("Test VST3 Gain");
-    REQUIRE(gain != found->end());
     setBridgeExecutable(BRIDGE_PATH);
-    auto bridged = Instance::create(*gain, {}, true);
-    REQUIRE_MESSAGE(bridged, (bridged ? "" : bridged.error().message));
-    CHECK((*bridged)->raw() == nullptr);
-    REQUIRE((*bridged)->setParam(1, 0.2));
-    REQUIRE((*bridged)->activate(48000, 1, 64));
-    REQUIRE((*bridged)->startProcessing());
-    CHECK_FALSE((*bridged)->processRequested());
-    REQUIRE((*bridged)->setParam(1, 0.2));
-    CHECK((*bridged)->processRequested());  // queued edit, before any service reply
-    CHECK((*bridged)->takeProcessRequest());
-    CHECK_FALSE((*bridged)->processRequested());
+    auto bridged = create(findVst3("Test VST3 Gain"), true);
+    CHECK(bridged->raw() == nullptr);
+    REQUIRE(bridged->setParam(1, 0.2));
+    activateAndStart(*bridged);
+    CHECK_FALSE(bridged->processRequested());
+    REQUIRE(bridged->setParam(1, 0.2));
+    CHECK(bridged->processRequested());  // queued edit, before any service reply
+    CHECK(bridged->takeProcessRequest());
+    CHECK_FALSE(bridged->processRequested());
     std::fill(buf.l.begin(), buf.l.end(), 1.0f);
     std::fill(buf.r.begin(), buf.r.end(), 1.0f);
-    REQUIRE((*bridged)->process(buf.block(64)));
+    REQUIRE(bridged->process(buf.block(64)));
     CHECK(static_cast<double>(buf.ol[0]) == doctest::Approx(0.2));
-    (*bridged)->stopProcessing();
-    (*bridged)->deactivate();
+    stopAndDeactivate(*bridged);
 }
 
 TEST_CASE("a VST3's edit controller is reached from the main thread only") {
@@ -286,22 +287,16 @@ TEST_CASE("a VST3's edit controller is reached from the main thread only") {
     // converts before the audio thread (paramsNormalized() tells it to), and
     // the conversions themselves are UI-thread calls per the SDK — this counts
     // any that run on another thread while the plug-in is processing.
-    auto found = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(found);
-    const auto gain = std::find_if(found->begin(), found->end(),
-                                   [](const PluginInfo& p) { return p.name == "Test VST3 Gain"; });
-    REQUIRE(gain != found->end());
+    const auto gain = findVst3("Test VST3 Gain");
     const ControllerWatch watch(std::filesystem::path(FIXTURE_VST3_MODULE));
     REQUIRE(watch.ok());
     watch.reset();
-    auto made = Instance::create(*gain, {});
-    REQUIRE(made);
-    auto& instance = **made;
+    auto made = create(gain);
+    auto& instance = *made;
     CHECK(instance.paramsNormalized());  // and the engine converts for it
     CHECK(*instance.normalizedParam(1, 0.25) == doctest::Approx(0.25));
     CHECK(*instance.plainParam(1, 0.75) == doctest::Approx(0.75));
-    REQUIRE(instance.activate(48000, 1, 64));
-    REQUIRE(instance.startProcessing());
+    activateAndStart(instance);
     Buffers buffer(64);
     std::fill(buffer.l.begin(), buffer.l.end(), 1.0f);
     std::fill(buffer.r.begin(), buffer.r.end(), 1.0f);
@@ -320,8 +315,7 @@ TEST_CASE("a VST3's edit controller is reached from the main thread only") {
     std::thread other([&] { (void)instance.paramValue(1); });
     other.join();
     CHECK(watch.count() >= 1);
-    instance.stopProcessing();
-    instance.deactivate();
+    stopAndDeactivate(instance);
     // CLAP has a single domain: the conversions are the identity there.
     auto clapGain = find("com.suppleaudio.test.gain");
     auto plain = Instance::create(clapGain, {});
@@ -335,9 +329,8 @@ TEST_CASE("a multi-out instrument's auxiliary outputs reach the block, in proces
     setBridgeExecutable(BRIDGE_PATH);
     for (bool isolated : {false, true}) {
         CAPTURE(isolated);
-        auto made = Instance::create(find("com.suppleaudio.test.multiout"), {}, isolated);
-        REQUIRE(made);
-        Instance& p = **made;
+        auto made = create(find("com.suppleaudio.test.multiout"), isolated);
+        Instance& p = *made;
         CHECK(p.audioInputChannels() == 0);
         CHECK(p.audioOutputChannels() == 2);
         REQUIRE(p.auxOutputPorts().size() == 2);
@@ -345,8 +338,7 @@ TEST_CASE("a multi-out instrument's auxiliary outputs reach the block, in proces
         CHECK(p.auxOutputPorts()[1].name == "Snare");
         CHECK(p.auxOutputPorts()[1].channels == 2);
         CHECK(p.auxOutputChannels() == 4);
-        REQUIRE(p.activate(48000, 1, 64));
-        REQUIRE(p.startProcessing());
+        activateAndStart(p);
         Buffers buf(32);
         std::vector<std::vector<float>> aux(3, std::vector<float>(32, -1.0f));
         float* auxOut[3] = {aux[0].data(), aux[1].data(), aux[2].data()};
@@ -361,8 +353,7 @@ TEST_CASE("a multi-out instrument's auxiliary outputs reach the block, in proces
         // Without aux buffers the plug-in still gets every port (scratch).
         REQUIRE(p.process(buf.block(32, {}, false)));
         CHECK(buf.orr[0] == 0.125f);
-        p.stopProcessing();
-        p.deactivate();
+        stopAndDeactivate(p);
     }
 }
 
@@ -381,13 +372,11 @@ TEST_CASE("a mono main port meets a stereo block: the mean in, both sides out (A
         for (bool isolated : {false, true}) {
             CAPTURE(e.id);
             CAPTURE(isolated);
-            auto made = Instance::create(find(e.id), {}, isolated);
-            REQUIRE(made);
-            Instance& p = **made;
+            auto made = create(find(e.id), isolated);
+            Instance& p = *made;
             CHECK(p.audioInputChannels() == e.ins);
             CHECK(p.audioOutputChannels() == e.outs);
-            REQUIRE(p.activate(48000, 1, 64));
-            REQUIRE(p.startProcessing());
+            activateAndStart(p);
             Buffers buf(32);
             std::fill(buf.l.begin(), buf.l.end(), 1.0f);
             std::fill(buf.r.begin(), buf.r.end(), 0.5f);
@@ -407,8 +396,7 @@ TEST_CASE("a mono main port meets a stereo block: the mean in, both sides out (A
             REQUIRE(p.process(inPlace));
             CHECK(l != 1.0f);
             if (e.outs == 1) CHECK(l == r);
-            p.stopProcessing();
-            p.deactivate();
+            stopAndDeactivate(p);
         }
 }
 
@@ -417,14 +405,12 @@ TEST_CASE("a 49-port instrument loads with all its outputs, in process and bridg
     setBridgeExecutable(BRIDGE_PATH);
     for (bool isolated : {false, true}) {
         CAPTURE(isolated);
-        auto made = Instance::create(find("com.suppleaudio.test.multiout-x48"), {}, isolated);
-        REQUIRE_MESSAGE(made, (made ? "" : made.error().toString()));
-        Instance& p = **made;
+        auto made = create(find("com.suppleaudio.test.multiout-x48"), isolated);
+        Instance& p = *made;
         REQUIRE(p.auxOutputPorts().size() == 48);
         CHECK(p.auxOutputPorts()[47].name == "Out 49");
         CHECK(p.auxOutputChannels() == 96);
-        REQUIRE(p.activate(48000, 1, 64));
-        REQUIRE(p.startProcessing());
+        activateAndStart(p);
         Buffers buf(16);
         std::vector<std::vector<float>> aux(96, std::vector<float>(16, -1.0f));
         std::vector<float*> ptrs;
@@ -436,30 +422,26 @@ TEST_CASE("a 49-port instrument loads with all its outputs, in process and bridg
         CHECK(buf.ol[0] == 0.125f);
         CHECK(aux[0][0] == 0.25f);
         CHECK(aux[95][15] == 0.5f);
-        p.stopProcessing();
-        p.deactivate();
+        stopAndDeactivate(p);
     }
 }
 
 TEST_CASE("undersized CLAP output events are rejected locally and bridged") {
     setBridgeExecutable(BRIDGE_PATH);
     for (bool isolated : {false, true}) {
-        auto made = Instance::create(find("com.suppleaudio.test.edge"), {}, isolated);
-        REQUIRE(made);
+        auto made = create(find("com.suppleaudio.test.edge"), isolated);
         const std::array<std::uint8_t, 4> config{40, 0, 0, 0};
-        REQUIRE((*made)->loadState(config));
-        REQUIRE((*made)->activate(48000, 1, 64));
-        REQUIRE((*made)->startProcessing());
+        REQUIRE(made->loadState(config));
+        activateAndStart(*made);
         Buffers buffer(64);
         std::array<OutputEvent, 8> storage{};
         OutputEvents sink{storage};
-        REQUIRE((*made)->process(buffer.block(64), &sink));
+        REQUIRE(made->process(buffer.block(64), &sink));
         REQUIRE(sink.count == 1);
         CHECK(storage[0].kind == OutputEvent::Kind::ParamValue);
         CHECK(storage[0].paramId == 7);
         CHECK(storage[0].value == 42);
-        (*made)->stopProcessing();
-        (*made)->deactivate();
+        stopAndDeactivate(*made);
     }
 }
 
@@ -467,11 +449,9 @@ TEST_CASE("process outputs retain flags and anonymous note addresses locally and
     setBridgeExecutable(BRIDGE_PATH);
     for (bool isolated : {false, true}) {
         CAPTURE(isolated);
-        auto made = Instance::create(find("com.suppleaudio.test.edge"), {}, isolated);
-        REQUIRE(made);
-        auto& p = **made;
-        REQUIRE(p.activate(48000, 1, 64));
-        REQUIRE(p.startProcessing());
+        auto made = create(find("com.suppleaudio.test.edge"), isolated);
+        auto& p = *made;
+        activateAndStart(p);
         Buffers buffers(64);
         const Event notes[] = {{.kind = Event::Kind::NoteOn,
                                 .time = 3,
@@ -513,25 +493,18 @@ TEST_CASE("process outputs retain flags and anonymous note addresses locally and
         CHECK(out.count == 1);
         CHECK(out.dropped == 1);
         CHECK(p.takeIdleOutputs().events.empty());
-        p.stopProcessing();
-        p.deactivate();
+        stopAndDeactivate(p);
     }
 }
 
 TEST_CASE("VST3 parameter outputs retain normalized values and default metadata") {
     setBridgeExecutable(BRIDGE_PATH);
-    auto found = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(found);
-    auto gain = std::find_if(found->begin(), found->end(),
-                             [](const PluginInfo& p) { return p.name == "Test VST3 Gain"; });
-    REQUIRE(gain != found->end());
+    const auto gain = findVst3("Test VST3 Gain");
     for (bool isolated : {false, true}) {
         CAPTURE(isolated);
-        auto made = Instance::create(*gain, {}, isolated);
-        REQUIRE(made);
-        auto& p = **made;
-        REQUIRE(p.activate(48000, 1, 64));
-        REQUIRE(p.startProcessing());
+        auto made = create(gain, isolated);
+        auto& p = *made;
+        activateAndStart(p);
         const Event param{.kind = Event::Kind::Param, .time = 7, .paramId = 1, .value = 0.625};
         Buffers buffers(64);
         std::array<OutputEvent, 1> storage;
@@ -550,8 +523,7 @@ TEST_CASE("VST3 parameter outputs retain normalized values and default metadata"
         CHECK(value.channel == -1);
         CHECK(value.key == -1);
         CHECK(p.paramsNormalized());
-        p.stopProcessing();
-        p.deactivate();
+        stopAndDeactivate(p);
     }
 }
 
@@ -580,9 +552,8 @@ TEST_CASE("stopped editor flush outputs survive locally and bridged, on both flu
     setBridgeExecutable(BRIDGE_PATH);
     for (bool isolated : {false, true}) {
         CAPTURE(isolated);
-        auto made = Instance::create(find("com.suppleaudio.test.edge"), {}, isolated);
-        REQUIRE(made);
-        auto& p = **made;
+        auto made = create(find("com.suppleaudio.test.edge"), isolated);
+        auto& p = *made;
         const std::uint8_t state[4] = {9, 0, 0, 0};
         REQUIRE(p.loadState(state));
         p.serviceMainThread();
@@ -614,9 +585,8 @@ TEST_CASE("idle output overflow is counted and draining reopens capacity") {
         for (bool active : {false, true}) {
             CAPTURE(isolated);
             CAPTURE(active);
-            auto made = Instance::create(find("com.suppleaudio.test.edge"), {}, isolated);
-            REQUIRE(made);
-            auto& p = **made;
+            auto made = create(find("com.suppleaudio.test.edge"), isolated);
+            auto& p = *made;
             if (active) REQUIRE(p.activate(48000, 1, 64));
             auto flush = [&](std::uint8_t mode) {
                 const std::uint8_t state[4] = {mode, 0, 0, 0};
@@ -691,9 +661,8 @@ TEST_CASE("bridge idle output codec rejects malformed replies and preserves meta
 
 TEST_CASE("lifecycle: a bridged plug-in's restart waits for processing too, and says so") {
     setBridgeExecutable(BRIDGE_PATH);
-    auto inst = Instance::create(find("com.suppleaudio.test.gain"), {}, true);
-    REQUIRE_MESSAGE(inst, (inst ? "" : inst.error().message));
-    auto& g = **inst;
+    auto inst = create(find("com.suppleaudio.test.gain"), true);
+    auto& g = *inst;
     REQUIRE(g.activate(48000, 1, 256));
     REQUIRE(g.startProcessing());
     Buffers buf(64);
@@ -713,9 +682,8 @@ TEST_CASE("an editor opens in process and through the bridge; a dead bridge clos
     setBridgeExecutable(BRIDGE_PATH);
     for (bool isolated : {false, true}) {
         CAPTURE(isolated);
-        auto made = Instance::create(find("com.suppleaudio.test.edge"), {}, isolated);
-        REQUIRE(made);
-        Instance& p = **made;
+        auto made = create(find("com.suppleaudio.test.edge"), isolated);
+        Instance& p = *made;
         REQUIRE(p.hasEditor());
         // The parent window id reaches the plug-in (across the process boundary).
         auto size = p.openEditor(0x5a17, 1.0);
@@ -848,9 +816,8 @@ bool eventually(Predicate predicate) {  // the deadline only bounds a failure
 
 TEST_CASE("a bridged instance's audio thread is named audio-bridge") {
     setBridgeExecutable(BRIDGE_PATH);
-    auto remote = Instance::create(find("com.suppleaudio.test.gain"), {}, true);
-    REQUIRE_MESSAGE(remote, (remote ? "" : remote.error().toString()));
-    Instance& r = **remote;
+    auto remote = create(find("com.suppleaudio.test.gain"), true);
+    Instance& r = *remote;
     REQUIRE(r.activate(48000, 1, 256));
     CHECK(eventually([&] { return tasksNamed(r.bridgePid(), "audio-bridge").size() == 1; }));
     r.deactivate();
@@ -877,9 +844,8 @@ TEST_CASE("a bridged audio thread takes the bridge audio policy when processing 
                           ::getrlimit(RLIMIT_RTTIME, &rttime) == 0 &&
                           rttime.rlim_cur == RLIM_INFINITY;
     setBridgeExecutable(BRIDGE_PATH);
-    auto remote = Instance::create(find("com.suppleaudio.test.gain"), {}, true);
-    REQUIRE_MESSAGE(remote, (remote ? "" : remote.error().toString()));
-    Instance& r = **remote;
+    auto remote = create(find("com.suppleaudio.test.gain"), true);
+    Instance& r = *remote;
     REQUIRE(r.activate(48000, 1, 256));
     REQUIRE(eventually([&] { return tasksNamed(r.bridgePid(), "audio-bridge").size() == 1; }));
     const pid_t audio = tasksNamed(r.bridgePid(), "audio-bridge").front();
@@ -950,16 +916,14 @@ TEST_CASE("shared bridge routes two instances through one process and fails both
     REQUIRE((*dedicated)->process(d.block(256)));
     CHECK(d.ol == l.ol);
     for (Instance* instance : {first->get(), second->get(), local->get(), dedicated->get()}) {
-        instance->stopProcessing();
-        instance->deactivate();
+        stopAndDeactivate(*instance);
     }
 }
 
 TEST_CASE("isolation: a crashing plugin fails its instance, not the host") {
     setBridgeExecutable(BRIDGE_PATH);
-    auto inst = Instance::create(find("com.suppleaudio.test.crash"), {}, true);
-    REQUIRE_MESSAGE(inst, (inst ? "" : inst.error().toString()));
-    Instance& c = **inst;
+    auto inst = create(find("com.suppleaudio.test.crash"), true);
+    Instance& c = *inst;
     REQUIRE(c.activate(48000, 1, 256));
     REQUIRE(c.startProcessing());
     Buffers buf(256);
@@ -975,15 +939,13 @@ TEST_CASE("isolation: a crashing plugin fails its instance, not the host") {
     auto after = c.paramValue(1);
     REQUIRE_FALSE(after);
     CHECK(after.error().code == "host.bridge_failed");
-    c.stopProcessing();
-    c.deactivate();
+    stopAndDeactivate(c);
 }  // destruction after a crash must not hang or throw
 
 TEST_CASE("isolation: a hanging plugin is killed at the deadline") {
     setBridgeExecutable(BRIDGE_PATH);
-    auto inst = Instance::create(find("com.suppleaudio.test.crash"), {}, true);
-    REQUIRE(inst);
-    Instance& c = **inst;
+    auto inst = create(find("com.suppleaudio.test.crash"), true);
+    Instance& c = *inst;
     REQUIRE(c.activate(48000, 1, 256));
     REQUIRE(c.startProcessing());
     REQUIRE(c.setParam(1, 2.0));  // hang in the next process()
@@ -1022,11 +984,9 @@ TEST_CASE("a bridged audio thread takes the class each call asks for, and says w
     // ADR-0081 point 5: live calls run in the callback's class, others in the
     // background class; a refusal is reported (it used to leave no trace).
     setBridgeExecutable(BRIDGE_PATH);
-    auto inst = Instance::create(find("com.suppleaudio.test.gain"), {}, true);
-    REQUIRE(inst);
-    Instance& g = **inst;
-    REQUIRE(g.activate(48000, 1, 64));
-    REQUIRE(g.startProcessing());
+    auto inst = create(find("com.suppleaudio.test.gain"), true);
+    Instance& g = *inst;
+    activateAndStart(g);
     Buffers buf(64);
     auto live = [&] {
         LiveBridgeDeadline deadline(steadyNanoseconds() + 5'000'000'000);
@@ -1057,8 +1017,7 @@ TEST_CASE("a bridged audio thread takes the class each call asks for, and says w
     } else {
         MESSAGE("skipped the live class: RLIMIT_RTPRIO is 0");
     }
-    g.stopProcessing();
-    g.deactivate();
+    stopAndDeactivate(g);
 }
 
 TEST_CASE("isolation: a missing bridge is a clean error") {
@@ -1075,8 +1034,7 @@ TEST_CASE("a sidechain key reaches CLAP and VST3 plug-ins, in process and isolat
     auto check = [](Instance& inst, bool keyActive) {
         REQUIRE(inst.sidechainChannels() == 2);
         REQUIRE(inst.setSidechainActive(keyActive));
-        REQUIRE(inst.activate(48000, 1, 64));
-        REQUIRE(inst.startProcessing());
+        activateAndStart(inst);
         Buffers buffer(64);
         std::fill(buffer.l.begin(), buffer.l.end(), 0.25f);
         std::fill(buffer.r.begin(), buffer.r.end(), 0.25f);
@@ -1090,8 +1048,7 @@ TEST_CASE("a sidechain key reaches CLAP and VST3 plug-ins, in process and isolat
                      withKeyR = static_cast<double>(buffer.orr[7]);
         REQUIRE(inst.process(buffer.block(64)));  // no key: silence
         const double withoutL = static_cast<double>(buffer.ol[7]);
-        inst.stopProcessing();
-        inst.deactivate();
+        stopAndDeactivate(inst);
         return std::array<double, 3>{withKeyL, withKeyR, withoutL};
     };
     auto clap = scan(std::span<const std::filesystem::path>(&kFixture, 1));
@@ -1102,33 +1059,26 @@ TEST_CASE("a sidechain key reaches CLAP and VST3 plug-ins, in process and isolat
     REQUIRE(keyMix != clap->end());
     for (bool isolated : {false, true}) {
         CAPTURE(isolated);
-        auto made = Instance::create(*keyMix, {}, isolated);
-        REQUIRE(made);
-        auto r = check(**made, true);
+        auto made = create(*keyMix, isolated);
+        auto r = check(*made, true);
         CHECK(r[0] == doctest::Approx(0.75));
         CHECK(r[1] == doctest::Approx(-0.25));
         CHECK(r[2] == doctest::Approx(0.25));
         // Unrouted, the key port is deactivated (audio-ports-activation) and
         // hears nothing whatever the block holds: the fixture keys from its
         // main input instead.
-        r = check(**made, false);
+        r = check(*made, false);
         CHECK(r[0] == doctest::Approx(0.5));
         CHECK(r[2] == doctest::Approx(0.5));
     }
-    auto vst3 = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(vst3);
-    const auto sidechain = std::find_if(vst3->begin(), vst3->end(), [](const PluginInfo& p) {
-        return p.name == "Test VST3 Sidechain Gain";
-    });
-    REQUIRE(sidechain != vst3->end());
+    const auto sidechain = findVst3("Test VST3 Sidechain Gain");
     for (bool isolated : {false, true})
         for (bool active : {true, false}) {
             CAPTURE(isolated);
             CAPTURE(active);
-            auto made = Instance::create(*sidechain, {}, isolated);
-            REQUIRE(made);
-            REQUIRE((*made)->setParam(1, 1.0));
-            const auto r = check(**made, active);
+            auto made = create(sidechain, isolated);
+            REQUIRE(made->setParam(1, 1.0));
+            const auto r = check(*made, active);
             // An inactive key bus hears nothing, as when no route feeds it.
             CHECK(r[0] == doctest::Approx(active ? 0.75 : 0.25));
             CHECK(r[2] == doctest::Approx(0.25));
@@ -1173,17 +1123,15 @@ TEST_CASE("a plugin found in two places resolves to the first on the search path
 TEST_CASE("activation and process reject invalid dimensions before touching buffers") {
     setBridgeExecutable(BRIDGE_PATH);
     for (bool isolated : {false, true}) {
-        auto made = Instance::create(find("com.suppleaudio.test.edge"), {}, isolated);
-        REQUIRE(made);
-        auto& instance = **made;
+        auto made = create(find("com.suppleaudio.test.edge"), isolated);
+        auto& instance = *made;
         for (double rate : {0.0, -1.0, std::numeric_limits<double>::infinity(),
                             std::numeric_limits<double>::quiet_NaN()})
             CHECK_FALSE(instance.activate(rate, 1, 64));
         CHECK_FALSE(instance.activate(48000, 0, 64));
         CHECK_FALSE(instance.activate(48000, 65, 64));
         if (isolated) CHECK_FALSE(instance.activate(48000, 1, UINT32_MAX));
-        REQUIRE(instance.activate(48000, 1, 64));
-        REQUIRE(instance.startProcessing());
+        activateAndStart(instance);
         Buffers buffer(65);
         std::fill(buffer.ol.begin(), buffer.ol.end(), 123.0f);
         CHECK_FALSE(instance.process(buffer.block(65)));
@@ -1191,8 +1139,7 @@ TEST_CASE("activation and process reject invalid dimensions before touching buff
         CHECK(buffer.ol.front() == 123.0f);
         CHECK(buffer.ol.back() == 123.0f);
         CHECK(instance.process(buffer.block(64)));
-        instance.stopProcessing();
-        instance.deactivate();
+        stopAndDeactivate(instance);
     }
 }
 TEST_CASE("VST3 scan retains search path precedence and suppresses repeated bundles") {
@@ -1437,20 +1384,10 @@ TEST_CASE("state restore is a queued-edit barrier and inactive saves flush edits
         for (bool isolated : {false, true}) {
             CAPTURE(isolated);
             CAPTURE(vst3);
-            PluginInfo info;
-            if (vst3) {
-                auto catalogue = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-                REQUIRE(catalogue);
-                const auto found =
-                    std::find_if(catalogue->begin(), catalogue->end(),
-                                 [](const auto& p) { return p.name == "Test VST3 Separate Gain"; });
-                REQUIRE(found != catalogue->end());
-                info = *found;
-            } else
-                info = find("com.suppleaudio.test.gain");
-            auto made = Instance::create(info, {}, isolated);
-            REQUIRE(made);
-            auto& instance = **made;
+            const PluginInfo info =
+                vst3 ? findVst3("Test VST3 Separate Gain") : find("com.suppleaudio.test.gain");
+            auto made = create(info, isolated);
+            auto& instance = *made;
             const auto id = vst3 ? 1u : 0u;
             const double original = vst3 ? 0.25 : gainClap(-6);
             const double edited = vst3 ? 0.75 : gainClap(0);
@@ -1471,15 +1408,12 @@ TEST_CASE("state restore is a queued-edit barrier and inactive saves flush edits
             instance.deactivate();
             auto flushed = instance.saveState();
             REQUIRE(flushed);
-            auto restored = Instance::create(info, {}, isolated);
-            REQUIRE(restored);
-            REQUIRE((*restored)->loadState(*flushed));
-            REQUIRE((*restored)->activate(48000, 1, 64));
-            REQUIRE((*restored)->startProcessing());
-            REQUIRE((*restored)->process(buffers.block(64)));
+            auto restored = create(info, isolated);
+            REQUIRE(restored->loadState(*flushed));
+            activateAndStart(*restored);
+            REQUIRE(restored->process(buffers.block(64)));
             CHECK(buffers.ol[0] == doctest::Approx(vst3 ? 0.75 : 1.0));
-            (*restored)->stopProcessing();
-            (*restored)->deactivate();
+            stopAndDeactivate(*restored);
         }
 }
 
@@ -1557,21 +1491,20 @@ TEST_CASE("bridge protocol v6 retains nested structured error details") {
 
 TEST_CASE("editor failures destroy the partial editor and show-hide requests reach its owner") {
     for (std::uint8_t mode : {3, 4}) {
-        auto made = Instance::create(find("com.suppleaudio.test.edge"), {});
-        REQUIRE(made);
+        auto made = create(find("com.suppleaudio.test.edge"));
         const std::array<std::uint8_t, 4> config{mode, 0, 0, 0};
-        REQUIRE((*made)->loadState(config));
-        CHECK_FALSE((*made)->openEditor(1234, 1));
-        CHECK_FALSE((*made)->editorOpen());
+        REQUIRE(made->loadState(config));
+        CHECK_FALSE(made->openEditor(1234, 1));
+        CHECK_FALSE(made->editorOpen());
         const std::array<std::uint8_t, 4> good{6, 0, 0, 0};
-        REQUIRE((*made)->loadState(good));
-        REQUIRE((*made)->openEditor(1234, 1));
-        auto requests = (*made)->takeEditorRequests();
+        REQUIRE(made->loadState(good));
+        REQUIRE(made->openEditor(1234, 1));
+        auto requests = made->takeEditorRequests();
         CHECK(requests.show);
         CHECK(requests.hide);
         CHECK(requests.width == 320);
         CHECK(requests.height == 240);
-        (*made)->closeEditor();
+        made->closeEditor();
     }
 }
 
@@ -1592,29 +1525,22 @@ TEST_CASE(
     REQUIRE(fds);
     auto unsized = reinterpret_cast<int (*)()>(::dlsym(module, "fixtureAttachedUnsized"));
     REQUIRE(unsized);
-    auto list = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(list);
-    const auto info = std::find_if(list->begin(), list->end(), [](const auto& p) {
-        return p.name == "Test VST3 Separate Gain";
-    });
-    REQUIRE(info != list->end());
-    auto made = Instance::create(*info, {});
-    REQUIRE(made);
+    auto made = create(findVst3("Test VST3 Separate Gain"));
     const auto removedBefore = removed(), timerBefore = timers(), fdBefore = fds();
-    auto size = (*made)->openEditor(1234, 1);
+    auto size = made->openEditor(1234, 1);
     REQUIRE(size);
     // Its size is asked before it is attached, so a view that sizes itself in
     // attached() opens at its size, not its minimum.
     CHECK(unsized() == 0);
     CHECK(size->width == 300);
     CHECK(size->height == 200);
-    (*made)->onFd(123, CLAP_POSIX_FD_READ);
+    made->onFd(123, CLAP_POSIX_FD_READ);
     CHECK(fds() == fdBefore + 1);
     CHECK(removed() == removedBefore);
-    while (timers() == timerBefore) (*made)->serviceMainThread();
+    while (timers() == timerBefore) made->serviceMainThread();
     CHECK(timers() == timerBefore + 1);
     CHECK(removed() == removedBefore);
-    (*made)->closeEditor();
+    made->closeEditor();
 }
 
 TEST_CASE("a VST3 view is given the content scale at open and again when it changes") {
@@ -1628,24 +1554,17 @@ TEST_CASE("a VST3 view is given the content scale at open and again when it chan
     auto calls = reinterpret_cast<int (*)()>(::dlsym(module, "fixtureContentScaleCalls"));
     REQUIRE(scale);
     REQUIRE(calls);
-    auto list = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(list);
-    const auto info = std::find_if(list->begin(), list->end(), [](const auto& p) {
-        return p.name == "Test VST3 Separate Gain";
-    });
-    REQUIRE(info != list->end());
-    auto made = Instance::create(*info, {});
-    REQUIRE(made);
+    auto made = create(findVst3("Test VST3 Separate Gain"));
     const int before = calls();
-    REQUIRE((*made)->openEditor(1234, 1.5));
+    REQUIRE(made->openEditor(1234, 1.5));
     CHECK(calls() == before + 1);
     CHECK(scale() == 1.5f);
-    REQUIRE((*made)->setEditorScale(2));
+    REQUIRE(made->setEditorScale(2));
     CHECK(calls() == before + 2);
     CHECK(scale() == 2.0f);
-    CHECK_FALSE((*made)->setEditorScale(-1));
+    CHECK_FALSE(made->setEditorScale(-1));
     CHECK(calls() == before + 2);  // refused before the view
-    (*made)->closeEditor();
+    made->closeEditor();
 }
 
 TEST_CASE("VST3 notes preserve overlapping counts and ids and expand wildcard offs") {
@@ -1657,37 +1576,29 @@ TEST_CASE("VST3 notes preserve overlapping counts and ids and expand wildcard of
     } close{module};
     auto offs = reinterpret_cast<int (*)(int)>(::dlsym(module, "fixtureNoteOffs"));
     REQUIRE(offs);
-    auto list = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(list);
-    auto info = std::find_if(list->begin(), list->end(),
-                             [](const auto& p) { return p.name == "Test VST3 Sine"; });
-    REQUIRE(info != list->end());
-    auto made = Instance::create(*info, {});
-    REQUIRE(made);
-    REQUIRE((*made)->activate(48000, 1, 64));
-    REQUIRE((*made)->startProcessing());
+    auto made = create(findVst3("Test VST3 Sine"));
+    activateAndStart(*made);
     Buffers buffers(64);
     const int before = offs(-1), wildcards = offs(-2), id1 = offs(1), id2 = offs(2);
     std::array<Event, 4> notes{};
     for (auto& note : notes) note = {.kind = Event::Kind::NoteOn, .channel = 0, .key = 69};
     notes[2].noteId = 1;
     notes[3].noteId = 2;
-    REQUIRE((*made)->process(buffers.block(64, notes, false)));
+    REQUIRE(made->process(buffers.block(64, notes, false)));
     Event stop{.kind = Event::Kind::NoteOff, .channel = 0, .key = 69, .noteId = 1};
-    REQUIRE((*made)->process(buffers.block(64, std::span(&stop, 1), false)));
+    REQUIRE(made->process(buffers.block(64, std::span(&stop, 1), false)));
     CHECK(offs(1) == id1 + 1);
-    (*made)->reset();
-    REQUIRE((*made)->process(buffers.block(64, {}, false)));
+    made->reset();
+    REQUIRE(made->process(buffers.block(64, {}, false)));
     CHECK(offs(-1) == before + 4);
     CHECK(offs(2) == id2 + 1);
     CHECK(offs(-2) == wildcards);
-    REQUIRE((*made)->process(buffers.block(64, notes, false)));
+    REQUIRE(made->process(buffers.block(64, notes, false)));
     stop = {.kind = Event::Kind::NoteChoke, .port = -1, .channel = -1, .key = -1};
-    REQUIRE((*made)->process(buffers.block(64, std::span(&stop, 1), false)));
+    REQUIRE(made->process(buffers.block(64, std::span(&stop, 1), false)));
     CHECK(offs(-1) == before + 8);
     CHECK(offs(-2) == wildcards);
-    (*made)->stopProcessing();
-    (*made)->deactivate();
+    stopAndDeactivate(*made);
 }
 
 TEST_CASE("VST3 layouts beyond the supported bus and channel limits are refused") {
@@ -1722,10 +1633,9 @@ TEST_CASE("editor resize requests publish dimensions as one pair") {
     } close{module};
     auto stress = reinterpret_cast<void (*)()>(::dlsym(module, "supple_fixture_resize_stress"));
     REQUIRE(stress);
-    auto made = Instance::create(find("com.suppleaudio.test.edge"), {});
-    REQUIRE(made);
-    REQUIRE((*made)->openEditor(1234, 1));
-    (void)(*made)->takeEditorRequests();
+    auto made = create(find("com.suppleaudio.test.edge"));
+    REQUIRE(made->openEditor(1234, 1));
+    (void)made->takeEditorRequests();
     std::atomic<bool> done{false};
     std::thread producer([&] {
         stress();
@@ -1733,14 +1643,14 @@ TEST_CASE("editor resize requests publish dimensions as one pair") {
     });
     bool consistent = true;
     auto check = [&] {
-        const auto request = (*made)->takeEditorRequests();
+        const auto request = made->takeEditorRequests();
         if (request.resize && request.height != (request.width ^ UINT32_MAX)) consistent = false;
     };
     while (!done.load(std::memory_order_acquire)) check();
     producer.join();
     check();
     CHECK(consistent);
-    (*made)->closeEditor();
+    made->closeEditor();
 }
 
 TEST_CASE("valid bridge errors preserve details without failing the process") {
@@ -1770,9 +1680,8 @@ TEST_CASE("valid bridge errors preserve details without failing the process") {
 }
 
 TEST_CASE("bridged process requests and ordered clears survive service and rescan") {
-    auto made = Instance::create(find("com.suppleaudio.test.edge"), {}, true);
-    REQUIRE(made);
-    auto& instance = **made;
+    auto made = create(find("com.suppleaudio.test.edge"), true);
+    auto& instance = *made;
     CHECK_FALSE(instance.processRequested());
     REQUIRE(instance.loadState(std::array<std::uint8_t, 4>{20, 0, 0, 0}));
     instance.serviceMainThread();
@@ -1815,13 +1724,12 @@ TEST_CASE("semantic IDs absent from CLAP degrade to plain parameters with a warn
     for (bool isolated : {false, true}) {
         auto info = find("com.suppleaudio.test.semantic-id-mismatch");
         CHECK_FALSE(info.semantic);
-        auto made = Instance::create(info, {}, isolated);
-        REQUIRE(made);
-        CHECK_FALSE((*made)->info().semantic);
-        CHECK_FALSE((*made)->semanticSchema());
-        REQUIRE((*made)->paramValue(0));
-        (*made)->serviceMainThread();
-        auto logs = (*made)->takeLog();
+        auto made = create(info, isolated);
+        CHECK_FALSE(made->info().semantic);
+        CHECK_FALSE(made->semanticSchema());
+        REQUIRE(made->paramValue(0));
+        made->serviceMainThread();
+        auto logs = made->takeLog();
         CHECK(std::any_of(logs.begin(), logs.end(), [](const auto& line) {
             return line.find("invalid semantic schema") != std::string::npos;
         }));
@@ -1900,24 +1808,17 @@ TEST_CASE("oversized acknowledged bridge output count fails silently without are
 
 TEST_CASE("a VST3 controller without state of its own still saves the component's") {
     setBridgeExecutable(BRIDGE_PATH);
-    auto list = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(list);
-    const auto info = std::find_if(list->begin(), list->end(), [](const auto& p) {
-        return p.name == "Test VST3 Stateless Controller Gain";
-    });
-    REQUIRE(info != list->end());
+    const auto info = findVst3("Test VST3 Stateless Controller Gain");
     for (bool isolated : {false, true}) {
         CAPTURE(isolated);
-        auto made = Instance::create(*info, {}, isolated);
-        REQUIRE(made);
-        REQUIRE((*made)->setParam(1, 0.8));
+        auto made = create(info, isolated);
+        REQUIRE(made->setParam(1, 0.8));
         // The controller's getState answers kNotImplemented, as sfizz's does.
-        auto saved = (*made)->saveState();
+        auto saved = made->saveState();
         REQUIRE_MESSAGE(saved, (saved ? "" : saved.error().toString()));
-        auto restored = Instance::create(*info, {}, isolated);
-        REQUIRE(restored);
-        REQUIRE((*restored)->loadState(*saved));
-        const auto value = (*restored)->paramValue(1);
+        auto restored = create(info, isolated);
+        REQUIRE(restored->loadState(*saved));
+        const auto value = restored->paramValue(1);
         REQUIRE(value);
         CHECK(*value == doctest::Approx(0.8));
     }
@@ -1925,17 +1826,11 @@ TEST_CASE("a VST3 controller without state of its own still saves the component'
 
 TEST_CASE("a VST3 that settles on another layout is served it, in process or isolated") {
     setBridgeExecutable(BRIDGE_PATH);
-    auto found = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(found);
-    auto adapter = std::find_if(found->begin(), found->end(), [](const PluginInfo& p) {
-        return p.name == "Test VST3 Mono Adapter";
-    });
-    REQUIRE(adapter != found->end());
+    const auto adapter = findVst3("Test VST3 Mono Adapter");
     for (bool isolated : {false, true}) {
         CAPTURE(isolated);
-        auto made = Instance::create(*adapter, {}, isolated);
-        REQUIRE(made);
-        Instance& p = **made;
+        auto made = create(adapter, isolated);
+        Instance& p = *made;
         CHECK(p.audioOutputChannels() == 2);  // offered stereo
         auto activated = p.activate(48000, 1, 64);
         REQUIRE_MESSAGE(activated, (activated ? std::string() : activated.error().toString()));
@@ -1953,8 +1848,7 @@ TEST_CASE("a VST3 that settles on another layout is served it, in process or iso
         b.frames = 32;
         REQUIRE(p.process(b));
         CHECK(out[31] == doctest::Approx(0.5));
-        p.stopProcessing();
-        p.deactivate();
+        stopAndDeactivate(p);
     }
 }
 
@@ -1985,13 +1879,11 @@ void drainWake(MainThreadWake& wake) {
 TEST_CASE("CLAP main-thread requests publish before waking and deferred restart wakes at stop") {
     MainThreadWake wake;
     REQUIRE(wake.fd() >= 0);
-    auto made = Instance::create(find("com.suppleaudio.test.edge"), {});
-    REQUIRE(made);
-    auto& instance = **made;
+    auto made = create(find("com.suppleaudio.test.edge"));
+    auto& instance = *made;
     instance.setMainThreadWake(wake);
     drainWake(wake);
-    REQUIRE(instance.activate(48000, 1, 64));
-    REQUIRE(instance.startProcessing());
+    activateAndStart(instance);
     const auto* plugin = instance.raw();
     const auto* host =
         static_cast<const clap_host_t*>(plugin->get_extension(plugin, "supple.test.edge-host"));
@@ -2082,14 +1974,12 @@ TEST_CASE("bridge services audio callbacks and closed-editor timers without a Se
         close.child = -1;
         ::close(close.write);
         close.write = -1;
-        auto made = Instance::create(info, {}, true, process);
-        REQUIRE(made);
-        auto& instance = **made;
+        auto made = create(info, true, process);
+        auto& instance = *made;
         REQUIRE(instance.loadState(std::array<std::uint8_t, 4>{mode, receiptFd, 0, 0}));
         CHECK_FALSE(instance.editorOpen());
         if (mode == 42) {
-            REQUIRE(instance.activate(48000, 1, 64));
-            REQUIRE(instance.startProcessing());
+            activateAndStart(instance);
             Buffers buffer(64);
             REQUIRE(instance.process(buffer.block(64)));
         }
@@ -2109,19 +1999,11 @@ TEST_CASE("bridge services audio callbacks and closed-editor timers without a Se
 TEST_CASE("VST3 restart notifications wake main and rearm after processing stops") {
     MainThreadWake wake;
     REQUIRE(wake.fd() >= 0);
-    auto found = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(found);
-    const auto info = std::find_if(found->begin(), found->end(), [](const auto& plugin) {
-        return plugin.name == "Test VST3 Latency";
-    });
-    REQUIRE(info != found->end());
-    auto made = Instance::create(*info, {});
-    REQUIRE(made);
-    auto& instance = **made;
+    auto made = create(findVst3("Test VST3 Latency"));
+    auto& instance = *made;
     instance.setMainThreadWake(wake);
     drainWake(wake);
-    REQUIRE(instance.activate(48000, 1, 64));
-    REQUIRE(instance.startProcessing());
+    activateAndStart(instance);
     REQUIRE(instance.setParam(1, 1));
     drainWake(wake);
     CHECK(instance.serviceMainThread());
@@ -2137,9 +2019,8 @@ TEST_CASE("VST3 restart notifications wake main and rearm after processing stops
 
 TEST_CASE("local timer and descriptor subscription changes wake the main loop without an editor") {
     MainThreadWake wake;
-    auto made = Instance::create(find("com.suppleaudio.test.edge"), {});
-    REQUIRE(made);
-    auto& instance = **made;
+    auto made = create(find("com.suppleaudio.test.edge"));
+    auto& instance = *made;
     instance.setMainThreadWake(wake);
     drainWake(wake);
     const auto* plugin = instance.raw();
@@ -2383,8 +2264,7 @@ TEST_CASE(
     REQUIRE((*first)->openEditor(1234, 1));
     CHECK((*first)->nextTimerMs() == -1);
     (void)(*first)->takeEditorRequests();  // consume initial show/resize
-    REQUIRE((*first)->activate(48000, 1, 64));
-    REQUIRE((*first)->startProcessing());
+    activateAndStart(**first);
     Buffers buffer(64);
     REQUIRE((*first)->process(buffer.block(64)));
     bool dirty = false, tail = false;
@@ -2410,19 +2290,18 @@ TEST_CASE(
 TEST_CASE("remote initial snapshots retain idle outputs and state before subscription") {
     setBridgeExecutable(BRIDGE_PATH);
     MainThreadWake wake;
-    auto instance = Instance::create(find("com.suppleaudio.test.edge"), {}, true);
-    REQUIRE(instance);
-    REQUIRE((*instance)->loadState(std::array<std::uint8_t, 4>{30, 0, 0, 0}));
-    REQUIRE((*instance)->openEditor(1234, 1));  // inactive flush outputs created in child
-    (*instance)->setMainThreadWake(wake);
+    auto instance = create(find("com.suppleaudio.test.edge"), true);
+    REQUIRE(instance->loadState(std::array<std::uint8_t, 4>{30, 0, 0, 0}));
+    REQUIRE(instance->openEditor(1234, 1));  // inactive flush outputs created in child
+    instance->setMainThreadWake(wake);
     drainWake(wake);
-    (*instance)->serviceMainThread();
-    const auto outputs = (*instance)->takeIdleOutputs();
+    instance->serviceMainThread();
+    const auto outputs = instance->takeIdleOutputs();
     CHECK_FALSE(outputs.events.empty());
-    const auto editor = (*instance)->takeEditorRequests();
+    const auto editor = instance->takeEditorRequests();
     CHECK(editor.resize);
     CHECK(editor.width == 320);
-    (*instance)->closeEditor();
+    instance->closeEditor();
 }
 
 TEST_CASE("opening instances on a shared bridge costs requests linear in their number") {
@@ -2571,11 +2450,9 @@ TEST_CASE("bridged calls report where their time went") {
     // late ones and those posted after their deadline.
     setBridgeExecutable(BRIDGE_PATH);
     resetBridgeTiming();
-    auto gain = Instance::create(find("com.suppleaudio.test.gain"), {}, true);
-    REQUIRE(gain);
-    Instance& g = **gain;
-    REQUIRE(g.activate(48000, 1, 64));
-    REQUIRE(g.startProcessing());
+    auto gain = create(find("com.suppleaudio.test.gain"), true);
+    Instance& g = *gain;
+    activateAndStart(g);
     Buffers buf(256);
     resetBridgeTiming();
     for (int i = 0; i < 50; ++i) REQUIRE(g.process(buf.block(64)));
@@ -2609,8 +2486,7 @@ TEST_CASE("bridged calls report where their time went") {
     t = bridgeTiming();
     CHECK(t.live.calls == 1);
     CHECK(t.live.pastDeadline == 1);
-    g.stopProcessing();
-    g.deactivate();
+    stopAndDeactivate(g);
 
     auto hang = Instance::create(find("com.suppleaudio.test.crash"), {}, true);
     REQUIRE(hang);

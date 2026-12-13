@@ -61,6 +61,54 @@ double gainClap(double db) {
     return (db + 60.0) / 72.0;
 }
 
+PluginInfo findVst3(const std::string& name) {
+    auto list = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
+    REQUIRE(list);
+    for (auto& p : *list)
+        if (p.name == name) return p;
+    FAIL("VST3 fixture plugin not found: ", name);
+    return {};
+}
+
+std::unique_ptr<Instance> create(const PluginInfo& info) {
+    auto made = Instance::create(info, {});
+    REQUIRE_MESSAGE(made, (made ? "" : made.error().toString()));
+    return std::move(*made);
+}
+
+void activateAndStart(Instance& p) {
+    REQUIRE(p.activate(48000, 1, 64));
+    REQUIRE(p.startProcessing());
+}
+
+void stopAndDeactivate(Instance& p) {
+    p.stopProcessing();
+    p.deactivate();
+}
+
+// The VST3 Stepped Echo, processing 64-frame blocks; the instance's destructor stops and
+// deactivates it. Its editor acts on Level (3) when Edit (2) is set: below 0.1 it grabs, from
+// 0.9 it lets go, else it moves Level.
+struct SteppedEcho {
+    using Kind = OutputEvent::Kind;
+    std::unique_ptr<Instance> made = create(findVst3("Test VST3 Stepped Echo"));
+    Instance& instance = *made;
+    Buffers buffer{64};
+    std::vector<OutputEvent> storage = std::vector<OutputEvent>(256);
+    OutputEvents out{storage};
+    SteppedEcho() { activateAndStart(instance); }
+    // A block's output events, or only Level's.
+    std::vector<OutputEvent> block(bool levelOnly = false) {
+        out.clear();
+        REQUIRE(instance.process(buffer.block(64), &out));
+        std::vector<OutputEvent> events;
+        for (std::size_t k = 0; k < out.count; ++k)
+            if (!levelOnly || storage[k].paramId == 3) events.push_back(storage[k]);
+        return events;
+    }
+    void openEditor() { REQUIRE(instance.openEditor({nativeWindowKind(), 0x5a17}, 1.0)); }
+};
+
 }  // namespace
 
 TEST_CASE("host Unicode conversion bounds and validates plugin text") {
@@ -91,9 +139,8 @@ TEST_CASE("VST3 fixture scans, processes, and restores state") {
     auto gain = std::find_if(found->begin(), found->end(),
                              [](const PluginInfo& p) { return p.name == "Test VST3 Gain"; });
     REQUIRE(gain != found->end());
-    auto made = Instance::create(*gain, {});
-    REQUIRE(made);
-    auto& instance = **made;
+    auto made = create(*gain);
+    auto& instance = *made;
     REQUIRE(instance.params().size() == 1);
     CHECK((instance.params()[0].flags & CLAP_PARAM_IS_AUTOMATABLE) != 0);
     REQUIRE(instance.setParam(1, 0.25));
@@ -111,8 +158,7 @@ TEST_CASE("VST3 fixture scans, processes, and restores state") {
     REQUIRE(instance.setParam(1, 0.75));
     REQUIRE(instance.loadState(*state));
     CHECK(*instance.paramValue(1) == doctest::Approx(0.25));
-    REQUIRE(instance.activate(48000, 1, 64));
-    REQUIRE(instance.startProcessing());
+    activateAndStart(instance);
     Buffers buffer(64);
     std::fill(buffer.l.begin(), buffer.l.end(), 1.0f);
     std::fill(buffer.r.begin(), buffer.r.end(), 1.0f);
@@ -122,38 +168,17 @@ TEST_CASE("VST3 fixture scans, processes, and restores state") {
     REQUIRE(instance.process(buffer.block(64, std::span<const Event>(&automation, 1))));
     CHECK(static_cast<double>(buffer.ol[19]) == doctest::Approx(0.25));
     CHECK(static_cast<double>(buffer.ol[20]) == doctest::Approx(0.5));
-    instance.stopProcessing();
-    instance.deactivate();
+    stopAndDeactivate(instance);
 }
 
-TEST_CASE("a VST3 editor's gesture goes out with its block, and a barrier ends one left open") {
+TEST_CASE_FIXTURE(
+    SteppedEcho,
+    "a VST3 editor's gesture goes out with its block, and a barrier ends one left open") {
     // Review round 81, E2, and 81b: the editor's beginEdit/performEdit/
     // endEdit come out after what the processor reports, which leaves out
     // its report of the parameter the editor moved (E5). A state load drops
     // queued edits (a barrier): the next block ends the gesture whose
-    // endEdit can no longer arrive, so none stays open. The fixture's editor
-    // acts on Level (3) when Edit (2) is set: below 0.1 it grabs, from 0.9 it
-    // lets go, else it moves Level.
-    auto found = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(found);
-    const auto info = std::find_if(found->begin(), found->end(), [](const PluginInfo& p) {
-        return p.name == "Test VST3 Stepped Echo";
-    });
-    REQUIRE(info != found->end());
-    auto made = Instance::create(*info, {});
-    REQUIRE(made);
-    auto& instance = **made;
-    REQUIRE(instance.activate(48000, 1, 64));
-    REQUIRE(instance.startProcessing());
-    Buffers buffer(64);
-    std::vector<OutputEvent> storage(16);
-    OutputEvents out{storage};
-    using Kind = OutputEvent::Kind;
-    const auto block = [&] {
-        out.clear();
-        REQUIRE(instance.process(buffer.block(64), &out));
-        return std::vector<OutputEvent>(storage.begin(), storage.begin() + out.count);
-    };
+    // endEdit can no longer arrive, so none stays open.
     REQUIRE(instance.setParam(2, 0.5));  // a move alone is a gesture of its own
     // Processing, its state is not flagged apart: the gesture's commit holds it.
     CHECK_FALSE(instance.takeNotifications().stateDirty);
@@ -185,35 +210,15 @@ TEST_CASE("a VST3 editor's gesture goes out with its block, and a barrier ends o
     // Not processing, an edit is flagged at once.
     REQUIRE(instance.setParam(2, 0.6));
     CHECK(instance.takeNotifications().stateDirty);
-    instance.deactivate();
 }
 
-TEST_CASE("a VST3 editor closed mid-drag ends the drag after the moves it made") {
+TEST_CASE_FIXTURE(SteppedEcho,
+                  "a VST3 editor closed mid-drag ends the drag after the moves it made") {
     // Round 92b: the close ended the grab before the queue, so a move made
     // just before it came out after the end, a gestureless edit (a second
     // undo step and point), and a grab made while not processing was begun
     // when processing resumed and never ended. The ends now queue behind.
-    auto found = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(found);
-    const auto info = std::find_if(found->begin(), found->end(), [](const PluginInfo& p) {
-        return p.name == "Test VST3 Stepped Echo";
-    });
-    REQUIRE(info != found->end());
-    auto made = Instance::create(*info, {});
-    REQUIRE(made);
-    auto& instance = **made;
-    REQUIRE(instance.activate(48000, 1, 64));
-    REQUIRE(instance.startProcessing());
-    Buffers buffer(64);
-    std::vector<OutputEvent> storage(16);
-    OutputEvents out{storage};
-    using Kind = OutputEvent::Kind;
-    const auto block = [&] {
-        out.clear();
-        REQUIRE(instance.process(buffer.block(64), &out));
-        return std::vector<OutputEvent>(storage.begin(), storage.begin() + out.count);
-    };
-    REQUIRE(instance.openEditor({nativeWindowKind(), 0x5a17}, 1.0));
+    openEditor();
     REQUIRE(instance.setParam(2, 0.05));  // grab
     auto events = block();
     REQUIRE(events.size() == 1);
@@ -229,7 +234,7 @@ TEST_CASE("a VST3 editor closed mid-drag ends the drag after the moves it made")
     CHECK(block().empty());
     // A grab while not processing, closed before processing resumes.
     instance.stopProcessing();
-    REQUIRE(instance.openEditor({nativeWindowKind(), 0x5a17}, 1.0));
+    openEditor();
     REQUIRE(instance.setParam(2, 0.05));
     instance.closeEditor();
     REQUIRE(instance.startProcessing());
@@ -238,40 +243,16 @@ TEST_CASE("a VST3 editor closed mid-drag ends the drag after the moves it made")
     CHECK(events[0].kind == Kind::GestureBegin);
     CHECK(events[1].kind == Kind::GestureEnd);
     for (const auto& e : events) CHECK(e.paramId == 3);
-    instance.stopProcessing();
-    instance.deactivate();
 }
 
-TEST_CASE("a VST3 editor closed mid-drag with its queue full ends the drag after its moves") {
+TEST_CASE_FIXTURE(
+    SteppedEcho,
+    "a VST3 editor closed mid-drag with its queue full ends the drag after its moves") {
     // Review round 97, T1: an end the full queue refuses asks for every open
     // gesture's end. Handled before the queue, a move still queued came out
     // after it (a second step), and a Begin still queued (a drag while not
     // processing) was never ended. It now goes out where the end would have
     // been queued: after the moves, before anything queued later.
-    auto found = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(found);
-    const auto info = std::find_if(found->begin(), found->end(), [](const PluginInfo& p) {
-        return p.name == "Test VST3 Stepped Echo";
-    });
-    REQUIRE(info != found->end());
-    auto made = Instance::create(*info, {});
-    REQUIRE(made);
-    auto& instance = **made;
-    REQUIRE(instance.activate(48000, 1, 64));
-    REQUIRE(instance.startProcessing());
-    Buffers buffer(64);
-    std::vector<OutputEvent> storage(256);
-    OutputEvents out{storage};
-    using Kind = OutputEvent::Kind;
-    // The editor's events for Level (3) in a block.
-    const auto block = [&] {
-        out.clear();
-        REQUIRE(instance.process(buffer.block(64), &out));
-        std::vector<OutputEvent> level;
-        for (std::size_t k = 0; k < out.count; ++k)
-            if (storage[k].paramId == 3) level.push_back(storage[k]);
-        return level;
-    };
     // Edit at 0 (the editor does nothing, the processor reports nothing)
     // fills the queue until it refuses a change.
     const auto fill = [&] {
@@ -281,15 +262,15 @@ TEST_CASE("a VST3 editor closed mid-drag with its queue full ends the drag after
         REQUIRE(queued < 4096);
     };
     SUBCASE("the grab already taken") {
-        REQUIRE(instance.openEditor({nativeWindowKind(), 0x5a17}, 1.0));
+        openEditor();
         REQUIRE(instance.setParam(2, 0.05));  // grab
-        auto events = block();
+        auto events = block(true);
         REQUIRE(events.size() == 1);
         CHECK(events[0].kind == Kind::GestureBegin);
         REQUIRE(instance.setParam(2, 0.5));  // a move, then a full queue
         fill();
         instance.closeEditor();  // its end is refused
-        events = block();
+        events = block(true);
         REQUIRE(events.size() == 2);
         CHECK(events[0].kind == Kind::ParamValue);
         CHECK(events[0].value == doctest::Approx(0.5));
@@ -297,13 +278,13 @@ TEST_CASE("a VST3 editor closed mid-drag with its queue full ends the drag after
     }
     SUBCASE("the grab still queued, while not processing") {
         instance.stopProcessing();
-        REQUIRE(instance.openEditor({nativeWindowKind(), 0x5a17}, 1.0));
+        openEditor();
         REQUIRE(instance.setParam(2, 0.05));  // grab
         REQUIRE(instance.setParam(2, 0.5));
         fill();
         instance.closeEditor();
         REQUIRE(instance.startProcessing());
-        const auto events = block();
+        const auto events = block(true);
         REQUIRE(events.size() == 3);
         CHECK(events[0].kind == Kind::GestureBegin);
         CHECK(events[1].kind == Kind::ParamValue);
@@ -311,43 +292,27 @@ TEST_CASE("a VST3 editor closed mid-drag with its queue full ends the drag after
         CHECK(events[2].kind == Kind::GestureEnd);
     }
     // A grab made after the end request is not ended by it.
-    REQUIRE(instance.openEditor({nativeWindowKind(), 0x5a17}, 1.0));
+    openEditor();
     REQUIRE(instance.setParam(2, 0.05));
     REQUIRE(instance.setParam(2, 0.3));
-    auto events = block();
+    auto events = block(true);
     REQUIRE(events.size() == 2);
     CHECK(events[0].kind == Kind::GestureBegin);
     CHECK(events[1].kind == Kind::ParamValue);
     instance.closeEditor();
-    events = block();
+    events = block(true);
     REQUIRE(events.size() == 1);
     CHECK(events[0].kind == Kind::GestureEnd);
-    instance.stopProcessing();
-    instance.deactivate();
 }
 
-TEST_CASE("a VST3 editor drag queued while not processing comes out whole, its end last") {
+TEST_CASE_FIXTURE(SteppedEcho,
+                  "a VST3 editor drag queued while not processing comes out whole, its end last") {
     // Review round 98, U1: a block holds 64 editor events. Drained whole, a
     // drag made while not processing lost its moves past that and its end,
     // and the stage forgot the gesture. The block now takes what it can hold
     // and asks for the next, which takes the rest.
-    auto found = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(found);
-    const auto info = std::find_if(found->begin(), found->end(), [](const PluginInfo& p) {
-        return p.name == "Test VST3 Stepped Echo";
-    });
-    REQUIRE(info != found->end());
-    auto made = Instance::create(*info, {});
-    REQUIRE(made);
-    auto& instance = **made;
-    REQUIRE(instance.activate(48000, 1, 64));
-    REQUIRE(instance.startProcessing());
-    Buffers buffer(64);
-    std::vector<OutputEvent> storage(256);
-    OutputEvents out{storage};
-    using Kind = OutputEvent::Kind;
     instance.stopProcessing();
-    REQUIRE(instance.openEditor({nativeWindowKind(), 0x5a17}, 1.0));
+    openEditor();
     REQUIRE(instance.setParam(2, 0.05));  // grab
     int moves = 0;
     SUBCASE("a hundred moves") {
@@ -385,37 +350,16 @@ TEST_CASE("a VST3 editor drag queued while not processing comes out whole, its e
     // Every move the queue took, once (the full queue's last may be refused).
     CHECK(values >= static_cast<std::size_t>(moves) - 1);
     CHECK(values <= static_cast<std::size_t>(moves));
-    instance.stopProcessing();
-    instance.deactivate();
 }
 
-TEST_CASE("two end requests with edits between them each end the gestures before them") {
+TEST_CASE_FIXTURE(SteppedEcho,
+                  "two end requests with edits between them each end the gestures before them") {
     // Review round 98, U2: one request slot kept only the later of two
     // requests made before a block, so a gesture begun before the first
     // ended at the second, after the edits between them. Here a state load
     // on an active instance that is not processing, a new grab, then a
     // deactivation: the old grab ends before the new one begins.
-    auto found = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(found);
-    const auto info = std::find_if(found->begin(), found->end(), [](const PluginInfo& p) {
-        return p.name == "Test VST3 Stepped Echo";
-    });
-    REQUIRE(info != found->end());
-    auto made = Instance::create(*info, {});
-    REQUIRE(made);
-    auto& instance = **made;
-    REQUIRE(instance.activate(48000, 1, 64));
-    REQUIRE(instance.startProcessing());
-    Buffers buffer(64);
-    std::vector<OutputEvent> storage(16);
-    OutputEvents out{storage};
-    using Kind = OutputEvent::Kind;
-    const auto block = [&] {
-        out.clear();
-        REQUIRE(instance.process(buffer.block(64), &out));
-        return std::vector<OutputEvent>(storage.begin(), storage.begin() + out.count);
-    };
-    REQUIRE(instance.openEditor({nativeWindowKind(), 0x5a17}, 1.0));
+    openEditor();
     REQUIRE(instance.setParam(2, 0.05));  // grab
     REQUIRE(block().size() == 1);
     instance.stopProcessing();
@@ -425,8 +369,7 @@ TEST_CASE("two end requests with edits between them each end the gestures before
     REQUIRE(instance.setParam(2, 0.05));  // grabs again
     REQUIRE(instance.setParam(2, 0.4));
     instance.deactivate();  // the second
-    REQUIRE(instance.activate(48000, 1, 64));
-    REQUIRE(instance.startProcessing());
+    activateAndStart(instance);
     const auto events = block();
     REQUIRE(events.size() == 4);
     CHECK(events[0].kind == Kind::GestureEnd);
@@ -435,33 +378,11 @@ TEST_CASE("two end requests with edits between them each end the gestures before
     CHECK(events[2].value == doctest::Approx(0.4));
     CHECK(events[3].kind == Kind::GestureEnd);
     for (const auto& e : events) CHECK(e.paramId == 3);
-    instance.stopProcessing();
-    instance.deactivate();
 }
 
-TEST_CASE("a barrier's end request ends only the gestures begun before it") {
+TEST_CASE_FIXTURE(SteppedEcho, "a barrier's end request ends only the gestures begun before it") {
     // A state load drops the queued edits and ends the open gesture; a grab
     // queued after it, taken in the same block, stays open until its own end.
-    auto found = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(found);
-    const auto info = std::find_if(found->begin(), found->end(), [](const PluginInfo& p) {
-        return p.name == "Test VST3 Stepped Echo";
-    });
-    REQUIRE(info != found->end());
-    auto made = Instance::create(*info, {});
-    REQUIRE(made);
-    auto& instance = **made;
-    REQUIRE(instance.activate(48000, 1, 64));
-    REQUIRE(instance.startProcessing());
-    Buffers buffer(64);
-    std::vector<OutputEvent> storage(16);
-    OutputEvents out{storage};
-    using Kind = OutputEvent::Kind;
-    const auto block = [&] {
-        out.clear();
-        REQUIRE(instance.process(buffer.block(64), &out));
-        return std::vector<OutputEvent>(storage.begin(), storage.begin() + out.count);
-    };
     REQUIRE(instance.setParam(2, 0.05));  // grab
     REQUIRE(block().size() == 1);
     const auto state = instance.saveState();
@@ -476,50 +397,32 @@ TEST_CASE("a barrier's end request ends only the gestures begun before it") {
     events = block();
     REQUIRE(events.size() == 1);
     CHECK(events[0].kind == Kind::GestureEnd);
-    instance.stopProcessing();
-    instance.deactivate();
 }
 
 TEST_CASE("VST3 plug-ins with a sidechain bus get every bus; kNotImplemented starts processing") {
     // A partial bus layout is refused by strict plug-ins, which then output
     // silence; setProcessing may answer kNotImplemented (sfizz does).
-    auto found = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(found);
-    auto sidechain = std::find_if(found->begin(), found->end(), [](const PluginInfo& p) {
-        return p.name == "Test VST3 Sidechain Gain";
-    });
-    REQUIRE(sidechain != found->end());
-    auto made = Instance::create(*sidechain, {});
-    REQUIRE(made);
-    auto& instance = **made;
+    auto made = create(findVst3("Test VST3 Sidechain Gain"));
+    auto& instance = *made;
     CHECK(instance.audioInputChannels() == 2);
     REQUIRE(instance.setParam(1, 0.5));
-    REQUIRE(instance.activate(48000, 1, 64));
-    REQUIRE(instance.startProcessing());
+    activateAndStart(instance);
     Buffers buffer(64);
     std::fill(buffer.l.begin(), buffer.l.end(), 1.0f);
     std::fill(buffer.r.begin(), buffer.r.end(), 1.0f);
     REQUIRE(instance.process(buffer.block(64)));
     CHECK(static_cast<double>(buffer.ol[10]) == doctest::Approx(0.5));
     CHECK(static_cast<double>(buffer.orr[10]) == doctest::Approx(0.5));
-    instance.stopProcessing();
-    instance.deactivate();
+    stopAndDeactivate(instance);
 }
 
 TEST_CASE("a VST3 reset ends the notes the host delivered") {
     // A VST3 has no reset of its own: the host remembers the notes it sent and
     // releases them at the next process (the engine relies on that for "no
     // hanging notes" when an instance leaves an executor).
-    auto found = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(found);
-    const auto sine = std::find_if(found->begin(), found->end(),
-                                   [](const PluginInfo& p) { return p.name == "Test VST3 Sine"; });
-    REQUIRE(sine != found->end());
-    auto made = Instance::create(*sine, {});
-    REQUIRE(made);
-    auto& instrument = **made;
-    REQUIRE(instrument.activate(48000, 1, 64));
-    REQUIRE(instrument.startProcessing());
+    auto made = create(findVst3("Test VST3 Sine"));
+    auto& instrument = *made;
+    activateAndStart(instrument);
     Buffers buffer(64);
     Event note{.kind = Event::Kind::NoteOn, .time = 0, .key = 69, .noteId = 3};
     REQUIRE(instrument.process(buffer.block(64, std::span<const Event>(&note, 1), false)));
@@ -528,8 +431,7 @@ TEST_CASE("a VST3 reset ends the notes the host delivered") {
     buffer = Buffers(64);
     REQUIRE(instrument.process(buffer.block(64, {}, false)));
     CHECK(buffer.ol[32] == 0.0f);  // the reset note-off ended it
-    instrument.stopProcessing();
-    instrument.deactivate();
+    stopAndDeactivate(instrument);
 }
 
 TEST_CASE("scan finds the fixtures with their capabilities") {
@@ -552,9 +454,8 @@ TEST_CASE("scan finds the fixtures with their capabilities") {
 }
 
 TEST_CASE("gain: ports, params, sample-accurate automation") {
-    auto inst = Instance::create(find("com.suppleaudio.test.gain"), {});
-    REQUIRE(inst);
-    auto& g = **inst;
+    auto inst = create(find("com.suppleaudio.test.gain"));
+    auto& g = *inst;
     CHECK(g.audioInputChannels() == 2);
     CHECK(g.audioOutputChannels() == 2);
     CHECK_FALSE(g.acceptsNotes());
@@ -578,8 +479,7 @@ TEST_CASE("gain: ports, params, sample-accurate automation") {
     REQUIRE(g.setParam(0, gainClap(0)));
     REQUIRE(g.process(buf.block(256)));
     CHECK(static_cast<double>(buf.ol[0]) == doctest::Approx(0.5));
-    g.stopProcessing();
-    g.deactivate();
+    stopAndDeactivate(g);
     // Inactive: flushed immediately on the main thread.
     REQUIRE(g.setParam(0, gainClap(-12)));
     CHECK(*g.paramValue(0) == doctest::Approx(gainClap(-12)));
@@ -603,9 +503,8 @@ TEST_CASE("gain: activation, reset, patches and states move the modulation epoch
     // ADR-0096: a host sending only changed param_mod amounts resends them all
     // once the epoch moves; resets() itself counts only reset() (a rack's
     // plugin module replays its held notes on it).
-    auto made = Instance::create(find("com.suppleaudio.test.gain"), {});
-    REQUIRE(made);
-    auto& g = **made;
+    auto made = create(find("com.suppleaudio.test.gain"));
+    auto& g = *made;
     auto epoch = g.modulationEpoch();
     const auto resets = g.resets();
     REQUIRE(g.setPatch(R"({"params": {"gain": -2}})", CLAP_SUPPLE_SET_MERGE));
@@ -621,14 +520,12 @@ TEST_CASE("gain: activation, reset, patches and states move the modulation epoch
     g.reset();
     CHECK(g.modulationEpoch() == ++epoch);
     CHECK(g.resets() == resets + 1);
-    g.stopProcessing();
-    g.deactivate();
+    stopAndDeactivate(g);
 }
 
 TEST_CASE("gain: semantic schema, patches, errors, validate-only") {
-    auto inst = Instance::create(find("com.suppleaudio.test.gain"), {});
-    REQUIRE(inst);
-    auto& g = **inst;
+    auto inst = create(find("com.suppleaudio.test.gain"));
+    auto& g = *inst;
     auto schema = g.semanticSchema();
     REQUIRE(schema);
     CHECK(schema->find("params")->find("gain")->find("unit")->asString() == "dB");
@@ -648,9 +545,8 @@ TEST_CASE("gain: semantic schema, patches, errors, validate-only") {
 }
 
 TEST_CASE("gain: latency change requests a restart; serviceMainThread reactivates") {
-    auto inst = Instance::create(find("com.suppleaudio.test.gain"), {});
-    REQUIRE(inst);
-    auto& g = **inst;
+    auto inst = create(find("com.suppleaudio.test.gain"));
+    auto& g = *inst;
     REQUIRE(g.activate(48000, 1, 256));
     CHECK(g.latency() == 0);
     REQUIRE(g.setPatch(R"({"params": {"latency": "short"}})", CLAP_SUPPLE_SET_MERGE));
@@ -667,9 +563,8 @@ TEST_CASE("gain: latency change requests a restart; serviceMainThread reactivate
 }
 
 TEST_CASE("sine: notes at sample offsets, note end events, MIDI dialect") {
-    auto inst = Instance::create(find("com.suppleaudio.test.sine"), {});
-    REQUIRE(inst);
-    auto& s = **inst;
+    auto inst = create(find("com.suppleaudio.test.sine"));
+    auto& s = *inst;
     CHECK(s.audioInputChannels() == 0);
     CHECK(s.acceptsNotes());
     REQUIRE(s.activate(48000, 1, 512));
@@ -715,25 +610,23 @@ bool rtBlock(Instance& g, const ProcessBlock& b, OutputEvents& out) SUPPLE_RT {
 }  // namespace
 
 TEST_CASE("the process path is real-time safe" * doctest::description("rt")) {
-    auto inst = Instance::create(find("com.suppleaudio.test.sine"), {});
-    REQUIRE(inst);
-    REQUIRE((*inst)->activate(48000, 1, 256));
-    (*inst)->startProcessing();
+    auto inst = create(find("com.suppleaudio.test.sine"));
+    REQUIRE(inst->activate(48000, 1, 256));
+    inst->startProcessing();
     Buffers buf(256);
     std::vector<OutputEvent> storage(64);
     OutputEvents out{storage};
     const Event events[] = {{.kind = Event::Kind::NoteOn, .time = 3, .key = 60, .velocity = 0.8},
                             {.kind = Event::Kind::NoteOff, .time = 200, .key = 60}};
     bool ok = true;
-    for (int i = 0; i < 50; ++i) ok = ok && rtBlock(**inst, buf.block(256, events, false), out);
+    for (int i = 0; i < 50; ++i) ok = ok && rtBlock(*inst, buf.block(256, events, false), out);
     CHECK(ok);
-    (*inst)->stopProcessing();
+    inst->stopProcessing();
 }
 
 TEST_CASE("lifecycle: a restart requested while processing waits until processing stops") {
-    auto inst = Instance::create(find("com.suppleaudio.test.gain"), {});
-    REQUIRE(inst);
-    auto& g = **inst;
+    auto inst = create(find("com.suppleaudio.test.gain"));
+    auto& g = *inst;
     REQUIRE(g.activate(48000, 1, 256));
     CHECK(g.latency() == 0);
     REQUIRE(g.startProcessing());
@@ -761,9 +654,8 @@ TEST_CASE("lifecycle: a restart requested while processing waits until processin
 }
 
 TEST_CASE("lifecycle: request_flush while active is served on the audio thread") {
-    auto inst = Instance::create(find("com.suppleaudio.test.edge"), {});
-    REQUIRE(inst);
-    auto& p = **inst;
+    auto inst = create(find("com.suppleaudio.test.edge"));
+    auto& p = *inst;
     auto flushes = [&] { return p.paramValue(7).value(); };
     const std::uint8_t plain[4] = {0, 0, 0, 0};
     // Inactive: the host flushes on the main thread.
@@ -790,9 +682,8 @@ TEST_CASE("lifecycle: request_flush while active is served on the audio thread")
 }
 
 TEST_CASE("lifecycle: refused start_processing blocks process(); tail is reported") {
-    auto inst = Instance::create(find("com.suppleaudio.test.edge"), {});
-    REQUIRE(inst);
-    auto& p = **inst;
+    auto inst = create(find("com.suppleaudio.test.edge"));
+    auto& p = *inst;
     const std::uint8_t refuse[4] = {1, 0xe8, 0x03, 0};  // tail 1000 samples
     REQUIRE(p.loadState(refuse));
     CHECK(p.reportsTail());
@@ -805,9 +696,8 @@ TEST_CASE("lifecycle: refused start_processing blocks process(); tail is reporte
 }
 
 TEST_CASE("events: queued params wait when the arena is full; overflow is counted") {
-    auto inst = Instance::create(find("com.suppleaudio.test.gain"), {});
-    REQUIRE(inst);
-    auto& g = **inst;
+    auto inst = create(find("com.suppleaudio.test.gain"));
+    auto& g = *inst;
     REQUIRE(g.activate(48000, 1, 256));
     REQUIRE(g.startProcessing());
     REQUIRE(g.setParam(0, gainClap(-6)));  // queued (active)
@@ -828,13 +718,11 @@ TEST_CASE("events: queued params wait when the arena is full; overflow is counte
 // --- isolation (ADR-0013) ----------------------------------------------------------------
 
 TEST_CASE("CLAP without port activation follows key buffers while processing") {
-    auto made = Instance::create(find("com.suppleaudio.test.legacy-keymix"), {});
-    REQUIRE(made);
-    Instance& in = **made;
+    auto made = create(find("com.suppleaudio.test.legacy-keymix"));
+    Instance& in = *made;
     CHECK_FALSE(in.followsKeyActivation());
     REQUIRE(in.setSidechainActive(false));
-    REQUIRE(in.activate(48000, 1, 64));
-    REQUIRE(in.startProcessing());
+    activateAndStart(in);
     Buffers buffer(64);
     std::fill(buffer.l.begin(), buffer.l.end(), 0.25f);
     std::fill(buffer.r.begin(), buffer.r.end(), 0.25f);
@@ -855,25 +743,18 @@ TEST_CASE("CLAP without port activation follows key buffers while processing") {
 }
 
 TEST_CASE("CLAP timers may remove themselves and replace registrations") {
-    auto made = Instance::create(find("com.suppleaudio.test.edge"), {});
-    REQUIRE(made);
+    auto made = create(find("com.suppleaudio.test.edge"));
     const std::array<std::uint8_t, 4> config{2, 0, 0, 0};
-    REQUIRE((*made)->loadState(config));
-    REQUIRE((*made)->serviceMainThread());
-    CHECK(*(*made)->paramValue(9) == 1);
-    REQUIRE((*made)->serviceMainThread());
-    CHECK(*(*made)->paramValue(9) == 2);
-    CHECK((*made)->nextTimerMs() == -1);
+    REQUIRE(made->loadState(config));
+    REQUIRE(made->serviceMainThread());
+    CHECK(*made->paramValue(9) == 1);
+    REQUIRE(made->serviceMainThread());
+    CHECK(*made->paramValue(9) == 2);
+    CHECK(made->nextTimerMs() == -1);
 }
 TEST_CASE("VST3 queue rejection preserves controller value and malformed MIDI is dropped") {
-    auto found = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(found);
-    auto gain = std::find_if(found->begin(), found->end(),
-                             [](const auto& p) { return p.name == "Test VST3 Gain"; });
-    REQUIRE(gain != found->end());
-    auto made = Instance::create(*gain, {});
-    REQUIRE(made);
-    auto& instance = **made;
+    auto made = create(findVst3("Test VST3 Gain"));
+    auto& instance = *made;
     CHECK_FALSE(instance.activate(48000, 1, UINT32_MAX));
     bool full = false;
     for (int i = 0; i < 4096; ++i) {
@@ -885,8 +766,7 @@ TEST_CASE("VST3 queue rejection preserves controller value and malformed MIDI is
     REQUIRE(full);
     CHECK_FALSE(instance.setParam(1, 0.75));
     CHECK(*instance.paramValue(1) == doctest::Approx(0.25));
-    REQUIRE(instance.activate(48000, 1, 64));
-    REQUIRE(instance.startProcessing());
+    activateAndStart(instance);
     Buffers buffer(64);
     std::array<Event, 128> events{};
     for (std::size_t i = 0; i < events.size(); ++i) {
@@ -897,36 +777,33 @@ TEST_CASE("VST3 queue rejection preserves controller value and malformed MIDI is
     }
     CHECK(instance.process(buffer.block(64, events)));
     CHECK(instance.takeNotifications().droppedEvents == events.size());
-    instance.stopProcessing();
-    instance.deactivate();
+    stopAndDeactivate(instance);
 }
 TEST_CASE("malformed semantic schema falls back to plain CLAP parameters with a warning") {
     auto info = find("com.suppleaudio.test.malformed-schema");
     CHECK_FALSE(info.semantic);
-    auto instance = Instance::create(info, {});
-    REQUIRE(instance);
-    CHECK_FALSE((*instance)->info().semantic);
-    CHECK_FALSE((*instance)->semanticSchema());
-    CHECK_FALSE((*instance)->params().empty());
-    REQUIRE((*instance)->setParam(0, gainClap(-3)));
-    CHECK(*(*instance)->paramValue(0) == doctest::Approx(gainClap(-3)));
-    const auto log = (*instance)->takeLog();
+    auto instance = create(info);
+    CHECK_FALSE(instance->info().semantic);
+    CHECK_FALSE(instance->semanticSchema());
+    CHECK_FALSE(instance->params().empty());
+    REQUIRE(instance->setParam(0, gainClap(-3)));
+    CHECK(*instance->paramValue(0) == doctest::Approx(gainClap(-3)));
+    const auto log = instance->takeLog();
     REQUIRE_FALSE(log.empty());
     CHECK(log[0].find("invalid semantic schema") != std::string::npos);
 }
 
 TEST_CASE("restart activation failures are structured notifications") {
-    auto made = Instance::create(find("com.suppleaudio.test.edge"), {});
-    REQUIRE(made);
-    REQUIRE((*made)->activate(48000, 1, 64));
+    auto made = create(find("com.suppleaudio.test.edge"));
+    REQUIRE(made->activate(48000, 1, 64));
     const std::array<std::uint8_t, 4> config{5, 0, 0, 0};
-    REQUIRE((*made)->loadState(config));
-    REQUIRE((*made)->serviceMainThread());
-    CHECK_FALSE((*made)->active());
-    const auto notes = (*made)->takeNotifications();
+    REQUIRE(made->loadState(config));
+    REQUIRE(made->serviceMainThread());
+    CHECK_FALSE(made->active());
+    const auto notes = made->takeNotifications();
     REQUIRE(notes.restartError);
     CHECK(notes.restartError->code == "host.activate");
-    CHECK_FALSE((*made)->takeNotifications().restartError);
+    CHECK_FALSE(made->takeNotifications().restartError);
 }
 
 TEST_CASE("CLAP layouts beyond the supported port and channel limits are refused") {
@@ -945,9 +822,8 @@ TEST_CASE("CLAP process requests and ordered parameter clear notifications are o
         void (*clear)(const clap_plugin_t*, clap_id, clap_param_clear_flags);
         void (*restart)(const clap_plugin_t*);
     };
-    auto made = Instance::create(find("com.suppleaudio.test.edge"), {});
-    REQUIRE(made);
-    auto& instance = **made;
+    auto made = create(find("com.suppleaudio.test.edge"));
+    auto& instance = *made;
     const auto* plugin = instance.raw();
     const auto* control =
         static_cast<const Control*>(plugin->get_extension(plugin, "supple.test.edge-control"));
@@ -978,17 +854,10 @@ TEST_CASE("CLAP process requests and ordered parameter clear notifications are o
 }
 
 TEST_CASE("a VST3 state its controller rejects leaves the plug-in as it was") {
-    auto list = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(list);
-    const auto info = std::find_if(list->begin(), list->end(), [](const auto& p) {
-        return p.name == "Test VST3 Separate Gain";
-    });
-    REQUIRE(info != list->end());
-    auto made = Instance::create(*info, {});
-    REQUIRE(made);
-    auto state = (*made)->saveState();
+    auto made = create(findVst3("Test VST3 Separate Gain"));
+    auto state = made->saveState();
     REQUIRE(state);
-    const auto before = (*made)->paramValue(1);
+    const auto before = made->paramValue(1);
     REQUIRE(before);
     // The component's 8-byte value changed to 0.9, then a one-byte
     // controller state the controller refuses (framing stays valid).
@@ -998,25 +867,24 @@ TEST_CASE("a VST3 state its controller rejects leaves the plug-in as it was") {
     (*state)[12] = 1;
     (*state)[13] = (*state)[14] = (*state)[15] = 0;
     (*state)[24] = 0;
-    auto loaded = (*made)->loadState(*state);
+    auto loaded = made->loadState(*state);
     REQUIRE_FALSE(loaded);
     CHECK(loaded.error().code == "host.state");
     CHECK_FALSE(loaded.error().hint.empty());
-    const auto after = (*made)->paramValue(1);
+    const auto after = made->paramValue(1);
     REQUIRE(after);
     CHECK(*after == doctest::Approx(*before));
 }
 
 TEST_CASE("CLAP parameter strings stay within their fixed buffers") {
-    auto made = Instance::create(find("com.suppleaudio.test.edge"), {});
-    REQUIRE(made);
+    auto made = create(find("com.suppleaudio.test.edge"));
     const std::array<std::uint8_t, 4> config{51, 0, 0, 0};
-    REQUIRE((*made)->loadState(config));
-    const auto params = (*made)->params();
+    REQUIRE(made->loadState(config));
+    const auto params = made->params();
     REQUIRE(params.size() == 2);
     CHECK(params[0].name == std::string(CLAP_NAME_SIZE, 'N'));
     CHECK(params[0].module == std::string(CLAP_PATH_SIZE, 'M'));
-    const auto text = (*made)->paramText(7, 0);
+    const auto text = made->paramText(7, 0);
     REQUIRE(text);
     CHECK(*text == std::string(256, 'V'));
 }
@@ -1035,29 +903,22 @@ TEST_CASE("VST3 parameter and bus strings stay within their fixed buffers") {
             reinterpret_cast<void (*)(bool)>(platform::symbol(*module, "fixtureUnterminatedText"))};
     REQUIRE(guard.mode);
     guard.mode(true);
-    auto list = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(list);
-    const auto info = std::find_if(list->begin(), list->end(),
-                                   [](const auto& p) { return p.name == "Test VST3 Multi-Out"; });
-    REQUIRE(info != list->end());
-    auto made = Instance::create(*info, {});
-    REQUIRE(made);
-    const auto params = (*made)->params();
+    auto made = create(findVst3("Test VST3 Multi-Out"));
+    const auto params = made->params();
     REQUIRE(params.size() == 1);
     CHECK(params[0].name == std::string(127, 'N'));
-    const auto ports = (*made)->auxOutputPorts();
+    const auto ports = made->auxOutputPorts();
     REQUIRE(ports.size() == 1);
     CHECK(ports[0].name == std::string(127, 'B'));
-    const auto text = (*made)->paramText(1, 0);
+    const auto text = made->paramText(1, 0);
     REQUIRE(text);
     CHECK(*text == std::string(127, 'V'));
 }
 
 #if !defined(_WIN32)
 TEST_CASE("CLAP descriptor readiness is ignored after unregistration") {
-    auto made = Instance::create(find("com.suppleaudio.test.edge"), {});
-    REQUIRE(made);
-    const auto* plugin = (*made)->raw();
+    auto made = create(find("com.suppleaudio.test.edge"));
+    const auto* plugin = made->raw();
     const auto* host =
         static_cast<const clap_host_t*>(plugin->get_extension(plugin, "supple.test.edge-host"));
     REQUIRE(host);
@@ -1067,20 +928,19 @@ TEST_CASE("CLAP descriptor readiness is ignored after unregistration") {
     // Simulate a readiness snapshot invalidated by an earlier callback in
     // the same batch. No actual descriptor is polled by this unit test.
     REQUIRE(fds->register_fd(host, 42, CLAP_POSIX_FD_READ));
-    (*made)->onFd(42, CLAP_POSIX_FD_READ);
-    CHECK(*(*made)->paramValue(10) == 1);
+    made->onFd(42, CLAP_POSIX_FD_READ);
+    CHECK(*made->paramValue(10) == 1);
     REQUIRE(fds->unregister_fd(host, 42));
-    (*made)->onFd(42, CLAP_POSIX_FD_READ);
-    CHECK(*(*made)->paramValue(10) == 1);
+    made->onFd(42, CLAP_POSIX_FD_READ);
+    CHECK(*made->paramValue(10) == 1);
 }
 #endif
 
 // An executor takes a free instance with one compare-exchange: of several
 // that find it free at the same moment, exactly one gets it.
 TEST_CASE("claimOwner takes a free instance for exactly one owner") {
-    auto made = Instance::create(find("com.suppleaudio.test.gain"), {});
-    REQUIRE(made);
-    Instance& in = **made;
+    auto made = create(find("com.suppleaudio.test.gain"));
+    Instance& in = *made;
     const char a = 0, b = 0, refused = 0;
     CHECK(in.owner() == nullptr);
     CHECK(in.claimOwner(&a));
@@ -1152,8 +1012,7 @@ TEST_CASE("every call into an in-process plug-in runs inside a scope for its ins
     // Every entry after that: one word open, of the right kind and on the right word, in this
     // instance's cell, in its generation, above the observer that looks.
     REQUIRE(instance.paramValue(0));
-    REQUIRE(instance.activate(48000, 1, 64));
-    REQUIRE(instance.startProcessing());
+    activateAndStart(instance);
     Buffers buffer(64);
     std::fill(buffer.l.begin(), buffer.l.end(), 1.0f);
     std::fill(buffer.r.begin(), buffer.r.end(), 1.0f);
@@ -1162,8 +1021,7 @@ TEST_CASE("every call into an in-process plug-in runs inside a scope for its ins
     auto state = instance.saveState();
     REQUIRE(state);
     REQUIRE(instance.loadState(*state));
-    instance.stopProcessing();
-    instance.deactivate();
+    stopAndDeactivate(instance);
     seen = observer.take();
     struct Expect {
         const char* phase;
@@ -1216,8 +1074,7 @@ TEST_CASE("a failed create gives its cell back") {
     CHECK(after == free);  // the failed create left nothing claimed
     diagctx::releaseCell(after);
     // And an instance that does exist holds exactly one.
-    auto made = Instance::create(info, {});
-    REQUIRE(made);
+    auto made = create(info);
     const std::uint32_t next = diagctx::acquireCell();
     CHECK(next != free);
     diagctx::releaseCell(next);
