@@ -6,8 +6,8 @@ drawn stage piano with a playable keyboard (phase 2, §5). Agents inspect its
 parameters and schema live via `fx_describe` / `plugin_describe`.
 **Plugin:** `plugins/alder`, CLAP id `com.suppleaudio.alder`, instrument,
 32 voices. A DSP script compiled natively (ADR-0047),
-`plugins/alder/script/alder.cpp`. State tag `VKOu` (the player's for the id),
-AU subtype `Aldr`, features `synthesizer`.
+`plugins/alder/script/alder.cpp`. State tag `VKOu` (derived from `Info.id`),
+features `synthesizer`.
 
 Alder is a 73-key stage tine piano (E1 to E7) synthesized from physics,
 with no samples. Each note is one decaying tine, its cantilever bell
@@ -189,15 +189,17 @@ copy's own; it reads parameters and the three shared values only.
 
 ## 6. Tests
 
-`supple_add_stock_script(alder …)` adds the stock tests (reset,
-reset-stepped, blocks, state, semantic, catalog, unload, validator). The
-editor is drawn by the embedding probes (`plugin.alder.embedding`, run where
-`SUPPLE_EDITOR_PROBE_TEST=1`, as in native CI) and by `dsp.preview`, which
-also drives `pointer()` (knob drags, the switches, played keys) headlessly.
-`PRODUCT_SMOKE_LATENCY_PARAM` is `Oversampling`, so `host-smoke` checks the
-latency protocol (the old latency held until the host restarts, one
-restart request, the new latency after it).
-`plugins/alder/response.cmake` checks, through the built plugin: A4 in tune
+`stock_plugin(Alder "Volume" INSTRUMENT LATENCY "Oversampling")` in
+`plugins/stock/CMakeLists.txt` registers the stock checks (`stereo` smoke,
+`embedding`, `reset`, `reset-stepped`, `blocks`, `state`, `semantic`,
+`response`, Linux `exports` and `unload`, and `validator`). Passing
+`LATENCY "Oversampling"` exercises the latency protocol in `plugin.alder.stereo`
+(holding the old latency until restart, issuing one restart request, and
+reporting the new latency after restart). The editor is rendered by
+`plugin.alder.embedding` when `SUPPLE_EDITOR_PROBE_TEST=1` (as in native CI)
+and by `dsp.preview`, which also drives `pointer()` headlessly across knob
+drags, switches and played keys.
+`plugins/stock/response/alder.py` (`plugin.alder.response`) checks, through the built plugin: A4 in tune
 in every stereo treatment and at the Bark and Age extremes; every register
 E1–E7 sounds within 15 dB of A4; a released bass note rings longer than a
 treble one and longer again at Damper 200 %; the hard–soft span from the

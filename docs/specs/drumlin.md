@@ -8,7 +8,7 @@ replacement and what it means for sessions saved before it.
 **Plugin:** `plugins/drumlin`, CLAP id `com.suppleaudio.drumlin`,
 instrument, 32 hit slots playing into 18 persistent pieces. A DSP script
 compiled natively (ADR-0047), `plugins/drumlin/script/drumlin.cpp`. State
-tag `WkjN`, AU subtype `Drml`, features `drum-machine`, `synthesizer`.
+tag `WkjN` (derived from `Info.id`), features `drum-machine`, `synthesizer`.
 Eight extra stereo outputs, `Out 1` to `Out 8`, beside the main one. No
 latency at any setting (1×, no oversampling).
 
@@ -706,7 +706,7 @@ targets, see `docs/specs/fitting.md`.
 
 ## 7. Tests
 
-- `plugin.drumlin.response` (`plugins/drumlin/response.cmake`): no dsp.test
+- `plugin.drumlin.response` (`plugins/stock/response/drumlin.py`): no dsp.test
   problems with the default signals; keys 24 to 57 and 59 each peak between
   −45 and −3 dBFS and keys 21 to 23, 58 and 60 up are silent; the hardest
   stroke of the kick, the snare, the mid tom, the closed hat and a crash is
@@ -732,5 +732,6 @@ targets, see `docs/specs/fitting.md`.
   both in-process and over the bridge; `engine.tests` and `sandbox.tests`
   verify live `note_names` in `fx.describe` and `plugin.describe` before
   and after `fx.patch.merge` / `patch.merge`.
-- The checks every stock plugin has: catalog, smoke, reset, reset-stepped,
-  blocks, state, semantic, unload, validator.
+- Shared stock checks (`plugins/stock/Tests.cmake`) covering stereo smoke,
+  embedding, reset, reset-stepped, blocks, state, semantic conformance, Linux
+  exports and unload, and validator.

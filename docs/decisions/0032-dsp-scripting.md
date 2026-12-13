@@ -3,6 +3,10 @@
 **Status:** Accepted, 2026-10-13 (proposed 2026-10-12). Language reference: `skill/guides/dsp-language.md` (the
 canonical spec, shared by the skill and the MCP tools). Builds on ADR-0010,
 ADR-0011 and the plugin template's `framework/AGENTS.md`.
+(2026-12-13: [ADR-0109](0109-shared-stock-plugin-build.md) supersedes per-plugin
+ExternalProject builds for the 24 stock scripts with one shared static build in
+`plugins/stock/`; `Script Player` and standalone `dsp.export` source exports
+remain isolated template builds.)
 
 ## Context
 

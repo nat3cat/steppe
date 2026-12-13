@@ -15,7 +15,10 @@ WASAPI/ASIO/WinMM, Win32).
 - Full local Linux CI (`tools/ci/run-all.sh`: license, format, `dev`, `release`,
   `gcc`, `asan`, `tsan`, `rtsan`) and on-demand native CI (`build.yml`: Linux,
   macOS arm64, Windows clang-cl, including stock CLAP validation and editor
-  embedding probes) pass on `main`.
+  embedding probes) pass on `main`. In local CI, `release` runs with
+  `SUPPLE_TESTS_FULL=1` (all standalone `plugin.export.source` builds, extended
+  clip-rate combinations, and full seeded engine sets); everyday presets and
+  native CI run the representative subsets.
 - `feat/drumlin-acoustic-kit` replaces Drumlin's drum machine with an acoustic
   stave kit under the same identifiers (ADR-0108, `docs/specs/drumlin.md`),
   including a procedural Weyl-sheet (overlap-add IFFT) and turbulent spectral
@@ -89,8 +92,10 @@ WASAPI/ASIO/WinMM, Win32).
   and VST3 hosting, supervised scanner, out-of-process shared/dedicated bridge
   (Linux memfd/futex, macOS Mach/shm, Windows mapping/events), native editor
   embedding (X11/Win32; floating NSWindow on macOS bridge).
-- **Stock plugins & DSP scripting** (ADR-0011/0032/0047): 24 stock CLAP plugins
-  with physical-unit semantic parameters and JSON patches; built-in C++20-subset
+- **Stock plugins & DSP scripting** (ADR-0011/0032/0047/0109): 24 stock CLAP
+  plugins built together in one shared static build (`plugins/stock/`), verified
+  through the Python response harness (`plugins/stock/response/`), with
+  physical-unit semantic parameters and JSON patches; built-in C++20-subset
   DSP JIT with crossfaded hot reload, `dsp_test`, `dsp_preview` (EGL/Metal/WGL),
   and `dsp_export` (CLAP binary or C++ source for CLAP/VST3/AU).
 - **GUI & local crash diagnostics** (`docs/specs/gui.md`, `docs/specs/diagnostics.md`,

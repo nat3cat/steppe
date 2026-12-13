@@ -430,20 +430,21 @@ Files are members of the plugin struct only, one per member (no arrays),
 and never assigned: read them, or keep what you need in members of your
 own.
 
-**Factory files.** A plugin built from a script (a stock plugin, or a
-source export) may carry audio inside its binary, listed in its
-`product.cmake` as `PRODUCT_ASSETS`. A file property names one as
-`"factory:<name>"` (`"factory:pad.flac"`) instead of a path, and it plays in
-any host on any system. `audioFile("Sample").withDefault("factory:pad.flac")`
-starts every new instance with it, and a factory patch picks one with
-`.file(sample, "factory:keys.flac")`; a patch or an agent may set one as it
-sets a path, and the schema lists those the plugin has. A source export
-does not add `PRODUCT_ASSETS` itself: list the files there. The script
-player carries none: there a factory default is reported missing and
-nothing loads (`loaded()` is false), a patch's `factory:` path is refused,
-and the plugin built from the script plays them. Once
-shipped, a factory file's name and sound are permanent, like a parameter's
-key: sessions keep the name and play whatever it holds.
+**Factory files.** A native plugin built from a script can embed audio assets
+inside its binary. Stock plugins embed any `samples/*.flac` files in their
+plugin folder automatically through `plugins/stock/CMakeLists.txt`. Standalone
+source exports from `dsp.export` list their factory files in
+`product/product.cmake` under `PRODUCT_ASSETS` (the exporter leaves that list
+empty for you to populate). A file property references an embedded asset as
+`"factory:<name>"` (such as `"factory:pad.flac"`), allowing it to play in any
+host on any system. `audioFile("Sample").withDefault("factory:pad.flac")` starts
+every new instance with that asset, and a factory patch selects one with
+`.file(sample, "factory:keys.flac")`. Patches and agents can set any asset
+listed in the plugin's schema. In `Script Player`, factory defaults report as
+missing with `loaded()` false and `factory:` paths are refused, while the built
+native plugin loads and plays them. Once shipped, a factory file's name and
+audio content are permanent like a parameter key because saved sessions store
+that name.
 
 ## The editor
 

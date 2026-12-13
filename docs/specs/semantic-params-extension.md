@@ -288,7 +288,10 @@ patch as a chunk.
 
 - **Factory files** (2026-10-29). A file property may also hold
   `"factory:<name>"`, one of the plugin's own audio files inside its binary
-  (the template's `PRODUCT_ASSETS`, framework 1.32.0). The schema's
+  (embedded automatically from `plugins/<name>/samples/*.flac` via
+  `stock_assets` and `Bin2c.cmake` for stock plugins in
+  `plugins/stock/CMakeLists.txt`, or listed in `PRODUCT_ASSETS` for standalone
+  template/source-export builds, framework 1.32.0). The schema's
   description of the property lists those the plugin has; a `set_patch`
   path of that form must be one of them, read by the plugin's decoder, and
   fails with `properties.file` otherwise. It needs no file system and is

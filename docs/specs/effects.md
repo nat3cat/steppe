@@ -5,36 +5,38 @@ where a decision here changes that spec, it is written there too. This file
 adds what maintainers need beyond it: the shared layout, real-time rules,
 tests, GUI and skill deliverables, and per-plugin implementation notes.
 
-Code identity uses the functional ids; each display name is defined once,
-in the plugin's `cmake/Identity.cmake` (for a scripted stock plugin,
-ADR-0047, in its script's `Info` and its `product.cmake`).
+Each stock plugin declares its display name, CLAP id, version and features in
+its script's `Info` struct (ADR-0047, ADR-0109), and `stock_plugin(...)` in
+`plugins/stock/CMakeLists.txt` verifies `name`, `id` and `version` at build
+time. The suite derives each four-character state tag deterministically from
+`Info.id`, matching `Script Player`.
 
-| id (dir, code, CLAP id suffix) | display name | CLAP id | State magic | AU subtype | Features |
-|---|---|---|---|---|---|
-| `yarrow` (`plugins/yarrow`) | Yarrow | `com.suppleaudio.yarrow` | `LzjE` (the player's for the id) | `Yarw` | audio-effect, equalizer |
-| `sundew` (`plugins/sundew`) | Sundew | `com.suppleaudio.sundew` | `pqwP` (the player's for the id) | `Sndw` | audio-effect, compressor |
-| `treeline` (`plugins/treeline`) | Treeline | `com.suppleaudio.treeline` | `tdOY` (the player's for the id) | `Trln` | audio-effect, limiter |
-| `gorse` (`plugins/gorse`) | Gorse | `com.suppleaudio.gorse` | `dEQG` (the player's for the id) | `Gors` | audio-effect, transient-shaper |
-| `hickory` (`plugins/hickory`) | Hickory | `com.suppleaudio.hickory` | `iEKh` (the player's for the id) | `Hkry` | audio-effect, utility |
-| `sorrel` (`plugins/sorrel`) | Sorrel | `com.suppleaudio.sorrel` | `sTMn` (the player's for the id) | `Sorl` | audio-effect, gate |
-| `teasel` (`plugins/teasel`) | Teasel | `com.suppleaudio.teasel` | `BLWw` (the player's for the id) | `Tesl` | audio-effect, distortion |
-| `bracken` (`plugins/bracken`) | Bracken | `com.suppleaudio.bracken` | `PzKJ` (the player's for the id) | `Brkn` | audio-effect, delay |
-| `ghyll` (`plugins/ghyll`) | Ghyll | `com.suppleaudio.ghyll` | `DIow` (the player's for the id) | `Ghyl` | audio-effect, reverb |
-| `lichen` (`plugins/lichen`) | Lichen | `com.suppleaudio.lichen` | `cwHJ` (the player's for the id) | `Lchn` | audio-effect, analyzer |
-| `marram` (`plugins/marram`) | Marram | `com.suppleaudio.marram` | `XZXx` (the player's for the id) | `Mrrm` | instrument, synthesizer |
-| `withy` (`plugins/withy`) | Withy | `com.suppleaudio.withy` | `aSho` (the player's for the id) | `Wthy` | audio-effect, chorus |
-| `pollia` (`plugins/pollia`) | Pollia | `com.suppleaudio.pollia` | `EGJQ` (the player's for the id) | `Poll` | audio-effect, phaser |
-| `umber` (`plugins/umber`) | Umber | `com.suppleaudio.umber` | `auff` (the player's for the id) | `Umbr` | audio-effect, distortion, tape |
-| `sedge` (`plugins/sedge`) | Sedge | `com.suppleaudio.sedge` | `RkzT` (the player's for the id) | `Sedg` | audio-effect, analyzer |
-| `gain` (`plugins/gain`) | Gain | `com.suppleaudio.gain` | `sRvm` (the player's for the id) | `Gain` | audio-effect, utility |
-| `hornbeam` (`plugins/hornbeam`) | Hornbeam | `com.suppleaudio.hornbeam` | `hCbo` (the player's for the id) | `Hrnb` | audio-effect, distortion, amp-simulator |
-| `coppice` (`plugins/coppice`) | Coppice | `com.suppleaudio.coppice` | `Idrr` (the player's for the id) | `Cpce` | instrument, sampler |
-| `pollard` (`plugins/pollard`) | Pollard | `com.suppleaudio.pollard` | `ntDE` (the player's for the id) | `Plrd` | instrument, drum-machine, sampler |
-| `drumlin` (`plugins/drumlin`) | Drumlin | `com.suppleaudio.drumlin` | `WkjN` (the player's for the id) | `Drml` | instrument, drum-machine, synthesizer |
-| `alder` (`plugins/alder`) | Alder | `com.suppleaudio.alder` | `VKOu` (the player's for the id) | `Aldr` | instrument, synthesizer |
-| `rowan` (`plugins/rowan`) | Rowan | `com.suppleaudio.rowan` | `mELg` (the player's for the id) | `Rown` | instrument, synthesizer |
-| `larch` (`plugins/larch`) | Larch | `com.suppleaudio.larch` | `tusy` (the player's for the id) | `Lrch` | instrument, synthesizer |
-| `spruce` (`plugins/spruce`) | Spruce | `com.suppleaudio.spruce` | `pbno` (the player's for the id) | `Sprc` | instrument, synthesizer |
+| id (dir, code, CLAP id suffix) | display name | CLAP id | State tag | Features |
+|---|---|---|---|---|
+| `yarrow` (`plugins/yarrow`) | Yarrow | `com.suppleaudio.yarrow` | `LzjE` | audio-effect, equalizer |
+| `sundew` (`plugins/sundew`) | Sundew | `com.suppleaudio.sundew` | `pqwP` | audio-effect, compressor |
+| `treeline` (`plugins/treeline`) | Treeline | `com.suppleaudio.treeline` | `tdOY` | audio-effect, limiter |
+| `gorse` (`plugins/gorse`) | Gorse | `com.suppleaudio.gorse` | `dEQG` | audio-effect, transient-shaper |
+| `hickory` (`plugins/hickory`) | Hickory | `com.suppleaudio.hickory` | `iEKh` | audio-effect, utility |
+| `sorrel` (`plugins/sorrel`) | Sorrel | `com.suppleaudio.sorrel` | `sTMn` | audio-effect, gate |
+| `teasel` (`plugins/teasel`) | Teasel | `com.suppleaudio.teasel` | `BLWw` | audio-effect, distortion |
+| `bracken` (`plugins/bracken`) | Bracken | `com.suppleaudio.bracken` | `PzKJ` | audio-effect, delay |
+| `ghyll` (`plugins/ghyll`) | Ghyll | `com.suppleaudio.ghyll` | `DIow` | audio-effect, reverb |
+| `lichen` (`plugins/lichen`) | Lichen | `com.suppleaudio.lichen` | `cwHJ` | audio-effect, analyzer |
+| `marram` (`plugins/marram`) | Marram | `com.suppleaudio.marram` | `XZXx` | instrument, synthesizer |
+| `withy` (`plugins/withy`) | Withy | `com.suppleaudio.withy` | `aSho` | audio-effect, chorus |
+| `pollia` (`plugins/pollia`) | Pollia | `com.suppleaudio.pollia` | `EGJQ` | audio-effect, phaser |
+| `umber` (`plugins/umber`) | Umber | `com.suppleaudio.umber` | `auff` | audio-effect, distortion, tape |
+| `sedge` (`plugins/sedge`) | Sedge | `com.suppleaudio.sedge` | `RkzT` | audio-effect, analyzer |
+| `gain` (`plugins/gain`) | Gain | `com.suppleaudio.gain` | `sRvm` | audio-effect, utility |
+| `hornbeam` (`plugins/hornbeam`) | Hornbeam | `com.suppleaudio.hornbeam` | `hCbo` | audio-effect, distortion, amp-simulator |
+| `coppice` (`plugins/coppice`) | Coppice | `com.suppleaudio.coppice` | `Idrr` | instrument, sampler |
+| `pollard` (`plugins/pollard`) | Pollard | `com.suppleaudio.pollard` | `ntDE` | instrument, drum-machine, sampler |
+| `drumlin` (`plugins/drumlin`) | Drumlin | `com.suppleaudio.drumlin` | `WkjN` | instrument, drum-machine, synthesizer |
+| `alder` (`plugins/alder`) | Alder | `com.suppleaudio.alder` | `VKOu` | instrument, synthesizer |
+| `rowan` (`plugins/rowan`) | Rowan | `com.suppleaudio.rowan` | `mELg` | instrument, synthesizer |
+| `larch` (`plugins/larch`) | Larch | `com.suppleaudio.larch` | `tusy` | instrument, synthesizer |
+| `spruce` (`plugins/spruce`) | Spruce | `com.suppleaudio.spruce` | `pbno` | instrument, synthesizer |
 
 Marram, Coppice, Pollard, Drumlin, Alder, Rowan, Larch and Spruce are
 instruments; their specs, implementation notes included, are
@@ -42,147 +44,116 @@ instruments; their specs, implementation notes included, are
 `docs/specs/drumlin.md`, `docs/specs/alder.md`, `docs/specs/rowan.md`,
 `docs/specs/larch.md` and `docs/specs/spruce.md`.
 
-## 1. The shape every effect shares
+## 1. The shape every stock plugin shares
 
-(2026-10-20) No stock effect has this shape any more: each is a DSP script
-(ADR-0047; `plugins/README.md` says how to change one). This section
-records the hand-written design they replaced. Orrery, the synthesizer,
-was the last plugin built this way (through `SemanticAdapter`, after
-`FlatSemantic` went with its last user); it and `plugins/common`'s plugin
-support were removed on 2026-10-21, when Marram replaced it.
+### 1.1 Build and layout
 
-### 1.1 Layout
+All 24 stock plugins are DSP scripts compiled natively in one shared build in
+`plugins/stock/CMakeLists.txt` (ADR-0047, ADR-0109; see `plugins/README.md`). Shared
+framework, script runtime, GUI, CLAP and default-layer objects from
+`plugins/template/` and `plugins/suite/` compile once, and each plugin links
+into its own CLAP module under `build/<preset>/plugins/clap/` (plus an optional
+VST3 module when `SUPPLE_PLUGIN_VST3=ON` and `SUPPLE_PACKAGE_ONLY` is off).
 
-Each stock effect defines its display name only in
-`plugins/<id>/cmake/Identity.cmake`: `set(<PREFIX>_DISPLAY_NAME "<Name>")`.
-The engine receives `SUPPLE_<PREFIX>_DISPLAY_NAME` as a public compile
-definition; its name constant and the plugin's artifact/bundle/test paths
-use that value. `supple_add_plugin(<id> <PREFIX>)` reads the identity file
-itself; an optional third argument names artifacts for template products
-without that file. CLAP ids, state magics and functional code identities
-stay fixed when the display name changes.
-
-Like Orrery (`plugins/orrery`):
-
-- `plugins/<id>/engine/` — the SDK-free core, a monorepo library
-  `supple::<id>-engine` (namespace `supple::<id>`), built and tested by the
-  monorepo with its warnings and all sanitizers (label `rt` on its tests):
-  - `include/<id>/params.h` — the one `core-params` table (`ParamSpec`s:
-    permanent CLAP ids, keys, units, ranges, curves, tags, descriptions) and
-    the `patch::FlatPatchType` (`"supple.<id>-patch/1.0"`, no seed);
-  - `include/<id>/processor.h` + `src/` — the DSP: `prepare(sampleRate,
-    maxFrames)`, `reset()`, `setParam(index, physical)` (RT), `process(in, out,
-    frames[, key])` (RT, `SUPPLE_RT`), `latency()`, plus pure functions the
-    GUI and tests use (e.g. the EQ's magnitude response);
-  - `describe()` — the compact prose (§1.6);
-  - `tests/` — the monorepo tests of §1.7.
-- `plugins/<id>/` — a copy of the template made as `plugins/orrery` is
-  (read its `STEPPE.md`: identity renames, vendored dependency paths,
-  `supple_plugin_add_monorepo_libraries()`, format-gate and license-check
-  handling, `supple_add_plugin(<id> <PREFIX>)` in `plugins/CMakeLists.txt`).
-  The template is an effect already: keep its audio-port and process
-  structure. Its `*_clap.cpp` product sections forward
-  to `supple::clapx::ParamStore` / `ClapParams` / `FlatSemantic`
-  (`plugins/common`) and to the engine; `STEPPE.md` lists every deviation.
-  The shared template infrastructure stays byte-identical apart from names.
-- The template's DSP header (`dsp/include/<id>/Processor.h`) is replaced by
-  the engine library, as in Orrery.
-
-A change to one plugin stays in its directory. DSP primitives that two
-plugins need move to `libs/core-dsp` (the shared oversampler is an
-example), with their tests.
+Each plugin folder `plugins/<name>/` contains `script/<name>.cpp` along with
+optional `test/*.cpp` or `tests/*.cpp` (processor unit tests), `samples/*.flac`
+(automatically embedded as `factory:<name>` assets via `Bin2c.cmake`) and
+`Layer.cpp` (custom CLAP extensions, as in `plugins/drumlin/Layer.cpp`).
+Product audio measurements live in `plugins/stock/response/<name>.py`, driven
+by `plugins/stock/response/{run.py,harness.py}` (Python stdlib). At build time,
+`stock-catalog` (`plugins/stock/catalog.cpp`) generates `Catalog.cpp` from
+`plugins/suite/export/product/Catalog.cpp.in` using
+`supple::scriptc::catalogFields`, the same helper `dsp.export` uses.
 
 ### 1.2 Parameters and state
 
-- Keys are exactly `stock-effects.md`'s (flat snake case, `bandN.` for EQ
-  bands); groups follow the spec's grouping. Units are canonical (`Hz`, `dB`, `ms`, `percent`,
-  `ratio`); curves per ADR-0010 (log for frequencies and times). Every float
-  gets a `smoothingMs` (20 unless stated) and tags from the role vocabulary.
-- Read-only meters are `kReadonly` output parameters, updated from the
-  audio thread through the `ParamStore` and reported to the host with
-  `CLAP_EVENT_PARAM_VALUE` output events at most every 50 ms.
-- Patch and state: `FlatSemantic` (framed canonical JSON, transactional
-  load); the extension's `describe` returns §1.6's prose.
-- The table passes `params::validateTable` in a test; ids are dense from 0 in
-  table order and never renumbered afterwards (append only).
+- Parameter keys match `docs/specs/stock-effects.md` (flat snake case, with
+  `bandN.` for EQ bands) and group according to each spec. Units are canonical
+  (`Hz`, `dB`, `ms`, `percent`, `ratio`), curves follow ADR-0010, and every
+  parameter carries `.help(...)` and `.activeWhen` / `.activeUnless` rules so
+  agents discover it through `fx_describe` and `plugin_describe`.
+- Read-only meters use `.meter()`, updated from the audio thread and reported
+  to hosts through `CLAP_EVENT_PARAM_VALUE` output events.
+- Patches and state use `com.suppleaudio.semantic-params` with canonical JSON
+  and transactional load, and `describe()` returns the compact prose summary of
+  §1.6.
+- Parameter keys and CLAP ids are permanent once shipped.
 
 ### 1.3 Real-time rules
 
-- `process` never allocates, locks, logs or waits; everything is sized in
-  `prepare` (max block and the largest sample rate's delay lines).
-- **Block-size invariance:** for the same input and the same parameter events
-  (by sample offset), the output is bit-identical whatever the host's block
-  partition (1, 7, 64, 4096 frames). Smoothing and coefficient updates run per
-  sample (or on a fixed internal grid of 16 samples counted from `reset`, never
-  per host block).
-- Any sample rate 22 050–384 000 Hz; frequencies above 0.45·fs are clamped
-  internally (the parameter keeps its value).
-- EQ replaces non-finite input samples with zero before recursive/FIR state.
-  Hickory (the utility) makes its working values finite before any filter
-  or delay state, while at rest its output keeps the input's bits.
-- Denormals: `dsp::DenormalGuard` around processing; recursive states are
-  also flushed to zero below 1e-30 when the input has been silent.
-- Parameter changes are smoothed (no zipper noise); a switch that cannot be
-  smoothed (a filter type, a detector mode) crossfades over 10 ms.
-- Mono (1-in/1-out) works where the template supports it; stereo is the
-  default configuration.
-- Latency is reported through `clap.latency`. Latency-changing parameters
-  (lookahead, linear phase) are stepped and not automatable
-  (`stock-effects.md` §0) and follow the template's restart contract.
+- `process` allocates nothing, locks nothing, logs nothing and performs no I/O.
+  All buffers and delay lines are sized in `prepare()`.
+- **Block-size invariance.** Given the same input and sample-offset parameter
+  events, output is bit-identical across host block partitions (1, 7, 64, 513,
+  4096 frames). Smoothing and control updates run per sample or on a fixed
+  frame counter counted from `prepare()`.
+- Effects support sample rates from 22 050 to 384 000 Hz, clamping internal
+  filter frequencies at 0.45·fs while preserving parameter values.
+- Recursive and delay stages handle non-finite inputs safely (Yarrow, Bracken,
+  Ghyll, Pollia, Umber and Withy zero non-finite samples before state, and
+  Hickory sanitizes working values while keeping passthrough bits at rest).
+- Denormals are guarded around processing and silent recursive tails flush to
+  zero.
+- Continuous parameters smooth without zipper noise, and discrete mode switches
+  crossfade cleanly.
+- Effects offer stereo and mono configurations. Latency is reported through
+  `clap.latency`, and latency-changing parameters (lookahead, oversampling,
+  linear phase) use `.restarts()` so changes take effect cleanly across a host
+  restart.
 
 ### 1.4 Determinism
 
-No randomness. The same state, input and events give the same output across
-runs, processes and sample-rate-independent block partitions (§1.3).
+Randomness uses fixed seeds only. Identical state, input and events produce
+bit-identical output across runs, processes and block partitions.
 
 ### 1.5 GUI
 
-Product-owned `Editor.cpp`/`Theme.h`/`Widgets.h` usage (the template's widgets
-and window stay as shipped). Each plugin's layout is in its section below;
-all read names, units and formatted values from the table, and every edit is
-a gesture-bracketed parameter change.
-`tools/gui_preview` renders at least two scenarios per plugin to PNG for review.
-Design size ≤ 900 × 560. The look follows the product theme used by Orrery
-(`plugins/orrery/plugin/gui/Theme.h`): same palette and type, so the stock
-plugins read as one family. The scripted stock plugins that replace them
-(ADR-0047) take the scripts' warm palette instead (`stock-effects.md` §0).
+Scripted stock plugins draw their editors through `editor()`, `draw()` and
+`pointer()` on the shared framework canvas, using the warm stock palette
+(`docs/specs/stock-effects.md` §0) or a bespoke instrument panel. Every edit is
+a gesture-bracketed parameter change, and `dsp.preview` renders editors
+offscreen with scripted pointer actions.
 
-### 1.6 describe()
+### 1.6 `describe()`
 
-At most 300 characters for `changedOnly`, listing only what is not at its
-default, in signal-flow order, with units — e.g. the EQ: `high-pass 80 Hz
-24 dB/oct → bell 250 Hz −3 dB Q 1.2 (mid) → high shelf 10 kHz +2 dB; output
-−1 dB`. Full detail may list everything.
+`changedOnly` descriptions stay within 300 characters, listing modified
+settings in signal-flow order with physical units (for example, an EQ summary
+of active bands and output level). Full detail may list every active setting.
 
 ### 1.7 Tests
 
-In the engine library (monorepo, all presets):
+`plugins/stock/Tests.cmake` registers the shared suite for every stock plugin.
 
-- table validation, patch round trip (defaults and a full non-default patch),
-  merge errors with paths;
-- **null test:** default parameters pass audio through bit-exactly (EQ with
-  every band flat or off, utility, analyzer) or within the plugin's stated
-  tolerance (compressor below threshold: unchanged within 1e-6, delayed by
-  its latency);
-- **block-size invariance** (§1.3) with automation events;
-- **sample-rate sweep** 44.1/48/88.2/96/192 kHz: the documented response
-  holds at every rate (per-plugin checks below);
-- **automation stress:** every parameter jumping to random values every
-  1–64 samples for 5 s of noise: finite, bounded output (no NaN/Inf, peak
-  below +40 dBFS), no denormal stalls;
-- **state:** set random values, save, load into a fresh instance, identical
-  output;
-- the per-plugin behaviour tests below, each with a measured tolerance.
+- `plugin.<name>.stereo` and, for effects, `plugin.<name>.mono` (`host_smoke.cpp`)
+  check bus layouts, text round trips, float/double and in-place renders,
+  transparency when declared with `TRANSPARENT`, latency restart behavior when
+  declared with `LATENCY`, state save/load round trips and factory presets.
+- `plugin.<name>.processor` runs any C++ tests under `plugins/<name>/test/` or
+  `plugins/<name>/tests/`.
+- `plugin.<name>.reset` and `plugin.<name>.reset-stepped` (`clap-reset-check`)
+  verify clean `reset()` behavior across states and stepped parameters.
+- `plugin.<name>.blocks` (`clap-block-check`) verifies block-size invariance
+  under sample-accurate automation.
+- `plugin.<name>.state` (`clap-state-check`) fuzzes damaged saved states.
+- `plugin.<name>.semantic` (`semantic-conformance`) verifies the semantic
+  extension through `clap-host`.
+- `plugin.<name>.response` (`plugins/stock/response/<name>.py`, driven by
+  `run.py` and `harness.py`) runs each plugin's audio measurements through
+  `steppe-sandbox` in a private home.
+- `plugin.<name>.exports` and `plugin.<name>.unload` check ELF exports and
+  clean unload on Linux. When `SUPPLE_PLUGIN_VST3=ON` and
+  `SUPPLE_PACKAGE_ONLY` is off, `plugin.<name>.vst3-exports` and
+  `plugin.<name>.vst3-unload` run on Linux, and
+  `plugin.<name>.module-ownership` runs on Windows.
+- `plugin.<name>.embedding` runs the platform editor probe when
+  `SUPPLE_BUILD_GUI` is enabled (gated by `SUPPLE_EDITOR_PROBE_TEST=1` via
+  `plugins/EditorProbes.cmake` on Linux and Windows; direct via `stock-probe`
+  and `clap-probe-mac.sh` on macOS).
+- `plugin.<name>.validator` runs `tools/validator/run.sh` in non-sanitized
+  builds (label `slow`).
 
-In the plugin copy (as Orrery): `host_smoke`, `editor_input`, the template's host contract, and the clap-validator run
-(`plugin.<id>.validator`, label `slow`).
-
-### 1.8 Docs and self-description
-
-- Every parameter carries `.help("...")`, clear units, ranges, and `.activeWhen`
-  conditions so agents discover the plugin directly via `fx_describe` /
-  `plugin_describe` (no per-plugin guide in `skill/guides/`).
-- `plugins/<id>/STEPPE.md` (deviations from the template) and a STATUS row.
+`plugins/CMakeLists.txt` also registers `stock-marram.tests`,
+`stock-nonfinite.tests` and `plugin.pollard.engine-copy`.
 
 ## 2. EQ — Yarrow [`yarrow`] (`stock-effects.md` §1)
 
@@ -206,10 +177,9 @@ spec section holds the designs and measured accuracy. Notes for maintainers:
   running sample count (the analyser's clock), peaks, each band's live gain
   and detector level, and the auto-gain offset. Edits go through
   `change()`/`act()`, which select a band's parameter by index.
-- **Tests.** `plugin.yarrow.response` measures bells, cuts and shelves
-  through the built plugin; `plugin.yarrow.catalog` keeps `Catalog.cpp` in
-  step; the template's suite, reset, unload, semantic conformance and
-  clap-validator checks run as for every stock plugin. During development,
+- **Tests.** The shared stock suite (§1.7) runs alongside
+  `plugin.yarrow.response`, which measures bells, cuts and shelves through
+  the built plugin. During development,
   `dsp.test` with `automation` (no excess step on type, channel or enable
   switches) and `dsp.preview` with `pointer` steps covered clicks and every
   gesture.
@@ -242,9 +212,9 @@ spec section holds the laws and ballistics. Notes for maintainers:
   (512 columns of 10 ms: input and compressed peaks, gain change, bar or
   beat), the key level, the gain change, peaks, the match and loudness, the
   tempo, the bar length and whether the external key is live.
-- **Tests.** The template's suite, reset (also `--stepped`), unload,
-  semantic conformance, clap-validator and the catalog check run as for
-  every stock plugin. During development, `dsp.test` measured the static
+- **Tests.** The shared stock suite (§1.7), `plugin.sundew.processor` and
+  `plugin.sundew.response` verify the built plugin. During development,
+  `dsp.test` measured the static
   law of every character (within 0.3 dB of the set ratio at 6 and 24 dB
   over), external-key ducking (−21.4 dB for −21.6 expected), the latency
   of each lookahead, onset peaks with and without lookahead, the match
@@ -290,11 +260,10 @@ Notes for maintainers:
   reduction and its sustained part, the momentary loudness, bar or beat) and
   the engine's and meters' values. The gain-to-target button edits `gain`
   as a click on a knob would.
-- **Tests.** The template's suite, reset (also `--stepped`), unload,
-  semantic conformance, clap-validator and the catalog check run as for
-  every stock plugin; `plugin.treeline.response` drives a sine, a sweep,
+- **Tests.** The shared stock suite (§1.7) and `plugin.treeline.processor`
+  run alongside `plugin.treeline.response`, which drives a sine, a sweep,
   noise and an impulse 12 dB into a −3 dB ceiling at 44.1, 48 and 96 kHz
-  (each peaks at −3.0) and checks a sine under the ceiling passes
+  (each peaks at −3.0) and checks that a sine under the ceiling passes
   unchanged. At 88.2 and 192 kHz too the ceiling held; latency is 199,
   215, 376, 407 and 791 samples at 44.1, 48, 88.2, 96 and 192 kHz. During development, on
   synthetic club, acoustic, dense and true-peak material driven 12 dB:
@@ -349,9 +318,8 @@ changes what Flint got wrong in use. Notes for maintainers:
   attack, sustain, length or sensitivity change; 16 kHz steps for 501 ms),
   the eased points it draws, and the pointer's state. The colour of a
   point is the sign of the mean o over it.
-- **Tests.** The suite every stock plugin has (reset, also `--stepped`;
-  unload; semantic conformance; clap-validator; catalog), and
-  `plugin.gorse.response`: a sine starting from silence is a hit with no
+- **Tests.** The shared stock suite (§1.7) and `plugin.gorse.response`,
+  where a sine starting from silence is a hit with no
   tail; with attack +6 its onset peaks exactly 6 dB higher at −12 dBFS
   (44.1, 48, 96 kHz) and at −32 dBFS, its steady part passes at 0.0 dB and
   0.0 % THD; driven 24 dB into the clip, a sine, a sweep, noise and an
@@ -398,10 +366,10 @@ the rest. Notes for maintainers:
   crossover and turns bass mono on; a horizontal drag across the image
   changes the width. The warning under the image shows while the 300 ms
   correlation is below −0.3.
-- **Tests.** The suite every stock plugin has (reset, also `--stepped`,
-  which leaves alone a switch that silences the plugin by itself, here
-  `mute`; unload; semantic conformance; clap-validator; catalog), and
-  `plugin.hickory.response`: a sine passes at 0.00 dB, gain −6 and +12.5
+- **Tests.** The shared stock suite (§1.7, where `reset-stepped` leaves
+  `mute` at default because it silences the plugin by itself) and
+  `plugin.hickory.response`, verifying that a sine passes at 0.00 dB, gain
+  −6 and +12.5
   measure exactly, gain −60 (−inf), mute and `side` of identical channels
   are silent, mono with width 0 and bass mono leaves identical channels at
   0.00 dB, and the DC block takes 0.02 dB at 20 Hz. During development on
@@ -420,10 +388,10 @@ measurement worker and the `get_telemetry` extension member) with a new
 design. Notes for maintainers:
 
 - **It never writes the block.** Every measurement reads `io` into locals
-  (non-finite samples become 0 there only). `product.cmake` sets
-  `PRODUCT_TRANSPARENT` (template framework 1.27.0), so host-smoke demands
-  output equal to input, float and double, in place and not; nothing that
-  makes the plugin write its output can pass.
+  (non-finite samples become 0 there only). `plugins/stock/CMakeLists.txt`
+  declares `Lichen` with `TRANSPARENT`, so `plugin.lichen.stereo` and
+  `plugin.lichen.mono` require output identical to input for float, double,
+  in-place and out-of-place buffers.
 - **Readouts are the interface.** Every measurement an agent can use is a
   `.meter()` parameter, read in the DAW with `fx.meters` (live, or as the
   last `render.mix` ended), in the sandbox with `param.get` or `dsp.test`'s
@@ -805,9 +773,10 @@ plugin with no predecessor. Notes for maintainers:
   40 ms window is shorter than a period of B0, and a slice that short is
   quiet or loud by its phase (B0 took 1.4 s to show). Add machinery only
   for a failure seen on real or test strings.
-- **It writes the block only to mute.** `PRODUCT_TRANSPARENT` makes
-  host-smoke demand output equal to input with Mute off; the mute ramp
-  touches `io` only while it is below 1.
+- **It writes the block only to mute.** Declaring `Sedge` with
+  `TRANSPARENT` in `plugins/stock/CMakeLists.txt` makes `plugin.sedge.stereo`
+  and `plugin.sedge.mono` require output equal to input with Mute off, and
+  the mute ramp touches `io` only while below 1.
 - **The work is spread.** A reading runs as steps (copy, one coarse lag,
   pick, copy, filter, the fine lags), each frame doing up to a share sized
   so a reading finishes in about half a hop, and none more than about
@@ -838,8 +807,8 @@ plugin with no predecessor, the simplest of them. Notes for maintainers:
   is recomputed only while the glide moves.
 - **It writes the block only while the gain is not 1**, so 0 dB is a
   passthrough bit for bit (the REAPER check's default matches bypass).
-  It is not a `PRODUCT_TRANSPARENT` product: host-smoke moves its one
-  parameter off 0 dB.
+  `stock_plugin(Gain "Gain")` runs standard smoke checks that move `Gain`
+  off 0 dB.
 - **Tests.** The suite every stock plugin has, and `plugin.gain.response`:
   a sine's gain reads exactly 0, +6, +6.02, −12.5, +32 and −32 dB (to the
   hundredth `dsp.test` reports), and a

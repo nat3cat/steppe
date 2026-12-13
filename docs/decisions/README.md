@@ -127,3 +127,4 @@ current state.
 | [0106](0106-selectable-console-summing.md) | Selectable console summing: any Airwindows encode with any decode, level-matched | Accepted |
 | [0107](0107-unified-executor-lifecycle.md) | One executor lifecycle, typed executors, Engine state by thread | Accepted |
 | [0108](0108-drumlin-acoustic-kit-replacement.md) | Drumlin becomes an acoustic drum kit, replaced in place | Accepted |
+| [0109](0109-shared-stock-plugin-build.md) | Shared static build for stock plugins | Accepted |

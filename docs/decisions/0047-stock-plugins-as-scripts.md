@@ -4,6 +4,12 @@
 
 Amends ADR-0011 for the plugins in `plugins/stock/`. Builds on ADR-0032.
 Contracts: `docs/specs/stock-effects.md`, `skill/guides/dsp-language.md`.
+(2026-12-13: §2 and §3 superseded by
+[ADR-0109](0109-shared-stock-plugin-build.md): stock plugins now build together
+in `plugins/stock/CMakeLists.txt` with build-time `Catalog.cpp` generation,
+`plugins/stock/Tests.cmake`, and Python response checks in
+`plugins/stock/response/`, replacing per-plugin ExternalProjects, committed
+`Catalog.cpp` files, and `response.cmake`.)
 
 ## Context
 

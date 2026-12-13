@@ -5,8 +5,8 @@ calibration, ten factory patches and the plugin's scaffolding; the drawn
 editor (§5), the bass itself, whose strings play.
 **Plugin:** `plugins/rowan`, CLAP id `com.suppleaudio.rowan`, instrument,
 16 voices. A DSP script compiled natively (ADR-0047),
-`plugins/rowan/script/rowan.cpp`. State tag `mELg` (the player's for the
-id), AU subtype `Rown`, features `synthesizer`.
+`plugins/rowan/script/rowan.cpp`. State tag `mELg` (derived from `Info.id`),
+features `synthesizer`.
 
 Rowan is a vintage dual-pickup neck-through electric bass (four strings
 E1–G2, a 33.25-inch scale, a single-coil pickup 209 mm and one 52 mm from
@@ -284,16 +284,17 @@ the four shared values only.
 
 ## 6. Tests
 
-`supple_add_stock_script(rowan …)` adds the stock tests (reset,
-reset-stepped, blocks, state, semantic, catalog, unload, validator). The
-editor is drawn by the embedding probes (`plugin.rowan.embedding`, run where
-`SUPPLE_EDITOR_PROBE_TEST=1`, as in native CI) and by `dsp.preview`, which
-also drives `pointer()` (knob drags, the switches, played strings)
-headlessly.
-`PRODUCT_SMOKE_LATENCY_PARAM` is `Oversampling`, so `host-smoke` checks the
-latency protocol (the old latency held until the host restarts, one
-restart request, the new latency after it).
-`plugins/rowan/response.cmake` checks, through the built plugin: A4 in tune
+`stock_plugin(Rowan "Drive" INSTRUMENT LATENCY "Oversampling")` in
+`plugins/stock/CMakeLists.txt` registers the stock checks (`stereo` smoke,
+`embedding`, `reset`, `reset-stepped`, `blocks`, `state`, `semantic`,
+`response`, Linux `exports` and `unload`, and `validator`). Passing
+`LATENCY "Oversampling"` exercises the latency protocol in `plugin.rowan.stereo`
+(holding the old latency until restart, issuing one restart request, and
+reporting the new latency after restart). The editor is rendered by
+`plugin.rowan.embedding` when `SUPPLE_EDITOR_PROBE_TEST=1` (as in native CI)
+and by `dsp.preview`, which also drives `pointer()` headlessly across knob
+drags, switches and played strings.
+`plugins/stock/response/rowan.py` (`plugin.rowan.response`) checks, through the built plugin: A4 in tune
 (within the pluck's measured tension glide) at every pickup, tone, pluck,
 growl, stereo and amp setting; every register E1–G4 within 8 dB of D2; the
 hard–soft span (≥ 6 dB); the palm mute at least 10 dB down on a held note;

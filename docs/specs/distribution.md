@@ -3,7 +3,7 @@
 ADR-0048 and ADR-0049 define the layouts and rationale. Product identity comes exclusively
 from `cmake/Product.cmake`. `cmake --install` exposes components `Runtime`
 (five programs, SDL3, resources, licenses, desktop integration sources) and
-`Plugins` (the stock CLAPs, fifteen today, plus license/notices; no Script Player).
+`Plugins` (the 24 stock CLAPs plus license/notices; no Script Player).
 `package-runtime` builds exactly the needed distribution targets.
 
 The executable-relative stock-plugin and skill lookup is public host API.
@@ -68,6 +68,10 @@ and preflight all new destinations against previous ownership before uninstallin
 so a collision leaves the old version intact. Optional macOS CLAP installation documents
 recursive quarantine removal after copying trusted plugins.
 
-`SUPPLE_PACKAGE_ONLY=ON` (with tests off) builds the template's existing CLAP
-and notice targets without unshipped wrappers. Normal native builds retain
-all plugin formats and tests; no shared template file changes are required.
+`SUPPLE_PACKAGE_ONLY=ON` (requires `SUPPLE_BUILD_TESTS=OFF`) disables optional
+VST3 outputs in the shared stock build (`plugins/stock/CMakeLists.txt`, which
+builds CLAP and notices only) and selects `Script Player`'s existing CLAP and
+notice targets (`product-plugin_clap`, `product-notices`) in
+`plugins/CMakeLists.txt` without unshipped wrappers (such as VST3 or AUv2).
+Normal native builds retain tests and any opt-in plugin formats
+(`SUPPLE_PLUGIN_VST3=ON`); no shared template file changes are required.

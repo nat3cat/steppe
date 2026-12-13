@@ -141,8 +141,13 @@ source-export test, `gcc`/`tsan`/`rtsan` exclude slow tests (`tsan` also
 excludes `tsan-skip`), and `gcc` also skips the heavy engine entries (the
 seeded launch sequences, the clip playrate entries with a 1200 s timeout,
 `test_realtime_playrate`, `test_module_library` and `engine-plan-soak.tests`),
-which `dev`, `release` and the sanitizers run. `run-all.sh` runs the full
-seeded sets (`SUPPLE_TESTS_FULL=1`) in `release` only. The GUI's tests, and under `tsan` every test,
+which `dev`, `release` and the sanitizers run. `run-all.sh` sets
+`SUPPLE_TESTS_FULL=1` in `release` only, which runs the full test sets: every
+standalone project build in `plugin.export.source` (all example scripts plus
+`library-tilt`, instead of the four default interfaces), the extended clip
+playrate variant/block/executor combinations, and the full seeded engine sets
+(launch sequences and modulation sweeps; `SUPPLE_TESTS_FULL=sanitizer` overrides
+the reduced set under `asan`/`tsan`). The GUI's tests, and under `tsan` every test,
 draw with Mesa's software renderer, so they do not depend on the machine's
 GPU driver.
 `asan` also runs LeakSanitizer: a test fails when a process it starts exits

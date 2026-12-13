@@ -67,7 +67,7 @@ such as opening dialogs are not all engine commands.
 | sandbox | `host/sandbox`, `host/analysis-commands` | headless plugin sandbox (library, CLI, MCP); analysis commands shared with the engine | `docs/specs/sandbox.md` |
 | engine | `host/engine` | session model (`host/engine/model/`), commands, render plans, real-time engine, clip launcher, modulation, warp/playrate, JACK and native PortAudio backends, renders | `docs/specs/session-model.md`, `docs/specs/engine.md` |
 | racks | `modules/` | modular rack runtime and stock DSP/MIDI/utility modules (MIT) | ADR-0062, `docs/specs/rack.md` |
-| plugins | `plugins/*` | stock plugins (template-derived, or DSP scripts in `plugins/<name>`) + shared extension code and the script suite | ADR-0011, ADR-0047, ADR-0032 |
+| plugins | `plugins/*` | 24 stock plugins (`plugins/<name>` built together in `plugins/stock`), `Script Player`, shared extension code, the script suite and `plugins/template` | ADR-0011, ADR-0032, ADR-0047, ADR-0109 |
 | app | `daw/gui` | the GUI application | ADR-0005, `docs/specs/gui.md` |
 | agents | `skill/` | bundled LLM skill: generated reference + guides | — |
 
@@ -291,24 +291,13 @@ own floating NSWindows because NSView pointers are process-local. Native bridge
 main loops service UI input alongside IPC/timers; SDL pumps local editors. The
 separate native DAW GUI port supplies its shell and shared service watcher.
 
-### Stock plugins (ADR-0011)
+### Stock plugins (ADR-0011, ADR-0047, ADR-0109)
 
-Instances of Supple Audio's plugin template, renamed per its identity
-checklist and built as external projects (`plugins/AGENTS.md`). Each: SDK-free DSP core; a core-params parameter table (physical
-units, curves, tags); a core-patch JSON patch format that is the primary
-interface; the semantic-params extension for hosts that understand it,
-standard CLAP params/state for those that don't; seeded randomness;
-real-time and denormal safe; a GUI that reflects the patch structure; a
-compact prose `describe()` of the current patch.
+All 24 stock plugins are DSP scripts in `plugins/<name>/script/<name>.cpp`, compiled natively in one shared build (`plugins/stock/CMakeLists.txt`) from `plugins/template/` and `plugins/suite/`. Shared runtime, GUI, CLAP and default-layer objects compile once, and each plugin links its own CLAP module (and optional VST3 when `SUPPLE_PLUGIN_VST3=ON` and `SUPPLE_PACKAGE_ONLY` is off). At build time, `stock-catalog` (`plugins/stock/catalog.cpp`) generates each plugin's `Catalog.cpp` adapter using `supple::scriptc::catalogFields`, the same helper `dsp.export` uses. Any `plugins/<name>/samples/*.flac` files embed automatically as `factory:<name>` assets, and a plugin may supply a custom `Layer.cpp` (such as `plugins/drumlin/Layer.cpp` for `CLAP_EXT_NOTE_NAME`). `Script Player` (`plugins/suite/player`) and customer `dsp.export` source projects continue to build in isolation from `plugins/template/`.
 
-Newer stock plugins are DSP scripts (ADR-0047): one script each in
-`plugins/<name>/`, compiled as C++ into a plugin of its own from the
-same template and the script suite, with the same patch, semantic and
-editor contracts.
+Each stock plugin exposes a core-params parameter table (physical units, curves and tags), a core-patch JSON patch format, the `com.suppleaudio.semantic-params` extension alongside standard CLAP parameters and state, seeded randomness, real-time and denormal safety, a patch-driven GUI and a compact prose `describe()` summary.
 
-Value domains (ADR-0010): physical units on the bus and in patches;
-normalized curve positions as the CLAP value for generic hosts; DSP values
-inside. core-params owns every conversion.
+Value domains follow ADR-0010, with physical units on the bus and in patches, normalized curve positions as CLAP values for generic hosts, and DSP values inside. `core-params` owns every conversion.
 
 ## 7. Perception (core-analysis)
 

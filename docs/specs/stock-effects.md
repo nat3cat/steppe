@@ -1936,8 +1936,8 @@ same gain on every channel; no latency, no tail.
 - At 0 dB the input passes as it came, bit for bit: the block is written
   only while the gain is not exactly 1. Non-finite samples are multiplied
   like any other (Gain keeps no state for them to reach).
-- Not a transparent product for host-smoke (`PRODUCT_TRANSPARENT`): its
-  smoke parameter is `gain` itself, which host-smoke moves off 0 dB.
+- `stock_plugin(Gain "Gain")` in `plugins/stock/CMakeLists.txt` exercises
+  standard smoke checks by moving `Gain` off 0 dB.
 
 Editor (180 × 186): the knob, lit from 0 dB at the top to the value, with
 a notch over 0 dB, and its value under it in Plex Mono, the "dB" smaller

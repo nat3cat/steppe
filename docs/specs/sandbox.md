@@ -713,19 +713,26 @@ render again → compare → optimize. Its transcript is committed as
 invalid patch and an invalid notation string and asserts the errors carry
 paths, locations and hints.
 
-The slow `plugin.export.source` test builds fresh source exports for every
-script in `plugins/suite/examples` on Linux, macOS and Windows, plus the library tilt regression with
-its non-default patch. Each export passes the semantic conformance tool,
-then renders the same explicit signal list as the player. Each export
-also passes its own template test suite (the sampler without host-smoke,
-whose instrument render rejects a sampler silent with no sample loaded).
-The test checks signal names/counts, WAV frame counts and byte equality.
-Sampler/reverb receive generated audio files with audible patches; the
-compressor receives a timed key, and instruments receive custom notes.
-Factory patches must match: the player, binary export and built source project
-list the same names in the same order on every platform, and each applies the same
-full patch; tilt's must be Flat, Warm, Air, with Warm at tilt -3 dB,
-pivot 800 Hz, output 0 dB.
+The slow `plugin.export.source` test (`plugins/suite/tests/source_export.py`)
+runs on Linux, macOS and Windows for every script in `plugins/suite/examples`
+and the library `tilt` script (`plugins/suite/player/test/library/tilt/tilt.cpp`).
+For every case, it exports both source (`format: "source"`) and binary CLAP
+(`format: "clap"`, verified with `codesign --verify --strict` on macOS) and
+compares the binary export against `Script Player`. By default, it also builds
+and tests standalone native projects for four distinct cases (`sampler`,
+`compressor`, `reverb` and `library-tilt`), updating each project's suite via
+`update_suite.cmake`, building offline from `third_party/`, and running its
+CTest suite (omitting `host-smoke` for `sampler` and omitting on-screen editor
+probes unless `SUPPLE_EDITOR_PROBE_TEST=1`). Setting `SUPPLE_TESTS_FULL=1`
+builds and verifies standalone native projects for all scripts.
+
+Every checked export passes `semantic-conformance`, matches `Script Player`'s
+factory patch names, order and full patch values (with `tilt` matching `Flat`,
+`Warm` and `Air`, and `Warm` at `tilt` -3 dB, `pivot` 800 Hz and `output` 0 dB),
+and produces byte-identical canonical 48 kHz stereo float32 WAV renders across
+the explicit signal set. `sampler` and `reverb` receive generated audio files
+with audible patches, `compressor` receives a timed sidechain key that ducks the
+main sine by at least 3 dB, and instruments receive custom notes.
 
 ## Implementation notes — `host/clap-host` (2026-09-26)
 

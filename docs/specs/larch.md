@@ -5,8 +5,8 @@ its calibration, ten factory patches and the plugin's scaffolding (phase
 2A); the drawn editor (§5), a saloon upright whose 88 keys play (phase 2B).
 **Plugin:** `plugins/larch`, CLAP id `com.suppleaudio.larch`, instrument,
 32 voices. A DSP script compiled natively (ADR-0047),
-`plugins/larch/script/larch.cpp`. State tag `tusy` (the player's for the
-id), AU subtype `Lrch`, features `synthesizer`. No latency at any setting.
+`plugins/larch/script/larch.cpp`. State tag `tusy` (derived from `Info.id`),
+features `synthesizer`. No latency at any setting.
 
 Larch is an old honky-tonk saloon upright (88 keys, A0 to C8) synthesized
 from physics, with no samples. Each note is a bank of decaying partials at
@@ -255,7 +255,7 @@ reflection adds a peak; dry, it is one period).
 
 ## 7. Tests
 
-- `plugin.larch.response` (`plugins/larch/response.cmake`): no dsp.test
+- `plugin.larch.response` (`plugins/stock/response/larch.py`): no dsp.test
   problems with the default signals; A4 heard within 437–445 Hz at Age 0
   and at least 2 Hz higher at Age 100; the spectral flux of a held A3 rises
   with Honky-Tonk 0/100/200 % and is steady at 0 %; a harder Hammer and
@@ -265,5 +265,6 @@ reflection adds a peak; dry, it is one period).
   (undamped) three times as long as F6; Width 0 % is mono (correlation ≥
   0.99), 100 % and 150 % progressively wider; Volume at its minimum is
   silent.
-- The checks every stock plugin has: catalog, smoke, reset, reset-stepped,
-  blocks, state, semantic, unload, validator.
+- Shared stock checks (`plugins/stock/Tests.cmake`) covering stereo smoke,
+  embedding, reset, reset-stepped, blocks, state, semantic conformance, Linux
+  exports and unload, and validator.

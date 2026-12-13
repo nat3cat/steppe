@@ -6,9 +6,8 @@ its closed-loop calibration, ten factory patches, the plugin's scaffolding
 phase 2B).
 **Plugin:** `plugins/spruce`, CLAP id `com.suppleaudio.spruce`, instrument,
 32 voices. A DSP script compiled natively (ADR-0047),
-`plugins/spruce/script/spruce.cpp`. State tag `pbno` (the player's for the
-id), AU subtype `Sprc`, features `synthesizer`. No latency at any setting
-(1×, no oversampling).
+`plugins/spruce/script/spruce.cpp`. State tag `pbno` (derived from `Info.id`),
+features `synthesizer`. No latency at any setting (1×, no oversampling).
 
 Spruce is a modern concert grand piano (88 keys, A0 to C8) synthesized from
 physics, with no samples and no impulse responses. Each note is a bank of
@@ -282,7 +281,7 @@ partials) is the smooth curve, 0.77 of the recorded median.
 
 ## 7. Tests
 
-- `plugin.spruce.response` (`plugins/spruce/response.cmake`): no dsp.test
+- `plugin.spruce.response` (`plugins/stock/response/spruce.py`): no dsp.test
   problems with the default signals and A4 heard within 437–445 Hz; C4's
   hardest strike is at least 20 dB louder and half again brighter than its
   softest; Lid 100 % and Hammer 100 % raise C4's centroid by a fifth over
@@ -293,5 +292,6 @@ partials) is the smooth curve, 0.77 of the recorded median.
   the studio and the studio longer than Dry, and the close room is more
   correlated than the hall; Width 0 % is mono (correlation ≥ 0.99), 100 %
   and 150 % progressively wider; Volume at its minimum is silent.
-- The checks every stock plugin has: catalog, smoke, reset, reset-stepped,
-  blocks, state, semantic, unload, validator.
+- Shared stock checks (`plugins/stock/Tests.cmake`) covering stereo smoke,
+  embedding, reset, reset-stepped, blocks, state, semantic conformance, Linux
+  exports and unload, and validator.

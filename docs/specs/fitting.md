@@ -175,25 +175,23 @@ tmpfs and can vanish; keep a copy of anything expensive to recompute):
 1. Write `plugins/<name>/script/<name>.cpp` (language reference in
    `skill/guides/dsp-language.md`), iterating in a scratch library with the
    sandbox (`plugins/README.md`, "Changing one").
-2. Scaffold the plugin from a source export:
-   - `product.cmake` with the player's real `PRODUCT_STATE_TAG` for the id,
-     AU codes and smoke parameters;
-   - `Catalog.cpp` via:
-     ```sh
-     cmake -DUPDATE=ON -DSANDBOX=build/dev/host/sandbox/steppe-sandbox \
-       -DNAME=<name> -DDIR=plugins/<name> -DWORK=<scratch> -P plugins/catalog.cmake
-     ```
-   - `supple_add_stock_script(<name> <Name> com.suppleaudio.<name>)` in
-     `plugins/CMakeLists.txt`.
-   Once `build/dev` has built the plugin, `dsp.export` of the script is
-   refused while the built `.clap` claims the id: move it aside to export.
+2. Register the plugin in `plugins/stock/CMakeLists.txt` with
+   `stock_plugin(<Name> "<Knob>" INSTRUMENT [LATENCY "<Control>"])`. The
+   shared build compiles `plugins/<name>/script/<name>.cpp`, generates its
+   `Catalog.cpp` at build time through `stock-catalog` using `catalogFields`,
+   derives the state tag from `Info.id` to match `Script Player`, embeds any
+   `plugins/<name>/samples/*.flac` files automatically, and links a custom
+   `plugins/<name>/Layer.cpp` when present (such as Drumlin's
+   `CLAP_EXT_NOTE_NAME` layer).
 3. **Close the loop:** render the built plugin at the reference's keys and
    velocities and run those renders through the *same* analyzer. Compare
    side by side per register (see `docs/specs/larch.md` §6 or
    `docs/specs/drumlin.md` §5 for the model tables: level, decay, stereo,
    transients, pitch and spectra). Iterate the model curves rather than
    patching individual notes.
-4. Add `plugins/<name>/response.cmake`: automated checks through the built
+4. Add `plugins/stock/response/<name>.py` (exporting `check(t)` using
+   `harness.py`, registered as `plugin.<name>.response` by
+   `plugins/stock/Tests.cmake`): automated checks through the built
    plugin that guard the instrument's character (tuning, register balance,
    velocity span, decay ordering, control behavior, silence at Volume's
    minimum).
@@ -211,19 +209,20 @@ tmpfs and can vanish; keep a copy of anything expensive to recompute):
 3. Render `dsp.preview` across its states (rest, hover, drag, played keys,
    each switch) and check the built `.clap` editor too, inspecting every
    image.
-4. Write `docs/specs/<name>.md`, the row in `docs/specs/effects.md`, and the
-   tables in `plugins/README.md` and `plugins/AGENTS.md` (ensure every parameter
-   has `.help()` so agents discover it directly via `fx_describe`).
+4. Write `docs/specs/<name>.md` and add the plugin to the tables in
+   `docs/specs/effects.md` and `plugins/README.md`, keeping `.help()` text on
+   every parameter so agents discover it directly via `fx_describe` and
+   `plugin_describe`.
 5. Run `dev`, the whole `gcc` tree and `rtsan` for the plugin.
 
 ## 5. Oversampling
 
 - Run at 1× with zero latency whenever the voice is linear or band-limited.
 - When a nonlinearity (a pickup, a drive) aliases audibly, add an explicit
-  `Oversampling` parameter (`Off`, `2x`; keys `off`, `x2`), **defaulting to
-  Off**, marked `.restarts()` (not automatable), and set
-  `PRODUCT_SMOKE_LATENCY_PARAM "Oversampling"` in `product.cmake` so
-  `host-smoke` exercises the latency protocol.
+  `Oversampling` parameter (`Off`, `2x`, keys `off` and `x2`), **defaulting
+  to Off**, marked `.restarts()`, and pass `LATENCY "Oversampling"` to
+  `stock_plugin(...)` in `plugins/stock/CMakeLists.txt` so the smoke check
+  exercises the latency protocol.
 - `prepare()` alone reads it and fixes the factor, voice rate, buffers and
   reported latency until the next `prepare()`. **Never choose oversampling
   from `sampleRate()`**: a session must sound and report latency the same
@@ -297,8 +296,8 @@ build/dev/plugins/common/clap-bench build/dev/plugins/clap/<Name>.clap com.suppl
 build/dev/plugins/common/clap-worstblock build/dev/plugins/clap/<Name>.clap com.suppleaudio.<name>
 cmake --build build/gcc -j4                      # whole tree: catches -Wshadow
 ctest --test-dir build/gcc -R 'plugin\.<name>\.' --output-on-failure
-cmake --build build/rtsan --target plugin-<name> semantic-conformance clap-unload-probe \
-      steppe-sandbox script-export-kit -j4
+cmake --build build/rtsan --target plugin-<name> clap-reset-check clap-block-check \
+      clap-state-check semantic-conformance clap-unload-probe steppe-sandbox -j4
 ctest --test-dir build/rtsan -R 'plugin\.<name>\.' --output-on-failure
 tools/ci/format.sh --check
 python3 tools/license-check/check.py

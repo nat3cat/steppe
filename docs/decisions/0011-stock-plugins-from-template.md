@@ -8,6 +8,11 @@ which live in `plugins/stock/` and build from `plugins/template`.)
 are gone: the shared stack exists once, in `plugins/template/`, which each
 script's product folder builds from with `plugins/suite/`. §2's
 ExternalProject builds and §4's `plugins/common/` still hold.)
+(2026-12-13: §2 superseded for stock plugins by
+[ADR-0109](0109-shared-stock-plugin-build.md): all 24 stock plugins now build
+together in one shared static build in `plugins/stock/` rather than 24
+ExternalProjects. `Script Player` and standalone `dsp.export` source projects
+retain the isolated ExternalProject/template build.)
 
 ## Context
 
