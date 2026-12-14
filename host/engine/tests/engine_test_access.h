@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include <supple/base/rt.h>
@@ -209,6 +210,14 @@ struct EngineTestAccess {
                e.playedStream(e.shared_.rendered.epochDone_.load());
     }
     static std::int64_t aheadFrames(const Engine& e) { return e.start_.aheadFrames_; }
+    // The render-ahead the rings hold (start()), and the device's timing as
+    // the main thread takes it (Engine::takeDevice), in a test's own status.
+    static std::int64_t roomFrames(const Engine& e) { return e.start_.roomFrames_; }
+    static void takeDevice(Engine& e, const BackendStatus& device) { e.takeDevice(device); }
+    // The latencies the callback hands sync and LTC: {output, input}.
+    static std::pair<std::int64_t, std::int64_t> syncLatencies(const Engine& e) {
+        return {e.shared_.sync.syncOutputLatency_.load(), e.shared_.sync.syncInputLatency_.load()};
+    }
     // What the callback has played of the current epoch (manual backends:
     // between cycles, on the test's thread).
     static std::int64_t played(const Engine& e) {
@@ -282,6 +291,7 @@ struct EngineTestAccess {
         rx.playing_ = true;
         rx.stream_ = stream;
         e.start_.aheadFrames_ = ahead;
+        e.shared_.rendered.primeAhead_.store(ahead);  // what the renderer reads
         e.start_.ring_ = std::make_unique<detail::ChunkRing>(4, 64);
     }
     static detail::ChunkRing& ring(Engine& e) { return *e.start_.ring_; }

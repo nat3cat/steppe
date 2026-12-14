@@ -138,8 +138,10 @@ std::chrono::steady_clock::duration Engine::rendererSafetyTimeout() const {
     if (rx.playing_ && rx.plan_ && !shared_.rendered.hold_.load(std::memory_order_acquire) &&
         (!rx.plan_->split || rx.plan_->feedsCallback()))
         return std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-            std::chrono::duration<double>(0.5 * static_cast<double>(start_.aheadFrames_) /
-                                          start_.config_.sampleRate));
+            std::chrono::duration<double>(
+                0.5 *
+                static_cast<double>(shared_.rendered.primeAhead_.load(std::memory_order_relaxed)) /
+                start_.config_.sampleRate));
     return std::chrono::seconds(1);
 }
 
@@ -149,8 +151,8 @@ std::int64_t Engine::rendererSpaceTarget(std::uint64_t epoch) const {
         rx.stream_ >= shared_.rendered.holdFrom_.load(std::memory_order_acquire) ||
         (rx.plan_->split && !rx.plan_->feedsCallback()))
         return INT64_MAX;
-    // The horizon allows another whole render block once ahead < aheadFrames_.
-    auto target = rx.stream_ - start_.aheadFrames_ + 1;
+    // The horizon allows another whole render block once ahead < primeAhead_.
+    auto target = rx.stream_ - shared_.rendered.primeAhead_.load(std::memory_order_acquire) + 1;
     const auto requireSlot = [&](const detail::ChunkRing& ring) {
         const auto w = ring.write.load(std::memory_order_relaxed);
         const auto r = ring.read.load(std::memory_order_acquire);
@@ -174,7 +176,7 @@ bool Engine::rendererHasRoom(std::uint64_t epoch) const {
     const auto played = playedStream(epoch);
     if (!rx.playing_ || !rx.plan_ || shared_.rendered.hold_.load(std::memory_order_acquire) ||
         rx.stream_ >= shared_.rendered.holdFrom_.load(std::memory_order_acquire) ||
-        rx.stream_ - played >= start_.aheadFrames_)
+        rx.stream_ - played >= shared_.rendered.primeAhead_.load(std::memory_order_acquire))
         return false;
     for (const auto& ring : rx.plan_->recordRings)  // recorded masters (ADR-0057)
         if (!ring->slot()) return false;
@@ -200,6 +202,9 @@ void Engine::rendererLoop(std::uint64_t seen) {
         // this pass changes the word, so FUTEX_WAIT cannot miss its wake.
         const auto event = shared_.rendered.rendererEvent_.load(std::memory_order_acquire);
         if (shared_.shutdown.rendererQuit_.load(std::memory_order_acquire)) break;
+        // The horizon for this pass, read after the event: a raise since
+        // moves the event, so the waits below do not sleep through it.
+        const std::int64_t ahead = shared_.rendered.primeAhead_.load(std::memory_order_acquire);
         shared_.rendered.rendererWakeAt_.store(INT64_MAX);
         // Held only while its leave is pending and it waits below: a wake
         // (awaitRendered's) leaves it held until it renders or relocates,
@@ -215,7 +220,7 @@ void Engine::rendererLoop(std::uint64_t seen) {
             // like rendering would (stream and timeline together, through the
             // loop), before the adoption below: the callback may have run far
             // since the last pass.
-            std::int64_t target = (playedStream(seen) + start_.aheadFrames_ + 63) / 64 * 64;
+            std::int64_t target = (playedStream(seen) + ahead + 63) / 64 * 64;
             detail::Plan* pending = nullptr;
             if (shared_.handoff.ratePlanRequests_.peek(pending) && pending->handEpoch == seen &&
                 pending->rateSeekSequence == 0 && pending->handAt >= rx.stream_)
@@ -342,14 +347,13 @@ void Engine::rendererLoop(std::uint64_t seen) {
                                          plan->rateSeekSequence == 0 && plan->handAt > rx.stream_;
             auto target = rendererSpaceTarget(seen);
             if (pendingBoundary)
-                target =
-                    std::min(target, std::max<std::int64_t>(0, plan->handAt - start_.aheadFrames_));
+                target = std::min(target, std::max<std::int64_t>(0, plan->handAt - ahead));
             shared_.rendered.rendererWakeAt_.store(target);
             // Seq-cst arm/stream handshake: either this observes consumption
             // before arming, or the callback observes the arm after publishing
             // consumption (and ring slots). No callback wakes below threshold.
             if (rendererHasRoom(seen) ||
-                (pendingBoundary && playedStream(seen) + start_.aheadFrames_ >= plan->handAt))
+                (pendingBoundary && playedStream(seen) + ahead >= plan->handAt))
                 continue;
             const auto idleDue = stoppedRenderDeadline(idleNext, idleLast, requested());
             rt::waitUntil(shared_.rendered.rendererEvent_, event,

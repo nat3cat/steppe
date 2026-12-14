@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
+#include <optional>
 #include <set>
 #include <string_view>
 #include <tuple>
@@ -482,7 +483,13 @@ void EngineApp::tick() {
         clearScripts_ = false;
     }
     if (engine_) {
-        engine_->service();
+        // One device status a tick: the engine's period and latencies, then
+        // the restart check below (unless a controller replaced the engine).
+        const Engine* const serviced = engine_.get();
+        const Backend* const polled = backend_;
+        const std::optional<BackendStatus> device =
+            backend_ ? std::optional<BackendStatus>(backend_->status()) : std::nullopt;
+        engine_->service(device ? &*device : nullptr);
         noteUnplayedEdit();
         watchFaults();  // a callback thread seen for the first time
         // ADR-0086: the idle-latency request is held while a bridged plug-in
@@ -503,7 +510,9 @@ void EngineApp::tick() {
         // Failures reach subscribers without a client asking.
         checkFailures();
         if (backend_ && engine_) {
-            const BackendStatus b = backend_->status();
+            const BackendStatus b = device && engine_.get() == serviced && backend_ == polled
+                                        ? *device
+                                        : backend_->status();
             if (b.restartNeeded)
                 beginRestart(b.restartReason.empty() ? std::string("the device changed")
                                                      : std::string(b.restartReason),

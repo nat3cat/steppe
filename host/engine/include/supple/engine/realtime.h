@@ -665,7 +665,9 @@ struct EngineOptions {
     // pool (ADR-0012). Off: every node runs in the audio callback.
     bool anticipative = true;
     std::uint32_t renderBlock = 1024;  // frames per anticipative block (64 .. 8192)
-    double renderAheadMs = 200.0;      // how far ahead of the playhead
+    // How far ahead of the playhead; the engine renders at least two render
+    // blocks, and the device's period and a block, ahead whatever this asks.
+    double renderAheadMs = 200.0;
     int workers = -1;                  // helpers per pool; -1: every allowed CPU but three
     BenchProbe* benchProbe = nullptr;  // benchmark only; preallocated, outlives stop()
     // The floor of each callback cycle's bridge deadline (ADR-0081): bridged
@@ -970,8 +972,10 @@ class Engine {
     const Scheduling& scheduling() const { return control().scheduling_; }
 
     // Main thread, regularly: frees retired plans; once the newest plan is
-    // live, destroys instances whose fx left the session.
-    void service();
+    // live, destroys instances whose fx left the session. It also takes the
+    // device's period and latencies (takeDevice): `device` is the backend's
+    // status the caller has just read (EngineApp's tick), or null to read it.
+    void service(const BackendStatus* device = nullptr);
     // Main thread: FIFO per executor; no ordering is implied between executor
     // queues and idle flushes. Metadata identifies the plan and transport epoch.
     PluginOutputs takePluginOutputs();
@@ -1269,10 +1273,31 @@ class Engine {
     static constexpr std::int64_t kNothingPlayed = INT64_MIN;
     // Pre-roll (ADR-0012): whether the callback may start hearing `epoch`, a
     // cycle of `frames` at its start. The renderer must have rendered a whole
-    // render block of it and the whole cycle (the cycle at most the
-    // render-ahead span): a first chunk cut short (a launch's switch frame on
-    // a compensated track, a loop wrap) is not enough.
+    // render block of it, the whole cycle and the device's period (at most
+    // the render-ahead span; prerollFrames): a first chunk cut short (a
+    // launch's switch frame on a compensated track, a loop wrap) is not
+    // enough, nor one block of a period a backend runs back to back (JACK).
     bool primeReady(std::uint64_t epoch, std::uint32_t frames) const SUPPLE_RT;
+    std::int64_t prerollFrames(std::uint32_t frames) const SUPPLE_RT;
+    // Device timing (main thread): the backend's period and latencies as
+    // start(), load(), service() and startRecording() read them. The
+    // render-ahead covers the period (setHorizon); sync and LTC take the
+    // latencies at once; a plan that placed audio or MIDI by an older output
+    // latency is compiled again by service() (deviceLatencyMoved), never
+    // changed in place. `starting`: sets the horizon whatever the period.
+    void takeDevice(const BackendStatus& device, bool starting = false);
+    bool deviceLatencyMoved();
+    // Anticipative, main thread: the horizon for a device `period`
+    // (horizonFor: two render blocks, the period and a block, the
+    // render-ahead time), capped at the rings' room with a warning, for the
+    // renderer and the callback (primeAhead_); a raise wakes the renderer.
+    void setHorizon(std::uint32_t period);
+    std::int64_t horizonFor(std::uint32_t period) const;
+    // The chunks a ring of `quantum`-frame chunks takes to hold roomFrames_.
+    std::size_t ringChunks(std::uint32_t quantum) const;
+    // The device period every ring has room for from start (with the
+    // requested block's, if larger): a later, larger period is warned of.
+    static constexpr std::uint32_t kPeriodRoom = 8192;
     // Bounded transport reads. The audio thread gives up quickly (the writer's
     // window is a handful of atomic stores) and keeps what it has; the
     // renderer — its plugins' audio thread — uses the same bound rather than
@@ -1916,6 +1941,16 @@ class Engine {
         std::shared_ptr<const model::Session> compiled_;
         bool prunePending_ = false;
         std::uint32_t outputLatency_ = 0;
+        // The device's period and latencies as last read (takeDevice), the
+        // render-ahead warning standing for them (also in startWarnings_),
+        // and the output latency service() last compiled a plan for. Reset
+        // by start().
+        struct DeviceTiming {
+            std::uint32_t period = 0, outputLatency = 0, inputLatency = 0;
+        };
+        DeviceTiming device_;
+        std::string horizonWarning_;
+        std::int64_t deviceCompiledFor_ = -1;
         std::vector<std::string> warnings_;
         std::vector<model::Id> dirtyStates_;
 #if defined(__APPLE__)
@@ -2009,7 +2044,7 @@ class Engine {
         // The renderer's progress, holds and wakes: the renderer writes where it is
         // (epochDone_, epochStart_, renderedStream_) and why it holds; the
         // callback and the main thread read them and wake it (rendererEvent_,
-        // rendererWakeAt_). The main thread sets the pre-roll (primeAhead_) and
+        // rendererWakeAt_). The main thread sets the horizon (primeAhead_) and
         // the test holds.
         // holding so (awaitRendered: as full)
         struct Rendered {
@@ -2033,8 +2068,14 @@ class Engine {
             std::atomic<bool> holdSeen_{false};
             // Tests: holdRendererFrom().
             std::atomic<std::int64_t> holdFrom_{INT64_MAX};
-            // aheadFrames_ for the callback's pre-roll: set after the device starts.
+            // The render-ahead horizon (ADR-0012): how far the renderer
+            // renders ahead of what the callback played, and the most the
+            // callback's pre-roll waits for. The main thread sets it as the
+            // device starts and whenever its period moves (setHorizon;
+            // StartConstants::aheadFrames_ is its own copy); INT64_MAX before.
+            // With it the device's period, for the pre-roll (prerollFrames).
             std::atomic<std::int64_t> primeAhead_{INT64_MAX};
+            std::atomic<std::int64_t> primePeriod_{0};
             std::atomic<std::uint64_t> epochDone_{0};  // renderer: the epoch it has relocated for
             std::atomic<std::int64_t> epochStart_{0};  // ... and where that epoch starts
             std::atomic<std::int64_t> renderedStream_{0};  // renderer: frames rendered in the epoch
@@ -2561,7 +2602,12 @@ class Engine {
         std::unique_ptr<detail::ChunkRing> ring_;
         std::unique_ptr<detail::Workers> workers_;
         std::unique_ptr<detail::LiveWorkers> liveWorkers_;
-        std::int64_t aheadFrames_ = 0;     // render-ahead target
+        // The render-ahead horizon, the main thread's copy (setHorizon): the
+        // renderer and the callback read Shared::Rendered::primeAhead_.
+        std::int64_t aheadFrames_ = 0;
+        // Anticipative: the render-ahead every ring holds in whole chunks
+        // (ringChunks), fixed by start() before the device runs.
+        std::int64_t roomFrames_ = 0;
         std::uint32_t deviceInputs_ = 0;   // written before the backend starts
         std::uint32_t deviceOutputs_ = 2;  // the callback's out channels (at most 64), likewise
         // The device's rate for the audio path. Atomic, unlike the copies above:

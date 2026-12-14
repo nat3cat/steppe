@@ -7,19 +7,25 @@
 #include <supple/base/environment.h>
 
 #include <pthread.h>
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <functional>
 #include <limits>
+#include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
+#include <supple/base/main_thread_wake.h>
 #include <supple/engine/bench_probe.h>
 #include <supple/engine/jack.h>
 
+#include "engine_test_access.h"
 #include "fake_jack.h"
+#include "realtime_common.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -383,6 +389,74 @@ TEST_CASE("the backend restarts") {
         backend.stop();
         CHECK(rec.finals.load() == 1);
     }
+}
+
+// The engine on JACK's timing as it moves: a period grown past the
+// render-ahead time is rendered ahead (no anticipation can cover it
+// otherwise), and latencies the graph reports after the load reach sync and
+// LTC at once, with no compile and no restart. A later run starts afresh.
+TEST_CASE("the engine follows JACK's period and latencies while it runs" *
+          doctest::description("rt")) {
+    FakeJack& fake = fakeJack();
+    fake.reset(256);
+    fake.setLatency(0, 0);  // not known yet as the engine starts
+    MainThreadWake wake;
+    JackBackend backend(fakeOptions());
+    backend.setMainThreadWake(&wake);
+    auto pool = makePool();
+    MediaCache media;
+    // 5 ms (240 frames) of render-ahead: far short of a 4096-frame period.
+    Engine engine(pool, media, {.renderBlock = 256, .renderAheadMs = 5, .workers = 0});
+    const auto warned = [&] {
+        const auto& w = engine.warnings();
+        return std::any_of(w.begin(), w.end(),
+                           [](const std::string& s) { return s.starts_with("render-ahead"); });
+    };
+    using Latencies = std::pair<std::int64_t, std::int64_t>;
+    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+    CHECK(EngineTestAccess::aheadFrames(engine) == 512);        // two render blocks
+    CHECK(EngineTestAccess::roomFrames(engine) >= 8192 + 256);  // kPeriodRoom and a block
+    CHECK_FALSE(warned());
+    REQUIRE(engine.load(synthSession(0.0)));
+    const auto generation = engine.planGeneration();
+    const std::int64_t planLatency = EngineTestAccess::syncLatencies(engine).first;
+    engine.play();
+
+    fake.setPeriod(4096);
+    REQUIRE(waitFor([&] { return backend.stats().period == 4096; }));
+    engine.service();
+    CHECK(EngineTestAccess::aheadFrames(engine) == 4096 + 256);  // the period and a block
+    fake.stall(1);  // the device holds still; the renderer fills its horizon
+    CHECK(waitFor([&] { return EngineTestAccess::lead(engine) >= 4096; }, 60.0));
+
+    while (wake.drain()) {
+    }
+    fake.setLatency(1024, 128);
+    CHECK(waitFor([&] { return wake.drain(); }));  // the graph changed
+    engine.service();
+    CHECK(EngineTestAccess::syncLatencies(engine) == Latencies{planLatency + 1024, 128});
+    CHECK(engine.planGeneration() == generation);
+    CHECK_FALSE(backend.status().restartNeeded);
+
+    // A period beyond the rings' room: capped there and warned of, until
+    // the period the device reports takes over again.
+    EngineTestAccess::takeDevice(engine, {.period = 65536});
+    CHECK(EngineTestAccess::aheadFrames(engine) == EngineTestAccess::roomFrames(engine));
+    CHECK(warned());
+    engine.service();
+    CHECK(EngineTestAccess::aheadFrames(engine) == 4096 + 256);
+    CHECK_FALSE(warned());
+    fake.stall(0);
+    engine.stop();
+    CHECK(engine.processErrors() == 0);
+
+    fake.reset(256);
+    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+    CHECK(EngineTestAccess::aheadFrames(engine) == 512);
+    CHECK(EngineTestAccess::syncLatencies(engine) == Latencies{512, 0});
+    CHECK_FALSE(warned());
+    engine.stop();
+    fake.reset();
 }
 
 // Opens the real server for two seconds of silence at a 64-frame block and

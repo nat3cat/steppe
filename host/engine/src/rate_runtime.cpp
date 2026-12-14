@@ -58,7 +58,7 @@ void Engine::publishRateClock(detail::Plan& p, std::int64_t device, std::int64_t
     if (shared_.rate.rateDeferredWake_.load(std::memory_order_acquire) &&
         (epoch != shared_.rate.rateSafeEpoch_.load(std::memory_order_acquire) ||
          stream + (start_.options_.anticipative
-                       ? start_.aheadFrames_
+                       ? shared_.rendered.primeAhead_.load(std::memory_order_relaxed)
                        : static_cast<std::int64_t>(
                              start_.deviceRate_.load(std::memory_order_relaxed) *
                              start_.options_.renderAheadMs / 1000.)) >=

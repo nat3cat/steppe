@@ -59,6 +59,8 @@ struct Client {
     void* shutdownArg = nullptr;
     void (*portRegistration)(std::uint32_t, int, void*) = nullptr;
     void* portRegistrationArg = nullptr;
+    int (*graphOrder)(void*) = nullptr;
+    void* graphOrderArg = nullptr;
     std::vector<Port*> ports;
     std::thread thread;
     std::atomic<bool> active{false};
@@ -82,6 +84,9 @@ std::atomic<Frames> g_bufferSizeRequest{0};
 std::atomic<int> g_connections{0};
 std::atomic<bool> g_failCapture{false};
 std::atomic<float> g_inputValue{0.0f};
+// The audio ports' latency ranges' maxima (playback: our outputs to the
+// device; capture: the device to our inputs).
+std::atomic<Frames> g_playbackLatency{512}, g_captureLatency{0};
 struct WrittenMidi {
     std::uint32_t port = 0, frame = 0;
     std::uint64_t cycle = 0;
@@ -243,6 +248,12 @@ int jack_set_port_registration_callback(Client* c, void (*callback)(std::uint32_
     c->portRegistrationArg = context;
     return 0;
 }
+int jack_set_graph_order_callback(Client* c, int (*callback)(void*), void* context) {
+    c->graphOrder = callback;
+    c->graphOrderArg = context;
+    return 0;
+}
+
 void fakejack_topology() {
     std::lock_guard lock(g_mutex);
     if (g_client && g_client->portRegistration)
@@ -316,9 +327,11 @@ void fakejack_midi_fail(int write, int registration, int connection) {
 const char* jack_port_name(const Port* p) { return p->name.c_str(); }
 
 void jack_port_get_latency_range(Port* p, int mode, Frames* range) {
-    range[0] = (p->output && !p->midi && mode == 1) ? 256 : 0;
-    range[1] =
-        (p->output && mode == 1) ? (p->midi ? (p->name.ends_with("2") ? 768 : 128) : 512) : 0;
+    const Frames playback = g_playbackLatency.load();
+    range[0] = (p->output && !p->midi && mode == 1) ? playback / 2 : 0;
+    range[1] = (p->output && mode == 1)
+                   ? (p->midi ? (p->name.ends_with("2") ? 768 : 128) : playback)
+                   : (!p->output && !p->midi && mode == 0 ? g_captureLatency.load() : 0);
 }
 
 Frames jack_get_sample_rate(Client*) {
@@ -407,6 +420,14 @@ void fakejack_stall(int stalled) {
 }
 void fakejack_fail_open(int fail) { g_failOpen = fail != 0; }
 void fakejack_set_input(float value) { g_inputValue = value; }
+// The device's latencies change (a connection, PipeWire settling): the
+// server tells the client that the graph changed, as after a connection.
+void fakejack_set_latency(Frames playback, Frames capture) {
+    g_playbackLatency = playback;
+    g_captureLatency = capture;
+    std::lock_guard lock(g_mutex);
+    if (g_client && g_client->graphOrder) g_client->graphOrder(g_client->graphOrderArg);
+}
 // The server goes away: the process thread ends, then the shutdown callback.
 void fakejack_shutdown() {
     std::lock_guard lock(g_mutex);

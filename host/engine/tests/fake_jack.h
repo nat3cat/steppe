@@ -31,6 +31,10 @@ struct FakeJack {
     void (*failOpen)(int) = fn<void (*)(int)>("fakejack_fail_open");
     void (*failCapture)(int) = fn<void (*)(int)>("fakejack_fail_capture");
     void (*setInput)(float) = fn<void (*)(float)>("fakejack_set_input");
+    // The audio ports' latencies (playback: out_*, capture: in_*); the
+    // client hears of it as a graph change.
+    void (*setLatency)(std::uint32_t, std::uint32_t) =
+        fn<void (*)(std::uint32_t, std::uint32_t)>("fakejack_set_latency");
     void (*shutdown)() = fn<void (*)()>("fakejack_shutdown");
     int (*open)() = fn<int (*)()>("fakejack_open");
     std::uint64_t (*cycles)() = fn<std::uint64_t (*)()>("fakejack_cycles");
@@ -63,6 +67,7 @@ struct FakeJack {
         failCapture(0);
         midiFail(0, 0, 0);
         setInput(0.0f);
+        setLatency(512, 0);
         setRate(48000);
         setStaleRate(0);
         setPeriod(period);

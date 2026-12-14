@@ -5061,10 +5061,10 @@ TEST_CASE("a loop shorter than a render block still lets the renderer get its le
 
 TEST_CASE("a loop too short for a render block in the rings still starts, as with room to spare" *
           doctest::description("rt")) {
-    // With a 10 ms render-ahead time the rings hold 4 chunks; a 200-frame
-    // loop makes every chunk 200 frames, so they fill at 800 frames, short
-    // of the whole render block (1024) a start's pre-roll waits for. The
-    // renderer then waits for room, and the start must not wait for it.
+    // With a 10 ms render-ahead time the rings hold 16 chunks. A 50-frame
+    // loop fills them at 800 frames, short of the 1024-frame render block
+    // a start's pre-roll waits for. The renderer then waits for room, and
+    // the start must not wait for it.
     for (bool split : {false, true}) {
         CAPTURE(split);
         const auto session = split ? frontierSession() : synthSession(-12.0, nullptr, 2);
@@ -5075,7 +5075,7 @@ TEST_CASE("a loop too short for a render block in the rings still starts, as wit
             REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 64, .inputs = 2}));
             REQUIRE(engine.load(session));
             REQUIRE(EngineTestAccess::latestPlan(engine).split == split);
-            engine.setLoop(0.0, 200.0 / 48000.0, true);
+            engine.setLoop(0.0, 50.0 / 48000.0, true);
             engine.play();
             // Each cycle waits on the renderer's state: its whole lead, or no
             // room left. The deadline only reports a hang.
@@ -5114,12 +5114,12 @@ TEST_CASE("a start with the renderer's rings full plays while the renderer looks
         const auto session = split ? frontierSession() : synthSession(-12.0, nullptr, 2);
         auto pool = makePool();
         MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 64});
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 32});
         Engine engine(pool, media, {.renderAheadMs = 10.0, .workers = 1});
-        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 64, .inputs = 2}));
+        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 32, .inputs = 2}));
         REQUIRE(engine.load(session));
         REQUIRE(EngineTestAccess::latestPlan(engine).split == split);
-        engine.setLoop(0.0, 200.0 / 48000.0, true);
+        engine.setLoop(0.0, 50.0 / 48000.0, true);
         engine.play();
         // The deadline only reports a hang.
         const auto hang = std::chrono::steady_clock::now() + std::chrono::seconds(60);
@@ -5131,7 +5131,7 @@ TEST_CASE("a start with the renderer's rings full plays while the renderer looks
         REQUIRE(engine.awaitRendererHeld());
         CHECK_FALSE(EngineTestAccess::rendererWaitsForRoom(engine));
         backend.run(1);
-        CHECK(engine.transport().sample == 64);
+        CHECK(engine.transport().sample == 32);
         const auto& out = backend.capture().channels[0];
         CHECK(std::any_of(out.begin(), out.end(), [](float v) { return v != 0; }));
         CHECK(engine.anticipationMisses() == 0);

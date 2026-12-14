@@ -81,6 +81,7 @@ struct Api {
     void (*onShutdown)(JackClient*, void (*)(void*), void*) = nullptr;
     int (*setPortRegistrationCallback)(JackClient*, void (*)(std::uint32_t, int, void*),
                                        void*) = nullptr;
+    int (*setGraphOrderCallback)(JackClient*, int (*)(void*), void*) = nullptr;  // optional
     JackPort* (*portRegister)(JackClient*, const char*, const char*, unsigned long,
                               unsigned long) = nullptr;
     void* (*portGetBuffer)(JackPort*, Frames) = nullptr;
@@ -146,6 +147,7 @@ Result<const Api*> loadApi(const std::string& library) {
     bind(h, "jack_midi_get_event_count", api.midiGetEventCount, optional);
     bind(h, "jack_midi_event_get", api.midiEventGet, optional);
     bind(h, "jack_set_port_registration_callback", api.setPortRegistrationCallback, optional);
+    bind(h, "jack_set_graph_order_callback", api.setGraphOrderCallback, optional);
     bind(h, "jack_midi_clear_buffer", api.midiClearBuffer, optional);
     bind(h, "jack_midi_event_write", api.midiEventWrite, optional);
     if (!missing.empty()) {
@@ -314,6 +316,14 @@ struct JackBackend::Impl {
         if (!self.midiOutReady.load(std::memory_order_acquire)) return;
         if (!self.midiTopologyChanged.exchange(true, std::memory_order_acq_rel) && self.mainWake)
             self.mainWake->notify();
+    }
+
+    // The graph changed (a connection made or broken, a device's latency
+    // set again): the main thread reads the latencies again (Engine::service).
+    static int graphThunk(void* self) {
+        auto* s = static_cast<Impl*>(self);
+        if (s->mainWake) s->mainWake->notify();
+        return 0;
     }
 
     static int processThunk(Frames n, void* self) SUPPLE_RT {
@@ -524,6 +534,8 @@ Status JackBackend::start(const BackendConfig& config, Callback callback) {
     api->onShutdown(impl->client, &Impl::shutdownThunk, self);
     if ((config.midiInputs || config.midiOutputs) && api->setPortRegistrationCallback)
         api->setPortRegistrationCallback(impl->client, &Impl::topologyThunk, self);
+    if (api->setGraphOrderCallback)
+        api->setGraphOrderCallback(impl->client, &Impl::graphThunk, self);
     active_.store(self, std::memory_order_release);  // midiInput() from the first callback
     if (api->activate(impl->client) != 0) {
         active_.store(nullptr);

@@ -113,9 +113,11 @@ Status Engine::startRecording(std::vector<RecordTarget> targets, RecordedPunch p
                          "/track", "arm a master (track.list, type master) and record again");
         t.outputShift = node->itemShift;
     }
-    const BackendStatus b = control().backend_->status();
-    const std::int64_t latency =
-        static_cast<std::int64_t>(outputLatency()) + b.outputLatency + b.inputLatency;
+    // The device's latencies now (takeDevice: sync and the horizon take them
+    // too), fixed for this take.
+    takeDevice(control().backend_->status());
+    const std::int64_t latency = static_cast<std::int64_t>(outputLatency()) +
+                                 control().device_.outputLatency + control().device_.inputLatency;
     auto rec = std::make_unique<detail::Recorder>(std::move(targets), start_.config_.sampleRate,
                                                   latency, punch);
     rec->setMainThreadWake(start_.mainWake_);

@@ -211,12 +211,22 @@ Status Engine::start(Backend& backend, const BackendConfig& config) {
     if (start_.mainWake_) shared_.outputs.meters_->setMainThreadWake(*start_.mainWake_);
     if (start_.options_.anticipative) {
         // Allocated before the backend starts: its callbacks read the ring at
-        // once. Room for the render-ahead amount at up to 192 kHz.
-        const auto chunks = static_cast<std::size_t>(std::ceil(
-            start_.options_.renderAheadMs / 1000.0 * 192000.0 / start_.options_.renderBlock));
+        // once. Every ring (this one, and each plan's frontier, record and
+        // rate rings) has room for the render-ahead time at up to 192 kHz
+        // (or the requested rate), which at lower rates is the slack for the
+        // short chunks of a short loop, and for the horizon of a period of
+        // kPeriodRoom frames (or the requested block), so that a device whose
+        // period grows while it runs needs no new ring (setHorizon).
+        const auto block = static_cast<std::int64_t>(start_.options_.renderBlock);
+        start_.roomFrames_ =
+            std::max({static_cast<std::int64_t>(std::ceil(start_.options_.renderAheadMs / 1000.0 *
+                                                          std::max(192000.0, config.sampleRate))),
+                      static_cast<std::int64_t>(std::max(kPeriodRoom, config.blockSize)) + block,
+                      2 * block});
         start_.deviceOutputs_ = std::min<std::uint32_t>(config.outputs, 64);
-        start_.ring_ = std::make_unique<detail::ChunkRing>(chunks + 2, start_.options_.renderBlock,
-                                                           false, start_.deviceOutputs_);
+        start_.ring_ = std::make_unique<detail::ChunkRing>(ringChunks(start_.options_.renderBlock),
+                                                           start_.options_.renderBlock, false,
+                                                           start_.deviceOutputs_);
         const TransportSnapshot t = transportSnapshot();  // the main thread writes it
         callback().rtEpoch_ = t.epoch;
         callback().loopC_ = t.loop;
@@ -262,7 +272,14 @@ Status Engine::start(Backend& backend, const BackendConfig& config) {
     start_.hardwareMidi_->prepare(start_.config_.sampleRate, start_.config_.outputs);
     control().backend_ = &backend;
     control().startWarnings_.clear();
-    shared_.sync.syncInputLatency_.store(backend.status().inputLatency, std::memory_order_relaxed);
+    // The device's timing from scratch: nothing of an earlier run's latencies
+    // or render-ahead survives into this one (the horizon is set here, once
+    // the granted rate is known, before any plan or renderer exists).
+    control().device_ = {};
+    control().horizonWarning_.clear();
+    shared_.sync.syncPlanLatency_.store(0, std::memory_order_relaxed);
+    shared_.sync.syncAudioLead_.store(0, std::memory_order_relaxed);
+    takeDevice(backend.status(), true);
     if (auto synced = startSync(); !synced)
         control().startWarnings_.push_back("sync: " + synced.error().toString());
     control().scheduling_ = {};
@@ -303,14 +320,6 @@ Status Engine::start(Backend& backend, const BackendConfig& config) {
                                        : control().scheduling_.callback,
                                    start_.config_.blockSize, start_.config_.sampleRate);
     if (start_.options_.anticipative) {
-        start_.aheadFrames_ =
-            std::max<std::int64_t>(2 * start_.options_.renderBlock,
-                                   static_cast<std::int64_t>(start_.options_.renderAheadMs /
-                                                             1000.0 * start_.config_.sampleRate));
-        start_.aheadFrames_ = std::min<std::int64_t>(
-            start_.aheadFrames_,
-            static_cast<std::int64_t>(start_.ring_->mask - 1) * start_.options_.renderBlock);
-        shared_.rendered.primeAhead_.store(start_.aheadFrames_, std::memory_order_release);
         const auto backgroundHelpers =
             start_.options_.workers < 0
                 ? detail::Workers::defaultHelpers()
@@ -661,6 +670,9 @@ Status Engine::loadNow(const model::Session& session, const std::filesystem::pat
     if (!control().backend_)
         return Error("engine.stopped", "start the engine first", {},
                      "call engine.start with a valid backend before loading or recording");
+    // One reading of the device for the whole compile (every build below,
+    // and the sync latencies it publishes).
+    takeDevice(control().backend_->status());
     // Instances the compile replaces may still play in plans up to this one.
     plugins_.setGeneration(control().publishedGen_ + 1);
     // ADR-0014: a strip that leaves the live region (monitoring off, or auto
@@ -695,7 +707,7 @@ Status Engine::loadNow(const model::Session& session, const std::filesystem::pat
         auto built = std::make_unique<detail::Plan>(std::move(*compiled));
         built->projectDir = projectDir;
         built->media = &media_;
-        built->rateBackendLatency = control().backend_->status().outputLatency;
+        built->rateBackendLatency = control().device_.outputLatency;
         built->rateEnabled |= shared_.rate.rateScheduling_.load(std::memory_order_acquire);
         built->buffers = control().bufferPool_.get();
         built->gestureHolds = true;  // ADR-0061, amended: the hand holds its lanes
@@ -780,30 +792,30 @@ Status Engine::loadNow(const model::Session& session, const std::filesystem::pat
             "live plugin instances");
     if (start_.options_.anticipative) {
         const auto quantum = plan->rateEnabled ? 64u : start_.options_.renderBlock;
-        // Every ring keeps room for the render-ahead time in whole chunks at
-        // up to 192 kHz. At lower rates that is the slack for short chunks:
-        // no chunk crosses a loop wrap, so a loop shorter than a chunk fills
-        // a ring with chunks that short, and a ring sized to the lead at the
-        // device's rate would fill first (round 36 F1). Frontier and record
-        // rings come from retired plans when their shape fits (route E
-        // stage 1), so their size costs only when one is first built.
-        const auto chunks = static_cast<std::size_t>(
-            std::ceil(start_.options_.renderAheadMs / 1000. * 192000. / quantum));
+        // Every ring keeps the room start() fixed (roomFrames_) in whole
+        // chunks: the render-ahead time at up to 192 kHz, the slack for short
+        // chunks at lower rates (no chunk crosses a loop wrap, so a loop
+        // shorter than a chunk fills a ring with chunks that short, and a
+        // ring sized to the lead at the device's rate would fill first: round
+        // 36 F1), and the horizon of a large device period. Frontier and
+        // record rings come from retired plans when their shape fits (route
+        // E stage 1), so their size costs only when one is first built.
+        const auto chunks = ringChunks(quantum);
         recycleRings(oldestInUse());
         if (plan->anyLive) {
             plan->split = true;
             for (std::size_t i = 0; i < plan->frontier.size(); ++i)
-                plan->frontierRings.push_back(takeRing(chunks + 2, quantum));
+                plan->frontierRings.push_back(takeRing(chunks, quantum));
         } else if (plan->rateEnabled) {
-            plan->rateOutput = std::make_unique<detail::ChunkRing>(chunks + 2, quantum, true,
-                                                                   start_.deviceOutputs_);
+            plan->rateOutput =
+                std::make_unique<detail::ChunkRing>(chunks, quantum, true, start_.deviceOutputs_);
         }
         // A recorded master the renderer runs reaches the callback through a
         // record ring (ADR-0057).
         for (detail::RecordTap& tap : plan->recordTaps)
             if (!plan->split || !plan->nodes[tap.node].live) {
                 tap.ring = static_cast<int>(plan->recordRings.size());
-                plan->recordRings.push_back(takeRing(chunks + 2, quantum));
+                plan->recordRings.push_back(takeRing(chunks, quantum));
             }
     }
     // What the recorder takes for each recorded master: the node the callback
@@ -825,7 +837,7 @@ Status Engine::loadNow(const model::Session& session, const std::filesystem::pat
     // Audio is heard after the plan's latency and the hardware MIDI lead,
     // which every sending port's clock and MTC follow too (ADR-0073 §10).
     shared_.sync.syncOutputLatency_.store(
-        plan->outputLatency + plan->hardwareLead + control().backend_->status().outputLatency,
+        plan->outputLatency + plan->hardwareLead + control().device_.outputLatency,
         std::memory_order_relaxed);
     shared_.sync.syncPlanLatency_.store(plan->outputLatency + plan->hardwareLead,
                                         std::memory_order_relaxed);
@@ -1177,10 +1189,11 @@ Engine::MeterClock Engine::meterClock() const {
         return clock;
     }
     const std::int64_t played = playedStream(clock.epoch);
+    // The device's output latency as the main thread last read it (service).
     const std::int64_t latency =
-        control().backend_ ? static_cast<std::int64_t>(control().backend_->status().outputLatency +
-                                                       midiLeadFrames())
-                           : 0;
+        control().backend_
+            ? static_cast<std::int64_t>(control().device_.outputLatency + midiLeadFrames())
+            : 0;
     clock.heardStream = std::max<std::int64_t>(0, played - latency);
     return clock;
 }
@@ -1281,11 +1294,10 @@ bool Engine::awaitRendered(std::int64_t frames, double timeoutSeconds) {
             if (!want) return true;
             const std::int64_t played = playedStream(e);
             // Before the epoch is heard the callback waits for a whole render
-            // block (pre-roll, ADR-0012), unless a test holds the renderer short.
+            // block and the device's period (pre-roll, ADR-0012), unless a
+            // test holds the renderer short.
             std::int64_t goal = std::min(frames, start_.aheadFrames_);
-            if (played == 0)
-                goal = std::max(
-                    goal, std::min<std::int64_t>(start_.options_.renderBlock, start_.aheadFrames_));
+            if (played == 0) goal = std::max(goal, prerollFrames(0));
             goal =
                 std::min(goal, shared_.rendered.holdFrom_.load(std::memory_order_acquire) - played);
             // A renderer waiting for room has rendered all it can hold.
@@ -1458,7 +1470,10 @@ std::optional<RackLatencyInfo> Engine::rackLatencies(model::Id id, std::uint64_t
     return {};
 }
 
-void Engine::service() {
+void Engine::service(const BackendStatus* device) {
+    // The device's period and latencies now: a JACK period or latency may
+    // move while the engine runs (the backend wakes the main thread).
+    if (control().backend_) takeDevice(device ? *device : control().backend_->status());
     reclaimAuditions();  // voices the callback has moved past (ADR-0094)
     // Sync runtimes the callback has moved past (ADR-0071).
     if (const auto* adopted = shared_.sync.syncAdopted_.load(std::memory_order_acquire)) {
@@ -1603,7 +1618,9 @@ void Engine::service() {
         !shared_.xport.wantPlaying_.load(std::memory_order_acquire) &&
         !shared_.played.reportedPlaying_.load(std::memory_order_acquire))
         reload = true;
-    if (reload && !control().rateDeferred_ && control().backend_ && control().latest_) {
+    const bool deviceReload = deviceLatencyMoved();
+    if ((reload || deviceReload) && !control().rateDeferred_ && control().backend_ &&
+        control().latest_) {
         const auto session = *control().latest_;
         const auto dir = control().plans_.empty() ? std::filesystem::path{}
                                                   : control().plans_.back()->projectDir;
@@ -1611,8 +1628,9 @@ void Engine::service() {
         const auto loaded = load(session, dir);
         control().notificationReload_ = false;
         if (!loaded)
-            control().warnings_.push_back("plugin notification reload: " +
-                                          loaded.error().toString());
+            control().warnings_.push_back(
+                (reload ? "plugin notification reload: " : "device latency reload: ") +
+                loaded.error().toString());
     }
     // The pool is pruned at the generation the plans were collected at: a
     // newer reading may let an executor's adoption since then free an
@@ -2558,11 +2576,8 @@ Engine::Pulled Engine::pullAhead(float* const* out, std::uint32_t frames) SUPPLE
 bool Engine::primeReady(std::uint64_t epoch, std::uint32_t frames) const SUPPLE_RT {
     const ExecutorState& lx = exec(Executor::Live);
     if (shared_.rendered.epochDone_.load(std::memory_order_acquire) != epoch) return false;
-    const std::int64_t need =
-        std::min<std::int64_t>(std::max<std::int64_t>(start_.options_.renderBlock, frames),
-                               shared_.rendered.primeAhead_.load(std::memory_order_acquire));
     if (shared_.rendered.renderedStream_.load(std::memory_order_acquire) - playedStream(epoch) >=
-        need)
+        prerollFrames(frames))
         return true;
     // Or a ring the renderer writes is full: a loop shorter than the rings'
     // chunks fills them before a whole block is rendered (engine.md, rings),
@@ -2585,6 +2600,92 @@ bool Engine::primeReady(std::uint64_t epoch, std::uint32_t frames) const SUPPLE_
         return false;
     }
     return full(p && p->rateOutput ? *p->rateOutput : *start_.ring_);
+}
+
+std::int64_t Engine::prerollFrames(std::uint32_t frames) const SUPPLE_RT {
+    const std::int64_t want =
+        std::max<std::int64_t>({start_.options_.renderBlock, frames,
+                                shared_.rendered.primePeriod_.load(std::memory_order_relaxed)});
+    return std::min(want, shared_.rendered.primeAhead_.load(std::memory_order_acquire));
+}
+
+// --- device timing (main thread) -----------------------------------------------------------
+
+void Engine::takeDevice(const BackendStatus& device, bool starting) {
+    if (start_.ring_ && (starting || device.period != control().device_.period))
+        setHorizon(device.period);
+    if (starting || device.outputLatency != control().device_.outputLatency)
+        control().deviceCompiledFor_ = -1;
+    control().device_ = {device.period, device.outputLatency, device.inputLatency};
+    // Read by the callback each cycle: external sync and LTC (ADR-0071,
+    // ADR-0073) place what they hear and send by these at once.
+    shared_.sync.syncInputLatency_.store(device.inputLatency, std::memory_order_relaxed);
+    shared_.sync.syncOutputLatency_.store(
+        shared_.sync.syncPlanLatency_.load(std::memory_order_relaxed) + device.outputLatency,
+        std::memory_order_relaxed);
+}
+
+bool Engine::deviceLatencyMoved() {
+    // A plan that placed audio or MIDI by the device's output latency (the
+    // playrate heard at the device, hardware MIDI's lead) carries it; one
+    // compiled with another latency is compiled again, once a latency.
+    if (control().plans_.empty()) return false;
+    const detail::Plan& p = *control().plans_.back();
+    const std::int64_t now = control().device_.outputLatency;
+    const bool placed =
+        p.rateEnabled || std::any_of(p.hardwareLeadBase.begin(), p.hardwareLeadBase.end(),
+                                     [](const auto& base) { return base.has_value(); });
+    if (!placed || p.rateBackendLatency - p.hardwareLead == now ||
+        control().deviceCompiledFor_ == now)
+        return false;
+    control().deviceCompiledFor_ = now;
+    return true;
+}
+
+std::int64_t Engine::horizonFor(std::uint32_t period) const {
+    const auto block = static_cast<std::int64_t>(start_.options_.renderBlock);
+    // A backend may run a period's blocks back to back (JACK splits a period
+    // larger than the engine's block into callbacks that come at once): the
+    // period must be rendered as it begins, and the block in progress.
+    const auto burst = static_cast<std::int64_t>(std::max(period, start_.config_.blockSize));
+    return std::max({2 * block, burst + block,
+                     static_cast<std::int64_t>(start_.options_.renderAheadMs / 1000.0 *
+                                               start_.config_.sampleRate)});
+}
+
+std::size_t Engine::ringChunks(std::uint32_t quantum) const {
+    // Two more than the room: the chunk the callback is part way through,
+    // and the one the renderer may start while just short of the horizon.
+    return static_cast<std::size_t>((start_.roomFrames_ + quantum - 1) / quantum) + 2;
+}
+
+void Engine::setHorizon(std::uint32_t period) {
+    const std::int64_t want = horizonFor(period);
+    const std::int64_t ahead = std::min(want, start_.roomFrames_);
+    const std::int64_t before = shared_.rendered.primeAhead_.load(std::memory_order_relaxed);
+    start_.aheadFrames_ = ahead;
+    shared_.rendered.primePeriod_.store(period, std::memory_order_relaxed);
+    shared_.rendered.primeAhead_.store(ahead, std::memory_order_release);
+    // A renderer waiting for room it now has (its wake event moves after the
+    // store, so a pass that read the old horizon looks again).
+    if (ahead > before && before != INT64_MAX) wakeRenderer();
+    // A period the rings cannot cover (larger than kPeriodRoom and the
+    // requested block): the renderer keeps to what they hold, so the device
+    // may miss audio; a restart sizes the rings for it. Nothing is
+    // reallocated under the running callback, and recording goes on.
+    std::string warning;
+    if (want > ahead)
+        warning = "render-ahead: " + std::to_string(want) + " frames are needed ahead (a " +
+                  std::to_string(period) + "-frame device period at " +
+                  std::to_string(static_cast<long>(start_.config_.sampleRate)) +
+                  " Hz), but the engine's rings hold " + std::to_string(ahead) +
+                  "; expect dropouts, and restart the engine to make room";
+    if (warning == control().horizonWarning_) return;
+    for (auto* list : {&control().startWarnings_, &control().warnings_}) {
+        if (!control().horizonWarning_.empty()) std::erase(*list, control().horizonWarning_);
+        if (!warning.empty()) list->push_back(warning);
+    }
+    control().horizonWarning_ = std::move(warning);
 }
 
 // --- the live region (ADR-0014) -----------------------------------------------------------
