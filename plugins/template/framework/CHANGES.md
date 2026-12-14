@@ -4,6 +4,12 @@ The framework is versioned on its own (`framework/VERSION.txt`) so a product can
 tell which one it carries. Each entry says what a product must do, if
 anything, after `framework/tools/update_framework.cmake` brings it in.
 
+## 1.33.9
+
+Linux VST3 builds with Clang now resolve AddressSanitizer and ThreadSanitizer
+symbols from the test host, as RealtimeSanitizer builds do. No product changes
+are needed.
+
 ## 1.33.8
 
 Products with runtime catalogs now build the shared processor and editor

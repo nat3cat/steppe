@@ -81,21 +81,19 @@ function(supple_sanitize target)
         # call or I/O anywhere beneath it aborts with a stack trace.
         set(flags -fsanitize=realtime)
         target_compile_definitions(${target} PRIVATE SUPPLE_RTSAN=1)
-        if (UNIX AND NOT APPLE)
-            # On Linux the runtime is a static archive, linked into
-            # executables only. A plugin module resolves it from the host
-            # that loads it, so test executables export their symbols, and
-            # modules may leave the runtime's undefined -- the VST3 wrapper
-            # links with --no-undefined, which this must come after.
-            get_target_property(type ${target} TYPE)
-            if (type STREQUAL "EXECUTABLE")
-                target_link_options(${target} PRIVATE -rdynamic)
-            elseif (type STREQUAL "MODULE_LIBRARY" OR type STREQUAL "SHARED_LIBRARY")
-                target_link_libraries(${target} PRIVATE "-Wl,-z,undefs")
-            endif()
-        endif()
     else()
         message(FATAL_ERROR "SUPPLE_SANITIZE must be empty, address, thread or realtime")
+    endif()
+    if (UNIX AND NOT APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        # Linux Clang links the sanitizer runtime into the test host.
+        # Plugins resolve its symbols at load time. The wrapper puts
+        # --no-undefined on the VST3 link line, so -z undefs must follow it.
+        get_target_property(type ${target} TYPE)
+        if (type STREQUAL "EXECUTABLE")
+            target_link_options(${target} PRIVATE -rdynamic)
+        elseif (type STREQUAL "MODULE_LIBRARY" OR type STREQUAL "SHARED_LIBRARY")
+            target_link_libraries(${target} PRIVATE "-Wl,-z,undefs")
+        endif()
     endif()
     target_compile_options(${target} PRIVATE ${flags})
     target_link_options(${target} PRIVATE ${flags})
