@@ -451,10 +451,7 @@ Registry::Registry() {
                        std::function<Status(const json::Value&)> validate,
                        std::function<Result<json::Value>(const json::Value&, Context&)> invoke,
                        Example example) {
-        CommandInfo info;
-        info.name = std::move(name);
-        info.kind = kind;
-        info.exposure = exposure;
+        CommandInfo info(std::move(name), kind, exposure);
         info.summary = std::move(summary);
         info.description = info.summary;
         info.argsSchema = std::move(argsSchema);
@@ -660,6 +657,7 @@ std::vector<std::string_view> Registry::namesById() const {
     return names;
 }
 void Registry::addInfo(CommandInfo info) {
+    assert(!info.argsSchema.isNull() && !info.resultSchema.isNull());
     info.resultSchema = replySchema(std::move(info.resultSchema));
     assert(validName(info.name) && info.version > 0 && info.summary.size() <= 80);
     assert(info.exposure == Exposure::Internal || !info.examples.empty());

@@ -7,6 +7,7 @@
 #include <algorithm>
 
 #include "module_library.h"
+#include "rack_commands.h"
 #include "supple/base/files.h"
 #include "supple/commands/dsp.h"
 #include "supple/engine/app.h"
@@ -20,7 +21,6 @@ Result<std::shared_ptr<const rack::ModuleType>> moduleTypeOf(EngineApp& a, std::
 namespace {
 
 namespace fs = std::filesystem;
-using cmd::Command;
 using cmd::Context;
 using cmd::Kind;
 using dsp_commands::Replacement;
@@ -45,16 +45,6 @@ struct ForkArgs {
     std::string type, id;
     std::optional<std::string> name;
 };
-
-template <class A>
-void common(Command<A, json::Value>& c, std::string name, Kind kind, std::string summary) {
-    c.name = std::move(name);
-    c.kind = kind;
-    c.exposure = cmd::Exposure::McpExec;
-    c.summary = std::move(summary);
-    c.tags = {"rack", "modular"};
-    c.result = schema::any();
-}
 
 // The library's type of that name, if one compiled.
 std::shared_ptr<const rack::ModuleType> libraryType(const rack::Catalog& c,
@@ -187,9 +177,9 @@ constexpr const char* kWriteResult =
 void registerModuleCommands(cmd::Registry& registry) {
     // ---------------------------------------------------------------- module.write
     [&] {
-        Command<WriteArgs, json::Value> c;
-        common(c, "module.write", Kind::Action,
-               "Write a module to the library and compile it; racks use it at once.");
+        auto c = rackCommand<WriteArgs>(
+            "module.write", Kind::Action,
+            "Write a module to the library and compile it; racks use it at once.");
         c.description =
             "name: its library name (lower case, digits, '_' or '-'). source: the whole module, "
             "a struct deriving from Module (the module guide; module.get shows any type's "
@@ -217,9 +207,9 @@ void registerModuleCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- module.edit
     [&] {
-        Command<EditArgs, json::Value> c;
-        common(c, "module.edit", Kind::Action,
-               "Edit a library module in place: replace text, then save and compile it.");
+        auto c = rackCommand<EditArgs>(
+            "module.edit", Kind::Action,
+            "Edit a library module in place: replace text, then save and compile it.");
         c.description =
             "name (or type, a library or project module's id). A project type is edited into "
             "the library's entry of the same id, or a free name when the id is absent. "
@@ -285,9 +275,9 @@ void registerModuleCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- module.check
     [&] {
-        Command<CheckArgs, json::Value> c;
-        common(c, "module.check", Kind::Query,
-               "Compile a module without saving; return diagnostics and description.");
+        auto c = rackCommand<CheckArgs>(
+            "module.check", Kind::Query,
+            "Compile a module without saving; return diagnostics and description.");
         c.description =
             "source (a whole module) or name (one in the library). ok is true when it "
             "compiles; type then describes it as module.describe would.";
@@ -326,9 +316,9 @@ void registerModuleCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- module.get
     [&] {
-        Command<GetArgs, json::Value> c;
-        common(c, "module.get", Kind::Query,
-               "A module type's source, not a placed module's knobs (rack.get reads those).");
+        auto c = rackCommand<GetArgs>(
+            "module.get", Kind::Query,
+            "A module type's source, not a placed module's knobs (rack.get reads those).");
         c.description =
             "Reads a module type's source, for writing your own; the knobs of a module placed in "
             "a rack are in rack.get (detail full lists every knob key; module.describe lists a "
@@ -381,9 +371,9 @@ void registerModuleCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- module.fork
     [&] {
-        Command<ForkArgs, json::Value> c;
-        common(c, "module.fork", Kind::Action,
-               "Copy a module type's source into the library under a new id.");
+        auto c =
+            rackCommand<ForkArgs>("module.fork", Kind::Action,
+                                  "Copy a module type's source into the library under a new id.");
         c.description =
             "type: the one to copy (stock or library). id: the copy's (\"com.<you>.<name>\"). "
             "name: its library name (default: the id's last part). The copy is saved and "

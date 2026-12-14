@@ -17,8 +17,10 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <typeindex>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace supple::cmd {
@@ -124,6 +126,7 @@ class Context {
     unsigned depth_ = 0;  // CommandInfo::invoke calls in progress on this context
 };
 struct NoArgs {};
+struct Empty {};
 // A reference is either a stable ID or a selector object. The host resolves
 // selectors and supplies ambiguity errors with candidate IDs.
 struct Ref {
@@ -137,36 +140,55 @@ class RefResolver {
 schema::Schema<Ref> refSchema();
 Result<std::string> resolveRef(Context&, std::string_view kind, const Ref&);
 
-template <class Args, class Res>
-struct Command {
+// A typed handler and its registry entry share all descriptive fields.
+struct CommandMetadata {
+    CommandMetadata() = default;
+    CommandMetadata(std::string commandName, Kind commandKind,
+                    Exposure visibility = Exposure::McpExec)
+        : name(std::move(commandName)), kind(commandKind), exposure(visibility) {}
+
     std::string name;
     int version = 1;
     Kind kind = Kind::Query;
     Exposure exposure = Exposure::McpExec;
     std::string summary, description;
     std::vector<std::string> tags;
-    schema::Schema<Args> args;
-    schema::Schema<Res> result;
     std::vector<ErrorSpec> errors;
     std::vector<Example> examples;
+};
+
+// Common wire shapes have a canonical schema. A command can override it,
+// for example to supply a narrower schema for its raw JSON result.
+template <class T>
+schema::Schema<T> commandSchema() {
+    if constexpr (std::is_same_v<T, NoArgs> || std::is_same_v<T, Empty>) {
+        static const auto shape =
+            schema::object<T>(std::is_same_v<T, NoArgs> ? "no_args" : "empty").build();
+        return shape;
+    } else if constexpr (std::is_same_v<T, json::Value>) {
+        return schema::any();
+    } else {
+        return {};
+    }
+}
+
+template <class Args, class Res>
+struct Command : CommandMetadata {
+    using CommandMetadata::CommandMetadata;
+    schema::Schema<Args> args = commandSchema<Args>();
+    schema::Schema<Res> result = commandSchema<Res>();
     // Optional host-side selector resolution after schema validation. Mutate Args to IDs.
     std::function<Status(Args&, Context&)> resolve;
     std::function<Result<Res>(const Args&, Context&)> run;
 };
 
-struct CommandInfo {
+struct CommandInfo : CommandMetadata {
+    using CommandMetadata::CommandMetadata;
+    CommandInfo() = default;
     // Index in registration order, set by Registry::add: what a crash report's command
     // breadcrumbs record in place of the name (ADR-0083, topic 5d).
     std::uint32_t id = 0;
-    std::string name;
-    int version = 1;
-    Kind kind = Kind::Query;
-    Exposure exposure = Exposure::McpExec;
-    std::string summary, description;
-    std::vector<std::string> tags;
     json::Value argsSchema, resultSchema;
-    std::vector<ErrorSpec> errors;
-    std::vector<Example> examples;
     Status validate(const json::Value&) const;
     Result<json::Value> invoke(const json::Value&, Context&) const;
     std::function<Status(const json::Value&)> validateResult;
@@ -174,6 +196,7 @@ struct CommandInfo {
   private:
     friend class Registry;
     friend class Dispatcher;
+    explicit CommandInfo(CommandMetadata&& metadata) : CommandMetadata(std::move(metadata)) {}
     // Decode before entering the transaction. A prepared call borrows the
     // registered handler and input for this synchronous dispatch only.
     struct Prepared {
@@ -191,20 +214,12 @@ class Registry {
     void add(Command<Args, Res> command) {
         assert(command.run);
         assert(command.exposure == Exposure::Internal || !command.examples.empty());
-        auto args = command.args;
-        auto result = command.result;
-        CommandInfo info;
-        info.name = std::move(command.name);
-        info.version = command.version;
-        info.kind = command.kind;
-        info.exposure = command.exposure;
-        info.summary = std::move(command.summary);
-        info.description = std::move(command.description);
-        info.tags = std::move(command.tags);
+        CommandMetadata& metadata = command;
+        CommandInfo info(std::move(metadata));
+        auto args = std::move(command.args);
+        auto result = std::move(command.result);
         info.argsSchema = args.jsonSchema();
         info.resultSchema = result.jsonSchema();
-        info.errors = std::move(command.errors);
-        info.examples = std::move(command.examples);
         info.validateResult = [result](const json::Value& value) { return result.validate(value); };
         info.prepare = [args, result, resolve = std::move(command.resolve),
                         run = std::move(command.run)](

@@ -110,10 +110,7 @@ void registerDspPreview(cmd::Registry& registry, Access app, cmd::Exposure expos
     using cmd::Command;
     using cmd::Context;
     using cmd::Kind;
-    Command<PreviewArgs, PreviewResult> c;
-    c.name = "dsp.preview";
-    c.kind = Kind::Action;
-    c.exposure = exposure;
+    Command<PreviewArgs, PreviewResult> c("dsp.preview", Kind::Action, exposure);
     c.summary = "Draw a plugin's editor to a PNG, after a test signal plays through it.";
     c.description =
         "Give plugin (an id) or script (a name in the library). A fresh instance, set by patch (a "

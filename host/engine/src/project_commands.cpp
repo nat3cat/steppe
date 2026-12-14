@@ -153,13 +153,9 @@ struct SaveResult {
 void registerProjectCommands(cmd::Registry& registry) {
     // ---------------------------------------------------------------- project.get
     [&] {
-        Command<NoArgs, ProjectInfo> c;
-        c.name = "project.get";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<NoArgs, ProjectInfo> c("project.get", Kind::Query, cmd::Exposure::McpTool);
         c.summary = "Show the project: name, rate, tempo, meter, file, version and branch.";
         c.tags = {"project"};
-        c.args = schema::object<NoArgs>("no_args").build();
         c.description =
             "recoverable: recordings a crash left out of the project (project.recoverable). "
             "autosave_available: a newer autosave exists next to the file; open it as a project "
@@ -177,10 +173,7 @@ void registerProjectCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- project.set
     [&] {
-        Command<ProjectSetArgs, Empty> c;
-        c.name = "project.set";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ProjectSetArgs, Empty> c("project.set", Kind::Edit);
         c.summary = "Set project name, notes, console summing, pan law, timebase or timecode.";
         c.description =
             "console_encode (every strip's and send's encode) and console_decode (every buss's "
@@ -258,7 +251,6 @@ void registerProjectCommands(cmd::Registry& registry) {
                                       "HH:MM:SS:FF, \";\" before the frames in drop-frame"))
                            .build())
                 .build();
-        c.result = emptySchema();
         c.examples = {
             {"Name it", j(R"({"name": "Demo"})"), j("{}"), "empty"},
             {"EBU timecode starting at one hour",
@@ -391,10 +383,7 @@ void registerProjectCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- project.save / project.open
     [&] {
-        Command<SaveArgs, SaveResult> c;
-        c.name = "project.save";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<SaveArgs, SaveResult> c("project.save", Kind::Action, cmd::Exposure::McpTool);
         c.summary = "Save the project (canonical JSON) to its file or a new path.";
         c.description =
             "path: where to save (becomes the project's file); omit to save in place. The file "
@@ -436,10 +425,7 @@ void registerProjectCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<PathArgs, ProjectInfo> c;
-        c.name = "project.open";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<PathArgs, ProjectInfo> c("project.open", Kind::Action, cmd::Exposure::McpTool);
         c.summary = "Open a project file and its branches (replaces the current project).";
         c.tags = {"project"};
         c.args = schema::object<PathArgs>("path_args")
@@ -482,10 +468,7 @@ void registerProjectCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<PluginsArgs, json::Value> c;
-        c.name = "project.plugins";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<PluginsArgs, json::Value> c("project.plugins", Kind::Query);
         c.summary = "Plug-ins a project or recovery names, and any a crash report suspects.";
         c.description =
             "Reads the file as project.open would and loads nothing: no plug-in, no probe. Every "
@@ -519,7 +502,6 @@ void registerProjectCommands(cmd::Registry& registry) {
                      .field("autosave_file", &PluginsArgs::autosaveFile,
                             schema::string().doc("With autosave: which one, as offered"))
                      .build();
-        c.result = schema::any();
         c.errors = {{"file.open", "the file cannot be read", "check the path"},
                     {"schema.invalid", "the file has problems", "details list each with its path"},
                     {"project.plugins_args",
@@ -611,10 +593,7 @@ void registerProjectCommands(cmd::Registry& registry) {
             std::optional<std::string> name;
             std::optional<double> sampleRate;
         };
-        Command<NewArgs, ProjectInfo> c;
-        c.name = "project.new";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<NewArgs, ProjectInfo> c("project.new", Kind::Action);
         c.summary = "Start a new, empty project (replaces the current one and its history).";
         c.description =
             "The new project has one master and no file until project.save {path}. Unsaved "
@@ -643,10 +622,7 @@ void registerProjectCommands(cmd::Registry& registry) {
     // ---------------------------------------------------------------- project.recoverable /
     // project.recover
     [&] {
-        Command<NoArgs, RecoverableList> c;
-        c.name = "project.recoverable";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<NoArgs, RecoverableList> c("project.recoverable", Kind::Query);
         c.summary = "List recordings and unsaved projects a crash left behind.";
         c.description =
             "recordings: takes (audio WAVs, and MIDI takes' journals with midi_events) recorded "
@@ -659,7 +635,6 @@ void registerProjectCommands(cmd::Registry& registry) {
             "name, tracks and branches, its leftover recordings and its size on disk; "
             "project.recover {session} opens one, project.recoverable.delete deletes one.";
         c.tags = {"project", "recording"};
-        c.args = schema::object<NoArgs>("no_args").build();
         c.result =
             schema::object<RecoverableList>("recoverable_list")
                 .field("warnings", &RecoverableList::warnings,
@@ -722,10 +697,7 @@ void registerProjectCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<RecoverArgs, RecoverResult> c;
-        c.name = "project.recover";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<RecoverArgs, RecoverResult> c("project.recover", Kind::Action);
         c.summary = "Put back what a crash left behind: recordings, or an unsaved project.";
         c.description =
             "files: as project.recoverable lists them (omit for all). Each becomes an item on "
@@ -839,10 +811,7 @@ void registerProjectCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<SessionArgs, SessionArgs> c;
-        c.name = "project.recoverable.delete";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<SessionArgs, SessionArgs> c("project.recoverable.delete", Kind::Action);
         c.summary = "Delete an unsaved project a crash left behind, with its recordings.";
         c.description =
             "session: as project.recoverable lists it. Its folder and everything in it are "
@@ -869,15 +838,11 @@ void registerProjectCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- session.describe
     [&] {
-        Command<NoArgs, TextResult> c;
-        c.name = "session.describe";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<NoArgs, TextResult> c("session.describe", Kind::Query, cmd::Exposure::McpTool);
         c.summary = "Describe the session in compact text: tracks, items, fx, routes, key.";
         c.description =
             "The quickest way to see where things are; use the IDs it shows with other commands.";
         c.tags = {"session"};
-        c.args = schema::object<NoArgs>("no_args").build();
         c.result = schema::object<TextResult>("text")
                        .field("text", &TextResult::text, schema::string())
                        .build();

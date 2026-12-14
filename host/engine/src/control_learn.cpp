@@ -220,7 +220,7 @@ struct LearnArgs : LearnBindingArgs {
 struct LearnRef {
     std::string target, param;
 };
-struct Empty {};
+using cmd::Empty;
 struct LearnListArgs {
     std::optional<std::string> target;
 };
@@ -312,10 +312,7 @@ void registerFor(cmd::Registry& registry, model::Kind kind) {
     const std::string fixture = route ? "song_with_route" : vca ? "song_with_vca" : "song";
     const std::string example = route ? "sd_1" : vca ? "gr_1" : "tr_1";
     {
-        Command<LearnArgs, LearnSetResult> c;
-        c.name = prefix + ".learn.set";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<LearnArgs, LearnSetResult> c(prefix + ".learn.set", Kind::Edit);
         c.summary = route ? "Let a MIDI controller move a send's level, pan, mute or tap."
                     : vca ? "Let a MIDI controller move a VCA's fader, mute or solo."
                           : "Let a MIDI controller move a track's fader, pan, mute, solo or arm.";
@@ -386,17 +383,13 @@ void registerFor(cmd::Registry& registry, model::Kind kind) {
         addChecked(registry, std::move(c));
     }
     {
-        Command<LearnRef, Empty> c;
-        c.name = prefix + ".learn.remove";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<LearnRef, Empty> c(prefix + ".learn.remove", Kind::Edit);
         c.summary = "Remove a " + noun + " control's MIDI controller binding.";
         c.tags = {prefix, "midi"};
         c.args = schema::object<LearnRef>(prefix + "_learn_remove_args")
                      .field(key, &LearnRef::target, idS)
                      .field("param", &LearnRef::param, schema::string().minLength(1))
                      .build();
-        c.result = schema::object<Empty>("empty").build();
         c.examples = {{"Free the level",
                        j("{\"" + key + "\":\"" + example + "\",\"param\":\"volume\"}"), j("{}"),
                        "song_with_mix_learn"}};
@@ -418,10 +411,7 @@ void registerFor(cmd::Registry& registry, model::Kind kind) {
         addChecked(registry, std::move(c));
     }
     {
-        Command<LearnListArgs, LearnList> c;
-        c.name = prefix + ".learn.list";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<LearnListArgs, LearnList> c(prefix + ".learn.list", Kind::Query);
         c.summary = "List the MIDI controller bindings of " + noun + " controls.";
         c.description =
             "Every " + noun + "'s, or one's (" + key + "). control names the message in words.";

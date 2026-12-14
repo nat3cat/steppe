@@ -591,10 +591,7 @@ void registerDspTest(cmd::Registry& registry, Access app, const std::string& exa
     using cmd::Command;
     using cmd::Context;
     using cmd::Kind;
-    Command<TestArgs, TestResult> c;
-    c.name = "dsp.test";
-    c.kind = Kind::Action;
-    c.exposure = exposure;
+    Command<TestArgs, TestResult> c("dsp.test", Kind::Action, exposure);
     c.summary = "Play test signals or notes through a plugin; measure levels, THD, pitch.";
     c.description =
         "Give plugin (an id: a script's, or any effect's or instrument's) or script (a name in "

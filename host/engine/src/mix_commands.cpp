@@ -267,13 +267,10 @@ std::pair<Id, std::size_t> placement(const model::Session& s, const std::set<Id>
 }  // namespace
 
 void registerMixCommands(cmd::Registry& registry) {
-    cmd::Command<Commit, json::Value> commit;
-    commit.name = "item.mix-to-track.commit";
-    commit.kind = cmd::Kind::Edit;
-    commit.exposure = cmd::Exposure::Internal;
+    cmd::Command<Commit, json::Value> commit("item.mix-to-track.commit", cmd::Kind::Edit,
+                                             cmd::Exposure::Internal);
     commit.summary = "Put a finished item mix on a new muted channel as one replayable edit.";
     commit.args = commitSchema();
-    commit.result = schema::any();
     commit.errors = {{"item.mix_stale",
                       "the selection, or what its mix read, changed since the job began",
                       "mix again once the edits are done"}};
@@ -329,10 +326,7 @@ void registerMixCommands(cmd::Registry& registry) {
     };
     addChecked(registry, std::move(commit));
 
-    cmd::Command<Args, json::Value> command;
-    command.name = "item.mix-to-track";
-    command.kind = cmd::Kind::Action;
-    command.exposure = cmd::Exposure::McpExec;
+    cmd::Command<Args, json::Value> command("item.mix-to-track", cmd::Kind::Action);
     command.summary = "Mix the selected items through their tracks onto a new muted channel.";
     command.description =
         "Background job. Only the given items sound; each plays through its channel in full "
@@ -345,7 +339,6 @@ void registerMixCommands(cmd::Registry& registry) {
         "master), one item at the span's start. Source items stay. One undo step; job.get "
         "returns track, item and file.";
     command.args = argsSchema();
-    command.result = schema::any();
     command.errors = {
         {"item.mix_not_channel", "an item is not on a channel", "select items on channels only"},
         {"item.mix_empty", "nothing selected plays material", "select items with audio or MIDI"},

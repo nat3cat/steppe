@@ -354,10 +354,7 @@ json::Value roundTo(double v, int decimals) {
 }  // namespace
 
 void registerOptimizeCommands(cmd::Registry& registry) {
-    Command<OptimizeArgs, JobStarted> c;
-    c.name = "optimize.start";
-    c.kind = Kind::Action;
-    c.exposure = Exposure::McpTool;
+    Command<OptimizeArgs, JobStarted> c("optimize.start", Kind::Action, Exposure::McpTool);
     c.summary = "Tune continuous parameters toward a reference sound or a profile (a job).";
     c.description =
         "You choose the structure (patch) and which knobs matter; CMA-ES tunes the numbers. "

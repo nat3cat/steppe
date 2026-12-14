@@ -385,10 +385,7 @@ Result<Segment> insertScene(Context& ctx, model::EditTxn& t, const model::Sessio
 
 void registerSceneSectionCommands(cmd::Registry& registry) {
     [&] {
-        Command<SceneInsertArgs, SceneInsertResult> c;
-        c.name = "scene.insert";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<SceneInsertArgs, SceneInsertResult> c("scene.insert", Kind::Edit);
         c.summary = "Lay a scene's clips on the timeline as items and a section.";
         c.description =
             "The span starts at bar (1-based) or at (beats, on a bar line) and lasts bars whole "
@@ -488,10 +485,7 @@ void registerSceneSectionCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<SceneCaptureArgs, SceneCaptureResult> c;
-        c.name = "scene.capture";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<SceneCaptureArgs, SceneCaptureResult> c("scene.capture", Kind::Edit);
         c.summary = "Make a scene from a section's items, one clip per track.";
         c.description =
             "For each channel the items overlapping the region must be one item lying wholly "
@@ -663,10 +657,7 @@ void registerSceneSectionCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<BuildArgs, BuildResult> c;
-        c.name = "arrangement.build";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<BuildArgs, BuildResult> c("arrangement.build", Kind::Edit);
         c.summary = "Lay a song out from scenes, each for some bars, in order.";
         c.description =
             "scene.insert for each entry of sequence in turn, each starting where the last ended, "

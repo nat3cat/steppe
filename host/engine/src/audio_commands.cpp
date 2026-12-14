@@ -151,9 +151,7 @@ double nearest(double beat, double grid, double swing) {
 }  // namespace
 void registerAudioCommands(cmd::Registry& registry) {
     {
-        Command<HitSet, json::Value> c;
-        c.name = "take.hits.set";
-        c.kind = Kind::Edit;
+        Command<HitSet, json::Value> c("take.hits.set", Kind::Edit);
         c.summary = "Replace a take's transient candidates in original source seconds.";
         c.args =
             schema::object<HitSet>("take_hits_set")
@@ -167,7 +165,6 @@ void registerAudioCommands(cmd::Registry& registry) {
                 .field("sensitivity", &HitSet::sensitivity, schema::number().range(0, 1))
                 .defaultValue(.5)
                 .build();
-        c.result = schema::any();
         c.examples = {{"Mark attacks", j(R"({"take":"tk_1","positions":[0.1,0.3]})"),
                        j(R"("<any>")"), "song_with_audio"}};
         c.run = [](const HitSet& a, Context& ctx) -> Result<json::Value> {
@@ -196,9 +193,7 @@ void registerAudioCommands(cmd::Registry& registry) {
         addAudio(registry, std::move(c));
     }
     {
-        Command<Detect, Job> c;
-        c.name = "take.hits.detect";
-        c.kind = Kind::Action;
+        Command<Detect, Job> c("take.hits.detect", Kind::Action);
         c.summary = "Detect transient candidates in audio takes, then commit one undoable edit.";
         c.args = schema::object<Detect>("take_hits_detect")
                      .field("takes", &Detect::takes,
@@ -316,9 +311,7 @@ void registerAudioCommands(cmd::Registry& registry) {
         addAudio(registry, std::move(c));
     }
     for (const std::string operation : {"add", "move", "remove"}) {
-        Command<Marker, json::Value> c;
-        c.name = "take.stretch." + operation;
-        c.kind = Kind::Edit;
+        Command<Marker, json::Value> c("take.stretch." + operation, Kind::Edit);
         c.summary = operation == "add"    ? "Add a pitch-preserving audio stretch marker."
                     : operation == "move" ? "Move an audio stretch marker's item position."
                                           : "Remove an interior audio stretch marker.";
@@ -337,7 +330,6 @@ void registerAudioCommands(cmd::Registry& registry) {
         if (operation != "remove")
             args.field("item_pos", &Marker::itemPos, schema::number().min(0));
         c.args = args.build();
-        c.result = schema::any();
         c.examples = {{"Edit an anchor",
                        operation == "add" ? j(R"({"take":"tk_1","source_pos":0.3,"item_pos":0.25})")
                        : operation == "move" ? j(R"({"take":"tk_1","index":1,"item_pos":0.26})")
@@ -399,16 +391,13 @@ void registerAudioCommands(cmd::Registry& registry) {
         addAudio(registry, std::move(c));
     }
     for (const bool reset : {false, true}) {
-        Command<Items, json::Value> c;
-        c.name = reset ? "audio.warp.reset" : "audio.warp.detach";
-        c.kind = Kind::Edit;
+        Command<Items, json::Value> c(reset ? "audio.warp.reset" : "audio.warp.detach", Kind::Edit);
         c.summary = reset ? "Remove selected items' warping while keeping detected hits."
                           : "Detach selected items from jointly processed warp bundles.";
         c.args = schema::object<Items>("audio_items")
                      .field("items", &Items::items,
                             schema::arrayOf(timelineItemArg()).minItems(1).maxItems(128))
                      .build();
-        c.result = schema::any();
         c.examples = {{"Clear warp", j(R"({"items":["it_1"]})"), j("{}"), "song_with_audio"}};
         c.run = [reset](const Items& a, Context& ctx) -> Result<json::Value> {
             auto& host = app(ctx);
@@ -428,9 +417,7 @@ void registerAudioCommands(cmd::Registry& registry) {
         addAudio(registry, std::move(c));
     }
     {
-        Command<Quantize, json::Value> c;
-        c.name = "audio.quantize";
-        c.kind = Kind::Edit;
+        Command<Quantize, json::Value> c("audio.quantize", Kind::Edit);
         c.summary = "Quantize detected audio hits together using stretch markers or slices.";
         c.description =
             "Consumes stored source hits. Detect absent/stale hits with take.hits.detect. Aligned "
@@ -457,7 +444,6 @@ void registerAudioCommands(cmd::Registry& registry) {
                            {{"reference", "reference"}, {"merged", "merged"}}))
                 .defaultValue(std::string("reference"))
                 .build();
-        c.result = schema::any();
         c.examples = {{"Warp to sixteenths", j(R"({"items":["it_1"],"grid":0.25})"),
                        j(R"("<any>")"), "song_with_hits"},
                       {"Split without moving",

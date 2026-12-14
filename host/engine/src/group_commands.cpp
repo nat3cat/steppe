@@ -8,8 +8,8 @@
 
 namespace supple::engine {
 namespace {
+using cmd::Empty;
 using model::Id;
-struct Empty {};
 struct Ref {
     std::string group;
 };
@@ -71,7 +71,6 @@ auto refSchema() {
         .field("group", &Ref::group, schema::string().pattern("^gr_[0-9]+$", "group id"))
         .build();
 }
-auto emptySchema() { return schema::object<Empty>("empty").build(); }
 auto groupId() { return schema::string().pattern("^gr_[0-9]+$", "group id"); }
 auto linksSchema() {
     return schema::arrayOf(schema::string().pattern(
@@ -158,7 +157,6 @@ void registerGroupCommands(cmd::Registry& registry) {
                      .field("active", &Set::active, schema::boolean())
                      .field("links", &Set::links, linksSchema())
                      .build();
-        c.result = emptySchema();
         c.examples = {{"Suspend linked edits", j(R"({"group":"gr_1","active":false})"), j("{}"),
                        "song_with_group"}};
         c.run = [](const Set& a, cmd::Context& ctx) -> Result<Empty> {
@@ -184,7 +182,6 @@ void registerGroupCommands(cmd::Registry& registry) {
                      .field("group", &Members::group, groupId())
                      .field("members", &Members::members, schema::arrayOf(model::idSchema()))
                      .build();
-        c.result = emptySchema();
         c.examples = {{"Assign a track", j(R"({"group":"gr_1","members":["tr_1"]})"), j("{}"),
                        "song_with_group"}};
         c.run = [](const Members& a, cmd::Context& ctx) -> Result<Empty> {
@@ -205,7 +202,6 @@ void registerGroupCommands(cmd::Registry& registry) {
                vca ? "Remove a VCA and its automation, keeping the track group."
                    : "Remove a track group and its VCA, keeping its tracks.");
         c.args = refSchema();
-        c.result = emptySchema();
         c.examples = {{"Remove", j(R"({"group":"gr_1"})"), j("{}"), "song_with_vca"}};
         c.run = [vca](const Ref& a, cmd::Context& ctx) -> Result<Empty> {
             auto& app = ctx.service<EngineApp>();
@@ -231,7 +227,6 @@ void registerGroupCommands(cmd::Registry& registry) {
                      .field("solo", &VcaArgs::solo, schema::boolean())
                      .field("followers", &VcaArgs::followers, schema::arrayOf(model::idSchema()))
                      .build();
-        c.result = emptySchema();
         c.description =
             "VCA gain adds to member automation before the fader, capped at the Console 9 native "
             "top. Group suspension only suspends linked editing. Use vca.members.set to nest VCAs.";
@@ -269,7 +264,6 @@ void registerGroupCommands(cmd::Registry& registry) {
                      .field("tracks", &VcaMembers::tracks, schema::arrayOf(model::idSchema()))
                      .field("vcas", &VcaMembers::vcas, schema::arrayOf(model::idSchema()))
                      .build();
-        c.result = emptySchema();
         c.examples = {{"Assign tracks", j(R"({"group":"gr_1","tracks":["tr_1"],"vcas":[]})"),
                        j("{}"), "song_with_vca"}};
         c.run = [](const VcaMembers& a, cmd::Context& ctx) -> Result<Empty> {
@@ -295,7 +289,6 @@ void registerGroupCommands(cmd::Registry& registry) {
         cmd::Command<cmd::NoArgs, List> c;
         common(c, "group.list", "List track groups, linked attributes and optional VCA controls.");
         c.kind = cmd::Kind::Query;
-        c.args = schema::object<cmd::NoArgs>("no_args").build();
         c.result = schema::object<List>("group_list")
                        .field("groups", &List::groups, schema::arrayOf(entrySchema()))
                        .build();

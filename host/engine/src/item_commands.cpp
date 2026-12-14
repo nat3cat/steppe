@@ -507,10 +507,7 @@ Result<MidiFileImport> readMidiFile(EngineApp& app, const model::Session& s,
 void registerItemCommands(cmd::Registry& registry) {
     // ---------------------------------------------------------------- item.add
     [&] {
-        Command<ItemAddArgs, ItemAddResult> c;
-        c.name = "item.add";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<ItemAddArgs, ItemAddResult> c("item.add", Kind::Edit, cmd::Exposure::McpTool);
         c.summary = "Add an item on a track: notation, a MIDI or audio file, or a clip's copy.";
         c.description =
             "position in beats (quarter notes from the start) or bar (1-based). notation: e.g. "
@@ -649,10 +646,7 @@ void registerItemCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- item.remove / item.move
     [&] {
-        Command<ItemRef, Empty> c;
-        c.name = "item.remove";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<ItemRef, Empty> c("item.remove", Kind::Edit, cmd::Exposure::McpTool);
         c.summary = "Remove an item with its takes (unpooled sources go too).";
         c.tags = {"item"};
         c.args = schema::object<ItemRef>("item_ref")
@@ -660,7 +654,6 @@ void registerItemCommands(cmd::Registry& registry) {
                      .defaultValue(false)
                      .field("item", &ItemRef::item, timelineItemArg())
                      .build();
-        c.result = emptySchema();
         c.examples = {{"Remove", j(R"({"item": "it_1"})"), j("{}"), "song_with_item"}};
         c.run = [](const ItemRef& a, Context& ctx) -> Result<Empty> {
             SUPPLE_TRY(refuseClip(a.item, "/item", "remove a clip with clip.remove"));
@@ -677,10 +670,7 @@ void registerItemCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<ItemMoveArgs, Empty> c;
-        c.name = "item.move";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ItemMoveArgs, Empty> c("item.move", Kind::Edit);
         c.summary = "Move an item in time (position in beats or bar) and/or to another track.";
         c.tags = {"item"};
         c.args = schema::object<ItemMoveArgs>("item_move_args")
@@ -692,7 +682,6 @@ void registerItemCommands(cmd::Registry& registry) {
                             schema::integer().range(1, std::numeric_limits<int>::max()))
                      .field("track", &ItemMoveArgs::track, idArg("tr", "Track"))
                      .build();
-        c.result = emptySchema();
         c.examples = {
             {"Two bars later", j(R"({"item": "it_1", "bar": 3})"), j("{}"), "song_with_item"}};
         c.run = [](const ItemMoveArgs& a, Context& ctx) -> Result<Empty> {
@@ -724,10 +713,7 @@ void registerItemCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- midi.write / midi.get
     [&] {
-        Command<MidiWriteArgs, MidiWriteResult> c;
-        c.name = "midi.write";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<MidiWriteArgs, MidiWriteResult> c("midi.write", Kind::Edit, cmd::Exposure::McpTool);
         c.summary =
             "Replace an item's or clip's MIDI with notation (keeping its place and length).";
         c.description =
@@ -836,10 +822,7 @@ void registerItemCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<MidiGetArgs, MidiGetResult> c;
-        c.name = "midi.get";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<MidiGetArgs, MidiGetResult> c("midi.get", Kind::Query, cmd::Exposure::McpTool);
         c.summary = "Read an item's or clip's MIDI as notation, with its key and chords.";
         c.description =
             "Pitch names follow the key and chord that hold at each note's start (a chord tone "
@@ -1066,10 +1049,7 @@ void registerItemCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<ItemSetArgs, Empty> c;
-        c.name = "item.set";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<ItemSetArgs, Empty> c("item.set", Kind::Edit, cmd::Exposure::McpTool);
         c.summary = "Set an item's position, length, playback, fades, name, color, or lock.";
         c.description =
             "Positions and lengths are in beats; fades are in seconds. Name is the active take's "
@@ -1100,7 +1080,6 @@ void registerItemCommands(cmd::Registry& registry) {
                      .field("color", &ItemSetArgs::color, schema::string())
                      .field("timebase", &ItemSetArgs::timebase, model::itemTimebaseSchema())
                      .build();
-        c.result = emptySchema();
         c.examples = {
             {"Lower an item", j(R"({"item":"it_1","gain_db":"-3 dB"})"), j("{}"), "song_with_item"},
             {"Keep an item at its time when the tempo changes",
@@ -1157,10 +1136,7 @@ void registerItemCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<ItemDuplicateArgs, ItemDuplicateResult> c;
-        c.name = "item.duplicate";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ItemDuplicateArgs, ItemDuplicateResult> c("item.duplicate", Kind::Edit);
         c.summary = "Copy an item and its takes to a new position (default: right after).";
         c.tags = {"item"};
         c.args = schema::object<ItemDuplicateArgs>("item_duplicate_args")
@@ -1205,10 +1181,7 @@ void registerItemCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<ItemPasteArgs, ItemPasteResult> c;
-        c.name = "item.paste";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ItemPasteArgs, ItemPasteResult> c("item.paste", Kind::Edit);
         c.summary = "Copy items as they were in a version to tracks and beats.";
         c.description =
             "version: where the items are read (default: now) — a GUI copy or cut remembers the "
@@ -1337,10 +1310,7 @@ void registerItemCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<ItemSplitArgs, SplitResult> c;
-        c.name = "item.split";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ItemSplitArgs, SplitResult> c("item.split", Kind::Edit);
         c.summary = "Split an item at a beat, optionally at the prior audio zero crossing.";
         c.description =
             "snap defaults to none. zero_crossing searches the active take's prepared playback "

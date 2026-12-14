@@ -152,10 +152,7 @@ void registerScriptCommands(cmd::Registry& registry) {
                    integer().doc("Lua instructions the run executed."))
             .build();
 
-    cmd::Command<RunArgs, RunResult> command;
-    command.name = "script.run";
-    command.kind = cmd::Kind::Action;
-    command.exposure = cmd::Exposure::McpExec;
+    cmd::Command<RunArgs, RunResult> command("script.run", cmd::Kind::Action);
     command.summary = "Run a Lua script on the command bus.";
     command.description =
         "Every call the script makes goes through the command registry, so it is validated, "

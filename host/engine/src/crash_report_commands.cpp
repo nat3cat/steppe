@@ -75,10 +75,7 @@ auto incidentSchema(const char* name) {
 
 void registerCrashReportCommands(cmd::Registry& registry) {
     [&] {
-        Command<ListArgs, json::Value> c;
-        c.name = "crash.list";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ListArgs, json::Value> c("crash.list", Kind::Query);
         c.summary = "The crash reports earlier runs left, newest first.";
         c.description =
             "Each report says when it was written, which build and role, how the run ended "
@@ -98,7 +95,6 @@ void registerCrashReportCommands(cmd::Registry& registry) {
         c.args = schema::object<ListArgs>("crash_list_args")
                      .field("limit", &ListArgs::limit, schema::integer().range(1, 200))
                      .build();
-        c.result = schema::any();
         c.examples = {{"The reports left behind", json::Value::object(),
                        j(R"({"reports":"<any>","reports_total":1,"unreported":[],
                             "unreported_total":0,"live_runs":0,"reports_pending":0,
@@ -134,10 +130,7 @@ void registerCrashReportCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<IncidentArgs, json::Value> c;
-        c.name = "crash.read";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<IncidentArgs, json::Value> c("crash.read", Kind::Query);
         c.summary = "One crash report in full.";
         c.description =
             "The report as the supervisor wrote it (schema supple.crash-report/1.0): the run, the "
@@ -147,7 +140,6 @@ void registerCrashReportCommands(cmd::Registry& registry) {
             "tens of kilobytes and at most 4 MiB.";
         c.tags = {"diagnostics"};
         c.args = incidentSchema("crash_read_args");
-        c.result = schema::any();
         c.errors = {{"crash.no_report", "no finished report has that incident id",
                      "list the reports with crash.list"}};
         c.examples = {{"Read a report", j(std::string(R"({"incident":")") + kIncident + "\"}"),
@@ -166,10 +158,7 @@ void registerCrashReportCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<IncidentArgs, json::Value> c;
-        c.name = "crash.acknowledge";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<IncidentArgs, json::Value> c("crash.acknowledge", Kind::Action);
         c.summary = "Mark a crash report, or a run that left none, as seen.";
         c.description =
             "Writes a small marker beside the report; the report itself is never changed. "
@@ -178,7 +167,6 @@ void registerCrashReportCommands(cmd::Registry& registry) {
             "Repeating it changes nothing.";
         c.tags = {"diagnostics"};
         c.args = incidentSchema("crash_acknowledge_args");
-        c.result = schema::any();
         c.errors = {{"crash.no_report", "no finished report or ended run has that incident id",
                      "list the reports with crash.list"}};
         c.examples = {{"Acknowledge a report",
@@ -196,10 +184,7 @@ void registerCrashReportCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<IncidentArgs, json::Value> c;
-        c.name = "crash.settle";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<IncidentArgs, json::Value> c("crash.settle", Kind::Action);
         c.summary = "Mark the suspicion a crash report raised as resolved.";
         c.description =
             "Writes a small marker beside the report; the report itself is never changed. A "
@@ -210,7 +195,6 @@ void registerCrashReportCommands(cmd::Registry& registry) {
             "cannot be settled. Repeating it changes nothing.";
         c.tags = {"diagnostics"};
         c.args = incidentSchema("crash_settle_args");
-        c.result = schema::any();
         c.errors = {{"crash.no_report", "no finished report has that incident id",
                      "list the reports with crash.list"}};
         c.examples = {{"Settle a report", j(std::string(R"({"incident":")") + kIncident + "\"}"),
@@ -227,17 +211,13 @@ void registerCrashReportCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<IncidentArgs, json::Value> c;
-        c.name = "crash.delete";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<IncidentArgs, json::Value> c("crash.delete", Kind::Action);
         c.summary = "Delete one crash report, or the record of a run that left none.";
         c.description =
             "Removes the report file, its acknowledgement and an idle run marker. It cannot be "
             "undone. A run that is still live or a report still being written is refused.";
         c.tags = {"diagnostics"};
         c.args = incidentSchema("crash_delete_args");
-        c.result = schema::any();
         c.errors = {{"crash.no_report", "no finished report or ended run has that incident id",
                      "list the reports with crash.list"}};
         c.examples = {{"Delete a report", j(std::string(R"({"incident":")") + kIncident + "\"}"),
@@ -254,10 +234,7 @@ void registerCrashReportCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<NoArgs, json::Value> c;
-        c.name = "crash.clear";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<NoArgs, json::Value> c("crash.clear", Kind::Action);
         c.summary = "Delete every finished crash report and record of an ended run.";
         c.description =
             "Removes what crash.list shows as over: reports and unreported runs, with their "
@@ -265,7 +242,6 @@ void registerCrashReportCommands(cmd::Registry& registry) {
             "files that are not valid reports are left alone. Returns how many incidents went.";
         c.tags = {"diagnostics"};
         c.args = schema::object<NoArgs>("crash_clear_args").build();
-        c.result = schema::any();
         c.examples = {{"Clear the reports", json::Value::object(), j(R"({"deleted":1})"),
                        "song_with_crash_report"}};
         c.run = [](const NoArgs&, Context& ctx) -> Result<json::Value> {

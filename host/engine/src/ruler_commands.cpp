@@ -93,10 +93,7 @@ void registerRulerCommands(cmd::Registry& registry) {
         const std::string fixture = Region ? "song_with_region" : "song_with_marker";
         const std::string exampleId = Region ? "rg_1" : "mk_1";
         {
-            Command<RulerArgs, IdResult> c;
-            c.name = stem + ".add";
-            c.kind = Kind::Edit;
-            c.exposure = cmd::Exposure::McpExec;
+            Command<RulerArgs, IdResult> c(stem + ".add", Kind::Edit);
             c.summary = Region ? "Add a named region in beats." : "Add a named marker in beats.";
             c.tags = {"ruler"};
             c.args = rulerArgsSchema<RulerArgs, Region, false>((stem + "_add_args").c_str());
@@ -127,14 +124,10 @@ void registerRulerCommands(cmd::Registry& registry) {
             addChecked(registry, std::move(c));
         }
         {
-            Command<RulerSetArgs, Empty> c;
-            c.name = stem + ".set";
-            c.kind = Kind::Edit;
-            c.exposure = cmd::Exposure::McpExec;
+            Command<RulerSetArgs, Empty> c(stem + ".set", Kind::Edit);
             c.summary = "Edit a ruler's position, name, or color.";
             c.tags = {"ruler"};
             c.args = rulerArgsSchema<RulerSetArgs, Region, true>((stem + "_set_args").c_str());
-            c.result = emptySchema();
             c.examples = {{"Rename",
                            j(std::string("{\"id\":\"") + exampleId + "\",\"name\":\"Bridge\"}"),
                            j("{}"), fixture}};
@@ -161,17 +154,13 @@ void registerRulerCommands(cmd::Registry& registry) {
             addChecked(registry, std::move(c));
         }
         {
-            Command<RulerRef, Empty> c;
-            c.name = stem + ".remove";
-            c.kind = Kind::Edit;
-            c.exposure = cmd::Exposure::McpExec;
+            Command<RulerRef, Empty> c(stem + ".remove", Kind::Edit);
             c.summary = "Remove a ruler.";
             c.tags = {"ruler"};
             c.args = schema::object<RulerRef>("ruler_ref")
                          .field("id", &RulerRef::id,
                                 idArg(Region ? "rg" : "mk", Region ? "Region" : "Marker"))
                          .build();
-            c.result = emptySchema();
             c.examples = {
                 {"Remove", j(std::string("{\"id\":\"") + exampleId + "\"}"), j("{}"), fixture}};
             c.run = [](const RulerRef& a, Context& ctx) -> Result<Empty> {
@@ -183,13 +172,9 @@ void registerRulerCommands(cmd::Registry& registry) {
             addChecked(registry, std::move(c));
         }
         {
-            Command<cmd::NoArgs, RulerList> c;
-            c.name = stem + ".list";
-            c.kind = Kind::Query;
-            c.exposure = cmd::Exposure::McpExec;
+            Command<cmd::NoArgs, RulerList> c(stem + ".list", Kind::Query);
             c.summary = "List rulers in this project.";
             c.tags = {"ruler"};
-            c.args = schema::object<cmd::NoArgs>("no_args").build();
             c.result = rulerListSchema(Region);
             c.examples = {{"List empty", j("{}"),
                            Region ? j(R"({"regions":[]})") : j(R"({"markers":[]})"), "empty"}};
@@ -219,10 +204,7 @@ void registerRulerCommands(cmd::Registry& registry) {
     rulerCommands.template operator()<false>();
     rulerCommands.template operator()<true>();
     [&] {
-        Command<TimeArgs, TimeResult> c;
-        c.name = "time.convert";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<TimeArgs, TimeResult> c("time.convert", Kind::Query);
         c.summary = "Convert a seconds, beat, or bar position to all three time domains.";
         c.tags = {"time"};
         c.args = schema::object<TimeArgs>("time_convert_args")

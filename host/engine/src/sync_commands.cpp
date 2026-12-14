@@ -365,7 +365,7 @@ void EngineApp::serviceSync() {
 // --- commands ----------------------------------------------------------------
 
 namespace {
-struct NoArgs {};
+using cmd::NoArgs;
 struct SyncInfo {
     json::Value settings;
     SyncReport status;
@@ -416,10 +416,7 @@ void registerSyncCommands(cmd::Registry& registry) {
         "project's timecode) to ltc_output_channel, replacing whatever a master plays there, at "
         "ltc_level_db.";
     [&] {
-        cmd::Command<NoArgs, SyncInfo> c;
-        c.name = "sync.get";
-        c.kind = cmd::Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        cmd::Command<NoArgs, SyncInfo> c("sync.get", cmd::Kind::Query);
         c.summary = "Show external sync settings and what the engine hears from the master.";
         c.description = std::string(settingsDoc) +
                         " status: present (the signal arrives), running, locked, state (idle, "
@@ -427,7 +424,6 @@ void registerSyncCommands(cmd::Registry& registry) {
                         "or timecode and rate (mtc, ltc), chase_rate (the live playrate the "
                         "chase applies on top of the saved one) and error_ms.";
         c.tags = {"transport", "sync"};
-        c.args = schema::object<NoArgs>("no_args").build();
         c.result = syncInfoSchema();
         c.examples = {{"Off", parsed("{}"),
                        parsed(R"({"settings": {"source": "off", "midi_input": "", "ltc_input": 1,
@@ -443,10 +439,7 @@ void registerSyncCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        cmd::Command<json::Value, SyncInfo> c;
-        c.name = "sync.set";
-        c.kind = cmd::Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        cmd::Command<json::Value, SyncInfo> c("sync.set", cmd::Kind::Action);
         c.summary = "Set external sync (MIDI clock, MTC, LTC) and LTC output; returns them.";
         c.description = std::string(settingsDoc) +
                         " Omitted members keep their values. Machine settings: not an undo step, "

@@ -19,6 +19,7 @@
 #include "fx_presets.h"
 #include "learn_binding.h"
 #include "module_library.h"
+#include "rack_commands.h"
 #include "rack_runtime.h"
 #include "supple/base/chars.h"
 #include "supple/base/files.h"
@@ -39,7 +40,6 @@ void registerRackPatchCommand(cmd::Registry& registry);
 
 namespace {
 
-using cmd::Command;
 using cmd::Context;
 using cmd::Kind;
 using model::Id;
@@ -832,16 +832,6 @@ struct CableSet {
     std::optional<std::string> color;
 };
 
-template <class A>
-void common(Command<A, json::Value>& c, std::string name, Kind kind, std::string summary) {
-    c.name = std::move(name);
-    c.kind = kind;
-    c.exposure = cmd::Exposure::McpExec;
-    c.summary = std::move(summary);
-    c.tags = {"rack", "modular"};
-    c.result = schema::any();
-}
-
 auto coordinate() {
     return schema::number().range(-model::kMaxRackCoordinate, model::kMaxRackCoordinate);
 }
@@ -862,8 +852,8 @@ double defaultAmount(const sd::ParamModel& p) {
 
 // ---------------------------------------------------------------- rack.add
 void registerRackAddCommand(cmd::Registry& registry) {
-    Command<RackAdd, json::Value> c;
-    common(c, "rack.add", Kind::Edit, "Add a modular rack on a channel, its Out the input.");
+    auto c = rackCommand<RackAdd>("rack.add", Kind::Edit,
+                                  "Add a modular rack on a channel, its Out the input.");
     c.description =
         "A rack is a patching space homed on a channel (track, or a new channel named "
         "after name). It starts with an Out module, replacing the channel's previous "
@@ -948,8 +938,8 @@ void registerRackAddCommand(cmd::Registry& registry) {
 
 // ---------------------------------------------------------------- rack.remove
 void registerRackRemoveCommand(cmd::Registry& registry) {
-    Command<RackRef, json::Value> c;
-    common(c, "rack.remove", Kind::Edit, "Remove a rack with its modules and cables.");
+    auto c = rackCommand<RackRef>("rack.remove", Kind::Edit,
+                                  "Remove a rack with its modules and cables.");
     c.description =
         "Channels that took one of its Out modules as input lose it; sends into its In "
         "modules go; plugin modules' plug-ins go with them.";
@@ -972,8 +962,8 @@ void registerRackRemoveCommand(cmd::Registry& registry) {
 
 // ---------------------------------------------------------------- rack.set
 void registerRackSetCommand(cmd::Registry& registry) {
-    Command<RackSet, json::Value> c;
-    common(c, "rack.set", Kind::Edit, "Rename a rack or move it to another channel.");
+    auto c = rackCommand<RackSet>("rack.set", Kind::Edit,
+                                  "Rename a rack or move it to another channel.");
     c.description =
         "name \"\" shows the home channel's name. track moves its home (its Out modules "
         "keep feeding the channels they feed; Notes modules without a source follow the "
@@ -1010,12 +1000,11 @@ void registerRackSetCommand(cmd::Registry& registry) {
 
 // ---------------------------------------------------------------- rack.list
 void registerRackListCommand(cmd::Registry& registry) {
-    Command<cmd::NoArgs, json::Value> c;
-    common(c, "rack.list", Kind::Query, "List racks: home channels, module counts, Outs.");
+    auto c = rackCommand<cmd::NoArgs>("rack.list", Kind::Query,
+                                      "List racks: home channels, module counts, Outs.");
     c.description =
         "Each Out lists the channels it is the input of (channels) and, when it has any, "
         "its rack sends to busses and masters (sends: {route, to}, ADR-0075).";
-    c.args = schema::object<cmd::NoArgs>("no_args").build();
     c.examples = {{"One rack", j("{}"),
                    j(R"({"racks": [{"rack": "rk_1", "name": "Bass", "track": "tr_1",
                          "modules": 3, "cables": 1, "outs": [{"module": "mo_1",
@@ -1046,9 +1035,9 @@ void registerRackListCommand(cmd::Registry& registry) {
 
 // ---------------------------------------------------------------- rack.get
 void registerRackGetCommand(cmd::Registry& registry) {
-    Command<RackGet, json::Value> c;
-    common(c, "rack.get", Kind::Query,
-           "A rack's modules with their changed knobs, cables, Outs and problems.");
+    auto c = rackCommand<RackGet>(
+        "rack.get", Kind::Query,
+        "A rack's modules with their changed knobs, cables, Outs and problems.");
     c.description =
         "Reads the modules placed in a rack, including each one's knobs (module.get reads a "
         "module type's source instead). Modules with their type, label, place and size and the "
@@ -1160,8 +1149,8 @@ void registerRackGetCommand(cmd::Registry& registry) {
 
 // ---------------------------------------------------------------- module.list
 void registerModuleListCommand(cmd::Registry& registry) {
-    Command<ModuleList, json::Value> c;
-    common(c, "module.list", Kind::Query, "List module types: id, name, tags, what they do.");
+    auto c = rackCommand<ModuleList>("module.list", Kind::Query,
+                                     "List module types: id, name, tags, what they do.");
     c.description =
         "Host modules (Out, In, Notes, Transport) first, then stock, the user's library and "
         "the project's. query matches names, ids, tags and descriptions; tag one tag.";
@@ -1211,9 +1200,9 @@ void registerModuleListCommand(cmd::Registry& registry) {
 
 // ---------------------------------------------------------------- module.describe
 void registerModuleDescribeCommand(cmd::Registry& registry) {
-    Command<ModuleDescribe, json::Value> c;
-    common(c, "module.describe", Kind::Query,
-           "A module type's knobs, inputs and outputs, with units and help.");
+    auto c = rackCommand<ModuleDescribe>(
+        "module.describe", Kind::Query,
+        "A module type's knobs, inputs and outputs, with units and help.");
     c.description =
         "type (an id or a short name, \"vca\") or module (a module's type). Knobs: key, "
         "name, kind (number, integer, choice, toggle), unit, min, max, default, choices "
@@ -1256,8 +1245,8 @@ void registerModuleDescribeCommand(cmd::Registry& registry) {
 
 // ---------------------------------------------------------------- module.add
 void registerModuleAddCommand(cmd::Registry& registry) {
-    Command<ModuleAdd, json::Value> c;
-    common(c, "module.add", Kind::Edit, "Add a module to a rack: a type with knob values.");
+    auto c = rackCommand<ModuleAdd>("module.add", Kind::Edit,
+                                    "Add a module to a rack: a type with knob values.");
     c.description =
         "type: an id or a short name (\"vca\", \"notes\"; module.list). x, y: its top-left "
         "corner in the rack (default: right of the others). params: knob values by key in "
@@ -1399,8 +1388,8 @@ void registerModuleAddCommand(cmd::Registry& registry) {
 
 // ---------------------------------------------------------------- module.remove
 void registerModuleRemoveCommand(cmd::Registry& registry) {
-    Command<ModuleRef, json::Value> c;
-    common(c, "module.remove", Kind::Edit, "Remove a module with its cables.");
+    auto c =
+        rackCommand<ModuleRef>("module.remove", Kind::Edit, "Remove a module with its cables.");
     c.description =
         "Also its knob envelopes; an Out module's channels lose it as input; an In "
         "module's sends go; a plugin module's plug-in goes.";
@@ -1420,8 +1409,8 @@ void registerModuleRemoveCommand(cmd::Registry& registry) {
 
 // ---------------------------------------------------------------- module.set
 void registerModuleSetCommand(cmd::Registry& registry) {
-    Command<ModuleSet, json::Value> c;
-    common(c, "module.set", Kind::Edit, "Set a module's knobs, label, place or bypass.");
+    auto c = rackCommand<ModuleSet>("module.set", Kind::Edit,
+                                    "Set a module's knobs, label, place or bypass.");
     c.description =
         "params merge into its knobs (a number in the knob's unit, or text in it, \"80 %\" "
         "or \"1.2 kHz\"; a percent knob such as a Macro's runs 0 to 100; a number outside the "
@@ -1511,8 +1500,8 @@ void registerModuleSetCommand(cmd::Registry& registry) {
 
 // ---------------------------------------------------------------- module.duplicate
 void registerModuleDuplicateCommand(cmd::Registry& registry) {
-    Command<ModuleDuplicate, json::Value> c;
-    common(c, "module.duplicate", Kind::Edit, "Duplicate modules, with the cables between them.");
+    auto c = rackCommand<ModuleDuplicate>("module.duplicate", Kind::Edit,
+                                          "Duplicate modules, with the cables between them.");
     c.description =
         "The copies sit dx, dy from the originals (default 0, 40 below the lowest). "
         "cables (default true): cables among the given modules are copied too. Plugin "
@@ -1590,8 +1579,8 @@ void registerModuleDuplicateCommand(cmd::Registry& registry) {
 
 // ---------------------------------------------------------------- module.randomize
 void registerModuleRandomizeCommand(cmd::Registry& registry) {
-    Command<ModuleRandomize, json::Value> c;
-    common(c, "module.randomize", Kind::Edit, "Move a module's knobs at random, by an amount.");
+    auto c = rackCommand<ModuleRandomize>("module.randomize", Kind::Edit,
+                                          "Move a module's knobs at random, by an amount.");
     c.description =
         "amount 0..1 (default 0.25): how far each knob may move, as a share of its range "
         "(choices change with that probability); switches stay. seed makes it repeatable. "
@@ -1645,8 +1634,8 @@ void registerModuleRandomizeCommand(cmd::Registry& registry) {
 
 // ---------------------------------------------------------------- cable.add
 void registerCableAddCommand(cmd::Registry& registry) {
-    Command<CableAdd, json::Value> c;
-    common(c, "cable.add", Kind::Edit, "Connect an output to an input or a knob.");
+    auto c =
+        rackCommand<CableAdd>("cable.add", Kind::Edit, "Connect an output to an input or a knob.");
     c.description =
         "from: \"mo_N.<output>\"; to: \"mo_N.<input>\" or \"mo_N.<knob>\" (a modulation "
         "cable: amount is the knob's movement at a signal of 1, in octaves for a frequency, "
@@ -1756,8 +1745,8 @@ void registerCableAddCommand(cmd::Registry& registry) {
 
 // ---------------------------------------------------------------- cable.remove
 void registerCableRemoveCommand(cmd::Registry& registry) {
-    Command<CableRemove, json::Value> c;
-    common(c, "cable.remove", Kind::Edit, "Remove a cable, by id or by its two ends.");
+    auto c = rackCommand<CableRemove>("cable.remove", Kind::Edit,
+                                      "Remove a cable, by id or by its two ends.");
     c.args = schema::object<CableRemove>("cable_remove_args")
                  .field("cable", &CableRemove::cable, idOf("cb", "Cable"))
                  .field("from", &CableRemove::from, endSchema())
@@ -1791,8 +1780,8 @@ void registerCableRemoveCommand(cmd::Registry& registry) {
 
 // ---------------------------------------------------------------- cable.set
 void registerCableSetCommand(cmd::Registry& registry) {
-    Command<CableSet, json::Value> c;
-    common(c, "cable.set", Kind::Edit, "Set a modulation cable's amount or a cable's colour.");
+    auto c = rackCommand<CableSet>("cable.set", Kind::Edit,
+                                   "Set a modulation cable's amount or a cable's colour.");
     c.args = schema::object<CableSet>("cable_set_args")
                  .field("cable", &CableSet::cable, idOf("cb", "Cable"))
                  .field("amount", &CableSet::amount, schema::number())
@@ -2103,9 +2092,8 @@ double numberOr(const json::Value& o, const char* key, double fallback = 0) {
 void registerRackPresetCommands(cmd::Registry& registry) {
     // ---------------------------------------------------------------- rack.preset.save
     [&] {
-        Command<PresetSave, json::Value> c;
-        common(c, "rack.preset.save", Kind::Action,
-               "Save a rack's modules and cables as a preset.");
+        auto c = rackCommand<PresetSave>("rack.preset.save", Kind::Action,
+                                         "Save a rack's modules and cables as a preset.");
         c.description =
             "modules: which (default the whole rack); the cables among them come too. Plugin "
             "modules keep their plug-in's settings as it holds them now (warnings: one whose "
@@ -2180,9 +2168,8 @@ void registerRackPresetCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- rack.preset.load
     [&] {
-        Command<PresetLoad, json::Value> c;
-        common(c, "rack.preset.load", Kind::Edit,
-               "Add a saved preset's modules and cables to a rack.");
+        auto c = rackCommand<PresetLoad>("rack.preset.load", Kind::Edit,
+                                         "Add a saved preset's modules and cables to a rack.");
         c.description =
             "name (rack.preset.list: a saved preset, or else a factory patch) or path (a "
             "preset file). x, y: the group's top-left "
@@ -2538,9 +2525,9 @@ void registerRackPresetCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- rack.preset.list
     [&] {
-        Command<PresetList, json::Value> c;
-        common(c, "rack.preset.list", Kind::Query,
-               "List rack presets, saved and factory: names and contents.");
+        auto c =
+            rackCommand<PresetList>("rack.preset.list", Kind::Query,
+                                    "List rack presets, saved and factory: names and contents.");
         c.description =
             "query: a part of the name or description. factory: true lists only the factory "
             "patches that ship with the app, false only the saved ones (default both). Each "
@@ -2644,8 +2631,8 @@ void registerRackPresetCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- rack.preset.delete
     [&] {
-        Command<PresetName, json::Value> c;
-        common(c, "rack.preset.delete", Kind::Action, "Delete a saved rack preset.");
+        auto c = rackCommand<PresetName>("rack.preset.delete", Kind::Action,
+                                         "Delete a saved rack preset.");
         c.args = schema::object<PresetName>("rack_preset_delete_args")
                      .field("name", &PresetName::name, schema::string().minLength(1))
                      .build();
@@ -2732,8 +2719,8 @@ json::Value knobLearnJson(Id module, const model::ParamLearn& l) {
 
 void registerModuleLearnCommands(cmd::Registry& registry) {
     [&] {
-        Command<KnobLearnArgs, json::Value> c;
-        common(c, "module.learn.set", Kind::Edit, "Let a MIDI controller turn a module's knob.");
+        auto c = rackCommand<KnobLearnArgs>("module.learn.set", Kind::Edit,
+                                            "Let a MIDI controller turn a module's knob.");
         c.description =
             "One binding per knob (a new one replaces it). midi.device: a substring of the MIDI "
             "input's name (empty: any). mode for a CC: absolute, relative1 (127 = -1, 1 = +1), "
@@ -2772,8 +2759,8 @@ void registerModuleLearnCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<KnobLearnRef, json::Value> c;
-        common(c, "module.learn.remove", Kind::Edit, "Remove a module knob's MIDI controller.");
+        auto c = rackCommand<KnobLearnRef>("module.learn.remove", Kind::Edit,
+                                           "Remove a module knob's MIDI controller.");
         c.tags = {"rack", "modular", "midi"};
         c.args = schema::object<KnobLearnRef>("module_learn_remove_args")
                      .field("module", &KnobLearnRef::module, idOf("mo", "Module"))
@@ -2799,8 +2786,8 @@ void registerModuleLearnCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<KnobLearnList, json::Value> c;
-        common(c, "module.learn.list", Kind::Query, "List the MIDI controllers of module knobs.");
+        auto c = rackCommand<KnobLearnList>("module.learn.list", Kind::Query,
+                                            "List the MIDI controllers of module knobs.");
         c.description = "Every module's, or one module's. control names the message in words.";
         c.tags = {"rack", "modular", "midi"};
         c.args = schema::object<KnobLearnList>("module_learn_list_args")
@@ -3107,8 +3094,8 @@ struct RackArrangeArgs {
 };
 
 void registerRackArrangeCommand(cmd::Registry& registry) {
-    Command<RackArrangeArgs, json::Value> c;
-    common(c, "rack.arrange", Kind::Edit, "Lay out a rack's modules by signal flow.");
+    auto c = rackCommand<RackArrangeArgs>("rack.arrange", Kind::Edit,
+                                          "Lay out a rack's modules by signal flow.");
     c.description =
         "Moves the modules (default all the rack's) as rack.patch lays out new ones: left to "
         "right by signal flow along their cables, ordered within columns so cables cross less, "
@@ -3194,8 +3181,8 @@ void registerRackArrangeCommand(cmd::Registry& registry) {
 
 void registerRackPatchCommand(cmd::Registry& registry) {
     registerRackArrangeCommand(registry);
-    Command<RackPatchArgs, json::Value> c;
-    common(c, "rack.patch", Kind::Edit, "Add named modules and the cables among them in one step.");
+    auto c = rackCommand<RackPatchArgs>("rack.patch", Kind::Edit,
+                                        "Add named modules and the cables among them in one step.");
     c.description =
         "modules: {name: {type | plugin, params?, preset?, label?, x?, y?, source?, device?}} as "
         "module.add takes them; a name is lower-case letters, digits and '_'. cables: [{from, "

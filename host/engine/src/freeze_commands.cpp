@@ -270,13 +270,10 @@ Result<json::Value> publish(EngineApp& app, cmd::Dispatcher& dispatcher, Work& w
 
 void registerFreezeCommands(cmd::Registry& registry) {
     {
-        cmd::Command<Commit, json::Value> c;
-        c.name = "track.freeze.commit";
-        c.kind = cmd::Kind::Edit;
-        c.exposure = cmd::Exposure::Internal;
+        cmd::Command<Commit, json::Value> c("track.freeze.commit", cmd::Kind::Edit,
+                                            cmd::Exposure::Internal);
         c.summary = "Attach a verified freeze artifact as one replayable edit.";
         c.args = commitSchema();
-        c.result = schema::any();
         c.run = [](const Commit& a, cmd::Context& ctx) -> Result<json::Value> {
             auto& app = ctx.service<EngineApp>();
             auto s = app.view();
@@ -334,10 +331,7 @@ void registerFreezeCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }
     {
-        cmd::Command<Args, json::Value> c;
-        c.name = "track.freeze";
-        c.kind = cmd::Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        cmd::Command<Args, json::Value> c("track.freeze", cmd::Kind::Action);
         c.summary = "Freeze a channel's items and FX to pre-fader audio and release its plugins.";
         c.errors = {{"freeze.unsupported", "the channel has unsupported live dependencies",
                      "disarm it and remove external inputs; use unity master playrate"},
@@ -353,7 +347,6 @@ void registerFreezeCommands(cmd::Registry& registry) {
                      .field("job", &Args::job, schema::boolean())
                      .defaultValue(false)
                      .build();
-        c.result = schema::any();
         c.examples = {
             {"Freeze the channel", *json::parse(R"({"track":"tr_1"})"),
              *json::parse(
@@ -433,17 +426,13 @@ void registerFreezeCommands(cmd::Registry& registry) {
         registry.add(std::move(c));
     }
     {
-        cmd::Command<Args, json::Value> c;
-        c.name = "track.unfreeze";
-        c.kind = cmd::Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        cmd::Command<Args, json::Value> c("track.unfreeze", cmd::Kind::Edit);
         c.summary = "Restore a frozen channel's original items and plugin state.";
         c.errors = {{"freeze.restore", "saved plugins could not be restored",
                      "install or repair the saved plugins before unfreezing"}};
         c.args = schema::object<Args>("track_unfreeze_args")
                      .field("track", &Args::track, model::idSchema())
                      .build();
-        c.result = schema::any();
         c.examples = {{"Unfreeze the channel", *json::parse(R"({"track":"tr_1"})"),
                        *json::parse(R"({"track":"tr_1","frozen":false})"), "song_frozen"}};
         c.run = [](const Args& a, cmd::Context& ctx) -> Result<json::Value> {

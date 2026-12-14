@@ -103,10 +103,7 @@ bool nestedUnder(const model::Session& s, Id ancestor, Id track) {
 void registerTrackCommands(cmd::Registry& registry) {
     // ---------------------------------------------------------------- track.add
     [&] {
-        Command<TrackAddArgs, TrackRef> c;
-        c.name = "track.add";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<TrackAddArgs, TrackRef> c("track.add", Kind::Edit, cmd::Exposure::McpTool);
         c.summary = "Add a track (a channel, buss or master) and return its id.";
         c.description =
             "parent: a buss/master id (default tr_0); masters have no parent; index: position "
@@ -190,10 +187,7 @@ void registerTrackCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- track.remove
     [&] {
-        Command<TrackRef, Empty> c;
-        c.name = "track.remove";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<TrackRef, Empty> c("track.remove", Kind::Edit, cmd::Exposure::McpTool);
         c.summary =
             "Remove a track with its items, clips, fx, routes and envelopes (not a folder).";
         c.description =
@@ -206,7 +200,6 @@ void registerTrackCommands(cmd::Registry& registry) {
         c.args = schema::object<TrackRef>("track_ref")
                      .field("track", &TrackRef::track, idArg("tr", "Track"))
                      .build();
-        c.result = emptySchema();
         c.examples = {{"Remove", j(R"({"track": "tr_1"})"), j("{}"), "song"}};
         c.run = [](const TrackRef& a, Context& ctx) -> Result<Empty> {
             EngineApp& app = engine::app(ctx);
@@ -286,10 +279,7 @@ void registerTrackCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- track.set
     [&] {
-        Command<TrackSetArgs, Empty> c;
-        c.name = "track.set";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<TrackSetArgs, Empty> c("track.set", Kind::Edit, cmd::Exposure::McpTool);
         c.summary = "Set track fields; choosing audio, MIDI or rack input replaces the others.";
         c.description =
             "Only the given fields change. solo: off | on | in_place | defeat. armed + "
@@ -418,7 +408,6 @@ void registerTrackCommands(cmd::Registry& registry) {
                            "feed it in order) or instrument (only the first plug-in with a note "
                            "input hears the track's MIDI; plug-ins' note output goes nowhere)"))
                 .build();
-        c.result = emptySchema();
         c.examples = {
             {"Turn the bass down 4 dB and a little left",
              j(R"({"track": "tr_1", "volume_db": "-4 dB", "pan": -15})"), j("{}"), "song"},
@@ -878,10 +867,7 @@ void registerTrackCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- track.list
     [&] {
-        Command<TrackListArgs, TrackList> c;
-        c.name = "track.list";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<TrackListArgs, TrackList> c("track.list", Kind::Query, cmd::Exposure::McpTool);
         c.summary = "List tracks in tree order with their level, mute/solo, fx and items.";
         c.tags = {"track"};
         c.args = schema::object<TrackListArgs>("track_list_args")
@@ -964,10 +950,7 @@ void registerTrackCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<TrackMoveArgs, Empty> c;
-        c.name = "track.move";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<TrackMoveArgs, Empty> c("track.move", Kind::Edit);
         c.summary = "Move a track under another track or reorder it among its siblings.";
         c.description =
             "parent defaults to the track's current parent (a pure reorder); index defaults to "
@@ -979,7 +962,6 @@ void registerTrackCommands(cmd::Registry& registry) {
                      .field("parent", &TrackMoveArgs::parent, idArg("tr", "Track"))
                      .field("index", &TrackMoveArgs::index, schema::integer().min(0))
                      .build();
-        c.result = emptySchema();
         c.errors = {{"tr.cycle", "the destination is inside the track", "choose another parent"}};
         c.examples = {{"Move a track to the master", j(R"({"track":"tr_1","parent":"tr_0"})"),
                        j("{}"), "song"}};

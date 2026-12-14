@@ -111,10 +111,7 @@ Result<json::Value> analyzeAudio(const audio::AudioData& data, analysis::Detail 
 
 void registerEngineAnalysisCommands(cmd::Registry& registry) {
     {
-        Command<RenderArgs, json::Value> c;
-        c.name = "analyze.render";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<RenderArgs, json::Value> c("analyze.render", Kind::Query, cmd::Exposure::McpTool);
         c.summary = "Analyze a render or audio file: loudness, spectrum, envelope, stereo.";
         c.tags = {"analysis"};
         c.args = schema::object<RenderArgs>("analyze_render_args")
@@ -122,7 +119,6 @@ void registerEngineAnalysisCommands(cmd::Registry& registry) {
                      .field("detail", &RenderArgs::detail, analysis_commands::detailSchema())
                      .defaultValue(DetailArg::Summary)
                      .build();
-        c.result = schema::any();
         c.examples = {
             {"Analyze a mix", obj(R"({"render":"rd_1"})"), obj(R"("<any>")"), "song_with_render"}};
         c.run = [](const RenderArgs& args, Context& ctx) -> Result<json::Value> {
@@ -135,10 +131,7 @@ void registerEngineAnalysisCommands(cmd::Registry& registry) {
         registry.add(std::move(c));
     }
     {
-        Command<TrackArgs, json::Value> c;
-        c.name = "analyze.track";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<TrackArgs, json::Value> c("analyze.track", Kind::Query, cmd::Exposure::McpTool);
         c.summary = "Render one track's output offline and analyze it.";
         c.tags = {"analysis"};
         c.args = schema::object<TrackArgs>("analyze_track_args")
@@ -150,7 +143,6 @@ void registerEngineAnalysisCommands(cmd::Registry& registry) {
                      .field("detail", &TrackArgs::detail, analysis_commands::detailSchema())
                      .defaultValue(DetailArg::Summary)
                      .build();
-        c.result = schema::any();
         c.examples = {
             {"Analyze a track", obj(R"({"track":"tr_1"})"), obj(R"("<any>")"), "song_with_item"}};
         c.run = [](const TrackArgs& args, Context& ctx) -> Result<json::Value> {
@@ -163,10 +155,8 @@ void registerEngineAnalysisCommands(cmd::Registry& registry) {
         registry.add(std::move(c));
     }
     {
-        Command<CompareArgs, analysis_commands::CompareResult> c;
-        c.name = "analyze.compare";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<CompareArgs, analysis_commands::CompareResult> c("analyze.compare", Kind::Query,
+                                                                 cmd::Exposure::McpTool);
         c.summary = "Compare two renders or track outputs by perceptual descriptors.";
         c.tags = {"analysis"};
         c.args = schema::object<CompareArgs>("analyze_compare_args")
@@ -192,10 +182,7 @@ void registerEngineAnalysisCommands(cmd::Registry& registry) {
         registry.add(std::move(c));
     }
     {
-        Command<MaskingArgs, json::Value> c;
-        c.name = "analyze.masking";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<MaskingArgs, json::Value> c("analyze.masking", Kind::Query);
         c.summary = "Estimate masking between two tracks over the same range.";
         c.tags = {"analysis"};
         c.args =
@@ -205,7 +192,6 @@ void registerEngineAnalysisCommands(cmd::Registry& registry) {
                 .field("start_beat", &MaskingArgs::startBeat, schema::number().min(0))
                 .field("end_beat", &MaskingArgs::endBeat, schema::number().exclusiveMin(0))
                 .build();
-        c.result = schema::any();
         c.examples = {{"One track against itself",
                        obj(R"({"masker_track":"tr_1","maskee_track":"tr_1"})"), obj(R"("<any>")"),
                        "song_with_fx"}};

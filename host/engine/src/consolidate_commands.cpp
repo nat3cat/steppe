@@ -275,13 +275,10 @@ Result<json::Value> publish(EngineApp& app, cmd::Dispatcher& dispatcher, Work& w
 }  // namespace
 
 void registerConsolidateCommands(cmd::Registry& registry) {
-    cmd::Command<Commit, json::Value> commit;
-    commit.name = "item.consolidate.commit";
-    commit.kind = cmd::Kind::Edit;
-    commit.exposure = cmd::Exposure::Internal;
+    cmd::Command<Commit, json::Value> commit("item.consolidate.commit", cmd::Kind::Edit,
+                                             cmd::Exposure::Internal);
     commit.summary = "Attach consolidated audio and merge MIDI as one replayable edit.";
     commit.args = commitSchema();
-    commit.result = schema::any();
     commit.errors = {{"item.consolidate_stale",
                       "the selection, or what its render read, changed since the job began",
                       "consolidate again once the edits are done"}};
@@ -348,10 +345,7 @@ void registerConsolidateCommands(cmd::Registry& registry) {
     };
     addChecked(registry, std::move(commit));
 
-    cmd::Command<Args, json::Value> command;
-    command.name = "item.consolidate";
-    command.kind = cmd::Kind::Action;
-    command.exposure = cmd::Exposure::McpExec;
+    cmd::Command<Args, json::Value> command("item.consolidate", cmd::Kind::Action);
     command.summary = "Consolidate selected audio and MIDI per track in a background job.";
     command.description =
         "Partitions by track and active source kind. Audio bakes active takes, item controls, "
@@ -362,7 +356,6 @@ void registerConsolidateCommands(cmd::Registry& registry) {
         "matching lanes/groups. One undo step after successful job publication. No item-count "
         "cap; existing render/source sample budgets apply. job.get returns resulting items/files.";
     command.args = argsSchema();
-    command.result = schema::any();
     command.errors = {
         {"item.consolidate_stale",
          "the selection, or what its render read (a route's source, a track it hears), changed",

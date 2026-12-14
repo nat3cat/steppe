@@ -213,10 +213,7 @@ Result<ExportResult> exportMidi(const EngineApp& app, const model::Session& s,
 }  // namespace
 
 void registerExportCommands(cmd::Registry& registry) {
-    cmd::Command<ExportArgs, ExportResult> c;
-    c.name = "item.export";
-    c.kind = cmd::Kind::Action;
-    c.exposure = cmd::Exposure::McpExec;
+    cmd::Command<ExportArgs, ExportResult> c("item.export", cmd::Kind::Action);
     c.summary = "Write an item's raw audio (WAV) or its MIDI (SMF) to a file.";
     c.description =
         "Exports the active take over the part the item covers (trims and splits respected). "

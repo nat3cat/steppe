@@ -371,10 +371,7 @@ Result<model::Route> buildRoute(const RouteArgs& a, const model::Session& s, Eng
 
 void registerRouteCommands(cmd::Registry& registry) {
     [&] {
-        Command<RouteArgs, IdResult> c;
-        c.name = "route.add";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<RouteArgs, IdResult> c("route.add", Kind::Edit, cmd::Exposure::McpTool);
         c.summary = "Send audio between tracks, or MIDI between channels and rack modules.";
         c.description =
             "The destination must not feed the source. Master accepts routes. With fx instead of "
@@ -419,14 +416,10 @@ void registerRouteCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<RouteSetArgs, Empty> c;
-        c.name = "route.set";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<RouteSetArgs, Empty> c("route.set", Kind::Edit);
         c.summary = "Change a route's endpoints, tap, level, pan, mute, or channel map.";
         c.tags = {"route", "mix"};
         c.args = routeArgsSchema<RouteSetArgs>("route_set_args");
-        c.result = emptySchema();
         c.examples = {
             {"Mute a route", j(R"({"route":"sd_1","mute":true})"), j("{}"), "song_with_route"},
             {"Swap left and right", j(R"({"route":"sd_1","channels":{"from":[1,2],"to":[2,1]}})"),
@@ -460,16 +453,12 @@ void registerRouteCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<RouteRef, Empty> c;
-        c.name = "route.remove";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<RouteRef, Empty> c("route.remove", Kind::Edit);
         c.summary = "Remove a send.";
         c.tags = {"route"};
         c.args = schema::object<RouteRef>("route_ref")
                      .field("route", &RouteRef::route, idArg("sd", "Route"))
                      .build();
-        c.result = emptySchema();
         c.examples = {{"Remove", j(R"({"route":"sd_1"})"), j("{}"), "song_with_route"}};
         c.run = [](const RouteRef& a, Context& ctx) -> Result<Empty> {
             const auto s = app(ctx).view();
@@ -488,13 +477,9 @@ void registerRouteCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<cmd::NoArgs, RouteList> c;
-        c.name = "route.list";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<cmd::NoArgs, RouteList> c("route.list", Kind::Query);
         c.summary = "List sends with endpoints and mixer settings.";
         c.tags = {"route"};
-        c.args = schema::object<cmd::NoArgs>("no_args").build();
         auto entry = schema::object<RouteEntry>("route_entry")
                          .field("id", &RouteEntry::id, schema::string())
                          .field("from", &RouteEntry::from, schema::string())
@@ -537,10 +522,7 @@ void registerRouteCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<RouteMatrixArgs, json::Value> c;
-        c.name = "route.matrix";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<RouteMatrixArgs, json::Value> c("route.matrix", Kind::Query);
         c.summary = "Read audio or MIDI endpoints, existing sends and blocked pairs.";
         c.description =
             "mode: audio (default), midi or hardware_midi (channels/Note Out and hardware inputs "
@@ -570,7 +552,6 @@ void registerRouteCommands(cmd::Registry& registry) {
                                                   "audio, midi or hardware_midi"));
         matrixArgs.defaultValue(std::string("audio"));
         c.args = matrixArgs.build();
-        c.result = schema::any();
         c.examples = {
             {"A song's routing", j("{}"),
              j(R"({"sources":"<any>","destinations":"<any>","sends":"<any>","cycles":"<any>"})"),

@@ -140,10 +140,7 @@ void registerFxCommands(cmd::Registry& registry) {
         struct StateArgs {
             std::string fx, state;
         };
-        Command<StateArgs, Empty> c;
-        c.name = "fx.state.capture";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::Internal;
+        Command<StateArgs, Empty> c("fx.state.capture", Kind::Edit, cmd::Exposure::Internal);
         c.summary = "Record a plug-in's own state change as a replayable edit.";
         c.args =
             schema::object<StateArgs>("fx_state_capture_args")
@@ -153,7 +150,6 @@ void registerFxCommands(cmd::Registry& registry) {
                            .pattern("^sha256:[0-9a-f]{64}$", "a state hash")
                            .doc("The state's blob hash, as the plug-in's state field holds it"))
                 .build();
-        c.result = emptySchema();
         c.run = [](const StateArgs& a, Context& ctx) -> Result<Empty> {
             EngineApp& engine = app(ctx);
             const model::Session s = engine.view();
@@ -181,10 +177,7 @@ void registerFxCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- fx.add
     [&] {
-        Command<FxAddArgs, FxAddResult> c;
-        c.name = "fx.add";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<FxAddArgs, FxAddResult> c("fx.add", Kind::Edit, cmd::Exposure::McpTool);
         c.summary = "Insert a plugin into a track's (or a take's) FX chain and return its id.";
         c.description =
             "plugin: id or name from plugin.list; patch: an initial (partial) patch for semantic "
@@ -337,16 +330,12 @@ void registerFxCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- fx.remove / fx.set
     [&] {
-        Command<FxRef, Empty> c;
-        c.name = "fx.remove";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<FxRef, Empty> c("fx.remove", Kind::Edit, cmd::Exposure::McpTool);
         c.summary = "Remove a plugin instance (and its envelopes).";
         c.tags = {"fx"};
         c.args = schema::object<FxRef>("fx_ref")
                      .field("fx", &FxRef::fx, idArg("fx", "Plugin instance"))
                      .build();
-        c.result = emptySchema();
         c.examples = {{"Remove", j(R"({"fx": "fx_1"})"), j("{}"), "song_with_fx"}};
         c.run = [](const FxRef& a, Context& ctx) -> Result<Empty> {
             EngineApp& app = engine::app(ctx);
@@ -381,10 +370,7 @@ void registerFxCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<FxSetArgs, Empty> c;
-        c.name = "fx.set";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<FxSetArgs, Empty> c("fx.set", Kind::Edit);
         c.summary = "Set instance options: bypass, offline, wet, label, isolation, pins, MIDI.";
         c.description =
             "isolation: in_process, dedicated (the plugin runs in a process of its own: a "
@@ -418,7 +404,6 @@ void registerFxCommands(cmd::Registry& registry) {
                                 {{model::MidiOutputMode::Replace, "replace"},
                                  {model::MidiOutputMode::Merge, "merge"}}))
                      .build();
-        c.result = emptySchema();
         c.examples = {
             {"Half wet", j(R"({"fx": "fx_1", "wet": "50%"})"), j("{}"), "song_with_fx"},
             {"Key the plugin from channels 3/4", j(R"({"fx": "fx_1", "pins": {"key": [3, 4]}})"),
@@ -470,10 +455,7 @@ void registerFxCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<FxRef, Empty> c;
-        c.name = "fx.restart";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<FxRef, Empty> c("fx.restart", Kind::Action);
         c.summary = "Re-create a plugin instance from its saved patch/state (after a crash).";
         c.description =
             "engine.status lists failed_fx: isolated plugins whose process crashed or hung. "
@@ -482,7 +464,6 @@ void registerFxCommands(cmd::Registry& registry) {
         c.args = schema::object<FxRef>("fx_ref")
                      .field("fx", &FxRef::fx, idArg("fx", "Plugin instance"))
                      .build();
-        c.result = emptySchema();
         c.examples = {{"Restart", j(R"({"fx": "fx_1"})"), j("{}"), "song_with_fx"}};
         c.run = [](const FxRef& a, Context& ctx) -> Result<Empty> {
             EngineApp& app = engine::app(ctx);
@@ -555,10 +536,7 @@ void registerFxCommands(cmd::Registry& registry) {
             .build();
     };
     [&] {
-        Command<FxPatchArgs, MergeResult> c;
-        c.name = "fx.patch.merge";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<FxPatchArgs, MergeResult> c("fx.patch.merge", Kind::Edit, cmd::Exposure::McpTool);
         c.summary = "Merge a partial patch into a plugin instance; returns the effective change.";
         c.description =
             "Semantic plugins only. Values in physical units: {\"params\": {\"gain\": \"-6 dB\"}}. "
@@ -580,10 +558,7 @@ void registerFxCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<FxParamSetArgs, MergeResult> c;
-        c.name = "fx.param.set";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<FxParamSetArgs, MergeResult> c("fx.param.set", Kind::Edit);
         c.summary = "Set semantic parameters in units, or plain plugin parameters by name/id.";
         c.description =
             "Plain CLAP/VST3 values use the declared range or plugin text; read-only parameters "
@@ -637,10 +612,8 @@ void registerFxCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- fx.describe
     [&] {
-        Command<FxDescribeArgs, FxDescription> c;
-        c.name = "fx.describe";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<FxDescribeArgs, FxDescription> c("fx.describe", Kind::Query,
+                                                 cmd::Exposure::McpTool);
         c.summary =
             "Describe an instance, live problems and note names; full adds params and patch.";
         c.tags = {"fx"};
@@ -857,10 +830,7 @@ void registerFxCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<FxMoveArgs, Empty> c;
-        c.name = "fx.move";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<FxMoveArgs, Empty> c("fx.move", Kind::Edit);
         c.summary = "Move a plugin within a track chain or to another track.";
         c.description =
             "Works on the track's chain, on its input chain (an input-chain effect stays on its "
@@ -871,7 +841,6 @@ void registerFxCommands(cmd::Registry& registry) {
                      .field("track", &FxMoveArgs::track, idArg("tr", "Track"))
                      .field("index", &FxMoveArgs::index, schema::integer().min(0))
                      .build();
-        c.result = emptySchema();
         c.examples = {
             {"Move a gain first", j(R"({"fx":"fx_2","index":0})"), j("{}"), "song_with_fx"}};
         c.run = [](const FxMoveArgs& a, Context& ctx) -> Result<Empty> {
@@ -957,10 +926,8 @@ void registerFxCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<FxPatchGetArgs, FxPatchResult> c;
-        c.name = "fx.patch.get";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<FxPatchGetArgs, FxPatchResult> c("fx.patch.get", Kind::Query,
+                                                 cmd::Exposure::McpTool);
         c.summary = "Read a semantic plugin's saved patch.";
         c.tags = {"fx", "patch"};
         c.args = schema::object<FxPatchGetArgs>("fx_patch_get_args")
@@ -994,10 +961,7 @@ void registerFxCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<FxPatchListArgs, FxPatchListResult> c;
-        c.name = "fx.patch.list";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<FxPatchListArgs, FxPatchListResult> c("fx.patch.list", Kind::Query);
         c.summary = "List an instance's read-only factory patches, by name.";
         c.tags = {"fx", "patch"};
         c.args = schema::object<FxPatchListArgs>("fx_patch_list_args")
@@ -1019,10 +983,7 @@ void registerFxCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<FxPatchSetArgs, FxPatchResult> c;
-        c.name = "fx.patch.set";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<FxPatchSetArgs, FxPatchResult> c("fx.patch.set", Kind::Edit);
         c.summary = "Replace a semantic patch, or apply a factory patch by name.";
         c.description =
             "Give exactly one of patch or name. Factory names come from fx.patch.list; omitted "
@@ -1080,10 +1041,7 @@ void registerFxCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<FxParamGetArgs, FxParamResult> c;
-        c.name = "fx.param.get";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<FxParamGetArgs, FxParamResult> c("fx.param.get", Kind::Query);
         c.summary = "Read one saved plugin parameter by semantic key or numeric CLAP id.";
         c.tags = {"fx", "params"};
         c.args = schema::object<FxParamGetArgs>("fx_param_get_args")
@@ -1114,10 +1072,7 @@ void registerFxCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<FxMetersArgs, FxMetersResult> c;
-        c.name = "fx.meters";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<FxMetersArgs, FxMetersResult> c("fx.meters", Kind::Query);
         c.summary = "Read a plugin's meters and readouts, playing now or as a render ended.";
         c.description =
             "The read-only parameters of a plugin: a semantic plugin's by patch key in physical "

@@ -78,10 +78,7 @@ std::vector<std::string> fxOf(EngineApp& app, const host::PluginInfo& info) {
 
 void registerPluginCommands(cmd::Registry& registry) {
     [&] {
-        Command<PluginArgs, PluginList> c;
-        c.name = "plugin.list";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<PluginArgs, PluginList> c("plugin.list", Kind::Query, cmd::Exposure::McpTool);
         c.summary = "List scanned plugins; filter matches id, name, or vendor.";
         c.tags = {"plugin"};
         c.args = schema::object<PluginArgs>("plugin_list_args")
@@ -131,10 +128,7 @@ void registerPluginCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<ScanArgs, PluginList> c;
-        c.name = "plugin.scan";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ScanArgs, PluginList> c("plugin.scan", Kind::Action);
         c.summary = "Rescan configured plugin paths and return the available plugins.";
         c.description =
             "wait: false scans in the background (every module through the supervised "
@@ -223,10 +217,7 @@ void registerPluginCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<OverrideArgs, OverrideResult> c;
-        c.name = "plugin.override";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<OverrideArgs, OverrideResult> c("plugin.override", Kind::Action);
         c.summary = "Load a plug-in normally, on a bridge, or not at all for this run.";
         c.description =
             "A safety choice for a plug-in suspected of crashing: mode bridge runs it in a "
@@ -277,10 +268,7 @@ void registerPluginCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<NoArgs, OverrideList> c;
-        c.name = "plugin.overrides";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<NoArgs, OverrideList> c("plugin.overrides", Kind::Query);
         c.summary = "List the plug-ins this run bridges or has disabled.";
         c.description =
             "What plugin.override set, with the fx of each plug-in in the project now. "

@@ -79,10 +79,7 @@ PlayrateInfo playrateInfo(const model::Session& session, const Engine* engine = 
 void registerTransportCommands(cmd::Registry& registry) {
     // ---------------------------------------------------------------- transport.playrate.*
     [&] {
-        Command<NoArgs, PlayrateInfo> c;
-        c.name = "transport.playrate.get";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<NoArgs, PlayrateInfo> c("transport.playrate.get", Kind::Query);
         c.summary = "Get requested/effective master playrate, pitch mode and active envelope.";
         c.description =
             "requested_rate is the saved project ratio; envelope names the active nonempty "
@@ -93,7 +90,6 @@ void registerTransportCommands(cmd::Registry& registry) {
             "envelope or a sync chase reads as last heard). GUI clients "
             "can use EngineApp::playrateState() without executing/logging a query each sync.";
         c.tags = {"transport", "automation"};
-        c.args = schema::object<NoArgs>("no_args").build();
         c.result = playrateSchema();
         c.examples = {{"Factory settings", j("{}"),
                        j(R"({"requested_rate":1.0,"effective_rate":1.0,"preserve_pitch":false})"),
@@ -104,10 +100,7 @@ void registerTransportCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<PlayrateArgs, PlayrateInfo> c;
-        c.name = "transport.playrate.set";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<PlayrateArgs, PlayrateInfo> c("transport.playrate.set", Kind::Edit);
         c.summary = "Set the project's master playrate ratio and preserve-pitch flag.";
         c.description =
             "rate: finite 0.25..4.0 (default 1); preserve_pitch defaults false in a new project. "
@@ -154,10 +147,7 @@ void registerTransportCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<NoArgs, Empty> c;
-        c.name = "transport.playrate.apply-to-tempo";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<NoArgs, Empty> c("transport.playrate.apply-to-tempo", Kind::Edit);
         c.summary = "Scale every tempo BPM by the master playrate, then reset it to 1.";
         c.description =
             "One version: multiply every BPM by the saved scalar rate, preserving beat "
@@ -166,8 +156,6 @@ void registerTransportCommands(cmd::Registry& registry) {
             "Reject resulting BPM outside 1..1000 before mutation. Existing item timebases "
             "still apply; time-locked audio is not made sound-equivalent by this tempo edit.";
         c.tags = {"transport", "tempo"};
-        c.args = schema::object<NoArgs>("no_args").build();
-        c.result = emptySchema();
         c.errors = {{"playrate.playing", "the transport is playing",
                      "transport.stop before applying playrate to tempo"},
                     {"record.playrate", "a recording is active", "transport.stop first"},
@@ -222,15 +210,12 @@ void registerTransportCommands(cmd::Registry& registry) {
                      false},
           std::tuple{"record", "Play and record every armed track's input or master's output.",
                      true}}) {
-        Command<NoArgs, TransportInfo> c;
-        c.name = std::string("transport.") + action;
-        c.kind = Kind::Action;
+        Command<NoArgs, TransportInfo> c(std::string("transport.") + action, Kind::Action);
         c.exposure = c.name == "transport.play" || c.name == "transport.stop"
                          ? cmd::Exposure::McpTool
                          : cmd::Exposure::McpExec;
         c.summary = summary;
         c.tags = {"transport"};
-        c.args = schema::object<NoArgs>("no_args").build();
         c.result = transportSchema();
         c.errors = {{"engine.stopped", "the engine is not running", "engine.start first"},
                     {"record.nothing_armed", "no armed track has an input",
@@ -275,10 +260,7 @@ void registerTransportCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }
     [&] {
-        Command<SeekArgs, TransportInfo> c;
-        c.name = "transport.seek";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<SeekArgs, TransportInfo> c("transport.seek", Kind::Action, cmd::Exposure::McpTool);
         c.summary = "Move the play position (one of seconds, beat or bar).";
         c.description =
             "With master playrate enabled, prepare file-source converters off-thread "
@@ -323,13 +305,9 @@ void registerTransportCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<NoArgs, TransportInfo> c;
-        c.name = "transport.get";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<NoArgs, TransportInfo> c("transport.get", Kind::Query);
         c.summary = "The play position and whether it is playing.";
         c.tags = {"transport"};
-        c.args = schema::object<NoArgs>("no_args").build();
         c.result = transportSchema();
         c.errors = {{"engine.stopped", "the engine is not running", "engine.start first"}};
         c.examples = {
@@ -351,10 +329,7 @@ void registerTransportCommands(cmd::Registry& registry) {
             std::optional<int> countInBars;
             std::optional<bool> countInPlayback;
         };
-        Command<MetronomeArgs, MetronomeSettings> c;
-        c.name = "transport.metronome";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<MetronomeArgs, MetronomeSettings> c("transport.metronome", Kind::Action);
         c.summary = "Turn the metronome on or off and set its level; returns the settings.";
         c.description =
             "A click on every beat of the meter while the transport plays (the bar's first "
@@ -402,10 +377,8 @@ void registerTransportCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     for (const bool loop : {true, false}) {
-        Command<RangeArgs, TransportRange> c;
-        c.name = loop ? "transport.loop" : "transport.punch";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<RangeArgs, TransportRange> c(loop ? "transport.loop" : "transport.punch",
+                                             Kind::Action);
         c.summary = loop ? "Set or toggle the loop range: playback reaching its end repeats it."
                          : "Set or toggle the punch range: recordings keep only that range.";
         c.description =

@@ -74,7 +74,7 @@ struct LearnArgs : LearnBindingArgs {
 struct LearnRef {
     std::string fx, param;
 };
-struct Empty {};
+using cmd::Empty;
 struct LearnListArgs {
     std::optional<std::string> fx;
 };
@@ -387,10 +387,7 @@ void EngineApp::commitLearned(bool all) {
 void registerLearnCommands(cmd::Registry& registry) {
     auto fxId = schema::string().pattern("^fx_[0-9]+$", "plugin instance id");
     {
-        Command<LearnArgs, LearnSetResult> c;
-        c.name = "fx.learn.set";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<LearnArgs, LearnSetResult> c("fx.learn.set", Kind::Edit);
         c.summary = "Let a MIDI controller (CC, note, pitch bend) move a plugin parameter.";
         c.description =
             "One binding per parameter (a new one replaces it). midi.device: a substring of the "
@@ -443,17 +440,13 @@ void registerLearnCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }
     {
-        Command<LearnRef, Empty> c;
-        c.name = "fx.learn.remove";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<LearnRef, Empty> c("fx.learn.remove", Kind::Edit);
         c.summary = "Remove a plugin parameter's MIDI controller binding.";
         c.tags = {"fx", "midi"};
         c.args = schema::object<LearnRef>("fx_learn_remove_args")
                      .field("fx", &LearnRef::fx, fxId)
                      .field("param", &LearnRef::param, schema::string().minLength(1))
                      .build();
-        c.result = schema::object<Empty>("empty").build();
         c.examples = {
             {"Free the gain", j(R"({"fx":"fx_2","param":"gain"})"), j("{}"), "song_with_learn"}};
         c.run = [](const LearnRef& a, Context& ctx) -> Result<Empty> {
@@ -478,10 +471,7 @@ void registerLearnCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }
     {
-        Command<LearnListArgs, LearnList> c;
-        c.name = "fx.learn.list";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<LearnListArgs, LearnList> c("fx.learn.list", Kind::Query);
         c.summary = "List the MIDI controller bindings of plugin parameters.";
         c.description = "Every effect's, or one effect's (fx). control names the message in words.";
         c.tags = {"fx", "midi"};

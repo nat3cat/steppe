@@ -966,10 +966,7 @@ auto clipIdArg() { return idArg("cl", "Clip"); }
 
 void registerSceneCommands(cmd::Registry& registry) {
     [&] {
-        Command<SceneAddArgs, IdResult> c;
-        c.name = "scene.add";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<SceneAddArgs, IdResult> c("scene.add", Kind::Edit);
         c.summary = "Add a scene (launcher column) at the end or an index.";
         c.description =
             "at is the column (0-based, default: after the last); the scenes from there on "
@@ -1011,10 +1008,7 @@ void registerSceneCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<SceneSetArgs, Empty> c;
-        c.name = "scene.set";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<SceneSetArgs, Empty> c("scene.set", Kind::Edit);
         c.summary = "Rename or recolour a scene.";
         c.tags = {"clip launcher", "scene"};
         c.args = schema::object<SceneSetArgs>("scene_set_args")
@@ -1022,7 +1016,6 @@ void registerSceneCommands(cmd::Registry& registry) {
                      .field("name", &SceneSetArgs::name, schema::string())
                      .field("color", &SceneSetArgs::color, schema::string())
                      .build();
-        c.result = emptySchema();
         c.examples = {
             {"Rename", j(R"({"scene": "sc_1", "name": "Verse 1"})"), j("{}"), "song_with_clip"}};
         c.run = [](const SceneSetArgs& a, Context& ctx) -> Result<Empty> {
@@ -1039,10 +1032,7 @@ void registerSceneCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<SceneRef, Empty> c;
-        c.name = "scene.remove";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<SceneRef, Empty> c("scene.remove", Kind::Edit);
         c.summary = "Remove a scene with its clips and their takes.";
         c.description =
             "The scenes after it move one column left. A clip.removed warning names the clips "
@@ -1051,7 +1041,6 @@ void registerSceneCommands(cmd::Registry& registry) {
         c.args = schema::object<SceneRef>("scene_ref")
                      .field("scene", &SceneRef::scene, sceneIdArg())
                      .build();
-        c.result = emptySchema();
         c.examples = {{"An empty scene", j(R"({"scene": "sc_2"})"), j("{}"), "song_with_clip"}};
         c.run = [](const SceneRef& a, Context& ctx) -> Result<Empty> {
             EngineApp& app = engine::app(ctx);
@@ -1072,10 +1061,7 @@ void registerSceneCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<SceneMoveArgs, Empty> c;
-        c.name = "scene.move";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<SceneMoveArgs, Empty> c("scene.move", Kind::Edit);
         c.summary = "Move a scene to another column.";
         c.description = "to is the column it ends up in (0-based); the others close up around it.";
         c.tags = {"clip launcher", "scene"};
@@ -1084,7 +1070,6 @@ void registerSceneCommands(cmd::Registry& registry) {
                      .field("to", &SceneMoveArgs::to,
                             schema::integer().range(0, model::kMaxScenes - 1).doc("Column."))
                      .build();
-        c.result = emptySchema();
         c.errors = {{"scene.index", "to is past the last column", "use 0 to the count minus 1"}};
         c.examples = {
             {"Chorus first", j(R"({"scene": "sc_2", "to": 0})"), j("{}"), "song_with_clip"}};
@@ -1106,13 +1091,9 @@ void registerSceneCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<NoArgs, SceneList> c;
-        c.name = "scene.list";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<NoArgs, SceneList> c("scene.list", Kind::Query);
         c.summary = "List scenes in column order with clip counts.";
         c.tags = {"clip launcher", "scene"};
-        c.args = schema::object<NoArgs>("no_args").build();
         auto entry = schema::object<SceneEntry>("scene_entry")
                          .field("id", &SceneEntry::id, schema::string())
                          .field("name", &SceneEntry::name, schema::string())
@@ -1146,10 +1127,7 @@ void registerSceneCommands(cmd::Registry& registry) {
 
 void registerClipCommands(cmd::Registry& registry) {
     [&] {
-        Command<ClipAddArgs, ClipAddResult> c;
-        c.name = "clip.add";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ClipAddArgs, ClipAddResult> c("clip.add", Kind::Edit);
         c.summary = "Add a clip to a scene's cell: from notation, a file or an item.";
         c.description =
             "One source at most: notation (as item.add's), midi_file, audio_file, or item (a "
@@ -1350,10 +1328,7 @@ void registerClipCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<ClipSetArgs, Empty> c;
-        c.name = "clip.set";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ClipSetArgs, Empty> c("clip.set", Kind::Edit);
         c.summary = "Set a clip's name, colour, mute, gain, fades, length, loop, mode or quantize.";
         c.description =
             "length and loop are in the clip's unit: beats for MIDI, seconds of take time for "
@@ -1369,7 +1344,6 @@ void registerClipCommands(cmd::Registry& registry) {
             "fades shape the item: in from the pass's start, out to its end.";
         c.tags = {"clip launcher", "clip"};
         c.args = clipSetArgsSchema();
-        c.result = emptySchema();
         c.errors = {{"clip.length", "a length or loop length not above 0",
                      "give a positive length in the clip's unit"},
                     {"clip.context_args", "context and context_at together",
@@ -1452,15 +1426,11 @@ void registerClipCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<ClipRef, Empty> c;
-        c.name = "clip.remove";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ClipRef, Empty> c("clip.remove", Kind::Edit);
         c.summary = "Remove a clip with its takes (unpooled sources go too).";
         c.tags = {"clip launcher", "clip"};
         c.args =
             schema::object<ClipRef>("clip_ref").field("clip", &ClipRef::clip, clipIdArg()).build();
-        c.result = emptySchema();
         c.examples = {{"Remove", j(R"({"clip": "cl_1"})"), j("{}"), "song_with_clip"}};
         c.run = [](const ClipRef& a, Context& ctx) -> Result<Empty> {
             EngineApp& app = engine::app(ctx);
@@ -1473,10 +1443,7 @@ void registerClipCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<ClipMoveArgs, Empty> c;
-        c.name = "clip.move";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ClipMoveArgs, Empty> c("clip.move", Kind::Edit);
         c.summary = "Move a clip to an empty cell in another scene, channel or both.";
         c.tags = {"clip launcher", "clip"};
         c.args = schema::object<ClipMoveArgs>("clip_move_args")
@@ -1484,7 +1451,6 @@ void registerClipCommands(cmd::Registry& registry) {
                      .field("track", &ClipMoveArgs::track, idArg("tr", "Track"))
                      .field("scene", &ClipMoveArgs::scene, sceneIdArg())
                      .build();
-        c.result = emptySchema();
         c.errors = {{"clip.occupied", "the cell holds a clip", "choose an empty cell"},
                     {"clip.track", "the track is not a channel", "choose a channel"}};
         c.examples = {{"To the chorus", j(R"({"clip": "cl_1", "scene": "sc_2"})"), j("{}"),
@@ -1517,10 +1483,7 @@ void registerClipCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<ClipDuplicateArgs, IdResult> c;
-        c.name = "clip.duplicate";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ClipDuplicateArgs, IdResult> c("clip.duplicate", Kind::Edit);
         c.summary = "Copy a clip and its takes to an empty cell.";
         c.description =
             "The copy's MIDI is its own unless pooled, which shares it (both clips then edit "

@@ -8,10 +8,7 @@ void registerRackLevelCommands(cmd::Registry& registry) {
     struct Args {
         std::string rack;
     };
-    cmd::Command<Args, json::Value> c;
-    c.name = "rack.levels";
-    c.kind = cmd::Kind::Query;
-    c.exposure = cmd::Exposure::McpExec;
+    cmd::Command<Args, json::Value> c("rack.levels", cmd::Kind::Query);
     c.tags = {"rack", "modular"};
     c.summary = "Read every module output's linear peak, without subscribing to telemetry.";
     c.description =
@@ -23,7 +20,6 @@ void registerRackLevelCommands(cmd::Registry& registry) {
     c.args = schema::object<Args>("rack_levels_args")
                  .field("rack", &Args::rack, schema::string().pattern("^rk_[0-9]+$", "a rack id"))
                  .build();
-    c.result = schema::any();
     c.errors = {{"rack.unknown", "no such rack", "use a rack.list id"}};
     c.examples = {
         {"Read output peaks while stopped", json::parse(R"({"rack":"rk_1"})").value(),

@@ -315,10 +315,7 @@ void warnFollowingNoKey(Context& ctx, const model::Session& after) {
 void registerContextCommands(cmd::Registry& registry) {
     // ---------------------------------------------------------------- key.set
     [&] {
-        Command<KeySetArgs, IdResult> c;
-        c.name = "key.set";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<KeySetArgs, IdResult> c("key.set", Kind::Edit);
         c.summary = "Set the key from a beat: tonic and scale.";
         c.description =
             "Adds a key point at `at` (project beats, rounded to 1/960) or changes the one "
@@ -346,16 +343,12 @@ void registerContextCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- key.remove
     [&] {
-        Command<AtArgs, Empty> c;
-        c.name = "key.remove";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<AtArgs, Empty> c("key.remove", Kind::Edit);
         c.summary = "Remove the key point at a beat.";
         c.tags = {"context"};
         c.args = schema::object<AtArgs>("key_remove_args")
                      .field("at", &AtArgs::at, schema::number().min(0))
                      .build();
-        c.result = emptySchema();
         c.examples = {
             {"Remove the key at the start", j(R"({"at":0})"), j("{}"), "song_with_context"}};
         c.run = [](const AtArgs& a, Context& ctx) -> Result<Empty> {
@@ -371,10 +364,7 @@ void registerContextCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- chord.set
     [&] {
-        Command<ChordSetArgs, IdResult> c;
-        c.name = "chord.set";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ChordSetArgs, IdResult> c("chord.set", Kind::Edit);
         c.summary = "Set the chord from a beat; \"\" ends it.";
         c.description =
             "Adds a chord point at `at` (project beats, rounded to 1/960) or changes the one "
@@ -400,16 +390,12 @@ void registerContextCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- chord.remove
     [&] {
-        Command<AtArgs, Empty> c;
-        c.name = "chord.remove";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<AtArgs, Empty> c("chord.remove", Kind::Edit);
         c.summary = "Remove the chord point at a beat.";
         c.tags = {"context"};
         c.args = schema::object<AtArgs>("chord_remove_args")
                      .field("at", &AtArgs::at, schema::number().min(0))
                      .build();
-        c.result = emptySchema();
         c.examples = {
             {"Remove the chord at the start", j(R"({"at":0})"), j("{}"), "song_with_context"}};
         c.run = [](const AtArgs& a, Context& ctx) -> Result<Empty> {
@@ -425,10 +411,7 @@ void registerContextCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- context.at
     [&] {
-        Command<ContextAtArgs, ContextAtResult> c;
-        c.name = "context.at";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ContextAtArgs, ContextAtResult> c("context.at", Kind::Query);
         c.summary = "What key, chord and section hold at a beat or bar.";
         c.description =
             "Give `at` (project beats) or `bar` (1-based). The key and chord are the last "
@@ -485,10 +468,7 @@ void registerContextCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- context.get
     [&] {
-        Command<ContextGetArgs, ContextGetResult> c;
-        c.name = "context.get";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ContextGetArgs, ContextGetResult> c("context.get", Kind::Query);
         c.summary = "List the key and chord points in a range of beats.";
         c.description =
             "Points from `from` (default 0) to `to` (default: the end), by beat, with the "
@@ -571,10 +551,7 @@ void registerContextCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- context.write
     [&] {
-        Command<WriteArgs, WriteResult> c;
-        c.name = "context.write";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<WriteArgs, WriteResult> c("context.write", Kind::Edit);
         c.summary = "Write key and chord points from a lead sheet.";
         c.description =
             "text is context.get's lead sheet: one line per project bar, 'N: ' then "

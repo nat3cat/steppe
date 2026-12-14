@@ -31,10 +31,7 @@ json::Value silentStatus() {
 
 void registerAuditionCommands(cmd::Registry& registry) {
     [&] {
-        Command<AuditionArgs, AuditionInfo> c;
-        c.name = "audition.play";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<AuditionArgs, AuditionInfo> c("audition.play", Kind::Action);
         c.summary = "Play an audio file once on outputs 1/2, outside the project.";
         c.description =
             "A WAV, FLAC or MP3 file plays from its start, once, on the device's outputs 1 and "
@@ -72,14 +69,10 @@ void registerAuditionCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<NoArgs, AuditionStatus> c;
-        c.name = "audition.stop";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<NoArgs, AuditionStatus> c("audition.stop", Kind::Action);
         c.summary = "Stop the file audition (fading out over 5 ms); returns its state.";
         c.description = "Stopping when nothing plays is not an error. Not an undo step.";
         c.tags = {"transport", "media"};
-        c.args = schema::object<NoArgs>("no_args").build();
         c.result = statusSchema();
         c.examples = {{"Nothing playing", j("{}"), silentStatus(), "engine_running"}};
         c.run = [](const NoArgs&, Context& ctx) -> Result<AuditionStatus> {
@@ -90,13 +83,9 @@ void registerAuditionCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<NoArgs, AuditionStatus> c;
-        c.name = "audition.get";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<NoArgs, AuditionStatus> c("audition.get", Kind::Query);
         c.summary = "Whether an audition plays: path, length, position (seconds).";
         c.tags = {"transport", "media"};
-        c.args = schema::object<NoArgs>("no_args").build();
         c.result = statusSchema();
         c.examples = {{"Nothing playing", j("{}"), silentStatus(), "empty"}};
         c.run = [](const NoArgs&, Context& ctx) -> Result<AuditionStatus> {

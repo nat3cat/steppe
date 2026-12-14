@@ -35,7 +35,7 @@ Session& S(Context& ctx) { return ctx.service<Session>(); }
 
 // --- argument / result types -----------------------------------------------------
 
-struct Empty {};
+using cmd::Empty;
 
 struct PluginListArgs {
     std::optional<std::string> filter;
@@ -193,8 +193,6 @@ auto instanceField() {
         .doc("Instance id from plugin.load, e.g. \"in_1\".");
 }
 auto stringList() { return schema::arrayOf(schema::string()); }
-
-schema::Schema<Empty> emptySchema() { return schema::object<Empty>("empty").build(); }
 
 // --- helpers ----------------------------------------------------------------------
 
@@ -417,10 +415,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
 
     // plugin.list
     {
-        Command<PluginListArgs, PluginListResult> c;
-        c.name = "plugin.list";
-        c.kind = Kind::Query;
-        c.exposure = Exposure::McpTool;
+        Command<PluginListArgs, PluginListResult> c("plugin.list", Kind::Query, Exposure::McpTool);
         c.summary = "List the CLAP plugins the sandbox can load.";
         c.description =
             "Scans the plugin path once (rescan: true to scan again). filter matches the id or "
@@ -482,10 +477,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
 
     // plugin.load
     {
-        Command<LoadArgs, LoadResult> c;
-        c.name = "plugin.load";
-        c.kind = Kind::Edit;
-        c.exposure = Exposure::McpTool;
+        Command<LoadArgs, LoadResult> c("plugin.load", Kind::Edit, Exposure::McpTool);
         c.summary = "Load a plugin into the chain and return its instance id.";
         c.description =
             "plugin is an id from plugin.list or a .clap path. An instrument goes first in the "
@@ -531,10 +523,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
 
     // plugin.remove
     {
-        Command<InstanceArgs, ChainResult> c;
-        c.name = "plugin.remove";
-        c.kind = Kind::Edit;
-        c.exposure = Exposure::McpTool;
+        Command<InstanceArgs, ChainResult> c("plugin.remove", Kind::Edit, Exposure::McpTool);
         c.summary = "Remove a plugin instance from the chain.";
         c.description = "Unloads the instance; its id is not reused.";
         c.tags = {"plugin", "chain"};
@@ -557,10 +546,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
 
     // plugin.describe
     {
-        Command<DescribeArgs, DescribeResult> c;
-        c.name = "plugin.describe";
-        c.kind = Kind::Query;
-        c.exposure = Exposure::McpTool;
+        Command<DescribeArgs, DescribeResult> c("plugin.describe", Kind::Query, Exposure::McpTool);
         c.summary = "Describe an instance: parameters, patch format, and current problems.";
         c.description =
             "detail summary: parameters grouped as compact 'key = value (range)' lines plus a "
@@ -611,10 +597,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
 
     // param.get
     {
-        Command<ParamGetArgs, ValuesResult> c;
-        c.name = "param.get";
-        c.kind = Kind::Query;
-        c.exposure = Exposure::McpTool;
+        Command<ParamGetArgs, ValuesResult> c("param.get", Kind::Query, Exposure::McpTool);
         c.summary = "Read parameter values (physical value and display text).";
         c.description =
             "keys: semantic keys (e.g. \"filter.cutoff\"); omit for all. Third-party plugins: CLAP "
@@ -643,10 +626,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
 
     // param.set
     {
-        Command<ParamSetArgs, ValuesResult> c;
-        c.name = "param.set";
-        c.kind = Kind::Edit;
-        c.exposure = Exposure::McpTool;
+        Command<ParamSetArgs, ValuesResult> c("param.set", Kind::Edit, Exposure::McpTool);
         c.summary = "Set parameters in physical units; returns the values as applied.";
         c.description =
             "values: {key: number | \"unit string\" | enum key | bool}, e.g. {\"filter.cutoff\": "
@@ -683,10 +663,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
 
     // patch.get
     {
-        Command<PatchGetArgs, PatchResult> c;
-        c.name = "patch.get";
-        c.kind = Kind::Query;
-        c.exposure = Exposure::McpTool;
+        Command<PatchGetArgs, PatchResult> c("patch.get", Kind::Query, Exposure::McpTool);
         c.summary = "Get an instance's patch document (changed values or all).";
         c.description =
             "detail changed (default): only values that differ from the defaults, still a "
@@ -716,10 +693,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
 
     // patch.set
     {
-        Command<PatchArgs, DescriptionResult> c;
-        c.name = "patch.set";
-        c.kind = Kind::Edit;
-        c.exposure = Exposure::McpTool;
+        Command<PatchArgs, DescriptionResult> c("patch.set", Kind::Edit, Exposure::McpTool);
         c.summary = "Replace an instance's whole patch; returns a description of the result.";
         c.description =
             "patch: a complete patch document (see plugin.describe detail full for its schema); "
@@ -750,10 +724,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
 
     // patch.merge
     {
-        Command<PatchArgs, MergeResult> c;
-        c.name = "patch.merge";
-        c.kind = Kind::Edit;
-        c.exposure = Exposure::McpTool;
+        Command<PatchArgs, MergeResult> c("patch.merge", Kind::Edit, Exposure::McpTool);
         c.summary = "Merge a partial patch (RFC 7396) into an instance.";
         c.description =
             "patch: only the values to change, e.g. {\"params\": {\"filter.cutoff\": \"800 Hz\"}}; "
@@ -791,10 +762,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
 
     // preset.save / preset.load / preset.list
     {
-        Command<PresetSaveArgs, PathResult> c;
-        c.name = "preset.save";
-        c.kind = Kind::Action;
-        c.exposure = Exposure::McpTool;
+        Command<PresetSaveArgs, PathResult> c("preset.save", Kind::Action, Exposure::McpTool);
         c.summary = "Save an instance's current settings as a named preset.";
         c.description =
             "Stores the patch (semantic plugins) or the plugin state. Overwrites a preset of the "
@@ -822,10 +790,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
         registry.add(std::move(c));
     }
     {
-        Command<PresetLoadArgs, DescriptionResult> c;
-        c.name = "preset.load";
-        c.kind = Kind::Edit;
-        c.exposure = Exposure::McpTool;
+        Command<PresetLoadArgs, DescriptionResult> c("preset.load", Kind::Edit, Exposure::McpTool);
         c.summary = "Load a named preset into an instance.";
         c.description =
             "The preset must belong to the instance's plugin (see preset.list). source: factory "
@@ -852,10 +817,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
         registry.add(std::move(c));
     }
     {
-        Command<PresetListArgs, PresetListResult> c;
-        c.name = "preset.list";
-        c.kind = Kind::Query;
-        c.exposure = Exposure::McpTool;
+        Command<PresetListArgs, PresetListResult> c("preset.list", Kind::Query, Exposure::McpTool);
         c.summary = "List user presets, or a plugin's read-only factory patches.";
         c.description =
             "source: user (default) lists saved presets. source: factory requires plugin and lists "
@@ -893,10 +855,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
 
     // render
     {
-        Command<RenderArgs, RenderResultArgs> c;
-        c.name = "render";
-        c.kind = Kind::Action;
-        c.exposure = Exposure::McpTool;
+        Command<RenderArgs, RenderResultArgs> c("render", Kind::Action, Exposure::McpTool);
         c.summary = "Render notes, a MIDI file or an audio file through the chain to a WAV.";
         c.description =
             "notation: a phrase in the notation (see the notation guide), e.g. \"voice lead; 1: "
@@ -1009,13 +968,9 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
 
     // session.get / session.set / session.reset
     {
-        Command<NoArgs, SessionGetResult> c;
-        c.name = "session.get";
-        c.kind = Kind::Query;
-        c.exposure = Exposure::McpTool;
+        Command<NoArgs, SessionGetResult> c("session.get", Kind::Query, Exposure::McpTool);
         c.summary = "Show the session: settings, chain, instances and renders.";
         c.tags = {"session"};
-        c.args = schema::object<NoArgs>("no_args").build();
         c.result = schema::object<SessionGetResult>("session")
                        .field("settings", &SessionGetResult::settings, schema::any())
                        .field("chain", &SessionGetResult::chain, schema::any())
@@ -1034,10 +989,7 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
         registry.add(std::move(c));
     }
     {
-        Command<SessionSetArgs, SettingsResult> c;
-        c.name = "session.set";
-        c.kind = Kind::Edit;
-        c.exposure = Exposure::McpTool;
+        Command<SessionSetArgs, SettingsResult> c("session.set", Kind::Edit, Exposure::McpTool);
         c.summary = "Change session settings (rate, block size, tempo, meter, tail limit).";
         c.description =
             "Only the given fields change. A rate or block size change reactivates plugins at the "
@@ -1087,15 +1039,10 @@ void registerCommands(cmd::Registry& registry, const ExamplePlugins& ex) {
         registry.add(std::move(c));
     }
     {
-        Command<NoArgs, Empty> c;
-        c.name = "session.reset";
-        c.kind = Kind::Action;
-        c.exposure = Exposure::McpTool;
+        Command<NoArgs, Empty> c("session.reset", Kind::Action, Exposure::McpTool);
         c.summary = "Unload every plugin, delete renders and restore default settings.";
         c.description = "Not undoable. Saved presets are kept.";
         c.tags = {"session"};
-        c.args = schema::object<NoArgs>("no_args").build();
-        c.result = emptySchema();
         c.examples = {{"Start over", obj("{}"), obj("{}"), "synth_loaded"}};
         c.run = [](const NoArgs&, Context& ctx) -> Result<Empty> {
             S(ctx).reset();

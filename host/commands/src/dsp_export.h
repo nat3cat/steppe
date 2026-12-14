@@ -293,10 +293,7 @@ void registerDspExport(cmd::Registry& registry, Access app, cmd::Exposure exposu
     using cmd::Command;
     using cmd::Context;
     using cmd::Kind;
-    Command<ExportArgs, ExportResult> c;
-    c.name = "dsp.export";
-    c.kind = Kind::Action;
-    c.exposure = exposure;
+    Command<ExportArgs, ExportResult> c("dsp.export", Kind::Action, exposure);
     c.summary = "Export a DSP script as a plugin: a CLAP file, or C++ source.";
     c.description =
         "format clap (the default): copies the platform's script player and embeds the script "

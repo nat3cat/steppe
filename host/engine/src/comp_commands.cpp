@@ -882,10 +882,7 @@ Result<CompResult> compGroup(const CompArgs& a, Context& ctx) {
 
 void registerCompCommands(cmd::Registry& registry) {
     [&] {
-        Command<CompArgs, CompResult> c;
-        c.name = "take.comp";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<CompArgs, CompResult> c("take.comp", Kind::Edit);
         c.summary = "Comp an item's takes: each span plays one take, crossfaded at the seams.";
         c.description =
             "item (any piece, or an item with several takes to start one) or items (the pieces, in "
@@ -985,10 +982,7 @@ void registerCompCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<WhichArgs, CompResult> c;
-        c.name = "take.comp.get";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<WhichArgs, CompResult> c("take.comp.get", Kind::Query);
         c.summary = "List the pieces of a comp: spans, takes and fades.";
         c.description =
             "The pieces of the comp that item belongs to (or items), in time order: from and to "

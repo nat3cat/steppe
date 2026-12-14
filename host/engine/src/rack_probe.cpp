@@ -382,10 +382,7 @@ void registerRackCapture(cmd::Registry& registry);
 
 void registerRackProbe(cmd::Registry& registry) {
     registerRackCapture(registry);
-    Command<ProbeArgs, json::Value> c;
-    c.name = "rack.probe";
-    c.kind = Kind::Query;
-    c.exposure = cmd::Exposure::McpExec;
+    Command<ProbeArgs, json::Value> c("rack.probe", Kind::Query);
     c.summary = "Listen to a rack's ports: level, pitch, gate rate, notes, a CV's range.";
     c.description =
         "Renders the project offline from from_beat (default 0) for seconds (default 2, at "
@@ -413,7 +410,6 @@ void registerRackProbe(cmd::Registry& registry) {
                  .field("from_beat", &ProbeArgs::fromBeat, schema::number().min(0))
                  .field("notes", &ProbeArgs::notes, schema::string().minLength(1))
                  .build();
-    c.result = schema::any();
     c.errors = {{"rack.unknown", "no such rack", "rack.list"},
                 {"rack.port", "not an output of a module in the rack", "rack.get lists them"},
                 {"rack.probe_size", "the listeners would hold more than 512 MiB",
@@ -516,13 +512,10 @@ void registerRackProbe(cmd::Registry& registry) {
 // rack.capture (rack.md §7.3): a rack's notes, printed as a MIDI item.
 void registerRackCapture(cmd::Registry& registry) {
     {
-        Command<CaptureCommitArgs, json::Value> commit;
-        commit.name = "rack.capture.commit";
-        commit.kind = Kind::Edit;
-        commit.exposure = cmd::Exposure::Internal;
+        Command<CaptureCommitArgs, json::Value> commit("rack.capture.commit", Kind::Edit,
+                                                       cmd::Exposure::Internal);
         commit.summary = "Attach a rack capture's rendered MIDI notes.";
         commit.args = captureCommitSchema();
-        commit.result = schema::any();
         commit.run = [](const CaptureCommitArgs& a, Context& ctx) -> Result<json::Value> {
             auto& e = ctx.service<EngineApp>();
             const auto s = e.view();
@@ -562,10 +555,7 @@ void registerRackCapture(cmd::Registry& registry) {
         addChecked(registry, std::move(commit));
     }
 
-    Command<CaptureArgs, json::Value> c;
-    c.name = "rack.capture";
-    c.kind = Kind::Action;
-    c.exposure = cmd::Exposure::McpExec;
+    Command<CaptureArgs, json::Value> c("rack.capture", Kind::Action);
     c.summary = "Record a rack's pitch and gate as notes in a MIDI item on a track.";
     c.description =
         "Renders the project offline from from_beat (default 0) for beats (default 16, at most "
@@ -601,7 +591,6 @@ void registerRackCapture(cmd::Registry& registry) {
                  .field("notes", &CaptureArgs::notes, schema::string().minLength(1))
                  .field("name", &CaptureArgs::name, schema::string())
                  .build();
-    c.result = schema::any();
     c.errors = {{"rack.unknown", "no such rack", "rack.list"},
                 {"rack.port", "not an output of a module in the rack", "rack.get lists them"},
                 {"rack.capture", "the render is too long", "capture at most 600 seconds"},

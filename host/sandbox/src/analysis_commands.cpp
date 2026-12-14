@@ -154,10 +154,7 @@ Result<json::Value> analyzeRender(Session& s, const std::string& render, analysi
 void registerAnalysisCommands(cmd::Registry& registry) {
     // analyze
     {
-        Command<AnalyzeArgs, AnalyzeResult> c;
-        c.name = "analyze";
-        c.kind = Kind::Query;
-        c.exposure = Exposure::McpTool;
+        Command<AnalyzeArgs, AnalyzeResult> c("analyze", Kind::Query, Exposure::McpTool);
         c.summary = "Analyze a render or audio file: loudness, spectrum, pitch, envelope, stereo.";
         c.description =
             "source: rd_<n> or a file path. Report supple.analysis-report/1.0: loudness (LUFS, "
@@ -202,10 +199,7 @@ void registerAnalysisCommands(cmd::Registry& registry) {
 
     // compare
     {
-        Command<CompareArgs, CompareScoredResult> c;
-        c.name = "compare";
-        c.kind = Kind::Query;
-        c.exposure = Exposure::McpTool;
+        Command<CompareArgs, CompareScoredResult> c("compare", Kind::Query, Exposure::McpTool);
         c.summary = "Compare two renders or files: notable descriptor changes and timbre distance.";
         c.description =
             "Notable changes use fixed thresholds (loudness 1 LU, centroid 10 %, band levels 1.5 "
@@ -276,10 +270,7 @@ void registerAnalysisCommands(cmd::Registry& registry) {
 
     // masking
     {
-        Command<MaskingArgs, JsonResult> c;
-        c.name = "masking";
-        c.kind = Kind::Query;
-        c.exposure = Exposure::McpTool;
+        Command<MaskingArgs, JsonResult> c("masking", Kind::Query, Exposure::McpTool);
         c.summary = "Estimate where one sound masks another (critical bands).";
         c.description =
             "masker (e.g. the kick) and maskee (e.g. the bass): renders or files at the same "
@@ -315,10 +306,7 @@ void registerAnalysisCommands(cmd::Registry& registry) {
 
     // profile.evaluate
     {
-        Command<ProfileArgs, JsonResult> c;
-        c.name = "profile.evaluate";
-        c.kind = Kind::Query;
-        c.exposure = Exposure::McpTool;
+        Command<ProfileArgs, JsonResult> c("profile.evaluate", Kind::Query, Exposure::McpTool);
         c.summary = "Score a render against a target descriptor profile.";
         c.description =
             "profile: {\"schema\": \"supple.analysis-profile/1.0\", \"targets\": {\"<report "

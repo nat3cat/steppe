@@ -490,10 +490,7 @@ std::string rangeOf(EngineApp& app, const model::Session& s, const model::ModSou
 
 void registerModulationCommands(cmd::Registry& registry) {
     [&] {
-        Command<ModAddArgs, ModAdded> c;
-        c.name = "modulation.add";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ModAddArgs, ModAdded> c("modulation.add", Kind::Edit);
         c.summary = "Route a rack's Mod Out to a plug-in parameter or mixer level.";
         c.description =
             "The plug-in sits in a track's chain or input chain, or in a take's chain (an "
@@ -599,10 +596,7 @@ void registerModulationCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<ModSetArgs, Empty> c;
-        c.name = "modulation.set";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ModSetArgs, Empty> c("modulation.set", Kind::Edit);
         c.summary = "Change a modulation route's source, target, depth, enabled or lane.";
         c.description =
             "Omitted fields keep their values. A depth drag sends Origin.gesture, so the drag "
@@ -618,7 +612,6 @@ void registerModulationCommands(cmd::Registry& registry) {
                             schema::boolean().doc("Show or hide the target's automation lane "
                                                   "for this route. It never changes the sound."))
                      .build();
-        c.result = emptySchema();
         c.examples = {{"Deepen", j(R"({"modulation": "mr_1", "depth": 0.5})"), j("{}"),
                        "song_with_modulation"}};
         c.errors = routeErrors(false);
@@ -651,16 +644,12 @@ void registerModulationCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<ModRef, Empty> c;
-        c.name = "modulation.remove";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ModRef, Empty> c("modulation.remove", Kind::Edit);
         c.summary = "Remove a modulation route.";
         c.tags = {"modulation", "rack"};
         c.args = schema::object<ModRef>("modulation_ref")
                      .field("modulation", &ModRef::modulation, idArg("mr", "Modulation route"))
                      .build();
-        c.result = emptySchema();
         c.examples = {{"Remove", j(R"({"modulation": "mr_1"})"), j("{}"), "song_with_modulation"}};
         c.run = [](const ModRef& a, Context& ctx) -> Result<Empty> {
             EngineApp& app = engine::app(ctx);
@@ -672,10 +661,7 @@ void registerModulationCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<ModListArgs, ModList> c;
-        c.name = "modulation.list";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ModListArgs, ModList> c("modulation.list", Kind::Query);
         c.summary = "List modulation routes by target or source rack.";
         c.description =
             "Each route with its source signal's range (bipolar -1..1, or unipolar 0..1 when "
@@ -828,10 +814,8 @@ void registerModulationCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<ModulateArgs, Modulated> c;
-        c.name = "modulate";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpTool;  // the one-step gesture is a core tool
+        Command<ModulateArgs, Modulated> c(
+            "modulate", Kind::Edit, cmd::Exposure::McpTool);  // the one-step gesture is a core tool
         c.summary = "Modulate a parameter or mixer level: LFO, follower, random, macro.";
         c.description =
             "The whole gesture in one undo step. It takes the first rack homed on the target's "
@@ -1140,10 +1124,7 @@ void registerModulationCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<ModTelemetryArgs, ModTelemetry> c;
-        c.name = "modulation.telemetry";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ModTelemetryArgs, ModTelemetry> c("modulation.telemetry", Kind::Query);
         c.summary = "Read each modulation route's live offset and span.";
         c.description =
             "offset: the route's target's current offset, the sum of every route on it, as the "

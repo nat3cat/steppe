@@ -909,10 +909,7 @@ void detail::heardMidi(const model::Session& s, const model::Item& it, const mod
 
 void registerMidiCommands(cmd::Registry& registry) {
     {
-        Command<NotesArgs, json::Value> c;
-        c.name = "midi.notes";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<NotesArgs, json::Value> c("midi.notes", Kind::Query);
         c.summary = "List a MIDI item's or clip's notes and CC points (beats from its start).";
         c.description =
             "Notes are in a fixed order (by start, then pitch); midi.edit refers to them by their "
@@ -936,7 +933,6 @@ void registerMidiCommands(cmd::Registry& registry) {
                                                   "refused: midi.sounding_clip."))
                      .defaultValue(false)
                      .build();
-        c.result = schema::any();
         c.examples = {
             {"Notes of a MIDI item", j(R"({"item": "it_1"})"),
              j(R"({"item": "it_1", "ppq": 960, "length": "<any>", "position": "<any>", "notes": "<any>", "cc": "<any>"})"),
@@ -962,10 +958,7 @@ void registerMidiCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }
     {
-        Command<EditArgs, json::Value> c;
-        c.name = "midi.edit";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<EditArgs, json::Value> c("midi.edit", Kind::Edit);
         c.summary =
             "Edit a MIDI item's notes and CCs: move, resize, quantize, fit to key or chord.";
         c.description =
@@ -1046,7 +1039,6 @@ void registerMidiCommands(cmd::Registry& registry) {
                      .field("item", &EditArgs::item, ownerIdArg())
                      .field("ops", &EditArgs::ops, schema::arrayOf(opSchema))
                      .build();
-        c.result = schema::any();
         c.examples = {
             {"Add a note and move the first one up an octave",
              j(R"({"item": "it_1", "ops": [{"op": "add", "pitch": 64, "start": 0.5, "length": 0.5}, {"op": "move", "notes": [0], "semitones": 12}]})"),

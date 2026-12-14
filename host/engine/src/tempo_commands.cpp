@@ -36,10 +36,7 @@ struct CountResult {
 void registerTempoCommands(cmd::Registry& registry) {
     // ---------------------------------------------------------------- tempo.set / timesig.set
     [&] {
-        Command<TempoSetArgs, CountResult> c;
-        c.name = "tempo.set";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<TempoSetArgs, CountResult> c("tempo.set", Kind::Edit, cmd::Exposure::McpTool);
         c.summary = "Replace the tempo map: points {beat, bpm, ramp?}, the first at beat 0.";
         c.description =
             "ramp: true changes the tempo linearly (in beats) to the next point; otherwise it "
@@ -83,10 +80,7 @@ void registerTempoCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<TimesigSetArgs, Empty> c;
-        c.name = "timesig.set";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<TimesigSetArgs, Empty> c("timesig.set", Kind::Edit);
         c.summary = "Set the meter from a bar on, e.g. {\"bar\": 9, \"meter\": \"3/4\"}.";
         c.tags = {"tempo"};
         c.args = schema::object<TimesigSetArgs>("timesig_set_args")
@@ -94,7 +88,6 @@ void registerTempoCommands(cmd::Registry& registry) {
                      .field("meter", &TimesigSetArgs::meter,
                             schema::string().pattern("^[0-9]{1,2}/[0-9]{1,2}$", "N/D"))
                      .build();
-        c.result = emptySchema();
         c.examples = {{"Waltz from bar 9", j(R"({"bar": 9, "meter": "3/4"})"), j("{}"), "empty"}};
         c.run = [](const TimesigSetArgs& a, Context& ctx) -> Result<Empty> {
             model::EditTxn& t = app(ctx).txn();
@@ -118,17 +111,13 @@ void registerTempoCommands(cmd::Registry& registry) {
     }();
     // ---------------------------------------------------------------- timesig.remove
     [&] {
-        Command<TimesigRemoveArgs, Empty> c;
-        c.name = "timesig.remove";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<TimesigRemoveArgs, Empty> c("timesig.remove", Kind::Edit);
         c.summary = "Remove the meter change at a bar: the meter before it continues.";
         c.description = "Bar 1's meter cannot be removed (change it with timesig.set).";
         c.tags = {"tempo"};
         c.args = schema::object<TimesigRemoveArgs>("timesig_remove_args")
                      .field("bar", &TimesigRemoveArgs::bar, schema::integerOf<int>().min(2))
                      .build();
-        c.result = emptySchema();
         c.examples = {{"Back to 4/4 at bar 9", j(R"({"bar": 9})"), j("{}"), "meter_change"}};
         c.run = [](const TimesigRemoveArgs& a, Context& ctx) -> Result<Empty> {
             model::EditTxn& t = app(ctx).txn();

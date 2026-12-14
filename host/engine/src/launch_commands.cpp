@@ -242,10 +242,7 @@ std::vector<cmd::ErrorSpec> commonErrors() {
 
 void registerLaunchCommands(cmd::Registry& registry) {
     [&] {
-        Command<ClipArg, LaunchDone> c;
-        c.name = "launch.clip";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ClipArg, LaunchDone> c("launch.clip", Kind::Action);
         c.summary = "Play a clip on its track from the next quantize boundary.";
         c.description =
             std::string(kWhen) +
@@ -283,10 +280,7 @@ void registerLaunchCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<SceneArg, LaunchDone> c;
-        c.name = "launch.scene";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<SceneArg, LaunchDone> c("launch.scene", Kind::Action);
         c.summary = "Play every clip of a scene together at one boundary.";
         c.description =
             std::string(kWhen) +
@@ -335,10 +329,7 @@ void registerLaunchCommands(cmd::Registry& registry) {
     using TL = Engine::TrackLaunch;
     for (const Action action : {Action::Stop, Action::Arrangement}) {
         const bool stop = action == Action::Stop;
-        Command<TrackArg, LaunchDone> c;
-        c.name = stop ? "launch.stop" : "launch.arrangement";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<TrackArg, LaunchDone> c(stop ? "launch.stop" : "launch.arrangement", Kind::Action);
         c.summary = stop ? "Stop a track's clip, or all clips, at the next boundary."
                          : "Return tracks to the arrangement at the next boundary.";
         c.description =
@@ -378,10 +369,7 @@ void registerLaunchCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }
     [&] {
-        Command<NoArgs, LaunchStateResult> c;
-        c.name = "launch.state";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<NoArgs, LaunchStateResult> c("launch.state", Kind::Query);
         c.summary = "What each track with clips plays, and what it has queued.";
         c.description =
             "plays is arrangement, clip, held (a once clip past its length, silent) or stopped, "
@@ -404,7 +392,6 @@ void registerLaunchCommands(cmd::Registry& registry) {
             "restarting the audio clears it. With the engine stopped it answers for a kept capture "
             "(no tracks).";
         c.tags = {"clip launcher", "transport"};
-        c.args = schema::object<NoArgs>("no_args").build();
         auto queued = schema::object<LaunchQueued>("launch_queued")
                           .field("action", &LaunchQueued::action, schema::string())
                           .field("clip", &LaunchQueued::clip, schema::string())
@@ -481,10 +468,7 @@ void registerLaunchCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<CaptureArg, CaptureDone> c;
-        c.name = "launch.capture";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<CaptureArg, CaptureDone> c("launch.capture", Kind::Action);
         c.summary = "Start or end capturing launches for the timeline.";
         c.description =
             "While on, every applied launch is kept with the running time it applied at (song "
@@ -550,10 +534,7 @@ void registerLaunchCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<CommitArgs, CommitDone> c;
-        c.name = "launch.commit";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<CommitArgs, CommitDone> c("launch.commit", Kind::Edit);
         c.summary = "Write the captured performance onto the timeline as items.";
         c.description =
             "One undo step. The capture (launch.capture), or one kept across an engine stop or a "

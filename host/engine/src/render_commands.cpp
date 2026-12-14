@@ -1955,10 +1955,7 @@ Status queueDone(EngineApp& app, const RenderTarget& target, const std::vector<s
 
 void registerQueueCommands(cmd::Registry& registry) {
     {
-        Command<QueueAddArgs, json::Value> c;
-        c.name = "render.queue.add";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<QueueAddArgs, json::Value> c("render.queue.add", Kind::Action);
         c.summary = "Queue a render (mix, stems, regions) for render.queue.run.";
         c.description =
             "args: the render command's arguments (as for render.mix/stems/regions). The queued "
@@ -1975,7 +1972,6 @@ void registerQueueCommands(cmd::Registry& registry) {
                      .field("args", &QueueAddArgs::args, schema::any())
                      .field("label", &QueueAddArgs::label, schema::string())
                      .build();
-        c.result = schema::any();
         c.errors = renderErrors("render.dry-run");  // it plans the render now
         c.examples = {{"Queue the mix as it is now",
                        obj(R"({"command":"render.mix","args":{"end_beat":1,"name":"queued"}})"),
@@ -2044,14 +2040,9 @@ void registerQueueCommands(cmd::Registry& registry) {
         registry.add(std::move(c));
     }
     {
-        Command<cmd::NoArgs, json::Value> c;
-        c.name = "render.queue.list";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<cmd::NoArgs, json::Value> c("render.queue.list", Kind::Query);
         c.summary = "The queued renders, in the order render.queue.run runs them.";
         c.tags = {"render"};
-        c.args = schema::object<cmd::NoArgs>("no_args").build();
-        c.result = schema::any();
         c.examples = {{"Empty", obj("{}"), obj(R"({"queue":[]})"), "empty"}};
         c.run = [](const cmd::NoArgs&, Context& ctx) -> Result<json::Value> {
             json::Value list = json::Value::array();
@@ -2064,10 +2055,7 @@ void registerQueueCommands(cmd::Registry& registry) {
         registry.add(std::move(c));
     }
     {
-        Command<QueueRemoveArgs, json::Value> c;
-        c.name = "render.queue.remove";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<QueueRemoveArgs, json::Value> c("render.queue.remove", Kind::Action);
         c.summary = "Take a render off the queue (id), or clear it (all: true).";
         c.tags = {"render"};
         c.args = schema::object<QueueRemoveArgs>("render_queue_remove_args")
@@ -2075,7 +2063,6 @@ void registerQueueCommands(cmd::Registry& registry) {
                      .field("all", &QueueRemoveArgs::all, schema::boolean())
                      .defaultValue(false)
                      .build();
-        c.result = schema::any();
         c.errors = {{"render.queue_unknown", "no queued render with that id",
                      "render.queue.list shows them"}};
         c.examples = {{"Clear", obj(R"({"all":true})"), obj(R"({"removed":0})"), "empty"}};
@@ -2101,10 +2088,7 @@ void registerQueueCommands(cmd::Registry& registry) {
         registry.add(std::move(c));
     }
     {
-        Command<QueueRunArgs, json::Value> c;
-        c.name = "render.queue.run";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<QueueRunArgs, json::Value> c("render.queue.run", Kind::Action);
         c.summary = "Run every queued render in order, removing each when done.";
         c.description =
             "Each render renders the version it was queued at. job: true runs them as one job "
@@ -2114,7 +2098,6 @@ void registerQueueCommands(cmd::Registry& registry) {
                      .field("job", &QueueRunArgs::job, schema::boolean())
                      .defaultValue(false)
                      .build();
-        c.result = schema::any();
         c.errors = renderErrors("render.mix");  // each queued render, planned and run
         c.errors.insert(c.errors.begin(),
                         {"render.queue_empty", "nothing is queued", "render.queue.add first"});
@@ -2248,10 +2231,7 @@ json::Value presetJson(const RenderPreset& preset) {
 
 void registerSettingsCommands(cmd::Registry& registry) {
     {
-        Command<Args, json::Value> c;
-        c.name = "render.settings";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<Args, json::Value> c("render.settings", Kind::Query);
         c.summary = "The render settings that apply, and the layer each one comes from.";
         c.description =
             "effective: what a render with these arguments would use (every member filled in); "
@@ -2260,7 +2240,6 @@ void registerSettingsCommands(cmd::Registry& registry) {
             "project's settings with project.set {render} or render.preset.load.";
         c.tags = {"render"};
         c.args = argsSchema();
-        c.result = schema::any();
         c.errors = presetErrors(true, false);  // the render default
         c.errors.insert(
             c.errors.begin(),
@@ -2292,10 +2271,7 @@ void registerSettingsCommands(cmd::Registry& registry) {
         registry.add(std::move(c));
     }
     {
-        Command<cmd::NoArgs, json::Value> c;
-        c.name = "render.preset.list";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<cmd::NoArgs, json::Value> c("render.preset.list", Kind::Query);
         c.summary = "Render presets, factory then user's, with settings.";
         c.description =
             "default: the user's render default, or null. Presets live in the user's data "
@@ -2304,8 +2280,6 @@ void registerSettingsCommands(cmd::Registry& registry) {
             "answers it; "
             "render.preset.delete removes it.";
         c.tags = {"render"};
-        c.args = schema::object<cmd::NoArgs>("no_args").build();
-        c.result = schema::any();
         c.errors = presetErrors(true, false);  // the render default; a damaged preset is listed
         c.errors.erase(c.errors.begin());      // no name to give
         c.examples = {{"List", obj("{}"), obj(R"({"presets":"<any>","default":null})"), "empty"}};
@@ -2326,10 +2300,7 @@ void registerSettingsCommands(cmd::Registry& registry) {
     }
     auto nameField = [] { return schema::string().doc("A preset name (render.preset.list)"); };
     {
-        Command<PresetSaveArgs, json::Value> c;
-        c.name = "render.preset.save";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<PresetSaveArgs, json::Value> c("render.preset.save", Kind::Action);
         c.summary = "Save render settings as a named preset or the user's default.";
         c.description =
             "settings: what to save (default: the effective settings now). Never saved: "
@@ -2342,7 +2313,6 @@ void registerSettingsCommands(cmd::Registry& registry) {
                      .defaultValue(false)
                      .field("settings", &PresetSaveArgs::settings, rs::settingsSchema())
                      .build();
-        c.result = schema::any();
         c.errors = presetErrors(true, true);  // the default read for the effective settings
         c.errors.push_back(
             {"render.preset_factory", "a factory preset has that name", "save under another name"});
@@ -2371,10 +2341,7 @@ void registerSettingsCommands(cmd::Registry& registry) {
         registry.add(std::move(c));
     }
     {
-        Command<PresetNameArgs, json::Value> c;
-        c.name = "render.preset.load";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<PresetNameArgs, json::Value> c("render.preset.load", Kind::Edit);
         c.summary = "Replace the project's render settings with a preset (one undo step).";
         c.tags = {"render"};
         c.args = schema::object<PresetNameArgs>("render_preset_load_args")
@@ -2382,7 +2349,6 @@ void registerSettingsCommands(cmd::Registry& registry) {
                      .field("default", &PresetNameArgs::isDefault, schema::boolean())
                      .defaultValue(false)
                      .build();
-        c.result = schema::any();
         c.errors = presetErrors(true, false);
         c.errors.push_back(
             {"render.preset_unknown", "no preset with that name", "render.preset.list shows them"});
@@ -2415,10 +2381,7 @@ void registerSettingsCommands(cmd::Registry& registry) {
         registry.add(std::move(c));
     }
     {
-        Command<PresetNameArgs, json::Value> c;
-        c.name = "render.preset.delete";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<PresetNameArgs, json::Value> c("render.preset.delete", Kind::Action);
         c.summary = "Delete one of the user's render presets, or the user's render default.";
         c.description =
             "It never reads the file, so a damaged preset (render.preset.list: damaged) is "
@@ -2429,7 +2392,6 @@ void registerSettingsCommands(cmd::Registry& registry) {
                      .field("default", &PresetNameArgs::isDefault, schema::boolean())
                      .defaultValue(false)
                      .build();
-        c.result = schema::any();
         c.errors = presetErrors(false, false);
         c.errors.push_back({"render.preset_factory", "factory presets cannot be deleted",
                             "delete one of your own"});
@@ -2771,10 +2733,7 @@ json::Value auditionAnalysis(const audio::AudioData& data, AuditionAnalyze detai
 }
 
 void registerAuditionCommand(cmd::Registry& registry) {
-    Command<AuditionArgs, json::Value> c;
-    c.name = "render.audition";
-    c.kind = Kind::Action;
-    c.exposure = cmd::Exposure::McpTool;
+    Command<AuditionArgs, json::Value> c("render.audition", Kind::Action, cmd::Exposure::McpTool);
     c.summary = "Render bars to listen to, soloed or A/B; no edit, no undo step.";
     c.description =
         "Default: whole song, MP3, sent as MCP audio. before: A, gap_s silence, then B; "
@@ -2782,7 +2741,6 @@ void registerAuditionCommand(cmd::Registry& registry) {
         "Levels as heard (no normalize, limit, trim).";
     c.tags = {"render"};
     c.args = auditionArgsSchema();
-    c.result = schema::any();
     c.errors = {
         {"render.args", "an argument does not apply, or a master is soloed", "drop it"},
         {"render.empty", "the range is empty", "start before the song's end"},
@@ -3032,7 +2990,6 @@ void registerRenderCommands(cmd::Registry& registry) {
                 "not_heard_because, compiling no plan.";
         c.tags = {"render"};
         c.args = argsSchema();
-        c.result = schema::any();
         c.errors = renderErrors(which);
         if (which == "render.mix")
             c.examples = {
@@ -3124,10 +3081,7 @@ void registerRenderCommands(cmd::Registry& registry) {
         };
         registry.add(std::move(c));
     }
-    Command<AbArgs, json::Value> ab;
-    ab.name = "branch.render-ab";
-    ab.kind = Kind::Action;
-    ab.exposure = cmd::Exposure::McpExec;
+    Command<AbArgs, json::Value> ab("branch.render-ab", Kind::Action);
     ab.summary = "Render two branch heads over the same range and compare them.";
     ab.tags = {"branch", "render"};
     ab.args = schema::object<AbArgs>("render_ab_args")
@@ -3137,7 +3091,6 @@ void registerRenderCommands(cmd::Registry& registry) {
                   .field("end_beat", &AbArgs::endBeat, schema::number().exclusiveMin(0))
                   .field("tail_s", &AbArgs::tailS, schema::number().range(0, 600))
                   .build();
-    ab.result = schema::any();
     ab.examples = {{"Compare main with itself", obj(R"({"a":"main","b":"main","end_beat":1})"),
                     obj(R"({"a":"<any>","b":"<any>","comparison":"<any>"})"), "song"}};
     ab.run = [](const AbArgs& a, Context& ctx) -> Result<json::Value> {

@@ -292,10 +292,7 @@ struct PortEdit {
 void registerMidiPortCommands(cmd::Registry& registry) {
     for (bool output : {false, true}) {
         const std::string prefix = output ? "midi.outputs" : "midi.inputs";
-        cmd::Command<cmd::NoArgs, json::Value> get;
-        get.name = prefix + ".get";
-        get.kind = cmd::Kind::Query;
-        get.exposure = cmd::Exposure::McpExec;
+        cmd::Command<cmd::NoArgs, json::Value> get(prefix + ".get", cmd::Kind::Query);
         get.summary = output ? "Hardware MIDI outputs: settings, clock/MTC, timing, loss, warnings."
                              : "Hardware MIDI inputs, timing, settings, loss and startup warnings.";
         get.description =
@@ -315,8 +312,6 @@ void registerMidiPortCommands(cmd::Registry& registry) {
                   "chase (sync.set has its own offset). Settings are machine preferences keyed "
                   "by exact port name; they are not project state.";
         get.tags = {"midi", "engine"};
-        get.args = schema::object<cmd::NoArgs>("no_args").build();
-        get.result = schema::any();
         get.examples = {
             {"No devices", json::Value::object(), json::parse(R"({"ports":[]})").value(), "empty"}};
         get.run = [output](const cmd::NoArgs&, cmd::Context& ctx) -> Result<json::Value> {
@@ -325,10 +320,7 @@ void registerMidiPortCommands(cmd::Registry& registry) {
             return result;
         };
         registry.add(std::move(get));
-        cmd::Command<PortEdit, json::Value> set;
-        set.name = prefix + ".set";
-        set.kind = cmd::Kind::Action;
-        set.exposure = cmd::Exposure::McpExec;
+        cmd::Command<PortEdit, json::Value> set(prefix + ".set", cmd::Kind::Action);
         set.summary = output ? "Change one MIDI output: enabled, offset, reset, clock, SPP, MTC."
                              : "Change one machine MIDI port's enabled state and timing offset.";
         set.description =
@@ -361,7 +353,6 @@ void registerMidiPortCommands(cmd::Registry& registry) {
             fields.field("clock_while_stopped", &PortEdit::clockWhileStopped, schema::boolean());
         }
         set.args = fields.build();
-        set.result = schema::any();
         set.tags = {"midi", "engine"};
         set.examples = {{"Disable a recorded port",
                          json::parse(R"({"port":"Test port","enabled":false})").value(),

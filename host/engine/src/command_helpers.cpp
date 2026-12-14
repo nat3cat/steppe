@@ -19,11 +19,6 @@ schema::Schema<std::string> idArg(const char* kindPrefix, const char* what) {
         .doc(std::string(what) + " id, e.g. \"" + kindPrefix + "_1\".");
 }
 
-schema::Schema<Empty> emptySchema() {
-    static const auto result = schema::object<Empty>("empty").build();
-    return result;
-}
-
 schema::Schema<model::FadeShape> fadeShapeSchema() {
     static const auto result =
         schema::enumeration<model::FadeShape>({{model::FadeShape::Linear, "linear"},

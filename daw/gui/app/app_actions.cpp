@@ -240,16 +240,13 @@ std::optional<double> stepped(const actions::ControlValue& v, double current, do
 
 void registerGuiCommands(cmd::Registry& registry, const UiState& ui) {
     registry.describeGroup("gui", "The running app's own state, such as the selection.");
-    cmd::Command<cmd::NoArgs, Selection> c;
-    c.name = "gui.selection";
-    c.kind = cmd::Kind::Query;
-    c.exposure = cmd::Exposure::McpTool;
+    cmd::Command<cmd::NoArgs, Selection> c("gui.selection", cmd::Kind::Query,
+                                           cmd::Exposure::McpTool);
     c.summary = "The GUI's selected tracks and items (context only).";
     c.description =
         "Useful context for requests like \"the selected items\"; never rely on it for "
         "correctness.";
     c.tags = {"gui"};
-    c.args = schema::object<cmd::NoArgs>("no_args").build();
     c.result = schema::object<Selection>("selection")
                    .field("tracks", &Selection::tracks, schema::arrayOf(schema::string()))
                    .field("items", &Selection::items, schema::arrayOf(schema::string()))

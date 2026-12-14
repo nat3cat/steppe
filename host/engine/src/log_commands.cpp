@@ -12,10 +12,7 @@ void registerLogCommands(cmd::Registry& registry) {
             bool queries = false;
             std::optional<std::string> origin;
         };
-        Command<LogArgs, json::Value> c;
-        c.name = "log.list";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<LogArgs, json::Value> c("log.list", Kind::Query);
         c.summary = "Recent commands with origin, arguments and outcome (the command log).";
         c.description =
             "Newest last. Who did what: origin is gui, agent:<client>/<model>, mcp:<client>, "
@@ -30,7 +27,6 @@ void registerLogCommands(cmd::Registry& registry) {
                      .defaultValue(false)
                      .field("origin", &LogArgs::origin, schema::string())
                      .build();
-        c.result = schema::any();
         c.examples = {{"The last commands", j(R"({"limit": 5})"),
                        j(R"({"entries":"<any>","last_seq":"<any>"})"), "song"}};
         c.run = [](const LogArgs& a, Context& ctx) -> Result<json::Value> {

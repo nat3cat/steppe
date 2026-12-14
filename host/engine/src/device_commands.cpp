@@ -222,10 +222,7 @@ schema::Schema<EngineStatus> engineStatusSchema() {
 void registerDeviceCommands(cmd::Registry& registry) {
     // ---------------------------------------------------------------- engine.*
     [&] {
-        Command<EngineDevicesArgs, EngineDevicesResult> c;
-        c.name = "engine.devices";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<EngineDevicesArgs, EngineDevicesResult> c("engine.devices", Kind::Query);
         c.summary = "List audio devices: names, host APIs, rates, channel counts.";
         c.description =
             "Enumerates PortAudio devices on macOS/Windows without opening a stream. "
@@ -268,10 +265,8 @@ void registerDeviceCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<EngineStartArgs, EngineStatus> c;
-        c.name = "engine.start";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<EngineStartArgs, EngineStatus> c("engine.start", Kind::Action,
+                                                 cmd::Exposure::McpTool);
         c.summary = "Start playback through JACK, native PortAudio, or a device-free dummy.";
         c.description =
             "backend: jack (Linux default), portaudio (macOS/Windows native device), or dummy "
@@ -399,17 +394,13 @@ void registerDeviceCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<NoArgs, EngineStopDone> c;
-        c.name = "engine.stop";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<NoArgs, EngineStopDone> c("engine.stop", Kind::Action);
         c.summary = "Stop real-time playback and release the audio device.";
         c.description =
             "A clip launcher capture is kept, not lost: one running ends here, at what was heard. "
             "warnings names a capture launch.commit has not written; it stays committable "
             "after the engine starts again (launch.state's capture_kept).";
         c.tags = {"engine"};
-        c.args = schema::object<NoArgs>("no_args").build();
         c.result =
             schema::object<EngineStopDone>("engine_stop_done")
                 .field("warnings", &EngineStopDone::warnings, schema::arrayOf(schema::string()))
@@ -427,10 +418,7 @@ void registerDeviceCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<NoArgs, json::Value> c;
-        c.name = "engine.inputs";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<NoArgs, json::Value> c("engine.inputs", Kind::Query);
         c.summary = "The device's audio inputs, MIDI devices and master outputs.";
         c.description =
             "audio: one entry per input channel (channel, the 1-based number track.set "
@@ -443,8 +431,6 @@ void registerDeviceCommands(cmd::Registry& registry) {
             "engine is stopped: running false and "
             "empty lists (engine.start opens the device).";
         c.tags = {"engine", "record"};
-        c.args = schema::object<NoArgs>("no_args").build();
-        c.result = schema::any();
         c.examples = {
             {"Stopped", j("{}"),
              j(R"({"running": false, "audio": [], "midi": [], "outputs": [], "midi_outputs": []})"),
@@ -488,10 +474,7 @@ void registerDeviceCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<NoArgs, EngineStatus> c;
-        c.name = "engine.status";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<NoArgs, EngineStatus> c("engine.status", Kind::Query);
         c.summary = "Engine state: backend, rate, block, device period, latency, xruns.";
         c.description =
             "preparing_audio: source preparation is pending; the previous ready plan stays "
@@ -551,7 +534,6 @@ void registerDeviceCommands(cmd::Registry& registry) {
             "the scheduling it asked for (it runs at what it had and can fall behind under "
             "load; grant real-time scheduling to the user and restart the engine).";
         c.tags = {"engine"};
-        c.args = schema::object<NoArgs>("no_args").build();
         c.result = engineStatusSchema();
         c.examples = {{"Not running", j("{}"),
                        j(R"({"running": false, "backend": "", "sample_rate": 0.0, "block": 0,

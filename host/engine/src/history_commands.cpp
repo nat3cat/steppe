@@ -37,10 +37,8 @@ void registerHistoryCommands(cmd::Registry& registry) {
             .build();
     };
     for (bool undo : {true, false}) {
-        Command<NoArgs, HistoryResult> c;
-        c.name = undo ? "history.undo" : "history.redo";
-        c.kind = Kind::Action;
-        c.exposure = undo ? cmd::Exposure::McpTool : cmd::Exposure::McpExec;
+        Command<NoArgs, HistoryResult> c(undo ? "history.undo" : "history.redo", Kind::Action,
+                                         undo ? cmd::Exposure::McpTool : cmd::Exposure::McpExec);
         c.summary =
             undo ? "Undo the last change on the current branch." : "Redo the last undone change.";
         c.description =
@@ -50,7 +48,6 @@ void registerHistoryCommands(cmd::Registry& registry) {
                  : "Steps the current branch forward one version. The result is the version that "
                    "is current afterwards and its label: the step that was redone.";
         c.tags = {"history"};
-        c.args = schema::object<NoArgs>("no_args").build();
         c.result = historyResult();
         c.examples = {{undo ? "Undo" : "Redo", j("{}"),
                        j(R"({"version": "<any>", "label": "<any>"})"),
@@ -65,13 +62,9 @@ void registerHistoryCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }
     [&] {
-        Command<NoArgs, HistoryList> c;
-        c.name = "history.list";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<NoArgs, HistoryList> c("history.list", Kind::Query);
         c.summary = "List the current branch's recent versions (newest first).";
         c.tags = {"history"};
-        c.args = schema::object<NoArgs>("no_args").build();
         auto entry = schema::object<HistoryEntry>("history_entry")
                          .field("version", &HistoryEntry::version, schema::integer())
                          .field("label", &HistoryEntry::label, schema::string())
@@ -146,10 +139,8 @@ void registerHistoryCommands(cmd::Registry& registry) {
                                         "a branch name like agent/claude/darker");
     };
     [&] {
-        Command<BranchCreateArgs, BranchName> c;
-        c.name = "branch.create";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<BranchCreateArgs, BranchName> c("branch.create", Kind::Action,
+                                                cmd::Exposure::McpTool);
         c.summary = "Start a branch from a head or an earlier version and switch to it.";
         c.description =
             "Agents: work on agent/<you>/<topic> branches, then branch.diff and branch.merge into "
@@ -191,10 +182,7 @@ void registerHistoryCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<BranchName, BranchName> c;
-        c.name = "branch.switch";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<BranchName, BranchName> c("branch.switch", Kind::Action, cmd::Exposure::McpTool);
         c.summary = "Make another branch current (edits, undo and playback follow it).";
         c.tags = {"branch"};
         c.args = schema::object<BranchName>("branch_name")
@@ -211,13 +199,9 @@ void registerHistoryCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<NoArgs, BranchList> c;
-        c.name = "branch.list";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<NoArgs, BranchList> c("branch.list", Kind::Query);
         c.summary = "List branches and the current one.";
         c.tags = {"branch"};
-        c.args = schema::object<NoArgs>("no_args").build();
         c.result = schema::object<BranchList>("branch_list")
                        .field("branches", &BranchList::branches, schema::arrayOf(schema::string()))
                        .field("current", &BranchList::current, schema::string())
@@ -231,10 +215,7 @@ void registerHistoryCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<BranchDiffArgs, BranchDiff> c;
-        c.name = "branch.diff";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<BranchDiffArgs, BranchDiff> c("branch.diff", Kind::Query, cmd::Exposure::McpTool);
         c.summary = "What differs between two branch heads: added, removed, changed objects.";
         c.tags = {"branch"};
         c.args = schema::object<BranchDiffArgs>("branch_diff_args")
@@ -266,10 +247,8 @@ void registerHistoryCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<BranchMergeArgs, BranchMergeResult> c;
-        c.name = "branch.merge";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<BranchMergeArgs, BranchMergeResult> c("branch.merge", Kind::Action,
+                                                      cmd::Exposure::McpTool);
         c.summary = "Merge a branch into another (default: main) by replaying its edits.";
         c.description =
             "Fast-forwards when the target has not moved. Otherwise replays the branch's edits; "
@@ -322,16 +301,12 @@ void registerHistoryCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<BranchName, Empty> c;
-        c.name = "branch.delete";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<BranchName, Empty> c("branch.delete", Kind::Action);
         c.summary = "Delete a branch (not main, not the current one).";
         c.tags = {"branch"};
         c.args = schema::object<BranchName>("branch_name")
                      .field("name", &BranchName::name, branchName())
                      .build();
-        c.result = emptySchema();
         c.examples = {{"Delete", j(R"({"name": "agent/claude/darker"})"), j("{}"), "branch_ahead"}};
         c.run = [](const BranchName& a, Context& ctx) -> Result<Empty> {
             SUPPLE_TRY(app(ctx).versions().deleteBranch(a.name));

@@ -8,6 +8,7 @@
 #include "command_validation.h"
 #include "fx_presets.h"
 #include "rack_clip.h"
+#include "rack_commands.h"
 #include "rack_runtime.h"
 
 namespace supple::engine {
@@ -24,23 +25,14 @@ json::Value j(std::string_view s) { return json::parse(s).value(); }
 auto idSchema(const char* prefix) {
     return schema::string().pattern(std::string("^") + prefix + "_[0-9]+$", "an object id");
 }
-template <class A>
-void common(cmd::Command<A, json::Value>& c, std::string name, cmd::Kind kind,
-            std::string summary) {
-    c.name = std::move(name);
-    c.kind = kind;
-    c.summary = std::move(summary);
-    c.exposure = cmd::Exposure::McpExec;
-    c.tags = {"rack", "modular"};
-    c.result = schema::any();
-}
+
 }  // namespace
 
 void registerRackClipCommands(cmd::Registry& registry) {
     {
-        cmd::Command<CopyArgs, json::Value> c;
-        common(c, "module.copy", cmd::Kind::Action,
-               "Copy modules, their current plug-in settings and internal cables.");
+        auto c = rackCommand<CopyArgs>(
+            "module.copy", cmd::Kind::Action,
+            "Copy modules, their current plug-in settings and internal cables.");
         c.description =
             "Replace this engine's clipboard, independent of the project and undo. "
             "Module order is retained; cables to unselected modules are omitted.";
@@ -105,9 +97,9 @@ void registerRackClipCommands(cmd::Registry& registry) {
         registry.add(std::move(c));
     }
     {
-        cmd::Command<PasteArgs, json::Value> c;
-        common(c, "rack.paste", cmd::Kind::Edit,
-               "Paste the module clipboard with its plug-in settings as one undo step.");
+        auto c = rackCommand<PasteArgs>(
+            "rack.paste", cmd::Kind::Edit,
+            "Paste the module clipboard with its plug-in settings as one undo step.");
         c.description =
             "Place the clip's top-left at x/y; omitted coordinates use free space "
             "right of existing modules. No routes or automation are copied.";

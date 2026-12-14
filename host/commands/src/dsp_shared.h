@@ -365,10 +365,7 @@ void registerScripts(cmd::Registry& registry, Access app, cmd::Exposure exposure
         return a;
     };
     {
-        Command<WriteArgs, WriteResult> c;
-        c.name = "dsp.write";
-        c.kind = Kind::Action;
-        c.exposure = exposure;
+        Command<WriteArgs, WriteResult> c("dsp.write", Kind::Action, exposure);
         c.summary = "Save a DSP script to the library and compile it, with diagnostics.";
         c.description =
             "Writes <library>/<name>/<name>.cpp (replacing it), compiles it and returns the "
@@ -400,10 +397,7 @@ void registerScripts(cmd::Registry& registry, Access app, cmd::Exposure exposure
         registry.add(std::move(c));
     }
     {
-        Command<EditArgs, WriteResult> c;
-        c.name = "dsp.edit";
-        c.kind = Kind::Action;
-        c.exposure = exposure;
+        Command<EditArgs, WriteResult> c("dsp.edit", Kind::Action, exposure);
         c.summary = "Replace text in a library script and compile it, as dsp.write.";
         c.description =
             "For a change to part of a script, instead of sending all of it to dsp.write. Each "
@@ -447,10 +441,7 @@ void registerScripts(cmd::Registry& registry, Access app, cmd::Exposure exposure
         registry.add(std::move(c));
     }
     {
-        Command<CheckArgs, Compiled> c;
-        c.name = "dsp.check";
-        c.kind = Kind::Query;
-        c.exposure = exposure;
+        Command<CheckArgs, Compiled> c("dsp.check", Kind::Query, exposure);
         c.summary = "Compile a DSP script without saving it; return its diagnostics.";
         c.description =
             "Give source (a whole script) or name (one in the library). ok is true when it "
@@ -484,10 +475,7 @@ void registerScripts(cmd::Registry& registry, Access app, cmd::Exposure exposure
         registry.add(std::move(c));
     }
     {
-        Command<NameArgs, GetResult> c;
-        c.name = "dsp.get";
-        c.kind = Kind::Query;
-        c.exposure = exposure;
+        Command<NameArgs, GetResult> c("dsp.get", Kind::Query, exposure);
         c.summary = "Read a DSP script from the library.";
         c.tags = {"dsp"};
         c.args = schema::object<NameArgs>("dsp_get_args")
@@ -510,10 +498,7 @@ void registerScripts(cmd::Registry& registry, Access app, cmd::Exposure exposure
         registry.add(std::move(c));
     }
     {
-        Command<ListArgs, ListResult> c;
-        c.name = "dsp.list";
-        c.kind = Kind::Query;
-        c.exposure = exposure;
+        Command<ListArgs, ListResult> c("dsp.list", Kind::Query, exposure);
         c.summary = "List the DSP scripts in the library, compiled, with their plugin ids.";
         c.tags = {"dsp"};
         c.args = schema::object<ListArgs>("dsp_list_args").build();

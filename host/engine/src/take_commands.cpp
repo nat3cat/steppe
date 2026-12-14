@@ -378,10 +378,7 @@ Status removeTakeObjects(model::EditTxn& t, const model::Session& s, Id take) {
 
 void registerTakeCommands(cmd::Registry& registry) {
     [&] {
-        Command<TakeAddArgs, IdResult> c;
-        c.name = "take.add";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<TakeAddArgs, IdResult> c("take.add", Kind::Edit);
         c.summary = "Add a take to an item or clip, optionally copied from one of its takes.";
         c.description =
             "from: copy that take of the same item or clip as every take copy is made: its FX, "
@@ -442,10 +439,7 @@ void registerTakeCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<TakeActivateArgs, Empty> c;
-        c.name = "take.activate";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<TakeActivateArgs, Empty> c("take.activate", Kind::Edit);
         c.summary = "Choose the take heard from an item or clip.";
         c.description =
             "take (its id) or index (0-based in the item's take order — the same position "
@@ -457,7 +451,6 @@ void registerTakeCommands(cmd::Registry& registry) {
                      .field("take", &TakeActivateArgs::take, idArg("tk", "Take"))
                      .field("index", &TakeActivateArgs::index, schema::integer().min(0))
                      .build();
-        c.result = emptySchema();
         c.examples = {
             {"Activate", j(R"({"item":"it_1","take":"tk_1"})"), j("{}"), "song_with_item"}};
         c.run = [](const TakeActivateArgs& a, Context& ctx) -> Result<Empty> {
@@ -491,10 +484,7 @@ void registerTakeCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<TakeSetArgs, Empty> c;
-        c.name = "take.set";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<TakeSetArgs, Empty> c("take.set", Kind::Edit);
         c.summary = "Set a take's gain, pan, name, rate, pitch, context, follow and more.";
         c.tags = {"take"};
         c.args =
@@ -555,7 +545,6 @@ void registerTakeCommands(cmd::Registry& registry) {
                              "maps them as they play. Needs a MIDI take with a readable key in "
                              "its context. The notes stay as written; take.bake writes them."))
                 .build();
-        c.result = emptySchema();
         c.examples = {
             {"Lower a take", j(R"({"take":"tk_1","gain_db":"-3 dB"})"), j("{}"), "song_with_item"},
             {"Twice as fast, pitch and all",
@@ -669,10 +658,7 @@ void registerTakeCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<TakeBakeArgs, TakeBakeResult> c;
-        c.name = "take.bake";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<TakeBakeArgs, TakeBakeResult> c("take.bake", Kind::Edit);
         c.summary = "Write a following take's sounding pitches into its notes, and stop following.";
         c.description =
             "A take that follows the project's key or chords stores its notes as written and maps "
@@ -917,10 +903,7 @@ void registerTakeCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<ItemQuery, TakeList> c;
-        c.name = "take.list";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ItemQuery, TakeList> c("take.list", Kind::Query);
         c.summary = "List the takes of an item or clip and identify its active take.";
         c.tags = {"take"};
         c.args = schema::object<ItemQuery>("take_list_args")
@@ -976,10 +959,7 @@ void registerTakeCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     {
-        Command<TakeRef, TakeRemoveResult> c;
-        c.name = "take.remove";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<TakeRef, TakeRemoveResult> c("take.remove", Kind::Edit);
         c.summary = "Delete a take from its item or clip (which goes with its last take).";
         c.description =
             "The take's FX, envelopes and unshared MIDI go with it. When it was the heard take, "
@@ -1027,10 +1007,7 @@ void registerTakeCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }
     {
-        Command<TakeExtractArgs, ItemResult> c;
-        c.name = "take.extract";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<TakeExtractArgs, ItemResult> c("take.extract", Kind::Edit);
         c.summary = "Take a take out of its item or clip into an item of its own on any channel.";
         c.description =
             "The new item copies the old one's length, fades, gain and timebase and starts at "
@@ -1086,10 +1063,7 @@ void registerTakeCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }
     {
-        Command<ExplodeArgs, ExplodeResult> c;
-        c.name = "item.explode-takes";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ExplodeArgs, ExplodeResult> c("item.explode-takes", Kind::Edit);
         c.summary = "Spread an item's takes onto new tracks, or in turn on its track.";
         c.description =
             "In recording order. mode tracks: the first take stays on the item's track and each "
@@ -1166,10 +1140,7 @@ void registerTakeCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }
     {
-        Command<ApplyFxArgs, ApplyFxResult> c;
-        c.name = "item.apply-fx";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<ApplyFxArgs, ApplyFxResult> c("item.apply-fx", Kind::Edit);
         c.summary = "Render an item through its take and track FX into a new audio take.";
         c.description =
             "Renders the heard take alone (other items on the track silent) through its take FX "
@@ -1298,16 +1269,13 @@ void registerTakeCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }
     {
-        Command<RecordCommitArgs, json::Value> c;
-        c.name = "record.commit";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::Internal;
+        Command<RecordCommitArgs, json::Value> c("record.commit", Kind::Edit,
+                                                 cmd::Exposure::Internal);
         c.summary = "Record a recording's commit (or a recovery's) as a replayable edit.";
         c.description =
             "The takes as the device delivered them and the punch range then; placing them "
             "again builds the same items, takes and sources. Audio files must still be there.";
         c.args = recordCommitSchema();
-        c.result = schema::any();
         c.run = [](const RecordCommitArgs& a, Context& ctx) -> Result<json::Value> {
             EngineApp& engine = app(ctx);
             const model::Session s = engine.view();
@@ -1395,10 +1363,7 @@ void registerTakeCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }
     [&] {
-        Command<NoArgs, RecordSettings> c;
-        c.name = "record.get";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<NoArgs, RecordSettings> c("record.get", Kind::Query);
         c.summary = "How a recording pass over an item is kept (stack_takes).";
         c.description =
             "stack_takes true: recording over an item makes a new take of it, heard where it was "
@@ -1408,7 +1373,6 @@ void registerTakeCommands(cmd::Registry& registry) {
             "keeps its Preferences choice between runs and sets it at start, and a headless "
             "session keeps nothing.";
         c.tags = {"transport", "take"};
-        c.args = schema::object<NoArgs>("no_args").build();
         c.result = recordSettingsSchema();
         c.examples = {{"The default", j("{}"), j(R"({"stack_takes": true})"), "empty"}};
         c.run = [](const NoArgs&, Context& ctx) -> Result<RecordSettings> {
@@ -1417,10 +1381,7 @@ void registerTakeCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<RecordSetArgs, RecordSettings> c;
-        c.name = "record.set";
-        c.kind = Kind::Action;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<RecordSetArgs, RecordSettings> c("record.set", Kind::Action);
         c.summary = "Choose whether recording over an item makes a take of it; returns it.";
         c.description =
             "stack_takes true (the default): a pass that starts inside an unlocked, non-looping "

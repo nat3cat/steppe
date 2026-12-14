@@ -180,10 +180,7 @@ Result<std::vector<model::EnvPoint>> envPoints(const model::Session& s, const En
 void registerEnvelopeCommands(cmd::Registry& registry) {
     // ---------------------------------------------------------------- env.*
     [&] {
-        Command<EnvAddArgs, EnvAddResult> c;
-        c.name = "env.add";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<EnvAddArgs, EnvAddResult> c("env.add", Kind::Edit, cmd::Exposure::McpTool);
         c.summary = "Automate a parameter: a track's or route's mixer control, or a plugin's.";
         c.description =
             "Target one of track (param volume|pan|mute; width|pan_left|pan_right|pan_boost on "
@@ -369,10 +366,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
             double after = 0, through = 0;
             std::vector<WritePoint> points;
         };
-        Command<WriteArgs, Empty> c;
-        c.name = "env.write.commit";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::Internal;
+        Command<WriteArgs, Empty> c("env.write.commit", Kind::Edit, cmd::Exposure::Internal);
         c.summary = "Record what a write pass wrote into an envelope as a replayable edit.";
         c.description =
             "Points with after < pos <= through go and the given points come in, in the "
@@ -388,7 +382,6 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
                                            .field("value", &WritePoint::value, schema::number())
                                            .build()))
                 .build();
-        c.result = emptySchema();
         c.run = [](const WriteArgs& a, Context& ctx) -> Result<Empty> {
             EngineApp& engine = app(ctx);
             auto id = existing<model::Envelope>(engine.view(), a.env, "/env");
@@ -401,10 +394,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<EnvPointsSetArgs, EnvCount> c;
-        c.name = "env.points.set";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpTool;
+        Command<EnvPointsSetArgs, EnvCount> c("env.points.set", Kind::Edit, cmd::Exposure::McpTool);
         c.summary = "Replace an envelope's points (all of them, or those in a beat range).";
         c.description =
             "from_beat/to_beat: replace only points with from_beat <= beat < to_beat. On a "
@@ -463,10 +453,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<EnvSetArgs, Empty> c;
-        c.name = "env.set";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<EnvSetArgs, Empty> c("env.set", Kind::Edit);
         c.summary = "Set an envelope's active flag and mode (read, touch, latch, write).";
         c.description =
             "visible shows or hides the envelope's lane in the arrange view (a hidden envelope "
@@ -478,7 +465,6 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
                      .field("visible", &EnvSetArgs::visible, schema::boolean())
                      .field("mode", &EnvSetArgs::mode, envModeSchema())
                      .build();
-        c.result = emptySchema();
         c.examples = {{"Mute the automation", j(R"({"env": "en_1", "active": false})"), j("{}"),
                        "song_with_env"}};
         c.run = [](const EnvSetArgs& a, Context& ctx) -> Result<Empty> {
@@ -503,16 +489,12 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<EnvRef, Empty> c;
-        c.name = "env.remove";
-        c.kind = Kind::Edit;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<EnvRef, Empty> c("env.remove", Kind::Edit);
         c.summary = "Remove an envelope (the parameter returns to its set value).";
         c.tags = {"automation"};
         c.args = schema::object<EnvRef>("env_ref")
                      .field("env", &EnvRef::env, idArg("en", "Envelope"))
                      .build();
-        c.result = emptySchema();
         c.examples = {{"Remove", j(R"({"env": "en_1"})"), j("{}"), "song_with_env"}};
         c.run = [](const EnvRef& a, Context& ctx) -> Result<Empty> {
             EngineApp& app = engine::app(ctx);
@@ -524,10 +506,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
         addChecked(registry, std::move(c));
     }();
     [&] {
-        Command<EnvListArgs, EnvList> c;
-        c.name = "env.list";
-        c.kind = Kind::Query;
-        c.exposure = cmd::Exposure::McpExec;
+        Command<EnvListArgs, EnvList> c("env.list", Kind::Query);
         c.summary = "List envelopes (optionally of one track, route or plugin).";
         c.tags = {"automation"};
         c.args = schema::object<EnvListArgs>("env_list_args")
@@ -675,10 +654,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
             return e;
         };
         {
-            Command<AutoItemAddArgs, json::Value> c;
-            c.name = "autoitem.add";
-            c.kind = Kind::Edit;
-            c.exposure = cmd::Exposure::McpExec;
+            Command<AutoItemAddArgs, json::Value> c("autoitem.add", Kind::Edit);
             c.summary = "Put an automation item on an envelope: a block that replaces it there.";
             c.description =
                 "position (beat) or bar, length in beats. points (beats from the item's start, "
@@ -702,7 +678,6 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
                     .field("loop", &AutoItemAddArgs::loop, schema::boolean())
                     .field("name", &AutoItemAddArgs::name, schema::string())
                     .build();
-            c.result = schema::any();
             c.examples = {
                 {"A one-bar swell, looped over two bars",
                  j(R"({"env": "en_1", "bar": 1, "length": 8, "source_length": 4, "points": [{"beat": 0, "value": -12}, {"beat": 4, "value": 0}]})"),
@@ -759,10 +734,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
             addChecked(registry, std::move(c));
         }
         {
-            Command<AutoItemSetArgs, json::Value> c;
-            c.name = "autoitem.set";
-            c.kind = Kind::Edit;
-            c.exposure = cmd::Exposure::McpExec;
+            Command<AutoItemSetArgs, json::Value> c("autoitem.set", Kind::Edit);
             c.summary = "Move, resize, loop, scale or rewrite an automation item.";
             c.description =
                 "points and source_length reach every item of its pool; position, length, loop, "
@@ -782,7 +754,6 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
                     .field("points", &AutoItemSetArgs::points, schema::arrayOf(pointArgSchema()))
                     .field("name", &AutoItemSetArgs::name, schema::string())
                     .build();
-            c.result = schema::any();
             c.examples = {{"Two beats later", j(R"({"item": "ai_1", "position": 2})"),
                            j(R"("<any>")"), "song_with_autoitem"}};
             c.run = [itemPoints, propagate, entryOf](const AutoItemSetArgs& a,
@@ -813,10 +784,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
             addChecked(registry, std::move(c));
         }
         {
-            Command<AutoItemDupArgs, json::Value> c;
-            c.name = "autoitem.duplicate";
-            c.kind = Kind::Edit;
-            c.exposure = cmd::Exposure::McpExec;
+            Command<AutoItemDupArgs, json::Value> c("autoitem.duplicate", Kind::Edit);
             c.summary = "Copy an automation item (pooled by default: edits to either reach both).";
             c.description = "position: where the copy starts (default: right after the item).";
             c.tags = {"automation"};
@@ -826,7 +794,6 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
                          .field("pooled", &AutoItemDupArgs::pooled, schema::boolean())
                          .defaultValue(true)
                          .build();
-            c.result = schema::any();
             c.examples = {{"A pooled copy right after it", j(R"({"item": "ai_1"})"),
                            j(R"("<any>")"), "song_with_autoitem"}};
             c.run = [entryOf](const AutoItemDupArgs& a, Context& ctx) -> Result<json::Value> {
@@ -855,17 +822,14 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
             addChecked(registry, std::move(c));
         }
         for (const bool unpool : {false, true}) {
-            Command<AutoItemRef, Empty> c;
-            c.name = unpool ? "autoitem.unpool" : "autoitem.remove";
-            c.kind = Kind::Edit;
-            c.exposure = cmd::Exposure::McpExec;
+            Command<AutoItemRef, Empty> c(unpool ? "autoitem.unpool" : "autoitem.remove",
+                                          Kind::Edit);
             c.summary = unpool ? "Take an automation item out of its pool (its points stay)."
                                : "Remove an automation item (the envelope under it plays again).";
             c.tags = {"automation"};
             c.args = schema::object<AutoItemRef>(unpool ? "autoitem_unpool" : "autoitem_remove")
                          .field("item", &AutoItemRef::item, idArg("ai", "Automation item"))
                          .build();
-            c.result = emptySchema();
             c.examples = {{unpool ? "Unpool" : "Remove", j(R"({"item": "ai_1"})"), j("{}"),
                            "song_with_autoitem"}};
             c.run = [unpool](const AutoItemRef& a, Context& ctx) -> Result<Empty> {
@@ -885,16 +849,12 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
             struct ListArgs {
                 std::optional<std::string> env;
             };
-            Command<ListArgs, json::Value> c;
-            c.name = "autoitem.list";
-            c.kind = Kind::Query;
-            c.exposure = cmd::Exposure::McpExec;
+            Command<ListArgs, json::Value> c("autoitem.list", Kind::Query);
             c.summary = "List automation items (all, or one envelope's), with their points.";
             c.tags = {"automation"};
             c.args = schema::object<ListArgs>("autoitem_list_args")
                          .field("env", &ListArgs::env, idArg("en", "Envelope"))
                          .build();
-            c.result = schema::any();
             c.examples = {{"None yet", j("{}"), j(R"({"items": []})"), "empty"}};
             c.run = [entryOf](const ListArgs& a, Context& ctx) -> Result<json::Value> {
                 const model::Session s = app(ctx).view();
