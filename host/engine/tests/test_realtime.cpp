@@ -7621,8 +7621,10 @@ namespace {
 constexpr std::int64_t kBadFrom = 3000, kBadTo = 3300;
 float fedSample(std::uint32_t channel, std::int64_t f, bool bad) {
     constexpr float kInf = std::numeric_limits<float>::infinity();
-    if (bad && f >= kBadFrom && f < kBadTo)
+    if (f >= kBadFrom && f < kBadTo) {
+        if (!bad) return 0.0f;
         return channel == 0 ? std::numeric_limits<float>::quiet_NaN() : f % 2 ? kInf : -kInf;
+    }
     return static_cast<float>(channel == 0 ? 0.5 * std::sin(double(f) * 0.01)
                                            : -0.25 * std::sin(double(f) * 0.013));
 }
@@ -7684,13 +7686,8 @@ FedSession fedSession(model::Isolation isolation, const char* file, std::int64_t
 
 TEST_CASE("a healthy plug-in fed NaN or infinity is not quarantined and plays on finite" *
           doctest::description("rt")) {
-    // Invalid samples from the device or a file, heard live by the first
-    // stage, are not its fault: no quarantine or failure, one process error
-    // counted while they last. The stage zeroes them, so the second stage is
-    // fed none and nothing invalid reaches the output's last-line scrub; once
-    // the bad span, the 10 ms ramp back and the latency have passed, the
-    // output is the clean run's, bit for bit (the gain's 64-frame delay and
-    // the stage's reset plug-in kept nothing invalid).
+    // Compare every sample with the same signal explicitly zeroed at the
+    // source. A block dropped, a reset or a fade would change valid samples.
     host::setBridgeExecutable(BRIDGE_PATH);
     constexpr std::int64_t kFrames = 8192;
     const auto dir = std::filesystem::temp_directory_path() /
@@ -7718,29 +7715,6 @@ TEST_CASE("a healthy plug-in fed NaN or infinity is not quarantined and plays on
         }
         CHECK(pool.failedErrors().empty());
     };
-    // The bad run against the clean one: finite throughout, different while
-    // the bad span was heard, and the same from `from` on, where it plays.
-    const auto compare = [](const audio::AudioData& got, const audio::AudioData& want,
-                            std::size_t from) {
-        const auto frames = static_cast<std::size_t>(kFrames);
-        REQUIRE(got.channels.size() == 2);
-        REQUIRE(want.channels.size() == 2);
-        REQUIRE(got.frames() >= frames);
-        REQUIRE(want.frames() >= frames);
-        REQUIRE(from < frames);
-        bool heard = false;
-        for (std::size_t ch = 0; ch < 2; ++ch) {
-            CAPTURE(ch);
-            const auto g = got.channels[ch].begin(), w = want.channels[ch].begin();
-            const auto at = static_cast<std::ptrdiff_t>(from),
-                       end = static_cast<std::ptrdiff_t>(frames);
-            CHECK(std::all_of(g, g + end, [](float x) { return std::isfinite(x); }));
-            heard |= !std::equal(g, g + at, w);
-            CHECK(std::equal(g + at, g + end, w + at));
-            CHECK(std::any_of(w + at, w + end, [](float x) { return std::fabs(x) > 0.01f; }));
-        }
-        CHECK(heard);
-    };
     // Live: fed by the device (monitored) or the file, from play.
     struct Case {
         bool fromFile;
@@ -7754,7 +7728,6 @@ TEST_CASE("a healthy plug-in fed NaN or infinity is not quarantined and plays on
         CAPTURE(c.options.anticipative);
         CAPTURE(static_cast<int>(c.isolation));
         std::array<audio::AudioData, 2> out;  // clean, bad
-        std::uint32_t latency = 0;
         for (const bool bad : {false, true}) {
             CAPTURE(bad);
             const FedSession s = fedSession(c.isolation, fileOf(c.fromFile, bad), kFrames);
@@ -7779,13 +7752,21 @@ TEST_CASE("a healthy plug-in fed NaN or infinity is not quarantined and plays on
             CHECK(engine.deadlines().nonfinite == 0);
             engine.service();
             healthy(pool, s);
-            latency = engine.outputLatency();
             engine.stop();
             out[bad ? 1 : 0] = backend.capture();
         }
-        // The first whole valid block, the ramp, the latency and two blocks.
-        compare(out[1], out[0],
-                static_cast<std::size_t>((kBadTo + 127) / 128 * 128 + 480 + 256) + latency);
+        REQUIRE(out[0].channels.size() == 2);
+        REQUIRE(out[1].channels.size() == 2);
+        for (std::size_t ch = 0; ch < 2; ++ch) {
+            CAPTURE(ch);
+            const auto& want = out[0].channels[ch];
+            const auto& got = out[1].channels[ch];
+            REQUIRE(want.size() >= kFrames);
+            CHECK(std::any_of(want.begin() + kBadTo, want.end(),
+                              [](float x) { return std::fabs(x) > 0.01f; }));
+            CHECK(std::all_of(got.begin(), got.end(), [](float x) { return std::isfinite(x); }));
+            CHECK(got == want);
+        }
     }
     std::filesystem::remove_all(dir);
 }

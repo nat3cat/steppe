@@ -127,7 +127,6 @@ void visitPooledBuffers(Plan& p, BufferVisitor& v) {
         forEachStage(n, [&](Stage& st) {
             delay(st.dry);
             stereo(st.out);
-            stereo(st.dryBuf);
             stereo(st.key);
             stereo(st.pinBuf);
             delay(st.align);

@@ -6,10 +6,10 @@
 
 #include <algorithm>
 #include <atomic>
-#include <bit>
 
 #include "live_workers.h"
 #include "rack_runtime.h"
+#include "sample_safety.h"
 #include "supple/dsp/dsp.h"
 #include "supple/model/fade_shape.h"
 
@@ -70,43 +70,18 @@ bool stageUnavailable(const Stage& st, const void* self) noexcept SUPPLE_RT {
     return st.callbackBypass || !st.instance || (self && st.instance->owner() != self) ||
            !st.instance->processing() || stageQuarantined(st);
 }
-// NaN or infinity, by its bits (so whatever the floating-point mode).
-bool nonFinite(float x) noexcept SUPPLE_RT {
-    static_assert(std::numeric_limits<float>::is_iec559 && sizeof(float) == sizeof(std::uint32_t));
-    constexpr std::uint32_t kExpMask = 0x7f800000u;
-    return (std::bit_cast<std::uint32_t>(x) & kExpMask) == kExpMask;
+// What a stage hears: its pair's invalid samples (a file's, the device's, a
+// send's, an earlier stage's overflow) zeroed before its plug-in, resamplers
+// or delay lines keep any. True if there were some.
+bool scrubbed(Stereo& s, std::uint32_t n) noexcept SUPPLE_RT {
+    return (scrubNonFinite(s.l.data(), n) | scrubNonFinite(s.r.data(), n)) != 0;
 }
-bool bufferFinite(const float* data, std::uint32_t frames) noexcept SUPPLE_RT {
-    std::uint32_t bad = 0;
-    for (std::uint32_t i = 0; i < frames; ++i)
-        bad |= static_cast<std::uint32_t>(nonFinite(data[i]));
-    return bad == 0;
-}
-bool buffersFinite(const float* const* data, std::uint32_t channels,
-                   std::uint32_t frames) noexcept SUPPLE_RT {
-    if (data)
-        for (std::uint32_t c = 0; c < channels; ++c)
-            if (data[c] && !bufferFinite(data[c], frames)) return false;
-    return true;
-}
-// Zeroes the invalid samples of `frames`, leaving the rest.
-void cleanFrames(float* data, std::uint32_t frames) noexcept SUPPLE_RT {
-    for (std::uint32_t i = 0; i < frames; ++i)
-        if (nonFinite(data[i])) data[i] = 0.0f;
-}
-// What a stage hands on: its main pair at the base rate (past the
-// downsampler, which carries any invalid sample through) and its aux outputs.
-bool stageOutputFinite(const Stage& st, const host::ProcessBlock& b,
-                       std::uint32_t n) noexcept SUPPLE_RT {
-    return (st.midiOnly ||
-            (bufferFinite(st.out.l.data(), n) && bufferFinite(st.out.r.data(), n))) &&
-           buffersFinite(b.auxOutputs, b.auxOutputChannels, b.frames);
-}
-// What the plug-in heard: its inputs and key as passed (oversampled ones
-// carry the resamplers' history).
-bool inputsFinite(const host::ProcessBlock& b) noexcept SUPPLE_RT {
-    return buffersFinite(b.inputs, b.inputChannels, b.frames) &&
-           buffersFinite(b.sidechain, b.sidechainChannels, b.frames);
+// Count a continuous run of invalid samples once. The processor only
+// receives finite samples, so it can keep its state and active notes.
+void noteInput(Plan& p, Stage& st, bool bad) noexcept SUPPLE_RT {
+    if (bad && !st.badInput && p.processErrors)
+        p.processErrors->fetch_add(1, std::memory_order_relaxed);
+    st.badInput = bad;
 }
 // The plug-in no longer holds any note it was sent: none is tracked, nor
 // this block's, which it heard before it forgot. `processed` lets
@@ -132,14 +107,15 @@ void clearStageFault(Stage& st) SUPPLE_RT {
 }
 // What a stage's run left in its buffer.
 enum class StageRun : std::uint8_t {
-    Failed,   // offline, a failure the render reports: it stops
-    Ran,      // what it plays: its output, or idle, asleep or bypassed its compensated input
-    Dry,      // its output not taken (unavailable, late, skipped or faulted): its compensated
-              // input; a pinned stage passes every channel through instead
-    Cleaned,  // as Dry, its input's invalid samples zeroed
+    Failed,  // offline, a failure the render reports: it stops
+    Ran,     // what it plays: its output, or idle, asleep or bypassed its compensated input
+    Dry,     // its output not taken (unavailable, late, skipped or faulted): its compensated
+             // input; a pinned stage passes every channel through instead
 };
+// `badInput`: the caller zeroed invalid samples of this stage's other channels.
 StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
-                  const host::Transport& transport, std::int64_t pos, const void* self) SUPPLE_RT;
+                  const host::Transport& transport, std::int64_t pos, const void* self,
+                  bool badInput = false) SUPPLE_RT;
 void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t origin,
                    const Plan* p = nullptr, const ClipLaneSource* clip = nullptr,
                    std::vector<host::Event>* sortScratch = nullptr) SUPPLE_RT;
@@ -802,10 +778,16 @@ void clearStageDelays(Stage& st) SUPPLE_RT {
 namespace {
 
 StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
-                  const host::Transport& transport, std::int64_t pos, const void* self) SUPPLE_RT {
+                  const host::Transport& transport, std::int64_t pos, const void* self,
+                  bool badInput) SUPPLE_RT {
     st.outEvents.clear();
     st.auxWritten = false;
     holdGestures(st, transport.playing);  // a stop ends holds even where the plug-in idles
+    // What it hears is valid, however it runs, before its plug-in, resamplers
+    // or delay lines keep any: so whatever it plays invalid is its own.
+    bool bad = scrubbed(sum, n) || badInput;
+    if (st.keyed && scrubbed(st.key, n)) bad = true;
+    noteInput(p, st, bad);
     // A stage whose plugin is not processing (start_processing failed) or
     // quarantined passes audio through, delay-compensated, like a bypass.
     if (stageUnavailable(st, self)) {
@@ -912,23 +894,29 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     // Not called (inactive, or a block it cannot take): nothing delivered,
     // and no fault of the plug-in's. Offline, the render's error.
     if (result == Result::Skipped) return self ? passDry() : StageRun::Failed;
-    // A late block's output is silence: the resamplers take it like any, so
-    // its silence, not a stale tail, leads the ramp back.
-    if (result != Result::Fault && os > 1 && !st.midiOnly) {
+    // What it played, checked before the resamplers keep any of it and again
+    // past them (an output too loud for their sums). A late block's output
+    // is silence: the resamplers take it like any, so its silence, not a
+    // stale tail, leads the ramp back.
+    const bool ok = result == Result::Ok;
+    bool valid =
+        result == Result::Late || (ok && allFinite(b.outputs, b.outputChannels, b.frames) &&
+                                   allFinite(b.auxOutputs, b.auxOutputChannels, b.frames));
+    if (valid && os > 1 && !st.midiOnly) {
         st.osPad.process(st.osOut[0].data(), st.osOut[1].data(), n * os);
         for (int c = 0; c < 2; ++c)
             downsample(st.osFilters[static_cast<std::size_t>(c)], st.osOut[c].data(),
                        c == 0 ? st.out.l.data() : st.out.r.data(), n, os);
+        const float* down[2] = {st.out.l.data(), st.out.r.data()};
+        valid = !ok || allFinite(down, 2, n);
     }
-    // One scan of what it hands on; what it heard only when that is invalid.
-    const bool valid = result != Result::Ok || stageOutputFinite(st, b, n);
-    if (!self && (result == Result::Fault || !valid)) return StageRun::Failed;
-    if (result == Result::Fault || (!valid && inputsFinite(b))) {
-        // Its own failure: quarantined, and counted, once; its stage passes
-        // its compensated input from now on.
+    if (!valid) {
+        // Its own failure (what it heard was valid): offline, the render's
+        // error; live, quarantined and counted once, its stage passing its
+        // compensated input from now on.
+        if (!self) return StageRun::Failed;
         using Fault = host::Instance::ProcessFault;
-        if (st.instance->quarantine(result == Result::Fault ? Fault::Error : Fault::NonFinite) &&
-            p.processErrors)
+        if (st.instance->quarantine(ok ? Fault::NonFinite : Fault::Error) && p.processErrors)
             p.processErrors->fetch_add(1);
         clearStageFault(st);
         st.dry.process(sum.l.data(), sum.r.data(), n);
@@ -940,50 +928,24 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     holdGestures(st, transport.playing);
     st.processed = true;  // a late block's events reach the plug-in with its next
     st.sleeping = st.autoBypassOnSilence && st.instance->sleeping();
-    if (!valid) {
-        // Invalid input (an earlier stage's, a send's, the device's) reached a
-        // healthy plug-in: not quarantined. It and the resamplers may keep the
-        // invalid values, so they are reset; the notes it played and holds end
-        // (`lost`, as for a late block). Its input's invalid samples are zeroed
-        // before its delay keeps them and after it (older ones), and it plays
-        // again from the next valid block. Counted once while it lasts.
-        if (!st.faultCleared && p.processErrors) p.processErrors->fetch_add(1);
-        st.faultCleared = true;
-        st.instance->reset();
-        for (auto& f : st.osFilters) f.reset();
-        st.osPad.clear();
-        st.sleeping = false;
-        std::size_t kept = 0;
-        for (std::size_t k = 0; k < st.outEvents.count; ++k)
-            if (!st.outEvents.storage[k].midiOutput())
-                st.outEvents.storage[kept++] = st.outEvents.storage[k];
-        st.outEvents.count = kept;
-        st.outEvents.lost = true;
-        forgetVoices(st);
-        cleanFrames(sum.l.data(), n);
-        cleanFrames(sum.r.data(), n);
-        passDry();
-        cleanFrames(sum.l.data(), n);
-        cleanFrames(sum.r.data(), n);
-        return StageRun::Cleaned;
-    }
     if (result == Result::Late) return passDry();  // its output never came
-    st.faultCleared = false;                       // valid: a later poisoning is a new incident
     st.auxWritten = true;
+    // Its dry signal, delayed by its latency in place (the plug-in is done
+    // with its input): an instrument adds its output to what came in; an
+    // effect mixes wet and dry, all wet its output alone.
+    st.dry.process(sum.l.data(), sum.r.data(), n);
     if (st.midiOnly) {  // its audio is what came in, compensated
-        st.dry.process(sum.l.data(), sum.r.data(), n);
         st.appliedWet = target;
         return StageRun::Ran;
     }
-    // Dry signal delayed by the stage's latency: an instrument adds its
-    // output to what came in; an effect mixes wet and dry.
-    st.dryBuf.copyFrom(sum, n);
-    st.dry.process(st.dryBuf.l.data(), st.dryBuf.r.data(), n);
-    if (st.wetRampLeft == 0) {
+    if (st.wetRampLeft == 0 && !st.instrument && target == 1.0f) {
+        sum.copyFrom(st.out, n);
+        st.appliedWet = target;
+    } else if (st.wetRampLeft == 0) {
         const float wet = target, dryGain = st.instrument ? 1.0f : 1.0f - wet;
         for (std::uint32_t i = 0; i < n; ++i) {
-            sum.l[i] = st.out.l[i] * wet + st.dryBuf.l[i] * dryGain;
-            sum.r[i] = st.out.r[i] * wet + st.dryBuf.r[i] * dryGain;
+            sum.l[i] = st.out.l[i] * wet + sum.l[i] * dryGain;
+            sum.r[i] = st.out.r[i] * wet + sum.r[i] * dryGain;
         }
         st.appliedWet = target;
     } else {
@@ -998,8 +960,8 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
                 if (st.wetRampLeft == 0) wet = st.rampToWet;
             }
             const float dryGain = st.instrument ? 1.0f : 1.0f - wet;
-            sum.l[i] = st.out.l[i] * wet + st.dryBuf.l[i] * dryGain;
-            sum.r[i] = st.out.r[i] * wet + st.dryBuf.r[i] * dryGain;
+            sum.l[i] = st.out.l[i] * wet + sum.l[i] * dryGain;
+            sum.r[i] = st.out.r[i] * wet + sum.r[i] * dryGain;
             st.appliedWet = wet;
         }
     }
@@ -1024,19 +986,26 @@ bool runPinned(Plan& p, Node& node, Stage& st, std::uint32_t n, const host::Tran
     st.outEvents.clear();
     st.auxWritten = false;
     const int channels = 2 + node.auxCount;
+    // The channels it delays or reads are valid before its delay lines keep
+    // any (unpinned, runStage sees to the main pair), counted as its input.
+    bool bad = false;
+    for (int c = st.pinned ? 0 : 2; c < channels; ++c)
+        if (scrubNonFinite(node.channel(c), n) != 0) bad = true;
     const auto delayChannels = [&](int from) {
         for (int c = from; c < channels; ++c)
             st.chanDelay[static_cast<std::size_t>(c)].process(node.channel(c), n);
     };
     if (!st.pinned) {  // the main pair as usual; the aux channels keep time
         delayChannels(2);
-        if (runStage(p, st, node.sum, n, transport, pos, self) == StageRun::Failed) return false;
+        if (runStage(p, st, node.sum, n, transport, pos, self, bad) == StageRun::Failed)
+            return false;
         writeAuxOutputs(node, st, n);
         return true;
     }
     const bool unavailable = stageUnavailable(st, self);
     if (unavailable || (st.bypass && st.blockEvents.empty() && !st.instance->processRequested() &&
                         !st.instance->needsAudioFlush())) {
+        noteInput(p, st, bad);
         if (stageQuarantined(st) && !st.faultCleared) clearStageFault(st);
         delayChannels(0);
         if (!unavailable) st.instance->takeProcessRequest();  // bypassed
@@ -1046,18 +1015,12 @@ bool runPinned(Plan& p, Node& node, Stage& st, std::uint32_t n, const host::Tran
     }
     std::copy_n(node.channel(st.inPin[0]), n, st.pinBuf.l.begin());
     std::copy_n(node.channel(st.inPin[1]), n, st.pinBuf.r.begin());
-    const StageRun run = runStage(p, st, st.pinBuf, n, transport, pos, self);
+    const StageRun run = runStage(p, st, st.pinBuf, n, transport, pos, self, bad);
     if (run == StageRun::Failed) return false;
     // Every channel's delay line keeps time (the output pins' too), so a
     // block whose output is not taken passes each channel through, delayed,
-    // once. Invalid input is zeroed before the delays keep it and after.
-    const auto clean = [&] {
-        if (run == StageRun::Cleaned)
-            for (int c = 0; c < channels; ++c) cleanFrames(node.channel(c), n);
-    };
-    clean();
+    // once.
     delayChannels(0);
-    clean();
     if (st.bypass || run != StageRun::Ran) return true;
     std::copy_n(st.pinBuf.l.begin(), n, node.channel(st.outPin[0]));
     if (st.outPin[1] >= 0) std::copy_n(st.pinBuf.r.begin(), n, node.channel(st.outPin[1]));

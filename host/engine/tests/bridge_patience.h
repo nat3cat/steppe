@@ -43,9 +43,8 @@ class TransportWait {
 };
 
 // A bridge deadline no healthy plug-in misses, however loaded the machine.
-// A late live block is silent by design, so a run compared bit for bit must
-// not have one: such tests also check bridgeLateCycles() is 0, so a late
-// block fails as late rather than as differing audio.
+// A late live effect plays its compensated dry signal for that block.
+// Check bridgeLateCycles() before comparing audio to identify missed deadlines.
 inline EngineOptions patient(EngineOptions options) {
     options.liveBridgeDeadlineMs = 60'000;
     return options;

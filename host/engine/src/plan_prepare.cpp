@@ -472,7 +472,6 @@ Status prepareStages(Plan& p, const Session& s) {
                                  "; compensated pass-through; use fx.restart");
         st.dry.init(st.latency);
         st.out.init(block);
-        st.dryBuf.init(block);
         st.key.init(st.keyed ? block : 0);
         if (st.instance && st.instance->acceptsNotes()) {
             reservedVoices(st.voices, 4096);

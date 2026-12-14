@@ -177,7 +177,7 @@ TEST_CASE("a patch-only edit while playing sounds exactly like a compiled reload
                     CHECK(engine.planGeneration() == generation + (run == 1 ? 1 : 0));
                     CHECK(engine.patchEdits() == (run == 0 ? 1u : 0u));
                     cycles(200);
-                    // A late bridged block is silent by design: fail it as late.
+                    // A missed bridge deadline would substitute the dry signal.
                     CHECK(engine.bridgeLateCycles() == 0);
                     engine.stop();
                     CHECK(engine.anticipationMisses() == 0);

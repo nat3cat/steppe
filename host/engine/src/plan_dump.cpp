@@ -218,9 +218,9 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
                                   busHeld, busControllers, instance, fx, lanes, laneModRoutes,
                                   laneSlot, mods, modRoutes, modEvents, modHeard, modEpoch,
                                   modRunStart, bypass, instrument, autoBypassOnSilence, sleeping,
-                                  processed, faultCleared, inputLatency, rateLive, callbackBypass,
-                                  wet, appliedWet, rampFromWet, rampToWet, wetRampLeft,
-                                  preserveDryOnLocate, latency, dry, out, dryBuf, keyed,
+                                  processed, faultCleared, badInput, inputLatency, rateLive,
+                                  callbackBypass, wet, appliedWet, rampFromWet, rampToWet,
+                                  wetRampLeft, preserveDryOnLocate, latency, dry, out, keyed,
                                   keyChannels, key, inPin, outPin, keyPins, pinned, chanDelay,
                                   pinBuf, auxOutPin, auxOut, auxOutPtr, auxWritten, blockEvents,
                                   voices, pendingVoices, noteSources, noteSourceIndex, sourceIds,
@@ -278,7 +278,6 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
     d.put(a, "latency", st.latency);
     d.put(a, "dry", st.dry.length);
     d.size(a, "out", st.out.l);
-    d.size(a, "dryBuf", st.dryBuf.l);
     d.put(a, "keyed", st.keyed);
     d.put(a, "keyChannels", st.keyChannels);
     d.size(a, "key", st.key.l);

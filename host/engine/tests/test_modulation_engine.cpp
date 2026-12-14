@@ -628,7 +628,7 @@ Live playLive(const model::Session& s, const EngineOptions& options, std::uint32
     else
         backend.run(cycles);
     CHECK(engine.anticipationMisses() == 0);
-    CHECK(engine.bridgeLateCycles() == 0);  // a late live block is silent by design
+    CHECK(engine.bridgeLateCycles() == 0);  // a late live effect would play dry
     engine.stop();
     CHECK(engine.processErrors() == 0);
     return {backend.capture().channels[0], engine.outputLatency()};

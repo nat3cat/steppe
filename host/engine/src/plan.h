@@ -735,7 +735,8 @@ struct Stage {
     std::uint32_t modEpoch = 0;
     bool modRunStart = false;
     bool bypass = false, instrument = false;
-    bool autoBypassOnSilence = false, sleeping = false, processed = false, faultCleared = false;
+    bool autoBypassOnSilence = false, sleeping = false, processed = false;
+    bool faultCleared = false, badInput = false;
     std::int64_t inputLatency = 0;  // stage input's timeline shift, also corrects output events
     bool rateLive = false;
     bool callbackBypass = false;  // synchronous bridges never run on the device thread
@@ -748,7 +749,7 @@ struct Stage {
     bool preserveDryOnLocate = false;
     std::int64_t latency = 0;
     Delay dry;  // bypassed or partly-dry signal, delayed to match the stage
-    Stereo out, dryBuf;
+    Stereo out;
     // The key (ADR-0018): key edges sum here before the stage runs.
     bool keyed = false;
     std::uint32_t keyChannels = 0;  // the plug-in's (1: the key is mixed to mono)
@@ -1542,7 +1543,7 @@ struct Plan {
     // raw device input (filled by prepare(), pointing into the nodes).
     std::vector<ProcessedInput> processedInputs;
     // Realtime error counter (Engine::shared_.counters.processErrors_; null
-    // offline): incremented once when a stage first quarantines a fault.
+    // offline): one per quarantine or continuous run of invalid input to a stage.
     std::atomic<std::uint64_t>* processErrors = nullptr;
 };
 

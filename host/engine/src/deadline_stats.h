@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The device callback's deadline telemetry and its last-line output scrub
-// (engine.status `deadline`): the callback writes, the main thread reads.
+// The device callback's deadline telemetry (engine.status `deadline`): the
+// callback writes, the main thread reads. Its last-line output scrub is
+// sample_safety.h's scrubNonFinite, shared with the stages.
 #pragma once
 
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 
+#include "sample_safety.h"
 #include "supple/base/rt.h"
 #include "supple/engine/realtime.h"
 
@@ -82,28 +83,5 @@ class DeadlineStats {
     std::atomic<std::int64_t> maxNs_{0};
     std::atomic<std::uint64_t> oversize_{0}, nonfinite_{0};
 };
-
-// The last line before the device: each NaN or infinite sample of the first
-// `channels` outputs becomes 0; finite samples pass untouched (no clipping).
-// Null channels are skipped. Returns how many it replaced. A first pass only
-// counts (branch-free, by the exponent bits), so a clean block is one read.
-inline std::uint64_t scrubNonFinite(float* const* out, std::uint32_t channels,
-                                    std::uint32_t frames) SUPPLE_RT {
-    const auto bad = [](float v) {
-        return (std::bit_cast<std::uint32_t>(v) & 0x7f800000u) == 0x7f800000u;
-    };
-    std::uint64_t total = 0;
-    for (std::uint32_t c = 0; out && c < channels; ++c) {
-        float* x = out[c];
-        if (!x) continue;
-        std::uint32_t n = 0;
-        for (std::uint32_t i = 0; i < frames; ++i) n += bad(x[i]) ? 1u : 0u;
-        if (n == 0) continue;
-        for (std::uint32_t i = 0; i < frames; ++i)
-            if (bad(x[i])) x[i] = 0.0f;
-        total += n;
-    }
-    return total;
-}
 
 }  // namespace supple::engine::detail
