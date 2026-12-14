@@ -264,14 +264,13 @@ if (SUPPLE_BUILD_GUI)
         PuglStubView PuglOpenGLView PuglMetalView PuglCairoView PuglVulkanView
         MNVGbuffers MNVGcontext MNVGtexture)
 
-    string(REGEX REPLACE "[^A-Za-z0-9]" "_" SUPPLE_OBJC_PREFIX "${PRODUCT_ID}")
-    if (SUPPLE_OBJC_PREFIX MATCHES "^[0-9]")
-        set(SUPPLE_OBJC_PREFIX "_${SUPPLE_OBJC_PREFIX}")
-    endif()
     function(supple_objc_prefix target)
         if (APPLE)
+            # Resolve the ID here so standalone and shared builds use the
+            # same spelling for each product, including hyphenated IDs.
+            string(MAKE_C_IDENTIFIER "${PRODUCT_ID}" prefix)
             foreach(cls ${SUPPLE_OBJC_CLASSES})
-                target_compile_definitions(${target} PRIVATE "${cls}=${SUPPLE_OBJC_PREFIX}_${cls}")
+                target_compile_definitions(${target} PRIVATE "${cls}=${prefix}_${cls}")
             endforeach()
         endif()
     endfunction()

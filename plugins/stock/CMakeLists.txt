@@ -177,7 +177,6 @@ function(stock_plugin artifact knob)
     set(folder "${SUPPLE_SUITE}/player")
     include("${folder}/product.cmake")
     set(artifact "${PRODUCT_NAME}")
-    set(id "${PRODUCT_ID}")
     set(version "${PRODUCT_VERSION}")
     set(notices "${CMAKE_CURRENT_BINARY_DIR}/Player-NOTICES.txt")
     set(info "${CMAKE_CURRENT_BINARY_DIR}/PlayerInfo.cpp")
@@ -192,7 +191,7 @@ const char* const kVendor = "@PRODUCT_VENDOR@";
     target_include_directories(${target} PUBLIC "${folder}")
     target_link_libraries(${target} PUBLIC suite-compiler ${CMAKE_DL_LIBS})
   else()
-    set(id "com.suppleaudio.${name}")
+    set(PRODUCT_ID "com.suppleaudio.${name}")
     set(version "1.0.0")
     set(folder "${CMAKE_CURRENT_SOURCE_DIR}/../${name}")
     set(notices "${CMAKE_CURRENT_BINARY_DIR}/NOTICES.txt")
@@ -200,7 +199,7 @@ const char* const kVendor = "@PRODUCT_VENDOR@";
     set(catalog "${CMAKE_CURRENT_BINARY_DIR}/${target}/Catalog.cpp")
     set(input "${product_files}/Catalog.cpp.in")
     add_custom_command(OUTPUT "${catalog}"
-      COMMAND stock-catalog "${script}" "${input}" "${catalog}" "${artifact}" "${id}" "${version}"
+      COMMAND stock-catalog "${script}" "${input}" "${catalog}" "${artifact}" "${PRODUCT_ID}" "${version}"
       DEPENDS stock-catalog "${input}" "${script}" VERBATIM)
     add_library(${target} OBJECT "${catalog}")
     target_include_directories(${target} PRIVATE "${folder}")
@@ -219,7 +218,6 @@ const char* const kVendor = "@PRODUCT_VENDOR@";
   endif()
   stock_assets(${target} "${folder}")
   if(APPLE AND SUPPLE_BUILD_GUI)
-    string(REPLACE "." "_" SUPPLE_OBJC_PREFIX "${id}")
     supple_pugl(${target}-pugl ON)
     add_library(${target}-metal STATIC ${nanovg_metal_SOURCE_DIR}/src/nanovg_mtl.m)
     target_include_directories(${target}-metal SYSTEM PRIVATE ${nanovg_metal_SOURCE_DIR}/src)
@@ -243,7 +241,7 @@ const char* const kVendor = "@PRODUCT_VENDOR@";
     endif()
   endif()
   make_clapfirst_plugins(TARGET_NAME ${target} IMPL_TARGET ${target} OUTPUT_NAME "${artifact}"
-    ENTRY_SOURCE "${fw}/plugin/Entry.cpp" BUNDLE_IDENTIFIER "${id}" BUNDLE_VERSION "${version}"
+    ENTRY_SOURCE "${fw}/plugin/Entry.cpp" BUNDLE_IDENTIFIER "${PRODUCT_ID}" BUNDLE_VERSION "${version}"
     COPY_AFTER_BUILD FALSE PLUGIN_FORMATS ${formats} ASSET_OUTPUT_DIRECTORY "${output}")
   set(clap "${stage}/${artifact}.clap")
   set_property(GLOBAL APPEND PROPERTY SUPPLE_STAGED_PLUGINS "${artifact}")
@@ -282,7 +280,7 @@ const char* const kVendor = "@PRODUCT_VENDOR@";
   endforeach()
   add_custom_target(plugin-${name} ALL DEPENDS ${target}_all ${legal})
   if(SUPPLE_BUILD_TESTS)
-    stock_tests(${name} "${id}" "${knob}" ${ARGN})
+    stock_tests(${name} "${PRODUCT_ID}" "${knob}" ${ARGN})
   endif()
 endfunction()
 
