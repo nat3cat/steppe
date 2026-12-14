@@ -17,6 +17,7 @@
 #include <sys/stat.h>
 #endif
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -554,4 +555,144 @@ TEST_CASE("a VST3 editor's edit during modulation is the plug-in's, recorded onc
             REQUIRE(app.transport("stop"));
             app.stopEngine();
         }
+}
+
+TEST_CASE(
+    "a process fault is reported once as fx.failed, leaves processing, and fx.restart "
+    "recovers it") {
+    host::setBridgeExecutable(BRIDGE_PATH);
+    struct Case {
+        int mode;  // 10: CLAP_PROCESS_ERROR, 11: non-finite output
+        const char* code;
+        const char* isolation;
+        bool anticipative;
+    };
+    for (const Case& c : {Case{10, "engine.plugin_process", "in_process", true},
+                          Case{11, "engine.plugin_nonfinite", "shared_bridge", false}}) {
+        CAPTURE(c.code);
+        CAPTURE(c.isolation);
+        CAPTURE(c.anticipative);
+        // Before the app, which stops its engine first however the case ends.
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 32768});
+        AppRig rig;
+        EngineApp& app = *rig.app;
+        const bool shared = std::string_view(c.isolation) == "shared_bridge";
+        // Sine tracks hard left and right, holding a note: fx_2 the crash
+        // fixture, turning to `mode` at beat 0.5 (frame 12000); fx_4 the gain.
+        rig.run("batch", R"({"steps": [
+            {"command": "track.add", "args": {"name": "Faulty"}, "as": "a"},
+            {"command": "track.set", "args": {"track": "${a.track}", "pan": -100}},
+            {"command": "fx.add", "args": {"track": "${a.track}", "plugin": "Test Sine"}},
+            {"command": "fx.add", "args": {"track": "${a.track}", "plugin": "com.suppleaudio.test.crash"}},
+            {"command": "item.add", "args": {"track": "${a.track}", "bar": 1, "notation": "voice lead; 1: C4:w | C4:w"}},
+            {"command": "track.add", "args": {"name": "Sibling"}, "as": "b"},
+            {"command": "track.set", "args": {"track": "${b.track}", "pan": 100}},
+            {"command": "fx.add", "args": {"track": "${b.track}", "plugin": "Test Sine"}},
+            {"command": "fx.add", "args": {"track": "${b.track}", "plugin": "com.suppleaudio.test.gain"}},
+            {"command": "item.add", "args": {"track": "${b.track}", "bar": 1, "notation": "voice sib; 1: G4:w | G4:w"}}]})");
+        for (const char* fx : {"fx_2", "fx_4"})
+            rig.run("fx.set", json::Value::object({{"fx", fx}, {"isolation", c.isolation}}));
+        const std::string envArgs =
+            R"({"fx": "fx_2", "param": "Mode", "points": [{"beat": 0, "value": 0, "shape": "square"}, )"
+            R"({"beat": 0.5, "value": )" +
+            std::to_string(c.mode) + R"(, "shape": "square"}]})";
+        const std::string env = rig.run("env.add", envArgs).find("env")->asString();
+
+        REQUIRE(
+            app.startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
+                            engine::test::patient({.anticipative = c.anticipative, .workers = 0})));
+        // Runs `blocks` cycles, rendered ahead first when anticipative.
+        const auto step = [&](int blocks, bool tick) {
+            for (int i = 0; i < blocks; ++i) {
+                if (c.anticipative) REQUIRE(app.engine()->awaitRendered(4096));
+                backend.run(1);
+                if (tick) app.tick();
+            }
+        };
+        const auto failedEvents = [&] {
+            std::vector<json::Value> out;
+            for (auto& [topic, payload] : app.takeEvents())
+                if (topic == "fx.failed") out.push_back(std::move(payload));
+            return out;
+        };
+        const model::Id crashFx = *model::Id::parse("fx_2");
+        host::Instance* crash = app.instanceOf(crashFx);
+        host::Instance* peer = app.instanceOf(*model::Id::parse("fx_4"));
+        REQUIRE(crash != nullptr);
+        REQUIRE(peer != nullptr);
+        const int pid = peer->bridgePid();
+        if (shared) CHECK((pid > 0 && crash->bridgePid() == pid));
+        (void)app.takeEvents();
+        REQUIRE(app.transport("play"));
+
+        // Past the fault (64 blocks, unticked), its executor has let go of
+        // it: the first tick reports it and deactivates it.
+        step(64, false);
+        REQUIRE(crash->failed());
+        CHECK_FALSE(crash->processing());
+        CHECK(app.engine()->processErrors() == 1);
+        app.tick();
+        CHECK_FALSE(crash->active());
+        const auto failed = failedEvents();
+        REQUIRE(failed.size() == 1);
+        CHECK(failed[0].find("fx")->asString() == "fx_2");
+        CHECK(failed[0].find("incident") == nullptr);
+        const json::Value* error = failed[0].find("error");
+        REQUIRE(error != nullptr);
+        CHECK(error->find("code")->asString() == c.code);
+        CHECK(error->find("path")->asString() == "/fx/fx_2");
+        CHECK_FALSE(error->find("message")->asString().empty());
+        CHECK_FALSE(error->find("hint")->asString().empty());
+        const json::Value status = rig.run("engine.status");
+        CHECK(status.find("running")->asBool());
+        CHECK(status.find("process_errors")->asInt() == 1);
+        REQUIRE(status.find("failed_fx")->size() == 1);
+        CHECK(status.find("failed_fx")->at(0).asString() == "fx_2");
+        REQUIRE(status.find("failed_errors")->size() == 1);
+        const json::Value& entry = status.find("failed_errors")->at(0);
+        CHECK(entry.find("fx")->asString() == "fx_2");
+        CHECK(entry.find("error")->find("code")->asString() == c.code);
+        CHECK(entry.find("incident") == nullptr);
+
+        // Reported no more, while the sibling plays on.
+        step(16, true);
+        CHECK(failedEvents().empty());
+        CHECK_FALSE(peer->failed());
+        CHECK(peer->processing());
+        if (shared) CHECK(peer->bridgePid() == pid);
+
+        // An edit keeps the quarantine; fx.restart recreates the instance
+        // (the fault's envelope gone first), in the same shared bridge.
+        rig.run("env.remove", json::Value::object({{"env", env}}));
+        CHECK(app.instanceOf(crashFx) == crash);
+        rig.run("fx.restart", R"({"fx": "fx_2"})");
+        if (c.anticipative) REQUIRE(app.engine()->awaitPlan());
+        step(32, true);
+        host::Instance* recovered = app.instanceOf(crashFx);
+        REQUIRE(recovered != nullptr);
+        CHECK(recovered != crash);
+        CHECK_FALSE(recovered->failed());
+        CHECK(recovered->active());
+        CHECK(recovered->processing());
+        if (shared) CHECK(recovered->bridgePid() == pid);
+        const json::Value recoveredStatus = rig.run("engine.status");
+        CHECK(recoveredStatus.find("failed_fx")->size() == 0);
+        CHECK(recoveredStatus.find("failed_errors")->size() == 0);
+        CHECK(recoveredStatus.find("process_errors")->asInt() == 1);
+        CHECK(app.engine()->bridgeLateCycles() == 0);
+        REQUIRE(app.transport("stop"));
+        app.stopEngine();
+
+        // Heard after the fault (the dry left, the sibling right) and after
+        // the restart, never non-finite.
+        const auto& cap = backend.capture();
+        REQUIRE(cap.channels.size() == 2);
+        REQUIRE(cap.frames() >= 28672);
+        const auto loud = [](float v) { return std::fabs(v) > 0.05f; };
+        for (const auto& ch : cap.channels) {
+            CHECK(std::all_of(ch.begin(), ch.end(), [](float v) { return std::isfinite(v); }));
+            CHECK(std::any_of(ch.begin() + 16384, ch.begin() + 20480, loud));
+            CHECK(std::any_of(ch.begin() + 22528, ch.begin() + 28672, loud));
+        }
+    }
 }

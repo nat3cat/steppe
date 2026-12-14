@@ -2486,12 +2486,14 @@ TEST_CASE("MIDI monitoring: a keyboard plays the instrument live, sample-accurat
         }
 }
 
-TEST_CASE("a live processing error silences the failed device block" * doctest::description("rt")) {
+TEST_CASE("a live processing error quarantines the failing stage and silences its instrument" *
+          doctest::description("rt")) {
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+        CAPTURE(options.anticipative);
         const auto session = monitoring(synthSession());
         auto pool = makePool();
         MediaCache media;
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 384});
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 512});
         Engine engine(pool, media, options);
         REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 2}));
         REQUIRE(engine.load(session));
@@ -2499,26 +2501,39 @@ TEST_CASE("a live processing error silences the failed device block" * doctest::
         engine.play();
         if (options.anticipative) REQUIRE(engine.awaitTransport());
         backend.run(2);
-        // Inject a process error in the in-tree fixture on the manual audio thread.
-        std::vector<std::pair<clap_plugin_t*, decltype(clap_plugin_t::process)>> processes;
-        for (const auto& fx : session.fx)
-            if (auto* instance = pool.find(fx.id)) {
-                auto* plugin = const_cast<clap_plugin_t*>(instance->raw());
-                REQUIRE(plugin);
-                processes.emplace_back(plugin, plugin->process);
-                plugin->process = [](const clap_plugin_t*, const clap_process_t*) {
-                    return clap_process_status{CLAP_PROCESS_ERROR};
-                };
-            }
+        // A process error in the in-tree instrument for one cycle (the manual
+        // backend runs the callback on this thread). The callback quarantines
+        // it and lets go of it after that block: playing again, it stays silent.
+        host::Instance* instrument = nullptr;
+        for (const auto& fx : session.fx) instrument = pool.find(fx.id);  // the only FX
+        REQUIRE(instrument != nullptr);
+        auto* raw = const_cast<clap_plugin_t*>(instrument->raw());
+        REQUIRE(raw != nullptr);
+        const auto working = raw->process;
+        raw->process = [](const clap_plugin_t*, const clap_process_t*) {
+            return clap_process_status{CLAP_PROCESS_ERROR};
+        };
         backend.run(1);
-        for (const auto& [plugin, process] : processes) plugin->process = process;
-        engine.stop();
+        raw->process = working;
+        backend.run(1);
+        CHECK(instrument->processFault() == host::Instance::ProcessFault::Error);
+        CHECK_FALSE(instrument->processing());
+        // No plan needed: service() records the failure and deactivates it.
+        const auto generation = EngineTestAccess::latestPlan(engine).generation;
+        engine.service();
+        CHECK_FALSE(instrument->active());
+        CHECK(EngineTestAccess::latestPlan(engine).generation == generation);
+        const auto failures = pool.failedErrors();
+        REQUIRE(failures.size() == 1);
+        CHECK(failures.front().second.code == "engine.plugin_process");
         CHECK(engine.processErrors() == 1);
+        engine.stop();
         const auto& captured = backend.capture().channels[0];
+        REQUIRE(captured.size() >= 512);
         CHECK(std::any_of(captured.begin() + 128, captured.begin() + 256,
                           [](float sample) { return std::abs(sample) > 0.01f; }));
-        CHECK(std::all_of(captured.begin() + 256, captured.end(),
-                          [](float sample) { return sample == 0; }));
+        CHECK(std::all_of(captured.begin() + 256, captured.begin() + 512,
+                          [](float sample) { return sample == 0.0f; }));
     }
 }
 
@@ -7258,4 +7273,166 @@ TEST_CASE("a transport request a stalled device never acts on is reported, not t
     CHECK(waited.error().message.find("stays queued") != std::string::npos);
     CHECK(waited.error().hint.find("still queued") != std::string::npos);
     engine.stop();
+}
+
+namespace {
+// synthSession's two tracks, hard left and right, each through the gain
+// fixture with its 64 frames of latency, in `isolation`. The left one's stage
+// is the crash fixture instead, `os` times oversampled: bypassed, or turning
+// to `mode` at beat 0.25 (frame 6000, in the first note).
+struct FaultSession {
+    model::Session session;
+    Id crash, peer, sibling;  // the stages, and the right-hand track
+};
+FaultSession faultSession(double mode, model::Isolation isolation, int os, bool bypass) {
+    const model::Session base = synthSession(0.0, "com.suppleaudio.test.gain", 2);
+    const auto& tracks = base.tracks.find(kMaster)->children;
+    FaultSession out{{},
+                     base.tracks.find(tracks[0])->chain[1],
+                     base.tracks.find(tracks[1])->chain[1],
+                     tracks[1]};
+    model::EditTxn t(base, 2);
+    for (std::size_t k = 0; k < 2; ++k)
+        t.modify<model::Track>(tracks[k],
+                               [&](model::Track& x) { x.pan = k == 0 ? -100.0 : 100.0; });
+    t.modify<model::FxInstance>(out.peer, [&](model::FxInstance& fx) { fx.isolation = isolation; });
+    t.modify<model::FxInstance>(out.crash, [&](model::FxInstance& fx) {
+        fx.plugin.id = "com.suppleaudio.test.crash";
+        fx.patch.reset();
+        fx.isolation = isolation;
+        fx.oversampling = os;
+        fx.bypass = bypass;
+    });
+    if (!bypass) {
+        model::Envelope env;
+        env.target = {out.crash, "Mode"};
+        env.points = {{0.0, 0.0, model::PointShape::Square, 0.0},
+                      {0.25, mode, model::PointShape::Square, 0.0}};
+        t.create(env);
+    }
+    out.session = t.commit().value();
+    return out;
+}
+}  // namespace
+
+TEST_CASE(
+    "a process fault refuses an offline render; live, its stage plays its compensated dry "
+    "while the sibling and the bridge play on" *
+    doctest::description("rt")) {
+    host::setBridgeExecutable(BRIDGE_PATH);
+    struct Case {
+        double mode;  // 10: CLAP_PROCESS_ERROR, 11: non-finite output
+        model::Isolation isolation;
+        bool anticipative;
+        int os;
+    };
+    // Every sample of [from, to) finite, and one louder than 0.05.
+    const auto audible = [](const std::vector<float>& ch, std::size_t from, std::size_t to) {
+        bool loud = false;
+        for (std::size_t i = from; i < to; ++i) {
+            if (!std::isfinite(ch[i])) return false;
+            loud |= std::fabs(ch[i]) > 0.05f;
+        }
+        return loud;
+    };
+    for (const Case& c : {Case{10.0, model::Isolation::InProcess, false, 2},
+                          Case{11.0, model::Isolation::InProcess, true, 2},
+                          Case{10.0, model::Isolation::SharedBridge, true, 1},
+                          Case{11.0, model::Isolation::SharedBridge, false, 2}}) {
+        CAPTURE(c.mode);
+        CAPTURE(static_cast<int>(c.isolation));
+        CAPTURE(c.anticipative);
+        CAPTURE(c.os);
+        const bool shared = c.isolation == model::Isolation::SharedBridge;
+        const bool error = c.mode == 10.0;
+        const FaultSession faulted = faultSession(c.mode, c.isolation, c.os, false);
+        {
+            // Offline there is no quarantine to play through: the render is
+            // refused, while a shared bridge's other plug-in plays on.
+            auto pool = makePool();
+            const Error refused =
+                requireError(renderOffline(faulted.session, pool, {.endSeconds = 0.5}));
+            CHECK(refused.code == "engine.process_error");
+            CHECK_FALSE(refused.hint.empty());
+            if (shared) {
+                host::Instance* peer = pool.find(faulted.peer);
+                REQUIRE(peer != nullptr);
+                const int pid = peer->bridgePid();
+                CHECK(pid > 0);
+                const auto sibling = requireValue(renderOffline(
+                    faulted.session, pool, {.endSeconds = 0.25, .track = faulted.sibling}));
+                CHECK(audible(sibling.audio.channels[1], 0, sibling.audio.frames()));
+                CHECK(peer->bridgePid() == pid);
+                CHECK_FALSE(peer->failed());
+            }
+        }
+        // What the faulty track plays once quarantined: its stage bypassed.
+        auto refPool = makePool();
+        const auto ref = requireValue(renderOffline(
+            faultSession(c.mode, c.isolation, c.os, true).session, refPool, {.endSeconds = 1.0}));
+        REQUIRE(ref.audio.channels.size() == 2);
+        REQUIRE(ref.audio.frames() >= 48000);
+
+        auto pool = makePool();
+        MediaCache media;
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 + 2048});
+        const EngineOptions options = patient({.anticipative = c.anticipative, .workers = 0});
+        Engine engine(pool, media, options);
+        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        REQUIRE(engine.load(faulted.session));
+        host::Instance* crash = pool.find(faulted.crash);
+        host::Instance* peer = pool.find(faulted.peer);
+        REQUIRE(crash != nullptr);
+        REQUIRE(peer != nullptr);
+        const int pid = peer->bridgePid();
+        if (shared) CHECK((pid > 0 && crash->bridgePid() == pid));
+        const std::uint32_t latency = engine.outputLatency();
+        CHECK(latency == ref.outputLatency);
+        if (c.os > 1) CHECK(latency > 64u);  // the oversampled stage's own latency leads
+        engine.play();
+        // Well past the fault: quarantined, counted once, and let go by its
+        // executor after the block. service() records the failure and
+        // deactivates it, with no plan to wait for.
+        runFrames(engine, backend, options, 24576, 128);
+        CHECK(crash->processFault() == (error ? host::Instance::ProcessFault::Error
+                                              : host::Instance::ProcessFault::NonFinite));
+        CHECK_FALSE(crash->processing());
+        CHECK(engine.processErrors() == 1);
+        engine.service();
+        CHECK_FALSE(crash->active());
+        const auto failures = pool.failedErrors();
+        REQUIRE(failures.size() == 1);
+        const auto& [failedFx, failure] = failures.front();
+        CHECK(failedFx == faulted.crash);
+        CHECK(failure.code == (error ? "engine.plugin_process" : "engine.plugin_nonfinite"));
+        CHECK(failure.path == "/fx/" + faulted.crash.str());
+        CHECK_FALSE(failure.message.empty());
+        CHECK_FALSE(failure.hint.empty());
+        CHECK(pool.failureIncident(faulted.crash).empty());  // no bridge incident
+        // The rest of 1 s and the latency.
+        runFrames(engine, backend, options, 48000 + std::int64_t{latency} + 256 - 24576, 128);
+        CHECK(engine.processErrors() == 1);
+        CHECK(engine.outputLatency() == latency);
+        CHECK(engine.bridgeLateCycles() == 0);
+        CHECK(engine.anticipationMisses() == 0);
+        CHECK_FALSE(peer->failed());
+        if (shared) CHECK(peer->bridgePid() == pid);
+        engine.stop();
+
+        const auto& cap = backend.capture();
+        REQUIRE(cap.channels.size() == 2);
+        REQUIRE(cap.frames() >= latency + 48000);
+        for (std::size_t ch = 0; ch < 2; ++ch) {
+            CAPTURE(ch);
+            CHECK(audible(cap.channels[ch], 0, cap.frames()));
+            CHECK(audible(ref.audio.channels[ch], 16384, 48000));
+            // Bit for bit as bypassed: the faulty track (left) once its
+            // oversampled stage's filters no longer differ from its dry path,
+            // the sibling (right) throughout.
+            const std::size_t from = ch == 0 && c.os > 1 ? 16384 : 0;
+            const auto& want = ref.audio.channels[ch];
+            CHECK(std::equal(want.begin() + from, want.begin() + 48000,
+                             cap.channels[ch].begin() + latency + from));
+        }
+    }
 }
