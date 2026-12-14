@@ -6,42 +6,47 @@
 # added to the product's targets. The player adds the script compiler; a
 # source export adds its script.
 
-# Exports carry the same MIT core-base, core-json and fast_float sources. The
-# player uses those files directly from the monorepo, without a second parser.
-set(suite_base ${SUPPLE_SUITE}/base)
-set(suite_json ${SUPPLE_SUITE}/json)
-set(suite_fast_float ${SUPPLE_SUITE}/third_party/fast_float)
-if (NOT EXISTS "${suite_base}/include/supple/base/chars.h")
-    set(suite_base ${SUPPLE_SUITE}/../../libs/core-base)
-    set(suite_json ${SUPPLE_SUITE}/../../libs/core-json)
-    set(suite_fast_float ${SUPPLE_SUITE}/../../third_party/fast_float)
-endif()
+# In-tree builds can reuse the runtime, compiler and semantic layer. Standalone
+# products carry their own MIT sources and link no libraries from the host.
+if (NOT TARGET suite-runtime)
+    set(suite_base ${SUPPLE_SUITE}/base)
+    set(suite_json ${SUPPLE_SUITE}/json)
+    set(suite_fast_float ${SUPPLE_SUITE}/third_party/fast_float)
+    if (NOT EXISTS "${suite_base}/include/supple/base/chars.h")
+        set(suite_base ${SUPPLE_SUITE}/../../libs/core-base)
+        set(suite_json ${SUPPLE_SUITE}/../../libs/core-json)
+        set(suite_fast_float ${SUPPLE_SUITE}/../../third_party/fast_float)
+    endif()
 
-add_library(suite-runtime STATIC ${SUPPLE_SUITE}/runtime/src/runtime.cpp)
-target_include_directories(suite-runtime PUBLIC ${SUPPLE_SUITE}/runtime/include)
-target_include_directories(suite-runtime SYSTEM PRIVATE ${SUPPLE_FRAMEWORK})
-# Arithmetic as the script compiler's code does it: no fused multiply-adds.
-# clang-cl ignores the GNU spelling, so it takes it through /clang:.
-if (MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-    target_compile_options(suite-runtime PRIVATE /clang:-ffp-contract=off)
-elseif (NOT MSVC)
-    target_compile_options(suite-runtime PRIVATE -ffp-contract=off)
+    add_library(suite-runtime STATIC ${SUPPLE_SUITE}/runtime/src/runtime.cpp)
+    target_include_directories(suite-runtime PUBLIC ${SUPPLE_SUITE}/runtime/include)
+    target_include_directories(suite-runtime SYSTEM PRIVATE ${SUPPLE_FRAMEWORK})
+    # Arithmetic as the script compiler's code does it: no fused multiply-adds.
+    # clang-cl ignores the GNU spelling, so it takes it through /clang:.
+    if (MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        target_compile_options(suite-runtime PRIVATE /clang:-ffp-contract=off)
+    elseif (NOT MSVC)
+        target_compile_options(suite-runtime PRIVATE -ffp-contract=off)
+    endif()
+    supple_defaults(suite-runtime)
+
+    target_sources(product-core PRIVATE
+        ${suite_base}/src/chars.cpp
+        ${suite_json}/src/value.cpp
+        ${suite_json}/src/parse.cpp
+        ${suite_json}/src/write.cpp
+        ${suite_json}/src/merge.cpp
+        ${suite_json}/src/pointer.cpp
+        ${SUPPLE_SUITE}/semantic/src/semantics.cpp)
+    target_include_directories(product-core PUBLIC ${SUPPLE_SUITE}/semantic/include
+                                                  ${suite_base}/include ${suite_json}/include)
+    target_include_directories(product-core SYSTEM PRIVATE ${suite_fast_float}/include)
 endif()
-supple_defaults(suite-runtime)
 
 target_sources(product-core PRIVATE
-    ${suite_base}/src/chars.cpp
-    ${suite_json}/src/value.cpp
-    ${suite_json}/src/parse.cpp
-    ${suite_json}/src/write.cpp
-    ${suite_json}/src/merge.cpp
-    ${suite_json}/src/pointer.cpp
-    ${SUPPLE_SUITE}/semantic/src/semantics.cpp
     ${SUPPLE_SUITE}/glue/src/script_definition.cpp
     ${SUPPLE_SUITE}/glue/src/script_files.cpp)
-target_include_directories(product-core PUBLIC ${SUPPLE_SUITE}/semantic/include ${SUPPLE_SUITE}/glue/include)
-target_include_directories(product-core PUBLIC ${suite_base}/include ${suite_json}/include)
-target_include_directories(product-core SYSTEM PRIVATE ${suite_fast_float}/include)
+target_include_directories(product-core PUBLIC ${SUPPLE_SUITE}/glue/include)
 target_link_libraries(product-core PUBLIC suite-runtime)
 if (TARGET product-impl)
     target_sources(product-impl PRIVATE

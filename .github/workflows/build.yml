@@ -297,8 +297,7 @@ jobs:
             # ccache 4.14.1+ refuses them as unsafe to cache (CONTRIBUTING.md).
             # ccache cannot cache an object whose debug information goes to a PDB at
             # compile time (/Zi); /Z7 embeds it, and clang-cl treats /Zi as /Z7 already, so
-            # the objects are the same. CI only: the windows preset is unchanged, and the
-            # standalone player build takes the setting from here.
+            # the objects are the same. CI only: the windows preset is unchanged.
             cmake --preset windows -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
               -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
           else

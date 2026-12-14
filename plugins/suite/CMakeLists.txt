@@ -12,7 +12,6 @@ set(SUPPLE_TEMPLATE_FRAMEWORK ${CMAKE_SOURCE_DIR}/plugins/template/framework)
 add_library(script-runtime STATIC runtime/src/runtime.cpp)
 target_include_directories(script-runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/runtime/include)
 target_include_directories(script-runtime SYSTEM PRIVATE ${SUPPLE_TEMPLATE_FRAMEWORK})
-set_target_properties(script-runtime PROPERTIES POSITION_INDEPENDENT_CODE ON)
 supple_target_defaults(script-runtime)
 supple_hot_sources(runtime/src/runtime.cpp)
 add_library(supple::script-runtime ALIAS script-runtime)
@@ -21,20 +20,17 @@ add_library(supple::script-runtime ALIAS script-runtime)
 include(${CMAKE_CURRENT_SOURCE_DIR}/compiler/Compiler.cmake)
 supple_script_compiler(script-compiler "${SUPPLE_TEMPLATE_FRAMEWORK}")
 target_link_libraries(script-compiler PUBLIC supple::script-runtime PRIVATE supple::mir supple::fast-float)
-set_target_properties(script-compiler PROPERTIES POSITION_INDEPENDENT_CODE ON)
 supple_target_defaults(script-compiler)
 add_library(supple::script-compiler ALIAS script-compiler)
 
-# The framework's SDK-free core, as the template has it, for the suite's own
-# tests; a plugin built from the template compiles its own. Vendored code:
-# its warnings are the template's to keep clean.
+# The SDK-free part of the framework is shared by the host and plug-ins.
 add_library(suite-framework-core STATIC ${SUPPLE_TEMPLATE_FRAMEWORK}/core/Param.cpp
                                         ${SUPPLE_TEMPLATE_FRAMEWORK}/core/Definition.cpp)
 target_include_directories(suite-framework-core SYSTEM PUBLIC ${SUPPLE_TEMPLATE_FRAMEWORK})
 target_compile_definitions(suite-framework-core PUBLIC SUPPLE_PRODUCT_RUNTIME=1)
 target_compile_features(suite-framework-core PUBLIC cxx_std_20)
 target_compile_options(suite-framework-core PRIVATE -w ${_supple_sanitize_flags})
-set_target_properties(suite-framework-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+supple_hot_sources(${SUPPLE_TEMPLATE_FRAMEWORK}/core/Definition.cpp)
 
 # The semantic layer's documents: JSON, meaning, patches, schemas.
 # Self-contained, as exports carry it. (The layer itself, semantic_layer.cpp,
@@ -42,7 +38,8 @@ set_target_properties(suite-framework-core PROPERTIES POSITION_INDEPENDENT_CODE 
 add_library(suite-semantic STATIC semantic/src/semantics.cpp)
 target_include_directories(suite-semantic PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/semantic/include)
 target_link_libraries(suite-semantic PUBLIC suite-framework-core supple::core-json)
-set_target_properties(suite-semantic PROPERTIES POSITION_INDEPENDENT_CODE ON)
+set_target_properties(script-compiler script-runtime suite-framework-core suite-semantic PROPERTIES
+                      POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 supple_target_defaults(suite-semantic)
 add_library(supple::suite-semantic ALIAS suite-semantic)
 

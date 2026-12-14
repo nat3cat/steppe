@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Supple Audio
-"""Exercise stock editors and the standalone player's on-screen tests."""
+"""Exercise the native editors in their host windows."""
 
 import os
 from pathlib import Path
@@ -38,22 +38,17 @@ def mac_editor(probe, plugin, name, full):
             sys.exit(f"{name}: missing probe result {check}")
 
 
-stock = sys.argv[1] == "stock"
-if not (stock and sys.platform == "darwin") and os.environ.get("SUPPLE_EDITOR_PROBE_TEST") != "1":
+if sys.platform != "darwin" and os.environ.get("SUPPLE_EDITOR_PROBE_TEST") != "1":
     print("editor probes skipped: set SUPPLE_EDITOR_PROBE_TEST=1 to use this screen")
     sys.exit(77)
 
-if stock:
-    probe, plugin, name, extra = sys.argv[2:]
-    full = extra == "ON" or os.environ.get("SUPPLE_TESTS_FULL") == "1"
-    if sys.platform == "darwin":
-        mac_editor(probe, plugin, name, full)
-    else:
-        run([probe, plugin, name + "-probe.ppm"])
-        if full and sys.platform == "win32":
-            run([probe, plugin, name + "-no-timer.ppm", "--no-host-timer"])
-        elif full:
-            run(["bash", template / "framework/test/x11_overlap_test.sh", probe, plugin, name + "-overlap"])
+probe, plugin, name, extra = sys.argv[1:]
+full = extra == "ON" or os.environ.get("SUPPLE_TESTS_FULL") == "1"
+if sys.platform == "darwin":
+    mac_editor(probe, plugin, name, full)
 else:
-    # The standalone player owns its own CTest tree.
-    run(sys.argv[1:])
+    run([probe, plugin, name + "-probe.ppm"])
+    if full and sys.platform == "win32":
+        run([probe, plugin, name + "-no-timer.ppm", "--no-host-timer"])
+    elif full:
+        run(["bash", template / "framework/test/x11_overlap_test.sh", probe, plugin, name + "-overlap"])

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Supple Audio
-# All native scripts use the same runtime, editor and CLAP implementation.
+# All scripts and the player use the same runtime, editor and CLAP implementation.
 # Compile them once and link each product's catalog, assets and layer into
 # a separate module. No shared library has to be installed alongside it.
 add_executable(stock-catalog catalog.cpp)
@@ -28,7 +28,7 @@ if(APPLE)
   set(CMAKE_OBJCXX_VISIBILITY_PRESET hidden)
 endif()
 
-# As in the standalone player, instrument plug-ins for RT and thread checks.
+# Only RT and thread sanitizers have to instrument plug-in modules too.
 function(supple_sanitize target)
   if(SUPPLE_SANITIZE MATCHES "^(thread|realtime)$")
     target_compile_options(${target} PRIVATE ${_supple_sanitize_flags})
@@ -71,8 +71,7 @@ include("${SUPPLE_FRAMEWORK}/cmake/Dependencies.cmake")
 find_package(Threads REQUIRED)
 
 set(fw "${SUPPLE_FRAMEWORK}")
-add_library(product-core STATIC ${fw}/core/Param.cpp ${fw}/core/Definition.cpp
-  ${fw}/core/Catalog.cpp ${fw}/core/PresetLibrary.cpp ${fw}/core/Files.cpp ${fw}/dsp/AudioFile.cpp)
+add_library(product-core STATIC ${fw}/core/Catalog.cpp ${fw}/core/PresetLibrary.cpp ${fw}/core/Files.cpp ${fw}/dsp/AudioFile.cpp)
 target_include_directories(product-core PUBLIC ${fw} ${CMAKE_CURRENT_SOURCE_DIR} ${product_files})
 target_compile_definitions(product-core PUBLIC SUPPLE_PRODUCT_RUNTIME=1)
 target_link_libraries(product-core PUBLIC supple-drlibs Threads::Threads)
@@ -110,7 +109,22 @@ if(SUPPLE_BUILD_GUI)
   target_link_libraries(product-impl PUBLIC product-gui)
   supple_defaults(product-gui)
 endif()
+# The Windows CLAPs use the static CRT. ASan/UBSan instrument only the host.
+# Share everything the host already compiled when the ABI and flags match.
+if(MSVC OR SUPPLE_SANITIZE MATCHES "address|undefined")
+  target_sources(product-core PRIVATE ${fw}/core/Param.cpp ${fw}/core/Definition.cpp)
+else()
+  set_target_properties(tp-mir PROPERTIES C_VISIBILITY_PRESET hidden)
+  set_target_properties(core-base core-json PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+  add_library(suite-runtime ALIAS script-runtime)
+  add_library(suite-compiler ALIAS script-compiler)
+  target_link_libraries(product-core PUBLIC supple::suite-semantic)
+endif()
 include("${SUPPLE_SUITE}/suite.cmake")
+if(NOT TARGET suite-compiler)
+  include("${SUPPLE_SUITE}/compiler/Compiler.cmake")
+  supple_player_compiler()
+endif()
 add_library(stock-layer OBJECT ${product_files}/Layer.cpp)
 target_link_libraries(stock-layer PRIVATE product-impl)
 supple_defaults(stock-layer)
@@ -118,11 +132,15 @@ supple_defaults(stock-layer)
 # Use the same product notices and license as a standalone build.
 set(stage "${CMAKE_BINARY_DIR}/plugins/clap")
 set(license "${SUPPLE_ROOT}/LICENSE")
-set(notices "${CMAKE_CURRENT_BINARY_DIR}/NOTICES.txt")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${fw}/NOTICES.txt ${product_files}/NOTICES.txt)
-file(READ "${fw}/NOTICES.txt" framework_notices)
-file(READ "${product_files}/NOTICES.txt" suite_notices)
-file(CONFIGURE OUTPUT "${notices}" CONTENT "${framework_notices}\n\n${suite_notices}" @ONLY)
+function(module_notices output source)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${fw}/NOTICES.txt ${source}/NOTICES.txt)
+  file(READ "${fw}/NOTICES.txt" framework_notices)
+  file(READ "${source}/NOTICES.txt" suite_notices)
+  file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${output}"
+       CONTENT "${framework_notices}\n\n${suite_notices}" @ONLY)
+endfunction()
+module_notices(NOTICES.txt "${product_files}")
+module_notices(Player-NOTICES.txt "${SUPPLE_SUITE}/player")
 
 # Embed factory samples as ordinary object files. Their lengths come from
 # Bin2c's output so replacing a sample needs no CMake reconfigure.
@@ -154,27 +172,50 @@ endfunction()
 
 function(stock_plugin artifact knob)
   string(TOLOWER "${artifact}" name)
-  set(id "com.suppleaudio.${name}")
-  set(version "1.0.0")
-  set(folder "${CMAKE_CURRENT_SOURCE_DIR}/../${name}")
   set(target "stock-${name}")
-  set(script "${folder}/script/${name}.cpp")
-  set(catalog "${CMAKE_CURRENT_BINARY_DIR}/${target}/Catalog.cpp")
-  set(input "${product_files}/Catalog.cpp.in")
-  add_custom_command(OUTPUT "${catalog}"
-    COMMAND stock-catalog "${script}" "${input}" "${catalog}" "${artifact}" "${id}" "${version}"
-    DEPENDS stock-catalog "${input}" "${script}" VERBATIM)
-  add_library(${target} OBJECT "${catalog}")
-  target_include_directories(${target} PRIVATE "${folder}")
+  if(name STREQUAL "player")
+    set(folder "${SUPPLE_SUITE}/player")
+    include("${folder}/product.cmake")
+    set(artifact "${PRODUCT_NAME}")
+    set(id "${PRODUCT_ID}")
+    set(version "${PRODUCT_VERSION}")
+    set(notices "${CMAKE_CURRENT_BINARY_DIR}/Player-NOTICES.txt")
+    set(info "${CMAKE_CURRENT_BINARY_DIR}/PlayerInfo.cpp")
+    file(CONFIGURE OUTPUT "${info}" CONTENT [=[
+#include "ProductInfo.h"
+namespace product::info {
+const char* const kName = "@PRODUCT_NAME@";
+const char* const kVendor = "@PRODUCT_VENDOR@";
+}
+]=] @ONLY)
+    add_library(${target} OBJECT "${folder}/Catalog.cpp" "${folder}/Layer.cpp" "${info}")
+    target_include_directories(${target} PUBLIC "${folder}")
+    target_link_libraries(${target} PUBLIC suite-compiler ${CMAKE_DL_LIBS})
+  else()
+    set(id "com.suppleaudio.${name}")
+    set(version "1.0.0")
+    set(folder "${CMAKE_CURRENT_SOURCE_DIR}/../${name}")
+    set(notices "${CMAKE_CURRENT_BINARY_DIR}/NOTICES.txt")
+    set(script "${folder}/script/${name}.cpp")
+    set(catalog "${CMAKE_CURRENT_BINARY_DIR}/${target}/Catalog.cpp")
+    set(input "${product_files}/Catalog.cpp.in")
+    add_custom_command(OUTPUT "${catalog}"
+      COMMAND stock-catalog "${script}" "${input}" "${catalog}" "${artifact}" "${id}" "${version}"
+      DEPENDS stock-catalog "${input}" "${script}" VERBATIM)
+    add_library(${target} OBJECT "${catalog}")
+    target_include_directories(${target} PRIVATE "${folder}")
+    # Every consumer of the catalog needs its layer, including processor
+    # tests when the linker pulls in the framework's plug-in entry points.
+    if(EXISTS "${folder}/Layer.cpp")
+      target_sources(${target} PRIVATE "${folder}/Layer.cpp")
+    else()
+      target_sources(${target} INTERFACE $<TARGET_OBJECTS:stock-layer>)
+    endif()
+  endif()
   target_link_libraries(${target} PUBLIC product-impl)
   supple_defaults(${target})
-  supple_compile_options(${target} PRIVATE -ffp-contract=off -fwrapv -Wno-missing-braces ${_supple_kernel_flags})
-  # Every consumer of the catalog needs its layer, including processor
-  # tests when the linker pulls in the framework's plug-in entry points.
-  if(EXISTS "${folder}/Layer.cpp")
-    target_sources(${target} PRIVATE "${folder}/Layer.cpp")
-  else()
-    target_sources(${target} INTERFACE $<TARGET_OBJECTS:stock-layer>)
+  if(NOT name STREQUAL "player")
+    supple_compile_options(${target} PRIVATE -ffp-contract=off -fwrapv -Wno-missing-braces ${_supple_kernel_flags})
   endif()
   stock_assets(${target} "${folder}")
   if(APPLE AND SUPPLE_BUILD_GUI)
@@ -274,3 +315,4 @@ stock_plugin(Alder "Volume" INSTRUMENT LATENCY "Oversampling")
 stock_plugin(Rowan "Drive" INSTRUMENT LATENCY "Oversampling")
 stock_plugin(Larch "Volume" INSTRUMENT)
 stock_plugin(Spruce "Volume" INSTRUMENT)
+stock_plugin(Player "Gain")

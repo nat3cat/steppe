@@ -6,26 +6,8 @@
 
 get_filename_component(SUPPLE_SUITE "${SUPPLE_PRODUCT}/.." ABSOLUTE)
 include(${SUPPLE_SUITE}/suite.cmake)
-set(SUPPLE_MIR_DIR "${SUPPLE_SUITE}/../../third_party/mir-1.0.0" CACHE PATH "MIR 1.0.0's sources")
-
-add_library(suite-mir STATIC ${SUPPLE_MIR_DIR}/mir.c ${SUPPLE_MIR_DIR}/mir-gen.c)
-target_include_directories(suite-mir SYSTEM PUBLIC ${SUPPLE_MIR_DIR})
-set_target_properties(suite-mir PROPERTIES C_STANDARD 11 C_EXTENSIONS ON)
-target_compile_options(suite-mir PRIVATE -w -fsigned-char)
-supple_vendored(suite-mir)
-supple_sanitize(suite-mir)
-if (SUPPLE_SANITIZE MATCHES "address")
-    # MIR's string hash reads unaligned words, which x86-64 and AArch64 allow.
-    target_compile_options(suite-mir PRIVATE -fno-sanitize=alignment)
-endif()
-
 include(${SUPPLE_SUITE}/compiler/Compiler.cmake)
-supple_script_compiler(suite-compiler "${SUPPLE_FRAMEWORK}")
-target_include_directories(suite-compiler SYSTEM PRIVATE ${SUPPLE_FRAMEWORK})
-target_include_directories(suite-compiler SYSTEM PRIVATE ${suite_fast_float}/include)
-target_link_libraries(suite-compiler PUBLIC suite-runtime PRIVATE suite-mir)
-supple_defaults(suite-compiler)
-
+supple_player_compiler()
 # dladdr (product/Catalog.cpp), in libdl before glibc 2.34.
 target_link_libraries(product-core PUBLIC suite-compiler ${CMAKE_DL_LIBS})
 
