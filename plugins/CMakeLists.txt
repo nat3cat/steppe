@@ -37,7 +37,7 @@ if(SUPPLE_BUILD_PLUGINS)
     add_test(NAME plugin.${name}.embedding
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/editor_probes.py" ${ARGN})
     set_tests_properties(plugin.${name}.embedding PROPERTIES
-      RESOURCE_LOCK plugin-editor-screen LABELS tsan-skip SKIP_RETURN_CODE 77)
+      RESOURCE_LOCK plugin-editor-screen COST 45 LABELS tsan-skip SKIP_RETURN_CODE 77)
   endfunction()
 
   # supple_add_template_product(<name> <product> <artifact>): a product of

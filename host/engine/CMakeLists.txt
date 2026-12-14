@@ -235,39 +235,19 @@ if(SUPPLE_BUILD_TESTS)
       COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_arrangement.py
               $<TARGET_FILE:${PRODUCT_SLUG}-engine> ${CMAKE_BINARY_DIR}/plugins/clap/Marram.clap)
     set_tests_properties(engine.mcp-arrangement PROPERTIES LABELS "engine;slow")
-    # Batch 1 acceptance: the context track and modulation together, driven as an
-    # agent would, with offline renders measured and compared (dev and GCC debug only).
-    add_test(NAME engine.mcp-journey
-      COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_journey.py
-              $<TARGET_FILE:${PRODUCT_SLUG}-engine> ${CMAKE_BINARY_DIR}/plugins/clap)
-    # The preset default is 600 s: a slow runner needs more (batch 3's Windows run took 599 s).
-    set_tests_properties(engine.mcp-journey PROPERTIES LABELS "engine;slow" TIMEOUT 1800)
-    # Batch 2 acceptance: the clip launcher, driven as an agent would: scenes and clips,
-    # launches on the dummy backend read back with launch.state, a song built from
-    # scenes, renders compared with what the scenes hold. It decides nothing by a clock:
-    # the live stage polls launch.state.
-    add_test(NAME engine.mcp-journey-launcher
-      COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_journey_launcher.py
-              $<TARGET_FILE:${PRODUCT_SLUG}-engine> ${CMAKE_BINARY_DIR}/plugins/clap)
-    set_tests_properties(engine.mcp-journey-launcher PROPERTIES LABELS "engine;slow" TIMEOUT 1800)
-    # One song with all three features (the context track, modulation, the clip
-    # launcher): chords in three keys, scenes written against them, three modulators,
-    # a performance captured and committed, the song built over the chords, and every
-    # claim measured on offline renders. Decides nothing by a clock.
-    add_test(NAME engine.mcp-journey-song
-      COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_journey_song.py
-              $<TARGET_FILE:${PRODUCT_SLUG}-engine> ${CMAKE_BINARY_DIR}/plugins/clap)
-    set_tests_properties(engine.mcp-journey-song PROPERTIES LABELS "engine;slow" TIMEOUT 1800)
-    # The song again after batch 3 (ADR-0098): one lead sheet with three key changes and two
-    # borrowed chords; clips that follow it by key and by chords, laid, measured bar by bar;
-    # modulation named by name, id and key (host fixtures: one plug-in without keys, one with);
-    # a launch under a master playrate; a performance committed; an edit after the fact.
+    # Let CTest start long renders early, before short checks run out.
+    function(engine_journey name)
+      string(REPLACE "-" "_" script "${name}")
+      add_test(NAME engine.${name}
+        COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/${script}.py
+                $<TARGET_FILE:${PRODUCT_SLUG}-engine> ${CMAKE_BINARY_DIR}/plugins/clap ${ARGN})
+      set_tests_properties(engine.${name} PROPERTIES LABELS "engine;slow" TIMEOUT 1800 COST 60)
+    endfunction()
+    engine_journey(mcp-journey)
+    engine_journey(mcp-journey-launcher)
+    engine_journey(mcp-journey-song)
     if(TARGET clap-host-fixtures)
-      add_test(NAME engine.mcp-journey-song-2
-        COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_journey_song_2.py
-                $<TARGET_FILE:${PRODUCT_SLUG}-engine> ${CMAKE_BINARY_DIR}/plugins/clap
-                $<TARGET_FILE:clap-host-fixtures>)
-      set_tests_properties(engine.mcp-journey-song-2 PROPERTIES LABELS "engine;slow" TIMEOUT 1800)
+      engine_journey(mcp-journey-song-2 $<TARGET_FILE:clap-host-fixtures>)
     endif()
   endif()
 endif()
@@ -289,11 +269,7 @@ if(SUPPLE_BUILD_TESTS)
   add_dependencies(engine-plan-soak.tests clap-host-fixtures)
   supple_target_defaults(engine-plan-soak.tests)
   add_test(NAME engine-plan-soak.tests COMMAND engine-plan-soak.tests)
-  # Two seeded epochs in both executors, which must cover every command it
-  # lists: on native CI's Windows runner it took 546 s (batch 2) and then
-  # 600.7 s, past ctest's 600, with no change to it (batch 3, run
-  # 44906238230); 45 s on a Linux dev build.
-  set_tests_properties(engine-plan-soak.tests PROPERTIES LABELS "engine;rt" TIMEOUT 1200
+  set_tests_properties(engine-plan-soak.tests PROPERTIES LABELS "engine;rt" TIMEOUT 1200 COST 90
     ENVIRONMENT "RTSAN_OPTIONS=halt_on_error=1;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
   # The regression corpus (tests/fuzz/README.md): each file, present or
   # added later, replays as its own test.

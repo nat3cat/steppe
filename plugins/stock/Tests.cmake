@@ -64,7 +64,7 @@ function(stock_tests name artifact id knob)
         COMMAND bash "${SUPPLE_ROOT}/.github/scripts/clap-probe-mac.sh" "${artifact}"
                 $<TARGET_FILE:${target}_clap> $<TARGET_FILE:stock-probe>
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${name}-probe")
-      set_tests_properties(${t}.embedding PROPERTIES RESOURCE_LOCK plugin-editor-screen TIMEOUT 1200)
+      set_tests_properties(${t}.embedding PROPERTIES RESOURCE_LOCK plugin-editor-screen TIMEOUT 1200 COST 45)
     else()
       set(extra OFF)
       if(name STREQUAL "gain" OR EXISTS "${folder}/Layer.cpp")

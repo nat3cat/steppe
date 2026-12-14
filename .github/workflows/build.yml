@@ -78,7 +78,7 @@ env:
   CTEST_OUTPUT_ON_FAILURE: '1'
   CMAKE_BUILD_PARALLEL_LEVEL: '6'
   SUPPLE_REQUIRE_OFFSCREEN: '1'
-  # The on-screen plug-in editor probes (plugins/EditorProbes.cmake) run here,
+  # The on-screen plug-in editor probes (plugins/editor_probes.py) run here,
   # under Xvfb on Linux; on a developer's desktop they are opt-in.
   SUPPLE_EDITOR_PROBE_TEST: '1'
   # The script compiler's comma-decimal locale test fails instead of skipping.
@@ -121,10 +121,7 @@ jobs:
     needs: plan
     name: ${{ matrix.platform }} (${{ matrix.preset }})
     runs-on: ${{ matrix.runner }}
-    # Native source-export conformance builds all thirteen projects serially.
-    # Leave room for those tests without increasing compiler concurrency.
-    # Linux too: a slow runner's build took 36 min against the usual 25, and
-    # its job hit 90 (run 45077330993).
+    # Allow for cold builds and the standalone export checks on slow runners.
     timeout-minutes: ${{ matrix.platform == 'linux' && 120 || 150 }}
     strategy:
       fail-fast: false
@@ -301,7 +298,7 @@ jobs:
             # ccache cannot cache an object whose debug information goes to a PDB at
             # compile time (/Zi); /Z7 embeds it, and clang-cl treats /Zi as /Z7 already, so
             # the objects are the same. CI only: the windows preset is unchanged, and the
-            # isolated plugin builds (60% of the compiles) take the setting from here.
+            # standalone player build takes the setting from here.
             cmake --preset windows -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
               -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
           else
