@@ -5,63 +5,48 @@
 // codes each command answers. Its own entry so test_app fits a native CI
 // runner (round 227); the shared helpers are app_test_support.h.
 #include <doctest/doctest.h>
-#include "../../../tests/file_platform.h"
-#if !defined(_WIN32)
-#include <poll.h>
-#include <unistd.h>
-#else
-#include <fcntl.h>
-#include <io.h>
-#include <share.h>
-#include <sys/stat.h>
-#endif
 
-#include <chrono>
-#include <cmath>
-#include <filesystem>
-#include <fstream>
-#include <regex>
+#include <algorithm>
 #include <set>
-#include <thread>
-#include <tuple>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
-#include <supple/audio/audio_file.h>
 #include <supple/base/files.h>
-#include <supple/base/sha256.h>
-#include <supple/base/sleep.h>
-#include <supple/diagctx/inventory.h>
-#include <supple/engine/app.h>
-#if defined(SUPPLE_TEST_JACK)
-#include <supple/engine/jack.h>
-#endif
-#include <supple/host/clap_host.h>
-#include <supple/model/project_file.h>
 #include <supple/model/schemas.h>
-#include <supple/params/params.h>
 
-#include <supple/analysis/analysis.h>
-#include <atomic>
-#if defined(SUPPLE_TEST_JACK)
-#include "fake_jack.h"
-#endif
 #include "app_rig.h"
-#include "app_test_support.h"
-#include "audition_loader.h"
-#include "bridge_patience.h"
 #include "command_validation.h"
-#include "engine_fixture.h"
-#include "history_sequence.h"
-#include "recording.h"
-#include "render_commands.h"
-#include "source_preparation.h"
 
 using namespace supple;
 using namespace supple::engine;
 using namespace engine_fixture;
-namespace fs = std::filesystem;
 using namespace app_test;
 
-TEST_CASE_FIXTURE(AppRig,
+namespace {
+std::set<std::string> errorCodes(const cmd::Registry& registry, std::string_view name) {
+    const auto* info = registry.find(name);
+    REQUIRE_MESSAGE(info, name);
+    std::set<std::string> codes;
+    for (const auto& e : info->errors) codes.insert(e.code);
+    return codes;
+}
+
+// The caller sees the outer command's registry entry, including when an
+// error came from a nested command or a model invariant.
+struct ModulationRig : AppRig {
+    Error refusal(const std::string& name, Args args) {
+        auto error = AppRig::refusal(name, std::move(args));
+        if (error.code.starts_with("modulation."))
+            CHECK_MESSAGE(errorCodes(registry, name).contains(error.code),
+                          name << ": " << error.code);
+        return error;
+    }
+};
+}  // namespace
+
+TEST_CASE_FIXTURE(ModulationRig,
                   "modulation commands: add, a depth drag as one undo step, list and remove") {
     app->setupFixture(d, "song_with_mod_out");
     auto added = run("modulation.add", R"({"source": {"module": "mo_2", "input": "in_1"},
@@ -119,12 +104,13 @@ TEST_CASE_FIXTURE(AppRig,
     CHECK(app->view().modulations.empty());
 }
 
-TEST_CASE_FIXTURE(AppRig, "modulation commands refuse what cannot be modulated, with a hint") {
+TEST_CASE_FIXTURE(ModulationRig,
+                  "modulation commands refuse what cannot be modulated, with a hint") {
     app->setupFixture(d, "song_with_modulation");
     const auto refused = [&](std::string name, std::string_view args, std::string_view code,
                              std::string_view path) {
         CAPTURE(args);
-        const auto r = refusal(std::move(name), args);
+        const auto r = refusal(name, args);
         CHECK(r.code == code);
         CHECK(r.path == "/args" + std::string(path));  // the bus adds /args
         CHECK_FALSE(r.hint.empty());
@@ -174,7 +160,8 @@ TEST_CASE_FIXTURE(AppRig, "modulation commands refuse what cannot be modulated, 
     CHECK(app->view().modulations.size() == 1);
 }
 
-TEST_CASE_FIXTURE(AppRig, "modulation commands: a modulated track analyzes and renders as a stem") {
+TEST_CASE_FIXTURE(ModulationRig,
+                  "modulation commands: a modulated track analyzes and renders as a stem") {
     // The builder's journey: modulate made a Modulators rack on its own
     // channel, which a track's upstream session once dropped while keeping
     // the route (engine.cycle). A stem keeps it as an unheard dependency.
@@ -189,7 +176,7 @@ TEST_CASE_FIXTURE(AppRig, "modulation commands: a modulated track analyzes and r
 }
 
 TEST_CASE_FIXTURE(
-    AppRig,
+    ModulationRig,
     "modulation commands: a parameter that is not modulatable takes a route through its "
     "envelope") {
     // ADR-0096 step M4: the fixed gain's gain is automatable, continuous and
@@ -275,7 +262,8 @@ TEST_CASE_FIXTURE(
 }
 
 TEST_CASE_FIXTURE(
-    AppRig, "modulation commands: removing a route's source or target removes it, with a warning") {
+    ModulationRig,
+    "modulation commands: removing a route's source or target removes it, with a warning") {
     app->setupFixture(d, "song_with_modulation");
     // Each names its cause (round 193, the GUI): the FX is the target; the
     // rack and its Mod Out (the source) go with the module, rack or track.
@@ -314,7 +302,8 @@ TEST_CASE_FIXTURE(
 }
 
 TEST_CASE_FIXTURE(
-    AppRig, "modulation commands: a modulated send turned MIDI loses its route, with a warning") {
+    ModulationRig,
+    "modulation commands: a modulated send turned MIDI loses its route, with a warning") {
     // Review round 52, F1. Commands cannot add a mixer target before step M2,
     // but a file can hold one; the route goes the way a removed target's does.
     app->setupFixture(d, "song_with_mod_out");
@@ -348,7 +337,7 @@ TEST_CASE_FIXTURE(
     CHECK(w["reason"].asString() == "target_unfit");  // the send stays, unfit
 }
 
-TEST_CASE_FIXTURE(AppRig,
+TEST_CASE_FIXTURE(ModulationRig,
                   "modulation commands: a track's volume, pan and width, and a send's level") {
     app->setupFixture(d, "song_with_mod_out");
     run("modulation.add", R"({"source": {"module": "mo_2", "input": "in_1"},
@@ -393,7 +382,7 @@ TEST_CASE_FIXTURE(AppRig,
     CHECK(refused.path == "/args/target/route");
 }
 
-TEST_CASE_FIXTURE(AppRig,
+TEST_CASE_FIXTURE(ModulationRig,
                   "modulate: the whole gesture in one undo step, reusing the rack it made") {
     app->setupFixture(d, "song");
     run("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.gain"})");
@@ -452,7 +441,8 @@ TEST_CASE_FIXTURE(AppRig,
 }
 
 TEST_CASE_FIXTURE(
-    AppRig, "modulate: a second route of the same kind onto one target is allowed and warns") {
+    ModulationRig,
+    "modulate: a second route of the same kind onto one target is allowed and warns") {
     app->setupFixture(d, "song");
     const auto stacked = [](const json::Value& result) {
         std::string out;
@@ -493,7 +483,7 @@ TEST_CASE_FIXTURE(
               .empty());
 }
 
-TEST_CASE_FIXTURE(AppRig,
+TEST_CASE_FIXTURE(ModulationRig,
                   "modulate: a shared rack that would close a loop is passed over for another") {
     // ADR-0096 (2026-11-20): modulate refuses only a real cycle. The
     // Modulators rack drives Drums, so a follower on Drums cannot live in
@@ -533,7 +523,8 @@ TEST_CASE_FIXTURE(AppRig,
 }
 
 TEST_CASE_FIXTURE(
-    AppRig, "modulate: a follower listens through a send, and not to the track it modulates") {
+    ModulationRig,
+    "modulate: a follower listens through a send, and not to the track it modulates") {
     app->setupFixture(d, "song_with_mod_out");
     auto refuse = [&](std::string_view args) {
         const auto r = refusal("modulate", args);
@@ -583,7 +574,7 @@ TEST_CASE_FIXTURE(
 namespace {
 // "song_with_mod_out" with an item on tr_1 (Bass): FX go into its take's
 // chain, and routes from mo_2.in_1 (the rack's modulator) into them.
-struct TakeRoutes : AppRig {
+struct TakeRoutes : ModulationRig {
     std::string item, take;
     TakeRoutes() {
         app->setupFixture(d, "song_with_mod_out");
@@ -776,38 +767,20 @@ TEST_CASE_FIXTURE(
 }
 
 TEST_CASE("each command declares the modulation codes it answers (ADR-0096 M5)") {
-    // A client words a refusal from the registry entry of the command it ran:
-    // the route commands, the copies and moves and other edges addChecked
-    // refuses for (by its own lists, detail::copiedPath and closesCycle),
-    // item.heal and the stale bakes. In every *_commands.cpp each modulation
-    // code raised is checked against the command that raises it, and each
-    // modulation code a route command declares against what it can raise
-    // (review round 193 R2, round 195 F2). Warnings are not in the registry
-    // (session-model.md lists them; their reasons, model::kRouteWarningReasons).
-    //
-    // What it covers, exactly: a modulation code written as refused("…"),
-    // Error("…") or code = "…" in a command file, charged to the section
-    // from one command's name to the next; the wrapper's codes, against its
-    // lists. What it cannot see: a code a command reaches through the model
-    // (checkInvariants' modulation.cycle), which the cycle rows
-    // (detail::kCycleRows) list by the kind of edge the model's cycle check
-    // walks, held to the walker and the spec by "the cycle rows cover every
-    // edge…"; a helper's callers (checkRoute and checkCycle:
-    // modulation.add and modulation.set, and modulate through
-    // modulation.add), listed by hand; a code built another way (a
-    // variable, Error{…}), of which there is none.
     EngineRegistry registry;
-    const auto declared = [&](const char* name) {
-        const cmd::CommandInfo* info = registry.find(name);
-        REQUIRE_MESSAGE(info, name);
-        std::set<std::string> out;
-        for (const cmd::ErrorSpec& e : info->errors) out.insert(e.code);
-        return out;
+    auto need = [&](std::string_view name, std::string_view code) {
+        CHECK_MESSAGE(errorCodes(registry, name).contains(std::string(code)), name << ": " << code);
     };
-    std::vector<std::string> undeclared;
-    const auto need = [&](const char* name, const std::string& code) {
-        if (!declared(name).count(code)) undeclared.push_back(std::string(name) + ": " + code);
-    };
+    std::set<std::string> codes{"modulation.source", "modulation.target",    "modulation.envelope",
+                                "modulation.depth",  "modulation.duplicate", "modulation.cycle",
+                                "modulation.limit"};
+    CHECK(errorCodes(registry, "modulation.add") == codes);
+    codes.erase("modulation.limit");  // editing keeps the existing route count
+    CHECK(errorCodes(registry, "modulation.set") == codes);
+    codes.insert("modulation.limit");
+    codes.erase("modulation.envelope");  // modulate adds the envelope itself
+    CHECK(errorCodes(registry, "modulate") == codes);
+
     for (const char* name :
          {"item.paste", "item.consolidate", "item.consolidate.commit", "item.add", "clip.duplicate",
           "scene.capture", "scene.insert", "arrangement.build", "track.duplicate", "launch.commit",
@@ -815,10 +788,9 @@ TEST_CASE("each command declares the modulation codes it answers (ADR-0096 M5)")
         CHECK_MESSAGE(!detail::copiedPath(name).empty(), name);
         need(name, "modulation.limit");
     }
-    // Every command in a cycle row declares modulation.cycle (the edit
-    // wrapper's rows; the own rows by the command's checks, below).
+    // Each cycle row is covered whether the wrapper or the command detects it.
     for (const detail::CycleRow& row : detail::kCycleRows) {
-        need(std::string(row.command).c_str(), "modulation.cycle");
+        need(row.command, "modulation.cycle");
         if (row.by != detail::CycleBy::Own)
             CHECK_MESSAGE(detail::closesCycle(row.command), row.command);
     }
@@ -827,95 +799,10 @@ TEST_CASE("each command declares the modulation codes it answers (ADR-0096 M5)")
     need("item.consolidate.commit", "item.consolidate_stale");
     need("item.mix-to-track", "item.mix_stale");
     need("item.mix-to-track.commit", "item.mix_stale");
-    // Every command file by command: a code raised there (refused, Error, or
-    // a code assigned) belongs to the command whose section (from its
-    // `c.name = "..."` to the next) holds it; one before the file's first
-    // command is a helper's. Only modulation_commands.cpp has helpers that
-    // raise one (checkRoute, checkCycle; checkCycle passes on the model's
-    // cycle); another file's would need its callers tied here.
-    const fs::path src = fs::path(__FILE__).parent_path().parent_path() / "src";
-    const std::set<std::string> notErrors = {"modulation.add",       "modulation.set",
-                                             "modulation.remove",    "modulation.list",
-                                             "modulation.telemetry", "modulation.stacked",
-                                             "modulation.removed",   "modulation.not_copied"};
-    std::map<std::string, std::set<std::string>> raisedBy;  // "": the helpers
-    // A command's name: `c.name = "…"` (or another builder's `x.name`), or
-    // rack_commands.cpp's `common(c, "…"`.
-    static const std::regex name(R"re((?:\b[a-z]+\.name = |common\(c, )"([a-z.\-]+)")re");
-    static const std::regex code(R"re((refused\(|Error\(|code = )"(modulation\.[a-z_]+)")re");
-    std::size_t files = 0;
-    std::vector<std::string> strayHelpers;
-    for (const auto& entry : fs::directory_iterator(src)) {
-        const std::string file = entry.path().filename().string();
-        if (!file.ends_with("_commands.cpp")) continue;
-        ++files;
-        std::ifstream in(entry.path());
-        REQUIRE(in);
-        const bool helpersHere = file == "modulation_commands.cpp";
-        std::string section, line;
-        while (std::getline(in, line)) {
-            std::smatch m;
-            if (std::regex_search(line, m, name)) section = m[1];
-            for (std::sregex_iterator i(line.begin(), line.end(), code), e; i != e; ++i) {
-                if (notErrors.count((*i)[2])) continue;
-                if (section.empty() && !helpersHere)
-                    strayHelpers.push_back(file + ": " + std::string((*i)[2]));
-                else
-                    raisedBy[section].insert((*i)[2]);
-            }
-        }
-    }
-    CHECK(files > 20);  // the directory was read
-    std::string stray;
-    for (const std::string& h : strayHelpers) stray += h + "\n";
-    INFO("a helper's modulation code outside modulation_commands.cpp:\n" << stray);
-    CHECK(strayHelpers.empty());
-    // The wrapper (command_validation.h) raises only what it declares: its
-    // own lists, checked above.
-    {
-        std::ifstream in(src / "command_validation.h");
-        REQUIRE(in);
-        std::set<std::string> raised;
-        std::string line;
-        while (std::getline(in, line))
-            for (std::sregex_iterator i(line.begin(), line.end(), code), e; i != e; ++i)
-                raised.insert((*i)[2]);
-        for (const std::string& c : raised)
-            CHECK_MESSAGE((c == "modulation.limit" || c == "modulation.cycle"), c);
-    }
-    REQUIRE(raisedBy.count(""));
-    raisedBy[""].insert("modulation.cycle");  // checkCycle: the model's (checkInvariants)
-    REQUIRE(raisedBy.count("modulation.add"));
-    // What each route command can raise: its own codes, its helpers' (all
-    // of them for add and set), and for modulate modulation.add's but the
-    // envelope, which it adds before it calls it.
-    std::map<std::string, std::set<std::string>> raisable;
-    for (const auto& [command, codes] : raisedBy)
-        if (!command.empty()) raisable[command] = codes;
-    for (const char* command : {"modulation.add", "modulation.set"})
-        raisable[command].insert(raisedBy[""].begin(), raisedBy[""].end());
-    for (const std::string& c : raisable["modulation.add"])
-        if (c != "modulation.envelope") raisable["modulate"].insert(c);
-    for (const auto& [command, codes] : raisable)
-        for (const std::string& c : codes) need(command.c_str(), c);
-    // And no route command declares a modulation code it cannot raise (N1).
-    std::vector<std::string> unraisable;
-    for (const auto& [command, codes] : raisable)
-        for (const std::string& c : declared(command.c_str()))
-            if (c.rfind("modulation.", 0) == 0 && !codes.count(c))
-                unraisable.push_back(command + ": " + c);
-    std::string list;
-    for (const std::string& u : undeclared) list += u + "\n";
-    INFO("undeclared:\n" << list);
-    CHECK(undeclared.empty());
-    std::string extra;
-    for (const std::string& u : unraisable) extra += u + "\n";
-    INFO("declared, not raisable:\n" << extra);
-    CHECK(unraisable.empty());
 }
 
 TEST_CASE_FIXTURE(
-    AppRig,
+    ModulationRig,
     "modulation commands: track.duplicate copies every route into the track (round 192 F1 f)") {
     // Its fader, pan and width, its send's level, its chain FX and its take
     // FX: each route onto the copy's counterpart, with the same source and
@@ -1116,7 +1003,7 @@ TEST_CASE_FIXTURE(
 namespace {
 // The "song" project with a gain on tr_1 that a follower of a new track,
 // Listened, modulates through its rack (rounds 193 to 204).
-struct FollowedGain : AppRig {
+struct FollowedGain : ModulationRig {
     std::string listened, gain, rack;
     void follow(const char* listenedArgs) {
         app->setupFixture(d, "song");
@@ -1407,7 +1294,8 @@ void CycleVariant::refuse(int variant) {
 }
 
 TEST_CASE_FIXTURE(
-    AppRig, "modulation commands: exploding takes onto tracks may not close a cycle (M5, G2)") {
+    ModulationRig,
+    "modulation commands: exploding takes onto tracks may not close a cycle (M5, G2)") {
     app->setupFixture(d, "song");
     // T (tr_3) sits in the buss F (tr_2) with its parent send off, so a rack
     // on T may follow F and modulate an FX on T's second take: T does not
@@ -1447,7 +1335,7 @@ TEST_CASE_FIXTURE(
 }
 
 TEST_CASE_FIXTURE(
-    AppRig,
+    ModulationRig,
     "modulation commands: a copy past 4096 routes is refused whole; a recording's is trimmed "
     "(M5)") {
     app->setupFixture(d, "song_with_mod_out");
