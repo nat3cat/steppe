@@ -704,6 +704,21 @@ TEST_CASE("the first scripts' mistakes are refused with a hint") {
     CHECK(firstError(
               plugin("Random r; void process(Block& io) { double y = r.next() - r.next(); }")) ==
           "script.ub.order");
+    // Reading a range and an element in the same expression is safe unless
+    // the loop writes to the underlying array, directly or through a call.
+    auto rangeUse = [&](const char* type, const char* change) {
+        return firstError(
+            plugin(std::string("Array<double, 4> a; void bump(double& x) { x += 1.0; }"
+                               "double sum() { double s = 0.0; for (") +
+                   type + " x : a) { s += x; " + change +
+                   " } return s; }"
+                   "void process(Block& io) { double y = sum() + a[0]; }"));
+    };
+    CHECK(rangeUse("const auto&", "").empty());
+    CHECK(rangeUse("double&", "").empty());
+    CHECK(rangeUse("double&", "x += 1.0;") == "script.ub.order");
+    CHECK(rangeUse("double&", "bump(x);") == "script.ub.order");
+    CHECK(rangeUse("const auto&", "bump(a[0]);") == "script.ub.order");
     for (const char* assignment : {"a[++i] = i;", "a[++i] += i;", "a[i] = i++;"})
         CHECK(firstError(
                   plugin(std::string("void process(Block& io) { Array<int, 4> a; int i = 0; ") +

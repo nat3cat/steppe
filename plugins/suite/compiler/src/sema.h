@@ -70,12 +70,11 @@ struct ExprContext {
     bool inConstMethod = false;
 };
 
-// An access to storage, for the evaluation-order rule: which variable or
-// member (and below it which members), and whether it writes.
+// A storage location for the evaluation-order rule. Effects records the
+// reads and writes separately.
 struct Access {
-    int root = 0;                   // >= 0: a local's id; -1: this; -2: anything (unknown)
-    std::vector<const void*> path;  // FieldDecls; nullptr: any element
-    bool write = false;
+    int root = 0;  // local id, -1 for this, -2 for unknown, -3 for block audio
+    std::vector<const FieldDecl*> path;  // nullptr matches any element
 };
 
 class Sema {

@@ -2850,16 +2850,12 @@ Sema::Effects Sema::effectsOf(Expr* e) {
     };
     auto read = [&](Expr* x) {
         Access a;
-        if (storage(x, a)) fx.reads.push_back(a);
+        if (storage(x, a)) fx.reads.push_back(std::move(a));
     };
     auto write = [&](Expr* x) {
         Access a;
-        if (storage(x, a)) {
-            a.write = true;
-            fx.writes.push_back(a);
-        } else {
-            fx.writes.push_back(Access{-2, {}, true});
-        }
+        if (!storage(x, a)) a.root = -2;
+        fx.writes.push_back(std::move(a));
     };
     switch (e->kind) {
         case ExprKind::Name:
@@ -2921,17 +2917,15 @@ Sema::Effects Sema::effectsOf(Expr* e) {
                     known = true;
                 }
                 // What the callee reads of its object: all of it.
-                if (known && (c->object || c->implicitThis)) fx.reads.push_back(base);
+                if (known) fx.reads.push_back(base);
                 if (s.writesAllOfThis || (!s.writesFields.empty() && !known)) {
-                    Access w = known ? base : Access{-2, {}, true};
-                    w.write = true;
-                    if (c->object || c->implicitThis) fx.writes.push_back(w);
+                    if (c->object || c->implicitThis)
+                        fx.writes.push_back(known ? std::move(base) : Access{-2, {}});
                 } else if (known) {
                     for (const FieldDecl* f : s.writesFields) {
                         Access w = base;
                         w.path.push_back(f);
-                        w.write = true;
-                        fx.writes.push_back(w);
+                        fx.writes.push_back(std::move(w));
                     }
                 }
                 for (int i : s.writesParams)
@@ -2942,7 +2936,7 @@ Sema::Effects Sema::effectsOf(Expr* e) {
                     if (c->object)
                         write(c->object);
                     else if (c->implicitThis)
-                        fx.writes.push_back(Access{-1, {}, true});
+                        fx.writes.push_back(Access{-1, {}});
                 } else if (c->object) {
                     read(c->object);
                 }
@@ -3095,7 +3089,7 @@ void Sema::effects() {
                 Access a;
                 if (!storage(target, a)) return;
                 if (element) a.path.push_back(nullptr);  // some element
-                aliases_[v] = a;
+                aliases_[v] = std::move(a);
             });
     // Summaries, callees first (the call graph has no cycles by now).
     std::set<FunctionDecl*> done;
@@ -3111,7 +3105,7 @@ void Sema::effects() {
                     if (w.path.empty() || !w.path[0])
                         s.writesAllOfThis = true;
                     else
-                        s.writesFields.insert(static_cast<const FieldDecl*>(w.path[0]));
+                        s.writesFields.insert(w.path[0]);
                 } else if (w.root == -2) {
                     s.writesAllOfThis = true;  // unknown: assume the worst
                     for (size_t i = 0; i < f->params.size(); ++i)
@@ -3123,18 +3117,10 @@ void Sema::effects() {
                 }
             }
         };
-        // Writing through a range loop's reference writes the range. A
-        // reference local makes its writes unknown (root -2), handled above.
-        auto bind = [&](VarDecl*, Expr* range, bool element) {
-            Access a;
-            if (!element || !storage(range, a) || a.root != -1) return;
-            if (a.path.empty())
-                s.writesAllOfThis = true;
-            else
-                s.writesFields.insert(static_cast<const FieldDecl*>(a.path[0]));
-        };
-        forEachRoot(f->body, walk, bind);
-        summaries_[f] = s;
+        // storage() resolves real writes through a loop variable to its
+        // range, including writes made through reference parameters.
+        forEachRoot(f->body, walk);
+        summaries_[f] = std::move(s);
     };
     for (FunctionDecl* f : out_.functions) summarise(f);
 }
