@@ -16,6 +16,7 @@
 // through coalescing slots instead (see ARCHITECTURE.md §3).
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cassert>
 #include <cstddef>
@@ -95,7 +96,7 @@ class SpscRing {
     // arithmetic is modular and Capacity divides 2^N).
     alignas(64) std::atomic<std::size_t> head_{0};  // written by the producer only
     alignas(64) std::atomic<std::size_t> tail_{0};  // written by the consumer only
-    alignas(64) T slots_[Capacity]{};
+    alignas(64) std::array<T, Capacity> slots_{};
 };
 
 }  // namespace supple

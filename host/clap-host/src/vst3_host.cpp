@@ -1361,7 +1361,7 @@ Instance::ProcessResult Vst3Instance::process(const ProcessBlock& block,
     if (out) {
         for (Steinberg::int32 i = 0; i < s.outputChanges.getParameterCount(); ++i) {
             auto* q = s.outputChanges.getParameterData(i);
-            if (editorMoved(q->getParameterId())) continue;
+            if (!q || editorMoved(q->getParameterId())) continue;
             for (Steinberg::int32 j = 0; j < q->getPointCount(); ++j) {
                 Steinberg::int32 offset;
                 double value;
