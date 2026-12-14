@@ -368,21 +368,6 @@ void writeOutputs(const Plan& p, float* const* out, std::uint32_t width, std::ui
 void carryMix(Plan& from, Plan& to, NodeClass cls) SUPPLE_RT { carryMix(from, to, cls, cls); }
 
 void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
-    // Pin `to`'s published bank once if it has parameter lanes to reconcile
-    // against carry holds (ADR-0061, amended). Using `fromClass` selects the
-    // calling executor's reader slot (including renderer -> live handovers).
-    const std::size_t mixReader = MixSlots::readerIndex(fromClass);
-    const MixSlots::AcquiredBank acquiredMix =
-        to.mix && !to.mix->laneEnvelopes.empty()
-            ? to.mix->acquireCandidate(mixReader, to.mix->loadCandidate())
-            : MixSlots::AcquiredBank{};
-    struct MixUnpin {
-        MixSlots* mix = nullptr;
-        std::size_t reader = 0;
-        ~MixUnpin() SUPPLE_RT {
-            if (mix) mix->unpin(reader);
-        }
-    } unpinMix{acquiredMix ? to.mix.get() : nullptr, mixReader};
     for (Node& n : to.nodes) {
         if (!inClass(toClass, n.live)) continue;
         // Only what this executor processed (the other one writes the rest).
@@ -484,7 +469,7 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         }
         n.releaseLive = n.releaseLive || old.releaseLive;
         // The modulation memo, by instance and CLAP id (ADR-0096).
-        auto carryMemo = [&acquiredMix](Stage& st, const Stage& os) {
+        auto carryMemo = [](Stage& st, const Stage& os) {
             st.modHeard = os.modHeard;
             st.modEpoch = os.modEpoch;
             st.modRunStart = os.modRunStart;
@@ -496,45 +481,27 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
                         m.stale = om.stale;
                         break;
                     }
-            // A lane's held sum (M4), by CLAP id: what it adds while a
-            // source rack's modules are still the other executor's.
-            for (ParamLane& ln : st.lanes)
-                for (const ParamLane& ol : os.lanes)
-                    if (ol.clapId == ln.clapId) {
-                        ln.modSum = ol.modSum;
-                        ln.sentBlock = ol.sentBlock;  // echoes of its last block (E1)
-                        break;
-                    }
             // The echo window's clock and the plug-in's open gestures.
             st.blocks = os.blocks;
             st.openGesture = os.openGesture;
             st.openGestures = os.openGestures;
-            // Its write hold (ADR-0061, amended), by CLAP id: a gesture still
-            // open, and a latch the main thread has not let go of. If a
-            // concurrent publishMix caused acquisition to miss, `to.mix` has
-            // already moved past version 0 so the first syncMix will reconcile
-            // `ln.held` and `ln.latched`.
-            const MixSlots::Bank* mixBank = acquiredMix.bank;
-            for (std::size_t j = 0; j < st.lanes.size(); ++j) {
-                ParamLane& ln = st.lanes[j];
-                const bool hasSlot = mixBank && st.laneSlot + j < mixBank->lanes.size();
+            // Per-lane held sum (M4), echo window (E1), and write holds
+            // (ADR-0061, amended). `ln.held` and `ln.holdReleaseGen` are
+            // already seeded from `to`'s initial bank on main; carry only the
+            // latch, clearing it if a release occurred since `ol`.
+            for (ParamLane& ln : st.lanes)
                 for (const ParamLane& ol : os.lanes)
                     if (ol.clapId == ln.clapId) {
+                        ln.modSum = ol.modSum;
+                        ln.sentBlock = ol.sentBlock;
                         ln.gesture = ln.writes && ol.gesture;
-                        if (hasSlot) {
-                            const MixSlots::LaneValue& slot = mixBank->lanes[st.laneSlot + j];
-                            const bool released = (ol.held && !slot.held) || slot.releaseGen != 0;
-                            ln.latched = ln.writes && ln.latches && ol.latched && !released;
-                            ln.held = ol.held && slot.held;
-                            ln.holdReleaseGen = slot.releaseGen;
-                        } else {
-                            ln.latched = ln.writes && ln.latches && ol.latched;
-                            ln.held = ol.held;
-                            ln.holdReleaseGen = 0;
+                        if (ol.envelope == ln.envelope) {
+                            const bool released =
+                                (ol.held && !ln.held) || ln.holdReleaseGen != ol.holdReleaseGen;
+                            ln.latched = !released && ln.writes && ln.latches && ol.latched;
                         }
                         break;
                     }
-            }
         };
         auto carryStages = [&](std::vector<Stage>& chain, std::vector<Stage>& oldChain) {
             for (Stage& st : chain)
@@ -705,18 +672,119 @@ bool held(std::span<const model::EnvTarget> holds, Id object, std::string_view p
         return t.object == object && t.param == param;
     });
 }
+
+void assertMixBankAligned([[maybe_unused]] const Plan& p,
+                          [[maybe_unused]] const MixSlots::Bank& bank) SUPPLE_RT {
+    assert(p.mix != nullptr);
+    assert(bank.strips.size() == p.nodes.size());
+    assert(bank.routes.size() == p.edges.size());
+    assert(bank.vcas.size() == p.mix->vcaIds.size());
+    assert(bank.hardware.size() == p.hardwareMidi.size());
+    assert(bank.stages.size() == p.mix->stageFx.size());
+    assert(bank.lanes.size() == p.mix->laneEnvelopes.size());
+    assert(bank.modulations.size() == p.modEdges.size());
+}
+
+void writeHolds(const Plan& p, MixSlots::Bank& dst, const MixSlots::Bank& src,
+                const model::Session& s, std::span<const model::EnvTarget> holds) {
+    assertMixBankAligned(p, dst);
+    assertMixBankAligned(p, src);
+    for (std::size_t i = 0; i < p.nodes.size(); ++i) {
+        const Id id = p.nodes[i].id;
+        if (!s.tracks.find(id)) continue;
+        MixSlots::StripValue& slot = dst.strips[i];
+        slot.holdVolume = held(holds, id, "volume");
+        slot.holdPan = held(holds, id, "pan");
+        slot.holdWidth = held(holds, id, "width");
+        slot.holdPanLeft = held(holds, id, "pan_left");
+        slot.holdPanRight = held(holds, id, "pan_right");
+        slot.holdPanBoost = held(holds, id, "pan_boost");
+    }
+    for (std::size_t i = 0; i < p.edges.size(); ++i) {
+        const Edge& e = p.edges[i];
+        const model::Route* r = e.route ? s.routes.find(*e.route) : nullptr;
+        if (!r) continue;
+        MixSlots::RouteValue& slot = dst.routes[i];
+        if (e.rackSend) {
+            slot.holdVolume = held(holds, *e.route, "volume");
+            slot.holdPan = false;
+            continue;
+        }
+        if (!r->from.track || !s.tracks.find(*r->from.track)) continue;
+        slot.holdVolume = held(holds, *e.route, "volume");
+        slot.holdPan = held(holds, *e.route, "pan");
+    }
+    const auto& vcaIds = p.mix->vcaIds;
+    for (std::size_t i = 0; i < vcaIds.size(); ++i)
+        if (const model::TrackGroup* g = s.groups.find(vcaIds[i]); g && g->vca)
+            dst.vcas[i].holdVolume = held(holds, vcaIds[i], "volume");
+    const auto& laneEnvelopes = p.mix->laneEnvelopes;
+    for (std::size_t k = 0; k < laneEnvelopes.size(); ++k) {
+        const model::Envelope* env = s.envelopes.find(laneEnvelopes[k]);
+        const bool nowHeld =
+            !holds.empty() && env && held(holds, env->target.object, env->target.param);
+        // Compute releaseGen before updating held so dst and src may alias.
+        dst.lanes[k].releaseGen =
+            src.lanes[k].releaseGen + (src.lanes[k].held && !nowHeld ? 1u : 0u);
+        dst.lanes[k].held = nowHeld;
+    }
+}
 }  // namespace
+
+void seedMix(Plan& next, const Plan* previous, const model::Session& s,
+             std::span<const model::EnvTarget> holds) {
+    MixSlots& mix = *next.mix;
+    MixSlots::Bank& bank = mix.current();
+    assertMixBankAligned(next, bank);
+
+    // Seed lane hold/release history from the previous plan's published bank
+    // (main-thread-owned; never reads mutable executor fields).
+    bool seeded = false;
+    if (!mix.laneEnvelopes.empty() && previous && previous->mix &&
+        !previous->mix->laneEnvelopes.empty()) {
+        const MixSlots& prevMix = *previous->mix;
+        const MixSlots::Bank& prevBank = prevMix.current();
+        assert(prevBank.lanes.size() == prevMix.laneEnvelopes.size());
+        auto active = [](const MixSlots::LaneValue& l) { return l.held || l.releaseGen != 0; };
+        if (std::any_of(prevBank.lanes.begin(), prevBank.lanes.end(), active)) {
+            if (prevMix.laneEnvelopes == mix.laneEnvelopes) {
+                std::copy(prevBank.lanes.begin(), prevBank.lanes.end(), bank.lanes.begin());
+                seeded = true;
+            } else {
+                std::vector<std::pair<Id, MixSlots::LaneValue>> carried;
+                for (std::size_t k = 0; k < prevBank.lanes.size(); ++k)
+                    if (active(prevBank.lanes[k]))
+                        carried.emplace_back(prevMix.laneEnvelopes[k], prevBank.lanes[k]);
+                std::sort(carried.begin(), carried.end(),
+                          [](const auto& a, const auto& b) { return a.first < b.first; });
+                for (std::size_t k = 0; k < mix.laneEnvelopes.size(); ++k) {
+                    const auto it =
+                        std::lower_bound(carried.begin(), carried.end(), mix.laneEnvelopes[k],
+                                         [](const auto& entry, Id id) { return entry.first < id; });
+                    if (it != carried.end() && it->first == mix.laneEnvelopes[k]) {
+                        bank.lanes[k] = it->second;
+                        seeded = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if (!seeded && holds.empty()) return;
+    writeHolds(next, bank, bank, s, holds);
+    // Sync all executor-owned fields to the coherent initial bank before
+    // publication so every audio read (even the first) is single-shot.
+    applyMixBank(next, NodeClass::All, bank);
+}
 
 void publishMix(Plan& p, const model::Session& s, std::span<const model::EnvTarget> holds) {
     MixSlots& mix = *p.mix;
-    const std::uint64_t currentToken = mix.publishedToken();
-    const std::size_t currentBank = mixTokenBank(currentToken);
-    const std::size_t nextBank = mix.selectFreeBank(currentBank);
-    const MixSlots::Bank& prev = mix.banks[currentBank];
+    const MixSlots::Bank& prev = std::as_const(mix).current();
+    const std::size_t nextBank = mix.selectFreeBank();
     MixSlots::Bank& next = mix.banks[nextBank];
-    // Seed from the currently published bank so compiled defaults and fields
-    // untouched by session data (rack nodes, parent sends, Note Out routes,
-    // prior release counts) remain complete in every snapshot.
+    assertMixBankAligned(p, prev);
+    // Seed from the published bank so compiled defaults and untouched fields
+    // (rack nodes, parent sends, Note Out routes, lane release gens) persist.
     next.copyFrom(prev);
     // Solo (ADR-0093): the same function compile uses; a rack keeps its flag.
     const std::set<Id> silenced = model::soloSilencedTracks(s);
@@ -729,35 +797,25 @@ void publishMix(Plan& p, const model::Session& s, std::span<const model::EnvTarg
         if (!p.nodes[i].rack) slot.soloSilenced = silenced.contains(id);
         slot.volumeDb = t->volumeDb;
         slot.pan = t->pan;
-        slot.holdVolume = held(holds, id, "volume");
-        slot.holdPan = held(holds, id, "pan");
         slot.width = t->width;
         slot.panLeft = t->panLeft;
         slot.panRight = t->panRight;
-        slot.holdWidth = held(holds, id, "width");
-        slot.holdPanLeft = held(holds, id, "pan_left");
-        slot.holdPanRight = held(holds, id, "pan_right");
-        slot.holdPanBoost = held(holds, id, "pan_boost");
     }
     for (std::size_t i = 0; i < p.edges.size(); ++i) {
         const Edge& e = p.edges[i];
         const model::Route* r = e.route ? s.routes.find(*e.route) : nullptr;
-        const model::Track* source = r && r->from.track ? s.tracks.find(*r->from.track) : nullptr;
         if (!r) continue;
         MixSlots::RouteValue& slot = next.routes[i];
         slot.mute = r->mute;
         if (e.rackSend) {  // its level, no pan (ADR-0075)
             slot.volumeDb = r->volumeDb;
             slot.pan = 0.0;
-            slot.holdVolume = held(holds, *e.route, "volume");
-            slot.holdPan = false;
             continue;
         }
+        const model::Track* source = r->from.track ? s.tracks.find(*r->from.track) : nullptr;
         if (!source) continue;  // a parent send or Note Out has no strip pan
         slot.volumeDb = r->volumeDb;
         slot.pan = r->pan.resolve(source->pan);
-        slot.holdVolume = held(holds, *e.route, "volume");
-        slot.holdPan = held(holds, *e.route, "pan");
     }
     for (std::size_t i = 0; i < p.hardwareMidi.size(); ++i)
         if (const auto* route = s.routes.find(p.hardwareMidi[i]->id))
@@ -767,33 +825,25 @@ void publishMix(Plan& p, const model::Session& s, std::span<const model::EnvTarg
             next.stages[k].wet = fx->wet / 100.0;
             next.stages[k].bypass = fx->bypass || fx->offline;
         }
-    for (std::size_t i = 0; i < mix.vcaIds.size(); ++i) {
-        const model::TrackGroup* g = s.groups.find(mix.vcaIds[i]);
-        if (!g || !g->vca) continue;
-        MixSlots::VcaValue& slot = next.vcas[i];
-        slot.mute = g->vca->mute;
-        slot.volumeDb = g->vca->volumeDb;
-        slot.holdVolume = held(holds, mix.vcaIds[i], "volume");
-    }
+    for (std::size_t i = 0; i < mix.vcaIds.size(); ++i)
+        if (const model::TrackGroup* g = s.groups.find(mix.vcaIds[i]); g && g->vca) {
+            next.vcas[i].mute = g->vca->mute;
+            next.vcas[i].volumeDb = g->vca->volumeDb;
+        }
     for (std::size_t i = 0; i < p.modEdges.size(); ++i)
         if (const model::Modulation* m = s.modulations.find(p.modEdges[i].route)) {
             next.modulations[i].depth = m->depth;
             next.modulations[i].enabled = m->enabled;
         }
-    for (std::size_t k = 0; k < mix.laneEnvelopes.size(); ++k) {
-        const model::Envelope* env = s.envelopes.find(mix.laneEnvelopes[k]);
-        const bool nowHeld = env && held(holds, env->target.object, env->target.param);
-        const bool wasHeld = prev.lanes[k].held;
-        next.lanes[k].held = nowHeld;
-        next.lanes[k].releaseGen = prev.lanes[k].releaseGen + (wasHeld && !nowHeld ? 1u : 0u);
-    }
-    mix.publishBank(nextBank, mixTokenVersion(currentToken) + 1);
+    writeHolds(p, next, prev, s, holds);
+    mix.publishBank(nextBank);
 }
 
 ExecutorChanges changedExecutors(const Plan& p, const model::Session& s) {
     if (!p.split) return {};
     const MixSlots& mix = *p.mix;
     const MixSlots::Bank& bank = mix.current();
+    assertMixBankAligned(p, bank);
     // Who reads a value is who syncMix copies it for: a node's executor, an
     // edge's owner, a hardware MIDI route's source.
     bool live = false, rendered = false;
@@ -818,7 +868,8 @@ ExecutorChanges changedExecutors(const Plan& p, const model::Session& s) {
         if (stripMoves(i)) touch(n);
         touchVcas(n.vcas, n);
         std::size_t k = n.stageSlot;
-        forEachStage(n, [&](const Stage&) {
+        forEachStage(n, [&]([[maybe_unused]] const Stage& st) {
+            assert(k < bank.stages.size() && mix.stageFx[k] == st.fx);
             const model::FxInstance* fx = s.fx.find(mix.stageFx[k]);
             if (fx && (fx->wet / 100.0 != bank.stages[k].wet ||
                        (fx->bypass || fx->offline) != bank.stages[k].bypass))
@@ -880,9 +931,11 @@ void dropClipChains(Plan& p) {
 }
 
 void applyMixBank(Plan& p, NodeClass cls, const MixSlots::Bank& bank) SUPPLE_RT {
+    assertMixBankAligned(p, bank);
     auto ours = [&](const Node& n) { return inClass(cls, n.live); };
     auto syncVcas = [&](VcaControls& vcas) {
         for (VcaControl& v : vcas.values) {
+            assert(v.slot < bank.vcas.size());
             const MixSlots::VcaValue& slot = bank.vcas[v.slot];
             v.mute = slot.mute;
             v.volumeDb = slot.volumeDb;
@@ -912,22 +965,21 @@ void applyMixBank(Plan& p, NodeClass cls, const MixSlots::Bank& bank) SUPPLE_RT 
         syncVcas(n.vcas);
         std::size_t k = n.stageSlot;
         forEachStage(n, [&](Stage& st) {
-            if (k < bank.stages.size()) {
-                st.wet = bank.stages[k].wet;
-                st.bypass = bank.stages[k].bypass;
-            }
+            assert(k < bank.stages.size() && p.mix->stageFx[k] == st.fx);
+            st.wet = bank.stages[k].wet;
+            st.bypass = bank.stages[k].bypass;
             ++k;
-            if (!bank.lanes.empty()) {
-                for (std::size_t j = 0; j < st.lanes.size(); ++j) {
-                    ParamLane& ln = st.lanes[j];
-                    const MixSlots::LaneValue& lane = bank.lanes[st.laneSlot + j];
-                    // The main thread let go (including a hold -> release ->
-                    // hold coalesced before this block): so does a latch.
-                    if ((ln.held && !lane.held) || lane.releaseGen != ln.holdReleaseGen)
-                        ln.latched = false;
-                    ln.held = lane.held;
-                    ln.holdReleaseGen = lane.releaseGen;
-                }
+            assert(st.laneSlot + st.lanes.size() <= bank.lanes.size());
+            for (std::size_t j = 0; j < st.lanes.size(); ++j) {
+                ParamLane& ln = st.lanes[j];
+                assert(p.mix->laneEnvelopes[st.laneSlot + j] == ln.envelope);
+                const MixSlots::LaneValue& lane = bank.lanes[st.laneSlot + j];
+                // Main thread released (including hold -> release -> hold
+                // coalesced before this sync or across a recompile): clear latch.
+                if ((ln.held && !lane.held) || lane.releaseGen != ln.holdReleaseGen)
+                    ln.latched = false;
+                ln.held = lane.held;
+                ln.holdReleaseGen = lane.releaseGen;
             }
         });
     }
@@ -981,15 +1033,8 @@ void applyMixBank(Plan& p, NodeClass cls, const MixSlots::Bank& bank) SUPPLE_RT 
 }
 
 void syncMix(Plan& p, NodeClass cls) SUPPLE_RT {
-    MixSlots& mix = *p.mix;
-    const std::size_t reader = MixSlots::readerIndex(cls);
-    const std::uint64_t candidate = mix.loadCandidate();
-    if (candidate == mix.seen(reader)) return;
-    const MixSlots::AcquiredBank acquired = mix.acquireCandidate(reader, candidate);
-    if (!acquired) return;
-    applyMixBank(p, cls, *acquired.bank);
-    mix.unpin(reader);
-    mix.markSeen(reader, acquired.token);
+    p.mix->readIfChanged(cls,
+                         [&](const MixSlots::Bank& bank) SUPPLE_RT { applyMixBank(p, cls, bank); });
 }
 
 }  // namespace supple::engine::detail

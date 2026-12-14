@@ -899,6 +899,13 @@ Status Engine::loadNow(const model::Session& session, const std::filesystem::pat
     if (start_.options_.anticipative)
         for (auto* instance : plan->instances)
             instance->setAudioWake(&shared_.rendered.rendererEvent_);
+    // Compiled from the session: no curve is stale; seed holds and lane
+    // release history from the previous plan before any handoff (ADR-0061).
+    const detail::Plan* previousPlan =
+        control().plans_.empty() ? nullptr : control().plans_.back().get();
+    detail::seedMix(*plan, previousPlan, *control().latest_, control().writeHolds_);
+    control().holdsPending_ = false;
+    control().staleCurves_.clear();
     if (plan->rateEnabled) {
         // The input can alias the session snapshot replaced above.
         plan->requestedScalar = plan->masterPlayrate.rate;
@@ -911,10 +918,6 @@ Status Engine::loadNow(const model::Session& session, const std::filesystem::pat
             shared_.handoff.planHandoffs_.push(plan.get());
         control().ratePreparedTail_ = plan.get();
     }
-    // Compiled from the session: no curve is stale; holds carry over (ADR-0061).
-    if (!control().writeHolds_.empty()) detail::publishMix(*plan, session, control().writeHolds_);
-    control().holdsPending_ = false;
-    control().staleCurves_.clear();
     shared_.handoff.latestPlan_.store(plan.get(), std::memory_order_release);
     // The callback's instances: the live nodes', or all of them without the
     // renderer (ADR-0086).

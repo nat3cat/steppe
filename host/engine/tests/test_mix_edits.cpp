@@ -1706,56 +1706,65 @@ TEST_CASE("mix banks: stale candidate and bank-index ABA leave controls untouche
         tracks.push_back(id);
     }
     const model::Session s0 = t.commit().value();
-    auto withDb = [&](const model::Session& base, double db, std::uint64_t version) {
-        model::EditTxn edit(base, version);
+    auto withDb = [&](double db, std::uint64_t version) {
+        model::EditTxn edit(s0, version);
         for (Id id : tracks) edit.modify<model::Track>(id, [db](auto& tr) { tr.volumeDb = db; });
         return edit.commit().value();
     };
-    const model::Session s1 = withDb(s0, -6.0, 2);
-    const model::Session s2 = withDb(s0, -12.0, 3);
+    const model::Session s1 = withDb(-6.0, 2);
+    const model::Session s2 = withDb(-12.0, 3);
 
     InstancePool pool({});
     d::Plan plan = requireValue(d::compile(s0, pool, 0.0, 64));
     REQUIRE(d::prepare(plan, s0));
     d::MixSlots& mix = *plan.mix;
 
-    // Reader loads candidate (v=0, bank=0) before a concurrent publication lands.
-    const std::uint64_t stale = mix.loadCandidate();
-    REQUIRE(d::mixTokenVersion(stale) == 0);
-    REQUIRE(d::mixTokenBank(stale) == 0);
+    // Initial bank 0 is already seen and applied; unchanged read is a no-op.
+    const std::uint64_t stale = mix.publishedToken();
+    REQUIRE(stale == 0u);
+    CHECK(mix.seen(NodeClass::All) == stale);
+    int calls = 0;
+    auto apply = [&](const d::MixSlots::Bank& bank) {
+        ++calls;
+        d::applyMixBank(plan, NodeClass::All, bank);
+    };
+    CHECK_FALSE(mix.readIfChanged(NodeClass::All, apply));
+    CHECK(calls == 0);
 
+    // Stale token (v=0 vs v=1) is rejected without invoking callback or keeping a pin.
     d::publishMix(plan, s1, {});
-    CHECK(d::mixTokenVersion(mix.publishedToken()) == 1);
-    CHECK(d::mixTokenBank(mix.publishedToken()) != 0);
-
-    // Validation against the full version+bank token fails and leaves the pin clear.
-    CHECK_FALSE(mix.acquireCandidate(0, stale));
-    CHECK(mix.readers[0].pin.load(std::memory_order_relaxed) == d::kNoMixBank);
+    CHECK(d::MixSlots::tokenVersion(mix.publishedToken()) == 1);
+    CHECK(mix.publishedBank() != 0);
+    CHECK_FALSE(mix.tryRead(NodeClass::All, stale, apply));
+    CHECK(calls == 0);
+    CHECK_FALSE(mix.pinned(NodeClass::All));
     for (const d::Node& n : plan.nodes) CHECK(n.volumeDb == 0.0);
 
-    // A second publication wraps back onto bank 0 (same bank index, newer version).
+    // Second publication wraps back to bank 0 (same bank index, newer version).
     d::publishMix(plan, s2, {});
-    REQUIRE(d::mixTokenBank(mix.publishedToken()) == d::mixTokenBank(stale));
-    REQUIRE(d::mixTokenVersion(mix.publishedToken()) == 2);
+    REQUIRE(mix.publishedBank() == d::MixSlots::tokenBank(stale));
+    REQUIRE(d::MixSlots::tokenVersion(mix.publishedToken()) == 2);
 
-    // Bank-index ABA still fails validation because the full 64-bit token differs.
-    CHECK_FALSE(mix.acquireCandidate(0, stale));
-    CHECK(mix.readers[0].pin.load(std::memory_order_relaxed) == d::kNoMixBank);
-    CHECK(mix.seen(0) == 0);
+    // Full 64-bit token validation rejects bank-index ABA and clears the pin.
+    CHECK_FALSE(mix.tryRead(NodeClass::All, stale, apply));
+    CHECK(calls == 0);
+    CHECK_FALSE(mix.pinned(NodeClass::All));
+    CHECK(mix.seen(NodeClass::All) == stale);
     for (const d::Node& n : plan.nodes) CHECK(n.volumeDb == 0.0);
 
-    // Next block's syncMix acquires the current snapshot cleanly and coherently.
+    // syncMix acquires coherently, leaves unpinned, and makes the next read a no-op.
     d::syncMix(plan, NodeClass::All);
-    CHECK(mix.seen(0) == mix.publishedToken());
-    CHECK(mix.readers[0].pin.load(std::memory_order_relaxed) == d::kNoMixBank);
+    CHECK(mix.seen(NodeClass::All) == mix.publishedToken());
+    CHECK_FALSE(mix.pinned(NodeClass::All));
     for (const d::Node& n : plan.nodes)
         if (!n.master) CHECK(n.volumeDb == -12.0);
+    CHECK_FALSE(mix.readIfChanged(NodeClass::All, apply));
+    CHECK(calls == 0);
 }
 
 TEST_CASE("mix banks: writer rotates around two pinned readers without overwriting either bank") {
     namespace d = supple::engine::detail;
     const Wet w = wetSession();
-    // Add a rack so non-track node defaults are also exercised across bank rotations.
     model::Session s0 = w.m.session;
     Id rackId;
     {
@@ -1771,12 +1780,6 @@ TEST_CASE("mix banks: writer rotates around two pinned readers without overwriti
         t.modify<model::FxInstance>(w.gainVocal, [wet](auto& fx) { fx.wet = wet; });
         return t.commit().value();
     };
-    const model::Session s1 = withLevels(-3.0, 80.0, 10);
-    const model::Session s2 = withLevels(-6.0, 60.0, 11);
-    const model::Session s3 = withLevels(-9.0, 50.0, 12);
-    const model::Session s4 = withLevels(-12.0, 40.0, 13);
-    const model::Session s5 = withLevels(-15.0, 30.0, 14);
-    const model::Session s6 = withLevels(-18.0, 20.0, 15);
 
     auto pool = makePool();
     MediaCache media;
@@ -1794,55 +1797,44 @@ TEST_CASE("mix banks: writer rotates around two pinned readers without overwriti
     const std::size_t idxA = nodeIndex(w.m.a);
     const std::size_t idxVocal = nodeIndex(w.vocal);
     const std::size_t idxRack = nodeIndex(rackId);
-    const std::size_t stageA = plan.nodes[idxA].stageSlot + 1;  // sine then gainA
+    const std::size_t stageA = plan.nodes[idxA].stageSlot + 1;
     REQUIRE(mix.stageFx[stageA] == w.gainA);
 
-    // Reader 0 (Rendered) pins s1.
-    d::publishMix(plan, s1, {});
-    const std::uint64_t tok0 = mix.loadCandidate();
-    const d::MixSlots::AcquiredBank pin0 = mix.acquireCandidate(0, tok0);
-    REQUIRE(pin0);
-    const std::size_t bank0 = d::mixTokenBank(tok0);
-
-    // Reader 1 (Live) pins s2; writer must have avoided bank0.
-    d::publishMix(plan, s2, {});
-    const std::uint64_t tok1 = mix.loadCandidate();
-    const d::MixSlots::AcquiredBank pin1 = mix.acquireCandidate(1, tok1);
-    REQUIRE(pin1);
-    const std::size_t bank1 = d::mixTokenBank(tok1);
-    CHECK(bank1 != bank0);
-
-    // Four more publications while BOTH readers stay pinned must rotate across
-    // the remaining two banks without waiting or mutating either pinned bank.
-    for (const auto& [sess, expectedDb] : {std::pair{&s3, -9.0}, std::pair{&s4, -12.0},
-                                           std::pair{&s5, -15.0}, std::pair{&s6, -18.0}}) {
-        d::publishMix(plan, *sess, {});
-        const std::size_t pubBank = d::mixTokenBank(mix.publishedToken());
-        CHECK(pubBank != bank0);
-        CHECK(pubBank != bank1);
-        CHECK(pin0.bank->strips[idxA].volumeDb == -3.0);
-        CHECK(pin0.bank->strips[idxVocal].volumeDb == -3.0);
-        CHECK(pin0.bank->stages[stageA].wet == doctest::Approx(0.8));
-        CHECK(pin1.bank->strips[idxA].volumeDb == -6.0);
-        CHECK(pin1.bank->strips[idxVocal].volumeDb == -6.0);
-        CHECK(pin1.bank->stages[stageA].wet == doctest::Approx(0.6));
-        CHECK(mix.current().strips[idxA].volumeDb == expectedDb);
-        // Rack node defaults seeded from current survive every rotation.
-        CHECK_FALSE(mix.current().strips[idxRack].mute);
-        CHECK_FALSE(mix.current().strips[idxRack].soloSilenced);
-    }
-
-    // Apply each pinned snapshot to its executor class, then unpin.
-    d::applyMixBank(plan, NodeClass::Rendered, *pin0.bank);
-    mix.unpin(0);
-    mix.markSeen(0, pin0.token);
-    d::applyMixBank(plan, NodeClass::Live, *pin1.bank);
-    mix.unpin(1);
-    mix.markSeen(1, pin1.token);
+    d::publishMix(plan, withLevels(-3.0, 80.0, 10), {});
+    REQUIRE(mix.readIfChanged(NodeClass::Rendered, [&](const d::MixSlots::Bank& b0) {
+        const std::size_t bank0 = mix.publishedBank();
+        CHECK(mix.pinned(NodeClass::Rendered));
+        d::publishMix(plan, withLevels(-6.0, 60.0, 11), {});
+        REQUIRE(mix.readIfChanged(NodeClass::Live, [&](const d::MixSlots::Bank& b1) {
+            const std::size_t bank1 = mix.publishedBank();
+            CHECK(bank1 != bank0);
+            CHECK(mix.pinned(NodeClass::Live));
+            // Four publications rotate across the other two banks while both readers stay pinned.
+            for (int step = 0; step < 4; ++step) {
+                const double db = -9.0 - 3.0 * step;
+                const double wet = 50.0 - 10.0 * step;
+                d::publishMix(plan, withLevels(db, wet, static_cast<std::uint64_t>(12 + step)), {});
+                CHECK(mix.publishedBank() != bank0);
+                CHECK(mix.publishedBank() != bank1);
+                CHECK(b0.strips[idxA].volumeDb == -3.0);
+                CHECK(b0.stages[stageA].wet == doctest::Approx(0.8));
+                CHECK(b1.strips[idxVocal].volumeDb == -6.0);
+                CHECK(b1.stages[stageA].wet == doctest::Approx(0.6));
+                const d::MixSlots::Bank& cur = std::as_const(mix).current();
+                CHECK(cur.strips[idxA].volumeDb == db);
+                CHECK_FALSE(cur.strips[idxRack].mute);
+                CHECK_FALSE(cur.strips[idxRack].soloSilenced);
+            }
+            d::applyMixBank(plan, NodeClass::Live, b1);
+        }));
+        d::applyMixBank(plan, NodeClass::Rendered, b0);
+    }));
+    CHECK_FALSE(mix.pinned(NodeClass::Rendered));
+    CHECK_FALSE(mix.pinned(NodeClass::Live));
     CHECK(plan.nodes[idxA].volumeDb == -3.0);
     CHECK(plan.nodes[idxVocal].volumeDb == -6.0);
 
-    // Next block's syncMix catches both executors up to s6.
+    // Next syncMix catches both executors up to the latest publication (-18 dB, 20% wet).
     d::syncMix(plan, NodeClass::Rendered);
     d::syncMix(plan, NodeClass::Live);
     CHECK(plan.nodes[idxA].volumeDb == -18.0);
@@ -1850,10 +1842,11 @@ TEST_CASE("mix banks: writer rotates around two pinned readers without overwriti
     CHECK(plan.nodes[idxA].chain[1].wet == doctest::Approx(0.2));
 }
 
-TEST_CASE("mix banks: coalesced lane hold-release-hold clears a latched parameter lane") {
+TEST_CASE("mix banks: lane hold and latch carry across same-plan and recompiled releases") {
     namespace d = supple::engine::detail;
     const Wet w = wetSession();
     const model::EnvTarget target{w.gainA, "gain"};
+    const std::array<model::EnvTarget, 1> holds{target};
     model::Session s = w.m.session;
     {
         model::EditTxn t(s, s.version + 1);
@@ -1866,40 +1859,148 @@ TEST_CASE("mix banks: coalesced lane hold-release-hold clears a latched paramete
     }
     auto pool = makePool();
     MediaCache media;
-    d::Plan plan = requireValue(d::compile(s, pool, 0.0, 128, 48000));
-    plan.media = &media;
-    plan.gestureHolds = true;
-    REQUIRE(d::prepare(plan, s));
+    auto buildPlan = [&](const model::Session& sess) {
+        d::Plan p = requireValue(d::compile(sess, pool, 0.0, 128, 48000));
+        p.media = &media;
+        p.gestureHolds = true;
+        REQUIRE(d::prepare(p, sess));
+        return p;
+    };
+    auto laneOf = [&](d::Plan& p) -> d::ParamLane& {
+        for (d::Node& n : p.nodes)
+            for (d::Stage& st : n.chain)
+                if (st.fx == w.gainA && !st.lanes.empty()) return st.lanes.front();
+        FAIL("missing lane");
+        return p.nodes[0].chain[0].lanes[0];
+    };
+    auto checkLane = [](const d::ParamLane& ln, bool latched, bool held, std::uint32_t gen) {
+        CHECK(ln.latched == latched);
+        CHECK(ln.held == held);
+        CHECK(ln.holdReleaseGen == gen);
+    };
 
-    d::ParamLane* lane = nullptr;
-    for (d::Node& n : plan.nodes)
-        for (d::Stage& st : n.chain)
-            if (st.fx == w.gainA && !st.lanes.empty()) lane = &st.lanes.front();
-    REQUIRE(lane);
-    REQUIRE(lane->writes);
-    REQUIRE(lane->latches);
+    // Same-plan: steady hold keeps latch; coalesced release + re-hold clears it.
+    d::Plan p = buildPlan(s);
+    d::ParamLane& laneP = laneOf(p);
+    REQUIRE(laneP.writes);
+    REQUIRE(laneP.latches);
 
-    // Pass 1 holds the lane and the plug-in latches.
-    const std::array<model::EnvTarget, 1> holds{target};
-    d::publishMix(plan, s, holds);
-    d::syncMix(plan, NodeClass::All);
-    CHECK(lane->held);
-    lane->latched = true;
+    d::publishMix(p, s, holds);
+    d::syncMix(p, NodeClass::All);
+    CHECK(laneP.held);
+    laneP.latched = true;
 
-    // A steady held publication without an intervening release preserves the latch.
-    d::publishMix(plan, s, holds);
-    d::syncMix(plan, NodeClass::All);
-    CHECK(lane->held);
-    CHECK(lane->latched);
+    d::publishMix(p, s, holds);
+    d::syncMix(p, NodeClass::All);
+    checkLane(laneP, true, true, 0u);
 
-    // Release then re-hold BEFORE the executor syncs: the coalesced release must
-    // still clear the earlier pass's latch while leaving the new hold active.
-    d::publishMix(plan, s, {});
-    d::publishMix(plan, s, holds);
-    d::syncMix(plan, NodeClass::All);
-    CHECK_FALSE(lane->latched);
-    CHECK(lane->held);
-    CHECK(lane->holdReleaseGen == 1u);
+    d::publishMix(p, s, {});
+    d::publishMix(p, s, holds);
+    d::syncMix(p, NodeClass::All);
+    checkLane(laneP, false, true, 1u);
+
+    // Recompile release + re-hold on Q before adoption clears P's latch; even a
+    // raced first read leaves Q with coherent seeded bank-0 state.
+    laneP.latched = true;
+    d::Plan q = buildPlan(s);
+    d::seedMix(q, &p, s, {});
+    const std::uint64_t qBank0 = q.mix->publishedToken();
+    d::publishMix(q, s, holds);
+    d::carryMix(p, q, NodeClass::All);
+    d::ParamLane& laneQ = laneOf(q);
+    CHECK_FALSE(q.mix->tryRead(NodeClass::All, qBank0,
+                               [&](const d::MixSlots::Bank&) { FAIL("stale read ran"); }));
+    checkLane(laneQ, false, false, 2u);
+    d::syncMix(q, NodeClass::All);
+    checkLane(laneQ, false, true, 2u);
+
+    // Unsynced release on Q + recompile R + re-hold before adoption still clears latch.
+    laneQ.latched = true;
+    d::publishMix(q, s, {});
+    d::Plan r = buildPlan(s);
+    d::seedMix(r, &q, s, {});
+    d::publishMix(r, s, holds);
+    d::carryMix(q, r, NodeClass::All);
+    d::syncMix(r, NodeClass::All);
+    d::ParamLane& laneR = laneOf(r);
+    checkLane(laneR, false, true, 3u);
+
+    // Continuing latch survives recompile even when laneEnvelopes layout changes.
+    model::Session sExtra = s;
+    {
+        model::EditTxn t(sExtra, sExtra.version + 1);
+        model::Envelope env;
+        env.target = {w.gainB, "gain"};
+        env.mode = model::EnvMode::Latch;
+        env.points = {{0.0, -6.0}};
+        t.create(env);
+        sExtra = t.commit().value();
+    }
+    laneR.latched = true;
+    d::Plan sPlan = buildPlan(sExtra);
+    REQUIRE(sPlan.mix->laneEnvelopes != r.mix->laneEnvelopes);
+    d::seedMix(sPlan, &r, sExtra, holds);
+    d::carryMix(r, sPlan, NodeClass::All);
+    d::syncMix(sPlan, NodeClass::All);
+    d::ParamLane& laneS = laneOf(sPlan);
+    checkLane(laneS, true, true, 3u);
+
+    // Unheld continuing latch after a synced release also survives recompile.
+    d::publishMix(sPlan, sExtra, {});
+    d::syncMix(sPlan, NodeClass::All);
+    checkLane(laneS, false, false, 4u);
+    laneS.latched = true;
+    d::Plan tPlan = buildPlan(sExtra);
+    d::seedMix(tPlan, &sPlan, sExtra, {});
+    d::carryMix(sPlan, tPlan, NodeClass::All);
+    d::syncMix(tPlan, NodeClass::All);
+    checkLane(laneOf(tPlan), true, false, 4u);
+
+    // Cross-executor continuation (Rendered -> Live): track `a` moves into Live.
+    model::Session sLive = s;
+    {
+        model::EditTxn t(sLive, sLive.version + 1);
+        model::Route in;
+        in.from.hwChannels = std::vector<int>{1, 2};
+        in.to.track = w.m.a;
+        const Id input = t.create(in);
+        t.modify<model::Track>(w.m.a, [input](auto& tr) {
+            tr.record.input = input;
+            tr.record.monitor = model::Monitor::On;
+            tr.record.armed = true;
+        });
+        sLive = t.commit().value();
+    }
+    d::Plan rendered = buildPlan(s);
+    REQUIRE_FALSE(d::findNode(rendered, w.m.a)->live);
+    d::seedMix(rendered, nullptr, s, holds);
+    d::ParamLane& laneRendered = laneOf(rendered);
+    REQUIRE(laneRendered.held);
+    laneRendered.latched = true;
+
+    // Rendered -> Live with release + re-hold before callback adopts: latch clears.
+    d::Plan liveReleased = buildPlan(sLive);
+    REQUIRE(d::findNode(liveReleased, w.m.a)->live);
+    d::seedMix(liveReleased, &rendered, sLive, {});
+    d::publishMix(liveReleased, sLive, holds);
+    d::carryMix(rendered, liveReleased, NodeClass::Rendered);
+    d::carryMix(rendered, liveReleased, NodeClass::Live, NodeClass::Rendered);
+    d::syncMix(liveReleased, NodeClass::Rendered);
+    CHECK(liveReleased.mix->seen(NodeClass::Live) == 0u);
+    d::carryMix(rendered, liveReleased, NodeClass::Live);
+    checkLane(laneOf(liveReleased), false, false, 1u);  // coherent before Live syncs
+    d::syncMix(liveReleased, NodeClass::Live);
+    checkLane(laneOf(liveReleased), false, true, 1u);
+
+    // Rendered -> Live with continuing hold: latch survives across the handoff.
+    d::Plan liveHeld = buildPlan(sLive);
+    d::seedMix(liveHeld, &rendered, sLive, holds);
+    d::carryMix(rendered, liveHeld, NodeClass::Rendered);
+    d::carryMix(rendered, liveHeld, NodeClass::Live, NodeClass::Rendered);
+    d::syncMix(liveHeld, NodeClass::Rendered);
+    d::carryMix(rendered, liveHeld, NodeClass::Live);
+    d::syncMix(liveHeld, NodeClass::Live);
+    checkLane(laneOf(liveHeld), true, true, 0u);
 }
 
 TEST_CASE("mix banks: concurrent publication stays coherent across live and rendered readers") {
@@ -1966,7 +2067,6 @@ TEST_CASE("mix banks: concurrent publication stays coherent across live and rend
     liveReader.join();
 
     CHECK(inconsistent.load(std::memory_order_relaxed) == 0);
-    // Final iteration (i = 999, odd) published `b` (-9 dB).
     for (const d::Node& n : plan.nodes)
         if (!n.master) CHECK(n.volumeDb == -9.0);
 }
