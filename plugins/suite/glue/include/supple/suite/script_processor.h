@@ -253,8 +253,8 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
     }
 
     void update(const ParamValues& v) {
-        if (fading_ && !fadingStopped_) runFading([&] { run(*fading_, v, false); });
-        run(*current_, v, false);
+        if (fading_ && !fadingStopped_) runFading([&] { run(*fading_, v); });
+        run(*current_, v);
         checkBudget();
         applyVoiceMode();
         applyVoiceLimit();
@@ -520,16 +520,19 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
   private:
     // Every value into a generation's Param members.
     void load(Generation& g, const ParamValues& v, bool all) {
+        const bool initial = all || v.initial();
         for (size_t i = 0; i < g.paramCount(); ++i) {
             S::Param* p = g.param(i);
-            if (!p || table_->at(i).isOutput()) continue;
-            const uint32_t id = table_->at(i).id;
-            D::ParamBinding::setValue(*p, v[id], all || v.initial() || v.changed(id));
+            if (!p) continue;
+            const auto& def = table_->at(i);
+            if (def.isOutput()) continue;
+            // Generation members already use ParamValues table order.
+            D::ParamBinding::setValue(*p, v.atIndex(i), initial || v.changed(def.id));
         }
     }
 
-    void run(Generation& g, const ParamValues& v, bool all) {
-        load(g, v, all);
+    void run(Generation& g, const ParamValues& v) {
+        load(g, v, false);
         running_ = &g;
         D::CurrentScope scope(&instance_);
         instance_.budget = kBudgetPerHook;
@@ -558,9 +561,11 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
             io.transport.timeSigNumerator = block.transport->timeSigNumerator;
             io.transport.timeSigDenominator = block.transport->timeSigDenominator;
         }
-        for (uint16_t i : table_->smoothed())
-            if (S::Param* p = g.param(i))
-                D::ParamBinding::setGlide(*p, block.smoothed(table_->at(i).id), block.frames);
+        // The engine lays out glides in the table's smoothed order.
+        const auto& smoothed = table_->smoothed();
+        for (size_t k = 0; k < smoothed.size(); ++k)
+            if (S::Param* p = g.param(smoothed[k]))
+                D::ParamBinding::setGlide(*p, block.glides[k], block.frames);
         {
             running_ = &g;
             D::CurrentScope scope(&instance_);
@@ -568,7 +573,7 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
             if (auto hook = g.program().process()) hook(&instance_, g.self(), &io);
             running_ = current_.get();
         }
-        for (uint16_t i : table_->smoothed())
+        for (uint16_t i : smoothed)
             if (S::Param* p = g.param(i)) D::ParamBinding::setGlide(*p, nullptr, 0);
     }
 
