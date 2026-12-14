@@ -789,6 +789,52 @@ TEST_CASE("an ack drained late does not move a removed clip's return (round 172 
     CHECK(view->capture.launches[1].songFrame == returns[0].songFrame);
 }
 
+TEST_CASE("acks drained in and out of order sort the log by epoch and frame, ties as drained") {
+    // The log is kept sorted as acks come in: one in order is appended in
+    // place; ones out of order (the callback's behind the renderer's) are
+    // placed among the entries already sorted, a tie keeping drain order.
+    Project p;
+    twoTracks(p);
+    AppLive live(p, kInCallback, kBlock, 48000 * 4);
+    REQUIRE(p.app->transport("play"));
+    live.until(20 * kBlock);
+    p.run("launch.clip", R"({"clip": "cl_1"})");
+    live.until(782 * kBlock);
+    p.run("launch.capture", R"({"on": true})");
+    const std::vector<LaunchLogEntry> first = p.app->engine()->launchLog();
+    REQUIRE(first.size() == 1);
+    const std::int64_t at = first[0].runningFrame;
+    // tr_2 back to the arrangement at `at + offset`, tagged by its song frame.
+    const auto drain = [&](std::initializer_list<std::pair<std::int64_t, std::int64_t>> acks) {
+        for (const auto& [offset, tag] : acks) {
+            LaunchLogEntry e = first[0];
+            e.track = model::Id{model::Kind::Track, 2};
+            e.action = LaunchLogEntry::Action::Arrangement;
+            e.clip = {};
+            e.runningFrame = at + offset;
+            e.songFrame = tag;
+            EngineTestAccess::drainedLate(*p.app->engine(), e);
+        }
+        REQUIRE(p.app->launchCapture());  // drains them
+    };
+    const auto tags = [&] {
+        std::vector<std::int64_t> out;
+        for (const LaunchLogEntry& e : p.app->engine()->launchLog())
+            out.push_back(e.track == first[0].track ? 0 : e.songFrame);
+        return out;
+    };
+    drain({{10, 1}});  // in order: appended
+    CHECK(tags() == std::vector<std::int64_t>{0, 1});
+    drain({{20, 2}, {30, 3}});  // in order again
+    CHECK(tags() == std::vector<std::int64_t>{0, 1, 2, 3});
+    // Behind: before the first entry, tied with entries, and between.
+    drain({{-5, 4}, {10, 5}, {-5, 6}, {3, 7}, {30, 8}, {25, 9}});
+    CHECK(tags() == std::vector<std::int64_t>{4, 6, 0, 7, 1, 5, 2, 9, 3, 8});
+    drain({{40, 10}, {-5, 11}});  // one in order, then one behind
+    CHECK(tags() == std::vector<std::int64_t>{4, 6, 11, 0, 7, 1, 5, 2, 9, 3, 8, 10});
+    p.run("launch.capture", R"({"on": false})");
+}
+
 TEST_CASE("a removed clip's return is logged where its executor adopted the plan") {
     // In-callback: cl_1 removed at 120064, between two cycles. The executor
     // adopts the plan at the next cycle's start and acks the return there,

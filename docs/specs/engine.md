@@ -912,8 +912,11 @@ the same.*
   placed when the plan is published, before the song passes it, and
   taken only by an ack in the same epoch at that frame; otherwise, and
   where no clock serves, where an immediate `launch.arrangement` would
-  land. The log sorts by epoch and frame with a return first at a frame
-  it shares, since a launch there was applied after the adoption. A plan
+  land. Each time the main thread drains the two queues, it orders the
+  log by epoch and frame. Returns come first at a shared frame because
+  launches there followed adoption. Other ties keep their drain order.
+  An in-order append leaves the prefix alone. A late acknowledgement
+  requires sorting only from the first entry it overtakes. A plan
   the executors skip (at unity they take only the latest; a removal
   undone before any executor block) returns nothing and logs nothing,
   and a removal the executors took stays a return when it is undone. A

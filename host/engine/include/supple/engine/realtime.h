@@ -1641,8 +1641,8 @@ class Engine {
     };
     // Whether entry `i` was heard: nullopt while its verdict is not in.
     std::optional<bool> entryHeard(std::size_t i) const;
-    // The executors' acks into the log (unsorted); whether any came.
-    bool readLaunchAcks();
+    // Drain the executors' acknowledgements into the ordered log.
+    void readLaunchAcks();
     void serviceLaunchesRest();
     bool slotReusable(const LaunchSlot& s, std::uint64_t st, std::uint64_t current,
                       const detail::Plan* plan) const;
@@ -1672,7 +1672,7 @@ class Engine {
     void noteReturnGuess(std::uint64_t epoch, std::int64_t song);
     void logReturn(const LaunchAck& ack);
     bool pluginFailedNow() const;  // a failed or refused instance of the version's fx
-    void sortLaunchLog();
+    void sortLaunchLog(std::size_t sorted);
     // Each track whose newest entry the latest plan cannot play any more
     // (its clip, or all its players, gone), in track order.
     std::vector<model::Id> tracksLosingLaunch(const detail::Plan* plan) const;
