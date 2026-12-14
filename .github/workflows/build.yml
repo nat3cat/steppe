@@ -272,7 +272,7 @@ jobs:
             # and the isolated plugin projects keep their own Debug flags.
             cmake --preset dev -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
               -DCMAKE_JOB_POOLS=link=2 -DCMAKE_JOB_POOL_LINK=link \
-              -DCMAKE_CXX_FLAGS_DEBUG=-gline-tables-only
+              -DCMAKE_CXX_FLAGS_DEBUG=-gline-tables-only -DSUPPLE_CCACHE_PCH=ON
           elif [[ '${{ matrix.platform }}' == macos ]]; then
             echo "CCACHE_DIR=$GITHUB_WORKSPACE/.compiler-cache" >> "$GITHUB_ENV"
             echo "CCACHE_NOHASHDIR=true" >> "$GITHUB_ENV"
@@ -282,7 +282,8 @@ jobs:
             echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
             # 1G was full with a 66% hit rate (run 47495298133).
             echo "CCACHE_MAXSIZE=2.5G" >> "$GITHUB_ENV"
-            cmake --preset macos -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            cmake --preset macos -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+              -DSUPPLE_CCACHE_PCH=ON
           elif [[ '${{ matrix.platform }}' == windows ]] && ccache --version > /dev/null 2>&1; then
             echo "CCACHE_DIR=$(cygpath -m "$GITHUB_WORKSPACE/.compiler-cache")" >> "$GITHUB_ENV"
             echo "CCACHE_NOHASHDIR=true" >> "$GITHUB_ENV"

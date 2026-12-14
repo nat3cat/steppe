@@ -91,6 +91,12 @@ gh cache delete --all --ref refs/heads/<merged-branch> --succeed-on-no-caches
 
 Once seeded, remove superseded older `main` caches (`gh cache list --ref refs/heads/main`).
 
+Linux and macOS CI combine Clang's private precompiled headers with ccache
+on the largest targets to reduce compile time on cache misses. To reproduce
+locally, pass `-DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DSUPPLE_CCACHE_PCH=ON`
+at configure time. Only these targets use ccache's
+`sloppiness=pch_defines,time_macros` and reject date and time macros.
+
 ### Runner toolchains
 
 - **Linux (`ubuntu-24.04`, Clang 22):** `dev` preset with `-gline-tables-only`,

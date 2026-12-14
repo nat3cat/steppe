@@ -6,6 +6,7 @@
 set(SUPPLE_SANITIZE "" CACHE STRING
     "Sanitizer set for first-party targets: '', address, undefined, thread, realtime (comma-separated)")
 option(SUPPLE_WERROR "Treat warnings as errors on first-party targets" OFF)
+option(SUPPLE_CCACHE_PCH "Use private precompiled headers with Clang and ccache" OFF)
 
 # The engine is linked into several tools and tests. Let an explicitly
 # selected linker win, and use LLD for native Linux builds when available.
@@ -17,11 +18,20 @@ if(SUPPLE_PLATFORM_LINUX AND NOT CMAKE_CROSSCOMPILING AND NOT DEFINED CMAKE_LINK
   endif()
 endif()
 
-# Most compiler caches skip parsing on hits. ccache cannot cache our
-# clang-cl /clang: options, so use precompiled headers on those targets.
+# Most caches already skip parsing on hits. In CI also speed up cold builds.
 function(supple_precompile target)
   if(MSVC AND CMAKE_CXX_COMPILER_LAUNCHER STREQUAL "ccache")
+    # ccache rejects our clang-cl /clang: options.
     set_property(TARGET ${target} PROPERTY CXX_COMPILER_LAUNCHER "")
+  elseif(SUPPLE_CCACHE_PCH AND CMAKE_CXX_COMPILER_LAUNCHER STREQUAL "ccache"
+         AND CMAKE_CXX_COMPILER_ID MATCHES "Clang$")
+    # Scope ccache's PCH settings to these targets. Omit timestamps from
+    # the PCH and reject time macros that ccache can no longer check.
+    set_property(TARGET ${target} PROPERTY CXX_COMPILER_LAUNCHER
+      "ccache;sloppiness=pch_defines,time_macros")
+    target_compile_options(${target} PRIVATE
+      "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-Xclang -fno-pch-timestamp>"
+      "$<$<COMPILE_LANGUAGE:CXX>:-Werror=date-time>")
   elseif(CMAKE_CXX_COMPILER_LAUNCHER)
     return()
   endif()
