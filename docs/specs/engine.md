@@ -7,7 +7,9 @@ shared tape table), ADR-0111 (four-bank mix publication, bounded MIDI ordering
 and accounting, streaming recording segments), ADR-0112 (per-stage process fault
 containment, compensated dry recovery and non-finite separation), ADR-0114
 (callback deadline telemetry and scrub, live device periods and latencies,
-adaptive live helpers), ARCHITECTURE
+adaptive live helpers), ADR-0116 (device transport smoothing, gap re-priming
+and interim monitoring), ADR-0117 (playrate scalar edit agreement,
+converter-dependent lookahead and unity glide continuity), ARCHITECTURE
 §3 (threads, channels, RT rules, main-thread budget), §6 (bridging, latency
 changes).
 **Code:** `host/engine` (`supple::engine`), with plugin hosting and the
@@ -2174,7 +2176,13 @@ editor/automation eligibility preferences remain planned (ADR-0014).
   buffers at device block size. Parameter edits can take effect at that horizon.
   A seek or structural edit establishes a new epoch and pre-rolls to
   `min(max(renderBlock, cycleFrames, period), horizon)` frames (or a full ring).
-  Starvation after priming counts as an anticipation miss.
+  Starvation after priming counts as an anticipation miss. In non-split
+  `pullAhead`, a miss while primed and playing arms `CallbackState::rtReprime_`
+  to `prerollFrames(frames)` (ADR-0116): subsequent callbacks hold silent and
+  count each held cycle as a miss until `primeReady` succeeds or that bounded
+  frame budget expires (preventing deadlock when the renderer waits for queued
+  audio to be consumed); new epochs, `Engine::start()` and split `liveRender`
+  clear `rtReprime_`.
   **Renderer waits (ADR-0028):** while stopped, its share processes at the
   next render-block deadline. A process/flush request or queued parameter edit
   can bring that deadline forward, to at least 1 ms after the previous stopped
@@ -2423,6 +2431,35 @@ sample count. The metronome plays on outputs 1/2. Offline renders of any
 master use that master's own shift and latency, so the device output of each
 master equals its offline render at `outputLatency`.
 
+**Device transport smoothing (ADR-0116).** Controlled by
+`EngineOptions::smoothTransport` (default `true`, reset in `Engine::start()`),
+a callback-owned `DeviceSmoother` (`device_smoothing.h`) de-clicks playback
+cuts on up to 64 opened outputs using a 256-segment raised-cosine table built
+off RT and linearly interpolated over `kSeconds = 0.003` s (clamped to
+`[1, 65536]` frames) in 64-frame gain blocks. On a new transport epoch
+(`smoothCut()`) or when valid program frames end (stop, pause, pre-roll,
+anticipation gap, count-in hold), it holds each channel's last delivered finite
+program sample and decays it to silence over 3 ms under whatever plays next;
+the next valid program audio rises from silence over 3 ms across arbitrary
+callback boundaries. On outright silence from a process error or oversize block
+(`smoothDrop()`), decay is cancelled, held samples clear, and only the rise
+arms on subsequent program audio. Nothing is shaped before the first cut after
+`Engine::start()`, nor across loop wraps, plan swaps or continuous playback.
+`compileLiveRegion` sets `Plan::monitoredOutputs` (bits `0..63`) for output
+taps whose master is reached through audio edges or modulation by monitored
+hardware audio/MIDI/notes inputs or armed audio/MIDI-overdub/replace inputs
+(excluding external-sync promotion, master live promotion and `keepLive`).
+Those channels are never shaped; while a fade runs or starts at a cut, the
+smoother unions previous and current masks so removing a monitor at a cut
+cannot replay its held sample. Smoothing runs in every executor (`cycleBody`,
+non-split `anticipativeCycle` and `liveRender`, where `valid` counts
+frontier-delivered frames only, not record-ring gaps) immediately after writing
+device outputs or silence and before metronome clicks, count-in clicks, file
+audition, LTC, non-finite scrub and hardware MIDI lead delay. Tests comparing
+raw program output across seeks/cuts disable fades (`smoothTransport = false`,
+`withoutDeviceFades`), while `test_device_transitions.cpp` and `test_realtime.cpp`
+verify the fades, masks, re-priming and interim monitoring directly.
+
 **File audition** (ADR-0094). `Engine::audition(voice)` (main thread) plays
 an `AuditionVoice` (decoded audio at the device's rate; `right` empty: mono)
 from its first sample at the next cycle: the callback adds it to outputs 1/2
@@ -2590,9 +2627,9 @@ threads do:
   `exec(Renderer)` to the renderer; no member's owner depends on the mode.
 - `CallbackState` (`callback_`): the device thread's beyond its executors:
   the epoch it plays (`rtEpoch_`) and its loop, which its two executors
-  share, `rtOffset_`, `rtPrimed_`, `classBase_`, sync runtime and device
-  frame, audition playback, click and count-in, `outputWakeSeen_`,
-  `deviceMidi_`.
+  share, `rtOffset_`, `rtPrimed_`, `rtReprime_`, `smoother_`, `classBase_`,
+  sync runtime and device frame, audition playback, click and count-in,
+  `outputWakeSeen_`, `deviceMidi_`.
 - `RendererState` (`render_`): the renderer's beyond its executor:
   `launchLeavePending_`, `launchLeaveUndos_`, `launchPassedEpoch_`.
 - `Shared` (`shared_`): one struct per protocol, its writers and readers in
@@ -2633,7 +2670,13 @@ routine:
   `NodeClass`, `markLeft` with its `ExecutorMask`. (c) Relocate to the
   seek's sample or the heard position: `locateClass(…, restartConsole =
   true)` and `resetOwned`; the live region defers this to `liveRender`,
-  once the renderer has placed the epoch. (d) Publish the epoch it entered:
+  once the renderer has placed the epoch (`epochDone_ >= rtEpoch_`). While a
+  non-continuous seek or pause awaits placement (`!entered_`), `adoptSettle`
+  locates non-continuous live nodes at the old position and `liveRender`
+  processes monitored inputs as on a stopped transport (holding position, with
+  playback, capture and clicks idle). An exact continuous handoff (`entered_`)
+  still outputs silence until placed to
+  preserve renderer state (ADR-0116). (d) Publish the epoch it entered:
   `epochDone_`/`epochStart_` (renderer), `rtEpoch_`/`rtPosEpoch_`
   (in-callback), `rtEpoch_`/`rtEpochSeen_` (live). `LeaveArgs` names what
   differs (`mask`, `side`, `judges`, `defersRelocation`).
@@ -4141,8 +4184,9 @@ harness. See the tooling README for schemas, limits and invocation details.
   blocks into an SPSC ring of epoch-tagged chunks kept at the live render-ahead
   horizon (default 200 ms, §2.1), and the
   callback only copies chunk frames. Seek and pause bump the epoch on the
-  main thread; the callback drops older chunks at its next cycle (pause is
-  silent at once, a seek never plays stale audio); the renderer relocates —
+  main thread; the callback drops older chunks at its next cycle (pause drops
+  queued audio at once—decaying only the last delivered sample on unmonitored
+  channels over 3 ms, ADR-0116—and a seek never plays stale audio); the renderer relocates —
   after a pause to the position the callback reports once it has seen the
   new epoch. Every epoch starts afresh, as an offline render from its
   position does: the renderer relocates its nodes and the callback its
@@ -4163,8 +4207,9 @@ harness. See the tooling README for schemas, limits and invocation details.
   frontier ring fills (as on a short loop). Until then the callback plays
   silence and time holds still. The pre-roll ends with the first frame played:
   the rest of that cycle, past a loop wrap too, plays on, and a cycle that plays
-  audio and then runs short counts a miss. *(Amended 2026-11-21, ADR-0012 note,
-  and 2026-12-14, ADR-0114.)* `stop()`
+  audio and then runs short counts a miss and, in non-split `pullAhead`, arms
+  bounded post-miss re-priming (`rtReprime_`, §2.1, §2.3). *(Amended
+  2026-11-21, ADR-0012 note; 2026-12-14, ADR-0114, ADR-0116.)* `stop()`
   joins the renderer first; it stops every plugin as it ends. With
   `anticipative = false` the old in-callback renderer runs (the reference,
   and the base for live nodes).
@@ -5345,8 +5390,10 @@ directly. Both channels share phase and cutoff, and file padding or looping
 belongs to the source reader. In `playRateClip` (`rate_sources.cpp`),
 non-looping tape-only passes skip reading and filtering entirely when a linear
 pass falls outside a clip's span, and skip individual frames outside the clip
-when pitch-preserving stretch is inactive (stretch still runs every quantum to
-keep phase aligned).
+when pitch-preserving stretch is inactive (silent arrangement clips held by a
+launched clip still run stretch quanta per clip—using `rateState->preserve` and
+outgoing `previous->preserve` through `rateSwitchDevice + smoothFrames`—to keep
+phase aligned).
 
 Pitch-preserving conversion configures Signalsmith Stretch for all source channels before
 publication and processes only 64-frame output quanta. The channel count is unrestricted and phase is linked across all channels.
@@ -5445,24 +5492,60 @@ changing it reloads. Whatever the engine names as latest, the instance pool
 is pruned against the session the newest published plan was compiled from,
 so no instance a running plan uses is destroyed.
 Two cases prepare a plan instead: leaving the unity bypass (no rate plan yet),
-and leaving 1.0 on a preserve-pitch plan compiled at 1.0, whose sources read as
-tape and need the stretch converter. When that prepared transition only changes
-the scalar from a steady 1.0 in the same mode, its clock holds 1.0 through the
-converter crossfade and then glides like a knob move (the longest ramp and the
-same low-pass), not in 10 ms. The renderer accepts a prepared plan whose
-predecessor is any unity-bypass plan when it runs one: the consumed clock can
-name an older unity plan than the renderer's, and unity plans share the
-identity trajectory. Two bounded SPSC queues carry identical
-64-frame device boundaries and values to the executor timelines; a shared
-release/acquire gate commits both queues together. Boundaries follow both
-already generated clock windows plus a render/device block of publication
-headroom (at least 128 frames), so existing PDC and
-stretch lookahead is respected. With the anticipative renderer they also lie
-past every window it may generate before it takes the edit (the render-ahead
-span beyond the device position last played, one render block and the windows'
-lookahead): a renderer catching up to its target could otherwise pass a
-boundary taken from its windows, and the late edit would force a recovery seek.
-When the renderer is caught up, that is where its windows already end. Each timeline ramps linearly from its current
+and leaving 1.0 on a preserve-pitch plan whose sources read as tape
+(`!Plan::rateStretch`). A preserve-pitch plan compiled at exactly 1.0 without
+an active rate envelope or sync sets `rateStretch = false` (exact-unity tape)
+unless `Engine::loadNow` compiles while playing on from a stretched plan at
+`requestedScalar == 1` whose consumed rate clock has not yet proved rest at 1.0
+(matching generation and epoch, `consumed >= rateHandDevice`, `scalar == 1`,
+`target == 1`, `rampAt >= rampFrames`, `waitFrames == 0`, no pending
+`scalarHistory` at `>= consumed`)—in which case `loadNow` keeps
+`rateStretch = true` so the running stretch converters carry across without
+switching mid-glide or deferring subsequent knob moves (ADR-0117). Once the
+consumed clock rests at 1.0, a compile sets `rateStretch = false` and
+crossfades to tape at `rateSwitchDevice` while preserving the trajectory
+(`controls == false`). When a prepared transition only changes the scalar from
+a steady 1.0 in the same mode, its clock holds 1.0 through the converter
+crossfade and then glides like a knob move (the longest ramp and the same
+low-pass), not in 10 ms. The renderer accepts a prepared plan whose predecessor
+is any unity-bypass plan when it runs one: the consumed clock can name an older
+unity plan than the renderer's, and unity plans share the identity trajectory.
+
+**Scalar edit agreement and converter lookahead (ADR-0117).** Two bounded SPSC
+queues (`kSlots = 1024`) carry scalar edits to the executor timelines under
+`detail::ScalarPublication` (all `seq_cst` lock-free atomics: `committed_`,
+per-timeline `reserved_[2]` and a 1024-slot `frames_` table). Before advancing
+`[next_, last]`, `PlayrateTimeline::ensure(last)` reserves `last + 1` and then
+snapshots `committed()`, applying only edits covered by that snapshot;
+`reset()`, `seed()`, `adopt()` and `bindScalarPublication()` rebase the
+reservation to `next_`. `Engine::applyScalarRate` checks both queues and
+`scalarHistory` for room, proposes `max(device, publication.latest)`, opens the
+slot (`kUnresolved`), pushes to both queues, commits, and resolves the
+placement; the first resolver (control or either timeline) settles the slot
+once via strong CAS to `ceil64(max(proposal, other reservations))` (a reader
+skips its own reservation since its proposal is already `>= next_`). Both
+executors, `scalarHistory` (recorded with `sequence = 0`) and
+`voidRateLaunches(placed)` use that winner. Because reservations and commits
+are `seq_cst`, a main-thread stall between frontier read and commit moves the
+edit past already-played windows rather than arriving late; `scalarLate` and
+recovery seeks remain only for genuinely diverged historical trajectories.
+
+Timeline preparation, priming and scalar placement reserve
+`rateReserve(p, pos) = 128 + rateDeviceMargin + (pos < rateSafeDevice ?
+rateCrossHorizon : rateHorizon)` frames past each window rather than a fixed
+time constant. `prepareRate` sets `Plan::rateHorizon` to `0` for tape or
+MIDI-only plans, `max(reader->lookahead())` over stretched clips, and
+`max(node.launchWarm + reader->lookahead())` for launched audio warm-up.
+`configureRateTransition` inherits `previous->rateHorizon` on unchanged
+controls/converters when previous stretched launched audio may retire,
+allocates fallback `previous` converters only while `previousTimelines` remain
+read (`changed || device - rateSourceBehind < rateSwitchDevice + smoothFrames`),
+sets `Plan::rateCrossHorizon = max(rateHorizon, outgoing, fallbacks)`, and
+extends `rateSafeDevice` when a new plan delays a source further. Proposed
+scalar boundaries follow both timelines' frontiers and `rateSafeDevice` plus
+block headroom (at least 128 frames), and under anticipation also lie past
+`consumed + aheadFrames + block + rateReserve(plan, consumed + aheadFrames)`.
+Each timeline ramps linearly from its current
 scalar, without restarting the converter or replacing the plan/epoch, over one
 and a half times the audio played since the previous scalar edit (at least one
 device block and 10 ms, at most 300 ms; 300 ms after a pause or a new epoch):
@@ -5488,7 +5571,10 @@ ordered control-to-renderer queue carries prepared plans to a future canonical
 stream boundary measured against the renderer's actual frontier (consumed
 stream in callback mode), rounded to 64 frames with headroom for block
 granularity and observed preparation time. Lateness validation uses the same
-frontier and retries farther ahead; the renderer validates that boundary,
+frontier and retries farther ahead (`PlayrateTimeline::adopt` drains stale
+queued `scalarEdits` and clears `scalarLate`, and `configureRateTransition`
+resets `scalarPublication->latest` before re-queuing still-ahead
+`scalarHistory` once, ADR-0117); the renderer validates that boundary,
 transfers source state and publishes the callback handoff through RT-annotated functions. It
 caps old-plan rendering/virtual advancement at that boundary. A late boundary or
 predecessor mismatch requests a prepared seek on the control thread without

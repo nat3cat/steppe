@@ -134,3 +134,5 @@ current state.
 | [0113](0113-shared-player-and-script-reset.md) | Share the Script Player build and generate audio reset routines | Accepted |
 | [0114](0114-callback-deadlines-device-timing-and-live-helpers.md) | Callback deadlines, device timing and adaptive live helpers | Accepted |
 | [0115](0115-console9-unity-float-path.md) | Polynomial curves and double-precision dither for Console 9 Unity | Accepted |
+| [0116](0116-device-transport-smoothing-and-gap-reprime.md) | Device transport smoothing, underrun recovery and monitoring | Accepted |
+| [0117](0117-playrate-edit-agreement-and-converter-lookahead.md) | Playrate edit agreement, converter lookahead and continuity at unity | Accepted |

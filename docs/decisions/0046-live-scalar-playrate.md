@@ -2,6 +2,12 @@
 
 **Status:** Accepted, 2026-10-17.
 
+**Amendment, 2026-12-14:** [ADR-0117](0117-playrate-edit-agreement-and-converter-lookahead.md)
+replaces the single sequence gate with `ScalarPublication` (`seq_cst`
+window reservations and single-winner resolution), clears stale retry history
+on `adopt()`, derives lookahead from active converters (`rateReserve`) and
+keeps stretch converters across unity recompiles mid-glide.
+
 Amends ADR-0045 decisions 5 and 10. Contracts: `specs/engine.md`.
 
 ## Context

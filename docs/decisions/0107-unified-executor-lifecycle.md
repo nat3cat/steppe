@@ -7,6 +7,12 @@ Behaviour is pinned by characterization tests in
 helpers), ADR-0028 (renderer waits) and ADR-0097 (epoch leaves, heard ends).
 Contracts: `docs/specs/engine.md` §1.6 and §2 (real-time execution).
 
+**Amendment, 2026-12-14:** [ADR-0116](0116-device-transport-smoothing-and-gap-reprime.md)
+adds `smoother_` and `rtReprime_` to `CallbackState`, shapes unmonitored
+device output cuts in every executor and keeps monitored inputs audible in
+split `liveRender` (with non-continuous `adoptSettle` locating at the old
+position) while a seek or pause awaits renderer placement.
+
 ## Context
 
 `Engine` (`host/engine/include/supple/engine/realtime.h`) runs a plan

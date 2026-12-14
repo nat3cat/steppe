@@ -9,6 +9,12 @@ model/command stages.
 holds strip, send and VCA levels and pans while they are written; the
 playrate keeps the coarse writing of decision 7.
 
+**Amendment, 2026-12-14:** [ADR-0117](0117-playrate-edit-agreement-and-converter-lookahead.md)
+derives timeline lookahead from active converters (`rateHorizon`,
+`rateCrossHorizon`, `rateReserve`), preserves stretch converters across unity
+recompiles while a glide is active and tracks per-clip converter activity while
+held.
+
 Amends the transport, automation and recording contracts in ADR-0012,
 ADR-0014 and ADR-0015. Preserves ADR-0019's Console 9 staging and ADR-0024's
 separate live executor. Contracts: `specs/engine.md`, `specs/session-model.md`.

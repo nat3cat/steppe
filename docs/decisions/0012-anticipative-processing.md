@@ -24,6 +24,11 @@ graphs; model/command support precedes DSP integration.
 sets the live render horizon from device timing and adapts callback helper
 participation to measured load.
 
+**Amendment, 2026-12-14:** [ADR-0116](0116-device-transport-smoothing-and-gap-reprime.md)
+adds 3 ms device transport smoothing on unmonitored playback cuts and gaps,
+bounded post-miss re-priming (`rtReprime_`) and interim monitoring during
+pending seek/pause placement.
+
 ## Context
 
 The engine runs every node inside the audio callback, on one core. Phase 4
