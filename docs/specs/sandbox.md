@@ -545,7 +545,10 @@ and an available renderer are required; Windows needs OpenGL framebuffer
 objects. Missing devices/drivers return `dsp.no_picture` with the renderer's
 reason and a platform-specific corrective hint. Pictures return top-row-first
 RGBA through the extension; repeated draws of the same state are identical
-on the same rendering setup. Native editor windows are independent.
+on the same rendering setup. `dsp.preview` encodes those top-to-bottom RGBA8
+rows with filter 0 and system zlib through the shared private `libs/rgba-png`
+library (`supple::rgba-png`, also used for GUI snapshots) and writes the PNG as
+an atomic file (`writeFileAtomic`). Native editor windows are independent.
 
 `dsp.test` and `dsp.preview` locate patch validation errors beneath
 `/patch` (the command boundary adds `/args`), for example

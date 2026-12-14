@@ -7,7 +7,6 @@ find_package(SDL3 REQUIRED CONFIG)
 # warnings out of the DAW's warning-as-error policy (notably clang-cl intrinsics).
 set_property(TARGET SDL3::Headers PROPERTY SYSTEM TRUE)
 find_package(OpenGL REQUIRED)
-find_package(ZLIB REQUIRED)
 
 # NanoVG with its GL3 backend (vendored, Zlib; stb_image inside is PD/MIT).
 add_library(gui-nanovg STATIC ${PROJECT_SOURCE_DIR}/third_party/nanovg/src/nanovg.c
@@ -28,7 +27,7 @@ target_link_libraries(gui-nanovg PRIVATE SDL3::SDL3)
 supple_add_library(gui-platform
   SOURCES platform/src/window.cpp platform/src/png.cpp ${gui_process_source}
   DEPS supple::core-base
-  PRIVATE_DEPS SDL3::SDL3 gui-nanovg ZLIB::ZLIB)
+  PRIVATE_DEPS SDL3::SDL3 gui-nanovg supple::rgba-png)
 target_include_directories(gui-platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/platform/include)
 target_link_libraries(gui-platform PRIVATE supple::product-info)
 if(NOT APPLE AND EXISTS "${PROJECT_SOURCE_DIR}/assets/icon/png/app-256.png")

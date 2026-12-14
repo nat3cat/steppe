@@ -56,13 +56,14 @@ such as opening dialogs are not all engine commands.
 | time | `libs/timeline` | tempo and meter maps, ramps, bar/beat conversion | `docs/specs/session-model.md` |
 | sync | `libs/sync` (vendored libltc, LGPL, DAW-only) | timecode; MIDI clock/SPP and MTC generators and receivers; LTC encode/decode; the chase tracker that turns external positions into a master playrate | ADR-0070, `docs/specs/sync.md` |
 | audio | `libs/audio-file`, `libs/core-dsp` | file I/O, resampling; shared DSP blocks | — |
-| audio | `libs/console9` | Console 9 encode/decode, fader/pan, deterministic dither; reference null test | ADR-0019 |
+| audio | `libs/console9` | Console 9 encode/decode, fader/pan, deterministic dither; reference null test | ADR-0019, ADR-0115 |
 | audio | `libs/everyconsole` | Six other Airwindows console encode/decode curves (Original, Sin/Asin, Console 6/7, BShifty, Console Zero), Native and level-matched Unity staging; reference null tests | ADR-0106 |
 | perception | `libs/core-analysis` | loudness (BS.1770/R128), spectral, harmonic, envelope, stereo, comparison, masking; compact reports | `docs/specs/core-analysis.md` |
 | tuning | `libs/optimize` | CMA-ES for the patch optimizer | `docs/specs/optimizer.md` |
 | control | `libs/command-bus`, `libs/control-protocol`, `mcp/` | registry, dispatch, shared CLI and error encoding; JSON-RPC over Unix socket; MCP adapter | ADR-0007, `docs/specs/command-bus.md` |
 | scripting | `libs/lua-bus` (vendored PUC Lua 5.4) | sandboxed Lua scripts on the bus: generated bindings, `q.batch` transactions, `q.on` subscriptions; `script.run` | ADR-0006 |
 | diagnostics | `libs/diagnostics-context`, `libs/diagnostics-capture`, `libs/image-identity` (both GPL, DAW only), `host/diagnostics` | the execution table (which owned thread has which role, later which plug-in entry each instance is in) and the crash-report supervisor that reads it from outside the failing process; local reports only | ADR-0083, `docs/specs/diagnostics.md` |
+| image | `libs/rgba-png` (GPL, DAW only) | shared private top-to-bottom RGBA8 PNG encoder (filter 0, system zlib) for GUI snapshots and `dsp.preview`, written as atomic files | `docs/specs/gui.md`, `docs/specs/sandbox.md` |
 | hosting | `host/clap-host` | CLAP and VST3 hosting, the semantic-params extension, the bridge process (`host/clap-host/bridge/`) | ADR-0013, ADR-0017, `docs/specs/semantic-params-extension.md` |
 | sandbox | `host/sandbox`, `host/commands` | headless plugin sandbox (`supple::sandbox`, `supple::sandbox-render`, CLI, MCP); compiled `host-commands` library sharing DSP commands, scan reports and analysis helpers with the engine | `docs/specs/sandbox.md` |
 | engine | `host/engine` | session model (`host/engine/model/`), commands, render plans, real-time engine, clip launcher, modulation, warp/playrate, JACK and native PortAudio backends, renders | `docs/specs/session-model.md`, `docs/specs/engine.md` |

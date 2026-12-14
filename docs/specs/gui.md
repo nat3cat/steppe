@@ -4707,6 +4707,9 @@ framebuffer ratio. Pointer, file-drop and IME-caret coordinates use that same
 mapping. PNG snapshots contain framebuffer pixels (design size times ratio)
 and are opaque (`gui::opaque`): the alpha that blending leaves in the
 framebuffer is not written, so a snapshot shows the colours the screen shows.
+Snapshots encode top-to-bottom RGBA8 rows with filter 0 and system zlib through
+the shared private `libs/rgba-png` library (`supple::rgba-png`, also used by
+`dsp.preview`) and write atomic files.
 Native `--offscreen` uses hidden desktop windows; Linux retains the EGL
 offscreen driver. Offscreen and finite-frame runs close without an interactive
 discard prompt, completing normal cleanup and any requested final snapshot.

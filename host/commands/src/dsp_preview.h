@@ -18,8 +18,9 @@
 
 #include "artifact_name.h"
 #include "dsp_test.h"
-#include "png.h"
+#include "supple/base/files.h"
 #include "supple/json/merge.h"
+#include "supple/png/encode.h"
 
 namespace supple::dsp_commands {
 
@@ -344,7 +345,15 @@ void registerDspPreview(cmd::Registry& registry, Access app, cmd::Exposure expos
         }
         const std::filesystem::path file =
             s.outputDir / ("dsp-preview-" + artifactId(info->id) + ".png");
-        SUPPLE_TRY(png::write(file, picture->width, picture->height, picture->rgba));
+        if (picture->width > 16384 || picture->height > 16384)
+            return Error("io.png", "the picture exceeds the preview size limit", {},
+                         "reduce the preview scale");
+        const auto bytes = png::encode(picture->width, picture->height, picture->rgba);
+        if (bytes.empty())
+            return Error("io.png", "the picture could not be encoded", {},
+                         "check the editor dimensions and pixels");
+        if (auto written = writeFileAtomic(file, bytes); !written)
+            return Error("io.write", written.error().message, {}, written.error().hint);
         out.path = file.string();
         out.width = picture->width;
         out.height = picture->height;
