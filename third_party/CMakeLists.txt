@@ -28,7 +28,9 @@ add_library(supple::dr-libs ALIAS tp-dr-libs)
 
 add_library(tp-pocketfft INTERFACE)
 target_include_directories(tp-pocketfft SYSTEM INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/pocketfft/include)
-target_compile_definitions(tp-pocketfft INTERFACE POCKETFFT_NO_MULTITHREADING)
+# All users transform a single 1-D array. PocketFFT vectorizes across batches,
+# so the vector kernels are unreachable here and add to compile time.
+target_compile_definitions(tp-pocketfft INTERFACE POCKETFFT_NO_MULTITHREADING POCKETFFT_NO_VECTORS)
 add_library(supple::pocketfft ALIAS tp-pocketfft)
 
 # Signalsmith Stretch and its STFT/FFT layer Signalsmith Linear (both MIT):

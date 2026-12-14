@@ -190,13 +190,9 @@ void RealFft::prepare(std::size_t size) {
     if (!size || (size & (size - 1)) != 0) return;
     bitReverse_.resize(size);
     twiddles_.resize(size / 2);
-    unsigned bits = 0;
-    for (std::size_t n = size; n > 1; n >>= 1) ++bits;
-    for (std::size_t i = 0; i < size; ++i) {
-        std::size_t reversed = 0;
-        for (unsigned bit = 0; bit < bits; ++bit) reversed = (reversed << 1) | ((i >> bit) & 1);
-        bitReverse_[i] = reversed;
-    }
+    // Reuse the reversed prefix. Each new low bit becomes the high bit.
+    for (std::size_t i = 1; i < size; ++i)
+        bitReverse_[i] = (bitReverse_[i >> 1] >> 1) | ((i & 1) * (size >> 1));
     for (std::size_t k = 0; k < size / 2; ++k) twiddles_[k] = std::polar(1.0, -2 * pi * k / size);
 }
 bool RealFft::forward(std::span<const double> input, std::span<std::complex<double>> output) {
