@@ -809,8 +809,25 @@ struct PlanHooks {
     std::function<Status(const model::Session&, rs::Settings&)> settings;
 };
 
-Result<RenderPlan> plan(EngineApp& app, rs::Source operation, const Args& a, bool dryRun = false,
-                        const PlanHooks& hooks = {}) {
+// The operation a command renders: its own, or for render.dry-run the
+// selectors' or else the effective settings' source.
+rs::Source operationOf(std::string_view command, const Args& a, const rs::Settings& effective) {
+    if (command == "render.mix") return rs::Source::Mix;
+    if (command == "render.stems") return rs::Source::Stems;
+    if (command == "render.regions") return rs::Source::Regions;
+    if (a.sel.operation) return *a.sel.operation;
+    if (a.sel.regions) return rs::Source::Regions;
+    if (a.sel.tracks) return rs::Source::Stems;
+    // A performance renders the mix or stems: a saved regions source does
+    // not make a dry run refuse it (round 174 F2).
+    if (a.sel.performance && effective.source == rs::Source::Regions) return rs::Source::Mix;
+    return effective.source.value_or(rs::Source::Mix);
+}
+
+// One resolution per call: the performance's version, the session, the
+// settings and the operation are read once, from the same source.
+Result<RenderPlan> plan(EngineApp& app, std::string_view command, const Args& a,
+                        bool dryRun = false, const PlanHooks& hooks = {}) {
     std::optional<std::int64_t> version = a.sel.version;
     auto request = performanceRequest(app, a, version);
     if (!request) return std::move(request).error();
@@ -820,6 +837,7 @@ Result<RenderPlan> plan(EngineApp& app, rs::Source operation, const Args& a, boo
     if (hooks.session) SUPPLE_TRY(hooks.session(s));
     auto resolved = resolveFor(app, s, a);
     if (!resolved) return std::move(resolved).error();
+    const rs::Source operation = operationOf(command, a, resolved->effective);
     if (hooks.settings) SUPPLE_TRY(hooks.settings(s, resolved->effective));
     SUPPLE_TRY(checkSettings(resolved->effective, operation, resolved->from));
     RenderPlan out;
@@ -1691,29 +1709,6 @@ json::Value mixResult(json::Value result) {
     return out;
 }
 
-rs::Source operationOf(std::string_view command, const Args& a, const rs::Settings& effective) {
-    if (command == "render.mix") return rs::Source::Mix;
-    if (command == "render.stems") return rs::Source::Stems;
-    if (command == "render.regions") return rs::Source::Regions;
-    if (a.sel.operation) return *a.sel.operation;
-    if (a.sel.regions) return rs::Source::Regions;
-    if (a.sel.tracks) return rs::Source::Stems;
-    // A performance renders the mix or stems: a saved regions source does
-    // not make a dry run refuse it (round 174 F2).
-    if (a.sel.performance && effective.source == rs::Source::Regions) return rs::Source::Mix;
-    return effective.source.value_or(rs::Source::Mix);
-}
-
-Result<rs::Source> operationFor(EngineApp& app, std::string_view command, const Args& a) {
-    if (command != "render.dry-run" || a.sel.operation || a.sel.regions || a.sel.tracks)
-        return operationOf(command, a, {});
-    auto source = sessionFor(app, a.sel.branch, a.sel.version);
-    if (!source) return std::move(source).error();
-    auto resolved = resolveFor(app, *source, a);
-    if (!resolved) return std::move(resolved).error();
-    return operationOf(command, a, resolved->effective);
-}
-
 // A performance render's result carries what it played (engine.md §3.1).
 json::Value withPerformance(json::Value result, const RenderPlan& p) {
     if (p.performance) addPerformanceResult(result, *p.performance);
@@ -1893,7 +1888,7 @@ Result<QueuedWork> planQueued(EngineApp& app, const EngineApp::QueuedRender& q) 
     auto decoded = argsSchema().decode(q.args);
     if (!decoded) return std::move(decoded).error();
     decoded->sel.job = false;
-    auto planned = plan(app, operationOf(q.command, *decoded, {}), *decoded);
+    auto planned = plan(app, q.command, *decoded);
     if (!planned) return std::move(planned).error();
     return QueuedWork{q.id, q.label, std::move(*planned)};
 }
@@ -1972,22 +1967,15 @@ void registerQueueCommands(cmd::Registry& registry) {
             if (!decoded) return queueArgsError(std::move(decoded).error());
             Args args = std::move(*decoded);
             args.sel.job = false;
-            {  // "captured" defaults to the capture's version (engine.md §3.1)
-                auto request = performanceRequest(app, args, args.sel.version);
-                if (!request) return queueArgsError(std::move(request).error());
-            }
-            if (!args.sel.version) {  // pin it: later edits must not change what renders
-                auto source = sessionFor(app, args.sel.branch);
-                if (!source) return queueArgsError(std::move(source).error());
-                args.sel.version = static_cast<std::int64_t>(source->version);
-            }
-            const auto operation = operationOf(a.command, args, {});
-            auto planned = plan(app, operation, args, true);  // run plans again, reading all
+            // The version the plan read (a branch's head, or the capture's
+            // for "captured", engine.md §3.1) is pinned: later edits must
+            // not change what renders. Run plans again, reading all.
+            auto planned = plan(app, a.command, args, true);
             if (!planned) return queueArgsError(std::move(planned).error());
             // The settings as they resolve now, so a later default, preset or
             // loop does not change the queued render.
             Args pinned;
-            pinned.sel.version = args.sel.version;
+            pinned.sel.version = static_cast<std::int64_t>(planned->version);
             pinned.sel.master = args.sel.master;
             pinned.sel.name = args.sel.name;
             pinned.sel.regions = args.sel.regions;
@@ -2011,7 +1999,7 @@ void registerQueueCommands(cmd::Registry& registry) {
             EngineApp::QueuedRender q;
             q.id = app.nextQueueId();
             q.command = a.command;
-            q.version = static_cast<std::uint64_t>(*args.sel.version);
+            q.version = planned->version;
             q.pin = app.versions().pin(q.version);
             q.args = argsSchema().encode(pinned);
             q.files = json::Value::array();
@@ -2654,7 +2642,7 @@ Result<AuditionSide> renderAuditionSide(EngineApp& app, const AuditionArgs& a,
         if (!a.preview) e.outputs->front().bitDepth = 32;
         return okStatus();
     };
-    auto planned = plan(app, rs::Source::Mix, args, false, hooks);
+    auto planned = plan(app, "render.mix", args, false, hooks);
     if (!planned) return std::move(planned).error();
     const auto& task = planned->tasks.at(0);
     RunContext run{app};
@@ -2980,9 +2968,7 @@ void registerRenderCommands(cmd::Registry& registry) {
                                  "/include_audio",
                                  "drop job (render.audition for short passages), or drop "
                                  "include_audio and read the files the job lists");
-            auto operation = operationFor(app, name, a);
-            if (!operation) return std::move(operation).error();
-            auto planned = plan(app, *operation, a, std::string_view(name) == "render.dry-run");
+            auto planned = plan(app, name, a, std::string_view(name) == "render.dry-run");
             if (!planned) return std::move(planned).error();
             const bool mix = std::string_view(name) == "render.mix";
             if (std::string_view(name) == "render.dry-run") {
@@ -3082,7 +3068,7 @@ void registerRenderCommands(cmd::Registry& registry) {
         for (const auto& [branch, file] : {std::pair{a.a, "ab-a"}, std::pair{a.b, "ab-b"}}) {
             opts.sel.name = file;
             opts.sel.branch = branch;
-            auto planned = plan(app, rs::Source::Mix, opts);
+            auto planned = plan(app, "render.mix", opts);
             if (!planned) return std::move(planned).error();
             RunContext run{app};
             auto result = runTasks(run, *planned);

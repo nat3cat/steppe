@@ -2952,7 +2952,9 @@ and play starts, one reset per pause for every executor among them.
   `preview: false`.
 - **Queue.** `render.queue.add` pins the effective settings (with a loop
   range turned into custom bounds) as well as the version, so a later
-  default, preset or loop does not change what it renders.
+  default, preset or loop does not change what it renders. A branch selector
+  resolves to that branch's head when queued. The queue stores the resulting
+  version in place of the branch name.
 - **Settings commands.**
   - `render.settings` (query): `{effective, project, default, from: {field:
     "args"|"project"|"default"|"built-in"}}`; accepts the render arguments as

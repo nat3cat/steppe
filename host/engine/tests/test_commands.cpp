@@ -1825,6 +1825,15 @@ TEST_CASE_FIXTURE(Commands,
     CHECK(run(bus, "render.queue.list", "{}").find("queue")->size() == 1);
     CHECK(run(bus, "render.queue.remove", R"({"all":true})").find("removed")->asInt() == 1);
     CHECK(bus.execute({"render.queue.run", j("{}"), kOrigin}).error().code == "render.queue_empty");
+    // A branch's head is read once and pinned as the queued version.
+    const auto otherVersion = static_cast<std::int64_t>(app->head().version);
+    run(bus, "branch.create", R"({"name":"other","switch":false})");
+    run(bus, "track.set", R"({"track":"tr_1","volume_db":-6})");
+    const auto onBranch = run(bus, "render.queue.add",
+                              R"({"command":"render.mix","args":{"branch":"other","end_beat":1}})");
+    CHECK(onBranch.find("version")->asInt() == otherVersion);
+    CHECK(onBranch.find("args")->find("version")->asInt() == otherVersion);
+    CHECK_FALSE(onBranch.find("args")->find("branch"));
 }
 
 TEST_CASE_FIXTURE(
