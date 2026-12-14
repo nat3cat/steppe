@@ -259,7 +259,7 @@ TEST_CASE("plan dump: a change to any compiled field shows in the dump (route E 
         {"plan frontier ", [&](d::Plan& p) { p.frontier.push_back(0); }},
         {" succ", [&](d::Plan& p) { p.graph->succ[0].push_back(99); }},
         {"plan warnings ", [&](d::Plan& p) { p.warnings.push_back("w"); }},
-        {"slot strip", [&](d::Plan& p) { p.mix->strips[0].volumeDb.store(-1); }},
+        {"slot strip", [&](d::Plan& p) { p.mix->current().strips[0].volumeDb = -1; }},
         {"plan nodeIndex ", [&](d::Plan& p) { p.nodeIndex[0].node += 1; }},
     };
     for (const auto& [field, mutate] : mutations) {

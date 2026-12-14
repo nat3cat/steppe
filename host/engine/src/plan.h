@@ -25,6 +25,7 @@
 #include "buffer_pool.h"
 #include "follow_tables.h"
 #include "midi_order.h"
+#include "mix_slots.h"
 #include "playrate_timeline.h"
 #include "recording.h"
 #include "strip.h"
@@ -557,6 +558,7 @@ struct ParamLane {
     Id envelope;
     bool writes = false, latches = false;
     bool gesture = false, latched = false, held = false;
+    std::uint32_t holdReleaseGen = 0;  // last MixSlots::LaneValue::releaseGen seen
     bool holding() const { return gesture || latched || held; }
     // On a clip's take FX (ADR-0097, amended 2026-11-20, C2): the curve is in
     // clip time, from the clip's start (clipChainTicks' domain), and follows
@@ -1371,50 +1373,7 @@ struct OutputTap {
     int left = 0, right = 1;
 };
 
-// Mix values a mix-only edit publishes into a running plan (ADR-0060), and
-// the write holds of an automation pass (ADR-0061). The main thread is the
-// only writer: it brackets each publication with an odd `sequence` (a
-// seqlock). Each executor copies what its nodes and edges read at the start
-// of a block (syncMix) when the sequence moved; a copy that raced a
-// publication keeps its old sequence and repeats at the next block.
-struct MixSlots {
-    struct Value {
-        std::atomic<double> volumeDb{0}, pan{0};  // a route's pan resolved against its source
-        std::atomic<double> width{100}, panLeft{-100}, panRight{100};  // strips (ADR-0066)
-        std::atomic<bool> mute{false};
-        std::atomic<bool> soloSilenced{false};  // strips (ADR-0093)
-        std::atomic<bool> holdVolume{false}, holdPan{false};
-        std::atomic<bool> holdWidth{false}, holdPanLeft{false}, holdPanRight{false},
-            holdPanBoost{false};
-    };
-    std::unique_ptr<Value[]> strips;    // per node
-    std::unique_ptr<Value[]> routes;    // per edge (parent sends keep their compiled values)
-    std::unique_ptr<Value[]> vcas;      // per VCA group (pan unused)
-    std::unique_ptr<Value[]> hardware;  // per hardware MIDI route
-    std::vector<Id> vcaIds;             // main thread: the group of each VCA slot
-    // FX wet and bypass (ADR-0093), per stage, node by node in forEachStage
-    // order from Node::stageSlot; stageFx is each slot's FX (main thread).
-    struct StageValue {
-        std::atomic<double> wet{1};
-        std::atomic<bool> bypass{false};
-    };
-    std::unique_ptr<StageValue[]> stages;
-    std::vector<Id> stageFx;
-    // Plug-in parameter lanes held by a write pass (ADR-0061, amended
-    // 2026-11-20), node by node in forEachStage order from Stage::laneSlot;
-    // laneEnvelopes is each slot's envelope (main thread).
-    std::unique_ptr<std::atomic<bool>[]> lanes;
-    std::vector<Id> laneEnvelopes;
-    // A modulation route's depth and enabled (ADR-0096, M-h), per
-    // Plan::modEdges entry, read by the executor of the route's target.
-    struct ModValue {
-        std::atomic<double> depth{0};
-        std::atomic<bool> enabled{true};
-    };
-    std::unique_ptr<ModValue[]> modulations;
-    std::atomic<std::uint64_t> sequence{0};
-    std::array<std::uint64_t, 2> seen{};  // per executor class (0: renderer or all, 1: live)
-};
+// MixSlots lives in mix_slots.h (4 immutable banks, lock-free pin protocol).
 
 struct Plan {
     InstancePool* pool = nullptr;      // main-thread prepare/notifications only
@@ -1759,6 +1718,9 @@ struct ExecutorChanges {
 ExecutorChanges changedExecutors(const Plan& p, const model::Session& s);
 bool sameInputsExcept(const model::Session& a, const model::Session& b,
                       std::initializer_list<model::Kind> allowed);
+// An executor's copy of one validated mix bank into the nodes and edges its
+// class reads (`cls` as for wrapTo).
+void applyMixBank(Plan& p, NodeClass cls, const MixSlots::Bank& bank) SUPPLE_RT;
 // An executor's copy of the published values into the nodes and edges its
 // class reads (`cls` as for wrapTo), at the start of a block.
 void syncMix(Plan& p, NodeClass cls) SUPPLE_RT;

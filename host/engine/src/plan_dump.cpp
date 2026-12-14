@@ -745,15 +745,22 @@ void dumpGraph(Dump& d, std::string_view a, const TaskGraph* g) {
     d.put(a, "parallelism", g->parallelism);
 }
 
-void dumpSlot(Dump& d, std::string_view a, const MixSlots::Value& v) {
-    constexpr auto r = std::memory_order_relaxed;
-    d.put(a, "levels",
-          std::array{v.volumeDb.load(r), v.pan.load(r), v.width.load(r), v.panLeft.load(r),
-                     v.panRight.load(r)});
+void dumpStripSlot(Dump& d, std::string_view a, const MixSlots::StripValue& v) {
+    d.put(a, "levels", std::array{v.volumeDb, v.pan, v.width, v.panLeft, v.panRight});
     d.put(a, "flags",
-          std::array{v.mute.load(r), v.soloSilenced.load(r), v.holdVolume.load(r),
-                     v.holdPan.load(r), v.holdWidth.load(r), v.holdPanLeft.load(r),
-                     v.holdPanRight.load(r), v.holdPanBoost.load(r)});
+          std::array{v.mute, v.soloSilenced, v.holdVolume, v.holdPan, v.holdWidth, v.holdPanLeft,
+                     v.holdPanRight, v.holdPanBoost});
+}
+void dumpRouteSlot(Dump& d, std::string_view a, const MixSlots::RouteValue& v) {
+    d.put(a, "levels", std::array{v.volumeDb, v.pan});
+    d.put(a, "flags", std::array{v.mute, v.holdVolume, v.holdPan});
+}
+void dumpVcaSlot(Dump& d, std::string_view a, const MixSlots::VcaValue& v) {
+    d.put(a, "levels", v.volumeDb);
+    d.put(a, "flags", std::array{v.mute, v.holdVolume});
+}
+void dumpHardwareSlot(Dump& d, std::string_view a, const MixSlots::HardwareValue& v) {
+    d.put(a, "mute", v.mute);
 }
 
 }  // namespace
@@ -892,26 +899,32 @@ std::string dumpPlan(const Plan& p) {
     for (const ProcessedInput& in : p.processedInputs)
         processed.push_back(in.track.str() + "+" + std::to_string(in.latency));
     d.put(a, "processedInputs", processed);
-    // Mix values (ADR-0060, ADR-0093): the slots as published so far.
+    // Mix values (ADR-0060, ADR-0093): the published bank as published so far.
     if (p.mix) {
         const MixSlots& m = *p.mix;
-        for (std::size_t i = 0; m.strips && i < p.nodes.size(); ++i)
-            dumpSlot(d, at("slot", "strip", i), m.strips[i]);
-        for (std::size_t i = 0; m.routes && i < p.edges.size(); ++i)
-            dumpSlot(d, at("slot", "route", i), m.routes[i]);
-        for (std::size_t i = 0; m.vcas && i < m.vcaIds.size(); ++i)
-            dumpSlot(d, at("slot", "vca", i), m.vcas[i]);
-        for (std::size_t i = 0; m.hardware && i < p.hardwareMidi.size(); ++i)
-            dumpSlot(d, at("slot", "hardware", i), m.hardware[i]);
+        const MixSlots::Bank& bank = m.current();
+        for (std::size_t i = 0; i < bank.strips.size(); ++i)
+            dumpStripSlot(d, at("slot", "strip", i), bank.strips[i]);
+        for (std::size_t i = 0; i < bank.routes.size(); ++i)
+            dumpRouteSlot(d, at("slot", "route", i), bank.routes[i]);
+        for (std::size_t i = 0; i < bank.vcas.size(); ++i)
+            dumpVcaSlot(d, at("slot", "vca", i), bank.vcas[i]);
+        for (std::size_t i = 0; i < bank.hardware.size(); ++i)
+            dumpHardwareSlot(d, at("slot", "hardware", i), bank.hardware[i]);
         d.put("slot", "vcaIds", m.vcaIds);
         d.put("slot", "stageFx", m.stageFx);
-        for (std::size_t i = 0; m.stages && i < m.stageFx.size(); ++i)
+        for (std::size_t i = 0; i < bank.stages.size(); ++i)
             d.put(at("slot", "stage", i), "wet",
-                  std::array{m.stages[i].wet.load(std::memory_order_relaxed),
-                             double(m.stages[i].bypass.load(std::memory_order_relaxed))});
+                  std::array{bank.stages[i].wet, static_cast<double>(bank.stages[i].bypass)});
         d.put("slot", "laneEnvelopes", m.laneEnvelopes);
-        for (std::size_t i = 0; m.lanes && i < m.laneEnvelopes.size(); ++i)
-            d.put(at("slot", "lane", i), "held", m.lanes[i].load(std::memory_order_relaxed));
+        for (std::size_t i = 0; i < bank.lanes.size(); ++i)
+            d.put(at("slot", "lane", i), "held",
+                  std::array<std::uint64_t, 2>{bank.lanes[i].held ? 1u : 0u,
+                                               bank.lanes[i].releaseGen});
+        for (std::size_t i = 0; i < bank.modulations.size(); ++i)
+            d.put(at("slot", "mod", i), "depth",
+                  std::array{bank.modulations[i].depth,
+                             static_cast<double>(bank.modulations[i].enabled)});
     }
     return std::move(d.text);
 }

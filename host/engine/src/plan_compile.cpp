@@ -1031,37 +1031,54 @@ Status compileControls(Plan& p, const Session& s, std::int64_t origin,
     return okStatus();
 }
 
-// Mix-value slots (ADR-0060), holding what was compiled until a publication.
+// Mix-value banks (ADR-0060): size all four immutable banks and fill the
+// initial published bank with all compiled defaults until a publication.
 void fillMixSlots(Plan& p, const std::map<Id, VcaControl>& controls) {
     MixSlots& mix = *p.mix;
-    mix.strips = std::make_unique<MixSlots::Value[]>(p.nodes.size());
-    mix.routes = std::make_unique<MixSlots::Value[]>(p.edges.size());
-    mix.hardware = std::make_unique<MixSlots::Value[]>(p.hardwareMidi.size());
-    mix.vcas = std::make_unique<MixSlots::Value[]>(mix.vcaIds.size());
-    mix.modulations = std::make_unique<MixSlots::ModValue[]>(p.modEdges.size());
+    for (auto& bank : mix.banks) {
+        bank.strips.assign(p.nodes.size(), {});
+        bank.routes.assign(p.edges.size(), {});
+        bank.hardware.assign(p.hardwareMidi.size(), {});
+        bank.vcas.assign(mix.vcaIds.size(), {});
+        bank.modulations.assign(p.modEdges.size(), {});
+    }
+    MixSlots::Bank& bank = mix.current();
     for (std::size_t i = 0; i < p.modEdges.size(); ++i) {
-        mix.modulations[i].depth.store(p.modEdges[i].depth, std::memory_order_relaxed);
-        mix.modulations[i].enabled.store(p.modEdges[i].enabled, std::memory_order_relaxed);
+        bank.modulations[i].depth = p.modEdges[i].depth;
+        bank.modulations[i].enabled = p.modEdges[i].enabled;
     }
     for (std::size_t i = 0; i < p.nodes.size(); ++i) {
-        mix.strips[i].mute.store(p.nodes[i].mute, std::memory_order_relaxed);
-        mix.strips[i].soloSilenced.store(p.nodes[i].soloSilenced, std::memory_order_relaxed);
-        mix.strips[i].volumeDb.store(p.nodes[i].volumeDb, std::memory_order_relaxed);
-        mix.strips[i].pan.store(p.nodes[i].pan, std::memory_order_relaxed);
-        mix.strips[i].width.store(p.nodes[i].panSettings.width, std::memory_order_relaxed);
-        mix.strips[i].panLeft.store(p.nodes[i].panSettings.left, std::memory_order_relaxed);
-        mix.strips[i].panRight.store(p.nodes[i].panSettings.right, std::memory_order_relaxed);
+        const Node& n = p.nodes[i];
+        MixSlots::StripValue& slot = bank.strips[i];
+        slot.mute = n.mute;
+        slot.soloSilenced = n.soloSilenced;
+        slot.volumeDb = n.volumeDb;
+        slot.pan = n.pan;
+        slot.width = n.panSettings.width;
+        slot.panLeft = n.panSettings.left;
+        slot.panRight = n.panSettings.right;
+        slot.holdVolume = n.holdVolume;
+        slot.holdPan = n.holdPan;
+        slot.holdWidth = n.holdWidth;
+        slot.holdPanLeft = n.holdPanLeft;
+        slot.holdPanRight = n.holdPanRight;
+        slot.holdPanBoost = n.holdPanBoost;
     }
     for (std::size_t i = 0; i < p.edges.size(); ++i) {
-        mix.routes[i].mute.store(p.edges[i].muted, std::memory_order_relaxed);
-        mix.routes[i].volumeDb.store(p.edges[i].volumeDb, std::memory_order_relaxed);
-        mix.routes[i].pan.store(p.edges[i].pan, std::memory_order_relaxed);
+        const Edge& e = p.edges[i];
+        MixSlots::RouteValue& slot = bank.routes[i];
+        slot.mute = e.muted;
+        slot.volumeDb = e.volumeDb;
+        slot.pan = e.pan;
+        slot.holdVolume = e.holdVolume;
+        slot.holdPan = e.holdPan;
     }
     for (std::size_t i = 0; i < p.hardwareMidi.size(); ++i)
-        mix.hardware[i].mute.store(p.hardwareMidi[i]->mute, std::memory_order_relaxed);
+        bank.hardware[i].mute = p.hardwareMidi[i]->mute;
     for (const auto& [id, v] : controls) {
-        mix.vcas[v.slot].volumeDb.store(v.volumeDb, std::memory_order_relaxed);
-        mix.vcas[v.slot].mute.store(v.mute, std::memory_order_relaxed);
+        bank.vcas[v.slot].volumeDb = v.volumeDb;
+        bank.vcas[v.slot].mute = v.mute;
+        bank.vcas[v.slot].holdVolume = v.hold;
     }
 }
 }  // namespace

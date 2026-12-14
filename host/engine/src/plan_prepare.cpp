@@ -1271,7 +1271,6 @@ void fillStageSlots(Plan& p) {
         n.stageSlot = static_cast<std::uint32_t>(mix.stageFx.size());
         forEachStage(n, [&](const Stage& st) { mix.stageFx.push_back(st.fx); });
     }
-    mix.stages = std::make_unique<MixSlots::StageValue[]>(mix.stageFx.size());
     // Lane holds (ADR-0061, amended): none until a write pass publishes them.
     mix.laneEnvelopes.clear();
     for (Node& n : p.nodes)
@@ -1279,13 +1278,21 @@ void fillStageSlots(Plan& p) {
             st.laneSlot = static_cast<std::uint32_t>(mix.laneEnvelopes.size());
             for (const ParamLane& ln : st.lanes) mix.laneEnvelopes.push_back(ln.envelope);
         });
-    mix.lanes = std::make_unique<std::atomic<bool>[]>(mix.laneEnvelopes.size());
+    for (auto& bank : mix.banks) {
+        bank.stages.assign(mix.stageFx.size(), {});
+        bank.lanes.assign(mix.laneEnvelopes.size(), {});
+    }
+    MixSlots::Bank& bank = mix.current();
     for (const Node& n : p.nodes) {
         std::size_t k = n.stageSlot;
         forEachStage(n, [&](const Stage& st) {
-            mix.stages[k].wet.store(st.wet, std::memory_order_relaxed);
-            mix.stages[k].bypass.store(st.bypass, std::memory_order_relaxed);
+            bank.stages[k].wet = st.wet;
+            bank.stages[k].bypass = st.bypass;
             ++k;
+            for (std::size_t j = 0; j < st.lanes.size(); ++j) {
+                bank.lanes[st.laneSlot + j].held = st.lanes[j].held;
+                bank.lanes[st.laneSlot + j].releaseGen = 0;
+            }
         });
     }
 }
