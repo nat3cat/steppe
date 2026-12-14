@@ -6,14 +6,17 @@ differ in the last bits, is explained in `README.md`.
 ## Null test against the reference
 
 `console9.tests` compares the port in default `Staging::Native` with the
-vendored reference (`third_party/airwindows-everyconsole`, test-only). Each row
-covers 2,580,480
-samples from 315 native fader, pan and sample-rate combinations, with sine
-sweeps and noise from −60 to +12 dBFS, silence, and inputs on both sides of
-the float/double 1.18e−23 threshold. At block size 1 the output is
-bit-identical. At every block size, all of the reference's block-endpoint
-samples are identical, and supplying the reference's per-block interpolated
-coefficients to the port reproduces every reference sample bit for bit.
+vendored reference (`third_party/airwindows-everyconsole`, test-only). Each
+setting processes 4,096 stereo frames (8,192 samples) of sine sweeps and noise
+from −60 to +12 dBFS, values on both sides of the float and double 1.18e−23
+threshold, and silence. At block size 1 the output is bit-identical. At every
+block size, all reference block-endpoint samples are identical, and supplying
+the reference's per-block interpolated coefficients reproduces every reference
+sample bit for bit.
+
+These historical results cover each combination of 21 native fader
+settings, 5 pans and 3 sample rates (44.1, 48 and 96 kHz), giving
+2,580,480 samples per row.
 
 | Stage | Bits | Block | Identical % | Max float ulps, all | Max absolute error | Ordinary max float ulps |
 |---|---:|---:|---:|---:|---:|---:|
@@ -43,9 +46,9 @@ the reference's `a*t+a*(1-t)` produces a tiny ±pan gain instead of exact
 zero, float dither then sees a different exponent, and the difference can
 reach about 5.45e−8; relative ulps against a near-zero reference value are
 correspondingly large. Elsewhere double errors stay at rounding scale. These
-differences come from the port's partition-independent settings and ramps,
-not from changed curve or dither arithmetic. Mono is checked against the
-equivalent fader-only stereo hard-left path.
+differences come from the port's partition-independent settings and ramps.
+Mono parity against the fader-only stereo hard-left path runs in f32 across
+5 faders and both stages at 48 kHz (10 sweeps, 40,960 mono samples).
 
 Five encoded channels summed and decoded by a neutral buss:
 
@@ -67,6 +70,20 @@ difference in the sum test exactly. Ramp split tests compare sample bits,
 signed zero included, for blocks 1, 7, 64, 512 and 4096 in all four stage
 types and both precisions, retargeting included.
 
+### Current automated coverage
+
+The static null test runs at 44.1 and 96 kHz with blocks of 1, 64 and
+4,096 frames. Each block size covers all 21 faders and 5 pans at both
+rates, or 1,720,320 samples per stage and precision. The five-channel sum
+test runs all five block sizes above at 48 kHz, with 4,096 stereo frames
+per block size and precision.
+
+On Windows, clang-cl can fold the native fader's `pow` differently at
+different call sites. `/clang:-fno-builtin-pow` keeps the port, reference
+and coefficient diagnostic on the same CRT function. The
+[Windows null test](https://github.com/nat3cat/steppe/actions/runs/49395525839)
+then found zero unexplained differences in all 12 static and 10 sum rows.
+
 A build with tests disabled contains neither the reference target nor the
 upstream files.
 
@@ -80,13 +97,12 @@ and fader. There is no RNG advance, noise, clipping or internal crossfade;
 a plan rebuild handles the on/off transition. Nonfinite input is treated as
 zero. All four stages support the mode, and it is off by default.
 
-Tests check exact neutral cascade gain for signed powers of two from 2^−40 to
-2^20 with no clipping; small signals against the curves within two float ulps
-(dither) or 16 double ulps (rounding); bit-exact split ramps; silent output
-for silent input and preservation of tiny inputs; nonfinite input; and that
-the RNG does not advance in linear mode (the next curves-on sample after 1000
-linear samples matches a control). All cover stereo and mono and both I/O
-precisions.
+Tests check exact stereo `Channel` to `Buss` neutral cascade gain for signed
+powers of two from 2^−40 to 2^20 (122 inputs per precision) with no clipping in
+both f32 and f64. Small-signal curve matching within two float ulps (dither) or
+16 double ulps (rounding), bit-exact split ramps, silent output for silent
+input, preservation of tiny inputs, nonfinite input, and unchanged RNG state
+after 1,000 linear samples cover stereo and mono across both f32 and f64.
 
 ## Unity float fast path (ADR-0115)
 
@@ -100,9 +116,9 @@ The `console9.tests` suite checks the polynomial and float dither independently.
 - **Per-sample curve accuracy and symmetry.** For pre-curve magnitudes up to
   `0.25` (`|x|` at decode, `|x · gain · 0.618033988749895|` at encode), the
   11-node Chebyshev–Lobatto Horner evaluation `±(t + t · h(t))` in binary64
-  without FP contraction is checked at linear and log-spaced samples down to
-  `1e-300`, keeping relative error below `2e-14`, exact odd symmetry and
-  preserved `+0.0`/`-0.0`.
+  without FP contraction is checked at 20,000 linear and 19,960 log-spaced
+  samples per sign down to `1e-300`, keeping relative error below `2e-14`,
+  exact odd symmetry and preserved `+0.0`/`-0.0`.
 - **Edge behavior and monotonicity.** Stepping through 4,000 consecutive
   binary64 values up to `0.25` stays non-decreasing. The first binary64 value
   above `0.25` evaluates `curve` directly and stays within 4 binary64 ULPs of
@@ -117,11 +133,12 @@ The `console9.tests` suite checks the polynomial and float dither independently.
 - **Double-precision float dither and partition invariance.** Sweeping every
   binary32 exponent from `-149` to `127` confirms identical xorshift32 stream
   progression and output within 1 float ULP of `long double` dither. Clamped
-  Unity float `Channel` and `Buss` outputs match `console::dither<float, double>`
-  bit for bit, Unity double I/O advances the streams with no added noise, and
-  ramped Unity float blocks split into 1-frame and 64-frame calls match bit for
-  bit. All four stage types are also verified sample by sample across lanes on
-  both sides of `0.25` against the curve, gain and double dither model.
+  Unity float `Channel` and `Buss` outputs (8 stereo frames each) match
+  `console::dither<float, double>` bit for bit, a Unity f64 `Channel` frame
+  advances the streams with no added noise, and ramped Unity float blocks split
+  into 1-frame and 64-frame calls match bit for bit. All four stage types are
+  also verified sample by sample across 8 f32 frames on both sides of `0.25`
+  against the curve, gain and double dither model.
 
 An additional Linux sweep over all non-negative binary32 magnitudes through `0.25` plus
 99 magnitudes above `0.25` (1,048,576,100 magnitudes, both signs) measured
