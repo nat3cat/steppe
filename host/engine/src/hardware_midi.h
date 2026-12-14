@@ -44,8 +44,14 @@ class HardwareMidiRuntime {
         model::Tap tap = model::Tap::PostFader;
         int from = 0, to = 0;
         std::uint16_t channels = 0;
+        std::uint32_t heldCount = 0;
         std::array<std::uint16_t, 2048> held{}, logical{}, logicalTimeline{};
         std::array<std::uint8_t, 2048> velocity{};
+    };
+    static constexpr std::uint16_t kInvalidSlot = 0xffff;
+    struct ActiveRoute {
+        std::uint16_t routeIndex = 0;
+        std::uint16_t slot = 0;
     };
     struct Pending {
         std::int64_t at = 0;
@@ -61,6 +67,14 @@ class HardwareMidiRuntime {
         MidiInputEvent event;
     };
     std::array<RouteState, kHardwareMidiRoutes> routes_{};
+    std::array<std::uint16_t, kHardwareMidiRoutes> activeSlots_{};
+    std::size_t activeCount_ = 0;
+    std::size_t releasingCount_ = 0;
+    std::array<std::uint64_t, (kHardwareMidiRoutes + 63) / 64> freeMask_{};
+    std::array<ActiveRoute, kHardwareMidiRoutes> activeRoutes_{};
+    std::size_t activeRouteCount_ = 0;
+    bool controlsDirty_ = false;
+    bool routesDirty_ = true;
     std::array<MidiPortSettings, 16>
         outputControls_{};  // newest publication; disable bypasses render horizon
     std::array<Pending, kHardwareMidiQueue> queue_{};
@@ -85,6 +99,10 @@ class HardwareMidiRuntime {
     Backend* backend_ = nullptr;
     Plan* plan_ = nullptr;  // identity only; a failed block may outlive this plan
     std::uint64_t planGeneration_ = 0;
+    std::uint16_t allocateSlot() SUPPLE_RT;
+    void insertActiveSlot(std::uint16_t slot) SUPPLE_RT;
+    void deactivateSlotAt(std::size_t index) SUPPLE_RT;
+    void markReleasing(RouteState& state) SUPPLE_RT;
     void adopt(Plan&, std::uint64_t epoch, bool playing) SUPPLE_RT;
     void schedule(std::size_t slot, MidiOutputEvent event, std::int64_t delay, std::uint32_t offset,
                   bool timeline = false) SUPPLE_RT;

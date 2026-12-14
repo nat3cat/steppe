@@ -306,27 +306,68 @@ class MidiOutputCycle {
     }
 
   private:
-    std::array<MidiOutputEvent, kMaxMidiOutputEvents> events_{};
+    std::array<MidiOutputEvent, kMaxMidiOutputEvents> events_{}, scratch_{};
     std::size_t count_ = 0, ports_ = 0;
     std::uint32_t offset_ = 0, frames_ = 0;
     std::atomic<std::uint64_t> dropped_{0};
 };
 }  // namespace detail
 
+// Expected byte length of a MIDI 1.0 channel voice message (0x80..0xEF), or 0.
+inline constexpr std::uint8_t channelMidiSize(std::uint8_t status) noexcept SUPPLE_RT {
+    if (status < 0x80 || status >= 0xf0) return 0;
+    return (status & 0xe0) == 0xc0 ? 2 : 3;
+}
+// Whether `bytes[0..size)` is a complete, well-formed MIDI 1.0 channel voice
+// message with 7-bit data bytes.
+inline bool validChannelMidi(const std::uint8_t* bytes, std::size_t size) noexcept SUPPLE_RT {
+    if (!bytes || size == 0) return false;
+    const std::uint8_t expected = channelMidiSize(bytes[0]);
+    if (expected == 0 || size != expected) return false;
+    for (std::uint8_t i = 1; i < expected; ++i)
+        if (bytes[i] >= 0x80) return false;
+    return true;
+}
+inline bool validMidiInput(const MidiInputEvent& e) noexcept SUPPLE_RT {
+    return e.size <= 3 && validChannelMidi(e.bytes, e.size);
+}
+inline bool validMidiOutput(const MidiOutputEvent& e) noexcept SUPPLE_RT {
+    if (!e.size || e.size > 10 || e.bytes[0] < 0x80) return false;
+    const auto status = e.bytes[0];
+    if (status < 0xf0) return validChannelMidi(e.bytes, e.size);
+    if (status == 0xf0) {
+        if (e.size < 2 || e.bytes[e.size - 1] != 0xf7) return false;
+        for (unsigned i = 1; i + 1 < e.size; ++i)
+            if (e.bytes[i] >= 0x80) return false;
+        return true;
+    }
+    unsigned size = 0;
+    if (status == 0xf1 || status == 0xf3)
+        size = 2;
+    else if (status == 0xf2)
+        size = 3;
+    else if (status == 0xf6 || status == 0xf8 || status == 0xfa || status == 0xfb ||
+             status == 0xfc || status == 0xfe || status == 0xff)
+        size = 1;
+    if (size != e.size) return false;
+    for (unsigned i = 1; i < size; ++i)
+        if (e.bytes[i] >= 0x80) return false;
+    return true;
+}
+
 // Whether a device event passes a MIDI route: its port is in `ports` (bit
 // per Backend::midiPorts() index) and its channel matches `fromChannel`
 // (1-based, 0: any). `out` gets the message with its channel set to
-// `toChannel` (0: kept). Only channel messages pass.
+// `toChannel` (0: kept). Only valid channel messages pass.
 inline bool routeMidi(const MidiInputEvent& e, std::uint64_t ports, int fromChannel, int toChannel,
-                      std::uint8_t out[3]) {
-    if (e.size == 0 || e.port >= 64 || ((ports >> e.port) & 1u) == 0) return false;
+                      std::uint8_t out[3]) SUPPLE_RT {
+    if (!validMidiInput(e) || e.port >= 64 || ((ports >> e.port) & 1u) == 0) return false;
     const std::uint8_t status = e.bytes[0];
-    if (status < 0x80 || status >= 0xf0) return false;
     const int ch = status & 0x0f;
     if (fromChannel > 0 && ch != fromChannel - 1) return false;
     out[0] =
         static_cast<std::uint8_t>((status & 0xf0) | (toChannel > 0 ? (toChannel - 1) & 0x0f : ch));
-    out[1] = e.size > 1 ? e.bytes[1] : 0;
+    out[1] = e.bytes[1];
     out[2] = e.size > 2 ? e.bytes[2] : 0;
     return true;
 }
@@ -345,7 +386,7 @@ inline constexpr std::size_t kMaxSyncMidiEvents = 512;  // per callback
 // The size of the sync message `bytes` starts with, or 0 when it is not one
 // (a full frame needs all ten bytes in place). `size` bytes are readable.
 inline std::size_t syncMidiSize(const std::uint8_t* bytes, std::size_t size) SUPPLE_RT {
-    if (size == 0) return 0;
+    if (!bytes || size == 0) return 0;
     switch (bytes[0]) {
         case 0xF8:
         case 0xFA:
@@ -357,13 +398,17 @@ inline std::size_t syncMidiSize(const std::uint8_t* bytes, std::size_t size) SUP
         case 0xF2:
             return size >= 3 && bytes[1] < 0x80 && bytes[2] < 0x80 ? 3 : 0;
         case 0xF0:
-            return size >= 10 && bytes[1] == 0x7F && bytes[3] == 0x01 && bytes[4] == 0x01 &&
-                           bytes[9] == 0xF7
+            return size >= 10 && bytes[1] == 0x7F && bytes[2] < 0x80 && bytes[3] == 0x01 &&
+                           bytes[4] == 0x01 && bytes[5] < 0x80 && bytes[6] < 0x80 &&
+                           bytes[7] < 0x80 && bytes[8] < 0x80 && bytes[9] == 0xF7
                        ? 10
                        : 0;
         default:
             return 0;
     }
+}
+inline bool validSyncMidi(const SyncMidiEvent& e) noexcept SUPPLE_RT {
+    return e.size > 0 && e.size <= e.bytes.size() && syncMidiSize(e.bytes.data(), e.size) == e.size;
 }
 // A device's control message for MIDI learn (ADR-0027): a note, a CC, a
 // program change or a pitch bend, as heard, in arrival order.
@@ -532,6 +577,9 @@ class DummyBackend : public Backend {
     ThreadPolicy callbackPolicy() override;  // Thread mode: its thread's
     std::span<const MidiInputEvent> midiInput() const override { return midi_; }
     std::span<const SyncMidiEvent> syncMidi() const override { return sync_; }
+    std::uint64_t midiDropped() const override {
+        return midiDropped_.load(std::memory_order_relaxed);
+    }
     std::vector<std::string> midiPorts() const override { return options_.midiPorts; }
 
     bool writeMidi(const MidiOutputEvent& event) SUPPLE_RT override {
@@ -570,8 +618,9 @@ class DummyBackend : public Backend {
     std::vector<CapturedMidi> midiCapture_;
     void captureMidi();  // this callback's MIDI output, into midiCapture_
     std::array<std::atomic<std::uint64_t>, 16> midiAsyncDrops_{};
-    std::vector<MidiInputEvent> midi_;  // this cycle's (capacity reserved)
-    std::vector<SyncMidiEvent> sync_;   // likewise
+    std::vector<MidiInputEvent> midi_, midiScratch_;  // this cycle's (preallocated)
+    std::vector<SyncMidiEvent> sync_, syncScratch_;   // likewise
+    std::atomic<std::uint64_t> midiDropped_{0};
     void cycle();
     void finishMidi();
     Options options_;

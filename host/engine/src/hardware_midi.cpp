@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "hardware_midi.h"
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <cmath>
 #include "midi_output.h"
@@ -17,27 +18,37 @@ bool sameName(const std::string& a, const std::string& b) {
 bool later(const auto& a, const auto& b) {
     return a.at > b.at || (a.at == b.at && a.order > b.order);
 }
+std::uint8_t shortMidiOutputSize(std::uint8_t status) noexcept SUPPLE_RT {
+    if (status < 0xf0) return channelMidiSize(status);
+    if (status == 0xf2) return 3;
+    if (status == 0xf1 || status == 0xf3) return 2;
+    if (status == 0xf6 || status == 0xf8 || status == 0xfa || status == 0xfb || status == 0xfc ||
+        status == 0xfe || status == 0xff)
+        return 1;
+    return 0;
+}
 MidiOutputEvent convert(const host::Event& event) SUPPLE_RT {
     MidiOutputEvent result;
     result.frame = event.time;
     if (event.kind == host::Event::Kind::NoteOn || event.kind == host::Event::Kind::NoteOff ||
         event.kind == host::Event::Kind::NoteChoke) {
+        if (event.channel < 0 || event.channel > 15 || event.key < 0 || event.key > 127)
+            return result;
+        if (event.kind == host::Event::Kind::NoteOn && !std::isfinite(event.velocity))
+            return result;
         result.size = 3;
         result.bytes[0] = static_cast<std::uint8_t>(
-            (event.kind == host::Event::Kind::NoteOn ? 0x90 : 0x80) | (event.channel & 15));
+            (event.kind == host::Event::Kind::NoteOn ? 0x90 : 0x80) | event.channel);
         result.bytes[1] = static_cast<std::uint8_t>(event.key);
-        result.bytes[2] = event.kind == host::Event::Kind::NoteOn
-                              ? static_cast<std::uint8_t>(
-                                    std::clamp<long>(std::lround(event.velocity * 127), 1, 127))
-                              : 0;
+        result.bytes[2] =
+            event.kind == host::Event::Kind::NoteOn
+                ? static_cast<std::uint8_t>(std::clamp<long>(
+                      std::lround(std::clamp(event.velocity, 0.0, 1.0) * 127.0), 1, 127))
+                : 0;
     } else if (event.kind == host::Event::Kind::Midi) {
         std::copy_n(event.midi, 3, result.bytes);
-        const auto status = result.bytes[0];
-        result.size = status < 0xf0                      ? ((status & 0xe0) == 0xc0 ? 2 : 3)
-                      : status == 0xf2                   ? 3
-                      : status == 0xf1 || status == 0xf3 ? 2
-                      : status >= 0xf6                   ? 1
-                                                         : 0;
+        result.size = shortMidiOutputSize(result.bytes[0]);
+        if (!validMidiOutput(result)) result.size = 0;
     }
     return result;
 }
@@ -162,7 +173,7 @@ Status prepareHardwareMidi(Plan& plan, Backend& backend, const MidiPortPreferenc
                                 " frames of prepared audio lead");
     return {};
 }
-HardwareMidiRuntime::HardwareMidiRuntime() = default;
+HardwareMidiRuntime::HardwareMidiRuntime() { freeMask_.fill(~std::uint64_t{0}); }
 void HardwareMidiRuntime::prepare(double rate, std::uint32_t channels) {
     historyRate_ = rate;
     historyChannels_ = channels;
@@ -196,51 +207,108 @@ void HardwareMidiRuntime::begin(Backend& backend, std::uint32_t frames) SUPPLE_R
     backend_ = &backend;
     frames_ = frames;
 }
+std::uint16_t HardwareMidiRuntime::allocateSlot() SUPPLE_RT {
+    for (std::size_t w = 0; w < freeMask_.size(); ++w) {
+        if (!freeMask_[w]) continue;
+        const auto bit = static_cast<std::size_t>(std::countr_zero(freeMask_[w]));
+        const auto slot = w * 64 + bit;
+        if (slot >= kHardwareMidiRoutes) break;
+        freeMask_[w] &= ~(std::uint64_t{1} << bit);
+        return static_cast<std::uint16_t>(slot);
+    }
+    return kInvalidSlot;
+}
+void HardwareMidiRuntime::insertActiveSlot(std::uint16_t slot) SUPPLE_RT {
+    std::size_t pos = activeCount_;
+    while (pos > 0 && activeSlots_[pos - 1] > slot) {
+        activeSlots_[pos] = activeSlots_[pos - 1];
+        --pos;
+    }
+    activeSlots_[pos] = slot;
+    ++activeCount_;
+}
+void HardwareMidiRuntime::deactivateSlotAt(std::size_t index) SUPPLE_RT {
+    const auto slot = activeSlots_[index];
+    auto& state = routes_[slot];
+    if (state.release && releasingCount_ > 0) --releasingCount_;
+    state.active = false;
+    state.release = false;
+    freeMask_[slot >> 6] |= std::uint64_t{1} << (slot & 63);
+    for (std::size_t i = index + 1; i < activeCount_; ++i) activeSlots_[i - 1] = activeSlots_[i];
+    --activeCount_;
+    routesDirty_ = true;
+}
+void HardwareMidiRuntime::markReleasing(RouteState& state) SUPPLE_RT {
+    if (!state.release) {
+        state.release = true;
+        ++releasingCount_;
+        routesDirty_ = true;
+    }
+}
 bool HardwareMidiRuntime::write(RouteState& state, const MidiOutputEvent& value) SUPPLE_RT {
+    if (state.port < 0 || state.port >= 16) return false;
     auto event = value;
     event.port = static_cast<std::uint16_t>(state.port);
-    if (!backend_->writeMidi(event)) {
+    if (!validMidiOutput(event) || !backend_->writeMidi(event)) {
         outputDrops_[event.port].fetch_add(1, std::memory_order_relaxed);
         return false;
     }
-    if (event.bytes[0] < 0xf0)
+    if (event.bytes[0] >= 0x80 && event.bytes[0] < 0xf0) {
         state.channels |= static_cast<std::uint16_t>(1u << (event.bytes[0] & 15));
-    const auto key = std::size_t(event.bytes[0] & 15) * 128 + event.bytes[1];
-    if ((event.bytes[0] & 0xf0) == 0x90 && event.bytes[2]) {
-        if (state.held[key] < 65535) ++state.held[key];
-    } else if ((event.bytes[0] & 0xf0) == 0x80 ||
-               ((event.bytes[0] & 0xf0) == 0x90 && !event.bytes[2])) {
-        if (state.held[key]) --state.held[key];
+        if (event.size == 3 && event.bytes[1] < 128 && event.bytes[2] < 128) {
+            const auto key = std::size_t(event.bytes[0] & 15) * 128 + event.bytes[1];
+            const auto kind = event.bytes[0] & 0xf0;
+            if (kind == 0x90 && event.bytes[2]) {
+                if (state.held[key] < 65535) {
+                    ++state.held[key];
+                    ++state.heldCount;
+                }
+            } else if (kind == 0x80 || (kind == 0x90 && !event.bytes[2])) {
+                if (state.held[key]) {
+                    --state.held[key];
+                    --state.heldCount;
+                }
+            }
+        }
     }
     return true;
 }
 bool HardwareMidiRuntime::release(RouteState& state, std::uint32_t at) SUPPLE_RT {
-    for (std::size_t key = 0; key < state.held.size(); ++key)
-        while (state.held[key]) {
-            // The period's buffer, clock and MTC included, keeps the reserve
-            // for whole-port resets.
-            if (backend_->midiOutputUsed() >= kMaxMidiOutputEvents - kMidiReleaseReserve)
-                return false;
-            if (!write(state, {at,
-                               0,
-                               3,
-                               {static_cast<std::uint8_t>(0x80 | (key / 128)),
-                                static_cast<std::uint8_t>(key % 128), 0}}))
-                return false;
-        }
-    for (unsigned channel = 0; channel < 16; ++channel)
-        if (state.channels & (1u << channel)) {
-            if (backend_->midiOutputUsed() >= kMaxMidiOutputEvents - kMidiReleaseReserve)
-                return false;
-            if (!write(state, {at, 0, 3, {static_cast<std::uint8_t>(0xb0 | channel), 64, 0}}))
-                return false;
-        }
+    if (state.heldCount) {
+        for (std::size_t key = 0; key < state.held.size() && state.heldCount; ++key)
+            while (state.held[key]) {
+                // The period's buffer, clock and MTC included, keeps the reserve
+                // for whole-port resets.
+                if (backend_->midiOutputUsed() >= kMaxMidiOutputEvents - kMidiReleaseReserve)
+                    return false;
+                if (!write(state, {at,
+                                   0,
+                                   3,
+                                   {static_cast<std::uint8_t>(0x80 | (key / 128)),
+                                    static_cast<std::uint8_t>(key % 128), 0}}))
+                    return false;
+            }
+    }
+    if (state.channels) {
+        for (unsigned channel = 0; channel < 16; ++channel)
+            if (state.channels & (1u << channel)) {
+                if (backend_->midiOutputUsed() >= kMaxMidiOutputEvents - kMidiReleaseReserve)
+                    return false;
+                if (!write(state, {at, 0, 3, {static_cast<std::uint8_t>(0xb0 | channel), 64, 0}}))
+                    return false;
+            }
+    }
     return true;
 }
 void HardwareMidiRuntime::adopt(Plan& plan, std::uint64_t epoch, bool playing) SUPPLE_RT {
     const bool boundary = epoch != epoch_ || (playing_ && !playing);
     const bool changed = plan_ != &plan || planGeneration_ != plan.generation;
-    if (boundary) {
+    if (!changed && !boundary && !controlsDirty_ && releasingCount_ == 0 && !routesDirty_) {
+        epoch_ = epoch;
+        playing_ = playing;
+        return;
+    }
+    if (boundary && count_ > 0) {
         // Reset-off ports still owe their delayed releases and mute markers.
         // Stale timeline onsets must not start after a stop or locate. Live
         // onsets keep their device clock. Reset-on routes
@@ -251,9 +319,11 @@ void HardwareMidiRuntime::adopt(Plan& plan, std::uint64_t epoch, bool playing) S
             const bool onset = event.size && (event.bytes[0] & 0xf0) == 0x90 && event.bytes[2];
             if (!onset || !queue_[i].timeline) queue_[keep++] = queue_[i];
         }
-        count_ = keep;
-        std::make_heap(queue_.begin(), queue_.begin() + static_cast<std::ptrdiff_t>(count_),
-                       [](const auto& a, const auto& b) { return later(a, b); });
+        if (keep != count_) {
+            count_ = keep;
+            std::make_heap(queue_.begin(), queue_.begin() + static_cast<std::ptrdiff_t>(count_),
+                           [](const auto& a, const auto& b) { return later(a, b); });
+        }
     }
     if (changed) {
         if (!plan_ || (!lead_ && plan.hardwareLead && !fadeLeft_)) {
@@ -269,91 +339,117 @@ void HardwareMidiRuntime::adopt(Plan& plan, std::uint64_t epoch, bool playing) S
         lead_ = plan.hardwareLead;
         leadReported_.store(lead_, std::memory_order_relaxed);
         historyBusy_.store(lead_ || fadeLeft_, std::memory_order_release);
-        for (auto& state : routes_)
-            if (state.active) {
-                auto found = std::find_if(
-                    plan.hardwareMidi.begin(), plan.hardwareMidi.end(), [&](const auto& r) {
-                        return r->id.n == state.id && r->sourceId == state.sourceId &&
-                               r->noteOutId == state.noteOutId && r->port == state.port &&
-                               r->delay == state.delay && r->tap == state.tap &&
-                               r->fromChannel == state.from && r->toChannel == state.to &&
-                               r->port >= 0;
-                    });
-                if (found == plan.hardwareMidi.end()) {
-                    state.release = true;
-                    ++state.generation;
-                }
+        for (std::size_t i = 0; i < activeCount_; ++i) {
+            auto& state = routes_[activeSlots_[i]];
+            auto found = std::find_if(
+                plan.hardwareMidi.begin(), plan.hardwareMidi.end(), [&](const auto& r) {
+                    return r->id.n == state.id && r->sourceId == state.sourceId &&
+                           r->noteOutId == state.noteOutId && r->port == state.port &&
+                           r->delay == state.delay && r->tap == state.tap &&
+                           r->fromChannel == state.from && r->toChannel == state.to && r->port >= 0;
+                });
+            if (found == plan.hardwareMidi.end()) {
+                markReleasing(state);
+                ++state.generation;
             }
+        }
         plan_ = &plan;
         planGeneration_ = plan.generation;
     }
     std::array<std::uint16_t, 16> resetChannels{};
-    for (auto& state : routes_)
-        if (state.active && state.port >= 0 &&
-            !outputControls_[static_cast<std::size_t>(state.port)].enabled) {
-            resetChannels[static_cast<std::size_t>(state.port)] |= state.channels;
+    bool anyReset = false;
+    for (std::size_t i = 0; i < activeCount_;) {
+        auto& state = routes_[activeSlots_[i]];
+        const bool validPort = state.port >= 0 && state.port < 16;
+        const auto p = validPort ? static_cast<std::size_t>(state.port) : std::size_t{0};
+        if (validPort && !outputControls_[p].enabled) {
+            if (state.channels) {
+                resetChannels[p] |= state.channels;
+                anyReset = true;
+            }
             if (!state.release) {
-                state.release = true;
+                markReleasing(state);
                 ++state.generation;
             }
         }
-    for (auto& state : routes_)
-        if (state.active)
-            state.reset = outputControls_[static_cast<std::size_t>(state.port)].resetOnStop;
-    for (auto& state : routes_)
-        if (state.active && boundary && state.reset) {
-            state.release = true;
+        if (validPort) state.reset = outputControls_[p].resetOnStop;
+        if (boundary && state.reset) {
+            markReleasing(state);
             state.started = false;
             ++state.generation;
-            resetChannels[static_cast<std::size_t>(state.port)] |= state.channels;
-        }
-    for (auto& state : routes_)
-        if (state.active && state.release && release(state)) {
-            state.active = false;
-            state.release = false;
-        }
-    for (std::size_t p = 0; p < 16; ++p)
-        for (unsigned channel = 0; channel < 16; ++channel)
-            if (resetChannels[p] & (1u << channel)) {
-                for (const auto cc : {64, 123})
-                    if (!backend_->writeMidi({0,
-                                              static_cast<std::uint16_t>(p),
-                                              3,
-                                              {static_cast<std::uint8_t>(0xb0 | channel),
-                                               static_cast<std::uint8_t>(cc), 0}}))
-                        outputDrops_[p].fetch_add(1, std::memory_order_relaxed);
+            if (validPort && state.channels) {
+                resetChannels[p] |= state.channels;
+                anyReset = true;
             }
-    for (const auto& r : plan.hardwareMidi) {
-        if (r->port < 0 || !outputControls_[static_cast<std::size_t>(r->port)].enabled) continue;
-        auto found = std::find_if(routes_.begin(), routes_.end(), [&](const auto& s) {
-            return s.active && !s.release && s.id == r->id.n;
-        });
-        if (found == routes_.end()) {
-            found = std::find_if(routes_.begin(), routes_.end(),
-                                 [](const auto& s) { return !s.active; });
-            if (found == routes_.end()) {
+        }
+        if (state.release && release(state)) {
+            deactivateSlotAt(i);
+            continue;
+        }
+        ++i;
+    }
+    if (anyReset) {
+        for (std::size_t p = 0; p < 16; ++p)
+            if (resetChannels[p])
+                for (unsigned channel = 0; channel < 16; ++channel)
+                    if (resetChannels[p] & (1u << channel)) {
+                        for (const auto cc : {64, 123})
+                            if (!backend_->writeMidi({0,
+                                                      static_cast<std::uint16_t>(p),
+                                                      3,
+                                                      {static_cast<std::uint8_t>(0xb0 | channel),
+                                                       static_cast<std::uint8_t>(cc), 0}}))
+                                outputDrops_[p].fetch_add(1, std::memory_order_relaxed);
+                    }
+    }
+    activeRouteCount_ = 0;
+    bool missingRoute = false;
+    const std::size_t routeLimit = std::min(plan.hardwareMidi.size(), kHardwareMidiRoutes);
+    for (std::size_t ri = 0; ri < routeLimit; ++ri) {
+        const auto& r = plan.hardwareMidi[ri];
+        if (r->port < 0 || r->port >= 16 ||
+            !outputControls_[static_cast<std::size_t>(r->port)].enabled)
+            continue;
+        std::uint16_t slot = kInvalidSlot;
+        for (std::size_t i = 0; i < activeCount_; ++i) {
+            const auto candidate = activeSlots_[i];
+            const auto& s = routes_[candidate];
+            if (!s.release && s.id == r->id.n) {
+                slot = candidate;
+                break;
+            }
+        }
+        if (slot == kInvalidSlot) {
+            slot = allocateSlot();
+            if (slot == kInvalidSlot) {
                 outputDrops_[static_cast<std::size_t>(r->port)].fetch_add(
                     1, std::memory_order_relaxed);
+                missingRoute = true;
                 continue;
             }
-            const auto generation = found->generation + 1;
-            *found = {};
-            found->generation = generation;
-            found->active = true;
-            found->id = r->id.n;
-            found->sourceId = r->sourceId;
-            found->noteOutId = r->noteOutId;
-            found->port = r->port;
-            found->delay = r->delay;
-            found->tap = r->tap;
-            found->from = r->fromChannel;
-            found->to = r->toChannel;
-            found->started =
+            auto& state = routes_[slot];
+            const auto generation = state.generation + 1;
+            state = {};
+            state.generation = generation;
+            state.active = true;
+            state.id = r->id.n;
+            state.sourceId = r->sourceId;
+            state.noteOutId = r->noteOutId;
+            state.port = r->port;
+            state.delay = r->delay;
+            state.tap = r->tap;
+            state.from = r->fromChannel;
+            state.to = r->toChannel;
+            state.started =
                 boundary && outputControls_[static_cast<std::size_t>(r->port)].resetOnStop;
+            insertActiveSlot(slot);
         }
-        found->reset = outputControls_[static_cast<std::size_t>(r->port)].resetOnStop;
+        routes_[slot].reset = outputControls_[static_cast<std::size_t>(r->port)].resetOnStop;
+        activeRoutes_[activeRouteCount_++] = {static_cast<std::uint16_t>(ri), slot};
     }
-    if (changed) {
+    controlsDirty_ = false;
+    routesDirty_ = missingRoute;
+    if (changed && count_ > 0) {
         std::size_t keep = 0;
         for (std::size_t i = 0; i < count_; ++i) {
             const auto& pending = queue_[i];
@@ -361,9 +457,11 @@ void HardwareMidiRuntime::adopt(Plan& plan, std::uint64_t epoch, bool playing) S
             if (state.active && !state.release && state.generation == pending.generation)
                 queue_[keep++] = pending;
         }
-        count_ = keep;
-        std::make_heap(queue_.begin(), queue_.begin() + static_cast<std::ptrdiff_t>(count_),
-                       [](const auto& a, const auto& b) { return later(a, b); });
+        if (keep != count_) {
+            count_ = keep;
+            std::make_heap(queue_.begin(), queue_.begin() + static_cast<std::ptrdiff_t>(count_),
+                           [](const auto& a, const auto& b) { return later(a, b); });
+        }
     }
     epoch_ = epoch;
     playing_ = playing;
@@ -384,37 +482,38 @@ void HardwareMidiRuntime::collect(Plan& plan, std::int64_t pos, std::uint32_t fr
                                   std::uint32_t offset, bool playing,
                                   std::uint64_t epoch) SUPPLE_RT {
     adopt(plan, epoch, playing);
-    if (!frames) return;
-    for (auto& pointer : plan.hardwareMidi) {
-        auto& route = *pointer;
-        if (route.port < 0 || !outputControls_[static_cast<std::size_t>(route.port)].enabled)
-            continue;
-        auto state = std::find_if(routes_.begin(), routes_.end(), [&](const auto& s) {
-            return s.active && !s.release && s.id == route.id.n;
-        });
-        if (state == routes_.end()) continue;
-        const auto slot = static_cast<std::size_t>(state - routes_.begin());
+    if (!frames || activeRouteCount_ == 0) return;
+    for (std::size_t ar = 0; ar < activeRouteCount_; ++ar) {
+        const auto entry = activeRoutes_[ar];
+        auto& route = *plan.hardwareMidi[entry.routeIndex];
+        const auto slot = static_cast<std::size_t>(entry.slot);
+        auto* state = &routes_[slot];
         auto& source = plan.nodes[route.source];
         auto filter = [&](MidiOutputEvent event) {
-            if (event.size && event.bytes[0] < 0xf0) {
+            if (!validMidiOutput(event)) {
+                event.size = 0;
+                return event;
+            }
+            if (event.bytes[0] < 0xf0) {
                 if (state->from && (event.bytes[0] & 15) != state->from - 1) event.size = 0;
                 if (state->to)
                     event.bytes[0] =
-                        static_cast<std::uint8_t>((event.bytes[0] & 0xf0) | (state->to - 1));
+                        static_cast<std::uint8_t>((event.bytes[0] & 0xf0) | ((state->to - 1) & 15));
             }
             return event;
         };
         auto logical = [&](const MidiOutputEvent& event, bool timeline = false) {
-            if (!event.size) return;
+            if (event.size != 3 || event.bytes[1] >= 128 || event.bytes[2] >= 128) return;
+            const auto kind = event.bytes[0] & 0xf0;
+            if (kind != 0x90 && kind != 0x80) return;
             const auto key = std::size_t(event.bytes[0] & 15) * 128 + event.bytes[1];
-            if ((event.bytes[0] & 0xf0) == 0x90 && event.bytes[2]) {
+            if (kind == 0x90 && event.bytes[2]) {
                 if (state->logical[key] < 65535) {
                     ++state->logical[key];
                     if (timeline) ++state->logicalTimeline[key];
                 }
                 state->velocity[key] = event.bytes[2];
-            } else if ((event.bytes[0] & 0xf0) == 0x80 ||
-                       ((event.bytes[0] & 0xf0) == 0x90 && !event.bytes[2])) {
+            } else {
                 if (state->logical[key]) --state->logical[key];
                 if (timeline && state->logicalTimeline[key]) --state->logicalTimeline[key];
             }
@@ -429,7 +528,8 @@ void HardwareMidiRuntime::collect(Plan& plan, std::int64_t pos, std::uint32_t fr
             if (rack) {
                 if (playing)
                     for (const auto& held : rack->before)
-                        if (held.high)
+                        if (held.high && held.channel >= 0 && held.channel < 16 && held.key >= 0 &&
+                            held.key < 128 && held.velocity > 0 && held.velocity < 128)
                             logical(filter({0,
                                             0,
                                             3,
@@ -438,6 +538,9 @@ void HardwareMidiRuntime::collect(Plan& plan, std::int64_t pos, std::uint32_t fr
                                              static_cast<std::uint8_t>(held.velocity)}}));
             } else {
                 auto restart = [&](const auto& held, std::size_t voice, bool timeline) {
+                    if (held.channel < 0 || held.channel >= 16 || held.key < 0 || held.key >= 128 ||
+                        held.velocity == 0 || held.velocity >= 128)
+                        return;
                     if (std::any_of(stream.begin(), stream.end(), [&](const auto& e) {
                             return e.time == 0 && e.noteId == static_cast<int>(voice);
                         }))
@@ -496,7 +599,8 @@ void HardwareMidiRuntime::collect(Plan& plan, std::int64_t pos, std::uint32_t fr
                 while (next < rack->count && rack->events[next].midi.frame == f) {
                     const auto& e = rack->events[next++].midi;
                     if (!playing) continue;
-                    auto event = filter({f, 0, 3, {e.status, e.data1, e.data2}});
+                    auto event =
+                        filter({f, 0, shortMidiOutputSize(e.status), {e.status, e.data1, e.data2}});
                     logical(event);
                     if (!silent && event.size) schedule(slot, event, route.delay, offset);
                 }
@@ -506,9 +610,9 @@ void HardwareMidiRuntime::collect(Plan& plan, std::int64_t pos, std::uint32_t fr
                     const auto& e = stream[next++];
                     auto event = filter(convert(e));
                     const auto status = event.bytes[0] & 0xf0;
-                    const bool release =
+                    const bool isRelease =
                         event.size && (status == 0x80 || (status == 0x90 && !event.bytes[2]));
-                    if (!playing && !state->reset && release && timeline && e.noteId >= 0 &&
+                    if (!playing && !state->reset && isRelease && timeline && e.noteId >= 0 &&
                         static_cast<std::size_t>(e.noteId) < source.midiBefore.size()) {
                         const auto& before = source.midiBefore[static_cast<std::size_t>(e.noteId)];
                         if (before.high && before.kind == MidiSlot::Kind::Timeline) continue;
@@ -523,17 +627,21 @@ void HardwareMidiRuntime::finish(float* const* out, std::uint32_t channels, std:
                                  bool closing) SUPPLE_RT {
     // A failed audio block still reaches finish: disabling a MIDI port must
     // not depend on successful plug-in processing or a plan handoff.
-    for (auto& state : routes_)
-        if (state.active && !outputControls_[static_cast<std::size_t>(state.port)].enabled) {
+    for (std::size_t i = 0; i < activeCount_;) {
+        auto& state = routes_[activeSlots_[i]];
+        if (state.port >= 0 && state.port < 16 &&
+            !outputControls_[static_cast<std::size_t>(state.port)].enabled) {
             if (!state.release) {
-                state.release = true;
+                markReleasing(state);
                 ++state.generation;
             }
             if (release(state)) {
-                state.active = false;
-                state.release = false;
+                deactivateSlotAt(i);
+                continue;
             }
         }
+        ++i;
+    }
     if (closing) count_ = 0;
     while (count_ && queue_[0].at < frame_ + frames) {
         std::pop_heap(queue_.begin(), queue_.begin() + static_cast<std::ptrdiff_t>(count_),
@@ -554,26 +662,33 @@ void HardwareMidiRuntime::finish(float* const* out, std::uint32_t channels, std:
             else
                 (void)write(state, pending.event);
         } else if (!release(state, pending.event.frame))
-            state.release = true;
+            markReleasing(state);
     }
     if (closing) {
         std::array<std::uint16_t, 16> used{};
-        for (auto& state : routes_)
-            if (state.active) {
-                (void)release(state);
+        bool anyUsed = false;
+        for (std::size_t i = 0; i < activeCount_; ++i) {
+            auto& state = routes_[activeSlots_[i]];
+            (void)release(state);
+            if (state.port >= 0 && state.port < 16 && state.channels) {
                 used[static_cast<std::size_t>(state.port)] |= state.channels;
+                anyUsed = true;
             }
-        for (std::size_t p = 0; p < 16; ++p)
-            for (unsigned c = 0; c < 16; ++c)
-                if (used[p] & (1u << c)) {
-                    for (const auto cc : {64, 123})
-                        if (!backend_->writeMidi({0,
-                                                  static_cast<std::uint16_t>(p),
-                                                  3,
-                                                  {static_cast<std::uint8_t>(0xb0 | c),
-                                                   static_cast<std::uint8_t>(cc), 0}}))
-                            outputDrops_[p].fetch_add(1, std::memory_order_relaxed);
-                }
+        }
+        if (anyUsed) {
+            for (std::size_t p = 0; p < 16; ++p)
+                if (used[p])
+                    for (unsigned c = 0; c < 16; ++c)
+                        if (used[p] & (1u << c)) {
+                            for (const auto cc : {64, 123})
+                                if (!backend_->writeMidi({0,
+                                                          static_cast<std::uint16_t>(p),
+                                                          3,
+                                                          {static_cast<std::uint8_t>(0xb0 | c),
+                                                           static_cast<std::uint8_t>(cc), 0}}))
+                                    outputDrops_[p].fetch_add(1, std::memory_order_relaxed);
+                        }
+        }
         count_ = 0;
     }
     if ((lead_ || fadeLeft_) && historyReady_.load(std::memory_order_acquire) && out &&
@@ -614,11 +729,23 @@ void HardwareMidiRuntime::finish(float* const* out, std::uint32_t channels, std:
 }
 std::span<const MidiInputEvent> HardwareMidiRuntime::input(std::span<const MidiInputEvent> raw,
                                                            const Plan* plan) SUPPLE_RT {
-    if (plan) outputControls_ = plan->midiOutputsSettings;
+    if (plan) {
+        for (std::size_t p = 0; p < 16; ++p) {
+            const auto& next = plan->midiOutputsSettings[p];
+            if (outputControls_[p].enabled != next.enabled ||
+                outputControls_[p].resetOnStop != next.resetOnStop)
+                controlsDirty_ = true;
+            outputControls_[p] = next;
+        }
+    }
     for (const auto& e : raw) {
         const auto settings =
             plan && e.port < 16 ? plan->midiInputsSettings[e.port] : MidiPortSettings{};
         if (!settings.enabled) continue;
+        if (!validMidiInput(e)) {
+            if (e.port < 16) inputDrops_[e.port].fetch_add(1, std::memory_order_relaxed);
+            continue;
+        }
         const auto delay = plan ? time::samplesAt(settings.offsetMs / 1000., plan->rate) : 0;
         if (inputCount_ == inputQueue_.size()) {
             if (e.port < 16) inputDrops_[e.port].fetch_add(1, std::memory_order_relaxed);

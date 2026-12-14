@@ -1159,3 +1159,221 @@ TEST_CASE("hardware MIDI: a stopped live release may reuse a pre-block timeline 
                 engine.stop();
             }
 }
+
+TEST_CASE("hardware MIDI: malformed plugin and device notes are rejected without table overflow") {
+    auto runtime = std::make_unique<detail::HardwareMidiRuntime>();
+    runtime->prepare(48000, 1);
+
+    detail::Plan plan;
+    plan.rate = 48000;
+    plan.generation = 1;
+    plan.nodes.resize(1);
+    auto route = std::make_shared<detail::HardwareRoute>();
+    route->id = model::Id{model::Kind::Route, 1};
+    route->source = 0;
+    route->sourceId = model::Id{model::Kind::Track, 1};
+    route->port = 0;
+    route->tap = model::Tap::PreFx;
+    plan.hardwareMidi.push_back(route);
+
+    // Malformed device inputs are rejected and counted; valid ones pass.
+    const std::array<MidiInputEvent, 5> raw{{
+        {0, 0, 2, {0x90, 60, 100}},   // truncated note-on
+        {1, 0, 3, {0x9f, 128, 100}},  // channel 16, key 128
+        {2, 0, 3, {0x70, 60, 100}},   // non-status
+        {3, 0, 3, {0xc0, 5, 0}},      // overlong program change
+        {4, 0, 2, {0xc0, 5, 0}},      // valid program change
+    }};
+
+    // Malformed plugin notes/MIDI (including channel 16 with key >= 128 / < 0) must not index past
+    // the 2048-entry logical/held tables, while valid notes and system realtime still pass.
+    auto& stream = plan.nodes[0].midiPreFx;
+    host::Event badCh16HighKey;
+    badCh16HighKey.kind = host::Event::Kind::NoteOn;
+    badCh16HighKey.time = 1;
+    badCh16HighKey.channel = 15;
+    badCh16HighKey.key = 128;
+    badCh16HighKey.velocity = 1.0;
+    stream.push_back(badCh16HighKey);
+
+    host::Event badCh16NegKey = badCh16HighKey;
+    badCh16NegKey.time = 2;
+    badCh16NegKey.key = -1;
+    stream.push_back(badCh16NegKey);
+
+    host::Event badRawHighBit;
+    badRawHighBit.kind = host::Event::Kind::Midi;
+    badRawHighBit.time = 3;
+    badRawHighBit.midi[0] = 0x9f;
+    badRawHighBit.midi[1] = 0xff;
+    badRawHighBit.midi[2] = 100;
+    stream.push_back(badRawHighBit);
+
+    host::Event badRawStatus;
+    badRawStatus.kind = host::Event::Kind::Midi;
+    badRawStatus.time = 4;
+    badRawStatus.midi[0] = 0x00;
+    badRawStatus.midi[1] = 60;
+    badRawStatus.midi[2] = 100;
+    stream.push_back(badRawStatus);
+
+    host::Event validCh16Note;
+    validCh16Note.kind = host::Event::Kind::NoteOn;
+    validCh16Note.time = 5;
+    validCh16Note.channel = 15;
+    validCh16Note.key = 127;
+    validCh16Note.velocity = 1.0;
+    stream.push_back(validCh16Note);
+
+    host::Event validClock;
+    validClock.kind = host::Event::Kind::Midi;
+    validClock.time = 6;
+    validClock.midi[0] = 0xf8;
+    stream.push_back(validClock);
+
+    DummyBackend backend({.midiOutputPorts = {"Synth"}});
+    std::vector<MidiInputEvent> acceptedInput;
+    REQUIRE(backend.start({.blockSize = 64, .midiOutputs = true},
+                          [&](auto, float* const* audioOut, std::uint32_t n) {
+                              if (!n) {
+                                  runtime->begin(backend, 0);
+                                  runtime->finish(audioOut, 1, 0, true);
+                                  return;
+                              }
+                              runtime->begin(backend, n);
+                              const auto in = runtime->input(raw, &plan);
+                              acceptedInput.assign(in.begin(), in.end());
+                              runtime->collect(plan, 0, n, 0, true, 1);
+                              runtime->finish(audioOut, 1, n, false);
+                          }));
+    backend.run(1);
+    backend.stop();
+
+    REQUIRE(acceptedInput.size() == 1);
+    CHECK(acceptedInput[0].bytes[0] == 0xc0);
+    CHECK(acceptedInput[0].bytes[1] == 5);
+    CHECK(runtime->dropped(false, 0) == 4);
+
+    REQUIRE(backend.midiCapture().size() >= 2);
+    CHECK(backend.midiCapture()[0].event.bytes[0] == 0x9f);
+    CHECK(backend.midiCapture()[0].event.bytes[1] == 127);
+    CHECK(backend.midiCapture()[0].event.bytes[2] == 127);
+    CHECK(backend.midiCapture()[1].event.size == 1);
+    CHECK(backend.midiCapture()[1].event.bytes[0] == 0xf8);
+    CHECK_FALSE(events(backend, 0x8f).empty());
+}
+
+TEST_CASE("hardware MIDI: active slot cache handles failed-cycle disable, retry and reuse") {
+    auto runtime = std::make_unique<detail::HardwareMidiRuntime>();
+    runtime->prepare(48000, 1);
+    DummyBackend backend({.midiOutputPorts = {"Synth"}});
+
+    detail::Plan plan;
+    plan.rate = 48000;
+    plan.generation = 1;
+    plan.nodes.resize(1);
+    auto route = std::make_shared<detail::HardwareRoute>();
+    route->id = model::Id{model::Kind::Route, 1};
+    route->source = 0;
+    route->sourceId = model::Id{model::Kind::Track, 1};
+    route->port = 0;
+    route->tap = model::Tap::PreFx;
+    plan.hardwareMidi.push_back(route);
+
+    int phase = 0;
+    REQUIRE(backend.start(
+        {.blockSize = 64, .midiOutputs = true}, [&](auto, float* const* audioOut, std::uint32_t n) {
+            if (!n) {
+                runtime->begin(backend, 0);
+                runtime->finish(audioOut, 1, 0, true);
+                return;
+            }
+            runtime->begin(backend, n);
+            plan.nodes[0].midiPreFx.clear();
+            if (phase == 0) {
+                // Activate route and hold a note.
+                runtime->input({}, &plan);
+                host::Event on;
+                on.kind = host::Event::Kind::NoteOn;
+                on.time = 2;
+                on.channel = 0;
+                on.key = 60;
+                on.velocity = 1.0;
+                plan.nodes[0].midiPreFx.push_back(on);
+                runtime->collect(plan, 0, n, 0, true, 1);
+            } else if (phase == 1) {
+                // Steady-state cycle (no routing changes).
+                runtime->input({}, &plan);
+                runtime->collect(plan, 64, n, 0, true, 1);
+            } else if (phase == 2) {
+                // Disable port on a failed cycle (collect skipped; finish
+                // releases).
+                plan.midiOutputsSettings[0].enabled = false;
+                runtime->input({}, &plan);
+            } else if (phase == 3) {
+                // Re-enable port with a delayed route and schedule a future note.
+                plan.midiOutputsSettings[0].enabled = true;
+                route->delay = 128;
+                ++plan.generation;
+                runtime->input({}, &plan);
+                host::Event delayed;
+                delayed.kind = host::Event::Kind::NoteOn;
+                delayed.time = 4;
+                delayed.channel = 0;
+                delayed.key = 62;
+                delayed.velocity = 1.0;
+                plan.nodes[0].midiPreFx.push_back(delayed);
+                runtime->collect(plan, 128, n, 0, true, 1);
+            } else if (phase == 4) {
+                // Change route delay (slot reused with bumped generation): the
+                // pending delayed note 62 from phase 3 must be discarded, while
+                // the new note 64 at delay 0 plays.
+                route->delay = 0;
+                ++plan.generation;
+                runtime->input({}, &plan);
+                host::Event on;
+                on.kind = host::Event::Kind::NoteOn;
+                on.time = 4;
+                on.channel = 0;
+                on.key = 64;
+                on.velocity = 1.0;
+                plan.nodes[0].midiPreFx.push_back(on);
+                runtime->collect(plan, 192, n, 0, true, 1);
+            } else if (phase == 5) {
+                // Remove route while output buffer is already at reserve limit:
+                // release must fail now and retry without starvation on phase 6.
+                plan.hardwareMidi.clear();
+                ++plan.generation;
+                runtime->input({}, &plan);
+                for (std::size_t k = 0; k < kMaxMidiOutputEvents - kMidiReleaseReserve; ++k)
+                    (void)backend.writeMidi({0, 0, 1, {0xf8}});
+                runtime->collect(plan, 256, n, 0, true, 1);
+            } else if (phase == 6) {
+                // Same plan/generation/epoch: deferred release must still retry.
+                runtime->input({}, &plan);
+                runtime->collect(plan, 320, n, 0, true, 1);
+            } else {
+                // Dormant zero-route cycles.
+                runtime->input({}, &plan);
+                runtime->collect(plan, 384, n, 0, true, 1);
+            }
+            runtime->finish(audioOut, 1, n, false);
+            ++phase;
+        }));
+    backend.run(8);
+    backend.stop();
+
+    std::vector<std::pair<std::int64_t, std::uint8_t>> notes;
+    for (const auto& e : backend.midiCapture()) {
+        if (e.event.bytes[0] == 0x90 || e.event.bytes[0] == 0x80)
+            notes.emplace_back(e.frame, e.event.bytes[1]);
+    }
+    // Phase 0: note 60 on at 2; Phase 2: note 60 off at 128 (failed-cycle disable);
+    // Phase 3: note 62 delayed; Phase 4: delay changed -> stale note 62 dropped, note 64 on at 260;
+    // Phase 5: reserve full -> release deferred; Phase 6: note 64 off at 384.
+    REQUIRE(notes.size() == 4);
+    CHECK(notes[0] == std::pair<std::int64_t, std::uint8_t>{2, 60});
+    CHECK(notes[1] == std::pair<std::int64_t, std::uint8_t>{128, 60});
+    CHECK(notes[2] == std::pair<std::int64_t, std::uint8_t>{260, 64});
+    CHECK(notes[3] == std::pair<std::int64_t, std::uint8_t>{384, 64});
+}

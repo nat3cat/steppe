@@ -6,33 +6,8 @@
 #include <limits>
 #include "supple/base/thread.h"
 #include "supple/diagctx/table.h"
+#include "time_sort.h"
 namespace supple::engine::detail {
-namespace {
-bool valid(const MidiOutputEvent& e) SUPPLE_RT {
-    if (!e.size || e.size > 10 || e.bytes[0] < 0x80) return false;
-    const auto status = e.bytes[0];
-    if (status == 0xf0) {
-        if (e.size < 2 || e.bytes[e.size - 1] != 0xf7) return false;
-        for (unsigned i = 1; i + 1 < e.size; ++i)
-            if (e.bytes[i] >= 0x80) return false;
-        return true;
-    }
-    unsigned size = 0;
-    if (status < 0xf0)
-        size = (status & 0xe0) == 0xc0 ? 2 : 3;
-    else if (status == 0xf1 || status == 0xf3)
-        size = 2;
-    else if (status == 0xf2)
-        size = 3;
-    else if (status == 0xf6 || status == 0xf8 || status == 0xfa || status == 0xfb ||
-             status == 0xfc || status == 0xfe || status == 0xff)
-        size = 1;
-    if (size != e.size) return false;
-    for (unsigned i = 1; i < size; ++i)
-        if (e.bytes[i] >= 0x80) return false;
-    return true;
-}
-}  // namespace
 void MidiOutputCycle::begin(std::uint32_t frames, std::size_t ports) SUPPLE_RT {
     count_ = 0;
     ports_ = ports;
@@ -44,7 +19,7 @@ void MidiOutputCycle::chunk(std::uint32_t offset, std::uint32_t frames) SUPPLE_R
 }
 bool MidiOutputCycle::write(const MidiOutputEvent& event) SUPPLE_RT {
     if (event.port >= ports_ || event.frame >= frames_ || count_ == events_.size() ||
-        !valid(event)) {
+        !validMidiOutput(event)) {
         drop();
         return false;
     }
@@ -53,15 +28,14 @@ bool MidiOutputCycle::write(const MidiOutputEvent& event) SUPPLE_RT {
     return true;
 }
 std::span<const MidiOutputEvent> MidiOutputCycle::sorted() SUPPLE_RT {
-    for (std::size_t i = 1; i < count_; ++i)
-        for (std::size_t k = i; k && events_[k].frame < events_[k - 1].frame; --k)
-            std::swap(events_[k], events_[k - 1]);
+    stableFrameSort(std::span<MidiOutputEvent>(events_.data(), count_),
+                    std::span<MidiOutputEvent>(scratch_));
     frames_ = 0;  // writes outside the callback fail
     return {events_.data(), count_};
 }
 MidiOutputUmp midiOutputUmp(const MidiOutputEvent& e) SUPPLE_RT {
     MidiOutputUmp result;
-    if (!valid(e)) return result;
+    if (!validMidiOutput(e)) return result;
     if (e.bytes[0] != 0xf0) {
         result.count = 1;
         result.words[0] =
@@ -88,9 +62,11 @@ MidiOutputUmp midiOutputUmp(const MidiOutputEvent& e) SUPPLE_RT {
     return result;
 }
 bool closingMessage(const MidiOutputEvent& e) SUPPLE_RT {
+    if (!e.size) return false;
     const auto status = e.bytes[0] & 0xf0;
-    return status == 0x80 || (status == 0x90 && !e.bytes[2]) ||
-           (status == 0xb0 && (e.bytes[1] == 64 || e.bytes[1] == 123) && !e.bytes[2]) ||
+    return (e.size == 3 &&
+            (status == 0x80 || (status == 0x90 && !e.bytes[2]) ||
+             (status == 0xb0 && (e.bytes[1] == 64 || e.bytes[1] == 123) && !e.bytes[2]))) ||
            (e.size == 1 && e.bytes[0] == 0xfc);  // a clock slave's Stop (ADR-0073 §9)
 }
 double midiOutputCloseDeadline(double now, double lastScheduled) {

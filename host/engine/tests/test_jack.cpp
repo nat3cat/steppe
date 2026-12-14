@@ -682,3 +682,63 @@ TEST_CASE("JACK MIDI output failures are best effort and writes count losses") {
     backend.stop();
     fake.reset(64);
 }
+
+TEST_CASE("JACK MIDI ingress rejects malformed channel messages and stably sorts reverse ties") {
+    FakeJack& fake = fakeJack();
+    fake.reset(128);
+    JackBackend backend(fakeOptions());
+    std::array<MidiInputEvent, 16> seen{};
+    std::atomic<std::size_t> count{0};
+    std::atomic<bool> listening{false};
+    REQUIRE(backend.start({.blockSize = 128, .midiInputs = true},
+                          [&](const float* const*, float* const* out, std::uint32_t n) {
+                              if (n == 0) return;
+                              if (listening.load(std::memory_order_acquire))
+                                  for (const MidiInputEvent& e : backend.midiInput()) {
+                                      const auto k = count.load(std::memory_order_relaxed);
+                                      if (k < seen.size()) seen[k] = e;
+                                      count.store(k + 1, std::memory_order_release);
+                                  }
+                              for (std::uint32_t i = 0; i < n; ++i) out[0][i] = out[1][i] = 0.0f;
+                          }));
+    fake.stall(1);
+    listening.store(true, std::memory_order_release);
+    const unsigned char badStatus[] = {0x70, 60, 100};
+    const unsigned char shortNote[] = {0x90, 60};
+    const unsigned char longProgram[] = {0xc0, 5, 0};
+    const unsigned char highKey[] = {0x9f, 0x80, 100};
+    const unsigned char highVel[] = {0x90, 60, 0x81};
+    const unsigned char validProgram[] = {0xc2, 7};
+    const unsigned char validNoteA[] = {0x90, 61, 100};
+    const unsigned char validNoteB[] = {0x90, 62, 100};
+    const unsigned char validNotePort1[] = {0x90, 63, 100};
+    fake.midiRaw(0, 1, badStatus, 3);
+    fake.midiRaw(0, 2, shortNote, 2);
+    fake.midiRaw(0, 3, longProgram, 3);
+    fake.midiRaw(0, 4, highKey, 3);
+    fake.midiRaw(0, 5, highVel, 3);
+    // Reverse order with equal-frame ties within port 0 and across port 0 vs port 1.
+    fake.midiRaw(0, 40, validProgram, 2);
+    fake.midiRaw(0, 10, validNoteA, 3);
+    fake.midiRaw(0, 10, validNoteB, 3);
+    fake.midiRaw(1, 10, validNotePort1, 3);
+    fake.stall(0);
+    REQUIRE(waitFor([&] { return count.load(std::memory_order_acquire) >= 4; }));
+    CHECK(waitFor([&] { return backend.midiDropped() == 5; }));
+    backend.stop();
+    REQUIRE(count.load() == 4);
+    CHECK(seen[0].frame == 10);
+    CHECK(seen[0].port == 0);
+    CHECK(seen[0].bytes[1] == 61);
+    CHECK(seen[1].frame == 10);
+    CHECK(seen[1].port == 0);
+    CHECK(seen[1].bytes[1] == 62);
+    CHECK(seen[2].frame == 10);
+    CHECK(seen[2].port == 1);
+    CHECK(seen[2].bytes[1] == 63);
+    CHECK(seen[3].frame == 40);
+    CHECK(seen[3].size == 2);
+    CHECK(seen[3].bytes[0] == 0xc2);
+    CHECK(seen[3].bytes[1] == 7);
+    fake.reset();
+}

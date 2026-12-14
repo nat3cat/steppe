@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
+#include "midi_input.h"
 #include "supple/base/main_thread_wake.h"
 #include "supple/engine/bench_probe.h"
 #include "supple/engine/jack.h"
@@ -184,8 +185,8 @@ struct JackBackend::Impl {
     std::array<JackPort*, kMaxMidiPorts> midiPorts{};
     std::uint32_t midiInputs = 0;
     std::vector<std::string> midiNames;
-    std::vector<MidiInputEvent> periodMidi, blockMidi;  // capacity reserved
-    std::vector<SyncMidiEvent> periodSync, blockSync;   // likewise (ADR-0071)
+    detail::MidiPeriodBuffer<MidiInputEvent, kMaxMidiInputEvents> midi;
+    detail::MidiPeriodBuffer<SyncMidiEvent, kMaxSyncMidiEvents> sync;  // ADR-0071
     std::atomic<std::uint64_t> midiDropped{0};
     std::array<JackPort*, kMaxMidiPorts> midiOutPorts{};
     std::vector<std::string> midiOutNames;
@@ -231,30 +232,18 @@ struct JackBackend::Impl {
             collectMidi(n);
             std::array<float*, kMaxPorts> o;
             std::array<const float*, kMaxPorts> i;
-            std::size_t next = 0, nextSync = 0;  // into periodMidi, periodSync
             for (Frames at = 0; at < n;) {
                 const Frames len = std::min<Frames>(block, n - at);
                 for (std::uint32_t c = 0; c < outputs; ++c) o[c] = out[c] + at;
                 for (std::uint32_t c = 0; c < inputs; ++c) i[c] = in[c] + at;
-                blockMidi.clear();
-                for (; next < periodMidi.size() && periodMidi[next].frame < at + len; ++next) {
-                    MidiInputEvent e = periodMidi[next];
-                    e.frame -= at;
-                    blockMidi.push_back(e);
-                }
-                blockSync.clear();
-                for (; nextSync < periodSync.size() && periodSync[nextSync].frame < at + len;
-                     ++nextSync) {
-                    SyncMidiEvent e = periodSync[nextSync];
-                    e.frame -= at;
-                    blockSync.push_back(e);
-                }
+                (void)midi.chunk(at, len);
+                (void)sync.chunk(at, len);
                 midiOut.chunk(at, len);
                 callback(inputs ? i.data() : nullptr, o.data(), len);
                 at += len;
             }
-            blockMidi.clear();
-            blockSync.clear();
+            midi.clearBlock();
+            sync.clearBlock();
         } else {
             midiOut.chunk(0, 1);
             for (std::uint32_t c = 0; c < outputs; ++c) std::fill_n(out[c], n, 0.0f);
@@ -275,32 +264,36 @@ struct JackBackend::Impl {
     }
 
     // This period's short MIDI messages from every port, sorted by frame, and
-    // its sync messages (ADR-0071); other system messages, other SysEx and
-    // overflow are counted.
+    // its sync messages (ADR-0071); other system messages, other SysEx,
+    // malformed channel messages and overflow are counted.
     void collectMidi(Frames n) SUPPLE_RT {
-        periodMidi.clear();
-        periodSync.clear();
+        midi.clear();
+        sync.clear();
         for (std::uint32_t p = 0; p < midiInputs; ++p) {
             void* buffer = api->portGetBuffer(midiPorts[p], n);
             const std::uint32_t count = buffer ? api->midiGetEventCount(buffer) : 0;
             for (std::uint32_t k = 0; k < count; ++k) {
                 MidiEvent ev{};
                 if (api->midiEventGet(&ev, buffer, k) != 0) continue;
-                if (const auto sync = syncMidiSize(ev.buffer, ev.size); sync && sync == ev.size) {
-                    if (periodSync.size() == periodSync.capacity()) {
+                if (!ev.buffer || ev.size == 0) {
+                    midiDropped.fetch_add(1, std::memory_order_relaxed);
+                    continue;
+                }
+                if (const auto syncSize = syncMidiSize(ev.buffer, ev.size);
+                    syncSize && syncSize == ev.size) {
+                    if (!n) {
                         midiDropped.fetch_add(1, std::memory_order_relaxed);
                         continue;
                     }
                     SyncMidiEvent e;
                     e.frame = std::min<Frames>(ev.time, n - 1);
                     e.port = static_cast<std::uint16_t>(p);
-                    e.size = static_cast<std::uint8_t>(sync);
-                    std::copy_n(ev.buffer, sync, e.bytes.begin());
-                    periodSync.push_back(e);
+                    e.size = static_cast<std::uint8_t>(syncSize);
+                    std::copy_n(ev.buffer, syncSize, e.bytes.begin());
+                    if (!sync.push(e)) midiDropped.fetch_add(1, std::memory_order_relaxed);
                     continue;
                 }
-                if (ev.size == 0 || ev.size > 3 || ev.buffer[0] >= 0xf0 ||
-                    periodMidi.size() == periodMidi.capacity()) {
+                if (!n || !validChannelMidi(ev.buffer, ev.size)) {
                     midiDropped.fetch_add(1, std::memory_order_relaxed);
                     continue;
                 }
@@ -309,15 +302,11 @@ struct JackBackend::Impl {
                 e.port = static_cast<std::uint16_t>(p);
                 e.size = static_cast<std::uint8_t>(ev.size);
                 std::copy_n(ev.buffer, ev.size, e.bytes);
-                periodMidi.push_back(e);
+                if (!midi.push(e)) midiDropped.fetch_add(1, std::memory_order_relaxed);
             }
         }
-        for (std::size_t i = 1; i < periodMidi.size(); ++i)  // stable, allocation-free
-            for (std::size_t k = i; k > 0 && periodMidi[k].frame < periodMidi[k - 1].frame; --k)
-                std::swap(periodMidi[k], periodMidi[k - 1]);
-        for (std::size_t i = 1; i < periodSync.size(); ++i)
-            for (std::size_t k = i; k > 0 && periodSync[k].frame < periodSync[k - 1].frame; --k)
-                std::swap(periodSync[k], periodSync[k - 1]);
+        midi.finalize();
+        sync.finalize();
     }
 
     static void topologyThunk(std::uint32_t, int, void* context) {
@@ -486,10 +475,6 @@ Status JackBackend::start(const BackendConfig& config, Callback callback) {
             api->portRegister(impl->client, port.c_str(), kAudioType, kPortIsInput, 0);
         if (!impl->inPorts[c]) return fail("could not register port " + port);
     }
-    impl->periodMidi.reserve(kMaxMidiInputEvents);
-    impl->blockMidi.reserve(kMaxMidiInputEvents);
-    impl->periodSync.reserve(kMaxSyncMidiEvents);
-    impl->blockSync.reserve(kMaxSyncMidiEvents);
     std::vector<std::string> midiSources;  // the physical MIDI capture ports we listen to
     if (config.midiInputs && api->midiGetEventCount && api->midiEventGet) {
         if (const char** ports =
@@ -656,12 +641,12 @@ BackendStatus JackBackend::status() const {
 
 std::span<const MidiInputEvent> JackBackend::midiInput() const {
     const Impl* m = active_.load(std::memory_order_acquire);  // the audio thread's view
-    return m ? std::span<const MidiInputEvent>(m->blockMidi) : std::span<const MidiInputEvent>();
+    return m ? m->midi.current() : std::span<const MidiInputEvent>();
 }
 
 std::span<const SyncMidiEvent> JackBackend::syncMidi() const {
     const Impl* m = active_.load(std::memory_order_acquire);
-    return m ? std::span<const SyncMidiEvent>(m->blockSync) : std::span<const SyncMidiEvent>();
+    return m ? m->sync.current() : std::span<const SyncMidiEvent>();
 }
 
 std::vector<std::string> JackBackend::midiPorts() const {

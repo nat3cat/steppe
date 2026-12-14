@@ -4,7 +4,45 @@
 #include <array>
 #include "supple/base/spsc.h"
 #include "supple/engine/realtime.h"
+#include "time_sort.h"
 namespace supple::engine::detail {
+// Shared fixed-capacity period staging and block slicing for MIDI/sync inputs.
+// Reuses `block_` as sort scratch during finalize() before any chunk() runs.
+template <class Event, std::size_t Capacity>
+class MidiPeriodBuffer {
+  public:
+    void clear() SUPPLE_RT {
+        count_ = 0;
+        next_ = 0;
+        blockCount_ = 0;
+    }
+    bool push(const Event& event) SUPPLE_RT {
+        if (count_ == Capacity) return false;
+        period_[count_++] = event;
+        return true;
+    }
+    void finalize() SUPPLE_RT {
+        stableFrameSort(std::span<Event>(period_.data(), count_), std::span<Event>(block_));
+        next_ = 0;
+        blockCount_ = 0;
+    }
+    std::span<const Event> chunk(std::uint32_t offset, std::uint32_t frames) SUPPLE_RT {
+        blockCount_ = 0;
+        const std::uint64_t end = std::uint64_t(offset) + frames;
+        while (next_ < count_ && period_[next_].frame < end) {
+            auto event = period_[next_++];
+            event.frame = event.frame > offset ? event.frame - offset : 0;
+            block_[blockCount_++] = event;
+        }
+        return current();
+    }
+    void clearBlock() SUPPLE_RT { blockCount_ = 0; }
+    std::span<const Event> current() const SUPPLE_RT { return {block_.data(), blockCount_}; }
+
+  private:
+    std::array<Event, Capacity> period_{}, block_{};
+    std::size_t count_ = 0, next_ = 0, blockCount_ = 0;
+};
 inline constexpr std::size_t kMidiInputPorts = 16;
 inline constexpr std::size_t kMidiQueueSize = 2048;
 struct TimedMidi {
@@ -52,10 +90,8 @@ class MidiInputBuffer {
     std::array<SpscRing<TimedMidi, kMidiQueueSize>, kMidiInputPorts> queues_;
     std::array<SpscRing<TimedSync, kSyncQueueSize>, kMidiInputPorts> syncQueues_;
     std::atomic<std::uint64_t> dropped_{0};
-    std::array<MidiInputEvent, kMaxMidiInputEvents> period_{}, block_{};
-    std::size_t count_ = 0, next_ = 0;
-    std::array<SyncMidiEvent, kMaxSyncMidiEvents> syncPeriod_{}, syncBlock_{};
-    std::size_t syncCount_ = 0, syncNext_ = 0;
+    MidiPeriodBuffer<MidiInputEvent, kMaxMidiInputEvents> midi_;
+    MidiPeriodBuffer<SyncMidiEvent, kMaxSyncMidiEvents> sync_;
 };
 class MidiSource {
   public:

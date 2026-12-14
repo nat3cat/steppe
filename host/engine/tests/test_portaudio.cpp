@@ -1338,3 +1338,38 @@ TEST_CASE("native output releases survive the audio-device-loss final callback f
     CHECK(output.sent[0].event.bytes[0] == 0x80);
     CHECK(output.sent[0].seconds == output.clock.load());
 }
+
+TEST_CASE("native MIDI sync stably sorts reverse full-capacity ties and counts invalid data") {
+    auto buffer = std::make_unique<detail::MidiInputBuffer>();
+    buffer->names = {"Port 0", "Port 1"};
+    auto at = [](int frame) { return 10.0 + (frame - 64) / 48000.0; };
+    // Invalid channel & sync messages are dropped without taking capacity.
+    buffer->push(0, at(0), midiWord(0x70, 60, 100));     // status < 0x80
+    buffer->push(0, at(0), midiWord(0xc0, 0x80, 0));     // high-bit program change data
+    buffer->push(0, at(0), midiWord(0xf1, 0x80, 0));     // high-bit MTC quarter frame
+    buffer->push(0, at(0), midiWord(0xf2, 0x01, 0x80));  // high-bit SPP MSB
+    const std::uint8_t badFull[10] = {0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x80, 0, 0, 0, 0xF7};
+    buffer->pushSync(0, at(0), badFull, 10);
+    // Reverse frames across 2 ports with 4 ties per port per frame, filling capacity + 3 overflow.
+    for (unsigned port = 0; port < 2; ++port) {
+        const unsigned count = kMaxSyncMidiEvents / 2 + (port == 1 ? 3 : 0);
+        for (unsigned i = 0; i < count; ++i) {
+            const unsigned frame = 63 - (i / 4) % 64;
+            buffer->push(port, at(static_cast<int>(frame)),
+                         midiWord(0xf1, static_cast<unsigned>(i % 128), 0));
+        }
+    }
+    buffer->collect(10.0, 48000.0, 64);
+    const auto events = buffer->syncChunk(0, 64);
+    REQUIRE(events.size() == kMaxSyncMidiEvents);
+    for (std::size_t i = 1; i < events.size(); ++i) {
+        const auto& a = events[i - 1];
+        const auto& b = events[i];
+        CHECK(a.frame <= b.frame);
+        if (a.frame == b.frame) {
+            CHECK(a.port <= b.port);
+            if (a.port == b.port) CHECK(a.bytes[1] < b.bytes[1]);
+        }
+    }
+    CHECK(buffer->dropped() == 5 + 3);
+}
