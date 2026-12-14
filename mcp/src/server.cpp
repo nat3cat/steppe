@@ -26,7 +26,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <cstring>
 #include <string>
+#include <string_view>
 
 namespace supple::mcp {
 namespace {
@@ -512,37 +514,57 @@ namespace {
 
 // The byte source the framing loop waits on: a stream (tests, in-process) or an
 // fd it can poll with the tick's deadline.
-struct Byter {
-    virtual ~Byter() = default;
+struct Reader {
+    virtual ~Reader() = default;
     virtual int wait(
         int timeoutMs,
         const std::vector<Tick::Watch>& watches) = 0;  // >0 ready, 0 not ready (yet), <0 end
-    virtual bool buffered() const { return false; }
-    virtual int get() = 0;  // the byte, or <0 at the end
+    // After wait() > 0: up to `limit` (> 0) ready bytes ending at the first
+    // newline, valid until the next call; empty at the end.
+    virtual std::string_view take(std::size_t limit) = 0;
     virtual void pause(bool) {}
     virtual Status status() const { return {}; }
 };
 
-struct StreamByter : Byter {
-    explicit StreamByter(std::istream& input) : input_(input) {}
+struct StreamReader : Reader {
+    explicit StreamReader(std::istream& input) : input_(input) {}
     int wait(int, const std::vector<Tick::Watch>&) override {
         if (input_.rdbuf()->in_avail() > 0) return 1;
         return input_.peek() == std::char_traits<char>::eof() ? -1 : 1;
     }
-    int get() override { return input_.get(); }
+    // Copies only what the stream holds (or the byte wait() peeked), so an
+    // interactive stream never blocks for more and later lines stay unread.
+    std::string_view take(std::size_t limit) override {
+        auto* buffer = input_.rdbuf();
+        const auto ready =
+            static_cast<std::size_t>(std::max<std::streamsize>(buffer->in_avail(), 1));
+        limit = std::min({limit, ready, sizeof(chunk_)});
+        std::size_t n = 0;
+        while (n < limit) {
+            const auto next = buffer->sbumpc();
+            if (std::char_traits<char>::eq_int_type(next, std::char_traits<char>::eof())) {
+                input_.setstate(std::ios::eofbit);
+                break;
+            }
+            chunk_[n++] = std::char_traits<char>::to_char_type(next);
+            if (chunk_[n - 1] == '\n') break;
+        }
+        return {chunk_, n};
+    }
     std::istream& input_;
+    char chunk_[4096];
 };
 
 // Buffered: a multi-megabyte request costs a few reads, not a poll and a read
 // per byte.
-struct FdByter : Byter {
-    explicit FdByter(int fd) : fd_(fd) {
+struct FdReader : Reader {
+    explicit FdReader(int fd) : fd_(fd) {
 #if defined(_WIN32)
         reader_ = std::thread([this] { readLoop(); });
 #endif
     }
 #if defined(_WIN32)
-    ~FdByter() override {
+    ~FdReader() override {
         {
             std::lock_guard lock(mutex_);
             quit_ = true;
@@ -555,7 +577,6 @@ struct FdByter : Byter {
         reader_.join();
     }
 #endif
-    bool buffered() const override { return pos_ < end_; }
     Status status() const override {
         return readError_.load() ? Status(Error("mcp.read", "failed to read stdio input", "/stdin",
                                                 "check the input pipe or file"))
@@ -604,12 +625,12 @@ struct FdByter : Byter {
         }
         return (fds[0].ready & (kWaitRead | kWaitHangup | kWaitError)) ? 1 : -1;
     }
-    int get() override {
+    std::string_view take(std::size_t limit) override {
         if (pos_ == end_) {
 #if defined(_WIN32)
             {
                 std::lock_guard lock(mutex_);
-                if (!inboxSize_) return -1;
+                if (!inboxSize_) return {};
                 inputReady_.drain();
                 std::copy_n(inbox_, inboxSize_, buffer_);
                 pos_ = 0;
@@ -623,13 +644,18 @@ struct FdByter : Byter {
             while (n < 0 && errno == EINTR);
             if (n <= 0) {
                 if (n < 0) readError_.store(errno);
-                return -1;
+                return {};
             }
             pos_ = 0;
             end_ = static_cast<std::size_t>(n);
 #endif
         }
-        return static_cast<unsigned char>(buffer_[pos_++]);
+        const char* start = buffer_ + pos_;
+        std::size_t n = std::min(limit, end_ - pos_);
+        if (const void* newline = std::memchr(start, '\n', n))
+            n = static_cast<std::size_t>(static_cast<const char*>(newline) - start) + 1;
+        pos_ += n;
+        return {start, n};
     }
 #if defined(_WIN32)
     void readLoop() {
@@ -670,13 +696,12 @@ struct FdByter : Byter {
     std::size_t pos_ = 0, end_ = 0;
 };
 
-// Frames newline-delimited requests. Async service also runs between bytes
-// of partial frames and buffered input; dispatch itself stays model-thread only.
-Status pump(Server& server, Byter& byter, std::ostream* output, const Tick& tick,
+// Each span ends at the next service point (newline, 4 KiB boundary
+// or refill). Service and dispatch both run on the model thread.
+Status pump(Server& server, Reader& reader, std::ostream* output, const Tick& tick,
             detail::NativeWriter* writer = nullptr) {
     const bool periodic = tick.fn && !tick.deadline && !tick.watches;
     std::size_t bytes = 0;
-    bool boundary = true;
     std::string frame;
     bool overflow = false;
     auto last = std::chrono::steady_clock::now();
@@ -684,27 +709,33 @@ Status pump(Server& server, Byter& byter, std::ostream* output, const Tick& tick
         if (tick.fn) tick.fn();
         last = std::chrono::steady_clock::now();
     };
+    const auto serviceTimeout = [&] {
+        if (periodic)
+            return rpc::detail::waitMilliseconds(last + tick.interval -
+                                                 std::chrono::steady_clock::now());
+        if (tick.deadline) {
+            if (auto next = tick.deadline()) {
+                const auto now = std::chrono::steady_clock::now();
+                return *next <= now ? 0 : rpc::detail::waitMilliseconds(*next - now);
+            }
+        }
+        return -1;
+    };
     auto reserveOutput = [&]() -> Status {
         if (!writer) return {};
         if (writer->idle()) return writer->status();
-        byter.pause(true);
+        reader.pause(true);
         for (;;) {
             writer->drainProgress();
             SUPPLE_TRY(writer->status());
             if (writer->idle()) {
-                byter.pause(false);
+                reader.pause(false);
                 return writer->status();
             }
             auto watches = tick.watches ? tick.watches() : std::vector<Tick::Watch>{};
             std::vector<WaitItem> sources{{writer->progress(), kWaitRead}};
             for (const auto& watch : watches) sources.push_back({watch.source, watch.events});
-            int timeout = periodic ? rpc::detail::waitMilliseconds(last + tick.interval -
-                                                                   std::chrono::steady_clock::now())
-                                   : -1;
-            if (tick.deadline)
-                if (const auto next = tick.deadline())
-                    timeout =
-                        rpc::detail::waitMilliseconds(*next - std::chrono::steady_clock::now());
+            const int timeout = serviceTimeout();
             if (timeout == 0) {
                 runTick();
                 continue;
@@ -757,47 +788,35 @@ Status pump(Server& server, Byter& byter, std::ostream* output, const Tick& tick
         output->flush();
         return *output ? Status{} : Status(Error("mcp.write", "failed to write stdio response"));
     };
+    constexpr std::size_t kServiceBytes = 4096;
     while (true) {
         SUPPLE_TRY(reserveOutput());
-        // Inspect async sources at frame boundaries and every 4 KiB while
-        // framing long/continuous input, including the reader's buffered bytes.
-        const bool inspect = boundary || bytes % 4096 == 0 || !byter.buffered();
-        int timeout = inspect && periodic
-                          ? rpc::detail::waitMilliseconds(last + tick.interval -
-                                                          std::chrono::steady_clock::now())
-                          : -1;
-        if (inspect && tick.deadline)
-            if (const auto deadline = tick.deadline()) {
-                const auto now = std::chrono::steady_clock::now();
-                timeout = *deadline <= now ? 0 : rpc::detail::waitMilliseconds(*deadline - now);
-            }
-        if (inspect && timeout == 0) {
+        const int timeout = serviceTimeout();
+        if (timeout == 0) {
             runTick();
             continue;
         }
-        auto watches = inspect && tick.watches ? tick.watches() : std::vector<Tick::Watch>{};
-        const int ready = byter.wait(timeout, watches);
+        auto watches = tick.watches ? tick.watches() : std::vector<Tick::Watch>{};
+        const int ready = reader.wait(timeout, watches);
         if (ready < 0) break;
         if (ready == 0) {
             runTick();
             continue;
         }
-        const int next = byter.get();
-        if (next < 0) break;
-        ++bytes;
-        boundary = next == '\n';
-        if (next != '\n') {
-            if (!overflow) {
-                if (frame.size() < rpc::kMaxMessageBytes)
-                    frame.push_back(static_cast<char>(next));
-                else {
-                    frame.clear();
-                    overflow = true;
-                }
+        auto span = reader.take(kServiceBytes - bytes % kServiceBytes);
+        if (span.empty()) break;
+        bytes += span.size();
+        const bool boundary = span.back() == '\n';
+        if (boundary) span.remove_suffix(1);
+        if (!overflow) {
+            if (span.size() <= rpc::kMaxMessageBytes - frame.size())
+                frame.append(span);
+            else {
+                frame.clear();
+                overflow = true;
             }
-            if (periodic && std::chrono::steady_clock::now() - last >= tick.interval) runTick();
-            continue;
         }
+        if (!boundary) continue;
         if (overflow) {
             SUPPLE_TRY(deliver(json::Value::array(), error(nullptr, -32600, "Message too large")));
             frame.clear();
@@ -816,19 +835,19 @@ Status pump(Server& server, Byter& byter, std::ostream* output, const Tick& tick
         SUPPLE_TRY(deliver(json::Value::array(), error(nullptr, -32600, "Message too large")));
     }
     SUPPLE_TRY(reserveOutput());
-    return byter.status();
+    return reader.status();
 }
 
 }  // namespace
 
 Status Server::serve(std::istream& input, std::ostream& output, Tick tick) {
-    StreamByter byter(input);
-    return pump(*this, byter, &output, tick);
+    StreamReader reader(input);
+    return pump(*this, reader, &output, tick);
 }
 
 Status Server::serve(int fd, std::ostream& output, Tick tick) {
-    FdByter byter(fd);
-    return pump(*this, byter, &output, tick);
+    FdReader reader(fd);
+    return pump(*this, reader, &output, tick);
 }
 Status Server::serve(int inputFd, int outputFd, Tick tick) {
     if (inputFd < 0)
@@ -842,7 +861,7 @@ Status Server::serve(int inputFd, int outputFd, Tick tick) {
 #endif
     auto writer = detail::NativeWriter::create(outputFd);
     if (!writer) return writer.error();
-    FdByter byter(inputFd);
-    return pump(*this, byter, nullptr, tick, writer->get());
+    FdReader reader(inputFd);
+    return pump(*this, reader, nullptr, tick, writer->get());
 }
 }  // namespace supple::mcp

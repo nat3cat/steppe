@@ -34,8 +34,8 @@ struct Raw {
         REQUIRE(rpc::net::connect(fd, address) == 0);
     }
     ~Raw() { rpc::net::close(fd); }
-    void send(const std::string& value) {
-        const auto frame = value + '\n';
+    void send(const std::string& value) { sendBytes(value + '\n'); }
+    void sendBytes(std::string_view frame) {
         std::size_t sent = 0;
         while (sent < frame.size()) {
             auto n = rpc::net::send(fd, frame.data() + sent, frame.size() - sent);
@@ -173,6 +173,46 @@ TEST_CASE("global posted frame bytes refuse excess work independently of request
     next.send(hello);
     held.await(5);
     held.discard();
+    server.stop();
+}
+
+TEST_CASE("a full peer resumes a split frame once and rejects the first excess byte") {
+    Directory dir;
+    auto commands = registry();
+    Host host;
+    cmd::Dispatcher bus(commands, host);
+    Held held;
+    rpc::Server server(commands, bus, [&](auto task) { held.post(std::move(task)); });
+    const auto path = dir.path / "endpoint.sock";
+    REQUIRE(server.start(path));
+    Raw client(path);
+    std::string padded = hello;
+    padded.resize(rpc::kMaxMessageBytes, ' ');
+    client.sendBytes(padded);
+    client.sendBytes("\n");
+    held.await(1);
+
+    const std::string add =
+        R"({"jsonrpc":"2.0","id":2,"method":"counter.add","params":{"value":1}})";
+    padded = add;
+    padded.resize(rpc::kMaxMessageBytes - 1, ' ');
+    // One byte left in the posted budget. The next two frames must wait
+    // in order, and resume even if no more bytes arrive.
+    client.sendBytes(padded);
+    client.send("\n" + add + "\n" + add);
+    held.await(2);
+    held.pop()();
+    held.await(4);
+    for (int i = 1; i <= 3; ++i) {
+        held.pop()();
+        CHECK(host.count == i);
+    }
+
+    Raw over(path);
+    padded.resize(rpc::kMaxMessageBytes + 1, ' ');
+    over.sendBytes(padded);
+    auto reply = over.read();
+    CHECK(reply["error"]["data"]["code"] == "rpc.message_size");
     server.stop();
 }
 

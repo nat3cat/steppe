@@ -930,6 +930,98 @@ TEST_CASE("MCP stdio caps an unterminated oversized frame") {
     CHECK(reply.find("id")->isNull());
 }
 
+namespace {
+// Scripted reads: each underflow exposes only the next piece of `text`, so the
+// stream reader's spans end where a pipe read would.
+struct PieceBuf : std::streambuf {
+    PieceBuf(std::string& text, std::vector<std::size_t> sizes)
+        : text_(text), sizes_(std::move(sizes)) {}
+    int_type underflow() override {
+        if (offset_ == text_.size()) return traits_type::eof();
+        const auto size = std::min(sizes_[piece_++ % sizes_.size()], text_.size() - offset_);
+        char* start = text_.data() + offset_;
+        setg(start, start, start + size);
+        offset_ += size;
+        return traits_type::to_int_type(*start);
+    }
+    std::string& text_;
+    std::vector<std::size_t> sizes_;
+    std::size_t offset_ = 0, piece_ = 0;
+};
+}  // namespace
+
+TEST_CASE("MCP stdio frames spans across reads, service boundaries and oversized lines") {
+    auto commands = registry();
+    Host host;
+    cmd::Dispatcher bus(commands, host);
+    mcp::Server server(commands, bus);
+    auto ping = [](int id) {
+        return R"({"jsonrpc":"2.0","id":)" + std::to_string(id) + R"(,"method":"ping"})";
+    };
+    std::string text =
+        R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})"
+        "\n";
+    // Newlines on, just after and just before 4 KiB service boundaries.
+    for (const auto& [id, end] :
+         std::initializer_list<std::pair<int, std::size_t>>{{2, 4096}, {3, 8193}, {4, 12287}}) {
+        const auto body = ping(id);
+        text += std::string(end - text.size() - body.size() - 1, ' ') + body + '\n';
+    }
+    text += ping(5) + '\n' + ping(6) + '\n' + ping(7) + '\n';  // several frames per read
+    const auto limit = ping(8);
+    text += std::string(rpc::kMaxMessageBytes - limit.size(), ' ') + limit + '\n';  // fits exactly
+    text += std::string(rpc::kMaxMessageBytes + 1, 'x') + '\n';  // refused, then resumes
+    text += ping(9) + '\n' + ping(10);  // unterminated at EOF: never dispatched
+    const std::vector<std::size_t> sizes{1, 4095, 2, 4097, 65536, 13, 1 << 20};
+    std::vector<json::Value> expected;
+    for (int id = 1; id <= 8; ++id) expected.push_back(json::Value(id));
+    expected.push_back(json::Value(nullptr));
+    expected.push_back(json::Value(9));
+    std::string wire;
+    SUBCASE("scripted stream reads") {
+        PieceBuf pieces(text, sizes);
+        std::istream input(&pieces);
+        std::ostringstream output;
+        REQUIRE(server.serve(input, output));
+        wire = output.str();
+    }
+    SUBCASE("descriptor reads") {
+        int fds[2];
+        REQUIRE(makePipe(fds) == 0);
+        std::thread feeder([&] {
+            for (std::size_t at = 0, piece = 0; at < text.size();) {
+                const auto size = std::min(sizes[piece++ % sizes.size()], text.size() - at);
+                const auto wrote = writePipe(fds[1], text.data() + at, size);
+                if (wrote < 0 && errno == EINTR) continue;
+                if (wrote <= 0) break;
+                at += static_cast<std::size_t>(wrote);
+            }
+            closePipe(fds[1]);
+        });
+        std::ostringstream output;
+        const auto status = server.serve(fds[0], output);
+        feeder.join();
+        closePipe(fds[0]);
+        REQUIRE(status);
+        wire = output.str();
+    }
+    std::istringstream lines(wire);
+    std::string line;
+    std::size_t replies = 0;
+    while (std::getline(lines, line)) {
+        const auto reply = parse(line);
+        if (!reply.find("id")) continue;  // a server notification
+        REQUIRE(replies < expected.size());
+        CHECK(*reply.find("id") == expected[replies]);
+        if (expected[replies].isNull())
+            CHECK(reply.find("error")->find("code")->asInt() == -32600);
+        else
+            CHECK(reply.find("result"));
+        ++replies;
+    }
+    CHECK(replies == expected.size());
+}
+
 // The stdio reader polls with the tick's deadline: a service tick keeps
 // running while the server waits, and a request is still answered at once.
 TEST_CASE("the stdio loop runs the service tick while it waits for a request") {

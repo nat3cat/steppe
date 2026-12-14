@@ -705,9 +705,11 @@ an informational Linux-reference diff; DSP values are deterministic per platform
   must fit 104 bytes including the terminator, Windows uses AF_UNIX over
   Winsock with UTF-8 paths and inherited user-profile ACLs, and explicit socket
   directories must be private to the user.
-- **Per-peer, response and client bounds.** `rpc::Server` frames NDJSON up to
-  16 MiB and enforces per-peer caps of 16 posted requests, 32 MiB of posted
-  request frames and 32 MiB of unsent output, removing `POLLIN` while full.
+- **Per-peer, response and client bounds.** `rpc::Server` scans each read once.
+  An NDJSON frame over 16 MiB closes the connection with `rpc.message_size`.
+  Each peer can queue 16 requests, 32 MiB of posted request data and 32 MiB
+  of unsent output, including 64 KiB reserved for error replies. The server
+  pauses `POLLIN` at these limits or while a complete frame awaits room.
   Oversized or queue-exhausting replies return `rpc.response_too_large`
   (`-32000`) with a hint to narrow the query. `rpc::Server` assigns per-topic
   event sequence numbers and publishes only on the model thread. `rpc::Client`
@@ -719,8 +721,9 @@ an informational Linux-reference diff; DSP values are deterministic per platform
   `rpc.invalid_params` data).
 - **MCP framing and versions.** `mcp::Server` supports MCP `2025-06-18` and
   `2025-11-25`, falling back to `2025-11-25` for incompatible newer revisions.
-  Stdio framing retains at most 16 MiB per line, discards the rest of an
-  oversized frame through newline or EOF, and replies `-32600`.
+  The reader consumes up to a newline, a 4 KiB service boundary or the end
+  of buffered input. It retains at most 16 MiB per line, discards the rest
+  of an oversized frame through newline or EOF and replies `-32600`.
 - **Lua sandbox boundaries (`libs/lua-bus`).** Dynamic loading uses a text-only
   `load` wrapper for string and reader-function chunks, rejecting modes
   containing `b` with `nil` and an error while preserving chunk names and

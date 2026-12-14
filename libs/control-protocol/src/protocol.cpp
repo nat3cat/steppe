@@ -15,6 +15,7 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <string_view>
 #include <thread>
 #include <vector>
 #include "endpoint_platform.h"
@@ -69,6 +70,9 @@ std::filesystem::path socketPath(std::string_view instance) {
 }
 
 struct Server::Impl : std::enable_shared_from_this<Impl> {
+    static constexpr std::size_t kPeerBytes = 32 * 1024 * 1024;
+    // Leave room for bounded error replies to requests already in flight.
+    static constexpr std::size_t kOutputLimit = kPeerBytes - 64 * 1024;
     struct Subscription {
         std::string id;
         std::vector<std::string> topics;
@@ -82,14 +86,17 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
         std::size_t outputBytes = 0;
         std::size_t pendingRequests = 0;
         std::size_t pendingBytes = 0;
-        std::string input, sending;
-        std::size_t sent = 0;
-        bool closeAfterWrite = false;
         bool greeted = false;
         cmd::Origin origin{cmd::Origin::Type::Rpc, {}, {}};
         std::vector<Subscription> subscriptions;
         std::uint64_t nextSubscription = 1;
         std::uint64_t dropped = 0;
+
+        // Under outputMutex. Reading more needs at least one byte of credit.
+        bool hasRoom(std::size_t bytes) const {
+            return pendingRequests < 16 && bytes <= kPeerBytes - pendingBytes &&
+                   outputBytes < kOutputLimit;
+        }
     };
     struct Budget {
         std::mutex mutex;
@@ -184,7 +191,7 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
             ++peer->dropped;
             return;
         }
-        if (!event && peer->outputBytes + message.size() > 32 * 1024 * 1024 - 64 * 1024) {
+        if (!event && peer->outputBytes + message.size() > kOutputLimit) {
             const auto* id = value.find("id");
             message = line(rpcError(
                 id ? *id : json::Value(nullptr), -32000, "Response too large",
@@ -358,31 +365,34 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
         }
     }
     void io(const std::shared_ptr<Peer>& peer) {
+        char bytes[8192];
+        std::string_view input;
+        std::string frame;
+        bool closing = false;
+        std::string sending;
+        std::size_t sent = 0;
         while (running) {
-            // Consume already framed input when a response frees a request slot.
-            while (true) {
-                std::size_t newline = peer->input.find('\n');
-                if (newline == std::string::npos) break;
-                {
-                    std::lock_guard lock(peer->outputMutex);
-                    if (peer->closeAfterWrite || peer->pendingRequests >= 16 ||
-                        peer->pendingBytes + newline > 32 * 1024 * 1024 ||
-                        peer->outputBytes >= 32 * 1024 * 1024 - 64 * 1024)
-                        break;
-                    ++peer->pendingRequests;
-                    peer->pendingBytes += newline;
-                }
-                auto frame = peer->input.substr(0, newline);
-                peer->input.erase(0, newline + 1);
-                if (frame.size() > kMaxMessageBytes) {
+            // Scan only this read. If a complete frame cannot be posted,
+            // leave its newline here and stop reading until credit returns.
+            while (!input.empty()) {
+                const auto part = input.substr(0, input.find('\n'));
+                if (part.size() > kMaxMessageBytes - frame.size()) {
                     enqueue(peer, rpcError(nullptr, -32600, "Message too large",
                                            Error("rpc.message_size", "message exceeds 16 MiB")));
-                    std::lock_guard lock(peer->outputMutex);
-                    --peer->pendingRequests;
-                    peer->pendingBytes -= newline;
-                    peer->closeAfterWrite = true;
+                    closing = true;
+                    input = {};
                     break;
                 }
+                frame.append(part);
+                input.remove_prefix(part.size());
+                if (input.empty()) break;
+                {
+                    std::lock_guard lock(peer->outputMutex);
+                    if (!peer->hasRoom(frame.size())) break;
+                    ++peer->pendingRequests;
+                    peer->pendingBytes += frame.size();
+                }
+                input.remove_prefix(1);
                 auto admission = admit(peer, frame);
                 if (!admission) {
                     {
@@ -391,71 +401,56 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
                         peer->pendingBytes -= frame.size();
                     }
                     rejectBusy(peer, frame);
-                    continue;
+                } else {
+                    auto weak = weak_from_this();
+                    post([weak, admission] {
+                        admission->begin();
+                        if (auto self = weak.lock(); self && self->running)
+                            self->process(admission->peer, admission->frame);
+                        admission->finish();
+                    });
                 }
-                auto weak = weak_from_this();
-                post([weak, admission] {
-                    admission->begin();
-                    if (auto self = weak.lock(); self && self->running)
-                        self->process(admission->peer, admission->frame);
-                    admission->finish();
-                });
+                frame.clear();
             }
             short events = 0;
             {
                 std::lock_guard lock(peer->outputMutex);
-                if (!peer->closeAfterWrite && peer->pendingRequests < 16 &&
-                    peer->pendingBytes < 32 * 1024 * 1024 &&
-                    peer->outputBytes < 32 * 1024 * 1024 - 64 * 1024)
-                    events |= POLLIN;
-                if (!peer->sending.empty() || !peer->output.empty()) events |= POLLOUT;
-                if (peer->closeAfterWrite && peer->sending.empty() && peer->output.empty()) break;
+                if (!closing && input.empty() && peer->hasRoom(1)) events |= POLLIN;
+                if (!sending.empty() || !peer->output.empty()) events |= POLLOUT;
+                if (closing && !events) break;
             }
             net::PollFd pfd{peer->fd, events, 0};
             int ready = net::poll(&pfd, 1, 25);
             if (ready < 0 && errno == EINTR) continue;
             if (ready < 0 || (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))) break;
             if (pfd.revents & POLLIN) {
-                char bytes[8192];
                 auto count = net::recv(peer->fd, bytes, sizeof(bytes));
                 if (count <= 0) {
                     if (count < 0 && (errno == EAGAIN || errno == EINTR)) continue;
                     break;
                 }
-                peer->input.append(bytes, static_cast<std::size_t>(count));
-                auto newline = peer->input.find('\n');
-                if ((newline == std::string::npos && peer->input.size() > kMaxMessageBytes) ||
-                    (newline != std::string::npos && newline > kMaxMessageBytes)) {
-                    enqueue(peer, rpcError(nullptr, -32600, "Message too large",
-                                           Error("rpc.message_size", "message exceeds 16 MiB")));
-                    std::lock_guard lock(peer->outputMutex);
-                    peer->closeAfterWrite = true;
-                }
+                input = {bytes, static_cast<std::size_t>(count)};
             }
             if (pfd.revents & POLLOUT) {
+                if (sending.empty()) {
+                    std::lock_guard lock(peer->outputMutex);
+                    if (peer->output.empty()) continue;
+                    sending = std::move(peer->output.front());
+                    peer->output.pop_front();
+                    sent = 0;
+                }
+                auto n = net::send(peer->fd, sending.data() + sent, sending.size() - sent);
+                if (n < 0 && (errno == EAGAIN || errno == EINTR)) continue;
+                if (n <= 0) break;
+                sent += static_cast<std::size_t>(n);
                 {
                     std::lock_guard lock(peer->outputMutex);
-                    if (peer->sending.empty() && !peer->output.empty()) {
-                        peer->sending = std::move(peer->output.front());
-                        peer->output.pop_front();
-                        peer->sent = 0;
-                    }
+                    peer->outputBytes -= static_cast<std::size_t>(n);
                 }
-                {
-                    std::lock_guard lock(peer->outputMutex);
-                    if (peer->sending.empty()) continue;
-                    auto n = net::send(peer->fd, peer->sending.data() + peer->sent,
-                                       peer->sending.size() - peer->sent);
-                    if (n > 0) {
-                        peer->sent += static_cast<std::size_t>(n);
-                        peer->outputBytes -= static_cast<std::size_t>(n);
-                        if (peer->sent == peer->sending.size()) {
-                            peer->sending.clear();
-                        }
-                    } else if (n < 0 && errno != EAGAIN && errno != EINTR)
-                        break;
+                if (sent == sending.size()) {
+                    sending.clear();
+                    dropNotice(peer);
                 }
-                if (peer->sending.empty()) dropNotice(peer);
             }
         }
         auto closingFd = peer->fd.exchange(net::invalid);
