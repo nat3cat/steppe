@@ -17,7 +17,8 @@ namespace supple::engine::detail {
 
 namespace {
 // A graph seeds one helper per this much static weight (prefix tasks plus
-// their stages): 128 strips of one plug-in seed one, 32 or 64 seed none.
+// TaskGraph::prefixWeight): 128 strips of one effect seed one, 32 or 64 seed
+// none; five strips of an instrument and two effects (32 each) seed one.
 constexpr std::uint64_t kWeightPerHelper = 160;
 // A callback is high above this share of its period (percent), and busy
 // above kBusyPercent. Normal-priority helpers join later, so they need more.
@@ -31,14 +32,14 @@ void LiveDemand::enable(bool elevated) {
 }
 
 unsigned LiveDemand::select(const TaskGraph& g, unsigned cap) SUPPLE_RT {
-    const Shape shape{std::min(g.serialFrom, g.size()), g.prefixStages, g.prefixBridged,
+    const Shape shape{std::min(g.serialFrom, g.size()), g.prefixWeight, g.prefixBridged,
                       g.parallelism, cap};
     if (shape != shape_) {
         // Another graph: carry the level in proportion to the static weight
         // (an edit keeps it, a far lighter graph falls to its seed), keep the
         // blocking bridged width, and gather evidence afresh.
-        const std::uint64_t was = std::uint64_t{shape_.tasks} + shape_.stages;
-        const std::uint64_t weight = std::uint64_t{shape.tasks} + shape.stages;
+        const std::uint64_t was = std::uint64_t{shape_.tasks} + shape_.weight;
+        const std::uint64_t weight = std::uint64_t{shape.tasks} + shape.weight;
         const std::uint64_t carried = was == 0 ? 0 : (level_ * weight + was / 2) / was;
         const unsigned width = std::min(shape.parallelism, shape.bridged);
         floor_ = std::min(cap, width > 0 ? width - 1 : 0u);

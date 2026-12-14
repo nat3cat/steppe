@@ -1203,25 +1203,32 @@ void buildGraphs(Plan& p, const std::vector<const host::Instance*>& restartingNo
     }
     p.liveGraph = std::make_unique<TaskGraph>();
     p.liveGraph->build(ldeps);
-    // The live pool's Auto weights (LiveDemand): the stages and rack modules
-    // of the tasks its helpers share, [0, serialFrom), and how many of those
-    // tasks have a runnable isolated (bridged) plug-in. `nodes` maps a task
-    // to its node (nullptr: the task is the node). The callback runs p.graph
-    // without the renderer, p.liveGraph with it; the renderer's pool ignores
-    // them.
+    // The live pool's Auto weights (LiveDemand) for the tasks its helpers
+    // share, [0, serialFrom): one for each stage and rack module, and
+    // kInstrument more for each runnable instrument, whose voices cost far
+    // more than an effect (an instrument strip with two inserts weighs 32
+    // with its task, so about five seed a helper before any measurement);
+    // and how many of those tasks have a runnable isolated (bridged)
+    // plug-in. `nodes` maps a task to its node (nullptr: the task is the
+    // node). The callback runs p.graph without the renderer, p.liveGraph
+    // with it; the renderer's pool ignores them.
     auto weigh = [&](TaskGraph& g, const std::vector<std::size_t>* nodes) {
+        constexpr std::uint64_t kInstrument = 28;
         const std::uint32_t end = std::min(g.serialFrom, g.size());
-        g.prefixStages = g.prefixBridged = 0;
+        std::uint64_t weight = 0;
+        g.prefixBridged = 0;
         for (std::uint32_t t = 0; t < end; ++t) {
             const Node& n = p.nodes[nodes ? (*nodes)[t] : t];
             bool bridged = false;
             forEachStage(n, [&](const Stage& st) {
-                ++g.prefixStages;
-                bridged = bridged || (st.instance && st.instance->isolated() && runs(st.instance));
+                const bool runnable = st.instance && runs(st.instance);
+                weight += 1 + (runnable && st.instrument ? kInstrument : 0);
+                bridged = bridged || (runnable && st.instance->isolated());
             });
-            if (n.rack) g.prefixStages += static_cast<std::uint32_t>(n.rack->instances.size());
+            if (n.rack) weight += n.rack->instances.size();
             if (bridged) ++g.prefixBridged;
         }
+        g.prefixWeight = static_cast<std::uint32_t>(std::min<std::uint64_t>(weight, UINT32_MAX));
     };
     weigh(*p.graph, nullptr);
     weigh(*p.liveGraph, &p.liveNodes);

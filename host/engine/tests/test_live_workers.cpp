@@ -9,6 +9,7 @@
 #include <random>
 #include <semaphore>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "live_workers.h"
@@ -546,17 +547,18 @@ TEST_CASE("live pool: the serial tail runs on the callback once helpers are rele
 }
 
 namespace {
-// A live mix: `count` independent strips of `stages` stages each (`bridged`
-// of them with a bridged stage), then a master that reads them all.
+// A live mix: `count` independent strips of `weight` each beyond their task
+// (TaskGraph::prefixWeight; `bridged` of them with a bridged stage), then a
+// master that reads them all.
 std::vector<std::vector<std::uint32_t>> stripDeps(std::uint32_t count) {
     std::vector<std::vector<std::uint32_t>> deps(count + 1);
     for (std::uint32_t i = 0; i < count; ++i) deps[count].push_back(i);
     return deps;
 }
-void strips(TaskGraph& g, std::uint32_t count, std::uint32_t stages = 1,
+void strips(TaskGraph& g, std::uint32_t count, std::uint32_t weight = 1,
             std::uint32_t bridged = 0) {
     g.build(stripDeps(count));
-    g.prefixStages = count * stages;
+    g.prefixWeight = count * weight;
     g.prefixBridged = bridged;
 }
 // `count` callbacks, each a job on `g` then its time as `percent` of its
@@ -598,9 +600,68 @@ TEST_CASE("live demand: a graph's static cost seeds its helpers, within its caps
     g.build({{}, {}, {0}, {1}, {2, 3}});
     REQUIRE(g.parallelism == 2);
     REQUIRE(g.serialFrom == 4);
-    g.prefixStages = 4;
+    g.prefixWeight = 4;
     g.prefixBridged = 4;
     CHECK(chains.select(g, 7) == 1);
+}
+
+// What plan_prepare's weigh gives a strip of an instrument and two effects:
+// a weight per stage, 28 more for the instrument.
+constexpr std::uint32_t kSynthStrip = 3 + 28;
+
+TEST_CASE("live demand: instruments seed helpers from the first callback; effects do not") {
+    TaskGraph g;
+    for (std::uint32_t tracks : {8u, 24u, 32u}) {  // effects alone stay serial
+        LiveDemand d;
+        strips(g, tracks, 3);
+        CHECK(d.select(g, 7) == 0);
+    }
+    const std::pair<std::uint32_t, unsigned> seeds[] = {{4, 0},  {5, 1},  {8, 1}, {12, 2},
+                                                        {24, 4}, {32, 6}, {40, 7}};
+    for (auto [tracks, helpers] : seeds) {
+        LiveDemand d;
+        d.enable(true);
+        strips(g, tracks, kSynthStrip);
+        CAPTURE(tracks);
+        CHECK(d.select(g, 7) == helpers);
+        CHECK(d.select(g, 3) == std::min(helpers, 3u));  // the graph changed: within the cap
+    }
+    // An instrument's weight never overflows the rescale, and the cap holds.
+    LiveDemand huge;
+    g.build(stripDeps(64));
+    g.prefixWeight = UINT32_MAX;
+    CHECK(huge.select(g, 7) == 7);
+    TaskGraph light;
+    strips(light, 8);
+    CHECK(huge.select(light, 7) == 0);
+    CHECK(huge.select(g, 7) == 7);
+}
+
+TEST_CASE("live demand: an instrument edit rescales the level; removing them scales it down") {
+    LiveDemand d;
+    d.enable(true);
+    TaskGraph synths;
+    strips(synths, 24, kSynthStrip);
+    REQUIRE(d.select(synths, 7) == 4);
+    REQUIRE(callbacks(d, synths, 7, 30, LiveDemand::kGrowAfter) == 5);
+    // One instrument fewer: one strip of effects alone. The level carries.
+    TaskGraph edited;
+    edited.build(stripDeps(24));
+    edited.prefixWeight = 23 * kSynthStrip + 3;
+    CHECK(d.select(edited, 7) == 5);
+    // A second instrument on one track: the measured level carries too.
+    edited.prefixWeight = 24 * kSynthStrip + 1 + 28;
+    CHECK(d.select(edited, 7) == 5);
+    // Every instrument removed: the level scales down to a helper, which
+    // sustained low use then removes.
+    TaskGraph effects;
+    strips(effects, 24, 3);
+    CHECK(d.select(effects, 7) == 1);
+    const std::uint32_t hold = LiveDemand::kHold * LiveDemand::kWindow;
+    CHECK(callbacks(d, effects, 7, 10, hold - 1) == 1);
+    CHECK(callbacks(d, effects, 7, 10, 1) == 0);
+    // And back: the instruments seed their helpers again.
+    CHECK(d.select(synths, 7) == 4);
 }
 
 TEST_CASE("live demand: sustained pressure adds a helper at a time; a spike adds none") {

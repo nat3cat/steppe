@@ -14,10 +14,10 @@ class Backend;
 namespace detail {
 
 // The Auto helper count: how many helpers a job wakes, from its graph's
-// static cost (TaskGraph::prefixStages, prefixBridged) and the measured time
+// static cost (TaskGraph::prefixWeight, prefixBridged) and the measured time
 // of callbacks that have ended. Plain state the callback owns (enable() runs
 // on main before the pool is published): no clock, atomics, loops or graph
-// references. It seeds a graph serial unless it is large, adds one helper
+// references. It seeds a graph serial unless it is heavy, adds one helper
 // when a callback's p99 passes a share of its period and removes one only
 // after sustained low use, never below the jobs' blocking bridged width.
 class LiveDemand {
@@ -38,7 +38,7 @@ class LiveDemand {
 
   private:
     struct Shape {
-        std::uint32_t tasks = 0, stages = 0, bridged = 0, parallelism = 0;
+        std::uint32_t tasks = 0, weight = 0, bridged = 0, parallelism = 0;
         unsigned cap = 0;
         bool operator==(const Shape&) const = default;
     };

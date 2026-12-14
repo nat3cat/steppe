@@ -66,11 +66,11 @@ struct TaskGraph {
     // no such suffix exists; 0 for a chain. Only the live pool uses it.
     std::uint32_t serialFrom = 0;
     // Optional static cost of tasks [0, serialFrom) for the live pool's Auto
-    // helper count (LiveDemand), set by the plan after build(): their
-    // processing stages (plug-ins, modules), and how many have a bridged
-    // stage, whose calls may block (ADR-0085). Unset, Auto weighs the tasks
-    // alone and keeps no helper for bridged waits.
-    std::uint32_t prefixStages = 0;
+    // helper count (LiveDemand), set by the plan after build(): their weight
+    // beyond one a task (a stage or module each, more for an instrument), and
+    // how many have a bridged stage, whose calls may block (ADR-0085). Unset,
+    // Auto weighs the tasks alone and keeps no helper for bridged waits.
+    std::uint32_t prefixWeight = 0;
     std::uint32_t prefixBridged = 0;
 
     // `deps[i]` lists the tasks task i reads from; every one must be < i.
