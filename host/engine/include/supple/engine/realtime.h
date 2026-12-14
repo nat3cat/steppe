@@ -1688,20 +1688,20 @@ class Engine {
     void captureEnding();
     std::int64_t captureHeard() const;  // the capture epoch's song count heard
     Result<LaunchPlaced> placeLaunch(std::span<const LaunchRequest> requests,
-                                     model::LaunchQuantize quantize) const;
-    // launch()'s one attempt: placed, published and decided; `missed` when
-    // every slot it published was missed.
-    // `into`: a launch placed again goes back into its own slot, keeping its
-    // order (round 207 F1).
-    Result<LaunchPlaced> publishLaunch(std::span<const LaunchRequest> requests,
-                                       model::LaunchQuantize quantize, bool& missed,
-                                       LaunchSlot* into = nullptr,
-                                       const LaunchPlaced* given = nullptr);
+                                     model::LaunchQuantize quantize,
+                                     const LaunchClock* batch = nullptr) const;
+    // A retried launch keeps its slot and order. One service pass works from
+    // one clock, even when publishing a slot lets the renderer advance.
+    Result<LaunchPlaced> queueLaunches(std::span<const LaunchRequest> requests,
+                                       model::LaunchQuantize quantize, LaunchSlot* into,
+                                       const LaunchClock* batch);
+    // False when every published slot missed its frame.
+    Result<bool> publishLaunch(std::span<const LaunchRequest> requests,
+                               model::LaunchQuantize quantize, const LaunchPlaced& placed,
+                               LaunchSlot* into);
     // A waiting slot whose launch a newer one on its track replaced: freed.
     void freeLaunchSlot(LaunchSlot& s, std::uint64_t st);
     bool replaced(const LaunchSlot& s) const;
-    // placeLaunchesAgain: `slot`'s launch placed again in its own slot.
-    Result<LaunchPlaced> launchInto(LaunchSlot& slot);
     // placeLaunch on a playrate plan while playing (S3): the first stream
     // frame at or after `floor` whose song position, on a copy of the
     // running rate timeline, reaches the quantize boundary.

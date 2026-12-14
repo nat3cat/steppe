@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <utility>
 
 #include "plan.h"
 #include "rack_runtime.h"
@@ -19,7 +20,7 @@ namespace supple::engine {
 // later stream sample's song position follows (unity plans; the loop folds).
 struct Engine::LaunchClock {
     std::uint64_t epoch = 0;
-    std::int64_t stream = 0, pos = 0;
+    std::int64_t stream = 0, pos = 0, rendered = 0;
     bool playing = false;
     LoopRange loop;
 };
@@ -100,6 +101,7 @@ const detail::Node* nodeOf(const detail::Plan& p, model::Id track) {
 bool Engine::launchClock(LaunchClock& c) const {
     const TransportSnapshot t = transportSnapshot();
     c.epoch = t.epoch;
+    c.rendered = shared_.rendered.renderedStream_.load();
     c.loop = t.loop;
     c.playing = shared_.xport.wantPlaying_.load(std::memory_order_acquire);
     if (control().relocating_) {
@@ -142,13 +144,16 @@ bool Engine::launchClock(LaunchClock& c) const {
 }
 
 Result<Engine::LaunchPlaced> Engine::placeLaunch(std::span<const LaunchRequest> requests,
-                                                 model::LaunchQuantize quantize) const {
+                                                 model::LaunchQuantize quantize,
+                                                 const LaunchClock* batch) const {
     const detail::Plan* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     if (!plan || !control().latest_)
         return Error("launch.engine", "no project is loaded in the engine", "",
                      "start the engine with a project first");
     LaunchClock clock;
-    if (!launchClock(clock))
+    if (batch)
+        clock = *batch;
+    else if (!launchClock(clock))
         return Error("launch.later", "the transport is relocating", "", "launch again in a moment");
     // Each track's floor: its executor's position plus that executor's block.
     // A rack Notes feed following the track is a target too (ADR-0097).
@@ -168,7 +173,7 @@ Result<Engine::LaunchPlaced> Engine::placeLaunch(std::span<const LaunchRequest> 
                 const bool rendered =
                     start_.options_.anticipative && !n.live && !control().relocating_;
                 std::int64_t at =
-                    rendered ? std::max(shared_.rendered.renderedStream_.load(), clock.stream) +
+                    rendered ? std::max(clock.rendered, clock.stream) +
                                    std::max(start_.options_.renderBlock, start_.config_.blockSize)
                              : clock.stream + start_.config_.blockSize;
                 // Never before where that executor's block may already reach.
@@ -403,64 +408,47 @@ void Engine::voidRateLaunches(std::int64_t device) {
 
 Result<Engine::LaunchPlaced> Engine::launch(std::span<const LaunchRequest> requests,
                                             model::LaunchQuantize quantize) {
+    return queueLaunches(requests, quantize, nullptr, nullptr);
+}
+
+Result<Engine::LaunchPlaced> Engine::queueLaunches(std::span<const LaunchRequest> requests,
+                                                   model::LaunchQuantize quantize, LaunchSlot* into,
+                                                   const LaunchClock* batch) {
     const detail::Plan* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     if (!plan)
         return Error("launch.engine", "no project is loaded in the engine", "",
                      "start the engine with a project first");
     for (const LaunchRequest& r : requests)
         if (auto refused = launchRefused(*plan, r)) return std::move(*refused);
-    // Placed, published, then decided. If every executor's horizon passed
-    // it meanwhile (a placement on a playrate plan integrates the rate up to
-    // the boundary), it is placed again at once, the slots reused.
-    for (int attempt = 0;; ++attempt) {
-        bool missed = false;
-        auto placed = publishLaunch(requests, quantize, missed);
-        if (!placed || !missed || attempt == 2) {
-            return placed;
-        }
-    }
-}
 
-Result<Engine::LaunchPlaced> Engine::launchInto(LaunchSlot& slot) {
-    const detail::Plan* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
-    if (!plan)
-        return Error("launch.engine", "no project is loaded in the engine", "",
-                     "start the engine with a project first");
-    const LaunchRequest r = slot.request;
-    if (auto refused = launchRefused(*plan, r)) return std::move(*refused);
-    // Worked out as its relocation began this epoch (round 227): that frame,
-    // if every executor's horizon still allows it (else missed, placed again
-    // by the usual rule).
-    std::optional<LaunchPlaced> again;
-    // (The epoch it is placed in: one a relocation is beginning, or the
-    // running one.)
-    const std::uint64_t into = control().playStart_ ? control().playStart_->first
-                               : control().relocating_
-                                   ? control().relocating_->first
-                                   : shared_.xport.epoch_.load(std::memory_order_acquire);
-    if (slot.againEpoch.load(std::memory_order_acquire) == into) again = slot.again;
-    // A frame for an epoch a later relocation ended was superseded (placed
-    // now by this epoch's rule), not given up: not compared.
-    const std::uint64_t forEpoch = slot.againEpoch.load(std::memory_order_acquire);
-    const int why = slot.againWhy == kAgainFrame && forEpoch != into && forEpoch != UINT64_MAX
-                        ? -1
-                        : slot.againWhy;
-    slot.againWhy = -1;
-    const std::int64_t wanted = why == kAgainFrame ? slot.again.anchorSample : slot.queuedAnchor;
-    const auto later = [&](const Result<LaunchPlaced>& placed) {
-        if (why < 0 || !placed || placed->anchorSample == wanted) return;
-        ++control().launchPlacedLater_[why == kAgainNoFrame ? kLaterNoFrame
-                                       : again              ? kLaterPassed
-                                                            : kLaterGivenUp];
-    };
+    // Prefer the frame computed when this relocation began. If a later
+    // relocation superseded it, there is no deadline to charge as missed.
+    const LaunchPlaced* again = nullptr;
+    int why = -1;
+    std::int64_t wanted = 0;
+    if (into) {
+        const auto epoch = batch ? batch->epoch : shared_.xport.epoch_.load();
+        const auto forEpoch = into->againEpoch.load(std::memory_order_acquire);
+        if (forEpoch == epoch) again = &into->again;
+        why = std::exchange(into->againWhy, -1);
+        if (why == kAgainFrame && !again && forEpoch != UINT64_MAX) why = -1;
+        wanted = why == kAgainFrame ? into->again.anchorSample : into->queuedAnchor;
+    }
+    // Publication still checks the live horizons. If they have passed the
+    // entire request, place it again with a fresh clock, reusing its slots.
     for (int attempt = 0;; ++attempt) {
-        bool missed = false;
-        auto placed = publishLaunch(std::span(&r, 1), slot.quantize, missed, &slot,
-                                    attempt == 0 && again ? &*again : nullptr);
-        if (!placed || !missed || attempt == 2) {
-            later(placed);
-            return placed;
-        }
+        auto placed = attempt == 0 && again
+                          ? Result<LaunchPlaced>(*again)
+                          : placeLaunch(requests, quantize, attempt == 0 ? batch : nullptr);
+        if (!placed) return placed;
+        const auto accepted = publishLaunch(requests, quantize, *placed, into);
+        if (!accepted) return accepted.error();
+        if (!*accepted && attempt < 2) continue;
+        if (why >= 0 && placed->anchorSample != wanted)
+            ++control().launchPlacedLater_[why == kAgainNoFrame ? kLaterNoFrame
+                                           : again              ? kLaterPassed
+                                                                : kLaterGivenUp];
+        return placed;
     }
 }
 
@@ -522,12 +510,10 @@ void Engine::freeLaunchSlot(LaunchSlot& s, std::uint64_t st) {
         shared_.launch.launchesQueued_.fetch_sub(1);
 }
 
-Result<Engine::LaunchPlaced> Engine::publishLaunch(std::span<const LaunchRequest> requests,
-                                                   model::LaunchQuantize quantize, bool& missed,
-                                                   LaunchSlot* into, const LaunchPlaced* given) {
+Result<bool> Engine::publishLaunch(std::span<const LaunchRequest> requests,
+                                   model::LaunchQuantize quantize, const LaunchPlaced& placed,
+                                   LaunchSlot* into) {
     const detail::Plan* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
-    auto placed = given ? Result<LaunchPlaced>(*given) : placeLaunch(requests, quantize);
-    if (!placed) return placed;
     // Every ack in first, so each applied slot's log entries exist before a
     // slot is chosen (round 205 F2), and what the executors have judged
     // unheard taken back and voided (round 207 F1: with no service between,
@@ -538,6 +524,7 @@ Result<Engine::LaunchPlaced> Engine::publishLaunch(std::span<const LaunchRequest
     auto& slots = *shared_.launch.launchSlots_;
     const ExecutorMask required = start_.options_.anticipative ? kBothBits : kLiveBit;
     std::vector<std::pair<LaunchSlot*, std::uint64_t>> published;
+    published.reserve(requests.size());
     for (const LaunchRequest& r : requests) {
         // The track's waiting slot, else a free one or one every executor is
         // done with. Taking it (a new generation) fails if an executor
@@ -615,15 +602,15 @@ Result<Engine::LaunchPlaced> Engine::publishLaunch(std::span<const LaunchRequest
         slot->action.store(static_cast<std::uint8_t>(r.action), std::memory_order_relaxed);
         slot->done.store({}, std::memory_order_relaxed);
         slot->required.store(required, std::memory_order_relaxed);
-        slot->epoch.store(placed->epoch, std::memory_order_relaxed);
-        slot->target.store(placed->stream, std::memory_order_relaxed);
+        slot->epoch.store(placed.epoch, std::memory_order_relaxed);
+        slot->target.store(placed.stream, std::memory_order_relaxed);
         slot->key.store(INT64_MIN, std::memory_order_relaxed);
         slot->keyAtSwitch.store(false, std::memory_order_relaxed);
         slot->verdict.store(0, std::memory_order_relaxed);
         slot->left.store({}, std::memory_order_relaxed);
-        slot->anchorSample.store(placed->anchorSample, std::memory_order_relaxed);
-        slot->songFrame.store(placed->songFrame, std::memory_order_relaxed);
-        slot->anchorBeat.store(placed->anchorBeat, std::memory_order_relaxed);
+        slot->anchorSample.store(placed.anchorSample, std::memory_order_relaxed);
+        slot->songFrame.store(placed.songFrame, std::memory_order_relaxed);
+        slot->anchorBeat.store(placed.anchorBeat, std::memory_order_relaxed);
         slot->playStart.store(
             !shared_.xport.wantPlaying_.load(std::memory_order_acquire) && !control().relocating_,
             std::memory_order_relaxed);
@@ -643,21 +630,21 @@ Result<Engine::LaunchPlaced> Engine::publishLaunch(std::span<const LaunchRequest
     // Decided once, for every target: committed if each executor running
     // one will read the slot before it passes its frame; otherwise missed,
     // and placed again by service().
-    missed = !published.empty();
+    bool accepted = published.empty();
     for (auto& [slot, st] : published) {
-        const bool allow = launchHorizonsAllow(*plan, slot->request, placed->epoch, placed->stream);
+        const bool allow = launchHorizonsAllow(*plan, slot->request, placed.epoch, placed.stream);
         std::uint64_t expect = st;
         if (allow) {
             (void)slot->state.compare_exchange_strong(expect, with(st, LaunchSlot::kCommitted));
-            missed = false;
+            accepted = true;
         } else if (slot->state.compare_exchange_strong(expect, with(st, LaunchSlot::kMissed))) {
             shared_.launch.launchesQueued_.fetch_sub(1);
             if (slot->playStart.load(std::memory_order_relaxed))
                 playStartMissed(PlayStartMiss::Publishing);
         }
     }
-    wakeRenderer();
-    return placed;
+    if (!into) wakeRenderer();  // placeLaunchesAgain wakes once for the batch
+    return accepted;
 }
 
 bool Engine::launchHorizonsAllow(const detail::Plan& plan, const LaunchRequest& r,
@@ -1688,14 +1675,22 @@ void Engine::placeLaunchesAgain() {
     // In the order they were placed (epoch, then switch frame): a later
     // launch taken back with an earlier one on its track replaces it again,
     // as it did when it was published (ADR-0097, dated 2026-11-26).
-    std::array<LaunchSlot*, kLaunchSlots> order{};
-    for (std::size_t i = 0; i < kLaunchSlots; ++i) order[i] = &(*shared_.launch.launchSlots_)[i];
-    std::stable_sort(order.begin(), order.end(), [](const LaunchSlot* a, const LaunchSlot* b) {
+    std::array<LaunchSlot*, kLaunchSlots> order;
+    auto end = order.begin();
+    for (auto& slot : *shared_.launch.launchSlots_) {
+        const auto state = status(slot.state.load());
+        if (state != LaunchSlot::kFree && state != LaunchSlot::kApplied) *end++ = &slot;
+    }
+    std::stable_sort(order.begin(), end, [](const LaunchSlot* a, const LaunchSlot* b) {
         const auto ea = a->epoch.load(), eb = b->epoch.load();
         return ea != eb ? ea < eb : a->target.load() < b->target.load();
     });
-    for (LaunchSlot* slot : order) {
-        LaunchSlot& s = *slot;
+    // Resolving one held launch can advance the renderer before we reach
+    // the next slot. Use the same starting position for every first attempt.
+    LaunchClock clock;
+    const auto* batch = end != order.begin() && launchClock(clock) ? &clock : nullptr;
+    for (auto it = order.begin(); it != end; ++it) {
+        LaunchSlot& s = **it;
         std::uint64_t st = s.state.load(std::memory_order_acquire);
         // A committed launch of an ended epoch that nothing has switched yet
         // is voided here, against an executor applying it there.
@@ -1713,7 +1708,7 @@ void Engine::placeLaunchesAgain() {
             continue;
         }
         const LaunchRequest r = s.request;
-        auto placed = launchInto(s);
+        auto placed = queueLaunches(std::span(&r, 1), s.quantize, &s, batch);
         if (!placed && placed.error().code == "launch.later") continue;  // next service
         if (!placed) {
             // Its track can no longer play it: dropped (not held for).
