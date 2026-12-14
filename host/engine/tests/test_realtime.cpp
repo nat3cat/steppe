@@ -985,6 +985,130 @@ TEST_CASE("in-callback, a pause resets each plug-in once (round 217)" *
     }
 }
 
+namespace {
+// Sixteen strips of a sine and a gain, the first ten monitored (their 20
+// instances the live region's) and every other gain in a shared bridge.
+model::Session manyResetsSession() {
+    const model::Session base = synthSession(-18.0, "com.suppleaudio.test.gain", 16);
+    model::EditTxn edit(base, 2);
+    unsigned count = 0;
+    for (const auto& track : base.tracks) {
+        if (track.id == kMaster || count++ >= 10) continue;
+        model::Route route;
+        route.from.hwChannels = std::vector<int>{1, 2};
+        route.to.track = track.id;
+        const Id input = edit.create(route);
+        edit.modify<model::Track>(track.id, [&](model::Track& tr) {
+            tr.record.input = input;
+            tr.record.armed = true;
+            tr.record.monitor = model::Monitor::On;
+        });
+    }
+    unsigned gains = 0;
+    for (const auto& fx : base.fx)
+        if (fx.value->plugin.id == "com.suppleaudio.test.gain" && gains++ % 2 == 0)
+            edit.modify<model::FxInstance>(
+                fx.id, [](model::FxInstance& f) { f.isolation = model::Isolation::SharedBridge; });
+    return edit.commit().value();
+}
+}  // namespace
+
+// Engine::resetOwned on the device callback: past a few instances the
+// in-process resets are a job on the live pool, over the graph the
+// executor's blocks run on (the in-callback executor's whole plan, the live
+// region's), and bridged ones follow on the callback. With helpers or
+// without, each plug-in is reset once at each transport change: a play
+// start only those off the live region, a seek and a pause every one; and
+// the in-callback executor plays the same with helpers as without (voices
+// and held notes cleared as before).
+TEST_CASE("many plug-ins reset once per transport change, with live helpers or without" *
+          doctest::description("rt")) {
+    constexpr std::uint32_t kBlock = 128;
+    host::setBridgeExecutable(BRIDGE_PATH);
+    const model::Session s = manyResetsSession();
+    std::vector<Id> fx, liveFx;
+    for (const auto& e : s.fx) fx.push_back(e.id);
+    for (const auto& t : s.tracks)
+        if (t.value->record.monitor == model::Monitor::On && t.value->record.input)
+            liveFx.insert(liveFx.end(), t.value->chain.begin(), t.value->chain.end());
+    REQUIRE(fx.size() == 32);
+    REQUIRE(liveFx.size() == 20);
+    std::vector<std::uint32_t> startExpected;  // off the live region: 1
+    for (const Id& id : fx)
+        startExpected.push_back(std::count(liveFx.begin(), liveFx.end(), id) == 0 ? 1u : 0u);
+    const std::vector<std::uint32_t> once(fx.size(), 1);
+    std::vector<float> reference[2];  // the in-callback executor's, without helpers
+    for (const EngineOptions& options :
+         {patient(kInCallback), patient({.anticipative = false, .workers = 3}),
+          patient({.workers = 0}), patient({.workers = 3})}) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        auto pool = makePool();
+        MediaCache media;
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000});
+        Engine engine(pool, media, options);
+        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock, .inputs = 2}));
+        REQUIRE(engine.load(s));
+        INFO("live helpers " << engine.liveHelpers());
+        if (options.anticipative) REQUIRE(engine.awaitPlan());
+        std::int64_t cycles = 0;
+        const auto advance = [&](std::int64_t n) {
+            if (options.anticipative) {
+                backend.run(1);  // into a new epoch, as awaitRendered expects
+                runAhead(engine, backend, n, kBlock);
+            } else {
+                backend.run(n + 1);
+            }
+            cycles += n + 1;
+        };
+        const auto processing = [&] {
+            for (const Id& id : fx)
+                if (!pool.find(id) || !pool.find(id)->processing()) return false;
+            return true;
+        };
+        for (int k = 0; k < 100 && !processing(); ++k) advance(1);
+        REQUIRE(processing());
+        const auto resets = [&] {
+            std::vector<std::uint32_t> out;
+            for (const Id& id : fx) out.push_back(pool.find(id)->resets());
+            return out;
+        };
+        const auto since = [&](const std::vector<std::uint32_t>& then) {
+            std::vector<std::uint32_t> out = resets();
+            for (std::size_t i = 0; i < out.size(); ++i) out[i] -= then[i];
+            return out;
+        };
+        const std::int64_t played = cycles * kBlock;
+        // Mid-note at each change: note 0 at the start, note 3 at 1.6 s.
+        auto before = resets();
+        engine.play();
+        advance(40);
+        REQUIRE(engine.transport().playing);
+        CHECK(since(before) == startExpected);
+        before = resets();
+        engine.seek(1.6);
+        advance(40);
+        CHECK(since(before) == once);
+        before = resets();
+        engine.pause();
+        advance(8);
+        REQUIRE_FALSE(engine.transport().playing);
+        CHECK(since(before) == once);
+        CHECK(engine.processErrors() == 0);
+        CHECK(engine.bridgeLateCycles() == 0);
+        engine.stop();
+        if (options.anticipative) continue;
+        const auto& cap = backend.capture();
+        for (std::size_t c = 0; c < 2; ++c) {
+            const std::vector<float> heard(cap.channels[c].begin() + played,
+                                           cap.channels[c].begin() + cycles * kBlock);
+            if (options.workers == 0)
+                reference[c] = heard;
+            else
+                CHECK(heard == reference[c]);
+        }
+    }
+}
+
 TEST_CASE("a plugin that refuses to start is passed through, not processed") {
     for (const EngineOptions& options : {kInCallback, EngineOptions{}}) {
         auto pool = makePool();

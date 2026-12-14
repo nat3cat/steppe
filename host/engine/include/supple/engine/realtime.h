@@ -1366,10 +1366,6 @@ class Engine {
                     const std::vector<host::Instance*>* handed = nullptr) SUPPLE_RT;
     void startFree(std::vector<host::Instance*>& owned, const std::vector<host::Instance*>* next,
                    const void* self) SUPPLE_RT;
-    // Resets what an executor owns (`owned`) and, on `plan`'s nodes, what it
-    // holds of them: voices, held notes. `cls`: only on that class's nodes.
-    static void resetOwned(const std::vector<host::Instance*>& owned, detail::Plan* plan,
-                           NodeClass cls = NodeClass::All) SUPPLE_RT;
     // Frees the plans no executor can still use; returns the oldest
     // generation an executor may use, as read for that decision.
     std::uint64_t collectPlans();
@@ -2555,6 +2551,9 @@ class Engine {
     // moved since its last call. In the callback, called inside cycle()'s
     // bridge deadline.
     void releaseQuarantined(ExecutorState& x) SUPPLE_RT;
+    // Reset owned processors, voices and held notes on this class's nodes.
+    // The device callback can share in-process resets with its live pool.
+    void resetOwned(ExecutorState& x, NodeClass cls = NodeClass::All) SUPPLE_RT;
 
     // Epoch leave (ADR-0107 §Decision 4): one routine for every executor, in
     // one order. (a) The heard end of the epoch it leaves, the caller's: the

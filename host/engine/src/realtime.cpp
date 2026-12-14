@@ -1906,14 +1906,51 @@ void Engine::releaseQuarantined(ExecutorState& x) SUPPLE_RT {
     notifyMain();                // let go: service() may deactivate it now
 }
 
-void Engine::resetOwned(const std::vector<host::Instance*>& owned, detail::Plan* plan,
-                        NodeClass cls) SUPPLE_RT {
-    // A class: only what it owns on that class's nodes (the plan's share
-    // lists are sorted).
-    const std::vector<host::Instance*>* share =
-        plan && cls != NodeClass::All ? &ownInstances(*plan, cls) : nullptr;
+namespace {
+// Small jobs have little work to amortize waking the pool.
+constexpr std::size_t kPoolResetsFrom = 16;
+
+struct PoolResets {
+    const std::vector<host::Instance*>& owned;
+    const std::vector<host::Instance*>* share;
+    alignas(64) std::atomic<std::size_t> next{0};
+
+    bool includes(host::Instance* in) const SUPPLE_RT {
+        return !share || std::binary_search(share->begin(), share->end(), in);
+    }
+};
+void resetInProcess(void* context, std::uint32_t) SUPPLE_RT {
+    auto& job = *static_cast<PoolResets*>(context);
+    detail::drainShared(job.next, job.owned.size(), [&](std::size_t i) SUPPLE_RT {
+        host::Instance* in = job.owned[i];
+        if (!in->isolated() && job.includes(in)) in->reset();
+    });
+}
+}  // namespace
+
+void Engine::resetOwned(ExecutorState& x, NodeClass cls) SUPPLE_RT {
+    const auto& owned = x.processing_;
+    detail::Plan* plan = x.plan_;
+    PoolResets job{owned, plan && cls != NodeClass::All ? &ownInstances(*plan, cls) : nullptr};
+
+    // Use the same graph and helper policy as the following block. Only
+    // compare executor identities here. The renderer resets on its own thread.
+    detail::TaskGraph* graph = nullptr;
+    if (plan && owned.size() >= kPoolResetsFrom) {
+        if (&x == &exec_[std::size_t(Executor::Callback)]) graph = plan->graph.get();
+        if (&x == &exec_[std::size_t(Executor::Live)]) graph = plan->liveGraph.get();
+    }
+    auto* live = graph && graph->parallelism > 1
+                     ? shared_.handoff.liveWorkersReady_.load(std::memory_order_acquire)
+                     : nullptr;
+    const bool pooled = live && live->helpers() > 0;
+    if (pooled) {
+        (void)live->run(*graph, &resetInProcess, &job);
+        assert(job.next.load(std::memory_order_relaxed) >= owned.size());
+    }
+    // Keep bridged calls on the callback and in order under its deadline.
     for (host::Instance* in : owned)
-        if (!share || std::binary_search(share->begin(), share->end(), in)) in->reset();
+        if ((!pooled || in->isolated()) && job.includes(in)) in->reset();
     if (!plan) return;
     auto owns = [&](host::Instance* in) {
         return in &&
@@ -2978,7 +3015,7 @@ bool Engine::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
         relocated = x.plan_ != nullptr;
         if (relocated) {
             locateOwn(*x.plan_, x.pos_, cls);
-            resetOwned(x.processing_, x.plan_);
+            resetOwned(x);
         }
     }
     // (d) Publish the epoch it entered.
@@ -3033,15 +3070,14 @@ bool Engine::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
 
 void Engine::transition(ExecutorState& x, bool want, bool relocated) SUPPLE_RT {
     x.playing_ = want;
-    if (!want && !relocated) resetOwned(x.processing_, x.plan_);  // no hanging notes
+    if (!want && !relocated) resetOwned(x);  // no hanging notes
     // Its non-live nodes: on the in-callback executor, which runs every
     // node, the rendered class (monitored strips play on); the renderer owns
     // nothing else.
     if (want && x.plan_) {
         detail::locateClass(*x.plan_, x.pos_, false);
-        resetOwned(
-            x.processing_, x.plan_,
-            &x == &exec_[std::size_t(Executor::Callback)] ? NodeClass::Rendered : NodeClass::All);
+        resetOwned(x, &x == &exec_[std::size_t(Executor::Callback)] ? NodeClass::Rendered
+                                                                    : NodeClass::All);
     }
 }
 
@@ -3194,7 +3230,7 @@ std::uint32_t Engine::liveRender(const float* const* in, float* const* out, std:
         // The first plan, or a new epoch, starts afresh; a plan taking over
         // from the renderer mid-epoch continues (adopt()).
         detail::locateClass(p, lx.pos_, true, !lx.entered_);
-        if (!lx.entered_) resetOwned(lx.processing_, &p);
+        if (!lx.entered_) resetOwned(lx);
         lx.ready_ = true;
         lx.entered_ = false;
     }

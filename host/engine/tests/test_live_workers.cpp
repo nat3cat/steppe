@@ -848,3 +848,63 @@ TEST_CASE("live pool: a wake left from a wider job does not widen the next") {
     CHECK(next.violations == 0);
     for (unsigned i = 0; i < 3; ++i) CHECK(next.done[i] == 1);
 }
+
+namespace {
+// A list that a job's tasks share (drainShared, as Engine::resetOwned's
+// resets): each item records how often and by which thread it was taken.
+// With `split`, an item waits until the caller and a helper have each taken
+// one, so both take part however the threads are scheduled.
+struct SharedList {
+    static constexpr std::size_t kItems = 64;
+    std::atomic<std::size_t> next{0};
+    std::atomic<int> times[kItems]{};
+    std::thread::id by[kItems]{};
+    std::thread::id caller = std::this_thread::get_id();
+    bool split = false;
+    std::atomic<bool> callerTook{false}, helperTook{false};
+};
+void takeShared(void* context, std::uint32_t) SUPPLE_RT {
+    auto& list = *static_cast<SharedList*>(context);
+    drainShared(list.next, SharedList::kItems, [&](std::size_t i) SUPPLE_RT {
+        const std::thread::id self = std::this_thread::get_id();
+        list.times[i].fetch_add(1, std::memory_order_relaxed);
+        list.by[i] = self;
+        (self == list.caller ? list.callerTook : list.helperTook).store(true);
+        // On state only: a thread waits holding one task, and the eight
+        // strips leave the caller one, so both sides come.
+        while (list.split && !(list.callerTook.load() && list.helperTook.load()))
+            supple::rt::relax();
+    });
+}
+}  // namespace
+
+TEST_CASE("live pool: a job's tasks share one list, each item taken once, by caller and helpers") {
+    // Eight strips and their master (a serial tail): the first task a thread
+    // runs takes the list's items in turn; the rest find it empty. With
+    // helpers the caller and a helper each take some; without, the caller
+    // takes all, the same items once.
+    TaskGraph g;
+    g.build(stripDeps(8));
+    REQUIRE(g.parallelism >= 4);
+    for (unsigned helpers : {0u, 1u, 3u}) {
+        INFO("helpers " << helpers);
+        LiveWorkers workers(helpers);
+        for (int rep = 0; rep < 8; ++rep) {
+            SharedList list;
+            list.split = helpers > 0;
+            CHECK(workers.run(g, &takeShared, &list) == helpers);
+            CHECK(list.next.load() >= SharedList::kItems);
+            std::size_t byCaller = 0;
+            for (std::size_t i = 0; i < SharedList::kItems; ++i) {
+                REQUIRE(list.times[i].load() == 1);
+                if (list.by[i] == list.caller) ++byCaller;
+            }
+            if (helpers == 0) {
+                CHECK(byCaller == SharedList::kItems);
+            } else {
+                CHECK(byCaller > 0);
+                CHECK(byCaller < SharedList::kItems);
+            }
+        }
+    }
+}

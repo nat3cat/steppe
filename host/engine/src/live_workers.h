@@ -52,6 +52,18 @@ class LiveDemand {
     std::uint32_t seen_ = 0, high_ = 0, busy_ = 0;  // this window's callbacks
 };
 
+// A job whose tasks share one list (Engine::resetOwned): each task a thread
+// runs takes the indices of [0, n) left at `next` in turn, so each goes to
+// one thread, and the first task run takes all that are left. Once none is
+// left, a task only reads `next`. Relaxed: run() orders the job's work.
+template <class Each>
+void drainShared(std::atomic<std::size_t>& next, std::size_t n, Each&& each) SUPPLE_RT {
+    if (next.load(std::memory_order_relaxed) >= n) return;
+    for (std::size_t i = next.fetch_add(1, std::memory_order_relaxed); i < n;
+         i = next.fetch_add(1, std::memory_order_relaxed))
+        each(i);
+}
+
 class LiveWorkers {
   public:
     using Fn = Workers::Fn;
