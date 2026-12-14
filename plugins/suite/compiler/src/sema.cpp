@@ -2962,56 +2962,141 @@ Sema::Effects Sema::effectsOf(Expr* e) {
     return fx;
 }
 
-// What each reference local refers to, for the evaluation-order rule.
-void Sema::aliasesIn(Stmt* s) {
-    if (!s) return;
-    switch (s->kind) {
-        case StmtKind::Compound:
-            for (Stmt* x : static_cast<CompoundStmt*>(s)->body) aliasesIn(x);
+namespace {
+
+// Every expression in a statement, outermost first; `visit` returns false to
+// skip an expression's own subexpressions.
+void walkExpr(Expr* e, const std::function<bool(Expr*)>& visit) {
+    if (!e || !visit(e)) return;
+    switch (e->kind) {
+        case ExprKind::Member:
+            walkExpr(static_cast<MemberExpr*>(e)->object, visit);
             return;
-        case StmtKind::Decl:
-            for (VarDecl* v : static_cast<DeclStmt*>(s)->vars)
-                if (v->qt.isRef && v->init) {
-                    Access a;
-                    if (storage(v->init, a)) aliases_[v] = a;
-                }
+        case ExprKind::Index:
+            walkExpr(static_cast<IndexExpr*>(e)->object, visit);
+            walkExpr(static_cast<IndexExpr*>(e)->index, visit);
             return;
-        case StmtKind::If:
-            aliasesIn(static_cast<IfStmt*>(s)->then);
-            aliasesIn(static_cast<IfStmt*>(s)->otherwise);
-            return;
-        case StmtKind::For:
-            aliasesIn(static_cast<ForStmt*>(s)->init);
-            aliasesIn(static_cast<ForStmt*>(s)->body);
-            return;
-        case StmtKind::RangeFor: {
-            auto* r = static_cast<RangeForStmt*>(s);
-            if (r->var && r->var->qt.isRef) {
-                Access a;
-                if (storage(r->range, a)) {
-                    a.path.push_back(nullptr);  // some element
-                    aliases_[r->var] = a;
-                }
-            }
-            aliasesIn(r->body);
+        case ExprKind::Call: {
+            auto* c = static_cast<CallExpr*>(e);
+            walkExpr(c->object, visit);
+            for (Expr* a : c->args) walkExpr(a, visit);
             return;
         }
-        case StmtKind::While:
-            aliasesIn(static_cast<WhileStmt*>(s)->body);
+        case ExprKind::Unary:
+            walkExpr(static_cast<UnaryExpr*>(e)->operand, visit);
             return;
-        case StmtKind::DoWhile:
-            aliasesIn(static_cast<DoWhileStmt*>(s)->body);
+        case ExprKind::Binary:
+            walkExpr(static_cast<BinaryExpr*>(e)->left, visit);
+            walkExpr(static_cast<BinaryExpr*>(e)->right, visit);
             return;
-        case StmtKind::Switch:
-            aliasesIn(static_cast<SwitchStmt*>(s)->body);
+        case ExprKind::Assign:
+            walkExpr(static_cast<AssignExpr*>(e)->target, visit);
+            walkExpr(static_cast<AssignExpr*>(e)->value, visit);
             return;
-        default:
+        case ExprKind::Conditional:
+            walkExpr(static_cast<ConditionalExpr*>(e)->cond, visit);
+            walkExpr(static_cast<ConditionalExpr*>(e)->then, visit);
+            walkExpr(static_cast<ConditionalExpr*>(e)->otherwise, visit);
+            return;
+        case ExprKind::Cast:
+            walkExpr(static_cast<CastExpr*>(e)->operand, visit);
+            return;
+        case ExprKind::InitList:
+            for (auto& item : static_cast<InitListExpr*>(e)->items) walkExpr(item.value, visit);
+            return;
+        case ExprKind::IntLit:
+        case ExprKind::FloatLit:
+        case ExprKind::BoolLit:
+        case ExprKind::StringLit:
+        case ExprKind::NullLit:
+        case ExprKind::Name:
+        case ExprKind::This:
+        case ExprKind::TypeName:
             return;
     }
 }
 
+struct NoBindings {
+    void operator()(VarDecl*, Expr*, bool) const {}
+};
+
+// A statement's top-level expressions in source order: `root(e)` for each,
+// and `bind(var, target, element)` for each reference variable, after its
+// initializer (a declaration) or its range (`element`, before the body).
+template <class Root, class Bind = NoBindings>
+void forEachRoot(Stmt* s, const Root& root, const Bind& bind = {}) {
+    if (!s) return;
+    auto expr = [&](Expr* e) {
+        if (e) root(e);
+    };
+    auto stmt = [&](Stmt* x) { forEachRoot(x, root, bind); };
+    switch (s->kind) {
+        case StmtKind::Compound:
+            for (Stmt* x : static_cast<CompoundStmt*>(s)->body) stmt(x);
+            return;
+        case StmtKind::Expr:
+            expr(static_cast<ExprStmt*>(s)->expr);
+            return;
+        case StmtKind::Decl:
+            for (VarDecl* v : static_cast<DeclStmt*>(s)->vars) {
+                expr(v->init);
+                if (v->qt.isRef && v->init) bind(v, v->init, false);
+            }
+            return;
+        case StmtKind::If:
+            expr(static_cast<IfStmt*>(s)->cond);
+            stmt(static_cast<IfStmt*>(s)->then);
+            stmt(static_cast<IfStmt*>(s)->otherwise);
+            return;
+        case StmtKind::For:
+            stmt(static_cast<ForStmt*>(s)->init);
+            expr(static_cast<ForStmt*>(s)->cond);
+            expr(static_cast<ForStmt*>(s)->step);
+            stmt(static_cast<ForStmt*>(s)->body);
+            return;
+        case StmtKind::RangeFor: {
+            auto* r = static_cast<RangeForStmt*>(s);
+            expr(r->range);
+            if (r->var && r->var->qt.isRef && r->range) bind(r->var, r->range, true);
+            stmt(r->body);
+            return;
+        }
+        case StmtKind::While:
+            expr(static_cast<WhileStmt*>(s)->cond);
+            stmt(static_cast<WhileStmt*>(s)->body);
+            return;
+        case StmtKind::DoWhile:
+            stmt(static_cast<DoWhileStmt*>(s)->body);
+            expr(static_cast<DoWhileStmt*>(s)->cond);
+            return;
+        case StmtKind::Switch:
+            expr(static_cast<SwitchStmt*>(s)->cond);
+            stmt(static_cast<SwitchStmt*>(s)->body);
+            return;
+        case StmtKind::Return:
+            expr(static_cast<ReturnStmt*>(s)->value);
+            return;
+        case StmtKind::Case:  // The label is a compile-time constant.
+        case StmtKind::Break:
+        case StmtKind::Continue:
+        case StmtKind::Empty:
+            return;
+    }
+}
+
+}  // namespace
+
 void Sema::effects() {
-    for (FunctionDecl* f : out_.functions) aliasesIn(f->body);
+    // What each reference local refers to, for the evaluation-order rule.
+    for (FunctionDecl* f : out_.functions)
+        forEachRoot(
+            f->body, [](Expr*) {},
+            [&](VarDecl* v, Expr* target, bool element) {
+                Access a;
+                if (!storage(target, a)) return;
+                if (element) a.path.push_back(nullptr);  // some element
+                aliases_[v] = a;
+            });
     // Summaries, callees first (the call graph has no cycles by now).
     std::set<FunctionDecl*> done;
     std::function<void(FunctionDecl*)> summarise = [&](FunctionDecl* f) {
@@ -3019,9 +3104,7 @@ void Sema::effects() {
         done.insert(f);
         for (FunctionDecl* g : f->calls) summarise(g);
         Summary s;
-        std::function<void(Stmt*)> walkStmt;
-        std::function<void(Expr*)> walk = [&](Expr* e) {
-            if (!e) return;
+        auto walk = [&](Expr* e) {
             const Effects fx = effectsOf(e);
             for (const Access& w : fx.writes) {
                 if (w.root == -1) {
@@ -3040,68 +3123,17 @@ void Sema::effects() {
                 }
             }
         };
-        walkStmt = [&](Stmt* st) {
-            if (!st) return;
-            switch (st->kind) {
-                case StmtKind::Compound:
-                    for (Stmt* x : static_cast<CompoundStmt*>(st)->body) walkStmt(x);
-                    break;
-                case StmtKind::Expr:
-                    walk(static_cast<ExprStmt*>(st)->expr);
-                    break;
-                case StmtKind::Decl:
-                    for (VarDecl* v : static_cast<DeclStmt*>(st)->vars) walk(v->init);
-                    break;
-                case StmtKind::If:
-                    walk(static_cast<IfStmt*>(st)->cond);
-                    walkStmt(static_cast<IfStmt*>(st)->then);
-                    walkStmt(static_cast<IfStmt*>(st)->otherwise);
-                    break;
-                case StmtKind::For:
-                    walkStmt(static_cast<ForStmt*>(st)->init);
-                    walk(static_cast<ForStmt*>(st)->cond);
-                    walk(static_cast<ForStmt*>(st)->step);
-                    walkStmt(static_cast<ForStmt*>(st)->body);
-                    break;
-                case StmtKind::RangeFor:
-                    walk(static_cast<RangeForStmt*>(st)->range);
-                    walkStmt(static_cast<RangeForStmt*>(st)->body);
-                    // Writing through the loop's reference writes the range.
-                    if (static_cast<RangeForStmt*>(st)->var &&
-                        static_cast<RangeForStmt*>(st)->var->qt.isRef) {
-                        Access a;
-                        if (storage(static_cast<RangeForStmt*>(st)->range, a)) {
-                            if (a.root == -1) {
-                                if (a.path.empty())
-                                    s.writesAllOfThis = true;
-                                else
-                                    s.writesFields.insert(static_cast<const FieldDecl*>(a.path[0]));
-                            }
-                        }
-                    }
-                    break;
-                case StmtKind::While:
-                    walk(static_cast<WhileStmt*>(st)->cond);
-                    walkStmt(static_cast<WhileStmt*>(st)->body);
-                    break;
-                case StmtKind::DoWhile:
-                    walkStmt(static_cast<DoWhileStmt*>(st)->body);
-                    walk(static_cast<DoWhileStmt*>(st)->cond);
-                    break;
-                case StmtKind::Switch:
-                    walk(static_cast<SwitchStmt*>(st)->cond);
-                    walkStmt(static_cast<SwitchStmt*>(st)->body);
-                    break;
-                case StmtKind::Return:
-                    walk(static_cast<ReturnStmt*>(st)->value);
-                    break;
-                default:
-                    break;
-            }
+        // Writing through a range loop's reference writes the range. A
+        // reference local makes its writes unknown (root -2), handled above.
+        auto bind = [&](VarDecl*, Expr* range, bool element) {
+            Access a;
+            if (!element || !storage(range, a) || a.root != -1) return;
+            if (a.path.empty())
+                s.writesAllOfThis = true;
+            else
+                s.writesFields.insert(static_cast<const FieldDecl*>(a.path[0]));
         };
-        // References bound in this function may write what they refer to;
-        // a reference local makes its writes unknown (root -2), handled above.
-        walkStmt(f->body);
+        forEachRoot(f->body, walk, bind);
         summaries_[f] = s;
     };
     for (FunctionDecl* f : out_.functions) summarise(f);
@@ -3181,57 +3213,10 @@ void Sema::sequencingIn(Expr* e) {
     }
 }
 
-void Sema::sequencingIn(Stmt* s) {
-    if (!s) return;
-    switch (s->kind) {
-        case StmtKind::Compound:
-            for (Stmt* x : static_cast<CompoundStmt*>(s)->body) sequencingIn(x);
-            return;
-        case StmtKind::Expr:
-            sequencingIn(static_cast<ExprStmt*>(s)->expr);
-            return;
-        case StmtKind::Decl:
-            for (VarDecl* v : static_cast<DeclStmt*>(s)->vars) sequencingIn(v->init);
-            return;
-        case StmtKind::If:
-            sequencingIn(static_cast<IfStmt*>(s)->cond);
-            sequencingIn(static_cast<IfStmt*>(s)->then);
-            sequencingIn(static_cast<IfStmt*>(s)->otherwise);
-            return;
-        case StmtKind::For:
-            sequencingIn(static_cast<ForStmt*>(s)->init);
-            sequencingIn(static_cast<ForStmt*>(s)->cond);
-            sequencingIn(static_cast<ForStmt*>(s)->step);
-            sequencingIn(static_cast<ForStmt*>(s)->body);
-            return;
-        case StmtKind::RangeFor:
-            sequencingIn(static_cast<RangeForStmt*>(s)->range);
-            sequencingIn(static_cast<RangeForStmt*>(s)->body);
-            return;
-        case StmtKind::While:
-            sequencingIn(static_cast<WhileStmt*>(s)->cond);
-            sequencingIn(static_cast<WhileStmt*>(s)->body);
-            return;
-        case StmtKind::DoWhile:
-            sequencingIn(static_cast<DoWhileStmt*>(s)->body);
-            sequencingIn(static_cast<DoWhileStmt*>(s)->cond);
-            return;
-        case StmtKind::Switch:
-            sequencingIn(static_cast<SwitchStmt*>(s)->cond);
-            sequencingIn(static_cast<SwitchStmt*>(s)->body);
-            return;
-        case StmtKind::Return:
-            sequencingIn(static_cast<ReturnStmt*>(s)->value);
-            return;
-        default:
-            return;
-    }
-}
-
 void Sema::sequencing() {
     for (FunctionDecl* f : out_.functions) {
         fn_ = f;
-        sequencingIn(f->body);
+        forEachRoot(f->body, [&](Expr* e) { sequencingIn(e); });
     }
     fn_ = nullptr;
 }
@@ -3240,224 +3225,37 @@ void Sema::sequencing() {
 void Sema::checkRules() {
     for (FunctionDecl* f : out_.functions) {
         if (!(f->contexts & kAudio)) continue;
-        std::function<void(Expr*)> walk;
-        std::function<void(Stmt*)> walkStmt;
-        walk = [&](Expr* e) {
-            if (!e) return;
-            switch (e->kind) {
-                case ExprKind::Call: {
-                    auto* c = static_cast<CallExpr*>(e);
-                    // The editor's own built-ins: memberRules() says so.
-                    const bool editorOnly =
-                        (c->builtinMethod && c->builtinMethod->contexts == kUi) ||
-                        (c->builtin && c->builtin->contexts == kUi);
-                    if (editorOnly) {
-                    } else if (c->builtinMethod && !(c->builtinMethod->contexts & kAudio))
-                        error(c->loc, "script.rt.allocation",
-                              c->builtinMethod->owner->name + "::" + c->builtinMethod->name +
-                                  "() allocates memory, which audio code (" + f->name +
-                                  "(), called from process() or "
-                                  "update()) may not do",
-                              "call it in prepare(), where the sample rate is known and allocating "
-                              "is allowed");
-                    if (c->builtin && !editorOnly && !(c->builtin->contexts & kAudio))
-                        error(c->loc, "script.rt.allocation",
-                              c->builtin->name + "() is not available in audio code",
-                              "call it in prepare()");
-                    if (c->callee->kind == ExprKind::Member &&
-                        static_cast<MemberExpr*>(c->callee)->member == "resize" && c->object &&
-                        c->object->type() && c->object->type()->kind == TypeKind::Buffer)
-                        error(c->loc, "script.rt.allocation",
-                              "resize() allocates memory, which audio code (" + f->name +
-                                  "()) may not do",
-                              "size the Buffer in prepare(); in process() use the size it has");
-                    if (c->object) walk(c->object);
-                    for (Expr* a : c->args) walk(a);
-                    return;
-                }
-                case ExprKind::Unary:
-                    walk(static_cast<UnaryExpr*>(e)->operand);
-                    return;
-                case ExprKind::Binary:
-                    walk(static_cast<BinaryExpr*>(e)->left);
-                    walk(static_cast<BinaryExpr*>(e)->right);
-                    return;
-                case ExprKind::Assign:
-                    walk(static_cast<AssignExpr*>(e)->target);
-                    walk(static_cast<AssignExpr*>(e)->value);
-                    return;
-                case ExprKind::Conditional:
-                    walk(static_cast<ConditionalExpr*>(e)->cond);
-                    walk(static_cast<ConditionalExpr*>(e)->then);
-                    walk(static_cast<ConditionalExpr*>(e)->otherwise);
-                    return;
-                case ExprKind::Cast:
-                    walk(static_cast<CastExpr*>(e)->operand);
-                    return;
-                case ExprKind::Index:
-                    walk(static_cast<IndexExpr*>(e)->object);
-                    walk(static_cast<IndexExpr*>(e)->index);
-                    return;
-                case ExprKind::Member:
-                    walk(static_cast<MemberExpr*>(e)->object);
-                    return;
-                case ExprKind::InitList:
-                    for (auto& item : static_cast<InitListExpr*>(e)->items) walk(item.value);
-                    return;
-                default:
-                    return;
-            }
+        const std::function<bool(Expr*)> visit = [&](Expr* e) {
+            if (e->kind != ExprKind::Call) return true;
+            auto* c = static_cast<CallExpr*>(e);
+            // The editor's own built-ins: memberRules() says so.
+            const bool editorOnly = (c->builtinMethod && c->builtinMethod->contexts == kUi) ||
+                                    (c->builtin && c->builtin->contexts == kUi);
+            if (c->builtinMethod && !editorOnly && !(c->builtinMethod->contexts & kAudio))
+                error(c->loc, "script.rt.allocation",
+                      c->builtinMethod->owner->name + "::" + c->builtinMethod->name +
+                          "() allocates memory, which audio code (" + f->name +
+                          "(), called from process() or "
+                          "update()) may not do",
+                      "call it in prepare(), where the sample rate is known and allocating "
+                      "is allowed");
+            if (c->builtin && !editorOnly && !(c->builtin->contexts & kAudio))
+                error(c->loc, "script.rt.allocation",
+                      c->builtin->name + "() is not available in audio code",
+                      "call it in prepare()");
+            if (c->callee->kind == ExprKind::Member &&
+                static_cast<MemberExpr*>(c->callee)->member == "resize" && c->object &&
+                c->object->type() && c->object->type()->kind == TypeKind::Buffer)
+                error(c->loc, "script.rt.allocation",
+                      "resize() allocates memory, which audio code (" + f->name + "()) may not do",
+                      "size the Buffer in prepare(); in process() use the size it has");
+            return true;
         };
-        walkStmt = [&](Stmt* s) {
-            if (!s) return;
-            switch (s->kind) {
-                case StmtKind::Compound:
-                    for (Stmt* x : static_cast<CompoundStmt*>(s)->body) walkStmt(x);
-                    return;
-                case StmtKind::Expr:
-                    walk(static_cast<ExprStmt*>(s)->expr);
-                    return;
-                case StmtKind::Decl:
-                    for (VarDecl* v : static_cast<DeclStmt*>(s)->vars) walk(v->init);
-                    return;
-                case StmtKind::If:
-                    walk(static_cast<IfStmt*>(s)->cond);
-                    walkStmt(static_cast<IfStmt*>(s)->then);
-                    walkStmt(static_cast<IfStmt*>(s)->otherwise);
-                    return;
-                case StmtKind::For:
-                    walkStmt(static_cast<ForStmt*>(s)->init);
-                    walk(static_cast<ForStmt*>(s)->cond);
-                    walk(static_cast<ForStmt*>(s)->step);
-                    walkStmt(static_cast<ForStmt*>(s)->body);
-                    return;
-                case StmtKind::RangeFor:
-                    walk(static_cast<RangeForStmt*>(s)->range);
-                    walkStmt(static_cast<RangeForStmt*>(s)->body);
-                    return;
-                case StmtKind::While:
-                    walk(static_cast<WhileStmt*>(s)->cond);
-                    walkStmt(static_cast<WhileStmt*>(s)->body);
-                    return;
-                case StmtKind::DoWhile:
-                    walkStmt(static_cast<DoWhileStmt*>(s)->body);
-                    walk(static_cast<DoWhileStmt*>(s)->cond);
-                    return;
-                case StmtKind::Switch:
-                    walk(static_cast<SwitchStmt*>(s)->cond);
-                    walkStmt(static_cast<SwitchStmt*>(s)->body);
-                    return;
-                case StmtKind::Return:
-                    walk(static_cast<ReturnStmt*>(s)->value);
-                    return;
-                default:
-                    return;
-            }
-        };
-        walkStmt(f->body);
+        forEachRoot(f->body, [&](Expr* e) { walkExpr(e, visit); });
     }
 }
 
 namespace {
-
-// Every expression in a statement, outermost first; `visit` returns false to
-// skip an expression's own subexpressions.
-void walkExpr(Expr* e, const std::function<bool(Expr*)>& visit);
-template <class Changes>
-void walkStmt(Stmt* s, const std::function<bool(Expr*)>& visit, const Changes& changes) {
-    if (!s) return;
-    switch (s->kind) {
-        case StmtKind::Compound:
-            for (Stmt* x : static_cast<CompoundStmt*>(s)->body) walkStmt(x, visit, changes);
-            return;
-        case StmtKind::Expr:
-            walkExpr(static_cast<ExprStmt*>(s)->expr, visit);
-            return;
-        case StmtKind::Decl:
-            for (VarDecl* v : static_cast<DeclStmt*>(s)->vars) {
-                walkExpr(v->init, visit);
-                if (v->qt.isRef && !v->qt.isConst && v->init) changes(v->init, v->loc);
-            }
-            return;
-        case StmtKind::If:
-            walkExpr(static_cast<IfStmt*>(s)->cond, visit);
-            walkStmt(static_cast<IfStmt*>(s)->then, visit, changes);
-            walkStmt(static_cast<IfStmt*>(s)->otherwise, visit, changes);
-            return;
-        case StmtKind::For:
-            walkStmt(static_cast<ForStmt*>(s)->init, visit, changes);
-            walkExpr(static_cast<ForStmt*>(s)->cond, visit);
-            walkExpr(static_cast<ForStmt*>(s)->step, visit);
-            walkStmt(static_cast<ForStmt*>(s)->body, visit, changes);
-            return;
-        case StmtKind::RangeFor: {
-            auto* r = static_cast<RangeForStmt*>(s);
-            walkExpr(r->range, visit);
-            if (r->var && r->var->qt.isRef && !r->var->qt.isConst) changes(r->range, r->var->loc);
-            walkStmt(r->body, visit, changes);
-            return;
-        }
-        case StmtKind::While:
-            walkExpr(static_cast<WhileStmt*>(s)->cond, visit);
-            walkStmt(static_cast<WhileStmt*>(s)->body, visit, changes);
-            return;
-        case StmtKind::DoWhile:
-            walkStmt(static_cast<DoWhileStmt*>(s)->body, visit, changes);
-            walkExpr(static_cast<DoWhileStmt*>(s)->cond, visit);
-            return;
-        case StmtKind::Switch:
-            walkExpr(static_cast<SwitchStmt*>(s)->cond, visit);
-            walkStmt(static_cast<SwitchStmt*>(s)->body, visit, changes);
-            return;
-        case StmtKind::Return:
-            walkExpr(static_cast<ReturnStmt*>(s)->value, visit);
-            return;
-        default:
-            return;
-    }
-}
-void walkExpr(Expr* e, const std::function<bool(Expr*)>& visit) {
-    if (!e || !visit(e)) return;
-    switch (e->kind) {
-        case ExprKind::Member:
-            walkExpr(static_cast<MemberExpr*>(e)->object, visit);
-            return;
-        case ExprKind::Index:
-            walkExpr(static_cast<IndexExpr*>(e)->object, visit);
-            walkExpr(static_cast<IndexExpr*>(e)->index, visit);
-            return;
-        case ExprKind::Call: {
-            auto* c = static_cast<CallExpr*>(e);
-            walkExpr(c->object, visit);
-            for (Expr* a : c->args) walkExpr(a, visit);
-            return;
-        }
-        case ExprKind::Unary:
-            walkExpr(static_cast<UnaryExpr*>(e)->operand, visit);
-            return;
-        case ExprKind::Binary:
-            walkExpr(static_cast<BinaryExpr*>(e)->left, visit);
-            walkExpr(static_cast<BinaryExpr*>(e)->right, visit);
-            return;
-        case ExprKind::Assign:
-            walkExpr(static_cast<AssignExpr*>(e)->target, visit);
-            walkExpr(static_cast<AssignExpr*>(e)->value, visit);
-            return;
-        case ExprKind::Conditional:
-            walkExpr(static_cast<ConditionalExpr*>(e)->cond, visit);
-            walkExpr(static_cast<ConditionalExpr*>(e)->then, visit);
-            walkExpr(static_cast<ConditionalExpr*>(e)->otherwise, visit);
-            return;
-        case ExprKind::Cast:
-            walkExpr(static_cast<CastExpr*>(e)->operand, visit);
-            return;
-        case ExprKind::InitList:
-            for (auto& item : static_cast<InitListExpr*>(e)->items) walkExpr(item.value, visit);
-            return;
-        default:
-            return;
-    }
-}
 
 // A direct reference to a field of the plugin, including explicit this->.
 FieldDecl* pluginField(Expr* e, const StructDecl* owner) {
@@ -3722,7 +3520,11 @@ void Sema::memberRules() {
                     return true;
             }
         };
-        walkStmt(f->body, visit, changes);
+        forEachRoot(
+            f->body, [&](Expr* e) { walkExpr(e, visit); },
+            [&](VarDecl* v, Expr* target, bool) {
+                if (!v->qt.isConst) changes(target, v->loc);
+            });
     }
     audioState(out_.plugin, named, changed);
     for (FieldDecl* field : plugin->fields) {

@@ -205,7 +205,6 @@ class Sema {
     Effects effectsOf(Expr* e);
     bool storage(Expr* e, Access& out);
     void sequencingIn(Expr* e);
-    void sequencingIn(Stmt* s);
     bool conflict(const Effects& a, const Effects& b) const;
     static bool overlaps(const Access& a, const Access& b);
     struct Summary {
@@ -215,7 +214,6 @@ class Sema {
     };
     std::map<const FunctionDecl*, Summary> summaries_;
     std::map<const VarDecl*, Access> aliases_;
-    void aliasesIn(Stmt* s);
 };
 
 }  // namespace supple::scriptc
