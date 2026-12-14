@@ -739,23 +739,29 @@ TEST_CASE("live pool: a wake left from a wider job does not widen the next") {
         std::atomic<int> entered{0};
         std::binary_semaphore holding{0}, resume{0};
     } gate;
-    LiveWorkers pool(2, {[](void* p, LiveWorkers::Event e) {
-                             auto& x = *static_cast<Gate*>(p);
-                             if (e == LiveWorkers::Event::Published && x.narrow.load()) {
-                                 x.published = true;
-                                 while (!x.decided.load()) supple::rt::relax();
-                             }
-                             if (!isLiveHelper(2)) return;
-                             if (e == LiveWorkers::Event::Join && !x.held.exchange(true)) {
-                                 x.holding.release();
-                                 x.resume.acquire();
-                             }
-                             if (x.narrow.load() && e == LiveWorkers::Event::Entered) ++x.entered;
-                             if (x.narrow.load() && (e == LiveWorkers::Event::Entered ||
-                                                     e == LiveWorkers::Event::Missed))
-                                 x.decided = true;
-                         },
-                         &gate});
+    LiveWorkers pool(2,
+                     {[](void* p, LiveWorkers::Event e) {
+                          auto& x = *static_cast<Gate*>(p);
+                          if (e == LiveWorkers::Event::Published && x.narrow.load()) {
+                              x.published = true;
+                              while (!x.decided.load()) supple::rt::relax();
+                          }
+                          // Thread ID lookup can issue a syscall. These three events
+                          // belong to the helper loop outside its audio job.
+                          if (e != LiveWorkers::Event::Join && e != LiveWorkers::Event::Entered &&
+                              e != LiveWorkers::Event::Missed)
+                              return;
+                          if (!isLiveHelper(2)) return;
+                          if (e == LiveWorkers::Event::Join && !x.held.exchange(true)) {
+                              x.holding.release();
+                              x.resume.acquire();
+                          }
+                          if (x.narrow.load() && e == LiveWorkers::Event::Entered) ++x.entered;
+                          if (x.narrow.load() &&
+                              (e == LiveWorkers::Event::Entered || e == LiveWorkers::Event::Missed))
+                              x.decided = true;
+                      },
+                      &gate});
     REQUIRE(awaitRegistered(supple::diagctx::ThreadRole::AudioLive, 2));
     {
         TaskGraph wide;

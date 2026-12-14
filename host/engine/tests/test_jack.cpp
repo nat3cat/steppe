@@ -413,7 +413,7 @@ TEST_CASE("the engine follows JACK's period and latencies while it runs" *
                            [](const std::string& s) { return s.starts_with("render-ahead"); });
     };
     using Latencies = std::pair<std::int64_t, std::int64_t>;
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2}));
     CHECK(EngineTestAccess::aheadFrames(engine) == 512);        // two render blocks
     CHECK(EngineTestAccess::roomFrames(engine) >= 8192 + 256);  // kPeriodRoom and a block
     CHECK_FALSE(warned());
