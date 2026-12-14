@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // Transport commands: play, stop, record, seek, playrate, metronome, loop and punch.
 #include "command_helpers.h"
+#include "supple/model/numeric.h"
 
 namespace supple::engine {
 

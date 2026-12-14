@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 // Ruler commands: markers, regions and time.convert.
 #include "command_helpers.h"
+#include "supple/model/numeric.h"
+#include "supple/model/schemas.h"
 
 namespace supple::engine {
 

@@ -3,6 +3,8 @@
 // Track commands: track.add, track.remove, track.set, track.list and track.move.
 #include "clip_launcher.h"
 #include "command_helpers.h"
+#include "supple/model/groups.h"
+#include "supple/model/schemas.h"
 #include "supple/model/signal_paths.h"
 
 namespace supple::engine {

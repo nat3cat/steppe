@@ -6,9 +6,11 @@
 // track's chain or input chain; a track's volume, pan or width; or the level of an audio send
 // between strips or a rack send (M2).
 #include "command_helpers.h"
+#include "param_ref.h"
 #include "rack_runtime.h"
 #include "supple/model/freeze.h"
 #include "supple/model/signal_paths.h"
+#include "supple/params/params.h"
 
 namespace supple::engine {
 

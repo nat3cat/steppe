@@ -9,6 +9,8 @@
 #include "launch_commit.h"
 #include "supple/json/write.h"
 #include "supple/model/launcher.h"
+#include "supple/model/schemas.h"
+#include "supple/time/timeline.h"
 
 namespace supple::engine {
 

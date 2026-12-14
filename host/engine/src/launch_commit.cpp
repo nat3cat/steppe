@@ -17,7 +17,7 @@
 
 #include "clip_context.h"
 #include "clip_launcher.h"
-#include "command_validation.h"
+#include "command_helpers.h"
 #include "follow_tables.h"
 #include "plan.h"
 #include "supple/model/follow.h"

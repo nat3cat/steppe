@@ -9,7 +9,8 @@
 #include <string>
 #include <vector>
 
-#include "command_helpers.h"
+#include "supple/cmd/bus.h"
+#include "supple/engine/realtime.h"
 
 namespace supple::engine {
 

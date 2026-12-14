@@ -5,6 +5,10 @@
 
 #include "clip_launcher.h"
 #include "command_helpers.h"
+#include "env_domain.h"
+#include "param_ref.h"
+#include "supple/model/numeric.h"
+#include "supple/params/params.h"
 
 namespace supple::engine {
 

@@ -12,8 +12,10 @@
 #include "clip_follow.h"
 #include "clip_launcher.h"
 #include "command_helpers.h"
+#include "supple/model/context.h"
 #include "supple/model/freeze.h"
 #include "supple/model/launcher.h"
+#include "supple/model/numeric.h"
 
 namespace supple::engine {
 namespace {

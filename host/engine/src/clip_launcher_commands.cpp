@@ -8,9 +8,13 @@
 
 #include "clip_context.h"
 #include "command_helpers.h"
+#include "supple/model/audio_warp.h"
+#include "supple/model/context.h"
 #include "supple/model/env_shape.h"
 #include "supple/model/follow.h"
 #include "supple/model/launcher.h"
+#include "supple/model/numeric.h"
+#include "supple/model/schemas.h"
 #include "supple/model/take_owner.h"
 
 namespace supple::engine {

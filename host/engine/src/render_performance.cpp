@@ -6,6 +6,7 @@
 #include <algorithm>
 
 #include "clip_launcher.h"
+#include "command_helpers.h"
 #include "plan.h"
 #include "supple/engine/app.h"
 #include "supple/model/session.h"

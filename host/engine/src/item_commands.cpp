@@ -9,10 +9,19 @@
 #include "clip_launcher.h"
 #include "command_helpers.h"
 #include "heard_midi.h"
+#include "media_files.h"
 #include "midi_context.h"
+#include "supple/audio/audio_file.h"
+#include "supple/base/files.h"
+#include "supple/base/sha256.h"
+#include "supple/midi/midi.h"
+#include "supple/model/audio_warp.h"
 #include "supple/model/context.h"
 #include "supple/model/follow.h"
 #include "supple/model/launcher.h"
+#include "supple/model/numeric.h"
+#include "supple/model/schemas.h"
+#include "supple/time/timeline.h"
 
 namespace supple::engine {
 

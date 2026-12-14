@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // Routing commands: route.add, route.set, route.remove, route.list and route.matrix.
 #include "command_helpers.h"
+#include "supple/model/schemas.h"
 #include "supple/model/signal_paths.h"
 
 namespace supple::engine {

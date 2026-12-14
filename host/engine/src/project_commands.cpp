@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 // Project commands: project.* and session.describe (session-model §7).
 #include "command_helpers.h"
+#include "supple/model/render_settings.h"
+#include "supple/model/schemas.h"
 
 namespace supple::engine {
 

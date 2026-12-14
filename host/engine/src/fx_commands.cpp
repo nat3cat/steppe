@@ -2,7 +2,10 @@
 // Copyright (c) 2026 Supple Audio
 // FX commands: fx.add/remove/set/restart/move, patches, parameters, meters and fx.describe.
 #include "command_helpers.h"
+#include "env_domain.h"
 #include "param_ref.h"
+#include "supple/json/merge.h"
+#include "supple/model/schemas.h"
 
 namespace supple::engine {
 

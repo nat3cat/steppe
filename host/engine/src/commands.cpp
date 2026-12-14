@@ -1,36 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-#include "command_validation.h"
-#include "freeze_commands.h"
-#include "supple/model/numeric.h"
 // The engine's command catalogue (session-model §7) — the core set. Every
 // command is a thin, typed wrapper: validate references with helpful errors,
 // edit through the open EditTxn (edits) or read the view (queries), return
 // IDs and the few fields an agent needs next.
 #include <algorithm>
-#include <cctype>
-#include <climits>
-#include <cmath>
-#include <set>
 
 #include "analysis_commands.h"
 #include "clip_launcher.h"
 #include "command_helpers.h"
-#include "media_files.h"
+#include "freeze_commands.h"
 #include "render_commands.h"
-#include "supple/audio/audio_file.h"
-#include "supple/base/files.h"
-#include "supple/base/sha256.h"
 #include "supple/commands/dsp.h"
 #include "supple/engine/app.h"
-#include "supple/engine/racks.h"
 #include "supple/midi/midi.h"
 #include "supple/model/context.h"
-#include "supple/model/groups.h"
-#include "supple/model/render_settings.h"
 #include "supple/model/schemas.h"
-#include "supple/notation/notation.h"
-#include "supple/params/params.h"
 
 namespace supple::engine {
 
