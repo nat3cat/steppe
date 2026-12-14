@@ -23,8 +23,8 @@
 #include <cstring>
 #include <vector>
 
+#include "../../../plugins/common/tests/test_module.h"
 #include "supple/diagctx/scope.h"
-#include "supple/plugin/test_module.h"
 
 namespace supple::scopeprobe {
 

@@ -866,8 +866,8 @@ main sine by at least 3 dB, and instruments receive custom notes.
 - Instances select a stereo `audio-ports-config` when offered; notes use the
   CLAP dialect unless the plugin only supports MIDI.
 - The semantic-params ABI header lives at
-  `plugins/common/include/supple/clap/semantic_params.h` (exported as the
-  CMake target `supple::semantic-params-abi`).
+  `plugins/suite/semantic/include/supple/clap/semantic_params.h`. Hosts and
+  source exports include it as `<supple/clap/semantic_params.h>`.
 - Hermetic tests use in-tree fixture plugins (`host/clap-host/tests/
   fixture_plugins.cpp`): a gain effect with the semantic extension,
   restartable latency and JSON state, a sine instrument, and a note echo

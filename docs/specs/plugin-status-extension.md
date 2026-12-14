@@ -1,9 +1,11 @@
 # Spec: CLAP extension `com.suppleaudio.plugin-status/1`
 
-**Status:** Implemented. Header: `plugins/common/include/supple/clap/plugin_status.h`,
-with a byte-identical copy under `plugins/suite/semantic/include/supple/clap/`
-for source exports. Any plugin may implement it; it is independent of
-semantic-params and is not part of a patch or saved project.
+**Status:** Implemented.
+`plugins/suite/semantic/include/supple/clap/plugin_status.h` is the single
+header for standalone exports and for hosts (included as
+`<supple/clap/plugin_status.h>` via `supple::semantic-params-abi`). Any plugin
+may implement it; it is independent of semantic-params and is not part of a
+patch or saved project.
 
 ## 1. Interface
 

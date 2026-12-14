@@ -3,8 +3,9 @@
 **Status:** Implemented. The extension ID
 carries the major version; incompatible changes get `/2`. Additions within
 `/1` only append members after a version check (see §4).
-**Header:** `plugins/common/include/supple/clap/semantic_params.h` (C ABI,
-usable from C and C++, depends only on the CLAP headers).
+The C ABI header `plugins/suite/semantic/include/supple/clap/semantic_params.h`
+depends only on CLAP headers. Both source exports and hosts include it as
+`<supple/clap/semantic_params.h>`. Hosts link `supple::semantic-params-abi`.
 **Implementations:** plugin side in `plugins/suite/semantic` (`SemanticLayer`
 and `PatchCodec`, sharing MIT `libs/core-json` and `libs/core-base`); host side
 in `host/clap-host`.

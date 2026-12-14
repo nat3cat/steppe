@@ -131,8 +131,7 @@ if(SUPPLE_BUILD_TESTS)
   # passed there once the probe's master-playrate windows came in: a guard, the
   # cases themselves are kept short.
   set_tests_properties(engine.tests.test_module_library PROPERTIES TIMEOUT 1200)
-  target_include_directories(engine.tests PRIVATE src ${PROJECT_SOURCE_DIR}/plugins/common/include)
-  target_include_directories(engine.tests PRIVATE ${PROJECT_SOURCE_DIR}/tests/fuzz)
+  target_include_directories(engine.tests PRIVATE src ${PROJECT_SOURCE_DIR}/tests/fuzz)
   supple_precompile(engine.tests doctest/doctest.h supple/engine/app.h)
   add_dependencies(engine.tests clap-host-fixtures clap-host-vst3-fixtures ${PRODUCT_SLUG}-scanner ${PRODUCT_SLUG}-bridge)
   if(SUPPLE_BUILD_PLUGINS)

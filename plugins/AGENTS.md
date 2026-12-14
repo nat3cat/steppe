@@ -11,10 +11,12 @@ stock plugins, DSP scripting suite and shared template).
   for catalogs, shared libraries, processor tests and response measurements.
   Built CLAPs land in `build/<preset>/plugins/clap/`.
 - `template/` holds the standalone framework. `suite/` contains the compiler,
-  runtime (including `<supple/sampler.h>`), semantic layer and Script Player.
+  runtime (including `<supple/sampler.h>`), semantic layer, shared CLAP
+  extension headers (`suite/semantic/include/supple/clap/`), and Script Player.
   Keep `suite/player/targets.cmake` usable in standalone template builds.
-- `common/`: shared CLAP extension headers (`common/include/supple/clap/`),
-  test harnesses (`clap-reset-check`, `clap-block-check`, `clap-state-check`,
+- `common/` exports `supple::semantic-params-abi` from
+  `suite/semantic/include/`. It also holds `tests/test_module.h`, test
+  harnesses (`clap-reset-check`, `clap-block-check`, `clap-state-check`,
   `clap-unload-probe`, `semantic-conformance`), and manual profiling tools
   (`clap-bench`, `clap-worstblock`).
 
@@ -39,9 +41,6 @@ stock plugins, DSP scripting suite and shared template).
 - **Determinism and reset.** Use seeded randomness only, keep output identical
   across host block sizes, and leave no stale state after `reset()` (checked by
   `clap-reset-check` and `clap-block-check`).
-- **Extension headers in pairs.** Keep `common/include/supple/clap/` and
-  `suite/semantic/include/supple/clap/` byte-identical
-  (`semantic-params-abi.copies`).
 - **No `trace()` left in.** Committed stock scripts must not call `trace()` or
   define a member named `trace`.
 

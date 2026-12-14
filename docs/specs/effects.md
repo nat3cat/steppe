@@ -121,13 +121,13 @@ of active bands and output level). Full detail may list every active setting.
 
 `plugins/stock/Tests.cmake` registers direct framework checks
 (`plugin.framework.*`) and the shared per-product CTest suite for all 24 stock
-plugins and `Script Player` (`plugin.player.*`). `plugins/CMakeLists.txt`,
-`plugins/suite/CMakeLists.txt` and `plugins/common/CMakeLists.txt` register
-`stock-marram.tests`, `stock-nonfinite.tests`, `plugin.player.examples.reset`,
+plugins and `Script Player` (`plugin.player.*`). `plugins/CMakeLists.txt` and
+`plugins/suite/CMakeLists.txt` register `stock-marram.tests`,
+`stock-nonfinite.tests`, `plugin.player.examples.reset`,
 `plugin.export.source`, `suite-semantic.tests`, `script-compiler.tests`,
-`script-examples.tests`, `script-examples.guide-drift` and
-`semantic-params-abi.copies`. See `plugins/README.md` for the full per-target
-summary and platform editor probe rules.
+`script-examples.tests` and `script-examples.guide-drift`. See
+`plugins/README.md` for the full per-target summary and platform editor probe
+rules.
 
 ## 2. EQ — Yarrow [`yarrow`] (`stock-effects.md` §1)
 

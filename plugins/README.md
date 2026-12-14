@@ -80,7 +80,7 @@ Audio measurement checks live together in `plugins/stock/response/`: `run.py` an
 - `plugin.<name>.embedding` runs the platform editor probe when `SUPPLE_BUILD_GUI` is on (see [Editor probes](#editor-probes)).
 - `plugin.<name>.validator` runs `tools/validator/run.sh` in non-sanitized builds with `bash` (label `slow`, excluding `preset-discovery-(crawl|load)`).
 
-Other registered plugin tests: `plugins/CMakeLists.txt` registers `stock-marram.tests`, `stock-nonfinite.tests`, `plugin.player.examples.reset` (reset check over `plugins/suite/examples/*.cpp` except `sampler.cpp`), and `plugin.export.source`; `plugins/suite/CMakeLists.txt` registers `suite-semantic.tests`, `script-compiler.tests`, `script-examples.tests` and `script-examples.guide-drift`; `plugins/common/CMakeLists.txt` registers `semantic-params-abi.copies`.
+Other registered plugin tests live in `plugins/CMakeLists.txt` (`stock-marram.tests`, `stock-nonfinite.tests`, `plugin.player.examples.reset` over `plugins/suite/examples/*.cpp` except `sampler.cpp`, and `plugin.export.source`) and `plugins/suite/CMakeLists.txt` (`suite-semantic.tests`, `script-compiler.tests`, `script-examples.tests` and `script-examples.guide-drift`).
 
 ### Editor probes
 

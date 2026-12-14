@@ -3,10 +3,9 @@
 **Status:** Implemented. The extension ID carries the major version;
 incompatible changes get `/2`. Additions within `/1` only append members
 after a version check (§4).
-**Header:** `plugins/common/include/supple/clap/editor_picture.h` (C ABI,
-depends only on the CLAP headers), with a byte-identical copy in
-`plugins/suite/semantic/include/supple/clap/` so that source exports build
-on their own.
+The C ABI header `plugins/suite/semantic/include/supple/clap/editor_picture.h`
+depends only on CLAP headers. Both source exports and hosts include it as
+`<supple/clap/editor_picture.h>`. Hosts link `supple::semantic-params-abi`.
 **Implementations:** plugin side in the suite layer
 (`plugins/suite/semantic/src/semantic_layer.cpp`, over the plugin
 template's `Instance::watch()` and `Instance::drawEditor()`, framework

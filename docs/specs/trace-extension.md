@@ -1,9 +1,10 @@
 # Spec: CLAP extension `com.suppleaudio.trace/1`
 
-**Status:** Implemented. Header: `plugins/common/include/supple/clap/trace.h`,
-with a byte-identical copy under `plugins/suite/semantic/include/supple/clap/`
-for source exports. Any plugin may implement it; it is a debugging aid, not
-part of a patch, a saved project or the plugin's parameters.
+**Status:** Implemented. `plugins/suite/semantic/include/supple/clap/trace.h`
+is the single header for standalone exports and for hosts (included as
+`<supple/clap/trace.h>` via `supple::semantic-params-abi`). Any plugin may
+implement it; it is a debugging aid, not part of a patch, a saved project or
+the plugin's parameters.
 
 ## 1. Purpose
 

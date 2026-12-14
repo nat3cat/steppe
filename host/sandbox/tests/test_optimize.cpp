@@ -4,7 +4,7 @@
 // §6): recover a hidden patch from its render, and hit a descriptor profile.
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
-#include "../../../plugins/common/include/supple/plugin/test_module.h"
+#include "../../../plugins/common/tests/test_module.h"
 #include "../../../tests/file_platform.h"
 
 #include <atomic>

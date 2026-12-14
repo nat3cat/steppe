@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
-// Product-owned semantic stress tests, independent of template host/probe code.
+// Open a test module or a staged plug-in bundle and look up fixture symbols.
 #pragma once
 #include <filesystem>
 #if defined(_WIN32)
