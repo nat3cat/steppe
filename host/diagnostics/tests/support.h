@@ -90,7 +90,7 @@ inline Packet base() {
 inline void setText(Packet& p, std::size_t field, std::string_view text) {
     const auto n = std::min<std::size_t>(text.size(), sizeof(p.instance.text[field]));
     std::memset(p.instance.text[field], 0, sizeof(p.instance.text[field]));
-    std::memcpy(p.instance.text[field], text.data(), n);
+    if (n) std::memcpy(p.instance.text[field], text.data(), n);
     p.instance.length[field] = static_cast<std::uint8_t>(n);
 }
 // A CLAP instance from elsewhere, in this process, described in full.
