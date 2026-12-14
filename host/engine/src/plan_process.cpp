@@ -65,7 +65,8 @@ namespace {
 bool runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n, const host::Transport& transport,
               std::int64_t pos, const void* self) SUPPLE_RT;
 void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t origin,
-                   const Plan* p = nullptr, const ClipLaneSource* clip = nullptr) SUPPLE_RT;
+                   const Plan* p = nullptr, const ClipLaneSource* clip = nullptr,
+                   std::vector<host::Event>* sortScratch = nullptr) SUPPLE_RT;
 // Audio edges carry only the encoded signal and PDC; key controls are conventional.
 void addEdge(Plan& p, Edge& e, Stereo& into, std::int64_t pos, std::uint32_t n) SUPPLE_RT {
     if (e.midi) return;
@@ -102,18 +103,16 @@ void addEdgeInto(Plan& p, Edge& e, Stereo& into, std::int64_t pos, std::uint32_t
 }
 
 bool runModuleStage(Plan& p, Stage& st, Stereo& io, std::uint32_t n,
-                    const host::Transport& transport, std::int64_t pos,
-                    const void* self) SUPPLE_RT {
+                    const host::Transport& transport, std::int64_t pos, const void* self,
+                    std::vector<host::Event>* sortScratch) SUPPLE_RT {
     // A compensated bypass delivers no events. Keep automation unsent, like
     // PluginModule's gate/modulation history, until the plug-in is available.
     if (!st.callbackBypass && st.instance && (!self || st.instance->owner() == self) &&
         st.instance->processing()) {
-        automateStage(st, pos, n, time::samplesAt(p.startSeconds, p.rate));
+        automateStage(st, pos, n, time::samplesAt(p.startSeconds, p.rate), nullptr, nullptr,
+                      sortScratch);
         // Notes from the patch, then automation at each frame.
-        for (std::size_t i = 1; i < st.blockEvents.size(); ++i)
-            for (std::size_t k = i; k > 0 && st.blockEvents[k - 1].time > st.blockEvents[k].time;
-                 --k)
-                std::swap(st.blockEvents[k - 1], st.blockEvents[k]);
+        sortEventsByTime(st.blockEvents, sortScratch);
     }
     st.outEvents.clear();
     st.sourceIds.clear();
@@ -197,7 +196,7 @@ void playSpan(Clip& c, Stereo& into, std::int64_t pos, std::int64_t from, std::i
 // kAutomationStep grid and each point, in time order (the lane's
 // cursor only moves forward), merged into the block's sorted events.
 void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t origin, const Plan* p,
-                   const ClipLaneSource* clip) SUPPLE_RT {
+                   const ClipLaneSource* clip, std::vector<host::Event>* sortScratch) SUPPLE_RT {
     if (st.lanes.empty()) return;
     const std::size_t before = st.blockEvents.size();
     // The value a lane sends at `sample`, frame `frame` of the block: its
@@ -322,11 +321,7 @@ void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t or
             initial = false;
         }
     }
-    if (st.blockEvents.size() > before)  // stable insertion sort by time: no allocation
-        for (std::size_t i = 1; i < st.blockEvents.size(); ++i)
-            for (std::size_t j = i; j > 0 && st.blockEvents[j - 1].time > st.blockEvents[j].time;
-                 --j)
-                std::swap(st.blockEvents[j - 1], st.blockEvents[j]);
+    if (st.blockEvents.size() > before) sortEventsByTime(st.blockEvents, sortScratch);
 }
 
 }  // namespace
@@ -343,7 +338,7 @@ void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t or
 // A slot fed by a rack whose modules the other executor still owns sends
 // nothing this block (its Mod Outs hold).
 void modulateStage(Plan& p, Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t origin,
-                   const void* self) SUPPLE_RT {
+                   const void* self, std::vector<host::Event>* sortScratch) SUPPLE_RT {
     // A run's start is this block's whatever is sent: a stage with no route
     // yet, or not processing, leaves it, so a route an edit adds later (an
     // adoption) or a stage that processes later keeps to the grid. A chain
@@ -408,11 +403,7 @@ void modulateStage(Plan& p, Stage& st, std::int64_t pos, std::uint32_t n, std::i
             m.stale = false;
             m.listed = m.count > 0;
         }
-    if (st.blockEvents.size() > before)  // after any Param at the same frame; no allocation
-        for (std::size_t i = 1; i < st.blockEvents.size(); ++i)
-            for (std::size_t j = i; j > 0 && st.blockEvents[j - 1].time > st.blockEvents[j].time;
-                 --j)
-                std::swap(st.blockEvents[j - 1], st.blockEvents[j]);
+    if (st.blockEvents.size() > before) sortEventsByTime(st.blockEvents, sortScratch);
 }
 
 namespace {
@@ -439,6 +430,10 @@ void prepareNoteIds(Stage& st) SUPPLE_RT {
         auto event = st.blockEvents[i];
         const auto source = event.noteId;
         if (event.kind == host::Event::Kind::NoteOn) {
+            if (!validNoteOnAddress(event.port, event.channel, event.key, event.noteId) ||
+                !std::isfinite(event.velocity))
+                continue;
+            event.velocity = std::clamp(event.velocity, 0.0, 1.0);
             // Never deliver a note the engine cannot later address/release.
             if (st.pendingVoices.size() == st.pendingVoices.capacity()) {
                 ++st.voiceDropped;
@@ -452,31 +447,49 @@ void prepareNoteIds(Stage& st) SUPPLE_RT {
             st.pendingVoices.push_back(pending);
         } else if (event.kind == host::Event::Kind::NoteOff ||
                    event.kind == host::Event::Kind::NoteChoke) {
-            if (event.noteId >= 0 && i >= st.releases) {
-                // A launched clip's note, or a following take's, ends the key
-                // its note-on sounded, whatever the context now says (ADR-0098
-                // X4, X4c). So does a voice that sounded keyless and was carried
-                // to a source that is not (its take stopped following, review
-                // round 87 J1): a carried voice keeps the origin it started
-                // with. Its source id names the note either way; a voice the
-                // carry releases is not paired.
-                const bool clip = static_cast<std::size_t>(source) < st.noteSources.size() &&
-                                  st.noteSources[static_cast<std::size_t>(source)].origin.keyless();
-                const auto voice = std::find_if(
-                    st.pendingVoices.begin(), st.pendingVoices.end(), [&](const HeldVoice& v) {
-                        const bool keyless = clip || v.origin.keyless();
-                        return v.sourceId == source && !v.release &&
-                               matchesVoice(v, event.port, event.channel, keyless ? -1 : event.key,
-                                            -1);
-                    });
-                // Its onset was dropped or NoteEnd already finished it.
-                if (voice == st.pendingVoices.end()) continue;
-                event.noteId = voice->noteId;
-                event.key = voice->key;
+            if (i >= st.releases) {
+                if (!validNoteEndAddress(event.port, event.channel, event.key, event.noteId))
+                    continue;
+                if (event.kind == host::Event::Kind::NoteChoke || !std::isfinite(event.velocity))
+                    event.velocity = 0.0;
+                else
+                    event.velocity = std::clamp(event.velocity, 0.0, 1.0);
+                if (event.noteId >= 0) {
+                    // A launched clip's note, or a following take's, ends the key
+                    // its note-on sounded, whatever the context now says (ADR-0098
+                    // X4, X4c). So does a voice that sounded keyless and was carried
+                    // to a source that is not (its take stopped following, review
+                    // round 87 J1): a carried voice keeps the origin it started
+                    // with. Its source id names the note either way; a voice the
+                    // carry releases is not paired.
+                    const bool clip =
+                        static_cast<std::size_t>(source) < st.noteSources.size() &&
+                        st.noteSources[static_cast<std::size_t>(source)].origin.keyless();
+                    const auto voice = std::find_if(
+                        st.pendingVoices.begin(), st.pendingVoices.end(), [&](const HeldVoice& v) {
+                            const bool keyless = clip || v.origin.keyless();
+                            return v.sourceId == source && !v.release &&
+                                   matchesVoice(v, event.port, event.channel,
+                                                keyless ? -1 : event.key, -1);
+                        });
+                    // Its onset was dropped or NoteEnd already finished it.
+                    if (voice == st.pendingVoices.end()) continue;
+                    event.noteId = voice->noteId;
+                    event.key = voice->key;
+                }
+            } else if (!std::isfinite(event.velocity)) {
+                event.velocity = 0.0;
             }
             std::erase_if(st.pendingVoices, [&](const HeldVoice& v) {
                 return matchesVoice(v, event.port, event.channel, event.key, event.noteId);
             });
+        } else if (event.kind == host::Event::Kind::Midi) {
+            const std::uint8_t msgSize = shortMidiLength(event.midi[0]);
+            if (event.port < 0 || msgSize == 0 || (msgSize > 1 && event.midi[1] >= 0x80) ||
+                (msgSize > 2 && event.midi[2] >= 0x80))
+                continue;
+            if (msgSize < 2) event.midi[1] = 0;
+            if (msgSize < 3) event.midi[2] = 0;
         }
         st.blockEvents[kept] = event;
         st.sourceIds[kept++] = source;
@@ -495,15 +508,18 @@ void trackVoices(Stage& st, std::array<std::uint8_t, 16 * 128>* held,
                       [&](const HeldVoice& v) { return matchesVoice(v, port, channel, key, id); });
     };
     std::size_t input = 0;
-    for (std::size_t output = 0; output <= st.outEvents.count; ++output) {
-        const bool end = output < st.outEvents.count &&
+    const std::size_t outCount = std::min(st.outEvents.count, st.outEvents.storage.size());
+    for (std::size_t output = 0; output <= outCount; ++output) {
+        const bool end = output < outCount &&
                          st.outEvents.storage[output].kind == host::OutputEvent::Kind::NoteEnd;
-        if (output < st.outEvents.count && !end) continue;
+        if (output < outCount && !end) continue;
         const auto at = end ? st.outEvents.storage[output].time : UINT32_MAX;
         while (input < st.blockEvents.size() && st.blockEvents[input].time <= at) {
             const auto sourceIndex = input;
             const auto& event = st.blockEvents[input++];
             if (event.kind == host::Event::Kind::NoteOn) {
+                if (!validNoteOnAddress(event.port, event.channel, event.key, event.noteId))
+                    continue;
                 if (st.voices.size() < st.voices.capacity()) {
                     HeldVoice voice{event.noteId, event.port, event.channel, event.key,
                                     liveHeld && event.noteId == -1};
@@ -534,7 +550,8 @@ void trackVoices(Stage& st, std::array<std::uint8_t, 16 * 128>* held,
         }
         if (end) {
             const auto& event = st.outEvents.storage[output];
-            remove(event.port, event.channel, event.key, event.noteId);
+            if (validNoteEndAddress(event.port, event.channel, event.key, event.noteId))
+                remove(event.port, event.channel, event.key, event.noteId);
         }
     }
     if (!held) return;
@@ -1183,8 +1200,10 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
     // a route reads its sum through the plan, R3).
     for (Stage& st : tc.chain) {
         const ClipLaneSource source{&p, &node, tc.player, in, pos, lead - st.before, loop};
-        automateStage(st, pos, n, time::samplesAt(p.startSeconds, p.rate), &p, &source);
-        modulateStage(p, st, pos, n, time::samplesAt(p.startSeconds, p.rate), self);
+        automateStage(st, pos, n, time::samplesAt(p.startSeconds, p.rate), &p, &source,
+                      &node.midiSortScratch);
+        modulateStage(p, st, pos, n, time::samplesAt(p.startSeconds, p.rate), self,
+                      &node.midiSortScratch);
     }
     for (Stage& st : tc.chain) {
         enterGroup(tc.chain, st, tc.buf, n);
@@ -1323,8 +1342,10 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
                             node.itemShift - tc.latency, pos, n, loop);
     }
     for (Stage& st : tc.chain) {  // then their modulation (ADR-0096 M5, R3)
-        automateStage(st, pos, n, time::samplesAt(p.startSeconds, p.rate), &p);
-        modulateStage(p, st, pos, n, time::samplesAt(p.startSeconds, p.rate), self);
+        automateStage(st, pos, n, time::samplesAt(p.startSeconds, p.rate), &p, nullptr,
+                      &node.midiSortScratch);
+        modulateStage(p, st, pos, n, time::samplesAt(p.startSeconds, p.rate), self,
+                      &node.midiSortScratch);
     }
     for (Stage& st : tc.chain) {
         enterGroup(tc.chain, st, tc.buf, n);
@@ -1658,8 +1679,10 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
             }
         for (Stage& st : node.inputChain) {
             st.blockEvents.clear();
-            automateStage(st, pos, n, time::samplesAt(p.startSeconds, p.rate), &p);
-            modulateStage(p, st, pos, n, time::samplesAt(p.startSeconds, p.rate), self);
+            automateStage(st, pos, n, time::samplesAt(p.startSeconds, p.rate), &p, nullptr,
+                          &node.midiSortScratch);
+            modulateStage(p, st, pos, n, time::samplesAt(p.startSeconds, p.rate), self,
+                          &node.midiSortScratch);
             enterGroup(node.inputChain, st, node.inputBuf, n);
             if (!runStage(p, st, node.inputBuf, n, transport, pos, self)) return false;
             leaveGroup(node.inputChain, st, node.inputBuf, n);
@@ -1818,28 +1841,29 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
             if (!routeMidi(ev, node.midiIn->ports, node.midiIn->fromChannel, node.midiIn->toChannel,
                            m))
                 continue;
+            const std::uint8_t msgSize = channelMidiSize(m[0]);
+            if (msgSize == 0 || m[1] >= 0x80 || (msgSize > 2 && m[2] >= 0x80)) continue;
             host::Event e;
             e.time = ev.frame - p.deviceMidiOffset;
             e.channel = static_cast<std::int16_t>(m[0] & 0x0f);
             const int kind = m[0] & 0xf0;
             if (kind == 0x90 && m[2] > 0) {
                 e.kind = host::Event::Kind::NoteOn;
-                e.key = m[1];
+                e.key = static_cast<std::int16_t>(m[1]);
                 e.velocity = m[2] / 127.0;
             } else if (kind == 0x80 || kind == 0x90) {
                 e.kind = host::Event::Kind::NoteOff;
-                e.key = m[1];
+                e.key = static_cast<std::int16_t>(m[1]);
                 e.velocity = m[2] / 127.0;
             } else {
                 e.kind = host::Event::Kind::Midi;
-                std::copy_n(m, 3, e.midi);
+                e.midi[0] = m[0];
+                e.midi[1] = m[1];
+                e.midi[2] = msgSize > 2 ? m[2] : 0;
             }
             target.push_back(e);
         }
-        if (target.size() > before)  // stable insertion sort by time: no allocation
-            for (std::size_t i = 1; i < target.size(); ++i)
-                for (std::size_t j = i; j > 0 && target[j - 1].time > target[j].time; --j)
-                    std::swap(target[j - 1], target[j]);
+        if (target.size() > before) sortEventsByTime(target, &node.midiSortScratch);
     }
     addRackMidi(p, node, pos, n, transport.playing);
     finishTrackMidi(node);
@@ -1861,8 +1885,10 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
     }
     // 2b. Plugin parameter automation (automateStage), then modulation.
     for (Stage& st : node.chain) {
-        automateStage(st, pos, n, time::samplesAt(p.startSeconds, p.rate), &p);
-        modulateStage(p, st, pos, n, time::samplesAt(p.startSeconds, p.rate), self);
+        automateStage(st, pos, n, time::samplesAt(p.startSeconds, p.rate), &p, nullptr,
+                      &node.midiSortScratch);
+        modulateStage(p, st, pos, n, time::samplesAt(p.startSeconds, p.rate), self,
+                      &node.midiSortScratch);
     }
     // 3. The FX chain, in place on `sum`; the MIDI bus through it.
     for (Stage& st : node.chain) {

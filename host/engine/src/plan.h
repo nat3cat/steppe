@@ -1570,10 +1570,17 @@ inline const Stereo& recordSignal(const Node& n) SUPPLE_RT {
 // unshifted), as its instrument hears them.
 std::vector<TimedEvent> compileTrackEvents(const Session& s, Id track, double startSeconds,
                                            double rate);
+inline void sortEventsByTime(std::vector<host::Event>& events,
+                             std::vector<host::Event>* scratch = nullptr) SUPPLE_RT {
+    stableTimeSortWithScratch(events, scratch,
+                              [](const host::Event& e) noexcept SUPPLE_RT { return e.time; });
+}
+
 // A plugin module's stage (rack_runtime.cpp): its automation for `n` frames
 // at `pos`, then the plug-in in place on `io`.
 bool runModuleStage(Plan& p, Stage& st, Stereo& io, std::uint32_t n,
-                    const host::Transport& transport, std::int64_t pos, const void* self) SUPPLE_RT;
+                    const host::Transport& transport, std::int64_t pos, const void* self,
+                    std::vector<host::Event>* sortScratch = nullptr) SUPPLE_RT;
 // An edge's signal summed into `into` through its compensation delay.
 void addEdgeInto(Plan& p, Edge& e, Stereo& into, std::int64_t pos, std::uint32_t n) SUPPLE_RT;
 
@@ -1930,7 +1937,7 @@ void retiringIntoPrint(const Plan& p, Node& n, std::int64_t pos, std::uint32_t f
 // automation, at each point of the absolute grid; `origin` is the plan's
 // first sample. Exposed for tests.
 void modulateStage(Plan& p, Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t origin,
-                   const void* self) SUPPLE_RT;
+                   const void* self, std::vector<host::Event>* sortScratch = nullptr) SUPPLE_RT;
 // The device output for `k` frames (ADR-0056): every output master's main
 // pair at its channels (taps beyond `width` are skipped), the rest silent.
 // `out[c] + offset` receives channel c. A channel's first tap is copied, so a

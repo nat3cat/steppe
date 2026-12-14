@@ -47,11 +47,11 @@ host::Event message(std::uint8_t status, int key, int velocity, int voice,
     }
     return e;
 }
-int velocity7(double velocity) SUPPLE_RT {
-    return std::clamp<int>(static_cast<int>(std::lround(velocity * 127)), 1, 127);
-}
+int velocity7(double velocity) SUPPLE_RT { return static_cast<int>(velocityTo7Bit(velocity)); }
 bool bytes(const host::Event& e, std::uint8_t* out) SUPPLE_RT {
     if (note(e)) {
+        if (e.channel < 0 || e.channel > 15 || e.key < 0 || e.key > 127) return false;
+        if (e.kind == host::Event::Kind::NoteOn && !std::isfinite(e.velocity)) return false;
         out[0] = static_cast<std::uint8_t>((e.kind == host::Event::Kind::NoteOn ? 0x90 : 0x80) |
                                            e.channel);
         out[1] = static_cast<std::uint8_t>(e.key);
@@ -61,7 +61,12 @@ bool bytes(const host::Event& e, std::uint8_t* out) SUPPLE_RT {
         return true;
     }
     if (e.kind != host::Event::Kind::Midi) return false;
-    std::copy_n(e.midi, 3, out);
+    const std::uint8_t msgSize = shortMidiLength(e.midi[0]);
+    if (msgSize == 0 || (msgSize > 1 && e.midi[1] >= 0x80) || (msgSize > 2 && e.midi[2] >= 0x80))
+        return false;
+    out[0] = e.midi[0];
+    out[1] = msgSize > 1 ? e.midi[1] : 0;
+    out[2] = msgSize > 2 ? e.midi[2] : 0;
     return true;
 }
 template <class T>
@@ -144,7 +149,20 @@ void emit(Node& target, Edge& edge, int voice, std::uint32_t frame, bool on) SUP
     v.delivered = on;
 }
 void queue(Node& target, Edge& edge, std::int64_t sample, host::Event e, int voice) SUPPLE_RT {
-    if (note(e) && voice < 0) return;  // an untracked note stays with its own instrument
+    if (note(e)) {
+        if (voice < 0 || static_cast<std::size_t>(voice) >= edge.midiVoices.size())
+            return;  // an untracked note stays with its own instrument
+        if (e.kind == host::Event::Kind::NoteOn &&
+            (!validNoteOnAddress(e.port, e.channel, e.key, voice) || !std::isfinite(e.velocity)))
+            return;
+    } else if (e.kind == host::Event::Kind::Midi) {
+        const std::uint8_t msgSize = shortMidiLength(e.midi[0]);
+        if (msgSize == 0 || (msgSize > 1 && e.midi[1] >= 0x80) ||
+            (msgSize > 2 && e.midi[2] >= 0x80))
+            return;
+        if (msgSize < 2) e.midi[1] = 0;
+        if (msgSize < 3) e.midi[2] = 0;
+    }
     const bool channel = channelMessage(e);
     if (channel && edge.midiFrom &&
         (e.kind == host::Event::Kind::Midi ? e.midi[0] & 15 : e.channel) != edge.midiFrom - 1)
@@ -425,7 +443,8 @@ void beginTrackMidi(Node& node, bool playing, bool hearDevice) SUPPLE_RT {
 void finishTrackMidi(Node& node) SUPPLE_RT {
     auto& events = node.midiStage.blockEvents;
     for (auto& e : events)
-        if (note(e) && e.noteId < 0 && node.midiIn)
+        if (note(e) && e.noteId < 0 && node.midiIn && e.channel >= 0 && e.channel <= 15 &&
+            e.key >= 0 && e.key <= 127)
             e.noteId = node.midiLiveBase + e.channel * 128 + e.key;
     orderMidi(node);
     auto& out = node.midiPreFx;
@@ -493,13 +512,21 @@ void finishTrackMidi(Node& node) SUPPLE_RT {
     for (std::size_t s = 0; s < node.midiHeld.size(); ++s)
         if (node.midiHeld[s].high && node.midiHeld[s].orphan) release(static_cast<int>(s), 0);
     for (const auto& e : events) {
-        if (e.kind == host::Event::Kind::Midi && (e.midi[0] & 0xf0) == 0xb0 &&
-            (e.midi[1] == 120 || e.midi[1] == 123)) {
-            // All notes off: release at the controller, before a same-frame reattack.
-            for (std::size_t s = 0; s < node.midiHeld.size(); ++s)
-                if (node.midiHeld[s].high && node.midiHeld[s].channel == (e.midi[0] & 15))
-                    release(static_cast<int>(s), e.time);
-            emit(e, e.noteId);
+        if (e.kind == host::Event::Kind::Midi) {
+            const std::uint8_t msgSize = shortMidiLength(e.midi[0]);
+            if (msgSize == 0 || (msgSize > 1 && e.midi[1] >= 0x80) ||
+                (msgSize > 2 && e.midi[2] >= 0x80))
+                continue;
+            host::Event clean = e;
+            if (msgSize < 2) clean.midi[1] = 0;
+            if (msgSize < 3) clean.midi[2] = 0;
+            if ((clean.midi[0] & 0xf0) == 0xb0 && (clean.midi[1] == 120 || clean.midi[1] == 123)) {
+                // All notes off: release at the controller, before a same-frame reattack.
+                for (std::size_t s = 0; s < node.midiHeld.size(); ++s)
+                    if (node.midiHeld[s].high && node.midiHeld[s].channel == (clean.midi[0] & 15))
+                        release(static_cast<int>(s), clean.time);
+            }
+            emit(clean, clean.noteId);
             continue;
         }
         if (!note(e)) {
@@ -508,15 +535,25 @@ void finishTrackMidi(Node& node) SUPPLE_RT {
         }
         const auto input = e.noteId;
         if (input < 0 || static_cast<std::size_t>(input) >= node.midiInput.size()) {
+            if (e.kind == host::Event::Kind::NoteOn) {
+                if (!validNoteOnAddress(e.port, e.channel, e.key, -1) || !std::isfinite(e.velocity))
+                    continue;
+            } else if (!validNoteEndAddress(e.port, e.channel, e.key, -1)) {
+                continue;
+            }
             // Untracked (a key without a stream input): the note target's alone.
             auto untracked = e;
             untracked.noteId = -1;
+            if (untracked.kind == host::Event::Kind::NoteOn)
+                untracked.velocity = std::clamp(untracked.velocity, 0.0, 1.0);
             emit(untracked, -1);
             continue;
         }
         const auto kind = inputKind(node, input);
         int slot = node.midiInput[static_cast<std::size_t>(input)];
         if (e.kind == host::Event::Kind::NoteOn) {
+            if (!validNoteOnAddress(e.port, e.channel, e.key, input) || !std::isfinite(e.velocity))
+                continue;
             // Safety net: an onset on an input still held ends the old note first.
             if (slot >= 0) release(slot, e.time);
             if (node.midiFree.empty()) {
@@ -530,7 +567,7 @@ void finishTrackMidi(Node& node) SUPPLE_RT {
             v.kind = kind;
             v.channel = e.channel;
             v.key = e.key;
-            v.velocity = static_cast<std::uint8_t>(velocity7(e.velocity));
+            v.velocity = velocityTo7Bit(e.velocity);
             v.input = input;
             if (kind == MidiSlot::Kind::Routed) {
                 const auto& routed =
@@ -541,6 +578,7 @@ void finishTrackMidi(Node& node) SUPPLE_RT {
             node.midiInput[static_cast<std::size_t>(input)] = slot;
             auto on = e;
             on.noteId = slot;
+            on.velocity = std::clamp(on.velocity, 0.0, 1.0);
             emit(on, instrumentId(kind, input, slot), {}, kind == MidiSlot::Kind::Timeline);
             continue;
         }

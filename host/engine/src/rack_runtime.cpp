@@ -914,27 +914,35 @@ void locateRack(Node& n, std::int64_t pos, bool restart, bool restartModules) SU
 
 namespace {
 // A host event as a MIDI short message at a frame.
-bool toMidi(const host::Event& e, std::uint32_t frame, rack::host::MidiEvent& out) {
+bool toMidi(const host::Event& e, std::uint32_t frame, rack::host::MidiEvent& out) SUPPLE_RT {
     out.frame = frame;
     out.noteId = e.noteId;
-    const auto channel = static_cast<std::uint8_t>(std::clamp<int>(e.channel, 0, 15));
     switch (e.kind) {
         case host::Event::Kind::NoteOn:
-            out.status = static_cast<std::uint8_t>(0x90 | channel);
-            out.data1 = static_cast<std::uint8_t>(std::clamp<int>(e.key, 0, 127));
-            out.data2 = static_cast<std::uint8_t>(
-                std::clamp(static_cast<int>(std::lround(e.velocity * 127.0)), 1, 127));
+            if (e.channel < 0 || e.channel > 15 || e.key < 0 || e.key > 127 ||
+                !std::isfinite(e.velocity))
+                return false;
+            out.status = static_cast<std::uint8_t>(0x90 | e.channel);
+            out.data1 = static_cast<std::uint8_t>(e.key);
+            out.data2 = velocityTo7Bit(e.velocity);
             return true;
         case host::Event::Kind::NoteOff:
-            out.status = static_cast<std::uint8_t>(0x80 | channel);
-            out.data1 = static_cast<std::uint8_t>(std::clamp<int>(e.key, 0, 127));
+        case host::Event::Kind::NoteChoke:
+            if (e.channel < 0 || e.channel > 15 || e.key < 0 || e.key > 127) return false;
+            out.status = static_cast<std::uint8_t>(0x80 | e.channel);
+            out.data1 = static_cast<std::uint8_t>(e.key);
             out.data2 = 0;
             return true;
-        case host::Event::Kind::Midi:
+        case host::Event::Kind::Midi: {
+            const std::uint8_t msgSize = shortMidiLength(e.midi[0]);
+            if (msgSize == 0 || (msgSize > 1 && e.midi[1] >= 0x80) ||
+                (msgSize > 2 && e.midi[2] >= 0x80))
+                return false;
             out.status = e.midi[0];
-            out.data1 = e.midi[1];
-            out.data2 = e.midi[2];
-            return (out.status & 0x80) != 0;
+            out.data1 = msgSize > 1 ? e.midi[1] : 0;
+            out.data2 = msgSize > 2 ? e.midi[2] : 0;
+            return true;
+        }
         default:
             return false;
     }
@@ -1063,13 +1071,15 @@ bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
                 if (!direct && !(hearSource && routeMidi(ev, feed.sourcePorts, feed.fromChannel,
                                                          feed.toChannel, m)))
                     continue;
-                feed.block.push_back({ev.frame - p.deviceMidiOffset, m[0], m[1], m[2], true, 1});
+                const std::uint8_t msgSize = channelMidiSize(m[0]);
+                if (msgSize == 0 || m[1] >= 0x80 || (msgSize > 2 && m[2] >= 0x80)) continue;
+                feed.block.push_back({ev.frame - p.deviceMidiOffset, m[0], m[1],
+                                      msgSize > 2 ? m[2] : std::uint8_t{0}, true, 1});
             }
-            if (feed.block.size() > before)  // stable insertion sort by frame: no allocation
-                for (std::size_t i = 1; i < feed.block.size(); ++i)
-                    for (std::size_t j = i; j > 0 && feed.block[j - 1].frame > feed.block[j].frame;
-                         --j)
-                        std::swap(feed.block[j - 1], feed.block[j]);
+            if (feed.block.size() > before)
+                stableTimeSortWithScratch(
+                    feed.block, &feed.sortScratch,
+                    [](const rack::host::MidiEvent& e) noexcept SUPPLE_RT { return e.frame; });
         }
         feed.notes->trackInput(feed.source ? feed.source->n : UINT64_MAX);
         feed.notes->retainRoutes(feed.routes);
@@ -1222,7 +1232,8 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
             }
         }
         st.blockEvents.clear();
-        runModuleStage(*plan, st, io, frames, *transport, pos + ctx.offset, self);
+        runModuleStage(*plan, st, io, frames, *transport, pos + ctx.offset, self,
+                       &node->midiSortScratch);
         writeOutput();
         return;
     }
@@ -1258,12 +1269,15 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
                 v.key = -1;
             }
             if (v.high) {
+                const double pVal = pitch[c][i];
+                const double vVal = velocity[c][i];
+                const double clampedPitch =
+                    std::isfinite(pVal) ? std::clamp(60.0 + 12.0 * pVal, 0.0, 127.0) : 60.0;
                 host::Event on;
                 on.kind = host::Event::Kind::NoteOn;
                 on.time = static_cast<std::uint32_t>(i);
-                on.key = static_cast<std::int16_t>(
-                    std::clamp(static_cast<int>(std::lround(60.0 + 12.0 * pitch[c][i])), 0, 127));
-                on.velocity = std::clamp(velocity[c][i], 0.0, 1.0);
+                on.key = static_cast<std::int16_t>(std::lround(clampedPitch));
+                on.velocity = std::isfinite(vVal) ? std::clamp(vVal, 0.0, 1.0) : 0.8;
                 st.blockEvents.push_back(on);
                 v.key = on.key;
             }
@@ -1329,7 +1343,8 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
         }
         sent_[static_cast<std::size_t>(k)] = want;
     }
-    if (!runModuleStage(*plan, st, io, frames, *transport, pos + ctx.offset, self)) {
+    if (!runModuleStage(*plan, st, io, frames, *transport, pos + ctx.offset, self,
+                        &node->midiSortScratch)) {
         failed = true;
         sentCount_ = 0;  // not delivered
         return;

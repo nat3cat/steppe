@@ -1324,8 +1324,17 @@ Status prepare(Plan& p, const Session& s) {
     warnSkippedClips(p);
     prepareNoteSources(p);
     SUPPLE_TRY(prepareRackMidi(p));
-    for (Node& node : p.nodes)
-        forEachStage(node, [](Stage& st) { st.sourceIds.reserve(st.blockEvents.capacity()); });
+    for (Node& node : p.nodes) {
+        std::size_t maxStageEvents = 0;
+        forEachStage(node, [&](Stage& st) {
+            st.sourceIds.reserve(st.blockEvents.capacity());
+            maxStageEvents = std::max(maxStageEvents, st.blockEvents.capacity());
+        });
+        if (maxStageEvents > kEventSortInlineLimit) {
+            const std::size_t target = std::min(maxStageEvents, kMaxEventSortScratch);
+            if (node.midiSortScratch.capacity() < target) node.midiSortScratch.reserve(target);
+        }
+    }
     buildGraphs(p, restartingNow);
     if (p.rateEnabled) SUPPLE_TRY(prepareRate(p));
     fillStageSlots(p);
