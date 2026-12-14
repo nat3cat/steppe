@@ -22,7 +22,7 @@ constexpr std::int64_t kBar = 128000;  // a bar at 0.75: 96000 song samples
 
 std::vector<float> leftOf(json::Value rendered) {
     auto audio = audio::readAudio(rendered["path"].asString());
-    REQUIRE_MESSAGE(audio, (audio ? std::string() : audio.error().toString()));
+    REQUIRE(audio);
     return audio->channels[0];
 }
 

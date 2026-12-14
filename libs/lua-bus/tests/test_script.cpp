@@ -3,6 +3,7 @@
 // The scripting sandbox, the generated bindings and the JSON ⇄ Lua round trip
 // (ADR-0006). Model thread; no audio.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <chrono>
 #include <limits>
@@ -52,20 +53,18 @@ constexpr const char* kEcho = R"({text = "t", n = 3, freq = 2, flag = false, mod
 TEST_CASE("the fuzz toy counter refuses overflow without changing its value") {
     Scene scene;
     scene.host.toy.count = std::numeric_limits<std::int64_t>::max();
-    auto high = scene.run("q.toy.add{value=1}");
-    REQUIRE_FALSE(high);
-    CHECK(high.error().code == "toy.overflow");
+    auto high = requireError(scene.run("q.toy.add{value=1}"));
+    CHECK(high.code == "toy.overflow");
     CHECK(scene.host.toy.count == std::numeric_limits<std::int64_t>::max());
     scene.host.toy.count = std::numeric_limits<std::int64_t>::min();
-    auto low = scene.run("q.toy.add{value=-1}");
-    REQUIRE_FALSE(low);
-    CHECK(low.error().code == "toy.overflow");
+    auto low = requireError(scene.run("q.toy.add{value=-1}"));
+    CHECK(low.code == "toy.overflow");
     CHECK(scene.host.toy.count == std::numeric_limits<std::int64_t>::min());
 }
 
 TEST_CASE("the sandbox has the five libraries and nothing else") {
     Scene scene;
-    auto out = scene.run(R"(
+    auto out = requireValue(scene.run(R"(
         local absent = {}
         for _, name in ipairs({"io", "os", "debug", "package", "require", "dofile", "loadfile"}) do
             absent[name] = _G[name] == nil
@@ -84,18 +83,17 @@ TEST_CASE("the sandbox has the five libraries and nothing else") {
                         null = q.null ~= nil},
             name = q.name,
         }
-    )");
-    REQUIRE(out);
-    for (const auto& member : out->result["absent"].asObject())
+    )"));
+    for (const auto& member : out.result["absent"].asObject())
         CHECK_MESSAGE(member.value.asBool(), "_G." << member.key << " must be absent");
-    for (const auto& member : out->result["libs"].asObject()) CHECK(member.value.asBool());
-    for (const auto& member : out->result["bindings"].asObject()) CHECK(member.value.asBool());
-    CHECK(out->result["name"] == "");
+    for (const auto& member : out.result["libs"].asObject()) CHECK(member.value.asBool());
+    for (const auto& member : out.result["bindings"].asObject()) CHECK(member.value.asBool());
+    CHECK(out.result["name"] == "");
 }
 
 TEST_CASE("sandbox load accepts only text and preserves chunk names and environments") {
     Scene scene;
-    auto out = scene.run(R"(
+    auto out = requireValue(scene.run(R"(
         local binary = string.dump(function() return 42 end)
         local f, err = load(binary)
         assert(f == nil and err:find('binary'))
@@ -125,35 +123,33 @@ TEST_CASE("sandbox load accepts only text and preserves chunk names and environm
         assert(f == nil and err:find('named:1:', 1, true))
         assert(dofile == nil and loadfile == nil and require == nil and package == nil)
         return true
-    )");
-    REQUIRE_MESSAGE(out, (out ? "" : out.error().toString()));
-    CHECK(out->result.asBool());
+    )"));
+    CHECK(out.result.asBool());
 }
 
 TEST_CASE("print and q.log go to the script's log") {
     Scene scene;
-    auto out = scene.run("print('hello', 42)\nq.log('bye')\nprint({})");
-    REQUIRE(out);
-    REQUIRE(out->log.size() == 3);
-    CHECK(out->log[0] == "hello\t42");
-    CHECK(out->log[1] == "bye");
-    CHECK(out->log[2].rfind("table: ", 0) == 0);  // Lua uses the platform's %p spelling
-    CHECK(out->log[2].size() > std::string("table: ").size());
+    auto out = requireValue(scene.run("print('hello', 42)\nq.log('bye')\nprint({})"));
+    REQUIRE(out.log.size() == 3);
+    CHECK(out.log[0] == "hello\t42");
+    CHECK(out.log[1] == "bye");
+    CHECK(out.log[2].rfind("table: ", 0) == 0);  // Lua uses the platform's %p spelling
+    CHECK(out.log[2].size() > std::string("table: ").size());
     CHECK(scene.script.log().size() == 3);  // the log outlives the run
 }
 
 TEST_CASE("script logs bound each line and report truncated bytes") {
     Scene scene;
-    auto out = scene.run("print(string.rep('x', 65536)); q.log(string.rep('y', 70000), 'end')");
-    REQUIRE(out);
-    REQUIRE(out->log.size() == 2);
-    CHECK(out->log[0] == std::string(65536, 'x'));
-    const auto& line = out->log[1];
+    auto out = requireValue(
+        scene.run("print(string.rep('x', 65536)); q.log(string.rep('y', 70000), 'end')"));
+    REQUIRE(out.log.size() == 2);
+    CHECK(out.log[0] == std::string(65536, 'x'));
+    const auto& line = out.log[1];
     CHECK(line.size() == 65536);
     const auto marker = line.find(" ... [truncated ");
     REQUIRE(marker != std::string::npos);
     CHECK(line.substr(marker) == " ... [truncated " + std::to_string(70004 - marker) + " bytes]");
-    CHECK(out->logDropped == 0);
+    CHECK(out.logDropped == 0);
 }
 
 TEST_CASE("script logs evict oldest lines by bytes and by line count") {
@@ -180,12 +176,11 @@ TEST_CASE("script logs evict oldest lines by bytes and by line count") {
     ScriptOptions options;
     options.logLimitLines = 2;
     Scene shortLog(options);
-    auto shortOut = shortLog.run("print('a'); print('b'); print('c')");
-    REQUIRE(shortOut);
-    REQUIRE(shortOut->log.size() == 2);
-    CHECK(shortOut->log[0] == "b");
-    CHECK(shortOut->log[1] == "c");
-    CHECK(shortOut->logDropped == 1);
+    auto shortOut = requireValue(shortLog.run("print('a'); print('b'); print('c')"));
+    REQUIRE(shortOut.log.size() == 2);
+    CHECK(shortOut.log[0] == "b");
+    CHECK(shortOut.log[1] == "c");
+    CHECK(shortOut.logDropped == 1);
 }
 
 TEST_CASE("the instruction budget stops a runaway script") {
@@ -228,9 +223,9 @@ TEST_CASE("time spent inside commands does not count against the script's budget
     auto out = script.run("for i = 1, 3 do q.run('toy.slow', {value = 0}) end", 1000.0);
     CHECK_MESSAGE(static_cast<bool>(out), (out ? std::string() : out.error().toString()));
     // The clock still runs between the calls.
-    auto runaway = script.run("q.run('toy.slow', {value = 0}) while true do end", 100.0);
-    REQUIRE_FALSE(runaway);
-    CHECK(runaway.error().code == "script.budget");
+    auto runaway =
+        requireError(script.run("q.run('toy.slow', {value = 0}) while true do end", 100.0));
+    CHECK(runaway.code == "script.budget");
 }
 
 TEST_CASE("the memory cap stops a script that allocates too much") {
@@ -266,7 +261,7 @@ TEST_CASE("a shared table cannot multiply into an unbounded result") {
 
 TEST_CASE("every schema kind survives the round trip through Lua") {
     Scene scene;
-    auto out = scene.run(std::string("return q.toy.echo{") + R"(
+    auto out = requireValue(scene.run(std::string("return q.toy.echo{") + R"(
         text = "hello", n = 7, freq = "2 kHz", flag = true, mode = "fast",
         ints = {1, 2, 3},
         points = {{x = 1, label = "a"}, {x = 2}},
@@ -276,8 +271,7 @@ TEST_CASE("every schema kind survives the round trip through Lua") {
         anything = {nested = {1, 2}, empty = {}},
         move = {kind = "point", x = 4, label = "m"},
         ref = {name = "toy"}
-    })");
-    REQUIRE(out);
+    })"));
     const auto expected = obj(R"({
         "text": "hello", "n": 7, "freq": 2000.0, "flag": true, "mode": "fast",
         "ints": [1, 2, 3],
@@ -291,15 +285,15 @@ TEST_CASE("every schema kind survives the round trip through Lua") {
     })");
     // operator== is JSON equality (member order and Int/Double spelling do not
     // matter); the types themselves are checked by the next test case.
-    CHECK(out->result == expected);
-    CHECK(out->result["n"].isInt());
-    CHECK(out->result["freq"].isDouble());
-    CHECK(out->result["ref"].isObject());
+    CHECK(out.result == expected);
+    CHECK(out.result["n"].isInt());
+    CHECK(out.result["freq"].isDouble());
+    CHECK(out.result["ref"].isObject());
 }
 
 TEST_CASE("integers stay integers and doubles stay doubles") {
     Scene scene;
-    auto out = scene.run(std::string("local r = q.toy.echo") + kEcho + R"(
+    auto out = requireValue(scene.run(std::string("local r = q.toy.echo") + kEcho + R"(
         local m = q.toy.echo({text = "t", n = 3, freq = "1.5 kHz", flag = false, mode = "off",
             ints = {1, 2}, points = {}, gains = {a = 2.0}, point = {x = 1},
             anything = false, move = {kind = "point", x = 0}, ref = "tr_1"})
@@ -314,9 +308,8 @@ TEST_CASE("integers stay integers and doubles stay doubles") {
             empty_array = #r.points == 0,
             map_value_float = math.type(m.gains.a) == "float",
         }
-    )");
-    REQUIRE(out);
-    for (const auto& member : out->result.asObject())
+    )"));
+    for (const auto& member : out.result.asObject())
         CHECK_MESSAGE(member.value.asBool(), "check " << member.key);
 }
 
@@ -324,11 +317,10 @@ TEST_CASE("an empty table is an array only where the schema says so") {
     Scene scene;
     // `ints` is an array in the schema: {} must become [] and survive the
     // typed decode; `anything` is untyped: {} stays an object.
-    auto out = scene.run(std::string("return q.toy.echo") +
-                         R"({text = "t", n = 0, freq = 1, flag = false, mode = "off",
+    auto out = requireValue(scene.run(std::string("return q.toy.echo") +
+                                      R"({text = "t", n = 0, freq = 1, flag = false, mode = "off",
                              ints = {}, points = {}, gains = {}, point = {x = 0},
-                             anything = {}, move = {kind = "point", x = 0}, ref = "tr_1"})");
-    REQUIRE(out);
+                             anything = {}, move = {kind = "point", x = 0}, ref = "tr_1"})"));
     // The bus saw integers where the schema says array and an object where
     // nothing does: the log record holds exactly the JSON the script produced.
     REQUIRE(!scene.host.records.empty());
@@ -342,25 +334,24 @@ TEST_CASE("an empty table is an array only where the schema says so") {
     CHECK(sent.find("anything")->isObject());
     // The echo's result schema encodes its empty vectors as arrays too, but a
     // returned empty table carries no type: it reads back as an object.
-    CHECK(out->result["ints"].isObject());
+    CHECK(out.result["ints"].isObject());
 }
 
 TEST_CASE("command errors are tables that pcall can catch") {
     Scene scene;
-    auto out = scene.run(R"(
+    auto out = requireValue(scene.run(R"(
         local ok, err = pcall(q.toy.fail, {value = 4})
         return {ok = ok, kind = type(err), code = err.code, path = err.path,
                 hint = err.hint, details = type(err.details),
                 message = err.message}
-    )");
-    REQUIRE(out);
-    CHECK(out->result["ok"] == false);
-    CHECK(out->result["kind"] == "table");
-    CHECK(out->result["code"] == "toy.busy");
-    CHECK(out->result["path"] == "/args/value");
-    CHECK(out->result["hint"] == "use 0 .. 9, not 4");
-    CHECK(out->result["details"] == "table");
-    CHECK(out->result["message"] == "the toy is busy");
+    )"));
+    CHECK(out.result["ok"] == false);
+    CHECK(out.result["kind"] == "table");
+    CHECK(out.result["code"] == "toy.busy");
+    CHECK(out.result["path"] == "/args/value");
+    CHECK(out.result["hint"] == "use 0 .. 9, not 4");
+    CHECK(out.result["details"] == "table");
+    CHECK(out.result["message"] == "the toy is busy");
 }
 
 TEST_CASE("an uncaught command error keeps its code, path and hint") {
@@ -415,16 +406,15 @@ TEST_CASE("a value with no JSON form is refused") {
 
 TEST_CASE("q.batch is one transaction, and it rolls back on an error") {
     Scene scene;
-    auto ok = scene.run(R"(
+    auto ok = requireValue(scene.run(R"(
         q.toy.add{value = 2}
         q.batch("two steps", function()
             q.toy.add{value = 5}
             q.toy.add{value = 3}
         end)
         return q.toy.get()
-    )");
-    REQUIRE(ok);
-    CHECK(ok->result["count"] == 10);
+    )"));
+    CHECK(ok.result["count"] == 10);
     CHECK(scene.host.begins == 2);
     CHECK(scene.host.commits == 2);
     CHECK(scene.host.rollbacks == 0);
@@ -447,7 +437,7 @@ TEST_CASE("q.batch is one transaction, and it rolls back on an error") {
 
 TEST_CASE("a nested q.batch joins the transaction it is inside") {
     Scene scene;
-    auto out = scene.run(R"(
+    auto out = requireValue(scene.run(R"(
         q.batch("outer", function()
             q.toy.add{value = 1}
             q.batch("inner", function()
@@ -455,25 +445,23 @@ TEST_CASE("a nested q.batch joins the transaction it is inside") {
             end)
         end)
         return q.toy.get()
-    )");
-    REQUIRE(out);
-    CHECK(out->result["count"] == 3);
+    )"));
+    CHECK(out.result["count"] == 3);
     CHECK(scene.host.begins == 1);
     CHECK(scene.host.commits == 1);
 }
 
 TEST_CASE("a batch error inside pcall is re-raised as a table") {
     Scene scene;
-    auto out = scene.run(R"(
+    auto out = requireValue(scene.run(R"(
         local ok, err = pcall(function()
             q.batch("fails", function() q.toy.fail{value = 1} end)
         end)
         return {ok = ok, kind = err and type(err) or "none", code = err and err.code or "none"}
-    )");
-    REQUIRE(out);
-    CHECK(out->result["ok"] == false);
-    CHECK(out->result["kind"] == "table");
-    CHECK(out->result["code"] == "toy.busy");
+    )"));
+    CHECK(out.result["ok"] == false);
+    CHECK(out.result["kind"] == "table");
+    CHECK(out.result["code"] == "toy.busy");
 }
 
 TEST_CASE("the script's commands carry the lua origin") {
@@ -490,13 +478,11 @@ TEST_CASE("the script's commands carry the lua origin") {
 
 TEST_CASE("args becomes a global table and the state survives between runs") {
     Scene scene;
-    auto first = scene.runWith("counter = (args.start or 0) + 1\nreturn {counter = counter}",
-                               obj(R"({"start": 40})"));
-    REQUIRE(first);
-    CHECK(first->result["counter"] == 41);
-    auto second = scene.run("counter = counter + 1\nreturn {counter = counter}");
-    REQUIRE(second);
-    CHECK(second->result["counter"] == 42);
+    auto first = requireValue(scene.runWith(
+        "counter = (args.start or 0) + 1\nreturn {counter = counter}", obj(R"({"start": 40})")));
+    CHECK(first.result["counter"] == 41);
+    auto second = requireValue(scene.run("counter = counter + 1\nreturn {counter = counter}"));
+    CHECK(second.result["counter"] == 42);
 }
 
 TEST_CASE("a syntax error names the line") {
@@ -536,24 +522,21 @@ TEST_CASE("subscriptions fire once per event, filter, and can be removed") {
     scene.script.publish("session.changed", payload);
     scene.script.publish("session.changed", payload);
     scene.script.publish("other.topic", payload);  // no subscriber
-    auto out = scene.run("return {seen = seen, filtered = filtered}");
-    REQUIRE(out);
-    CHECK(out->result["seen"].size() == 2);
-    CHECK(out->result["seen"].at(0) == "session.changed:7");
-    CHECK(out->result["seen"].at(1) == "session.changed:7");
-    CHECK(out->result["filtered"] == 0);
+    auto out = requireValue(scene.run("return {seen = seen, filtered = filtered}"));
+    CHECK(out.result["seen"].size() == 2);
+    CHECK(out.result["seen"].at(0) == "session.changed:7");
+    CHECK(out.result["seen"].at(1) == "session.changed:7");
+    CHECK(out.result["filtered"] == 0);
 
     scene.script.publish("session.changed", obj(R"({"version": 99})"));
-    auto filtered = scene.run("return {filtered = filtered}");
-    REQUIRE(filtered);
-    CHECK(filtered->result["filtered"] == 1);
+    auto filtered = requireValue(scene.run("return {filtered = filtered}"));
+    CHECK(filtered.result["filtered"] == 1);
 
     REQUIRE(scene.run("q.off(handle)\nreturn {n = #seen}"));
     CHECK(scene.script.subscriptionCount() == 1);
     scene.script.publish("session.changed", payload);
-    auto after = scene.run("return {n = #seen}");
-    REQUIRE(after);
-    CHECK(after->result["n"] == 3);  // the v99 event had reached the handler too
+    auto after = requireValue(scene.run("return {n = #seen}"));
+    CHECK(after.result["n"] == 3);  // the v99 event had reached the handler too
 }
 
 TEST_CASE("a wildcard subscription sees every topic") {
@@ -562,10 +545,9 @@ TEST_CASE("a wildcard subscription sees every topic") {
         q.on("*", function(_, topic) topics[#topics + 1] = topic end))"));
     scene.script.publish("fx.failed", obj(R"({"fx": "fx_1"})"));
     scene.script.publish("session.changed", obj(R"({"version": 2})"));
-    auto out = scene.run("return {topics = topics}");
-    REQUIRE(out);
-    CHECK(out->result["topics"].size() == 2);
-    CHECK(out->result["topics"].at(0) == "fx.failed");
+    auto out = requireValue(scene.run("return {topics = topics}"));
+    CHECK(out.result["topics"].size() == 2);
+    CHECK(out.result["topics"].at(0) == "fx.failed");
 }
 
 TEST_CASE("a handler may run commands, and its failure is logged") {
@@ -594,73 +576,61 @@ TEST_CASE("a script created without a registry or dispatcher can still compute")
 
 TEST_CASE("Lua JSON conversion bounds cyclic and deep tables and preserves binary keys") {
     Scene scene;
-    auto cyclic = scene.run("local t = {}; t.self = t; return t");
-    REQUIRE_FALSE(cyclic);
-    CHECK(cyclic.error().code == "script.value");
-    auto deep = scene.run("local t = {}; for i = 1, 100 do t = {t} end; return t");
-    REQUIRE_FALSE(deep);
-    CHECK(deep.error().code == "script.value");
-    auto badArgs = scene.run("local t = {}; t.self = t; q.toy.add(t)");
-    REQUIRE_FALSE(badArgs);
-    CHECK(badArgs.error().code == "script.value");
-    CHECK(badArgs.error().path.rfind("/args", 0) == 0);
-    auto cyclicError = scene.run("local t = {code='custom'}; t.details = {t}; error(t)");
-    REQUIRE_FALSE(cyclicError);
-    CHECK(cyclicError.error().code == "custom");
-    auto version = scene.run("q.run('toy.add@999999999999999999999999', {})");
-    REQUIRE_FALSE(version);
-    CHECK(version.error().code == "command.version");
+    auto cyclic = requireError(scene.run("local t = {}; t.self = t; return t"));
+    CHECK(cyclic.code == "script.value");
+    auto deep = requireError(scene.run("local t = {}; for i = 1, 100 do t = {t} end; return t"));
+    CHECK(deep.code == "script.value");
+    auto badArgs = requireError(scene.run("local t = {}; t.self = t; q.toy.add(t)"));
+    CHECK(badArgs.code == "script.value");
+    CHECK(badArgs.path.rfind("/args", 0) == 0);
+    auto cyclicError =
+        requireError(scene.run("local t = {code='custom'}; t.details = {t}; error(t)"));
+    CHECK(cyclicError.code == "custom");
+    auto version = requireError(scene.run("q.run('toy.add@999999999999999999999999', {})"));
+    CHECK(version.code == "command.version");
     for (const auto* expression : {"return 0/0", "return math.huge", "return {x=-math.huge}"}) {
-        auto number = scene.run(expression);
-        REQUIRE_FALSE(number);
-        CHECK(number.error().code == "script.value");
+        auto number = requireError(scene.run(expression));
+        CHECK(number.code == "script.value");
     }
-    auto keys = scene.runWith("return args", obj(R"({"a\u0000b":1,"a":2})"));
-    REQUIRE(keys);
-    CHECK(keys->result == obj(R"({"a\u0000b":1,"a":2})"));
-    auto healthy = scene.run("return 42");
-    REQUIRE(healthy);
-    CHECK(healthy->result == 42);
+    auto keys = requireValue(scene.runWith("return args", obj(R"({"a\u0000b":1,"a":2})")));
+    CHECK(keys.result == obj(R"({"a\u0000b":1,"a":2})"));
+    auto healthy = requireValue(scene.run("return 42"));
+    CHECK(healthy.result == 42);
 }
 
 TEST_CASE("Lua initialization and argument pushes fail inside protected calls") {
     ScriptOptions options;
     options.memoryLimitBytes = 5000;
     Scene tiny(options);
-    auto initialized = tiny.run("return 1");
-    REQUIRE_FALSE(initialized);
-    CHECK(initialized.error().code == "script.memory");
+    auto initialized = requireError(tiny.run("return 1"));
+    CHECK(initialized.code == "script.memory");
     options.memoryLimitBytes = 192 * 1024;
     Scene limited(options);
     REQUIRE(limited.run("return 1"));
     json::Value args = json::Value::object();
     args["large"] = std::string(300000, 'x');
-    auto pushed = limited.runWith("return 1", args);
-    REQUIRE_FALSE(pushed);
-    CHECK(pushed.error().code == "script.memory");
+    auto pushed = requireError(limited.runWith("return 1", args));
+    CHECK(pushed.code == "script.memory");
     REQUIRE(limited.run("return 2"));
 }
 TEST_CASE("Lua error tables are read raw without executing metamethods") {
     Scene scene;
-    auto failed =
-        scene.run("error(setmetatable({}, {__index=function() error('metamethod ran') end}))");
-    REQUIRE_FALSE(failed);
-    CHECK(failed.error().message.find("metamethod ran") == std::string::npos);
+    auto failed = requireError(
+        scene.run("error(setmetatable({}, {__index=function() error('metamethod ran') end}))"));
+    CHECK(failed.message.find("metamethod ran") == std::string::npos);
 }
 
 TEST_CASE("Lua error decoding bounds repeated detail expansion outside the allocator") {
     Scene scene;
-    auto failed = scene.run(R"(
+    auto failed = requireError(scene.run(R"(
         local e = {code = 'custom', message = string.rep('x', 65536)}
         for i = 1, 10 do e = {code = 'custom', details = {e, e}} end
         error(e)
-    )");
-    REQUIRE_FALSE(failed);
-    CHECK(failed.error().code == "script.value_too_large");
-    CHECK(failed.error().details.empty());
-    auto healthy = scene.run("return 42");
-    REQUIRE(healthy);
-    CHECK(healthy->result == 42);
+    )"));
+    CHECK(failed.code == "script.value_too_large");
+    CHECK(failed.details.empty());
+    auto healthy = requireValue(scene.run("return 42"));
+    CHECK(healthy.result == 42);
 }
 
 TEST_CASE("named arrays resolve JSON pointer refs and preserve an empty Lua array") {
@@ -693,11 +663,11 @@ TEST_CASE("sandbox refuses finalizers before installation, including under an in
     ScriptOptions options;
     options.instructionLimit = 1000;
     Scene scene(options);
-    auto loop = scene.run("setmetatable({}, {__gc=function() while true do end end})");
-    REQUIRE_FALSE(loop);
-    CHECK(loop.error().code == "script.finalizer");
-    CHECK(loop.error().path == "/metatable/__gc");
-    auto caught = scene.run(R"(
+    auto loop =
+        requireError(scene.run("setmetatable({}, {__gc=function() while true do end end})"));
+    CHECK(loop.code == "script.finalizer");
+    CHECK(loop.path == "/metatable/__gc");
+    auto caught = requireValue(scene.run(R"(
         local ok, e = pcall(setmetatable, {}, {__gc=false})
         assert(not ok and e.code == 'script.finalizer' and e.hint ~= '')
         local t, mt = {}, {}
@@ -708,10 +678,8 @@ TEST_CASE("sandbox refuses finalizers before installation, including under an in
         t = nil
         collectgarbage('collect')
         return getmetatable(setmetatable({}, {__index={x=3}})).__index.x
-    )");
-    REQUIRE(caught);
-    CHECK(caught->result.asInt() == 3);
-    auto budget = scene.run("while true do end");
-    REQUIRE_FALSE(budget);
-    CHECK(budget.error().code == "script.budget");
+    )"));
+    CHECK(caught.result.asInt() == 3);
+    auto budget = requireError(scene.run("while true do end"));
+    CHECK(budget.code == "script.budget");
 }

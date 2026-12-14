@@ -12,6 +12,7 @@
 #include <supple/model/launcher.h>
 #include <supple/model/project_file.h>
 #include <supple/model/schemas.h>
+#include <supple/test/result.h>
 
 #include <cmath>
 #include <functional>
@@ -99,9 +100,8 @@ Rig rig(const RigSpec& spec) {
     item.activeTake = r.take;
     r.item = t.create(item);
     for (const auto& p : spec.project) t.create(p);
-    auto s = t.commit();
-    REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
-    r.s = *s;
+    auto s = requireValue(t.commit());
+    r.s = s;
     return r;
 }
 
@@ -188,16 +188,15 @@ TEST_CASE("take context: the four members save, reopen and serialize the same") 
     CHECK(bytes.find("\"context_phase\": 1.5") != std::string::npos);
     CHECK(bytes.find("\"follow\": \"key\"") != std::string::npos);
     std::vector<schema::Warning> warnings;
-    auto again = parseProject(bytes, &warnings);
-    REQUIRE_MESSAGE(again, (again ? "" : again.error().toString()));
+    auto again = requireValue(parseProject(bytes, &warnings));
     CHECK(warnings.empty());
     const Take& was = *r.s.takes.find(r.take);
-    const Take& now = *again->takes.find(r.take);
+    const Take& now = *again.takes.find(r.take);
     CHECK(now.context == was.context);
     CHECK(now.contextPeriod == std::optional<double>(8.0));
     CHECK(now.contextPhase == 1.5);
     CHECK(now.follow == ClipFollow::Key);
-    CHECK(serializeProject(*again) == bytes);
+    CHECK(serializeProject(again) == bytes);
 }
 
 TEST_CASE("take context: a 2.20 file opens unchanged") {
@@ -207,10 +206,9 @@ TEST_CASE("take context: a 2.20 file opens unchanged") {
     REQUIRE(at != std::string::npos);
     bytes.replace(at, 19, "supple.project/2.20");
     std::vector<schema::Warning> warnings;
-    auto old = parseProject(bytes, &warnings);
-    REQUIRE_MESSAGE(old, (old ? "" : old.error().toString()));
+    auto old = requireValue(parseProject(bytes, &warnings));
     CHECK(warnings.empty());
-    const Take& take = *old->takes.find(r.take);
+    const Take& take = *old.takes.find(r.take);
     CHECK(take.context.empty());
     CHECK_FALSE(take.contextPeriod);
     CHECK(take.contextPhase == 0);
@@ -233,7 +231,7 @@ TEST_CASE("take context: the open never fails, and says what it dropped") {
     const Rig r = rig(spec);
     SUBCASE("points against the rules") {
         std::vector<schema::Warning> warnings;
-        auto s = openChanged(
+        auto s = requireValue(openChanged(
             r.s, r.take,
             [&](json::Value& tk) {
                 auto points = json::Value::array();
@@ -244,9 +242,8 @@ TEST_CASE("take context: the open never fails, and says what it dropped") {
                 points.push_back(pointJson(keyPt(4, "Eb", "major")));
                 tk["context"] = std::move(points);
             },
-            warnings);
-        REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
-        const Take& take = *s->takes.find(r.take);
+            warnings));
+        const Take& take = *s.takes.find(r.take);
         CHECK(take.context ==
               std::vector<ContextPoint>{keyPt(0, "C", "major"), keyPt(4, "Eb", "major")});
         CHECK(hasCode(warnings, "take.context_dropped"));
@@ -254,16 +251,15 @@ TEST_CASE("take context: the open never fails, and says what it dropped") {
     }
     SUBCASE("a period that is not positive reads as no period") {
         std::vector<schema::Warning> warnings;
-        auto s =
-            openChanged(r.s, r.take, [](json::Value& tk) { tk["context_period"] = 0; }, warnings);
-        REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
-        CHECK_FALSE(s->takes.find(r.take)->contextPeriod);
-        CHECK(s->takes.find(r.take)->context.size() == 2);
+        auto s = requireValue(
+            openChanged(r.s, r.take, [](json::Value& tk) { tk["context_period"] = 0; }, warnings));
+        CHECK_FALSE(s.takes.find(r.take)->contextPeriod);
+        CHECK(s.takes.find(r.take)->context.size() == 2);
         CHECK(hasCode(warnings, "take.context_dropped"));
     }
     SUBCASE("a period or a point off the 1/960 grid is rounded onto it, and the file opens") {
         std::vector<schema::Warning> warnings;
-        auto s = openChanged(
+        auto s = requireValue(openChanged(
             r.s, r.take,
             [&](json::Value& tk) {
                 tk["context_period"] = 8.0 + 0.4 / 960.0;
@@ -272,9 +268,8 @@ TEST_CASE("take context: the open never fails, and says what it dropped") {
                 points.push_back(pointJson(keyPt(4 + 0.4 / 960.0, "Eb", "major")));
                 tk["context"] = std::move(points);
             },
-            warnings);
-        REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
-        const Take& take = *s->takes.find(r.take);
+            warnings));
+        const Take& take = *s.takes.find(r.take);
         CHECK(take.contextPeriod == std::optional<double>(8.0));
         CHECK(take.context ==
               std::vector<ContextPoint>{keyPt(0, "C", "major"), keyPt(4, "Eb", "major")});
@@ -282,46 +277,42 @@ TEST_CASE("take context: the open never fails, and says what it dropped") {
     }
     SUBCASE("a period off the grid alone (no point changes) is rounded too") {
         std::vector<schema::Warning> warnings;
-        auto s = openChanged(
-            r.s, r.take, [](json::Value& tk) { tk["context_period"] = 2.5 / 960.0; }, warnings);
-        REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
-        const auto period = s->takes.find(r.take)->contextPeriod;
+        auto s = requireValue(openChanged(
+            r.s, r.take, [](json::Value& tk) { tk["context_period"] = 2.5 / 960.0; }, warnings));
+        const auto period = s.takes.find(r.take)->contextPeriod;
         REQUIRE(period.has_value());
         CHECK(*period * 960.0 == doctest::Approx(3.0));
     }
     SUBCASE("a follow this build does not know reads as none") {
         std::vector<schema::Warning> warnings;
-        auto s =
-            openChanged(r.s, r.take, [](json::Value& tk) { tk["follow"] = "arpeggio"; }, warnings);
-        REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
-        CHECK(s->takes.find(r.take)->follow == ClipFollow::None);
+        auto s = requireValue(
+            openChanged(r.s, r.take, [](json::Value& tk) { tk["follow"] = "arpeggio"; }, warnings));
+        CHECK(s.takes.find(r.take)->follow == ClipFollow::None);
         CHECK(hasCode(warnings, "take.follow_reset"));
     }
     SUBCASE("follow without a readable key reads as none") {
         std::vector<schema::Warning> warnings;
-        auto s = openChanged(
+        auto s = requireValue(openChanged(
             r.s, r.take,
             [&](json::Value& tk) {
                 auto points = json::Value::array();
                 points.push_back(pointJson(chordPt(0, "C")));
                 tk["context"] = std::move(points);
             },
-            warnings);
-        REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
-        CHECK(s->takes.find(r.take)->follow == ClipFollow::None);
+            warnings));
+        CHECK(s.takes.find(r.take)->follow == ClipFollow::None);
         CHECK(hasCode(warnings, "take.follow_reset"));
         warnings.clear();
-        auto unreadable = openChanged(
+        auto unreadable = requireValue(openChanged(
             r.s, r.take,
             [&](json::Value& tk) {
                 auto points = json::Value::array();
                 points.push_back(pointJson(keyPt(0, "C", "lydian_dominant_9000")));
                 tk["context"] = std::move(points);
             },
-            warnings);
-        REQUIRE_MESSAGE(unreadable, (unreadable ? "" : unreadable.error().toString()));
-        CHECK(unreadable->takes.find(r.take)->context.size() == 1);  // kept as data
-        CHECK(unreadable->takes.find(r.take)->follow == ClipFollow::None);
+            warnings));
+        CHECK(unreadable.takes.find(r.take)->context.size() == 1);  // kept as data
+        CHECK(unreadable.takes.find(r.take)->follow == ClipFollow::None);
     }
 }
 
@@ -354,10 +345,9 @@ TEST_CASE("take context: an audio take holds none of the four") {
     points.push_back(pointJson(keyPt(0, "C", "major")));
     doc["takes"][tk.str()]["context"] = std::move(points);
     doc["takes"][tk.str()]["follow"] = "key";
-    auto opened = parseProject(json::writeCompact(doc), &warnings);
-    REQUIRE_MESSAGE(opened, (opened ? "" : opened.error().toString()));
-    CHECK(opened->takes.find(tk)->context.empty());
-    CHECK(opened->takes.find(tk)->follow == ClipFollow::None);
+    auto opened = requireValue(parseProject(json::writeCompact(doc), &warnings));
+    CHECK(opened.takes.find(tk)->context.empty());
+    CHECK(opened.takes.find(tk)->follow == ClipFollow::None);
     CHECK(hasCode(warnings, "take.context_dropped"));
     CHECK(hasCode(warnings, "take.follow_reset"));
 }
@@ -399,12 +389,11 @@ TEST_CASE("take context: a clip's takes hold none of the four") {
     points.push_back(pointJson(keyPt(0, "D", "minor")));
     doc["takes"][tk.str()]["context"] = std::move(points);
     doc["takes"][tk.str()]["follow"] = "key";
-    auto opened = parseProject(json::writeCompact(doc), &warnings);
-    REQUIRE_MESSAGE(opened, (opened ? "" : opened.error().toString()));
-    CHECK(opened->takes.find(tk)->context.empty());
-    CHECK(opened->takes.find(tk)->follow == ClipFollow::None);
-    CHECK(opened->clips.begin()->value->follow == ClipFollow::Key);
-    CHECK(opened->clips.begin()->value->context.size() == 1);
+    auto opened = requireValue(parseProject(json::writeCompact(doc), &warnings));
+    CHECK(opened.takes.find(tk)->context.empty());
+    CHECK(opened.takes.find(tk)->follow == ClipFollow::None);
+    CHECK(opened.clips.begin()->value->follow == ClipFollow::Key);
+    CHECK(opened.clips.begin()->value->context.size() == 1);
     CHECK(hasCode(warnings, "take.context_dropped"));
     CHECK(hasCode(warnings, "take.follow_reset"));
 }
@@ -439,12 +428,11 @@ TEST_CASE("take context: points are sorted, unique and inside the period") {
 
 TEST_CASE("take context: at most 4096 points of a type") {
     const Rig r = rig({});
-    const auto big = edit<Take>(r.s, r.take, [&](Take& t) {
+    const auto big = requireValue(edit<Take>(r.s, r.take, [&](Take& t) {
         for (std::size_t i = 0; i < kMaxContextPoints; ++i)
             t.context.push_back(chordPt(static_cast<double>(i), "C"));
-    });
-    REQUIRE_MESSAGE(big, (big ? "" : big.error().toString()));
-    CHECK(says(edit<Take>(*big, r.take, [](Take& t) { t.context.push_back(chordPt(5000.0, "C")); }),
+    }));
+    CHECK(says(edit<Take>(big, r.take, [](Take& t) { t.context.push_back(chordPt(5000.0, "C")); }),
                "context points of one type"));
 }
 

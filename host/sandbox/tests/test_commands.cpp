@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
 #include <supple/product.h>
+#include <supple/test/result.h>
 #include <algorithm>
 #include <array>
 #include <set>
@@ -38,9 +39,8 @@ std::unique_ptr<SandboxHost> makeHost(const fs::path& dir, fs::path log = {}, bo
     o.workdir = dir;
     o.pluginPath = {kFixture};
     if (player) o.pluginPath.push_back(fs::path(STOCK_CLAP_DIR) / "Script Player.clap");
-    auto s = Session::open(o);
-    REQUIRE(s);
-    return std::make_unique<SandboxHost>(std::move(*s), std::move(log));
+    auto s = requireValue(Session::open(o));
+    return std::make_unique<SandboxHost>(std::move(s), std::move(log));
 }
 
 json::Value j(std::string_view text) { return json::parse(text).value(); }
@@ -85,8 +85,7 @@ TEST_CASE("registered sandbox argument mutations return structured errors") {
     registerCommands(registry);
     auto host = makeHost(root.path / "input-fuzz");
     cmd::Dispatcher bus(registry, *host);
-    const auto before = bus.execute({"session.get", json::Value::object(), kTest});
-    REQUIRE(before);
+    const auto before = requireValue(bus.execute({"session.get", json::Value::object(), kTest}));
     test::CommandInputs inputs(seed);
     std::size_t generated = 0, rejected = 0, accepted = 0;
     for (const auto* command : registry.all()) {
@@ -104,17 +103,16 @@ TEST_CASE("registered sandbox argument mutations return structured errors") {
             }
             ++rejected;
             ++commandRejected;
-            const auto result =
-                bus.execute({command->name + "@" + std::to_string(command->version), args, kTest});
-            REQUIRE_FALSE(result);
-            CHECK(result.error().code == "command.invalid_args");
-            CHECK_FALSE(result.error().message.empty());
-            CHECK(result.error().path == "/args");
-            CHECK_FALSE(result.error().hint.empty());
-            CHECK_FALSE(result.error().details.empty());
-            const auto after = bus.execute({"session.get", json::Value::object(), kTest});
-            REQUIRE(after);
-            CHECK(*after == *before);
+            const auto result = requireError(
+                bus.execute({command->name + "@" + std::to_string(command->version), args, kTest}));
+            CHECK(result.code == "command.invalid_args");
+            CHECK_FALSE(result.message.empty());
+            CHECK(result.path == "/args");
+            CHECK_FALSE(result.hint.empty());
+            CHECK_FALSE(result.details.empty());
+            const auto after =
+                requireValue(bus.execute({"session.get", json::Value::object(), kTest}));
+            CHECK(after == before);
         });
         CHECK_MESSAGE(commandRejected > 0, "no rejected inputs for " << command->name);
     }
@@ -131,9 +129,8 @@ TEST_CASE("audio filenames beginning with rd_ are not render identifiers") {
     cmd::Dispatcher dispatcher(registry, *host);
     REQUIRE(
         dispatcher.execute({"plugin.load", j(R"({"plugin":"com.suppleaudio.test.sine"})"), kTest}));
-    auto rendered = dispatcher.execute(
-        {"render", j(R"({"notation":"1: A4:w", "seconds": 1, "tail_s": 0})"), kTest});
-    REQUIRE(rendered);
+    auto rendered = requireValue(dispatcher.execute(
+        {"render", j(R"({"notation":"1: A4:w", "seconds": 1, "tail_s": 0})"), kTest}));
     struct File {
         fs::path path = "rd_reference-" + std::to_string(supple::test::processId()) + ".wav";
         bool created = false;
@@ -142,12 +139,11 @@ TEST_CASE("audio filenames beginning with rd_ are not render identifiers") {
         }
     } file;
     REQUIRE_FALSE(fs::exists(file.path));
-    file.created = fs::copy_file((*rendered)["path"].asString(), file.path);
+    file.created = fs::copy_file(rendered["path"].asString(), file.path);
     auto args = json::Value::object();
     args["source"] = file.path.string();
-    auto analyzed = dispatcher.execute({"analyze", std::move(args), kTest});
-    REQUIRE_MESSAGE(analyzed, (analyzed ? "" : analyzed.error().toString()));
-    CHECK((*analyzed)["report"]["source"]["seconds"].asDouble() == 1);
+    auto analyzed = requireValue(dispatcher.execute({"analyze", std::move(args), kTest}));
+    CHECK(analyzed["report"]["source"]["seconds"].asDouble() == 1);
 }
 
 TEST_CASE("a surround file is analyzed with all its channels; other counts are refused") {
@@ -171,14 +167,12 @@ TEST_CASE("a surround file is analyzed with all its channels; other counts are r
         args["source"] = file.string();
         return dispatcher.execute({"analyze", std::move(args), kTest});
     };
-    auto surround = analyzeChannels(6);
-    REQUIRE_MESSAGE(surround, (surround ? "" : surround.error().toString()));
-    CHECK((*surround)["report"]["source"]["channels"].asInt() == 6);
-    CHECK((*surround)["report"]["source"]["layout"].asString() == "5.1");
-    CHECK((*surround)["report"]["loudness"]["integrated_lufs"].isNumber());  // not silence
-    auto odd = analyzeChannels(3);
-    REQUIRE_FALSE(odd);
-    CHECK(odd.error().code == "analysis.layout");
+    auto surround = requireValue(analyzeChannels(6));
+    CHECK(surround["report"]["source"]["channels"].asInt() == 6);
+    CHECK(surround["report"]["source"]["layout"].asString() == "5.1");
+    CHECK(surround["report"]["loudness"]["integrated_lufs"].isNumber());  // not silence
+    auto odd = requireError(analyzeChannels(3));
+    CHECK(odd.code == "analysis.layout");
 }
 
 TEST_CASE("every sandbox command example runs against its fixture" * doctest::description("rt")) {
@@ -208,17 +202,14 @@ TEST_CASE("DSP previews draw deterministic native PNGs and report pointer edits"
     cmd::Dispatcher dispatcher(registry, *host);
     host->setupFixture(dispatcher, "dsp_player_editor");
     auto preview = [&](std::string_view args) {
-        auto result = dispatcher.execute({"dsp.preview", j(args), kTest});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        return requireValue(dispatcher.execute({"dsp.preview", j(args), kTest}));
     };
     auto first = preview(R"({"script":"gain","seconds":0})");
     const fs::path path = first["path"].asString();
-    const auto bytes = readFile(path);
-    REQUIRE(bytes);
-    REQUIRE(bytes->size() > 24);
+    const auto bytes = requireValue(readFile(path));
+    REQUIRE(bytes.size() > 24);
     constexpr std::array<std::uint8_t, 8> signature{0x89, 'P', 'N', 'G', 13, 10, 26, 10};
-    CHECK(std::equal(signature.begin(), signature.end(), bytes->begin()));
+    CHECK(std::equal(signature.begin(), signature.end(), bytes.begin()));
     CHECK(first["width"].asInt() > 0);
     CHECK(first["height"].asInt() > 0);
     CHECK(first["edits"].size() == 0);
@@ -233,16 +224,14 @@ TEST_CASE("DSP previews draw deterministic native PNGs and report pointer edits"
     auto again = preview(R"({"script":"gain","seconds":0})");
     CHECK(again["width"] == first["width"]);
     CHECK(again["height"] == first["height"]);
-    const auto repeated = readFile(path);
-    REQUIRE(repeated);
-    CHECK(*repeated == *bytes);
+    const auto repeated = requireValue(readFile(path));
+    CHECK(repeated == bytes);
     auto dragged = preview(R"({"script":"gain","seconds":0,"pointer":[
         {"action":"drag","x":86,"y":132,"to_x":86,"to_y":92}]})");
     CHECK(dragged["edits"]["params"]["gain"].asDouble() > 0);
     CHECK(dragged["problems"].size() == 0);
-    const auto changed = readFile(path);
-    REQUIRE(changed);
-    CHECK(*changed != *bytes);
+    const auto changed = requireValue(readFile(path));
+    CHECK(changed != bytes);
     keep("dsp-preview-dragged.png");
 }
 #endif
@@ -258,9 +247,8 @@ TEST_CASE("an LLM-style session: load, program, render, batch with references") 
         return d.execute({std::move(command), j(args), kTest});
     };
 
-    auto load = call("plugin.load", R"({"plugin": "com.suppleaudio.test.sine"})");
-    REQUIRE(load);
-    CHECK((*load)["instance"].asString() == "in_1");
+    auto load = requireValue(call("plugin.load", R"({"plugin": "com.suppleaudio.test.sine"})"));
+    CHECK(load["instance"].asString() == "in_1");
 
     // One atomic batch: add the effect, set it with a reference to its id, render.
     auto batch = call("batch", R"({
@@ -292,9 +280,8 @@ TEST_CASE("an LLM-style session: load, program, render, batch with references") 
     CHECK(failed.error().code == "batch.step_failed");
     REQUIRE(failed.error().details.size() == 1);
     CHECK(failed.error().details[0].path == "/steps/1/args/values/gian");
-    auto session = call("session.get", "{}");
-    REQUIRE(session);
-    CHECK((*session)["renders"].size() == 1);
+    auto session = requireValue(call("session.get", "{}"));
+    CHECK(session["renders"].size() == 1);
     CHECK(!fs::exists(root.path / "s" / "renders" / "rd_2.wav"));
 
     // Errors carry argument paths and, for notation, a text location.
@@ -313,16 +300,14 @@ TEST_CASE("an LLM-style session: load, program, render, batch with references") 
     CHECK(wrongArgs.error().code == "command.invalid_args");
 
     // The command log has one NDJSON line per record, batch steps included.
-    auto text = readTextFile(root.path / "commands.ndjson");
-    REQUIRE(text);
+    auto text = requireValue(readTextFile(root.path / "commands.ndjson"));
     std::size_t lines = 0;
-    for (char ch : *text) lines += ch == '\n';
+    for (char ch : text) lines += ch == '\n';
     CHECK(lines == host->records().size());
     CHECK(lines >= 10);
-    auto first = json::parse(text->substr(0, text->find('\n')));
-    REQUIRE(first);
-    CHECK((*first)["command"].asString() == "plugin.load");
-    CHECK((*first)["time_ms"].asInt() == 1000);
+    auto first = requireValue(json::parse(text.substr(0, text.find('\n'))));
+    CHECK(first["command"].asString() == "plugin.load");
+    CHECK(first["time_ms"].asInt() == 1000);
 }
 
 TEST_CASE("session.set validates, render uses notation tempo and bars") {
@@ -371,9 +356,8 @@ TEST_CASE("sandbox invocation hook restores state and discards failed invocation
     SessionOptions options;
     options.workdir = root;
     options.pluginPath = {FIXTURE_CLAP_PATH};
-    auto opened = Session::open(options);
-    REQUIRE(opened);
-    SandboxHost host(std::move(*opened));
+    auto opened = requireValue(Session::open(options));
+    SandboxHost host(std::move(opened));
     cmd::Registry registry;
     registerCommands(registry);
     cmd::Dispatcher dispatcher(registry, host);
@@ -383,19 +367,15 @@ TEST_CASE("sandbox invocation hook restores state and discards failed invocation
         q.on("test.changed", function(payload) seen[#seen + 1] = payload.value end)
     )",
                                   -1.0));
-    auto id = host.session().load("com.suppleaudio.test.gain");
-    REQUIRE(id);
-    auto transaction = host.beginTransaction(cmd::Origin{}, "savepoint");
-    REQUIRE(transaction);
+    auto id = requireValue(host.session().load("com.suppleaudio.test.gain"));
+    auto transaction = requireValue(host.beginTransaction(cmd::Origin{}, "savepoint"));
     host.emit("test.changed", j(R"({"value":"before"})"));
-    auto restore = host.invocationSavepoint();
-    REQUIRE(restore);
-    REQUIRE(host.session().patchMerge(*id, *json::parse(R"({"params":{"gain":-6}})")));
+    auto restore = requireValue(host.invocationSavepoint());
+    REQUIRE(host.session().patchMerge(id, *json::parse(R"({"params":{"gain":-6}})")));
     host.emit("test.changed", j(R"({"value":"failed"})"));
-    REQUIRE((*restore)());
-    auto params = host.session().paramGet(*id);
-    REQUIRE(params);
-    CHECK((*params)["gain"]["value"].asDouble() == doctest::Approx(0));
+    REQUIRE((restore)());
+    auto params = requireValue(host.session().paramGet(id));
+    CHECK(params["gain"]["value"].asDouble() == doctest::Approx(0));
     const auto events = host.takeEvents();
     REQUIRE(events.size() == 1);
     CHECK(*events[0].second.find("value") == "before");
@@ -412,7 +392,7 @@ TEST_CASE("sandbox invocation hook restores state and discards failed invocation
     REQUIRE(seen->result.size() == 2);
     CHECK(seen->result.at(1) == "after");
     REQUIRE(host.session().inTransaction());
-    REQUIRE(host.rollbackTransaction(*transaction));
+    REQUIRE(host.rollbackTransaction(transaction));
 }
 
 TEST_CASE("sandbox bus refuses failed invocation snapshots and aborts caught restore failures") {
@@ -436,21 +416,18 @@ TEST_CASE("sandbox bus refuses failed invocation snapshots and aborts caught res
     registry.add(std::move(failure));
     cmd::Dispatcher bus(registry, *host);
     host->attachCommands(bus);
-    auto id = host->session().load("com.suppleaudio.test.edge");
-    REQUIRE(id);
-    auto instance = host->session().instance(*id);
-    REQUIRE(instance);
+    auto id = requireValue(host->session().load("com.suppleaudio.test.edge"));
+    auto instance = requireValue(host->session().instance(id));
     const std::array<std::uint8_t, 4> cannotSave{7, 0, 0, 0};
     const std::array<std::uint8_t, 4> good{};
     auto result = bus.transact("capture", kTest, [&]() -> Result<json::Value> {
-        REQUIRE((*instance)->loadState(cannotSave));
-        auto refused =
-            bus.execute({"plugin.load", j(R"({"plugin":"com.suppleaudio.test.gain"})"), kTest});
-        REQUIRE_FALSE(refused);
-        CHECK(refused.error().code == "sandbox.snapshot_failed");
-        CHECK(refused.error().path == "/instances/in_1");
+        REQUIRE(instance->loadState(cannotSave));
+        auto refused = requireError(
+            bus.execute({"plugin.load", j(R"({"plugin":"com.suppleaudio.test.gain"})"), kTest}));
+        CHECK(refused.code == "sandbox.snapshot_failed");
+        CHECK(refused.path == "/instances/in_1");
         CHECK(host->session().chain().size() == 1);
-        REQUIRE((*instance)->loadState(good));
+        REQUIRE(instance->loadState(good));
         return json::Value();
     });
     REQUIRE(result);
@@ -506,31 +483,27 @@ TEST_CASE("sandbox plugin list exposes cached failures even for an empty catalog
     SessionOptions options;
     options.workdir = root.path;
     options.pluginPath = {bad};
-    auto opened = Session::open(options);
-    REQUIRE(opened);
-    SandboxHost host(std::move(*opened));
+    auto opened = requireValue(Session::open(options));
+    SandboxHost host(std::move(opened));
     cmd::Registry registry;
     registerCommands(registry);
     cmd::Dispatcher bus(registry, host);
-    auto first = bus.execute({"plugin.list", j("{}"), kTest});
-    REQUIRE(first);
-    CHECK((*first)["plugins"].size() == 0);
-    auto failure = (*first)["scan"]["failures"].asArray()[0];
+    auto first = requireValue(bus.execute({"plugin.list", j("{}"), kTest}));
+    CHECK(first["plugins"].size() == 0);
+    auto failure = first["scan"]["failures"].asArray()[0];
     CHECK(failure["module"] == fs::canonical(bad).string());
     CHECK(failure["reason"]["code"] == "host.load");
     CHECK_FALSE(failure["cached"].asBool());
     host::setBridgeExecutable(root.path / "missing-bridge");
-    auto second = bus.execute({"plugin.list", j(R"({"rescan":true})"), kTest});
-    REQUIRE(second);
-    CHECK((*second)["scan"]["warnings"].asArray()[0]["code"] == "host.scan.unsupervised");
-    CHECK((*second)["scan"]["failures"].asArray()[0]["cached"].asBool());
-    CHECK((*second)["scan"]["cached_modules"].asInt() == 1);
+    auto second = requireValue(bus.execute({"plugin.list", j(R"({"rescan":true})"), kTest}));
+    CHECK(second["scan"]["warnings"].asArray()[0]["code"] == "host.scan.unsupervised");
+    CHECK(second["scan"]["failures"].asArray()[0]["cached"].asBool());
+    CHECK(second["scan"]["cached_modules"].asInt() == 1);
     const std::vector<fs::path> empty;
     REQUIRE(host::scan(empty));
-    auto retained = bus.execute({"plugin.list", j("{}"), kTest});
-    REQUIRE(retained);
-    CHECK((*retained)["scan"] == (*second)["scan"]);
-    CHECK((*retained)["scan"]["warnings"].isArray());
+    auto retained = requireValue(bus.execute({"plugin.list", j("{}"), kTest}));
+    CHECK(retained["scan"] == second["scan"]);
+    CHECK(retained["scan"]["warnings"].isArray());
 }
 
 TEST_CASE("plugin queries report missing current values as contract errors") {
@@ -542,18 +515,17 @@ TEST_CASE("plugin queries report missing current values as contract errors") {
     REQUIRE(
         d.execute({"plugin.load", j(R"({"plugin":"com.suppleaudio.test.missing-value"})"), kTest}));
     for (const auto command : {"param.get", "plugin.describe"}) {
-        auto result = d.execute({command, j(R"({"instance":"in_1"})"), kTest});
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "sandbox.plugin_contract");
-        CHECK_FALSE(result.error().path.empty());
-        CHECK_FALSE(result.error().hint.empty());
+        auto result = requireError(d.execute({command, j(R"({"instance":"in_1"})"), kTest}));
+        CHECK(result.code == "sandbox.plugin_contract");
+        CHECK_FALSE(result.path.empty());
+        CHECK_FALSE(result.hint.empty());
     }
-    auto full = d.execute({"plugin.describe", j(R"({"instance":"in_1","detail":"full"})"), kTest});
-    REQUIRE_FALSE(full);
-    CHECK(full.error().code == "sandbox.plugin_contract");
-    auto selected = d.execute({"param.get", j(R"({"instance":"in_1","keys":["gain"]})"), kTest});
-    REQUIRE_FALSE(selected);
-    CHECK(selected.error().code == "sandbox.plugin_contract");
+    auto full = requireError(
+        d.execute({"plugin.describe", j(R"({"instance":"in_1","detail":"full"})"), kTest}));
+    CHECK(full.code == "sandbox.plugin_contract");
+    auto selected =
+        requireError(d.execute({"param.get", j(R"({"instance":"in_1","keys":["gain"]})"), kTest}));
+    CHECK(selected.code == "sandbox.plugin_contract");
 }
 TEST_CASE("plugin describe falls back when semantic IDs do not match CLAP") {
     Root root;
@@ -564,11 +536,11 @@ TEST_CASE("plugin describe falls back when semantic IDs do not match CLAP") {
     auto load = d.execute(
         {"plugin.load", j(R"({"plugin":"com.suppleaudio.test.semantic-id-mismatch"})"), kTest});
     REQUIRE(load);
-    auto full = d.execute({"plugin.describe", j(R"({"instance":"in_1","detail":"full"})"), kTest});
-    REQUIRE(full);
-    REQUIRE((*full)["params"].find("0"));
-    CHECK((*full)["params"]["0"]["value"].isNumber());
-    CHECK_FALSE((*full)["params"].find("gain"));
+    auto full = requireValue(
+        d.execute({"plugin.describe", j(R"({"instance":"in_1","detail":"full"})"), kTest}));
+    REQUIRE(full["params"].find("0"));
+    CHECK(full["params"]["0"]["value"].isNumber());
+    CHECK_FALSE(full["params"].find("gain"));
 }
 
 TEST_CASE("render previews are 16-bit WAVs named in inline_audio (ADR-0105)") {
@@ -580,38 +552,34 @@ TEST_CASE("render previews are 16-bit WAVs named in inline_audio (ADR-0105)") {
     REQUIRE(
         dispatcher.execute({"plugin.load", j(R"({"plugin":"com.suppleaudio.test.sine"})"), kTest}));
     // Neither by default.
-    auto plain = dispatcher.execute(
-        {"render", j(R"({"notation":"1: A4:w", "seconds": 1, "tail_s": 0})"), kTest});
-    REQUIRE(plain);
-    CHECK(plain->find("preview_path") == nullptr);
-    CHECK(plain->find("inline_audio") == nullptr);
+    auto plain = requireValue(dispatcher.execute(
+        {"render", j(R"({"notation":"1: A4:w", "seconds": 1, "tail_s": 0})"), kTest}));
+    CHECK(plain.find("preview_path") == nullptr);
+    CHECK(plain.find("inline_audio") == nullptr);
 
-    auto preview = dispatcher.execute(
+    auto preview = requireValue(dispatcher.execute(
         {"render", j(R"({"notation":"1: A4:w", "seconds": 1, "tail_s": 0, "preview": true,
                "include_audio": true})"),
-         kTest});
-    REQUIRE_MESSAGE(preview, (preview ? "" : preview.error().toString()));
-    const fs::path wav = (*preview)["path"].asString();
-    const fs::path small = (*preview)["preview_path"].asString();
+         kTest}));
+    const fs::path wav = preview["path"].asString();
+    const fs::path small = preview["preview_path"].asString();
     CHECK(small.extension() == ".wav");
     REQUIRE(fs::exists(small));
     // 16 bits against 32: about half the size.
     CHECK(fs::file_size(small) * 10 < fs::file_size(wav) * 6);
-    auto heard = audio::readAudio(small);
-    REQUIRE(heard);
-    CHECK(heard->seconds() == doctest::Approx(1.0));
-    REQUIRE((*preview)["inline_audio"].size() == 1);
-    auto attached = (*preview)["inline_audio"].asArray()[0];
+    auto heard = requireValue(audio::readAudio(small));
+    CHECK(heard.seconds() == doctest::Approx(1.0));
+    REQUIRE(preview["inline_audio"].size() == 1);
+    auto attached = preview["inline_audio"].asArray()[0];
     CHECK(attached["path"] == small.string());
     CHECK(attached["mime_type"] == "audio/wav");
     CHECK(attached["bytes"].asInt() == static_cast<std::int64_t>(fs::file_size(small)));
 
     // Without a preview, the render's own WAV is named.
-    auto full = dispatcher.execute(
+    auto full = requireValue(dispatcher.execute(
         {"render", j(R"({"notation":"1: A4:w", "seconds": 1, "tail_s": 0, "include_audio": true})"),
-         kTest});
-    REQUIRE(full);
-    CHECK((*full)["inline_audio"].asArray()[0]["path"] == (*full)["path"]);
+         kTest}));
+    CHECK(full["inline_audio"].asArray()[0]["path"] == full["path"]);
 
     // A reset removes the preview with its render.
     REQUIRE(dispatcher.execute({"session.reset", json::Value::object(), kTest}));
@@ -629,33 +597,30 @@ TEST_CASE("plugin.describe exposes live CLAP note_names for Drumlin and tracks M
     SessionOptions options;
     options.workdir = root.path;
     options.pluginPath = {*stock, fs::path(FIXTURE_CLAP_PATH)};
-    auto opened = Session::open(options);
-    REQUIRE(opened);
-    SandboxHost host(std::move(*opened));
+    auto opened = requireValue(Session::open(options));
+    SandboxHost host(std::move(opened));
     cmd::Registry registry;
     registerCommands(registry);
     cmd::Dispatcher bus(registry, host);
     REQUIRE(bus.execute({"plugin.load", j(R"({"plugin":"com.suppleaudio.drumlin"})"), kTest}));
     REQUIRE(bus.execute({"plugin.load", j(R"({"plugin":"com.suppleaudio.test.gain"})"), kTest}));
 
-    auto gainDesc = bus.execute({"plugin.describe", j(R"({"instance":"in_2"})"), kTest});
-    REQUIRE(gainDesc);
-    CHECK_FALSE(gainDesc->find("note_names"));
+    auto gainDesc =
+        requireValue(bus.execute({"plugin.describe", j(R"({"instance":"in_2"})"), kTest}));
+    CHECK_FALSE(gainDesc.find("note_names"));
 
-    auto desc = bus.execute({"plugin.describe", j(R"({"instance":"in_1"})"), kTest});
-    REQUIRE(desc);
-    REQUIRE(desc->find("note_names"));
-    CHECK((*desc)["note_names"].size() == 38);
+    auto desc = requireValue(bus.execute({"plugin.describe", j(R"({"instance":"in_1"})"), kTest}));
+    REQUIRE(desc.find("note_names"));
+    CHECK(desc["note_names"].size() == 38);
 
     REQUIRE(bus.execute(
         {"patch.merge",
          j(R"({"instance":"in_1","patch":{"params":{"map_kick":60,"map_snare":-1}}})"), kTest}));
-    auto after = bus.execute({"plugin.describe", j(R"({"instance":"in_1"})"), kTest});
-    REQUIRE(after);
-    REQUIRE(after->find("note_names"));
-    CHECK((*after)["note_names"].size() == 37);
+    auto after = requireValue(bus.execute({"plugin.describe", j(R"({"instance":"in_1"})"), kTest}));
+    REQUIRE(after.find("note_names"));
+    CHECK(after["note_names"].size() == 37);
     bool found60 = false, found36 = false, found38 = false;
-    for (const auto& e : (*after)["note_names"].asArray()) {
+    for (const auto& e : after["note_names"].asArray()) {
         const auto k = e.find("key")->asInt();
         if (k == 60) found60 = *e.find("note") == "C4" && *e.find("name") == "Kick (Hard)";
         if (k == 36) found36 = true;

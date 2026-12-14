@@ -3,6 +3,7 @@
 // Descriptors against synthetic signals with known answers (core-analysis §10).
 #include <doctest/doctest.h>
 #include <supple/base/environment.h>
+#include <supple/test/result.h>
 
 #include <algorithm>
 #include <cmath>
@@ -71,9 +72,7 @@ Audio saw(double hz, double amp, double seconds = 2.0, double stretch = 0.0) {
 }
 
 Report run(Audio& a, bool stereo = true, Options o = {}) {
-    auto r = analyze(a.signal(stereo), o);
-    REQUIRE(r);
-    return *r;
+    return requireValue(analyze(a.signal(stereo), o));
 }
 
 }  // namespace
@@ -187,10 +186,9 @@ TEST_CASE("5.0 mono downmix includes the left surround") {
     Signal s{ptr, static_cast<std::int64_t>(n), kFs, Layout::Surround50};
     Options o;
     o.loudness = o.harmonic = o.envelope = o.stereo = false;
-    auto r = analyze(s, o);
-    REQUIRE(r);
-    REQUIRE(r->spectral);
-    CHECK(r->spectral->centroidHz.median == doctest::Approx(1000.0).epsilon(0.05));
+    auto r = requireValue(analyze(s, o));
+    REQUIRE(r.spectral);
+    CHECK(r.spectral->centroidHz.median == doctest::Approx(1000.0).epsilon(0.05));
 }
 
 TEST_CASE("analysis rejects inconsistent layouts and invalid pitch ranges") {
@@ -298,23 +296,20 @@ TEST_CASE("compare applies descriptor thresholds to each statistic") {
 TEST_CASE("profiles: targets, ranges, LTAS, unknown keys") {
     Audio a = sine(1000.0, 0.5);
     const Report r = run(a);
-    auto profile = json::parse(R"({"schema": "supple.analysis-profile/1.0",
+    auto profile = requireValue(json::parse(R"({"schema": "supple.analysis-profile/1.0",
         "targets": {"spectral.centroid_hz.median": {"target": 1100, "tolerance": 200},
-                    "loudness.true_peak_dbtp": {"max": -10, "weight": 2}}})");
-    REQUIRE(profile);
-    auto e = evaluate(r, *profile);
-    REQUIRE(e);
-    REQUIRE(e->targets.size() == 2);
-    CHECK(e->targets[0].pass);
-    CHECK_FALSE(e->targets[1].pass);  // -6 dBTP is above the -10 max
-    CHECK_FALSE(e->pass);
-    CHECK(e->loss > 0.0);
+                    "loudness.true_peak_dbtp": {"max": -10, "weight": 2}}})"));
+    auto e = requireValue(evaluate(r, profile));
+    REQUIRE(e.targets.size() == 2);
+    CHECK(e.targets[0].pass);
+    CHECK_FALSE(e.targets[1].pass);  // -6 dBTP is above the -10 max
+    CHECK_FALSE(e.pass);
+    CHECK(e.loss > 0.0);
     auto bad = json::parse(
         R"({"schema": "supple.analysis-profile/1.0", "targets": {"spectral.centroid": {"target": 1, "tolerance": 1}}})");
-    auto err = evaluate(r, *bad);
-    REQUIRE_FALSE(err);
-    CHECK(err.error().path == "/targets/spectral.centroid");
-    CHECK(err.error().hint.find("spectral.centroid_hz") != std::string::npos);
+    auto err = requireError(evaluate(r, *bad));
+    CHECK(err.path == "/targets/spectral.centroid");
+    CHECK(err.hint.find("spectral.centroid_hz") != std::string::npos);
 }
 
 TEST_CASE("profiles reject invalid weights and bounds") {
@@ -328,30 +323,26 @@ TEST_CASE("profiles reject invalid weights and bounds") {
             std::string(
                 R"({"schema":"supple.analysis-profile/1.0","targets":{"spectral.centroid_hz.median":)") +
             target + "}}";
-        auto profile = json::parse(source);
-        REQUIRE(profile);
-        auto result = evaluate(r, *profile);
+        auto profile = requireValue(json::parse(source));
+        auto result = evaluate(r, profile);
         CHECK_FALSE(result);
     }
     std::string ltas = R"({"schema":"supple.analysis-profile/1.0","ltas":["bad")";
     for (int i = 1; i < kThirdOctaves; ++i) ltas += ",0";
     ltas += "]}";
-    auto profile = json::parse(ltas);
-    REQUIRE(profile);
-    CHECK_FALSE(evaluate(r, *profile));
+    auto profile = requireValue(json::parse(ltas));
+    CHECK_FALSE(evaluate(r, profile));
 }
 
 TEST_CASE("masking: a loud tone masks a quiet neighbour, not a distant one") {
     Audio masker = sine(1000.0, 0.5);
     Audio near = sine(1050.0, 0.005), far = sine(5000.0, 0.005);
-    auto m1 = masking(masker.signal(), near.signal());
-    REQUIRE(m1);
-    CHECK(m1->maskedEnergyPct > 90.0);
-    REQUIRE_FALSE(m1->worst.empty());
-    CHECK(m1->bands[static_cast<std::size_t>(m1->worst[0])].lowHz == 920.0);
-    auto m2 = masking(masker.signal(), far.signal());
-    REQUIRE(m2);
-    CHECK(m2->maskedEnergyPct < 10.0);
+    auto m1 = requireValue(masking(masker.signal(), near.signal()));
+    CHECK(m1.maskedEnergyPct > 90.0);
+    REQUIRE_FALSE(m1.worst.empty());
+    CHECK(m1.bands[static_cast<std::size_t>(m1.worst[0])].lowHz == 920.0);
+    auto m2 = requireValue(masking(masker.signal(), far.signal()));
+    CHECK(m2.maskedEnergyPct < 10.0);
 }
 
 TEST_CASE("masking uses surround channels in its mono downmix") {
@@ -364,9 +355,8 @@ TEST_CASE("masking uses surround channels in its mono downmix") {
     for (std::size_t c = 0; c < 5; ++c) ptr[c] = channels[c].data();
     Signal surround{ptr, static_cast<std::int64_t>(n), kFs, Layout::Surround50};
     Audio quiet = sine(1000.0, 0.001, 0.5);
-    auto m = masking(surround, quiet.signal(false));
-    REQUIRE(m);
-    CHECK(m->maskedEnergyPct > 90.0);
+    auto m = requireValue(masking(surround, quiet.signal(false)));
+    CHECK(m.maskedEnergyPct > 90.0);
 }
 
 TEST_CASE("report JSON: summary is compact, deterministic, and rounded") {
@@ -466,14 +456,12 @@ TEST_CASE("analysis rejects invalid note-off times and ignores times beyond the 
     for (double invalid : {-1.0, std::numeric_limits<double>::quiet_NaN(),
                            std::numeric_limits<double>::infinity()}) {
         options.noteOffSeconds = invalid;
-        auto result = analyze(audio.signal(), options);
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "analysis.note_off");
+        auto result = requireError(analyze(audio.signal(), options));
+        CHECK(result.code == "analysis.note_off");
     }
     options.noteOffSeconds = std::numeric_limits<double>::max();
-    auto result = analyze(audio.signal(), options);
-    REQUIRE(result);
-    CHECK_FALSE(result->envelope->releaseMs);
+    auto result = requireValue(analyze(audio.signal(), options));
+    CHECK_FALSE(result.envelope->releaseMs);
 }
 TEST_CASE("spectral tilt comparison reports dB per octave") {
     Report a, b;
@@ -511,14 +499,12 @@ TEST_CASE("offline true peak includes the final interpolation filter response") 
     auto audio = make(0.01, [](double, std::size_t) { return std::pair{0.0, 0.0}; });
     for (std::size_t i = audio.l.size() - 8; i < audio.l.size(); ++i)
         audio.l[i] = audio.r[i] = (i % 4 < 2 ? 0.9f : -0.9f);
-    auto shortReport = analyze(audio.signal(), options);
-    REQUIRE(shortReport);
+    auto shortReport = requireValue(analyze(audio.signal(), options));
     audio.l.resize(audio.l.size() + 32, 0);
     audio.r.resize(audio.r.size() + 32, 0);
-    auto padded = analyze(audio.signal(), options);
-    REQUIRE(padded);
-    CHECK(shortReport->loudness->truePeak ==
-          doctest::Approx(padded->loudness->truePeak).epsilon(1e-10));
+    auto padded = requireValue(analyze(audio.signal(), options));
+    CHECK(shortReport.loudness->truePeak ==
+          doctest::Approx(padded.loudness->truePeak).epsilon(1e-10));
 }
 
 TEST_CASE("LTAS compares the union of active bands, including silence") {
@@ -540,13 +526,11 @@ TEST_CASE("profile weighted means stay finite with very large valid weights") {
     report.spectral.emplace();
     report.spectral->centroidHz.median = 1000;
     report.spectral->rolloffHz.median = 2000;
-    auto profile = json::parse(R"({"schema":"supple.analysis-profile/1.0","targets":{
+    auto profile = requireValue(json::parse(R"({"schema":"supple.analysis-profile/1.0","targets":{
         "spectral.centroid_hz.median":{"target":800,"tolerance":100,"weight":1e308},
-        "spectral.rolloff_hz.median":{"target":1700,"tolerance":100,"weight":1e308}}})");
-    REQUIRE(profile);
-    auto result = evaluate(report, *profile);
-    REQUIRE(result);
-    CHECK(result->loss == doctest::Approx(2.5));
+        "spectral.rolloff_hz.median":{"target":1700,"tolerance":100,"weight":1e308}}})"));
+    auto result = requireValue(evaluate(report, profile));
+    CHECK(result.loss == doctest::Approx(2.5));
 }
 
 TEST_CASE("R20 short audible buffers are not summarized as silence") {

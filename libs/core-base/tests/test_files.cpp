@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
 #include <supple/base/files.h>
+#include <supple/test/result.h>
 
 #ifdef _WIN32
 #include <process.h>
@@ -122,15 +123,13 @@ TEST_CASE("base64: RFC 4648 test vectors round-trip") {
     for (const auto& [plain, encoded] : vectors) {
         const auto b = bytesOf(plain);
         CHECK(base64Encode(b) == encoded);
-        auto d = base64Decode(encoded);
-        REQUIRE(d);
-        CHECK(*d == b);
+        auto d = requireValue(base64Decode(encoded));
+        CHECK(d == b);
     }
     std::vector<std::uint8_t> all(256);
     for (int i = 0; i < 256; ++i) all[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(i);
-    auto d = base64Decode(base64Encode(all));
-    REQUIRE(d);
-    CHECK(*d == all);
+    auto d = requireValue(base64Decode(base64Encode(all)));
+    CHECK(d == all);
 }
 
 TEST_CASE("base64: rejects malformed input") {
@@ -149,9 +148,8 @@ TEST_CASE("files: atomic write, read back, errors") {
     const fs::path p = dir / "sub" / "a.txt";
     REQUIRE(writeFileAtomic(p, std::string_view("hello")));
     CHECK(!fs::exists(p.string() + ".tmp"));
-    auto t = readTextFile(p);
-    REQUIRE(t);
-    CHECK(*t == "hello");
+    auto t = requireValue(readTextFile(p));
+    CHECK(t == "hello");
     REQUIRE(writeFileAtomic(p, std::string_view("")));
     CHECK(readTextFile(p).value() == "");
     CHECK(readFile(p, 0));
@@ -246,10 +244,9 @@ TEST_CASE("files: Unicode failure paths stay structured") {
     } cleanup{dir};
     const auto name = std::u8string(u8"missing-音");
     const fs::path missing = dir / fs::path(name);
-    auto read = readFile(missing);
-    REQUIRE_FALSE(read);
-    CHECK(read.error().code == "file.open");
-    CHECK(read.error().message.find(std::string(name.begin(), name.end())) != std::string::npos);
+    auto read = requireError(readFile(missing));
+    CHECK(read.code == "file.open");
+    CHECK(read.message.find(std::string(name.begin(), name.end())) != std::string::npos);
     fs::create_directory(missing);
     auto written = writeFileAtomic(missing, "cannot replace a directory");
     REQUIRE_FALSE(written);

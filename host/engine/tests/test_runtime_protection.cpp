@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
 #include <fcntl.h>
+#include <supple/test/result.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <unistd.h>
@@ -465,11 +466,10 @@ TEST_CASE("CPU latency writes the native 20 microsecond value to a temporary fil
     detail::RuntimeProtection controls(ops);
     REQUIRE(controls.setPreventDeepIdle(true, true));
     CHECK((::fcntl(fd, F_GETFD) & FD_CLOEXEC) != 0);
-    const auto bytes = readFile(path);
-    REQUIRE(bytes);
-    REQUIRE(bytes->size() == sizeof(std::int32_t));
+    const auto bytes = requireValue(readFile(path));
+    REQUIRE(bytes.size() == sizeof(std::int32_t));
     std::int32_t value = -1;
-    std::memcpy(&value, bytes->data(), sizeof(value));
+    std::memcpy(&value, bytes.data(), sizeof(value));
     CHECK(value == kCpuIdleLatencyUs);
     controls.stop();
     CHECK(::fcntl(fd, F_GETFD) == -1);
@@ -569,14 +569,14 @@ TEST_CASE("engine status serializes both optional protection failures without lo
     REQUIRE(app->startEngine(backend, {}, {.anticipative = false, .workers = 0}));
     EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
-    auto result = bus.execute(
-        {"engine.status", json::Value::object(), {cmd::Origin::Type::Test, "protection-test", {}}});
-    REQUIRE(result);
-    CHECK((*result)["memory_lock"]["error"]["errno"].asInt() == ENOMEM);
-    CHECK((*result)["cpu_idle_latency"]["error"]["errno"].asInt() == EACCES);
-    CHECK((*result)["cpu_idle_latency"]["requested"].asBool());
-    CHECK_FALSE((*result)["cpu_idle_latency"]["active"].asBool());
-    CHECK((*result)["warnings"].size() >= 2);
+    auto result = requireValue(bus.execute({"engine.status",
+                                            json::Value::object(),
+                                            {cmd::Origin::Type::Test, "protection-test", {}}}));
+    CHECK(result["memory_lock"]["error"]["errno"].asInt() == ENOMEM);
+    CHECK(result["cpu_idle_latency"]["error"]["errno"].asInt() == EACCES);
+    CHECK(result["cpu_idle_latency"]["requested"].asBool());
+    CHECK_FALSE(result["cpu_idle_latency"]["active"].asBool());
+    CHECK(result["warnings"].size() >= 2);
     app->stopEngine();
     CHECK(app->engineStatus().memoryLock.error);
     CHECK(app->engineStatus().cpuIdleLatency.error);

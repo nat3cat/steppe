@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 #include <supple/mcp/server.h>
 #include <supple/product.h>
+#include <supple/test/result.h>
 #include "../src/wire_size.h"
 #if defined(_WIN32)
 #include <fcntl.h>
@@ -186,9 +187,8 @@ void checkWarnings(mcp::Server& server) {
     REQUIRE(warnings->size() == 1);
     CHECK(warnings->at(0).find("code")->asString() == "counter.warning");
     CHECK(warnings->at(0).find("path")->asString() == "/value");
-    auto text = json::parse(result.find("content")->at(0).find("text")->asString());
-    REQUIRE(text);
-    CHECK(*text == *structured);
+    auto text = requireValue(json::parse(result.find("content")->at(0).find("text")->asString()));
+    CHECK(text == *structured);
 }
 // Dedicated tools omit output schemas; describe retains them, and structured
 // content remains an object (array results are text only).
@@ -371,29 +371,28 @@ TEST_CASE("proxy MCP forwards calls over the Unix control socket") {
     REQUIRE(started);
     rpc::Client client;
     REQUIRE(client.connect(path, "proxy", {}, true));
-    auto proxy = mcp::Server::proxy(client);
-    REQUIRE(proxy);
+    auto proxy = requireValue(mcp::Server::proxy(client));
     auto initialized = request(
-        **proxy,
+        *proxy,
         R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"remote-client"}}})");
     CHECK(initialized.find("result") != nullptr);
     CHECK(initialized.find("result")
               ->find("instructions")
               ->asString()
               .find("{code: string, message: string, path: string}") != std::string::npos);
-    auto listed = request(**proxy, R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})");
+    auto listed = request(*proxy, R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})");
     bool found = false;
     for (const auto& tool : listed.find("result")->find("tools")->asArray())
         if (tool.find("name")->asString() == "counter_add") found = true;
     CHECK(found);
-    checkMcpShapes(**proxy, 20);
+    checkMcpShapes(*proxy, 20);
     auto success = request(
-        **proxy,
+        *proxy,
         R"({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"counter_add","arguments":{"value":5}}})");
     CHECK(success.find("result")->find("structuredContent")->find("count")->asInt() == 5);
-    checkWarnings(**proxy);
+    checkWarnings(*proxy);
     auto failure = request(
-        **proxy,
+        *proxy,
         R"({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"counter_add","arguments":{"value":"bad"}}})");
     CHECK(failure.find("result")->find("isError")->asBool());
     client.close();
@@ -434,23 +433,22 @@ TEST_CASE("the proxy reconnects after the app restarts") {
     rpc::Client client;
     REQUIRE(client.connect(path, "proxy", {}, true));
     int reconnects = 0;
-    auto proxy = mcp::Server::proxy(client, [&](const cmd::Origin&) {
+    auto proxy = requireValue(mcp::Server::proxy(client, [&](const cmd::Origin&) {
         ++reconnects;
         return client.connect(path, "proxy", {}, true);
-    });
-    REQUIRE(proxy);
+    }));
     request(
-        **proxy,
+        *proxy,
         R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"remote-client"}}})");
     const char* add =
         R"({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"counter_add","arguments":{"value":2}}})";
-    CHECK(request(**proxy, add).find("result")->find("structuredContent")->find("count")->asInt() ==
+    CHECK(request(*proxy, add).find("result")->find("structuredContent")->find("count")->asInt() ==
           2);
     first->stop();  // the app quits ...
     first.reset();
     rpc::Server second(commands, dispatcher, [&](auto task) { model.post(std::move(task)); });
     REQUIRE(second.start(path));  // ... and starts again on the same socket
-    auto again = request(**proxy, add);
+    auto again = request(*proxy, add);
     CHECK(reconnects == 1);
     auto* result = again.find("result");
     REQUIRE(result);
@@ -463,7 +461,7 @@ TEST_CASE("the proxy reconnects after the app restarts") {
         // before the call, so an explicit retry is safe and runs once.
         REQUIRE(content->find("code"));
         CHECK(content->find("code")->asString() == "rpc.read");
-        again = request(**proxy, add);
+        again = request(*proxy, add);
         result = again.find("result");
         REQUIRE(result);
         content = result->find("structuredContent");
@@ -526,10 +524,9 @@ TEST_CASE("restarted catalogues refresh query admission and notify the MCP clien
                 reconnect = [&](const cmd::Origin&) {
                     return client.connect(path, "catalogue-test", {}, true);
                 };
-            auto proxy = mcp::Server::proxy(client, reconnect, tools);
-            REQUIRE(proxy);
+            auto proxy = requireValue(mcp::Server::proxy(client, reconnect, tools));
             auto initialized = request(
-                **proxy,
+                *proxy,
                 R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})");
             first.stop();
             if (customReconnect) {
@@ -561,7 +558,7 @@ TEST_CASE("restarted catalogues refresh query admission and notify the MCP clien
                 R"({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"catalogue_new"}})"
                 "\n");
             std::ostringstream output;
-            REQUIRE((*proxy)->serve(input, output));
+            REQUIRE(proxy->serve(input, output));
             std::map<std::int64_t, json::Value> replies;
             int notifications = 0;
             std::istringstream frames(output.str());
@@ -625,12 +622,11 @@ TEST_CASE("restarted catalogues refresh query admission and notify the MCP clien
             std::istringstream sameInput(R"({"jsonrpc":"2.0","id":7,"method":"tools/list"})"
                                          "\n");
             std::ostringstream sameOutput;
-            REQUIRE((*proxy)->serve(sameInput, sameOutput));
+            REQUIRE(proxy->serve(sameInput, sameOutput));
             // Identical index: only the index request, with no notification
             // and no schema fetches. The single output frame is the reply.
-            auto sameReply = json::parse(sameOutput.str());
-            REQUIRE(sameReply);
-            CHECK(sameReply->find("id")->asInt() == 7);
+            auto sameReply = requireValue(json::parse(sameOutput.str()));
+            CHECK(sameReply.find("id")->asInt() == 7);
             calls = host.takeLog();
             REQUIRE(calls.size() == 1);
             CHECK(calls.front().command == "registry.list");
@@ -662,14 +658,13 @@ TEST_CASE("an edit whose reply is lost is not resent after catalogue refresh") {
     REQUIRE(client.connect(path, "lost-reply", {}, true));
     std::promise<Status> restarted;
     auto ready = restarted.get_future().share();
-    auto proxy = mcp::Server::proxy(client, [&](const cmd::Origin& origin) -> Status {
+    auto proxy = requireValue(mcp::Server::proxy(client, [&](const cmd::Origin& origin) -> Status {
         const auto& status = ready.get();
         if (!status) return status.error();
         return client.connect(path, origin.client, origin.agent, true);
-    });
-    REQUIRE(proxy);
+    }));
     request(
-        **proxy,
+        *proxy,
         R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"lost-reply"}}})");
     std::promise<void> armed;
     auto armedFuture = armed.get_future();
@@ -682,14 +677,14 @@ TEST_CASE("an edit whose reply is lost is not resent after catalogue refresh") {
     });
     armedFuture.get();
     auto lost = request(
-        **proxy,
+        *proxy,
         R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"counter_add","arguments":{"value":1}}})");
     const auto* result = lost.find("result");
     REQUIRE(result);
     CHECK(result->find("isError"));
     CHECK(result->find("structuredContent")->find("code")->asString() == "rpc.read");
     auto read = request(
-        **proxy,
+        *proxy,
         R"({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"exec","arguments":{"command":"counter.peek"}}})");
     CHECK(read.find("result")->find("structuredContent")->find("count")->asInt() == 1);
     client.close();
@@ -724,13 +719,12 @@ TEST_CASE("remote transport-looking command errors never authorize edit replay")
         REQUIRE(remote.start(path));
         rpc::Client client;
         REQUIRE(client.connect(path, "delivery"));
-        auto proxy = mcp::Server::proxy(client);
-        REQUIRE(proxy);
+        auto proxy = requireValue(mcp::Server::proxy(client));
         request(
-            **proxy,
+            *proxy,
             R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})");
         const auto reply = request(
-            **proxy,
+            *proxy,
             R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"counter_remote-error"}})");
         CHECK(reply.find("result")->find("structuredContent")->find("code")->asString() == code);
         CHECK(invoked == 1);
@@ -796,8 +790,7 @@ TEST_CASE("proxy startup fetches only selected tools and resolves other commands
     for (auto set : {mcp::ToolSet::Core, mcp::ToolSet::All}) {
         mcp::Server local(commands, dispatcher, set);
         host.takeLog();
-        auto proxy = mcp::Server::proxy(client, {}, set);
-        REQUIRE(proxy);
+        auto proxy = requireValue(mcp::Server::proxy(client, {}, set));
         auto startup = host.takeLog();
         std::set<std::string> expected;
         for (const auto* info : commands.all()) {
@@ -814,7 +807,7 @@ TEST_CASE("proxy startup fetches only selected tools and resolves other commands
         }
         CHECK(expected.empty());
         std::vector<json::Value> catalogues;
-        for (auto* server : {&local, proxy->get()}) {
+        for (auto* server : {&local, proxy.get()}) {
             request(
                 *server,
                 R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}})");
@@ -853,13 +846,13 @@ TEST_CASE("proxy startup fetches only selected tools and resolves other commands
         // before describe, its real dispatcher validates and executes it.
         host.takeLog();
         auto invalid = request(
-            **proxy,
+            *proxy,
             R"({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"exec","arguments":{"command":"counter.adjust","args":{"value":"bad"}}}})");
         const auto* failure = invalid.find("result")->find("structuredContent");
         REQUIRE(failure);
         CHECK(failure->find("code")->asString() == "command.invalid_args");
         auto changed = request(
-            **proxy,
+            *proxy,
             R"({"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"exec","arguments":{"command":"counter.adjust","args":{"value":4}}}})");
         CHECK(changed.find("result")->find("structuredContent")->find("count")->asInt() == 4);
         auto calls = host.takeLog();
@@ -869,20 +862,20 @@ TEST_CASE("proxy startup fetches only selected tools and resolves other commands
         CHECK(calls[1].command == "counter.adjust");
         CHECK(calls[1].ok);
         auto read = request(
-            **proxy,
+            *proxy,
             R"({"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"query","arguments":{"command":"counter.peek"}}})");
         CHECK(read.find("result")->find("structuredContent")->find("count")->asInt() == 4);
         calls = host.takeLog();
         REQUIRE(calls.size() == 1);
         CHECK(calls.front().command == "counter.peek");
         auto denied = request(
-            **proxy,
+            *proxy,
             R"({"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"query","arguments":{"command":"counter.adjust","args":{"value":4}}}})");
         CHECK(denied.find("result")->find("structuredContent")->find("code")->asString() ==
               "mcp.query");
         CHECK(host.takeLog().empty());
         auto described = request(
-            **proxy,
+            *proxy,
             R"({"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"describe","arguments":{"command":"counter.adjust"}}})");
         const auto* detail = described.find("result")->find("structuredContent");
         REQUIRE(detail);
@@ -899,14 +892,14 @@ TEST_CASE("proxy startup fetches only selected tools and resolves other commands
         // The groups and a group's rows come over the same connection: one request each (the bus
         // refuses an unknown group itself).
         auto proxied = request(
-            **proxy,
+            *proxy,
             R"({"jsonrpc":"2.0","id":41,"method":"tools/call","params":{"name":"describe","arguments":{}}})");
         REQUIRE(proxied.find("result")->find("structuredContent")->find("groups"));
         calls = host.takeLog();
         REQUIRE(calls.size() == 1);
         CHECK(calls.front().command == "registry.groups");
         auto proxiedGroup = request(
-            **proxy,
+            *proxy,
             R"({"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"describe","arguments":{"group":"counter"}}})");
         REQUIRE(proxiedGroup.find("result")
                     ->find("structuredContent")
@@ -916,7 +909,7 @@ TEST_CASE("proxy startup fetches only selected tools and resolves other commands
         REQUIRE(calls.size() == 1);
         CHECK(calls.front().command == "registry.list");
         auto restored = request(
-            **proxy,
+            *proxy,
             R"({"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"exec","arguments":{"command":"counter.adjust","args":{"value":-4}}}})");
         CHECK(restored.find("result")->find("structuredContent")->find("count")->asInt() == 0);
     }
@@ -932,10 +925,9 @@ TEST_CASE("MCP stdio caps an unterminated oversized frame") {
     std::istringstream input(std::string(rpc::kMaxMessageBytes + 1, 'x'));
     std::ostringstream output;
     REQUIRE(server.serve(input, output));
-    auto reply = json::parse(output.str());
-    REQUIRE(reply);
-    CHECK(reply->find("error")->find("code")->asInt() == -32600);
-    CHECK(reply->find("id")->isNull());
+    auto reply = requireValue(json::parse(output.str()));
+    CHECK(reply.find("error")->find("code")->asInt() == -32600);
+    CHECK(reply.find("id")->isNull());
 }
 
 // The stdio reader polls with the tick's deadline: a service tick keeps
@@ -1090,19 +1082,17 @@ TEST_CASE("generic MCP argument envelopes are validated before executing edits")
         {R"({"command":"counter.add","args":{"value":1},"typo":true})",
          R"({"command":false,"args":false,"batch":{"steps":[{"command":"counter.add","args":{"value":1}}]}})",
          R"({"batch":{"steps":[]},"args":[]})", R"({"batch":{"steps":[]},"command":null})"}) {
-        auto result = call("exec", parse(args));
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "mcp.arguments");
-        CHECK(result.error().path.starts_with("/arguments/"));
-        CHECK_FALSE(result.error().message.empty());
-        CHECK_FALSE(result.error().hint.empty());
+        auto result = requireError(call("exec", parse(args)));
+        CHECK(result.code == "mcp.arguments");
+        CHECK(result.path.starts_with("/arguments/"));
+        CHECK_FALSE(result.message.empty());
+        CHECK_FALSE(result.hint.empty());
         CHECK(host.count == 0);
     }
     for (const auto* args :
          {R"({"command":"counter.add","tag":false})", R"({"command":"counter.add","unknown":0})"}) {
-        const auto result = call("describe", parse(args));
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "mcp.arguments");
+        const auto result = requireError(call("describe", parse(args)));
+        CHECK(result.code == "mcp.arguments");
     }
     REQUIRE(call("exec", parse(R"({"command":"counter.add","args":{"value":2}})")));
     REQUIRE(call("exec",

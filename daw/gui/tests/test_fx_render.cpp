@@ -6,6 +6,7 @@
 
 #include <SDL3/SDL.h>
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "generated_media.h"
 #include "gui_fixture.h"
 #include "image_checks.h"
@@ -138,9 +139,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     }
     // run, which must succeed: its result. `exec` takes the arguments as JSON text.
     json::Value call(const char* command, json::Value args) {
-        auto r = run(command, std::move(args));
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
+        return requireValue(run(command, std::move(args)));
     }
     json::Value exec(const char* command, std::string_view args) {
         return call(command, json::parse(args).value());
@@ -151,9 +150,8 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         return o;
     }
     model::Id addTrack(const char* name) {
-        auto r = run("track.add", args({{"type", "channel"}, {"name", name}}));
-        REQUIRE(r);
-        auto id = model::Id::parse((*r)["track"].asString());
+        auto r = requireValue(run("track.add", args({{"type", "channel"}, {"name", name}})));
+        auto id = model::Id::parse(r["track"].asString());
         REQUIRE(id);
         return *id;
     }
@@ -240,19 +238,18 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     // The first parameter of `effect` that fx.describe marks modulatable (a
     // semantic plug-in's, by key), or empty.
     std::string modulatableParam(model::Id effect) {
-        auto described = run("fx.describe", args({{"fx", effect.str()}, {"full", true}}));
-        REQUIRE(described);
-        if ((*described)["params"].isObject())
-            for (const auto& m : (*described)["params"].asObject())
+        auto described =
+            requireValue(run("fx.describe", args({{"fx", effect.str()}, {"full", true}})));
+        if (described["params"].isObject())
+            for (const auto& m : described["params"].asObject())
                 if (const json::Value* mod = m.value.find("modulatable"); mod && mod->asBool())
                     return m.key;
         return {};
     }
     // Finds a stock plugin id by display name (the scan ordering varies).
     std::string pluginId(const char* name) {
-        auto r = run("plugin.list", json::Value::object());
-        REQUIRE(r);
-        for (const json::Value& p : (*r)["plugins"].asArray()) {
+        auto r = requireValue(run("plugin.list", json::Value::object()));
+        for (const json::Value& p : r["plugins"].asArray()) {
             const json::Value* n = p.find("name");
             if (n && n->isString() && n->asString() == name) return p.find("id")->asString();
         }
@@ -392,9 +389,8 @@ TEST_CASE("the render dialog's Plays row: a performance renders its own range, o
         json::Value dry = a;
         dry.asObject().erase("analyze");
         dry["operation"] = "mix";
-        auto r = f.dispatcher->execute({"render.dry-run", dry, kTestOrigin});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        CHECK((*r)["range"]["start_beat"].asDouble() == 0);
+        auto r = requireValue(f.dispatcher->execute({"render.dry-run", dry, kTestOrigin}));
+        CHECK(r["range"]["start_beat"].asDouble() == 0);
     }
     // The file name: the pattern plus " performance", one-off.
     CHECK(a["pattern"].asString() == pattern + " performance");
@@ -465,7 +461,7 @@ TEST_CASE("the render dialog: a performance's file name follows Source until one
     CHECK(name->text() == stems + " performance");
     {
         auto r = dry("stems");  // two stems, two files
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
+        REQUIRE(r);
         CHECK((*r)["files"].size() == 2);
     }
     f.render->setSource(gui::RenderDialog::Source::Master);
@@ -893,10 +889,9 @@ TEST_CASE("the render dialog's Launcher range starts at the playhead's bar, for 
     f.render->setPlays(gui::RenderDialog::Plays::Launcher);
     f.frame();
     json::Value p = f.render->renderArguments()["performance"];
-    const auto transport = f.app->transport("get");
-    REQUIRE(transport);
+    const auto transport = requireValue(f.app->transport("get"));
     const time::TimeMap& tm = *f.app->head().timeMap;
-    const double start = tm.beatOfBar(tm.barBeat(transport->beat).bar);
+    const double start = tm.beatOfBar(tm.barBeat(transport.beat).bar);
     CHECK(p["start_beat"].asDouble() == doctest::Approx(start));
     CHECK(p["end_beat"].asDouble() == doctest::Approx(start + 8));
     f.render->close();
@@ -1132,17 +1127,15 @@ TEST_CASE("the render dialog: a file's refusal names the action's file and folde
     // cannot be written names the presets folder, not the renders folder.
     Fixture f;
     if (!f.ok) return;
-    auto t = f.dispatcher->execute(
-        {"track.add", json::parse(R"({"name": "Bass"})").value(), kTestOrigin});
-    REQUIRE(t);
+    auto t = requireValue(f.dispatcher->execute(
+        {"track.add", json::parse(R"({"name": "Bass"})").value(), kTestOrigin}));
     json::Value item = json::Value::object();
-    item["track"] = (*t)["track"];
+    item["track"] = t["track"];
     item["position"] = 0.0;
     item["audio_file"] = (f.dir / "renders" / "gone.wav").string();
-    auto added = f.dispatcher->execute({"item.add", item, kTestOrigin});
-    REQUIRE_FALSE(added);
-    INFO(added.error().code << " at " << added.error().path);
-    CHECK(f.render->refusalWords(added.error(), "The render could not be added to the project.",
+    auto added = requireError(f.dispatcher->execute({"item.add", item, kTestOrigin}));
+    INFO(added.code << " at " << added.path);
+    CHECK(f.render->refusalWords(added, "The render could not be added to the project.",
                                  gui::RenderDialog::Action::AddToProject) ==
           "The rendered file cannot be read: it may have been moved, deleted or damaged.");
 
@@ -1197,10 +1190,9 @@ TEST_CASE("the render dialog: a refused preset choice leaves Delete on the prese
     Fixture f;
     if (!f.ok) return;
     const auto listed = [&](const std::string& name) {
-        auto list =
-            f.dispatcher->execute({"render.preset.list", json::Value::object(), kTestOrigin});
-        REQUIRE(list);
-        for (const auto& p : (*list)["presets"].asArray())
+        auto list = requireValue(
+            f.dispatcher->execute({"render.preset.list", json::Value::object(), kTestOrigin}));
+        for (const auto& p : list["presets"].asArray())
             if (p.find("name") && p.find("name")->asString() == name) return true;
         return false;
     };
@@ -1230,10 +1222,9 @@ TEST_CASE("the render dialog: the Preset dropdown shows what Delete preset delet
     Fixture f;
     if (!f.ok) return;
     const auto listed = [&](const std::string& name) {
-        auto list =
-            f.dispatcher->execute({"render.preset.list", json::Value::object(), kTestOrigin});
-        REQUIRE(list);
-        for (const auto& p : (*list)["presets"].asArray())
+        auto list = requireValue(
+            f.dispatcher->execute({"render.preset.list", json::Value::object(), kTestOrigin}));
+        for (const auto& p : list["presets"].asArray())
             if (p.find("name") && p.find("name")->asString() == name) return true;
         return false;
     };
@@ -1513,11 +1504,10 @@ TEST_CASE("the render dialog: a preset that cannot be read says so, as a read") 
         std::ofstream out(file, std::ios::trunc);
         out << "{\"settings\": ";  // not JSON
     }
-    auto damaged = load();
-    REQUIRE_FALSE(damaged);
-    INFO(damaged.error().code << " at " << damaged.error().path);
-    CHECK(damaged.error().path == "/args/name");
-    CHECK(f.render->refusalWords(damaged.error(), "The preset could not be loaded.",
+    auto damaged = requireError(load());
+    INFO(damaged.code << " at " << damaged.path);
+    CHECK(damaged.path == "/args/name");
+    CHECK(f.render->refusalWords(damaged, "The preset could not be loaded.",
                                  gui::RenderDialog::Action::Preset) == words);
     std::filesystem::permissions(file, std::filesystem::perms::none);
     struct Unlock {
@@ -1531,10 +1521,9 @@ TEST_CASE("the render dialog: a preset that cannot be read says so, as a read") 
         MESSAGE("this user can read a mode-000 file; the unreadable case is not checked");
         return;
     }
-    auto unreadable = load();
-    REQUIRE_FALSE(unreadable);
-    INFO(unreadable.error().code << " at " << unreadable.error().path);
-    CHECK(f.render->refusalWords(unreadable.error(), "The preset could not be loaded.",
+    auto unreadable = requireError(load());
+    INFO(unreadable.code << " at " << unreadable.path);
+    CHECK(f.render->refusalWords(unreadable, "The preset could not be loaded.",
                                  gui::RenderDialog::Action::Preset) == words);
 }
 
@@ -1543,9 +1532,8 @@ TEST_CASE("the render dialog: Add to the project of a damaged render reads as un
     // audio.format, which is the reader's case, not the render's outputs.
     Fixture f;
     if (!f.ok) return;
-    auto t = f.dispatcher->execute(
-        {"track.add", json::parse(R"({"name": "Bass"})").value(), kTestOrigin});
-    REQUIRE(t);
+    auto t = requireValue(f.dispatcher->execute(
+        {"track.add", json::parse(R"({"name": "Bass"})").value(), kTestOrigin}));
     std::filesystem::create_directories(f.dir / "renders");
     const auto file = f.dir / "renders" / "damaged.wav";
     {
@@ -1554,13 +1542,12 @@ TEST_CASE("the render dialog: Add to the project of a damaged render reads as un
         out.write(bytes, sizeof bytes - 1);
     }
     json::Value item = json::Value::object();
-    item["track"] = (*t)["track"];
+    item["track"] = t["track"];
     item["position"] = 0.0;
     item["audio_file"] = file.string();
-    auto added = f.dispatcher->execute({"item.add", item, kTestOrigin});
-    REQUIRE_FALSE(added);
-    INFO(added.error().code << " at " << added.error().path);
-    CHECK(f.render->refusalWords(added.error(), "The render could not be added to the project.",
+    auto added = requireError(f.dispatcher->execute({"item.add", item, kTestOrigin}));
+    INFO(added.code << " at " << added.path);
+    CHECK(f.render->refusalWords(added, "The render could not be added to the project.",
                                  gui::RenderDialog::Action::AddToProject) ==
           "The rendered file cannot be read: it may have been moved, deleted or damaged.");
 }
@@ -1963,9 +1950,8 @@ TEST_CASE("the FX chain: browser, bypass/offline, reorder, remove, parameters, f
     f.key("Ctrl+A");  // the field holds the formatted value: replace it
     f.type("-6 dB");
     f.key("Return");
-    auto gain = f.run("fx.param.get", f.args({{"fx", fx1.str()}, {"param", "gain"}}));
-    REQUIRE(gain);
-    CHECK((*gain)["value"].asDouble() == doctest::Approx(-6.0));
+    auto gain = requireValue(f.run("fx.param.get", f.args({{"fx", fx1.str()}, {"param", "gain"}})));
+    CHECK(gain["value"].asDouble() == doctest::Approx(-6.0));
 
     // A 20-move slider drag is one undo step (Origin::gesture).
     ui::Node* slider = f.uiRoot().find("fx.param.gain");
@@ -1979,9 +1965,9 @@ TEST_CASE("the FX chain: browser, bypass/offline, reorder, remove, parameters, f
     f.uiRoot().pointer(
         {ui::PointerEvent::Type::Up, {slider->bounds().x + slider->bounds().w - 12, y}, 1});
     CHECK(f.historyCount() == before + 1);
-    auto moved = f.run("fx.param.get", f.args({{"fx", fx1.str()}, {"param", "gain"}}));
-    REQUIRE(moved);
-    CHECK((*moved)["value"].asDouble() > -6.0);
+    auto moved =
+        requireValue(f.run("fx.param.get", f.args({{"fx", fx1.str()}, {"param", "gain"}})));
+    CHECK(moved["value"].asDouble() > -6.0);
 
     // An out-of-range value is rejected by the plugin and the reason shown.
     f.uiRoot().focus(gainText);
@@ -1996,9 +1982,8 @@ TEST_CASE("the FX chain: browser, bypass/offline, reorder, remove, parameters, f
     f.click("browser.fav");
     const auto favFile = gui::Favourites::defaultFile(gui::test::slug());
     CHECK(std::filesystem::exists(favFile));
-    auto loaded = gui::Favourites::load(favFile);
-    REQUIRE(loaded);
-    CHECK(loaded->has(hickory));
+    auto loaded = requireValue(gui::Favourites::load(favFile));
+    CHECK(loaded.has(hickory));
     CHECK(f.fx->browser().favourites().has(hickory));
     f.key("Escape");  // close the browser
     CHECK_FALSE(f.fx->browser().isOpen());
@@ -2061,9 +2046,9 @@ TEST_CASE(
     const model::Id track = f.addTrack("Keys");
     std::vector<model::Id> fx;
     for (const char* name : {"Hickory", "Yarrow", "Hickory"}) {
-        auto made = f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId(name)}}));
-        REQUIRE(made);
-        fx.push_back(*model::Id::parse((*made)["fx"].asString()));
+        auto made = requireValue(
+            f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId(name)}})));
+        fx.push_back(*model::Id::parse(made["fx"].asString()));
     }
     REQUIRE(f.fx->open(track));
     f.frame();
@@ -2108,9 +2093,9 @@ TEST_CASE(
     CHECK(f.fx->selection() == std::vector<model::Id>{fx[1]});
     CHECK(opened.empty());
     // A double click opens that effect's editor, and only that one.
-    auto more = f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Yarrow")}}));
-    REQUIRE(more);
-    const model::Id fx4 = *model::Id::parse((*more)["fx"].asString());
+    auto more = requireValue(
+        f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Yarrow")}})));
+    const model::Id fx4 = *model::Id::parse(more["fx"].asString());
     f.fx->refresh();
     press(fx[1], 0);
     press(fx4, ui::kCtrl);
@@ -2124,14 +2109,13 @@ TEST_CASE("FX selection drops toggled and moved effects") {
     Fixture f;
     if (!f.ok) return;
     const auto track = f.addTrack("Source"), other = f.addTrack("Destination");
-    auto transaction = f.app->beginTransaction(kTestOrigin, "Offline FX fixture");
-    REQUIRE(transaction);
+    auto transaction = requireValue(f.app->beginTransaction(kTestOrigin, "Offline FX fixture"));
     model::FxInstance effect;
     effect.plugin.id = "com.suppleaudio.test.unavailable";
     effect.offline = true;
     const auto first = f.app->txn().create(effect), second = f.app->txn().create(effect);
     f.app->txn().modify<model::Track>(track, [&](auto& t) { t.chain = {first, second}; });
-    REQUIRE(f.app->commitTransaction(*transaction));
+    REQUIRE(f.app->commitTransaction(transaction));
     REQUIRE(f.fx->open(track));
 
     f.fx->press(second, 0);
@@ -2175,15 +2159,13 @@ TEST_CASE("the FX window's MIDI button learns a controller for a parameter (fx.l
                                                                 }},
                                            gui::Favourites::defaultFile(gui::test::slug()));
     const model::Id track = f.addTrack("Keys");
-    auto made =
-        f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Hickory")}}));
-    REQUIRE(made);
-    const model::Id fx = *model::Id::parse((*made)["fx"].asString());
+    auto made = requireValue(
+        f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Hickory")}})));
+    const model::Id fx = *model::Id::parse(made["fx"].asString());
     // A writable parameter of the plug-in.
-    auto described = f.run("fx.describe", f.args({{"fx", fx.str()}, {"full", true}}));
-    REQUIRE(described);
+    auto described = requireValue(f.run("fx.describe", f.args({{"fx", fx.str()}, {"full", true}})));
     std::string key;
-    for (const auto& m : (*described)["params"].asObject()) {
+    for (const auto& m : described["params"].asObject()) {
         const json::Value* flags = m.value.find("flags");
         const std::string text = flags ? json::writeCompact(*flags) : "";
         if (text.find("readonly") == std::string::npos &&
@@ -2243,22 +2225,21 @@ TEST_CASE(
     // one writable parameter of it that is not.
     model::Id fx;
     std::string modulatable, fixed, modulatableName;
-    auto listed = f.run("plugin.list", json::Value::object());
-    REQUIRE(listed);
+    auto listed = requireValue(f.run("plugin.list", json::Value::object()));
     for (const char* name : {"Marram", "Coppice"}) {
         std::string plugin;  // a partial build may not have it
-        for (const json::Value& p : (*listed)["plugins"].asArray())
+        for (const json::Value& p : listed["plugins"].asArray())
             if (const json::Value* n = p.find("name"); n && n->isString() && n->asString() == name)
                 plugin = p.find("id")->asString();
         if (plugin.empty()) continue;
-        auto made = f.run("fx.add", f.args({{"track", track.str()}, {"plugin", plugin}}));
-        REQUIRE(made);
-        const model::Id id = *model::Id::parse((*made)["fx"].asString());
-        auto described = f.run("fx.describe", f.args({{"fx", id.str()}, {"full", true}}));
-        REQUIRE(described);
+        auto made =
+            requireValue(f.run("fx.add", f.args({{"track", track.str()}, {"plugin", plugin}})));
+        const model::Id id = *model::Id::parse(made["fx"].asString());
+        auto described =
+            requireValue(f.run("fx.describe", f.args({{"fx", id.str()}, {"full", true}})));
         modulatable.clear();
         fixed.clear();
-        for (const auto& m : (*described)["params"].asObject()) {
+        for (const auto& m : described["params"].asObject()) {
             const json::Value* flags = m.value.find("flags");
             const std::string text = flags ? json::writeCompact(*flags) : "";
             if (text.find("readonly") != std::string::npos ||
@@ -2379,15 +2360,13 @@ TEST_CASE("a plain CLAP plug-in's modulatable parameter is editable in the FX wi
     Fixture f(true);
     if (!f.ok) return;
     const model::Id track = f.addTrack("Raw");
-    auto made = f.run(
-        "fx.add", f.args({{"track", track.str()}, {"plugin", "com.suppleaudio.test.raw-gain"}}));
-    REQUIRE(made);
-    const model::Id fx = *model::Id::parse((*made)["fx"].asString());
-    auto described = f.run("fx.describe", f.args({{"fx", fx.str()}, {"full", true}}));
-    REQUIRE(described);
-    REQUIRE((*described)["params"].isArray());
+    auto made = requireValue(f.run(
+        "fx.add", f.args({{"track", track.str()}, {"plugin", "com.suppleaudio.test.raw-gain"}})));
+    const model::Id fx = *model::Id::parse(made["fx"].asString());
+    auto described = requireValue(f.run("fx.describe", f.args({{"fx", fx.str()}, {"full", true}})));
+    REQUIRE(described["params"].isArray());
     std::string key;
-    for (const json::Value& p : (*described)["params"].asArray())
+    for (const json::Value& p : described["params"].asArray())
         if (const json::Value* m = p.find("modulatable"); m && m->isBool() && m->asBool())
             key = std::to_string(static_cast<std::uint32_t>(p.find("id")->asDouble()));
     REQUIRE_MESSAGE(!key.empty(), "the raw gain marks its gain modulatable");
@@ -2464,15 +2443,13 @@ TEST_CASE("a parameter reached through its envelope takes Modulate; an idle rout
     Fixture f(true);
     if (!f.ok) return;
     const model::Id track = f.addTrack("Fixed");
-    auto made = f.run(
-        "fx.add", f.args({{"track", track.str()}, {"plugin", "com.suppleaudio.test.fixed-gain"}}));
-    REQUIRE(made);
-    const model::Id fx = *model::Id::parse((*made)["fx"].asString());
-    auto described = f.run("fx.describe", f.args({{"fx", fx.str()}, {"full", true}}));
-    REQUIRE(described);
-    REQUIRE((*described)["params"].isArray());
+    auto made = requireValue(f.run(
+        "fx.add", f.args({{"track", track.str()}, {"plugin", "com.suppleaudio.test.fixed-gain"}})));
+    const model::Id fx = *model::Id::parse(made["fx"].asString());
+    auto described = requireValue(f.run("fx.describe", f.args({{"fx", fx.str()}, {"full", true}})));
+    REQUIRE(described["params"].isArray());
     std::string key;
-    for (const json::Value& p : (*described)["params"].asArray())
+    for (const json::Value& p : described["params"].asArray())
         if (const json::Value* m = p.find("modulatable_by_envelope");
             m && m->isBool() && m->asBool())
             key = std::to_string(static_cast<std::uint32_t>(p.find("id")->asDouble()));
@@ -2604,10 +2581,9 @@ TEST_CASE("a knob bound to the last touched parameter follows the panel's last e
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const model::Id track = f.addTrack("Keys");
-    auto made =
-        f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Hickory")}}));
-    REQUIRE(made);
-    const model::Id fx = *model::Id::parse((*made)["fx"].asString());
+    auto made = requireValue(
+        f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Hickory")}})));
+    const model::Id fx = *model::Id::parse(made["fx"].asString());
     for (const auto& [number, mode] : {std::pair{16, model::ControlMode::Relative2},
                                        std::pair{17, model::ControlMode::Absolute}}) {
         gui::ActionControl binding;
@@ -2709,12 +2685,11 @@ TEST_CASE("the plugin browser names the plugin's file and marks a shadowed copy"
     options.workdir = f.dir / "shadow-work";
     options.pluginPath = {dup, std::filesystem::path(SUPPLE_CLAP_DIR)};
     options.identity = host::HostIdentity{gui::test::name(), "Supple Audio", "", "0"};
-    auto app = engine::EngineApp::create(options);
-    REQUIRE(app);
+    auto app = requireValue(engine::EngineApp::create(options));
     auto registry = engine::engineCommands();
-    cmd::Dispatcher bus(registry, **app);
-    (*app)->attachCommands(bus);
-    gui::PluginBrowser browser(**app, bus, *f.root,
+    cmd::Dispatcher bus(registry, *app);
+    app->attachCommands(bus);
+    gui::PluginBrowser browser(*app, bus, *f.root,
                                f.configDir / gui::test::slug() / "favourites.json");
     browser.open([](const std::string&) {});
     auto* search = dynamic_cast<ui::TextField*>(f.uiRoot().find("browser.search"));
@@ -2809,9 +2784,8 @@ TEST_CASE("the side panel's browser adds to the selected tracks, and stays") {
     // A row says which format it is when it is not CLAP.
     {
         std::size_t vst3 = 0, marked = 0;
-        auto listed = f.run("plugin.list", json::Value::object());
-        REQUIRE(listed);
-        for (const json::Value& p : (*listed)["plugins"].asArray())
+        auto listed = requireValue(f.run("plugin.list", json::Value::object()));
+        for (const json::Value& p : listed["plugins"].asArray())
             if (const json::Value* format = p.find("format")) vst3 += format->asString() == "vst3";
         for (std::size_t i = 0; i < f.fx->sideBrowser().rowCount(); ++i)
             marked += f.fx->sideBrowser().rowText(i).format == "VST3";
@@ -4361,12 +4335,11 @@ TEST_CASE("the render dialog: the preview matches render.dry-run and a job lists
     f.render->refreshPreview();
 
     // The preview matches render.dry-run for the same arguments.
-    auto dry = f.run(
+    auto dry = requireValue(f.run(
         "render.dry-run",
-        f.args({{"operation", "mix"}, {"pattern", "preview-{counter:02}"}, {"end_beat", 8.0}}));
-    REQUIRE(dry);
+        f.args({{"operation", "mix"}, {"pattern", "preview-{counter:02}"}, {"end_beat", 8.0}})));
     std::string expected;
-    for (const json::Value& file : (*dry)["files"].asArray()) {
+    for (const json::Value& file : dry["files"].asArray()) {
         const std::string path = file.find("path")->asString();
         expected +=
             (expected.empty() ? "" : "\n") + std::filesystem::path(path).filename().string();
@@ -4491,9 +4464,8 @@ TEST_CASE("FX chain preset buttons save, append and Shift-replace through the bu
     f.key("Return");
     CHECK(f.historyCount() == beforeSave);
     CHECK(f.fxStatus() == "Saved Guitar");
-    auto listed = f.run("fx.chain.list", json::Value::object());
-    REQUIRE(listed);
-    CHECK((*listed)["chains"].size() == 1);
+    auto listed = requireValue(f.run("fx.chain.list", json::Value::object()));
+    CHECK(listed["chains"].size() == 1);
     REQUIRE(f.fx->open(target));
     const auto beforeLoad = f.historyCount();
     REQUIRE(f.click("fx.chain.load"));
@@ -4595,23 +4567,22 @@ TEST_CASE("the render dialog shows the renders folder and follows a new choice")
     REQUIRE(f.click("render.folder.choose"));
     CHECK(asked == 1);
     CHECK(f.render->folderText().ends_with("/elsewhere"));
-    auto dry = f.run("render.dry-run", f.args({{"operation", "mix"}, {"end_beat", 4.0}}));
-    REQUIRE(dry);
-    REQUIRE((*dry)["files"].size() == 1);
-    CHECK(std::filesystem::path((*dry)["files"].asArray()[0].find("path")->asString())
-              .parent_path() == f.dir / "elsewhere");
+    auto dry =
+        requireValue(f.run("render.dry-run", f.args({{"operation", "mix"}, {"end_beat", 4.0}})));
+    REQUIRE(dry["files"].size() == 1);
+    CHECK(std::filesystem::path(dry["files"].asArray()[0].find("path")->asString()).parent_path() ==
+          f.dir / "elsewhere");
 }
 
 TEST_CASE("the FX window shows a take's chain (take FX): add, reorder, no input chain") {
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const auto track = f.addTrack("Synth");
-    auto item = f.run(
-        "item.add",
-        f.args(
-            {{"track", track.str()}, {"position", 0.0}, {"length", 4.0}, {"notation", "1: C4:w"}}));
-    REQUIRE(item);
-    const auto take = *model::Id::parse((*item)["take"].asString());
+    auto item = requireValue(f.run("item.add", f.args({{"track", track.str()},
+                                                       {"position", 0.0},
+                                                       {"length", 4.0},
+                                                       {"notation", "1: C4:w"}})));
+    const auto take = *model::Id::parse(item["take"].asString());
     REQUIRE(f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Hickory")}})));
     REQUIRE(f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Yarrow")}})));
     REQUIRE(f.fx->openTake(take));
@@ -4634,13 +4605,11 @@ TEST_CASE("the FX window shows a launcher clip's take chain") {
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const auto track = f.addTrack("Keys");
-    auto scene = f.run("scene.add", f.args({{"name", "Chorus"}}));
-    REQUIRE(scene);
-    auto clip = f.run("clip.add", f.args({{"track", track.str()},
-                                          {"scene", (*scene)["id"].asString()},
-                                          {"notation", "1: C4:q E4:q G4:q E4:q"}}));
-    REQUIRE(clip);
-    const model::Clip* c = f.app->head().clips.find(*model::Id::parse((*clip)["clip"].asString()));
+    auto scene = requireValue(f.run("scene.add", f.args({{"name", "Chorus"}})));
+    auto clip = requireValue(f.run("clip.add", f.args({{"track", track.str()},
+                                                       {"scene", scene["id"].asString()},
+                                                       {"notation", "1: C4:q E4:q G4:q E4:q"}})));
+    const model::Clip* c = f.app->head().clips.find(*model::Id::parse(clip["clip"].asString()));
     REQUIRE(c);
     REQUIRE(c->activeTake);
     const model::Id take = *c->activeTake;
@@ -4794,9 +4763,8 @@ TEST_CASE("an effect's presets menu loads factory presets and saves and deletes 
     const auto track = f.addTrack("Source");
     REQUIRE(f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Hickory")}})));
     REQUIRE(f.fx->open(track));
-    auto factory = f.run("fx.patch.list", f.args({{"fx", "fx_1"}}));
-    REQUIRE(factory);
-    const std::size_t factoryCount = (*factory)["patches"].size();
+    auto factory = requireValue(f.run("fx.patch.list", f.args({{"fx", "fx_1"}})));
+    const std::size_t factoryCount = factory["patches"].size();
     REQUIRE(factoryCount > 0);
     // Rows: "Factory", its presets, ["Saved", the user's,] a rule, "Save preset…".
     auto row = [&](std::size_t i, float x = 30) {
@@ -4823,7 +4791,7 @@ TEST_CASE("an effect's presets menu loads factory presets and saves and deletes 
     press(row(1));
     CHECK_FALSE(f.uiRoot().find("fx.preset.menu"));
     CHECK(f.historyCount() == beforeLoad + 1);
-    const std::string first = (*factory)["patches"].at(0).find("name")->asString();
+    const std::string first = factory["patches"].at(0).find("name")->asString();
     CHECK(f.fxStatus() == "Loaded " + first);
     // A factory preset has no delete: a right click offers nothing.
     REQUIRE(f.click("fx.presets.fx_1"));
@@ -4851,10 +4819,9 @@ TEST_CASE("an effect's presets menu loads factory presets and saves and deletes 
     CHECK(f.fxStatus() == "“Mine” exists: Save again to replace it");
     f.key("Return");
     CHECK(f.fxStatus() == "Saved Mine");
-    auto listed = f.run("fx.preset.list", f.args({{"fx", "fx_1"}}));
-    REQUIRE(listed);
-    REQUIRE((*listed)["presets"].size() == factoryCount + 1);
-    const std::string file = (*listed)["presets"].at(factoryCount).find("path")->asString();
+    auto listed = requireValue(f.run("fx.preset.list", f.args({{"fx", "fx_1"}})));
+    REQUIRE(listed["presets"].size() == factoryCount + 1);
+    const std::string file = listed["presets"].at(factoryCount).find("path")->asString();
     CHECK(file.starts_with((f.dir / "presets").string()));
 
     // Loading it back; then its delete mark asks, and Delete removes the file.
@@ -4862,9 +4829,8 @@ TEST_CASE("an effect's presets menu loads factory presets and saves and deletes 
     REQUIRE(f.click("fx.presets.fx_1"));
     press(row(factoryCount + 2));
     CHECK(f.fxStatus() == "Loaded Mine");
-    auto gain = f.run("fx.param.get", f.args({{"fx", "fx_1"}, {"param", "gain"}}));
-    REQUIRE(gain);
-    CHECK((*gain)["value"].asDouble() == doctest::Approx(-6));
+    auto gain = requireValue(f.run("fx.param.get", f.args({{"fx", "fx_1"}, {"param", "gain"}})));
+    CHECK(gain["value"].asDouble() == doctest::Approx(-6));
     REQUIRE(f.click("fx.presets.fx_1"));
     f.uiRoot().pointer({ui::PointerEvent::Type::Move, row(factoryCount + 2, -19), 0});
     f.snapshot("fx-presets.png");
@@ -4917,12 +4883,11 @@ TEST_CASE("double clicking empty FX chain space adds to its main, input or take 
     f.fx->browser().onAdd()(f.pluginId("Hickory"));
     f.fx->browser().close();
     CHECK(f.fx->inputChain().size() == 1);
-    auto made = f.run(
-        "item.add",
-        f.args(
-            {{"track", track.str()}, {"position", 0.0}, {"length", 4.0}, {"notation", "1: C4:w"}}));
-    REQUIRE(made);
-    const auto take = *model::Id::parse((*made)["take"].asString());
+    auto made = requireValue(f.run("item.add", f.args({{"track", track.str()},
+                                                       {"position", 0.0},
+                                                       {"length", 4.0},
+                                                       {"notation", "1: C4:w"}})));
+    const auto take = *model::Id::parse(made["take"].asString());
     REQUIRE(f.fx->openTake(take));
     f.frame();
     CHECK_FALSE(f.panel->root().find("fx.empty"));
@@ -4945,9 +4910,9 @@ TEST_CASE("FX header arrows and menu switch among the strips in mixer order") {
     Fixture f;
     if (!f.ok) return;
     const auto first = f.addTrack("First");
-    const auto added = f.run("track.add", f.args({{"type", "buss"}, {"name", "Bus"}}));
-    REQUIRE(added);
-    const auto bus = *model::Id::parse(added->find("track")->asString());
+    const auto added =
+        requireValue(f.run("track.add", f.args({{"type", "buss"}, {"name", "Bus"}})));
+    const auto bus = *model::Id::parse(added.find("track")->asString());
     const auto second = f.addTrack("Second");
     const model::Id master = f.app->head().project->masters.front();
     REQUIRE(f.fx->open(first));
@@ -4992,12 +4957,11 @@ TEST_CASE("FX native title follows track switches, renames and take headers") {
     f.fx->tick();
     CHECK(title() == "FX: Renamed");
     matchesHeader();
-    const auto item = f.run("item.add", f.args({{"track", second.str()},
-                                                {"position", 0.0},
-                                                {"length", 4.0},
-                                                {"notation", "1: C4:w"}}));
-    REQUIRE(item);
-    const auto take = *model::Id::parse(item->find("take")->asString());
+    const auto item = requireValue(f.run("item.add", f.args({{"track", second.str()},
+                                                             {"position", 0.0},
+                                                             {"length", 4.0},
+                                                             {"notation", "1: C4:w"}})));
+    const auto take = *model::Id::parse(item.find("take")->asString());
     REQUIRE(f.fx->openTake(take));
     // An unnamed take is called by its item's words; no id (round 165 F2).
     CHECK(title() == "Take FX: Renamed's item at bar 1");
@@ -5013,19 +4977,18 @@ TEST_CASE("FX native title follows track switches, renames and take headers") {
     tone.channels.assign(1, std::vector<float>(8000, 0.25f));
     const auto kick = f.dir / "kick.wav";
     REQUIRE(audio::writeWav(kick, tone));
-    const auto sample =
+    const auto sample = requireValue(
         f.run("item.add",
-              f.args({{"track", second.str()}, {"position", 8.0}, {"audio_file", kick.string()}}));
-    REQUIRE(sample);
-    const auto sampleTake = *model::Id::parse(sample->find("take")->asString());
+              f.args({{"track", second.str()}, {"position", 8.0}, {"audio_file", kick.string()}})));
+    const auto sampleTake = *model::Id::parse(sample.find("take")->asString());
     REQUIRE(f.fx->openTake(sampleTake));
     CHECK(title() == "Take FX: Take track / kick");
     // In an item of several takes, an unnamed take is "Take N" by its place,
     // as the inspector's take list says it (second re-check R1): not the
     // heard take's file.
-    const auto extra = f.run("take.add", f.args({{"item", sample->find("item")->asString()}}));
-    REQUIRE(extra);
-    const auto otherTake = *model::Id::parse(extra->find("id")->asString());
+    const auto extra =
+        requireValue(f.run("take.add", f.args({{"item", sample.find("item")->asString()}})));
+    const auto otherTake = *model::Id::parse(extra.find("id")->asString());
     REQUIRE(f.fx->openTake(otherTake));
     CHECK(title() == "Take FX: Take track / Take 2");
     CHECK(views::takeLabel(f.app->head(), otherTake) == "Take 2");
@@ -5128,9 +5091,8 @@ TEST_CASE("render dialog settings: written once when changed; presets; File → 
     CHECK(f.app->head().project->render.find("outputs") == nullptr);
     // Save as default: render.settings then shows it for what the project leaves out.
     REQUIRE(f.render->saveAsDefault());
-    auto settings = f.run("render.settings", json::Value::object());
-    REQUIRE(settings);
-    CHECK((*settings)["default"]["outputs"].asArray()[0]["bit_depth"].asInt() == 24);
+    auto settings = requireValue(f.run("render.settings", json::Value::object()));
+    CHECK(settings["default"]["outputs"].asArray()[0]["bit_depth"].asInt() == 24);
     f.render->close();
     // File → Mix runs as a job and reports the file it wrote.
     std::string reported;
@@ -5187,9 +5149,8 @@ TEST_CASE("render dialog: regions checklist, the matrix grid and the chain rate 
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     REQUIRE(f.render->resultFiles().size() == 1);
-    auto audio = audio::readAudio(f.render->resultFiles()[0]);
-    REQUIRE(audio);
-    CHECK(audio->sampleRate == 44100);
+    auto audio = requireValue(audio::readAudio(f.render->resultFiles()[0]));
+    CHECK(audio.sampleRate == 44100);
 }
 
 TEST_CASE("render dialog: with several masters the mix lists them, a file each (ADR-0056)") {
@@ -5242,9 +5203,8 @@ TEST_CASE("render dialog: Time selection renders the ruler's loop range, looping
     CHECK(f.render->renderArguments()["bounds"].asString() == "loop");
     json::Value args = f.render->renderArguments();
     args["operation"] = "mix";
-    auto dry = f.run("render.dry-run", std::move(args));
-    REQUIRE(dry);
-    CHECK((*dry)["files"].asArray()[0].find("seconds")->asDouble() == doctest::Approx(2.0));
+    auto dry = requireValue(f.run("render.dry-run", std::move(args)));
+    CHECK(dry["files"].asArray()[0].find("seconds")->asDouble() == doctest::Approx(2.0));
 }
 
 TEST_CASE(
@@ -5471,12 +5431,11 @@ TEST_CASE("a rack knob's rack.param refusal is worded by the argument it is refu
     const std::string filter = add("filter"), adsr = add("adsr");
     // The engine's own refusal of `args`, worded.
     const auto refused = [&](const char* command, const std::string& args, const std::string& at) {
-        auto r = f.run(command, json::parse(args).value());
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == "rack.param");
-        CHECK(r.error().path.ends_with(at));
-        const std::string words = gui::racks::knobRefusalWords(f.app->head(), command, r.error());
-        CHECK(words.find(r.error().message) == std::string::npos);
+        auto r = requireError(f.run(command, json::parse(args).value()));
+        CHECK(r.code == "rack.param");
+        CHECK(r.path.ends_with(at));
+        const std::string words = gui::racks::knobRefusalWords(f.app->head(), command, r);
+        CHECK(words.find(r.message) == std::string::npos);
         return words;
     };
     // A knob the module does not have, and a value or choice key a knob
@@ -5563,10 +5522,9 @@ TEST_CASE("a modulated row's mark dims on a frozen track, as the mixer slot's do
     const model::Id track = f.addTrack("Keys");
     REQUIRE(f.run("item.add",
                   f.args({{"track", track.str()}, {"bar", 1}, {"notation", "voice v; 1: E4:w"}})));
-    auto made =
-        f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Hickory")}}));
-    REQUIRE(made);
-    const model::Id fx = *model::Id::parse((*made)["fx"].asString());
+    auto made = requireValue(
+        f.run("fx.add", f.args({{"track", track.str()}, {"plugin", f.pluginId("Hickory")}})));
+    const model::Id fx = *model::Id::parse(made["fx"].asString());
     const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
         MESSAGE("skipped: Hickory has no modulatable parameter in this build");
@@ -5603,14 +5561,13 @@ TEST_CASE("a take's FX: Modulate leaves out its own track, and an unheard take's
     if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");
     (void)f.addTrack("Pad");
-    auto added = f.run(
-        "item.add", f.args({{"track", keys.str()}, {"bar", 1}, {"notation", "voice v; 1: E4:w"}}));
-    REQUIRE(added);
-    const std::string item = (*added)["item"].asString();
+    auto added = requireValue(f.run(
+        "item.add", f.args({{"track", keys.str()}, {"bar", 1}, {"notation", "voice v; 1: E4:w"}})));
+    const std::string item = added["item"].asString();
     const model::Id take = *f.app->head().items.find(*model::Id::parse(item))->activeTake;
-    auto made = f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Hickory")}}));
-    REQUIRE(made);
-    const model::Id fx = *model::Id::parse((*made)["fx"].asString());
+    auto made = requireValue(
+        f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Hickory")}})));
+    const model::Id fx = *model::Id::parse(made["fx"].asString());
     const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
         MESSAGE("skipped: Hickory has no modulatable parameter in this build");
@@ -5667,9 +5624,8 @@ TEST_CASE("a take's FX: Modulate leaves out its own track, and an unheard take's
     };
     CHECK(idleRow().empty());  // its take plays
     // Another take heard: the first take's route sends nothing.
-    auto second = f.run("take.add", f.args({{"item", item}, {"from", take.str()}}));
-    REQUIRE(second);
-    REQUIRE(f.run("take.activate", f.args({{"item", item}, {"take", (*second)["id"].asString()}})));
+    auto second = requireValue(f.run("take.add", f.args({{"item", item}, {"from", take.str()}})));
+    REQUIRE(f.run("take.activate", f.args({{"item", item}, {"take", second["id"].asString()}})));
     CHECK(idleRow() == "Modulation idle: another take of its item plays");
     // Heard again but its item muted.
     REQUIRE(f.run("take.activate", f.args({{"item", item}, {"take", take.str()}})));
@@ -5924,14 +5880,13 @@ TEST_CASE("modulation words: the warnings say which route and why, from the mode
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");
-    auto added = f.run(
-        "item.add", f.args({{"track", keys.str()}, {"bar", 1}, {"notation", "voice v; 1: E4:w"}}));
-    REQUIRE(added);
-    const std::string item = (*added)["item"].asString();
+    auto added = requireValue(f.run(
+        "item.add", f.args({{"track", keys.str()}, {"bar", 1}, {"notation", "voice v; 1: E4:w"}})));
+    const std::string item = added["item"].asString();
     const model::Id take = *f.app->head().items.find(*model::Id::parse(item))->activeTake;
-    auto made = f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Hickory")}}));
-    REQUIRE(made);
-    const model::Id fx = *model::Id::parse((*made)["fx"].asString());
+    auto made = requireValue(
+        f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Hickory")}})));
+    const model::Id fx = *model::Id::parse(made["fx"].asString());
     const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
         MESSAGE("skipped: Hickory has no modulatable parameter in this build");
@@ -5940,9 +5895,8 @@ TEST_CASE("modulation words: the warnings say which route and why, from the mode
     json::Value target = json::Value::object();
     target["fx"] = fx.str();
     target["param"] = key;
-    auto routed = f.run("modulate", f.args({{"target", target}, {"source", "lfo"}}));
-    REQUIRE(routed);
-    const std::string route = (*routed)["modulation"].asString();
+    auto routed = requireValue(f.run("modulate", f.args({{"target", target}, {"source", "lfo"}})));
+    const std::string route = routed["modulation"].asString();
     const model::Session s = f.app->head();
     // The take's plug-in is named by its item, and so is the route.
     CHECK(views::objectName(s, fx) ==
@@ -6048,14 +6002,14 @@ TEST_CASE("modulation words: a delete that takes routes with it names them in a 
         json::Value target = json::Value::object();
         target["fx"] = fx.str();
         target["param"] = key;
-        auto routed = f.run("modulate", f.args({{"target", target}, {"source", "lfo"}}));
-        REQUIRE(routed);
-        return *model::Id::parse((*routed)["modulation"].asString());
+        auto routed =
+            requireValue(f.run("modulate", f.args({{"target", target}, {"source", "lfo"}})));
+        return *model::Id::parse(routed["modulation"].asString());
     };
     // A track's plug-in, removed from the FX window.
-    auto made = f.run("fx.add", f.args({{"track", keys.str()}, {"plugin", f.pluginId("Hickory")}}));
-    REQUIRE(made);
-    const model::Id fx = *model::Id::parse((*made)["fx"].asString());
+    auto made = requireValue(
+        f.run("fx.add", f.args({{"track", keys.str()}, {"plugin", f.pluginId("Hickory")}})));
+    const model::Id fx = *model::Id::parse(made["fx"].asString());
     const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
         MESSAGE("skipped: Hickory has no modulatable parameter in this build");
@@ -6075,15 +6029,13 @@ TEST_CASE("modulation words: a delete that takes routes with it names them in a 
     CHECK(f.fxStatus().find("mr_") == std::string::npos);
     CHECK(f.fxStatus().find("fx_") == std::string::npos);
     // An item whose take's plug-in two routes reach, removed by the action.
-    auto added = f.run(
-        "item.add", f.args({{"track", keys.str()}, {"bar", 1}, {"notation", "voice v; 1: E4:w"}}));
-    REQUIRE(added);
-    const std::string item = (*added)["item"].asString();
+    auto added = requireValue(f.run(
+        "item.add", f.args({{"track", keys.str()}, {"bar", 1}, {"notation", "voice v; 1: E4:w"}})));
+    const std::string item = added["item"].asString();
     const model::Id take = *f.app->head().items.find(*model::Id::parse(item))->activeTake;
-    auto onTake =
-        f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Hickory")}}));
-    REQUIRE(onTake);
-    const model::Id takeFx = *model::Id::parse((*onTake)["fx"].asString());
+    auto onTake = requireValue(
+        f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Hickory")}})));
+    const model::Id takeFx = *model::Id::parse(onTake["fx"].asString());
     (void)modulate(takeFx, key);
     (void)modulate(takeFx, key);  // stacked: a second route
     std::vector<std::string> notes;
@@ -6096,9 +6048,9 @@ TEST_CASE("modulation words: a delete that takes routes with it names them in a 
     // A track whose plug-in a route reaches, removed by Track: delete
     // selected (a builtin action: its steps' warnings, collected).
     const model::Id pad = f.addTrack("Pad");
-    auto onPad = f.run("fx.add", f.args({{"track", pad.str()}, {"plugin", f.pluginId("Hickory")}}));
-    REQUIRE(onPad);
-    const model::Id padFx = *model::Id::parse((*onPad)["fx"].asString());
+    auto onPad = requireValue(
+        f.run("fx.add", f.args({{"track", pad.str()}, {"plugin", f.pluginId("Hickory")}})));
+    const model::Id padFx = *model::Id::parse(onPad["fx"].asString());
     const model::Id padRoute = modulate(padFx, key);
     std::string padNamed = views::objectName(f.app->head(), padRoute);
     padNamed[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(padNamed[0])));
@@ -6122,14 +6074,13 @@ TEST_CASE("names: a copy of a named take reads apart from the original") {
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");
-    auto added = f.run(
-        "item.add", f.args({{"track", keys.str()}, {"bar", 1}, {"notation", "voice v; 1: E4:w"}}));
-    REQUIRE(added);
-    const model::Id item = *model::Id::parse((*added)["item"].asString());
+    auto added = requireValue(f.run(
+        "item.add", f.args({{"track", keys.str()}, {"bar", 1}, {"notation", "voice v; 1: E4:w"}})));
+    const model::Id item = *model::Id::parse(added["item"].asString());
     const model::Id take = *f.app->head().items.find(item)->activeTake;
-    auto made = f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Hickory")}}));
-    REQUIRE(made);
-    const model::Id fx = *model::Id::parse((*made)["fx"].asString());
+    auto made = requireValue(
+        f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Hickory")}})));
+    const model::Id fx = *model::Id::parse(made["fx"].asString());
     const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
         MESSAGE("skipped: Hickory has no modulatable parameter in this build");
@@ -6183,9 +6134,8 @@ TEST_CASE("modulation words: a built-in action's own words stand on the action p
         return Error("modulation.limit", own, "/args/tracks");
     };
     f.actions->registry().add(builtin);
-    auto r = f.actions->run("test.duplicate");
-    REQUIRE_FALSE(r);
-    CHECK(r.error().message == own);
+    auto r = requireError(f.actions->run("test.duplicate"));
+    CHECK(r.message == own);
     REQUIRE(said.size() == 1);
     CHECK(said.back() == "Test: duplicate: " + own);
     CHECK(said.back().find("The copy") == std::string::npos);
@@ -6200,9 +6150,9 @@ TEST_CASE(
     if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");
     const model::Id drums = f.addTrack("Drums");
-    auto made = f.run("fx.add", f.args({{"track", keys.str()}, {"plugin", f.pluginId("Hickory")}}));
-    REQUIRE(made);
-    const model::Id fx = *model::Id::parse((*made)["fx"].asString());
+    auto made = requireValue(
+        f.run("fx.add", f.args({{"track", keys.str()}, {"plugin", f.pluginId("Hickory")}})));
+    const model::Id fx = *model::Id::parse(made["fx"].asString());
     const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
         MESSAGE("skipped: Hickory has no modulatable parameter in this build");
@@ -6214,11 +6164,11 @@ TEST_CASE(
     REQUIRE(f.run("modulate",
                   f.args({{"target", target}, {"source", "follower"}, {"from", drums.str()}})));
     const auto version = f.app->head().version;
-    auto moved = f.run("fx.move", f.args({{"fx", fx.str()}, {"track", drums.str()}, {"index", 0}}));
-    REQUIRE_FALSE(moved);
-    CHECK(moved.error().code == "modulation.cycle");
+    auto moved = requireError(
+        f.run("fx.move", f.args({{"fx", fx.str()}, {"track", drums.str()}, {"index", 0}})));
+    CHECK(moved.code == "modulation.cycle");
     CHECK(f.app->head().version == version);
-    const Error said = views::modulationRefusal(f.app->head(), "fx.move", moved.error());
+    const Error said = views::modulationRefusal(f.app->head(), "fx.move", moved);
     INFO(said.message);
     CHECK(said.message.starts_with("Moving the plug-in there would loop its modulation"));
     CHECK(said.message.find("take") == std::string::npos);
@@ -6234,12 +6184,11 @@ TEST_CASE("modulation words: a send or a track move that would loop says so as i
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");
-    auto buss = f.run("track.add", f.args({{"name", "Listened"}, {"type", "buss"}}));
-    REQUIRE(buss);
-    const std::string listened = (*buss)["track"].asString();
-    auto made = f.run("fx.add", f.args({{"track", keys.str()}, {"plugin", f.pluginId("Hickory")}}));
-    REQUIRE(made);
-    const model::Id fx = *model::Id::parse((*made)["fx"].asString());
+    auto buss = requireValue(f.run("track.add", f.args({{"name", "Listened"}, {"type", "buss"}})));
+    const std::string listened = buss["track"].asString();
+    auto made = requireValue(
+        f.run("fx.add", f.args({{"track", keys.str()}, {"plugin", f.pluginId("Hickory")}})));
+    const model::Id fx = *model::Id::parse(made["fx"].asString());
     const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
         MESSAGE("skipped: Hickory has no modulatable parameter in this build");
@@ -6262,11 +6211,10 @@ TEST_CASE("modulation words: a send or a track move that would loop says so as i
           "Moving the track there would loop"}}};
     for (const auto& [command, edit] : edits) {
         INFO(command);
-        auto r = f.run(command.c_str(), edit.args);
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == "modulation.cycle");
-        CHECK(r.error().path.ends_with(edit.at));  // declared, at its argument (round 195 F2)
-        const Error said = views::modulationRefusal(f.app->head(), command, r.error());
+        auto r = requireError(f.run(command.c_str(), edit.args));
+        CHECK(r.code == "modulation.cycle");
+        CHECK(r.path.ends_with(edit.at));  // declared, at its argument (round 195 F2)
+        const Error said = views::modulationRefusal(f.app->head(), command, r);
         INFO(said.message);
         CHECK(said.message.starts_with(edit.says));
         CHECK(said.message.find("take") == std::string::npos);
@@ -6283,14 +6231,13 @@ TEST_CASE("modulation words: a macro's refused step is worded by the step's comm
     if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");
     const model::Id drums = f.addTrack("Drums");
-    auto added = f.run(
-        "item.add", f.args({{"track", keys.str()}, {"bar", 1}, {"notation", "voice v; 1: E4:w"}}));
-    REQUIRE(added);
-    const std::string item = (*added)["item"].asString();
+    auto added = requireValue(f.run(
+        "item.add", f.args({{"track", keys.str()}, {"bar", 1}, {"notation", "voice v; 1: E4:w"}})));
+    const std::string item = added["item"].asString();
     const model::Id take = *f.app->head().items.find(*model::Id::parse(item))->activeTake;
-    auto made = f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Hickory")}}));
-    REQUIRE(made);
-    const model::Id fx = *model::Id::parse((*made)["fx"].asString());
+    auto made = requireValue(
+        f.run("fx.add", f.args({{"take", take.str()}, {"plugin", f.pluginId("Hickory")}})));
+    const model::Id fx = *model::Id::parse(made["fx"].asString());
     const std::string key = f.modulatableParam(fx);
     if (key.empty()) {
         MESSAGE("skipped: Hickory has no modulatable parameter in this build");
@@ -6322,10 +6269,9 @@ TEST_CASE("modulation words: a macro's refused step is worded by the step's comm
         said.clear();
         f.ui.selectedItems = {item};
         const auto version = f.app->head().version;
-        auto r = f.actions->run(id);
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == "modulation.cycle");
-        CHECK(r.error().message.starts_with(words));
+        auto r = requireError(f.actions->run(id));
+        CHECK(r.code == "modulation.cycle");
+        CHECK(r.message.starts_with(words));
         REQUIRE(said.size() == 1);
         INFO(said.back());
         CHECK(said.back().find(words) != std::string::npos);
@@ -6349,9 +6295,8 @@ TEST_CASE("modulation words: a macro's refused step is worded by the step's comm
     wrapping.name = "Duplicate macro";
     wrapping.steps = {"test.duplicate_step"};
     f.actions->registry().add(wrapping);
-    auto wrapped = f.actions->run("macro:duplicate");
-    REQUIRE_FALSE(wrapped);
-    CHECK(wrapped.error().message == own);
+    auto wrapped = requireError(f.actions->run("macro:duplicate"));
+    CHECK(wrapped.message == own);
 }
 
 TEST_CASE("modulation words: every route warning reason has its own words") {
@@ -6401,9 +6346,8 @@ TEST_CASE("modulation words: deleting a track a Notes module plays, when that wo
     json::Value target = json::Value::object();
     target["track"] = alpha.str();
     target["param"] = "volume";
-    auto made = f.run("modulate", f.args({{"target", target}, {"source", "lfo"}}));
-    REQUIRE(made);
-    const std::string rack = (*made)["rack"].asString();
+    auto made = requireValue(f.run("modulate", f.args({{"target", target}, {"source", "lfo"}})));
+    const std::string rack = made["rack"].asString();
     const std::string home = f.app->head().racks.find(*model::Id::parse(rack))->track.str();
     REQUIRE(
         f.run("module.add", f.args({{"rack", rack}, {"type", "notes"}, {"source", bravo.str()}})));
@@ -6413,9 +6357,8 @@ TEST_CASE("modulation words: deleting a track a Notes module plays, when that wo
     f.actions->onError = [&](const std::string& message) { said.push_back(message); };
     f.ui.selectedTracks = {bravo.str()};
     const auto version = f.app->head().version;
-    auto r = f.actions->run("track.remove:selected");
-    REQUIRE_FALSE(r);
-    CHECK(r.error().code == "modulation.cycle");
+    auto r = requireError(f.actions->run("track.remove:selected"));
+    CHECK(r.code == "modulation.cycle");
     CHECK(f.app->head().version == version);
     REQUIRE(said.size() == 1);
     INFO(said.back());

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <chrono>
 
 #include "../../../tests/file_platform.h"
@@ -39,9 +40,7 @@ struct ClipFixture {
             {std::move(name), json::parse(text).value(), {cmd::Origin::Type::Test, "clip", ""}});
     }
     json::Value run(std::string name, std::string_view text = "{}") {
-        auto result = call(std::move(name), text);
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        return requireValue(call(std::move(name), text));
     }
 };
 model::Id id(const json::Value& v) { return *model::Id::parse(v.asString()); }
@@ -94,9 +93,8 @@ TEST_CASE("rack clipboard: cut and paste retain live opaque plug-in state and in
     CHECK(c->label == "Clock");
     auto* live = f.app->instanceOf(*m->fx);
     REQUIRE(live);
-    auto restored = live->saveState();
-    REQUIRE(restored);
-    CHECK(*restored == state);  // state already loaded before the first callback
+    auto restored = requireValue(live->saveState());
+    CHECK(restored == state);  // state already loaded before the first callback
     const auto& cb = *f.app->head().cables.find(id(pasted["cables"].asArray()[0]));
     CHECK(cb.from.object == clock);
     CHECK(cb.to.object == plugin);
@@ -147,21 +145,19 @@ TEST_CASE("rack clipboard: semantic settings, module fields and learn bindings s
     CHECK(cb.to.key == "gain");
     CHECK(cb.amount == 0.25);
     CHECK(cb.color == "#123456");
-    auto patch = f.app->instanceOf(*plugin.fx)->getPatch(false);
-    REQUIRE(patch);
-    CHECK(json::parse(*patch)->operator[]("params")["gain"].asDouble() == -17);
+    auto patch = requireValue(f.app->instanceOf(*plugin.fx)->getPatch(false));
+    CHECK(json::parse(patch)->operator[]("params")["gain"].asDouble() == -17);
 }
 
 TEST_CASE("rack clipboard: unavailable clips, modules and plug-ins leave the project unchanged") {
     ClipFixture f;
     auto expect = [&](std::string command, std::string_view args, std::string_view code) {
         const auto before = model::serializeProject(f.app->head());
-        auto result = f.call(std::move(command), args);
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == code);
-        CHECK_FALSE(result.error().message.empty());
-        CHECK_FALSE(result.error().path.empty());
-        CHECK_FALSE(result.error().hint.empty());
+        auto result = requireError(f.call(std::move(command), args));
+        CHECK(result.code == code);
+        CHECK_FALSE(result.message.empty());
+        CHECK_FALSE(result.path.empty());
+        CHECK_FALSE(result.hint.empty());
         CHECK(model::serializeProject(f.app->head()) == before);
     };
     expect("rack.paste", R"({"rack":"rk_1"})", "rack.clip_empty");

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <atomic>
 #include <bit>
 #include <charconv>
@@ -361,9 +362,8 @@ struct Soak {
         project.setConsole9(bool(seed & 1));
         project.seed = seed & 0x7fffffff;
         configured.setProject(project);
-        auto initialSession = configured.commit();
-        REQUIRE(initialSession);
-        REQUIRE(writeFileAtomic(baseFile, model::serializeProject(*initialSession)));
+        auto initialSession = requireValue(configured.commit());
+        REQUIRE(writeFileAtomic(baseFile, model::serializeProject(initialSession)));
         REQUIRE(app->open(baseFile));
         buss = call("track.add", args(R"({"name":"Bus","type":"buss"})"))["track"].asString();
         auto added = call("rack.add", args(R"({"name":"Rack"})"));
@@ -438,13 +438,13 @@ struct Soak {
         auto result =
             bus->execute({command, std::move(a), {cmd::Origin::Type::Test, "plan-soak", {}}});
         INFO(trace);
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
+        REQUIRE(result);
         checkModel();
         return *result;
     }
     void checkModel() {
         auto valid = model::checkInvariants(app->head());
-        REQUIRE_MESSAGE(valid, (valid ? "" : valid.error().toString()));
+        REQUIRE(valid);
         auto& prior = highWater[app->versions().branch()];
         for (std::size_t i = 0; i < model::kKindCount; ++i) {
             REQUIRE(app->head().next.next[i] >= prior.next[i]);
@@ -531,8 +531,7 @@ struct Soak {
         const OfflineSettings settings{.startSeconds = double(start) / 48000,
                                        .endSeconds = double(start + frames) / 48000,
                                        .threads = 1};
-        auto offline = app->renderSession(app->head(), settings);
-        REQUIRE_MESSAGE(offline, (offline ? "" : offline.error().toString()));
+        auto offline = requireValue(app->renderSession(app->head(), settings));
         engine.setLoop(0, 0, false);
         engine.seek(settings.startSeconds);
         const auto latency = engine.outputLatency();
@@ -540,7 +539,7 @@ struct Soak {
         backend.arm(cycles * kBlock);
         const auto misses = engine.anticipationMisses();
         backend.advance(engine, cycles);
-        equalAudio(offline->audio, backend.window(), latency);
+        equalAudio(offline.audio, backend.window(), latency);
         REQUIRE(engine.anticipationMisses() == misses);
         REQUIRE(engine.processErrors() == 0);
         engine.setLoop(double(restore.loop.start) / 48000, double(restore.loop.end) / 48000,
@@ -557,9 +556,9 @@ struct Soak {
     // MIDI send and no live region: test_racks.cpp's "carries pair what the
     // pairwise scans paired" has them.
     void checkCarryMatches() {
-        auto compiled = supple::engine::detail::compile(app->head(), matchPool, 0, kBlock, 48000);
-        REQUIRE_MESSAGE(compiled, (compiled ? "" : compiled.error().toString()));
-        matchPlans.push_back(std::move(*compiled));
+        auto compiled =
+            requireValue(supple::engine::detail::compile(app->head(), matchPool, 0, kBlock, 48000));
+        matchPlans.push_back(std::move(compiled));
         if (matchPlans.size() > 3) matchPlans.pop_front();
         for (std::size_t k = 0; k + 1 < matchPlans.size(); ++k)
             supple::engine::carry_test::check(matchPlans[k], matchPlans.back(), carryMatches);
@@ -813,15 +812,12 @@ struct Soak {
             endBeat = std::max(endBeat, item.value->position + item.value->length);
         const OfflineSettings settings{.startSeconds = 0,
                                        .endSeconds = app->head().timeMap->secondsAt(endBeat) + 0.1};
-        auto offline = app->renderSession(app->head(), settings);
-        REQUIRE_MESSAGE(offline, (offline ? "" : offline.error().toString()));
-        auto fresh = EngineApp::create(app->options(), model::Project::linear());
-        REQUIRE(fresh);
-        REQUIRE((*fresh)->open(finalFile));
-        REQUIRE(model::serializeProject(app->head()) == model::serializeProject((*fresh)->head()));
-        auto reopened = (*fresh)->renderSession((*fresh)->head(), settings);
-        REQUIRE(reopened);
-        equalAudio(offline->audio, reopened->audio, 0);
+        auto offline = requireValue(app->renderSession(app->head(), settings));
+        auto fresh = requireValue(EngineApp::create(app->options(), model::Project::linear()));
+        REQUIRE(fresh->open(finalFile));
+        REQUIRE(model::serializeProject(app->head()) == model::serializeProject(fresh->head()));
+        auto reopened = requireValue(fresh->renderSession(fresh->head(), settings));
+        equalAudio(offline.audio, reopened.audio, 0);
         // Reuse the original RT pool, not the fresh app's pool: locates must
         // reset DSP history left by all preceding swaps before the exact null.
         auto finalOptions = options;
@@ -832,7 +828,7 @@ struct Soak {
         finalEngine.seek(0);
         finalEngine.play();
         const auto latency = finalEngine.outputLatency();
-        const auto cycles = (offline->audio.frames() + latency + kBlock - 1) / kBlock;
+        const auto cycles = (offline.audio.frames() + latency + kBlock - 1) / kBlock;
         runReady(finalEngine, manual, cycles);
         finalEngine.stop();
         REQUIRE(finalEngine.processErrors() == 0);
@@ -845,7 +841,7 @@ struct Soak {
             for (std::size_t i = 0; i < model::kKindCount; ++i)
                 REQUIRE(app->head().next.next[i] >= prior.next[i]);
         }
-        equalAudio(offline->audio, manual.capture(), latency);
+        equalAudio(offline.audio, manual.capture(), latency);
         std::size_t count = 0;
         for (const auto& [name, n] : commands) count += n;
         std::cout << "plan-soak completed commands=" << count << " published_plans=" << swaps
@@ -1035,10 +1031,9 @@ TEST_CASE("seeded plan-swap soak during playback in both executors" * doctest::d
         REQUIRE(input);
         std::string line;
         REQUIRE(static_cast<bool>(std::getline(input, line)));
-        auto header = json::parse(line);
-        REQUIRE(header);
-        REQUIRE((*header)["schema"] == "supple.plan-soak/1");
-        if (const auto* probe = header->find("probe")) {
+        auto header = requireValue(json::parse(line));
+        REQUIRE(header["schema"] == "supple.plan-soak/1");
+        if (const auto* probe = header.find("probe")) {
             if (probe->asString() == "bypass-checkpoint") {
                 replayBypassCheckpoint();
             } else {
@@ -1047,31 +1042,30 @@ TEST_CASE("seeded plan-swap soak during playback in both executors" * doctest::d
             }
             return;
         }
-        const auto& seedText = (*header)["seed"].asString();
+        const auto& seedText = header["seed"].asString();
         const auto parsedSeed =
             std::from_chars(seedText.data(), seedText.data() + seedText.size(), masterSeed);
         REQUIRE(
             (parsedSeed.ec == std::errc{} && parsedSeed.ptr == seedText.data() + seedText.size()));
-        replayExecutor = (*header)["anticipative"].asBool() ? "ahead" : "callback";
+        replayExecutor = header["anticipative"].asBool() ? "ahead" : "callback";
         while (std::getline(input, line)) {
-            auto row = json::parse(line);
-            REQUIRE(row);
-            if ((*row)["phase"] == "edits") {
-                REQUIRE((*row)["command"].isString());
-                REQUIRE((*row)["args"].isObject());
-            } else if ((*row)["phase"] == "checkpoint") {
+            auto row = requireValue(json::parse(line));
+            if (row["phase"] == "edits") {
+                REQUIRE(row["command"].isString());
+                REQUIRE(row["args"].isObject());
+            } else if (row["phase"] == "checkpoint") {
                 for (const char* key : {"index", "start_frame", "frames"})
-                    REQUIRE((*row)[key].isInt());
-                REQUIRE((*row)["index"].asInt() >= 0);
-                REQUIRE((*row)["start_frame"].asInt() >= 0);
-                REQUIRE((*row)["start_frame"].asInt() <= 10 * 48000);
-                REQUIRE((*row)["frames"].asInt() == 1024);
+                    REQUIRE(row[key].isInt());
+                REQUIRE(row["index"].asInt() >= 0);
+                REQUIRE(row["start_frame"].asInt() >= 0);
+                REQUIRE(row["start_frame"].asInt() <= 10 * 48000);
+                REQUIRE(row["frames"].asInt() == 1024);
                 explicitCheckpoints = true;
             } else {
                 continue;  // setup and finish rows are diagnostics
             }
             REQUIRE(replayRows.size() < 32768);
-            replayRows.push_back(std::move(*row));
+            replayRows.push_back(std::move(row));
         }
     }
     std::map<std::string, std::size_t> coverage;

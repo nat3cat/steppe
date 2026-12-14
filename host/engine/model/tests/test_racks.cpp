@@ -5,6 +5,7 @@
 #include <supple/model/groups.h>
 #include <supple/model/schemas.h>
 #include <supple/model/versions.h>
+#include <supple/test/result.h>
 
 using namespace supple;
 using namespace supple::model;
@@ -105,9 +106,8 @@ TEST_CASE("racks: a project without racks writes no rack sections or counters") 
     std::vector<schema::Warning> warnings;
     REQUIRE(projectFromJson(doc, &warnings));
     CHECK(warnings.empty());
-    auto loaded = projectFromJson(doc);
-    REQUIRE(loaded);
-    CHECK(loaded->next[Kind::Rack] == 1);
+    auto loaded = requireValue(projectFromJson(doc));
+    CHECK(loaded.next[Kind::Rack] == 1);
 }
 
 TEST_CASE("racks: invariants refuse broken patches") {
@@ -115,11 +115,10 @@ TEST_CASE("racks: invariants refuse broken patches") {
     auto refused = [&](auto&& edit, std::string_view words) {
         EditTxn t(p.s, 2);
         edit(t);
-        auto r = t.commit();
-        REQUIRE_FALSE(r);
-        const std::string all = r.error().message + [&] {
+        auto r = requireError(t.commit());
+        const std::string all = r.message + [&] {
             std::string d;
-            for (const auto& x : r.error().details) d += " | " + x.message;
+            for (const auto& x : r.details) d += " | " + x.message;
             return d;
         }();
         CHECK_MESSAGE(all.find(words) != std::string::npos, all);
@@ -233,42 +232,38 @@ TEST_CASE("racks: a rack send to a buss saves, reopens and follows its home (ADR
         r.learn.push_back(learn("volume", 20));
         r.learn.push_back(learn("mute", 21));
     });
-    auto s = t.commit();
-    REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
-    CHECK(rackSendHome(*s, *s->routes.find(id)) == p.channel);
+    auto s = requireValue(t.commit());
+    CHECK(rackSendHome(s, *s.routes.find(id)) == p.channel);
     // The Out stays its channel's input: that route is not a rack send.
-    CHECK_FALSE(rackSendHome(*s, *s->routes.find(*s->tracks.find(p.channel)->record.input)));
-    const std::string bytes = serializeProject(*s);
+    CHECK_FALSE(rackSendHome(s, *s.routes.find(*s.tracks.find(p.channel)->record.input)));
+    const std::string bytes = serializeProject(s);
     CHECK(bytes.find("\"supple.project/2.24\"") != std::string::npos);
-    auto loaded = parseProject(bytes);
-    REQUIRE_MESSAGE(loaded, (loaded ? "" : loaded.error().toString()));
-    CHECK(serializeProject(*loaded) == bytes);
-    const Route* reopened = loaded->routes.find(id);
+    auto loaded = requireValue(parseProject(bytes));
+    CHECK(serializeProject(loaded) == bytes);
+    const Route* reopened = loaded.routes.find(id);
     REQUIRE(reopened);
     CHECK(reopened->volumeDb == -6);
     CHECK(reopened->mute);
     CHECK(reopened->from.module == p.out);
     CHECK(reopened->to.track == b);
     // Solo: soloing the buss keeps the home channel (the send's source) audible.
-    EditTxn solo(*loaded, 3);
+    EditTxn solo(loaded, 3);
     solo.modify<Track>(b, [](Track& tr) { tr.solo = Solo::On; });
-    auto soloed = solo.commit();
-    REQUIRE(soloed);
-    CHECK_FALSE(effectiveTrackLevel(*soloed, p.channel, 0).soloSilenced);
+    auto soloed = requireValue(solo.commit());
+    CHECK_FALSE(effectiveTrackLevel(soloed, p.channel, 0).soloSilenced);
     // Other learned controls are refused.
-    EditTxn pan(*loaded, 3);
+    EditTxn pan(loaded, 3);
     pan.modify<Route>(id, [&](Route& r) { r.learn.push_back(learn("pan", 22)); });
     CHECK_FALSE(pan.commit());
     // A send from the buss into the rack's In closes a loop through the rack.
-    EditTxn loop(*loaded, 3);
+    EditTxn loop(loaded, 3);
     Route back;
     back.from.track = b;
     back.to.module = p.in;
     loop.create(back);
-    auto cycle = loop.commit();
-    REQUIRE_FALSE(cycle);
-    std::string all = cycle.error().message;
-    for (const auto& x : cycle.error().details) all += " | " + x.message;
+    auto cycle = requireError(loop.commit());
+    std::string all = cycle.message;
+    for (const auto& x : cycle.details) all += " | " + x.message;
     CHECK_MESSAGE(all.find("routing cycle") != std::string::npos, all);
 }
 
@@ -292,9 +287,8 @@ TEST_CASE("racks: cable ends parse strictly") {
     CHECK_FALSE(CableEnd::parse("mo_3.1x"));
     auto doc = projectToJson(patch().s);
     doc["cables"]["cb_1"]["to"] = "mo_2";
-    auto bad = projectFromJson(doc);
-    REQUIRE_FALSE(bad);
-    CHECK(bad.error().path == "/cables/cb_1/to");
+    auto bad = requireError(projectFromJson(doc));
+    CHECK(bad.path == "/cables/cb_1/to");
 }
 
 TEST_CASE("racks: merges remap the module ids inside cable ends") {
@@ -313,9 +307,8 @@ TEST_CASE("rack model: numeric CLAP cable targets round trip and preserve module
         auto parsed = CableEnd::parse(text);
         REQUIRE(parsed);
         CHECK(parsed->str() == text);
-        auto decoded = cableEndSchema().decode(json::Value(text));
-        REQUIRE(decoded);
-        CHECK(cableEndSchema().encode(*decoded).asString() == text);
+        auto decoded = requireValue(cableEndSchema().decode(json::Value(text)));
+        CHECK(cableEndSchema().encode(decoded).asString() == text);
     }
     for (const auto* text : {"mo_3.12", "fx_3.-1", "fx_3.+12", "fx_3.12gain", "fx_3.0x12", "fx_3."})
         CHECK_FALSE(CableEnd::parse(text));
@@ -338,21 +331,18 @@ TEST_CASE("MIDI sends: channel endpoints, Notes source off and old projects roun
     route.midi = MidiRouting{2, 5};
     const auto send = t.create(route);
     t.modify<RackModule>(p.notes, [](auto& m) { m.sourceOff = true; });
-    auto s = t.commit();
-    REQUIRE(s);
-    const auto bytes = serializeProject(*s);
+    auto s = requireValue(t.commit());
+    const auto bytes = serializeProject(s);
     CHECK(bytes.find("supple.project/2.24") != std::string::npos);
-    auto reopened = parseProject(bytes);
-    REQUIRE(reopened);
-    CHECK(reopened->modules.find(p.notes)->sourceOff);
-    CHECK(reopened->routes.find(send)->midi->toChannel == 5);
-    CHECK(serializeProject(*reopened) == bytes);
+    auto reopened = requireValue(parseProject(bytes));
+    CHECK(reopened.modules.find(p.notes)->sourceOff);
+    CHECK(reopened.routes.find(send)->midi->toChannel == 5);
+    CHECK(serializeProject(reopened) == bytes);
     auto old = projectToJson(p.s);
     old["schema"] = "supple.project/2.9";
-    auto loaded = projectFromJson(old);
-    REQUIRE(loaded);
-    CHECK_FALSE(loaded->modules.find(p.notes)->sourceOff);
-    CHECK(serializeProject(*loaded) == serializeProject(p.s));
+    auto loaded = requireValue(projectFromJson(old));
+    CHECK_FALSE(loaded.modules.find(p.notes)->sourceOff);
+    CHECK(serializeProject(loaded) == serializeProject(p.s));
 }
 
 TEST_CASE("MIDI sends: a Note Out may play its own Notes source; older projects with one open") {
@@ -372,22 +362,19 @@ TEST_CASE("MIDI sends: a Note Out may play its own Notes source; older projects 
     back.to.track = p.channel;
     back.midi = MidiRouting{};
     t.create(back);
-    auto s = t.commit();
-    REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
-    auto old = projectToJson(*s);
+    auto s = requireValue(t.commit());
+    auto old = projectToJson(s);
     old["schema"] = "supple.project/2.9";
-    auto loaded = projectFromJson(old);
-    REQUIRE_MESSAGE(loaded, (loaded ? "" : loaded.error().toString()));
+    auto loaded = requireValue(projectFromJson(old));
     // Before 2.10 its Notes heard no sends into the channel: it still does not.
-    CHECK_FALSE(loaded->modules.find(p.notes)->sourceSends);
-    EditTxn heard(*loaded, 3);
+    CHECK_FALSE(loaded.modules.find(p.notes)->sourceSends);
+    EditTxn heard(loaded, 3);
     heard.modify<RackModule>(p.notes, [](auto& m) { m.sourceSends = true; });
-    auto same = heard.commit();
-    REQUIRE(same);
-    CHECK(serializeProject(*same) == serializeProject(*s));
+    auto same = requireValue(heard.commit());
+    CHECK(serializeProject(same) == serializeProject(s));
     // Another rack's Notes still hears it: two racks playing each other's
     // Notes source tracks feed back.
-    EditTxn cross(*s, 3);
+    EditTxn cross(s, 3);
     const Id rack = cross.create(Rack{p.other, "Echo"});
     RackModule notes;
     notes.rack = rack;
@@ -402,9 +389,8 @@ TEST_CASE("MIDI sends: a Note Out may play its own Notes source; older projects 
     back.from.module = echo;
     back.to.track = p.channel;
     cross.create(back);
-    const auto refused = cross.commit();
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "route.cycle");
+    const auto refused = requireError(cross.commit());
+    CHECK(refused.code == "route.cycle");
 }
 
 TEST_CASE("MIDI sends: older Notes keep not hearing sends into their source track") {
@@ -440,42 +426,36 @@ TEST_CASE("MIDI sends: older Notes keep not hearing sends into their source trac
     send.from.module = outC;  // into a channel nobody's Notes reads
     send.to.track = addChannel(t);
     t.create(send);
-    auto s = t.commit();
-    REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
+    auto s = requireValue(t.commit());
     // As a 2.9 writer saved it: no source_sends.
-    auto old = projectToJson(*s);
+    auto old = projectToJson(s);
     old["schema"] = "supple.project/2.9";
     for (auto& m : old["modules"].asObject()) m.value.asObject().erase("source_sends");
     std::vector<schema::Warning> warnings;
-    auto loaded = projectFromJson(old, &warnings);
-    REQUIRE_MESSAGE(loaded, (loaded ? "" : loaded.error().toString()));
-    CHECK_FALSE(loaded->modules.find(notesA)->sourceSends);
-    CHECK_FALSE(loaded->modules.find(notesB)->sourceSends);
-    CHECK(loaded->modules.find(notesC)->sourceSends);  // its channel receives no MIDI
+    auto loaded = requireValue(projectFromJson(old, &warnings));
+    CHECK_FALSE(loaded.modules.find(notesA)->sourceSends);
+    CHECK_FALSE(loaded.modules.find(notesB)->sourceSends);
+    CHECK(loaded.modules.find(notesC)->sourceSends);  // its channel receives no MIDI
     CHECK(warnings.empty());
     // Saved at 2.10 and reopened, unchanged.
-    const auto bytes = serializeProject(*loaded);
-    CHECK(bytes == serializeProject(*s));
+    const auto bytes = serializeProject(loaded);
+    CHECK(bytes == serializeProject(s));
     CHECK(bytes.find("\"source_sends\": false") != std::string::npos);
-    auto reopened = parseProject(bytes);
-    REQUIRE(reopened);
-    CHECK(serializeProject(*reopened) == bytes);
+    auto reopened = requireValue(parseProject(bytes));
+    CHECK(serializeProject(reopened) == bytes);
     // A 2.10 file means what it says: hearing the sends is the loop.
     old["schema"] = "supple.project/2.10";
-    auto current = projectFromJson(old);
-    REQUIRE_FALSE(current);
-    CHECK(current.error().code == "route.cycle");
-    EditTxn one(*reopened, 2);
+    auto current = requireError(projectFromJson(old));
+    CHECK(current.code == "route.cycle");
+    EditTxn one(reopened, 2);
     one.modify<RackModule>(notesA, [](auto& m) { m.sourceSends = true; });
-    auto half = one.commit();
-    REQUIRE(half);  // one direction is no loop
-    EditTxn both(*half, 3);
+    auto half = requireValue(one.commit());  // one direction is no loop
+    EditTxn both(half, 3);
     both.modify<RackModule>(notesB, [](auto& m) { m.sourceSends = true; });
-    const auto loop = both.commit();
-    REQUIRE_FALSE(loop);
-    CHECK(loop.error().code == "route.cycle");
+    const auto loop = requireError(both.commit());
+    CHECK(loop.code == "route.cycle");
     // Only a Notes module has the switch.
-    EditTxn wrong(*reopened, 2);
+    EditTxn wrong(reopened, 2);
     wrong.modify<RackModule>(outA, [](auto& m) { m.sourceSends = false; });
     CHECK_FALSE(wrong.commit());
 }
@@ -563,21 +543,19 @@ TEST_CASE(
                 const Id id = tx.create(fx);
                 tx.modify<Track>(p.channel, [&](auto& t) { t.chain.push_back(id); });
             }
-            auto base = tx.commit();
-            REQUIRE(base);
-            EditTxn invalid(*base, 3);
+            auto base = requireValue(tx.commit());
+            EditTxn invalid(base, 3);
             Route midi;
             midi.from.midiDevice = "Keyboard";
             midi.to.track = p.channel;
             midi.midi = MidiRouting{};
             const Id midiId = invalid.create(midi);
             invalid.modify<Track>(p.channel, [&](auto& t) { t.record.midiInput = midiId; });
-            auto refused = invalid.commit();
-            REQUIRE_FALSE(refused);
-            CHECK(refused.error().code == "model.invariant");
-            CHECK(refused.error().path == "/tracks/" + p.channel.str() + "/record/input");
-            CHECK_FALSE(refused.error().hint.empty());
-            auto doc = projectToJson(*base);
+            auto refused = requireError(invalid.commit());
+            CHECK(refused.code == "model.invariant");
+            CHECK(refused.path == "/tracks/" + p.channel.str() + "/record/input");
+            CHECK_FALSE(refused.hint.empty());
+            auto doc = projectToJson(base);
             doc["tracks"][p.channel.str()]["record"]["midi_input"] = midiId.str();
             doc["routes"][midiId.str()] = toJson(midi);
             doc["project"]["next_ids"]["sd"] = static_cast<std::int64_t>(midiId.n + 1);
@@ -592,13 +570,13 @@ TEST_CASE(
             Envelope env;
             env.target.object = dropped;
             env.target.param = "mute";
-            const Id envId{Kind::Envelope, base->next[Kind::Envelope]};
+            const Id envId{Kind::Envelope, base.next[Kind::Envelope]};
             doc["envelopes"][envId.str()] = toJson(env);
             doc["project"]["next_ids"]["en"] = static_cast<std::int64_t>(envId.n + 1);
             AutomationItem automation;
             automation.envelope = envId;
             automation.length = 1;
-            const Id autoId{Kind::AutoItem, base->next[Kind::AutoItem]};
+            const Id autoId{Kind::AutoItem, base.next[Kind::AutoItem]};
             doc["automation_items"][autoId.str()] = toJson(automation);
             doc["project"]["next_ids"]["ai"] = static_cast<std::int64_t>(autoId.n + 1);
             for (const char* version :
@@ -611,18 +589,17 @@ TEST_CASE(
                 else
                     doc["project"].asObject().erase("timecode");
                 std::vector<schema::Warning> warnings;
-                auto loaded = projectFromJson(doc, &warnings);
-                REQUIRE_MESSAGE(loaded, (loaded ? "" : loaded.error().toString()));
+                auto loaded = requireValue(projectFromJson(doc, &warnings));
                 if (timecode)
-                    CHECK(loaded->project->timecode ==
+                    CHECK(loaded.project->timecode ==
                           sync::TimecodeMapping{sync::FrameRate::Fps25, {1, 0, 0, 0}});
                 const bool keepMidi = !rackInput && mainChain;
-                const auto& record = loaded->tracks.find(p.channel)->record;
+                const auto& record = loaded.tracks.find(p.channel)->record;
                 CHECK(record.input == (keepMidi ? midiId : input));
                 CHECK(bool(record.midiInput) == keepMidi);
-                CHECK_FALSE(loaded->routes.contains(keepMidi ? input : midiId));
-                CHECK_FALSE(loaded->envelopes.contains(envId));
-                CHECK_FALSE(loaded->autoItems.contains(autoId));
+                CHECK_FALSE(loaded.routes.contains(keepMidi ? input : midiId));
+                CHECK_FALSE(loaded.envelopes.contains(envId));
+                CHECK_FALSE(loaded.autoItems.contains(autoId));
                 REQUIRE(warnings.size() == 1);
                 CHECK(warnings.front().code == "project.input_conflict");
                 CHECK(warnings.front().message.find("Voice") != std::string::npos);
@@ -632,12 +609,11 @@ TEST_CASE(
                 CHECK(warnings.front().message.find("another channel") != std::string::npos);
                 CHECK(warnings.front().message.find("Notes") != std::string::npos);
                 CHECK(warnings.front().message.find(p.channel.str()) != std::string::npos);
-                const auto bytes = serializeProject(*loaded);
+                const auto bytes = serializeProject(loaded);
                 warnings.clear();
-                auto again = parseProject(bytes, &warnings);
-                REQUIRE(again);
+                auto again = requireValue(parseProject(bytes, &warnings));
                 CHECK(warnings.empty());
-                CHECK(serializeProject(*again) == bytes);
+                CHECK(serializeProject(again) == bytes);
             }
         }
 }
@@ -653,24 +629,22 @@ TEST_CASE("track inputs: old files warn when multiple rack Outs are unrouted") {
             out.type = std::string(kOutModule);
             tx.create(out);
         }
-        auto base = tx.commit();
-        REQUIRE(base);
-        const auto input = *base->tracks.find(p.channel)->record.input;
-        auto midi = *base->routes.find(input);
+        auto base = requireValue(tx.commit());
+        const auto input = *base.tracks.find(p.channel)->record.input;
+        auto midi = *base.routes.find(input);
         midi.from = RouteEnd{};
         midi.from.midiDevice = "Keyboard";
         midi.midi = MidiRouting{};
-        auto doc = projectToJson(*base);
+        auto doc = projectToJson(base);
         doc["routes"][input.str()] = toJson(midi);
         for (const char* format : {"supple.project/2.7", "supple.project/2.8"}) {
             doc["schema"] = format;
             std::vector<schema::Warning> warnings;
-            auto loaded = projectFromJson(doc, &warnings);
-            REQUIRE_MESSAGE(loaded, (loaded ? "" : loaded.error().toString()));
-            CHECK(loaded->tracks.find(p.channel)->record.input == input);
-            REQUIRE(midiInputRoute(*loaded, p.channel));
-            CHECK(midiInputRoute(*loaded, p.channel)->from.midiDevice == "Keyboard");
-            CHECK(loaded->routes.size() == base->routes.size());
+            auto loaded = requireValue(projectFromJson(doc, &warnings));
+            CHECK(loaded.tracks.find(p.channel)->record.input == input);
+            REQUIRE(midiInputRoute(loaded, p.channel));
+            CHECK(midiInputRoute(loaded, p.channel)->from.midiDevice == "Keyboard");
+            CHECK(loaded.routes.size() == base.routes.size());
             REQUIRE(warnings.size() == 1);
             CHECK(warnings.front().code == "project.rack_input_unrepaired");
             CHECK(warnings.front().path == "/tracks/" + p.channel.str() + "/record");
@@ -678,12 +652,11 @@ TEST_CASE("track inputs: old files warn when multiple rack Outs are unrouted") {
             CHECK(warnings.front().message.find("Keyboard") != std::string::npos);
             CHECK(warnings.front().message.find("Choose") != std::string::npos);
             CHECK(warnings.front().message.find("Out") != std::string::npos);
-            const auto saved = serializeProject(*loaded);
+            const auto saved = serializeProject(loaded);
             warnings.clear();
-            auto reopened = parseProject(saved, &warnings);
-            REQUIRE(reopened);
+            auto reopened = requireValue(parseProject(saved, &warnings));
             CHECK(warnings.empty());
-            CHECK(serializeProject(*reopened) == saved);
+            CHECK(serializeProject(reopened) == saved);
         }
     }
 }

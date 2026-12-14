@@ -6,6 +6,7 @@
 // test_launch_capture_stretch.cpp). Its own ctest entry, split from test_clip_player_rate.cpp,
 // which ran past 600 s under ThreadSanitizer with them; the presses during a warm-up are in
 // test_clip_player_rate_presses.cpp.
+#include <supple/test/result.h>
 #include "clip_player_support.h"
 #include "engine_test_access.h"
 
@@ -62,15 +63,13 @@ TEST_CASE("launched audio under a pitch-keeping playrate plays as the offline re
             settings.endSeconds = 9.0;
             settings.projectDir = p.app->projectDir();
             settings.launches = replays.rendered.front().first;
-            auto kept = renderOffline(s, pool, settings);
-            REQUIRE(kept);
+            auto kept = requireValue(renderOffline(s, pool, settings));
             p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": false})");
-            auto tape = renderOffline(p.app->head(), pool, settings);
-            REQUIRE(tape);
+            auto tape = requireValue(renderOffline(p.app->head(), pool, settings));
             double differ = 0;
             for (std::size_t k = 130000; k < 250000; ++k)
-                differ = std::max(differ, std::fabs(double(kept->audio.channels[0][k]) -
-                                                    double(tape->audio.channels[0][k])));
+                differ = std::max(differ, std::fabs(double(kept.audio.channels[0][k]) -
+                                                    double(tape.audio.channels[0][k])));
             CHECK(differ > 1e-3);
         }
     }
@@ -261,10 +260,9 @@ TEST_CASE("under a pitch-keeping rate only an audio clip's launch waits for a wa
         engine.play();
         backend.run(20);
         engine.service();
-        auto at = engine.launch(std::span(&r, 1), model::LaunchQuantize::None);
-        REQUIRE_MESSAGE(at, (at ? std::string() : at.error().toString()));
+        auto at = requireValue(engine.launch(std::span(&r, 1), model::LaunchQuantize::None));
         engine.stop();
-        return at->stream;
+        return at.stream;
     };
     Engine::LaunchRequest stop = backTo("tr_2");
     stop.action = LaunchLogEntry::Action::Stop;
@@ -325,10 +323,9 @@ void playsAsReplayFrom(Project& p, double seek, const ChangeRun& run,
     settings.projectDir = p.app->projectDir();
     const auto render = [&](std::vector<LaunchLogEntry> launches) {
         settings.launches = std::move(launches);
-        auto r = renderOffline(p.app->head(), pool, settings);
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        REQUIRE(r->audio.channels[0].size() >= 180000);
-        return r->audio.channels[0];
+        auto r = requireValue(renderOffline(p.app->head(), pool, settings));
+        REQUIRE(r.audio.channels[0].size() >= 180000);
+        return r.audio.channels[0];
     };
     const auto [worst, first] = compare(run.heard, run.latency, render(log), 0, 180000);
     INFO("worst " << worst << " first at " << first);

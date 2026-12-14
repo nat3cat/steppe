@@ -3,6 +3,7 @@
 // MIDI learn (ADR-0027): reading controller messages, and plug-in parameters
 // moved by them through EngineApp::pollControl.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "../../../tests/file_platform.h"
 
 #include <cmath>
@@ -71,9 +72,7 @@ struct Rig {
         if (app) app->stopEngine();
     }
     json::Value call(std::string command, std::string_view args) {
-        auto r = bus->execute({std::move(command), j(args), kTest});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return *r;
+        return requireValue(bus->execute({std::move(command), j(args), kTest}));
     }
     void start() {
         backend = std::make_unique<DummyBackend>(DummyBackend::Options{
@@ -203,12 +202,11 @@ TEST_CASE("MIDI learn: fx.learn.set binds a parameter, saved with the project") 
         "fx.learn.set",
         R"({"fx":"fx_1","param":"latency","midi":{"kind":"cc","channel":1,"number":20},"mode":"toggle","when_selected":true})");
     // Unknown parameters and unbound removals say what to do instead.
-    auto bad = rig.bus->execute(
+    auto bad = requireError(rig.bus->execute(
         {"fx.learn.set", j(R"({"fx":"fx_1","param":"gian","midi":{"kind":"cc","channel":1}})"),
-         kTest});
-    REQUIRE_FALSE(bad);
-    CHECK(bad.error().code == "fx.param_unknown");
-    CHECK(bad.error().path == "/args/param");
+         kTest}));
+    CHECK(bad.code == "fx.param_unknown");
+    CHECK(bad.path == "/args/param");
     auto channel = rig.bus->execute(
         {"fx.learn.set", j(R"({"fx":"fx_1","param":"gain","midi":{"kind":"cc","channel":17}})"),
          kTest});
@@ -232,9 +230,9 @@ TEST_CASE("MIDI learn: fx.learn.set binds a parameter, saved with the project") 
     auto listed = rig.call("fx.learn.list", "{}");
     CHECK(listed["learn"].size() == 2);
     rig.call("fx.learn.remove", R"({"fx":"fx_1","param":"gain"})");
-    auto again = rig.bus->execute({"fx.learn.remove", j(R"({"fx":"fx_1","param":"gain"})"), kTest});
-    REQUIRE_FALSE(again);
-    CHECK(again.error().code == "fx.learn_unknown");
+    auto again = requireError(
+        rig.bus->execute({"fx.learn.remove", j(R"({"fx":"fx_1","param":"gain"})"), kTest}));
+    CHECK(again.code == "fx.learn_unknown");
     CHECK(rig.call("fx.learn.list", R"({"fx":"fx_1"})")["learn"].size() == 1);
 }
 
@@ -327,10 +325,9 @@ TEST_CASE("MIDI learn: a plain parameter moves the running plug-in, then the pro
     CHECK(rig.app->versions().history(1000).size() == before);
     rig.app->setFixedClock(1'000'299);
     CHECK(rig.app->nextServiceDelayMs() == 1);
-    auto transaction = rig.app->beginTransaction({}, "Defer learned value");
-    REQUIRE(transaction);
+    auto transaction = requireValue(rig.app->beginTransaction({}, "Defer learned value"));
     CHECK_FALSE(rig.app->nextServiceDelayMs());
-    REQUIRE(rig.app->rollbackTransaction(*transaction));
+    REQUIRE(rig.app->rollbackTransaction(transaction));
     rig.app->setFixedClock(1'000'500);
     CHECK(rig.app->nextServiceDelayMs() == 0);
     rig.app->pollControl();
@@ -340,12 +337,10 @@ TEST_CASE("MIDI learn: a plain parameter moves the running plug-in, then the pro
     CHECK(rig.app->versions().history(1000).size() == before + 1);
     // The saved state holds it too.
     REQUIRE(after.state);
-    auto info = rig.app->findPlugin(after.plugin.id);
-    REQUIRE(info);
-    auto probe = host::Instance::create(*info, {});
-    REQUIRE(probe);
-    REQUIRE((*probe)->loadState(rig.app->head().blobs.at(*after.state)->data));
-    CHECK((*probe)->paramValue(1).value() == doctest::Approx(32.0 / 127).epsilon(0.001));
+    auto info = requireValue(rig.app->findPlugin(after.plugin.id));
+    auto probe = requireValue(host::Instance::create(info, {}));
+    REQUIRE(probe->loadState(rig.app->head().blobs.at(*after.state)->data));
+    CHECK(probe->paramValue(1).value() == doctest::Approx(32.0 / 127).epsilon(0.001));
 }
 
 TEST_CASE("MIDI learn: the last touched parameter is the window's last edit") {
@@ -460,9 +455,7 @@ TEST_CASE("MIDI learn: track.learn and route.learn bind a strip's and a send's c
         R"({"route":"sd_1","param":"tap:pre_fx","midi":{"kind":"cc","channel":1,"number":40},"mode":"toggle"})");
     // What a strip lacks, a misspelt control and a toggled knob say what to do.
     const auto fails = [&](std::string command, std::string_view args) {
-        auto r = rig.bus->execute({std::move(command), j(args), kTest});
-        REQUIRE_FALSE(r);
-        return r.error();
+        return requireError(rig.bus->execute({std::move(command), j(args), kTest}));
     };
     CHECK(fails("track.learn.set",
                 R"({"track":"tr_2","param":"monitor","midi":{"kind":"cc","channel":1}})")
@@ -589,9 +582,8 @@ TEST_CASE("MIDI learn: a VCA's fader, mute and solo follow their own controllers
     rig.call("track.add", R"({"name":"Kick"})");
     rig.call("group.add", R"({"name":"Drums","members":["tr_1"]})");
     const auto fails = [&](std::string_view args) {
-        auto r = rig.bus->execute({"vca.learn.set", j(args), kTest});
-        REQUIRE_FALSE(r);
-        return r.error().code;
+        auto r = requireError(rig.bus->execute({"vca.learn.set", j(args), kTest}));
+        return r.code;
     };
     CHECK(fails(R"({"group":"gr_1","param":"volume","midi":{"kind":"cc","channel":1}})") ==
           "vca.missing");
@@ -638,11 +630,11 @@ TEST_CASE("MIDI learn: a controller turns a rack module's knob along its travel"
         "module.learn.set",
         R"({"module": "mo_2", "param": "cutoff", "midi": {"kind": "cc", "channel": 1, "number": 21}})");
     CHECK(rig.app->hasLearn());
-    auto refused = rig.bus->execute({"module.learn.set", j(R"({"module": "mo_3", "param": "gain",
+    auto refused =
+        requireError(rig.bus->execute({"module.learn.set", j(R"({"module": "mo_3", "param": "gain",
         "midi": {"kind": "cc", "channel": 1, "number": 22}})"),
-                                     kTest});
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().hint.find("fx.learn.set") != std::string::npos);
+                                       kTest}));
+    CHECK(refused.hint.find("fx.learn.set") != std::string::npos);
     auto cutoff = [&] {
         const model::RackModule* m = rig.app->head().modules.find({model::Kind::Module, 2});
         REQUIRE(m);
@@ -724,25 +716,22 @@ TEST_CASE("MIDI learn: a parameter is named as envelopes and routes name it") {
         CAPTURE(spelling);
         json::Value args = j(R"({"fx":"fx_1","midi":{"kind":"cc","channel":1,"number":7}})");
         args["param"] = spelling;
-        auto set = rig.bus->execute({"fx.learn.set", args, kTest});
-        REQUIRE_MESSAGE(set, (set ? "" : set.error().toString()));
-        CHECK((*set)["param"].asString() == "gain");
+        auto set = requireValue(rig.bus->execute({"fx.learn.set", args, kTest}));
+        CHECK(set["param"].asString() == "gain");
     }
     CHECK(rig.app->head().fx.find(*model::Id::parse("fx_1"))->learn.size() == 1);
     rig.call("fx.learn.remove", R"({"fx":"fx_1","param":"0"})");  // removed by id too
     CHECK(rig.app->head().fx.find(*model::Id::parse("fx_1"))->learn.empty());
-    auto zeros = rig.bus->execute(
+    auto zeros = requireError(rig.bus->execute(
         {"fx.learn.set", j(R"({"fx":"fx_1","param":"00","midi":{"kind":"cc","channel":1}})"),
-         kTest});
-    REQUIRE_FALSE(zeros);
-    CHECK(zeros.error().code == "fx.param_id");
-    CHECK(zeros.error().hint == "use the canonical parameter id 0");
+         kTest}));
+    CHECK(zeros.code == "fx.param_id");
+    CHECK(zeros.hint == "use the canonical parameter id 0");
     rig.call("track.add", "{}");
     rig.call("fx.add", R"({"track":"tr_2","plugin":"com.suppleaudio.test.twin-gain"})");
-    auto twin = rig.bus->execute(
+    auto twin = requireError(rig.bus->execute(
         {"fx.learn.set", j(R"({"fx":"fx_2","param":"Gain","midi":{"kind":"cc","channel":1}})"),
-         kTest});
-    REQUIRE_FALSE(twin);
-    CHECK(twin.error().code == "fx.param_ambiguous");
-    CHECK(twin.error().hint.find("0 (Gain)") != std::string::npos);
+         kTest}));
+    CHECK(twin.code == "fx.param_ambiguous");
+    CHECK(twin.hint.find("0 (Gain)") != std::string::npos);
 }

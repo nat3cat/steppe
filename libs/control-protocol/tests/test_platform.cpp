@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/base/waitable.h>
 #include <supple/rpc/model_loop.h>
+#include <supple/test/result.h>
 #include <array>
 #include <atomic>
 #include <cstring>
@@ -280,21 +281,18 @@ TEST_CASE("portable AF_UNIX transport dispatches and protects a live endpoint") 
     REQUIRE_FALSE(remoteError.result);
     CHECK(remoteError.delivery == rpc::Delivery::Sent);
     CHECK(remoteError.result.error().code == "test.located");
-    auto result = client.call("counter.add", parse(R"({"value":7})"));
-    REQUIRE(result);
-    CHECK((*result)["count"].asInt() == 7);
-    auto warned = client.call("counter.warn", parse(R"({"value":9})"));
-    REQUIRE(warned);
-    CHECK((*warned)["count"] == 9);
-    REQUIRE((*warned)["warnings"].size() == 1);
-    CHECK((*warned)["warnings"].at(0).find("code")->asString() == "counter.warning");
-    CHECK((*warned)["warnings"].at(0).find("path")->asString() == "/value");
-    auto failure = client.call("counter.fail", parse(R"({"value":0})"));
-    REQUIRE_FALSE(failure);
-    CHECK(failure.error().code == "test.located");
-    REQUIRE(failure.error().loc);
-    CHECK(failure.error().loc->line == 3);
-    CHECK(failure.error().loc->column == 14);
+    auto result = requireValue(client.call("counter.add", parse(R"({"value":7})")));
+    CHECK(result["count"].asInt() == 7);
+    auto warned = requireValue(client.call("counter.warn", parse(R"({"value":9})")));
+    CHECK(warned["count"] == 9);
+    REQUIRE(warned["warnings"].size() == 1);
+    CHECK(warned["warnings"].at(0).find("code")->asString() == "counter.warning");
+    CHECK(warned["warnings"].at(0).find("path")->asString() == "/value");
+    auto failure = requireError(client.call("counter.fail", parse(R"({"value":0})")));
+    CHECK(failure.code == "test.located");
+    REQUIRE(failure.loc);
+    CHECK(failure.loc->line == 3);
+    CHECK(failure.loc->column == 14);
     client.close();
     server.stop();
     CHECK_FALSE(std::filesystem::exists(path));

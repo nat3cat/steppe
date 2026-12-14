@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <atomic>
 #include <chrono>
@@ -92,10 +93,9 @@ TEST_CASE("pick chooses the coarsest level with at least one bucket per column")
 TEST_CASE("pyramids serialize exactly and reject foreign or truncated files") {
     const auto p = peaks::Pyramid::build(tone(30000));
     const auto bytes = p.serialize();
-    auto back = peaks::Pyramid::deserialize(bytes);
-    REQUIRE(back);
-    CHECK(back->frames() == p.frames());
-    CHECK(back->serialize() == bytes);
+    auto back = requireValue(peaks::Pyramid::deserialize(bytes));
+    CHECK(back.frames() == p.frames());
+    CHECK(back.serialize() == bytes);
     auto old = bytes;
     old[4] = 1;
     old[5] = old[6] = old[7] = 0;
@@ -332,10 +332,9 @@ TEST_CASE("peak cache rejects inconsistent metadata") {
     empty.sampleRate = 48000;
     empty.channels.resize(1);
     const auto serialized = peaks::Pyramid::build(empty).serialize();
-    auto back = peaks::Pyramid::deserialize(serialized);
-    REQUIRE(back);
-    CHECK(back->frames() == 0);
-    CHECK(back->serialize() == serialized);
+    auto back = requireValue(peaks::Pyramid::deserialize(serialized));
+    CHECK(back.frames() == 0);
+    CHECK(back.serialize() == serialized);
 }
 
 TEST_CASE("unhashed peaks rebuild replaced files and retry after a missing file appears") {

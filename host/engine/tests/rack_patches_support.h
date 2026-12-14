@@ -50,7 +50,7 @@ struct Fixture {
         auto parsed = json::parse(args);
         REQUIRE_MESSAGE(parsed, args);
         auto result = bus->execute({std::move(name), *parsed, origin});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
+        REQUIRE(result);
         return *result;
     }
 };
@@ -83,7 +83,7 @@ inline void playsUnderFullScale(const rack::FactoryPatch& p) {
     args["rack"] = "rk_1";
     args["name"] = name;
     auto loaded = f.bus->execute({"rack.preset.load", args, origin});
-    REQUIRE_MESSAGE(loaded, (loaded ? "" : loaded.error().toString()));
+    REQUIRE(loaded);
     CHECK(loaded->find("warnings") == nullptr);
     CHECK(loaded->find("installed") == nullptr);
     for (const auto& id : (*loaded)["modules"].asArray()) {

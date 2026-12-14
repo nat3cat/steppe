@@ -54,7 +54,7 @@ FadesCommitted fadesCommitted(Project& p, const EngineOptions& options, std::uin
     auto committed = p.bus->execute({"launch.commit", j("{}"), kOrigin});
     live.until(heardTo);
     const std::vector<float> heard = live.stop();
-    REQUIRE_MESSAGE(committed, (committed ? std::string() : committed.error().toString()));
+    REQUIRE(committed);
     json::Value& done = *committed;
     const std::int64_t played = live.cycles * block - std::int64_t(live.latency) - block;
     CHECK(compare(heard, live.latency, replayed, 0, played).first == 0.0);

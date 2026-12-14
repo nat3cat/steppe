@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <array>
 #include <barrier>
 #include <chrono>
@@ -48,8 +49,7 @@ std::vector<fs::path> jsonFiles(const fs::path& root) {
 }  // namespace
 TEST_CASE("diagnostic retention removes oldest reports but never markers or unrelated files") {
     Root root;
-    auto marker = createMarker(root.path, boot(200));
-    REQUIRE(marker);
+    auto marker = requireValue(createMarker(root.path, boot(200)));
     REQUIRE(writeFileAtomic(root.path / "unrelated.json", "{}"));
     const auto oldest = fs::file_time_type::clock::now() - 24h;
     for (unsigned i = 0; i < 25; ++i) {
@@ -61,7 +61,7 @@ TEST_CASE("diagnostic retention removes oldest reports but never markers or unre
     CHECK_FALSE(fs::exists(file(root, 0)));
     CHECK(fs::exists(file(root, 24)));
     CHECK(fs::exists(file(root, 200, ".run")));
-    releaseMarker(*marker);
+    releaseMarker(marker);
     CHECK(fs::exists(root.path / "unrelated.json"));
 }
 TEST_CASE("diagnostics rejects malformed bootstrap and never serializes raw context") {
@@ -81,15 +81,13 @@ TEST_CASE("diagnostics rejects malformed bootstrap and never serializes raw cont
     p.pc = 0xfeedface;
     p.frame = 0xabcdef;
     REQUIRE(publishReport(root.path, boot(0), &p, 139, true));
-    auto text = readTextFile(file(root, 0));
-    REQUIRE(text);
-    CHECK(text->find("feedface") == std::string::npos);
-    CHECK(text->find("4277009102") == std::string::npos);
-    CHECK(text->find("abcdef") == std::string::npos);
-    auto value = json::parse(*text);
-    REQUIRE(value);
-    CHECK(value->find("terminal_context")->asBool());
-    CHECK(value->find("threads")->size() == 0);
+    auto text = requireValue(readTextFile(file(root, 0)));
+    CHECK(text.find("feedface") == std::string::npos);
+    CHECK(text.find("4277009102") == std::string::npos);
+    CHECK(text.find("abcdef") == std::string::npos);
+    auto value = requireValue(json::parse(text));
+    CHECK(value.find("terminal_context")->asBool());
+    CHECK(value.find("threads")->size() == 0);
 }
 TEST_CASE(
     "a report of an earlier build, with a plain dropped count and no attribution, is still owned") {
@@ -188,10 +186,9 @@ TEST_CASE("a bridge report is prepared in memory under the worker's id, then wri
     const auto prepared = prepareBridgeReport(boot(0), inventory, 1);
     REQUIRE(prepared);
     CHECK(prepared->id == id);
-    const auto parsed = json::parse(prepared->text);
-    REQUIRE(parsed);
-    CHECK(parsed->find("incident")->asString() == id);
-    CHECK(reportShape(*parsed));
+    const auto parsed = requireValue(json::parse(prepared->text));
+    CHECK(parsed.find("incident")->asString() == id);
+    CHECK(reportShape(parsed));
     CHECK(jsonFiles(root.path).empty());  // nothing on disk yet: preparing only formats
     REQUIRE(writeBridgeReport(root.path, *prepared));
     const auto files = jsonFiles(root.path);
@@ -260,9 +257,7 @@ struct CapsuleWorld {
     json::Value report(const TraceSnapshot* capsule) const {
         const auto prepared = prepareBridgeReport(boot(0), inventory, 2, capsule);
         REQUIRE(prepared);
-        auto parsed = json::parse(prepared->text);
-        REQUIRE(parsed);
-        return std::move(*parsed);
+        return requireValue(json::parse(prepared->text));
     }
 };
 const json::Value* pluginNamed(const json::Value& report, std::string_view name) {

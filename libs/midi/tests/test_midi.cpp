@@ -3,6 +3,7 @@
 #include <supple/midi/midi.h>
 
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <limits>
 
 using namespace supple::midi;
@@ -26,13 +27,11 @@ TEST_CASE("SMF format zero round trip") {
                   {900, ControlKind::PitchBend, 0, 0, -300},
                   {1000, ControlKind::ProgramChange, 0, 0, 5}};
     s.sysex = {{1200, {0xf0, 0x7e, 0x7f, 0xf7}}};
-    auto encoded = writeSmf(s, {{0, Meter{4, 4}}}, {{0, 120.0}});
-    REQUIRE(encoded);
+    auto encoded = requireValue(writeSmf(s, {{0, Meter{4, 4}}}, {{0, 120.0}}));
     SmfInfo info;
-    auto decoded = readSmf(*encoded, &info);
-    REQUIRE(decoded);
+    auto decoded = requireValue(readSmf(encoded, &info));
     s.canonicalize();
-    CHECK(decoded.value() == s);
+    CHECK(decoded == s);
     CHECK(info.meters == std::vector<std::pair<std::int64_t, Meter>>{{0, Meter{4, 4}}});
     REQUIRE(info.tempos.size() == 1);
     CHECK(info.tempos[0].second == doctest::Approx(120.0));
@@ -42,11 +41,10 @@ TEST_CASE("running status, zero-velocity off, and unterminated note") {
     const std::vector<std::uint8_t> smf{
         'M', 'T', 'h', 'd', 0, 0,    0,  6,   0,    0,  0,  1,    3,  0xc0, 'M',  'T',  'r',  'k',
         0,   0,   0,   14,  0, 0x90, 60, 100, 0x10, 62, 90, 0x10, 60, 0,    0x10, 0xff, 0x2f, 0};
-    auto result = readSmf(smf);
-    REQUIRE(result);
-    REQUIRE(result->notes.size() == 2);
-    CHECK(result->notes[0].length == 32);
-    CHECK(result->notes[1].length == 32);
+    auto result = requireValue(readSmf(smf));
+    REQUIRE(result.notes.size() == 2);
+    CHECK(result.notes[0].length == 32);
+    CHECK(result.notes[1].length == 32);
 }
 
 TEST_CASE("format one merges tracks before pairing notes") {
@@ -55,19 +53,17 @@ TEST_CASE("format one merges tracks before pairing notes") {
         'k', 0,   0,   0,   13,  0, 0x90, 60, 100, 20, 0xff, 0x03, 1,  'A',  0,    0xff, 0x2f,
         0,   'M', 'T', 'r', 'k', 0, 0,    0,  8,   10, 0x80, 60,   40, 0,    0xff, 0x2f, 0};
     SmfInfo info;
-    auto result = readSmf(smf, &info);
-    REQUIRE(result);
-    REQUIRE(result->notes.size() == 1);
-    CHECK(result->notes[0].length == 10);
-    CHECK(result->notes[0].offVelocity == 40);
-    CHECK(result->length == 20);
+    auto result = requireValue(readSmf(smf, &info));
+    REQUIRE(result.notes.size() == 1);
+    CHECK(result.notes[0].length == 10);
+    CHECK(result.notes[0].offVelocity == 40);
+    CHECK(result.length == 20);
     CHECK(info.trackNames == std::vector<std::string>{"A"});
     CHECK(info.format == 1);
     CHECK(info.trackCount == 2);
-    auto selected = readSmf(smf, nullptr, SmfReadOptions{0});
-    REQUIRE(selected);
-    REQUIRE(selected->notes.size() == 1);
-    CHECK(selected->notes[0].length == 20);
+    auto selected = requireValue(readSmf(smf, nullptr, SmfReadOptions{0}));
+    REQUIRE(selected.notes.size() == 1);
+    CHECK(selected.notes[0].length == 20);
     auto badTrack = readSmf(smf, nullptr, SmfReadOptions{2});
     REQUIRE_FALSE(badTrack.ok());
     CHECK(badTrack.error().code == "midi.track_range");
@@ -100,9 +96,8 @@ TEST_CASE("SMF writing rejects unbounded delta padding with a structured error")
     encoded = writeSmf(source, {}, {});
     REQUIRE(encoded);
     CHECK(encoded->size() <= kMaxSmfBytes);
-    const auto decoded = readSmf(*encoded);
-    REQUIRE(decoded);
-    CHECK(decoded->length == source.length);
+    const auto decoded = requireValue(readSmf(*encoded));
+    CHECK(decoded.length == source.length);
 }
 
 TEST_CASE("SMF writing enforces the encoded byte budget for payloads") {
@@ -110,9 +105,8 @@ TEST_CASE("SMF writing enforces the encoded byte budget for payloads") {
     source.sysex = {{0, std::vector<std::uint8_t>(kMaxSmfBytes, 0)}};
     source.sysex[0].bytes.front() = 0xf0;
     source.sysex[0].bytes.back() = 0xf7;
-    auto encoded = writeSmf(source, {}, {});
-    REQUIRE_FALSE(encoded);
-    CHECK(encoded.error().code == "midi.smf_too_large");
+    auto encoded = requireError(writeSmf(source, {}, {}));
+    CHECK(encoded.code == "midi.smf_too_large");
 }
 
 TEST_CASE("R14 malformed time signatures are skipped and valid meters remain exact") {
@@ -135,12 +129,11 @@ TEST_CASE("R14 malformed time signatures are skipped and valid meters remain exa
         smf.insert(smf.end(), {0, 0xff, 0x2f, 0});
         smf[21] = static_cast<std::uint8_t>(smf.size() - 22);
         SmfInfo info;
-        auto result = readSmf(smf, &info);
-        REQUIRE(result);
+        auto result = requireValue(readSmf(smf, &info));
         if (payload.size() >= 4 && payload[0] >= 1 && payload[0] <= 64 && payload[1] <= 6) {
             REQUIRE(info.meters.size() == 1);
             CHECK(info.meters[0].second == Meter{payload[0], 1 << payload[1]});
-            CHECK(writeSmf(*result, info.meters, info.tempos));
+            CHECK(writeSmf(result, info.meters, info.tempos));
         } else
             CHECK(info.meters.empty());
     }

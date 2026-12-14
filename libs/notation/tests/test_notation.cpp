@@ -5,6 +5,7 @@
 
 #include <doctest/doctest.h>
 #include <supple/base/environment.h>
+#include <supple/test/result.h>
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -51,10 +52,9 @@ TEST_CASE("notation rejects overflowing positions and invalid compile contexts")
 TEST_CASE("notation lane ramps near the tick limit reject without overflowing") {
     const auto pickup = std::to_string(std::numeric_limits<std::int64_t>::max() - 1000);
     for (const auto shape : {"lin", "slow", "fast"}) {
-        auto result =
-            compile("pickup " + pickup + "t; lane cc 1 ch 1; 1.1 0; 1.2+30t 127 " + shape);
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "notation.bad_duration");
+        auto result = requireError(
+            compile("pickup " + pickup + "t; lane cc 1 ch 1; 1.1 0; 1.2+30t 127 " + shape));
+        CHECK(result.code == "notation.bad_duration");
     }
 }
 
@@ -86,33 +86,28 @@ TEST_CASE("notation decompiler validates event ranges and every used meter") {
 
 TEST_CASE("notation duration sums require a term after every plus") {
     for (const auto duration : {"q+", "q+e+", "700t+"}) {
-        auto result = compile(std::string("voice a; 1: C4:") + duration + " r:*");
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "notation.bad_duration");
-        CHECK_FALSE(result.error().hint.empty());
+        auto result = requireError(compile(std::string("voice a; 1: C4:") + duration + " r:*"));
+        CHECK(result.code == "notation.bad_duration");
+        CHECK_FALSE(result.hint.empty());
     }
-    auto valid = compile("voice a; 1: C4:q+e r:*");
-    REQUIRE(valid);
-    REQUIRE(valid->sequence.notes.size() == 1);
-    CHECK(valid->sequence.notes.front().length == 1440);
+    auto valid = requireValue(compile("voice a; 1: C4:q+e r:*"));
+    REQUIRE(valid.sequence.notes.size() == 1);
+    CHECK(valid.sequence.notes.front().length == 1440);
 }
 
 TEST_CASE("notation round trips the final supported bar boundary") {
     supple::midi::Sequence sequence;
     sequence.length = 100000LL * 3840;
-    auto written = decompile(sequence);
-    REQUIRE(written);
-    auto compiled = compile(*written);
-    REQUIRE(compiled);
-    CHECK(compiled->sequence == sequence);
+    auto written = requireValue(decompile(sequence));
+    auto compiled = requireValue(compile(written));
+    CHECK(compiled.sequence == sequence);
 }
 
 TEST_CASE("notation inline bars respect the supported bar limit") {
     REQUIRE(compile("voice a; 99999: r:* | r:*"));
     for (const auto text : {"voice a; 100000: r:* | r:*", "voice a; 100000: r:* | 100001: r:*"}) {
-        auto result = compile(text);
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "notation.syntax");
+        auto result = requireError(compile(text));
+        CHECK(result.code == "notation.syntax");
     }
 }
 
@@ -174,19 +169,17 @@ TEST_CASE("invalid notation corpus has precise errors") {
 }
 
 TEST_CASE("compile a simple voice") {
-    auto result =
-        compile("notation 1\nppq 960\nmeter 4/4\nvoice bass ch 1\n1: C4:q D4:q E4:q F4:q\n");
-    REQUIRE(result);
-    CHECK(result->sequence.notes.size() == 4);
-    CHECK(result->sequence.length == 3840);
+    auto result = requireValue(
+        compile("notation 1\nppq 960\nmeter 4/4\nvoice bass ch 1\n1: C4:q D4:q E4:q F4:q\n"));
+    CHECK(result.sequence.notes.size() == 4);
+    CHECK(result.sequence.length == 3840);
 }
 
 TEST_CASE("thirty-second duration is distinct from exact tick suffix") {
-    auto result = compile("voice lead\n1: C4:t D4:120t r:*\n");
-    REQUIRE(result);
-    REQUIRE(result->sequence.notes.size() == 2);
-    CHECK(result->sequence.notes[0].length == 120);
-    CHECK(result->sequence.notes[1].length == 120);
+    auto result = requireValue(compile("voice lead\n1: C4:t D4:120t r:*\n"));
+    REQUIRE(result.sequence.notes.size() == 2);
+    CHECK(result.sequence.notes[0].length == 120);
+    CHECK(result.sequence.notes[1].length == 120);
 }
 
 TEST_CASE("implicit main voice matches an explicit declaration") {
@@ -195,9 +188,8 @@ TEST_CASE("implicit main voice matches an explicit declaration") {
     REQUIRE(implicit);
     REQUIRE(explicitVoice);
     CHECK(implicit->sequence == explicitVoice->sequence);
-    auto written = decompile(implicit->sequence);
-    REQUIRE(written);
-    CHECK(written->find("voice ") != std::string::npos);
+    auto written = requireValue(decompile(implicit->sequence));
+    CHECK(written.find("voice ") != std::string::npos);
 }
 
 TEST_CASE("numbered bar outside a voice suggests a voice declaration") {
@@ -213,11 +205,9 @@ TEST_CASE("a bar number after a pipe is accepted when it is the next bar") {
     const std::string byLine =
         "notation 1\nmeter 3/4\n"
         "1: C4:q E4:q G4:q\n2: A4:q G4:q E4:q\n3: F4:q A4:q C5:q\n4: G4:q E4:q C4:q\n";
-    auto withNumbers = compile(numbered);
-    REQUIRE(withNumbers);
-    auto withNewlines = compile(byLine);
-    REQUIRE(withNewlines);
-    CHECK(withNumbers->sequence == withNewlines->sequence);
+    auto withNumbers = requireValue(compile(numbered));
+    auto withNewlines = requireValue(compile(byLine));
+    CHECK(withNumbers.sequence == withNewlines.sequence);
 }
 
 TEST_CASE("a pipe number that is not the next bar is an error") {
@@ -233,57 +223,49 @@ TEST_CASE("a pipe number that is not the next bar is an error") {
 }
 
 TEST_CASE("a pipe without a number still continues the next bar") {
-    auto result = compile("voice lead\n1: C4:w | D4:w\n");
-    REQUIRE(result);
-    REQUIRE(result->sequence.notes.size() == 2);
-    CHECK(result->sequence.length == 7680);
-    auto numbered = compile("voice lead\n1: C4:w | 2: D4:w\n");
-    REQUIRE(numbered);
-    CHECK(numbered->sequence == result->sequence);
+    auto result = requireValue(compile("voice lead\n1: C4:w | D4:w\n"));
+    REQUIRE(result.sequence.notes.size() == 2);
+    CHECK(result.sequence.length == 7680);
+    auto numbered = requireValue(compile("voice lead\n1: C4:w | 2: D4:w\n"));
+    CHECK(numbered.sequence == result.sequence);
 }
 
 TEST_CASE("exact item length and repeated lane point") {
-    auto result = compile("notation 1\nppq 960\nlength 0+1t\nlane cc 1\n1.1 10\n1.1 20\n");
-    REQUIRE(result);
-    CHECK(result->sequence.length == 1);
-    CHECK(result->sequence.controls.size() == 2);
+    auto result =
+        requireValue(compile("notation 1\nppq 960\nlength 0+1t\nlane cc 1\n1.1 10\n1.1 20\n"));
+    CHECK(result.sequence.length == 1);
+    CHECK(result.sequence.controls.size() == 2);
 }
 
 TEST_CASE("note round trip") {
     supple::midi::Sequence s;
     s.length = 900;
     s.notes = {{50, 800, 0, 60, 100, 20}, {100, 200, 0, 64, 70, 0}};
-    auto written = decompile(s);
-    REQUIRE(written);
-    auto compiled = compile(*written);
-    REQUIRE(compiled);
+    auto written = requireValue(decompile(s));
+    auto compiled = requireValue(compile(written));
     s.canonicalize();
-    CHECK(compiled->sequence == s);
+    CHECK(compiled.sequence == s);
 }
 
 TEST_CASE("decompiler emits grid and copy lines when exact") {
     supple::midi::Sequence drums;
     drums.length = 3840;
     drums.notes = {{0, 240, 9, 36, 100, 0}, {960, 240, 9, 36, 100, 0}};
-    auto grid = decompile(drums);
-    REQUIRE(grid);
-    CHECK(grid->find("voice drums ch 10 grid s") != std::string::npos);
-    auto compiledGrid = compile(*grid);
-    REQUIRE(compiledGrid);
+    auto grid = requireValue(decompile(drums));
+    CHECK(grid.find("voice drums ch 10 grid s") != std::string::npos);
+    auto compiledGrid = requireValue(compile(grid));
     drums.canonicalize();
-    CHECK(compiledGrid->sequence == drums);
+    CHECK(compiledGrid.sequence == drums);
 
     supple::midi::Sequence repeated;
     repeated.length = 11520;
     repeated.notes = {
         {0, 3840, 0, 60, 96, 0}, {3840, 3840, 0, 60, 96, 0}, {7680, 3840, 0, 60, 96, 0}};
-    auto copied = decompile(repeated);
-    REQUIRE(copied);
-    CHECK(copied->find("2-3 = 1") != std::string::npos);
-    auto compiledCopy = compile(*copied);
-    REQUIRE(compiledCopy);
+    auto copied = requireValue(decompile(repeated));
+    CHECK(copied.find("2-3 = 1") != std::string::npos);
+    auto compiledCopy = requireValue(compile(copied));
     repeated.canonicalize();
-    CHECK(compiledCopy->sequence == repeated);
+    CHECK(compiledCopy.sequence == repeated);
 }
 
 TEST_CASE("same-tick lane writes retain order through decompile") {
@@ -291,12 +273,10 @@ TEST_CASE("same-tick lane writes retain order through decompile") {
     s.length = 1;
     s.controls = {{0, supple::midi::ControlKind::CC, 0, 74, 20},
                   {0, supple::midi::ControlKind::CC, 0, 74, 90}};
-    auto written = decompile(s);
-    REQUIRE(written);
-    CHECK(written->find("1.1 20\n1.1 90") != std::string::npos);
-    auto compiled = compile(*written);
-    REQUIRE(compiled);
-    CHECK(compiled->sequence == s);
+    auto written = requireValue(decompile(s));
+    CHECK(written.find("1.1 20\n1.1 90") != std::string::npos);
+    auto compiled = requireValue(compile(written));
+    CHECK(compiled.sequence == s);
 }
 
 TEST_CASE("fractional denominator beats retain integer tick controls") {
@@ -309,12 +289,10 @@ TEST_CASE("fractional denominator beats retain integer tick controls") {
         options.meterAt = [](int) { return supple::midi::Meter{6, 8}; };
         CompileContext context;
         context.meterAt = options.meterAt;
-        auto written = decompile(s, options);
-        REQUIRE(written);
-        CHECK(written->find("1.1+2t 80") != std::string::npos);
-        auto compiled = compile(*written, context);
-        REQUIRE(compiled);
-        CHECK(compiled->sequence == s);
+        auto written = requireValue(decompile(s, options));
+        CHECK(written.find("1.1+2t 80") != std::string::npos);
+        auto compiled = requireValue(compile(written, context));
+        CHECK(compiled.sequence == s);
     }
 }
 
@@ -390,14 +368,12 @@ TEST_CASE("notation indexes long bar timelines without repeated meter walks") {
         ++calls;
         return supple::midi::Meter{4, 4};
     };
-    auto written = decompile(sequence, options);
-    REQUIRE(written);
+    auto written = requireValue(decompile(sequence, options));
     CHECK(calls <= 2002);
     CompileContext context;
     context.meterAt = [](int) { return supple::midi::Meter{4, 4}; };
-    auto roundtrip = compile(*written, context);
-    REQUIRE(roundtrip);
-    CHECK(roundtrip->sequence == sequence);
+    auto roundtrip = requireValue(compile(written, context));
+    CHECK(roundtrip.sequence == sequence);
 }
 
 TEST_CASE("chord symbols compile to the pitches harmony voices") {
@@ -409,12 +385,10 @@ TEST_CASE("chord symbols compile to the pitches harmony voices") {
             std::vector<int> got;
             for (const auto& n : compiled->sequence.notes) got.push_back(n.pitch);
             std::sort(got.begin(), got.end());
-            const auto chord = supple::harmony::parseChord(symbol);
-            REQUIRE(chord);
-            auto want = supple::harmony::chordPitches(*chord, 3);
-            REQUIRE(want);
-            std::sort(want->begin(), want->end());
-            CHECK_MESSAGE(got == *want, symbol);
+            const auto chord = requireValue(supple::harmony::parseChord(symbol));
+            auto want = requireValue(supple::harmony::chordPitches(chord, 3));
+            std::sort(want.begin(), want.end());
+            CHECK_MESSAGE(got == want, symbol);
         }
 }
 
@@ -439,28 +413,24 @@ TEST_CASE("decompile spells pitches by the key it is given") {
     sequence.ppq = 960;
     sequence.length = 3840;
     sequence.notes = {{0, 960, 0, 70, 100, 0}, {960, 960, 0, 61, 100, 0}};  // A#4/Bb4, C#4
-    const auto plain = decompile(sequence);
-    REQUIRE(plain);
-    CHECK(plain->find("Bb4") != std::string::npos);  // no key: the default table, as always
-    CHECK(plain->find("C#4") != std::string::npos);
+    const auto plain = requireValue(decompile(sequence));
+    CHECK(plain.find("Bb4") != std::string::npos);  // no key: the default table, as always
+    CHECK(plain.find("C#4") != std::string::npos);
     supple::notation::DecompileOptions options;
     options.key =
         supple::harmony::Key{*supple::harmony::parsePitchClass("F"), supple::harmony::Scale::Major};
-    const auto inF = decompile(sequence, options);
-    REQUIRE(inF);
-    CHECK(inF->find("Bb4") != std::string::npos);
-    CHECK(inF->find("Db4") != std::string::npos);  // one flat: out-of-scale notes take flats
+    const auto inF = requireValue(decompile(sequence, options));
+    CHECK(inF.find("Bb4") != std::string::npos);
+    CHECK(inF.find("Db4") != std::string::npos);  // one flat: out-of-scale notes take flats
     options.key =
         supple::harmony::Key{*supple::harmony::parsePitchClass("A"), supple::harmony::Scale::Major};
-    const auto inA = decompile(sequence, options);
-    REQUIRE(inA);
-    CHECK(inA->find("A#4") != std::string::npos);
-    CHECK(inA->find("C#4") != std::string::npos);
+    const auto inA = requireValue(decompile(sequence, options));
+    CHECK(inA.find("A#4") != std::string::npos);
+    CHECK(inA.find("C#4") != std::string::npos);
     // What it prints compiles back to the same notes in every spelling.
-    const auto back = compile(*inF);
-    REQUIRE(back);
-    CHECK(back->sequence.notes.size() == 2);
-    CHECK(back->sequence.notes[0].pitch == 70);
+    const auto back = requireValue(compile(inF));
+    CHECK(back.sequence.notes.size() == 2);
+    CHECK(back.sequence.notes[0].pitch == 70);
 }
 
 namespace {
@@ -475,34 +445,31 @@ std::string chordsOf(const Compiled& c) {
 
 TEST_CASE("notation hands over the chord symbols as compiled (ADR-0098)") {
     SUBCASE("two voices, a tie, a slash chord") {
-        const auto c = compile(
-            "voice bass\n1: {Cm7}:h~ {Cm7}:h\n2: {F/A}:w\nvoice lead\n1: {Cm7}:w\n2: C4:w\n");
-        REQUIRE(c);
+        const auto c = requireValue(compile(
+            "voice bass\n1: {Cm7}:h~ {Cm7}:h\n2: {F/A}:w\nvoice lead\n1: {Cm7}:w\n2: C4:w\n"));
         // The tied continuation adds none; at tick 0 the earlier-declared voice is first.
-        CHECK(chordsOf(*c) == "0 bass Cm7\n0 lead Cm7\n3840 bass F/A\n");
+        CHECK(chordsOf(c) == "0 bass Cm7\n0 lead Cm7\n3840 bass F/A\n");
     }
     SUBCASE("a text with no voice line has one implicit voice") {
-        const auto c = compile("1: {C}:h {G7}:h\n");
-        REQUIRE(c);
-        CHECK(chordsOf(*c) == "0 main C\n1920 main G7\n");
+        const auto c = requireValue(compile("1: {C}:h {G7}:h\n"));
+        CHECK(chordsOf(c) == "0 main C\n1920 main G7\n");
     }
     SUBCASE("a bad quality fails the compile, so no entries are handed over") {
-        const auto c = compile("voice bass\n1: {Czz}:w\n");
-        REQUIRE_FALSE(c);
-        CHECK(c.error().code == "notation.unknown_chord");
+        const auto c = requireError(compile("voice bass\n1: {Czz}:w\n"));
+        CHECK(c.code == "notation.unknown_chord");
     }
     SUBCASE("a copy line gives entries for the bars it repeats") {
         // A bar range (2-4: ...) is for grid voices only, which hold no chord symbols.
-        const auto c = compile("voice a\n1: {C}:w\n2: {G}:w\n3-4 = 1-2\n5: {F}:w\n6-7 = 5\n");
-        REQUIRE(c);
-        CHECK(chordsOf(*c) ==
+        const auto c =
+            requireValue(compile("voice a\n1: {C}:w\n2: {G}:w\n3-4 = 1-2\n5: {F}:w\n6-7 = 5\n"));
+        CHECK(chordsOf(c) ==
               "0 a C\n3840 a G\n7680 a C\n11520 a G\n15360 a F\n19200 a F\n"
               "23040 a F\n");
     }
     SUBCASE("declaration order decides a tie, whatever order the events were written in") {
-        const auto c = compile("voice first\n2: {Am}:w\nvoice second\n1: {C}:w\n2: {Dm}:w\n");
-        REQUIRE(c);
-        CHECK(chordsOf(*c) == "0 second C\n3840 first Am\n3840 second Dm\n");
+        const auto c =
+            requireValue(compile("voice first\n2: {Am}:w\nvoice second\n1: {C}:w\n2: {Dm}:w\n"));
+        CHECK(chordsOf(c) == "0 second C\n3840 first Am\n3840 second Dm\n");
     }
     SUBCASE("notes, length and the other members are as before") {
         const auto withSymbol = compile("voice a\n1: {Cm7}:w\n");
@@ -536,10 +503,9 @@ TEST_CASE("every name harmony::spell produces for a chord place compiles back to
     CHECK(seen.size() > 128);
     for (const auto& [pitch, name] : seen) {
         CAPTURE(name);
-        const auto compiled = compile("voice a\n1: " + name + ":q r:*\n");
-        REQUIRE(compiled);
-        REQUIRE(compiled->sequence.notes.size() == 1);
-        CHECK(compiled->sequence.notes[0].pitch == pitch);
+        const auto compiled = requireValue(compile("voice a\n1: " + name + ":q r:*\n"));
+        REQUIRE(compiled.sequence.notes.size() == 1);
+        CHECK(compiled.sequence.notes[0].pitch == pitch);
     }
 }
 
@@ -567,47 +533,41 @@ TEST_CASE("decompile names each note by the place at its start") {
         return Place{cMajor, tick < 3840 ? chord("E") : chord("Ab")};
     };
     SUBCASE("a chord tone reads by its degree under each chord") {
-        const auto text = decompile(s, options);
-        REQUIRE(text);
-        CHECK(contains(*text, "G#4"));
-        CHECK(contains(*text, "Ab4"));
-        CHECK_FALSE(contains(*text, "A#"));
+        const auto text = requireValue(decompile(s, options));
+        CHECK(contains(text, "G#4"));
+        CHECK(contains(text, "Ab4"));
+        CHECK_FALSE(contains(text, "A#"));
         // Bar 1: E4 G#4 B4; bar 2: Ab4 C5 (C is Ab's third).
-        CHECK(contains(*text, "1: E4:q G#4:q B4:q"));
-        CHECK(contains(*text, "2: Ab4:q C5:q"));
-        const auto back = compile(*text);
-        REQUIRE(back);
+        CHECK(contains(text, "1: E4:q G#4:q B4:q"));
+        CHECK(contains(text, "2: Ab4:q C5:q"));
+        const auto back = requireValue(compile(text));
         s.canonicalize();
-        CHECK(back->sequence.notes == s.notes);
+        CHECK(back.sequence.notes == s.notes);
     }
     SUBCASE("with no place the key alone decides, as before") {
         DecompileOptions keyOnly;
         keyOnly.key = cMajor;
-        const auto text = decompile(s, keyOnly);
-        REQUIRE(text);
-        CHECK(contains(*text, "Ab4"));  // C major's direction table
-        CHECK_FALSE(contains(*text, "G#4"));
+        const auto text = requireValue(decompile(s, keyOnly));
+        CHECK(contains(text, "Ab4"));  // C major's direction table
+        CHECK_FALSE(contains(text, "G#4"));
         CHECK(*decompile(s) == *decompile(s, DecompileOptions{}));
     }
     SUBCASE("a tied continuation keeps its first piece's names") {
         supple::midi::Sequence tied;
         tied.length = 7680;
         tied.notes = {{2880, 2880, 0, 68, 90, 0}};  // starts in bar 1 under E, runs into bar 2
-        const auto text = decompile(tied, options);
-        REQUIRE(text);
-        CHECK(contains(*text, "G#4:"));
-        CHECK_FALSE(contains(*text, "Ab4"));
-        CHECK(contains(*text, "~"));
-        const auto back = compile(*text);
-        REQUIRE(back);
-        CHECK(back->sequence.notes == tied.notes);
+        const auto text = requireValue(decompile(tied, options));
+        CHECK(contains(text, "G#4:"));
+        CHECK_FALSE(contains(text, "Ab4"));
+        CHECK(contains(text, "~"));
+        const auto back = requireValue(compile(text));
+        CHECK(back.sequence.notes == tied.notes);
     }
     SUBCASE("a stacked chord is named by one place") {
         supple::midi::Sequence stack;
         stack.length = 3840;
         stack.notes = {{0, 960, 0, 64, 90, 0}, {0, 960, 0, 68, 90, 0}, {0, 960, 0, 71, 90, 0}};
-        const auto text = decompile(stack, options);
-        REQUIRE(text);
-        CHECK(contains(*text, "[E4 G#4 B4]:q"));
+        const auto text = requireValue(decompile(stack, options));
+        CHECK(contains(text, "[E4 G#4 B4]:q"));
     }
 }

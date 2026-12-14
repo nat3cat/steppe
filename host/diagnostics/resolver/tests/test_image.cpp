@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
 #include <supple/crash-resolver/image.h>
+#include <supple/test/result.h>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -55,9 +56,8 @@ Identity only(const Source& source) {
 }
 SymbolTable read(const std::vector<std::uint8_t>& bytes, const Limits& limits = {}) {
     const MemorySource source(bytes);
-    auto table = readSymbols(source, only(source), limits);
-    REQUIRE(table);
-    return std::move(table.value());
+    auto table = requireValue(readSymbols(source, only(source), limits));
+    return table;
 }
 bool sane(const SymbolTable& table) {
     for (std::size_t i = 0; i < table.symbols.size(); ++i) {
@@ -160,10 +160,9 @@ TEST_CASE("an ELF image reads .dynsym when there is no .symtab, and fails plainl
     spec.symbols = false;
     const auto bytes = images::elf(spec);
     const MemorySource source(bytes);
-    const auto table = readSymbols(source, only(source));
-    REQUIRE_FALSE(table);
-    CHECK(table.error().code == "symbols.no_symbols");
-    CHECK_FALSE(table.error().hint.empty());
+    const auto table = requireError(readSymbols(source, only(source)));
+    CHECK(table.code == "symbols.no_symbols");
+    CHECK_FALSE(table.hint.empty());
 }
 
 TEST_CASE("a Mach-O image gives its UUID and the functions of its code sections") {
@@ -190,9 +189,8 @@ TEST_CASE("a Mach-O file with no code section or no symbols says so") {
     spec.symtab = false;
     const auto bytes = images::macho(spec);
     const MemorySource source(bytes);
-    const auto table = readSymbols(source, only(source));
-    REQUIRE_FALSE(table);
-    CHECK(table.error().code == "symbols.no_symbols");
+    const auto table = requireError(readSymbols(source, only(source)));
+    CHECK(table.code == "symbols.no_symbols");
 }
 
 TEST_CASE("a universal Mach-O file offers each slice by its own UUID") {
@@ -241,9 +239,8 @@ TEST_CASE("a PE image with no export table is matched but has no symbols") {
     const auto bytes = images::pe(spec);
     const MemorySource source(bytes);
     CHECK(only(source).id.size() == 40);
-    const auto table = readSymbols(source, only(source));
-    REQUIRE_FALSE(table);
-    CHECK(table.error().code == "symbols.no_symbols");
+    const auto table = requireError(readSymbols(source, only(source)));
+    CHECK(table.code == "symbols.no_symbols");
     spec.debug = false;
     const auto none = images::pe(spec);
     const MemorySource anonymous(none);
@@ -265,9 +262,8 @@ TEST_CASE("an image read as the wrong format fails with a structured error") {
     const MemorySource source(bytes);
     auto wrong = only(source);
     wrong.format = Format::MachO;
-    const auto table = readSymbols(source, wrong);
-    REQUIRE_FALSE(table);
-    CHECK(table.error().code == "symbols.unsupported");
+    const auto table = requireError(readSymbols(source, wrong));
+    CHECK(table.code == "symbols.unsupported");
     wrong.format = Format::Elf;
     wrong.length = bytes.size() + 1;  // outside the file
     CHECK(readSymbols(source, wrong).error().code == "symbols.malformed");
@@ -370,7 +366,6 @@ TEST_CASE("a file source reads ranges and refuses everything else") {
     const FileSource image(dir / "image");
     const auto found = identify(image);
     REQUIRE(found.size() == 1);
-    const auto table = readSymbols(image, found.front());
-    REQUIRE(table);
-    CHECK(nameOf(*table, 0x1100) == "main");
+    const auto table = requireValue(readSymbols(image, found.front()));
+    CHECK(nameOf(table, 0x1100) == "main");
 }

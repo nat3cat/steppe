@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // Recording over an item makes a take of it (ADR-0103).
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -127,9 +128,7 @@ struct StackFixture {
         return bus->execute({command, *parsed, origin});
     }
     json::Value run(const char* command, std::string_view args = "{}") {
-        auto result = call(command, args);
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        return requireValue(call(command, args));
     }
     // A pass of `seconds` heard from `from` seconds on, one run.
     RecordedTake pass(const std::string& name, double from, double seconds, double hz = 440.0,
@@ -158,10 +157,9 @@ struct StackFixture {
     // The master, left channel, from 0 to `seconds`, offline.
     std::vector<float> render(const model::Session& session, double seconds) const {
         auto pool = makePool();
-        auto out = renderOffline(session, pool,
-                                 {.startSeconds = 0, .endSeconds = seconds, .projectDir = dir});
-        REQUIRE(out);
-        return out->audio.channels[0];
+        auto out = requireValue(renderOffline(
+            session, pool, {.startSeconds = 0, .endSeconds = seconds, .projectDir = dir}));
+        return out.audio.channels[0];
     }
     const model::Item& item(unsigned n) const {
         return *app->head().items.find(model::Id{model::Kind::Item, n});
@@ -178,9 +176,8 @@ struct StackFixture {
 TEST_CASE("a pass inside an item is heard where it was recorded, the rest plays what it did") {
     StackFixture f;
     // 0.5 s long, heard from 0.5 s: inside the item's two seconds.
-    auto done = f.app->commitTakes({f.pass("inside.wav", 0.5, 0.5)});
-    REQUIRE_MESSAGE(done, (done ? "" : done.error().toString()));
-    REQUIRE(done->size() == 1);
+    auto done = requireValue(f.app->commitTakes({f.pass("inside.wav", 0.5, 0.5)}));
+    REQUIRE(done.size() == 1);
     // One comp of three pieces (before, the pass, after), no layered item over it.
     const auto pieces = f.pieces();
     REQUIRE(pieces.size() == 3);
@@ -205,22 +202,21 @@ TEST_CASE("a pass inside an item is heard where it was recorded, the rest plays 
     // pass (its crossfade), so the take starts 5 ms before the file does.
     const auto& middle = *f.app->head().items.find(pieces[1]);
     CHECK(f.take(middle.takes[1]).startOffset == doctest::Approx(-0.005).epsilon(0.01));
-    CHECK((*done)[0].stacked);
-    CHECK((*done)[0].item == pieces[0].str());
-    CHECK_FALSE(StackFixture::warned((*done)[0], "record.stack_skipped"));
+    CHECK(done[0].stacked);
+    CHECK(done[0].item == pieces[0].str());
+    CHECK_FALSE(StackFixture::warned(done[0], "record.stack_skipped"));
 }
 
 TEST_CASE("a pass that covers the item is a take of it as long as the item") {
     StackFixture f;
-    auto done = f.app->commitTakes({f.pass("cover.wav", 0.0, 3.0)});
-    REQUIRE(done);
+    auto done = requireValue(f.app->commitTakes({f.pass("cover.wav", 0.0, 3.0)}));
     CHECK(f.app->head().items.size() == 1);
     const model::Item& item = f.item(1);
     CHECK(item.length == doctest::Approx(4.0));  // beats: unchanged
     REQUIRE(item.takes.size() == 2);
     CHECK(f.take(item.takes[1]).startOffset == doctest::Approx(0.0));
     // The last second of the pass lies past the item and stays in the file, hidden.
-    CHECK(StackFixture::warned((*done)[0], "record.take_beyond_item"));
+    CHECK(StackFixture::warned(done[0], "record.take_beyond_item"));
 }
 
 TEST_CASE("a pass that starts before an item and runs into it is a new item, and says so") {
@@ -240,29 +236,26 @@ TEST_CASE("a pass that starts before an item and runs into it is a new item, and
 
 TEST_CASE("a pass that starts clear of every item is a new item without a warning") {
     StackFixture f;
-    auto done = f.app->commitTakes({f.pass("later.wav", 5.0, 1.0)});
-    REQUIRE(done);
+    auto done = requireValue(f.app->commitTakes({f.pass("later.wav", 5.0, 1.0)}));
     CHECK(f.app->head().items.size() == 2);
-    CHECK_FALSE((*done)[0].warnings.has_value());
+    CHECK_FALSE(done[0].warnings.has_value());
 }
 
 TEST_CASE("a locked or looped item is not stacked into, and the pass says why") {
     SUBCASE("locked") {
         StackFixture f;
         f.run("item.set", R"({"item":"it_1","locked":true})");
-        auto done = f.app->commitTakes({f.pass("p.wav", 0.5, 0.5)});
-        REQUIRE(done);
+        auto done = requireValue(f.app->commitTakes({f.pass("p.wav", 0.5, 0.5)}));
         CHECK(f.app->head().items.size() == 2);
-        REQUIRE(StackFixture::warned((*done)[0], "record.stack_skipped"));
-        CHECK((*done)[0].warnings->front().message.find("locked") != std::string::npos);
+        REQUIRE(StackFixture::warned(done[0], "record.stack_skipped"));
+        CHECK(done[0].warnings->front().message.find("locked") != std::string::npos);
     }
     SUBCASE("looped") {
         StackFixture f;
         f.run("item.set", R"({"item":"it_1","loop":true})");
-        auto done = f.app->commitTakes({f.pass("p.wav", 0.5, 0.5)});
-        REQUIRE(done);
+        auto done = requireValue(f.app->commitTakes({f.pass("p.wav", 0.5, 0.5)}));
         CHECK(f.app->head().items.size() == 2);
-        CHECK(StackFixture::warned((*done)[0], "record.stack_skipped"));
+        CHECK(StackFixture::warned(done[0], "record.stack_skipped"));
     }
 }
 
@@ -271,24 +264,22 @@ TEST_CASE("record.set {stack_takes: false} lays every pass as an item again") {
     CHECK(f.run("record.get").find("stack_takes")->asBool());  // the default
     CHECK_FALSE(f.run("record.set", R"({"stack_takes":false})").find("stack_takes")->asBool());
     CHECK_FALSE(f.run("record.get").find("stack_takes")->asBool());
-    auto done = f.app->commitTakes({f.pass("inside.wav", 0.5, 0.5)});
-    REQUIRE(done);
+    auto done = requireValue(f.app->commitTakes({f.pass("inside.wav", 0.5, 0.5)}));
     CHECK(f.app->head().items.size() == 2);
-    CHECK_FALSE((*done)[0].warnings.has_value());
-    CHECK_FALSE((*done)[0].stacked);
+    CHECK_FALSE(done[0].warnings.has_value());
+    CHECK_FALSE(done[0].stacked);
     // Back on: the next pass stacks.
     f.run("record.set", R"({"stack_takes":true})");
-    auto again = f.app->commitTakes({f.pass("again.wav", 0.25, 0.25)});
-    REQUIRE(again);
-    CHECK((*again)[0].stacked);
+    auto again = requireValue(f.app->commitTakes({f.pass("again.wav", 0.25, 0.25)}));
+    CHECK(again[0].stacked);
 }
 
 TEST_CASE("a recovery never stacks") {
     StackFixture f;
-    auto done = f.app->commitTakes({f.pass("inside.wav", 0.5, 0.5)}, "recover", false);
-    REQUIRE(done);
+    auto done =
+        requireValue(f.app->commitTakes({f.pass("inside.wav", 0.5, 0.5)}, "recover", false));
     CHECK(f.app->head().items.size() == 2);
-    CHECK_FALSE((*done)[0].stacked);
+    CHECK_FALSE(done[0].stacked);
 }
 
 TEST_CASE("the decision is stored: a replay does not read the setting") {
@@ -303,7 +294,7 @@ TEST_CASE("the decision is stored: a replay does not read the setting") {
         args["takes"].asArray()[0]["file"] = file.string();
         if (!stack.empty()) args["stack"] = stack == "true";
         auto done = f.bus->execute({"record.commit", args, origin});
-        REQUIRE_MESSAGE(done, (done ? "" : done.error().toString()));
+        REQUIRE(done);
     };
     for (const bool setting : {true, false}) {
         CAPTURE(setting);
@@ -336,8 +327,7 @@ TEST_CASE("loop passes over an item are takes of it, in order, the newest heard 
     r.loop.start = 0;
     r.loop.end = static_cast<std::int64_t>(kRate);
     r.segments = {{0, 0}, {static_cast<std::int64_t>(kRate), 0}};
-    auto done = f.app->commitTakes({r});
-    REQUIRE(done);
+    auto done = requireValue(f.app->commitTakes({r}));
     const auto pieces = f.pieces();
     REQUIRE(pieces.size() == 2);  // the loop range, and what is after it
     const model::Item& first = *f.app->head().items.find(pieces[0]);
@@ -347,7 +337,7 @@ TEST_CASE("loop passes over an item are takes of it, in order, the newest heard 
     CHECK(f.take(first.takes[2]).name == "loop pass 2");
     CHECK(*first.activeTake == first.takes[2]);    // the newest pass over the loop range
     CHECK(*second.activeTake == second.takes[0]);  // after it: what played
-    REQUIRE((*done)[0].takes.size() == 2);
+    REQUIRE(done[0].takes.size() == 2);
 }
 
 TEST_CASE("a pass over a comp's pieces is a take of every piece, and the comp stays a comp") {
@@ -402,9 +392,8 @@ TEST_CASE("a punch into bar 5 of an eight-bar item: the old take around it, the 
     const model::Session before = f.app->head();
     const auto old = f.render(before, 16.0);
     // Recorded from 7 s to 11 s (a second of pre-roll and tail); the punch keeps [8, 10) of it.
-    auto done = f.app->commitTakes({f.pass("bar5.wav", 7.0, 4.0)});
-    REQUIRE_MESSAGE(done, (done ? "" : done.error().toString()));
-    CHECK((*done)[0].stacked);
+    auto done = requireValue(f.app->commitTakes({f.pass("bar5.wav", 7.0, 4.0)}));
+    CHECK(done[0].stacked);
     REQUIRE(f.pieces().size() == 3);
     CHECK(heardIndices(f) == std::vector<std::int64_t>{0, 1, 0});
     const model::Session session = f.app->head();
@@ -562,17 +551,16 @@ TEST_CASE("a pass over a whole comp joins the pieces: flat across the old seams"
 TEST_CASE("a refused commit leaves the session editable and the project as it was") {
     StackFixture f(2.0, true);
     const std::string before = model::serializeProject(f.app->view());
-    auto done = f.app->commitTakes({f.pass("refused.wav", 0.5, 0.5)});
-    REQUIRE_FALSE(done);
-    CHECK_FALSE(done.error().code.empty());
+    auto done = requireError(f.app->commitTakes({f.pass("refused.wav", 0.5, 0.5)}));
+    CHECK_FALSE(done.code.empty());
     // The error says the recording is kept and how to get it back.
-    CHECK(done.error().message.find("kept") != std::string::npos);
-    CHECK(done.error().message.find("project.recover") != std::string::npos);
+    CHECK(done.message.find("kept") != std::string::npos);
+    CHECK(done.message.find("project.recover") != std::string::npos);
     // Nothing of it is in the project, not even as a preview, and the next edit works.
     CHECK(model::serializeProject(f.app->view()) == before);
     CHECK(model::serializeProject(f.app->head()) == before);
     auto next = f.call("track.add", R"({"name":"After"})");
-    CHECK_MESSAGE(next, (next ? "" : next.error().toString()));
+    CHECK(next);
 }
 
 namespace {
@@ -597,22 +585,20 @@ TEST_CASE("a recording on a frozen track is kept out, and every other track's is
     const auto frozenBefore = f.pieces(tr2).size();
     std::vector<RecordedInfo> infos;
     SUBCASE("stacking") {
-        auto done = f.app->commitTakes({f.pass("one.wav", 0.5, 0.5),
-                                        f.pass("two.wav", 0.5, 0.5, 440.0, tr2),
-                                        f.pass("three.wav", 0.5, 0.5, 440.0, tr3)});
-        REQUIRE_MESSAGE(done, (done ? "" : done.error().toString()));
-        infos = *done;
+        auto done = requireValue(f.app->commitTakes({f.pass("one.wav", 0.5, 0.5),
+                                                     f.pass("two.wav", 0.5, 0.5, 440.0, tr2),
+                                                     f.pass("three.wav", 0.5, 0.5, 440.0, tr3)}));
+        infos = done;
         CHECK(f.pieces().size() == 3);  // a punch-in: before, the pass, after
         CHECK(f.pieces(tr3).size() == 3);
         CHECK(f.pieces(tr2).size() == frozenBefore);  // nothing placed on the frozen track
     }
     SUBCASE("recovery lays items, and follows the same rule") {
-        auto done = f.app->commitTakes(
+        auto done = requireValue(f.app->commitTakes(
             {f.pass("one.wav", 0.5, 0.5), f.pass("two.wav", 0.5, 0.5, 440.0, tr2),
              f.pass("three.wav", 0.5, 0.5, 440.0, tr3)},
-            "recover", false);
-        REQUIRE_MESSAGE(done, (done ? "" : done.error().toString()));
-        infos = *done;
+            "recover", false));
+        infos = done;
         CHECK(f.pieces().size() == 2);  // laid as new items
         CHECK(f.pieces(tr3).size() == 2);
         CHECK(f.pieces(tr2).size() == frozenBefore);
@@ -641,19 +627,17 @@ TEST_CASE("a refusal's note about the recording is true of the refusal") {
         RecordedTake r = f.pass("far.wav", 0.5, 0.5);
         r.startSample = std::numeric_limits<std::int64_t>::max();
         r.segments = {{0, r.startSample}};
-        auto done = f.app->commitTakes({r});
-        REQUIRE_FALSE(done);
-        CHECK(done.error().message.find("recordings are kept") != std::string::npos);
-        CHECK(done.error().message.find("project.recover") == std::string::npos);
+        auto done = requireError(f.app->commitTakes({r}));
+        CHECK(done.message.find("recordings are kept") != std::string::npos);
+        CHECK(done.message.find("project.recover") == std::string::npos);
     }
     SUBCASE("a refusal of project.recover's own commit does not point at project.recover") {
         StackFixture f;
         f.run("track.add", R"({"name":"Bus","type":"buss"})");
-        auto done = f.app->commitTakes(
+        auto done = requireError(f.app->commitTakes(
             {f.pass("onbus.wav", 0.5, 0.5, 440.0, model::Id{model::Kind::Track, 2})}, "recover",
-            false);
-        REQUIRE_FALSE(done);
-        CHECK(done.error().message.find("project.recover") == std::string::npos);
+            false));
+        CHECK(done.message.find("project.recover") == std::string::npos);
     }
 }
 
@@ -666,15 +650,14 @@ TEST_CASE(
     // Two passes of a half-second loop starting at 0.5 s, on the frozen track.
     const RecordedTake loop = f.onDisk("frozen-loop.wav", 0.5, 1.0, tr2, 0.5);
     REQUIRE(loop.segments.size() == 2);
-    auto done = f.app->commitTakes({loop});
-    REQUIRE(done);
-    REQUIRE(StackFixture::warned((*done)[0], "record.frozen_skipped"));
+    auto done = requireValue(f.app->commitTakes({loop}));
+    REQUIRE(StackFixture::warned(done[0], "record.frozen_skipped"));
     CHECK(f.pieces(tr2).size() == before);
     f.run("track.unfreeze", R"({"track":"tr_2"})");
     json::Value listed = f.run("project.recoverable");
     REQUIRE(listed["recordings"].size() == 1);
     auto recovered = f.call("project.recover", R"({"files":["rec/frozen-loop.wav"]})");
-    REQUIRE_MESSAGE(recovered, (recovered ? "" : recovered.error().toString()));
+    REQUIRE(recovered);
     // One item on the loop range, a take per pass: where it was played.
     const auto pieces = f.pieces(tr2);
     REQUIRE(pieces.size() == before + 1);
@@ -693,10 +676,9 @@ TEST_CASE("a commit of a frozen track's recording alone leaves its items as they
     threeTracksMiddleFrozen(f);
     const model::Id tr2{model::Kind::Track, 2};
     const auto items = f.app->head().items.size();
-    auto done = f.app->commitTakes({f.pass("only.wav", 0.5, 0.5, 440.0, tr2)});
-    REQUIRE(done);
-    REQUIRE(done->size() == 1);
-    CHECK(StackFixture::warned((*done)[0], "record.frozen_skipped"));
+    auto done = requireValue(f.app->commitTakes({f.pass("only.wav", 0.5, 0.5, 440.0, tr2)}));
+    REQUIRE(done.size() == 1);
+    CHECK(StackFixture::warned(done[0], "record.frozen_skipped"));
     CHECK(f.app->head().items.size() == items);
     CHECK(f.call("track.add", R"({"name":"After"})"));  // the session stays editable
 }
@@ -705,17 +687,15 @@ TEST_CASE("a frozen track cannot be armed, and an armed track cannot be frozen")
     StackFixture f;
     SUBCASE("arming a frozen track") {
         f.run("track.freeze", R"({"track":"tr_1"})");
-        auto armed = f.call("track.set", R"({"track":"tr_1","armed":true})");
-        REQUIRE_FALSE(armed);
-        CHECK(armed.error().code == "track.frozen");
-        CHECK_FALSE(armed.error().hint.empty());
+        auto armed = requireError(f.call("track.set", R"({"track":"tr_1","armed":true})"));
+        CHECK(armed.code == "track.frozen");
+        CHECK_FALSE(armed.hint.empty());
         CHECK_FALSE(f.app->head().tracks.find(model::Id{model::Kind::Track, 1})->record.armed);
     }
     SUBCASE("freezing an armed track") {
         f.run("track.set", R"({"track":"tr_1","armed":true})");
-        auto frozen = f.call("track.freeze", R"({"track":"tr_1"})");
-        REQUIRE_FALSE(frozen);
-        CHECK(frozen.error().code == "freeze.unsupported");
+        auto frozen = requireError(f.call("track.freeze", R"({"track":"tr_1"})"));
+        CHECK(frozen.code == "freeze.unsupported");
         CHECK_FALSE(f.app->head().tracks.find(model::Id{model::Kind::Track, 1})->freeze);
     }
     SUBCASE("a frozen member is left out when its group is armed") {
@@ -726,7 +706,7 @@ TEST_CASE("a frozen track cannot be armed, and an armed track cannot be frozen")
         f.run("group.add", R"({"name":"Pair","members":["tr_1","tr_2"],"links":["armed"]})");
         f.run("track.freeze", R"({"track":"tr_2"})");
         auto armed = f.call("track.set", R"({"track":"tr_1","armed":true})");
-        REQUIRE_MESSAGE(armed, (armed ? "" : armed.error().toString()));
+        REQUIRE(armed);
         const model::Session s = f.app->head();
         CHECK(s.tracks.find(model::Id{model::Kind::Track, 1})->record.armed);
         CHECK_FALSE(s.tracks.find(model::Id{model::Kind::Track, 2})->record.armed);
@@ -753,10 +733,8 @@ TEST_CASE("a partial pass leaves a hand-set seam as it was, and says nothing abo
     const auto first = stored(ids[0]);
     const auto second = stored(ids[1]);
     // A pass inside the middle piece, away from the hand-set seam at 0.5 s.
-    auto done = f.app->commitTakes({f.pass("mid.wav", 0.75, 0.5)});
-    REQUIRE(done);
-    CHECK_FALSE(
-        StackFixture::warned((*done)[0], "record.comp_uniform"));  // retired: nothing changed
+    auto done = requireValue(f.app->commitTakes({f.pass("mid.wav", 0.75, 0.5)}));
+    CHECK_FALSE(StackFixture::warned(done[0], "record.comp_uniform"));  // retired: nothing changed
     REQUIRE(f.pieces().size() == 5);
     // The piece before the hand-set seam is as it was, and so is the start of the one after it
     // (its fade-in, 0.02, and its place); only its end moved, to the new seam.
@@ -777,11 +755,10 @@ TEST_CASE("an audio pass over a MIDI item is not stacked into, and says why") {
     const std::string midiBefore = json::writeCompact(model::toJson(f.item(2)));
     RecordedTake r = f.pass("over-midi.wav", 0.25, 0.5);
     r.track = model::Id{model::Kind::Track, 2};
-    auto done = f.app->commitTakes({r});
-    REQUIRE(done);
-    CHECK_FALSE((*done)[0].stacked);
-    REQUIRE(StackFixture::warned((*done)[0], "record.stack_skipped"));
-    CHECK((*done)[0].warnings->front().message.find("MIDI") != std::string::npos);
+    auto done = requireValue(f.app->commitTakes({r}));
+    CHECK_FALSE(done[0].stacked);
+    REQUIRE(StackFixture::warned(done[0], "record.stack_skipped"));
+    CHECK(done[0].warnings->front().message.find("MIDI") != std::string::npos);
     CHECK(f.pieces(model::Id{model::Kind::Track, 2}).size() == 2);  // the MIDI item and the pass
     CHECK(json::writeCompact(model::toJson(f.item(2))) == midiBefore);
 }
@@ -800,13 +777,12 @@ TEST_CASE("an item on another lane is not the target of a pass over it") {
     auto where = json::Value::object();
     where["path"] = file.string();
     auto opened = f.call("project.open", json::writeCompact(where));
-    REQUIRE_MESSAGE(opened, (opened ? "" : opened.error().toString()));
+    REQUIRE(opened);
     REQUIRE(f.item(1).lane.has_value());
     const std::string before = json::writeCompact(model::toJson(f.item(1)));
-    auto done = f.app->commitTakes({f.pass("lane.wav", 0.5, 0.5)});
-    REQUIRE(done);
-    CHECK_FALSE((*done)[0].stacked);  // the item is not played: the pass is a new item
-    CHECK_FALSE(StackFixture::warned((*done)[0], "record.stack_skipped"));
+    auto done = requireValue(f.app->commitTakes({f.pass("lane.wav", 0.5, 0.5)}));
+    CHECK_FALSE(done[0].stacked);  // the item is not played: the pass is a new item
+    CHECK_FALSE(StackFixture::warned(done[0], "record.stack_skipped"));
     CHECK(f.app->head().items.size() == 2);
     CHECK(json::writeCompact(model::toJson(f.item(1))) == before);
 }
@@ -816,11 +792,10 @@ TEST_CASE("a pass that runs across two items is a take of the first, and the sec
     f.run("item.split", R"({"item":"it_1","at":2})");  // it_1: 0 to 1 s, it_2: 1 to 2 s
     const std::string second = json::writeCompact(model::toJson(f.item(2)));
     // 0.5 s to 1.5 s: starts in it_1, runs into it_2.
-    auto done = f.app->commitTakes({f.pass("across.wav", 0.5, 1.0)});
-    REQUIRE(done);
-    CHECK((*done)[0].stacked);
-    CHECK((*done)[0].item == "it_1");
-    CHECK(StackFixture::warned((*done)[0], "record.take_beyond_item"));
+    auto done = requireValue(f.app->commitTakes({f.pass("across.wav", 0.5, 1.0)}));
+    CHECK(done[0].stacked);
+    CHECK(done[0].item == "it_1");
+    CHECK(StackFixture::warned(done[0], "record.take_beyond_item"));
     CHECK(json::writeCompact(model::toJson(f.item(2))) == second);
     // it_1 is now comped: its first half as it was, its second half the pass.
     const auto pieces = f.pieces();
@@ -840,28 +815,26 @@ TEST_CASE("recording some tracks of an edit group says the others are left behin
     f.run("take.add", R"({"item":"it_2","from":"tk_2"})");
     f.run("group.add", R"({"name":"Drums","members":["tr_1","tr_2"],"links":["edit"]})");
     SUBCASE("one track of the two") {
-        auto done = f.app->commitTakes({f.pass("close.wav", 0.5, 0.5)});
-        REQUIRE(done);
-        REQUIRE(StackFixture::warned((*done)[0], "record.stack_group"));
-        const auto& w = (*done)[0].warnings->front();
+        auto done = requireValue(f.app->commitTakes({f.pass("close.wav", 0.5, 0.5)}));
+        REQUIRE(StackFixture::warned(done[0], "record.stack_group"));
+        const auto& w = done[0].warnings->front();
         CHECK(w.message.find("tr_2") != std::string::npos);
         CHECK(w.message.find("Room") != std::string::npos);
         CHECK_FALSE(w.hint.empty());
         // tr_2's item is as it was: two takes, so a group comp of the new index (2) is refused.
         CHECK(f.pieces(model::Id{model::Kind::Track, 2}).size() == 1);
         CHECK(f.item(2).takes.size() == 2);
-        auto comp = f.call("take.comp", R"({"item":"it_1","spans":[{"from":1,"to":2,"index":2}]})");
-        REQUIRE_FALSE(comp);
-        CHECK(comp.error().code == "comp.group_takes");
+        auto comp = requireError(
+            f.call("take.comp", R"({"item":"it_1","spans":[{"from":1,"to":2,"index":2}]})"));
+        CHECK(comp.code == "comp.group_takes");
     }
     SUBCASE("both tracks, together: in step, no warning") {
         RecordedTake close = f.pass("close.wav", 0.5, 0.5);
         RecordedTake room = f.pass("room-pass.wav", 0.5, 0.5, 330.0);
         room.track = model::Id{model::Kind::Track, 2};
-        auto done = f.app->commitTakes({close, room});
-        REQUIRE(done);
-        REQUIRE(done->size() == 2);
-        for (const auto& info : *done) {
+        auto done = requireValue(f.app->commitTakes({close, room}));
+        REQUIRE(done.size() == 2);
+        for (const auto& info : done) {
             CHECK(info.stacked);
             CHECK_FALSE(StackFixture::warned(info, "record.stack_group"));
         }
@@ -891,7 +864,7 @@ TEST_CASE("stacking is one undo step that comes back byte for byte, and survives
     auto where = json::Value::object();
     where["path"] = (f.dir / "stacked.supple").string();
     auto saved = f.call("project.save", json::writeCompact(where));
-    REQUIRE_MESSAGE(saved, (saved ? "" : saved.error().toString()));
+    REQUIRE(saved);
     REQUIRE(f.call("project.open", json::writeCompact(where)));
     CHECK(objectsOf(f.app->head()) == objectsOf(after));
     CHECK(heardIndices(f) == std::vector<std::int64_t>{0, 1, 0});
@@ -922,11 +895,8 @@ struct MidiFixture {
         fs::remove_all(dir, ec);
     }
     json::Value run(const char* command, std::string_view args = "{}") {
-        auto parsed = json::parse(args);
-        REQUIRE(parsed);
-        auto result = bus->execute({command, *parsed, origin});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        auto parsed = requireValue(json::parse(args));
+        return requireValue(bus->execute({command, parsed, origin}));
     }
     // A note E4 (key 64) from `on` to `off` seconds.
     RecordedTake played(double on, double off) const {
@@ -950,8 +920,7 @@ struct MidiFixture {
 TEST_CASE("a MIDI pass over an item is a heard take of it with the played notes only") {
     MidiFixture f;
     const model::Item before = *f.app->head().items.find(model::Id{model::Kind::Item, 1});
-    auto done = f.app->commitTakes({f.played(0.5, 1.0)});
-    REQUIRE_MESSAGE(done, (done ? "" : done.error().toString()));
+    auto done = requireValue(f.app->commitTakes({f.played(0.5, 1.0)}));
     REQUIRE(f.app->head().items.size() == 1);
     const model::Item& item = *f.app->head().items.find(model::Id{model::Kind::Item, 1});
     CHECK(item.position == before.position);
@@ -962,8 +931,8 @@ TEST_CASE("a MIDI pass over an item is a heard take of it with the played notes 
     REQUIRE(seq.notes.size() == 1);  // the played E4 only, not the C4 beneath
     CHECK(seq.notes[0].pitch == 64);
     CHECK(seq.notes[0].start == 960);  // 0.5 s at 120 bpm is beat 1: one quarter at 960 PPQ
-    CHECK((*done)[0].stacked);
-    CHECK((*done)[0].item == "it_1");
+    CHECK(done[0].stacked);
+    CHECK(done[0].item == "it_1");
 }
 
 TEST_CASE(
@@ -979,9 +948,8 @@ TEST_CASE(
     r.segments = {{0, r.startSample}};
     r.midi = {{static_cast<std::int64_t>(0.6 * kRate), 0, {0x90, 64, 100}},
               {static_cast<std::int64_t>(0.9 * kRate), 0, {0x80, 64, 0}}};
-    auto done = f.app->commitTakes({r});
-    REQUIRE_MESSAGE(done, (done ? "" : done.error().toString()));
-    CHECK((*done)[0].stacked);
+    auto done = requireValue(f.app->commitTakes({r}));
+    CHECK(done[0].stacked);
     const model::Session s = f.app->head();
     std::vector<const model::Item*> pieces;
     for (const auto& e : s.items) pieces.push_back(e.value.get());
@@ -1000,7 +968,7 @@ TEST_CASE(
         CHECK(it->fadeIn.length == 0.0);
         CHECK(it->fadeOut.length == 0.0);
     }
-    CHECK_FALSE(StackFixture::warned((*done)[0], "comp.crossfade_skipped"));
+    CHECK_FALSE(StackFixture::warned(done[0], "comp.crossfade_skipped"));
 }
 
 TEST_CASE(
@@ -1009,8 +977,7 @@ TEST_CASE(
     f.run("key.set", R"({"at":0,"tonic":"Eb","scale":"major"})");
     f.run("take.set", R"({"take":"tk_1","context":"1: key C major ~:w","follow":"key"})");
     const model::Take followed = *f.app->head().takes.find(model::Id{model::Kind::Take, 1});
-    auto done = f.app->commitTakes({f.played(0.5, 1.0)});
-    REQUIRE(done);
+    auto done = requireValue(f.app->commitTakes({f.played(0.5, 1.0)}));
     CHECK(f.app->head().items.size() == 1);
     const model::Item& item = *f.app->head().items.find(model::Id{model::Kind::Item, 1});
     REQUIRE(item.takes.size() == 2);
@@ -1023,8 +990,8 @@ TEST_CASE(
     CHECK(old.follow == model::ClipFollow::Key);
     CHECK(old.context == followed.context);
     CHECK(f.notes(item.takes[0]) == f.notes(model::Id{model::Kind::Take, 1}));
-    REQUIRE(StackFixture::warned((*done)[0], "record.follow_kept"));
-    CHECK((*done)[0].warnings->front().message.find("another take") != std::string::npos);
+    REQUIRE(StackFixture::warned(done[0], "record.follow_kept"));
+    CHECK(done[0].warnings->front().message.find("another take") != std::string::npos);
 }
 
 TEST_CASE(
@@ -1087,38 +1054,33 @@ TEST_CASE("an overdub past the route limit says why in its record.warning event 
     json::Value fx = json::Value::object();
     fx["take"] = f.app->head().items.find(model::Id{model::Kind::Item, 1})->takes.at(0).str();
     fx["plugin"] = "com.suppleaudio.test.gain";
-    auto gain = f.bus->execute({"fx.add", fx, origin});
-    REQUIRE_MESSAGE(gain, (gain ? "" : gain.error().toString()));
+    auto gain = requireValue(f.bus->execute({"fx.add", fx, origin}));
     json::Value add =
         json::parse(R"({"source":{"module":"mo_2","input":"in_1"},"depth":0.25})").value();
     add["target"] = json::Value::object();
-    add["target"]["fx"] = gain->find("fx")->asString();
+    add["target"]["fx"] = gain.find("fx")->asString();
     add["target"]["param"] = "gain";
-    auto routed = f.bus->execute({"modulation.add", add, origin});
-    REQUIRE_MESSAGE(routed, (routed ? "" : routed.error().toString()));
-    const std::string original = routed->find("modulation")->asString();
+    auto routed = requireValue(f.bus->execute({"modulation.add", add, origin}));
+    const std::string original = routed.find("modulation")->asString();
     // The rest of the routes go into a gain on the track's chain, which the
     // overdub does not copy.
-    auto onTrack = f.bus->execute(
+    auto onTrack = requireValue(f.bus->execute(
         {"fx.add", json::parse(R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})").value(),
-         origin});
-    REQUIRE_MESSAGE(onTrack, (onTrack ? "" : onTrack.error().toString()));
+         origin}));
     {
         const model::Session& head = f.app->head();
         model::EditTxn t(head, head.version + 1);
         const model::Id modOut{model::Kind::Module, 2};
-        const model::Id target = *model::Id::parse(onTrack->find("fx")->asString());
+        const model::Id target = *model::Id::parse(onTrack.find("fx")->asString());
         for (std::size_t i = head.modulations.size(); i < model::kMaxModulations; ++i)
             t.create(model::Modulation{{modOut, "in_1"}, {target, "p" + std::to_string(i)}, 0.1});
-        auto full = t.commit();
-        REQUIRE_MESSAGE(full, (full ? "" : full.error().toString()));
-        REQUIRE(writeFileAtomic(f.dir / "full.json", model::serializeProject(*full)));
+        auto full = requireValue(t.commit());
+        REQUIRE(writeFileAtomic(f.dir / "full.json", model::serializeProject(full)));
     }
     f.run("project.open", R"({"path":"full.json"})");
     REQUIRE(f.app->head().modulations.size() == model::kMaxModulations);
     (void)f.app->takeEvents();
-    auto done = f.app->commitTakes({f.played(0.5, 1.0)});
-    REQUIRE(done);
+    auto done = requireValue(f.app->commitTakes({f.played(0.5, 1.0)}));
     std::vector<json::Value> warnings;
     for (auto& [topic, payload] : f.app->takeEvents())
         if (topic == "record.warning") warnings.push_back(payload);
@@ -1132,8 +1094,8 @@ TEST_CASE("an overdub past the route limit says why in its record.warning event 
     CHECK(warnings[0].find("reason")->asString() == "limit");
     CHECK(warnings[0].find("track")->asString() == "tr_1");
     // The commit's own reply says the same.
-    REQUIRE((*done)[0].warnings);
-    CHECK((*done)[0].warnings->front().reason == model::RouteWarningReason::Limit);
+    REQUIRE(done[0].warnings);
+    CHECK(done[0].warnings->front().reason == model::RouteWarningReason::Limit);
     CHECK(f.app->head().modulations.size() == model::kMaxModulations);
 }
 
@@ -1157,24 +1119,22 @@ TEST_CASE("a commit's warnings are record.warning events, once each, after the c
         StackFixture f;
         f.run("item.set", R"({"item":"it_1","locked":true})");
         (void)f.app->takeEvents();
-        auto done = f.app->commitTakes({f.pass("p.wav", 0.5, 0.5)});
-        REQUIRE(done);
-        REQUIRE(StackFixture::warned((*done)[0], "record.stack_skipped"));
+        auto done = requireValue(f.app->commitTakes({f.pass("p.wav", 0.5, 0.5)}));
+        REQUIRE(StackFixture::warned(done[0], "record.stack_skipped"));
         std::vector<json::Value> warnings;
         for (auto& [topic, payload] : f.app->takeEvents())
             if (topic == "record.warning") warnings.push_back(payload);
         REQUIRE(warnings.size() == 1);
         CHECK(warnings[0].find("code")->asString() == "record.stack_skipped");
-        CHECK(warnings[0].find("message")->asString() == (*done)[0].warnings->front().message);
+        CHECK(warnings[0].find("message")->asString() == done[0].warnings->front().message);
         CHECK(warnings[0].find("track")->asString() == "tr_1");
         CHECK_FALSE(warnings[0].find("hint")->asString().empty());
     }
     SUBCASE("a pass into an item that takes it says nothing") {
         StackFixture f;
         (void)f.app->takeEvents();
-        auto done = f.app->commitTakes({f.pass("p.wav", 0.5, 0.5)});
-        REQUIRE(done);
-        CHECK((*done)[0].stacked);
+        auto done = requireValue(f.app->commitTakes({f.pass("p.wav", 0.5, 0.5)}));
+        CHECK(done[0].stacked);
         for (auto& [topic, payload] : f.app->takeEvents()) CHECK(topic != "record.warning");
     }
 }

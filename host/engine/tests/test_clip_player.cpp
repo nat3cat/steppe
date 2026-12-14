@@ -8,6 +8,7 @@
 #include <supple/audio/audio_file.h>
 #include <supple/engine/app.h>
 #include <supple/engine/offline.h>
+#include <supple/test/result.h>
 
 #include <chrono>
 #include <cmath>
@@ -304,9 +305,8 @@ TEST_CASE("a channel delayed by compensation switches and plays its clip where i
         settings.endSeconds = 1.5;
         settings.projectDir = p.app->projectDir();
         settings.launches = log;
-        auto r = renderOffline(p.app->head(), pool, settings);
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return std::pair{r->audio.channels[0], r->outputLatency};
+        auto r = requireValue(renderOffline(p.app->head(), pool, settings));
+        return std::pair{r.audio.channels[0], r.outputLatency};
     };
     const auto [plain, none] = mix();
     CHECK(none == 0);
@@ -339,11 +339,10 @@ TEST_CASE("a launch waits for its boundary, and one waiting at a relocation is p
     backend.run(10);
     const Engine::LaunchRequest r = request("tr_1", "cl_1");
     SUBCASE("at the floor") {
-        auto placed = engine.launch(std::span(&r, 1), model::LaunchQuantize::None);
-        REQUIRE(placed);
+        auto placed = requireValue(engine.launch(std::span(&r, 1), model::LaunchQuantize::None));
         // One device block past the next: the callback may already be in it.
-        CHECK(placed->stream == 11 * 128);
-        CHECK(placed->anchorSample == 11 * 128);
+        CHECK(placed.stream == 11 * 128);
+        CHECK(placed.anchorSample == 11 * 128);
         backend.run(1);
         engine.service();
         CHECK(engine.launchLog().empty());
@@ -355,9 +354,8 @@ TEST_CASE("a launch waits for its boundary, and one waiting at a relocation is p
         CHECK(engine.launchesPending().empty());
     }
     SUBCASE("a seek before its bar") {
-        auto placed = engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar);
-        REQUIRE(placed);
-        CHECK(placed->anchorSample == 96000);
+        auto placed = requireValue(engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar));
+        CHECK(placed.anchorSample == 96000);
         engine.seek(1.5);  // song 72000: the new epoch's stream starts at 0
         engine.service();  // not placed yet: the callback has not relocated
         backend.run(1);
@@ -402,9 +400,8 @@ TEST_CASE("a plan swap keeps what a track plays, and a clip removed returns it t
                                        {scene, {(96000 + 20000) / 128, {}, {}, &spare}});
             REQUIRE(live.log.size() == 2);
             settings.launches = live.log;
-            auto offline = renderOffline(s, pool, settings);
-            REQUIRE(offline);
-            CHECK(maxDiff(live.left, live.latency, offline->audio.channels[0], 5 * seconds) == 0.0);
+            auto offline = requireValue(renderOffline(s, pool, settings));
+            CHECK(maxDiff(live.left, live.latency, offline.audio.channels[0], 5 * seconds) == 0.0);
         }
         {
             const Live live = playLive(s, p.app->projectDir(), options, 128, frames,
@@ -415,11 +412,10 @@ TEST_CASE("a plan swap keeps what a track plays, and a clip removed returns it t
             for (const LaunchLogEntry& e : live.log)
                 if (e.track == id("tr_1")) settings.launches.push_back(e);
             REQUIRE(settings.launches.size() == 1);
-            auto offline = renderOffline(removed, pool, settings);
-            REQUIRE(offline);
+            auto offline = requireValue(renderOffline(removed, pool, settings));
             const auto from = std::size_t(3.5 * seconds);
-            const std::vector<float> tail(offline->audio.channels[0].begin() + std::ptrdiff_t(from),
-                                          offline->audio.channels[0].end());
+            const std::vector<float> tail(offline.audio.channels[0].begin() + std::ptrdiff_t(from),
+                                          offline.audio.channels[0].end());
             CHECK(maxDiff(live.left, live.latency + from, tail, std::size_t(1.5 * seconds)) == 0.0);
             // ... and not the replay of both launches: tr_2 did change, which
             // its executor acked as a return to the arrangement at the swap.
@@ -428,9 +424,8 @@ TEST_CASE("a plan swap keeps what a track plays, and a clip removed returns it t
             CHECK(live.log[2].action == LaunchLogEntry::Action::Arrangement);
             CHECK(live.log[2].runningFrame >= (96000 + 20000) / 128 * 128);
             settings.launches.assign(live.log.begin(), live.log.begin() + 2);
-            auto both = renderOffline(s, pool, settings);
-            REQUIRE(both);
-            CHECK(maxDiff(live.left, live.latency, both->audio.channels[0], 5 * seconds) > 0.0);
+            auto both = requireValue(renderOffline(s, pool, settings));
+            CHECK(maxDiff(live.left, live.latency, both.audio.channels[0], 5 * seconds) > 0.0);
         }
     }
 }
@@ -514,9 +509,8 @@ TEST_CASE(
         CHECK(engine.transport().sample == heard);
         REQUIRE(engine.captureLaunches(true));
         const Engine::LaunchRequest r = request("tr_1", "cl_1");
-        auto placed = engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar);
-        REQUIRE(placed);
-        CHECK(placed->anchorSample == heard);
+        auto placed = requireValue(engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar));
+        CHECK(placed.anchorSample == heard);
         const auto capture = engine.launchCapture();
         REQUIRE(capture);
         CHECK(capture->startSample == heard);
@@ -540,9 +534,8 @@ TEST_CASE("a launch while stopped applies at the play start" * doctest::descript
         REQUIRE(engine.load(s, p.app->projectDir()));
         backend.run(8);  // stopped cycles: nothing plays, the stream holds
         const Engine::LaunchRequest r = request("tr_2", "cl_2");
-        auto placed = engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar);
-        REQUIRE(placed);
-        CHECK(placed->anchorSample == 0);
+        auto placed = requireValue(engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar));
+        CHECK(placed.anchorSample == 0);
         engine.play();
         if (options.anticipative)
             runAheadOnState(engine, backend, frames / block - 8, block);
@@ -560,9 +553,8 @@ TEST_CASE("a launch while stopped applies at the play start" * doctest::descript
         settings.endSeconds = 1.5;
         settings.projectDir = p.app->projectDir();
         settings.launches = engine.launchLog();
-        auto offline = renderOffline(s, pool, settings);
-        REQUIRE(offline);
-        CHECK(maxDiff(live, latency, offline->audio.channels[0], 72000) == 0.0);
+        auto offline = requireValue(renderOffline(s, pool, settings));
+        CHECK(maxDiff(live, latency, offline.audio.channels[0], 72000) == 0.0);
     }
 }
 
@@ -603,9 +595,8 @@ TEST_CASE("a launch from stop is heard from a whole render block, not from a sho
         REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = block}));
         REQUIRE(engine.load(s, p.app->projectDir()));
         REQUIRE(engine.outputLatency() == 64);
-        auto placed = engine.launch(requests, model::LaunchQuantize::Bar);
-        REQUIRE(placed);
-        CHECK(placed->anchorSample == 0);
+        auto placed = requireValue(engine.launch(requests, model::LaunchQuantize::Bar));
+        CHECK(placed.anchorSample == 0);
         engine.holdRendererFrom(64);
         engine.play();
         REQUIRE(engine.awaitRendered(64));
@@ -626,13 +617,11 @@ TEST_CASE("a launch from stop is heard from a whole render block, not from a sho
         settings.endSeconds = 1.0;
         settings.projectDir = p.app->projectDir();
         settings.launches = engine.launchLog();
-        auto offline = renderOffline(s, pool, settings);
-        REQUIRE(offline);
-        CHECK(maxDiff(live, latency, offline->audio.channels[0], 40000) == 0.0);
+        auto offline = requireValue(renderOffline(s, pool, settings));
+        CHECK(maxDiff(live, latency, offline.audio.channels[0], 40000) == 0.0);
         settings.launches.clear();  // the launches changed the output
-        auto plain = renderOffline(s, pool, settings);
-        REQUIRE(plain);
-        CHECK(maxDiff(live, latency, plain->audio.channels[0], 40000) > 0.0);
+        auto plain = requireValue(renderOffline(s, pool, settings));
+        CHECK(maxDiff(live, latency, plain.audio.channels[0], 40000) > 0.0);
     }
 }
 
@@ -706,11 +695,10 @@ TEST_CASE(
         const auto& cap = backend.capture();
         sameOnBoth(cap.channels[0], cap.channels[1], latency);
         settings.launches = engine.launchLog();
-        auto offline = renderOffline(s, pool, settings);
-        REQUIRE(offline);
-        sameOnBoth(offline->audio.channels[0], offline->audio.channels[1], 0);
-        CHECK(maxDiff(cap.channels[0], latency, offline->audio.channels[0], heard) == 0.0);
-        CHECK(maxDiff(cap.channels[1], latency, offline->audio.channels[1], heard) == 0.0);
+        auto offline = requireValue(renderOffline(s, pool, settings));
+        sameOnBoth(offline.audio.channels[0], offline.audio.channels[1], 0);
+        CHECK(maxDiff(cap.channels[0], latency, offline.audio.channels[0], heard) == 0.0);
+        CHECK(maxDiff(cap.channels[1], latency, offline.audio.channels[1], heard) == 0.0);
     }
 }
 
@@ -758,9 +746,8 @@ TEST_CASE("the launch commands: state, stop, refusals and a scene that skips a f
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
     REQUIRE(p.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128}, kInCallback));
     const auto fails = [&](const char* name, std::string_view args) {
-        auto r = p.bus->execute({name, j(args), kOrigin});
-        REQUIRE_FALSE(r);
-        return r.error().code;
+        auto r = requireError(p.bus->execute({name, j(args), kOrigin}));
+        return r.code;
     };
     const auto plays = [&](const json::Value& state, const char* track) {
         for (const json::Value& t : state.find("tracks")->asArray())
@@ -821,16 +808,14 @@ TEST_CASE("a render without a launch log plays the arrangement, with no clip war
     OfflineSettings settings;
     settings.endSeconds = 1.0;
     settings.projectDir = p.app->projectDir();
-    auto plain = renderOffline(p.app->head(), pool, settings);
-    REQUIRE(plain);
-    for (const std::string& w : plain->warnings) CHECK(w.find("launch.") == std::string::npos);
+    auto plain = requireValue(renderOffline(p.app->head(), pool, settings));
+    for (const std::string& w : plain.warnings) CHECK(w.find("launch.") == std::string::npos);
     settings.launches = {launch(0, "cl_2")};
     settings.launches[0].track = id("tr_2");
-    auto replayed = renderOffline(p.app->head(), pool, settings);
-    REQUIRE(replayed);
-    CHECK(std::any_of(
-        replayed->warnings.begin(), replayed->warnings.end(),
-        [](const std::string& w) { return w.find("launch.tempo") != std::string::npos; }));
+    auto replayed = requireValue(renderOffline(p.app->head(), pool, settings));
+    CHECK(std::any_of(replayed.warnings.begin(), replayed.warnings.end(), [](const std::string& w) {
+        return w.find("launch.tempo") != std::string::npos;
+    }));
 }
 
 TEST_CASE("a MIDI clip plays through the track's MIDI send") {
@@ -849,15 +834,14 @@ TEST_CASE("a MIDI clip plays through the track's MIDI send") {
     settings.track = id("tr_2");
     settings.tap = model::Tap::PreFader;
     settings.launches = {launch(kBeat, "cl_1")};
-    auto r = renderOffline(p.app->head(), pool, settings);
-    REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+    auto r = requireValue(renderOffline(p.app->head(), pool, settings));
     double peak = 0;
-    for (std::size_t k = std::size_t(kBeat); k < r->audio.channels[0].size(); ++k)
-        peak = std::max(peak, std::fabs(double(r->audio.channels[0][k])));
+    for (std::size_t k = std::size_t(kBeat); k < r.audio.channels[0].size(); ++k)
+        peak = std::max(peak, std::fabs(double(r.audio.channels[0][k])));
     CHECK(peak > 0.01);
     double before = 0;
     for (std::size_t k = 0; k < std::size_t(kBeat); ++k)
-        before = std::max(before, std::fabs(double(r->audio.channels[0][k])));
+        before = std::max(before, std::fabs(double(r.audio.channels[0][k])));
     CHECK(before == 0.0);
     // Live, in both executors, as the offline replay of the engine's log.
     const model::Session s = p.app->head();
@@ -870,9 +854,8 @@ TEST_CASE("a MIDI clip plays through the track's MIDI send") {
         mix.endSeconds = 2.0;
         mix.projectDir = p.app->projectDir();
         mix.launches = live.log;
-        auto offline = renderOffline(s, pool, mix);
-        REQUIRE(offline);
-        CHECK(maxDiff(live.left, live.latency, offline->audio.channels[0], 48000 * 2) == 0.0);
+        auto offline = requireValue(renderOffline(s, pool, mix));
+        CHECK(maxDiff(live.left, live.latency, offline.audio.channels[0], 48000 * 2) == 0.0);
         double heard = 0;
         for (float x : live.left) heard = std::max(heard, std::fabs(double(x)));
         CHECK(heard > 0.01);
@@ -937,9 +920,8 @@ TEST_CASE("a clip with a fade-in launched while stopped starts with its fade-in 
         REQUIRE(engine.load(s, p.app->projectDir()));
         backend.run(8);
         const Engine::LaunchRequest r = request("tr_1", "cl_1");
-        auto placed = engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar);
-        REQUIRE(placed);
-        CHECK(placed->anchorSample == 0);
+        auto placed = requireValue(engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar));
+        CHECK(placed.anchorSample == 0);
         engine.play();
         if (options.anticipative)
             runAheadOnState(engine, backend, frames / block - 8, block);
@@ -964,9 +946,8 @@ TEST_CASE("a clip with a fade-in launched while stopped starts with its fade-in 
         settings.endSeconds = 1.0;
         settings.projectDir = p.app->projectDir();
         settings.launches = engine.launchLog();
-        auto offline = renderOffline(s, pool, settings);
-        REQUIRE(offline);
-        CHECK(maxDiff(live, latency, offline->audio.channels[0], 40000) == 0.0);
+        auto offline = requireValue(renderOffline(s, pool, settings));
+        CHECK(maxDiff(live, latency, offline.audio.channels[0], 40000) == 0.0);
     }
 }
 
@@ -997,10 +978,9 @@ TEST_CASE(
         REQUIRE(engine.captureLaunches(true));
         const std::vector<Engine::LaunchRequest> scene{request("tr_1", "cl_1"),
                                                        request("tr_2", "cl_2")};
-        auto placed = engine.launch(scene, model::LaunchQuantize::Bar);
-        REQUIRE(placed);
-        CHECK(placed->stream == 0);  // stopped: at the play position, unquantized
-        CHECK(placed->anchorSample == 0);
+        auto placed = requireValue(engine.launch(scene, model::LaunchQuantize::Bar));
+        CHECK(placed.stream == 0);  // stopped: at the play position, unquantized
+        CHECK(placed.anchorSample == 0);
         engine.playCountIn(kBar, kBar / 4, 4);
         if (options.anticipative)
             runAheadOnState(engine, backend, cycles, kBlock);
@@ -1032,15 +1012,13 @@ TEST_CASE(
         settings.endSeconds = 3.0;
         settings.projectDir = p.app->projectDir();
         settings.launches = log;
-        auto offline = renderOffline(s, offlinePool, settings);
-        REQUIRE(offline);
+        auto offline = requireValue(renderOffline(s, offlinePool, settings));
         CHECK(maxDiff(backend.capture().channels[0], engine.outputLatency() + kBar,
-                      offline->audio.channels[0], kSong) == 0.0);
+                      offline.audio.channels[0], kSong) == 0.0);
         settings.launches.clear();
-        auto plain = renderOffline(s, offlinePool, settings);
-        REQUIRE(plain);
+        auto plain = requireValue(renderOffline(s, offlinePool, settings));
         CHECK(maxDiff(backend.capture().channels[0], engine.outputLatency() + kBar,
-                      plain->audio.channels[0], kSong) > 0.0);
+                      plain.audio.channels[0], kSong) > 0.0);
     }
 }
 
@@ -1068,9 +1046,8 @@ TEST_CASE("a clip with a take chain launched while stopped plays from the play s
         REQUIRE(engine.load(s, p.app->projectDir()));
         backend.run(8);  // stopped cycles
         const Engine::LaunchRequest r = request("tr_1", "cl_1");
-        auto placed = engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar);
-        REQUIRE(placed);
-        CHECK(placed->stream == 0);
+        auto placed = requireValue(engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar));
+        CHECK(placed.stream == 0);
         engine.play();
         if (options.anticipative)
             runAheadOnState(engine, backend, frames / block - 8, block);
@@ -1088,9 +1065,8 @@ TEST_CASE("a clip with a take chain launched while stopped plays from the play s
         settings.endSeconds = 1.5;
         settings.projectDir = p.app->projectDir();
         settings.launches = engine.launchLog();
-        auto offline = renderOffline(s, pool, settings);
-        REQUIRE(offline);
-        CHECK(maxDiff(live, latency, offline->audio.channels[0], 72000) == 0.0);
+        auto offline = requireValue(renderOffline(s, pool, settings));
+        CHECK(maxDiff(live, latency, offline.audio.channels[0], 72000) == 0.0);
     }
 }
 
@@ -1296,13 +1272,12 @@ TEST_CASE("a launch onto a track with a clip chain waits the chain's latency lon
         engine.play();
         backend.run(10);
         const Engine::LaunchRequest r = request("tr_1", "cl_1");
-        auto placed = engine.launch(std::span(&r, 1), model::LaunchQuantize::None);
-        REQUIRE(placed);
-        CHECK(placed->stream == 11 * 128 + (latent ? 64 : 0));
+        auto placed = requireValue(engine.launch(std::span(&r, 1), model::LaunchQuantize::None));
+        CHECK(placed.stream == 11 * 128 + (latent ? 64 : 0));
         backend.run(20);
         engine.service();
         REQUIRE(engine.launchLog().size() == 1);
-        CHECK(engine.launchLog()[0].runningFrame == placed->stream);
+        CHECK(engine.launchLog()[0].runningFrame == placed.stream);
         engine.stop();
     }
 }
@@ -1571,9 +1546,8 @@ TEST_CASE("a capture ended on a quantize boundary ends exactly there, without it
             json::Value state = p.run("launch.state", "{}");
             CHECK(state["capturing"].asBool());
             CHECK(state["capture_ends"].asDouble() == 8.0);
-            const auto refused = p.bus->execute({"launch.commit", j("{}"), kOrigin});
-            REQUIRE_FALSE(refused);
-            CHECK(refused.error().code == "launch.capture.ending");
+            const auto refused = requireError(p.bus->execute({"launch.commit", j("{}"), kOrigin}));
+            CHECK(refused.code == "launch.capture.ending");
             live.until(192000 - 4 * block);
             CHECK(p.run("launch.state", "{}")["capturing"].asBool());
             live.until(200000);
@@ -1681,9 +1655,8 @@ TEST_CASE(
             until(110000, true);
             REQUIRE(engine.captureLaunches(false, model::LaunchQuantize::Bar));  // bar 3
             const Engine::LaunchRequest r = request("tr_1", "cl_1");
-            auto placed = engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar);
-            REQUIRE(placed);
-            CHECK(placed->anchorSample == 192000);
+            auto placed = requireValue(engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar));
+            CHECK(placed.anchorSample == 192000);
             until(200000, false);  // heard, not serviced
             if (next == 0)
                 engine.seek(1.0);
@@ -1888,10 +1861,9 @@ TEST_CASE("a played-out tail clears the arrangement under it, undone byte for by
     lock["item"] = item;
     p.runArgs("item.set", lock);
     const std::string locked = model::serializeProject(p.app->head());
-    auto refused = p.bus->execute({"launch.commit", args, kOrigin});
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "item.locked");
-    CHECK(refused.error().path == "/args/performance/launches/0");  // which launch met it
+    auto refused = requireError(p.bus->execute({"launch.commit", args, kOrigin}));
+    CHECK(refused.code == "item.locked");
+    CHECK(refused.path == "/args/performance/launches/0");  // which launch met it
     CHECK(model::serializeProject(p.app->head()) == locked);
 }
 
@@ -2092,9 +2064,7 @@ TEST_CASE("launch.commit: history, undo, pooling and refusals") {
     Project p;
     twoTracks(p);
     const auto fails = [&](const char* name, const json::Value& args) {
-        auto r = p.bus->execute({name, args, kOrigin});
-        REQUIRE_FALSE(r);
-        return r.error();
+        return requireError(p.bus->execute({name, args, kOrigin}));
     };
     // Stopped with nothing kept: nothing to commit (a kept capture commits
     // with the engine stopped, ADR-0097 revision 2026-11-24).

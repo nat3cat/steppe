@@ -13,6 +13,7 @@
 #include <supple/model/schemas.h>
 #include <supple/model/take_owner.h>
 #include <supple/product.h>
+#include <supple/test/result.h>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -56,24 +57,19 @@ struct Song {
     ~Song() { fs::remove_all(root); }
 
     json::Value run(std::string name, std::string_view args) {
-        auto result = bus->execute({std::move(name), j(args), kOrigin});
-        REQUIRE_MESSAGE(result, (result ? std::string() : result.error().toString()));
-        return *result;
+        return requireValue(bus->execute({std::move(name), j(args), kOrigin}));
     }
     json::Value runArgs(std::string name, const json::Value& args) {
-        auto result = bus->execute({std::move(name), args, kOrigin});
-        REQUIRE_MESSAGE(result, (result ? std::string() : result.error().toString()));
-        return *result;
+        return requireValue(bus->execute({std::move(name), args, kOrigin}));
     }
     // A refusal that leaves the project exactly as it was.
     Error fails(std::string name, std::string_view args) {
         const std::string before = model::serializeProject(head());
-        auto result = bus->execute({std::move(name), j(args), kOrigin});
-        REQUIRE_FALSE(result);
-        CHECK_FALSE(result.error().hint.empty());
-        CHECK_FALSE(result.error().message.empty());
+        auto result = requireError(bus->execute({std::move(name), j(args), kOrigin}));
+        CHECK_FALSE(result.hint.empty());
+        CHECK_FALSE(result.message.empty());
         CHECK(model::serializeProject(head()) == before);
-        return result.error();
+        return result;
     }
     const model::Session& head() const { return app->head(); }
     std::string describe() { return run("session.describe", "{}")["text"].asString(); }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <supple/base/environment.h>
 #include <supple/cmd/bus.h>
@@ -230,19 +231,16 @@ TEST_CASE("dispatch, versions, validation, results and log") {
     CHECK(call(dispatcher, "toy.ad").error().hint.find("toy.add") != std::string::npos);
     CHECK(call(dispatcher, "toy.add@3").error().code == "command.version");
     CHECK(call(dispatcher, "toy.add@x").error().code == "command.version");
-    auto invalid = call(dispatcher, "toy.add", obj("{\"valeu\":2}"));
-    REQUIRE_FALSE(invalid);
-    CHECK(invalid.error().code == "command.invalid_args");
-    CHECK(invalid.error().details.size() == 2);
-    auto added = call(dispatcher, "toy.add@1", obj("{\"value\":3}"));
-    REQUIRE(added);
-    CHECK(added->find("count")->asInt() == 3);
+    auto invalid = requireError(call(dispatcher, "toy.add", obj("{\"valeu\":2}")));
+    CHECK(invalid.code == "command.invalid_args");
+    CHECK(invalid.details.size() == 2);
+    auto added = requireValue(call(dispatcher, "toy.add@1", obj("{\"value\":3}")));
+    CHECK(added.find("count")->asInt() == 3);
     CHECK(host.begins == 1);
     CHECK(host.commits == 1);
-    auto failed = call(dispatcher, "toy.fail");
-    REQUIRE_FALSE(failed);
-    CHECK(failed.error().code == "toy.failed");
-    CHECK(failed.error().path == "/args/value");
+    auto failed = requireError(call(dispatcher, "toy.fail"));
+    CHECK(failed.code == "toy.failed");
+    CHECK(failed.path == "/args/value");
     CHECK(host.toy.count == 3);
     CHECK(host.rollbacks == 1);
     CHECK(call(dispatcher, "toy.bad").error().code == "command.bad_result");
@@ -264,30 +262,27 @@ TEST_CASE("batch atomicity and references") {
     CHECK(host.commits == 1);
     CHECK(host.records.size() == 3);
     CHECK(host.records[1].args.find("value")->asInt() == 4);
-    auto failed =
-        call(dispatcher, "batch",
-             obj(R"({"steps":[{"command":"toy.set","args":{"value":5}},{"command":"toy.fail"}]})"));
-    REQUIRE_FALSE(failed);
-    CHECK(failed.error().code == "batch.step_failed");
-    CHECK(failed.error().path == "/steps/1");
-    CHECK(failed.error().details.front().path.find("/steps/1") == 0);
+    auto failed = requireError(call(
+        dispatcher, "batch",
+        obj(R"({"steps":[{"command":"toy.set","args":{"value":5}},{"command":"toy.fail"}]})")));
+    CHECK(failed.code == "batch.step_failed");
+    CHECK(failed.path == "/steps/1");
+    CHECK(failed.details.front().path.find("/steps/1") == 0);
     CHECK(host.toy.count == 8);
     CHECK(host.rollbacks == 1);
-    auto ref = call(
+    auto ref = requireError(call(
         dispatcher, "batch",
-        obj(R"({"steps":[{"command":"toy.set","args":{"value":5}},{"command":"toy.add","args":{"value":"${missing.count}"}}]})"));
-    REQUIRE_FALSE(ref);
-    CHECK(ref.error().code == "batch.bad_reference");
+        obj(R"({"steps":[{"command":"toy.set","args":{"value":5}},{"command":"toy.add","args":{"value":"${missing.count}"}}]})")));
+    CHECK(ref.code == "batch.bad_reference");
     CHECK(host.toy.count == 8);
-    auto unknown =
+    auto unknown = requireError(
         call(dispatcher, "batch",
-             obj(R"({"steps":[{"command":"toy.set","args":{"value":5}},{"command":"toy.ad"}]})"));
-    REQUIRE_FALSE(unknown);
-    CHECK(unknown.error().code == "command.unknown");
+             obj(R"({"steps":[{"command":"toy.set","args":{"value":5}},{"command":"toy.ad"}]})")));
+    CHECK(unknown.code == "command.unknown");
     CHECK(host.toy.count == 8);
-    auto unsafe = call(dispatcher, "batch", obj(R"({"steps":[{"command":"toy.unsafe"}]})"));
-    REQUIRE_FALSE(unsafe);
-    CHECK(unsafe.error().code == "batch.not_transactional");
+    auto unsafe =
+        requireError(call(dispatcher, "batch", obj(R"({"steps":[{"command":"toy.unsafe"}]})")));
+    CHECK(unsafe.code == "batch.not_transactional");
     auto safe = call(dispatcher, "batch", obj(R"({"steps":[{"command":"toy.safe"}]})"));
     CHECK(safe);
     json::Value many = json::Value::object();
@@ -300,10 +295,9 @@ TEST_CASE("commands are grouped by name prefix, each group with its one line") {
     registry.describeGroup("toy", "A counter that tests add to and read.");
     FakeHost host;
     Dispatcher dispatcher(registry, host);
-    auto groups = call(dispatcher, "registry.groups");
-    REQUIRE(groups);
+    auto groups = requireValue(call(dispatcher, "registry.groups"));
     std::map<std::string, std::pair<long long, std::string>> byName;
-    for (const auto& entry : groups->find("groups")->asArray())
+    for (const auto& entry : groups.find("groups")->asArray())
         byName[entry.find("name")->asString()] = {entry.find("count")->asInt(),
                                                   entry.find("summary")->asString()};
     // The library's own groups and the declared one; an Internal command is not counted.
@@ -316,25 +310,22 @@ TEST_CASE("commands are grouped by name prefix, each group with its one line") {
         CHECK_FALSE(line.second.empty());
         CHECK(line.second.size() <= Registry::kMaxGroupSummary);
     }
-    auto one = call(dispatcher, "registry.groups", obj(R"({"group":"toy"})"));
-    REQUIRE(one);
-    CHECK(one->find("groups")->size() == 1);
+    auto one = requireValue(call(dispatcher, "registry.groups", obj(R"({"group":"toy"})")));
+    CHECK(one.find("groups")->size() == 1);
     CHECK_FALSE(call(dispatcher, "registry.groups", obj(R"({"group":"nope"})")));
     CHECK_FALSE(call(dispatcher, "registry.groups", obj(R"({"group":3})")));
     // registry.list narrows to one group, by the name's first segment.
-    auto listed = call(dispatcher, "registry.list", obj(R"({"group":"toy"})"));
-    REQUIRE(listed);
-    CHECK(listed->find("commands")->size() > 1);
+    auto listed = requireValue(call(dispatcher, "registry.list", obj(R"({"group":"toy"})")));
+    CHECK(listed.find("commands")->size() > 1);
     long long publicToys = 0;
-    for (const auto& entry : listed->find("commands")->asArray()) {
+    for (const auto& entry : listed.find("commands")->asArray()) {
         CHECK(Registry::groupOf(entry.find("name")->asString()) == "toy");
         if (entry.find("exposure")->asString() != "internal") ++publicToys;
     }
     CHECK(publicToys > 0);
     CHECK(byName.at("toy").first == publicToys);
-    auto batch = call(dispatcher, "registry.list", obj(R"({"group":"batch"})"));
-    REQUIRE(batch);
-    CHECK(batch->find("commands")->size() == 1);
+    auto batch = requireValue(call(dispatcher, "registry.list", obj(R"({"group":"batch"})")));
+    CHECK(batch.find("commands")->size() == 1);
     // A prefix with no declared line reads empty, so a test can say which group lacks one.
     Registry bare;
     CHECK(bare.groups().count("registry") == 1);
@@ -419,10 +410,9 @@ TEST_CASE("registry.list text matches names and summaries in any ASCII case") {
     const auto named = [&](const char* text) {
         json::Value args = json::Value::object();
         args["text"] = text;
-        auto listed = call(dispatcher, "registry.list", args);
-        REQUIRE(listed);
+        auto listed = requireValue(call(dispatcher, "registry.list", args));
         std::set<std::string> names;
-        for (const auto& entry : listed->find("commands")->asArray())
+        for (const auto& entry : listed.find("commands")->asArray())
             names.insert(entry.find("name")->asString());
         return names;
     };
@@ -442,42 +432,36 @@ TEST_CASE("an empty or invalid search says why and what to try") {
     Dispatcher dispatcher(registry, host);
     const auto ask = [&](const char* json) { return call(dispatcher, "registry.list", obj(json)); };
     // A kind or tag that does not exist is an error naming the valid values.
-    auto kind = ask(R"({"kind":"Query"})");
-    REQUIRE_FALSE(kind);
-    CHECK(kind.error().code == "command.invalid_args");
-    CHECK(kind.error().path == "/args/kind");
-    CHECK(kind.error().hint.find("query, edit, action") != std::string::npos);
+    auto kind = requireError(ask(R"({"kind":"Query"})"));
+    CHECK(kind.code == "command.invalid_args");
+    CHECK(kind.path == "/args/kind");
+    CHECK(kind.hint.find("query, edit, action") != std::string::npos);
     CHECK(ask(R"({"kind":"query"})"));
-    auto tag = ask(R"({"tag":"nonesuch"})");
-    REQUIRE_FALSE(tag);
-    CHECK(tag.error().code == "command.invalid_args");
-    CHECK(tag.error().path == "/args/tag");
+    auto tag = requireError(ask(R"({"tag":"nonesuch"})"));
+    CHECK(tag.code == "command.invalid_args");
+    CHECK(tag.path == "/args/tag");
     // An unknown group is refused the way describe refuses it.
-    auto group = ask(R"({"group":"fxx"})");
-    REQUIRE_FALSE(group);
-    CHECK(group.error().code == "command.unknown_group");
-    CHECK(group.error().hint.find("toy") != std::string::npos);
-    CHECK(group.error().hint.find("describe") != std::string::npos);
-    auto groupsOnly = call(dispatcher, "registry.groups", obj(R"({"group":"fxx"})"));
-    REQUIRE_FALSE(groupsOnly);
-    CHECK(groupsOnly.error().code == "command.unknown_group");
+    auto group = requireError(ask(R"({"group":"fxx"})"));
+    CHECK(group.code == "command.unknown_group");
+    CHECK(group.hint.find("toy") != std::string::npos);
+    CHECK(group.hint.find("describe") != std::string::npos);
+    auto groupsOnly = requireError(call(dispatcher, "registry.groups", obj(R"({"group":"fxx"})")));
+    CHECK(groupsOnly.code == "command.unknown_group");
     // No match: the answer is empty; the groups whose line mentions the word are named.
-    auto none = ask(R"({"text":"sidechain"})");
-    REQUIRE(none);
-    CHECK(none->find("commands")->size() == 0);
-    REQUIRE(none->find("groups"));
-    CHECK(none->find("groups")->asArray().at(0).asString() == "toy");
-    auto nothing = ask(R"({"text":"zzzz"})");
-    REQUIRE(nothing);
-    CHECK(nothing->find("groups")->size() == 0);
+    auto none = requireValue(ask(R"({"text":"sidechain"})"));
+    CHECK(none.find("commands")->size() == 0);
+    REQUIRE(none.find("groups"));
+    CHECK(none.find("groups")->asArray().at(0).asString() == "toy");
+    auto nothing = requireValue(ask(R"({"text":"zzzz"})"));
+    CHECK(nothing.find("groups")->size() == 0);
     // The index turns an empty answer into a hint that says why and where to look.
-    const auto shaped = rowIndex(*none);
+    const auto shaped = rowIndex(none);
     CHECK(shaped.find("namespaces")->size() == 0);
     const auto hint = shaped.find("hint")->asString();
     CHECK(hint.find("No command") != std::string::npos);
     CHECK(hint.find("toy") != std::string::npos);
     CHECK(hint.find("describe {}") != std::string::npos);
-    CHECK(rowIndex(*nothing).find("hint")->asString().find("describe {}") != std::string::npos);
+    CHECK(rowIndex(nothing).find("hint")->asString().find("describe {}") != std::string::npos);
 }
 TEST_CASE("an empty answer inside a group points at other groups, and fits the filters given") {
     auto registry = makeRegistry();
@@ -485,9 +469,8 @@ TEST_CASE("an empty answer inside a group points at other groups, and fits the f
     FakeHost host;
     Dispatcher dispatcher(registry, host);
     const auto ask = [&](const char* json) {
-        auto listed = call(dispatcher, "registry.list", obj(json));
-        REQUIRE(listed);
-        return rowIndex(*listed);
+        auto listed = requireValue(call(dispatcher, "registry.list", obj(json)));
+        return rowIndex(listed);
     };
     // The word is in toy's line; searched inside batch it finds nothing there, and the pointer is
     // to the other group (the wrong-group case is what the pointer is for).
@@ -518,13 +501,12 @@ TEST_CASE("a search that matches only internal commands is an empty answer with 
     // not.
     json::Value args = json::Value::object();
     args["text"] = "a safe action";
-    auto listed = call(dispatcher, "registry.list", args);
-    REQUIRE(listed);
-    REQUIRE(listed->find("commands")->size() == 1);
-    CHECK(listed->find("commands")->asArray().at(0).find("exposure")->asString() == "internal");
-    REQUIRE(listed->find("filters"));
-    CHECK(listed->find("filters")->find("text")->asString() == "a safe action");
-    const auto shaped = rowIndex(*listed);
+    auto listed = requireValue(call(dispatcher, "registry.list", args));
+    REQUIRE(listed.find("commands")->size() == 1);
+    CHECK(listed.find("commands")->asArray().at(0).find("exposure")->asString() == "internal");
+    REQUIRE(listed.find("filters"));
+    CHECK(listed.find("filters")->find("text")->asString() == "a safe action");
+    const auto shaped = rowIndex(listed);
     CHECK(shaped.find("namespaces")->size() == 0);
     const auto hint = shaped.find("hint")->asString();
     CHECK(hint.find("No command matches text a safe action") != std::string::npos);
@@ -536,32 +518,29 @@ TEST_CASE("an unknown command or group points at the walk through the groups") {
     FakeHost host;
     Dispatcher dispatcher(registry, host);
     // Nothing close in name: the hint says how to look, not "use registry.list".
-    auto far = call(dispatcher, "registry.describe", obj(R"({"command":"qqqqqqqqqqqqqqqq"})"));
-    REQUIRE_FALSE(far);
-    CHECK(far.error().code == "command.unknown");
-    CHECK(far.error().hint.find("describe {}") != std::string::npos);
-    CHECK(far.error().hint.find("describe {text}") != std::string::npos);
-    CHECK(far.error().hint.find("use registry.list") == std::string::npos);
+    auto far = requireError(
+        call(dispatcher, "registry.describe", obj(R"({"command":"qqqqqqqqqqqqqqqq"})")));
+    CHECK(far.code == "command.unknown");
+    CHECK(far.hint.find("describe {}") != std::string::npos);
+    CHECK(far.hint.find("describe {text}") != std::string::npos);
+    CHECK(far.hint.find("use registry.list") == std::string::npos);
     // A near miss still says what it probably meant.
-    auto near = call(dispatcher, "registry.describe", obj(R"({"command":"toy.ad"})"));
-    REQUIRE_FALSE(near);
-    CHECK(near.error().hint.find("did you mean") != std::string::npos);
+    auto near = requireError(call(dispatcher, "registry.describe", obj(R"({"command":"toy.ad"})")));
+    CHECK(near.hint.find("did you mean") != std::string::npos);
     // An unknown group says what a group is, and where the groups are listed.
-    auto group = call(dispatcher, "registry.list", obj(R"({"group":"toy.add"})"));
-    REQUIRE_FALSE(group);
-    CHECK(group.error().hint.find("before its first '.'") != std::string::npos);
-    CHECK(group.error().hint.find("describe {}") != std::string::npos);
+    auto group = requireError(call(dispatcher, "registry.list", obj(R"({"group":"toy.add"})")));
+    CHECK(group.hint.find("before its first '.'") != std::string::npos);
+    CHECK(group.hint.find("describe {}") != std::string::npos);
 }
 TEST_CASE("meta commands, generators and examples") {
     auto registry = makeRegistry();
     FakeHost host;
     Dispatcher dispatcher(registry, host);
-    auto listed = call(dispatcher, "registry.list", obj("{\"kind\":\"edit\",\"text\":\"toy\"}"));
-    REQUIRE(listed);
-    CHECK(listed->find("commands")->size() == 3);
-    auto index = call(dispatcher, "registry.list");
-    REQUIRE(index);
-    for (const auto& entry : index->find("commands")->asArray()) {
+    auto listed = requireValue(
+        call(dispatcher, "registry.list", obj("{\"kind\":\"edit\",\"text\":\"toy\"}")));
+    CHECK(listed.find("commands")->size() == 3);
+    auto index = requireValue(call(dispatcher, "registry.list"));
+    for (const auto& entry : index.find("commands")->asArray()) {
         auto* exposure = entry.find("exposure");
         REQUIRE(exposure);
         auto* info = registry.find(entry.find("name")->asString(),
@@ -572,12 +551,12 @@ TEST_CASE("meta commands, generators and examples") {
                                                                     : "internal";
         CHECK(exposure->asString() == expected);
     }
-    auto described = call(dispatcher, "registry.describe", obj("{\"command\":\"toy.add\"}"));
-    REQUIRE(described);
-    CHECK(described->find("name")->asString() == "toy.add");
-    auto missingVersion = call(dispatcher, "registry.describe", obj("{\"command\":\"toy.add@9\"}"));
-    REQUIRE_FALSE(missingVersion);
-    CHECK(missingVersion.error().code == "command.version");
+    auto described =
+        requireValue(call(dispatcher, "registry.describe", obj("{\"command\":\"toy.add\"}")));
+    CHECK(described.find("name")->asString() == "toy.add");
+    auto missingVersion =
+        requireError(call(dispatcher, "registry.describe", obj("{\"command\":\"toy.add@9\"}")));
+    CHECK(missingVersion.code == "command.version");
     auto exported = registry.exportJson();
     CHECK(exported.find("schema")->asString() == "supple.command-registry/1.0");
     CHECK(exported.find("commands")->find("toy.add@1") != nullptr);
@@ -593,18 +572,17 @@ TEST_CASE("job lifecycle, cancellation, timeout and event throttling") {
     auto registry = makeRegistry();
     FakeHost host;
     Dispatcher dispatcher(registry, host);
-    auto started = call(dispatcher, "toy.start");
-    REQUIRE(started);
-    auto id = started->find("job")->asString();
+    auto started = requireValue(call(dispatcher, "toy.start"));
+    auto id = started.find("job")->asString();
     CHECK(id == "jb_1");
-    CHECK(started->find("status")->asString() == "running");
+    CHECK(started.find("status")->asString() == "running");
     CHECK(dispatcher.jobs().progress(id, 0.25, "working"));
     CHECK(dispatcher.jobs().progress(id, 0.5, "working"));
     dispatcher.flushJobEvents();
     CHECK(host.events.size() == 1);
-    auto timed = call(dispatcher, "job.wait", obj("{\"job\":\"jb_1\",\"timeout_s\":0.01}"));
-    REQUIRE(timed);
-    CHECK(timed->find("status")->asString() == "running");
+    auto timed =
+        requireValue(call(dispatcher, "job.wait", obj("{\"job\":\"jb_1\",\"timeout_s\":0.01}")));
+    CHECK(timed.find("status")->asString() == "running");
     Status workerStatus;
     std::thread worker([&] {
         dispatcher.post("test.complete", [&] {
@@ -623,17 +601,17 @@ TEST_CASE("job lifecycle, cancellation, timeout and event throttling") {
     CHECK(host.events.back() == "job.done");
     // A too-long timeout is clamped, not rejected, and says so; the wait above
     // returned on time, so it carries no clamp field.
-    CHECK(timed->find("timeout_clamped_s") == nullptr);
-    auto clamped = call(dispatcher, "job.wait", obj("{\"job\":\"jb_1\",\"timeout_s\":300}"));
-    REQUIRE(clamped);
-    CHECK(clamped->find("status")->asString() == "done");
-    CHECK(clamped->find("timeout_clamped_s")->asDouble() == kMaxWaitSeconds);
-    auto negative = call(dispatcher, "job.wait", obj("{\"job\":\"jb_1\",\"timeout_s\":-1}"));
-    REQUIRE_FALSE(negative);
+    CHECK(timed.find("timeout_clamped_s") == nullptr);
+    auto clamped =
+        requireValue(call(dispatcher, "job.wait", obj("{\"job\":\"jb_1\",\"timeout_s\":300}")));
+    CHECK(clamped.find("status")->asString() == "done");
+    CHECK(clamped.find("timeout_clamped_s")->asDouble() == kMaxWaitSeconds);
+    auto negative =
+        requireError(call(dispatcher, "job.wait", obj("{\"job\":\"jb_1\",\"timeout_s\":-1}")));
     // The dispatcher wraps argument validation; the cause is in the details.
-    CHECK(negative.error().code == "command.invalid_args");
-    REQUIRE(negative.error().details.size() == 1);
-    CHECK(negative.error().details.front().code == "schema.out_of_range");
+    CHECK(negative.code == "command.invalid_args");
+    REQUIRE(negative.details.size() == 1);
+    CHECK(negative.details.front().code == "schema.out_of_range");
     CHECK_FALSE(call(dispatcher, "job.wait", obj("{\"job\":\"jb_1\",\"timeout_s\":\"soon\"}")));
     CHECK(dispatcher.jobs().wait("jb_1", 1e9)->find("timeout_clamped_s")->asDouble() == 30.0);
     CHECK_FALSE(dispatcher.jobs().wait("jb_1", -1.0));
@@ -643,11 +621,10 @@ TEST_CASE("job lifecycle, cancellation, timeout and event throttling") {
     CHECK(dispatcher.jobs().status(second)->find("status")->asString() == "cancelled");
     CHECK(dispatcher.jobs().status(second)->find("result") == nullptr);
     CHECK(dispatcher.jobs().cancel(second, obj(R"({"status":"render.stale_target"})")));
-    auto annotated = dispatcher.jobs().status(second);
-    REQUIRE(annotated);
-    CHECK(*annotated->find("status") == "cancelled");
-    REQUIRE(annotated->find("result"));
-    CHECK(*annotated->find("result")->find("status") == "render.stale_target");
+    auto annotated = requireValue(dispatcher.jobs().status(second));
+    CHECK(*annotated.find("status") == "cancelled");
+    REQUIRE(annotated.find("result"));
+    CHECK(*annotated.find("result")->find("status") == "render.stale_target");
     CHECK_FALSE(dispatcher.jobs().complete(second, json::Value::object()));
     bool published = false;
     CHECK_FALSE(
@@ -714,10 +691,10 @@ TEST_CASE("references resolve before handlers and logs store IDs") {
     auto result = call(dispatcher, "toy.target.get", obj(R"({"target":{"name":"counter"}})"));
     REQUIRE(result);
     CHECK(host.records.back().args.find("target")->asString() == "toy_1");
-    auto ambiguous = call(dispatcher, "toy.target.get", obj(R"({"target":{"name":"other"}})"));
-    REQUIRE_FALSE(ambiguous);
-    CHECK(ambiguous.error().code == "ref.ambiguous");
-    CHECK(ambiguous.error().hint.find("toy_1") != std::string::npos);
+    auto ambiguous =
+        requireError(call(dispatcher, "toy.target.get", obj(R"({"target":{"name":"other"}})")));
+    CHECK(ambiguous.code == "ref.ambiguous");
+    CHECK(ambiguous.hint.find("toy_1") != std::string::npos);
 }
 
 TEST_CASE("a command that runs another keeps its own resolved arguments in the log and history") {
@@ -774,9 +751,8 @@ TEST_CASE("a command that runs another keeps its own resolved arguments in the l
 
     // A failing inner command leaves them alone too.
     inner = "other";
-    auto failed = call(dispatcher, "toy.wrap", selector);
-    REQUIRE_FALSE(failed);
-    CHECK(failed.error().code == "ref.ambiguous");
+    auto failed = requireError(call(dispatcher, "toy.wrap", selector));
+    CHECK(failed.code == "ref.ambiguous");
     CHECK(host.records.back().args == selector);
 
     // And the next top-level command still logs its own resolved arguments.
@@ -789,13 +765,13 @@ TEST_CASE("transaction rollback failure preserves the initiating error") {
     FakeHost host;
     Dispatcher dispatcher(registry, host);
     host.failRollback = true;
-    auto result = dispatcher.transact("rollback", Origin{}, []() -> Result<json::Value> {
-        return Error("test.command", "command failed");
-    });
-    REQUIRE_FALSE(result);
-    CHECK(result.error().code == "test.rollback");
-    REQUIRE(result.error().details.size() == 1);
-    CHECK(result.error().details[0].code == "test.command");
+    auto result =
+        requireError(dispatcher.transact("rollback", Origin{}, []() -> Result<json::Value> {
+            return Error("test.command", "command failed");
+        }));
+    CHECK(result.code == "test.rollback");
+    REQUIRE(result.details.size() == 1);
+    CHECK(result.details[0].code == "test.command");
 }
 
 TEST_CASE("savepoint capture refuses handlers and restore failure poisons caught transactions") {
@@ -804,9 +780,8 @@ TEST_CASE("savepoint capture refuses handlers and restore failure poisons caught
     Dispatcher bus(registry, host);
     host.failCapture = true;
     auto result = bus.transact("capture", testOrigin, [&]() -> Result<json::Value> {
-        auto rejected = bus.execute({"toy.add", obj(R"({"value":3})"), testOrigin});
-        REQUIRE_FALSE(rejected);
-        CHECK(rejected.error().code == "test.capture");
+        auto rejected = requireError(bus.execute({"toy.add", obj(R"({"value":3})"), testOrigin}));
+        CHECK(rejected.code == "test.capture");
         CHECK(host.toy.count == 0);
         return json::Value();  // A capture failure may be caught safely.
     });
@@ -814,11 +789,10 @@ TEST_CASE("savepoint capture refuses handlers and restore failure poisons caught
     host.failCapture = false;
     host.failRestore = true;
     result = bus.transact("restore", testOrigin, [&]() -> Result<json::Value> {
-        auto rejected = bus.execute({"toy.fail", obj("{}"), testOrigin});
-        REQUIRE_FALSE(rejected);
-        CHECK(rejected.error().code == "toy.failed");
-        REQUIRE(rejected.error().details.size() == 1);
-        CHECK(rejected.error().details.front().code == "test.restore");
+        auto rejected = requireError(bus.execute({"toy.fail", obj("{}"), testOrigin}));
+        CHECK(rejected.code == "toy.failed");
+        REQUIRE(rejected.details.size() == 1);
+        CHECK(rejected.details.front().code == "test.restore");
         auto blocked = bus.execute({"toy.add", obj(R"({"value":3})"), testOrigin});
         REQUIRE_FALSE(blocked);
         return json::Value();  // Swallowing the call error cannot allow commit.
@@ -837,14 +811,13 @@ TEST_CASE("R13 batch aggregates closed-object structural errors before execution
     auto registry = makeRegistry();
     FakeHost host;
     Dispatcher dispatcher(registry, host);
-    auto result = call(dispatcher, "batch", obj(R"({"lable":3,"label":false,"steps":[
+    auto result = requireError(call(dispatcher, "batch", obj(R"({"lable":3,"label":false,"steps":[
         {"command":"toy.add","args":{"value":1},"arg":{},"as":7},
-        {"commmand":"toy.add","args":false},42]})"));
-    REQUIRE_FALSE(result);
-    CHECK(result.error().code == "command.invalid_args");
-    REQUIRE(result.error().details.size() == 8);
+        {"commmand":"toy.add","args":false},42]})")));
+    CHECK(result.code == "command.invalid_args");
+    REQUIRE(result.details.size() == 8);
     bool labelHint = false, commandHint = false, argsHint = false;
-    for (const auto& error : result.error().details) {
+    for (const auto& error : result.details) {
         CHECK_FALSE(error.hint.empty());
         CHECK(error.path.starts_with("/args/"));
         if (error.path == "/args/lable") labelHint = error.hint.find("label") != std::string::npos;
@@ -935,17 +908,15 @@ TEST_CASE("context and decoder warnings reach successful replies without weakeni
           obj(R"({"type":"array","items":{"type":"object"}})"));
     // The handler was validated against its closed schema before diagnostics
     // were appended. A later call has its own fresh context.
-    auto quiet = dispatcher.execute({"toy.add", obj(R"({"value":1})"), testOrigin});
-    REQUIRE(quiet);
-    CHECK(quiet->find("warnings") == nullptr);
-    auto batch = dispatcher.execute(
+    auto quiet = requireValue(dispatcher.execute({"toy.add", obj(R"({"value":1})"), testOrigin}));
+    CHECK(quiet.find("warnings") == nullptr);
+    auto batch = requireValue(dispatcher.execute(
         {"batch",
          obj(R"({"steps":[{"command":"toy.warn","args":{"value":2}},{"command":"toy.add","args":{"value":1}}]})"),
-         testOrigin});
-    REQUIRE(batch);
-    CHECK(batch->find("warnings") == nullptr);
-    CHECK((*batch)["results"].at(0).find("warnings")->size() == 2);
-    CHECK((*batch)["results"].at(1).find("warnings") == nullptr);
+         testOrigin}));
+    CHECK(batch.find("warnings") == nullptr);
+    CHECK(batch["results"].at(0).find("warnings")->size() == 2);
+    CHECK(batch["results"].at(1).find("warnings") == nullptr);
 }
 
 TEST_CASE("context warnings merge command diagnostics and preserve non-object results") {

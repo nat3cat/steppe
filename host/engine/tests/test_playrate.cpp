@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // Portable master-rate tests: dummy devices and in-process test fixtures only.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <algorithm>
 #include <chrono>
@@ -45,14 +46,11 @@ struct PlayrateHost {
     }
     Result<json::Value> execute(const char* command, std::string_view args = "{}",
                                 std::string gesture = {}) {
-        auto parsed = json::parse(args);
-        REQUIRE(parsed);
-        return bus->execute({command, *parsed, {cmd::Origin::Type::Test, "playrate", {}, gesture}});
+        auto parsed = requireValue(json::parse(args));
+        return bus->execute({command, parsed, {cmd::Origin::Type::Test, "playrate", {}, gesture}});
     }
     json::Value run(const char* command, std::string_view args = "{}", std::string gesture = {}) {
-        auto result = execute(command, args, std::move(gesture));
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        return requireValue(execute(command, args, std::move(gesture)));
     }
     void start(bool anticipative = false) {
         REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 1},
@@ -133,11 +131,10 @@ TEST_CASE("master playrate commands: tempo bake is atomic and retains tempo poin
     CHECK(model::serializeProject(h.app->head()) == model::serializeProject(before));
     h.run("tempo.set", R"({"points":[{"beat":0,"bpm":900}]})");
     const auto bytes = model::serializeProject(h.app->head());
-    auto rejected = h.execute("transport.playrate.apply-to-tempo");
-    REQUIRE_FALSE(rejected);
-    CHECK(rejected.error().code == "tempo.range");
-    CHECK(rejected.error().path.find("/args/tempo/points/") == 0);
-    CHECK_FALSE(rejected.error().hint.empty());
+    auto rejected = requireError(h.execute("transport.playrate.apply-to-tempo"));
+    CHECK(rejected.code == "tempo.range");
+    CHECK(rejected.path.find("/args/tempo/points/") == 0);
+    CHECK_FALSE(rejected.hint.empty());
     CHECK(model::serializeProject(h.app->head()) == bytes);
 }
 
@@ -155,9 +152,8 @@ TEST_CASE("master playrate envelope commands: target, bounds, items and bake gua
     CHECK(h.run("transport.playrate.get")["envelope"].asString() == "en_1");
     CHECK_FALSE(h.execute("env.add", R"({"track":"tr_0","param":"playrate"})"));
     const auto version = h.app->head().version;
-    auto refused = h.execute("transport.playrate.apply-to-tempo");
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "playrate.envelope");
+    auto refused = requireError(h.execute("transport.playrate.apply-to-tempo"));
+    CHECK(refused.code == "playrate.envelope");
     CHECK(h.app->head().version == version);
     CHECK_FALSE(h.execute("autoitem.add", R"({"env":"en_1","position":0,"length":4,
         "baseline":1,"amplitude":2,"points":[{"beat":0,"value":3}]})"));
@@ -304,20 +300,18 @@ TEST_CASE("master playrate envelope replaces scalar in audio and telemetry") {
     OfflineSettings settings;
     settings.endSeconds = .05;
     settings.threads = 1;
-    const auto unity = h.app->renderMix(settings);
-    REQUIRE(unity);
+    const auto unity = requireValue(h.app->renderMix(settings));
     h.run("transport.playrate.set", R"({"rate":2,"preserve_pitch":true})");
     h.run("env.add", R"({"track":"tr_0","param":"playrate","points":[{"beat":0,"value":0.25}]})");
-    const auto pending = h.app->renderMix(settings);
-    REQUIRE(pending);
-    CHECK(pending->audio.frames() == unity->audio.frames() * 4);
+    const auto pending = requireValue(h.app->renderMix(settings));
+    CHECK(pending.audio.frames() == unity.audio.frames() * 4);
     h.start();
     h.run("transport.play");
     h.backend.run(20);
     CHECK(h.app->engine()->transport().sample == 640);
     for (std::size_t channel = 0; channel < 2; ++channel) {
         const auto& captured = h.backend.capture().channels[channel];
-        const auto& expected = pending->audio.channels[channel];
+        const auto& expected = pending.audio.channels[channel];
         const auto count =
             std::min(static_cast<std::size_t>(h.backend.cycles() * 128), expected.size());
         REQUIRE(count > 0);
@@ -327,9 +321,8 @@ TEST_CASE("master playrate envelope replaces scalar in audio and telemetry") {
         CHECK(maxDiff == 0);
     }
     CHECK(h.run("transport.playrate.get")["effective_rate"].asDouble() == .25);
-    auto refused = h.execute("transport.playrate.apply-to-tempo");
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "playrate.playing");
+    auto refused = requireError(h.execute("transport.playrate.apply-to-tempo"));
+    CHECK(refused.code == "playrate.playing");
     h.run("transport.stop");
 }
 
@@ -451,29 +444,27 @@ TEST_CASE("master playrate audio: scalar conversion is exact offline and in both
                     settings.endSeconds = .03;
                     settings.blockSize = 127;
                     settings.threads = 1;
-                    const auto offline = h.app->renderMix(settings);
-                    REQUIRE_MESSAGE(offline, (offline ? "" : offline.error().toString()));
+                    const auto offline = requireValue(h.app->renderMix(settings));
                     settings.blockSize = 512;
-                    const auto other = h.app->renderMix(settings);
-                    REQUIRE(other);
-                    CHECK(other->audio.channels == offline->audio.channels);
-                    CHECK(std::abs(double(offline->audio.frames()) - 1440. / rate) < 2);
+                    const auto other = requireValue(h.app->renderMix(settings));
+                    CHECK(other.audio.channels == offline.audio.channels);
+                    CHECK(std::abs(double(offline.audio.frames()) - 1440. / rate) < 2);
                     h.start(anticipative);
                     h.run("transport.play");
                     if (anticipative)
                         REQUIRE(h.app->engine()->awaitRendered(
-                            static_cast<std::int64_t>(offline->audio.frames())));
+                            static_cast<std::int64_t>(offline.audio.frames())));
                     const auto cycles =
-                        static_cast<std::int64_t>((offline->audio.frames() + 127) / 128);
+                        static_cast<std::int64_t>((offline.audio.frames() + 127) / 128);
                     h.backend.run(cycles);
                     for (std::size_t c = 0; c < 2; ++c) {
                         const auto& actual = h.backend.capture().channels[c];
-                        REQUIRE(actual.size() >= offline->audio.frames());
+                        REQUIRE(actual.size() >= offline.audio.frames());
                         double maxDiff = 0;
-                        for (std::size_t i = 0; i < offline->audio.frames(); ++i)
-                            maxDiff =
-                                std::max(maxDiff, std::abs(double(actual[i]) -
-                                                           double(offline->audio.channels[c][i])));
+                        for (std::size_t i = 0; i < offline.audio.frames(); ++i)
+                            maxDiff = std::max(
+                                maxDiff,
+                                std::abs(double(actual[i]) - double(offline.audio.channels[c][i])));
                         CHECK(maxDiff == 0);
                     }
                     CHECK(h.app->engine()->effectivePlayrate() == rate);
@@ -639,9 +630,7 @@ model::Session rateMidiSession(bool split, bool preserve) {
             t.record.input = input;
         });
     }
-    auto session = edit.commit();
-    REQUIRE_MESSAGE(session, (session ? "" : session.error().toString()));
-    return *session;
+    return requireValue(edit.commit());
 }
 }  // namespace
 
@@ -654,15 +643,13 @@ TEST_CASE(
         settings.endSeconds = .05;
         settings.blockSize = 127;
         settings.threads = 1;
-        const auto reference = renderOffline(session, offlinePool, settings);
-        REQUIRE_MESSAGE(reference, (reference ? "" : reference.error().toString()));
-        REQUIRE(reference->outputLatency == 0);  // take-chain latency is source lookahead
+        const auto reference = requireValue(renderOffline(session, offlinePool, settings));
+        REQUIRE(reference.outputLatency == 0);  // take-chain latency is source lookahead
         settings.blockSize = 17;
-        const auto partitioned = renderOffline(session, offlinePool, settings);
-        REQUIRE(partitioned);
-        CHECK(bool(reference->audio.channels == partitioned->audio.channels));
+        const auto partitioned = requireValue(renderOffline(session, offlinePool, settings));
+        CHECK(bool(reference.audio.channels == partitioned.audio.channels));
         double peak = 0;
-        for (float sample : reference->audio.channels[0])
+        for (float sample : reference.audio.channels[0])
             peak = std::max(peak, std::abs(double(sample)));
         REQUIRE(peak > .01);
         for (bool anticipative : {false, true}) {
@@ -675,13 +662,13 @@ TEST_CASE(
             REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 73, .inputs = 1}));
             REQUIRE(engine.load(session));
             engine.play();
-            const auto count = static_cast<std::int64_t>((reference->audio.frames() + 72) / 73);
+            const auto count = static_cast<std::int64_t>((reference.audio.frames() + 72) / 73);
             if (anticipative) REQUIRE(engine.awaitRendered(count * 73));
             backend.run(count);
             double maxDiff = 0;
             for (std::size_t c = 0; c < 2; ++c)
-                for (std::size_t i = 0; i < reference->audio.frames(); ++i)
-                    maxDiff = std::max(maxDiff, std::abs(double(reference->audio.channels[c][i]) -
+                for (std::size_t i = 0; i < reference.audio.frames(); ++i)
+                    maxDiff = std::max(maxDiff, std::abs(double(reference.audio.channels[c][i]) -
                                                          double(backend.capture().channels[c][i])));
             CHECK(maxDiff == 0);
             CHECK(engine.processErrors() == 0);
@@ -763,26 +750,24 @@ TEST_CASE("master playrate tempo: plugins receive effective BPM through the brid
         settings.endSeconds = .02;
         settings.blockSize = 17;
         settings.threads = 1;
-        const auto small = renderOffline(session, pool, settings);
-        REQUIRE_MESSAGE(small, (small ? "" : small.error().toString()));
+        const auto small = requireValue(renderOffline(session, pool, settings));
         settings.blockSize = 512;
-        const auto reference = renderOffline(session, pool, settings);
-        REQUIRE(reference);
-        CHECK(bool(reference->audio.channels == small->audio.channels));
-        CHECK(reference->audio.channels[0][0] == .06f);
-        CHECK(reference->audio.channels[0][960] == .24f);
+        const auto reference = requireValue(renderOffline(session, pool, settings));
+        CHECK(bool(reference.audio.channels == small.audio.channels));
+        CHECK(reference.audio.channels[0][0] == .06f);
+        CHECK(reference.audio.channels[0][960] == .24f);
         MediaCache media;
         DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 4096});
         Engine engine(pool, media, {.anticipative = true, .workers = 0});
         REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 73}));
         REQUIRE(engine.load(session));
         engine.play();
-        const auto cycles = static_cast<std::int64_t>((reference->audio.frames() + 72) / 73);
+        const auto cycles = static_cast<std::int64_t>((reference.audio.frames() + 72) / 73);
         REQUIRE(engine.awaitRendered(cycles * 73));
         backend.run(cycles);
         double diff = 0;
-        for (std::size_t i = 0; i < reference->audio.frames(); ++i)
-            diff = std::max(diff, std::abs(double(reference->audio.channels[0][i]) -
+        for (std::size_t i = 0; i < reference.audio.frames(); ++i)
+            diff = std::max(diff, std::abs(double(reference.audio.channels[0][i]) -
                                            double(backend.capture().channels[0][i])));
         CHECK(diff == 0);
         engine.stop();
@@ -888,10 +873,9 @@ TEST_CASE("master playrate recording: returning to unity preserves loop pass coo
             if (anticipative) REQUIRE(engine.awaitRendered((i + 1) * 127));
             backend.run(1);
         }
-        const auto takes = engine.stopRecording();
-        REQUIRE(takes);
-        REQUIRE(takes->size() == 1);
-        const auto& take = takes->front();
+        const auto takes = requireValue(engine.stopRecording());
+        REQUIRE(takes.size() == 1);
+        const auto& take = takes.front();
         CHECK(take.frames == 12700);
         REQUIRE(take.segments.size() == 27);
         for (std::size_t i = 0; i < take.segments.size(); ++i) {
@@ -948,15 +932,14 @@ TEST_CASE("master playrate range: a fresh seek matches a nonzero offline timelin
             settings.endSeconds = .027;
             settings.threads = 1;
             settings.blockSize = 127;
-            const auto reference = h.app->renderMix(settings);
-            REQUIRE(reference);
+            const auto reference = requireValue(h.app->renderMix(settings));
             h.start();
             h.run("transport.seek", R"({"seconds":0.007})");
             h.run("transport.play");
-            h.backend.run(static_cast<std::int64_t>((reference->audio.frames() + 127) / 128));
+            h.backend.run(static_cast<std::int64_t>((reference.audio.frames() + 127) / 128));
             double diff = 0;
-            for (std::size_t i = 0; i < reference->audio.frames(); ++i)
-                diff = std::max(diff, std::abs(double(reference->audio.channels[0][i]) -
+            for (std::size_t i = 0; i < reference.audio.frames(); ++i)
+                diff = std::max(diff, std::abs(double(reference.audio.channels[0][i]) -
                                                double(h.backend.capture().channels[0][i])));
             CHECK(diff == 0);
             h.run("transport.stop");
@@ -968,18 +951,17 @@ TEST_CASE(
     PlayrateHost h;
     h.run("transport.playrate.set", R"({"rate":0.25})");
     const auto files = h.files();
-    const auto command = h.execute("render.mix", R"({"name":"too-long","end_beat":3600})");
-    REQUIRE_FALSE(command);
-    CHECK(command.error().code == "render.budget");
-    CHECK_FALSE(command.error().path.empty());
-    CHECK_FALSE(command.error().hint.empty());
+    const auto command =
+        requireError(h.execute("render.mix", R"({"name":"too-long","end_beat":3600})"));
+    CHECK(command.code == "render.budget");
+    CHECK_FALSE(command.path.empty());
+    CHECK_FALSE(command.hint.empty());
     CHECK(h.files() == files);
     auto pool = playrateFixturePool();
     OfflineSettings settings;
     settings.endSeconds = 1800;
-    const auto direct = renderOffline(h.app->head(), pool, settings);
-    REQUIRE_FALSE(direct);
-    CHECK(direct.error().code == "engine.too_long");
+    const auto direct = requireError(renderOffline(h.app->head(), pool, settings));
+    CHECK(direct.code == "engine.too_long");
     settings.startSeconds = std::numeric_limits<double>::infinity();
     settings.endSeconds = std::numeric_limits<double>::infinity();
     CHECK_FALSE(renderOffline(h.app->head(), pool, settings));
@@ -1003,14 +985,12 @@ TEST_CASE("master playrate analysis: opt-out keeps the original timeline audio a
     settings.applyMasterPlayrate = false;
     settings.endSeconds = .04;
     settings.threads = 1;
-    const auto unity = h.app->renderMix(settings);
-    REQUIRE(unity);
+    const auto unity = requireValue(h.app->renderMix(settings));
     h.run("transport.playrate.set", R"({"rate":4,"preserve_pitch":true})");
     h.run("env.add", R"({"track":"tr_0","param":"playrate","points":[{"beat":0,"value":0.25}]})");
-    const auto ignored = h.app->renderMix(settings);
-    REQUIRE(ignored);
-    CHECK(bool(ignored->audio.channels == unity->audio.channels));
-    CHECK(ignored->audio.frames() == 1920);
+    const auto ignored = requireValue(h.app->renderMix(settings));
+    CHECK(bool(ignored.audio.channels == unity.audio.channels));
+    CHECK(ignored.audio.frames() == 1920);
 }
 
 TEST_CASE("master playrate recording: delayed non-unity audio must drain after curve removal") {

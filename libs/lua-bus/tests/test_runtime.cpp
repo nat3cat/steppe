@@ -3,6 +3,7 @@
 // The runtime: named scripts that keep their state, bus events reaching their
 // subscriptions, and `script.run` over the command bus.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <memory>
 #include <string>
@@ -49,27 +50,26 @@ TEST_CASE("the registry's examples pass, script.run among them") {
 
 TEST_CASE("script.run runs Lua on the bus and records lua:<name>") {
     Scene scene;
-    auto out = scene.execute("script.run", R"({
+    auto out = requireValue(scene.execute("script.run", R"({
         "name": "tidier",
         "code": "q.toy.add{value = 4} print('added') return {count = q.toy.get().count}",
         "args": {"unused": true}
-    })");
-    REQUIRE(out);
-    CHECK((*out)["result"]["count"] == 4);
-    CHECK((*out)["script"] == "tidier");
-    CHECK((*out)["log"].size() == 1);
-    CHECK((*out)["log"].at(0) == "added");
-    CHECK((*out)["log_dropped"] == 0);
-    CHECK((*out)["instructions"].isInt());
-    CHECK((*out)["instructions"].asInt() > 0);
+    })"));
+    CHECK(out["result"]["count"] == 4);
+    CHECK(out["script"] == "tidier");
+    CHECK(out["log"].size() == 1);
+    CHECK(out["log"].at(0) == "added");
+    CHECK(out["log_dropped"] == 0);
+    CHECK(out["instructions"].isInt());
+    CHECK(out["instructions"].asInt() > 0);
     CHECK(scene.host.toy.origin == "lua:tidier");
 }
 
 TEST_CASE("script.run's name defaults to the caller's client") {
     Scene scene;
-    auto out = scene.execute("script.run", R"({"code": "q.toy.add{value = 1} return {}"})");
-    REQUIRE(out);
-    CHECK((*out)["script"] == "agent");
+    auto out =
+        requireValue(scene.execute("script.run", R"({"code": "q.toy.add{value = 1} return {}"})"));
+    CHECK(out["script"] == "agent");
     CHECK(scene.host.toy.origin == "lua:agent");
 }
 
@@ -100,16 +100,14 @@ TEST_CASE("a named script keeps its state and its subscriptions") {
     REQUIRE(scene.runtime.run("keeper", "counter = counter + 10", -1.0));
     CHECK(scene.runtime.size() == 1);
     REQUIRE(scene.execute("toy.add", R"({"value": 1})"));
-    auto out = scene.runtime.run("keeper", "return {counter = counter}", -1.0);
-    REQUIRE(out);
-    CHECK(out->result["counter"] == 11);
+    auto out = requireValue(scene.runtime.run("keeper", "return {counter = counter}", -1.0));
+    CHECK(out.result["counter"] == 11);
 
     // A second name is a second state.
     REQUIRE(scene.runtime.run("other", "counter = 99", -1.0));
     CHECK(scene.runtime.size() == 2);
-    auto fresh = scene.runtime.run("keeper", "return {counter = counter}", -1.0);
-    REQUIRE(fresh);
-    CHECK(fresh->result["counter"] == 11);
+    auto fresh = requireValue(scene.runtime.run("keeper", "return {counter = counter}", -1.0));
+    CHECK(fresh.result["counter"] == 11);
 }
 
 TEST_CASE("a handler runs after the command that emitted the event") {
@@ -122,10 +120,9 @@ TEST_CASE("a handler runs after the command that emitted the event") {
     )",
                               -1.0));
     REQUIRE(scene.execute("toy.add", R"({"value": 5})"));
-    auto out = scene.runtime.run("watcher", "return {seen = seen}", -1.0);
-    REQUIRE(out);
-    REQUIRE(out->result["seen"].size() == 1);
-    const json::Value& observed = out->result["seen"].at(0);
+    auto out = requireValue(scene.runtime.run("watcher", "return {seen = seen}", -1.0));
+    REQUIRE(out.result["seen"].size() == 1);
+    const json::Value& observed = out.result["seen"].at(0);
     CHECK(observed.find("event")->asInt() == 5);
     CHECK(observed.find("now")->asInt() == 5);  // the transaction had committed
 }
@@ -140,9 +137,8 @@ TEST_CASE("events are delivered only after a command finished") {
     CHECK(scene.runtime.pendingEvents() == 1);
     scene.runtime.deliver();
     CHECK(scene.runtime.pendingEvents() == 0);
-    auto out = scene.runtime.run("watcher", "return {seen = seen}", -1.0);
-    REQUIRE(out);
-    CHECK(out->result["seen"] == 1);
+    auto out = requireValue(scene.runtime.run("watcher", "return {seen = seen}", -1.0));
+    CHECK(out.result["seen"] == 1);
 }
 
 TEST_CASE("a handler that edits the session cannot run away") {
@@ -158,11 +154,10 @@ TEST_CASE("a handler run by the script's own command is on the script's clock") 
     Scene scene;
     // Commands do not spend the budget, but the handlers they trigger in the
     // running script do: a runaway one still stops the run.
-    auto out = scene.runtime.run(
+    auto out = requireError(scene.runtime.run(
         "spin", "q.on('session.changed', function() while true do end end)\nq.toy.add{value = 1}",
-        100.0);
-    REQUIRE_FALSE(out);
-    CHECK(out.error().code == "script.budget");
+        100.0));
+    CHECK(out.code == "script.budget");
 }
 
 TEST_CASE("clear() forgets every script") {
@@ -179,18 +174,16 @@ TEST_CASE("a host that attaches its commands later rebinds its scripts") {
     // exists; scripts run in between (the registry's examples) must still
     // reach the commands once it does.
     Runtime runtime;
-    auto early = runtime.run("early", "return {sum = 1 + 1}", -1.0);
-    REQUIRE(early);
-    CHECK(early->result["sum"] == 2);
+    auto early = requireValue(runtime.run("early", "return {sum = 1 + 1}", -1.0));
+    CHECK(early.result["sum"] == 2);
 
     cmd::Registry registry = toyRegistry();
     ToyHost host;
     cmd::Dispatcher dispatcher(registry, host);
     runtime.setCommands(registry, dispatcher);
-    auto later =
-        runtime.run("early", "q.toy.add{value = 3} return {count = q.toy.get().count}", -1.0);
-    REQUIRE(later);
-    CHECK(later->result["count"] == 3);
+    auto later = requireValue(
+        runtime.run("early", "q.toy.add{value = 3} return {count = q.toy.get().count}", -1.0));
+    CHECK(later.result["count"] == 3);
 }
 
 TEST_CASE("a script cannot run itself from a handler") {
@@ -213,18 +206,17 @@ TEST_CASE("a script cannot run itself from a handler") {
 
 TEST_CASE("delivering a handler preserves the running script's instruction hook") {
     Scene scene;
-    auto out = scene.runtime.run("budget", R"(
+    auto out = requireValue(scene.runtime.run("budget", R"(
         q.on('session.changed', function() seen = true end)
         q.toy.add{value = 1}
         local sum = 0
         for i = 1, 10000 do sum = sum + i end
         return {seen = seen, sum = sum}
     )",
-                                 -1.0);
-    REQUIRE(out);
-    CHECK(out->result["seen"] == true);
-    CHECK(out->result["sum"] == 50005000);
-    CHECK(out->instructions >= scene.runtime.find("budget")->options().hookCount);
+                                              -1.0));
+    CHECK(out.result["seen"] == true);
+    CHECK(out.result["sum"] == 50005000);
+    CHECK(out.instructions >= scene.runtime.find("budget")->options().hookCount);
 }
 
 TEST_CASE("Lua receives command warnings directly and inside a batch") {
@@ -245,12 +237,11 @@ TEST_CASE("Lua receives command warnings directly and inside a batch") {
     Runtime runtime(&registry);
     runtime.setCommands(registry, bus);
     host.useScripts(runtime);
-    auto result = bus.execute(
+    auto result = requireValue(bus.execute(
         {"script.run",
          obj(R"({"name":"warnings","code":"local a=q.toy.warning(); local b; q.batch('warnings',function() b=q.run('toy.warning',{}) end); assert(q.toy.get().warnings==nil); return {direct=a,batch=b}"})"),
-         visitor});
-    REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-    const auto& value = (*result)["result"];
+         visitor}));
+    const auto& value = result["result"];
     const auto* direct = value.find("direct");
     const auto* batch = value.find("batch");
     REQUIRE(direct);

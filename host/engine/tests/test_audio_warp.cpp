@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -42,9 +43,7 @@ struct WarpHost {
         return bus->execute({name, *json::parse(args), {cmd::Origin::Type::Test, "warp", {}}});
     }
     json::Value run(const char* name, std::string_view args = "{}") {
-        auto r = call(name, args);
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
+        return requireValue(call(name, args));
     }
 };
 }  // namespace
@@ -93,11 +92,11 @@ TEST_CASE("zero-crossing split refuses MIDI with a corrective hint") {
     WarpHost h;
     h.run("item.add", R"({"track":"tr_1","notation":"voice a; 1: C4:w"})");
     const auto before = model::serializeProject(h.app->head());
-    auto result = h.call("item.split", R"({"item":"it_2","at":1,"snap":"zero_crossing"})");
-    REQUIRE_FALSE(result);
-    CHECK(result.error().code == "item.split_not_audio");
-    CHECK(result.error().path == "/args/item");
-    CHECK(result.error().hint.find("snap none") != std::string::npos);
+    auto result =
+        requireError(h.call("item.split", R"({"item":"it_2","at":1,"snap":"zero_crossing"})"));
+    CHECK(result.code == "item.split_not_audio");
+    CHECK(result.path == "/args/item");
+    CHECK(result.hint.find("snap none") != std::string::npos);
     CHECK(model::serializeProject(h.app->head()) == before);
 }
 
@@ -138,16 +137,14 @@ TEST_CASE("stretch marker insertion keeps source timing and does not duplicate a
     InstancePool pool(resolver);
     const OfflineSettings settings{
         .startSeconds = 0, .endSeconds = 1, .projectDir = h.app->projectDir()};
-    auto before = renderOffline(h.app->head(), pool, settings);
-    REQUIRE(before);
+    auto before = requireValue(renderOffline(h.app->head(), pool, settings));
     h.run("take.stretch.add", R"({"take":"tk_1","item_pos":0.375})");
     const model::Id take{model::Kind::Take, 1};
     const auto& markers = h.app->head().takes.find(take)->stretchMarkers;
     REQUIRE(markers.size() == 3);
     CHECK(markers[1].sourcePos == .5);
-    auto after = renderOffline(h.app->head(), pool, settings);
-    REQUIRE(after);
-    CHECK(bool(before->audio.channels == after->audio.channels));
+    auto after = requireValue(renderOffline(h.app->head(), pool, settings));
+    CHECK(bool(before.audio.channels == after.audio.channels));
     REQUIRE(h.app->undo());
     CHECK(h.app->head().takes.find(take)->stretchMarkers.empty());
     REQUIRE(h.app->redo());
@@ -193,17 +190,15 @@ TEST_CASE("short variable warp is deterministic and preserves linked channel pol
         CHECK(std::atan2(imaginary, real) == doctest::Approx(17 * .07).epsilon(.04));
     }
     take.stretchMarkers = {{0, 0, 0}, {.5, .5, 0}};
-    auto identity = warpAudio(input, take, 24000);
-    REQUIRE(identity);
-    CHECK(bool(identity->channels == input.channels));
+    auto identity = requireValue(warpAudio(input, take, 24000));
+    CHECK(bool(identity.channels == input.channels));
 }
 TEST_CASE("transient detection handles silence antiphase drums and repeatability") {
     audio::AudioData input;
     input.sampleRate = 48000;
     input.channels.assign(2, std::vector<float>(48000));
-    auto silence = detectTransients(input, .5);
-    REQUIRE(silence);
-    CHECK(silence->empty());
+    auto silence = requireValue(detectTransients(input, .5));
+    CHECK(silence.empty());
     for (int at : {4800, 19200, 33600})
         for (int n = 0; n < 4800; ++n) {
             const auto i = static_cast<std::size_t>(at + n);
@@ -227,11 +222,10 @@ TEST_CASE("warp prepared source snapshots retain old buffers and both executors 
         return Error("test.plugin", "no plugin");
     };
     InstancePool offlinePool(resolver);
-    auto rendered =
+    auto rendered = requireValue(
         renderOffline(session, offlinePool,
-                      {.startSeconds = 0, .endSeconds = 1, .projectDir = h.app->projectDir()});
-    REQUIRE_MESSAGE(rendered, (rendered ? "" : rendered.error().toString()));
-    REQUIRE(rendered->warnings.empty());
+                      {.startSeconds = 0, .endSeconds = 1, .projectDir = h.app->projectDir()}));
+    REQUIRE(rendered.warnings.empty());
     for (bool ahead : {false, true}) {
         InstancePool pool(resolver);
         MediaCache cache;
@@ -250,7 +244,7 @@ TEST_CASE("warp prepared source snapshots retain old buffers and both executors 
         CHECK(engine.processErrors() == 0);
         CHECK(engine.anticipationMisses() == 0);
         for (std::size_t c = 0; c < 2; ++c)
-            CHECK(std::equal(rendered->audio.channels[c].begin(), rendered->audio.channels[c].end(),
+            CHECK(std::equal(rendered.audio.channels[c].begin(), rendered.audio.channels[c].end(),
                              backend.capture().channels[c].begin() + engine.outputLatency()));
         CHECK(sources->takes.at({model::Kind::Take, 1}).itemLocal);
     }
@@ -308,10 +302,9 @@ TEST_CASE("audio bundles retain shared preparation through stem selection and co
     const auto& t = *s.takes.find({model::Kind::Take, 1});
     REQUIRE(t.warpPeers.size() == 2);
     MediaCache cache;
-    auto prepared = cache.prepareSources(s, h.app->projectDir(), 48000);
-    REQUIRE(prepared);
-    CHECK(bool((*prepared)->takes.at({model::Kind::Take, 1}).data->channels ==
-               (*prepared)->takes.at({model::Kind::Take, 2}).data->channels));
+    auto prepared = requireValue(cache.prepareSources(s, h.app->projectDir(), 48000));
+    CHECK(bool(prepared->takes.at({model::Kind::Take, 1}).data->channels ==
+               prepared->takes.at({model::Kind::Take, 2}).data->channels));
     h.run("take.stretch.move", R"({"take":"tk_1","index":1,"item_pos":0.26})");
     CHECK(h.app->head().takes.find({model::Kind::Take, 2})->stretchMarkers[1].itemPos == .26);
     const auto before = model::serializeProject(h.app->head());
@@ -407,9 +400,9 @@ TEST_CASE("hit detection job completes only after its one result edit commits") 
     CHECK(pending->find("status")->asString() == "running");
     h.bus->flushJobEvents();
     REQUIRE(h.app->head().takes.find({model::Kind::Take, 1})->transients);
-    auto status = h.bus->execute({"job.get", job, {cmd::Origin::Type::Test, "warp", {}}});
-    REQUIRE(status);
-    CHECK(status->find("status")->asString() == "done");
+    auto status =
+        requireValue(h.bus->execute({"job.get", job, {cmd::Origin::Type::Test, "warp", {}}}));
+    CHECK(status.find("status")->asString() == "done");
     const auto* committed = h.app->versions().version(h.app->head().version);
     REQUIRE(committed);
     CHECK(committed->parents == std::vector<std::uint64_t>{version});
@@ -434,11 +427,9 @@ TEST_CASE("audio hit detection finds bass and plucked harmonic attacks") {
                 input.channels[0][static_cast<std::size_t>(at + n)] += static_cast<float>(
                     .3 * std::min(1., time / .003) * std::exp(-time * 12) * note);
             }
-        auto hits = detectTransients(input, .5);
-        REQUIRE(hits);
-        REQUIRE(hits->size() == 3);
-        for (std::size_t i = 0; i < 3; ++i)
-            CHECK(std::abs((*hits)[i] - (.1 + double(i) * .4)) < .012);
+        auto hits = requireValue(detectTransients(input, .5));
+        REQUIRE(hits.size() == 3);
+        for (std::size_t i = 0; i < 3; ++i) CHECK(std::abs(hits[i] - (.1 + double(i) * .4)) < .012);
     }
 }
 TEST_CASE("variable audio warp retains pitch and places drum attacks near anchors") {
@@ -450,13 +441,12 @@ TEST_CASE("variable audio warp retains pitch and places drum attacks near anchor
             static_cast<float>(.3 * std::sin(2 * 3.141592653589793 * 440 * double(i) / 48000));
     model::Take take;
     take.stretchMarkers = {{0, 0, 0}, {.5, .35, 0}, {1, 1, 0}};
-    auto tone = warpAudio(input, take, 48000);
-    REQUIRE(tone);
+    auto tone = requireValue(warpAudio(input, take, 48000));
     for (const auto range : {std::pair{4800, 12000}, std::pair{24000, 36000}}) {
         std::vector<std::size_t> crossings;
         for (int i = range.first; i < range.second; ++i)
-            if (tone->channels[0][static_cast<std::size_t>(i)] <= 0 &&
-                tone->channels[0][static_cast<std::size_t>(i + 1)] > 0)
+            if (tone.channels[0][static_cast<std::size_t>(i)] <= 0 &&
+                tone.channels[0][static_cast<std::size_t>(i + 1)] > 0)
                 crossings.push_back(static_cast<std::size_t>(i));
         REQUIRE(crossings.size() > 20);
         const double frequency =
@@ -469,13 +459,11 @@ TEST_CASE("variable audio warp retains pitch and places drum attacks near anchor
             input.channels[0][static_cast<std::size_t>(at + n)] =
                 static_cast<float>(.8 * std::exp(-double(n) / 250) * std::cos(double(n) * .08));
     take.stretchMarkers = {{0, 0, 0}, {.25, .2, 0}, {.5, .55, 0}, {.75, .8, 0}, {1, 1, 0}};
-    auto drums = warpAudio(input, take, 48000);
-    REQUIRE(drums);
-    auto hits = detectTransients(*drums, .5);
-    REQUIRE(hits);
-    REQUIRE(hits->size() == 3);
+    auto drums = requireValue(warpAudio(input, take, 48000));
+    auto hits = requireValue(detectTransients(drums, .5));
+    REQUIRE(hits.size() == 3);
     for (std::size_t i = 0; i < 3; ++i)
-        CHECK(std::abs((*hits)[i] - take.stretchMarkers[i + 1].itemPos) < .02);
+        CHECK(std::abs(hits[i] - take.stretchMarkers[i + 1].itemPos) < .02);
 }
 
 TEST_CASE("pending hit detection does not overwrite newer manual candidates") {
@@ -519,18 +507,17 @@ TEST_CASE("pending hit detection does not overwrite newer manual candidates") {
     REQUIRE_FALSE(h.app->head().takes.find({model::Kind::Take, 1})->transients);
     // An explicit edit before draining the posted worker result wins.
     auto transaction =
-        h.app->beginTransaction({cmd::Origin::Type::Test, "warp", {}}, "Manual hits");
-    REQUIRE(transaction);
+        requireValue(h.app->beginTransaction({cmd::Origin::Type::Test, "warp", {}}, "Manual hits"));
     h.app->txn().modify<model::Take>({model::Kind::Take, 1}, [](auto& t) {
         t.transients = model::Transients{"manual", "", .5, {.25}};
     });
-    REQUIRE(h.app->commitTransaction(*transaction));
+    REQUIRE(h.app->commitTransaction(transaction));
     h.bus->flushJobEvents();
     CHECK(h.app->head().takes.find({model::Kind::Take, 1})->transients->positions ==
           std::vector<double>{.25});
-    auto status = h.bus->execute({"job.get", job, {cmd::Origin::Type::Test, "warp", {}}});
-    REQUIRE(status);
-    CHECK(status->find("status")->asString() == "failed");
+    auto status =
+        requireValue(h.bus->execute({"job.get", job, {cmd::Origin::Type::Test, "warp", {}}}));
+    CHECK(status.find("status")->asString() == "failed");
 }
 
 TEST_CASE("warped sources render identically through a dedicated bridge") {
@@ -543,8 +530,7 @@ TEST_CASE("warped sources render identically through a dedicated bridge") {
     fx.isolation = model::Isolation::Dedicated;
     const auto id = edit.create(fx);
     edit.modify<model::Track>({model::Kind::Track, 1}, [&](auto& tr) { tr.chain.push_back(id); });
-    auto session = edit.commit();
-    REQUIRE(session);
+    auto session = requireValue(edit.commit());
     auto resolver = [](const model::PluginRef& ref) -> Result<host::PluginInfo> {
         const std::filesystem::path fixture = FIXTURE_CLAP_PATH;
         host::ScanOptions options;
@@ -556,17 +542,16 @@ TEST_CASE("warped sources render identically through a dedicated bridge") {
         return Error("engine.plugin_missing", "gain fixture missing");
     };
     InstancePool offlinePool(resolver);
-    auto offline =
-        renderOffline(*session, offlinePool,
-                      {.startSeconds = 0, .endSeconds = .5, .projectDir = h.app->projectDir()});
-    REQUIRE(offline);
-    REQUIRE(offline->warnings.empty());
+    auto offline = requireValue(
+        renderOffline(session, offlinePool,
+                      {.startSeconds = 0, .endSeconds = .5, .projectDir = h.app->projectDir()}));
+    REQUIRE(offline.warnings.empty());
     InstancePool pool(resolver);
     MediaCache cache;
     DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 32768});
     Engine engine(pool, cache, {.anticipative = true, .workers = 0});
     REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
-    REQUIRE(engine.load(*session, h.app->projectDir()));
+    REQUIRE(engine.load(session, h.app->projectDir()));
     engine.play();
     for (int n = 0; n < 256; ++n) {
         REQUIRE(engine.awaitRendered((n + 1) * 128));
@@ -575,7 +560,7 @@ TEST_CASE("warped sources render identically through a dedicated bridge") {
     engine.stop();
     CHECK(engine.processErrors() == 0);
     for (std::size_t c = 0; c < 2; ++c)
-        CHECK(std::equal(offline->audio.channels[c].begin(), offline->audio.channels[c].end(),
+        CHECK(std::equal(offline.audio.channels[c].begin(), offline.audio.channels[c].end(),
                          backend.capture().channels[c].begin() + engine.outputLatency()));
 }
 
@@ -586,20 +571,18 @@ TEST_CASE("slice at closely spaced hits keeps complementary fades and the origin
         return Error("test.plugin", "no plugin");
     };
     InstancePool beforePool(resolver), afterPool(resolver);
-    auto before =
+    auto before = requireValue(
         renderOffline(h.app->head(), beforePool,
-                      {.startSeconds = 0, .endSeconds = 1, .projectDir = h.app->projectDir()});
-    REQUIRE(before);
+                      {.startSeconds = 0, .endSeconds = 1, .projectDir = h.app->projectDir()}));
     h.run("audio.quantize", R"({"items":["it_1"],"grid":0.25,"mode":"slice","strength":0})");
-    auto after =
+    auto after = requireValue(
         renderOffline(h.app->head(), afterPool,
-                      {.startSeconds = 0, .endSeconds = 1, .projectDir = h.app->projectDir()});
-    REQUIRE(after);
+                      {.startSeconds = 0, .endSeconds = 1, .projectDir = h.app->projectDir()}));
     double residual = 0;
     for (std::size_t c = 0; c < 2; ++c)
-        for (std::size_t n = 0; n < before->audio.frames(); ++n)
-            residual = std::max(residual, std::abs(double(before->audio.channels[c][n]) -
-                                                   double(after->audio.channels[c][n])));
+        for (std::size_t n = 0; n < before.audio.frames(); ++n)
+            residual = std::max(residual, std::abs(double(before.audio.channels[c][n]) -
+                                                   double(after.audio.channels[c][n])));
     CHECK(residual < 1e-5);
 }
 
@@ -619,13 +602,13 @@ TEST_CASE("a command that runs another command is recorded with its own argument
     CHECK(invocations[0].args.find("items"));
     CHECK(invocations[0].args.find("grid"));
     CHECK_FALSE(invocations[0].args.find("at"));  // item.split's
-    const auto replayed = h.app->replay(h.registry, base, invocations, h.app->head().version + 1);
-    REQUIRE_MESSAGE(replayed, (replayed ? "" : replayed.error().toString()));
-    CHECK(replayed->session.items.size() == h.app->head().items.size());
+    const auto replayed =
+        requireValue(h.app->replay(h.registry, base, invocations, h.app->head().version + 1));
+    CHECK(replayed.session.items.size() == h.app->head().items.size());
     for (const auto& entry : h.app->head().items) {
-        const auto* other = replayed->session.items.find(entry.id);
+        const auto* other = replayed.session.items.find(entry.id);
         REQUIRE(other);
-        CHECK(model::itemSpan(replayed->session, *other).startSec ==
+        CHECK(model::itemSpan(replayed.session, *other).startSec ==
               doctest::Approx(model::itemSpan(h.app->head(), *entry.value).startSec));
     }
 }
@@ -654,8 +637,7 @@ TEST_CASE("a warped stem retains its bundle inputs and ignores unrelated missing
     item.takes = {tk};
     item.activeTake = tk;
     edit.create(item);
-    auto s = edit.commit();
-    REQUIRE(s);
+    auto s = requireValue(edit.commit());
     auto resolver = [](const model::PluginRef&) -> Result<host::PluginInfo> {
         return Error("test.plugin", "no plugin");
     };
@@ -666,9 +648,8 @@ TEST_CASE("a warped stem retains its bundle inputs and ignores unrelated missing
     settings.projectDir = h.app->projectDir();
     settings.track = model::Id{model::Kind::Track, 1};
     settings.media = &cache;
-    auto stem = renderOffline(*s, pool, settings);
-    REQUIRE_MESSAGE(stem, (stem ? "" : stem.error().toString()));
-    CHECK(stem->warnings.empty());
+    auto stem = requireValue(renderOffline(s, pool, settings));
+    CHECK(stem.warnings.empty());
     REQUIRE(cache.sources());
     CHECK(cache.sources()->takes.contains({model::Kind::Take, 2}));
     CHECK_FALSE(cache.sources()->takes.contains(tk));
@@ -688,13 +669,11 @@ TEST_CASE("source budgets count shared scalar media once across repeated clips")
         item.position = double(i + 1) * 4;
         edit.create(item);
     }
-    auto session = edit.commit();
-    REQUIRE(session);
+    auto session = requireValue(edit.commit());
     MediaCache cache;
-    auto sources = cache.prepareSources(*session, h.app->projectDir(), 48000);
-    REQUIRE_MESSAGE(sources, (sources ? "" : sources.error().toString()));
-    CHECK((*sources)->takes.size() == 801);
-    CHECK((*sources)->takes.at(last).data == (*sources)->takes.at({model::Kind::Take, 1}).data);
+    auto sources = requireValue(cache.prepareSources(session, h.app->projectDir(), 48000));
+    CHECK(sources->takes.size() == 801);
+    CHECK(sources->takes.at(last).data == sources->takes.at({model::Kind::Take, 1}).data);
 }
 
 TEST_CASE("warped buffers cover separately rounded fractional item boundaries") {
@@ -709,12 +688,10 @@ TEST_CASE("warped buffers cover separately rounded fractional item boundaries") 
     edit.modify<model::Take>({model::Kind::Take, 1}, [](auto& take) {
         take.stretchMarkers = {{0, 0, 0}, {duration, duration, 0}};
     });
-    auto s = edit.commit();
-    REQUIRE(s);
+    auto s = requireValue(edit.commit());
     MediaCache cache;
-    auto sources = cache.prepareSources(*s, h.app->projectDir(), 48000);
-    REQUIRE(sources);
-    const auto& data = (*sources)->takes.at({model::Kind::Take, 1}).data;
+    auto sources = requireValue(cache.prepareSources(s, h.app->projectDir(), 48000));
+    const auto& data = sources->takes.at({model::Kind::Take, 1}).data;
     REQUIRE(data);
     REQUIRE(data->frames() == 11);
     CHECK(std::abs(data->channels[0][10]) > .1f);

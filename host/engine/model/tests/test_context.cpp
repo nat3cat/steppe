@@ -3,6 +3,7 @@
 // The context track in the model (ADR-0095): points, the index, sections, the file
 // and the rules for a file an older or newer build touched.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <supple/base/sha256.h>
 #include <supple/model/context.h>
@@ -151,9 +152,8 @@ TEST_CASE("the invariants refuse two points of a type at a beat, a bad beat and 
         EditTxn t(Session::create(), 1);
         t.create(key(0, "C", "major"));
         t.create(key(0, "D", "major"));
-        const auto bad = t.commit();
-        REQUIRE_FALSE(bad);
-        CHECK(bad.error().code == "model.invariant");
+        const auto bad = requireError(t.commit());
+        CHECK(bad.code == "model.invariant");
     }
     {  // a key and a chord may share a beat
         EditTxn t(Session::create(), 1);
@@ -193,14 +193,13 @@ TEST_CASE("context points and a region's section flag save, reopen and serialize
     CHECK(doc["project"]["next_ids"]["cx"].asDouble() == 4);
     CHECK_FALSE(doc["rulers"]["regions"]["rg_1"]["section"].asBool());
     std::vector<schema::Warning> warnings;
-    auto back = projectFromJson(doc, &warnings);
-    REQUIRE(back);
+    auto back = requireValue(projectFromJson(doc, &warnings));
     CHECK(warnings.empty());
-    CHECK(projectToJson(*back) == doc);
-    CHECK(back->context.size() == 3);
-    CHECK(back->next[Kind::Context] == 4);
-    CHECK_FALSE(back->regions.find({Kind::Region, 1})->section);
-    CHECK(harmony::printChord(*chordAt(*back, 5)) == "Cm7");
+    CHECK(projectToJson(back) == doc);
+    CHECK(back.context.size() == 3);
+    CHECK(back.next[Kind::Context] == 4);
+    CHECK_FALSE(back.regions.find({Kind::Region, 1})->section);
+    CHECK(harmony::printChord(*chordAt(back, 5)) == "Cm7");
     // A project without points writes nothing new: no section, no counter.
     json::Value plain = projectToJson(Session::create());
     CHECK_FALSE(plain.find("context"));
@@ -212,9 +211,8 @@ TEST_CASE("a region without a section member is a section") {
     auto doc = projectToJson(Session::create());
     doc["rulers"]["regions"]["rg_1"] = json::parse(R"({"start":0,"end":4,"name":"Verse"})").value();
     doc["project"]["next_ids"]["rg"] = 2;
-    auto s = projectFromJson(doc);
-    REQUIRE(s);
-    CHECK(s->regions.find({Kind::Region, 1})->section);
+    auto s = requireValue(projectFromJson(doc));
+    CHECK(s.regions.find({Kind::Region, 1})->section);
 }
 
 // A file that went through an older build comes back with the points and without the
@@ -229,21 +227,19 @@ TEST_CASE("a hand-edited context section opens: derived counter, repaired duplic
         auto doc = base();
         doc["project"]["next_ids"].asObject().erase("cx");
         std::vector<schema::Warning> warnings;
-        auto s = projectFromJson(doc, &warnings);
-        REQUIRE(s);
-        CHECK(s->next[Kind::Context] == 4);
+        auto s = requireValue(projectFromJson(doc, &warnings));
+        CHECK(s.next[Kind::Context] == 4);
         CHECK(hasWarning(warnings, "project.counter_derived"));
         // The next point does not reuse an id.
-        EditTxn t(*s, 9);
+        EditTxn t(s, 9);
         CHECK(t.create(chord(8, "D")) == Id{Kind::Context, 4});
     }
     SUBCASE("the counter is low") {
         auto doc = base();
         doc["project"]["next_ids"]["cx"] = 2;
         std::vector<schema::Warning> warnings;
-        auto s = projectFromJson(doc, &warnings);
-        REQUIRE(s);
-        CHECK(s->next[Kind::Context] == 4);
+        auto s = requireValue(projectFromJson(doc, &warnings));
+        CHECK(s.next[Kind::Context] == 4);
         CHECK(hasWarning(warnings, "project.counter_derived"));
     }
     SUBCASE("the counter is right: no warning") {
@@ -258,15 +254,14 @@ TEST_CASE("a hand-edited context section opens: derived counter, repaired duplic
         doc["context"]["points"]["cx_5"] =
             json::parse(R"({"beat":0,"type":"key","tonic":"D","scale":"minor"})").value();
         std::vector<schema::Warning> warnings;
-        auto s = projectFromJson(doc, &warnings);
-        REQUIRE(s);
-        CHECK(s->context.size() == 3);
-        CHECK(s->context.contains({Kind::Context, 2}));
-        CHECK_FALSE(s->context.contains({Kind::Context, 9}));
-        CHECK_FALSE(s->context.contains({Kind::Context, 5}));
-        CHECK(harmony::printChord(*chordAt(*s, 4)) == "G");
+        auto s = requireValue(projectFromJson(doc, &warnings));
+        CHECK(s.context.size() == 3);
+        CHECK(s.context.contains({Kind::Context, 2}));
+        CHECK_FALSE(s.context.contains({Kind::Context, 9}));
+        CHECK_FALSE(s.context.contains({Kind::Context, 5}));
+        CHECK(harmony::printChord(*chordAt(s, 4)) == "G");
         CHECK(hasWarning(warnings, "project.context_duplicate"));
-        CHECK(s->next[Kind::Context] == 4);  // the dropped ids' numbers do not move it
+        CHECK(s.next[Kind::Context] == 4);  // the dropped ids' numbers do not move it
     }
     SUBCASE("a chord quality and a scale this build lacks are kept as data") {
         auto doc = base();
@@ -322,12 +317,9 @@ std::uint64_t addPoint(VersionStore& vs, ContextPoint p) {
     EditTxn t(*vs.head(), vs.nextVersion());
     const Id id = t.create(p);
     auto changes = t.changes();
-    auto s = t.commit();
-    REQUIRE(s);
+    auto s = requireValue(t.commit());
     TxnRecord txn{"chord.set", "test", {{"chord.set", json::Value::object()}}, {}};
-    auto v = vs.commit(std::move(*s), txn, std::move(changes), {id});
-    REQUIRE(v);
-    return *v;
+    return requireValue(vs.commit(std::move(s), txn, std::move(changes), {id}));
 }
 }  // namespace
 
@@ -351,10 +343,9 @@ TEST_CASE("a saved branch without the cx counter is not handed an id its lineage
         branches["main_hash"] = "sha256:" + sha256Hex(json::writeCanonical(doc));
         doc["branches"] = std::move(branches);
     }
-    auto opened = projectFileFromJson(doc);
-    REQUIRE(opened);
-    REQUIRE_FALSE(opened->branchesDropped);
-    VersionStore& back = opened->store;
+    auto opened = requireValue(projectFileFromJson(doc));
+    REQUIRE_FALSE(opened.branchesDropped);
+    VersionStore& back = opened.store;
     REQUIRE(back.branches().size() == 2);
     // Both branches continue past cx_2, which "other" still holds and main's redo does.
     EditTxn t(*back.head("main"), back.nextVersion());

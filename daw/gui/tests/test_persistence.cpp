@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <condition_variable>
 #include <filesystem>
 #include <mutex>
@@ -127,11 +128,9 @@ TEST_CASE("UI state written in the background never overtakes a later flush") {
         zoom = 120;
         REQUIRE(p.flush(project));  // after the pending write: the newest state wins
     }
-    auto bytes = readFile(dir / "song.ui.json");
-    REQUIRE(bytes);
-    const auto doc = json::parse(std::string(bytes->begin(), bytes->end()));
-    REQUIRE(doc);
-    CHECK(doc->find("view")->find("zoom")->asDouble() == 120);
+    auto bytes = requireValue(readFile(dir / "song.ui.json"));
+    const auto doc = requireValue(json::parse(std::string(bytes.begin(), bytes.end())));
+    CHECK(doc.find("view")->find("zoom")->asDouble() == 120);
     std::filesystem::remove_all(dir);
 }
 
@@ -191,11 +190,9 @@ TEST_CASE("audit3: missing sidecar restores defaults") {
     persistence.tick(second);
     CHECK(value == 1);
     REQUIRE(persistence.flush(second));
-    auto bytes = readFile(gui::UiPersistence::fileFor(second));
-    REQUIRE(bytes);
-    const auto doc = json::parse(std::string(bytes->begin(), bytes->end()));
-    REQUIRE(doc);
-    CHECK(doc->find("value")->asInt() == 1);
+    auto bytes = requireValue(readFile(gui::UiPersistence::fileFor(second)));
+    const auto doc = requireValue(json::parse(std::string(bytes.begin(), bytes.end())));
+    CHECK(doc.find("value")->asInt() == 1);
 }
 
 TEST_CASE(
@@ -222,12 +219,10 @@ TEST_CASE(
     p.tick(two, 2);
     CHECK(zoom == 80);
     CHECK(panel == 0);
-    auto bytes = readFile(gui::UiPersistence::fileFor(one));
-    REQUIRE(bytes);
-    auto old = json::parse(std::string(bytes->begin(), bytes->end()));
-    REQUIRE(old);
-    CHECK((*old)["zoom"].asInt() == 123);
-    CHECK((*old)["panel"].asInt() == 1);
+    auto bytes = requireValue(readFile(gui::UiPersistence::fileFor(one)));
+    auto old = requireValue(json::parse(std::string(bytes.begin(), bytes.end())));
+    CHECK(old["zoom"].asInt() == 123);
+    CHECK(old["panel"].asInt() == 1);
     zoom = 160;
     panel = 1;
     REQUIRE(writeFileAtomic(gui::UiPersistence::fileFor(copy),
@@ -268,7 +263,6 @@ TEST_CASE("audit3: unsupported sidecar major resets defaults and stays byte-iden
     REQUIRE(p.flush(project));
     p.prepareProjectSwitch();
     p.tick(dir / "next.json", 2);
-    auto bytes = readFile(gui::UiPersistence::fileFor(project));
-    REQUIRE(bytes);
-    CHECK(std::string(bytes->begin(), bytes->end()) == future);
+    auto bytes = requireValue(readFile(gui::UiPersistence::fileFor(project)));
+    CHECK(std::string(bytes.begin(), bytes.end()) == future);
 }

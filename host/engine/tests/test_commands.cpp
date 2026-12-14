@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
 #include <supple/product.h>
+#include <supple/test/result.h>
 #include "../../../tests/file_platform.h"
 
 #include <clocale>
@@ -49,15 +50,11 @@ std::unique_ptr<EngineApp> makeApp(const fs::path& path,
 const cmd::Origin kOrigin{cmd::Origin::Type::Test, "commands", ""};
 json::Value j(std::string_view text) { return json::parse(text).value(); }
 json::Value run(cmd::Dispatcher& bus, std::string name, std::string_view args) {
-    auto result = bus.execute({std::move(name), j(args), kOrigin});
-    REQUIRE_MESSAGE(result, (result ? std::string() : result.error().toString()));
-    return *result;
+    return requireValue(bus.execute({std::move(name), j(args), kOrigin}));
 }
 // Runs a command that must fail and returns its error.
 Error failure(cmd::Dispatcher& bus, std::string name, std::string_view args) {
-    auto result = bus.execute({std::move(name), j(args), kOrigin});
-    REQUIRE_FALSE(result);
-    return result.error();
+    return requireError(bus.execute({std::move(name), j(args), kOrigin}));
 }
 // Runs a command that must fail and returns its error code ("" when it worked).
 std::string fails(cmd::Dispatcher& bus, std::string name, std::string_view args) {
@@ -65,12 +62,11 @@ std::string fails(cmd::Dispatcher& bus, std::string name, std::string_view args)
     return result ? std::string() : result.error().code;
 }
 void checkUndoContent(const model::Session& current, const std::string& before) {
-    auto previous = model::parseProject(before);
-    REQUIRE(previous);
+    auto previous = requireValue(model::parseProject(before));
     for (std::size_t k = 0; k < model::kKindCount; ++k)
-        CHECK(current.next.next[k] >= previous->next.next[k]);
+        CHECK(current.next.next[k] >= previous.next.next[k]);
     auto content = current;
-    content.next = previous->next;
+    content.next = previous.next;
     CHECK(model::serializeProject(content) == before);
 }
 // One app over the bus in a folder of its own: most tests here need no more.
@@ -87,10 +83,9 @@ struct Vst3Commands : Commands {
     Vst3Commands() : Commands({FIXTURE_VST3_PATH}) {}
 };
 double peak(const fs::path& path) {
-    auto audio = audio::readAudio(path);
-    REQUIRE(audio);
+    auto audio = requireValue(audio::readAudio(path));
     double max = 0;
-    for (float x : audio->channels[0]) max = std::max(max, std::fabs(double(x)));
+    for (float x : audio.channels[0]) max = std::max(max, std::fabs(double(x)));
     return max;
 }
 }  // namespace
@@ -114,11 +109,10 @@ TEST_CASE_FIXTURE(Commands, "project.set names the command that sets the tempo, 
          {std::pair{"tempo", "tempo.set"}, std::pair{"meter", "timesig.set"},
           std::pair{"key", "key.set"}}) {
         CAPTURE(member);
-        auto result =
-            bus.execute({"project.set", j(std::string(R"({")") + member + R"(":"x"})"), kOrigin});
-        REQUIRE_FALSE(result);
-        REQUIRE_FALSE(result.error().details.empty());
-        const auto& detail = result.error().details[0];
+        auto result = requireError(
+            bus.execute({"project.set", j(std::string(R"({")") + member + R"(":"x"})"), kOrigin}));
+        REQUIRE_FALSE(result.details.empty());
+        const auto& detail = result.details[0];
         CHECK(detail.code == "schema.unknown_member");
         CHECK(detail.hint.find(command) != std::string::npos);
         CHECK(detail.hint.find("valid members: name") != std::string::npos);
@@ -130,12 +124,11 @@ TEST_CASE_FIXTURE(Commands, "project.set names the command that sets the tempo, 
 TEST_CASE_FIXTURE(Commands, "render patterns reject embedded NUL bytes before planning files") {
     for (const char* command : {"render.mix", "render.stems", "render.dry-run"}) {
         if (std::string_view(command) == "render.stems") run(bus, "track.add", "{}");
-        auto result =
-            bus.execute({command, j(R"({"pattern":"name\u0000suffix","end_beat":1})"), kOrigin});
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "render.path");
-        CHECK(result.error().path == "/args/pattern");
-        CHECK_FALSE(result.error().hint.empty());
+        auto result = requireError(
+            bus.execute({command, j(R"({"pattern":"name\u0000suffix","end_beat":1})"), kOrigin}));
+        CHECK(result.code == "render.path");
+        CHECK(result.path == "/args/pattern");
+        CHECK_FALSE(result.hint.empty());
         CHECK_FALSE(fs::exists(app->rendersDir() / "name"));
     }
     RenderPatternContext context;
@@ -144,14 +137,13 @@ TEST_CASE_FIXTURE(Commands, "render patterns reject embedded NUL bytes before pl
 }
 
 TEST_CASE_FIXTURE(Commands, "unknown MIDI items and copied FX suggest existing commands") {
-    auto item = bus.execute({"midi.notes", j(R"({"item":"it_999"})"), kOrigin});
-    REQUIRE_FALSE(item);
-    CHECK(item.error().hint.find("track.list") != std::string::npos);
-    CHECK(item.error().hint.find("item.list") == std::string::npos);
-    auto fx = bus.execute({"fx.copy", j(R"({"fx":"fx_999","track":"tr_0"})"), kOrigin});
-    REQUIRE_FALSE(fx);
-    CHECK(fx.error().hint.find("fx.add") != std::string::npos);
-    CHECK(fx.error().hint.find("fx.list") == std::string::npos);
+    auto item = requireError(bus.execute({"midi.notes", j(R"({"item":"it_999"})"), kOrigin}));
+    CHECK(item.hint.find("track.list") != std::string::npos);
+    CHECK(item.hint.find("item.list") == std::string::npos);
+    auto fx =
+        requireError(bus.execute({"fx.copy", j(R"({"fx":"fx_999","track":"tr_0"})"), kOrigin}));
+    CHECK(fx.hint.find("fx.add") != std::string::npos);
+    CHECK(fx.hint.find("fx.list") == std::string::npos);
     CHECK(registry.find("track.list"));
     CHECK(registry.find("fx.add"));
 }
@@ -194,18 +186,17 @@ TEST_CASE_FIXTURE(Commands,
         CHECK_FALSE(e.hint.empty());
     }
     run(bus, "project.set", R"({"timecode": {"start": "00:00:59;29"}})");
-    auto rate = bus.execute({"project.set", j(R"({"timecode": {"rate": "24"}})"), kOrigin});
-    REQUIRE_FALSE(rate);
-    CHECK(rate.error().code == "timecode.start");
-    CHECK(rate.error().hint.find("\"rate\": \"24\"") != std::string::npos);
+    auto rate =
+        requireError(bus.execute({"project.set", j(R"({"timecode": {"rate": "24"}})"), kOrigin}));
+    CHECK(rate.code == "timecode.start");
+    CHECK(rate.hint.find("\"rate\": \"24\"") != std::string::npos);
     // Saved with the project, and one undo step each.
     run(bus, "history.undo", "{}");
     CHECK(app->head().project->timecode.start == sync::Timecode{1, 0, 0, 0});
     const fs::path file = dir.path / "tc.json";
     run(bus, "project.save", R"({"path": ")" + file.generic_string() + R"("})");
-    auto reopened = model::parseProject(readTextFile(file).value());
-    REQUIRE(reopened);
-    CHECK(reopened->project->timecode == app->head().project->timecode);
+    auto reopened = requireValue(model::parseProject(readTextFile(file).value()));
+    CHECK(reopened.project->timecode == app->head().project->timecode);
 }
 
 TEST_CASE_FIXTURE(
@@ -258,10 +249,9 @@ TEST_CASE_FIXTURE(
     // Saved with the project.
     const fs::path file = dir.path / "console.json";
     run(bus, "project.save", R"({"path": ")" + file.generic_string() + R"("})");
-    auto reopened = model::parseProject(readTextFile(file).value());
-    REQUIRE(reopened);
-    CHECK(reopened->project->consoleEncode == A::None);
-    CHECK(reopened->project->consoleDecode == A::BShifty);
+    auto reopened = requireValue(model::parseProject(readTextFile(file).value()));
+    CHECK(reopened.project->consoleEncode == A::None);
+    CHECK(reopened.project->consoleDecode == A::BShifty);
 }
 
 TEST_CASE_FIXTURE(Commands,
@@ -320,9 +310,9 @@ TEST_CASE_FIXTURE(Commands,
         bus, "route.add", R"({"from":"tr_1","to":"tr_2","channels":{"from":[1,2],"to":[3,4]}})");
     CHECK(narrow.code == "route.channels");
     CHECK(narrow.path == "/args/channels/to/0");
-    auto pins = bus.execute({"fx.set", j(R"({"fx":"fx_2","pins":{"key":[3,4]}})"), kOrigin});
-    REQUIRE_FALSE(pins);
-    CHECK(pins.error().code == "fx.pins");
+    auto pins =
+        requireError(bus.execute({"fx.set", j(R"({"fx":"fx_2","pins":{"key":[3,4]}})"), kOrigin}));
+    CHECK(pins.code == "fx.pins");
     // Four channels: the route lands on 3/4, unheard until a pin keys from it.
     run(bus, "track.set", R"({"track":"tr_2","channels":4})");
     CHECK(app->head().tracks.find(*model::Id::parse("tr_2"))->channels == 4);
@@ -390,10 +380,9 @@ TEST_CASE_FIXTURE(Commands,
     run(bus, "fx.set", R"({"fx":"fx_1","pins":{"out":[1,2,0,0,5,6]}})");
     const auto zero = failure(bus, "fx.set", R"({"fx":"fx_1","pins":{"out":[0,2]}})");
     CHECK(zero.code == "fx.pins");
-    auto beyond =
-        bus.execute({"fx.set", j(R"({"fx":"fx_1","pins":{"out":[1,2,3,4,7,8]}})"), kOrigin});
-    REQUIRE_FALSE(beyond);
-    CHECK(beyond.error().path == "/args/pins/out/4");
+    auto beyond = requireError(
+        bus.execute({"fx.set", j(R"({"fx":"fx_1","pins":{"out":[1,2,3,4,7,8]}})"), kOrigin}));
+    CHECK(beyond.path == "/args/pins/out/4");
 }
 
 TEST_CASE_FIXTURE(Commands, "tempo and meter edits see previous steps in the same batch") {
@@ -494,14 +483,12 @@ TEST_CASE_FIXTURE(Commands, "MIDI bus: fx.set chooses a note-output plug-in's re
     CHECK(app->head().fx.find(id)->midiOutput == model::MidiOutputMode::Merge);
     const auto saved = model::serializeProject(app->head());
     CHECK(saved.find("\"midi_output\": \"merge\"") != std::string::npos);
-    auto reopened = model::parseProject(saved);
-    REQUIRE(reopened);
-    CHECK(reopened->fx.find(id)->midiOutput == model::MidiOutputMode::Merge);
-    CHECK(model::serializeProject(*reopened) == saved);
+    auto reopened = requireValue(model::parseProject(saved));
+    CHECK(reopened.fx.find(id)->midiOutput == model::MidiOutputMode::Merge);
+    CHECK(model::serializeProject(reopened) == saved);
     const auto refused =
-        bus.execute({"fx.set", j(R"({"fx":"fx_1","midi_output":"both"})"), kOrigin});
-    REQUIRE_FALSE(refused);
-    CHECK_FALSE(refused.error().hint.empty());
+        requireError(bus.execute({"fx.set", j(R"({"fx":"fx_1","midi_output":"both"})"), kOrigin}));
+    CHECK_FALSE(refused.hint.empty());
     run(bus, "history.undo", "{}");
     CHECK(app->head().fx.find(id)->midiOutput == model::MidiOutputMode::Replace);
 }
@@ -517,19 +504,17 @@ TEST_CASE_FIXTURE(Commands,
     run(bus, "track.set", R"({"track":"tr_1","chain_midi":"instrument"})");
     CHECK(app->head().tracks.find(track)->chainMidi == model::ChainMidi::Instrument);
     const auto saved = model::serializeProject(app->head());
-    auto reopened = model::parseProject(saved);
-    REQUIRE(reopened);
-    CHECK(reopened->tracks.find(track)->chainMidi == model::ChainMidi::Instrument);
-    CHECK(model::serializeProject(*reopened) == saved);
+    auto reopened = requireValue(model::parseProject(saved));
+    CHECK(reopened.tracks.find(track)->chainMidi == model::ChainMidi::Instrument);
+    CHECK(model::serializeProject(reopened) == saved);
     // A track template keeps it with the chain.
     run(bus, "track.template.save", R"({"track":"tr_1","name":"Layers"})");
     const auto loaded = run(bus, "track.template.load", R"({"name":"Layers"})");
     const auto copy = *model::Id::parse(loaded.find("track")->asString());
     CHECK(app->head().tracks.find(copy)->chainMidi == model::ChainMidi::Instrument);
-    const auto refused =
-        bus.execute({"track.set", j(R"({"track":"tr_1","chain_midi":"chain"})"), kOrigin});
-    REQUIRE_FALSE(refused);
-    CHECK_FALSE(refused.error().hint.empty());
+    const auto refused = requireError(
+        bus.execute({"track.set", j(R"({"track":"tr_1","chain_midi":"chain"})"), kOrigin}));
+    CHECK_FALSE(refused.hint.empty());
     run(bus, "history.undo", "{}");
     run(bus, "history.undo", "{}");
     CHECK(app->head().tracks.find(track)->chainMidi == model::ChainMidi::Bus);
@@ -552,9 +537,9 @@ TEST_CASE_FIXTURE(Commands,
     const double sent =
         peak(run(bus, "render.mix", R"({"name":"sent","end_beat":2})")["path"].asString());
     CHECK(sent > direct * 1.2);
-    auto cycle = bus.execute({"route.add", j(R"({"from":"tr_2","to":"tr_1"})"), kOrigin});
-    REQUIRE_FALSE(cycle);
-    CHECK(cycle.error().code == "route.cycle");
+    auto cycle =
+        requireError(bus.execute({"route.add", j(R"({"from":"tr_2","to":"tr_1"})"), kOrigin}));
+    CHECK(cycle.code == "route.cycle");
     const auto self = failure(bus, "route.add", R"({"from":"tr_1","to":"tr_1"})");
     CHECK(self.code == "route.cycle");
 
@@ -580,17 +565,15 @@ TEST_CASE_FIXTURE(Commands, "audio split is sample exact and take activation cha
                             json::writeCompact(json::Value((dir.path / "source.wav").string())) +
                             "}";
     run(bus, "item.add", add);
-    auto before = audio::readAudio(
-        run(bus, "render.mix", R"({"name":"before","end_beat":2})")["path"].asString());
-    REQUIRE(before);
+    auto before = requireValue(audio::readAudio(
+        run(bus, "render.mix", R"({"name":"before","end_beat":2})")["path"].asString()));
     run(bus, "item.split", R"({"item":"it_1","at":1})");
-    auto after = audio::readAudio(
-        run(bus, "render.mix", R"({"name":"after","end_beat":2})")["path"].asString());
-    REQUIRE(after);
-    REQUIRE(before->frames() == after->frames());
+    auto after = requireValue(audio::readAudio(
+        run(bus, "render.mix", R"({"name":"after","end_beat":2})")["path"].asString()));
+    REQUIRE(before.frames() == after.frames());
     std::size_t mismatches = 0;
-    for (std::size_t i = 0; i < before->frames(); ++i)
-        if (before->channels[0][i] != after->channels[0][i]) ++mismatches;
+    for (std::size_t i = 0; i < before.frames(); ++i)
+        if (before.channels[0][i] != after.channels[0][i]) ++mismatches;
     CHECK(mismatches == 0);
     CHECK(app->head().items.size() == 2);
     CHECK(app->head().takes.size() == 2);
@@ -614,12 +597,11 @@ TEST_CASE_FIXTURE(Commands, "audio split is sample exact and take activation cha
     CHECK(takes["takes"].at(0).find("pitch")->asDouble() == -3.0);
     CHECK(takes["takes"].at(0).find("pitch_mode")->asString() == "resample");
     CHECK(takes["takes"].at(1).find("playrate")->asDouble() == 1.0);
-    auto bad =
-        bus.execute({"take.set", j(R"({"take":"tk_1","pitch_mode":"phase-vocoder"})"), kOrigin});
-    REQUIRE_FALSE(bad);
-    CHECK(bad.error().code == "command.invalid_args");
-    REQUIRE(bad.error().details.size() == 1);
-    CHECK(bad.error().details[0].hint.find("signalsmith") != std::string::npos);
+    auto bad = requireError(
+        bus.execute({"take.set", j(R"({"take":"tk_1","pitch_mode":"phase-vocoder"})"), kOrigin}));
+    CHECK(bad.code == "command.invalid_args");
+    REQUIRE(bad.details.size() == 1);
+    CHECK(bad.details[0].hint.find("signalsmith") != std::string::npos);
 }
 
 TEST_CASE_FIXTURE(Commands, "FX order is audible and rulers survive save and reopen") {
@@ -664,13 +646,12 @@ TEST_CASE_FIXTURE(Commands, "MIDI split keeps held notes audible on both sides")
     run(bus, "item.add", R"({"track":"tr_1","notation":"voice a; 1: C4:h r:h"})");
     run(bus, "item.split", R"({"item":"it_1","at":1})");
     const auto rendered = run(bus, "render.mix", R"({"name":"midi-split","end_beat":2})");
-    auto audio = audio::readAudio(rendered.find("path")->asString());
-    REQUIRE(audio);
+    auto audio = requireValue(audio::readAudio(rendered.find("path")->asString()));
     double left = 0, right = 0;
     for (std::size_t i = 10000; i < 20000; ++i)
-        left = std::max(left, std::fabs(double(audio->channels[0][i])));
+        left = std::max(left, std::fabs(double(audio.channels[0][i])));
     for (std::size_t i = 30000; i < 40000; ++i)
-        right = std::max(right, std::fabs(double(audio->channels[0][i])));
+        right = std::max(right, std::fabs(double(audio.channels[0][i])));
     CHECK(left > 0.05);
     CHECK(right > 0.05);
     const auto leftSource = app->head().takes.find(*model::Id::parse("tk_1"))->source;
@@ -841,10 +822,9 @@ TEST_CASE_FIXTURE(
     const std::string gain = added["fx"].asString();
     json::Value described = run(bus, "fx.describe", R"({"fx":")" + keyMix + R"("})");
     CHECK(described["sidechain_channels"].asInt() == 2);
-    auto noKey =
-        bus.execute({"route.add", j(R"({"from":"tr_1","fx":")" + gain + R"("})"), kOrigin});
-    REQUIRE_FALSE(noKey);
-    CHECK(noKey.error().code == "route.no_sidechain");
+    auto noKey = requireError(
+        bus.execute({"route.add", j(R"({"from":"tr_1","fx":")" + gain + R"("})"), kOrigin}));
+    CHECK(noKey.code == "route.no_sidechain");
     const auto wrongTrack =
         failure(bus, "route.add", R"({"from":"tr_1","to":"tr_1","fx":")" + keyMix + R"("})");
     CHECK(wrongTrack.code == "route.endpoint");
@@ -859,10 +839,9 @@ TEST_CASE_FIXTURE(
     // A key from Bass into a plug-in on Kick would close a loop.
     added = run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.keymix"})");
     const std::string kickKey = added["fx"].asString();
-    auto cycle =
-        bus.execute({"route.add", j(R"({"from":"tr_2","fx":")" + kickKey + R"("})"), kOrigin});
-    REQUIRE_FALSE(cycle);
-    CHECK(cycle.error().code == "route.cycle");
+    auto cycle = requireError(
+        bus.execute({"route.add", j(R"({"from":"tr_2","fx":")" + kickKey + R"("})"), kOrigin}));
+    CHECK(cycle.code == "route.cycle");
     // Audible: the keyed track now carries the kick.
     json::Value keyed = run(bus, "render.mix", R"({"end_beat":2})");
     run(bus, "route.set", R"({"route":")" + route + R"(","mute":true})");
@@ -1000,11 +979,8 @@ struct ChainFixture {
     }
     std::size_t history() { return app->versions().history(1000).size(); }
     json::Value document(const char* name = "Tone") {
-        auto text = readTextFile(dir / "chains" / (std::string(name) + ".json"));
-        REQUIRE(text);
-        auto value = json::parse(*text);
-        REQUIRE(value);
-        return *value;
+        auto text = requireValue(readTextFile(dir / "chains" / (std::string(name) + ".json")));
+        return requireValue(json::parse(text));
     }
     void write(json::Value doc, const char* name = "Tone") {
         REQUIRE(writeFileAtomic(dir / "chains" / (std::string(name) + ".json"),
@@ -1026,8 +1002,7 @@ TEST_CASE("FX chain presets round-trip ordered patches, blobs and options in one
     auto saved = f.run("fx.chain.save", R"({"track":"tr_1","name":"Tone"})");
     CHECK(saved["effects"].asInt() == 2);
     CHECK(f.history() == beforeSave);
-    auto text = readTextFile(saved.find("path")->asString());
-    REQUIRE(text);
+    auto text = requireValue(readTextFile(saved.find("path")->asString()));
     auto doc = f.document();
     CHECK(doc["schema"].asString() == "supple.fx-chain/1.0");
     REQUIRE(doc["effects"].size() == 2);
@@ -1071,7 +1046,7 @@ TEST_CASE("FX chain presets round-trip ordered patches, blobs and options in one
     auto copy = f.document("Copy");
     CHECK(copy["effects"] == doc["effects"]);
     f.run("fx.chain.save", R"({"track":"tr_1","name":"Tone","replace":true})");
-    CHECK(readTextFile(saved.find("path")->asString()).value() == *text);
+    CHECK(readTextFile(saved.find("path")->asString()).value() == text);
 }
 
 TEST_CASE("a plugin's user presets save, load in one edit and delete; other plugins' stay apart") {
@@ -1185,9 +1160,8 @@ TEST_CASE("fx.copy puts a copy of a plugin and its settings last in another trac
     // Refusals leave the model alone.
     const auto version = f.app->head().version;
     auto fails = [&](std::string_view args) {
-        auto r = f.bus->execute({"fx.copy", j(args), kOrigin});
-        REQUIRE_FALSE(r);
-        return r.error().code;
+        auto r = requireError(f.bus->execute({"fx.copy", j(args), kOrigin}));
+        return r.code;
     };
     CHECK(fails(R"({"fx":"fx_99","track":"tr_2"})") == "fx.unknown");
     CHECK(fails(R"({"fx":"fx_1","track":"tr_9"})") == "track.unknown");
@@ -1227,9 +1201,9 @@ TEST_CASE("FX chain replace removes envelopes and routes and restores them on un
 TEST_CASE("FX chain presets reject invalid names, overwrites and invalid loads atomically") {
     ChainFixture f;
     f.run("track.add", R"({"name":"Source"})");
-    auto empty = f.bus->execute({"fx.chain.save", j(R"({"track":"tr_1","name":"Tone"})"), kOrigin});
-    REQUIRE_FALSE(empty);
-    CHECK(empty.error().code == "chain.empty");
+    auto empty = requireError(
+        f.bus->execute({"fx.chain.save", j(R"({"track":"tr_1","name":"Tone"})"), kOrigin}));
+    CHECK(empty.code == "chain.empty");
     f.run("fx.add", R"({"track":"tr_1","plugin":"Test Gain"})");
     f.run("fx.add", R"({"track":"tr_1","plugin":"Test Edge"})");
     f.run("fx.chain.save", R"({"track":"tr_1","name":"Tone"})");
@@ -1238,25 +1212,22 @@ TEST_CASE("FX chain presets reject invalid names, overwrites and invalid loads a
         auto args = json::Value::object();
         args["track"] = "tr_1";
         args["name"] = name;
-        auto result = f.bus->execute({"fx.chain.save", args, kOrigin});
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "chain.name");
+        auto result = requireError(f.bus->execute({"fx.chain.save", args, kOrigin}));
+        CHECK(result.code == "chain.name");
     }
-    auto overwrite =
-        f.bus->execute({"fx.chain.save", j(R"({"track":"tr_1","name":"Tone"})"), kOrigin});
-    REQUIRE_FALSE(overwrite);
-    CHECK(overwrite.error().code == "chain.exists");
+    auto overwrite = requireError(
+        f.bus->execute({"fx.chain.save", j(R"({"track":"tr_1","name":"Tone"})"), kOrigin}));
+    CHECK(overwrite.code == "chain.exists");
     CHECK(f.document() == original);
     const auto before = f.history();
     auto bad = original;
     bad["effects"].asArray()[1]["plugin"]["id"] = "not-installed";
     bad["effects"].asArray()[1]["plugin"]["name"] = "Missing Space Echo";
     f.write(bad);
-    auto missing = f.bus->execute(
-        {"fx.chain.load", j(R"({"track":"tr_1","name":"Tone","mode":"replace"})"), kOrigin});
-    REQUIRE_FALSE(missing);
-    CHECK(missing.error().code == "chain.plugin_missing");
-    CHECK(missing.error().message.find("Missing Space Echo") != std::string::npos);
+    auto missing = requireError(f.bus->execute(
+        {"fx.chain.load", j(R"({"track":"tr_1","name":"Tone","mode":"replace"})"), kOrigin}));
+    CHECK(missing.code == "chain.plugin_missing");
+    CHECK(missing.message.find("Missing Space Echo") != std::string::npos);
     CHECK(f.history() == before);
     CHECK(f.app->head().tracks.find(*model::Id::parse("tr_1"))->chain.size() == 2);
     bad = original;
@@ -1267,10 +1238,9 @@ TEST_CASE("FX chain presets reject invalid names, overwrites and invalid loads a
     REQUIRE_FALSE(invalid);
     CHECK(f.history() == before);
     CHECK(f.app->head().fx.size() == 2);
-    auto ambiguous = f.bus->execute(
-        {"fx.chain.load", j(R"({"track":"tr_1","name":"Tone","path":"Tone.json"})"), kOrigin});
-    REQUIRE_FALSE(ambiguous);
-    CHECK(ambiguous.error().code == "chain.source");
+    auto ambiguous = requireError(f.bus->execute(
+        {"fx.chain.load", j(R"({"track":"tr_1","name":"Tone","path":"Tone.json"})"), kOrigin}));
+    CHECK(ambiguous.code == "chain.source");
     REQUIRE(writeFileAtomic(f.dir / "chains/broken.json", "{}"));
     auto listed = f.run("fx.chain.list");
     CHECK(listed["chains"].size() == 1);
@@ -1291,12 +1261,12 @@ TEST_CASE("fx.chain.delete removes only the named preset file") {
     CHECK(listed["chains"].asArray()[0]["name"].asString() == "Keep");
     CHECK(f.history() == before);  // a file action, not an edit
     CHECK(f.app->head().tracks.find(*model::Id::parse("tr_1"))->chain.size() == 1);
-    auto again = f.bus->execute({"fx.chain.delete", j(R"({"name":"Tone"})"), kOrigin});
-    REQUIRE_FALSE(again);
-    CHECK(again.error().code == "chain.unknown");
-    auto escape = f.bus->execute({"fx.chain.delete", j(R"({"name":"../Keep"})"), kOrigin});
-    REQUIRE_FALSE(escape);
-    CHECK(escape.error().code == "chain.name");
+    auto again =
+        requireError(f.bus->execute({"fx.chain.delete", j(R"({"name":"Tone"})"), kOrigin}));
+    CHECK(again.code == "chain.unknown");
+    auto escape =
+        requireError(f.bus->execute({"fx.chain.delete", j(R"({"name":"../Keep"})"), kOrigin}));
+    CHECK(escape.code == "chain.name");
     CHECK(fs::exists(f.dir / "chains" / "Keep.json"));
 }
 
@@ -1322,17 +1292,17 @@ TEST_CASE("project templates save the whole project and start new unsaved projec
     CHECK(saved["path"].asString() == folder.string());
     CHECK(fs::exists(folder / "project.json"));
     CHECK(f.app->projectPath().empty());  // the project keeps (no) file of its own
-    auto exists = f.bus->execute({"project.template.save", j(R"({"name":"Band setup"})"), kOrigin});
-    REQUIRE_FALSE(exists);
-    CHECK(exists.error().code == "template.exists");
+    auto exists = requireError(
+        f.bus->execute({"project.template.save", j(R"({"name":"Band setup"})"), kOrigin}));
+    CHECK(exists.code == "template.exists");
     f.run("project.template.save", R"({"name":"Band setup","replace":true})");
     CHECK_FALSE(fs::exists(f.dir / "templates" / ".staging"));
     auto listed = f.run("project.template.list");
     REQUIRE(listed["templates"].size() == 1);
     CHECK(listed["templates"].asArray()[0]["name"].asString() == "Band setup");
-    auto dotted = f.bus->execute({"project.template.save", j(R"({"name":".hidden"})"), kOrigin});
-    REQUIRE_FALSE(dotted);
-    CHECK(dotted.error().code == "chain.name");
+    auto dotted = requireError(
+        f.bus->execute({"project.template.save", j(R"({"name":".hidden"})"), kOrigin}));
+    CHECK(dotted.code == "chain.name");
 
     REQUIRE(f.app->save(f.dir / "song.json"));
     f.run("track.add", R"({"name":"Extra"})");
@@ -1341,9 +1311,9 @@ TEST_CASE("project templates save the whole project and start new unsaved projec
     CHECK(f.app->projectPath().empty());
     CHECK(f.app->head().tracks.size() == 3);  // master, Drums, Bass
     CHECK(f.app->head().fx.size() == 1);
-    auto missing = f.bus->execute({"project.template.load", j(R"({"name":"Nope"})"), kOrigin});
-    REQUIRE_FALSE(missing);
-    CHECK(missing.error().code == "template.unknown");
+    auto missing =
+        requireError(f.bus->execute({"project.template.load", j(R"({"name":"Nope"})"), kOrigin}));
+    CHECK(missing.code == "template.unknown");
 
     // An older single-file template still lists, loads and deletes.
     REQUIRE(fs::copy_file(folder / "project.json", f.dir / "templates" / "Old.json"));
@@ -1355,9 +1325,9 @@ TEST_CASE("project templates save the whole project and start new unsaved projec
     f.run("project.template.delete", R"({"name":"Band setup"})");
     CHECK_FALSE(fs::exists(folder));
     CHECK(f.run("project.template.list")["templates"].size() == 0);
-    auto gone = f.bus->execute({"project.template.delete", j(R"({"name":"Band setup"})"), kOrigin});
-    REQUIRE_FALSE(gone);
-    CHECK(gone.error().code == "template.unknown");
+    auto gone = requireError(
+        f.bus->execute({"project.template.delete", j(R"({"name":"Band setup"})"), kOrigin}));
+    CHECK(gone.code == "template.unknown");
 }
 
 TEST_CASE("project templates carry copies of their audio, and a new project gets its own") {
@@ -1376,9 +1346,8 @@ TEST_CASE("project templates carry copies of their audio, and a new project gets
         f.run("project.template.save", R"({"name":"Loops"})");
         const fs::path folder = f.dir / "templates" / "Loops";
         CHECK(fs::exists(folder / "media" / "loop.wav"));
-        auto doc = json::parse(*readTextFile(folder / "project.json"));
-        REQUIRE(doc);
-        CHECK(json::write(*doc).value().find(f.dir.string()) == std::string::npos);  // no paths out
+        auto doc = requireValue(json::parse(*readTextFile(folder / "project.json")));
+        CHECK(json::write(doc).value().find(f.dir.string()) == std::string::npos);  // no paths out
 
         fs::remove(original);  // the template no longer needs it
         f.run("project.template.load", R"({"name":"Loops"})");
@@ -1408,10 +1377,10 @@ TEST_CASE("a template refuses to save when an audio file it uses is gone") {
     add["audio_file"] = original.string();
     f.run("item.add", json::write(add).value());  // copying off: the project names the original
     fs::remove(original);
-    auto saved = f.bus->execute({"project.template.save", j(R"({"name":"Broken"})"), kOrigin});
-    REQUIRE_FALSE(saved);
-    CHECK(saved.error().code == "media.missing");
-    CHECK(saved.error().message.find(original.string()) != std::string::npos);
+    auto saved =
+        requireError(f.bus->execute({"project.template.save", j(R"({"name":"Broken"})"), kOrigin}));
+    CHECK(saved.code == "media.missing");
+    CHECK(saved.message.find(original.string()) != std::string::npos);
     CHECK_FALSE(fs::exists(f.dir / "templates" / "Broken"));
     CHECK(f.run("project.template.list")["templates"].size() == 0);
 }
@@ -1528,9 +1497,8 @@ TEST_CASE("take.remove deletes one take; the heard one moves on; the last takes 
     REQUIRE(f.run("history.undo").isObject());
     CHECK(f.app->head().items.size() == 1);
     f.run("item.set", R"({"item":"it_1","locked":true})");
-    auto locked = f.bus->execute({"take.remove", j(R"({"take":"tk_1"})"), kOrigin});
-    REQUIRE_FALSE(locked);
-    CHECK(locked.error().code == "item.locked");
+    auto locked = requireError(f.bus->execute({"take.remove", j(R"({"take":"tk_1"})"), kOrigin}));
+    CHECK(locked.code == "item.locked");
 }
 
 TEST_CASE("take.extract moves a take into an item of its own on any channel") {
@@ -1550,9 +1518,9 @@ TEST_CASE("take.extract moves a take into an item of its own on any channel") {
     CHECK(alone["item"] == out["item"]);
     CHECK(f.app->head().items.find(made)->track.str() == "tr_1");
     f.run("track.add", R"({"name":"Bus","type":"buss"})");
-    auto buss = f.bus->execute({"take.extract", j(R"({"take":"tk_2","track":"tr_3"})"), kOrigin});
-    REQUIRE_FALSE(buss);
-    CHECK(buss.error().code == "track.strip_type");
+    auto buss = requireError(
+        f.bus->execute({"take.extract", j(R"({"take":"tk_2","track":"tr_3"})"), kOrigin}));
+    CHECK(buss.code == "track.strip_type");
 }
 
 TEST_CASE("item.explode-takes spreads takes onto tracks or along the track, in order") {
@@ -1587,9 +1555,9 @@ TEST_CASE("item.explode-takes spreads takes onto tracks or along the track, in o
             CHECK(model::itemSpan(s, it).startBeat ==
                   doctest::Approx(4.0 * static_cast<double>(k)));
         }
-        auto single = f.bus->execute({"item.explode-takes", j(R"({"item":"it_1"})"), kOrigin});
-        REQUIRE_FALSE(single);
-        CHECK(single.error().code == "take.single");
+        auto single =
+            requireError(f.bus->execute({"item.explode-takes", j(R"({"item":"it_1"})"), kOrigin}));
+        CHECK(single.code == "take.single");
     }
 }
 
@@ -1611,11 +1579,10 @@ TEST_CASE("item.apply-fx renders an item through its FX into a new take or in it
     auto out = f.run("item.apply-fx", R"({"item":"it_1"})");
     const fs::path file = out["path"].asString();
     CHECK(file.parent_path() == f.dir / "scratch" / "media");
-    auto audio = audio::readAudio(file);
-    REQUIRE(audio);
-    CHECK(audio->frames() == 48000);  // two beats at 120 bpm
+    auto audio = requireValue(audio::readAudio(file));
+    CHECK(audio.frames() == 48000);  // two beats at 120 bpm
     float peak = 0;
-    for (const auto& ch : audio->channels)
+    for (const auto& ch : audio.channels)
         for (float v : ch) peak = std::max(peak, std::fabs(v));
     CHECK(peak == doctest::Approx(0.5 * std::pow(10.0, -6.0 / 20.0)).epsilon(0.01));
     CHECK(takesOf(f, "it_1").size() == 2);
@@ -1877,9 +1844,9 @@ TEST_CASE_FIXTURE(
     run(bus, "track.add", R"({"name":"Synth"})");
     run(bus, "item.add", R"({"track":"tr_1","position":0,"length":4,"notation":"1: C4:w"})");
     // A MIDI take's envelope needs an instrument in its take FX.
-    auto refused = bus.execute({"env.add", j(R"({"take":"tk_1","param":"volume"})"), kOrigin});
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "env.take_midi");
+    auto refused =
+        requireError(bus.execute({"env.add", j(R"({"take":"tk_1","param":"volume"})"), kOrigin}));
+    CHECK(refused.code == "env.take_midi");
     run(bus, "fx.add", R"({"take":"tk_1","plugin":"Test Sine"})");                  // fx_1
     run(bus, "fx.add", R"({"take":"tk_1","plugin":"com.suppleaudio.test.gain"})");  // fx_2
     const model::Id tk1 = *model::Id::parse("tk_1");
@@ -1946,13 +1913,12 @@ TEST_CASE_FIXTURE(
             R"({"env":"en_1","position":2,"length":2,"points":[{"beat":0,"value":"-150 dB"}]})");
     CHECK(item.find("id")->asString() == "ai_1");
     const auto mix = run(bus, "render.mix", R"({"name":"items","end_beat":8})");
-    auto audio = audio::readAudio(mix.find("path")->asString());
-    REQUIRE(audio);
+    auto audio = requireValue(audio::readAudio(mix.find("path")->asString()));
     auto windowPeak = [&](double from, double to) {
         double p = 0;
         for (std::size_t i = static_cast<std::size_t>(from * 48000);
              i < static_cast<std::size_t>(to * 48000); ++i)
-            p = std::max(p, std::fabs(double(audio->channels[0][i])));
+            p = std::max(p, std::fabs(double(audio.channels[0][i])));
         return p;
     };
     CHECK(windowPeak(0.2, 0.9) > 0.05);    // before it
@@ -2064,9 +2030,9 @@ TEST_CASE_FIXTURE(Commands, "merge remaps creations within a batch and versions 
     run(bus, "project.set", R"({"name":"Mine"})");
     run(bus, "branch.switch", R"({"name":"other"})");
     run(bus, "project.set", R"({"name":"Theirs"})");
-    auto conflict = bus.execute({"branch.merge", j(R"({"from":"other","into":"main"})"), kOrigin});
-    REQUIRE_FALSE(conflict);
-    CHECK(conflict.error().code == "branch.conflict");
+    auto conflict = requireError(
+        bus.execute({"branch.merge", j(R"({"from":"other","into":"main"})"), kOrigin}));
+    CHECK(conflict.code == "branch.conflict");
     REQUIRE(app->undo());
     run(bus, "project.set", R"({"name":"Mine"})");
     run(bus, "branch.merge", R"({"from":"other","into":"main"})");
@@ -2098,8 +2064,7 @@ TEST_CASE_FIXTURE(Commands,
     run(bus, "track.add", "{}");
     run(bus, "item.add", R"({"track":"tr_1","notation":"voice a; 1: C4:w"})");
     const auto source = app->head();
-    auto transaction = app->beginTransaction(kOrigin, "take automation");
-    REQUIRE(transaction);
+    auto transaction = requireValue(app->beginTransaction(kOrigin, "take automation"));
     model::FxInstance fx;
     fx.plugin.id = "com.suppleaudio.test.gain";
     const auto fxId = app->txn().create(fx);
@@ -2117,7 +2082,7 @@ TEST_CASE_FIXTURE(Commands,
     ai.sourceLength = 4;
     ai.pool = 7;
     app->txn().create(ai);
-    REQUIRE(app->commitTransaction(*transaction));
+    REQUIRE(app->commitTransaction(transaction));
     const double boundary = model::pointsValueAt(app->head().envelopes.find(envId)->points, 2, 0);
     run(bus, "item.duplicate", R"({"item":"it_1"})");
     CHECK(app->head().fx.size() == 2);
@@ -2142,11 +2107,10 @@ TEST_CASE_FIXTURE(Commands,
 
 TEST_CASE_FIXTURE(Commands,
                   "ruler lists expose timebase and descriptions convert seconds to beats") {
-    auto transaction = app->beginTransaction(kOrigin, "time rulers");
-    REQUIRE(transaction);
+    auto transaction = requireValue(app->beginTransaction(kOrigin, "time rulers"));
     app->txn().create(model::Marker{2, model::Timebase::Time, "Second bar", ""});
     app->txn().create(model::Region{2, 4, model::Timebase::Time, "Region", ""});
-    REQUIRE(app->commitTransaction(*transaction));
+    REQUIRE(app->commitTransaction(transaction));
     const auto markers = run(bus, "marker.list", "{}");
     CHECK(*markers.find("markers")->at(0).find("timebase") == "time");
     const auto description = describeSession(app->head());
@@ -2168,7 +2132,7 @@ TEST_CASE_FIXTURE(Commands,
     write["item"] = "it_1";
     write["notation"] = text;
     auto rewritten = bus.execute({"midi.write", write, kOrigin});
-    REQUIRE_MESSAGE(rewritten, (rewritten ? "" : rewritten.error().toString()));
+    REQUIRE(rewritten);
     CHECK(model::itemLengthBeats(app->head(), *app->head().items.find(*model::Id::parse("it_1"))) ==
           5.5);
 }
@@ -2267,11 +2231,10 @@ TEST_CASE_FIXTURE(Commands,
     run(bus, "env.add", R"({"track":"tr_1","param":"volume"})");
     run(bus, "autoitem.add", R"({"env":"en_1","position":0,"length":4})");
     run(bus, "autoitem.add", R"({"env":"en_1","position":4,"length":4})");
-    auto txn = app->beginTransaction(kOrigin, "pool fixture");
-    REQUIRE(txn);
+    auto txn = requireValue(app->beginTransaction(kOrigin, "pool fixture"));
     app->txn().modify<model::AutomationItem>(
         *model::Id::parse("ai_1"), [](auto& ai) { ai.pool = std::numeric_limits<int>::max(); });
-    REQUIRE(app->commitTransaction(*txn));
+    REQUIRE(app->commitTransaction(txn));
     const auto before = model::serializeProject(app->head());
     const auto r = failure(bus, "autoitem.duplicate", R"({"item":"ai_2"})");
     CHECK(r.code == "autoitem.pool");
@@ -2289,9 +2252,8 @@ TEST_CASE_FIXTURE(Commands,
     CHECK(history["retained_bytes"].asInt() > 1);  // mandatory current/root payloads
     CHECK(history["versions"].asArray()[0]["label"] == "earlier history");
     CHECK(history["versions"].asArray()[0]["squashed_steps"].asInt() > 0);
-    auto saved = model::parseProject(model::serializeProject(app->head()));
-    REQUIRE(saved);
-    CHECK(saved->project->historyBudgetBytes == 1);
+    auto saved = requireValue(model::parseProject(model::serializeProject(app->head())));
+    CHECK(saved.project->historyBudgetBytes == 1);
     run(bus, "history.undo", "{}");
     CHECK_FALSE(app->head().tracks.contains(model::Id{model::Kind::Track, 1}));
     run(bus, "history.redo", "{}");
@@ -2447,7 +2409,7 @@ TEST_CASE_FIXTURE(Commands, "routes map channel 128 and survive saving and reope
     auto result = bus.execute(
         {"route.add",
          j(R"({"from":"tr_1","to":"tr_2","channels":{"from":[65,128],"to":[128,65]}})"), kOrigin});
-    REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
+    REQUIRE(result);
     const auto project = dir.path / "mapped.json";
     auto args = json::Value::object();
     args["path"] = project.string();
@@ -2479,9 +2441,8 @@ TEST_CASE_FIXTURE(Commands,
     CHECK(strip->channels == 4);
     REQUIRE(strip->chain.size() == 1);
     CHECK(app->head().fx.find(strip->chain[0])->pins.in == std::vector<int>{3, 4});
-    const auto reopened = model::parseProject(model::serializeProject(app->head()));
-    REQUIRE(reopened);
-    CHECK(reopened->tracks.find(*model::Id::parse(restored.find("track")->asString()))->channels ==
+    const auto reopened = requireValue(model::parseProject(model::serializeProject(app->head())));
+    CHECK(reopened.tracks.find(*model::Id::parse(restored.find("track")->asString()))->channels ==
           4);
     auto doc = json::parse(readTextFile(saved.find("path")->asString()).value()).value();
     doc["track"].asObject().erase("channels");
@@ -2490,10 +2451,8 @@ TEST_CASE_FIXTURE(Commands,
     REQUIRE(writeFileAtomic(legacy, json::writeCanonical(doc)));
     auto args = json::Value::object();
     args["path"] = legacy.string();
-    const auto old = bus.execute({"track.template.load", args, kOrigin});
-    REQUIRE(old);
-    CHECK(app->head().tracks.find(*model::Id::parse(old->find("track")->asString()))->channels ==
-          2);
+    const auto old = requireValue(bus.execute({"track.template.load", args, kOrigin}));
+    CHECK(app->head().tracks.find(*model::Id::parse(old.find("track")->asString()))->channels == 2);
 }
 
 TEST_CASE_FIXTURE(
@@ -2554,10 +2513,9 @@ TEST_CASE_FIXTURE(
 TEST_CASE("render filters respect pipes and braces inside quoted replacements") {
     RenderPatternContext context;
     context.track = "A|{B},C";
-    const auto result = expandRenderPattern(
-        R"({track|replace("|","-")|replace("{","[")|replace("}","]")|lower})", context);
-    REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-    CHECK(*result == "a-[b],c");
+    const auto result = requireValue(expandRenderPattern(
+        R"({track|replace("|","-")|replace("{","[")|replace("}","]")|lower})", context));
+    CHECK(result == "a-[b],c");
     context.track = "a,b";
     CHECK(expandRenderPattern(R"({track|replace(",","|")})", context).value() == "a|b");
     auto malformed = expandRenderPattern(R"({track|replace("|,"-")})", context);
@@ -2569,11 +2527,10 @@ TEST_CASE_FIXTURE(Commands, "masking errors identify the selector that needs rep
     for (const char* field : {"masker_track", "maskee_track"}) {
         auto args = j(R"({"masker_track":"tr_0","maskee_track":"tr_0","end_beat":1})");
         args[field] = "tr_999";
-        auto result = bus.execute({"analyze.masking", std::move(args), kOrigin});
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "track.unknown");
-        CHECK(result.error().path == std::string("/args/") + field);
-        CHECK_FALSE(result.error().hint.empty());
+        auto result = requireError(bus.execute({"analyze.masking", std::move(args), kOrigin}));
+        CHECK(result.code == "track.unknown");
+        CHECK(result.path == std::string("/args/") + field);
+        CHECK_FALSE(result.hint.empty());
     }
 }
 
@@ -2603,11 +2560,10 @@ TEST_CASE_FIXTURE(Commands, "MIDI tick arithmetic reports overflow at the operat
                         {min, std::int64_t{-1}},
                         {std::int64_t{1}, max},
                         {std::int64_t{-1}, min}}) {
-        auto result = detail::addMidiTicks(a, b, "/ops/0/length_delta");
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "midi.range");
-        CHECK(result.error().path == "/ops/0/length_delta");
-        CHECK_FALSE(result.error().hint.empty());
+        auto result = requireError(detail::addMidiTicks(a, b, "/ops/0/length_delta"));
+        CHECK(result.code == "midi.range");
+        CHECK(result.path == "/ops/0/length_delta");
+        CHECK_FALSE(result.hint.empty());
     }
     CHECK(detail::addMidiTicks(max - 1, 1, "/ops").value() == max);
     CHECK(detail::addMidiTicks(min + 1, -1, "/ops").value() == min);
@@ -2647,12 +2603,11 @@ TEST_CASE("chain repairs name missing patch state and valid oversampling") {
                 effect["patch"] = json::Value::object();
         }
         f.write(bad);
-        auto result = f.bus->execute(
-            {"fx.chain.load", j(R"({"track":"tr_1","name":"Tone","mode":"replace"})"), kOrigin});
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "chain.invalid");
-        CHECK(result.error().path == "/args/effects/" + std::to_string(index) + "/" + field);
-        CHECK(result.error().hint.find(field) != std::string::npos);
+        auto result = requireError(f.bus->execute(
+            {"fx.chain.load", j(R"({"track":"tr_1","name":"Tone","mode":"replace"})"), kOrigin}));
+        CHECK(result.code == "chain.invalid");
+        CHECK(result.path == "/args/effects/" + std::to_string(index) + "/" + field);
+        CHECK(result.hint.find(field) != std::string::npos);
         CHECK(model::serializeProject(f.app->head()) == before);
     }
 }
@@ -2662,11 +2617,10 @@ TEST_CASE_FIXTURE(Commands, "transport range repairs point to the supplied end d
         auto args = json::Value::object();
         args[std::string("start_") + domain] = 2;
         args[std::string("end_") + domain] = 1;
-        auto result = bus.execute({"transport.loop", args, kOrigin});
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "transport.range");
-        CHECK(result.error().path == std::string("/args/end_") + domain);
-        CHECK(result.error().hint.find(std::string("end_") + domain) != std::string::npos);
+        auto result = requireError(bus.execute({"transport.loop", args, kOrigin}));
+        CHECK(result.code == "transport.range");
+        CHECK(result.path == std::string("/args/end_") + domain);
+        CHECK(result.hint.find(std::string("end_") + domain) != std::string::npos);
     }
 }
 
@@ -2769,11 +2723,10 @@ TEST_CASE_FIXTURE(RackSends,
     auto refused = [&](const char* command, json::Value args, const char* code,
                        std::string_view hint = {}) {
         const auto version = app->head().version;
-        const auto result = bus.execute({command, std::move(args), kOrigin});
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == code);
-        CHECK_FALSE(result.error().hint.empty());
-        CHECK_MESSAGE(result.error().hint.find(hint) != std::string::npos, result.error().hint);
+        const auto result = requireError(bus.execute({command, std::move(args), kOrigin}));
+        CHECK(result.code == code);
+        CHECK_FALSE(result.hint.empty());
+        CHECK_MESSAGE(result.hint.find(hint) != std::string::npos, result.hint);
         CHECK(app->head().version == version);
     };
     auto from = [&](const char* to) {
@@ -2992,10 +2945,9 @@ TEST_CASE_FIXTURE(Commands,
     const auto route = send["id"].asString();
     auto refused = [&](const char* command, json::Value args, const char* code) {
         const auto version = app->head().version;
-        const auto result = bus.execute({command, std::move(args), kOrigin});
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == code);
-        CHECK_FALSE(result.error().hint.empty());
+        const auto result = requireError(bus.execute({command, std::move(args), kOrigin}));
+        CHECK(result.code == code);
+        CHECK_FALSE(result.hint.empty());
         CHECK(app->head().version == version);
     };
     for (const char* key : {"volume_db", "pan", "mono", "phase_invert", "channels"}) {
@@ -3028,7 +2980,7 @@ TEST_CASE_FIXTURE(Commands,
     // Notes reads Target again; its own rack's Note Out may play Target.
     direct["to"] = "tr_2";
     const auto own = bus.execute({"route.add", direct, kOrigin});
-    REQUIRE_MESSAGE(own, (own ? "" : own.error().toString()));
+    REQUIRE(own);
     const auto cycles = run(bus, "route.matrix", R"({"mode":"midi"})");
     for (const auto& cycle : cycles.find("cycles")->asArray())
         CHECK_FALSE(
@@ -3036,9 +2988,8 @@ TEST_CASE_FIXTURE(Commands,
     set["source"] = "none";
     REQUIRE(bus.execute({"module.set", set, kOrigin}));
     CHECK(app->head().modules.find(*model::Id::parse(notes))->sourceOff);
-    auto old = model::parseProject(model::serializeProject(app->head()));
-    REQUIRE(old);
-    CHECK(old->modules.find(*model::Id::parse(notes))->sourceOff);
+    auto old = requireValue(model::parseProject(model::serializeProject(app->head())));
+    CHECK(old.modules.find(*model::Id::parse(notes))->sourceOff);
     const auto matrix = run(bus, "route.matrix", R"({"mode":"midi"})");
     CHECK(matrix.find("sources")->size() == 3);       // two channels and Note Out
     CHECK(matrix.find("destinations")->size() == 3);  // two channels and Notes
@@ -3154,18 +3105,16 @@ TEST_CASE_FIXTURE(ModuleKnobs,
     // Text in another unit, or none, is refused, and the hint says what the knob takes.
     for (const char* wrong :
          {R"({"macro_1": "80 dB"})", R"({"macro_1": "loud"})", R"({"macro_1": ""})"}) {
-        const auto refused = set(macro, wrong);
-        REQUIRE_FALSE(refused);
-        CHECK(refused.error().code == "rack.param");
-        CHECK(refused.error().path == "/args/params/macro_1");
-        CHECK(refused.error().hint ==
+        const auto refused = requireError(set(macro, wrong));
+        CHECK(refused.code == "rack.param");
+        CHECK(refused.path == "/args/params/macro_1");
+        CHECK(refused.hint ==
               "macro_1 runs 0 to 100 %: give the number in that unit, or text like \"50 %\"");
     }
     CHECK(knob(macro, "macro_1") == 40.0);  // nothing changed
     // A knob with no unit takes no text.
-    const auto choice = set(lfo, R"({"voices": "4"})");
-    REQUIRE_FALSE(choice);
-    CHECK(choice.error().code == "rack.param");
+    const auto choice = requireError(set(lfo, R"({"voices": "4"})"));
+    CHECK(choice.code == "rack.param");
 }
 
 TEST_CASE_FIXTURE(ModuleKnobs,
@@ -3174,29 +3123,26 @@ TEST_CASE_FIXTURE(ModuleKnobs,
     // Above, below, and as text: the code and the hint are the plug-in parameters'.
     for (const char* wrong :
          {R"({"macro_1": 500})", R"({"macro_1": -1})", R"({"macro_1": "101 %"})"}) {
-        const auto refused = set(macro, wrong);
-        REQUIRE_FALSE(refused);
-        CHECK(refused.error().code == "params.out_of_range");
-        CHECK(refused.error().path == "/args/params/macro_1");
-        CHECK(refused.error().hint == "use a value from 0 % to 100 %");
+        const auto refused = requireError(set(macro, wrong));
+        CHECK(refused.code == "params.out_of_range");
+        CHECK(refused.path == "/args/params/macro_1");
+        CHECK(refused.hint == "use a value from 0 % to 100 %");
     }
     CHECK(knob(macro, "macro_1") == 40.0);  // nothing changed
     // The unit is converted before the range is checked: 0.5 kHz is 500 Hz.
-    const auto fast = set(lfo, R"({"rate": "0.5 kHz"})");
-    REQUIRE_FALSE(fast);
-    CHECK(fast.error().code == "params.out_of_range");
-    CHECK(fast.error().message == "'rate' is 500 Hz, outside its range");
+    const auto fast = requireError(set(lfo, R"({"rate": "0.5 kHz"})"));
+    CHECK(fast.code == "params.out_of_range");
+    CHECK(fast.message == "'rate' is 500 Hz, outside its range");
     // The ends themselves are in range, and module.add refuses alike.
     REQUIRE(set(macro, R"({"macro_1": 100})"));
     CHECK(knob(macro, "macro_1") == 100.0);
     REQUIRE(set(macro, R"({"macro_1": 0})"));
-    const auto added =
+    const auto added = requireError(
         bus.execute({"module.add",
                      j("{\"rack\":\"" + rack +
                        "\",\"type\":\"com.suppleaudio.rack.macro\",\"params\":{\"macro_1\":150}}"),
-                     kOrigin});
-    REQUIRE_FALSE(added);
-    CHECK(added.error().code == "params.out_of_range");
+                     kOrigin}));
+    CHECK(added.code == "params.out_of_range");
 }
 
 TEST_CASE_FIXTURE(Commands,
@@ -3253,49 +3199,43 @@ TEST_CASE("plug-in parameter references: one resolver for keys, ids and names") 
     CHECK(resolveParam(list, nullptr, "Drive", "P")->canonical == "0");
     CHECK(resolveParam(list, nullptr, "drive", "P")->canonical == "1");
     // No exact match among several: ambiguous, the ids in the hint.
-    auto ambiguous = resolveParam(list, nullptr, "tone", "P");
-    REQUIRE_FALSE(ambiguous);
-    CHECK(ambiguous.error().code == "param.ambiguous");
-    CHECK(ambiguous.error().hint.find("3 (Tone)") != std::string::npos);
-    CHECK(ambiguous.error().hint.find("4 (TONE)") != std::string::npos);
+    auto ambiguous = requireError(resolveParam(list, nullptr, "tone", "P"));
+    CHECK(ambiguous.code == "param.ambiguous");
+    CHECK(ambiguous.hint.find("3 (Tone)") != std::string::npos);
+    CHECK(ambiguous.hint.find("4 (TONE)") != std::string::npos);
     // A stored reference binds the first match, as before.
     CHECK(resolveParam(list, nullptr, "tone", "P", Ambiguity::First)->canonical == "3");
     // Ids: canonical, no leading zeros.
     CHECK(resolveParam(list, nullptr, "4", "P")->canonical == "4");
-    auto zeros = resolveParam(list, nullptr, "04", "P");
-    REQUIRE_FALSE(zeros);
-    CHECK(zeros.error().code == "param.id");
-    CHECK(zeros.error().hint == "use the canonical parameter id 4");
-    auto unknown = resolveParam(list, nullptr, "nope", "Ferric");
-    REQUIRE_FALSE(unknown);
-    CHECK(unknown.error().code == "param.unknown");
-    CHECK(unknown.error().message == "Ferric has no parameter \"nope\"");
+    auto zeros = requireError(resolveParam(list, nullptr, "04", "P"));
+    CHECK(zeros.code == "param.id");
+    CHECK(zeros.hint == "use the canonical parameter id 4");
+    auto unknown = requireError(resolveParam(list, nullptr, "nope", "Ferric"));
+    CHECK(unknown.code == "param.unknown");
+    CHECK(unknown.message == "Ferric has no parameter \"nope\"");
     // On a semantic plug-in every spelling is stored as the key (review round
     // 75); an id or a name still gives plain values (`semantic` null).
     const auto schema = *json::parse(R"({"params":{"mix":{"id":2}}})");
-    auto byKey = resolveParam(list, &schema, "mix", "P");
-    REQUIRE(byKey);
-    CHECK(byKey->canonical == "mix");
-    CHECK(byKey->semantic);
-    CHECK_FALSE(byKey->respelled());
+    auto byKey = requireValue(resolveParam(list, &schema, "mix", "P"));
+    CHECK(byKey.canonical == "mix");
+    CHECK(byKey.semantic);
+    CHECK_FALSE(byKey.respelled());
     for (const char* other : {"2", "Mix"}) {
         CAPTURE(other);
-        auto r = resolveParam(list, &schema, other, "P");
-        REQUIRE(r);
-        CHECK(r->canonical == "mix");
-        CHECK_FALSE(r->semantic);
-        CHECK(r->respelled());
-        CHECK(r->id == byKey->id);
+        auto r = requireValue(resolveParam(list, &schema, other, "P"));
+        CHECK(r.canonical == "mix");
+        CHECK_FALSE(r.semantic);
+        CHECK(r.respelled());
+        CHECK(r.id == byKey.id);
     }
     // A parameter no key describes keeps its id.
     CHECK(resolveParam(list, &schema, "Drive", "P")->canonical == "0");
     // Round 79 J2: an entry without an id is not a key (the host refuses
     // such a schema; this keeps one spelling if one got through).
     const auto idless = *json::parse(R"({"params":{"mix":{"name":"Mix"}}})");
-    auto bare = resolveParam(list, &idless, "mix", "P");
-    REQUIRE(bare);
-    CHECK(bare->canonical == "2");
-    CHECK_FALSE(bare->semantic);
+    auto bare = requireValue(resolveParam(list, &idless, "mix", "P"));
+    CHECK(bare.canonical == "2");
+    CHECK_FALSE(bare.semantic);
     CHECK(resolveParam(list, &idless, "2", "P")->canonical == "2");
 }
 

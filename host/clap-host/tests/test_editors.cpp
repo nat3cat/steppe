@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -14,11 +15,10 @@ namespace {
 PluginInfo editorFixture(const std::filesystem::path& path, std::string_view name) {
     ScanOptions options;
     options.forceInProcess = true;
-    auto list = scan(std::span(&path, 1), options);
-    REQUIRE(list);
-    auto it = std::find_if(list->begin(), list->end(),
+    auto list = requireValue(scan(std::span(&path, 1), options));
+    auto it = std::find_if(list.begin(), list.end(),
                            [&](const auto& p) { return p.id == name || p.name == name; });
-    REQUIRE(it != list->end());
+    REQUIRE(it != list.end());
     return *it;
 }
 }  // namespace
@@ -28,9 +28,8 @@ TEST_CASE("native CLAP editor parents retain pointer width and clean up partial 
     for (bool isolated : {false, true}) {
         // Cocoa remote windows require a display; covered by the opt-in test.
         if (isolated && nativeWindowKind() == NativeWindow::Kind::Cocoa) continue;
-        auto made = Instance::create(info, {}, isolated);
-        REQUIRE(made);
-        auto& instance = **made;
+        auto made = requireValue(Instance::create(info, {}, isolated));
+        auto& instance = *made;
         REQUIRE(instance.hasEditor());
         const NativeWindow parent{nativeWindowKind(), 0x123456789abULL};
         for (std::uint8_t mode : {3, 4, 6}) {
@@ -48,10 +47,9 @@ TEST_CASE("native CLAP editor parents retain pointer width and clean up partial 
             CHECK(requests.resize);
             CHECK(requests.show);
             CHECK(requests.hide);
-            auto resized = instance.resizeEditor(30, 40);
-            REQUIRE(resized);
-            CHECK(resized->width == 100);
-            CHECK(resized->height == 100);
+            auto resized = requireValue(instance.resizeEditor(30, 40));
+            CHECK(resized.width == 100);
+            CHECK(resized.height == 100);
             instance.closeEditor();
             instance.closeEditor();
             CHECK_FALSE(instance.editorOpen());
@@ -60,11 +58,10 @@ TEST_CASE("native CLAP editor parents retain pointer width and clean up partial 
         }
         for (const auto invalidParent :
              {NativeWindow{}, NativeWindow{NativeWindow::Kind::Unavailable, 7}}) {
-            auto bad = instance.openEditor(invalidParent, 1);
-            REQUIRE_FALSE(bad);
-            CHECK(bad.error().code == "host.editor.parent");
-            CHECK_FALSE(bad.error().hint.empty());
-            CHECK(bad.error().path == "/editor/parent");
+            auto bad = requireError(instance.openEditor(invalidParent, 1));
+            CHECK(bad.code == "host.editor.parent");
+            CHECK_FALSE(bad.hint.empty());
+            CHECK(bad.path == "/editor/parent");
         }
         CHECK_FALSE(instance.openEditor(parent, std::numeric_limits<double>::quiet_NaN()));
     }
@@ -77,45 +74,39 @@ TEST_CASE("a live display-scale change reaches the plug-in and keeps a logical s
         // Cocoa remote windows require a display; covered by the opt-in test.
         if (isolated && nativeWindowKind() == NativeWindow::Kind::Cocoa) continue;
         CAPTURE(isolated);
-        auto made = Instance::create(info, {}, isolated);
-        REQUIRE(made);
-        auto& instance = **made;
+        auto made = requireValue(Instance::create(info, {}, isolated));
+        auto& instance = *made;
         const NativeWindow parent{nativeWindowKind(), 0x123456789abULL};
         const auto scaleSeen = [&] { return *instance.paramValue(11); };
         const auto scaleCalls = [&] { return *instance.paramValue(12); };
 
         // Nothing is open: no factor to renegotiate.
-        auto early = instance.setEditorScale(2);
-        REQUIRE_FALSE(early);
-        CHECK(early.error().code == "host.editor");
+        auto early = requireError(instance.setEditorScale(2));
+        CHECK(early.code == "host.editor");
 
         // A plug-in that keeps its size: the resizable editor keeps the logical
         // size, 300x200 at 1x becomes 450x300 at 1.5x and 300x200 again at 1x.
-        auto opened = instance.openEditor(parent, 1);
-        REQUIRE(opened);
-        CHECK(opened->width == 300);
+        auto opened = requireValue(instance.openEditor(parent, 1));
+        CHECK(opened.width == 300);
         CHECK(scaleCalls() == (takesScale ? 1 : 0));
-        auto grown = instance.setEditorScale(1.5);
-        REQUIRE(grown);
-        CHECK(grown->resizable);
-        CHECK(grown->width == (takesScale ? 450u : 300u));
-        CHECK(grown->height == (takesScale ? 300u : 200u));
+        auto grown = requireValue(instance.setEditorScale(1.5));
+        CHECK(grown.resizable);
+        CHECK(grown.width == (takesScale ? 450u : 300u));
+        CHECK(grown.height == (takesScale ? 300u : 200u));
         CHECK(scaleSeen() == (takesScale ? 1.5 : 0.0));
         CHECK(scaleCalls() == (takesScale ? 2 : 0));
-        auto back = instance.setEditorScale(1);
-        REQUIRE(back);
-        CHECK(back->width == 300);
-        CHECK(back->height == 200);
+        auto back = requireValue(instance.setEditorScale(1));
+        CHECK(back.width == 300);
+        CHECK(back.height == 200);
         CHECK(scaleSeen() == (takesScale ? 1.0 : 0.0));
 
         // Invalid factors are refused without reaching the plug-in.
         for (double bad : {0.0, -1.0, std::numeric_limits<double>::infinity(),
                            std::numeric_limits<double>::quiet_NaN()}) {
-            auto refused = instance.setEditorScale(bad);
-            REQUIRE_FALSE(refused);
-            CHECK(refused.error().code == "host.editor.scale");
-            CHECK(refused.error().path == "/editor/scale");
-            CHECK_FALSE(refused.error().hint.empty());
+            auto refused = requireError(instance.setEditorScale(bad));
+            CHECK(refused.code == "host.editor.scale");
+            CHECK(refused.path == "/editor/scale");
+            CHECK_FALSE(refused.hint.empty());
         }
         CHECK(scaleCalls() == (takesScale ? 3 : 0));
         instance.closeEditor();
@@ -126,19 +117,17 @@ TEST_CASE("a live display-scale change reaches the plug-in and keeps a logical s
         const std::array<std::uint8_t, 4> selfScaling{7, 0, 0, 0};
         REQUIRE(instance.loadState(selfScaling));
         REQUIRE(instance.openEditor(parent, 1));
-        auto own = instance.setEditorScale(2);
-        REQUIRE(own);
-        CHECK(own->width == (takesScale ? 600u : 300u));
-        CHECK(own->height == (takesScale ? 400u : 200u));
+        auto own = requireValue(instance.setEditorScale(2));
+        CHECK(own.width == (takesScale ? 600u : 300u));
+        CHECK(own.height == (takesScale ? 400u : 200u));
         instance.closeEditor();
     }
 }
 
 TEST_CASE("a live display-scale change reaches a VST3 content-scale view") {
     const auto info = editorFixture(FIXTURE_VST3_PATH, "Test VST3 Separate Gain");
-    auto made = Instance::create(info, {});
-    REQUIRE(made);
-    auto& instance = **made;
+    auto made = requireValue(Instance::create(info, {}));
+    auto& instance = *made;
     REQUIRE(instance.openEditor({nativeWindowKind(), 0x123456789abULL}, 1));
     auto size = instance.setEditorScale(2);
     REQUIRE(size);
@@ -279,9 +268,9 @@ TEST_CASE("the latest editor window frame survives merged requests") {
 }
 
 TEST_CASE("native hosts advertise timers and only serviceable POSIX descriptors") {
-    auto made = Instance::create(editorFixture(FIXTURE_CLAP_PATH, "com.suppleaudio.test.edge"), {});
-    REQUIRE(made);
-    const auto* plugin = (*made)->raw();
+    auto made = requireValue(
+        Instance::create(editorFixture(FIXTURE_CLAP_PATH, "com.suppleaudio.test.edge"), {}));
+    const auto* plugin = made->raw();
     const auto* host =
         static_cast<const clap_host_t*>(plugin->get_extension(plugin, "supple.test.edge-host"));
     REQUIRE(host);
@@ -323,12 +312,11 @@ TEST_CASE("an open native editor closes when its shared bridge crashes") {
     if (nativeWindowKind() == NativeWindow::Kind::Cocoa)
         return;  // display opt-in owns the NSWindow case
     setBridgeExecutable(BRIDGE_PATH);
-    auto bridgeProcess = createBridgeProcess();
-    REQUIRE(bridgeProcess);
+    auto bridgeProcess = requireValue(createBridgeProcess());
     auto editor = Instance::create(editorFixture(FIXTURE_CLAP_PATH, "com.suppleaudio.test.edge"),
-                                   {}, true, *bridgeProcess);
+                                   {}, true, bridgeProcess);
     auto crash = Instance::create(editorFixture(FIXTURE_CLAP_PATH, "com.suppleaudio.test.crash"),
-                                  {}, true, *bridgeProcess);
+                                  {}, true, bridgeProcess);
     REQUIRE(editor);
     REQUIRE(crash);
     REQUIRE((*editor)->openEditor({nativeWindowKind(), 0x123456789abULL}, 1));
@@ -354,20 +342,19 @@ TEST_CASE("reopening a bridged editor discards the previous window's close snaps
     if (nativeWindowKind() == NativeWindow::Kind::Cocoa)
         return;  // native windows require the display opt-in
     setBridgeExecutable(BRIDGE_PATH);
-    auto made =
-        Instance::create(editorFixture(FIXTURE_CLAP_PATH, "com.suppleaudio.test.edge"), {}, true);
-    REQUIRE(made);
+    auto made = requireValue(
+        Instance::create(editorFixture(FIXTURE_CLAP_PATH, "com.suppleaudio.test.edge"), {}, true));
     const std::array<std::uint8_t, 4> state{47, 0, 0, 0};
-    REQUIRE((*made)->loadState(state));
+    REQUIRE(made->loadState(state));
     NativeWindow parent{nativeWindowKind(), 0x123456789abULL};
-    REQUIRE((*made)->openEditor(parent, 1));
+    REQUIRE(made->openEditor(parent, 1));
     // A control round-trip lets child main retain its close snapshot without
     // consuming it into the parent's editor cache.
-    REQUIRE((*made)->paramValue(8));
-    REQUIRE((*made)->openEditor(parent, 1));
-    CHECK_FALSE((*made)->takeEditorRequests().closed);
-    CHECK((*made)->editorOpen());
-    (*made)->closeEditor();
+    REQUIRE(made->paramValue(8));
+    REQUIRE(made->openEditor(parent, 1));
+    CHECK_FALSE(made->takeEditorRequests().closed);
+    CHECK(made->editorOpen());
+    made->closeEditor();
 }
 
 TEST_CASE("typed editor protocol rejects old payloads and unknown parent kinds") {
@@ -397,18 +384,16 @@ TEST_CASE("stock modules advertise the native editor API without creating a wind
     }
     ScanOptions options;
     options.forceInProcess = true;
-    auto list = scan(std::span(&*directory, 1), options);
-    REQUIRE(list);
-    if (list->empty()) {
+    auto list = requireValue(scan(std::span(&*directory, 1), options));
+    if (list.empty()) {
         MESSAGE("skipped: this partial build has no staged stock modules");
         return;
     }
     int count = 0;
-    for (const auto& info : *list) {
-        auto made = Instance::create(info, {});
-        REQUIRE(made);
-        if ((*made)->hasEditor()) ++count;
-        CHECK_FALSE((*made)->editorOpen());
+    for (const auto& info : list) {
+        auto made = requireValue(Instance::create(info, {}));
+        if (made->hasEditor()) ++count;
+        CHECK_FALSE(made->editorOpen());
     }
     CHECK(count >= 8);
 #endif
@@ -448,11 +433,9 @@ TEST_CASE("Cocoa bridge editor parents carry server window numbers without point
         bridge::validRequest(bridge::Op::EditorOpen, {payload.bytes.data(), payload.bytes.size()}));
     if (nativeWindowKind() == NativeWindow::Kind::Cocoa) {
         setBridgeExecutable(BRIDGE_PATH);
-        auto instance = Instance::create(
-            editorFixture(FIXTURE_CLAP_PATH, "com.suppleaudio.test.edge"), {}, true);
-        REQUIRE(instance);
-        auto opened = (*instance)->openEditor(invalid, 1);
-        REQUIRE_FALSE(opened);
-        CHECK(opened.error().code == "host.editor.parent");
+        auto instance = requireValue(Instance::create(
+            editorFixture(FIXTURE_CLAP_PATH, "com.suppleaudio.test.edge"), {}, true));
+        auto opened = requireError(instance->openEditor(invalid, 1));
+        CHECK(opened.code == "host.editor.parent");
     }
 }

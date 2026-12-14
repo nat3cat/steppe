@@ -4,6 +4,7 @@
 #include <supple/model/groups.h>
 #include <supple/model/schemas.h>
 #include <supple/model/versions.h>
+#include <supple/test/result.h>
 #include <cmath>
 using namespace supple;
 using namespace supple::model;
@@ -27,32 +28,28 @@ TEST_CASE("track groups round trip, overlap and nested VCA ancestry") {
     third.members = {a};
     third.vca = Vca{6, false, false, {g1, g2}, {}};
     const auto g3 = t.create(third);
-    auto s = t.commit();
-    REQUIRE(s);
-    CHECK(linkedTracks(*s, a, "volume") == std::vector<Id>{a, b, c});
-    CHECK(vcaControllers(*s, a) == std::vector<Id>{g1, g2, g3});
-    CHECK(vcaControllers(*s, g1) == std::vector<Id>{g2, g3});
-    auto level = effectiveTrackLevel(*s, a, 0);
+    auto s = requireValue(t.commit());
+    CHECK(linkedTracks(s, a, "volume") == std::vector<Id>{a, b, c});
+    CHECK(vcaControllers(s, a) == std::vector<Id>{g1, g2, g3});
+    CHECK(vcaControllers(s, g1) == std::vector<Id>{g2, g3});
+    auto level = effectiveTrackLevel(s, a, 0);
     CHECK(level.requestedDb == 18);
     CHECK(level.appliedDb == doctest::Approx(20 * std::log10(4.0)));
-    auto bytes = serializeProject(*s);
-    auto loaded = parseProject(bytes);
-    REQUIRE(loaded);
-    CHECK(serializeProject(*loaded) == bytes);
-    EditTxn suspend(*loaded, 2);
+    auto bytes = serializeProject(s);
+    auto loaded = requireValue(parseProject(bytes));
+    CHECK(serializeProject(loaded) == bytes);
+    EditTxn suspend(loaded, 2);
     suspend.modify<TrackGroup>(g1, [](auto& g) { g.active = false; });
-    auto after = suspend.commit();
-    REQUIRE(after);
-    CHECK(linkedTracks(*after, a, "volume") == std::vector<Id>{a});
-    CHECK(effectiveTrackLevel(*after, a, 0).requestedDb == 18);
-    auto changes = diff(*loaded, *after);
+    auto after = requireValue(suspend.commit());
+    CHECK(linkedTracks(after, a, "volume") == std::vector<Id>{a});
+    CHECK(effectiveTrackLevel(after, a, 0).requestedDb == 18);
+    auto changes = diff(loaded, after);
     REQUIRE(changes.size() == 1);
     CHECK(changes[0].id == g1);
-    EditTxn cycle(*s, 3);
+    EditTxn cycle(s, 3);
     cycle.modify<TrackGroup>(g1, [&](auto& g) { g.vca->followers = {g3}; });
-    auto bad = cycle.commit();
-    REQUIRE_FALSE(bad);
-    CHECK(bad.error().code == "vca.cycle");
+    auto bad = requireError(cycle.commit());
+    CHECK(bad.code == "vca.cycle");
 }
 TEST_CASE("legacy opaque groups retain their value and never become active") {
     auto doc = projectToJson(Session::create());
@@ -60,19 +57,17 @@ TEST_CASE("legacy opaque groups retain their value and never become active") {
     doc["groups"] = json::parse(R"({"gr_9":{"future":true}})").value();
     doc["extensions"]["legacy_track_groups"] = "already present";
     std::vector<schema::Warning> warnings;
-    auto s = projectFromJson(doc, &warnings);
-    REQUIRE(s);
-    CHECK(s->groups.empty());
-    CHECK(s->next[Kind::Group] > 9);
+    auto s = requireValue(projectFromJson(doc, &warnings));
+    CHECK(s.groups.empty());
+    CHECK(s.next[Kind::Group] > 9);
     REQUIRE(warnings.size() == 1);
     CHECK(warnings[0].code == "project.groups_legacy");
-    auto saved = projectToJson(*s);
+    auto saved = projectToJson(s);
     CHECK(saved["extensions"]["legacy_track_groups"] == "already present");
     CHECK(saved["extensions"]["legacy_track_groups_1"] == doc["groups"]);
     CHECK(saved["schema"] == "supple.project/2.24");
-    auto again = parseProject(serializeProject(*s));
-    REQUIRE(again);
-    CHECK(serializeProject(*again) == serializeProject(*s));
+    auto again = requireValue(parseProject(serializeProject(s)));
+    CHECK(serializeProject(again) == serializeProject(s));
 }
 TEST_CASE("edit links match spans and preserve independent item-group symbols") {
     EditTxn t(Session::create(), 1);
@@ -99,15 +94,13 @@ TEST_CASE("edit links match spans and preserve independent item-group symbols") 
     two.position = 1;
     const auto k = t.create(two);
     (void)k;
-    auto s = t.commit();
-    REQUIRE(s);
-    CHECK(linkedItems(*s, i) == std::vector<Id>{i, j});
-    auto bytes = serializeProject(*s);
-    auto reloaded = parseProject(bytes);
-    REQUIRE(reloaded);
-    CHECK(reloaded->items.find(i)->group == one.group);
-    CHECK(reloaded->groups.contains(gid));
-    CHECK(reloaded->next[Kind::Group] > 99);
+    auto s = requireValue(t.commit());
+    CHECK(linkedItems(s, i) == std::vector<Id>{i, j});
+    auto bytes = serializeProject(s);
+    auto reloaded = requireValue(parseProject(bytes));
+    CHECK(reloaded.items.find(i)->group == one.group);
+    CHECK(reloaded.groups.contains(gid));
+    CHECK(reloaded.next[Kind::Group] > 99);
 }
 TEST_CASE("VCA envelopes combine at query time and invalid values refuse loading") {
     EditTxn t(Session::create(), 1);
@@ -119,10 +112,9 @@ TEST_CASE("VCA envelopes combine at query time and invalid values refuse loading
     e.target = {id, "volume"};
     e.points = {{0, 0}, {4, -12}};
     t.create(e);
-    auto s = t.commit();
-    REQUIRE(s);
-    CHECK(effectiveTrackLevel(*s, kMaster, 1).requestedDb == doctest::Approx(-6));
-    auto doc = projectToJson(*s);
+    auto s = requireValue(t.commit());
+    CHECK(effectiveTrackLevel(s, kMaster, 1).requestedDb == doctest::Approx(-6));
+    auto doc = projectToJson(s);
     doc["groups"][id.str()]["vca"]["volume_db"] = 13;
     CHECK_FALSE(projectFromJson(doc));
 }

@@ -6,6 +6,7 @@
 // The capture-commit cases that run long live are in
 // test_clip_player_rate_commit.cpp, _armed.cpp, _chain.cpp and _wrap.cpp
 // (CI 45118821222).
+#include <supple/test/result.h>
 #include <thread>
 
 #include "clip_player_support.h"
@@ -39,7 +40,7 @@ TEST_CASE(
     json::Value launch = json::Value::object();
     launch["clip"] = chained;
     auto r = p.bus->execute({"launch.clip", launch, kOrigin});
-    CHECK_MESSAGE(r, (r ? std::string() : r.error().toString()));
+    CHECK(r);
     p.app->stopEngine();
 }
 
@@ -53,9 +54,8 @@ TEST_CASE("a looped replay is refused under a master playrate") {
     settings.endSeconds = 2.0;
     settings.projectDir = p.app->projectDir();
     settings.loop = std::pair{0.5, 1.5};
-    auto r = renderOffline(p.app->head(), pool, settings);
-    REQUIRE_FALSE(r);
-    CHECK(r.error().code == "render.loop");
+    auto r = requireError(renderOffline(p.app->head(), pool, settings));
+    CHECK(r.code == "render.loop");
     settings.applyMasterPlayrate = false;  // the unity path loops
     CHECK(renderOffline(p.app->head(), pool, settings));
 }
@@ -325,9 +325,8 @@ TEST_CASE("a launch made while stopped under a new playrate starts at the play s
             run(10);
             const std::vector<Engine::LaunchRequest> scene{request("tr_1", "cl_1"),
                                                            request("tr_2", "cl_2")};
-            auto placed = engine.launch(scene, model::LaunchQuantize::Bar);
-            REQUIRE_MESSAGE(placed, (placed ? std::string() : placed.error().toString()));
-            CHECK(placed->anchorSample == 0);
+            auto placed = requireValue(engine.launch(scene, model::LaunchQuantize::Bar));
+            CHECK(placed.anchorSample == 0);
             run(10);  // still stopped: it stays queued for the play start
             if (countIn)
                 engine.playCountIn(4800, 1200, 4);  // the transport is held for 0.1 s
@@ -442,11 +441,10 @@ TEST_CASE("a launch while a playrate change is in flight says so, and lands once
     engine.service();
     REQUIRE(engine.load(fast, p.app->projectDir()));
     const std::vector<Engine::LaunchRequest> one{request("tr_1", "cl_1")};
-    auto inFlight = engine.launch(one, model::LaunchQuantize::Bar);
-    REQUIRE_FALSE(inFlight);
-    CHECK(inFlight.error().code == "launch.later");
-    CHECK(inFlight.error().message == "the master playrate is changing");
-    CHECK(inFlight.error().hint == "launch again in a moment");
+    auto inFlight = requireError(engine.launch(one, model::LaunchQuantize::Bar));
+    CHECK(inFlight.code == "launch.later");
+    CHECK(inFlight.message == "the master playrate is changing");
+    CHECK(inFlight.hint == "launch again in a moment");
     // Once the executors take the new plan, it is placed.
     auto placed = engine.launch(one, model::LaunchQuantize::Bar);
     for (int cycle = 0; cycle < 2000 && !placed; ++cycle) {
@@ -455,7 +453,7 @@ TEST_CASE("a launch while a playrate change is in flight says so, and lands once
         engine.service();
         placed = engine.launch(one, model::LaunchQuantize::Bar);
     }
-    REQUIRE_MESSAGE(placed, (placed ? std::string() : placed.error().toString()));
+    REQUIRE(placed);
     engine.stop();
 }
 
@@ -766,7 +764,7 @@ TEST_CASE("a launched audio clip under a pitch-keeping rate: a capture runs on, 
             }));
         } else {
             auto armed = engine.captureLaunches(true);
-            CHECK_MESSAGE(armed, (armed ? std::string() : armed.error().toString()));
+            CHECK(armed);
             CHECK(engine.launchCapture()->facts.stretched);
         }
         engine.stop();

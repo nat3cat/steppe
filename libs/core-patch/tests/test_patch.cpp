@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <map>
 #include <string>
@@ -153,40 +154,35 @@ const FlatPatchType& eqType() {
 
 TEST_CASE("structured patch: parse, canonical serialize, idempotent") {
     const auto& t = synthType();
-    auto p = t.parse(R"({"cutoff": "1.2 kHz", "schema": "supple.toy-patch/3.1", "name": "Buzz",
+    auto p = requireValue(
+        t.parse(R"({"cutoff": "1.2 kHz", "schema": "supple.toy-patch/3.1", "name": "Buzz",
                         "modules": {"osc1": {"type": "osc", "wave": "square"}, "n": {"type": "noise"}},
-                        "seed": 7})");
-    REQUIRE(p);
-    CHECK(p->meta.name == "Buzz");
-    CHECK(p->meta.seed == 7u);
-    CHECK(p->body.cutoff == doctest::Approx(1200));
-    CHECK(std::get<Osc>(p->body.modules.at("osc1")).wave == Wave::square);
-    const std::string text = t.serialize(*p);
+                        "seed": 7})"));
+    CHECK(p.meta.name == "Buzz");
+    CHECK(p.meta.seed == 7u);
+    CHECK(p.body.cutoff == doctest::Approx(1200));
+    CHECK(std::get<Osc>(p.body.modules.at("osc1")).wave == Wave::square);
+    const std::string text = t.serialize(p);
     CHECK(text.rfind(
               "{\n  \"schema\": \"supple.toy-patch/3.1\",\n  \"name\": \"Buzz\",\n  \"seed\": 7,",
               0) == 0);
-    auto again = t.parse(text);
-    REQUIRE(again);
-    CHECK(t.serialize(*again) == text);
-    CHECK(again->body == p->body);
-    CHECK(again->meta == p->meta);
+    auto again = requireValue(t.parse(text));
+    CHECK(t.serialize(again) == text);
+    CHECK(again.body == p.body);
+    CHECK(again.meta == p.meta);
 }
 
 TEST_CASE("version handling: wrong type, too new, newer minor, older majors migrate") {
     const auto& t = synthType();
-    auto wrong = t.parse(R"({"schema": "supple.eq-patch/1.0"})");
-    REQUIRE_FALSE(wrong);
-    CHECK(wrong.error().code == "patch.wrong_type");
-    CHECK(wrong.error().hint.find("supple.toy-patch/3.1") != std::string::npos);
-    auto future = t.parse(R"({"schema": "supple.toy-patch/4.0"})");
-    REQUIRE_FALSE(future);
-    CHECK(future.error().code == "patch.too_new");
-    auto bad = t.parse(R"({"schema": "toy"})");
-    REQUIRE_FALSE(bad);
-    CHECK(bad.error().code == "patch.bad_schema_id");
-    auto missing = t.parse(R"({"cutoff": 100})");
-    REQUIRE_FALSE(missing);
-    CHECK(missing.error().code == "patch.missing_schema");
+    auto wrong = requireError(t.parse(R"({"schema": "supple.eq-patch/1.0"})"));
+    CHECK(wrong.code == "patch.wrong_type");
+    CHECK(wrong.hint.find("supple.toy-patch/3.1") != std::string::npos);
+    auto future = requireError(t.parse(R"({"schema": "supple.toy-patch/4.0"})"));
+    CHECK(future.code == "patch.too_new");
+    auto bad = requireError(t.parse(R"({"schema": "toy"})"));
+    CHECK(bad.code == "patch.bad_schema_id");
+    auto missing = requireError(t.parse(R"({"cutoff": 100})"));
+    CHECK(missing.code == "patch.missing_schema");
 
     // Same major, older/equal minor: strict.
     auto strict = t.parse(R"({"schema": "supple.toy-patch/3.0", "cutoff": 500, "sparkle": 1})");
@@ -201,37 +197,33 @@ TEST_CASE("version handling: wrong type, too new, newer minor, older majors migr
     CHECK(warnings.size() >= 2);
 
     // Major 1 -> 2 -> 3.
-    auto old = t.parse(R"({"schema": "supple.toy-patch/1.4", "filter_cutoff": 440, "voices": 8})");
-    REQUIRE(old);
-    CHECK(old->body.cutoff == 440);
+    auto old = requireValue(
+        t.parse(R"({"schema": "supple.toy-patch/1.4", "filter_cutoff": 440, "voices": 8})"));
+    CHECK(old.body.cutoff == 440);
 }
 
 TEST_CASE("merge: transactional, paths refer to the merged document") {
     const auto& t = synthType();
-    auto base =
-        t.parse(R"({"schema": "supple.toy-patch/3.1", "modules": {"osc1": {"type": "osc"}}})");
-    REQUIRE(base);
-    auto merged = t.merge(
-        *base,
-        *json::parse(R"({"cutoff": 800, "modules": {"n": {"type": "noise", "level": -20}}})"));
-    REQUIRE(merged);
-    CHECK(merged->body.cutoff == 800);
-    CHECK(merged->body.modules.size() == 2);
-    auto removed = t.merge(*merged, *json::parse(R"({"modules": {"n": null}})"));
-    REQUIRE(removed);
-    CHECK(removed->body.modules.size() == 1);
-    auto failing =
-        t.merge(*merged, *json::parse(R"({"cutoff": 5, "modules": {"osc1": {"wave": "sine"}}})"));
-    REQUIRE_FALSE(failing);
-    CHECK(failing.error().code == "schema.invalid");
+    auto base = requireValue(
+        t.parse(R"({"schema": "supple.toy-patch/3.1", "modules": {"osc1": {"type": "osc"}}})"));
+    auto merged = requireValue(t.merge(
+        base,
+        *json::parse(R"({"cutoff": 800, "modules": {"n": {"type": "noise", "level": -20}}})")));
+    CHECK(merged.body.cutoff == 800);
+    CHECK(merged.body.modules.size() == 2);
+    auto removed = requireValue(t.merge(merged, *json::parse(R"({"modules": {"n": null}})")));
+    CHECK(removed.body.modules.size() == 1);
+    auto failing = requireError(
+        t.merge(merged, *json::parse(R"({"cutoff": 5, "modules": {"osc1": {"wave": "sine"}}})")));
+    CHECK(failing.code == "schema.invalid");
     std::vector<std::string> paths;
-    for (const auto& d : failing.error().details) paths.push_back(d.path);
+    for (const auto& d : failing.details) paths.push_back(d.path);
     CHECK(std::find(paths.begin(), paths.end(), "/cutoff") != paths.end());
     CHECK(std::find(paths.begin(), paths.end(), "/modules/osc1/wave") != paths.end());
-    CHECK(merged->body.cutoff == 800);  // unchanged: merge returns a new value or an error
-    auto otherType = t.merge(*merged, *json::parse(R"({"schema": "supple.eq-patch/1.0"})"));
-    REQUIRE_FALSE(otherType);
-    CHECK(otherType.error().code == "patch.wrong_type");
+    CHECK(merged.body.cutoff == 800);  // unchanged: merge returns a new value or an error
+    auto otherType =
+        requireError(t.merge(merged, *json::parse(R"({"schema": "supple.eq-patch/1.0"})")));
+    CHECK(otherType.code == "patch.wrong_type");
 }
 
 TEST_CASE("diff then merge reproduces the target") {
@@ -243,11 +235,10 @@ TEST_CASE("diff then merge reproduces the target") {
     REQUIRE(a);
     REQUIRE(b);
     json::Value d = t.diff(*a, *b);
-    auto rebuilt = t.merge(*a, d);
-    REQUIRE(rebuilt);
-    CHECK(rebuilt->body == b->body);
-    CHECK(rebuilt->meta == b->meta);
-    CHECK(t.serialize(*rebuilt) == t.serialize(*b));
+    auto rebuilt = requireValue(t.merge(*a, d));
+    CHECK(rebuilt.body == b->body);
+    CHECK(rebuilt.meta == b->meta);
+    CHECK(t.serialize(rebuilt) == t.serialize(*b));
 }
 
 TEST_CASE("flat patch: defaults, changed detail, re-read, errors with paths") {
@@ -255,54 +246,47 @@ TEST_CASE("flat patch: defaults, changed detail, re-read, errors with paths") {
     auto d = t.defaults();
     CHECK(t.serialize(d, Detail::Changed) ==
           "{\n  \"schema\": \"supple.eq-patch/1.0\",\n  \"params\": {}\n}\n");
-    auto p = t.parse(R"({"schema": "supple.eq-patch/1.0", "name": "Vocal cleanup",
-                        "params": {"band1.freq": "90 Hz", "band2.freq": 250, "band2.gain": -3}})");
-    REQUIRE(p);
-    const std::string changed = t.serialize(*p, Detail::Changed);
+    auto p = requireValue(t.parse(R"({"schema": "supple.eq-patch/1.0", "name": "Vocal cleanup",
+                        "params": {"band1.freq": "90 Hz", "band2.freq": 250, "band2.gain": -3}})"));
+    const std::string changed = t.serialize(p, Detail::Changed);
     CHECK(changed ==
           "{\n  \"schema\": \"supple.eq-patch/1.0\",\n  \"name\": \"Vocal cleanup\",\n  "
           "\"params\": {\n"
           "    \"band1.freq\": 90.0,\n    \"band2.freq\": 250.0,\n    \"band2.gain\": -3.0\n  "
           "}\n}\n");
-    auto reread = t.parse(changed);
-    REQUIRE(reread);
-    CHECK(reread->body == p->body);
-    const std::string full = t.serialize(*p);
+    auto reread = requireValue(t.parse(changed));
+    CHECK(reread.body == p.body);
+    const std::string full = t.serialize(p);
     CHECK(full.find("\"band1.type\": \"high_pass\"") != std::string::npos);
     CHECK(full.find("\"meter\"") == std::string::npos);  // readonly never written
 
-    auto bad = t.parse(R"({"schema": "supple.eq-patch/1.0",
+    auto bad = requireError(t.parse(R"({"schema": "supple.eq-patch/1.0",
                           "params": {"band2.gian": -3, "band1.freq": "5 Hz", "meter": 0, "band1.type": "shelf"},
-                          "extra": 1})");
-    REQUIRE_FALSE(bad);
-    CHECK(bad.error().code == "schema.invalid");
+                          "extra": 1})"));
+    CHECK(bad.code == "schema.invalid");
     std::map<std::string, std::string> byPath;
-    for (const auto& e : bad.error().details) byPath[e.path] = e.code;
+    for (const auto& e : bad.details) byPath[e.path] = e.code;
     CHECK(byPath["/params/band2.gian"] == "params.unknown_key");
     CHECK(byPath["/params/band1.freq"] == "params.out_of_range");
     CHECK(byPath["/params/meter"] == "params.readonly");
     CHECK(byPath["/params/band1.type"] == "params.enum");
     CHECK(byPath["/extra"] == "schema.unknown_member");
-    auto seed = t.parse(R"({"schema": "supple.eq-patch/1.0", "seed": 3})");
-    REQUIRE_FALSE(seed);
-    CHECK(seed.error().path == "/seed");
+    auto seed = requireError(t.parse(R"({"schema": "supple.eq-patch/1.0", "seed": 3})"));
+    CHECK(seed.path == "/seed");
 }
 
 TEST_CASE("flat patch merge and diff") {
     const auto& t = eqType();
     auto base = t.defaults();
-    auto m = t.merge(
-        base, *json::parse(R"({"params": {"band2.gain": "-3 dB", "band2.freq": "250 Hz"}})"));
-    REQUIRE(m);
-    CHECK(m->body.values[4] == -3);
-    auto fail = t.merge(*m, *json::parse(R"({"params": {"band2.gain": 40}})"));
-    REQUIRE_FALSE(fail);
-    CHECK(fail.error().path == "/params/band2.gain");
-    json::Value d = t.diff(base, *m);
+    auto m = requireValue(t.merge(
+        base, *json::parse(R"({"params": {"band2.gain": "-3 dB", "band2.freq": "250 Hz"}})")));
+    CHECK(m.body.values[4] == -3);
+    auto fail = requireError(t.merge(m, *json::parse(R"({"params": {"band2.gain": 40}})")));
+    CHECK(fail.path == "/params/band2.gain");
+    json::Value d = t.diff(base, m);
     CHECK(json::writeCompact(d) == R"({"params":{"band2.freq":250.0,"band2.gain":-3.0}})");
-    auto back = t.merge(base, d);
-    REQUIRE(back);
-    CHECK(back->body == m->body);
+    auto back = requireValue(t.merge(base, d));
+    CHECK(back.body == m.body);
     auto schemaDoc = t.jsonSchema();
     CHECK(schemaDoc.find("properties")->find("params")->find("properties")->find("band2.gain") !=
           nullptr);
@@ -315,9 +299,8 @@ TEST_CASE("state framing") {
     auto bytes = encodeState(doc, 0x51455131).value();
     CHECK(isFramedState(bytes, 0x51455131));
     CHECK_FALSE(isFramedState(bytes, 0x51455132));
-    auto decoded = decodeState(bytes, 0x51455131);
-    REQUIRE(decoded);
-    CHECK(*decoded == doc);
+    auto decoded = requireValue(decodeState(bytes, 0x51455131));
+    CHECK(decoded == doc);
     CHECK(decodeState(bytes, 0x12345678).error().code == "patch.state.magic");
     auto truncated = bytes;
     truncated.pop_back();
@@ -344,12 +327,11 @@ TEST_CASE("state framing") {
 TEST_CASE("describeFlat") {
     const auto& t = eqType();
     CHECK(describeFlat(t, t.defaults()) == "default settings");
-    auto p = t.merge(
+    auto p = requireValue(t.merge(
         t.defaults(),
         *json::parse(
-            R"({"params": {"band1.freq": 90, "band2.freq": 250, "band2.gain": -3, "mix": 80}})"));
-    REQUIRE(p);
-    CHECK(describeFlat(t, *p) ==
+            R"({"params": {"band1.freq": 90, "band2.freq": 250, "band2.gain": -3, "mix": 80}})")));
+    CHECK(describeFlat(t, p) ==
           "band1: Freq 90.0 Hz; band2: Freq 250 Hz, Gain -3.0 dB; Mix 80.0 %");
-    CHECK(describeFlat(t, *p, Detail::Full).find("band1: Type High-pass, Freq 90.0 Hz") == 0);
+    CHECK(describeFlat(t, p, Detail::Full).find("band1: Type High-pass, Freq 90.0 Hz") == 0);
 }

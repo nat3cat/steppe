@@ -6,6 +6,7 @@
 // going over full scale. An instrument patch hears notes from its track, an
 // effect a saw sent into its In, and a self-playing one the song running.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include "rack_patches_support.h"
 
@@ -15,18 +16,17 @@ TEST_CASE("factory rack patches: canonical, stock only, and named once each") {
     std::set<std::string> names;
     for (const rack::FactoryPatch& p : patches) {
         CAPTURE(p.file);
-        auto doc = json::parse(p.text);
-        REQUIRE(doc);
+        auto doc = requireValue(json::parse(p.text));
         // As rack.preset.save writes it: identical content, identical bytes.
-        CHECK(json::writeCanonical(*doc) + "\n" == std::string(p.text));
-        CHECK((*doc)["schema"].asString() == "supple.rack-preset/1.0");
-        const std::string name = (*doc)["name"].asString();
+        CHECK(json::writeCanonical(doc) + "\n" == std::string(p.text));
+        CHECK(doc["schema"].asString() == "supple.rack-preset/1.0");
+        const std::string name = doc["name"].asString();
         CHECK(names.insert(name).second);
-        const json::Value* description = doc->find("description");
+        const json::Value* description = doc.find("description");
         CHECK((description && description->isString() && !description->asString().empty()));
-        CHECK(doc->find("sources") == nullptr);
+        CHECK(doc.find("sources") == nullptr);
         bool out = false;
-        for (const auto& m : (*doc)["modules"].asArray()) {
+        for (const auto& m : doc["modules"].asArray()) {
             const std::string type = m.find("type")->asString();
             CHECK_MESSAGE(type.rfind("com.suppleaudio.rack.", 0) == 0, type);
             CHECK(type != "com.suppleaudio.rack.plugin");
@@ -51,9 +51,8 @@ TEST_CASE("factory rack patches: a saved preset of the name wins, and they are n
     f.run("rack.add", R"({"track": "tr_1"})");
     json::Value args = json::Value::object();
     args["name"] = name;
-    auto refused = f.bus->execute({"rack.preset.delete", args, origin});
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "rack.preset_factory");
+    auto refused = requireError(f.bus->execute({"rack.preset.delete", args, origin}));
+    CHECK(refused.code == "rack.preset_factory");
     // Saved under the factory patch's name, the user's version is the one listed and loaded.
     f.run("module.add", R"({"rack": "rk_1", "type": "vca", "label": "Mine"})");
     args["rack"] = "rk_1";

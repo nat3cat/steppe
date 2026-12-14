@@ -4,6 +4,7 @@
 // measures is what the script does, and what goes wrong is said in words.
 // And dsp.export: a copy of the player that plays one script anywhere.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "../../../tests/file_platform.h"
 
 #include <algorithm>
@@ -56,29 +57,22 @@ struct Harness {
         SessionOptions options;
         options.workdir = root.path;
         options.pluginPath = {fs::path(FIXTURE_CLAP_PATH), kStock / "Script Player.clap"};
-        auto session = Session::open(options);
-        REQUIRE(session);
-        host = std::make_unique<SandboxHost>(std::move(*session), fs::path{});
+        auto session = requireValue(Session::open(options));
+        host = std::make_unique<SandboxHost>(std::move(session), fs::path{});
         registerCommands(registry);
         bus = std::make_unique<cmd::Dispatcher>(registry, *host);
     }
     Result<json::Value> test(std::string_view args) {
-        auto parsed = json::parse(args);
-        REQUIRE(parsed);
-        return bus->execute({"dsp.test", *parsed, kTest});
+        auto parsed = requireValue(json::parse(args));
+        return bus->execute({"dsp.test", parsed, kTest});
     }
-    json::Value measured(std::string_view args) {
-        auto result = test(args);
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
-    }
+    json::Value measured(std::string_view args) { return requireValue(test(args)); }
     void write(const std::string& name, const std::string& source) {
         auto args = json::Value::object();
         args["name"] = name;
         args["source"] = source;
-        auto result = bus->execute({"dsp.write", args, kTest});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        REQUIRE_MESSAGE((*result)["ok"].asBool(), json::writeCompact((*result)["diagnostics"]));
+        auto result = requireValue(bus->execute({"dsp.write", args, kTest}));
+        REQUIRE_MESSAGE(result["ok"].asBool(), json::writeCompact(result["diagnostics"]));
     }
 };
 
@@ -128,12 +122,11 @@ TEST_CASE("DSP render commands locate invalid patch values inside the patch argu
     for (const std::string command : {"dsp.test", "dsp.preview"}) {
         if (command == "dsp.preview" && !SUPPLE_EDITORS) continue;
         auto args = json::parse(R"({"script":"gain","patch":{"params":{"gain":1000}}})").value();
-        auto result = h.bus->execute({command, args, kTest});
-        REQUIRE_FALSE(result);
-        CHECK(result.error().path == "/args/patch/params/gain");
-        CHECK_FALSE(result.error().code.empty());
-        CHECK_FALSE(result.error().message.empty());
-        CHECK_FALSE(result.error().hint.empty());
+        auto result = requireError(h.bus->execute({command, args, kTest}));
+        CHECK(result.path == "/args/patch/params/gain");
+        CHECK_FALSE(result.code.empty());
+        CHECK_FALSE(result.message.empty());
+        CHECK_FALSE(result.hint.empty());
     }
 }
 
@@ -155,9 +148,7 @@ struct Routed : Instrument {
                                 R"("pointer":)" +
                                 pointer + "}")
                         .value();
-        auto result = h.bus->execute({"dsp.preview", args, kTest});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        return requireValue(h.bus->execute({"dsp.preview", args, kTest}));
     };
     // The route's amount bar, dragged right; its remove button, clicked.
     auto dragged = preview(R"([{"action":"drag","x":470,"y":302,"to_x":520,"to_y":302}])");
@@ -176,9 +167,7 @@ TEST_CASE("results name the parameters that do not apply with the values they le
                                 "    Param gain = decibels(\"Gain\", -24, 24, 0).activeWhen(on);\n"
                                 "    void process(Block& io) {}"));
     auto run = [&](const char* command, const std::string& args) {
-        auto result = h.bus->execute({command, json::parse(args).value(), kTest});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        return requireValue(h.bus->execute({command, json::parse(args).value(), kTest}));
     };
     const std::string instance =
         run("plugin.load", R"({"plugin":"com.example.sometimes"})")["instance"].asString();
@@ -203,21 +192,18 @@ TEST_CASE("two scripts with one id are refused: the player would play only one")
     auto args = json::Value::object();
     args["name"] = "second";
     args["source"] = script("Second", "com.example.twin", body);
-    auto refused = h.bus->execute({"dsp.write", args, kTest});
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "dsp.id_taken");
-    CHECK(refused.error().path == "/args/source");
+    auto refused = requireError(h.bus->execute({"dsp.write", args, kTest}));
+    CHECK(refused.code == "dsp.id_taken");
+    CHECK(refused.path == "/args/source");
     // One saved some other way is refused by name too.
-    auto list = h.bus->execute({"dsp.list", json::Value::object(), kTest});
-    REQUIRE(list);
-    const fs::path library((*list)["library"].asString());
+    auto list = requireValue(h.bus->execute({"dsp.list", json::Value::object(), kTest}));
+    const fs::path library(list["library"].asString());
     CHECK_FALSE(fs::exists(library / "second"));
     fs::create_directories(library / "second");
     std::ofstream(library / "second" / "second.cpp") << args["source"].asString();
-    auto tested = h.test(R"({"script":"second","signals":["sine"],"seconds":0.1})");
-    REQUIRE_FALSE(tested);
-    CHECK(tested.error().code == "dsp.id_taken");
-    CHECK(tested.error().path == "/args/script");
+    auto tested = requireError(h.test(R"({"script":"second","signals":["sine"],"seconds":0.1})"));
+    CHECK(tested.code == "dsp.id_taken");
+    CHECK(tested.path == "/args/script");
 }
 
 TEST_CASE("a source export's tests move a parameter whose name survives CMake and C") {
@@ -231,10 +217,10 @@ TEST_CASE("a source export's tests move a parameter whose name survives CMake an
         args["folder"] = (h.root.path / "named-source").string();
         return h.bus->execute({"dsp.export", args, kTest});
     };
-    auto refused = exportSource("    Param gain = decibels(\"Out \\\"dB\\\"\", -24, 24, 0);\n");
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "dsp.no_parameter");
-    CHECK(refused.error().path == "/args/script");
+    auto refused =
+        requireError(exportSource("    Param gain = decibels(\"Out \\\"dB\\\"\", -24, 24, 0);\n"));
+    CHECK(refused.code == "dsp.no_parameter");
+    CHECK(refused.path == "/args/script");
 }
 
 TEST_CASE("dsp.test automation uses physical values and detects abrupt steps") {
@@ -242,9 +228,8 @@ TEST_CASE("dsp.test automation uses physical values and detects abrupt steps") {
     // The command's value reaches the renderer at sample 12012, not the next block.
     auto value = h.measured(R"({"plugin":"com.suppleaudio.test.gain","signals":["sine"],
         "save":true,"frequency_hz":1000,"automation":[{"param":"gain","at_s":0.25025,"value":-6}]})");
-    auto audio = audio::readAudio(value["signals"].at(0).find("path")->asString());
-    REQUIRE(audio);
-    const auto& x = audio->channels[0];
+    auto audio = requireValue(audio::readAudio(value["signals"].at(0).find("path")->asString()));
+    const auto& x = audio.channels[0];
     const double amplitude = std::pow(10.0, -12.0 / 20.0);
     for (std::size_t i : {12011u, 12012u}) {
         const double input = amplitude * std::sin(2.0 * std::numbers::pi * 1000.0 *
@@ -329,9 +314,8 @@ TEST_CASE("dsp.test custom notes keep exact timing, velocity and their own final
     CHECK(notes.find("signal")->asString() == "notes");
     CHECK_FALSE(notes.find("pitch_hz"));
     CHECK(notes.find("release_ms")->asDouble() == 5.0);
-    auto audio = audio::readAudio(notes.find("path")->asString());
-    REQUIRE(audio);
-    const auto& x = audio->channels[0];
+    auto audio = requireValue(audio::readAudio(notes.find("path")->asString()));
+    const auto& x = audio.channels[0];
     CHECK(x[623] == 0.0f);
     CHECK(static_cast<double>(x[624]) == doctest::Approx(0.04));
     CHECK(static_cast<double>(x[2064]) == doctest::Approx(0.12));
@@ -345,17 +329,16 @@ TEST_CASE("dsp.test custom notes keep exact timing, velocity and their own final
 TEST_CASE("dsp.test rejects invalid automation, key and custom-note arguments at their paths") {
     Harness h;
     auto check = [&](std::string_view args, std::string_view path) {
-        auto result = h.test(args);
-        REQUIRE_FALSE(result);
-        if (result.error().code == "command.invalid_args") {
-            REQUIRE(result.error().details.size() == 1);
-            CHECK(result.error().details[0].path == "/args" + std::string(path));
+        auto result = requireError(h.test(args));
+        if (result.code == "command.invalid_args") {
+            REQUIRE(result.details.size() == 1);
+            CHECK(result.details[0].path == "/args" + std::string(path));
         } else {
-            CHECK(result.error().path == "/args" + std::string(path));
+            CHECK(result.path == "/args" + std::string(path));
         }
-        CHECK_FALSE(result.error().code.empty());
-        CHECK_FALSE(result.error().message.empty());
-        CHECK_FALSE(result.error().hint.empty());
+        CHECK_FALSE(result.code.empty());
+        CHECK_FALSE(result.message.empty());
+        CHECK_FALSE(result.hint.empty());
     };
     check(
         R"({"plugin":"com.suppleaudio.test.gain","automation":[{"param":"missing","at_s":0.2,"value":0}]})",
@@ -410,11 +393,10 @@ TEST_CASE("dsp.test renders at the sample rate it is given") {
     CHECK(given["sample_rate"].asDouble() == 96000.0);
     CHECK(given["latency"].asInt() == 96);
     CHECK(std::abs(given["signals"].at(0).find("gain_db")->asDouble()) < 0.01);
-    auto aliased =
-        h.test(R"({"script":"rate","signals":["sine"],"frequency_hz":5000,"sample_rate":8000})");
-    REQUIRE_FALSE(aliased);
-    CHECK(aliased.error().code == "dsp.frequency");
-    CHECK(aliased.error().path == "/args/frequency_hz");
+    auto aliased = requireError(
+        h.test(R"({"script":"rate","signals":["sine"],"frequency_hz":5000,"sample_rate":8000})"));
+    CHECK(aliased.code == "dsp.frequency");
+    CHECK(aliased.path == "/args/frequency_hz");
 }
 
 TEST_CASE("dsp.test reports meters as they stood when the signal ended") {
@@ -524,26 +506,23 @@ TEST_CASE("dsp.edit replaces text in a script in order, and saves nothing when a
         return h.bus->execute({"dsp.edit", args, kTest});
     };
     // The second edit sees what the first left.
-    auto edited = edit(R"([{"old":"-24, 24, 0","new":"-36, 36, 0"},
-                           {"old":"\"Gain\", -36","new":"\"Level\", -36"}])");
-    REQUIRE_MESSAGE(edited, (edited ? "" : edited.error().toString()));
-    CHECK((*edited)["ok"].asBool());
-    json::Value param = (*edited)["plugin"]["params"].at(0);
+    auto edited = requireValue(edit(R"([{"old":"-24, 24, 0","new":"-36, 36, 0"},
+                           {"old":"\"Gain\", -36","new":"\"Level\", -36"}])"));
+    CHECK(edited["ok"].asBool());
+    json::Value param = edited["plugin"]["params"].at(0);
     CHECK(param["min"].asDouble() == -36.0);
-    const fs::path file = (*edited)["path"].asString();
+    const fs::path file = edited["path"].asString();
     const std::string after = readTextFile(file).value();
     CHECK(after.find("decibels(\"Level\", -36, 36, 0)") != std::string::npos);
     // Text that is nowhere, or in two places: an error at the edit, and the
     // script as it was, though the edit before it matched.
-    auto missing = edit(R"([{"old":"void process","new":"void process "},
-                            {"old":"decibels(\"Level\", -36, 24","new":"x"}])");
-    REQUIRE_FALSE(missing);
-    CHECK(missing.error().code == "dsp.edit");
-    CHECK(missing.error().path == "/args/edits/1/old");
-    CHECK(missing.error().message.find("at line 5") != std::string::npos);
-    auto twice = edit(R"([{"old":"36","new":"48"}])");
-    REQUIRE_FALSE(twice);
-    CHECK(twice.error().message.find("2 times") != std::string::npos);
+    auto missing = requireError(edit(R"([{"old":"void process","new":"void process "},
+                            {"old":"decibels(\"Level\", -36, 24","new":"x"}])"));
+    CHECK(missing.code == "dsp.edit");
+    CHECK(missing.path == "/args/edits/1/old");
+    CHECK(missing.message.find("at line 5") != std::string::npos);
+    auto twice = requireError(edit(R"([{"old":"36","new":"48"}])"));
+    CHECK(twice.message.find("2 times") != std::string::npos);
     CHECK(readTextFile(file).value() == after);
     // A script saved with Windows line ends takes text copied without them,
     // and keeps its own.
@@ -551,7 +530,7 @@ TEST_CASE("dsp.edit replaces text in a script in order, and saves nothing when a
     for (char ch : after) windows += ch == '\n' ? std::string("\r\n") : std::string(1, ch);
     REQUIRE(writeFileAtomic(file, windows));
     auto lines = edit(R"([{"old":"36, 0);\n    void process","new":"36, 6);\n    void process"}])");
-    REQUIRE_MESSAGE(lines, (lines ? "" : lines.error().toString()));
+    REQUIRE(lines);
     CHECK(readTextFile(file).value().find("36, 6);\r\n    void process") != std::string::npos);
 }
 
@@ -564,24 +543,20 @@ TEST_CASE("every eval recipe patch plays on Marram") {
     REQUIRE(in);
     std::stringstream raw;
     raw << in.rdbuf();
-    const auto doc = json::parse(raw.str());
-    REQUIRE(doc);
-    const auto* recipes = doc->find("recipes");
+    const auto doc = requireValue(json::parse(raw.str()));
+    const auto* recipes = doc.find("recipes");
     REQUIRE((recipes && recipes->isArray()));
     Root root;
     SessionOptions o;
     o.workdir = root.path;
     o.pluginPath = {kStock};
-    auto session = Session::open(o);
-    REQUIRE(session);
-    SandboxHost host(std::move(*session), {});
+    auto session = requireValue(Session::open(o));
+    SandboxHost host(std::move(session), {});
     cmd::Registry registry;
     registerCommands(registry);
     cmd::Dispatcher bus(registry, host);
     auto call = [&](std::string name, std::string_view args) {
-        auto r = bus.execute({std::move(name), json::parse(args).value(), kTest});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return *r;
+        return requireValue(bus.execute({std::move(name), json::parse(args).value(), kTest}));
     };
     call("plugin.load", R"({"plugin":"com.suppleaudio.marram"})");
     int patches = 0;
@@ -607,16 +582,13 @@ TEST_CASE("dsp.test measures a script through the player and names what goes wro
     SessionOptions o;
     o.workdir = root.path;
     o.pluginPath = {kStock};
-    auto session = Session::open(o);
-    REQUIRE(session);
-    SandboxHost host(std::move(*session), {});
+    auto session = requireValue(Session::open(o));
+    SandboxHost host(std::move(session), {});
     cmd::Registry registry;
     registerCommands(registry);
     cmd::Dispatcher bus(registry, host);
     auto call = [&](std::string name, json::Value args) {
-        auto r = bus.execute({std::move(name), std::move(args), kTest});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return *r;
+        return requireValue(bus.execute({std::move(name), std::move(args), kTest}));
     };
     auto write = [&](const std::string& name, const std::string& source) {
         json::Value a = json::Value::object();
@@ -706,16 +678,13 @@ TEST_CASE("dsp.export makes a plugin that plays its version of the script, and n
         SessionOptions o;
         o.workdir = root.path / name;
         o.pluginPath = {plugins};
-        auto session = Session::open(o);
-        REQUIRE(session);
-        Host h{std::make_unique<SandboxHost>(std::move(*session), fs::path{}), nullptr};
+        auto session = requireValue(Session::open(o));
+        Host h{std::make_unique<SandboxHost>(std::move(session), fs::path{}), nullptr};
         h.bus = std::make_unique<cmd::Dispatcher>(registry, *h.host);
         return h;
     };
     auto call = [&](Host& h, std::string name, json::Value args) {
-        auto r = h.bus->execute({std::move(name), std::move(args), kTest});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return *r;
+        return requireValue(h.bus->execute({std::move(name), std::move(args), kTest}));
     };
     auto write = [&](Host& h, const std::string& name, const std::string& source) {
         json::Value a = json::Value::object();
@@ -789,10 +758,9 @@ TEST_CASE("dsp.export makes a plugin that plays its version of the script, and n
     write(library, "boost", boost(12));
     write(library, "other", script("Other", "com.example.other", "    void process(Block& io) {}"));
     Host anywhere = open("anywhere", output);
-    auto listed = anywhere.host->session().plugins(true);
-    REQUIRE(listed);
-    REQUIRE(listed->size() == 1);
-    CHECK(listed->front().id == "com.example.boost");
+    auto listed = requireValue(anywhere.host->session().plugins(true));
+    REQUIRE(listed.size() == 1);
+    CHECK(listed.front().id == "com.example.boost");
     CHECK(gainDb(anywhere) == doctest::Approx(6.0).epsilon(0.002));
 
     // The exported file also loads through the generic host and bridge, with
@@ -802,19 +770,18 @@ TEST_CASE("dsp.export makes a plugin that plays its version of the script, and n
     const float* inputs[] = {input.data(), input.data()};
     float* outputs[] = {left.data(), right.data()};
     for (bool isolated : {false, true}) {
-        auto instance = host::Instance::create(listed->front(), {}, isolated);
-        REQUIRE_MESSAGE(instance, (instance ? "" : instance.error().toString()));
-        REQUIRE((*instance)->activate(48000, 64, 64));
-        REQUIRE((*instance)->startProcessing());
+        auto instance = requireValue(host::Instance::create(listed.front(), {}, isolated));
+        REQUIRE(instance->activate(48000, 64, 64));
+        REQUIRE(instance->startProcessing());
         host::ProcessBlock block;
         block.inputs = inputs;
         block.inputChannels = 2;
         block.outputs = outputs;
         block.outputChannels = 2;
         block.frames = 64;
-        CHECK((*instance)->process(block));
-        (*instance)->stopProcessing();
-        (*instance)->deactivate();
+        CHECK(instance->process(block));
+        instance->stopProcessing();
+        instance->deactivate();
         if (!isolated) expected = left;
         CHECK(left == expected);
         CHECK(right == expected);
@@ -846,11 +813,10 @@ TEST_CASE("dsp.export makes a plugin that plays its version of the script, and n
     json::Value missing = json::Value::object();
     missing["script"] = "boost";
     missing["folder"] = (root.path / "without-notices").string();
-    auto refused = anywhere.bus->execute({"dsp.export", missing, kTest});
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "dsp.notices");
-    CHECK(refused.error().path == "/args/script");
-    CHECK_FALSE(refused.error().hint.empty());
+    auto refused = requireError(anywhere.bus->execute({"dsp.export", missing, kTest}));
+    CHECK(refused.code == "dsp.notices");
+    CHECK(refused.path == "/args/script");
+    CHECK_FALSE(refused.hint.empty());
     CHECK_FALSE(fs::exists(root.path / "without-notices" / "Boost.clap"));
 }
 
@@ -892,9 +858,8 @@ TEST_CASE("dsp.test plays notes into an instrument and hears its pitch") {
     SessionOptions o;
     o.workdir = root.path;
     o.pluginPath = {player};
-    auto session = Session::open(o);
-    REQUIRE(session);
-    SandboxHost host(std::move(*session), {});
+    auto session = requireValue(Session::open(o));
+    SandboxHost host(std::move(session), {});
     cmd::Registry registry;
     registerCommands(registry);
     cmd::Dispatcher bus(registry, host);
@@ -907,15 +872,13 @@ TEST_CASE("dsp.test plays notes into an instrument and hears its pitch") {
     json::Value w = json::Value::object();
     w["name"] = "synth";
     w["source"] = text.str();
-    auto written = call("dsp.write", std::move(w));
-    REQUIRE_MESSAGE(written, (written ? std::string() : written.error().toString()));
-    REQUIRE((*written)["ok"].asBool());
+    auto written = requireValue(call("dsp.write", std::move(w)));
+    REQUIRE(written["ok"].asBool());
 
     json::Value t = json::Value::object();
     t["script"] = "synth";
-    auto tested = call("dsp.test", t);
-    REQUIRE_MESSAGE(tested, (tested ? std::string() : tested.error().toString()));
-    json::Value result = *tested;
+    auto tested = requireValue(call("dsp.test", t));
+    json::Value result = tested;
     std::string problems;
     for (const json::Value& p : result["problems"].asArray()) problems += p.asString() + "\n";
     CHECK_MESSAGE(problems.empty(), problems);
@@ -929,9 +892,8 @@ TEST_CASE("dsp.test plays notes into an instrument and hears its pitch") {
     // An instrument takes notes, not audio.
     t["signals"] = json::Value::array();
     t["signals"].push_back("sine");
-    auto refused = call("dsp.test", t);
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "dsp.signal");
+    auto refused = requireError(call("dsp.test", t));
+    CHECK(refused.code == "dsp.signal");
 }
 
 TEST_CASE("dsp.test gives a convolution reverb its room through a patch") {
@@ -944,9 +906,8 @@ TEST_CASE("dsp.test gives a convolution reverb its room through a patch") {
     SessionOptions o;
     o.workdir = root.path;
     o.pluginPath = {player};
-    auto session = Session::open(o);
-    REQUIRE(session);
-    SandboxHost host(std::move(*session), {});
+    auto session = requireValue(Session::open(o));
+    SandboxHost host(std::move(session), {});
     cmd::Registry registry;
     registerCommands(registry);
     cmd::Dispatcher bus(registry, host);
@@ -959,10 +920,9 @@ TEST_CASE("dsp.test gives a convolution reverb its room through a patch") {
     json::Value w = json::Value::object();
     w["name"] = "reverb";
     w["source"] = text.str();
-    auto written = call("dsp.write", std::move(w));
-    REQUIRE_MESSAGE(written, (written ? std::string() : written.error().toString()));
+    auto written = requireValue(call("dsp.write", std::move(w)));
     // The script's file, and how to give it one.
-    const json::Value* files = (*written)["plugin"].find("files");
+    const json::Value* files = written["plugin"].find("files");
     REQUIRE(files);
     CHECK(files->at(0).find("key")->asString() == "room");
     CHECK(files->at(0).find("kind")->asString() == "impulse");
@@ -986,16 +946,14 @@ TEST_CASE("dsp.test gives a convolution reverb its room through a patch") {
         return call("dsp.test", std::move(t));
     };
     auto dry = test("");
-    auto wet = test(ir.string());
-    REQUIRE_MESSAGE(wet, (wet ? std::string() : wet.error().toString()));
+    auto wet = requireValue(test(ir.string()));
     REQUIRE(dry);
     // The room's echo comes back: a tail the dry render does not have.
-    CHECK((*wet)["signals"].at(0).find("peak_dbfs")->asDouble() > -30.0);
+    CHECK(wet["signals"].at(0).find("peak_dbfs")->asDouble() > -30.0);
     CHECK((*dry)["signals"].at(0).find("peak_dbfs")->asDouble() < -150.0);
     // A path that names nothing is refused, saying which and why.
-    auto missing = test((root.path / "nowhere.wav").string());
-    REQUIRE_FALSE(missing);
-    CHECK(missing.error().toString().find("there is no file there") != std::string::npos);
+    auto missing = requireError(test((root.path / "nowhere.wav").string()));
+    CHECK(missing.toString().find("there is no file there") != std::string::npos);
 }
 
 TEST_CASE("plugin-file export defaults to the script's export folder") {
@@ -1006,7 +964,7 @@ TEST_CASE("plugin-file export defaults to the script's export folder") {
     auto args = json::Value::object();
     args["script"] = "native-export";
     auto result = h.bus->execute({"dsp.export", args, kTest});
-    REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
+    REQUIRE(result);
     CHECK((*result)["format"].asString() == "clap");
 #if !defined(__linux__)
     CHECK(fs::equivalent(dsp_commands::binary_export::path((*result)["path"].asString()),

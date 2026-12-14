@@ -4,6 +4,7 @@
 // same pointer paths as the app.
 #include <SDL3/SDL_keycode.h>
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "gui_fixture.h"
 #include "image_checks.h"
 #include "test_support.h"
@@ -3068,21 +3069,19 @@ TEST_CASE("launcher: copied clips paste from the selected cell, in their layout,
     // Kit B (Drums, Verse) and Root (Bass, Verse) pasted from Keys' Chorus... runs
     // past the last channel: refused, nothing changes.
     const std::vector<std::string> both{"cl_2", "cl_3"};
-    auto refused = gui::pasteClips(*f.dispatcher, *s, both, "tr_3", "sc_3", channels);
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "clip.paste");
+    auto refused = requireError(gui::pasteClips(*f.dispatcher, *s, both, "tr_3", "sc_3", channels));
+    CHECK(refused.code == "clip.paste");
     // From Drums' Chorus: Kit B there, Root under it.
     const std::uint64_t before = f.app->head().version;
-    auto made = gui::pasteClips(*f.dispatcher, *s, both, "tr_1", "sc_3", channels);
-    REQUIRE(made);
-    REQUIRE(made->size() == 2);
+    auto made = requireValue(gui::pasteClips(*f.dispatcher, *s, both, "tr_1", "sc_3", channels));
+    REQUIRE(made.size() == 2);
     s = &f.app->head();
     CHECK(s->version == before + 1);
     const auto kit = views::clipIn(*s, *model::Id::parse("tr_1"), *model::Id::parse("sc_3"));
     const auto root = views::clipIn(*s, *model::Id::parse("tr_2"), *model::Id::parse("sc_3"));
     REQUIRE(kit);
     REQUIRE(root);
-    CHECK(kit->str() == (*made)[0]);
+    CHECK(kit->str() == made[0]);
     CHECK(s->clips.find(*kit)->name == "Kit B");
     CHECK(s->clips.find(*root)->name == "Root");
     // Onto an occupied cell: refused whole, one transaction rolled back.
@@ -3090,10 +3089,9 @@ TEST_CASE("launcher: copied clips paste from the selected cell, in their layout,
     REQUIRE_FALSE(onto);
     CHECK(f.app->head().version == before + 1);
     // After a cut the paste moves them: Kit A from Intro to Keys' Intro.
-    auto moved =
-        gui::pasteClips(*f.dispatcher, f.app->head(), {"cl_1"}, "tr_3", "sc_1", channels, true);
-    REQUIRE(moved);
-    CHECK(*moved == std::vector<std::string>{"cl_1"});
+    auto moved = requireValue(
+        gui::pasteClips(*f.dispatcher, f.app->head(), {"cl_1"}, "tr_3", "sc_1", channels, true));
+    CHECK(moved == std::vector<std::string>{"cl_1"});
     CHECK(f.app->head().clips.find(*model::Id::parse("cl_1"))->track == model::Id::parse("tr_3"));
 }
 
@@ -3103,10 +3101,9 @@ TEST_CASE("launcher: a cut pasted over its own cells moves front first") {
     // Kit A (Drums, Intro) and Root (Bass, Verse), cut and pasted from Bass'
     // Verse: Kit A lands where Root is, so Root has to move first.
     const std::uint64_t before = f.app->head().version;
-    auto moved = gui::pasteClips(*f.dispatcher, f.app->head(), {"cl_1", "cl_3"}, "tr_2", "sc_2",
-                                 {"tr_1", "tr_2", "tr_3"}, true);
-    REQUIRE(moved);
-    CHECK(*moved == std::vector<std::string>{"cl_1", "cl_3"});  // the clipboard's order
+    auto moved = requireValue(gui::pasteClips(*f.dispatcher, f.app->head(), {"cl_1", "cl_3"},
+                                              "tr_2", "sc_2", {"tr_1", "tr_2", "tr_3"}, true));
+    CHECK(moved == std::vector<std::string>{"cl_1", "cl_3"});  // the clipboard's order
     const model::Session& s = f.app->head();
     CHECK(s.version == before + 1);
     CHECK(views::clipIn(s, *model::Id::parse("tr_2"), *model::Id::parse("sc_2"))->str() == "cl_1");
@@ -3130,10 +3127,9 @@ TEST_CASE("launcher: the clip clipboard holds only for the project it was filled
     CHECK(clips.empty());
     CHECK_FALSE(board.cut);
     const std::uint64_t before = f.app->head().version;
-    auto pasted = gui::pasteClips(*f.dispatcher, f.app->head(), clips, "tr_3", "sc_1",
-                                  {"tr_1", "tr_2", "tr_3"}, board.cut);
-    REQUIRE_FALSE(pasted);
-    CHECK(pasted.error().code == "clip.paste");
+    auto pasted = requireError(gui::pasteClips(*f.dispatcher, f.app->head(), clips, "tr_3", "sc_1",
+                                               {"tr_1", "tr_2", "tr_3"}, board.cut));
+    CHECK(pasted.code == "clip.paste");
     CHECK(f.app->head().version == before);
     CHECK(f.app->head().clips.find(*model::Id::parse("cl_1"))->track == model::Id::parse("tr_1"));
 }

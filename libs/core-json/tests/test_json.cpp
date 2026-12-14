@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
 #include <supple/json/json.h>
+#include <supple/test/result.h>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -14,10 +15,9 @@ using namespace supple::json;
 TEST_CASE("parser value budget counts containers and values before construction") {
     for (const char* text : {"[1,2,3]", R"({"x":[1,2]})"}) {
         REQUIRE(parse(text, {.maxValues = 4}));
-        const auto limited = parse(text, {.maxValues = 3});
-        REQUIRE_FALSE(limited);
-        CHECK(limited.error().code == "json.parse.too_many_values");
-        CHECK_FALSE(limited.error().hint.empty());
+        const auto limited = requireError(parse(text, {.maxValues = 3}));
+        CHECK(limited.code == "json.parse.too_many_values");
+        CHECK_FALSE(limited.hint.empty());
         REQUIRE(parse(text));  // trusted default is unchanged
     }
     REQUIRE(parse("{}", {.maxValues = 1}));
@@ -25,14 +25,12 @@ TEST_CASE("parser value budget counts containers and values before construction"
     CHECK_FALSE(parse("[{}]", {.maxValues = 1}));
 }
 TEST_CASE("parse and canonical output") {
-    auto v = parse("{\"schema\":\"supple.test/1.0\",\"values\":[1,2.0,\"é\"]}");
-    REQUIRE(v);
-    auto out = writeCanonical(*v);
+    auto v = requireValue(parse("{\"schema\":\"supple.test/1.0\",\"values\":[1,2.0,\"é\"]}"));
+    auto out = writeCanonical(v);
     CHECK(out.find("2.0") != std::string::npos);
-    auto again = parse(out);
-    REQUIRE(again);
-    CHECK(identical(*again, *v));
-    CHECK(writeCanonical(*again) == out);
+    auto again = requireValue(parse(out));
+    CHECK(identical(again, v));
+    CHECK(writeCanonical(again) == out);
 }
 TEST_CASE("parser errors") {
     for (auto [input, code] : {std::pair{"[1,]", "trailing_comma"},
@@ -41,26 +39,22 @@ TEST_CASE("parser errors") {
                                {"NaN", "nan_or_infinity"},
                                {"//x", "comment"},
                                {"1e999", "number_out_of_range"}}) {
-        auto r = parse(input);
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == std::string("json.parse.") + code);
-        CHECK(r.error().loc.has_value());
-        CHECK(r.error().message.find('^') != std::string::npos);
+        auto r = requireError(parse(input));
+        CHECK(r.code == std::string("json.parse.") + code);
+        CHECK(r.loc.has_value());
+        CHECK(r.message.find('^') != std::string::npos);
     }
 }
 TEST_CASE("pointer merge and diff") {
-    auto a = parse("{\"a/b\":1,\"x\":2}");
-    REQUIRE(a);
-    CHECK(resolve(*a, "/a~1b")->asInt() == 1);
-    auto patch = parse("{\"x\":null,\"y\":3}");
-    REQUIRE(patch);
-    auto b = mergePatch(*a, *patch);
+    auto a = requireValue(parse("{\"a/b\":1,\"x\":2}"));
+    CHECK(resolve(a, "/a~1b")->asInt() == 1);
+    auto patch = requireValue(parse("{\"x\":null,\"y\":3}"));
+    auto b = mergePatch(a, patch);
     CHECK(b.find("x") == nullptr);
     CHECK(b.find("y")->asInt() == 3);
-    auto created = createMergePatch(*a, b);
-    REQUIRE(created);
-    CHECK(mergePatch(*a, *created) == b);
-    CHECK(diff(*a, b).size() == 2);
+    auto created = requireValue(createMergePatch(a, b));
+    CHECK(mergePatch(a, created) == b);
+    CHECK(diff(a, b).size() == 2);
 }
 TEST_CASE("all parse diagnostics") {
     struct Case {
@@ -91,22 +85,20 @@ TEST_CASE("all parse diagnostics") {
         ParseOptions options;
         if (std::string(c.code) == "too_deep") options.maxDepth = 1;
         if (std::string(c.code) == "too_large") options.maxBytes = 3;
-        auto r = parse(c.text, options);
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == std::string("json.parse.") + c.code);
-        CHECK(r.error().loc.has_value());
-        CHECK(!r.error().hint.empty());
+        auto r = requireError(parse(c.text, options));
+        CHECK(r.code == std::string("json.parse.") + c.code);
+        CHECK(r.loc.has_value());
+        CHECK(!r.hint.empty());
     }
 }
 TEST_CASE("RFC pointer and merge examples") {
-    auto doc = parse("{\"foo\":[\"bar\",\"baz\"],\"\":0,\"a/b\":1,\"m~n\":2}");
-    REQUIRE(doc);
-    CHECK(resolve(*doc, "") == &*doc);
-    CHECK(resolve(*doc, "/foo/0")->asString() == "bar");
-    CHECK(resolve(*doc, "/")->asInt() == 0);
-    CHECK(resolve(*doc, "/a~1b")->asInt() == 1);
-    CHECK(resolve(*doc, "/m~0n")->asInt() == 2);
-    CHECK(resolve(*doc, "/foo/01") == nullptr);
+    auto doc = requireValue(parse("{\"foo\":[\"bar\",\"baz\"],\"\":0,\"a/b\":1,\"m~n\":2}"));
+    CHECK(resolve(doc, "") == &doc);
+    CHECK(resolve(doc, "/foo/0")->asString() == "bar");
+    CHECK(resolve(doc, "/")->asInt() == 0);
+    CHECK(resolve(doc, "/a~1b")->asInt() == 1);
+    CHECK(resolve(doc, "/m~0n")->asInt() == 2);
+    CHECK(resolve(doc, "/foo/01") == nullptr);
     CHECK_FALSE(pointerSplit("/bad~3"));
     auto target = parse("{\"a\":\"b\",\"c\":{\"d\":\"e\",\"f\":\"g\"}}");
     auto patch = parse("{\"a\":\"z\",\"c\":{\"f\":null}}");
@@ -118,14 +110,12 @@ TEST_CASE("writer errors and scalar array layout") {
     auto w = write(Value(std::numeric_limits<double>::infinity()));
     CHECK_FALSE(w);
     CHECK(w.error().code == "json.write.not_finite");
-    auto a = parse("[1,2,3]");
-    REQUIRE(a);
-    CHECK(writeCanonical(*a) == "[1, 2, 3]\n");
+    auto a = requireValue(parse("[1,2,3]"));
+    CHECK(writeCanonical(a) == "[1, 2, 3]\n");
     WriteOptions options;
     options.maxLineWidth = 5;
-    auto longLine = write(*a, options);
-    REQUIRE(longLine);
-    CHECK(longLine->find("\n") != std::string::npos);
+    auto longLine = requireValue(write(a, options));
+    CHECK(longLine.find("\n") != std::string::npos);
 }
 TEST_CASE("RFC 8259 corpus") {
     namespace fs = std::filesystem;
@@ -139,9 +129,8 @@ TEST_CASE("RFC 8259 corpus") {
             if (std::string(kind) == "accept") {
                 REQUIRE(r);
                 auto encoded = writeCanonical(*r);
-                auto again = parse(encoded);
-                REQUIRE(again);
-                CHECK(writeCanonical(*again) == encoded);
+                auto again = requireValue(parse(encoded));
+                CHECK(writeCanonical(again) == encoded);
             } else
                 CHECK_FALSE(r);
         }
@@ -161,9 +150,8 @@ TEST_CASE("merge patch property for document values") {
             if (next() % 3) a[key] = static_cast<int>(next() % 100);
             if (next() % 3) b[key] = static_cast<int>(next() % 100);
         }
-        auto patch = createMergePatch(a, b);
-        REQUIRE(patch);
-        CHECK(mergePatch(a, *patch) == b);
+        auto patch = requireValue(createMergePatch(a, b));
+        CHECK(mergePatch(a, patch) == b);
     }
 }
 TEST_CASE("numeric equality preserves large integer precision") {
@@ -198,24 +186,21 @@ TEST_CASE("merge patch reports unrepresentable null") {
     auto to = parse("{\"a\":null}");
     REQUIRE(from);
     REQUIRE(to);
-    auto patch = createMergePatch(*from, *to);
-    REQUIRE_FALSE(patch);
-    CHECK(patch.error().code == "json.merge.unrepresentable_null");
-    CHECK(patch.error().path == "/a");
+    auto patch = requireError(createMergePatch(*from, *to));
+    CHECK(patch.code == "json.merge.unrepresentable_null");
+    CHECK(patch.path == "/a");
     auto arrayFrom = parse("{\"a\":[]}");
     auto arrayTo = parse("{\"a\":[null]}");
     REQUIRE(arrayFrom);
     REQUIRE(arrayTo);
-    auto valid = createMergePatch(*arrayFrom, *arrayTo);
-    REQUIRE(valid);
-    CHECK(mergePatch(*arrayFrom, *valid) == *arrayTo);
+    auto valid = requireValue(createMergePatch(*arrayFrom, *arrayTo));
+    CHECK(mergePatch(*arrayFrom, valid) == *arrayTo);
 }
 TEST_CASE("release writer replaces non-finite numbers with null") {
     Value nested = Value::object();
     nested["bad"] = std::numeric_limits<double>::infinity();
-    auto safe = write(nested);
-    REQUIRE_FALSE(safe);
-    CHECK(safe.error().code == "json.write.not_finite");
+    auto safe = requireError(write(nested));
+    CHECK(safe.code == "json.write.not_finite");
 #ifdef NDEBUG
     CHECK(writeCompact(nested) == "{\"bad\":null}");
     CHECK(writeCanonical(nested) == "{\n  \"bad\": null\n}\n");
@@ -226,20 +211,17 @@ TEST_CASE("scalar arrays stay on one line up to exactly the width limit") {
     std::string items;
     for (int i = 0; i < 31; ++i) items += (i ? ", " : "") + std::string("1");
     // 31 items: 31 digits + 30 * 2 separators + 2 brackets = 93
-    auto fits = parse("{\"k\":[" + items + "]}");
-    REQUIRE(fits);
-    CHECK(writeCanonical(*fits) == "{\n  \"k\": [" + items + "]\n}\n");
-    auto over = parse("{\"kk\":[" + items + "]}");
-    REQUIRE(over);
-    CHECK(writeCanonical(*over).find("[\n") != std::string::npos);
+    auto fits = requireValue(parse("{\"k\":[" + items + "]}"));
+    CHECK(writeCanonical(fits) == "{\n  \"k\": [" + items + "]\n}\n");
+    auto over = requireValue(parse("{\"kk\":[" + items + "]}"));
+    CHECK(writeCanonical(over).find("[\n") != std::string::npos);
 }
 TEST_CASE("invalid UTF-8 is located at its first byte") {
     std::string text = "{\"a\": \"ok\", \"b\": \"x\xc3\x28\"}";
-    auto r = parse(text);
-    REQUIRE_FALSE(r);
-    CHECK(r.error().code == "json.parse.invalid_utf8");
-    REQUIRE(r.error().loc.has_value());
-    CHECK(r.error().loc->column == 20);
+    auto r = requireError(parse(text));
+    CHECK(r.code == "json.parse.invalid_utf8");
+    REQUIRE(r.loc.has_value());
+    CHECK(r.loc->column == 20);
 }
 TEST_CASE("object member index stays exact through every mutation") {
     // Keys are read-only through a mutable iterator, so no edit can leave the
@@ -301,36 +283,33 @@ TEST_CASE("concurrent const lookups do not write a shared object") {
     for (int n : found) CHECK(n == 64);
 }
 TEST_CASE("fragment references resolve JSON pointers against the root") {
-    auto doc = parse(R"({"$defs":{"a b":{"x":1},"c/d":2},"list":[5]})");
-    REQUIRE(doc);
-    CHECK(resolveFragment(*doc, "#") == &*doc);
-    REQUIRE(resolveFragment(*doc, "#/$defs/a%20b/x"));
-    CHECK(resolveFragment(*doc, "#/$defs/a%20b/x")->asInt() == 1);
-    REQUIRE(resolveFragment(*doc, "#/$defs/c~1d"));
-    CHECK(resolveFragment(*doc, "#/$defs/c~1d")->asInt() == 2);
-    REQUIRE(resolveFragment(*doc, "#/list/0"));
-    CHECK(resolveFragment(*doc, "#/list/0")->asInt() == 5);
-    CHECK(resolveFragment(*doc, "/$defs") == nullptr);
-    CHECK(resolveFragment(*doc, "other.json#/$defs") == nullptr);
-    CHECK(resolveFragment(*doc, "#/$defs/a%2") == nullptr);
-    CHECK(resolveFragment(*doc, "#/$defs/a%zz") == nullptr);
-    CHECK(resolveFragment(*doc, "#/missing") == nullptr);
+    auto doc = requireValue(parse(R"({"$defs":{"a b":{"x":1},"c/d":2},"list":[5]})"));
+    CHECK(resolveFragment(doc, "#") == &doc);
+    REQUIRE(resolveFragment(doc, "#/$defs/a%20b/x"));
+    CHECK(resolveFragment(doc, "#/$defs/a%20b/x")->asInt() == 1);
+    REQUIRE(resolveFragment(doc, "#/$defs/c~1d"));
+    CHECK(resolveFragment(doc, "#/$defs/c~1d")->asInt() == 2);
+    REQUIRE(resolveFragment(doc, "#/list/0"));
+    CHECK(resolveFragment(doc, "#/list/0")->asInt() == 5);
+    CHECK(resolveFragment(doc, "/$defs") == nullptr);
+    CHECK(resolveFragment(doc, "other.json#/$defs") == nullptr);
+    CHECK(resolveFragment(doc, "#/$defs/a%2") == nullptr);
+    CHECK(resolveFragment(doc, "#/$defs/a%zz") == nullptr);
+    CHECK(resolveFragment(doc, "#/missing") == nullptr);
 }
 
 TEST_CASE("the writer replaces bytes that are not UTF-8, so its output parses back") {
     using namespace supple::json;
     const std::string valid = "caf\xc3\xa9 \xe2\x82\xac \xf0\x9f\x8e\xb5";  // é € 🎵
-    auto kept = parse(writeCompact(Value(valid)));
-    REQUIRE(kept);
-    CHECK(kept->asString() == valid);
+    auto kept = requireValue(parse(writeCompact(Value(valid))));
+    CHECK(kept.asString() == valid);
     for (const std::string& bad : {std::string("\xff"), std::string("a\xc3"),
                                    std::string("\xed\xa0\x80"), std::string("\xc0\xaf")}) {
         Value object = Value::object();
         object[bad] = bad;
-        auto written = write(object);
-        REQUIRE(written);
-        auto back = parse(*written);
-        REQUIRE_MESSAGE(back, *written);
+        auto written = requireValue(write(object));
+        auto back = parse(written);
+        REQUIRE_MESSAGE(back, written);
         CHECK(firstInvalidUtf8(back->asObject().begin()->value.asString()) ==
               std::string_view::npos);
     }
@@ -348,20 +327,18 @@ TEST_CASE("keys that write the same once repaired are refused, or the first kept
     Value nested = Value::array();
     nested.push_back(object);
     for (const Value& v : {object, nested}) {
-        auto refused = write(v);
-        REQUIRE_FALSE(refused);
-        CHECK(refused.error().code == "json.write.duplicate_key");
-        CHECK(!refused.error().hint.empty());
+        auto refused = requireError(write(v));
+        CHECK(refused.code == "json.write.duplicate_key");
+        CHECK(!refused.hint.empty());
     }
     object["tail"] = Array{std::string("text\t\n🌾"), 1.25, false, "end"};
     const auto serialized = writeCompact(object);
     for (std::size_t bytes = 0; bytes <= serialized.size() + 1; ++bytes)
         CHECK(writeCompactPrefix(object, bytes) == serialized.substr(0, bytes));
     object.asObject().erase("tail");
-    auto compact = parse(writeCompact(object));
-    REQUIRE(compact);
-    CHECK(compact->asObject().size() == 1);
-    CHECK(compact->find("\xef\xbf\xbd")->asInt() == 1);
+    auto compact = requireValue(parse(writeCompact(object)));
+    CHECK(compact.asObject().size() == 1);
+    CHECK(compact.find("\xef\xbf\xbd")->asInt() == 1);
     CHECK(parse(writeCanonical(nested)));
     Value distinct = Value::object();  // repaired, these stay apart
     distinct["a\x80"] = 1;

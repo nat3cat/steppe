@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <fstream>
 #include <map>
 #include <optional>
@@ -46,10 +47,10 @@ TEST_CASE("Help constructs each harness registration without splitting paths") {
           "cli '/a path/it'\\''s a server/$HOME-mcp'");
     CHECK(help::commandText("C:\\a b\\cli.cmd", {"it's"}, help::Platform::Windows) ==
           "& 'C:\\a b\\cli.cmd' 'it''s'");
-    const auto script = help::windowsScript("C:\\a & b\\cli.cmd", {"100% & !USER!", ""});
-    REQUIRE(script);
-    CHECK(script->find("DisableDelayedExpansion") != std::string::npos);
-    CHECK(script->find("\"C:\\a & b\\cli.cmd\" \"100%% & !USER!\" \"\" 2>&1") != std::string::npos);
+    const auto script =
+        requireValue(help::windowsScript("C:\\a & b\\cli.cmd", {"100% & !USER!", ""}));
+    CHECK(script.find("DisableDelayedExpansion") != std::string::npos);
+    CHECK(script.find("\"C:\\a & b\\cli.cmd\" \"100%% & !USER!\" \"\" 2>&1") != std::string::npos);
     CHECK_FALSE(help::windowsScript("cli", {"bad\"argument"}));
     CHECK_FALSE(help::windowsScript("cli", {"bad\nargument"}));
 }
@@ -159,11 +160,11 @@ TEST_CASE("Help is appended to saved pre-Help menus without resetting customizat
 }
 TEST_CASE("Help captures stdout stderr and exit status without evaluating arguments") {
 #if !defined(_WIN32)
-    const auto result = help::runCaptured(
-        "/bin/sh", {"-c", "printf '%s' \"$1\"; printf error >&2; exit 7", "probe", "a ' b; $HOME"});
-    REQUIRE(result);
-    CHECK(result->exitCode == 7);
-    CHECK(result->text == "a ' b; $HOMEerror");
+    const auto result = requireValue(help::runCaptured(
+        "/bin/sh",
+        {"-c", "printf '%s' \"$1\"; printf error >&2; exit 7", "probe", "a ' b; $HOME"}));
+    CHECK(result.exitCode == 7);
+    CHECK(result.text == "a ' b; $HOMEerror");
 #else
     Folder f;
     const auto shim = f.path / "fake harness.cmd";
@@ -266,9 +267,9 @@ TEST_CASE("Help protects an existing Pi registration in its mcp.json") {
         ::unsetenv("PI_CODING_AGENT_DIR");
 }
 TEST_CASE("Help cancels and reaps a running child") {
-    const auto result = help::runCaptured("/bin/sh", {"-c", "sleep 10"}, [] { return true; });
-    REQUIRE(result);
-    CHECK(result->exitCode != 0);
+    const auto result =
+        requireValue(help::runCaptured("/bin/sh", {"-c", "sleep 10"}, [] { return true; }));
+    CHECK(result.exitCode != 0);
 }
 #endif
 

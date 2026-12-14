@@ -4,6 +4,7 @@
 // user would, asserting on the session through the bus (gui.md §10).
 #include <SDL3/SDL.h>
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "gui_fixture.h"
 #include "image_checks.h"
 #include "product_fixture.h"
@@ -445,11 +446,10 @@ struct RateApp : App {
         root->frame(false);
     }
     json::Value exec(const char* command, json::Value args = json::Value::object()) {
-        auto result =
-            dispatcher->execute({command, std::move(args), {cmd::Origin::Type::Ui, "test", {}}});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
+        auto result = requireValue(
+            dispatcher->execute({command, std::move(args), {cmd::Origin::Type::Ui, "test", {}}}));
         bar->sync();
-        return *result;
+        return result;
     }
     void rate(double value) {
         json::Value args = json::Value::object();
@@ -554,10 +554,9 @@ TEST_CASE("app actions: keys, the actions list, prompts, key binding and menus")
 
     // Agents can read the selection.
     a.ui.selectedTracks = {"tr_1"};
-    auto sel = a.dispatcher->execute(
-        {"gui.selection", json::Value::object(), {cmd::Origin::Type::Test, "t", {}}});
-    REQUIRE(sel);
-    CHECK((*sel)["tracks"].asArray().size() == 1);
+    auto sel = requireValue(a.dispatcher->execute(
+        {"gui.selection", json::Value::object(), {cmd::Origin::Type::Test, "t", {}}}));
+    CHECK(sel["tracks"].asArray().size() == 1);
 }
 
 TEST_CASE("app actions: the context reads the playhead without servicing the engine") {
@@ -579,9 +578,8 @@ TEST_CASE("app actions: the context reads the playhead without servicing the eng
     engine::AppOptions options;
     options.workdir = dir;
     options.pluginPath.push_back(FIXTURE_CLAP_PATH);
-    auto created = engine::EngineApp::create(options);
-    REQUIRE(created);
-    auto& app = **created;
+    auto created = requireValue(engine::EngineApp::create(options));
+    auto& app = *created;
     auto registry = engine::engineCommands();
     gui::UiState ui;
     gui::registerGuiCommands(registry, ui);
@@ -589,7 +587,7 @@ TEST_CASE("app actions: the context reads the playhead without servicing the eng
     auto exec = [&](const char* command, const char* args) {
         auto result =
             dispatcher.execute({command, *json::parse(args), {cmd::Origin::Type::Ui, "test", {}}});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
+        REQUIRE(result);
     };
     exec("track.add", R"({"type": "channel"})");
     exec("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.edge"})");
@@ -612,12 +610,11 @@ TEST_CASE("app actions: the context reads the playhead without servicing the eng
     host->request_callback(host);  // main-thread work the engine's service would run
     const actions::Context c = actions.context();
     CHECK(instance->serviceMainThread());  // still pending: context() serviced nothing
-    const auto t = app.transport("get");
-    REQUIRE(t);
-    CHECK(t->playing);
-    CHECK(t->seconds > 0.0);
-    CHECK(c.playheadSeconds == t->seconds);
-    CHECK(c.playheadBeats == doctest::Approx(t->beat));
+    const auto t = requireValue(app.transport("get"));
+    CHECK(t.playing);
+    CHECK(t.seconds > 0.0);
+    CHECK(c.playheadSeconds == t.seconds);
+    CHECK(c.playheadBeats == doctest::Approx(t.beat));
 }
 
 TEST_CASE("menu entries grey while their action does not apply") {
@@ -654,12 +651,11 @@ TEST_CASE("the Item menu is built by its source; an older file's item entries ar
         "items":["ui.midi.new","-","ui.item.cut","ui.item.merge","-","track.add:buss"]},
         {"title":"Track","items":["track.add:channel","-","ui.track.color","ui.fx.add",
         "track.duplicate:selected","-","track.remove:selected"]}]})"));
-    auto layout = gui::ChromeLayout::load(file);
-    REQUIRE(layout);
-    CHECK(layout->menus.front().items == std::vector<std::string>{"track.add:buss"});
+    auto layout = requireValue(gui::ChromeLayout::load(file));
+    CHECK(layout.menus.front().items == std::vector<std::string>{"track.add:buss"});
     // The Track menu no longer holds a track's own edits (its right-click menu does).
-    CHECK(layout->menus[1].items == std::vector<std::string>{"track.add:channel"});
-    gui::Chrome chrome(*a.root, *a.actions, *layout, {});
+    CHECK(layout.menus[1].items == std::vector<std::string>{"track.add:channel"});
+    gui::Chrome chrome(*a.root, *a.actions, layout, {});
     chrome.setMenuSource("Item", [] { return std::vector<ui::MenuItem>{{"Built", "", [] {}}}; });
     a.root->setContent(chrome.build());
     a.root->frame(false);
@@ -802,10 +798,9 @@ TEST_CASE("the toolbar and menus are edited in the app and saved (gap log #37)")
     a.root->frame(false);
     CHECK_FALSE(a.root->find("tool.track.add:buss"));
     // Every edit was saved; the file reads back as the chrome now is.
-    auto loaded = gui::ChromeLayout::load(file);
-    REQUIRE(loaded);
-    CHECK(loaded->toolbar == chrome.layout().toolbar);
-    CHECK(loaded->toJson() == chrome.layout().toJson());
+    auto loaded = requireValue(gui::ChromeLayout::load(file));
+    CHECK(loaded.toolbar == chrome.layout().toolbar);
+    CHECK(loaded.toJson() == chrome.layout().toJson());
 }
 
 TEST_CASE("the mouse modifiers dialog edits the live map and saves it (gap log #37)") {
@@ -973,14 +968,12 @@ TEST_CASE("the appearance: tangerine and dark by default, saved and read back, o
     CHECK(read.accent == ui::Accent::Mint);
     CHECK(read.theme().name() == "light");
     CHECK(read.theme().color("accent") == ui::Theme::light(ui::Accent::Mint).color("accent"));
-    auto bytes = readFile(file);
-    REQUIRE(bytes);
-    const std::string text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
-    const auto saved = json::parse(text);
-    REQUIRE(saved);
-    REQUIRE(saved->find("accent"));
-    CHECK(saved->find("accent")->asString() == "mint");
-    CHECK_FALSE(saved->find("palette"));
+    auto bytes = requireValue(readFile(file));
+    const std::string text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    const auto saved = requireValue(json::parse(text));
+    REQUIRE(saved.find("accent"));
+    CHECK(saved.find("accent")->asString() == "mint");
+    CHECK_FALSE(saved.find("palette"));
     // A file from before the accent picker: warm was tangerine, ink a blue;
     // an unknown name or a wrong type keeps the default.
     auto readBack = [&](const std::string& body) {
@@ -1207,9 +1200,8 @@ TEST_CASE("file actions: a late recording renews the discard decision before sav
         if (saveAsCompletion) answerSave();
         CHECK(quit);
         if (std::string_view(button) == "file.confirm.save") {
-            const auto saved = readTextFile(a.app->projectPath());
-            REQUIRE(saved);
-            CHECK(json::parse(*saved).value()["items"].size() == 1);
+            const auto saved = requireValue(readTextFile(a.app->projectPath()));
+            CHECK(json::parse(saved).value()["items"].size() == 1);
         }
     }
     a.app->stopEngine();
@@ -1926,11 +1918,10 @@ TEST_CASE("file actions: track templates save the selected track, add it back an
     REQUIRE(a.actions->run("ui.track.template.save"));
     CHECK_FALSE(a.root->popupOpen());
     CHECK(error.find("select a channel or buss") != std::string::npos);
-    auto added = a.dispatcher->execute({"track.add",
-                                        json::parse(R"({"name":"Bass"})").value(),
-                                        {cmd::Origin::Type::Ui, "test", {}}});
-    REQUIRE(added);
-    const std::string track = (*added)["track"].asString();
+    auto added = requireValue(a.dispatcher->execute({"track.add",
+                                                     json::parse(R"({"name":"Bass"})").value(),
+                                                     {cmd::Origin::Type::Ui, "test", {}}}));
+    const std::string track = added["track"].asString();
     a.ui.selectedTracks = {track};
     REQUIRE(a.actions->run("ui.track.template.save"));
     a.root->frame(false);
@@ -2025,9 +2016,8 @@ TEST_CASE("actions list: keys after a click on a row, overriding defaults, and a
     // Menus show an action's first key; the actions list shows them all.
     CHECK(a.actions->keysFor("edit.delete") == "Delete");
     CHECK(a.actions->keysFor("edit.delete", true) == "Delete, Alt+C");
-    auto saved = actions::Keymap::load(a.actions->keymapFile());
-    REQUIRE(saved);
-    CHECK(saved->bindings() == actions::Keymap::defaults().bindings());
+    auto saved = requireValue(actions::Keymap::load(a.actions->keymapFile()));
+    CHECK(saved.bindings() == actions::Keymap::defaults().bindings());
     CHECK(a.root->find("actions"));  // the list stays open
 }
 
@@ -2220,18 +2210,16 @@ TEST_CASE("MIDI learn: the actions list offers soft takeover for a knob's action
                             R"({"schema":"supple.controls/1.0","bindings":[{"action":"x",)"
                             R"("midi":{"kind":"cc","channel":1,"number":7},)"
                             R"("soft_takeover":1}]})"));
-    const auto bad = gui::ControlMap::load(controlsFile);
-    REQUIRE_FALSE(bad);
-    CHECK(bad.error().path == "/bindings/0/soft_takeover");
+    const auto bad = requireError(gui::ControlMap::load(controlsFile));
+    CHECK(bad.path == "/bindings/0/soft_takeover");
     // A binding needs its action; members the app does not know are left alone.
     REQUIRE(writeFileAtomic(controlsFile,
                             R"({"schema":"supple.controls/1.0","bindings":[)"
                             R"({"action":"x","midi":{"kind":"cc","channel":1,"number":7},"n":1},)"
                             R"({"midi":{"kind":"cc","channel":1,"number":8}}]})"));
-    const auto unnamed = gui::ControlMap::load(controlsFile);
-    REQUIRE_FALSE(unnamed);
-    CHECK(unnamed.error().path == "/bindings/1/action");
-    CHECK(unnamed.error().code == "schema.required");
+    const auto unnamed = requireError(gui::ControlMap::load(controlsFile));
+    CHECK(unnamed.path == "/bindings/1/action");
+    CHECK(unnamed.code == "schema.required");
 }
 
 TEST_CASE(
@@ -2353,15 +2341,14 @@ TEST_CASE("an action binds the selected tracks ($selection.track)") {
     if (!a.ok) return;
     json::Value add = json::Value::object();
     add["name"] = "Doomed";
-    auto added = a.dispatcher->execute(
-        {"track.add", std::move(add), cmd::Origin{cmd::Origin::Type::Ui, "gui", {}}});
-    REQUIRE(added);
-    const std::string track = (*added)["track"].asString();
+    auto added = requireValue(a.dispatcher->execute(
+        {"track.add", std::move(add), cmd::Origin{cmd::Origin::Type::Ui, "gui", {}}}));
+    const std::string track = added["track"].asString();
     a.ui.selectedTracks = {track};  // the TCP puts the clicked strip here
     // track.remove's required argument is named `track`, so the registry binds
     // it to $selection.track: running the action removes what is selected.
     auto run = a.actions->run("track.remove");
-    REQUIRE_MESSAGE(run, (run ? "" : run.error().toString()));
+    REQUIRE(run);
     CHECK(a.app->head().tracks.find(*model::Id::parse(track)) == nullptr);
 }
 
@@ -2689,9 +2676,8 @@ TEST_CASE("playrate transport: all display ranges center unity and persist outsi
     persistence.tick(path, 1);
     a.menu(12);
     REQUIRE(persistence.flush(path));
-    const auto bytes = readFile(gui::UiPersistence::fileFor(path));
-    REQUIRE(bytes);
-    CHECK(std::string(bytes->begin(), bytes->end()).find("0.9-1.1") != std::string::npos);
+    const auto bytes = requireValue(readFile(gui::UiPersistence::fileFor(path)));
+    CHECK(std::string(bytes.begin(), bytes.end()).find("0.9-1.1") != std::string::npos);
     persistence.prepareProjectSwitch();
     a.menu(9);
     persistence.tick(path, 2);
@@ -2723,9 +2709,7 @@ TEST_CASE("the transport bar drives the transport, the tempo and the meter (P5.5
     bar->sync();
     a.root->frame(false);
     auto get = [&] {
-        auto r = a.dispatcher->execute({"transport.get", json::Value::object(), ui});
-        REQUIRE(r);
-        return *r;
+        return requireValue(a.dispatcher->execute({"transport.get", json::Value::object(), ui}));
     };
     CHECK_FALSE(get()["playing"].asBool());
     CHECK_FALSE(bar->nextDeadline());
@@ -2748,9 +2732,8 @@ TEST_CASE("the transport bar drives the transport, the tempo and the meter (P5.5
     // Recording needs an armed track with an input.
     json::Value add = json::Value::object();
     add["name"] = "Rec";
-    auto added = a.dispatcher->execute({"track.add", std::move(add), ui});
-    REQUIRE(added);
-    const std::string track = (*added)["track"].asString();
+    auto added = requireValue(a.dispatcher->execute({"track.add", std::move(add), ui}));
+    const std::string track = added["track"].asString();
     json::Value arm = json::Value::object();
     arm["track"] = track;
     arm["armed"] = true;
@@ -2882,10 +2865,8 @@ TEST_CASE("playrate envelope: main-master menu creates, edits and hides its rati
         }
     } detach{*a.root};
     auto exec = [&](const char* command, json::Value args) {
-        auto result =
-            a.dispatcher->execute({command, std::move(args), {cmd::Origin::Type::Ui, "test", {}}});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        return requireValue(
+            a.dispatcher->execute({command, std::move(args), {cmd::Origin::Type::Ui, "test", {}}}));
     };
     json::Value args = json::Value::object();
     args["rate"] = 1.5;
@@ -3037,9 +3018,8 @@ TEST_CASE("the TCP's input menu lists the device's ports and picks one (P5.13)")
     const cmd::Origin ui{cmd::Origin::Type::Ui, "gui-test", {}};
     json::Value add = json::Value::object();
     add["name"] = "Gtr";
-    auto created = a.dispatcher->execute({"track.add", std::move(add), ui});
-    REQUIRE(created);
-    const std::string track = (*created)["track"].asString();
+    auto created = requireValue(a.dispatcher->execute({"track.add", std::move(add), ui}));
+    const std::string track = created["track"].asString();
     const model::Id id = *model::Id::parse(track);
     shell.sync();
     a.root->frame(false);
@@ -3105,9 +3085,8 @@ TEST_CASE("the TCP's input menu lists the device's ports and picks one (P5.13)")
     a.root->closePopups();
     json::Value rack = json::Value::object();
     rack["name"] = "Bells";
-    auto made = a.dispatcher->execute({"rack.add", std::move(rack), ui});
-    REQUIRE(made);
-    const model::Id out = *model::Id::parse((*made)["out"].asString());
+    auto made = requireValue(a.dispatcher->execute({"rack.add", std::move(rack), ui}));
+    const model::Id out = *model::Id::parse(made["out"].asString());
     shell.sync();
     a.root->frame(false);
     const std::string outLabel = "Bells \u00bb " + model::moduleLabel(a.app->head(), out);
@@ -3130,7 +3109,7 @@ TEST_CASE("the TCP's input menu lists the device's ports and picks one (P5.13)")
     CHECK_FALSE(a.app->head().tracks.find(id)->record.input);
     CHECK_FALSE(a.app->head().tracks.find(id)->record.midiInput);
     CHECK(inputButton()->valueText() == "in \u2014");
-    CHECK(a.app->head().racks.find(*model::Id::parse((*made)["rack"].asString())));
+    CHECK(a.app->head().racks.find(*model::Id::parse(made["rack"].asString())));
     choose(outLabel);
     choose("No input");
     CHECK_FALSE(a.app->head().tracks.find(id)->record.input);
@@ -3151,9 +3130,8 @@ TEST_CASE("audit3: same-version project replacement resnapshots the arrange") {
     auto add = [&](const char* name) {
         json::Value args = json::Value::object();
         args["name"] = name;
-        auto r = a.dispatcher->execute({"track.add", args, {}});
-        REQUIRE(r);
-        return *model::Id::parse((*r)["track"].asString());
+        auto r = requireValue(a.dispatcher->execute({"track.add", args, {}}));
+        return *model::Id::parse(r["track"].asString());
     };
     const auto id = add("Old project");
     REQUIRE(a.app->save(a.dir / "old.json"));
@@ -3177,9 +3155,7 @@ TEST_CASE("audit3: project replacement clears the item clipboard") {
     App a;
     REQUIRE(a.ok);
     auto run = [&](const char* command, json::Value args) {
-        auto r = a.dispatcher->execute({command, std::move(args), {}});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
+        return requireValue(a.dispatcher->execute({command, std::move(args), {}}));
     };
     auto make = [&](const char* name) {
         auto t = run("track.add", json::Value::object());
@@ -3312,9 +3288,8 @@ TEST_CASE("a macro passes its typed arguments to the steps that ask for them") {
     loop.name = "Loop";
     loop.steps = {"macro:loop"};
     a.actions->registry().add(loop);
-    auto r = a.actions->run(*a.actions->registry().find("macro:loop"));
-    REQUIRE_FALSE(r);
-    CHECK(r.error().code == "action.macro_depth");
+    auto r = requireError(a.actions->run(*a.actions->registry().find("macro:loop")));
+    CHECK(r.code == "action.macro_depth");
 }
 
 TEST_CASE("meter frames end at the floor including holds; hidden meters do not animate") {
@@ -4126,15 +4101,14 @@ TEST_CASE("file actions: unsaved work a run left behind is offered, never opened
         engine::AppOptions o;
         o.workdir = a.dir / "earlier";
         o.scratchDir = a.dir / "unsaved" / left;
-        auto earlier = engine::EngineApp::create(o);
-        REQUIRE(earlier);
-        (*earlier)->setFixedClock(1'000'000);
-        REQUIRE((*earlier)->newProject({}));
-        cmd::Dispatcher d(a.registry, **earlier);
+        auto earlier = requireValue(engine::EngineApp::create(o));
+        earlier->setFixedClock(1'000'000);
+        REQUIRE(earlier->newProject({}));
+        cmd::Dispatcher d(a.registry, *earlier);
         REQUIRE(d.execute({"project.set", json::parse(R"({"name":"Sketch"})").value(), {}}));
         REQUIRE(d.execute({"track.add", json::parse(R"({"name":"Vocal"})").value(), {}}));
-        (*earlier)->setFixedClock(1'060'000);
-        (*earlier)->tick();
+        earlier->setFixedClock(1'060'000);
+        earlier->tick();
         REQUIRE(std::filesystem::exists(o.scratchDir / "autosave-1.json"));
     }  // gone without discarding its project, as after a crash
     REQUIRE(a.app->recoverableSessionCount() == 1);
@@ -4431,10 +4405,9 @@ TEST_CASE("the restart notice sits under the transport and Dismiss acknowledges 
         REQUIRE(a.root->click("crash.notice.dismiss"));
         a.root->frame(false);
         CHECK_FALSE(a.root->find("crash.notice")->visibleInTree());
-        auto listing = diagnostics::listReports(dir);
-        REQUIRE(listing);
-        REQUIRE(listing->reports.size() == 1);
-        CHECK(listing->reports[0].acknowledged);
+        auto listing = requireValue(diagnostics::listReports(dir));
+        REQUIRE(listing.reports.size() == 1);
+        CHECK(listing.reports[0].acknowledged);
         CHECK(std::filesystem::exists(dir / (std::string(kNoticeOne) + ".json")));  // kept
         // The next start has nothing to say.
         NoticeShell next(a);
@@ -4497,9 +4470,8 @@ TEST_CASE("the restart notice sits under the transport and Dismiss acknowledges 
         CHECK(opened == kNoticeThree);  // the newest report, not the newest run
         REQUIRE(a.root->click("crash.notice.dismiss"));
         a.root->frame(false);
-        auto notice = diagnostics::lastRunNotice(dir, diagnostics::Role::Gui);
-        REQUIRE(notice);
-        CHECK_FALSE(*notice);
+        auto notice = requireValue(diagnostics::lastRunNotice(dir, diagnostics::Role::Gui));
+        CHECK_FALSE(notice);
     }
     SUBCASE("a headless engine's incident is not the banner's, and Dismiss leaves it alone") {
         REQUIRE(diagnostics::writeSampleReport(kNoticeOne, dir, diagnostics::Role::Engine));
@@ -4515,12 +4487,11 @@ TEST_CASE("the restart notice sits under the transport and Dismiss acknowledges 
         CHECK(noticeText(a).find("also closed unexpectedly") == std::string::npos);
         REQUIRE(a.root->click("crash.notice.dismiss"));
         a.root->frame(false);
-        auto listing = diagnostics::listReports(dir);
-        REQUIRE(listing);
-        for (const auto& report : listing->reports)
+        auto listing = requireValue(diagnostics::listReports(dir));
+        for (const auto& report : listing.reports)
             CHECK(report.acknowledged == (report.incident == kNoticeThree));
-        REQUIRE(listing->unreported.size() == 1);
-        CHECK_FALSE(listing->unreported[0].acknowledged);
+        REQUIRE(listing.unreported.size() == 1);
+        CHECK_FALSE(listing.unreported[0].acknowledged);
     }
     SUBCASE("a report still being written is not announced") {
         // The worker of that run still holds its marker: its report is not yet one.
@@ -4560,7 +4531,7 @@ TEST_CASE("an empty project takes a dropped file and has + track; both track cou
     auto r = a.dispatcher->execute({"track.add",
                                     json::parse(R"({"name":"Bass"})").value(),
                                     {cmd::Origin::Type::Test, "t", {}}});
-    REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
+    REQUIRE(r);
     shell.sync();
     a.root->frame(false);
     // The status line counts the tracks (the panel's header has no count):
@@ -5035,20 +5006,18 @@ TEST_CASE("crash report text: causes in words, and a report read as far as it ca
     CHECK(gui::causeSentence("linux", "unexpected_exit", 0, 7, false).find("status 7") !=
           std::string::npos);
     // A report with nothing but a kind reads as a report that holds little, never as an error.
-    const auto bare = json::parse(R"({"kind":"crash"})");
-    REQUIRE(bare);
-    const auto page = gui::describeReport(*bare, "");
+    const auto bare = requireValue(json::parse(R"({"kind":"crash"})"));
+    const auto page = gui::describeReport(bare, "");
     CHECK(page.headline.find("closed unexpectedly") != std::string::npos);
     CHECK(page.plugin.empty());
     CHECK(page.text().find("Nothing is noted as missing.") != std::string::npos);
     // A bridge's death says the app kept running, and names the plug-in that was in it.
-    const auto bridge = json::parse(
+    const auto bridge = requireValue(json::parse(
         R"({"kind":"bridge_exit","platform":"linux","role":"gui","code":11,"cause":0,)"
         R"("bridge":1,"plugins":[{"id":0,"name":"Canary Verb","vendor":"Acme","bridge":1}],)"
         R"("bridges":[{"id":1,"state":"ended","ended":{"how":"signal","code":11},"instances":[0]}],)"
-        R"("attribution":{"confidence":"bridge_exit","plugin":0}})");
-    REQUIRE(bridge);
-    const auto died = gui::describeReport(*bridge, "1 Jan 2030, 09:00");
+        R"("attribution":{"confidence":"bridge_exit","plugin":0}})"));
+    const auto died = gui::describeReport(bridge, "1 Jan 2030, 09:00");
     CHECK(died.headline.find("Canary Verb by Acme was running in a separate process") == 0);
     CHECK(died.text().find("kept running") != std::string::npos);
     CHECK(died.text().find("Process 1 · ended by a signal (status 11) · Canary Verb") !=
@@ -5069,9 +5038,8 @@ TEST_CASE("crash report text: causes in words, and a report read as far as it ca
                         R"("instances":[0]}],"attribution":{"confidence":")") +
             level + R"(","plugin":)" + plugin + "}}");
     };
-    const auto image = own("fault_in_image", "0");
-    REQUIRE(image);
-    const auto inImage = gui::describeReport(*image, "1 Jan 2030, 09:00");
+    const auto image = requireValue(own("fault_in_image", "0"));
+    const auto inImage = gui::describeReport(image, "1 Jan 2030, 09:00");
     CHECK(inImage.headline.find("Canary Verb by Acme was running in a separate process") == 0);
     CHECK(inImage.text().find("The process wrote down where it stopped itself: inside Canary Verb "
                               "by Acme's code.") != std::string::npos);
@@ -5081,27 +5049,24 @@ TEST_CASE("crash report text: causes in words, and a report read as far as it ca
     CHECK(inImage.text().find("#0  Canary Verb +0x10  (where it stopped)") != std::string::npos);
     CHECK(inImage.text().find("Plug-in process: control thread · not read: it was not collected") !=
           std::string::npos);
-    const auto token = own("active_token", "0");
-    REQUIRE(token);
-    CHECK(gui::describeReport(*token, "").text().find("a clue, not proof") != std::string::npos);
-    const auto nobody = own("bridge_exit", "null");
-    REQUIRE(nobody);
-    const auto none = gui::describeReport(*nobody, "");
+    const auto token = requireValue(own("active_token", "0"));
+    CHECK(gui::describeReport(token, "").text().find("a clue, not proof") != std::string::npos);
+    const auto nobody = requireValue(own("bridge_exit", "null"));
+    const auto none = gui::describeReport(nobody, "");
     CHECK(none.text().find("It names no plug-in.") != std::string::npos);
     CHECK(none.headline.find("A separate process that runs plug-ins stopped.") == 0);
     // A bridge report without the capsule says none of this.
     CHECK(died.text().find("wrote down where it stopped itself") == std::string::npos);
     // A kind this version does not know is said to be unknown, and what it holds is still shown.
-    const auto future = json::parse(
-        R"({"kind":"from_the_future","plugins":[{"id":0,"name":"Canary Verb","vendor":"Acme"}]})");
-    REQUIRE(future);
-    const auto other = gui::describeReport(*future, "1 Jan 2030, 09:00");
+    const auto future = requireValue(json::parse(
+        R"({"kind":"from_the_future","plugins":[{"id":0,"name":"Canary Verb","vendor":"Acme"}]})"));
+    const auto other = gui::describeReport(future, "1 Jan 2030, 09:00");
     CHECK(other.headline.find("cannot fully read") != std::string::npos);
     CHECK(other.text().find("Canary Verb by Acme") != std::string::npos);
 }
 
 TEST_CASE("crash report text: threads, commands, limits and counters are all in the page") {
-    const auto report = json::parse(R"({
+    const auto report = requireValue(json::parse(R"({
       "kind":"crash","platform":"linux","architecture":"x86_64","role":"gui","code":11,"cause":1,
       "native_fatal_status":true,"terminal_context":true,
       "build":{"version":"0.6.0","commit":"abc","dirty":false},
@@ -5122,9 +5087,8 @@ TEST_CASE("crash report text: threads, commands, limits and counters are all in 
                   {"seq":2,"name":"fx.add","origin":"mcp","state":"begun"}],
       "attribution":{"confidence":"fault_in_image","plugin":0},
       "dropped":{"threads":3,"plugins":0,"commands":2},
-      "a_field_from_the_future":[1,2,3]})");
-    REQUIRE(report);
-    const auto page = gui::describeReport(*report, "17 Nov 2026, 14:32");
+      "a_field_from_the_future":[1,2,3]})"));
+    const auto page = gui::describeReport(report, "17 Nov 2026, 14:32");
     const auto text = page.text();
     CHECK(page.headline ==
           "Canary Verb was running when " + std::string(product::kName) + " closed unexpectedly.");
@@ -5246,19 +5210,17 @@ TEST_CASE("Help > Crash reports lists what earlier runs left and shows one in pl
         // The dialog was offered a name that says what it is, and the copy is the file itself.
         CHECK(suggested.find(std::string(product::kSlug) + "-crash-00000000.json") !=
               std::string::npos);
-        const auto original = diagnostics::readReport(kNoticeOne, dir);
-        REQUIRE(original);
+        const auto original = requireValue(diagnostics::readReport(kNoticeOne, dir));
         std::ifstream in(target, std::ios::binary);
         const std::string copy((std::istreambuf_iterator<char>(in)),
                                std::istreambuf_iterator<char>());
-        CHECK(copy == *original);
+        CHECK(copy == original);
         CHECK(
             a.root->find("crash.viewer.status")->valueText().find("Saved a copy as report.json") !=
             std::string::npos);
         // Nothing else in the folder changed: saving a copy is not acknowledging.
-        auto listing = diagnostics::listReports(dir);
-        REQUIRE(listing);
-        CHECK_FALSE(listing->reports[0].acknowledged);
+        auto listing = requireValue(diagnostics::listReports(dir));
+        CHECK_FALSE(listing.reports[0].acknowledged);
         // The run that left no report has nothing to copy.
         REQUIRE(a.root->click("crash.viewer.row.1"));
         a.root->frame(false);
@@ -5309,9 +5271,8 @@ TEST_CASE("Help > Crash reports lists what earlier runs left and shows one in pl
         REQUIRE(a.root->click("crash.viewer.save"));
         pumpPosted();
         a.root->frame(false);
-        const auto original = diagnostics::readReport(kNoticeOne, dir);
-        REQUIRE(original);
-        CHECK(readTarget() == *original);
+        const auto original = requireValue(diagnostics::readReport(kNoticeOne, dir));
+        CHECK(readTarget() == original);
     }
     SUBCASE("Mark as seen acknowledges; deleting asks twice") {
         REQUIRE(diagnostics::writeSampleReport(kNoticeOne, dir, diagnostics::Role::Gui));
@@ -5323,9 +5284,8 @@ TEST_CASE("Help > Crash reports lists what earlier runs left and shows one in pl
         REQUIRE(a.root->click("crash.viewer.seen"));
         a.root->frame(false);
         {
-            auto listing = diagnostics::listReports(dir);
-            REQUIRE(listing);
-            for (const auto& r : listing->reports)
+            auto listing = requireValue(diagnostics::listReports(dir));
+            for (const auto& r : listing.reports)
                 CHECK(r.acknowledged == (r.incident == kNoticeTwo));
         }
         CHECK_FALSE(a.root->find("crash.viewer.seen")->visible);  // the shown one is seen now
@@ -5393,9 +5353,8 @@ TEST_CASE("the banner's Show report opens the viewer on the incident the banner 
     REQUIRE(a.root->find("crash.viewer"));
     CHECK(a.root->find("crash.viewer.headline")->valueText().find("Canary Verb by Acme") == 0);
     // Opening the viewer acknowledges nothing: the banner is still the user's to dismiss.
-    auto notice = diagnostics::lastRunNotice(dir, diagnostics::Role::Gui);
-    REQUIRE(notice);
-    CHECK(*notice);
+    auto notice = requireValue(diagnostics::lastRunNotice(dir, diagnostics::Role::Gui));
+    CHECK(notice);
     // Asked for the older one by name, it shows that one.
     help.crashReports().open(kNoticeOne);
     a.root->frame(false);
@@ -5826,20 +5785,15 @@ TEST_CASE("safe-load: the app reads plugin.override's changed from the real disp
     App a(1000, 640, gui::Platform::Driver::Offscreen);
     REQUIRE(a.ok);
     gui::SafeLoad load(*a.root, *a.dispatcher, a.dir / "diagnostics");
-    auto listed = a.dispatcher->execute({"plugin.list", json::Value::object(), {}});
-    REQUIRE(listed);
+    auto listed = requireValue(a.dispatcher->execute({"plugin.list", json::Value::object(), {}}));
     std::string id;
-    for (const json::Value& p : (*listed)["plugins"].asArray())
+    for (const json::Value& p : listed["plugins"].asArray())
         if (const json::Value* found = p.find("id"); found && found->isString()) {
             id = found->asString();
             break;
         }
     if (id.empty()) return;  // a partial build has no stock plug-ins: nothing to override
-    const auto say = [&](const char* mode) {
-        auto changed = load.override_(id, mode);
-        REQUIRE(changed);
-        return *changed;
-    };
+    const auto say = [&](const char* mode) { return requireValue(load.override_(id, mode)); };
     CHECK_FALSE(say("normal"));  // it is loaded normally already
     CHECK(say("disable"));
     CHECK_FALSE(say("disable"));  // held already: the second says so
@@ -5853,10 +5807,9 @@ TEST_CASE("safe-load: a refused second open leaves the override in the real engi
     // A reader of plugin.override that stopped finding `changed` would read the second open's
     // override as a change and set the plug-in back to normal.
     SafeLoadRig r;
-    auto listed = r.a.dispatcher->execute({"plugin.list", json::Value::object(), {}});
-    REQUIRE(listed);
+    auto listed = requireValue(r.a.dispatcher->execute({"plugin.list", json::Value::object(), {}}));
     std::string id;
-    for (const json::Value& p : (*listed)["plugins"].asArray())
+    for (const json::Value& p : listed["plugins"].asArray())
         if (const json::Value* found = p.find("id"); found && found->isString()) {
             id = found->asString();
             break;
@@ -5870,10 +5823,10 @@ TEST_CASE("safe-load: a refused second open leaves the override in the real engi
     r.rules = {
         gui::RememberedLoad{"clap", id, "0123abcd", "disable", "Canary Verb", "Acme", "1.2.0", 1}};
     const auto held = [&] {
-        auto all = r.a.dispatcher->execute({"plugin.overrides", json::Value::object(), {}});
-        REQUIRE(all);
+        auto all =
+            requireValue(r.a.dispatcher->execute({"plugin.overrides", json::Value::object(), {}}));
         std::vector<std::string> plugins;
-        for (const json::Value& o : (*all)["overrides"].asArray())
+        for (const json::Value& o : all["overrides"].asArray())
             if (const json::Value* who = o.find("plugin"); who && who->isString())
                 plugins.push_back(who->asString());
         return plugins;
@@ -6366,14 +6319,13 @@ TEST_CASE("safe-load: recovering an earlier run's session asks first") {
         engine::AppOptions o;
         o.workdir = r.a.dir / "earlier";
         o.scratchDir = r.a.dir / "unsaved" / left;
-        auto earlier = engine::EngineApp::create(o);
-        REQUIRE(earlier);
-        (*earlier)->setFixedClock(1'000'000);
-        REQUIRE((*earlier)->newProject({}));
-        cmd::Dispatcher d(r.a.registry, **earlier);
+        auto earlier = requireValue(engine::EngineApp::create(o));
+        earlier->setFixedClock(1'000'000);
+        REQUIRE(earlier->newProject({}));
+        cmd::Dispatcher d(r.a.registry, *earlier);
         REQUIRE(d.execute({"project.set", json::parse(R"({"name":"Sketch"})").value(), {}}));
-        (*earlier)->setFixedClock(1'060'000);
-        (*earlier)->tick();
+        earlier->setFixedClock(1'060'000);
+        earlier->tick();
     }
     REQUIRE(r.a.app->recoverableSessionCount() == 1);
     REQUIRE(r.a.actions->run("ui.file.recover"));
@@ -6478,16 +6430,13 @@ TEST_CASE("the FX window's lane lookup finds an envelope added by the parameter'
     engine::AppOptions options;
     options.workdir = dir;
     options.pluginPath.push_back(FIXTURE_CLAP_PATH);
-    auto created = engine::EngineApp::create(options);
-    REQUIRE(created);
-    auto& app = **created;
+    auto created = requireValue(engine::EngineApp::create(options));
+    auto& app = *created;
     auto registry = engine::engineCommands();
     cmd::Dispatcher dispatcher(registry, app);
     const cmd::Origin origin{cmd::Origin::Type::Ui, "test", {}};
     auto exec = [&](const char* command, json::Value args) {
-        auto result = dispatcher.execute({command, std::move(args), origin});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        return requireValue(dispatcher.execute({command, std::move(args), origin}));
     };
     exec("track.add", *json::parse(R"({"type": "channel"})"));
     const auto fx = *model::Id::parse(
@@ -6667,15 +6616,13 @@ TEST_CASE("input menu: a rack's Out that would loop a modulation is refused in t
     // With the parent send turned off in the same edit (a macro's or an
     // agent's), the refusal is still the rack's Out's (round 200 F3): a
     // parent send turned off makes no edge.
-    auto both = a.dispatcher->execute(
+    auto both = requireError(a.dispatcher->execute(
         {"track.set",
          *json::parse(R"({"track":")" + cee + R"(","parent_send":false,"record_rack":")" + out +
                       R"("})"),
-         origin});
-    REQUIRE_FALSE(both);
-    CHECK(both.error().path == "/args/record_rack");
-    const std::string said =
-        views::modulationRefusal(a.app->head(), "track.set", both.error()).message;
+         origin}));
+    CHECK(both.path == "/args/record_rack");
+    const std::string said = views::modulationRefusal(a.app->head(), "track.set", both).message;
     CHECK(said.starts_with("Taking that rack's Out as the input would loop its modulation"));
     CHECK(a.app->head().version == version);
     a.root->setContent(std::make_unique<ui::Node>("detached"));

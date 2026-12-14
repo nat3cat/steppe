@@ -7,6 +7,7 @@
 #include <supple/engine/app.h>
 #include <supple/engine/offline.h>
 #include <supple/engine/realtime.h>
+#include <supple/test/result.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -91,9 +92,7 @@ struct Bus {
         return bus->execute({std::move(command), j(args), kTest});
     }
     json::Value call(std::string command, std::string_view args) {
-        auto r = run(std::move(command), args);
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return *r;
+        return requireValue(run(std::move(command), args));
     }
     // A track with the sine instrument and a gain at -12 dB playing a note.
     void song() {
@@ -118,9 +117,8 @@ TEST_CASE(
     const auto session = model::Session::create();
     InstancePool pool(fixtureResolve);
     pool.setStockDir(kFixture.parent_path());  // and it is a stock plug-in at that
-    auto first = pool.get(id, fx, session);
-    REQUIRE(first);
-    CHECK_FALSE((*first)->isolated());
+    auto first = requireValue(pool.get(id, fx, session));
+    CHECK_FALSE(first->isolated());
     CHECK(pool.effectiveIsolation(id, fx) == model::Isolation::InProcess);
 
     LoadOverrides overrides;
@@ -128,13 +126,12 @@ TEST_CASE(
     CHECK_FALSE(overrides.set("clap", kGain, LoadMode::Bridge));
     pool.setOverrides(overrides);
     // The instance made before stays until it is retired, and nothing says it moved.
-    CHECK(pool.get(id, fx, session).value() == *first);
+    CHECK(pool.get(id, fx, session).value() == first);
     CHECK(pool.effectiveIsolation(id, fx) == model::Isolation::InProcess);
     pool.restartPlugin("clap", kGain);
     CHECK(pool.retired() == 1);
-    auto bridged = pool.get(id, fx, session);
-    REQUIRE(bridged);
-    CHECK((*bridged)->isolated());
+    auto bridged = requireValue(pool.get(id, fx, session));
+    CHECK(bridged->isolated());
     CHECK(pool.effectiveIsolation(id, fx) == model::Isolation::Dedicated);
     // Another plug-in is not touched, nor is the same id in another format.
     CHECK(overrides.mode("vst3", kGain) == LoadMode::Normal);
@@ -143,9 +140,8 @@ TEST_CASE(
     // Back to normal: the next instance is in process again.
     pool.setOverrides({});
     pool.restartPlugin("clap", kGain);
-    auto again = pool.get(id, fx, session);
-    REQUIRE(again);
-    CHECK_FALSE((*again)->isolated());
+    auto again = requireValue(pool.get(id, fx, session));
+    CHECK_FALSE(again->isolated());
 }
 
 TEST_CASE("an instance in the pool that was never activated is not a plug-in that ran (Q8)") {
@@ -154,11 +150,10 @@ TEST_CASE("an instance in the pool that was never activated is not a plug-in tha
     fx.plugin.id = kGain;
     const auto session = model::Session::create();
     InstancePool pool(fixtureResolve);
-    auto made = pool.get(id, fx, session);
-    REQUIRE(made);
+    auto made = requireValue(pool.get(id, fx, session));
     // It exists, in process, and nothing has asked it to process, so it is not active: a clean
     // end must not count it as evidence that the plug-in is safe.
-    CHECK_FALSE((*made)->active());
+    CHECK_FALSE(made->active());
     CHECK(pool.effectiveIsolation(id, fx) == model::Isolation::InProcess);
     CHECK(pool.ranInProcess().empty());
 }
@@ -172,10 +167,9 @@ TEST_CASE("a pool refuses a disabled plug-in and makes nothing of it") {
     pool.setOverrides(overrides);
     model::FxInstance gain;
     gain.plugin.id = kGain;
-    auto refused = pool.get(id, gain, session);
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "plugin.disabled");
-    CHECK(refused.error().hint.find("plugin.override") != std::string::npos);
+    auto refused = requireError(pool.get(id, gain, session));
+    CHECK(refused.code == "plugin.disabled");
+    CHECK(refused.hint.find("plugin.override") != std::string::npos);
     CHECK(pool.size() == 0);
     model::FxInstance edge;
     edge.plugin.id = "com.suppleaudio.test.edge";
@@ -273,9 +267,9 @@ TEST_CASE("the override commands, and what they do to a project that is playing"
         CHECK(described["description"].asString().find("Disabled") != std::string::npos);
         CHECK(described.find("patch") != nullptr);
         // Nothing can add it, or ask it for parameters.
-        auto added = f.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
-        REQUIRE_FALSE(added);
-        CHECK(added.error().code == "plugin.disabled");
+        auto added = requireError(
+            f.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})"));
+        CHECK(added.code == "plugin.disabled");
         // Disabled or not, the saved project is the same bytes.
         const auto after = f.root.path / "after.json";
         REQUIRE(f.app->save(after));
@@ -298,27 +292,25 @@ TEST_CASE("bridge is refused without a bridge executable and for a stock plug-in
     REQUIRE(f.app->plugins());
     host::setBridgeExecutable({});
     CHECK_FALSE(f.call("plugin.overrides", "{}")["bridge_available"].asBool());
-    auto refused =
-        f.run("plugin.override", std::string(R"({"plugin":")") + kGain + R"(","mode":"bridge"})");
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "plugin.override_unavailable");
-    CHECK_FALSE(refused.error().hint.empty());
+    auto refused = requireError(
+        f.run("plugin.override", std::string(R"({"plugin":")") + kGain + R"(","mode":"bridge"})"));
+    CHECK(refused.code == "plugin.override_unavailable");
+    CHECK_FALSE(refused.hint.empty());
     CHECK(f.call("plugin.overrides", "{}")["overrides"].size() == 0);  // nothing was set
     // Disabling needs no bridge.
     f.call("plugin.override", std::string(R"({"plugin":")") + kGain + R"(","mode":"disable"})");
-    auto unknown = f.run("plugin.override", R"({"plugin":"com.example.nothing","mode":"disable"})");
-    REQUIRE_FALSE(unknown);
-    CHECK(unknown.error().code == "plugin.unknown");
+    auto unknown = requireError(
+        f.run("plugin.override", R"({"plugin":"com.example.nothing","mode":"disable"})"));
+    CHECK(unknown.code == "plugin.unknown");
     auto badMode =
         f.run("plugin.override", std::string(R"({"plugin":")") + kGain + R"(","mode":"later"})");
     CHECK_FALSE(badMode);
     // The pool's own check, for a plug-in in the stock directory.
     InstancePool pool(fixtureResolve);
-    auto info = fixtureResolve({.id = kGain});
-    REQUIRE(info);
-    CHECK_FALSE(pool.isStock(*info));
+    auto info = requireValue(fixtureResolve({.id = kGain}));
+    CHECK_FALSE(pool.isStock(info));
     pool.setStockDir(kFixture.parent_path());
-    CHECK(pool.isStock(*info));
+    CHECK(pool.isStock(info));
 }
 
 TEST_CASE("an offline render of a disabled plug-in is the render with that plug-in missing") {
@@ -327,18 +319,15 @@ TEST_CASE("an offline render of a disabled plug-in is the render with that plug-
     OfflineSettings settings;
     settings.endSeconds = 1.0;
     auto rendered = [&](const model::Session& s) {
-        auto r = f.app->renderSession(s, settings);
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return std::move(*r);
+        return requireValue(f.app->renderSession(s, settings));
     };
     const model::Id fx = *model::Id::parse("fx_2");
     const auto normal = rendered(f.app->head());
     model::EditTxn edit(f.app->head(), 99);
     edit.modify<model::FxInstance>(
         fx, [](model::FxInstance& x) { x.plugin.id = "com.example.missing"; });
-    auto missingSession = edit.commit();
-    REQUIRE(missingSession);
-    const auto missing = rendered(*missingSession);
+    auto missingSession = requireValue(edit.commit());
+    const auto missing = rendered(missingSession);
     f.call("plugin.override", std::string(R"({"plugin":")") + kGain + R"(","mode":"disable"})");
     const auto disabled = rendered(f.app->head());
     // The gain at -12 dB would change the level; the placeholder passes audio through.
@@ -361,11 +350,7 @@ TEST_CASE("an offline render of a bridged plug-in is the in-process render, bit 
     f.song();
     OfflineSettings settings;
     settings.endSeconds = 1.0;
-    auto render = [&] {
-        auto r = f.app->renderSession(f.app->head(), settings);
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return std::move(*r);
-    };
+    auto render = [&] { return requireValue(f.app->renderSession(f.app->head(), settings)); };
     const engine::test::BridgeDeadline patient(engine::test::kPatientBridgeMs);
     const auto inProcess = render();
     f.call("plugin.override", std::string(R"({"plugin":")") + kGain + R"(","mode":"bridge"})");
@@ -391,16 +376,15 @@ TEST_CASE(
         const std::string id = queued.find("job")->asString();
         for (int waited = 0; waited < 6000; ++waited) {  // 60 s, bounded and named below
             f.bus->flushJobEvents();
-            auto state = f.bus->jobs().status(id);
-            REQUIRE(state);
-            const auto status = state->find("status")->asString();
+            auto state = requireValue(f.bus->jobs().status(id));
+            const auto status = state.find("status")->asString();
             if (status == "done") {
-                const auto* result = state->find("result");
+                const auto* result = state.find("result");
                 REQUIRE(result);
                 REQUIRE(result->find("path"));
                 return audio::readAudio(result->find("path")->asString());
             }
-            if (status == "failed") return Error("render.job_failed", json::writeCompact(*state));
+            if (status == "failed") return Error("render.job_failed", json::writeCompact(state));
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         FAIL("the render.mix job did not finish in 60 s");
@@ -412,24 +396,21 @@ TEST_CASE(
         return peak;
     };
     const auto gain = std::string(R"({"plugin":")") + kGain + R"(","mode":")";
-    auto normal = mixed();
-    REQUIRE_MESSAGE(normal, (normal ? std::string() : normal.error().toString()));
-    REQUIRE(peakOf(*normal) > 0.01f);
+    auto normal = requireValue(mixed());
+    REQUIRE(peakOf(normal) > 0.01f);
 
     SUBCASE("disabled: the job renders the plug-in as missing") {
         f.call("plugin.override", gain + R"(disable"})");
-        auto disabled = mixed();
-        REQUIRE_MESSAGE(disabled, (disabled ? std::string() : disabled.error().toString()));
+        auto disabled = requireValue(mixed());
         // The gain at -12 dB lowers the level; the placeholder passes the audio through.
-        const float ratio = peakOf(*disabled) / peakOf(*normal);
+        const float ratio = peakOf(disabled) / peakOf(normal);
         CHECK(ratio > 3.5f);
         CHECK(ratio < 4.5f);
     }
     SUBCASE("bridged: the job's plug-in is made on a bridge, and renders the same") {
         f.call("plugin.override", gain + R"(bridge"})");
-        auto bridged = mixed();
-        REQUIRE_MESSAGE(bridged, (bridged ? std::string() : bridged.error().toString()));
-        const bool same = bridged->channels == normal->channels;  // not printed: it is long
+        auto bridged = requireValue(mixed());
+        const bool same = bridged.channels == normal.channels;  // not printed: it is long
         CHECK(same);
         // With no bridge to make, the job cannot make it: the override is what asked for one.
         // (In process it would render as before, which is what the audio above cannot tell apart.)
@@ -438,7 +419,7 @@ TEST_CASE(
         const auto without = mixed();
         host::setBridgeExecutable(executable);
         if (without) {
-            const bool alike = without->channels == normal->channels;
+            const bool alike = without->channels == normal.channels;
             CHECK_FALSE(alike);
         } else
             CHECK_FALSE(without.error().code.empty());

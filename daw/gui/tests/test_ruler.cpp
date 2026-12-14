@@ -3,6 +3,7 @@
 // Ruler edits driven through the same pointer, keymap and text paths as the app.
 #include <SDL3/SDL_keycode.h>
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "gui_fixture.h"
 #include "test_support.h"
 
@@ -89,9 +90,9 @@ struct RulerFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         sync();
     }
     std::size_t history() {
-        auto r = dispatcher->execute({"history.list", json::Value::object(), kRulerUi});
-        REQUIRE(r);
-        return r->find("versions")->size();
+        auto r =
+            requireValue(dispatcher->execute({"history.list", json::Value::object(), kRulerUi}));
+        return r.find("versions")->size();
     }
     ui::Point at(double beat, float rowY = 10) {
         return {view->xAt(app->head().timeMap->secondsAt(beat)), view->ruler().bounds().y + rowY};
@@ -220,9 +221,9 @@ TEST_CASE("ruler: loop selection, seek, edges, body and cancellation are transpo
     f.drag(f.at(9), f.at(11.13), ui::kShift);
     CHECK(f.app->loop().end == doctest::Approx(5.565));
     f.click(f.at(12.13));
-    auto t = f.dispatcher->execute({"transport.get", json::Value::object(), kRulerUi});
-    REQUIRE(t);
-    CHECK(t->find("seconds")->asDouble() == doctest::Approx(6.065));
+    auto t =
+        requireValue(f.dispatcher->execute({"transport.get", json::Value::object(), kRulerUi}));
+    CHECK(t.find("seconds")->asDouble() == doctest::Approx(6.065));
     const auto count = f.commands.size();
     f.pointer(Pointer::Down, f.at(15));
     f.pointer(Pointer::Move, f.at(18));
@@ -382,10 +383,9 @@ TEST_CASE("ruler: its height is the rows' sum, read by the header, the lanes and
 
 TEST_CASE("ruler: tempo insertion and BPM field preserve other points and ramps") {
     RulerFixture f;
-    auto args =
-        json::parse(R"({"points":[{"beat":0,"bpm":120,"ramp":true},{"beat":12,"bpm":90}]})");
-    REQUIRE(args);
-    f.exec("tempo.set", *args);
+    auto args = requireValue(
+        json::parse(R"({"points":[{"beat":0,"bpm":120,"ramp":true},{"beat":12,"bpm":90}]})"));
+    f.exec("tempo.set", args);
     auto n = f.history();
     const double bpm = f.app->head().timeMap->bpmAt(6);
     // Tempo change here…: the BPM field, filled with the tempo there.
@@ -446,9 +446,9 @@ TEST_CASE("ruler: nearby flags target the closest marker and tempo point") {
     f.submit("Second");
     CHECK(f.app->head().markers.find(first)->name.empty());
     CHECK(f.app->head().markers.find(second)->name == "Second");
-    auto args = json::parse(R"({"points":[{"beat":0,"bpm":120},{"beat":1,"bpm":123.456789}]})");
-    REQUIRE(args);
-    f.exec("tempo.set", *args);
+    auto args = requireValue(
+        json::parse(R"({"points":[{"beat":0,"bpm":120},{"beat":1,"bpm":123.456789}]})"));
+    f.exec("tempo.set", args);
     f.click(f.at(1, 42), 0, 2);
     REQUIRE(f.root->focused());
     auto* field = dynamic_cast<ui::TextField*>(f.root->focused());
@@ -487,9 +487,9 @@ TEST_CASE("ruler: region captures outside the ruler, clamps at zero and undoes o
 
 TEST_CASE("ruler: moving a loop across tempo changes preserves its beat span") {
     RulerFixture f;
-    auto args = json::parse(R"({"points":[{"beat":0,"bpm":120},{"beat":8,"bpm":60}]})");
-    REQUIRE(args);
-    f.exec("tempo.set", *args);
+    auto args =
+        requireValue(json::parse(R"({"points":[{"beat":0,"bpm":120},{"beat":8,"bpm":60}]})"));
+    f.exec("tempo.set", args);
     f.loop(4, 8, false);
     const auto n = f.history();
     f.drag(f.at(6), f.at(10));
@@ -501,9 +501,9 @@ TEST_CASE("ruler: moving a loop across tempo changes preserves its beat span") {
 
 TEST_CASE("ruler: Alt+click on a tempo point toggles its ramp") {
     RulerFixture f;
-    auto args = json::parse(R"({"points":[{"beat":0,"bpm":120},{"beat":12,"bpm":90}]})");
-    REQUIRE(args);
-    f.exec("tempo.set", *args);
+    auto args =
+        requireValue(json::parse(R"({"points":[{"beat":0,"bpm":120},{"beat":12,"bpm":90}]})"));
+    f.exec("tempo.set", args);
     auto n = f.history();
     REQUIRE(f.app->head().timeMap->tempo()[0].shape == time::TempoShape::Step);
     f.click(f.at(0.2, 42), ui::kAlt, 1);

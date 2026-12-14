@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
 #include <supple/base/environment.h>
+#include <supple/test/result.h>
 
 #include <supple/model/project_file.h>
 #include <supple/model/render_settings.h>
@@ -27,9 +28,8 @@ TEST_CASE("render matrix remaps region keys and track cells but preserves text")
     const std::map<Id, Id> remap{{*Id::parse("tr_1"), *Id::parse("tr_2")},
                                  {*Id::parse("rg_1"), *Id::parse("rg_2")}};
     CHECK(remapIds(project, schemaOf<Project>().jsonSchema(), remap) == expected);
-    auto decoded = schemaOf<Project>().decode(project);
-    REQUIRE(decoded);
-    CHECK(toJson(*decoded) == project);
+    auto decoded = requireValue(schemaOf<Project>().decode(project));
+    CHECK(toJson(decoded) == project);
 }
 
 TEST_CASE("project FX oversampling accepts only 1 2 4 or 8") {
@@ -43,14 +43,12 @@ TEST_CASE("project FX oversampling accepts only 1 2 4 or 8") {
         fx.oversampling = factor;
         fxId = txn.create(fx);
         txn.modify<Track>(kMaster, [&](auto& track) { track.chain.push_back(fxId); });
-        auto session = txn.commit();
-        REQUIRE(session);
-        const auto saved = serializeProject(*session);
-        auto reopened = parseProject(saved);
-        REQUIRE(reopened);
-        CHECK(reopened->fx.find(fxId)->oversampling == factor);
-        CHECK(serializeProject(*reopened) == saved);
-        valid = projectToJson(*reopened);
+        auto session = requireValue(txn.commit());
+        const auto saved = serializeProject(session);
+        auto reopened = requireValue(parseProject(saved));
+        CHECK(reopened.fx.find(fxId)->oversampling == factor);
+        CHECK(serializeProject(reopened) == saved);
+        valid = projectToJson(reopened);
     }
     for (const int factor : {3, 5, 6, 7, 0, 9}) {
         CAPTURE(factor);
@@ -81,22 +79,18 @@ TEST_CASE("FX parameter keys are complete unsigned 32-bit decimal ids") {
         CAPTURE(key);
         object["params"] = json::Value::object();
         object["params"][key] = 0.5;
-        auto decoded = schemaOf<FxInstance>().decode(object);
-        REQUIRE_FALSE(decoded);
-        CHECK(decoded.error().toString().find("schema.key") != std::string::npos);
+        auto decoded = requireError(schemaOf<FxInstance>().decode(object));
+        CHECK(decoded.toString().find("schema.key") != std::string::npos);
     }
     fx.params = {{0, 0.25}, {UINT32_MAX, 0.75}};
-    auto decoded = schemaOf<FxInstance>().decode(toJson(fx));
-    REQUIRE(decoded);
-    CHECK(decoded->params == fx.params);
+    auto decoded = requireValue(schemaOf<FxInstance>().decode(toJson(fx)));
+    CHECK(decoded.params == fx.params);
     EditTxn txn(Session::create(), 1);
     const auto id = txn.create(fx);
     txn.modify<Track>(kMaster, [&](auto& track) { track.chain.push_back(id); });
-    auto session = txn.commit();
-    REQUIRE(session);
-    auto reopened = parseProject(serializeProject(*session));
-    REQUIRE(reopened);
-    CHECK(reopened->fx.find(id)->params == fx.params);
+    auto session = requireValue(txn.commit());
+    auto reopened = requireValue(parseProject(serializeProject(session)));
+    CHECK(reopened.fx.find(id)->params == fx.params);
 }
 
 namespace {
@@ -167,9 +161,7 @@ Session richSession() {
     t.create(TempoPointObj{16.0, 140.0, true});
     t.create(TempoPointObj{32.0, 150.0, false});
     t.create(MeterObj{9, 3, 4});
-    auto out = t.commit();
-    REQUIRE_MESSAGE(out, (out ? std::string() : out.error().toString()));
-    return std::move(*out);
+    return requireValue(t.commit());
 }
 
 }  // namespace
@@ -205,17 +197,15 @@ TEST_CASE("a successful edit check applies only to its own draft") {
     auto project = edit.project();
     project.playrate.rate = 42;
     edit.setProject(project);
-    auto invalidRate = edit.commit();
-    REQUIRE_FALSE(invalidRate);
-    CHECK(invalidRate.error().code == "playrate.range");
+    auto invalidRate = requireError(edit.commit());
+    CHECK(invalidRate.code == "playrate.range");
 
     edit = saved;
     TrackGroup group;
     group.members = {kMaster, kMaster};
     edit.create(group);
-    auto invalidGroup = edit.commit();
-    REQUIRE_FALSE(invalidGroup);
-    CHECK(invalidGroup.error().code == "group.member");
+    auto invalidGroup = requireError(edit.commit());
+    CHECK(invalidGroup.code == "group.member");
     CHECK(saved.commit());
 }
 
@@ -242,15 +232,14 @@ TEST_CASE("transactions: new IDs, change lists, revisions, structural sharing") 
     CHECK(changes[0] == Change{Change::Op::Update, kMaster});
     CHECK(changes[1] == Change{Change::Op::Add, a});
     CHECK(changes[2] == Change{Change::Op::Add, b});
-    auto s1 = t.commit();
-    REQUIRE(s1);
-    CHECK(s1->version == 7);
-    CHECK(s1->timeMap == s0.timeMap);
-    CHECK(s1->tracks.sameStorage(t.preview().tracks));
-    CHECK(s1->tracks.entry(a)->rev == 7);
-    CHECK(s1->next[Kind::Track] == 4);       // tr_3 was used (then removed): never reused
-    CHECK(s1->items.sameStorage(s0.items));  // untouched collections are shared
-    CHECK_FALSE(s1->tracks.sameStorage(s0.tracks));
+    auto s1 = requireValue(t.commit());
+    CHECK(s1.version == 7);
+    CHECK(s1.timeMap == s0.timeMap);
+    CHECK(s1.tracks.sameStorage(t.preview().tracks));
+    CHECK(s1.tracks.entry(a)->rev == 7);
+    CHECK(s1.next[Kind::Track] == 4);       // tr_3 was used (then removed): never reused
+    CHECK(s1.items.sameStorage(s0.items));  // untouched collections are shared
+    CHECK_FALSE(s1.tracks.sameStorage(s0.tracks));
     CHECK(s0.tracks.size() == 1);  // the base is unchanged
     CHECK(t.commit().error().code == "model.txn");
 }
@@ -319,13 +308,12 @@ TEST_CASE("project file: canonical, defaults omitted, byte-identical round trip"
     const Session s = richSession();
     const std::string text = serializeProject(s);
     if (supple::environmentFlagEnabled("SUPPLE_DUMP_PROJECT")) std::fputs(text.c_str(), stdout);
-    auto back = parseProject(text);
-    REQUIRE_MESSAGE(back, (back ? std::string() : back.error().toString()));
-    CHECK(serializeProject(*back) == text);
-    CHECK(diff(s, *back).empty());
-    CHECK(back->timeMap->bpmAt(24) == doctest::Approx(145.0));  // ramp 140 -> 150 over 16..32
-    CHECK(back->timeMap->meterAt(10).numerator == 3);
-    CHECK(back->blobs.at("sha256:abc")->data == std::vector<std::uint8_t>{1, 2, 3, 250});
+    auto back = requireValue(parseProject(text));
+    CHECK(serializeProject(back) == text);
+    CHECK(diff(s, back).empty());
+    CHECK(back.timeMap->bpmAt(24) == doctest::Approx(145.0));  // ramp 140 -> 150 over 16..32
+    CHECK(back.timeMap->meterAt(10).numerator == 3);
+    CHECK(back.blobs.at("sha256:abc")->data == std::vector<std::uint8_t>{1, 2, 3, 250});
 
     const json::Value doc = projectToJson(s);
     const json::Value* kick = doc.find("tracks")->find("tr_2");
@@ -370,9 +358,8 @@ TEST_CASE("diff: object-level, deterministic, field names") {
     });
     addTrack(t, "New");
     t.remove<Marker>(Id{Kind::Marker, 1});
-    auto b = t.commit();
-    REQUIRE(b);
-    const auto d = diff(a, *b);
+    auto b = requireValue(t.commit());
+    const auto d = diff(a, b);
     REQUIRE(d.size() == 4);
     CHECK(d[0].op == Change::Op::Remove);  // markers come before tracks
     CHECK(d[0].id == Id{Kind::Marker, 1});
@@ -401,18 +388,16 @@ TEST_CASE("typed strips: master forest, follow pan and edit validation") {
     send.from.track = channel;
     send.to.track = alt;
     const Id route = t.create(send);
-    auto s = t.commit();
-    REQUIRE(s);
-    CHECK(s->routes.find(route)->pan.resolve(34) == 34);
-    CHECK(toJson(*s->routes.find(route)).find("pan") == nullptr);
-    auto parsed = parseProject(serializeProject(*s));
-    REQUIRE(parsed);
-    CHECK(parsed->project->masters == std::vector<Id>{kMaster, alt});
-    CHECK(parsed->project->consoleEncode == ConsoleAlgorithm::None);
-    CHECK(parsed->project->consoleDecode == ConsoleAlgorithm::None);
-    CHECK(serializeProject(*parsed) == serializeProject(*s));
+    auto s = requireValue(t.commit());
+    CHECK(s.routes.find(route)->pan.resolve(34) == 34);
+    CHECK(toJson(*s.routes.find(route)).find("pan") == nullptr);
+    auto parsed = requireValue(parseProject(serializeProject(s)));
+    CHECK(parsed.project->masters == std::vector<Id>{kMaster, alt});
+    CHECK(parsed.project->consoleEncode == ConsoleAlgorithm::None);
+    CHECK(parsed.project->consoleDecode == ConsoleAlgorithm::None);
+    CHECK(serializeProject(parsed) == serializeProject(s));
     auto rejected = [&](auto mutate, const char* code) {
-        EditTxn bad(*s, 2);
+        EditTxn bad(s, 2);
         mutate(bad);
         auto result = validateStripRules(bad.preview());
         REQUIRE_FALSE(result);
@@ -473,9 +458,8 @@ TEST_CASE("typed strips: master forest, follow pan and edit validation") {
             bad.create(e);
         },
         "track.strip_type");
-    auto pan = routePanSchema().decode(json::Value("follow"));
-    REQUIRE(pan);
-    CHECK_FALSE(pan->percent);
+    auto pan = requireValue(routePanSchema().decode(json::Value("follow")));
+    CHECK_FALSE(pan.percent);
     CHECK(routePanSchema().decode(json::Value(-21))->resolve(0) == -21);
 }
 
@@ -508,24 +492,22 @@ TEST_CASE("project 1.x migration: folders and receives become busses with child 
     env.target = {Id{Kind::Track, 1}, "width"};
     doc["envelopes"]["en_1"] = toJson(env);
     std::vector<schema::Warning> warnings;
-    auto migrated = projectFromJson(doc, &warnings);
-    REQUIRE_MESSAGE(migrated, (migrated ? std::string() : migrated.error().toString()));
-    CHECK(migrated->project->consoleEncode == ConsoleAlgorithm::Console9);
-    CHECK(migrated->project->consoleDecode == ConsoleAlgorithm::Console9);
-    CHECK(migrated->project->masters == std::vector<Id>{kMaster});
-    CHECK(migrated->tracks.find(Id{Kind::Track, 1})->type == StripType::Buss);
-    CHECK(migrated->tracks.find(Id{Kind::Track, 3})->type == StripType::Buss);
-    CHECK(
-        migrated->tracks.find(Id{Kind::Track, 1})->phaseInvert);  // a strip field again (ADR-0022)
+    auto migrated = requireValue(projectFromJson(doc, &warnings));
+    CHECK(migrated.project->consoleEncode == ConsoleAlgorithm::Console9);
+    CHECK(migrated.project->consoleDecode == ConsoleAlgorithm::Console9);
+    CHECK(migrated.project->masters == std::vector<Id>{kMaster});
+    CHECK(migrated.tracks.find(Id{Kind::Track, 1})->type == StripType::Buss);
+    CHECK(migrated.tracks.find(Id{Kind::Track, 3})->type == StripType::Buss);
+    CHECK(migrated.tracks.find(Id{Kind::Track, 1})->phaseInvert);  // a strip field again (ADR-0022)
     const Id child{Kind::Track, 4};
-    CHECK(migrated->tracks.find(child)->name == "Folder items");
-    CHECK(migrated->tracks.find(Id{Kind::Track, 1})->children.front() == child);
-    CHECK(migrated->items.find(Id{Kind::Item, 1})->track == child);
-    CHECK(migrated->tracks.find(child)->record.armed);
-    CHECK(migrated->routes.find(Id{Kind::Route, 2})->to.track == child);
-    CHECK(migrated->next[Kind::Track] == 5);
-    CHECK_FALSE(migrated->routes.contains(Id{Kind::Route, 3}));
-    CHECK(migrated->envelopes.empty());
+    CHECK(migrated.tracks.find(child)->name == "Folder items");
+    CHECK(migrated.tracks.find(Id{Kind::Track, 1})->children.front() == child);
+    CHECK(migrated.items.find(Id{Kind::Item, 1})->track == child);
+    CHECK(migrated.tracks.find(child)->record.armed);
+    CHECK(migrated.routes.find(Id{Kind::Route, 2})->to.track == child);
+    CHECK(migrated.next[Kind::Track] == 5);
+    CHECK_FALSE(migrated.routes.contains(Id{Kind::Route, 3}));
+    CHECK(migrated.envelopes.empty());
     CHECK(warnings.size() == 6);
     bool staging = false;
     for (const auto& w : warnings) {
@@ -533,11 +515,10 @@ TEST_CASE("project 1.x migration: folders and receives become busses with child 
         staging |= w.path == "/project/console9" && w.message.find("levels") != std::string::npos;
     }
     CHECK(staging);
-    const auto text = serializeProject(*migrated);
+    const auto text = serializeProject(migrated);
     CHECK(text.find(std::string(kProjectSchema)) != std::string::npos);
-    auto back = parseProject(text);
-    REQUIRE(back);
-    CHECK(serializeProject(*back) == text);
+    auto back = requireValue(parseProject(text));
+    CHECK(serializeProject(back) == text);
 }
 
 TEST_CASE("masters' hardware outputs: defaults, round trip and the 2.3 route form") {
@@ -548,29 +529,25 @@ TEST_CASE("masters' hardware outputs: defaults, round trip and the 2.3 route for
     auto project = t.project();
     project.masters.push_back(cue);
     t.setProject(project);
-    auto s = t.commit();
-    REQUIRE(s);
-    CHECK(hardwareOutputs(*s->tracks.find(kMaster), kMaster) == std::vector<int>{1, 2});
-    CHECK(hardwareOutputs(*s->tracks.find(cue), cue).empty());
-    EditTxn edit(*s, 2);
+    auto s = requireValue(t.commit());
+    CHECK(hardwareOutputs(*s.tracks.find(kMaster), kMaster) == std::vector<int>{1, 2});
+    CHECK(hardwareOutputs(*s.tracks.find(cue), cue).empty());
+    EditTxn edit(s, 2);
     edit.modify<Track>(cue, [](auto& tr) { tr.hwOutput = std::vector<int>{3, 4}; });
     edit.modify<Track>(kMaster, [](auto& tr) { tr.hwOutput = std::vector<int>{}; });
-    auto set = edit.commit();
-    REQUIRE(set);
-    auto back = parseProject(serializeProject(*set));
-    REQUIRE(back);
-    CHECK(hardwareOutputs(*back->tracks.find(cue), cue) == std::vector<int>{3, 4});
-    CHECK(hardwareOutputs(*back->tracks.find(kMaster), kMaster).empty());
+    auto set = requireValue(edit.commit());
+    auto back = requireValue(parseProject(serializeProject(set)));
+    CHECK(hardwareOutputs(*back.tracks.find(cue), cue) == std::vector<int>{3, 4});
+    CHECK(hardwareOutputs(*back.tracks.find(kMaster), kMaster).empty());
     // Before 2.4 the same was a route from the master to hw_channels.
-    auto doc = projectToJson(*s);
+    auto doc = projectToJson(s);
     doc["schema"] = "supple.project/2.3";
     doc["routes"]["sd_9"] = *json::parse(R"({"from": {"track": ")" + cue.str() +
                                          R"("}, "to": {"hw_channels": [5, 6]}})");
     std::vector<schema::Warning> warnings;
-    auto migrated = projectFromJson(doc, &warnings);
-    REQUIRE(migrated);
-    CHECK(migrated->routes.size() == 0);
-    CHECK(hardwareOutputs(*migrated->tracks.find(cue), cue) == std::vector<int>{5, 6});
+    auto migrated = requireValue(projectFromJson(doc, &warnings));
+    CHECK(migrated.routes.size() == 0);
+    CHECK(hardwareOutputs(*migrated.tracks.find(cue), cue) == std::vector<int>{5, 6});
     REQUIRE(warnings.size() == 1);
     CHECK(warnings[0].code == "project.hw_output_route");
 }
@@ -600,27 +577,24 @@ TEST_CASE("masters: arm, audio items and lane mute round trip (ADR-0057)") {
     print.takes = {tk};
     print.activeTake = tk;
     const Id it = t.create(print);
-    auto s = t.commit();
-    REQUIRE_MESSAGE(s, (s ? std::string() : s.error().toString()));
-    REQUIRE(validateStripRules(*s));
-    const std::string saved = serializeProject(*s);
+    auto s = requireValue(t.commit());
+    REQUIRE(validateStripRules(s));
+    const std::string saved = serializeProject(s);
     CHECK(saved.find("\"" + std::string(kProjectSchema) + "\"") != std::string::npos);
-    auto back = parseProject(saved);
-    REQUIRE(back);
-    CHECK(back->tracks.find(kMaster)->laneMute);
-    CHECK(back->tracks.find(cue)->record.armed);
-    CHECK(back->items.find(it)->track == kMaster);
-    CHECK(serializeProject(*back) == saved);
+    auto back = requireValue(parseProject(saved));
+    CHECK(back.tracks.find(kMaster)->laneMute);
+    CHECK(back.tracks.find(cue)->record.armed);
+    CHECK(back.items.find(it)->track == kMaster);
+    CHECK(serializeProject(back) == saved);
     // A 2.4 file has none of it and loads unchanged.
     auto old = projectToJson(Session::create());
     old["schema"] = "supple.project/2.4";
     std::vector<schema::Warning> warnings;
-    auto loaded = projectFromJson(old, &warnings);
-    REQUIRE(loaded);
+    auto loaded = requireValue(projectFromJson(old, &warnings));
     CHECK(warnings.empty());
-    CHECK_FALSE(loaded->tracks.find(kMaster)->laneMute);
+    CHECK_FALSE(loaded.tracks.find(kMaster)->laneMute);
     auto rejected = [&](auto mutate) {
-        EditTxn bad(*s, 2);
+        EditTxn bad(s, 2);
         mutate(bad);
         auto result = validateStripRules(bad.preview());
         REQUIRE_FALSE(result);
@@ -679,16 +653,14 @@ TEST_CASE("project 1.x migration drops automation items with their removed envel
     item.envelope = Id{Kind::Envelope, 2};
     doc["automation_items"]["ai_2"] = toJson(item);
     std::vector<schema::Warning> warnings;
-    auto migrated = projectFromJson(doc, &warnings);
-    REQUIRE_MESSAGE(migrated, (migrated ? std::string() : migrated.error().toString()));
-    CHECK_FALSE(migrated->autoItems.contains(Id{Kind::AutoItem, 1}));
-    CHECK(migrated->autoItems.contains(Id{Kind::AutoItem, 2}));
+    auto migrated = requireValue(projectFromJson(doc, &warnings));
+    CHECK_FALSE(migrated.autoItems.contains(Id{Kind::AutoItem, 1}));
+    CHECK(migrated.autoItems.contains(Id{Kind::AutoItem, 2}));
     CHECK(std::any_of(warnings.begin(), warnings.end(),
                       [](const schema::Warning& w) { return w.path == "/automation_items/ai_1"; }));
-    const auto saved = serializeProject(*migrated);
-    auto reopened = parseProject(saved);
-    REQUIRE(reopened);
-    CHECK(serializeProject(*reopened) == saved);
+    const auto saved = serializeProject(migrated);
+    auto reopened = requireValue(parseProject(saved));
+    CHECK(serializeProject(reopened) == saved);
 }
 
 TEST_CASE("automation items replace the envelope under them: loop, scale, overlap, file") {
@@ -705,9 +677,8 @@ TEST_CASE("automation items replace the envelope under them: loop, scale, overla
     ai.points = {{0.0, -20.0}, {1.0, -10.0}};
     ai.loop = true;
     const model::Id a = t.create(ai);
-    auto s = t.commit();
-    REQUIRE_MESSAGE(s, (s ? std::string() : s.error().toString()));
-    const auto pts = model::effectivePoints(*s, en);
+    auto s = requireValue(t.commit());
+    const auto pts = model::effectivePoints(s, en);
     auto at = [&](double beat) { return model::pointsValueAt(pts, beat, 0.0); };
     CHECK(at(2.0) == doctest::Approx(-2.0));   // the envelope before the item
     CHECK(at(4.0) == doctest::Approx(-20.0));  // the item from its first beat (a step)
@@ -718,19 +689,18 @@ TEST_CASE("automation items replace the envelope under them: loop, scale, overla
     CHECK(at(8.0) == doctest::Approx(-8.0));  // back on the envelope after it
     CHECK(at(12.0) == doctest::Approx(-12.0));
     // Baseline and amplitude scale its values; unlooped, its last value holds.
-    model::EditTxn t2(*s, 2);
+    model::EditTxn t2(s, 2);
     t2.modify<model::AutomationItem>(a, [](model::AutomationItem& x) {
         x.loop = false;
         x.baseline = -10.0;
         x.amplitude = 0.5;
     });
-    auto s2 = t2.commit();
-    REQUIRE(s2);
-    const auto pts2 = model::effectivePoints(*s2, en);
+    auto s2 = requireValue(t2.commit());
+    const auto pts2 = model::effectivePoints(s2, en);
     CHECK(model::pointsValueAt(pts2, 4.0, 0.0) == doctest::Approx(-15.0));  // -10 + 0.5 x -10
     CHECK(model::pointsValueAt(pts2, 7.0, 0.0) == doctest::Approx(-10.0));  // held, unlooped
     // A later item cuts an earlier one it overlaps.
-    model::EditTxn t3(*s2, 3);
+    model::EditTxn t3(s2, 3);
     model::AutomationItem b;
     b.envelope = en;
     b.position = 6.0;
@@ -738,21 +708,19 @@ TEST_CASE("automation items replace the envelope under them: loop, scale, overla
     b.sourceLength = 1.0;
     b.points = {{0.0, 6.0}};
     t3.create(b);
-    auto s3 = t3.commit();
-    REQUIRE(s3);
-    const auto pts3 = model::effectivePoints(*s3, en);
+    auto s3 = requireValue(t3.commit());
+    const auto pts3 = model::effectivePoints(s3, en);
     CHECK(model::pointsValueAt(pts3, 6.5, 0.0) == doctest::Approx(6.0));
     CHECK(model::pointsValueAt(pts3, 4.5, 0.0) == doctest::Approx(-12.5));  // the first, scaled
     CHECK(model::pointsValueAt(pts3, 7.5, 0.0) == doctest::Approx(-7.5));   // the envelope again
     // Through the project file and back; a project without them has no key.
-    auto back = model::parseProject(model::serializeProject(*s3));
-    REQUIRE_MESSAGE(back, (back ? std::string() : back.error().toString()));
-    CHECK(back->autoItems.size() == 2);
-    CHECK(model::serializeProject(*back) == model::serializeProject(*s3));
+    auto back = requireValue(model::parseProject(model::serializeProject(s3)));
+    CHECK(back.autoItems.size() == 2);
+    CHECK(model::serializeProject(back) == model::serializeProject(s3));
     CHECK(model::serializeProject(model::Session::create()).find("automation_items") ==
           std::string::npos);
     // An item on a take's envelope, or on no envelope, is invalid.
-    model::EditTxn t4(*s3, 4);
+    model::EditTxn t4(s3, 4);
     model::AutomationItem stray;
     stray.envelope = model::Id{model::Kind::Envelope, 99};
     t4.create(stray);
@@ -785,24 +753,21 @@ TEST_CASE("project MIDI decoding rejects malformed rows without truncation or ex
     rejects("sysex", "[[0,\"F0 FF F7\"]]", "sysex/0/1");
     rejects("sysex", "[[-1,\"F0 F7\"]]", "sysex/0/0");
     seq["notes"] = json::parse("[[9007199254740993,480,1,60,96]]").value();
-    auto exact = projectFromJson(doc);
-    REQUIRE(exact);
-    CHECK(exact->midi.find(Id{Kind::Midi, 1})->sequence.notes[0].start == 9007199254740993LL);
+    auto exact = requireValue(projectFromJson(doc));
+    CHECK(exact.midi.find(Id{Kind::Midi, 1})->sequence.notes[0].start == 9007199254740993LL);
 }
 
 TEST_CASE("project ID counters refuse narrowing and fractional values") {
     for (const char* value : {"-1", "4294967297", "1.5", "1e100", "\"1\""}) {
         auto doc = projectToJson(Session::create());
         doc["project"]["next_ids"]["tr"] = json::parse(value).value();
-        auto parsed = projectFromJson(doc);
-        REQUIRE_FALSE(parsed);
-        CHECK(parsed.error().path == "/project/next_ids/tr");
+        auto parsed = requireError(projectFromJson(doc));
+        CHECK(parsed.path == "/project/next_ids/tr");
     }
     auto doc = projectToJson(Session::create());
     doc["project"]["next_ids"] = false;
-    auto parsed = projectFromJson(doc);
-    REQUIRE_FALSE(parsed);
-    CHECK(parsed.error().path == "/project/next_ids");
+    auto parsed = requireError(projectFromJson(doc));
+    CHECK(parsed.path == "/project/next_ids");
 }
 
 TEST_CASE("automation item lists are derived from the authoritative map") {
@@ -813,19 +778,17 @@ TEST_CASE("automation item lists are derived from the authoritative map") {
     ai.length = 4;
     ai.sourceLength = 4;
     const auto id = txn.create(ai);
-    auto committed = txn.commit();
-    REQUIRE(committed);
-    auto doc = projectToJson(*committed);
+    auto committed = requireValue(txn.commit());
+    auto doc = projectToJson(committed);
     auto& items = doc["envelopes"][ai.envelope.str()]["items"];
     REQUIRE(items.isArray());
     CHECK(items.at(0) == id.str());
     items.push_back("ai_999");
     std::vector<schema::Warning> warnings;
-    auto loaded = projectFromJson(doc, &warnings);
-    REQUIRE(loaded);
+    auto loaded = requireValue(projectFromJson(doc, &warnings));
     REQUIRE(warnings.size() == 1);
     CHECK(warnings[0].code == "project.derived_items");
-    CHECK(serializeProject(*loaded) == serializeProject(*committed));
+    CHECK(serializeProject(loaded) == serializeProject(committed));
 }
 
 TEST_CASE(
@@ -835,28 +798,25 @@ TEST_CASE(
     for (const char* name : {"tempo", "rulers", "sources", "blobs", "extensions"}) {
         auto bad = base;
         bad[name] = json::Value::array();
-        auto result = projectFromJson(bad);
-        REQUIRE_FALSE(result);
-        CHECK(result.error().path == std::string("/") + name);
+        auto result = requireError(projectFromJson(bad));
+        CHECK(result.path == std::string("/") + name);
     }
     auto doc = base;
     doc["future"] = json::parse(R"({"uninterpreted":[1,true,{"x":"keep"}]})").value();
     doc["extensions"] = json::parse(R"({"vendor.example":{"data":[null,2.0]}})").value();
     const auto bytes = json::writeCanonical(doc) + "\n";
-    auto parsed = parseProject(bytes);
-    REQUIRE(parsed);
-    CHECK(serializeProject(*parsed) == bytes);
+    auto parsed = requireValue(parseProject(bytes));
+    CHECK(serializeProject(parsed) == bytes);
     doc["ui"] = json::Value::array();
     doc["schema"] = "supple.project/2.1";
     doc["groups"] = json::parse(R"({"gr_1":{"future":true}})").value();
     std::vector<schema::Warning> warnings;
-    auto withWarnings = projectFromJson(doc, &warnings);
-    REQUIRE(withWarnings);
+    auto withWarnings = requireValue(projectFromJson(doc, &warnings));
     REQUIRE(warnings.size() == 2);
     CHECK(warnings[1].path == "/ui");
     CHECK(warnings[1].message.find(".ui.json") != std::string::npos);
     CHECK(warnings[0].path == "/groups");
-    auto saved = projectToJson(*withWarnings);
+    auto saved = projectToJson(withWarnings);
     CHECK_FALSE(saved.find("ui"));
     CHECK(saved["extensions"]["legacy_track_groups"] == doc["groups"]);
     saved["extensions"].asObject().erase("legacy_track_groups");
@@ -878,17 +838,15 @@ TEST_CASE("model and project loading reject unsafe numeric ends and interpolatio
             t.create(ai);
         }
         auto doc = projectToJson(t.preview());
-        auto loaded = projectFromJson(doc);
-        REQUIRE_FALSE(loaded);
-        CHECK(loaded.error().path.find("/points/") != std::string::npos);
+        auto loaded = requireError(projectFromJson(doc));
+        CHECK(loaded.path.find("/points/") != std::string::npos);
         CHECK_FALSE(t.commit());
     }
     auto base = Session::create();
     EditTxn t(base, 1);
     t.create(Marker{1e300, Timebase::Beats, "Huge", ""});
-    auto loaded = projectFromJson(projectToJson(t.preview()));
-    REQUIRE_FALSE(loaded);
-    CHECK(loaded.error().path.find("/pos") != std::string::npos);
+    auto loaded = requireError(projectFromJson(projectToJson(t.preview())));
+    CHECK(loaded.path.find("/pos") != std::string::npos);
     CHECK_FALSE(t.commit());
     EditTxn midiTxn(base, 2);
     MidiSource source;
@@ -906,32 +864,28 @@ TEST_CASE("known nested project fields reject wrong shapes and drop unknowns wit
                                                           {"sources", "media"}}) {
         auto doc = base;
         doc[section][field] = json::Value::array();
-        auto loaded = projectFromJson(doc);
-        REQUIRE_FALSE(loaded);
-        CHECK(loaded.error().path == "/" + section + "/" + field);
+        auto loaded = requireError(projectFromJson(doc));
+        CHECK(loaded.path == "/" + section + "/" + field);
     }
     for (const char* field : {"render"}) {
         auto doc = base;
         doc["project"][field] = false;
-        auto loaded = projectFromJson(doc);
-        REQUIRE_FALSE(loaded);
-        CHECK(loaded.error().path == std::string("/project/") + field);
+        auto loaded = requireError(projectFromJson(doc));
+        CHECK(loaded.path == std::string("/project/") + field);
     }
     auto doc = base;
     doc["project"]["render"] =
         json::parse(R"({"normalize":{"mode":"peak","future":true},"future":42})").value();
     std::vector<schema::Warning> warnings;
-    auto loaded = projectFromJson(doc, &warnings);
-    REQUIRE(loaded);
+    auto loaded = requireValue(projectFromJson(doc, &warnings));
     REQUIRE(warnings.size() == 2);
     CHECK(warnings[0].path == "/project/render/normalize/future");
     CHECK(warnings[1].path == "/project/render/future");
-    CHECK_FALSE(loaded->project->render.find("future"));
-    CHECK_FALSE(loaded->project->render.find("normalize")->find("future"));
+    CHECK_FALSE(loaded.project->render.find("future"));
+    CHECK_FALSE(loaded.project->render.find("normalize")->find("future"));
     doc["project"]["render"] = json::parse(R"({"normalize":{"mode":true}})").value();
-    auto bad = projectFromJson(doc);
-    REQUIRE_FALSE(bad);
-    CHECK(bad.error().path == "/project/render/normalize/mode");
+    auto bad = requireError(projectFromJson(doc));
+    CHECK(bad.path == "/project/render/normalize/mode");
 }
 
 TEST_CASE("master playrate: old projects default to unity without preserving pitch") {
@@ -941,12 +895,11 @@ TEST_CASE("master playrate: old projects default to unity without preserving pit
         CHECK(doc["project"].find("playrate") == nullptr);
         doc["schema"] = format;
         std::vector<schema::Warning> warnings;
-        auto loaded = projectFromJson(doc, &warnings);
-        REQUIRE(loaded);
-        CHECK(loaded->project->playrate == Playrate{});
+        auto loaded = requireValue(projectFromJson(doc, &warnings));
+        CHECK(loaded.project->playrate == Playrate{});
         CHECK(std::none_of(warnings.begin(), warnings.end(),
                            [](const auto& w) { return w.code == "project.newer_minor"; }));
-        CHECK(projectToJson(*loaded)["schema"].asString() == kProjectSchema);
+        CHECK(projectToJson(loaded)["schema"].asString() == kProjectSchema);
     }
 }
 
@@ -968,18 +921,16 @@ TEST_CASE("master playrate: save reopen includes the first master envelope and a
         item.baseline = 1;
         item.amplitude = .5;
         edit.create(item);
-        auto session = edit.commit();
-        REQUIRE(session);
-        const auto bytes = serializeProject(*session);
-        auto reopened = parseProject(bytes);
-        REQUIRE(reopened);
-        CHECK(serializeProject(*reopened) == bytes);
-        CHECK(reopened->project->playrate == project.playrate);
-        CHECK(reopened->envelopes.find(id)->target.param == "playrate");
-        CHECK(reopened->envelopes.find(id)->timebase == Timebase::Time);
-        CHECK(effectivePoints(*reopened, id).size() > 2);
-        CHECK(diff(*session, *reopened).empty());
-        CHECK(diff(Session::create(), *session).front().fields ==
+        auto session = requireValue(edit.commit());
+        const auto bytes = serializeProject(session);
+        auto reopened = requireValue(parseProject(bytes));
+        CHECK(serializeProject(reopened) == bytes);
+        CHECK(reopened.project->playrate == project.playrate);
+        CHECK(reopened.envelopes.find(id)->target.param == "playrate");
+        CHECK(reopened.envelopes.find(id)->timebase == Timebase::Time);
+        CHECK(effectivePoints(reopened, id).size() > 2);
+        CHECK(diff(session, reopened).empty());
+        CHECK(diff(Session::create(), session).front().fields ==
               std::vector<std::string>{"playrate"});
     }
 }
@@ -991,10 +942,9 @@ TEST_CASE("master playrate: reject invalid settings and scaled automation on edi
         auto project = edit.project();
         project.playrate.rate = rate;
         edit.setProject(project);
-        auto rejected = edit.commit();
-        REQUIRE_FALSE(rejected);
-        CHECK(rejected.error().code == "playrate.range");
-        CHECK(rejected.error().path == "/project/playrate/rate");
+        auto rejected = requireError(edit.commit());
+        CHECK(rejected.code == "playrate.range");
+        CHECK(rejected.path == "/project/playrate/rate");
         auto doc = projectToJson(Session::create());
         doc["project"]["playrate"] = toJson(project.playrate);
         CHECK_FALSE(projectFromJson(doc));
@@ -1014,10 +964,9 @@ TEST_CASE("master playrate: reject invalid settings and scaled automation on edi
             edit.create(item);
         }
         const auto doc = projectToJson(edit.preview());
-        auto result = edit.commit();
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "playrate.range");
-        CHECK_FALSE(result.error().hint.empty());
+        auto result = requireError(edit.commit());
+        CHECK(result.code == "playrate.range");
+        CHECK_FALSE(result.hint.empty());
         CHECK_FALSE(projectFromJson(doc));
     }
 }
@@ -1036,9 +985,8 @@ TEST_CASE("master playrate: only one non-plugin envelope on tr_0") {
     item.takes = {take};
     item.activeTake = take;
     setup.create(item);
-    auto ready = setup.commit();
-    REQUIRE_MESSAGE(ready, (ready ? "" : ready.error().toString()));
-    const auto base = *ready;
+    auto ready = requireValue(setup.commit());
+    const auto base = ready;
     for (Id target : {channel, send, take}) {
         EditTxn edit(base, 2);
         Envelope env;
@@ -1069,9 +1017,8 @@ TEST_CASE("automation items on a time envelope convert beat positions into secon
     item.loop = true;
     item.points = {{0, 2}, {.25, 3}};
     edit.create(item);
-    const auto session = edit.commit();
-    REQUIRE(session);
-    const auto points = model::effectivePoints(*session, lane);
+    const auto session = requireValue(edit.commit());
+    const auto points = model::effectivePoints(session, lane);
     auto at = [&](double seconds) { return model::pointsValueAt(points, seconds, 1); };
     CHECK(at(.4) == 1);
     CHECK(at(.5) == 2);
@@ -1079,10 +1026,9 @@ TEST_CASE("automation items on a time envelope convert beat positions into secon
     CHECK(at(.75) == 2);
     CHECK(at(.8125) == 2.5);
     CHECK(at(1) == 1);
-    const auto reopened = model::parseProject(model::serializeProject(*session));
-    REQUIRE(reopened);
-    CHECK(model::serializeProject(*reopened) == model::serializeProject(*session));
-    CHECK(model::pointsValueAt(model::effectivePoints(*reopened, lane), .5625, 1) == 2.5);
+    const auto reopened = requireValue(model::parseProject(model::serializeProject(session)));
+    CHECK(model::serializeProject(reopened) == model::serializeProject(session));
+    CHECK(model::pointsValueAt(model::effectivePoints(reopened, lane), .5625, 1) == 2.5);
 }
 
 TEST_CASE("render settings: a 2.2 file migrates to schema 2.3 and reopens byte-identical") {
@@ -1109,9 +1055,8 @@ TEST_CASE("render settings: a 2.2 file migrates to schema 2.3 and reopens byte-i
     const std::string saved = serializeProject(*loaded);
     CHECK(saved.find("\"" + std::string(kProjectSchema) + "\"") != std::string::npos);
     CHECK(saved.find("tail_ms") == std::string::npos);
-    auto reopened = parseProject(saved);
-    REQUIRE(reopened);
-    CHECK(serializeProject(*reopened) == saved);
+    auto reopened = requireValue(parseProject(saved));
+    CHECK(serializeProject(reopened) == saved);
     // A string format and normalize, and a bare bit depth.
     doc["project"]["render"] =
         json::parse(R"({"format": "wav", "bit_depth": 16, "normalize": "peak"})").value();
@@ -1138,11 +1083,10 @@ TEST_CASE("render settings: a 2.2 file migrates to schema 2.3 and reopens byte-i
                                    .value();
     loaded = projectFromJson(doc);
     REQUIRE(loaded);
-    auto again = parseProject(serializeProject(*loaded));
-    REQUIRE(again);
-    CHECK(again->project->render ==
+    auto again = requireValue(parseProject(serializeProject(*loaded)));
+    CHECK(again.project->render ==
           render::toJson(render::settingsSchema().decode(doc["project"]["render"]).value()));
-    CHECK(again->project->render.size() == doc["project"]["render"].size());
+    CHECK(again.project->render.size() == doc["project"]["render"].size());
     // Values outside the contract are refused where they are.
     for (const auto& [render, path] : std::vector<std::pair<const char*, const char*>>{
              {R"({"outputs": []})", "/project/render/outputs"},
@@ -1153,9 +1097,8 @@ TEST_CASE("render settings: a 2.2 file migrates to schema 2.3 and reopens byte-i
              {R"({"tail_ms": 1e300})", "/project/render/tail_s"},
              {R"({"metadata": {"date": "Nov 3"}})", "/project/render/metadata/date"}}) {
         doc["project"]["render"] = json::parse(render).value();
-        auto refused = projectFromJson(doc);
-        REQUIRE_FALSE(refused);
-        CHECK_MESSAGE(refused.error().path == path, refused.error().toString());
+        auto refused = requireError(projectFromJson(doc));
+        CHECK_MESSAGE(refused.path == path, refused.toString());
     }
 }
 
@@ -1173,9 +1116,8 @@ TEST_CASE("pan modes and laws save, reopen and are refused on masters (ADR-0066)
     ch.panLaw = PanLaw{-6, false};
     const Id id = t.create(ch);
     t.modify<Track>(kMaster, [&](auto& tr) { tr.children.push_back(id); });
-    auto s = t.commit();
-    REQUIRE(s);
-    auto doc = projectToJson(*s);
+    auto s = requireValue(t.commit());
+    auto doc = projectToJson(s);
     CHECK(doc["project"]["pan_law"]["db"].asDouble() == -4.5);
     CHECK(doc["project"]["pan_law"]["boost"].asBool());
     CHECK(doc["tracks"][id.str()]["pan_mode"].asString() == "dual");
@@ -1185,19 +1127,17 @@ TEST_CASE("pan modes and laws save, reopen and are refused on masters (ADR-0066)
     CHECK_FALSE(doc["tracks"]["tr_0"].find("pan_mode"));
     CHECK_FALSE(doc["tracks"]["tr_0"].find("width"));
     CHECK_FALSE(doc["tracks"]["tr_0"].find("pan_law"));
-    auto reopened = projectFromJson(json::parse(json::writeCanonical(doc)).value());
-    REQUIRE(reopened);
-    CHECK(reopened->project->panLaw == s->project->panLaw);
-    CHECK(*reopened->tracks.find(id) == *s->tracks.find(id));
-    CHECK(json::writeCanonical(projectToJson(*reopened)) == json::writeCanonical(doc));
+    auto reopened = requireValue(projectFromJson(json::parse(json::writeCanonical(doc)).value()));
+    CHECK(reopened.project->panLaw == s.project->panLaw);
+    CHECK(*reopened.tracks.find(id) == *s.tracks.find(id));
+    CHECK(json::writeCanonical(projectToJson(reopened)) == json::writeCanonical(doc));
     // A law off the list is refused with its path.
     auto bad = doc;
     bad["project"]["pan_law"]["db"] = -4.0;
-    auto refused = projectFromJson(bad);
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "pan_law.db");
+    auto refused = requireError(projectFromJson(bad));
+    CHECK(refused.code == "pan_law.db");
     // A master balances: no pan mode or law.
-    EditTxn m(*s, 2);
+    EditTxn m(s, 2);
     m.modify<Track>(kMaster, [](auto& tr) { tr.panMode = PanMode::Width; });
     CHECK_FALSE(m.commit());
 }
@@ -1217,54 +1157,49 @@ TEST_CASE("pan controls: envelopes and learn round trip and refuse masters") {
         learn.param = param;
         t.modify<Track>(id, [&](auto& tr) { tr.learn.push_back(learn); });
     }
-    auto s = t.commit();
-    REQUIRE(s);
-    const auto doc = projectToJson(*s);
-    auto reopened = projectFromJson(doc);
-    REQUIRE(reopened);
-    CHECK(serializeProject(*reopened) == serializeProject(*s));
+    auto s = requireValue(t.commit());
+    const auto doc = projectToJson(s);
+    auto reopened = requireValue(projectFromJson(doc));
+    CHECK(serializeProject(reopened) == serializeProject(s));
     for (const char* param : {"width", "pan_left", "pan_right", "pan_boost"}) {
         CAPTURE(param);
-        EditTxn master(*s, 2);
+        EditTxn master(s, 2);
         Envelope env;
         env.target = {kMaster, param};
         master.create(env);
-        const auto refused = master.commit();
-        REQUIRE_FALSE(refused);
-        CHECK(refused.error().code == "model.invariant");
+        const auto refused = requireError(master.commit());
+        CHECK(refused.code == "model.invariant");
         auto bad = doc;
         ControlLearn learn;
         learn.param = param;
         bad["tracks"]["tr_0"]["learn"] = json::Value::array();
         bad["tracks"]["tr_0"]["learn"].push_back(controlLearnSchema().encode(learn));
-        const auto loaded = projectFromJson(bad);
-        REQUIRE_FALSE(loaded);
-        CHECK(loaded.error().code == "model.invariant");
+        const auto loaded = requireError(projectFromJson(bad));
+        CHECK(loaded.code == "model.invariant");
     }
-    for (const auto& e : s->envelopes) {
+    for (const auto& e : s.envelopes) {
         for (double value : {-101., 101.}) {
-            EditTxn invalid(*s, 3);
+            EditTxn invalid(s, 3);
             invalid.modify<Envelope>(e.id, [&](auto& env) { env.points[0].value = value; });
-            const auto refused = invalid.commit();
-            REQUIRE_FALSE(refused);
-            CHECK(refused.error().code == "env.value");
+            const auto refused = requireError(invalid.commit());
+            CHECK(refused.code == "env.value");
         }
     }
-    for (const auto& e : s->envelopes) {
-        EditTxn invalid(*s, 4);
+    for (const auto& e : s.envelopes) {
+        EditTxn invalid(s, 4);
         AutomationItem item;
         item.envelope = e.id;
         item.length = item.sourceLength = 4;
         item.points = {{0, 1}, {4, 1000}};
         invalid.create(item);
         CHECK_FALSE(invalid.commit());
-        EditTxn scaled(*s, 4);
+        EditTxn scaled(s, 4);
         item.points = {{0, 1}};
         item.amplitude = 1000;
         scaled.create(item);
         CHECK_FALSE(scaled.commit());
     }
-    EditTxn bus(*s, 4);
+    EditTxn bus(s, 4);
     bus.modify<Track>(id, [](auto& tr) { tr.type = StripType::Buss; });
     CHECK(bus.commit());
 }
@@ -1276,9 +1211,8 @@ TEST_CASE("project timecode saves, reopens and defaults for old projects (ADR-00
         auto doc = projectToJson(Session::create());
         CHECK_FALSE(doc["project"].find("timecode"));
         doc["schema"] = format;
-        auto loaded = projectFromJson(doc);
-        REQUIRE(loaded);
-        CHECK(loaded->project->timecode ==
+        auto loaded = requireValue(projectFromJson(doc));
+        CHECK(loaded.project->timecode ==
               sync::TimecodeMapping{sync::FrameRate::Fps30, sync::Timecode{}});
     }
     for (const auto& [rate, start, text] :
@@ -1293,15 +1227,13 @@ TEST_CASE("project timecode saves, reopens and defaults for old projects (ADR-00
         auto project = t.project();
         project.timecode = {rate, start};
         t.setProject(project);
-        auto s = t.commit();
-        REQUIRE(s);
-        auto doc = projectToJson(*s);
+        auto s = requireValue(t.commit());
+        auto doc = projectToJson(s);
         CHECK(json::writeCompact(doc["project"]["timecode"]) == text);
-        const std::string saved = serializeProject(*s);
-        auto reopened = parseProject(saved);
-        REQUIRE(reopened);
-        CHECK(reopened->project->timecode == s->project->timecode);
-        CHECK(serializeProject(*reopened) == saved);
+        const std::string saved = serializeProject(s);
+        auto reopened = requireValue(parseProject(saved));
+        CHECK(reopened.project->timecode == s.project->timecode);
+        CHECK(serializeProject(reopened) == saved);
     }
     // Refused where they are: a rate off the list, a label the rate skips, an
     // unknown member.
@@ -1314,18 +1246,16 @@ TEST_CASE("project timecode saves, reopens and defaults for old projects (ADR-00
               "timecode.start"},
              {R"({"start": "00:00:00:30"})", "/project/timecode/start", "timecode.start"}}) {
         doc["project"]["timecode"] = json::parse(value).value();
-        auto refused = projectFromJson(doc);
-        REQUIRE_FALSE(refused);
-        CHECK_MESSAGE(refused.error().path == path, refused.error().toString());
-        CHECK(refused.error().code == code);
-        CHECK_FALSE(refused.error().hint.empty());
+        auto refused = requireError(projectFromJson(doc));
+        CHECK_MESSAGE(refused.path == path, refused.toString());
+        CHECK(refused.code == code);
+        CHECK_FALSE(refused.hint.empty());
     }
     // An unknown member (a newer build's) loads with a warning, as elsewhere.
     doc["project"]["timecode"] = json::parse(R"({"rate": "25", "fps": "25"})").value();
     std::vector<schema::Warning> warnings;
-    auto loaded = projectFromJson(doc, &warnings);
-    REQUIRE(loaded);
-    CHECK(loaded->project->timecode.rate == sync::FrameRate::Fps25);
+    auto loaded = requireValue(projectFromJson(doc, &warnings));
+    CHECK(loaded.project->timecode.rate == sync::FrameRate::Fps25);
     CHECK(std::any_of(warnings.begin(), warnings.end(),
                       [](const auto& w) { return w.path == "/project/timecode/fps"; }));
 }
@@ -1415,12 +1345,11 @@ TEST_CASE("console summing: console_encode and console_decode round trip (ADR-01
         // Save, reopen, save: the same fields and the same bytes.
         const std::string bytes = serializeProject(s);
         std::vector<schema::Warning> warnings;
-        auto reopened = parseProject(bytes, &warnings);
-        REQUIRE_MESSAGE(reopened, (reopened ? "" : reopened.error().toString()));
+        auto reopened = requireValue(parseProject(bytes, &warnings));
         CHECK(warnings.empty());
-        CHECK(reopened->project->consoleEncode == c.encode);
-        CHECK(reopened->project->consoleDecode == c.decode);
-        CHECK(serializeProject(*reopened) == bytes);
+        CHECK(reopened.project->consoleEncode == c.encode);
+        CHECK(reopened.project->consoleDecode == c.decode);
+        CHECK(serializeProject(reopened) == bytes);
         CHECK(serializeProject(Session::create(
                   {.consoleEncode = c.encode, .consoleDecode = c.decode})) == bytes);
     }
@@ -1438,10 +1367,9 @@ TEST_CASE("console summing: older files' console9 maps to both stages; new field
         doc["schema"] = version;
         for (const auto& [key, value] : fields.asObject()) doc["project"][key] = value;
         std::vector<schema::Warning> warnings;
-        auto s = projectFromJson(doc, &warnings);
-        REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
+        auto s = requireValue(projectFromJson(doc, &warnings));
         CHECK(warnings.empty());
-        return std::pair{s->project->consoleEncode, s->project->consoleDecode};
+        return std::pair{s.project->consoleEncode, s.project->consoleDecode};
     };
     const auto pair = [](A e, A d) { return std::pair{e, d}; };
     // 2.23 and earlier: the bool alone.
@@ -1470,9 +1398,7 @@ TEST_CASE("console summing: older files' console9 maps to both stages; new field
     const auto refused = [](json::Value fields) {
         json::Value doc = projectToJson(Session::create());
         for (const auto& [key, value] : fields.asObject()) doc["project"][key] = value;
-        auto s = projectFromJson(doc);
-        REQUIRE_FALSE(s);
-        return s.error();
+        return requireError(projectFromJson(doc));
     };
     const Error notBool = refused(json::parse(R"({"console9": "yes"})").value());
     CHECK(notBool.code == "schema.type");

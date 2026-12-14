@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <fstream>
 #include "../../../tests/file_platform.h"
 #include "native_files.h"
@@ -89,11 +90,7 @@ void addNote(model::EditTxn& t, Id track, double startBeat, double lengthBeats, 
     t.create(item);
 }
 
-model::Session commit(model::EditTxn& t) {
-    auto s = t.commit();
-    REQUIRE_MESSAGE(s, (s ? std::string() : s.error().toString()));
-    return std::move(*s);
-}
+model::Session commit(model::EditTxn& t) { return requireValue(t.commit()); }
 
 double peak(const std::vector<float>& v, std::size_t from = 0, std::size_t to = SIZE_MAX) {
     double m = 0;
@@ -117,10 +114,8 @@ double frequency(const std::vector<float>& v, std::size_t from, std::size_t to) 
 }
 
 OfflineResult render(const model::Session& s, InstancePool& pool, double seconds, double tail = 0) {
-    auto r =
-        renderOffline(s, pool, {.startSeconds = 0.0, .endSeconds = seconds, .tailSeconds = tail});
-    REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-    return std::move(*r);
+    return requireValue(
+        renderOffline(s, pool, {.startSeconds = 0.0, .endSeconds = seconds, .tailSeconds = tail}));
 }
 
 // A centred key route: its source strip's law, 0 dB by default (ADR-0066).
@@ -342,9 +337,7 @@ TEST_CASE("latency compensation keeps parallel paths aligned") {
                       .value());
             addNote(t, a, 0.0, 1.0);
         }
-        auto s = t.commit();
-        REQUIRE(s);
-        return std::move(*s);
+        return requireValue(t.commit());
     };
     auto both = render(build(true), pool, 0.5);
     auto single = render(build(false), pool, 0.5);
@@ -515,14 +508,12 @@ TEST_CASE("a master's own items play after its plain stage (ADR-0057)") {
     auto pool = makePool();
     MediaCache media;
     auto renderOf = [&](const model::Session& session, std::optional<Id> through = {}) {
-        auto r = renderOffline(session, pool,
-                               {.startSeconds = 0,
-                                .endSeconds = 1.5,
-                                .projectDir = dir,
-                                .media = &media,
-                                .throughMaster = through});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return std::move(*r);
+        return requireValue(renderOffline(session, pool,
+                                          {.startSeconds = 0,
+                                           .endSeconds = 1.5,
+                                           .projectDir = dir,
+                                           .media = &media,
+                                           .throughMaster = through}));
     };
     const auto mix = renderOf(s);
     CHECK(mix.warnings.empty());
@@ -583,12 +574,11 @@ TEST_CASE("audio items: position, take offset, fade, channel mode, offline media
 
     auto pool = makePool();
     MediaCache media;
-    auto r = renderOffline(
-        s, pool, {.startSeconds = 0, .endSeconds = 1.0, .projectDir = dir, .media = &media});
-    REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-    CHECK(r->warnings.empty());
-    const auto& L = r->audio.channels[0];
-    const auto& R = r->audio.channels[1];
+    auto r = requireValue(renderOffline(
+        s, pool, {.startSeconds = 0, .endSeconds = 1.0, .projectDir = dir, .media = &media}));
+    CHECK(r.warnings.empty());
+    const auto& L = r.audio.channels[0];
+    const auto& R = r.audio.channels[1];
     CHECK(peak(L, 0, 24000) == 0.0);
     CHECK(peak(L, 36000) == 0.0);  // the item ends at 0.75 s
     // After the fade: source frame 4800 + k, centred (0.707).
@@ -604,20 +594,18 @@ TEST_CASE("audio items: position, take offset, fade, channel mode, offline media
 
     model::EditTxn bent(s, 2);
     bent.modify<model::Item>(it, [](model::Item& x) { x.fadeIn.curve = 50; });
-    auto curved =
+    auto curved = requireValue(
         renderOffline(commit(bent), pool,
-                      {.startSeconds = 0, .endSeconds = 1.0, .projectDir = dir, .media = &media});
-    REQUIRE(curved);
-    CHECK(double(curved->audio.channels[0][24240]) ==
+                      {.startSeconds = 0, .endSeconds = 1.0, .projectDir = dir, .media = &media}));
+    CHECK(double(curved.audio.channels[0][24240]) ==
           doctest::Approx(0.25 * 5040.0 / 48000.0 * kStrip).epsilon(1e-5));
 
     model::EditTxn t2(s, 2);
     t2.modify<model::Take>(tk, [](model::Take& x) { x.channelMode = model::ChannelMode::Left; });
-    auto r2 =
+    auto r2 = requireValue(
         renderOffline(commit(t2), pool,
-                      {.startSeconds = 0, .endSeconds = 1.0, .projectDir = dir, .media = &media});
-    REQUIRE(r2);
-    CHECK(r2->audio.channels[1][30000] == r2->audio.channels[0][30000]);
+                      {.startSeconds = 0, .endSeconds = 1.0, .projectDir = dir, .media = &media}));
+    CHECK(r2.audio.channels[1][30000] == r2.audio.channels[0][30000]);
 
     model::EditTxn t3(s, 2);
     t3.modify<model::MediaSource>(md, [](model::MediaSource& m) { m.path = "slow.wav"; });
@@ -625,22 +613,23 @@ TEST_CASE("audio items: position, take offset, fade, channel mode, offline media
     // A file at another rate is resampled: the same ramp, 44.1 kHz frames
     // spaced at 48 kHz, the take offset still 0.1 s (4410 source frames).
     const model::Session slow = commit(t3);
-    auto r3 = renderOffline(
-        slow, pool, {.startSeconds = 0, .endSeconds = 1.0, .projectDir = dir, .media = &media});
-    REQUIRE(r3);
-    CHECK(r3->warnings.empty());
-    CHECK(peak(r3->audio.channels[0], 36000) == 0.0);
+    auto r3 = requireValue(renderOffline(
+        slow, pool, {.startSeconds = 0, .endSeconds = 1.0, .projectDir = dir, .media = &media}));
+    CHECK(r3.warnings.empty());
+    CHECK(peak(r3.audio.channels[0], 36000) == 0.0);
     for (int k : {480, 1000, 11999}) {
         const auto i = static_cast<std::size_t>(24000 + k);
         const double src = (4410.0 + k * 44100.0 / 48000.0) / 48000.0;
-        CHECK(double(r3->audio.channels[0][i]) == doctest::Approx(src * kStrip).epsilon(1e-3));
-        CHECK(double(r3->audio.channels[1][i]) == doctest::Approx(-src * kStrip).epsilon(1e-3));
+        CHECK(double(r3.audio.channels[0][i]) == doctest::Approx(src * kStrip).epsilon(1e-3));
+        CHECK(double(r3.audio.channels[1][i]) == doctest::Approx(-src * kStrip).epsilon(1e-3));
     }
     CHECK(media.size() == 2);
-    auto again =
-        renderOffline(slow, pool, {.startSeconds = 0, .endSeconds = 1.0, .projectDir = dir});
-    REQUIRE(again);  // a fresh cache resamples to the same samples
-    CHECK(again->audio.channels == r3->audio.channels);
+    auto again = requireValue(
+        renderOffline(slow, pool,
+                      {.startSeconds = 0,
+                       .endSeconds = 1.0,
+                       .projectDir = dir}));  // a fresh cache resamples to the same samples
+    CHECK(again.audio.channels == r3.audio.channels);
     std::filesystem::remove_all(dir);
 }
 
@@ -686,13 +675,11 @@ TEST_CASE("take playrate: varispeed resamples, the stretch keeps the pitch") {
         return commit(t);
     };
     auto renderTake = [&](const model::Session& s, double seconds, MediaCache* cache = nullptr) {
-        auto r = renderOffline(s, pool,
-                               {.startSeconds = 0.0,
-                                .endSeconds = seconds,
-                                .projectDir = dir,
-                                .media = cache ? cache : &media});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return std::move(*r);
+        return requireValue(renderOffline(s, pool,
+                                          {.startSeconds = 0.0,
+                                           .endSeconds = seconds,
+                                           .projectDir = dir,
+                                           .media = cache ? cache : &media}));
     };
     constexpr double kTone = 0.5 * kStrip;
 
@@ -791,10 +778,9 @@ TEST_CASE("offline renders are bit-identical for any thread count (B4)") {
     const auto s = commit(t);
     std::vector<OfflineResult> runs;
     for (unsigned threads : {1u, 2u, 8u}) {
-        auto r =
-            renderOffline(s, pool, {.startSeconds = 0.0, .endSeconds = 2.0, .threads = threads});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        runs.push_back(std::move(*r));
+        auto r = requireValue(
+            renderOffline(s, pool, {.startSeconds = 0.0, .endSeconds = 2.0, .threads = threads}));
+        runs.push_back(std::move(r));
     }
     CHECK(peak(runs[0].audio.channels[0]) > 0.01);
     for (const OfflineResult& r : runs) {
@@ -1246,9 +1232,9 @@ TEST_CASE("Console 9 stems decode channel and buss outputs without promising exa
                                  kStrip * (static_cast<double>(aStem->audio.channels[0][i]) +
                                            static_cast<double>(bStem->audio.channels[0][i]))));
     CHECK(difference > .001);
-    auto again = renderOffline(s, pool, {.endSeconds = .5, .blockSize = 37, .track = bus});
-    REQUIRE(again);
-    CHECK(again->audio.channels == busStem->audio.channels);
+    auto again =
+        requireValue(renderOffline(s, pool, {.endSeconds = .5, .blockSize = 37, .track = bus}));
+    CHECK(again.audio.channels == busStem->audio.channels);
 }
 
 TEST_CASE(
@@ -1329,11 +1315,10 @@ TEST_CASE(
     };
     MediaCache media;
     auto renderAt = [&](const model::Session& s) {
-        auto r = renderOffline(
-            s, pool, {.startSeconds = 0, .endSeconds = 1.0, .projectDir = dir, .media = &media});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        CHECK(r->warnings.empty());
-        return std::move(*r);
+        auto r = requireValue(renderOffline(
+            s, pool, {.startSeconds = 0, .endSeconds = 1.0, .projectDir = dir, .media = &media}));
+        CHECK(r.warnings.empty());
+        return r;
     };
     const auto plain = renderAt(audioSession(false, false));
     const auto through = renderAt(audioSession(true, false));
@@ -1590,10 +1575,9 @@ TEST_CASE("restart reactivation errors retain structured failed FX and compensat
     auto again = detail::compile(session, pool, 0, 128).value();
     REQUIRE(detail::prepare(again, session));
     CHECK(again.instances.empty());
-    auto offline = renderOffline(session, pool, {.endSeconds = .01, .threads = 1});
-    REQUIRE(offline);
-    CHECK(offline->outputLatency == 64);
-    CHECK_FALSE(offline->warnings.empty());
+    auto offline = requireValue(renderOffline(session, pool, {.endSeconds = .01, .threads = 1}));
+    CHECK(offline.outputLatency == 64);
+    CHECK_FALSE(offline.warnings.empty());
     pool.restart(fx);
     CHECK(pool.failedErrors().empty());
 }
@@ -1976,10 +1960,10 @@ TEST_CASE("through-master stems of nested channels use the solo signal path") {
     auto referencePool = makePool();
     auto stemPool = makePool();
     const auto reference = render(isolated, referencePool, 1);
-    auto stem = renderOffline(session, stemPool, {.endSeconds = 1, .throughMaster = channel});
-    REQUIRE(stem);
-    CHECK(peak(stem->audio.channels[0]) > 0.01);
-    CHECK(bool(stem->audio.channels == reference.audio.channels));
+    auto stem =
+        requireValue(renderOffline(session, stemPool, {.endSeconds = 1, .throughMaster = channel}));
+    CHECK(peak(stem.audio.channels[0]) > 0.01);
+    CHECK(bool(stem.audio.channels == reference.audio.channels));
     CHECK(session.tracks.find(channel)->solo == model::Solo::Off);
     CHECK(session.tracks.find(unrelated)->solo == model::Solo::Defeat);
 }
@@ -2068,14 +2052,12 @@ TEST_CASE("media identities share hashed content and detect inode and nanosecond
     CHECK(*indexBefore != *indexAfter);
     CHECK(sizeBefore == fs::file_size(file));
     CHECK(timeBefore == timeAfter);
-    auto replacement = cache.get(file, 48000);
-    REQUIRE(replacement);
-    CHECK(*replacement != *unHashed);
-    CHECK(bool((*replacement)->channels == tone.channels));
+    auto replacement = requireValue(cache.get(file, 48000));
+    CHECK(replacement != *unHashed);
+    CHECK(bool(replacement->channels == tone.channels));
     const auto hashB = "sha256:" + sha256File(file).value();
-    auto hashedReplacement = cache.get(file, 48000, {}, hashB);
-    REQUIRE(hashedReplacement);
-    CHECK(bool((*hashedReplacement)->channels == tone.channels));
+    auto hashedReplacement = requireValue(cache.get(file, 48000, {}, hashB));
+    CHECK(bool(hashedReplacement->channels == tone.channels));
     // A new variant of the old hash must derive from its immutable decoded
     // content, even though the filename now contains different bytes.
     auto oldVariant = cache.get(file, 48000, {.playrate = 0.5}, hashA);
@@ -2087,12 +2069,11 @@ TEST_CASE("media identities share hashed content and detect inode and nanosecond
     // Rewrite in place, preserving size/inode and the seconds part of mtime.
     for (auto& channel : tone.channels)
         for (float& sample : channel) sample *= 0.25f;
-    const auto encoded = audio::encodeWav(tone);
-    REQUIRE(encoded);
+    const auto encoded = requireValue(audio::encodeWav(tone));
     {
         std::ofstream output(file, std::ios::binary | std::ios::trunc);
-        output.write(reinterpret_cast<const char*>(encoded->data()),
-                     static_cast<std::streamsize>(encoded->size()));
+        output.write(reinterpret_cast<const char*>(encoded.data()),
+                     static_cast<std::streamsize>(encoded.size()));
         REQUIRE(output.good());
     }
     // The same index and size, the time one unit (of the file system's) later.
@@ -2100,10 +2081,9 @@ TEST_CASE("media identities share hashed content and detect inode and nanosecond
     CHECK(supple::test::fileIndex(file) == indexAfter);
     CHECK(sizeBefore == fs::file_size(file));
     CHECK(fs::last_write_time(file) != timeAfter);
-    auto changed = cache.get(file, 48000);
-    REQUIRE(changed);
-    CHECK(*changed != *replacement);
-    CHECK(bool((*changed)->channels == tone.channels));
+    auto changed = requireValue(cache.get(file, 48000));
+    CHECK(changed != replacement);
+    CHECK(bool(changed->channels == tone.channels));
     // The compiler must pass MediaSource.hash into that same identity cache.
     auto session = [&](const std::filesystem::path& path) {
         model::EditTxn t(model::Session::create(model::Project::linear()), 1);
@@ -2150,10 +2130,10 @@ TEST_CASE("through-master stems retain the solo playback sidechain taps") {
         auto refPool = makePool();
         auto stemPool = makePool();
         const auto reference = render(commit(solo), refPool, .1);
-        auto stem = renderOffline(session, stemPool, {.endSeconds = .1, .throughMaster = chosen});
-        REQUIRE(stem);
-        CHECK(peak(stem->audio.channels[0]) > .01);
-        CHECK(bool(stem->audio.channels == reference.audio.channels));
+        auto stem = requireValue(
+            renderOffline(session, stemPool, {.endSeconds = .1, .throughMaster = chosen}));
+        CHECK(peak(stem.audio.channels[0]) > .01);
+        CHECK(bool(stem.audio.channels == reference.audio.channels));
     }
 }
 
@@ -2179,52 +2159,46 @@ TEST_CASE("media cache releases originals used only to build playback variants")
             MediaCache cache;
             MediaVariant variant;
             if (stretch) variant.playrate = .5;
-            auto result = cache.get(file, rate, variant);
-            REQUIRE(result);
+            auto result = requireValue(cache.get(file, rate, variant));
             const auto original = MediaCacheTestAccess::decoded(cache);
-            CHECK(original.expired());        // the variant must not own its decoded input
-            CHECK(result->use_count() == 2);  // caller and playback-variant cache
+            CHECK(original.expired());       // the variant must not own its decoded input
+            CHECK(result.use_count() == 2);  // caller and playback-variant cache
             // Same-rate playback bypasses the resampler; invoking it anyway
             // would apply its low-pass filter and change the reference audio.
-            auto resampled = rate == tone.sampleRate ? Result<audio::AudioData>(tone)
-                                                     : audio::resample(tone, rate);
-            REQUIRE(resampled);
+            auto resampled = requireValue(rate == tone.sampleRate ? Result<audio::AudioData>(tone)
+                                                                  : audio::resample(tone, rate));
             if (stretch) {
-                auto expected = stretchAudio(*resampled, .5, 0);
-                REQUIRE(expected);
-                CHECK(bool((*result)->channels == expected->channels));
+                auto expected = requireValue(stretchAudio(resampled, .5, 0));
+                CHECK(bool(result->channels == expected.channels));
             } else
-                CHECK(bool((*result)->channels == resampled->channels));
-            auto same = cache.get(file, rate, variant);
-            REQUIRE(same);
-            CHECK(*same == *result);
+                CHECK(bool(result->channels == resampled.channels));
+            auto same = requireValue(cache.get(file, rate, variant));
+            CHECK(same == result);
             // A different identity on a miss opportunistically prunes the
             // expired original without touching the still-cached variant.
-            auto passthrough = cache.get(other, 44100);
-            REQUIRE(passthrough);
+            auto passthrough = requireValue(cache.get(other, 44100));
             CHECK(MediaCacheTestAccess::decodedEntries(cache) == 1);
             const auto retained = MediaCacheTestAccess::decoded(cache).lock();
             REQUIRE(retained);
-            CHECK(retained == *passthrough);
+            CHECK(retained == passthrough);
             CHECK(original.expired());
-            CHECK(bool((*result)->channels == (*same)->channels));
+            CHECK(bool(result->channels == same->channels));
         }
     // A passthrough entry owns its original, and a lease survives the cache.
     std::shared_ptr<const audio::AudioData> lease;
     std::weak_ptr<const audio::AudioData> original;
     {
         MediaCache cache;
-        auto direct = cache.get(file, 44100);
-        REQUIRE(direct);
+        auto direct = requireValue(cache.get(file, 44100));
         original = MediaCacheTestAccess::decoded(cache);
         CHECK_FALSE(original.expired());
-        CHECK(direct->use_count() == 2);
+        CHECK(direct.use_count() == 2);
         auto stretched = cache.get(file, 48000, {.playrate = .5});
         REQUIRE(stretched);
         CHECK_FALSE(original.expired());
-        CHECK(direct->use_count() == 2);
-        CHECK(bool((*direct)->channels == tone.channels));
-        lease = *direct;
+        CHECK(direct.use_count() == 2);
+        CHECK(bool(direct->channels == tone.channels));
+        lease = direct;
     }
     CHECK_FALSE(original.expired());
     CHECK(bool(lease->channels == tone.channels));
@@ -2364,11 +2338,10 @@ TEST_CASE("console summing: a stem decodes its strip with the project's console_
         auto mixPool = makePool();
         const auto mix = render(s, mixPool, .1);
         auto stemPool = makePool();
-        auto stem = renderOffline(s, stemPool, {.endSeconds = .1, .track = tr});
-        REQUIRE_MESSAGE(stem, (stem ? std::string() : stem.error().toString()));
+        auto stem = requireValue(renderOffline(s, stemPool, {.endSeconds = .1, .track = tr}));
         // The only strip into the master: the master's decode of its encoded
         // output is the stem's neutral decode (dither apart).
-        const auto& a = stem->audio.channels[0];
+        const auto& a = stem.audio.channels[0];
         const auto& b = mix.audio.channels[0];
         REQUIRE(a.size() == b.size());
         double worst = 0;

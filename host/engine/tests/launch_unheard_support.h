@@ -182,7 +182,7 @@ inline std::vector<float> replay(const model::Session& s, const fs::path& dir,
     settings.projectDir = dir;
     settings.launches = log;
     auto r = renderOffline(s, pool, settings);
-    REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+    REQUIRE(r);
     return r->audio.channels[0];
 }
 
@@ -257,7 +257,7 @@ struct Manual {
     std::int64_t place(const Engine::LaunchRequest& r, model::LaunchQuantize q) {
         engine.service();
         const auto placed = engine.launch(std::span(&r, 1), q);
-        REQUIRE_MESSAGE(placed, (placed ? std::string() : placed.error().toString()));
+        REQUIRE(placed);
         return placed->stream;
     }
     // What launch.state says tr_1 plays, and what its node holds.

@@ -4,6 +4,7 @@
 // the host, alike in process and bridged, offline and in both executors; a
 // layout the engine cannot host costs only its own stage.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include "bridge_patience.h"
 #include "realtime_support.h"
@@ -82,19 +83,18 @@ TEST_CASE("mono plug-ins: each width meets the stereo pair, live as offline, bri
         CAPTURE(isolation);
         const model::Session s = isolatedAs(base, isolation);
         auto pool = makePool();
-        auto offline = renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0});
-        REQUIRE_MESSAGE(offline, (offline ? "" : offline.error().toString()));
-        CHECK(offline->warnings.empty());
+        auto offline = requireValue(renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0}));
+        CHECK(offline.warnings.empty());
         CHECK(pool.failedErrors().empty());
-        CHECK(peak(offline->audio.channels[0]) > 0.05f);
-        CHECK(offline->audio.channels[0] != offline->audio.channels[1]);
+        CHECK(peak(offline.audio.channels[0]) > 0.05f);
+        CHECK(offline.audio.channels[0] != offline.audio.channels[1]);
         // Bridged, the same samples as in process.
         if (!inProcess)
-            inProcess = offline->audio.channels[0];
+            inProcess = offline.audio.channels[0];
         else
-            CHECK(offline->audio.channels[0] == *inProcess);
+            CHECK(offline.audio.channels[0] == *inProcess);
         for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 2}})
-            playsAsOffline(s, *offline, options, makePool());
+            playsAsOffline(s, offline, options, makePool());
     }
 }
 
@@ -104,18 +104,16 @@ TEST_CASE("mono plug-ins: a mono output is both sides; a mono input hears the me
         withChain(synthSession(0.0, "com.suppleaudio.test.mono-split"),
                   {"com.suppleaudio.test.mono-tremolo", "com.suppleaudio.test.mono-sum"});
     auto pool = makePool();
-    auto mono = renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 1.0});
-    REQUIRE_MESSAGE(mono, (mono ? "" : mono.error().toString()));
-    CHECK(peak(mono->audio.channels[0]) > 0.05f);
-    CHECK(mono->audio.channels[0] == mono->audio.channels[1]);
+    auto mono = requireValue(renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 1.0}));
+    CHECK(peak(mono.audio.channels[0]) > 0.05f);
+    CHECK(mono.audio.channels[0] == mono.audio.channels[1]);
     // The split alone: right is half of left, so the split ran in mono on the
     // sine's identical sides and its stereo output reached the strip whole.
     auto split = makePool();
-    auto halves = renderOffline(synthSession(0.0, "com.suppleaudio.test.mono-split"), split,
-                                {.startSeconds = 0, .endSeconds = 1.0});
-    REQUIRE(halves);
-    const auto& l = halves->audio.channels[0];
-    const auto& r = halves->audio.channels[1];
+    auto halves = requireValue(renderOffline(synthSession(0.0, "com.suppleaudio.test.mono-split"),
+                                             split, {.startSeconds = 0, .endSeconds = 1.0}));
+    const auto& l = halves.audio.channels[0];
+    const auto& r = halves.audio.channels[1];
     CHECK(peak(l) > 0.05f);
     double worst = 0;
     for (std::size_t i = 0; i < l.size(); ++i)
@@ -125,24 +123,22 @@ TEST_CASE("mono plug-ins: a mono output is both sides; a mono input hears the me
 
 TEST_CASE("mono plug-ins: a VST3 that settles on mono plays live as offline, bridged too" *
           doctest::description("rt")) {
-    auto found = host::scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(found);
-    const auto it = std::find_if(found->begin(), found->end(), [](const host::PluginInfo& p) {
+    auto found = requireValue(host::scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1)));
+    const auto it = std::find_if(found.begin(), found.end(), [](const host::PluginInfo& p) {
         return p.name == "Test VST3 Mono Adapter";
     });
-    REQUIRE(it != found->end());
+    REQUIRE(it != found.end());
     host::setBridgeExecutable(BRIDGE_PATH);
     for (auto isolation : {model::Isolation::InProcess, model::Isolation::SharedBridge}) {
         CAPTURE(isolation);
         const model::Session s = isolatedAs(synthSession(-3.0, it->id.c_str()), isolation);
         auto pool = makeVstPool();
-        auto offline = renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0});
-        REQUIRE_MESSAGE(offline, (offline ? "" : offline.error().toString()));
-        CHECK(offline->warnings.empty());
-        CHECK(peak(offline->audio.channels[0]) > 0.05f);
-        CHECK(offline->audio.channels[0] == offline->audio.channels[1]);
+        auto offline = requireValue(renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0}));
+        CHECK(offline.warnings.empty());
+        CHECK(peak(offline.audio.channels[0]) > 0.05f);
+        CHECK(offline.audio.channels[0] == offline.audio.channels[1]);
         for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 2}})
-            playsAsOffline(s, *offline, options, makeVstPool());
+            playsAsOffline(s, offline, options, makeVstPool());
     }
 }
 
@@ -160,12 +156,11 @@ TEST_CASE("mono plug-ins: take FX and a rack's plug-in module" * doctest::descri
         t.modify<model::Take>(take, [&](model::Take& x) { x.chain = chain; });
         const model::Session s = t.commit().value();
         auto pool = makePool();
-        auto offline = renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0});
-        REQUIRE(offline);
-        CHECK(offline->warnings.empty());
-        CHECK(peak(offline->audio.channels[0]) > 0.05f);
+        auto offline = requireValue(renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0}));
+        CHECK(offline.warnings.empty());
+        CHECK(peak(offline.audio.channels[0]) > 0.05f);
         for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
-            playsAsOffline(s, *offline, options, makePool());
+            playsAsOffline(s, offline, options, makePool());
     }
     SUBCASE("a plug-in module hears the mean and plays both sides") {
         // Transport's `playing` (1) into In L only (In R follows it): the mono
@@ -201,12 +196,11 @@ TEST_CASE("mono plug-ins: take FX and a rack's plug-in module" * doctest::descri
         t.modify<model::Track>(channel, [&](model::Track& x) { x.record.input = route; });
         const model::Session s = t.commit().value();
         auto pool = makePool();
-        auto offline = renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 0.5});
-        REQUIRE_MESSAGE(offline, (offline ? "" : offline.error().toString()));
-        for (const auto& w : offline->warnings) MESSAGE(w);
-        CHECK(offline->warnings.empty());
-        const auto& l = offline->audio.channels[0];
-        const auto& r = offline->audio.channels[1];
+        auto offline = requireValue(renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 0.5}));
+        for (const auto& w : offline.warnings) MESSAGE(w);
+        CHECK(offline.warnings.empty());
+        const auto& l = offline.audio.channels[0];
+        const auto& r = offline.audio.channels[1];
         CHECK(l == r);
         CHECK(double(l[7200]) == doctest::Approx(0.5).epsilon(1e-3));
         CHECK(double(l[12000]) == doctest::Approx(1.0).epsilon(1e-3));
@@ -219,26 +213,24 @@ TEST_CASE("a plug-in whose layout the engine cannot host passes audio through; t
     // warning, and the session renders and plays as without it.
     host::setBridgeExecutable(BRIDGE_PATH);
     auto plainPool = makePool();
-    auto plain =
-        renderOffline(synthSession(-3.0), plainPool, {.startSeconds = 0, .endSeconds = 2.0});
-    REQUIRE(plain);
+    auto plain = requireValue(
+        renderOffline(synthSession(-3.0), plainPool, {.startSeconds = 0, .endSeconds = 2.0}));
     for (auto isolation : {model::Isolation::InProcess, model::Isolation::SharedBridge}) {
         CAPTURE(isolation);
         const model::Session s =
             isolatedAs(synthSession(-3.0, "com.suppleaudio.test.quad-out"), isolation);
         auto pool = makePool();
-        auto offline = renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0});
-        REQUIRE_MESSAGE(offline, (offline ? "" : offline.error().toString()));
+        auto offline = requireValue(renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0}));
         bool warned = false;
-        for (const auto& w : offline->warnings)
+        for (const auto& w : offline.warnings)
             warned |= w.find("engine.layout") != std::string::npos &&
                       w.find("Quad Out") != std::string::npos &&
                       w.find("passes audio through") != std::string::npos;
         CHECK(warned);
         CHECK(pool.failedErrors().empty());  // not a failure: nothing to restart
-        CHECK(offline->audio.channels[0] == plain->audio.channels[0]);
-        CHECK(offline->audio.channels[1] == plain->audio.channels[1]);
+        CHECK(offline.audio.channels[0] == plain.audio.channels[0]);
+        CHECK(offline.audio.channels[1] == plain.audio.channels[1]);
         for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 2}})
-            playsAsOffline(s, *offline, options, makePool());
+            playsAsOffline(s, offline, options, makePool());
     }
 }

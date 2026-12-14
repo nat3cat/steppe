@@ -3,6 +3,7 @@
 // Listening renders for agents (ADR-0105, engine.md §3): render.audition,
 // the bar and marker map in render results, preview and include_audio.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <algorithm>
 #include <cmath>
@@ -41,15 +42,12 @@ struct Rig {
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
     }
     json::Value run(std::string name, std::string_view args) {
-        auto result = bus->execute({std::move(name), j(args), kOrigin});
-        REQUIRE_MESSAGE(result, (result ? std::string() : result.error().toString()));
-        return *result;
+        return requireValue(bus->execute({std::move(name), j(args), kOrigin}));
     }
     Error fails(std::string name, std::string_view args) {
-        auto result = bus->execute({std::move(name), j(args), kOrigin});
-        REQUIRE_FALSE(result);
-        CHECK_FALSE(result.error().hint.empty());
-        return result.error();
+        auto result = requireError(bus->execute({std::move(name), j(args), kOrigin}));
+        CHECK_FALSE(result.hint.empty());
+        return result;
     }
     // tr_1 "One" sounds in bar 1 (beats 0-2), tr_2 "Two" in bar 2 (beats 4-6).
     void song() {
@@ -103,17 +101,15 @@ TEST_CASE("render.audition renders bars with a temporary solo and leaves the ses
     const fs::path path = second["path"].asString();
     CHECK(path.parent_path().filename() == "auditions");
     CHECK(path.filename() == second["render"].asString() + ".wav");
-    auto heard = audio::readAudio(path);
-    REQUIRE(heard);
-    CHECK(heard->channelCount() == 2);
-    CHECK(peakIn(*heard, 0, 1) > 0.1);  // tr_2, though tr_1 is soloed in the session
+    auto heard = requireValue(audio::readAudio(path));
+    CHECK(heard.channelCount() == 2);
+    CHECK(peakIn(heard, 0, 1) > 0.1);  // tr_2, though tr_1 is soloed in the session
 
     // Bar 1 with tr_2 soloed is silent: tr_1 plays only there.
     auto first = r.run("render.audition",
                        R"({"bars":1,"solo":["tr_2"],"preview":false,"include_audio":false})");
-    auto silent = audio::readAudio(first["path"].asString());
-    REQUIRE(silent);
-    CHECK(peakIn(*silent, 0, 2) < 1e-4);
+    auto silent = requireValue(audio::readAudio(first["path"].asString()));
+    CHECK(peakIn(silent, 0, 2) < 1e-4);
     // Beats work as well; with no solo, the session's own solo applies.
     auto beats = r.run("render.audition", R"({"start_beat":0,"end_beat":2,"preview":false})");
     CHECK(beats["range"] == j(R"({"start_beat":0,"end_beat":2})"));
@@ -167,11 +163,10 @@ TEST_CASE("render.audition stitches A, silence and B with their timestamps") {
     CHECK(ab["a"]["bars"].asArray()[0] == j(R"({"bar":1,"time_s":0,"meter":"4/4"})"));
     CHECK(ab["b"]["bars"].asArray()[0] == j(R"({"bar":1,"time_s":2.5,"meter":"4/4"})"));
     CHECK(ab.find("bars") == nullptr);
-    auto heard = audio::readAudio(ab["path"].asString());
-    REQUIRE(heard);
-    CHECK(peakIn(*heard, 0, 0.9) > 0.1);  // A: tr_1 before the mute
-    CHECK(peakIn(*heard, 2, 2.5) < 1e-4);
-    CHECK(peakIn(*heard, 2.5, 4.5) < 1e-4);  // B: muted
+    auto heard = requireValue(audio::readAudio(ab["path"].asString()));
+    CHECK(peakIn(heard, 0, 0.9) > 0.1);  // A: tr_1 before the mute
+    CHECK(peakIn(heard, 2, 2.5) < 1e-4);
+    CHECK(peakIn(heard, 2.5, 4.5) < 1e-4);  // B: muted
 
     // A render as A, with a comparison.
     auto file = r.run("render.audition",

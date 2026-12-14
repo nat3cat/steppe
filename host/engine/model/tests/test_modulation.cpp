@@ -9,6 +9,7 @@
 #include <supple/model/project_file.h>
 #include <supple/model/schemas.h>
 #include <supple/model/versions.h>
+#include <supple/test/result.h>
 
 #include <algorithm>
 #include <string>
@@ -65,9 +66,8 @@ Fixture fixture() {
     send.from.track = f.a;
     send.to.track = f.buss;
     f.send = t.create(send);
-    auto s = t.commit();
-    REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
-    f.s = *s;
+    auto s = requireValue(t.commit());
+    f.s = s;
     return f;
 }
 
@@ -98,14 +98,13 @@ std::string invariantPath(const Result<Session>& r) {
 TEST_CASE("modulation: a route saves, reopens and serializes the same") {
     Fixture f = fixture();
     Id id;
-    auto s = with(f.s, route(f.modOut, f.fx, "cutoff", 0.25), &id);
-    REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
+    auto s = requireValue(with(f.s, route(f.modOut, f.fx, "cutoff", 0.25), &id));
     CHECK(id == Id{Kind::Modulation, 1});
     CHECK(id.str() == "mr_1");
     CHECK(Id::parse("mr_1") == id);
     CHECK(Id::parse("mo_1")->kind == Kind::Module);
 
-    const std::string bytes = serializeProject(*s);
+    const std::string bytes = serializeProject(s);
     CHECK(bytes.find("\"supple.project/2.24\"") != std::string::npos);
     auto doc = json::parse(bytes).value();
     REQUIRE(doc.find("modulations"));
@@ -122,28 +121,25 @@ TEST_CASE("modulation: a route saves, reopens and serializes the same") {
     CHECK(bytes.find("\"cables\"") < bytes.find("\"modulations\""));
     CHECK(bytes.find("\"modulations\"") < bytes.find("\"blobs\""));
 
-    auto reopened = parseProject(bytes);
-    REQUIRE_MESSAGE(reopened, (reopened ? "" : reopened.error().toString()));
-    const Modulation* back = reopened->modulations.find(id);
+    auto reopened = requireValue(parseProject(bytes));
+    const Modulation* back = reopened.modulations.find(id);
     REQUIRE(back);
-    CHECK(*back == *s->modulations.find(id));
-    CHECK(reopened->next[Kind::Modulation] == 2);
-    CHECK(serializeProject(*reopened) == bytes);
+    CHECK(*back == *s.modulations.find(id));
+    CHECK(reopened.next[Kind::Modulation] == 2);
+    CHECK(serializeProject(reopened) == bytes);
 
     // Non-default switches round-trip too.
-    EditTxn t(*s, s->version + 1);
+    EditTxn t(s, s.version + 1);
     t.modify<Modulation>(id, [](Modulation& x) {
         x.enabled = false;
         x.lane = false;
     });
-    auto off = t.commit();
-    REQUIRE(off);
-    const std::string offBytes = serializeProject(*off);
-    auto offBack = parseProject(offBytes);
-    REQUIRE(offBack);
-    CHECK_FALSE(offBack->modulations.find(id)->enabled);
-    CHECK_FALSE(offBack->modulations.find(id)->lane);
-    CHECK(serializeProject(*offBack) == offBytes);
+    auto off = requireValue(t.commit());
+    const std::string offBytes = serializeProject(off);
+    auto offBack = requireValue(parseProject(offBytes));
+    CHECK_FALSE(offBack.modulations.find(id)->enabled);
+    CHECK_FALSE(offBack.modulations.find(id)->lane);
+    CHECK(serializeProject(offBack) == offBytes);
 }
 
 TEST_CASE("modulation: a project without routes writes no section or counter") {
@@ -152,23 +148,20 @@ TEST_CASE("modulation: a project without routes writes no section or counter") {
     auto doc = json::parse(bytes).value();
     CHECK_FALSE(doc.find("modulations"));
     CHECK_FALSE(doc["project"]["next_ids"].find("mr"));
-    auto reopened = parseProject(bytes);
-    REQUIRE(reopened);
-    CHECK(reopened->next[Kind::Modulation] == 1);
-    CHECK(serializeProject(*reopened) == bytes);
+    auto reopened = requireValue(parseProject(bytes));
+    CHECK(reopened.next[Kind::Modulation] == 1);
+    CHECK(serializeProject(reopened) == bytes);
 }
 
 TEST_CASE("modulation: an older file loads with the counter at its start") {
     Fixture f = fixture();
     auto doc = json::parse(serializeProject(f.s)).value();
     doc["schema"] = "supple.project/2.15";
-    auto reopened = parseProject(json::writeCompact(doc));
-    REQUIRE_MESSAGE(reopened, (reopened ? "" : reopened.error().toString()));
-    CHECK(reopened->modulations.empty());
-    CHECK(reopened->next[Kind::Modulation] == 1);
-    auto s = with(*reopened, route(f.modOut, f.fx, "cutoff", 0.5));
-    REQUIRE(s);
-    CHECK(s->modulations.contains({Kind::Modulation, 1}));
+    auto reopened = requireValue(parseProject(json::writeCompact(doc)));
+    CHECK(reopened.modulations.empty());
+    CHECK(reopened.next[Kind::Modulation] == 1);
+    auto s = requireValue(with(reopened, route(f.modOut, f.fx, "cutoff", 0.5)));
+    CHECK(s.modulations.contains({Kind::Modulation, 1}));
 }
 
 TEST_CASE("modulation: targets the invariants accept") {
@@ -200,10 +193,9 @@ TEST_CASE("modulation: the invariants refuse a bad source") {
 TEST_CASE("modulation: the invariants refuse a bad target or depth") {
     Fixture f = fixture();
     auto refused = [&](Modulation m, const std::string& field) {
-        const auto r = with(f.s, std::move(m));
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == "model.invariant");
-        CHECK(r.error().path == "/modulations/mr_1/" + field);
+        const auto r = requireError(with(f.s, std::move(m)));
+        CHECK(r.code == "model.invariant");
+        CHECK(r.path == "/modulations/mr_1/" + field);
     };
     refused(route(f.modOut, {Kind::Fx, 99}, "cutoff", 0.5), "target");
     refused(route(f.modOut, f.b, "mute", 1.0), "target");
@@ -226,9 +218,8 @@ TEST_CASE("modulation: the invariants refuse a bad target or depth") {
     plugin.fx = t.create(hosted);
     t.create(plugin);
     t.create(route(f.modOut, *plugin.fx, "cutoff", 0.5));
-    const auto inModule = t.commit();
-    REQUIRE_FALSE(inModule);
-    CHECK(inModule.error().path.find("/target") != std::string::npos);
+    const auto inModule = requireError(t.commit());
+    CHECK(inModule.path.find("/target") != std::string::npos);
 
     // A MIDI route has no level to modulate.
     EditTxn m(f.s, f.s.version + 1);
@@ -238,19 +229,17 @@ TEST_CASE("modulation: the invariants refuse a bad target or depth") {
     midi.midi = MidiRouting{};
     const Id midiRoute = m.create(midi);
     m.create(route(f.modOut, midiRoute, "volume", 1.0));
-    const auto midiResult = m.commit();
-    REQUIRE_FALSE(midiResult);
-    CHECK(midiResult.error().path.find("/target") != std::string::npos);
+    const auto midiResult = requireError(m.commit());
+    CHECK(midiResult.path.find("/target") != std::string::npos);
 }
 
 TEST_CASE("modulation: two routes with the same source and target are refused") {
     Fixture f = fixture();
-    auto one = with(f.s, route(f.modOut, f.fx, "cutoff", 0.5));
-    REQUIRE(one);
-    CHECK(invariantPath(with(*one, route(f.modOut, f.fx, "cutoff", -0.5))) == "/modulations/mr_2");
+    auto one = requireValue(with(f.s, route(f.modOut, f.fx, "cutoff", 0.5)));
+    CHECK(invariantPath(with(one, route(f.modOut, f.fx, "cutoff", -0.5))) == "/modulations/mr_2");
     // Another input, or another parameter, is a different route.
-    CHECK(with(*one, route(f.modOut, f.fx, "cutoff", 0.5, "in_2")));
-    CHECK(with(*one, route(f.modOut, f.fx, "resonance", 0.5)));
+    CHECK(with(one, route(f.modOut, f.fx, "cutoff", 0.5, "in_2")));
+    CHECK(with(one, route(f.modOut, f.fx, "resonance", 0.5)));
 }
 
 TEST_CASE("modulation: a route that closes a cycle is refused with its id") {
@@ -266,23 +255,20 @@ TEST_CASE("modulation: a route that closes a cycle is refused with its id") {
     send.from.track = f.b;
     send.to.module = inModule;
     t.create(send);
-    auto fed = t.commit();
-    REQUIRE_MESSAGE(fed, (fed ? "" : fed.error().toString()));
+    auto fed = requireValue(t.commit());
 
-    const auto cycle = with(*fed, route(f.modOut, f.fx, "cutoff", 0.5));
-    REQUIRE_FALSE(cycle);
-    CHECK(cycle.error().code == "modulation.cycle");
-    CHECK(cycle.error().path == "/modulations/mr_1");
-    CHECK(cycle.error().message.find("mr_1") != std::string::npos);
-    CHECK_FALSE(cycle.error().hint.empty());
+    const auto cycle = requireError(with(fed, route(f.modOut, f.fx, "cutoff", 0.5)));
+    CHECK(cycle.code == "modulation.cycle");
+    CHECK(cycle.path == "/modulations/mr_1");
+    CHECK(cycle.message.find("mr_1") != std::string::npos);
+    CHECK_FALSE(cycle.hint.empty());
     // The input chain's plug-in is on the same node.
-    const auto input = with(*fed, route(f.modOut, f.inputFx, "cutoff", 0.5));
-    REQUIRE_FALSE(input);
-    CHECK(input.error().code == "modulation.cycle");
+    const auto input = requireError(with(fed, route(f.modOut, f.inputFx, "cutoff", 0.5)));
+    CHECK(input.code == "modulation.cycle");
     // Its own home's fader is no cycle: nothing the rack hears comes from A.
-    CHECK(with(*fed, route(f.modOut, f.a, "volume", 3.0)));
+    CHECK(with(fed, route(f.modOut, f.a, "volume", 3.0)));
     // A rack send's level is applied at the rack: a cycle of one node.
-    EditTxn r(*fed, fed->version + 1);
+    EditTxn r(fed, fed.version + 1);
     RackModule out;
     out.rack = f.rack;
     out.type = std::string(kOutModule);
@@ -292,9 +278,8 @@ TEST_CASE("modulation: a route that closes a cycle is refused with its id") {
     rackSend.to.track = f.buss;
     const Id rackSendId = r.create(rackSend);
     r.create(route(f.modOut, rackSendId, "volume", 3.0));
-    const auto self = r.commit();
-    REQUIRE_FALSE(self);
-    CHECK(self.error().code == "modulation.cycle");
+    const auto self = requireError(r.commit());
+    CHECK(self.code == "modulation.cycle");
 }
 
 TEST_CASE("modulation: removing its source or target removes the route") {
@@ -334,9 +319,8 @@ TEST_CASE("modulation: removing its source or target removes the route") {
         CHECK(removed(t, onFx));
         CHECK(removed(t, onTrack));
         CHECK(removed(t, onSend));
-        auto after = t.commit();
-        REQUIRE_MESSAGE(after, (after ? "" : after.error().toString()));
-        CHECK(after->modulations.empty());
+        auto after = requireValue(t.commit());
+        CHECK(after.modulations.empty());
     }
     {
         // A route made in the same transaction goes with its target too.
@@ -355,9 +339,8 @@ TEST_CASE("modulation: at most 4096 routes") {
     EditTxn t(f.s, f.s.version + 1);
     for (std::size_t i = 0; i < kMaxModulations; ++i)
         t.create(route(f.modOut, f.fx, std::to_string(i), 0.1));
-    auto full = t.commit();
-    REQUIRE_MESSAGE(full, (full ? "" : full.error().toString()));
-    CHECK(invariantPath(with(*full, route(f.modOut, f.fx, "one more", 0.1))) == "/modulations");
+    auto full = requireValue(t.commit());
+    CHECK(invariantPath(with(full, route(f.modOut, f.fx, "one more", 0.1))) == "/modulations");
 }
 
 TEST_CASE("modulation: 32 Mod Out modules per rack") {
@@ -367,61 +350,55 @@ TEST_CASE("modulation: 32 Mod Out modules per rack") {
     modOut.rack = f.rack;
     modOut.type = std::string(kModOutModule);
     for (std::size_t i = 1; i < kMaxRackModOuts; ++i) t.create(modOut);
-    auto full = t.commit();
-    REQUIRE_MESSAGE(full, (full ? "" : full.error().toString()));
-    EditTxn more(*full, full->version + 1);
+    auto full = requireValue(t.commit());
+    EditTxn more(full, full.version + 1);
     more.create(modOut);
-    auto over = more.commit();
-    REQUIRE_FALSE(over);
-    CHECK(over.error().path == "/racks/" + f.rack.str());
+    auto over = requireError(more.commit());
+    CHECK(over.path == "/racks/" + f.rack.str());
 }
 
 TEST_CASE("modulation: routes into a track's plug-ins are part of its freeze hash") {
     Fixture f = fixture();
     const auto hash = freezeDependencyHash(f.s, f.b);
     Id id;
-    auto s = with(f.s, route(f.modOut, f.fx, "cutoff", 0.5), &id);
-    REQUIRE(s);
-    const auto modulated = freezeDependencyHash(*s, f.b);
+    auto s = requireValue(with(f.s, route(f.modOut, f.fx, "cutoff", 0.5), &id));
+    const auto modulated = freezeDependencyHash(s, f.b);
     CHECK(modulated != hash);
     // The source track's print does not change.
-    CHECK(freezeDependencyHash(*s, f.a) == freezeDependencyHash(f.s, f.a));
+    CHECK(freezeDependencyHash(s, f.a) == freezeDependencyHash(f.s, f.a));
     // Depth and enabled are sound; the lane is not.
     {
-        EditTxn t(*s, s->version + 1);
+        EditTxn t(s, s.version + 1);
         t.modify<Modulation>(id, [](Modulation& m) { m.depth = 0.75; });
         CHECK(freezeDependencyHash(*t.commit(), f.b) != modulated);
     }
     {
-        EditTxn t(*s, s->version + 1);
+        EditTxn t(s, s.version + 1);
         t.modify<Modulation>(id, [](Modulation& m) { m.enabled = false; });
         CHECK(freezeDependencyHash(*t.commit(), f.b) != modulated);
     }
     {
-        EditTxn t(*s, s->version + 1);
+        EditTxn t(s, s.version + 1);
         t.modify<Modulation>(id, [](Modulation& m) { m.lane = false; });
         CHECK(freezeDependencyHash(*t.commit(), f.b) == modulated);
     }
     // The fader acts after the print, so modulating it is no dependency.
-    auto fader = with(f.s, route(f.modOut, f.b, "volume", 3.0));
-    REQUIRE(fader);
-    CHECK(freezeDependencyHash(*fader, f.b) == hash);
+    auto fader = requireValue(with(f.s, route(f.modOut, f.b, "volume", 3.0)));
+    CHECK(freezeDependencyHash(fader, f.b) == hash);
 }
 
 TEST_CASE("modulation: diffs list route changes by field") {
     Fixture f = fixture();
     Id id;
-    auto s = with(f.s, route(f.modOut, f.fx, "cutoff", 0.5), &id);
-    REQUIRE(s);
-    auto added = diff(f.s, *s);
+    auto s = requireValue(with(f.s, route(f.modOut, f.fx, "cutoff", 0.5), &id));
+    auto added = diff(f.s, s);
     REQUIRE(added.size() == 1);
     CHECK(added[0].op == Change::Op::Add);
     CHECK(added[0].id == id);
-    EditTxn t(*s, s->version + 1);
+    EditTxn t(s, s.version + 1);
     t.modify<Modulation>(id, [](Modulation& m) { m.depth = -0.5; });
-    auto changed = t.commit();
-    REQUIRE(changed);
-    auto updated = diff(*s, *changed);
+    auto changed = requireValue(t.commit());
+    auto updated = diff(s, changed);
     REQUIRE(updated.size() == 1);
     CHECK(updated[0].op == Change::Op::Update);
     CHECK(updated[0].fields == std::vector<std::string>{"depth"});
@@ -441,9 +418,8 @@ TEST_CASE("modulation: a file that went through an older build still opens") {
     const Id spareId = t.create(spare);
     t.create(route(spareId, f.inputFx, "cutoff", 0.5));
     t.create(route(f.modOut, f.inputFx, "drive", 0.5));
-    auto s = t.commit();
-    REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
-    auto doc = json::parse(serializeProject(*s)).value();
+    auto s = requireValue(t.commit());
+    auto doc = json::parse(serializeProject(s)).value();
 
     // What the older build wrote: no mr counter, mr_1's plug-in and the
     // spare Mod Out gone, a send from B into a new In module.
@@ -451,24 +427,23 @@ TEST_CASE("modulation: a file that went through an older build still opens") {
     doc["fx"].asObject().erase(f.fx.str());
     doc["tracks"][f.b.str()].asObject().erase("chain");
     doc["modules"].asObject().erase(spareId.str());
-    const Id inModule{Kind::Module, s->next[Kind::Module]};
+    const Id inModule{Kind::Module, s.next[Kind::Module]};
     doc["modules"][inModule.str()] =
         json::parse(R"({"rack": ")" + f.rack.str() + R"(", "type": ")" + std::string(kInModule) +
                     R"("})")
             .value();
     doc["project"]["next_ids"]["mo"] = static_cast<int>(inModule.n + 1);
-    const Id send{Kind::Route, s->next[Kind::Route]};
+    const Id send{Kind::Route, s.next[Kind::Route]};
     doc["routes"][send.str()] = json::parse(R"({"from": {"track": ")" + f.b.str() +
                                             R"("}, "to": {"module": ")" + inModule.str() + R"("}})")
                                     .value();
     doc["project"]["next_ids"]["sd"] = static_cast<int>(send.n + 1);
 
     std::vector<schema::Warning> warnings;
-    auto opened = parseProject(json::writeCompact(doc), &warnings);
-    REQUIRE_MESSAGE(opened, (opened ? "" : opened.error().toString()));
-    CHECK(opened->modulations.size() == 1);
-    CHECK(opened->modulations.contains({Kind::Modulation, 2}));
-    CHECK(opened->next[Kind::Modulation] == 5);  // past the highest id the file held
+    auto opened = requireValue(parseProject(json::writeCompact(doc), &warnings));
+    CHECK(opened.modulations.size() == 1);
+    CHECK(opened.modulations.contains({Kind::Modulation, 2}));
+    CHECK(opened.next[Kind::Modulation] == 5);  // past the highest id the file held
     CHECK(std::any_of(warnings.begin(), warnings.end(), [](const auto& w) {
         return w.code == "project.counter_derived" && w.path == "/project/next_ids/mr";
     }));
@@ -482,9 +457,8 @@ TEST_CASE("modulation: a file that went through an older build still opens") {
             CHECK(w.message.find(w.path.substr(std::string("/modulations/").size())) !=
                   std::string::npos);
     // A new route takes a fresh id.
-    auto more = with(*opened, route(f.modOut, f.a, "pan", 10.0));
-    REQUIRE(more);
-    CHECK(more->modulations.contains({Kind::Modulation, 5}));
+    auto more = requireValue(with(opened, route(f.modOut, f.a, "pan", 10.0)));
+    CHECK(more.modulations.contains({Kind::Modulation, 5}));
 }
 
 TEST_CASE("modulation: a low mr counter is raised to the highest id") {
@@ -496,10 +470,9 @@ TEST_CASE("modulation: a low mr counter is raised to the highest id") {
     auto doc = json::parse(serializeProject(*s)).value();
     doc["project"]["next_ids"]["mr"] = 1;
     std::vector<schema::Warning> warnings;
-    auto opened = parseProject(json::writeCompact(doc), &warnings);
-    REQUIRE_MESSAGE(opened, (opened ? "" : opened.error().toString()));
-    CHECK(opened->next[Kind::Modulation] == 3);
-    CHECK(opened->modulations.size() == 2);
+    auto opened = requireValue(parseProject(json::writeCompact(doc), &warnings));
+    CHECK(opened.next[Kind::Modulation] == 3);
+    CHECK(opened.modulations.size() == 2);
     // The same code as ADR-0095's cx repair, so agents read one warning.
     const auto derived = std::count_if(warnings.begin(), warnings.end(), [](const auto& w) {
         return w.code == "project.counter_derived" && w.path == "/project/next_ids/mr";
@@ -523,10 +496,9 @@ TEST_CASE("modulation: a rack modulating its own rack send's level is told why")
     rackSend.to.track = f.buss;
     const Id rackSendId = t.create(rackSend);
     t.create(route(f.modOut, rackSendId, "volume", 3.0));
-    const auto self = t.commit();
-    REQUIRE_FALSE(self);
-    CHECK(self.error().code == "modulation.cycle");
-    CHECK(self.error().hint.find("rack send") != std::string::npos);
+    const auto self = requireError(t.commit());
+    CHECK(self.code == "modulation.cycle");
+    CHECK(self.hint.find("rack send") != std::string::npos);
 }
 
 TEST_CASE("modulation: a frozen target keeps its routes locked, but their source can go") {
@@ -534,55 +506,49 @@ TEST_CASE("modulation: a frozen target keeps its routes locked, but their source
     // sidechain's does (ADR-0096 "Freeze").
     Fixture f = fixture();
     Id id;
-    auto modulated = with(f.s, route(f.modOut, f.fx, "cutoff", 0.5), &id);
-    REQUIRE(modulated);
-    EditTxn freeze(*modulated, modulated->version + 1);
+    auto modulated = requireValue(with(f.s, route(f.modOut, f.fx, "cutoff", 0.5), &id));
+    EditTxn freeze(modulated, modulated.version + 1);
     const Id media = freeze.create(MediaSource{"freeze.wav", "sha256:" + std::string(64, '1'),
-                                               "wav", modulated->project->sampleRate, 2, 96000});
-    const TrackFreeze cache{media, 48000, 48000, 0, freezeDependencyHash(*modulated, f.b)};
+                                               "wav", modulated.project->sampleRate, 2, 96000});
+    const TrackFreeze cache{media, 48000, 48000, 0, freezeDependencyHash(modulated, f.b)};
     freeze.modify<Track>(f.b, [&](Track& t) { t.freeze = cache; });
-    auto frozen = freeze.commit();
-    REQUIRE_MESSAGE(frozen, (frozen ? "" : frozen.error().toString()));
+    auto frozen = requireValue(freeze.commit());
     // Editing or removing the route itself changes the frozen track's sound.
     {
-        EditTxn t(*frozen, frozen->version + 1);
+        EditTxn t(frozen, frozen.version + 1);
         t.modify<Modulation>(id, [](Modulation& m) { m.depth = 0.75; });
-        auto s = t.commit();
-        REQUIRE_FALSE(s);
-        CHECK(s.error().code == "track.frozen");
+        auto s = requireError(t.commit());
+        CHECK(s.code == "track.frozen");
     }
     {
-        EditTxn t(*frozen, frozen->version + 1);
+        EditTxn t(frozen, frozen.version + 1);
         t.remove<Modulation>(id);
-        auto s = t.commit();
-        REQUIRE_FALSE(s);
-        CHECK(s.error().code == "track.frozen");
+        auto s = requireError(t.commit());
+        CHECK(s.code == "track.frozen");
     }
     // Removing the source module elsewhere takes the route with it.
     {
-        EditTxn t(*frozen, frozen->version + 1);
-        for (const auto& c : frozen->cables)
+        EditTxn t(frozen, frozen.version + 1);
+        for (const auto& c : frozen.cables)
             if (c.value->to.object == f.modOut) t.remove<Cable>(c.id);
         t.remove<RackModule>(f.modOut);
-        auto s = t.commit();
-        REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
-        CHECK(s->modulations.empty());
-        CHECK(s->tracks.find(f.b)->freeze);
+        auto s = requireValue(t.commit());
+        CHECK(s.modulations.empty());
+        CHECK(s.tracks.find(f.b)->freeze);
     }
     // So does removing the source's home track, with its rack and send, as
     // track.remove does.
     {
-        EditTxn t(*frozen, frozen->version + 1);
-        for (const auto& c : frozen->cables) t.remove<Cable>(c.id);
+        EditTxn t(frozen, frozen.version + 1);
+        for (const auto& c : frozen.cables) t.remove<Cable>(c.id);
         t.remove<RackModule>(f.lfo);
         t.remove<RackModule>(f.modOut);
         t.remove<Rack>(f.rack);
         t.remove<Route>(f.send);
         t.remove<Track>(f.a);
         t.modify<Track>(kMaster, [&](Track& m) { std::erase(m.children, f.a); });
-        auto s = t.commit();
-        REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
-        CHECK(s->modulations.empty());
+        auto s = requireValue(t.commit());
+        CHECK(s.modulations.empty());
     }
 }
 
@@ -596,9 +562,8 @@ TEST_CASE("modulation: a branch whose saved counters lost mr still allocates fre
         EditTxn t(*vs.head(), vs.nextVersion());
         const Id id = t.create(route(f.modOut, target, param, 0.5));
         auto changes = t.changes();
-        auto s = t.commit();
-        REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
-        REQUIRE(vs.commit(std::move(*s), TxnRecord{"modulation.add", "test", {}, {}},
+        auto s = requireValue(t.commit());
+        REQUIRE(vs.commit(std::move(s), TxnRecord{"modulation.add", "test", {}, {}},
                           std::move(changes), {id}));
         return id;
     };
@@ -615,11 +580,10 @@ TEST_CASE("modulation: a branch whose saved counters lost mr still allocates fre
     auto main = doc;
     main.asObject().erase("branches");
     doc["branches"]["main_hash"] = "sha256:" + sha256Hex(json::writeCanonical(main));
-    auto opened = projectFileFromJson(doc);
-    REQUIRE_MESSAGE(opened, (opened ? "" : opened.error().toString()));
-    REQUIRE_MESSAGE(!opened->branchesDropped,
-                    (opened->branchesDropped ? opened->branchesDropped->toString() : ""));
-    VersionStore& back = opened->store;
+    auto opened = requireValue(projectFileFromJson(doc));
+    REQUIRE_MESSAGE(!opened.branchesDropped,
+                    (opened.branchesDropped ? opened.branchesDropped->toString() : ""));
+    VersionStore& back = opened.store;
     for (const char* branch : {"main", "agent/claude/wobble"}) {
         CAPTURE(branch);
         const auto head = back.head(branch);
@@ -642,10 +606,9 @@ TEST_CASE("modulation: a lost mr counter never reuses an id another branch holds
         std::vector<Id> created;
         edit(t, created);
         auto changes = t.changes();
-        auto s = t.commit();
-        REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
-        REQUIRE(vs.commit(std::move(*s), TxnRecord{"modulation", "test", {}, {}},
-                          std::move(changes), std::move(created)));
+        auto s = requireValue(t.commit());
+        REQUIRE(vs.commit(std::move(s), TxnRecord{"modulation", "test", {}, {}}, std::move(changes),
+                          std::move(created)));
     };
     Id second;
     step([&](EditTxn& t, std::vector<Id>& c) {
@@ -662,12 +625,11 @@ TEST_CASE("modulation: a lost mr counter never reuses an id another branch holds
     auto main = doc;
     main.asObject().erase("branches");
     doc["branches"]["main_hash"] = "sha256:" + sha256Hex(json::writeCanonical(main));
-    auto opened = projectFileFromJson(doc);
-    REQUIRE_MESSAGE(opened, (opened ? "" : opened.error().toString()));
-    REQUIRE_MESSAGE(!opened->branchesDropped,
-                    (opened->branchesDropped ? opened->branchesDropped->toString() : ""));
-    CHECK(opened->store.head("agent/claude/keep")->modulations.contains(second));
-    CHECK(opened->store.head("main")->next[Kind::Modulation] > second.n);
+    auto opened = requireValue(projectFileFromJson(doc));
+    REQUIRE_MESSAGE(!opened.branchesDropped,
+                    (opened.branchesDropped ? opened.branchesDropped->toString() : ""));
+    CHECK(opened.store.head("agent/claude/keep")->modulations.contains(second));
+    CHECK(opened.store.head("main")->next[Kind::Modulation] > second.n);
 }
 
 // --- Take FX targets (ADR-0096 step M5) ------------------------------------
@@ -698,39 +660,35 @@ TEST_CASE("modulation: a take FX is a target; its node is the track that holds t
     Fixture f = fixture();
     EditTxn t(f.s, f.s.version + 1);
     const TakeFx on = addTakeFx(t, f.b);
-    auto s = t.commit();
-    REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
+    auto s = requireValue(t.commit());
     Id id;
-    auto routed = with(*s, route(f.modOut, on.fx, "cutoff", -0.5), &id);
-    REQUIRE_MESSAGE(routed, (routed ? "" : routed.error().toString()));
-    CHECK(modulationTargetNode(*routed, {on.fx, "cutoff"}) == f.b);
-    CHECK(trackOfTakeFx(*routed, on.fx) == f.b);
-    CHECK_FALSE(trackOfChainFx(*routed, on.fx));
-    const auto owner = takeFxOwner(*routed, on.fx);
+    auto routed = requireValue(with(s, route(f.modOut, on.fx, "cutoff", -0.5), &id));
+    CHECK(modulationTargetNode(routed, {on.fx, "cutoff"}) == f.b);
+    CHECK(trackOfTakeFx(routed, on.fx) == f.b);
+    CHECK_FALSE(trackOfChainFx(routed, on.fx));
+    const auto owner = takeFxOwner(routed, on.fx);
     REQUIRE(owner);
     CHECK(owner->take == on.take);
     CHECK(owner->owner == on.item);
     CHECK(owner->track == f.b);
     // The depth is a plug-in's.
-    CHECK(invariantPath(with(*s, route(f.modOut, on.fx, "cutoff", 1.5))) ==
+    CHECK(invariantPath(with(s, route(f.modOut, on.fx, "cutoff", 1.5))) ==
           "/modulations/mr_1/depth");
 
     // It saves and reopens as any route, under the new minor.
-    const std::string bytes = serializeProject(*routed);
+    const std::string bytes = serializeProject(routed);
     CHECK(bytes.find("\"supple.project/2.24\"") != std::string::npos);
-    auto reopened = parseProject(bytes);
-    REQUIRE_MESSAGE(reopened, (reopened ? "" : reopened.error().toString()));
-    REQUIRE(reopened->modulations.find(id));
-    CHECK(*reopened->modulations.find(id) == *routed->modulations.find(id));
-    CHECK(serializeProject(*reopened) == bytes);
+    auto reopened = requireValue(parseProject(bytes));
+    REQUIRE(reopened.modulations.find(id));
+    CHECK(*reopened.modulations.find(id) == *routed.modulations.find(id));
+    CHECK(serializeProject(reopened) == bytes);
 
     // Its FX removed, the route goes with it.
-    EditTxn r(*routed, routed->version + 1);
+    EditTxn r(routed, routed.version + 1);
     r.modify<Take>(on.take, [](Take& tk) { tk.chain.clear(); });
     r.remove<FxInstance>(on.fx);
-    auto removed = r.commit();
-    REQUIRE_MESSAGE(removed, (removed ? "" : removed.error().toString()));
-    CHECK(removed->modulations.empty());
+    auto removed = requireValue(r.commit());
+    CHECK(removed.modulations.empty());
 }
 
 TEST_CASE("modulation: a route into a take FX on a track the rack hears closes a cycle (M5)") {
@@ -746,28 +704,24 @@ TEST_CASE("modulation: a route into a take FX on a track the rack hears closes a
     t.create(send);
     const TakeFx onB = addTakeFx(t, f.b);
     const TakeFx onA = addTakeFx(t, f.a, 8);
-    auto fed = t.commit();
-    REQUIRE_MESSAGE(fed, (fed ? "" : fed.error().toString()));
-    const auto cycle = with(*fed, route(f.modOut, onB.fx, "cutoff", 0.5));
-    REQUIRE_FALSE(cycle);
-    CHECK(cycle.error().code == "modulation.cycle");
-    CHECK(cycle.error().path == "/modulations/mr_1");
+    auto fed = requireValue(t.commit());
+    const auto cycle = requireError(with(fed, route(f.modOut, onB.fx, "cutoff", 0.5)));
+    CHECK(cycle.code == "modulation.cycle");
+    CHECK(cycle.path == "/modulations/mr_1");
     // A take on a track the rack does not hear is no cycle.
-    CHECK(with(*fed, route(f.modOut, onA.fx, "cutoff", 0.5)));
+    CHECK(with(fed, route(f.modOut, onA.fx, "cutoff", 0.5)));
 }
 
 TEST_CASE("modulation: routes into a frozen track's take FX are in its freeze hash (M5)") {
     Fixture f = fixture();
     EditTxn t(f.s, f.s.version + 1);
     const TakeFx on = addTakeFx(t, f.b);
-    auto s = t.commit();
-    REQUIRE(s);
-    const auto hash = freezeDependencyHash(*s, f.b);
+    auto s = requireValue(t.commit());
+    const auto hash = freezeDependencyHash(s, f.b);
     Id id;
-    auto routed = with(*s, route(f.modOut, on.fx, "cutoff", 0.5), &id);
-    REQUIRE(routed);
-    CHECK(freezeDependencyHash(*routed, f.b) != hash);
-    CHECK(freezeDependencyHash(*routed, f.a) == freezeDependencyHash(*s, f.a));
+    auto routed = requireValue(with(s, route(f.modOut, on.fx, "cutoff", 0.5), &id));
+    CHECK(freezeDependencyHash(routed, f.b) != hash);
+    CHECK(freezeDependencyHash(routed, f.a) == freezeDependencyHash(s, f.a));
 }
 
 TEST_CASE("modulation: the routes that close cycles are found in the order given (M5)") {
@@ -797,40 +751,33 @@ TEST_CASE("modulation: sameModulations compares routes one for one (M5)") {
     EditTxn t(f.s, f.s.version + 1);
     const TakeFx left = addTakeFx(t, f.b);
     const TakeFx right = addTakeFx(t, f.b, 4);
-    auto s = t.commit();
-    REQUIRE(s);
-    CHECK(sameModulations(*s, left.fx, right.fx));  // none on either
-    auto one = with(*s, route(f.modOut, left.fx, "cutoff", 0.5));
-    REQUIRE(one);
-    CHECK_FALSE(sameModulations(*one, left.fx, right.fx));
-    auto both = with(*one, route(f.modOut, right.fx, "cutoff", 0.5));
-    REQUIRE(both);
-    CHECK(sameModulations(*both, left.fx, right.fx));
-    auto deeper = with(*one, route(f.modOut, right.fx, "cutoff", 0.25));
-    REQUIRE(deeper);
-    CHECK_FALSE(sameModulations(*deeper, left.fx, right.fx));
-    CHECK(modulationsInto(*both, right.fx).size() == 1);
+    auto s = requireValue(t.commit());
+    CHECK(sameModulations(s, left.fx, right.fx));  // none on either
+    auto one = requireValue(with(s, route(f.modOut, left.fx, "cutoff", 0.5)));
+    CHECK_FALSE(sameModulations(one, left.fx, right.fx));
+    auto both = requireValue(with(one, route(f.modOut, right.fx, "cutoff", 0.5)));
+    CHECK(sameModulations(both, left.fx, right.fx));
+    auto deeper = requireValue(with(one, route(f.modOut, right.fx, "cutoff", 0.25)));
+    CHECK_FALSE(sameModulations(deeper, left.fx, right.fx));
+    CHECK(modulationsInto(both, right.fx).size() == 1);
 }
 
 TEST_CASE("modulation: a bake's stale check covers the routes into the baked take FX (M5, G6)") {
     Fixture f = fixture();
     EditTxn t(f.s, f.s.version + 1);
     const TakeFx on = addTakeFx(t, f.b);
-    auto s = t.commit();
-    REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
+    auto s = requireValue(t.commit());
     const std::vector<Id> items{on.item};
-    const std::string bare = itemEditFingerprint(*s, items);
+    const std::string bare = itemEditFingerprint(s, items);
     Id id;
-    auto routed = with(*s, route(f.modOut, on.fx, "cutoff", -0.5), &id);
-    REQUIRE_MESSAGE(routed, (routed ? "" : routed.error().toString()));
-    const std::string withRoute = itemEditFingerprint(*routed, items);
+    auto routed = requireValue(with(s, route(f.modOut, on.fx, "cutoff", -0.5), &id));
+    const std::string withRoute = itemEditFingerprint(routed, items);
     CHECK(withRoute != bare);  // a route added
     const auto edited = [&](auto&& edit) {
-        EditTxn e(*routed, routed->version + 1);
+        EditTxn e(routed, routed.version + 1);
         e.modify<Modulation>(id, edit);
-        auto r = e.commit();
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return itemEditFingerprint(*r, items);
+        auto r = requireValue(e.commit());
+        return itemEditFingerprint(r, items);
     };
     CHECK(edited([](Modulation& m) { m.depth = 0.25; }) != withRoute);
     CHECK(edited([](Modulation& m) { m.enabled = false; }) != withRoute);
@@ -838,7 +785,6 @@ TEST_CASE("modulation: a bake's stale check covers the routes into the baked tak
     // The lane is the GUI's: not a change to the print.
     CHECK(edited([](Modulation& m) { m.lane = !m.lane; }) == withRoute);
     // A route into the track's own chain is not the bake's.
-    auto elsewhere = with(*s, route(f.modOut, f.fx, "cutoff", 0.5));
-    REQUIRE_MESSAGE(elsewhere, (elsewhere ? "" : elsewhere.error().toString()));
-    CHECK(itemEditFingerprint(*elsewhere, items) == bare);
+    auto elsewhere = requireValue(with(s, route(f.modOut, f.fx, "cutoff", 0.5)));
+    CHECK(itemEditFingerprint(elsewhere, items) == bare);
 }

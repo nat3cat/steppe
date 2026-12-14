@@ -5,6 +5,7 @@
 // resolved object, and song frames converted under a master playrate. Its
 // own ctest entry.
 #include <supple/audio/audio_file.h>
+#include <supple/test/result.h>
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -26,25 +27,23 @@ namespace {
 constexpr std::uint32_t kBlock = 128;
 
 std::vector<float> leftOf(json::Value rendered) {
-    auto audio = audio::readAudio(rendered["path"].asString());
-    REQUIRE_MESSAGE(audio, (audio ? std::string() : audio.error().toString()));
-    return audio->channels[0];
+    auto audio = requireValue(audio::readAudio(rendered["path"].asString()));
+    return audio.channels[0];
 }
 
 // Refused, with a code the command declares (its registry entry's errors,
 // which a client walks to word refusals).
 Error refused(Project& p, const char* command, const json::Value& args) {
-    auto r = p.bus->execute({command, args, kOrigin});
-    REQUIRE_FALSE(r);
+    auto r = requireError(p.bus->execute({command, args, kOrigin}));
     const cmd::CommandInfo* info = p.registry.find(command);
     REQUIRE(info);
-    const std::string code = r.error().code;
+    const std::string code = r.code;
     INFO(command << " answered " << code);
     CHECK(std::any_of(info->errors.begin(), info->errors.end(), [&](const cmd::ErrorSpec& e) {
         return e.code == code ||
                (e.code.ends_with(".*") && code.rfind(e.code.substr(0, e.code.size() - 1), 0) == 0);
     }));
-    return r.error();
+    return r;
 }
 
 // cl_1 on tr_1 from bar 2 for a bar, given outright.
@@ -260,9 +259,8 @@ TEST_CASE("under a master playrate a performance's song frames play where live p
         settings.projectDir = p.app->projectDir();
         settings.launches = std::move(launches);
         settings.launchesInSong = inSong;
-        auto r = renderOffline(s, pool, settings);
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return r->audio.channels[0];
+        auto r = requireValue(renderOffline(s, pool, settings));
+        return r.audio.channels[0];
     };
     std::vector<LaunchLogEntry> song = heard.log;
     song[0].runningFrame = heard.log[0].songFrame;
@@ -308,10 +306,9 @@ TEST_CASE(
                 settings.endSeconds = kWhere + 2.0;
                 settings.blockSize = kBlock;
                 settings.projectDir = p.app->projectDir();
-                auto r = renderOffline(p.app->head(), pool, settings);
-                REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+                auto r = requireValue(renderOffline(p.app->head(), pool, settings));
                 const auto [worst, first] =
-                    compare(heard, live.latency, r->audio.channels[0], 0, 90000);
+                    compare(heard, live.latency, r.audio.channels[0], 0, 90000);
                 INFO("first differing frame " << first);
                 CHECK(worst == 0.0);
             }
@@ -375,9 +372,8 @@ TEST_CASE(
         song[0].runningFrame = heard.log[0].songFrame;
         settings.launches = song;
         settings.launchesInSong = true;
-        auto r = renderOffline(s, pool, settings);
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        const std::vector<float>& fromSong = r->audio.channels[0];
+        auto r = requireValue(renderOffline(s, pool, settings));
+        const std::vector<float>& fromSong = r.audio.channels[0];
         const std::int64_t to = std::min(std::int64_t(fromSong.size()),
                                          std::int64_t(heard.left.size()) - heard.latency - block);
         REQUIRE(to > heard.log[0].runningFrame + 4096);
@@ -621,10 +617,9 @@ TEST_CASE("a return on a latency-delayed track is logged on its timeline (round 
         settings.endSeconds = 5.0;
         settings.projectDir = p.app->projectDir();
         settings.launches = live.log;
-        auto all = renderOffline(s, pool, settings);
-        REQUIRE(all);
+        auto all = requireValue(renderOffline(s, pool, settings));
         const auto [worst, first] =
-            compare(live.left, live.latency, all->audio.channels[0], 0, 4 * 48000);
+            compare(live.left, live.latency, all.audio.channels[0], 0, 4 * 48000);
         INFO("first differing frame " << first << ", return at " << live.log[2].runningFrame);
         CHECK(worst == 0.0);
     }
@@ -980,10 +975,9 @@ std::vector<float> tr1From(Project& p, std::int64_t start, std::size_t frames,
     settings.track = id("tr_1");
     settings.tap = model::Tap::PreFader;
     settings.launches = std::move(log);
-    auto r = renderOffline(p.app->head(), pool, settings);
-    REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-    REQUIRE(r->audio.channels[0].size() >= frames);
-    return r->audio.channels[0];
+    auto r = requireValue(renderOffline(p.app->head(), pool, settings));
+    REQUIRE(r.audio.channels[0].size() >= frames);
+    return r.audio.channels[0];
 }
 LaunchLogEntry tr1Clip(const char* clip, std::int64_t anchor, std::int64_t frame = 0) {
     LaunchLogEntry e;

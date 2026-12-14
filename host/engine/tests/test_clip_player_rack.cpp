@@ -3,6 +3,7 @@
 // A rack's Notes module following its source track's launches (ADR-0097,
 // 2026-11-20), offline and live in both executors. Split from
 // test_clip_player.cpp so each runs as its own ctest entry.
+#include <supple/test/result.h>
 #include "clip_player_support.h"
 
 using namespace supple;
@@ -43,9 +44,8 @@ TEST_CASE(
             // With the device the rack is live and tr_1 is not: in the
             // anticipative engine their launches switch on two executors.
             InstancePool pool = makePool();
-            auto plan = detail::compile(s, pool, 0, 128);
-            REQUIRE_MESSAGE(plan, (plan ? std::string() : plan.error().toString()));
-            for (const detail::Node& n : plan->nodes) {
+            auto plan = requireValue(detail::compile(s, pool, 0, 128));
+            for (const detail::Node& n : plan.nodes) {
                 if (n.rack) CHECK(n.live == device);
                 if (n.id == id("tr_1")) CHECK_FALSE(n.live);
             }
@@ -87,12 +87,11 @@ TEST_CASE(
                         settings.projectDir = p.app->projectDir();
                         settings.launches = live.log;
                         settings.loop = loop;
-                        auto offline = renderOffline(s, pool, settings);
-                        REQUIRE(offline);
+                        auto offline = requireValue(renderOffline(s, pool, settings));
                         // The rack's switches changed the mix: equality says something.
                         CHECK(gates(p, 7.0, live.log) != plain);
                         found = replays.insert(replays.end(),
-                                               {loop, live.log, offline->audio.channels[0]});
+                                               {loop, live.log, offline.audio.channels[0]});
                     }
                     CHECK(maxDiff(live.left, live.latency, std::get<2>(*found), 48000 * 7) == 0.0);
                 }
@@ -169,10 +168,9 @@ TEST_CASE("a launch missed before it is decided lands on neither the track nor i
             settings.projectDir = p.app->projectDir();
             settings.launches = log;
             InstancePool offlinePool = makePool();
-            auto offline = renderOffline(s, offlinePool, settings);
-            REQUIRE(offline);
+            auto offline = requireValue(renderOffline(s, offlinePool, settings));
             CHECK(maxDiff(backend.capture().channels[0], engine.outputLatency(),
-                          offline->audio.channels[0], 48000 * 7) == 0.0);
+                          offline.audio.channels[0], 48000 * 7) == 0.0);
         }
     }
 }

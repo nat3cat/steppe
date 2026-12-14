@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // Shared in-process contracts, extracted unchanged from the Linux host suite.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -26,9 +27,8 @@ const std::filesystem::path kVst3Fixture = FIXTURE_VST3_PATH;
 PluginInfo find(const std::string& id) {
     ScanOptions options;
     options.forceInProcess = true;
-    auto list = scan(std::span<const std::filesystem::path>(&kFixture, 1), options);
-    REQUIRE(list);
-    for (auto& p : *list)
+    auto list = requireValue(scan(std::span<const std::filesystem::path>(&kFixture, 1), options));
+    for (auto& p : list)
         if (p.id == id) return p;
     FAIL("fixture plugin not found: ", id);
     return {};
@@ -62,18 +62,15 @@ double gainClap(double db) {
 }
 
 PluginInfo findVst3(const std::string& name) {
-    auto list = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(list);
-    for (auto& p : *list)
+    auto list = requireValue(scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1)));
+    for (auto& p : list)
         if (p.name == name) return p;
     FAIL("VST3 fixture plugin not found: ", name);
     return {};
 }
 
 std::unique_ptr<Instance> create(const PluginInfo& info) {
-    auto made = Instance::create(info, {});
-    REQUIRE_MESSAGE(made, (made ? "" : made.error().toString()));
-    return std::move(*made);
+    return requireValue(Instance::create(info, {}));
 }
 
 void activateAndStart(Instance& p) {
@@ -130,29 +127,25 @@ TEST_CASE("host Unicode conversion bounds and validates plugin text") {
 }
 
 TEST_CASE("VST3 fixture scans, processes, and restores state") {
-    auto found = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(found);
-    REQUIRE(found->size() == 10);
-    CHECK((*found)[0].format == "vst3");
-    CHECK((*found)[0].id.rfind("vst3:", 0) == 0);
-    CHECK((*found)[0].version == "2.0");
-    auto gain = std::find_if(found->begin(), found->end(),
+    auto found = requireValue(scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1)));
+    REQUIRE(found.size() == 10);
+    CHECK(found[0].format == "vst3");
+    CHECK(found[0].id.rfind("vst3:", 0) == 0);
+    CHECK(found[0].version == "2.0");
+    auto gain = std::find_if(found.begin(), found.end(),
                              [](const PluginInfo& p) { return p.name == "Test VST3 Gain"; });
-    REQUIRE(gain != found->end());
+    REQUIRE(gain != found.end());
     auto made = create(*gain);
     auto& instance = *made;
     REQUIRE(instance.params().size() == 1);
     CHECK((instance.params()[0].flags & CLAP_PARAM_IS_AUTOMATABLE) != 0);
     REQUIRE(instance.setParam(1, 0.25));
     CHECK(*instance.paramValue(1) == doctest::Approx(0.25));
-    auto text = instance.paramText(1, 0.25);
-    REQUIRE(text);
-    auto parsed = instance.paramFromText(1, *text);
-    REQUIRE(parsed);
-    CHECK(*parsed == doctest::Approx(0.25));
-    auto invalid = instance.paramFromText(1, "\xed\xa0\x80");
-    REQUIRE_FALSE(invalid);
-    CHECK(invalid.error().code == "host.param_text");
+    auto text = requireValue(instance.paramText(1, 0.25));
+    auto parsed = requireValue(instance.paramFromText(1, text));
+    CHECK(parsed == doctest::Approx(0.25));
+    auto invalid = requireError(instance.paramFromText(1, "\xed\xa0\x80"));
+    CHECK(invalid.code == "host.param_text");
     auto state = instance.saveState();
     REQUIRE_MESSAGE(state, (state ? "" : state.error().message));
     REQUIRE(instance.setParam(1, 0.75));
@@ -193,9 +186,8 @@ TEST_CASE_FIXTURE(
     events = block();
     REQUIRE(events.size() == 1);
     CHECK(events[0].kind == Kind::GestureBegin);
-    const auto state = instance.saveState();
-    REQUIRE(state);
-    REQUIRE(instance.loadState(*state));  // a barrier before the release
+    const auto state = requireValue(instance.saveState());
+    REQUIRE(instance.loadState(state));  // a barrier before the release
     events = block();
     REQUIRE(events.size() == 1);
     CHECK(events[0].kind == Kind::GestureEnd);
@@ -363,9 +355,8 @@ TEST_CASE_FIXTURE(SteppedEcho,
     REQUIRE(instance.setParam(2, 0.05));  // grab
     REQUIRE(block().size() == 1);
     instance.stopProcessing();
-    const auto state = instance.saveState();
-    REQUIRE(state);
-    REQUIRE(instance.loadState(*state));  // the first request
+    const auto state = requireValue(instance.saveState());
+    REQUIRE(instance.loadState(state));   // the first request
     REQUIRE(instance.setParam(2, 0.05));  // grabs again
     REQUIRE(instance.setParam(2, 0.4));
     instance.deactivate();  // the second
@@ -385,9 +376,8 @@ TEST_CASE_FIXTURE(SteppedEcho, "a barrier's end request ends only the gestures b
     // queued after it, taken in the same block, stays open until its own end.
     REQUIRE(instance.setParam(2, 0.05));  // grab
     REQUIRE(block().size() == 1);
-    const auto state = instance.saveState();
-    REQUIRE(state);
-    REQUIRE(instance.loadState(*state));  // ends it
+    const auto state = requireValue(instance.saveState());
+    REQUIRE(instance.loadState(state));   // ends it
     REQUIRE(instance.setParam(2, 0.05));  // grabs again, in the same block
     auto events = block();
     REQUIRE(events.size() == 2);
@@ -435,9 +425,8 @@ TEST_CASE("a VST3 reset ends the notes the host delivered") {
 }
 
 TEST_CASE("scan finds the fixtures with their capabilities") {
-    auto list = scan(std::span<const std::filesystem::path>(&kFixture, 1));
-    REQUIRE(list);
-    REQUIRE(list->size() == 28);
+    auto list = requireValue(scan(std::span<const std::filesystem::path>(&kFixture, 1)));
+    REQUIRE(list.size() == 28);
     const auto gain = find("com.suppleaudio.test.gain");
     CHECK_FALSE(gain.instrument);
     CHECK(gain.semantic);
@@ -448,9 +437,8 @@ TEST_CASE("scan finds the fixtures with their capabilities") {
     // ADR-0096 step M4: automatable gain, not modulatable, no semantic keys.
     const auto fixed = find("com.suppleaudio.test.fixed-gain");
     CHECK_FALSE(fixed.semantic);
-    auto bad = Instance::create(PluginInfo{.id = "nope", .path = kFixture}, {});
-    REQUIRE_FALSE(bad);
-    CHECK(bad.error().code == "host.create");
+    auto bad = requireError(Instance::create(PluginInfo{.id = "nope", .path = kFixture}, {}));
+    CHECK(bad.code == "host.create");
 }
 
 TEST_CASE("gain: ports, params, sample-accurate automation") {
@@ -491,9 +479,8 @@ TEST_CASE("gain: state round trip across instances") {
     REQUIRE(a);
     REQUIRE(b);
     REQUIRE((*a)->setParam(0, gainClap(-3)));
-    auto state = (*a)->saveState();
-    REQUIRE(state);
-    REQUIRE((*b)->loadState(*state));
+    auto state = requireValue((*a)->saveState());
+    REQUIRE((*b)->loadState(state));
     CHECK(*(*b)->paramValue(0) == doctest::Approx(gainClap(-3)));
     std::vector<std::uint8_t> junk = {1, 2, 3};
     CHECK_FALSE((*b)->loadState(junk).ok());
@@ -509,10 +496,9 @@ TEST_CASE("gain: activation, reset, patches and states move the modulation epoch
     const auto resets = g.resets();
     REQUIRE(g.setPatch(R"({"params": {"gain": -2}})", CLAP_SUPPLE_SET_MERGE));
     CHECK(g.modulationEpoch() == ++epoch);
-    auto state = g.saveState();
-    REQUIRE(state);
+    auto state = requireValue(g.saveState());
     CHECK(g.modulationEpoch() == epoch);  // saving changes nothing
-    REQUIRE(g.loadState(*state));
+    REQUIRE(g.loadState(state));
     CHECK(g.modulationEpoch() == ++epoch);
     REQUIRE(g.activate(48000, 1, 64));
     CHECK(g.modulationEpoch() == ++epoch);
@@ -526,9 +512,8 @@ TEST_CASE("gain: activation, reset, patches and states move the modulation epoch
 TEST_CASE("gain: semantic schema, patches, errors, validate-only") {
     auto inst = create(find("com.suppleaudio.test.gain"));
     auto& g = *inst;
-    auto schema = g.semanticSchema();
-    REQUIRE(schema);
-    CHECK(schema->find("params")->find("gain")->find("unit")->asString() == "dB");
+    auto schema = requireValue(g.semanticSchema());
+    CHECK(schema.find("params")->find("gain")->find("unit")->asString() == "dB");
     CHECK(*g.getPatch(true) ==
           "{\n  \"schema\": \"supple.test-gain-patch/1.0\",\n  \"params\": {}\n}\n");
     REQUIRE(g.setPatch(R"({"params": {"gain": "-4.5 dB"}})", CLAP_SUPPLE_SET_MERGE));
@@ -809,9 +794,8 @@ TEST_CASE("restart activation failures are structured notifications") {
 TEST_CASE("CLAP layouts beyond the supported port and channel limits are refused") {
     for (const auto* id :
          {"com.suppleaudio.test.many-ports", "com.suppleaudio.test.many-channels"}) {
-        auto made = Instance::create(find(id), {});
-        REQUIRE_FALSE(made);
-        CHECK(made.error().code == "host.layout");
+        auto made = requireError(Instance::create(find(id), {}));
+        CHECK(made.code == "host.layout");
     }
 }
 
@@ -855,25 +839,22 @@ TEST_CASE("CLAP process requests and ordered parameter clear notifications are o
 
 TEST_CASE("a VST3 state its controller rejects leaves the plug-in as it was") {
     auto made = create(findVst3("Test VST3 Separate Gain"));
-    auto state = made->saveState();
-    REQUIRE(state);
-    const auto before = made->paramValue(1);
-    REQUIRE(before);
+    auto state = requireValue(made->saveState());
+    const auto before = requireValue(made->paramValue(1));
     // The component's 8-byte value changed to 0.9, then a one-byte
     // controller state the controller refuses (framing stays valid).
     const double changed = 0.9;
-    std::memcpy(state->data() + 16, &changed, 8);
-    state->resize(25);
-    (*state)[12] = 1;
-    (*state)[13] = (*state)[14] = (*state)[15] = 0;
-    (*state)[24] = 0;
-    auto loaded = made->loadState(*state);
+    std::memcpy(state.data() + 16, &changed, 8);
+    state.resize(25);
+    state[12] = 1;
+    state[13] = state[14] = state[15] = 0;
+    state[24] = 0;
+    auto loaded = made->loadState(state);
     REQUIRE_FALSE(loaded);
     CHECK(loaded.error().code == "host.state");
     CHECK_FALSE(loaded.error().hint.empty());
-    const auto after = made->paramValue(1);
-    REQUIRE(after);
-    CHECK(*after == doctest::Approx(*before));
+    const auto after = requireValue(made->paramValue(1));
+    CHECK(after == doctest::Approx(before));
 }
 
 TEST_CASE("CLAP parameter strings stay within their fixed buffers") {
@@ -884,14 +865,12 @@ TEST_CASE("CLAP parameter strings stay within their fixed buffers") {
     REQUIRE(params.size() == 2);
     CHECK(params[0].name == std::string(CLAP_NAME_SIZE, 'N'));
     CHECK(params[0].module == std::string(CLAP_PATH_SIZE, 'M'));
-    const auto text = made->paramText(7, 0);
-    REQUIRE(text);
-    CHECK(*text == std::string(256, 'V'));
+    const auto text = requireValue(made->paramText(7, 0));
+    CHECK(text == std::string(256, 'V'));
 }
 
 TEST_CASE("VST3 parameter and bus strings stay within their fixed buffers") {
-    auto module = platform::openLibrary(FIXTURE_VST3_MODULE);
-    REQUIRE(module);
+    auto module = requireValue(platform::openLibrary(FIXTURE_VST3_MODULE));
     struct ModuleGuard {
         void* module;
         void (*mode)(bool);
@@ -899,8 +878,8 @@ TEST_CASE("VST3 parameter and bus strings stay within their fixed buffers") {
             if (mode) mode(false);
             platform::closeLibrary(module);
         }
-    } guard{*module,
-            reinterpret_cast<void (*)(bool)>(platform::symbol(*module, "fixtureUnterminatedText"))};
+    } guard{module,
+            reinterpret_cast<void (*)(bool)>(platform::symbol(module, "fixtureUnterminatedText"))};
     REQUIRE(guard.mode);
     guard.mode(true);
     auto made = create(findVst3("Test VST3 Multi-Out"));
@@ -910,9 +889,8 @@ TEST_CASE("VST3 parameter and bus strings stay within their fixed buffers") {
     const auto ports = made->auxOutputPorts();
     REQUIRE(ports.size() == 1);
     CHECK(ports[0].name == std::string(127, 'B'));
-    const auto text = made->paramText(1, 0);
-    REQUIRE(text);
-    CHECK(*text == std::string(127, 'V'));
+    const auto text = requireValue(made->paramText(1, 0));
+    CHECK(text == std::string(127, 'V'));
 }
 
 #if !defined(_WIN32)
@@ -984,9 +962,8 @@ TEST_CASE("every call into an in-process plug-in runs inside a scope for its ins
     probe::Observer observer(FIXTURE_CLAP_PATH);
     const auto before = diagctx::table().header.untracked.load();
 
-    auto made = Instance::create(info, {});
-    REQUIRE(made);
-    Instance& instance = **made;
+    auto made = requireValue(Instance::create(info, {}));
+    Instance& instance = *made;
     auto seen = observer.take();
     // init runs inside the instance's Create entry, and loading the library inside that: the
     // library's own scope is the deeper one.
@@ -1018,9 +995,8 @@ TEST_CASE("every call into an in-process plug-in runs inside a scope for its ins
     std::fill(buffer.r.begin(), buffer.r.end(), 1.0f);
     REQUIRE(instance.process(buffer.block(64)));
     instance.reset();
-    auto state = instance.saveState();
-    REQUIRE(state);
-    REQUIRE(instance.loadState(*state));
+    auto state = requireValue(instance.saveState());
+    REQUIRE(instance.loadState(state));
     stopAndDeactivate(instance);
     seen = observer.take();
     struct Expect {
@@ -1047,7 +1023,7 @@ TEST_CASE("every call into an in-process plug-in runs inside a scope for its ins
         CHECK(diagctx::unpackWord(cells->main.load()).kind == Entry::None);
     CHECK(diagctx::unpackWord(diagctx::table().instances[cell].audio.load()).kind == Entry::None);
 
-    made->reset();  // destroy, then the library goes with the last instance
+    made.reset();  // destroy, then the library goes with the last instance
     seen = observer.take();
     CHECK(probe::onlyOpen(seen, "destroy", Entry::Destroy, false));
     CHECK(probe::phase(seen, "destroy")[0].open[0].cell == cell);

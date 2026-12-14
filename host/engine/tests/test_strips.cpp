@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -78,19 +79,16 @@ model::Session monitoredWith(model::Project project, int count = 1, bool buss = 
             tr.record.input = inputId;
         });
     }
-    auto s = t.commit();
-    REQUIRE(s);
-    return *s;
+    return requireValue(t.commit());
 }
 model::Session monitored(bool on, int count = 1, bool buss = false) {
     return monitoredWith(model::Project::withConsole9(on, {.seed = 12345}), count, buss);
 }
 Plan plan(const model::Session& s, InstancePool& pool, std::uint32_t block = 512) {
-    auto p = compile(s, pool, 0, block);
-    REQUIRE(p);
-    REQUIRE(prepare(*p, s));
-    REQUIRE(checkStrips(*p));
-    return std::move(*p);
+    auto p = requireValue(compile(s, pool, 0, block));
+    REQUIRE(prepare(p, s));
+    REQUIRE(checkStrips(p));
+    return p;
 }
 std::vector<float> run(Plan& p, float input, std::uint32_t block, std::uint32_t total = 2048) {
     std::vector<float> source(p.block, input), out;
@@ -243,9 +241,8 @@ TEST_CASE("Console 9: hops are unity; only each strip's own pan law cuts the cen
                 tr.record.armed = true;
                 tr.record.input = inputId;
             });
-            auto s = t.commit();
-            REQUIRE(s);
-            auto p = plan(*s, pool);
+            auto s = requireValue(t.commit());
+            auto p = plan(s, pool);
             const auto out = run(p, .001f, 128);
             const double expected = law == 0 ? 0.0 : 3 * 10 * std::log10(.5);
             CHECK(20 * std::log10(static_cast<double>(out[100]) / .001) ==
@@ -266,9 +263,7 @@ TEST_CASE("pan modes reach the master, follow into sends and move without a comp
     const auto edit = [&](auto change) {
         model::EditTxn t(base, 2);
         t.modify<model::Track>(ch, change);
-        auto s = t.commit();
-        REQUIRE(s);
-        return *s;
+        return requireValue(t.commit());
     };
     // Dual with both inputs centred: the two copies sum, as the 0 dB law says.
     auto [dualLeft, dualRight] = render(edit([](auto& x) {
@@ -298,27 +293,24 @@ TEST_CASE("pan modes reach the master, follow into sends and move without a comp
         send.to.track = bus;
         send.tap = model::Tap::PreFader;
         t.create(send);
-        auto s = t.commit();
-        REQUIRE(s);
-        auto [left, right] = render(*s);
+        auto s = requireValue(t.commit());
+        auto [left, right] = render(s);
         CHECK(left[100] == 0.0f);
         CHECK(right == .5f);
     }
     // Width and dual positions are mix values: the running plan takes them.
     model::EditTxn wide(base, 2);
     wide.modify<model::Track>(ch, [](auto& x) { x.panMode = model::PanMode::Width; });
-    auto narrow = wide.commit();
-    REQUIRE(narrow);
-    auto p = plan(*narrow, pool);
+    auto narrow = requireValue(wide.commit());
+    auto p = plan(narrow, pool);
     run(p, .25f, 128, 256);
-    model::EditTxn move(*narrow, 3);
+    model::EditTxn move(narrow, 3);
     move.modify<model::Track>(ch, [](auto& x) {
         x.width = 0;
         x.pan = -100;
     });
-    auto moved = move.commit();
-    REQUIRE(moved);
-    publishMix(p, *moved, {});
+    auto moved = requireValue(move.commit());
+    publishMix(p, moved, {});
     const auto after = run(p, .25f, 128, 2048);
     CHECK(after.back() == .25f);  // hard left, ramped there
     CHECK(p.nodes[p.mainMaster].post.r[127] == 0.0f);
@@ -335,22 +327,20 @@ TEST_CASE("Console 9: send sharing, tap encoders, control ramps and mode swaps")
     route.from.track = source;
     route.to.track = bus;
     const Id send = t.create(route);
-    auto s = t.commit();
-    REQUIRE(s);
-    auto shared = plan(*s, pool);
+    auto s = requireValue(t.commit());
+    auto shared = plan(s, pool);
     CHECK(std::count_if(shared.edges.begin(), shared.edges.end(),
                         [](const auto& e) { return e.encode; }) == 0);
     const auto direct = run(shared, .25f, 128);
     for (auto tap : {model::Tap::PreFx, model::Tap::PreFader, model::Tap::PostFader}) {
-        model::EditTxn edit(*s, 3);
+        model::EditTxn edit(s, 3);
         edit.modify<model::Route>(send, [&](auto& r) {
             r.tap = tap;
             r.pan = 0;
         });
         envelope(edit, source, "mute", 0, 1);
-        auto session = edit.commit();
-        REQUIRE(session);
-        auto a = plan(*session, pool), b = plan(*session, pool);
+        auto session = requireValue(edit.commit());
+        auto a = plan(session, pool), b = plan(session, pool);
         CHECK(std::count_if(a.edges.begin(), a.edges.end(),
                             [](const auto& e) { return e.encode; }) == 1);
         const auto x = run(a, .25f, 128), y = run(b, .25f, 17);
@@ -368,9 +358,8 @@ TEST_CASE("Console 9: send sharing, tap encoders, control ramps and mode swaps")
     auto project = mode.project();
     project.setConsole9(true);
     mode.setProject(project);
-    auto session = mode.commit();
-    REQUIRE(session);
-    auto old = plan(base, pool), next = plan(*session, pool);
+    auto session = requireValue(mode.commit());
+    auto old = plan(base, pool), next = plan(session, pool);
     run(old, .5f, 128);
     carryMix(old, next, NodeClass::All);
     CHECK(next.nodes[next.mainMaster].decoder.left == 480);
@@ -399,17 +388,15 @@ TEST_CASE("Console 9: envelope activation and reversed mode fades preserve contr
     run(before, .25f, 64, 64);
     model::EditTxn volume(base, 2);
     volume.modify<model::Track>(source(before).id, [](auto& tr) { tr.volumeDb = -12; });
-    const auto changed = volume.commit();
-    REQUIRE(changed);
-    auto ramp = plan(*changed, pool);
+    const auto changed = requireValue(volume.commit());
+    auto ramp = plan(changed, pool);
     carryMix(before, ramp, NodeClass::All);
     run(ramp, .25f, 64, 64);
     CHECK(source(ramp).fader.gain.left > 0);
-    model::EditTxn automation(*changed, 3);
+    model::EditTxn automation(changed, 3);
     envelope(automation, source(ramp).id, "volume", -12, -12);
-    const auto automated = automation.commit();
-    REQUIRE(automated);
-    auto controlled = plan(*automated, pool);
+    const auto automated = requireValue(automation.commit());
+    auto controlled = plan(automated, pool);
     carryMix(ramp, controlled, NodeClass::All);
     const auto samples = run(controlled, .25f, 64, 64);
     CHECK(static_cast<double>(samples[0]) ==
@@ -420,9 +407,8 @@ TEST_CASE("Console 9: envelope activation and reversed mode fades preserve contr
     auto project = mode.project();
     project.setConsole9(true);
     mode.setProject(project);
-    const auto enabled = mode.commit();
-    REQUIRE(enabled);
-    auto off = plan(base, pool), on = plan(*enabled, pool), back = plan(base, pool);
+    const auto enabled = requireValue(mode.commit());
+    auto off = plan(base, pool), on = plan(enabled, pool), back = plan(base, pool);
     run(off, .5f, 64, 64);
     carryMix(off, on, NodeClass::All);
     run(on, .5f, 64, 64);
@@ -454,9 +440,7 @@ model::Session stereoSource(bool console9, const TrackEdit& channel = {},
         if (channel) channel(tr);
     });
     if (master) t.modify<model::Track>(kMaster, [&](auto& tr) { master(tr); });
-    auto s = t.commit();
-    REQUIRE(s);
-    return *s;
+    return requireValue(t.commit());
 }
 // The master's output (left, right) for a constant stereo input.
 std::pair<std::vector<double>, std::vector<double>> runStereo(Plan& p, float l, float r,
@@ -586,17 +570,16 @@ TEST_CASE("engine.strips-fuzz: typed graphs, all taps, keys, PDC and determinist
         route.to.fx = key;
         route.tap = static_cast<model::Tap>(iteration % 3);
         t.create(route);
-        auto session = t.commit();
-        REQUIRE(session);
+        auto session = requireValue(t.commit());
         auto pool = fixturePool();
-        auto p = plan(*session, pool);
+        auto p = plan(session, pool);
         // The fixture's delay line is active only between start/stopProcessing.
         for (auto* instance : p.instances) REQUIRE(instance->startProcessing());
         const auto a = run(p, .01f, 128);
         for (float v : a) REQUIRE(std::isfinite(v));
         for (auto* instance : p.instances) instance->stopProcessing();
         auto pool2 = fixturePool();
-        auto q = plan(*session, pool2);
+        auto q = plan(session, pool2);
         for (auto* instance : q.instances) REQUIRE(instance->startProcessing());
         CHECK(run(q, .01f, 31) == a);
         for (auto* instance : q.instances) instance->stopProcessing();
@@ -653,24 +636,23 @@ TEST_CASE("pan controls: sample accurate matrices, following sends and write hol
                 env.points = {{0, param == "pan_boost" ? 0. : -100.},
                               {.01, param == "pan_boost" ? 1. : 100.}};
                 edit.create(env);
-                auto session = edit.commit();
-                REQUIRE(session);
+                auto session = requireValue(edit.commit());
                 auto pool = path == 4 ? fixturePool() : emptyPool();
-                auto p = plan(*session, pool, 127);
+                auto p = plan(session, pool, 127);
                 for (auto* instance : p.instances) REQUIRE(instance->startProcessing());
                 const std::vector<model::EnvTarget> holds{{target, param}};
-                if (held) publishMix(p, *session, holds);
+                if (held) publishMix(p, session, holds);
                 std::vector<float> left(127, .125f), right(127, -.0625f);
                 const float* inputs[] = {left.data(), right.data()};
                 p.deviceIn = inputs;
                 p.deviceInChannels = 2;
-                const auto* tr = session->tracks.find(target);
+                const auto* tr = session.tracks.find(target);
                 for (std::int64_t pos = 0; pos < 1016; pos += 127) {
                     REQUIRE(processBlock(p, pos, 127));
                     for (int i = 0; i < 127; ++i) {
                         PanSettings setting{mode,         0,
                                             tr->width,    tr->panLeft,
-                                            tr->panRight, model::panLawOf(*session->project, *tr)};
+                                            tr->panRight, model::panLawOf(*session.project, *tr)};
                         if (!held) {
                             const double progress = std::min(double(pos + i) / 480., 1.);
                             const double v =
@@ -793,9 +775,8 @@ TEST_CASE("console summing: sends encode with console_encode, decoded by the bus
             route.volumeDb = -6;  // its own encoder (a 0 dB post-fader send shares the strip's)
             route.pan = 0;
             t.create(route);
-            auto s = t.commit();
-            REQUIRE(s);
-            auto p = plan(*s, pool);
+            auto s = requireValue(t.commit());
+            auto p = plan(s, pool);
             run(p, .5f, 128, 256);
             // The buss's output: its decode of the send, then its own encode.
             const Node& b = p.nodes[nodeOf(p, bus)];

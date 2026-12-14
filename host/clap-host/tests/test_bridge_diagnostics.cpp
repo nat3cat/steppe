@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
 #include <supple/host/clap_host.h>
+#include <supple/test/result.h>
 #if !defined(_WIN32)
 #include <signal.h>
 #endif
@@ -126,24 +127,23 @@ TEST_CASE("how a bridge ended is told from the host's own kill and from the stat
 TEST_CASE("a bridge the host kills is announced as the host's end, once, when it is reaped") {
     setBridgeExecutable(BRIDGE_PATH);
     Sink sink;
-    auto process = createBridgeProcess();
-    REQUIRE(process);
-    const auto ordinal = (*process)->ordinal();
+    auto process = requireValue(createBridgeProcess());
+    const auto ordinal = process->ordinal();
     REQUIRE(ordinal >= 1);
     auto bridges = Sink::of(diagctx::EventKind::Bridge);
     REQUIRE(bridges.size() == 1);  // the start
     CHECK(bridges[0].bridge == ordinal);
     CHECK(bridges[0].how == diagctx::BridgeHow::None);
-    (*process)->killBridge();
-    awaitEnded(**process);
+    process->killBridge();
+    awaitEnded(*process);
     CHECK(Sink::of(diagctx::EventKind::Bridge).size() == 1);  // nothing announced from a kill
-    (*process)->reap();
-    (*process)->reap();  // reaped once
+    process->reap();
+    process->reap();  // reaped once
     bridges = Sink::of(diagctx::EventKind::Bridge);
     REQUIRE(bridges.size() == 2);
     CHECK(bridges[1].bridge == ordinal);
     CHECK(bridges[1].how == diagctx::BridgeHow::Host);
-    process->reset();  // the destructor does not say it again
+    process.reset();  // the destructor does not say it again
     CHECK(Sink::of(diagctx::EventKind::Bridge).size() == 2);
 }
 
@@ -152,9 +152,8 @@ PluginInfo fixture(std::string_view id) {
     ScanOptions options;
     options.forceInProcess = true;
     const std::filesystem::path module = FIXTURE_CLAP_PATH;
-    auto list = scan(std::span(&module, 1), options);
-    REQUIRE_MESSAGE(list, (list ? "" : list.error().toString()));
-    for (const auto& info : *list)
+    auto list = requireValue(scan(std::span(&module, 1), options));
+    for (const auto& info : list)
         if (info.id == id) return info;
     FAIL("fixture plug-in not found");
     return {};
@@ -169,17 +168,14 @@ PluginInfo fixture(std::string_view id) {
 TEST_CASE("a bridged instance announces where it is in its bridge, an in-process one does not") {
     setBridgeExecutable(BRIDGE_PATH);
     Sink sink;
-    auto process = createBridgeProcess();
-    REQUIRE(process);
+    auto process = requireValue(createBridgeProcess());
     const auto info = fixture("com.suppleaudio.test.edge");
-    auto first = Instance::create(info, {}, true, *process);
-    REQUIRE(first);
-    auto second = Instance::create(info, {}, true, *process);  // the same bridge
+    auto first = requireValue(Instance::create(info, {}, true, process));
+    auto second = Instance::create(info, {}, true, process);  // the same bridge
     REQUIRE(second);
     auto third = Instance::create(info, {}, true);  // a bridge of its own
     REQUIRE(third);
-    auto local = Instance::create(info, {}, false);
-    REQUIRE(local);
+    auto local = requireValue(Instance::create(info, {}, false));
     const auto adds = Sink::of(diagctx::EventKind::Add);
     const auto children = Sink::of(diagctx::EventKind::Child);
     REQUIRE(children.size() == 3);  // not for the in-process instance
@@ -198,10 +194,10 @@ TEST_CASE("a bridged instance announces where it is in its bridge, an in-process
     // Two instances of one bridge are two cells of its table.
     CHECK(children[0].childCell != children[1].childCell);
     CHECK(children[0].cell != children[1].cell);
-    local->reset();
+    local.reset();
     third->reset();
     second->reset();
-    first->reset();
+    first.reset();
 }
 
 // A death the host caused, or an orderly end, is never reported, so it names no report; and
@@ -211,17 +207,15 @@ TEST_CASE("only a death that may be reported names a report") {
     const auto info = fixture("com.suppleaudio.test.edge");
     {
         Sink sink;
-        auto process = createBridgeProcess();
-        REQUIRE(process);
-        const auto ordinal = (*process)->ordinal();
-        auto instance = Instance::create(info, {}, true, *process);
-        REQUIRE(instance);
-        (*process)->killBridge();  // the host's own kill
-        awaitEnded(**process);
-        (*process)->reap();
+        auto process = requireValue(createBridgeProcess());
+        const auto ordinal = process->ordinal();
+        auto instance = requireValue(Instance::create(info, {}, true, process));
+        process->killBridge();  // the host's own kill
+        awaitEnded(*process);
+        process->reap();
         CHECK(Sink::incidentOf(ordinal).empty());
-        CHECK((*instance)->bridgeIncident().empty());
-        instance->reset();
+        CHECK(instance->bridgeIncident().empty());
+        instance.reset();
     }
     // No sink: nothing writes reports, so the end carries nothing, even for a signal.
     auto process = createBridgeProcess();
@@ -252,12 +246,11 @@ static diagctx::Event endBridgeWith(double mode) {
     } grace;
     setBridgeExecutable(BRIDGE_PATH);
     Sink sink;
-    auto process = createBridgeProcess();
-    REQUIRE(process);
-    const auto ordinal = (*process)->ordinal();
-    auto made = Instance::create(fixture("com.suppleaudio.test.crash"), {}, true, *process);
-    REQUIRE(made);
-    Instance& instance = **made;
+    auto process = requireValue(createBridgeProcess());
+    const auto ordinal = process->ordinal();
+    auto made =
+        requireValue(Instance::create(fixture("com.suppleaudio.test.crash"), {}, true, process));
+    Instance& instance = *made;
     REQUIRE(instance.activate(48000.0, 1, 64));
     REQUIRE(instance.startProcessing());
     REQUIRE(instance.setParam(1, mode));
@@ -270,10 +263,10 @@ static diagctx::Event endBridgeWith(double mode) {
     block.inputChannels = block.outputChannels = 1;
     block.frames = 64;
     (void)instance.process(block);
-    awaitEnded(**process,
+    awaitEnded(*process,
                "the bridge did not end by itself in a minute: a hang, for example abort()'s "
                "dialog on Windows, which the host would have killed and read as its own");
-    (*process)->reap();
+    process->reap();
     diagctx::Event end;
     for (const auto& event : Sink::of(diagctx::EventKind::Bridge))
         if (event.bridge == ordinal && event.how != diagctx::BridgeHow::None) end = event;
@@ -286,7 +279,7 @@ static diagctx::Event endBridgeWith(double mode) {
         end.how == diagctx::BridgeHow::Signal || end.how == diagctx::BridgeHow::Exception;
     CHECK(Sink::incidentOf(ordinal).size() == (reported ? 32u : 0u));
     CHECK(instance.bridgeIncident() == Sink::incidentOf(ordinal));
-    made->reset();
+    made.reset();
     return end;
 }
 
@@ -382,13 +375,12 @@ TEST_CASE("a bridge that faults as the host lets go is its own end, not the host
     // would answer late and the call would fail.
     const LongDeadline deadline;
     Sink sink;
-    auto process = createBridgeProcess();
-    REQUIRE(process);
-    const auto ordinal = (*process)->ordinal();
+    auto process = requireValue(createBridgeProcess());
+    const auto ordinal = process->ordinal();
     {
-        auto made = Instance::create(fixture("com.suppleaudio.test.crash"), {}, true, *process);
-        REQUIRE(made);
-        Instance& instance = **made;
+        auto made = requireValue(
+            Instance::create(fixture("com.suppleaudio.test.crash"), {}, true, process));
+        Instance& instance = *made;
         REQUIRE(instance.activate(48000.0, 1, 64));
         REQUIRE(instance.startProcessing());
         REQUIRE(instance.setParam(1, 5.0));  // faults at its destruction, processes until then
@@ -401,10 +393,10 @@ TEST_CASE("a bridge that faults as the host lets go is its own end, not the host
         block.inputChannels = block.outputChannels = 1;
         block.frames = 64;
         REQUIRE(instance.process(block));
-        REQUIRE((*process)->alive());
-        (*process)->fail(0);  // no more requests: Destroy is not sent
+        REQUIRE(process->alive());
+        process->fail(0);  // no more requests: Destroy is not sent
     }
-    process->reset();  // the host lets go; the bridge destroys the instance it still holds
+    process.reset();  // the host lets go; the bridge destroys the instance it still holds
     diagctx::Event end;
     for (const auto& event : Sink::of(diagctx::EventKind::Bridge))
         if (event.bridge == ordinal && event.how != diagctx::BridgeHow::None) end = event;
@@ -431,11 +423,10 @@ TEST_CASE("a bridge still there after the wait is ended by the host, and its sta
         ~Restore() { setBridgeExitWaitForTests(-1); }
     } restore;
     Sink sink;
-    auto process = createBridgeProcess();
-    REQUIRE(process);
-    const auto ordinal = (*process)->ordinal();
-    REQUIRE(::kill((*process)->pid(), SIGSTOP) == 0);  // alive, and cannot end by itself
-    process->reset();
+    auto process = requireValue(createBridgeProcess());
+    const auto ordinal = process->ordinal();
+    REQUIRE(::kill(process->pid(), SIGSTOP) == 0);  // alive, and cannot end by itself
+    process.reset();
     diagctx::Event end;
     for (const auto& event : Sink::of(diagctx::EventKind::Bridge))
         if (event.bridge == ordinal && event.how != diagctx::BridgeHow::None) end = event;
@@ -454,13 +445,12 @@ TEST_CASE("a bridge killed by the host while it died of its own fault is still i
     setBridgeExecutable(BRIDGE_PATH);
     const LongDeadline deadline;  // process() is answered however late a loaded machine is
     Sink sink;
-    auto process = createBridgeProcess();
-    REQUIRE(process);
-    const auto ordinal = (*process)->ordinal();
+    auto process = requireValue(createBridgeProcess());
+    const auto ordinal = process->ordinal();
     {
-        auto made = Instance::create(fixture("com.suppleaudio.test.crash"), {}, true, *process);
-        REQUIRE(made);
-        Instance& instance = **made;
+        auto made = requireValue(
+            Instance::create(fixture("com.suppleaudio.test.crash"), {}, true, process));
+        Instance& instance = *made;
         REQUIRE(instance.activate(48000.0, 1, 64));
         REQUIRE(instance.startProcessing());
         REQUIRE(instance.setParam(1, 5.0));  // faults at its destruction, processes until then
@@ -480,14 +470,14 @@ TEST_CASE("a bridge killed by the host while it died of its own fault is still i
         setBridgeLivenessForTests(2);
         // A plain look at the process (what the command channel's waits do on every timeout)
         // takes no answer, however often it is made.
-        for (int i = 0; i < 3; ++i) CHECK(!bridgeProcessFailed(*process));
+        for (int i = 0; i < 3; ++i) CHECK(!bridgeProcessFailed(process));
         CHECK(bridgeLivenessLeftForTests() == 2);
-        made->reset();  // sends Destroy; the bridge faults inside it
+        made.reset();  // sends Destroy; the bridge faults inside it
     }
     // The failed request asked whether the bridge was alive (and the host killed it, the branch
     // under test); the first answer is used. The host letting go takes the second.
     CHECK(bridgeLivenessLeftForTests() == 1);
-    process->reset();
+    process.reset();
     CHECK(bridgeLivenessLeftForTests() == 0);
     setBridgeLivenessForTests(0);
     diagctx::Event end;
@@ -510,15 +500,12 @@ TEST_CASE("a bridge killed by the host while it died of its own fault is still i
 TEST_CASE("a bridge that dies of a signal is announced as that signal, with its instances") {
     setBridgeExecutable(BRIDGE_PATH);
     Sink sink;
-    auto process = createBridgeProcess();
-    REQUIRE(process);
-    const auto ordinal = (*process)->ordinal();
+    auto process = requireValue(createBridgeProcess());
+    const auto ordinal = process->ordinal();
     const auto info = fixture("com.suppleaudio.test.edge");
     // One instance made in a bridge the caller made, one that made its own: each says where it is.
-    auto first = Instance::create(info, {}, true, *process);
-    REQUIRE(first);
-    auto second = Instance::create(info, {}, true);
-    REQUIRE(second);
+    auto first = requireValue(Instance::create(info, {}, true, process));
+    auto second = requireValue(Instance::create(info, {}, true));
     std::vector<diagctx::Event> adds;
     for (const auto& event : Sink::of(diagctx::EventKind::Add))
         if (event.mode == diagctx::InstanceMode::Bridged) adds.push_back(event);
@@ -528,9 +515,9 @@ TEST_CASE("a bridge that dies of a signal is announced as that signal, with its 
     CHECK(adds[1].bridge != ordinal);
     CHECK(adds[0].state == diagctx::InstanceState::Loading);  // before the plug-in's code ran
     // Not the host's kill: the operating system's.
-    REQUIRE(::kill((*process)->pid(), SIGKILL) == 0);
-    awaitEnded(**process);
-    (*process)->reap();
+    REQUIRE(::kill(process->pid(), SIGKILL) == 0);
+    awaitEnded(*process);
+    process->reap();
     const auto bridges = Sink::of(diagctx::EventKind::Bridge);
     diagctx::Event end;
     for (const auto& event : bridges)
@@ -540,10 +527,10 @@ TEST_CASE("a bridge that dies of a signal is announced as that signal, with its 
     // The end names the report it may cause, and the instance says it (topic 6a, round 6a S1).
     const auto incident = Sink::incidentOf(ordinal);
     CHECK(incident.size() == 32);
-    CHECK((*first)->bridgeIncident() == incident);
-    CHECK((*second)->bridgeIncident().empty());  // another bridge, still running
-    first->reset();
-    second->reset();
+    CHECK(first->bridgeIncident() == incident);
+    CHECK(second->bridgeIncident().empty());  // another bridge, still running
+    first.reset();
+    second.reset();
 }
 
 // The engine does not pull a failed bridge (it has a wake instead), so nothing else would observe
@@ -551,38 +538,36 @@ TEST_CASE("a bridge that dies of a signal is announced as that signal, with its 
 TEST_CASE("asking a failed instance for its incident observes the bridge's end") {
     setBridgeExecutable(BRIDGE_PATH);
     Sink sink;
-    auto process = createBridgeProcess();
-    REQUIRE(process);
-    const auto ordinal = (*process)->ordinal();
-    auto instance = Instance::create(fixture("com.suppleaudio.test.edge"), {}, true, *process);
-    REQUIRE(instance);
-    REQUIRE(::kill((*process)->pid(), SIGKILL) == 0);
+    auto process = requireValue(createBridgeProcess());
+    const auto ordinal = process->ordinal();
+    auto instance =
+        requireValue(Instance::create(fixture("com.suppleaudio.test.edge"), {}, true, process));
+    REQUIRE(::kill(process->pid(), SIGKILL) == 0);
     // The parent's watcher fails the bridge as it dies; nobody calls reap().
     const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-    while (!(*instance)->failed() && std::chrono::steady_clock::now() < limit)
+    while (!instance->failed() && std::chrono::steady_clock::now() < limit)
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    REQUIRE((*instance)->failed());
+    REQUIRE(instance->failed());
     // A bridge that is only dying (its core still being written) has not ended yet: ask until it
     // has.
     std::string incident;
     while (incident.empty() && std::chrono::steady_clock::now() < limit) {
-        incident = (*instance)->bridgeIncident();
+        incident = instance->bridgeIncident();
         if (incident.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     CHECK(incident.size() == 32);
     CHECK(incident == Sink::incidentOf(ordinal));
-    instance->reset();
+    instance.reset();
 }
 
 TEST_CASE("a bridge that died and was never reaped is still told when it is destroyed") {
     setBridgeExecutable(BRIDGE_PATH);
     Sink sink;
-    auto process = createBridgeProcess();
-    REQUIRE(process);
-    const auto ordinal = (*process)->ordinal();
-    REQUIRE(::kill((*process)->pid(), SIGKILL) == 0);
-    awaitEnded(**process);
-    process->reset();
+    auto process = requireValue(createBridgeProcess());
+    const auto ordinal = process->ordinal();
+    REQUIRE(::kill(process->pid(), SIGKILL) == 0);
+    awaitEnded(*process);
+    process.reset();
     const auto bridges = Sink::of(diagctx::EventKind::Bridge);
     REQUIRE(bridges.size() == 2);
     CHECK(bridges[1].bridge == ordinal);
@@ -594,10 +579,9 @@ TEST_CASE("a bridge that died and was never reaped is still told when it is dest
 TEST_CASE("a bridge that is shut down in order is the host's end, not a crash") {
     setBridgeExecutable(BRIDGE_PATH);
     Sink sink;
-    auto process = createBridgeProcess();
-    REQUIRE(process);
-    const auto ordinal = (*process)->ordinal();
-    process->reset();  // the host lets go of a bridge that is still running
+    auto process = requireValue(createBridgeProcess());
+    const auto ordinal = process->ordinal();
+    process.reset();  // the host lets go of a bridge that is still running
     const auto bridges = Sink::of(diagctx::EventKind::Bridge);
     REQUIRE(bridges.size() == 2);
     CHECK(bridges[1].bridge == ordinal);

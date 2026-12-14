@@ -7,6 +7,7 @@
 // (prelaunch, prewarm) before its switch, then sound as the in-callback
 // executor does when nothing was applied, and the log lists only what was
 // heard (the frames handed to the device callback).
+#include <supple/test/result.h>
 #include "launch_unheard_support.h"
 
 using namespace supple;
@@ -879,9 +880,9 @@ TEST_CASE(
                 if (service == Before) e.engine.service();
                 REQUIRE(e.engine.captureLaunches(true));
                 const auto r = request("tr_1", "cl_1");
-                const auto placed = e.engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar);
-                REQUIRE(placed);
-                CHECK(placed->anchorSample == 0);
+                const auto placed =
+                    requireValue(e.engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar));
+                CHECK(placed.anchorSample == 0);
                 if (service == Between) e.engine.service();
                 e.engine.play();
                 e.run(e.done + 4);
@@ -910,7 +911,7 @@ TEST_CASE(
                 for (const LaunchLogEntry& le : log)
                     if (le.clip == id("cl_1")) {
                         ++cl1;
-                        CHECK(le.runningFrame == placed->stream);
+                        CHECK(le.runningFrame == placed.stream);
                         CHECK(le.anchorSample == 0);
                     }
                 CHECK(cl1 == 1);
@@ -1174,7 +1175,7 @@ TEST_CASE(
             e.run(e.done + 1);
             placed = e.engine.launch(std::span(&r, 1), q);
         }
-        REQUIRE_MESSAGE(placed, (placed ? std::string() : placed.error().toString()));
+        REQUIRE(placed);
         CHECK(EngineTestAccess::leavePending(e.engine));
         e.run(e.done + 200);
         EngineTestAccess::rendererLeaveLate(e.engine, false);
@@ -1228,7 +1229,7 @@ TEST_CASE(
             e.run(e.done + 1);
             placed = e.engine.launch(std::span(&r, 1), model::LaunchQuantize::None);
         }
-        REQUIRE_MESSAGE(placed, (placed ? std::string() : placed.error().toString()));
+        REQUIRE(placed);
         CHECK(placed->anchorSample >= kTo);
         CHECK(placed->anchorSample < kTo + 48000);
         e.run(e.done + 400);
@@ -1294,12 +1295,12 @@ TEST_CASE(
                 const std::uint64_t before = EngineTestAccess::epoch(e.engine);
                 const Engine::LaunchRequest r1 = request("tr_1", "cl_1");
                 e.settle();
-                const auto first = e.engine.launch(std::span(&r1, 1), model::LaunchQuantize::None);
-                REQUIRE(first);
+                const auto first =
+                    requireValue(e.engine.launch(std::span(&r1, 1), model::LaunchQuantize::None));
                 if (cycles)
                     e.run(e.done + cycles);
                 else
-                    e.runPast(first->stream);
+                    e.runPast(first.stream);
                 e.engine.seek(2.5);
                 e.run(e.done + 2);
                 std::vector<Engine::LaunchRequest> newest{request("tr_1", "cl_2")};
@@ -1489,8 +1490,8 @@ TEST_CASE(
     const std::int64_t to = 37500 + 375 * 7;  // off the bar
     e.engine.seek(double(to) / 48000);
     const Engine::LaunchRequest r = request("tr_1", "cl_1");
-    const auto placed = e.engine.launch(std::span(&r, 1), model::LaunchQuantize::None);
-    REQUIRE(placed);
+    const auto placed =
+        requireValue(e.engine.launch(std::span(&r, 1), model::LaunchQuantize::None));
     e.engine.play();
     // Held for the launch (awaitRendered says so), then released, and held
     // again: no cycle has run since the pause.
@@ -1515,9 +1516,9 @@ TEST_CASE(
     e.engine.service();
     int entries = 0;
     for (const LaunchLogEntry& le : e.engine.launchLog())
-        if (le.epoch == placed->epoch && le.clip == r.clip) {
+        if (le.epoch == placed.epoch && le.clip == r.clip) {
             ++entries;
-            CHECK(le.runningFrame == placed->stream);
+            CHECK(le.runningFrame == placed.stream);
             CHECK(le.anchorSample == to);
         }
     CHECK(entries == 1);

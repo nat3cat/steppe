@@ -74,12 +74,12 @@ struct Project {
 
     json::Value run(std::string name, std::string_view args) {
         auto result = bus->execute({std::move(name), j(args), kOrigin});
-        REQUIRE_MESSAGE(result, (result ? std::string() : result.error().toString()));
+        REQUIRE(result);
         return *result;
     }
     json::Value runArgs(std::string name, const json::Value& args) {
         auto result = bus->execute({std::move(name), args, kOrigin});
-        REQUIRE_MESSAGE(result, (result ? std::string() : result.error().toString()));
+        REQUIRE(result);
         return *result;
     }
     // A mono file whose frame k holds (k + 1) / 2^20: each frame says where
@@ -105,7 +105,7 @@ struct Project {
         settings.tap = model::Tap::PreFader;
         settings.launches = std::move(log);
         auto r = renderOffline(app->head(), pool, settings);
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+        REQUIRE(r);
         return r->audio.channels[0];
     }
 };
@@ -231,7 +231,7 @@ inline Live playLive(const model::Session& s, const fs::path& dir, const EngineO
         }
         if (step.requests.empty()) continue;  // a service alone, as the app's tick
         auto placed = engine.launch(step.requests, step.quantize);
-        REQUIRE_MESSAGE(placed, (placed ? std::string() : placed.error().toString()));
+        REQUIRE(placed);
         report += "\n  step at frame " + std::to_string(step.cycle * block) + ": placed epoch " +
                   std::to_string(placed->epoch) + ", stream " + std::to_string(placed->stream) +
                   ", anchor sample " + std::to_string(placed->anchorSample) + ", anchor beat " +
@@ -352,7 +352,7 @@ inline std::vector<float> gates(Project& p, double seconds, std::vector<LaunchLo
     settings.tap = model::Tap::PreFader;
     settings.launches = std::move(log);
     auto r = renderOffline(p.app->head(), pool, settings);
-    REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+    REQUIRE(r);
     return r->audio.channels[0];
 }
 
@@ -408,7 +408,7 @@ inline void liveIsReplay(const model::Session& s, const fs::path& dir, const Liv
     const auto render = [&](const std::vector<LaunchLogEntry>& log) {
         settings.launches = log;
         auto offline = renderOffline(s, pool, settings);
-        REQUIRE_MESSAGE(offline, (offline ? std::string() : offline.error().toString()));
+        REQUIRE(offline);
         REQUIRE(offline->audio.channels[0].size() >= frames);
         return offline->audio.channels[0];
     };
@@ -505,7 +505,7 @@ inline std::vector<float> arrangement(Project& p, double seconds, std::uint32_t 
     settings.blockSize = block;
     settings.projectDir = p.app->projectDir();
     auto r = renderOffline(p.app->head(), pool, settings);
-    REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+    REQUIRE(r);
     return r->audio.channels[0];
 }
 
@@ -519,7 +519,7 @@ inline std::vector<float> replay(Project& p, double seconds, std::vector<LaunchL
     settings.projectDir = p.app->projectDir();
     settings.launches = std::move(log);
     auto r = renderOffline(p.app->head(), pool, settings);
-    REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+    REQUIRE(r);
     return r->audio.channels[0];
 }
 

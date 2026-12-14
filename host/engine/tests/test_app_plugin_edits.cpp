@@ -5,6 +5,7 @@
 // or dropped by a plan swap, each recorded once. Its own entry so test_app
 // fits a native CI runner (round 227); the shared helpers are app_test_support.h.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "../../../tests/file_platform.h"
 #if !defined(_WIN32)
 #include <poll.h>
@@ -79,9 +80,7 @@ struct Vst3App {
     EngineRegistry registry;
     std::unique_ptr<cmd::Dispatcher> bus;
     json::Value run(const char* command, Args args = "{}") {
-        auto result = bus->execute({command, std::move(args.value), kTest});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        return requireValue(bus->execute({command, std::move(args.value), kTest}));
     }
 };
 
@@ -134,9 +133,7 @@ struct EchoRig {
     model::Id fx{model::Kind::Fx, 1}, env;
     std::string modulation;
     json::Value call(const char* command, const json::Value& args) {
-        auto result = bus->execute({command, args, kTest});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        return requireValue(bus->execute({command, args, kTest}));
     }
     // clap: the edge fixture in `echoMode` (36 echoes at once, 37 a block
     // late), its `params` each on an envelope modulated by one LFO; else the
@@ -160,14 +157,13 @@ struct EchoRig {
             // state, where only 7 exists).
             if (params.size() > 1) {
                 const model::Envelope seven = *app->head().envelopes.begin()->value;
-                auto more = app->beginTransaction(kTest, "More envelopes");
-                REQUIRE(more);
+                auto more = requireValue(app->beginTransaction(kTest, "More envelopes"));
                 for (std::size_t k = 1; k < params.size(); ++k) {
                     model::Envelope copy = seven;
                     copy.target.param = params[k];
                     app->txn().create(copy);
                 }
-                REQUIRE(app->commitTransaction(*more));
+                REQUIRE(app->commitTransaction(more));
             }
             // The LFO (built on the pan: the commands read the fixture in its
             // default state, where 7 is read-only), and a route from it into 7.
@@ -175,8 +171,7 @@ struct EchoRig {
                 call("modulate", j(R"({"target":{"track":"tr_1","param":"pan"},"source":"lfo"})"));
             const model::Modulation& pan = *app->head().modulations.find(
                 *model::Id::parse(made2.find("modulation")->asString()));
-            auto routing = app->beginTransaction(kTest, "Route into the envelope");
-            REQUIRE(routing);
+            auto routing = requireValue(app->beginTransaction(kTest, "Route into the envelope"));
             for (const char* param : params) {
                 model::Modulation into;
                 into.source = pan.source;
@@ -185,7 +180,7 @@ struct EchoRig {
                 const auto id = app->txn().create(into).str();
                 if (modulation.empty()) modulation = id;
             }
-            REQUIRE(app->commitTransaction(*routing));
+            REQUIRE(app->commitTransaction(routing));
             json::Value fast = json::Value::object();
             fast["module"] = made2.find("module")->asString();
             fast["params"] = j(R"({"rate": 5})");

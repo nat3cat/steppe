@@ -4,6 +4,7 @@
 #include <supple/base/files.h>
 #include <supple/diagnostics/reports.h>
 #include <supple/engine/app.h>
+#include <supple/test/result.h>
 #include <filesystem>
 
 #include "../../../tests/file_platform.h"
@@ -42,10 +43,9 @@ struct Fixture {
 TEST_CASE("crash commands read the app's own diagnostics folder, never the user's by default") {
     Fixture f;
     CHECK(f.app->diagnosticsDir() == f.root.path / "diagnostics");
-    auto list = f.call("crash.list", "{}");
-    REQUIRE(list);
-    CHECK((*list)["reports_total"].asInt() == 0);
-    CHECK((*list)["live_runs"].asInt() == 0);
+    auto list = requireValue(f.call("crash.list", "{}"));
+    CHECK(list["reports_total"].asInt() == 0);
+    CHECK(list["live_runs"].asInt() == 0);
 }
 TEST_CASE("an agent lists, reads, acknowledges and deletes crash reports") {
     Fixture f;
@@ -63,15 +63,13 @@ TEST_CASE("an agent lists, reads, acknowledges and deletes crash reports") {
     CHECK((*first.find("plugin")).isNull());
     CHECK((*first.find("written_ms")).asInt() > 1'700'000'000'000LL);
     // limit caps the list, the total still counts them all.
-    auto capped = f.call("crash.list", R"({"limit":1})");
-    REQUIRE(capped);
-    CHECK((*capped)["reports"].size() == 1);
-    CHECK((*capped)["reports_total"].asInt() == 2);
+    auto capped = requireValue(f.call("crash.list", R"({"limit":1})"));
+    CHECK(capped["reports"].size() == 1);
+    CHECK(capped["reports_total"].asInt() == 2);
     // One report in full.
-    auto read = f.call("crash.read", std::string(R"({"incident":")") + kOne + "\"}");
-    REQUIRE(read);
-    CHECK((*read)["report"]["schema"].asString() == "supple.crash-report/1.0");
-    CHECK((*read)["report"]["incident"].asString() == kOne);
+    auto read = requireValue(f.call("crash.read", std::string(R"({"incident":")") + kOne + "\"}"));
+    CHECK(read["report"]["schema"].asString() == "supple.crash-report/1.0");
+    CHECK(read["report"]["incident"].asString() == kOne);
     // Acknowledge, twice.
     REQUIRE(f.call("crash.acknowledge", std::string(R"({"incident":")") + kOne + "\"}"));
     REQUIRE(f.call("crash.acknowledge", std::string(R"({"incident":")") + kOne + "\"}"));
@@ -85,9 +83,8 @@ TEST_CASE("an agent lists, reads, acknowledges and deletes crash reports") {
     REQUIRE(f.call("crash.delete", std::string(R"({"incident":")") + kOne + "\"}"));
     CHECK_FALSE(fs::exists(dir / (std::string(kOne) + ".json")));
     CHECK_FALSE(fs::exists(dir / (std::string(kOne) + ".ack")));
-    auto all = f.call("crash.clear", "{}");
-    REQUIRE(all);
-    CHECK((*all)["deleted"].asInt() == 1);
+    auto all = requireValue(f.call("crash.clear", "{}"));
+    CHECK(all["deleted"].asInt() == 1);
     list = f.call("crash.list", "{}");
     REQUIRE(list);
     CHECK((*list)["reports_total"].asInt() == 0);
@@ -98,11 +95,11 @@ TEST_CASE("crash commands say what is wrong and how to fix it") {
     for (const char* command : {"crash.read", "crash.acknowledge", "crash.delete"}) {
         // No such report: a code of this namespace, the argument named, a hint that says what to
         // do.
-        auto missing = f.call(command, std::string(R"({"incident":")") + ids[0] + "\"}");
-        REQUIRE_FALSE(missing);
-        CHECK(missing.error().code == "crash.no_report");
-        CHECK(missing.error().path == "/args/incident");
-        CHECK(missing.error().hint.find("crash.list") != std::string::npos);
+        auto missing =
+            requireError(f.call(command, std::string(R"({"incident":")") + ids[0] + "\"}"));
+        CHECK(missing.code == "crash.no_report");
+        CHECK(missing.path == "/args/incident");
+        CHECK(missing.hint.find("crash.list") != std::string::npos);
         // Not an incident id at all: refused by the argument's own schema before any file is
         // touched.
         for (int i = 1; i < 3; ++i)

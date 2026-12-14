@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <unistd.h>
 
 #include <dlfcn.h>
@@ -127,9 +128,8 @@ const std::filesystem::path kFixture = FIXTURE_CLAP_PATH;
 const std::filesystem::path kVst3Fixture = FIXTURE_VST3_PATH;
 
 PluginInfo find(const std::string& id) {
-    auto list = scan(std::span<const std::filesystem::path>(&kFixture, 1));
-    REQUIRE(list);
-    for (auto& p : *list)
+    auto list = requireValue(scan(std::span<const std::filesystem::path>(&kFixture, 1)));
+    for (auto& p : list)
         if (p.id == id) return p;
     FAIL("fixture plugin not found: ", id);
     return {};
@@ -163,9 +163,8 @@ double gainClap(double db) {
 }
 
 PluginInfo findVst3(const std::string& name) {
-    auto list = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(list);
-    for (auto& p : *list)
+    auto list = requireValue(scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1)));
+    for (auto& p : list)
         if (p.name == name) return p;
     FAIL("VST3 fixture plugin not found: ", name);
     return {};
@@ -173,9 +172,7 @@ PluginInfo findVst3(const std::string& name) {
 
 std::unique_ptr<Instance> create(const PluginInfo& info, bool isolated = false,
                                  std::shared_ptr<BridgeProcess> bridge = {}) {
-    auto made = Instance::create(info, {}, isolated, std::move(bridge));
-    REQUIRE_MESSAGE(made, (made ? "" : made.error().toString()));
-    return std::move(*made);
+    return requireValue(Instance::create(info, {}, isolated, std::move(bridge)));
 }
 
 void activateAndStart(Instance& p) {
@@ -318,11 +315,10 @@ TEST_CASE("a VST3's edit controller is reached from the main thread only") {
     stopAndDeactivate(instance);
     // CLAP has a single domain: the conversions are the identity there.
     auto clapGain = find("com.suppleaudio.test.gain");
-    auto plain = Instance::create(clapGain, {});
-    REQUIRE(plain);
-    CHECK_FALSE((*plain)->paramsNormalized());
-    CHECK(*(*plain)->normalizedParam(1, 0.4) == doctest::Approx(0.4));
-    CHECK(*(*plain)->plainParam(1, 0.4) == doctest::Approx(0.4));
+    auto plain = requireValue(Instance::create(clapGain, {}));
+    CHECK_FALSE(plain->paramsNormalized());
+    CHECK(*plain->normalizedParam(1, 0.4) == doctest::Approx(0.4));
+    CHECK(*plain->plainParam(1, 0.4) == doctest::Approx(0.4));
 }
 
 TEST_CASE("a multi-out instrument's auxiliary outputs reach the block, in process and bridged") {
@@ -686,11 +682,10 @@ TEST_CASE("an editor opens in process and through the bridge; a dead bridge clos
         Instance& p = *made;
         REQUIRE(p.hasEditor());
         // The parent window id reaches the plug-in (across the process boundary).
-        auto size = p.openEditor(0x5a17, 1.0);
-        REQUIRE_MESSAGE(size, (size ? "" : size.error().toString()));
-        CHECK(size->width == 300);
-        CHECK(size->height == 200);
-        CHECK(size->resizable);
+        auto size = requireValue(p.openEditor(0x5a17, 1.0));
+        CHECK(size.width == 300);
+        CHECK(size.height == 200);
+        CHECK(size.resizable);
         CHECK(p.editorOpen());
         CHECK(p.paramValue(8).value() == 0x5a17);
         // The resize it asked for when shown arrives (polled through the bridge).
@@ -704,10 +699,9 @@ TEST_CASE("an editor opens in process and through the bridge; a dead bridge clos
         CHECK(q.height == 240);
         CHECK(p.nextTimerMs() >= -1);
         // A host-driven resize is adjusted by the plug-in.
-        auto resized = p.resizeEditor(50, 400);
-        REQUIRE(resized);
-        CHECK(resized->width == 100);
-        CHECK(resized->height == 400);
+        auto resized = requireValue(p.resizeEditor(50, 400));
+        CHECK(resized.width == 100);
+        CHECK(resized.height == 400);
         p.closeEditor();
         CHECK_FALSE(p.editorOpen());
         CHECK(p.paramValue(8).value() == 0);
@@ -732,7 +726,7 @@ TEST_CASE("isolation: a bridged instance behaves like the in-process one") {
     auto local = Instance::create(find("com.suppleaudio.test.gain"), {});
     auto remote = Instance::create(find("com.suppleaudio.test.gain"), {}, true);
     REQUIRE(local);
-    REQUIRE_MESSAGE(remote, (remote ? "" : remote.error().toString()));
+    REQUIRE(remote);
     Instance& l = **local;
     Instance& r = **remote;
     CHECK(r.isolated());
@@ -757,9 +751,8 @@ TEST_CASE("isolation: a bridged instance behaves like the in-process one") {
     REQUIRE_FALSE(bad.ok());
     CHECK(bad.error().code == "params.unknown_key");  // errors cross the bridge intact
     CHECK(bad.error().path == "/params/gian");
-    auto state = r.saveState();
-    REQUIRE(state);
-    REQUIRE(l.loadState(*state));
+    auto state = requireValue(r.saveState());
+    REQUIRE(l.loadState(state));
     CHECK(*l.paramValue(0) == doctest::Approx(gainClap(-4.5)));
 
     // Latency: a restart in the bridge, reported back.
@@ -866,12 +859,11 @@ TEST_CASE("a bridged audio thread takes the bridge audio policy when processing 
 
 TEST_CASE("shared bridge routes two instances through one process and fails both on a crash") {
     setBridgeExecutable(BRIDGE_PATH);
-    auto process = createBridgeProcess();
-    REQUIRE(process);
+    auto process = requireValue(createBridgeProcess());
     const auto gain = find("com.suppleaudio.test.gain");
     const auto crash = find("com.suppleaudio.test.crash");
-    auto first = Instance::create(gain, {}, true, *process);
-    auto second = Instance::create(crash, {}, true, *process);
+    auto first = Instance::create(gain, {}, true, process);
+    auto second = Instance::create(crash, {}, true, process);
     auto local = Instance::create(gain, {});
     auto dedicated = Instance::create(gain, {}, true);
     REQUIRE(first);
@@ -881,10 +873,9 @@ TEST_CASE("shared bridge routes two instances through one process and fails both
     CHECK((*first)->bridgePid() > 0);
     CHECK((*first)->bridgePid() == (*second)->bridgePid());
     CHECK((*first)->bridgePid() != (*dedicated)->bridgePid());
-    auto transient = Instance::create(gain, {}, true, *process);
-    REQUIRE(transient);
-    CHECK((*transient)->bridgePid() == (*first)->bridgePid());
-    (*transient).reset();  // Destroy removes only this instance.
+    auto transient = requireValue(Instance::create(gain, {}, true, process));
+    CHECK(transient->bridgePid() == (*first)->bridgePid());
+    transient.reset();  // Destroy removes only this instance.
     REQUIRE((*second)->paramValue(1));
 
     for (Instance* instance : {first->get(), second->get(), local->get(), dedicated->get()}) {
@@ -936,9 +927,8 @@ TEST_CASE("isolation: a crashing plugin fails its instance, not the host") {
     CHECK(c.failed());
     CHECK(buf.ol[10] == 0.0f);
     CHECK_FALSE(c.failure().empty());
-    auto after = c.paramValue(1);
-    REQUIRE_FALSE(after);
-    CHECK(after.error().code == "host.bridge_failed");
+    auto after = requireError(c.paramValue(1));
+    CHECK(after.code == "host.bridge_failed");
     stopAndDeactivate(c);
 }  // destruction after a crash must not hang or throw
 
@@ -1022,9 +1012,8 @@ TEST_CASE("a bridged audio thread takes the class each call asks for, and says w
 
 TEST_CASE("isolation: a missing bridge is a clean error") {
     setBridgeExecutable("/nonexistent/supple-bridge");
-    auto inst = Instance::create(find("com.suppleaudio.test.gain"), {}, true);
-    REQUIRE_FALSE(inst);
-    CHECK(inst.error().code.rfind("host.bridge", 0) == 0);
+    auto inst = requireError(Instance::create(find("com.suppleaudio.test.gain"), {}, true));
+    CHECK(inst.code.rfind("host.bridge", 0) == 0);
     setBridgeExecutable(BRIDGE_PATH);
 }
 
@@ -1051,12 +1040,11 @@ TEST_CASE("a sidechain key reaches CLAP and VST3 plug-ins, in process and isolat
         stopAndDeactivate(inst);
         return std::array<double, 3>{withKeyL, withKeyR, withoutL};
     };
-    auto clap = scan(std::span<const std::filesystem::path>(&kFixture, 1));
-    REQUIRE(clap);
-    const auto keyMix = std::find_if(clap->begin(), clap->end(), [](const PluginInfo& p) {
+    auto clap = requireValue(scan(std::span<const std::filesystem::path>(&kFixture, 1)));
+    const auto keyMix = std::find_if(clap.begin(), clap.end(), [](const PluginInfo& p) {
         return p.id == "com.suppleaudio.test.keymix";
     });
-    REQUIRE(keyMix != clap->end());
+    REQUIRE(keyMix != clap.end());
     for (bool isolated : {false, true}) {
         CAPTURE(isolated);
         auto made = create(*keyMix, isolated);
@@ -1097,26 +1085,25 @@ TEST_CASE("a plugin found in two places resolves to the first on the search path
     fs::copy_file(FIXTURE_CLAP_PATH, first / "fixture.clap", fs::copy_options::overwrite_existing);
     fs::copy_file(FIXTURE_CLAP_PATH, second / "fixture.clap", fs::copy_options::overwrite_existing);
     const std::vector<fs::path> path = {first, second};
-    auto list = host::scan(path);
-    REQUIRE(list);
-    host::orderCatalogue(*list);
+    auto list = requireValue(host::scan(path));
+    host::orderCatalogue(list);
     std::optional<std::size_t> at;
-    for (std::size_t i = 0; i < list->size(); ++i)
-        if (!at && fs::canonical((*list)[i].path.parent_path()) == fs::canonical(first)) at = i;
+    for (std::size_t i = 0; i < list.size(); ++i)
+        if (!at && fs::canonical(list[i].path.parent_path()) == fs::canonical(first)) at = i;
     REQUIRE(at);
-    const std::string id = (*list)[*at].id;
-    std::size_t firstOfId = list->size();
-    for (std::size_t i = 0; i < list->size(); ++i)
-        if ((*list)[i].id == id) {
+    const std::string id = list[*at].id;
+    std::size_t firstOfId = list.size();
+    for (std::size_t i = 0; i < list.size(); ++i)
+        if (list[i].id == id) {
             firstOfId = i;
             break;
         }
-    CHECK(fs::canonical((*list)[firstOfId].path.parent_path()) ==
+    CHECK(fs::canonical(list[firstOfId].path.parent_path()) ==
           fs::canonical(first));  // what a lookup by id takes
-    CHECK_FALSE(host::shadowed(*list, firstOfId));
-    REQUIRE(firstOfId + 1 < list->size());
-    CHECK(fs::canonical((*list)[firstOfId + 1].path.parent_path()) == fs::canonical(second));
-    CHECK(host::shadowed(*list, firstOfId + 1));
+    CHECK_FALSE(host::shadowed(list, firstOfId));
+    REQUIRE(firstOfId + 1 < list.size());
+    CHECK(fs::canonical(list[firstOfId + 1].path.parent_path()) == fs::canonical(second));
+    CHECK(host::shadowed(list, firstOfId + 1));
     fs::remove_all(base);
 }
 
@@ -1158,11 +1145,10 @@ TEST_CASE("VST3 scan retains search path precedence and suppresses repeated bund
                       fs::copy_options::overwrite_existing);
     }
     const std::array<fs::path, 3> paths{first.parent_path(), second.parent_path(), first};
-    auto found = scan(paths);
-    REQUIRE(found);
-    REQUIRE(found->size() == 20);  // two bundles of ten classes
-    CHECK(found->front().path == first);
-    CHECK(found->back().path == second);
+    auto found = requireValue(scan(paths));
+    REQUIRE(found.size() == 20);  // two bundles of ten classes
+    CHECK(found.front().path == first);
+    CHECK(found.back().path == second);
 }
 TEST_CASE("bridge rejected frames close received descriptors") {
     int sockets[2];
@@ -1373,9 +1359,8 @@ TEST_CASE("invalid CLAP symlink paths return a structured error instead of throw
     fs::create_symlink(path.filename(), path);
     auto info = find("com.suppleaudio.test.edge");
     info.path = path;
-    auto made = Instance::create(info, {});
-    REQUIRE_FALSE(made);
-    CHECK(made.error().code == "host.load");
+    auto made = requireError(Instance::create(info, {}));
+    CHECK(made.code == "host.load");
 }
 
 TEST_CASE("state restore is a queued-edit barrier and inactive saves flush edits") {
@@ -1392,11 +1377,10 @@ TEST_CASE("state restore is a queued-edit barrier and inactive saves flush edits
             const double original = vst3 ? 0.25 : gainClap(-6);
             const double edited = vst3 ? 0.75 : gainClap(0);
             REQUIRE(instance.setParam(id, original));
-            auto saved = instance.saveState();
-            REQUIRE_MESSAGE(saved, (saved ? "" : saved.error().toString()));
+            auto saved = requireValue(instance.saveState());
             REQUIRE(instance.activate(48000, 1, 64));
             REQUIRE(instance.setParam(id, edited));
-            REQUIRE(instance.loadState(*saved));
+            REQUIRE(instance.loadState(saved));
             REQUIRE(instance.startProcessing());
             Buffers buffers(64);
             std::fill(buffers.l.begin(), buffers.l.end(), 1.0f);
@@ -1406,10 +1390,9 @@ TEST_CASE("state restore is a queued-edit barrier and inactive saves flush edits
             instance.stopProcessing();
             REQUIRE(instance.setParam(id, edited));
             instance.deactivate();
-            auto flushed = instance.saveState();
-            REQUIRE(flushed);
+            auto flushed = requireValue(instance.saveState());
             auto restored = create(info, isolated);
-            REQUIRE(restored->loadState(*flushed));
+            REQUIRE(restored->loadState(flushed));
             activateAndStart(*restored);
             REQUIRE(restored->process(buffers.block(64)));
             CHECK(buffers.ol[0] == doctest::Approx(vst3 ? 0.75 : 1.0));
@@ -1436,9 +1419,8 @@ TEST_CASE("bridge requests fail when a scripted child stops reading") {
     auto process = BridgeTestAccess::adopt(sockets[0], std::move(*child));
     bridge::Writer request;
     request.bytes.resize(1 << 20);
-    const auto reply = process->call(bridge::Op::LoadState, 1, request, -1, 20);
-    REQUIRE_FALSE(reply);
-    CHECK(reply.error().code == "host.bridge_failed");
+    const auto reply = requireError(process->call(bridge::Op::LoadState, 1, request, -1, 20));
+    CHECK(reply.code == "host.bridge_failed");
     CHECK(process->failed());
     CHECK(process->failure().find("stopped responding") != std::string::npos);
 }
@@ -1527,13 +1509,12 @@ TEST_CASE(
     REQUIRE(unsized);
     auto made = create(findVst3("Test VST3 Separate Gain"));
     const auto removedBefore = removed(), timerBefore = timers(), fdBefore = fds();
-    auto size = made->openEditor(1234, 1);
-    REQUIRE(size);
+    auto size = requireValue(made->openEditor(1234, 1));
     // Its size is asked before it is attached, so a view that sizes itself in
     // attached() opens at its size, not its minimum.
     CHECK(unsized() == 0);
-    CHECK(size->width == 300);
-    CHECK(size->height == 200);
+    CHECK(size.width == 300);
+    CHECK(size.height == 200);
     made->onFd(123, CLAP_POSIX_FD_READ);
     CHECK(fds() == fdBefore + 1);
     CHECK(removed() == removedBefore);
@@ -1614,13 +1595,11 @@ TEST_CASE("VST3 layouts beyond the supported bus and channel limits are refused"
             ::dlclose(module);
         }
     } cleanup{module, mode};
-    auto list = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(list);
+    auto list = requireValue(scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1)));
     for (int layout : {1, 2}) {
         mode(layout);
-        auto made = Instance::create(list->front(), {});
-        REQUIRE_FALSE(made);
-        CHECK(made.error().code == "host.layout");
+        auto made = requireError(Instance::create(list.front(), {}));
+        CHECK(made.code == "host.layout");
     }
 }
 
@@ -1794,12 +1773,11 @@ TEST_CASE("oversized acknowledged bridge output count fails silently without are
         CHECK(std::all_of(buffers.ol.begin(), buffers.ol.end(), [](float x) { return x == 0; }));
         CHECK(std::all_of(auxL.begin(), auxL.end(), [](float x) { return x == 0; }));
         CHECK(instance->process(block, nullptr));  // permanently silent until re-created
-        const auto query = instance->paramValue(0);
-        REQUIRE_FALSE(query);
-        CHECK(query.error().code == "host.bridge_failed");
-        CHECK_MESSAGE(query.error().message.find("protocol") != std::string::npos,
-                      "message: " << query.error().message);
-        CHECK_FALSE(query.error().hint.empty());
+        const auto query = requireError(instance->paramValue(0));
+        CHECK(query.code == "host.bridge_failed");
+        CHECK_MESSAGE(query.message.find("protocol") != std::string::npos,
+                      "message: " << query.message);
+        CHECK_FALSE(query.hint.empty());
         // Before the instance and its process go: ~BridgeProcess waits for a
         // living child (2 s, then 5 s) that its own kill cannot reach.
         child.stop();
@@ -1814,13 +1792,11 @@ TEST_CASE("a VST3 controller without state of its own still saves the component'
         auto made = create(info, isolated);
         REQUIRE(made->setParam(1, 0.8));
         // The controller's getState answers kNotImplemented, as sfizz's does.
-        auto saved = made->saveState();
-        REQUIRE_MESSAGE(saved, (saved ? "" : saved.error().toString()));
+        auto saved = requireValue(made->saveState());
         auto restored = create(info, isolated);
-        REQUIRE(restored->loadState(*saved));
-        const auto value = restored->paramValue(1);
-        REQUIRE(value);
-        CHECK(*value == doctest::Approx(0.8));
+        REQUIRE(restored->loadState(saved));
+        const auto value = requireValue(restored->paramValue(1));
+        CHECK(value == doctest::Approx(0.8));
     }
 }
 
@@ -1833,7 +1809,7 @@ TEST_CASE("a VST3 that settles on another layout is served it, in process or iso
         Instance& p = *made;
         CHECK(p.audioOutputChannels() == 2);  // offered stereo
         auto activated = p.activate(48000, 1, 64);
-        REQUIRE_MESSAGE(activated, (activated ? std::string() : activated.error().toString()));
+        REQUIRE(activated);
         CHECK(p.audioInputChannels() == 1);  // settled on mono
         CHECK(p.audioOutputChannels() == 1);
         REQUIRE(p.startProcessing());
@@ -2245,11 +2221,10 @@ TEST_CASE(
     setBridgeExecutable(BRIDGE_PATH);
     MainThreadWake wake;
     REQUIRE(wake.fd() >= 0);
-    auto process = createBridgeProcess();
-    REQUIRE(process);
+    auto process = requireValue(createBridgeProcess());
     const auto info = find("com.suppleaudio.test.edge");
-    auto first = Instance::create(info, {}, true, *process);
-    auto second = Instance::create(info, {}, true, *process);
+    auto first = Instance::create(info, {}, true, process);
+    auto second = Instance::create(info, {}, true, process);
     REQUIRE(first);
     REQUIRE(second);
     (*first)->setMainThreadWake(wake);
@@ -2279,7 +2254,7 @@ TEST_CASE(
         if (editor.resize) width = editor.width;
     }
     CHECK(tail);
-    CHECK(BridgeTestAccess::pendingDirty(*process, 1));  // the ACK named it in the same pass
+    CHECK(BridgeTestAccess::pendingDirty(process, 1));  // the ACK named it in the same pass
     (*second)->serviceMainThread();
     CHECK((*second)->takeNotifications().stateDirty);
     CHECK((*second)->nextTimerMs() == -1);  // closed-editor timer stayed in child
@@ -2310,18 +2285,16 @@ TEST_CASE("opening instances on a shared bridge costs requests linear in their n
     setBridgeExecutable(BRIDGE_PATH);
     auto requestsFor = [](int n) {
         MainThreadWake wake;
-        auto process = createBridgeProcess();
-        REQUIRE(process);
+        auto process = requireValue(createBridgeProcess());
         const auto info = find("com.suppleaudio.test.gain");
         const auto before = bridgeRequests();
         std::vector<std::unique_ptr<Instance>> all;
         for (int i = 0; i < n; ++i) {
-            auto made = Instance::create(info, {}, true, *process);
-            REQUIRE(made);
-            (*made)->setMainThreadWake(wake);
-            (*made)->serviceMainThread();  // as a load services each new instance
-            (void)(*made)->takeIdleOutputs();
-            all.push_back(std::move(*made));
+            auto made = requireValue(Instance::create(info, {}, true, process));
+            made->setMainThreadWake(wake);
+            made->serviceMainThread();  // as a load services each new instance
+            (void)(made)->takeIdleOutputs();
+            all.push_back(std::move(made));
         }
         return bridgeRequests() - before;
     };
@@ -2349,15 +2322,13 @@ TEST_CASE("a bridge-side publication pulls the instance that published, not its 
     constexpr int kPublications = 3;
     auto pullOf = [](int quiet) {
         MainThreadWake wake;
-        auto process = createBridgeProcess();
-        REQUIRE(process);
+        auto process = requireValue(createBridgeProcess());
         const auto info = find("com.suppleaudio.test.edge");
         std::vector<std::unique_ptr<Instance>> all;
         for (int i = 0; i <= quiet; ++i) {
-            auto made = Instance::create(info, {}, true, *process);
-            REQUIRE(made);
-            (*made)->setMainThreadWake(wake);
-            all.push_back(std::move(*made));
+            auto made = requireValue(Instance::create(info, {}, true, process));
+            made->setMainThreadWake(wake);
+            all.push_back(std::move(made));
         }
         drainWake(wake);
         for (auto& instance : all) {
@@ -2390,32 +2361,30 @@ TEST_CASE("a bridge-side publication pulls the instance that published, not its 
 TEST_CASE("parent failure wake works for an alive bridge and subscriber teardown") {
     setBridgeExecutable(BRIDGE_PATH);
     MainThreadWake wake;
-    auto process = createBridgeProcess();
-    REQUIRE(process);
-    auto instance = Instance::create(find("com.suppleaudio.test.gain"), {}, true, *process);
-    REQUIRE(instance);
-    (*instance)->setMainThreadWake(wake);
+    auto process = requireValue(createBridgeProcess());
+    auto instance =
+        requireValue(Instance::create(find("com.suppleaudio.test.gain"), {}, true, process));
+    instance->setMainThreadWake(wake);
     drainWake(wake);
-    (*instance)->serviceMainThread();
-    const auto before = (*process)->failed();
+    instance->serviceMainThread();
+    const auto before = process->failed();
     CHECK_FALSE(before);
     const auto notifyFailure = [](BridgeProcess& child) SUPPLE_RT { child.fail(-3); };
-    notifyFailure(**process);
+    notifyFailure(*process);
     drainWake(wake);
-    CHECK((*process)->failed());
-    CHECK((*process)->alive());  // no pidfd/HUP event can explain this wake
-    (*instance)->serviceMainThread();
-    instance->reset();  // remove subscription while cached shared process lives
-    (*process)->killBridge();
+    CHECK(process->failed());
+    CHECK(process->alive());  // no pidfd/HUP event can explain this wake
+    instance->serviceMainThread();
+    instance.reset();  // remove subscription while cached shared process lives
+    process->killBridge();
 }
 
 TEST_CASE("an idle bridge death wakes every subscribed parent relay") {
     setBridgeExecutable(BRIDGE_PATH);
     MainThreadWake firstWake, secondWake;
-    auto process = createBridgeProcess();
-    REQUIRE(process);
-    auto first = Instance::create(find("com.suppleaudio.test.gain"), {}, true, *process);
-    auto second = Instance::create(find("com.suppleaudio.test.gain"), {}, true, *process);
+    auto process = requireValue(createBridgeProcess());
+    auto first = Instance::create(find("com.suppleaudio.test.gain"), {}, true, process);
+    auto second = Instance::create(find("com.suppleaudio.test.gain"), {}, true, process);
     REQUIRE(first);
     REQUIRE(second);
     (*first)->setMainThreadWake(firstWake);
@@ -2424,22 +2393,21 @@ TEST_CASE("an idle bridge death wakes every subscribed parent relay") {
     drainWake(secondWake);
     (*first)->serviceMainThread();
     (*second)->serviceMainThread();
-    (*process)->killBridge();
-    while (!(*process)->failed()) drainWake(firstWake);
+    process->killBridge();
+    while (!process->failed()) drainWake(firstWake);
     drainWake(secondWake);
     CHECK((*first)->failed());
     CHECK((*second)->failed());
     (*first)->serviceMainThread();
     // The watcher can report pidfd/HUP before waitpid has a final status.
-    CHECK_FALSE((*process)->failure().empty());
+    CHECK_FALSE(process->failure().empty());
 }
 
 TEST_CASE("bridge rejects main layouts beyond its channel limit") {
     setBridgeExecutable(BRIDGE_PATH);
     RemotePorts ports;
-    auto remote = RemoteInstance::spawn(find("com.suppleaudio.test.gain"), {}, ports);
-    REQUIRE(remote);
-    auto activated = (*remote)->activate(48000, 1, 64, 17, 2);
+    auto remote = requireValue(RemoteInstance::spawn(find("com.suppleaudio.test.gain"), {}, ports));
+    auto activated = remote->activate(48000, 1, 64, 17, 2);
     REQUIRE_FALSE(activated);
     CHECK(activated.error().code == "host.layout");
 }
@@ -2488,9 +2456,8 @@ TEST_CASE("bridged calls report where their time went") {
     CHECK(t.live.pastDeadline == 1);
     stopAndDeactivate(g);
 
-    auto hang = Instance::create(find("com.suppleaudio.test.crash"), {}, true);
-    REQUIRE(hang);
-    Instance& h = **hang;
+    auto hang = requireValue(Instance::create(find("com.suppleaudio.test.crash"), {}, true));
+    Instance& h = *hang;
     REQUIRE(h.activate(48000, 1, 256));
     REQUIRE(h.startProcessing());
     REQUIRE(h.setParam(1, 2.0));  // hang in the next process()

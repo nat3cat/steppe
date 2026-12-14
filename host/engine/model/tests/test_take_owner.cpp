@@ -42,7 +42,7 @@ Fixture fixture() {
     item.position = 8;
     f.second = t.create(item);
     auto s = t.commit();
-    REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
+    REQUIRE(s);
     f.s = *s;
     return f;
 }

@@ -4,6 +4,7 @@
 // (ADR-0097): both executors, block sizes, the bridge, take chains. Split
 // from test_clip_player.cpp so each runs as its own ctest entry, in time
 // under the sanitizers.
+#include <supple/test/result.h>
 #include "clip_player_support.h"
 
 using namespace supple;
@@ -43,15 +44,13 @@ TEST_CASE("live launches play as the offline replay of their log, in both execut
                 settings.projectDir = p.app->projectDir();
                 settings.launches = live.log;
                 settings.loop = loop;
-                auto offline = renderOffline(s, pool, settings);
-                REQUIRE(offline);
-                CHECK(maxDiff(live.left, live.latency, offline->audio.channels[0], 48000 * 5) ==
+                auto offline = requireValue(renderOffline(s, pool, settings));
+                CHECK(maxDiff(live.left, live.latency, offline.audio.channels[0], 48000 * 5) ==
                       0.0);
                 // The launches changed the output: equality says something.
                 settings.launches.clear();
-                auto plain = renderOffline(s, pool, settings);
-                REQUIRE(plain);
-                CHECK(maxDiff(live.left, live.latency, plain->audio.channels[0], 48000 * 5) > 0.0);
+                auto plain = requireValue(renderOffline(s, pool, settings));
+                CHECK(maxDiff(live.left, live.latency, plain.audio.channels[0], 48000 * 5) > 0.0);
             }
 }
 
@@ -85,13 +84,11 @@ TEST_CASE("a replay from a play start past 0 places the launches as live, looped
             settings.projectDir = p.app->projectDir();
             settings.launches = live.log;
             settings.loop = loop;
-            auto offline = renderOffline(s, pool, settings);
-            REQUIRE(offline);
-            CHECK(maxDiff(live.left, live.latency, offline->audio.channels[0], 48000 * 4) == 0.0);
+            auto offline = requireValue(renderOffline(s, pool, settings));
+            CHECK(maxDiff(live.left, live.latency, offline.audio.channels[0], 48000 * 4) == 0.0);
             settings.launches.clear();
-            auto plain = renderOffline(s, pool, settings);
-            REQUIRE(plain);
-            CHECK(maxDiff(live.left, live.latency, plain->audio.channels[0], 48000 * 4) > 0.0);
+            auto plain = requireValue(renderOffline(s, pool, settings));
+            CHECK(maxDiff(live.left, live.latency, plain.audio.channels[0], 48000 * 4) > 0.0);
         }
 }
 
@@ -116,9 +113,8 @@ TEST_CASE("live launches through the bridge play as the offline replay" *
             settings.projectDir = p.app->projectDir();
             settings.launches = live.log;
             settings.loop = loop;
-            auto offline = renderOffline(s, pool, settings);
-            REQUIRE(offline);
-            CHECK(maxDiff(live.left, live.latency, offline->audio.channels[0], 48000 * 4) == 0.0);
+            auto offline = requireValue(renderOffline(s, pool, settings));
+            CHECK(maxDiff(live.left, live.latency, offline.audio.channels[0], 48000 * 4) == 0.0);
         }
 }
 
@@ -143,9 +139,8 @@ TEST_CASE("a clip chain through the bridge plays as the offline replay" *
             settings.projectDir = p.app->projectDir();
             settings.launches = live.log;
             settings.loop = loop;
-            auto offline = renderOffline(s, pool, settings);
-            REQUIRE(offline);
-            CHECK(maxDiff(live.left, live.latency, offline->audio.channels[0], 48000 * 4) == 0.0);
+            auto offline = requireValue(renderOffline(s, pool, settings));
+            CHECK(maxDiff(live.left, live.latency, offline.audio.channels[0], 48000 * 4) == 0.0);
             // The clip plays from bar 2, through its chain: a ramp at -6 dB.
             CHECK(double(live.left[live.latency + 96000 + 5000]) ==
                   doctest::Approx(chained(5000)).epsilon(1e-5));
@@ -204,20 +199,18 @@ TEST_CASE("live launches of clips with take chains play as the offline replay" *
                 settings.projectDir = p.app->projectDir();
                 settings.launches = live.log;
                 settings.loop = loop;
-                auto offline = renderOffline(s, pool, settings);
-                REQUIRE(offline);
+                auto offline = requireValue(renderOffline(s, pool, settings));
                 // Said only on a failure (macOS once differed here, intermittently).
-                INFO(differences(live.left, live.latency, offline->audio.channels[0], 48000 * 5));
+                INFO(differences(live.left, live.latency, offline.audio.channels[0], 48000 * 5));
                 INFO("live steps and counters:" << live.report);
                 INFO("replay log:" << describe(live.log));
-                INFO("offline warnings:" << joined(offline->warnings));
+                INFO("offline warnings:" << joined(offline.warnings));
                 INFO("media at the compare:" << mediaPresence(s, p.app->projectDir()));
-                CHECK(maxDiff(live.left, live.latency, offline->audio.channels[0], 48000 * 5) ==
+                CHECK(maxDiff(live.left, live.latency, offline.audio.channels[0], 48000 * 5) ==
                       0.0);
                 settings.launches.clear();
-                auto plain = renderOffline(s, pool, settings);
-                REQUIRE(plain);
-                CHECK(maxDiff(live.left, live.latency, plain->audio.channels[0], 48000 * 5) > 0.0);
+                auto plain = requireValue(renderOffline(s, pool, settings));
+                CHECK(maxDiff(live.left, live.latency, plain.audio.channels[0], 48000 * 5) > 0.0);
             }
 }
 

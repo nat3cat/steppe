@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // The context track's commands and what agents read of it (ADR-0095).
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "../../../tests/file_platform.h"
 #include "engine_fixture.h"
 
@@ -39,14 +40,10 @@ struct Bus {
     EngineRegistry registry;
     cmd::Dispatcher bus{registry, *app};
     json::Value run(std::string name, std::string_view args = "{}") {
-        auto result = bus.execute({std::move(name), j(args), kOrigin});
-        REQUIRE_MESSAGE(result, (result ? std::string() : result.error().toString()));
-        return *result;
+        return requireValue(bus.execute({std::move(name), j(args), kOrigin}));
     }
     Error fail(std::string name, std::string_view args) {
-        auto result = bus.execute({std::move(name), j(args), kOrigin});
-        REQUIRE_FALSE(result);
-        return result.error();
+        return requireError(bus.execute({std::move(name), j(args), kOrigin}));
     }
     std::string describe() { return run("session.describe")["text"].asString(); }
 };
@@ -150,8 +147,7 @@ TEST_CASE("context.at and context.get say what holds") {
 
 TEST_CASE("a point this build cannot read is listed and says known false") {
     Bus b;
-    auto tx = b.app->beginTransaction(kOrigin, "later build's points");
-    REQUIRE(tx);
+    auto tx = requireValue(b.app->beginTransaction(kOrigin, "later build's points"));
     model::ContextPoint chord;
     chord.type = model::ContextType::Chord;
     chord.symbol = "Cm11";
@@ -160,7 +156,7 @@ TEST_CASE("a point this build cannot read is listed and says known false") {
     key.tonic = "C";
     key.scale = "whole_tone";
     b.app->txn().create(key);
-    REQUIRE(b.app->commitTransaction(*tx));
+    REQUIRE(b.app->commitTransaction(tx));
     auto at = b.run("context.at", R"({"at":1})");
     CHECK(at["chord"]["symbol"].asString() == "Cm11");
     CHECK_FALSE(at["chord"]["known"].asBool());
@@ -402,12 +398,9 @@ TEST_CASE("the lead sheet follows the meter and prints the shortest durations") 
           "3: ~:e {Am}:e. key A minor {F}:h+s\n");
     // And reads back the same, bar lengths from the same meters.
     const auto before = b.app->head().version;
-    auto result = write(b, text);
-    REQUIRE(result);
-    CHECK((*result)["unchanged"].asInt() == 5);
-    CHECK((*result)["added"].asInt() + (*result)["replaced"].asInt() +
-              (*result)["removed"].asInt() ==
-          0);
+    auto result = requireValue(write(b, text));
+    CHECK(result["unchanged"].asInt() == 5);
+    CHECK(result["added"].asInt() + result["replaced"].asInt() + result["removed"].asInt() == 0);
     CHECK(b.app->head().version == before);  // nothing changed: no step
     CHECK(sheet(b) == text);
 }
@@ -452,12 +445,11 @@ TEST_CASE("the lead sheet takes notation's bar separators: ; like a newline, | t
 TEST_CASE("a pipe or semicolon in the lead sheet is checked as strictly as a newline") {
     Bus b;
     auto refuses = [&](const std::string& text, const char* code, const char* in = "") {
-        auto result = write(b, text);
-        REQUIRE_FALSE(result);
+        auto result = requireError(write(b, text));
         CAPTURE(text);
-        CHECK(result.error().code == code);
-        CHECK_FALSE(result.error().hint.empty());
-        CHECK(result.error().message.find(in) != std::string::npos);
+        CHECK(result.code == code);
+        CHECK_FALSE(result.hint.empty());
+        CHECK(result.message.find(in) != std::string::npos);
         CHECK(b.app->head().context.empty());
     };
     refuses("1: {C}:w | 3: {G}:w\n", "context.bar_order", "bar 3 follows a | where bar 2");
@@ -486,19 +478,18 @@ TEST_CASE("context.write is a diff: equal points keep their ids, omitted ones go
     REQUIRE(cm7.n != 0);
     // Rewrite bars 2 to 4 (a comment, a blank line and CRLF are fine): Fm7 becomes Fm,
     // Cm7 stays; bar 4 moves its rest a beat later. Bar 1 is not named: left alone.
-    auto result = write(b,
-                        "2: {Cm7}:h {Fm}:h\n"
-                        "# bar 3 holds: no points of its own\n"
-                        "3: ~:w\r\n"
-                        "\n"
-                        "4: {Bb7}:h. r:q\n");
-    REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-    CHECK((*result)["first_bar"].asInt() == 2);
-    CHECK((*result)["last_bar"].asInt() == 4);
-    CHECK((*result)["unchanged"].asInt() == 2);  // Cm7 and Bb7
-    CHECK((*result)["replaced"].asInt() == 1);   // Fm7 -> Fm
-    CHECK((*result)["added"].asInt() == 1);      // the rest at beat 15
-    CHECK((*result)["removed"].asInt() == 1);    // the rest at beat 14
+    auto result = requireValue(write(b,
+                                     "2: {Cm7}:h {Fm}:h\n"
+                                     "# bar 3 holds: no points of its own\n"
+                                     "3: ~:w\r\n"
+                                     "\n"
+                                     "4: {Bb7}:h. r:q\n"));
+    CHECK(result["first_bar"].asInt() == 2);
+    CHECK(result["last_bar"].asInt() == 4);
+    CHECK(result["unchanged"].asInt() == 2);  // Cm7 and Bb7
+    CHECK(result["replaced"].asInt() == 1);   // Fm7 -> Fm
+    CHECK(result["added"].asInt() == 1);      // the rest at beat 15
+    CHECK(result["removed"].asInt() == 1);    // the rest at beat 14
     CHECK(idAt(4, "chord") == cm7);
     CHECK(idAt(12, "chord") == bb7);
     CHECK(idAt(0, "chord").n != 0);  // bar 1 untouched
@@ -547,13 +538,12 @@ TEST_CASE("context.write refuses what is wrong, naming the bar, and changes noth
     seedSong(b);
     const auto before = b.app->head().version;
     auto refuses = [&](const std::string& text, const char* code, const char* in = "") {
-        auto result = write(b, text);
-        REQUIRE_FALSE(result);
-        CHECK_MESSAGE(result.error().code == code, text << " -> " << result.error().toString());
-        CHECK(result.error().path == "/args/text");
-        CHECK_FALSE(result.error().hint.empty());
-        CHECK_MESSAGE(result.error().message.find(in) != std::string::npos,
-                      text << " -> " << result.error().message);
+        auto result = requireError(write(b, text));
+        CHECK_MESSAGE(result.code == code, text << " -> " << result.toString());
+        CHECK(result.path == "/args/text");
+        CHECK_FALSE(result.hint.empty());
+        CHECK_MESSAGE(result.message.find(in) != std::string::npos,
+                      text << " -> " << result.message);
         CHECK(b.app->head().version == before);
     };
     refuses("", "context.empty");
@@ -744,13 +734,12 @@ TEST_CASE("a scale op with no key or chord holding says so") {
     Bus o;
     o.run("track.add");
     o.run("item.add", R"({"track":"tr_1","bar":1,"notation":"voice a; 1: C#4:w"})");
-    auto tx = o.app->beginTransaction(kOrigin, "later build");
-    REQUIRE(tx);
+    auto tx = requireValue(o.app->beginTransaction(kOrigin, "later build"));
     model::ContextPoint odd;
     odd.tonic = "C";
     odd.scale = "whole_tone";
     o.app->txn().create(odd);
-    REQUIRE(o.app->commitTransaction(*tx));
+    REQUIRE(o.app->commitTransaction(tx));
     auto unreadable = editFails(o, R"([{"op":"snap_to_scale"}])");
     CHECK(unreadable.code == "midi.no_key");
     CHECK(unreadable.message.find("cannot read") != std::string::npos);
@@ -795,8 +784,7 @@ TEST_CASE("a pooled sharer in another key refuses the same way") {
     b.run("key.set", R"({"at":0,"tonic":"C","scale":"major"})");
     b.run("key.set", R"({"at":16,"tonic":"Eb","scale":"major"})");
     // A second item playing the same MIDI source at bar 5 (a pooled sharer).
-    auto tx = b.app->beginTransaction(kOrigin, "pooled sharer");
-    REQUIRE(tx);
+    auto tx = requireValue(b.app->beginTransaction(kOrigin, "pooled sharer"));
     model::Item sharer = *b.app->head().items.find({model::Kind::Item, 1});
     model::Take take = *b.app->head().takes.find(*sharer.activeTake);
     const model::Id newTake = b.app->txn().create(take);
@@ -804,7 +792,7 @@ TEST_CASE("a pooled sharer in another key refuses the same way") {
     sharer.activeTake = newTake;
     sharer.position = 16;
     b.app->txn().create(sharer);
-    REQUIRE(b.app->commitTransaction(*tx));
+    REQUIRE(b.app->commitTransaction(tx));
     const auto refused = editFails(b, R"([{"op":"transpose_degrees","notes":[0],"degrees":1}])");
     CHECK(refused.code == "midi.context_varies");
     CHECK(refused.message.find("bar 5") != std::string::npos);

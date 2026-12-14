@@ -5,6 +5,7 @@
 // its patch, an instrument playing a track's notes -- and its mistakes come
 // back with hints.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "../../../tests/file_platform.h"
 
 #include <filesystem>
@@ -64,9 +65,7 @@ TEST_CASE("fx.describe reports the live script's problems in process and through
         EngineRegistry registry;
         cmd::Dispatcher bus(registry, *app);
         auto call = [&](std::string name, json::Value args) {
-            auto r = bus.execute({std::move(name), std::move(args), kTest});
-            REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-            return *r;
+            return requireValue(bus.execute({std::move(name), std::move(args), kTest}));
         };
         json::Value write = json::Value::object();
         write["name"] = "live_status";
@@ -137,14 +136,11 @@ TEST_CASE("a DSP script written over the bus is a plugin an agent sets through i
     o.chainDir = root.path / "chains";
     o.presetDir = root.path / "presets";
     o.pluginPath = {kStock};
-    auto app = EngineApp::create(o, model::Project::linear());
-    REQUIRE(app);
+    auto app = requireValue(EngineApp::create(o, model::Project::linear()));
     EngineRegistry registry;
-    cmd::Dispatcher bus(registry, **app);
+    cmd::Dispatcher bus(registry, *app);
     auto call = [&](std::string name, json::Value args) {
-        auto r = bus.execute({std::move(name), std::move(args), kTest});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return *r;
+        return requireValue(bus.execute({std::move(name), std::move(args), kTest}));
     };
     auto write = [&](const std::string& source) {
         json::Value a = json::Value::object();
@@ -192,9 +188,8 @@ TEST_CASE("a DSP script written over the bus is a plugin an agent sets through i
     auto named = fxArgs;
     named["name"] = "Quiet";
     for (const char* command : {"fx.preset.save", "fx.preset.delete"}) {
-        auto refused = bus.execute({command, named, kTest});
-        REQUIRE_FALSE(refused);
-        CHECK(refused.error().code == "fx.preset_factory");
+        auto refused = requireError(bus.execute({command, named, kTest}));
+        CHECK(refused.code == "fx.preset_factory");
     }
     call("fx.preset.load", named);
     CHECK(patch()["params"]["gain"].asDouble() == doctest::Approx(-9));
@@ -236,14 +231,11 @@ TEST_CASE("a merge names the values it set that do not apply with the patch it l
     o.workdir = root.path;
     o.chainDir = root.path / "chains";
     o.pluginPath = {kStock / "Script Player.clap"};
-    auto app = EngineApp::create(o, model::Project::linear());
-    REQUIRE(app);
+    auto app = requireValue(EngineApp::create(o, model::Project::linear()));
     EngineRegistry registry;
-    cmd::Dispatcher bus(registry, **app);
+    cmd::Dispatcher bus(registry, *app);
     auto call = [&](std::string name, const std::string& args) {
-        auto r = bus.execute({std::move(name), json::parse(args).value(), kTest});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return *r;
+        return requireValue(bus.execute({std::move(name), json::parse(args).value(), kTest}));
     };
     json::Value write = json::Value::object();
     write["name"] = "sometimes";
@@ -280,14 +272,11 @@ TEST_CASE("a scripted instrument plays a track's notes in the mix") {
     o.workdir = root.path;
     o.chainDir = root.path / "chains";
     o.pluginPath = {kStock / "Script Player.clap"};
-    auto app = EngineApp::create(o, model::Project::linear());
-    REQUIRE(app);
+    auto app = requireValue(EngineApp::create(o, model::Project::linear()));
     EngineRegistry registry;
-    cmd::Dispatcher bus(registry, **app);
+    cmd::Dispatcher bus(registry, *app);
     auto call = [&](std::string name, json::Value args) {
-        auto r = bus.execute({std::move(name), std::move(args), kTest});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return *r;
+        return requireValue(bus.execute({std::move(name), std::move(args), kTest}));
     };
     std::ifstream in(std::string(SUPPLE_SCRIPT_EXAMPLES) + "/synth.cpp");
     std::stringstream source;
@@ -322,9 +311,7 @@ TEST_CASE("fx.meters reads a live plugin's readouts in process and through the b
         EngineRegistry registry;
         cmd::Dispatcher bus(registry, *app);
         auto call = [&](std::string name, json::Value args) {
-            auto r = bus.execute({std::move(name), std::move(args), kTest});
-            REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-            return *r;
+            return requireValue(bus.execute({std::move(name), std::move(args), kTest}));
         };
         json::Value write = json::Value::object();
         write["name"] = "listen";

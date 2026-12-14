@@ -3,6 +3,7 @@
 // script.run through the sandbox's registry (see test_scripts.cpp in the
 // engine for why this is its own binary).
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "../../../tests/file_platform.h"
 
 #include <filesystem>
@@ -27,9 +28,8 @@ std::unique_ptr<SandboxHost> makeHost(const fs::path& dir) {
     SessionOptions o;
     o.workdir = dir;
     o.pluginPath = {kFixture};
-    auto s = Session::open(o);
-    REQUIRE(s);
-    return std::make_unique<SandboxHost>(std::move(*s));
+    auto s = requireValue(Session::open(o));
+    return std::make_unique<SandboxHost>(std::move(s));
 }
 
 json::Value j(std::string_view text) { return json::parse(text).value(); }
@@ -53,11 +53,10 @@ TEST_CASE("a script runs the sandbox's commands, and its batch rolls back") {
     CHECK(host->session().chain().size() == 1);
 
     // An error inside the batch takes the effect it loaded with it.
-    auto rolled = d.execute(
+    auto rolled = requireError(d.execute(
         {"script.run",
          j(R"json({"name": "loader", "code": "q.batch('loads', function()\nq.plugin.load{plugin = 'com.suppleaudio.test.gain'}\nq.plugin.load{plugin = 'no.such.plugin'}\nend)"})json"),
-         kTest});
-    REQUIRE_FALSE(rolled);
-    CHECK(rolled.error().code == "sandbox.unknown_plugin");
+         kTest}));
+    CHECK(rolled.code == "sandbox.unknown_plugin");
     CHECK(host->session().chain().size() == 1);
 }

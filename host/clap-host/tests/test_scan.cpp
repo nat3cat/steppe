@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <sys/prctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -100,10 +101,9 @@ TEST_CASE("supervised scan isolates entry crashes/hangs and caches results until
     const std::vector<fs::path> goodAndCrash{paths[0], paths[1]};
     const std::vector<fs::path> hang{paths[2]};
     ScanReport report;
-    auto first = scan(goodAndCrash, fixture.options, &report);
-    REQUIRE(first);
-    REQUIRE(first->size() == 1);
-    CHECK(first->front().id == "com.suppleaudio.test.scan");
+    auto first = requireValue(scan(goodAndCrash, fixture.options, &report));
+    REQUIRE(first.size() == 1);
+    CHECK(first.front().id == "com.suppleaudio.test.scan");
     REQUIRE(report.failures.size() == 1);
     CHECK(report.failures[0].reason.code == "host.scan.crashed");
     CHECK(report.failures[0].reason.message.find("signal 9") != std::string::npos);
@@ -127,9 +127,8 @@ TEST_CASE("supervised scan isolates entry crashes/hangs and caches results until
     CHECK(callsOf(base, 0) == 1);
     CHECK(callsOf(base, 1) == 1);
     CHECK(callsOf(base, 2) <= 1);
-    auto second = scan(paths, fixture.options, &report);
-    REQUIRE(second);
-    REQUIRE(second->size() == 1);
+    auto second = requireValue(scan(paths, fixture.options, &report));
+    REQUIRE(second.size() == 1);
     REQUIRE(report.failures.size() == 2);
     CHECK(report.cachedModules == 3);
     CHECK(report.failures[0].cached);
@@ -159,11 +158,9 @@ TEST_CASE("supervised scan isolates entry crashes/hangs and caches results until
     CHECK(callsOf(again, 2) <= callsOf(base, 2) + 1);
     CHECK(fdCount() == beforeFds);
     for (const auto& file : fs::directory_iterator(fixture.options.cacheDirectory)) {
-        auto text = readTextFile(file.path());
-        REQUIRE(text);
-        auto json = json::parse(*text);
-        REQUIRE(json);
-        CHECK(*text == json::writeCanonical(*json));
+        auto text = requireValue(readTextFile(file.path()));
+        auto json = requireValue(json::parse(text));
+        CHECK(text == json::writeCanonical(json));
     }
 }
 
@@ -212,10 +209,9 @@ TEST_CASE("scan canonicalizes and deduplicates aliases in search path order") {
     const auto alias = fixture.dir / "alias.clap";
     fs::create_symlink(good, alias);
     const std::vector<fs::path> paths{alias, good, fixture.dir};
-    auto result = scan(paths, fixture.options);
-    REQUIRE(result);
-    REQUIRE(result->size() == 1);
-    CHECK(result->front().path == fs::canonical(good));
+    auto result = requireValue(scan(paths, fixture.options));
+    REQUIRE(result.size() == 1);
+    CHECK(result.front().path == fs::canonical(good));
     CHECK(fixture.calls()[0] == 1);
 }
 
@@ -224,16 +220,13 @@ TEST_CASE("invalid cache metadata causes a fresh scan") {
     const auto good = fixture.copy(SCAN_GOOD_PATH, "good.clap");
     REQUIRE(scan(std::span<const fs::path>(&good, 1), fixture.options));
     const auto recordPath = fs::directory_iterator(fixture.options.cacheDirectory)->path();
-    auto text = readTextFile(recordPath);
-    REQUIRE(text);
-    auto record = json::parse(*text);
-    REQUIRE(record);
-    (*record)["reply"]["plugins"].asArray().front()["instrument"] = 42;
-    REQUIRE(writeFileAtomic(recordPath, json::writeCanonical(*record)));
+    auto text = requireValue(readTextFile(recordPath));
+    auto record = requireValue(json::parse(text));
+    record["reply"]["plugins"].asArray().front()["instrument"] = 42;
+    REQUIRE(writeFileAtomic(recordPath, json::writeCanonical(record)));
     ScanReport report;
-    auto result = scan(std::span<const fs::path>(&good, 1), fixture.options, &report);
-    REQUIRE(result);
-    CHECK(result->size() == 1);
+    auto result = requireValue(scan(std::span<const fs::path>(&good, 1), fixture.options, &report));
+    CHECK(result.size() == 1);
     CHECK(report.cachedModules == 0);
     CHECK(fixture.calls()[0] == 2);
 }
@@ -246,24 +239,24 @@ TEST_CASE("scan caches invalid and excessive child output without losing healthy
                                        : "printf 'not JSON'\n");
         fixture.options.maxOutputBytes = 128;
         ScanReport report;
-        auto result = scan(std::span<const fs::path>(&good, 1), fixture.options, &report);
-        REQUIRE(result);
-        CHECK(result->empty());
+        auto result =
+            requireValue(scan(std::span<const fs::path>(&good, 1), fixture.options, &report));
+        CHECK(result.empty());
         REQUIRE(report.failures.size() == 1);
         CHECK(report.failures[0].reason.code ==
               (excessive ? "host.scan.output_limit" : "host.scan.invalid_output"));
         fixture.options.bridgeExecutable = BRIDGE_PATH;
         fixture.options.maxOutputBytes = 1u << 20;
-        auto cached = scan(std::span<const fs::path>(&good, 1), fixture.options, &report);
-        REQUIRE(cached);
-        CHECK(cached->empty());
+        auto cached =
+            requireValue(scan(std::span<const fs::path>(&good, 1), fixture.options, &report));
+        CHECK(cached.empty());
         REQUIRE(report.failures.size() == 1);
         CHECK(report.failures[0].cached);
         CHECK(fixture.calls().empty());
         touch(good);
-        auto retried = scan(std::span<const fs::path>(&good, 1), fixture.options, &report);
-        REQUIRE(retried);
-        CHECK(retried->size() == 1);
+        auto retried =
+            requireValue(scan(std::span<const fs::path>(&good, 1), fixture.options, &report));
+        CHECK(retried.size() == 1);
         CHECK(report.failures.empty());
     }
 }
@@ -318,9 +311,9 @@ TEST_CASE("missing scan bridge warns and preserves catalogue; explicit test hook
     const auto good = fixture.copy(SCAN_GOOD_PATH, "good.clap");
     fixture.options.bridgeExecutable = fixture.dir / "missing";
     ScanReport report;
-    auto fallback = scan(std::span<const fs::path>(&good, 1), fixture.options, &report);
-    REQUIRE(fallback);
-    CHECK(fallback->size() == 1);
+    auto fallback =
+        requireValue(scan(std::span<const fs::path>(&good, 1), fixture.options, &report));
+    CHECK(fallback.size() == 1);
     REQUIRE(report.warnings.size() == 1);
     CHECK(report.warnings[0].code == "host.scan.unsupervised");
     CHECK(lastScanReport().warnings.size() == 1);
@@ -329,9 +322,8 @@ TEST_CASE("missing scan bridge warns and preserves catalogue; explicit test hook
     REQUIRE(report.warnings.size() == 1);
     CHECK(report.warnings[0].code == "host.scan.unsupervised");
     fixture.options.forceInProcess = true;
-    auto local = scan(std::span<const fs::path>(&good, 1), fixture.options, &report);
-    REQUIRE(local);
-    CHECK(local->size() == 1);
+    auto local = requireValue(scan(std::span<const fs::path>(&good, 1), fixture.options, &report));
+    CHECK(local.size() == 1);
     CHECK(report.warnings.empty());
     CHECK_FALSE(fs::exists(fixture.options.cacheDirectory));
 }
@@ -341,9 +333,9 @@ TEST_CASE("VST3 scan bundle cache includes binary and metadata timestamps") {
     const auto bundle = fixture.dir / "test-vst3.vst3";
     fs::copy(FIXTURE_VST3_PATH, bundle, fs::copy_options::recursive);
     ScanReport report;
-    auto first = scan(std::span<const fs::path>(&bundle, 1), fixture.options, &report);
-    REQUIRE(first);
-    CHECK_FALSE(first->empty());
+    auto first =
+        requireValue(scan(std::span<const fs::path>(&bundle, 1), fixture.options, &report));
+    CHECK_FALSE(first.empty());
     CHECK(report.failures.empty());
     auto second = scan(std::span<const fs::path>(&bundle, 1), fixture.options, &report);
     REQUIRE(second);
@@ -367,12 +359,12 @@ TEST_CASE("VST3 scan bundle cache includes binary and metadata timestamps") {
     const auto installed = fixture.dir / "test-vst3";
     fs::rename(bundle, installed);
     fs::create_directory_symlink(installed, bundle);
-    auto linked = scan(std::span<const fs::path>(&bundle, 1), fixture.options, &report);
-    REQUIRE(linked);
-    CHECK_FALSE(linked->empty());
+    auto linked =
+        requireValue(scan(std::span<const fs::path>(&bundle, 1), fixture.options, &report));
+    CHECK_FALSE(linked.empty());
     REQUIRE(report.failures.empty());
-    CHECK(linked->front().path == bundle);
-    REQUIRE(Instance::create(linked->front(), HostIdentity{}));
+    CHECK(linked.front().path == bundle);
+    REQUIRE(Instance::create(linked.front(), HostIdentity{}));
     REQUIRE(scan(std::span<const fs::path>(&bundle, 1), fixture.options, &report));
     CHECK(report.cachedModules == 1);
 }

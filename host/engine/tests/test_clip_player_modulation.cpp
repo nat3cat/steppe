@@ -5,6 +5,7 @@
 // one grid interval before its input reaches the anchor, so a route moves it
 // from its first frame at any block size, and that early entry changes
 // nothing else: the input switch stays where it was (review round 188 G1).
+#include <supple/test/result.h>
 #include <cmath>
 
 #include "clip_player_support.h"
@@ -193,9 +194,8 @@ std::vector<float> mixOf(Project& p, const model::Session& s, double seconds,
     settings.blockSize = block;
     settings.projectDir = p.app->projectDir();
     settings.launches = log;
-    auto r = renderOffline(s, pool, settings);
-    REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-    return r->audio.channels[0];
+    auto r = requireValue(renderOffline(s, pool, settings));
+    return r.audio.channels[0];
 }
 
 // A clip of constant 0.5 on tr_1 through the gain at -6 dB, a route from
@@ -316,9 +316,7 @@ TEST_CASE("a render without launches keeps a node's item-chain route live (M5, F
         OfflineSettings settings;
         settings.endSeconds = 1.0;
         settings.projectDir = p.app->projectDir();
-        auto r = renderOffline(s, pool, settings);
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return std::move(*r);
+        return requireValue(renderOffline(s, pool, settings));
     };
     const auto live = rendered(p.app->head());
     for (const std::string& w : live.warnings) {
@@ -378,12 +376,12 @@ StoppedEntry stoppedAtEntry(const model::Session& s, const fs::path& dir,
     };
     run(100);
     const Engine::LaunchRequest first = request("tr_1", "cl_1");
-    const auto placed = engine.launch(std::span(&first, 1), model::LaunchQuantize::Bar);
-    REQUIRE(placed);
+    const auto placed =
+        requireValue(engine.launch(std::span(&first, 1), model::LaunchQuantize::Bar));
     // The entry's block (32 frames, a grid interval, before the switch),
     // then stop: the switch's block has not run.
-    const std::int64_t entry = (placed->stream - 32) / kBlock;
-    REQUIRE(entry < placed->stream / kBlock);
+    const std::int64_t entry = (placed.stream - 32) / kBlock;
+    REQUIRE(entry < placed.stream / kBlock);
     StoppedEntry out;
     out.paused = entry + 1;
     run(out.paused);
@@ -423,9 +421,8 @@ std::vector<float> mixFrom(Project& p, const model::Session& s, double start, st
     settings.blockSize = 32;
     settings.projectDir = p.app->projectDir();
     settings.launches = log;
-    auto r = renderOffline(s, pool, settings);
-    REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-    return r->audio.channels[0];
+    auto r = requireValue(renderOffline(s, pool, settings));
+    return r.audio.channels[0];
 }
 
 }  // namespace
@@ -596,9 +593,8 @@ TEST_CASE(
             settings.endSeconds = double(x + kSeg) / 48000.0;
             settings.blockSize = block;
             settings.projectDir = p.app->projectDir();
-            auto r = renderOffline(s, pool, settings);
-            REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-            offline.push_back(r->audio.channels[0]);
+            auto r = requireValue(renderOffline(s, pool, settings));
+            offline.push_back(r.audio.channels[0]);
         }
         for (const bool stopped : {false, true})
             for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
@@ -690,8 +686,7 @@ TEST_CASE(
     settings.endSeconds = double(frames) / 48000.0;
     settings.blockSize = kB;
     settings.projectDir = p.app->projectDir();
-    auto offline = renderOffline(s, pool, settings);
-    REQUIRE_MESSAGE(offline, (offline ? std::string() : offline.error().toString()));
+    auto offline = requireValue(renderOffline(s, pool, settings));
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
         auto rtPool = makePool();
@@ -721,8 +716,8 @@ TEST_CASE(
         CHECK((entry - latency) % 32 != 0);  // the item starts off the grid
         CHECK(std::fabs(double(out[entry]) - routed) < 1e-6);
         const std::size_t n = std::size_t(cycles * kB) - latency - 4096;
-        INFO(differences(out, latency, offline->audio.channels[0], n));
-        CHECK(maxDiff(out, latency, offline->audio.channels[0], n) == 0.0);
+        INFO(differences(out, latency, offline.audio.channels[0], n));
+        CHECK(maxDiff(out, latency, offline.audio.channels[0], n) == 0.0);
         if (!options.anticipative) {
             // A seek while playing to before the item: consumed again.
             engine.seek(1.0);

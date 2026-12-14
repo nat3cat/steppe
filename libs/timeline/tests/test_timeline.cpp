@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
 #include <supple/base/rng.h>
+#include <supple/test/result.h>
 #include <supple/time/timeline.h>
 #include <limits>
 
@@ -62,28 +63,26 @@ TEST_CASE("constant and stepped tempo") {
     CHECK(c.secondsAt(4.0) == 2.0);
     CHECK(c.beatAt(2.0) == 4.0);
     CHECK(c.secondsAt(-2.0) == -1.0);  // before the start the first tempo holds
-    auto m = TimeMap::create({{0, 120}, {4, 60}}, {{1, 4, 4}});
-    REQUIRE(m);
-    CHECK(m->secondsAt(4.0) == 2.0);
-    CHECK(m->secondsAt(6.0) == 4.0);
-    CHECK(m->beatAt(4.0) == 6.0);
-    CHECK(m->bpmAt(3.9) == 120.0);
-    CHECK(m->bpmAt(4.0) == 60.0);
+    auto m = requireValue(TimeMap::create({{0, 120}, {4, 60}}, {{1, 4, 4}}));
+    CHECK(m.secondsAt(4.0) == 2.0);
+    CHECK(m.secondsAt(6.0) == 4.0);
+    CHECK(m.beatAt(4.0) == 6.0);
+    CHECK(m.bpmAt(3.9) == 120.0);
+    CHECK(m.bpmAt(4.0) == 60.0);
 }
 
 TEST_CASE("ramps are linear in beats and match numeric integration") {
-    auto m = TimeMap::create({{0, 60, TempoShape::Ramp}, {4, 120}}, {{1, 4, 4}});
-    REQUIRE(m);
-    CHECK(m->bpmAt(2.0) == doctest::Approx(90.0));
-    CHECK(m->secondsAt(4.0) == doctest::Approx(4.0 * std::log(2.0)).epsilon(1e-14));
-    CHECK(m->secondsAt(4.0) == doctest::Approx(integrate(*m, 4.0)).epsilon(1e-12));
-    CHECK(m->bpmAt(10.0) == 120.0);  // the last point holds
+    auto m = requireValue(TimeMap::create({{0, 60, TempoShape::Ramp}, {4, 120}}, {{1, 4, 4}}));
+    CHECK(m.bpmAt(2.0) == doctest::Approx(90.0));
+    CHECK(m.secondsAt(4.0) == doctest::Approx(4.0 * std::log(2.0)).epsilon(1e-14));
+    CHECK(m.secondsAt(4.0) == doctest::Approx(integrate(m, 4.0)).epsilon(1e-12));
+    CHECK(m.bpmAt(10.0) == 120.0);  // the last point holds
     // A ramp between nearly equal tempos keeps full precision.
-    auto flat = TimeMap::create({{0, 120, TempoShape::Ramp}, {8, 120.000000001}}, {{1, 4, 4}});
-    REQUIRE(flat);
-    CHECK(flat->secondsAt(8.0) == doctest::Approx(integrate(*flat, 8.0)).epsilon(1e-14));
-    CHECK(flat->secondsAt(8.0) < 4.0);  // slightly faster than 120 throughout
-    CHECK(flat->beatAt(flat->secondsAt(5.0)) == doctest::Approx(5.0).epsilon(1e-14));
+    auto flat = requireValue(
+        TimeMap::create({{0, 120, TempoShape::Ramp}, {8, 120.000000001}}, {{1, 4, 4}}));
+    CHECK(flat.secondsAt(8.0) == doctest::Approx(integrate(flat, 8.0)).epsilon(1e-14));
+    CHECK(flat.secondsAt(8.0) < 4.0);  // slightly faster than 120 throughout
+    CHECK(flat.beatAt(flat.secondsAt(5.0)) == doctest::Approx(5.0).epsilon(1e-14));
 }
 
 TEST_CASE("random maps: exact inverses, monotonic, integration agrees") {
@@ -108,43 +107,42 @@ TEST_CASE("random maps: exact inverses, monotonic, integration agrees") {
 }
 
 TEST_CASE("meters: bar starts, bar/beat positions in denominator units, pickups") {
-    auto m = TimeMap::create({{0, 120}}, {{1, 4, 4}, {3, 3, 4}, {5, 6, 8}});
-    REQUIRE(m);
-    CHECK(m->beatOfBar(1) == 0.0);
-    CHECK(m->beatOfBar(2) == 4.0);
-    CHECK(m->beatOfBar(3) == 8.0);
-    CHECK(m->beatOfBar(4) == 11.0);
-    CHECK(m->beatOfBar(5) == 14.0);
-    CHECK(m->beatOfBar(6) == 17.0);
-    CHECK(m->beatOfBar(0) == -4.0);  // a pickup bar extends the first meter
-    CHECK(m->barLength(5) == 3.0);
-    CHECK(m->meterAt(6) == MeterChange{5, 6, 8});
+    auto m = requireValue(TimeMap::create({{0, 120}}, {{1, 4, 4}, {3, 3, 4}, {5, 6, 8}}));
+    CHECK(m.beatOfBar(1) == 0.0);
+    CHECK(m.beatOfBar(2) == 4.0);
+    CHECK(m.beatOfBar(3) == 8.0);
+    CHECK(m.beatOfBar(4) == 11.0);
+    CHECK(m.beatOfBar(5) == 14.0);
+    CHECK(m.beatOfBar(6) == 17.0);
+    CHECK(m.beatOfBar(0) == -4.0);  // a pickup bar extends the first meter
+    CHECK(m.barLength(5) == 3.0);
+    CHECK(m.meterAt(6) == MeterChange{5, 6, 8});
 
-    BarBeat p = m->barBeat(11.5);
+    BarBeat p = m.barBeat(11.5);
     CHECK(p.bar == 4);
     CHECK(p.beat == 1);
     CHECK(p.fraction == 0.5);
-    p = m->barBeat(14.75);  // 6/8: beats are eighths
+    p = m.barBeat(14.75);  // 6/8: beats are eighths
     CHECK(p.bar == 5);
     CHECK(p.beat == 2);
     CHECK(p.fraction == doctest::Approx(0.5));
     CHECK(p.quarters == 0.75);
-    p = m->barBeat(-1.0);
+    p = m.barBeat(-1.0);
     CHECK(p.bar == 0);
     CHECK(p.beat == 4);
     // Just before a bar line is on it — including where the meter changes.
-    p = m->barBeat(4.0 - 1e-12);
+    p = m.barBeat(4.0 - 1e-12);
     CHECK(p.bar == 2);
     CHECK(p.beat == 1);
     CHECK(p.fraction == 0.0);
-    p = m->barBeat(14.0 - 1e-12);
+    p = m.barBeat(14.0 - 1e-12);
     CHECK(p.bar == 5);
     CHECK(p.beat == 1);
 
     Rng rng(7);
     for (int i = 0; i < 2000; ++i) {
         const double b = rng.uniform(-8.0, 100.0);
-        CHECK(m->beatOf(m->barBeat(b)) == doctest::Approx(b).epsilon(1e-12));
+        CHECK(m.beatOf(m.barBeat(b)) == doctest::Approx(b).epsilon(1e-12));
     }
 }
 
@@ -168,11 +166,10 @@ TEST_CASE("validation errors carry paths") {
         {{1, 4, 4}});
     REQUIRE(!e);
     CHECK(e.error().path == "/tempo/1/beat");
-    auto spaced = TimeMap::create({{0, 120, TempoShape::Ramp}, {TimeMap::kMinTempoSpacing, 1000}},
-                                  {{1, 4, 4}});
-    REQUIRE(spaced);
-    CHECK(std::isfinite(spaced->secondsAt(TimeMap::kMinTempoSpacing)));
-    CHECK(std::isfinite(spaced->secondsAt(1.0)));
+    auto spaced = requireValue(TimeMap::create(
+        {{0, 120, TempoShape::Ramp}, {TimeMap::kMinTempoSpacing, 1000}}, {{1, 4, 4}}));
+    CHECK(std::isfinite(spaced.secondsAt(TimeMap::kMinTempoSpacing)));
+    CHECK(std::isfinite(spaced.secondsAt(1.0)));
 }
 
 TEST_CASE("samples round half to even") {

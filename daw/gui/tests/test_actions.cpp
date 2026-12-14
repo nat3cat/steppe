@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <SDL3/SDL_keycode.h>
 
@@ -39,9 +40,8 @@ struct Engine {
         std::filesystem::create_directories(dir);
         engine::AppOptions options;
         options.workdir = dir;
-        auto created = engine::EngineApp::create(options);
-        REQUIRE(created);
-        app = std::move(*created);
+        auto created = requireValue(engine::EngineApp::create(options));
+        app = std::move(created);
         dispatcher = std::make_unique<cmd::Dispatcher>(registry, *app);
         app->attachCommands(*dispatcher);
     }
@@ -51,10 +51,8 @@ struct Engine {
         std::filesystem::remove_all(dir);
     }
     json::Value exec(const std::string& command, json::Value args = json::Value::object()) {
-        auto r =
-            dispatcher->execute({command, std::move(args), {cmd::Origin::Type::Test, "test", {}}});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
+        return requireValue(
+            dispatcher->execute({command, std::move(args), {cmd::Origin::Type::Test, "test", {}}}));
     }
 };
 
@@ -141,9 +139,8 @@ TEST_CASE(
 
     // No selection: an actionable error, not a crash.
     ctx.selectedItems.clear();
-    auto none = runner.run(*reg.find("item.split"), ctx, json::Value::object());
-    REQUIRE_FALSE(none);
-    CHECK(none.error().message.find("select") != std::string::npos);
+    auto none = requireError(runner.run(*reg.find("item.split"), ctx, json::Value::object()));
+    CHECK(none.message.find("select") != std::string::npos);
     // Prompts are required and applied.
     ctx.selectedItems = {items[1]};
     json::Value prompted = json::Value::object();
@@ -223,22 +220,19 @@ TEST_CASE("keymaps save only the user's changes and load them over the defaults"
     k.unbind({{*parseChord("L")}, "global", "transport.loop.toggle"});
     k.bind({{*parseChord("P")}, "global", "transport.loop.toggle"});
     REQUIRE(k.save(file));
-    auto text = readFile(file);
-    REQUIRE(text);
-    const std::string s(text->begin(), text->end());
+    auto text = requireValue(readFile(file));
+    const std::string s(text.begin(), text.end());
     CHECK(s.find("\"P\"") != std::string::npos);
     CHECK(s.find("history.undo") == std::string::npos);  // defaults are not written
-    auto loaded = Keymap::load(file);
-    REQUIRE(loaded);
-    CHECK(loaded->bindingsFor("transport.loop.toggle").size() == 1);
-    CHECK(loaded->bindingsFor("transport.loop.toggle")[0].keys[0] == *parseChord("P"));
-    CHECK_FALSE(loaded->press(*parseChord("L"), {"global"}));
+    auto loaded = requireValue(Keymap::load(file));
+    CHECK(loaded.bindingsFor("transport.loop.toggle").size() == 1);
+    CHECK(loaded.bindingsFor("transport.loop.toggle")[0].keys[0] == *parseChord("P"));
+    CHECK_FALSE(loaded.press(*parseChord("L"), {"global"}));
     REQUIRE(writeFileAtomic(
         file,
         std::string(
             R"({"schema": "supple.keymap/1.0", "bind": [{"keys": ["Ctrl+Nope"], "action": "x"}]})")));
-    auto bad = Keymap::load(file);
-    REQUIRE_FALSE(bad);
-    CHECK(bad.error().path == "/bind/0/keys");
+    auto bad = requireError(Keymap::load(file));
+    CHECK(bad.path == "/bind/0/keys");
     std::filesystem::remove_all(file.parent_path());
 }

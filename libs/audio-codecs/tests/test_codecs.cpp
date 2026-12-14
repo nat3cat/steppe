@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <algorithm>
 #include <cmath>
@@ -41,26 +42,23 @@ TEST_CASE("MP3: CBR and VBR decode to the same length and level, with tags, dete
         options.tags.title = "Café";
         options.tags.isrc = "USRC17607839";
         options.tags.software = "Test";
-        auto bytes = codecs::encodeMp3(d, options);
-        REQUIRE(bytes);
-        CHECK(codecs::encodeMp3(d, options).value() == *bytes);  // byte-identical
-        CHECK(contains(*bytes, "ID3"));
-        CHECK(contains(*bytes, "TIT2"));
-        CHECK(contains(*bytes, "TSRC"));
-        CHECK(contains(*bytes, vbr ? "Xing" : "Info"));
-        CHECK(contains(*bytes, "LAME3.100"));
-        auto decoded = audio::readAudio(*bytes);
-        REQUIRE(decoded);
-        CHECK(decoded->sampleRate == 48000);
-        CHECK(decoded->channelCount() == 2);
+        auto bytes = requireValue(codecs::encodeMp3(d, options));
+        CHECK(codecs::encodeMp3(d, options).value() == bytes);  // byte-identical
+        CHECK(contains(bytes, "ID3"));
+        CHECK(contains(bytes, "TIT2"));
+        CHECK(contains(bytes, "TSRC"));
+        CHECK(contains(bytes, vbr ? "Xing" : "Info"));
+        CHECK(contains(bytes, "LAME3.100"));
+        auto decoded = requireValue(audio::readAudio(bytes));
+        CHECK(decoded.sampleRate == 48000);
+        CHECK(decoded.channelCount() == 2);
         // Gapless: the LAME header's delay and padding give back the length.
-        CHECK(std::abs(double(decoded->frames()) - double(d.frames())) <= 1152);
-        CHECK(rms(decoded->channels[0], 4800, 43200) ==
+        CHECK(std::abs(double(decoded.frames()) - double(d.frames())) <= 1152);
+        CHECK(rms(decoded.channels[0], 4800, 43200) ==
               doctest::Approx(rms(d.channels[0], 4800, 43200)).epsilon(0.05));
     }
-    auto mono = codecs::encodeMp3(tone(44100, 1, 0.2));
-    REQUIRE(mono);
-    CHECK(audio::readAudio(*mono)->channelCount() == 1);
+    auto mono = requireValue(codecs::encodeMp3(tone(44100, 1, 0.2)));
+    CHECK(audio::readAudio(mono)->channelCount() == 1);
     CHECK_FALSE(codecs::encodeMp3(tone(96000, 2, 0.1)));
     CHECK_FALSE(codecs::encodeMp3(tone(48000, 3, 0.1)));
 }
@@ -73,20 +71,18 @@ TEST_CASE("Ogg Vorbis: a round trip keeps length and level; comments; determinis
     options.tags.title = "Loop";
     options.tags.picture = {0x89, 'P', 'N', 'G'};
     options.tags.pictureMime = "image/png";
-    auto bytes = codecs::encodeVorbis(d, options);
-    REQUIRE(bytes);
-    CHECK(codecs::encodeVorbis(d, options).value() == *bytes);
-    CHECK(contains(*bytes, "OggS"));
-    CHECK(contains(*bytes, "TITLE=Loop"));
-    CHECK(contains(*bytes, "METADATA_BLOCK_PICTURE="));
-    auto decoded = codecs::decodeVorbis(*bytes);
-    REQUIRE(decoded);
-    CHECK(decoded->sampleRate == 44100);
-    CHECK(decoded->frames() == d.frames());  // granule positions trim exactly
-    CHECK(rms(decoded->channels[1], 4410, 39690) ==
+    auto bytes = requireValue(codecs::encodeVorbis(d, options));
+    CHECK(codecs::encodeVorbis(d, options).value() == bytes);
+    CHECK(contains(bytes, "OggS"));
+    CHECK(contains(bytes, "TITLE=Loop"));
+    CHECK(contains(bytes, "METADATA_BLOCK_PICTURE="));
+    auto decoded = requireValue(codecs::decodeVorbis(bytes));
+    CHECK(decoded.sampleRate == 44100);
+    CHECK(decoded.frames() == d.frames());  // granule positions trim exactly
+    CHECK(rms(decoded.channels[1], 4410, 39690) ==
           doctest::Approx(rms(d.channels[1], 4410, 39690)).epsilon(0.05));
     options.serial = 99;
-    CHECK(codecs::encodeVorbis(d, options).value() != *bytes);
+    CHECK(codecs::encodeVorbis(d, options).value() != bytes);
     CHECK_FALSE(codecs::decodeVorbis(std::vector<std::uint8_t>{1, 2, 3}));
     options.quality = 11;
     CHECK_FALSE(codecs::encodeVorbis(d, options));

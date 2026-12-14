@@ -9,6 +9,7 @@
 #include <supple/engine/app.h>
 #include <supple/engine/realtime.h>
 #include <supple/imageid/image.h>
+#include <supple/test/result.h>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -336,9 +337,7 @@ struct Bus {
         return bus->execute({std::move(command), j(args), kTest});
     }
     json::Value call(std::string command, std::string args) {
-        auto r = run(std::move(command), std::move(args));
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return *r;
+        return requireValue(run(std::move(command), std::move(args)));
     }
     // A project with the gain on one track and the sine on another, saved as `name`.
     fs::path song(const char* name = "song.json") {
@@ -353,11 +352,7 @@ struct Bus {
     }
     std::string quoted(const fs::path& p) { return json::writeCompact(json::Value(p.string())); }
     // The catalogue entry the app resolves the gain to.
-    host::PluginInfo gain() {
-        auto info = app->lookupPlugin(kGain);
-        REQUIRE(info);
-        return *info;
-    }
+    host::PluginInfo gain() { return requireValue(app->lookupPlugin(kGain)); }
     // The installed gain, as described to the catalogue with another file behind it.
     void installAt(const fs::path& file) {
         auto list = std::vector<host::PluginInfo>(app->plugins()->begin(), app->plugins()->end());
@@ -642,10 +637,9 @@ TEST_CASE("a stock plug-in that is a suspect is offered no bridge") {
     CHECK(entry["stock"].asBool());
     CHECK_FALSE(entry["bridgeable"].asBool());
     REQUIRE_FALSE(entry["suspect"].isNull());
-    auto refused = f.run("plugin.override",
-                         std::string(R"({"plugin": ")") + kGain + R"(", "mode": "bridge"})");
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "plugin.override_unavailable");
+    auto refused = requireError(f.run(
+        "plugin.override", std::string(R"({"plugin": ")") + kGain + R"(", "mode": "bridge"})"));
+    CHECK(refused.code == "plugin.override_unavailable");
 }
 
 TEST_CASE("project.open reads the bytes project.plugins checked, or says the file changed") {
@@ -659,11 +653,10 @@ TEST_CASE("project.open reads the bytes project.plugins checked, or says the fil
     // The file changes after the check (another save, an editor): the load refuses it.
     f.call("track.add", R"({"name": "Pad"})");
     REQUIRE(f.app->save(song));
-    auto refused = f.run("project.open",
-                         R"({"path": )" + f.quoted(song) + R"(, "expect_hash": ")" + hash + "\"}");
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "project.changed");
-    CHECK(refused.error().hint.find("project.plugins") != std::string::npos);
+    auto refused = requireError(f.run(
+        "project.open", R"({"path": )" + f.quoted(song) + R"(, "expect_hash": ")" + hash + "\"}"));
+    CHECK(refused.code == "project.changed");
+    CHECK(refused.hint.find("project.plugins") != std::string::npos);
     // Without the hash it opens, as before.
     CHECK(f.run("project.open", R"({"path": )" + f.quoted(song) + "}"));
 }

@@ -6,6 +6,7 @@
 // LTC output decodes back to the transport. MIDI clock and MTC output
 // (ADR-0073) land on the device's captured MIDI where their audio is heard.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <algorithm>
 #include <chrono>
@@ -130,11 +131,10 @@ struct Rig {
     // so the callback has the command's plan before the next cycle.
     json::Value run(const std::string& command, std::string_view args) {
         if (anticipative) REQUIRE(app->engine()->awaitRendered(std::int64_t{1} << 40));
-        auto r = bus->execute({command, json::parse(args).value(), kOrigin});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+        auto r = requireValue(bus->execute({command, json::parse(args).value(), kOrigin}));
         if (anticipative && !app->engine()->transport().playing)
             REQUIRE(app->engine()->awaitPlan());
-        return *r;
+        return r;
     }
     std::int64_t device = 0;  // frames run
     // One cycle, then the main thread's service, as the app's loop does.
@@ -207,12 +207,11 @@ std::vector<sync::LtcFrame> decodeLtc(const std::vector<float>& ch) {
     sync::LtcDecoderConfig dc;
     dc.sampleRate = kRate;
     dc.expected = sync::FrameRate::Fps30;
-    auto decoder = sync::LtcDecoder::create(dc);
-    REQUIRE(decoder);
+    auto decoder = requireValue(sync::LtcDecoder::create(dc));
     std::vector<sync::LtcFrame> frames;
     for (std::size_t at = 0; at + kBlock <= ch.size(); at += kBlock)
         for (const auto& f :
-             decoder->feed(double(at), std::span<const float>(ch.data() + at, kBlock)))
+             decoder.feed(double(at), std::span<const float>(ch.data() + at, kBlock)))
             frames.push_back(f);
     return frames;
 }
@@ -261,10 +260,9 @@ TEST_CASE("sync settings: get, set, validation, and the status in engine.status"
     for (const char* bad :
          {R"({"source": "smpte"})", R"({"offset_ms": 20000})", R"({"ltc_input": 0})",
           R"({"on_loss": "pause"})", R"({"frames": 3})", R"({"ltc_level_db": 3})"}) {
-        auto r = rig.bus->execute({"sync.set", json::parse(bad).value(), kOrigin});
-        REQUIRE_FALSE(r);
-        INFO(bad, r.error().toString());
-        const Error& e = r.error().details.empty() ? r.error() : r.error().details.front();
+        auto r = requireError(rig.bus->execute({"sync.set", json::parse(bad).value(), kOrigin}));
+        INFO(bad, r.toString());
+        const Error& e = r.details.empty() ? r : r.details.front();
         CHECK(e.code == "sync.settings");
         CHECK_FALSE(e.hint.empty());
     }
@@ -284,9 +282,8 @@ TEST_CASE("sync settings: get, set, validation, and the status in engine.status"
     s.offsetMs = -12.5;
     s.onLoss = "freewheel";
     s.ltcOutput = true;
-    auto back = parseSyncSettings(syncSettingsJson(s));
-    REQUIRE(back);
-    CHECK(*back == s);
+    auto back = requireValue(parseSyncSettings(syncSettingsJson(s)));
+    CHECK(back == s);
     // LTC output is off by default; on, a channel the device lacks (3 of 2)
     // uses its last output, says so, and the setting is kept.
     CHECK_FALSE(SyncSettings{}.ltcOutput);
@@ -502,12 +499,11 @@ TEST_CASE("ltc: chase LTC on an input channel, and write LTC that decodes to the
     sync::LtcEncoderConfig ec;
     ec.sampleRate = kRate;
     ec.mapping = sync::TimecodeMapping{sync::FrameRate::Fps30, {0, 59, 50, 0}};
-    auto master = sync::LtcEncoder::create(ec);
-    REQUIRE(master);
+    auto master = requireValue(sync::LtcEncoder::create(ec));
     const sync::LinearMap masterMap(0.0, 10.0, 1.0 / kRate);
-    master->start(10.0);
+    master.start(10.0);
     rig.audio = [&](std::int64_t from, std::span<float> out) {
-        master->render(double(from), out, masterMap);
+        master.render(double(from), out, masterMap);
     };
     rig.seconds(1.0);
     REQUIRE(rig.transport().playing);
@@ -524,13 +520,12 @@ TEST_CASE("ltc: chase LTC on an input channel, and write LTC that decodes to the
     sync::LtcDecoderConfig dc;
     dc.sampleRate = kRate;
     dc.expected = sync::FrameRate::Fps30;
-    auto decoder = sync::LtcDecoder::create(dc);
-    REQUIRE(decoder);
+    auto decoder = requireValue(sync::LtcDecoder::create(dc));
     std::vector<sync::LtcFrame> frames;
     const auto& ch = captured.channels[2];
     for (std::size_t at = 0; at + kBlock <= ch.size(); at += kBlock)
         for (const auto& f :
-             decoder->feed(double(at), std::span<const float>(ch.data() + at, kBlock)))
+             decoder.feed(double(at), std::span<const float>(ch.data() + at, kBlock)))
             frames.push_back(f);
     REQUIRE(frames.size() > 100);
     // Late frames are where the master's timecode is (to a frame: the chase).
@@ -1028,17 +1023,16 @@ TEST_CASE("midi clock output: clock while stopped, and nothing echoed to the syn
     // The sync master's device ("Clock In"/"Clock Out"): its clock is not sent
     // back to it, with a warning; MTC would still go.
     rig.run("sync.set", R"({"source": "midi_clock", "midi_input": "Clock In"})");
-    auto r = rig.bus->execute(
+    auto r = requireValue(rig.bus->execute(
         {"midi.outputs.set",
          json::parse(R"({"port": "Clock Out", "clock": true, "transport": true, "mtc": true})")
              .value(),
-         kOrigin});
-    REQUIRE(r);
+         kOrigin}));
     const SyncOutput& out = rig.app->engine()->syncConfig().outputs[1];
     CHECK_FALSE(out.clock);
     CHECK_FALSE(out.transport);
     CHECK(out.mtc);
-    auto ports = (*r)["ports"];
+    auto ports = r["ports"];
     REQUIRE(ports.size() == 2);
     auto& clockOut = ports.asArray()[1];
     CHECK(clockOut["name"].asString() == "Clock Out");
@@ -1084,22 +1078,21 @@ TEST_CASE("midi outputs: get, set, validation, engine.status and the JSON round 
          {R"({"port": "Synth", "offset_ms": 5000})", R"({"port": "Synth", "beat": true})",
           R"({"clock": true})", R"({"port": ""})", R"({"port": "Synth", "mtc": 1})",
           R"({"port": "Synth", "enabled": "yes"})"}) {
-        auto r = rig.bus->execute({"midi.outputs.set", json::parse(bad).value(), kOrigin});
-        REQUIRE_FALSE(r);
-        INFO(bad, r.error().toString());
-        const Error& e = r.error().details.empty() ? r.error() : r.error().details.front();
+        auto r =
+            requireError(rig.bus->execute({"midi.outputs.set", json::parse(bad).value(), kOrigin}));
+        INFO(bad, r.toString());
+        const Error& e = r.details.empty() ? r : r.details.front();
         CHECK_FALSE(e.hint.empty());
     }
     // One case-insensitive match names the port; its exact spelling is kept.
     rig.run("midi.outputs.set", R"({"port": "clock out", "mtc": true})");
     CHECK(rig.app->midiOutputsPreferences().contains("Clock Out"));
     // A port that is neither present nor recorded is refused, naming the ports.
-    auto r = rig.bus->execute({"midi.outputs.set",
-                               json::parse(R"({"port": "Drum Machine", "mtc": true})").value(),
-                               kOrigin});
-    REQUIRE_FALSE(r);
-    CHECK(r.error().code == "midi.port_unknown");
-    CHECK(r.error().hint.find("\"Clock Out\"") != std::string::npos);
+    auto r = requireError(rig.bus->execute(
+        {"midi.outputs.set", json::parse(R"({"port": "Drum Machine", "mtc": true})").value(),
+         kOrigin}));
+    CHECK(r.code == "midi.port_unknown");
+    CHECK(r.hint.find("\"Clock Out\"") != std::string::npos);
     auto status = rig.run("engine.status", "{}");
     REQUIRE(status["midi_outputs"].size() == 2);
     CHECK(status["midi_outputs"].asArray()[0]["sends"].asArray()[0].asString() == "clock");
@@ -1113,25 +1106,23 @@ TEST_CASE("midi outputs: get, set, validation, engine.status and the JSON round 
         "spp": true, "clock_while_stopped": true, "future": 3},
         "B": {"mtc": true, "offset_ms": -2.5, "reset_on_stop": false}})")
                            .value();
-    auto back = parseMidiPortPreferences(saved, true);
-    REQUIRE(back);
-    CHECK(json::writeCanonical(midiPortPreferencesJson(*back)) == json::writeCanonical(saved));
-    const auto a = midiPortSettings(*back, "A"), b = midiPortSettings(*back, "B");
+    auto back = requireValue(parseMidiPortPreferences(saved, true));
+    CHECK(json::writeCanonical(midiPortPreferencesJson(back)) == json::writeCanonical(saved));
+    const auto a = midiPortSettings(back, "A"), b = midiPortSettings(back, "B");
     CHECK_FALSE(a.enabled);
     CHECK((a.clock && a.transport && a.spp && a.clockWhileStopped && !a.mtc));
     CHECK((b.mtc && b.offsetMs == -2.5 && !b.resetOnStop && !b.clock));
-    auto wrong = parseMidiPortPreferences(json::parse(R"({"A": {"mtc": 1}})").value(), true);
-    REQUIRE_FALSE(wrong);
-    CHECK(wrong.error().path == "/midi_outputs/A/mtc");
+    auto wrong =
+        requireError(parseMidiPortPreferences(json::parse(R"({"A": {"mtc": 1}})").value(), true));
+    CHECK(wrong.path == "/midi_outputs/A/mtc");
     // Inputs carry no output members; the error names the one found.
     for (const char* member :
          {"reset_on_stop", "clock", "transport", "spp", "mtc", "clock_while_stopped"}) {
         CAPTURE(member);
         auto record = json::Value::object();
         record["A"][member] = true;
-        auto input = parseMidiPortPreferences(record, false);
-        REQUIRE_FALSE(input);
-        CHECK(input.error().path == std::string("/midi_inputs/A/") + member);
+        auto input = requireError(parseMidiPortPreferences(record, false));
+        CHECK(input.path == std::string("/midi_inputs/A/") + member);
     }
 }
 
@@ -1397,7 +1388,7 @@ TEST_CASE("midi outputs: the engine writes the clock members and raises an older
     auto bus = std::make_unique<cmd::Dispatcher>(registry, *app);
     auto r = bus->execute(
         {"midi.outputs.set", json::parse(R"({"port": "synth", "clock": true})").value(), kOrigin});
-    REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+    REQUIRE(r);
     const auto bytes = readFile(options.midiPreferencesFile).value();
     const auto doc = json::parse(std::string(bytes.begin(), bytes.end())).value();
     CHECK(doc.find("schema")->asString() == kPreferencesSchema);
@@ -1564,7 +1555,7 @@ TEST_CASE("midi clock output: engine stop sends Stop from a running cycle") {
                 .ok());
     auto run = [&](const char* name, const char* args) {
         auto r = bus->execute({name, json::parse(args).value(), kOrigin});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+        REQUIRE(r);
     };
     run("midi.outputs.set", R"({"port": "Synth", "clock": true, "transport": true})");
     // A note held on the same port through hardware MIDI routing (ADR-0072).

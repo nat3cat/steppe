@@ -3,6 +3,7 @@
 // take.comp and take.comp.get (session-model §1.5.1): a take stack comped into pieces with
 // seam crossfades, from a loop-recorded item.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -85,7 +86,7 @@ struct CompFixture {
         }
         take["segments"] = std::move(segments);
         auto done = bus->execute({"record.commit", args, origin});
-        REQUIRE_MESSAGE(done, (done ? "" : done.error().toString()));
+        REQUIRE(done);
     }
     ~CompFixture() {
         bus.reset();
@@ -104,9 +105,7 @@ struct CompFixture {
         return bus->execute({command, std::move(args), origin});
     }
     json::Value run(const char* command, std::string_view args = "{}") {
-        auto result = call(command, args);
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        return requireValue(call(command, args));
     }
     // The error of a refused call, checked for code, path and a hint.
     void refused(const char* command, std::string_view args, std::string_view code,
@@ -147,10 +146,9 @@ struct CompFixture {
     // The offline render of the master, left channel, over the first two seconds.
     std::vector<float> render() const {
         auto pool = makePool();
-        auto out = renderOffline(app->head(), pool,
-                                 {.startSeconds = 0, .endSeconds = 2.0, .projectDir = dir});
-        REQUIRE(out);
-        return out->audio.channels[0];
+        auto out = requireValue(renderOffline(
+            app->head(), pool, {.startSeconds = 0, .endSeconds = 2.0, .projectDir = dir}));
+        return out.audio.channels[0];
     }
     // What each take sounds on its own over the whole item, by index.
     std::vector<std::vector<float>> references() {
@@ -428,9 +426,8 @@ TEST_CASE("take.comp: a comp renders in real time as offline, in both executors"
     f.run("take.comp", kSpans);
     const model::Session session = f.app->head();
     auto pool = makePool();
-    auto offline =
-        renderOffline(session, pool, {.startSeconds = 0, .endSeconds = 2.0, .projectDir = f.dir});
-    REQUIRE(offline);
+    auto offline = requireValue(
+        renderOffline(session, pool, {.startSeconds = 0, .endSeconds = 2.0, .projectDir = f.dir}));
     for (const EngineOptions& options :
          {kInCallback, EngineOptions{.workers = 0}, EngineOptions{.workers = 2}}) {
         INFO("anticipative " << options.anticipative << ", workers " << options.workers);
@@ -449,9 +446,9 @@ TEST_CASE("take.comp: a comp renders in real time as offline, in both executors"
         engine.stop();
         const std::uint32_t latency = engine.outputLatency();
         CHECK(engine.processErrors() == 0);
-        CHECK(maxDiff(backend.capture().channels[0], latency, offline->audio.channels[0], 96000) ==
+        CHECK(maxDiff(backend.capture().channels[0], latency, offline.audio.channels[0], 96000) ==
               0.0);
-        CHECK(maxDiff(backend.capture().channels[1], latency, offline->audio.channels[1], 96000) ==
+        CHECK(maxDiff(backend.capture().channels[1], latency, offline.audio.channels[1], 96000) ==
               0.0);
     }
 }
@@ -532,7 +529,7 @@ TEST_CASE("take.comp.get reads a comp, and a saved project reads it alike") {
     auto where = json::Value::object();
     where["path"] = file.string();
     auto saved = f.callValue("project.save", where);
-    REQUIRE_MESSAGE(saved, (saved ? "" : saved.error().toString()));
+    REQUIRE(saved);
     REQUIRE(f.callValue("project.open", where));
     const auto again = f.run("take.comp.get", R"({"item":"it_2"})");
     CHECK(json::writeCompact(again) == json::writeCompact(made));
@@ -603,10 +600,9 @@ TEST_CASE("take.comp refusals carry a code, message, path and hint") {
     }
     SUBCASE("a locked item") {
         f.run("item.set", R"({"item":"it_1","locked":true})");
-        auto result =
-            f.call("take.comp", R"({"item":"it_1","spans":[{"from":1,"to":2,"index":0}]})");
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "item.locked");
+        auto result = requireError(
+            f.call("take.comp", R"({"item":"it_1","spans":[{"from":1,"to":2,"index":0}]})"));
+        CHECK(result.code == "item.locked");
     }
     SUBCASE("items that are not one comp") {
         f.run("take.comp", kSpans);
@@ -937,7 +933,7 @@ TEST_CASE(
         }
         args["spans"] = std::move(spans);
         auto again = f.bus->execute({"take.comp", args, origin});
-        REQUIRE_MESSAGE(again, (again ? "" : again.error().toString()));
+        REQUIRE(again);
         CHECK(model::serializeProject(f.app->head()) == made);
     }
 }
@@ -1089,12 +1085,11 @@ TEST_CASE("take.comp with bypass_groups comps only the named item") {
 TEST_CASE("take.comp on a group names a member that lacks the take index, and changes nothing") {
     GroupFixture f(3, 2);  // tr_2's recording has two passes: no take index 2
     const std::string before = model::serializeProject(f.app->head());
-    auto result = f.call("take.comp", R"({"item":"it_1","crossfade":0.02,
-        "spans":[{"from":0,"to":1,"index":1},{"from":2,"to":3,"index":2}]})");
-    REQUIRE_FALSE(result);
-    CHECK(result.error().code == "comp.group_takes");
-    CHECK(result.error().message.find("tr_2") != std::string::npos);
-    CHECK_FALSE(result.error().hint.empty());
+    auto result = requireError(f.call("take.comp", R"({"item":"it_1","crossfade":0.02,
+        "spans":[{"from":0,"to":1,"index":1},{"from":2,"to":3,"index":2}]})"));
+    CHECK(result.code == "comp.group_takes");
+    CHECK(result.message.find("tr_2") != std::string::npos);
+    CHECK_FALSE(result.hint.empty());
     CHECK(model::serializeProject(f.app->head()) == before);
 }
 
@@ -1105,12 +1100,11 @@ TEST_CASE("take.comp on a group names a member whose items do not span the same 
     f.run("item.set", R"({"item":")" + f.pieces(GroupFixture::track(2)).back().item.str() +
                           R"(","length":0.5,"bypass_groups":true})");
     const std::string before = model::serializeProject(f.app->head());
-    auto result = f.call("take.comp", kGroupSpans);
-    REQUIRE_FALSE(result);
-    CHECK(result.error().code == "comp.group_mismatch");
-    CHECK(result.error().message.find("tr_2") != std::string::npos);
-    CHECK(result.error().path == "/args/members/tr_2");  // the member, not the caller's piece
-    CHECK_FALSE(result.error().hint.empty());
+    auto result = requireError(f.call("take.comp", kGroupSpans));
+    CHECK(result.code == "comp.group_mismatch");
+    CHECK(result.message.find("tr_2") != std::string::npos);
+    CHECK(result.path == "/args/members/tr_2");  // the member, not the caller's piece
+    CHECK_FALSE(result.hint.empty());
     CHECK(model::serializeProject(f.app->head()) == before);
     // take.comp.get does not refuse: it lists the track as not like the lead.
     const auto got = f.run("take.comp.get", R"({"item":"it_1"})");
@@ -1124,25 +1118,23 @@ TEST_CASE("a member's refusals carry the reason and the hint of what is wrong") 
     SUBCASE("an item with fewer takes than a span plays") {
         GroupFixture f(3, 2);  // tr_2 has two takes; a span plays index 2
         const std::string before = model::serializeProject(f.app->head());
-        auto result = f.call("take.comp", R"({"item":"it_1","crossfade":0.02,
-            "spans":[{"from":0,"to":1,"index":2}]})");
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "comp.group_takes");
-        CHECK(result.error().message.find("tr_2") != std::string::npos);
-        CHECK(result.error().hint.find("0..1") != std::string::npos);
-        CHECK(result.error().path == "/args/members/tr_2/items/it_2");
+        auto result = requireError(f.call("take.comp", R"({"item":"it_1","crossfade":0.02,
+            "spans":[{"from":0,"to":1,"index":2}]})"));
+        CHECK(result.code == "comp.group_takes");
+        CHECK(result.message.find("tr_2") != std::string::npos);
+        CHECK(result.hint.find("0..1") != std::string::npos);
+        CHECK(result.path == "/args/members/tr_2/items/it_2");
         CHECK(model::serializeProject(f.app->head()) == before);
     }
     SUBCASE("a looped item") {
         GroupFixture f;
         f.run("item.set", R"({"item":"it_2","loop":true,"bypass_groups":true})");
-        auto result = f.call("take.comp", kGroupSpans);
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "comp.group_mismatch");
-        CHECK(result.error().message.find("tr_2") != std::string::npos);
-        CHECK(result.error().hint.find("loop") != std::string::npos);  // compRun's own hint
-        CHECK(result.error().path == "/args/members/tr_2/items/it_2");
-        CHECK(result.error().hint.find("bypass_groups") != std::string::npos);
+        auto result = requireError(f.call("take.comp", kGroupSpans));
+        CHECK(result.code == "comp.group_mismatch");
+        CHECK(result.message.find("tr_2") != std::string::npos);
+        CHECK(result.hint.find("loop") != std::string::npos);  // compRun's own hint
+        CHECK(result.path == "/args/members/tr_2/items/it_2");
+        CHECK(result.hint.find("bypass_groups") != std::string::npos);
     }
 }
 
@@ -1209,11 +1201,10 @@ TEST_CASE("a member with a one-take item and a several-take item is refused, not
     f.run("take.remove", R"({"take":")" + takes[1].str() + R"("})");
     f.run("take.remove", R"({"take":")" + takes[2].str() + R"("})");
     const std::string before = model::serializeProject(f.app->head());
-    auto result = f.call("take.comp", kGroupSpans);
-    REQUIRE_FALSE(result);
-    CHECK(result.error().code == "comp.group_takes");
-    CHECK(result.error().message.find("tr_2") != std::string::npos);
-    CHECK(result.error().path == "/args/members/tr_2/items/" + byStart[1].second.str());
+    auto result = requireError(f.call("take.comp", kGroupSpans));
+    CHECK(result.code == "comp.group_takes");
+    CHECK(result.message.find("tr_2") != std::string::npos);
+    CHECK(result.path == "/args/members/tr_2/items/" + byStart[1].second.str());
     CHECK(model::serializeProject(f.app->head()) == before);
     // take.comp.get does not refuse: the track is listed as differing, not skipped.
     const auto got = f.run("take.comp.get", R"({"item":"it_1"})");
@@ -1226,10 +1217,9 @@ TEST_CASE("a locked member refuses the whole call before anything is written") {
     GroupFixture f;
     f.run("item.set", R"({"item":"it_2","locked":true,"bypass_groups":true})");
     const std::string before = model::serializeProject(f.app->head());
-    auto result = f.call("take.comp", kGroupSpans);
-    REQUIRE_FALSE(result);
-    CHECK(result.error().code == "item.locked");
-    CHECK(result.error().path == "/args/members/tr_2/items/it_2");  // the member's item
+    auto result = requireError(f.call("take.comp", kGroupSpans));
+    CHECK(result.code == "item.locked");
+    CHECK(result.path == "/args/members/tr_2/items/it_2");  // the member's item
     CHECK(model::serializeProject(f.app->head()) == before);
     // The lead's own lock still points into the call's arguments.
     GroupFixture g;
@@ -1368,21 +1358,20 @@ void readsBackAndEditsFromEveryPiece(CompFixture& f, std::size_t count) {
     REQUIRE(pieces.size() == count);
     const std::string stored = everything(f);
     for (const auto& piece : pieces) {
-        const auto got = f.call("take.comp.get", R"({"item":")" + piece.item.str() + R"("})");
-        REQUIRE_MESSAGE(got, (got ? "" : got.error().toString()));
-        REQUIRE(got->find("pieces")->asArray().size() == count);
+        const auto got =
+            requireValue(f.call("take.comp.get", R"({"item":")" + piece.item.str() + R"("})"));
+        REQUIRE(got.find("pieces")->asArray().size() == count);
         std::string spans;
-        for (const auto& p : got->find("pieces")->asArray()) {
+        for (const auto& p : got.find("pieces")->asArray()) {
             char one[160];
             std::snprintf(one, sizeof one, R"({"from":%.17g,"to":%.17g,"index":%lld})",
                           p.find("from")->asDouble(), p.find("to")->asDouble(),
                           static_cast<long long>(p.find("index")->asInt()));
             spans += (spans.empty() ? "" : ",") + std::string(one);
         }
-        const auto again = f.call(
-            "take.comp", R"({"item":")" + piece.item.str() + R"(","spans":[)" + spans + "]}");
-        REQUIRE_MESSAGE(again, (again ? "" : again.error().toString()));
-        CHECK(again->find("pieces")->asArray().size() == count);
+        const auto again = requireValue(f.call(
+            "take.comp", R"({"item":")" + piece.item.str() + R"(","spans":[)" + spans + "]}"));
+        CHECK(again.find("pieces")->asArray().size() == count);
         CHECK(everything(f) == stored);
     }
 }
@@ -1472,11 +1461,10 @@ TEST_CASE(
                            {"from":1,"to":2,"index":1},{"from":2,"to":4,"index":2}]})");
     // The edge at beat 1.25 leaves the middle piece 0.125 s: the seam at beat 1 (0.2 s a side)
     // no longer fits beside the new one, so it is not kept: both are rebuilt and clamped.
-    auto result =
-        f.call("take.comp", R"({"item":"it_1","spans":[{"from":1.25,"to":4,"index":2}]})");
-    REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-    const json::Value* newer = pieceEndingAt(*result, 1.25);
-    const json::Value* older = pieceEndingAt(*result, 1);
+    auto result = requireValue(
+        f.call("take.comp", R"({"item":"it_1","spans":[{"from":1.25,"to":4,"index":2}]})"));
+    const json::Value* newer = pieceEndingAt(result, 1.25);
+    const json::Value* older = pieceEndingAt(result, 1);
     REQUIRE(newer != nullptr);
     REQUIRE(older != nullptr);
     // Half the middle piece's core each side: 0.0625 s, fades of 0.125 s, not a hard cut and not
@@ -1484,7 +1472,7 @@ TEST_CASE(
     CHECK(newer->find("fade_out")->asDouble() == doctest::Approx(0.125));
     CHECK(older->find("fade_out")->asDouble() == doctest::Approx(0.125));
     bool clamped = false;
-    if (const json::Value* warnings = result->find("warnings"))
+    if (const json::Value* warnings = result.find("warnings"))
         for (const auto& w : warnings->asArray())
             clamped = clamped || w.find("code")->asString() == "comp.crossfade_clamped";
     CHECK(clamped);
@@ -1532,9 +1520,9 @@ TEST_CASE("a rebuilt fade does not run into a hand-set fade that reaches far int
     f.run("item.set", R"({"item":")" + pieces[1].item.str() + R"(","fade_in":0.45})");
     // The take on the far side of the seam at beat 2 changes, in place: that seam is rebuilt,
     // the one at beat 1 (its core as it was) is kept. The rebuilt fade has the room left.
-    auto result = f.call("take.comp", R"({"item":"it_1","spans":[{"from":2,"to":3,"index":0}]})");
-    REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-    const json::Value* rebuilt = pieceEndingAt(*result, 2);
+    auto result = requireValue(
+        f.call("take.comp", R"({"item":"it_1","spans":[{"from":2,"to":3,"index":0}]})"));
+    const json::Value* rebuilt = pieceEndingAt(result, 2);
     REQUIRE(rebuilt != nullptr);
     // The wanted half is the run's longest fade (0.45 s) over two, clamped by the room: 0.1 s.
     CHECK(rebuilt->find("fade_out")->asDouble() == doctest::Approx(0.2));
@@ -1543,7 +1531,7 @@ TEST_CASE("a rebuilt fade does not run into a hand-set fade that reaches far int
     CHECK((now[1].fadeIn + now[1].fadeOut) * f.rate() <=
           static_cast<double>(now[1].end - now[1].start) + 1e-6);
     bool clamped = false;
-    if (const json::Value* warnings = result->find("warnings"))
+    if (const json::Value* warnings = result.find("warnings"))
         for (const auto& w : warnings->asArray())
             clamped = clamped || w.find("code")->asString() == "comp.crossfade_clamped";
     CHECK(clamped);
@@ -1586,13 +1574,13 @@ TEST_CASE("items that skip a clamped middle piece are refused, naming the piece 
     const std::string a = pieces[0].item.str(), b = pieces[1].item.str(), c = pieces[2].item.str();
     // The outer pieces touch at one sample, so C continues A, but B lies between them.
     const std::string before = everything(f);
-    const auto refused = f.call("take.comp", R"({"items":[")" + a + R"(",")" + c +
-                                                 R"("],"spans":[{"from":0,"to":1,"index":1}]})");
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "comp.mismatch");
-    CHECK(refused.error().path == "/args/items/1");
-    CHECK(refused.error().hint.find(b) != std::string::npos);
-    CHECK(refused.error().message.find(b) != std::string::npos);
+    const auto refused =
+        requireError(f.call("take.comp", R"({"items":[")" + a + R"(",")" + c +
+                                             R"("],"spans":[{"from":0,"to":1,"index":1}]})"));
+    CHECK(refused.code == "comp.mismatch");
+    CHECK(refused.path == "/args/items/1");
+    CHECK(refused.hint.find(b) != std::string::npos);
+    CHECK(refused.message.find(b) != std::string::npos);
     CHECK(everything(f) == before);
     // With the middle one listed it is the comp, and the span splits the first piece: four.
     f.run("take.comp", R"({"items":[")" + a + R"(",")" + b + R"(",")" + c +
@@ -1623,10 +1611,10 @@ TEST_CASE("a seam drag without a crossfade that ends inside the next seam's reac
                            {"from":1,"to":3,"index":1},{"from":3,"to":4,"index":0}]})");
     // The drag: the first seam is taken to 2.984, 16 thousandths of a beat before the second seam,
     // with no crossfade given. The second seam (0.5 beat a side) cannot stay beside it.
-    auto result = f.call("take.comp", R"({"item":"it_1","spans":[{"from":0,"to":2.984,"index":0},
-                                                                  {"from":2.984,"to":3,"index":1}]})");
-    REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-    CHECK(result->find("pieces")->asArray().size() == 3);
+    auto result =
+        requireValue(f.call("take.comp", R"({"item":"it_1","spans":[{"from":0,"to":2.984,"index":0},
+                                                                  {"from":2.984,"to":3,"index":1}]})"));
+    CHECK(result.find("pieces")->asArray().size() == 3);
     // No fade is longer than its piece.
     const auto pieces = f.pieces();
     REQUIRE(pieces.size() == 3);
@@ -1638,7 +1626,7 @@ TEST_CASE("a seam drag without a crossfade that ends inside the next seam's reac
     CHECK(pieces[1].fadeOut * f.rate() == doctest::Approx(384.0));
     readsBackAndEditsFromEveryPiece(f, 3);
     bool clamped = false;
-    if (const json::Value* warnings = result->find("warnings"))
+    if (const json::Value* warnings = result.find("warnings"))
         for (const auto& w : warnings->asArray())
             clamped = clamped || w.find("code")->asString() == "comp.crossfade_clamped";
     CHECK(clamped);

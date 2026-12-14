@@ -4,6 +4,7 @@
 // found in the folder join the catalog; an edit rebuilds the modules playing
 // it, in the running engine and in renders.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <atomic>
 #include <chrono>
@@ -107,19 +108,14 @@ struct Fixture {
         return bus->execute({std::move(name), args, origin});
     }
     json::Value run(std::string name, std::string_view text = "{}") {
-        auto args = json::parse(text);
-        REQUIRE(args);
-        auto result = call(std::move(name), *args);
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        auto args = requireValue(json::parse(text));
+        return requireValue(call(std::move(name), args));
     }
     json::Value write(const std::string& name, const std::string& source) {
         json::Value args = json::Value::object();
         args["name"] = name;
         args["source"] = source;
-        auto result = call("module.write", args);
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        return requireValue(call("module.write", args));
     }
     // Console 9 off, and a rack (rk_1) on a new tr_1 whose Notes (mo_2) gate
     // plays into its Out (mo_1): a held note is a constant level.
@@ -132,8 +128,7 @@ struct Fixture {
     // On tr_1 from beat 0, a 4-beat MIDI item holding middle C for `ticks`
     // (960 a beat).
     void heldNote(std::int64_t ticks) {
-        auto tx = app->beginTransaction(origin, "Held timeline note");
-        REQUIRE(tx);
+        auto tx = requireValue(app->beginTransaction(origin, "Held timeline note"));
         model::MidiSource midi;
         midi.sequence.ppq = 960;
         midi.sequence.length = 3840;
@@ -148,7 +143,7 @@ struct Fixture {
         item.takes = {tk};
         item.activeTake = tk;
         app->txn().create(item);
-        REQUIRE(app->commitTransaction(*tx));
+        REQUIRE(app->commitTransaction(tx));
     }
     // tr_1 ("Synth") with rack rk_1: mo_1 its Out, mo_2 a Notes module.
     void notesRack() {
@@ -160,9 +155,8 @@ struct Fixture {
         OfflineSettings settings;
         settings.endSeconds = 0.05;
         settings.threads = 1;
-        auto r = app->renderSession(app->head(), settings);
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return double(r->audio.channels[0][1200]);
+        auto r = requireValue(app->renderSession(app->head(), settings));
+        return double(r.audio.channels[0][1200]);
     }
 };
 
@@ -227,23 +221,21 @@ TEST_CASE("module library: ids stay unique") {
     json::Value args = json::Value::object();
     args["name"] = "myvca";
     args["source"] = vca;
-    auto taken = f.call("module.write", args);
-    REQUIRE_FALSE(taken);
-    CHECK(taken.error().code == "module.id_taken");
+    auto taken = requireError(f.call("module.write", args));
+    CHECK(taken.code == "module.id_taken");
     // A fork takes a new id; a second module with that id is refused.
     json::Value fork = f.run("module.fork", R"({"type": "vca", "id": "com.example.vca"})");
     CHECK(fork["ok"].asBool());
     CHECK(fork["name"].asString() == "vca");
     std::string copy = f.run("module.get", R"({"name": "vca"})")["source"].asString();
     args["source"] = copy;
-    auto twice = f.call("module.write", args);
-    REQUIRE_FALSE(twice);
-    CHECK(twice.error().code == "module.id_taken");
+    auto twice = requireError(f.call("module.write", args));
+    CHECK(twice.code == "module.id_taken");
     // Built-in modules are forked, not edited.
-    auto builtIn = f.call("module.edit", *json::parse(R"({"type": "com.suppleaudio.rack.vca",
-        "edits": [{"old": "VCA", "new": "Amp"}]})"));
-    REQUIRE_FALSE(builtIn);
-    CHECK(builtIn.error().code == "module.built_in");
+    auto builtIn =
+        requireError(f.call("module.edit", *json::parse(R"({"type": "com.suppleaudio.rack.vca",
+        "edits": [{"old": "VCA", "new": "Amp"}]})")));
+    CHECK(builtIn.code == "module.built_in");
 }
 
 TEST_CASE("module library: factory presets set a module's knobs") {
@@ -279,9 +271,9 @@ struct Tone : Module {
     f.run("module.set", R"({"module": "mo_2", "preset": "Loud Saw", "params": {"level": -12}})");
     m = f.app->head().modules.find({model::Kind::Module, 2});
     CHECK(json::writeCompact(m->params) == R"({"level":-12.0,"shape":"saw"})");
-    auto missing = f.call("module.set", *json::parse(R"({"module": "mo_2", "preset": "Nope"})"));
-    REQUIRE_FALSE(missing);
-    CHECK(missing.error().code == "rack.preset");
+    auto missing =
+        requireError(f.call("module.set", *json::parse(R"({"module": "mo_2", "preset": "Nope"})")));
+    CHECK(missing.code == "rack.preset");
     (void)got;
 }
 
@@ -496,10 +488,9 @@ TEST_CASE("rack.probe: a window that would need gigabytes is refused with a hint
         text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     }
     // The default rate is not written: set it on the project object.
-    auto doc = json::parse(text);
-    REQUIRE(doc);
-    (*doc)["project"]["sample_rate"] = 192000.0;
-    text = json::writeCanonical(*doc);
+    auto doc = requireValue(json::parse(text));
+    doc["project"]["sample_rate"] = 192000.0;
+    text = json::writeCanonical(doc);
     {
         std::ofstream out(f.dir / "rate.json", std::ios::binary);
         out << text;
@@ -508,14 +499,13 @@ TEST_CASE("rack.probe: a window that would need gigabytes is refused with a hint
     REQUIRE(f.app->head().project->sampleRate == 192000.0);
     // At a quarter of the speed 10 s of song is 40 s of device time: 8 ports would hold 983 MB.
     f.run("transport.playrate.set", R"({"rate": 0.25})");
-    auto refused = f.call("rack.probe", *json::parse(R"({"rack": "rk_1", "seconds": 10,
+    auto refused = requireError(f.call("rack.probe", *json::parse(R"({"rack": "rk_1", "seconds": 10,
         "ports": ["mo_2.pitch", "mo_2.gate", "mo_2.velocity", "mo_2.pitch", "mo_2.gate",
-                  "mo_2.velocity", "mo_2.pitch", "mo_2.gate"]})"));
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "rack.probe_size");
-    CHECK(refused.error().path == "/args/seconds");
-    CHECK(refused.error().hint.find("probe fewer ports") != std::string::npos);
-    CHECK(refused.error().message.find("limit is 512 MiB") != std::string::npos);
+                  "mo_2.velocity", "mo_2.pitch", "mo_2.gate"]})")));
+    CHECK(refused.code == "rack.probe_size");
+    CHECK(refused.path == "/args/seconds");
+    CHECK(refused.hint.find("probe fewer ports") != std::string::npos);
+    CHECK(refused.message.find("limit is 512 MiB") != std::string::npos);
     // At unity the same project is probed as before (2 ports for a quarter of a second here; the
     // arithmetic test above covers the old worst case, 8 ports of 10.01 s at 384 kHz, 492 MB).
     f.run("transport.playrate.set", R"({"rate": 1})");
@@ -562,19 +552,18 @@ TEST_CASE("rack presets: a patch saved from one rack plays in another") {
                               R"({"rack": "rk_1", "name": "Tremolo", "description": "A wobble"})");
     CHECK(saved["modules"].asInt() == 4);
     CHECK(saved["cables"].asInt() == 4);
-    auto again = f.call("rack.preset.save", *json::parse(R"({"rack": "rk_1", "name": "Tremolo"})"));
-    REQUIRE_FALSE(again);
-    CHECK(again.error().code == "rack.preset_exists");
-    auto badName = f.call("rack.preset.save", *json::parse(R"({"rack": "rk_1", "name": "a/b"})"));
-    REQUIRE_FALSE(badName);
-    CHECK(badName.error().code == "rack.preset_name");
+    auto again = requireError(
+        f.call("rack.preset.save", *json::parse(R"({"rack": "rk_1", "name": "Tremolo"})")));
+    CHECK(again.code == "rack.preset_exists");
+    auto badName = requireError(
+        f.call("rack.preset.save", *json::parse(R"({"rack": "rk_1", "name": "a/b"})")));
+    CHECK(badName.code == "rack.preset_name");
     // The file is canonical: saving the same patch again writes the same bytes.
     const auto file = std::filesystem::path(saved["path"].asString());
-    auto first = readTextFile(file, 1 << 20);
-    REQUIRE(first);
+    auto first = requireValue(readTextFile(file, 1 << 20));
     f.run("rack.preset.save", R"({"rack": "rk_1", "name": "Tremolo", "description": "A wobble",
                                   "replace": true})");
-    CHECK(*readTextFile(file, 1 << 20) == *first);
+    CHECK(*readTextFile(file, 1 << 20) == first);
 
     json::Value list = f.run("rack.preset.list", R"({"query": "wobble"})");
     REQUIRE(list["presets"].asArray().size() == 1);
@@ -625,7 +614,7 @@ TEST_CASE("rack presets: a patch saved from one rack plays in another") {
     // A knob the module no longer has is left out with a warning; a type that
     // is not installed refuses the whole preset.
     auto edited = [&](const std::function<void(json::Value&)>& change) {
-        json::Value doc = *json::parse(*first);
+        json::Value doc = *json::parse(first);
         for (auto& m : doc["modules"].asArray()) change(m);
         return json::writeCanonical(doc);
     };
@@ -644,10 +633,9 @@ TEST_CASE("rack presets: a patch saved from one rack plays in another") {
                                 if (m["type"].asString() == "com.suppleaudio.rack.lfo")
                                     m["type"] = "com.example.not.here";
                             })));
-    auto missing =
-        f.call("rack.preset.load", *json::parse(R"({"rack": "rk_2", "name": "Missing"})"));
-    REQUIRE_FALSE(missing);
-    CHECK(missing.error().code == "rack.unknown_type");
+    auto missing = requireError(
+        f.call("rack.preset.load", *json::parse(R"({"rack": "rk_2", "name": "Missing"})")));
+    CHECK(missing.code == "rack.unknown_type");
     CHECK(f.app->head().modules.size() == before);
 
     json::Value gone = f.run("rack.preset.delete", R"({"name": "Tremolo"})");
@@ -722,15 +710,13 @@ TEST_CASE("rack.capture: a rack's notes become a MIDI item") {
     CHECK(f.app->head().items.find(*model::Id::parse(again["item"].asString())) == nullptr);
     CHECK(f.app->head().items.find(*model::Id::parse(r["item"].asString())) != nullptr);
 
-    auto master = f.call("rack.capture", *json::parse(R"({"rack": "rk_1",
-        "pitch": "mo_2.pitch", "gate": "mo_2.gate", "track": "tr_0"})"));
-    REQUIRE_FALSE(master);
-    CHECK(master.error().code == "track.strip_type");
-    auto input = f.call("rack.capture", *json::parse(R"({"rack": "rk_1",
-        "pitch": "mo_1.l", "gate": "mo_2.gate", "track": "tr_2"})"));
-    REQUIRE_FALSE(input);
-    CHECK(input.error().code == "rack.port");
-    CHECK(input.error().path == "/args/pitch");
+    auto master = requireError(f.call("rack.capture", *json::parse(R"({"rack": "rk_1",
+        "pitch": "mo_2.pitch", "gate": "mo_2.gate", "track": "tr_0"})")));
+    CHECK(master.code == "track.strip_type");
+    auto input = requireError(f.call("rack.capture", *json::parse(R"({"rack": "rk_1",
+        "pitch": "mo_1.l", "gate": "mo_2.gate", "track": "tr_2"})")));
+    CHECK(input.code == "rack.port");
+    CHECK(input.path == "/args/pitch");
 }
 
 TEST_CASE("rack.capture: a master playrate does not stretch the notes it writes") {
@@ -793,18 +779,16 @@ TEST_CASE("rack.patch: named modules and cables in one step, all or nothing") {
 
     // One bad cable: nothing changes.
     const std::size_t modules = s.modules.size(), cables = s.cables.size();
-    auto bad = f.call("rack.patch", *json::parse(R"({"rack": "rk_1",
-        "modules": {"osc2": {"type": "vco"}}, "cables": [["osc2.nope", "mo_1.l"]]})"));
-    REQUIRE_FALSE(bad);
-    CHECK(bad.error().code == "rack.port");
-    CHECK(bad.error().path.rfind("/args/cables/0", 0) == 0);
+    auto bad = requireError(f.call("rack.patch", *json::parse(R"({"rack": "rk_1",
+        "modules": {"osc2": {"type": "vco"}}, "cables": [["osc2.nope", "mo_1.l"]]})")));
+    CHECK(bad.code == "rack.port");
+    CHECK(bad.path.rfind("/args/cables/0", 0) == 0);
     CHECK(f.app->head().modules.size() == modules);
     CHECK(f.app->head().cables.size() == cables);
-    auto unknown = f.call("rack.patch", *json::parse(R"({"rack": "rk_1",
-        "modules": {"osc2": {"type": "vcoo"}}})"));
-    REQUIRE_FALSE(unknown);
-    CHECK(unknown.error().code == "rack.unknown_type");
-    CHECK(unknown.error().path == "/args/modules/osc2/type");
+    auto unknown = requireError(f.call("rack.patch", *json::parse(R"({"rack": "rk_1",
+        "modules": {"osc2": {"type": "vcoo"}}})")));
+    CHECK(unknown.code == "rack.unknown_type");
+    CHECK(unknown.path == "/args/modules/osc2/type");
 }
 
 TEST_CASE("rack.patch: a module's name is its label") {
@@ -971,10 +955,10 @@ TEST_CASE("rack.arrange: lays out a rack's modules in one undo step") {
     CHECK(module("osc")->x < module("amp")->x);
 
     f.run("rack.add", R"({"track": "tr_1"})");  // rk_2, mo_6 Out
-    auto other = f.call("rack.arrange", *json::parse(R"({"rack": "rk_1", "modules": ["mo_6"]})"));
-    REQUIRE_FALSE(other);
-    CHECK(other.error().code == "rack.module");
-    CHECK(other.error().path == "/args/modules/0");
+    auto other = requireError(
+        f.call("rack.arrange", *json::parse(R"({"rack": "rk_1", "modules": ["mo_6"]})")));
+    CHECK(other.code == "rack.module");
+    CHECK(other.path == "/args/modules/0");
 }
 
 TEST_CASE("rack presets: a patch brings its own modules to another library") {
@@ -985,9 +969,8 @@ TEST_CASE("rack presets: a patch brings its own modules to another library") {
     here.run("rack.patch", R"({"rack": "rk_1", "modules": {"lvl": {"type": "com.example.level"}},
                                "cables": [["lvl.out", "mo_1.l"]]})");
     json::Value saved = here.run("rack.preset.save", R"({"rack": "rk_1", "name": "Constant"})");
-    auto text = readTextFile(saved["path"].asString(), 1 << 20);
-    REQUIRE(text);
-    CHECK(text->find("\"sources\"") != std::string::npos);
+    auto text = requireValue(readTextFile(saved["path"].asString(), 1 << 20));
+    CHECK(text.find("\"sources\"") != std::string::npos);
 
     // Another machine: an empty library. The preset installs the module and plays it.
     Fixture there;
@@ -997,22 +980,19 @@ TEST_CASE("rack presets: a patch brings its own modules to another library") {
     json::Value args = json::Value::object();
     args["rack"] = "rk_1";
     args["path"] = saved["path"].asString();
-    auto loaded = there.call("rack.preset.load", args);
-    REQUIRE_MESSAGE(loaded, (loaded ? "" : loaded.error().toString()));
-    REQUIRE((*loaded).find("installed") != nullptr);
-    CHECK((*loaded)["installed"].at(0).asString() == "level");
+    auto loaded = requireValue(there.call("rack.preset.load", args));
+    REQUIRE(loaded.find("installed") != nullptr);
+    CHECK(loaded["installed"].at(0).asString() == "level");
     CHECK(there.level() == doctest::Approx(0.25).epsilon(1e-3));
     // Loaded again, the library has it: nothing to install, no warning.
-    auto again = there.call("rack.preset.load", args);
-    REQUIRE(again);
-    CHECK((*again).find("installed") == nullptr);
-    CHECK((*again).find("warnings") == nullptr);
+    auto again = requireValue(there.call("rack.preset.load", args));
+    CHECK(again.find("installed") == nullptr);
+    CHECK(again.find("warnings") == nullptr);
     // A different module under the same id: the installed one plays, with a warning.
     there.run("module.edit", R"({"name": "level", "edits": [{"old": "0.25", "new": "0.5"}]})");
-    auto differs = there.call("rack.preset.load", args);
-    REQUIRE(differs);
-    REQUIRE((*differs).find("warnings") != nullptr);
-    CHECK((*differs)["warnings"].at(0).find("code")->asString() == "rack.preset_module");
+    auto differs = requireValue(there.call("rack.preset.load", args));
+    REQUIRE(differs.find("warnings") != nullptr);
+    CHECK(differs["warnings"].at(0).find("code")->asString() == "rack.preset_module");
 }
 
 TEST_CASE("rack presets: a replayed step does not install modules (ADR-0076)") {
@@ -1031,11 +1011,10 @@ TEST_CASE("rack presets: a replayed step does not install modules (ADR-0076)") {
     json::Value args = json::Value::object();
     args["rack"] = "rk_1";
     args["path"] = saved["path"].asString();
-    auto replayed =
-        there.app->replay(there.registry, there.app->head(), {{"rack.preset.load", args}},
-                          there.app->versions().nextVersion());
-    REQUIRE_FALSE(replayed);
-    CHECK(replayed.error().code == "rack.preset_module");
+    auto replayed = requireError(there.app->replay(there.registry, there.app->head(),
+                                                   {{"rack.preset.load", args}},
+                                                   there.app->versions().nextVersion()));
+    CHECK(replayed.code == "rack.preset_module");
     CHECK_FALSE(std::filesystem::exists(there.app->moduleDir() / "level"));
     CHECK_FALSE(there.app->replaying());
 }
@@ -1068,9 +1047,8 @@ TEST_CASE("module library: a project keeps copies of the modules it plays") {
     CHECK(edited["ok"].asBool());
     CHECK(there.level() == doctest::Approx(0.5).epsilon(1e-3));
     REQUIRE(there.call("project.save", args));
-    auto saved = readTextFile(copy, 1 << 20);
-    REQUIRE(saved);
-    CHECK(saved->find("0.5") != std::string::npos);
+    auto saved = requireValue(readTextFile(copy, 1 << 20));
+    CHECK(saved.find("0.5") != std::string::npos);
 }
 
 TEST_CASE("module library: a save keeps the modules every kept version plays") {
@@ -1142,14 +1120,13 @@ TEST_CASE("module library: project edits preserve another library type with the 
     const auto original = otherId(kLevel, "com.example.other");
     there.write("level", original);
     openPortable(there, song);
-    auto result = there.call(
+    auto result = requireValue(there.call(
         "module.edit",
-        *json::parse(R"({"type":"com.example.level","edits":[{"old":"0.25","new":"0.5"}]})"));
-    REQUIRE(result);
-    CHECK((*result)["name"].asString() == "level-2");
-    const auto saved = readTextFile(there.app->moduleDir() / "level" / "level.cpp", 1 << 20);
-    REQUIRE(saved);
-    CHECK(*saved == original);
+        *json::parse(R"({"type":"com.example.level","edits":[{"old":"0.25","new":"0.5"}]})")));
+    CHECK(result["name"].asString() == "level-2");
+    const auto saved =
+        requireValue(readTextFile(there.app->moduleDir() / "level" / "level.cpp", 1 << 20));
+    CHECK(saved == original);
     CHECK(there.app->modules()->find("com.example.other") != nullptr);
 }
 
@@ -1159,14 +1136,13 @@ TEST_CASE("module library: project edits resolve an existing library type by id"
     Fixture there;
     there.write("global", kLevel);
     openPortable(there, song);
-    auto result = there.call(
+    auto result = requireValue(there.call(
         "module.edit",
-        *json::parse(R"({"type":"com.example.level","edits":[{"old":"0.25","new":"0.5"}]})"));
-    REQUIRE(result);
-    CHECK((*result)["name"].asString() == "global");
-    const auto saved = readTextFile(there.app->moduleDir() / "global" / "global.cpp", 1 << 20);
-    REQUIRE(saved);
-    CHECK(saved->find("0.5") != std::string::npos);
+        *json::parse(R"({"type":"com.example.level","edits":[{"old":"0.25","new":"0.5"}]})")));
+    CHECK(result["name"].asString() == "global");
+    const auto saved =
+        requireValue(readTextFile(there.app->moduleDir() / "global" / "global.cpp", 1 << 20));
+    CHECK(saved.find("0.5") != std::string::npos);
 }
 
 TEST_CASE("module library: project snapshots keep different types with the same name") {
@@ -1198,17 +1174,15 @@ TEST_CASE("module library: project snapshots preserve occupied destination files
     json::Value args = json::Value::object();
     args["path"] = destination.string();
     REQUIRE(f.call("project.save", args));
-    const auto kept = readTextFile(occupied, 1 << 20);
-    REQUIRE(kept);
-    CHECK(*kept == unrelated);
+    const auto kept = requireValue(readTextFile(occupied, 1 << 20));
+    CHECK(kept == unrelated);
     const auto copy = occupied.parent_path().parent_path() / "level-2" / "level-2.cpp";
     REQUIRE(std::filesystem::exists(copy));
     // Saving an edited implementation updates the same id's suffix, without making another copy.
     f.run("module.edit", R"({"name":"level","edits":[{"old":"0.25","new":"0.5"}]})");
     REQUIRE(f.call("project.save", args));
-    const auto updated = readTextFile(copy, 1 << 20);
-    REQUIRE(updated);
-    CHECK(updated->find("0.5") != std::string::npos);
+    const auto updated = requireValue(readTextFile(copy, 1 << 20));
+    CHECK(updated.find("0.5") != std::string::npos);
     CHECK_FALSE(std::filesystem::exists(copy.parent_path().parent_path() / "level-3"));
     Fixture reopened;
     openPortable(reopened, destination);
@@ -1247,13 +1221,12 @@ TEST_CASE("rack presets: embedded source ids are checked before installation") {
     json::Value a = json::Value::object();
     a["rack"] = "rk_1";
     a["path"] = path.string();
-    auto loaded = f.call("rack.preset.load", a);
-    REQUIRE_FALSE(loaded);
+    auto loaded = requireError(f.call("rack.preset.load", a));
     CHECK(f.app->modules()->find("com.example.level") == nullptr);
-    CHECK(loaded.error().code == "rack.preset_module");
-    CHECK(loaded.error().path == "/args/sources/com.example.requested");
-    CHECK_FALSE(loaded.error().message.empty());
-    CHECK_FALSE(loaded.error().hint.empty());
+    CHECK(loaded.code == "rack.preset_module");
+    CHECK(loaded.path == "/args/sources/com.example.requested");
+    CHECK_FALSE(loaded.message.empty());
+    CHECK_FALSE(loaded.hint.empty());
     CHECK(f.app->modules()->find("com.example.first") == nullptr);
     CHECK_FALSE(std::filesystem::exists(f.app->moduleDir() / "first" / "first.cpp"));
     CHECK_FALSE(std::filesystem::exists(f.app->moduleDir() / "unrelated" / "unrelated.cpp"));
@@ -1270,12 +1243,11 @@ TEST_CASE("module library: project open warns when a broken copy falls back to t
     there.write("level", changed);
     json::Value a = json::Value::object();
     a["path"] = song.string();
-    auto opened = there.call("project.open", a);
-    REQUIRE(opened);
+    auto opened = requireValue(there.call("project.open", a));
     const auto* selected = there.app->modules()->find("com.example.level");
     REQUIRE(selected);
-    REQUIRE(opened->find("warnings"));
-    const auto warning = json::writeCompact((*opened)["warnings"]);
+    REQUIRE(opened.find("warnings"));
+    const auto warning = json::writeCompact(opened["warnings"]);
     CHECK(warning.find("com.example.level") != std::string::npos);
     CHECK(warning.find("level.cpp") != std::string::npos);
     CHECK(warning.find("library version") != std::string::npos);
@@ -1290,10 +1262,9 @@ TEST_CASE("module library: project open reports unreadable copies with affected 
     Fixture there;
     json::Value args = json::Value::object();
     args["path"] = song.string();
-    auto opened = there.call("project.open", args);
-    REQUIRE(opened);
-    REQUIRE(opened->find("warnings"));
-    const std::string warning = json::writeCompact((*opened)["warnings"]);
+    auto opened = requireValue(there.call("project.open", args));
+    REQUIRE(opened.find("warnings"));
+    const std::string warning = json::writeCompact(opened["warnings"]);
     CHECK(warning.find("com.example.level") != std::string::npos);
     CHECK(warning.find("level.cpp") != std::string::npos);
     CHECK(warning.find("unavailable") != std::string::npos);
@@ -1314,9 +1285,8 @@ TEST_CASE("Note Out routes: object endpoints, channel maps, round trip and cycle
     args["to"] = json::Value::object();
     args["to"]["track"] = "tr_2";
     args["midi"] = json::Value::object();
-    auto result = f.call("route.add", args);
-    REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-    const auto route = result->find("id")->asString();
+    auto result = requireValue(f.call("route.add", args));
+    const auto route = result.find("id")->asString();
     auto id = model::Id::parse(route);
     REQUIRE(id);
     const auto* made = f.app->head().routes.find(*id);
@@ -1329,30 +1299,26 @@ TEST_CASE("Note Out routes: object endpoints, channel maps, round trip and cycle
     edits["midi"] = json::parse(R"({"from_channel":3,"to_channel":5})").value();
     auto edited = f.call("route.set", edits);
     REQUIRE(edited);
-    auto reopened = model::parseProject(model::serializeProject(f.app->head()));
-    REQUIRE(reopened);
-    REQUIRE(reopened->routes.find(*id)->midi);
-    CHECK(reopened->routes.find(*id)->midi->fromChannel == 3);
-    CHECK(reopened->routes.find(*id)->midi->toChannel == 5);
+    auto reopened = requireValue(model::parseProject(model::serializeProject(f.app->head())));
+    REQUIRE(reopened.routes.find(*id)->midi);
+    CHECK(reopened.routes.find(*id)->midi->fromChannel == 3);
+    CHECK(reopened.routes.find(*id)->midi->toChannel == 5);
     auto input = f.run("module.add", R"({"rack":"rk_1","type":"in"})");
     json::Value feedback = json::Value::object();
     feedback["from"] = "tr_2";
     feedback["to"] = input["module"];
     const auto before = model::serializeProject(f.app->head());
-    auto cycle = f.call("route.add", feedback);
-    REQUIRE_FALSE(cycle);
-    CHECK(cycle.error().code == "route.cycle");
-    CHECK_FALSE(cycle.error().hint.empty());
+    auto cycle = requireError(f.call("route.add", feedback));
+    CHECK(cycle.code == "route.cycle");
+    CHECK_FALSE(cycle.hint.empty());
     CHECK(model::serializeProject(f.app->head()) == before);
     args.asObject().erase("midi");
-    auto missing = f.call("route.add", args);
-    REQUIRE_FALSE(missing);
-    CHECK(missing.error().code == "route.endpoint");
+    auto missing = requireError(f.call("route.add", args));
+    CHECK(missing.code == "route.endpoint");
     args["midi"] = json::Value::object();
     args["volume_db"] = -3;
-    auto audio = f.call("route.add", args);
-    REQUIRE_FALSE(audio);
-    CHECK(audio.error().code == "route.midi");
+    auto audio = requireError(f.call("route.add", args));
+    CHECK(audio.code == "route.midi");
     json::Value remove = json::Value::object();
     remove["module"] = noteOut;
     REQUIRE(f.call("module.remove", remove));
@@ -1404,8 +1370,7 @@ midi::Sequence noteRecordingScene(Fixture& f, bool instrument) {
     const auto itemId = *model::Id::parse(sourceItem["item"].asString());
     const auto source =
         *f.app->head().takes.find(*f.app->head().items.find(itemId)->activeTake)->source;
-    auto transaction = f.app->beginTransaction(origin, "Equal-pitch voices");
-    REQUIRE(transaction);
+    auto transaction = requireValue(f.app->beginTransaction(origin, "Equal-pitch voices"));
     f.app->txn().modify<model::MidiSource>(source, [](auto& midi) {
         for (auto& note : midi.sequence.notes)
             if (note.pitch == 71) {
@@ -1413,7 +1378,7 @@ midi::Sequence noteRecordingScene(Fixture& f, bool instrument) {
                 note.velocity = 70;  // keep the equal-pitch notes distinct in canonical MIDI
             }
     });
-    REQUIRE(f.app->commitTransaction(*transaction));
+    REQUIRE(f.app->commitTransaction(transaction));
     f.run("track.set",
           R"({"track":"tr_2","armed":true,"record_mode":"midi_replace","monitor":"off"})");
     auto reference = f.run(
@@ -1590,28 +1555,26 @@ TEST_CASE("rack Out recording: the file equals offline output in both executors"
         f.run("module.add", R"({"rack":"rk_1","type":"transport"})");
         f.run("cable.add", R"({"from":"mo_2.beat_phase","to":"mo_1.l"})");
         if (!expected) {
-            auto rendered =
+            auto rendered = requireValue(
                 f.app->renderSession(f.app->head(), {.endSeconds = 2.0,
                                                      .blockSize = 37,
                                                      .threads = 1,
                                                      .track = model::Id{model::Kind::Track, 1},
-                                                     .tap = model::Tap::PreFx});
-            REQUIRE(rendered);
-            expected = std::move(*rendered);
+                                                     .tap = model::Tap::PreFx}));
+            expected = std::move(rendered);
         }
         f.run("track.set", R"({"track":"tr_1","armed":true,"monitor":"off","volume_db":-12})");
         if (inputFx) {
             f.run("fx.add",
                   R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain","chain":"input"})");
-            auto transaction = f.app->beginTransaction(origin, "Input latency");
-            REQUIRE(transaction);
+            auto transaction = requireValue(f.app->beginTransaction(origin, "Input latency"));
             f.app->txn().modify<model::FxInstance>({model::Kind::Fx, 1}, [](auto& fx) {
                 fx.patch =
                     json::parse(
                         R"({"schema":"supple.test-gain-patch/1.0","params":{"latency":"short"}})")
                         .value();
             });
-            REQUIRE(f.app->commitTransaction(*transaction));
+            REQUIRE(f.app->commitTransaction(transaction));
         }
         if (loop) f.run("transport.loop", R"({"start_beat":0,"end_beat":2})");
         DummyBackend backend({.mode = DummyBackend::Mode::Manual});
@@ -1629,19 +1592,18 @@ TEST_CASE("rack Out recording: the file equals offline output in both executors"
         f.app->stopEngine();
         REQUIRE(stopped.find("recorded")->size() == 1);
         auto& result = stopped["recorded"].asArray().front();
-        auto audio = audio::readAudio(result["file"].asString());
-        REQUIRE(audio);
-        REQUIRE(audio->channels.size() == 2);
+        auto audio = requireValue(audio::readAudio(result["file"].asString()));
+        REQUIRE(audio.channels.size() == 2);
         const std::size_t frames = 96000;
         const std::size_t content = inputFx ? frames - 64 : frames;
         for (std::size_t channel = 0; channel < 2; ++channel) {
-            REQUIRE(audio->channels[channel].size() == frames);
-            CHECK(std::memcmp(audio->channels[channel].data(),
+            REQUIRE(audio.channels[channel].size() == frames);
+            CHECK(std::memcmp(audio.channels[channel].data(),
                               expected->audio.channels[channel].data(),
                               content * sizeof(float)) == 0);
             CHECK(std::all_of(
-                audio->channels[channel].begin() + static_cast<std::ptrdiff_t>(content),
-                audio->channels[channel].end(), [](float sample) { return sample == 0; }));
+                audio.channels[channel].begin() + static_cast<std::ptrdiff_t>(content),
+                audio.channels[channel].end(), [](float sample) { return sample == 0; }));
         }
         CHECK(result["lost_frames"] == 0);
         if (loop) CHECK(result["takes"].size() == 2);
@@ -1656,8 +1618,7 @@ TEST_CASE("rack.get: prepared latency includes oversampling and reports individu
     f.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.gain"})");
     f.run("cable.add", R"({"from":"mo_2.out_l","to":"mo_1.l"})");
     auto set = [&](int os, bool bypass = false) {
-        auto tx = f.app->beginTransaction(origin, "Latency mode");
-        REQUIRE(tx);
+        auto tx = requireValue(f.app->beginTransaction(origin, "Latency mode"));
         f.app->txn().modify<model::FxInstance>({model::Kind::Fx, 1}, [&](auto& fx) {
             fx.patch = *json::parse(
                 R"({"schema":"supple.test-gain-patch/1.0","params":{"latency":"short"}})");
@@ -1665,7 +1626,7 @@ TEST_CASE("rack.get: prepared latency includes oversampling and reports individu
         });
         f.app->txn().modify<model::RackModule>({model::Kind::Module, 2},
                                                [&](auto& m) { m.bypass = bypass; });
-        REQUIRE(f.app->commitTransaction(*tx));
+        REQUIRE(f.app->commitTransaction(tx));
     };
     set(1);
     auto rack = f.run("rack.get", R"({"rack":"rk_1","detail":"full"})");
@@ -1675,11 +1636,11 @@ TEST_CASE("rack.get: prepared latency includes oversampling and reports individu
     rack = f.run("rack.get", R"({"rack":"rk_1","detail":"full"})");
     CHECK(rack["latency_samples"].asInt() > 32);  // plug-in latency / 2 plus resampler
     MediaCache media;
-    auto plan = supple::engine::detail::compile(f.app->head(), f.app->instances(), 0, 128);
-    REQUIRE(plan);
-    plan->media = &media;
-    REQUIRE(supple::engine::detail::prepare(*plan, f.app->head()));
-    for (const auto& node : plan->nodes)
+    auto plan =
+        requireValue(supple::engine::detail::compile(f.app->head(), f.app->instances(), 0, 128));
+    plan.media = &media;
+    REQUIRE(supple::engine::detail::prepare(plan, f.app->head()));
+    for (const auto& node : plan.nodes)
         if (node.rack) CHECK(node.latChain == rack["latency_samples"].asInt());
     set(1, true);
     CHECK(f.run("rack.get", R"({"rack":"rk_1","detail":"full"})")["latency_samples"].asInt() == 0);
@@ -1702,11 +1663,11 @@ TEST_CASE("rack.capture: an async snapshot completes once, matches sync bytes an
         f.run("rack.add", R"({"track":"tr_1"})");
         f.run("module.add", R"({"rack":"rk_1","type":"notes"})");
         f.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.gain"})");
-        auto tx = f.app->beginTransaction(origin, "Case-insensitive plugin reference");
-        REQUIRE(tx);
+        auto tx =
+            requireValue(f.app->beginTransaction(origin, "Case-insensitive plugin reference"));
         f.app->txn().modify<model::FxInstance>(
             {model::Kind::Fx, 1}, [](auto& fx) { fx.plugin.id = "COM.SUPPLEAUDIO.TEST.GAIN"; });
-        REQUIRE(f.app->commitTransaction(*tx));
+        REQUIRE(f.app->commitTransaction(tx));
     };
     prepare(sync);
     prepare(async);
@@ -1714,24 +1675,21 @@ TEST_CASE("rack.capture: an async snapshot completes once, matches sync bytes an
     auto args = *json::parse(R"({"rack":"rk_1","track":"tr_2","pitch":"mo_2.pitch",
         "gate":"mo_2.gate","velocity":"mo_2.velocity","beats":4,"at":8,"quantize":0.25,
         "notes":"voice v; 1: C4:q E4:e r:e [G4 B4]:h"})");
-    const auto expected = sync.call("rack.capture", args);
-    REQUIRE(expected);
+    const auto expected = requireValue(sync.call("rack.capture", args));
     const auto version = async.app->head().version;
     args["async"] = true;
-    auto job = async.call("rack.capture", args);
-    REQUIRE(job);
-    REQUIRE(job->find("job"));
+    auto job = requireValue(async.call("rack.capture", args));
+    REQUIRE(job.find("job"));
     CHECK(async.app->head().version == version);
     {
         std::unique_lock lock(mutex);
         cv.wait(lock, [&] { return finished; });
     }
     async.bus->flushJobEvents();
-    auto state = async.bus->jobs().status((*job)["job"].asString());
-    REQUIRE(state);
-    REQUIRE((*state)["status"].asString() == "done");
-    auto& actual = (*state)["result"];
-    CHECK(json::writeCompact(actual) == json::writeCompact(*expected));
+    auto state = requireValue(async.bus->jobs().status(job["job"].asString()));
+    REQUIRE(state["status"].asString() == "done");
+    auto& actual = state["result"];
+    CHECK(json::writeCompact(actual) == json::writeCompact(expected));
     const auto source = *model::Id::parse(actual["source"].asString());
     CHECK(json::writeCompact(model::toJson(*async.app->head().midi.find(source))) ==
           json::writeCompact(model::toJson(*sync.app->head().midi.find(source))));
@@ -1784,8 +1742,7 @@ TEST_CASE("rack.capture: cancelling or changing the target before completion pub
         f.run("module.add", R"({"rack":"rk_1","type":"notes"})");
 
         auto addItem = [&](model::Id track, double at) {
-            auto tx = f.app->beginTransaction(origin, "Target item");
-            REQUIRE(tx);
+            auto tx = requireValue(f.app->beginTransaction(origin, "Target item"));
             model::MidiSource source;
             source.sequence.length = 960;
             source.sequence.notes = {{0, 960, 0, 60, 96, 0}};
@@ -1800,7 +1757,7 @@ TEST_CASE("rack.capture: cancelling or changing the target before completion pub
             item.takes = {takeId};
             item.activeTake = takeId;
             const auto id = f.app->txn().create(item);
-            REQUIRE(f.app->commitTransaction(*tx));
+            REQUIRE(f.app->commitTransaction(tx));
             return id;
         };
         model::Id existing;
@@ -1809,8 +1766,7 @@ TEST_CASE("rack.capture: cancelling or changing the target before completion pub
         if (change == 11)
             f.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.gain"})");
         if (change == 12) {
-            auto tx = f.app->beginTransaction(origin, "Automation item");
-            REQUIRE(tx);
+            auto tx = requireValue(f.app->beginTransaction(origin, "Automation item"));
             model::Envelope env;
             env.target = {{model::Kind::Module, 2}, "voices"};
             const auto envId = f.app->txn().create(env);
@@ -1818,7 +1774,7 @@ TEST_CASE("rack.capture: cancelling or changing the target before completion pub
             item.envelope = envId;
             item.points = {{0, 8}};
             f.app->txn().create(item);
-            REQUIRE(f.app->commitTransaction(*tx));
+            REQUIRE(f.app->commitTransaction(tx));
         }
         if (change == 14) {
             f.run("track.add");
@@ -1842,8 +1798,7 @@ TEST_CASE("rack.capture: cancelling or changing the target before completion pub
             addItem({model::Kind::Track, change == 13 ? 1u : 2u}, change == 8 ? 16 : 0);
         if (change == 10 || change == 11 || change == 12 || change == 14 || change == 15 ||
             change == 16) {
-            auto tx = f.app->beginTransaction(origin, "Concurrent edit");
-            REQUIRE(tx);
+            auto tx = requireValue(f.app->beginTransaction(origin, "Concurrent edit"));
             if (change == 10 || change == 11) {
                 model::Envelope env;
                 env.target = {change == 10 ? model::Id{model::Kind::Module, 2}
@@ -1868,7 +1823,7 @@ TEST_CASE("rack.capture: cancelling or changing the target before completion pub
                 for (const auto& entry : f.app->head().midi)
                     f.app->txn().modify<model::MidiSource>(
                         entry.id, [](auto& source) { source.sequence.notes[0].pitch = 67; });
-            REQUIRE(f.app->commitTransaction(*tx));
+            REQUIRE(f.app->commitTransaction(tx));
         }
         const auto itemsBefore = f.app->head().items.size(), midiBefore = f.app->head().midi.size();
         const auto version = f.app->head().version;
@@ -1885,21 +1840,20 @@ TEST_CASE("rack.capture: cancelling or changing the target before completion pub
         // An unrelated edit is allowed; the worker uses its captured catalogue and session.
         if (change == 6) f.run("track.add");
         f.bus->flushJobEvents();
-        auto state = f.bus->jobs().status(job["job"].asString());
-        REQUIRE(state);
+        auto state = requireValue(f.bus->jobs().status(job["job"].asString()));
         if (change == 6 || change == 7 || change == 8 || change == 13 || change == 14 ||
             change == 15) {
-            CHECK((*state)["status"].asString() == "done");
+            CHECK(state["status"].asString() == "done");
             CHECK(f.app->head().items.size() == itemsBefore + 1);
         } else {
             CHECK(f.app->head().items.size() == itemsBefore);
             CHECK(f.app->head().midi.size() == midiBefore);
             CHECK(f.app->head().version == version);
-            CHECK((*state)["status"].asString() ==
+            CHECK(state["status"].asString() ==
                   ((change == 0 || change == 5) ? "cancelled" : "failed"));
             if (change != 0 && change != 5) {
-                CHECK((*state)["error"]["code"].asString() == "rack.capture_stale");
-                CHECK_FALSE((*state)["error"]["hint"].asString().empty());
+                CHECK(state["error"]["code"].asString() == "rack.capture_stale");
+                CHECK_FALSE(state["error"]["hint"].asString().empty());
             }
         }
     }
@@ -1922,11 +1876,10 @@ TEST_CASE("rack.capture: sync joins a batch, async refuses a transaction") {
     f.run("history.undo");
     CHECK(f.app->head().items.empty());
     args["steps"].asArray()[0]["args"]["async"] = true;
-    const auto refused = f.call("batch", args);
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "batch.step_failed");
-    REQUIRE_FALSE(refused.error().details.empty());
-    CHECK(refused.error().details[0].code == "batch.not_transactional");
+    const auto refused = requireError(f.call("batch", args));
+    CHECK(refused.code == "batch.step_failed");
+    REQUIRE_FALSE(refused.details.empty());
+    CHECK(refused.details[0].code == "batch.not_transactional");
     CHECK(f.app->head().items.empty());
 }
 
@@ -1939,9 +1892,8 @@ TEST_CASE("rack cables: numeric CLAP ids modulate a raw plugin and survive save 
     f.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.raw-gain"})");
     const auto* fx = f.app->head().fx.find({model::Kind::Fx, 1});
     REQUIRE(fx);
-    auto schema = f.app->fxSchema(*fx);
-    REQUIRE(schema);
-    CHECK(schema->isNull());
+    auto schema = requireValue(f.app->fxSchema(*fx));
+    CHECK(schema.isNull());
     f.run("cable.add", R"({"from":"mo_2.playing","to":"mo_3.in_l"})");
     f.run("cable.add", R"({"from":"mo_3.out_l","to":"mo_1.l"})");
     const auto plain = f.level();
@@ -1951,18 +1903,17 @@ TEST_CASE("rack cables: numeric CLAP ids modulate a raw plugin and survive save 
         auto args = json::Value::object();
         args["from"] = "mo_2.playing";
         args["to"] = std::string("fx_1.") + invalid;
-        const auto bad = f.call("cable.add", args);
-        REQUIRE_FALSE(bad);
-        CHECK(bad.error().code == "rack.port");
-        CHECK(bad.error().path == "/args/to");
-        CHECK(bad.error().hint ==
+        const auto bad = requireError(f.call("cable.add", args));
+        CHECK(bad.code == "rack.port");
+        CHECK(bad.path == "/args/to");
+        CHECK(bad.hint ==
               "modulatable parameter keys and numeric ids: 0; fx.describe marks them (modulatable) "
               "and "
               "lists their ranges");
     }
-    auto nonmod = f.call("cable.add", *json::parse(R"({"from":"mo_2.playing","to":"fx_1.1"})"));
-    REQUIRE_FALSE(nonmod);
-    CHECK(nonmod.error().code == "rack.modulation");
+    auto nonmod =
+        requireError(f.call("cable.add", *json::parse(R"({"from":"mo_2.playing","to":"fx_1.1"})")));
+    CHECK(nonmod.code == "rack.modulation");
     auto saved = f.run("rack.preset.save", R"({"rack":"rk_1","name":"Numeric"})");
     auto args = json::Value::object();
     args["path"] = (f.dir / "song.json").string();
@@ -1984,8 +1935,7 @@ TEST_CASE("rack cables: numeric CLAP ids modulate a raw plugin and survive save 
     OfflineSettings settings;
     settings.endSeconds = .05;
     settings.threads = 1;
-    auto offline = f.app->renderSession(f.app->head(), settings);
-    REQUIRE(offline);
+    auto offline = requireValue(f.app->renderSession(f.app->head(), settings));
     // Real time as offline in each executor (the renderer with helpers).
     for (const EngineOptions& options :
          {EngineOptions{.anticipative = false, .workers = 0}, EngineOptions{.workers = 2}}) {
@@ -2000,7 +1950,7 @@ TEST_CASE("rack cables: numeric CLAP ids modulate a raw plugin and survive save 
         }
         const auto delay = f.app->engine()->outputLatency();
         f.app->stopEngine();
-        CHECK(std::equal(offline->audio.channels[0].begin(), offline->audio.channels[0].end(),
+        CHECK(std::equal(offline.audio.channels[0].begin(), offline.audio.channels[0].end(),
                          backend.capture().channels[0].begin() + delay));
     }
 }
@@ -2011,10 +1961,10 @@ TEST_CASE("rack cables: numeric keys work in rack.patch and unknown ids name ava
     f.run("rack.patch", R"({"rack":"rk_1","modules":{"clock":{"type":"transport"},
         "effect":{"plugin":"com.suppleaudio.test.gain"}},
         "cables":[["clock.playing","effect.0",0.1]]})");
-    const auto bad = f.call("cable.add", *json::parse(R"({"from":"mo_2.playing","to":"fx_1.12"})"));
-    REQUIRE_FALSE(bad);
-    CHECK(bad.error().code == "rack.port");
-    CHECK(bad.error().hint ==
+    const auto bad = requireError(
+        f.call("cable.add", *json::parse(R"({"from":"mo_2.playing","to":"fx_1.12"})")));
+    CHECK(bad.code == "rack.port");
+    CHECK(bad.hint ==
           "modulatable parameter keys and numeric ids: gain, 0; fx.describe marks them "
           "(modulatable) and lists their ranges");
     const auto version = f.app->head().version;
@@ -2034,20 +1984,17 @@ TEST_CASE("rack cables: numeric keys work in rack.patch and unknown ids name ava
     CHECK(f.app->head().cables.find({model::Kind::Cable, 1})->to.key == "12");
     // A preset's numeric target is validated too.
     auto saved = f.run("rack.preset.save", R"({"rack":"rk_1","name":"Bad numeric"})");
-    auto text = readTextFile(saved["path"].asString(), 1 << 20);
-    REQUIRE(text);
-    auto preset = json::parse(*text);
-    REQUIRE(preset);
-    (*preset)["cables"].asArray()[0]["to"]["port"] = "999";
-    REQUIRE(writeFileAtomic(saved["path"].asString(), json::writeCanonical(*preset)));
+    auto text = requireValue(readTextFile(saved["path"].asString(), 1 << 20));
+    auto preset = requireValue(json::parse(text));
+    preset["cables"].asArray()[0]["to"]["port"] = "999";
+    REQUIRE(writeFileAtomic(saved["path"].asString(), json::writeCanonical(preset)));
     auto args = json::Value::object();
     args["rack"] = "rk_1";
     args["path"] = saved["path"];
-    auto loaded = f.call("rack.preset.load", args);
-    REQUIRE(loaded);
-    REQUIRE((*loaded)["warnings"].isArray());
-    CHECK((*loaded)["warnings"].asArray().size() == 1);
-    CHECK((*loaded)["warnings"].asArray()[0]["code"].asString() == "rack.preset_cable");
+    auto loaded = requireValue(f.call("rack.preset.load", args));
+    REQUIRE(loaded["warnings"].isArray());
+    CHECK(loaded["warnings"].asArray().size() == 1);
+    CHECK(loaded["warnings"].asArray()[0]["code"].asString() == "rack.preset_cable");
 }
 
 TEST_CASE("rack cables: validation uses restored state and live parameter rescans") {
@@ -2063,9 +2010,9 @@ TEST_CASE("rack cables: validation uses restored state and live parameter rescan
                                            [&](auto& fx) { fx.state = hash; });
     REQUIRE(f.app->commitTransaction(*tx));
     f.run("cable.add", R"({"from":"mo_2.playing","to":"fx_1.105"})");
-    auto missing = f.call("cable.add", *json::parse(R"({"from":"mo_2.playing","to":"fx_1.7"})"));
-    REQUIRE_FALSE(missing);
-    CHECK(missing.error().code == "rack.port");
+    auto missing =
+        requireError(f.call("cable.add", *json::parse(R"({"from":"mo_2.playing","to":"fx_1.7"})")));
+    CHECK(missing.code == "rack.port");
     const auto path = f.dir / "dynamic.json";
     REQUIRE(f.app->save(path));
     Fixture reopened;
@@ -2082,9 +2029,8 @@ TEST_CASE("rack cables: validation uses restored state and live parameter rescan
                                            [&](auto& fx) { fx.state.reset(); });
     REQUIRE(f.app->commitTransaction(*tx));
     const auto* fx = f.app->head().fx.find({model::Kind::Fx, 1});
-    auto instance = f.app->instances().get({model::Kind::Fx, 1}, *fx, f.app->head());
-    REQUIRE(instance);
-    REQUIRE((*instance)->loadState(std::vector<std::uint8_t>{53, 0, 0, 0}));
+    auto instance = requireValue(f.app->instances().get({model::Kind::Fx, 1}, *fx, f.app->head()));
+    REQUIRE(instance->loadState(std::vector<std::uint8_t>{53, 0, 0, 0}));
     f.run("cable.add", R"({"from":"mo_2.playing","to":"fx_1.105"})");
 }
 
@@ -2099,18 +2045,16 @@ TEST_CASE("rack cables: loading probes each FX once and skips probes without war
         args["to"] = "fx_1.0";
         REQUIRE(f.call("cable.add", args));
     }
-    const auto info = f.app->findPlugin("com.suppleaudio.test.gain");
-    REQUIRE(info);
+    const auto info = requireValue(f.app->findPlugin("com.suppleaudio.test.gain"));
     // Keep the library loaded while opening replaces the app's instance pool.
-    auto keeper = host::Instance::create(*info, f.app->options().identity);
-    REQUIRE(keeper);
+    auto keeper = requireValue(host::Instance::create(info, f.app->options().identity));
     struct Control {
         void (*edit)(const clap_plugin_t*, double, std::uint32_t);
         std::uint32_t (*deliveries)(const clap_plugin_t*);
         void (*latency)(const clap_plugin_t*, bool);
         std::uint32_t (*creates)();
     };
-    const auto* raw = (*keeper)->raw();
+    const auto* raw = keeper->raw();
     const auto* control =
         static_cast<const Control*>(raw->get_extension(raw, "supple.test.gain-control"));
     REQUIRE(control);
@@ -2146,11 +2090,10 @@ TEST_CASE("rack cables: numeric ids reject leading zeros with a canonical hint")
         auto args = json::Value::object();
         args["from"] = "mo_2.playing";
         args["to"] = std::string("fx_1.") + key;
-        const auto bad = f.call("cable.add", args);
-        REQUIRE_FALSE(bad);
-        CHECK(bad.error().code == "rack.port");
-        CHECK(bad.error().hint == std::string("use the canonical parameter id ") +
-                                      (key == std::string("00") ? "0" : "12"));
+        const auto bad = requireError(f.call("cable.add", args));
+        CHECK(bad.code == "rack.port");
+        CHECK(bad.hint == std::string("use the canonical parameter id ") +
+                              (key == std::string("00") ? "0" : "12"));
     }
     f.run("cable.add", R"({"from":"mo_2.playing","to":"fx_1.0"})");
 }
@@ -2160,23 +2103,21 @@ TEST_CASE("rack.get: brief uses prepared timing and full alone probes a cold plu
     f.run("rack.add");
     f.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.gain"})");
     f.run("cable.add", R"({"from":"mo_2.out_l","to":"mo_1.l"})");
-    auto tx = f.app->beginTransaction(origin, "Latency");
-    REQUIRE(tx);
+    auto tx = requireValue(f.app->beginTransaction(origin, "Latency"));
     f.app->txn().modify<model::FxInstance>({model::Kind::Fx, 1}, [](auto& fx) {
         fx.patch =
             *json::parse(R"({"schema":"supple.test-gain-patch/1.0","params":{"latency":"short"}})");
     });
-    REQUIRE(f.app->commitTransaction(*tx));
+    REQUIRE(f.app->commitTransaction(tx));
     const auto* fx = f.app->head().fx.find({model::Kind::Fx, 1});
-    auto instance = f.app->instances().get({model::Kind::Fx, 1}, *fx, f.app->head());
-    REQUIRE(instance);
+    auto instance = requireValue(f.app->instances().get({model::Kind::Fx, 1}, *fx, f.app->head()));
     struct Control {
         void (*edit)(const clap_plugin_t*, double, std::uint32_t);
         std::uint32_t (*deliveries)(const clap_plugin_t*);
         void (*latency)(const clap_plugin_t*, bool);
         std::uint32_t (*creates)();
     };
-    const auto* raw = (*instance)->raw();
+    const auto* raw = instance->raw();
     const auto* control =
         static_cast<const Control*>(raw->get_extension(raw, "supple.test.gain-control"));
     REQUIRE(control);
@@ -2193,25 +2134,23 @@ TEST_CASE("rack.get: brief uses prepared timing and full alone probes a cold plu
     CHECK(f.run("rack.get", R"({"rack":"rk_1"})")["latency_samples"].asInt() == 64);
     CHECK(f.run("rack.get", R"({"rack":"rk_1","detail":"full"})")["latency_samples"].asInt() == 64);
     CHECK(control->creates() == prepared);
-    auto txEdit = f.app->beginTransaction(origin, "Preview output");
-    REQUIRE(txEdit);
+    auto txEdit = requireValue(f.app->beginTransaction(origin, "Preview output"));
     model::RackModule output;
     output.rack = {model::Kind::Rack, 1};
     output.type = std::string(model::kOutModule);
     f.app->txn().create(output);
     REQUIRE(f.call("rack.get", *json::parse(R"({"rack":"rk_1"})")));
-    REQUIRE(f.app->rollbackTransaction(*txEdit));
+    REQUIRE(f.app->rollbackTransaction(txEdit));
     f.run("module.add", R"({"rack":"rk_1","type":"notes_out"})");
     f.run("cable.add", R"({"from":"mo_2.out_l","to":"mo_3.gate"})");
     f.run("route.add", R"({"from":{"module":"mo_3"},"to":{"track":"tr_1"},"midi":{}})");
-    auto txMidi = f.app->beginTransaction(origin, "Only Note Out routed");
-    REQUIRE(txMidi);
+    auto txMidi = requireValue(f.app->beginTransaction(origin, "Only Note Out routed"));
     for (const auto& route : f.app->head().routes)
         if (route.value->from.module == model::Id{model::Kind::Module, 1})
             f.app->txn().remove<model::Route>(route.id);
     f.app->txn().modify<model::Track>({model::Kind::Track, 1},
                                       [](auto& tr) { tr.record.input.reset(); });
-    REQUIRE(f.app->commitTransaction(*txMidi));
+    REQUIRE(f.app->commitTransaction(txMidi));
     auto midiTiming = f.run("rack.get", R"({"rack":"rk_1"})");
     CHECK(midiTiming["latency_samples"].asInt() == 64);
     CHECK(midiTiming["note_outs"].asArray()[0]["latency_samples"].asInt() == 64);
@@ -2316,8 +2255,7 @@ struct Deferral {
     // An edit that cannot compile: 257 hardware MIDI sends, over the
     // engine's budget of 256 (engine.midi_budget).
     void addTooManySends() {
-        auto tx = f.app->beginTransaction(origin, "Too many hardware MIDI sends");
-        REQUIRE(tx);
+        auto tx = requireValue(f.app->beginTransaction(origin, "Too many hardware MIDI sends"));
         for (int i = 0; i < 257; ++i) {
             model::Route send;
             send.from.track = *model::Id::parse(track);
@@ -2325,7 +2263,7 @@ struct Deferral {
             send.midi = model::MidiRouting{};
             f.app->txn().create(send);
         }
-        REQUIRE(f.app->commitTransaction(*tx));
+        REQUIRE(f.app->commitTransaction(tx));
     }
     // 1100 playrate moves with no cycle between them fill the 1024-entry
     // scalar queue; `last` is the move after them.
@@ -2555,11 +2493,10 @@ TEST_CASE("rack inputs: MIDI and rack replace each other in either order and acr
         f.run("track.add");
         if (midiFirst) {
             f.run("track.set", R"({"track":"tr_1","record_midi":"*"})");
-            auto tx = f.app->beginTransaction(origin, "MIDI without legacy alias");
-            REQUIRE(tx);
+            auto tx = requireValue(f.app->beginTransaction(origin, "MIDI without legacy alias"));
             f.app->txn().modify<model::Track>({model::Kind::Track, 1},
                                               [](auto& tr) { tr.record.input.reset(); });
-            REQUIRE(f.app->commitTransaction(*tx));
+            REQUIRE(f.app->commitTransaction(tx));
         }
         f.run("rack.add", R"({"track":"tr_1"})");
         const model::Id track{model::Kind::Track, 1};
@@ -2615,11 +2552,10 @@ TEST_CASE("rack inputs: Notes hears a separate monitored MIDI channel in both ex
         item.takes = {tk};
         item.activeTake = tk;
         t.create(item);
-        auto state = t.commit();
-        REQUIRE(state);
-        auto expected = f.app->renderSession(*state, {.endSeconds = .05, .blockSize = 37});
-        REQUIRE(expected);
-        REQUIRE(std::any_of(expected->audio.channels[0].begin(), expected->audio.channels[0].end(),
+        auto state = requireValue(t.commit());
+        auto expected =
+            requireValue(f.app->renderSession(state, {.endSeconds = .05, .blockSize = 37}));
+        REQUIRE(std::any_of(expected.audio.channels[0].begin(), expected.audio.channels[0].end(),
                             [](float value) { return std::abs(value) > .01f; }));
         DummyBackend backend(
             {.mode = DummyBackend::Mode::Manual,
@@ -2654,10 +2590,10 @@ TEST_CASE("rack inputs: Notes hears a separate monitored MIDI channel in both ex
             backend.run(1);
         }
         const auto offset = f.app->engine()->outputLatency();
-        REQUIRE(backend.capture().frames() >= offset + expected->audio.frames());
+        REQUIRE(backend.capture().frames() >= offset + expected.audio.frames());
         for (std::size_t channel = 0; channel < 2; ++channel)
-            CHECK(std::equal(expected->audio.channels[channel].begin(),
-                             expected->audio.channels[channel].end(),
+            CHECK(std::equal(expected.audio.channels[channel].begin(),
+                             expected.audio.channels[channel].end(),
                              backend.capture().channels[channel].begin() + offset));
         CHECK(f.app->engine()->processErrors() == 0);
         REQUIRE(std::abs(backend.capture().channels[0][90 * 37 - 1]) > .01f);
@@ -2701,36 +2637,35 @@ TEST_CASE("rack inputs: pooled modules have one executor across overlapping plan
         f.run("cable.add", R"({"from":"mo_4.gate","to":"mo_3.l"})");
         f.run("route.add", R"({"from":"tr_2","to":"mo_4","midi":{},"tap":"pre_fx"})");
         const auto monitored = f.app->head();
-        auto old = engine::detail::compile(monitored, f.app->instances(), 0, 37);
-        REQUIRE(old);
-        REQUIRE(engine::detail::prepare(*old, monitored));
-        REQUIRE(old->liveGraph->parallelism > 1);
-        old->split = true;
+        auto old = requireValue(engine::detail::compile(monitored, f.app->instances(), 0, 37));
+        REQUIRE(engine::detail::prepare(old, monitored));
+        REQUIRE(old.liveGraph->parallelism > 1);
+        old.split = true;
         // Engine::load normally resolves backend port names after prepare.
-        for (auto& node : old->nodes)
+        for (auto& node : old.nodes)
             if (node.midiIn) node.midiIn->ports = 1;
         const char callback = 0, renderer = 0;
-        engine::detail::adoptRackModules(nullptr, &old->liveModules, &callback);
+        engine::detail::adoptRackModules(nullptr, &old.liveModules, &callback);
         MidiInputEvent on{.size = 3, .bytes = {0x90, 72, 100}};
-        old->deviceMidi = {&on, 1};
+        old.deviceMidi = {&on, 1};
         engine::detail::LiveWorkers live(workers);
         engine::detail::Workers background(workers);
-        REQUIRE(engine::detail::processCallbackBlock(&live, *old, 0, 37, false, true, &callback));
-        old->deviceMidi = {};
+        REQUIRE(engine::detail::processCallbackBlock(&live, old, 0, 37, false, true, &callback));
+        old.deviceMidi = {};
         const auto rackNode = [](auto& plan) -> engine::detail::Node& {
             return *std::find_if(plan.nodes.begin(), plan.nodes.end(),
                                  [](const auto& n) { return bool(n.rack); });
         };
-        REQUIRE(rackNode(*old).rackOuts[0].l.back() > .5f);
+        REQUIRE(rackNode(old).rackOuts[0].l.back() > .5f);
         f.run("track.set", R"({"track":"tr_2","monitor":"off"})");
         auto next = engine::detail::compile(f.app->head(), f.app->instances(), 0, 37);
         REQUIRE(next);
         REQUIRE(engine::detail::prepare(*next, f.app->head()));
         REQUIRE_FALSE(rackNode(*next).live);
-        REQUIRE(old->liveModules == next->rendererModules);
+        REQUIRE(old.liveModules == next->rendererModules);
         // Adoption and even a restart may precede release by the callback.
         // Neither is allowed to bind/reset the old executor's Notes or ports.
-        engine::detail::adoptRackModules(&old->rendererModules, &next->rendererModules, &renderer);
+        engine::detail::adoptRackModules(&old.rendererModules, &next->rendererModules, &renderer);
         engine::detail::locateClass(*next, 0, false);
         std::binary_semaphore ready{0}, go{0};
         bool callbackOk = true, held = true;
@@ -2738,9 +2673,9 @@ TEST_CASE("rack inputs: pooled modules have one executor across overlapping plan
             ready.release();
             go.acquire();
             for (int i = 0; i < 256; ++i) {
-                callbackOk &= engine::detail::processCallbackBlock(&live, *old, 0, 37, false, true,
-                                                                   &callback);
-                for (float value : rackNode(*old).rackOuts[0].l) held &= value == 1.0f;
+                callbackOk &=
+                    engine::detail::processCallbackBlock(&live, old, 0, 37, false, true, &callback);
+                for (float value : rackNode(old).rackOuts[0].l) held &= value == 1.0f;
             }
         });
         ready.acquire();
@@ -2770,7 +2705,7 @@ TEST_CASE("rack inputs: pooled modules have one executor across overlapping plan
         next = std::move(pending);
         // Once the callback adopts, the renderer can claim the retained modules
         // and apply its pending reset. Stopped live notes must not hang.
-        engine::detail::adoptRackModules(&old->liveModules, &next->liveModules, &callback);
+        engine::detail::adoptRackModules(&old.liveModules, &next->liveModules, &callback);
         engine::detail::claimRackModules(next->rendererModules, &renderer);
         REQUIRE(engine::detail::processRendererBlock(&background, *next, 0, 37, &renderer, nullptr,
                                                      false));
@@ -2820,32 +2755,30 @@ TEST_CASE("rack inputs: hosted plugins retain undelivered gates and modulation d
         }
         f.run("cable.add", R"({"from":"mo_3.out_l","to":"mo_1.l"})");
         const auto session = f.app->head();
-        auto expected = f.app->renderSession(session, {.endSeconds = .002, .blockSize = 32});
-        REQUIRE(expected);
-        auto plan = engine::detail::compile(session, f.app->instances(), 0, 32);
-        REQUIRE(plan);
-        REQUIRE(engine::detail::prepare(*plan, session));
-        auto& node = *std::find_if(plan->nodes.begin(), plan->nodes.end(),
+        auto expected =
+            requireValue(f.app->renderSession(session, {.endSeconds = .002, .blockSize = 32}));
+        auto plan = requireValue(engine::detail::compile(session, f.app->instances(), 0, 32));
+        REQUIRE(engine::detail::prepare(plan, session));
+        auto& node = *std::find_if(plan.nodes.begin(), plan.nodes.end(),
                                    [](const auto& n) { return bool(n.rack); });
         auto* plugin = node.rackStages[0].instance;
         REQUIRE(plugin);
         const char callback = 0, renderer = 0;
-        engine::detail::adoptRackModules(nullptr, &plan->modules, &renderer);
+        engine::detail::adoptRackModules(nullptr, &plan.modules, &renderer);
         REQUIRE(plugin->claimOwner(&callback));
         REQUIRE(plugin->startProcessing());
         plugin->reset();
         // Modules have transferred but the hosted instance has not. This
         // block cannot mark its high gate or modulation as delivered.
-        REQUIRE(
-            engine::detail::processCallbackBlock(nullptr, *plan, 0, 32, true, false, &renderer));
+        REQUIRE(engine::detail::processCallbackBlock(nullptr, plan, 0, 32, true, false, &renderer));
         plugin->stopProcessing();
         plugin->setOwner(nullptr);
         REQUIRE(plugin->claimOwner(&renderer));
         REQUIRE(plugin->startProcessing());
         REQUIRE(
-            engine::detail::processCallbackBlock(nullptr, *plan, 32, 32, true, false, &renderer));
+            engine::detail::processCallbackBlock(nullptr, plan, 32, 32, true, false, &renderer));
         CHECK(std::equal(node.rackOuts[0].l.begin(), node.rackOuts[0].l.end(),
-                         expected->audio.channels[0].begin()));
+                         expected.audio.channels[0].begin()));
         CHECK(std::any_of(node.rackOuts[0].l.begin(), node.rackOuts[0].l.end(),
                           [](float v) { return std::abs(v) > .01f; }));
         if (instrument) {
@@ -2856,8 +2789,8 @@ TEST_CASE("rack inputs: hosted plugins retain undelivered gates and modulation d
             plugin->setOwner(nullptr);
             REQUIRE(plugin->claimOwner(&callback));
             REQUIRE(plugin->startProcessing());
-            engine::detail::locate(*plan, 64);
-            REQUIRE(engine::detail::processCallbackBlock(nullptr, *plan, 64, 32, false, false,
+            engine::detail::locate(plan, 64);
+            REQUIRE(engine::detail::processCallbackBlock(nullptr, plan, 64, 32, false, false,
                                                          &renderer));
             if (reattack) {
                 // A different pitch rises before the plug-in returns; a high
@@ -2867,14 +2800,14 @@ TEST_CASE("rack inputs: hosted plugins retain undelivered gates and modulation d
                 feed.events[0].sample = 96;
                 feed.events[0].event.key = 62;
                 feed.next = 0;
-                REQUIRE(engine::detail::processCallbackBlock(nullptr, *plan, 96, 32, true, false,
+                REQUIRE(engine::detail::processCallbackBlock(nullptr, plan, 96, 32, true, false,
                                                              &renderer));
             }
             plugin->stopProcessing();
             plugin->setOwner(nullptr);
             REQUIRE(plugin->claimOwner(&renderer));
             REQUIRE(plugin->startProcessing());
-            REQUIRE(engine::detail::processCallbackBlock(nullptr, *plan, 128, 32, reattack, false,
+            REQUIRE(engine::detail::processCallbackBlock(nullptr, plan, 128, 32, reattack, false,
                                                          &renderer));
             if (reattack) {
                 const auto& events = node.rackStages[0].blockEvents;
@@ -2890,7 +2823,7 @@ TEST_CASE("rack inputs: hosted plugins retain undelivered gates and modulation d
         }
         plugin->stopProcessing();
         plugin->setOwner(nullptr);
-        engine::detail::adoptRackModules(&plan->modules, nullptr, &renderer);
+        engine::detail::adoptRackModules(&plan.modules, nullptr, &renderer);
     }
 }
 
@@ -2911,9 +2844,9 @@ TEST_CASE("module.set: null clears Notes device and source while omission retain
     REQUIRE(f.app->head().modules.find({model::Kind::Module, 2})->device);
     f.run("history.redo");
     CHECK_FALSE(f.app->head().modules.find({model::Kind::Module, 2})->device);
-    auto wrong = f.call("module.set", *json::parse(R"({"module":"mo_1","device":null})"));
-    REQUIRE_FALSE(wrong);
-    CHECK(wrong.error().code == "rack.param");
+    auto wrong =
+        requireError(f.call("module.set", *json::parse(R"({"module":"mo_1","device":null})")));
+    CHECK(wrong.code == "rack.param");
 }
 
 TEST_CASE("rack inputs: hardware audio and MIDI replace each other on a channel") {
@@ -2928,9 +2861,8 @@ TEST_CASE("rack inputs: hardware audio and MIDI replace each other on a channel"
     auto legacy = model::projectToJson(f.app->head());
     legacy["schema"] = "supple.project/2.7";
     legacy["tracks"]["tr_1"]["record"].asObject().erase("midi_input");
-    auto parsed = model::projectFromJson(legacy);
-    REQUIRE(parsed);
-    REQUIRE(model::midiInputRoute(*parsed, tr1));
+    auto parsed = requireValue(model::projectFromJson(legacy));
+    REQUIRE(model::midiInputRoute(parsed, tr1));
     // Hardware audio takes the MIDI route over, as before independent inputs.
     f.run("track.set", R"({"track":"tr_1","record_input":[1,2]})");
     CHECK(record().input == midi);
@@ -2942,10 +2874,10 @@ TEST_CASE("rack inputs: hardware audio and MIDI replace each other on a channel"
     CHECK(record().midiInput == midi);
     CHECK_FALSE(f.app->head().routes.find(*midi)->from.hwChannels);
     CHECK(f.app->head().routes.size() == 1);
-    auto both = f.call("track.set", *json::parse(R"({"track":"tr_1","record_midi":"Keys",
-        "record_input":[3,4]})"));
-    REQUIRE_FALSE(both);
-    CHECK(both.error().code == "track.record_input");
+    auto both =
+        requireError(f.call("track.set", *json::parse(R"({"track":"tr_1","record_midi":"Keys",
+        "record_input":[3,4]})")));
+    CHECK(both.code == "track.record_input");
     // A MIDI-only channel copies as one aliased route.
     f.run("track.duplicate", R"({"tracks":["tr_1"]})");
     const auto* copy = f.app->head().tracks.find({model::Kind::Track, 2});
@@ -2967,11 +2899,10 @@ TEST_CASE("rack inputs: hardware audio and MIDI replace each other on a channel"
          {R"("record_rack":"mo_1","record_midi":"Keys")",
           R"("record_rack":"mo_1","record_input":[1,2])",
           R"("record_rack":"mo_1","record_input":[1,2],"record_midi":"Keys")"}) {
-        auto result =
-            f.call("track.set", *json::parse(std::string(R"({"track":"tr_1",)") + fields + "}"));
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "track.record_input");
-        CHECK_FALSE(result.error().hint.empty());
+        auto result = requireError(
+            f.call("track.set", *json::parse(std::string(R"({"track":"tr_1",)") + fields + "}")));
+        CHECK(result.code == "track.record_input");
+        CHECK_FALSE(result.hint.empty());
     }
 }
 
@@ -2989,10 +2920,9 @@ TEST_CASE("rack inputs: pre-2.9 lost-Out repair agrees with a 2.10 resave") {
         old["routes"][midi.str()]["from"] = *json::parse(R"({"midi_device":"*"})");
         old["routes"][midi.str()]["midi"] = *json::parse(R"({"from_channel":0,"to_channel":0})");
         std::vector<schema::Warning> warnings;
-        auto direct = model::projectFromJson(old, &warnings);
-        REQUIRE_MESSAGE(direct, (direct ? "" : direct.error().toString()));
-        CHECK_FALSE(model::midiInputRoute(*direct, track));
-        CHECK_FALSE(direct->routes.contains(midi));
+        auto direct = requireValue(model::projectFromJson(old, &warnings));
+        CHECK_FALSE(model::midiInputRoute(direct, track));
+        CHECK_FALSE(direct.routes.contains(midi));
         REQUIRE(warnings.size() == 1);
         CHECK(warnings.front().code == "project.input_conflict");
         CHECK(warnings.front().message.find("MIDI input *") != std::string::npos);
@@ -3007,11 +2937,10 @@ TEST_CASE("rack inputs: pre-2.9 lost-Out repair agrees with a 2.10 resave") {
         resaved["project"]["next_ids"]["sd"] = static_cast<std::int64_t>(route.n + 1);
         resaved["tracks"][track.str()]["record"]["input"] = route.str();
         resaved["tracks"][track.str()]["record"]["midi_input"] = midi.str();
-        auto indirect = model::projectFromJson(resaved);
-        REQUIRE(indirect);
-        CHECK(model::serializeProject(*direct) == model::serializeProject(*indirect));
+        auto indirect = requireValue(model::projectFromJson(resaved));
+        CHECK(model::serializeProject(direct) == model::serializeProject(indirect));
         const auto expected = f.app->renderSession(f.app->head(), {.endSeconds = .05});
-        const auto actual = f.app->renderSession(*direct, {.endSeconds = .05});
+        const auto actual = f.app->renderSession(direct, {.endSeconds = .05});
         REQUIRE(expected);
         REQUIRE(actual);
         CHECK(actual->audio.channels == expected->audio.channels);
@@ -3322,20 +3251,18 @@ TEST_CASE("rack inputs: lost-Out repair leaves ambiguous and cyclic reconnection
             old["project"]["next_ids"]["sd"] = static_cast<std::int64_t>(route.n + 1);
         }
         std::vector<schema::Warning> warnings;
-        auto loaded = model::projectFromJson(old, &warnings);
-        REQUIRE_MESSAGE(loaded, (loaded ? "" : loaded.error().toString()));
-        CHECK(model::midiInputRoute(*loaded, track));
-        CHECK(loaded->tracks.find(track)->record.input == midi);
+        auto loaded = requireValue(model::projectFromJson(old, &warnings));
+        CHECK(model::midiInputRoute(loaded, track));
+        CHECK(loaded.tracks.find(track)->record.input == midi);
         REQUIRE(warnings.size() == 1);
         CHECK(warnings.front().code == "project.rack_input_unrepaired");
         if (ambiguous) {
             CHECK(warnings.front().message.find("Choose") != std::string::npos);
             CHECK(warnings.front().message.find("Out") != std::string::npos);
         }
-        const auto bytes = model::serializeProject(*loaded);
-        auto reopened = model::parseProject(bytes);
-        REQUIRE(reopened);
-        CHECK(model::serializeProject(*reopened) == bytes);
+        const auto bytes = model::serializeProject(loaded);
+        auto reopened = requireValue(model::parseProject(bytes));
+        CHECK(model::serializeProject(reopened) == bytes);
     }
 }
 
@@ -3348,12 +3275,11 @@ TEST_CASE("rack inputs: conflict errors identify the second input field") {
              {R"("record_input":[1],"record_rack":"mo_1")", "/record_rack"},
              {R"("record_midi":"Keys","record_rack":"mo_1")", "/record_rack"},
              {R"("record_input":[1],"record_midi":"Keys","record_rack":"mo_1")", "/record_midi"}}) {
-        const auto r =
-            f.call("track.set", *json::parse(std::string(R"({"track":"tr_1",)") + fields + "}"));
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == "track.record_input");
-        CHECK(r.error().path == "/args" + std::string(path));
-        CHECK_FALSE(r.error().hint.empty());
+        const auto r = requireError(
+            f.call("track.set", *json::parse(std::string(R"({"track":"tr_1",)") + fields + "}")));
+        CHECK(r.code == "track.record_input");
+        CHECK(r.path == "/args" + std::string(path));
+        CHECK_FALSE(r.hint.empty());
         CHECK(f.app->head().tracks.find({model::Kind::Track, 1})->record.input == input);
     }
 }

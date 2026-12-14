@@ -5,6 +5,7 @@
 // rack.patch on a fresh rack, and what it cables into the Out is probed, so a
 // renamed module, port, param or choice key breaks this test.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <algorithm>
 #include <chrono>
@@ -91,9 +92,7 @@ struct Fixture {
         std::filesystem::remove_all(dir, ec);
     }
     json::Value run(std::string name, const json::Value& args) {
-        auto result = bus->execute({std::move(name), args, origin});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        return requireValue(bus->execute({std::move(name), args, origin}));
     }
 };
 

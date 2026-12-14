@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 #include <supple/engine/offline.h>
 #include <supple/engine/realtime.h>
+#include <supple/test/result.h>
 #include <algorithm>
 #include <array>
 #include "bridge_patience.h"
@@ -31,9 +32,8 @@ TEST_CASE("engine bridge failures retain scope, structured errors and restart ow
             ids[i] = edit.create(fx);
             edit.modify<model::Track>(trackId, [&](auto& item) { item.chain.push_back(ids[i]); });
         }
-        auto committed = edit.commit();
-        REQUIRE(committed);
-        const auto& session = *committed;
+        auto committed = requireValue(edit.commit());
+        const auto& session = committed;
         InstancePool pool([](const model::PluginRef& ref) -> Result<host::PluginInfo> {
             const std::filesystem::path fixture = FIXTURE_CLAP_PATH;
             host::ScanOptions options;
@@ -46,9 +46,8 @@ TEST_CASE("engine bridge failures retain scope, structured errors and restart ow
         });
         std::array<host::Instance*, 3> instances{};
         for (std::size_t i = 0; i < ids.size(); ++i) {
-            auto loaded = pool.get(ids[i], *session.fx.find(ids[i]), session);
-            REQUIRE_MESSAGE(loaded, (loaded ? "" : loaded.error().toString()));
-            instances[i] = *loaded;
+            auto loaded = requireValue(pool.get(ids[i], *session.fx.find(ids[i]), session));
+            instances[i] = loaded;
             REQUIRE(instances[i]->isolated());
             REQUIRE(instances[i]->activate(48000, 1, 64));
             REQUIRE(instances[i]->startProcessing());
@@ -90,10 +89,9 @@ TEST_CASE("engine bridge failures retain scope, structured errors and restart ow
         }
         for (std::size_t i = 0; i < 2; ++i) pool.restart(ids[i]);
         for (std::size_t i = 0; i < 2; ++i) {
-            auto restarted = pool.get(ids[i], *session.fx.find(ids[i]), session);
-            REQUIRE(restarted);
-            CHECK_FALSE((*restarted)->failed());
-            CHECK((*restarted)->bridgePid() != sharedPid);
+            auto restarted = requireValue(pool.get(ids[i], *session.fx.find(ids[i]), session));
+            CHECK_FALSE(restarted->failed());
+            CHECK(restarted->bridgePid() != sharedPid);
         }
         CHECK(pool.find(ids[0])->bridgePid() == pool.find(ids[1])->bridgePid());
         CHECK(pool.find(ids[2])->bridgePid() == dedicatedPid);
@@ -123,9 +121,8 @@ TEST_CASE("inherit resolves third-party plug-ins to the default isolation, stock
         item.chain.push_back(inheritId);
         item.chain.push_back(namedId);
     });
-    auto committed = edit.commit();
-    REQUIRE(committed);
-    const auto& session = *committed;
+    auto committed = requireValue(edit.commit());
+    const auto& session = committed;
     const std::filesystem::path fixture = FIXTURE_CLAP_PATH;
     const std::filesystem::path elsewhere = std::filesystem::path(STOCK_CLAP_DIR);
     auto pool = [&](model::Isolation byDefault, const std::filesystem::path& stock) {
@@ -144,9 +141,7 @@ TEST_CASE("inherit resolves third-party plug-ins to the default isolation, stock
         return made;
     };
     auto load = [&](InstancePool& p, model::Id id) {
-        auto loaded = p.get(id, *session.fx.find(id), session);
-        REQUIRE_MESSAGE(loaded, (loaded ? "" : loaded.error().toString()));
-        return *loaded;
+        return requireValue(p.get(id, *session.fx.find(id), session));
     };
     SUBCASE("the shipped default: in process") {
         InstancePool plain([](const model::PluginRef&) -> Result<host::PluginInfo> {

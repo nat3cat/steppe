@@ -3,6 +3,7 @@
 #include <supple/harmony/harmony.h>
 
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <algorithm>
 #include <atomic>
@@ -239,10 +240,9 @@ TEST_CASE("chord symbols parse to a canonical form and print back") {
     CHECK(*parseChord("D#m") != *parseChord("Ebm"));  // spelling is kept
     // Every name the table takes round trips through the canonical form.
     for (const auto& [quality, intervals] : chordQualities()) {
-        const auto chord = parseChord("A" + quality);
-        REQUIRE(chord);
-        CHECK(chord->quality == canonicalQuality(quality));
-        CHECK(*parseChord(printChord(*chord)) == *chord);
+        const auto chord = requireValue(parseChord("A" + quality));
+        CHECK(chord.quality == canonicalQuality(quality));
+        CHECK(*parseChord(printChord(chord)) == chord);
         // Aliases share intervals with their canonical name.
         CHECK(chordQualities().at(std::string(canonicalQuality(quality))) == intervals);
     }
@@ -252,11 +252,10 @@ TEST_CASE("chord symbols parse to a canonical form and print back") {
 TEST_CASE("chord symbols that do not parse say why") {
     CHECK(parseChord("").error().code == "chord.bad_root");
     CHECK(parseChord("H7").error().code == "chord.bad_root");
-    const auto quality = parseChord("Cfoo");
-    REQUIRE_FALSE(quality);
-    CHECK(quality.error().code == "chord.unknown_quality");
-    CHECK(quality.error().message.find("'foo'") != std::string::npos);
-    CHECK(quality.error().hint.find("maj7") != std::string::npos);
+    const auto quality = requireError(parseChord("Cfoo"));
+    CHECK(quality.code == "chord.unknown_quality");
+    CHECK(quality.message.find("'foo'") != std::string::npos);
+    CHECK(quality.hint.find("maj7") != std::string::npos);
     CHECK(parseChord("C/H").error().code == "chord.bad_bass");
     CHECK(parseChord("C/").error().code == "chord.bad_bass");
 }

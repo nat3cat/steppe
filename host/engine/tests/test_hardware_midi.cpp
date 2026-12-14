@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <algorithm>
 #include "../../../tests/file_platform.h"
 #include "engine_fixture.h"
@@ -67,9 +68,8 @@ struct Session {
         send.midi = model::MidiRouting{3, 5};
         send.tap = tap;
         route = edit.create(send);
-        auto result = edit.commit();
-        REQUIRE(result);
-        value = *result;
+        auto result = requireValue(edit.commit());
+        value = result;
     }
 };
 void run(Engine& engine, DummyBackend& backend, bool anticipative, unsigned cycles) {
@@ -105,9 +105,8 @@ TEST_CASE(
                     auto pool = hardwarePool();
                     MediaCache media;
                     auto referencePool = hardwarePool();
-                    auto offline = renderOffline(session.value, referencePool,
-                                                 {.startSeconds = 0, .endSeconds = .1});
-                    REQUIRE(offline);
+                    auto offline = requireValue(renderOffline(
+                        session.value, referencePool, {.startSeconds = 0, .endSeconds = .1}));
                     DummyBackend backend({.captureFrames = 8192,
                                           .midiOutputPorts = {"Synth"},
                                           .midiOutputLatency = {latency}});
@@ -131,9 +130,9 @@ TEST_CASE(
                     for (std::size_t c = 0; c < 2; ++c)
                         for (std::size_t f = 0; f < 4800; ++f)
                             if (backend.capture().channels[c][f + delay] !=
-                                offline->audio.channels[c][f]) {
+                                offline.audio.channels[c][f]) {
                                 CHECK(backend.capture().channels[c][f + delay] ==
-                                      offline->audio.channels[c][f]);
+                                      offline.audio.channels[c][f]);
                                 break;
                             }
                     engine.stop();
@@ -277,20 +276,18 @@ TEST_CASE("hardware MIDI: machine preferences, commands and project save/reopen"
         EngineRegistry registry;
         cmd::Dispatcher bus(registry, **app);
         auto call = [&](const char* command, const std::string& args) {
-            auto result = bus.execute(
-                {command, json::parse(args).value(), {cmd::Origin::Type::Ui, "test", {}}});
-            REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-            return *result;
+            return requireValue(bus.execute(
+                {command, json::parse(args).value(), {cmd::Origin::Type::Ui, "test", {}}}));
         };
         call("midi.outputs.set",
              R"({"port":"sYnTh","enabled":false,"offset_ms":-2,"reset_on_stop":false})");
         call("midi.inputs.set", R"({"port":"Keys","offset_ms":3})");
         CHECK_FALSE((*app)->midiOutputsPreferences().contains("sYnTh"));
-        auto unknown = bus.execute({"midi.outputs.set",
-                                    json::parse(R"({"port":"typo","enabled":false})").value(),
-                                    {cmd::Origin::Type::Ui, "test", {}}});
-        REQUIRE_FALSE(unknown);
-        CHECK(unknown.error().hint.find("Synth") != std::string::npos);
+        auto unknown =
+            requireError(bus.execute({"midi.outputs.set",
+                                      json::parse(R"({"port":"typo","enabled":false})").value(),
+                                      {cmd::Origin::Type::Ui, "test", {}}}));
+        CHECK(unknown.hint.find("Synth") != std::string::npos);
         auto ambiguous = (*app)->midiOutputsPreferences();
         ambiguous["synth"] = json::Value::object();
         REQUIRE((*app)->setMidiPreferences((*app)->midiInputsPreferences(), ambiguous, false));
@@ -322,12 +319,10 @@ TEST_CASE("hardware MIDI: machine preferences, commands and project save/reopen"
         records["Synth"]["clock"] = true;
         REQUIRE((*app)->setMidiPreferences((*app)->midiInputsPreferences(), records));
     }
-    const auto saved = readFile(options.midiPreferencesFile);
-    REQUIRE(saved);
-    const auto prefs =
-        json::parse(std::string_view(reinterpret_cast<const char*>(saved->data()), saved->size()));
-    REQUIRE(prefs);
-    CHECK(prefs->find("schema")->asString() == kPreferencesSchema);
+    const auto saved = requireValue(readFile(options.midiPreferencesFile));
+    const auto prefs = requireValue(
+        json::parse(std::string_view(reinterpret_cast<const char*>(saved.data()), saved.size())));
+    CHECK(prefs.find("schema")->asString() == kPreferencesSchema);
     app->reset();
     app = EngineApp::create(options);
     REQUIRE(app);
@@ -338,9 +333,8 @@ TEST_CASE("hardware MIDI: machine preferences, commands and project save/reopen"
     // A canonical session round trip retains the hardware endpoint and MIDI channel controls.
     Session session;
     auto encoded = model::projectToJson(session.value);
-    auto decoded = model::projectFromJson(encoded);
-    REQUIRE(decoded);
-    CHECK(decoded->routes.find(session.route)->to.midiDevice ==
+    auto decoded = requireValue(model::projectFromJson(encoded));
+    CHECK(decoded.routes.find(session.route)->to.midiDevice ==
           session.value.routes.find(session.route)->to.midiDevice);
     encoded["routes"][session.route.str()]["from"] =
         json::parse(R"({"midi_device":"Keys"})").value();
@@ -369,8 +363,7 @@ TEST_CASE("hardware MIDI: rack Note Out reaches a named output in both executors
             r.from = {};
             r.from.module = out;
         });
-        const auto s = edit.commit();
-        REQUIRE(s);
+        const auto s = requireValue(edit.commit());
         auto pool = hardwarePool();
         MediaCache media;
         DummyBackend backend({.midiOutputPorts = {"Synth"}});
@@ -378,7 +371,7 @@ TEST_CASE("hardware MIDI: rack Note Out reaches a named output in both executors
             pool, media,
             {.anticipative = anticipative, .renderBlock = 64, .renderAheadMs = 10, .workers = 0});
         REQUIRE(engine.start(backend, {.blockSize = 64, .midiOutputs = true}));
-        REQUIRE(engine.load(*s));
+        REQUIRE(engine.load(s));
         engine.play();
         run(engine, backend, anticipative, 10);
         REQUIRE(events(backend, 0x94).size() == 1);
@@ -411,8 +404,7 @@ TEST_CASE("hardware MIDI: route and source mute automation follow compensated MI
             lane.points = {{0, 0, model::PointShape::Square, 0},
                            {96. / 48000, 1, model::PointShape::Square, 0}};
             edit.create(lane);
-            const auto s = edit.commit();
-            REQUIRE(s);
+            const auto s = requireValue(edit.commit());
             auto pool = hardwarePool();
             MediaCache media;
             DummyBackend backend({.midiOutputPorts = {"Synth"}});
@@ -422,7 +414,7 @@ TEST_CASE("hardware MIDI: route and source mute automation follow compensated MI
                            .renderAheadMs = 10,
                            .workers = 0});
             REQUIRE(engine.start(backend, {.blockSize = 64, .midiOutputs = true}));
-            REQUIRE(engine.load(*s));
+            REQUIRE(engine.load(s));
             engine.play();
             run(engine, backend, anticipative, 30);
             REQUIRE(events(backend, 0x94).size() == 1);
@@ -454,8 +446,7 @@ TEST_CASE("hardware MIDI: existing channel input monitoring reaches output while
                     t.record.input = id;
                     t.record.midiInput = id;
                 });
-                const auto s = edit.commit();
-                REQUIRE(s);
+                const auto s = requireValue(edit.commit());
                 auto pool = hardwarePool();
                 MediaCache media;
                 DummyBackend backend({.midiOutputPorts = {"Synth"},
@@ -474,7 +465,7 @@ TEST_CASE("hardware MIDI: existing channel input monitoring reaches output while
                 REQUIRE(engine.start(backend,
                                      {.blockSize = 64, .midiInputs = true, .midiOutputs = true}));
                 engine.setMidiPreferences({}, outputSettings(offset, true, reset));
-                REQUIRE(engine.load(*s));
+                REQUIRE(engine.load(s));
                 REQUIRE(engine.awaitPlan());
                 run(engine, backend, anticipative, 100);
                 REQUIRE(events(backend, 0x94).size() == 1);
@@ -789,22 +780,21 @@ TEST_CASE("hardware MIDI: startup skips malformed preference records and reports
     REQUIRE(writeFileAtomic(
         options.midiPreferencesFile,
         R"({"schema":"supple.preferences/1.6","midi_outputs":{"Synth":{"offset_ms":2000},"Drums":{"enabled":false}},"midi_inputs":{"Broken":{"enabled":3},"Keyboard":{"offset_ms":5}}})"));
-    auto app = EngineApp::create(options);
-    REQUIRE(app);
-    CHECK_FALSE((*app)->midiOutputsPreferences().contains("Synth"));
-    CHECK_FALSE((*app)->midiInputsPreferences().contains("Broken"));
-    CHECK_FALSE(midiPortSettings((*app)->midiOutputsPreferences(), "Drums").enabled);
-    CHECK(midiPortSettings((*app)->midiInputsPreferences(), "Keyboard").offsetMs == 5);
+    auto app = requireValue(EngineApp::create(options));
+    CHECK_FALSE(app->midiOutputsPreferences().contains("Synth"));
+    CHECK_FALSE(app->midiInputsPreferences().contains("Broken"));
+    CHECK_FALSE(midiPortSettings(app->midiOutputsPreferences(), "Drums").enabled);
+    CHECK(midiPortSettings(app->midiInputsPreferences(), "Keyboard").offsetMs == 5);
     {
         EngineRegistry registry;
-        cmd::Dispatcher bus(registry, **app);
+        cmd::Dispatcher bus(registry, *app);
         for (bool output : {false, true}) {
-            const auto state = bus.execute({output ? "midi.outputs.get" : "midi.inputs.get",
-                                            json::Value::object(),
-                                            {cmd::Origin::Type::Ui, "test", {}}});
-            REQUIRE(state);
+            const auto state =
+                requireValue(bus.execute({output ? "midi.outputs.get" : "midi.inputs.get",
+                                          json::Value::object(),
+                                          {cmd::Origin::Type::Ui, "test", {}}}));
             bool found = false;
-            for (const auto& port : state->find("ports")->asArray()) {
+            for (const auto& port : state.find("ports")->asArray()) {
                 if (port.find("name")->asString() != (output ? "Synth" : "Broken")) continue;
                 CHECK(port.find("offset_ms")->asDouble() == 0);
                 for (const auto& warning : port.find("warnings")->asArray())
@@ -820,14 +810,14 @@ TEST_CASE("hardware MIDI: startup skips malformed preference records and reports
         }
         auto edits = json::Value::object();
         edits["offset_ms"] = 2;
-        REQUIRE((*app)->setMidiPort(true, "synth", edits));
-        CHECK(midiPortSettings((*app)->midiOutputsPreferences(), "Synth").offsetMs == 2);
-        const auto corrected = (*app)->midiPortsState(true);
+        REQUIRE(app->setMidiPort(true, "synth", edits));
+        CHECK(midiPortSettings(app->midiOutputsPreferences(), "Synth").offsetMs == 2);
+        const auto corrected = app->midiPortsState(true);
         for (const auto& port : corrected.asArray())
             for (const auto& warning : port.find("warnings")->asArray())
                 CHECK(warning.find("code") == nullptr);
     }
-    app->reset();
+    app.reset();
     std::filesystem::remove_all(dir);
 }
 
@@ -992,12 +982,9 @@ TEST_CASE("hardware MIDI: unrelated preference writes retain malformed raw recor
     auto app = EngineApp::create(options);
     REQUIRE(app);
     auto read = [&](const std::filesystem::path& file) {
-        const auto bytes = readFile(file);
-        REQUIRE(bytes);
-        auto value = json::parse(
-            std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
-        REQUIRE(value);
-        return *value;
+        const auto bytes = requireValue(readFile(file));
+        return requireValue(json::parse(
+            std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size())));
     };
     auto checkRaw = [&](json::Value saved) {
         CHECK(saved["midi_outputs"]["Synth"] == *original.find("midi_outputs")->find("Synth"));
@@ -1067,11 +1054,9 @@ TEST_CASE("hardware MIDI: a skipped record corrected to every default stays corr
         auto edit = json::Value::object();
         edit[field] = !output;  // clock false, or an input enabled: every default
         REQUIRE((*app)->setMidiPort(output, "sYnTh", edit));
-        const auto bytes = readFile(options.midiPreferencesFile);
-        REQUIRE(bytes);
+        const auto bytes = requireValue(readFile(options.midiPreferencesFile));
         const auto saved =
-            json::parse(
-                std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()))
+            json::parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()))
                 .value();
         CHECK(saved.find(section)->find("Synth") == nullptr);
         CHECK(*saved.find(section)->find("Other") == *doc.find(section)->find("Other"));

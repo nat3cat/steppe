@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 #include <doctest/doctest.h>
 #include <stb_image.h>
+#include <supple/test/result.h>
 
 #include <algorithm>
 #include <array>
@@ -408,8 +409,7 @@ TEST_CASE("clicks, focus traversal and keys reach the right nodes") {
 
 TEST_CASE("input addressed to another window (a plug-in editor) never reaches the root") {
     REQUIRE_GL();
-    auto other = gui::Window::open(*fixture().platform, {"other", 200, 120, false});
-    REQUIRE(other);
+    auto other = requireValue(gui::Window::open(*fixture().platform, {"other", 200, 120, false}));
     Root root(*fixture().window, fixture().fonts, Theme::dark());
     auto content = std::make_unique<Node>("root");
     content->layout.dir = Layout::Dir::Row;
@@ -437,7 +437,7 @@ TEST_CASE("input addressed to another window (a plug-in editor) never reaches th
         k.key.key = SDLK_T;
         root.handle(k);
     };
-    press((*other)->id());
+    press(other->id());
     CHECK(clicks == 0);
     CHECK(keys == 0);
     press(fixture().window->id());
@@ -446,20 +446,17 @@ TEST_CASE("input addressed to another window (a plug-in editor) never reaches th
 }
 
 TEST_CASE("theme JSON overrides tokens and reports bad values with their path") {
-    auto doc = json::parse(R"({"schema": "supple.theme/1.0", "name": "test",
-        "colors": {"accent": "#102030"}, "space": {"m": 20}})");
-    REQUIRE(doc);
-    auto theme = Theme::fromJson(*doc, Theme::dark());
-    REQUIRE(theme);
-    CHECK(theme->name() == "test");
-    CHECK(theme->color("accent") == Color::hex(0x102030));
-    CHECK(theme->color("ink") == Theme::dark().color("ink"));  // untouched tokens keep the base
-    CHECK(theme->space("m") == 20);
-    CHECK(theme->color("no-such-token") == Color::hex(0xff00ff));
+    auto doc = requireValue(json::parse(R"({"schema": "supple.theme/1.0", "name": "test",
+        "colors": {"accent": "#102030"}, "space": {"m": 20}})"));
+    auto theme = requireValue(Theme::fromJson(doc, Theme::dark()));
+    CHECK(theme.name() == "test");
+    CHECK(theme.color("accent") == Color::hex(0x102030));
+    CHECK(theme.color("ink") == Theme::dark().color("ink"));  // untouched tokens keep the base
+    CHECK(theme.space("m") == 20);
+    CHECK(theme.color("no-such-token") == Color::hex(0xff00ff));
     auto bad = json::parse(R"({"schema": "supple.theme/1.0", "colors": {"accent": "blue"}})");
-    auto rejected = Theme::fromJson(*bad, Theme::dark());
-    REQUIRE_FALSE(rejected);
-    CHECK(rejected.error().path == "/colors/accent");
+    auto rejected = requireError(Theme::fromJson(*bad, Theme::dark()));
+    CHECK(rejected.path == "/colors/accent");
 }
 
 TEST_CASE("theme: accents round-trip by name and never take a track colour") {
@@ -509,19 +506,16 @@ TEST_CASE("theme: the meter's overload red is meter-clip, a file's old clip key 
         CHECK(t.color("playing") == t.color("meter"));   // what plays is the meter's green
         CHECK(t.color("clip") == Color::hex(0xff00ff));  // no longer a token
     }
-    auto old = json::parse(R"({"schema": "supple.theme/1.0", "colors": {"clip": "#aa0000"}})");
-    REQUIRE(old);
-    auto theme = Theme::fromJson(*old, Theme::dark());
-    REQUIRE(theme);
-    CHECK(theme->color("meter-clip") == Color::hex(0xaa0000));
-    CHECK(theme->color("clip") == Color::hex(0xff00ff));
+    auto old = requireValue(
+        json::parse(R"({"schema": "supple.theme/1.0", "colors": {"clip": "#aa0000"}})"));
+    auto theme = requireValue(Theme::fromJson(old, Theme::dark()));
+    CHECK(theme.color("meter-clip") == Color::hex(0xaa0000));
+    CHECK(theme.color("clip") == Color::hex(0xff00ff));
     // Both given: the new name wins.
-    auto both = json::parse(
-        R"({"schema": "supple.theme/1.0", "colors": {"clip": "#aa0000", "meter-clip": "#00aa00"}})");
-    REQUIRE(both);
-    auto chosen = Theme::fromJson(*both, Theme::dark());
-    REQUIRE(chosen);
-    CHECK(chosen->color("meter-clip") == Color::hex(0x00aa00));
+    auto both = requireValue(json::parse(
+        R"({"schema": "supple.theme/1.0", "colors": {"clip": "#aa0000", "meter-clip": "#00aa00"}})"));
+    auto chosen = requireValue(Theme::fromJson(both, Theme::dark()));
+    CHECK(chosen.color("meter-clip") == Color::hex(0x00aa00));
 }
 
 TEST_CASE("modulation: a span sums its routes, bipolar both ways, unipolar one way") {
@@ -2066,9 +2060,8 @@ TEST_CASE("audit3: theme rejects non-finite sizes and escapes error paths") {
         doc["schema"] = "supple.theme/1.0";
         doc["radius"] = json::Value::object();
         doc["radius"]["a/b~c"] = size;
-        auto result = Theme::fromJson(doc, Theme::dark());
-        REQUIRE_FALSE(result);
-        CHECK(result.error().path == "/radius/a~1b~0c");
+        auto result = requireError(Theme::fromJson(doc, Theme::dark()));
+        CHECK(result.path == "/radius/a~1b~0c");
     }
     CHECK(parseColor("#aBcD12") == Color::hex(0xabcd12));
     CHECK_FALSE(parseColor("#1234567"));

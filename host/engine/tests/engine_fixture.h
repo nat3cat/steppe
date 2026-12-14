@@ -42,7 +42,7 @@ struct EngineRegistry : supple::cmd::Registry {
 inline std::unique_ptr<supple::engine::EngineApp> createApp(supple::engine::AppOptions options,
                                                             supple::model::Project project = {}) {
     auto created = supple::engine::EngineApp::create(std::move(options), std::move(project));
-    REQUIRE_MESSAGE(created, (created ? std::string() : created.error().toString()));
+    REQUIRE(created);
     return std::move(*created);
 }
 

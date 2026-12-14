@@ -15,6 +15,7 @@
 #include <supple/model/schemas.h>
 #include <supple/model/take_owner.h>
 #include <supple/product.h>
+#include <supple/test/result.h>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -61,20 +62,15 @@ struct Launcher {
     ~Launcher() { fs::remove_all(root); }
 
     json::Value run(std::string name, std::string_view args) {
-        auto result = bus->execute({std::move(name), j(args), kOrigin});
-        REQUIRE_MESSAGE(result, (result ? std::string() : result.error().toString()));
-        return *result;
+        return requireValue(bus->execute({std::move(name), j(args), kOrigin}));
     }
     json::Value runArgs(std::string name, const json::Value& args) {
-        auto result = bus->execute({std::move(name), args, kOrigin});
-        REQUIRE_MESSAGE(result, (result ? std::string() : result.error().toString()));
-        return *result;
+        return requireValue(bus->execute({std::move(name), args, kOrigin}));
     }
     Error fails(std::string name, std::string_view args) {
-        auto result = bus->execute({std::move(name), j(args), kOrigin});
-        REQUIRE_FALSE(result);
-        CHECK_FALSE(result.error().hint.empty());
-        return result.error();
+        auto result = requireError(bus->execute({std::move(name), j(args), kOrigin}));
+        CHECK_FALSE(result.hint.empty());
+        return result;
     }
     const model::Session& head() const { return app->head(); }
     // A mono WAV at 48 kHz; `level` tells files of one length apart (the
@@ -203,10 +199,9 @@ TEST_CASE("clip.add makes a clip from notation, a MIDI file, an audio file or no
         seq.ppq = 960;
         seq.notes.push_back({0, 960 * 5, 0, 40, 100, 64});
         seq.length = 960 * 5;
-        auto bytes = midi::writeSmf(seq, {}, {});
-        REQUIRE(bytes);
+        auto bytes = requireValue(midi::writeSmf(seq, {}, {}));
         const auto path = l.root / "five.mid";
-        REQUIRE(writeFileAtomic(path, std::span<const std::uint8_t>(*bytes)));
+        REQUIRE(writeFileAtomic(path, std::span<const std::uint8_t>(bytes)));
         auto args = j(R"({"track": "tr_1", "scene": "sc_1"})");
         args["midi_file"] = path.string();
         auto r = l.runArgs("clip.add", args);
@@ -371,10 +366,9 @@ TEST_CASE("an audio item's fades go to its clip and back; a MIDI item's are not 
     const model::Item& it = *l.head().items.find(id(again.c_str()));
     CHECK(it.fadeIn == c.fadeIn);
     CHECK(it.fadeOut == c.fadeOut);
-    auto reopened = model::parseProject(model::serializeProject(l.head()));
-    REQUIRE(reopened);
-    CHECK(reopened->clips.find(id(clip.c_str()))->fadeOut == c.fadeOut);
-    CHECK(reopened->items.find(id(again.c_str()))->fadeIn == c.fadeIn);
+    auto reopened = requireValue(model::parseProject(model::serializeProject(l.head())));
+    CHECK(reopened.clips.find(id(clip.c_str()))->fadeOut == c.fadeOut);
+    CHECK(reopened.items.find(id(again.c_str()))->fadeIn == c.fadeIn);
     // A MIDI item's fades play nothing, and a MIDI clip holds none.
     l.run("item.set", R"({"item": "it_1", "fade_in": 0.1})");
     const std::string midi =
@@ -650,10 +644,9 @@ TEST_CASE("clip.memory refuses clip audio that would not fit beside the arrangem
     l.run("track.add", "{}");
     args["track"] = "tr_2";
     args["audio_file"] = l.wav("c.wav", 1.0, .125f).string();
-    const auto refused = l.bus->execute({"clip.add", args, kOrigin});
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "clip.memory");
-    CHECK(refused.error().message.find("268435456") != std::string::npos);
+    const auto refused = requireError(l.bus->execute({"clip.add", args, kOrigin}));
+    CHECK(refused.code == "clip.memory");
+    CHECK(refused.message.find("268435456") != std::string::npos);
     CHECK(l.head().clips.size() == 2);
 }
 
@@ -959,13 +952,12 @@ TEST_CASE("midi.get names a following take's written notes by its own context, p
     }
     SUBCASE("a period wraps the context: phase 4 and period 8 swap the two halves") {
         setContext();
-        auto tx = p.l.app->beginTransaction(kOrigin, "period and phase");
-        REQUIRE(tx);
+        auto tx = requireValue(p.l.app->beginTransaction(kOrigin, "period and phase"));
         p.l.app->txn().modify<model::Take>(take, [](model::Take& t) {
             t.contextPeriod = 8.0;
             t.contextPhase = 4.0;
         });
-        REQUIRE(p.l.app->commitTransaction(*tx));
+        REQUIRE(p.l.app->commitTransaction(tx));
         const auto written = p.text(own.item);
         CAPTURE(written);
         // The first source bar sits at context beats 4..8 (under Ab: E and B stay, Ab is its
@@ -1196,12 +1188,11 @@ TEST_CASE("item.export of a following item writes what sounds, as after a bake (
         auto args = j(R"({"item": "it_1"})");
         args["path"] = (l.root / name).string();
         l.runArgs("item.export", args);
-        auto seq = midi::readSmf(readFile(l.root / name).value());
-        REQUIRE(seq);
+        auto seq = requireValue(midi::readSmf(readFile(l.root / name).value()));
         std::string out;
-        for (const auto& n : seq->notes)
+        for (const auto& n : seq.notes)
             out += (out.empty() ? "" : " ") + std::to_string(n.pitch) + "@" +
-                   std::to_string(n.start * 960 / seq->ppq);
+                   std::to_string(n.start * 960 / seq.ppq);
         return out;
     };
     const std::string following = exported("following.mid");
@@ -1233,11 +1224,10 @@ TEST_CASE("timeline commands refuse a clip with item.kind") {
     };
     for (const auto& [name, args] : calls) {
         CAPTURE(name);
-        auto result = l.bus->execute({name, j(args), kOrigin});
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "item.kind");
-        CHECK(result.error().path.find("/args/item") == 0);
-        CHECK_FALSE(result.error().hint.empty());
+        auto result = requireError(l.bus->execute({name, j(args), kOrigin}));
+        CHECK(result.code == "item.kind");
+        CHECK(result.path.find("/args/item") == 0);
+        CHECK_FALSE(result.hint.empty());
     }
     CHECK(l.head().clips.size() == 1);
     CHECK(l.head().items.size() == 1);
@@ -1296,16 +1286,15 @@ TEST_CASE("clip audio is prepared after the arrangement, in launch order, as far
     CHECK(resident.arrangement == 0.0);
     CHECK(resident.clipsSkipped == std::vector<model::Id>{id("cl_2")});
     MediaCache cache;
-    auto prepared = cache.prepareSources(l.head(), l.app->projectDir(), 48000);
-    REQUIRE(prepared);
-    CHECK((*prepared)->clipsSkipped == std::vector<model::Id>{id("cl_2")});
+    auto prepared = requireValue(cache.prepareSources(l.head(), l.app->projectDir(), 48000));
+    CHECK(prepared->clipsSkipped == std::vector<model::Id>{id("cl_2")});
     const auto takeOf = [&](const char* clip) {
         return *l.head().clips.find(id(clip))->activeTake;
     };
-    CHECK((*prepared)->takes.contains(takeOf("cl_1")));
-    CHECK((*prepared)->takes.contains(takeOf("cl_3")));
-    CHECK((*prepared)->takes.contains(takeOf("cl_4")));
-    CHECK_FALSE((*prepared)->takes.contains(takeOf("cl_2")));
+    CHECK(prepared->takes.contains(takeOf("cl_1")));
+    CHECK(prepared->takes.contains(takeOf("cl_3")));
+    CHECK(prepared->takes.contains(takeOf("cl_4")));
+    CHECK_FALSE(prepared->takes.contains(takeOf("cl_2")));
     {
         // The running plan skips it too: it cannot be launched, and a scene
         // launch leaves it out with a warning.
@@ -1418,9 +1407,8 @@ TEST_CASE("clip.add {context} keeps the key and chords as a lead sheet in clip b
     args["context"] = printed;
     l.runArgs("clip.set", args);
     CHECK(pointsOf(clipOf(l, "cl_1")) == "key@0 D minor, chord@0 Dm, chord@4 A7, chord@6 Dm");
-    auto reopened = model::parseProject(model::serializeProject(l.head()));
-    REQUIRE(reopened);
-    CHECK(reopened->clips.find(id("cl_1"))->context == clipOf(l, "cl_1").context);
+    auto reopened = requireValue(model::parseProject(model::serializeProject(l.head())));
+    CHECK(reopened.clips.find(id("cl_1"))->context == clipOf(l, "cl_1").context);
 }
 
 TEST_CASE("clip.add context errors name the clip bar and change nothing") {
@@ -1468,10 +1456,9 @@ TEST_CASE("clip.add on an audio clip: a key at the start only, and no follow") {
         return l.bus->execute({"clip.add", a, kOrigin});
     };
     const auto refused = [&](const char* extra, const char* code) {
-        const auto r = add(extra);
-        REQUIRE_FALSE(r);
-        CHECK_MESSAGE(r.error().code == code, r.error().toString());
-        CHECK_FALSE(r.error().hint.empty());
+        const auto r = requireError(add(extra));
+        CHECK_MESSAGE(r.code == code, r.toString());
+        CHECK_FALSE(r.hint.empty());
     };
     refused(R"({"context": "1: key D minor {Dm}:w"})", "clip.context_audio");
     refused(R"({"context": "1: key D minor r:w"})",
@@ -1480,7 +1467,7 @@ TEST_CASE("clip.add on an audio clip: a key at the start only, and no follow") {
     refused(R"({"follow": "key"})", "clip.follow_audio");
     refused(R"({"context": "1: key D minor ~:w", "follow": "key"})", "clip.follow_audio");
     const auto ok = add(R"({"context": "1: key D minor ~:w"})");
-    REQUIRE_MESSAGE(ok, (ok ? "" : ok.error().toString()));
+    REQUIRE(ok);
     CHECK(pointsOf(clipOf(l, "cl_1")) == "key@0 D minor");
     // describe names an audio clip's key too.
     CHECK(l.run("session.describe", "{}")["text"].asString().find("cl_1 in D minor ") !=
@@ -1574,8 +1561,7 @@ TEST_CASE(
     Launcher l;
     l.run("key.set", R"({"at": 0, "tonic": "C", "scale": "minor"})");
     l.run("chord.set", R"({"at": 0, "symbol": "Cm"})");
-    auto tx = l.app->beginTransaction(kOrigin, "a later build's points");
-    REQUIRE(tx);
+    auto tx = requireValue(l.app->beginTransaction(kOrigin, "a later build's points"));
     model::ContextPoint key;  // a scale from a later build, at beat 16 (bar 5)
     key.beat = 16;
     key.tonic = "D";
@@ -1586,7 +1572,7 @@ TEST_CASE(
     chord.type = model::ContextType::Chord;
     chord.symbol = "Cm11";
     l.app->txn().create(chord);
-    REQUIRE(l.app->commitTransaction(*tx));
+    REQUIRE(l.app->commitTransaction(tx));
     const auto dropped = [](const json::Value& r) {
         std::string out;
         if (const auto* w = r.find("warnings"))
@@ -1634,7 +1620,7 @@ TEST_CASE(
     l.run("key.set", R"({"at": 0, "tonic": "E", "scale": "minor"})");
     const auto merged =
         l.bus->execute({"branch.merge", j(R"({"from": "agent/test/later"})"), kOrigin});
-    REQUIRE_MESSAGE(merged, (merged ? "" : merged.error().toString()));
+    REQUIRE(merged);
     const auto first = model::clipAt(l.head(), id("tr_1"), id("sc_1"));
     REQUIRE(first);
     CHECK(pointsOf(*l.head().clips.find(*first)) ==
@@ -1759,10 +1745,9 @@ TEST_CASE("clip.set context.limit: a clip holds at most 4096 chord points") {
     for (int bar = 1; bar <= 2049; ++bar) text += std::to_string(bar) + ": {C}:h {G}:h\n";
     auto args = j(R"({"clip": "cl_1"})");
     args["context"] = text;  // 4098 chord points
-    const auto result = l.bus->execute({"clip.set", args, kOrigin});
-    REQUIRE_FALSE(result);
-    CHECK(result.error().code == "context.limit");
-    CHECK_FALSE(result.error().hint.empty());
+    const auto result = requireError(l.bus->execute({"clip.set", args, kOrigin}));
+    CHECK(result.code == "context.limit");
+    CHECK_FALSE(result.hint.empty());
 }
 
 TEST_CASE("clip.duplicate and clip.move keep the context and follow") {

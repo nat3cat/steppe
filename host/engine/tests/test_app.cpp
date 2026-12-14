@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "../../../tests/file_platform.h"
 #if !defined(_WIN32)
 #include <poll.h>
@@ -88,9 +89,7 @@ void startInCallback(EngineApp& app, DummyBackend& backend) {
 model::Id macroInto(EngineApp& app, cmd::Dispatcher& bus, DummyBackend& backend,
                     model::EnvTarget target, double depth) {
     const auto run = [&](const char* command, const json::Value& args) {
-        auto r = bus.execute({command, args, kTest});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return *r;
+        return requireValue(bus.execute({command, args, kTest}));
     };
     const json::Value made =
         run("modulate", j(R"({"target":{"track":"tr_1","param":"pan"},"source":"macro"})"));
@@ -102,14 +101,13 @@ model::Id macroInto(EngineApp& app, cmd::Dispatcher& bus, DummyBackend& backend,
     run("module.set", knob);
     const model::Modulation& pan =
         *app.head().modulations.find(*model::Id::parse(made.find("modulation")->asString()));
-    auto routing = app.beginTransaction(kTest, "Route into the envelope");
-    REQUIRE(routing);
+    auto routing = requireValue(app.beginTransaction(kTest, "Route into the envelope"));
     model::Modulation into;
     into.source = pan.source;
     into.target = std::move(target);
     into.depth = depth;
     const model::Id route = app.txn().create(into);
-    REQUIRE(app.commitTransaction(*routing));
+    REQUIRE(app.commitTransaction(routing));
     const auto offsetNow = [&] {
         const auto offsets = app.modulationOffsets();
         const auto it = offsets.find(route);
@@ -194,26 +192,22 @@ TEST_CASE_FIXTURE(AppRig,
     CHECK(described.find("it_1 bar 1–bar 3") != std::string::npos);
     CHECK(app->versions().history(10).size() == 2);  // one batch = one version
 
-    auto mix = call("render.mix", R"({"name": "take1"})");
-    REQUIRE_MESSAGE(mix, (mix ? std::string() : mix.error().toString()));
-    CHECK((*mix)["seconds"].asDouble() == doctest::Approx(4.0));  // two bars at 120 BPM
+    auto mix = requireValue(call("render.mix", R"({"name": "take1"})"));
+    CHECK(mix["seconds"].asDouble() == doctest::Approx(4.0));  // two bars at 120 BPM
     // velocity 96 sine (0.25 * 96/127), centred (-3 dB), gain -6 dB.
-    CHECK((*mix)["peak_dbfs"].asDouble() ==
+    CHECK(mix["peak_dbfs"].asDouble() ==
           doctest::Approx(20 * std::log10(0.25 * 96 / 127) - 6).epsilon(0.01));
-    CHECK(fs::exists((*mix)["path"].asString()));
+    CHECK(fs::exists(mix["path"].asString()));
 
-    auto inlineMix = call("render.mix", R"({"name":"analyzed","analyze":"summary"})");
-    REQUIRE(inlineMix);
-    CHECK((*inlineMix)["analysis"]["schema"].asString() == "supple.analysis-report/1.0");
-    CHECK((*inlineMix)["analysis"]["summary"].isString());
-    auto byId = call("analyze.render", R"({"render":"rd_1"})");
-    REQUIRE(byId);
-    CHECK((*byId)["schema"].asString() == "supple.analysis-report/1.0");
-    auto byPath =
+    auto inlineMix = requireValue(call("render.mix", R"({"name":"analyzed","analyze":"summary"})"));
+    CHECK(inlineMix["analysis"]["schema"].asString() == "supple.analysis-report/1.0");
+    CHECK(inlineMix["analysis"]["summary"].isString());
+    auto byId = requireValue(call("analyze.render", R"({"render":"rd_1"})"));
+    CHECK(byId["schema"].asString() == "supple.analysis-report/1.0");
+    auto byPath = requireValue(
         call("analyze.render", json::writeCompact(j(std::string("{\"render\":") +
-                                                    json::writeCompact((*mix)["path"]) + "}")));
-    REQUIRE(byPath);
-    CHECK((*byPath)["loudness"] == (*byId)["loudness"]);
+                                                    json::writeCompact(mix["path"]) + "}"))));
+    CHECK(byPath["loudness"] == byId["loudness"]);
     REQUIRE(call("track.set", R"({"track":"tr_1","volume_db":-6})"));
     auto trackPost = call("analyze.track", R"({"track":"tr_1","tap":"post_fader"})");
     auto trackPre = call("analyze.track", R"({"track":"tr_1","tap":"pre_fader"})");
@@ -222,16 +216,14 @@ TEST_CASE_FIXTURE(AppRig,
     CHECK((*trackPost)["schema"].asString() == "supple.analysis-report/1.0");
     CHECK((*trackPost)["loudness"]["integrated_lufs"].asDouble() <
           (*trackPre)["loudness"]["integrated_lufs"].asDouble() - 5.5);
-    auto compared = call("analyze.compare", R"({"reference":"rd_1","test":"rd_1"})");
-    REQUIRE(compared);
-    CHECK((*compared)["notable"].size() == 0);
-    CHECK((*compared)["ltas_rms_db"].asDouble() == doctest::Approx(0));
-    auto masked = call("analyze.masking", R"({"masker_track":"tr_1","maskee_track":"tr_1"})");
-    REQUIRE(masked);
-    CHECK(masked->isObject());
-    auto unknown = call("analyze.render", R"({"render":"rd_999"})");
-    REQUIRE_FALSE(unknown);
-    CHECK(unknown.error().code == "engine.unknown_render");
+    auto compared = requireValue(call("analyze.compare", R"({"reference":"rd_1","test":"rd_1"})"));
+    CHECK(compared["notable"].size() == 0);
+    CHECK(compared["ltas_rms_db"].asDouble() == doctest::Approx(0));
+    auto masked =
+        requireValue(call("analyze.masking", R"({"masker_track":"tr_1","maskee_track":"tr_1"})"));
+    CHECK(masked.isObject());
+    auto unknown = requireError(call("analyze.render", R"({"render":"rd_999"})"));
+    CHECK(unknown.code == "engine.unknown_render");
 
     // An invalid step rolls back the whole batch.
     auto bad = call("batch", R"({"steps": [
@@ -256,9 +248,8 @@ TEST_CASE_FIXTURE(AppRig,
               ->asDouble() == -6.0);
     REQUIRE(call("history.redo", "{}"));
 
-    auto notes = call("midi.get", R"({"item": "it_1"})");
-    REQUIRE(notes);
-    CHECK((*notes)["text"].asString().find("A2") != std::string::npos);
+    auto notes = requireValue(call("midi.get", R"({"item": "it_1"})"));
+    CHECK(notes["text"].asString().find("A2") != std::string::npos);
 
     REQUIRE(call("project.save", R"({"path": "song.json"})"));
     auto app2 = makeApp(root.path);
@@ -302,14 +293,12 @@ TEST_CASE_FIXTURE(AppRig,
     REQUIRE(call("branch.switch", R"({"name": "main"})"));
     REQUIRE(call("track.add", R"({"name": "Keys"})"));
     REQUIRE(call("track.set", R"({"track": "tr_1", "mute": true})"));
-    auto diff = call("branch.diff", R"({"a": "main", "b": "agent/claude/bass"})");
-    REQUIRE(diff);
-    CHECK((*diff)["changes"].size() >= 2);
+    auto diff = requireValue(call("branch.diff", R"({"a": "main", "b": "agent/claude/bass"})"));
+    CHECK(diff["changes"].size() >= 2);
 
-    auto merged = call("branch.merge", R"({"from": "agent/claude/bass"})");
-    REQUIRE_MESSAGE(merged, (merged ? std::string() : merged.error().toString()));
-    CHECK_FALSE((*merged)["fast_forward"].asBool());
-    CHECK((*merged)["remapped"]["tr_2"].asString() == "tr_3");
+    auto merged = requireValue(call("branch.merge", R"({"from": "agent/claude/bass"})"));
+    CHECK_FALSE(merged["fast_forward"].asBool());
+    CHECK(merged["remapped"]["tr_2"].asString() == "tr_3");
     const auto& s = app->head();
     CHECK(s.tracks.find(*model::Id::parse("tr_2"))->name == "Keys");
     CHECK(s.tracks.find(*model::Id::parse("tr_3"))->name == "Bass");
@@ -336,9 +325,8 @@ TEST_CASE_FIXTURE(AppRig,
     REQUIRE(call("track.set", R"({"track": "tr_4", "name": "tr_4", "notes": "copy of tr_1"})"));
     REQUIRE(call("branch.switch", R"({"name": "main"})"));
     REQUIRE(call("track.add", R"({"name": "Lead"})"));  // tr_4 on main
-    auto names = call("branch.merge", R"({"from": "agent/claude/names"})");
-    REQUIRE_MESSAGE(names, (names ? std::string() : names.error().toString()));
-    CHECK((*names)["remapped"]["tr_4"].asString() == "tr_5");
+    auto names = requireValue(call("branch.merge", R"({"from": "agent/claude/names"})"));
+    CHECK(names["remapped"]["tr_4"].asString() == "tr_5");
     CHECK(app->head().tracks.find(*model::Id::parse("tr_4"))->name == "Lead");
     CHECK(app->head().tracks.find(*model::Id::parse("tr_5"))->name == "tr_4");
     CHECK(app->head().tracks.find(*model::Id::parse("tr_5"))->notes == "copy of tr_1");
@@ -428,9 +416,7 @@ TEST_CASE("an LLM plays the song in real time over the bus (a stand-in libjack)"
     auto app = createApp(o, model::Project::linear());
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
-        auto r = d.execute({std::move(command), j(args), kTest});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return *r;
+        return requireValue(d.execute({std::move(command), j(args), kTest}));
     };
     call("batch", R"({"steps": [
         {"command": "track.add", "args": {"name": "Bass"}, "as": "bass"},
@@ -509,9 +495,8 @@ TEST_CASE_FIXTURE(BridgedRig,
           "in_process");
     run("engine.stop", "{}");
     REQUIRE(app->save(root.path / "song.json"));
-    auto saved = model::parseProjectFile(*readTextFile(root.path / "song.json"));
-    REQUIRE(saved);
-    CHECK(saved->store.head()->fx.find(fx)->isolation == model::Isolation::Inherit);
+    auto saved = requireValue(model::parseProjectFile(*readTextFile(root.path / "song.json")));
+    CHECK(saved.store.head()->fx.find(fx)->isolation == model::Isolation::Inherit);
 }
 
 TEST_CASE(
@@ -526,9 +511,7 @@ TEST_CASE(
     host::setBridgeExecutable({});
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
-        auto r = d.execute({std::move(command), j(args), kTest});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return *r;
+        return requireValue(d.execute({std::move(command), j(args), kTest}));
     };
     REQUIRE(app->setPluginIsolation(model::Isolation::Dedicated));
     call("batch", R"({"steps": [
@@ -629,9 +612,7 @@ TEST_CASE("a failed fx names the crash report its bridge's death may have caused
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
-        auto r = d.execute({std::move(command), j(args), kTest});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return *r;
+        return requireValue(d.execute({std::move(command), j(args), kTest}));
     };
     call("batch", R"({"steps": [
         {"command": "track.add", "args": {"name": "Lead"}, "as": "t"},
@@ -730,46 +711,39 @@ TEST_CASE_FIXTURE(AppRig,
         {"command": "item.add", "args": {"track": "${t.track}", "bar": 1, "notation": "voice pad; 1: C4:w"}},
         {"command": "env.add", "args": {"fx": "${g.fx}", "param": "gain",
             "points": [{"beat": 0, "value": "0 dB", "shape": "square"}, {"beat": 2, "value": "-60 dB", "shape": "square"}]}}]})");
-    REQUIRE_MESSAGE(made, (made ? std::string() : made.error().toString()));
-    auto mix = call("render.mix", R"({"name": "automated", "end_beat": 4})");
-    REQUIRE_MESSAGE(mix, (mix ? std::string() : mix.error().toString()));
-    auto audio = audio::readAudio((*mix)["path"].asString());
-    REQUIRE(audio);
-    const auto& l = audio->channels[0];
+    REQUIRE(made);
+    auto mix = requireValue(call("render.mix", R"({"name": "automated", "end_beat": 4})"));
+    auto audio = requireValue(audio::readAudio(mix["path"].asString()));
+    const auto& l = audio.channels[0];
     double before = 0, after = 0;
     for (std::size_t i = 40000; i < 48000; ++i) before = std::max(before, std::fabs(double(l[i])));
     for (std::size_t i = 48000; i < 90000; ++i) after = std::max(after, std::fabs(double(l[i])));
     CHECK(before > 0.05);
     CHECK(after == 0.0);  // silent from beat 2 (sample 48000), off at min
 
-    auto listed = call("env.list", "{}");
-    REQUIRE(listed);
-    CHECK((*listed)["envelopes"].size() == 1);
-    CHECK((*listed)["envelopes"].at(0).find("visible")->asBool());
+    auto listed = requireValue(call("env.list", "{}"));
+    CHECK(listed["envelopes"].size() == 1);
+    CHECK(listed["envelopes"].at(0).find("visible")->asBool());
     // Hiding the lane is UI state in the project; the envelope still plays.
     REQUIRE(call("env.set", R"({"env": "en_1", "visible": false})"));
     CHECK_FALSE(app->head().envelopes.find(*model::Id::parse("en_1"))->visible);
-    auto hidden = call("env.list", "{}");
-    REQUIRE(hidden);
-    CHECK_FALSE((*hidden)["envelopes"].at(0).find("visible")->asBool());
+    auto hidden = requireValue(call("env.list", "{}"));
+    CHECK_FALSE(hidden["envelopes"].at(0).find("visible")->asBool());
     REQUIRE(call("env.set", R"({"env": "en_1", "visible": true})"));
     REQUIRE(call("history.undo", "{}"));  // both visibility edits, so the undo below
     REQUIRE(call("history.undo", "{}"));  // still takes the batch
     // Errors say what to do.
-    auto twice = call("env.add", R"({"fx": "fx_2", "param": "gain"})");
-    REQUIRE_FALSE(twice);
-    CHECK(twice.error().code == "env.exists");
-    auto typo = call("env.add", R"({"fx": "fx_2", "param": "gian"})");
-    REQUIRE_FALSE(typo);
-    CHECK(typo.error().code == "env.param");
-    CHECK(typo.error().hint.find("gain") != std::string::npos);
-    auto both = call("env.add", R"({"fx": "fx_2", "track": "tr_1", "param": "gain"})");
-    REQUIRE_FALSE(both);
-    CHECK(both.error().code == "env.target");
-    auto badValue =
-        call("env.points.set", R"({"env": "en_1", "points": [{"beat": 0, "value": "loud"}]})");
-    REQUIRE_FALSE(badValue);
-    CHECK(badValue.error().path == "/args/points/0/value");
+    auto twice = requireError(call("env.add", R"({"fx": "fx_2", "param": "gain"})"));
+    CHECK(twice.code == "env.exists");
+    auto typo = requireError(call("env.add", R"({"fx": "fx_2", "param": "gian"})"));
+    CHECK(typo.code == "env.param");
+    CHECK(typo.hint.find("gain") != std::string::npos);
+    auto both =
+        requireError(call("env.add", R"({"fx": "fx_2", "track": "tr_1", "param": "gain"})"));
+    CHECK(both.code == "env.target");
+    auto badValue = requireError(
+        call("env.points.set", R"({"env": "en_1", "points": [{"beat": 0, "value": "loud"}]})"));
+    CHECK(badValue.path == "/args/points/0/value");
     // Undo removes the envelope with the batch.
     REQUIRE(call("history.undo", "{}"));
     CHECK(app->head().envelopes.size() == 0);
@@ -812,10 +786,9 @@ TEST_CASE_FIXTURE(AppRig, "an LLM records a take over the bus, hears it back and
 
     // The take plays back in a render: the sine, centred (-3 dB).
     auto mix = run("render.mix", R"({"name": "take", "end_beat": 0.5})");
-    auto audio = audio::readAudio(mix["path"].asString());
-    REQUIRE(audio);
+    auto audio = requireValue(audio::readAudio(mix["path"].asString()));
     double peak = 0;
-    for (float x : audio->channels[0]) peak = std::max(peak, std::fabs(double(x)));
+    for (float x : audio.channels[0]) peak = std::max(peak, std::fabs(double(x)));
     CHECK(peak == doctest::Approx(0.5).epsilon(0.01));
 
     // One version: undo removes the take.
@@ -862,11 +835,10 @@ TEST_CASE_FIXTURE(AppRig, "an LLM prints the mix onto the master over the bus (A
     app->stopEngine();
     // The print plays beside the live mix; the lane mute silences it alone.
     auto peakOf = [&](std::string_view args) {
-        auto audio = audio::readAudio(run("render.mix", args)["path"].asString());
-        REQUIRE(audio);
+        auto audio = requireValue(audio::readAudio(run("render.mix", args)["path"].asString()));
         double peak = 0;
         for (std::size_t i = 4800; i < 14400; ++i)
-            peak = std::max(peak, std::fabs(double(audio->channels[0][i])));
+            peak = std::max(peak, std::fabs(double(audio.channels[0][i])));
         return peak;
     };
     const double both = peakOf(R"({"name": "both", "end_beat": 1})");
@@ -924,9 +896,7 @@ TEST_CASE("recording commits before hashing and completes without an undo step")
     cmd::Dispatcher d(registry, *app);
     Release unblock{release, finalizeRelease};
     auto call = [&](std::string name, json::Value args = json::Value::object()) {
-        auto result = d.execute({std::move(name), std::move(args), kTest});
-        REQUIRE_MESSAGE(result, (result ? std::string() : result.error().toString()));
-        return *result;
+        return requireValue(d.execute({std::move(name), std::move(args), kTest}));
     };
     call("track.add", j(R"({"name":"Vocal"})"));
     call("track.set", j(R"({"track":"tr_1","armed":true,"record_input":[1]})"));
@@ -1010,18 +980,16 @@ TEST_CASE("recording commits before hashing and completes without an undo step")
         const auto file = fs::path(media->path).is_absolute()
                               ? fs::path(media->path)
                               : app->projectDir() / app->head().project->mediaDir / media->path;
-        const auto digest = sha256File(file);
-        REQUIRE(digest);
-        CHECK(media->hash == *digest);
+        const auto digest = requireValue(sha256File(file));
+        CHECK(media->hash == digest);
         CHECK(app->versions().version(recordedVersion)->session->media.find(source)->hash ==
-              *digest);
+              digest);
         app->versions().forEachVersion([&](const model::Version& version) {
             if (const auto* stored = version.session->media.find(source))
-                CHECK(stored->hash == *digest);
+                CHECK(stored->hash == digest);
         });
-        auto side = readTextFile(detail::sidecarPath(file));
-        REQUIRE(side);
-        CHECK(j(*side)["hash"].asString() == *digest);
+        auto side = requireValue(readTextFile(detail::sidecarPath(file)));
+        CHECK(j(side)["hash"].asString() == digest);
         CHECK(immutable->media.find(source)->hash.empty());  // no reader mutation
         call("history.undo");
         CHECK(app->head().items.empty());
@@ -1092,9 +1060,8 @@ TEST_CASE_FIXTURE(AppRig, "recordings a crash left out are listed and recovered 
     CHECK(back.position == doctest::Approx(original.position));
     CHECK(back.length == doctest::Approx(original.length));
     CHECK(run("project.recoverable")["recordings"].size() == 0);
-    auto nothing = d.execute({"project.recover", j("{}"), kTest});
-    REQUIRE_FALSE(nothing);
-    CHECK(nothing.error().code == "recover.nothing");
+    auto nothing = requireError(d.execute({"project.recover", j("{}"), kTest}));
+    CHECK(nothing.code == "recover.nothing");
     // One undo step.
     run("history.undo");
     CHECK(app->head().items.size() == 0);
@@ -1104,9 +1071,8 @@ TEST_CASE_FIXTURE(AppRig, "recovering a crashed recording repairs its header and
     app->setupFixture(d, "recording_interrupted");  // tr_1 + rec/Vocal-1.wav: 1 s at 1 s
     const fs::path file = app->recordDir() / "Vocal-1.wav";
     // As the crash left it, a reader sees only up to the last header rewrite.
-    auto before = audio::readAudio(file);
-    REQUIRE(before);
-    CHECK(before->frames() == 24000);
+    auto before = requireValue(audio::readAudio(file));
+    CHECK(before.frames() == 24000);
 
     // The track it was recorded on is gone: it must be told where to go.
     run("track.remove", R"({"track": "tr_1"})");
@@ -1115,16 +1081,14 @@ TEST_CASE_FIXTURE(AppRig, "recovering a crashed recording repairs its header and
     CHECK(gone.code == "recover.no_track");
     auto r = run("project.recover", R"({"track": "tr_2"})");
     CHECK(r["recovered"].at(0).find("seconds")->asDouble() == doctest::Approx(1.0));
-    auto after = audio::readAudio(file);
-    REQUIRE(after);
-    CHECK(after->frames() == 48000);
+    auto after = requireValue(audio::readAudio(file));
+    CHECK(after.frames() == 48000);
 
     // It plays from 1 s to 2 s (120 BPM: beats 2 to 4), at 0.25 panned centre.
-    auto mix = d.execute({"render.mix", j(R"({"name": "recovered", "end_beat": 5})"), kTest});
-    REQUIRE(mix);
-    auto audio = audio::readAudio((*mix)["path"].asString());
-    REQUIRE(audio);
-    const auto& left = audio->channels[0];
+    auto mix = requireValue(
+        d.execute({"render.mix", j(R"({"name": "recovered", "end_beat": 5})"), kTest}));
+    auto audio = requireValue(audio::readAudio(mix["path"].asString()));
+    const auto& left = audio.channels[0];
     REQUIRE(left.size() >= 110000);
     CHECK(double(left[47000]) == 0.0);
     CHECK(double(left[49000]) == doctest::Approx(0.25).epsilon(0.01));
@@ -1164,9 +1128,9 @@ TEST_CASE("an unsaved project records into its scratch folder; the first save mo
              it.increment(ec))
             left += it->path().lexically_relative(scratch).generic_string() + " ";
         CHECK_MESSAGE(!fs::exists(scratch), left);
-        auto mix = d.execute({"render.mix", j(R"({"name": "after-save", "end_beat": 5})"), kTest});
-        REQUIRE(mix);
-        CHECK((*mix)["peak_dbfs"].asDouble() > -20.0);  // the moved file still plays
+        auto mix = requireValue(
+            d.execute({"render.mix", j(R"({"name": "after-save", "end_beat": 5})"), kTest}));
+        CHECK(mix["peak_dbfs"].asDouble() > -20.0);  // the moved file still plays
         app->clearScratch();  // quitting a saved project deletes nothing of it
         CHECK(fs::exists(root.path / "song" / "media" / "rec" / "Vocal-1.wav"));
     }
@@ -1283,9 +1247,8 @@ void firstSaveWithHeldHashWorker(bool midRead) {
     waitCompleted(base + 2);
     d.flushJobEvents();
     REQUIRE(app->head().media.size() == 1);
-    const auto digest = sha256File(moved);
-    REQUIRE(digest);
-    CHECK(app->head().media.begin()->value->hash == *digest);
+    const auto digest = requireValue(sha256File(moved));
+    CHECK(app->head().media.begin()->value->hash == digest);
     CHECK(openFilesNamed("Vocal-1.wav").empty());
     // Part-way through, the worker read the whole copy again: one chunk of the scratch file,
     // then every chunk of the moved one.
@@ -1475,7 +1438,7 @@ TEST_CASE("a first save that cannot remove a scratch file says so and points at 
     if (!hold.usable()) return;
     std::vector<schema::Warning> warnings;
     const auto saved = app->save(root.path / "song" / "song.json", &warnings);
-    REQUIRE_MESSAGE(saved, (saved ? "" : saved.error().toString()));
+    REQUIRE(saved);
     const fs::path moved = root.path / "song" / "media" / "rec" / "Vocal-1.wav";
     CHECK(fs::exists(moved));
     CHECK(fs::exists(scratchFile));  // the leftover
@@ -1533,7 +1496,7 @@ TEST_CASE("a first save asks the readers outside the engine to let go of the scr
     });
     std::vector<schema::Warning> warnings;
     const auto saved = app->save(root.path / "song" / "song.json", &warnings);
-    REQUIRE_MESSAGE(saved, (saved ? "" : saved.error().toString()));
+    REQUIRE(saved);
     CHECK(asked.lexically_normal() == (o.scratchDir / "media").lexically_normal());
     CHECK(copiedFirst);
     CHECK(resumed);
@@ -1631,10 +1594,9 @@ TEST_CASE_FIXTURE(AppRig, "two armed tracks with one name record to two files (r
     const std::string f1 = stopped["recorded"].at(1).find("file")->asString();
     CHECK(f0 != f1);
     for (const auto& [file, value] : {std::pair{f0, 0.25f}, std::pair{f1, -0.5f}}) {
-        auto audio = audio::readAudio(file);
-        REQUIRE(audio);
-        REQUIRE(audio->frames() > 1000);
-        CHECK(audio->channels[0][500] == value);  // each file holds its own input
+        auto audio = requireValue(audio::readAudio(file));
+        REQUIRE(audio.frames() > 1000);
+        CHECK(audio.channels[0][500] == value);  // each file holds its own input
         CHECK(fs::exists(fs::path(file).replace_extension(".rec.json")));
     }
 }
@@ -1653,20 +1615,18 @@ TEST_CASE_FIXTURE(AppRig, "recovery touches only files in rec/, once each (revie
     };
     const std::string before = bytes(outside);
 
-    auto list = d.execute({"project.recoverable", j("{}"), kTest});
-    REQUIRE(list);
-    REQUIRE((*list)["recordings"].size() == 1);
-    CHECK((*list)["recordings"].at(0).find("file")->asString() == "rec/Vocal-1.wav");
-    auto link = d.execute({"project.recover", j(R"({"files": ["rec/Link-1.wav"]})"), kTest});
-    REQUIRE_FALSE(link);
-    CHECK(link.error().code == "recover.unknown_file");
+    auto list = requireValue(d.execute({"project.recoverable", j("{}"), kTest}));
+    REQUIRE(list["recordings"].size() == 1);
+    CHECK(list["recordings"].at(0).find("file")->asString() == "rec/Vocal-1.wav");
+    auto link =
+        requireError(d.execute({"project.recover", j(R"({"files": ["rec/Link-1.wav"]})"), kTest}));
+    CHECK(link.code == "recover.unknown_file");
     const auto twice =
         refusal("project.recover", R"({"files": ["rec/Vocal-1.wav", "rec/Vocal-1.wav"]})");
     CHECK(twice.code == "recover.duplicate_file");
     CHECK(app->head().items.size() == 0);
-    auto all = d.execute({"project.recover", j("{}"), kTest});
-    REQUIRE(all);
-    CHECK((*all)["recovered"].size() == 1);
+    auto all = requireValue(d.execute({"project.recover", j("{}"), kTest}));
+    CHECK(all["recovered"].size() == 1);
     CHECK(bytes(outside) == before);  // never rewritten through the link
 }
 
@@ -1828,9 +1788,8 @@ TEST_CASE_FIXTURE(AppRig, "recorded MIDI notes are clipped at punch and overdub 
     REQUIRE(seq.notes.size() == 1);
     CHECK(seq.notes[0].start == 0);
     CHECK(seq.notes[0].length == 384);  // 0.2 seconds at 120 bpm and 960 PPQ
-    auto rendered = app->renderMix({.startSeconds = 0, .endSeconds = 0.8});
-    REQUIRE(rendered);
-    const auto& audio = rendered->audio.channels[0];
+    auto rendered = requireValue(app->renderMix({.startSeconds = 0, .endSeconds = 0.8}));
+    const auto& audio = rendered.audio.channels[0];
     double during = 0, before = 0, after = 0;
     for (std::size_t i = 0; i < audio.size(); ++i) {
         const double v = std::fabs(double(audio[i]));
@@ -1852,7 +1811,7 @@ TEST_CASE_FIXTURE(AppRig, "recorded MIDI notes are clipped at punch and overdub 
         {"command":"item.add","args":{"track":"${k.track}","bar":1,"notation":"voice v; 1: C4:w"}},
         {"command":"track.set","args":{"track":"${k.track}","record_mode":"midi_overdub"}}]})"),
                                      kTest});
-    REQUIRE_MESSAGE(setup, (setup ? std::string() : setup.error().toString()));
+    REQUIRE(setup);
     RecordedTake edge;
     edge.track = track;
     edge.isMidi = true;
@@ -1889,8 +1848,7 @@ TEST_CASE_FIXTURE(
     played.frames = 144000;
     played.segments = {{0, 0}};
     played.midi = {{48000, 0, {0x90, 74, 100}}, {72000, 0, {0x80, 74, 0}}};
-    auto recorded = app->commitTakes({played});
-    REQUIRE_MESSAGE(recorded, (recorded ? std::string() : recorded.error().toString()));
+    auto recorded = requireValue(app->commitTakes({played}));
     const model::Session& s = app->head();
     REQUIRE(s.items.size() == 2);  // the played notes are an item of their own
     // The following item is as it was: its notes, take and follow.
@@ -1904,9 +1862,9 @@ TEST_CASE_FIXTURE(
     const model::Take& take = *s.takes.find(*fresh.activeTake);
     CHECK(take.follow == model::ClipFollow::None);
     CHECK(take.context.empty());
-    REQUIRE(recorded->size() == 1);
-    REQUIRE((*recorded)[0].warnings);
-    CHECK((*recorded)[0].warnings->at(0).code == "record.follow_kept");
+    REQUIRE(recorded.size() == 1);
+    REQUIRE(recorded[0].warnings);
+    CHECK(recorded[0].warnings->at(0).code == "record.follow_kept");
     // A track whose item does not follow still merges (the case above).
 }
 
@@ -2003,18 +1961,18 @@ TEST_CASE_FIXTURE(AppRig,
                       .epsilon(1e-5));
     auto through = run("render.stems", R"({"tracks":["tr_1"],"mode":"through_master",
         "pattern":"through-{track}"})");
-    auto mastered = audio::readAudio(through.find("files")->at(0).find("path")->asString());
-    REQUIRE(mastered);
-    CHECK(mastered->channels == left->channels);
+    auto mastered =
+        requireValue(audio::readAudio(through.find("files")->at(0).find("path")->asString()));
+    CHECK(mastered.channels == left->channels);
     auto dry =
         run("render.dry-run", R"({"regions":["rg_1"],"pattern":"region-{region_number:02}"})");
     auto rendered =
         run("render.regions", R"({"regions":["rg_1"],"pattern":"region-{region_number:02}"})");
     CHECK(dry.find("files")->at(0).find("path")->asString() ==
           rendered.find("files")->at(0).find("path")->asString());
-    auto regionAudio = audio::readAudio(rendered.find("files")->at(0).find("path")->asString());
-    REQUIRE(regionAudio);
-    CHECK(regionAudio->frames() == 96000);
+    auto regionAudio =
+        requireValue(audio::readAudio(rendered.find("files")->at(0).find("path")->asString()));
+    CHECK(regionAudio.frames() == 96000);
     run("project.set",
         R"({"render":{"matrix":{"project":["tr_0"],"rg_1":["tr_1","tr_0"]},"pattern":"matrix-{region}-{track}-{counter:02}"}})");
     auto matrix = run("render.regions", R"({})");
@@ -2056,10 +2014,10 @@ TEST_CASE("render job cancellation is observable before worker renders") {
     EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
     app->setupFixture(d, "song_with_item");
-    auto started = d.execute({"render.mix", j(R"({"end_beat":4,"job":true})"), kTest});
-    REQUIRE(started);
+    auto started =
+        requireValue(d.execute({"render.mix", j(R"({"end_beat":4,"job":true})"), kTest}));
     entered.wait(false);
-    const auto id = started->find("job")->asString();
+    const auto id = started.find("job")->asString();
     json::Value args = json::Value::object();
     args["job"] = id;
     auto cancelled = d.execute({"job.cancel", std::move(args), kTest});
@@ -2088,13 +2046,12 @@ TEST_CASE_FIXTURE(AppRig,
         return n;
     };
     const std::size_t tracks = app->head().tracks.size();
-    auto mix = d.execute(
+    auto mix = requireValue(d.execute(
         {"render.mix", j(R"({"end_beat":2,"start_beat":1,"name":"bounce","add_to_project":true})"),
-         kTest});
-    REQUIRE(mix);
+         kTest}));
     // The follow-up ran before execute() returned: a new track, the file on it at start_beat.
     CHECK(app->head().tracks.size() == tracks + 1);
-    const std::string path = mix->find("path")->asString();
+    const std::string path = mix.find("path")->asString();
     CHECK(itemsWithFile(path) == 1);
     CHECK(position == doctest::Approx(1.0));
     CHECK(app->versions().history(1).front()->txn.label == "Add renders to project");
@@ -2109,10 +2066,9 @@ TEST_CASE_FIXTURE(AppRig,
     json::Value args = json::Value::object();
     args["job"] = started->find("job")->asString();
     args["timeout_s"] = 30;
-    auto done = d.execute({"job.wait", args, kTest});
-    REQUIRE(done);
+    auto done = requireValue(d.execute({"job.wait", args, kTest}));
     // Whoever sees the job done sees its files in the project.
-    const auto& files = *done->find("result")->find("files");
+    const auto& files = *done.find("result")->find("files");
     REQUIRE(files.size() >= 1);
     for (const auto& f : files.asArray()) CHECK(itemsWithFile(f.find("path")->asString()) == 1);
 
@@ -2127,9 +2083,8 @@ TEST_CASE_FIXTURE(AppRig,
         {"command":"job.wait","args":{"timeout_s":30,"job":")" +
                                 started->find("job")->asString() + R"("}}]})");
     const std::size_t before = app->head().tracks.size();
-    auto waited = d.execute({"batch", batch, kTest});
-    REQUIRE(waited);
-    const auto& late = *waited->find("results")->asArray().back().find("result")->find("files");
+    auto waited = requireValue(d.execute({"batch", batch, kTest}));
+    const auto& late = *waited.find("results")->asArray().back().find("result")->find("files");
     REQUIRE(late.size() >= 1);
     // One new track per file (identical silent stems share one media entry).
     CHECK(app->head().tracks.size() == before + 1 + late.size());
@@ -2140,10 +2095,9 @@ TEST_CASE_FIXTURE(AppRig,
 
 TEST_CASE_FIXTURE(AppRig, "stem render job publishes files and analysis summaries") {
     app->setupFixture(d, "song_with_item");
-    auto started = d.execute(
-        {"render.stems", j(R"({"end_beat":4,"job":true,"pattern":"queued-{track}"})"), kTest});
-    REQUIRE(started);
-    const auto id = started->find("job")->asString();
+    auto started = requireValue(d.execute(
+        {"render.stems", j(R"({"end_beat":4,"job":true,"pattern":"queued-{track}"})"), kTest}));
+    const auto id = started.find("job")->asString();
     json::Value args = json::Value::object();
     args["job"] = id;
     args["timeout_s"] = 30;
@@ -2156,9 +2110,8 @@ TEST_CASE_FIXTURE(AppRig, "stem render job publishes files and analysis summarie
     CHECK(file.find("analysis") != nullptr);
     json::Value get = json::Value::object();
     get["job"] = id;
-    auto status = d.execute({"job.get", get, kTest});
-    REQUIRE(status);
-    CHECK(status->find("status")->asString() == "done");
+    auto status = requireValue(d.execute({"job.get", get, kTest}));
+    CHECK(status.find("status")->asString() == "done");
 }
 
 TEST_CASE_FIXTURE(AppRig, "a render job that fails at a later task lists the files it wrote") {
@@ -2167,30 +2120,26 @@ TEST_CASE_FIXTURE(AppRig, "a render job that fails at a later task lists the fil
     // track holds a plug-in that refuses to start (the edge fixture,
     // configuration byte 1), so its render fails after the first file.
     app->setupFixture(d, "song_with_item");
-    auto added = d.execute({"track.add", j(R"({"name":"Refuses"})"), kTest});
-    REQUIRE(added);
-    const std::string refusing = added->find("track")->asString();
+    auto added = requireValue(d.execute({"track.add", j(R"({"name":"Refuses"})"), kTest}));
+    const std::string refusing = added.find("track")->asString();
     json::Value fxArgs = json::Value::object();
     fxArgs["track"] = refusing;
     fxArgs["plugin"] = "com.suppleaudio.test.edge";
-    auto fx = d.execute({"fx.add", fxArgs, kTest});
-    REQUIRE(fx);
-    const auto fxId = model::Id::parse(fx->find("fx")->asString());
+    auto fx = requireValue(d.execute({"fx.add", fxArgs, kTest}));
+    const auto fxId = model::Id::parse(fx.find("fx")->asString());
     REQUIRE(fxId);
-    auto setup = app->beginTransaction(kTest, "Refusing start");
-    REQUIRE(setup);
+    auto setup = requireValue(app->beginTransaction(kTest, "Refusing start"));
     const std::string hash = "sha256:" + std::string(64, '1');
     app->txn().putBlob(hash, std::make_shared<const model::Blob>(model::Blob{{1, 0, 0, 0}}));
     app->txn().modify<model::FxInstance>(*fxId, [&](auto& value) {
         value.patch.reset();
         value.state = hash;
     });
-    REQUIRE(app->commitTransaction(*setup));
-    auto started = d.execute(
-        {"render.stems", j(R"({"end_beat":4,"job":true,"pattern":"partial-{track}"})"), kTest});
-    REQUIRE(started);
+    REQUIRE(app->commitTransaction(setup));
+    auto started = requireValue(d.execute(
+        {"render.stems", j(R"({"end_beat":4,"job":true,"pattern":"partial-{track}"})"), kTest}));
     json::Value args = json::Value::object();
-    args["job"] = started->find("job")->asString();
+    args["job"] = started.find("job")->asString();
     args["timeout_s"] = 30;
     const auto done = run("job.wait", args);
     CHECK(done.find("status")->asString() == "failed");
@@ -2208,10 +2157,9 @@ TEST_CASE_FIXTURE(AppRig, "a render job that fails at a later task lists the fil
     // job.get answers the same.
     json::Value get = json::Value::object();
     get["job"] = args["job"];
-    auto status = d.execute({"job.get", get, kTest});
-    REQUIRE(status);
-    REQUIRE(status->find("result"));
-    CHECK(*status->find("result") == *result);
+    auto status = requireValue(d.execute({"job.get", get, kTest}));
+    REQUIRE(status.find("result"));
+    CHECK(*status.find("result") == *result);
 }
 
 TEST_CASE("offline render reports progress and honors cancellation between blocks") {
@@ -2299,16 +2247,14 @@ TEST_CASE_FIXTURE(AppRig, "render mix honors normalization and PCM export settin
                              kTest});
     INFO((render ? std::string() : render.error().toString()));
     REQUIRE(render);
-    auto audio = audio::readAudio(render->find("path")->asString());
-    REQUIRE(audio);
-    CHECK(audio->sampleRate == 44100);
-    CHECK(audio->channelCount() == 1);
-    const float* mono[] = {audio->channels[0].data()};
-    auto report = analysis::analyze({mono, static_cast<std::int64_t>(audio->frames()),
-                                     audio->sampleRate, analysis::Layout::Mono});
-    REQUIRE(report);
-    CHECK(report->loudness->integrated == doctest::Approx(-20).epsilon(0.04));
-    CHECK(report->loudness->truePeak <= -0.9);
+    auto audio = requireValue(audio::readAudio(render->find("path")->asString()));
+    CHECK(audio.sampleRate == 44100);
+    CHECK(audio.channelCount() == 1);
+    const float* mono[] = {audio.channels[0].data()};
+    auto report = requireValue(analysis::analyze({mono, static_cast<std::int64_t>(audio.frames()),
+                                                  audio.sampleRate, analysis::Layout::Mono}));
+    CHECK(report.loudness->integrated == doctest::Approx(-20).epsilon(0.04));
+    CHECK(report.loudness->truePeak <= -0.9);
 }
 
 TEST_CASE("true peak limiting keeps distant audio at the normalization gain") {
@@ -2326,10 +2272,10 @@ TEST_CASE("true peak limiting keeps distant audio at the normalization gain") {
     CHECK(std::fabs(static_cast<double>(limited.channels[0][late])) >=
           0.8 * std::fabs(static_cast<double>(unlimited.channels[0][late])));
     const float* channels[] = {limited.channels[0].data()};
-    auto report = analysis::analyze({channels, static_cast<std::int64_t>(limited.frames()),
-                                     limited.sampleRate, analysis::Layout::Mono});
-    REQUIRE(report);
-    CHECK(report->loudness->truePeak <= -0.95);
+    auto report =
+        requireValue(analysis::analyze({channels, static_cast<std::int64_t>(limited.frames()),
+                                        limited.sampleRate, analysis::Layout::Mono}));
+    CHECK(report.loudness->truePeak <= -0.95);
 }
 
 TEST_CASE_FIXTURE(AppRig,
@@ -2368,11 +2314,9 @@ TEST_CASE_FIXTURE(AppRig,
     CHECK(names == std::vector<std::string>{"autosave-2.json", "autosave-3.json", "autosave-4.json",
                                             "autosave-5.json", "autosave-6.json"});
     // The newest autosave is a valid project file with the last name.
-    auto text = readTextFile(app->autosaveDir() / "autosave-6.json");
-    REQUIRE(text);
-    auto parsed = model::parseProject(*text);
-    REQUIRE_MESSAGE(parsed, (parsed ? std::string() : parsed.error().toString()));
-    CHECK(parsed->project->name == "Take 5");
+    auto text = requireValue(readTextFile(app->autosaveDir() / "autosave-6.json"));
+    auto parsed = requireValue(model::parseProject(text));
+    CHECK(parsed.project->name == "Take 5");
 
     // A fresh app opening the file is told a newer autosave exists, and does
     // not load it: the head is still what was saved.
@@ -2380,9 +2324,8 @@ TEST_CASE_FIXTURE(AppRig,
     cmd::Dispatcher d2(registry, *other);
     auto openArgs = json::Value::object();
     openArgs["path"] = project.string();
-    auto opened = d2.execute({"project.open", std::move(openArgs), kTest});
-    REQUIRE_MESSAGE(opened, (opened ? std::string() : opened.error().toString()));
-    CHECK((*opened)["autosave_available"].asBool());
+    auto opened = requireValue(d2.execute({"project.open", std::move(openArgs), kTest}));
+    CHECK(opened["autosave_available"].asBool());
     CHECK(other->head().project->name == "Autosaved");
 }
 
@@ -2401,9 +2344,7 @@ TEST_CASE("the tick restarts the engine after a device change, then gives up and
     app->setFixedClock(1'000'000);
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, std::string_view args) {
-        auto r = d.execute({std::move(command), j(args), kTest});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return *r;
+        return requireValue(d.execute({std::move(command), j(args), kTest}));
     };
     call("batch", R"({"steps": [
         {"command": "track.add", "args": {"name": "Bass"}, "as": "bass"},
@@ -2502,9 +2443,8 @@ TEST_CASE_FIXTURE(AppRig,
         d.execute({"midi.write",
                    j(R"({"item":"it_1","notation":"voice v; 1: C4:q D4:q E4:q F4:q"})"), kTest}));
     auto notes = [&] {
-        auto r = d.execute({"midi.notes", j(R"({"item":"it_1"})"), kTest});
-        REQUIRE(r);
-        return *r->find("notes");
+        auto r = requireValue(d.execute({"midi.notes", j(R"({"item":"it_1"})"), kTest}));
+        return *r.find("notes");
     };
     auto n0 = notes();
     REQUIRE(n0.size() == 4);
@@ -2577,9 +2517,8 @@ TEST_CASE_FIXTURE(AppRig,
 
 TEST_CASE_FIXTURE(AppRig, "track.add: numbered names by type and the app's default monitoring") {
     auto add = [&](const char* args) {
-        auto r = d.execute({"track.add", j(args), kTest});
-        REQUIRE(r);
-        return *model::Id::parse(r->find("track")->asString());
+        auto r = requireValue(d.execute({"track.add", j(args), kTest}));
+        return *model::Id::parse(r.find("track")->asString());
     };
     const model::Id ch1 = add("{}"), ch2 = add("{}"), buss = add(R"({"type":"buss"})");
     const model::Id master = add(R"({"type":"master"})"), named = add(R"({"name":"Vox"})");
@@ -2846,9 +2785,8 @@ TEST_CASE_FIXTURE(AppRig,
     REQUIRE(d.execute({"track.list", j("{}"), gui}));  // a query
     REQUIRE(d.execute({"track.add", j(R"({"name":"B"})"), agent}));
     REQUIRE_FALSE(d.execute({"track.set", j(R"({"track":"tr_99","mute":true})"), agent}));
-    auto log = d.execute({"log.list", j("{}"), kTest});
-    REQUIRE(log);
-    const auto& e = *log->find("entries");
+    auto log = requireValue(d.execute({"log.list", j("{}"), kTest}));
+    const auto& e = *log.find("entries");
     REQUIRE(e.size() == 3);  // the query and log.list itself are left out
     CHECK(e.at(0).find("origin")->asString() == "ui:gui");
     CHECK(e.at(1).find("origin")->asString() == "agent:panel/claude-x");
@@ -2877,10 +2815,9 @@ TEST_CASE_FIXTURE(AppRig, "track.set parent_send: off, a loop it would close is 
     CHECK_FALSE(app->head().tracks.find(*model::Id::parse(b))->parentSend.enabled);
     const std::string send =
         run("route.add", R"({"from":")" + a + R"(","to":")" + b + R"("})")["id"].asString();
-    auto loop =
-        d.execute({"track.set", j(R"({"track":")" + b + R"(","parent_send":true})"), kTest});
-    REQUIRE_FALSE(loop);
-    CHECK(loop.error().code == "route.cycle");
+    auto loop = requireError(
+        d.execute({"track.set", j(R"({"track":")" + b + R"(","parent_send":true})"), kTest}));
+    CHECK(loop.code == "route.cycle");
     CHECK_FALSE(app->head().tracks.find(*model::Id::parse(b))->parentSend.enabled);  // unchanged
     run("route.remove", R"({"route":")" + send + R"("})");
     run("track.set", R"({"track":")" + b + R"(","parent_send":true})");
@@ -2890,16 +2827,14 @@ TEST_CASE_FIXTURE(AppRig, "track.set parent_send: off, a loop it would close is 
 }
 
 TEST_CASE_FIXTURE(AppRig, "engine.inputs: the record inputs while running, empty while stopped") {
-    auto stopped = d.execute({"engine.inputs", j("{}"), kTest});
-    REQUIRE(stopped);
-    CHECK_FALSE(stopped->find("running")->asBool());
-    CHECK(stopped->find("audio")->size() == 0);
+    auto stopped = requireValue(d.execute({"engine.inputs", j("{}"), kTest}));
+    CHECK_FALSE(stopped.find("running")->asBool());
+    CHECK(stopped.find("audio")->size() == 0);
     run("engine.start", R"({"backend":"dummy"})");
-    auto inputs = d.execute({"engine.inputs", j("{}"), kTest});
-    REQUIRE(inputs);
-    CHECK(inputs->find("backend")->asString() == "dummy");
-    REQUIRE(inputs->find("audio")->size() == 2);
-    CHECK(inputs->find("audio")->at(1).find("channel")->asInt() == 2);
+    auto inputs = requireValue(d.execute({"engine.inputs", j("{}"), kTest}));
+    CHECK(inputs.find("backend")->asString() == "dummy");
+    REQUIRE(inputs.find("audio")->size() == 2);
+    CHECK(inputs.find("audio")->at(1).find("channel")->asInt() == 2);
     run("engine.stop");
 }
 
@@ -3086,9 +3021,8 @@ TEST_CASE_FIXTURE(AppRig, "project replacement joins jobs and drops stale render
     result["path"] = "retained.wav";
     completeRenderJob(*app, d, d.jobs(), id, target, result, [&] { published = true; });
     REQUIRE(app->newProject({.name = "Fresh"}));
-    auto recording = audio::readAudio(root.path / "media" / "rec" / "Vocal-1.wav");
-    REQUIRE(recording);
-    CHECK(recording->frames() == 1024);
+    auto recording = requireValue(audio::readAudio(root.path / "media" / "rec" / "Vocal-1.wav"));
+    CHECK(recording.frames() == 1024);
     CHECK(app->head().items.empty());
     REQUIRE(app->engine());
     CHECK_FALSE(app->engine()->recording());
@@ -3097,11 +3031,10 @@ TEST_CASE_FIXTURE(AppRig, "project replacement joins jobs and drops stale render
     CHECK(app->engine()->config().blockSize == 128);
     d.flushJobEvents();
     CHECK_FALSE(published);
-    auto replaced = d.jobs().status(id);
-    REQUIRE(replaced);
-    CHECK(*replaced->find("status") == "cancelled");
-    REQUIRE(replaced->find("result"));
-    CHECK(*replaced->find("result")->find("status") == "render.stale_target");
+    auto replaced = requireValue(d.jobs().status(id));
+    CHECK(*replaced.find("status") == "cancelled");
+    REQUIRE(replaced.find("result"));
+    CHECK(*replaced.find("result")->find("status") == "render.stale_target");
     bool stale = false;
     for (const auto& [topic, payload] : app->takeEvents())
         if (topic == "render.stale_target") stale = true;
@@ -3114,10 +3047,9 @@ TEST_CASE_FIXTURE(AppRig, "project replacement joins jobs and drops stale render
     REQUIRE(app->switchBranch("other"));
     d.flushJobEvents();
     CHECK_FALSE(published);
-    auto status = d.jobs().status(branchJob);
-    REQUIRE(status);
-    CHECK(*status->find("result")->find("status") == "render.stale_target");
-    CHECK(*status->find("result")->find("path") == "retained.wav");
+    auto status = requireValue(d.jobs().status(branchJob));
+    CHECK(*status.find("result")->find("status") == "render.stale_target");
+    CHECK(*status.find("result")->find("path") == "retained.wav");
     app->stopEngine();
 }
 
@@ -3145,9 +3077,9 @@ TEST_CASE_FIXTURE(AppRig, "latency probes restore semantic patch and standard pa
     run("track.add");
     run("fx.add", R"({"track":"tr_1","plugin":"Test Gain"})");
     run("fx.param.set", R"({"fx":"fx_1","values":{"latency":"short"}})");
-    auto latency = app->fxLatencySamples(*model::Id::parse("fx_1"), *app->head().fx.begin()->value);
-    REQUIRE(latency);
-    CHECK(*latency > 0);
+    auto latency = requireValue(
+        app->fxLatencySamples(*model::Id::parse("fx_1"), *app->head().fx.begin()->value));
+    CHECK(latency > 0);
 }
 
 TEST_CASE("plain plugin parameter setters validate names ids text and saved state") {
@@ -3164,16 +3096,13 @@ TEST_CASE("plain plugin parameter setters validate names ids text and saved stat
     const auto* fx = app->head().fx.find(*model::Id::parse("fx_1"));
     REQUIRE(fx->state);
     CHECK(fx->params.at(1) == doctest::Approx(0.25));
-    auto info = app->findPlugin(fx->plugin.id);
-    REQUIRE(info);
-    auto instance = host::Instance::create(*info, {});
-    REQUIRE(instance);
-    REQUIRE((*instance)->loadState(app->head().blobs.at(*fx->state)->data));
-    CHECK((*instance)->paramValue(1).value() == doctest::Approx(0.25));
-    auto text = (*instance)->paramText(1, 0.5);
-    REQUIRE(text);
+    auto info = requireValue(app->findPlugin(fx->plugin.id));
+    auto instance = requireValue(host::Instance::create(info, {}));
+    REQUIRE(instance->loadState(app->head().blobs.at(*fx->state)->data));
+    CHECK(instance->paramValue(1).value() == doctest::Approx(0.25));
+    auto text = requireValue(instance->paramText(1, 0.5));
     json::Value args = j(R"({"fx":"fx_1","values":{}})");
-    args["values"]["1"] = *text;
+    args["values"]["1"] = text;
     REQUIRE(bus.execute({"fx.param.set", args, kTest}));
     CHECK(app->head().fx.find(*model::Id::parse("fx_1"))->params.at(1) == doctest::Approx(0.5));
     const auto before = model::serializeProject(app->head());
@@ -3183,9 +3112,9 @@ TEST_CASE("plain plugin parameter setters validate names ids text and saved stat
         CHECK(model::serializeProject(app->head()) == before);
     }
     REQUIRE(bus.execute({"fx.add", j(R"({"track":"tr_1","plugin":"Test Edge"})"), kTest}));
-    auto readonly = bus.execute({"fx.param.set", j(R"({"fx":"fx_2","values":{"7":1}})"), kTest});
-    REQUIRE_FALSE(readonly);
-    CHECK(readonly.error().code == "fx.param_readonly");
+    auto readonly =
+        requireError(bus.execute({"fx.param.set", j(R"({"fx":"fx_2","values":{"7":1}})"), kTest}));
+    CHECK(readonly.code == "fx.param_readonly");
 }
 
 TEST_CASE_FIXTURE(AppRig, "recovery reports corrupt sidecars and recovers the valid selection") {
@@ -3195,19 +3124,17 @@ TEST_CASE_FIXTURE(AppRig, "recovery reports corrupt sidecars and recovers the va
     auto sidecar = corrupt;
     sidecar.replace_extension(".rec.json");
     REQUIRE(writeFileAtomic(sidecar, "{broken"));
-    auto listed = d.execute({"project.recoverable", j("{}"), kTest});
-    REQUIRE(listed);
-    REQUIRE((*listed)["recordings"].size() == 1);
-    REQUIRE((*listed)["warnings"].size() == 1);
-    CHECK((*listed)["warnings"].at(0).find("code")->asString() == "record.sidecar");
-    CHECK((*listed)["warnings"].at(0).find("file")->asString() == "rec/Broken-1.wav");
-    auto recovered = d.execute(
-        {"project.recover", j(R"({"files":["rec/Broken-1.wav","rec/Vocal-1.wav"]})"), kTest});
-    REQUIRE(recovered);
-    REQUIRE((*recovered)["recovered"].size() == 1);
-    REQUIRE((*recovered)["warnings"].size() == 1);
-    CHECK((*recovered)["warnings"].at(0).find("code")->asString() == "record.sidecar");
-    CHECK_FALSE((*recovered)["warnings"].at(0).find("hint")->asString().empty());
+    auto listed = requireValue(d.execute({"project.recoverable", j("{}"), kTest}));
+    REQUIRE(listed["recordings"].size() == 1);
+    REQUIRE(listed["warnings"].size() == 1);
+    CHECK(listed["warnings"].at(0).find("code")->asString() == "record.sidecar");
+    CHECK(listed["warnings"].at(0).find("file")->asString() == "rec/Broken-1.wav");
+    auto recovered = requireValue(d.execute(
+        {"project.recover", j(R"({"files":["rec/Broken-1.wav","rec/Vocal-1.wav"]})"), kTest}));
+    REQUIRE(recovered["recovered"].size() == 1);
+    REQUIRE(recovered["warnings"].size() == 1);
+    CHECK(recovered["warnings"].at(0).find("code")->asString() == "record.sidecar");
+    CHECK_FALSE(recovered["warnings"].at(0).find("hint")->asString().empty());
     CHECK(app->head().items.size() == 1);
 }
 
@@ -3247,12 +3174,11 @@ TEST_CASE_FIXTURE(AppRig, "recovery skips an overflowing recording start beside 
     REQUIRE(writeFileAtomic(
         sidecar,
         R"({"schema":"supple.recording/1.0","track":"tr_1","sample_rate":48000,"start_sample":9223372036854775807})"));
-    auto r = d.execute({"project.recover", j("{}"), kTest});
-    REQUIRE(r);
-    REQUIRE((*r)["warnings"].size() == 1);
-    CHECK((*r)["warnings"].at(0).find("code")->asString() == "record.sidecar");
-    CHECK((*r)["warnings"].at(0).find("path")->asString() == "/start_sample");
-    REQUIRE((*r)["recovered"].size() == 1);
+    auto r = requireValue(d.execute({"project.recover", j("{}"), kTest}));
+    REQUIRE(r["warnings"].size() == 1);
+    CHECK(r["warnings"].at(0).find("code")->asString() == "record.sidecar");
+    CHECK(r["warnings"].at(0).find("path")->asString() == "/start_sample");
+    REQUIRE(r["recovered"].size() == 1);
     CHECK(app->head().items.size() == 1);
 }
 
@@ -3633,13 +3559,11 @@ TEST_CASE_FIXTURE(
     REQUIRE(instance->loadState(std::vector<std::uint8_t>{0, 0, 0, 9}));
     run("project.save", R"({"path":"state.json"})");
     CHECK(blob() == std::vector<std::uint8_t>{0, 0, 0, 9});
-    auto text = readTextFile(root.path / "state.json");
-    REQUIRE(text);
-    auto reopened = model::parseProject(*text);
-    REQUIRE(reopened);
-    const auto& saved = reopened->fx.find(fx)->state;
+    auto text = requireValue(readTextFile(root.path / "state.json"));
+    auto reopened = requireValue(model::parseProject(text));
+    const auto& saved = reopened.fx.find(fx)->state;
     REQUIRE(saved);
-    CHECK(reopened->blobs.at(*saved)->data == std::vector<std::uint8_t>{0, 0, 0, 9});
+    CHECK(reopened.blobs.at(*saved)->data == std::vector<std::uint8_t>{0, 0, 0, 9});
     // A state the plug-in cannot report (the fixture refuses with 7 first) is
     // named in the save's warnings, and the file keeps the state it had.
     REQUIRE(instance->loadState(std::vector<std::uint8_t>{7, 0, 0, 0}));
@@ -3704,15 +3628,12 @@ TEST_CASE_FIXTURE(AppRig,
         return out;
     };
     const auto saved = [&](const json::Value& result) {
-        auto text = readTextFile(result.find("path")->asString());
-        REQUIRE(text);
-        auto doc = json::parse(*text);
-        REQUIRE(doc);
+        auto text = requireValue(readTextFile(result.find("path")->asString()));
+        auto doc = requireValue(json::parse(text));
         std::vector<std::vector<std::uint8_t>> out;
-        for (const auto& s : states(*doc, states)) {
-            auto bytes = base64Decode(s);
-            REQUIRE(bytes);
-            out.push_back(std::move(*bytes));
+        for (const auto& s : states(doc, states)) {
+            auto bytes = requireValue(base64Decode(s));
+            out.push_back(std::move(bytes));
         }
         return out;
     };
@@ -3767,15 +3688,14 @@ TEST_CASE("automation timebases govern evaluation erasure guards and stop holds"
             rig.run("env.add", R"({"track":"tr_1","param":"volume"})");
             const model::Id env{model::Kind::Envelope, 1};
             const double domain = timebase == model::Timebase::Time ? 1 : 2;
-            auto setup = app->beginTransaction(kTest, "Envelope clock");
-            REQUIRE(setup);
+            auto setup = requireValue(app->beginTransaction(kTest, "Envelope clock"));
             app->txn().modify<model::Envelope>(env, [&](auto& e) {
                 e.timebase = timebase;
                 e.mode = mode;
                 e.points = {
                     {0, -6}, {1.25 * domain, -16}, {1.75 * domain, -18}, {2.75 * domain, -21}};
             });
-            REQUIRE(app->commitTransaction(*setup));
+            REQUIRE(app->commitTransaction(setup));
             DummyBackend backend({.mode = DummyBackend::Mode::Manual});
             REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = 480},
                                      {.anticipative = false}));
@@ -3823,13 +3743,12 @@ TEST_CASE_FIXTURE(AppRig,
     // The mode first: parameter 7 is automatable only in it (env.add checks).
     setEdgeMode(*app, fx, 35);
     run("env.add", R"({"fx":"fx_1","param":"7","points":[{"beat":0,"value":0}]})");
-    auto setup = app->beginTransaction(kTest, "Timed editor output");
-    REQUIRE(setup);
+    auto setup = requireValue(app->beginTransaction(kTest, "Timed editor output"));
     app->txn().modify<model::Envelope>(env, [](auto& e) {
         e.timebase = model::Timebase::Time;
         e.mode = model::EnvMode::Touch;
     });
-    REQUIRE(app->commitTransaction(*setup));
+    REQUIRE(app->commitTransaction(setup));
     run("branch.create", R"({"name":"timed"})");
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
     startInCallback(*app, backend);
@@ -3867,10 +3786,9 @@ TEST_CASE_FIXTURE(
     // The mode first: parameter 7 is automatable only in it (env.add checks).
     setEdgeMode(*app, fx, 35);
     run("env.add", R"({"fx":"fx_1","param":"7","points":[{"beat":0,"value":0}]})");
-    auto setup = app->beginTransaction(kTest, "Touch mode");
-    REQUIRE(setup);
+    auto setup = requireValue(app->beginTransaction(kTest, "Touch mode"));
     app->txn().modify<model::Envelope>(env, [](auto& e) { e.mode = model::EnvMode::Touch; });
-    REQUIRE(app->commitTransaction(*setup));
+    REQUIRE(app->commitTransaction(setup));
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
     startInCallback(*app, backend);
     REQUIRE(app->transport("play"));
@@ -3984,11 +3902,10 @@ TEST_CASE("an envelope added by id on a semantic plug-in is stored by its key an
         rig.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
         // The gain's id is 0; its plain values are the plug-in's CLAP range.
         const model::FxInstance& fxModel = *app->head().fx.find({model::Kind::Fx, 1});
-        const auto list = app->fxParams(fxModel);
-        REQUIRE(list);
+        const auto list = requireValue(app->fxParams(fxModel));
         const auto gain =
-            std::find_if(list->begin(), list->end(), [](const auto& p) { return p.id == 0; });
-        REQUIRE(gain != list->end());
+            std::find_if(list.begin(), list.end(), [](const auto& p) { return p.id == 0; });
+        REQUIRE(gain != list.end());
         const double plain = gain->min + 0.5 * (gain->max - gain->min);
         json::Value add = j(R"({"fx":"fx_1","param":"0"})");
         add["points"] = json::Value::array();
@@ -3998,25 +3915,23 @@ TEST_CASE("an envelope added by id on a semantic plug-in is stored by its key an
             pt["value"] = plain;
             add["points"].asArray().push_back(std::move(pt));
         }
-        auto added = bus.execute({"env.add", add, kTest});
-        REQUIRE_MESSAGE(added, (added ? "" : added.error().toString()));
-        CHECK(added->find("param")->asString() == "gain");
-        REQUIRE(added->find("converted"));
-        CHECK(added->find("converted")->asBool());
+        auto added = requireValue(bus.execute({"env.add", add, kTest}));
+        CHECK(added.find("param")->asString() == "gain");
+        REQUIRE(added.find("converted"));
+        CHECK(added.find("converted")->asBool());
         const model::Id fx{model::Kind::Fx, 1}, env{model::Kind::Envelope, 1};
         const model::Envelope& stored = *app->head().envelopes.find(env);
         CHECK(stored.target.param == "gain");
         // The plain midpoint, converted to the key's dB.
-        auto described = app->fxSchema(fxModel);
-        REQUIRE(described);
-        REQUIRE(described->isObject());
-        auto spec = params::fromDescription("gain", *described->find("params")->find("gain"));
-        REQUIRE(spec);
-        CHECK(stored.points.at(0).value == doctest::Approx(params::fromClap((*spec)->spec, plain)));
+        auto described = requireValue(app->fxSchema(fxModel));
+        REQUIRE(described.isObject());
+        auto spec =
+            requireValue(params::fromDescription("gain", *described.find("params")->find("gain")));
+        CHECK(stored.points.at(0).value == doctest::Approx(params::fromClap(spec->spec, plain)));
         // Named again by key or by name: the same parameter.
-        auto again = bus.execute({"env.add", j(R"({"fx":"fx_1","param":"Gain"})"), kTest});
-        REQUIRE_FALSE(again);
-        CHECK(again.error().code == "env.exists");
+        auto again =
+            requireError(bus.execute({"env.add", j(R"({"fx":"fx_1","param":"Gain"})"), kTest}));
+        CHECK(again.code == "env.exists");
         rig.run("env.set", R"({"env":"en_1","mode":"latch"})");
         DummyBackend backend({.mode = DummyBackend::Mode::Manual});
         startInCallback(*app, backend);
@@ -4169,16 +4084,14 @@ TEST_CASE_FIXTURE(
     app->stopEngine();
     CHECK_FALSE(app->nextServiceDelayMs());
     // Use an edge fixture so its host callbacks and timer extension are visible.
-    auto info = app->findPlugin("com.suppleaudio.test.edge");
-    REQUIRE(info);
-    auto transaction = app->beginTransaction(kTest, "Local subscriptions");
-    REQUIRE(transaction);
+    auto info = requireValue(app->findPlugin("com.suppleaudio.test.edge"));
+    auto transaction = requireValue(app->beginTransaction(kTest, "Local subscriptions"));
     app->txn().modify<model::FxInstance>(fx, [&](auto& value) {
-        value.plugin.id = info->id;
+        value.plugin.id = info.id;
         value.patch.reset();
         value.state.reset();
     });
-    REQUIRE(app->commitTransaction(*transaction));
+    REQUIRE(app->commitTransaction(transaction));
     REQUIRE(
         app->startEngine(backend, {.sampleRate = 48000, .blockSize = 64}, {.anticipative = false}));
     instance = app->instanceOf(fx);
@@ -4505,9 +4418,7 @@ TEST_CASE(
         cmd::Dispatcher& d = rig.d;
         app->setupFixture(d, "song");
         auto run = [&](std::string name, const json::Value& args) {
-            auto r = d.execute({std::move(name), args, kTest});
-            REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-            return *r;
+            return requireValue(d.execute({std::move(name), args, kTest}));
         };
         const std::string p =
             run("track.add", j(R"({"name": "P", "type": "buss"})"))["track"].asString();
@@ -4540,9 +4451,8 @@ TEST_CASE(
         json::Value on = json::Value::object();
         on["track"] = x;
         on["parent_send"] = true;
-        const auto r = d.execute({"track.set", on, kTest});
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == "route.cycle");
-        CHECK(r.error().path == "/args/parent_send");
+        const auto r = requireError(d.execute({"track.set", on, kTest}));
+        CHECK(r.code == "route.cycle");
+        CHECK(r.path == "/args/parent_send");
     }
 }

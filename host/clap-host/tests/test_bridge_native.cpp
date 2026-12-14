@@ -5,6 +5,7 @@
 #include <supple/base/rt.h>
 #include <supple/base/waitable.h>
 #include <supple/host/clap_host.h>
+#include <supple/test/result.h>
 #if !defined(_WIN32)
 #include <dirent.h>
 #include <signal.h>
@@ -44,9 +45,8 @@ namespace {
 PluginInfo nativePlugin(const std::filesystem::path& module, std::string_view id = {}) {
     ScanOptions options;
     options.forceInProcess = true;
-    auto list = scan(std::span(&module, 1), options);
-    REQUIRE_MESSAGE(list, (list ? "" : list.error().toString()));
-    for (const auto& info : *list)
+    auto list = requireValue(scan(std::span(&module, 1), options));
+    for (const auto& info : list)
         if ((!id.empty() && info.id == id) || (id.empty() && info.name == "Test VST3 Gain"))
             return info;
     FAIL("native bridge fixture not found");
@@ -55,9 +55,8 @@ PluginInfo nativePlugin(const std::filesystem::path& module, std::string_view id
 // A fixture CLAP plug-in in a bridge: its own, or `process` when given.
 std::unique_ptr<Instance> bridged(std::string_view id,
                                   std::shared_ptr<BridgeProcess> process = {}) {
-    auto made = Instance::create(nativePlugin(FIXTURE_CLAP_PATH, id), {}, true, std::move(process));
-    REQUIRE_MESSAGE(made, (made ? "" : made.error().toString()));
-    return std::move(*made);
+    return requireValue(
+        Instance::create(nativePlugin(FIXTURE_CLAP_PATH, id), {}, true, std::move(process)));
 }
 void activateAndStart(Instance& p) {
     REQUIRE(p.activate(48000, 1, 64));
@@ -275,10 +274,9 @@ TEST_CASE("Windows bridge initializes DPI awareness before creating plugins") {
 #if !defined(_WIN32)
 TEST_CASE("native bridge launch uses the helper private process group") {
     setBridgeExecutable(BRIDGE_PATH);
-    auto process = BridgeProcess::spawn();
-    REQUIRE_MESSAGE(process, (process ? "" : process.error().toString()));
-    CHECK(::getpgid((*process)->pid()) == (*process)->pid());
-    CHECK(::getpgid((*process)->pid()) != ::getpgrp());
+    auto process = requireValue(BridgeProcess::spawn());
+    CHECK(::getpgid(process->pid()) == process->pid());
+    CHECK(::getpgid(process->pid()) != ::getpgrp());
 }
 #endif
 TEST_CASE("native bridge shared memory and wakes preserve exact CLAP and VST3 audio and state") {
@@ -291,14 +289,13 @@ TEST_CASE("native bridge shared memory and wakes preserve exact CLAP and VST3 au
         auto local = Instance::create(info, {});
         auto remote = Instance::create(info, {}, true);
         REQUIRE(local);
-        REQUIRE_MESSAGE(remote, (remote ? "" : remote.error().toString()));
+        REQUIRE(remote);
         CHECK((*remote)->isolated());
         const auto params = (*local)->params();
         REQUIRE_FALSE(params.empty());
         REQUIRE((*remote)->setParam(params[0].id, params[0].def));
-        auto state = (*remote)->saveState();
-        REQUIRE(state);
-        REQUIRE((*local)->loadState(*state));
+        auto state = requireValue((*remote)->saveState());
+        REQUIRE((*local)->loadState(state));
         REQUIRE((*local)->activate(48000, 1, 64));
         REQUIRE((*remote)->activate(48000, 1, 64));
         REQUIRE((*local)->startProcessing());
@@ -330,10 +327,9 @@ TEST_CASE("native bridge shared memory and wakes preserve exact CLAP and VST3 au
 }
 TEST_CASE("native bridge crashes isolate shared members and preserve a dedicated process") {
     setBridgeExecutable(BRIDGE_PATH);
-    auto shared = createBridgeProcess();
-    REQUIRE_MESSAGE(shared, (shared ? "" : shared.error().toString()));
-    auto first = bridged("com.suppleaudio.test.gain", *shared);
-    auto second = bridged("com.suppleaudio.test.crash", *shared);
+    auto shared = requireValue(createBridgeProcess());
+    auto first = bridged("com.suppleaudio.test.gain", shared);
+    auto second = bridged("com.suppleaudio.test.crash", shared);
     auto dedicated = bridged("com.suppleaudio.test.gain");
     CHECK(first->bridgePid() == second->bridgePid());
     CHECK(first->bridgePid() != dedicated->bridgePid());
@@ -347,9 +343,8 @@ TEST_CASE("native bridge crashes isolate shared members and preserve a dedicated
     CHECK(audio.silent());
     REQUIRE(dedicated->process(audio.block()));
     CHECK(audio.outLeft[0] == doctest::Approx(0.25));
-    auto failure = second->paramValue(1);
-    REQUIRE_FALSE(failure);
-    CHECK(failure.error().code == "host.bridge_failed");
+    auto failure = requireError(second->paramValue(1));
+    CHECK(failure.code == "host.bridge_failed");
     for (auto* instance : {first.get(), second.get(), dedicated.get()})
         stopAndDeactivate(*instance);
 }
@@ -551,10 +546,9 @@ TEST_CASE("removing one plug-in from a stalled shared bridge leaves the others a
     // bridge and every plug-in in it. The bridge stops for 3 s while one of
     // its two instances is destroyed; the other must still play.
     setBridgeExecutable(BRIDGE_PATH);
-    auto process = createBridgeProcess();
-    REQUIRE(process);
-    auto x = bridged("com.suppleaudio.test.crash", *process);
-    auto y = bridged("com.suppleaudio.test.crash", *process);
+    auto process = requireValue(createBridgeProcess());
+    auto x = bridged("com.suppleaudio.test.crash", process);
+    auto y = bridged("com.suppleaudio.test.crash", process);
     Instance& kept = *y;
     const int pid = kept.bridgePid();
     REQUIRE(pid > 0);
@@ -582,10 +576,9 @@ TEST_CASE("a publication from a bridged audio thread reaches its instance throug
     // comes and awaitWake fails at its lost-event guard.
     setBridgeExecutable(BRIDGE_PATH);
     MainThreadWake wake;
-    auto process = createBridgeProcess();
-    REQUIRE(process);
-    auto x = bridged("com.suppleaudio.test.edge", *process);
-    auto y = bridged("com.suppleaudio.test.edge", *process);
+    auto process = requireValue(createBridgeProcess());
+    auto x = bridged("com.suppleaudio.test.edge", process);
+    auto y = bridged("com.suppleaudio.test.edge", process);
     x->setMainThreadWake(wake);
     y->setMainThreadWake(wake);
     REQUIRE(x->loadState(std::array<std::uint8_t, 4>{44, 0, 0, 0}));
@@ -613,16 +606,14 @@ TEST_CASE("a destroyed bridged instance is not named by the next ACK") {
     // Review round 26: a destroyed slot stayed listed until the next ACK, so
     // instances created, changed and destroyed between refreshes grew the list.
     setBridgeExecutable(BRIDGE_PATH);
-    auto process = createBridgeProcess();
-    REQUIRE(process);
-    auto x = bridged("com.suppleaudio.test.edge", *process);
-    auto y = bridged("com.suppleaudio.test.edge", *process);
+    auto process = requireValue(createBridgeProcess());
+    auto x = bridged("com.suppleaudio.test.edge", process);
+    auto y = bridged("com.suppleaudio.test.edge", process);
     for (auto* i : {x.get(), y.get()})  // each requests a flush: a publication
         REQUIRE(i->loadState(std::array<std::uint8_t, 4>{0, 0, 0, 0}));
     x.reset();
-    auto reply = (*process)->call(bridge::Op::AckNotifications, 0, bridge::Writer{});
-    REQUIRE(reply);
-    bridge::Reader r(reply->data(), reply->size());
+    auto reply = requireValue(process->call(bridge::Op::AckNotifications, 0, bridge::Writer{}));
+    bridge::Reader r(reply.data(), reply.size());
     const auto count = r.u32();
     std::vector<std::uint32_t> named;
     for (std::uint32_t i = 0; i < count && r.ok(); ++i) named.push_back(r.u32());
@@ -632,28 +623,25 @@ TEST_CASE("a destroyed bridged instance is not named by the next ACK") {
 
 TEST_CASE("native bridge malformed payloads and unexpected resources close cleanly") {
     setBridgeExecutable(BRIDGE_PATH);
-    auto process = createBridgeProcess();
-    REQUIRE(process);
-    auto instance = bridged("com.suppleaudio.test.gain", *process);
+    auto process = requireValue(createBridgeProcess());
+    auto instance = bridged("com.suppleaudio.test.gain", process);
     const auto memory = bridge::createMemory(sizeof(bridge::Header));
     REQUIRE(memory != bridge::noResource);
-    auto malformed = (*process)->call(bridge::Op::Activate, 1, bridge::Writer{}, memory);
-    REQUIRE_FALSE(malformed);
-    CHECK(malformed.error().code == "bridge.malformed");
-    auto unexpected = (*process)->call(bridge::Op::Params, 1, bridge::Writer{}, memory);
+    auto malformed = requireError(process->call(bridge::Op::Activate, 1, bridge::Writer{}, memory));
+    CHECK(malformed.code == "bridge.malformed");
+    auto unexpected = process->call(bridge::Op::Params, 1, bridge::Writer{}, memory);
     bridge::closeResource(memory);
     REQUIRE_FALSE(unexpected);
     CHECK(unexpected.error().code == "bridge.fd");
-    CHECK_FALSE((*process)->failed());
+    CHECK_FALSE(process->failed());
     REQUIRE(instance->paramValue(0));
 }
 TEST_CASE("a bridge takes the capture slot once, and every damaged attach is refused cleanly") {
     namespace capture = diagnostics::selfcapture;
     setBridgeExecutable(BRIDGE_PATH);
     NoAutoAttach none;
-    auto made = createBridgeProcess();
-    REQUIRE(made);
-    auto& process = *made;
+    auto made = requireValue(createBridgeProcess());
+    auto& process = made;
     // A refusal that leaks what it was sent leaks it once per request, so each request is repeated
     // and the bridge's open-resource count may not grow with the repeats. It is not compared with
     // a count taken before the first request: a bridge's count moves by a few for reasons of its
@@ -842,9 +830,8 @@ TEST_CASE("a bridge that faults writes its capsule into the slot the host handed
     namespace capture = diagnostics::selfcapture;
     setBridgeExecutable(BRIDGE_PATH);
     NoAutoAttach none;
-    auto made = createBridgeProcess();
-    REQUIRE(made);
-    auto& process = *made;
+    auto made = requireValue(createBridgeProcess());
+    auto& process = made;
     // The test is the host and keeps its own end of the slot, as the supervisor will.
     const auto slot = makeSlot(7);
     auto taken = process->call(bridge::Op::AttachCaptureSlot, 0, slotRequest(), slot);
@@ -886,17 +873,16 @@ TEST_CASE("a bridge that faults writes its capsule into the slot the host handed
 TEST_CASE("native idle process death wakes every subscribed parent") {
     setBridgeExecutable(BRIDGE_PATH);
     MainThreadWake firstWake, secondWake;
-    auto process = createBridgeProcess();
-    REQUIRE(process);
-    auto first = bridged("com.suppleaudio.test.gain", *process);
-    auto second = bridged("com.suppleaudio.test.gain", *process);
+    auto process = requireValue(createBridgeProcess());
+    auto first = bridged("com.suppleaudio.test.gain", process);
+    auto second = bridged("com.suppleaudio.test.gain", process);
     first->setMainThreadWake(firstWake);
     second->setMainThreadWake(secondWake);
     awaitWake(firstWake);
     awaitWake(secondWake);
     first->serviceMainThread();
     second->serviceMainThread();
-    (*process)->killBridge();
+    process->killBridge();
     awaitWake(firstWake);
     awaitWake(secondWake);
     CHECK(first->failed());
@@ -1040,56 +1026,48 @@ TEST_CASE("CLAP note names travel through both in-process and bridged instances"
     const PluginInfo gain = nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.gain");
 
     auto checkInstance = [&](Instance& inst) {
-        auto before = inst.noteNames();
-        REQUIRE_MESSAGE(before, (before ? "" : before.error().toString()));
-        CHECK(before->size() == 38);
+        auto before = requireValue(inst.noteNames());
+        CHECK(before.size() == 38);
         auto findKey = [](const std::vector<NoteNameInfo>& list, int key) -> const NoteNameInfo* {
             for (const auto& n : list)
                 if (n.key == key) return &n;
             return nullptr;
         };
-        const auto* kick = findKey(*before, 36);
+        const auto* kick = findKey(before, 36);
         REQUIRE(kick != nullptr);
         CHECK(kick->name == "Kick (Hard)");
-        CHECK(findKey(*before, 43) != nullptr);  // GM alias for Floor Tom
+        CHECK(findKey(before, 43) != nullptr);  // GM alias for Floor Tom
 
         REQUIRE(inst.setPatch(R"({"params":{"map_kick":60,"map_snare":-1,"map_tom_floor":72}})",
                               CLAP_SUPPLE_SET_MERGE));
-        auto after = inst.noteNames();
-        REQUIRE_MESSAGE(after, (after ? "" : after.error().toString()));
-        CHECK(after->size() == 36);
-        CHECK(findKey(*after, 36) == nullptr);
-        CHECK(findKey(*after, 38) == nullptr);
-        CHECK(findKey(*after, 41) == nullptr);
-        CHECK(findKey(*after, 43) == nullptr);
-        const auto* movedKick = findKey(*after, 60);
+        auto after = requireValue(inst.noteNames());
+        CHECK(after.size() == 36);
+        CHECK(findKey(after, 36) == nullptr);
+        CHECK(findKey(after, 38) == nullptr);
+        CHECK(findKey(after, 41) == nullptr);
+        CHECK(findKey(after, 43) == nullptr);
+        const auto* movedKick = findKey(after, 60);
         REQUIRE(movedKick != nullptr);
         CHECK(movedKick->name == "Kick (Hard)");
-        const auto* movedTom = findKey(*after, 72);
+        const auto* movedTom = findKey(after, 72);
         REQUIRE(movedTom != nullptr);
         CHECK(movedTom->name == "Floor Tom");
     };
 
     SUBCASE("in process") {
-        auto in = Instance::create(drumlin, {});
-        REQUIRE(in);
-        checkInstance(**in);
-        auto plain = Instance::create(gain, {});
-        REQUIRE(plain);
-        auto empty = (*plain)->noteNames();
-        REQUIRE(empty);
-        CHECK(empty->empty());
+        auto in = requireValue(Instance::create(drumlin, {}));
+        checkInstance(*in);
+        auto plain = requireValue(Instance::create(gain, {}));
+        auto empty = requireValue(plain->noteNames());
+        CHECK(empty.empty());
     }
     SUBCASE("bridged") {
         setBridgeExecutable(BRIDGE_PATH);
-        auto in = Instance::create(drumlin, {}, true);
-        REQUIRE(in);
-        checkInstance(**in);
-        auto plain = Instance::create(gain, {}, true);
-        REQUIRE(plain);
-        auto empty = (*plain)->noteNames();
-        REQUIRE(empty);
-        CHECK(empty->empty());
+        auto in = requireValue(Instance::create(drumlin, {}, true));
+        checkInstance(*in);
+        auto plain = requireValue(Instance::create(gain, {}, true));
+        auto empty = requireValue(plain->noteNames());
+        CHECK(empty.empty());
     }
 }
 

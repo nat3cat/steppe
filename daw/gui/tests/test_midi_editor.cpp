@@ -3,6 +3,7 @@
 // The MIDI editor driven like a user: pointer and keys through the root, the
 // notation panel typed into, the session read back through commands.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "gui_fixture.h"
 #include "image_checks.h"
 #include "product_fixture.h"
@@ -4968,14 +4969,13 @@ void followTake(Fixture& f, const std::string& context, const std::string& follo
         std::ifstream in(path, std::ios::binary);
         bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     }
-    auto doc = json::parse(bytes);
-    REQUIRE(doc);
-    json::Value& tk = (*doc)["takes"][take];
+    auto doc = requireValue(json::parse(bytes));
+    json::Value& tk = doc["takes"][take];
     tk["context"] = json::parse(context).value();
     tk["follow"] = follow;
     {
         std::ofstream out(path, std::ios::binary | std::ios::trunc);
-        out << json::writeCompact(*doc);
+        out << json::writeCompact(doc);
     }
     REQUIRE(f.app->open(path));
     REQUIRE(f.editor->open(f.item));
@@ -5642,11 +5642,10 @@ TEST_CASE("the roll names each note by its chord, as midi.get does") {
         // b - 9 + 8 (frameShift 8), and names it at the song beat 10 + b - 9,
         // as midi.get does: Ab4 at source beat 4 sounds at song beat 5, under Ab.
         f.exec("item.set", R"({"item":")" + c.item + R"(","position":10,"loop":true})");
-        auto tx = f.app->beginTransaction(kTest, "slip past a period");
-        REQUIRE(tx);
+        auto tx = requireValue(f.app->beginTransaction(kTest, "slip past a period"));
         f.app->txn().modify<model::Take>(*model::Id::parse(c.take),
                                          [](model::Take& t) { t.startOffset = 9.0; });
-        REQUIRE(f.app->commitTransaction(*tx));
+        REQUIRE(f.app->commitTransaction(tx));
         c.open();
         REQUIRE(f.editor->state().frameShift == doctest::Approx(8.0));
         CHECK(rollNames(f) == std::vector<std::string>{"E4", "G#4", "B4", "Ab4", "C5"});
@@ -5657,13 +5656,12 @@ TEST_CASE("the roll names each note by its chord, as midi.get does") {
                                R"(","context":"1: key C major {E}:w\n2: {Ab}:w","follow":"key"})");
         // Phase 4 and period 8 swap the context's halves: the first source
         // bar reads Ab (Ab its root), the second E (Ab its third).
-        auto tx = f.app->beginTransaction(kTest, "period and phase");
-        REQUIRE(tx);
+        auto tx = requireValue(f.app->beginTransaction(kTest, "period and phase"));
         f.app->txn().modify<model::Take>(*model::Id::parse(c.take), [](model::Take& t) {
             t.contextPeriod = 8.0;
             t.contextPhase = 4.0;
         });
-        REQUIRE(f.app->commitTransaction(*tx));
+        REQUIRE(f.app->commitTransaction(tx));
         c.open();
         auto& s = f.editor->state();
         REQUIRE(s.following);

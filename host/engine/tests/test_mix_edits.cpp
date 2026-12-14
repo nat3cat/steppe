@@ -3,6 +3,7 @@
 // Mix-value edits on the running plan (ADR-0060) and automation write holds
 // (ADR-0061): dummy devices and the in-process fixture instrument only.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <algorithm>
 #include <chrono>
@@ -535,11 +536,9 @@ struct WriteHost {
         std::filesystem::remove_all(root);
     }
     json::Value run(const char* command, std::string_view args = "{}", std::string gesture = {}) {
-        auto parsed = json::parse(args);
-        REQUIRE(parsed);
-        auto r = bus->execute({command, *parsed, {cmd::Origin::Type::Test, "mix", {}, gesture}});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
+        auto parsed = requireValue(json::parse(args));
+        return requireValue(
+            bus->execute({command, parsed, {cmd::Origin::Type::Test, "mix", {}, gesture}}));
     }
     void fader(double db) {
         run("track.set", R"({"track":"tr_1","volume_db":)" + std::to_string(db) + "}", "fader:1");
@@ -1145,12 +1144,12 @@ struct ProcessHold {
     void (*hold)(int) = nullptr;
     int (*held)() = nullptr;
     ProcessHold() {
-        auto library = host::platform::openLibrary(std::filesystem::weakly_canonical(kFixture));
-        REQUIRE(library);
+        auto library =
+            requireValue(host::platform::openLibrary(std::filesystem::weakly_canonical(kFixture)));
         hold = reinterpret_cast<void (*)(int)>(
-            host::platform::symbol(*library, "supple_fixture_hold_process"));
+            host::platform::symbol(library, "supple_fixture_hold_process"));
         held = reinterpret_cast<int (*)()>(
-            host::platform::symbol(*library, "supple_fixture_held_process"));
+            host::platform::symbol(library, "supple_fixture_held_process"));
         REQUIRE(hold);
         REQUIRE(held);
     }

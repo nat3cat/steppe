@@ -5,6 +5,7 @@
 // reorder-index helper the TCP shares.
 #include <SDL3/SDL_keycode.h>
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "gui_fixture.h"
 #include "image_checks.h"
 #include "product_fixture.h"
@@ -112,9 +113,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     }
 
     json::Value exec(const std::string& command, const std::string& args) {
-        auto r = dispatcher->execute({command, json::parse(args).value(), kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
+        return requireValue(dispatcher->execute({command, json::parse(args).value(), kTest}));
     }
     std::string addTrack(const char* type, const char* name) {
         return exec("track.add",
@@ -2199,23 +2198,22 @@ TEST_CASE("preferences: the dialog applies each setting at once and saves it") {
     // and is not saved (the engine keeps it only while it runs).
     auto agent = f.dispatcher->execute(
         {"record.set", json::parse(R"({"stack_takes": true})").value(), kTest});
-    REQUIRE_MESSAGE(agent, (agent ? "" : agent.error().toString()));
+    REQUIRE(agent);
     prefs.refresh();
     CHECK(f.node("prefs.stack.set")->valueText() == "New take");
     // The render folder: absolute only.
     CHECK_FALSE(prefs.setRenderDirectory("relative/renders"));
     REQUIRE(prefs.setRenderDirectory(f.dir / "my renders"));
     CHECK(f.app->rendersDir() == f.dir / "my renders");
-    auto saved = gui::Preferences::load(file);
-    REQUIRE(saved);
-    CHECK(saved->defaultMonitor == model::Monitor::Off);
-    CHECK(saved->midiOutputs.at("Synth").find("clock")->asBool());
-    CHECK(engine::midiPortSettings(saved->midiOutputs, "Synth").offsetMs == -2.5);
-    CHECK(saved->audioThreads == 4);
-    CHECK_FALSE(saved->copyImports);
-    CHECK(saved->pluginIsolation == model::Isolation::SharedBridge);
-    CHECK_FALSE(saved->stackRecordedTakes);  // the row's choice, not the agent's
-    CHECK(saved->renderDirectory == f.dir / "my renders");
+    auto saved = requireValue(gui::Preferences::load(file));
+    CHECK(saved.defaultMonitor == model::Monitor::Off);
+    CHECK(saved.midiOutputs.at("Synth").find("clock")->asBool());
+    CHECK(engine::midiPortSettings(saved.midiOutputs, "Synth").offsetMs == -2.5);
+    CHECK(saved.audioThreads == 4);
+    CHECK_FALSE(saved.copyImports);
+    CHECK(saved.pluginIsolation == model::Isolation::SharedBridge);
+    CHECK_FALSE(saved.stackRecordedTakes);  // the row's choice, not the agent's
+    CHECK(saved.renderDirectory == f.dir / "my renders");
     // A failed save changes neither the shown nor the effective setting.
     std::filesystem::remove(file);
     std::filesystem::create_directory(file);
@@ -2225,7 +2223,7 @@ TEST_CASE("preferences: the dialog applies each setting at once and saves it") {
     REQUIRE(f.root->click("prefs.close"));
     // A loaded file applies to the app when the dialog is made.
     f.app->setRendersDir({});
-    gui::PreferencesDialog again(*f.root, *f.app, mouse, *saved, {});
+    gui::PreferencesDialog again(*f.root, *f.app, mouse, saved, {});
     CHECK(f.app->rendersDir() == f.dir / "my renders");
     CHECK_FALSE(f.app->stackRecordedTakes());  // what record.set {stack_takes} sets
 }
@@ -2240,23 +2238,20 @@ TEST_CASE("preferences: a newer version's file is kept before the first save, an
     const std::string newer =
         R"({"copy_imported_media":false,"future":{"a":1},"schema":"supple.preferences/1.12"})";
     REQUIRE(writeFileAtomic(file, newer));
-    auto loaded = gui::Preferences::load(file);
-    REQUIRE_FALSE(loaded);
-    CHECK(loaded.error().code == "preferences.newer");
-    CHECK(loaded.error().path == "/schema");
-    CHECK(loaded.error().message.find("newer version (supple.preferences/1.12)") !=
-          std::string::npos);
-    CHECK(loaded.error().message.find("defaults") != std::string::npos);
+    auto loaded = requireError(gui::Preferences::load(file));
+    CHECK(loaded.code == "preferences.newer");
+    CHECK(loaded.path == "/schema");
+    CHECK(loaded.message.find("newer version (supple.preferences/1.12)") != std::string::npos);
+    CHECK(loaded.message.find("defaults") != std::string::npos);
     const auto backup = f.dir / "config" / "preferences.json.supple.preferences-1.12.bak";
-    CHECK(loaded.error().hint.find(backup.filename().string()) != std::string::npos);
+    CHECK(loaded.hint.find(backup.filename().string()) != std::string::npos);
     // The newer version reads preferences.json only: the hint says to rename the backup back.
-    CHECK(loaded.error().hint.find("rename that file back to preferences.json") !=
-          std::string::npos);
+    CHECK(loaded.hint.find("rename that file back to preferences.json") != std::string::npos);
     // The app starts on the defaults with that file, and says why above the settings.
     views::MouseMap map;
     gui::MouseDialog mouse(*f.root, map, {});
     gui::PreferencesDialog prefs(*f.root, *f.app, mouse, gui::Preferences{}, file);
-    prefs.fileNotice = loaded.error().message + "; " + loaded.error().hint + ".";
+    prefs.fileNotice = loaded.message + "; " + loaded.hint + ".";
     prefs.open();
     f.root->frame(false);
     REQUIRE(f.root->find("prefs.file.note"));
@@ -2327,45 +2322,43 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
                                "Acme", "1.2.0", 1763400000000},
                               {"vst3", "com.acme.other", "ff00", "disable", "", "", "", 5}};
     REQUIRE(values.save(file));
-    auto loaded = gui::Preferences::load(file);
-    REQUIRE(loaded);
-    CHECK(loaded->defaultMonitor == model::Monitor::Auto);
-    CHECK(loaded->audioThreads == 3);
-    CHECK(loaded->lockMemory);
-    CHECK(loaded->preventDeepIdle);
-    CHECK(loaded->renderDirectory == scratch.path / "renders");
-    CHECK_FALSE(loaded->copyImports);
-    CHECK_FALSE(loaded->stackRecordedTakes);  // 1.11, ADR-0103
-    CHECK(loaded->pluginIsolation == model::Isolation::Dedicated);
-    CHECK(loaded->renderOpenFolder);
-    CHECK(loaded->audio == values.audio);
-    CHECK(loaded->sync == values.sync);
-    CHECK(loaded->rememberedLoads == values.rememberedLoads);  // 1.10, topic 7d
-    CHECK(loaded->midiOutputs.empty());  // the engine writes these records, not the GUI
+    auto loaded = requireValue(gui::Preferences::load(file));
+    CHECK(loaded.defaultMonitor == model::Monitor::Auto);
+    CHECK(loaded.audioThreads == 3);
+    CHECK(loaded.lockMemory);
+    CHECK(loaded.preventDeepIdle);
+    CHECK(loaded.renderDirectory == scratch.path / "renders");
+    CHECK_FALSE(loaded.copyImports);
+    CHECK_FALSE(loaded.stackRecordedTakes);  // 1.11, ADR-0103
+    CHECK(loaded.pluginIsolation == model::Isolation::Dedicated);
+    CHECK(loaded.renderOpenFolder);
+    CHECK(loaded.audio == values.audio);
+    CHECK(loaded.sync == values.sync);
+    CHECK(loaded.rememberedLoads == values.rememberedLoads);  // 1.10, topic 7d
+    CHECK(loaded.midiOutputs.empty());  // the engine writes these records, not the GUI
     const auto bytes = readFile(file).value();
     CHECK(std::string(bytes.begin(), bytes.end()).find("supple.preferences/1.11") !=
           std::string::npos);
-    REQUIRE(loaded->save(file));
+    REQUIRE(loaded.save(file));
     CHECK(readFile(file).value() == bytes);
     // Older schemas load, with defaults for what they lack.
     for (const char* version :
          {"1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10"}) {
         REQUIRE(writeFileAtomic(
             file, std::string("{\"schema\":\"supple.preferences/") + version + "\"}"));
-        auto old = gui::Preferences::load(file);
-        REQUIRE(old);
-        CHECK(old->audioThreads == 0);
-        CHECK_FALSE(old->lockMemory);
-        CHECK_FALSE(old->preventDeepIdle);
-        CHECK(old->renderDirectory.empty());
-        CHECK(old->copyImports);
-        CHECK(old->stackRecordedTakes);
-        CHECK(old->pluginIsolation == model::Isolation::InProcess);
-        CHECK_FALSE(old->renderOpenFolder);
-        CHECK(old->audio == gui::AudioDeviceSettings{});
-        CHECK(old->sync == engine::SyncSettings{});
-        CHECK(old->rememberedLoads.empty());
-        CHECK(old->midiOutputs.empty());
+        auto old = requireValue(gui::Preferences::load(file));
+        CHECK(old.audioThreads == 0);
+        CHECK_FALSE(old.lockMemory);
+        CHECK_FALSE(old.preventDeepIdle);
+        CHECK(old.renderDirectory.empty());
+        CHECK(old.copyImports);
+        CHECK(old.stackRecordedTakes);
+        CHECK(old.pluginIsolation == model::Isolation::InProcess);
+        CHECK_FALSE(old.renderOpenFolder);
+        CHECK(old.audio == gui::AudioDeviceSettings{});
+        CHECK(old.sync == engine::SyncSettings{});
+        CHECK(old.rememberedLoads.empty());
+        CHECK(old.midiOutputs.empty());
     }
     // A 1.8 clock record on disk (the engine's midi.outputs.set) loads, and a
     // GUI save keeps it as written.
@@ -2373,12 +2366,11 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
         R"({"Interface MIDI 1":{"clock":true,"offset_ms":-3.5,"spp":true,"transport":true}})";
     REQUIRE(writeFileAtomic(
         file, R"({"schema":"supple.preferences/1.8","midi_outputs":)" + records + "}"));
-    auto clocked = gui::Preferences::load(file);
-    REQUIRE(clocked);
-    const auto clock = engine::midiPortSettings(clocked->midiOutputs, "Interface MIDI 1");
+    auto clocked = requireValue(gui::Preferences::load(file));
+    const auto clock = engine::midiPortSettings(clocked.midiOutputs, "Interface MIDI 1");
     CHECK((clock.clock && clock.transport && clock.spp && !clock.mtc));
     CHECK(clock.offsetMs == -3.5);
-    REQUIRE(clocked->save(file));
+    REQUIRE(clocked.save(file));
     const auto kept = readFile(file).value();
     auto keptDoc = json::parse(std::string(kept.begin(), kept.end())).value();
     REQUIRE(keptDoc.find("midi_outputs"));
@@ -2397,10 +2389,9 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
                               {"render_open_folder", "\"no\""}}) {
         REQUIRE(writeFileAtomic(file, std::string(R"({"schema":"supple.preferences/1.6",")") +
                                           field + "\":" + bad + "}"));
-        auto rejected = gui::Preferences::load(file);
-        REQUIRE_FALSE(rejected);
-        CHECK(rejected.error().path == std::string("/") + field);
-        CHECK_FALSE(rejected.error().hint.empty());
+        auto rejected = requireError(gui::Preferences::load(file));
+        CHECK(rejected.path == std::string("/") + field);
+        CHECK_FALSE(rejected.hint.empty());
     }
     // A remembered choice that cannot be read names its entry.
     for (const char* bad : {R"([{"format":"clap","id":"a","build_id":"b","mode":"maybe"}])",
@@ -2408,10 +2399,9 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
         REQUIRE(writeFileAtomic(
             file,
             std::string(R"({"schema":"supple.preferences/1.10","plugin_overrides":)") + bad + "}"));
-        auto rejected = gui::Preferences::load(file);
-        REQUIRE_FALSE(rejected);
-        CHECK(rejected.error().path.rfind("/plugin_overrides", 0) == 0);
-        CHECK_FALSE(rejected.error().hint.empty());
+        auto rejected = requireError(gui::Preferences::load(file));
+        CHECK(rejected.path.rfind("/plugin_overrides", 0) == 0);
+        CHECK_FALSE(rejected.hint.empty());
     }
     // So does a wrong audio device value, under /audio.
     for (auto [field, bad] : {std::pair{"backend", "\"alsa\""},
@@ -2425,11 +2415,10 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
         REQUIRE(
             writeFileAtomic(file, std::string(R"({"schema":"supple.preferences/1.5","audio":{")") +
                                       field + "\":" + bad + "}}"));
-        auto rejected = gui::Preferences::load(file);
-        REQUIRE_FALSE(rejected);
-        CHECK(rejected.error().code == "preferences.audio");
-        CHECK(rejected.error().path == std::string("/audio/") + field);
-        CHECK_FALSE(rejected.error().hint.empty());
+        auto rejected = requireError(gui::Preferences::load(file));
+        CHECK(rejected.code == "preferences.audio");
+        CHECK(rejected.path == std::string("/audio/") + field);
+        CHECK_FALSE(rejected.hint.empty());
     }
     // And a wrong sync value, under /sync (1.7).
     for (auto [field, bad] : {std::pair{"source", "\"smpte\""},
@@ -2439,20 +2428,18 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
         REQUIRE(
             writeFileAtomic(file, std::string(R"({"schema":"supple.preferences/1.7","sync":{")") +
                                       field + "\":" + bad + "}}"));
-        auto rejected = gui::Preferences::load(file);
-        REQUIRE_FALSE(rejected);
-        CHECK(rejected.error().code == "preferences.sync");
-        CHECK(rejected.error().path == std::string("/sync/") + field);
-        CHECK_FALSE(rejected.error().hint.empty());
+        auto rejected = requireError(gui::Preferences::load(file));
+        CHECK(rejected.code == "preferences.sync");
+        CHECK(rejected.path == std::string("/sync/") + field);
+        CHECK_FALSE(rejected.hint.empty());
     }
     // A wrong MIDI output record is skipped, not fatal: the engine reports it
     // (midi.outputs.get warnings), and its valid peers load (1.8).
     REQUIRE(writeFileAtomic(file, R"({"schema":"supple.preferences/1.8","midi_outputs":)"
                                   R"({"A":{"mtc":1},"B":{"clock":true}}})"));
-    auto skipped = gui::Preferences::load(file);
-    REQUIRE(skipped);
-    CHECK_FALSE(skipped->midiOutputs.contains("A"));
-    CHECK(engine::midiPortSettings(skipped->midiOutputs, "B").clock);
+    auto skipped = requireValue(gui::Preferences::load(file));
+    CHECK_FALSE(skipped.midiOutputs.contains("A"));
+    CHECK(engine::midiPortSettings(skipped.midiOutputs, "B").clock);
 }
 
 namespace {
@@ -3028,9 +3015,8 @@ TEST_CASE("audio device: the dialog saves each choice and restarts the engine wi
     CHECK(audio.settings().block == 64);
     CHECK(starts.back().find(R"("block":64)") != std::string::npos);
     CHECK(starts.back().find(R"("rate":96000.0)") != std::string::npos);
-    auto saved = gui::Preferences::load(file);
-    REQUIRE(saved);
-    CHECK(saved->audio == audio.settings());
+    auto saved = requireValue(gui::Preferences::load(file));
+    CHECK(saved.audio == audio.settings());
     // A refused device: the engine started with the fallback (app start), so
     // a restart runs on the defaults and says so in the dialog and through
     // onError (the status line); the choice is kept. (A start without the
@@ -4262,12 +4248,11 @@ TEST_CASE("preferences: malformed MIDI records do not block GUI startup") {
     REQUIRE(writeFileAtomic(
         file,
         R"({"schema":"supple.preferences/1.6","midi_outputs":{"Bad":{"offset_ms":2000},"Good":{"enabled":false}},"midi_inputs":{"Bad":{"enabled":"yes"},"Good":{"offset_ms":5}}})"));
-    const auto loaded = gui::Preferences::load(file);
-    REQUIRE(loaded);
-    CHECK_FALSE(loaded->midiOutputs.contains("Bad"));
-    CHECK_FALSE(loaded->midiInputs.contains("Bad"));
-    CHECK_FALSE(engine::midiPortSettings(loaded->midiOutputs, "Good").enabled);
-    CHECK(engine::midiPortSettings(loaded->midiInputs, "Good").offsetMs == 5);
+    const auto loaded = requireValue(gui::Preferences::load(file));
+    CHECK_FALSE(loaded.midiOutputs.contains("Bad"));
+    CHECK_FALSE(loaded.midiInputs.contains("Bad"));
+    CHECK_FALSE(engine::midiPortSettings(loaded.midiOutputs, "Good").enabled);
+    CHECK(engine::midiPortSettings(loaded.midiInputs, "Good").offsetMs == 5);
 }
 
 TEST_CASE("mixer: route rows from two racks that read the same still differ") {

@@ -114,9 +114,9 @@ TEST_CASE("thread policies are read, set, verified and named") {
         MESSAGE("no real-time scheduling permission: FIFO/RR application not checked");
         return;
     }
-    CHECK_MESSAGE(setFifo, (setFifo ? "" : setFifo.error().toString()));
+    CHECK(setFifo);
     CHECK(fifo == ThreadPolicy{ThreadPolicy::Kind::Fifo, 1});
-    CHECK_MESSAGE(setRr, (setRr ? "" : setRr.error().toString()));
+    CHECK(setRr);
     CHECK(rr == ThreadPolicy{ThreadPolicy::Kind::RoundRobin, 1});
 }
 
@@ -162,9 +162,9 @@ TEST_CASE("macOS QoS is applied and verified by the owning thread") {
         observed = supple::threadPolicy(pthread_self());
         normal = supple::setThreadPolicy(pthread_self(), {ThreadPolicy::Kind::Normal, 0});
     }).join();
-    CHECK_MESSAGE(high, (high ? "" : high.error().toString()));
+    CHECK(high);
     CHECK(observed == ThreadPolicy{ThreadPolicy::Kind::High, 0});
-    CHECK_MESSAGE(normal, (normal ? "" : normal.error().toString()));
+    CHECK(normal);
 }
 #endif
 

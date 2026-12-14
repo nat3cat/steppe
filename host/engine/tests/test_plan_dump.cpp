@@ -3,6 +3,7 @@
 // Route E stage 5: the plan dump (plan_dump.h) and the engine's check of each
 // compiled plan against a second compile (EngineOptions::verifyPlans).
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "engine_fixture.h"
 
 #include <algorithm>
@@ -95,11 +96,7 @@ Id addModule(model::EditTxn& t, Id rack, std::string_view type) {
     return t.create(m);
 }
 
-model::Session commit(model::EditTxn& t) {
-    auto s = t.commit();
-    REQUIRE_MESSAGE(s, (s ? std::string() : s.error().toString()));
-    return std::move(*s);
-}
+model::Session commit(model::EditTxn& t) { return requireValue(t.commit()); }
 
 // Something of each kind a compile makes: PDC, an oversampled stage, a
 // parallel one, one outside compensation, a key route, a take chain, a pre-
@@ -184,12 +181,11 @@ model::Session richSession() {
 }
 
 d::Plan prepared(const model::Session& s, InstancePool& pool, MediaCache& media) {
-    auto compiled = d::compile(s, pool, 0, 128, 48000);
-    REQUIRE_MESSAGE(compiled, (compiled ? std::string() : compiled.error().toString()));
-    d::Plan p = std::move(*compiled);
+    auto compiled = requireValue(d::compile(s, pool, 0, 128, 48000));
+    d::Plan p = std::move(compiled);
     p.media = &media;
     auto ok = d::prepare(p, s);
-    REQUIRE_MESSAGE(ok, (ok ? std::string() : ok.error().toString()));
+    REQUIRE(ok);
     return p;
 }
 
@@ -473,9 +469,8 @@ TEST_CASE("plan: a compile hands out retired plans' buffers cleared, the plan un
     d::BufferPool buffers;
     buffers.poisonForTests = true;
     const auto pooled = [&] {
-        auto compiled = d::compile(s, pool, 0, 128, 48000);
-        REQUIRE(compiled);
-        d::Plan p = std::move(*compiled);
+        auto compiled = requireValue(d::compile(s, pool, 0, 128, 48000));
+        d::Plan p = std::move(compiled);
         p.media = &media;
         p.buffers = &buffers;
         REQUIRE(d::prepare(p, s));
@@ -562,9 +557,8 @@ TEST_CASE("plan: the buffer pool keeps no more than the last compile took (step 
         const char* name;
     };
     const auto compile = [&](const Round& r, d::BufferPool* with) {
-        auto compiled = d::compile(*r.session, *r.instances, 0, r.block, 48000);
-        REQUIRE(compiled);
-        d::Plan p = std::move(*compiled);
+        auto compiled = requireValue(d::compile(*r.session, *r.instances, 0, r.block, 48000));
+        d::Plan p = std::move(compiled);
         p.media = &media;
         p.buffers = with;
         REQUIRE(d::prepare(p, *r.session));

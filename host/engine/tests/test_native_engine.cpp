@@ -95,7 +95,7 @@ TEST_CASE("native isolated engine output equals offline through shared and dedic
         const auto session = synthSession(-18, "com.suppleaudio.test.gain", 2, isolation);
         auto offlinePool = makePool();
         auto rendered = renderOffline(session, offlinePool, {.startSeconds = 0, .endSeconds = 0.1});
-        REQUIRE_MESSAGE(rendered, (rendered ? "" : rendered.error().toString()));
+        REQUIRE(rendered);
         auto pool = makePool();
         MediaCache media;
         DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 8192});

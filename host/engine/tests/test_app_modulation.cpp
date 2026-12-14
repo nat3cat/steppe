@@ -5,6 +5,7 @@
 // codes each command answers. Its own entry so test_app fits a native CI
 // runner (round 227); the shared helpers are app_test_support.h.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <algorithm>
 #include <set>
@@ -312,15 +313,14 @@ TEST_CASE_FIXTURE(
     // The rack's output is a route too.
     const std::string sendId =
         run("route.add", R"({"from": "tr_3", "to": "tr_2"})")["id"].asString();
-    auto txn = app->beginTransaction(kTest, "file");
-    REQUIRE(txn);
+    auto txn = requireValue(app->beginTransaction(kTest, "file"));
     model::Modulation m;
     m.source = {{model::Kind::Module, 2}, "in_1"};
     m.target = {*model::Id::parse(sendId), "volume"};
     m.depth = 6;
     app->txn().create(std::move(m));
-    auto committed = app->commitTransaction(*txn);
-    REQUIRE_MESSAGE(committed, (committed ? "" : committed.error().toString()));
+    auto committed = app->commitTransaction(txn);
+    REQUIRE(committed);
     REQUIRE(app->view().modulations.size() == 1);
     run("track.add", R"({"name": "Synth"})");
     json::Value args = j(R"({"to": "tr_4", "midi": {}})");  // MIDI sends go to channels
@@ -748,10 +748,9 @@ TEST_CASE_FIXTURE(
     activate["take"] = second->str();
     run("take.activate", activate);
     const auto inert = [](cmd::Dispatcher& on) {
-        auto r = on.execute({"modulation.list", j("{}"), kTest});
-        REQUIRE(r);
+        auto r = requireValue(on.execute({"modulation.list", j("{}"), kTest}));
         std::vector<std::string> out;
-        for (const auto& row : r->find("modulations")->asArray()) {
+        for (const auto& row : r.find("modulations")->asArray()) {
             const json::Value* why = row.find("inert");
             out.push_back(why ? why->asString() : "");
         }
@@ -907,9 +906,8 @@ TEST_CASE_FIXTURE(
         OfflineSettings settings;
         settings.endSeconds = 1.0;
         settings.blockSize = block;
-        auto r = app->renderMix(settings);
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return r->audio.channels[0];
+        auto r = requireValue(app->renderMix(settings));
+        return r.audio.channels[0];
     };
     const auto routed = mix(128);
     CHECK(mix(37) == routed);
@@ -1283,13 +1281,13 @@ void CycleVariant::refuse(int variant) {
         json::Value parentOnly = j(R"({"parent_send": true})");
         parentOnly["track"] = args["track"];
         const auto followed = d.execute({"track.set", parentOnly, kTest});
-        CHECK_MESSAGE(followed, (followed ? "" : followed.error().toString()));
+        CHECK(followed);
     }
     if (variant == 11 || variant == 12) {  // its hint followed: that argument left out
         json::Value kept = args;
         kept.asObject().erase(variant == 11 ? "from" : "source_sends");
         const auto followed = d.execute({name, kept, kTest});
-        CHECK_MESSAGE(followed, (followed ? "" : followed.error().toString()));
+        CHECK(followed);
     }
 }
 
@@ -1358,9 +1356,8 @@ TEST_CASE_FIXTURE(
         const model::Id modOut = *model::Id::parse("mo_2"), gain = *model::Id::parse("fx_1");
         for (std::size_t i = head.modulations.size(); i < model::kMaxModulations; ++i)
             t.create(model::Modulation{{modOut, "in_1"}, {gain, "p" + std::to_string(i)}, 0.1});
-        auto full = t.commit();
-        REQUIRE_MESSAGE(full, (full ? "" : full.error().toString()));
-        REQUIRE(writeFileAtomic(root.path / "full.json", model::serializeProject(*full)));
+        auto full = requireValue(t.commit());
+        REQUIRE(writeFileAtomic(root.path / "full.json", model::serializeProject(full)));
     }
     run("project.open", R"({"path": "full.json"})");
     REQUIRE(app->head().modulations.size() == model::kMaxModulations);

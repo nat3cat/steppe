@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -60,11 +61,7 @@ void monitor(model::EditTxn& edit, Id owner) {
     });
 }
 
-model::Session commit(model::EditTxn& edit) {
-    auto result = edit.commit();
-    REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-    return *result;
-}
+model::Session commit(model::EditTxn& edit) { return requireValue(edit.commit()); }
 
 DummyBackend::Options impulse(std::int64_t at) {
     return {.mode = DummyBackend::Mode::Manual,
@@ -114,12 +111,11 @@ struct AudioFile {
 };
 
 detail::Plan prepared(const model::Session& session, InstancePool& pool, MediaCache& media) {
-    auto plan = detail::compile(session, pool, 0, 128);
-    REQUIRE(plan);
-    plan->media = &media;
-    REQUIRE(detail::prepare(*plan, session));
-    REQUIRE_MESSAGE(plan->warnings.empty(), (plan->warnings.empty() ? "" : plan->warnings.front()));
-    return std::move(*plan);
+    auto plan = requireValue(detail::compile(session, pool, 0, 128));
+    plan.media = &media;
+    REQUIRE(detail::prepare(plan, session));
+    REQUIRE_MESSAGE(plan.warnings.empty(), (plan.warnings.empty() ? "" : plan.warnings.front()));
+    return plan;
 }
 }  // namespace
 
@@ -168,11 +164,11 @@ TEST_CASE("read-ahead PDC: monitored playback equals offline including playrate"
         edit.setProject(project);
         const auto session = commit(edit);
         auto pool = fixturePool();
-        auto reference = renderOffline(session, pool, {.endSeconds = 2048. / 48000., .threads = 1});
-        REQUIRE(reference);
-        auto repeated = renderOffline(session, pool, {.endSeconds = 2048. / 48000., .threads = 1});
-        REQUIRE(repeated);
-        CHECK(reference->audio.channels == repeated->audio.channels);
+        auto reference = requireValue(
+            renderOffline(session, pool, {.endSeconds = 2048. / 48000., .threads = 1}));
+        auto repeated = requireValue(
+            renderOffline(session, pool, {.endSeconds = 2048. / 48000., .threads = 1}));
+        CHECK(reference.audio.channels == repeated.audio.channels);
         for (bool anticipative : {false, true}) {
             CAPTURE(rate);
             CAPTURE(anticipative);
@@ -186,9 +182,9 @@ TEST_CASE("read-ahead PDC: monitored playback equals offline including playrate"
             run(engine, backend, anticipative, 32);
             engine.stop();
             for (std::size_t c = 0; c < 2; ++c)
-                CHECK(std::equal(reference->audio.channels[c].begin(),
-                                 reference->audio.channels[c].end(),
-                                 backend.capture().channels[c].begin() + reference->outputLatency));
+                CHECK(std::equal(reference.audio.channels[c].begin(),
+                                 reference.audio.channels[c].end(),
+                                 backend.capture().channels[c].begin() + reference.outputLatency));
             CHECK(engine.processErrors() == 0);
             CHECK(engine.anticipationMisses() == 0);
         }
@@ -209,8 +205,8 @@ TEST_CASE("read-ahead PDC: arm and monitor edits retain timing and continuous pl
     auto pool = fixturePool();
     MediaCache media;
     auto baseline = prepared(initial, pool, media);
-    auto reference = renderOffline(initial, pool, {.endSeconds = 8192. / 48000., .threads = 1});
-    REQUIRE(reference);
+    auto reference =
+        requireValue(renderOffline(initial, pool, {.endSeconds = 8192. / 48000., .threads = 1}));
     for (bool anticipative : {false, true}) {
         auto livePool = fixturePool();
         MediaCache liveMedia;
@@ -246,9 +242,8 @@ TEST_CASE("read-ahead PDC: arm and monitor edits retain timing and continuous pl
         run(engine, backend, anticipative, 1);  // flush the output latency
         engine.stop();
         for (std::size_t c = 0; c < 2; ++c)
-            CHECK(std::equal(reference->audio.channels[c].begin(),
-                             reference->audio.channels[c].end(),
-                             backend.capture().channels[c].begin() + reference->outputLatency));
+            CHECK(std::equal(reference.audio.channels[c].begin(), reference.audio.channels[c].end(),
+                             backend.capture().channels[c].begin() + reference.outputLatency));
         CHECK(engine.processErrors() == 0);
         CHECK(engine.anticipationMisses() == 0);
     }
@@ -325,9 +320,8 @@ TEST_CASE("read-ahead PDC: recording retains the performed timeline position" *
         REQUIRE(takes);
         REQUIRE(takes->size() == 1);
         const auto& take = takes->front();
-        auto recorded = audio::readAudio(take.file);
-        REQUIRE(recorded);
-        const auto& samples = recorded->channels[0];
+        auto recorded = requireValue(audio::readAudio(take.file));
+        const auto& samples = recorded.channels[0];
         const auto at =
             std::find_if(samples.begin(), samples.end(), [](float x) { return x != 0; });
         CHECK(take.startSample + std::distance(samples.begin(), at) == 2048 - 1000 - 17 - 23);
@@ -353,9 +347,8 @@ TEST_CASE("read-ahead PDC: non-grid latency aligns exact automation points with 
     edit.create(envelope);
     const auto session = commit(edit);
     auto pool = fixturePool();
-    auto output = renderOffline(session, pool, {.endSeconds = .02, .threads = 1});
-    REQUIRE(output);
-    const auto& samples = output->audio.channels[0];
+    auto output = requireValue(renderOffline(session, pool, {.endSeconds = .02, .threads = 1}));
+    const auto& samples = output.audio.channels[0];
     CHECK(std::count_if(samples.begin(), samples.end(), [](float x) { return x != 0; }) == 2);
     CHECK(samples[480] == doctest::Approx(.25).epsilon(1e-6));
     CHECK(samples[479] == doctest::Approx(double(samples[480]) * .01).epsilon(1e-6));

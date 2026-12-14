@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "supple/model/audio_warp.h"
 #include "supple/model/schemas.h"
 #include "supple/model/versions.h"
@@ -67,16 +68,14 @@ TEST_CASE("audio warp schema 2.2 round trip keeps object markers hits and typed 
     item.takes = {take};
     item.activeTake = take;
     tx.create(item);
-    auto session = tx.commit();
-    REQUIRE(session);
-    const auto saved = serializeProject(*session);
+    auto session = requireValue(tx.commit());
+    const auto saved = serializeProject(session);
     CHECK(saved.find("supple.project/2.24") != std::string::npos);
     CHECK(saved.find("source_pos") != std::string::npos);
-    auto reopened = parseProject(saved);
-    REQUIRE(reopened);
-    CHECK(serializeProject(*reopened) == saved);
-    CHECK(reopened->takes.find(take)->transients == t.transients);
-    auto old = projectToJson(*session);
+    auto reopened = requireValue(parseProject(saved));
+    CHECK(serializeProject(reopened) == saved);
+    CHECK(reopened.takes.find(take)->transients == t.transients);
+    auto old = projectToJson(session);
     old["schema"] = "supple.project/2.1";
     old["takes"][take.str()].asObject().erase("transients");
     REQUIRE(projectFromJson(old));

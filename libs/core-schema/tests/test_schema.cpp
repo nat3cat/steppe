@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 #include <supple/schema/document.h>
 #include <supple/schema/schema.h>
+#include <supple/test/result.h>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -39,25 +40,20 @@ TEST_CASE("object decode encode and errors") {
                  .field("mode", &Filter::mode, string())
                  .field("drive", &Filter::drive, optional(number().unit(Unit::dB)))
                  .build();
-    auto v = json::parse("{\"mode\":\"lowpass\",\"drive\":\"3 dB\"}");
-    REQUIRE(v);
-    auto r = s.decode(*v);
-    REQUIRE(r);
-    CHECK(r->cutoff == 1000);
-    CHECK(r->drive == 3);
-    auto encoded = s.encode(*r);
+    auto v = requireValue(json::parse("{\"mode\":\"lowpass\",\"drive\":\"3 dB\"}"));
+    auto r = requireValue(s.decode(v));
+    CHECK(r.cutoff == 1000);
+    CHECK(r.drive == 3);
+    auto encoded = s.encode(r);
     CHECK(encoded.find("cutoff")->asDouble() == 1000);
-    auto bad = json::parse("{\"cuttoff\":5}");
-    REQUIRE(bad);
-    auto error = s.decode(*bad);
-    REQUIRE_FALSE(error);
-    CHECK(error.error().code == "schema.invalid");
-    CHECK(error.error().details.size() == 2);
+    auto bad = requireValue(json::parse("{\"cuttoff\":5}"));
+    auto error = requireError(s.decode(bad));
+    CHECK(error.code == "schema.invalid");
+    CHECK(error.details.size() == 2);
 }
 TEST_CASE("units") {
-    auto n = parseQuantity("1.2 kHz", Unit::Hz);
-    REQUIRE(n);
-    CHECK(*n == 1200);
+    auto n = requireValue(parseQuantity("1.2 kHz", Unit::Hz));
+    CHECK(n == 1200);
     CHECK(parseQuantity("0.25 s", Unit::ms).value() == 250);
     CHECK_FALSE(parseQuantity("5 ms", Unit::Hz));
 }
@@ -78,32 +74,26 @@ TEST_CASE("enum, arrays, maps and variant") {
                        .alternative<Noise>("noise", noise)
                        .build();
     auto list = arrayOf(modules).minItems(1);
-    auto v = json::parse("[{\"type\":\"osc\",\"wave\":\"saw\"},{\"type\":\"noise\",\"seed\":7}]");
-    REQUIRE(v);
-    auto r = list.decode(*v);
-    REQUIRE(r);
-    CHECK(std::get<Osc>(r->at(0)).wave == Wave::saw);
-    CHECK(json::writeCompact(list.encode(*r)) == json::writeCompact(*v));
-    auto bad = json::parse("[{\"type\":\"oc\",\"wave\":\"saw\"}]");
-    REQUIRE(bad);
-    auto e = list.decode(*bad);
-    REQUIRE_FALSE(e);
-    CHECK(e.error().code == "schema.unknown_variant");
-    CHECK(e.error().hint.find("osc") != std::string::npos);
+    auto v = requireValue(
+        json::parse("[{\"type\":\"osc\",\"wave\":\"saw\"},{\"type\":\"noise\",\"seed\":7}]"));
+    auto r = requireValue(list.decode(v));
+    CHECK(std::get<Osc>(r.at(0)).wave == Wave::saw);
+    CHECK(json::writeCompact(list.encode(r)) == json::writeCompact(v));
+    auto bad = requireValue(json::parse("[{\"type\":\"oc\",\"wave\":\"saw\"}]"));
+    auto e = requireError(list.decode(bad));
+    CHECK(e.code == "schema.unknown_variant");
+    CHECK(e.hint.find("osc") != std::string::npos);
     auto m = mapOf(integerOf<int>()).keyPattern("^[a-z]+$", "lowercase key");
-    auto input = json::parse("{\"Bad\":1}");
-    REQUIRE(input);
-    auto mr = m.decode(*input);
-    REQUIRE_FALSE(mr);
-    CHECK(mr.error().code == "schema.key");
+    auto input = requireValue(json::parse("{\"Bad\":1}"));
+    auto mr = requireError(m.decode(input));
+    CHECK(mr.code == "schema.key");
 }
 TEST_CASE("schema constraints and warnings") {
     auto limited = number().range(20, 20000).unit(Unit::Hz);
     auto high = json::Value("21 kHz");
-    auto e = limited.decode(high);
-    REQUIRE_FALSE(e);
-    CHECK(e.error().code == "schema.out_of_range");
-    CHECK(e.error().hint.find("Hz") != std::string::npos);
+    auto e = requireError(limited.decode(high));
+    CHECK(e.code == "schema.out_of_range");
+    CHECK(e.hint.find("Hz") != std::string::npos);
     auto str = string().minLength(2).maxLength(5).pattern("^[a-z]+$", "lowercase letters");
     auto s = str.decode(json::Value("A"));
     REQUIRE_FALSE(s);
@@ -117,29 +107,25 @@ TEST_CASE("schema constraints and warnings") {
     CHECK(str.validate("aa"));
     CHECK_FALSE(upper.validate("aa"));
     auto arr = arrayOf(integerOf<int>()).uniqueItems();
-    auto d = json::parse("[1,2,1]");
-    REQUIRE(d);
-    auto duplicate = arr.decode(*d);
-    REQUIRE_FALSE(duplicate);
-    CHECK(duplicate.error().code == "schema.unique");
-    CHECK(duplicate.error().hint.find("0") != std::string::npos);
+    auto d = requireValue(json::parse("[1,2,1]"));
+    auto duplicate = requireError(arr.decode(d));
+    CHECK(duplicate.code == "schema.unique");
+    CHECK(duplicate.hint.find("0") != std::string::npos);
     struct Config {
         int value = 0;
     };
     auto schema = object<Config>("config").field("value", &Config::value, integerOf<int>()).build();
-    auto v = json::parse("{\"value\":1,\"valu\":2}");
-    REQUIRE(v);
+    auto v = requireValue(json::parse("{\"value\":1,\"valu\":2}"));
     std::vector<Warning> warnings;
     DecodeOptions options;
     options.unknownMembers = UnknownMembers::Ignore;
-    auto decoded = schema.decode(*v, options, &warnings);
+    auto decoded = schema.decode(v, options, &warnings);
     REQUIRE(decoded);
     CHECK(warnings.size() == 1);
     CHECK(warnings.front().path == "/valu");
-    auto invalid = schema.decode(*v);
-    REQUIRE_FALSE(invalid);
-    CHECK(invalid.error().code == "schema.unknown_member");
-    CHECK(invalid.error().hint.find("value") != std::string::npos);
+    auto invalid = requireError(schema.decode(v));
+    CHECK(invalid.code == "schema.unknown_member");
+    CHECK(invalid.hint.find("value") != std::string::npos);
 }
 TEST_CASE("an unknown member that belongs elsewhere says where") {
     struct Config {
@@ -149,13 +135,11 @@ TEST_CASE("an unknown member that belongs elsewhere says where") {
                       .elsewhere("rate", "the rate is set with rate.set")
                       .field("value", &Config::value, integerOf<int>())
                       .build();
-    auto moved = schema.decode(*json::parse("{\"value\":1,\"rate\":1}"));
-    REQUIRE_FALSE(moved);
-    CHECK(moved.error().code == "schema.unknown_member");
-    CHECK(moved.error().hint == "the rate is set with rate.set; valid members: value");
-    auto other = schema.decode(*json::parse("{\"value\":1,\"speed\":1}"));
-    REQUIRE_FALSE(other);
-    CHECK(other.error().hint == "valid members: value");
+    auto moved = requireError(schema.decode(*json::parse("{\"value\":1,\"rate\":1}")));
+    CHECK(moved.code == "schema.unknown_member");
+    CHECK(moved.hint == "the rate is set with rate.set; valid members: value");
+    auto other = requireError(schema.decode(*json::parse("{\"value\":1,\"speed\":1}")));
+    CHECK(other.hint == "valid members: value");
 }
 TEST_CASE("unit aliases") {
     struct Alias {
@@ -179,56 +163,49 @@ TEST_CASE("unit aliases") {
     }
 }
 TEST_CASE("schema error codes") {
-    auto type = number().decode(json::Value(true));
-    REQUIRE_FALSE(type);
-    CHECK(type.error().code == "schema.type");
-    auto nonfinite = number().decode(json::Value(std::numeric_limits<double>::infinity()));
-    REQUIRE_FALSE(nonfinite);
-    CHECK(nonfinite.error().code == "schema.not_finite");
-    auto integral = integer().decode(json::Value(1.5));
-    REQUIRE_FALSE(integral);
-    CHECK(integral.error().code == "schema.integer_required");
-    CHECK(integral.error().hint.find("nearest integer") != std::string::npos);
-    auto unit = number().unit(Unit::Hz).decode(json::Value("2 ms"));
-    REQUIRE_FALSE(unit);
-    CHECK(unit.error().code == "schema.unit");
-    auto empty = arrayOf(integer()).minItems(1).decode(json::Value::array());
-    REQUIRE_FALSE(empty);
-    CHECK(empty.error().code == "schema.items");
-    auto wave = enumeration<int>({{0, "sine"}, {1, "saw"}}).decode(json::Value("sow"));
-    REQUIRE_FALSE(wave);
-    CHECK(wave.error().code == "schema.enum");
-    CHECK(wave.error().hint.find("saw") != std::string::npos);
+    auto type = requireError(number().decode(json::Value(true)));
+    CHECK(type.code == "schema.type");
+    auto nonfinite =
+        requireError(number().decode(json::Value(std::numeric_limits<double>::infinity())));
+    CHECK(nonfinite.code == "schema.not_finite");
+    auto integral = requireError(integer().decode(json::Value(1.5)));
+    CHECK(integral.code == "schema.integer_required");
+    CHECK(integral.hint.find("nearest integer") != std::string::npos);
+    auto unit = requireError(number().unit(Unit::Hz).decode(json::Value("2 ms")));
+    CHECK(unit.code == "schema.unit");
+    auto empty = requireError(arrayOf(integer()).minItems(1).decode(json::Value::array()));
+    CHECK(empty.code == "schema.items");
+    auto wave =
+        requireError(enumeration<int>({{0, "sine"}, {1, "saw"}}).decode(json::Value("sow")));
+    CHECK(wave.code == "schema.enum");
+    CHECK(wave.hint.find("saw") != std::string::npos);
     struct A {
         int value = 0;
     };
     using V = std::variant<A, std::string>;
     auto a = object<A>("a").field("value", &A::value, integerOf<int>()).build();
     auto v = variant<V>("variant").alternative<A>("a", a).build();
-    auto missing = v.decode(json::Value::object());
-    REQUIRE_FALSE(missing);
-    CHECK(missing.error().code == "schema.missing_tag");
-    auto capped = json::parse("{}");
-    REQUIRE(capped);
+    auto missing = requireError(v.decode(json::Value::object()));
+    CHECK(missing.code == "schema.missing_tag");
+    auto capped = requireValue(json::parse("{}"));
     DecodeOptions opts;
     opts.maxErrors = 1;
-    auto required = a.decode(*capped, opts);
-    REQUIRE_FALSE(required);
-    CHECK(required.error().code == "schema.invalid");
-    CHECK(required.error().details.back().code == "schema.too_many_errors");
+    auto required = requireError(a.decode(capped, opts));
+    CHECK(required.code == "schema.invalid");
+    CHECK(required.details.back().code == "schema.too_many_errors");
     auto checkedJson = any().check([](const json::Value& value, CheckCtx& c) {
         if (!value.isArray()) c.error("schema.check.array", "expected array", "pass an array");
     });
     CHECK(any().validate(false));
     CHECK_FALSE(checkedJson.validate(false));
-    auto check = number()
-                     .check([](double numberValue, CheckCtx& c) {
-                         if (numberValue > 0)
-                             c.error("schema.check.positive", "positive forbidden", "use zero");
-                     })
-                     .decode(json::Value(1.0));
-    REQUIRE_FALSE(check);
-    CHECK(check.error().code == "schema.check.positive");
+    auto check =
+        requireError(number()
+                         .check([](double numberValue, CheckCtx& c) {
+                             if (numberValue > 0)
+                                 c.error("schema.check.positive", "positive forbidden", "use zero");
+                         })
+                         .decode(json::Value(1.0)));
+    CHECK(check.code == "schema.check.positive");
 }
 TEST_CASE("JSON Schema golden") {
     struct Config {
@@ -252,12 +229,10 @@ TEST_CASE("float field binding") {
     auto schema = object<Gain>("gain")
                       .field("level", &Gain::level, number().range(-60, 12).unit(Unit::dB))
                       .build();
-    auto input = json::parse("{\"level\":\"-3 dB\"}");
-    REQUIRE(input);
-    auto decoded = schema.decode(*input);
-    REQUIRE(decoded);
-    CHECK(decoded->level == -3.0f);
-    CHECK(schema.encode(*decoded).find("level")->asDouble() == -3.0);
+    auto input = requireValue(json::parse("{\"level\":\"-3 dB\"}"));
+    auto decoded = requireValue(schema.decode(input));
+    CHECK(decoded.level == -3.0f);
+    CHECK(schema.encode(decoded).find("level")->asDouble() == -3.0);
 }
 TEST_CASE("document IDs and version policy") {
     struct Config {
@@ -267,20 +242,17 @@ TEST_CASE("document IDs and version policy") {
                     .field("frequency", &Config::frequency, number().unit(Unit::Hz))
                     .build();
     DocumentType<Config> doc("config", 1, 0, body);
-    auto parsedId = parseDocumentId("supple.config/1.0");
-    REQUIRE(parsedId);
-    CHECK(formatDocumentId(*parsedId) == "supple.config/1.0");
-    auto invalidId = parseDocumentId("supple.config/0.x");
-    REQUIRE_FALSE(invalidId);
-    CHECK(invalidId.error().code == "document.bad_id");
-    auto parsed = doc.parse("{\"frequency\":\"1 kHz\",\"schema\":\"supple.config/1.0\"}");
-    REQUIRE(parsed);
-    CHECK(parsed->frequency == 1000);
-    auto saved = doc.serialize(*parsed);
+    auto parsedId = requireValue(parseDocumentId("supple.config/1.0"));
+    CHECK(formatDocumentId(parsedId) == "supple.config/1.0");
+    auto invalidId = requireError(parseDocumentId("supple.config/0.x"));
+    CHECK(invalidId.code == "document.bad_id");
+    auto parsed =
+        requireValue(doc.parse("{\"frequency\":\"1 kHz\",\"schema\":\"supple.config/1.0\"}"));
+    CHECK(parsed.frequency == 1000);
+    auto saved = doc.serialize(parsed);
     CHECK(saved.find("\"schema\"") < saved.find("\"frequency\""));
-    auto roundTrip = doc.parse(saved);
-    REQUIRE(roundTrip);
-    CHECK(roundTrip->frequency == 1000);
+    auto roundTrip = requireValue(doc.parse(saved));
+    CHECK(roundTrip.frequency == 1000);
     auto exportSchema = doc.jsonSchema();
     CHECK(exportSchema.find("properties")->asObject().begin()->key == "schema");
     CHECK(exportSchema.find("required")->at(0).asString() == "schema");
@@ -290,9 +262,9 @@ TEST_CASE("document IDs and version policy") {
     REQUIRE(future);
     CHECK(warnings.size() == 1);
     CHECK(warnings.front().path == "/newField");
-    auto strict = doc.parse("{\"schema\":\"supple.config/1.0\",\"frequency\":1000,\"newField\":2}");
-    REQUIRE_FALSE(strict);
-    CHECK(strict.error().code == "schema.unknown_member");
+    auto strict = requireError(
+        doc.parse("{\"schema\":\"supple.config/1.0\",\"frequency\":1000,\"newField\":2}"));
+    CHECK(strict.code == "schema.unknown_member");
 }
 TEST_CASE("document boundary errors and migration") {
     struct Config {
@@ -303,9 +275,9 @@ TEST_CASE("document boundary errors and migration") {
                                      old["schema"] = "supple.config/2.0";
                                      return old;
                                  }});
-    auto migrated = current.parse("{\"schema\":\"supple.config/1.0\",\"frequency\":500}");
-    REQUIRE(migrated);
-    CHECK(migrated->frequency == 500);
+    auto migrated =
+        requireValue(current.parse("{\"schema\":\"supple.config/1.0\",\"frequency\":500}"));
+    CHECK(migrated.frequency == 500);
     struct Bad {
         const char* text;
         const char* code;
@@ -315,22 +287,20 @@ TEST_CASE("document boundary errors and migration") {
                        {"{\"schema\":\"supple.other/2.0\"}", "document.wrong_type"},
                        {"{\"schema\":\"supple.config/3.0\"}", "document.too_new"}};
     for (const auto& item : bad) {
-        auto result = current.parse(item.text);
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == item.code);
-        CHECK(!result.error().hint.empty());
+        auto result = requireError(current.parse(item.text));
+        CHECK(result.code == item.code);
+        CHECK(!result.hint.empty());
     }
     DocumentType<Config> missing("config", 2, 0, body);
-    auto failure = missing.parse("{\"schema\":\"supple.config/1.0\",\"frequency\":500}");
-    REQUIRE_FALSE(failure);
-    CHECK(failure.error().code == "document.migration_failed");
+    auto failure =
+        requireError(missing.parse("{\"schema\":\"supple.config/1.0\",\"frequency\":500}"));
+    CHECK(failure.code == "document.migration_failed");
     DocumentType<Config> broken("config", 2, 0, body, {[](json::Value) -> Result<json::Value> {
                                     return Error("test.fail", "failed migration");
                                 }});
-    auto fail = broken.parse("{\"schema\":\"supple.config/1.0\",\"frequency\":500}");
-    REQUIRE_FALSE(fail);
-    CHECK(fail.error().code == "document.migration_failed");
-    CHECK(fail.error().details.size() == 1);
+    auto fail = requireError(broken.parse("{\"schema\":\"supple.config/1.0\",\"frequency\":500}"));
+    CHECK(fail.code == "document.migration_failed");
+    CHECK(fail.details.size() == 1);
 }
 TEST_CASE("type hints and unit schema export") {
     auto numberSchema = number().range(20, 20000).unit(Unit::Hz);
@@ -340,12 +310,10 @@ TEST_CASE("type hints and unit schema export") {
     CHECK(variants->size() == 2);
     CHECK(variants->at(0).find("minimum")->asDouble() == 20);
     CHECK(variants->at(1).find("pattern") != nullptr);
-    auto typeError = numberSchema.decode(json::Value(true));
-    REQUIRE_FALSE(typeError);
-    CHECK(typeError.error().hint.find("20") != std::string::npos);
-    auto explicitExample = string().example("example").decode(json::Value(1));
-    REQUIRE_FALSE(explicitExample);
-    CHECK(explicitExample.error().hint.find("example") != std::string::npos);
+    auto typeError = requireError(numberSchema.decode(json::Value(true)));
+    CHECK(typeError.hint.find("20") != std::string::npos);
+    auto explicitExample = requireError(string().example("example").decode(json::Value(1)));
+    CHECK(explicitExample.hint.find("example") != std::string::npos);
 }
 TEST_CASE("fallback hints list names and examples") {
     struct Small {
@@ -354,20 +322,16 @@ TEST_CASE("fallback hints list names and examples") {
     auto s = object<Small>("small")
                  .field("level", &Small::level, integerOf<int>().doc("Gain level"))
                  .build();
-    auto unknown = json::parse("{\"level\":1,\"xyz\":2}");
-    REQUIRE(unknown);
-    auto e = s.decode(*unknown);
-    REQUIRE_FALSE(e);
-    CHECK(e.error().hint.find("level") != std::string::npos);
-    auto absent = s.decode(json::Value::object());
-    REQUIRE_FALSE(absent);
-    CHECK(absent.error().code == "schema.required");
-    CHECK(absent.error().hint.find("Gain level") != std::string::npos);
+    auto unknown = requireValue(json::parse("{\"level\":1,\"xyz\":2}"));
+    auto e = requireError(s.decode(unknown));
+    CHECK(e.hint.find("level") != std::string::npos);
+    auto absent = requireError(s.decode(json::Value::object()));
+    CHECK(absent.code == "schema.required");
+    CHECK(absent.hint.find("Gain level") != std::string::npos);
     auto choice = enumeration<int>({{0, "first"}, {1, "second"}});
-    auto mismatch = choice.decode(json::Value("xyz"));
-    REQUIRE_FALSE(mismatch);
-    CHECK(mismatch.error().hint.find("first") != std::string::npos);
-    CHECK(mismatch.error().hint.find("second") != std::string::npos);
+    auto mismatch = requireError(choice.decode(json::Value("xyz")));
+    CHECK(mismatch.hint.find("first") != std::string::npos);
+    CHECK(mismatch.hint.find("second") != std::string::npos);
 }
 TEST_CASE("default type hint and quantity pattern") {
     struct Cutoff {
@@ -377,12 +341,10 @@ TEST_CASE("default type hint and quantity pattern") {
                     .field("value", &Cutoff::value, number().range(20, 20000))
                     .defaultValue(1000.0)
                     .build();
-    auto bad = json::parse("{\"value\":true}");
-    REQUIRE(bad);
-    auto decoded = body.decode(*bad);
-    REQUIRE_FALSE(decoded);
-    CHECK(decoded.error().code == "schema.type");
-    CHECK(decoded.error().hint.find("1000") != std::string::npos);
+    auto bad = requireValue(json::parse("{\"value\":true}"));
+    auto decoded = requireError(body.decode(bad));
+    CHECK(decoded.code == "schema.type");
+    CHECK(decoded.hint.find("1000") != std::string::npos);
     auto exported = number().unit(Unit::Hz).jsonSchema();
     const auto& expression = exported.find("anyOf")->at(1).find("pattern")->asString();
     std::regex pattern(expression);
@@ -436,13 +398,10 @@ TEST_CASE("array decode replaces a nonempty model default") {
                        .field("values", &Links::values, arrayOf(string()))
                        .defaultValue(Links{}.values)
                        .build();
-    auto defaults = s.decode(json::Value::object());
-    REQUIRE(defaults);
-    CHECK(defaults->values == Links{}.values);
-    auto explicitValue = s.decode(json::parse(R"({"values":["pan"]})").value());
-    REQUIRE(explicitValue);
-    CHECK(explicitValue->values == std::vector<std::string>{"pan"});
-    auto empty = s.decode(json::parse(R"({"values":[]})").value());
-    REQUIRE(empty);
-    CHECK(empty->values.empty());
+    auto defaults = requireValue(s.decode(json::Value::object()));
+    CHECK(defaults.values == Links{}.values);
+    auto explicitValue = requireValue(s.decode(json::parse(R"({"values":["pan"]})").value()));
+    CHECK(explicitValue.values == std::vector<std::string>{"pan"});
+    auto empty = requireValue(s.decode(json::parse(R"({"values":[]})").value()));
+    CHECK(empty.values.empty());
 }

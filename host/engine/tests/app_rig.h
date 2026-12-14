@@ -36,7 +36,7 @@ struct AppRig {
 
     json::Value run(std::string name, Args args = "{}", cmd::Origin origin = kTest) {
         auto r = d.execute({std::move(name), std::move(args.value), std::move(origin)});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+        REQUIRE(r);
         return std::move(*r);
     }
     Error refusal(std::string name, Args args) {

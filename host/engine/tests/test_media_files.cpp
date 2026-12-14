@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <algorithm>
 #include <chrono>
@@ -116,21 +117,18 @@ void stagingCollision(bool folder, bool upper) {
     audio.sampleRate = 48000;
     audio.channels = {{.25f, -.25f, .5f, -.5f}};
     REQUIRE(supple::audio::writeWav(source, audio));
-    const auto before = supple::sha256File(source);
-    REQUIRE(before);
+    const auto before = requireValue(supple::sha256File(source));
     const auto target = root / "dest";
     if (folder) {
         REQUIRE(detail::copyFolder(source.parent_path(), target));
     } else {
-        const auto copied = detail::copyIntoFolder(source, target);
-        REQUIRE_MESSAGE(copied, (copied ? "" : copied.error().toString()));
-        CHECK(*copied == name);
+        const auto copied = requireValue(detail::copyIntoFolder(source, target));
+        CHECK(copied == name);
     }
-    const auto decoded = supple::audio::readAudio(target / name);
-    REQUIRE(decoded);
-    CHECK(decoded->channels == audio.channels);
-    CHECK(supple::sha256File(target / name).value() == *before);
-    CHECK(supple::sha256File(source).value() == *before);
+    const auto decoded = requireValue(supple::audio::readAudio(target / name));
+    CHECK(decoded.channels == audio.channels);
+    CHECK(supple::sha256File(target / name).value() == before);
+    CHECK(supple::sha256File(source).value() == before);
     CHECK(std::distance(fs::directory_iterator(target), fs::directory_iterator{}) == 1);
 }
 }  // namespace
@@ -168,9 +166,8 @@ TEST_CASE("media copy accepts a valid filename without room for a staging suffix
     const auto target = root / "target";
     SUBCASE("import") {
         bool created = false;
-        const auto copy = detail::copyIntoFolder(source, target, &created);
-        REQUIRE_MESSAGE(copy, (copy ? "" : copy.error().toString()));
-        CHECK(*copy == name);
+        const auto copy = requireValue(detail::copyIntoFolder(source, target, &created));
+        CHECK(copy == name);
         CHECK(created);
         REQUIRE(detail::copyIntoFolder(source, target, &created));
         CHECK_FALSE(created);
@@ -300,8 +297,7 @@ TEST_CASE("import and save reopen accept a recording promoted to RF64") {
     for (std::size_t i = 0; i < data.size(); ++i) data[i] = static_cast<float>(i) / 128;
     REQUIRE(writer.append(data.data(), 64));
     REQUIRE(writer.close());
-    const auto expected = audio::readAudio(wave);
-    REQUIRE(expected);
+    const auto expected = requireValue(audio::readAudio(wave));
     auto created = createApp({.workdir = root / "project"});
     auto& app = *created;
     EngineRegistry registry;
@@ -311,7 +307,7 @@ TEST_CASE("import and save reopen accept a recording promoted to RF64") {
     auto args = *json::parse(R"({"track":"tr_1","position":0})");
     args["audio_file"] = wave.string();
     auto added = dispatcher.execute({"item.add", args, {cmd::Origin::Type::Test, "rf64", ""}});
-    REQUIRE_MESSAGE(added, (added ? "" : added.error().toString()));
+    REQUIRE(added);
     REQUIRE(app.head().media.size() == 1);
     CHECK(app.head().media.begin()->value->frames == 64);
     CHECK(app.head().media.begin()->value->channels == 2);
@@ -320,11 +316,9 @@ TEST_CASE("import and save reopen accept a recording promoted to RF64") {
     REQUIRE(app.open(saved));
     CHECK(app.head().media.begin()->value->frames == 64);
     const auto copy = app.mediaDir() / app.head().media.begin()->value->path;
-    const auto decoded = audio::readAudio(copy);
-    REQUIRE(decoded);
-    CHECK(decoded->channels == expected->channels);
-    auto bytes = readFile(copy);
-    REQUIRE(bytes);
-    CHECK(std::string(reinterpret_cast<const char*>(bytes->data()), 4) == "RF64");
+    const auto decoded = requireValue(audio::readAudio(copy));
+    CHECK(decoded.channels == expected.channels);
+    auto bytes = requireValue(readFile(copy));
+    CHECK(std::string(reinterpret_cast<const char*>(bytes.data()), 4) == "RF64");
     CHECK(sha256File(wave).value() == sha256File(copy).value());
 }

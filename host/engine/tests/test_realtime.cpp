@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <clap/plugin.h>
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "../../../tests/file_platform.h"
 #include "engine_fixture.h"
 #include "supple/engine/bench_probe.h"
@@ -154,12 +155,11 @@ TEST_CASE("a stalled recording writer preserves overflow gaps and loop file posi
     CHECK(takes[0].frames == 424);
     REQUIRE(takes[0].segments.size() == 2);
     CHECK(takes[0].segments[1].fileFrame == 200);
-    const auto decoded = audio::readAudio(takes[0].file);
-    REQUIRE(decoded);
-    REQUIRE(decoded->frames() == 424);
-    for (std::size_t frame = 0; frame < decoded->frames(); ++frame) {
+    const auto decoded = requireValue(audio::readAudio(takes[0].file));
+    REQUIRE(decoded.frames() == 424);
+    for (std::size_t frame = 0; frame < decoded.frames(); ++frame) {
         const float expected = frame < 160 ? 1.f : frame < 200 ? 0.f : frame < 360 ? .5f : 0.f;
-        CHECK(decoded->channels[0][frame] == expected);
+        CHECK(decoded.channels[0][frame] == expected);
     }
     std::filesystem::remove_all(dir);
 }
@@ -185,12 +185,11 @@ TEST_CASE("a master's take starts with the device input's takes, padded by the r
     for (const RecordedTake& take : takes) CHECK(take.startSample == 900);
     const auto& rec = takes[0].track == model::kMaster ? takes[0] : takes[1];
     CHECK(rec.frames == 110);
-    const auto decoded = audio::readAudio(rec.file);
-    REQUIRE(decoded);
-    REQUIRE(decoded->channels.size() == 2);
-    CHECK(decoded->channels[0][59] == 0.f);  // padding: before this recording
-    CHECK(decoded->channels[0][60] == 1.f);  // timeline 960 = 1000 - 40
-    CHECK(decoded->channels[1][109] == 50.f);
+    const auto decoded = requireValue(audio::readAudio(rec.file));
+    REQUIRE(decoded.channels.size() == 2);
+    CHECK(decoded.channels[0][59] == 0.f);  // padding: before this recording
+    CHECK(decoded.channels[0][60] == 1.f);  // timeline 960 = 1000 - 40
+    CHECK(decoded.channels[1][109] == 50.f);
     std::filesystem::remove_all(dir);
 }
 
@@ -221,9 +220,8 @@ TEST_CASE("a failed recording target leaves other targets writing") {
     CHECK(takes[1].frames == 32);
     CHECK(takes[1].overflowFrames == 0);
     CHECK(takes[1].hash.empty());
-    const auto decoded = audio::readAudio(takes[1].file);
-    REQUIRE(decoded);
-    CHECK(decoded->channels[0] == std::vector<float>(32, .5f));
+    const auto decoded = requireValue(audio::readAudio(takes[1].file));
+    CHECK(decoded.channels[0] == std::vector<float>(32, .5f));
     std::filesystem::remove_all(dir);
 }
 
@@ -627,13 +625,12 @@ TEST_CASE("a stretched take: real-time output equals the offline render" *
     const model::Session session = t.commit().value();
 
     auto pool = makePool();
-    auto offline =
-        renderOffline(session, pool, {.startSeconds = 0, .endSeconds = 2.0, .projectDir = dir});
-    REQUIRE(offline);
-    REQUIRE(offline->warnings.empty());
+    auto offline = requireValue(
+        renderOffline(session, pool, {.startSeconds = 0, .endSeconds = 2.0, .projectDir = dir}));
+    REQUIRE(offline.warnings.empty());
     double offlinePeak = 0;
     for (std::size_t i = 0; i < 96000; ++i)
-        offlinePeak = std::max(offlinePeak, std::fabs(double(offline->audio.channels[0][i])));
+        offlinePeak = std::max(offlinePeak, std::fabs(double(offline.audio.channels[0][i])));
     CHECK(offlinePeak > 0.3);  // a stretched, audible take
 
     auto rtPool = makePool();
@@ -647,8 +644,8 @@ TEST_CASE("a stretched take: real-time output equals the offline render" *
     engine.stop();
     const std::uint32_t L = engine.outputLatency();
     CHECK(engine.processErrors() == 0);
-    CHECK(maxDiff(backend.capture().channels[0], L, offline->audio.channels[0], 96000) == 0.0);
-    CHECK(maxDiff(backend.capture().channels[1], L, offline->audio.channels[1], 96000) == 0.0);
+    CHECK(maxDiff(backend.capture().channels[0], L, offline.audio.channels[0], 96000) == 0.0);
+    CHECK(maxDiff(backend.capture().channels[1], L, offline.audio.channels[1], 96000) == 0.0);
     std::filesystem::remove_all(dir);
 }
 
@@ -660,8 +657,8 @@ TEST_CASE("VST3 effect in chain: real-time output equals offline" * doctest::des
     REQUIRE(it != found->end());
     const model::Session session = synthSession(-3.0, it->id.c_str());
     auto offlinePool = makeVstPool();
-    auto offline = renderOffline(session, offlinePool, {.startSeconds = 0, .endSeconds = 2.0});
-    REQUIRE_MESSAGE(offline, (offline ? "" : offline.error().toString()));
+    auto offline =
+        requireValue(renderOffline(session, offlinePool, {.startSeconds = 0, .endSeconds = 2.0}));
     auto rtPool = makeVstPool();
     MediaCache media;
     DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 * 2 + 4096});
@@ -673,10 +670,8 @@ TEST_CASE("VST3 effect in chain: real-time output equals offline" * doctest::des
     engine.stop();
     CHECK(engine.processErrors() == 0);
     const auto latency = engine.outputLatency();
-    CHECK(maxDiff(backend.capture().channels[0], latency, offline->audio.channels[0], 96000) ==
-          0.0);
-    CHECK(maxDiff(backend.capture().channels[1], latency, offline->audio.channels[1], 96000) ==
-          0.0);
+    CHECK(maxDiff(backend.capture().channels[0], latency, offline.audio.channels[0], 96000) == 0.0);
+    CHECK(maxDiff(backend.capture().channels[1], latency, offline.audio.channels[1], 96000) == 0.0);
 }
 
 TEST_CASE("an automated VST3 parameter renders real time = offline" * doctest::description("rt")) {
@@ -687,12 +682,11 @@ TEST_CASE("an automated VST3 parameter renders real time = offline" * doctest::d
     // that count is zero). This fixture's two domains coincide, so the check
     // that matters here is that the automation is applied and that both paths
     // agree to the sample.
-    auto found = host::scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(found);
-    const auto it = std::find_if(found->begin(), found->end(), [](const host::PluginInfo& p) {
+    auto found = requireValue(host::scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1)));
+    const auto it = std::find_if(found.begin(), found.end(), [](const host::PluginInfo& p) {
         return p.name == "Test VST3 Gain";
     });
-    REQUIRE(it != found->end());
+    REQUIRE(it != found.end());
     model::Session session = synthSession(0.0, it->id.c_str());
     Id gainFx;
     bool placed = false;
@@ -712,9 +706,9 @@ TEST_CASE("an automated VST3 parameter renders real time = offline" * doctest::d
         session = t.commit().value();
     }
     auto offlinePool = makeVstPool();
-    auto offline = renderOffline(session, offlinePool, {.startSeconds = 0, .endSeconds = 2.0});
-    REQUIRE_MESSAGE(offline, (offline ? "" : offline.error().toString()));
-    CHECK(offline->warnings.empty());
+    auto offline =
+        requireValue(renderOffline(session, offlinePool, {.startSeconds = 0, .endSeconds = 2.0}));
+    CHECK(offline.warnings.empty());
     auto rtPool = makeVstPool();
     MediaCache media;
     DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 * 2 + 4096});
@@ -726,11 +720,10 @@ TEST_CASE("an automated VST3 parameter renders real time = offline" * doctest::d
     engine.stop();
     CHECK(engine.processErrors() == 0);
     const auto latency = engine.outputLatency();
-    CHECK(maxDiff(backend.capture().channels[0], latency, offline->audio.channels[0], 96000) ==
-          0.0);
+    CHECK(maxDiff(backend.capture().channels[0], latency, offline.audio.channels[0], 96000) == 0.0);
     // And the envelope is what was rendered: 0.9 at the start (the lane holds
     // the last point after beat 2), 0.1 from beat 2 on.
-    const auto& audio = offline->audio.channels[0];
+    const auto& audio = offline.audio.channels[0];
     auto peak = [&](std::size_t from, std::size_t to) {
         double m = 0;
         for (std::size_t i = from; i < to && i < audio.size(); ++i)
@@ -750,9 +743,8 @@ TEST_CASE("a stage that leaves processing mid-ramp does not replay the ramp" *
     // start (a step up to nearly full wet).
     model::Session s = synthSession(0.0, "com.suppleaudio.test.gain");
     auto pool = makePool();
-    auto compiled = detail::compile(s, pool, 0.0, 256, 48000);
-    REQUIRE(compiled);
-    detail::Plan p = std::move(*compiled);
+    auto compiled = requireValue(detail::compile(s, pool, 0.0, 256, 48000));
+    detail::Plan p = std::move(compiled);
     REQUIRE(detail::prepare(p, s));
     REQUIRE(p.nodes.size() >= 2);
     detail::Stage* stage = nullptr;
@@ -1632,22 +1624,20 @@ TEST_CASE("recording: every input frame lands in the take, placed where it was h
             runAhead(engine, backend, 100, 256);
         else
             backend.run(100);
-        auto takes = engine.stopRecording();
-        REQUIRE(takes);
-        REQUIRE(takes->size() == 1);
-        const RecordedTake& t = (*takes)[0];
+        auto takes = requireValue(engine.stopRecording());
+        REQUIRE(takes.size() == 1);
+        const RecordedTake& t = takes[0];
         CHECK(t.startSample == 48000);  // no device or plan latency here
         CHECK(t.frames == 100 * 256);
         CHECK(t.overflowFrames == 0);
-        auto audio = audio::readAudio(t.file);
-        REQUIRE(audio);
-        REQUIRE(audio->frames() == static_cast<std::size_t>(t.frames));
+        auto audio = requireValue(audio::readAudio(t.file));
+        REQUIRE(audio.frames() == static_cast<std::size_t>(t.frames));
         int breaks = 0;
-        for (std::size_t i = 1; i < audio->frames(); ++i) {
-            const double d = double(audio->channels[0][i]) - double(audio->channels[0][i - 1]);
+        for (std::size_t i = 1; i < audio.frames(); ++i) {
+            const double d = double(audio.channels[0][i]) - double(audio.channels[0][i - 1]);
             if (std::fabs(d - 0.001) > 1e-5 && std::fabs(d + 0.999) > 1e-5)
                 ++breaks;  // wraps at 1000
-            if (audio->channels[1][i] != -audio->channels[0][i]) ++breaks;
+            if (audio.channels[1][i] != -audio.channels[0][i]) ++breaks;
         }
         CHECK(breaks == 0);     // contiguous: nothing lost, nothing doubled
         CHECK(t.hash.empty());  // header finalized; hashing belongs to the app worker
@@ -1689,9 +1679,8 @@ TEST_CASE("recording through a playback dropout keeps the take on the timeline" 
     engine.holdRenderer(false);
     runAhead(engine, backend, 20, 384);
     CHECK(engine.anticipationMisses() > 0);
-    auto takes = engine.stopRecording();
-    REQUIRE(takes);
-    const RecordedTake& t = (*takes)[0];
+    auto takes = requireValue(engine.stopRecording());
+    const RecordedTake& t = takes[0];
     CHECK(t.startSample == 0);
     CHECK(t.overflowFrames > 0);
     CHECK(t.frames + static_cast<std::int64_t>(t.overflowFrames) == 120 * 384);
@@ -1806,24 +1795,22 @@ TEST_CASE("recording a master: its take is render.mix of that master, in every e
             runAhead(engine, backend, cycles, 128);
         else
             backend.run(cycles);
-        auto takes = engine.stopRecording();
-        REQUIRE(takes);
-        REQUIRE(takes->size() == 2);
+        auto takes = requireValue(engine.stopRecording());
+        REQUIRE(takes.size() == 2);
         CHECK(engine.anticipationMisses() == 0);
         CHECK(engine.processErrors() == 0);
         const std::int64_t L = engine.outputLatency();
         CHECK(L == 64);
-        for (const RecordedTake& take : *takes) {
+        for (const RecordedTake& take : takes) {
             INFO(take.track.str());
             CHECK(take.overflowFrames == 0);
             CHECK(take.startSample == -L);  // the play position minus the plan's latency
-            auto audio = audio::readAudio(take.file);
-            REQUIRE(audio);
-            REQUIRE(audio->channels.size() == 2);
-            REQUIRE(audio->frames() >= static_cast<std::size_t>(L + 96000));
+            auto audio = requireValue(audio::readAudio(take.file));
+            REQUIRE(audio.channels.size() == 2);
+            REQUIRE(audio.frames() >= static_cast<std::size_t>(L + 96000));
             const auto& want = offline[take.track];
             for (int c = 0; c < 2; ++c)
-                CHECK(maxDiff(audio->channels[static_cast<std::size_t>(c)],
+                CHECK(maxDiff(audio.channels[static_cast<std::size_t>(c)],
                               static_cast<std::size_t>(L),
                               want.channels[static_cast<std::size_t>(c)], 96000) == 0.0);
         }
@@ -1917,10 +1904,9 @@ TEST_CASE("a recording master: its prints are silent in the punch range and neve
         REQUIRE(takes);
         REQUIRE(takes->size() == 1);
         const auto L = static_cast<std::size_t>(engine.outputLatency());
-        auto audio = audio::readAudio((*takes)[0].file);
-        REQUIRE(audio);
+        auto audio = requireValue(audio::readAudio((*takes)[0].file));
         // The take never holds the master's own items; what plays does, outside the punch.
-        CHECK(maxDiff(audio->channels[0], L, live.channels[0], 96000) == 0.0);
+        CHECK(maxDiff(audio.channels[0], L, live.channels[0], 96000) == 0.0);
         const auto& heard = backend.capture().channels[0];
         CHECK(maxDiff(heard, L, withPrint.channels[0], 24000) == 0.0);
         double inside = 0;
@@ -2427,9 +2413,8 @@ TEST_CASE("loop recording: one contiguous file, a run per pass, placed on the ti
             runAhead(engine, backend, kCycles, 256);
         else
             backend.run(kCycles);
-        auto takes = engine.stopRecording();
-        REQUIRE(takes);
-        const RecordedTake& t = (*takes)[0];
+        auto takes = requireValue(engine.stopRecording());
+        const RecordedTake& t = takes[0];
         CHECK(t.frames == kCycles * 256);
         CHECK(t.loop.start == 24000);
         CHECK(t.loop.end == 48000);
@@ -2440,12 +2425,11 @@ TEST_CASE("loop recording: one contiguous file, a run per pass, placed on the ti
             CHECK(t.segments[static_cast<std::size_t>(k)].fileFrame == want[k][0]);
             CHECK(t.segments[static_cast<std::size_t>(k)].timeline == want[k][1]);
         }
-        auto audio = audio::readAudio(t.file);
-        REQUIRE(audio);
-        REQUIRE(audio->frames() == static_cast<std::size_t>(t.frames));
+        auto audio = requireValue(audio::readAudio(t.file));
+        REQUIRE(audio.frames() == static_cast<std::size_t>(t.frames));
         std::size_t breaks = 0;  // contiguous device input, nothing lost or doubled
-        for (std::size_t i = 1; i < audio->frames(); ++i)
-            if (audio->channels[0][i] != audio->channels[0][i - 1] + 1.0f) ++breaks;
+        for (std::size_t i = 1; i < audio.frames(); ++i)
+            if (audio.channels[0][i] != audio.channels[0][i - 1] + 1.0f) ++breaks;
         CHECK(breaks == 0);
         engine.stop();
         std::filesystem::remove_all(dir);
@@ -2713,8 +2697,7 @@ TEST_CASE("seeking restarts the console seeds in both executors" * doctest::desc
     edit.setProject(project);
     s = edit.commit().value();
     auto offlinePool = makePool();
-    auto reference = renderOffline(s, offlinePool, {.endSeconds = 0.1, .threads = 1});
-    REQUIRE(reference);
+    auto reference = requireValue(renderOffline(s, offlinePool, {.endSeconds = 0.1, .threads = 1}));
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         auto pool = makePool();
         MediaCache media;
@@ -2729,10 +2712,8 @@ TEST_CASE("seeking restarts the console seeds in both executors" * doctest::desc
         if (options.anticipative) REQUIRE(engine.awaitRendered(6144));
         backend.run(48);
         engine.stop();
-        CHECK(maxDiff(backend.capture().channels[0], 2048, reference->audio.channels[0], 4800) ==
-              0);
-        CHECK(maxDiff(backend.capture().channels[1], 2048, reference->audio.channels[1], 4800) ==
-              0);
+        CHECK(maxDiff(backend.capture().channels[0], 2048, reference.audio.channels[0], 4800) == 0);
+        CHECK(maxDiff(backend.capture().channels[1], 2048, reference.audio.channels[1], 4800) == 0);
     }
 }
 
@@ -2769,10 +2750,9 @@ TEST_CASE("MIDI recording: events land on the timeline where they were heard, pe
         engine.play();
         REQUIRE(engine.awaitTransport());
         backend.run(400);  // 102400 frames
-        auto takes = engine.stopRecording();
-        REQUIRE(takes);
-        REQUIRE(takes->size() == 1);
-        const RecordedTake& t = (*takes)[0];
+        auto takes = requireValue(engine.stopRecording());
+        REQUIRE(takes.size() == 1);
+        const RecordedTake& t = takes[0];
         CHECK(t.isMidi);
         REQUIRE(t.midi.size() == 7);
         const std::int64_t want[7][2] = {{30000, 0}, {36000, 0}, {30000, 1}, {36000, 1},
@@ -2993,9 +2973,8 @@ TEST_CASE("a long, dense MIDI performance records without overflow (the writer d
         backend.run(std::min(64, 225 - done));
         detail::RecorderTestAccess::passes(recorder);
     }
-    auto takes = engine.stopRecording();
-    REQUIRE(takes);
-    const RecordedTake& t = (*takes)[0];
+    auto takes = requireValue(engine.stopRecording());
+    const RecordedTake& t = takes[0];
     CHECK(t.overflowFrames == 0);
     CHECK(t.midi.size() > 4096);
     engine.stop();
@@ -3442,22 +3421,20 @@ TEST_CASE("multiple masters: real-time main output is independent of later roots
             .value();
     const Id fx = t.create(gain);
     t.modify<model::Track>(alt, [&](auto& tr) { tr.chain.push_back(fx); });
-    const auto s = t.commit();
-    REQUIRE(s);
+    const auto s = requireValue(t.commit());
     auto pool = makePool();
-    auto offline = renderOffline(*s, pool, {.startSeconds = 0, .endSeconds = 0.1});
-    REQUIRE(offline);
-    CHECK(offline->outputLatency == 0);
-    auto other = renderOffline(*s, pool, {.master = alt, .startSeconds = 0, .endSeconds = 0.1});
-    REQUIRE(other);
-    CHECK(other->outputLatency == 64);
+    auto offline = requireValue(renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 0.1}));
+    CHECK(offline.outputLatency == 0);
+    auto other =
+        requireValue(renderOffline(s, pool, {.master = alt, .startSeconds = 0, .endSeconds = 0.1}));
+    CHECK(other.outputLatency == 64);
     for (const auto& options : {kInCallback, EngineOptions{.workers = 3}}) {
         auto rtPool = makePool();
         MediaCache media;
         DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 8192});
         Engine engine(rtPool, media, options);
         REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
-        REQUIRE(engine.load(*s));
+        REQUIRE(engine.load(s));
         engine.play();
         if (options.anticipative)
             runAhead(engine, backend, 64, 128);
@@ -3466,7 +3443,7 @@ TEST_CASE("multiple masters: real-time main output is independent of later roots
         CHECK(engine.outputLatency() == 0);
         CHECK(engine.processErrors() == 0);
         engine.stop();
-        CHECK(maxDiff(backend.capture().channels[0], 0, offline->audio.channels[0], 4800) == 0);
+        CHECK(maxDiff(backend.capture().channels[0], 0, offline.audio.channels[0], 4800) == 0);
     }
 }
 
@@ -3487,15 +3464,13 @@ TEST_CASE("a master key is legal and its downstream node follows the live execut
     key.to.fx = fx;
     t.create(key);
     t.modify<model::Track>(kMaster, [](auto& tr) { tr.hwOutput = std::vector<int>{1, 2}; });
-    auto s = t.commit();
-    REQUIRE(s);
+    auto s = requireValue(t.commit());
     auto pool = makePool();
-    auto plan = detail::compile(*s, pool, 0, 128);
-    REQUIRE(plan);
-    CHECK(plan->nodes[plan->mainMaster].live);
-    auto other = std::find_if(plan->nodes.begin(), plan->nodes.end(),
+    auto plan = requireValue(detail::compile(s, pool, 0, 128));
+    CHECK(plan.nodes[plan.mainMaster].live);
+    auto other = std::find_if(plan.nodes.begin(), plan.nodes.end(),
                               [&](const auto& n) { return n.id == root; });
-    REQUIRE(other != plan->nodes.end());
+    REQUIRE(other != plan.nodes.end());
     CHECK(other->live);
 }
 
@@ -3607,11 +3582,10 @@ TEST_CASE("meters report what has been heard, not what has been rendered" *
           doctest::Approx(levelOf(after, sineTrack).peak).epsilon(0.01));
     // What is heard: the master's meter is exactly the level an offline render
     // of the same span writes — metering never touches the signal.
-    auto offline =
-        renderOffline(session, pool, {.startSeconds = 0, .endSeconds = 0.2, .projectDir = dir});
-    REQUIRE(offline);
+    auto offline = requireValue(
+        renderOffline(session, pool, {.startSeconds = 0, .endSeconds = 0.2, .projectDir = dir}));
     double offlinePeak = 0.0;
-    for (float sample : offline->audio.channels[0])
+    for (float sample : offline.audio.channels[0])
         offlinePeak = std::max(offlinePeak, std::fabs(static_cast<double>(sample)));
     CHECK(levelOf(after, master).peak == doctest::Approx(offlinePeak).epsilon(1e-6));
     CHECK_FALSE(bank->droppedRenderer());  // the reader kept up
@@ -3748,15 +3722,13 @@ TEST_CASE("a count-in clicks a bar while the position holds, then plays and reco
                 backend.run(kCycles - half);
             CHECK_FALSE(engine.transport().countingIn);
             if (recorded) {
-                auto takes = engine.stopRecording();
-                REQUIRE(takes);
-                REQUIRE(takes->size() == 1);
-                *recorded = (*takes)[0];
-                auto audio = audio::readAudio(recorded->file);
-                REQUIRE(audio);
-                REQUIRE(audio->frames() > 0);
+                auto takes = requireValue(engine.stopRecording());
+                REQUIRE(takes.size() == 1);
+                *recorded = takes[0];
+                auto audio = requireValue(audio::readAudio(recorded->file));
+                REQUIRE(audio.frames() > 0);
                 // The take's first frame is the input heard when the count ended.
-                CHECK(audio->channels[0][0] == static_cast<float>(kBar));
+                CHECK(audio.channels[0][0] == static_cast<float>(kBar));
             }
             engine.stop();
             out = backend.capture().channels[0];
@@ -4438,9 +4410,8 @@ TEST_CASE("a full recording loop table keeps its runs and stops adding input") {
     CHECK(takes[0].segments.back().fileFrame == 4096);
     REQUIRE(takes[0].warnings.size() == 1);
     CHECK(takes[0].warnings[0].code == "recording.loop_runs_full");
-    const auto side = detail::readSidecar(takes[0].file);
-    REQUIRE(side);
-    CHECK(side->segments.size() == 4097);
+    const auto side = requireValue(detail::readSidecar(takes[0].file));
+    CHECK(side.segments.size() == 4097);
     std::filesystem::remove_all(dir);
 }
 
@@ -5459,14 +5430,13 @@ TEST_CASE("anticipative Auto monitoring keeps callback state off renderer nodes"
     const Id route = t.create(input);
     t.modify<model::Track>(b, [&](auto& tr) { tr.record.input = route; });
     t.modify<model::Track>(kMaster, [&](auto& tr) { tr.children = {a, b}; });
-    const auto session = t.commit();
-    REQUIRE(session);
+    const auto session = requireValue(t.commit());
     auto pool = makePool();
     MediaCache media;
     DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 4096});
     Engine engine(pool, media, {.renderBlock = 64, .renderAheadMs = 10, .workers = 0});
     REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 64, .inputs = 2}));
-    REQUIRE(engine.load(*session));
+    REQUIRE(engine.load(session));
     REQUIRE(engine.awaitPlan());
     engine.play();
     backend.run(20000);
@@ -5524,8 +5494,8 @@ TEST_CASE("replaced media plans null against fresh offline in both executors" *
         REQUIRE(engine.load(session, dir));  // replacement is detected at prepare
         REQUIRE(engine.awaitPlan());
         auto offlinePool = makePool();
-        auto offline = renderOffline(session, offlinePool, {.endSeconds = .4, .projectDir = dir});
-        REQUIRE(offline);
+        auto offline = requireValue(
+            renderOffline(session, offlinePool, {.endSeconds = .4, .projectDir = dir}));
         engine.seek(0);
         engine.play();
         if (options.anticipative)
@@ -5534,8 +5504,8 @@ TEST_CASE("replaced media plans null against fresh offline in both executors" *
             backend.run(150);
         engine.stop();
         CHECK(engine.processErrors() == 0);
-        CHECK(maxDiff(backend.capture().channels[0], 0, offline->audio.channels[0], 19200) == 0);
-        CHECK(maxDiff(backend.capture().channels[1], 0, offline->audio.channels[1], 19200) == 0);
+        CHECK(maxDiff(backend.capture().channels[0], 0, offline.audio.channels[0], 19200) == 0);
+        CHECK(maxDiff(backend.capture().channels[1], 0, offline.audio.channels[1], 19200) == 0);
     }
     std::filesystem::remove_all(dir);
 }
@@ -5630,9 +5600,8 @@ TEST_CASE("input FX process the armed input: monitored and recorded, aligned wit
                 x.record.armed = true;
                 x.record.monitor = model::Monitor::Off;
             });
-            auto committed = t.commit();
-            REQUIRE_MESSAGE(committed, (committed ? std::string() : committed.error().toString()));
-            const model::Session s = std::move(*committed);
+            auto committed = requireValue(t.commit());
+            const model::Session s = std::move(committed);
 
             auto pool = makePool();
             MediaCache media;
@@ -5740,11 +5709,10 @@ TEST_CASE("a recording split by a seek, not a loop, has a sidecar its reader acc
     REQUIRE(takes[0].segments.size() == 2);
     CHECK(takes[0].loop.start == 0);
     CHECK(takes[0].loop.end == 0);
-    const auto side = detail::readSidecar(dir / "take.wav");
-    REQUIRE_MESSAGE(side, (side ? std::string() : side.error().toString()));
-    CHECK(side->segments.size() == 2);
-    CHECK(side->segments[1].timeline == 48000);
-    CHECK(side->loopEnd == 0);
+    const auto side = requireValue(detail::readSidecar(dir / "take.wav"));
+    CHECK(side.segments.size() == 2);
+    CHECK(side.segments[1].timeline == 48000);
+    CHECK(side.loopEnd == 0);
     std::filesystem::remove_all(dir);
 }
 
@@ -6543,24 +6511,21 @@ TEST_CASE("MIDI sends: timeline chains null offline in both executors and all is
     send.from.track = middle;
     send.to.track = target;
     t.create(send);
-    const auto session = t.commit();
-    REQUIRE(session);
+    const auto session = requireValue(t.commit());
     host::setBridgeExecutable(BRIDGE_PATH);
     auto referencePool = makePool();
-    const auto offlineReference =
-        renderOffline(reference, referencePool, {.startSeconds = 0, .endSeconds = 2.0});
-    REQUIRE(offlineReference);
+    const auto offlineReference = requireValue(
+        renderOffline(reference, referencePool, {.startSeconds = 0, .endSeconds = 2.0}));
     for (auto isolation : {model::Isolation::InProcess, model::Isolation::SharedBridge,
                            model::Isolation::Dedicated}) {
-        model::EditTxn isolate(*session, 3);
-        for (const auto& fx : session->fx)
+        model::EditTxn isolate(session, 3);
+        for (const auto& fx : session.fx)
             isolate.modify<model::FxInstance>(fx.id, [&](auto& f) { f.isolation = isolation; });
-        const auto isolated = isolate.commit();
-        REQUIRE(isolated);
+        const auto isolated = requireValue(isolate.commit());
         auto pool = makePool();
-        const auto offline = renderOffline(*isolated, pool, {.startSeconds = 0, .endSeconds = 2.0});
-        REQUIRE(offline);
-        CHECK(offline->audio.channels == offlineReference->audio.channels);
+        const auto offline =
+            requireValue(renderOffline(isolated, pool, {.startSeconds = 0, .endSeconds = 2.0}));
+        CHECK(offline.audio.channels == offlineReference.audio.channels);
         for (const auto& options : {patient(kInCallback), patient({.workers = 2})}) {
             CAPTURE(isolation);
             CAPTURE(options.anticipative);
@@ -6569,7 +6534,7 @@ TEST_CASE("MIDI sends: timeline chains null offline in both executors and all is
             DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 100096});
             Engine engine(rtPool, media, options);
             REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 96}));
-            REQUIRE(engine.load(*isolated));
+            REQUIRE(engine.load(isolated));
             engine.play();
             if (options.anticipative)
                 runAhead(engine, backend, 100096 / 96, 96);
@@ -6581,7 +6546,7 @@ TEST_CASE("MIDI sends: timeline chains null offline in both executors and all is
             for (int channel = 0; channel < 2; ++channel)
                 CHECK(maxDiff(backend.capture().channels[static_cast<std::size_t>(channel)],
                               engine.outputLatency(),
-                              offline->audio.channels[static_cast<std::size_t>(channel)],
+                              offline.audio.channels[static_cast<std::size_t>(channel)],
                               96000) == 0.0);
         }
     }
@@ -6645,21 +6610,19 @@ TEST_CASE("MIDI sends: Notes destinations and compensated taps null offline in b
     model::Route gate;
     gate.to.module = notes;
     send(gate, model::Tap::PostFader);
-    const auto session = t.commit();
-    REQUIRE_MESSAGE(session, (session ? "" : session.error().toString()));
+    const auto session = requireValue(t.commit());
     auto pool = makePool();
-    const auto offline = renderOffline(*session, pool, {.startSeconds = 0, .endSeconds = 2.0});
-    REQUIRE(offline);
+    const auto offline =
+        requireValue(renderOffline(session, pool, {.startSeconds = 0, .endSeconds = 2.0}));
     // Each destination sounds on its own: the comparison below is not of silence.
-    for (const auto& entry : session->tracks) {
+    for (const auto& entry : session.tracks) {
         if (entry.id == kMaster || entry.id == source) continue;
         auto own = makePool();
         OfflineSettings settings{.startSeconds = 0, .endSeconds = 2.0};
         settings.track = entry.id;
-        const auto alone = renderOffline(*session, own, settings);
-        REQUIRE(alone);
+        const auto alone = requireValue(renderOffline(session, own, settings));
         float peak = 0;
-        for (float v : alone->audio.channels[0]) peak = std::max(peak, std::abs(v));
+        for (float v : alone.audio.channels[0]) peak = std::max(peak, std::abs(v));
         CAPTURE(entry.value->name);
         CHECK(peak > 0.01f);
     }
@@ -6670,7 +6633,7 @@ TEST_CASE("MIDI sends: Notes destinations and compensated taps null offline in b
         DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 100096});
         Engine engine(rtPool, media, options);
         REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 96}));
-        REQUIRE(engine.load(*session));
+        REQUIRE(engine.load(session));
         engine.play();
         if (options.anticipative)
             runAhead(engine, backend, 100096 / 96, 96);
@@ -6681,8 +6644,7 @@ TEST_CASE("MIDI sends: Notes destinations and compensated taps null offline in b
         for (int channel = 0; channel < 2; ++channel)
             CHECK(maxDiff(backend.capture().channels[static_cast<std::size_t>(channel)],
                           engine.outputLatency(),
-                          offline->audio.channels[static_cast<std::size_t>(channel)],
-                          96000) == 0.0);
+                          offline.audio.channels[static_cast<std::size_t>(channel)], 96000) == 0.0);
     }
 }
 
@@ -6748,30 +6710,26 @@ TEST_CASE("MIDI bus: plug-in note output nulls offline in both executors and all
         send.to = {};
         send.to.module = notes;
         t.create(send);
-        const auto session = t.commit();
-        REQUIRE_MESSAGE(session, (session ? "" : session.error().toString()));
+        const auto session = requireValue(t.commit());
         host::setBridgeExecutable(BRIDGE_PATH);
         auto referencePool = makePool();
-        const auto reference =
-            renderOffline(*session, referencePool, {.startSeconds = 0, .endSeconds = 2.0});
-        REQUIRE(reference);
+        const auto reference = requireValue(
+            renderOffline(session, referencePool, {.startSeconds = 0, .endSeconds = 2.0}));
         double peak = 0;
-        for (float x : reference->audio.channels[0]) peak = std::max(peak, double(std::fabs(x)));
+        for (float x : reference.audio.channels[0]) peak = std::max(peak, double(std::fabs(x)));
         REQUIRE(peak > 0.01);
         for (auto isolation : {model::Isolation::InProcess, model::Isolation::SharedBridge,
                                model::Isolation::Dedicated}) {
             CAPTURE(isolation);
-            model::EditTxn isolate(*session, 3);
-            for (const auto& fx : session->fx)
+            model::EditTxn isolate(session, 3);
+            for (const auto& fx : session.fx)
                 isolate.modify<model::FxInstance>(fx.id, [&](auto& f) { f.isolation = isolation; });
-            const auto isolated = isolate.commit();
-            REQUIRE(isolated);
+            const auto isolated = requireValue(isolate.commit());
             auto pool = makePool();
             const auto offline =
-                renderOffline(*isolated, pool, {.startSeconds = 0, .endSeconds = 2.0});
-            REQUIRE(offline);
+                requireValue(renderOffline(isolated, pool, {.startSeconds = 0, .endSeconds = 2.0}));
             CHECK(pool.failedErrors().empty());  // a killed bridge fails as killed, not as audio
-            CHECK(offline->audio.channels == reference->audio.channels);
+            CHECK(offline.audio.channels == reference.audio.channels);
             // Bridged plug-ins run in the callback too (ADR-0081).
             for (const auto& options : {patient(kInCallback), patient({.workers = 2})}) {
                 CAPTURE(options.anticipative);
@@ -6780,7 +6738,7 @@ TEST_CASE("MIDI bus: plug-in note output nulls offline in both executors and all
                 DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 100096});
                 Engine engine(rtPool, media, options);
                 REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 96}));
-                REQUIRE(engine.load(*isolated));
+                REQUIRE(engine.load(isolated));
                 engine.play();
                 if (options.anticipative)
                     runAhead(engine, backend, 100096 / 96, 96);
@@ -6793,7 +6751,7 @@ TEST_CASE("MIDI bus: plug-in note output nulls offline in both executors and all
                 for (int c = 0; c < 2; ++c)
                     CHECK(maxDiff(backend.capture().channels[static_cast<std::size_t>(c)],
                                   engine.outputLatency(),
-                                  offline->audio.channels[static_cast<std::size_t>(c)],
+                                  offline.audio.channels[static_cast<std::size_t>(c)],
                                   96000) == 0.0);
             }
         }
@@ -6860,8 +6818,7 @@ TEST_CASE("a bridged note plug-in's lost block ends the notes its output held" *
     send.to.midiDevice = "Synth";
     send.midi = model::MidiRouting{};
     t.create(send);
-    const auto session = t.commit();
-    REQUIRE_MESSAGE(session, (session ? "" : session.error().toString()));
+    const auto session = requireValue(t.commit());
 
     auto pool = makePool();
     MediaCache media;
@@ -6874,7 +6831,7 @@ TEST_CASE("a bridged note plug-in's lost block ends the notes its output held" *
     port["enabled"] = true;
     port["reset_on_stop"] = true;
     engine.setMidiPreferences({}, {{"Synth", port}});
-    REQUIRE(engine.load(*session));
+    REQUIRE(engine.load(session));
     engine.play();
     supple::test::environment("SUPPLE_TEST_ECHO_GATE", nullptr);  // the bridge has it
     backend.run(180);                         // to 0.48 s: key 60 (the echo's 67) is held

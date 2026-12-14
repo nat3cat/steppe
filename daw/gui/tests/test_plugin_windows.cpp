@@ -4,6 +4,7 @@
 // SUPPLE_GUI_DISPLAY_TEST=1 (a window appears for about a second).
 #include <SDL3/SDL.h>
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "product_fixture.h"
 
 #include <clap/clap.h>
@@ -41,42 +42,40 @@ bool displayTestsEnabled() {
 
 #if defined(__linux__)
 TEST_CASE("editor FD watching reports startup failure and stops without a display") {
-    auto failed = gui::FdWatcher::create([] {},
-                                         [](int*) {
-                                             errno = EMFILE;
-                                             return -1;
-                                         });
-    REQUIRE_FALSE(failed);
-    CHECK(failed.error().code == "gui.editor.fds");
+    auto failed = requireError(gui::FdWatcher::create([] {},
+                                                      [](int*) {
+                                                          errno = EMFILE;
+                                                          return -1;
+                                                      }));
+    CHECK(failed.code == "gui.editor.fds");
     int descriptors[2];
     REQUIRE(::pipe(descriptors) == 0);
     std::mutex mutex;
     std::condition_variable ready;
     bool notified = false;
-    auto watcher = gui::FdWatcher::create([&] {
+    auto watcher = requireValue(gui::FdWatcher::create([&] {
         std::lock_guard lock(mutex);
         notified = true;
         ready.notify_one();
-    });
-    REQUIRE(watcher);
-    (*watcher)->watch({{descriptors[0], CLAP_POSIX_FD_READ, 1}});
+    }));
+    watcher->watch({{descriptors[0], CLAP_POSIX_FD_READ, 1}});
     REQUIRE(::write(descriptors[1], "x", 1) == 1);
     {
         std::unique_lock lock(mutex);
         ready.wait(lock, [&] { return notified; });
     }
-    const auto events = (*watcher)->takeReady();
+    const auto events = watcher->takeReady();
     REQUIRE(events.size() == 1);
     CHECK(events.front().fd == descriptors[0]);
     CHECK(events.front().owner == 1);
     CHECK((events.front().flags & CLAP_POSIX_FD_READ) != 0);
-    CHECK_FALSE((*watcher)->error());
-    watcher->reset();  // must wake an otherwise idle poll before joining
+    CHECK_FALSE(watcher->error());
+    watcher.reset();  // must wake an otherwise idle poll before joining
     ::close(descriptors[0]);
     ::close(descriptors[1]);
     notified = false;
     int polls = 0;
-    auto broken = gui::FdWatcher::create(
+    auto broken = requireValue(gui::FdWatcher::create(
         [&] {
             std::lock_guard lock(mutex);
             notified = true;
@@ -87,15 +86,14 @@ TEST_CASE("editor FD watching reports startup failure and stops without a displa
             ++polls;
             errno = EBADF;
             return -1;
-        });
-    REQUIRE(broken);
+        }));
     {
         std::unique_lock lock(mutex);
         ready.wait(lock, [&] { return notified; });
     }
-    REQUIRE((*broken)->error());
-    CHECK((*broken)->error()->code == "gui.editor.fds");
-    broken->reset();
+    REQUIRE(broken->error());
+    CHECK(broken->error()->code == "gui.editor.fds");
+    broken.reset();
     CHECK(polls == 1);  // a permanent failure terminates instead of spinning
 }
 
@@ -103,22 +101,20 @@ TEST_CASE("editor FD watching reports startup failure and stops without a displa
 
 TEST_CASE("the stock plugins offer embeddable native editors (no display needed)") {
     const std::filesystem::path dir = SUPPLE_CLAP_DIR;
-    auto plugins = host::scan(std::span<const std::filesystem::path>(&dir, 1));
-    REQUIRE(plugins);
-    if (plugins->empty()) {  // a partial build (the plugins build with ALL)
+    auto plugins = requireValue(host::scan(std::span<const std::filesystem::path>(&dir, 1)));
+    if (plugins.empty()) {  // a partial build (the plugins build with ALL)
         MESSAGE("skipped: no stock plugins in " << dir.string());
         return;
     }
     int withEditor = 0;
-    for (const host::PluginInfo& info : *plugins) {
-        auto instance = host::Instance::create(
-            info, host::HostIdentity{gui::test::name(), "Supple Audio", "", "0"});
-        REQUIRE(instance);
-        withEditor += (*instance)->hasEditor();
-        CHECK_FALSE((*instance)->editorOpen());
-        CHECK((*instance)->nextTimerMs() >= -1);
+    for (const host::PluginInfo& info : plugins) {
+        auto instance = requireValue(host::Instance::create(
+            info, host::HostIdentity{gui::test::name(), "Supple Audio", "", "0"}));
+        withEditor += instance->hasEditor();
+        CHECK_FALSE(instance->editorOpen());
+        CHECK(instance->nextTimerMs() >= -1);
     }
-    MESSAGE(withEditor << " of " << plugins->size() << " plugins have editors");
+    MESSAGE(withEditor << " of " << plugins.size() << " plugins have editors");
     CHECK(withEditor >= 8);  // the stock plugins ship editors
 }
 
@@ -127,29 +123,25 @@ TEST_CASE("an editor opens in its window, services its timers and closes") {
         MESSAGE("skipped: set SUPPLE_GUI_DISPLAY_TEST=1 in a native desktop session");
         return;
     }
-    auto platform = gui::Platform::start(gui::Platform::Driver::Native);
-    REQUIRE(platform);
+    auto platform = requireValue(gui::Platform::start(gui::Platform::Driver::Native));
     engine::AppOptions options;
     options.workdir = std::filesystem::temp_directory_path() /
                       ("supple-editor-test-" + std::to_string(testProcessId()));
-    auto app = engine::EngineApp::create(options);
-    REQUIRE(app);
+    auto app = requireValue(engine::EngineApp::create(options));
     const std::filesystem::path dir = SUPPLE_CLAP_DIR;
-    auto plugins = host::scan(std::span<const std::filesystem::path>(&dir, 1));
-    REQUIRE(plugins);
-    gui::PluginWindows windows(**platform, **app, [] {});
-    for (const host::PluginInfo& info : *plugins) {
-        auto instance = host::Instance::create(
-            info, host::HostIdentity{gui::test::name(), "Supple Audio", "", "0"});
-        REQUIRE(instance);
-        if (!(*instance)->hasEditor()) continue;
+    auto plugins = requireValue(host::scan(std::span<const std::filesystem::path>(&dir, 1)));
+    gui::PluginWindows windows(*platform, *app, [] {});
+    for (const host::PluginInfo& info : plugins) {
+        auto instance = requireValue(host::Instance::create(
+            info, host::HostIdentity{gui::test::name(), "Supple Audio", "", "0"}));
+        if (!instance->hasEditor()) continue;
         // SUPPLE_EDITOR_ONLY=<name> and SUPPLE_EDITOR_HOLD_MS for a manual look.
         if (const char* only = std::getenv("SUPPLE_EDITOR_ONLY"); only && info.name != only)
             continue;
-        REQUIRE((*instance)->activate(48000, 32, 512));
-        auto opened = windows.open(**instance, info.name);
-        REQUIRE_MESSAGE(opened, (opened ? "" : opened.error().toString()));
-        CHECK((*instance)->editorOpen());
+        REQUIRE(instance->activate(48000, 32, 512));
+        auto opened = windows.open(*instance, info.name);
+        REQUIRE(opened);
+        CHECK(instance->editorOpen());
         CHECK(windows.count() == 1);
         // A short run of the UI loop: timers and fds are serviced.
         const char* hold = std::getenv("SUPPLE_EDITOR_HOLD_MS");
@@ -161,8 +153,8 @@ TEST_CASE("an editor opens in its window, services its timers and closes") {
             if (SDL_WaitEventTimeout(&e, next < 0 ? 20 : std::min(next, 20))) windows.handle(e);
         }
         windows.closeAll();
-        CHECK_FALSE((*instance)->editorOpen());
-        (*instance)->deactivate();
+        CHECK_FALSE(instance->editorOpen());
+        instance->deactivate();
         MESSAGE("editor of " << info.name << " opened and closed");
     }
     std::filesystem::remove_all(options.workdir);
@@ -171,28 +163,24 @@ TEST_CASE("an editor opens in its window, services its timers and closes") {
 TEST_CASE("isolated plugins' editors embed from their bridge process (opt-in, needs a display)") {
     if (!displayTestsEnabled()) return;
     host::setBridgeExecutable(SUPPLE_BRIDGE_PATH);
-    auto platform = gui::Platform::start(gui::Platform::Driver::Native);
-    REQUIRE(platform);
+    auto platform = requireValue(gui::Platform::start(gui::Platform::Driver::Native));
     engine::AppOptions options;
     options.workdir = std::filesystem::temp_directory_path() /
                       ("supple-bridged-editor-" + std::to_string(testProcessId()));
-    auto app = engine::EngineApp::create(options);
-    REQUIRE(app);
+    auto app = requireValue(engine::EngineApp::create(options));
     const std::filesystem::path dir = SUPPLE_CLAP_DIR;
-    auto plugins = host::scan(std::span<const std::filesystem::path>(&dir, 1));
-    REQUIRE(plugins);
-    gui::PluginWindows windows(**platform, **app, [] {});
+    auto plugins = requireValue(host::scan(std::span<const std::filesystem::path>(&dir, 1)));
+    gui::PluginWindows windows(*platform, *app, [] {});
     int opened = 0;
-    for (const host::PluginInfo& info : *plugins) {
+    for (const host::PluginInfo& info : plugins) {
         if (const char* only = std::getenv("SUPPLE_EDITOR_ONLY"); only && info.name != only)
             continue;
-        auto instance = host::Instance::create(
-            info, host::HostIdentity{gui::test::name(), "Supple Audio", "", "0"}, true);
-        REQUIRE(instance);
-        if (!(*instance)->hasEditor()) continue;
-        REQUIRE((*instance)->activate(48000, 32, 512));
-        auto open = windows.open(**instance, info.name);
-        REQUIRE_MESSAGE(open, (open ? "" : open.error().toString()));
+        auto instance = requireValue(host::Instance::create(
+            info, host::HostIdentity{gui::test::name(), "Supple Audio", "", "0"}, true));
+        if (!instance->hasEditor()) continue;
+        REQUIRE(instance->activate(48000, 32, 512));
+        auto open = windows.open(*instance, info.name);
+        REQUIRE(open);
         const char* hold = std::getenv("SUPPLE_EDITOR_HOLD_MS");
         const auto until = std::chrono::steady_clock::now() +
                            std::chrono::milliseconds(hold ? std::atoi(hold) : 400);
@@ -203,10 +191,10 @@ TEST_CASE("isolated plugins' editors embed from their bridge process (opt-in, ne
         }
         CHECK(windows.count() == 1);  // the bridge kept it open
         windows.closeAll();
-        CHECK_FALSE((*instance)->editorOpen());
-        (*instance)->deactivate();
+        CHECK_FALSE(instance->editorOpen());
+        instance->deactivate();
         ++opened;
-        MESSAGE("bridged editor of " << info.name << " (pid " << (*instance)->bridgePid()
+        MESSAGE("bridged editor of " << info.name << " (pid " << instance->bridgePid()
                                      << ") opened and closed");
     }
     CHECK(opened >= 1);
@@ -218,18 +206,15 @@ TEST_CASE("VST3 editors embed too (installed plugins; opt-in, needs a display)")
     auto directories = host::defaultSearchPath();
     if (const char* directory = std::getenv("SUPPLE_VST3_DIR"))
         directories = {std::filesystem::path(directory)};
-    auto platform = gui::Platform::start(gui::Platform::Driver::Native);
-    REQUIRE(platform);
+    auto platform = requireValue(gui::Platform::start(gui::Platform::Driver::Native));
     engine::AppOptions options;
     options.workdir = std::filesystem::temp_directory_path() /
                       ("supple-vst3-editor-" + std::to_string(testProcessId()));
-    auto app = engine::EngineApp::create(options);
-    REQUIRE(app);
-    auto plugins = host::scan(directories);
-    REQUIRE(plugins);
-    gui::PluginWindows windows(**platform, **app, [] {});
+    auto app = requireValue(engine::EngineApp::create(options));
+    auto plugins = requireValue(host::scan(directories));
+    gui::PluginWindows windows(*platform, *app, [] {});
     int opened = 0;
-    for (const host::PluginInfo& info : *plugins) {
+    for (const host::PluginInfo& info : plugins) {
         if (info.format != "vst3") continue;
         if (const char* only = std::getenv("SUPPLE_EDITOR_ONLY"); only && info.name != only)
             continue;
@@ -245,7 +230,7 @@ TEST_CASE("VST3 editors embed too (installed plugins; opt-in, needs a display)")
         }
         REQUIRE((*instance)->activate(48000, 32, 512));
         auto open = windows.open(**instance, info.name);
-        REQUIRE_MESSAGE(open, (open ? "" : open.error().toString()));
+        REQUIRE(open);
         const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
         while (std::chrono::steady_clock::now() < until) {
             const int next = windows.service();
@@ -321,10 +306,9 @@ TEST_CASE("a bridge-owned editor window reopens only where a display still shows
 }
 
 TEST_CASE("an offscreen editor container exposes its available native parent") {
-    auto platform = gui::Platform::start(gui::Platform::Driver::Offscreen);
-    REQUIRE(platform);
+    auto platform = requireValue(gui::Platform::start(gui::Platform::Driver::Offscreen));
     gui::WindowOptions options{"editor-parent", 64, 48, true};
-    auto window = gui::Window::open(**platform, options);
+    auto window = gui::Window::open(*platform, options);
     REQUIRE(window);
 #if defined(__linux__)
     CHECK_FALSE((*window)->nativeParent().valid());
@@ -336,13 +320,11 @@ TEST_CASE("an offscreen editor container exposes its available native parent") {
 }
 
 TEST_CASE("editor show and hide requests preserve the offscreen parent window") {
-    auto platform = gui::Platform::start(gui::Platform::Driver::Offscreen);
-    REQUIRE(platform);
+    auto platform = requireValue(gui::Platform::start(gui::Platform::Driver::Offscreen));
     gui::WindowOptions options{"editor-requests", 64, 48, true};
     options.gl = false;
-    auto opened = gui::Window::open(**platform, options);
-    REQUIRE(opened);
-    auto& window = **opened;
+    auto opened = requireValue(gui::Window::open(*platform, options));
+    auto& window = *opened;
     const auto identity = window.id();
     host::Instance::EditorRequests requests;
     requests.show = true;
@@ -387,23 +369,19 @@ TEST_CASE("an editor follows its effect onto a replacement instance (needs a dis
         MESSAGE("skipped: set SUPPLE_GUI_DISPLAY_TEST=1 in a native desktop session");
         return;
     }
-    auto platform = gui::Platform::start(gui::Platform::Driver::Native);
-    REQUIRE(platform);
+    auto platform = requireValue(gui::Platform::start(gui::Platform::Driver::Native));
     engine::AppOptions options;
     options.workdir = std::filesystem::temp_directory_path() /
                       ("supple-editor-replace-" + std::to_string(testProcessId()));
     options.pluginPath = {std::filesystem::path(SUPPLE_CLAP_DIR)};
     options.identity = host::HostIdentity{gui::test::name(), "Supple Audio", "", "0"};
-    auto app = engine::EngineApp::create(options);
-    REQUIRE(app);
+    auto app = requireValue(engine::EngineApp::create(options));
     auto registry = engine::engineCommands();
-    cmd::Dispatcher dispatcher(registry, **app);
-    (*app)->attachCommands(dispatcher);
+    cmd::Dispatcher dispatcher(registry, *app);
+    app->attachCommands(dispatcher);
     const cmd::Origin origin{cmd::Origin::Type::Test, "editor-replace-test", {}};
     auto run = [&](const char* command, json::Value args) {
-        auto r = dispatcher.execute({command, std::move(args), origin});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
+        return requireValue(dispatcher.execute({command, std::move(args), origin}));
     };
     json::Value start = json::Value::object();
     start["backend"] = "dummy";
@@ -425,11 +403,11 @@ TEST_CASE("an editor follows its effect onto a replacement instance (needs a dis
     add["plugin"] = plugin;
     const auto fx = *model::Id::parse(run("fx.add", std::move(add))["fx"].asString());
     {
-        gui::PluginWindows windows(**platform, **app, [] {});
+        gui::PluginWindows windows(*platform, *app, [] {});
         auto pump = [&](int ms) {
             const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
             while (std::chrono::steady_clock::now() < until) {
-                (*app)->tick();
+                app->tick();
                 const int next = windows.service();
                 SDL_Event e;
                 if (SDL_WaitEventTimeout(&e, next < 0 ? 20 : std::min(next, 20))) windows.handle(e);
@@ -449,12 +427,12 @@ TEST_CASE("an editor follows its effect onto a replacement instance (needs a dis
             e.type = SDL_EVENT_MOUSE_BUTTON_UP;
             CHECK(windows.handle(e));
         }
-        host::Instance* const before = (*app)->instanceOf(fx);
+        host::Instance* const before = app->instanceOf(fx);
         REQUIRE(before);
         CHECK(before->editorOpen());
         pump(200);
-        (*app)->restartFx(fx);
-        host::Instance* const after = (*app)->instanceOf(fx);
+        app->restartFx(fx);
+        host::Instance* const after = app->instanceOf(fx);
         REQUIRE(after);
         CHECK(after != before);
         pump(300);
@@ -469,25 +447,23 @@ TEST_CASE("an editor follows its effect onto a replacement instance (needs a dis
 }
 
 TEST_CASE("editor placements round-trip through the UI file's section") {
-    auto platform = gui::Platform::start(gui::Platform::Driver::Offscreen);
-    REQUIRE(platform);
+    auto platform = requireValue(gui::Platform::start(gui::Platform::Driver::Offscreen));
     engine::AppOptions options;
     options.workdir = std::filesystem::temp_directory_path() /
                       ("supple-editor-layout-" + std::to_string(testProcessId()));
-    auto app = engine::EngineApp::create(options);
-    REQUIRE(app);
-    gui::PluginWindows windows(**platform, **app, [] {});
-    auto layout = json::parse(R"({"fx_3": {"x": 120, "y": -40, "width": 800, "height": 500},
+    auto app = requireValue(engine::EngineApp::create(options));
+    gui::PluginWindows windows(*platform, *app, [] {});
+    auto layout =
+        requireValue(json::parse(R"({"fx_3": {"x": 120, "y": -40, "width": 800, "height": 500},
                                   "fx_7": {"x": 5, "y": 6},
                                   "fx_8": {"x": 1, "y": 2, "width": 0, "height": 300},
-                                  "tr_1": {"x": 1, "y": 2}, "fx_9": {"y": 2}, "junk": 3})");
-    REQUIRE(layout);
-    windows.loadLayout(*layout);
+                                  "tr_1": {"x": 1, "y": 2}, "fx_9": {"y": 2}, "junk": 3})"));
+    windows.loadLayout(layout);
     // Effects only, with a position; a size only when both sides are given.
-    const auto saved = json::parse(R"({"fx_3": {"x": 120, "y": -40, "width": 800, "height": 500},
-                                       "fx_7": {"x": 5, "y": 6}, "fx_8": {"x": 1, "y": 2}})");
-    REQUIRE(saved);
-    CHECK(windows.saveLayout() == *saved);
+    const auto saved =
+        requireValue(json::parse(R"({"fx_3": {"x": 120, "y": -40, "width": 800, "height": 500},
+                                       "fx_7": {"x": 5, "y": 6}, "fx_8": {"x": 1, "y": 2}})"));
+    CHECK(windows.saveLayout() == saved);
     windows.loadLayout(json::Value::object());  // another project's file
     CHECK(windows.saveLayout() == json::Value::object());
     std::filesystem::remove_all(options.workdir);
@@ -498,23 +474,19 @@ TEST_CASE("an effect's editor reopens where it was moved and at its size (needs 
         MESSAGE("skipped: set SUPPLE_GUI_DISPLAY_TEST=1 in a native desktop session");
         return;
     }
-    auto platform = gui::Platform::start(gui::Platform::Driver::Native);
-    REQUIRE(platform);
+    auto platform = requireValue(gui::Platform::start(gui::Platform::Driver::Native));
     engine::AppOptions options;
     options.workdir = std::filesystem::temp_directory_path() /
                       ("supple-editor-place-" + std::to_string(testProcessId()));
     options.pluginPath = {std::filesystem::path(SUPPLE_CLAP_DIR)};
     options.identity = host::HostIdentity{gui::test::name(), "Supple Audio", "", "0"};
-    auto app = engine::EngineApp::create(options);
-    REQUIRE(app);
+    auto app = requireValue(engine::EngineApp::create(options));
     auto registry = engine::engineCommands();
-    cmd::Dispatcher dispatcher(registry, **app);
-    (*app)->attachCommands(dispatcher);
+    cmd::Dispatcher dispatcher(registry, *app);
+    app->attachCommands(dispatcher);
     const cmd::Origin origin{cmd::Origin::Type::Test, "editor-place-test", {}};
     auto run = [&](const char* command, json::Value args) {
-        auto r = dispatcher.execute({command, std::move(args), origin});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
+        return requireValue(dispatcher.execute({command, std::move(args), origin}));
     };
     json::Value start = json::Value::object();
     start["backend"] = "dummy";
@@ -526,11 +498,11 @@ TEST_CASE("an effect's editor reopens where it was moved and at its size (needs 
     const std::string trackId = run("track.add", std::move(track))["track"].asString();
     json::Value list = run("plugin.list", json::Value::object());
     {
-        gui::PluginWindows windows(**platform, **app, [] {});
+        gui::PluginWindows windows(*platform, *app, [] {});
         auto pump = [&](int ms) {
             const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
             while (std::chrono::steady_clock::now() < until) {
-                (*app)->tick();
+                app->tick();
                 const int next = windows.service();
                 SDL_Event e;
                 if (SDL_WaitEventTimeout(&e, next < 0 ? 20 : std::min(next, 20))) windows.handle(e);
@@ -638,7 +610,7 @@ TEST_CASE("editor FD readiness never reaches a later registration of the same de
     // The poll that holds the first registration pauses until the editor has
     // closed and a new one has registered the same descriptor number; then
     // it reports the descriptor readable.
-    auto watcher = gui::FdWatcher::create(
+    auto watcher = requireValue(gui::FdWatcher::create(
         [] {}, {},
         [&](std::span<pollfd> fds) {
             const bool watching = std::any_of(
@@ -658,23 +630,22 @@ TEST_CASE("editor FD readiness never reaches a later registration of the same de
             }
             lock.unlock();
             return ::poll(fds.data(), fds.size(), -1);
-        });
-    REQUIRE(watcher);
-    (*watcher)->watch({{descriptors[0], CLAP_POSIX_FD_READ, 1}});
+        }));
+    watcher->watch({{descriptors[0], CLAP_POSIX_FD_READ, 1}});
     {
         std::unique_lock lock(mutex);
         changed.wait(lock, [&] { return entered; });
     }
-    (*watcher)->watch({});                                         // the editor closes
-    (*watcher)->watch({{descriptors[0], CLAP_POSIX_FD_READ, 2}});  // another reuses the fd
+    watcher->watch({});                                         // the editor closes
+    watcher->watch({{descriptors[0], CLAP_POSIX_FD_READ, 2}});  // another reuses the fd
     {
         std::unique_lock lock(mutex);
         release = true;
         changed.notify_all();
         changed.wait(lock, [&] { return polledAgain; });
     }
-    CHECK((*watcher)->takeReady().empty());  // the old poll's result was not delivered
-    watcher->reset();
+    CHECK(watcher->takeReady().empty());  // the old poll's result was not delivered
+    watcher.reset();
     ::close(descriptors[0]);
     ::close(descriptors[1]);
 }
@@ -682,19 +653,17 @@ TEST_CASE("editor FD readiness never reaches a later registration of the same de
 #endif
 
 TEST_CASE("the shared GUI watcher wakes for app and model work without an editor") {
-    auto platform = gui::Platform::start(gui::Platform::Driver::Offscreen);
-    REQUIRE(platform);
+    auto platform = requireValue(gui::Platform::start(gui::Platform::Driver::Offscreen));
     engine::AppOptions options;
     options.workdir = std::filesystem::temp_directory_path() /
                       ("supple-gui-wake-" + std::to_string(testProcessId()));
-    auto app = engine::EngineApp::create(options);
-    REQUIRE(app);
+    auto app = requireValue(engine::EngineApp::create(options));
     rpc::ModelLoop loop;
     std::mutex mutex;
     std::condition_variable changed;
     bool notified = false;
     {
-        gui::PluginWindows windows(**platform, **app, [&] {
+        gui::PluginWindows windows(*platform, *app, [&] {
             std::lock_guard lock(mutex);
             notified = true;
             changed.notify_one();
@@ -702,14 +671,14 @@ TEST_CASE("the shared GUI watcher wakes for app and model work without an editor
         windows.setModelWake(loop.waitable());
         CHECK(windows.count() == 0);
         CHECK(windows.service() == -1);
-        (*app)->workQueued();
+        app->workQueued();
         {
             std::unique_lock lock(mutex);
             changed.wait(lock, [&] { return notified; });
             notified = false;
         }
         CHECK(windows.dispatchFds());
-        (*app)->tick();
+        app->tick();
         CHECK(windows.service() == -1);
         int calls = 0;
         loop.post([&] { ++calls; });

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -158,10 +159,9 @@ TEST_CASE("PortAudio selection, planar chunks, latency and callback status witho
     Driver driver;
     PortAudioBackend backend(
         {.hostApi = "Test API", .inputDevice = "Capture", .outputDevice = "Playback"}, Driver::api);
-    auto devices = backend.driverDevices();
-    REQUIRE(devices);
-    REQUIRE(devices->size() == 2);
-    CHECK((*devices)[1].defaultOutput);
+    auto devices = requireValue(backend.driverDevices());
+    REQUIRE(devices.size() == 2);
+    CHECK(devices[1].defaultOutput);
     CHECK(driver.initialized == 0);
     unsigned calls = 0, frames = 0, finals = 0, largest = 0;
     REQUIRE(backend.start({.blockSize = 64, .inputs = 2},
@@ -369,8 +369,8 @@ TEST_CASE("host-specific stream settings follow the host API and an explicit dev
 TEST_CASE("PortAudio fake device output is bit-identical to offline in both executors") {
     const auto model = session();
     auto offlinePool = pool();
-    auto offline = renderOffline(model, offlinePool, {.startSeconds = 0, .endSeconds = .1});
-    REQUIRE(offline);
+    auto offline =
+        requireValue(renderOffline(model, offlinePool, {.startSeconds = 0, .endSeconds = .1}));
     for (bool ahead : {false, true})
         for (int workers : {0, 1, 7}) {
             INFO(ahead, workers);
@@ -384,7 +384,7 @@ TEST_CASE("PortAudio fake device output is bit-identical to offline in both exec
             engine.play();
 
             std::array<std::vector<float>, 2> captured;
-            const std::size_t needed = offline->audio.frames() + engine.outputLatency();
+            const std::size_t needed = offline.audio.frames() + engine.outputLatency();
             while (captured[0].size() < needed) {
                 if (ahead) REQUIRE(engine.awaitRendered(4096));
                 // Odd periods exercise the final short chunk as well as full blocks.
@@ -398,8 +398,8 @@ TEST_CASE("PortAudio fake device output is bit-identical to offline in both exec
             engine.stop();
             CHECK(engine.processErrors() == 0);
             for (unsigned c = 0; c < 2; ++c)
-                CHECK(std::equal(offline->audio.channels[c].begin(),
-                                 offline->audio.channels[c].end(), captured[c].begin() + offset));
+                CHECK(std::equal(offline.audio.channels[c].begin(), offline.audio.channels[c].end(),
+                                 captured[c].begin() + offset));
         }
 }
 #if defined(__APPLE__) || defined(_WIN32)
@@ -627,10 +627,9 @@ TEST_CASE("engine start and status report a refused workgroup") {
     EngineRegistry registry;
     cmd::Dispatcher dispatcher(registry, app);
     app.attachCommands(dispatcher);
-    auto result = dispatcher.execute(
-        {"engine.status", json::Value::object(), {cmd::Origin::Type::Test, "workgroup", ""}});
-    REQUIRE(result);
-    auto group = (*result)["workgroup"];
+    auto result = requireValue(dispatcher.execute(
+        {"engine.status", json::Value::object(), {cmd::Origin::Type::Test, "workgroup", ""}}));
+    auto group = result["workgroup"];
     CHECK(group["state"] == "partial");
     CHECK(group["joined"] == 1);
     CHECK(group["failed"] == 1);
@@ -638,7 +637,7 @@ TEST_CASE("engine start and status report a refused workgroup") {
     CHECK(group["message"] == "forced refusal");
     CHECK(group["hint"] == "restart the engine");
     bool warned = false;
-    for (const auto& warning : (*result)["warnings"].asArray())
+    for (const auto& warning : result["warnings"].asArray())
         warned = warned || warning.asString().find("audio workgroup partial: forced refusal") == 0;
     CHECK(warned);
     app.stopEngine();
@@ -745,13 +744,12 @@ TEST_CASE("engine status serializes verified native helper policies") {
     EngineRegistry registry;
     cmd::Dispatcher dispatcher(registry, app);
     app.attachCommands(dispatcher);
-    auto result = dispatcher.execute(
-        {"engine.status", json::Value::object(), {cmd::Origin::Type::Test, "native-status", ""}});
-    REQUIRE(result);
-    CHECK((*result)["scheduling"]["live"]["policy"] == "high");
-    CHECK((*result)["midi_devices_changed"] == true);
-    CHECK((*result)["restart_needed"] == false);
-    CHECK((*result)["midi_devices_message"] ==
+    auto result = requireValue(dispatcher.execute(
+        {"engine.status", json::Value::object(), {cmd::Origin::Type::Test, "native-status", ""}}));
+    CHECK(result["scheduling"]["live"]["policy"] == "high");
+    CHECK(result["midi_devices_changed"] == true);
+    CHECK(result["restart_needed"] == false);
+    CHECK(result["midi_devices_message"] ==
           "MIDI devices changed; restart the engine to pick up the new set");
     app.stopEngine();
 }
@@ -944,14 +942,13 @@ TEST_CASE("engine status serializes skipped MIDI input warnings") {
     EngineRegistry registry;
     cmd::Dispatcher dispatcher(registry, app);
     app.attachCommands(dispatcher);
-    auto result = dispatcher.execute(
-        {"engine.status", json::Value::object(), {cmd::Origin::Type::Test, "midi-status", ""}});
-    REQUIRE(result);
-    CHECK((*result)["running"] == true);
-    REQUIRE((*result)["midi_warnings"].size() == 1);
-    CHECK((*result)["midi_warnings"].asArray()[0]["device"] == "Keyboard");
-    CHECK((*result)["midi_warnings"].asArray()[0]["os_error"] == 42);
-    CHECK((*result)["midi_warnings"].asArray()[0]["hint"] ==
+    auto result = requireValue(dispatcher.execute(
+        {"engine.status", json::Value::object(), {cmd::Origin::Type::Test, "midi-status", ""}}));
+    CHECK(result["running"] == true);
+    REQUIRE(result["midi_warnings"].size() == 1);
+    CHECK(result["midi_warnings"].asArray()[0]["device"] == "Keyboard");
+    CHECK(result["midi_warnings"].asArray()[0]["os_error"] == 42);
+    CHECK(result["midi_warnings"].asArray()[0]["hint"] ==
           "close the other application and restart the engine");
     app.stopEngine();
 }
@@ -1044,14 +1041,13 @@ TEST_CASE("PortAudio MIDI routes, reaches learn and records the heard timeline i
         midi.send(0, 64, 211, midiWord(0x90, 60, 100));
         midi.send(0, 192, 211, midiWord(0x80, 60, 0));
         driver.drive(211);
-        auto takes = engine.stopRecording();
-        REQUIRE(takes);
-        REQUIRE(takes->size() == 1);
-        REQUIRE((*takes)[0].midi.size() == 2);
+        auto takes = requireValue(engine.stopRecording());
+        REQUIRE(takes.size() == 1);
+        REQUIRE(takes[0].midi.size() == 2);
         // Existing recorder compensation: 48 input + 96 output frames.
-        CHECK((*takes)[0].midi[0].timeline == -80);
-        CHECK((*takes)[0].midi[0].bytes[0] == 0x91);
-        CHECK((*takes)[0].midi[1].timeline == 48);
+        CHECK(takes[0].midi[0].timeline == -80);
+        CHECK(takes[0].midi[0].bytes[0] == 0x91);
+        CHECK(takes[0].midi[1].timeline == 48);
         CHECK(std::any_of(driver.out[0].begin() + 64, driver.out[0].begin() + 192,
                           [](float sample) { return sample != 0; }));
         CHECK(std::all_of(driver.out[0].begin(), driver.out[0].begin() + 64,
@@ -1235,24 +1231,22 @@ TEST_CASE("MIDI hardware output listing, warning and latency survive the command
     EngineRegistry registry;
     cmd::Dispatcher dispatcher(registry, app);
     app.attachCommands(dispatcher);
-    auto status = dispatcher.execute(
-        {"engine.status", json::Value::object(), {cmd::Origin::Type::Test, "midi-output", ""}});
-    REQUIRE(status);
-    CHECK((*status)["midi_out_dropped"] == 0);
-    REQUIRE((*status)["midi_output_latency"].asArray().size() == 2);
-    CHECK((*status)["midi_output_latency"].asArray()[1] == -96);
-    REQUIRE((*status)["midi_output_warnings"].asArray().size() == 1);
-    CHECK((*status)["midi_output_warnings"].asArray()[0]["device"] == "Busy synth");
-    const auto& outputPorts = (*status)["midi_outputs"].asArray();
+    auto status = requireValue(dispatcher.execute(
+        {"engine.status", json::Value::object(), {cmd::Origin::Type::Test, "midi-output", ""}}));
+    CHECK(status["midi_out_dropped"] == 0);
+    REQUIRE(status["midi_output_latency"].asArray().size() == 2);
+    CHECK(status["midi_output_latency"].asArray()[1] == -96);
+    REQUIRE(status["midi_output_warnings"].asArray().size() == 1);
+    CHECK(status["midi_output_warnings"].asArray()[0]["device"] == "Busy synth");
+    const auto& outputPorts = status["midi_outputs"].asArray();
     REQUIRE(outputPorts.size() == 3);
     CHECK(*outputPorts[2].find("name") == "Busy synth");
     CHECK(outputPorts[2].find("index")->asInt() == -1);
     CHECK(outputPorts[2].find("warnings")->asArray()[0].find("os_error")->asInt() == 5);
-    auto ports = dispatcher.execute(
-        {"engine.inputs", json::Value::object(), {cmd::Origin::Type::Test, "midi-output", ""}});
-    REQUIRE(ports);
-    REQUIRE((*ports)["midi_outputs"].asArray().size() == 2);
-    CHECK((*ports)["midi_outputs"].asArray()[0] == "Synth");
+    auto ports = requireValue(dispatcher.execute(
+        {"engine.inputs", json::Value::object(), {cmd::Origin::Type::Test, "midi-output", ""}}));
+    REQUIRE(ports["midi_outputs"].asArray().size() == 2);
+    CHECK(ports["midi_outputs"].asArray()[0] == "Synth");
     app.stopEngine();
 }
 

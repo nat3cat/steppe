@@ -4,6 +4,7 @@
 #include <supple/model/project_file.h>
 #include <supple/model/schemas.h>
 #include <supple/model/versions.h>
+#include <supple/test/result.h>
 #include <algorithm>
 #include <ostream>
 
@@ -102,12 +103,10 @@ Invocation inv(std::string command, std::string_view args) {
 
 // Runs invocations on the current head and commits them.
 std::uint64_t run(VersionStore& vs, std::vector<Invocation> invs, std::string key = {}) {
-    auto r = apply(*vs.head(), invs, vs.nextVersion());
-    REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+    auto r = requireValue(apply(*vs.head(), invs, vs.nextVersion()));
     TxnRecord txn{invs.front().command, "test", invs, std::move(key)};
-    auto v = vs.commit(std::move(r->session), txn, std::move(r->changes), std::move(r->created));
-    REQUIRE(v);
-    return *v;
+    return requireValue(
+        vs.commit(std::move(r.session), txn, std::move(r.changes), std::move(r.created)));
 }
 
 const Track* track(const VersionStore& vs, std::string_view branch, std::string_view id) {
@@ -725,9 +724,8 @@ TEST_CASE("media hash completion preserves snapshots, revisions, caches and open
     item.length = 1;
     recording.create(item);
     const auto recordVersion = vs.nextVersion();
-    auto recorded = recording.commit();
-    REQUIRE(recorded);
-    REQUIRE(vs.commit(std::move(*recorded), {"record", "test", {}, {}}, recording.changes(),
+    auto recorded = requireValue(recording.commit());
+    REQUIRE(vs.commit(std::move(recorded), {"record", "test", {}, {}}, recording.changes(),
                       recording.created()));
     const auto snapshot = vs.pin(recordVersion);
     const auto revision = snapshot->media.entry(source)->rev;
@@ -742,9 +740,8 @@ TEST_CASE("media hash completion preserves snapshots, revisions, caches and open
     MediaSource different = media;
     different.path = "rec/other.wav";
     CHECK(other.create(different) == source);
-    auto otherSession = other.commit();
-    REQUIRE(otherSession);
-    REQUIRE(vs.commit(std::move(*otherSession), {"other", "test", {}, {}}, other.changes(),
+    auto otherSession = requireValue(other.commit());
+    REQUIRE(vs.commit(std::move(otherSession), {"other", "test", {}, {}}, other.changes(),
                       other.created()));
     REQUIRE(vs.switchBranch("main"));
     // Force a cached head view: undo retains the allocator high-water marks.
@@ -775,9 +772,8 @@ TEST_CASE("media hash completion preserves snapshots, revisions, caches and open
 
     CHECK(snapshot->media.find(source)->hash.empty());
     CHECK(cached->media.find(source)->hash.empty());
-    auto committed = pending.commit();
-    REQUIRE(committed);
-    REQUIRE(vs.commit(std::move(*committed), {"mute", "test", {}, {}}, pending.changes(), {}));
+    auto committed = requireValue(pending.commit());
+    REQUIRE(vs.commit(std::move(committed), {"mute", "test", {}, {}}, pending.changes(), {}));
     CHECK(vs.head()->media.find(source)->hash == hash);
     REQUIRE(vs.undo());
     CHECK(vs.head()->media.find(source)->hash == hash);
@@ -789,10 +785,9 @@ TEST_CASE("media hash completion preserves snapshots, revisions, caches and open
     VersionStore imported(*snapshot);
     EditTxn known(*imported.head(), imported.nextVersion());
     known.modify<MediaSource>(source, [&](auto& value) { value.hash = hash; });
-    auto knownSession = known.commit();
-    REQUIRE(knownSession);
+    auto knownSession = requireValue(known.commit());
     REQUIRE(
-        imported.commit(std::move(*knownSession), {"import", "test", {}, {}}, known.changes(), {}));
+        imported.commit(std::move(knownSession), {"import", "test", {}, {}}, known.changes(), {}));
     CHECK(imported.updateMediaHash(source, media, hash, "main"));
     CHECK(imported.version(recordVersion)->session->media.find(source)->hash == hash);
 }
@@ -817,22 +812,20 @@ TEST_CASE("history budget preserves leases of snapshots replaced by media hash c
     item.activeTake = takeId;
     item.length = 1;
     recording.create(item);
-    auto session = recording.commit();
-    REQUIRE(session);
-    const auto recorded = vs.commit(std::move(*session), {"record", "test", {}, {}},
-                                    recording.changes(), recording.created());
-    REQUIRE(recorded);
-    auto lease = vs.pin(*recorded);
+    auto session = requireValue(recording.commit());
+    const auto recorded = requireValue(vs.commit(std::move(session), {"record", "test", {}, {}},
+                                                 recording.changes(), recording.created()));
+    auto lease = vs.pin(recorded);
     REQUIRE(vs.updateMediaHash(source, media, "sha256:" + std::string(64, 'a'), "main"));
     run(vs, {inv("track.set", R"({"track":"tr_1","name":"renamed"})")});
-    REQUIRE(vs.version(*recorded));
+    REQUIRE(vs.version(recorded));
     CHECK(lease->media.find(source)->hash.empty());
     REQUIRE(vs.undo());
-    CHECK(vs.headVersion("main") == *recorded);
+    CHECK(vs.headVersion("main") == recorded);
     REQUIRE(vs.redo());
     lease.reset();
     vs.enforceBudget();
-    CHECK_FALSE(vs.version(*recorded));
+    CHECK_FALSE(vs.version(recorded));
 }
 
 // --- project files keep branches (ADR-0076) -------------------------------------------------
@@ -840,12 +833,10 @@ TEST_CASE("history budget preserves leases of snapshots replaced by media hash c
 namespace {
 
 VersionStore reopen(const VersionStore& vs, bool history = false) {
-    auto opened = parseProjectFile(serializeProjectFile(vs, history));
-    REQUIRE_MESSAGE(opened, (opened ? std::string() : opened.error().toString()));
-    REQUIRE_MESSAGE(
-        !opened->branchesDropped,
-        (opened->branchesDropped ? opened->branchesDropped->toString() : std::string()));
-    return std::move(opened->store);
+    auto opened = requireValue(parseProjectFile(serializeProjectFile(vs, history)));
+    REQUIRE_MESSAGE(!opened.branchesDropped,
+                    (opened.branchesDropped ? opened.branchesDropped->toString() : std::string()));
+    return std::move(opened.store);
 }
 
 std::string headText(const VersionStore& vs, std::string_view branch) {
@@ -874,9 +865,8 @@ TEST_CASE("a project file keeps every branch head, its unmerged steps and the cu
     REQUIRE(vs.switchBranch("agent/claude/bass"));
     const std::string text = serializeProjectFile(vs);
     // The document is main's head whichever branch is current.
-    auto document = parseProject(text);
-    REQUIRE(document);
-    CHECK(serializeProject(*document) == headText(vs, "main"));
+    auto document = requireValue(parseProject(text));
+    CHECK(serializeProject(document) == headText(vs, "main"));
 
     VersionStore back = reopen(vs);
     CHECK(back.branches() == vs.branches());
@@ -997,18 +987,16 @@ TEST_CASE("history saves an envelope's derived item list even when only the item
     envelope.target = {kMaster, "volume"};
     envelope.points = {{0.0, 0.0}, {8.0, -1.0}};
     const Id lane = init.create(envelope);
-    auto initial = init.commit();
-    REQUIRE(initial);
-    VersionStore vs(std::move(*initial));
+    auto initial = requireValue(init.commit());
+    VersionStore vs(std::move(initial));
     EditTxn edit(*vs.head(), vs.nextVersion());
     AutomationItem item;
     item.envelope = lane;
     item.position = 2;
     item.length = item.sourceLength = 1;
     const Id id = edit.create(item);
-    auto changed = edit.commit();
-    REQUIRE(changed);
-    REQUIRE(vs.commit(std::move(*changed), {.label = "add item"}, edit.changes(), edit.created()));
+    auto changed = requireValue(edit.commit());
+    REQUIRE(vs.commit(std::move(changed), {.label = "add item"}, edit.changes(), edit.created()));
 
     auto doc = projectFileToJson(vs, true);
     auto& state = doc["branches"]["versions"]["1"]["state"];
@@ -1032,11 +1020,10 @@ TEST_CASE("a damaged or stale branches section opens main alone") {
     auto doc = json::parse(serializeProjectFile(vs)).value();
     REQUIRE(doc.find("branches"));
     auto open = [](const json::Value& d) {
-        auto opened = projectFileFromJson(d);
-        REQUIRE(opened);
-        REQUIRE(opened->branchesDropped);
-        CHECK(opened->store.branches() == std::vector<std::string>{"main"});
-        return opened->branchesDropped->code;
+        auto opened = requireValue(projectFileFromJson(d));
+        REQUIRE(opened.branchesDropped);
+        CHECK(opened.store.branches() == std::vector<std::string>{"main"});
+        return opened.branchesDropped->code;
     };
     SUBCASE("main edited by a program that does not keep branches") {
         auto edited = doc;
@@ -1069,12 +1056,11 @@ TEST_CASE("a damaged or stale branches section opens main alone") {
             if (i.command.rfind("track.", 0) == 0) return okStatus();
             return Error("history.command", i.command + " is not an edit");
         };
-        auto opened = projectFileFromJson(crafted, nullptr, edits);
-        REQUIRE(opened);
-        REQUIRE(opened->branchesDropped);
-        CHECK(opened->branchesDropped->code == "history.command");
-        CHECK(opened->branchesDropped->path.find("/invocations/0") != std::string::npos);
-        CHECK(opened->store.branches() == std::vector<std::string>{"main"});
+        auto opened = requireValue(projectFileFromJson(crafted, nullptr, edits));
+        REQUIRE(opened.branchesDropped);
+        CHECK(opened.branchesDropped->code == "history.command");
+        CHECK(opened.branchesDropped->path.find("/invocations/0") != std::string::npos);
+        CHECK(opened.store.branches() == std::vector<std::string>{"main"});
         CHECK_FALSE(projectFileFromJson(doc, nullptr, edits)->branchesDropped);  // the real one
     }
     SUBCASE("a version that is a replay of itself (review of item A #3)") {
@@ -1189,11 +1175,10 @@ TEST_CASE("a project saved before branches were kept opens as main") {
     run(vs, {inv("track.add", R"({"name": "Old"})")});
     auto doc = projectToJson(*vs.head());
     doc["schema"] = "supple.project/2.13";
-    auto opened = projectFileFromJson(doc);
-    REQUIRE(opened);
-    CHECK_FALSE(opened->branchesDropped);
-    CHECK(opened->store.branches() == std::vector<std::string>{"main"});
-    CHECK(opened->store.head()->tracks.find(*Id::parse("tr_1"))->name == "Old");
+    auto opened = requireValue(projectFileFromJson(doc));
+    CHECK_FALSE(opened.branchesDropped);
+    CHECK(opened.store.branches() == std::vector<std::string>{"main"});
+    CHECK(opened.store.head()->tracks.find(*Id::parse("tr_1"))->name == "Old");
 }
 
 TEST_CASE("a project file carries the autosave number it holds, beside its branches") {
@@ -1206,21 +1191,19 @@ TEST_CASE("a project file carries the autosave number it holds, beside its branc
         const std::string plain = serializeProjectFile(vs);
         const std::string text = serializeProjectFile(vs, false, 7);
         CHECK(text.find("\"autosaved_through\": 7") != std::string::npos);
-        auto opened = parseProjectFile(text);
-        REQUIRE(opened);
-        CHECK_FALSE(opened->branchesDropped);
-        REQUIRE(opened->autosavedThrough);
-        CHECK(*opened->autosavedThrough == 7);
-        CHECK(serializeProjectFile(opened->store, false, 7) == text);
-        auto without = parseProjectFile(plain);
-        REQUIRE(without);
-        CHECK_FALSE(without->autosavedThrough);
+        auto opened = requireValue(parseProjectFile(text));
+        CHECK_FALSE(opened.branchesDropped);
+        REQUIRE(opened.autosavedThrough);
+        CHECK(*opened.autosavedThrough == 7);
+        CHECK(serializeProjectFile(opened.store, false, 7) == text);
+        auto without = requireValue(parseProjectFile(plain));
+        CHECK_FALSE(without.autosavedThrough);
         auto doc = json::parse(text).value();
         doc["autosaved_through"] = "seven";
         std::vector<schema::Warning> warnings;
-        auto bad = parseProjectFile(json::writeCanonical(doc), &warnings);
-        REQUIRE(bad);  // the project still opens
-        CHECK_FALSE(bad->autosavedThrough);
+        auto bad = requireValue(
+            parseProjectFile(json::writeCanonical(doc), &warnings));  // the project still opens
+        CHECK_FALSE(bad.autosavedThrough);
         CHECK(std::any_of(warnings.begin(), warnings.end(), [](const schema::Warning& w) {
             return w.code == "project.autosaved_through";
         }));
@@ -1283,9 +1266,8 @@ TEST_CASE("incremental history bytes and retention match a full recount across m
                 project.historyBudgetBytes = i == 30 ? 24000 : 1;
                 txn.setProject(std::move(project));
                 auto changes = txn.changes();
-                auto result = txn.commit();
-                REQUIRE(result);
-                REQUIRE(store->commit(std::move(*result), {"budget", "test", {}, {}},
+                auto result = requireValue(txn.commit());
+                REQUIRE(store->commit(std::move(result), {"budget", "test", {}, {}},
                                       std::move(changes), {}));
             }
             check();

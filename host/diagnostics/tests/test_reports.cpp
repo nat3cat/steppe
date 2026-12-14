@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <algorithm>
 #if !defined(_WIN32)
 #include <fcntl.h>
@@ -33,9 +34,8 @@ void rewrite(const Root& root, unsigned id, const std::function<void(json::Value
 }
 // A run that ended without anyone removing its marker: created, then its holder gone.
 void staleMarker(const Root& root, unsigned id) {
-    auto handle = createMarker(root.path, boot(id));
-    REQUIRE(handle);
-    releaseMarker(*handle);
+    auto handle = requireValue(createMarker(root.path, boot(id)));
+    releaseMarker(handle);
 }
 TraceSnapshot faultIn(const std::string& moduleId) {
     TraceSnapshot trace;
@@ -57,17 +57,11 @@ Packet plugin(std::uint32_t cell, std::uint64_t image, std::string_view pluginNa
     p.instance.image = image;
     return p;
 }
-ReportListing listed(const Root& root) {
-    auto listing = listReports(root.path);
-    REQUIRE(listing);
-    return std::move(*listing);
-}
+ReportListing listed(const Root& root) { return requireValue(listReports(root.path)); }
 // The notice the next start would show, for every role or for `role`'s incidents only.
 std::optional<RestartNotice> noticeFor(const Root& root,
                                        std::optional<diagnostics::Role> role = {}) {
-    auto notice = lastRunNotice(root.path, role);
-    REQUIRE(notice);
-    return *notice;
+    return requireValue(lastRunNotice(root.path, role));
 }
 const ReportSummary* find(const ReportListing& listing, unsigned id) {
     for (const auto& r : listing.reports)
@@ -77,11 +71,10 @@ const ReportSummary* find(const ReportListing& listing, unsigned id) {
 }  // namespace
 TEST_CASE("an application with no diagnostics folder yet has an empty listing") {
     const auto missing = fs::temp_directory_path() / *incidentId() / "none" / "diagnostics";
-    const auto none = listReports(missing);
-    REQUIRE(none);
-    CHECK(none->reports.empty());
-    CHECK(none->unreported.empty());
-    CHECK(none->liveRuns == 0);
+    const auto none = requireValue(listReports(missing));
+    CHECK(none.reports.empty());
+    CHECK(none.unreported.empty());
+    CHECK(none.liveRuns == 0);
 }
 TEST_CASE("a listing summarises each report, newest first, and reads one back unchanged") {
     Root root;
@@ -105,9 +98,8 @@ TEST_CASE("a listing summarises each report, newest first, and reads one back un
     CHECK(first.pluginCount == 0);
     CHECK_FALSE(first.version.empty());
     CHECK(first.path == file(root, 2));
-    auto text = readReport(incident(2), root.path);
-    REQUIRE(text);
-    CHECK(*text == *readTextFile(file(root, 2)));
+    auto text = requireValue(readReport(incident(2), root.path));
+    CHECK(text == *readTextFile(file(root, 2)));
     CHECK_FALSE(readReport(incident(9), root.path));
     CHECK_FALSE(readReport("../" + incident(2), root.path));
     CHECK_FALSE(readReport("not an incident", root.path));
@@ -174,9 +166,8 @@ TEST_CASE("a report counts only once its run is over, in the order the product p
     // The worker makes its marker; the supervisor took its own hold before the worker started.
     auto hold = createPublishHold(root.path, boot(1));
     REQUIRE(hold);
-    auto handle = createMarker(root.path, boot(1));
-    REQUIRE(handle);
-    releaseMarker(*handle);  // the worker dies: its marker is free, the supervisor is publishing
+    auto handle = requireValue(createMarker(root.path, boot(1)));
+    releaseMarker(handle);  // the worker dies: its marker is free, the supervisor is publishing
 
     SUBCASE("before the report exists, the run is live, not one that wrote nothing (F1)") {
         auto listing = listed(root);
@@ -187,9 +178,8 @@ TEST_CASE("a report counts only once its run is over, in the order the product p
         // acknowledged; and a deletion does not take the marker from under the supervisor.
         CHECK_FALSE(acknowledge(incident(1), root.path));
         CHECK_FALSE(deleteReport(incident(1), root.path));
-        auto cleared = deleteAllReports(root.path);
-        REQUIRE(cleared);
-        CHECK(*cleared == 0);
+        auto cleared = requireValue(deleteAllReports(root.path));
+        CHECK(cleared == 0);
         CHECK(fs::exists(file(root, 1, ".run")));
         CHECK(fs::exists(file(root, 1, ".pub")));
     }
@@ -205,9 +195,8 @@ TEST_CASE("a report counts only once its run is over, in the order the product p
         CHECK_FALSE(settle(incident(1), root.path));
         CHECK_FALSE(deleteReport(incident(1), root.path));
         CHECK_FALSE(noticeFor(root));
-        auto found = suspects(root.path);
-        REQUIRE(found);
-        CHECK(found->empty());
+        auto found = requireValue(suspects(root.path));
+        CHECK(found.empty());
         // The supervisor finishes: it removes the worker's marker, then its own hold.
         removeMarker(root.path, boot(1));
         removePublishHold(root.path, boot(1), *hold);
@@ -245,13 +234,12 @@ TEST_CASE("a report counts only once its run is over, in the order the product p
 }
 TEST_CASE("a report counts once its run's marker is gone, or released when no one else holds") {
     Root root;
-    auto handle = createMarker(root.path, boot(1));
-    REQUIRE(handle);
+    auto handle = requireValue(createMarker(root.path, boot(1)));
     report(root, 1);  // the marker is still held (no supervisor hold: one that could not be made)
     auto listing = listed(root);
     CHECK(listing.reports.empty());
     CHECK(listing.pending == 1);
-    releaseMarker(*handle);  // the holder lets go, the marker is still there
+    releaseMarker(handle);  // the holder lets go, the marker is still there
     listing = listed(root);
     CHECK(listing.reports.size() == 1);
     CHECK(listing.pending == 0);
@@ -265,8 +253,7 @@ TEST_CASE("a report counts once its run's marker is gone, or released when no on
 TEST_CASE("a marker with no holder and no report is an unreported run; a held one is live") {
     Root root;
     staleMarker(root, 1);
-    auto live = createMarker(root.path, boot(2));
-    REQUIRE(live);
+    auto live = requireValue(createMarker(root.path, boot(2)));
     auto listing = listed(root);
     CHECK(listing.liveRuns == 1);
     REQUIRE(listing.unreported.size() == 1);
@@ -274,7 +261,7 @@ TEST_CASE("a marker with no holder and no report is an unreported run; a held on
     CHECK(listing.unreported[0].role == "fixture");
     CHECK_FALSE(listing.unreported[0].acknowledged);
     CHECK(listing.reports.empty());
-    releaseMarker(*live);
+    releaseMarker(live);
     listing = listed(root);
     CHECK(listing.liveRuns == 0);
     CHECK(listing.unreported.size() == 2);
@@ -311,9 +298,8 @@ namespace {
 // the owner-only access list that deleting requires; a file made by a plain stream has the
 // folder's, which the product refuses to remove), then emptied once nobody holds it.
 void emptyMarker(const Root& root, unsigned id) {
-    auto handle = createMarker(root.path, boot(id));
-    REQUIRE(handle);
-    releaseMarker(*handle);
+    auto handle = requireValue(createMarker(root.path, boot(id)));
+    releaseMarker(handle);
     std::error_code ec;
     fs::resize_file(file(root, id, ".run"), 0, ec);
     REQUIRE_FALSE(ec);
@@ -330,12 +316,11 @@ TEST_CASE("an empty marker dated in the future is judged by its lock, not taken 
     CHECK(listing.liveRuns == 0);
     REQUIRE(listing.unreported.size() == 1);
     // A creator that really holds the lock is held, whatever the time says.
-    auto live = createMarker(root.path, boot(2));
-    REQUIRE(live);
+    auto live = requireValue(createMarker(root.path, boot(2)));
     age(root, 2, -2h, ".run");  // ahead of the clock
     listing = listed(root);
     CHECK(listing.liveRuns == 1);
-    releaseMarker(*live);
+    releaseMarker(live);
 }
 TEST_CASE("an empty marker stamped just ahead of the clock is still one being created") {
     // A file system may stamp a file with a finer clock than the one the product reads for "now"
@@ -441,12 +426,11 @@ TEST_CASE("an empty marker that stays empty is a run that ended, not one being c
     CHECK(deleteReport(incident(1), root.path));
     CHECK_FALSE(fs::exists(file(root, 1, ".run")));
     // Held for real, however old: a creator that stalled still holds its lock.
-    auto live = createMarker(root.path, boot(2));
-    REQUIRE(live);
+    auto live = requireValue(createMarker(root.path, boot(2)));
     age(root, 2, 5min, ".run");
     listing = listed(root);
     CHECK(listing.liveRuns == 1);
-    releaseMarker(*live);
+    releaseMarker(live);
 }
 TEST_CASE("acknowledging records the sighting and changes nothing else") {
     Root root;
@@ -506,8 +490,7 @@ TEST_CASE("deleting an incident removes its report, acknowledgement and idle mar
     report(root, 2);
     staleMarker(root, 1);  // a run that left both
     staleMarker(root, 3);
-    auto live = createMarker(root.path, boot(4));
-    REQUIRE(live);
+    auto live = requireValue(createMarker(root.path, boot(4)));
     REQUIRE(acknowledge(incident(1), root.path));
     REQUIRE(deleteReport(incident(1), root.path));
     CHECK_FALSE(fs::exists(file(root, 1)));
@@ -522,7 +505,7 @@ TEST_CASE("deleting an incident removes its report, acknowledgement and idle mar
     CHECK_FALSE(deleteReport(incident(9), root.path));
     CHECK_FALSE(deleteReport("../" + incident(2), root.path));
     CHECK(fs::exists(file(root, 2)));
-    releaseMarker(*live);
+    releaseMarker(live);
 }
 TEST_CASE("deleting a report file this build cannot read removes nothing, whatever its marker") {
     // A newer build's report this one cannot validate, whose run ended and left its marker (a
@@ -536,9 +519,8 @@ TEST_CASE("deleting a report file this build cannot read removes nothing, whatev
     CHECK_FALSE(deleteReport(incident(7), root.path));
     CHECK(fs::exists(file(root, 7)));
     CHECK(fs::exists(file(root, 7, ".run")));
-    auto cleared = deleteAllReports(root.path);
-    REQUIRE(cleared);
-    CHECK(*cleared == 0);
+    auto cleared = requireValue(deleteAllReports(root.path));
+    CHECK(cleared == 0);
     CHECK(fs::exists(file(root, 7)));
     // The dismissal of an unreported run, with no report file at all, still works.
     staleMarker(root, 8);
@@ -551,16 +533,13 @@ TEST_CASE("deleting all leaves live runs, reports in the making and files it can
     report(root, 2);
     REQUIRE(acknowledge(incident(2), root.path));
     staleMarker(root, 3);
-    auto live = createMarker(root.path, boot(4));
-    REQUIRE(live);
-    auto making = createMarker(root.path, boot(5));
-    REQUIRE(making);
+    auto live = requireValue(createMarker(root.path, boot(4)));
+    auto making = requireValue(createMarker(root.path, boot(5)));
     report(root, 5);
     rewrite(root, 1, [](json::Value& v) { v["role"] = "toaster"; });  // damaged: not ours to delete
     report(root, 6);
-    auto removed = deleteAllReports(root.path);
-    REQUIRE(removed);
-    CHECK(*removed == 3);  // 2, 3 and 6
+    auto removed = requireValue(deleteAllReports(root.path));
+    CHECK(removed == 3);  // 2, 3 and 6
     CHECK(fs::exists(file(root, 1)));
     CHECK_FALSE(fs::exists(file(root, 2)));
     CHECK_FALSE(fs::exists(file(root, 2, ".ack")));
@@ -568,8 +547,8 @@ TEST_CASE("deleting all leaves live runs, reports in the making and files it can
     CHECK(fs::exists(file(root, 4, ".run")));
     CHECK(fs::exists(file(root, 5)));
     CHECK_FALSE(fs::exists(file(root, 6)));
-    releaseMarker(*live);
-    releaseMarker(*making);
+    releaseMarker(live);
+    releaseMarker(making);
 }
 TEST_CASE("a restart says nothing when there is nothing unacknowledged") {
     Root root;
@@ -704,12 +683,10 @@ TEST_CASE("a notice covers the incidents of its own role, and dismissing it touc
     REQUIRE(publishReport(root.path, asRole(1, diagnostics::Role::Gui), nullptr, 31, false));
     REQUIRE(publishReport(root.path, asRole(2, diagnostics::Role::Engine), nullptr, 31, false));
     {  // an engine run that left no report, and a GUI one
-        auto engine = createMarker(root.path, asRole(3, diagnostics::Role::Engine));
-        REQUIRE(engine);
-        releaseMarker(*engine);
-        auto gui = createMarker(root.path, asRole(4, diagnostics::Role::Gui));
-        REQUIRE(gui);
-        releaseMarker(*gui);
+        auto engine = requireValue(createMarker(root.path, asRole(3, diagnostics::Role::Engine)));
+        releaseMarker(engine);
+        auto gui = requireValue(createMarker(root.path, asRole(4, diagnostics::Role::Gui)));
+        releaseMarker(gui);
     }
     age(root, 1, 9h);
     age(root, 2, 7h);
@@ -801,11 +778,9 @@ TEST_CASE("only the newest twenty unreported runs keep their markers, with what 
     // A marker beside a report and a marker held by a live run are not unreported runs. They are
     // made first: creating a marker prunes.
     report(root, 100);
-    auto beside = createMarker(root.path, boot(100));
-    REQUIRE(beside);
-    releaseMarker(*beside);
-    auto live = createMarker(root.path, boot(101));
-    REQUIRE(live);
+    auto beside = requireValue(createMarker(root.path, boot(100)));
+    releaseMarker(beside);
+    auto live = requireValue(createMarker(root.path, boot(101)));
     constexpr unsigned kRuns = 24;
     rawMarkers(root, kRuns);
     REQUIRE(acknowledge(incident(1), root.path));
@@ -820,18 +795,17 @@ TEST_CASE("only the newest twenty unreported runs keep their markers, with what 
     CHECK(fs::exists(file(root, 100, ".run")));
     CHECK(fs::exists(file(root, 101, ".run")));
     CHECK(fs::exists(file(root, 100)));
-    releaseMarker(*live);
+    releaseMarker(live);
 }
 TEST_CASE("starting a run prunes the runs that ended without a report") {
     Root root;
     rawMarkers(root, kKeepUnreportedRuns + 3);
-    auto mine = createMarker(root.path, boot(200));
-    REQUIRE(mine);
+    auto mine = requireValue(createMarker(root.path, boot(200)));
     std::size_t markers = 0;
     for (const auto& entry : fs::directory_iterator(root.path))
         if (entry.path().extension() == ".run") ++markers;
     CHECK(markers == kKeepUnreportedRuns + 1);  // the newest twenty and this run's own
-    releaseMarker(*mine);
+    releaseMarker(mine);
 }
 
 // --- Suspects (topic 7d, P4-P8). The window is read from file times, which the tests set; no
@@ -879,11 +853,7 @@ void crashing(const Root& root, unsigned id, const Plug& plug, int hoursAgo) {
     rewrite(root, id, [&](json::Value& v) { v["plugins"].asArray()[0]["origin"] = plug.origin; });
     age(root, id, std::chrono::hours(hoursAgo));
 }
-std::vector<Suspect> suspectsOf(const Root& root) {
-    auto found = suspects(root.path);
-    REQUIRE(found);
-    return *found;
-}
+std::vector<Suspect> suspectsOf(const Root& root) { return requireValue(suspects(root.path)); }
 }  // namespace
 TEST_CASE("a report that points at a plug-in makes it a suspect, keyed on its build") {
     Root root;
@@ -920,14 +890,12 @@ TEST_CASE("a report with a trace is published, validated and retained like any o
     terminal.kind = Message::Terminal;
     terminal.pc = 0x400200;
     REQUIRE(publishReport(root.path, boot(1), &terminal, 11, true, &snapshot));
-    auto text = privateRead(file(root, 1));
-    REQUIRE(text);
-    auto value = json::parse(*text);
-    REQUIRE(value);
-    CHECK(value->find("threads")->size() == 3);
-    CHECK(value->find("modules")->size() == 1);
-    CHECK_FALSE(value->find("complete")->asBool());
-    CHECK(text->find("secret") == std::string::npos);
+    auto text = requireValue(privateRead(file(root, 1)));
+    auto value = requireValue(json::parse(text));
+    CHECK(value.find("threads")->size() == 3);
+    CHECK(value.find("modules")->size() == 1);
+    CHECK_FALSE(value.find("complete")->asBool());
+    CHECK(text.find("secret") == std::string::npos);
     // Validated reports take part in retention: the oldest of 22 goes. Each report is
     // aged into the past right after it is published, so the one being published is
     // always the newest and report 1 the oldest.
@@ -938,7 +906,7 @@ TEST_CASE("a report with a trace is published, validated and retained like any o
     }
     CHECK(jsonCount(root.path) == 20);
     // A report whose nested trace is malformed is never authority to delete itself.
-    auto bad = *value;
+    auto bad = value;
     bad["incident"] = incident(200);
     bad["threads"].asArray()[0]["frames"].asArray()[0]["module"] = 77;
     REQUIRE(privatePublish(file(root, 200), json::writeCanonical(bad)));
@@ -951,9 +919,9 @@ TEST_CASE("a report with a trace is published, validated and retained like any o
     CHECK(jsonCount(root.path) == 21);  // 20 validated reports plus the preserved malformed one
 }
 TEST_CASE("a missing folder, or one that is not the user's own, has no suspects or an error") {
-    const auto none = suspects(fs::temp_directory_path() / "supple-no-such-diagnostics-folder");
-    REQUIRE(none);
-    CHECK(none->empty());
+    const auto none =
+        requireValue(suspects(fs::temp_directory_path() / "supple-no-such-diagnostics-folder"));
+    CHECK(none.empty());
 #if !defined(_WIN32)
     Root root;
     fs::path link = root.path.parent_path() / "linked";
@@ -1095,8 +1063,7 @@ TEST_CASE("a report that is damaged or still being written is not part of the wi
     REQUIRE(found.size() == 1);
     CHECK(found[0].incidents.size() == 3);
     // A newer report whose run is still live is not counted either (T8).
-    auto handle = createMarker(root.path, boot(5));
-    REQUIRE(handle);
+    auto handle = requireValue(createMarker(root.path, boot(5)));
     Plug other;
     other.id = "com.acme.other";
     crashing(root, 5, other, 0);
@@ -1105,7 +1072,7 @@ TEST_CASE("a report that is damaged or still being written is not part of the wi
     CHECK(found[0].pluginId == "com.acme.canary");
     CHECK_FALSE(settle(incident(5), root.path));
     CHECK_FALSE(fs::exists(file(root, 5, ".settled")));
-    releaseMarker(*handle);  // the run is over: the report counts
+    releaseMarker(handle);  // the run is over: the report counts
     CHECK(suspectsOf(root).size() == 2);
 }
 TEST_CASE("only a limited number of files is opened looking for the newest three") {
@@ -1143,10 +1110,9 @@ TEST_CASE("settling resolves a suspicion without touching the report or the ackn
     REQUIRE(found.size() == 1);
     CHECK(found[0].pluginId == "com.acme.other");
     // The marker says what it is.
-    auto marker = json::parse(*readTextFile(file(root, 1, ".settled")));
-    REQUIRE(marker);
-    CHECK((*marker)["schema"].asString() == "supple.crash-settled/1.0");
-    CHECK((*marker)["incident"].asString() == incident(1));
+    auto marker = requireValue(json::parse(*readTextFile(file(root, 1, ".settled"))));
+    CHECK(marker["schema"].asString() == "supple.crash-settled/1.0");
+    CHECK(marker["incident"].asString() == incident(1));
     // A settled report keeps its place in the window: an older one does not slide back in.
     Root crowded;
     crashing(crowded, 1, {}, 40);
@@ -1190,9 +1156,8 @@ TEST_CASE("deleting a report takes its settlement with it, and the suspicion wit
     CHECK(suspectsOf(root).empty());
     crashing(root, 3, {}, 1);
     REQUIRE(settle(incident(3), root.path));
-    auto removed = deleteAllReports(root.path);
-    REQUIRE(removed);
-    CHECK(*removed == 1);
+    auto removed = requireValue(deleteAllReports(root.path));
+    CHECK(removed == 1);
     CHECK_FALSE(fs::exists(file(root, 3, ".settled")));
 }
 TEST_CASE("retention removes a settlement with its report and cleans up strays") {

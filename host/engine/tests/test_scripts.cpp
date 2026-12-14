@@ -5,6 +5,7 @@
 // find longjmp buf"), so the label tsan-skip keeps it out of that preset while
 // engine.tests keeps its TSan coverage.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "../../../tests/file_platform.h"
 #include "engine_fixture.h"
 
@@ -32,9 +33,7 @@ std::unique_ptr<EngineApp> makeApp(const fs::path& path) {
 const cmd::Origin kOrigin{cmd::Origin::Type::Test, "scripts", ""};
 json::Value j(std::string_view text) { return json::parse(text).value(); }
 json::Value run(cmd::Dispatcher& bus, std::string name, std::string_view args) {
-    auto result = bus.execute({std::move(name), j(args), kOrigin});
-    REQUIRE_MESSAGE(result, (result ? std::string() : result.error().toString()));
-    return *result;
+    return requireValue(bus.execute({std::move(name), j(args), kOrigin}));
 }
 }  // namespace
 
@@ -60,11 +59,10 @@ TEST_CASE("a Lua script edits through the bus: q.batch is one undo step") {
     CHECK(app->head().tracks.size() == 4);
 
     // A command error inside a script carries the bus's own code.
-    auto bad =
-        bus.execute({"script.run",
-                     j(R"({"code": "q.track.set{track = 'tr_1', volume_db = 'loud'}"})"), kOrigin});
-    REQUIRE_FALSE(bad);
-    CHECK(bad.error().code == "command.invalid_args");
+    auto bad = requireError(bus.execute(
+        {"script.run", j(R"({"code": "q.track.set{track = 'tr_1', volume_db = 'loud'}"})"),
+         kOrigin}));
+    CHECK(bad.code == "command.invalid_args");
 }
 
 TEST_CASE("a script's subscription sees a version after the edit that made it") {

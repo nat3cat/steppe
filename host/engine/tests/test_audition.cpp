@@ -3,6 +3,7 @@
 // A file audition in the device callback (ADR-0094): outputs 1/2, after the
 // project's output and outside it, in both executors, stopped or playing.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <algorithm>
 #include <atomic>
@@ -237,9 +238,8 @@ TEST_CASE("audition: a file's start plays at the device's rate on outputs 1/2, t
     o.projectTemplateDir = root / "project-templates";
     o.pluginPath = {kFixture};
     o.auditionMaxFrames = 12000;  // short: 0.25 s at 48 kHz, 0.125 s at 96 kHz
-    auto made = EngineApp::create(o, model::Project::linear());
-    REQUIRE(made);
-    auto& app = *made;
+    auto made = requireValue(EngineApp::create(o, model::Project::linear()));
+    auto& app = made;
     cmd::Dispatcher d(registry, *app);
     auto call = [&](std::string command, const json::Value& args) {
         return d.execute({std::move(command), args, {cmd::Origin::Type::Test, "unit", ""}});
@@ -266,9 +266,8 @@ TEST_CASE("audition: a file's start plays at the device's rate on outputs 1/2, t
     args["path"] = wav.string();
 
     // A stopped engine refuses.
-    auto refused = call("audition.play", args);
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "engine.stopped");
+    auto refused = requireError(call("audition.play", args));
+    CHECK(refused.code == "engine.stopped");
 
     DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 128 * 256});
     REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256, .outputs = 4},
@@ -280,25 +279,22 @@ TEST_CASE("audition: a file's start plays at the device's rate on outputs 1/2, t
         if (std::string(bad) == "notes.txt") std::ofstream(app->mediaDir() / bad) << "text";
         auto badArgs = json::Value::object();
         badArgs["path"] = bad;
-        auto r = call("audition.play", badArgs);
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == "audition.file");
+        auto r = requireError(call("audition.play", badArgs));
+        CHECK(r.code == "audition.file");
     }
     backend.run(4);  // the project plays nothing: silence before
 
-    auto played = call("audition.play", args);
-    REQUIRE(played);
-    CHECK(played->find("seconds")->asDouble() == doctest::Approx(0.25));
-    CHECK(played->find("sample_rate")->asDouble() == 44100.0);
-    CHECK(played->find("channels")->asInt() == 2);
-    CHECK(played->find("truncated")->asBool());
+    auto played = requireValue(call("audition.play", args));
+    CHECK(played.find("seconds")->asDouble() == doctest::Approx(0.25));
+    CHECK(played.find("sample_rate")->asDouble() == 44100.0);
+    CHECK(played.find("channels")->asInt() == 2);
+    CHECK(played.find("truncated")->asBool());
     CHECK(app->auditionStatus().playing);
     // A relative name is in the media folder: the same file.
     auto relative = json::Value::object();
     relative["path"] = "take.wav";
-    auto again = call("audition.play", relative);
-    REQUIRE(again);
-    CHECK(fs::equivalent(again->find("path")->asString(), wav));
+    auto again = requireValue(call("audition.play", relative));
+    CHECK(fs::equivalent(again.find("path")->asString(), wav));
     // Decoded off this thread: wait on the state, not the clock.
     auto decode = [&] {
         while (app->auditionStatus().decoding) {
@@ -311,16 +307,13 @@ TEST_CASE("audition: a file's start plays at the device's rate on outputs 1/2, t
     // frame. Before it, outputs 1/2 are silent from `from` on.
     auto playsHead = [&](const fs::path& file, std::int64_t head, std::int64_t from) {
         decode();
-        auto got = call("audition.get", json::Value::object());
-        REQUIRE(got);
-        CHECK(got->find("playing")->asBool());  // published, taken at the next cycle
-        CHECK_FALSE(got->find("decoding")->asBool());
+        auto got = requireValue(call("audition.get", json::Value::object()));
+        CHECK(got.find("playing")->asBool());  // published, taken at the next cycle
+        CHECK_FALSE(got.find("decoding")->asBool());
         const std::int64_t start = backend.cycles() * 256;
-        auto read = audio::readAudioHead(file, {.maxFrames = head});
-        REQUIRE(read);
-        auto expected = audio::resample(*read, 48000);
-        REQUIRE(expected);
-        const std::size_t frames = expected->frames();
+        auto read = requireValue(audio::readAudioHead(file, {.maxFrames = head}));
+        auto expected = requireValue(audio::resample(read, 48000));
+        const std::size_t frames = expected.frames();
         CHECK(frames <= 12000);  // the cap holds for the voice too
         while (app->auditionStatus().playing) {
             backend.run(1);
@@ -336,7 +329,7 @@ TEST_CASE("audition: a file's start plays at the device's rate on outputs 1/2, t
                  i < static_cast<std::size_t>(backend.cycles() * 256); ++i) {
                 const std::size_t at = i - static_cast<std::size_t>(start);
                 const bool voice = c < 2 && i >= static_cast<std::size_t>(start) && at < frames;
-                const float want = voice ? expected->channels[c][at] : 0.0f;
+                const float want = voice ? expected.channels[c][at] : 0.0f;
                 if (out[c][i] != want) {
                     wrong = i;
                     break;
@@ -352,18 +345,16 @@ TEST_CASE("audition: a file's start plays at the device's rate on outputs 1/2, t
     auto fastArgs = json::Value::object();
     fastArgs["path"] = "fast.wav";
     const std::int64_t before = backend.cycles() * 256;
-    auto fastPlayed = call("audition.play", fastArgs);
-    REQUIRE(fastPlayed);
-    CHECK(fastPlayed->find("seconds")->asDouble() == doctest::Approx(0.125));
-    CHECK(fastPlayed->find("sample_rate")->asDouble() == 96000.0);
-    CHECK(fastPlayed->find("truncated")->asBool());
+    auto fastPlayed = requireValue(call("audition.play", fastArgs));
+    CHECK(fastPlayed.find("seconds")->asDouble() == doctest::Approx(0.125));
+    CHECK(fastPlayed.find("sample_rate")->asDouble() == 96000.0);
+    CHECK(fastPlayed.find("truncated")->asBool());
     playsHead(fast, 12000, before);
 
     // audition.stop ends one that plays; a new project does too.
     REQUIRE(call("audition.play", args));
-    auto stopped = call("audition.stop", json::Value::object());
-    REQUIRE(stopped);
-    CHECK_FALSE(stopped->find("playing")->asBool());
+    auto stopped = requireValue(call("audition.stop", json::Value::object()));
+    CHECK_FALSE(stopped.find("playing")->asBool());
     CHECK_FALSE(app->auditionStatus().playing);
     REQUIRE(call("audition.play", args));
     decode();

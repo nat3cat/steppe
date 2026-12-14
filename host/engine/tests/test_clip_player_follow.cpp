@@ -5,6 +5,7 @@
 // written, live as the replay, and plan swaps mid-note. Its own ctest entry,
 // as the other test_clip_player files.
 #include <supple/model/follow.h>
+#include <supple/test/result.h>
 #include <algorithm>
 #include <chrono>
 #include <map>
@@ -53,15 +54,15 @@ model::Id layFollowing(Project& p, int bar, model::ClipFollow follow) {
     const double r = take.playrate > 0 ? take.playrate : 1.0;
     std::vector<model::ContextPoint> context = clip.context;
     for (auto& point : context) point.beat *= r;
-    auto txn = p.app->beginTransaction({cmd::Origin::Type::Test, "x4c", {}}, "Follow");
-    REQUIRE(txn);
+    auto txn =
+        requireValue(p.app->beginTransaction({cmd::Origin::Type::Test, "x4c", {}}, "Follow"));
     p.app->txn().modify<model::Take>(takeId, [&](model::Take& t) {
         t.context = context;
         t.contextPeriod = clip.length * r;
         t.contextPhase = -t.startOffset;
         t.follow = follow;
     });
-    REQUIRE(p.app->commitTransaction(*txn));
+    REQUIRE(p.app->commitTransaction(txn));
     return item;
 }
 bool sameFrom(const std::vector<float>& a, const std::vector<float>& b, std::int64_t from,
@@ -175,15 +176,13 @@ TEST_CASE(
                     settings.projectDir = p.app->projectDir();
                     settings.launches = live.log;
                     settings.loop = loop;
-                    auto offline = renderOffline(s, pool, settings);
-                    REQUIRE(offline);
+                    auto offline = requireValue(renderOffline(s, pool, settings));
                     const std::size_t n = 48000 * (rate ? 7 : 4);
-                    CHECK(maxDiff(live.left, live.latency, offline->audio.channels[0], n) == 0.0);
+                    CHECK(maxDiff(live.left, live.latency, offline.audio.channels[0], n) == 0.0);
                     // Following changed what plays: the clip as written differs.
                     p.run("clip.set", R"({"clip": "cl_1", "follow": "none"})");
-                    auto written = renderOffline(p.app->head(), pool, settings);
-                    REQUIRE(written);
-                    CHECK(maxDiff(live.left, live.latency, written->audio.channels[0], n) > 0.0);
+                    auto written = requireValue(renderOffline(p.app->head(), pool, settings));
+                    CHECK(maxDiff(live.left, live.latency, written.audio.channels[0], n) > 0.0);
                 }
 }
 
@@ -222,9 +221,8 @@ TEST_CASE("a plan swap mid-note with other pitch tables leaves no following note
         settings.endSeconds = 5.0;
         settings.projectDir = p.app->projectDir();
         settings.launches = live.log;
-        auto replay = renderOffline(after, pool, settings);
-        REQUIRE(replay);
-        const auto& r = replay->audio.channels[0];
+        auto replay = requireValue(renderOffline(after, pool, settings));
+        const auto& r = replay.audio.channels[0];
         bool same = true;
         for (std::int64_t t = 8 * kBeat + kFade; t < 9 * kBeat; ++t)
             same = same && live.left[std::size_t(t + live.latency)] == r[std::size_t(t)];
@@ -283,12 +281,11 @@ TEST_CASE(
             settings.endSeconds = 5.0;
             settings.projectDir = p.app->projectDir();
             settings.launches = live.log;
-            auto replay = renderOffline(after, pool, settings);
-            REQUIRE(replay);
+            auto replay = requireValue(renderOffline(after, pool, settings));
             bool same = true;
             for (std::int64_t t = 8 * kBeat + kFade; t < 9 * kBeat; ++t)
                 same = same && live.left[std::size_t(t + live.latency)] ==
-                                   replay->audio.channels[0][std::size_t(t)];
+                                   replay.audio.channels[0][std::size_t(t)];
             CHECK(same);
         }
     }
@@ -369,12 +366,12 @@ TEST_CASE("timeline equals launcher for the same clip, its context read pass for
             CHECK(sameFrom(launched, laid, 4 * kBeat + kFade, 12 * kBeat));
             // It moved: the item as written sounds otherwise.
             const model::Id item = p.app->head().items.begin()->id;
-            auto txn = p.app->beginTransaction({cmd::Origin::Type::Test, "x4c", {}}, "Off");
-            REQUIRE(txn);
+            auto txn =
+                requireValue(p.app->beginTransaction({cmd::Origin::Type::Test, "x4c", {}}, "Off"));
             p.app->txn().modify<model::Take>(
                 *p.app->head().items.find(item)->activeTake,
                 [](model::Take& t) { t.follow = model::ClipFollow::None; });
-            REQUIRE(p.app->commitTransaction(*txn));
+            REQUIRE(p.app->commitTransaction(txn));
             CHECK_FALSE(sameFrom(launched, p.render(7.0, {}), 4 * kBeat + kFade, 12 * kBeat));
         }
 }
@@ -404,11 +401,11 @@ TEST_CASE("a following item renders as take.bake writes it, then as written") {
         CHECK(sameFrom(following, written, 0, 9 * 48000));
         // It moved: undone, and played as written without following, it differs.
         p.run("history.undo", "{}");
-        auto txn = p.app->beginTransaction({cmd::Origin::Type::Test, "x4c", {}}, "Off");
-        REQUIRE(txn);
+        auto txn =
+            requireValue(p.app->beginTransaction({cmd::Origin::Type::Test, "x4c", {}}, "Off"));
         p.app->txn().modify<model::Take>(
             take, [](model::Take& t) { t.follow = model::ClipFollow::None; });
-        REQUIRE(p.app->commitTransaction(*txn));
+        REQUIRE(p.app->commitTransaction(txn));
         CHECK_FALSE(sameFrom(following, p.render(9.0, {}), 0, 9 * 48000));
     }
 }
@@ -431,11 +428,10 @@ TEST_CASE("a following take's notes compile to the keys model::soundingNotes giv
     p.runArgs("take.set", slip);
     const model::Session s = p.app->head();
     InstancePool pool = makePool();
-    auto plan = detail::compile(s, pool, 0, 128);
-    REQUIRE(plan);
-    REQUIRE(detail::prepare(*plan, s));
+    auto plan = requireValue(detail::compile(s, pool, 0, 128));
+    REQUIRE(detail::prepare(plan, s));
     std::vector<detail::TimedEvent> events;
-    for (const auto& node : plan->nodes)
+    for (const auto& node : plan.nodes)
         if (node.id == id("tr_1")) events = node.events;
     const auto notes = model::soundingNotes(s, item, -1e9, 1e9);
     REQUIRE_FALSE(notes.empty());
@@ -512,9 +508,8 @@ TEST_CASE("a context edit mid-note leaves no following take's note sounding" *
         OfflineSettings settings;
         settings.endSeconds = 5.0;
         settings.projectDir = p.app->projectDir();
-        auto replay = renderOffline(after, pool, settings);
-        REQUIRE(replay);
-        const auto& r = replay->audio.channels[0];
+        auto replay = requireValue(renderOffline(after, pool, settings));
+        const auto& r = replay.audio.channels[0];
         bool same = true;
         for (std::int64_t t = 8 * kBeat + kFade; t < 9 * kBeat; ++t)
             same = same && live.left[std::size_t(t + live.latency)] == r[std::size_t(t)];
@@ -982,9 +977,8 @@ TEST_CASE("following at compile, measured (prints; decides nothing)" * doctest::
             std::vector<double> ms;
             for (int rep = 0; rep < 7; ++rep) {
                 const auto t0 = std::chrono::steady_clock::now();
-                auto plan = detail::compile(s, pool, 0, 128);
-                REQUIRE(plan);
-                REQUIRE(detail::prepare(*plan, s));
+                auto plan = requireValue(detail::compile(s, pool, 0, 128));
+                REQUIRE(detail::prepare(plan, s));
                 ms.push_back(
                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
                         .count());

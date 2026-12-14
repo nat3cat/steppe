@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <array>
 #include <filesystem>
 #include <vector>
@@ -59,17 +60,15 @@ TEST_CASE("native supervised scanner isolates crashes and hangs and caches resul
     // a sanitizer on a loaded machine the helper can take seconds to start.
     options.timeoutMs = 120000;
     const std::vector<fs::path> goodAndCrash{modules[0], modules[1]};
-    auto first = scan(goodAndCrash, options, &report);
-    REQUIRE(first);
-    CHECK(first->size() == 1);
+    auto first = requireValue(scan(goodAndCrash, options, &report));
+    CHECK(first.size() == 1);
     REQUIRE(report.failures.size() == 1);
     CHECK(report.failures[0].reason.code == "host.scan.crashed");
     // A hang outlasts any deadline, so a short one decides nothing by the clock.
     options.timeoutMs = 2000;
     const std::vector<fs::path> hang{modules[2]};
-    auto second = scan(hang, options, &report);
-    REQUIRE(second);
-    CHECK(second->empty());
+    auto second = requireValue(scan(hang, options, &report));
+    CHECK(second.empty());
     REQUIRE(report.failures.size() == 1);
     CHECK(report.failures[0].reason.code == "host.scan.timeout");
     // All three are cached: none is scanned again.
@@ -84,9 +83,8 @@ TEST_CASE("native VST3 bundle scanning is supervised and cached") {
     WorkDir work("supple-native-vst3-scan");
     options.cacheDirectory = work.path;
     ScanReport report;
-    auto result = scan(std::span<const fs::path>(&module, 1), options, &report);
-    REQUIRE(result);
-    CHECK_FALSE(result->empty());
+    auto result = requireValue(scan(std::span<const fs::path>(&module, 1), options, &report));
+    CHECK_FALSE(result.empty());
     CHECK(report.failures.empty());
     REQUIRE(scan(std::span<const fs::path>(&module, 1), options, &report));
     CHECK(report.cachedModules == 1);
@@ -106,9 +104,8 @@ TEST_CASE("scan does not populate the process-wide bridge executable") {
     options.superviseAll = true;
     options.timeoutMs = 120000;
     ScanReport report;
-    auto result = scan(std::span<const fs::path>(&module, 1), options, &report);
-    REQUIRE(result);
-    CHECK(result->size() == 1);
+    auto result = requireValue(scan(std::span<const fs::path>(&module, 1), options, &report));
+    CHECK(result.size() == 1);
     CHECK(report.warnings.empty());
     CHECK(report.failures.empty());
     CHECK(bridgeExecutable().empty());

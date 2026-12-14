@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <algorithm>
 #include <cmath>
@@ -18,13 +19,10 @@ namespace {
 const std::filesystem::path kFixture = FIXTURE_CLAP_PATH;
 
 std::unique_ptr<host::Instance> make(const std::string& id, bool isolated = false) {
-    auto list = host::scan(std::span<const std::filesystem::path>(&kFixture, 1));
-    REQUIRE(list);
-    for (const auto& p : *list)
+    auto list = requireValue(host::scan(std::span<const std::filesystem::path>(&kFixture, 1)));
+    for (const auto& p : list)
         if (p.id == id) {
-            auto inst = host::Instance::create(p, {}, isolated);
-            REQUIRE(inst);
-            return std::move(*inst);
+            return requireValue(host::Instance::create(p, {}, isolated));
         }
     FAIL("fixture missing: ", id);
     return nullptr;
@@ -52,18 +50,16 @@ TEST_CASE("renderer serves a VST3 that settles on mono: it hears the mean, plays
     // ADR-0104: the adapter offers stereo and settles on a mono gain of 0.5.
     host::setBridgeExecutable(BRIDGE_PATH);
     const std::filesystem::path module = FIXTURE_VST3_PATH;
-    auto found = host::scan(std::span(&module, 1));
-    REQUIRE(found);
-    const auto plugin = std::find_if(found->begin(), found->end(), [](const auto& info) {
+    auto found = requireValue(host::scan(std::span(&module, 1)));
+    const auto plugin = std::find_if(found.begin(), found.end(), [](const auto& info) {
         return info.name == "Test VST3 Mono Adapter";
     });
-    REQUIRE(plugin != found->end());
+    REQUIRE(plugin != found.end());
     for (bool isolated : {false, true}) {
         CAPTURE(isolated);
-        auto made = host::Instance::create(*plugin, {}, isolated);
-        REQUIRE(made);
-        REQUIRE((*made)->audioOutputChannels() == 2);
-        host::Instance* chain[] = {made->get()};
+        auto made = requireValue(host::Instance::create(*plugin, {}, isolated));
+        REQUIRE(made->audioOutputChannels() == 2);
+        host::Instance* chain[] = {made.get()};
         RenderSettings settings;
         settings.tailLimitSeconds = 0;
         audio::AudioData in;
@@ -71,15 +67,14 @@ TEST_CASE("renderer serves a VST3 that settles on mono: it hears the mean, plays
         in.channels = {std::vector<float>(64, 1.0f), std::vector<float>(64, 0.5f)};
         RenderRequest request;
         request.input = &in;
-        auto result = render(chain, settings, request);
-        REQUIRE_MESSAGE(result, (result ? std::string() : result.error().toString()));
-        CHECK((*made)->audioInputChannels() == 1);
-        CHECK((*made)->audioOutputChannels() == 1);
-        REQUIRE(result->audio.channels.size() == 2);
-        REQUIRE(result->audio.frames() >= 64);
-        CHECK(result->audio.channels[0] == result->audio.channels[1]);
-        CHECK(result->audio.channels[0][32] == doctest::Approx(0.375));  // (1 + 0.5) / 2 * 0.5
-        CHECK_FALSE((*made)->processing());
+        auto result = requireValue(render(chain, settings, request));
+        CHECK(made->audioInputChannels() == 1);
+        CHECK(made->audioOutputChannels() == 1);
+        REQUIRE(result.audio.channels.size() == 2);
+        REQUIRE(result.audio.frames() >= 64);
+        CHECK(result.audio.channels[0] == result.audio.channels[1]);
+        CHECK(result.audio.channels[0][32] == doctest::Approx(0.375));  // (1 + 0.5) / 2 * 0.5
+        CHECK_FALSE(made->processing());
     }
 }
 
@@ -90,18 +85,17 @@ TEST_CASE("instrument render: notes at exact samples, silent tail detection" *
     RenderSettings s;
     RenderRequest req;
     req.events = {note(1000, true), note(5000, false)};
-    auto r = render(chain, s, req);
-    REQUIRE(r);
-    const auto& L = r->audio.channels[0];
+    auto r = requireValue(render(chain, s, req));
+    const auto& L = r.audio.channels[0];
     CHECK(energy(L, 0, 1001) == 0.0);  // sine starts at phase 0 at sample 1000
     CHECK(energy(L, 1001, 5000) > 10.0);
     CHECK(energy(L, 5000, L.size()) == 0.0);
-    CHECK(r->latency == 0);
-    CHECK_FALSE(r->tailCapped);
+    CHECK(r.latency == 0);
+    CHECK_FALSE(r.tailCapped);
     // Musical length 5001 + a 0.2 s silent hold, rounded to whole blocks.
     CHECK(L.size() >= 5001 + 9600);
     CHECK(L.size() < 5001 + 9600 + 2 * 256);
-    CHECK(r->peakDbfs == doctest::Approx(20 * std::log10(0.25)).epsilon(0.001));
+    CHECK(r.peakDbfs == doctest::Approx(20 * std::log10(0.25)).epsilon(0.001));
 }
 
 TEST_CASE("renders are deterministic and block-size invariant") {
@@ -120,9 +114,8 @@ TEST_CASE("renders are deterministic and block-size invariant") {
     CHECK(a->audio.channels == b->audio.channels);
     for (std::uint32_t bs : {1u, 64u, 1000u, 4096u}) {
         s.blockSize = bs;
-        auto c = render(chain, s, req);
-        REQUIRE(c);
-        CHECK(c->audio.channels == a->audio.channels);
+        auto c = requireValue(render(chain, s, req));
+        CHECK(c.audio.channels == a->audio.channels);
     }
 }
 
@@ -135,15 +128,13 @@ TEST_CASE("chain latency is compensated") {
     RenderSettings s;
     s.tailLimitSeconds = 0.0;
     host::Instance* dry[] = {sine.get()};
-    auto reference = render(dry, s, req);
-    REQUIRE(reference);
+    auto reference = requireValue(render(dry, s, req));
     REQUIRE(gain->setPatch(R"({"params": {"latency": "short"}})", CLAP_SUPPLE_SET_MERGE));
     host::Instance* chain[] = {sine.get(), gain.get()};
-    auto r = render(chain, s, req);
-    REQUIRE(r);
-    CHECK(r->latency == 64);
-    REQUIRE(r->audio.frames() == reference->audio.frames());
-    CHECK(r->audio.channels == reference->audio.channels);  // 0 dB gain, aligned
+    auto r = requireValue(render(chain, s, req));
+    CHECK(r.latency == 64);
+    REQUIRE(r.audio.frames() == reference.audio.frames());
+    CHECK(r.audio.channels == reference.audio.channels);  // 0 dB gain, aligned
 }
 
 TEST_CASE("effect render with input audio and a targeted parameter event") {
@@ -158,14 +149,12 @@ TEST_CASE("effect render with input audio and a targeted parameter event") {
     change.target = 0;
     change.event.kind = host::Event::Kind::Param;
     change.event.paramId = 0;
-    auto schema = gain->semanticSchema();
-    REQUIRE(schema);
-    auto param = params::fromDescription("gain", (*schema)["params"]["gain"]);
-    REQUIRE(param);
-    change.event.value = params::toClap((*param)->spec, -6.0);  // physical dB, not a host value
+    auto schema = requireValue(gain->semanticSchema());
+    auto param = requireValue(params::fromDescription("gain", schema["params"]["gain"]));
+    change.event.value = params::toClap(param->spec, -6.0);  // physical dB, not a host value
     auto mute = change;
     mute.sample = 2000;
-    mute.event.value = params::toClap((*param)->spec, (*param)->spec.min);
+    mute.event.value = params::toClap(param->spec, param->spec.min);
     req.events = {change, mute};
     RenderSettings s;
     s.tailLimitSeconds = 0.0;
@@ -173,21 +162,19 @@ TEST_CASE("effect render with input audio and a targeted parameter event") {
     for (std::uint32_t block : {256u, 1000u}) {
         REQUIRE(gain->setPatch(R"({"params":{"gain":0}})", CLAP_SUPPLE_SET_MERGE));
         s.blockSize = block;
-        auto r = render(chain, s, req);
-        REQUIRE(r);
-        REQUIRE(r->audio.frames() == 4000);
-        CHECK(static_cast<double>(r->audio.channels[0][1002]) == doctest::Approx(0.5));
-        CHECK(static_cast<double>(r->audio.channels[0][1003]) ==
+        auto r = requireValue(render(chain, s, req));
+        REQUIRE(r.audio.frames() == 4000);
+        CHECK(static_cast<double>(r.audio.channels[0][1002]) == doctest::Approx(0.5));
+        CHECK(static_cast<double>(r.audio.channels[0][1003]) ==
               doctest::Approx(0.5 * std::pow(10.0, -6.0 / 20.0)));
-        CHECK(static_cast<double>(r->audio.channels[0][1999]) ==
+        CHECK(static_cast<double>(r.audio.channels[0][1999]) ==
               doctest::Approx(0.5 * std::pow(10.0, -6.0 / 20.0)));
-        CHECK(r->audio.channels[0][2000] == 0.0f);
+        CHECK(r.audio.channels[0][2000] == 0.0f);
     }
     // Wrong input rate is rejected.
     in.sampleRate = 44100;
-    auto bad = render(chain, s, req);
-    REQUIRE_FALSE(bad);
-    CHECK(bad.error().code == "render.input_rate");
+    auto bad = requireError(render(chain, s, req));
+    CHECK(bad.code == "render.input_rate");
 }
 
 TEST_CASE("renderer mixes a mono key at exact samples and zero pads it" *
@@ -206,20 +193,18 @@ TEST_CASE("renderer mixes a mono key at exact samples and zero pads it" *
     settings.tailLimitSeconds = 0;
     for (std::uint32_t block : {256u, 1000u}) {
         settings.blockSize = block;
-        auto r = render(chain, settings, request);
-        REQUIRE(r);
-        REQUIRE(r->audio.frames() == 3000);
+        auto r = requireValue(render(chain, settings, request));
+        REQUIRE(r.audio.frames() == 3000);
         std::size_t wrong = 0;
-        for (const auto& channel : r->audio.channels)
+        for (const auto& channel : r.audio.channels)
             for (std::size_t i = 0; i < channel.size(); ++i)
                 wrong += channel[i] != (i >= 1003 && i < 2013 ? 0.75f : 0.25f);
         CHECK(wrong == 0);
     }
     // No key: the port is deactivated, and the fixture keys from its input.
     request.sidechain = nullptr;
-    auto dry = render(chain, settings, request);
-    REQUIRE(dry);
-    for (const auto& channel : dry->audio.channels)
+    auto dry = requireValue(render(chain, settings, request));
+    for (const auto& channel : dry.audio.channels)
         CHECK(std::all_of(channel.begin(), channel.end(), [](float x) { return x == 0.5f; }));
     request.sidechain = &key;
     key.sampleRate = 44100;
@@ -247,11 +232,10 @@ TEST_CASE("a chain renders with FTZ and DAZ, as in a session (ADR-0025)" *
     req.input = &in;
     RenderSettings s;
     s.tailLimitSeconds = 0.0;
-    auto r = render(chain, s, req);
-    REQUIRE(r);
-    REQUIRE(r->audio.frames() == 400);
+    auto r = requireValue(render(chain, s, req));
+    REQUIRE(r.audio.frames() == 400);
     std::size_t wrong = 0;  // exact above 2^-26, flushed below
-    for (const auto& c : r->audio.channels)
+    for (const auto& c : r.audio.channels)
         for (std::size_t i = 0; i < 400; ++i) wrong += c[i] != (i % 4 == 0 ? 1e-7f : 0.0f);
     CHECK(wrong == 0);
 }
@@ -263,9 +247,8 @@ TEST_CASE("layout and settings validation") {
     RenderSettings s;
     RenderRequest req;
     host::Instance* wrongOrder[] = {gain.get(), sine.get()};
-    auto e = render(wrongOrder, s, req);
-    REQUIRE_FALSE(e);
-    CHECK(e.error().code == "render.layout");
+    auto e = requireError(render(wrongOrder, s, req));
+    CHECK(e.code == "render.layout");
     CHECK(render(std::span<host::Instance* const>{}, s, req).error().code == "render.empty_chain");
     s.blockSize = 0;
     host::Instance* chain[] = {sine.get()};
@@ -298,10 +281,9 @@ TEST_CASE("render follows a tail that changes while the chain processes") {
     req.input = &in;
     RenderSettings s;
     for (int pass = 0; pass < 2; ++pass) {  // the same render twice: the same length
-        auto r = render(chain, s, req);
-        REQUIRE(r);
-        CHECK(r->audio.frames() == 4800 + 2000);
-        CHECK_FALSE(r->tailCapped);
+        auto r = requireValue(render(chain, s, req));
+        CHECK(r.audio.frames() == 4800 + 2000);
+        CHECK_FALSE(r.tailCapped);
     }
 }
 
@@ -317,11 +299,10 @@ TEST_CASE("render ends when the chain's reported tail elapses") {
     RenderRequest req;
     req.input = &in;
     RenderSettings s;
-    auto r = render(chain, s, req);
-    REQUIRE(r);
-    CHECK(r->audio.frames() == 4800 + 1000);  // 5800 is not a block multiple: exact stop
-    CHECK(r->tailSamples == 1000);
-    CHECK_FALSE(r->tailCapped);
+    auto r = requireValue(render(chain, s, req));
+    CHECK(r.audio.frames() == 4800 + 1000);  // 5800 is not a block multiple: exact stop
+    CHECK(r.tailSamples == 1000);
+    CHECK_FALSE(r.tailCapped);
 }
 
 TEST_CASE("render reports a refused start_processing") {
@@ -386,9 +367,8 @@ TEST_CASE("render rejects malformed transport, chain, input and nonfinite output
     CHECK_FALSE(render(chain, settings, request));
     input.channels[1].resize(64);
     input.channels[0][0] = std::numeric_limits<float>::quiet_NaN();
-    auto result = render(chain, settings, request);
-    REQUIRE_FALSE(result);
-    CHECK(result.error().code == "render.process_error");
+    auto result = requireError(render(chain, settings, request));
+    CHECK(result.code == "render.process_error");
     input.channels[0][0] = 0;
     CHECK(render(chain, settings, request));
     REQUIRE(edge->startProcessing());
@@ -411,7 +391,7 @@ TEST_CASE("sandbox isolated loading renders bit-identically to local instances")
     auto reference = render(localChain, settings, request);
     auto bridged = render(isolatedChain, settings, request);
     REQUIRE(reference);
-    REQUIRE_MESSAGE(bridged, (bridged ? "" : bridged.error().toString()));
+    REQUIRE(bridged);
     CHECK(bridged->audio.channels == reference->audio.channels);
     CHECK_FALSE(isolated->failed());
 }

@@ -4,6 +4,7 @@
 #include <supple/crash-resolver/resolve.h>
 #include <supple/json/parse.h>
 #include <supple/json/write.h>
+#include <supple/test/result.h>
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -60,9 +61,8 @@ TEST_CASE("a bridge's thread roles are roles the resolver accepts") {
     auto bridgeAudio = text;
     bridgeAudio.replace(at, std::string("\"registered\":\"audio_live\"").size(),
                         "\"registered\":\"bridge_audio\"");
-    const auto report = parseReport(bridgeAudio);
-    REQUIRE(report);
-    CHECK(report->threads[0].registered == "bridge_audio");
+    const auto report = requireValue(parseReport(bridgeAudio));
+    CHECK(report.threads[0].registered == "bridge_audio");
     auto control = text;
     const auto main = control.find("\"role\":\"main\"");
     REQUIRE(main != std::string::npos);
@@ -76,24 +76,22 @@ TEST_CASE("a bridge's thread roles are roles the resolver accepts") {
 }
 
 TEST_CASE("a report parses to the modules, threads and frames the resolver uses") {
-    const auto report = parseReport(reportText("elf", kId));
-    REQUIRE(report);
-    CHECK(report->incident == "00000000000000000000000000000001");
-    CHECK(report->kind == "crash");
-    REQUIRE(report->modules.size() == 1);
-    CHECK(report->modules[0].format == Format::Elf);
-    CHECK(report->modules[0].id == kId);
-    REQUIRE(report->threads.size() == 2);
-    CHECK(report->threads[0].why == "end");
-    CHECK(report->threads[1].why == "ptrace_denied");
-    const auto& frames = report->threads[0].frames;
+    const auto report = requireValue(parseReport(reportText("elf", kId)));
+    CHECK(report.incident == "00000000000000000000000000000001");
+    CHECK(report.kind == "crash");
+    REQUIRE(report.modules.size() == 1);
+    CHECK(report.modules[0].format == Format::Elf);
+    CHECK(report.modules[0].id == kId);
+    REQUIRE(report.threads.size() == 2);
+    CHECK(report.threads[0].why == "end");
+    CHECK(report.threads[1].why == "ptrace_denied");
+    const auto& frames = report.threads[0].frames;
     REQUIRE(frames.size() == 4);
     CHECK(frames[0].offset == 0x1110);
     CHECK_FALSE(frames[0].isReturn);
     CHECK(frames[2].module == -1);
-    const auto anonymous = parseReport(reportText("pe", ""));
-    REQUIRE(anonymous);
-    CHECK(anonymous->modules[0].id.empty());
+    const auto anonymous = requireValue(parseReport(reportText("pe", "")));
+    CHECK(anonymous.modules[0].id.empty());
 }
 
 TEST_CASE("a report with anything the resolver would have to guess at is refused with a pointer") {
@@ -210,13 +208,12 @@ TEST_CASE("frames are named by the file whose build id matches, return addresses
     write(dir.path / "app", elfWith({0xde, 0xad, 0xbe, 0xef, 1, 2, 3, 4}));
     ScanStats stats;
     const auto candidates = scan({dir.path}, stats);
-    const auto report = parseReport(reportText("elf", kId));
-    REQUIRE(report);
-    const auto resolution = resolve(*report, candidates);
+    const auto report = requireValue(parseReport(reportText("elf", kId)));
+    const auto resolution = resolve(report, candidates);
     REQUIRE(resolution.modules.size() == 1);
     CHECK(resolution.modules[0].state == ModuleState::Resolved);
     CHECK(resolution.modules[0].file.filename() == "app");
-    const auto& frames = report->threads[0].frames;
+    const auto& frames = report.threads[0].frames;
     CHECK(resolution.name(frames[0]) == "plain_main");
     CHECK(resolution.locate(frames[0])->second == 0x10);
     // 0x1201 follows a call that ended the previous instruction at 0x1200: that is plain_bar,
@@ -226,7 +223,7 @@ TEST_CASE("frames are named by the file whose build id matches, return addresses
     CHECK_FALSE(resolution.name(frames[2]));  // generated code
     CHECK_FALSE(resolution.name(frames[3]));  // outside every function
 
-    const auto text = formatText(*report, resolution);
+    const auto text = formatText(report, resolution);
     CHECK(text.find("resolved") != std::string::npos);
     CHECK(text.find("app+0x1110  plain_main + 0x10") != std::string::npos);
     CHECK(text.find("(generated code)") != std::string::npos);
@@ -234,7 +231,7 @@ TEST_CASE("frames are named by the file whose build id matches, return addresses
     CHECK(text.find("thread 1 main: unavailable (reason: ptrace_denied)") != std::string::npos);
     CHECK(text.find("thread 0 fault (audio_live): walked (stop: end)") != std::string::npos);
 
-    const auto json = formatJson(*report, resolution);
+    const auto json = formatJson(report, resolution);
     CHECK(json.find("schema")->asString() == "supple.crash-symbols/1.0");
     CHECK(json.find("threads")->at(0).find("registered")->asString() == "audio_live");
     CHECK(json.find("threads")->at(0).find("worker")->asInt() == 2);
@@ -308,8 +305,7 @@ TEST_CASE("a stripped binary does not hide its own debug file") {
     Dir dir("crash-resolver-shadow");
     write(dir.path / "app", strippedWith(kIdBytes));
     write(dir.path / "app.debug", elfWith(kIdBytes));
-    const auto report = parseReport(reportText("elf", kId));
-    REQUIRE(report);
+    const auto report = requireValue(parseReport(reportText("elf", kId)));
     ScanStats stats;
     const auto inFolder = scan({dir.path}, stats);
     REQUIRE(inFolder.size() == 2);
@@ -321,12 +317,12 @@ TEST_CASE("a stripped binary does not hide its own debug file") {
     std::reverse(reversed.begin(), reversed.end());
     for (const std::vector<Candidate>* candidates :
          std::initializer_list<const std::vector<Candidate>*>{&inFolder, &twoRoots, &reversed}) {
-        const auto resolution = resolve(*report, *candidates);
+        const auto resolution = resolve(report, *candidates);
         REQUIRE(resolution.modules.size() == 1);
         CHECK(resolution.modules[0].state == ModuleState::Resolved);
         CHECK(resolution.modules[0].file.filename() == "app.debug");
-        CHECK(resolution.name(report->threads[0].frames[0]) == "plain_main");
-        CHECK(resolution.name(report->threads[0].frames[1]) == "plain_bar");
+        CHECK(resolution.name(report.threads[0].frames[0]) == "plain_main");
+        CHECK(resolution.name(report.threads[0].frames[1]) == "plain_bar");
     }
 }
 
@@ -335,16 +331,15 @@ TEST_CASE("a module is resolved only if it names something in the report") {
     write(dir.path / "app", strippedWith(kIdBytes));  // names a function the frames are not in
     ScanStats stats;
     const auto candidates = scan({dir.path}, stats);
-    const auto report = parseReport(reportText("elf", kId));
-    REQUIRE(report);
-    const auto resolution = resolve(*report, candidates);
+    const auto report = requireValue(parseReport(reportText("elf", kId)));
+    const auto resolution = resolve(report, candidates);
     REQUIRE(resolution.modules.size() == 1);
     // The file matched and has names, but none of this report's frames got one: not "resolved".
     CHECK(resolution.modules[0].state == ModuleState::NoSymbols);
     CHECK(resolution.modules[0].file.filename() == "app");
     CHECK(resolution.modules[0].error.find("none of the") != std::string::npos);
-    CHECK_FALSE(resolution.name(report->threads[0].frames[0]));
-    CHECK(formatText(*report, resolution).find("no_symbols") != std::string::npos);
+    CHECK_FALSE(resolution.name(report.threads[0].frames[0]));
+    CHECK(formatText(report, resolution).find("no_symbols") != std::string::npos);
     // A module that no frame is in cannot be judged by its frames: its names are enough.
     Report bare;
     bare.modules.push_back({Format::Elf, kId});
@@ -385,9 +380,8 @@ TEST_CASE("a file replaced after the scan is not read under the old identity") {
     write(dir.path / "app", elfWith(kIdBytes));
     ScanStats stats;
     const auto candidates = scan({dir.path}, stats);
-    const auto report = parseReport(reportText("elf", kId));
-    REQUIRE(report);
-    REQUIRE(resolve(*report, candidates).modules[0].state == ModuleState::Resolved);
+    const auto report = requireValue(parseReport(reportText("elf", kId)));
+    REQUIRE(resolve(report, candidates).modules[0].state == ModuleState::Resolved);
     // A rebuild rewrites the binary between the scan and the read: another id, larger.
     images::ElfSpec other;
     other.buildId = {9, 9, 9, 9, 9, 9, 9, 9};
@@ -395,14 +389,14 @@ TEST_CASE("a file replaced after the scan is not read under the old identity") {
                        {"also_wrong", 0x1200, 0x20},
                        {"more", 0x1300, 0x20}};
     write(dir.path / "app", images::elf(other));
-    const auto swapped = resolve(*report, candidates);
+    const auto swapped = resolve(report, candidates);
     CHECK(swapped.modules[0].state == ModuleState::Unreadable);
     CHECK(swapped.modules[0].error.find("changed") != std::string::npos);
     CHECK_FALSE(swapped.modules[0].table);
-    CHECK_FALSE(swapped.name(report->threads[0].frames[0]));
+    CHECK_FALSE(swapped.name(report.threads[0].frames[0]));
     // The same image written again is still the file that was scanned.
     write(dir.path / "app", elfWith(kIdBytes));
-    CHECK(resolve(*report, candidates).modules[0].state == ModuleState::Resolved);
+    CHECK(resolve(report, candidates).modules[0].state == ModuleState::Resolved);
 }
 
 namespace {
@@ -499,10 +493,9 @@ TEST_CASE("text output escapes every byte that is not part of valid UTF-8") {
         write(dir.path / "app", images::elf(spec));
         ScanStats stats;
         const auto candidates = scan({dir.path}, stats);
-        const auto report = parseReport(reportText("elf", kId));
-        REQUIRE(report);
-        const auto resolution = resolve(*report, candidates);
-        const auto out = formatText(*report, resolution);
+        const auto report = requireValue(parseReport(reportText("elf", kId)));
+        const auto resolution = resolve(report, candidates);
+        const auto out = formatText(report, resolution);
         CHECK(out.find(c.shown) != std::string::npos);
     }
 }
@@ -515,16 +508,15 @@ TEST_CASE("the entry a thread was inside is read, shown, kept in JSON and checke
         text.insert(at + 11, "\"entry\":\"" + kind + "\",");
         return text;
     };
-    const auto report = parseReport(with("process"));
-    REQUIRE(report);
-    CHECK(report->threads[0].entry == "process");
-    CHECK(report->threads[1].entry.empty());
+    const auto report = requireValue(parseReport(with("process")));
+    CHECK(report.threads[0].entry == "process");
+    CHECK(report.threads[1].entry.empty());
     Resolution resolution;
     resolution.modules.resize(1);
-    const auto text = formatText(*report, resolution);
+    const auto text = formatText(report, resolution);
     CHECK(text.find("thread 0 fault (audio_live) in process:") != std::string::npos);
     CHECK(text.find("thread 1 main:") != std::string::npos);  // no entry, nothing said
-    const auto json = supple::json::writeCanonical(formatJson(*report, resolution));
+    const auto json = supple::json::writeCanonical(formatJson(report, resolution));
     CHECK(json.find("\"entry\": \"process\"") != std::string::npos);
     // Every kind a scope records is accepted, and nothing else.
     for (const char* kind :

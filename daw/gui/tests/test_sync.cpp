@@ -3,6 +3,7 @@
 // Timecode and sync in the GUI (gui.md §4.13): the project timecode dialog,
 // the tempo button's sync menu and state, and the sync settings dialog.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "gui_fixture.h"
 #include "product_fixture.h"
 #include "test_support.h"
@@ -61,9 +62,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         std::filesystem::remove_all(dir);
     }
     json::Value exec(const std::string& command, const std::string& args) {
-        auto r = dispatcher->execute({command, json::parse(args).value(), kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
+        return requireValue(dispatcher->execute({command, json::parse(args).value(), kTest}));
     }
     ui::Node* node(const std::string& id) {
         ui::Node* n = root->find(id);

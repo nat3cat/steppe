@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <chrono>
 #include <cmath>
 #include "../../../tests/file_platform.h"
@@ -38,9 +39,7 @@ struct GroupsHost {
             {name, json::parse(args).value(), {cmd::Origin::Type::Test, "groups", {}}});
     }
     json::Value run(const char* name, std::string_view args = "{}") {
-        auto r = execute(name, args);
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
+        return requireValue(execute(name, args));
     }
     const model::Track& track(unsigned n) {
         return *app->head().tracks.find({model::Kind::Track, n});
@@ -55,10 +54,10 @@ struct GroupsHost {
 TEST_CASE("groups commands: relative overlap, bypass, suspension and one undo step") {
     GroupsHost h;
     h.tracks();
-    auto missing = h.execute("group.add", R"({"name":"Missing","members":["tr_99"]})");
-    REQUIRE_FALSE(missing);
-    CHECK(missing.error().code == "group.member");
-    CHECK(missing.error().path == "/args/groups/gr_1/members");
+    auto missing =
+        requireError(h.execute("group.add", R"({"name":"Missing","members":["tr_99"]})"));
+    CHECK(missing.code == "group.member");
+    CHECK(missing.path == "/args/groups/gr_1/members");
     h.run("track.set", R"({"track":"tr_2","volume_db":-9,"pan":0.2})");
     h.run("group.add",
           R"({"name":"AB","members":["tr_2","tr_1"],"links":["volume","pan","mute"]})");
@@ -103,10 +102,9 @@ TEST_CASE("groups commands: nested VCA queries, cycle rollback and removal clean
     CHECK(d["effective_volume_db"].asDouble() == doctest::Approx(20 * std::log10(4.0)));
     CHECK(h.track(1).volumeDb == 0);
     const auto saved = model::serializeProject(h.app->head());
-    auto cycle = h.execute("vca.members.set", R"({"group":"gr_1","vcas":["gr_2"]})");
-    REQUIRE_FALSE(cycle);
-    CHECK(cycle.error().code == "vca.cycle");
-    CHECK_FALSE(cycle.error().hint.empty());
+    auto cycle = requireError(h.execute("vca.members.set", R"({"group":"gr_1","vcas":["gr_2"]})"));
+    CHECK(cycle.code == "vca.cycle");
+    CHECK_FALSE(cycle.hint.empty());
     CHECK(model::serializeProject(h.app->head()) == saved);
     h.run(
         "env.add",
@@ -220,9 +218,7 @@ model::Session audioSession(const std::filesystem::path& path, bool console, boo
             {0, 0, model::PointShape::Square}, {.1, 1, model::PointShape::Square}, {.15, 0}};
         edit.create(gate);
     }
-    auto result = edit.commit();
-    REQUIRE(result);
-    return *result;
+    return requireValue(edit.commit());
 }
 }  // namespace
 TEST_CASE(
@@ -249,16 +245,15 @@ TEST_CASE(
                 auto project = edit.project();
                 project.playrate.rate = rate;
                 edit.setProject(project);
-                auto changed = edit.commit();
-                REQUIRE(changed);
-                const auto& s = *changed;
+                auto changed = requireValue(edit.commit());
+                const auto& s = changed;
                 auto pool = groupsPool();
-                auto reference = renderOffline(s, pool, {.endSeconds = .25, .threads = 1});
-                REQUIRE(reference);
-                CHECK(reference->warnings.empty());
-                auto repeated = renderOffline(s, pool, {.endSeconds = .25, .threads = 1});
-                REQUIRE(repeated);
-                CHECK((reference->audio.channels == repeated->audio.channels));
+                auto reference =
+                    requireValue(renderOffline(s, pool, {.endSeconds = .25, .threads = 1}));
+                CHECK(reference.warnings.empty());
+                auto repeated =
+                    requireValue(renderOffline(s, pool, {.endSeconds = .25, .threads = 1}));
+                CHECK((reference.audio.channels == repeated.audio.channels));
                 for (bool ahead : {false, true}) {
                     CAPTURE(ahead);
                     auto livePool = groupsPool();
@@ -278,9 +273,8 @@ TEST_CASE(
                     engine.stop();
                     for (std::size_t c = 0; c < 2; ++c)
                         CHECK(std::equal(
-                            reference->audio.channels[c].begin(),
-                            reference->audio.channels[c].end(),
-                            backend.capture().channels[c].begin() + reference->outputLatency));
+                            reference.audio.channels[c].begin(), reference.audio.channels[c].end(),
+                            backend.capture().channels[c].begin() + reference.outputLatency));
                     CHECK(engine.processErrors() == 0);
                     CHECK(engine.anticipationMisses() == 0);
                 }
@@ -308,32 +302,26 @@ TEST_CASE(
             edit.modify<model::TrackGroup>({model::Kind::Group, 2}, [&](auto& g) {
                 g.vca->volumeDb = level == 24. ? 6. : -6.;
             });
-            auto grouped = edit.commit();
-            REQUIRE(grouped);
-            model::EditTxn plain(*grouped, 3);
+            auto grouped = requireValue(edit.commit());
+            model::EditTxn plain(grouped, 3);
             plain.remove<model::TrackGroup>({model::Kind::Group, 1});
             plain.remove<model::TrackGroup>({model::Kind::Group, 2});
             plain.modify<model::Track>({model::Kind::Track, 1},
                                        [&](auto& tr) { tr.volumeDb = level == 24. ? 12. : level; });
-            auto direct = plain.commit();
-            REQUIRE(direct);
+            auto direct = requireValue(plain.commit());
             auto pool = groupsPool();
-            auto a = renderOffline(*grouped, pool, {.endSeconds = .1, .threads = 1});
-            REQUIRE(a);
-            auto b = renderOffline(*direct, pool, {.endSeconds = .1, .threads = 1});
-            REQUIRE(b);
+            auto a = requireValue(renderOffline(grouped, pool, {.endSeconds = .1, .threads = 1}));
+            auto b = requireValue(renderOffline(direct, pool, {.endSeconds = .1, .threads = 1}));
             if (level != 24.)
-                CHECK((a->audio.channels == b->audio.channels));
+                CHECK((a.audio.channels == b.audio.channels));
             else {
                 // Boosting more must never change an already saturated fader.
-                model::EditTxn boosted(*grouped, 4);
+                model::EditTxn boosted(grouped, 4);
                 boosted.modify<model::TrackGroup>({model::Kind::Group, 1},
                                                   [](auto& g) { g.vca->volumeDb = 12; });
-                auto more = boosted.commit();
-                REQUIRE(more);
-                auto c = renderOffline(*more, pool, {.endSeconds = .1, .threads = 1});
-                REQUIRE(c);
-                CHECK((a->audio.channels == c->audio.channels));
+                auto more = requireValue(boosted.commit());
+                auto c = requireValue(renderOffline(more, pool, {.endSeconds = .1, .threads = 1}));
+                CHECK((a.audio.channels == c.audio.channels));
             }
         }
 }
@@ -373,9 +361,8 @@ TEST_CASE("VCA audio: independent sends and exclusive stems retain the right con
                     edit.modify<model::TrackGroup>({model::Kind::Group, g},
                                                    [](auto& group) { group.vca->volumeDb = 6; });
             }
-            auto grouped = edit.commit();
-            REQUIRE(grouped);
-            model::EditTxn plain(*grouped, 3);
+            auto grouped = requireValue(edit.commit());
+            model::EditTxn plain(grouped, 3);
             plain.remove<model::TrackGroup>({model::Kind::Group, 1});
             plain.remove<model::TrackGroup>({model::Kind::Group, 2});
             plain.modify<model::Track>({model::Kind::Track, 1},
@@ -383,11 +370,10 @@ TEST_CASE("VCA audio: independent sends and exclusive stems retain the right con
             if (clipped && tap == model::Tap::PostFader)
                 plain.modify<model::Route>(
                     send, [](auto& value) { value.volumeDb = 20 * std::log10(4.) - 24; });
-            auto direct = plain.commit();
-            REQUIRE(direct);
+            auto direct = requireValue(plain.commit());
             auto pool = groupsPool();
-            auto a = renderOffline(*grouped, pool, {.endSeconds = .1, .threads = 1});
-            auto b = renderOffline(*direct, pool, {.endSeconds = .1, .threads = 1});
+            auto a = renderOffline(grouped, pool, {.endSeconds = .1, .threads = 1});
+            auto b = renderOffline(direct, pool, {.endSeconds = .1, .threads = 1});
             REQUIRE(a);
             REQUIRE(b);
             CHECK((a->audio.channels == b->audio.channels));
@@ -408,35 +394,28 @@ TEST_CASE("VCA audio: independent sends and exclusive stems retain the right con
     solo.members = {otherId};
     solo.vca = model::Vca{0, false, true, {}, {}};
     const auto gid = edit.create(solo);
-    auto soloed = edit.commit();
-    REQUIRE(soloed);
+    auto soloed = requireValue(edit.commit());
     auto pool = groupsPool();
     OfflineSettings settings;
     settings.endSeconds = .1;
     settings.threads = 1;
     settings.throughMaster = model::Id{model::Kind::Track, 1};
-    auto a = renderOffline(*soloed, pool, settings);
-    REQUIRE(a);
-    model::EditTxn clearSolo(*soloed, 3);
+    auto a = requireValue(renderOffline(soloed, pool, settings));
+    model::EditTxn clearSolo(soloed, 3);
     clearSolo.modify<model::TrackGroup>(gid, [](auto& g) { g.vca->solo = false; });
-    auto cleared = clearSolo.commit();
-    REQUIRE(cleared);
-    auto b = renderOffline(*cleared, pool, settings);
-    REQUIRE(b);
-    CHECK((a->audio.channels == b->audio.channels));
+    auto cleared = requireValue(clearSolo.commit());
+    auto b = requireValue(renderOffline(cleared, pool, settings));
+    CHECK((a.audio.channels == b.audio.channels));
     settings.throughMaster.reset();
     settings.track = model::Id{model::Kind::Track, 1};
-    auto stem = renderOffline(*cleared, pool, settings);
-    REQUIRE(stem);
-    model::EditTxn silent(*cleared, 4);
+    auto stem = requireValue(renderOffline(cleared, pool, settings));
+    model::EditTxn silent(cleared, 4);
     silent.modify<model::TrackGroup>({model::Kind::Group, 2}, [](auto& g) { g.vca->mute = true; });
-    auto muted = silent.commit();
-    REQUIRE(muted);
-    auto quiet = renderOffline(*muted, pool, settings);
-    REQUIRE(quiet);
+    auto muted = requireValue(silent.commit());
+    auto quiet = requireValue(renderOffline(muted, pool, settings));
     double loud = 0, low = 0;
-    for (float x : stem->audio.channels[0]) loud += std::fabs(double(x));
-    for (float x : quiet->audio.channels[0]) low += std::fabs(double(x));
+    for (float x : stem.audio.channels[0]) loud += std::fabs(double(x));
+    for (float x : quiet.audio.channels[0]) low += std::fabs(double(x));
     CHECK(loud > 1);
     CHECK(low == 0);
 }
@@ -480,12 +459,12 @@ TEST_CASE("pan controls: envelope commands accept units and refuse masters and i
                                  : R"([{"beat":0,"value":"-50 %"},{"beat":4,"value":"50 %"}])";
         const auto args = R"({"track":"tr_1","param":")" + param + R"(","points":)" + points + "}";
         CHECK(h.execute("env.add", args));
-        const auto master = h.execute("env.add", R"({"track":"tr_0","param":")" + param + "\"}");
-        REQUIRE_FALSE(master);
-        CHECK(master.error().code == "track.strip_type");
-        const auto invalid = h.execute("env.add", R"({"track":"tr_2","param":")" + param +
-                                                      R"(","points":[{"beat":0,"value":101}]})");
-        REQUIRE_FALSE(invalid);
-        CHECK(invalid.error().code == "env.value");
+        const auto master =
+            requireError(h.execute("env.add", R"({"track":"tr_0","param":")" + param + "\"}"));
+        CHECK(master.code == "track.strip_type");
+        const auto invalid =
+            requireError(h.execute("env.add", R"({"track":"tr_2","param":")" + param +
+                                                  R"(","points":[{"beat":0,"value":101}]})"));
+        CHECK(invalid.code == "env.value");
     }
 }

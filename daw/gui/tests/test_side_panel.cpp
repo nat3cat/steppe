@@ -3,6 +3,7 @@
 // The side panel (gui.md §4.14): its tabs, its saved state, the history as a
 // tab and the inspector's account of the selection.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "gui_fixture.h"
 #include "image_checks.h"
 #include "product_fixture.h"
@@ -109,9 +110,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         std::filesystem::remove_all(dir);
     }
     json::Value exec(const std::string& command, const std::string& args) {
-        auto r = dispatcher->execute({command, json::parse(args).value(), kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
+        return requireValue(dispatcher->execute({command, json::parse(args).value(), kTest}));
     }
     ui::Node* node(const std::string& id) {
         ui::Node* n = root->find(id);
@@ -486,13 +485,12 @@ TEST_CASE("inspector: one item's Timebase, and Written in while its take has a c
         std::ifstream in(path, std::ios::binary);
         bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     }
-    auto doc = json::parse(bytes);
-    REQUIRE(doc);
-    (*doc)["takes"][take]["context"] =
+    auto doc = requireValue(json::parse(bytes));
+    doc["takes"][take]["context"] =
         json::parse(R"([{"beat":0,"type":"key","tonic":"D","scale":"minor"}])").value();
     {
         std::ofstream out(path, std::ios::binary | std::ios::trunc);
-        out << json::writeCompact(*doc);
+        out << json::writeCompact(doc);
     }
     REQUIRE(f.app->open(path));
     f.ui.selectedItems = {item};
@@ -840,11 +838,9 @@ TEST_CASE("inspector: a comp piece's crossfade, length and shape, for every seam
     add["track"] = track;
     add["audio_file"] = path.string();
     add["position"] = 0;
-    auto added = f.dispatcher->execute({"item.add", add, kTest});
-    REQUIRE_MESSAGE(added, (added ? "" : added.error().toString()));
-    const std::string it = (*added)["item"].asString();
-    f.exec("take.add",
-           R"({"item":")" + it + R"(","from":")" + (*added)["take"].asString() + R"("})");
+    auto added = requireValue(f.dispatcher->execute({"item.add", add, kTest}));
+    const std::string it = added["item"].asString();
+    f.exec("take.add", R"({"item":")" + it + R"(","from":")" + added["take"].asString() + R"("})");
     // The middle of the item plays the second take: three pieces, two seams.
     auto comp = f.exec("take.comp",
                        R"({"item":")" + it + R"(","spans":[{"from":0.6,"to":1.4,"index":1}]})");
@@ -942,10 +938,9 @@ TEST_CASE("inspector: an audio take's speed and pitch, and the choice of the tak
     add["track"] = track;
     add["audio_file"] = path.string();
     add["position"] = 0;
-    auto added = f.dispatcher->execute({"item.add", add, kTest});
-    REQUIRE_MESSAGE(added, (added ? "" : added.error().toString()));
-    const std::string it = (*added)["item"].asString();
-    const std::string first = (*added)["take"].asString();
+    auto added = requireValue(f.dispatcher->execute({"item.add", add, kTest}));
+    const std::string it = added["item"].asString();
+    const std::string first = added["take"].asString();
     auto take = [&](const std::string& id) -> const model::Take& {
         return *f.app->head().takes.find(*model::Id::parse(id));
     };
@@ -1550,11 +1545,10 @@ TEST_CASE("inspector: a refused grouped comp names Alt for a Takes pick, not for
         add["track"] = tracks.back();
         add["audio_file"] = path.string();
         add["position"] = 0;
-        auto added = f.dispatcher->execute({"item.add", add, kTest});
-        REQUIRE_MESSAGE(added, (added ? "" : added.error().toString()));
-        items.push_back((*added)["item"].asString());
+        auto added = requireValue(f.dispatcher->execute({"item.add", add, kTest}));
+        items.push_back(added["item"].asString());
         f.exec("take.add", R"({"item":")" + items.back() + R"(","from":")" +
-                               (*added)["take"].asString() + R"("})");
+                               added["take"].asString() + R"("})");
     }
     const std::string group = f.exec("group.add", R"({"name":"Kit","members":[")" + tracks[0] +
                                                       R"(",")" + tracks[1] + R"("]})")["group"]
@@ -1617,11 +1611,10 @@ TEST_CASE("inspector: a grouped comp piece that differs from its group names the
         add["track"] = tracks.back();
         add["audio_file"] = path.string();
         add["position"] = 0;
-        auto added = f.dispatcher->execute({"item.add", add, kTest});
-        REQUIRE_MESSAGE(added, (added ? "" : added.error().toString()));
-        items.push_back((*added)["item"].asString());
+        auto added = requireValue(f.dispatcher->execute({"item.add", add, kTest}));
+        items.push_back(added["item"].asString());
         f.exec("take.add", R"({"item":")" + items.back() + R"(","from":")" +
-                               (*added)["take"].asString() + R"("})");
+                               added["take"].asString() + R"("})");
     }
     const std::string group = f.exec("group.add", R"({"name":"Kit","members":[")" + tracks[0] +
                                                       R"(",")" + tracks[1] + R"("]})")["group"]

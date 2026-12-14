@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // Render settings, presets and the processing chain (ADR-0055, engine.md §3).
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <algorithm>
 #include <cmath>
@@ -49,15 +50,12 @@ struct Rig {
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
     }
     json::Value run(std::string name, std::string_view args) {
-        auto result = bus->execute({std::move(name), j(args), kOrigin});
-        REQUIRE_MESSAGE(result, (result ? std::string() : result.error().toString()));
-        return *result;
+        return requireValue(bus->execute({std::move(name), j(args), kOrigin}));
     }
     Error fails(std::string name, std::string_view args) {
-        auto result = bus->execute({std::move(name), j(args), kOrigin});
-        REQUIRE_FALSE(result);
-        CHECK_FALSE(result.error().hint.empty());
-        return result.error();
+        auto result = requireError(bus->execute({std::move(name), j(args), kOrigin}));
+        CHECK_FALSE(result.hint.empty());
+        return result;
     }
     // One tone, two beats on tr_1 "Synth".
     void song() {
@@ -108,10 +106,9 @@ TEST_CASE("render settings resolve per member: arguments, project, default, buil
     CHECK(fs::path(mix["path"].asString()).filename() == "Song-v5.wav");
     CHECK(mix["branch"] == "main");
     CHECK(mix["version"] == 5);
-    auto audio = audio::readAudio(mix["path"].asString());
-    REQUIRE(audio);
-    CHECK(audio->seconds() == doctest::Approx(2.0));  // 2 beats at 120 bpm, plus the 1 s tail
-    CHECK(20 * std::log10(peakOf(*audio)) == doctest::Approx(-1.0).epsilon(0.01));
+    auto audio = requireValue(audio::readAudio(mix["path"].asString()));
+    CHECK(audio.seconds() == doctest::Approx(2.0));  // 2 beats at 120 bpm, plus the 1 s tail
+    CHECK(20 * std::log10(peakOf(audio)) == doctest::Approx(-1.0).epsilon(0.01));
 }
 
 TEST_CASE("legacy render arguments override the first outputs and the stems members") {
@@ -201,10 +198,9 @@ TEST_CASE("the limiter runs without normalization; only_reduce never raises the 
     auto& checks = mastered["outputs"].asArray()[0]["checks"];
     CHECK(checks["loudness"]["ok"] == true);
     CHECK(checks["loudness"]["measured"].asDouble() == doctest::Approx(-20).epsilon(0.05));
-    auto report = readTextFile(mastered["outputs"].asArray()[0]["report"].asString());
-    REQUIRE(report);
-    CHECK(report->find("Integrated loudness: -20.0 LUFS") != std::string::npos);
-    CHECK(report->find("Check loudness: pass") != std::string::npos);
+    auto report = requireValue(readTextFile(mastered["outputs"].asArray()[0]["report"].asString()));
+    CHECK(report.find("Integrated loudness: -20.0 LUFS") != std::string::npos);
+    CHECK(report.find("Check loudness: pass") != std::string::npos);
 }
 
 TEST_CASE("trim removes silence at the ends and moves start_beat") {
@@ -323,9 +319,8 @@ TEST_CASE("branch.create starts a branch at a render's version") {
 
 namespace {
 bool holds(const fs::path& path, std::string_view text) {
-    auto bytes = readFile(path);
-    REQUIRE(bytes);
-    return std::search(bytes->begin(), bytes->end(), text.begin(), text.end()) != bytes->end();
+    auto bytes = requireValue(readFile(path));
+    return std::search(bytes.begin(), bytes.end(), text.begin(), text.end()) != bytes.end();
 }
 }  // namespace
 

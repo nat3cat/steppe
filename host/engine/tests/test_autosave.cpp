@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -42,12 +43,12 @@ TEST_CASE("autosave numbering preserves other files and cannot overflow") {
         fs::last_write_time(dir / name, now);
     };
     auto save = [&] {
-        auto transaction = app.beginTransaction({cmd::Origin::Type::Test, "unit", ""}, "Edit");
-        REQUIRE(transaction);
+        auto transaction =
+            requireValue(app.beginTransaction({cmd::Origin::Type::Test, "unit", ""}, "Edit"));
         auto project = app.txn().project();
         project.name = "Changed";
         app.txn().setProject(project);
-        REQUIRE(app.commitTransaction(*transaction));
+        REQUIRE(app.commitTransaction(transaction));
         app.setFixedClock(1'060'000);
         app.tick();
     };
@@ -59,9 +60,8 @@ TEST_CASE("autosave numbering preserves other files and cannot overflow") {
         for (int n = 1; n <= 6; ++n) write("autosave-" + std::to_string(n) + ".json");
         save();
         for (const auto& name : backups) {
-            auto contents = readTextFile(dir / name);
-            REQUIRE(contents);
-            CHECK(*contents == "preserved");
+            auto contents = requireValue(readTextFile(dir / name));
+            CHECK(contents == "preserved");
         }
         CHECK_FALSE(fs::exists(dir / "autosave-1.json"));
         CHECK_FALSE(fs::exists(dir / "autosave-2.json"));
@@ -84,9 +84,8 @@ TEST_CASE("autosave numbering preserves other files and cannot overflow") {
                 value.asString().find("autosave.index") != std::string::npos)
                 reported = true;
         CHECK(reported);
-        auto contents = readTextFile(dir / "autosave-9223372036854775807.json");
-        REQUIRE(contents);
-        CHECK(*contents == "preserved");
+        auto contents = requireValue(readTextFile(dir / "autosave-9223372036854775807.json"));
+        CHECK(contents == "preserved");
     }
 }
 
@@ -108,12 +107,12 @@ struct Project {
         fs::remove_all(root);
     }
     void rename(const std::string& name) {
-        auto transaction = app->beginTransaction({cmd::Origin::Type::Test, "unit", ""}, "Rename");
-        REQUIRE(transaction);
+        auto transaction =
+            requireValue(app->beginTransaction({cmd::Origin::Type::Test, "unit", ""}, "Rename"));
         auto project = app->txn().project();
         project.name = name;
         app->txn().setProject(project);
-        REQUIRE(app->commitTransaction(*transaction));
+        REQUIRE(app->commitTransaction(transaction));
     }
     std::string nameOn(std::string_view branch) const {
         return app->versions().head(branch)->project->name;
@@ -147,9 +146,9 @@ TEST_CASE("first save checkpoints media before publication and keeps originals o
     EngineRegistry registry;
     cmd::Dispatcher bus(registry, *p.app);
     auto args = json::Value::object();
-    auto track = bus.execute({"track.add", args, {cmd::Origin::Type::Test, "sync", ""}});
-    REQUIRE(track);
-    args["track"] = track->find("track")->asString();
+    auto track =
+        requireValue(bus.execute({"track.add", args, {cmd::Origin::Type::Test, "sync", ""}}));
+    args["track"] = track.find("track")->asString();
     args["audio_file"] = external.string();
     REQUIRE(bus.execute({"item.add", args, {cmd::Origin::Type::Test, "sync", ""}}));
     const auto original = p.app->mediaDir() / "take.wav";
@@ -215,10 +214,8 @@ TEST_CASE("save as preserves audio referenced only by a saved branch regardless 
     EngineRegistry registry;
     cmd::Dispatcher bus(registry, *p.app);
     auto call = [&](std::string command, json::Value args) {
-        auto result = bus.execute(
-            {command, std::move(args), {cmd::Origin::Type::Test, "media-branches", ""}});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        return requireValue(bus.execute(
+            {command, std::move(args), {cmd::Origin::Type::Test, "media-branches", ""}}));
     };
     auto args = json::Value::object();
     const auto track = call("track.add", args)["track"].asString();
@@ -242,20 +239,17 @@ TEST_CASE("save as preserves audio referenced only by a saved branch regardless 
     REQUIRE(p.app->head().items.size() == 1);
     REQUIRE(p.app->head().media.size() == 1);
     CHECK(p.app->head().media.begin()->value->path == name);
-    const auto kept = sha256File(p.root / "second" / "media" / name);
-    REQUIRE(kept);
-    CHECK(*kept == sha256File(original).value());
+    const auto kept = requireValue(sha256File(p.root / "second" / "media" / name));
+    CHECK(kept == sha256File(original).value());
 }
 
 TEST_CASE("a saved project is main's head and brings back its branches and current branch") {
     Project p;
     p.diverge();
     REQUIRE(p.app->save("song.json"));  // saved while the agent branch is current
-    auto text = readTextFile(p.root / "song.json");
-    REQUIRE(text);
-    auto document = model::parseProject(*text);
-    REQUIRE(document);
-    CHECK(document->project->name == "Main");
+    auto text = requireValue(readTextFile(p.root / "song.json"));
+    auto document = requireValue(model::parseProject(text));
+    CHECK(document.project->name == "Main");
 
     REQUIRE(p.app->newProject({}));
     std::vector<schema::Warning> warnings;
@@ -279,10 +273,9 @@ TEST_CASE("an edit on another branch counts as a change to autosave") {
     p.app->tick();
     const auto autosave = p.app->autosaveDir() / "autosave-1.json";
     REQUIRE(fs::exists(autosave));
-    auto opened = model::parseProjectFile(*readTextFile(autosave));
-    REQUIRE(opened);
-    CHECK(opened->store.branches() == std::vector<std::string>{"agent/claude/mix", "main"});
-    CHECK(opened->store.head("agent/claude/mix")->project->name == "Mix");
+    auto opened = requireValue(model::parseProjectFile(*readTextFile(autosave)));
+    CHECK(opened.store.branches() == std::vector<std::string>{"agent/claude/mix", "main"});
+    CHECK(opened.store.head("agent/claude/mix")->project->name == "Mix");
 
     // Then only the branch changes: main's head stays, and it autosaves again.
     const auto mainHead = p.app->versions().headVersion("main");
@@ -400,9 +393,7 @@ TEST_CASE("a replayed merge writes files only inside the project's own folder") 
     cmd::Dispatcher d(registry, *p.app);
     const cmd::Origin unit{cmd::Origin::Type::Test, "unit", ""};
     auto run = [&](const char* command, std::string_view args) {
-        auto r = d.execute({command, json::parse(args).value(), unit});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return *r;
+        return requireValue(d.execute({command, json::parse(args).value(), unit}));
     };
     p.app->setupFixture(d, "recording_interrupted");
     run("project.recover", "{}");  // it_1: an audio item on tr_1
@@ -428,21 +419,18 @@ TEST_CASE("a replayed merge writes files only inside the project's own folder") 
         const fs::path outside =
             p.root.parent_path() / ("supple-outside-" + std::to_string(test::processId()));
         fs::remove_all(outside);
-        auto t = p.app->beginTransaction(unit, "Media elsewhere");
-        REQUIRE(t);
+        auto t = requireValue(p.app->beginTransaction(unit, "Media elsewhere"));
         auto project = p.app->txn().project();
         project.mediaDir = outside.string();
         p.app->txn().setProject(project);
-        REQUIRE(p.app->commitTransaction(*t));
+        REQUIRE(p.app->commitTransaction(t));
         run("track.add", R"({"name": "Keys"})");  // main moved: the merge replays
         const auto version = p.app->head().version;
-        auto merged = d.execute(
-            {"branch.merge", json::parse(R"({"from": "agent/claude/fx"})").value(), unit});
-        REQUIRE_FALSE(merged);
-        CHECK(merged.error().code == "branch.conflict");
-        REQUIRE(merged.error().details.size() == 1);
-        CHECK(merged.error().details[0].message.find("outside the project folder") !=
-              std::string::npos);
+        auto merged = requireError(d.execute(
+            {"branch.merge", json::parse(R"({"from": "agent/claude/fx"})").value(), unit}));
+        CHECK(merged.code == "branch.conflict");
+        REQUIRE(merged.details.size() == 1);
+        CHECK(merged.details[0].message.find("outside the project folder") != std::string::npos);
         CHECK(p.app->head().version == version);
         CHECK(filesUnder(outside).empty());
         CHECK_FALSE(fs::exists(outside));
@@ -460,12 +448,11 @@ TEST_CASE("a replayed merge writes files only inside the project's own folder") 
         fs::remove_all(outside);
         fs::create_directories(outside);
         fs::permissions(outside, fs::perms::owner_read | fs::perms::owner_exec);
-        auto t = p.app->beginTransaction(unit, "Media in a new folder elsewhere");
-        REQUIRE(t);
+        auto t = requireValue(p.app->beginTransaction(unit, "Media in a new folder elsewhere"));
         auto project = p.app->txn().project();
         project.mediaDir = (outside / "new" / "media").string();
         p.app->txn().setProject(project);
-        REQUIRE(p.app->commitTransaction(*t));
+        REQUIRE(p.app->commitTransaction(t));
         run("track.add", R"({"name": "Keys"})");
         auto merged = d.execute(
             {"branch.merge", json::parse(R"({"from": "agent/claude/fx"})").value(), unit});
@@ -489,17 +476,15 @@ TEST_CASE("a replayed merge writes files only inside the project's own folder") 
             fs::remove_all(outside);
             return;  // no symlinks here (Windows without the privilege)
         }
-        auto t = p.app->beginTransaction(unit, "Media through a link");
-        REQUIRE(t);
+        auto t = requireValue(p.app->beginTransaction(unit, "Media through a link"));
         auto project = p.app->txn().project();
         project.mediaDir = "linked";
         p.app->txn().setProject(project);
-        REQUIRE(p.app->commitTransaction(*t));
+        REQUIRE(p.app->commitTransaction(t));
         run("track.add", R"({"name": "Keys"})");
-        auto merged = d.execute(
-            {"branch.merge", json::parse(R"({"from": "agent/claude/fx"})").value(), unit});
-        REQUIRE_FALSE(merged);
-        CHECK(merged.error().code == "branch.conflict");
+        auto merged = requireError(d.execute(
+            {"branch.merge", json::parse(R"({"from": "agent/claude/fx"})").value(), unit}));
+        CHECK(merged.code == "branch.conflict");
         CHECK(filesUnder(outside).empty());
         fs::remove_all(outside);
     }
@@ -516,17 +501,15 @@ TEST_CASE("a replayed merge writes files only inside the project's own folder") 
             fs::remove_all(outside);
             return;
         }
-        auto t = p.app->beginTransaction(unit, "Media through a missing folder");
-        REQUIRE(t);
+        auto t = requireValue(p.app->beginTransaction(unit, "Media through a missing folder"));
         auto project = p.app->txn().project();
         project.mediaDir = "missing/../link/new-media";
         p.app->txn().setProject(project);
-        REQUIRE(p.app->commitTransaction(*t));
+        REQUIRE(p.app->commitTransaction(t));
         run("track.add", R"({"name": "Keys"})");
-        auto merged = d.execute(
-            {"branch.merge", json::parse(R"({"from": "agent/claude/fx"})").value(), unit});
-        REQUIRE_FALSE(merged);
-        CHECK(merged.error().code == "branch.conflict");
+        auto merged = requireError(d.execute(
+            {"branch.merge", json::parse(R"({"from": "agent/claude/fx"})").value(), unit}));
+        CHECK(merged.code == "branch.conflict");
         CHECK(filesUnder(outside).empty());
         CHECK_FALSE(fs::exists(outside / "new-media"));
         CHECK_FALSE(fs::exists(p.root / "missing"));
@@ -534,12 +517,11 @@ TEST_CASE("a replayed merge writes files only inside the project's own folder") 
         fs::remove_all(outside);
     }
     SUBCASE("a new media folder inside the project is made, and removed if the merge fails") {
-        auto t = p.app->beginTransaction(unit, "Media in a new folder");
-        REQUIRE(t);
+        auto t = requireValue(p.app->beginTransaction(unit, "Media in a new folder"));
         auto project = p.app->txn().project();
         project.mediaDir = "new/nested/media";
         p.app->txn().setProject(project);
-        REQUIRE(p.app->commitTransaction(*t));
+        REQUIRE(p.app->commitTransaction(t));
         run("track.remove", R"({"track": ")" + otherTrack + R"("})");  // the later step fails
         auto merged = d.execute(
             {"branch.merge", json::parse(R"({"from": "agent/claude/fx"})").value(), unit});
@@ -549,10 +531,9 @@ TEST_CASE("a replayed merge writes files only inside the project's own folder") 
     SUBCASE("a merge that fails after a replayed render removes the file it wrote") {
         const auto before = filesUnder(p.root);
         run("track.remove", R"({"track": ")" + otherTrack + R"("})");  // the later step fails
-        auto merged = d.execute(
-            {"branch.merge", json::parse(R"({"from": "agent/claude/fx"})").value(), unit});
-        REQUIRE_FALSE(merged);
-        CHECK(merged.error().code == "branch.conflict");
+        auto merged = requireError(d.execute(
+            {"branch.merge", json::parse(R"({"from": "agent/claude/fx"})").value(), unit}));
+        CHECK(merged.code == "branch.conflict");
         auto after = filesUnder(p.root);
         after.erase(std::remove_if(after.begin(), after.end(),
                                    [](const fs::path& f) {
@@ -570,7 +551,7 @@ TEST_CASE("a saved branch step that is not an edit is refused at open and at rep
     const cmd::Origin unit{cmd::Origin::Type::Test, "unit", ""};
     auto run = [&](const char* command, std::string_view args) {
         auto r = d.execute({command, json::parse(args).value(), unit});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+        REQUIRE(r);
     };
     run("track.add", R"({"name": "Drums"})");
     REQUIRE(p.app->versions().createBranch("agent/claude/bass", "main"));
@@ -606,10 +587,9 @@ TEST_CASE("a saved branch step that is not an edit is refused at open and at rep
     // And should one reach a replay, it is refused there too.
     json::Value saveArgs = json::Value::object();
     saveArgs["path"] = victim.string();
-    auto replayed = p.app->replay(registry, p.app->head(), {{"project.save", saveArgs}},
-                                  p.app->versions().nextVersion());
-    REQUIRE_FALSE(replayed);
-    CHECK(replayed.error().code == "history.command");
+    auto replayed = requireError(p.app->replay(
+        registry, p.app->head(), {{"project.save", saveArgs}}, p.app->versions().nextVersion()));
+    CHECK(replayed.code == "history.command");
     CHECK(*readTextFile(victim) == "precious");
 }
 
@@ -672,9 +652,7 @@ TEST_CASE("a recording committed on a branch reaches main through a replayed mer
     cmd::Dispatcher d(registry, *p.app);
     const cmd::Origin unit{cmd::Origin::Type::Test, "unit", ""};
     auto run = [&](const char* command, std::string_view args) {
-        auto r = d.execute({command, json::parse(args).value(), unit});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return *r;
+        return requireValue(d.execute({command, json::parse(args).value(), unit}));
     };
     p.app->setupFixture(d, "recording_interrupted");  // tr_1 + rec/Vocal-1.wav, on main
     REQUIRE(p.app->versions().createBranch("agent/claude/take", "main"));
@@ -725,21 +703,20 @@ struct Unsaved {
         AppOptions o;
         o.workdir = root / "work";
         o.scratchDir = folder(name);
-        auto created = EngineApp::create(o);
-        REQUIRE(created);
-        (*created)->setFixedClock(1'000'000);
-        REQUIRE((*created)->newProject({}));  // its autosave interval starts on that clock
-        return std::move(*created);
+        auto created = requireValue(EngineApp::create(o));
+        created->setFixedClock(1'000'000);
+        REQUIRE(created->newProject({}));  // its autosave interval starts on that clock
+        return created;
     }
 };
 
 void rename(EngineApp& app, const std::string& name) {
-    auto transaction = app.beginTransaction({cmd::Origin::Type::Test, "unit", ""}, "Rename");
-    REQUIRE(transaction);
+    auto transaction =
+        requireValue(app.beginTransaction({cmd::Origin::Type::Test, "unit", ""}, "Rename"));
     auto project = app.txn().project();
     project.name = name;
     app.txn().setProject(project);
-    REQUIRE(app.commitTransaction(*transaction));
+    REQUIRE(app.commitTransaction(transaction));
 }
 
 const cmd::Origin kUnit{cmd::Origin::Type::Test, "unit", ""};
@@ -759,9 +736,8 @@ TEST_CASE("an unsaved project autosaves into its own folder, which the first sav
     app->setFixedClock(1'060'000);
     app->tick();
     REQUIRE(fs::exists(own / "autosave-1.json"));
-    auto opened = model::parseProjectFile(*readTextFile(own / "autosave-1.json"));
-    REQUIRE(opened);
-    CHECK(opened->store.head()->project->name == "Sketch");
+    auto opened = requireValue(model::parseProjectFile(*readTextFile(own / "autosave-1.json")));
+    CHECK(opened.store.head()->project->name == "Sketch");
 
     REQUIRE(app->save(u.root / "song" / "song.json"));
     CHECK_FALSE(fs::exists(own));  // its autosaves and lock went with the first save
@@ -813,11 +789,10 @@ TEST_CASE("an unsaved project a run left behind is listed, recovered and deleted
     for (const std::string bad : {"", "..", "../work", "20261114-100000-1", "nope"})
         CHECK(app->recoverSession(bad).error().code == "recover.unknown_session");
 
-    auto recovered = app->recoverSession(left);
-    REQUIRE_MESSAGE(recovered, (recovered ? std::string() : recovered.error().toString()));
-    CHECK(recovered->autosave == "autosave-1.json");
-    REQUIRE(recovered->recovered.size() == 1);
-    CHECK(recovered->recovered.front().track == "tr_1");
+    auto recovered = requireValue(app->recoverSession(left));
+    CHECK(recovered.autosave == "autosave-1.json");
+    REQUIRE(recovered.recovered.size() == 1);
+    CHECK(recovered.recovered.front().track == "tr_1");
     CHECK(app->projectPath().empty());  // still unsaved
     CHECK(app->head().project->name == "Sketch");
     CHECK(app->head().items.size() == 1);
@@ -861,18 +836,16 @@ TEST_CASE("a damaged autosave falls back to an older one; a folder with nothing 
     CHECK_FALSE(sessions[1].autosavedMs.has_value());
     CHECK(warnings.size() == 2);
 
-    auto damaged = app->recoverSession("20261114-085000-8");
-    REQUIRE_FALSE(damaged);
-    CHECK(damaged.error().code == "recover.damaged");
+    auto damaged = requireError(app->recoverSession("20261114-085000-8"));
+    CHECK(damaged.code == "recover.damaged");
     CHECK(fs::exists(b));  // refused: nothing changed
     REQUIRE(app->deleteSession("20261114-085000-8"));
     CHECK_FALSE(fs::exists(b));
 
-    auto r = app->recoverSession("20261114-080000-7");
-    REQUIRE(r);
-    CHECK(r->autosave == "autosave-1.json");
-    REQUIRE(r->warnings.size() == 1);
-    CHECK(r->warnings.front().code == "recover.autosave");
+    auto r = requireValue(app->recoverSession("20261114-080000-7"));
+    CHECK(r.autosave == "autosave-1.json");
+    REQUIRE(r.warnings.size() == 1);
+    CHECK(r.warnings.front().code == "recover.autosave");
     CHECK(app->head().project->name == "Older");
     CHECK(app->recoverableSessions().empty());
 }
@@ -938,9 +911,8 @@ TEST_CASE("a recovered autosave's saved steps are checked like an opened file's"
     const auto sessions = app->recoverableSessions();
     REQUIRE(sessions.size() == 1);
     CHECK(sessions.front().branches == std::vector<std::string>{"main"});
-    auto recovered = app->recoverSession(left);
-    REQUIRE_MESSAGE(recovered, (recovered ? std::string() : recovered.error().toString()));
-    CHECK(std::any_of(recovered->warnings.begin(), recovered->warnings.end(),
+    auto recovered = requireValue(app->recoverSession(left));
+    CHECK(std::any_of(recovered.warnings.begin(), recovered.warnings.end(),
                       [](const RecordingWarning& w) { return w.code == "project.history"; }));
     CHECK(app->versions().branches() == std::vector<std::string>{"main"});
     CHECK(*readTextFile(victim) == "precious");
@@ -971,9 +943,8 @@ TEST_CASE("a session with no readable autosave recovers only recordings it can p
 
     SUBCASE("an empty recordings folder: refused, nothing touched") {
         fs::create_directories(folder / "media" / "rec");
-        auto r = app->recoverSession(left);
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == "recover.damaged");
+        auto r = requireError(app->recoverSession(left));
+        CHECK(r.code == "recover.damaged");
         CHECK(app->head().project->name == "Current work");
         CHECK(*readTextFile(folder / "autosave-1.json") == "garbage");
     }
@@ -981,9 +952,8 @@ TEST_CASE("a session with no readable autosave recovers only recordings it can p
         fs::create_directories(folder / "media" / "rec");
         REQUIRE(writeFileAtomic(folder / "media" / "rec" / "Vocal-1.wav", "not audio"));
         REQUIRE(writeFileAtomic(folder / "media" / "rec" / "Vocal-1.rec.json", "{}"));
-        auto r = app->recoverSession(left);
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == "recover.damaged");
+        auto r = requireError(app->recoverSession(left));
+        CHECK(r.code == "recover.damaged");
         CHECK(app->head().project->name == "Current work");
     }
     SUBCASE("a real recording: placed on a new track; the unreadable autosave kept on save") {
@@ -995,9 +965,8 @@ TEST_CASE("a session with no readable autosave recovers only recordings it can p
             earlier->setupFixture(d, "recording_take_file");
         }
         fs::rename(u.folder("20261114-084000-5") / "media", folder / "media");
-        auto r = app->recoverSession(left);
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        REQUIRE(r->recovered.size() == 1);
+        auto r = requireValue(app->recoverSession(left));
+        REQUIRE(r.recovered.size() == 1);
         CHECK(app->head().items.size() == 1);
         std::vector<schema::Warning> saveWarnings;
         REQUIRE(app->save(u.root / "song" / "song.json", &saveWarnings));
@@ -1016,9 +985,9 @@ TEST_CASE("a saved project's newer autosave is opened only when asked, keeping t
     p.rename("Saved");
     REQUIRE(p.app->save("song.json"));
     const std::string saved = *readTextFile(p.root / "song.json");
-    auto none = d.execute({"project.recover", json::parse(R"({"autosave": true})").value(), kUnit});
-    REQUIRE_FALSE(none);
-    CHECK(none.error().code == "recover.no_autosave");
+    auto none = requireError(
+        d.execute({"project.recover", json::parse(R"({"autosave": true})").value(), kUnit}));
+    CHECK(none.code == "recover.no_autosave");
 
     p.rename("Edited after the save");
     p.app->setFixedClock(1'060'000);
@@ -1029,27 +998,24 @@ TEST_CASE("a saved project's newer autosave is opened only when asked, keeping t
                         }));
     REQUIRE(p.app->open("song.json"));  // as after a crash: the file as saved
     CHECK(p.app->head().project->name == "Saved");
-    auto info = d.execute({"project.get", json::Value::object(), kUnit});
-    REQUIRE(info);
-    CHECK((*info)["autosave_available"].asBool());
+    auto info = requireValue(d.execute({"project.get", json::Value::object(), kUnit}));
+    CHECK(info["autosave_available"].asBool());
 
-    auto mixed = d.execute(
-        {"project.recover", json::parse(R"({"autosave": true, "session": "x"})").value(), kUnit});
-    REQUIRE_FALSE(mixed);
-    CHECK(mixed.error().code == "recover.autosave_args");
-    auto alone = d.execute(
-        {"project.recover", json::parse(R"({"autosave_file": "autosave-1.json"})").value(), kUnit});
-    REQUIRE_FALSE(alone);
-    CHECK(alone.error().code == "recover.autosave_args");
-    auto elsewhere = d.execute(
+    auto mixed = requireError(d.execute(
+        {"project.recover", json::parse(R"({"autosave": true, "session": "x"})").value(), kUnit}));
+    CHECK(mixed.code == "recover.autosave_args");
+    auto alone = requireError(
+        d.execute({"project.recover",
+                   json::parse(R"({"autosave_file": "autosave-1.json"})").value(), kUnit}));
+    CHECK(alone.code == "recover.autosave_args");
+    auto elsewhere = requireError(d.execute(
         {"project.recover",
-         json::parse(R"({"autosave": true, "autosave_file": "../song.json"})").value(), kUnit});
-    REQUIRE_FALSE(elsewhere);
-    CHECK(elsewhere.error().code == "recover.no_autosave");
+         json::parse(R"({"autosave": true, "autosave_file": "../song.json"})").value(), kUnit}));
+    CHECK(elsewhere.code == "recover.no_autosave");
 
-    auto r = d.execute({"project.recover", json::parse(R"({"autosave": true})").value(), kUnit});
-    REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-    CHECK((*r)["autosave"].asString().starts_with("autosave-"));
+    auto r = requireValue(
+        d.execute({"project.recover", json::parse(R"({"autosave": true})").value(), kUnit}));
+    CHECK(r["autosave"].asString().starts_with("autosave-"));
     CHECK(p.app->head().project->name == "Edited after the save");
     CHECK(p.app->projectPath() == p.root / "song.json");
     CHECK(*readTextFile(p.root / "song.json") == saved);  // untouched until saved
@@ -1066,9 +1032,7 @@ TEST_CASE("a saved project's recovered autosave keeps what it could not restore 
     EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
     auto run = [&](const char* command, std::string_view args) {
-        auto r = d.execute({command, json::parse(args).value(), kUnit});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return *r;
+        return requireValue(d.execute({command, json::parse(args).value(), kUnit}));
     };
     run("track.add", R"({"name": "Drums"})");
     REQUIRE(p.app->versions().createBranch("agent/claude/bass", "main"));
@@ -1159,48 +1123,43 @@ TEST_CASE("a recovered unsaved session keeps what it writes inside its own folde
         REQUIRE(earlier->switchBranch("main"));
         // No command sets media_dir: only a file not written by this program
         // names a folder outside the session.
-        auto t = earlier->beginTransaction(kUnit, "Media elsewhere");
-        REQUIRE(t);
+        auto t = requireValue(earlier->beginTransaction(kUnit, "Media elsewhere"));
         auto project = earlier->txn().project();
         project.mediaDir = outside.string();
         earlier->txn().setProject(project);
-        REQUIRE(earlier->commitTransaction(*t));
+        REQUIRE(earlier->commitTransaction(t));
         earlier->setFixedClock(1'060'000);
         earlier->tick();
     }
     auto app = u.run("20261114-100000-1");
     cmd::Dispatcher d(registry, *app);
-    auto recovered = app->recoverSession(left);
-    REQUIRE_MESSAGE(recovered, (recovered ? std::string() : recovered.error().toString()));
+    auto recovered = requireValue(app->recoverSession(left));
     REQUIRE(app->versions().branches().size() == 2);
     CHECK(app->projectPath().empty());
 
     SUBCASE("the file's outside media folder is not used") {
-        CHECK(std::any_of(recovered->warnings.begin(), recovered->warnings.end(),
+        CHECK(std::any_of(recovered.warnings.begin(), recovered.warnings.end(),
                           [](const RecordingWarning& w) { return w.code == "recover.media_dir"; }));
         CHECK(app->head().project->mediaDir == "media");
         auto merged =
             d.execute({"branch.merge", json::parse(R"({"from": "topic"})").value(), kUnit});
-        REQUIRE_MESSAGE(merged, (merged ? std::string() : merged.error().toString()));
+        REQUIRE(merged);
         CHECK_FALSE(fs::exists(outside));
         CHECK(std::any_of(
             fs::directory_iterator(u.folder(left) / "media"), {},
             [](const fs::directory_entry& e) { return e.path().extension() == ".wav"; }));
     }
     SUBCASE("a replay is held to the session folder") {
-        auto t = app->beginTransaction(kUnit, "Media elsewhere again");
-        REQUIRE(t);
+        auto t = requireValue(app->beginTransaction(kUnit, "Media elsewhere again"));
         auto project = app->txn().project();
         project.mediaDir = outside.string();
         app->txn().setProject(project);
-        REQUIRE(app->commitTransaction(*t));
-        auto merged =
-            d.execute({"branch.merge", json::parse(R"({"from": "topic"})").value(), kUnit});
-        REQUIRE_FALSE(merged);
-        CHECK(merged.error().code == "branch.conflict");
-        REQUIRE(merged.error().details.size() == 1);
-        CHECK(merged.error().details[0].message.find("outside the project folder") !=
-              std::string::npos);
+        REQUIRE(app->commitTransaction(t));
+        auto merged = requireError(
+            d.execute({"branch.merge", json::parse(R"({"from": "topic"})").value(), kUnit}));
+        CHECK(merged.code == "branch.conflict");
+        REQUIRE(merged.details.size() == 1);
+        CHECK(merged.details[0].message.find("outside the project folder") != std::string::npos);
         CHECK_FALSE(fs::exists(outside));
     }
 }
@@ -1224,7 +1183,7 @@ TEST_CASE("a recovery whose preservation copy fails changes nothing") {
     CHECK(app->recoverableSessions().size() == 1);  // still there, still left behind
 
     auto recovered = app->recoverSession(left);  // once the copy can be made
-    REQUIRE_MESSAGE(recovered, (recovered ? std::string() : recovered.error().toString()));
+    REQUIRE(recovered);
     REQUIRE(app->save(u.root / "song" / "song.json"));
     CHECK(*readTextFile(u.root / "song" / "song.json.pre-branches.bak") == raw);
 }
@@ -1246,11 +1205,10 @@ TEST_CASE("an autosave written after a save is newer than the file whatever the 
     p.app->tick();
     REQUIRE(fs::exists(p.root / "song.json-data" / "autosave-1.json"));
     REQUIRE(p.app->open("song.json"));
-    auto info = d.execute({"project.get", json::Value::object(), kUnit});
-    REQUIRE(info);
-    CHECK((*info)["autosave_available"].asBool());
+    auto info = requireValue(d.execute({"project.get", json::Value::object(), kUnit}));
+    CHECK(info["autosave_available"].asBool());
     auto r = d.execute({"project.recover", json::parse(R"({"autosave": true})").value(), kUnit});
-    REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+    REQUIRE(r);
     CHECK(p.app->head().project->name == "Edited after the save");
 }
 
@@ -1282,13 +1240,13 @@ TEST_CASE("the newest autosave is the highest numbered, whatever the file clock"
     SUBCASE("the offered one, by name") {
         const std::string offered = p.app->newerAutosave(p.app->projectPath()).filename().string();
         auto r = p.app->recoverAutosave(offered);
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+        REQUIRE(r);
         CHECK(p.app->head().project->name == "Second autosave");
     }
     SUBCASE("the newest, unnamed") {
         auto r =
             d.execute({"project.recover", json::parse(R"({"autosave": true})").value(), kUnit});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+        REQUIRE(r);
         CHECK(p.app->head().project->name == "Second autosave");
     }
 }
@@ -1313,17 +1271,15 @@ TEST_CASE("a save holds what the autosaves before it hold: none of them is offer
     p.rename("Saved later");
     REQUIRE(p.app->save("song.json"));
     REQUIRE(p.app->open("song.json"));
-    auto info = d.execute({"project.get", json::Value::object(), kUnit});
-    REQUIRE(info);
-    CHECK_FALSE((*info)["autosave_available"].asBool());
-    auto r = d.execute({"project.recover", json::parse(R"({"autosave": true})").value(), kUnit});
-    REQUIRE_FALSE(r);
-    CHECK(r.error().code == "recover.no_autosave");
-    auto named = d.execute(
+    auto info = requireValue(d.execute({"project.get", json::Value::object(), kUnit}));
+    CHECK_FALSE(info["autosave_available"].asBool());
+    auto r = requireError(
+        d.execute({"project.recover", json::parse(R"({"autosave": true})").value(), kUnit}));
+    CHECK(r.code == "recover.no_autosave");
+    auto named = requireError(d.execute(
         {"project.recover",
-         json::parse(R"({"autosave": true, "autosave_file": "autosave-1.json"})").value(), kUnit});
-    REQUIRE_FALSE(named);
-    CHECK(named.error().code == "recover.no_autosave");
+         json::parse(R"({"autosave": true, "autosave_file": "autosave-1.json"})").value(), kUnit}));
+    CHECK(named.code == "recover.no_autosave");
     CHECK(p.app->head().project->name == "Saved later");
     // The next autosave numbers on past what the file holds, and is offered.
     p.rename("Autosaved after");
@@ -1401,16 +1357,14 @@ TEST_CASE("a recording placement would refuse cannot justify replacing current w
     for (const fs::path& f : filesUnder(u.folder(left)))
         if (f.extension() == ".wav") wav = f;
     REQUIRE_FALSE(wav.empty());
-    auto side = engine::detail::readSidecar(wav);
-    REQUIRE(side);
-    side->startSample = INT64_MAX;
-    side->segments.clear();
-    REQUIRE(engine::detail::writeSidecar(wav, *side));
+    auto side = requireValue(engine::detail::readSidecar(wav));
+    side.startSample = INT64_MAX;
+    side.segments.clear();
+    REQUIRE(engine::detail::writeSidecar(wav, side));
     auto app = u.run("20261114-100000-1");
     rename(*app, "Current work");
-    auto r = app->recoverSession(left);
-    REQUIRE_FALSE(r);
-    CHECK(r.error().code == "recover.damaged");
+    auto r = requireError(app->recoverSession(left));
+    CHECK(r.code == "recover.damaged");
     CHECK(app->head().project->name == "Current work");
     CHECK(*readTextFile(u.folder(left) / "autosave-1.json") == "garbage");
 }
@@ -1463,11 +1417,10 @@ TEST_CASE("recovery never reads or repairs recordings through a link out of the 
     CHECK(sessions.front().recordings == 0);
 
     SUBCASE("with a readable autosave: the project comes back, the recordings do not") {
-        auto recovered = app->recoverSession(left);
-        REQUIRE_MESSAGE(recovered, (recovered ? std::string() : recovered.error().toString()));
-        CHECK(recovered->recovered.empty());
+        auto recovered = requireValue(app->recoverSession(left));
+        CHECK(recovered.recovered.empty());
         CHECK(std::any_of(
-            recovered->warnings.begin(), recovered->warnings.end(),
+            recovered.warnings.begin(), recovered.warnings.end(),
             [](const RecordingWarning& w) { return w.code == "recover.media_outside"; }));
         CHECK(app->head().items.size() == 0);
         CHECK(app->recoverable().empty());
@@ -1475,9 +1428,8 @@ TEST_CASE("recovery never reads or repairs recordings through a link out of the 
     }
     SUBCASE("without one: nothing to put back, nothing changed") {
         REQUIRE(writeFileAtomic(u.folder(left) / "autosave-1.json", "garbage"));
-        auto r = app->recoverSession(left);
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == "recover.damaged");
+        auto r = requireError(app->recoverSession(left));
+        CHECK(r.code == "recover.damaged");
         CHECK(app->head().project->name == "Current work");
     }
     CHECK(digests(outside) == before);
@@ -1494,24 +1446,22 @@ TEST_CASE("recovery keeps a media folder that resolves inside the session, whate
         auto earlier = u.run(left);
         cmd::Dispatcher d(registry, *earlier);
         REQUIRE(d.execute({"track.add", json::Value::object(), kUnit}));
-        auto t = earlier->beginTransaction(kUnit, "Media folder");
-        REQUIRE(t);
+        auto t = requireValue(earlier->beginTransaction(kUnit, "Media folder"));
         auto project = earlier->txn().project();
         project.mediaDir = setting;
         earlier->txn().setProject(project);
-        REQUIRE(earlier->commitTransaction(*t));
+        REQUIRE(earlier->commitTransaction(t));
         earlier->setFixedClock(1'060'000);
         earlier->tick();
     }
     fs::create_directories(u.folder(left) / "intermediate");
     leaveRecording(u.folder(left) / "audio" / "rec" / "take.wav");
     auto app = u.run("20261114-100000-1");
-    auto recovered = app->recoverSession(left);
-    REQUIRE_MESSAGE(recovered, (recovered ? std::string() : recovered.error().toString()));
+    auto recovered = requireValue(app->recoverSession(left));
     CHECK(app->head().project->mediaDir == setting);
-    CHECK(std::none_of(recovered->warnings.begin(), recovered->warnings.end(),
+    CHECK(std::none_of(recovered.warnings.begin(), recovered.warnings.end(),
                        [](const RecordingWarning& w) { return w.code == "recover.media_dir"; }));
-    CHECK(recovered->recovered.size() == 1);
+    CHECK(recovered.recovered.size() == 1);
     CHECK(app->head().items.size() == 1);
 }
 
@@ -1534,9 +1484,8 @@ TEST_CASE("a named autosave must be newer than the file as the project was opene
         p.rename("Saved after it");
         REQUIRE(p.app->save("song.json"));  // holds autosave-1's work and more
         REQUIRE(p.app->open("song.json"));
-        auto r = d.execute({"project.recover", args, kUnit});
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == "recover.no_autosave");
+        auto r = requireError(d.execute({"project.recover", args, kUnit}));
+        CHECK(r.code == "recover.no_autosave");
         CHECK(p.app->head().project->name == "Saved after it");
     }
     SUBCASE("newer than the file as opened, though saved over since: opened") {
@@ -1544,7 +1493,7 @@ TEST_CASE("a named autosave must be newer than the file as the project was opene
         p.rename("Saved over");
         REQUIRE(p.app->save("song.json"));  // the question before opening it offers Save
         auto r = d.execute({"project.recover", args, kUnit});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+        REQUIRE(r);
         CHECK(p.app->head().project->name == "Autosaved");
     }
 }
@@ -1576,16 +1525,14 @@ TEST_CASE("recovery opens no file through a link out of the session") {
 
     SUBCASE("a sidecar link: the take is not placed from it") {
         CHECK(app->recoverableSessions().front().recordings == 0);
-        auto r = app->recoverSession(left);
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        CHECK(r->recovered.empty());
+        auto r = requireValue(app->recoverSession(left));
+        CHECK(r.recovered.empty());
         CHECK(app->head().items.size() == 0);
     }
     SUBCASE("a sidecar link and no readable autosave: nothing to put back, nothing changed") {
         REQUIRE(writeFileAtomic(folder / "autosave-1.json", "damaged"));
-        auto r = app->recoverSession(left);
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == "recover.damaged");
+        auto r = requireError(app->recoverSession(left));
+        CHECK(r.code == "recover.damaged");
         CHECK(app->head().project->name == "Current work");
     }
 }
@@ -1670,7 +1617,7 @@ TEST_CASE("an autosave offered after a first save or a save as survives saving f
     args["autosave"] = true;
     args["autosave_file"] = offered.filename().string();
     auto r = d.execute({"project.recover", args, kUnit});
-    REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+    REQUIRE(r);
     CHECK(p.app->head().project->name == "Autosaved");
 }
 
@@ -1705,10 +1652,9 @@ TEST_CASE(
     SUBCASE("with a readable autosave: on the track it was recorded on") {
         journal("[0,144,60,100]\n[24000,128,60,0]\n{\"captured\":48000}\n[30000,144");
         CHECK(app->recoverableSessions().front().recordings == 1);
-        auto r = app->recoverSession(left);
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        REQUIRE(r->recovered.size() == 1);
-        CHECK(r->recovered.front().track == "tr_1");
+        auto r = requireValue(app->recoverSession(left));
+        REQUIRE(r.recovered.size() == 1);
+        CHECK(r.recovered.front().track == "tr_1");
         REQUIRE(app->head().midi.size() == 1);
         const auto& seq = app->head().midi.begin()->value->sequence;
         REQUIRE(seq.notes.size() == 1);
@@ -1720,10 +1666,9 @@ TEST_CASE(
     SUBCASE("without one: on the Recovered channel") {
         REQUIRE(writeFileAtomic(folder / "autosave-1.json", "garbage"));
         journal("[0,144,60,100]\n[24000,128,60,0]\n{\"captured\":48000}\n");
-        auto r = app->recoverSession(left);
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        REQUIRE(r->recovered.size() == 1);
-        const auto* track = app->head().tracks.find(*model::Id::parse(r->recovered.front().track));
+        auto r = requireValue(app->recoverSession(left));
+        REQUIRE(r.recovered.size() == 1);
+        const auto* track = app->head().tracks.find(*model::Id::parse(r.recovered.front().track));
         REQUIRE(track);
         CHECK(track->name == "Recovered");
         CHECK(app->head().midi.size() == 1);
@@ -1732,9 +1677,8 @@ TEST_CASE(
         REQUIRE(writeFileAtomic(folder / "autosave-1.json", "garbage"));
         journal("{\"captured\":48000}\n");
         CHECK(app->recoverableSessions().front().recordings == 0);
-        auto r = app->recoverSession(left);
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == "recover.damaged");
+        auto r = requireError(app->recoverSession(left));
+        CHECK(r.code == "recover.damaged");
         CHECK(app->head().project->name == "Current work");
     }
 }
@@ -1821,9 +1765,8 @@ TEST_CASE("a MIDI journal's 8-bit data puts nothing back, replaces nothing, save
         REQUIRE(writeFileAtomic(u.folder("earlier") / "autosave-1.json", "damaged"));
         auto app = u.run("current");
         rename(*app, "Current work");
-        auto r = app->recoverSession("earlier");
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == "recover.damaged");
+        auto r = requireError(app->recoverSession("earlier"));
+        CHECK(r.code == "recover.damaged");
         CHECK(app->head().project->name == "Current work");
     }
     SUBCASE("a saved project: what is put back saves and reopens") {
@@ -1839,14 +1782,14 @@ TEST_CASE("a MIDI journal's 8-bit data puts nothing back, replaces nothing, save
                                                            "[30000,144,255,100]\n"
                                                            "{\"captured\":48000}\n"));
         auto r = p.app->recover({}, {});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+        REQUIRE(r);
         REQUIRE(p.app->head().midi.size() == 1);
         const auto& notes = p.app->head().midi.begin()->value->sequence.notes;
         REQUIRE(notes.size() == 1);
         CHECK(notes.front().pitch == 60);
         REQUIRE(p.app->save(saved));
         auto opened = p.app->open(saved);
-        CHECK_MESSAGE(opened, (opened ? std::string() : opened.error().toString()));
+        CHECK(opened);
     }
 }
 
@@ -1858,27 +1801,25 @@ TEST_CASE("record.commit refuses MIDI that is not a channel message of 7-bit dat
     cmd::Dispatcher d(registry, *p.app);
     REQUIRE(d.execute({"track.add", json::Value::object(), kUnit}));
     auto commit = [&](std::string_view bytes) {
-        auto args = json::parse(
+        auto args = requireValue(json::parse(
             std::string(R"({"takes":[{"track":"tr_1","file":"","hash":"","start_sample":0,)") +
             R"("frames":48000,"sample_rate":48000,"midi":true,"loop_start":0,"loop_end":0,)" +
             R"("overflow_frames":0,"segments":[{"file_frame":0,"timeline":0}],)" +
             R"("events":[{"timeline":0,"run":0,"voice":-1,"bytes":)" + std::string(bytes) +
-            R"(}]}],"punch":{"enabled":false,"start":0,"end":0}})");
-        REQUIRE(args);
-        return d.execute({"record.commit", *args, kUnit});
+            R"(}]}],"punch":{"enabled":false,"start":0,"end":0}})"));
+        return d.execute({"record.commit", args, kUnit});
     };
     for (const char* bytes : {"[144,255,100]", "[144,60,128]", "[248,0,0]", "[112,60,0]",
                               "[144,60]", "[144,60,100,0]"}) {
         INFO(bytes);
-        auto r = commit(bytes);
-        REQUIRE_FALSE(r);
-        INFO(r.error().toString());
-        CHECK(r.error().code == "record.midi");
-        CHECK(r.error().path == "/args/takes/0/events/0/bytes");
+        auto r = requireError(commit(bytes));
+        INFO(r.toString());
+        CHECK(r.code == "record.midi");
+        CHECK(r.path == "/args/takes/0/events/0/bytes");
         CHECK(p.app->head().midi.empty());
     }
     auto good = commit("[144,60,100]");  // the same arguments, a note-on
-    REQUIRE_MESSAGE(good, (good ? std::string() : good.error().toString()));
+    REQUIRE(good);
     CHECK(p.app->head().midi.size() == 1);
 }
 
@@ -1900,16 +1841,15 @@ TEST_CASE("record.commit refuses clocks and runs no recording can have") {
                                                 {"file_frame", "0"},      {"segment_timeline", "0"},
                                                 {"timeline", "0"},        {"run", "0"}};
         f[bad.key] = bad.value;
-        auto args = json::parse(
+        auto args = requireValue(json::parse(
             R"({"takes":[{"track":"tr_1","file":"","hash":"","start_sample":)" + f["start_sample"] +
             R"(,"frames":)" + f["frames"] + R"(,"sample_rate":)" + f["sample_rate"] +
             R"(,"midi":true,"loop_start":)" + f["loop_start"] + R"(,"loop_end":)" + f["loop_end"] +
             R"(,"overflow_frames":)" + f["overflow_frames"] + R"(,"segments":[{"file_frame":)" +
             f["file_frame"] + R"(,"timeline":)" + f["segment_timeline"] +
             R"(}],"events":[{"timeline":)" + f["timeline"] + R"(,"run":)" + f["run"] +
-            R"(,"voice":-1,"bytes":[144,60,100]}]}],"punch":{"enabled":false,"start":0,"end":0}})");
-        REQUIRE(args);
-        return d.execute({"record.commit", *args, kUnit});
+            R"(,"voice":-1,"bytes":[144,60,100]}]}],"punch":{"enabled":false,"start":0,"end":0}})"));
+        return d.execute({"record.commit", args, kUnit});
     };
     const std::string huge = "4611686018427387904", hugeBack = "-4611686018427387904";  // 2^62
     const std::string past = "281474976710657";                                         // 2^48 + 1
@@ -1930,19 +1870,18 @@ TEST_CASE("record.commit refuses clocks and runs no recording can have") {
     };
     for (const auto& [bad, path] : cases) {
         INFO(bad.key << " = " << bad.value);
-        auto r = commit(bad);
-        REQUIRE_FALSE(r);
-        INFO(r.error().toString());
-        CHECK(r.error().code == "command.invalid_args");
-        REQUIRE(r.error().details.size() == 1);
-        const Error& field = r.error().details[0];
+        auto r = requireError(commit(bad));
+        INFO(r.toString());
+        CHECK(r.code == "command.invalid_args");
+        REQUIRE(r.details.size() == 1);
+        const Error& field = r.details[0];
         CHECK(field.code == "schema.out_of_range");
         CHECK(field.path == path);
         CHECK(field.hint.starts_with("valid range: "));
         CHECK(p.app->head().midi.empty());
     }
     auto good = commit({"timeline", "281474976710656"});  // 2^48 itself: the bound holds
-    REQUIRE_MESSAGE(good, (good ? std::string() : good.error().toString()));
+    REQUIRE(good);
     CHECK(p.app->head().midi.size() == 1);
 }
 
@@ -1959,16 +1898,15 @@ TEST_CASE("record.commit refuses a punch or a loop no recording can have") {
         std::string loopStart = "0", loopEnd = "0";
     };
     auto commit = [&](const Args& a) {
-        auto args = json::parse(
+        auto args = requireValue(json::parse(
             std::string(R"({"takes":[{"track":"tr_1","file":"","hash":"","start_sample":0,)") +
             R"("frames":48000,"sample_rate":48000,"midi":true,"loop_start":)" + a.loopStart +
             R"(,"loop_end":)" + a.loopEnd +
             R"(,"overflow_frames":0,"segments":[{"file_frame":0,"timeline":0}],)" +
             R"("events":[{"timeline":0,"run":0,"voice":-1,"bytes":[144,60,100]},)" +
             R"({"timeline":24000,"run":0,"voice":-1,"bytes":[128,60,0]}]}],"punch":)" + a.punch +
-            "}");
-        REQUIRE(args);
-        return d.execute({"record.commit", *args, kUnit});
+            "}"));
+        return d.execute({"record.commit", args, kUnit});
     };
     const std::vector<std::tuple<Args, std::string, std::string>> cases = {
         {{R"({"enabled":true,"start":0,"end":1e300})"}, "record.punch", "/args/punch/end"},
@@ -1985,22 +1923,21 @@ TEST_CASE("record.commit refuses a punch or a loop no recording can have") {
     };
     for (const auto& [args, code, path] : cases) {
         INFO(args.punch << " loop " << args.loopStart << ".." << args.loopEnd);
-        auto r = commit(args);
-        REQUIRE_FALSE(r);
-        INFO(r.error().toString());
-        CHECK(r.error().code == code);
-        CHECK(r.error().path == path);
-        CHECK_FALSE(r.error().hint.empty());
+        auto r = requireError(commit(args));
+        INFO(r.toString());
+        CHECK(r.code == code);
+        CHECK(r.path == path);
+        CHECK_FALSE(r.hint.empty());
         CHECK(p.app->head().midi.empty());
     }
     auto good = commit({});  // the same take, punched in at 0..1 s
-    REQUIRE_MESSAGE(good, (good ? std::string() : good.error().toString()));
+    REQUIRE(good);
     CHECK(p.app->head().midi.size() == 1);
     Args looped;  // and [0, 0] means no loop, as in a journal
     looped.loopStart = "0";
     looped.loopEnd = "96000";
     auto withLoop = commit(looped);
-    REQUIRE_MESSAGE(withLoop, (withLoop ? std::string() : withLoop.error().toString()));
+    REQUIRE(withLoop);
 }
 
 TEST_CASE("a recovered take whose Note Out route is gone keeps its voices apart") {
@@ -2066,7 +2003,7 @@ TEST_CASE("a recovered take whose Note Out route is gone keeps its voices apart"
     journal += "{\"captured\":48000}\n";
     REQUIRE(writeFileAtomic(p.app->recordDir() / "Keys-1.midi.jsonl", journal));
     auto r = p.app->recover({}, {});
-    REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+    REQUIRE(r);
     REQUIRE(p.app->head().midi.size() == 1);
     const midi::Sequence actual = p.app->head().midi.begin()->value->sequence;
     REQUIRE(actual.notes.size() == 2);
@@ -2093,9 +2030,8 @@ TEST_CASE("a save that moves or copies the media retires the journal where the t
         const fs::path old = u.folder("earlier") / "media/rec/Keys-1.midi.jsonl";
         REQUIRE(writeFileAtomic(old, journalHeader() + body));
         auto app = u.run("current");
-        auto recovered = app->recoverSession("earlier");
-        REQUIRE(recovered);
-        REQUIRE(recovered->recovered.size() == 1);
+        auto recovered = requireValue(app->recoverSession("earlier"));
+        REQUIRE(recovered.recovered.size() == 1);
         const fs::path saved = u.root / "saved/song.json";
         REQUIRE(app->save(saved));
         CHECK_FALSE(fs::exists(app->recordDir() / old.filename()));
@@ -2166,9 +2102,8 @@ TEST_CASE("replacing an unsaved project without saving discards its journals wit
     REQUIRE(writeFileAtomic(journal, journalHeader() + "[0,144,60,100]\n[24000,128,60,0]\n"
                                                        "{\"captured\":48000}\n"));
     auto app = u.run("current");
-    auto recovered = app->recoverSession("earlier");
-    REQUIRE(recovered);
-    REQUIRE(recovered->recovered.size() == 1);
+    auto recovered = requireValue(app->recoverSession("earlier"));
+    REQUIRE(recovered.recovered.size() == 1);
     REQUIRE(fs::exists(journal));
     SUBCASE("a new project") {
         model::Project replacement;
@@ -2197,8 +2132,7 @@ TEST_CASE("a save that cannot read the autosave folder publishes nothing") {
     p.rename("Saved");
     const auto file = p.root / "song.json";
     REQUIRE(p.app->save(file));
-    const auto saved = readTextFile(file);
-    REQUIRE(saved);
+    const auto saved = requireValue(readTextFile(file));
     p.rename("Autosaved");
     p.app->setFixedClock(1'060'000);
     p.app->tick();
@@ -2226,7 +2160,7 @@ TEST_CASE("a save that cannot read the autosave folder publishes nothing") {
     CHECK(refused.error().code == "project.autosave_folder");
     CHECK(refused.error().path == dir.string());
     CHECK_FALSE(refused.error().hint.empty());
-    CHECK(readTextFile(file).value() == *saved);  // nothing published
+    CHECK(readTextFile(file).value() == saved);  // nothing published
     // Readable again, the save goes through and holds that autosave.
     REQUIRE(p.app->save(file));
     REQUIRE(p.app->open(file));
@@ -2244,10 +2178,9 @@ TEST_CASE("autosave numbers stay within what a project file can hold") {
     REQUIRE(p.app->save(file));
     const auto dir = p.app->autosaveDir();
     auto through = [&] {
-        auto raw = json::parse(readTextFile(file).value());
-        REQUIRE(raw);
-        REQUIRE((*raw)["autosaved_through"].isInt());
-        return (*raw)["autosaved_through"].asInt();
+        auto raw = requireValue(json::parse(readTextFile(file).value()));
+        REQUIRE(raw["autosaved_through"].isInt());
+        return raw["autosaved_through"].asInt();
     };
     SUBCASE("a name above the largest count is not an autosave") {
         fs::create_directories(dir);
@@ -2283,9 +2216,8 @@ TEST_CASE("autosave numbers stay within what a project file can hold") {
     SUBCASE("the model writes no count above the largest") {
         auto doc = model::projectFileToJson(p.app->versions(), false, UINT64_MAX);
         CHECK(doc["autosaved_through"].asInt() == INT64_MAX);
-        auto opened = model::projectFileFromJson(doc);
-        REQUIRE(opened);
-        CHECK(opened->autosavedThrough == std::uint64_t{INT64_MAX});
+        auto opened = requireValue(model::projectFileFromJson(doc));
+        CHECK(opened.autosavedThrough == std::uint64_t{INT64_MAX});
     }
 }
 
@@ -2411,12 +2343,11 @@ TEST_CASE("a save as through a link and .. does not take another folder's journa
     REQUIRE(fs::copy_file(old, theirs));
     REQUIRE(made.lexically_normal() == theirs.lexically_normal());
     REQUIRE_FALSE(fs::equivalent(made, theirs));
-    const auto before = sha256File(theirs);
-    REQUIRE(before);
+    const auto before = requireValue(sha256File(theirs));
 
     REQUIRE(p.app->save(retry));
     CHECK(fs::exists(theirs));  // not this save's copy: it stays
-    if (fs::exists(theirs)) CHECK(sha256File(theirs).value() == *before);
+    if (fs::exists(theirs)) CHECK(sha256File(theirs).value() == before);
     CHECK(fs::exists(made));  // the failed attempt's copy, in a folder no file uses
     CHECK(fs::exists(old));   // the first project's journal stays its own
 }
@@ -2441,10 +2372,9 @@ TEST_CASE("an unsaved audio journal recovers loops without a sidecar or autosave
     auto sessions = app->recoverableSessions();
     REQUIRE(sessions.size() == 1);
     CHECK(sessions[0].recordings == 1);
-    auto recovered = app->recoverSession(left);
-    REQUIRE_MESSAGE(recovered, (recovered ? "" : recovered.error().toString()));
-    REQUIRE(recovered->recovered.size() == 1);
-    CHECK(recovered->recovered[0].takes.size() == 2);
+    auto recovered = requireValue(app->recoverSession(left));
+    REQUIRE(recovered.recovered.size() == 1);
+    CHECK(recovered.recovered[0].takes.size() == 2);
     CHECK(app->head().media.begin()->value->frames == 128);
     REQUIRE(app->save(u.root / "saved" / "song.json"));
     CHECK_FALSE(fs::exists(app->recordDir() / "Audio-1.audio.jsonl"));

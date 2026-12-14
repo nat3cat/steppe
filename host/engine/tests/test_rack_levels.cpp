@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <chrono>
 
 #include "../../../tests/file_platform.h"
@@ -26,11 +27,9 @@ TEST_CASE("rack levels: an unwatched oscillator and silent outputs in both execu
             EngineRegistry registry;
             cmd::Dispatcher bus(registry, *app);
             auto run = [&](std::string name, std::string_view args = "{}") {
-                auto result = bus.execute({std::move(name),
-                                           json::parse(args).value(),
-                                           {cmd::Origin::Type::Test, "levels", ""}});
-                REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-                return *result;
+                return requireValue(bus.execute({std::move(name),
+                                                 json::parse(args).value(),
+                                                 {cmd::Origin::Type::Test, "levels", ""}}));
             };
             run("track.add", R"({"name":"Levels"})");
             run("rack.add", R"({"track":"tr_1"})");  // mo_1 out
@@ -74,13 +73,12 @@ TEST_CASE("rack levels: an unwatched oscillator and silent outputs in both execu
             CHECK(levels["modules"]["mo_3"]["out"].asDouble() == 0.0);
             app->stopEngine();
             CHECK(app->moduleOutputLevel(vco, "sub") == 0.0f);
-            auto unknown = bus.execute({"rack.levels",
-                                        json::parse(R"({"rack":"rk_999"})").value(),
-                                        {cmd::Origin::Type::Test, "levels", ""}});
-            REQUIRE_FALSE(unknown);
-            CHECK(unknown.error().code == "rack.unknown");
-            CHECK(unknown.error().path == "/args/rack");
-            CHECK_FALSE(unknown.error().hint.empty());
+            auto unknown = requireError(bus.execute({"rack.levels",
+                                                     json::parse(R"({"rack":"rk_999"})").value(),
+                                                     {cmd::Origin::Type::Test, "levels", ""}}));
+            CHECK(unknown.code == "rack.unknown");
+            CHECK(unknown.path == "/args/rack");
+            CHECK_FALSE(unknown.hint.empty());
         }
         std::error_code ec;
         std::filesystem::remove_all(dir, ec);

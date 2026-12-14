@@ -3,6 +3,7 @@
 // The arrange view's editing gestures (P5.6), driven like a user: pointer
 // events through the root; the model read back; one history entry each.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "gui_fixture.h"
 #include "image_checks.h"
 #include "test_support.h"
@@ -422,15 +423,14 @@ TEST_CASE("automation lanes: shown under their strip, points added, moved and de
     };
     f.view->setTcpCallbacks(std::move(cb));
     const model::Id track = f.view->trackLayout().rows()[0].track;
-    auto added = f.dispatcher->execute(
+    auto added = requireValue(f.dispatcher->execute(
         {"env.add",
          json::parse(
              R"({"track":")" + track.str() +
              R"(","param":"volume","points":[{"beat":0,"value":0},{"beat":16,"value":-12}]})")
              .value(),
-         kUi});
-    REQUIRE(added);
-    const model::Id env = *model::Id::parse((*added)["env"].asString());
+         kUi}));
+    const model::Id env = *model::Id::parse(added["env"].asString());
     f.sync();
     // The lane is the row right under its strip, shorter, with no items on it.
     const auto lane = f.view->trackLayout().indexOfEnv(env);
@@ -482,14 +482,13 @@ TEST_CASE("automation lanes: items inserted, edited inside, moved, resized, pool
     Fixture f;
     if (!f.ok) return;
     const model::Id track = f.view->trackLayout().rows()[0].track;
-    auto added = f.dispatcher->execute(
+    auto added = requireValue(f.dispatcher->execute(
         {"env.add",
          json::parse(R"({"track":")" + track.str() +
                      R"(","param":"volume","points":[{"beat":0,"value":0},{"beat":32,"value":0}]})")
              .value(),
-         kUi});
-    REQUIRE(added);
-    const model::Id env = *model::Id::parse((*added)["env"].asString());
+         kUi}));
+    const model::Id env = *model::Id::parse(added["env"].asString());
     f.sync();
     const auto lane = f.view->trackLayout().indexOfEnv(env);
     REQUIRE(lane);
@@ -627,9 +626,8 @@ TEST_CASE("arrange gestures: the mouse map rebinds modifiers per context (gap lo
     REQUIRE(g.mouse.set("item.drag", ui::kAlt, ""));
     CHECK(g.mouse.behaviour("item.drag", ui::kAlt) == "copy");
     CHECK(g.mouse.behaviour("item.drag", ui::kCtrl | ui::kAlt | ui::kShift) == "copy");
-    auto restored = views::MouseMap::fromJson(g.mouse.toJson());
-    REQUIRE(restored);
-    CHECK(restored->behaviour("item.drag", ui::kAlt) == "copy");
+    auto restored = requireValue(views::MouseMap::fromJson(g.mouse.toJson()));
+    CHECK(restored.behaviour("item.drag", ui::kAlt) == "copy");
 }
 
 TEST_CASE("arrange gestures: Alt on an item's right edge stretches it (length and play rate)") {
@@ -680,13 +678,12 @@ TEST_CASE("arrange gestures: a move that overlaps another item crossfades both o
 TEST_CASE("automation lanes: a plugin parameter's lane uses the plugin's range and curve") {
     Fixture f;
     if (!f.ok) return;
-    auto listed = f.dispatcher->execute({"plugin.list", json::Value::object(), kUi});
-    REQUIRE(listed);
+    auto listed = requireValue(f.dispatcher->execute({"plugin.list", json::Value::object(), kUi}));
     // A stock effect with a continuous semantic parameter (partial builds have none).
     std::string fxId, key;
     std::shared_ptr<params::DescribedParam> spec;
     const model::Id track = f.view->trackLayout().rows()[0].track;
-    for (const json::Value& p : (*listed)["plugins"].asArray()) {
+    for (const json::Value& p : listed["plugins"].asArray()) {
         if (p.find("instrument") && p.find("instrument")->asBool()) continue;
         auto added =
             f.dispatcher->execute({"fx.add",
@@ -717,15 +714,14 @@ TEST_CASE("automation lanes: a plugin parameter's lane uses the plugin's range a
         return;
     }
     const double high = params::fromNormalized(spec->spec, 0.9);
-    auto added = f.dispatcher->execute(
+    auto added = requireValue(f.dispatcher->execute(
         {"env.add",
          json::parse(R"({"fx":")" + fxId + R"(","param":")" + key +
                      R"(","points":[{"beat":0,"value":)" + std::to_string(spec->spec.def) +
                      R"(},{"beat":16,"value":)" + std::to_string(high) + "}]}")
              .value(),
-         kUi});
-    REQUIRE_MESSAGE(added, (added ? std::string() : added.error().toString()));
-    const model::Id env = *model::Id::parse((*added)["env"].asString());
+         kUi}));
+    const model::Id env = *model::Id::parse(added["env"].asString());
     // Without the app's scale source the lane is not shown; with it, it is.
     f.sync();
     CHECK_FALSE(f.view->trackLayout().indexOfEnv(env));
@@ -756,8 +752,7 @@ TEST_CASE("automation lanes: a plug-in described by a list (a VST3) gets its par
     options.workdir = std::filesystem::temp_directory_path() /
                       ("supple-scales-test-" + std::to_string(testProcessId()));
     {
-        auto app = engine::EngineApp::create(options);
-        REQUIRE(app);
+        auto app = requireValue(engine::EngineApp::create(options));
         cmd::Registry registry;
         cmd::Command<json::Value, json::Value> describe;
         describe.name = "fx.describe";
@@ -778,7 +773,7 @@ TEST_CASE("automation lanes: a plug-in described by a list (a VST3) gets its par
                 .value();
         };
         registry.add(std::move(describe));
-        cmd::Dispatcher dispatcher(registry, **app);
+        cmd::Dispatcher dispatcher(registry, *app);
         gui::PluginScales scales(dispatcher);
         model::Envelope vst3;
         vst3.target = {*model::Id::parse("fx_1"), "1"};
@@ -820,10 +815,9 @@ TEST_CASE("TCP: a chain with a modulated plug-in marks its fx as the mixer does"
         return b;
     };
     CHECK(fxButton()->mark().empty());
-    auto d = run("fx.describe", R"({"fx":")" + fx + R"(","full":true})");
-    REQUIRE(d);
+    auto d = requireValue(run("fx.describe", R"({"fx":")" + fx + R"(","full":true})"));
     std::string param;
-    for (const auto& m : d->find("params")->asObject())
+    for (const auto& m : d.find("params")->asObject())
         if (const json::Value* mod = m.value.find("modulatable"); mod && mod->asBool()) {
             param = m.key;
             break;
@@ -872,9 +866,8 @@ TEST_CASE(
         return (*scales)(e);
     };
     std::vector<std::string> params;
-    auto d = run("fx.describe", R"({"fx":")" + fx + R"(","full":true})");
-    REQUIRE(d);
-    for (const auto& m : d->find("params")->asObject())
+    auto d = requireValue(run("fx.describe", R"({"fx":")" + fx + R"(","full":true})"));
+    for (const auto& m : d.find("params")->asObject())
         if (const json::Value* mod = m.value.find("modulatable"); mod && mod->asBool())
             params.push_back(m.key);
     REQUIRE(params.size() >= 2);
@@ -985,10 +978,10 @@ TEST_CASE("automation lanes: twin lanes' titles say their chain place or their i
     };
     const model::Id first = f.itemOnRow(0);
     const model::Id track = f.item(first).track;
-    auto second = run("item.add", R"({"track":")" + track.str() +
-                                      R"(","position":64,"notation":"voice k; 1: C4:w"})");
-    REQUIRE(second);
-    const model::Id other = *model::Id::parse((*second)["item"].asString());
+    auto second =
+        requireValue(run("item.add", R"({"track":")" + track.str() +
+                                         R"(","position":64,"notation":"voice k; 1: C4:w"})"));
+    const model::Id other = *model::Id::parse(second["item"].asString());
     auto onTake = [&](model::Id item) -> std::optional<std::string> {
         auto added = run(
             "fx.add", R"({"take":")" + f.item(item).activeTake->str() + R"(","plugin":"Teasel"})");
@@ -1001,10 +994,10 @@ TEST_CASE("automation lanes: twin lanes' titles say their chain place or their i
         return;
     }
     auto envOn = [&](const std::string& fx) {
-        auto added = run(
-            "env.add", R"({"fx":")" + fx + R"(","param":"drive","points":[{"beat":0,"value":3}]})");
-        REQUIRE(added);
-        return *model::Id::parse((*added)["env"].asString());
+        auto added = requireValue(
+            run("env.add",
+                R"({"fx":")" + fx + R"(","param":"drive","points":[{"beat":0,"value":3}]})"));
+        return *model::Id::parse(added["env"].asString());
     };
     const model::Id ea = envOn(*a), eb = envOn(*b);
     const model::Session& s = f.app->head();
@@ -1020,10 +1013,9 @@ TEST_CASE("automation lanes: twin lanes' titles say their chain place or their i
                            "bar " + barOf(other) + ")");
     CHECK(title(ea) != title(eb));
     // A second Teasel in the first take's chain: each is numbered by its place.
-    auto twin =
-        run("fx.add", R"({"take":")" + f.item(first).activeTake->str() + R"(","plugin":"Teasel"})");
-    REQUIRE(twin);
-    const model::Id ec = envOn((*twin)["fx"].asString());
+    auto twin = requireValue(run(
+        "fx.add", R"({"take":")" + f.item(first).activeTake->str() + R"(","plugin":"Teasel"})"));
+    const model::Id ec = envOn(twin["fx"].asString());
     const model::Session& now = f.app->head();
     auto titleNow = [&](model::Id env) {
         return views::envTitle(*now.envelopes.find(env), now, nullptr);
@@ -1032,7 +1024,7 @@ TEST_CASE("automation lanes: twin lanes' titles say their chain place or their i
     CHECK(titleNow(ec).starts_with("Teasel 2 · drive (take"));
     // Alone on its track, a take effect's lane is just "(take)".
     REQUIRE(run("item.remove", R"({"item":")" + other.str() + R"("})"));
-    REQUIRE(run("fx.remove", R"({"fx":")" + (*twin)["fx"].asString() + R"("})"));
+    REQUIRE(run("fx.remove", R"({"fx":")" + twin["fx"].asString() + R"("})"));
     const model::Session& alone = f.app->head();
     CHECK(views::envTitle(*alone.envelopes.find(ea), alone, nullptr) == "Teasel · drive (take)");
 }
@@ -1040,15 +1032,14 @@ TEST_CASE("automation lanes: twin lanes' titles say their chain place or their i
 TEST_CASE("automation lanes: an item's take FX parameter gets a lane on the item's track") {
     Fixture f;
     if (!f.ok) return;
-    auto listed = f.dispatcher->execute({"plugin.list", json::Value::object(), kUi});
-    REQUIRE(listed);
+    auto listed = requireValue(f.dispatcher->execute({"plugin.list", json::Value::object(), kUi}));
     const model::Id item = f.itemOnRow(0);
     const model::Id track = f.item(item).track;
     const model::Id take = *f.item(item).activeTake;
     // A stock effect with a continuous semantic parameter, on the take's chain.
     std::string fxId, key;
     std::shared_ptr<params::DescribedParam> spec;
-    for (const json::Value& p : (*listed)["plugins"].asArray()) {
+    for (const json::Value& p : listed["plugins"].asArray()) {
         if (p.find("instrument") && p.find("instrument")->asBool()) continue;
         auto added =
             f.dispatcher->execute({"fx.add",
@@ -1084,15 +1075,14 @@ TEST_CASE("automation lanes: an item's take FX parameter gets a lane on the item
     };
     // An item's take FX envelope is in timeline position (session-model).
     const double high = params::fromNormalized(spec->spec, 0.9);
-    auto added = f.dispatcher->execute(
+    auto added = requireValue(f.dispatcher->execute(
         {"env.add",
          json::parse(R"({"fx":")" + fxId + R"(","param":")" + key +
                      R"(","points":[{"beat":0,"value":)" + std::to_string(spec->spec.def) +
                      R"(},{"beat":16,"value":)" + std::to_string(high) + "}]}")
              .value(),
-         kUi});
-    REQUIRE_MESSAGE(added, (added ? std::string() : added.error().toString()));
-    const model::Id env = *model::Id::parse((*added)["env"].asString());
+         kUi}));
+    const model::Id env = *model::Id::parse(added["env"].asString());
     (void)f.dispatcher->execute(
         {"env.set", json::parse(R"({"env":")" + env.str() + R"(","visible":true})").value(), kUi});
     f.sync();
@@ -1138,18 +1128,17 @@ TEST_CASE("automation lanes: an item's take FX parameter gets a lane on the item
     gui::test::snapshot(*f.root, "take-fx-lane-dimmed.png");
     const std::size_t lanesBefore = f.view->trackLayout().rows().size();
     // Another take active: the effect plays nowhere, so all of the lane is dimmed.
-    auto second = f.dispatcher->execute(
+    auto second = requireValue(f.dispatcher->execute(
         {"take.add",
          json::parse(R"({"item":")" + item.str() + R"(","from":")" + take.str() + R"("})").value(),
-         kUi});
-    REQUIRE_MESSAGE(second, (second ? std::string() : second.error().toString()));
-    const std::string secondTake = (*second)["id"].asString();
+         kUi}));
+    const std::string secondTake = second["id"].asString();
     auto activate = [&](const std::string& which) {
         auto r = f.dispatcher->execute(
             {"take.activate",
              json::parse(R"({"item":")" + item.str() + R"(","take":")" + which + R"("})").value(),
              kUi});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+        REQUIRE(r);
         f.sync();
         paint();
     };
@@ -1200,7 +1189,7 @@ TEST_CASE("automation lanes: an item's take FX parameter gets a lane on the item
          json::parse(R"({"item":")" + item.str() + R"(","track":")" + other.str() + R"("})")
              .value(),
          kUi});
-    REQUIRE_MESSAGE(moved, (moved ? std::string() : moved.error().toString()));
+    REQUIRE(moved);
     f.sync();
     lane = f.view->trackLayout().indexOfEnv(env);
     REQUIRE(lane);
@@ -1237,10 +1226,9 @@ TEST_CASE(
     CHECK(g.selection() == std::vector<model::Id>{f.opened[0]});
     CHECK(f.steps() == steps + 1);
     // Over a range: from the start of the bar holding the start to the end.
-    auto ranged = g.newMidiItem(f.view->trackLayout().rows()[1].track, 5.0, 13.0);
-    REQUIRE(ranged);
-    CHECK(f.item(*ranged).position == doctest::Approx(4.0));
-    CHECK(f.item(*ranged).length == doctest::Approx(9.0));
+    auto ranged = requireValue(g.newMidiItem(f.view->trackLayout().rows()[1].track, 5.0, 13.0));
+    CHECK(f.item(ranged).position == doctest::Approx(4.0));
+    CHECK(f.item(ranged).length == doctest::Approx(9.0));
 }
 
 TEST_CASE("arrange clipboard: copy, cut, paste onto another channel, duplicate") {
@@ -1700,12 +1688,11 @@ TEST_CASE("a hand-set seam elsewhere survives a seam drag and a lane click") {
     };
     const std::string a = stored(pieces[0]), b = stored(pieces[1]);
     auto handSet = [&] {
-        auto got = f.dispatcher->execute(
+        auto got = requireValue(f.dispatcher->execute(
             {"take.comp.get", json::parse(R"({"item":")" + pieces[0].str() + R"("})").value(),
-             kUi});
-        REQUIRE(got);
-        CHECK_FALSE(got->find("uniform")->asBool());
-        const json::Value* differing = got->find("differing_seams");
+             kUi}));
+        CHECK_FALSE(got.find("uniform")->asBool());
+        const json::Value* differing = got.find("differing_seams");
         REQUIRE(differing);
         REQUIRE(differing->size() == 1);
         const json::Value& seam = differing->asArray()[0];
@@ -1760,10 +1747,9 @@ TEST_CASE("a hand-set seam elsewhere survives a seam drag and a lane click") {
     f.drag({xs, r2.y + 3}, {xs + 8, r2.y + 3}, ui::kShift);
     REQUIRE(sent.size() == 3);
     REQUIRE(sent[2][0].args.find("crossfade"));
-    const auto got = f.dispatcher->execute(
-        {"take.comp.get", json::parse(R"({"item":")" + pieces[0].str() + R"("})").value(), kUi});
-    REQUIRE(got);
-    CHECK(got->find("uniform")->asBool());
+    const auto got = requireValue(f.dispatcher->execute(
+        {"take.comp.get", json::parse(R"({"item":")" + pieces[0].str() + R"("})").value(), kUi}));
+    CHECK(got.find("uniform")->asBool());
     CHECK(f.item(pieces[0]).fadeOut.shape == model::FadeShape::Cos);
 }
 
@@ -1886,18 +1872,16 @@ TEST_CASE("an edit-grouped track comps every member with take.comp; a member tha
     // the lead's track is the group's reference), holding a copy of the item
     // over the same span (the same takes, so take.comp gives both the same
     // crossfades).
-    const auto other =
-        f.dispatcher->execute({"track.add", json::parse(R"({"name":"Room"})").value(), kUi});
-    REQUIRE(other);
-    const model::Id room = *model::Id::parse(other->find("track")->asString());
+    const auto other = requireValue(
+        f.dispatcher->execute({"track.add", json::parse(R"({"name":"Room"})").value(), kUi}));
+    const model::Id room = *model::Id::parse(other.find("track")->asString());
     json::Value copy = json::Value::object();
     copy["item"] = it.str();
     copy["to"] = position + length + 8;
-    const auto copied = f.dispatcher->execute({"item.duplicate", copy, kUi});
-    REQUIRE(copied);
+    const auto copied = requireValue(f.dispatcher->execute({"item.duplicate", copy, kUi}));
     json::Value move = json::Value::object();
-    REQUIRE(copied->find("id"));
-    move["item"] = copied->find("id")->asString();
+    REQUIRE(copied.find("id"));
+    move["item"] = copied.find("id")->asString();
     move["track"] = room.str();
     move["position"] = position;
     REQUIRE(f.dispatcher->execute({"item.move", move, kUi}));
@@ -1906,10 +1890,9 @@ TEST_CASE("an edit-grouped track comps every member with take.comp; a member tha
     group["members"] = json::Value::array();
     group["members"].push_back(track.str());
     group["members"].push_back(room.str());
-    auto made = f.dispatcher->execute({"group.add", group, kUi});
-    REQUIRE(made);
+    auto made = requireValue(f.dispatcher->execute({"group.add", group, kUi}));
     json::Value links = json::Value::object();
-    links["group"] = made->find("group")->asString();
+    links["group"] = made.find("group")->asString();
     links["links"] = json::Value::array();
     links["links"].push_back("edit");
     REQUIRE(f.dispatcher->execute({"group.set", links, kUi}));
@@ -1972,9 +1955,8 @@ TEST_CASE("an edit-grouped track comps every member with take.comp; a member tha
     {
         json::Value ask = json::Value::object();
         ask["item"] = it.str();
-        const auto back = f.dispatcher->execute({"take.comp.get", ask, kUi});
-        REQUIRE(back);
-        const json::Value* differing = back->find("differing_members");
+        const auto back = requireValue(f.dispatcher->execute({"take.comp.get", ask, kUi}));
+        const json::Value* differing = back.find("differing_members");
         REQUIRE(differing);
         REQUIRE(differing->asArray().size() == 1);
         CHECK(differing->asArray()[0].asString() == room.str());
@@ -1987,11 +1969,9 @@ TEST_CASE("an edit-grouped track comps every member with take.comp; a member tha
     auto differing = [&] {
         json::Value ask = json::Value::object();
         ask["item"] = it.str();
-        const auto back = f.dispatcher->execute({"take.comp.get", ask, kUi});
-        REQUIRE(back);
+        const auto back = requireValue(f.dispatcher->execute({"take.comp.get", ask, kUi}));
         std::vector<std::string> out;
-        for (const auto& t : back->find("differing_members")->asArray())
-            out.push_back(t.asString());
+        for (const auto& t : back.find("differing_members")->asArray()) out.push_back(t.asString());
         return out;
     };
     // An ordinary gesture on the lead sends no crossfade, so each member
@@ -2076,18 +2056,16 @@ Band bandOf(Fixture& f, bool locked) {
     b.heard = heard;
     b.track = f.item(it).track;
     const double position = f.item(it).position, length = f.item(it).length;
-    const auto other = f.dispatcher->execute(
+    const auto other = requireValue(f.dispatcher->execute(
         {"track.add", json::parse(locked ? R"({"name":"Room"})" : R"({"name":"Bass"})").value(),
-         kUi});
-    REQUIRE(other);
-    b.other = *model::Id::parse(other->find("track")->asString());
+         kUi}));
+    b.other = *model::Id::parse(other.find("track")->asString());
     if (locked) {
         json::Value copy = json::Value::object();
         copy["item"] = it.str();
         copy["to"] = position + length + 8;
-        const auto copied = f.dispatcher->execute({"item.duplicate", copy, kUi});
-        REQUIRE(copied);
-        b.otherItem = *model::Id::parse(copied->find("id")->asString());
+        const auto copied = requireValue(f.dispatcher->execute({"item.duplicate", copy, kUi}));
+        b.otherItem = *model::Id::parse(copied.find("id")->asString());
         json::Value move = json::Value::object();
         move["item"] = b.otherItem.str();
         move["track"] = b.other.str();
@@ -2102,9 +2080,8 @@ Band bandOf(Fixture& f, bool locked) {
         add["track"] = b.other.str();
         add["position"] = position;
         add["notation"] = "1: C2:q r:*";
-        auto bass = f.dispatcher->execute({"item.add", add, kUi});
-        REQUIRE(bass);
-        b.otherItem = *model::Id::parse(bass->find("item")->asString());
+        auto bass = requireValue(f.dispatcher->execute({"item.add", add, kUi}));
+        b.otherItem = *model::Id::parse(bass.find("item")->asString());
         json::Value len = json::Value::object();
         len["item"] = b.otherItem.str();
         len["length"] = length;
@@ -2115,10 +2092,9 @@ Band bandOf(Fixture& f, bool locked) {
     group["members"] = json::Value::array();
     group["members"].push_back(b.track.str());
     group["members"].push_back(b.other.str());
-    auto made = f.dispatcher->execute({"group.add", group, kUi});
-    REQUIRE(made);
+    auto made = requireValue(f.dispatcher->execute({"group.add", group, kUi}));
     json::Value links = json::Value::object();
-    links["group"] = made->find("group")->asString();
+    links["group"] = made.find("group")->asString();
     links["links"] = json::Value::array();
     links["links"].push_back("edit");
     REQUIRE(f.dispatcher->execute({"group.set", links, kUi}));
@@ -2451,9 +2427,8 @@ TEST_CASE("arrange menu consolidates audio and heals compatible splits with shar
     args["item"] = audio.str();
     const auto span = model::itemSpan(f.app->head(), f.item(audio));
     args["at"] = f.app->head().timeMap->beatAt((span.startSec + span.endSec) / 2);
-    auto split = f.dispatcher->execute({"item.split", args, kUi});
-    REQUIRE(split);
-    const auto right = *model::Id::parse(split->find("right")->asString());
+    auto split = requireValue(f.dispatcher->execute({"item.split", args, kUi}));
+    const auto right = *model::Id::parse(split.find("right")->asString());
     f.sync();
     f.view->gestures().setSelection({audio, right});
     rightClick(f, onItem(f, audio, f.rectOf(audio).y + f.rectOf(audio).h / 2));
@@ -2620,9 +2595,8 @@ TEST_CASE("the renders act on every selected item; deleting FX empties their tra
     if (!f.ok) return;
     const model::Id audio = f.itemOnRow(0), midi = f.itemOnRow(1, true);
     const model::Id track = f.item(audio).track;
-    auto listed = f.dispatcher->execute({"plugin.list", json::Value::object(), kUi});
-    REQUIRE(listed);
-    for (const json::Value& p : (*listed)["plugins"].asArray())  // an effect, where there is one
+    auto listed = requireValue(f.dispatcher->execute({"plugin.list", json::Value::object(), kUi}));
+    for (const json::Value& p : listed["plugins"].asArray())  // an effect, where there is one
         if (!(p.find("instrument") && p.find("instrument")->asBool()) &&
             f.dispatcher->execute({"fx.add",
                                    json::parse(R"({"track":")" + track.str() + R"(","plugin":")" +
@@ -2714,9 +2688,7 @@ TEST_CASE("arrange gestures: the menus paste where they open; the menu bar's has
     };
     // Two MIDI items four bars apart on a new channel.
     auto exec = [&](const char* command, const char* args) {
-        auto r = f.dispatcher->execute({command, json::parse(args).value(), kUi});
-        REQUIRE(r);
-        return *r;
+        return requireValue(f.dispatcher->execute({command, json::parse(args).value(), kUi}));
     };
     const std::string track = exec("track.add", R"({"name":"Keys"})")["track"].asString();
     const std::string add =
@@ -2767,9 +2739,7 @@ TEST_CASE("arrange gestures: the Item menu sets how a MIDI take sounds against t
     if (!f.ok) return;
     auto& g = f.view->gestures();
     auto exec = [&](const std::string& command, const std::string& args) {
-        auto r = f.dispatcher->execute({command, json::parse(args).value(), kUi});
-        REQUIRE(r);
-        return *r;
+        return requireValue(f.dispatcher->execute({command, json::parse(args).value(), kUi}));
     };
     const std::string track = exec("track.add", R"({"name":"Keys"})")["track"].asString();
     const model::Id midi = *model::Id::parse(
@@ -3263,15 +3233,14 @@ TEST_CASE("an envelope drag over points another client changed is not applied") 
     Fixture f;
     REQUIRE(f.ok);
     const auto track = f.view->trackLayout().rows()[0].track;
-    auto r = f.dispatcher->execute(
+    auto r = requireValue(f.dispatcher->execute(
         {"env.add",
          json::parse(
              R"({"track":")" + track.str() +
              R"(","param":"volume","points":[{"beat":0,"value":0},{"beat":16,"value":-12}]})")
              .value(),
-         kUi});
-    REQUIRE(r);
-    const auto env = *model::Id::parse((*r)["env"].asString());
+         kUi}));
+    const auto env = *model::Id::parse(r["env"].asString());
     f.sync();
     const auto lane = f.view->trackLayout().indexOfEnv(env);
     REQUIRE(lane);
@@ -3298,15 +3267,14 @@ TEST_CASE("automation points: select, move together, marquee, menu, clipboard, s
     Fixture f;
     if (!f.ok) return;
     const model::Id track = f.view->trackLayout().rows()[0].track;
-    auto added = f.dispatcher->execute(
+    auto added = requireValue(f.dispatcher->execute(
         {"env.add",
          json::parse(R"({"track":")" + track.str() +
                      R"(","param":"volume","points":[{"beat":0,"value":-12},{"beat":4,"value":-6},)"
                      R"({"beat":8,"value":-12},{"beat":12,"value":-6}]})")
              .value(),
-         kUi});
-    REQUIRE(added);
-    const model::Id env = *model::Id::parse((*added)["env"].asString());
+         kUi}));
+    const model::Id env = *model::Id::parse(added["env"].asString());
     f.sync();
     const auto lane = f.view->trackLayout().indexOfEnv(env);
     REQUIRE(lane);
@@ -3378,11 +3346,10 @@ TEST_CASE("automation points: select, move together, marquee, menu, clipboard, s
     for (std::size_t i = 4; i < 8; ++i) CHECK(points()[i].shape == model::PointShape::Square);
     CHECK(points()[0].shape == model::PointShape::Linear);
     // Pasting into a pan lane converts the values through the lanes.
-    auto pan = f.dispatcher->execute(
+    auto pan = requireValue(f.dispatcher->execute(
         {"env.add", json::parse(R"({"track":")" + track.str() + R"(","param":"pan"})").value(),
-         kUi});
-    REQUIRE(pan);
-    const model::Id panEnv = *model::Id::parse((*pan)["env"].asString());
+         kUi}));
+    const model::Id panEnv = *model::Id::parse(pan["env"].asString());
     f.sync();
     REQUIRE(g.pastePoints(0, panEnv));
     f.sync();
@@ -3398,9 +3365,7 @@ TEST_CASE("automation item point edits require an invertible amplitude") {
     Fixture f;
     if (!f.ok) return;
     auto exec = [&](const char* name, const std::string& text) {
-        auto result = f.dispatcher->execute({name, json::parse(text).value(), kUi});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        return requireValue(f.dispatcher->execute({name, json::parse(text).value(), kUi}));
     };
     const auto env = exec("env.add", R"({"track":"tr_1","param":"pan"})")["env"].asString();
     const auto id =
@@ -3441,9 +3406,7 @@ TEST_CASE("automation item drags reject concurrent transform and geometry edits"
     Fixture f;
     if (!f.ok) return;
     auto exec = [&](const char* name, const std::string& text) {
-        auto result = f.dispatcher->execute({name, json::parse(text).value(), kUi});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        return requireValue(f.dispatcher->execute({name, json::parse(text).value(), kUi}));
     };
     const auto env = exec("env.add", R"({"track":"tr_1","param":"pan"})")["env"].asString();
     const auto id =
@@ -3549,10 +3512,9 @@ TEST_CASE("audio warp handles drag once and render hits on the waveform") {
         it.takes = {takeId};
         it.activeTake = takeId;
         snapshot.create(it);
-        auto project = snapshot.commit();
-        REQUIRE(project);
+        auto project = requireValue(snapshot.commit());
         REQUIRE(writeFileAtomic(std::filesystem::path(out) / "warp-project.json",
-                                model::serializeProject(*project)));
+                                model::serializeProject(project)));
     }
 }
 
@@ -3581,9 +3543,8 @@ TEST_CASE("audio slice menu workflow detects missing hits then commits its pure 
     args["track"] = f.item(f.itemOnRow(0)).track.str();
     args["audio_file"] = path.string();
     args["position"] = 0;
-    auto added = f.dispatcher->execute({"item.add", args, kUi});
-    REQUIRE(added);
-    const auto item = *model::Id::parse(added->find("item")->asString());
+    auto added = requireValue(f.dispatcher->execute({"item.add", args, kUi}));
+    const auto item = *model::Id::parse(added.find("item")->asString());
     const auto count = f.app->head().items.size();
     const auto steps = f.steps();
     gui::AudioEdit edits(*f.app, *f.dispatcher);
@@ -3608,18 +3569,15 @@ TEST_CASE("modulation: an item's take FX route has its lane, and the item's name
     // FX of its heard take is modulated (views::takeNameMark).
     Fixture f;
     if (!f.ok) return;
-    auto listed = f.dispatcher->execute({"plugin.list", json::Value::object(), kUi});
-    REQUIRE(listed);
+    auto listed = requireValue(f.dispatcher->execute({"plugin.list", json::Value::object(), kUi}));
     const model::Id item = f.itemOnRow(0);
     const model::Id track = f.item(item).track;
     const model::Id take = *f.item(item).activeTake;
     auto run = [&](const char* command, const std::string& args) {
-        auto r = f.dispatcher->execute({command, json::parse(args).value(), kUi});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return *r;
+        return requireValue(f.dispatcher->execute({command, json::parse(args).value(), kUi}));
     };
     std::string fx, key;
-    for (const json::Value& p : (*listed)["plugins"].asArray()) {
+    for (const json::Value& p : listed["plugins"].asArray()) {
         if (p.find("instrument") && p.find("instrument")->asBool()) continue;
         auto added =
             f.dispatcher->execute({"fx.add",

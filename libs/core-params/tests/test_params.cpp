@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <clap/ext/params.h>
 
@@ -281,21 +282,17 @@ TEST_CASE("parse accepts units, labels and words; rejects junk and out-of-range"
     CHECK(*parse(P("filter.mode"), "0") == 0);
     CHECK(*parse(P("bypass"), "true") == 1);
     CHECK(*parse(P("voice.count"), "3.6") == 4);
-    auto junk = parse(P("filter.cutoff"), "1200 Hz please");
-    REQUIRE_FALSE(junk);
-    CHECK(junk.error().code == "params.parse");
-    CHECK(junk.error().hint.find("1.00 kHz") != std::string::npos);
-    auto high = parse(P("filter.cutoff"), "25 kHz");
-    REQUIRE_FALSE(high);
-    CHECK(high.error().code == "params.out_of_range");
-    CHECK(high.error().hint == "valid range: 20.0 Hz .. 20.0 kHz");
-    auto wrongUnit = parse(P("filter.cutoff"), "5 ms");
-    REQUIRE_FALSE(wrongUnit);
-    CHECK(wrongUnit.error().code == "params.parse");
-    auto badEnum = parse(P("filter.mode"), "lowpas");
-    REQUIRE_FALSE(badEnum);
-    CHECK(badEnum.error().code == "params.enum");
-    CHECK(badEnum.error().hint.find("\"lowpass\"") != std::string::npos);
+    auto junk = requireError(parse(P("filter.cutoff"), "1200 Hz please"));
+    CHECK(junk.code == "params.parse");
+    CHECK(junk.hint.find("1.00 kHz") != std::string::npos);
+    auto high = requireError(parse(P("filter.cutoff"), "25 kHz"));
+    CHECK(high.code == "params.out_of_range");
+    CHECK(high.hint == "valid range: 20.0 Hz .. 20.0 kHz");
+    auto wrongUnit = requireError(parse(P("filter.cutoff"), "5 ms"));
+    CHECK(wrongUnit.code == "params.parse");
+    auto badEnum = requireError(parse(P("filter.mode"), "lowpas"));
+    CHECK(badEnum.code == "params.enum");
+    CHECK(badEnum.hint.find("\"lowpass\"") != std::string::npos);
     // Every value survives format -> parse within display precision.
     for (const ParamSpec& p : kT) {
         if (p.flags & kReadonly) continue;
@@ -329,13 +326,11 @@ TEST_CASE("JSON values in physical units") {
     CHECK(*fromJson(P("filter.mode"), json::Value("bandpass")) == 1);
     CHECK(*fromJson(P("filter.mode"), json::Value(2)) == 2);
     CHECK(*fromJson(P("bypass"), json::Value(false)) == 0);
-    auto t = fromJson(P("bypass"), json::Value(3));
-    REQUIRE_FALSE(t);
-    CHECK(t.error().code == "params.type");
-    CHECK(t.error().hint == "e.g. false");
-    auto r = fromJson(P("filter.cutoff"), json::Value(5));
-    REQUIRE_FALSE(r);
-    CHECK(r.error().code == "params.out_of_range");
+    auto t = requireError(fromJson(P("bypass"), json::Value(3)));
+    CHECK(t.code == "params.type");
+    CHECK(t.hint == "e.g. false");
+    auto r = requireError(fromJson(P("filter.cutoff"), json::Value(5)));
+    CHECK(r.code == "params.out_of_range");
 }
 
 TEST_CASE("lookup and unknown-key hints") {
@@ -438,12 +433,10 @@ TEST_CASE("integer parameters stay in the exact JSON double integer domain") {
     for (double value : {-limit, limit}) {
         p.def = value;
         REQUIRE(validateTable(Table(&p, 1)));
-        auto decoded = fromJson(p, toJson(p, value));
-        REQUIRE(decoded);
-        CHECK(*decoded == value);
-        auto described = fromDescription(p.key, describeParamJson(p));
-        REQUIRE(described);
-        CHECK((*described)->spec.def == value);
+        auto decoded = requireValue(fromJson(p, toJson(p, value)));
+        CHECK(decoded == value);
+        auto described = requireValue(fromDescription(p.key, describeParamJson(p)));
+        CHECK(described->spec.def == value);
     }
     p.def = 0;
     for (auto member : {&ParamSpec::min, &ParamSpec::max, &ParamSpec::def}) {
@@ -463,15 +456,14 @@ TEST_CASE("integer parameters stay in the exact JSON double integer domain") {
             CHECK(found);
         }
     }
-    auto oversized =
-        json::parse(R"({"id":0,"name":"Integer","type":"int","min":0,"max":1e100,"default":1e99})");
-    REQUIRE(oversized);
-    auto invalidDescription = fromDescription("integer", *oversized);
+    auto oversized = requireValue(json::parse(
+        R"({"id":0,"name":"Integer","type":"int","min":0,"max":1e100,"default":1e99})"));
+    auto invalidDescription = fromDescription("integer", oversized);
     REQUIRE_FALSE(invalidDescription);
     CHECK(invalidDescription.error().code == "params.table.int_precision");
     CHECK(invalidDescription.error().path == "/integer/max");
-    (*oversized)["max"] = limit;
-    invalidDescription = fromDescription("integer", *oversized);
+    oversized["max"] = limit;
+    invalidDescription = fromDescription("integer", oversized);
     REQUIRE_FALSE(invalidDescription);
     CHECK(invalidDescription.error().path == "/integer/default");
 }
@@ -505,9 +497,8 @@ TEST_CASE("review fixes: boundary-local range slack, log range limit, no bare in
 TEST_CASE("a description reads back into a spec that converts identically (hosts)") {
     for (const ParamSpec& p : kTable) {
         INFO(std::string(p.key));
-        auto d = fromDescription(p.key, describeParamJson(p));
-        REQUIRE_MESSAGE(d, (d ? std::string() : d.error().toString()));
-        const ParamSpec& q = (*d)->spec;
+        auto d = requireValue(fromDescription(p.key, describeParamJson(p)));
+        const ParamSpec& q = d->spec;
         CHECK(q.id == p.id);
         CHECK(q.key == p.key);
         CHECK(q.type == p.type);
@@ -527,9 +518,8 @@ TEST_CASE("a description reads back into a spec that converts identically (hosts
     CHECK_FALSE(fromDescription("x", json::parse(R"({"id": 1, "unit": "furlong"})").value()));
     for (const auto* text :
          {R"({"id":-1})", R"({"id":0.5})", R"({"id":4294967296})", R"({"id":1e100})"}) {
-        auto bad = fromDescription("x", json::parse(text).value());
-        REQUIRE_FALSE(bad);
-        CHECK(bad.error().path == "/x/id");
+        auto bad = requireError(fromDescription("x", json::parse(text).value()));
+        CHECK(bad.path == "/x/id");
     }
 }
 
@@ -545,13 +535,11 @@ TEST_CASE("parameter descriptions reject non-string choices and flags") {
     for (const auto& [text, path] :
          {std::pair{R"({"id":1,"type":"enum","choices":[1,2]})", "/x/choices/0"},
           {R"({"id":1,"flags":[false]})", "/x/flags/0"}}) {
-        auto value = json::parse(text);
-        REQUIRE(value);
-        auto result = fromDescription("x", *value);
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "params.description");
-        CHECK(result.error().path == path);
-        CHECK_FALSE(result.error().hint.empty());
+        auto value = requireValue(json::parse(text));
+        auto result = requireError(fromDescription("x", value));
+        CHECK(result.code == "params.description");
+        CHECK(result.path == path);
+        CHECK_FALSE(result.hint.empty());
     }
 }
 
@@ -563,10 +551,9 @@ TEST_CASE("R4 curve descriptions retain exact exponents") {
             ParamSpec p = P("env.attack");
             p.curve = {kind, k};
             const auto description = describeParamJson(p);
-            const auto back = fromDescription(p.key, description);
-            REQUIRE(back);
-            CHECK((*back)->spec.curve.k == k);
-            CHECK(toNormalized((*back)->spec, p.min + (p.max - p.min) * 0.5) ==
+            const auto back = requireValue(fromDescription(p.key, description));
+            CHECK(back->spec.curve.k == k);
+            CHECK(toNormalized(back->spec, p.min + (p.max - p.min) * 0.5) ==
                   toNormalized(p, p.min + (p.max - p.min) * 0.5));
         }
     }
@@ -578,10 +565,9 @@ TEST_CASE("R4 curve descriptions reject invalid exponents") {
          {"pow:0", "pow:-2", "pow:nan", "bipolar:inf", "pow:1e999", "pow:", "pow:2x"}) {
         auto description = describeParamJson(P("env.attack"));
         description["curve"] = text;
-        auto back = fromDescription("env/attack", description);
-        REQUIRE_FALSE(back);
-        CHECK(back.error().code == "params.description");
-        CHECK(back.error().path == "/env~1attack/curve");
-        CHECK_FALSE(back.error().hint.empty());
+        auto back = requireError(fromDescription("env/attack", description));
+        CHECK(back.code == "params.description");
+        CHECK(back.path == "/env~1attack/curve");
+        CHECK_FALSE(back.hint.empty());
     }
 }

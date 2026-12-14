@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
 #include <supple/sync/timecode.h>
+#include <supple/test/result.h>
 
 #include <array>
 #include <cmath>
@@ -38,18 +39,16 @@ TEST_CASE("timecode: rates and the frames in a day") {
     CHECK(framesPerDay(FrameRate::Fps2997) == 2592000);
     CHECK(framesPerDay(FrameRate::Fps30) == 2592000);
     for (FrameRate r : kRates) {
-        auto parsed = parseRate(rateName(r));
-        REQUIRE(parsed);
-        CHECK(*parsed == r);
+        auto parsed = requireValue(parseRate(rateName(r)));
+        CHECK(parsed == r);
     }
     CHECK(*parseRate("29.97 DF") == FrameRate::Fps2997Drop);
     CHECK(*parseRate("30df") == FrameRate::Fps2997Drop);
     CHECK(*parseRate("29.97ndf") == FrameRate::Fps2997);
     CHECK(*parseRate("25fps") == FrameRate::Fps25);
-    auto bad = parseRate("50");
-    REQUIRE_FALSE(bad);
-    CHECK(bad.error().code == "sync.rate");
-    CHECK_FALSE(bad.error().hint.empty());
+    auto bad = requireError(parseRate("50"));
+    CHECK(bad.code == "sync.rate");
+    CHECK_FALSE(bad.hint.empty());
 }
 
 TEST_CASE("timecode: every frame of a day round-trips at every rate") {
@@ -125,9 +124,8 @@ TEST_CASE("timecode: a start offset") {
 TEST_CASE("timecode: text") {
     CHECK(format(tc(1, 2, 3, 4), FrameRate::Fps25) == "01:02:03:04");
     CHECK(format(tc(1, 0, 0, 0), FrameRate::Fps2997Drop) == "01:00:00;00");
-    auto p = parse("01:02:03:04", FrameRate::Fps25);
-    REQUIRE(p);
-    CHECK(*p == tc(1, 2, 3, 4));
+    auto p = requireValue(parse("01:02:03:04", FrameRate::Fps25));
+    CHECK(p == tc(1, 2, 3, 4));
     CHECK(*parse(" 10:00:00;00 ", FrameRate::Fps2997Drop) == tc(10, 0, 0, 0));
     CHECK(*parse("1.2.3.4", FrameRate::Fps24) == tc(1, 2, 3, 4));
     CHECK(*parse("05:06", FrameRate::Fps24) == tc(0, 0, 5, 6));
@@ -135,17 +133,14 @@ TEST_CASE("timecode: text") {
     for (const char* text :
          {"", "1", "01:02:03:04:05", "01::03:04", "01:02:03:x4", "001:00:00:00"}) {
         CAPTURE(text);
-        auto e = parse(text, FrameRate::Fps25);
-        REQUIRE_FALSE(e);
-        CHECK(e.error().code == "sync.timecode");
-        CHECK_FALSE(e.error().hint.empty());
+        auto e = requireError(parse(text, FrameRate::Fps25));
+        CHECK(e.code == "sync.timecode");
+        CHECK_FALSE(e.hint.empty());
     }
-    auto range = parse("00:00:00:25", FrameRate::Fps25);
-    REQUIRE_FALSE(range);
-    CHECK(range.error().hint.find("00..24") != std::string::npos);
-    auto dropped = parse("00:01:00;00", FrameRate::Fps2997Drop);
-    REQUIRE_FALSE(dropped);
-    CHECK(dropped.error().hint.find("drop-frame") != std::string::npos);
+    auto range = requireError(parse("00:00:00:25", FrameRate::Fps25));
+    CHECK(range.hint.find("00..24") != std::string::npos);
+    auto dropped = requireError(parse("00:01:00;00", FrameRate::Fps2997Drop));
+    CHECK(dropped.hint.find("drop-frame") != std::string::npos);
     for (FrameRate r : kRates) {
         const Timecode label = fromFrames(1234567, r);
         CHECK(*parse(format(label, r), r) == label);

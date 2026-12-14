@@ -4,6 +4,7 @@
 // reaches the caller's sink as the same events, in the same order and with
 // the same counts, in process, in a shared bridge and in a bridge of its own.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <algorithm>
 #include <array>
@@ -23,18 +24,16 @@ const std::filesystem::path kVst3Fixture = FIXTURE_VST3_PATH;
 using Kind = OutputEvent::Kind;
 
 PluginInfo findClap(const std::string& id) {
-    auto list = scan(std::span<const std::filesystem::path>(&kFixture, 1));
-    REQUIRE(list);
-    for (auto& p : *list)
+    auto list = requireValue(scan(std::span<const std::filesystem::path>(&kFixture, 1)));
+    for (auto& p : list)
         if (p.id == id) return p;
     FAIL("fixture plugin not found: ", id);
     return {};
 }
 
 PluginInfo findVst3(const std::string& name) {
-    auto list = scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1));
-    REQUIRE(list);
-    for (auto& p : *list)
+    auto list = requireValue(scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1)));
+    for (auto& p : list)
         if (p.name == name) return p;
     FAIL("VST3 fixture not found: ", name);
     return {};
@@ -58,13 +57,11 @@ Running start(const PluginInfo& info, Isolation isolation, std::uint32_t maxFram
     setBridgeExecutable(BRIDGE_PATH);
     Running r;
     if (isolation == Isolation::Shared) {
-        auto bridge = createBridgeProcess();
-        REQUIRE(bridge);
-        r.bridge = *bridge;
-        auto neighbour =
-            Instance::create(findClap("com.suppleaudio.test.gain"), {}, true, r.bridge);
-        REQUIRE(neighbour);
-        r.neighbour = std::move(*neighbour);
+        auto bridge = requireValue(createBridgeProcess());
+        r.bridge = bridge;
+        auto neighbour = requireValue(
+            Instance::create(findClap("com.suppleaudio.test.gain"), {}, true, r.bridge));
+        r.neighbour = std::move(neighbour);
     }
     auto made = Instance::create(info, {}, isolation != Isolation::Local, r.bridge);
     REQUIRE_MESSAGE(made, (made ? "" : made.error().message));
@@ -159,24 +156,23 @@ TEST_CASE("plug-ins declare note output through note ports and event buses") {
     setBridgeExecutable(BRIDGE_PATH);
     for (const bool isolated : {false, true}) {
         CAPTURE(isolated);
-        auto echo = Instance::create(findClap("com.suppleaudio.test.note-echo"), {}, isolated);
-        REQUIRE(echo);
-        CHECK((*echo)->acceptsNotes());
-        CHECK((*echo)->outputsNotes());
-        auto sine = Instance::create(findClap("com.suppleaudio.test.sine"), {}, isolated);
-        REQUIRE(sine);
-        CHECK((*sine)->acceptsNotes());
-        CHECK_FALSE((*sine)->outputsNotes());
-        auto gain = Instance::create(findClap("com.suppleaudio.test.gain"), {}, isolated);
-        REQUIRE(gain);
-        CHECK_FALSE((*gain)->outputsNotes());
-        auto vst3Echo = Instance::create(findVst3("Test VST3 Note Echo"), {}, isolated);
-        REQUIRE(vst3Echo);
-        CHECK((*vst3Echo)->acceptsNotes());
-        CHECK((*vst3Echo)->outputsNotes());
-        auto vst3Sine = Instance::create(findVst3("Test VST3 Sine"), {}, isolated);
-        REQUIRE(vst3Sine);
-        CHECK_FALSE((*vst3Sine)->outputsNotes());
+        auto echo = requireValue(
+            Instance::create(findClap("com.suppleaudio.test.note-echo"), {}, isolated));
+        CHECK(echo->acceptsNotes());
+        CHECK(echo->outputsNotes());
+        auto sine =
+            requireValue(Instance::create(findClap("com.suppleaudio.test.sine"), {}, isolated));
+        CHECK(sine->acceptsNotes());
+        CHECK_FALSE(sine->outputsNotes());
+        auto gain =
+            requireValue(Instance::create(findClap("com.suppleaudio.test.gain"), {}, isolated));
+        CHECK_FALSE(gain->outputsNotes());
+        auto vst3Echo =
+            requireValue(Instance::create(findVst3("Test VST3 Note Echo"), {}, isolated));
+        CHECK(vst3Echo->acceptsNotes());
+        CHECK(vst3Echo->outputsNotes());
+        auto vst3Sine = requireValue(Instance::create(findVst3("Test VST3 Sine"), {}, isolated));
+        CHECK_FALSE(vst3Sine->outputsNotes());
     }
 }
 

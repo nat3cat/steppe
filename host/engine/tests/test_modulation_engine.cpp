@@ -4,6 +4,7 @@
 // an edge that orders its source rack first, runs source and target in one
 // executor, and is compensated as a sidechain into its target stage.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <algorithm>
 #include <cmath>
@@ -72,11 +73,7 @@ Id modulate(model::EditTxn& t, Id modOut, Id target, std::string param, double d
     return t.create(m);
 }
 
-model::Session commit(model::EditTxn& t) {
-    auto s = t.commit();
-    REQUIRE_MESSAGE(s, (s ? std::string() : s.error().toString()));
-    return std::move(*s);
-}
+model::Session commit(model::EditTxn& t) { return requireValue(t.commit()); }
 
 // Channels A and B; B has a latent gain then a plain one. A rack on A
 // (created last, so its id sorts after both) runs Transport into a Mod Out,
@@ -112,12 +109,11 @@ struct Prepared {
     MediaCache media;
     d::Plan plan;
     explicit Prepared(const model::Session& s) {
-        auto compiled = d::compile(s, pool, 0, 128);
-        REQUIRE_MESSAGE(compiled, (compiled ? "" : compiled.error().toString()));
-        plan = std::move(*compiled);
+        auto compiled = requireValue(d::compile(s, pool, 0, 128));
+        plan = std::move(compiled);
         plan.media = &media;
         auto ok = d::prepare(plan, s);
-        REQUIRE_MESSAGE(ok, (ok ? "" : ok.error().toString()));
+        REQUIRE(ok);
     }
     std::size_t node(Id id) const {
         for (std::size_t i = 0; i < plan.nodes.size(); ++i)
@@ -356,9 +352,8 @@ Render render(const model::Session& s, double seconds, std::uint32_t block = 512
     OfflineSettings settings;
     settings.endSeconds = seconds;
     settings.blockSize = block;
-    auto r = renderOffline(s, pool, settings);
-    REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-    return {r->audio.channels[0], r->warnings};
+    auto r = requireValue(renderOffline(s, pool, settings));
+    return {r.audio.channels[0], r.warnings};
 }
 
 // The fixture's gain: -60..12 dB, its CLAP value normalized (ADR-0010).
@@ -572,18 +567,17 @@ TEST_CASE(
     const auto frozen = commit(t);
     InstancePool pool = makePool();
     MediaCache media2;
-    auto compiled = d::compile(frozen, pool, 0, 128);
-    REQUIRE_MESSAGE(compiled, (compiled ? "" : compiled.error().toString()));
-    REQUIRE(compiled->modEdges.size() == 1);
-    const d::ModEdge& me = compiled->modEdges[0];
+    auto compiled = requireValue(d::compile(frozen, pool, 0, 128));
+    REQUIRE(compiled.modEdges.size() == 1);
+    const d::ModEdge& me = compiled.modEdges[0];
     CHECK(me.route == route);
     CHECK(me.inert);
     CHECK(me.stage == -1);
-    CHECK(compiled->nodes[me.to].chain.empty());
-    compiled->media = &media2;
+    CHECK(compiled.nodes[me.to].chain.empty());
+    compiled.media = &media2;
     // The media file is not there, so prepare stops reading it, after the
     // latency solve has visited the route.
-    auto prepared = d::prepare(*compiled, frozen);
+    auto prepared = d::prepare(compiled, frozen);
     REQUIRE_FALSE(prepared);
     CHECK(prepared.error().code == "audio.open");
 }
@@ -935,12 +929,11 @@ void checkLocates(const model::Session& s, std::uint32_t block, bool stopped, st
     std::vector<std::vector<float>> offline;
     auto pool = makePool();  // one for every render (each restarts its racks)
     for (const std::int64_t x : to) {
-        auto r = renderOffline(s, pool,
-                               {.startSeconds = double(x) / 48000.0,
-                                .endSeconds = double(x + seg) / 48000.0,
-                                .blockSize = block});
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        offline.push_back(r->audio.channels[0]);
+        auto r = requireValue(renderOffline(s, pool,
+                                            {.startSeconds = double(x) / 48000.0,
+                                             .endSeconds = double(x + seg) / 48000.0,
+                                             .blockSize = block}));
+        offline.push_back(r.audio.channels[0]);
     }
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         const std::string how = stopped ? "pause, seek, play" : "seek while playing";
@@ -1200,8 +1193,8 @@ TEST_CASE("modulation: renders that share a pool play as renders from fresh pool
             auto fresh = makePool();
             auto a = renderOffline(s, fresh, settings);
             auto b = renderOffline(s, shared, settings);
-            REQUIRE_MESSAGE(a, (a ? std::string() : a.error().toString()));
-            REQUIRE_MESSAGE(b, (b ? std::string() : b.error().toString()));
+            REQUIRE(a);
+            REQUIRE(b);
             CHECK(b->audio.channels[0] == a->audio.channels[0]);
         }
 }
@@ -1246,9 +1239,8 @@ TEST_CASE("modulation: pan and width move by signal x depth in percent" *
     const auto stereo = [&](const model::Session& s) {
         OfflineSettings settings;
         settings.endSeconds = 0.5;
-        auto r = renderOffline(s, pool, settings);
-        REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-        return std::array{double(r->audio.channels[0][12000]), double(r->audio.channels[1][12000])};
+        auto r = requireValue(renderOffline(s, pool, settings));
+        return std::array{double(r.audio.channels[0][12000]), double(r.audio.channels[1][12000])};
     };
     const auto panned = stereo(
         mixed(emit, [&](model::EditTxn& t) { modulate(t, emit.modOut, emit.b, "pan", 50.0); }));
@@ -1557,20 +1549,17 @@ TEST_CASE("modulation: a stem of a modulated track carries it, its source rack k
     InstancePool pool = makePool();
     OfflineSettings settings;
     settings.endSeconds = 1.0;
-    auto mix = renderOffline(s, pool, settings);
-    REQUIRE_MESSAGE(mix, (mix ? std::string() : mix.error().toString()));
-    auto quiet = renderOffline(silent, pool, settings);
-    REQUIRE_MESSAGE(quiet, (quiet ? std::string() : quiet.error().toString()));
-    const bool hearsC = mix->audio.channels[0] != quiet->audio.channels[0];
+    auto mix = requireValue(renderOffline(s, pool, settings));
+    auto quiet = requireValue(renderOffline(silent, pool, settings));
+    const bool hearsC = mix.audio.channels[0] != quiet.audio.channels[0];
     CHECK(hearsC);
     settings.track = emit.b;
-    auto stem = renderOffline(s, pool, settings);
-    REQUIRE_MESSAGE(stem, (stem ? std::string() : stem.error().toString()));
+    auto stem = requireValue(renderOffline(s, pool, settings));
     // B alone, modulated as in the mix, and nothing of C.
-    const bool alone = stem->audio.channels[0] == quiet->audio.channels[0];
+    const bool alone = stem.audio.channels[0] == quiet.audio.channels[0];
     CHECK(alone);
     // The modulation moved it: equality says something.
-    CHECK(stem->audio.channels[0] != render(emit.s, 1.0).left);
+    CHECK(stem.audio.channels[0] != render(emit.s, 1.0).left);
 }
 
 namespace {
@@ -1655,10 +1644,10 @@ TEST_CASE(
     MediaCache media;
     const auto make = [&] {
         auto compiled = d::compile(s, pool, 0, 128);
-        REQUIRE_MESSAGE(compiled, (compiled ? "" : compiled.error().toString()));
+        REQUIRE(compiled);
         compiled->media = &media;
         auto ok = d::prepare(*compiled, s);
-        REQUIRE_MESSAGE(ok, (ok ? "" : ok.error().toString()));
+        REQUIRE(ok);
         return compiled;
     };
     const auto lane = [](d::Plan& p) -> d::ParamLane* {
@@ -2087,24 +2076,22 @@ TEST_CASE("modulation: a take chain that runs ahead lines its route up at a late
     // The plan: an edge into the take chain's stage 1, its before negative.
     InstancePool pool = makePool();
     MediaCache media;
-    auto plan = d::compile(ahead.s, pool, 0, 128);
-    REQUIRE(plan);
-    plan->media = &media;
-    REQUIRE(d::prepare(*plan, ahead.s));
-    REQUIRE(plan->modEdges.size() == 1);
-    const d::ModEdge& me = plan->modEdges[0];
+    auto plan = requireValue(d::compile(ahead.s, pool, 0, 128));
+    plan.media = &media;
+    REQUIRE(d::prepare(plan, ahead.s));
+    REQUIRE(plan.modEdges.size() == 1);
+    const d::ModEdge& me = plan.modEdges[0];
     CHECK(me.takeChain >= 0);
     CHECK(me.takeStage == 1);
     CHECK_FALSE(me.unplayed);
     CHECK_FALSE(me.inert);
-    const d::Node& n = plan->nodes[me.to];
+    const d::Node& n = plan.nodes[me.to];
     const d::TakeChain& tc = n.takeChains[static_cast<std::size_t>(me.takeChain)];
     CHECK(tc.latency > 0);
     CHECK(tc.chain[1].before == tc.latency);
     const std::int64_t before = tc.chain[1].before - tc.latency;
     CHECK(before == 0);
-    CHECK(me.delay.length ==
-          n.timelineShift + before - plan->nodes[me.from].timelineShift - me.tap);
+    CHECK(me.delay.length == n.timelineShift + before - plan.nodes[me.from].timelineShift - me.tap);
 }
 
 TEST_CASE(
@@ -2141,12 +2128,11 @@ TEST_CASE("modulation: a route into an inactive take is an edge that sends nothi
     const model::Session s = commit(t);
     InstancePool pool = makePool();
     MediaCache media;
-    auto plan = d::compile(s, pool, 0, 128);
-    REQUIRE(plan);
-    plan->media = &media;
-    REQUIRE(d::prepare(*plan, s));
-    REQUIRE(plan->modEdges.size() == 1);
-    const d::ModEdge& me = plan->modEdges[0];
+    auto plan = requireValue(d::compile(s, pool, 0, 128));
+    plan.media = &media;
+    REQUIRE(d::prepare(plan, s));
+    REQUIRE(plan.modEdges.size() == 1);
+    const d::ModEdge& me = plan.modEdges[0];
     CHECK(me.unplayed);
     CHECK(me.takeChain == -1);
     CHECK(me.values.empty());
@@ -2159,12 +2145,11 @@ TEST_CASE("modulation: a route into an inactive take is an edge that sends nothi
     // the active take of an unmuted item plays; another take, or a muted
     // item's, does not.
     const auto unplayed = [&](const model::Session& at) {
-        auto compiled = d::compile(at, pool, 0, 128);
-        REQUIRE(compiled);
-        compiled->media = &media;
-        REQUIRE(d::prepare(*compiled, at));
-        REQUIRE(compiled->modEdges.size() == 1);
-        return compiled->modEdges[0].unplayed;
+        auto compiled = requireValue(d::compile(at, pool, 0, 128));
+        compiled.media = &media;
+        REQUIRE(d::prepare(compiled, at));
+        REQUIRE(compiled.modEdges.size() == 1);
+        return compiled.modEdges[0].unplayed;
     };
     const auto plays = [&](const model::Session& at) {
         const auto owner = model::takeFxOwner(at, route.gain);

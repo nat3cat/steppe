@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 #include <supple/base/rng.h>
 #include <supple/sync/ltc.h>
+#include <supple/test/result.h>
 
 #include <array>
 #include <cmath>
@@ -46,31 +47,29 @@ RoundTrip roundTrip(FrameRate rate, const PositionMap& map, double seconds, cons
     LtcEncoderConfig ec;
     ec.sampleRate = signal.sampleRate;
     ec.mapping = TimecodeMapping{rate, tc(1, 0, 0, 0)};
-    auto encoder = LtcEncoder::create(ec);
-    REQUIRE(encoder);
+    auto encoder = requireValue(LtcEncoder::create(ec));
     decoderConfig.sampleRate = signal.sampleRate;
-    auto decoder = LtcDecoder::create(decoderConfig);
-    REQUIRE(decoder);
-    encoder->start(map.positionAt(0.0));
+    auto decoder = requireValue(LtcDecoder::create(decoderConfig));
+    encoder.start(map.positionAt(0.0));
     Rng rng(11);
     RoundTrip r;
     const auto total = static_cast<std::size_t>(seconds * signal.sampleRate);
     std::vector<float> buffer(signal.block);
     for (std::size_t at = 0; at < total; at += signal.block) {
         const double from = static_cast<double>(at);
-        encoder->render(from, buffer, map);
+        encoder.render(from, buffer, map);
         for (std::size_t i = 0; i < buffer.size(); ++i) {
             const double x = static_cast<double>(at + i) / static_cast<double>(total);
             const double gain = signal.gainFrom + (signal.gainTo - signal.gainFrom) * x;
             buffer[i] = static_cast<float>(static_cast<double>(buffer[i]) * gain +
                                            signal.noise * static_cast<double>(rng.bipolar()));
         }
-        for (const LtcFrame& f : decoder->feed(from, buffer)) {
+        for (const LtcFrame& f : decoder.feed(from, buffer)) {
             r.frames.push_back(f);
             const double sent =
                 toSeconds(ec.mapping.framesAt(map.positionAt(f.observation.frame)), rate);
             // Before the rate is decided, 23.976 and 29.97 read as 24 and 30.
-            if (decoder->locked() && decoder->rateMeasured()) {
+            if (decoder.locked() && decoder.rateMeasured()) {
                 r.worstObservation =
                     std::max(r.worstObservation, std::abs(f.observation.position - sent));
                 const double startTruth =
@@ -80,11 +79,11 @@ RoundTrip roundTrip(FrameRate rate, const PositionMap& map, double seconds, cons
             }
         }
     }
-    r.rate = decoder->rate();
-    r.rateMeasured = decoder->rateMeasured();
-    r.locked = decoder->locked();
-    r.jumps = decoder->jumps();
-    r.direction = decoder->direction();
+    r.rate = decoder.rate();
+    r.rateMeasured = decoder.rateMeasured();
+    r.locked = decoder.locked();
+    r.jumps = decoder.jumps();
+    r.direction = decoder.direction();
     return r;
 }
 
@@ -181,13 +180,12 @@ TEST_CASE("ltc: block size does not change the signal") {
     std::vector<std::vector<float>> outputs;
     for (std::size_t block :
          {std::size_t{64}, std::size_t{333}, std::size_t{4096}, std::size_t{44100}}) {
-        auto e = LtcEncoder::create(ec);
-        REQUIRE(e);
-        e->start(map.positionAt(0.0));
+        auto e = requireValue(LtcEncoder::create(ec));
+        e.start(map.positionAt(0.0));
         std::vector<float> all(static_cast<std::size_t>(sr) * 2);
         for (std::size_t at = 0; at < all.size(); at += block) {
             const std::size_t n = std::min(block, all.size() - at);
-            e->render(static_cast<double>(at), std::span(all).subspan(at, n), map);
+            e.render(static_cast<double>(at), std::span(all).subspan(at, n), map);
         }
         outputs.push_back(std::move(all));
     }
@@ -203,45 +201,43 @@ TEST_CASE("ltc: locate, unannounced jumps, stop and dropout") {
     LtcEncoderConfig ec;
     ec.sampleRate = sr;
     ec.mapping = TimecodeMapping{FrameRate::Fps25, tc(0, 0, 0, 0)};
-    auto e = LtcEncoder::create(ec);
-    REQUIRE(e);
+    auto e = requireValue(LtcEncoder::create(ec));
     LtcDecoderConfig dc;
     dc.sampleRate = sr;
-    auto d = LtcDecoder::create(dc);
-    REQUIRE(d);
+    auto d = requireValue(LtcDecoder::create(dc));
     std::vector<float> block(480);
     std::vector<LtcFrame> seen;
     auto play = [&](const PositionMap& map, double from, double to) {
         for (double f = from; f < to; f += 480.0) {
-            e->render(f, block, map);
-            for (const LtcFrame& x : d->feed(f, block)) seen.push_back(x);
+            e.render(f, block, map);
+            for (const LtcFrame& x : d.feed(f, block)) seen.push_back(x);
         }
     };
     const LinearMap a(0.0, 0.0, 1.0 / sr);
-    e->start(0.0);
+    e.start(0.0);
     play(a, 0.0, sr);
-    CHECK(d->locked());
-    CHECK(d->jumps() == 0);
+    CHECK(d.locked());
+    CHECK(d.jumps() == 0);
     // Announced locate to 100 s.
     const LinearMap b(sr, 100.0, 1.0 / sr);
-    e->locate(100.0);
+    e.locate(100.0);
     play(b, sr, 2.0 * sr);
-    CHECK(d->jumps() == 1);
-    CHECK(d->locked());
-    CHECK(d->timecode().seconds >= 40);  // 00:01:40:xx
+    CHECK(d.jumps() == 1);
+    CHECK(d.locked());
+    CHECK(d.timecode().seconds >= 40);  // 00:01:40:xx
     // A jump the encoder was not told about restarts at a frame boundary.
     const LinearMap c(2.0 * sr, 200.0, 1.0 / sr);
     play(c, 2.0 * sr, 3.0 * sr);
-    CHECK(d->jumps() == 2);
-    CHECK(d->locked());
+    CHECK(d.jumps() == 2);
+    CHECK(d.locked());
     CHECK(seen.back().count ==
           static_cast<std::int64_t>(std::floor(c.positionAt(seen.back().end) * 25.0)));
     // Stop: silence, and the decoder loses the signal after its timeout.
-    e->stop();
+    e.stop();
     play(c, 3.0 * sr, 3.5 * sr);
-    CHECK_FALSE(d->present());
-    CHECK_FALSE(d->locked());
-    CHECK(d->direction() == 0);
+    CHECK_FALSE(d.present());
+    CHECK_FALSE(d.locked());
+    CHECK(d.direction() == 0);
 }
 
 TEST_CASE("ltc: a first render past the named boundary starts at the next one") {
@@ -249,21 +245,19 @@ TEST_CASE("ltc: a first render past the named boundary starts at the next one") 
     LtcEncoderConfig ec;
     ec.sampleRate = sr;
     ec.mapping = TimecodeMapping{FrameRate::Fps25, tc(0, 0, 0, 0)};
-    auto e = LtcEncoder::create(ec);
-    REQUIRE(e);
-    e->start(1.0);                              // frame 25 at 1.0 s
+    auto e = requireValue(LtcEncoder::create(ec));
+    e.start(1.0);                               // frame 25 at 1.0 s
     const LinearMap late(0.0, 1.01, 1.0 / sr);  // but the transport is at 1.01 s
     std::vector<float> out(static_cast<std::size_t>(sr));
-    e->render(0.0, out, late);
+    e.render(0.0, out, late);
     // Silence up to frame 26's boundary at 1.04 s (sample 1440), then LTC.
     for (std::size_t i = 0; i < 1440; ++i) CHECK(out[i] == 0.0f);
     CHECK(out[1440] != 0.0f);
     LtcDecoderConfig dc;
     dc.sampleRate = sr;
     dc.expected = FrameRate::Fps25;
-    auto d = LtcDecoder::create(dc);
-    REQUIRE(d);
-    const auto frames = d->feed(0.0, out);
+    auto d = requireValue(LtcDecoder::create(dc));
+    const auto frames = d.feed(0.0, out);
     REQUIRE_FALSE(frames.empty());
     CHECK(frames.front().count == 26);
     // libltc places the very first frame's start to within a bit (24 samples).
@@ -273,15 +267,14 @@ TEST_CASE("ltc: a first render past the named boundary starts at the next one") 
 TEST_CASE("ltc: positions a hair past a boundary terminate") {
     LtcEncoderConfig ec;
     ec.mapping = TimecodeMapping{FrameRate::Fps2997Drop, tc(0, 0, 0, 0)};
-    auto e = LtcEncoder::create(ec);
-    REQUIRE(e);
+    auto e = requireValue(LtcEncoder::create(ec));
     std::vector<float> out(64);
     for (double past : {0.0, 1e-12, 1e-9, 3e-8, 1e-7, 1e-5}) {
         const double at = 100.0 * 1001.0 / 30000.0 + past;
-        e->start(at - 1e-3);
-        e->render(0.0, out, LinearMap(0.0, at, 1.0 / 48000.0));
-        CHECK(e->frame() >= 100);
-        CHECK(e->frame() <= 101);
+        e.start(at - 1e-3);
+        e.render(0.0, out, LinearMap(0.0, at, 1.0 / 48000.0));
+        CHECK(e.frame() >= 100);
+        CHECK(e.frame() <= 101);
     }
 }
 
@@ -291,28 +284,26 @@ TEST_CASE("ltc: reverse playback decodes backwards") {
     LtcEncoderConfig ec;
     ec.sampleRate = sr;
     ec.mapping = TimecodeMapping{FrameRate::Fps25, tc(0, 0, 0, 0)};
-    auto e = LtcEncoder::create(ec);
-    REQUIRE(e);
+    auto e = requireValue(LtcEncoder::create(ec));
     const LinearMap map(0.0, 10.0, 1.0 / sr);
-    e->start(10.0);
+    e.start(10.0);
     std::vector<float> forward(static_cast<std::size_t>(sr) * 2);
-    e->render(0.0, forward, map);
+    e.render(0.0, forward, map);
     std::vector<float> backward(forward.rbegin(), forward.rend());
     LtcDecoderConfig dc;
     dc.sampleRate = sr;
     dc.expected = FrameRate::Fps25;
-    auto d = LtcDecoder::create(dc);
-    REQUIRE(d);
+    auto d = requireValue(LtcDecoder::create(dc));
     std::vector<LtcFrame> seen;
     for (std::size_t at = 0; at < backward.size(); at += 512) {
         const std::size_t n = std::min<std::size_t>(512, backward.size() - at);
         for (const LtcFrame& x :
-             d->feed(static_cast<double>(at), std::span(backward).subspan(at, n)))
+             d.feed(static_cast<double>(at), std::span(backward).subspan(at, n)))
             seen.push_back(x);
     }
     REQUIRE(seen.size() > 40);
-    CHECK(d->direction() == -1);
-    CHECK(d->locked());
+    CHECK(d.direction() == -1);
+    CHECK(d.locked());
     for (std::size_t i = 1; i < seen.size(); ++i) {
         CHECK(seen[i].reverse);
         CHECK(seen[i].count == seen[i - 1].count - 1);
@@ -340,18 +331,16 @@ TEST_CASE("ltc: an expected rate settles its pair only") {
 TEST_CASE("ltc: configuration errors") {
     LtcEncoderConfig ec;
     ec.levelDb = 3.0;
-    auto e = LtcEncoder::create(ec);
-    REQUIRE_FALSE(e);
-    CHECK(e.error().code == "sync.ltc.config");
-    CHECK_FALSE(e.error().hint.empty());
+    auto e = requireError(LtcEncoder::create(ec));
+    CHECK(e.code == "sync.ltc.config");
+    CHECK_FALSE(e.hint.empty());
     ec.levelDb = -18.0;
     ec.sampleRate = 100.0;
     CHECK_FALSE(LtcEncoder::create(ec));
     LtcDecoderConfig dc;
     dc.queueFrames = 0;
-    auto d = LtcDecoder::create(dc);
-    REQUIRE_FALSE(d);
-    CHECK(d.error().code == "sync.ltc.config");
+    auto d = requireError(LtcDecoder::create(dc));
+    CHECK(d.code == "sync.ltc.config");
 }
 
 namespace {

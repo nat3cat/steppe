@@ -6,6 +6,7 @@
 #include <doctest/doctest.h>
 #include <supple/base/stop.h>
 #include <supple/engine/offline.h>
+#include <supple/test/result.h>
 #include <atomic>
 #include <chrono>
 #include <optional>
@@ -115,9 +116,8 @@ TEST_CASE("an offline render waits for a bridge stalled past the live path's dea
     // anticipative paths keep: an offline render does not use it.
     const engine::test::BridgeDeadline productDefault(2000);
     auto referencePool = makePool();
-    const auto reference =
-        renderOffline(isolated(model::Isolation::InProcess), referencePool, twoSeconds());
-    REQUIRE(reference);
+    const auto reference = requireValue(
+        renderOffline(isolated(model::Isolation::InProcess), referencePool, twoSeconds()));
     for (auto isolation : {model::Isolation::SharedBridge, model::Isolation::Dedicated}) {
         CAPTURE(isolation);
         auto pool = makePool();
@@ -140,9 +140,9 @@ TEST_CASE("an offline render waits for a bridge stalled past the live path's dea
         if (resume.joinable()) resume.join();
         REQUIRE(stalled.load());
         CHECK_FALSE(paused.empty());
-        REQUIRE_MESSAGE(rendered, (rendered ? "" : rendered.error().toString()));
+        REQUIRE(rendered);
         CHECK(pool.failedErrors().empty());
-        const bool same = rendered->audio.channels == reference->audio.channels;
+        const bool same = rendered->audio.channels == reference.audio.channels;
         CHECK(same);
     }
 }
@@ -184,9 +184,8 @@ TEST_CASE("a bridged plug-in that fails during an offline render fails the rende
         // before this render started: that is as before, a refusal to start
         // (the product's renders make their own instances, so a plug-in that
         // failed in the session renders afresh).
-        auto again = renderOffline(session, pool, twoSeconds());
-        REQUIRE_FALSE(again);
-        CHECK(again.error().code == "engine.start_failed");
+        auto again = requireError(renderOffline(session, pool, twoSeconds()));
+        CHECK(again.code == "engine.start_failed");
     }
 }
 
@@ -218,9 +217,8 @@ TEST_CASE("an offline render keeps its deadline while it runs and gives it back 
         if (std::exchange(struck, true)) return;
         CHECK(killProcess(again.find(gain)->bridgePid()));
     };
-    auto rendered = renderOffline(session, again, failing);
-    REQUIRE_FALSE(rendered);
-    CHECK(rendered.error().code == "engine.fx_failed");
+    auto rendered = requireError(renderOffline(session, again, failing));
+    CHECK(rendered.code == "engine.fx_failed");
     for (host::Instance* in : again.instances()) CHECK(in->callDeadlineMs() == 0);
 }
 

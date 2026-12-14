@@ -655,7 +655,7 @@ struct Sequence {
     void launched(const std::vector<Engine::LaunchRequest>& requests,
                   const Result<Engine::LaunchPlaced>& placed) {
         INFO(where());
-        CHECK_MESSAGE(placed, (placed ? std::string() : placed.error().toString()));
+        CHECK(placed);
         if (!placed) return;
         for (const auto& r : requests)
             newest[r.track.str()] = r.action == LaunchLogEntry::Action::Clip
@@ -680,7 +680,7 @@ inline std::vector<float> replay(const model::Session& s, const fs::path& dir,
     settings.launches = log;
     if (loop.active()) settings.loop = {double(loop.start) / 48000, double(loop.end) / 48000};
     auto r = renderOffline(s, pool, settings);
-    REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
+    REQUIRE(r);
     return r->audio.channels[0];
 }
 

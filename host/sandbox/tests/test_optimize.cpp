@@ -3,6 +3,7 @@
 // The optimizer end to end with the stock synth, Marram (docs/specs/optimizer.md
 // §6): recover a hidden patch from its render, and hit a descriptor profile.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include "../../../plugins/common/include/supple/plugin/test_module.h"
 #include "../../../tests/file_platform.h"
 
@@ -59,16 +60,13 @@ struct Harness {
         REQUIRE_MESSAGE(fs::exists(kSynth), "build the stock plugins: " << kSynth.string());
         o.pluginPath = {kSynth, kFixture};
         o.referencePreparationHook = std::move(referenceHook);
-        auto s = Session::open(o);
-        REQUIRE(s);
-        host = std::make_unique<SandboxHost>(std::move(*s));
+        auto s = requireValue(Session::open(o));
+        host = std::make_unique<SandboxHost>(std::move(s));
         d = std::make_unique<cmd::Dispatcher>(registry, *host);
     }
     ~Harness() { d.reset(); }  // joins the job before the host goes
     json::Value call(std::string command, std::string_view args) {
-        auto r = d->execute({std::move(command), j(args), kTest});
-        REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-        return *r;
+        return requireValue(d->execute({std::move(command), j(args), kTest}));
     }
     json::Value waitDone(const std::string& job) {
         for (int i = 0; i < 20; ++i) {
@@ -89,21 +87,19 @@ double normalizedLog(double v, double lo, double hi) {
 TEST_CASE("optimizer boundary errors include paths and repair hints") {
     Harness h;
     h.call("plugin.load", R"({"plugin": ")" + kSynth.generic_string() + R"("})");
-    auto bound = h.d->execute({"optimize.start",
-                               j(R"({"instance":"in_1", "params":[{"key":"osc1.level","min":{}}],
+    auto bound = requireError(h.d->execute(
+        {"optimize.start", j(R"({"instance":"in_1", "params":[{"key":"osc1.level","min":{}}],
                "target":{"reference":42}})"),
-                               kTest});
-    REQUIRE_FALSE(bound);
-    CHECK(bound.error().code == "optimize.range");
-    CHECK(bound.error().path == "/args/params/0/min");
-    CHECK(bound.error().hint.find("plugin.describe") != std::string::npos);
-    auto reference = h.d->execute(
+         kTest}));
+    CHECK(bound.code == "optimize.range");
+    CHECK(bound.path == "/args/params/0/min");
+    CHECK(bound.hint.find("plugin.describe") != std::string::npos);
+    auto reference = requireError(h.d->execute(
         {"optimize.start",
-         j(R"({"instance":"in_1", "params":["osc1.level"], "target":{"reference":42}})"), kTest});
-    REQUIRE_FALSE(reference);
-    CHECK(reference.error().code == "optimize.target");
-    CHECK(reference.error().path == "/args/target/reference");
-    CHECK(reference.error().hint.find("path string") != std::string::npos);
+         j(R"({"instance":"in_1", "params":["osc1.level"], "target":{"reference":42}})"), kTest}));
+    CHECK(reference.code == "optimize.target");
+    CHECK(reference.path == "/args/target/reference");
+    CHECK(reference.hint.find("path string") != std::string::npos);
 }
 
 TEST_CASE("optimize recovers a hidden patch from its render") {
@@ -139,12 +135,11 @@ TEST_CASE("optimize recovers a hidden patch from its render") {
     const std::string best = result["render"].asString();
     json::Value cmp = h.call("compare", R"({"reference": "rd_1", "test": ")" + best + R"("})");
     CHECK(cmp["ltas_rms_db"].asDouble() < 1.5);
-    auto saved = h.host->session().findRender(best);
-    REQUIRE(saved);
-    CHECK((*saved)->tailSeconds > 0.0);
-    CHECK((*saved)->tailSeconds <= 0.3);
-    CHECK((*saved)->chain == std::vector<std::string>{"in_1"});
-    CHECK((*saved)->latency == ref["latency_samples"].asInt());
+    auto saved = requireValue(h.host->session().findRender(best));
+    CHECK(saved->tailSeconds > 0.0);
+    CHECK(saved->tailSeconds <= 0.3);
+    CHECK(saved->chain == std::vector<std::string>{"in_1"});
+    CHECK(saved->latency == ref["latency_samples"].asInt());
     json::Value again =
         h.call("optimize.start", R"({"instance":"in_1",
         "params":["filter1.cutoff"],"target":{"reference":")" +
@@ -190,19 +185,18 @@ TEST_CASE("curve metadata rejects invalid exponents without throwing") {
         CHECK_FALSE(parsed);
         if (!parsed) CHECK(parsed.error().code == "sandbox.param_curve");
     }
-    auto good = curveFromName("pow:3");
-    REQUIRE(good);
-    CHECK(good->k == doctest::Approx(3.0));
+    auto good = requireValue(curveFromName("pow:3"));
+    CHECK(good.k == doctest::Approx(3.0));
     Harness h;
     h.call("plugin.load", R"({"plugin":"com.suppleaudio.test.bad-curve"})");
-    auto bad = h.d->execute({"optimize.start", j(R"({"instance":"in_1","params":["gain"],
+    auto bad =
+        requireError(h.d->execute({"optimize.start", j(R"({"instance":"in_1","params":["gain"],
                                  "target":{"profile":{"schema":"supple.analysis-profile/1.0",
                                  "targets":{"spectral.centroid_hz.median":{"target":1000,
                                  "tolerance":100}}}}})"),
-                             kTest});
-    REQUIRE_FALSE(bad);
-    CHECK(bad.error().code == "sandbox.param_curve");
-    CHECK(bad.error().path.find("/params/0") != std::string::npos);
+                                   kTest}));
+    CHECK(bad.code == "sandbox.param_curve");
+    CHECK(bad.path.find("/params/0") != std::string::npos);
 }
 
 TEST_CASE("compare reports the scored loss the optimizer minimizes") {
@@ -230,12 +224,11 @@ TEST_CASE("compare reports the scored loss the optimizer minimizes") {
 
     // A quieter copy of the reference is the same sound: loudness matching
     // cancels the gain, so the scored loss stays at zero.
-    auto quietAudio = audio::readAudio(first["path"].asString());
-    REQUIRE(quietAudio);
-    for (auto& channel : quietAudio->channels)
+    auto quietAudio = requireValue(audio::readAudio(first["path"].asString()));
+    for (auto& channel : quietAudio.channels)
         for (float& sample : channel) sample *= 0.5f;
     const fs::path quiet = h.root.path / "quiet.wav";
-    REQUIRE(audio::writeWav(quiet, *quietAudio, {}));
+    REQUIRE(audio::writeWav(quiet, quietAudio, {}));
     json::Value matched =
         h.call("compare", R"({"reference": "rd_1", "test": ")" + quiet.generic_string() +
                               R"(", "test_note_off_s": 1.0})");
@@ -288,10 +281,9 @@ TEST_CASE("a render depends only on the patch, not on the session's history") {
     json::Value after = h.call("render", render);
 
     auto audio = [](const std::string& path) {
-        auto a = audio::readAudio(path);
-        REQUIRE(a);
-        REQUIRE_FALSE(a->channels.empty());
-        return a->channels[0];
+        auto a = requireValue(audio::readAudio(path));
+        REQUIRE_FALSE(a.channels.empty());
+        return a.channels[0];
     };
     const auto x = audio(fresh["path"].asString());
     const auto y = audio(after["path"].asString());
@@ -339,14 +331,13 @@ TEST_CASE("plugin.describe reports parameter activity from the current patch") {
     json::Value dropped = h.call("plugin.describe", R"({"instance": "in_1", "detail": "full"})");
     REQUIRE(dropped["params"]["filter1.cutoff"].find("active") != nullptr);
     CHECK(dropped["params"]["filter1.cutoff"]["active"].asBool() == false);
-    auto refused =
+    auto refused = requireError(
         h.d->execute({"optimize.start", j(R"({"instance": "in_1", "params": ["filter1.cutoff"],
                "target": {"profile": {"schema": "supple.analysis-profile/1.0",
                           "targets": {"spectral.centroid_hz.median": {"target": 1500, "tolerance": 100}}}},
                "evaluations": 10, "seconds": 0.2, "tail_s": 0})"),
-                      kTest});
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "optimize.not_tunable");
+                      kTest}));
+    CHECK(refused.code == "optimize.not_tunable");
 }
 
 TEST_CASE("auto search leaves out placement and the output level, whatever its key") {
@@ -628,9 +619,7 @@ TEST_CASE("a flat params merge renders the same whether or not the session rende
     auto run = [&](bool pre) {
         Harness h;
         auto call = [&](const char* command, const std::string& args) {
-            auto r = h.d->execute({command, j(args), mcp});
-            REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-            return *r;
+            return requireValue(h.d->execute({command, j(args), mcp}));
         };
         call(
             "session.set",
@@ -640,9 +629,8 @@ TEST_CASE("a flat params merge renders the same whether or not the session rende
         if (pre) call("render", render);
         call("patch.merge", merge);
         json::Value r = call("render", render);
-        auto a = audio::readAudio(r["path"].asString());
-        REQUIRE(a);
-        return a->channels[0];
+        auto a = requireValue(audio::readAudio(r["path"].asString()));
+        return a.channels[0];
     };
     const auto fresh = run(false), after = run(true);
     REQUIRE(fresh.size() == after.size());

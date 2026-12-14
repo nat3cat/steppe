@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <algorithm>
 #include <chrono>
@@ -138,8 +139,8 @@ TEST_CASE("audio write failure wakes the model before stop and retains the physi
     audio::WavStreamWriterTestAccess::Fault fault{.bytes = 106};
     auto created = createApp({.workdir = root.path});
     auto& app = *created;
-    const auto txn = app.beginTransaction({cmd::Origin::Type::Test, "write-error", ""}, "Arm");
-    REQUIRE(txn);
+    const auto txn =
+        requireValue(app.beginTransaction({cmd::Origin::Type::Test, "write-error", ""}, "Arm"));
     for (int channel = 0; channel < 2; ++channel) {
         model::Track track;
         track.name = channel == 0 ? "Failed" : "Healthy";
@@ -154,7 +155,7 @@ TEST_CASE("audio write failure wakes the model before stop and retains the physi
         app.txn().modify<model::Track>(model::kMaster,
                                        [&](auto& value) { value.children.push_back(id); });
     }
-    REQUIRE(app.commitTransaction(*txn));
+    REQUIRE(app.commitTransaction(txn));
     REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 1},
                             {.anticipative = false, .workers = 0}));
     REQUIRE(app.transport("record"));
@@ -176,11 +177,10 @@ TEST_CASE("audio write failure wakes the model before stop and retains the physi
     CHECK(errors == 1);
     CHECK(app.engine()->recording());
     backend.run(2);
-    const auto stopped = app.transport("stop");
-    REQUIRE(stopped);
-    REQUIRE(stopped->recorded);
-    REQUIRE(stopped->recorded->size() == 2);
-    for (const auto& info : *stopped->recorded)
+    const auto stopped = requireValue(app.transport("stop"));
+    REQUIRE(stopped.recorded);
+    REQUIRE(stopped.recorded->size() == 2);
+    for (const auto& info : *stopped.recorded)
         if (info.file.find("Failed-1.wav") != std::string::npos) CHECK(info.lostFrames == 486);
     for (const auto& [topic, payload] : app.takeEvents()) {
         (void)payload;
@@ -212,8 +212,8 @@ TEST_CASE("simultaneous recording names are distinct after ASCII case folding") 
          }});
     auto created = createApp({.workdir = root.path});
     auto& app = *created;
-    auto txn = app.beginTransaction({cmd::Origin::Type::Test, "record-case", ""}, "Arm");
-    REQUIRE(txn);
+    auto txn =
+        requireValue(app.beginTransaction({cmd::Origin::Type::Test, "record-case", ""}, "Arm"));
     for (int channel = 0; channel < 2; ++channel) {
         model::Track track;
         track.name = channel == 0 ? "Vocal" : "vocal";
@@ -228,7 +228,7 @@ TEST_CASE("simultaneous recording names are distinct after ASCII case folding") 
         app.txn().modify<model::Track>(model::kMaster,
                                        [&](auto& value) { value.children.push_back(id); });
     }
-    REQUIRE(app.commitTransaction(*txn));
+    REQUIRE(app.commitTransaction(txn));
     REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 2},
                             {.anticipative = false, .workers = 0}));
     REQUIRE(app.transport("record"));
@@ -251,8 +251,8 @@ TEST_CASE("output record mode loads but recording fails before creating files") 
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
     auto created = createApp({.workdir = root.path});
     auto& app = *created;
-    auto transaction = app.beginTransaction({cmd::Origin::Type::Test, "output-mode", ""}, "Arm");
-    REQUIRE(transaction);
+    auto transaction =
+        requireValue(app.beginTransaction({cmd::Origin::Type::Test, "output-mode", ""}, "Arm"));
     // An ordinary armed input precedes the unsupported output track: neither
     // may create a file if any track in the recording is unsupported.
     model::Id output;
@@ -271,7 +271,7 @@ TEST_CASE("output record mode loads but recording fails before creating files") 
                                        [&](auto& value) { value.children.push_back(id); });
         if (unsupported) output = id;
     }
-    REQUIRE(app.commitTransaction(*transaction));
+    REQUIRE(app.commitTransaction(transaction));
     REQUIRE(app.save("project.json"));
     REQUIRE(app.open("project.json"));
     CHECK(app.head().tracks.find(output)->record.mode == model::RecordMode::Output);
@@ -300,7 +300,7 @@ TEST_CASE("engine shutdown commits captured audio and MIDI to the session") {
     auto call = [&](std::string_view name, std::string_view args) {
         auto result = dispatcher->execute(
             {std::string(name), *json::parse(args), {cmd::Origin::Type::Test, "shutdown", ""}});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
+        REQUIRE(result);
     };
     call("track.add", R"({"name":"Audio"})");
     call("track.set", R"({"track":"tr_1","armed":true,"record_input":[1,2]})");
@@ -346,18 +346,16 @@ TEST_CASE("engine shutdown commits captured audio and MIDI to the session") {
     REQUIRE(app.head().media.size() == 1);
     REQUIRE(app.head().midi.size() == 1);
     const auto& audioSource = *app.head().media.begin()->value;
-    auto audio = audio::readAudio(audioSource.path);
-    REQUIRE(audio);
-    CHECK(audio->frames() == 1024);
-    CHECK(audio->channels[0][256] == 0.25f);
+    auto audio = requireValue(audio::readAudio(audioSource.path));
+    CHECK(audio.frames() == 1024);
+    CHECK(audio.channels[0][256] == 0.25f);
     const auto& sequence = app.head().midi.begin()->value->sequence;
     REQUIRE(sequence.notes.size() == 1);
     CHECK(sequence.notes[0].pitch == 60);
     CHECK(app.head().version != before);
     REQUIRE(app.save("recorded.json"));
-    auto reopened = model::parseProject(model::serializeProject(app.head()));
-    REQUIRE(reopened);
-    CHECK(reopened->midi.begin()->value->sequence.notes.size() == 1);
+    auto reopened = requireValue(model::parseProject(model::serializeProject(app.head())));
+    CHECK(reopened.midi.begin()->value->sequence.notes.size() == 1);
     REQUIRE(app.undo());
     CHECK(app.head().version == before);
     CHECK(app.head().items.empty());
@@ -370,10 +368,8 @@ TEST_CASE("MIDI sends: armed destinations record internal MIDI without a device 
     EngineRegistry registry;
     cmd::Dispatcher dispatcher(registry, app);
     auto call = [&](const char* command, std::string_view args) {
-        auto result = dispatcher.execute(
-            {command, *json::parse(args), {cmd::Origin::Type::Test, "midi-send", ""}});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        return requireValue(dispatcher.execute(
+            {command, *json::parse(args), {cmd::Origin::Type::Test, "midi-send", ""}}));
     };
     call("track.add", R"({"name":"Source"})");
     call("track.add", R"({"name":"Recorder"})");
@@ -503,9 +499,8 @@ TEST_CASE("a MIDI take's journal places what stopping would commit, written off 
     sameTake(recovered, stopped);
     // The journal stays (the app deletes it once a save holds the take), and
     // reads back as the whole take.
-    auto after = detail::readMidiJournal(target.file, dir);
-    REQUIRE(after);
-    sameTake(detail::placeMidi(*after), stopped);
+    auto after = requireValue(detail::readMidiJournal(target.file, dir));
+    sameTake(detail::placeMidi(after), stopped);
     fs::remove_all(dir);
 }
 
@@ -522,24 +517,21 @@ TEST_CASE("a MIDI journal's torn or damaged tail is left out") {
     bool torn = false;
     SUBCASE("a torn last line") {
         REQUIRE(writeFileAtomic(file, header + "[0,144,60,100]\n{\"captured\":256}\n[300,128,6"));
-        auto c = detail::readMidiJournal(file, dir, &torn);
-        REQUIRE(c);
+        auto c = requireValue(detail::readMidiJournal(file, dir, &torn));
         CHECK(torn);
-        CHECK(c->events.size() == 1);
-        CHECK(c->captured == 256);
+        CHECK(c.events.size() == 1);
+        CHECK(c.captured == 256);
     }
     SUBCASE("a damaged line: nothing after it is trusted") {
         REQUIRE(writeFileAtomic(file, header + "[0,144,60,100]\n[0,999,1,1]\n[10,128,60,0]\n"));
-        auto c = detail::readMidiJournal(file, dir, &torn);
-        REQUIRE(c);
+        auto c = requireValue(detail::readMidiJournal(file, dir, &torn));
         CHECK(torn);
-        CHECK(c->events.size() == 1);
+        CHECK(c.events.size() == 1);
     }
     SUBCASE("no header") {
         REQUIRE(writeFileAtomic(file, "[0,144,60,100]\n"));
-        auto c = detail::readMidiJournal(file, dir, &torn);
-        REQUIRE_FALSE(c);
-        CHECK(c.error().code == "record.journal");
+        auto c = requireError(detail::readMidiJournal(file, dir, &torn));
+        CHECK(c.code == "record.journal");
     }
     fs::remove_all(dir);
 }
@@ -591,11 +583,10 @@ TEST_CASE("a MIDI journal holds only what its writer writes: channel messages an
                 c.head == &device ? "[0,144,60,100]\n" : "[0,144,60,100,\"" + route + "\",1]\n";
             REQUIRE(writeFileAtomic(file, *c.head + good + c.line + "\n[20,128,60,0]\n"));
             bool torn = false;
-            auto read = detail::readMidiJournal(file, dir, &torn);
-            REQUIRE(read);
+            auto read = requireValue(detail::readMidiJournal(file, dir, &torn));
             CHECK(torn);
-            CHECK(read->events.size() == 1);
-            CHECK(read->captured == 0);
+            CHECK(read.events.size() == 1);
+            CHECK(read.captured == 0);
         }
     }
     SUBCASE("a damaged header is not a journal") {
@@ -620,9 +611,8 @@ TEST_CASE("a MIDI journal holds only what its writer writes: channel messages an
         for (const std::string& h : headers) {
             INFO(h);
             REQUIRE(writeFileAtomic(file, h + "[0,144,60,100]\n{\"captured\":1}\n"));
-            auto read = detail::readMidiJournal(file, dir);
-            REQUIRE_FALSE(read);
-            CHECK(read.error().code == "record.journal");
+            auto read = requireError(detail::readMidiJournal(file, dir));
+            CHECK(read.code == "record.journal");
         }
     }
     fs::remove_all(dir);
@@ -638,10 +628,8 @@ TEST_CASE("a MIDI take a crash interrupted comes back from its journal, and goes
     EngineRegistry registry;
     cmd::Dispatcher dispatcher(registry, app);
     auto call = [&](std::string_view name, std::string_view args) {
-        auto result = dispatcher.execute(
-            {std::string(name), *json::parse(args), {cmd::Origin::Type::Test, "crash", ""}});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        return requireValue(dispatcher.execute(
+            {std::string(name), *json::parse(args), {cmd::Origin::Type::Test, "crash", ""}}));
     };
     call("track.add", R"({"name":"Keys"})");
     call("track.set", R"({"track":"tr_1","armed":true,"record_midi":"*"})");
@@ -759,10 +747,10 @@ TEST_CASE("a recording keeps its project's folder: no save as into another while
         backend.run(4);
         const fs::path journal = app.recordDir() / "Keys-1.midi.jsonl";
         REQUIRE(journalWith(journal, 2));
-        auto refused = call("project.save", R"({"path":")" + second.generic_string() + R"("})");
-        REQUIRE_FALSE(refused);
-        CHECK(refused.error().code == "project.recording");
-        CHECK_FALSE(refused.error().hint.empty());
+        auto refused =
+            requireError(call("project.save", R"({"path":")" + second.generic_string() + R"("})"));
+        CHECK(refused.code == "project.recording");
+        CHECK_FALSE(refused.hint.empty());
         CHECK_FALSE(fs::exists(dir / "second"));
         CHECK(app.projectPath() == first);
         REQUIRE(app.save(first));  // in place: the recording's folder stays the project's
@@ -822,7 +810,7 @@ TEST_CASE("a journal this recording did not create is never the take's, nor dele
         auto call = [&](std::string_view name, std::string_view args) {
             auto result = dispatcher.execute(
                 {std::string(name), *json::parse(args), {cmd::Origin::Type::Test, "owner", ""}});
-            REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
+            REQUIRE(result);
         };
         call("track.add", R"({"name":"Keys"})");
         call("track.set", R"({"track":"tr_1","armed":true,"record_midi":"*"})");
@@ -882,8 +870,7 @@ TEST_CASE("audio crash recovery trusts journal runs and progress instead of flat
                                 *json::parse(R"({"name":"Audio"})"),
                                 {cmd::Origin::Type::Test, "audio", ""}}));
     REQUIRE(app.save(root / "song.json"));
-    const auto before = readTextFile(root / "song.json");
-    REQUIRE(before);
+    const auto before = requireValue(readTextFile(root / "song.json"));
     const fs::path wav = app.recordDir() / "take.wav";
     fs::create_directories(wav.parent_path());
     audio::WavStreamWriter writer;
@@ -905,25 +892,22 @@ TEST_CASE("audio crash recovery trusts journal runs and progress instead of flat
     CHECK(list[0].seconds == doctest::Approx(256. / 48000));
     REQUIRE(
         app.setPunch({true, 100000. / 48000, 100100. / 48000}));  // legacy metadata has no punch
-    auto recovered = app.recover({}, std::nullopt);
-    REQUIRE(recovered);
-    REQUIRE(recovered->size() == 1);
-    CHECK(recovered->front().takes.size() == 4);
+    auto recovered = requireValue(app.recover({}, std::nullopt));
+    REQUIRE(recovered.size() == 1);
+    CHECK(recovered.front().takes.size() == 4);
     CHECK(audio::inspectWavStream(wav)->fileFrames == 320);
     REQUIRE(app.save(root / "song.json"));
     CHECK_FALSE(fs::exists(journal));
     // A project saved before the take can still recover it after retirement.
-    REQUIRE(writeFileAtomic(root / "before.json", *before));
-    auto reopened = EngineApp::create({.workdir = root});
-    REQUIRE(reopened);
-    REQUIRE((*reopened)->open(root / "before.json"));
-    list = (*reopened)->recoverable();
+    REQUIRE(writeFileAtomic(root / "before.json", before));
+    auto reopened = requireValue(EngineApp::create({.workdir = root}));
+    REQUIRE(reopened->open(root / "before.json"));
+    list = reopened->recoverable();
     REQUIRE(list.size() == 1);
     CHECK(list[0].seconds == doctest::Approx(256. / 48000));
-    auto again = (*reopened)->recover({}, std::nullopt);
-    REQUIRE(again);
-    REQUIRE(again->size() == 1);
-    CHECK(again->front().takes.size() == 4);
+    auto again = requireValue(reopened->recover({}, std::nullopt));
+    REQUIRE(again.size() == 1);
+    CHECK(again.front().takes.size() == 4);
 }
 
 TEST_CASE("audio recording publishes an append-only placement journal on its writer") {
@@ -947,11 +931,10 @@ TEST_CASE("audio recording publishes an append-only placement journal on its wri
     const auto takes = recorder.finish({1000, 1064, true});
     REQUIRE(takes.size() == 1);
     const auto journal = root / "take.audio.jsonl";
-    auto text = readTextFile(journal);
-    REQUIRE(text);
-    CHECK(text->find("supple.audio-recording/1.1") != std::string::npos);
-    CHECK(text->find("\"run\":[64,1000]") != std::string::npos);
-    CHECK(text->find("\"frames\":256") != std::string::npos);
+    auto text = requireValue(readTextFile(journal));
+    CHECK(text.find("supple.audio-recording/1.1") != std::string::npos);
+    CHECK(text.find("\"run\":[64,1000]") != std::string::npos);
+    CHECK(text.find("\"frames\":256") != std::string::npos);
 }
 
 TEST_CASE("audio journal placement matches stop for loops seeks and rendered clocks") {
@@ -981,27 +964,24 @@ TEST_CASE("audio journal placement matches stop for loops seeks and rendered clo
             mode ? std::span(&processed, 1) : std::span<const detail::ProcessedInput>{});
         RecordingErrorTestAccess::passes(recorder);
     }
-    const auto prefix = detail::readAudioJournal(target.file, root);
-    REQUIRE(prefix);
-    REQUIRE(prefix->frames);
-    CHECK(*prefix->frames > 0);
+    const auto prefix = requireValue(detail::readAudioJournal(target.file, root));
+    REQUIRE(prefix.frames);
+    CHECK(*prefix.frames > 0);
     const auto takes = recorder.finish(looping ? LoopRange{1000, 1064, true} : LoopRange{});
     REQUIRE(takes.size() == 1);
-    auto after = detail::readAudioJournal(target.file, root);
-    REQUIRE(after);
-    CHECK(*after->frames == takes[0].frames);
-    CHECK(after->startSample == takes[0].startSample);
-    CHECK(after->loopStart == takes[0].loop.start);
-    CHECK(after->loopEnd == takes[0].loop.end);
-    REQUIRE(after->segments.size() == takes[0].segments.size());
-    for (std::size_t i = 0; i < after->segments.size(); ++i) {
-        CHECK(after->segments[i].fileFrame == takes[0].segments[i].fileFrame);
-        CHECK(after->segments[i].timeline == takes[0].segments[i].timeline);
+    auto after = requireValue(detail::readAudioJournal(target.file, root));
+    CHECK(*after.frames == takes[0].frames);
+    CHECK(after.startSample == takes[0].startSample);
+    CHECK(after.loopStart == takes[0].loop.start);
+    CHECK(after.loopEnd == takes[0].loop.end);
+    REQUIRE(after.segments.size() == takes[0].segments.size());
+    for (std::size_t i = 0; i < after.segments.size(); ++i) {
+        CHECK(after.segments[i].fileFrame == takes[0].segments[i].fileFrame);
+        CHECK(after.segments[i].timeline == takes[0].segments[i].timeline);
     }
     CHECK(takes[0].journal == detail::audioJournalPath(target.file));
-    const auto side = detail::readSidecar(target.file, root);
-    REQUIRE(side);
-    CHECK(side->frames == after->frames);
+    const auto side = requireValue(detail::readSidecar(target.file, root));
+    CHECK(side.frames == after.frames);
 }
 
 TEST_CASE("an audio journal creation failure wakes the model and isolates the failed target") {
@@ -1055,8 +1035,8 @@ TEST_CASE("audio placement journals retire only owned durable save and autosave 
         createApp({.workdir = root, .scratchDir = mode == 1 ? root / "scratch" : fs::path{}});
     auto& app = *created;
     app.setFixedClock(1'000'000);
-    auto txn = app.beginTransaction({cmd::Origin::Type::Test, "audio", ""}, "Audio target");
-    REQUIRE(txn);
+    auto txn =
+        requireValue(app.beginTransaction({cmd::Origin::Type::Test, "audio", ""}, "Audio target"));
     model::Track track;
     track.name = "Audio";
     track.parent = model::kMaster;
@@ -1069,7 +1049,7 @@ TEST_CASE("audio placement journals retire only owned durable save and autosave 
     app.txn().modify<model::Track>(id, [&](auto& value) { value.record.input = input; });
     app.txn().modify<model::Track>(model::kMaster,
                                    [&](auto& value) { value.children.push_back(id); });
-    REQUIRE(app.commitTransaction(*txn));
+    REQUIRE(app.commitTransaction(txn));
     const auto first = root / "old" / "song.json";
     if (mode >= 2) REQUIRE(app.save(first));
     REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 64, .inputs = 1},
@@ -1082,9 +1062,8 @@ TEST_CASE("audio placement journals retire only owned durable save and autosave 
     app.stopEngine();
     const auto journal = app.recordDir() / "Audio-1.audio.jsonl";
     REQUIRE(fs::exists(journal));
-    const auto side = detail::readSidecar(app.recordDir() / "Audio-1.wav");
-    REQUIRE(side);
-    CHECK(side->frames == 192);
+    const auto side = requireValue(detail::readSidecar(app.recordDir() / "Audio-1.wav"));
+    CHECK(side.frames == 192);
     if (mode == 3) {
         app.setFixedClock(1'060'000);
         app.tick();
@@ -1140,18 +1119,16 @@ TEST_CASE("audio journal validation bounds clocks and stops at a malformed progr
           "{\"captured\":32,\"frames\":128}\n", "[10,144,60,100]\n"}) {
         REQUIRE(writeFileAtomic(journal, prefix + bad + "{\"captured\":256,\"frames\":256}\n"));
         bool torn = false;
-        const auto read = detail::readAudioJournal(wav, root, &torn);
-        REQUIRE(read);
+        const auto read = requireValue(detail::readAudioJournal(wav, root, &torn));
         CHECK(torn);
-        CHECK(read->frames == 64);
+        CHECK(read.frames == 64);
     }
     auto invalid = header;
     invalid.replace(invalid.find("\"channels\":2"), 12, "\"channels\":0");
     REQUIRE(writeFileAtomic(journal, invalid));
-    const auto read = detail::readAudioJournal(wav, root);
-    REQUIRE_FALSE(read);
-    CHECK(read.error().code == "record.journal");
-    CHECK(read.error().path == "/0/channels");
+    const auto read = requireError(detail::readAudioJournal(wav, root));
+    CHECK(read.code == "record.journal");
+    CHECK(read.path == "/0/channels");
 }
 
 TEST_CASE("recording recovery preserves the take punch instead of the current transport") {
@@ -1174,11 +1151,10 @@ TEST_CASE("recording recovery preserves the take punch instead of the current tr
         return !(failSidecar.load() && path.filename().string().ends_with(".rec.json"));
     });
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    auto created = EngineApp::create({.workdir = root});
-    REQUIRE(created);
-    auto& app = **created;
-    auto txn = app.beginTransaction({cmd::Origin::Type::Test, "punch", ""}, "Audio target");
-    REQUIRE(txn);
+    auto created = requireValue(EngineApp::create({.workdir = root}));
+    auto& app = *created;
+    auto txn =
+        requireValue(app.beginTransaction({cmd::Origin::Type::Test, "punch", ""}, "Audio target"));
     model::Track track;
     track.name = "Audio";
     track.parent = model::kMaster;
@@ -1190,7 +1166,7 @@ TEST_CASE("recording recovery preserves the take punch instead of the current tr
     const auto input = app.txn().create(route);
     app.txn().modify<model::Track>(id, [&](auto& v) { v.record.input = input; });
     app.txn().modify<model::Track>(model::kMaster, [&](auto& v) { v.children.push_back(id); });
-    REQUIRE(app.commitTransaction(*txn));
+    REQUIRE(app.commitTransaction(txn));
     const auto before = root / "before.json";
     REQUIRE(app.save(before));
     REQUIRE(app.setPunch({true, 64. / 48000, 448. / 48000}));
@@ -1206,13 +1182,12 @@ TEST_CASE("recording recovery preserves the take punch instead of the current tr
     if (!anticipative && mode == 0 && recoveringPunch == 0) {
         EngineRegistry registry;
         cmd::Dispatcher dispatcher(registry, app);
-        auto refused =
+        auto refused = requireError(
             dispatcher.execute({"transport.punch",
                                 *json::parse(R"({"start_seconds":0.001,"end_seconds":0.001001})"),
-                                {cmd::Origin::Type::Test, "punch", ""}});
-        REQUIRE_FALSE(refused);
-        CHECK(refused.error().code == "record.punch");
-        CHECK(refused.error().path == "/args/end_seconds");
+                                {cmd::Origin::Type::Test, "punch", ""}}));
+        CHECK(refused.code == "record.punch");
+        CHECK(refused.path == "/args/end_seconds");
         CHECK(app.punch().end == 448. / 48000);
     }
 
@@ -1243,7 +1218,7 @@ TEST_CASE("recording recovery preserves the take punch instead of the current tr
         REQUIRE(app.save(root / "after.json"));
         CHECK(fs::exists(app.recordDir() / "Audio-1.audio.jsonl") == failedFinalSidecar);
     }
-    created->reset();
+    created.reset();
     auto reopened = createApp({.workdir = root});
     auto& recover = *reopened;
     REQUIRE(recover.open(recoveryBase));
@@ -1273,14 +1248,13 @@ TEST_CASE("mixed recovered punches survive one undo step and record commit repla
     } cleanup{root};
     auto created = createApp({.workdir = root});
     auto& app = *created;
-    auto txn = app.beginTransaction({cmd::Origin::Type::Test, "mixed", ""}, "Track");
-    REQUIRE(txn);
+    auto txn = requireValue(app.beginTransaction({cmd::Origin::Type::Test, "mixed", ""}, "Track"));
     model::Track track;
     track.name = "Audio";
     track.parent = model::kMaster;
     const auto id = app.txn().create(track);
     app.txn().modify<model::Track>(model::kMaster, [&](auto& v) { v.children.push_back(id); });
-    REQUIRE(app.commitTransaction(*txn));
+    REQUIRE(app.commitTransaction(txn));
     REQUIRE(app.save(root / "before.json"));
     const auto base = app.head();
     fs::create_directories(app.recordDir());
@@ -1300,9 +1274,8 @@ TEST_CASE("mixed recovered punches survive one undo step and record commit repla
                             json::writeCompact(header) + "\n{\"captured\":512,\"frames\":512}\n"));
     }
     REQUIRE(app.setPunch({true, 1, 2}));
-    auto recovered = app.recover({}, std::nullopt);
-    REQUIRE(recovered);
-    REQUIRE(recovered->size() == 2);
+    auto recovered = requireValue(app.recover({}, std::nullopt));
+    REQUIRE(recovered.size() == 2);
     const auto* version = app.versions().version(app.head().version);
     REQUIRE(version);
     REQUIRE(version->txn.invocations.size() == 2);
@@ -1310,9 +1283,9 @@ TEST_CASE("mixed recovered punches survive one undo step and record commit repla
     CHECK(invocations[0].args.find("punch")->find("start")->asDouble() == 128. / 48000);
     CHECK(invocations[1].args.find("punch")->find("start")->asDouble() == 64. / 48000);
     EngineRegistry registry;
-    const auto replayed = app.replay(registry, base, invocations, app.head().version + 1);
-    REQUIRE(replayed);
-    REQUIRE(replayed->session.items.size() == 2);
+    const auto replayed =
+        requireValue(app.replay(registry, base, invocations, app.head().version + 1));
+    REQUIRE(replayed.session.items.size() == 2);
     auto check = [&](const model::Session& session) {
         std::size_t i = 0;
         for (const auto& entry : session.items) {
@@ -1323,7 +1296,7 @@ TEST_CASE("mixed recovered punches survive one undo step and record commit repla
         }
     };
     check(app.head());
-    check(replayed->session);
+    check(replayed.session);
     REQUIRE(app.undo());
     CHECK(app.head().items.empty());
     REQUIRE(app.redo());
@@ -1379,16 +1352,14 @@ TEST_CASE(
             auto damaged = h;
             damaged["punch"] = *json::parse(bad);
             REQUIRE(writeFileAtomic(journal, json::writeCompact(damaged) + "\n"));
-            const auto rejected = read();
-            REQUIRE_FALSE(rejected);
-            CHECK(rejected.error().code == "record.journal");
+            const auto rejected = requireError(read());
+            CHECK(rejected.code == "record.journal");
             REQUIRE(writeFileAtomic(
                 journal, good + "{\"captured\":512,\"frames\":512,\"punch\":" + bad + "}\n"));
             bool torn = false;
-            const auto prefix = read(&torn);
-            REQUIRE(prefix);
+            const auto prefix = requireValue(read(&torn));
             CHECK(torn);
-            CHECK(*prefix == RecordedPunch{true, 128, 224});
+            CHECK(prefix == RecordedPunch{true, 128, 224});
             if (midi)
                 CHECK(detail::readMidiJournal(journal, root)->captured == 256);
             else
@@ -1396,32 +1367,28 @@ TEST_CASE(
         }
         REQUIRE(writeFileAtomic(journal, good + "{\"captured\":128,\"frames\":128,\"punch\":{"
                                                 "\"enabled\":true,\"start\":8,\"end\":16}}\n"));
-        const auto nonmonotonic = read();
-        REQUIRE(nonmonotonic);
-        CHECK(*nonmonotonic == RecordedPunch{true, 128, 224});
+        const auto nonmonotonic = requireValue(read());
+        CHECK(nonmonotonic == RecordedPunch{true, 128, 224});
         REQUIRE(writeFileAtomic(journal, good + "{\"captured\":512,\"punch\":"));
         bool torn = false;
-        const auto prefix = read(&torn);
-        REQUIRE(prefix);
+        const auto prefix = requireValue(read(&torn));
         CHECK(torn);
-        CHECK(*prefix == RecordedPunch{true, 128, 224});
+        CHECK(prefix == RecordedPunch{true, 128, 224});
     }
     detail::RecordingInfo info{model::Id{model::Kind::Track, 1}, 0, 48000, {}, 0, 0};
     info.frames = 256;
     info.punch = RecordedPunch{true, 128, 224};
     REQUIRE(detail::writeSidecar(wave, info));
-    const auto text = readTextFile(detail::sidecarPath(wave));
-    REQUIRE(text);
-    const auto side = *json::parse(*text);
+    const auto text = requireValue(readTextFile(detail::sidecarPath(wave)));
+    const auto side = *json::parse(text);
     CHECK(side.find("schema")->asString() == "supple.recording/1.2");
     for (const auto& bad : badPunches) {
         auto damaged = side;
         damaged["punch"] = *json::parse(bad);
         REQUIRE(writeFileAtomic(detail::sidecarPath(wave), json::writeCanonical(damaged)));
-        const auto rejected = detail::readSidecar(wave, root);
-        REQUIRE_FALSE(rejected);
-        CHECK(rejected.error().code == "record.sidecar");
-        CHECK(rejected.error().path == "/punch");
+        const auto rejected = requireError(detail::readSidecar(wave, root));
+        CHECK(rejected.code == "record.sidecar");
+        CHECK(rejected.path == "/punch");
     }
 }
 
@@ -1448,23 +1415,21 @@ TEST_CASE("MIDI writer checkpoints punch-only changes without another captured f
     event.bytes[2] = 100;
     recorder.captureMidi(std::span(&event, 1), 0, 128, 0);
     RecordingErrorTestAccess::passes(recorder);
-    const auto before = detail::readMidiJournal(target.file, root);
-    REQUIRE(before);
-    CHECK(before->punch == RecordedPunch{true, 64, 192});
-    CHECK(before->captured == 128);
+    const auto before = requireValue(detail::readMidiJournal(target.file, root));
+    CHECK(before.punch == RecordedPunch{true, 64, 192});
+    CHECK(before.captured == 128);
     const auto refused = recorder.setPunch({true, 0, detail::kRecordingClockLimit + 1});
     REQUIRE_FALSE(refused);
     CHECK(refused.error().code == "record.punch");
     REQUIRE(recorder.setPunch({true, 32, 112}));
     RecordingErrorTestAccess::passes(recorder);
-    const auto after = detail::readMidiJournal(target.file, root);
-    REQUIRE(after);
-    CHECK(after->punch == RecordedPunch{true, 32, 112});
-    CHECK(after->captured == 128);
+    const auto after = requireValue(detail::readMidiJournal(target.file, root));
+    CHECK(after.punch == RecordedPunch{true, 32, 112});
+    CHECK(after.captured == 128);
     const auto stopped = recorder.finish();
     REQUIRE(stopped.size() == 1);
-    CHECK(stopped[0].punch == after->punch);
-    CHECK(detail::placeMidi(*after).punch == stopped[0].punch);
+    CHECK(stopped[0].punch == after.punch);
+    CHECK(detail::placeMidi(after).punch == stopped[0].punch);
 }
 
 TEST_CASE("invalid recording punch is refused before creating take files") {

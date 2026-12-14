@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -39,7 +40,7 @@ struct Fixture {
         args["track"] = "tr_1";
         args["audio_file"] = (dir / "input.wav").string();
         auto item = bus->execute({"item.add", args, origin});
-        REQUIRE_MESSAGE(item, (item ? "" : item.error().toString()));
+        REQUIRE(item);
     }
     ~Fixture() {
         bus.reset();
@@ -48,11 +49,8 @@ struct Fixture {
         std::filesystem::remove_all(dir, ec);
     }
     json::Value run(std::string name, std::string_view text = "{}") {
-        auto args = json::parse(text);
-        REQUIRE(args);
-        auto result = bus->execute({name, *args, origin});
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        auto args = requireValue(json::parse(text));
+        return requireValue(bus->execute({name, args, origin}));
     }
     Result<json::Value> call(std::string name, std::string_view text) {
         return bus->execute({name, *json::parse(text), origin});
@@ -71,23 +69,19 @@ TEST_CASE("freeze: exact pre-fader capture, live mixer, history and save reopen"
     settings.endSeconds = 2048. / 48000.;
     settings.tailSeconds = 1.;
     settings.threads = 1;
-    auto reference = f.app->renderSession(before, settings);
-    REQUIRE(reference);
+    auto reference = requireValue(f.app->renderSession(before, settings));
     const auto version = before.version;
     auto done = f.run("track.freeze", R"({"track":"tr_1"})");
     REQUIRE(f.app->head().tracks.find(track)->freeze);
     CHECK(f.app->head().version == version + 1);
-    auto cached = audio::readAudio(done["path"].asString());
-    REQUIRE(cached);
-    CHECK(cached->channels == reference->audio.channels);
-    auto frozen = f.app->renderSession(f.app->head(), settings);
-    REQUIRE(frozen);
-    CHECK(frozen->audio.channels == reference->audio.channels);
+    auto cached = requireValue(audio::readAudio(done["path"].asString()));
+    CHECK(cached.channels == reference.audio.channels);
+    auto frozen = requireValue(f.app->renderSession(f.app->head(), settings));
+    CHECK(frozen.audio.channels == reference.audio.channels);
     const auto cache = done["path"].asString();
-    auto edit = f.call("item.set", R"({"item":"it_1","gain_db":-6})");
-    REQUIRE_FALSE(edit);
-    CHECK(edit.error().code == "track.frozen");
-    CHECK(edit.error().hint.find("track.unfreeze") != std::string::npos);
+    auto edit = requireError(f.call("item.set", R"({"item":"it_1","gain_db":-6})"));
+    CHECK(edit.code == "track.frozen");
+    CHECK(edit.hint.find("track.unfreeze") != std::string::npos);
     CHECK_FALSE(f.call("fx.param.set", R"({"fx":"fx_1","values":{"gain_db":-6}})"));
     CHECK_FALSE(f.call("tempo.set", R"({"points":[{"beat":0,"bpm":90}]})"));
     f.run("track.set", R"({"track":"tr_1","volume_db":-6,"pan":20})");
@@ -110,13 +104,11 @@ TEST_CASE("freeze: exact pre-fader capture, live mixer, history and save reopen"
     REQUIRE(f.app->head().tracks.find(track)->freeze);
     model::EditTxn invalid(f.app->head(), 0);
     REQUIRE(invalid.modify<model::Track>(track, [](auto& t) { t.record.armed = true; }));
-    const auto loaded = invalid.commit();
-    REQUIRE_FALSE(loaded);
-    CHECK(loaded.error().code == "freeze.unsupported");
-    CHECK(loaded.error().path == "/track");
-    auto reopened = f.app->renderSession(f.app->head(), settings);
-    REQUIRE(reopened);
-    CHECK(reopened->audio.channels == reference->audio.channels);
+    const auto loaded = requireError(invalid.commit());
+    CHECK(loaded.code == "freeze.unsupported");
+    CHECK(loaded.path == "/track");
+    auto reopened = requireValue(f.app->renderSession(f.app->head(), settings));
+    CHECK(reopened.audio.channels == reference.audio.channels);
 }
 
 TEST_CASE("freeze: both executors reproduce the frozen offline graph" *
@@ -126,8 +118,7 @@ TEST_CASE("freeze: both executors reproduce the frozen offline graph" *
     OfflineSettings settings;
     settings.endSeconds = 4096. / 48000.;
     settings.threads = 1;
-    auto reference = f.app->renderSession(f.app->head(), settings);
-    REQUIRE(reference);
+    auto reference = requireValue(f.app->renderSession(f.app->head(), settings));
     for (bool anticipative : {false, true}) {
         DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 4096});
         REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
@@ -138,7 +129,7 @@ TEST_CASE("freeze: both executors reproduce the frozen offline graph" *
             backend.run(1);
         }
         f.app->stopEngine();
-        CHECK(backend.capture().channels == reference->audio.channels);
+        CHECK(backend.capture().channels == reference.audio.channels);
     }
 }
 
@@ -178,10 +169,9 @@ TEST_CASE("freeze: job permits unrelated edits and rejects changed sound") {
             cv.wait(lock, [&] { return finished; });
         }
         f.bus->flushJobEvents();
-        auto state = f.bus->jobs().status(job.find("job")->asString());
-        REQUIRE(state);
-        CHECK((*state)["status"].asString() == (stale ? "failed" : "done"));
-        if (stale) CHECK((*state)["error"]["code"].asString() == "freeze.stale_target");
+        auto state = requireValue(f.bus->jobs().status(job.find("job")->asString()));
+        CHECK(state["status"].asString() == (stale ? "failed" : "done"));
+        if (stale) CHECK(state["error"]["code"].asString() == "freeze.stale_target");
         CHECK(f.app->head().tracks.find(track)->freeze.has_value() == !stale);
     }
 }
@@ -190,8 +180,7 @@ TEST_CASE("freeze: virtual latency preserves Console mix and auxiliary output" *
           doctest::description("rt")) {
     Fixture f;
     f.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.edge"})");
-    auto tx = f.app->beginTransaction(origin, "Delay fixture");
-    REQUIRE(tx);
+    auto tx = requireValue(f.app->beginTransaction(origin, "Delay fixture"));
     const model::Id fx{model::Kind::Fx, 1};
     const std::string hash = "sha256:" + std::string(64, '4');
     f.app->txn().putBlob(hash, std::make_shared<const model::Blob>(model::Blob{{49, 37, 0, 0}}));
@@ -199,15 +188,14 @@ TEST_CASE("freeze: virtual latency preserves Console mix and auxiliary output" *
         value.patch.reset();
         value.state = hash;
     });
-    REQUIRE(f.app->commitTransaction(*tx));
+    REQUIRE(f.app->commitTransaction(tx));
     f.run("track.set", R"({"track":"tr_1","channels":4})");
     f.run("fx.set", R"({"fx":"fx_1","pins":{"in":[1,2],"out":[3,4]}})");
     f.run("route.add", R"({"from":"tr_1","to":"tr_0","channels":{"from":[3,4],"to":[1,2]}})");
     OfflineSettings settings;
     settings.endSeconds = 4096. / 48000.;
     settings.threads = 1;
-    auto reference = f.app->renderSession(f.app->head(), settings);
-    REQUIRE(reference);
+    auto reference = requireValue(f.app->renderSession(f.app->head(), settings));
     DummyBackend captureBackend({.mode = DummyBackend::Mode::Manual});
     REQUIRE(f.app->startEngine(captureBackend, {.sampleRate = 48000, .blockSize = 128},
                                {.anticipative = false, .workers = 1}));
@@ -217,10 +205,9 @@ TEST_CASE("freeze: virtual latency preserves Console mix and auxiliary output" *
     CHECK(f.app->head().fx.find(fx)->state != hash);
     REQUIRE(f.app->head().tracks.find(track)->freeze);
     CHECK(f.app->head().tracks.find(track)->freeze->latencyFrames == 37);
-    auto rendered = f.app->renderSession(f.app->head(), settings);
-    REQUIRE(rendered);
-    CHECK(rendered->audio.channels == reference->audio.channels);
-    CHECK(rendered->outputLatency == reference->outputLatency);
+    auto rendered = requireValue(f.app->renderSession(f.app->head(), settings));
+    CHECK(rendered.audio.channels == reference.audio.channels);
+    CHECK(rendered.outputLatency == reference.outputLatency);
     for (bool anticipative : {false, true}) {
         DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 4224});
         REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
@@ -232,14 +219,12 @@ TEST_CASE("freeze: virtual latency preserves Console mix and auxiliary output" *
         }
         f.app->stopEngine();
         for (std::size_t c = 0; c < 2; ++c)
-            CHECK(std::equal(reference->audio.channels[c].begin(),
-                             reference->audio.channels[c].end(),
-                             backend.capture().channels[c].begin() + reference->outputLatency));
+            CHECK(std::equal(reference.audio.channels[c].begin(), reference.audio.channels[c].end(),
+                             backend.capture().channels[c].begin() + reference.outputLatency));
     }
     f.run("track.unfreeze", R"({"track":"tr_1"})");
-    auto restored = f.app->renderSession(f.app->head(), settings);
-    REQUIRE(restored);
-    CHECK(restored->audio.channels == reference->audio.channels);
+    auto restored = requireValue(f.app->renderSession(f.app->head(), settings));
+    CHECK(restored.audio.channels == reference.audio.channels);
 }
 
 TEST_CASE("freeze: branch replay reuses cache and remaps new media IDs") {
@@ -296,12 +281,10 @@ TEST_CASE("freeze: bridged plugins retire only after plan adoption and restore" 
         settings.endSeconds = 2048. / 48000.;
         settings.tailSeconds = 1.;
         settings.threads = 1;
-        auto reference = f.app->renderSession(f.app->head(), settings);
-        REQUIRE(reference);
+        auto reference = requireValue(f.app->renderSession(f.app->head(), settings));
         auto frozen = f.run("track.freeze", R"({"track":"tr_1"})");
-        auto audio = audio::readAudio(frozen["path"].asString());
-        REQUIRE(audio);
-        CHECK(audio->channels == reference->audio.channels);
+        auto audio = requireValue(audio::readAudio(frozen["path"].asString()));
+        CHECK(audio.channels == reference.audio.channels);
         // Service/adoption, not elapsed time, determines when the instance can go.
         f.app->engine()->play();
         for (int i = 0; i < 16; ++i) {
@@ -338,24 +321,21 @@ TEST_CASE("freeze: MIDI instruments, take FX and pooled automation stay protecte
     f.run("autoitem.duplicate", R"({"item":"ai_1","position":4})");
     f.run("track.add");
     f.run("env.add", R"({"track":"tr_2","param":"volume"})");
-    auto move = f.app->beginTransaction(origin, "Cross-track pool fixture");
-    REQUIRE(move);
+    auto move = requireValue(f.app->beginTransaction(origin, "Cross-track pool fixture"));
     f.app->txn().modify<model::AutomationItem>(model::Id{model::Kind::AutoItem, 2}, [](auto& item) {
         item.envelope = model::Id{model::Kind::Envelope, 2};
     });
-    REQUIRE(f.app->commitTransaction(*move));
+    REQUIRE(f.app->commitTransaction(move));
     OfflineSettings settings;
     settings.freezeTrack = track;
     settings.tap = model::Tap::PreFader;
     settings.endSeconds = 2.;
     settings.tailSeconds = 1.;
     settings.threads = 1;
-    auto reference = f.app->renderSession(f.app->head(), settings);
-    REQUIRE(reference);
+    auto reference = requireValue(f.app->renderSession(f.app->head(), settings));
     auto frozen = f.run("track.freeze", R"({"track":"tr_1"})");
-    auto audio = audio::readAudio(frozen["path"].asString());
-    REQUIRE(audio);
-    CHECK(audio->channels == reference->audio.channels);
+    auto audio = requireValue(audio::readAudio(frozen["path"].asString()));
+    CHECK(audio.channels == reference.audio.channels);
     auto denied = f.call("autoitem.set", R"({"item":"ai_2","points":[{"beat":0,"value":0}]})");
     REQUIRE_FALSE(denied);
     CHECK(denied.error().code == "track.frozen");
@@ -364,16 +344,14 @@ TEST_CASE("freeze: MIDI instruments, take FX and pooled automation stay protecte
     CHECK(denied.error().code == "track.frozen");
     f.run("env.add", R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":-3}]})");
     f.run("track.unfreeze", R"({"track":"tr_1"})");
-    auto restored = f.app->renderSession(f.app->head(), settings);
-    REQUIRE(restored);
-    CHECK(restored->audio.channels == reference->audio.channels);
+    auto restored = requireValue(f.app->renderSession(f.app->head(), settings));
+    CHECK(restored.audio.channels == reference.audio.channels);
 }
 
 TEST_CASE("freeze: a growing reported tail cannot be cut at early silence") {
     Fixture f;
     f.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.edge"})");
-    auto tx = f.app->beginTransaction(origin, "Tail fixture");
-    REQUIRE(tx);
+    auto tx = requireValue(f.app->beginTransaction(origin, "Tail fixture"));
     const model::Id fx{model::Kind::Fx, 1};
     const std::string hash = "sha256:" + std::string(64, '5');
     // Mode 20 doubles the reported 48000-frame tail once processing begins.
@@ -382,7 +360,7 @@ TEST_CASE("freeze: a growing reported tail cannot be cut at early silence") {
         value.patch.reset();
         value.state = hash;
     });
-    REQUIRE(f.app->commitTransaction(*tx));
+    REQUIRE(f.app->commitTransaction(tx));
     f.run("track.freeze", R"({"track":"tr_1"})");
     CHECK(f.app->head().tracks.find(track)->freeze->tailFrames == 96000);
 }
@@ -422,9 +400,8 @@ TEST_CASE("freeze: cancellation and a branch switch cannot publish a finished jo
         }
         f.bus->flushJobEvents();
         CHECK_FALSE(f.app->head().tracks.find(track)->freeze);
-        auto state = f.bus->jobs().status(job.find("job")->asString());
-        REQUIRE(state);
-        CHECK((*state)["status"].asString() == (cancel ? "cancelled" : "failed"));
+        auto state = requireValue(f.bus->jobs().status(job.find("job")->asString()));
+        CHECK(state["status"].asString() == (cancel ? "cancelled" : "failed"));
         for (const auto& entry : std::filesystem::directory_iterator(f.app->mediaDir()))
             CHECK_FALSE(entry.path().filename().string().starts_with("freeze-"));
     }
@@ -465,18 +442,17 @@ TEST_CASE("freeze: reopen plays without plugins and failed unfreeze keeps the ca
     AppOptions options;
     options.workdir = f.dir / "reopen";
     options.pluginPath = {f.dir / "missing-plugin-folder"};
-    auto missing = EngineApp::create(options);
-    REQUIRE(missing);
-    REQUIRE((*missing)->open(f.dir / "frozen.project"));
-    cmd::Dispatcher bus(f.registry, **missing);
+    auto missing = requireValue(EngineApp::create(options));
+    REQUIRE(missing->open(f.dir / "frozen.project"));
+    cmd::Dispatcher bus(f.registry, *missing);
     OfflineSettings settings;
     settings.endSeconds = .1;
     settings.threads = 1;
-    REQUIRE((*missing)->renderSession((*missing)->head(), settings));
-    auto unfreeze = bus.execute({"track.unfreeze", *json::parse(R"({"track":"tr_1"})"), origin});
-    REQUIRE_FALSE(unfreeze);
-    CHECK(unfreeze.error().code == "freeze.restore");
-    REQUIRE((*missing)->head().tracks.find(track)->freeze);
+    REQUIRE(missing->renderSession(missing->head(), settings));
+    auto unfreeze =
+        requireError(bus.execute({"track.unfreeze", *json::parse(R"({"track":"tr_1"})"), origin}));
+    CHECK(unfreeze.code == "freeze.restore");
+    REQUIRE(missing->head().tracks.find(track)->freeze);
 }
 
 TEST_CASE("freeze: branches switch between independently frozen performances") {
@@ -517,9 +493,8 @@ TEST_CASE("freeze: Save As excludes a completed but unpublished artifact") {
     REQUIRE(f.app->save(f.dir / "copy" / "song.project"));
     f.bus->flushJobEvents();
     CHECK_FALSE(f.app->head().tracks.find(track)->freeze);
-    const auto state = f.bus->jobs().status(job.find("job")->asString());
-    REQUIRE(state);
-    CHECK(state->find("status")->asString() == "failed");
+    const auto state = requireValue(f.bus->jobs().status(job.find("job")->asString()));
+    CHECK(state.find("status")->asString() == "failed");
     for (const auto& directory : {originalMedia, f.app->mediaDir()}) {
         if (!std::filesystem::exists(directory)) continue;
         for (const auto& entry : std::filesystem::recursive_directory_iterator(directory)) {
@@ -540,16 +515,14 @@ TEST_CASE("MIDI sends: frozen channels keep sending timeline MIDI at every tap" 
     settings.track = model::Id{model::Kind::Track, 2};
     settings.endSeconds = .5;
     settings.threads = 1;
-    const auto reference = f.app->renderSession(f.app->head(), settings);
-    REQUIRE(reference);
+    const auto reference = requireValue(f.app->renderSession(f.app->head(), settings));
     f.run("track.freeze", R"({"track":"tr_1"})");
     REQUIRE(f.app->head().tracks.find(track)->freeze);
     const auto hash = model::freezeDependencyHash(f.app->head(), track);
     for (const char* tap : {"pre_fx", "pre_fader", "post_fader"}) {
         f.run("route.set", std::string(R"({"route":"sd_1","tap":")") + tap + R"("})");
-        const auto frozen = f.app->renderSession(f.app->head(), settings);
-        REQUIRE(frozen);
-        CHECK(bool(frozen->audio.channels == reference->audio.channels));
+        const auto frozen = requireValue(f.app->renderSession(f.app->head(), settings));
+        CHECK(bool(frozen.audio.channels == reference.audio.channels));
         CHECK(model::freezeDependencyHash(f.app->head(), track) == hash);
     }
 }
@@ -567,12 +540,10 @@ TEST_CASE("MIDI bus: a frozen channel's post-FX sends carry its timeline MIDI" *
     settings.track = model::Id{model::Kind::Track, 2};
     settings.endSeconds = .5;
     settings.threads = 1;
-    const auto timeline = f.app->renderSession(f.app->head(), settings);
-    REQUIRE(timeline);
+    const auto timeline = requireValue(f.app->renderSession(f.app->head(), settings));
     f.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.note-echo"})");
-    const auto echoed = f.app->renderSession(f.app->head(), settings);
-    REQUIRE(echoed);
-    CHECK_FALSE(bool(echoed->audio.channels == timeline->audio.channels));
+    const auto echoed = requireValue(f.app->renderSession(f.app->head(), settings));
+    CHECK_FALSE(bool(echoed.audio.channels == timeline.audio.channels));
     // midi_output is part of the sound a freeze captures.
     const auto replace = model::freezeDependencyHash(f.app->head(), track);
     f.run("fx.set", R"({"fx":"fx_2","midi_output":"merge"})");
@@ -583,9 +554,8 @@ TEST_CASE("MIDI bus: a frozen channel's post-FX sends carry its timeline MIDI" *
     REQUIRE(frozen.find("warnings"));
     CHECK(frozen.find("warnings")->at(0).find("code")->asString() == "freeze.midi_output");
     REQUIRE(f.app->head().tracks.find(track)->freeze);
-    const auto played = f.app->renderSession(f.app->head(), settings);
-    REQUIRE(played);
-    CHECK(bool(played->audio.channels == timeline->audio.channels));
+    const auto played = requireValue(f.app->renderSession(f.app->head(), settings));
+    CHECK(bool(played.audio.channels == timeline.audio.channels));
     CHECK(f.call("fx.set", R"({"fx":"fx_2","midi_output":"merge"})").error().code ==
           "track.frozen");
 }
@@ -625,10 +595,9 @@ TEST_CASE("freeze: a frozen home locks its racks, whose sends keep playing (ADR-
         CAPTURE(name);
         CAPTURE(args);
         const auto version = f.app->head().version;
-        auto r = f.call(name, args);
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == "track.frozen");
-        CHECK(r.error().hint.find("track.unfreeze") != std::string::npos);
+        auto r = requireError(f.call(name, args));
+        CHECK(r.code == "track.frozen");
+        CHECK(r.hint.find("track.unfreeze") != std::string::npos);
         CHECK(f.app->head().version == version);
     };
     refused("module.set", "{\"module\":\"" + vca + "\",\"params\":{\"level\":-6}}");
@@ -678,10 +647,9 @@ TEST_CASE("freeze: a frozen home locks its racks' learn bindings (ADR-0075)") {
         CAPTURE(name);
         CAPTURE(args);
         const auto version = f.app->head().version;
-        auto r = f.call(name, args);
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == "track.frozen");
-        CHECK(r.error().hint.find("track.unfreeze") != std::string::npos);
+        auto r = requireError(f.call(name, args));
+        CHECK(r.code == "track.frozen");
+        CHECK(r.hint.find("track.unfreeze") != std::string::npos);
         CHECK(f.app->head().version == version);
     };
     // A controller turns the rack's knobs, which play through its sends.
@@ -718,17 +686,14 @@ TEST_CASE("freeze: a modulated take FX prints as it plays (M5, F10)" * doctest::
     played.tap = model::Tap::PreFader;
     played.endSeconds = 2048. / 48000.;
     played.threads = 1;
-    auto heard = f.app->renderSession(before, played);
-    REQUIRE(heard);
-    auto unmodulated = f.app->renderSession(routed, played);
-    REQUIRE(unmodulated);
-    CHECK_FALSE(bool(heard->audio.channels == unmodulated->audio.channels));
+    auto heard = requireValue(f.app->renderSession(before, played));
+    auto unmodulated = requireValue(f.app->renderSession(routed, played));
+    CHECK_FALSE(bool(heard.audio.channels == unmodulated.audio.channels));
     auto done = f.run("track.freeze", R"({"track":"tr_1"})");
     REQUIRE(f.app->head().tracks.find(track)->freeze);
-    auto cached = audio::readAudio(done["path"].asString());
-    REQUIRE(cached);
-    REQUIRE(cached->frames() >= 2048);
+    auto cached = requireValue(audio::readAudio(done["path"].asString()));
+    REQUIRE(cached.frames() >= 2048);
     for (std::size_t c = 0; c < 2; ++c)
         for (std::size_t i = 0; i < 2048; ++i)
-            REQUIRE(cached->channels[c][i] == heard->audio.channels[c][i]);
+            REQUIRE(cached.channels[c][i] == heard.audio.channels[c][i]);
 }

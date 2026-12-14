@@ -4,6 +4,7 @@
 // their channels, sends reach In modules, Notes plays a track's MIDI, knob
 // envelopes move module knobs, and the output does not depend on the block.
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <set>
 #include "engine_fixture.h"
 
@@ -89,11 +90,7 @@ void listen(model::EditTxn& t, Id out, Id channel) {
     t.modify<model::Track>(channel, [&](model::Track& tr) { tr.record.input = route; });
 }
 
-model::Session commit(model::EditTxn& t) {
-    auto s = t.commit();
-    REQUIRE_MESSAGE(s, (s ? std::string() : s.error().toString()));
-    return std::move(*s);
-}
+model::Session commit(model::EditTxn& t) { return requireValue(t.commit()); }
 
 Id addPlugin(model::EditTxn& t, Id rack, std::string id, std::optional<json::Value> patch = {}) {
     model::FxInstance fx;
@@ -136,10 +133,9 @@ std::vector<float> renderLeft(const model::Session& s, double seconds, std::uint
     settings.endSeconds = seconds;
     settings.blockSize = block;
     settings.track = track;
-    auto r = renderOffline(s, pool, settings);
-    REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-    for (const auto& w : r->warnings) MESSAGE(w);
-    return r->audio.channels[0];
+    auto r = requireValue(renderOffline(s, pool, settings));
+    for (const auto& w : r.warnings) MESSAGE(w);
+    return r.audio.channels[0];
 }
 
 }  // namespace
@@ -439,9 +435,8 @@ TEST_CASE("racks: a plugin module on a bridge plays as in process, offline and l
         OfflineSettings settings;
         settings.endSeconds = 0.5;
         settings.blockSize = 37;
-        auto bridged = renderOffline(s, pool, settings);
-        REQUIRE_MESSAGE(bridged, (bridged ? std::string() : bridged.error().toString()));
-        CHECK(bridged->audio.channels[0] == inProcess);
+        auto bridged = requireValue(renderOffline(s, pool, settings));
+        CHECK(bridged.audio.channels[0] == inProcess);
         for (const auto* instance : pool.instances()) CHECK(instance->isolated());
         CHECK_FALSE(pool.instances().empty());
     }
@@ -640,10 +635,9 @@ TEST_CASE("racks: a plugin module's plug-in is oversampled as its FX settings sa
     });
     s = commit(t);
     InstancePool pool = makePool();
-    auto p = supple::engine::detail::compile(s, pool, 0, 512, 48000);
-    REQUIRE(p);
+    auto p = requireValue(supple::engine::detail::compile(s, pool, 0, 512, 48000));
     std::size_t stages = 0;
-    for (const auto& node : p->nodes)
+    for (const auto& node : p.nodes)
         for (const auto& st : node.rackStages) {
             CHECK(st.os == 4);
             CHECK(st.autoBypassOnSilence);
@@ -818,12 +812,12 @@ TEST_CASE("racks: a seek starts a feedback rack afresh, as offline" * doctest::d
                 listen(t, out, channel);
                 const auto scene = commit(t);
                 InstancePool offlinePool = makePool();
-                const auto reference = renderOffline(scene, offlinePool,
-                                                     {.startSeconds = double(seek) / 48000,
-                                                      .endSeconds = double(seek + 8192) / 48000,
-                                                      .threads = 1});
-                REQUIRE(reference);
-                REQUIRE(reference->audio.frames() == 8192);
+                const auto reference =
+                    requireValue(renderOffline(scene, offlinePool,
+                                               {.startSeconds = double(seek) / 48000,
+                                                .endSeconds = double(seek + 8192) / 48000,
+                                                .threads = 1}));
+                REQUIRE(reference.audio.frames() == 8192);
                 InstancePool pool = makePool();
                 MediaCache media;
                 DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 20000});
@@ -837,7 +831,7 @@ TEST_CASE("racks: a seek starts a feedback rack afresh, as offline" * doctest::d
                 engine.stop();
                 CHECK(engine.processErrors() == 0);
                 CHECK(worstFrom(backend.capture().channels[0], 32 * 128,
-                                reference->audio.channels[0]) == 0.0);
+                                reference.audio.channels[0]) == 0.0);
             }
 }
 
@@ -873,13 +867,13 @@ TEST_CASE("racks: a warm modulated feedback delay seeks and loops as offline" *
                 const auto scene = commit(t);
                 const std::int64_t first = loop ? 0 : seek;
                 InstancePool offlinePool = makePool();
-                const auto reference = renderOffline(scene, offlinePool,
-                                                     {.startSeconds = double(first) / 48000,
-                                                      .endSeconds = double(first + 8192) / 48000,
-                                                      .threads = 1});
-                REQUIRE(reference);
-                CHECK(std::any_of(reference->audio.channels[0].begin(),
-                                  reference->audio.channels[0].end(),
+                const auto reference =
+                    requireValue(renderOffline(scene, offlinePool,
+                                               {.startSeconds = double(first) / 48000,
+                                                .endSeconds = double(first + 8192) / 48000,
+                                                .threads = 1}));
+                CHECK(std::any_of(reference.audio.channels[0].begin(),
+                                  reference.audio.channels[0].end(),
                                   [](float x) { return std::abs(x) > 0.01f; }));
                 InstancePool pool = makePool();
                 MediaCache media;
@@ -898,7 +892,7 @@ TEST_CASE("racks: a warm modulated feedback delay seeks and loops as offline" *
                 CHECK(engine.processErrors() == 0);
                 for (std::size_t ch = 0; ch < 2; ++ch)
                     CHECK(worstFrom(backend.capture().channels[ch], loop ? 0 : 8192,
-                                    reference->audio.channels[ch]) == 0.0);
+                                    reference.audio.channels[ch]) == 0.0);
             }
 }
 
@@ -927,11 +921,11 @@ TEST_CASE("racks: a song-following module seeks off the grid as offline" *
             listen(t, out, channel);
             const auto scene = commit(t);
             InstancePool offlinePool = makePool();
-            const auto reference = renderOffline(scene, offlinePool,
-                                                 {.startSeconds = double(seek) / 48000,
-                                                  .endSeconds = double(seek + 8192) / 48000,
-                                                  .threads = 1});
-            REQUIRE(reference);
+            const auto reference =
+                requireValue(renderOffline(scene, offlinePool,
+                                           {.startSeconds = double(seek) / 48000,
+                                            .endSeconds = double(seek + 8192) / 48000,
+                                            .threads = 1}));
             InstancePool pool = makePool();
             MediaCache media;
             DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 20000});
@@ -946,10 +940,10 @@ TEST_CASE("racks: a song-following module seeks off the grid as offline" *
             CHECK(engine.processErrors() == 0);
             for (std::size_t ch = 0; ch < 2; ++ch) {
                 double peak = 0;
-                for (float x : reference->audio.channels[ch]) peak = std::max(peak, double(x));
+                for (float x : reference.audio.channels[ch]) peak = std::max(peak, double(x));
                 CHECK(peak > 0.5);  // the ramps play
                 CHECK(worstFrom(backend.capture().channels[ch], 32 * 128,
-                                reference->audio.channels[ch]) == 0.0);
+                                reference.audio.channels[ch]) == 0.0);
             }
         }
 }
@@ -978,8 +972,7 @@ TEST_CASE("racks: a loop wrap keeps a feedback rack's history" * doctest::descri
         const auto scene = commit(t);
         InstancePool offlinePool = makePool();
         const auto reference =
-            renderOffline(scene, offlinePool, {.endSeconds = 0.128, .threads = 1});
-        REQUIRE(reference);
+            requireValue(renderOffline(scene, offlinePool, {.endSeconds = 0.128, .threads = 1}));
         InstancePool pool = makePool();
         MediaCache media;
         DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 8192});
@@ -991,7 +984,7 @@ TEST_CASE("racks: a loop wrap keeps a feedback rack's history" * doctest::descri
         runCycles(engine, backend, anticipative, 48, 128);
         engine.stop();
         CHECK(engine.processErrors() == 0);
-        CHECK(worstFrom(backend.capture().channels[0], 0, reference->audio.channels[0]) == 0.0);
+        CHECK(worstFrom(backend.capture().channels[0], 0, reference.audio.channels[0]) == 0.0);
     }
 }
 
@@ -1186,9 +1179,8 @@ TEST_CASE("racks: Note Out addresses do not overlap item notes after a nonzero r
     t.create(item);
     const auto session = commit(t);
     auto pool = makePool();
-    auto compiled = d::compile(session, pool, 2.0, 37);
-    REQUIRE(compiled);
-    auto plan = std::move(*compiled);
+    auto compiled = requireValue(d::compile(session, pool, 2.0, 37));
+    auto plan = std::move(compiled);
     REQUIRE(d::prepare(plan, session));
     for (auto* instance : plan.instances) REQUIRE(instance->startProcessing());
     const auto node = std::find_if(plan.nodes.begin(), plan.nodes.end(),
@@ -1296,9 +1288,8 @@ TEST_CASE("racks: Note Out fan-in has distinct note addresses and survives routi
     t.create(route);  // channel 4 is filtered out
     auto session = commit(t);
     auto pool = makePool();
-    auto compiled = d::compile(session, pool, 0, 37);
-    REQUIRE(compiled);
-    auto plan = std::move(*compiled);
+    auto compiled = requireValue(d::compile(session, pool, 0, 37));
+    auto plan = std::move(compiled);
     REQUIRE(d::prepare(plan, session));
     std::vector<host::Instance*> started;
     auto start = [&](d::Plan& p) {
@@ -1326,13 +1317,12 @@ TEST_CASE("racks: Note Out fan-in has distinct note addresses and survives routi
     std::int64_t pos = 37;
     auto adopt = [&](model::EditTxn& edit) {
         session = commit(edit);
-        auto next = d::compile(session, pool, 0, 37);
-        REQUIRE(next);
-        REQUIRE(d::prepare(*next, session));
-        start(*next);
-        d::carryMix(plan, *next, NodeClass::All);
-        d::locate(*next, pos, false);
-        plan = std::move(*next);
+        auto next = requireValue(d::compile(session, pool, 0, 37));
+        REQUIRE(d::prepare(next, session));
+        start(next);
+        d::carryMix(plan, next, NodeClass::All);
+        d::locate(next, pos, false);
+        plan = std::move(next);
         REQUIRE(d::processBlock(plan, pos, 37));
         pos += 37;
     };
@@ -1449,11 +1439,10 @@ TEST_CASE("racks: feed-forward latency aligns independent Outs with reference im
     const auto s = commit(t);
     auto pool = makePool();
     MediaCache media;
-    auto plan = supple::engine::detail::compile(s, pool, 0, 128);
-    REQUIRE(plan);
-    plan->media = &media;
-    REQUIRE(supple::engine::detail::prepare(*plan, s));
-    for (const auto& node : plan->nodes)
+    auto plan = requireValue(supple::engine::detail::compile(s, pool, 0, 128));
+    plan.media = &media;
+    REQUIRE(supple::engine::detail::prepare(plan, s));
+    for (const auto& node : plan.nodes)
         if (node.rack && node.rack->rack == rack) {
             CHECK(node.latChain == 64);
             CHECK(node.rack->outLatencies == std::vector<std::int64_t>{64, 0});
@@ -1511,11 +1500,10 @@ TEST_CASE("racks: removing scheduler feedback edges retains forward plug-in late
     const auto s = commit(t);
     auto pool = makePool();
     MediaCache media;
-    auto plan = supple::engine::detail::compile(s, pool, 0, 128);
-    REQUIRE(plan);
-    plan->media = &media;
-    REQUIRE(supple::engine::detail::prepare(*plan, s));
-    for (const auto& node : plan->nodes)
+    auto plan = requireValue(supple::engine::detail::compile(s, pool, 0, 128));
+    plan.media = &media;
+    REQUIRE(supple::engine::detail::prepare(plan, s));
+    for (const auto& node : plan.nodes)
         if (node.rack) CHECK(node.latChain == 64);
     CHECK(supple::engine::detail::rackLatencies(s, rack, {{a, 64}}).latency == 64);
     model::EditTxn forward(s, 2);
@@ -1569,12 +1557,12 @@ TEST_CASE("racks: numeric semantic parameter keys take precedence over CLAP ids"
     std::vector<host::ParamInfo> params = {{0, "Gain", "", 0, 1, 0, CLAP_PARAM_IS_MODULATABLE},
                                            {1, "Other", "", 0, 1, 0, CLAP_PARAM_IS_MODULATABLE}};
     const auto schema = *json::parse(R"({"params":{"1":{"id":0}}})");
-    const auto semantic = supple::engine::detail::resolvePluginMod(params, &schema, "1");
-    REQUIRE(semantic);
-    CHECK(semantic->param == 0);
-    const auto numeric = supple::engine::detail::resolvePluginMod(params, nullptr, "1");
-    REQUIRE(numeric);
-    CHECK(numeric->param == 1);
+    const auto semantic =
+        requireValue(supple::engine::detail::resolvePluginMod(params, &schema, "1"));
+    CHECK(semantic.param == 0);
+    const auto numeric =
+        requireValue(supple::engine::detail::resolvePluginMod(params, nullptr, "1"));
+    CHECK(numeric.param == 1);
 }
 
 TEST_CASE("racks: modulation back edges retain latency and only routed outputs set the node") {
@@ -1599,11 +1587,10 @@ TEST_CASE("racks: modulation back edges retain latency and only routed outputs s
     auto prepared = [&](const model::Session& state) {
         auto pool = makePool();
         MediaCache media;
-        auto plan = supple::engine::detail::compile(state, pool, 0, 128);
-        REQUIRE(plan);
-        plan->media = &media;
-        REQUIRE(supple::engine::detail::prepare(*plan, state));
-        for (const auto& node : plan->nodes)
+        auto plan = requireValue(supple::engine::detail::compile(state, pool, 0, 128));
+        plan.media = &media;
+        REQUIRE(supple::engine::detail::prepare(plan, state));
+        for (const auto& node : plan.nodes)
             if (node.rack) return node.latChain;
         return std::int64_t{-1};
     };
@@ -1769,14 +1756,13 @@ TEST_CASE("racks: In sends preserve tap level and pan without Console 9 trim" *
         const auto state = commit(t);
         auto pool = makePool();
         MediaCache media;
-        auto plan = supple::engine::detail::compile(state, pool, 0, 128);
-        REQUIRE(plan);
-        plan->media = &media;
-        REQUIRE(supple::engine::detail::prepare(*plan, state));
-        REQUIRE(supple::engine::detail::processBlock(*plan, 0, 128));
+        auto plan = requireValue(supple::engine::detail::compile(state, pool, 0, 128));
+        plan.media = &media;
+        REQUIRE(supple::engine::detail::prepare(plan, state));
+        REQUIRE(supple::engine::detail::processBlock(plan, 0, 128));
         const supple::engine::detail::Node* sourceNode = nullptr;
         const supple::engine::detail::Node* rackNode = nullptr;
-        for (const auto& node : plan->nodes) {
+        for (const auto& node : plan.nodes) {
             if (node.id == source) sourceNode = &node;
             if (node.rack && node.rack->rack == rack) rackNode = &node;
         }
@@ -1872,14 +1858,13 @@ TEST_CASE("racks: In sends from a buss carry its signal without Console 9 encodi
             const auto state = commit(t);
             auto pool = makePool();
             MediaCache media;
-            auto plan = supple::engine::detail::compile(state, pool, 0, 128);
-            REQUIRE(plan);
-            plan->media = &media;
-            REQUIRE(supple::engine::detail::prepare(*plan, state));
-            REQUIRE(supple::engine::detail::processBlock(*plan, 0, 128));
+            auto plan = requireValue(supple::engine::detail::compile(state, pool, 0, 128));
+            plan.media = &media;
+            REQUIRE(supple::engine::detail::prepare(plan, state));
+            REQUIRE(supple::engine::detail::processBlock(plan, 0, 128));
             const supple::engine::detail::Node* busNode = nullptr;
             const supple::engine::detail::Node* rackNode = nullptr;
-            for (const auto& node : plan->nodes) {
+            for (const auto& node : plan.nodes) {
                 if (node.id == bus) busNode = &node;
                 if (node.rack && node.rack->rack == rack) rackNode = &node;
             }
@@ -1989,14 +1974,13 @@ TEST_CASE("MIDI sends: route filter, mapping, mute automation and source mute re
     });
     const auto session = commit(t);
     auto pool = makePool();
-    auto plan = d::compile(session, pool, 0, 1024);
-    REQUIRE(plan);
-    REQUIRE(d::prepare(*plan, session));
-    for (auto* instance : plan->instances) REQUIRE(instance->startProcessing());
-    REQUIRE(d::processBlock(*plan, 0, 1024));
-    const auto target = std::find_if(plan->nodes.begin(), plan->nodes.end(),
+    auto plan = requireValue(d::compile(session, pool, 0, 1024));
+    REQUIRE(d::prepare(plan, session));
+    for (auto* instance : plan.instances) REQUIRE(instance->startProcessing());
+    REQUIRE(d::processBlock(plan, 0, 1024));
+    const auto target = std::find_if(plan.nodes.begin(), plan.nodes.end(),
                                      [&](const auto& n) { return n.id == scene.target; });
-    REQUIRE(target != plan->nodes.end());
+    REQUIRE(target != plan.nodes.end());
     if (routing.fromChannel == 2 || (muted && tap == model::Tap::PostFader))
         CHECK(target->routedMidi.empty());
     else {
@@ -2004,7 +1988,7 @@ TEST_CASE("MIDI sends: route filter, mapping, mute automation and source mute re
         CHECK(target->routedMidi.front().frame == 425);  // tick 17 at 120 BPM, 48 kHz, PPQ 960
         CHECK((target->routedMidi.front().bytes[0] & 15) == 6);
     }
-    for (auto* instance : plan->instances) instance->stopProcessing();
+    for (auto* instance : plan.instances) instance->stopProcessing();
 }
 
 TEST_CASE("MIDI sends: Notes accepts direct sends and its source track's incoming sends" *
@@ -2093,9 +2077,8 @@ TEST_CASE("MIDI sends: fan-in addresses, held notes, route mute and source mute 
     t.create(second);
     auto session = commit(t);
     auto pool = makePool();
-    auto compiled = d::compile(session, pool, 0, 1024);
-    REQUIRE(compiled);
-    auto plan = std::move(*compiled);
+    auto compiled = requireValue(d::compile(session, pool, 0, 1024));
+    auto plan = std::move(compiled);
     REQUIRE(d::prepare(plan, session));
     std::vector<host::Instance*> started;
     auto start = [&](d::Plan& p) {
@@ -2120,13 +2103,12 @@ TEST_CASE("MIDI sends: fan-in addresses, held notes, route mute and source mute 
     std::int64_t pos = 1024;
     auto adopt = [&](model::EditTxn& edit) {
         session = commit(edit);
-        auto next = d::compile(session, pool, 0, 1024);
-        REQUIRE(next);
-        REQUIRE(d::prepare(*next, session));
-        start(*next);
-        d::carryMix(plan, *next, NodeClass::All);
-        d::locate(*next, pos, false);
-        plan = std::move(*next);
+        auto next = requireValue(d::compile(session, pool, 0, 1024));
+        REQUIRE(d::prepare(next, session));
+        start(next);
+        d::carryMix(plan, next, NodeClass::All);
+        d::locate(next, pos, false);
+        plan = std::move(next);
         REQUIRE(d::processBlock(plan, pos, 37));
         pos += 37;
     };
@@ -2197,9 +2179,8 @@ TEST_CASE("MIDI sends: adding and removing another relay input preserves existin
     t.create(send);
     auto session = commit(t);
     auto pool = makePool();
-    auto compiled = d::compile(session, pool, 0, 1024);
-    REQUIRE(compiled);
-    auto plan = std::move(*compiled);
+    auto compiled = requireValue(d::compile(session, pool, 0, 1024));
+    auto plan = std::move(compiled);
     REQUIRE(d::prepare(plan, session));
     for (auto* instance : plan.instances) REQUIRE(instance->startProcessing());
     const auto stage = [&](d::Plan& p) -> d::Stage& {
@@ -2213,12 +2194,11 @@ TEST_CASE("MIDI sends: adding and removing another relay input preserves existin
     const auto address = stage(plan).voices.front().noteId;
     const auto adopt = [&](model::EditTxn& edit, std::int64_t pos) {
         session = commit(edit);
-        auto next = d::compile(session, pool, 0, 1024);
-        REQUIRE(next);
-        REQUIRE(d::prepare(*next, session));
-        d::carryMix(plan, *next, NodeClass::All);
-        d::locate(*next, pos, false);
-        plan = std::move(*next);
+        auto next = requireValue(d::compile(session, pool, 0, 1024));
+        REQUIRE(d::prepare(next, session));
+        d::carryMix(plan, next, NodeClass::All);
+        d::locate(next, pos, false);
+        plan = std::move(next);
         REQUIRE(d::processBlock(plan, pos, 37));
     };
     model::EditTxn add(session, 3);
@@ -2266,9 +2246,8 @@ TEST_CASE("MIDI sends: an edit to an upstream send releases and retriggers downs
     const auto send = t.create(first);
     auto session = commit(t);
     auto pool = makePool();
-    auto compiled = d::compile(session, pool, 0, 1024);
-    REQUIRE(compiled);
-    auto plan = std::move(*compiled);
+    auto compiled = requireValue(d::compile(session, pool, 0, 1024));
+    auto plan = std::move(compiled);
     REQUIRE(d::prepare(plan, session));
     for (auto* instance : plan.instances) REQUIRE(instance->startProcessing());
     const auto stage = [&]() -> d::Stage& {
@@ -2298,14 +2277,13 @@ TEST_CASE("MIDI sends: an edit to an upstream send releases and retriggers downs
         change.modify<model::Route>(send, [](auto& r) { r.tap = model::Tap::PreFx; });
     if (edit == "rename") change.modify<model::Track>(relay, [](auto& r) { r.name = "Relay"; });
     session = commit(change);
-    auto next = d::compile(session, pool, 0, 1024);
-    REQUIRE(next);
-    REQUIRE(d::prepare(*next, session));
-    for (auto* instance : next->instances)
+    auto next = requireValue(d::compile(session, pool, 0, 1024));
+    REQUIRE(d::prepare(next, session));
+    for (auto* instance : next.instances)
         if (!instance->processing()) REQUIRE(instance->startProcessing());
-    d::carryMix(plan, *next, NodeClass::All);
-    d::locate(*next, pos, false);
-    plan = std::move(*next);
+    d::carryMix(plan, next, NodeClass::All);
+    d::locate(next, pos, false);
+    plan = std::move(next);
     run(3000);
     REQUIRE(stage().voices.size() == 1);
     // An unrelated edit keeps the voice; a changed send replays it.
@@ -2328,15 +2306,14 @@ TEST_CASE("MIDI sends: a rack's Notes does not hear its own Note Out through its
             t.modify<model::Route>(entry.id, [&](auto& route) { route.to.track = scene.source; });
     const auto session = commit(t);
     auto pool = makePool();
-    auto plan = d::compile(session, pool, 0, 512);
-    REQUIRE_MESSAGE(plan, (plan ? "" : plan.error().toString()));
-    REQUIRE(d::prepare(*plan, session));
+    auto plan = requireValue(d::compile(session, pool, 0, 512));
+    REQUIRE(d::prepare(plan, session));
     std::size_t sends = 0;
-    for (const auto& edge : plan->edges) {
+    for (const auto& edge : plan.edges) {
         if (!edge.midi) continue;
         ++sends;
-        CHECK(plan->nodes[edge.from].id == scene.rack);
-        CHECK(plan->nodes[edge.to].id == scene.source);
+        CHECK(plan.nodes[edge.from].id == scene.rack);
+        CHECK(plan.nodes[edge.to].id == scene.source);
     }
     CHECK(sends == 1);
 }
@@ -2388,14 +2365,13 @@ TEST_CASE("MIDI sends: voice storage follows the notes held at once, not the not
         Id source, target;
         const auto session = manyNotes(count, 200, source, target);
         auto pool = makePool();
-        auto plan = d::compile(session, pool, 0, 512);
-        REQUIRE(plan);
-        const auto prepared = d::prepare(*plan, session);
-        REQUIRE_MESSAGE(prepared, (prepared ? "" : prepared.error().toString()));
+        auto plan = requireValue(d::compile(session, pool, 0, 512));
+        const auto prepared = d::prepare(plan, session);
+        REQUIRE(prepared);
         const auto node = [&](Id id) -> d::Node& {
-            const auto n = std::find_if(plan->nodes.begin(), plan->nodes.end(),
+            const auto n = std::find_if(plan.nodes.begin(), plan.nodes.end(),
                                         [&](const auto& x) { return x.id == id; });
-            REQUIRE(n != plan->nodes.end());
+            REQUIRE(n != plan.nodes.end());
             return *n;
         };
         const auto& from = node(source);
@@ -2403,26 +2379,25 @@ TEST_CASE("MIDI sends: voice storage follows the notes held at once, not the not
         // One item note at a time, a margin for late releases.
         CHECK(from.midiHeld.size() <= 32);
         CHECK(to.midiHeld.size() <= 2 * from.midiHeld.size());
-        for (const auto& edge : plan->edges)
+        for (const auto& edge : plan.edges)
             if (edge.midi) {
                 CHECK(edge.midiVoices.size() == from.midiHeld.size());
                 CHECK(edge.midiQueue.size() < 100000);
             }
         CHECK(to.midiPreFx.capacity() < 100000);
         // Adoption still finds a held note by its musical identity.
-        REQUIRE(d::processBlock(*plan, 0, 512));
-        auto next = d::compile(session, pool, 0, 512);
-        REQUIRE(next);
-        REQUIRE(d::prepare(*next, session));
-        d::carryMix(*plan, *next, NodeClass::All);
+        REQUIRE(d::processBlock(plan, 0, 512));
+        auto next = requireValue(d::compile(session, pool, 0, 512));
+        REQUIRE(d::prepare(next, session));
+        d::carryMix(plan, next, NodeClass::All);
         const auto held = [](const d::Node& n) {
             return std::count_if(n.midiHeld.begin(), n.midiHeld.end(),
                                  [](const auto& v) { return v.high && !v.orphan; });
         };
         CHECK(held(from) == 1);  // the first note, ticks 0 to 120
-        const auto carried = std::find_if(next->nodes.begin(), next->nodes.end(),
+        const auto carried = std::find_if(next.nodes.begin(), next.nodes.end(),
                                           [&](const auto& n) { return n.id == source; });
-        REQUIRE(carried != next->nodes.end());
+        REQUIRE(carried != next.nodes.end());
         CHECK(held(*carried) == 1);
     }
 }
@@ -2851,12 +2826,12 @@ TEST_CASE("racks: a seek clears a rack plug-in stage's dry delay and oversamplin
                 const auto scene = commit(t);
                 const std::int64_t seek = 3217;
                 InstancePool offlinePool = makePool();
-                const auto reference = renderOffline(scene, offlinePool,
-                                                     {.startSeconds = double(seek) / 48000,
-                                                      .endSeconds = double(seek + 8192) / 48000,
-                                                      .threads = 1});
-                REQUIRE(reference);
-                REQUIRE(reference->audio.frames() == 8192);
+                const auto reference =
+                    requireValue(renderOffline(scene, offlinePool,
+                                               {.startSeconds = double(seek) / 48000,
+                                                .endSeconds = double(seek + 8192) / 48000,
+                                                .threads = 1}));
+                REQUIRE(reference.audio.frames() == 8192);
                 InstancePool pool = makePool();
                 MediaCache media;
                 DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 20000});
@@ -2878,7 +2853,7 @@ TEST_CASE("racks: a seek clears a rack plug-in stage's dry delay and oversamplin
                 // compensation), sample for sample.
                 const auto latency = static_cast<std::size_t>(engine.outputLatency());
                 const auto& cap = backend.capture().channels[0];
-                const auto& ref = reference->audio.channels[0];
+                const auto& ref = reference.audio.channels[0];
                 std::size_t first = ref.size(), count = 0;
                 for (std::size_t i = 0; i < ref.size() - latency; ++i)
                     if (cap[32 * 128 + latency + i] != ref[i]) {
@@ -2913,10 +2888,9 @@ TEST_CASE("MIDI sends: solo follows a MIDI send downstream only") {
         edit.modify<model::Track>(soloed, [](auto& x) { x.solo = model::Solo::On; });
         const auto session = commit(edit);
         auto pool = makePool();
-        auto plan = d::compile(session, pool, 0, 256);
-        REQUIRE(plan);
+        auto plan = requireValue(d::compile(session, pool, 0, 256));
         std::map<Id, bool> out;
-        for (const auto& node : plan->nodes) out[node.id] = node.soloSilenced;
+        for (const auto& node : plan.nodes) out[node.id] = node.soloSilenced;
         for (Id id : {source, target, other})
             CHECK(model::effectiveTrackLevel(session, id, 0).soloSilenced == out[id]);
         return out;
@@ -2973,10 +2947,9 @@ TEST_CASE("solo: a plan and the readouts silence the same tracks") {
         if (vcaSolo) edit.modify<model::TrackGroup>(vca, [](auto& gr) { gr.vca->solo = true; });
         const auto session = commit(edit);
         auto pool = makePool();
-        auto plan = d::compile(session, pool, 0, 256);
-        REQUIRE(plan);
+        auto plan = requireValue(d::compile(session, pool, 0, 256));
         std::set<Id> out;
-        for (const auto& node : plan->nodes) {
+        for (const auto& node : plan.nodes) {
             const bool readout = model::effectiveTrackLevel(session, node.id, 0).soloSilenced;
             CAPTURE(node.id.str());
             CHECK(node.soloSilenced == readout);
@@ -3015,13 +2988,12 @@ TEST_CASE("MIDI sends: channel filter and remap leave system messages alone" *
     t.create(route);
     const auto session = commit(t);
     auto pool = makePool();
-    auto plan = d::compile(session, pool, 0, 64);
-    REQUIRE(plan);
-    REQUIRE(d::prepare(*plan, session));
+    auto plan = requireValue(d::compile(session, pool, 0, 64));
+    REQUIRE(d::prepare(plan, session));
     const auto node = [&](Id id) -> d::Node& {
-        const auto n = std::find_if(plan->nodes.begin(), plan->nodes.end(),
+        const auto n = std::find_if(plan.nodes.begin(), plan.nodes.end(),
                                     [&](const auto& x) { return x.id == id; });
-        REQUIRE(n != plan->nodes.end());
+        REQUIRE(n != plan.nodes.end());
         return *n;
     };
     const auto midi = [](std::uint32_t time, std::uint8_t status, std::uint8_t data) {
@@ -3036,7 +3008,7 @@ TEST_CASE("MIDI sends: channel filter and remap leave system messages alone" *
     from.midiPreFx = from.midiPostFx = {midi(3, 0xf8, 0), midi(4, 0xb1, 7), midi(5, 0xb0, 7)};
     auto& to = node(target);
     to.midiStage.blockEvents.clear();
-    d::addRackMidi(*plan, to, 0, 64, true);
+    d::addRackMidi(plan, to, 0, 64, true);
     const auto& got = to.midiStage.blockEvents;
     REQUIRE(got.size() == 2);
     CHECK(got[0].midi[0] == 0xf8);  // a clock has no channel to filter or remap
@@ -3100,21 +3072,20 @@ TEST_CASE("MIDI sends: a relay chain's reservations grow by each hop, not twice"
     }
     const auto session = commit(t);
     auto pool = makePool();
-    auto plan = d::compile(session, pool, 0, 512);
-    REQUIRE(plan);
-    const auto prepared = d::prepare(*plan, session);
-    REQUIRE_MESSAGE(prepared, (prepared ? "" : prepared.error().toString()));
+    auto plan = requireValue(d::compile(session, pool, 0, 512));
+    const auto prepared = d::prepare(plan, session);
+    REQUIRE(prepared);
     const auto node = [&](Id id) -> d::Node& {
-        const auto n = std::find_if(plan->nodes.begin(), plan->nodes.end(),
+        const auto n = std::find_if(plan.nodes.begin(), plan.nodes.end(),
                                     [&](const auto& x) { return x.id == id; });
-        REQUIRE(n != plan->nodes.end());
+        REQUIRE(n != plan.nodes.end());
         return *n;
     };
     std::vector<std::size_t> capacity, queue;
     for (Id id : chain) capacity.push_back(node(id).midiPreFx.capacity());
     for (std::size_t hop = 1; hop < chain.size(); ++hop)
-        for (const auto& edge : plan->edges)
-            if (edge.midi && plan->nodes[edge.to].id == chain[hop])
+        for (const auto& edge : plan.edges)
+            if (edge.midi && plan.nodes[edge.to].id == chain[hop])
                 queue.push_back(edge.midiQueue.size());
     REQUIRE(queue.size() == 6);
     // The sixth hop adds a little more than the first did (each pool holds
@@ -3127,7 +3098,7 @@ TEST_CASE("MIDI sends: a relay chain's reservations grow by each hop, not twice"
     // And nothing is dropped: the last hop carries every source event.
     std::size_t sent = 0, received = 0;
     for (std::int64_t pos = 0; pos < 48000 * 4; pos += 512) {
-        REQUIRE(d::processBlock(*plan, pos, 512));
+        REQUIRE(d::processBlock(plan, pos, 512));
         sent += node(chain.front()).midiPreFx.size();
         received += node(chain.back()).midiPreFx.size();
     }
@@ -3278,29 +3249,25 @@ TEST_CASE("MIDI bus: a 2.9 project keeps its chains' MIDI behaviour (chain_midi:
     auto doc = model::projectToJson(current);
     doc["schema"] = "supple.project/2.9";
     std::vector<supple::schema::Warning> warnings;
-    auto old = model::projectFromJson(doc, &warnings);
-    REQUIRE_MESSAGE(old, (old ? std::string() : old.error().toString()));
-    CHECK(old->tracks.find(layered)->chainMidi == model::ChainMidi::Instrument);
-    CHECK(old->tracks.find(single)->chainMidi == model::ChainMidi::Bus);  // cannot differ
+    auto old = requireValue(model::projectFromJson(doc, &warnings));
+    CHECK(old.tracks.find(layered)->chainMidi == model::ChainMidi::Instrument);
+    CHECK(old.tracks.find(single)->chainMidi == model::ChainMidi::Bus);  // cannot differ
     // The second synth hears nothing: the chain plays the first one alone.
     const auto first = renderLeft(current, 1.0, 512, single);
-    CHECK(bool(renderLeft(*old, 1.0, 512, layered) == first));
-    CHECK(bool(renderLeft(*old, 1.0, 512, single) == first));
+    CHECK(bool(renderLeft(old, 1.0, 512, layered) == first));
+    CHECK(bool(renderLeft(old, 1.0, 512, single) == first));
     // Saved and reopened, it stays so; the default is not written.
-    const auto saved = model::serializeProject(*old);
-    auto parsed = json::parse(saved);
-    REQUIRE(parsed);
-    CHECK((*parsed)["tracks"][layered.str()]["chain_midi"] == json::Value("instrument"));
-    CHECK((*parsed)["tracks"][single.str()].find("chain_midi") == nullptr);
-    auto reopened = model::projectFromJson(*parsed);
-    REQUIRE(reopened);
-    CHECK(reopened->tracks.find(layered)->chainMidi == model::ChainMidi::Instrument);
-    CHECK(reopened->tracks.find(single)->chainMidi == model::ChainMidi::Bus);
-    CHECK(bool(renderLeft(*reopened, 1.0, 512, layered) == first));
+    const auto saved = model::serializeProject(old);
+    auto parsed = requireValue(json::parse(saved));
+    CHECK(parsed["tracks"][layered.str()]["chain_midi"] == json::Value("instrument"));
+    CHECK(parsed["tracks"][single.str()].find("chain_midi") == nullptr);
+    auto reopened = requireValue(model::projectFromJson(parsed));
+    CHECK(reopened.tracks.find(layered)->chainMidi == model::ChainMidi::Instrument);
+    CHECK(reopened.tracks.find(single)->chainMidi == model::ChainMidi::Bus);
+    CHECK(bool(renderLeft(reopened, 1.0, 512, layered) == first));
     // A 2.10 file is read as written: two plug-ins without the field are on the bus.
-    auto fresh = model::projectFromJson(model::projectToJson(current));
-    REQUIRE(fresh);
-    CHECK(fresh->tracks.find(layered)->chainMidi == model::ChainMidi::Bus);
+    auto fresh = requireValue(model::projectFromJson(model::projectToJson(current)));
+    CHECK(fresh.tracks.find(layered)->chainMidi == model::ChainMidi::Bus);
 }
 
 TEST_CASE("MIDI bus: post-FX sends carry the bus after the chain, compensated" *
@@ -3440,9 +3407,8 @@ TEST_CASE(
     auto pool = makePool();
     std::vector<d::Plan> plans;
     for (const auto& session : sessions) {
-        auto compiled = d::compile(session, pool, 0, 512);
-        REQUIRE(compiled);
-        plans.push_back(std::move(*compiled));
+        auto compiled = requireValue(d::compile(session, pool, 0, 512));
+        plans.push_back(std::move(compiled));
     }
     supple::engine::carry_test::CarryMatches matches;
     for (std::size_t k = 1; k < plans.size(); ++k)
@@ -3484,9 +3450,8 @@ TEST_CASE("MIDI bus: held notes survive plan swaps; a removed or bypassed plug-i
     t.create(route);
     auto session = commit(t);
     auto pool = makePool();
-    auto compiled = d::compile(session, pool, 0, 512);
-    REQUIRE(compiled);
-    auto plan = std::move(*compiled);
+    auto compiled = requireValue(d::compile(session, pool, 0, 512));
+    auto plan = std::move(compiled);
     REQUIRE(d::prepare(plan, session));
     std::vector<host::Instance*> started;
     auto start = [&](d::Plan& p) {
@@ -3537,13 +3502,12 @@ TEST_CASE("MIDI bus: held notes survive plan swaps; a removed or bypassed plug-i
         edit.modify<model::Track>(source,
                                   [](auto& tr) { tr.chainMidi = model::ChainMidi::Instrument; });
     session = commit(edit);
-    auto next = d::compile(session, pool, 0, 512);
-    REQUIRE(next);
-    REQUIRE(d::prepare(*next, session));
-    start(*next);
-    d::carryMix(plan, *next, NodeClass::All);
-    d::locate(*next, pos, false);
-    plan = std::move(*next);
+    auto next = requireValue(d::compile(session, pool, 0, 512));
+    REQUIRE(d::prepare(next, session));
+    start(next);
+    d::carryMix(plan, next, NodeClass::All);
+    d::locate(next, pos, false);
+    plan = std::move(next);
     for (int b = 0; b < 4; ++b, pos += 512) REQUIRE(d::processBlock(plan, pos, 512));
     if (change == "rename" || change == "merge") {
         // Carried: still sounding, under the same id, never retriggered.
@@ -3659,10 +3623,9 @@ audio::AudioData renderTap(const model::Session& s, double seconds, std::uint32_
     settings.blockSize = block;
     settings.track = track;
     settings.tap = tap;
-    auto r = renderOffline(s, pool, settings);
-    REQUIRE_MESSAGE(r, (r ? std::string() : r.error().toString()));
-    for (const auto& w : r->warnings) MESSAGE(w);
-    return std::move(r->audio);
+    auto r = requireValue(renderOffline(s, pool, settings));
+    for (const auto& w : r.warnings) MESSAGE(w);
+    return std::move(r.audio);
 }
 
 }  // namespace
@@ -3703,19 +3666,18 @@ TEST_CASE("rack sends: the Out joins a buss once, after its decode, never encode
     // PDC: the rack node's latency is its slowest routed Out, the send's.
     auto pool = makePool();
     MediaCache media;
-    auto plan = supple::engine::detail::compile(r.s, pool, 0, 128);
-    REQUIRE(plan);
-    plan->media = &media;
-    REQUIRE(supple::engine::detail::prepare(*plan, r.s));
-    for (const auto& node : plan->nodes)
+    auto plan = requireValue(supple::engine::detail::compile(r.s, pool, 0, 128));
+    plan.media = &media;
+    REQUIRE(supple::engine::detail::prepare(plan, r.s));
+    for (const auto& node : plan.nodes)
         if (node.rack) CHECK(node.latChain == (latency ? 64 : 0));
     int sends = 0;
-    for (const auto& e : plan->edges)
+    for (const auto& e : plan.edges)
         if (e.rackSend) {
             ++sends;
             CHECK_FALSE(e.encode);
-            CHECK(plan->nodes[e.to].id == r.buss);
-            CHECK(plan->nodes[static_cast<std::size_t>(e.rackHome)].id == r.home);
+            CHECK(plan.nodes[e.to].id == r.buss);
+            CHECK(plan.nodes[static_cast<std::size_t>(e.rackHome)].id == r.home);
         }
     CHECK(sends == 1);
 }
@@ -3853,9 +3815,8 @@ TEST_CASE("rack sends: real-time output equals the offline render" * doctest::de
     });
     {
         auto pool = makePool();
-        auto plan = supple::engine::detail::compile(s, pool, 0, 96);
-        REQUIRE(plan);
-        for (const auto& node : plan->nodes) {
+        auto plan = requireValue(supple::engine::detail::compile(s, pool, 0, 96));
+        for (const auto& node : plan.nodes) {
             if (node.rack) CHECK(node.live == (live == 1));
             if (node.id == r.buss) CHECK(node.live == (live != 0));
         }
@@ -3918,32 +3879,31 @@ TEST_CASE("rack sends: the rack's executor owns its sends' automation cursors (A
     });
     auto pool = makePool();
     MediaCache media;
-    auto plan = supple::engine::detail::compile(s, pool, 0, 128);
-    REQUIRE(plan);
-    plan->media = &media;
-    REQUIRE(supple::engine::detail::prepare(*plan, s));
+    auto plan = requireValue(supple::engine::detail::compile(s, pool, 0, 128));
+    plan.media = &media;
+    REQUIRE(supple::engine::detail::prepare(plan, s));
     const supple::engine::detail::Edge* send = nullptr;
-    for (const auto& e : plan->edges)
+    for (const auto& e : plan.edges)
         if (e.rackSend) send = &e;
     REQUIRE(send);
     REQUIRE(send->autoVolume.active());
     REQUIRE(send->autoMute.active());
-    CHECK(plan->nodes[send->to].live);
-    CHECK_FALSE(plan->nodes[send->from].live);
+    CHECK(plan.nodes[send->to].live);
+    CHECK_FALSE(plan.nodes[send->from].live);
     for (std::int64_t pos = 0; pos < 48000 / 4; pos += 128)
-        REQUIRE(supple::engine::detail::processBlock(*plan, pos, 128));
+        REQUIRE(supple::engine::detail::processBlock(plan, pos, 128));
     const auto volume = send->autoVolume.cursor, mute = send->autoMute.cursor;
     REQUIRE(volume > 0);
     REQUIRE(mute > 0);
-    supple::engine::detail::wrapTo(*plan, 0,
+    supple::engine::detail::wrapTo(plan, 0,
                                    supple::engine::NodeClass::Live);  // the callback's loop wrap
     CHECK(send->autoVolume.cursor == volume);
     CHECK(send->autoMute.cursor == mute);
-    supple::engine::detail::locateClass(*plan, 0, true);  // the callback's seek
+    supple::engine::detail::locateClass(plan, 0, true);  // the callback's seek
     CHECK(send->autoVolume.cursor == volume);
     CHECK(send->autoMute.cursor == mute);
     supple::engine::detail::wrapTo(
-        *plan, 0, supple::engine::NodeClass::Rendered);  // the renderer's: the owner resets them
+        plan, 0, supple::engine::NodeClass::Rendered);  // the renderer's: the owner resets them
     CHECK(send->autoVolume.cursor == 0);
     CHECK(send->autoMute.cursor == 0);
 }
@@ -4189,10 +4149,9 @@ TEST_CASE("a key route takes no value edit: its mute compiles and it carries no 
     t.create(group);
     const auto s = commit(t);
     auto pool = makePool();
-    auto plan = supple::engine::detail::compile(s, pool, 0, 128);
-    REQUIRE(plan);
+    auto plan = requireValue(supple::engine::detail::compile(s, pool, 0, 128));
     int keys = 0;
-    for (const auto& e : plan->edges)
+    for (const auto& e : plan.edges)
         if (e.stage >= 0) {
             ++keys;
             CHECK(e.vcas.empty());
@@ -4223,20 +4182,20 @@ TEST_CASE("racks: transport() keeps its arithmetic at a nonzero start; gridTrans
     auto pool = makePool();
     for (const std::int64_t origin : {std::int64_t{3217}, std::int64_t{70001}}) {
         CAPTURE(origin);
-        auto plan = supple::engine::detail::compile(s, pool, double(origin) / 48000.0, 128, 48000);
-        REQUIRE(plan);
+        auto plan = requireValue(
+            supple::engine::detail::compile(s, pool, double(origin) / 48000.0, 128, 48000));
         supple::engine::detail::RackNode* rack = nullptr;
-        for (auto& node : plan->nodes)
+        for (auto& node : plan.nodes)
             if (node.rack) rack = node.rack.get();
         REQUIRE(rack);
-        rack->clock.plan = &*plan;
+        rack->clock.plan = &plan;
         rack->origin = origin;
         rack->playing = true;
         int apart = 0;
         for (std::int64_t sample = 0; sample < 512; ++sample) {
-            const auto historical = supple::engine::detail::transportAt(*plan, sample);
-            const auto exact = supple::engine::detail::transportAtSeconds(
-                *plan, double(origin + sample) / 48000.0);
+            const auto historical = supple::engine::detail::transportAt(plan, sample);
+            const auto exact =
+                supple::engine::detail::transportAtSeconds(plan, double(origin + sample) / 48000.0);
             const auto call = rack->clock.callTransport(origin + sample);
             const auto grid = rack->clock.transport(origin + sample);
             CHECK(call.beats == historical.beat);

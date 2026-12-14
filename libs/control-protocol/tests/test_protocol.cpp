@@ -8,6 +8,7 @@
 #include <supple/product.h>
 #include <supple/rpc/model_loop.h>
 #include <supple/rpc/protocol.h>
+#include <supple/test/result.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -172,15 +173,12 @@ TEST_CASE("socket JSON-RPC handshake, dispatch, errors, events and permissions")
         }
     }
     CHECK(serverSockets == 2);
-    auto added = client.call("counter.add", parse(R"({"value":3})"));
-    REQUIRE(added);
-    CHECK(added->find("count")->asInt() == 3);
-    auto unknown = client.call("counter.missing");
-    REQUIRE_FALSE(unknown);
-    CHECK(unknown.error().code == "command.unknown");
-    auto invalid = client.call("counter.add", parse(R"({"value":"wrong"})"));
-    REQUIRE_FALSE(invalid);
-    CHECK(invalid.error().code == "command.invalid_args");
+    auto added = requireValue(client.call("counter.add", parse(R"({"value":3})")));
+    CHECK(added.find("count")->asInt() == 3);
+    auto unknown = requireError(client.call("counter.missing"));
+    CHECK(unknown.code == "command.unknown");
+    auto invalid = requireError(client.call("counter.add", parse(R"({"value":"wrong"})")));
+    CHECK(invalid.code == "command.invalid_args");
     int fd = rawConnect(path);
     auto premature =
         exchange(fd, R"({"jsonrpc":"2.0","id":1,"method":"counter.add","params":{"value":1}})");
@@ -243,12 +241,10 @@ TEST_CASE("socket JSON-RPC handshake, dispatch, errors, events and permissions")
         }
     }
     CHECK(dropped);
-    auto large = client.call("counter.blob", parse(R"({"value":5242880})"));
-    REQUIRE(large);
-    CHECK(large->find("data")->asString().size() == 5242880);
-    auto tooLarge = client.call("counter.blob", parse(R"({"value":17825792})"));
-    REQUIRE_FALSE(tooLarge);
-    CHECK(tooLarge.error().code == "rpc.response_too_large");
+    auto large = requireValue(client.call("counter.blob", parse(R"({"value":5242880})")));
+    CHECK(large.find("data")->asString().size() == 5242880);
+    auto tooLarge = requireError(client.call("counter.blob", parse(R"({"value":17825792})")));
+    CHECK(tooLarge.code == "rpc.response_too_large");
     int slow = rawConnect(path);
     auto slowHello = exchange(
         slow,
@@ -289,9 +285,8 @@ TEST_CASE("socket ownership survives competing bind and backpressure bounds post
     CHECK((a ? b.error().code : a.error().code) == "rpc.address_in_use");
     rpc::Client client;
     REQUIRE(client.connect(path, "race-test"));
-    auto result = client.call("counter.add", parse(R"({"value":1})"));
-    REQUIRE(result);
-    CHECK(result->find("count")->asInt() == 1);
+    auto result = requireValue(client.call("counter.add", parse(R"({"value":1})")));
+    CHECK(result.find("count")->asInt() == 1);
     client.close();
     first.stop();
     second.stop();
@@ -412,20 +407,18 @@ TEST_CASE("structured errors keep their text locations across RPC") {
     REQUIRE(server.start(path));
     rpc::Client client;
     REQUIRE(client.connect(path, "loc-client"));
-    auto failed = client.call("counter.fail", parse(R"({"value":0})"));
-    REQUIRE_FALSE(failed);
-    CHECK(failed.error().code == "test.located");
-    CHECK(failed.error().path == "/args/text");
-    REQUIRE(failed.error().loc);
-    CHECK(failed.error().loc->line == 3);
-    CHECK(failed.error().loc->column == 14);
-    REQUIRE(failed.error().details.size() == 1);
-    REQUIRE(failed.error().details[0].loc);
-    CHECK(failed.error().details[0].loc->line == 4);
+    auto failed = requireError(client.call("counter.fail", parse(R"({"value":0})")));
+    CHECK(failed.code == "test.located");
+    CHECK(failed.path == "/args/text");
+    REQUIRE(failed.loc);
+    CHECK(failed.loc->line == 3);
+    CHECK(failed.loc->column == 14);
+    REQUIRE(failed.details.size() == 1);
+    REQUIRE(failed.details[0].loc);
+    CHECK(failed.details[0].loc->line == 4);
     // A structured command error keeps the connection.
-    auto added = client.call("counter.add", parse(R"({"value":2})"));
-    REQUIRE(added);
-    CHECK(added->find("count")->asInt() == 2);
+    auto added = requireValue(client.call("counter.add", parse(R"({"value":2})")));
+    CHECK(added.find("count")->asInt() == 2);
     client.close();
     server.stop();
 }
@@ -464,9 +457,8 @@ TEST_CASE("a timed-out call closes the connection and the next call reconnects")
     // Not the late response to the first call (that one went to the closed
     // connection: it would read 3), and the first call ran before it (4), or
     // the server had not read it before the hang-up (1).
-    auto next = client.call("counter.add", parse(R"({"value":1})"));
-    REQUIRE(next);
-    const auto count = next->find("count")->asInt();
+    auto next = requireValue(client.call("counter.add", parse(R"({"value":1})")));
+    const auto count = next.find("count")->asInt();
     CHECK((count == 4 || count == 1));
     if (count == 1) MESSAGE("the server had not read add-3 within the timeout: dropped, not run");
     std::promise<cmd::Origin> origin;
@@ -475,15 +467,13 @@ TEST_CASE("a timed-out call closes the connection and the next call reconnects")
     CHECK(seen.client == "timeout-client");  // the reconnect repeated the handshake
     CHECK(seen.agent == "agent-3");
     client.close();  // forgets the endpoint
-    auto closed = client.call("counter.add", parse(R"({"value":1})"));
-    REQUIRE_FALSE(closed);
-    CHECK(closed.error().code == "rpc.connect");
+    auto closed = requireError(client.call("counter.add", parse(R"({"value":1})")));
+    CHECK(closed.code == "rpc.connect");
     server.stop();
     rpc::Client down;
     CHECK_FALSE(down.connect(path, "late-client"));
-    auto unreachable = down.call("counter.add", parse(R"({"value":1})"));
-    REQUIRE_FALSE(unreachable);
-    CHECK(unreachable.error().code == "rpc.connect");  // a failed reconnect sends nothing
+    auto unreachable = requireError(down.call("counter.add", parse(R"({"value":1})")));
+    CHECK(unreachable.code == "rpc.connect");  // a failed reconnect sends nothing
 }
 
 TEST_CASE("a signal interrupting a call closes the connection and the next call reconnects") {
@@ -531,9 +521,8 @@ TEST_CASE("a signal interrupting a call closes the connection and the next call 
     REQUIRE(interrupted);
     REQUIRE_FALSE(*interrupted);
     CHECK(interrupted->error().code == "rpc.interrupted");
-    auto next = client.call("counter.add", parse(R"({"value":1})"));
-    REQUIRE(next);
-    CHECK(next->find("count")->asInt() == 4);
+    auto next = requireValue(client.call("counter.add", parse(R"({"value":1})")));
+    CHECK(next.find("count")->asInt() == 4);
     client.close();
     server.stop();
 }

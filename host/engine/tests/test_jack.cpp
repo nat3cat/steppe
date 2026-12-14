@@ -400,7 +400,7 @@ TEST_CASE("real JACK: silence at 64 frames" *
         record(in, out, n);
         for (std::uint32_t i = 0; i < n; ++i) out[0][i] = out[1][i] = 0.0f;  // silence
     });
-    REQUIRE_MESSAGE(st, (st ? "" : st.error().toString()));
+    REQUIRE(st);
     std::this_thread::sleep_for(std::chrono::seconds(2));
     const auto s = backend.stats();
     MESSAGE("rate " << backend.config().sampleRate << " Hz, period " << s.period

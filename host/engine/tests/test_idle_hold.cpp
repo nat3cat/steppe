@@ -135,7 +135,7 @@ TEST_CASE("EngineApp holds the idle-latency request while a bridged effect plays
         const cmd::Origin origin{cmd::Origin::Type::Test, "idle-hold", ""};
         auto run = [&](std::string name, std::string_view text) {
             auto result = bus.execute({std::move(name), *json::parse(text), origin});
-            REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
+            REQUIRE(result);
         };
         DummyBackend backend({.mode = DummyBackend::Mode::Manual});
         // The in-callback executor processes every node in the callback.

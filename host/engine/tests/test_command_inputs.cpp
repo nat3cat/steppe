@@ -4,6 +4,7 @@
 #include <supple/engine/app.h>
 #include <supple/model/schemas.h>
 #include <supple/rpc/protocol.h>
+#include <supple/test/result.h>
 #include <filesystem>
 #include <iostream>
 #include "../../../tests/file_platform.h"
@@ -44,24 +45,23 @@ TEST_CASE("registered engine argument mutations fail structurally without changi
     options.templateDir = dir / "track-templates";
     options.projectTemplateDir = dir / "templates";
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
-    auto app = engine::EngineApp::create(options, model::Project::linear());
-    REQUIRE(app);
+    auto app = requireValue(engine::EngineApp::create(options, model::Project::linear()));
     engine_fixture::EngineRegistry registry;
-    cmd::Dispatcher bus(registry, **app);
+    cmd::Dispatcher bus(registry, *app);
     if (recording) {
         const cmd::Origin origin{cmd::Origin::Type::Test, "schema-fuzz", ""};
         REQUIRE(bus.execute({"track.add", json::Value::object(), origin}));
         REQUIRE(bus.execute({"track.set",
                              *json::parse(R"({"track":"tr_1","armed":true,"record_input":[1]})"),
                              origin}));
-        REQUIRE((*app)->startEngine(backend, {.blockSize = 128, .inputs = 1},
-                                    {.anticipative = anticipative, .workers = 0}));
-        REQUIRE((*app)->transport("record"));
+        REQUIRE(app->startEngine(backend, {.blockSize = 128, .inputs = 1},
+                                 {.anticipative = anticipative, .workers = 0}));
+        REQUIRE(app->transport("record"));
         backend.run(2);
-        REQUIRE((*app)->save(dir / "project.json"));
+        REQUIRE(app->save(dir / "project.json"));
     }
-    const auto original = model::serializeProject((*app)->head());
-    const auto version = (*app)->head().version;
+    const auto original = model::serializeProject(app->head());
+    const auto version = app->head().version;
     test::CommandInputs inputs(seed);
     std::size_t generated = 0, rejected = 0, accepted = 0;
     for (const auto* command : registry.all()) {
@@ -79,11 +79,11 @@ TEST_CASE("registered engine argument mutations fail structurally without changi
             }
             ++rejected;
             ++commandRejected;
-            auto result = bus.execute({command->name + "@" + std::to_string(command->version),
-                                       args,
-                                       {cmd::Origin::Type::Test, "schema-fuzz", ""}});
-            REQUIRE_FALSE(result);
-            const auto& error = result.error();
+            auto result =
+                requireError(bus.execute({command->name + "@" + std::to_string(command->version),
+                                          args,
+                                          {cmd::Origin::Type::Test, "schema-fuzz", ""}}));
+            const auto& error = result;
             CHECK(error.code == "command.invalid_args");
             CHECK_FALSE(error.message.empty());
             CHECK(error.path == "/args");
@@ -94,13 +94,13 @@ TEST_CASE("registered engine argument mutations fail structurally without changi
                 REQUIRE(wire.find(key));
                 CHECK(wire.find(key)->isString());
             }
-            CHECK((*app)->head().version == version);
-            CHECK(model::serializeProject((*app)->head()) == original);
+            CHECK(app->head().version == version);
+            CHECK(model::serializeProject(app->head()) == original);
         });
         CHECK_MESSAGE(commandRejected > 0, "no rejected inputs for " << command->name);
         if (recording) {
             backend.run(2);
-            if (generated % 7 == 0) REQUIRE((*app)->save(dir / "project.json"));
+            if (generated % 7 == 0) REQUIRE(app->save(dir / "project.json"));
         }
     }
     std::cout << "command-inputs seed=" << seed << " commands=" << registry.all().size()
@@ -108,7 +108,7 @@ TEST_CASE("registered engine argument mutations fail structurally without changi
               << " schema-accepted-not-executed=" << accepted << " recording=" << recording
               << " anticipative=" << anticipative << '\n';
     if (recording) {
-        REQUIRE((*app)->transport("stop"));
-        (*app)->stopEngine();
+        REQUIRE(app->transport("stop"));
+        app->stopEngine();
     }
 }

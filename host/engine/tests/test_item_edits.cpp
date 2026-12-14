@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -51,17 +52,14 @@ struct Fixture {
         return bus->execute({command, *json::parse(args), origin});
     }
     json::Value run(const char* command, std::string_view args = "{}") {
-        auto result = call(command, args);
-        REQUIRE_MESSAGE(result, (result ? "" : result.error().toString()));
-        return *result;
+        return requireValue(call(command, args));
     }
     void checkUnknown(const char* command, std::string_view args, std::string_view code,
                       std::string_view path, std::string_view hint) {
-        auto result = call(command, args);
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == code);
-        CHECK(result.error().path == path);
-        CHECK(result.error().hint == hint);
+        auto result = requireError(call(command, args));
+        CHECK(result.code == code);
+        CHECK(result.path == path);
+        CHECK(result.hint == hint);
     }
     json::Value finish(const json::Value& job) {
         {
@@ -69,10 +67,9 @@ struct Fixture {
             done.wait(lock, [&] { return finished; });
         }
         bus->flushJobEvents();
-        auto status = bus->jobs().status(job.find("job")->asString());
-        REQUIRE(status);
-        REQUIRE_MESSAGE((*status)["status"].asString() == "done", json::writeCompact(*status));
-        return (*status)["result"];
+        auto status = requireValue(bus->jobs().status(job.find("job")->asString()));
+        REQUIRE_MESSAGE(status["status"].asString() == "done", json::writeCompact(status));
+        return status["result"];
     }
 };
 }  // namespace
@@ -120,15 +117,14 @@ TEST_CASE("track.move permits non-root reorders and sibling folders but rejects 
     const auto version = f.app->head().version;
     for (unsigned parent : {2, 3, 4}) {
         CAPTURE(parent);
-        auto refused = f.call(
-            "track.move", "{\"track\":\"tr_2\",\"parent\":\"tr_" + std::to_string(parent) + "\"}");
-        REQUIRE_FALSE(refused);
-        CHECK(refused.error().code == "tr.cycle");
-        CHECK(refused.error().path == "/args/parent");
-        CHECK_FALSE(refused.error().hint.empty());
-        CHECK(refused.error().message ==
-              (parent == 2 ? "a track cannot be moved under itself"
-                           : "a track cannot be moved under one of its own children"));
+        auto refused = requireError(f.call(
+            "track.move", "{\"track\":\"tr_2\",\"parent\":\"tr_" + std::to_string(parent) + "\"}"));
+        CHECK(refused.code == "tr.cycle");
+        CHECK(refused.path == "/args/parent");
+        CHECK_FALSE(refused.hint.empty());
+        CHECK(refused.message == (parent == 2
+                                      ? "a track cannot be moved under itself"
+                                      : "a track cannot be moved under one of its own children"));
         CHECK(f.app->head().version == version);
         CHECK(model::serializeProject(f.app->head()) == moved);
     }
@@ -207,21 +203,17 @@ TEST_CASE("consolidation bakes item and take FX with silence in gaps, leaving tr
                              .threads = 1,
                              .track = model::Id{model::Kind::Track, 1},
                              .tap = model::Tap::PreFader};
-    auto full = f.app->renderSession(original, settings);
-    REQUIRE(full);
+    auto full = requireValue(f.app->renderSession(original, settings));
     model::EditTxn source(original, original.version);
     source.modify<model::Track>({model::Kind::Track, 1}, [](auto& track) { track.chain.clear(); });
     source.remove<model::FxInstance>({model::Kind::Fx, 1});
-    auto isolated = source.commit();
-    REQUIRE(isolated);
-    auto expected = f.app->renderSession(*isolated, settings);
-    REQUIRE(expected);
+    auto isolated = requireValue(source.commit());
+    auto expected = requireValue(f.app->renderSession(isolated, settings));
     const auto result = f.finish(f.run("item.consolidate", R"({"items":["it_1","it_2"]})"));
     REQUIRE(result.find("files")->size() == 1);
-    auto audio = audio::readAudio(result.find("files")->asArray()[0].asString());
-    REQUIRE(audio);
-    CHECK(bool(audio->channels == expected->audio.channels));
-    CHECK(audio->channels[0][24000] == 0);
+    auto audio = requireValue(audio::readAudio(result.find("files")->asArray()[0].asString()));
+    CHECK(bool(audio.channels == expected.audio.channels));
+    CHECK(audio.channels[0][24000] == 0);
     REQUIRE(f.app->head().items.size() == 1);
     const auto& item = *f.app->head().items.find({model::Kind::Item, 1});
     const auto& take = *f.app->head().takes.find(*item.activeTake);
@@ -230,9 +222,8 @@ TEST_CASE("consolidation bakes item and take FX with silence in gaps, leaving tr
     CHECK(item.fadeIn.length == 0);
     CHECK(item.gainDb == 0);
     CHECK(f.app->head().tracks.find({model::Kind::Track, 1})->chain.size() == 1);
-    auto after = f.app->renderSession(f.app->head(), settings);
-    REQUIRE(after);
-    CHECK(bool(after->audio.channels == full->audio.channels));
+    auto after = requireValue(f.app->renderSession(f.app->head(), settings));
+    CHECK(bool(after.audio.channels == full.audio.channels));
     CHECK(f.app->head().version == original.version + 1);
     REQUIRE(f.app->undo());
     CHECK(f.app->head().items.size() == 2);
@@ -251,14 +242,13 @@ TEST_CASE("consolidation partitions mixed items by track and active kind") {
                                      {model::Kind::Item, 2},
                                      {model::Kind::Item, 3},
                                      {model::Kind::Item, 4}};
-    auto groups = model::consolidationGroups(f.app->head(), ids);
-    REQUIRE(groups);
-    REQUIRE(groups->size() == 3);
-    CHECK((*groups)[0].items.size() == 2);
-    CHECK_FALSE((*groups)[0].audio);
-    CHECK((*groups)[1].items.size() == 1);
-    CHECK((*groups)[1].audio);
-    CHECK((*groups)[2].track == model::Id{model::Kind::Track, 2});
+    auto groups = requireValue(model::consolidationGroups(f.app->head(), ids));
+    REQUIRE(groups.size() == 3);
+    CHECK(groups[0].items.size() == 2);
+    CHECK_FALSE(groups[0].audio);
+    CHECK(groups[1].items.size() == 1);
+    CHECK(groups[1].audio);
+    CHECK(groups[2].track == model::Id{model::Kind::Track, 2});
     auto result = f.finish(f.run("item.consolidate", R"({"items":["it_1","it_2","it_3","it_4"]})"));
     CHECK(result["items"].size() == 3);
     CHECK(f.app->head().items.size() == 3);
@@ -351,9 +341,8 @@ TEST_CASE("consolidating MIDI items refuses when only some follow, or a chased n
             f.done.wait(lock, [&] { return f.finished; });
         }
         f.bus->flushJobEvents();
-        auto status = f.bus->jobs().status(job.find("job")->asString());
-        REQUIRE(status);
-        return json::writeCompact(*status);
+        auto status = requireValue(f.bus->jobs().status(job.find("job")->asString()));
+        return json::writeCompact(status);
     };
     Fixture f;
     f.run("track.add", R"({"name":"Keys"})");
@@ -394,9 +383,8 @@ TEST_CASE("consolidating an item whose context is longer than a take holds refus
         f.done.wait(lock, [&] { return f.finished; });
     }
     f.bus->flushJobEvents();
-    const auto status = f.bus->jobs().status(job.find("job")->asString());
-    REQUIRE(status);
-    const std::string text = json::writeCompact(*status);
+    const auto status = requireValue(f.bus->jobs().status(job.find("job")->asString()));
+    const std::string text = json::writeCompact(status);
     CHECK(text.find("item.follow_merge") != std::string::npos);
     CHECK(text.find("context too long") != std::string::npos);
 }
@@ -435,8 +423,7 @@ TEST_CASE("healing restores pre-split and pre-slice audio bit for bit without ta
     f.run("item.set", R"({"item":"it_1","fade_in":0.01,"fade_out":0.02,"gain_db":-3})");
     if (warp) f.run("take.stretch.add", R"({"take":"tk_1","source_pos":0.6,"item_pos":0.5})");
     const OfflineSettings settings{.endSeconds = 2, .threads = 1};
-    auto before = f.app->renderSession(f.app->head(), settings);
-    REQUIRE(before);
+    auto before = requireValue(f.app->renderSession(f.app->head(), settings));
     if (slice) {
         f.run("take.hits.set", R"({"take":"tk_1","positions":[0.3,0.8]})");
         f.run("audio.quantize", R"({"items":["it_1"],"grid":0.25,"mode":"slice","strength":0})");
@@ -448,9 +435,8 @@ TEST_CASE("healing restores pre-split and pre-slice audio bit for bit without ta
     f.run("item.heal", R"({"items":["it_1","it_2","it_3"]})");
     CHECK(f.app->head().version == cut + 1);
     REQUIRE(f.app->head().items.size() == 1);
-    auto healed = f.app->renderSession(f.app->head(), settings);
-    REQUIRE(healed);
-    CHECK(bool(healed->audio.channels == before->audio.channels));
+    auto healed = requireValue(f.app->renderSession(f.app->head(), settings));
+    CHECK(bool(healed.audio.channels == before.audio.channels));
     REQUIRE(f.app->undo());
     CHECK(f.app->head().items.size() == 3);
 }
@@ -466,10 +452,9 @@ TEST_CASE("healing refuses moved pieces and differing stored take FX") {
         f.run("fx.param.set", R"({"fx":"fx_2","values":{"gain":-6}})");
     else
         f.run("item.move", R"({"item":"it_2","position":1.25})");
-    auto result = f.call("item.heal", R"({"items":["it_1","it_2"]})");
-    REQUIRE_FALSE(result);
-    CHECK(result.error().code == (fx ? "item.heal_fx" : "item.heal_incompatible"));
-    CHECK_FALSE(result.error().hint.empty());
+    auto result = requireError(f.call("item.heal", R"({"items":["it_1","it_2"]})"));
+    CHECK(result.code == (fx ? "item.heal_fx" : "item.heal_incompatible"));
+    CHECK_FALSE(result.hint.empty());
     CHECK(f.app->head().items.size() == 2);
 }
 
@@ -531,14 +516,13 @@ TEST_CASE("item.export writes a trimmed MIDI item as a Standard MIDI File from z
     args["path"] = (f.dir / "middle.mid").string();
     CHECK(f.run("item.export", json::writeCompact(args))["notes"].asInt() == 2);
     midi::SmfInfo info;
-    auto seq = midi::readSmf(readFile(f.dir / "middle.mid").value(), &info);
-    REQUIRE(seq);
-    REQUIRE(seq->notes.size() == 2);
-    CHECK(seq->notes[0].pitch == 38);
-    CHECK(seq->notes[0].start == 0);
-    CHECK(seq->notes[1].pitch == 40);
-    CHECK(seq->notes[1].start == seq->ppq);
-    CHECK(seq->length == 2 * seq->ppq);
+    auto seq = requireValue(midi::readSmf(readFile(f.dir / "middle.mid").value(), &info));
+    REQUIRE(seq.notes.size() == 2);
+    CHECK(seq.notes[0].pitch == 38);
+    CHECK(seq.notes[0].start == 0);
+    CHECK(seq.notes[1].pitch == 40);
+    CHECK(seq.notes[1].start == seq.ppq);
+    CHECK(seq.length == 2 * seq.ppq);
     REQUIRE(info.tempos.size() == 1);
     CHECK(info.tempos[0].second == doctest::Approx(120.0));
     CHECK(info.meters == std::vector<std::pair<std::int64_t, midi::Meter>>{{0, midi::Meter{4, 4}}});
@@ -639,11 +623,10 @@ TEST_CASE("healing joins take FX routes that match, and refuses ones that differ
     CHECK(f.app->head().modulations.find(copy)->target.object == model::Id::parse("fx_2"));
     // A depth that differs: refused, its own words and hint.
     f.run("modulation.set", R"({"modulation":"mr_2","depth":0.5})");
-    auto refused = f.call("item.heal", R"({"items":["it_1","it_2"]})");
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "item.heal_fx");
-    CHECK(refused.error().message.find("modulation routes") != std::string::npos);
-    CHECK(refused.error().hint.find("modulation.set") != std::string::npos);
+    auto refused = requireError(f.call("item.heal", R"({"items":["it_1","it_2"]})"));
+    CHECK(refused.code == "item.heal_fx");
+    CHECK(refused.message.find("modulation routes") != std::string::npos);
+    CHECK(refused.hint.find("modulation.set") != std::string::npos);
     // Matching again: healed, the right half's route goes with its piece and
     // no route is reported removed (it lives on in the left one).
     f.run("modulation.set", R"({"modulation":"mr_2","depth":0.25})");
@@ -671,7 +654,7 @@ void beatModulated(Fixture& f) {
     add["target"]["fx"] = fx.find("fx")->asString();
     add["target"]["param"] = "gain";
     auto added = f.bus->execute({"modulation.add", std::move(add), origin});
-    REQUIRE_MESSAGE(added, (added ? "" : added.error().toString()));
+    REQUIRE(added);
 }
 }  // namespace
 
@@ -691,23 +674,19 @@ TEST_CASE("item.apply-fx prints a modulated take FX exactly as it plays (M5, F10
     settings.startSeconds = span.startSec;
     settings.endSeconds = span.endSec;
     settings.threads = 1;
-    auto before = f.app->renderSession(f.app->head(), settings);
-    REQUIRE(before);
+    auto before = requireValue(f.app->renderSession(f.app->head(), settings));
     // The route moves something: without it the track sounds otherwise.
     {
         model::EditTxn t(f.app->head(), f.app->head().version + 1);
         for (const auto& m : f.app->head().modulations) t.remove<model::Modulation>(m.id);
-        auto plain = t.commit();
-        REQUIRE(plain);
-        auto unmodulated = f.app->renderSession(*plain, settings);
-        REQUIRE(unmodulated);
-        CHECK_FALSE(bool(unmodulated->audio.channels == before->audio.channels));
+        auto plain = requireValue(t.commit());
+        auto unmodulated = requireValue(f.app->renderSession(plain, settings));
+        CHECK_FALSE(bool(unmodulated.audio.channels == before.audio.channels));
     }
     f.run("item.apply-fx", R"({"item":"it_1","mode":"replace"})");
     CHECK(f.app->head().modulations.empty());
-    auto after = f.app->renderSession(f.app->head(), settings);
-    REQUIRE(after);
-    CHECK(bool(after->audio.channels == before->audio.channels));
+    auto after = requireValue(f.app->renderSession(f.app->head(), settings));
+    CHECK(bool(after.audio.channels == before.audio.channels));
 }
 
 TEST_CASE("item.consolidate prints modulated take FX exactly as they play (M5, F10)") {
@@ -723,14 +702,12 @@ TEST_CASE("item.consolidate prints modulated take FX exactly as they play (M5, F
                              .threads = 1,
                              .track = model::Id{model::Kind::Track, 1},
                              .tap = model::Tap::PreFader};
-    auto before = f.app->renderSession(f.app->head(), settings);
-    REQUIRE(before);
+    auto before = requireValue(f.app->renderSession(f.app->head(), settings));
     f.finish(f.run("item.consolidate", R"({"items":["it_1","it_2"]})"));
     REQUIRE(f.app->head().items.size() == 1);
     CHECK(f.app->head().modulations.empty());
-    auto after = f.app->renderSession(f.app->head(), settings);
-    REQUIRE(after);
-    CHECK(bool(after->audio.channels == before->audio.channels));
+    auto after = requireValue(f.app->renderSession(f.app->head(), settings));
+    CHECK(bool(after.audio.channels == before.audio.channels));
 }
 
 TEST_CASE("item.consolidate.commit is stale when a route into a baked FX changed (M5, G6)") {
@@ -747,11 +724,10 @@ TEST_CASE("item.consolidate.commit is stale when a route into a baked FX changed
         f.done.wait(lock, [&] { return f.finished; });
     }
     f.bus->flushJobEvents();
-    auto status = f.bus->jobs().status(job.find("job")->asString());
-    REQUIRE(status);
-    INFO(json::writeCompact(*status));
-    CHECK((*status)["status"].asString() != "done");
-    CHECK(json::writeCompact(*status).find("item.consolidate_stale") != std::string::npos);
+    auto status = requireValue(f.bus->jobs().status(job.find("job")->asString()));
+    INFO(json::writeCompact(status));
+    CHECK(status["status"].asString() != "done");
+    CHECK(json::writeCompact(status).find("item.consolidate_stale") != std::string::npos);
     CHECK(f.app->head().items.size() == 2);
     CHECK(f.app->head().modulations.size() == 2);
 }
@@ -770,10 +746,9 @@ std::string sourced(Fixture& f, const char* source, const char* from = nullptr) 
     args["source"] = source;
     if (from) args["from"] = from;
     args["depth"] = 0.2;
-    auto made = f.bus->execute({"modulate", std::move(args), origin});
-    REQUIRE_MESSAGE(made, (made ? "" : made.error().toString()));
+    auto made = requireValue(f.bus->execute({"modulate", std::move(args), origin}));
     f.run("track.add", R"({"name":"Elsewhere"})");
-    return made->find("module")->asString();
+    return made.find("module")->asString();
 }
 // The job `job`'s status once it finished, its events flushed.
 json::Value settled(Fixture& f, const json::Value& job) {
@@ -782,9 +757,7 @@ json::Value settled(Fixture& f, const json::Value& job) {
         f.done.wait(lock, [&] { return f.finished; });
     }
     f.bus->flushJobEvents();
-    auto status = f.bus->jobs().status(job.find("job")->asString());
-    REQUIRE(status);
-    return *status;
+    return requireValue(f.bus->jobs().status(job.find("job")->asString()));
 }
 // A consolidate of it_1 and its copy it_2, with `edit` made while it renders.
 json::Value consolidated(Fixture& f, const std::function<void()>& edit) {
@@ -869,17 +842,14 @@ TEST_CASE("item.consolidate is stale when a Notes source's item moves during it 
         args["target"] = json::Value::object();
         args["target"]["fx"] = fx.find("fx")->asString();
         args["target"]["param"] = "gain";
-        auto made = f.bus->execute({"modulate", std::move(args), origin});
-        REQUIRE_MESSAGE(made, (made ? "" : made.error().toString()));
-        const std::string rack = made->find("rack")->asString();
-        const std::string modOut = made->find("mod_out")->asString();
-        const std::string input = made->find("input")->asString();
+        auto made = requireValue(f.bus->execute({"modulate", std::move(args), origin}));
+        const std::string rack = made.find("rack")->asString();
+        const std::string modOut = made.find("mod_out")->asString();
+        const std::string input = made.find("input")->asString();
         json::Value item = *json::parse(R"({"bar":1,"notation":"voice v; 1: C4:w"})");
         item["track"] = keys;
         const auto exec = [&](const char* name, json::Value request) {
-            auto r = f.bus->execute({name, std::move(request), origin});
-            REQUIRE_MESSAGE(r, (r ? "" : r.error().toString()));
-            return *r;
+            return requireValue(f.bus->execute({name, std::move(request), origin}));
         };
         const std::string midi = exec("item.add", item).find("item")->asString();
         json::Value notes = *json::parse(R"({"type":"notes"})");

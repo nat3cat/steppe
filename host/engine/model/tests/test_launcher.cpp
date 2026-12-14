@@ -11,6 +11,7 @@
 #include <supple/model/schemas.h>
 #include <supple/model/take_owner.h>
 #include <supple/model/versions.h>
+#include <supple/test/result.h>
 
 #include <cmath>
 #include <functional>
@@ -67,9 +68,8 @@ Fixture fixture() {
     item.takes = {f.itemTake};
     item.activeTake = f.itemTake;
     f.item = t.create(item);
-    auto s = t.commit();
-    REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
-    f.s = *s;
+    auto s = requireValue(t.commit());
+    f.s = s;
     return f;
 }
 
@@ -134,14 +134,13 @@ TEST_CASE("launcher: scenes and clips save, reopen and serialize the same") {
     CHECK(bytes.find("\"scenes\"") < bytes.find("\"clips\""));
     CHECK(bytes.find("\"clips\"") < bytes.find("\"blobs\""));
     std::vector<schema::Warning> warnings;
-    auto back = parseProject(bytes, &warnings);
-    REQUIRE_MESSAGE(back, (back ? "" : back.error().toString()));
+    auto back = requireValue(parseProject(bytes, &warnings));
     CHECK(warnings.empty());
-    CHECK(*back->clips.find(f.clip) == *f.s.clips.find(f.clip));
-    CHECK(*back->scenes.find(f.chorus) == *f.s.scenes.find(f.chorus));
-    CHECK(back->next[Kind::Scene] == 3);
-    CHECK(back->next[Kind::Clip] == 2);
-    CHECK(serializeProject(*back) == bytes);
+    CHECK(*back.clips.find(f.clip) == *f.s.clips.find(f.clip));
+    CHECK(*back.scenes.find(f.chorus) == *f.s.scenes.find(f.chorus));
+    CHECK(back.next[Kind::Scene] == 3);
+    CHECK(back.next[Kind::Clip] == 2);
+    CHECK(serializeProject(back) == bytes);
 }
 
 TEST_CASE("launcher: every clip field and the project quantize round-trip") {
@@ -166,9 +165,8 @@ TEST_CASE("launcher: every clip field and the project quantize round-trip") {
     Project p = t.project();
     p.launchQuantize = LaunchQuantize::None;
     t.setProject(p);
-    auto s = t.commit();
-    REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
-    const std::string bytes = serializeProject(*s);
+    auto s = requireValue(t.commit());
+    const std::string bytes = serializeProject(s);
     auto doc = json::parse(bytes).value();
     CHECK(doc["clips"]["cl_1"]["mode"] == "once");
     CHECK(doc["clips"][padId.str()]["kind"] == "audio");
@@ -181,20 +179,17 @@ TEST_CASE("launcher: every clip field and the project quantize round-trip") {
     CHECK(doc["clips"][padId.str()]["fade_in"]["curve"] == 20.0);
     CHECK(doc["clips"][padId.str()]["fade_out"]["shape"] == "fast_slow");
     CHECK(doc["project"]["launch_quantize"] == "none");
-    auto back = parseProject(bytes);
-    REQUIRE(back);
-    CHECK(*back->clips.find(f.clip) == *s->clips.find(f.clip));
-    CHECK(*back->clips.find(padId) == *s->clips.find(padId));
-    CHECK(back->project->launchQuantize == LaunchQuantize::None);
-    CHECK(serializeProject(*back) == bytes);
+    auto back = requireValue(parseProject(bytes));
+    CHECK(*back.clips.find(f.clip) == *s.clips.find(f.clip));
+    CHECK(*back.clips.find(padId) == *s.clips.find(padId));
+    CHECK(back.project->launchQuantize == LaunchQuantize::None);
+    CHECK(serializeProject(back) == bytes);
     // Every quantize name reads back as itself.
     for (const auto& [value, name] : kLaunchQuantizeNames) {
         CHECK(launchQuantizeName(value) == name);
-        auto one = edit<Clip>(*s, f.clip, [v = value](Clip& c) { c.quantize = v; });
-        REQUIRE(one);
-        auto again = parseProject(serializeProject(*one));
-        REQUIRE(again);
-        CHECK(again->clips.find(f.clip)->quantize == value);
+        auto one = requireValue(edit<Clip>(s, f.clip, [v = value](Clip& c) { c.quantize = v; }));
+        auto again = requireValue(parseProject(serializeProject(one)));
+        CHECK(again.clips.find(f.clip)->quantize == value);
     }
 }
 
@@ -216,12 +211,11 @@ TEST_CASE("launcher: a 2.17 file loads unchanged and saves as the current schema
     auto doc = json::parse(serializeProject(s)).value();
     doc["schema"] = "supple.project/2.17";
     std::vector<schema::Warning> warnings;
-    auto opened = parseProject(json::writeCompact(doc), &warnings);
-    REQUIRE_MESSAGE(opened, (opened ? "" : opened.error().toString()));
+    auto opened = requireValue(parseProject(json::writeCompact(doc), &warnings));
     CHECK(warnings.empty());
-    CHECK(opened->next[Kind::Scene] == 1);
-    CHECK(opened->next[Kind::Clip] == 1);
-    CHECK(serializeProject(*opened) == serializeProject(s));
+    CHECK(opened.next[Kind::Scene] == 1);
+    CHECK(opened.next[Kind::Clip] == 1);
+    CHECK(serializeProject(opened) == serializeProject(s));
 }
 
 TEST_CASE("launcher: a 2.18 file's envelopes on a clip take's FX load in clip time") {
@@ -247,20 +241,18 @@ TEST_CASE("launcher: a 2.18 file's envelopes on a clip take's FX load in clip ti
     auto doc = json::parse(serializeProject(s)).value();
     doc["schema"] = "supple.project/2.18";
     std::vector<schema::Warning> warnings;
-    auto opened = parseProject(json::writeCompact(doc), &warnings);
-    REQUIRE_MESSAGE(opened, (opened ? "" : opened.error().toString()));
-    const Envelope& c = *opened->envelopes.find(clipEnv);
+    auto opened = requireValue(parseProject(json::writeCompact(doc), &warnings));
+    const Envelope& c = *opened.envelopes.find(clipEnv);
     CHECK(c.timebase == Timebase::Beats);
     REQUIRE(c.points.size() == 2);
     CHECK(c.points[0].pos == doctest::Approx(1.0));
     CHECK(c.points[1].pos == doctest::Approx(4.0));
-    const Envelope& i = *opened->envelopes.find(itemEnv);
+    const Envelope& i = *opened.envelopes.find(itemEnv);
     CHECK(i.timebase == Timebase::Beats);
     CHECK(i.points == beats.points);
     // Saved again, it reads back as it is.
-    auto again = parseProject(serializeProject(*opened));
-    REQUIRE(again);
-    CHECK(serializeProject(*again) == serializeProject(*opened));
+    auto again = requireValue(parseProject(serializeProject(opened)));
+    CHECK(serializeProject(again) == serializeProject(opened));
 }
 
 // --- the take owner --------------------------------------------------------------
@@ -424,12 +416,11 @@ TEST_CASE("launcher: at most 1024 scenes and 16384 clips") {
                 c.scene = scene;
                 t.create(c);
             }
-    auto full = t.commit();
-    REQUIRE_MESSAGE(full, (full ? "" : full.error().toString()));
-    EditTxn more(*full, 2);
+    auto full = requireValue(t.commit());
+    EditTxn more(full, 2);
     more.create(Scene{"", "", 1024});
     CHECK(says(more.commit(), "/scenes more than 1024 scenes"));
-    EditTxn extra(*full, 2);
+    EditTxn extra(full, 2);
     c.track = tracks.back();
     c.scene = scenes.back();
     extra.create(c);
@@ -441,12 +432,10 @@ TEST_CASE("launcher: at most 1024 scenes and 16384 clips") {
 TEST_CASE("launcher: clips are outside a frozen track's freeze hash") {
     const Fixture f = fixture();
     const std::string before = freezeDependencyHash(f.s, f.a);
-    auto renamed = edit<Clip>(f.s, f.clip, [](Clip& c) { c.name = "Other"; });
-    REQUIRE(renamed);
-    CHECK(freezeDependencyHash(*renamed, f.a) == before);
-    auto moved = edit<Item>(f.s, f.item, [](Item& it) { it.position = 2; });
-    REQUIRE(moved);
-    CHECK(freezeDependencyHash(*moved, f.a) != before);
+    auto renamed = requireValue(edit<Clip>(f.s, f.clip, [](Clip& c) { c.name = "Other"; }));
+    CHECK(freezeDependencyHash(renamed, f.a) == before);
+    auto moved = requireValue(edit<Item>(f.s, f.item, [](Item& it) { it.position = 2; }));
+    CHECK(freezeDependencyHash(moved, f.a) != before);
 }
 
 TEST_CASE("launcher: diffs list scene and clip changes by field") {
@@ -455,10 +444,9 @@ TEST_CASE("launcher: diffs list scene and clip changes by field") {
     t.modify<Clip>(f.clip, [](Clip& c) { c.mute = true; });
     t.modify<Scene>(f.verse, [](Scene& s) { s.name = "Verse 1"; });
     const Id bridge = t.create(Scene{"Bridge", "", 2});
-    auto s = t.commit();
-    REQUIRE(s);
+    auto s = requireValue(t.commit());
     bool clip = false, scene = false, added = false;
-    for (const auto& d : diff(f.s, *s)) {
+    for (const auto& d : diff(f.s, s)) {
         if (d.id == f.clip && d.op == Change::Op::Update)
             clip = d.fields == std::vector<std::string>{"mute"};
         if (d.id == f.verse && d.op == Change::Op::Update)
@@ -506,10 +494,9 @@ TEST_CASE("launcher: a file that went through an older build still opens") {
     env.target = {tB, "volume"};
     env.points = {{0, 0}};
     t.create(env);
-    auto s = t.commit();
-    REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
+    auto s = requireValue(t.commit());
 
-    auto doc = json::parse(serializeProject(*s)).value();
+    auto doc = json::parse(serializeProject(s)).value();
     doc["project"]["next_ids"].asObject().erase("sc");
     doc["project"]["next_ids"].asObject().erase("cl");
     doc["tracks"].asObject().erase(b.str());
@@ -523,16 +510,15 @@ TEST_CASE("launcher: a file that went through an older build still opens") {
     doc["clips"]["cl_5"]["takes"] = json::parse(R"([")" + tE2.str() + R"("])").value();
 
     std::vector<schema::Warning> warnings;
-    auto opened = parseProject(json::writeCompact(doc), &warnings);
-    REQUIRE_MESSAGE(opened, (opened ? "" : opened.error().toString()));
-    CHECK(opened->clips.size() == 1);
-    CHECK(opened->clips.contains(f.clip));
-    CHECK(opened->next[Kind::Clip] == 6);     // past cl_5, the highest the file held
-    CHECK(opened->next[Kind::Scene] == 3);    // past sc_2 (sc_3 went)
-    CHECK_FALSE(opened->takes.contains(tB));  // the dropped clips' takes went with them
-    CHECK_FALSE(opened->takes.contains(tC));
-    CHECK_FALSE(opened->takes.contains(tE2));
-    CHECK(opened->envelopes.empty());  // the envelope on tB
+    auto opened = requireValue(parseProject(json::writeCompact(doc), &warnings));
+    CHECK(opened.clips.size() == 1);
+    CHECK(opened.clips.contains(f.clip));
+    CHECK(opened.next[Kind::Clip] == 6);     // past cl_5, the highest the file held
+    CHECK(opened.next[Kind::Scene] == 3);    // past sc_2 (sc_3 went)
+    CHECK_FALSE(opened.takes.contains(tB));  // the dropped clips' takes went with them
+    CHECK_FALSE(opened.takes.contains(tC));
+    CHECK_FALSE(opened.takes.contains(tE2));
+    CHECK(opened.envelopes.empty());  // the envelope on tB
     std::vector<std::string> dropped, derived;
     for (const auto& w : warnings) {
         if (w.code == "project.clip_dropped") {
@@ -548,8 +534,8 @@ TEST_CASE("launcher: a file that went through an older build still opens") {
               "/clips/cl_5: dropped clip cl_5: active take " + tE.str() + " does not exist"});
     CHECK(derived == std::vector<std::string>{"/project/next_ids/sc", "/project/next_ids/cl"});
     // The kept project saves cleanly.
-    auto again = parseProject(serializeProject(*opened));
-    REQUIRE_MESSAGE(again, (again ? "" : again.error().toString()));
+    auto again = parseProject(serializeProject(opened));
+    REQUIRE(again);
 }
 
 TEST_CASE("launcher: a clip's missing take is dangling; a clip fault is not") {
@@ -559,15 +545,13 @@ TEST_CASE("launcher: a clip's missing take is dangling; a clip fault is not") {
         EditTxn t(f.s, f.s.version + 1);
         const Id extra = t.create(Take{});
         t.modify<Clip>(f.clip, [&](Clip& c) { c.takes.push_back(extra); });
-        auto s = t.commit();
-        REQUIRE(s);
-        auto doc = json::parse(serializeProject(*s)).value();
+        auto s = requireValue(t.commit());
+        auto doc = json::parse(serializeProject(s)).value();
         doc["takes"].asObject().erase(extra.str());
         std::vector<schema::Warning> warnings;
-        auto opened = parseProject(json::writeCompact(doc), &warnings);
-        REQUIRE_MESSAGE(opened, (opened ? "" : opened.error().toString()));
-        CHECK(opened->clips.empty());
-        CHECK_FALSE(opened->takes.contains(f.clipTake));
+        auto opened = requireValue(parseProject(json::writeCompact(doc), &warnings));
+        CHECK(opened.clips.empty());
+        CHECK_FALSE(opened.takes.contains(f.clipTake));
         REQUIRE(warnings.size() == 1);
         CHECK(warnings[0].message == "dropped clip cl_1: take " + extra.str() + " does not exist");
     }
@@ -578,21 +562,18 @@ TEST_CASE("launcher: a clip's missing take is dangling; a clip fault is not") {
                                        R"(", "scene": "sc_1", "kind": "midi", "length": 2})")
                                .value();
     doc["project"]["next_ids"]["cl"] = 6;
-    auto shared = parseProject(json::writeCompact(doc));
-    REQUIRE_FALSE(shared);
-    CHECK(messages(shared.error()).find("/clips/cl_5 cl_1 is already in") != std::string::npos);
+    auto shared = requireError(parseProject(json::writeCompact(doc)));
+    CHECK(messages(shared).find("/clips/cl_5 cl_1 is already in") != std::string::npos);
     doc = json::parse(serializeProject(f.s)).value();
     doc["items"][f.item.str()]["takes"].push_back(f.clipTake.str());
-    auto claimed = parseProject(json::writeCompact(doc));
-    REQUIRE_FALSE(claimed);
-    CHECK(messages(claimed.error()).find("also belongs to") != std::string::npos);
+    auto claimed = requireError(parseProject(json::writeCompact(doc)));
+    CHECK(messages(claimed).find("also belongs to") != std::string::npos);
     doc = json::parse(serializeProject(f.s)).value();
     doc["tracks"][f.a.str()]["type"] = "buss";
     doc["items"].asObject().erase(f.item.str());  // items have their own strip rule
     doc["takes"].asObject().erase(f.itemTake.str());
-    auto buss = parseProject(json::writeCompact(doc));
-    REQUIRE_FALSE(buss);
-    CHECK(messages(buss.error()).find("/clips/cl_1/track " + f.a.str() + " is not a channel") !=
+    auto buss = requireError(parseProject(json::writeCompact(doc)));
+    CHECK(messages(buss).find("/clips/cl_1/track " + f.a.str() + " is not a channel") !=
           std::string::npos);
 }
 
@@ -600,9 +581,8 @@ TEST_CASE("launcher: a bad length in a file still fails the open") {
     const Fixture f = fixture();
     auto doc = json::parse(serializeProject(f.s)).value();
     doc["clips"]["cl_1"]["length"] = 0.0;
-    auto opened = parseProject(json::writeCompact(doc));
-    REQUIRE_FALSE(opened);
-    CHECK(messages(opened.error()).find("/clips/cl_1/length") != std::string::npos);
+    auto opened = requireError(parseProject(json::writeCompact(doc)));
+    CHECK(messages(opened).find("/clips/cl_1/length") != std::string::npos);
 }
 
 TEST_CASE("launcher: a pre-2.18 build's view: clip takes are orphans") {
@@ -612,10 +592,8 @@ TEST_CASE("launcher: a pre-2.18 build's view: clip takes are orphans") {
     const Fixture f = fixture();
     auto doc = json::parse(serializeProject(f.s)).value();
     doc.asObject().erase("clips");
-    auto opened = parseProject(json::writeCompact(doc));
-    REQUIRE_FALSE(opened);
-    CHECK(messages(opened.error()).find(f.clipTake.str() + " belongs to no item") !=
-          std::string::npos);
+    auto opened = requireError(parseProject(json::writeCompact(doc)));
+    CHECK(messages(opened).find(f.clipTake.str() + " belongs to no item") != std::string::npos);
 }
 
 TEST_CASE("launcher: lost sc and cl counters never reuse an id another branch holds") {
@@ -629,9 +607,8 @@ TEST_CASE("launcher: lost sc and cl counters never reuse an id another branch ho
         std::vector<Id> created;
         edit(t, created);
         auto changes = t.changes();
-        auto s = t.commit();
-        REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
-        REQUIRE(vs.commit(std::move(*s), TxnRecord{"clip", "test", {}, {}}, std::move(changes),
+        auto s = requireValue(t.commit());
+        REQUIRE(vs.commit(std::move(s), TxnRecord{"clip", "test", {}, {}}, std::move(changes),
                           std::move(created)));
     };
     Id bridge, clip;
@@ -658,15 +635,14 @@ TEST_CASE("launcher: lost sc and cl counters never reuse an id another branch ho
     auto main = doc;
     main.asObject().erase("branches");
     doc["branches"]["main_hash"] = "sha256:" + sha256Hex(json::writeCanonical(main));
-    auto opened = projectFileFromJson(doc);
-    REQUIRE_MESSAGE(opened, (opened ? "" : opened.error().toString()));
-    REQUIRE_MESSAGE(!opened->branchesDropped,
-                    (opened->branchesDropped ? opened->branchesDropped->toString() : ""));
-    CHECK(opened->store.head("agent/claude/keep")->clips.contains(clip));
-    CHECK(opened->store.head("main")->next[Kind::Scene] > bridge.n);
-    CHECK(opened->store.head("main")->next[Kind::Clip] > clip.n);
+    auto opened = requireValue(projectFileFromJson(doc));
+    REQUIRE_MESSAGE(!opened.branchesDropped,
+                    (opened.branchesDropped ? opened.branchesDropped->toString() : ""));
+    CHECK(opened.store.head("agent/claude/keep")->clips.contains(clip));
+    CHECK(opened.store.head("main")->next[Kind::Scene] > bridge.n);
+    CHECK(opened.store.head("main")->next[Kind::Clip] > clip.n);
     // A new scene and clip on main get ids the branch does not hold.
-    EditTxn t(*opened->store.head("main"), opened->store.nextVersion());
+    EditTxn t(*opened.store.head("main"), opened.store.nextVersion());
     const Id freshScene = t.create(Scene{"Outro", "", 2});
     CHECK(freshScene != bridge);
 }
@@ -718,15 +694,13 @@ TEST_CASE("clip context: empty context and follow none write nothing") {
 
 TEST_CASE("clip context: points are sorted, unique and inside a MIDI clip") {
     const Fixture f = fixture();
-    const auto good = setContext(
-        f, {keyPoint(0, "D", "minor"), chordPoint(0, "Dm"), chordPoint(4, "A7")}, ClipFollow::Key);
-    REQUIRE_MESSAGE(good, (good ? "" : good.error().toString()));
-    const std::string bytes = serializeProject(*good);
+    const auto good = requireValue(setContext(
+        f, {keyPoint(0, "D", "minor"), chordPoint(0, "Dm"), chordPoint(4, "A7")}, ClipFollow::Key));
+    const std::string bytes = serializeProject(good);
     CHECK(bytes.find("\"follow\": \"key\"") != std::string::npos);
-    auto again = parseProject(bytes);
-    REQUIRE_MESSAGE(again, (again ? "" : again.error().toString()));
-    CHECK(*again->clips.find(f.clip) == *good->clips.find(f.clip));
-    CHECK(serializeProject(*again) == bytes);
+    auto again = requireValue(parseProject(bytes));
+    CHECK(*again.clips.find(f.clip) == *good.clips.find(f.clip));
+    CHECK(serializeProject(again) == bytes);
     // Out of order, a second point of a type at a beat, past the length (8), a negative beat.
     CHECK(says(setContext(f, {chordPoint(4, "A7"), chordPoint(0, "Dm")}), "not sorted"));
     CHECK(
@@ -739,15 +713,14 @@ TEST_CASE("clip context: points are sorted, unique and inside a MIDI clip") {
 
 TEST_CASE("clip context: at most 4096 points of a type") {
     const Fixture f = fixture();
-    const auto big = edit<Clip>(f.s, f.clip, [&](Clip& c) {
+    const auto big = requireValue(edit<Clip>(f.s, f.clip, [&](Clip& c) {
         c.length = 8192;
         c.loop = {};
         for (std::size_t i = 0; i < kMaxContextPoints; ++i)
             c.context.push_back(chordPoint(static_cast<double>(i), "C"));
-    });
-    REQUIRE_MESSAGE(big, (big ? "" : big.error().toString()));
+    }));
     CHECK(says(
-        edit<Clip>(*big, f.clip, [&](Clip& c) { c.context.push_back(chordPoint(5000.0, "C")); }),
+        edit<Clip>(big, f.clip, [&](Clip& c) { c.context.push_back(chordPoint(5000.0, "C")); }),
         "context points of one type"));
 }
 
@@ -770,16 +743,15 @@ TEST_CASE("clip context: an audio clip holds at most one key, at 0") {
     c.activeTake = tk;
     c.length = 2.0;
     const Id audio = t.create(c);
-    auto base = t.commit();
-    REQUIRE_MESSAGE(base, (base ? "" : base.error().toString()));
-    CHECK(edit<Clip>(*base, audio, [](Clip& x) { x.context = {keyPoint(0, "D", "minor")}; }));
-    CHECK(says(edit<Clip>(*base, audio, [](Clip& x) { x.context = {chordPoint(0, "Dm")}; }),
+    auto base = requireValue(t.commit());
+    CHECK(edit<Clip>(base, audio, [](Clip& x) { x.context = {keyPoint(0, "D", "minor")}; }));
+    CHECK(says(edit<Clip>(base, audio, [](Clip& x) { x.context = {chordPoint(0, "Dm")}; }),
                "at most one key, at 0"));
-    CHECK(says(edit<Clip>(*base, audio, [](Clip& x) { x.context = {keyPoint(1, "D", "minor")}; }),
+    CHECK(says(edit<Clip>(base, audio, [](Clip& x) { x.context = {keyPoint(1, "D", "minor")}; }),
                "at most one key, at 0"));
-    CHECK(says(edit<Clip>(*base, audio, [](Clip& x) { x.follow = ClipFollow::Key; }),
+    CHECK(says(edit<Clip>(base, audio, [](Clip& x) { x.follow = ClipFollow::Key; }),
                "follow needs a MIDI clip"));
-    CHECK(says(edit<Clip>(*base, audio,
+    CHECK(says(edit<Clip>(base, audio,
                           [](Clip& x) {
                               x.context = {keyPoint(0, "D", "minor")};
                               x.follow = ClipFollow::Key;
@@ -800,33 +772,30 @@ TEST_CASE("clip context: follow needs a readable key at beat 0") {
 
 TEST_CASE("clip context: an unreadable point is kept and reads as nothing") {
     const Fixture f = fixture();
-    const auto s = setContext(f, {keyPoint(0, "D", "slendro"), chordPoint(0, "Dzz9")});
-    REQUIRE(s);
-    const Clip& c = *s->clips.find(f.clip);
+    const auto s =
+        requireValue(setContext(f, {keyPoint(0, "D", "slendro"), chordPoint(0, "Dzz9")}));
+    const Clip& c = *s.clips.find(f.clip);
     CHECK(keyPointAt(c, 3) != nullptr);
     CHECK_FALSE(keyAt(c, 3));
     CHECK(chordPointAt(c, 3) != nullptr);
     CHECK_FALSE(chordAt(c, 3));
-    auto again = parseProject(serializeProject(*s));
-    REQUIRE(again);
-    CHECK(again->clips.find(f.clip)->context == c.context);
+    auto again = requireValue(parseProject(serializeProject(s)));
+    CHECK(again.clips.find(f.clip)->context == c.context);
 }
 
 TEST_CASE("clip context: reads the point holding at a clip beat") {
     const Fixture f = fixture();
-    const auto s = setContext(f, {keyPoint(0, "D", "minor"), chordPoint(0, "Dm"),
-                                  chordPoint(4, "A7"), keyPoint(6, "F", "major")});
-    REQUIRE(s);
-    const Clip& c = *s->clips.find(f.clip);
+    const auto s = requireValue(setContext(f, {keyPoint(0, "D", "minor"), chordPoint(0, "Dm"),
+                                               chordPoint(4, "A7"), keyPoint(6, "F", "major")}));
+    const Clip& c = *s.clips.find(f.clip);
     CHECK(keyAt(c, 0)->tonic.letter == 'D');
     CHECK(keyAt(c, 5.999)->tonic.letter == 'D');
     CHECK(keyAt(c, 6)->tonic.letter == 'F');
     CHECK(chordAt(c, 3.5)->root.letter == 'D');
     CHECK(chordAt(c, 4)->root.letter == 'A');
     // Before the first chord point no chord holds.
-    const auto late = setContext(f, {keyPoint(0, "D", "minor"), chordPoint(2, "Dm")});
-    REQUIRE(late);
-    CHECK_FALSE(chordAt(*late->clips.find(f.clip), 1));
+    const auto late = requireValue(setContext(f, {keyPoint(0, "D", "minor"), chordPoint(2, "Dm")}));
+    CHECK_FALSE(chordAt(*late.clips.find(f.clip), 1));
 }
 
 TEST_CASE("clip context: a 2.19 file opens unchanged, and a 2.19 build's view is a plain clip") {
@@ -834,20 +803,18 @@ TEST_CASE("clip context: a 2.19 file opens unchanged, and a 2.19 build's view is
     auto doc = json::parse(serializeProject(f.s)).value();
     doc["schema"] = "supple.project/2.19";
     std::vector<schema::Warning> warnings;
-    auto opened = parseProject(json::writeCompact(doc), &warnings);
-    REQUIRE_MESSAGE(opened, (opened ? "" : opened.error().toString()));
+    auto opened = requireValue(parseProject(json::writeCompact(doc), &warnings));
     CHECK(warnings.empty());
-    const Clip& c = *opened->clips.find(f.clip);
+    const Clip& c = *opened.clips.find(f.clip);
     CHECK(c.context.empty());
     CHECK(c.follow == ClipFollow::None);
-    CHECK(serializeProject(*opened) == serializeProject(f.s));
+    CHECK(serializeProject(opened) == serializeProject(f.s));
 }
 
 TEST_CASE("clip context: the open drops what breaks the rules and says so") {
     const Fixture f = fixture();
-    const auto good =
-        setContext(f, {keyPoint(0, "D", "minor"), chordPoint(0, "Dm")}, ClipFollow::Key);
-    REQUIRE(good);
+    const auto good = requireValue(
+        setContext(f, {keyPoint(0, "D", "minor"), chordPoint(0, "Dm")}, ClipFollow::Key));
     const auto codes = [](const std::vector<schema::Warning>& w) {
         std::string out;
         for (const auto& x : w) out += x.code + " " + x.path + " | " + x.message + "\n";
@@ -855,8 +822,8 @@ TEST_CASE("clip context: the open drops what breaks the rules and says so") {
     };
     SUBCASE("points at or past the length, out of order, and a duplicate") {
         std::vector<schema::Warning> warnings;
-        auto opened = openChanged(
-            *good, f.clip,
+        auto opened = requireValue(openChanged(
+            good, f.clip,
             [](json::Value& clip) {
                 json::Value points = json::Value::array();
                 const auto add = [&](double beat, const char* type, const char* a, const char* b) {
@@ -879,9 +846,8 @@ TEST_CASE("clip context: the open drops what breaks the rules and says so") {
                 add(100.0, "key", "C", "major");
                 clip["context"] = std::move(points);
             },
-            warnings);
-        REQUIRE_MESSAGE(opened, (opened ? "" : opened.error().toString()));
-        const Clip& c = *opened->clips.find(f.clip);
+            warnings));
+        const Clip& c = *opened.clips.find(f.clip);
         // Sorted by beat then type, key first; the first of two at one beat stays.
         REQUIRE(c.context.size() == 3);
         CHECK(c.context[0].type == ContextType::Key);
@@ -901,7 +867,7 @@ TEST_CASE("clip context: the open drops what breaks the rules and says so") {
     SUBCASE("a follow without a readable key, and a follow of an unknown name, read as none") {
         std::vector<schema::Warning> warnings;
         auto opened = openChanged(
-            *good, f.clip,
+            good, f.clip,
             [](json::Value& clip) {
                 clip["context"] = json::Value::array();  // no key left
             },
@@ -913,7 +879,7 @@ TEST_CASE("clip context: the open drops what breaks the rules and says so") {
         CHECK_MESSAGE(reset, codes(warnings));
         warnings.clear();
         opened = openChanged(
-            *good, f.clip, [](json::Value& clip) { clip["follow"] = "harmonize"; }, warnings);
+            good, f.clip, [](json::Value& clip) { clip["follow"] = "harmonize"; }, warnings);
         REQUIRE(opened);
         CHECK(opened->clips.find(f.clip)->follow == ClipFollow::None);
         reset = false;
@@ -926,8 +892,8 @@ TEST_CASE("clip context: the open drops what breaks the rules and says so") {
     }
     SUBCASE("positions are rounded to 1/960 and an audio clip's chord is dropped") {
         std::vector<schema::Warning> warnings;
-        auto opened = openChanged(
-            *good, f.clip,
+        auto opened = requireValue(openChanged(
+            good, f.clip,
             [](json::Value& clip) {
                 json::Value p = json::Value::object();
                 p["beat"] = 1.0 / 3.0;
@@ -935,9 +901,8 @@ TEST_CASE("clip context: the open drops what breaks the rules and says so") {
                 p["symbol"] = "A7";
                 clip["context"].push_back(std::move(p));
             },
-            warnings);
-        REQUIRE(opened);
-        const Clip& c = *opened->clips.find(f.clip);
+            warnings));
+        const Clip& c = *opened.clips.find(f.clip);
         REQUIRE(c.context.size() == 3);
         CHECK(c.context[2].beat == std::round(960.0 / 3.0) / 960.0);
     }

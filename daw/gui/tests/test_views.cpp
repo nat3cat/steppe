@@ -6,6 +6,7 @@
 // alignment, the playhead overlay and virtualization.
 #include <SDL3/SDL.h>
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include <algorithm>
 #include <array>
@@ -496,13 +497,11 @@ TEST_CASE("a mouse file with the retired wheel zoom anchor still loads, without 
     // The anchor goes with the follow mode now; the mouse map has no such context.
     CHECK_FALSE(views::MouseMap::context("wheel.zoom"));
     CHECK_FALSE(views::MouseMap{}.set("wheel.zoom", 0, "mouse_pointer"));
-    auto doc = json::parse(R"({"schema": "supple.mouse/1.0", "contexts": {
-        "wheel.zoom": {"": "mouse_pointer"}, "item.drag": {"alt": "copy"}}})");
-    REQUIRE(doc);
-    auto loaded = views::MouseMap::fromJson(*doc);
-    REQUIRE(loaded);
-    CHECK(loaded->behaviour("item.drag", ui::kAlt) == "copy");
-    CHECK_FALSE(loaded->toJson()["contexts"].find("wheel.zoom"));
+    auto doc = requireValue(json::parse(R"({"schema": "supple.mouse/1.0", "contexts": {
+        "wheel.zoom": {"": "mouse_pointer"}, "item.drag": {"alt": "copy"}}})"));
+    auto loaded = requireValue(views::MouseMap::fromJson(doc));
+    CHECK(loaded.behaviour("item.drag", ui::kAlt) == "copy");
+    CHECK_FALSE(loaded.toJson()["contexts"].find("wheel.zoom"));
 }
 
 TEST_CASE("the TCP column and the lanes stay aligned through scroll and height changes") {
@@ -746,11 +745,10 @@ TEST_CASE("track wheel gestures resize mixed rows additively, anchor and can be 
     CHECK(layout.globalHeight() == 136);  // Alt resizes over the TCP too
     CHECK(layout.heightOf(*layout.indexOf(track)) == 176);
     REQUIRE(arrange->gestures().mouse.set("tcp.wheel", ui::kCtrl, "scroll"));
-    auto saved = views::MouseMap::fromJson(arrange->gestures().mouse.toJson());
-    REQUIRE(saved);
-    CHECK(saved->behaviour("tcp.wheel", ui::kCtrl) == "scroll");
-    CHECK(saved->behaviour("tcp.wheel", ui::kAlt) == "resize_all");
-    CHECK(saved->behaviour("tcp.wheel", ui::kCtrl | ui::kShift) == "scroll");  // the plain wheel
+    auto saved = requireValue(views::MouseMap::fromJson(arrange->gestures().mouse.toJson()));
+    CHECK(saved.behaviour("tcp.wheel", ui::kCtrl) == "scroll");
+    CHECK(saved.behaviour("tcp.wheel", ui::kAlt) == "resize_all");
+    CHECK(saved.behaviour("tcp.wheel", ui::kCtrl | ui::kShift) == "scroll");  // the plain wheel
     wheel.mods = ui::kCtrl;
     root.pointer(wheel);
     CHECK(layout.globalHeight() == 136);
@@ -763,18 +761,16 @@ TEST_CASE("track wheel gestures resize mixed rows additively, anchor and can be 
 }
 
 TEST_CASE("retired TCP wheel zoom settings load with current defaults") {
-    const auto doc = json::parse(R"({"schema":"supple.mouse/1.0","contexts":{
+    const auto doc = requireValue(json::parse(R"({"schema":"supple.mouse/1.0","contexts":{
         "tcp.wheel":{"ctrl":"zoom_height","ctrl+shift":"zoom_height","alt":"resize_all"},
-        "item.drag":{"alt":"copy"}}})");
-    REQUIRE(doc);
-    const auto loaded = views::MouseMap::fromJson(*doc);
-    REQUIRE(loaded);
-    CHECK(loaded->behaviour("tcp.wheel", ui::kCtrl) == "resize_all");
-    CHECK(loaded->behaviour("tcp.wheel", ui::kCtrl | ui::kShift) == "scroll");
-    CHECK(loaded->behaviour("tcp.wheel", ui::kAlt) == "resize_all");
-    CHECK(loaded->behaviour("item.drag", ui::kAlt) == "copy");
-    CHECK_FALSE(loaded->toJson()["contexts"]["tcp.wheel"].find("ctrl+shift"));
-    auto edited = *loaded;
+        "item.drag":{"alt":"copy"}}})"));
+    const auto loaded = requireValue(views::MouseMap::fromJson(doc));
+    CHECK(loaded.behaviour("tcp.wheel", ui::kCtrl) == "resize_all");
+    CHECK(loaded.behaviour("tcp.wheel", ui::kCtrl | ui::kShift) == "scroll");
+    CHECK(loaded.behaviour("tcp.wheel", ui::kAlt) == "resize_all");
+    CHECK(loaded.behaviour("item.drag", ui::kAlt) == "copy");
+    CHECK_FALSE(loaded.toJson()["contexts"]["tcp.wheel"].find("ctrl+shift"));
+    auto edited = loaded;
     CHECK_FALSE(edited.set("tcp.wheel", ui::kShift, "zoom_height"));
 }
 
@@ -925,15 +921,14 @@ TEST_CASE("the arrangement renders a frame with 1000 generated tracks") {
         item.activeTake = take;
         txn.create(std::move(item));
     }
-    auto committed = txn.commit();
-    REQUIRE(committed);
+    auto committed = requireValue(txn.commit());
     peaks::PeakService peaks(std::filesystem::temp_directory_path() / "supple-arrange-1000-cache",
                              [](std::function<void()>) {});
     ui::Root root(*g.window, g.fonts, ui::Theme::dark());
     auto arrange = std::make_unique<views::ArrangeView>(
         peaks, [](const model::MediaSource&) { return std::filesystem::path{}; },
         views::TransportSource{});
-    arrange->show(*committed);
+    arrange->show(committed);
     views::ArrangeView* view = arrange.get();
     root.setContent(std::move(arrange));
     views::Viewport v;
@@ -970,9 +965,7 @@ TEST_CASE("locked items are marked") {
             i.takes.push_back(take);
             i.activeTake = take;
         });
-        auto committed = txn.commit();
-        REQUIRE(committed);
-        return *committed;
+        return requireValue(txn.commit());
     };
     peaks::PeakService peaks(std::filesystem::temp_directory_path() / "supple-arrange-lock-cache",
                              [](std::function<void()>) {});
@@ -1044,9 +1037,8 @@ OneItem oneItem(const std::string& trackColor, const std::string& takeName,
         i.takes.push_back(takeId);
         i.activeTake = takeId;
     });
-    auto committed = txn.commit();
-    REQUIRE(committed);
-    return {*committed, tid, iid};
+    auto committed = requireValue(txn.commit());
+    return {committed, tid, iid};
 }
 }  // namespace
 
@@ -1169,9 +1161,8 @@ TEST_CASE("an automation lane draws its curve in its track's colour, or its stri
             env.target = {o.track, "volume"};
             env.points = {{0.0, -6.0}, {4.0, 0.0}, {8.0, -12.0}};
             txn.create(env);
-            auto committed = txn.commit();
-            REQUIRE(committed);
-            o.session = *committed;
+            auto committed = requireValue(txn.commit());
+            o.session = committed;
         }
         ui::Root root(*g.window, g.fonts, theme);
         auto arrange = std::make_unique<views::ArrangeView>(
@@ -1401,16 +1392,14 @@ TEST_CASE("a following take's body draws each heard note where it sounds, in the
     window.from = 0;
     window.to = 4;
     window.end = cell.right();
-    auto notes = ui::RectRenderer::create();
-    REQUIRE(notes);
-    CHECK(views::drawSoundingBody(*notes, cell, heard, take, source, window, 8.0, 0xffffffffu, 0) ==
+    auto notes = requireValue(ui::RectRenderer::create());
+    CHECK(views::drawSoundingBody(notes, cell, heard, take, source, window, 8.0, 0xffffffffu, 0) ==
           4);
     window.from = 1.5;  // the occurrences ending by then are out of view
-    CHECK(views::drawSoundingBody(*notes, cell, heard, take, source, window, 8.0, 0xffffffffu, 0) ==
+    CHECK(views::drawSoundingBody(notes, cell, heard, take, source, window, 8.0, 0xffffffffu, 0) ==
           2);
-    CHECK(views::drawSoundingBody(*notes, cell, {}, take, source, window, 8.0, 0xffffffffu, 0) ==
-          0);
-    CHECK(notes->count() == 6);
+    CHECK(views::drawSoundingBody(notes, cell, {}, take, source, window, 8.0, 0xffffffffu, 0) == 0);
+    CHECK(notes.count() == 6);
 }
 
 TEST_CASE("a following take's mark: the Follow arrow and its own key where it starts") {
@@ -1453,14 +1442,13 @@ TEST_CASE("item bodies draw from a take and a content window, without an item") 
     window.to = 4;
     window.end = cell.right();
     window.loop = true;
-    auto notes = ui::RectRenderer::create();
-    REQUIRE(notes);
-    CHECK(views::drawMidiBody(*notes, cell, take, source, window, 0xffffffffu, 0) == 4);
+    auto notes = requireValue(ui::RectRenderer::create());
+    CHECK(views::drawMidiBody(notes, cell, take, source, window, 0xffffffffu, 0) == 4);
     window.from = 2;  // half of it in view
-    CHECK(views::drawMidiBody(*notes, cell, take, source, window, 0xffffffffu, 0) == 2);
+    CHECK(views::drawMidiBody(notes, cell, take, source, window, 0xffffffffu, 0) == 2);
     window.loop = false;  // once: the one note, out of view now
-    CHECK(views::drawMidiBody(*notes, cell, take, source, window, 0xffffffffu, 0) == 0);
-    CHECK(notes->count() == 6);
+    CHECK(views::drawMidiBody(notes, cell, take, source, window, 0xffffffffu, 0) == 0);
+    CHECK(notes.count() == 6);
     // Two seconds of stereo across the same cell: a column per unit and
     // channel, only where the frame's clip reaches.
     audio::AudioData audio;
@@ -1469,16 +1457,15 @@ TEST_CASE("item bodies draw from a take and a content window, without an item") 
     const peaks::Pyramid pyramid = peaks::Pyramid::build(audio);
     views::AudioWindow seconds{[&](float x) { return static_cast<double>(x - cell.x) / 50.0; },
                                50.0, false};
-    auto strips = ui::StripRenderer::create();
-    REQUIRE(strips);
+    auto strips = requireValue(ui::StripRenderer::create());
     ui::GlFrame frame;
     frame.width = 200;
     frame.height = 100;
     frame.clip = {0, 0, 200, 100};
-    CHECK(views::drawAudioBody(*strips, frame, cell, pyramid, take, seconds, 1.0f, 0xffffffffu) ==
+    CHECK(views::drawAudioBody(strips, frame, cell, pyramid, take, seconds, 1.0f, 0xffffffffu) ==
           200);
     frame.clip = {0, 0, 60, 100};
-    CHECK(views::drawAudioBody(*strips, frame, cell, pyramid, take, seconds, 1.0f, 0xffffffffu) ==
+    CHECK(views::drawAudioBody(strips, frame, cell, pyramid, take, seconds, 1.0f, 0xffffffffu) ==
           100);
 }
 
@@ -1598,10 +1585,9 @@ struct TcpHarness {
     // The number of versions on the branch (history.list), like the brief's
     // "one undo step" check.
     std::size_t versions() {
-        auto r = session->dispatcher->execute(
-            {"history.list", json::Value::object(), {cmd::Origin::Type::Test, "gui-test", {}}});
-        REQUIRE(r);
-        return (*r)["versions"].asArray().size();
+        auto r = requireValue(session->dispatcher->execute(
+            {"history.list", json::Value::object(), {cmd::Origin::Type::Test, "gui-test", {}}}));
+        return r["versions"].asArray().size();
     }
     bool is(const char* track) const {
         return std::find(selected.begin(), selected.end(), std::string(track)) != selected.end();
@@ -1934,9 +1920,7 @@ TEST_CASE("golden: the TCP with one strip of each type") {
     if (!s.app) return;
     const cmd::Origin test{cmd::Origin::Type::Test, "gui-test", {}};
     auto run = [&](const char* command, json::Value args) {
-        auto r = s.dispatcher->execute({command, std::move(args), test});
-        REQUIRE(r);
-        return *r;
+        return requireValue(s.dispatcher->execute({command, std::move(args), test}));
     };
     // A buss with a channel under it: the parentage bar and indent show.
     json::Value bussArgs = json::Value::object();
@@ -2250,9 +2234,8 @@ TEST_CASE("the strip's input button names the ports and hands the anchor to the 
     const cmd::Origin test{cmd::Origin::Type::Test, "gui-test", {}};
     json::Value add = json::Value::object();
     add["name"] = "Rec";
-    auto created = s.dispatcher->execute({"track.add", std::move(add), test});
-    REQUIRE(created);
-    const std::string track = (*created)["track"].asString();
+    auto created = requireValue(s.dispatcher->execute({"track.add", std::move(add), test}));
+    const std::string track = created["track"].asString();
     json::Value rec = json::Value::object();
     rec["track"] = track;
     rec["record_input"] = json::Value::array();
@@ -2301,15 +2284,13 @@ TEST_CASE("the mouse map: built-in defaults, per-combination overrides, the file
     CHECK(doc["contexts"]["item.drag"]["alt"].asString() == "copy");
     CHECK(doc["contexts"]["item.drag"]["shift"].asString().empty());
     CHECK(doc["contexts"]["ruler.tempo"]["ctrl+alt"].asString() == "toggle_ramp");
-    auto back = views::MouseMap::fromJson(doc);
-    REQUIRE(back);
-    CHECK(*back == m);
+    auto back = requireValue(views::MouseMap::fromJson(doc));
+    CHECK(back == m);
     const auto dir = std::filesystem::temp_directory_path() /
                      ("supple-mouse-test-" + std::to_string(testProcessId()));
     REQUIRE(m.save(dir / "mouse.json"));
-    auto loaded = views::MouseMap::load(dir / "mouse.json");
-    REQUIRE(loaded);
-    CHECK(*loaded == m);
+    auto loaded = requireValue(views::MouseMap::load(dir / "mouse.json"));
+    CHECK(loaded == m);
     std::filesystem::remove_all(dir);
     // Errors name the place and the choices.
     auto bad = views::MouseMap::fromJson(
@@ -2482,23 +2463,21 @@ TEST_CASE("unrelated FX edits in 200 tracks and 2000 items have bounded invalida
         }
     }
     build.modify<model::Track>(model::kMaster, [&](auto& master) { master.children = tracks; });
-    auto built = build.commit();
-    REQUIRE(built);
+    auto built = requireValue(build.commit());
     ui::Root root(*g.window, g.fonts, ui::Theme::dark());
     auto owned = std::make_unique<views::ArrangeView>(peaks, views::ArrangeView::Resolve{});
     auto* arrange = owned.get();
-    arrange->show(*built);
+    arrange->show(built);
     root.setContent(std::move(owned));
     root.frame(false);
     const auto layouts = arrange->trackLayout().rebuilds();
     const auto indexes = arrange->lanes().indexStats();
     const auto paints = root.stats();
-    model::EditTxn edit(*built, 2);
+    model::EditTxn edit(built, 2);
     REQUIRE(edit.modify<model::FxInstance>(effect, [](auto& value) { value.params[1] = 0.5; }));
-    auto edited = edit.commit();
-    REQUIRE(edited);
+    auto edited = requireValue(edit.commit());
     const auto fxChanges = edit.changes();
-    arrange->show(*edited, &fxChanges);
+    arrange->show(edited, &fxChanges);
     root.frame(false);
     MESSAGE("layout rebuilds=" << arrange->trackLayout().rebuilds() - layouts << ", index rebuilds="
                                << arrange->lanes().indexStats().rebuilds - indexes.rebuilds
@@ -2513,10 +2492,10 @@ TEST_CASE("unrelated FX edits in 200 tracks and 2000 items have bounded invalida
     CHECK(root.stats().repaints - paints.repaints == 0);
     CHECK(root.stats().repaintedArea == paints.repaintedArea);
     CHECK(arrange->session().fx.find(effect)->params.at(1) == 0.5);
-    arrange->show(*built, &fxChanges);  // undo, same change list in reverse
+    arrange->show(built, &fxChanges);  // undo, same change list in reverse
     root.frame(false);
     CHECK(root.stats().repaints == paints.repaints);
-    arrange->show(*edited);  // no history hint: persistent object identity fallback
+    arrange->show(edited);  // no history hint: persistent object identity fallback
     root.frame(false);
     CHECK(root.stats().repaints == paints.repaints);
 
@@ -2533,7 +2512,7 @@ TEST_CASE("unrelated FX edits in 200 tracks and 2000 items have bounded invalida
     const ui::Point pressAt{faderBounds.x + faderBounds.w / 2, faderBounds.y + faderBounds.h / 2};
     root.pointer({ui::PointerEvent::Type::Down, pressAt, 1});
     root.frame(false);
-    arrange->show(*built, &fxChanges);
+    arrange->show(built, &fxChanges);
     CHECK(arrange->tcpPanel().controlNode(tracks[0], "fader") == fader);
     root.pointer({ui::PointerEvent::Type::Move, {pressAt.x + 10, pressAt.y}, 1});
     root.pointer({ui::PointerEvent::Type::Up, {pressAt.x + 10, pressAt.y}, 1});
@@ -2542,25 +2521,24 @@ TEST_CASE("unrelated FX edits in 200 tracks and 2000 items have bounded invalida
     REQUIRE(arrange->tcpPanel().rename(tracks[0]));
     auto* rename = root.focused();
     root.text("kept rename");
-    arrange->show(*edited, &fxChanges);
+    arrange->show(edited, &fxChanges);
     CHECK(root.focused() == rename);
     CHECK(rename->visible);
     CHECK(static_cast<ui::TextField*>(rename)->text() == "kept rename");
     root.key(SDLK_ESCAPE);
     root.frame(false);
 
-    auto current = *edited;
+    auto current = edited;
     std::uint64_t version = 3;
     // Every incremental frame must match a complete repaint of the same model.
     auto apply = [&](model::EditTxn& txn, bool geometry, bool reindex, bool visible) {
         INFO("version " << txn.version());
         const auto hints = txn.changes();
-        auto next = txn.commit();
-        REQUIRE_MESSAGE(next, (next ? "" : next.error().toString()));
+        auto next = requireValue(txn.commit());
         const auto oldLayouts = arrange->trackLayout().rebuilds();
         const auto oldIndexes = arrange->lanes().indexStats();
         const auto oldPaints = root.stats();
-        arrange->show(*next, &hints);
+        arrange->show(next, &hints);
         root.frame(false);
         CHECK(arrange->trackLayout().rebuilds() - oldLayouts == (geometry ? 1 : 0));
         CHECK(arrange->lanes().indexStats().rebuilds - oldIndexes.rebuilds == (reindex ? 1 : 0));
@@ -2594,7 +2572,7 @@ TEST_CASE("unrelated FX edits in 200 tracks and 2000 items have bounded invalida
             REQUIRE(gui::writePng("complete-" + suffix, complete));
         }
         CHECK((incremental.rgba == complete.rgba));
-        current = *next;
+        current = next;
     };
     {
         model::EditTxn txn(current, version++);
@@ -2618,13 +2596,13 @@ TEST_CASE("unrelated FX edits in 200 tracks and 2000 items have bounded invalida
         apply(txn, false, true, true);
     }
     // Jump back over the move and delete without an adjacent-version hint.
-    arrange->show(*edited);
+    arrange->show(edited);
     root.frame(false);
     const auto restored = root.readBack();
     root.damageAll();
     root.frame(false);
     CHECK((restored.rgba == root.readBack().rgba));
-    current = *edited;
+    current = edited;
     {
         model::EditTxn txn(current, version++);
         txn.modify<model::Track>(tracks[0], [](auto& track) { track.mute = true; });
@@ -2755,8 +2733,7 @@ TEST_CASE(
     item.takes = {takeId};
     item.activeTake = takeId;
     const auto itemId = build.create(item);
-    auto committed = build.commit();
-    REQUIRE(committed);
+    auto committed = requireValue(build.commit());
     peaks::PeakService peaks(std::filesystem::temp_directory_path() /
                                  ("supple-thumbnail-cache-" + std::to_string(testProcessId())),
                              [](std::function<void()>) {});
@@ -2773,68 +2750,61 @@ TEST_CASE(
     };
     // Playback's 4-beat source: the previous note is held from 0 through .5,
     // followed by notes at 3.5..4.5 and 7.5..8 (clipped at the item's end).
-    const auto canonical = draw(*committed, 0, 160, 3);
-    draw(*committed, 2, 160, 2);  // scroll to beat 4: chase the tail from pass 0
+    const auto canonical = draw(committed, 0, 160, 3);
+    draw(committed, 2, 160, 2);  // scroll to beat 4: chase the tail from pass 0
     for (double offset : {4., 12., 400.}) {
-        model::EditTxn txn(*committed, 2);
+        model::EditTxn txn(committed, 2);
         txn.modify<model::Take>(takeId, [&](auto& tk) { tk.startOffset = offset; });
-        auto edited = txn.commit();
-        REQUIRE(edited);
-        const auto image = draw(*edited, 0, 160, 3);
+        auto edited = requireValue(txn.commit());
+        const auto image = draw(edited, 0, 160, 3);
         CHECK((image.rgba == canonical.rgba));
     }
     {
-        model::EditTxn txn(*committed, 2);
+        model::EditTxn txn(committed, 2);
         txn.modify<model::Take>(takeId, [](auto& tk) { tk.playrate = 2; });
-        auto edited = txn.commit();
-        REQUIRE(edited);
-        draw(*edited, 0, 160, 5);
+        auto edited = requireValue(txn.commit());
+        draw(edited, 0, 160, 5);
     }
     {
-        model::EditTxn txn(*committed, 2);
+        model::EditTxn txn(committed, 2);
         txn.modify<model::MidiSource>(source, [](auto& src) {
             src.sequence.notes.push_back({3840, 960, 0, 0, 127, 0});
             src.sequence.notes.push_back({4800, 960, 0, 127, 127, 0});
         });
-        auto edited = txn.commit();
-        REQUIRE(edited);
-        const auto image = draw(*edited, 0, 160, 3);
+        auto edited = requireValue(txn.commit());
+        const auto image = draw(edited, 0, 160, 3);
         CHECK((image.rgba == canonical.rgba));  // also exclude these pitches from scaling
-        model::EditTxn noLoop(*edited, 3);
+        model::EditTxn noLoop(edited, 3);
         noLoop.modify<model::Item>(itemId, [](auto& it) { it.loop = false; });
-        auto plain = noLoop.commit();
-        REQUIRE(plain);
-        draw(*plain, 2.25, 160, 2);  // nonlooping notes beyond source length still play
+        auto plain = requireValue(noLoop.commit());
+        draw(plain, 2.25, 160, 2);  // nonlooping notes beyond source length still play
     }
     {
-        model::EditTxn txn(*committed, 2);
+        model::EditTxn txn(committed, 2);
         txn.modify<model::Take>(takeId, [](auto& tk) { tk.startOffset = 3.5; });
         txn.modify<model::Item>(itemId, [](auto& it) { it.length = 3; });
         txn.modify<model::MidiSource>(source, [](auto& src) {
             src.sequence.notes.insert(src.sequence.notes.begin(), {0, 480, 0, 72, 127, 0});
         });
-        auto edited = txn.commit();
-        REQUIRE(edited);
-        draw(*edited, 0, 160, 2);  // include the offset's final partial source cycle
+        auto edited = requireValue(txn.commit());
+        draw(edited, 0, 160, 2);  // include the offset's final partial source cycle
     }
     {
-        model::EditTxn txn(*committed, 2);
+        model::EditTxn txn(committed, 2);
         txn.modify<model::MidiSource>(source, [](auto& src) { src.sequence.length = 0; });
-        auto edited = txn.commit();
-        REQUIRE(edited);
-        draw(*edited, 0, 160, 1);  // playback uses one pass when no loop length exists
+        auto edited = requireValue(txn.commit());
+        draw(edited, 0, 160, 1);  // playback uses one pass when no loop length exists
     }
 
     {
-        model::EditTxn txn(*committed, 2);
+        model::EditTxn txn(committed, 2);
         txn.modify<model::MidiSource>(source, [](auto& src) {
             src.sequence.length = 1;
             src.sequence.notes = {{0, 2, 0, 72, 127, 0}};
         });
         txn.modify<model::Item>(itemId, [](auto& it) { it.length = 100; });
-        auto edited = txn.commit();
-        REQUIRE(edited);
-        draw(*edited, 0, 1, 8192);  // keep the pass/glyph drawing budget
+        auto edited = requireValue(txn.commit());
+        draw(edited, 0, 1, 8192);  // keep the pass/glyph drawing budget
     }
 }
 
@@ -2880,8 +2850,7 @@ TEST_CASE("a plug-in parameter's lane is titled with its effect and the paramete
     tr.chain = {synth, labelled};
     const auto track = txn.create(tr);
     txn.modify<model::Track>(model::kMaster, [&](auto& m) { m.children.push_back(track); });
-    auto s = txn.commit();
-    REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
+    auto s = requireValue(txn.commit());
     model::Envelope env;
     env.target = {synth, "filter1.cutoff"};
     // Described (the lane's scale): the name the plug-in gives it.
@@ -2891,12 +2860,12 @@ TEST_CASE("a plug-in parameter's lane is titled with its effect and the paramete
     views::EnvScale scale;
     scale.kind = views::EnvScale::Kind::Plugin;
     scale.param = described;
-    CHECK(views::envTitle(env, *s, &scale) == "Marram \u00b7 Filter 1 Cutoff");
+    CHECK(views::envTitle(env, s, &scale) == "Marram \u00b7 Filter 1 Cutoff");
     // Not described: the key, still after the effect's name.
-    CHECK(views::envTitle(env, *s) == "Marram \u00b7 filter1.cutoff");
+    CHECK(views::envTitle(env, s) == "Marram \u00b7 filter1.cutoff");
     // The effect's own label wins over the plug-in's name.
     env.target = {labelled, "filter1.cutoff"};
-    CHECK(views::envTitle(env, *s, &scale) == "Lead \u00b7 Filter 1 Cutoff");
+    CHECK(views::envTitle(env, s, &scale) == "Lead \u00b7 Filter 1 Cutoff");
 }
 
 TEST_CASE("playrate envelope scale: logarithmic ratios, unity and bounded editing") {
@@ -3069,10 +3038,9 @@ TEST_CASE("modulated targets have lanes keyed by target, with or without an enve
     env.target = {b, "pan"};
     env.points = {{0, 0}};
     const auto panEnv = txn.create(env);  // the pan lane is its envelope's: one lane
-    auto s = txn.commit();
-    REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
+    auto s = requireValue(txn.commit());
     views::TrackLayout layout;
-    REQUIRE(layout.show(*s));
+    REQUIRE(layout.show(s));
     // A, its send's level lane, B, its volume (no envelope) then pan, the buss.
     REQUIRE(layout.rowCount() == 6);
     const auto sendLane = layout.indexOfTarget({sendId, "volume"});
@@ -3092,7 +3060,7 @@ TEST_CASE("modulated targets have lanes keyed by target, with or without an enve
     CHECK(layout.indexOfEnv(panEnv) == 4);
     CHECK_FALSE(layout.indexOfTarget({b, "width"}));
     CHECK(layout.heightOf(3) == doctest::Approx(static_cast<double>(layout.envHeight())));
-    CHECK_FALSE(views::holdsItem(*s, layout.rows()[3], nullptr));
+    CHECK_FALSE(views::holdsItem(s, layout.rows()[3], nullptr));
     // The bands, in the lanes' units: ±6 dB (the disabled route adds
     // nothing), 0..30 on the pan from a 0..1 source, -12..12 dB on the send.
     const views::UnipolarSource unipolar = [](const model::Session&, const model::ModSource& src) {
@@ -3100,41 +3068,39 @@ TEST_CASE("modulated targets have lanes keyed by target, with or without an enve
     };
     const auto vScale = layout.scaleOf(model::EnvTarget{b, "volume"});
     REQUIRE(vScale);
-    const auto vBand = views::modulationBand(*s, {b, "volume"}, *vScale, unipolar);
+    const auto vBand = views::modulationBand(s, {b, "volume"}, *vScale, unipolar);
     REQUIRE(vBand);
     CHECK(vBand->low == -6);
     CHECK(vBand->high == 6);
-    CHECK(views::targetValue(*s, {b, "volume"}, *vScale) == -6);
-    const auto pBand = views::modulationBand(*s, {b, "pan"},
-                                             *layout.scaleOf(model::EnvTarget{b, "pan"}), unipolar);
+    CHECK(views::targetValue(s, {b, "volume"}, *vScale) == -6);
+    const auto pBand =
+        views::modulationBand(s, {b, "pan"}, *layout.scaleOf(model::EnvTarget{b, "pan"}), unipolar);
     REQUIRE(pBand);
     CHECK(pBand->low == 0);
     CHECK(pBand->high == 30);
-    const auto sBand = views::modulationBand(*s, {sendId, "volume"}, *vScale, {});
+    const auto sBand = views::modulationBand(s, {sendId, "volume"}, *vScale, {});
     REQUIRE(sBand);
     CHECK(sBand->low == -12);
     CHECK(sBand->high == 12);
-    CHECK_FALSE(views::modulationBand(*s, {buss, "volume"}, *vScale, unipolar));
+    CHECK_FALSE(views::modulationBand(s, {buss, "volume"}, *vScale, unipolar));
     // Turning a route's lane on adds its target's lane; a hidden envelope on
     // a modulated target gives the lane its curve.
-    model::EditTxn more(*s, 2);
+    model::EditTxn more(s, 2);
     more.modify<model::Modulation>(width, [](model::Modulation& m) { m.lane = true; });
     env.target = {b, "volume"};
     env.visible = false;
     const auto hiddenVolume = more.create(env);
-    auto s2 = more.commit();
-    REQUIRE(s2);
-    REQUIRE(layout.show(*s2));
+    auto s2 = requireValue(more.commit());
+    REQUIRE(layout.show(s2));
     REQUIRE(layout.rowCount() == 7);
     CHECK(layout.indexOfTarget({b, "width"}));
     CHECK(layout.rows()[*layout.indexOfTarget({b, "volume"})].env == hiddenVolume);
     // Without routes asking for one, the lane goes.
-    model::EditTxn off(*s2, 3);
-    for (const auto& m : s2->modulations)
+    model::EditTxn off(s2, 3);
+    for (const auto& m : s2.modulations)
         off.modify<model::Modulation>(m.id, [](model::Modulation& r) { r.lane = false; });
-    auto s3 = off.commit();
-    REQUIRE(s3);
-    REQUIRE(layout.show(*s3));
+    auto s3 = requireValue(off.commit());
+    REQUIRE(layout.show(s3));
     CHECK(layout.rowCount() == 4);  // A, B, its pan envelope's lane, the buss
     CHECK(layout.indexOfEnv(panEnv));
     CHECK_FALSE(layout.indexOfTarget({b, "volume"}));
@@ -3164,8 +3130,7 @@ TEST_CASE("a plug-in lane's modulation band follows the parameter's curve (CLAP 
     route.target = {filter, "cutoff"};
     route.depth = 0.1;
     txn.create(route);
-    auto s = txn.commit();
-    REQUIRE_MESSAGE(s, (s ? "" : s.error().toString()));
+    auto s = requireValue(txn.commit());
 
     json::Value d = json::Value::object();
     d["id"] = 1;
@@ -3176,14 +3141,13 @@ TEST_CASE("a plug-in lane's modulation band follows the parameter's curve (CLAP 
     d["max"] = 20000.0;
     d["default"] = 1000.0;
     d["curve"] = "log";
-    auto described = params::fromDescription("cutoff", d);
-    REQUIRE(described);
+    auto described = requireValue(params::fromDescription("cutoff", d));
     views::EnvScale scale;
     scale.kind = views::EnvScale::Kind::Plugin;
-    scale.param = std::shared_ptr<const params::DescribedParam>(std::move(*described));
+    scale.param = std::shared_ptr<const params::DescribedParam>(std::move(described));
     CHECK(scale.modulationUnit() == 1.0);  // a float's CLAP range is its 0..1 travel
 
-    const auto band = views::modulationBand(*s, {filter, "cutoff"}, scale, {});
+    const auto band = views::modulationBand(s, {filter, "cutoff"}, scale, {});
     REQUIRE(band);
     CHECK(band->low == doctest::Approx(-0.1));
     CHECK(band->high == doctest::Approx(0.1));
@@ -3194,8 +3158,8 @@ TEST_CASE("a plug-in lane's modulation band follows the parameter's curve (CLAP 
     // Without automation the lane's base is the parameter's value: the
     // patch's for a semantic plug-in, the last CLAP value for a plain one;
     // the default only when neither has it.
-    CHECK(views::targetValue(*s, {filter, "cutoff"}, scale) == 1000.0);  // the default
-    model::EditTxn set(*s, 2);
+    CHECK(views::targetValue(s, {filter, "cutoff"}, scale) == 1000.0);  // the default
+    model::EditTxn set(s, 2);
     set.modify<model::FxInstance>(filter, [](model::FxInstance& f) {
         json::Value patch = json::Value::object(), values = json::Value::object();
         values["cutoff"] = 4000.0;
@@ -3203,10 +3167,9 @@ TEST_CASE("a plug-in lane's modulation band follows the parameter's curve (CLAP 
         f.patch = std::move(patch);
         f.params[7] = 0.25;
     });
-    auto withValue = set.commit();
-    REQUIRE(withValue);
-    CHECK(views::targetValue(*withValue, {filter, "cutoff"}, scale) == 4000.0);
-    CHECK(views::targetValue(*withValue, {filter, "7"}, scale) == 0.25);
+    auto withValue = requireValue(set.commit());
+    CHECK(views::targetValue(withValue, {filter, "cutoff"}, scale) == 4000.0);
+    CHECK(views::targetValue(withValue, {filter, "7"}, scale) == 0.25);
     // The sum stays in the range, as the plug-in clamps it.
     CHECK(views::modulatedValue(scale, 15000.0, 0.5) == doctest::Approx(20000.0));
     // A mixer value's domain is its own unit.
@@ -3300,11 +3263,10 @@ TEST_CASE("the arrangement's wheel follows the mouse map over the lanes and the 
     root.pointer(wheel);
     CHECK(arrange->viewport().pixelsPerSecond < 40);
     // Both are saved and read back.
-    auto saved = views::MouseMap::fromJson(arrange->gestures().mouse.toJson());
-    REQUIRE(saved);
-    CHECK(saved->behaviour("arrange.wheel", 0) == "scroll");
-    CHECK(saved->behaviour("arrange.wheel", ui::kShift) == "scroll_time");
-    CHECK(saved->behaviour("tcp.wheel", ui::kAlt) == "zoom");
+    auto saved = requireValue(views::MouseMap::fromJson(arrange->gestures().mouse.toJson()));
+    CHECK(saved.behaviour("arrange.wheel", 0) == "scroll");
+    CHECK(saved.behaviour("arrange.wheel", ui::kShift) == "scroll_time");
+    CHECK(saved.behaviour("tcp.wheel", ui::kAlt) == "zoom");
 }
 
 TEST_CASE("pan controls: lane names, percentages and compensation switch editing") {
