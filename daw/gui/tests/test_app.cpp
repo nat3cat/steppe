@@ -1352,6 +1352,26 @@ TEST_CASE("file actions: changed versions and branches renew the discard decisio
     CHECK(continued);
 }
 
+void addCaptureClip(App& a) {
+    a.exec("track.add", R"({"type":"channel","name":"Drums"})");
+    a.exec("scene.add", R"({"name":"Intro"})");
+    a.exec("clip.add",
+           R"({"track":"tr_1","scene":"sc_1","notation":"voice d; 1: C2:q D2:q C2:q D2:q"})");
+}
+
+void hearCapture(App& a, gui::CaptureControl& capture) {
+    a.exec("launch.clip", R"({"clip":"cl_1"})");
+    // Two bars cover the launch quantization and a second of captured sound.
+    for (int i = 0; i < 100; ++i) {
+        a.advancePlayback();
+        a.app->tick();
+        capture.service();
+        const auto c = a.app->launchCapture();
+        if (c && !c->capture.launches.empty() && c->capture.frames > 48000) return;
+    }
+    FAIL("the launched clip did not reach the capture");
+}
+
 TEST_CASE(
     "file actions: Quit commits the launcher's take; a refused one is named, Cancel keeps it") {
     // The unsaved-work question finalizes a launcher capture as Stop does a
@@ -1366,10 +1386,7 @@ TEST_CASE(
     files.setCapture(&capture);
     bool quit = false;
     files.registerQuit([&] { quit = true; });
-    a.exec("track.add", R"({"type":"channel","name":"Drums"})");
-    a.exec("scene.add", R"({"name":"Intro"})");
-    a.exec("clip.add",
-           R"({"track":"tr_1","scene":"sc_1","notation":"voice d; 1: C2:q D2:q C2:q D2:q"})");
+    addCaptureClip(a);
     a.exec("item.add",
            R"({"track":"tr_1","bar":1,"notation":"voice d; 1: C2:w | C2:w | C2:w | C2:w"})");
     const std::string item = a.app->head().items.begin()->id.str();
@@ -1382,19 +1399,9 @@ TEST_CASE(
     if (locked) a.exec("item.set", R"({"item":")" + item + R"(","locked":true})");
     files.saveAs(a.dir / "capture");
     REQUIRE_FALSE(files.dirty());
-    a.exec("engine.start", R"({"backend":"dummy"})");
+    a.startManualPlayback();
     REQUIRE(capture.set(true));
-    a.exec("launch.clip", R"({"clip":"cl_1"})");
-    // A beat of it heard (the bound only stops an engine that never runs).
-    const auto start = std::chrono::steady_clock::now();
-    for (;;) {
-        a.app->tick();
-        capture.service();
-        const auto c = a.app->launchCapture();
-        if (c && !c->capture.launches.empty() && c->capture.frames > 48000) break;
-        REQUIRE(std::chrono::steady_clock::now() - start < std::chrono::minutes(2));
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+    hearCapture(a, capture);
     const std::uint64_t before = a.app->head().version;
     REQUIRE(a.actions->run("ui.quit"));
     CHECK_FALSE(quit);
@@ -1466,30 +1473,18 @@ TEST_CASE("file actions: a take whose commit was undone is not counted by Quit")
     files.setCapture(&capture);
     bool quit = false;
     files.registerQuit([&] { quit = true; });
-    a.exec("track.add", R"({"type":"channel","name":"Drums"})");
-    a.exec("scene.add", R"({"name":"Intro"})");
-    a.exec("clip.add",
-           R"({"track":"tr_1","scene":"sc_1","notation":"voice d; 1: C2:q D2:q C2:q D2:q"})");
+    addCaptureClip(a);
     files.saveAs(a.dir / "declined");
-    a.exec("engine.start", R"({"backend":"dummy"})");
+    a.startManualPlayback();
     REQUIRE(capture.set(true));
-    a.exec("launch.clip", R"({"clip":"cl_1"})");
-    const auto start = std::chrono::steady_clock::now();
-    for (;;) {
-        a.app->tick();
-        capture.service();
-        const auto c = a.app->launchCapture();
-        if (c && !c->capture.launches.empty() && c->capture.frames > 48000) break;
-        REQUIRE(std::chrono::steady_clock::now() - start < std::chrono::minutes(2));
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+    hearCapture(a, capture);
     REQUIRE(capture.set(false));
-    while (capture.lit()) {  // its quantized end, then the commit
+    for (int i = 0; i < 100 && capture.lit(); ++i) {
+        a.advancePlayback();
         a.app->tick();
         capture.service();
-        REQUIRE(std::chrono::steady_clock::now() - start < std::chrono::minutes(2));
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
+    REQUIRE_FALSE(capture.lit());  // quantized end, then commit
     a.exec("transport.stop", "{}");
     REQUIRE_FALSE(a.app->captureUncommitted());  // committed by the toggle's end
     a.exec("history.undo", "{}");
@@ -1518,10 +1513,7 @@ TEST_CASE("file dialogs: Open asks again for a capture begun or refused while th
                            [&](auto task) { posted.push_back(std::move(task)); });
     gui::CaptureControl capture(*a.app, *a.dispatcher);
     files.setCapture(&capture);
-    a.exec("track.add", R"({"type":"channel","name":"Drums"})");
-    a.exec("scene.add", R"({"name":"Intro"})");
-    a.exec("clip.add",
-           R"({"track":"tr_1","scene":"sc_1","notation":"voice d; 1: C2:q D2:q C2:q D2:q"})");
+    addCaptureClip(a);
     a.exec("item.add",
            R"({"track":"tr_1","bar":1,"notation":"voice d; 1: C2:w | C2:w | C2:w | C2:w"})");
     const std::string item = a.app->head().items.begin()->id.str();
@@ -1534,7 +1526,7 @@ TEST_CASE("file dialogs: Open asks again for a capture begun or refused while th
     if (refusedMeanwhile) a.exec("item.set", R"({"item":")" + item + R"(","locked":true})");
     files.saveAs(a.dir / "open-capture");
     REQUIRE_FALSE(files.dirty());
-    a.exec("engine.start", R"({"backend":"dummy"})");
+    a.startManualPlayback();
     // Open's question found nothing to ask: the native dialog opens.
     int delivered = 0;
     auto result = files.guardDialog([&](auto) { ++delivered; }, true);
@@ -1544,16 +1536,7 @@ TEST_CASE("file dialogs: Open asks again for a capture begun or refused while th
         REQUIRE(capture.set(true));
     else
         a.exec("launch.capture", R"({"on":true})");
-    a.exec("launch.clip", R"({"clip":"cl_1"})");
-    const auto start = std::chrono::steady_clock::now();
-    for (;;) {
-        a.app->tick();
-        capture.service();
-        const auto c = a.app->launchCapture();
-        if (c && !c->capture.launches.empty() && c->capture.frames > 48000) break;
-        REQUIRE(std::chrono::steady_clock::now() - start < std::chrono::minutes(2));
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+    hearCapture(a, capture);
     const std::uint64_t before = a.app->head().version;
     if (refusedMeanwhile) {
         a.exec("transport.stop", "{}");

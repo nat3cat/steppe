@@ -67,7 +67,6 @@ struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::vector<Error> errors;
     std::vector<std::string> notices;  // the status line's notes (onNotice)
     std::vector<model::Id> opened, selected, takeFx;
-    std::unique_ptr<engine::DummyBackend> playback;
     gui::RefusalWatch refusals;  // as the shell keeps them, each pass
 
     LauncherFixture() {
@@ -119,12 +118,8 @@ struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         sync();
         return *r;
     }
-    // A capture test can drive the device as fast as the renderer fills it.
-    // The restart and device-dialog cases keep their own paced audio threads.
     void startPlayback() {
-        playback = std::make_unique<engine::DummyBackend>(engine::DummyBackend::Options{});
-        REQUIRE(
-            app->startEngine(*playback, {.sampleRate = 48000, .blockSize = 256}, {.workers = 0}));
+        startManualPlayback();
         sync();
     }
     // The song beat the transport is at while it plays, else -1.
@@ -156,12 +151,10 @@ struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
                       " in two minutes (a hang guard, not a timing check)";
                 break;
             }
-            if (playback) {
-                REQUIRE(app->engine()->awaitRendered(2048));
-                playback->run(8);
-            } else {
+            if (manualBackend)
+                advancePlayback();
+            else
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            }
         }
         auto state = dispatcher->execute({"launch.state", json::Value::object(), kLauncherUi});
         auto transport = dispatcher->execute({"transport.get", json::Value::object(), kLauncherUi});

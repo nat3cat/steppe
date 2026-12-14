@@ -113,9 +113,21 @@ struct EngineStop {
 enum class Attach : bool { No, Yes };
 
 struct TestEngine {
+    std::unique_ptr<engine::DummyBackend> manualBackend;  // outlives the app
     std::unique_ptr<engine::EngineApp> app;
     cmd::Registry registry = engine::engineCommands();
     std::unique_ptr<cmd::Dispatcher> dispatcher;
+
+    // Capture tests can drive the device as fast as the renderer fills it.
+    void startManualPlayback() {
+        manualBackend = std::make_unique<engine::DummyBackend>(engine::DummyBackend::Options{});
+        REQUIRE(app->startEngine(*manualBackend, {.sampleRate = 48000, .blockSize = 256},
+                                 {.workers = 0}));
+    }
+    void advancePlayback() {
+        REQUIRE(app->engine()->awaitRendered(8 * 256));
+        manualBackend->run(8);
+    }
 
     // Creates the engine from `options` and registers its commands, then
     // `extra`'s (the GUI's, for fixtures that use them), before the
