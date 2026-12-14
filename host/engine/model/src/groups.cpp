@@ -57,6 +57,7 @@ std::vector<Id> linkedItems(const Session& s, Id item) {
     const Item* original = s.items.find(item);
     if (!original) return {};
     const auto tracks = linkedTracks(s, original->track, "edit");
+    if (tracks.size() == 1) return {item};
     const auto span = itemSpan(s, *original);
     const auto start = time::samplesAt(span.startSec, s.project->sampleRate);
     const auto end = time::samplesAt(span.endSec, s.project->sampleRate);

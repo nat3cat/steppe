@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -73,12 +74,13 @@ std::string copiedPath(std::string_view command);
 std::optional<CycleRefusal> closesCycle(std::string_view command);
 void declareEditErrors(std::string_view name, std::vector<cmd::ErrorSpec>& errors);
 
-Status checkFrozen(std::string_view name, const model::Session& before, const json::Value& fields);
+using Fields = model::EditTxn::EditFields;
+Status checkFrozen(std::string_view name, const model::Session& before, const Fields& arguments);
 Status checkLinked(std::string_view name, const model::Session& before, const json::Value& fields,
                    std::vector<model::Id>& linked);
 void prepareLinked(std::string_view name, json::Value& fields);
 Status finishEdit(std::string_view name, bool edit, const model::Session& before,
-                  const json::Value& fields, cmd::Context& ctx, const json::Value* finalArgs);
+                  const Fields& fields, cmd::Context& ctx, const Fields* finalArgs);
 }  // namespace detail
 
 // Run guards on the typed command after selector resolution. Each step,
@@ -92,9 +94,16 @@ void addChecked(cmd::Registry& registry, cmd::Command<Args, Output> command) {
                           const Args& input, cmd::Context& ctx) -> Result<Output> {
             auto& app = ctx.service<EngineApp>();
             const auto before = app.view();
-            const auto fields = args.encode(input);
+            // Most edits never inspect the JSON form. In particular, a big MIDI
+            // edit should not rebuild its entire note list just to check a key.
+            std::optional<json::Value> cache;
+            const auto encoded = [&]() -> const json::Value& {
+                if (!cache) cache = args.encode(input);
+                return *cache;
+            };
+            const detail::Fields fields = std::cref(encoded);
             const auto apply = [&](const Args& a, const model::Session& prior,
-                                   const json::Value& stepFields, bool last) -> Result<Output> {
+                                   const detail::Fields& stepFields, bool last) -> Result<Output> {
                 SUPPLE_TRY(detail::checkFrozen(name, prior, stepFields));
                 auto result = run(a, ctx);
                 if (!result) return std::move(result).error();
@@ -107,18 +116,21 @@ void addChecked(cmd::Registry& registry, cmd::Command<Args, Output> command) {
                               input.bypassGroups;
                           }) {
                 std::vector<model::Id> linked;
-                if (edit && !input.bypassGroups)
-                    SUPPLE_TRY(detail::checkLinked(name, before, fields, linked));
+                if (edit && !input.bypassGroups && !before.groups.empty())
+                    SUPPLE_TRY(detail::checkLinked(name, before, fields(), linked));
                 if (!linked.empty()) {
                     auto result = apply(input, before, fields, false);
                     if (!result) return std::move(result).error();
-                    auto peerFields = fields;
+                    auto peerFields = fields();
+                    const detail::Fields peerArgs = [&peerFields]() -> const json::Value& {
+                        return peerFields;
+                    };
                     detail::prepareLinked(name, peerFields);
                     for (auto peer : linked) {
                         peerFields["item"] = peer.str();
                         auto each = args.decode(peerFields);
                         if (!each) return std::move(each).error();
-                        auto changed = apply(*each, app.view(), peerFields, peer == linked.back());
+                        auto changed = apply(*each, app.view(), peerArgs, peer == linked.back());
                         if (!changed) return std::move(changed).error();
                         if constexpr (requires {
                                           result->linkedLeft;

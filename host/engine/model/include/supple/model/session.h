@@ -5,6 +5,7 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -262,7 +263,9 @@ class EditTxn {
 
     // Step-local checks are visible to a script that catches a command error.
     // Only a successful check at the project rate carries through to commit.
-    Status validateEdit(double playbackRate, const json::Value& fields = {});
+    // Only a numeric failure needs the command's supplied field names.
+    using EditFields = std::function<const json::Value&()>;
+    Status validateEdit(double playbackRate, const EditFields& fields = {});
 
     // Commands surface strip errors with the offending argument and a remedy.
     // Direct model callers get invariant errors. Either way the txn is spent.

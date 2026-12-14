@@ -316,7 +316,7 @@ void declareEditErrors(std::string_view name, std::vector<cmd::ErrorSpec>& error
         declare({"modulation.cycle", cycle->message, cycle->hint});
 }
 
-Status checkFrozen(std::string_view name, const model::Session& before, const json::Value& fields) {
+Status checkFrozen(std::string_view name, const model::Session& before, const Fields& arguments) {
     // Scenes and clips are outside a frozen track's print (ADR-0097):
     // they stay editable, and copying a frozen item into a clip
     // leaves it as it is (validateFrozenTransition still checks).
@@ -325,6 +325,10 @@ Status checkFrozen(std::string_view name, const model::Session& before, const js
     if (name != "track.unfreeze" && name != "track.freeze.commit" && name != "track.remove" &&
         name != "track.duplicate" && !name.starts_with("clip.") && !name.starts_with("scene.") &&
         !name.starts_with("launch.")) {
+        if (std::none_of(before.tracks.begin(), before.tracks.end(),
+                         [](const auto& entry) { return entry.value->freeze.has_value(); }))
+            return {};
+        const auto& fields = arguments();
         for (const auto& field : fields.asObject()) {
             if (!field.value.isString()) continue;
             if (field.key != "fx" && field.key != "item" && field.key != "take" &&
@@ -393,7 +397,7 @@ void prepareLinked(std::string_view name, json::Value& fields) {
 // Validate derived values before the invocation succeeds. A Lua caller
 // may catch a failure and continue with the rest of the transaction.
 Status finishEdit(std::string_view name, bool edit, const model::Session& before,
-                  const json::Value& fields, cmd::Context& ctx, const json::Value* finalArgs) {
+                  const Fields& fields, cmd::Context& ctx, const Fields* finalArgs) {
     auto& app = ctx.service<EngineApp>();
     // The routes this edit's copies made (ADR-0096 M5), settled now
     // that the copies are placed: one the destination cannot keep is
@@ -416,7 +420,7 @@ Status finishEdit(std::string_view name, bool edit, const model::Session& before
                              std::to_string(model::kMaxModulations),
                          // launch.commit without `performance`
                          // commits the last capture: the root.
-                         name == "launch.commit" && !fields.find("performance")
+                         name == "launch.commit" && !fields().find("performance")
                              ? std::string()
                              : detail::copiedPath(name),
                          "remove at least " + std::to_string(routes - model::kMaxModulations) +
@@ -427,12 +431,11 @@ Status finishEdit(std::string_view name, bool edit, const model::Session& before
         // An edit that closes a cycle is refused at its argument,
         // never mended by dropping a route: it must not change what
         // sounds.
-        if (const detail::CycleRow* row = detail::cycleRow(name, fields);
-            row && !before.modulations.empty()) {
+        if (const auto* row = before.modulations.empty() ? nullptr : cycleRow(name, fields())) {
             Status ok = model::checkInvariants(after);
             if (!ok && ok.error().code == "modulation.cycle") {
-                row = detail::cycleRow(name, fields, &after, detail::addedCycleEdges(before, after),
-                                       &before);
+                row = detail::cycleRow(name, fields(), &after,
+                                       detail::addedCycleEdges(before, after), &before);
                 Error e = ok.error();
                 e.path = std::string(row->path);
                 e.hint = std::string(row->hint);

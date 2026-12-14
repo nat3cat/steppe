@@ -230,7 +230,7 @@ Session EditTxn::preview() const {
     return draft_;
 }
 
-Status EditTxn::validateEdit(double playbackRate, const json::Value& fields) {
+Status EditTxn::validateEdit(double playbackRate, const EditFields& fields) {
     // Permit a step to leave intermediate tempo edits for a later step to finish.
     if (!updateViews()) draft_.timeMap = base_.timeMap;
     const bool live = playbackRate > draft_.project->sampleRate;
@@ -246,7 +246,7 @@ Status EditTxn::validateEdit(double playbackRate, const json::Value& fields) {
         // Only numeric errors point at supplied fields. Group errors keep the full model path.
         auto error = std::move(valid).error();
         const auto field = error.path.substr(error.path.rfind('/') + 1);
-        if (fields.find(field)) error.path = "/" + field;
+        if (fields && fields().find(field)) error.path = "/" + field;
         return error;
     }
     SUPPLE_TRY(validateGroups(draft_));
