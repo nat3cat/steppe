@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// NaN and infinity on the live audio path: what a stage hears is zeroed
-// before its plug-in, resamplers or delay lines keep any (no fault of the
-// plug-in's), and what the plug-in itself plays invalid is checked as it
-// played it, before pins, resamplers or the wet/dry mix could hide it.
+// NaN and infinity on the live audio path: what a stage hears, and what its
+// resamplers make of a finite signal at float's limit, is zeroed before its
+// plug-in, resamplers or delay lines keep any (no fault of the plug-in's);
+// what the plug-in itself plays invalid is checked as it played it, before
+// pins, resamplers or the wet/dry mix could hide it.
 #include <doctest/doctest.h>
 
 #include <algorithm>
@@ -11,7 +12,9 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -19,13 +22,16 @@
 #include <supple/host/clap_host.h>
 
 #include "realtime_common.h"
+#include "sample_safety.h"
 
 namespace {
 
 constexpr std::uint32_t kBlock = 128;
 constexpr std::int64_t kFrames = 8192;
+constexpr float kMax = std::numeric_limits<float>::max();
 constexpr const char* kPass = "com.suppleaudio.test.crash";     // mode 0: passes audio through
 constexpr const char* kKeyMix = "com.suppleaudio.test.keymix";  // out = main + key
+constexpr const char* kGain = "com.suppleaudio.test.gain";
 
 // What the device feeds over [from, to): NaN on the left and infinities of
 // both signs on the right, or, with `loud`, that finite value on the right.
@@ -47,13 +53,14 @@ float fed(std::uint32_t channel, std::int64_t f, const Feed& feed) {
                                            : -0.25 * std::sin(double(f) * 0.013));
 }
 
-// A track under the master monitoring device inputs 1/2.
-Id monitoredTrack(model::EditTxn& t, const char* name) {
+// A track under the master; `monitored`, it monitors device inputs 1/2.
+Id addTrack(model::EditTxn& t, const char* name, bool monitored = true) {
     model::Track tr;
     tr.name = name;
     tr.parent = kMaster;
     const Id track = t.create(tr);
     t.modify<model::Track>(kMaster, [&](model::Track& m) { m.children.push_back(track); });
+    if (!monitored) return track;
     model::Route r;
     r.from.hwChannels = std::vector<int>{1, 2};
     r.to.track = track;
@@ -66,16 +73,56 @@ Id monitoredTrack(model::EditTxn& t, const char* name) {
     return track;
 }
 
-// `plugin`, in process, at the end of `track`'s chain, as `edit` sets it up.
-Id addFx(model::EditTxn& t, Id track, const char* plugin,
-         const std::function<void(model::FxInstance&)>& edit = {}) {
+// `plugin`, in process, as `edit` sets it up.
+Id createFx(model::EditTxn& t, const char* plugin,
+            const std::function<void(model::FxInstance&)>& edit) {
     model::FxInstance fx;
     fx.plugin.id = plugin;
     fx.isolation = model::Isolation::InProcess;
     if (edit) edit(fx);
-    const Id id = t.create(fx);
+    return t.create(fx);
+}
+// The same at the end of `track`'s chain.
+Id addFx(model::EditTxn& t, Id track, const char* plugin,
+         const std::function<void(model::FxInstance&)>& edit = {}) {
+    const Id id = createFx(t, plugin, edit);
     t.modify<model::Track>(track, [&](model::Track& x) { x.chain.push_back(id); });
     return id;
+}
+
+// The same in a rack on its own channel, between the rack's In and Out:
+// `source` sends to the In pre-fader (its own output muted).
+Id addRackFx(model::EditTxn& t, Id source, const char* plugin,
+             const std::function<void(model::FxInstance&)>& edit) {
+    t.modify<model::Track>(source, [](model::Track& x) { x.mute = true; });
+    const Id channel = addTrack(t, "Rack", false);
+    const Id rack = t.create(model::Rack{channel, ""});
+    const auto module = [&](std::string_view type, std::optional<Id> fx = std::nullopt) {
+        model::RackModule m;
+        m.rack = rack;
+        m.type = std::string(type);
+        m.version = "1.0.0";
+        m.fx = fx;
+        return t.create(m);
+    };
+    const Id fx = createFx(t, plugin, edit);
+    const Id in = module(model::kInModule), out = module(model::kOutModule);
+    const Id host = module(model::kPluginModule, fx);
+    for (const char* side : {"l", "r"}) {
+        t.create(model::Cable{{in, side}, {host, std::string("in_") + side}, std::nullopt, ""});
+        t.create(model::Cable{{host, std::string("out_") + side}, {out, side}, std::nullopt, ""});
+    }
+    model::Route send;
+    send.from.track = source;
+    send.to.module = in;
+    send.tap = model::Tap::PreFader;
+    t.create(send);
+    model::Route listen;
+    listen.from.module = out;
+    listen.to.track = channel;
+    const Id route = t.create(listen);
+    t.modify<model::Track>(channel, [&](model::Track& x) { x.record.input = route; });
+    return fx;
 }
 
 struct Built {
@@ -87,11 +134,8 @@ struct Played {
     audio::AudioData out;
     std::uint64_t errors = 0, nonfinite = 0;
     std::uint32_t latency = 0;
-    struct Fx {
-        host::Instance::ProcessFault fault;
-        bool processing;
-    };
-    std::vector<Fx> fx;                                // as the run left them
+    std::vector<host::Instance::ProcessFault> faults;  // as the run left them
+    std::vector<bool> processing;
     std::vector<std::pair<Id, std::string>> failures;  // codes, once serviced
 };
 
@@ -119,43 +163,48 @@ Played play(const Built& built, const Feed& feed) {
     for (const Id id : built.fx) {
         const host::Instance* instance = pool.find(id);
         REQUIRE(instance != nullptr);
-        out.fx.push_back({instance->processFault(), instance->processing()});
+        out.faults.push_back(instance->processFault());
+        out.processing.push_back(instance->processing());
     }
     engine.service();
     for (const auto& [id, error] : pool.failedErrors()) out.failures.emplace_back(id, error.code);
     engine.stop();
     out.out = backend.capture();
+    REQUIRE(out.out.channels.size() == 2);
+    REQUIRE(out.out.frames() >= static_cast<std::size_t>(kFrames));
     return out;
 }
 
-// No plug-in quarantined, failed or stopped: the invalid input was not theirs.
+// No plug-in quarantined, failed or stopped: the invalid samples were not theirs.
 void checkHealthy(const Played& run) {
-    for (std::size_t k = 0; k < run.fx.size(); ++k) {
-        CAPTURE(k);
-        CHECK(run.fx[k].fault == host::Instance::ProcessFault::None);
-        CHECK(run.fx[k].processing);
-    }
+    CHECK(std::count(run.faults.begin(), run.faults.end(), host::Instance::ProcessFault::None) ==
+          static_cast<std::ptrdiff_t>(run.faults.size()));
+    CHECK(std::count(run.processing.begin(), run.processing.end(), true) ==
+          static_cast<std::ptrdiff_t>(run.processing.size()));
     CHECK(run.failures.empty());
 }
 
+// Every output sample finite, and some audible over [from, kFrames).
+void checkPlaying(const Played& run, std::int64_t from) {
+    for (const auto& x : run.out.channels) {
+        const auto end = x.begin() + kFrames;
+        CHECK(std::all_of(x.begin(), end, [](float v) { return std::isfinite(v); }));
+        CHECK(std::any_of(x.begin() + from, end, [](float v) { return std::fabs(v) > 0.01f; }));
+    }
+}
+
 // The fed run against the clean one: finite from the first block, different
-// while the invalid span was heard, and the same, audibly, from `from` on.
+// while the fed span was heard, and the same, bit for bit, from `from` on.
 void compare(const Played& got, const Played& want, std::int64_t from) {
     CHECK(got.latency == want.latency);
-    REQUIRE(got.out.channels.size() == 2);
-    REQUIRE(want.out.channels.size() == 2);
-    REQUIRE(got.out.frames() >= static_cast<std::size_t>(kFrames));
-    REQUIRE(want.out.frames() >= static_cast<std::size_t>(kFrames));
     REQUIRE(from + 1024 <= kFrames);
-    const auto at = static_cast<std::ptrdiff_t>(from), end = static_cast<std::ptrdiff_t>(kFrames);
+    checkPlaying(got, from);
     bool heard = false;
     for (std::size_t ch = 0; ch < 2; ++ch) {
         CAPTURE(ch);
         const auto g = got.out.channels[ch].begin(), w = want.out.channels[ch].begin();
-        CHECK(std::all_of(g, g + end, [](float x) { return std::isfinite(x); }));
-        heard |= !std::equal(g, g + at, w);
-        CHECK(std::equal(g + at, g + end, w + at));
-        CHECK(std::any_of(w + at, w + end, [](float x) { return std::fabs(x) > 0.01f; }));
+        heard |= !std::equal(g, g + from, w);
+        CHECK(std::equal(g + from, g + kFrames, w + from));
     }
     CHECK(heard);
 }
@@ -167,6 +216,21 @@ std::int64_t settled(const Feed& feed, std::uint32_t latency) {
 }
 
 }  // namespace
+
+TEST_CASE("narrowing to float zeroes only what float cannot represent") {
+    using engine::detail::narrowFinite;
+    const double max = double{kMax};
+    std::uint32_t bad = 0;
+    // Under half a step past the largest float rounds to it, kept: no clamping.
+    CHECK(narrowFinite(max + std::ldexp(1.0, 102), bad) == kMax);
+    CHECK(narrowFinite(-max, bad) == -kMax);
+    CHECK(narrowFinite(1e-45, bad) == static_cast<float>(1e-45));  // a denormal
+    CHECK(bad == 0);
+    CHECK(narrowFinite(max * 1.01, bad) == 0.0f);
+    CHECK(narrowFinite(-max * 1.01, bad) == 0.0f);
+    CHECK(narrowFinite(std::numeric_limits<double>::quiet_NaN(), bad) == 0.0f);
+    CHECK(bad == 3);
+}
 
 TEST_CASE("an effect keyed from auxiliary channels fed NaN or infinity stays healthy and recovers" *
           doctest::description("rt")) {
@@ -180,7 +244,7 @@ TEST_CASE("an effect keyed from auxiliary channels fed NaN or infinity stays hea
         CAPTURE(pinned);
         model::EditTxn t(model::Session::create(model::Project::linear()), 1);
         Built built;
-        const Id source = monitoredTrack(t, "Source");
+        const Id source = addTrack(t, "Source");
         built.fx.push_back(addFx(t, source, kPass));
         model::Track bus;
         bus.type = model::StripType::Buss;
@@ -192,7 +256,7 @@ TEST_CASE("an effect keyed from auxiliary channels fed NaN or infinity stays hea
             f.pins.key = {3, 4};
             if (pinned) f.pins.in = {3, 4};
         }));
-        built.fx.push_back(addFx(t, busId, "com.suppleaudio.test.gain", [](model::FxInstance& f) {
+        built.fx.push_back(addFx(t, busId, kGain, [](model::FxInstance& f) {
             f.patch = json::parse(
                           R"({"schema":"supple.test-gain-patch/1.0","params":{"latency":"short"}})")
                           .value();
@@ -219,70 +283,79 @@ TEST_CASE("an effect keyed from auxiliary channels fed NaN or infinity stays hea
     }
 }
 
-TEST_CASE(
-    "an oversampled effect at partial wet fed NaN or infinity from its first block "
-    "stays healthy and recovers" *
-    doctest::description("rt")) {
-    // Zeroed before the upsampler: neither the resamplers' history nor the
-    // dry path's delay keeps an invalid sample, so the output is finite from
-    // the first block and the clean run's, bit for bit, once they are past.
-    for (const int os : {2, 4}) {
-        CAPTURE(os);
-        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
-        Built built;
-        const Id track = monitoredTrack(t, "Fed");
-        built.fx.push_back(addFx(t, track, kPass, [os](model::FxInstance& f) {
-            f.oversampling = os;
-            f.wet = 50.0;
-        }));
-        built.session = t.commit().value();
+TEST_CASE("an oversampled effect fed NaN, infinity or float's largest value stays healthy" *
+          doctest::description("rt")) {
+    // A pass-through, oversampled, fully or half wet, its pins swapped in and
+    // out or not. Fed NaN and infinities from the first block, they are
+    // zeroed before the upsampler. Fed the largest float, valid input, the
+    // half-band filters' overshoot past float's range at the span's edges
+    // (upward, then downward a round trip later: some in each of blocks 23
+    // to 26) is zeroed as they hand it on: the plug-in hears and plays only
+    // valid samples, so it is not to blame, and the incident counts once. Neither
+    // resamplers nor delays keep an invalid sample: the output is finite
+    // throughout and the clean run's, bit for bit, once past.
+    const Feed feeds[] = {{.from = 0, .to = 300}, {.from = 3000, .to = 3300, .loud = kMax}};
+    for (const Feed& bad : feeds)
+        for (const int os : {2, 4})
+            for (const double wet : {50.0, 100.0})
+                for (const bool pinned : {false, true}) {
+                    CAPTURE(bad.from);
+                    CAPTURE(os);
+                    CAPTURE(wet);
+                    CAPTURE(pinned);
+                    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
+                    Built built;
+                    const Id track = addTrack(t, "Fed");
+                    built.fx.push_back(addFx(t, track, kPass, [&](model::FxInstance& f) {
+                        f.oversampling = os;
+                        f.wet = wet;
+                        if (pinned) f.pins.in = f.pins.out = {2, 1};
+                    }));
+                    built.session = t.commit().value();
 
-        const Feed bad{.from = 0, .to = 300};
-        const Played clean = play(built, {});
-        const Played got = play(built, bad);
-        CHECK(clean.errors == 0);
-        CHECK(got.errors == 1);
-        CHECK(got.nonfinite == 0);
-        checkHealthy(clean);
-        checkHealthy(got);
-        CHECK(got.latency > 0u);  // the resamplers'
-        compare(got, clean, settled(bad, got.latency));
-    }
+                    const Played clean = play(built, {});
+                    const Played got = play(built, bad);
+                    CHECK(clean.errors == 0);
+                    CHECK(got.errors == 1);
+                    CHECK(got.nonfinite == 0);
+                    checkHealthy(clean);
+                    checkHealthy(got);
+                    CHECK(got.latency > 0u);  // the resamplers'
+                    compare(got, clean, settled(bad, got.latency));
+                }
 }
 
-TEST_CASE("a plug-in's own non-finite output is quarantined though its pins would drop it" *
+TEST_CASE("a plug-in's own non-finite output is quarantined in a chain, pinned or in a rack" *
           doctest::description("rt")) {
-    // A key mix keyed from its own input plays 2 * input; its main output
-    // pinned to channel 2 alone, its right output is never heard. Fed a
-    // finite right side too loud to double, that output is infinite: the
-    // plug-in's fault, caught as played though no output sample shows it.
-    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
-    Built built;
-    const Id track = monitoredTrack(t, "Loud");
-    built.fx.push_back(addFx(t, track, kKeyMix, [](model::FxInstance& f) {
-        f.pins.key = {1, 2};
-        f.pins.out = {2};
-    }));
-    built.session = t.commit().value();
+    // The gain at +12 dB fed a finite right side too loud for it: its right
+    // output is infinite, its fault, caught as played. Pinned, its main
+    // output goes to channel 2 alone, so its right output is never heard; in
+    // a rack it plays between the In and Out. Each way quarantined and
+    // counted once, its stage passing its compensated input from then on.
+    enum class Layout { Chain, Pinned, Rack };
+    for (const Layout layout : {Layout::Chain, Layout::Pinned, Layout::Rack}) {
+        CAPTURE(static_cast<int>(layout));
+        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
+        Built built;
+        const Id track = addTrack(t, "Loud");
+        const auto edit = [layout](model::FxInstance& f) {
+            f.patch = json::parse(R"({"schema":"supple.test-gain-patch/1.0","params":{"gain":12}})")
+                          .value();
+            if (layout == Layout::Pinned) f.pins.out = {2};
+        };
+        built.fx.push_back(layout == Layout::Rack ? addRackFx(t, track, kGain, edit)
+                                                  : addFx(t, track, kGain, edit));
+        built.session = t.commit().value();
 
-    const Played got = play(built, {.from = 3000, .to = 3100, .loud = 1.8e38f});
-    CHECK(got.errors == 1);
-    CHECK(got.nonfinite == 0);
-    REQUIRE(got.fx.size() == 1);
-    CHECK(got.fx[0].fault == host::Instance::ProcessFault::NonFinite);
-    CHECK_FALSE(got.fx[0].processing);
-    REQUIRE(got.failures.size() == 1);
-    CHECK(got.failures[0].first == built.fx[0]);
-    CHECK(got.failures[0].second == "engine.plugin_nonfinite");
-    REQUIRE(got.out.channels.size() == 2);
-    REQUIRE(got.out.frames() >= static_cast<std::size_t>(kFrames));
-    for (std::size_t ch = 0; ch < 2; ++ch) {
-        CAPTURE(ch);
-        const auto& x = got.out.channels[ch];
-        CHECK(
-            std::all_of(x.begin(), x.begin() + kFrames, [](float v) { return std::isfinite(v); }));
-        // Its compensated input from then on.
-        CHECK(std::any_of(x.begin() + 4096, x.begin() + kFrames,
-                          [](float v) { return std::fabs(v) > 0.01f; }));
+        const Played got = play(built, {.from = 3000, .to = 3100, .loud = 2e38f});
+        CHECK(got.errors == 1);
+        CHECK(got.nonfinite == 0);
+        REQUIRE(got.faults.size() == 1);
+        CHECK(got.faults[0] == host::Instance::ProcessFault::NonFinite);
+        CHECK_FALSE(got.processing[0]);
+        REQUIRE(got.failures.size() == 1);
+        CHECK(got.failures[0].first == built.fx[0]);
+        CHECK(got.failures[0].second == "engine.plugin_nonfinite");
+        checkPlaying(got, 4096);
     }
 }

@@ -46,6 +46,16 @@ inline std::uint64_t scrubNonFinite(float* const* x, std::uint32_t channels,
     return total;
 }
 
+// `x` as a float, or 0 where that is NaN or infinite (a finite double past
+// float's range rounds to infinity), counted in `bad`. Every float-representable
+// value passes as the cast rounds it: no clamping.
+inline float narrowFinite(double x, std::uint32_t& bad) noexcept SUPPLE_RT {
+    const float y = static_cast<float>(x);
+    const bool invalid = nonFinite(y);
+    bad += invalid ? 1u : 0u;
+    return invalid ? 0.0f : y;
+}
+
 // No sample of the first `channels` of `x` is NaN or infinite (null skipped).
 inline bool allFinite(const float* const* x, std::uint32_t channels,
                       std::uint32_t frames) noexcept SUPPLE_RT {

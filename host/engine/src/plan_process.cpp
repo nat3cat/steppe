@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cassert>
 
 #include "live_workers.h"
 #include "rack_runtime.h"
@@ -76,11 +77,17 @@ bool stageUnavailable(const Stage& st, const void* self) noexcept SUPPLE_RT {
 bool scrubbed(Stereo& s, std::uint32_t n) noexcept SUPPLE_RT {
     return (scrubNonFinite(s.l.data(), n) | scrubNonFinite(s.r.data(), n)) != 0;
 }
-// Count a continuous run of invalid samples once. The processor only
-// receives finite samples, so it can keep its state and active notes.
-void noteInput(Plan& p, Stage& st, bool bad) noexcept SUPPLE_RT {
-    if (bad && !st.badInput && p.processErrors)
-        p.processErrors->fetch_add(1, std::memory_order_relaxed);
+// One on the engine's error counter. Every plan the engine publishes carries
+// it; only a plan built directly (offline, or a test's) may run without.
+void countError(Plan& p, [[maybe_unused]] const void* self) noexcept SUPPLE_RT {
+    assert(!self || p.generation == 0 || p.processErrors);
+    if (p.processErrors) p.processErrors->fetch_add(1, std::memory_order_release);
+}
+// Count a continuous run of blocks whose invalid samples were zeroed (heard,
+// or made by the stage's resamplers or wet/dry sums) once. The processor
+// only receives finite samples, so it can keep its state and active notes.
+void noteInput(Plan& p, Stage& st, const void* self, bool bad) noexcept SUPPLE_RT {
+    if (bad && !st.badInput) countError(p, self);
     st.badInput = bad;
 }
 // The plug-in no longer holds any note it was sent: none is tracked, nor
@@ -663,22 +670,28 @@ void releaseVoices(Stage& st, bool includeLive, bool onlyPending = false, std::i
 }
 
 // The half-band resamplers of an oversampled stage (dsp::HalfbandOversampler: one
-// sample in, `os` out, and back).
-void upsample(dsp::HalfbandOversampler& f, const float* x, float* y, std::uint32_t n,
-              std::uint32_t os) SUPPLE_RT {
+// sample in, `os` out, and back). They sum in double: a finite signal near
+// float's limit can overshoot it, and such a sample, infinite as a float, is
+// zeroed (narrowFinite). Each returns how many it zeroed.
+std::uint32_t upsample(dsp::HalfbandOversampler& f, const float* x, float* y, std::uint32_t n,
+                       std::uint32_t os) SUPPLE_RT {
     std::array<double, 8> tmp{};
+    std::uint32_t bad = 0;
     for (std::uint32_t i = 0; i < n; ++i) {
         f.upsample(static_cast<double>(x[i]), std::span<double>(tmp.data(), os));
-        for (std::uint32_t j = 0; j < os; ++j) y[i * os + j] = static_cast<float>(tmp[j]);
+        for (std::uint32_t j = 0; j < os; ++j) y[i * os + j] = narrowFinite(tmp[j], bad);
     }
+    return bad;
 }
-void downsample(dsp::HalfbandOversampler& f, const float* x, float* y, std::uint32_t n,
-                std::uint32_t os) SUPPLE_RT {
+std::uint32_t downsample(dsp::HalfbandOversampler& f, const float* x, float* y, std::uint32_t n,
+                         std::uint32_t os) SUPPLE_RT {
     std::array<double, 8> tmp{};
+    std::uint32_t bad = 0;
     for (std::uint32_t i = 0; i < n; ++i) {
         for (std::uint32_t j = 0; j < os; ++j) tmp[j] = static_cast<double>(x[i * os + j]);
-        y[i] = static_cast<float>(f.downsample(std::span<const double>(tmp.data(), os)));
+        y[i] = narrowFinite(f.downsample(std::span<const double>(tmp.data(), os)), bad);
     }
+    return bad;
 }
 
 // Parallel groups: before a stage runs, the group's first stage keeps its
@@ -802,10 +815,18 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     st.auxWritten = false;
     holdGestures(st, transport.playing);  // a stop ends holds even where the plug-in idles
     // What it hears is valid, however it runs, before its plug-in, resamplers
-    // or delay lines keep any: so whatever it plays invalid is its own.
-    bool bad = scrubbed(sum, n) || badInput;
-    if (st.keyed && scrubbed(st.key, n)) bad = true;
-    noteInput(p, st, bad);
+    // or delay lines keep any: so whatever it plays invalid is its own. What
+    // its resamplers or wet/dry sums make invalid of valid samples is zeroed
+    // too, and is no more its fault: one incident with its input's, noted
+    // however the run ends.
+    struct Incident {
+        Plan& p;
+        Stage& st;
+        const void* self;
+        bool bad;
+        ~Incident() SUPPLE_RT { noteInput(p, st, self, bad); }
+    } incident{p, st, self, scrubbed(sum, n) || badInput};
+    if (st.keyed && scrubbed(st.key, n)) incident.bad = true;
     // A stage whose plugin is not processing (start_processing failed) or
     // quarantined passes audio through, delay-compensated, like a bypass.
     if (stageUnavailable(st, self)) {
@@ -850,12 +871,14 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     if (os > 1) {
         if (!st.instrument)
             for (int c = 0; c < 2; ++c)
-                upsample(st.osFilters[static_cast<std::size_t>(c)], in[c], st.osIn[c].data(), n,
-                         os);
+                if (upsample(st.osFilters[static_cast<std::size_t>(c)], in[c], st.osIn[c].data(), n,
+                             os))
+                    incident.bad = true;
         if (st.keyed)
             for (int c = 0; c < 2; ++c)
-                upsample(st.osFilters[static_cast<std::size_t>(2 + c)], key[c], st.osKey[c].data(),
-                         n, os);
+                if (upsample(st.osFilters[static_cast<std::size_t>(2 + c)], key[c],
+                             st.osKey[c].data(), n, os))
+                    incident.bad = true;
         for (int c = 0; c < 2; ++c) {
             in[c] = st.osIn[c].data();
             out[c] = st.osOut[c].data();
@@ -912,21 +935,21 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     // Not called (inactive, or a block it cannot take): nothing delivered,
     // and no fault of the plug-in's. Offline, the render's error.
     if (result == Result::Skipped) return self ? passDry() : StageRun::Failed;
-    // What it played, checked before the resamplers keep any of it and again
-    // past them (an output too loud for their sums). A late block's output
-    // is silence: the resamplers take it like any, so its silence, not a
-    // stale tail, leads the ramp back.
+    // What it played, checked as it played it, before the resamplers keep any
+    // of it. What they make of a valid output too loud for their sums is not
+    // the plug-in's: zeroed, and counted as its stage's incident. A late
+    // block's output is silence: the resamplers take it like any, so its
+    // silence, not a stale tail, leads the ramp back.
     const bool ok = result == Result::Ok;
-    bool valid =
+    const bool valid =
         result == Result::Late || (ok && allFinite(b.outputs, b.outputChannels, b.frames) &&
                                    allFinite(b.auxOutputs, b.auxOutputChannels, b.frames));
     if (valid && os > 1 && !st.midiOnly) {
         st.osPad.process(st.osOut[0].data(), st.osOut[1].data(), n * os);
         for (int c = 0; c < 2; ++c)
-            downsample(st.osFilters[static_cast<std::size_t>(c)], st.osOut[c].data(),
-                       c == 0 ? st.out.l.data() : st.out.r.data(), n, os);
-        const float* down[2] = {st.out.l.data(), st.out.r.data()};
-        valid = !ok || allFinite(down, 2, n);
+            if (downsample(st.osFilters[static_cast<std::size_t>(c)], st.osOut[c].data(),
+                           c == 0 ? st.out.l.data() : st.out.r.data(), n, os))
+                incident.bad = true;
     }
     if (!valid) {
         // Its own failure (what it heard was valid): offline, the render's
@@ -934,8 +957,7 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
         // compensated input from now on.
         if (!self) return StageRun::Failed;
         using Fault = host::Instance::ProcessFault;
-        if (st.instance->quarantine(ok ? Fault::NonFinite : Fault::Error) && p.processErrors)
-            p.processErrors->fetch_add(1);
+        if (st.instance->quarantine(ok ? Fault::NonFinite : Fault::Error)) countError(p, self);
         clearStageFault(st);
         st.dry.process(sum.l.data(), sum.r.data(), n);
         return StageRun::Dry;
@@ -950,7 +972,8 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     st.auxWritten = true;
     // Its dry signal, delayed by its latency in place (the plug-in is done
     // with its input): an instrument adds its output to what came in; an
-    // effect mixes wet and dry, all wet its output alone.
+    // effect mixes wet and dry, all wet its output alone (valid as it is).
+    // Two loud signals can sum past float's range: those samples are zeroed.
     st.dry.process(sum.l.data(), sum.r.data(), n);
     if (st.midiOnly) {  // its audio is what came in, compensated
         st.appliedWet = target;
@@ -959,7 +982,9 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     if (st.wetRampLeft == 0 && !st.instrument && target == 1.0f) {
         sum.copyFrom(st.out, n);
         st.appliedWet = target;
-    } else if (st.wetRampLeft == 0) {
+        return StageRun::Ran;
+    }
+    if (st.wetRampLeft == 0) {
         const float wet = target, dryGain = st.instrument ? 1.0f : 1.0f - wet;
         for (std::uint32_t i = 0; i < n; ++i) {
             sum.l[i] = st.out.l[i] * wet + sum.l[i] * dryGain;
@@ -983,6 +1008,7 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
             st.appliedWet = wet;
         }
     }
+    if (scrubbed(sum, n)) incident.bad = true;
     return StageRun::Ran;
 }
 
@@ -1023,7 +1049,7 @@ bool runPinned(Plan& p, Node& node, Stage& st, std::uint32_t n, const host::Tran
     const bool unavailable = stageUnavailable(st, self);
     if (unavailable || (st.bypass && st.blockEvents.empty() && !st.instance->processRequested() &&
                         !st.instance->needsAudioFlush())) {
-        noteInput(p, st, bad);
+        noteInput(p, st, self, bad);
         if (stageQuarantined(st) && !st.faultCleared) clearStageFault(st);
         delayChannels(0);
         if (!unavailable) st.instance->takeProcessRequest();  // bypassed
