@@ -3308,6 +3308,117 @@ TEST_CASE("a transport write in progress never stalls the audio callback" *
     }
 }
 
+TEST_CASE("a pause preempted halfway through its write resets each plug-in once, when published" *
+          doctest::description("rt")) {
+    // A stale play flag once reset the renderer for the stop and again
+    // for the epoch. Hold the write across four complete callbacks.
+    for (bool rate : {false, true})
+        for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+            INFO("anticipative " << options.anticipative);
+            auto pool = makePool();
+            MediaCache media;
+            DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+            Engine engine(pool, media, options);
+            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}));
+            INFO("rate plan " << rate);
+            auto s = synthSession(0.0, "com.suppleaudio.test.gain");
+            if (rate) {
+                model::EditTxn edit(s, 3);
+                auto project = edit.project();
+                project.playrate = {1.25, false};
+                edit.setProject(project);
+                s = edit.commit().value();
+            }
+            Id gain;
+            for (const auto& e : s.fx)
+                if (e.value->plugin.id == "com.suppleaudio.test.gain") gain = e.id;
+            REQUIRE(engine.load(s));
+            if (options.anticipative) REQUIRE(engine.awaitPlan());
+            engine.play();
+            REQUIRE(engine.awaitTransport());
+            if (options.anticipative)
+                runAhead(engine, backend, 10, 256);
+            else
+                backend.run(10);
+            REQUIRE(pool.find(gain));
+            const std::uint32_t before = pool.find(gain)->resets();
+            const std::uint64_t epoch = EngineTestAccess::rtEpoch(engine);
+            const std::uint64_t seq = EngineTestAccess::beginWrite(engine);
+            EngineTestAccess::stopAndEpoch(engine);  // pause()'s, not published yet
+            backend.run(4);
+            CHECK(pool.find(gain)->resets() == before);
+            CHECK(EngineTestAccess::rtEpoch(engine) == epoch);
+            if (!options.anticipative) CHECK(EngineTestAccess::callbackPlaying(engine));
+            EngineTestAccess::endWrite(engine, seq);
+            EngineTestAccess::wakeRenderer(engine);  // as pause() does once published
+            backend.run(1);
+            REQUIRE(engine.awaitTransport());
+            backend.run(2);
+            CHECK(pool.find(gain)->resets() - before == 1);
+            CHECK_FALSE(engine.transport().playing);
+            CHECK(engine.processErrors() == 0);
+            engine.stop();
+        }
+}
+
+TEST_CASE("a count-in preempted halfway through its write is taken whole, and a pause ends it" *
+          doctest::description("rt")) {
+    // Reading a new count alongside a stale stop used to cancel the
+    // count and start playback immediately.
+    constexpr std::uint32_t kBlock = 256;
+    constexpr std::int64_t kBar = 96000;
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+        INFO("anticipative " << options.anticipative);
+        auto pool = makePool();
+        MediaCache media;
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+        Engine engine(pool, media, options);
+        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock}));
+        REQUIRE(engine.load(synthSession(0.0)));
+        if (options.anticipative) REQUIRE(engine.awaitPlan());
+        backend.run(2);
+        const std::uint64_t seq = EngineTestAccess::beginWrite(engine);
+        EngineTestAccess::countAndPlay(engine, kBar, kBar / 4, 4);  // not published yet
+        backend.run(4);
+        CHECK_FALSE(EngineTestAccess::counting(engine));
+        if (!options.anticipative) CHECK_FALSE(EngineTestAccess::callbackPlaying(engine));
+        EngineTestAccess::endWrite(engine, seq);
+        EngineTestAccess::wakeRenderer(engine);  // as playCountIn() does once published
+        backend.run(4);
+        CHECK(engine.transport().countingIn);
+        CHECK(engine.transport().sample == 0);
+        engine.pause();
+        backend.run(1);
+        CHECK_FALSE(engine.transport().countingIn);
+        REQUIRE(engine.awaitTransport());
+        CHECK_FALSE(engine.transport().playing);
+        engine.play();
+        if (options.anticipative) {
+            REQUIRE(engine.awaitTransport());
+            runAhead(engine, backend, 8, kBlock);
+        } else {
+            backend.run(8);
+        }
+        CHECK_FALSE(engine.transport().countingIn);
+        CHECK(engine.transport().playing);
+        CHECK(engine.transport().sample > 0);
+        // The device can miss the pause entirely. A count it had already
+        // started, or one queued and cancelled between cycles, ends either way.
+        for (bool started : {false, true}) {
+            engine.playCountIn(kBar, kBar / 4, 4);
+            if (started) {
+                backend.run(1);
+                CHECK(engine.transport().countingIn);
+            }
+            engine.pause();
+            engine.play();
+            backend.run(1);
+            CHECK_FALSE(engine.transport().countingIn);
+        }
+        engine.stop();
+    }
+}
+
 TEST_CASE("a keyed plug-in plays in real time as offline, rendered ahead or live (ADR-0018)" *
           doctest::description("rt")) {
     // synthSession's track (a sine and a 64-sample latent gain) keys a key mix

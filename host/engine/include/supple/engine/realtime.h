@@ -1275,7 +1275,7 @@ class Engine {
     void smoothDrop() SUPPLE_RT;
     // `out` advanced by `by` frames, every device channel.
     std::array<float*, 64> advanced(float* const* out, std::uint32_t by) const SUPPLE_RT;
-    bool wantNow() const SUPPLE_RT { return callback().want_ && !callback().countHold_; }
+    bool wantNow() const SUPPLE_RT { return callback().xport_.want && !callback().countHold_; }
     std::uint32_t liveRender(const float* const* in, float* const* out, std::uint32_t frames,
                              std::uint32_t offset) SUPPLE_RT;
     // What a pull played: the timeline sample of its first frame (or
@@ -1331,9 +1331,6 @@ class Engine {
         std::string refused;
     };
     BackgroundRequest backgroundRequest(unsigned helpers) const;
-    // Returns the epoch it relocated for; sets `relocated` when it relocated a
-    // plan (leaveEpoch), which resets what it owns.
-    std::uint64_t relocate(std::uint64_t previous, bool& relocated);
     std::int64_t playedPosition(std::uint64_t epoch, std::int64_t epochStart) const;
     // The anticipative executors' position in `epoch`, also before the
     // renderer has relocated for it: then what relocate() will take.
@@ -1341,23 +1338,40 @@ class Engine {
     // The callback's executor's, also before its next cycle has taken it.
     std::int64_t callbackPosition(std::uint64_t epoch) const;
     // Frames the callback has played in `epoch` (0 before its first).
-    // The epoch with its seek target and loop, read under xportSeq_: the
-    // audio thread gives up after `tries` (a write in progress) and keeps
-    // what it has for another cycle; the renderer relocates with the same
-    // bound (relocate()); only the main thread's transportSnapshot() waits
-    // the writer out, and only there is that safe.
+    // A pause changes the epoch and stops playback in one publication. Play
+    // and count-in publish in the same epoch. A failed read leaves the last
+    // whole snapshot intact so that no audio thread waits on the writer.
     struct TransportSnapshot {
+        std::uint64_t sequence = 0;
         std::uint64_t epoch = 0;
         std::uint64_t seekSeq = 0;
         std::int64_t seekSample = 0;
         LoopRange loop;
+        bool want = false;  // wantPlaying_
+        // The count-in request (Shared::CountIn, playCountIn).
+        std::uint64_t countSeq = 0;
+        std::int64_t countFrames = 0, countBeat = 1;
+        int countBar = 4;
     };
-    bool readTransport(TransportSnapshot& out, int tries,
-                       std::uint64_t* seq = nullptr) const SUPPLE_RT;
+    // Returns the epoch entered and updates the snapshot on a successful read.
+    std::uint64_t relocate(std::uint64_t previous, TransportSnapshot& taken);
+    bool readTransport(TransportSnapshot& out, int tries) const SUPPLE_RT;
     TransportSnapshot transportSnapshot() const;
     LoopRange readLoop() const { return transportSnapshot().loop; }
+    // Main thread: `change` under xportSeq_ alone (a play request: no new
+    // epoch, so nothing relocates and no capture ends), or with a new epoch
+    // (writeTransport: seek, pause, setLoop).
+    template <class F>
+    void publishTransport(F&& change);
     template <class F>
     void writeTransport(F&& change);
+    // The count-in a play request starts with (playCountIn).
+    struct CountRequest {
+        std::int64_t frames = 0, beat = 1;
+        int bar = 4;
+    };
+    // play() and playCountIn() (with `count`).
+    void startPlay(const CountRequest* count);
     // One executor's share of a plan: stops what it owns that `next` lacks,
     // then starts what `next` has once the other executor has let go.
     // `handed`: instances moving to the other executor with their state (no reset).
@@ -2016,8 +2030,10 @@ class Engine {
         struct Transport {
             // Transport requests: coalescing atomics (the latest request wins and none
             // is ever dropped), read by the audio thread at the start of each cycle.
-            // The seek target and the loop change only with the epoch, under the
-            // sequence lock below.
+            // The seek target and the loop change only with the epoch, and the play
+            // request with the epoch or alone (play, playCountIn), under the sequence
+            // lock below; the executors read the play request only there, with the
+            // epoch it belongs to, and the main thread's readers directly.
             std::atomic<bool> wantPlaying_{false};
             std::atomic<std::int64_t> seekSample_{0};
             std::atomic<std::uint64_t> seekSeq_{0};
@@ -2025,9 +2041,9 @@ class Engine {
             std::atomic<std::uint64_t> seekEpoch_{0};
             std::atomic<std::uint64_t> epoch_{0};  // main thread: seek, pause, setLoop
             // Epoch bumps (seek, pause, setLoop) with the seek target and the loop,
-            // written by the main thread alone under one sequence lock (odd while
-            // writing), so an executor starting an epoch gets exactly its seek and
-            // loop (ADR-0015).
+            // and play requests with a count-in's, written by the main thread alone
+            // under one sequence lock (odd while writing), so an executor starting
+            // an epoch gets exactly its seek, loop and play request (ADR-0015).
             std::atomic<std::uint64_t> xportSeq_{0};
             std::atomic<std::int64_t> loopStart_{0}, loopEnd_{0};
             std::atomic<bool> loopOn_{false};
@@ -2251,8 +2267,10 @@ class Engine {
         struct CountIn {
             std::atomic<bool> metroOn_{false};
             std::atomic<float> metroGain_{0.5f};
-            // Count-in (playCountIn): requested by the main thread under countSeq_,
-            // taken by the audio thread at the start of a cycle.
+            // Count-in (playCountIn): requested by the main thread with its play
+            // request under Transport::xportSeq_ (countSeq_ changes on a
+            // count-in or a pause, which cancels it), taken
+            // by the audio thread at the start of a cycle.
             std::atomic<std::int64_t> countFrames_{0}, countBeat_{1};
             std::atomic<int> countBar_{4};
             std::atomic<std::uint64_t> countSeq_{0};
@@ -2334,13 +2352,12 @@ class Engine {
         std::int64_t clickAge_ = -1, clickLength_ = 0;
         double clickPhase_ = 0, clickStep_ = 0;
         float clickAmp_ = 0, clickEnv_ = 0, clickDecay_ = 0;
-        // Audio thread: the count in progress, and the play request this cycle
-        // acts on (read once, before the count request, so a count-in is never
-        // missed by a cycle that already sees its play()).
+        // One snapshot for the entire callback, including a cycle split by
+        // the end of a count-in or a plan handoff.
+        TransportSnapshot xport_;
         std::uint64_t countSeen_ = 0;
-        std::int64_t countLeft_ = 0, countPos_ = 0, countBeatA_ = 1;
-        int countBarA_ = 4;
-        bool want_ = false, countHold_ = false;
+        std::int64_t countLeft_ = 0, countPos_ = 0;
+        bool countHold_ = false;
         std::span<const MidiInputEvent> deviceMidi_;
         std::uint64_t outputWakeSeen_ = 0;  // callback only
         // The callback: the last handoff it skipped since its adoption; kept
@@ -2397,7 +2414,6 @@ class Engine {
         // Callback, Renderer: the seek sequence acted on (the in-callback
         // transport path, and the renderer's relocate()).
         std::uint64_t seekSeen_ = 0;
-        std::uint64_t xportSeen_ = ~0ull;  // Callback: the transport sequence read
         // Renderer: frames rendered in its epoch; Live: frames the live nodes
         // played in the callback's epoch (CallbackState::rtEpoch_).
         std::int64_t stream_ = 0;
@@ -2570,8 +2586,7 @@ class Engine {
     // the live region's waits for the renderer to place the epoch
     // (liveRender). (d) Publish the epoch it entered: the renderer's
     // epochDone_ and epochStart_; the callback's rtEpoch_ and rtEpochSeen_.
-    // What differs by executor is named in LeaveArgs. Returns whether it
-    // relocated a plan (and so reset what it owns), for transition().
+    // What differs by executor is named in LeaveArgs.
     struct LeaveArgs {
         Executor executor = Executor::Renderer;
         std::uint64_t left = 0;  // the epoch it leaves
@@ -2609,14 +2624,10 @@ class Engine {
     };
     // `x` is exec(args.executor); `t` the transport of the epoch it enters
     // (the live region: the epoch it publishes as the callback's, rtEpoch_).
-    bool leaveEpoch(ExecutorState& x, const TransportSnapshot& t, const LeaveArgs& args) SUPPLE_RT;
-    // The transport starting or stopping for `x`: a stop resets what it owns
-    // (no hanging notes) unless this pass relocated, which just reset it (a
-    // pause is a new epoch and a stop: once, ADR-0107 F2, round 217); a
-    // start re-locates its non-live nodes and resets what it owns on them,
-    // so that what ran while stopped (plug-ins, the Console 9 noise) starts
-    // over, as an offline render from there does (F1).
-    void transition(ExecutorState& x, bool want, bool relocated) SUPPLE_RT;
+    void leaveEpoch(ExecutorState& x, const TransportSnapshot& t, const LeaveArgs& args) SUPPLE_RT;
+    // A pause resets in leaveEpoch. A start resets only the non-live
+    // nodes so monitoring continues (ADR-0107).
+    void transition(ExecutorState& x, bool want) SUPPLE_RT;
 
     // Written by start() before the backend runs (and cleared by stop() once it
     // has stopped), read only in between; config_ and deviceRate_ as noted.

@@ -23,16 +23,12 @@ void Engine::setMetronome(bool on, double gainDb) {
 }
 
 void Engine::playCountIn(std::int64_t frames, std::int64_t beatFrames, int beatsPerBar) {
-    if (!seekToPlayStart()) return;  // as play(), with its re-place (review round 81 E3)
-    shared_.count.countFrames_.store(std::max<std::int64_t>(0, frames), std::memory_order_relaxed);
-    shared_.count.countBeat_.store(std::max<std::int64_t>(1, beatFrames),
-                                   std::memory_order_relaxed);
-    shared_.count.countBar_.store(std::max(1, beatsPerBar), std::memory_order_relaxed);
-    shared_.count.countSeq_.fetch_add(1, std::memory_order_release);
-    placeCapture();  // a capture armed while stopped begins at the play position
-    shared_.xport.wantPlaying_.store(true, std::memory_order_release);
-    wakeRenderer();
-    notifyMain();
+    // As play(), with its re-place (review round 81 E3), and the count in the
+    // same transport write as the play request.
+    const CountRequest count{.frames = std::max<std::int64_t>(0, frames),
+                             .beat = std::max<std::int64_t>(1, beatFrames),
+                             .bar = std::max(1, beatsPerBar)};
+    startPlay(&count);
 }
 
 void Engine::startClick(bool accent, double rate) SUPPLE_RT {  // a 40 ms decaying sine
@@ -58,9 +54,11 @@ float Engine::clickSample() SUPPLE_RT {
 void Engine::countClicks(float* const* out, std::uint32_t k) SUPPLE_RT {
     const float gain = shared_.count.metroGain_.load(std::memory_order_relaxed);
     for (std::uint32_t i = 0; i < k; ++i, ++callback().countPos_) {
-        if (callback().countPos_ % callback().countBeatA_ == 0)
-            startClick((callback().countPos_ / callback().countBeatA_) % callback().countBarA_ == 0,
-                       start_.deviceRate_.load(std::memory_order_relaxed));
+        if (callback().countPos_ % callback().xport_.countBeat == 0)
+            startClick(
+                (callback().countPos_ / callback().xport_.countBeat) % callback().xport_.countBar ==
+                    0,
+                start_.deviceRate_.load(std::memory_order_relaxed));
         const float v = gain * clickSample();
         out[0][i] += v;
         out[1][i] += v;

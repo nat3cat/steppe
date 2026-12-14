@@ -2624,21 +2624,24 @@ threads do:
   compile, warnings, write holds, rate preparation, the launch log and its
   judges, audition and recording bookkeeping, sync runtimes, the `*Seen_`
   values `service()` compares.
-- `ExecutorState` ×3 (`exec_`, by `Executor`): each executor's plan, the
-  instances it processes (the list's address is its owner tag on instances
-  and rack modules), position, stream, epoch start, seek and transport
-  sequences seen, loop, `playing_` and the live region's `ready_`/`entered_`.
-  `exec(Callback)` and `exec(Live)` belong to the device thread,
-  `exec(Renderer)` to the renderer; no member's owner depends on the mode.
-- `CallbackState` (`callback_`): the device thread's beyond its executors:
-  the epoch it plays (`rtEpoch_`) and its loop, which its two executors
-  share, `rtOffset_`, `rtPrimed_`, `rtReprime_`, `smoother_`, `classBase_`,
-  sync runtime and device frame, audition playback, click and count-in,
-  `outputWakeSeen_`, `deviceMidi_`.
+- `ExecutorState` ×3 (`exec_`, by `Executor`) holds each executor's plan, the
+  instances it processes (the list's address is its owner tag on instances and
+  rack modules), position, stream, epoch start, seek sequence seen
+  (`seekSeen_`), loop, `playing_` and the live region's `ready_`/`entered_`.
+  `exec(Callback)` and `exec(Live)` belong to the device thread, and
+  `exec(Renderer)` belongs to the renderer, so no member's owner depends on the
+  mode.
+- `CallbackState` (`callback_`) holds device-thread state beyond its executors,
+  including its retained `TransportSnapshot` (`xport_`), the epoch it plays
+  (`rtEpoch_`) and its loop (`loopC_`) shared by its two executors,
+  `rtOffset_`, `rtPrimed_`, `rtReprime_`, `smoother_`, `classBase_`, sync
+  runtime and device frame, audition playback, click and count-in progress,
+  `outputWakeSeen_` and `deviceMidi_`.
 - `RendererState` (`render_`): the renderer's beyond its executor:
   `launchLeavePending_`, `launchLeaveUndos_`, `launchPassedEpoch_`.
 - `Shared` (`shared_`): one struct per protocol, its writers and readers in
-  its comment: `xport` (the transport seqlock), `handoff` (plan handoff and
+  its comment: `xport` (the transport seqlock covering epoch, seek, loop,
+  `wantPlaying_` and `count`'s count-in fields), `handoff` (plan handoff and
   generations), `rendered` (renderer progress, wakes, live horizon and device
   period), `played` (callback
   progress and the reported position), `launch` (slots, ack and drop rings,
@@ -2656,45 +2659,56 @@ test hook that acts as the main thread during a cycle runs with the cycle's
 claim lifted. Release and rtsan builds compile the checks out (the accessors
 are plain member reads); `EngineTestAccess` reads members unchecked.
 
-**One lifecycle.** Each executor does three things, each through one shared
-routine:
+**Transport snapshots.** The main thread publishes the epoch, seek, loop,
+play request and count-in together under `xportSeq_`. Its value is odd during
+a write. Starting playback publishes the request after placing any armed
+capture. A seek, loop change or pause ends the current capture and starts a
+new epoch. A pause also publishes a zero-length count with a new `countSeq`,
+so even a pause followed by play between callbacks cancels a pending count.
 
-- **Adopt** a plan: `Engine::adopt` (`adoptSwap`, `adoptSettle`), §1.6.
-- **Leave an epoch** (a seek, a pause, a loop change): `Engine::leaveEpoch(
-  ExecutorState&, TransportSnapshot, LeaveArgs)`, `SUPPLE_RT`, in one order.
-  (a) The heard end of the epoch it leaves is the caller's: the in-callback
-  executor's own stream, the live region's `playedStream`, and the
-  renderer's from `relocate()`, whose bounded wait for the callback (§2.1,
-  ADR-0028; unbounded under `EngineTestAccess`'s patient relocate, so a
-  missed wake hangs a threaded test instead of costing a timeout) stays
-  outside real-time code; when that wait ends first the renderer's leave
-  goes pending until `settleLeave`. (b) The leave bookkeeping:
-  `leaveLaunchEpoch` (with a verdict only where the executor judges what was
-  heard, the device thread's, which also publishes the end with
-  `noteHeardEnd`), its `Side`'s `launchLeft*`, `takeBackNodes` for its
-  `NodeClass`, `markLeft` with its `ExecutorMask`. (c) Relocate to the
-  seek's sample or the heard position: `locateClass(…, restartConsole =
-  true)` and `resetOwned`; the live region defers this to `liveRender`,
-  once the renderer has placed the epoch (`epochDone_ >= rtEpoch_`). While a
-  non-continuous seek or pause awaits placement (`!entered_`), `adoptSettle`
-  locates non-continuous live nodes at the old position and `liveRender`
-  processes monitored inputs as on a stopped transport (holding position, with
-  playback, capture and clicks idle). An exact continuous handoff (`entered_`)
-  still outputs silence until placed to
-  preserve renderer state (ADR-0116). (d) Publish the epoch it entered:
-  `epochDone_`/`epochStart_` (renderer), `rtEpoch_`/`rtPosEpoch_`
-  (in-callback), `rtEpoch_`/`rtEpochSeen_` (live). `LeaveArgs` names what
-  differs (`mask`, `side`, `judges`, `defersRelocation`).
-- **Start or stop**: `Engine::transition(ExecutorState&, bool want, bool
-  relocated)`, for the in-callback executor and the renderer. A stop resets
-  what the executor owns unless the same pass relocated, so a pause (a new
-  epoch and a stop) resets each executor's plug-ins once, the renderer's
-  included. A start re-locates the executor's non-live nodes and runs
-  `resetOwned` on them: the same plug-ins reset, and the voices, held notes
-  and take held notes of the stages it owns cleared, a pending release
-  included, so what ran while stopped starts over as an offline render from
-  there does. The live region has no transition: it plays on through a
-  start, and a pause's new epoch resets it once, in `liveRender`.
+The callback checks the sequence once at entry. On a change it tries up to
+four times to read the whole `TransportSnapshot`. If a write is still in
+progress it uses the last complete snapshot for the whole callback, including
+both parts of a block split at the end of a count-in. The renderer tries up
+to 64 times per read. It retries on a later pass if the first read fails.
+`relocate()` returns the snapshot of the epoch it entered. If it cannot
+enter the requested epoch, the renderer keeps its previous play state.
+
+**One lifecycle.** The executors share three operations.
+
+- **Adopt** a plan through `Engine::adopt` (`adoptSwap`, `adoptSettle`), §1.6.
+- **Leave an epoch** through `Engine::leaveEpoch` on a seek, pause or loop
+  change. (a) The caller supplies the heard end of the previous epoch, using
+  the in-callback executor's own stream, the live region's `playedStream`, or
+  the renderer's `relocate()`, whose bounded wait for the callback (§2.1,
+  ADR-0028, unbounded under `EngineTestAccess`'s patient relocate so a missed
+  wake hangs a threaded test instead of timing out) stays outside real-time
+  code and defers the leave until `settleLeave` on expiry. (b) Leave
+  bookkeeping runs `leaveLaunchEpoch` (with a verdict only on the device
+  thread, which also publishes the end via `noteHeardEnd`), updates its
+  `Side`'s `launchLeft*`, calls `takeBackNodes` for its `NodeClass`, and calls
+  `markLeft` with its `ExecutorMask`. (c) Relocation moves `Callback` and
+  `Renderer` to the seek sample or heard position with `locateOwn` (which runs
+  `locateClass` with `restartConsole = true`) and `resetOwned`. The live region
+  defers relocation and reset to `liveRender` once the renderer has placed the
+  epoch (`epochDone_ >= rtEpoch_`). While a non-continuous seek or pause awaits
+  placement (`!entered_`), `adoptSettle` locates non-continuous live nodes at
+  the old position and `liveRender` processes monitored inputs as on a stopped
+  transport (holding position with playback, capture and clicks idle), while an
+  exact continuous handoff (`entered_`) still outputs silence until placed to
+  preserve renderer state (ADR-0116). (d) Publication records the entered epoch
+  in `epochDone_`/`epochStart_` (renderer), `rtEpoch_`/`rtPosEpoch_`
+  (in-callback), or `rtEpoch_`/`rtEpochSeen_` (live). `LeaveArgs` names the
+  per-executor flags (`mask`, `side`, `judges`, `defersRelocation`).
+- **Start or stop** through `Engine::transition` on the in-callback executor
+  and renderer. On pause, `leaveEpoch` resets the processors once. The stop
+  transition only clears `playing_`, even if a pending rate plan delays that
+  transition to a later pass. A count-in that interrupts playback within the
+  same epoch requires its own reset in `cycleBody`. On start, `transition`
+  locates and resets the non-live nodes (`Rendered` on the callback, `All`
+  on the renderer). It clears voices, held notes and pending releases so
+  playback starts like an offline render. The live region keeps monitoring
+  through a start and resets in `liveRender` when the pause epoch is placed.
 
 In every executor the leave's bookkeeping, `takeBackNodes` included,
 precedes the relocation, and the transition follows both. The threaded

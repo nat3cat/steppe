@@ -111,7 +111,27 @@ struct EngineTestAccess {
         e.shared_.xport.loopOn_.store(true);
         e.shared_.xport.epoch_.fetch_add(1);
     }
+    // pause()'s and playCountIn()'s writes, held between beginWrite and
+    // endWrite as if preempted before they are published.
+    static void stopAndEpoch(Engine& e) {
+        e.shared_.count.countFrames_.store(0);
+        e.shared_.count.countSeq_.fetch_add(1);
+        e.shared_.xport.wantPlaying_.store(false);
+        e.shared_.xport.epoch_.fetch_add(1);
+    }
+    static void countAndPlay(Engine& e, std::int64_t frames, std::int64_t beat, int bar) {
+        e.shared_.count.countFrames_.store(frames);
+        e.shared_.count.countBeat_.store(beat);
+        e.shared_.count.countBar_.store(bar);
+        e.shared_.count.countSeq_.fetch_add(1);
+        e.shared_.xport.wantPlaying_.store(true);
+    }
     static void endWrite(Engine& e, std::uint64_t seq) { e.shared_.xport.xportSeq_.store(seq + 2); }
+    // Read between manual cycles (transport() waits out a held write).
+    static bool counting(const Engine& e) { return e.shared_.count.counting_.load(); }
+    static bool callbackPlaying(const Engine& e) {
+        return e.exec_[std::size_t(Executor::Callback)].playing_;
+    }
     static std::uint64_t epoch(const Engine& e) { return e.shared_.xport.epoch_.load(); }
     // Whether the renderer's leave of an epoch still waits for the callback's
     // end (settleLeave; round 201 F2).

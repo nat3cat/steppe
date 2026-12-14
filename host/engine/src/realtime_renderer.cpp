@@ -19,15 +19,15 @@
 
 namespace supple::engine {
 
-std::uint64_t Engine::relocate(std::uint64_t previous, bool& relocated) {
+std::uint64_t Engine::relocate(std::uint64_t previous, TransportSnapshot& t) {
     ExecutorState& rx = exec(Executor::Renderer);
-    // The newest epoch with its own seek and loop (never a loop or seek of a
-    // later epoch paired with this one). Bounded like the callback's read: the
-    // renderer is its plugins' audio thread, so it never waits for the main
-    // thread to finish a write. A write in progress leaves this pass without
-    // relocating (the epoch still differs from `seen`, so the loop tries again
-    // after publication wakes it).
-    TransportSnapshot t;
+    // The newest epoch with its own seek, loop and play request (never a
+    // loop, seek or stop of a later epoch paired with this one). Bounded like
+    // the callback's read: the renderer is its plugins' audio thread, so it
+    // never waits for the main thread to finish a write. A write in progress
+    // leaves this pass without relocating (the epoch still differs from
+    // `seen`, so the loop tries again after publication wakes it), and
+    // `t` as it was.
     if (!readTransport(t, kRendererTransportTries)) return previous;
     const std::uint64_t epoch = t.epoch;
     // Waits, bounded by `safety`, for the callback to enter `epoch` (it wakes
@@ -82,9 +82,7 @@ std::uint64_t Engine::relocate(std::uint64_t previous, bool& relocated) {
         // changes, the fallback (rx.epochStart_, where the renderer's epoch began)
         // would jump playback back by up to the render-ahead span.
         if (start_.midiSource_->ownsThread())
-            awaitEntered(shared_.xport.wantPlaying_.load(std::memory_order_acquire)
-                             ? rendererSafetyTimeout()
-                             : std::chrono::seconds(1));
+            awaitEntered(t.want ? rendererSafetyTimeout() : std::chrono::seconds(1));
         args.heardAt = playedPosition(previous, rx.epochStart_);
     }
     // Where hearing ended in the epoch left: the callback's end once it has
@@ -98,7 +96,7 @@ std::uint64_t Engine::relocate(std::uint64_t previous, bool& relocated) {
         args.heard = playedStream(previous);
     else
         args.heard = heardEnd(previous);
-    if (leaveEpoch(rx, t, args)) relocated = true;
+    leaveEpoch(rx, t, args);
     return epoch;
 }
 
@@ -239,6 +237,9 @@ void Engine::rendererLoop(std::uint64_t seen) {
             }
             shared_.rendered.renderedStream_.store(rx.stream_, std::memory_order_release);
         }
+        // The transport this pass acts on, read whole: replaced by the one a
+        // relocation below takes, so that its play request is always that of
+        // its epoch (a stop is never acted on without the pause's epoch).
         TransportSnapshot control;
         if (!readTransport(control, kRendererTransportTries)) continue;
         detail::Plan* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
@@ -269,8 +270,7 @@ void Engine::rendererLoop(std::uint64_t seen) {
                                                            std::memory_order_acquire));
         if (adoptable && plan && plan->rateEnabled) {
             const auto ready =
-                detail::rateAdoption(*plan, rx.plan_, rx.stream_, control.epoch,
-                                     shared_.xport.wantPlaying_.load(std::memory_order_acquire));
+                detail::rateAdoption(*plan, rx.plan_, rx.stream_, control.epoch, control.want);
             if (ready == detail::RateAdoption::Reseek) {
                 shared_.rate.rateReseekGeneration_.store(plan->generation,
                                                          std::memory_order_release);
@@ -278,7 +278,6 @@ void Engine::rendererLoop(std::uint64_t seen) {
             }
             adoptable = ready == detail::RateAdoption::Ready;
         }
-        bool relocated = false;  // this pass relocated, resetting what it owns
         if (adoptable) {
             // Both halves follow the callback's real-time rules. The
             // relocation between them, when the epoch moved, may wait for the
@@ -288,7 +287,7 @@ void Engine::rendererLoop(std::uint64_t seen) {
             detail::Plan* const previous = adoptSwap(rx, plan, args);
             if (plan) {
                 if (shared_.xport.epoch_.load(std::memory_order_acquire) != seen) {
-                    seen = relocate(seen, relocated);
+                    seen = relocate(seen, control);
                     plan->handContinuable = false;  // what was carried belongs to the old epoch
                 }
                 args.epoch = seen;
@@ -300,12 +299,13 @@ void Engine::rendererLoop(std::uint64_t seen) {
                       self);  // let go by the callback
         }
         if (shared_.xport.epoch_.load(std::memory_order_acquire) != seen)
-            seen = relocate(seen, relocated);
+            seen = relocate(seen, control);
         if (rx.plan_ && rx.plan_->rateEnabled && rx.plan_->rateEpochSeekSequence != rx.seekSeen_)
             continue;
-        if (const bool want = shared_.xport.wantPlaying_.load(std::memory_order_acquire);
-            want != rx.playing_) {
-            transition(rx, want, relocated);
+        // If a newer relocation is still pending, keep playing the old
+        // epoch until we can take its replacement as a whole.
+        if (control.epoch == seen && control.want != rx.playing_) {
+            transition(rx, control.want);
             shared_.played.reportedPlaying_.store(rx.playing_);
             notifyMain();
         }

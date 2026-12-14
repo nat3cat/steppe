@@ -7,11 +7,17 @@ Behaviour is pinned by characterization tests in
 helpers), ADR-0028 (renderer waits) and ADR-0097 (epoch leaves, heard ends).
 Contracts: `docs/specs/engine.md` §1.6 and §2 (real-time execution).
 
-**Amendment, 2026-12-14:** [ADR-0116](0116-device-transport-smoothing-and-gap-reprime.md)
-adds `smoother_` and `rtReprime_` to `CallbackState`, shapes unmonitored
-device output cuts in every executor and keeps monitored inputs audible in
-split `liveRender` (with non-continuous `adoptSettle` locating at the old
-position) while a seek or pause awaits renderer placement.
+**Amended 2026-12-14.** The play request and count-in now travel with the
+epoch in one transport snapshot. Each executor resets once when leaving the
+epoch on pause. See [the engine spec, §2.5](../specs/engine.md).
+
+**Amendment, 2026-12-14:** Transport requests (epoch, seek, loop, `wantPlaying_`
+and count-in) now publish together under `xportSeq_` as one bounded
+`TransportSnapshot`, and `CallbackState::xport_` replaces
+`ExecutorState::xportSeen_` and separate callback play and count fields.
+`leaveEpoch` returns `void` and `transition(ExecutorState&, bool want)` drops
+`relocated` and its stop reset because every pause carries a new epoch. See
+`docs/specs/engine.md` §2.5 for current state and lifecycle rules.
 
 ## Context
 

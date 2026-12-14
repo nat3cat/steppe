@@ -211,6 +211,7 @@ Status Engine::start(Backend& backend, const BackendConfig& config) {
     // Kept across plan swaps; slots for a plan's strips are assigned in load().
     shared_.outputs.meters_ = std::make_shared<MeterBank>();
     if (start_.mainWake_) shared_.outputs.meters_->setMainThreadWake(*start_.mainWake_);
+    callback().xport_ = transportSnapshot();
     if (start_.options_.anticipative) {
         // Allocated before the backend starts: its callbacks read the ring at
         // once. Every ring (this one, and each plan's frontier, record and
@@ -229,7 +230,7 @@ Status Engine::start(Backend& backend, const BackendConfig& config) {
         start_.ring_ = std::make_unique<detail::ChunkRing>(ringChunks(start_.options_.renderBlock),
                                                            start_.options_.renderBlock, false,
                                                            start_.deviceOutputs_);
-        const TransportSnapshot t = transportSnapshot();  // the main thread writes it
+        const TransportSnapshot& t = callback().xport_;
         callback().rtEpoch_ = t.epoch;
         callback().loopC_ = t.loop;
         callback().rtOffset_ = 0;
@@ -1013,17 +1014,24 @@ Status Engine::loadNow(const model::Session& session, const std::filesystem::pat
 }
 
 template <class F>
-void Engine::writeTransport(F&& change) {
-    captureRelocating();  // ADR-0097 L4: a capture ends at a relocation
+void Engine::publishTransport(F&& change) {
     const std::uint64_t seq = shared_.xport.xportSeq_.load(std::memory_order_relaxed);
     shared_.xport.xportSeq_.store(seq + 1, std::memory_order_relaxed);  // odd: being written
     std::atomic_thread_fence(std::memory_order_release);
     change();
-    shared_.xport.epoch_.fetch_add(
-        1, std::memory_order_release);  // anticipative: drop what is rendered
     shared_.xport.xportSeq_.store(seq + 2, std::memory_order_release);
     wakeRenderer();
     notifyMain();
+}
+
+template <class F>
+void Engine::writeTransport(F&& change) {
+    captureRelocating();  // ADR-0097 L4: a capture ends at a relocation
+    publishTransport([&] {
+        change();
+        shared_.xport.epoch_.fetch_add(
+            1, std::memory_order_release);  // anticipative: drop what is rendered
+    });
 }
 
 bool Engine::seekToPlayStart() {
@@ -1054,16 +1062,31 @@ bool Engine::seekToPlayStart() {
     return true;
 }
 
-void Engine::play() {
+void Engine::play() { startPlay(nullptr); }
+
+void Engine::startPlay(const CountRequest* count) {
     if (!seekToPlayStart()) return;
     placeCapture();  // a capture armed while stopped begins at the play position
-    shared_.xport.wantPlaying_.store(true, std::memory_order_release);
-    wakeRenderer();
-    notifyMain();
+    // The play request, with its count, as one transport write in the epoch
+    // it plays: the executors take neither without the other.
+    publishTransport([&] {
+        if (count) {
+            shared_.count.countFrames_.store(count->frames, std::memory_order_relaxed);
+            shared_.count.countBeat_.store(count->beat, std::memory_order_relaxed);
+            shared_.count.countBar_.store(count->bar, std::memory_order_relaxed);
+            shared_.count.countSeq_.fetch_add(1, std::memory_order_relaxed);
+        }
+        shared_.xport.wantPlaying_.store(true, std::memory_order_release);
+    });
 }
+
 void Engine::pause() {
-    shared_.xport.wantPlaying_.store(false, std::memory_order_release);
-    writeTransport([] {});
+    writeTransport([&] {
+        // Cancel a count even if play() follows before the next device cycle.
+        shared_.count.countFrames_.store(0, std::memory_order_relaxed);
+        shared_.count.countSeq_.fetch_add(1, std::memory_order_relaxed);
+        shared_.xport.wantPlaying_.store(false, std::memory_order_release);
+    });
 }
 void Engine::seek(double seconds) {
     auto ready = prepareSeek(seconds);
@@ -1133,19 +1156,26 @@ void Engine::setLoop(double startSeconds, double endSeconds, bool on) {
     });
 }
 
-bool Engine::readTransport(TransportSnapshot& t, int tries, std::uint64_t* seqOut) const SUPPLE_RT {
+bool Engine::readTransport(TransportSnapshot& out, int tries) const SUPPLE_RT {
     for (int i = 0; i < tries; ++i) {
         const std::uint64_t seq = shared_.xport.xportSeq_.load(std::memory_order_acquire);
         if (seq & 1) continue;
+        TransportSnapshot t;
+        t.sequence = seq;
         t.epoch = shared_.xport.epoch_.load(std::memory_order_relaxed);
         t.seekSeq = shared_.xport.seekSeq_.load(std::memory_order_relaxed);
         t.seekSample = shared_.xport.seekSample_.load(std::memory_order_relaxed);
         t.loop.start = shared_.xport.loopStart_.load(std::memory_order_relaxed);
         t.loop.end = shared_.xport.loopEnd_.load(std::memory_order_relaxed);
         t.loop.on = shared_.xport.loopOn_.load(std::memory_order_relaxed);
+        t.want = shared_.xport.wantPlaying_.load(std::memory_order_relaxed);
+        t.countSeq = shared_.count.countSeq_.load(std::memory_order_relaxed);
+        t.countFrames = shared_.count.countFrames_.load(std::memory_order_relaxed);
+        t.countBeat = shared_.count.countBeat_.load(std::memory_order_relaxed);
+        t.countBar = shared_.count.countBar_.load(std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_acquire);
         if (shared_.xport.xportSeq_.load(std::memory_order_relaxed) == seq) {
-            if (seqOut) *seqOut = seq;
+            out = t;
             return true;
         }
     }
@@ -2164,22 +2194,19 @@ void Engine::cycle(const float* const* in, float* const* out, std::uint32_t fram
 
 void Engine::cycleTransport(const float* const* in, float* const* out,
                             std::uint32_t frames) SUPPLE_RT {
-    // The play request first, then a count-in request (playCountIn stores them
-    // in the other order), so this cycle cannot play past a count it missed.
-    callback().want_ = shared_.xport.wantPlaying_.load(std::memory_order_acquire);
-    if (const std::uint64_t seq = shared_.count.countSeq_.load(std::memory_order_acquire);
-        seq != callback().countSeen_) {
-        callback().countSeen_ = seq;
-        callback().countLeft_ = shared_.count.countFrames_.load(std::memory_order_relaxed);
-        callback().countBeatA_ = shared_.count.countBeat_.load(std::memory_order_relaxed);
-        callback().countBarA_ = shared_.count.countBar_.load(std::memory_order_relaxed);
+    // A concurrent write leaves this cycle on the last complete request.
+    auto& xport = callback().xport_;
+    if (shared_.xport.xportSeq_.load(std::memory_order_acquire) != xport.sequence)
+        readTransport(xport, kAudioTransportTries);
+    if (xport.countSeq != callback().countSeen_) {
+        callback().countSeen_ = xport.countSeq;
+        callback().countLeft_ = xport.countFrames;
         callback().countPos_ = 0;
     }
-    if (!callback().want_) callback().countLeft_ = 0;  // a stop cancels the count
+    shared_.count.counting_.store(callback().countLeft_ > 0, std::memory_order_relaxed);
     if (callback().countLeft_ > 0) {
         // The count holds the transport for its part of this cycle (heard as
         // stopped, plus the clicks); the rest of the cycle plays.
-        shared_.count.counting_.store(true, std::memory_order_relaxed);
         const auto k =
             static_cast<std::uint32_t>(std::min<std::int64_t>(callback().countLeft_, frames));
         callback().countHold_ = true;
@@ -2213,7 +2240,7 @@ void Engine::runSync(const float* const* in, float* const* out, std::uint32_t fr
     const auto epochAfter = shared_.played.timelineEpoch_.load(std::memory_order_acquire);
     // The timeline is published only for a cycle that played.
     const bool playing =
-        callback().want_ && !shared_.count.counting_.load(std::memory_order_relaxed) &&
+        callback().xport_.want && !shared_.count.counting_.load(std::memory_order_relaxed) &&
         epochAfter == callback().rtEpoch_ && (after != timelineBefore || epochAfter != epochBefore);
     double before = timelineBefore;
     // A loop wrap inside the cycle: the timeline ran from `before` to the
@@ -2379,12 +2406,8 @@ void Engine::cycleBody(const float* const* in, float* const* out, std::uint32_t 
         shared_.played.cycles_.fetch_add(1, std::memory_order_release);
         return;
     }
-    TransportSnapshot xport;
-    std::uint64_t xportSeq = 0;
-    const bool xportNew =
-        shared_.xport.xportSeq_.load(std::memory_order_acquire) != cx.xportSeen_ &&
-        readTransport(xport, kAudioTransportTries, &xportSeq);
-    const auto handEpoch = xportNew ? xport.epoch : callback().rtEpoch_;
+    const TransportSnapshot& xport = callback().xport_;
+    const auto handEpoch = xport.epoch;
     detail::Plan* plan = cx.plan_;
     if (shared_.rate.rateScheduling_.load(std::memory_order_acquire)) {
         for (detail::Plan* candidate = nullptr; shared_.handoff.planHandoffs_.peek(candidate);) {
@@ -2422,12 +2445,9 @@ void Engine::cycleBody(const float* const* in, float* const* out, std::uint32_t 
               {.executor = Executor::Callback,
                .epoch = callback().rtEpoch_,
                .stream = shared_.played.rtStream_.load(std::memory_order_relaxed)});
-    if (xportNew) {
-        cx.xportSeen_ = xportSeq;
-        callback().loopC_ = xport.loop;
-    }
-    bool relocated = false;  // this cycle reset every instance it owns
-    if (xportNew && xport.epoch != callback().rtEpoch_) {
+    const bool newEpoch = xport.epoch != callback().rtEpoch_;
+    callback().loopC_ = xport.loop;
+    if (newEpoch) {
         // A new epoch (a seek always is one: writeTransport moves the epoch
         // with every seek sequence). A seek goes to its sample; one without
         // (a pause, a loop change) starts afresh where it is, as the
@@ -2447,16 +2467,18 @@ void Engine::cycleBody(const float* const* in, float* const* out, std::uint32_t 
             shared_.played.rtPosEpoch_.load(std::memory_order_relaxed) == callback().rtEpoch_
                 ? shared_.played.rtStream_.load()
                 : 0;
-        relocated = leaveEpoch(cx, xport,
-                               {.executor = Executor::Callback,
-                                .left = callback().rtEpoch_,
-                                .heard = heard,
-                                .heardAt = cx.pos_});
+        leaveEpoch(cx, xport,
+                   {.executor = Executor::Callback,
+                    .left = callback().rtEpoch_,
+                    .heard = heard,
+                    .heardAt = cx.pos_});
     }
-    // Once: a pause's new epoch has just reset what it owns (twice was a
-    // second round trip to each bridged plug-in; round 217). Starting, its
-    // non-live nodes start over; monitored strips play on.
-    if (const bool want = wantNow(); want != cx.playing_) transition(cx, want, relocated);
+    if (const bool want = wantNow(); want != cx.playing_) {
+        // A pause always resets at the epoch boundary. Only starting a
+        // count-in during playback can stop this executor without one.
+        if (!newEpoch && callback().countHold_) resetOwned(cx);
+        transition(cx, want);
+    }
     if (plan) {
         startFree(cx.processing_, &plan->instances, &cx.processing_);  // any refused, retried
         // For monitored inputs (audio and MIDI).
@@ -2635,7 +2657,7 @@ Engine::Pulled Engine::pullAhead(float* const* out, std::uint32_t frames) SUPPLE
         silence(out, 0, frames);
         if (reprime) {
             callback().rtReprime_ = std::max<std::int64_t>(0, callback().rtReprime_ - frames);
-            if (shared_.xport.wantPlaying_.load(std::memory_order_relaxed))
+            if (callback().xport_.want)  // the play request with this cycle's epoch
                 shared_.counters.misses_.fetch_add(1, std::memory_order_relaxed);
         }
         return {kNothingPlayed, 0, 0, false};
@@ -2700,7 +2722,7 @@ Engine::Pulled Engine::pullAhead(float* const* out, std::uint32_t frames) SUPPLE
     if (done > 0) callback().rtPrimed_ = true;
     if (done < frames) {
         silence(out, done, frames - done);
-        if (callback().rtPrimed_ && shared_.xport.wantPlaying_.load(std::memory_order_relaxed)) {
+        if (callback().rtPrimed_ && callback().xport_.want) {
             shared_.counters.misses_.fetch_add(1, std::memory_order_relaxed);
             callback().rtReprime_ = prerollFrames(frames);  // re-prime before playing on
         }
@@ -2971,7 +2993,7 @@ void Engine::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Plan* pre
     }
 }
 
-bool Engine::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
+void Engine::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
                         const LeaveArgs& args) SUPPLE_RT {
     assert(&x == &exec_[static_cast<std::size_t>(args.executor)]);
     const NodeClass cls = nodeClass(args.executor);
@@ -3007,7 +3029,6 @@ bool Engine::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
     // live region places itself once the renderer has placed the epoch
     // (liveRender, afresh: locateClass and resetOwned at the heard
     // position); until then its position is the old epoch's.
-    bool relocated = false;
     if (args.defersRelocation()) {
         x.ready_ = x.entered_ = false;  // a new epoch: the live region starts afresh
     } else {
@@ -3017,8 +3038,7 @@ bool Engine::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
         } else {
             x.pos_ = args.heardAt;
         }
-        relocated = x.plan_ != nullptr;
-        if (relocated) {
+        if (x.plan_) {
             locateOwn(*x.plan_, x.pos_, cls);
             resetOwned(x);
         }
@@ -3070,12 +3090,10 @@ bool Engine::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
         wakeRenderer();
         notifyMain();
     }
-    return relocated;
 }
 
-void Engine::transition(ExecutorState& x, bool want, bool relocated) SUPPLE_RT {
+void Engine::transition(ExecutorState& x, bool want) SUPPLE_RT {
     x.playing_ = want;
-    if (!want && !relocated) resetOwned(x);  // no hanging notes
     // Its non-live nodes: on the in-callback executor, which runs every
     // node, the rendered class (monitored strips play on); the renderer owns
     // nothing else.
@@ -3089,10 +3107,9 @@ void Engine::transition(ExecutorState& x, bool want, bool relocated) SUPPLE_RT {
 void Engine::anticipativeCycle(const float* const* in, float* const* out, std::uint32_t frames,
                                std::uint32_t midiBase) SUPPLE_RT {
     ExecutorState& lx = exec(Executor::Live);
-    TransportSnapshot xport;
-    if (shared_.xport.epoch_.load(std::memory_order_acquire) != callback().rtEpoch_ &&
-        readTransport(xport,
-                      kAudioTransportTries)) {  // else: the main thread is writing, next cycle
+    // The epoch cycleTransport read with the play request (a write in
+    // progress: the one before, until a later cycle reads it whole).
+    if (const TransportSnapshot& xport = callback().xport_; xport.epoch != callback().rtEpoch_) {
         if (callback().clickSeekSeen_ != xport.seekSeq) {
             callback().clickAge_ = -1;
             callback().clickSeekSeen_ = xport.seekSeq;
@@ -3103,10 +3120,10 @@ void Engine::anticipativeCycle(const float* const* in, float* const* out, std::u
         // anything newer. The live region has no start/stop of its own: it
         // plays on through a start, and a pause's new epoch resets it once,
         // where liveRender relocates it.
-        (void)leaveEpoch(lx, xport,
-                         {.executor = Executor::Live,
-                          .left = callback().rtEpoch_,
-                          .heard = playedStream(callback().rtEpoch_)});
+        leaveEpoch(lx, xport,
+                   {.executor = Executor::Live,
+                    .left = callback().rtEpoch_,
+                    .heard = playedStream(callback().rtEpoch_)});
     }
     const std::uint64_t e = callback().rtEpoch_;
     const bool playing = wantNow();
