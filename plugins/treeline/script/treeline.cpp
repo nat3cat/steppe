@@ -1098,10 +1098,7 @@ struct Treeline : Effect {
         g.setStroke(Theme::text, 2);
         g.strokeLine(x + cos(at) * (r - 16), y + sin(at) * (r - 16), x + cos(at) * (r - 9),
                      y + sin(at) * (r - 9));
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.align(TextAlign::Center, TextBaseline::Middle);
-        g.fillText(name, x, y - r - 12);
+        g.label(name, x, y - r - 12, TextAlign::Center);
     }
 
     void valueStyle(Canvas& g, double size) {

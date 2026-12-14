@@ -1828,10 +1828,7 @@ struct Yarrow : Effect {
         g.setStroke(Theme::text, 2);
         g.strokeLine(cx + cos(at) * (r - 14), cy + sin(at) * (r - 14), cx + cos(at) * (r - 8),
                      cy + sin(at) * (r - 8));
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.align(TextAlign::Center, TextBaseline::Middle);
-        g.fillText(label, cx, cy - r - 11);
+        g.label(label, cx, cy - r - 11, TextAlign::Center);
         g.globalAlpha(1.0);
     }
 

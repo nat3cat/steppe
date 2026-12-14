@@ -1642,6 +1642,11 @@ class Canvas {
     void strokeCircle(double x, double y, double radius);
     void fillEllipse(double x, double y, double radiusX, double radiusY);
     void strokeArc(double x, double y, double radius, double startAngle, double endAngle);
+    // A knob's lit arc on the track from 7 to 5 o'clock (0.75 pi, sweeping
+    // 1.5 pi clockwise), stroked in the current style between two positions
+    // on it (0..1): from `from` (0.5 for a bipolar knob) to `norm`, if they
+    // differ. Returns the angle at `norm`, for the knob's pointer.
+    double dialArc(double x, double y, double radius, double norm, double from);
 
     // Themed editor components. buttonFace also sets up the caption style.
     void shadedPanel(double x, double y, double w, double h, int bottom);

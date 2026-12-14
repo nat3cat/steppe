@@ -878,6 +878,8 @@ TEST_CASE("editor code reads parameters and Shared members, and keeps the rest a
                      "  g.fillStyle(Theme::accent);\n"
                      "  g.textAlign(TextAlign::Center);\n"
                      "  g.fillText(gain.text(), 10, 40);\n"
+                     "  const double at = g.dialArc(50, 50, 20, gain.normalized(), 0.5);\n"
+                     "  g.label(\"Gain\", 50 + cos(at) * 30, 50 + sin(at) * 30, TextAlign::Left);\n"
                      "}")) == "");
     CHECK(firstError(plugin("double zoom = 1.0;\nAudioFile s = audioFile(\"S\");\n" + process +
                             "void editor(Editor& e) {\n"

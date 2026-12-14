@@ -1457,26 +1457,14 @@ struct Bracken : Effect {
         g.lineCap(LineCap::Round);
         g.setStroke(kInk, r > 34 ? 6 : 5);
         g.strokeArc(x, y, r, start, start + sweep);
-        const double at = start + sweep * clamp(norm, 0.0, 1.0);
-        const double from = bipolar ? start + 0.5 * sweep : start;
         g.setStroke(colour, r > 34 ? 4.5 : 3.5);
-        if (abs(at - from) > 0.001) {
-            g.beginPath();
-            if (at >= from)
-                g.arc(x, y, r, from, at);
-            else
-                g.arc(x, y, r, at, from);
-            g.stroke();
-        }
+        const double at = g.dialArc(x, y, r, norm, bipolar ? 0.5 : 0.0);
         g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
         g.fillCircle(x, y, r - 7);
         g.setStroke(Theme::text, 2);
         g.strokeLine(x + cos(at) * (r - 16), y + sin(at) * (r - 16), x + cos(at) * (r - 9),
                      y + sin(at) * (r - 9));
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.align(TextAlign::Center, TextBaseline::Middle);
-        g.fillText(name, x, y - r - 12);
+        g.label(name, x, y - r - 12, TextAlign::Center);
     }
 
     void valueStyle(Canvas& g) {

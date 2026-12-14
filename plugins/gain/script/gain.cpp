@@ -76,20 +76,11 @@ struct Gain : Effect {
 
         // The track from 7 to 5 o'clock, lit from 0 dB at the top to the value.
         const double start = 0.75 * pi, sweep = 1.5 * pi;
-        const double at = start + sweep * clamp(gain.normalized(), 0.0, 1.0);
-        const double base = start + sweep * 0.5;
         g.lineCap(LineCap::Round);
         g.setStroke(kInk, 8);
         g.strokeArc(kX, kY, kR, start, start + sweep);
         g.setStroke(kClay, 6);
-        if (abs(at - base) > 0.001) {
-            g.beginPath();
-            if (at >= base)
-                g.arc(kX, kY, kR, base, at);
-            else
-                g.arc(kX, kY, kR, at, base);
-            g.stroke();
-        }
+        const double at = g.dialArc(kX, kY, kR, gain.normalized(), 0.5);
         // 0 dB: a notch outside the track.
         g.setStroke(Theme::textFaint, 1.5);
         g.strokeLine(kX, kY - kR - 7, kX, kY - kR - 11);

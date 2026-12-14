@@ -1585,6 +1585,14 @@ void Canvas::strokeArc(double x, double y, double radius, double startAngle, dou
     arc(x, y, radius, startAngle, endAngle);
     stroke();
 }
+double Canvas::dialArc(double x, double y, double radius, double norm, double from) {
+    const double start = 0.75 * pi, sweep = 1.5 * pi;
+    const double at = start + sweep * clamp(norm, 0.0, 1.0);
+    const double base = start + sweep * clamp(from, 0.0, 1.0);
+    if (std::abs(at - base) > 0.001)
+        strokeArc(x, y, radius, std::min(at, base), std::max(at, base));
+    return at;
+}
 void Canvas::shadedPanel(double x, double y, double w, double h, int bottom) {
     linearGradient(0, y, 0, y + h, Theme::surface, bottom);
     fillRoundRect(x, y, w, h, 10);

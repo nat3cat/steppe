@@ -906,6 +906,8 @@ void Builtins::addEditor() {
     r.method<&C::strokeArc>(
         g, "void strokeArc(double x, double y, double radius, double startAngle, double endAngle)",
         ui);
+    r.method<&C::dialArc>(
+        g, "double dialArc(double x, double y, double radius, double norm, double from)", ui);
     r.method<&C::shadedPanel>(
         g, "void shadedPanel(double x, double y, double w, double h, int bottom)", ui);
     r.method<&C::shadedWell>(

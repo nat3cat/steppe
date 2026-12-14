@@ -1608,17 +1608,9 @@ struct Pollard : Instrument {
         g.lineCap(LineCap::Round);
         g.setStroke(kInk, r > 16 ? 5.0 : 4.0);
         g.strokeArc(x, y, r, from0, from0 + sweep);
-        const double at = from0 + sweep * clamp(editorParam(code).normalized(), 0.0, 1.0);
-        const double from = bipolar(code) ? from0 + 0.5 * sweep : from0;
         g.setStroke(dialColour[k], r > 16 ? 3.6 : 3.0);
-        if (abs(at - from) > 0.001) {
-            g.beginPath();
-            if (at >= from)
-                g.arc(x, y, r, from, at);
-            else
-                g.arc(x, y, r, at, from);
-            g.stroke();
-        }
+        const double at =
+            g.dialArc(x, y, r, editorParam(code).normalized(), bipolar(code) ? 0.5 : 0.0);
         g.radialGradient(x, y - r * 0.25, 2, r - 3, hot ? kKnobHot : kKnobLight, kKnobDark);
         g.fillCircle(x, y, r - 5.5);
         g.setStroke(Theme::text, 1.8);

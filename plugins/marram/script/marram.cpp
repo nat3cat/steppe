@@ -3569,17 +3569,8 @@ struct Marram : Instrument {
         g.lineCap(LineCap::Round);
         g.setStroke(kInk, r > 20 ? 5.5 : 4.5);
         g.strokeArc(x, y, r, start, start + sweep);
-        const double at = start + sweep * clamp(readParam(code, 0), 0.0, 1.0);
-        const double from = bipolar(code) ? start + 0.5 * sweep : start;
         g.setStroke(dialColour[k], r > 20 ? 4.0 : 3.2);
-        if (abs(at - from) > 0.001) {
-            g.beginPath();
-            if (at >= from)
-                g.arc(x, y, r, from, at);
-            else
-                g.arc(x, y, r, at, from);
-            g.stroke();
-        }
+        const double at = g.dialArc(x, y, r, readParam(code, 0), bipolar(code) ? 0.5 : 0.0);
         g.radialGradient(x, y - r * 0.25, 2, r - 3, hot ? kKnobHot : kKnobLight, kKnobDark);
         g.fillCircle(x, y, r - 6);
         g.setStroke(Theme::text, 1.8);

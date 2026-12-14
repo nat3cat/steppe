@@ -932,10 +932,7 @@ struct Sundew : Effect {
         g.setStroke(Theme::text, 2);
         g.strokeLine(x + cos(at) * (r - 14), y + sin(at) * (r - 14), x + cos(at) * (r - 8),
                      y + sin(at) * (r - 8));
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.align(TextAlign::Center, TextBaseline::Middle);
-        g.fillText(name, x, y - r - 11);
+        g.label(name, x, y - r - 11, TextAlign::Center);
         g.globalAlpha(1.0);
     }
 
