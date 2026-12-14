@@ -13,11 +13,51 @@ namespace supple::engine {
 class Backend;
 namespace detail {
 
+// The Auto helper count: how many helpers a job wakes, from its graph's
+// static cost (TaskGraph::prefixStages, prefixBridged) and the measured time
+// of callbacks that have ended. Plain state the callback owns (enable() runs
+// on main before the pool is published): no clock, atomics, loops or graph
+// references. It seeds a graph serial unless it is large, adds one helper
+// when a callback's p99 passes a share of its period and removes one only
+// after sustained low use, never below the jobs' blocking bridged width.
+class LiveDemand {
+  public:
+    static constexpr std::uint32_t kWindow = 128;    // callbacks per p99 estimate
+    static constexpr std::uint32_t kGrowAfter = 16;  // the fewest before adding a helper
+    static constexpr unsigned kHold = 4;             // quiet windows before removing one
+
+    // Main thread, before publication. `elevated`: real-time helpers, which
+    // join sooner, so less pressure adds one.
+    void enable(bool elevated);
+    bool enabled() const { return enabled_; }
+    // Callback: the helpers for a job on `g`, of `cap` (> 0) it could use.
+    unsigned select(const TaskGraph& g, unsigned cap) SUPPLE_RT;
+    // Callback, once after its last job: its time and its period.
+    void endCallback(std::int64_t elapsedNs, std::int64_t budgetNs) SUPPLE_RT;
+    unsigned level() const { return level_; }  // the callback's (or a test's)
+
+  private:
+    struct Shape {
+        std::uint32_t tasks = 0, stages = 0, bridged = 0, parallelism = 0;
+        unsigned cap = 0;
+        bool operator==(const Shape&) const = default;
+    };
+    Shape shape_;  // the last job's, by value
+    bool enabled_ = false;
+    bool measured_ = false;  // this callback ran a job with a choice
+    bool rebound_ = false;   // a helper was removed and no window has passed since
+    std::int64_t upPercent_ = 0;
+    unsigned level_ = 0, floor_ = 0;
+    unsigned hold_ = kHold, quiet_ = 0;             // quiet windows needed, and in a row
+    std::uint32_t seen_ = 0, high_ = 0, busy_ = 0;  // this window's callbacks
+};
+
 class LiveWorkers {
   public:
     using Fn = Workers::Fn;
     // Test seams: Join precedes the claim; Claimed precedes the open check;
-    // Entered/Leave surround job access. Published/JoinWait run on the caller.
+    // Entered/Leave surround job access; Missed: the job was closed or chose
+    // fewer helpers. Published/JoinWait run on the caller.
     // Park: a helper is about to wait within a job, which it does only while
     // one of the job's bridged calls blocks (ADR-0085).
     enum class Event { Join, Claimed, Entered, Leave, Missed, Idle, Published, JoinWait, Park };
@@ -43,10 +83,21 @@ class LiveWorkers {
     static unsigned maxHelpers();
     Status configure(Backend& backend);
     ThreadPolicy policy();  // main thread: the first helper's (None without helpers)
+    // Main thread, after configure() and before publication: Auto chooses
+    // each job's helpers (LiveDemand). Without it a job takes every helper
+    // it can use, as an explicit helper count asks.
+    void enableAuto();
+    const LiveDemand& demand() const { return demand_; }  // the callback's (or a test's)
     // One callback at a time. No helper can access this job after return.
     // The graph's serial tail (TaskGraph::serialFrom) runs on the callback
-    // after the rest, with helpers released.
-    void run(TaskGraph& graph, Fn fn, void* context) SUPPLE_RT;
+    // after the rest, with helpers released. Returns the helpers it chose
+    // (0: the caller ran every task).
+    unsigned run(TaskGraph& graph, Fn fn, void* context) SUPPLE_RT;
+    // The callback, once after its last run(): its time and its period, which
+    // Auto weighs for later callbacks' jobs. Nothing without Auto.
+    void endCallback(std::int64_t elapsedNs, std::int64_t budgetNs) SUPPLE_RT {
+        demand_.endCallback(elapsedNs, budgetNs);
+    }
 
   private:
     void shutDown();
@@ -83,6 +134,10 @@ class LiveWorkers {
     // Tasks the job's threads run together: graph.serialFrom, published with
     // job_. The callback runs the rest alone, in order, once these finish.
     std::uint32_t parallelEnd_ = 0;
+    // The helpers the job chose, published with job_: only helpers below it
+    // enter, so a wake left from a wider job cannot widen this one.
+    unsigned width_ = 0;
+    LiveDemand demand_;
     // The callback's bridge deadline for this job (ADR-0081), which helpers
     // take for their bridged calls; 0 for none.
     std::int64_t deadline_ = 0;

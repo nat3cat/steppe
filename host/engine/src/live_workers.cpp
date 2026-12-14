@@ -15,6 +15,73 @@
 
 namespace supple::engine::detail {
 
+namespace {
+// A graph seeds one helper per this much static weight (prefix tasks plus
+// their stages): 128 strips of one plug-in seed one, 32 or 64 seed none.
+constexpr std::uint64_t kWeightPerHelper = 160;
+// A callback is high above this share of its period (percent), and busy
+// above kBusyPercent. Normal-priority helpers join later, so they need more.
+constexpr std::int64_t kUpElevated = 28, kUpNormal = 40, kBusyPercent = 15;
+constexpr unsigned kMaxHold = 64;
+}  // namespace
+
+void LiveDemand::enable(bool elevated) {
+    enabled_ = true;
+    upPercent_ = elevated ? kUpElevated : kUpNormal;
+}
+
+unsigned LiveDemand::select(const TaskGraph& g, unsigned cap) SUPPLE_RT {
+    const Shape shape{std::min(g.serialFrom, g.size()), g.prefixStages, g.prefixBridged,
+                      g.parallelism, cap};
+    if (shape != shape_) {
+        // Another graph: carry the level in proportion to the static weight
+        // (an edit keeps it, a far lighter graph falls to its seed), keep the
+        // blocking bridged width, and gather evidence afresh.
+        const std::uint64_t was = std::uint64_t{shape_.tasks} + shape_.stages;
+        const std::uint64_t weight = std::uint64_t{shape.tasks} + shape.stages;
+        const std::uint64_t carried = was == 0 ? 0 : (level_ * weight + was / 2) / was;
+        const unsigned width = std::min(shape.parallelism, shape.bridged);
+        floor_ = std::min(cap, width > 0 ? width - 1 : 0u);
+        level_ = static_cast<unsigned>(
+            std::clamp<std::uint64_t>(std::max(weight / kWeightPerHelper, carried), floor_, cap));
+        shape_ = shape;
+        hold_ = kHold;
+        quiet_ = seen_ = high_ = busy_ = 0;
+        rebound_ = false;
+    }
+    measured_ = measured_ || cap > floor_;
+    return level_;
+}
+
+void LiveDemand::endCallback(std::int64_t elapsedNs, std::int64_t budgetNs) SUPPLE_RT {
+    if (!measured_) return;  // no job had a choice: no evidence
+    measured_ = false;
+    if (budgetNs <= 0) return;
+    ++seen_;
+    if (elapsedNs * 100 > budgetNs * upPercent_) ++high_;
+    if (elapsedNs * 100 > budgetNs * kBusyPercent) ++busy_;
+    // More than one high callback of a window: its p99 is high, whether the
+    // window has ended or not (kGrowAfter at the least). A spike is one.
+    if (high_ > 1 && seen_ >= kGrowAfter) {
+        if (rebound_) hold_ = std::min(hold_ * 2, kMaxHold);  // the last removal was one too many
+        level_ = std::min(level_ + 1, shape_.cap);
+        rebound_ = false;
+        quiet_ = seen_ = high_ = busy_ = 0;
+        return;
+    }
+    if (seen_ < kWindow) return;
+    // A window without pressure. Remove a helper after hold_ in a row whose
+    // p99 was under kBusyPercent.
+    quiet_ = busy_ > 1 ? 0 : quiet_ + 1;
+    rebound_ = false;
+    if (quiet_ >= hold_ && level_ > floor_) {
+        --level_;
+        quiet_ = 0;
+        rebound_ = true;
+    }
+    seen_ = high_ = busy_ = 0;
+}
+
 LiveWorkers::LiveWorkers(unsigned helpers) : LiveWorkers(helpers, Hooks{}) {}
 LiveWorkers::LiveWorkers(unsigned helpers, Hooks hooks, Backend* backend)
     : slots_(std::make_unique<Slot[]>(helpers)),
@@ -69,6 +136,11 @@ ThreadPolicy LiveWorkers::policy() {
     return threads_.empty()                   ? ThreadPolicy{}
            : nativeBackend_ && startupStatus_ ? ThreadPolicy{ThreadPolicy::Kind::High, 0}
                                               : threadPolicy(threads_.front().native_handle());
+}
+
+void LiveWorkers::enableAuto() {
+    const ThreadPolicy helper = policy();
+    demand_.enable(helper.realtime() || helper.kind == ThreadPolicy::Kind::High);
 }
 
 void LiveWorkers::help(TaskGraph& g, Fn fn, void* context, int self) SUPPLE_RT {
@@ -146,13 +218,14 @@ void LiveWorkers::bridgeWaitEnded(void* self) SUPPLE_RT {
     static_cast<LiveWorkers*>(self)->unpark(0, true);
 }
 
-void LiveWorkers::run(TaskGraph& g, Fn fn, void* context) SUPPLE_RT {
+unsigned LiveWorkers::run(TaskGraph& g, Fn fn, void* context) SUPPLE_RT {
     const auto n = g.size();
-    if (n == 0) return;
-    const unsigned selected = std::min(helpers(), g.parallelism - 1);
+    if (n == 0) return 0;
+    unsigned selected = std::min(helpers(), g.parallelism - 1);
+    if (selected > 0 && demand_.enabled()) selected = demand_.select(g, selected);
     if (selected == 0) {
         for (std::uint32_t i = 0; i < n; ++i) fn(context, i);
-        return;
+        return 0;
     }
     // Helpers share tasks [0, end); every root is among them (each tail task
     // waits for all of them). The tail's counters are never touched.
@@ -164,6 +237,7 @@ void LiveWorkers::run(TaskGraph& g, Fn fn, void* context) SUPPLE_RT {
     // joined, so only this job moves the head: once per shared task.
     claimed_ = g.ready.popped() + end;  // wraps with the head (unsigned)
     parallelEnd_ = end;
+    width_ = selected;
     for (std::uint32_t i = 0; i < end; ++i)
         if (g.preds[i] == 0) g.ready.push(i);
     job_ = &g;
@@ -195,6 +269,7 @@ void LiveWorkers::run(TaskGraph& g, Fn fn, void* context) SUPPLE_RT {
         event(Event::JoinWait);
         rt::relax();
     }
+    return selected;
 }
 
 void LiveWorkers::loop(unsigned index) {
@@ -208,7 +283,9 @@ void LiveWorkers::loop(unsigned index) {
         event(Event::Join);
         active_.fetch_add(1, std::memory_order_seq_cst);
         event(Event::Claimed);
-        if (open_.load(std::memory_order_seq_cst)) {
+        // Only the helpers the job chose enter it: a wake left from a wider
+        // job may still claim this one, within its width.
+        if (open_.load(std::memory_order_seq_cst) && index < width_) {
             event(Event::Entered);
             const host::LiveBridgeDeadline deadline(deadline_);
             const host::LiveBridgeWaitScope waits(&waiters_);
@@ -216,7 +293,7 @@ void LiveWorkers::loop(unsigned index) {
             event(Event::Leave);
         } else {
             // The graph and context may already be gone. An old notification
-            // is only a chance to claim an open job, not ownership of a job.
+            // is only a chance to claim an open job it fits, not ownership.
             event(Event::Missed);
         }
         // No job/graph/context access after acknowledgement; the callback can

@@ -1204,6 +1204,28 @@ void buildGraphs(Plan& p, const std::vector<const host::Instance*>& restartingNo
     }
     p.liveGraph = std::make_unique<TaskGraph>();
     p.liveGraph->build(ldeps);
+    // The live pool's Auto weights (LiveDemand): the stages and rack modules
+    // of the tasks its helpers share, [0, serialFrom), and how many of those
+    // tasks have a runnable isolated (bridged) plug-in. `nodes` maps a task
+    // to its node (nullptr: the task is the node). The callback runs p.graph
+    // without the renderer, p.liveGraph with it; the renderer's pool ignores
+    // them.
+    auto weigh = [&](TaskGraph& g, const std::vector<std::size_t>* nodes) {
+        const std::uint32_t end = std::min(g.serialFrom, g.size());
+        g.prefixStages = g.prefixBridged = 0;
+        for (std::uint32_t t = 0; t < end; ++t) {
+            const Node& n = p.nodes[nodes ? (*nodes)[t] : t];
+            bool bridged = false;
+            forEachStage(n, [&](const Stage& st) {
+                ++g.prefixStages;
+                bridged = bridged || (st.instance && st.instance->isolated() && runs(st.instance));
+            });
+            if (n.rack) g.prefixStages += static_cast<std::uint32_t>(n.rack->instances.size());
+            if (bridged) ++g.prefixBridged;
+        }
+    };
+    weigh(*p.graph, nullptr);
+    weigh(*p.liveGraph, &p.liveNodes);
     for (auto* list : {&p.rendererInstances, &p.liveInstances}) {
         std::sort(list->begin(), list->end());
         list->erase(std::unique(list->begin(), list->end()), list->end());

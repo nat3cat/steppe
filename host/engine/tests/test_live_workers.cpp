@@ -544,3 +544,240 @@ TEST_CASE("live pool: the serial tail runs on the callback once helpers are rele
     CHECK(ctx.released.load());
     CHECK(ctx.run.violations.load() == 0);
 }
+
+namespace {
+// A live mix: `count` independent strips of `stages` stages each (`bridged`
+// of them with a bridged stage), then a master that reads them all.
+std::vector<std::vector<std::uint32_t>> stripDeps(std::uint32_t count) {
+    std::vector<std::vector<std::uint32_t>> deps(count + 1);
+    for (std::uint32_t i = 0; i < count; ++i) deps[count].push_back(i);
+    return deps;
+}
+void strips(TaskGraph& g, std::uint32_t count, std::uint32_t stages = 1,
+            std::uint32_t bridged = 0) {
+    g.build(stripDeps(count));
+    g.prefixStages = count * stages;
+    g.prefixBridged = bridged;
+}
+// `count` callbacks, each a job on `g` then its time as `percent` of its
+// period; the level they leave.
+unsigned callbacks(LiveDemand& d, const TaskGraph& g, unsigned cap, int percent,
+                   std::uint32_t count) {
+    for (std::uint32_t i = 0; i < count; ++i) {
+        (void)d.select(g, cap);
+        d.endCallback(std::int64_t{percent} * 10'000, 1'000'000);  // of a 1 ms period
+    }
+    return d.level();
+}
+}  // namespace
+
+TEST_CASE("live demand: a graph's static cost seeds its helpers, within its caps") {
+    LiveDemand d;
+    d.enable(true);
+    TaskGraph g;
+    for (std::uint32_t small : {8u, 32u, 64u}) {  // Gain 8, 32, 64, Yarrow 32: serial
+        LiveDemand fresh;
+        strips(g, small);
+        CHECK(fresh.select(g, 7) == 0);
+    }
+    strips(g, 128);  // 128 strips of one plug-in: one helper
+    CHECK(d.select(g, 7) == 1);
+    LiveDemand large;
+    strips(g, 512);
+    CHECK(large.select(g, 7) == 6);
+    LiveDemand capped;
+    CHECK(capped.select(g, 3) == 3);  // never above the pool's or the graph's width
+    // Blocking bridged calls keep their concurrency, whatever the cost.
+    LiveDemand bridged;
+    strips(g, 4, 1, 4);
+    CHECK(bridged.select(g, 7) == 3);
+    LiveDemand narrow;
+    CHECK(narrow.select(g, 1) == 1);
+    // Two chains: two bridged tasks can block at once, not four.
+    LiveDemand chains;
+    g.build({{}, {}, {0}, {1}, {2, 3}});
+    REQUIRE(g.parallelism == 2);
+    REQUIRE(g.serialFrom == 4);
+    g.prefixStages = 4;
+    g.prefixBridged = 4;
+    CHECK(chains.select(g, 7) == 1);
+}
+
+TEST_CASE("live demand: sustained pressure adds a helper at a time; a spike adds none") {
+    LiveDemand d;
+    d.enable(true);
+    TaskGraph g;
+    strips(g, 128);
+    REQUIRE(d.select(g, 7) == 1);
+    // One spike a window, the rest between the thresholds: nothing changes.
+    for (int window = 0; window < 6; ++window) {
+        CHECK(callbacks(d, g, 7, 95, 1) == 1);
+        CHECK(callbacks(d, g, 7, 20, LiveDemand::kWindow - 1) == 1);
+    }
+    // Over 28% of the period, a high p99: one more helper after kGrowAfter
+    // callbacks, and one more after as many again.
+    CHECK(callbacks(d, g, 7, 30, LiveDemand::kGrowAfter - 1) == 1);
+    CHECK(callbacks(d, g, 7, 30, 1) == 2);
+    CHECK(callbacks(d, g, 7, 30, LiveDemand::kGrowAfter) == 3);
+    CHECK(callbacks(d, g, 7, 99, 10 * LiveDemand::kGrowAfter) == 7);  // the cap holds
+    // Normal-priority helpers need more pressure.
+    LiveDemand normal;
+    normal.enable(false);
+    REQUIRE(normal.select(g, 7) == 1);
+    CHECK(callbacks(normal, g, 7, 35, 3 * LiveDemand::kWindow) == 1);
+    CHECK(callbacks(normal, g, 7, 45, LiveDemand::kGrowAfter) == 2);
+}
+
+TEST_CASE("live demand: sustained low use removes a helper slowly; a rebound slows the next") {
+    LiveDemand d;
+    d.enable(true);
+    TaskGraph g;
+    strips(g, 512);
+    REQUIRE(d.select(g, 7) == 6);
+    const std::uint32_t hold = LiveDemand::kHold * LiveDemand::kWindow;
+    CHECK(callbacks(d, g, 7, 10, hold - 1) == 6);
+    CHECK(callbacks(d, g, 7, 10, 1) == 5);
+    // Between the thresholds nothing moves, however long.
+    CHECK(callbacks(d, g, 7, 20, 4 * hold) == 5);
+    // A removal undone in the next window doubles the quiet time for the next.
+    CHECK(callbacks(d, g, 7, 10, hold) == 4);
+    CHECK(callbacks(d, g, 7, 30, LiveDemand::kGrowAfter) == 5);
+    CHECK(callbacks(d, g, 7, 10, 2 * hold - 1) == 5);
+    CHECK(callbacks(d, g, 7, 10, 1) == 4);
+    // Never below the blocking bridged width.
+    LiveDemand bridged;
+    bridged.enable(true);
+    strips(g, 4, 1, 3);
+    REQUIRE(bridged.select(g, 7) == 2);
+    CHECK(callbacks(bridged, g, 7, 1, 20 * hold) == 2);
+}
+
+TEST_CASE("live demand: a new graph rescales the level and gathers evidence afresh") {
+    LiveDemand d;
+    d.enable(true);
+    TaskGraph g;
+    strips(g, 128);
+    REQUIRE(d.select(g, 7) == 1);
+    REQUIRE(callbacks(d, g, 7, 30, 2 * LiveDemand::kGrowAfter) == 3);
+    // One high callback before an edit and one after are two windows' spikes.
+    CHECK(callbacks(d, g, 7, 20, 20) == 3);
+    CHECK(callbacks(d, g, 7, 95, 1) == 3);
+    TaskGraph edited;
+    strips(edited, 130);
+    CHECK(callbacks(d, edited, 7, 95, 1) == 3);  // the level carries
+    CHECK(callbacks(d, edited, 7, 20, LiveDemand::kGrowAfter) == 3);
+    // A far lighter graph falls to its own seed, and back.
+    TaskGraph light;
+    strips(light, 8);
+    CHECK(d.select(light, 7) == 0);
+    CHECK(d.select(g, 7) == 1);
+}
+
+namespace {
+// Counts helpers' joins (LiveWorkers::Event::Join).
+LiveWorkers::Hooks countJoins(std::atomic<int>& joins) {
+    LiveWorkers::Hooks hooks;
+    hooks.context = &joins;
+    hooks.event = [](void* c, LiveWorkers::Event e) {
+        if (e == LiveWorkers::Event::Join) static_cast<std::atomic<int>*>(c)->fetch_add(1);
+    };
+    return hooks;
+}
+bool awaitJoins(const std::atomic<int>& joins, int count) {
+    for (long spin = 0; spin < 200'000'000L && joins.load() < count; ++spin)
+        std::this_thread::yield();
+    return joins.load() == count;
+}
+}  // namespace
+
+TEST_CASE("live pool: Auto runs light jobs on the callback and adds a helper under pressure") {
+    std::atomic<int> joins{0};
+    LiveWorkers pool(3, countJoins(joins));
+    pool.enableAuto();
+    Run r;
+    r.deps = stripDeps(32);
+    TaskGraph g;
+    strips(g, 32);
+    r.serialFrom = g.serialFrom;
+    auto cycle = [&](int percent) {
+        r.done = std::make_unique<std::atomic<int>[]>(g.size());
+        const unsigned chosen = pool.run(g, &task, &r);
+        for (std::uint32_t i = 0; i < g.size(); ++i) REQUIRE(r.done[i].load() == 1);
+        pool.endCallback(std::int64_t{percent} * 10'000, 1'000'000);
+        return chosen;
+    };
+    for (std::uint32_t i = 0; i < LiveDemand::kWindow; ++i) CHECK(cycle(10) == 0);
+    CHECK(joins.load() == 0);  // nothing woken: no helper can have joined
+    // Over either threshold, later callbacks' jobs take one helper.
+    for (std::uint32_t i = 0; i < LiveDemand::kGrowAfter; ++i) CHECK(cycle(60) == 0);
+    CHECK(cycle(10) == 1);
+    CHECK(awaitJoins(joins, 1));
+    CHECK(r.violations.load() == 0);
+    // Without Auto (an explicit count) a job takes every helper it can use,
+    // whatever the callbacks report.
+    LiveWorkers fixed(3);
+    CHECK_FALSE(fixed.demand().enabled());
+    for (int i = 0; i < 4; ++i) {
+        r.done = std::make_unique<std::atomic<int>[]>(g.size());
+        CHECK(fixed.run(g, &task, &r) == 3);
+        fixed.endCallback(10'000, 1'000'000);
+    }
+}
+
+namespace {
+bool isLiveHelper(std::uint16_t ordinal) {
+    const auto self = supple::diagctx::findThread(supple::diagctx::currentThreadId());
+    return self.role == supple::diagctx::ThreadRole::AudioLive && self.ordinal == ordinal;
+}
+}  // namespace
+
+TEST_CASE("live pool: a wake left from a wider job does not widen the next") {
+    // Helper 2 is held before its claim on a job that chose two helpers; the
+    // next chooses one. Released while that one is open, helper 2 misses it.
+    struct Gate {
+        std::atomic<bool> held{false}, narrow{false}, published{false}, decided{false};
+        std::atomic<int> entered{0};
+        std::binary_semaphore holding{0}, resume{0};
+    } gate;
+    LiveWorkers pool(2, {[](void* p, LiveWorkers::Event e) {
+                             auto& x = *static_cast<Gate*>(p);
+                             if (e == LiveWorkers::Event::Published && x.narrow.load()) {
+                                 x.published = true;
+                                 while (!x.decided.load()) supple::rt::relax();
+                             }
+                             if (!isLiveHelper(2)) return;
+                             if (e == LiveWorkers::Event::Join && !x.held.exchange(true)) {
+                                 x.holding.release();
+                                 x.resume.acquire();
+                             }
+                             if (x.narrow.load() && e == LiveWorkers::Event::Entered) ++x.entered;
+                             if (x.narrow.load() && (e == LiveWorkers::Event::Entered ||
+                                                     e == LiveWorkers::Event::Missed))
+                                 x.decided = true;
+                         },
+                         &gate});
+    REQUIRE(awaitRegistered(supple::diagctx::ThreadRole::AudioLive, 2));
+    {
+        TaskGraph wide;
+        wide.build({{}, {}, {}});
+        CHECK(pool.run(wide, [](void*, std::uint32_t) {}, nullptr) == 2);
+        gate.holding.acquire();
+    }  // retired before the held wake may claim anything
+    Run next;
+    next.deps = {{}, {}, {0, 1}};
+    next.done = std::make_unique<std::atomic<int>[]>(3);
+    TaskGraph narrow;
+    narrow.build(next.deps);
+    gate.narrow = true;
+    unsigned chosen = 0;
+    std::thread submit([&] { chosen = pool.run(narrow, task, &next); });
+    // Release it once the narrow job is open, which then waits for its choice.
+    while (!gate.published.load()) std::this_thread::yield();
+    gate.resume.release();
+    submit.join();
+    CHECK(chosen == 1);
+    CHECK(gate.decided.load());
+    CHECK(gate.entered.load() == 0);
+    CHECK(next.violations == 0);
+    for (unsigned i = 0; i < 3; ++i) CHECK(next.done[i] == 1);
+}

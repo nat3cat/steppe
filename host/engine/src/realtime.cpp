@@ -304,6 +304,9 @@ Status Engine::start(Backend& backend, const BackendConfig& config) {
                                                    configured.error().hint);
                 start_.liveWorkers_.reset();
             }
+        // Auto (no explicit count): LiveDemand picks each job's helpers. Before
+        // publication, which orders it for every callback that acquires the pool.
+        if (start_.liveWorkers_ && start_.options_.workers < 0) start_.liveWorkers_->enableAuto();
     } else if (requested > 0) {
         control().startWarnings_.push_back(
             "live multiprocessing unavailable: fewer than two usable CPUs or "
@@ -1968,7 +1971,15 @@ void Engine::cycle(const float* const* in, float* const* out, std::uint32_t fram
             if (!bridged && period == 0) return;  // the final callback is no quantum
             const std::int64_t took = host::steadyNanoseconds() - start;
             // Every quantum against its budget, its frames over the rate.
-            if (period > 0) engine.shared_.counters.deadlines_->record(took, period);
+            if (period > 0) {
+                engine.shared_.counters.deadlines_->record(took, period);
+                // Auto's evidence (LiveDemand), from the pool this cycle's jobs
+                // acquired: published before any callback could use it, and
+                // cleared only after the backend stopped every callback.
+                if (detail::LiveWorkers* live =
+                        engine.shared_.handoff.liveWorkersReady_.load(std::memory_order_acquire))
+                    live->endCallback(took, period);
+            }
             if (!bridged) return;
             std::int64_t longest =
                 engine.shared_.counters.longestBridgedCycle_.load(std::memory_order_relaxed);
