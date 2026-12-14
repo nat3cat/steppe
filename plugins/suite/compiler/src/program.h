@@ -6,6 +6,7 @@
 #pragma once
 
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -31,6 +32,15 @@ struct ProgramData {
     std::vector<MemberSpare> memberSpares;
     std::vector<ParamSlot> paramSlots;
     std::vector<SourceSlot> sourceSlots;
+    // Ranges of the prepared instance to restore. Each covers whole
+    // runtime objects in the immutable layout above. Empty = full copy.
+    struct CopyRange {
+        int begin, end;
+        std::span<const ObjectSlot> objects;
+        void copy(void* dst, const void* src) const;
+    };
+    std::vector<CopyRange> audioCopy;
+    std::vector<std::string> audioStateMembers;
     Program::Hook prepare = nullptr, update = nullptr;
     Program::ProcessHook process = nullptr;
     script::detail::ModuleCode::ProcessHook moduleProcess = nullptr;

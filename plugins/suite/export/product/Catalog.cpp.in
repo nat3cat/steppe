@@ -9,7 +9,8 @@
 // which a key is made from, so they are listed by member; a Param missing
 // from the list takes the key withKey() gives, or else its name's in
 // snake_case. List a Param you add, under the key its member's name gives
-// (lowCut: low_cut), and keep a key once sessions use it.
+// (lowCut: low_cut), and keep a key once sessions use it. A reset() copies
+// back the whole struct as prepare() left it.
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -37,7 +38,7 @@ class OneScript final : public supple::Catalog {
 @KEYS@
             }, std::vector<Code::FileKey>{
 @FILE_KEYS@
-            });
+            }@AUDIO_STATE@);
             std::string problems;
             definition_ = supple::suite::makeScriptDefinition(std::move(code), {}, {}, &problems);
             if (!definition_) std::fprintf(stderr, "@NAME@: %s\n", problems.c_str());

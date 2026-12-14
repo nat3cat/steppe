@@ -83,6 +83,11 @@ struct PluginModel {
     std::vector<MemberSpare> memberSpares;
     std::vector<ParamSlot> paramSlots;
     std::vector<SourceSlot> sourceSlots;
+    // What a reset copies (audioState()): the members it leaves out,
+    // which audio code cannot change after prepare(), and the names of the
+    // rest in declaration order. Both empty: the whole struct.
+    std::vector<const FieldDecl*> audioSkipped;
+    std::vector<std::string> audioStateMembers;
 };
 
 // The result of semantic analysis.

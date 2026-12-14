@@ -107,6 +107,61 @@ TEST_CASE("optional MIR listings contain a complete module with binary newlines"
     CHECK(compileOk(kGain).program->listing().empty());
 }
 
+TEST_CASE("script reset copies mutable buffers, including writes through aliases, but not tables") {
+    const char* source = R"cpp(#include <supple/script.h>
+                               struct Reset : Effect {
+                                   static constexpr Info info = {.name = "Reset", .id = "com.example.reset"};
+                                   Array<double, 32> scratch;
+                                   Buffer<double> table, direct, local, range, argument, bulk;
+                                   int steps = 0;
+                                   void prepare() {
+                                       table.resize(4);
+                                       scratch[0] = 1;
+                                       table[0] = scratch[0];
+                                       direct.resize(4);
+                                       local.resize(4);
+                                       range.resize(4);
+                                       argument.resize(4);
+                                       bulk.resize(4);
+                                   }
+                                   void change(double& x) { x += 8; }
+                                   void update() {
+                                       double& x = local[0];
+                                       x += 2;
+                                       for (double& y : range) y += 4;
+                                       change(argument[0]);
+                                       direct[0] += 1;
+                                       bulk.fill(16 * ++steps);
+                                   }
+                                   void process(Block& io) {
+                                       io[0][0] = table[0] + direct[0] + local[0] + range[0] + argument[0] + bulk[0];
+                                   }
+                               };
+    )cpp";
+    for (bool interpret : {false, true}) {
+        CAPTURE(interpret);
+        const auto code = compileOk(source, {.interpret = interpret}).program;
+        const std::vector<std::string> expected{"direct",   "local", "range",
+                                                "argument", "bulk",  "steps"};
+        CHECK(code->audioStateMembers() == expected);
+        JitRunner run(code), saved(code);
+        run.prepare();
+        const auto prepared = script::detail::bufferAllocations();
+        code->copyAudioState(saved.self(), run.self());
+        CHECK(script::detail::bufferAllocations() == prepared + 5);
+        auto play = [&] {
+            Audio io(2, 1);
+            run.update();
+            run.process(io);
+            return io.data[0][0];
+        };
+        CHECK(play() == 32);
+        CHECK(play() == 63);
+        code->copyAudioState(run.self(), saved.self());
+        CHECK(play() == 32);
+    }
+}
+
 TEST_CASE("compiled buffers release their allocations and copies own independent storage") {
     namespace D = script::detail;
     // Three direct buffers plus 3 x 3 Cells (the nested arrays' spares too),

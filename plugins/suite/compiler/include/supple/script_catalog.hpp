@@ -27,7 +27,21 @@ inline TemplateFields catalogFields(const Program& program, const std::string& f
             {"FILE", file},
             {"TYPE", program.typeName()},
             {"KEYS", std::move(params)},
-            {"FILE_KEYS", std::move(files)}};
+            {"FILE_KEYS", std::move(files)},
+            // An export's reset() copies the whole struct, however its
+            // author changes it (NativeCode's default).
+            {"AUDIO_STATE", ""}};
+}
+
+// A stock build's AUDIO_STATE: NativeCode's AudioState, assigning each of
+// Program::audioStateMembers() (none: empty, the whole struct).
+inline std::string audioStateCopy(const Program& program) {
+    const auto& members = program.audioStateMembers();
+    if (members.empty()) return {};
+    std::string text = ",\n            [](Script& dst, const Script& src) {";
+    for (const auto& member : members)
+        text += "\n                dst." + member + " = src." + member + ";";
+    return text + "\n            }";
 }
 
 inline std::string substitute(std::string text, const TemplateFields& fields) {

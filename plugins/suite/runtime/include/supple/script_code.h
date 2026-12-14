@@ -237,6 +237,12 @@ class Code {
     // their own copy (a DelayLine of the same capacity copies in place,
     // without allocating).
     virtual void copy(void* dst, const void* src) const = 0;
+    // The copy reset() returns to, only: from the struct prepare() left
+    // into that copy, and back. It may leave out members audio code never
+    // changes after prepare(), whose values the struct still holds, so the
+    // copy is never a whole struct for anything else (copy() is).
+    // Allocates no more than copy() does.
+    virtual void copyAudioState(void* dst, const void* src) const { copy(dst, src); }
 
     // The hooks: (ctx: the instance's runtime record, self: the struct
     // [, block: a script::Block]). Null when the script has none. The glue

@@ -195,7 +195,7 @@ class Sema {
     void effects();
     void sequencing();
     void checkRules();
-    void editorRules();
+    void memberRules();
 
     // Effects (sema.cpp).
     struct Effects {

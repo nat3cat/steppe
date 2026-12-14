@@ -296,8 +296,14 @@ class NativeCode final : public Code {
         }
     };
     using FileKey = native::MemberKey<T>;
+    // What reset() copies back (copyAudioState): the members audio code can
+    // change, by assignment. A stock build generates it from the script
+    // compiler's Program::audioStateMembers(); without it, the whole struct.
+    using AudioState = void (*)(T& dst, const T& src);
 
-    explicit NativeCode(std::vector<Key> keys = {}, std::vector<FileKey> fileKeys = {}) {
+    explicit NativeCode(std::vector<Key> keys = {}, std::vector<FileKey> fileKeys = {},
+                        AudioState audioState = nullptr)
+        : audioState_(audioState) {
         static_assert(std::is_base_of_v<Plugin, T>, "a plugin struct derives from Effect");
         describe(T::info);
         kind_ = std::is_base_of_v<Instrument, T>   ? PluginKind::Instrument
@@ -336,6 +342,19 @@ class NativeCode final : public Code {
     void destroy(void* self) const override { delete static_cast<T*>(self); }
     void copy(void* dst, const void* src) const override {
         *static_cast<T*>(dst) = *static_cast<const T*>(src);
+    }
+    // The runtime record and AudioState's members; the whole struct when
+    // there is no AudioState (a handwritten NativeCode, an editable export:
+    // a reset stays complete as their authors add members).
+    void copyAudioState(void* dst, const void* src) const override {
+        if (!audioState_) return copy(dst, src);
+        static_assert(sizeof(Effect) == sizeof(Plugin) && sizeof(Instrument) == sizeof(Plugin) &&
+                          sizeof(NoteEffect) == sizeof(Plugin),
+                      "the runtime bases hold only Plugin's record");
+        T& to = *static_cast<T*>(dst);
+        const T& from = *static_cast<const T*>(src);
+        static_cast<Plugin&>(to) = static_cast<const Plugin&>(from);
+        audioState_(to, from);
     }
 
     Hook prepare() const override {
@@ -425,6 +444,7 @@ class NativeCode final : public Code {
         info_.tail = i.tail;
     }
 
+    AudioState audioState_ = nullptr;
     InfoModel info_;
     PluginKind kind_ = PluginKind::Effect;
     std::vector<ParamModel> params_;

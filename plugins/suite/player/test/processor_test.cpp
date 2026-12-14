@@ -30,6 +30,7 @@
 #include "core/Engine.h"
 #include "dsp/AudioFile.h"
 #include "runner.h"
+#include "supple/script_catalog.hpp"
 #include "supple/script_export.hpp"
 #include "supple/script_native.h"
 #include "supple/script_program.hpp"
@@ -49,6 +50,47 @@ namespace supple::script::native_marram {
 #include SUPPLE_MARRAM_SCRIPT
 }  // namespace supple::script::native_marram
 #endif
+// A plugin whose reset() copy a stock build would cut down: `table` is filled
+// by prepare() and only read after, so its audio-state copy leaves it out.
+namespace supple::script::native_held {
+struct Held : Effect {
+    static constexpr Info info = {.name = "Held", .id = "com.example.held", .vendor = "Example"};
+    Param gain = percent("Gain", 50);
+    Buffer<double> table;    // prepare()'s, read only after
+    Buffer<double> history;  // what process() writes
+    DelayLine line;
+    double level = 0.0;
+    int prepares = 0;
+
+    void prepare() {
+        ++prepares;
+        const int n = toInt(sampleRate() / 1000.0);
+        table.resize(n);
+        for (int i = 0; i < n; ++i) table[i] = i + 1.0;
+        history.resize(n);
+        line.prepare(toInt(sampleRate()));
+    }
+    void process(Block& io) {
+        for (int c = 0; c < io.channels; ++c)
+            for (int i = 0; i < io.frames; ++i) {
+                const double x = io[c][i];
+                line.push(x);
+                history[i % history.size()] += x;
+                level += std::fabs(x);
+                io[c][i] = x * gain + 0.5 * line.read(10.0) + 1e-3 * table[i % table.size()] +
+                           1e-3 * history[i % history.size()] + 1e-6 * level;
+            }
+    }
+};
+// What a stock build generates for it (scriptc::audioStateCopy): all but `table`.
+void heldAudioState(Held& dst, const Held& src) {
+    dst.gain = src.gain;
+    dst.history = src.history;
+    dst.line = src.line;
+    dst.level = src.level;
+    dst.prepares = src.prepares;
+}
+}  // namespace supple::script::native_held
 
 using namespace supple;
 using namespace supple::player;
@@ -314,6 +356,130 @@ TEST(a_reset_returns_the_script_to_what_prepare_left) {
     const std::vector<double> first = render(engine, 2048);
     engine.reset();
     CHECK(render(engine, 2048) == first);
+}
+
+// The whole struct when its code names no audio state (an export, a
+// handwritten NativeCode); else the runtime record and the members named.
+TEST(an_audio_state_copy_is_the_whole_struct_unless_members_are_named) {
+    using Native = script::native_held::Held;
+    using Code = script::detail::NativeCode<Native>;
+    const Code full(std::vector<Code::Key>{{&Native::gain, "gain"}});
+    const Code typed(std::vector<Code::Key>{{&Native::gain, "gain"}}, std::vector<Code::FileKey>{},
+                     &script::native_held::heldAudioState);
+    script::detail::Instance record;
+    record.sampleRate = 44100.0;
+    for (const Code* code : {&full, &typed}) {
+        Native from, to;
+        script::detail::Instance::bind(from, &record);
+        {
+            script::detail::CurrentScope scope(&record);
+            record.memory = 0;
+            from.prepare();
+            record.memory = -1;
+        }
+        from.level = 2.0;
+        code->copyAudioState(&to, &from);
+        CHECK(to.sampleRate() == 44100.0);  // the record, bound
+        CHECK(to.level == 2.0 && to.prepares == 1 && to.history.size() == 44);
+        CHECK(to.table.size() == (code == &full ? 44 : 0));
+    }
+}
+
+// What a stock build passes NativeCode, from what the compiler found; an
+// export (catalogFields alone) passes nothing, and copies the whole struct.
+TEST(only_a_stock_catalog_names_the_audio_state_it_copies) {
+    const auto d = compileText(libraryScript("tilt"));
+    const auto* program = dynamic_cast<const scriptc::Program*>(d->code().get());
+    CHECK(program != nullptr);
+    if (!program) return;
+    const auto fields = scriptc::catalogFields(*program, "tilt.cpp");
+    CHECK(fields.count("AUDIO_STATE") == 1 && fields.at("AUDIO_STATE").empty());
+    const std::string copy = scriptc::audioStateCopy(*program);
+    CHECK(copy.empty() == program->audioStateMembers().empty());
+    for (const auto& member : program->audioStateMembers())
+        CHECK_MSG(copy.find("dst." + member + " = src." + member + ";") != std::string::npos, "%s",
+                  member.c_str());
+    const std::string text =
+        scriptc::substitute("Code({@KEYS@}, {@FILE_KEYS@}@AUDIO_STATE@);", fields);
+    CHECK(text.find('@') == std::string::npos);
+}
+
+// Prepared again and again, at other sizes, with the struct changed between:
+// each reset() returns to the last prepare(), allocating nothing, and the copy
+// holds a buffer still all zero, or a line still empty, as its size alone.
+TEST(a_reset_returns_to_the_last_prepare_from_a_copy_kept_without_empty_storage) {
+    using Native = script::native_held::Held;
+    using Code = script::detail::NativeCode<Native>;
+    for (bool typed : {false, true}) {
+        const auto d = makeScriptDefinition(std::make_shared<const Code>(
+            std::vector<Code::Key>{{&Native::gain, "gain"}}, std::vector<Code::FileKey>{},
+            typed ? &script::native_held::heldAudioState : nullptr));
+        CHECK(d != nullptr);
+        if (!d) continue;
+        script::detail::Instance record;
+        record.sampleRate = 48000.0;
+        record.maxBlockSize = 64;
+        record.channels = 2;
+        Generation g(d->code(), d->params(), d->properties(), &record);
+        Native& held = *static_cast<Native*>(g.self());
+        const size_t before = script::detail::bufferAllocations();
+        g.prepare(&record);
+        // The struct's table and history; the copy's history is its size
+        // alone, and its table (all but zero) is held only when it is copied.
+        CHECK(script::detail::bufferAllocations() - before == (typed ? 2u : 3u));
+        for (double rate : {48000.0, 96000.0, 96000.0, 44100.0}) {
+            record.sampleRate = rate;
+            g.prepare(&record);
+            const int n = static_cast<int>(rate / 1000.0);
+            CHECK(held.history.size() == n && held.table.size() == n);
+            const int prepares = held.prepares;
+            held.level = 7.0;
+            held.history[n - 1] = 1.0;
+            for (int i = 0; i < 20; ++i) held.line.push(1.0);
+            held.table[0] = -1.0;  // what audio code never does
+            const size_t kept = script::detail::bufferAllocations();
+            g.reset();
+            CHECK(script::detail::bufferAllocations() == kept);
+            CHECK(held.level == 0.0 && held.prepares == prepares);
+            CHECK(held.history.size() == n && held.history[n - 1] == 0.0);
+            CHECK(held.line.read(0.0) == 0.0 && held.line.read(10.0) == 0.0);
+            // A typed copy leaves a member it does not name as it is.
+            CHECK(held.table[0] == (typed ? -1.0 : 1.0));
+            held.table[0] = 1.0;
+            g.reset();  // twice: the same
+            CHECK(held.level == 0.0 && held.history[n - 1] == 0.0 && held.table[0] == 1.0);
+        }
+        // The kept copy's flag lasts only as long as prepare(): a copy now
+        // holds its storage, zeros or not.
+        const size_t after = script::detail::bufferAllocations();
+        script::Buffer<double> copy;
+        copy = held.history;
+        CHECK(copy.size() == held.history.size());
+        CHECK(script::detail::bufferAllocations() == after + 1);
+    }
+}
+
+// Through the engine: played, reset, played again the same, by either copy.
+TEST(a_native_struct_resets_the_same_by_its_audio_state_or_whole) {
+    using Native = script::native_held::Held;
+    using Code = script::detail::NativeCode<Native>;
+    std::vector<double> played[2];
+    for (bool typed : {false, true}) {
+        const auto d = makeScriptDefinition(std::make_shared<const Code>(
+            std::vector<Code::Key>{{&Native::gain, "gain"}}, std::vector<Code::FileKey>{},
+            typed ? &script::native_held::heldAudioState : nullptr));
+        CHECK(d != nullptr);
+        if (!d) continue;
+        Engine engine(d);
+        engine.activate(48000.0, 64, 2, 2);
+        const std::vector<double> first = render(engine, 2048);
+        engine.reset();
+        CHECK(render(engine, 2048) == first);
+        engine.reset();
+        CHECK(render(engine, 2048) == first);
+        played[typed ? 1 : 0] = first;
+    }
+    CHECK(played[0] == played[1]);
 }
 
 TEST(a_script_that_spins_is_stopped_and_silent_and_says_where) {

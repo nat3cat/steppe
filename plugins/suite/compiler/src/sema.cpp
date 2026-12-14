@@ -110,7 +110,7 @@ void Sema::run() {
     effects();
     sequencing();
     checkRules();
-    editorRules();
+    memberRules();
     if (diags_.hasErrors()) return;
     buildConstruction();
 }
@@ -3236,7 +3236,7 @@ void Sema::checkRules() {
             switch (e->kind) {
                 case ExprKind::Call: {
                     auto* c = static_cast<CallExpr*>(e);
-                    // The editor's own built-ins: editorRules() says so.
+                    // The editor's own built-ins: memberRules() says so.
                     const bool editorOnly =
                         (c->builtinMethod && c->builtinMethod->contexts == kUi) ||
                         (c->builtin && c->builtin->contexts == kUi);
@@ -3352,44 +3352,51 @@ namespace {
 // Every expression in a statement, outermost first; `visit` returns false to
 // skip an expression's own subexpressions.
 void walkExpr(Expr* e, const std::function<bool(Expr*)>& visit);
-void walkStmt(Stmt* s, const std::function<bool(Expr*)>& visit) {
+template <class Changes>
+void walkStmt(Stmt* s, const std::function<bool(Expr*)>& visit, const Changes& changes) {
     if (!s) return;
     switch (s->kind) {
         case StmtKind::Compound:
-            for (Stmt* x : static_cast<CompoundStmt*>(s)->body) walkStmt(x, visit);
+            for (Stmt* x : static_cast<CompoundStmt*>(s)->body) walkStmt(x, visit, changes);
             return;
         case StmtKind::Expr:
             walkExpr(static_cast<ExprStmt*>(s)->expr, visit);
             return;
         case StmtKind::Decl:
-            for (VarDecl* v : static_cast<DeclStmt*>(s)->vars) walkExpr(v->init, visit);
+            for (VarDecl* v : static_cast<DeclStmt*>(s)->vars) {
+                walkExpr(v->init, visit);
+                if (v->qt.isRef && !v->qt.isConst && v->init) changes(v->init, v->loc);
+            }
             return;
         case StmtKind::If:
             walkExpr(static_cast<IfStmt*>(s)->cond, visit);
-            walkStmt(static_cast<IfStmt*>(s)->then, visit);
-            walkStmt(static_cast<IfStmt*>(s)->otherwise, visit);
+            walkStmt(static_cast<IfStmt*>(s)->then, visit, changes);
+            walkStmt(static_cast<IfStmt*>(s)->otherwise, visit, changes);
             return;
         case StmtKind::For:
-            walkStmt(static_cast<ForStmt*>(s)->init, visit);
+            walkStmt(static_cast<ForStmt*>(s)->init, visit, changes);
             walkExpr(static_cast<ForStmt*>(s)->cond, visit);
             walkExpr(static_cast<ForStmt*>(s)->step, visit);
-            walkStmt(static_cast<ForStmt*>(s)->body, visit);
+            walkStmt(static_cast<ForStmt*>(s)->body, visit, changes);
             return;
-        case StmtKind::RangeFor:
-            walkExpr(static_cast<RangeForStmt*>(s)->range, visit);
-            walkStmt(static_cast<RangeForStmt*>(s)->body, visit);
+        case StmtKind::RangeFor: {
+            auto* r = static_cast<RangeForStmt*>(s);
+            walkExpr(r->range, visit);
+            if (r->var && r->var->qt.isRef && !r->var->qt.isConst) changes(r->range, r->var->loc);
+            walkStmt(r->body, visit, changes);
             return;
+        }
         case StmtKind::While:
             walkExpr(static_cast<WhileStmt*>(s)->cond, visit);
-            walkStmt(static_cast<WhileStmt*>(s)->body, visit);
+            walkStmt(static_cast<WhileStmt*>(s)->body, visit, changes);
             return;
         case StmtKind::DoWhile:
-            walkStmt(static_cast<DoWhileStmt*>(s)->body, visit);
+            walkStmt(static_cast<DoWhileStmt*>(s)->body, visit, changes);
             walkExpr(static_cast<DoWhileStmt*>(s)->cond, visit);
             return;
         case StmtKind::Switch:
             walkExpr(static_cast<SwitchStmt*>(s)->cond, visit);
-            walkStmt(static_cast<SwitchStmt*>(s)->body, visit);
+            walkStmt(static_cast<SwitchStmt*>(s)->body, visit, changes);
             return;
         case StmtKind::Return:
             walkExpr(static_cast<ReturnStmt*>(s)->value, visit);
@@ -3473,6 +3480,43 @@ FieldDecl* rootField(Expr* e, const StructDecl* owner) {
     return nullptr;
 }
 
+// An Array of numbers (or of such Arrays): bytes with no runtime object in
+// them, with no shared state or host bindings.
+bool plainNumbers(const Type* t) {
+    if (!t || t->kind != TypeKind::Array || t->members || t->shared || !t->element) return false;
+    return t->element->isScalar() || plainNumbers(t->element);
+}
+
+// Audio and editor hooks run on separate instances. Between prepare and
+// reset, the audio instance retains its untouched numeric arrays and its
+// read-only Buffers. Keep everything else, including Shared members and
+// objects the host can write. Modules use their own reset protocol.
+void audioState(PluginModel& p, const std::set<const FieldDecl*>& named,
+                const std::set<const FieldDecl*>& changed) {
+    const auto* plugin = p.decl;
+    if (plugin->isClass || p.kind == PluginKind::None || p.kind == PluginKind::Module) return;
+    std::vector<const FieldDecl*> skipped;
+    std::vector<std::string> kept;
+    for (const FieldDecl* field : plugin->fields) {
+        if (field->isStatic) continue;
+        const Type* t = field->qt.type;
+        // A const member (refused above) could not be assigned back.
+        if (!t || field->qt.isConst || field->name.empty()) return;
+        const bool unusedArray = plainNumbers(t) && !named.contains(field);
+        const bool fixedBuffer = t->kind == TypeKind::Buffer && t->element &&
+                                 t->element->isArithmetic() && !changed.contains(field);
+        if (unusedArray || fixedBuffer)
+            skipped.push_back(field);
+        else
+            kept.push_back(field->name);
+    }
+    // Nothing left out, or nothing kept: the whole struct, which an empty
+    // list means to a source export.
+    if (skipped.empty() || kept.empty()) return;
+    p.audioSkipped = std::move(skipped);
+    p.audioStateMembers = std::move(kept);
+}
+
 std::string hookList(std::uint8_t contexts) {
     std::string out;
     if (contexts & kInit) out += "prepare()";
@@ -3483,14 +3527,15 @@ std::string hookList(std::uint8_t contexts) {
 
 }  // namespace
 
-// The editor's rules. Editor code (editor(), draw(), pointer() and what they
+// Record member reads and possible writes for resets and editor isolation.
+// Editor code (editor(), draw(), pointer() and what they
 // call) runs on the main thread, in an instance of the plugin struct of its
 // own that shares only parameters and Shared members with the audio code's.
 // So a member only one side uses is that side's, and one both use is
 // refused; editor code reads parameters and Shared members and never
 // assigns them, changing a parameter only by edit() in pointer(), as a user
 // would; and each side calls only the built-ins it has.
-void Sema::editorRules() {
+void Sema::memberRules() {
     const PluginModel& p = out_.plugin;
     if (!p.decl) return;
     const StructDecl* plugin = p.decl;
@@ -3519,11 +3564,25 @@ void Sema::editorRules() {
         Loc loc;
     };
     std::map<FieldDecl*, std::vector<Use>> uses;
+    std::set<const FieldDecl*> named, changed;  // audio hooks and their callees
     for (FunctionDecl* f : out_.functions) {
         if (!f->contexts) continue;
         const bool ui = f->contexts & kUi;
         const bool other = f->contexts & (kInit | kAudio);
         auto changes = [&](Expr* target, Loc loc) {
+            // Count mutable reference bindings as writes, including arguments
+            // and range variables. An unresolved target (e.g. a conditional)
+            // can designate any of its fields, so keep each of them.
+            if (f->contexts & kAudio) {
+                if (const auto* field = rootField(target, plugin)) {
+                    changed.insert(field);
+                } else {
+                    walkExpr(target, [&](Expr* part) {
+                        if (const auto* field = rootField(part, plugin)) changed.insert(field);
+                        return true;
+                    });
+                }
+            }
             if (!ui) return;
             FieldDecl* field = rootField(target, plugin);
             if (!field || !field->qt.type) return;
@@ -3550,8 +3609,10 @@ void Sema::editorRules() {
                     if (FieldDecl* field = rootField(e, plugin);
                         field && !field->isStatic &&
                         (e->kind == ExprKind::Name ||
-                         static_cast<MemberExpr*>(e)->object->kind == ExprKind::This))
+                         static_cast<MemberExpr*>(e)->object->kind == ExprKind::This)) {
                         uses[field].push_back(Use{f, e->loc});
+                        if (f->contexts & kAudio) named.insert(field);
+                    }
                     return true;
                 case ExprKind::Index:
                     if (ui && b_.isPort(static_cast<IndexExpr*>(e)->object->type()))
@@ -3625,6 +3686,13 @@ void Sema::editorRules() {
                                 !c->function->params[i]->qt.isConst)
                                 changes(c->args[i], c->args[i]->loc);
                     }
+                    if ((f->contexts & kAudio) && (c->builtin || c->builtinMethod)) {
+                        const auto& params =
+                            c->builtin ? c->builtin->params : c->builtinMethod->params;
+                        for (size_t i = 0; i < c->args.size() && i < params.size(); ++i)
+                            if (params[i].isRef && !params[i].isConst)
+                                changes(c->args[i], c->args[i]->loc);
+                    }
                     // A control's parameter or file, named in editor(), is
                     // not a use of it: the control finds it by name.
                     if (c->builtinMethod && (c->builtinMethod->owner == b_.editor() ||
@@ -3647,48 +3715,9 @@ void Sema::editorRules() {
                     return true;
             }
         };
-        walkStmt(f->body, visit);
-        // A reference that could change a parameter or a Shared member.
-        std::function<void(Stmt*)> refs = [&](Stmt* st) {
-            if (!st) return;
-            switch (st->kind) {
-                case StmtKind::Compound:
-                    for (Stmt* x : static_cast<CompoundStmt*>(st)->body) refs(x);
-                    return;
-                case StmtKind::Decl:
-                    for (VarDecl* v : static_cast<DeclStmt*>(st)->vars)
-                        if (v->qt.isRef && !v->qt.isConst && v->init) changes(v->init, v->loc);
-                    return;
-                case StmtKind::RangeFor: {
-                    auto* r = static_cast<RangeForStmt*>(st);
-                    if (r->var && r->var->qt.isRef && !r->var->qt.isConst)
-                        changes(r->range, r->var->loc);
-                    refs(r->body);
-                    return;
-                }
-                case StmtKind::If:
-                    refs(static_cast<IfStmt*>(st)->then);
-                    refs(static_cast<IfStmt*>(st)->otherwise);
-                    return;
-                case StmtKind::For:
-                    refs(static_cast<ForStmt*>(st)->init);
-                    refs(static_cast<ForStmt*>(st)->body);
-                    return;
-                case StmtKind::While:
-                    refs(static_cast<WhileStmt*>(st)->body);
-                    return;
-                case StmtKind::DoWhile:
-                    refs(static_cast<DoWhileStmt*>(st)->body);
-                    return;
-                case StmtKind::Switch:
-                    refs(static_cast<SwitchStmt*>(st)->body);
-                    return;
-                default:
-                    return;
-            }
-        };
-        refs(f->body);
+        walkStmt(f->body, visit, changes);
     }
+    audioState(out_.plugin, named, changed);
     for (FieldDecl* field : plugin->fields) {
         auto found = uses.find(field);
         if (found == uses.end()) continue;

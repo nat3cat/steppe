@@ -67,6 +67,14 @@ class Program final : public script::detail::Code {
     // their own copy (a DelayLine of the same capacity copies in place,
     // without allocating).
     void copy(void* dst, const void* src) const override;
+    // copy(), less the members audioStateMembers() leaves out: a plain array
+    // of numbers audio code never names, a Buffer it never changes.
+    void copyAudioState(void* dst, const void* src) const override;
+    // The members copyAudioState() copies, by name, in declaration order
+    // (each a public, non-static, non-const member, which a stock build
+    // assigns as dst.name = src.name, after the plugin base); empty when it
+    // copies the whole struct. Never a module's.
+    const std::vector<std::string>& audioStateMembers() const;
     std::size_t size() const;
 
     Hook prepare() const override;

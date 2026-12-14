@@ -1820,6 +1820,25 @@ std::shared_ptr<const Program> Codegen::run() {
     d.size = model.size;
     d.align = model.align;
     d.objects = model.objects;
+    if (!model.audioSkipped.empty()) {
+        // Fields and object slots are both in layout order. Skip whole
+        // fields, keeping one range of bytes and objects between skips.
+        std::span<const ObjectSlot> rest(d.objects);
+        int at = 0;
+        auto through = [&](int end) {
+            size_t count = 0;
+            while (count < rest.size() && rest[count].offset < end) ++count;
+            if (at < end) d.audioCopy.push_back({at, end, rest.first(count)});
+            rest = rest.subspan(count);
+        };
+        for (const FieldDecl* field : model.audioSkipped) {
+            through(field->offset);
+            at = field->offset + field->qt.type->size;
+            while (!rest.empty() && rest.front().offset < at) rest = rest.subspan(1);
+        }
+        through(d.size);
+        d.audioStateMembers = model.audioStateMembers;
+    }
     d.initial = model.initial;
     d.paramSlots = model.paramSlots;
     d.memberSpares = model.memberSpares;
@@ -2066,18 +2085,28 @@ void Program::destroy(void* self) const {
     ::operator delete(self, std::align_val_t{64});
 }
 
-void Program::copy(void* dst, const void* src) const {
+void ProgramData::CopyRange::copy(void* dst, const void* src) const {
     auto* d = static_cast<unsigned char*>(dst);
     const auto* s = static_cast<const unsigned char*>(src);
-    // Plain bytes between the runtime objects; the objects through their own
-    // copy (objects are in layout order).
-    int at = 0;
-    for (const ObjectSlot& o : d_->objects) {
+    // Plain bytes between runtime objects, the objects through their own copy.
+    int at = begin;
+    for (const ObjectSlot& o : objects) {
         if (o.offset > at) std::memcpy(d + at, s + at, static_cast<std::size_t>(o.offset - at));
         o.cls->copy(d + o.offset, s + o.offset);
         at = o.offset + o.cls->type->size;
     }
-    if (d_->size > at) std::memcpy(d + at, s + at, static_cast<std::size_t>(d_->size - at));
+    if (end > at) std::memcpy(d + at, s + at, static_cast<std::size_t>(end - at));
 }
+
+void Program::copy(void* dst, const void* src) const {
+    ProgramData::CopyRange{0, d_->size, d_->objects}.copy(dst, src);
+}
+
+void Program::copyAudioState(void* dst, const void* src) const {
+    if (d_->audioCopy.empty()) return copy(dst, src);
+    for (const auto& range : d_->audioCopy) range.copy(dst, src);
+}
+
+const std::vector<std::string>& Program::audioStateMembers() const { return d_->audioStateMembers; }
 
 }  // namespace supple::scriptc

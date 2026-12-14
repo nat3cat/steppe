@@ -9,8 +9,12 @@
 //     runs. process(): a smoothed() parameter's per-frame values come from
 //     the framework's glide (Block::smoothed), then the script's process().
 //     Meters (meter()) go to the host through setOutput().
-//   - reset() returns every member to what prepare() left: a copy taken
-//     after prepare(), copied back without allocating.
+//   - reset() returns the struct to what prepare() left: a copy taken
+//     after prepare(), copied back without allocating. The copy holds what
+//     audio code can change (Code::copyAudioState: the whole struct, or a
+//     stock build's audio-state members), and keeps a Buffer still all zero
+//     or a DelayLine still empty as its size alone (detail::PristineCopy),
+//     which a reset clears in place.
 //   - Each hook runs with a budget of loop iterations (code the player
 //     compiled counts them; C++ does not). A script that spends it is
 //     stopped where it was, and stays silent until its next prepare or
@@ -135,6 +139,8 @@ class Generation {
     }
 
     // Main thread: the script's prepare(), then the copy reset() returns to.
+    // Again and again: each takes a new copy into the same struct, sized as
+    // this prepare() sized the running one.
     void prepare(D::Instance* instance) {
         D::CurrentScope scope(instance);
         instance->budget = std::int64_t{1} << 40;
@@ -143,12 +149,19 @@ class Generation {
         if (auto hook = program_->prepare()) hook(instance, self_);
         instance->memory = -1;
         preparedTail = instance->tail;
-        if (!reset_) reset_ = program_->create();
-        program_->copy(reset_, self_);
+        if (!reset_) {
+            reset_ = program_->create();
+            // The record, whether or not the copy carries it.
+            D::Instance::bind(*static_cast<S::Plugin*>(reset_), instance);
+        }
+        // Around the copy alone: copies the script's prepare() made keep
+        // their storage.
+        D::PristineCopy kept;
+        program_->copyAudioState(reset_, self_);
     }
     // Audio thread: back to what prepare() left.
     void reset() {
-        if (reset_) program_->copy(self_, reset_);
+        if (reset_) program_->copyAudioState(self_, reset_);
     }
     // What a replacement's prepare() asked of the voices (setVoiceMode,
     // setGlide, setBendRange), for the swap to apply; NaN or -1 when nothing.

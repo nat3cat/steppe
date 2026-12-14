@@ -443,7 +443,7 @@ void Builtins::addClasses() {
     r.method<&S::Param::text>(param, "const char* text() const", kUi);
     r.method<&S::Param::name>(param, "const char* name() const", kUi);
     r.method<&S::Param::normalized>(param, "double normalized() const", kUi);
-    // pointer()'s (editorRules() keeps them there): the host's value, not
+    // pointer()'s (memberRules() keeps them there): the host's value, not
     // the member's, is what they change.
     r.method<&S::Param::edit>(param, "void edit(double value) const", kUi);
     r.method<&S::Param::editNormalized>(param, "void editNormalized(double position) const", kUi);
@@ -506,7 +506,7 @@ void Builtins::addClasses() {
         m.instrument = m.intrinsic == Intrinsic::None;
         if (m.instrument) m.contexts = kInit | kAudio;
     }
-    // pointer()'s (editorRules() keeps it there), an instrument's only.
+    // pointer()'s (memberRules() keeps it there), an instrument's only.
     r.method<&S::Instrument::playNote>(
         plugin, "void playNote(int key, double velocity, bool on) const", kUi);
     plugin->methods.back().instrument = true;
