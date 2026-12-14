@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <tuple>
 #include <vector>
 #include "plan.h"
@@ -15,349 +16,301 @@ using namespace supple;
 using namespace supple::engine;
 namespace d = supple::engine::detail;
 
-host::Event makeNote(host::Event::Kind kind, std::uint32_t time, std::int16_t port,
-                     std::int16_t channel, std::int16_t key, std::int32_t noteId,
-                     double velocity = 0.75) {
-    host::Event e;
-    e.kind = kind;
-    e.time = time;
-    e.port = port;
-    e.channel = channel;
+host::Event noteEv(host::Event::Kind k, std::uint32_t t, std::int16_t ch, std::int16_t key,
+                   std::int32_t id, double v = 0.75) {
+    host::Event e{};
+    e.kind = k;
+    e.time = t;
+    e.channel = ch;
     e.key = key;
-    e.noteId = noteId;
-    e.velocity = velocity;
+    e.noteId = id;
+    e.velocity = v;
     return e;
 }
 
-host::OutputEvent makeOutNote(host::OutputEvent::Kind kind, std::uint32_t time, std::int16_t port,
-                              std::int16_t channel, std::int16_t key, std::int32_t noteId,
-                              double velocity = 0.75) {
-    host::OutputEvent o;
-    o.kind = kind;
-    o.time = time;
-    o.port = port;
-    o.channel = channel;
+host::OutputEvent outNote(host::OutputEvent::Kind k, std::uint32_t t, std::int16_t p,
+                          std::int16_t ch, std::int16_t key, std::int32_t id, double v = 0.75) {
+    host::OutputEvent o{};
+    o.kind = k;
+    o.time = t;
+    o.port = p;
+    o.channel = ch;
     o.key = key;
-    o.noteId = noteId;
-    o.value = velocity;
+    o.noteId = id;
+    o.value = v;
     return o;
 }
 
-host::OutputEvent makeOutMidi(std::uint32_t time, std::int16_t port, std::uint8_t b0,
-                              std::uint8_t b1, std::uint8_t b2) {
-    host::OutputEvent o;
-    o.kind = host::OutputEvent::Kind::Midi;
-    o.time = time;
-    o.port = port;
-    o.midi[0] = b0;
-    o.midi[1] = b1;
-    o.midi[2] = b2;
-    return o;
+template <class Range, class Time, class Seq>
+void checkStableOrder(const Range& items, Time time, Seq seq) {
+    for (std::size_t i = 1; i < items.size(); ++i) {
+        REQUIRE(time(items[i - 1]) <= time(items[i]));
+        if (time(items[i - 1]) == time(items[i])) REQUIRE(seq(items[i - 1]) < seq(items[i]));
+    }
 }
 
-d::Node makeMidiTrackNode(std::size_t pool, std::size_t timelineInputs, bool withLive) {
-    d::Node node;
-    const std::size_t live = withLive ? 16 * 128 : 0;
-    node.midiHeld.assign(pool, {});
-    for (std::size_t s = pool; s-- > 0;) node.midiFree.push_back(static_cast<std::int32_t>(s));
-    node.midiFree.reserve(pool);
-    node.midiInput.assign(timelineInputs + live, -1);
-    node.midiLiveBase = static_cast<std::int32_t>(timelineInputs);
-    node.midiRoutedBase = static_cast<std::int32_t>(timelineInputs + live);
-    if (withLive) node.midiIn = d::Node::MidiIn{"Keys", 0, 0, 1};
-    node.midiStage.blockEvents.reserve(64);
-    node.midiSortScratch.reserve(64);
-    node.midiOrder.prepare(64, 64);
-    node.midiPreFx.reserve(64);
-    node.midiPostFx.reserve(64);
-    node.midiPreTimeline.reserve(64);
-    node.midiPostTimeline.reserve(64);
-    node.midiInstrument.reserve(64);
-    node.midiChain.reserve(64);
-    return node;
+void sortMidi(d::MidiOrder& order, std::vector<host::Event>& ev, std::vector<host::Event>& scr) {
+    using K = host::Event::Kind;
+    order.sort(
+        ev, scr, [](const auto& e) { return e.time; },
+        [](const auto& e) { return std::tuple{e.noteId, e.port, e.channel, e.key}; },
+        [](const auto& e) { return e.kind == K::NoteOff  ? 0
+                                   : e.kind == K::NoteOn ? 2
+                                                         : 1; });
 }
 }  // namespace
 
-TEST_CASE("event sort preserves leading releases, equal-time order and shared scratch bounds" *
-          doctest::description("rt")) {
+TEST_CASE("event sort, fallbacks, MidiOrder and shortMidiLength" * doctest::description("rt")) {
     using K = host::Event::Kind;
-    std::vector<host::Event> events;
-    events.reserve(96);
-    // Leading special releases at time 0 must remain at [0..releases).
-    events.push_back(makeNote(K::NoteOff, 0, 0, 0, 60, 1001, 0.0));
-    events.push_back(makeNote(K::NoteOff, 0, 0, 0, 64, 1002, 0.0));
-    // Interleaved notes, automation and modulation with ties and reverse times (> kRun=16).
+    const std::uint8_t lens[][2] = {
+        {0x00, 0}, {0x7f, 0}, {0x80, 3}, {0x9f, 3}, {0xb0, 3}, {0xc0, 2}, {0xdf, 2}, {0xe0, 3},
+        {0xf0, 0}, {0xf1, 2}, {0xf2, 3}, {0xf3, 2}, {0xf4, 0}, {0xf6, 1}, {0xf7, 0}, {0xf8, 1}};
+    for (const auto& c : lens) CHECK(d::shortMidiLength(c[0]) == c[1]);
+
+    // Leading releases at time 0 stay first; ties and reverse times (> kRun) stay stable.
+    std::vector<host::Event> events = {noteEv(K::NoteOff, 0, 0, 60, 1001, 0.0),
+                                       noteEv(K::NoteOff, 0, 0, 64, 1002, 0.0)};
     for (std::uint32_t i = 0; i < 40; ++i) {
         const std::uint32_t t = (39 - i) % 8;
-        events.push_back(makeNote(K::NoteOn, t, 0, 0, static_cast<std::int16_t>(40 + i),
-                                  static_cast<std::int32_t>(i)));
-        host::Event param;
-        param.kind = K::Param;
-        param.time = t;
-        param.paramId = 100 + i;
-        param.value = static_cast<double>(i);
-        events.push_back(param);
+        events.push_back(noteEv(K::NoteOn, t, 0, static_cast<std::int16_t>(40 + i),
+                                static_cast<std::int32_t>(i)));
+        host::Event p{};
+        p.kind = K::Param;
+        p.time = t;
+        p.paramId = 100 + i;
+        p.value = static_cast<double>(i);
+        events.push_back(p);
     }
-
-    auto verify = [&](const std::vector<host::Event>& sorted,
-                      const std::vector<host::Event>& original) {
-        REQUIRE(sorted.size() == original.size());
-        // Leading special releases stay first in exact order.
-        CHECK(sorted[0].kind == K::NoteOff);
-        CHECK(sorted[0].noteId == 1001);
-        CHECK(sorted[1].kind == K::NoteOff);
-        CHECK(sorted[1].noteId == 1002);
-        for (std::size_t i = 1; i < sorted.size(); ++i) CHECK(sorted[i - 1].time <= sorted[i].time);
-        // Same-time entries preserve original arrival order (note before its paired param,
-        // and earlier loop iterations before later ones).
-        std::vector<std::size_t> expected(original.size());
-        for (std::size_t i = 0; i < original.size(); ++i) expected[i] = i;
-        std::stable_sort(expected.begin(), expected.end(), [&](std::size_t a, std::size_t b) {
-            return original[a].time < original[b].time;
-        });
-        for (std::size_t i = 0; i < sorted.size(); ++i) {
-            const auto& want = original[expected[i]];
-            CHECK(sorted[i].kind == want.kind);
-            CHECK(sorted[i].time == want.time);
-            CHECK(sorted[i].noteId == want.noteId);
-            CHECK(sorted[i].paramId == want.paramId);
-        }
-    };
-
-    // Normal preallocated scratch, undersized scratch, null scratch, and aliased scratch all
-    // produce bit-identical stable output without allocating.
-    {
+    std::vector<std::size_t> want(events.size());
+    std::iota(want.begin(), want.end(), 0);
+    std::stable_sort(want.begin(), want.end(),
+                     [&](std::size_t a, std::size_t b) { return events[a].time < events[b].time; });
+    for (int mode = 0; mode < 4; ++mode) {
         auto copy = events;
         std::vector<host::Event> scratch;
-        scratch.reserve(events.size());
-        d::sortEventsByTime(copy, &scratch);
-        verify(copy, events);
-    }
-    {
-        auto copy = events;
-        std::vector<host::Event> smallScratch;
-        smallScratch.reserve(4);
-        d::sortEventsByTime(copy, &smallScratch);
-        CHECK(smallScratch.capacity() == 4);
-        verify(copy, events);
-    }
-    {
-        auto copy = events;
-        d::sortEventsByTime(copy, nullptr);
-        verify(copy, events);
-    }
-    {
-        auto copy = events;
-        d::sortEventsByTime(copy, &copy);  // aliased guard
-        verify(copy, events);
+        if (mode < 2) scratch.reserve(mode == 0 ? events.size() : 4);
+        d::sortEventsByTime(copy, mode == 2 ? nullptr : mode == 3 ? &copy : &scratch);
+        if (mode == 1) CHECK(scratch.capacity() == 4);
+        REQUIRE(copy.size() == events.size());
+        CHECK((copy[0].noteId == 1001 && copy[1].noteId == 1002));
+        for (std::size_t i = 0; i < copy.size(); ++i) {
+            const auto& w = events[want[i]];
+            CHECK((copy[i].kind == w.kind && copy[i].time == w.time && copy[i].noteId == w.noteId &&
+                   copy[i].paramId == w.paramId));
+        }
     }
 
-    // MidiOrder preserves larger shared scratch capacity and handles oversized/aliased safely.
-    d::MidiOrder order;
+    // Mixed ties on both sides of the run boundary, merged in place and through scratch.
+    struct Timed {
+        std::uint32_t time, seq;
+    };
+    auto tKey = [](const Timed& x) noexcept SUPPLE_RT { return x.time; };
+    auto sKey = [](const Timed& x) noexcept { return x.seq; };
+    const std::uint32_t mixedTimes[] = {2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 1, 0, 2, 1};
+    const std::uint32_t mixedWant[] = {1,  4,  7,  10, 13, 17, 2, 5,  8,  11,
+                                       14, 16, 19, 0,  3,  6,  9, 12, 15, 18};
+    std::vector<Timed> mixedScr(20);
+    for (const bool buffered : {false, true}) {
+        std::vector<Timed> mixed;
+        for (std::uint32_t i = 0; i < 20; ++i) mixed.push_back({mixedTimes[i], i});
+        d::stableTimeSort(std::span<Timed>(mixed),
+                          buffered ? std::span<Timed>(mixedScr) : std::span<Timed>{}, tKey);
+        for (std::size_t i = 0; i < 20; ++i) CHECK(mixed[i].seq == mixedWant[i]);
+    }
+
+    // Undersized, exact-alias and partial-overlap scratch fall back to the in-place merge.
+    constexpr std::size_t kSubN = 257;
+    std::vector<Timed> base(kSubN), small(16), buf(kSubN + 4);
+    for (std::size_t i = 0; i < kSubN; ++i)
+        base[i] = {static_cast<std::uint32_t>((kSubN - 1 - i) % 19), static_cast<std::uint32_t>(i)};
+    for (int mode = 0; mode < 3; ++mode) {
+        std::copy(base.begin(), base.end(), buf.begin());
+        auto items = std::span<Timed>(buf.data(), kSubN);
+        auto scr = mode == 0   ? std::span<Timed>(small)
+                   : mode == 1 ? items
+                               : std::span<Timed>(buf.data() + 3, kSubN);
+        d::stableTimeSort(items, scr, tKey);
+        checkStableOrder(items, tKey, sKey);
+    }
+
+    // OutputEvent unsorted (> kRun) via shared host::stableTimeSort without scratch.
+    std::vector<host::OutputEvent> outEv;
+    for (std::uint32_t i = 0; i < 48; ++i)
+        outEv.push_back(outNote(host::OutputEvent::Kind::NoteOn, (47 - i) % 9, 0, 0, 60,
+                                static_cast<std::int32_t>(i)));
+    host::stableTimeSort(std::span<host::OutputEvent>(outEv), std::span<host::OutputEvent>{},
+                         [](const host::OutputEvent& e) noexcept SUPPLE_RT { return e.time; });
+    checkStableOrder(
+        outEv, [](const auto& e) { return e.time; }, [](const auto& e) { return e.noteId; });
+
+    // MidiOrder: scratch capacity preservation, release-before-onset across voices, same-voice
+    // chronology at one frame, and allocation-free oversized/aliased fallback with ties.
+    d::MidiOrder order, tinyOrder;
     order.prepare(8, 32);
-    std::vector<host::Event> midi;
-    midi.reserve(8);
-    midi.push_back(makeNote(K::NoteOn, 5, 0, 0, 60, 1));
-    midi.push_back(makeNote(K::NoteOff, 5, 0, 0, 62, 2));
-    std::vector<host::Event> sharedScratch;
-    sharedScratch.reserve(128);
-    const std::size_t largeCap = sharedScratch.capacity();
-    order.sort(
-        midi, sharedScratch, [](const auto& e) { return e.time; },
-        [](const auto& e) { return std::tuple{e.noteId, e.port, e.channel, e.key}; },
-        [](const auto& e) { return e.kind == K::NoteOff  ? 0
-                                   : e.kind == K::NoteOn ? 2
-                                                         : 1; });
-    CHECK(sharedScratch.capacity() == largeCap);
-    REQUIRE(midi.size() == 2);
-    CHECK(midi[0].kind == K::NoteOff);  // release precedes onset for distinct voices at same frame
-    CHECK(midi[1].kind == K::NoteOn);
-
-    // Oversized MidiOrder fallback never reallocates indices or scratch.
-    d::MidiOrder tinyOrder;
     tinyOrder.prepare(1, 32);
-    std::vector<host::Event> tinyScratch;
-    tinyScratch.reserve(1);
-    std::vector<host::Event> over = {makeNote(K::NoteOn, 8, 0, 0, 60, 1),
-                                     makeNote(K::NoteOn, 2, 0, 0, 64, 2)};
-    tinyOrder.sort(
-        over, tinyScratch, [](const auto& e) { return e.time; },
-        [](const auto& e) { return std::tuple{e.noteId, e.port, e.channel, e.key}; },
-        [](const auto& e) { return e.kind == K::NoteOff  ? 0
-                                   : e.kind == K::NoteOn ? 2
-                                                         : 1; });
-    CHECK(tinyOrder.indices.capacity() == 1);
-    CHECK(tinyScratch.capacity() == 1);
-    CHECK(over[0].time == 2);
-    CHECK(over[1].time == 8);
+    std::vector<host::Event> midi = {noteEv(K::NoteOn, 5, 0, 60, 1),
+                                     noteEv(K::NoteOff, 5, 0, 62, 2),
+                                     noteEv(K::NoteOn, 7, 0, 64, 3),
+                                     noteEv(K::NoteOff, 7, 0, 64, 3)},
+                             sharedScr, tinyScr, over;
+    sharedScr.reserve(128);
+    tinyScr.reserve(1);
+    const std::size_t largeCap = sharedScr.capacity();
+    sortMidi(order, midi, sharedScr);
+    CHECK((sharedScr.capacity() == largeCap && midi.size() == 4));
+    CHECK((midi[0].kind == K::NoteOff && midi[0].noteId == 2 && midi[1].noteId == 1 &&
+           midi[2].kind == K::NoteOn && midi[3].kind == K::NoteOff));
+    // Already in order: nothing moves. Onsets only: the voice pass is skipped, address
+    // order still holds.
+    sortMidi(order, midi, sharedScr);
+    CHECK((midi[0].noteId == 2 && midi[1].noteId == 1 && midi[2].kind == K::NoteOn &&
+           midi[3].kind == K::NoteOff));
+    std::vector<host::Event> onsets = {noteEv(K::NoteOn, 3, 0, 62, 9),
+                                       noteEv(K::NoteOn, 3, 0, 60, 4),
+                                       noteEv(K::NoteOn, 1, 0, 64, 7)};
+    sortMidi(order, onsets, sharedScr);
+    CHECK((onsets[0].noteId == 7 && onsets[1].noteId == 4 && onsets[2].noteId == 9));
+    for (std::uint32_t i = 0; i < 40; ++i)
+        over.push_back(noteEv(i % 2 ? K::NoteOff : K::NoteOn, (39 - i) % 6, 0, 60,
+                              static_cast<std::int32_t>(i)));
+    auto overAlias = over;
+    sortMidi(tinyOrder, over, tinyScr);
+    sortMidi(order, overAlias, overAlias);
+    CHECK((tinyOrder.indices.capacity() == 1 && tinyScr.capacity() == 1));
+    for (const auto* seq : {&over, &overAlias})
+        checkStableOrder(
+            *seq, [](const auto& e) { return e.time; }, [](const auto& e) { return e.noteId; });
 }
 
 TEST_CASE("MIDI bus validates plugin outputs, wildcards, capacities and merged order" *
           doctest::description("rt")) {
     using K = host::Event::Kind;
     using OK = host::OutputEvent::Kind;
+    const double nan = std::numeric_limits<double>::quiet_NaN(),
+                 inf = std::numeric_limits<double>::infinity();
 
     d::Node node;
     node.midiBusOn = true;
     node.midiHeld.assign(4, {});
     node.midiBusStages = {0};
-    node.midiBus.reserve(64);
-    node.midiBusNext.reserve(64);
-    node.midiBusGen.reserve(64);
+    for (auto* v : {&node.midiBus, &node.midiBusNext, &node.midiBusGen}) v->reserve(64);
     node.midiPostFx.reserve(64);
     node.midiPostTimeline.reserve(64);
     node.midiPostHeld.assign(4 + d::kBusVoices, {});
 
     d::Stage st;
     st.busPart = 0;
-    st.busMerge = true;
-    st.busLive = true;
+    st.busMerge = st.busLive = st.processed = true;
     st.busBase = 4;
     st.busHeld.assign(d::kBusVoices, {});
-    st.processed = true;
     st.outStorage.resize(32);
     st.outEvents.storage = st.outStorage;
+    node.midiBus.push_back({noteEv(K::NoteOn, 10, 0, 55, 0, 0.5), -1});
 
-    // Existing bus event at frame 10 (should precede stage output at frame 10 when merging).
-    d::BusEvent pre;
-    pre.event = makeNote(K::NoteOn, 10, 0, 0, 55, 0, 0.5);
-    pre.part = -1;
-    node.midiBus.push_back(pre);
-
-    const double nan = std::numeric_limits<double>::quiet_NaN();
-    const double inf = std::numeric_limits<double>::infinity();
     std::vector<host::OutputEvent> outs = {
-        // Unsorted valid note-ons (frame 10 before frame 4) to verify stable sorting before merge.
-        makeOutNote(OK::NoteOn, 10, 0, 0, 60, 7, 0.8),
-        makeOutNote(OK::NoteOn, 4, 0, 1, 64, 8, 0.6),
-        // Invalid NoteOns: negative port, out-of-range channel/key, bad noteId, non-finite vel.
-        makeOutNote(OK::NoteOn, 5, -1, 0, 61, 9, 0.5),
-        makeOutNote(OK::NoteOn, 5, 0, -1, 61, 10, 0.5),
-        makeOutNote(OK::NoteOn, 5, 0, 16, 61, 11, 0.5),
-        makeOutNote(OK::NoteOn, 5, 0, 0, -1, 12, 0.5),
-        makeOutNote(OK::NoteOn, 5, 0, 0, 128, 13, 0.5),
-        makeOutNote(OK::NoteOn, 5, 0, 0, 61, -2, 0.5),
-        makeOutNote(OK::NoteOn, 5, 0, 0, 61, 14, nan),
-        makeOutNote(OK::NoteOn, 5, 0, 0, 61, 15, inf),
-        makeOutNote(OK::NoteOn, 5, 0, 0, 61, 16, -inf),
-        // Invalid NoteOff/NoteChoke (< -1 must NOT act as wildcard and kill held notes).
-        makeOutNote(OK::NoteOff, 11, -2, 0, 60, -1, 0.0),
-        makeOutNote(OK::NoteOff, 11, 0, -2, 60, -1, 0.0),
-        makeOutNote(OK::NoteOff, 11, 0, 0, -2, -1, 0.0),
-        makeOutNote(OK::NoteOff, 11, 0, 0, 60, -2, 0.0),
-        makeOutNote(OK::NoteChoke, 11, 0, 16, 60, -1, 0.0),
-        makeOutNote(OK::NoteChoke, 11, 0, 0, 128, -1, 0.0),
-        // Malformed MIDI 1.0 outputs: negative port, non-status, SysEx, high-bit data bytes.
-        makeOutMidi(12, -1, 0x80, 60, 0),    // invalid port must NOT wildcard-release key 60
-        makeOutMidi(12, 0, 0x70, 60, 64),    // non-status byte
-        makeOutMidi(12, 0, 0xf0, 1, 2),      // SysEx start
-        makeOutMidi(12, 0, 0x90, 0x80, 64),  // high-bit key
-        makeOutMidi(12, 0, 0x90, 60, 0x80),  // high-bit velocity
-        makeOutMidi(12, 0, 0xb0, 7, 0x80),   // high-bit CC data
-    };
+        outNote(OK::NoteOn, 10, 0, 0, 60, 7, 0.8),   outNote(OK::NoteOn, 4, 0, 1, 64, 8, 0.6),
+        outNote(OK::NoteOn, 5, -1, 0, 61, 9, 0.5),   outNote(OK::NoteOn, 5, 0, -1, 61, 10, 0.5),
+        outNote(OK::NoteOn, 5, 0, 16, 61, 11, 0.5),  outNote(OK::NoteOn, 5, 0, 0, -1, 12, 0.5),
+        outNote(OK::NoteOn, 5, 0, 0, 128, 13, 0.5),  outNote(OK::NoteOn, 5, 0, 0, 61, -2, 0.5),
+        outNote(OK::NoteOn, 5, 0, 0, 61, 14, nan),   outNote(OK::NoteOn, 5, 0, 0, 61, 15, inf),
+        outNote(OK::NoteOn, 5, 0, 0, 61, 16, -inf),  outNote(OK::NoteOff, 11, -2, 0, 60, -1, 0.0),
+        outNote(OK::NoteOff, 11, 0, -2, 60, -1, 0),  outNote(OK::NoteOff, 11, 0, 0, -2, -1, 0.0),
+        outNote(OK::NoteOff, 11, 0, 0, 60, -2, 0),   outNote(OK::NoteChoke, 11, 0, 16, 60, -1, 0),
+        outNote(OK::NoteChoke, 11, 0, 0, 128, -1, 0)};
+    const std::int16_t badMidi[][4] = {{-1, 0x80, 60, 0},   {0, 0x70, 60, 64},
+                                       {0, 0xf0, 1, 2},     {0, 0x90, 0x80, 64},
+                                       {0, 0x90, 60, 0x80}, {0, 0xb0, 7, 0x80}};
+    for (const auto& m : badMidi) {
+        host::OutputEvent o{};
+        o.kind = OK::Midi;
+        o.time = 12;
+        o.port = m[0];
+        o.midi[0] = static_cast<std::uint8_t>(m[1]);
+        o.midi[1] = static_cast<std::uint8_t>(m[2]);
+        o.midi[2] = static_cast<std::uint8_t>(m[3]);
+        outs.push_back(o);
+    }
     REQUIRE(outs.size() <= st.outStorage.size());
     std::copy(outs.begin(), outs.end(), st.outStorage.begin());
     st.outEvents.count = outs.size();
-
     d::stageMidiBus(node, st);
 
-    // Only the 2 valid NoteOns entered busHeld; none were killed by invalid <-1 NoteOffs.
-    CHECK(st.busHeld[0].high);
-    CHECK(st.busHeld[0].key == 60);
-    CHECK(st.busHeld[1].high);
-    CHECK(st.busHeld[1].key == 64);
-    CHECK_FALSE(st.busHeld[2].high);
-    CHECK(st.busControllers[0] == 0);
-
-    // Merged bus order: frame 4 (generated), frame 10 (pre-FX bus first), frame 10 (generated).
+    CHECK((st.busHeld[0].high && st.busHeld[0].key == 60 && st.busHeld[1].high &&
+           st.busHeld[1].key == 64 && !st.busHeld[2].high && st.busControllers[0] == 0));
     REQUIRE(node.midiBus.size() == 3);
-    CHECK(node.midiBus[0].event.time == 4);
-    CHECK(node.midiBus[0].event.key == 64);
-    CHECK(node.midiBus[1].event.time == 10);
-    CHECK(node.midiBus[1].part == -1);
-    CHECK(node.midiBus[1].event.key == 55);
-    CHECK(node.midiBus[2].event.time == 10);
-    CHECK(node.midiBus[2].part == 0);
-    CHECK(node.midiBus[2].event.key == 60);
+    const std::tuple<std::uint32_t, std::int16_t, std::int16_t> wantBus[] = {
+        {4, 0, 64}, {10, -1, 55}, {10, 0, 60}};
+    for (std::size_t i = 0; i < 3; ++i)
+        CHECK(std::tuple{node.midiBus[i].event.time, node.midiBus[i].part,
+                         node.midiBus[i].event.key} == wantBus[i]);
 
-    // Exact -1 wildcard NoteOff releases channel 0 (key 60) while leaving channel 1 (key 64) held.
+    // Exact -1 wildcard NoteOff releases channel 0 while leaving channel 1 held.
     node.midiBus.clear();
-    st.outStorage[0] = makeOutNote(OK::NoteOff, 15, -1, 0, -1, -1, 0.0);
+    st.outStorage[0] = outNote(OK::NoteOff, 15, -1, 0, -1, -1, 0.0);
     st.outEvents.count = 1;
     d::stageMidiBus(node, st);
-    CHECK_FALSE(st.busHeld[0].high);
-    CHECK(st.busHeld[1].high);
+    CHECK((!st.busHeld[0].high && st.busHeld[1].high));
 
-    // Capacity exhaustion in midiBusGen drops NoteOn without leaving a stuck busHeld voice.
+    // Capacity exhaustion drops NoteOn without leaving a stuck busHeld voice.
     node.midiBusGen.clear();
     node.midiBusGen.shrink_to_fit();
-    st.outStorage[0] = makeOutNote(OK::NoteOn, 20, 0, 2, 72, 99, 0.9);
-    st.outEvents.count = 1;
+    st.outStorage[0] = outNote(OK::NoteOn, 20, 0, 2, 72, 99, 0.9);
     const auto droppedBefore = st.voiceDropped;
     d::stageMidiBus(node, st);
-    CHECK(st.voiceDropped == droppedBefore + 1);
-    CHECK_FALSE(st.busHeld[0].high);
-    CHECK(st.busHeld[1].high);
-    CHECK_FALSE(st.busHeld[2].high);
+    CHECK((st.voiceDropped == droppedBefore + 1 && !st.busHeld[0].high && st.busHeld[1].high &&
+           !st.busHeld[2].high));
 
-    // finishMidiBus rejects malformed NoteOn without corrupting midiPostHeld.
+    // finishMidiBus rejects malformed NoteOn and clamps valid velocity.
     node.chain.push_back(std::move(st));
-    node.midiBus.clear();
-    d::BusEvent bad;
-    bad.event = makeNote(K::NoteOn, 0, 0, 0, 60, 0, nan);
-    node.midiBus.push_back(bad);
-    d::BusEvent good;
-    good.event = makeNote(K::NoteOn, 1, 0, 0, 62, 1, 2.5);
-    node.midiBus.push_back(good);
+    node.midiBus = {{noteEv(K::NoteOn, 0, 0, 60, 0, nan), -1},
+                    {noteEv(K::NoteOn, 1, 0, 62, 1, 2.5), -1}};
     d::finishMidiBus(node);
     REQUIRE(node.midiPostFx.size() == 1);
-    CHECK(node.midiPostFx[0].key == 62);
-    CHECK_FALSE(node.midiPostHeld[0].high);
-    CHECK(node.midiPostHeld[1].high);
-    CHECK(node.midiPostHeld[1].velocity == 127);
+    CHECK((node.midiPostFx[0].key == 62 && !node.midiPostHeld[0].high &&
+           node.midiPostHeld[1].high && node.midiPostHeld[1].velocity == 127));
 }
 
 TEST_CASE("track MIDI stream and processBlock reject invalid live MIDI without corrupting state" *
           doctest::description("rt")) {
     using K = host::Event::Kind;
-
-    // Direct finishTrackMidi test: raw high-bit keys, out-of-range channels and NaN velocity
-    // must not alias into midiLiveBase + channel*128 + key or leave stuck slots.
-    auto node = makeMidiTrackNode(4, 2, true);
     const double nan = std::numeric_limits<double>::quiet_NaN();
+
+    d::Node node;
+    node.midiHeld.assign(4, {});
+    for (int s = 3; s >= 0; --s) node.midiFree.push_back(s);
+    node.midiInput.assign(2 + 16 * 128, -1);
+    node.midiLiveBase = 2;
+    node.midiRoutedBase = 2 + 16 * 128;
+    node.midiIn = d::Node::MidiIn{"Keys", 0, 0, 1};
+    node.midiOrder.prepare(64, 64);
+    for (auto* v :
+         {&node.midiStage.blockEvents, &node.midiSortScratch, &node.midiPreFx, &node.midiPostFx})
+        v->reserve(64);
+    node.midiInstrument.reserve(64);
+    for (auto* v : {&node.midiChain, &node.midiPreTimeline, &node.midiPostTimeline}) v->reserve(64);
     node.midiStage.blockEvents = {
-        makeNote(K::NoteOn, 0, 0, 0, 128, -1, 0.8),  // raw high-bit key
-        makeNote(K::NoteOn, 0, 0, 0, 255, -1, 0.8),  // high-bit key
-        makeNote(K::NoteOn, 0, 0, -1, 60, -1, 0.8),  // negative channel
-        makeNote(K::NoteOn, 0, 0, 16, 60, -1, 0.8),  // out-of-range channel
-        makeNote(K::NoteOn, 0, 0, 0, 60, -1, nan),   // non-finite velocity
-        makeNote(K::NoteOn, 1, 0, 0, 60, -1, 0.75),  // valid live note
-    };
-    host::Event badMidi;
+        noteEv(K::NoteOn, 0, 0, 128, -1, 0.8), noteEv(K::NoteOn, 0, 0, 255, -1, 0.8),
+        noteEv(K::NoteOn, 0, -1, 60, -1, 0.8), noteEv(K::NoteOn, 0, 16, 60, -1, 0.8),
+        noteEv(K::NoteOn, 0, 0, 60, -1, nan),  noteEv(K::NoteOn, 1, 0, 60, -1, 0.75)};
+    host::Event badMidi{};
     badMidi.kind = K::Midi;
     badMidi.time = 1;
     badMidi.midi[0] = 0xb0;
     badMidi.midi[1] = 120;
-    badMidi.midi[2] = 0x80;  // invalid high-bit data byte must not trigger All Sound Off
+    badMidi.midi[2] = 0x80;
     node.midiStage.blockEvents.push_back(badMidi);
-
     d::finishTrackMidi(node);
     REQUIRE(node.midiPreFx.size() == 1);
-    CHECK(node.midiPreFx[0].kind == K::NoteOn);
-    CHECK(node.midiPreFx[0].key == 60);
-    const int heldCount = static_cast<int>(std::count_if(
-        node.midiHeld.begin(), node.midiHeld.end(), [](const d::MidiSlot& s) { return s.high; }));
-    CHECK(heldCount == 1);
+    CHECK((node.midiPreFx[0].kind == K::NoteOn && node.midiPreFx[0].key == 60));
+    CHECK(std::count_if(node.midiHeld.begin(), node.midiHeld.end(),
+                        [](const d::MidiSlot& s) { return s.high; }) == 1);
 
-    // End-to-end compile + prepare + processBlock with live MIDI input containing invalid bytes
-    // and reverse-ordered valid messages with same-frame ties.
     model::EditTxn edit(model::Session::create(model::Project{}), 1);
     model::Track tr;
     tr.parent = model::kMaster;
     tr.type = model::StripType::Channel;
     const model::Id trackId = edit.create(tr);
-    edit.modify<model::Track>(model::kMaster,
-                              [&](auto& master) { master.children.push_back(trackId); });
+    edit.modify<model::Track>(model::kMaster, [&](auto& m) { m.children.push_back(trackId); });
     model::Route midiIn;
     midiIn.from.midiDevice = "Keys";
     midiIn.to.track = trackId;
@@ -369,36 +322,24 @@ TEST_CASE("track MIDI stream and processBlock reject invalid live MIDI without c
         t.record.monitor = model::Monitor::On;
     });
     const model::Session session = requireValue(edit.commit());
-
     InstancePool pool([](const model::PluginRef&) -> Result<host::PluginInfo> {
         return Error("test.plugin", "unused");
     });
     d::Plan plan = requireValue(d::compile(session, pool, 0.0, 64, 48000.0));
     REQUIRE(d::prepare(plan, session));
-
     d::Node* liveNode = d::findNode(plan, trackId);
-    REQUIRE(liveNode != nullptr);
-    REQUIRE(liveNode->midiIn.has_value());
+    REQUIRE((liveNode && liveNode->midiIn.has_value()));
     liveNode->midiIn->ports = 1;
 
-    std::vector<MidiInputEvent> device = {
-        {2, 0, 3, {0x90, 0x80, 100}},  // invalid high-bit key
-        {2, 0, 3, {0x90, 60, 0x80}},   // invalid high-bit velocity
-        {2, 0, 2, {0x90, 60, 100}},    // truncated note-on
-        {2, 0, 3, {0x70, 60, 100}},    // non-status byte
-        {10, 0, 3, {0x90, 64, 90}},    // valid note-on at frame 10
-        {4, 0, 3, {0x90, 60, 100}},    // earlier valid note-on at frame 4
-        {4, 0, 3, {0x90, 67, 80}},     // same-frame tie at frame 4
-    };
+    std::vector<MidiInputEvent> device = {{2, 0, 3, {0x90, 0x80, 100}}, {2, 0, 3, {0x90, 60, 0x80}},
+                                          {2, 0, 2, {0x90, 60, 100}},   {2, 0, 3, {0x70, 60, 100}},
+                                          {10, 0, 3, {0x90, 64, 90}},   {4, 0, 3, {0x90, 60, 100}},
+                                          {4, 0, 3, {0x90, 67, 80}}};
     plan.deviceMidi = device;
     plan.deviceMidiOffset = 0;
     REQUIRE(d::processBlock(plan, 0, 64, true));
-
     REQUIRE(liveNode->midiPreFx.size() == 3);
-    CHECK(liveNode->midiPreFx[0].time == 4);
-    CHECK(liveNode->midiPreFx[0].key == 60);
-    CHECK(liveNode->midiPreFx[1].time == 4);
-    CHECK(liveNode->midiPreFx[1].key == 67);
-    CHECK(liveNode->midiPreFx[2].time == 10);
-    CHECK(liveNode->midiPreFx[2].key == 64);
+    const std::pair<std::uint32_t, std::int16_t> wantLive[] = {{4, 60}, {4, 67}, {10, 64}};
+    for (std::size_t i = 0; i < 3; ++i)
+        CHECK(std::pair{liveNode->midiPreFx[i].time, liveNode->midiPreFx[i].key} == wantLive[i]);
 }

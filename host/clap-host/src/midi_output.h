@@ -11,6 +11,7 @@
 
 #include "supple/base/rt.h"
 #include "supple/host/clap_host.h"
+#include "supple/host/time_sort.h"
 
 namespace supple::host::midiout {
 
@@ -130,16 +131,11 @@ inline std::uint32_t blockTime(std::int64_t time, std::uint32_t frames) SUPPLE_R
     return time >= frames ? frames - 1 : static_cast<std::uint32_t>(time);
 }
 
-// Stable in-place sort by time: insertion sort, allocation-free, linear when
-// the plug-in already emitted its events in order (the usual case).
+// Stable in-place sort by time: allocation-free, linear when the plug-in
+// already emitted its events in order (the usual case), else O(n log^2 n).
 inline void sortByTime(std::span<OutputEvent> events) SUPPLE_RT {
-    for (std::size_t i = 1; i < events.size(); ++i) {
-        if (events[i - 1].time <= events[i].time) continue;
-        const OutputEvent moving = events[i];
-        std::size_t j = i;
-        for (; j > 0 && events[j - 1].time > moving.time; --j) events[j] = events[j - 1];
-        events[j] = moving;
-    }
+    stableTimeSort(events, std::span<OutputEvent>{},
+                   [](const OutputEvent& e) noexcept SUPPLE_RT { return e.time; });
 }
 
 }  // namespace supple::host::midiout

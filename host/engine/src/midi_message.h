@@ -8,8 +8,8 @@
 namespace supple::engine::detail {
 
 // Expected byte length of a short MIDI 1.0 message (channel voice, system
-// common, or system real-time; excludes SysEx 0xF0), or 0 for invalid/reserved.
-inline constexpr std::uint8_t shortMidiOutputSize(std::uint8_t status) noexcept SUPPLE_RT {
+// common, or system real-time; excludes SysEx 0xF0/0xF7), or 0 for invalid/reserved.
+inline constexpr std::uint8_t shortMidiLength(std::uint8_t status) noexcept SUPPLE_RT {
     if (status < 0xf0) return channelMidiSize(status);
     switch (status) {
         case 0xf2:
@@ -40,7 +40,7 @@ inline bool validMidiOutput(const MidiOutputEvent& e) noexcept SUPPLE_RT {
             if (e.bytes[i] >= 0x80) return false;
         return true;
     }
-    const std::uint8_t expected = shortMidiOutputSize(e.bytes[0]);
+    const std::uint8_t expected = shortMidiLength(e.bytes[0]);
     if (!expected || e.size != expected) return false;
     for (std::uint8_t i = 1; i < expected; ++i)
         if (e.bytes[i] >= 0x80) return false;

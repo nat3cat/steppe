@@ -41,7 +41,7 @@ ConvertedMidi convertShortMidi(std::uint32_t frame, std::uint8_t b0, std::uint8_
         return {ConvertedKind::Ignored, {}};
     MidiOutputEvent result;
     result.frame = frame;
-    result.size = shortMidiOutputSize(b0);
+    result.size = shortMidiLength(b0);
     if (result.size > 0) result.bytes[0] = b0;
     if (result.size > 1) result.bytes[1] = b1;
     if (result.size > 2) result.bytes[2] = b2;
