@@ -1308,12 +1308,9 @@ TEST_CASE("anticipative: a start and a locate are heard as soon as their first r
 
 TEST_CASE("anticipative: a cycle that plays audio and then runs short counts a miss" *
           doctest::description("rt")) {
-    // The render-ahead span at its floor (10 ms, 480 frames) is shorter than
-    // the device's 1024-frame cycle, so the first cycle can find only the
-    // 512 frames rendered (64-frame blocks, the renderer held there: else it
-    // may add some while the cycle plays). It plays them and is silent for
-    // the rest. That silence is a gap: it is counted, also in the cycle that
-    // starts the play.
+    // A 10 ms request is shorter than one 1024-frame period. Starting
+    // half a period short must hold the clock. The same shortage once
+    // playing delivers the available prefix and counts exactly one miss.
     const model::Session s = synthSession(0.0);
     auto pool = makePool();
     MediaCache media;
@@ -1326,14 +1323,25 @@ TEST_CASE("anticipative: a cycle that plays audio and then runs short counts a m
     engine.play();
     REQUIRE(engine.awaitRendered(512));
     backend.run(1);
+    CHECK(engine.anticipationMisses() == 0);
+    CHECK(engine.transport().sample == 0);
+    engine.holdRendererFrom(1536);
+    REQUIRE(engine.awaitRendered(1024));
+    backend.run(1);
+    CHECK(engine.transport().sample == 1024);
+    CHECK(engine.anticipationMisses() == 0);
+    REQUIRE(engine.awaitRendered(512));
+    backend.run(1);
     CHECK(engine.anticipationMisses() == 1);
-    CHECK(engine.transport().sample == 512);
+    CHECK(engine.transport().sample == 1536);
     const auto& out = backend.capture().channels[0];
-    double heard = 0, after = 0;
-    for (std::size_t i = 0; i < 512; ++i) heard = std::max(heard, std::fabs(double(out[i])));
-    for (std::size_t i = 512; i < 1024; ++i) after = std::max(after, std::fabs(double(out[i])));
-    CHECK(heard > 0.0);
-    CHECK(after == 0.0);
+    const auto heard = [&](int first, int last) {
+        return std::any_of(out.begin() + first, out.begin() + last, [](float x) { return x != 0; });
+    };
+    CHECK_FALSE(heard(0, 1024));
+    CHECK(heard(1024, 2048));
+    CHECK(heard(2048, 2560));
+    CHECK_FALSE(heard(2560, 3072));
     engine.stop();
 }
 
