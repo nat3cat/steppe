@@ -8,6 +8,7 @@
 #include <charconv>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <queue>
@@ -1217,20 +1218,24 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
             outR[0][i] = static_cast<double>(io.r[static_cast<std::size_t>(i)]);
         }
     };
+    // What the plug-in heard from us is gone (it faulted, or the render
+    // failed): nothing is held, and whatever plug-in comes next hears it all.
+    const auto forget = [&] {
+        voices_ = {};
+        sentCount_ = 0;
+        heard_ = nullptr;
+        heardResets_ = 0;
+    };
+    const auto quarantined = [&] {
+        return st.instance && st.instance->processFault() != host::Instance::ProcessFault::None;
+    };
     // The module and its hosted plug-in have separate ownership handoffs.
     // While the plug-in is unavailable, keep our gate/modulation history:
     // runStage's compensated bypass has delivered none of those events.
-    const bool quarantined =
-        st.instance && st.instance->processFault() != host::Instance::ProcessFault::None;
     if (st.callbackBypass || !st.instance || (self && st.instance->owner() != self) ||
-        !st.instance->processing() || quarantined) {
-        if (quarantined) {
-            if (heard_ != nullptr || sentCount_ != 0) {
-                voices_ = {};
-                sentCount_ = 0;
-                heard_ = nullptr;
-                heardResets_ = 0;
-            }
+        !st.instance->processing() || quarantined()) {
+        if (quarantined()) {
+            forget();
         } else {
             // Observe edges without treating them as delivered. A fall/rise
             // during absence must release the old key and start the new one on
@@ -1366,19 +1371,19 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
     if (!runModuleStage(*plan, st, io, frames, *transport, pos + ctx.offset, self,
                         &node->midiSortScratch)) {
         failed = true;
-        voices_ = {};
-        sentCount_ = 0;  // not delivered
-        heard_ = nullptr;
-        heardResets_ = 0;
+        forget();
         clearOutput();
         return;
     }
-    if (st.instance && st.instance->processFault() != host::Instance::ProcessFault::None) {
-        voices_ = {};
-        sentCount_ = 0;
-        heard_ = nullptr;
-        heardResets_ = 0;
-    }
+    // Faulted in this block. A late block's events reach the plug-in with its
+    // next; one fed invalid audio was reset (resets() moves: the next block
+    // starts over). A skipped block delivered nothing: each modulation amount
+    // is sent again (and still ended once its cables go).
+    if (quarantined())
+        forget();
+    else if (!st.processed && !st.blockEvents.empty())
+        for (int k = 0; k < sentCount_; ++k)
+            sent_[static_cast<std::size_t>(k)].amount = std::numeric_limits<double>::quiet_NaN();
     writeOutput();
 }
 

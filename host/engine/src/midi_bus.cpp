@@ -71,15 +71,11 @@ bool beginMidiBus(Node& node, const void* self) SUPPLE_RT {
         Stage& st = node.chain[static_cast<std::size_t>(index)];
         // On the bus: it will run (a bypassed or quarantined plug-in passes the
         // bus as it passes audio). A plug-in that fails mid-block outputs nothing.
-        const bool quarantined =
-            st.instance && st.instance->processFault() != host::Instance::ProcessFault::None;
         const bool live = !st.bypass && !st.callbackBypass && st.instance &&
-                          st.instance->processing() && !quarantined &&
-                          (!self || st.instance->owner() == self);
-        if (!live) {
+                          st.instance->processing() && (!self || st.instance->owner() == self) &&
+                          st.instance->processFault() == host::Instance::ProcessFault::None;
+        if (!live)
             for (auto& v : st.busHeld) v.high = false;
-            if (quarantined) st.busControllers.fill(0);
-        }
         st.busLive = live;
     }
     const bool target =
@@ -240,14 +236,13 @@ void stageMidiBus(Node& node, Stage& st) SUPPLE_RT {
                        clampedVelocity));
     };
     // ADR-0088: a block whose output never arrived (a late or skipped bridged
-    // block, or a failed bridge) or a stage that just quarantined mid-block
-    // lost whatever ends the plug-in sent. What its output holds ends now, at
-    // the block's start, and each channel it moved a controller on is reset, so
-    // nothing downstream stays held; the plug-in's own later ends of those
-    // notes match nothing and pass no further.
-    const bool quarantined =
-        st.instance && st.instance->processFault() != host::Instance::ProcessFault::None;
-    if (st.outEvents.lost || quarantined) {
+    // block, or a failed bridge), or a plug-in that faulted or was reset
+    // mid-block (runStage marks those lost too), lost whatever ends the
+    // plug-in sent. What its output holds ends now, at the block's start, and
+    // each channel it moved a controller on is reset, so nothing downstream
+    // stays held; the plug-in's own later ends of those notes match nothing
+    // and pass no further.
+    if (st.outEvents.lost) {
         for (std::size_t s = 0; s < st.busHeld.size(); ++s)
             if (st.busHeld[s].high) end(s, host::Event::Kind::NoteOff, 0);
         for (std::size_t port = 0; port < st.busControllers.size(); ++port)

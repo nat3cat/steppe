@@ -70,55 +70,76 @@ bool stageUnavailable(const Stage& st, const void* self) noexcept SUPPLE_RT {
     return st.callbackBypass || !st.instance || (self && st.instance->owner() != self) ||
            !st.instance->processing() || stageQuarantined(st);
 }
-bool bufferFinite(const float* data, std::uint32_t frames) noexcept SUPPLE_RT {
+// NaN or infinity, by its bits (so whatever the floating-point mode).
+bool nonFinite(float x) noexcept SUPPLE_RT {
     static_assert(std::numeric_limits<float>::is_iec559 && sizeof(float) == sizeof(std::uint32_t));
     constexpr std::uint32_t kExpMask = 0x7f800000u;
+    return (std::bit_cast<std::uint32_t>(x) & kExpMask) == kExpMask;
+}
+bool bufferFinite(const float* data, std::uint32_t frames) noexcept SUPPLE_RT {
     std::uint32_t bad = 0;
-    for (std::uint32_t i = 0; i < frames; ++i) {
-        const auto bits = std::bit_cast<std::uint32_t>(data[i]);
-        bad |= static_cast<std::uint32_t>((bits & kExpMask) == kExpMask);
-    }
+    for (std::uint32_t i = 0; i < frames; ++i)
+        bad |= static_cast<std::uint32_t>(nonFinite(data[i]));
     return bad == 0;
 }
-bool outputsFinite(const host::ProcessBlock& b) noexcept SUPPLE_RT {
-    if (b.outputs)
-        for (std::uint32_t c = 0; c < b.outputChannels; ++c)
-            if (b.outputs[c] && !bufferFinite(b.outputs[c], b.frames)) return false;
-    if (b.auxOutputs)
-        for (std::uint32_t c = 0; c < b.auxOutputChannels; ++c)
-            if (b.auxOutputs[c] && !bufferFinite(b.auxOutputs[c], b.frames)) return false;
+bool buffersFinite(const float* const* data, std::uint32_t channels,
+                   std::uint32_t frames) noexcept SUPPLE_RT {
+    if (data)
+        for (std::uint32_t c = 0; c < channels; ++c)
+            if (data[c] && !bufferFinite(data[c], frames)) return false;
     return true;
 }
-// Clears a faulting stage's stale output buffers, open/held gestures and voices
-// without touching its dry/channel/parallel compensation delay lines.
+// Zeroes the invalid samples of `frames`, leaving the rest.
+void cleanFrames(float* data, std::uint32_t frames) noexcept SUPPLE_RT {
+    for (std::uint32_t i = 0; i < frames; ++i)
+        if (nonFinite(data[i])) data[i] = 0.0f;
+}
+// What a stage hands on: its main pair at the base rate (past the
+// downsampler, which carries any invalid sample through) and its aux outputs.
+bool stageOutputFinite(const Stage& st, const host::ProcessBlock& b,
+                       std::uint32_t n) noexcept SUPPLE_RT {
+    return (st.midiOnly ||
+            (bufferFinite(st.out.l.data(), n) && bufferFinite(st.out.r.data(), n))) &&
+           buffersFinite(b.auxOutputs, b.auxOutputChannels, b.frames);
+}
+// What the plug-in heard: its inputs and key as passed (oversampled ones
+// carry the resamplers' history).
+bool inputsFinite(const host::ProcessBlock& b) noexcept SUPPLE_RT {
+    return buffersFinite(b.inputs, b.inputChannels, b.frames) &&
+           buffersFinite(b.sidechain, b.sidechainChannels, b.frames);
+}
+// The plug-in no longer holds any note it was sent: none is tracked, nor
+// this block's, which it heard before it forgot. `processed` lets
+// trackVoices recount the held keys from nothing.
+void forgetVoices(Stage& st) SUPPLE_RT {
+    st.voices.clear();
+    st.blockEvents.clear();
+    st.releases = 0;
+    st.processed = true;
+}
+// A quarantined stage, once: what its output held ends at the block's start
+// (stageMidiBus reads `lost`), its open gestures and holds end, and it holds
+// no voice. Its buffers, resamplers and automation memory are left: the
+// fault is sticky, so nothing reads them again, and its compensation delays
+// keep time.
 void clearStageFault(Stage& st) SUPPLE_RT {
     st.outEvents.clear();
-    std::fill(st.out.l.begin(), st.out.l.end(), 0.0f);
-    std::fill(st.out.r.begin(), st.out.r.end(), 0.0f);
-    for (auto& buf : st.osOut) std::fill(buf.begin(), buf.end(), 0.0f);
-    st.osPad.clear();
-    for (auto& f : st.osFilters) f.reset();
-    for (auto& buf : st.auxOut) std::fill(buf.begin(), buf.end(), 0.0f);
-    st.openGesture.fill(0);
+    st.outEvents.lost = true;
     st.openGestures = 0;
-    for (ParamLane& ln : st.lanes) {
-        ln.gesture = false;
-        ln.latched = false;
-        ln.lastSent = std::numeric_limits<double>::quiet_NaN();
-    }
-    for (ModParam& m : st.mods) m.stale = true;
-    st.voices.clear();
-    st.pendingVoices.clear();
-    st.releases = 0;
-    st.processed = false;
-    st.auxWritten = false;
-    st.sleeping = false;
-    st.appliedWet = -1.0f;
-    st.wetRampLeft = 0;
+    for (ParamLane& ln : st.lanes) ln.gesture = ln.latched = false;
+    forgetVoices(st);
     st.faultCleared = true;
 }
-bool runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n, const host::Transport& transport,
-              std::int64_t pos, const void* self) SUPPLE_RT;
+// What a stage's run left in its buffer.
+enum class StageRun : std::uint8_t {
+    Failed,   // offline, a failure the render reports: it stops
+    Ran,      // what it plays: its output, or idle, asleep or bypassed its compensated input
+    Dry,      // its output not taken (unavailable, late, skipped or faulted): its compensated
+              // input; a pinned stage passes every channel through instead
+    Cleaned,  // as Dry, its input's invalid samples zeroed
+};
+StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
+                  const host::Transport& transport, std::int64_t pos, const void* self) SUPPLE_RT;
 void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t origin,
                    const Plan* p = nullptr, const ClipLaneSource* clip = nullptr,
                    std::vector<host::Event>* sortScratch = nullptr) SUPPLE_RT;
@@ -172,7 +193,7 @@ bool runModuleStage(Plan& p, Stage& st, Stereo& io, std::uint32_t n,
     st.sourceIds.clear();
     st.releases = 0;
     st.processed = false;
-    return runStage(p, st, io, n, transport, pos, self);
+    return runStage(p, st, io, n, transport, pos, self) != StageRun::Failed;
 }
 
 namespace {
@@ -406,8 +427,7 @@ void modulateStage(Plan& p, Stage& st, std::int64_t pos, std::uint32_t n, std::i
         st.modEpoch = in ? in->modulationEpoch() : 0;
         for (ModParam& m : st.mods) m.stale = true;
     }
-    if (st.callbackBypass || !in || (self && in->owner() != self) || !in->processing() ||
-        in->processFault() != host::Instance::ProcessFault::None) {
+    if (stageUnavailable(st, self)) {
         for (ModParam& m : st.mods) m.stale = true;
         return;
     }
@@ -781,8 +801,8 @@ void clearStageDelays(Stage& st) SUPPLE_RT {
 
 namespace {
 
-bool runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n, const host::Transport& transport,
-              std::int64_t pos, const void* self) SUPPLE_RT {
+StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
+                  const host::Transport& transport, std::int64_t pos, const void* self) SUPPLE_RT {
     st.outEvents.clear();
     st.auxWritten = false;
     holdGestures(st, transport.playing);  // a stop ends holds even where the plug-in idles
@@ -793,7 +813,7 @@ bool runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n, const host::Tran
         st.dry.process(sum.l.data(), sum.r.data(), n);  // compensated bypass
         st.appliedWet = -1.0f;
         st.wetRampLeft = 0;  // no ramp to carry: `appliedWet` holds nothing
-        return true;
+        return StageRun::Dry;
     }
     // The wet level to reach (0 bypassed); a change ramps from the level
     // last applied, the plugin running until the ramp is done.
@@ -809,7 +829,7 @@ bool runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n, const host::Tran
         !st.instance->needsAudioFlush()) {  // bypassed and faded out
         st.dry.process(sum.l.data(), sum.r.data(), n);
         st.appliedWet = 0.0f;
-        return true;
+        return StageRun::Ran;
     }
     bool silent = true;
     if (st.autoBypassOnSilence) {
@@ -819,7 +839,7 @@ bool runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n, const host::Tran
         if (st.sleeping && silent && st.blockEvents.empty() && !requested &&
             !st.instance->needsAudioFlush()) {
             st.dry.process(sum.l.data(), sum.r.data(), n);
-            return true;
+            return StageRun::Ran;
         }
     }
     const auto os = static_cast<std::uint32_t>(st.os);
@@ -876,41 +896,84 @@ bool runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n, const host::Tran
     b.transport = &mappedTransport;
     b.steadyTime = pos * os;
     noteSentValues(st);
-    const bool processed = st.instance->process(b, &st.outEvents);
+    using Result = host::Instance::ProcessResult;
+    const Result result = st.instance->processBlock(b, &st.outEvents);
     if (os > 1)
         for (host::Event& e : st.blockEvents) e.time /= os;
-    using Fault = host::Instance::ProcessFault;
-    Fault fault = Fault::None;
-    if (!processed)
-        fault = Fault::Error;
-    else if (!outputsFinite(b))
-        fault = Fault::NonFinite;
-    if (fault == Fault::None && os > 1 && !st.midiOnly) {
+    // Its output not taken: its compensated input (no instrument sound, no
+    // aux outputs), from which the ramp leads back to its wet level once a
+    // block's output is taken again.
+    const auto passDry = [&] {
+        st.dry.process(sum.l.data(), sum.r.data(), n);
+        st.appliedWet = 0.0f;
+        st.wetRampLeft = 0;
+        return StageRun::Dry;
+    };
+    // Not called (inactive, or a block it cannot take): nothing delivered,
+    // and no fault of the plug-in's. Offline, the render's error.
+    if (result == Result::Skipped) return self ? passDry() : StageRun::Failed;
+    // A late block's output is silence: the resamplers take it like any, so
+    // its silence, not a stale tail, leads the ramp back.
+    if (result != Result::Fault && os > 1 && !st.midiOnly) {
         st.osPad.process(st.osOut[0].data(), st.osOut[1].data(), n * os);
         for (int c = 0; c < 2; ++c)
             downsample(st.osFilters[static_cast<std::size_t>(c)], st.osOut[c].data(),
                        c == 0 ? st.out.l.data() : st.out.r.data(), n, os);
-        if (!bufferFinite(st.out.l.data(), n) || !bufferFinite(st.out.r.data(), n))
-            fault = Fault::NonFinite;
     }
-    if (fault != Fault::None) {
+    // One scan of what it hands on; what it heard only when that is invalid.
+    const bool valid = result != Result::Ok || stageOutputFinite(st, b, n);
+    if (!self && (result == Result::Fault || !valid)) return StageRun::Failed;
+    if (result == Result::Fault || (!valid && inputsFinite(b))) {
+        // Its own failure: quarantined, and counted, once; its stage passes
+        // its compensated input from now on.
+        using Fault = host::Instance::ProcessFault;
+        if (st.instance->quarantine(result == Result::Fault ? Fault::Error : Fault::NonFinite) &&
+            p.processErrors)
+            p.processErrors->fetch_add(1);
         clearStageFault(st);
-        if (!self) return false;
-        if (st.instance->quarantine(fault) && p.processErrors) p.processErrors->fetch_add(1);
-        st.dry.process(sum.l.data(), sum.r.data(), n);  // compensated dry (no synth)
-        return true;
+        st.dry.process(sum.l.data(), sum.r.data(), n);
+        return StageRun::Dry;
     }
     if (os > 1)
         for (std::size_t k = 0; k < st.outEvents.count; ++k) st.outEvents.storage[k].time /= os;
     dropEchoes(st);
     holdGestures(st, transport.playing);
-    st.processed = true;
-    st.auxWritten = true;
+    st.processed = true;  // a late block's events reach the plug-in with its next
     st.sleeping = st.autoBypassOnSilence && st.instance->sleeping();
+    if (!valid) {
+        // Invalid input (an earlier stage's, a send's, the device's) reached a
+        // healthy plug-in: not quarantined. It and the resamplers may keep the
+        // invalid values, so they are reset; the notes it played and holds end
+        // (`lost`, as for a late block). Its input's invalid samples are zeroed
+        // before its delay keeps them and after it (older ones), and it plays
+        // again from the next valid block. Counted once while it lasts.
+        if (!st.faultCleared && p.processErrors) p.processErrors->fetch_add(1);
+        st.faultCleared = true;
+        st.instance->reset();
+        for (auto& f : st.osFilters) f.reset();
+        st.osPad.clear();
+        st.sleeping = false;
+        std::size_t kept = 0;
+        for (std::size_t k = 0; k < st.outEvents.count; ++k)
+            if (!st.outEvents.storage[k].midiOutput())
+                st.outEvents.storage[kept++] = st.outEvents.storage[k];
+        st.outEvents.count = kept;
+        st.outEvents.lost = true;
+        forgetVoices(st);
+        cleanFrames(sum.l.data(), n);
+        cleanFrames(sum.r.data(), n);
+        passDry();
+        cleanFrames(sum.l.data(), n);
+        cleanFrames(sum.r.data(), n);
+        return StageRun::Cleaned;
+    }
+    if (result == Result::Late) return passDry();  // its output never came
+    st.faultCleared = false;                       // valid: a later poisoning is a new incident
+    st.auxWritten = true;
     if (st.midiOnly) {  // its audio is what came in, compensated
         st.dry.process(sum.l.data(), sum.r.data(), n);
         st.appliedWet = target;
-        return true;
+        return StageRun::Ran;
     }
     // Dry signal delayed by the stage's latency: an instrument adds its
     // output to what came in; an effect mixes wet and dry.
@@ -940,7 +1003,7 @@ bool runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n, const host::Tran
             st.appliedWet = wet;
         }
     }
-    return true;
+    return StageRun::Ran;
 }
 
 // A multi-out plug-in's auxiliary outputs replace the track channels they
@@ -961,32 +1024,41 @@ bool runPinned(Plan& p, Node& node, Stage& st, std::uint32_t n, const host::Tran
     st.outEvents.clear();
     st.auxWritten = false;
     const int channels = 2 + node.auxCount;
-    if (!st.pinned) {  // the main pair as usual; the aux channels keep time
-        for (int c = 2; c < channels; ++c)
+    const auto delayChannels = [&](int from) {
+        for (int c = from; c < channels; ++c)
             st.chanDelay[static_cast<std::size_t>(c)].process(node.channel(c), n);
-        if (!runStage(p, st, node.sum, n, transport, pos, self)) return false;
+    };
+    if (!st.pinned) {  // the main pair as usual; the aux channels keep time
+        delayChannels(2);
+        if (runStage(p, st, node.sum, n, transport, pos, self) == StageRun::Failed) return false;
         writeAuxOutputs(node, st, n);
         return true;
     }
-    if (stageUnavailable(st, self) ||
-        (st.bypass && st.blockEvents.empty() && !st.instance->processRequested() &&
-         !st.instance->needsAudioFlush())) {
+    const bool unavailable = stageUnavailable(st, self);
+    if (unavailable || (st.bypass && st.blockEvents.empty() && !st.instance->processRequested() &&
+                        !st.instance->needsAudioFlush())) {
         if (stageQuarantined(st) && !st.faultCleared) clearStageFault(st);
-        for (int c = 0; c < channels; ++c)
-            st.chanDelay[static_cast<std::size_t>(c)].process(node.channel(c), n);
-        if (st.bypass && !stageUnavailable(st, self)) st.instance->takeProcessRequest();
-        st.appliedWet = stageUnavailable(st, self) ? -1.0f : 0.0f;
+        delayChannels(0);
+        if (!unavailable) st.instance->takeProcessRequest();  // bypassed
+        st.appliedWet = unavailable ? -1.0f : 0.0f;
         st.wetRampLeft = 0;
         return true;
     }
     std::copy_n(node.channel(st.inPin[0]), n, st.pinBuf.l.begin());
     std::copy_n(node.channel(st.inPin[1]), n, st.pinBuf.r.begin());
-    if (!runStage(p, st, st.pinBuf, n, transport, pos, self)) return false;
-    // Keep every channel's delay line warm (including output pins) so bypass or
-    // first-block quarantine passes each channel through its own delayed audio.
-    for (int c = 0; c < channels; ++c)
-        st.chanDelay[static_cast<std::size_t>(c)].process(node.channel(c), n);
-    if (st.bypass || stageQuarantined(st)) return true;
+    const StageRun run = runStage(p, st, st.pinBuf, n, transport, pos, self);
+    if (run == StageRun::Failed) return false;
+    // Every channel's delay line keeps time (the output pins' too), so a
+    // block whose output is not taken passes each channel through, delayed,
+    // once. Invalid input is zeroed before the delays keep it and after.
+    const auto clean = [&] {
+        if (run == StageRun::Cleaned)
+            for (int c = 0; c < channels; ++c) cleanFrames(node.channel(c), n);
+    };
+    clean();
+    delayChannels(0);
+    clean();
+    if (st.bypass || run != StageRun::Ran) return true;
     std::copy_n(st.pinBuf.l.begin(), n, node.channel(st.outPin[0]));
     if (st.outPin[1] >= 0) std::copy_n(st.pinBuf.r.begin(), n, node.channel(st.outPin[1]));
     writeAuxOutputs(node, st, n);
@@ -1182,6 +1254,30 @@ void unityTakeEvents(const Plan& p, bool live, TakeChain& tc, Stage& stage, std:
     tc.aheadFrom = std::max(tc.aheadFrom, upto);
 }
 
+// A take chain entered (again): its stages start fresh, holding nothing.
+void restartTakeChain(TakeChain& tc, const void* self) SUPPLE_RT {
+    tc.active = true;
+    for (Stage& st : tc.chain) {
+        st.voices.clear();
+        st.sleeping = false;
+        clearStageDelays(st);
+        if (!stageUnavailable(st, self)) st.instance->reset();
+    }
+    tc.held.fill(0);
+}
+// Its stages in place on its buffer, then what its note target holds.
+bool runTakeChain(Plan& p, TakeChain& tc, std::int64_t pos, std::uint32_t n,
+                  const host::Transport& transport, const void* self) SUPPLE_RT {
+    for (Stage& st : tc.chain) {
+        enterGroup(tc.chain, st, tc.buf, n);
+        if (runStage(p, st, tc.buf, n, transport, pos, self) == StageRun::Failed) return false;
+        leaveGroup(tc.chain, st, tc.buf, n);
+    }
+    if (tc.noteTarget >= 0)
+        trackVoices(tc.chain[static_cast<std::size_t>(tc.noteTarget)], &tc.held);
+    return true;
+}
+
 // A take chain's block (gap log #22): its source (the clip, or its MIDI for
 // its instrument) runs `latency` ahead through its stages; the output, cut to
 // the item's span with the item and take gain, pan, fades and the take's
@@ -1218,14 +1314,7 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
     }
     const bool starting = !tc.active;
     if (!tc.active) {
-        tc.active = true;
-        for (Stage& st : tc.chain) {
-            st.voices.clear();
-            st.sleeping = false;
-            clearStageDelays(st);
-            if (!stageUnavailable(st, self)) st.instance->reset();
-        }
-        tc.held.fill(0);
+        restartTakeChain(tc, self);
         tc.delay.clear(static_cast<std::uint32_t>(tc.delay.l.size()));
         tc.delayAt = 0;
         tc.inputPlayer = -1;
@@ -1269,18 +1358,7 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
         modulateStage(p, st, pos, n, time::samplesAt(p.startSeconds, p.rate), self,
                       &node.midiSortScratch);
     }
-    const bool clearTargetHeld =
-        tc.noteTarget >= 0 && !tc.chain[static_cast<std::size_t>(tc.noteTarget)].faultCleared;
-    for (Stage& st : tc.chain) {
-        enterGroup(tc.chain, st, tc.buf, n);
-        if (!runStage(p, st, tc.buf, n, transport, pos, self)) return false;
-        leaveGroup(tc.chain, st, tc.buf, n);
-    }
-    if (tc.noteTarget >= 0) {
-        Stage& target = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
-        if (clearTargetHeld && stageQuarantined(target)) tc.held.fill(0);
-        trackVoices(target, &tc.held);
-    }
+    if (!runTakeChain(p, tc, pos, n, transport, self)) return false;
     const bool enveloped = tc.volume.active() || tc.pan.active() || tc.mute.active();
     const std::size_t d = tc.delay.l.size();
     Stereo& into = node.postItems ? node.items : node.sum;  // ADR-0057
@@ -1373,15 +1451,7 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
         tc.active = false;
         return true;
     }
-    if (!tc.active) {
-        tc.active = true;
-        for (Stage& st : tc.chain) {
-            st.voices.clear();
-            st.sleeping = false;
-            clearStageDelays(st);
-            if (!stageUnavailable(st, self)) st.instance->reset();
-        }
-    }
+    if (!tc.active) restartTakeChain(tc, self);
     if (!p.rateEnabled) tc.buf.clear(n);
     if (!p.rateEnabled && tc.clip >= 0)
         playClip(p, node.clips[static_cast<std::size_t>(tc.clip)], tc.buf, pos, n, tc.latency,
@@ -1414,18 +1484,7 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
         modulateStage(p, st, pos, n, time::samplesAt(p.startSeconds, p.rate), self,
                       &node.midiSortScratch);
     }
-    const bool clearTargetHeld =
-        tc.noteTarget >= 0 && !tc.chain[static_cast<std::size_t>(tc.noteTarget)].faultCleared;
-    for (Stage& st : tc.chain) {
-        enterGroup(tc.chain, st, tc.buf, n);
-        if (!runStage(p, st, tc.buf, n, transport, pos, self)) return false;
-        leaveGroup(tc.chain, st, tc.buf, n);
-    }
-    if (tc.noteTarget >= 0) {
-        Stage& target = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
-        if (clearTargetHeld && stageQuarantined(target)) tc.held.fill(0);
-        trackVoices(target, &tc.held);
-    }
+    if (!runTakeChain(p, tc, pos, n, transport, self)) return false;
     const std::int64_t length = tc.end - tc.start;
     for (std::uint32_t i = 0; i < n; ++i) {
         const std::int64_t t = pos + i;
@@ -1756,7 +1815,8 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
             modulateStage(p, st, pos, n, time::samplesAt(p.startSeconds, p.rate), self,
                           &node.midiSortScratch);
             enterGroup(node.inputChain, st, node.inputBuf, n);
-            if (!runStage(p, st, node.inputBuf, n, transport, pos, self)) return false;
+            if (runStage(p, st, node.inputBuf, n, transport, pos, self) == StageRun::Failed)
+                return false;
             leaveGroup(node.inputChain, st, node.inputBuf, n);
         }
         if (rackFx) node.sum.copyFrom(node.inputBuf, n);
@@ -1964,8 +2024,6 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
                       &node.midiSortScratch);
     }
     // 3. The FX chain, in place on `sum`; the MIDI bus through it.
-    const bool clearTargetHeld =
-        node.noteTarget >= 0 && !node.chain[static_cast<std::size_t>(node.noteTarget)].faultCleared;
     for (Stage& st : node.chain) {
         feedMidiBus(node, st, static_cast<std::size_t>(&st - node.chain.data()));
         // Its key first, every block (the key edges' delay lines and
@@ -1990,7 +2048,8 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
         }
         if (st.chanDelay.empty()) {
             enterGroup(node.chain, st, node.sum, n);
-            if (!runStage(p, st, node.sum, n, transport, pos, self)) return false;
+            if (runStage(p, st, node.sum, n, transport, pos, self) == StageRun::Failed)
+                return false;
             leaveGroup(node.chain, st, node.sum, n);
         } else if (!runPinned(p, node, st, n, transport, pos, self)) {
             return false;
@@ -2000,13 +2059,9 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
     finishMidiBus(node);
     for (std::size_t k = 0; k < node.chain.size(); ++k) {
         Stage& st = node.chain[k];
-        if (static_cast<int>(k) == node.noteTarget) {
-            if (clearTargetHeld && stageQuarantined(st)) {
-                node.held.fill(0);
-                node.liveHeld.fill(0);
-            }
+        if (static_cast<int>(k) == node.noteTarget)
             trackVoices(st, &node.held, &node.liveHeld);
-        } else if (st.instance && st.instance->acceptsNotes())
+        else if (st.instance && st.instance->acceptsNotes())
             trackVoices(st, nullptr);  // the bus's other listeners (ADR-0068)
     }
     // 3b. Polarity and mono (ADR-0022), on the main pair after the chain:
