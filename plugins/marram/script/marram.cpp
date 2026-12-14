@@ -101,15 +101,20 @@ double pulseWave(double t, double dt, double w) {
 }
 
 // Saw, square, pulse, triangle, sine: band-limited where they break.
-double analogWave(int wave, double t, double dt, double width) {
-    if (wave == 0) return 2.0 * t - 1.0 - blep(t, dt);
-    if (wave == 1) return pulseWave(t, dt, 0.5);
+double otherAnalogWave(int wave, double t, double dt, double width) {
     if (wave == 2) return pulseWave(t, dt, width);
     if (wave == 3) {
         const double naive = t < 0.5 ? 4.0 * t - 1.0 : 3.0 - 4.0 * t;
         return naive + 8.0 * dt * (blamp(t, dt) - blamp(t < 0.5 ? t + 0.5 : t - 0.5, dt));
     }
     return sin(twoPi * t);
+}
+
+// Keep the saw and square small enough to inline for each unison copy.
+double analogWave(int wave, double t, double dt, double width) {
+    if (wave == 0) return 2.0 * t - 1.0 - blep(t, dt);
+    if (wave == 1) return pulseWave(t, dt, 0.5);
+    return otherAnalogWave(wave, t, dt, width);
 }
 
 // tanh, near enough, and exactly +-1 beyond 4.97.
@@ -317,17 +322,23 @@ struct Env {
 // input and feedback gains before saturation, then normalize the output.
 struct Ladder {
     double pole = 0.0;
+    double retain = 0.0;
+    double pole2 = 0.0;
+    double pole3 = 0.0;
+    double pole4 = 0.0;
     double input = 0.0;
     double feedback = 0.0;
     double output = 1.0;
 
     void tune(double g, double k, double drive) {
-        const double b = 1.0 / (1.0 + g);
-        pole = g * b;
-        const double p2 = pole * pole;
-        const double gain = 1.0 / (1.0 + k * p2 * p2);
+        retain = 1.0 / (1.0 + g);
+        pole = g * retain;
+        pole2 = pole * pole;
+        pole3 = pole2 * pole;
+        pole4 = pole2 * pole2;
+        const double gain = 1.0 / (1.0 + k * pole4);
         input = drive * gain;
-        feedback = k * b * gain;
+        feedback = k * retain * gain;
         output = (1.0 + 0.5 * k) / max(1.0, drive * 0.5 + 0.5);
     }
 };
@@ -361,18 +372,24 @@ struct Filter {
     }
 
     double ladder(double x, const Ladder& c, bool steep) {
+        // Each pole is G times its input plus (1 - G) times its state. Reuse
+        // the partial sums from the feedback solve so the four new outputs
+        // can be computed independently once the saturated input is known.
         const double G = c.pole;
-        const double memory = ((G * stage[0] + stage[1]) * G + stage[2]) * G + stage[3];
-        double u = fastTanh(c.input * x - c.feedback * memory);
-        double half = 0.0;
-        for (int i = 0; i < 4; ++i) {
-            const double v = (u - stage[i]) * G;
-            const double y = v + stage[i];
-            stage[i] = y + v;
-            u = y;
-            if (i == 1) half = y;
-        }
-        return (steep ? u : half) * c.output;
+        const double m1 = stage[0];
+        const double m2 = G * m1 + stage[1];
+        const double m3 = G * m2 + stage[2];
+        const double m4 = G * m3 + stage[3];
+        const double u = fastTanh(c.input * x - c.feedback * m4);
+        const double y1 = G * u + c.retain * m1;
+        const double y2 = c.pole2 * u + c.retain * m2;
+        const double y3 = c.pole3 * u + c.retain * m3;
+        const double y4 = c.pole4 * u + c.retain * m4;
+        stage[0] = 2.0 * y1 - stage[0];
+        stage[1] = 2.0 * y2 - stage[1];
+        stage[2] = 2.0 * y3 - stage[2];
+        stage[3] = 2.0 * y4 - stage[3];
+        return (steep ? y4 : y2) * c.output;
     }
 
     // A state-variable filter (trapezoidal), k = 1/Q. Mode: low, band, high
@@ -1895,8 +1912,6 @@ struct Marram : Instrument {
                     const OscSet& c = osc[o];
                     const int n = clamp(s.copies[o], 1, 8);
                     const double depth = s.fm[o];
-                    const int src = s.from[o] * 8;
-                    const int srcCopies = max(1, s.copies[s.from[o]]);
                     double sumL = 0.0;
                     double sumR = 0.0;
                     for (int u = 0; u < n; ++u) {
@@ -1906,9 +1921,12 @@ struct Marram : Instrument {
                         double ph = part.phase;
                         if (c.sync && type == kAnalog && s.wrapped[u] >= 0.0)
                             ph = s.wrapped[u] * dt;
-                        const double pm =
-                            depth == 0.0 ? 0.0
-                                         : depth * s.oscillators[src + min(u, srcCopies - 1)].out;
+                        double pm = 0.0;
+                        if (depth != 0.0) {
+                            const int src = s.from[o];
+                            const int copy = min(u, max(0, s.copies[src] - 1));
+                            pm = depth * s.oscillators[src * 8 + copy].out;
+                        }
                         double y = 0.0;
                         if (type == kAnalog || type == kSub) {
                             y = analogWave(c.wave, pm == 0.0 ? ph : wrap01(ph + pm), dt,

@@ -158,9 +158,14 @@ into filter 2; oscillators sent to filter 2 join after filter 1) or
 | `filterN.velocity` | oct at full velocity | 0..4 | **0** | not off |
 | `filterN.drive` | dB into the filter | 0..24 | **0** | not off |
 
-- **Ladder**: four zero-delay one-poles with their feedback solved at once,
-  the input saturating (tanh); `resonance` 0..100 % is feedback 0..4, and
-  it sings near 100 %. 12 dB taps the second stage.
+- **Ladder.** Four zero-delay trapezoidal one-poles with a scalar feedback
+  solve. After saturating the input with `fastTanh`, each stage reuses its
+  partial sum from the feedback calculation. `resonance` 0..100 %
+  maps to feedback 0..4 and self-oscillates near 100 %. The 12 dB slope taps
+  the second stage and 24 dB taps the fourth. A test at 48 kHz compares
+  both slopes with the serial recurrence at full resonance. It holds the
+  cutoff at 20 Hz and 21.6 kHz, then sweeps it with the drive. The RMS
+  error over 16,384 samples must stay below `1e-9`.
 - **SVF**: trapezoidal state-variable, damping 2(1 − r)² (40 % about Q 1.4,
   70 % about Q 5.6).
 - **Comb**: a feedback comb tuned to `cutoff` (25 Hz at the lowest),
@@ -296,6 +301,8 @@ double click.
 
 ## 6. Performance
 
-Release build, one core, 48 kHz: 8 notes of a pad with two saws and a sub,
-3 unison copies, a 24 dB ladder and the tape drive Marram then had (2026-10-21) at 2x oversampling, 4.1 %
-with or without routes (Orrery's equivalent: 3.1 %).
+The 2026-10-21 release build used 4.1 % of one core at 48 kHz with or
+without modulation routes. The test played eight notes of a pad with two
+saws and a sub, three unison copies, a 24 dB ladder and 2× oversampling.
+The equivalent Orrery patch used 3.1 %. Both measurements predate the
+removal of the tape drive and the revised ladder calculation.

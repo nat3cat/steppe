@@ -3,12 +3,45 @@
 #include <doctest/doctest.h>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <memory>
 
 #include "supple/script_native.h"
 
 namespace supple::script::test_marram {
 #include "../../marram/script/marram.cpp"
+}
+
+TEST_CASE("Marram's ladder follows four serial trapezoidal poles while the cutoff moves") {
+    namespace M = supple::script::test_marram;
+    for (bool steep : {false, true}) {
+        M::Filter filter;
+        M::Ladder coefficients;
+        std::array<double, 4> state{};
+        double error = 0.0;
+        for (int i = 0; i < 16384; ++i) {
+            // Hold each end of the cutoff range, then sweep it at full resonance.
+            const double t = i < 4096 ? 0.0 : i < 8192 ? 1.0 : (i % 512) / 511.0;
+            const double g = std::tan(3.141592653589793 * (20 + t * 21580) / 48000);
+            const double pole = g / (1 + g), drive = 1 + 14 * t;
+            const double x = 0.25 * std::sin(i * 0.1);
+            coefficients.tune(g, 4, drive);
+            double memory = 0.0;
+            for (double s : state) memory = pole * memory + s;
+            double u =
+                M::fastTanh((drive * x - 4 * memory / (1 + g)) / (1 + 4 * std::pow(pole, 4)));
+            double tap = 0.0;
+            for (int j = 0; j < 4; ++j) {
+                const double v = (u - state[j]) * pole;
+                u = v + state[j];
+                state[j] = u + v;
+                if (j == (steep ? 3 : 1)) tap = u;
+            }
+            const double d = filter.ladder(x, coefficients, steep) - tap * 6 / (drive + 1);
+            error += d * d;
+        }
+        CHECK(std::sqrt(error / 16384) < 1e-9);
+    }
 }
 
 TEST_CASE("Marram free LFOs do not depend on the block partition") {
