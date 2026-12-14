@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "floating_panel.h"
+#include "fx_attention.h"
 #include "fx_params.h"
 #include "plugin_browser.h"
 #include "rack_controls.h"
@@ -127,12 +128,10 @@ class FxWindow {
     void openMidiOutputMenu(model::Id fx, const ui::Rect& anchor);
     void openChainMidiMenu(const ui::Rect& anchor);  // the track's chain_midi
     // Engine-reported failures (engine.status failed_fx), by effect id.
-    const std::set<std::string>& failed() const { return failed_; }
+    const FxFailures& failed() const { return failed_; }
     // Takes the failures (and the incident each left, when it left one) from an engine status;
     // `tick` does this with the engine's own, a test with one it made.
     void applyFailures(const engine::EngineStatus& status);
-    // The incident id the failed effect's report has, empty when it has none.
-    std::string incidentOf(const std::string& fx) const;
     void select(model::Id fx);  // alone: any multi-selection ends
     // The selected effect, `delta` places along the track's chain (fx.move;
     // ui.fx.move_up/down, Alt+Up/Down).
@@ -189,7 +188,8 @@ class FxWindow {
     void hidePresetPrompt();
     void savePreset();
     bool disabledFx(model::Id fx) const;  // its plug-in is one this run has disabled
-    void checkFailures();                 // engine.status failed_fx, at most twice a second
+    void openEditor(model::Id fx);
+    void checkFailures();  // engine.status failed_fx, at most twice a second
 
     engine::EngineApp& app_;
     cmd::Dispatcher& dispatcher_;
@@ -224,9 +224,8 @@ class FxWindow {
         bool value = false, accepts = false;  // note output, note input
     };
     std::map<std::string, NotesOut> notesOut_;
-    std::set<std::string> failed_;                  // engine.status failed_fx
-    std::uint64_t overridesVersion_ = 0;            // the engine's load overrides, as last drawn
-    std::map<std::string, std::string> incidents_;  // failed fx -> its crash incident
+    FxFailures failed_;
+    std::uint64_t overridesVersion_ = 0;  // the engine's load overrides, as last drawn
     std::string presetChain_ = "main";
     bool chainMenuOpen_ = false;  // the Load chain… menu is showing
     bool trackMenuOpen_ = false;  // the title's track menu is showing

@@ -4090,6 +4090,10 @@ TEST_CASE("a failed effect links to the report its bridge's death left") {
     std::vector<std::string> shown;
     gui::FxWindow::Hooks hooks;
     hooks.showCrashReport = [&](const std::string& incident) { shown.push_back(incident); };
+    hooks.openEditor = [](model::Id) -> Status {
+        FAIL_CHECK("cannot open a failed plug-in");
+        return {};
+    };
     f.fx =
         std::make_unique<gui::FxWindow>(*f.app, *f.dispatcher, *f.root, *f.panel, std::move(hooks),
                                         gui::Favourites::defaultFile(gui::test::slug()));
@@ -4103,7 +4107,9 @@ TEST_CASE("a failed effect links to the report its bridge's death left") {
     auto statusWith = [&](const char* incident) {
         engine::EngineStatus status;
         status.failedFx = {id};
-        auto failure = json::Value::object({{"fx", id}, {"reason", "the bridge ended"}});
+        const auto* reason =
+            *incident ? "the bridge ended" : "the plugin reported a processing error";
+        auto failure = json::Value::object({{"fx", id}, {"reason", reason}});
         if (*incident) failure["incident"] = incident;
         status.failedErrors.asArray().push_back(std::move(failure));
         return status;
@@ -4113,7 +4119,11 @@ TEST_CASE("a failed effect links to the report its bridge's death left") {
     f.frame();
     CHECK(f.uiRoot().find("fx.restart." + id));
     CHECK(f.uiRoot().find("fx.report." + id) == nullptr);
-    CHECK(f.fx->incidentOf(id).empty());
+    CHECK(f.fx->failed().at(id).incident.empty());
+    REQUIRE(f.click("fx.editor." + id));
+    CHECK(f.fxStatus().find("processing error") != std::string::npos);
+    f.fx->press(f.fx->chain().front(), 0, 2);
+    CHECK(f.fxStatus().ends_with("Restart it in the FX window."));
     // One that did gets "Report", which opens the viewer on that incident.
     f.fx->applyFailures(statusWith("0123456789abcdef0123456789abcdef"));
     f.frame();
@@ -4129,7 +4139,7 @@ TEST_CASE("a failed effect links to the report its bridge's death left") {
     CHECK(badge->runs()[0].colorToken == "ink-quiet");
     CHECK(badge->runs()[1].colorToken == "meter-clip");
     f.snapshot("fx-failed-report.png");
-    CHECK(f.fx->incidentOf(id) == "0123456789abcdef0123456789abcdef");
+    CHECK(f.fx->failed().at(id).incident == "0123456789abcdef0123456789abcdef");
     REQUIRE(f.click("fx.report." + id));
     REQUIRE(shown.size() == 1);
     CHECK(shown[0] == "0123456789abcdef0123456789abcdef");

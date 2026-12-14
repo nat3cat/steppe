@@ -4997,9 +4997,10 @@ slot). **Failed: the same slot with the bar in `meter-clip`.** The words follow 
 (`valueText` ends " (bypassed)", " (offline)", " (disabled)" or " (failed)"), and disabled and
 failed win over offline and bypassed since they are the ones that need the person; disabled wins over
 failed (a disabled plug-in is not loaded). A click on a disabled slot puts "<name> is disabled for
-this run and not loaded. Right-click it to enable it." in the status line, on a failed one "<name>
-failed: its separate process closed or stopped answering. Restart it in the FX window."; the slot's
-right-click menu of a disabled plug-in starts with **Enable**. One rule gives "fx" its warning
+this run and not loaded. Right-click it to enable it." in the status line. Its context
+menu starts with **Enable**. Clicking a failed slot, double-clicking its FX row or pressing
+**UI** shows the name, the reason from `failed_errors` when available, and "Restart it in
+the FX window." No editor opens. One rule gives "fx" its warning
 colour, in the mixer's strip and in the track list's row alike: **the track's chain (or input chain)
 holds a plug-in that is disabled or failed** (`FxAttention::chainNeeds`, `ui::Button::setTextColor`,
 beside `setEmphasis`; the track list takes it through `TcpCallbacks::fxNeedsAttention`). In the

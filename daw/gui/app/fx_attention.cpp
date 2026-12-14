@@ -6,6 +6,29 @@
 
 namespace supple::gui {
 
+FxFailures fxFailures(const engine::EngineStatus& status) {
+    FxFailures failures;
+    for (const auto& id : status.failedFx) failures.try_emplace(id);
+    if (!status.failedErrors.isArray()) return failures;
+    for (const auto& entry : status.failedErrors.asArray()) {
+        const auto* fx = entry.find("fx");
+        if (!fx || !fx->isString()) continue;
+        const auto at = failures.find(fx->asString());
+        if (at == failures.end()) continue;
+        if (const auto* reason = entry.find("reason"); reason && reason->isString())
+            at->second.reason = reason->asString();
+        if (const auto* incident = entry.find("incident"); incident && incident->isString())
+            at->second.incident = incident->asString();
+    }
+    return failures;
+}
+
+std::string FxFailure::message(const std::string& label) const {
+    auto text = label + " failed";
+    if (!reason.empty()) text += " (" + reason + ")";
+    return text + ". Restart it in the FX window.";
+}
+
 FxAttention::Mark FxAttention::markOf(const model::Id& fx,
                                       const model::FxInstance& instance) const {
     if (app_.loadModeOf(instance.plugin) == engine::LoadMode::Disable) return Mark::Disabled;
@@ -22,7 +45,7 @@ bool FxAttention::chainNeeds(const model::Session& session, const model::Track& 
 }
 
 bool FxAttention::apply(const engine::EngineStatus& status) {
-    std::set<std::string> failed(status.failedFx.begin(), status.failedFx.end());
+    auto failed = fxFailures(status);
     if (failed == failed_) return false;
     failed_ = std::move(failed);
     dirty_ = true;  // poll() tells its caller, whoever applied it
@@ -45,7 +68,7 @@ bool FxAttention::poll() {
 
 std::string FxAttention::signature() const {
     std::string out = "F";
-    for (const auto& id : failed_) out += id + ",";
+    for (const auto& [id, failure] : failed_) out += id + ",";
     return out;
 }
 

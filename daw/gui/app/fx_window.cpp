@@ -916,30 +916,13 @@ std::string FxWindow::badgeText(const model::FxInstance& fx, model::Isolation ef
     return text;
 }
 
-// engine.status lists the isolated instances whose process crashed or hung.
 void FxWindow::checkFailures() { applyFailures(app_.engineStatus()); }
 
 void FxWindow::applyFailures(const engine::EngineStatus& status) {
-    std::set<std::string> failed;
-    for (const auto& id : status.failedFx) failed.insert(id);
-    std::map<std::string, std::string> incidents;
-    if (status.failedErrors.isArray())
-        for (const auto& entry : status.failedErrors.asArray()) {
-            const json::Value* fx = entry.find("fx");
-            const json::Value* incident = entry.find("incident");
-            if (fx && fx->isString() && incident && incident->isString() &&
-                !incident->asString().empty())
-                incidents[fx->asString()] = incident->asString();
-        }
-    if (failed == failed_ && incidents == incidents_) return;
+    auto failed = fxFailures(status);
+    if (failed == failed_) return;
     failed_ = std::move(failed);
-    incidents_ = std::move(incidents);
     refresh();
-}
-
-std::string FxWindow::incidentOf(const std::string& fx) const {
-    const auto at = incidents_.find(fx);
-    return at == incidents_.end() ? std::string() : at->second;
 }
 
 void FxWindow::tick(bool event) {
@@ -947,7 +930,6 @@ void FxWindow::tick(bool event) {
     if (replaced) {
         latency_.clear();
         failed_.clear();
-        incidents_.clear();
         selected_ = anchor_ = {};
         picked_.clear();
         take_.reset();
@@ -1083,20 +1065,28 @@ bool FxWindow::disabledFx(model::Id fx) const {
     return inst && app_.loadModeOf(inst->plugin) == engine::LoadMode::Disable;
 }
 
+void FxWindow::openEditor(model::Id fx) {
+    if (disabledFx(fx)) {
+        setStatus(nameOf(fx) +
+                  " is disabled for this run and not loaded. Enable it to "
+                  "open its editor.");
+        return;
+    }
+    if (const auto at = failed_.find(fx.str()); at != failed_.end()) {
+        setStatus(at->second.message(nameOf(fx)));
+        return;
+    }
+    if (hooks_.openEditor)
+        if (auto opened = hooks_.openEditor(fx); !opened)
+            setStatus("editor: " + opened.error().message);
+}
+
 void FxWindow::press(model::Id fx, unsigned mods, int clicks) {
     const bool ctrl = (mods & ui::kCtrl) != 0, shift = (mods & ui::kShift) != 0;
     if (!ctrl && !shift) {
         if (clicks >= 2) {
             if (selected_ != fx || !picked_.empty()) select(fx);
-            if (disabledFx(fx)) {
-                setStatus(nameOf(fx) +
-                          " is disabled for this run and not loaded. Enable it to "
-                          "open its editor.");
-                return;
-            }
-            if (hooks_.openEditor)
-                if (auto opened = hooks_.openEditor(fx); !opened)
-                    setStatus("editor: " + opened.error().message);
+            openEditor(fx);
             return;
         }
         select(fx);
@@ -1302,8 +1292,9 @@ void FxWindow::buildRow(ui::Node& body, model::Id fx, std::size_t index, bool in
         row.onDrag = [this, fx](Row::Phase phase, ui::Point p) {
             dragRow(fx, static_cast<int>(phase), p);
         };
-    const bool isFailed = failed_.count(id) != 0;
     const bool isDisabled = app_.loadModeOf(inst->plugin) == engine::LoadMode::Disable;
+    const auto failure = failed_.find(id);
+    const bool isFailed = !isDisabled && failure != failed_.end();
     row.disabledMark = isDisabled;
 
     {
@@ -1331,15 +1322,14 @@ void FxWindow::buildRow(ui::Node& body, model::Id fx, std::size_t index, bool in
                 if (dispatch("fx.restart", std::move(args))) {
                     latency_.erase(fx.str());
                     failed_.erase(fx.str());
-                    incidents_.erase(fx.str());
                     refresh();
                 }
             });
         // The two answers to a failure side by side: restart it, or read what it left.
-        if (isFailed && hooks_.showCrashReport && !incidentOf(id).empty())
+        if (isFailed && hooks_.showCrashReport && !failure->second.incident.empty())
             l1.emplace<ui::Button>(
                   prefix + "report." + id, "Show report",
-                  [this, report = incidentOf(id)] { hooks_.showCrashReport(report); })
+                  [this, report = failure->second.incident] { hooks_.showCrashReport(report); })
                 .quiet = true;
 
         // Bypass, offline and remove act on every selected effect when the
@@ -1358,10 +1348,7 @@ void FxWindow::buildRow(ui::Node& body, model::Id fx, std::size_t index, bool in
             .enabled = !isDisabled;
         // A plug-in that is not loaded has no editor to open (the row's second line says why).
         l1.emplace<ui::Button>(prefix + "editor." + id, "UI", [this, fx] {
-              if (hooks_.openEditor) {
-                  if (auto opened = hooks_.openEditor(fx); !opened)
-                      setStatus("editor: " + opened.error().message);
-              }
+              openEditor(fx);
           }).enabled = !isDisabled;
         l1.emplace<ui::Button>(prefix + "params." + id, "params", [this, fx] {
               selected_ = fx;

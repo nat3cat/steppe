@@ -902,6 +902,8 @@ TEST_CASE(
         "failed: the same slot, a red bar, \" (failed)\", and it wins over offline and bypassed") {
         engine::EngineStatus status;
         status.failedFx = {p1, p2};
+        status.failedErrors.asArray().push_back(json::Value::object(
+            {{"fx", p1}, {"reason", "the plugin produced non-finite audio output"}}));
         f.mixer->attention().apply(status);
         f.refresh();
         CHECK(f.node("mixer.fx." + p1)->valueText().ends_with(" (failed)"));
@@ -918,7 +920,13 @@ TEST_CASE(
         f.click(click);
         CHECK(f.editors.size() == shown);
         REQUIRE_FALSE(f.errors.empty());
-        CHECK(f.errors.back().find("failed") != std::string::npos);
+        CHECK(f.errors.back().find("non-finite audio output") != std::string::npos);
+        CHECK(f.errors.back().ends_with("Restart it in the FX window."));
+        // Older or incomplete status can have an id without a reason.
+        f.click(f.centre(f.node("mixer.fx." + p2)));
+        CHECK(f.editors.size() == shown);
+        REQUIRE(f.errors.size() == 2);
+        CHECK(f.errors.back().ends_with(" failed. Restart it in the FX window."));
         f.errors.clear();
         f.snapshot("mixer-slot-states-failed.png");
         // Restarted (no longer failed): the marks go.

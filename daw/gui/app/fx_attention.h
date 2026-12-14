@@ -1,21 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
-// Which plug-ins of a project need the user: the ones this run has disabled (`plugin.override`
-// mode `disable`) and the ones that failed (`engine.status` failed_fx, a separate process that
-// closed or stopped answering). The mixer's slots and the "fx" mark of both the mixer and the
-// track list read it, so there is one rule for what a mark means (docs/specs/gui.md, "Disabled
-// plug-ins are marked").
+// The mixer, track list and FX window agree on which instances need attention.
 #include <chrono>
 #include <cstdint>
 #include <functional>
-#include <set>
+#include <map>
 #include <string>
 
 #include "supple/engine/app.h"
 #include "supple/model/session.h"
 
 namespace supple::gui {
+
+struct FxFailure {
+    std::string reason, incident;
+    bool operator==(const FxFailure&) const = default;
+    std::string message(const std::string& label) const;
+};
+using FxFailures = std::map<std::string, FxFailure>;
+FxFailures fxFailures(const engine::EngineStatus& status);
 
 class FxAttention {
   public:
@@ -35,6 +39,7 @@ class FxAttention {
     bool poll();
     // The same from a status the caller has (tests): true when the failed set changed.
     bool apply(const engine::EngineStatus& status);
+    const FxFailures& failed() const { return failed_; }
 
     // What a mixer folds into its structure so a change rebuilds the strips.
     std::string signature() const;
@@ -45,7 +50,7 @@ class FxAttention {
 
   private:
     engine::EngineApp& app_;
-    std::set<std::string> failed_;
+    FxFailures failed_;
     std::uint64_t overrides_ = ~std::uint64_t{0};
     std::chrono::steady_clock::time_point polled_{};
     bool polledOnce_ = false;

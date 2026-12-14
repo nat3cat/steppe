@@ -251,7 +251,7 @@ struct EngineStatus {
         bool saturated = false;    // the platform's counter stopped at its limit
     } audioPageFaults;
     MeterDrops meterDrops;              // meter entries dropped by a full ring
-    std::vector<std::string> failedFx;  // isolated instances whose bridge crashed or hung
+    std::vector<std::string> failedFx;  // bridge, reactivation or processing failures
     // fx of a plug-in this run has disabled (plugin.override): placeholders now.
     std::vector<std::string> disabledFx;
     // Isolated instances whose bridge audio thread was refused its scheduling

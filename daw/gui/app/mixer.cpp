@@ -188,13 +188,9 @@ class FxSlot : public DragButton {
     const std::size_t chainIndex;         // its place in the track's chain
     std::function<void()> remove;         // Alt+click
     std::function<void(ui::Point)> menu;  // a right-click (not the track's menu)
-    // What the plug-in is doing: a bypassed one's name is dimmed and struck
-    // through; an offline (unloaded) one's is dimmed inside a dashed outline. A disabled one (this
-    // run does not load it) or a failed one (its process closed or stopped answering) keeps the
-    // solid outline and its place and size, dims its name and carries a bar down the left edge,
-    // inside the outline: amber for disabled, `clip` red for failed (docs/specs/gui.md, "Disabled
-    // plug-ins are marked"). Disabled and failed win over offline and bypassed: they are the ones
-    // that need the person.
+    // Disabled and failed take precedence over offline and bypassed. Both
+    // keep the slot's solid outline and dim the name, with a bar inside the
+    // left edge, amber for disabled and red for failed.
     enum class State { On, Bypassed, Offline, Disabled, Failed };
     State state = State::On;
     // A parameter of it is modulated (ADR-0096): views::kModMark at its right
@@ -1302,8 +1298,7 @@ void Mixer::rebuild(bool keepLists) {
             auto slot = std::make_unique<FxSlot>(
                 "mixer.fx." + fx.str(), label,
                 [this, fx, label] {
-                    // A plug-in that is not loaded, or whose process failed, has no editor to
-                    // open: say so instead.
+                    // Disabled or failed plug-ins have no editor to open.
                     const model::FxInstance* now = app_.head().fx.find(fx);
                     const auto mark = now ? attention_.markOf(fx, *now) : FxAttention::Mark::None;
                     if (mark == FxAttention::Mark::Disabled) {
@@ -1315,9 +1310,7 @@ void Mixer::rebuild(bool keepLists) {
                     }
                     if (mark == FxAttention::Mark::Failed) {
                         if (actions_.onError)
-                            actions_.onError(label +
-                                             " failed: its separate process closed or stopped "
-                                             "answering. Restart it in the FX window.");
+                            actions_.onError(attention_.failed().at(fx.str()).message(label));
                         return;
                     }
                     auto args = json::Value::object({{"fx", fx.str()}});
