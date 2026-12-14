@@ -668,12 +668,12 @@ void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
                                   encode, followPan, muted, holdVolume, holdPan, holdStripVolume,
                                   holdStripPan, holdStripWidth, holdStripPanLeft, holdStripPanRight,
                                   holdStripPanBoost, encoder, fader, encoded, delay,
-                                  preserveDelayOnLocate, tmp, auxLinks, auxOnly, auxTmp, rackIn,
-                                  rackOut, rackLatency, rackPadding, rackSend, homeMute,
-                                  homeSilenced, rackHome, modVolume, midi, rackNotes, midiNotes,
-                                  midiFrom, midiTo, midiSourceBase, midiQueue, midiHead, midiCount,
-                                  midiVoices, midiAddresses, midiReconcile, midiNextVoice,
-                                  midiEpoch, midiStarted, midiRelease, midiMuted, frontier, ring,
+                                  preserveDelayOnLocate, auxLinks, auxOnly, auxTmp, rackIn, rackOut,
+                                  rackLatency, rackPadding, rackSend, homeMute, homeSilenced,
+                                  rackHome, modVolume, midi, rackNotes, midiNotes, midiFrom, midiTo,
+                                  midiSourceBase, midiQueue, midiHead, midiCount, midiVoices,
+                                  midiAddresses, midiReconcile, midiNextVoice, midiEpoch,
+                                  midiStarted, midiRelease, midiMuted, frontier, ring,
                                   frontierBuf] = e;
     d.put(a, "from", static_cast<std::uint64_t>(e.from));
     d.put(a, "to", static_cast<std::uint64_t>(e.to));
@@ -710,7 +710,6 @@ void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
     dumpConsole(d, at(a, "encoder"), e.encoder);
     d.size(a, "encoded", e.encoded.l);
     d.put(a, "delay", e.delay.length);
-    d.size(a, "tmp", e.tmp.l);
     for (std::size_t i = 0; i < e.auxLinks.size(); ++i) {
         const Edge::AuxLink& l = e.auxLinks[i];
         [[maybe_unused]] const auto& [lfrom, lto, ldelay, lpreserve] = l;

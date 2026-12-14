@@ -69,18 +69,36 @@ struct Delay {
         for (auto& b : buf) std::fill(b.begin(), b.end(), 0.0f);
         pos = 0;
     }
+    // Takes `frames` samples of L/R and hands each delayed pair, in order, to
+    // `out(i, l, r)`; frame i's input is stored before `out` sees frame i.
+    // The line advances once a call, a run up to each wrap at a time.
+    template <class Out>
+    void stream(const float* l, const float* r, std::uint32_t frames, Out&& out) SUPPLE_RT {
+        if (length == 0) {
+            for (std::uint32_t i = 0; i < frames; ++i) out(i, l[i], r[i]);
+            return;
+        }
+        const auto n = static_cast<std::size_t>(length);
+        float* bl = buf[0].data();
+        float* br = buf[1].data();
+        for (std::uint32_t i = 0; i < frames;) {
+            const auto run = static_cast<std::uint32_t>(std::min<std::size_t>(frames - i, n - pos));
+            for (std::uint32_t j = 0; j < run; ++j) {
+                const float dl = bl[pos + j], dr = br[pos + j];
+                bl[pos + j] = l[i + j];
+                br[pos + j] = r[i + j];
+                out(i + j, dl, dr);
+            }
+            i += run;
+            pos = pos + run == n ? 0 : pos + run;
+        }
+    }
     // In place on `frames` samples of L/R.
     void process(float* l, float* r, std::uint32_t frames) SUPPLE_RT {
-        if (length == 0) return;
-        const auto n = static_cast<std::size_t>(length);
-        for (std::uint32_t i = 0; i < frames; ++i) {
-            const float dl = buf[0][pos], dr = buf[1][pos];
-            buf[0][pos] = l[i];
-            buf[1][pos] = r[i];
+        stream(l, r, frames, [l, r](std::uint32_t i, float dl, float dr) SUPPLE_RT {
             l[i] = dl;
             r[i] = dr;
-            pos = pos + 1 == n ? 0 : pos + 1;
-        }
+        });
     }
 };
 
@@ -423,7 +441,6 @@ struct Edge {
     Stereo encoded;
     Delay delay;
     bool preserveDelayOnLocate = false;
-    Stereo tmp;
     // Channel pairs that touch a strip's auxiliary channels (ADR-0020, 0-based
     // channels: 0/1 the main pair): linear, at the route's level, mute and
     // polarity (its envelopes act on the main pair). A source's auxiliary

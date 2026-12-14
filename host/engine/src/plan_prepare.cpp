@@ -756,7 +756,6 @@ void solveLatencies(Plan& p) {
         for (std::size_t ei : n.in) {
             Edge& e = p.edges[ei];
             if (e.rackPadding) e.delay.init(e.delay.length + e.rackPadding);
-            e.tmp.init(block);
             if (e.encode || e.rackSend) e.encoded.init(block);
             zeroed(e.auxTmp, e.auxLinks.empty() ? 0 : block);
         }

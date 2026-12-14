@@ -916,3 +916,78 @@ TEST_CASE("console summing: switches continue the dither streams; a rebuild chan
     CHECK(ol == a);
     CHECK(orr == b);
 }
+
+TEST_CASE("edges sum through their delay; static key sends match per-frame controls") {
+    // A delay streamed in blocks across its wrap is the input `length` later.
+    Delay line;
+    line.init(3);
+    std::vector<float> seen;
+    float k = 1;
+    for (std::uint32_t frames : {2u, 5u, 1u, 7u}) {
+        std::vector<float> l(frames), r(frames);
+        for (auto& x : l) x = k++;
+        r = l;
+        line.process(l.data(), r.data(), frames);
+        CHECK(l == r);
+        seen.insert(seen.end(), l.begin(), l.end());
+    }
+    for (std::size_t i = 0; i < seen.size(); ++i)
+        CHECK(seen[i] == (i < 3 ? 0.0f : static_cast<float>(i - 2)));
+
+    // A plain edge adds its delayed tap; a key send at static controls is
+    // bit-identical to the same send through constant curves.
+    Plan p;
+    p.nodes.resize(1);
+    Stereo& tap = p.nodes[0].postKey;
+    tap.init(8);
+    const auto send = [](bool curves) {
+        Edge e;
+        e.stage = 0;
+        e.volumeDb = -7.3;
+        e.pan = 31;
+        e.invert = true;
+        e.mapped = true;
+        e.map[0][1] = .25f;
+        e.delay.init(5);
+        if (curves) {
+            e.autoVolume.points = {{0, -7.3, model::PointShape::Square, 0}};
+            e.autoPan.points = {{0, 31., model::PointShape::Square, 0}};
+        }
+        return e;
+    };
+    for (bool mono : {false, true}) {
+        Edge plain, fixed = send(false), curved = send(true);
+        plain.stage = -1;
+        plain.delay.init(5);
+        fixed.mono = curved.mono = mono;
+        Stereo a, b, c;
+        a.init(8);
+        b.init(8);
+        c.init(8);
+        std::vector<float> fed;
+        float x = .1f;
+        for (int block = 0; block < 4; ++block) {
+            for (std::size_t i = 0; i < 8; ++i) {
+                tap.l[i] = x;
+                tap.r[i] = -.5f * x;
+                fed.push_back(x);
+                x += .037f;
+            }
+            a.clear(8);
+            b.clear(8);
+            c.clear(8);
+            for (std::size_t i = 0; i < 8; ++i) a.l[i] = a.r[i] = 1;
+            addEdgeInto(p, plain, a, block * 8, 8);
+            addEdgeInto(p, fixed, b, block * 8, 8);
+            addEdgeInto(p, curved, c, block * 8, 8);
+            for (std::size_t i = 0; i < 8; ++i) {
+                const std::size_t at = static_cast<std::size_t>(block) * 8 + i;
+                CHECK(a.l[i] == (at < 5 ? 1.0f : 1.0f + fed[at - 5]));
+                CHECK(a.r[i] == (at < 5 ? 1.0f : 1.0f + -.5f * fed[at - 5]));
+            }
+            CHECK(b.l == c.l);
+            CHECK(b.r == c.r);
+        }
+        CHECK(std::any_of(b.l.begin(), b.l.end(), [](float v) { return v != 0; }));
+    }
+}

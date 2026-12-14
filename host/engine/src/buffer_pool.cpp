@@ -118,7 +118,6 @@ void visitPooledBuffers(Plan& p, BufferVisitor& v) {
     for (Edge& e : p.edges) {
         stereo(e.encoded);
         delay(e.delay);
-        stereo(e.tmp);
         for (auto& link : e.auxLinks) v.floats(link.delay.buf);
         stereo(e.frontierBuf);
         v.floats(e.auxTmp);

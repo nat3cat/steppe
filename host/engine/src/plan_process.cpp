@@ -123,30 +123,48 @@ void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t or
 void addEdge(Plan& p, Edge& e, Stereo& into, std::int64_t pos, std::uint32_t n) SUPPLE_RT {
     if (e.midi) return;
     const Stereo& tap = p.split && e.frontier ? e.frontierBuf : edgeSignal(p, e);
-    e.tmp.copyFrom(tap, n);
-    e.delay.process(e.tmp.l.data(), e.tmp.r.data(), n);
-    for (std::uint32_t i = 0; i < n; ++i) {
-        float l = e.tmp.l[i], r = e.tmp.r[i];
-        if (e.stage >= 0) {
-            const auto at = pos + i;
-            const bool muted = e.autoMute.active() ? e.autoMute.at(at) >= .5 : e.muted;
-            const double g =
-                muted ? 0 : dbToGain(e.volumeCurve() ? e.autoVolume.at(at) : e.volumeDb);
-            const double pan = e.panCurve()                       ? e.autoPan.at(at)
-                               : e.followPan && e.stripPanCurve() ? e.stripPan.at(at)
-                                                                  : e.pan;
-            const PanMatrix& m = e.panCache.at(e.panSettings(pan, at));
-            if (e.mono) l = r = .5f * (l + r);
-            const double sign = e.invert ? -1 : 1;
-            double pl, pr;
-            applyPan(m, l, r, pl, pr);
-            l = static_cast<float>(sign * g * pl);
-            r = static_cast<float>(sign * g * pr);
-            e.applyMap(l, r);  // on the send's output, after its pan
-        }
-        into.l[i] += l;
-        into.r[i] += r;
+    const float* inL = tap.l.data();
+    const float* inR = tap.r.data();
+    float* outL = into.l.data();
+    float* outR = into.r.data();
+    if (e.stage < 0) {
+        e.delay.stream(inL, inR, n, [outL, outR](std::uint32_t i, float l, float r) SUPPLE_RT {
+            outL[i] += l;
+            outR[i] += r;
+        });
+        return;
     }
+    // A key send at `sg` (polarity times level) through `m`.
+    const auto send = [&e, outL, outR](std::uint32_t i, float l, float r, double sg,
+                                       const PanMatrix& m) SUPPLE_RT {
+        if (e.mono) l = r = .5f * (l + r);
+        double pl, pr;
+        applyPan(m, l, r, pl, pr);
+        l = static_cast<float>(sg * pl);
+        r = static_cast<float>(sg * pr);
+        e.applyMap(l, r);  // on the send's output, after its pan
+        outL[i] += l;
+        outR[i] += r;
+    };
+    const double sign = e.invert ? -1 : 1;
+    if (!e.autoMute.active() && !e.volumeCurve() && !e.panCurve() &&
+        !(e.followPan && e.stripPanCurve()) && !e.extraPanCurve()) {
+        // Static controls: one level and one matrix for the block.
+        const double sg = sign * (e.muted ? 0 : dbToGain(e.volumeDb));
+        const PanMatrix& m = e.panCache.at(e.panSettings(e.pan, pos));
+        e.delay.stream(inL, inR, n,
+                       [&](std::uint32_t i, float l, float r) SUPPLE_RT { send(i, l, r, sg, m); });
+        return;
+    }
+    e.delay.stream(inL, inR, n, [&](std::uint32_t i, float l, float r) SUPPLE_RT {
+        const auto at = pos + i;
+        const bool muted = e.autoMute.active() ? e.autoMute.at(at) >= .5 : e.muted;
+        const double g = muted ? 0 : dbToGain(e.volumeCurve() ? e.autoVolume.at(at) : e.volumeDb);
+        const double pan = e.panCurve()                       ? e.autoPan.at(at)
+                           : e.followPan && e.stripPanCurve() ? e.stripPan.at(at)
+                                                              : e.pan;
+        send(i, l, r, sign * g, e.panCache.at(e.panSettings(pan, at)));
+    });
 }
 }  // namespace
 
