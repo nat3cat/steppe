@@ -8,7 +8,7 @@
 // stems from the cut, as a coppice grows them from its stool. Pollard plays
 // sixteen pads, one sound each -- a file of the user's, or one of its
 // factory hits -- on the keys from First Key (36, C2: the General MIDI kick)
-// up. Each pad is played by Coppice's engine, copied below: its region of
+// up. Each pad uses the sampler shared with Coppice to play its region of
 // the file, forward or reversed, one-shot or gated, through an envelope, a
 // state-variable filter and its level and pan, to the main output or one of
 // eight more. Pads in a choke group cut each other off; a pad's Vary makes

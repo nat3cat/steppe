@@ -31,11 +31,18 @@ sound across the keys.
    the pad's output (Main, Out 1..8): its voices summed ── down to 1x ── −6 dB ── Output ── safety limit
 ```
 
-- **The engine** is Coppice's, byte for byte: the text between the
-  markers `// --- engine: shared with Pollard, byte for byte ---` and
-  `// --- end of the engine ---` is the same in both scripts, and
-  `plugin.pollard.engine-copy` fails when it is not. A change to the engine
-  is made in both. Pollard uses it without loops, slices or the ladder.
+- **The shared sampler library.** Coppice and Pollard share one voice,
+  filter and hit-detection library in
+  `plugins/suite/runtime/include/supple/sampler.h`, included with
+  `#include <supple/sampler.h>` alongside the required
+  `#include <supple/script.h>`. The script compiler embeds that fixed header
+  at build time (`plugins/suite/compiler/Compiler.cmake`) and expands only
+  that exact include without filesystem lookup. Compiler tests in
+  `plugins/suite/compiler/tests/test_compiler.cpp` replace the old
+  `plugin.pollard.engine-copy` check by verifying JIT and interpreter
+  execution, duplicate includes (`script.include.duplicate`) and rejected
+  paths (`script.unsupported.include`). Pollard uses the shared voice and
+  state-variable filter without loops, slices or the ladder filter.
 - **Files** arrive resampled to the session's rate and are measured as
   they load, as in Coppice; a pad reads as many channels as its file has.
 - **Oversampling** as Coppice's (`voice.oversampling`: `x1`, `x2` or
@@ -69,13 +76,13 @@ sound across the keys.
 
 ## 2. Parameters
 
-Keys are the patch keys; units as in every semantic plugin. Defaults in
-**bold** (pads differ: §4). An inactive parameter keeps its value and is
+Keys are the patch keys and units follow every semantic plugin. Defaults in
+**bold** (pads differ, §3). An inactive parameter keeps its value and is
 left out of descriptions.
 
 ### 2.1 Each pad: `pad1` … `pad16`
 
-The file is the property `padN` (§4); the parameters are `padN.<field>`,
+The file is the property `padN` (§3). The parameters are `padN.<field>`,
 grouped as "Pad N", named "Pad N Level" and so on.
 
 | field | unit / options | range | default | applies |

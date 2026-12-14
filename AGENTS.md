@@ -53,10 +53,12 @@ history, update the rest in the same change, and report what you found.
 5. **Stock plugins and the shared template.** Stock plugins are DSP scripts
    built together from `plugins/stock/CMakeLists.txt`, sharing compiled
    runtime/UI code from `plugins/template/` and `plugins/suite/` with catalogs
-   generated at build time (ADR-0109). `plugins/template/` is a byte-identical copy of a
-   released template commit (also used standalone for Script Player and
-   `dsp.export` source exports): change it in its own repo first, then copy it
-   in; never edit it in place. See `plugins/AGENTS.md` and `modules/AGENTS.md`.
+   generated at build time (ADR-0109). `plugins/template/` is maintained
+   directly in Steppe (upstream synchronization can follow later) and is also
+   built standalone by Script Player and `dsp.export` source exports. Keep edits
+   to `plugins/template/` MIT-licensed, self-contained and cross-platform with
+   no Steppe-specific dependencies, and verify standalone template tests. See
+   `plugins/AGENTS.md` and `modules/AGENTS.md`.
 6. **Cross-platform support.** Every change must hold on Linux, macOS and
    Windows. Update all OS counterparts together (`_WIN32`, `__APPLE__`,
    `__linux__`, Objective-C++, per-platform files) and check for the same bug

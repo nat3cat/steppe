@@ -49,23 +49,15 @@ instruments; their specs, implementation notes included, are
 ### 1.1 Build and layout
 
 All 24 stock plugins are DSP scripts compiled natively in one shared build in
-`plugins/stock/CMakeLists.txt` (ADR-0047, ADR-0109; see `plugins/README.md` for
-folder layout, `stock-catalog`, `Layer.cpp`, embedded `samples/*.flac` assets
-and response harnesses). Each `stock-<name>` target attaches its layer so both
-plugin modules and `plugin.<name>.processor` tests share it. In non-sanitized
-Debug builds, `product-core`'s hot sources (`Definition.cpp`,
-`script_files.cpp`, `runtime.cpp`) and every native `stock-<name>` target
-compile at `-O2` while keeping debug symbols, assertions and strict floating
-point (`cmake/Defaults.cmake`).
-
-`product-core` compiles `plugins/suite/glue/src/script_files.cpp` so scripted
-stock samplers and convolution plugins share off-thread exact-phase sample
-resampling (`supple::script::detail::resampleFile`, matching `dsp::resample`
-sample for sample with framework fallback and no audio-thread changes, verified
-by `plugins/coppice/test/resample.cpp`). On the audio path, `ScriptProcessor`
-(`plugins/suite/glue/include/supple/suite/script_processor.h`) reads parameter
-values and smoothed glide pointers directly in parameter-table order
-(`ParamValues::atIndex` and `block.glides`) without per-parameter ID lookup.
+`plugins/stock/CMakeLists.txt` (ADR-0047, ADR-0109), drawing from
+`plugins/template/` (maintained directly in Steppe, `plugins/AGENTS.md`) and
+`plugins/suite/`. Coppice and Pollard share their sampler voice and filter code
+through the bundled `#include <supple/sampler.h>` library
+(`plugins/suite/runtime/include/supple/sampler.h`). See `plugins/README.md` for
+folder layout, `stock-catalog`, `Layer.cpp`, embedded `samples/*.flac` assets,
+Debug optimization of hot sources and response harnesses, and
+`docs/specs/sandbox.md` for `ScriptProcessor` parameter-table indexing and
+off-thread `resampleFile` sample loading (`plugins/coppice/test/resample.cpp`).
 
 ### 1.2 Parameters and state
 
@@ -79,6 +71,12 @@ values and smoothed glide pointers directly in parameter-table order
 - Patches and state use `com.suppleaudio.semantic-params` with canonical JSON
   and transactional load, and `describe()` returns the compact prose summary of
   §1.6.
+- Repeated parameter banks (such as Yarrow bands, Marram oscillators, filters,
+  LFOs and envelopes, Coppice LFOs and Pollard pads) declare shared controls
+  with `Param::repeat(...)` (`skill/guides/dsp-language.md`), inheriting type,
+  range, curve, choices, smoothing, modulation and `.help(...)` text while
+  keeping each parameter's key, group, default, ID and activity conditions
+  independent.
 - Parameter keys and CLAP ids are permanent once shipped.
 
 ### 1.3 Real-time rules
@@ -114,12 +112,10 @@ Scripted stock plugins draw their editors through `editor()`, `draw()` and
 `pointer()` on the shared framework canvas, using the warm stock palette
 (`docs/specs/stock-effects.md` §0) or a bespoke instrument panel. Every edit is
 a gesture-bracketed parameter change, and `dsp.preview` renders editors
-offscreen with scripted pointer actions. Stock editors share the `Canvas`
-style/path shortcuts and themed components (`shadedPanel`, `shadedWell`,
-`heading`, `aside`, `label`, `buttonFace`, `stereoMeter`) from
-`plugins/suite/runtime/include/supple/script.h` (bound directly in
-`plugins/suite/compiler/src/builtins.cpp`) and use `const Param&` selector
-methods for uniform parameter lookup across drawing and pointer editing.
+offscreen with scripted pointer actions. Stock editors use the shared `Canvas`
+style/path shortcuts and themed components (`skill/guides/dsp-language.md`),
+`const Param&` selector methods for uniform parameter lookup across drawing and
+pointer editing, and local `Array<const char*, N>` label tables.
 
 ### 1.6 `describe()`
 
@@ -129,40 +125,18 @@ of active bands and output level). Full detail may list every active setting.
 
 ### 1.7 Tests
 
-`plugins/stock/Tests.cmake` registers the shared suite for every stock plugin.
+`plugins/stock/Tests.cmake` registers the shared per-plugin CTest suite
+(`stereo`, `mono` for effects, `processor`, `reset`, `reset-stepped`, `blocks`,
+`state`, `semantic`, `response` via `plugins/stock/response/<name>.py`,
+`embedding`, `validator`, and platform export/unload/ownership checks). See
+`plugins/README.md` for the full per-target summary and platform editor probe
+rules.
 
-- `plugin.<name>.stereo` and, for effects, `plugin.<name>.mono` (`host_smoke.cpp`)
-  check bus layouts, text round trips, float/double and in-place renders,
-  transparency when declared with `TRANSPARENT`, latency restart behavior when
-  declared with `LATENCY`, state save/load round trips and factory presets.
-- `plugin.<name>.processor` runs any C++ tests under `plugins/<name>/test/` or
-  `plugins/<name>/tests/`.
-- `plugin.<name>.reset` and `plugin.<name>.reset-stepped` (`clap-reset-check`)
-  verify clean `reset()` behavior across states and stepped parameters.
-- `plugin.<name>.blocks` (`clap-block-check`) verifies block-size invariance
-  under sample-accurate automation.
-- `plugin.<name>.state` (`clap-state-check`) fuzzes damaged saved states.
-- `plugin.<name>.semantic` (`semantic-conformance`) verifies the semantic
-  extension through `clap-host`.
-- `plugin.<name>.response` (`plugins/stock/response/<name>.py`, driven by
-  `run.py` and `harness.py`) runs each plugin's audio measurements through
-  `steppe-sandbox` in a private home.
-- `plugin.<name>.exports` and `plugin.<name>.unload` check ELF exports and
-  clean unload on Linux. When `SUPPLE_PLUGIN_VST3=ON` and
-  `SUPPLE_PACKAGE_ONLY` is off, `plugin.<name>.vst3-exports` and
-  `plugin.<name>.vst3-unload` run on Linux, and
-  `plugin.<name>.module-ownership` runs on Windows.
-- `plugin.<name>.embedding` runs the platform editor probe via
-  `plugins/editor_probes.py` when `SUPPLE_BUILD_GUI` is enabled (opt-in via
-  `SUPPLE_EDITOR_PROBE_TEST=1` on Linux/Windows; always on in the ordinary
-  macOS suite with direct `--reopen --resize` by default and full
-  eight-scenario checks on selected products or `SUPPLE_TESTS_FULL=1`; see
-  `plugins/README.md#editor-probes`).
-- `plugin.<name>.validator` runs `tools/validator/run.sh` in non-sanitized
-  builds (label `slow`).
-
-`plugins/CMakeLists.txt` also registers `stock-marram.tests`,
-`stock-nonfinite.tests` and `plugin.pollard.engine-copy`.
+`plugins/CMakeLists.txt` also registers `stock-marram.tests` and
+`stock-nonfinite.tests`. `script-compiler.tests`
+(`plugins/suite/compiler/tests/test_compiler.cpp`) and `script-examples.tests`
+cover `Param::repeat` and the bundled `<supple/sampler.h>` include contract in
+place of the removed `plugin.pollard.engine-copy` check.
 
 ## 2. EQ — Yarrow [`yarrow`] (`stock-effects.md` §1)
 
@@ -871,10 +845,8 @@ plugin with no predecessor. Notes for maintainers:
   what it adds is the bass's harmonics and sidebands near what is already
   there; on a low E at full scale its aliases stayed at the measurement's
   floor (−97.7 dBc) while its THD reached 3.8 %.
-- **Words in the editor are drawn by `words()`**, a switch on a group and an
-  index, written while a local `Array<const char*, N>` initialised from
-  string literals crashed the script compiler (since fixed); it stays as it
-  is.
+- **Words in the editor** are drawn by `words()` from local
+  `Array<const char*, N>` label tables indexed by group and `choiceIndex()`.
 - **Tests.** The suite every stock plugin has, and
   `plugin.hornbeam.response`: the cabinet alone (closed 4x12, vintage,
   dynamic 2.5 cm at 30 %) at 100 Hz, 1, 3 and 8 kHz to its model's values

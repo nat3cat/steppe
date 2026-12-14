@@ -741,7 +741,13 @@ Between standalone builds, `source_export.py` reconfigures one temporary
 when newly exported bytes are identical, touching changed or new files, and
 clearing `build/plugins` before rebuilding so Ninja reuses compiled framework
 and suite objects while always producing a fresh `.clap` module (including when
-two scripts export the same name).
+two scripts export the same name). Inside the template build,
+`plugins/template/framework/cmake/PatchedSource.cmake` hashes the copied source
+files (excluding `.git`) into `.supple-copy`, or reads `.supple-pin` for
+immutable pins, so unchanged patched dependencies are reused across CMake
+reconfigurations for both unpacked archives and local checkouts while edited or
+deleted files trigger a recopy (verified by
+`plugins/template/framework/cmake/test/PatchedSource.cmake`).
 
 Every checked export passes `semantic-conformance`, matches `Script Player`'s
 factory patch names, order and full patch values (with `tilt` matching `Flat`,
@@ -1009,6 +1015,34 @@ EOF.
 
 ### Script compiler, editor helpers and sample loading
 
+The host, `stock-catalog` and `Script Player` build the same script compiler
+through `plugins/suite/compiler/Compiler.cmake` (`supple_script_compiler`),
+which embeds `plugins/suite/runtime/include/supple/sampler.h` at build time via
+`Bin2c.cmake`. Every script still requires `#include <supple/script.h>`
+(`script.include.missing` otherwise) and may include `#include <supple/sampler.h>`
+once (`script.include.duplicate` on a second include) for the shared Coppice
+and Pollard voice, filter and hit-detection library. The parser expands only
+that exact angled include from the embedded byte array without looking up user
+or filesystem paths, rejecting any other header or relative path such as
+`#include <../supple/sampler.h>` with `script.unsupported.include`.
+`script-compiler.tests` (`plugins/suite/compiler/tests/test_compiler.cpp`)
+covers JIT and interpreter execution of `<supple/sampler.h>` plus those include
+diagnostics, replacing the removed `plugin.pollard.engine-copy` check.
+
+`Param::repeat(name, key, group[, default])`
+(`plugins/suite/runtime/include/supple/script.h`, `script_code.h`,
+`plugins/suite/compiler/src/sema_expr.cpp`) clones an earlier `Param` member's
+kind, unit, range, curve, choices, smoothing, modulation, flags, roles and help
+text while assigning an independent name, non-empty patch key, group, default
+(validated against the copied range with `script.param.range` when supplied),
+fresh CLAP ID and empty activity conditions. Only activity conditions and
+`.withId(...)` may follow `.repeat()`, and forward references, non-parameter
+receivers, other modifiers or invalid arguments fail with
+`script.param.repeat`. Native `NativeCode` and `NativeModuleCode` share member
+offset and key binding (`native::bindMembers`, `native::sharedMembers` in
+`script_native.h`) and scoped registrar restoration (`collectMembers` in
+`script_runtime.h`).
+
 Non-static member functions on a plugin struct (`Effect`, `Instrument`, or
 `Module`) may return `const Param&` lvalues, returning the selected member's
 address across native C++, JIT, and interpreter execution
@@ -1022,16 +1056,12 @@ with a top-level unconditional `return` statement naming a `Param` member so no
 normal path can return a null pointer (`script.return.missing_path`).
 
 `Canvas` (`plugins/suite/runtime/include/supple/script.h`,
-`plugins/suite/runtime/src/runtime.cpp`) exposes UI-only style and path
-shortcuts (`setStroke`, `align`, `strokeLine`, `fillRoundRect`,
-`strokeRoundRect`, `fillCircle`, `strokeCircle`, `fillEllipse`, `strokeArc`)
-and themed editor components (`shadedPanel`, `shadedWell`, `heading`, `aside`,
-`label`, `buttonFace`, `stereoMeter`). Each path shortcut calls `beginPath()`
-and leaves the constructed path active for another fill or stroke with styles
-persisting across calls. The script compiler binds `Canvas` and other built-in
-methods directly to member pointers through thunks marshaling enums and
-booleans as `int` (`plugins/suite/compiler/src/builtins.cpp`), keeping `Script
-Player` and native exports on identical implementations.
+`plugins/suite/runtime/src/runtime.cpp`) exposes UI-only style/path shortcuts
+and themed editor components (`skill/guides/dsp-language.md`). The script
+compiler binds `Canvas` and other built-in methods directly to member pointers
+through thunks marshaling enums and booleans as `int`
+(`plugins/suite/compiler/src/builtins.cpp`), keeping `Script Player` and native
+exports on identical implementations.
 
 `ScriptProcessor`
 (`plugins/suite/glue/include/supple/suite/script_processor.h`) reads parameter

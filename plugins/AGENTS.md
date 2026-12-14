@@ -15,10 +15,12 @@ stock plugins, DSP scripting suite and shared template).
   registers each plugin's CTest suite, including `plugin.<name>.response`
   through the Python stdlib harness `plugins/stock/response/{run.py,harness.py,<name>.py}`.
   Built CLAPs land in `build/<preset>/plugins/clap/`.
-- `template/` and `suite/`: `template/` is a byte-identical copy of a released
-  template commit; `suite/` holds the script compiler, runtime, semantic layer
-  and `Script Player`. `plugins/CMakeLists.txt` preserves the standalone
-  template ExternalProject workflow (`supple_add_template_product`) for
+- `template/` and `suite/` hold the shared plugin framework and the DSP
+  scripting stack. `template/` is maintained directly in Steppe (upstream
+  synchronization deferred), while `suite/` holds the script compiler, runtime
+  (including the bundled `<supple/sampler.h>` library), semantic layer and
+  `Script Player`. `plugins/CMakeLists.txt` preserves the standalone template
+  `ExternalProject` workflow (`supple_add_template_product`) for
   `suite/player` and `dsp.export` source exports (tested by
   `plugin.export.source`).
 - `common/`: shared CLAP extension headers (`common/include/supple/clap/`),
@@ -28,9 +30,12 @@ stock plugins, DSP scripting suite and shared template).
 
 ## Rules
 
-- **Never edit `template/` in place.** Make shared-stack fixes in the plugin
-  template's own repository, pass its native CI across affected platforms, then
-  copy the released commit here.
+- **Maintaining `template/` safely.** `template/` may be edited directly in
+  Steppe, with upstream synchronization deferred. Keep changes MIT-licensed,
+  self-contained and cross-platform with no Steppe-only dependencies, preserve
+  the framework's real-time and ABI contracts (`template/framework/AGENTS.md`),
+  and verify standalone builds with `plugin.player.ctest` and
+  `plugin.export.source`.
 - **Permanent identifiers and factory assets.** Never change or reuse a shipped
   CLAP id (`com.suppleaudio.<name>`), state tag or parameter key—only add new
   keys. Factory sample names (`factory:<name>` from `samples/*.flac`) and their

@@ -15,9 +15,11 @@ LFOs, routes and look wherever it has the same thing, so an agent that
 knows one knows most of the other. Zones, velocity layers, round robin,
 time-stretching, recording, reading a file's root or `smpl` loop points
 and detecting its root are left out (the design's reasons are in the
-commit that added it); Pollard (`pollard.md`), the drum sampler, plays
-sixteen pads with this engine, which the two scripts share as identical
-text.
+commit that added it). Pollard (`pollard.md`), the drum sampler, plays
+sixteen pads with the same voice and filter library through the fixed
+`#include <supple/sampler.h>` header
+(`plugins/suite/runtime/include/supple/sampler.h`), embedded in the script
+compiler and included directly in native builds.
 
 ## 1. Signal flow (per voice)
 
