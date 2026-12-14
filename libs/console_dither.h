@@ -38,17 +38,26 @@ inline double ditherScale(float sample) SUPPLE_RT {
     return std::ldexp(1.0, exponent + 62);
 }
 
-template <class T>
+namespace detail {
+template <class Real>
+inline constexpr Real kDitherStep = 5.5e-36L;
+template <>
+inline constexpr double kDitherStep<double> = 5.5e-36;
+}  // namespace detail
+
+template <class T, class Real = long double>
 double dither(double sample, uint32_t& state) SUPPLE_RT {
+    static_assert(std::is_same_v<Real, double> || std::is_same_v<Real, long double>);
     state ^= state << 13;
     state ^= state >> 17;
     state ^= state << 5;
     // Double I/O advances the stream without adding noise. Float I/O keeps
-    // the reference's long-double expression and final double rounding.
+    // the reference's long-double expression by default; Unity staging selects
+    // double, already the precision of long double on MSVC and Apple Silicon.
     if constexpr (std::is_same_v<T, float>) {
-        const long double noise = (static_cast<long double>(state) - 0x7fffffff) * 5.5e-36L;
-        const long double scale = static_cast<long double>(ditherScale(static_cast<float>(sample)));
-        sample = static_cast<double>(static_cast<long double>(sample) + noise * scale);
+        const Real noise = (static_cast<Real>(state) - 0x7fffffff) * detail::kDitherStep<Real>;
+        const Real scale = static_cast<Real>(ditherScale(static_cast<float>(sample)));
+        sample = static_cast<double>(static_cast<Real>(sample) + noise * scale);
     }
     return sample;
 }

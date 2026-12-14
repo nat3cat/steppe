@@ -672,3 +672,67 @@ TEST_CASE("Unity staging has no pan stage and an encode/decode pair is unity") {
     CHECK(double(ol.back()) ==
           doctest::Approx(.4 * std::sin(pi / 4) * .763932022500211).epsilon(1e-6));
 }
+
+TEST_CASE("Unity staging float dither uses double arithmetic and stays split-exact") {
+    uint32_t sd = 16386, sl = 16386;
+    for (int e = -149; e <= 127; ++e) {
+        const double v = double(std::ldexp(1.25f, e));
+        const double yd = supple::console::dither<float, double>(v, sd);
+        const double yl = supple::console::dither<float>(v, sl);
+        CHECK(sd == sl);
+        const float fd = static_cast<float>(yd), fl = static_cast<float>(yl);
+        int exp = 0;
+        std::frexp(std::abs(double(fl)), &exp);
+        const double ulp = std::ldexp(1., std::max(-149, exp - 24));
+        CHECK(std::abs(double(fd) - double(fl)) <= ulp);
+    }
+    // Clamped Unity float output matches double-precision dither bit for bit.
+    const auto seeds = seedsFor(11, 22);
+    auto checkUnity = [&](auto stage, double postCurve) {
+        stage.setStaging(Staging::Unity);
+        stage.set(1.0);
+        stage.reset(seeds);
+        auto expectedSeeds = seeds;
+        for (int i = 0; i < 8; ++i) {
+            const auto out = tick(stage, 2.f, -2.f);
+            const float expL = static_cast<float>(
+                supple::console::dither<float, double>(postCurve, expectedSeeds.left));
+            const float expR = static_cast<float>(
+                supple::console::dither<float, double>(-postCurve, expectedSeeds.right));
+            CHECK(identical(out[0], expL));
+            CHECK(identical(out[1], expR));
+        }
+    };
+    checkUnity(Channel{}, 1.0);
+    checkUnity(Buss{}, 1.618033988749895);
+    // Double I/O in Unity advances seeds without adding dither noise.
+    Channel chD;
+    chD.setStaging(Staging::Unity);
+    chD.set(1.0);
+    chD.reset(seeds);
+    const auto outD = tick(chD, 2.0, -2.0);
+    CHECK(identical(outD[0], 1.0));
+    CHECK(identical(outD[1], -1.0));
+    // Unity float processing with a ramp is bit-identical across block splits.
+    auto runUnity = [](auto stage, uint32_t block) {
+        auto input = signal<float>(48000);
+        Audio<float> out(64);
+        stage.setStaging(Staging::Unity);
+        stage.reset(seedsFor(13, 17));
+        stage.set(0.25);
+        stage.set(2.0, 0.5, 48);
+        for (uint32_t off = 0; off < 64; off += block) {
+            const uint32_t n = std::min(block, 64u - off);
+            const float* in[]{input.l.data() + off, input.r.data() + off};
+            float* o[]{out.l.data() + off, out.r.data() + off};
+            stage.process(in, o, n);
+        }
+        return out;
+    };
+    for (auto checkSplit : {true, false}) {
+        const auto whole = checkSplit ? runUnity(Channel{}, 64) : runUnity(Buss{}, 64);
+        const auto split = checkSplit ? runUnity(Channel{}, 1) : runUnity(Buss{}, 1);
+        CHECK(std::equal(whole.l.begin(), whole.l.end(), split.l.begin(), identical<float>));
+        CHECK(std::equal(whole.r.begin(), whole.r.end(), split.r.begin(), identical<float>));
+    }
+}

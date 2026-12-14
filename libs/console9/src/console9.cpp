@@ -5,6 +5,7 @@
 #include "supple/console9/console9.h"
 #include <algorithm>
 #include <cmath>
+#include <type_traits>
 #include "../../console_dither.h"
 
 namespace supple::console9 {
@@ -106,40 +107,51 @@ void Stage<E, S>::setNative(float fader, float pan, uint32_t rampSamples) SUPPLE
 template <bool E, bool S>
 template <class T, bool Linear>
 void Stage<E, S>::render(const T* left, const T* right, T* outLeft, T* outRight, uint32_t frames) {
-    for (uint32_t i = 0; i < frames; ++i) {
-        if (gain_.remaining || angle_.remaining) {
-            gain_.next();
-            angle_.next();
-            coefficients();
-        }
-        // Read both inputs before writing, including duplicated mono input in place.
-        double samples[2]{double(left[i]), 0};
-        if constexpr (S) samples[1] = double(right[i]);
-        for (uint32_t c = 0; c < (S ? 2u : 1u); ++c) {
-            double x = std::isfinite(samples[c]) ? samples[c] : 0;
-            if constexpr (Linear) {
-                if constexpr (!E)
-                    if (staging_ == Staging::Native) x *= 0.6180339887498949;
-            } else {
-                auto& state = c == 0 ? seeds_.left : seeds_.right;
-                if (std::fabs(x) < 1.18e-23) x = state * 1.18e-17;
-                if constexpr (!E) x = curve<false>(x);
+    const auto run = [&]<class DitherReal>() {
+        for (uint32_t i = 0; i < frames; ++i) {
+            if (gain_.remaining || angle_.remaining) {
+                gain_.next();
+                angle_.next();
+                coefficients();
             }
-            if constexpr (S)
-                x = x * (c == 0 ? left_ : right_) * trim_;
-            else
-                x = x * trim_;
-            if constexpr (E && !Linear) {
-                x *= 0.618033988749895;
-                x = curve<true>(x);
+            // Read both inputs before writing, including duplicated mono input in place.
+            double samples[2]{double(left[i]), 0};
+            if constexpr (S) samples[1] = double(right[i]);
+            for (uint32_t c = 0; c < (S ? 2u : 1u); ++c) {
+                double x = std::isfinite(samples[c]) ? samples[c] : 0;
+                if constexpr (Linear) {
+                    if constexpr (!E)
+                        if (staging_ == Staging::Native) x *= 0.6180339887498949;
+                } else {
+                    auto& state = c == 0 ? seeds_.left : seeds_.right;
+                    if (std::fabs(x) < 1.18e-23) x = state * 1.18e-17;
+                    if constexpr (!E) x = curve<false>(x);
+                }
+                if constexpr (S)
+                    x = x * (c == 0 ? left_ : right_) * trim_;
+                else
+                    x = x * trim_;
+                if constexpr (E && !Linear) {
+                    x *= 0.618033988749895;
+                    x = curve<true>(x);
+                }
+                if constexpr (!Linear)
+                    x = console::dither<T, DitherReal>(x, c == 0 ? seeds_.left : seeds_.right);
+                const T result = static_cast<T>(x);
+                if (c == 0)
+                    outLeft[i] = result;
+                else
+                    outRight[i] = result;
             }
-            if constexpr (!Linear) x = console::dither<T>(x, c == 0 ? seeds_.left : seeds_.right);
-            const T result = static_cast<T>(x);
-            if (c == 0)
-                outLeft[i] = result;
-            else
-                outRight[i] = result;
         }
+    };
+    if constexpr (!Linear && std::is_same_v<T, float>) {
+        if (staging_ == Staging::Unity)
+            run.template operator()<double>();
+        else
+            run.template operator()<long double>();
+    } else {
+        run.template operator()<long double>();
     }
 }
 template <bool E, bool S>
