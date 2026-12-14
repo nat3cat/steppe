@@ -2871,7 +2871,12 @@ detail::Plan* Engine::adoptSwap(ExecutorState& x, detail::Plan* next,
     // (a) Carry what this executor ran of the old plan.
     if (previous && next && (!args.splitOnly() || next->split)) {
         if (args.hearsDevice()) detail::carryLiveNotes(*previous, *next, cls == NodeClass::Live);
-        detail::carryRateSources(*previous, *next, cls);
+        // Only this executor knows the loop it will apply at the first
+        // window. A different transport epoch invalidates that prediction.
+        const LoopRange* loop = nullptr;
+        if (args.epoch == next->handEpoch)
+            loop = args.executor == Executor::Renderer ? &x.loop_ : &callback().loopC_;
+        detail::carryRateSources(*previous, *next, cls, loop);
         detail::carryMix(*previous, *next, cls);
         // A node moving into the live region: the callback may continue it
         // from the handoff, where this renderer stopped, with its voices,

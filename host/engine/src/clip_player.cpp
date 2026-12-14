@@ -15,6 +15,7 @@
 #include "pan.h"
 #include "plan.h"
 #include "rack_runtime.h"
+#include "supple/dsp/dsp.h"
 #include "supple/model/source_mapping.h"
 
 namespace supple::engine::detail {
@@ -841,9 +842,13 @@ void stretchSeek(PlayerReader& r, const ClipPlayer& pl, std::int64_t anchor, boo
                      q);
 }
 
+// Tests take a baseline before measuring a block. Keep shared counter
+// increments off the production path, especially with parallel clips.
+std::atomic<bool> gMeasureLaunch{false};
 std::atomic<std::uint64_t> gStretchPrimes{0};
 std::array<std::atomic<std::int64_t>, 256> gStretchPrimeFrames{};
 std::atomic<std::uint64_t> gStretchQuanta{0};
+std::atomic<std::uint64_t> gLaunchSparesTaken{0};
 
 // Up to `budget` more of its primes; true once it is ready, its output
 // running from its start quantum.
@@ -855,9 +860,11 @@ bool stretchPrime(PlayerReader& r, const PlayrateTimeline& timeline,
     const PlayerSource source = stretchSource(r, *r.player, timeline);
     while (r.primes < quanta && budget-- > 0) {
         ++r.primes;
-        const std::uint64_t counted = gStretchPrimes.fetch_add(1, std::memory_order_relaxed) + 1;
-        gStretchPrimeFrames[counted % gStretchPrimeFrames.size()].store(r.startQuantum,
-                                                                        std::memory_order_relaxed);
+        if (gMeasureLaunch.load(std::memory_order_relaxed)) {
+            const auto counted = gStretchPrimes.fetch_add(1, std::memory_order_relaxed) + 1;
+            gStretchPrimeFrames[counted % gStretchPrimeFrames.size()].store(
+                r.startQuantum, std::memory_order_relaxed);
+        }
         const std::int64_t at = r.startQuantum - std::int64_t(quanta) * kRateQuantum +
                                 std::int64_t(r.primes) * kRateQuantum + latency;
         assert(at < timeline.frontier());
@@ -910,7 +917,8 @@ const RateClipState& stretchQuantum(PlayerReader& r, const ClipPlayer& pl, std::
         assert(next + kRateQuantum + st.stretch->lookahead() < timeline.frontier());
         const double end = timeline.phase(next + kRateQuantum + st.stretch->lookahead()) +
                            st.stretch->analysisLookahead();
-        gStretchQuanta.fetch_add(1, std::memory_order_relaxed);
+        if (gMeasureLaunch.load(std::memory_order_relaxed))
+            gStretchQuanta.fetch_add(1, std::memory_order_relaxed);
         if (!st.stretch->process({&source, PlayerSource::read, 2}, end, st.pointers)) {
             st.failed = true;
             for (auto& channel : st.output) channel.fill(0);
@@ -1189,9 +1197,7 @@ void retiringIntoPrint(const Plan& p, Node& n, std::int64_t pos, std::uint32_t f
 
 void addRetiring(Plan& to, const Plan& from) {
     for (Node& n : to.nodes) {
-        const Node* old = nullptr;
-        for (const Node& o : from.nodes)
-            if (o.id == n.id) old = &o;
+        const Node* old = findNode(from, n.id);
         if (!old) continue;
         for (const ClipPlayer& pl : old->players) {
             if (pl.midi || pl.chain >= 0 || !pl.audio.data || playerOf(n, pl.clip) >= 0) continue;
@@ -1608,8 +1614,18 @@ std::int64_t switchCycle(const Node& n, const PlayrateTimeline& timeline) SUPPLE
     return timeline.cycle(n.launchSwitchPhase - timeline.origin());
 }
 
-std::uint64_t stretchPrimes() noexcept { return gStretchPrimes.load(std::memory_order_relaxed); }
-std::uint64_t stretchQuanta() noexcept { return gStretchQuanta.load(std::memory_order_relaxed); }
+std::uint64_t stretchPrimes() noexcept {
+    gMeasureLaunch.store(true, std::memory_order_relaxed);
+    return gStretchPrimes.load(std::memory_order_relaxed);
+}
+std::uint64_t stretchQuanta() noexcept {
+    gMeasureLaunch.store(true, std::memory_order_relaxed);
+    return gStretchQuanta.load(std::memory_order_relaxed);
+}
+std::uint64_t launchSparesTaken() noexcept {
+    gMeasureLaunch.store(true, std::memory_order_relaxed);
+    return gLaunchSparesTaken.load(std::memory_order_relaxed);
+}
 std::int64_t stretchPrimeFrame(std::uint64_t n) noexcept {
     return gStretchPrimeFrames[n % gStretchPrimeFrames.size()].load(std::memory_order_relaxed);
 }
@@ -1630,8 +1646,50 @@ TakeChain* chainLike(Node& n, const TakeChain& tc) SUPPLE_RT {
 // switching first replaces); or warms up for a switch after S.
 enum class Across { On, Ends, Warms };
 
+// The executor applies its own loop after adoption. If the playhead is
+// past an active loop or either bound changed, fall back to a cold seek.
+bool keepsFold(const LaunchSpare& s, const LoopRange& loop) SUPPLE_RT {
+    if (!loop.active()) return !s.looping;
+    return s.looping && double(loop.start) == s.loopStart && double(loop.end) == s.loopEnd;
+}
+
+// Only a logged launch with a known anchor is predicted. A miss leaves
+// the cold reader intact, including its converter history. `loop`: the
+// executor's (carryRateSources); without one nothing is taken.
+bool takeSpare(Node& n, PlayerReader& r, const ClipPlayer& pl, std::int64_t anchor, bool unanchored,
+               std::int64_t launchCycle, const PlayrateTimeline& timeline, std::int64_t q,
+               const LoopRange* loop) SUPPLE_RT {
+    if (!n.launchSpare || unanchored || !loop) return false;
+    LaunchSpare& s = *n.launchSpare;
+    if (s.player != &pl || s.timeline != &timeline || s.anchor != anchor ||
+        s.launchCycle != launchCycle || s.startQuantum != q || s.looping != timeline.looping() ||
+        (s.looping && (s.loopStart != timeline.loopStart() || s.loopEnd != timeline.loopEnd())) ||
+        !keepsFold(s, *loop) || !r.state || !r.state->preserve)
+        return false;
+    const int latency = r.state->stretch->lookahead();
+    if (s.state->stretch->lookahead() != latency ||
+        s.primes != static_cast<std::uint32_t>((latency + kRateQuantum - 1) / kRateQuantum))
+        return false;
+    // As stretchSeekCycle leaves it, then stretchPrime.
+    r.state.swap(s.state);
+    r.player = &pl;
+    r.anchor = anchor;
+    r.unanchored = unanchored;
+    r.startQuantum = q;
+    r.launchCycle = launchCycle;
+    r.primes = s.primes;
+    r.credit = 0;
+    s.player = nullptr;  // taken
+    if (gMeasureLaunch.load(std::memory_order_relaxed))
+        gLaunchSparesTaken.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
+// `spare`: the executor's loop where the reading for the switch may be the
+// node's spare (takeSpare), else null.
 void carryAcross(const Plan& p, const Node& old, Node& n, PlayerReader& from, PlayerReader& to,
-                 const ClipPlayer* read, Across role, std::int64_t warmSwitch) SUPPLE_RT {
+                 const ClipPlayer* read, Across role, std::int64_t warmSwitch,
+                 const LoopRange* spare) SUPPLE_RT {
     const PlayrateTimeline& timeline = *p.timelines[n.live ? 1 : 0];
     const std::int64_t S = p.rateSwitchDevice;
     // A reader that plays only an earlier plan's reading holds none of
@@ -1674,9 +1732,13 @@ void carryAcross(const Plan& p, const Node& old, Node& n, PlayerReader& from, Pl
             to.previousLive = false;
             return;
         }
-        stretchSeekCycle(to, *pl, to.previous->anchor, to.previous->unanchored,
-                         tape ? switchCycle(old, timeline) : to.previous->launchCycle, timeline,
-                         quantumAt(p, S));
+        // Primed already where the control thread predicted this reading
+        // exactly (primeLaunchSpare), so the switch's callback need not.
+        const std::int64_t cycle = tape ? switchCycle(old, timeline) : to.previous->launchCycle;
+        if (!takeSpare(n, to, *pl, to.previous->anchor, to.previous->unanchored, cycle, timeline,
+                       quantumAt(p, S), spare))
+            stretchSeekCycle(to, *pl, to.previous->anchor, to.previous->unanchored, cycle, timeline,
+                             quantumAt(p, S));
         to.previousLive = true;
     } else {
         to.player = pl;
@@ -1688,7 +1750,7 @@ void carryAcross(const Plan& p, const Node& old, Node& n, PlayerReader& from, Pl
 }
 }  // namespace
 
-void carryLaunchAcross(const Plan& p, Node& old, Node& n) SUPPLE_RT {
+void carryLaunchAcross(const Plan& p, Node& old, Node& n, const LoopRange* loop) SUPPLE_RT {
     const std::int64_t S = p.rateSwitchDevice;
     if (S == INT64_MIN || !p.previousTimelines[n.live ? 1 : 0]) return;
     const LaunchState& L = old.launch;
@@ -1712,9 +1774,12 @@ void carryLaunchAcross(const Plan& p, Node& old, Node& n) SUPPLE_RT {
     if (warming) reads[2] = &old.players[static_cast<std::size_t>(old.launchWarmNext.player)];
     const Across roles[3] = {warmFirst ? Across::Ends : Across::On, Across::Ends,
                              warmFirst ? Across::On : Across::Warms};
+    // The spare was predicted for the clip playing on (primeLaunchSpare): not
+    // for a switch applied and not yet played, nor a warm-up reading at S.
+    const LoopRange* const spare = !old.launchSwitchPending && !warmFirst ? loop : nullptr;
     for (std::size_t k = 0; k < 3; ++k)
         carryAcross(p, old, n, old.launchReaders[k], n.launchReaders[k], reads[k], roles[k],
-                    warmSwitch);
+                    warmSwitch, spare);
     // A take chain's two readers (ADR-0097, revised 2026-11-29), each by
     // the reading it holds: the input swaps them where it takes a warmed
     // launch (clipChainAudio), so either may hold the warm-up.
@@ -1729,15 +1794,59 @@ void carryLaunchAcross(const Plan& p, Node& old, Node& n) SUPPLE_RT {
             if (warming && w.player == from.player && r->anchor == w.anchorSample &&
                 r->startQuantum == quantumAt(p, warmSwitch))
                 carryAcross(p, old, n, *r, into, pl, warmFirst ? Across::On : Across::Warms,
-                            warmSwitch);
+                            warmSwitch, spare);
             else if (L.kind == LaunchState::Kind::Clip && L.player == from.player &&
                      r->anchor == L.anchorSample)
                 carryAcross(p, old, n, *r, into, pl, warmFirst ? Across::Ends : Across::On,
-                            warmSwitch);
+                            warmSwitch, spare);
             else if (L.fadeFrom == from.player && r->anchor == L.fadeAnchorSample)
-                carryAcross(p, old, n, *r, into, pl, Across::Ends, warmSwitch);
+                carryAcross(p, old, n, *r, into, pl, Across::Ends, warmSwitch, spare);
         }
     }
+}
+
+void primeLaunchSpare(const Plan& p, Node& n, const LaunchLogEntry& playing) {
+    if (p.rateSwitchDevice == INT64_MIN) return;
+    const int index = playerOf(n, playing.clip);
+    if (index < 0) return;
+    const ClipPlayer& pl = n.players[static_cast<std::size_t>(index)];
+    // Only what playerRate reads at all.
+    if (pl.midi || pl.muted || !pl.audio.data || pl.audio.data->channels.empty() ||
+        pl.periodFrames <= 0)
+        return;
+    const PlayrateTimeline& timeline = *p.timelines[n.live ? 1 : 0];
+    const std::int64_t q = quantumAt(p, p.rateSwitchDevice);
+    // A converter as the plan's readers have (makeReader), unused.
+    PlayerReader r;
+    r.state = std::make_unique<RateClipState>(2, p.rate, true);
+    const int latency = r.state->stretch->lookahead();
+    const int quanta = (latency + kRateQuantum - 1) / kRateQuantum;
+    // Its seek's frame and its last prime's: prepared by configureRateTransition
+    // (rateReserve), so fixed. Executors only append past the frontier, and a
+    // scalar edit lands past every frame advanced without it
+    // (ScalarPublication); only another preparation of the plan rewrites them.
+    if (!timeline.holds(q - (quanta * kRateQuantum - latency)) || !timeline.holds(q + latency) ||
+        q + latency >= timeline.frontier())
+        return;
+    // FTZ/DAZ, as processNode primes it at its first use (ADR-0025).
+    dsp::DenormalGuard denormals;
+    // Unanchored only after a relocation (a new epoch) or a cold start; its
+    // loop cycle the switch's, on the unwrapped count (LaunchLogEntry::songFrame).
+    stretchSeekCycle(r, pl, playing.anchorSample, false, timeline.cycle(double(playing.songFrame)),
+                     timeline, q);
+    if (!stretchPrime(r, timeline, UINT32_MAX) || r.state->failed) return;
+    n.launchSpare = std::make_unique<LaunchSpare>();
+    LaunchSpare& s = *n.launchSpare;
+    s.state = std::move(r.state);
+    s.timeline = &timeline;
+    s.anchor = r.anchor;
+    s.startQuantum = r.startQuantum;
+    s.launchCycle = r.launchCycle;
+    s.primes = r.primes;
+    s.looping = timeline.looping();
+    s.loopStart = timeline.loopStart();
+    s.loopEnd = timeline.loopEnd();
+    s.player = &pl;
 }
 
 namespace {

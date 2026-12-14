@@ -14,6 +14,9 @@ take's FX and envelopes play, and a launch's floor grows by the latency of
 the track's clip chains; envelopes on a clip take's FX are in clip time
 (C2, schema 2.19).
 
+**Amended 2026-12-14** by [ADR-0118](0118-priming-launched-audio.md)
+for stretched audio at a change of trajectory.
+
 Contracts: `specs/session-model.md` "Scenes and clips (schema 2.18,
 ADR-0097)", `specs/engine.md` §1.4.2, `specs/gui.md` §4.15.
 

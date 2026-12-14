@@ -301,13 +301,9 @@ TEST_CASE("a plan that moves a track's shift during a take-FX clip's warm-up kee
 
 TEST_CASE("a take-FX clip playing across a change of the trajectory stays continuous" *
           doctest::description("rt")) {
-    // S3 step D4 for a chain's input: cl_3 plays from bar 2 and a rate
-    // envelope reaches it at running frame 200000. Its input's old reading
-    // plays to the switch S and crossfades into the new one, primed at its
-    // first use, a warm-up's primes (45) in one callback; the step there is
-    // the material's own. Restarted cold it would click.
-    const auto changeRun = [](const EngineOptions& options, bool change,
-                              std::vector<std::pair<std::int64_t, std::uint64_t>>* primes) {
+    // The take chain must use the reading prepared for the switch, just like a
+    // plain clip. The original cold switch ran 45 primes in one callback.
+    const auto changeRun = [](const EngineOptions& options, bool change) {
         Project p;
         chainedTracks(p);
         p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
@@ -316,15 +312,12 @@ TEST_CASE("a take-FX clip playing across a change of the trajectory stays contin
         live.until(20 * 128);
         p.run("launch.clip", R"({"clip": "cl_3"})");  // bar 2
         live.until(150016);
-        for (std::int64_t c = 150016 / 128 + 1; c <= 280064 / 128; ++c) {
-            if (change && c * 128 == 200064)
-                p.run("env.add", R"({"track": "tr_0", "param": "playrate", "points": [)"
-                                 R"({"beat": 0, "value": 0.75}, {"beat": 40, "value": 0.95}]})");
-            const std::uint64_t before = detail::stretchPrimes();
-            live.until(c * 128);
-            if (const std::uint64_t d = detail::stretchPrimes() - before; d > 0 && primes)
-                primes->push_back({c * 128, d});
-        }
+        auto most = live.mostPrimesUntil(200064 - 128);
+        if (change)
+            p.run("env.add", R"({"track": "tr_0", "param": "playrate", "points": [)"
+                             R"({"beat": 0, "value": 0.75}, {"beat": 40, "value": 0.95}]})");
+        most = std::max(most, live.mostPrimesUntil(280064));
+        if (!options.anticipative) CHECK(most == 0);
         CHECK(p.app->engine()->processErrors() == 0);
         ChangeRun out;
         out.heard = live.stop();
@@ -333,9 +326,8 @@ TEST_CASE("a take-FX clip playing across a change of the trajectory stays contin
     };
     for (const EngineOptions& options : {kInCallback, kAnticipative}) {
         INFO("anticipative " << options.anticipative);
-        std::vector<std::pair<std::int64_t, std::uint64_t>> primes;
-        const ChangeRun same = changeRun(options, false, nullptr);
-        const ChangeRun moved = changeRun(options, true, &primes);
+        const ChangeRun same = changeRun(options, false);
+        const ChangeRun moved = changeRun(options, true);
         std::int64_t first = -1;
         for (std::int64_t k = 0; k < 280000; ++k)
             if (same.heard[std::size_t(k + same.latency)] !=
@@ -351,11 +343,6 @@ TEST_CASE("a take-FX clip playing across a change of the trajectory stays contin
                                 << ", the material's own " << own);
         CHECK(atSwitch <= 1.5 * own);
         CHECK(loudest(moved, first + 3000, first + 40000) > 0.01);  // it plays on
-        if (options.anticipative) continue;
-        // The change's primes: tr_2's chain input alone (cl_3 plays), once.
-        REQUIRE(primes.size() == 1);
-        CHECK(primes[0].second == 45u);
-        CHECK(primes[0].first > 200064);
     }
 }
 

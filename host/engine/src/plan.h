@@ -891,6 +891,19 @@ struct PlayerReader {
     bool previousLive = false;
     bool previousOnly = false;  // no reading of its own for the switch
 };
+// One prediction for a playing clip across a trajectory change. Adoption
+// may take the prepared converter only on an exact match. The old converter
+// then stays here for reclamation with the plan on the control thread.
+struct LaunchSpare {
+    std::unique_ptr<RateClipState> state;
+    const ClipPlayer* player = nullptr;
+    const PlayrateTimeline* timeline = nullptr;
+    std::int64_t anchor = 0, startQuantum = INT64_MIN, launchCycle = 0;
+    std::uint32_t primes = 0;
+    // The loop its source folded by while it primed (PlayerSource).
+    double loopStart = 0, loopEnd = 0;
+    bool looping = false;
+};
 
 // An audio item ready to play: which source frames land on which samples.
 struct Clip {
@@ -1261,6 +1274,7 @@ struct Node {
     // plan the one warming up for the next launch (S3 step D). A switch
     // rotates them, so a converter's history stays with its reading.
     std::array<PlayerReader, 3> launchReaders;
+    std::unique_ptr<LaunchSpare> launchSpare;
     // A pitch-keeping plan's warm-up (S3 step D): a launch of an audio clip
     // reaches the node `launchWarm` frames before it applies (prewarm), and
     // its converter warms up meanwhile. `launchWarmAt`: the stream frame of
@@ -1722,7 +1736,11 @@ void carryLiveNotes(Plan& from, Plan& to, bool liveOnly) SUPPLE_RT;
 // one's matching nodes (by track) and stages (by instance), so a changed
 // value ramps from where the old plan left it. `cls` as for wrapTo.
 Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old, std::int64_t device);
-void carryRateSources(Plan& from, Plan& to, NodeClass cls) SUPPLE_RT;
+// `loop`: the loop the adopting executor applies to the timeline of class
+// `cls` from its first window (prepareRateWindow), or null when it cannot
+// say; a launch spare is taken only against it (carryLaunchAcross).
+void carryRateSources(Plan& from, Plan& to, NodeClass cls,
+                      const LoopRange* loop = nullptr) SUPPLE_RT;
 void carryMix(Plan& from, Plan& to, NodeClass cls) SUPPLE_RT;
 // The same from `from`'s nodes of `fromClass` into `to`'s of `toClass`: the
 // renderer hands a node moving into the live region over with its state
@@ -1882,19 +1900,19 @@ void carryLaunchReaders(Node& old, Node& n) SUPPLE_RT;
 // reading goes on as the new reader's previous, on the old trajectory, and
 // the new reader takes the reading the node has at the switch on the new
 // one; a warm-up switching later starts again there (carryRateSources).
-void carryLaunchAcross(const Plan& p, Node& old, Node& n) SUPPLE_RT;
+// `loop`: the executor's loop for n's timeline, or null (no spare taken).
+void carryLaunchAcross(const Plan& p, Node& old, Node& n, const LoopRange* loop) SUPPLE_RT;
+// Control thread, after configureRateTransition on an unpublished stretch plan.
+// Predict the reading at the switch from the track's newest logged launch.
+void primeLaunchSpare(const Plan& p, Node& n, const LaunchLogEntry& playing);
 // The loop cycle of the node's last switch on `timeline`.
 std::int64_t switchCycle(const Node& n, const PlayrateTimeline& timeline) SUPPLE_RT;
-// Stretch converter primes since the process began (a relaxed count, for
-// the tests' per-block bound).
+// Test counters enabled on the first baseline read. stretchPrimeFrame(n)
+// records the start quantum of prime n among the last 256.
 std::uint64_t stretchPrimes() noexcept;
-// The start quantum (device frame) of the reading the `n`th prime counted by
-// stretchPrimes was for, among the last 256: where a cold start's burst
-// begins, whatever the executor's lead (a test seam, written relaxed).
 std::int64_t stretchPrimeFrame(std::uint64_t n) noexcept;
-// Quanta a launched clip's stretch converter has run since the process
-// began (a relaxed count, for the tests' per-block bound).
 std::uint64_t stretchQuanta() noexcept;
+std::uint64_t launchSparesTaken() noexcept;
 // What a clip chain's input reads in this block: the player's anchor on the
 // input side, or nothing (`on` false).
 struct ClipChainInput {

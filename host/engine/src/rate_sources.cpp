@@ -371,7 +371,7 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
     return primeRateSources(p, device);
 }
 
-void carryRateSources(Plan& from, Plan& to, NodeClass cls) SUPPLE_RT {
+void carryRateSources(Plan& from, Plan& to, NodeClass cls, const LoopRange* loop) SUPPLE_RT {
     if (!from.rateEnabled || !to.rateEnabled || to.rateSeekSequence != 0) return;
     for (auto& oldNode : from.nodes) {
         if (!inClass(cls, oldNode.live)) continue;
@@ -379,10 +379,12 @@ void carryRateSources(Plan& from, Plan& to, NodeClass cls) SUPPLE_RT {
         if (!found) continue;
         Node& node = *found;
         // Launched audio's stretch converters (S3 step D), as the items'.
+        // `loop` is for this executor's timeline: a node moving across the
+        // live region reads the other one.
         if (!to.rateControlsChanged)
             carryLaunchReaders(oldNode, node);
         else
-            carryLaunchAcross(to, oldNode, node);
+            carryLaunchAcross(to, oldNode, node, inClass(cls, node.live) ? loop : nullptr);
         for (auto& old : oldNode.clips)
             for (auto& clip : node.clips) {
                 if (old.item != clip.item || old.take != clip.take || old.data != clip.data ||

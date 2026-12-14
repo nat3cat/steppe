@@ -6,6 +6,7 @@
 #include <bit>
 #include <cmath>
 #include <exception>
+#include <map>
 
 #include "plan.h"
 
@@ -269,9 +270,34 @@ Status Engine::prepareRatePlan(detail::Plan& p) {
         handDevice = seed.device + handStream - baseStream;
     }
     p.handAt = handStream;
+    // The newest entry per track predicts the clip playing at the switch.
+    // Take this snapshot from the log, never from live readers. Each retry
+    // must prime again for its own switch and include that cost in its lead.
+    const auto spares = [&](bool changed) {
+        // The executor can have applied a launch since the last service,
+        // including while preparing a previous attempt at this transition.
+        if (changed) readLaunchAcks();
+        const auto& log = control().launchLog_;
+        std::map<model::Id, detail::Node*> pending;
+        for (auto& node : p.nodes) {
+            node.launchSpare.reset();
+            if (changed && node.launchWarm > 0 && !log.empty()) pending.emplace(node.id, &node);
+        }
+        for (auto i = log.size(); !pending.empty() && i-- > 0;) {
+            const auto& e = log[i];
+            if (e.epoch < transport.epoch) break;
+            if (e.epoch != transport.epoch) continue;
+            auto it = pending.find(e.track);
+            if (it == pending.end()) continue;
+            if (e.action == LaunchLogEntry::Action::Clip)
+                detail::primeLaunchSpare(p, *it->second, e);
+            pending.erase(it);  // a stop or return masks earlier launches too
+        }
+    };
     Status result;
     try {
         if (control().rateSeekTarget_ || !playing) {
+            spares(false);
             const double timeline = control().rateSeekTarget_ ? double(*control().rateSeekTarget_)
                                                               : seed.clock.timeline;
             result = detail::prepareRateSources(p, handDevice, timeline, &loop);
@@ -317,6 +343,8 @@ Status Engine::prepareRatePlan(detail::Plan& p) {
                 }
                 p.rateOrigin = handDevice - handStream;
                 result = detail::configureRateTransition(p, previous, old, handDevice);
+                spares(result && previous && previous->rateEnabled && p.rateStretch &&
+                       p.rateControlsChanged);
                 const auto elapsed =
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
                 control().ratePreparationSeconds_ =

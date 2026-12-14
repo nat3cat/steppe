@@ -1506,32 +1506,33 @@ the same.*
     audio where the timeline's items switch, at `rateSwitchDevice` (S, a
     device frame; in an executor's stream `handAt + S - rateHandDevice`,
     as `rateSafeStream_`), and the same way:
-    - At adoption `carryLaunchAcross` (from `carryRateSources`) hands
-      each reading to the new reader's `previous`
-      (`PlayerReader::previous`, allocated at compile) and seeks the new
-      reader for output from S. The old reading plays on the old
-      trajectory (`previousTimelines`) until S and crossfades into the new
-      one over `smoothFrames`, as an item does, converting while it is
-      read. The new reader is primed at its first use by the executor that
-      runs the node (the renderer for a rendered node, the callback for a
-      live one): at most a warm-up's primes per reader in one block (45 at
-      48 kHz), so the block holding S primes 45 for each track with
-      launched audio under stretch, on the renderer within its
-      render-ahead, and inside the device callback for a live node or with
-      the in-callback executor (a known limit, STATUS). One first read more
-      than the catch-up (32 quanta) after S starts again where it is read,
-      as a primed reading does, rather than running every quantum since S
-      in one block. A warm-up switching after S
-      starts again on the new trajectory, primed as far as it had come, in
-      the adoption's block; only a warm-up switching at or before S goes on
-      in `previous`, and the reader rotated onto reader 2 at a switch drops
-      its `previous` (round 152 F1). A tape reader keeps no loop cycle, so
-      a reading handed on from one takes its switch's (`switchCycle`,
-      from `Node::launchSwitchPhase`, recorded in the switch's block while
-      the timeline still holds that frame; round 152 F2). A mirror that
-      primed those readers on the main thread at prepare (phase 2) was
-      built and taken out: it was dormant with the anticipative renderer,
-      the default (ADR-0097, revision 2026-11-24, "the mirror taken out").
+    - For a change to a pitch-preserving trajectory, the main thread
+      prepares a spare converter per predicted playing audio clip
+      (ADR-0118). On each attempt it drains launch acknowledgements and
+      reads the latest entry per track in this epoch. A stop or return
+      rules out earlier clips. `primeLaunchSpare` primes for the quantum
+      containing S on the new timeline, including for clips with a take
+      chain. The measured preparation time includes this work. A retry
+      discards the spare and starts again for the revised S.
+    - At adoption, `carryLaunchAcross` moves the outgoing reader into
+      `PlayerReader::previous`. It plays the old trajectory through S
+      and crossfades into the new one over `smoothFrames`. For a continuing
+      clip in the same executor class, `takeSpare` checks the player,
+      timeline, anchor, loop cycle, start quantum, lookahead, prime count
+      and the loop the executor will apply in this epoch. On a match it
+      swaps converters. The plan retains the old one for reclamation.
+    - A pending switch, an earlier warm-up switch, an unanchored reader or
+      any mismatch leaves the new reader to seek at adoption and prime at
+      first use. This can cost 45 primes per track at 48 kHz, on the
+      renderer for rendered tracks and in the callback for live tracks
+      or with render-ahead disabled. A first read over 32 quanta past S
+      restarts at the read position to bound catch-up. A warm-up switching
+      after S restarts on the new trajectory with its previous progress
+      restored in the adoption block. Earlier warm-ups continue in
+      `previous` until their switch. Reader 2 drops its `previous` at a
+      switch. For a tape source, `switchCycle` derives the cycle from
+      `Node::launchSwitchPhase`, saved when the switch frame was in the
+      timeline ring.
     - *A change of preserve pitch with a launch switching in (adoption,
       S].* Stretch to tape: reader 2 holds a tape reader with no warm-up,
       so the launch is not rotated in: the clip plays on tape from its own

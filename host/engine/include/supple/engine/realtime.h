@@ -2502,7 +2502,7 @@ class Engine {
         Executor executor = Executor::Live;
         // Where it adopts: its acknowledgements' epoch, and (Callback, Live)
         // their stream frame. The renderer's epoch is the one it relocated for
-        // (set between the halves); it acknowledges at its own stream.
+        // (updated between the halves); it acknowledges at its own stream.
         std::uint64_t epoch = 0;
         std::int64_t stream = 0;
         // Live: the plan its class moves are judged along besides its own

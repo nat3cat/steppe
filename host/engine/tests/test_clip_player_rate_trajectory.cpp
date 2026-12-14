@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Launched audio across a trajectory change (S3 step D4, phase 1): a plan
-// that changes the trajectory hands each launch reader's reading on as the
-// new reader's previous, on the old trajectory, crossfaded at the switch
-// into the same reading on the new one, primed on the audio thread within
-// a warm-up's primes. Its own ctest entry.
+// A launch reader crossfades from the old trajectory to a new one. Only an
+// exact match may reuse a stretch converter primed on the control thread.
 #include <functional>
 #include <limits>
 #include <map>
+#include <optional>
+#include <string>
 #include <tuple>
+#include <utility>
 
 #include "clip_player_support.h"
 
@@ -103,18 +103,16 @@ TEST_CASE("launched audio stays continuous across a change of the trajectory" *
 }
 
 namespace {
-// The primes of every callback over (from, to] that primed, by the frame it
-// played to; `at(frame)` runs before each.
+// Nonzero prime counts keyed by the last frame of the callback.
 using Primes = std::vector<std::pair<std::int64_t, std::uint64_t>>;
-Primes primesPerCallback(AppLive& live, std::int64_t from, std::int64_t to, std::uint32_t block,
-                         const std::function<void(std::int64_t)>& at) {
+Primes primesPerCallback(AppLive& live, std::int64_t to,
+                         const std::function<void(std::int64_t)>& at = {}) {
+    REQUIRE_FALSE(live.options.anticipative);
     Primes out;
-    for (std::int64_t c = from / block + 1; c <= to / block; ++c) {
-        at(c * block);
-        const std::uint64_t before = detail::stretchPrimes();
-        live.until(c * block);
-        if (const std::uint64_t d = detail::stretchPrimes() - before; d > 0)
-            out.push_back({c * block, d});
+    while (live.cycles < to / live.block) {
+        const auto frame = (live.cycles + 1) * live.block;
+        if (at) at(frame);
+        if (const auto n = live.stepPrimes()) out.emplace_back(frame, n);
     }
     return out;
 }
@@ -122,22 +120,31 @@ void addEnvelope(Project& p) {
     p.run("env.add", R"({"track": "tr_0", "param": "playrate", "points": [)"
                      R"({"beat": 0, "value": 0.75}, {"beat": 40, "value": 0.95}]})");
 }
+// The first stream frame over [from, to) where two runs differ, or -1.
+std::int64_t firstDifference(const ChangeRun& a, const ChangeRun& b, std::int64_t to,
+                             std::int64_t from = 0) {
+    for (std::int64_t k = from; k < to; ++k)
+        if (a.heard[std::size_t(k + a.latency)] != b.heard[std::size_t(k + b.latency)]) return k;
+    return -1;
+}
 }  // namespace
 
-TEST_CASE("a trajectory change primes launched audio within a warm-up's primes per track" *
+TEST_CASE("a trajectory change primes launched audio ahead, none inside the callback" *
           doctest::description("rt")) {
-    // Phase 1 of S3 step D4: each track's new reading is primed on the audio
-    // thread at its first use, in the callback holding the switch S (209600,
-    // the callback to 209664): a warm-up's primes (45 at 48 kHz) per track
-    // with a launched audio clip, so two such tracks take 90 there. The cold
-    // start before D4 primed as many, in the same callback; what D4 buys
-    // with them is a continuous switch, checked here too. Without a change
-    // only cl_2's warm-up primes, two per callback at most.
-    for (const int tracks : {0, 1, 2}) {  // 0: no change, one track
-        INFO("tracks " << tracks);
+    // A late preparation retry moves S. It must rebuild the spare for the
+    // final switch, still with zero primes in the callback.
+    struct Case {
+        int tracks;  // 0: no change, one track
+        int late = 0;
+        bool beforeService = false;
+    };
+    ChangeRun baseline;
+    for (const Case c : {Case{0}, Case{1}, Case{2}, Case{1, 1}, Case{1, 0, true}}) {
+        INFO("tracks " << c.tracks << ", late attempts " << c.late << ", before service "
+                       << c.beforeService);
         Project p;
         twoTracks(p);
-        if (tracks == 2) {
+        if (c.tracks == 2) {
             p.run("track.add", R"({"name": "Loop 2"})");  // tr_3, as tr_2
             auto args = j(R"({"track": "tr_3", "scene": "sc_1"})");
             args["audio_file"] = p.ramp("clip3.wav", 48000).string();
@@ -151,28 +158,48 @@ TEST_CASE("a trajectory change primes launched audio within a warm-up's primes p
         REQUIRE(p.app->transport("play"));
         live.until(20 * block);
         p.run("launch.clip", R"({"clip": "cl_2"})");
-        if (tracks == 2) p.run("launch.clip", R"({"clip": "cl_3"})");
-        const Primes warm = primesPerCallback(live, 20 * block, 150016, block, [](std::int64_t) {});
-        const Primes around = primesPerCallback(live, 150016, 280064, block, [&](std::int64_t f) {
-            if (tracks > 0 && f == 200064) addEnvelope(p);
+        if (c.tracks == 2) p.run("launch.clip", R"({"clip": "cl_3"})");
+        if (c.beforeService) {
+            live.advance(
+                199936);  // The callback played the launch, but no tick has drained its ack.
+            REQUIRE(p.app->engine()->launchLog().empty());
+        } else {
+            CHECK(live.mostPrimesUntil(150016) <= 2u * std::max(c.tracks, 1));
+        }
+        std::int64_t S = INT64_MIN;
+        const Primes around = primesPerCallback(live, 280064, [&](std::int64_t f) {
+            if (c.tracks == 0 || f != 200064) return;
+            lateAttemptsForTests(*p.app->engine(), c.late);
+            addEnvelope(p);
+            if (c.beforeService) CHECK(p.app->engine()->launchLog().size() == 1);
+            lateAttemptsForTests(*p.app->engine(), 0);
+            S = preparedSwitchForTests(*p.app->engine());
         });
         CHECK(p.app->engine()->processErrors() == 0);
-        const std::vector<float> heard = live.stop();
-        for (const auto& [frame, primes] : warm) CHECK(primes <= 2u * std::max(tracks, 1));
-        if (tracks == 0) {
-            CHECK(around.empty());
+        ChangeRun run;
+        run.heard = live.stop();
+        run.latency = live.latency;
+        CHECK(around.empty());
+        if (c.tracks == 0) {
+            baseline = run;
             continue;
         }
-        REQUIRE(around.size() == 1);
-        CHECK(around[0].first == 209664);
-        CHECK(around[0].second == 45u * std::uint64_t(tracks));
-        ChangeRun run;
-        run.heard = heard;
-        run.latency = live.latency;
-        const std::int64_t S = 209600;
+        INFO("S " << S);
+        if (c.late == 0)
+            CHECK(S == 209600);
+        else
+            CHECK(S >= 209600 + detail::kRateQuantum);
         // The material's own step just before S (earlier, the clips' own loop
         // restarts step further).
         CHECK(largestStep(run, S - 200, S + 3000) <= 1.5 * largestStep(run, S - 3000, S - 200));
+        if (c.tracks != 1) continue;
+        // Against the run without a change: the same latency, and nothing
+        // changes before S or long after it (the crossfade starts there).
+        REQUIRE(run.latency == baseline.latency);
+        const std::int64_t first = firstDifference(baseline, run, 280000);
+        INFO("first change at " << first);
+        CHECK(first >= S);
+        CHECK(first < S + 480);  // smoothFrames at 48 kHz
     }
 }
 
@@ -182,7 +209,8 @@ TEST_CASE("launches after a trajectory change still warm up" * doctest::descript
     // it warmed each later launch into that previous reading on the old
     // trajectory: those launches started cold, 45 primes in their switch's
     // callback. Three launches after an envelope edit now warm up, two primes
-    // a callback at most, after the change's own 45 at S.
+    // a callback at most, the change's own at S (209600) included: primed
+    // ahead on the main thread, none in its callback.
     Project p;
     twoTracks(p);
     auto args = j(R"({"track": "tr_2", "scene": "sc_2"})");
@@ -197,7 +225,7 @@ TEST_CASE("launches after a trajectory change still warm up" * doctest::descript
     live.until(150016);
     const char* order[] = {"cl_3", "cl_2", "cl_3"};
     std::size_t pressed = 0;
-    const Primes primes = primesPerCallback(live, 150016, 600064, block, [&](std::int64_t f) {
+    const Primes primes = primesPerCallback(live, 600064, [&](std::int64_t f) {
         if (f == 200064) addEnvelope(p);
         if (f % 1024 == 0) p.app->engine()->service();
         // Each pressed once the one before has switched (a bar each).
@@ -211,11 +239,240 @@ TEST_CASE("launches after a trajectory change still warm up" * doctest::descript
     for (std::size_t k = 1; k < 4; ++k) CHECK(log[k].clip == id(order[k - 1]));
     for (const auto& [frame, n] : primes) {
         INFO("primes " << n << " in the callback to " << frame);
-        if (frame == 209664)
-            CHECK(n == 45);  // the change's own, at S
-        else
-            CHECK(n <= 2);
+        CHECK(n <= 2);
     }
+}
+
+namespace {
+struct RelaunchRun {
+    ChangeRun run;
+    Primes primes;  // inside each callback from the edit on
+    std::int64_t S = INT64_MIN;
+    std::vector<LaunchLogEntry> log;
+};
+// cl_2 launched for bar 3 (running frame 256000), pressed at 200064; with
+// `playing`, it already plays from bar 2, so this relaunches it. The
+// envelope is added at 251136, before the relaunch's warm-up (from 253056)
+// and switch (its entry is logged as it switches); S, about 9600 frames
+// later, comes after both.
+RelaunchRun relaunchRun(bool playing) {
+    Project p;
+    twoTracks(p);
+    p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
+    constexpr std::uint32_t block = 128;
+    AppLive live(p, kInCallback, block, 48000 * 7 + 16384);
+    REQUIRE(p.app->transport("play"));
+    live.until(20 * block);
+    if (playing) p.run("launch.clip", R"({"clip": "cl_2"})");  // bar 2
+    live.until(200064);
+    p.run("launch.clip", R"({"clip": "cl_2"})");  // bar 3
+    constexpr std::int64_t edit = 251136;
+    live.until(edit);
+    addEnvelope(p);
+    RelaunchRun out;
+    out.S = preparedSwitchForTests(*p.app->engine());
+    out.primes = primesPerCallback(live, 330112);
+    out.log = p.app->engine()->launchLog();
+    CHECK(p.app->engine()->processErrors() == 0);
+    out.run.heard = live.stop();
+    out.run.latency = live.latency;
+    return out;
+}
+}  // namespace
+
+TEST_CASE("a reading primed ahead for a launch replaced before S is not taken" *
+          doctest::description("rt")) {
+    // When the edit is prepared, the launch log still points to bar 2.
+    // Bar 3 starts before S. Once the outgoing bar has faded, the samples
+    // and prime counts must match a run that only launched at bar 3.
+    const RelaunchRun relaunched = relaunchRun(true);
+    const RelaunchRun alone = relaunchRun(false);
+    REQUIRE(relaunched.log.size() == 2);
+    REQUIRE(alone.log.size() == 1);
+    CHECK(relaunched.log[0].clip == id("cl_2"));
+    CHECK(relaunched.log[0].runningFrame == 128000);
+    for (const LaunchLogEntry& e : {relaunched.log[1], alone.log[0]}) {
+        CHECK(e.clip == id("cl_2"));
+        CHECK(e.runningFrame == 256000);
+    }
+    const std::int64_t S = relaunched.S;
+    INFO("S " << S);
+    REQUIRE(alone.S == S);
+    REQUIRE(S > 256000 + 1024 + 3000);  // the relaunch switches first; the windows below
+    REQUIRE(S < 256000 + 20000);
+    REQUIRE(relaunched.run.latency == alone.run.latency);
+    CHECK(firstDifference(relaunched.run, alone.run, 330000, 256000 + 1024) == -1);
+    CHECK(relaunched.primes == alone.primes);
+    std::uint64_t total = 0;
+    for (const auto& [frame, n] : relaunched.primes) {
+        INFO("primes " << n << " in the callback to " << frame);
+        CHECK(n <= 45u);
+        total += n;
+    }
+    CHECK(total <= 2u * 45u);
+    const ChangeRun& run = relaunched.run;
+    CHECK(largestStep(run, S - 200, S + 3000) <= 1.5 * largestStep(run, S - 3000, S - 200));
+    CHECK(loudest(run, S + 3000, S + 40000) > 0.01);  // it plays on
+}
+
+TEST_CASE("a launch spare is taken only against the adopting executor's own loop") {
+    // The first audio window applies the executor's loop after adoption. A
+    // miss must leave the converter in the same state as a cold handoff.
+    Project p;
+    twoTracks(p);
+    p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
+    const model::Session before = p.app->head();
+    p.run("transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": true})");
+    const model::Session after = p.app->head();
+    InstancePool pool = makePool();
+    MediaCache media;
+    const auto planOf = [&](const model::Session& s) {
+        auto plan = detail::compile(s, pool, 0, 128).value();
+        plan.media = &media;
+        plan.projectDir = p.app->projectDir();
+        REQUIRE(detail::prepare(plan, s));
+        return plan;
+    };
+    const auto nodeOf = [](detail::Plan& plan) -> detail::Node& {
+        auto* node = detail::findNode(plan, id("tr_2"));
+        REQUIRE(node);
+        return *node;
+    };
+    constexpr std::int64_t anchor = 12000, hand = 36000;
+    const LoopRange prepared{0, 60000, true};
+    struct Path {
+        const char* name;
+        NodeClass cls;
+        bool wasLive, live;  // tr_2 in each plan
+    };
+    const Path paths[] = {{"callback", NodeClass::All, false, false},
+                          {"renderer", NodeClass::Rendered, false, false},
+                          {"live region", NodeClass::Live, true, true},
+                          {"renderer, into the live region", NodeClass::Rendered, false, true}};
+    // What the executor applies (nullopt: it cannot say).
+    const std::pair<const char*, std::optional<LoopRange>> applied[] = {
+        {"none", LoopRange{}},
+        {"off, other bounds", LoopRange{0, 50000, false}},
+        {"song 0-60000", prepared},
+        {"song 0-50000", LoopRange{0, 50000, true}},
+        {"unknown", std::nullopt}};
+    for (const bool looped : {false, true})
+        for (const Path& path : paths) {
+            // tr_2 playing cl_2 on reader 0 at the change; with `spare`, its
+            // spare primed as prepareRatePlan does from the log.
+            const auto arrange = [&](detail::Plan& from, detail::Plan& to, bool spare) {
+                REQUIRE(detail::prepareRateSources(from, 0, 0.0, looped ? &prepared : nullptr));
+                from.timelines[0]->ensure(60000);
+                REQUIRE(detail::configureRateTransition(to, &from, *from.timelines[0], hand));
+                REQUIRE(to.rateControlsChanged);
+                detail::Node& old = nodeOf(from);
+                detail::Node& node = nodeOf(to);
+                old.live = path.wasLive;
+                node.live = path.live;
+                REQUIRE(to.timelines[path.live ? 1 : 0]->looping() == looped);
+                const int player = detail::playerOf(old, id("cl_2"));
+                REQUIRE(player >= 0);
+                old.launch.kind = detail::LaunchState::Kind::Clip;
+                old.launch.player = player;
+                old.launch.anchorSample = anchor;
+                old.launch.fadeFrom = -2;
+                detail::PlayerReader& reading = old.launchReaders[0];
+                REQUIRE(reading.state);
+                REQUIRE(reading.state->preserve);
+                reading.player = &old.players[static_cast<std::size_t>(player)];
+                reading.anchor = anchor;
+                reading.launchCycle = 0;
+                reading.startQuantum = detail::quantumAt(from, 0);  // reading since
+                if (!spare) return;
+                LaunchLogEntry e;
+                e.track = id("tr_2");
+                e.action = LaunchLogEntry::Action::Clip;
+                e.clip = id("cl_2");
+                e.anchorSample = anchor;
+                e.songFrame = anchor;
+                detail::primeLaunchSpare(to, node, e);
+                REQUIRE(node.launchSpare);
+                REQUIRE(node.launchSpare->player);
+                REQUIRE(node.launchSpare->looping == looped);
+            };
+            auto coldFrom = planOf(before);
+            auto coldTo = planOf(after);
+            arrange(coldFrom, coldTo, false);
+            detail::carryRateSources(coldFrom, coldTo, path.cls, &applied[0].second.value());
+            const detail::PlayerReader& cold = nodeOf(coldTo).launchReaders[0];
+            REQUIRE(cold.previousLive);
+            REQUIRE(cold.state);
+            REQUIRE_FALSE(cold.state->primed);  // primed at its first use
+            for (const auto& [name, loop] : applied) {
+                INFO("prepared looping " << looped << ", " << path.name << ", applies " << name);
+                auto from = planOf(before);
+                auto to = planOf(after);
+                arrange(from, to, true);
+                detail::Node& node = nodeOf(to);
+                detail::carryRateSources(from, to, path.cls, loop ? &*loop : nullptr);
+                const bool took = !node.launchSpare->player;
+                const detail::PlayerReader& r = node.launchReaders[0];
+                CHECK(r.previousLive);
+                CHECK(r.anchor == cold.anchor);
+                CHECK(r.startQuantum == cold.startQuantum);
+                CHECK(r.launchCycle == cold.launchCycle);
+                if (took) {
+                    const auto quanta = static_cast<std::uint32_t>(
+                        (r.state->stretch->lookahead() + detail::kRateQuantum - 1) /
+                        detail::kRateQuantum);
+                    CHECK(r.primes == quanta);
+                    CHECK(r.state->primed);
+                } else {
+                    CHECK(r.primes == cold.primes);
+                    CHECK(r.state->primed == cold.state->primed);
+                    CHECK(r.state->quantum == cold.state->quantum);
+                }
+                // The fold that loop leaves on tr_2's timeline: taken exactly
+                // where it is the one the spare primed under.
+                bool keeps = false;
+                if (loop && path.wasLive == path.live) {
+                    detail::PlayrateTimeline& timeline = *to.timelines[path.live ? 1 : 0];
+                    timeline.loop(double(loop->start), double(loop->end), loop->active());
+                    keeps = timeline.looping() == looped &&
+                            (!looped || (timeline.loopStart() == double(prepared.start) &&
+                                         timeline.loopEnd() == double(prepared.end)));
+                }
+                CHECK(took == keeps);
+            }
+        }
+}
+
+TEST_CASE("a loop set while a trajectory change waits for adoption takes no spare" *
+          doctest::description("rt")) {
+    // setLoop starts a new epoch. The executor must discard the pending
+    // plan, including the converter primed under its old loop.
+    for (const bool loop : {false, true})
+        for (const EngineOptions& options : {kInCallback, kAnticipative}) {
+            INFO("loop set " << loop << ", anticipative " << options.anticipative);
+            Project p;
+            twoTracks(p);
+            p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
+            AppLive live(p, options, 128, 48000 * 7);
+            REQUIRE(p.app->transport("play"));
+            live.until(20 * 128);
+            p.run("launch.clip", R"({"clip": "cl_2"})");  // bar 2
+            live.until(200064);
+            live.settle();
+            const std::uint64_t epoch = epochForTests(*p.app->engine());
+            const std::uint64_t taken = detail::launchSparesTaken();
+            addEnvelope(p);
+            REQUIRE(preparedSwitchForTests(*p.app->engine()) != INT64_MIN);
+            if (loop) {
+                // Over the position (song about 150000): folding there now.
+                p.run("transport.loop",
+                      R"({"start_seconds": 0, "end_seconds": 5, "enabled": true})");
+                CHECK(epochForTests(*p.app->engine()) == epoch + 1);
+            }
+            live.until(300032);
+            CHECK(p.app->engine()->processErrors() == 0);
+            CHECK(detail::launchSparesTaken() - taken == (loop ? 0u : 1u));
+            live.stop();
+        }
 }
 
 TEST_CASE("a warming launch placed while a trajectory change is pending waits for its crossfade" *
@@ -495,8 +752,9 @@ TEST_CASE("after a seek a warm-up switching after a trajectory change warms on t
     REQUIRE(S > origin + 36000);
     to.timelines[0]->ensure(S + 20000);
     const auto nodeOf = [](detail::Plan& plan) -> detail::Node& {
-        return *std::find_if(plan.nodes.begin(), plan.nodes.end(),
-                             [](const auto& n) { return n.id == id("tr_2"); });
+        auto* node = detail::findNode(plan, id("tr_2"));
+        REQUIRE(node);
+        return *node;
     };
     detail::Node& old = nodeOf(from);
     detail::Node& node = nodeOf(to);

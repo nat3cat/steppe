@@ -447,7 +447,7 @@ struct AppLive {
     AppLive(const AppLive&) = delete;
     AppLive& operator=(const AppLive&) = delete;
     // Runs until `frame` of the stream has played.
-    void until(std::int64_t frame) {
+    void advance(std::int64_t frame) {
         const std::int64_t n = frame / block - cycles;
         if (n > 0) {
             if (options.anticipative)
@@ -456,7 +456,19 @@ struct AppLive {
                 backend.run(n);
             cycles += n;
         }
+    }
+    void until(std::int64_t frame) {
+        advance(frame);
         p.app->tick();
+    }
+    // Exclude control-thread preparation in tick(). Only the in-callback
+    // executor makes this a per-callback measurement.
+    std::uint64_t stepPrimes() {
+        const auto before = detail::stretchPrimes();
+        advance((cycles + 1) * block);
+        const auto primes = detail::stretchPrimes() - before;
+        p.app->tick();
+        return primes;
     }
     // The renderer as far ahead as it goes, where it stays until more is
     // played (by condition, no clock): an edit prepared now finds the
@@ -481,11 +493,7 @@ struct AppLive {
     // (detail::stretchPrimes) any one of those cycles made.
     std::uint64_t mostPrimesUntil(std::int64_t frame) {
         std::uint64_t most = 0;
-        for (std::int64_t c = cycles + 1; c <= frame / block; ++c) {
-            const std::uint64_t before = detail::stretchPrimes();
-            until(c * block);
-            most = std::max(most, detail::stretchPrimes() - before);
-        }
+        while (cycles < frame / block) most = std::max(most, stepPrimes());
         return most;
     }
     std::vector<float> stop() {

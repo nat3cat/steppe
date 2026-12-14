@@ -284,7 +284,7 @@ void Engine::rendererLoop(std::uint64_t seen) {
             // relocation between them, when the epoch moved, may wait for the
             // callback's epoch acknowledgement; source/graph preparation
             // never belongs to either half.
-            AdoptArgs args{.executor = Executor::Renderer, .queuedRate = queuedRate};
+            AdoptArgs args{.executor = Executor::Renderer, .epoch = seen, .queuedRate = queuedRate};
             detail::Plan* const previous = adoptSwap(rx, plan, args);
             if (plan) {
                 if (shared_.xport.epoch_.load(std::memory_order_acquire) != seen) {
