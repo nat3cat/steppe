@@ -67,6 +67,7 @@ struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::vector<Error> errors;
     std::vector<std::string> notices;  // the status line's notes (onNotice)
     std::vector<model::Id> opened, selected, takeFx;
+    std::unique_ptr<engine::DummyBackend> playback;
     gui::RefusalWatch refusals;  // as the shell keeps them, each pass
 
     LauncherFixture() {
@@ -118,6 +119,14 @@ struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         sync();
         return *r;
     }
+    // A capture test can drive the device as fast as the renderer fills it.
+    // The restart and device-dialog cases keep their own paced audio threads.
+    void startPlayback() {
+        playback = std::make_unique<engine::DummyBackend>(engine::DummyBackend::Options{});
+        REQUIRE(
+            app->startEngine(*playback, {.sampleRate = 48000, .blockSize = 256}, {.workers = 0}));
+        sync();
+    }
     // The song beat the transport is at while it plays, else -1.
     double playingBeat() {
         const auto t = app->transport("get");
@@ -147,7 +156,12 @@ struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
                       " in two minutes (a hang guard, not a timing check)";
                 break;
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            if (playback) {
+                REQUIRE(app->engine()->awaitRendered(2048));
+                playback->run(8);
+            } else {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
         }
         auto state = dispatcher->execute({"launch.state", json::Value::object(), kLauncherUi});
         auto transport = dispatcher->execute({"transport.get", json::Value::object(), kLauncherUi});
@@ -1552,13 +1566,7 @@ void captureFromCrossfade(LauncherFixture& f, gui::CaptureControl& capture, bool
     constexpr std::uint32_t block = 128;
     REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = block},
                                {.anticipative = false, .workers = 0}));
-    // A failed check stops the engine before its backend goes with this frame.
-    struct Stop {
-        engine::EngineApp& app;
-        ~Stop() {
-            if (app.engine()) app.stopEngine();
-        }
-    } stop{*f.app};
+    gui::test::EngineStop stop{*f.app};
     std::int64_t cycles = 0;
     const auto until = [&](std::int64_t frame) {
         if (const std::int64_t n = frame / block - cycles; n > 0) {
@@ -1770,7 +1778,7 @@ TEST_CASE("launcher: a kept take's refusal is worded from its code and path") {
     gui::CaptureControl capture(*f.app, *f.dispatcher);
     std::vector<Error> refused;
     capture.onError = [&](const Error& e) { refused.push_back(e); };
-    f.exec("engine.start", R"({"backend":"dummy"})");
+    f.startPlayback();
     captureKitA(f, capture);
     // Kept by the app across Stop audio (its commit refused by the lock).
     f.exec("engine.stop", "{}");
@@ -1817,7 +1825,7 @@ TEST_CASE("launcher: a refused take's words name the launch its refusal met") {
         REQUIRE(capture.kept());
         line = capture.keptLine();
     };
-    f.exec("engine.start", R"({"backend":"dummy"})");
+    f.startPlayback();
     SUBCASE("two locked items on the launch's track") {
         lockOn("tr_1", "voice d; 1: C2:w");
         f.exec("item.add", R"({"track":"tr_1","bar":2,"notation":"voice d; 1: C2:w | C2:w"})");
@@ -1872,7 +1880,7 @@ TEST_CASE("launcher: a take whose commit was undone is declined: a click arms ov
     std::vector<std::string> said;
     capture.onError = [&](const Error& e) { refused.push_back(e); };
     capture.onNotice = [&](const std::string& n) { said.push_back(n); };
-    f.exec("engine.start", R"({"backend":"dummy"})");
+    f.startPlayback();
     captureKitA(f, capture);
     REQUIRE(capture.set(false));  // ends it on the quantize boundary
     const auto service = [&] { capture.service(); };
@@ -1916,7 +1924,7 @@ TEST_CASE("launcher: Capture turned off while playing ends on the next bar, then
     gui::CaptureControl capture(*f.app, *f.dispatcher);
     std::vector<Error> refused;
     capture.onError = [&](const Error& e) { refused.push_back(e); };
-    f.exec("engine.start", R"({"backend":"dummy"})");
+    f.startPlayback();
     REQUIRE(capture.set(true));
     const auto service = [&] { capture.service(); };
     const double at = f.hear("cl_1", "tr_1", "Kit A", service);
@@ -1972,7 +1980,7 @@ TEST_CASE("launcher: the ending Capture cell is dashed; a second click ends it a
         f.view->setCaptureEnding(capture.ending());
         f.sync();
     };
-    f.exec("engine.start", R"({"backend":"dummy"})");
+    f.startPlayback();
     f.click(centre(header.captureRect()));  // armed
     show();
     CHECK(capture.armed());
@@ -2032,7 +2040,7 @@ TEST_CASE("launcher: an agent's quantized capture end dashes the cell; a click e
         f.sync();
     };
     REQUIRE(f.app->head().project->launchQuantize == model::LaunchQuantize::Bar);
-    f.exec("engine.start", R"({"backend":"dummy"})");
+    f.startPlayback();
     f.exec("launch.capture", R"({"on":true})");
     show();
     CHECK_FALSE(capture.armed());
@@ -2075,7 +2083,7 @@ TEST_CASE("launcher: a Capture commit says which clips it copied under another k
     std::vector<std::string> notices;
     capture.onError = [&](const Error& e) { refused.push_back(e); };
     capture.onNotice = [&](const std::string& n) { notices.push_back(n); };
-    f.exec("engine.start", R"({"backend":"dummy"})");
+    f.startPlayback();
     REQUIRE(capture.set(true));
     // Root (Bass), written in D minor, launched under C minor.
     const auto service = [&] { capture.service(); };
@@ -2114,7 +2122,7 @@ TEST_CASE("launcher: a refused capture commit keeps the performance; a click com
     gui::CaptureControl capture(*f.app, *f.dispatcher);
     std::vector<Error> refused;
     capture.onError = [&](const Error& e) { refused.push_back(e); };
-    f.exec("engine.start", R"({"backend":"dummy"})");
+    f.startPlayback();
     const model::Id drums = *model::Id::parse("tr_1");
     // Kit A launched and heard, then a stop. The bounds only keep a broken
     // build from hanging.
@@ -2199,7 +2207,7 @@ TEST_CASE(
         f.view->setCaptureArmed(capture.lit());
         f.sync();
     };
-    f.exec("engine.start", R"({"backend":"dummy"})");
+    f.startPlayback();
     show();
     CHECK_FALSE(header.stats.captureLit);
     // Another caller arms it: the cell lights, though the toggle did not.
@@ -2305,7 +2313,7 @@ TEST_CASE("launcher: a locked item under a fade-out's tail counts in a refused t
     gui::CaptureControl capture(*f.app, *f.dispatcher);
     std::vector<Error> refused;
     capture.onError = [&](const Error& e) { refused.push_back(e); };
-    f.exec("engine.start", R"({"backend":"dummy"})");
+    f.startPlayback();
     const auto service = [&] { capture.service(); };
     // The take starts with Root on Bass; Drums follows the arrangement.
     REQUIRE(capture.set(true));
@@ -2367,7 +2375,7 @@ TEST_CASE("launcher: a take with audio played time-stretched says so as it is co
         std::vector<std::string> said;
         capture.onError = [&](const Error& e) { refused.push_back(e); };
         capture.onNotice = [&](const std::string& n) { said.push_back(n); };
-        f.exec("engine.start", R"({"backend":"dummy"})");
+        f.startPlayback();
         REQUIRE(capture.set(true));
         const double at = f.exec("launch.clip", R"({"clip":")" + pad + R"("})")["beat"].asDouble();
         const auto service = [&] { capture.service(); };
