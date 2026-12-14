@@ -550,10 +550,10 @@ text content that exactly duplicates structuredContent is shown once.
             -6.2,
             -10.3,
             -13.2,
-            -16.7,
-            -19.6,
-            -22.3,
-            -24.7
+            -16.4,
+            -18.8,
+            -21.3,
+            -23.7
           ],
           "inharmonicity": 0.0,
           "hnr_db": 50.1
@@ -705,10 +705,10 @@ text content that exactly duplicates structuredContent is shown once.
             -6.2,
             -10.3,
             -13.2,
-            -16.7,
-            -19.6,
-            -22.3,
-            -24.7
+            -16.4,
+            -18.8,
+            -21.3,
+            -23.7
           ],
           "inharmonicity": 0.0,
           "hnr_db": 50.1
@@ -940,7 +940,7 @@ text content that exactly duplicates structuredContent is shown once.
     ],
     "structuredContent": {
       "notable": {
-        "_elided_array_count": 18
+        "_elided_array_count": 17
       },
       "ltas_rms_db": 11.1,
       "summary": "spectral.centroid_hz.p90 +1375.9 Hz; spectral.bands.air.level_db +26.2 dB; spectral.bands.presence.level_db +22.1 dB; spectral.centroid_hz.mean +760.9 Hz; spectral.bands.high_mid.level_db +15.3 dB. Timbre difference 11.1 dB (LTAS RMS, level removed).",
@@ -955,7 +955,7 @@ text content that exactly duplicates structuredContent is shown once.
           "flatness": 9.78437558611631e-08,
           "flux": 0.00017161899295100268,
           "harmonics": 0.41621189245660134,
-          "inharmonicity": 7.231940417484903e-07,
+          "inharmonicity": 7.231940417340648e-07,
           "ltas": 13.710232422179855,
           "stereo": 0.0,
           "trajectory": 152.91776758379157
@@ -1968,10 +1968,10 @@ text content that exactly duplicates structuredContent is shown once.
             -6.2,
             -10.3,
             -13.2,
-            -16.7,
-            -19.6,
-            -22.3,
-            -24.7
+            -16.4,
+            -18.8,
+            -21.3,
+            -23.7
           ],
           "inharmonicity": 0.0,
           "hnr_db": 50.1
@@ -2123,10 +2123,10 @@ text content that exactly duplicates structuredContent is shown once.
             -6.2,
             -10.3,
             -13.2,
-            -16.7,
-            -19.6,
-            -22.3,
-            -24.7
+            -16.4,
+            -18.8,
+            -21.3,
+            -23.7
           ],
           "inharmonicity": 0.0,
           "hnr_db": 50.1
@@ -2358,7 +2358,7 @@ text content that exactly duplicates structuredContent is shown once.
     ],
     "structuredContent": {
       "notable": {
-        "_elided_array_count": 18
+        "_elided_array_count": 17
       },
       "ltas_rms_db": 11.1,
       "summary": "spectral.centroid_hz.p90 +1375.9 Hz; spectral.bands.air.level_db +26.2 dB; spectral.bands.presence.level_db +22.1 dB; spectral.centroid_hz.mean +760.9 Hz; spectral.bands.high_mid.level_db +15.3 dB. Timbre difference 11.1 dB (LTAS RMS, level removed).",
@@ -2373,7 +2373,7 @@ text content that exactly duplicates structuredContent is shown once.
           "flatness": 9.78437558611631e-08,
           "flux": 0.00017161899295100268,
           "harmonics": 0.41621189245660134,
-          "inharmonicity": 7.231940417484903e-07,
+          "inharmonicity": 7.231940417340648e-07,
           "ltas": 13.710232422179855,
           "stereo": 0.0,
           "trajectory": 152.91776758379157
