@@ -388,7 +388,7 @@ int main(int argc, char** argv) {
                 std::puts(
                     "engine-bench [--device paced|jack] [--tracks N] [--seconds 300] "
                     "[--anticipative on|off] [--plugins DIR] [--output JSON] "
-                    "[--block 64|128] [--workers -1] [--metrics on|off] "
+                    "[--block 16..4096] [--workers -1] [--metrics on|off] "
                     "[--sample-capacity 500000] [--plugin-file PATH --plugin-id ID --input WAV "
                     "--live on|off --fx-per-track N] [--background auto|normal|fifo] "
                     "[--background-priority 0] [--callback-priority 0] "
@@ -463,13 +463,13 @@ int main(int argc, char** argv) {
         return 2;
     }
     if ((device != "paced" && device != "jack") || tracks < 1 || tracks > 4096 ||
-        !std::isfinite(seconds) || seconds <= 0 || (block != 64 && block != 128) || workers < -1 ||
+        !std::isfinite(seconds) || seconds <= 0 || block < 16 || block > 4096 || workers < -1 ||
         workers > 64 || fxPerTrack < 1 || fxPerTrack > 64 || capacity < 1 || capacity > 4000000 ||
         (pluginFile.empty() && (!pluginId.empty() || !input.empty() || live || fxPerTrack != 1)) ||
         (!pluginFile.empty() && (pluginId.empty() || input.empty() || !exportPath.empty())) ||
         backgroundPriority < 0 || backgroundPriority > 99 || callbackPriority < 0 ||
         callbackPriority > 99 || (device == "jack" && callbackPriority != 0)) {
-        std::fprintf(stderr, "invalid device, track count or duration\n");
+        std::fprintf(stderr, "invalid benchmark arguments (see --help)\n");
         return 2;
     }
     if (device == "jack" && !environmentFlagEnabled("SUPPLE_AUDIO_DEVICE_TEST"))

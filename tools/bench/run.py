@@ -347,7 +347,7 @@ def main(argv=None):
     parser.add_argument("host", choices=("b1", "b2"))
     parser.add_argument("--engine", type=Path, default=ROOT / "build/dev/host/engine/engine-bench")
     parser.add_argument("--plugins", type=Path)
-    parser.add_argument("--block", type=int, choices=(64, 128), default=64)
+    parser.add_argument("--block", type=int, default=64, metavar="16..4096")
     parser.add_argument("--plugin-file", type=Path, help="B1 only: installed third-party CLAP module")
     parser.add_argument("--plugin-id", help="descriptor ID within --plugin-file")
     parser.add_argument("--live", choices=("on", "off"), default="off")
@@ -374,6 +374,8 @@ def main(argv=None):
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--reaper", default=shutil.which("reaper"))
     args = parser.parse_args(argv)
+    if not 16 <= args.block <= 4096:
+        parser.error("--block must be between 16 and 4096 frames")
     args.device = args.device or ("paced" if args.host == "b1" else "offline")
     if args.device == "jack" and os.environ.get("SUPPLE_AUDIO_DEVICE_TEST") != "1":
         parser.error("real audio requires SUPPLE_AUDIO_DEVICE_TEST=1 exactly")
