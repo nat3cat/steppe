@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include "midi_message.h"
 #include "supple/base/thread.h"
 #include "supple/diagctx/table.h"
 #include "time_sort.h"

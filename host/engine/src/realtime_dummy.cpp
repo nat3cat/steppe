@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "midi_message.h"
 #include "supple/base/sleep.h"
 #include "supple/base/thread.h"
 #include "time_sort.h"
@@ -126,7 +127,8 @@ void DummyBackend::cycle() {
         options_.midi(midi_, config_.blockSize, inputFrame_);
         std::size_t keep = 0;
         for (auto& event : midi_) {
-            if (!config_.blockSize || !validMidiInput(event) || keep == kMaxMidiInputEvents) {
+            if (!config_.blockSize || !detail::validMidiInput(event) ||
+                keep == kMaxMidiInputEvents) {
                 midiDropped_.fetch_add(1, std::memory_order_relaxed);
                 continue;
             }
@@ -142,7 +144,7 @@ void DummyBackend::cycle() {
         options_.sync(sync_, config_.blockSize, inputFrame_);
         std::size_t keep = 0;
         for (auto& event : sync_) {
-            if (!config_.blockSize || !validSyncMidi(event) || keep == kMaxSyncMidiEvents) {
+            if (!config_.blockSize || !detail::validSyncMidi(event) || keep == kMaxSyncMidiEvents) {
                 midiDropped_.fetch_add(1, std::memory_order_relaxed);
                 continue;
             }

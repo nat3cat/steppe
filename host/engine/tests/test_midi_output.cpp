@@ -228,6 +228,20 @@ TEST_CASE("shutdown keeps a clock slave's pending Stop, ordered with the note re
     }
 }
 
+namespace {
+template <class Range>
+void checkFrameSeqOrder(const Range& events) {
+    for (std::size_t i = 1; i < events.size(); ++i) {
+        const auto& a = events[i - 1];
+        const auto& b = events[i];
+        CHECK(a.frame <= b.frame);
+        if (a.frame == b.frame)
+            CHECK(static_cast<unsigned>(a.bytes[1]) * 16u + a.port <
+                  static_cast<unsigned>(b.bytes[1]) * 16u + b.port);
+    }
+}
+}  // namespace
+
 TEST_CASE("MIDI output staging stably sorts reverse and run-ordered full-capacity ties") {
     detail::MidiOutputCycle cycle;
     for (unsigned mode : {0u, 1u, 2u}) {
@@ -247,14 +261,7 @@ TEST_CASE("MIDI output staging stably sorts reverse and run-ordered full-capacit
         CHECK(cycle.dropped() == 1);
         const auto events = cycle.sorted();
         REQUIRE(events.size() == kMaxMidiOutputEvents);
-        for (std::size_t i = 1; i < events.size(); ++i) {
-            const auto& a = events[i - 1];
-            const auto& b = events[i];
-            const auto seqA = static_cast<unsigned>(a.bytes[1]) * 16u + a.port;
-            const auto seqB = static_cast<unsigned>(b.bytes[1]) * 16u + b.port;
-            CHECK(a.frame <= b.frame);
-            if (a.frame == b.frame) CHECK(seqA < seqB);
-        }
+        checkFrameSeqOrder(events);
     }
 }
 
@@ -262,20 +269,15 @@ TEST_CASE("MIDI validation guards routeMidi and dummy ingress with stable capaci
     std::uint8_t routed[3]{};
     // Valid 2-byte and 3-byte channel messages pass.
     CHECK(routeMidi({0, 0, 2, {0xc0, 12, 0}}, 1, 0, 0, routed));
-    CHECK(routed[0] == 0xc0);
-    CHECK(routed[1] == 12);
-    CHECK(routed[2] == 0);
+    CHECK((routed[0] == 0xc0 && routed[1] == 12 && routed[2] == 0));
     CHECK(routeMidi({0, 0, 3, {0x9f, 127, 100}}, 1, 16, 2, routed));
-    CHECK(routed[0] == 0x91);
-    CHECK(routed[1] == 127);
-    CHECK(routed[2] == 100);
+    CHECK((routed[0] == 0x91 && routed[1] == 127 && routed[2] == 100));
     // Malformed lengths, status bytes, system bytes and high-bit data fail.
-    CHECK_FALSE(routeMidi({0, 0, 2, {0x90, 60, 100}}, 1, 0, 0, routed));  // truncated note-on
-    CHECK_FALSE(routeMidi({0, 0, 3, {0xc0, 12, 0}}, 1, 0, 0, routed));    // overlong program change
-    CHECK_FALSE(routeMidi({0, 0, 3, {0x70, 60, 100}}, 1, 0, 0, routed));  // non-status byte
-    CHECK_FALSE(routeMidi({0, 0, 3, {0x9f, 128, 100}}, 1, 0, 0, routed));  // high-bit key
-    CHECK_FALSE(routeMidi({0, 0, 3, {0x90, 60, 200}}, 1, 0, 0, routed));   // high-bit velocity
-    CHECK_FALSE(routeMidi({0, 0, 1, {0xf8, 0, 0}}, 1, 0, 0, routed));      // system realtime
+    for (const MidiInputEvent bad :
+         {MidiInputEvent{0, 0, 2, {0x90, 60, 100}}, MidiInputEvent{0, 0, 3, {0xc0, 12, 0}},
+          MidiInputEvent{0, 0, 3, {0x70, 60, 100}}, MidiInputEvent{0, 0, 3, {0x9f, 128, 100}},
+          MidiInputEvent{0, 0, 3, {0x90, 60, 200}}, MidiInputEvent{0, 0, 1, {0xf8, 0, 0}}})
+        CHECK_FALSE(routeMidi(bad, 1, 0, 0, routed));
 
     std::vector<MidiInputEvent> seenMidi;
     std::vector<SyncMidiEvent> seenSync;
@@ -283,28 +285,23 @@ TEST_CASE("MIDI validation guards routeMidi and dummy ingress with stable capaci
         {.midiPorts = {"Keys"},
          .midi =
              [](std::vector<MidiInputEvent>& out, std::uint32_t, std::int64_t) {
-                 // Invalid messages should be rejected and counted without taking capacity.
-                 out.push_back({0, 0, 2, {0x90, 60, 100}});
-                 out.push_back({0, 0, 3, {0xc0, 1, 0}});
-                 out.push_back({0, 0, 3, {0x9f, 128, 100}});
-                 out.push_back({0, 0, 3, {0x7f, 60, 100}});
-                 // Full capacity in reverse frame order with same-frame ties + 2 overflow.
-                 for (unsigned i = 0; i < kMaxMidiInputEvents + 2; ++i) {
-                     const unsigned frame = 63 - (i % 64);
-                     out.push_back({frame,
+                 // Invalid messages are rejected and counted without taking capacity.
+                 out.insert(out.end(), {{0, 0, 2, {0x90, 60, 100}},
+                                        {0, 0, 3, {0xc0, 1, 0}},
+                                        {0, 0, 3, {0x9f, 128, 100}},
+                                        {0, 0, 3, {0x7f, 60, 100}}});
+                 for (unsigned i = 0; i < kMaxMidiInputEvents + 2; ++i)
+                     out.push_back({63 - (i % 64),
                                     static_cast<std::uint16_t>(i % 16),
                                     3,
                                     {0x90, static_cast<std::uint8_t>((i / 16) & 127), 64}});
-                 }
              },
          .sync =
              [](std::vector<SyncMidiEvent>& out, std::uint32_t, std::int64_t) {
-                 out.push_back({0, 0, 2, {0xf1, 0x80}});  // high-bit quarter frame: invalid
-                 out.push_back({0, 0, 10, {0xf0, 0x7f, 0x80, 1, 1, 0, 0, 0, 0, 0xf7}});  // bad id
-                 for (unsigned i = 0; i < kMaxSyncMidiEvents + 1; ++i) {
-                     const unsigned frame = 63 - (i % 64);
-                     out.push_back({frame, static_cast<std::uint16_t>(i), 1, {0xf8}});
-                 }
+                 out.push_back({0, 0, 2, {0xf1, 0x80}});
+                 out.push_back({0, 0, 10, {0xf0, 0x7f, 0x80, 1, 1, 0, 0, 0, 0, 0xf7}});
+                 for (unsigned i = 0; i < kMaxSyncMidiEvents + 1; ++i)
+                     out.push_back({63 - (i % 64), static_cast<std::uint16_t>(i), 1, {0xf8}});
              }});
     REQUIRE(backend.start({.blockSize = 64, .midiInputs = true}, [&](auto, auto, unsigned n) {
         if (!n) return;
@@ -314,14 +311,7 @@ TEST_CASE("MIDI validation guards routeMidi and dummy ingress with stable capaci
     backend.run(1);
     backend.stop();
     REQUIRE(seenMidi.size() == kMaxMidiInputEvents);
-    for (std::size_t i = 1; i < seenMidi.size(); ++i) {
-        const auto& a = seenMidi[i - 1];
-        const auto& b = seenMidi[i];
-        const auto seqA = static_cast<unsigned>(a.bytes[1]) * 16u + a.port;
-        const auto seqB = static_cast<unsigned>(b.bytes[1]) * 16u + b.port;
-        CHECK(a.frame <= b.frame);
-        if (a.frame == b.frame) CHECK(seqA < seqB);
-    }
+    checkFrameSeqOrder(seenMidi);
     REQUIRE(seenSync.size() == kMaxSyncMidiEvents);
     for (std::size_t i = 1; i < seenSync.size(); ++i) {
         CHECK(seenSync[i - 1].frame <= seenSync[i].frame);

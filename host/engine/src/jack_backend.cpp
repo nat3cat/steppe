@@ -293,7 +293,7 @@ struct JackBackend::Impl {
                     if (!sync.push(e)) midiDropped.fetch_add(1, std::memory_order_relaxed);
                     continue;
                 }
-                if (!n || !validChannelMidi(ev.buffer, ev.size)) {
+                if (!n || !detail::validChannelMidi(ev.buffer, ev.size)) {
                     midiDropped.fetch_add(1, std::memory_order_relaxed);
                     continue;
                 }

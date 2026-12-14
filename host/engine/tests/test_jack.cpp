@@ -703,42 +703,41 @@ TEST_CASE("JACK MIDI ingress rejects malformed channel messages and stably sorts
                           }));
     fake.stall(1);
     listening.store(true, std::memory_order_release);
-    const unsigned char badStatus[] = {0x70, 60, 100};
-    const unsigned char shortNote[] = {0x90, 60};
-    const unsigned char longProgram[] = {0xc0, 5, 0};
-    const unsigned char highKey[] = {0x9f, 0x80, 100};
-    const unsigned char highVel[] = {0x90, 60, 0x81};
-    const unsigned char validProgram[] = {0xc2, 7};
-    const unsigned char validNoteA[] = {0x90, 61, 100};
-    const unsigned char validNoteB[] = {0x90, 62, 100};
-    const unsigned char validNotePort1[] = {0x90, 63, 100};
-    fake.midiRaw(0, 1, badStatus, 3);
-    fake.midiRaw(0, 2, shortNote, 2);
-    fake.midiRaw(0, 3, longProgram, 3);
-    fake.midiRaw(0, 4, highKey, 3);
-    fake.midiRaw(0, 5, highVel, 3);
-    // Reverse order with equal-frame ties within port 0 and across port 0 vs port 1.
-    fake.midiRaw(0, 40, validProgram, 2);
-    fake.midiRaw(0, 10, validNoteA, 3);
-    fake.midiRaw(0, 10, validNoteB, 3);
-    fake.midiRaw(1, 10, validNotePort1, 3);
+    struct RawMsg {
+        std::uint32_t port, frame;
+        std::size_t size;
+        unsigned char bytes[3];
+    };
+    const RawMsg msgs[] = {
+        {0, 1, 3, {0x70, 60, 100}},    // bad status
+        {0, 2, 2, {0x90, 60, 0}},      // short note
+        {0, 3, 3, {0xc0, 5, 0}},       // overlong program
+        {0, 4, 3, {0x9f, 0x80, 100}},  // high-bit key
+        {0, 5, 3, {0x90, 60, 0x81}},   // high-bit velocity
+        // Reverse order with equal-frame ties within port 0 and across port 0 vs port 1.
+        {0, 40, 2, {0xc2, 7, 0}},
+        {0, 10, 3, {0x90, 61, 100}},
+        {0, 10, 3, {0x90, 62, 100}},
+        {1, 10, 3, {0x90, 63, 100}},
+    };
+    for (const auto& m : msgs) fake.midiRaw(m.port, m.frame, m.bytes, m.size);
     fake.stall(0);
     REQUIRE(waitFor([&] { return count.load(std::memory_order_acquire) >= 4; }));
     CHECK(waitFor([&] { return backend.midiDropped() == 5; }));
     backend.stop();
     REQUIRE(count.load() == 4);
-    CHECK(seen[0].frame == 10);
-    CHECK(seen[0].port == 0);
-    CHECK(seen[0].bytes[1] == 61);
-    CHECK(seen[1].frame == 10);
-    CHECK(seen[1].port == 0);
-    CHECK(seen[1].bytes[1] == 62);
-    CHECK(seen[2].frame == 10);
-    CHECK(seen[2].port == 1);
-    CHECK(seen[2].bytes[1] == 63);
-    CHECK(seen[3].frame == 40);
-    CHECK(seen[3].size == 2);
+    const std::array<std::array<unsigned, 4>, 4> expected{{
+        {10, 0, 3, 61},
+        {10, 0, 3, 62},
+        {10, 1, 3, 63},
+        {40, 0, 2, 7},
+    }};
+    for (std::size_t i = 0; i < 4; ++i) {
+        CHECK(seen[i].frame == expected[i][0]);
+        CHECK(seen[i].port == expected[i][1]);
+        CHECK(seen[i].size == expected[i][2]);
+        CHECK(seen[i].bytes[1] == expected[i][3]);
+    }
     CHECK(seen[3].bytes[0] == 0xc2);
-    CHECK(seen[3].bytes[1] == 7);
     fake.reset();
 }

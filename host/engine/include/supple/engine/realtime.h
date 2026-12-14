@@ -318,6 +318,7 @@ inline constexpr std::uint8_t channelMidiSize(std::uint8_t status) noexcept SUPP
     if (status < 0x80 || status >= 0xf0) return 0;
     return (status & 0xe0) == 0xc0 ? 2 : 3;
 }
+namespace detail {
 // Whether `bytes[0..size)` is a complete, well-formed MIDI 1.0 channel voice
 // message with 7-bit data bytes.
 inline bool validChannelMidi(const std::uint8_t* bytes, std::size_t size) noexcept SUPPLE_RT {
@@ -331,29 +332,7 @@ inline bool validChannelMidi(const std::uint8_t* bytes, std::size_t size) noexce
 inline bool validMidiInput(const MidiInputEvent& e) noexcept SUPPLE_RT {
     return e.size <= 3 && validChannelMidi(e.bytes, e.size);
 }
-inline bool validMidiOutput(const MidiOutputEvent& e) noexcept SUPPLE_RT {
-    if (!e.size || e.size > 10 || e.bytes[0] < 0x80) return false;
-    const auto status = e.bytes[0];
-    if (status < 0xf0) return validChannelMidi(e.bytes, e.size);
-    if (status == 0xf0) {
-        if (e.size < 2 || e.bytes[e.size - 1] != 0xf7) return false;
-        for (unsigned i = 1; i + 1 < e.size; ++i)
-            if (e.bytes[i] >= 0x80) return false;
-        return true;
-    }
-    unsigned size = 0;
-    if (status == 0xf1 || status == 0xf3)
-        size = 2;
-    else if (status == 0xf2)
-        size = 3;
-    else if (status == 0xf6 || status == 0xf8 || status == 0xfa || status == 0xfb ||
-             status == 0xfc || status == 0xfe || status == 0xff)
-        size = 1;
-    if (size != e.size) return false;
-    for (unsigned i = 1; i < size; ++i)
-        if (e.bytes[i] >= 0x80) return false;
-    return true;
-}
+}  // namespace detail
 
 // Whether a device event passes a MIDI route: its port is in `ports` (bit
 // per Backend::midiPorts() index) and its channel matches `fromChannel`
@@ -361,7 +340,7 @@ inline bool validMidiOutput(const MidiOutputEvent& e) noexcept SUPPLE_RT {
 // `toChannel` (0: kept). Only valid channel messages pass.
 inline bool routeMidi(const MidiInputEvent& e, std::uint64_t ports, int fromChannel, int toChannel,
                       std::uint8_t out[3]) SUPPLE_RT {
-    if (!validMidiInput(e) || e.port >= 64 || ((ports >> e.port) & 1u) == 0) return false;
+    if (!detail::validMidiInput(e) || e.port >= 64 || ((ports >> e.port) & 1u) == 0) return false;
     const std::uint8_t status = e.bytes[0];
     const int ch = status & 0x0f;
     if (fromChannel > 0 && ch != fromChannel - 1) return false;
@@ -406,9 +385,6 @@ inline std::size_t syncMidiSize(const std::uint8_t* bytes, std::size_t size) SUP
         default:
             return 0;
     }
-}
-inline bool validSyncMidi(const SyncMidiEvent& e) noexcept SUPPLE_RT {
-    return e.size > 0 && e.size <= e.bytes.size() && syncMidiSize(e.bytes.data(), e.size) == e.size;
 }
 // A device's control message for MIDI learn (ADR-0027): a note, a CC, a
 // program change or a pitch bend, as heard, in arrival order.
