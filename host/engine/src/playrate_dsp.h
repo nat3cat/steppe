@@ -13,6 +13,13 @@
 namespace supple::engine::detail {
 
 inline constexpr int kRateQuantum = 64;
+// Rounding allowed past [.25, 4] on each frame's source increment: 1/16 of a
+// tape coefficient phase. A clock step rounds by half an ulp of the timeline,
+// and a source position taken from an absolute project position (minus a clip
+// start, plus an integer offset) by about two more. That stays within it below
+// 2^35 frames (two days at 192 kHz). 64 frames of it, 2^-8, still read at most
+// 257 source frames per quantum.
+inline constexpr double kRateSlack = 1. / 16384;
 
 // Fractional timeline samples, distinct from device/stream frames. Advance
 // once per device sample, regardless of how callers partition their buffers.
@@ -80,7 +87,8 @@ struct RateSource {
 
 // Any channel count; one shared phase and cutoff trajectory. Scratch is sized
 // before publication. positions contains 65 monotonically increasing source
-// boundaries, each increment in [.25,4]. Output is 64 frames per channel.
+// boundaries, each increment in [.25,4] give or take kRateSlack. Output is 64
+// frames per channel.
 class TapeReader {
   public:
     explicit TapeReader(std::size_t channels);
@@ -116,7 +124,8 @@ class StretchReader {
     int lookahead() const SUPPLE_RT;          // device frames
     double inputPosition() const SUPPLE_RT;
     // end is timeline(quantum end + lookahead()) + analysisLookahead(), in
-    // source frames. It must advance by 16..256 source frames.
+    // source frames. It must advance by 16..256 source frames, give or take
+    // kRateQuantum * kRateSlack (likewise primeTo's).
     // Returns false (without advancing state) if the trajectory violates that
     // bound, e.g. a loop discontinuity requiring seek(). Output is always 64.
     bool process(RateSource source, double end, std::span<float* const> output) SUPPLE_RT;

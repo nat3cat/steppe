@@ -5397,8 +5397,9 @@ steps) and stored as a raw `const float*`, shared across arrangement clips,
 rate transitions and launched clip players without per-plan table ownership.
 Banks round up in rate (conservative cutoff) with a 6% transition guard, and
 ratios below unity use the 1x cutoff. `TapeReader::process` precomputes the 64
-frame phases for the quantum once (validating every increment in `[0.25, 4.0]`
-before integer conversion and marking exact integer unity positions for direct
+frame phases for the quantum once (validating every increment in
+`[0.25 - kRateSlack, 4.0 + kRateSlack]` before integer conversion, clamping
+the bank to `[0, 12]` and marking exact integer unity positions for direct
 passthrough), fetches one contiguous window per channel, and filters groups of
 four independent frames together (`convolve<4>` with 4-wide float vectors and
 `memcpy` for unaligned loads) whenever every frame in the quantum is filtered.
@@ -5428,8 +5429,11 @@ latency. Priming supplies the corresponding analysis window and future source
 frames, with no graph latency. The owner
 can spread priming over a bounded number of quanta per cycle, waits for ready,
 and owns the audible transition. No reader allocates, frees or accesses files
-while seeking, priming or processing. Unprimed/discontinuous trajectories are
-refused without changing the stretch state.
+while seeking, priming or processing. The tape and stretch bounds include `kRateSlack = 2^-14` frame per step
+(1/16 of a tape phase), allowing for rounding when crossing powers of two or
+subtracting large clip origins. A stretch quantum can therefore advance by
+16 to 256 frames with a 1/256-frame tolerance. Other discontinuities and
+non-finite advances are refused without changing state.
 
 A documented MIT vendor patch adds `reset(seed)` and resets silence/seek/smoothing
 state. Its default RNG uses a fixed SplitMix64 integer sequence and explicit

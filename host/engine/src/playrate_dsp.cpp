@@ -90,6 +90,14 @@ namespace {
 constexpr int kTaps = 256, kPhases = 1024, kBanks = 13;
 constexpr int kLeft = kTaps / 2 - 1;
 constexpr std::size_t kWindow = kTaps + kRateQuantum * 4;
+// Under a frame a quantum: reads stay within kWindow and 257 stretch frames.
+static_assert(kRateSlack * kPhases * 16 == 1 && kRateSlack * kRateQuantum < 1);
+
+// `steps` frames' worth of legal increments, give or take rounding; the bounds
+// fold to constants. NaN and infinities fail, so check before index conversion.
+bool legalAdvance(double advance, int steps) SUPPLE_RT {
+    return advance >= steps * (.25 - kRateSlack) && advance <= steps * (4. + kRateSlack);
+}
 
 std::vector<float> makeTapeTable() {
     std::vector<float> coefficients(kTaps * kPhases * kBanks);
@@ -159,7 +167,7 @@ bool TapeReader::process(RateSource source, std::span<const double, kRateQuantum
         const double rate = positions[i + 1] - position;
         // Validate before converting any position to an integer. Non-finite
         // and unrepresentably large positions cannot give a legal increment.
-        if (!(rate >= .25 && rate <= 4.)) return false;
+        if (!legalAdvance(rate, 1)) return false;
         const double whole = std::floor(position);
         const auto first = static_cast<std::size_t>(whole - origin);
         if (rate == 1. && position == whole) {
@@ -168,7 +176,8 @@ bool TapeReader::process(RateSource source, std::span<const double, kRateQuantum
             continue;
         }
         const int phase = std::min(kPhases - 1, static_cast<int>((position - whole) * kPhases));
-        const int bank = std::max(0, static_cast<int>(std::ceil((rate - 1.) * 4)));
+        // Rounding just past 4x keeps 4x's bank.
+        const int bank = std::clamp(static_cast<int>(std::ceil((rate - 1.) * 4)), 0, kBanks - 1);
         phases[i] = {coefficients_ + (bank * kPhases + phase) * kTaps, first};
     }
     const auto begin = static_cast<std::int64_t>(origin) - kLeft;
@@ -261,9 +270,7 @@ void StretchReader::prime(RateSource source, std::uint32_t quanta) SUPPLE_RT {
 bool StretchReader::primeTo(RateSource source, double end) SUPPLE_RT {
     auto& s = *state_;
     const double advance = end - s.cursor;
-    if (!s.positioned || s.remaining == 0 || !std::isfinite(advance) || advance < 16 ||
-        advance > 256)
-        return false;
+    if (!s.positioned || s.remaining == 0 || !legalAdvance(advance, kRateQuantum)) return false;
     for (std::size_t c = 0; c < s.channels; ++c) s.outputs[c] = s.discard.data() + c * kRateQuantum;
     s.run(source, end, s.outputs);
     --s.remaining;
@@ -277,7 +284,7 @@ bool StretchReader::process(RateSource source, double end,
                             std::span<float* const> output) SUPPLE_RT {
     const double advance = end - state_->cursor;
     if (!ready() || source.channels != state_->channels || output.size() != state_->channels ||
-        !std::isfinite(advance) || advance < kRateQuantum * .25 || advance > kRateQuantum * 4.)
+        !legalAdvance(advance, kRateQuantum))
         return false;
     state_->run(source, end, output);
     return true;

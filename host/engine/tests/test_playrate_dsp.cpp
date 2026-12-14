@@ -102,6 +102,16 @@ void start(StretchReader& reader, RateSource source, double rate, std::uint32_t 
     REQUIRE(reader.ready());
 }
 
+// Moves the cursor ahead to `to` in legal advances, priming while it can.
+bool walkTo(StretchReader& reader, RateSource source, double to, std::span<float* const> out) {
+    for (double left; (left = to - reader.inputPosition()) > 0;) {
+        const double end = left > 256 ? reader.inputPosition() + std::min(256., left - 16) : to;
+        if (!(reader.ready() ? reader.process(source, end, out) : reader.primeTo(source, end)))
+            return false;
+    }
+    return true;
+}
+
 double amplitude(std::span<const float> samples, double frequency) {
     double real = 0, imaginary = 0;
     for (std::size_t i = 0; i < samples.size(); ++i) {
@@ -274,6 +284,53 @@ TEST_CASE(
         CHECK(reader.inputPosition() == primed);
     }
     CHECK(reader.process(source.reader(), primed + 16., outputs));
+}
+
+TEST_CASE("playrate readers: rounded clock steps at the rate extremes play; beyond them fail") {
+    // Crossing a power of two rounds a clock step past .25 or 4 (by 2^-46 at
+    // 128, 2^-40 at 8192, 2^-18 at 2^35), as does a source position taken
+    // from a large project position less a clip start, plus an integer offset.
+    struct Case {
+        double start, rate, offset;
+    };
+    Source source;
+    std::array<float, 64> left{}, right{};
+    float* outputs[] = {left.data(), right.data()};
+    for (const Case c :
+         {Case{8191.7, 4, 0}, Case{127.825, .25, 0}, Case{0x1p35 - 128 + .3, 4, 0x1p35 - 1000},
+          Case{0x1p35 - 8 + .7, .25, 0x1p35 - 1000}}) {
+        CAPTURE(c.start);
+        PlayrateClock clock;
+        clock.reset(c.start, c.rate);
+        std::array<double, kRateQuantum + 1> positions{};
+        clock.advance(positions);
+        for (double& position : positions) position -= c.offset;
+        const auto rounded = [](double a, double b) { return b - a < .25 || b - a > 4; };
+        CHECK(std::adjacent_find(positions.begin(), positions.end(), rounded) != positions.end());
+        const double first = positions.front(), last = positions.back();
+        const double beyond = c.rate + (c.rate > 1 ? 2 : -2) * kRateSlack;
+        TapeReader tape(2);
+        CHECK(tape.process(source.reader(), positions, outputs));
+        positions.back() = positions[kRateQuantum - 1] + beyond;
+        CHECK_FALSE(tape.process(source.reader(), positions, outputs));
+        for (const bool ready : {false, true}) {
+            CAPTURE(ready);
+            StretchReader reader(48000);
+            const double lead = ready ? reader.lookahead() * c.rate : 0;
+            reader.seek(source.reader(), first - reader.analysisLookahead() - 1000 - lead, c.rate);
+            if (ready) reader.prime(source.reader(), 1000);
+            REQUIRE(walkTo(reader, source.reader(), first, outputs));
+            REQUIRE(reader.ready() == ready);
+            const auto advance = [&](double end) {
+                return ready ? reader.process(source.reader(), end, outputs)
+                             : reader.primeTo(source.reader(), end);
+            };
+            CHECK_FALSE(advance(first + kRateQuantum * beyond));
+            CHECK(reader.inputPosition() == first);
+            CHECK(advance(last));
+            CHECK(reader.inputPosition() == last);
+        }
+    }
 }
 
 TEST_CASE("streaming stretch: primed output aligns with the requested source time") {
