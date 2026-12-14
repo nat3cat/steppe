@@ -7,12 +7,13 @@ shared tape table), ADR-0111 (four-bank mix publication, bounded MIDI ordering
 and accounting, streaming recording segments), ADR-0112 (per-stage process fault
 containment, compensated dry recovery and non-finite separation), ADR-0114
 (callback deadline telemetry and scrub, live device periods and latencies,
-adaptive live helpers), ADR-0116 (device transport smoothing, gap re-priming
-and interim monitoring), ADR-0117 (playrate scalar edit agreement,
-converter-dependent lookahead and unity glide continuity), ADR-0118 (priming
-launched clips), ADR-0119 (streaming stretch and rate bounds), ARCHITECTURE
-§3 (threads, channels, RT rules, main-thread budget), §6 (bridging, latency
-changes).
+adaptive live helpers and parallel callback resets), ADR-0115 (Console 9 Unity
+float polynomial curves and double-precision dither), ADR-0116 (device
+transport smoothing, gap re-priming and interim monitoring), ADR-0117 (playrate
+scalar edit agreement, converter-dependent lookahead and unity glide
+continuity), ADR-0118 (priming launched clips), ADR-0119 (streaming stretch and
+rate bounds), ARCHITECTURE §3 (threads, channels, RT rules, main-thread
+budget), §6 (bridging, latency changes).
 **Code:** `host/engine` (`supple::engine`), with plugin hosting and the
 bridge process in `host/clap-host`.
 
