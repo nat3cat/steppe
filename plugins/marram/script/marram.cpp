@@ -97,7 +97,7 @@ double blamp(double t, double dt) {
 
 double pulseWave(double t, double dt, double w) {
     const double naive = t < w ? 1.0 : -1.0;
-    return naive + blep(t, dt) - blep(wrap01(t - w), dt);
+    return naive + blep(t, dt) - blep(t < w ? t - w + 1.0 : t - w, dt);
 }
 
 // Saw, square, pulse, triangle, sine: band-limited where they break.
@@ -107,7 +107,7 @@ double analogWave(int wave, double t, double dt, double width) {
     if (wave == 2) return pulseWave(t, dt, width);
     if (wave == 3) {
         const double naive = t < 0.5 ? 4.0 * t - 1.0 : 3.0 - 4.0 * t;
-        return naive + 8.0 * dt * (blamp(t, dt) - blamp(wrap01(t - 0.5), dt));
+        return naive + 8.0 * dt * (blamp(t, dt) - blamp(t < 0.5 ? t + 0.5 : t - 0.5, dt));
     }
     return sin(twoPi * t);
 }
@@ -313,6 +313,25 @@ struct Env {
     }
 };
 
+// Both channels share the same zero-delay feedback solution. Apply the
+// input and feedback gains before saturation, then normalize the output.
+struct Ladder {
+    double pole = 0.0;
+    double input = 0.0;
+    double feedback = 0.0;
+    double output = 1.0;
+
+    void tune(double g, double k, double drive) {
+        const double b = 1.0 / (1.0 + g);
+        pole = g * b;
+        const double p2 = pole * pole;
+        const double gain = 1.0 / (1.0 + k * p2 * p2);
+        input = drive * gain;
+        feedback = k * b * gain;
+        output = (1.0 + 0.5 * k) / max(1.0, drive * 0.5 + 0.5);
+    }
+};
+
 // One channel of one filter slot: every type's state, so switching types
 // never reads another's.
 struct Filter {
@@ -341,17 +360,10 @@ struct Filter {
         combLp = 0.0;
     }
 
-    // A transistor ladder: four one-poles with their feedback solved at once
-    // (no delay), the input saturating. g the integrators' gain, k 0..4 (it
-    // sings near 4), drive a gain.
-    double ladder(double x, double g, double k, double drive, bool steep) {
-        const double G = g / (1.0 + g);
-        const double B = 1.0 / (1.0 + g);
-        const double S =
-            G * G * G * B * stage[0] + G * G * B * stage[1] + G * B * stage[2] + B * stage[3];
-        const double G4 = G * G * G * G;
-        const double y4 = (G4 * x * drive + S) / (1.0 + k * G4);
-        double u = fastTanh(x * drive - k * y4);
+    double ladder(double x, const Ladder& c, bool steep) {
+        const double G = c.pole;
+        const double memory = ((G * stage[0] + stage[1]) * G + stage[2]) * G + stage[3];
+        double u = fastTanh(c.input * x - c.feedback * memory);
         double half = 0.0;
         for (int i = 0; i < 4; ++i) {
             const double v = (u - stage[i]) * G;
@@ -360,7 +372,7 @@ struct Filter {
             u = y;
             if (i == 1) half = y;
         }
-        return (steep ? u : half) * (1.0 + 0.5 * k) / max(1.0, drive * 0.5 + 0.5);
+        return (steep ? u : half) * c.output;
     }
 
     // A state-variable filter (trapezoidal), k = 1/Q. Mode: low, band, high
@@ -405,6 +417,7 @@ struct Filter {
 
 // A filter slot's settings for the next tick, and the glides toward them.
 struct FilterNow {
+    Ladder ladder;
     double g = 0.0;
     double gStep = 0.0;
     double k = 0.0;
@@ -421,19 +434,22 @@ struct FilterNow {
     Array<double, 3> fk;
 };
 
+struct OscCopy {
+    double phase = 0.0;
+    double inc = 0.0;  // cycles per oversampled sample, gliding
+    double incStep = 0.0;
+    double out = 0.0;  // last sample, for FM
+    double panL = 0.0;
+    double panR = 0.0;
+    double fb1 = 0.0;  // an FM operator's last two samples
+    double fb2 = 0.0;
+    double panAt = 2.0;
+    double wander = 0.0;  // each copy's own drift, a standard normal
+};
+
 struct Voice {
-    // Per oscillator and unison copy, at o * 8 + u.
-    Array<double, 32> phase;
-    Array<double, 32> inc;  // cycles per (oversampled) sample, gliding
-    Array<double, 32> incStep;
-    Array<double, 32> out;  // the copy's last sample, for FM
-    Array<double, 32> fb1;  // an FM operator's last two outputs
-    Array<double, 32> fb2;
-    Array<double, 32> panL;
-    Array<double, 32> panR;
-    Array<double, 32> panAt;   // pan used to compute each copy's gains
-    Array<double, 32> wander;  // each copy's own drift, a standard normal
-    Array<double, 8> wrapped;  // where Osc 1's copies wrapped, for sync; -1 not
+    Array<OscCopy, 32> oscillators;  // oscillator * 8 + unison copy
+    Array<double, 8> wrapped;        // where Osc 1's copies wrapped, for sync; -1 not
 
     // Per oscillator, as of the last tick.
     Array<int, 4> type;
@@ -1385,11 +1401,13 @@ struct Marram : Instrument {
                 if (filt[f / 2].type == kComb) s.filter[f].comb.clear();
             }
             for (int x = 0; x < 32; ++x) {
-                s.phase[x] = osc[x / 8].retrigger ? 0.0 : dice.next();
-                s.out[x] = 0.0;
-                s.fb1[x] = 0.0;
-                s.fb2[x] = 0.0;
-                s.wander[x] = dice.gaussian();
+                OscCopy& part = s.oscillators[x];
+                part.panAt = 2.0;
+                part.phase = osc[x / 8].retrigger ? 0.0 : dice.next();
+                part.out = 0.0;
+                part.fb1 = 0.0;
+                part.fb2 = 0.0;
+                part.wander = dice.gaussian();
             }
             for (int o = 0; o < 4; ++o) {
                 s.noises[o].seed(dice.below(1000000000));
@@ -1399,7 +1417,6 @@ struct Marram : Instrument {
                 s.gainStep[o] = 0.0;
             }
             s.wrapped.fill(-1.0);
-            s.panAt.fill(2.0);
             s.amp.kill();
             s.mod.kill();
             s.env3.kill();
@@ -1510,8 +1527,10 @@ struct Marram : Instrument {
             s.cutTo = dice.bipolar();
         }
         const double ease = s.driftAt * s.driftAt * (3.0 - 2.0 * s.driftAt);
-        const double driftPitch = drift * 0.05 * lerp(s.pitchFrom, s.pitchTo, ease);  // semitones
-        const double driftCut = drift * 0.043 * lerp(s.cutFrom, s.cutTo, ease);       // octaves
+        const double wanderAmount = drift.value();
+        const double driftPitch =
+            wanderAmount * 0.05 * lerp(s.pitchFrom, s.pitchTo, ease);                   // semitones
+        const double driftCut = wanderAmount * 0.043 * lerp(s.cutFrom, s.cutTo, ease);  // octaves
 
         const double pitch =
             voicePitch(v, i) + driftPitch + envPitch * modEnv + tune.forVoice(v) / 100.0;
@@ -1536,23 +1555,23 @@ struct Marram : Instrument {
             s.mult[o] = 1.0;
             if (c.type == kWavetable) s.mult[o] = c.table == 3 ? 8.0 : c.table == 4 ? 2.0 : 1.0;
             for (int u = 0; u < n; ++u) {
-                const int x = o * 8 + u;
-                const double ratio =
-                    (stacked ? detuneRatio[u] : 1.0) * exp2(drift * s.wander[x] * 0.002);
+                OscCopy& part = s.oscillators[o * 8 + u];
+                double ratio = stacked ? detuneRatio[u] : 1.0;
+                if (wanderAmount != 0.0) ratio *= exp2(wanderAmount * part.wander * 0.002);
                 const double target = min(hz * ratio / rate, 0.45) / s.mult[o];
                 if (snap) {
-                    s.inc[x] = target;
-                    s.incStep[x] = 0.0;
+                    part.inc = target;
+                    part.incStep = 0.0;
                 } else {
-                    s.incStep[x] = (target - s.inc[x]) / steps;
+                    part.incStep = (target - part.inc) / steps;
                 }
                 const double p = clamp(m.pan + (stacked ? spreadAt[u] : 0.0), -1.0, 1.0);
                 if (p != 0.0) centred = false;
-                if (s.panAt[x] != p) {
+                if (part.panAt != p) {
                     const double a = (p + 1.0) * 0.25 * pi;
-                    s.panL[x] = cos(a) * sqrt(2.0);
-                    s.panR[x] = sin(a) * sqrt(2.0);
-                    s.panAt[x] = p;
+                    part.panL = cos(a) * sqrt(2.0);
+                    part.panR = sin(a) * sqrt(2.0);
+                    part.panAt = p;
                 }
             }
             const double g = m.gain * (stacked ? copyGain : 1.0);
@@ -1568,7 +1587,7 @@ struct Marram : Instrument {
             s.from[o] = c.from;
             s.width[o] = m.width;
             s.feedback[o] = m.feedback;
-            if (c.type == kWavetable) table(s, o, c.table, m.position, s.inc[o * 8]);
+            if (c.type == kWavetable) table(s, o, c.table, m.position, s.oscillators[o * 8].inc);
         }
 
         // Filters.
@@ -1605,6 +1624,7 @@ struct Marram : Instrument {
                 n.delayStep = (delay - n.delay) / steps;
             }
             n.drive = r.drive;
+            if (c.type == kLadder) n.ladder.tune(n.g, n.k, n.drive);
             n.feedback = r.feedback;
             n.damping = r.damping;
             if (c.type == kFormant) formants(n, r.vowel, r.shift + 12.0 * keyOct * c.keytrack);
@@ -1815,7 +1835,7 @@ struct Marram : Instrument {
     // --- Audio --------------------------------------------------------------------------------
 
     double filterOne(Filter& f, const FilterSet& c, const FilterNow& n, double x) {
-        if (c.type == kLadder) return f.ladder(x, n.g, n.k, n.drive, c.steep);
+        if (c.type == kLadder) return f.ladder(x, n.ladder, c.steep);
         if (c.type == kSvf) return f.svf(x * n.drive, n.g, n.k, c.mode);
         if (c.type == kComb) return f.combFilter(x * n.drive, n.delay, n.feedback, n.damping);
         const double one = f.formantBand(0, x, n.fa1[0], n.fa2[0], n.fa3[0], n.fk[0]);
@@ -1876,21 +1896,22 @@ struct Marram : Instrument {
                     const int type = s.type[o];
                     if (type == kOff) continue;
                     const OscSet& c = osc[o];
-                    const int n = s.copies[o];
+                    const int n = clamp(s.copies[o], 1, 8);
                     const double depth = s.fm[o];
                     const int src = s.from[o] * 8;
                     const int srcCopies = max(1, s.copies[s.from[o]]);
                     double sumL = 0.0;
                     double sumR = 0.0;
                     for (int u = 0; u < n; ++u) {
-                        const int x = o * 8 + u;
-                        const double dt = s.inc[x];
-                        s.inc[x] = dt + s.incStep[x];
-                        double ph = s.phase[x];
+                        OscCopy& part = s.oscillators[o * 8 + u];
+                        const double dt = part.inc;
+                        part.inc = dt + part.incStep;
+                        double ph = part.phase;
                         if (c.sync && type == kAnalog && s.wrapped[u] >= 0.0)
                             ph = s.wrapped[u] * dt;
                         const double pm =
-                            depth == 0.0 ? 0.0 : depth * s.out[src + min(u, srcCopies - 1)];
+                            depth == 0.0 ? 0.0
+                                         : depth * s.oscillators[src + min(u, srcCopies - 1)].out;
                         double y = 0.0;
                         if (type == kAnalog || type == kSub) {
                             y = analogWave(c.wave, pm == 0.0 ? ph : wrap01(ph + pm), dt,
@@ -1899,14 +1920,14 @@ struct Marram : Instrument {
                             const double tp = pm == 0.0 ? ph : wrap01(ph + pm / s.mult[o]);
                             y = wave(s, o, tp, dt);
                         } else if (type == kFm) {
-                            const double self = s.feedback[o] * 0.5 * pi * (s.fb1[x] + s.fb2[x]);
+                            const double self = s.feedback[o] * 0.5 * pi * (part.fb1 + part.fb2);
                             y = sin(twoPi * (ph + pm) + self);
-                            s.fb2[x] = s.fb1[x];
-                            s.fb1[x] = y;
+                            part.fb2 = part.fb1;
+                            part.fb1 = y;
                         } else {
                             y = s.noise[o];
                         }
-                        s.out[x] = y;
+                        part.out = y;
                         ph += dt;
                         if (ph >= 1.0) {
                             ph -= 1.0;
@@ -1914,9 +1935,9 @@ struct Marram : Instrument {
                         } else if (o == 0) {
                             s.wrapped[u] = -1.0;
                         }
-                        s.phase[x] = ph;
-                        sumL += y * s.panL[x];
-                        sumR += y * s.panR[x];
+                        part.phase = ph;
+                        sumL += y * part.panL;
+                        sumR += y * part.panR;
                     }
                     const double g = s.gain[o];
                     s.gain[o] = g + s.gainStep[o];
@@ -1943,6 +1964,8 @@ struct Marram : Instrument {
                     n.g += n.gStep;
                     n.k += n.kStep;
                     n.delay += n.delayStep;
+                    if (filt[f].type == kLadder && (n.gStep != 0.0 || n.kStep != 0.0))
+                        n.ladder.tune(n.g, n.k, n.drive);
                 }
                 s.ampL += s.ampLStep;
                 s.ampR += s.ampRStep;
