@@ -830,12 +830,12 @@ struct Hickory : Effect {
     double knobY(int k) const { return k < 2 ? ly + 78 : ty + 128; }
     double knobR(int k) const { return k < 2 ? 30 : 34; }
 
-    double knobValue(int k) const {
-        if (k == 0) return gain.normalized();
-        if (k == 1) return delay.normalized();
-        if (k == 2) return width.normalized();
-        if (k == 3) return balance.normalized();
-        return monoBelow.normalized();
+    const Param& knobParam(int k) const {
+        if (k == 0) return gain;
+        if (k == 1) return delay;
+        if (k == 2) return width;
+        if (k == 3) return balance;
+        return monoBelow;
     }
 
     void drawKnobValue(Canvas& g, int k) {
@@ -933,46 +933,9 @@ struct Hickory : Effect {
 
     // --- the pointer ---------------------------------------------------------------------------
 
-    // how: 1 a knob position (0..1), 2 the default.
-    void setKnob(int k, int how, double v) {
-        if (k == 0) {
-            if (how == 1)
-                gain.editNormalized(v);
-            else
-                gain.reset();
-        }
-        if (k == 1) {
-            if (how == 1)
-                delay.editNormalized(v);
-            else
-                delay.reset();
-        }
-        if (k == 2) {
-            if (how == 1)
-                width.editNormalized(v);
-            else
-                width.reset();
-        }
-        if (k == 3) {
-            if (how == 1)
-                balance.editNormalized(v);
-            else
-                balance.reset();
-        }
-        if (k == 4) {
-            if (how == 1)
-                monoBelow.editNormalized(v);
-            else
-                monoBelow.reset();
-        }
-    }
-
-    int knobAt(double x, double y) const {
-        for (int k = 0; k < 5; ++k) {
-            const double dx = x - knobX(k), dy = y - knobY(k);
-            const double r = knobR(k) + 6;
-            if (dx * dx + dy * dy <= r * r) return k;
-        }
+    int knobAt(const Pointer& p) const {
+        for (int k = 0; k < 5; ++k)
+            if (p.within(knobX(k), knobY(k), knobR(k) + 6)) return k;
         return -1;
     }
 
@@ -987,8 +950,9 @@ struct Hickory : Effect {
         }
         hoverX = p.x();
         hoverY = p.y();
-        if (a == PointerAction::Move) {
-            hotKnob = knobAt(p.x(), p.y());
+        if (a == PointerAction::Move || a == PointerAction::Release) {
+            if (a == PointerAction::Release) dragging = 0;
+            hotKnob = knobAt(p);
             return;
         }
         if (a == PointerAction::Press) {
@@ -998,17 +962,12 @@ struct Hickory : Effect {
         if (a == PointerAction::Drag) {
             if (dragging == 1) {
                 knobPos = clamp(knobPos - p.dy() * fine / 220.0, 0.0, 1.0);
-                setKnob(dragKnob, 1, knobPos);
+                knobParam(dragKnob).editNormalized(knobPos);
             } else if (dragging == 2) {
                 monoBelow.edit(xToHz(clamp(p.x(), wx, wx + ww), 20, 24000, wx, ww));
             } else if (dragging == 3) {
                 width.edit(width.value() + p.dx() * fine * 0.006);
             }
-            return;
-        }
-        if (a == PointerAction::Release) {
-            dragging = 0;
-            hotKnob = knobAt(p.x(), p.y());
             return;
         }
         if (a == PointerAction::Wheel) {
@@ -1022,24 +981,26 @@ struct Hickory : Effect {
                 width.edit(width.value() + notches * 0.05 * fine);
                 return;
             }
-            const int k = knobAt(p.x(), p.y());
-            if (k >= 0) setKnob(k, 1, clamp(knobValue(k) + notches * 0.02 * fine, 0.0, 1.0));
+            const int k = knobAt(p);
+            if (k >= 0)
+                knobParam(k).editNormalized(
+                    clamp(knobParam(k).normalized() + notches * 0.02 * fine, 0.0, 1.0));
         }
     }
 
     void toggleOf(const Param& t) { t.edit(t.on() ? 0 : 1); }
 
     void pressed(const Pointer& p) {
-        const double x = p.x(), y = p.y();
-        const int k = knobAt(x, y);
+        const double x = p.x();
+        const int k = knobAt(p);
         if (k >= 0) {
             if (p.doubleClick()) {
-                setKnob(k, 2, 0);
+                knobParam(k).reset();
                 return;
             }
             dragging = 1;
             dragKnob = k;
-            knobPos = knobValue(k);
+            knobPos = knobParam(k).normalized();
             return;
         }
         // The crossover goes where the press is, and bass mono comes on; a

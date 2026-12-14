@@ -2733,16 +2733,6 @@ struct Ghyll : Effect {
     double knobY(int k) const { return k <= 1 ? 466 : 690; }
     double knobR(int k) const { return k == 0 ? 25.0 : 19.0; }
 
-    // how: 0 a value in its unit, 1 a knob position (0..1), 2 the default.
-    void act(int how, const Param& p, double v) {
-        if (how == 0)
-            p.edit(v);
-        else if (how == 1)
-            p.editNormalized(v);
-        else
-            p.reset();
-    }
-
     const Param& knobParam(int k) const {
         if (k == 0) return decay;
         if (k == 1) return scatter;
@@ -2762,17 +2752,13 @@ struct Ghyll : Effect {
         return k == 6 ? 1.0 - v : v;
     }
 
-    void setKnob(int k, int how, double v) {
-        if (k < 0 || k >= 10) return;
-        act(how, knobParam(k), k == 6 && how == 1 ? 1.0 - v : v);
+    void turnKnob(int k, double position) {
+        knobParam(k).editNormalized(k == 6 ? 1.0 - position : position);
     }
 
-    int knobAt(double x, double y) const {
-        for (int k = 0; k < 10; ++k) {
-            const double ddx = x - knobX(k), ddy = y - knobY(k);
-            const double r = knobR(k) + 6;
-            if (ddx * ddx + ddy * ddy <= r * r) return k;
-        }
+    int knobAt(const Pointer& p) const {
+        for (int k = 0; k < 10; ++k)
+            if (p.within(knobX(k), knobY(k), knobR(k) + 6)) return k;
         return -1;
     }
 
@@ -2823,7 +2809,7 @@ struct Ghyll : Effect {
         hoverX = p.x();
         hoverY = p.y();
         if (a == PointerAction::Move) {
-            hotKnob = knobAt(p.x(), p.y());
+            hotKnob = knobAt(p);
             hotStem = stemAt(p.x(), p.y());
             hotChip = chipAt(p.x(), p.y());
             hotThing = thingAt(p.x(), p.y());
@@ -2840,7 +2826,7 @@ struct Ghyll : Effect {
         if (a == PointerAction::Release) {
             dragging = 0;
             held = false;
-            hotKnob = knobAt(p.x(), p.y());
+            hotKnob = knobAt(p);
             hotThing = thingAt(p.x(), p.y());
             return;
         }
@@ -2858,8 +2844,8 @@ struct Ghyll : Effect {
                 decay.edit(decay * exp2(notches * 0.05 * fine));
                 return;
             }
-            const int k = knobAt(p.x(), p.y());
-            if (k >= 0) setKnob(k, 1, clamp(knobValue(k) + notches * 0.02 * fine, 0.0, 1.0));
+            const int k = knobAt(p);
+            if (k >= 0) turnKnob(k, clamp(knobValue(k) + notches * 0.02 * fine, 0.0, 1.0));
         }
     }
 
@@ -2867,10 +2853,10 @@ struct Ghyll : Effect {
         const double x = p.x(), y = p.y();
         pressX = x;
         pressY = y;
-        const int k = knobAt(x, y);
+        const int k = knobAt(p);
         if (k >= 0) {
             if (p.doubleClick()) {
-                setKnob(k, 2, 0);
+                knobParam(k).reset();
                 return;
             }
             dragging = 1;
@@ -2908,18 +2894,18 @@ struct Ghyll : Effect {
         const int c = chipAt(x, y);
         if (c >= 0) {
             const int row = idiv(c, 16), m = imod(c, 16);
-            if (row == 0) act(0, walls, m);
-            if (row == 1) act(0, floor, m);
-            if (row == 2) act(0, ceiling, m);
+            if (row == 0) walls.edit(m);
+            if (row == 1) floor.edit(m);
+            if (row == 2) ceiling.edit(m);
             return;
         }
         for (int m = 0; m < 4; ++m)
             if (p.over(604 + m * 112, 606, 104, 22)) {
-                act(0, mic, m);
+                mic.edit(m);
                 return;
             }
         if (p.over(924, 524, 124, 22)) {
-            act(0, freeze, freeze.on() ? 0 : 1);
+            freeze.edit(freeze.on() ? 0 : 1);
             return;
         }
         if (p.over(gx, gy, gw, gh)) {
@@ -2936,7 +2922,7 @@ struct Ghyll : Effect {
         const double x = p.x(), y = p.y();
         if (dragging == 1) {
             knobPos = clamp(knobPos - p.dy() * fine / 220.0, 0.0, 1.0);
-            setKnob(dragKnob, 1, knobPos);
+            turnKnob(dragKnob, knobPos);
         } else if (dragging == 2) {
             sourceX.edit(clamp((x - ox) / sc / shown.w, 0.0, 1.0));
             sourceY.edit(clamp((y - oy) / sc / shown.d, 0.0, 1.0));

@@ -1618,16 +1618,6 @@ struct Sorrel : Effect {
 
     // --- the pointer ---------------------------------------------------------------------------
 
-    // how: 0 a value in its unit, 1 a knob position (0..1), 2 the default.
-    void act(int how, const Param& p, double v) {
-        if (how == 0)
-            p.edit(v);
-        else if (how == 1)
-            p.editNormalized(v);
-        else
-            p.reset();
-    }
-
     const Param& knobParam(int k) const {
         if (k == 0) return threshold;
         if (k == 1) return hysteresis;
@@ -1646,17 +1636,13 @@ struct Sorrel : Effect {
         return k < 0 || k >= 8 ? 1.0 - v : v;
     }
 
-    void setKnob(int k, int how, double v) {
-        if (k < 0 || k >= 9) return;
-        act(how, knobParam(k), k == 8 ? 1.0 - v : v);
+    void turnKnob(int k, double position) {
+        knobParam(k).editNormalized(k == 8 ? 1.0 - position : position);
     }
 
-    int knobAt(double x, double y) const {
-        for (int k = 0; k < 9; ++k) {
-            const double dx = x - knobX(k), dy = y - knobY(k);
-            const double r = kKnobR + 6;
-            if (dx * dx + dy * dy <= r * r) return k;
-        }
+    int knobAt(const Pointer& p) const {
+        for (int k = 0; k < 9; ++k)
+            if (p.within(knobX(k), knobY(k), kKnobR + 6)) return k;
         return -1;
     }
 
@@ -1671,8 +1657,9 @@ struct Sorrel : Effect {
         }
         hoverX = p.x();
         hoverY = p.y();
-        if (a == PointerAction::Move) {
-            hotKnob = knobAt(p.x(), p.y());
+        if (a == PointerAction::Move || a == PointerAction::Release) {
+            if (a == PointerAction::Release) dragging = 0;
+            hotKnob = knobAt(p);
             return;
         }
         if (a == PointerAction::Press) {
@@ -1682,7 +1669,7 @@ struct Sorrel : Effect {
         if (a == PointerAction::Drag) {
             if (dragging == 1) {
                 knobPos = clamp(knobPos - p.dy() * fine / 220.0, 0.0, 1.0);
-                setKnob(dragKnob, 1, knobPos);
+                turnKnob(dragKnob, knobPos);
             } else if (dragging == 2) {
                 threshold.edit(levelAt(p.y()));
             } else if (dragging == 3) {
@@ -1690,11 +1677,6 @@ struct Sorrel : Effect {
             } else if (dragging == 4) {
                 range.edit(-80.0 * clamp((p.y() - ly - 4) / (lh - 8), 0.0, 1.0));
             }
-            return;
-        }
-        if (a == PointerAction::Release) {
-            dragging = 0;
-            hotKnob = knobAt(p.x(), p.y());
             return;
         }
         if (a == PointerAction::Wheel) {
@@ -1707,17 +1689,17 @@ struct Sorrel : Effect {
                 range.edit(range + notches * 1.0 * fine);
                 return;
             }
-            const int k = knobAt(p.x(), p.y());
-            if (k >= 0) setKnob(k, 1, clamp(knobValue(k) + notches * 0.02 * fine, 0.0, 1.0));
+            const int k = knobAt(p);
+            if (k >= 0) turnKnob(k, clamp(knobValue(k) + notches * 0.02 * fine, 0.0, 1.0));
         }
     }
 
     void pressed(const Pointer& p) {
-        const double x = p.x(), y = p.y();
-        const int k = knobAt(x, y);
+        const double y = p.y();
+        const int k = knobAt(p);
         if (k >= 0) {
             if (p.doubleClick()) {
-                setKnob(k, 2, 0);
+                knobParam(k).reset();
                 return;
             }
             dragging = 1;
@@ -1759,26 +1741,26 @@ struct Sorrel : Effect {
         }
         for (int m = 0; m < 2; ++m)
             if (p.over(ax + aw - 160 + m * 76, py + 9, 72, 22)) {
-                act(0, mode, m);
+                mode.edit(m);
                 return;
             }
         if (p.over(tx + tw - 70, knobY(6) - 11, 56, 22)) {
-            act(0, follow, follow.on() ? 0 : 1);
+            follow.edit(follow.on() ? 0 : 1);
             return;
         }
         for (int c = 0; c < 4; ++c)
             if (p.over(tx + 92 + c * 58, py + ph - 35, 54, 22)) {
-                act(0, lookahead, c);
+                lookahead.edit(c);
                 return;
             }
         for (int c = 0; c < 2; ++c)
             if (p.over(kx + 16 + c * 102, py + 38, 98, 22)) {
-                act(0, key, c);
+                key.edit(c);
                 return;
             }
         for (int c = 0; c < 3; ++c)
             if (p.over(kx + 16 + c * 68, py + 206, 64, 22)) {
-                act(0, listen, c);
+                listen.edit(c);
                 return;
             }
     }

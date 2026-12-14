@@ -2161,18 +2161,6 @@ struct Umber : Effect {
         return hum;
     }
 
-    // how: 1 a knob position (0..1), 2 the default.
-    void setOne(const Param& p, int how, double v) {
-        if (how == 1)
-            p.editNormalized(v);
-        else
-            p.reset();
-    }
-    void setKnob(int k, int how, double v) {
-        if (k < 0 || k >= kKnobs) return;
-        setOne(knobParam(k), how, v);
-    }
-
     // Where a knob's arc starts: the middle for the two-sided ones.
     double knobFrom(int k) const {
         if (k == 0 || k == 2 || k == 4 || k == 5 || k == 6 || k == 10 || k == 16) return 0.5;
@@ -2658,12 +2646,9 @@ struct Umber : Effect {
 
     // --- the pointer --------------------------------------------------------------------------
 
-    int knobAt(double x, double y) const {
-        for (int k = 0; k < kKnobs; ++k) {
-            const double dx = x - knobX(k), dy = y - knobY(k);
-            const double r = knobR(k) + 6;
-            if (dx * dx + dy * dy <= r * r) return k;
-        }
+    int knobAt(const Pointer& p) const {
+        for (int k = 0; k < kKnobs; ++k)
+            if (p.within(knobX(k), knobY(k), knobR(k) + 6)) return k;
         return -1;
     }
 
@@ -2678,8 +2663,9 @@ struct Umber : Effect {
         }
         hoverX = p.x();
         hoverY = p.y();
-        if (a == PointerAction::Move) {
-            hotKnob = knobAt(p.x(), p.y());
+        if (a == PointerAction::Move || a == PointerAction::Release) {
+            if (a == PointerAction::Release) dragging = 0;
+            hotKnob = knobAt(p);
             return;
         }
         if (a == PointerAction::Press) {
@@ -2689,16 +2675,11 @@ struct Umber : Effect {
         if (a == PointerAction::Drag) {
             if (dragging == 1) {
                 knobPos = clamp(knobPos - p.dy() * fine / 220.0, 0.0, 1.0);
-                setKnob(dragKnob, 1, knobPos);
+                knobParam(dragKnob).editNormalized(knobPos);
             } else if (dragging == 2) {
                 drive.edit(drive.value() + p.dx() * fine * 0.12);
                 bias.edit(bias.value() - p.dy() * fine * 0.003);
             }
-            return;
-        }
-        if (a == PointerAction::Release) {
-            dragging = 0;
-            hotKnob = knobAt(p.x(), p.y());
             return;
         }
         if (a == PointerAction::Wheel) {
@@ -2707,20 +2688,20 @@ struct Umber : Effect {
                 drive.edit(drive.value() + notches * 0.5 * fine);
                 return;
             }
-            const int k = knobAt(p.x(), p.y());
+            const int k = knobAt(p);
             if (k >= 0)
-                setKnob(k, 1, clamp(knobParam(k).normalized() + notches * 0.02 * fine, 0.0, 1.0));
+                knobParam(k).editNormalized(
+                    clamp(knobParam(k).normalized() + notches * 0.02 * fine, 0.0, 1.0));
         }
     }
 
     void toggleOf(const Param& t) { t.edit(t.on() ? 0 : 1); }
 
     void pressed(const Pointer& p) {
-        const double x = p.x(), y = p.y();
-        const int k = knobAt(x, y);
+        const int k = knobAt(p);
         if (k >= 0) {
             if (p.doubleClick()) {
-                setKnob(k, 2, 0);
+                knobParam(k).reset();
                 return;
             }
             dragging = 1;

@@ -1850,16 +1850,6 @@ struct Sundew : Effect {
 
     // --- the pointer ---------------------------------------------------------------------------
 
-    // how: 0 a value in its unit, 1 a knob position (0..1), 2 the default.
-    void act(int how, const Param& p, double v) {
-        if (how == 0)
-            p.edit(v);
-        else if (how == 1)
-            p.editNormalized(v);
-        else
-            p.reset();
-    }
-
     const Param& knobParam(int k) const {
         if (k == 0) return threshold;
         if (k == 1) return ratioSet;
@@ -1874,17 +1864,9 @@ struct Sundew : Effect {
         return link;
     }
 
-    void setKnob(int k, int how, double v) {
-        if (k < 0 || k >= 11) return;
-        act(how, knobParam(k), v);
-    }
-
-    int knobAt(double x, double y) const {
-        for (int k = 0; k < 9; ++k) {
-            const double dx = x - knobX(k), dy = y - knobYOf(k);
-            const double r = knobR(k) + 6;
-            if (dx * dx + dy * dy <= r * r) return k;
-        }
+    int knobAt(const Pointer& p) const {
+        for (int k = 0; k < 9; ++k)
+            if (p.within(knobX(k), knobYOf(k), knobR(k) + 6)) return k;
         return -1;
     }
 
@@ -1898,7 +1880,7 @@ struct Sundew : Effect {
 
     void sliderTo(int k, double x) {
         const double from = k == 9 ? kHpf : kLink;
-        setKnob(k, 1, clamp((x - from) / kSliderW, 0.0, 1.0));
+        knobParam(k).editNormalized(clamp((x - from) / kSliderW, 0.0, 1.0));
     }
 
     void pointer(const Pointer& p) {
@@ -1912,8 +1894,9 @@ struct Sundew : Effect {
         }
         hoverX = p.x();
         hoverY = p.y();
-        if (a == PointerAction::Move) {
-            hotKnob = knobAt(p.x(), p.y());
+        if (a == PointerAction::Move || a == PointerAction::Release) {
+            if (a == PointerAction::Release) dragging = 0;
+            hotKnob = knobAt(p);
             return;
         }
         if (a == PointerAction::Press) {
@@ -1923,7 +1906,7 @@ struct Sundew : Effect {
         if (a == PointerAction::Drag) {
             if (dragging == 1) {
                 knobPos = clamp(knobPos - p.dy() * fine / 220.0, 0.0, 1.0);
-                setKnob(dragKnob, 1, knobPos);
+                knobParam(dragKnob).editNormalized(knobPos);
             } else if (dragging == 2) {
                 sliderTo(dragKnob, p.x());
             } else if (dragging == 3) {
@@ -1942,11 +1925,6 @@ struct Sundew : Effect {
             }
             return;
         }
-        if (a == PointerAction::Release) {
-            dragging = 0;
-            hotKnob = knobAt(p.x(), p.y());
-            return;
-        }
         if (a == PointerAction::Wheel) {
             const double notches = p.wheel();
             if (p.over(gx, gy, gw, gh)) {
@@ -1958,19 +1936,20 @@ struct Sundew : Effect {
                     clamp(ratioSet.normalized() + notches * 0.02 * fine, 0.0, 1.0));
                 return;
             }
-            int k = knobAt(p.x(), p.y());
+            int k = knobAt(p);
             if (k < 0) k = sliderAt(p.x(), p.y());
             if (k >= 0)
-                setKnob(k, 1, clamp(knobParam(k).normalized() + notches * 0.02 * fine, 0.0, 1.0));
+                knobParam(k).editNormalized(
+                    clamp(knobParam(k).normalized() + notches * 0.02 * fine, 0.0, 1.0));
         }
     }
 
     void pressed(const Pointer& p) {
         const double x = p.x(), y = p.y();
-        const int k = knobAt(x, y);
+        const int k = knobAt(p);
         if (k >= 0) {
             if (p.doubleClick()) {
-                setKnob(k, 2, 0);
+                knobParam(k).reset();
                 return;
             }
             dragging = 1;
@@ -1981,7 +1960,7 @@ struct Sundew : Effect {
         const int s = sliderAt(x, y);
         if (s >= 0) {
             if (p.doubleClick()) {
-                setKnob(s, 2, 0);
+                knobParam(s).reset();
                 return;
             }
             dragging = 2;
@@ -2009,23 +1988,23 @@ struct Sundew : Effect {
         }
         // Characters.
         for (int c = 0; c < 6; ++c)
-            if (p.over(cx0 + 8, rowY + c * rowH, cw - 16, rowH - 3)) act(0, character, c);
+            if (p.over(cx0 + 8, rowY + c * rowH, cw - 16, rowH - 3)) character.edit(c);
         // The key strip.
         const double cy = ky + 35;
-        if (p.over(kKey, cy - 11, 70, 22)) act(0, key, 0);
-        if (p.over(kKey + 76, cy - 11, 70, 22)) act(0, key, 1);
-        if (p.over(kStereo, cy - 11, 44, 22)) act(0, stereo, 0);
-        if (p.over(kStereo + 50, cy - 11, 44, 22)) act(0, stereo, 1);
-        if (p.over(kAhead, cy - 11, 36, 22)) act(0, lookahead, 0);
-        if (p.over(kAhead + 40, cy - 11, 30, 22)) act(0, lookahead, 1);
-        if (p.over(kAhead + 74, cy - 11, 30, 22)) act(0, lookahead, 2);
-        if (p.over(kAhead + 108, cy - 11, 30, 22)) act(0, lookahead, 3);
-        if (p.over(kListen, cy - 11, 40, 22)) act(0, listen, 0);
-        if (p.over(kListen + 44, cy - 11, 44, 22)) act(0, listen, listen.index() == 1 ? 0 : 1);
-        if (p.over(kListen + 92, cy - 11, 54, 22)) act(0, listen, listen.index() == 2 ? 0 : 2);
+        if (p.over(kKey, cy - 11, 70, 22)) key.edit(0);
+        if (p.over(kKey + 76, cy - 11, 70, 22)) key.edit(1);
+        if (p.over(kStereo, cy - 11, 44, 22)) stereo.edit(0);
+        if (p.over(kStereo + 50, cy - 11, 44, 22)) stereo.edit(1);
+        if (p.over(kAhead, cy - 11, 36, 22)) lookahead.edit(0);
+        if (p.over(kAhead + 40, cy - 11, 30, 22)) lookahead.edit(1);
+        if (p.over(kAhead + 74, cy - 11, 30, 22)) lookahead.edit(2);
+        if (p.over(kAhead + 108, cy - 11, 30, 22)) lookahead.edit(3);
+        if (p.over(kListen, cy - 11, 40, 22)) listen.edit(0);
+        if (p.over(kListen + 44, cy - 11, 44, 22)) listen.edit(listen.index() == 1 ? 0 : 1);
+        if (p.over(kListen + 92, cy - 11, 54, 22)) listen.edit(listen.index() == 2 ? 0 : 2);
         // Sync, match.
         for (int n = 0; n < 7; ++n)
-            if (p.over(sx + imod(n, 4) * 36, sy + 12 + idiv(n, 4) * 27, 32, 22)) act(0, sync, n);
-        if (p.over(ox + ow - 82, by + 9, 66, 22)) act(0, match, match.on() ? 0 : 1);
+            if (p.over(sx + imod(n, 4) * 36, sy + 12 + idiv(n, 4) * 27, 32, 22)) sync.edit(n);
+        if (p.over(ox + ow - 82, by + 9, 66, 22)) match.edit(match.on() ? 0 : 1);
     }
 };

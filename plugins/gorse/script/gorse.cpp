@@ -1504,40 +1504,18 @@ struct Gorse : Effect {
 
     // --- the pointer ---------------------------------------------------------------------------
 
-    // how: 0 a value in its unit, 1 a knob position (0..1), 2 the default.
-    void act(int how, const Param& p, double v) {
-        if (how == 0)
-            p.edit(v);
-        else if (how == 1)
-            p.editNormalized(v);
-        else
-            p.reset();
+    const Param& knobParam(int k) const {
+        if (k == 0) return attack;
+        if (k == 1) return sustain;
+        if (k == 2) return length;
+        if (k == 3) return sensitivity;
+        if (k == 4) return mix;
+        return output;
     }
 
-    double knobValue(int k) const {
-        if (k == 0) return attack.normalized();
-        if (k == 1) return sustain.normalized();
-        if (k == 2) return length.normalized();
-        if (k == 3) return sensitivity.normalized();
-        if (k == 4) return mix.normalized();
-        return output.normalized();
-    }
-
-    void setKnob(int k, int how, double v) {
-        if (k == 0) act(how, attack, v);
-        if (k == 1) act(how, sustain, v);
-        if (k == 2) act(how, length, v);
-        if (k == 3) act(how, sensitivity, v);
-        if (k == 4) act(how, mix, v);
-        if (k == 5) act(how, output, v);
-    }
-
-    int knobAt(double x, double y) const {
-        for (int k = 0; k < 6; ++k) {
-            const double dx = x - knobX(k), dy = y - knobY(k);
-            const double r = knobR(k) + 6;
-            if (dx * dx + dy * dy <= r * r) return k;
-        }
+    int knobAt(const Pointer& p) const {
+        for (int k = 0; k < 6; ++k)
+            if (p.within(knobX(k), knobY(k), knobR(k) + 6)) return k;
         return -1;
     }
 
@@ -1552,8 +1530,9 @@ struct Gorse : Effect {
         }
         hoverX = p.x();
         hoverY = p.y();
-        if (a == PointerAction::Move) {
-            hotKnob = knobAt(p.x(), p.y());
+        if (a == PointerAction::Move || a == PointerAction::Release) {
+            if (a == PointerAction::Release) dragging = 0;
+            hotKnob = knobAt(p);
             return;
         }
         if (a == PointerAction::Press) {
@@ -1564,7 +1543,7 @@ struct Gorse : Effect {
         if (a == PointerAction::Drag) {
             if (dragging == 1) {
                 knobPos = clamp(knobPos - p.dy() * fine / 220.0, 0.0, 1.0);
-                setKnob(dragKnob, 1, knobPos);
+                knobParam(dragKnob).editNormalized(knobPos);
             } else if (dragging == 2) {
                 length.edit(timeAtX(p.x()));
             } else if (dragging == 3) {
@@ -1572,11 +1551,6 @@ struct Gorse : Effect {
             } else if (dragging == 4) {
                 sustain.edit(sustain - p.dy() * fine / perDb);
             }
-            return;
-        }
-        if (a == PointerAction::Release) {
-            dragging = 0;
-            hotKnob = knobAt(p.x(), p.y());
             return;
         }
         if (a == PointerAction::Wheel) {
@@ -1588,22 +1562,24 @@ struct Gorse : Effect {
                     sustain.edit(sustain + notches * 0.5 * fine);
                 return;
             }
-            const int k = knobAt(p.x(), p.y());
-            if (k >= 0) setKnob(k, 1, clamp(knobValue(k) + notches * 0.02 * fine, 0.0, 1.0));
+            const int k = knobAt(p);
+            if (k >= 0)
+                knobParam(k).editNormalized(
+                    clamp(knobParam(k).normalized() + notches * 0.02 * fine, 0.0, 1.0));
         }
     }
 
     void pressed(const Pointer& p) {
-        const double x = p.x(), y = p.y();
-        const int k = knobAt(x, y);
+        const double x = p.x();
+        const int k = knobAt(p);
         if (k >= 0) {
             if (p.doubleClick()) {
-                setKnob(k, 2, 0);
+                knobParam(k).reset();
                 return;
             }
             dragging = 1;
             dragKnob = k;
-            knobPos = knobValue(k);
+            knobPos = knobParam(k).normalized();
             return;
         }
         if (p.over(px, py, pw, ph)) {
@@ -1628,9 +1604,9 @@ struct Gorse : Effect {
         }
         for (int f = 0; f < 4; ++f)
             if (p.over(sx + 70 + f * 68, focusY, 62, 22)) {
-                act(0, focus, f);
+                focus.edit(f);
                 return;
             }
-        if (p.over(clipX - 38, hy + 62, 76, 112)) act(0, clip, clip.on() ? 0 : 1);
+        if (p.over(clipX - 38, hy + 62, 76, 112)) clip.edit(clip.on() ? 0 : 1);
     }
 };

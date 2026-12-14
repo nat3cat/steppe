@@ -2362,16 +2362,6 @@ struct Bracken : Effect {
 
     // --- the pointer --------------------------------------------------------------------------
 
-    // how: 0 a value in its unit, 1 a knob position (0..1), 2 the default.
-    void act(int how, const Param& p, double v) {
-        if (how == 0)
-            p.edit(v);
-        else if (how == 1)
-            p.editNormalized(v);
-        else
-            p.reset();
-    }
-
     const Param& knobParam(int k) const {
         if (k == 0) return time;
         if (k == 1) return groove;
@@ -2398,17 +2388,13 @@ struct Bracken : Effect {
         return k == 5 ? 1.0 - v : v;
     }
 
-    void setKnob(int k, int how, double v) {
-        if (k < 0 || k >= 17) return;
-        act(how, knobParam(k), k == 5 && how == 1 ? 1.0 - v : v);
+    void turnKnob(int k, double position) {
+        knobParam(k).editNormalized(k == 5 ? 1.0 - position : position);
     }
 
-    int knobAt(double x, double y) const {
-        for (int k = 0; k < 17; ++k) {
-            const double dx = x - knobX(k), dy = y - knobY(k);
-            const double r = knobR(k) + 6;
-            if (dx * dx + dy * dy <= r * r) return k;
-        }
+    int knobAt(const Pointer& p) const {
+        for (int k = 0; k < 17; ++k)
+            if (p.within(knobX(k), knobY(k), knobR(k) + 6)) return k;
         return -1;
     }
 
@@ -2423,8 +2409,9 @@ struct Bracken : Effect {
         }
         hoverX = p.x();
         hoverY = p.y();
-        if (a == PointerAction::Move) {
-            hotKnob = knobAt(p.x(), p.y());
+        if (a == PointerAction::Move || a == PointerAction::Release) {
+            if (a == PointerAction::Release) dragging = 0;
+            hotKnob = knobAt(p);
             return;
         }
         if (a == PointerAction::Press) {
@@ -2434,15 +2421,10 @@ struct Bracken : Effect {
         if (a == PointerAction::Drag) {
             if (dragging == 1) {
                 knobPos = clamp(knobPos - p.dy() * fine / 220.0, 0.0, 1.0);
-                setKnob(dragKnob, 1, knobPos);
+                turnKnob(dragKnob, knobPos);
             } else if (dragging == 2) {
                 dragMap(p.x() - pressX, p.y() - pressY, fine);
             }
-            return;
-        }
-        if (a == PointerAction::Release) {
-            dragging = 0;
-            hotKnob = knobAt(p.x(), p.y());
             return;
         }
         if (a == PointerAction::Wheel) {
@@ -2453,11 +2435,11 @@ struct Bracken : Effect {
             }
             if (p.over(gridX, gridY, 4 * cellW + 12, 4 * cellH + 16) && sync.index() > 0) {
                 const int n = clamp(lengthRank(sync.index()) + (notches > 0 ? 1 : -1), 0, 13);
-                act(0, sync, noteByLength(n));
+                sync.edit(noteByLength(n));
                 return;
             }
-            const int k = knobAt(p.x(), p.y());
-            if (k >= 0) setKnob(k, 1, clamp(knobValue(k) + notches * 0.02 * fine, 0.0, 1.0));
+            const int k = knobAt(p);
+            if (k >= 0) turnKnob(k, clamp(knobValue(k) + notches * 0.02 * fine, 0.0, 1.0));
         }
     }
 
@@ -2468,17 +2450,17 @@ struct Bracken : Effect {
             time.edit(pressTime * exp2(dx * fine / 240.0));
         } else {
             const int n = clamp(lengthRank(pressSync) + roundToInt(dx * fine / 40.0), 0, 13);
-            act(0, sync, noteByLength(n));
+            sync.edit(noteByLength(n));
         }
         feedback.edit(pressFeedback - dy * fine / 260.0);
     }
 
     void pressed(const Pointer& p) {
         const double x = p.x(), y = p.y();
-        const int k = knobAt(x, y);
+        const int k = knobAt(p);
         if (k >= 0) {
             if (p.doubleClick()) {
-                setKnob(k, 2, 0);
+                knobParam(k).reset();
                 return;
             }
             dragging = 1;
@@ -2504,29 +2486,29 @@ struct Bracken : Effect {
                     const int note = cellNote(row, col);
                     // Free keeps the time the note had, so the echoes stay put.
                     if (note == 0 && sync.index() > 0) time.edit(echoTime.value());
-                    act(0, sync, note);
+                    sync.edit(note);
                     return;
                 }
             }
         for (int c = 0; c < 2; ++c)
             if (p.over(946 + c * 56, 104, 52, 20)) {
-                act(0, timeChanges, c);
+                timeChanges.edit(c);
                 return;
             }
         for (int c = 0; c < 3; ++c)
             if (p.over(tgx + c * 84, py + 344, 80, 22)) {
-                act(0, routing, c);
+                routing.edit(c);
                 return;
             }
         if (p.over(tgx + 270, py + 344, 118, 22)) {
-            act(0, reverse, reverse.on() ? 0 : 1);
+            reverse.edit(reverse.on() ? 0 : 1);
             return;
         }
         for (int c = 0; c < 3; ++c)
             if (p.over(cx + 16 + c * 92, py + 38, 84, 58)) {
-                act(0, medium, c);
+                medium.edit(c);
                 return;
             }
-        if (p.over(ox + 16, py + 342, ow - 32, 26)) act(0, freeze, freeze.on() ? 0 : 1);
+        if (p.over(ox + 16, py + 342, ow - 32, 26)) freeze.edit(freeze.on() ? 0 : 1);
     }
 };

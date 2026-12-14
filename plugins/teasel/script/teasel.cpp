@@ -2668,16 +2668,6 @@ struct Teasel : Effect {
 
     // --- the pointer ---------------------------------------------------------------------------
 
-    // how: 0 a value in its unit, 1 a knob position (0..1), 2 the default.
-    void act(int how, const Param& p, double v) {
-        if (how == 0)
-            p.edit(v);
-        else if (how == 1)
-            p.editNormalized(v);
-        else
-            p.reset();
-    }
-
     const Param& knobParam(int k) const {
         if (k == 0) return drive;
         if (k == 1) return character;
@@ -2700,17 +2690,13 @@ struct Teasel : Effect {
         return k == 10 ? 1.0 - v : v;
     }
 
-    void setKnob(int k, int how, double v) {
-        if (k < 0 || k >= 13) return;
-        act(how, knobParam(k), k == 10 && how == 1 ? 1.0 - v : v);
+    void turnKnob(int k, double position) {
+        knobParam(k).editNormalized(k == 10 ? 1.0 - position : position);
     }
 
-    int knobAt(double x, double y) const {
-        for (int k = 0; k < 13; ++k) {
-            const double dx = x - knobX(k), dy = y - knobY(k);
-            const double r = knobR(k) + 6;
-            if (dx * dx + dy * dy <= r * r) return k;
-        }
+    int knobAt(const Pointer& p) const {
+        for (int k = 0; k < 13; ++k)
+            if (p.within(knobX(k), knobY(k), knobR(k) + 6)) return k;
         return -1;
     }
 
@@ -2725,8 +2711,9 @@ struct Teasel : Effect {
         }
         hoverX = p.x();
         hoverY = p.y();
-        if (a == PointerAction::Move) {
-            hotKnob = knobAt(p.x(), p.y());
+        if (a == PointerAction::Move || a == PointerAction::Release) {
+            if (a == PointerAction::Release) dragging = 0;
+            hotKnob = knobAt(p);
             return;
         }
         if (a == PointerAction::Press) {
@@ -2736,7 +2723,7 @@ struct Teasel : Effect {
         if (a == PointerAction::Drag) {
             if (dragging == 1) {
                 knobPos = clamp(knobPos - p.dy() * fine / 220.0, 0.0, 1.0);
-                setKnob(dragKnob, 1, knobPos);
+                turnKnob(dragKnob, knobPos);
             } else if (dragging == 2) {
                 bandLow.edit(min(xToHz(p.x(), 20, 20000, gx, gw), bandHigh / 1.05));
             } else if (dragging == 3) {
@@ -2751,11 +2738,6 @@ struct Teasel : Effect {
             }
             return;
         }
-        if (a == PointerAction::Release) {
-            dragging = 0;
-            hotKnob = knobAt(p.x(), p.y());
-            return;
-        }
         if (a == PointerAction::Wheel) {
             const double notches = p.wheel();
             if (p.over(tx, ty, ts, ts)) {
@@ -2763,20 +2745,20 @@ struct Teasel : Effect {
                 return;
             }
             if (p.over(744, knobY(5) - 22, 60, 22)) {
-                act(0, motionSync, clamp(motionSync.index() + (notches > 0 ? 1 : -1), 0, 13));
+                motionSync.edit(clamp(motionSync.index() + (notches > 0 ? 1 : -1), 0, 13));
                 return;
             }
-            const int k = knobAt(p.x(), p.y());
-            if (k >= 0) setKnob(k, 1, clamp(knobValue(k) + notches * 0.02 * fine, 0.0, 1.0));
+            const int k = knobAt(p);
+            if (k >= 0) turnKnob(k, clamp(knobValue(k) + notches * 0.02 * fine, 0.0, 1.0));
         }
     }
 
     void pressed(const Pointer& p) {
-        const double x = p.x(), y = p.y();
-        const int k = knobAt(x, y);
+        const double x = p.x();
+        const int k = knobAt(p);
         if (k >= 0) {
             if (p.doubleClick()) {
-                setKnob(k, 2, 0);
+                knobParam(k).reset();
                 return;
             }
             dragging = 1;
@@ -2813,47 +2795,47 @@ struct Teasel : Effect {
         }
         for (int st = 0; st < kStyles; ++st)
             if (p.over(styleX(st), styleY(st), 104, 36)) {
-                act(0, style, st);
+                style.edit(st);
                 return;
             }
         for (int c = 0; c < 7; ++c)
             if (p.over(shapeX(c), kShapeY, 32, 20)) {
-                act(0, motionShape, c);
+                motionShape.edit(c);
                 return;
             }
         for (int c = 0; c < 4; ++c)
             if (p.over(targetX(c), kTargetY, 56, 20)) {
-                act(0, motionTarget, c);
+                motionTarget.edit(c);
                 return;
             }
         if (p.over(744, knobY(5) - 22, 60, 22) || p.over(744, knobY(5) + 2, 60, 22)) {
             const int step = x < 774 ? -1 : 1;
-            act(0, motionSync, clamp(motionSync.index() + step, 0, 13));
+            motionSync.edit(clamp(motionSync.index() + step, 0, 13));
             return;
         }
         const double ox0 = ox + 16, w = ow - 32;
         if (p.over(ox0, py + 136, w, 22)) {
-            act(0, autoGain, autoGain.on() ? 0 : 1);
+            autoGain.edit(autoGain.on() ? 0 : 1);
             return;
         }
         for (int c = 0; c < 3; ++c)
             if (p.over(ox0 + c * (w + 4) / 3.0, py + kChannelsY, (w + 4) / 3.0 - 4, 22)) {
-                act(0, channelMode, c);
+                channelMode.edit(c);
                 return;
             }
         for (int c = 0; c < 5; ++c)
             if (p.over(ox0 + c * (w + 4) / 5.0, py + kOverY, (w + 4) / 5.0 - 4, 22)) {
-                act(0, quality, c);
+                quality.edit(c);
                 return;
             }
         for (int c = 0; c < 2; ++c)
             if (p.over(ox0 + c * (w + 4) / 2.0, py + kPhaseY, (w + 4) / 2.0 - 4, 22)) {
-                act(0, phase, c);
+                phase.edit(c);
                 return;
             }
         for (int c = 0; c < 3; ++c)
             if (p.over(ox0 + c * (w + 4) / 3.0, py + kListenY, (w + 4) / 3.0 - 4, 22)) {
-                act(0, listen, c);
+                listen.edit(c);
                 return;
             }
     }

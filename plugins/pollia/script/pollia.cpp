@@ -1763,16 +1763,6 @@ struct Pollia : Effect {
 
     // --- the pointer --------------------------------------------------------------------------
 
-    // how: 0 a value in its unit, 1 a knob position (0..1), 2 the default.
-    void act(int how, const Param& p, double v) {
-        if (how == 0)
-            p.edit(v);
-        else if (how == 1)
-            p.editNormalized(v);
-        else
-            p.reset();
-    }
-
     const Param& knobParam(int k) const {
         if (k == 0) return centre;
         if (k == 1) return range;
@@ -1789,17 +1779,9 @@ struct Pollia : Effect {
         return output;
     }
 
-    void setKnob(int k, int how, double v) {
-        if (k < 0 || k >= 13) return;
-        act(how, knobParam(k), v);
-    }
-
-    int knobAt(double x, double y) const {
-        for (int k = 0; k < 13; ++k) {
-            const double dx = x - knobX(k), dy = y - knobY(k);
-            const double r = knobR(k) + 6;
-            if (dx * dx + dy * dy <= r * r) return k;
-        }
+    int knobAt(const Pointer& p) const {
+        for (int k = 0; k < 13; ++k)
+            if (p.within(knobX(k), knobY(k), knobR(k) + 6)) return k;
         return -1;
     }
 
@@ -1818,8 +1800,9 @@ struct Pollia : Effect {
         }
         hoverX = p.x();
         hoverY = p.y();
-        if (a == PointerAction::Move) {
-            hotKnob = knobAt(p.x(), p.y());
+        if (a == PointerAction::Move || a == PointerAction::Release) {
+            if (a == PointerAction::Release) dragging = 0;
+            hotKnob = knobAt(p);
             return;
         }
         if (a == PointerAction::Press) {
@@ -1829,18 +1812,13 @@ struct Pollia : Effect {
         if (a == PointerAction::Drag) {
             if (dragging == 1) {
                 knobPos = clamp(knobPos - p.dy() * fine / 220.0, 0.0, 1.0);
-                setKnob(dragKnob, 1, knobPos);
+                knobParam(dragKnob).editNormalized(knobPos);
             } else if (dragging == 2) {
                 // Across: the centre, following the pointer; up and down: the range.
                 const double octaves = (p.x() - pressX) * fine * log2(1000.0) / gw;
                 centre.edit(pressCentre * exp2(octaves));
                 range.edit(pressRange - (p.y() - pressY) * fine / 30.0);
             }
-            return;
-        }
-        if (a == PointerAction::Release) {
-            dragging = 0;
-            hotKnob = knobAt(p.x(), p.y());
             return;
         }
         if (a == PointerAction::Wheel) {
@@ -1853,18 +1831,19 @@ struct Pollia : Effect {
                 stages.edit(stages.index() + (notches > 0 ? 1 : -1));
                 return;
             }
-            const int k = knobAt(p.x(), p.y());
+            const int k = knobAt(p);
             if (k >= 0)
-                setKnob(k, 1, clamp(knobParam(k).normalized() + notches * 0.02 * fine, 0.0, 1.0));
+                knobParam(k).editNormalized(
+                    clamp(knobParam(k).normalized() + notches * 0.02 * fine, 0.0, 1.0));
         }
     }
 
     void pressed(const Pointer& p) {
         const double x = p.x(), y = p.y();
-        const int k = knobAt(x, y);
+        const int k = knobAt(p);
         if (k >= 0) {
             if (p.doubleClick()) {
-                setKnob(k, 2, 0);
+                knobParam(k).reset();
                 return;
             }
             dragging = 1;
@@ -1887,25 +1866,25 @@ struct Pollia : Effect {
         }
         for (int c = 0; c < 3; ++c)
             if (p.over(mx + 16 + c * 96, 100, 88, 24)) {
-                act(0, motion, c);
+                motion.edit(c);
                 return;
             }
         for (int s = 0; s < 15; ++s)
             if (p.over(mx + 108 + imod(s, 4) * 48, 220 + idiv(s, 4) * 24, 44, 20)) {
-                act(0, sync, s);
+                sync.edit(s);
                 return;
             }
         for (int s = 0; s < 6; ++s)
             if (p.over(mx + 16 + s * 47.5, 322, 44, 20)) {
-                act(0, shape, s);
+                shape.edit(s);
                 return;
             }
         if (p.over(mx + 156, 360, 140, 22)) {
-            act(0, response, 0);
+            response.edit(0);
             return;
         }
         if (p.over(mx + 156, 388, 140, 22)) {
-            act(0, response, 1);
+            response.edit(1);
             return;
         }
         for (int s = 0; s < 8; ++s)

@@ -1883,36 +1883,16 @@ struct Treeline : Effect {
 
     // --- the pointer ---------------------------------------------------------------------------
 
-    // how: 0 a value in its unit, 1 a knob position (0..1), 2 the default.
-    void act(int how, const Param& p, double v) {
-        if (how == 0)
-            p.edit(v);
-        else if (how == 1)
-            p.editNormalized(v);
-        else
-            p.reset();
+    const Param& knobParam(int k) const {
+        if (k == 0) return gain;
+        if (k == 1) return ceiling;
+        if (k == 2) return release;
+        return target;
     }
 
-    double knobValue(int k) const {
-        if (k == 0) return gain.normalized();
-        if (k == 1) return ceiling.normalized();
-        if (k == 2) return release.normalized();
-        return target.normalized();
-    }
-
-    void setKnob(int k, int how, double v) {
-        if (k == 0) act(how, gain, v);
-        if (k == 1) act(how, ceiling, v);
-        if (k == 2) act(how, release, v);
-        if (k == 3) act(how, target, v);
-    }
-
-    int knobAt(double x, double y) const {
-        for (int k = 0; k < 3; ++k) {
-            const double dx = x - knobX(k), dy = y - knobY;
-            const double r = knobR(k) + 6;
-            if (dx * dx + dy * dy <= r * r) return k;
-        }
+    int knobAt(const Pointer& p) const {
+        for (int k = 0; k < 3; ++k)
+            if (p.within(knobX(k), knobY, knobR(k) + 6)) return k;
         return -1;
     }
 
@@ -1932,8 +1912,9 @@ struct Treeline : Effect {
         }
         hoverX = p.x();
         hoverY = p.y();
-        if (a == PointerAction::Move) {
-            hotKnob = knobAt(p.x(), p.y());
+        if (a == PointerAction::Move || a == PointerAction::Release) {
+            if (a == PointerAction::Release) dragging = 0;
+            hotKnob = knobAt(p);
             return;
         }
         if (a == PointerAction::Press) {
@@ -1944,7 +1925,7 @@ struct Treeline : Effect {
         if (a == PointerAction::Drag) {
             if (dragging == 1) {
                 knobPos = clamp(knobPos - p.dy() * fine / 220.0, 0.0, 1.0);
-                setKnob(dragKnob, 1, knobPos);
+                knobParam(dragKnob).editNormalized(knobPos);
             } else if (dragging == 2) {
                 ceiling.edit(ceiling - p.dy() * fine / perDb);
             } else if (dragging == 3) {
@@ -1954,11 +1935,6 @@ struct Treeline : Effect {
             } else if (dragging == 5) {
                 target.editNormalized(clamp((p.x() - sliderX) / sliderW, 0.0, 1.0));
             }
-            return;
-        }
-        if (a == PointerAction::Release) {
-            dragging = 0;
-            hotKnob = knobAt(p.x(), p.y());
             return;
         }
         if (a == PointerAction::Wheel) {
@@ -1971,22 +1947,24 @@ struct Treeline : Effect {
                 target.edit(target + notches * fine);
                 return;
             }
-            const int k = knobAt(p.x(), p.y());
-            if (k >= 0) setKnob(k, 1, clamp(knobValue(k) + notches * 0.02 * fine, 0.0, 1.0));
+            const int k = knobAt(p);
+            if (k >= 0)
+                knobParam(k).editNormalized(
+                    clamp(knobParam(k).normalized() + notches * 0.02 * fine, 0.0, 1.0));
         }
     }
 
     void pressed(const Pointer& p) {
         const double x = p.x(), y = p.y();
-        const int k = knobAt(x, y);
+        const int k = knobAt(p);
         if (k >= 0) {
             if (p.doubleClick()) {
-                setKnob(k, 2, 0);
+                knobParam(k).reset();
                 return;
             }
             dragging = 1;
             dragKnob = k;
-            knobPos = knobValue(k);
+            knobPos = knobParam(k).normalized();
             return;
         }
         if (onSlider(x, y)) {
@@ -2018,15 +1996,15 @@ struct Treeline : Effect {
             return;
         }
         if (onClock(x, y)) {
-            act(0, accumulate, accumulate.on() ? 0 : 1);
+            accumulate.edit(accumulate.on() ? 0 : 1);
             return;
         }
         if (p.over(applyX, applyY, 86, 20) && abs(suggestedGain() - gain) >= 0.05) {
             gain.edit(suggestedGain());
             return;
         }
-        if (p.over(hx + 72, pillY, 90, 22)) act(0, listen, 0);
-        if (p.over(hx + 170, pillY, 90, 22)) act(0, listen, listen.index() == 1 ? 0 : 1);
-        if (p.over(hx + 268, pillY, 90, 22)) act(0, listen, listen.index() == 2 ? 0 : 2);
+        if (p.over(hx + 72, pillY, 90, 22)) listen.edit(0);
+        if (p.over(hx + 170, pillY, 90, 22)) listen.edit(listen.index() == 1 ? 0 : 1);
+        if (p.over(hx + 268, pillY, 90, 22)) listen.edit(listen.index() == 2 ? 0 : 2);
     }
 };

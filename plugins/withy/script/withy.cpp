@@ -2220,27 +2220,13 @@ struct Withy : Effect {
 
     // --- the pointer --------------------------------------------------------------------------
 
-    // how: 0 a value in its unit, 1 a knob position (0..1), 2 the default.
-    void act(int how, const Param& p, double v) {
-        if (how == 0)
-            p.edit(v);
-        else if (how == 1)
-            p.editNormalized(v);
-        else
-            p.reset();
+    void turnKnob(int k, double position) {
+        knobParam(k).editNormalized(k == 8 ? 1.0 - position : position);
     }
 
-    void setKnob(int k, int how, double v) {
-        if (k < 0 || k >= 13) return;
-        act(how, knobParam(k), k == 8 && how == 1 ? 1.0 - v : v);
-    }
-
-    int knobAt(double x, double y) const {
-        for (int k = 0; k < 13; ++k) {
-            const double dx = x - knobX(k), dy = y - knobY(k);
-            const double r = knobR(k) + 6;
-            if (dx * dx + dy * dy <= r * r) return k;
-        }
+    int knobAt(const Pointer& p) const {
+        for (int k = 0; k < 13; ++k)
+            if (p.within(knobX(k), knobY(k), knobR(k) + 6)) return k;
         return -1;
     }
 
@@ -2255,8 +2241,9 @@ struct Withy : Effect {
         }
         hoverX = p.x();
         hoverY = p.y();
-        if (a == PointerAction::Move) {
-            hotKnob = knobAt(p.x(), p.y());
+        if (a == PointerAction::Move || a == PointerAction::Release) {
+            if (a == PointerAction::Release) dragging = 0;
+            hotKnob = knobAt(p);
             return;
         }
         if (a == PointerAction::Press) {
@@ -2266,7 +2253,7 @@ struct Withy : Effect {
         if (a == PointerAction::Drag) {
             if (dragging == 1) {
                 knobPos = clamp(knobPos - p.dy() * fine / 220.0, 0.0, 1.0);
-                setKnob(dragKnob, 1, knobPos);
+                turnKnob(dragKnob, knobPos);
             } else if (dragging == 2) {
                 dragStrands(p.x() - pressX, p.y() - pressY, fine);
             } else if (dragging == 3) {
@@ -2276,19 +2263,14 @@ struct Withy : Effect {
             }
             return;
         }
-        if (a == PointerAction::Release) {
-            dragging = 0;
-            hotKnob = knobAt(p.x(), p.y());
-            return;
-        }
         if (a == PointerAction::Wheel) {
             const double notches = p.wheel();
             if (p.over(sx, sy, sw, sh)) {
                 depth.editNormalized(depth.normalized() + notches * 0.02 * fine);
                 return;
             }
-            const int k = knobAt(p.x(), p.y());
-            if (k >= 0) setKnob(k, 1, clamp(knobValue(k) + notches * 0.02 * fine, 0.0, 1.0));
+            const int k = knobAt(p);
+            if (k >= 0) turnKnob(k, clamp(knobValue(k) + notches * 0.02 * fine, 0.0, 1.0));
         }
     }
 
@@ -2298,16 +2280,16 @@ struct Withy : Effect {
         if (pressSync == 0)
             rate.edit(pressRate * exp2(dx * fine / 200.0));
         else
-            act(0, sync, clamp(pressSync + roundToInt(dx * fine / 40.0), 1, 13));
+            sync.edit(clamp(pressSync + roundToInt(dx * fine / 40.0), 1, 13));
         depth.editNormalized(clamp(pressDepth - dy * fine / 240.0, 0.0, 1.0));
     }
 
     void pressed(const Pointer& p) {
         const double x = p.x(), y = p.y();
-        const int k = knobAt(x, y);
+        const int k = knobAt(p);
         if (k >= 0) {
             if (p.doubleClick()) {
-                setKnob(k, 2, 0);
+                knobParam(k).reset();
                 return;
             }
             dragging = 1;
@@ -2340,29 +2322,29 @@ struct Withy : Effect {
         }
         for (int s = 0; s < 5; ++s)
             if (p.over(vx + 12, py + 36 + s * 30, vw - 24, 26)) {
-                act(0, style, s);
+                style.edit(s);
                 return;
             }
         for (int n = 2; n <= 8; ++n)
             if (p.over(vx + 16 + (n - 2) * 31, py + 194, 27, 18)) {
-                act(0, voices, n);
-                if (style.index() != 3) act(0, style, 3);
+                voices.edit(n);
+                if (style.index() != 3) style.edit(3);
                 return;
             }
         for (int s = 0; s < 14; ++s)
             if (p.over(syncCellX(s), syncCellY(s), 40, 20)) {
-                act(0, sync, s);
+                sync.edit(s);
                 return;
             }
         for (int s = 0; s < 2; ++s)
             if (p.over(wx + s * 47, wy + wh + 8, 45, 18)) {
-                act(0, shape, s);
+                shape.edit(s);
                 return;
             }
         if (p.over(cx + 80, py + 11, 60, 20)) {
-            act(0, medium, 0);
+            medium.edit(0);
             return;
         }
-        if (p.over(cx + 146, py + 11, 128, 20)) act(0, medium, 1);
+        if (p.over(cx + 146, py + 11, 128, 20)) medium.edit(1);
     }
 };
