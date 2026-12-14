@@ -80,7 +80,9 @@ probes and conformance tests also link host libraries.
 - **Audio (RT) thread** — the backend callback. Executes the current
   `RenderPlan`: reads inputs, runs live-path nodes at device buffer size,
   consumes render-ahead buffers for non-live paths, writes outputs, posts
-  meters into SPSC rings. Never allocates, frees, locks, blocks, logs, throws,
+  meters into SPSC rings. Oversized callbacks play silence, a final branch-free
+  pass zeroes non-finite device outputs and `engine.status.deadline` records
+  quantum timing (ADR-0114). Never allocates, frees, locks, blocks, logs, throws,
   or touches files, except that it may wait for a bridged plug-in's answer
   up to the cycle's bridge deadline (ADR-0081, below). Entry points are annotated `SUPPLE_RT` and every audio-path
   test also runs under RealtimeSanitizer.
@@ -100,7 +102,9 @@ probes and conformance tests also link host libraries.
   internal blocks, into lock-free ring buffers the RT thread consumes. DSP
   tasks follow the RT rules, with the background-only bridge exception below.
   The background pool serves anticipative and offline work. A separate live
-  pool helps the callback with a fork-join per segment (ADR-0024). Every
+  pool helps the callback fork-join the parallel prefix of each segment and
+  large in-process transport resets, with adaptive sizing and early
+  helper exit once tasks are claimed (ADR-0024, ADR-0114). Every
   executor runs each node, plug-ins included, with FTZ and DAZ set and the
   thread's MXCSR restored afterwards, so a node computes alike on any thread,
   in real time and offline; owned audio threads prefault their stacks before
@@ -195,11 +199,18 @@ main thread kills its process. ADR-0024 additionally
 sanctions `supple::rt::wake()`, a nonblocking private futex wake for live
 helpers. ADR-0028 extends that same nonblocking wake to the renderer;
 no other callback waits are allowed. The callback executes ready nodes and joins
-using atomics only; helpers park between segments, and every helper that
-claimed the job must depart before plan state is reused. Unclaimed late
-helpers cannot access retired jobs and need not be awaited. A late in-flight
-node makes the cycle late; no output is discarded (a bridged stage past the
-bridge deadline is the one exception, above). The background pool
+using atomics only. Helpers share only the parallel prefix (`serialFrom`), leave
+early once every prefix task is claimed, park between segments and overlap
+departure with the callback's serial tail before the final join (ADR-0114).
+Every helper that claimed the job must depart before plan state is reused.
+Unclaimed late helpers and stale wakes outside the job's chosen width cannot
+access retired or narrower jobs. In Automatic mode, `LiveDemand` chooses the
+helper count from prefix cost, bridged width and measured callback load. On callback
+transport resets with 16 or more owned instances, the live pool shares
+in-process `reset()` calls under the same graph and helper policy and keeps
+bridged resets sequential on the callback. A late in-flight node makes the
+cycle late; no output is discarded (a bridged stage past the bridge deadline is
+the one exception, above). The background pool
 currently uses atomic wait/notify between jobs and when no task is ready.
 Participation is bounded by graph dependencies and departure is joined
 explicitly (ADR-0023); this pool does not participate in live callback execution.
@@ -305,7 +316,12 @@ via `request_restart`. Model-thread service first publishes a plan that takes
 the instance out of both audio executors and passes its stage through with
 compensation. Once the executors have adopted that plan, the instance restarts
 with its state retained. A changed latency triggers a model-thread plan rebuild
-with new delay compensation; plans are adopted at audio boundaries. Mix-control
+with new delay compensation; plans are adopted at audio boundaries. Device
+period changes adjust the anticipative render-ahead horizon and pre-roll within
+preallocated ring room without restarting, and changed device latencies update
+sync immediately and rebuild plans that depend on device output latency while
+retaining pending latency or plug-in notification reloads across failed deferred
+playrate edits (ADR-0114). Mix-control
 smoothing and Console 9 mode crossfades use 10 ms; structural plugin changes do
 not yet have crossfades. Offline renders are
 unaffected (plans are fixed per render). Full contract: `docs/specs/engine.md`.

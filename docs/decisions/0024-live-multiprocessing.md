@@ -31,6 +31,11 @@ adds macOS/Windows mechanisms while retaining these Linux semantics.
 adds PortAudio on macOS/Windows and device-derived, self-applied helper policies;
 Linux mechanisms and callback publication/lifetime rules remain unchanged.
 
+**Amendment, 2026-12-14:** [ADR-0114](0114-callback-deadlines-device-timing-and-live-helpers.md)
+amends §1, §2, §3 and §7 for serial-tail release, early helper exit once tasks
+are claimed, adaptive Automatic helper sizing and parallel in-process transport
+resets.
+
 ## Context
 
 Four independent live Ferric instances exhaust one callback core at 64 and

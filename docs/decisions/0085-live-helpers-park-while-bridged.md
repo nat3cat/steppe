@@ -5,6 +5,10 @@
 under [ADR-0081](0081-live-bridged-plugins.md). Contracts: `AGENTS.md` rule 2,
 `docs/specs/engine.md` §2.1 (live pool) and §5 (live deadline).
 
+**Amendment, 2026-12-14:** [ADR-0114](0114-callback-deadlines-device-timing-and-live-helpers.md)
+updates §1 and §2 so idle helpers leave the job once every shared prefix task
+is claimed, and keeps a bridged-width helper floor in Automatic mode.
+
 ## Context
 
 Under ADR-0024 a live helper that finds no ready node spins until its job

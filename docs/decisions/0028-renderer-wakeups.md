@@ -10,6 +10,9 @@ per cycle; it states the exception to the callback's no-wait rule.
 **Platform amendment, 2026-10-14:** [ADR-0035](0035-headless-platform-layer.md)
 adds macOS/Windows mechanisms while retaining these Linux semantics.
 
+**Amendment, 2026-12-14:** [ADR-0114](0114-callback-deadlines-device-timing-and-live-helpers.md)
+adds a renderer wake when a larger device period raises the horizon.
+
 ## Context
 
 The renderer polls every millisecond while stopped and every quarter render

@@ -5,7 +5,9 @@
 separation), ADR-0110 (unified live-edit classification, block faders and
 shared tape table), ADR-0111 (four-bank mix publication, bounded MIDI ordering
 and accounting, streaming recording segments), ADR-0112 (per-stage process fault
-containment, compensated dry recovery and non-finite separation), ARCHITECTURE
+containment, compensated dry recovery and non-finite separation), ADR-0114
+(callback deadline telemetry and scrub, live device periods and latencies,
+adaptive live helpers), ARCHITECTURE
 §3 (threads, channels, RT rules, main-thread budget), §6 (bridging, latency
 changes).
 **Code:** `host/engine` (`supple::engine`), with plugin hosting and the
@@ -1864,10 +1866,12 @@ Plan compilation and retirement reuse resources and bound per-compile work.
 - **Ring recycling.** Frontier and record rings of plans that both executors
   have left return to a main-thread pool on plan collection and are reused on
   the next compile with reset indices (old chunk contents are never read, and
-  already-committed pages avoid re-zeroing). Every ring fits the render-ahead
-  span at 192 kHz in render-quantum chunks plus two, leaving slack for short
-  loop-clipped chunks at lower rates. The pool retains at most as many rings as
-  active plans hold.
+  already-committed pages avoid re-zeroing). Every ring sizes to the frame room
+  fixed at `Engine::start()`—the largest of render-ahead at
+  `max(192 kHz, requested rate)`, `max(8192, requested block) + renderBlock` and
+  two render blocks—in whole render-quantum chunks plus two, leaving slack for
+  loop-clipped chunks and growing device periods without reallocating rings. The
+  pool retains at most as many rings as active plans hold.
 - **Buffer recycling (`buffer_pool.h`).** When `collectPlans` retires a plan,
   `BufferPool` reclaims its stage, node, edge, rack-binding and record-tap
   buffers, voice lists and output event storage. `prepare` takes matching-size
@@ -2159,12 +2163,18 @@ Opening a plug-in GUI or MIDI editor does not currently change classification;
 editor/automation eligibility preferences remain planned (ADR-0014).
 
 - **Anticipative nodes** run on the renderer and background worker pool in
-  larger blocks (default 1024 samples), up to **200 ms** ahead. A nonsplit
-  graph publishes its master into an SPSC ring; a split graph publishes each
+  larger blocks (default 1024 samples). The effective render-ahead horizon is
+  the largest of two render blocks, `max(period, block) + renderBlock` and the
+  configured render-ahead time (default **200 ms**) at the granted rate, clamped
+  to the ring room fixed at start (§1.6, ADR-0114). Device period changes update
+  the atomic horizon and pre-roll live without resizing rings, waking the
+  renderer on growth and warning if a period exceeds ring room. A nonsplit graph
+  publishes its master into an SPSC ring, and a split graph publishes each
   renderer-to-live frontier edge into a ring. The callback consumes those
-  buffers at device block size. Parameter edits can take effect at that
-  horizon. A seek/structural edit establishes a new epoch and prerolls;
-  starvation after priming counts as an anticipation miss.
+  buffers at device block size. Parameter edits can take effect at that horizon.
+  A seek or structural edit establishes a new epoch and pre-rolls to
+  `min(max(renderBlock, cycleFrames, period), horizon)` frames (or a full ring).
+  Starvation after priming counts as an anticipation miss.
   **Renderer waits (ADR-0028):** while stopped, its share processes at the
   next render-block deadline. A process/flush request or queued parameter edit
   can bring that deadline forward, to at least 1 ms after the previous stopped
@@ -2186,9 +2196,9 @@ editor/automation eligibility preferences remain planned (ADR-0014).
   queued active VST3/bridged `setParam` edits; `takeProcessRequest()` consumes
   them together with any CLAP request.
 - **Live nodes** run on the callback and its separate bounded live pool
-  (ADR-0024). With anticipation disabled this executor runs the entire graph.
-  Limit 1 processes it serially. Bridged stages on live nodes are processed
-  there too, under the cycle's bridge deadline (§5, ADR-0081).
+  (ADR-0024, ADR-0114). With anticipation disabled this executor runs the entire
+  graph. Limit 1 processes it serially. Bridged stages on live nodes are
+  processed there too, under the cycle's bridge deadline (§5, ADR-0081).
 
 ### 2.2 Worker pool
 
@@ -2215,7 +2225,8 @@ start, including project replacement and device recovery, maps a nonzero limit t
 options request automatic workers; explicit `EngineOptions::workers` takes
 precedence. Both live and background pools use this capacity independently; it is not a
 total process thread limit. Already running pools and offline export's
-`threads` option are unchanged. Automatic retains the CPU-mask-derived capacity and graph-aware
+`threads` option are unchanged. Automatic retains the CPU-mask-derived capacity and
+graph-aware
 participation; an explicit limit is also graph-bounded.
 
 DSP tasks are RT-safe; ADR-0013 separately permits synchronous bridge futex
@@ -2287,70 +2298,82 @@ the role, never the product: `audio-render` (renderer), `audio-bg-N`
 library (PipeWire's `data-loop.N`) and keeps its name. `pw-top` lists graph
 nodes, not threads; it shows the JACK client name.
 
-**Live pool (ADR-0024).** `LiveWorkers` shares the graph/ready-queue
-representation, but never calls the blocking background executor. Each segment
-publishes its immutable transport, device inputs and frontier buffers, opens
-the job, then advances selected helpers' private 32-bit sequences and calls
-`rt::wake`. This core-base API issues only `FUTEX_WAKE_PRIVATE` under the scoped
-RTSan exception; its blocking `rt::wait` companion belongs only to idle helpers
-and rechecks the acquire-loaded word after spurious wakes/EINTR. Both require a
-live, naturally aligned lock-free 32-bit atomic and one waiter per word. C++
-atomics publish the job; futex calls convey no memory order.
+**Live pool (ADR-0024, ADR-0114).** `LiveWorkers` shares the graph and
+ready-queue representation separately from the blocking background executor. Each
+segment publishes immutable transport, device inputs and frontier buffers, opens
+the job, advances selected helpers' private 32-bit sequences and calls
+`rt::wake` (`FUTEX_WAKE_PRIVATE` under the scoped RTSan exception). Idle helpers
+use `rt::wait`, rechecking the acquire-loaded word after spurious wakes or
+`EINTR`. Both require a live, naturally aligned lock-free 32-bit atomic and one
+waiter per word. C++ atomics publish the job.
 
-The plain job pointer/function/context are published while closed, after the
-previous join has excluded all readers. Opening is a seq_cst store. Each waking
-helper increments active (seq_cst), then reads open (seq_cst): only if open may
-it read job fields and help; otherwise it touches no job state. It decrements
-active with release after all accesses. When all nodes finish, the callback
-closes open (seq_cst) and spins on active (seq_cst) until zero. This store-load
-handshake needs seq_cst on both sides: either the callback observes the claim
-or the helper observes closed. A helper preempted before claiming does not
-retain the job; an old wake may harmlessly claim the next open job.
+Plain job fields (graph, function, context, claimed target, parallel end, chosen
+width and bridge deadline) are published while closed after the previous join
+excludes all readers. Opening uses a `seq_cst` store. A waking helper increments
+`active` (`seq_cst`), then checks `open` (`seq_cst`) and `index < width` so
+stale wakes from wider jobs do not enter narrower ones. Only then may it read
+job fields and help. It decrements `active` with release after all accesses.
 
-The callback helps execute ready nodes and spins on atomics (CPU relax only)
-while work or claimed departures remain. Helpers spin only within that job and
-park between segments, with no post-cycle spin. The one exception
-(ADR-0085): while a bridged call of the job blocks past its spin under the
-live deadline (`host::LiveBridgeBlocked`, counted in the pool's
-`host::LiveBridgeWaiters`, which `run` sets on the callback and each helper),
-an idle helper parks on its own futex word, after setting its parked bit and
-a fence, and only if the count is still nonzero. The call's end (decrement,
-fence, read the bits) wakes every parked helper; a push wakes as many as it
-pushed, best effort. No helper is parked past its job, since the job's last
-node ends after its waits. In-process jobs never park: the count is read
-once per idle spin and the parked bits once per push, relaxed. Participation uses the chain
-cover, configured capacity and usable CPUs minus one; a chain runs directly
-without queue/wake traffic. The callback joins a helper preempted after claiming,
-including after completing DSP. No helper touches the job after its departure
-acknowledgement. Only after join may the callback publish
-meters/plug-in outputs, capture recording, reset/relocate, adopt a plan, or
-acknowledge a newer generation. This extends existing plan reclamation and
-ownership tokens to every helper. There is no late-output discard, timeout or
-rerun: a late in-flight node makes its cycle late. A processing error still joins
-all work before silencing/counting the failed segment; it never cancels in-flight
-plug-in state. Summation order and numeric policy (§2.4) remain identical to
-offline processing. Bridged stages run on the callback and on helpers alike:
-`LiveWorkers::run` hands the callback's bridge deadline to every helper that
-claims the job (ADR-0081).
+`TaskGraph::build()` computes `serialFrom`: tasks `[serialFrom, size())` form
+the strictly sequential suffix where each task depends on every earlier task
+(such as summing busses and the master chain, `0` for a chain, `size()` when
+none exists). `LiveWorkers::run` publishes only the parallel prefix
+`[0, serialFrom)` and records the ready-queue head count where every prefix task
+is claimed. An idle helper that observes all prefix tasks claimed leaves the job
+immediately and decrements `active`. Only the callback waits until all prefix
+tasks finish, closes `open` (`seq_cst`), runs the serial tail
+`[serialFrom, size())` itself while helpers depart, and then spins on `active`
+(`seq_cst`) until zero.
+
+While prefix tasks remain unclaimed, the callback spins with CPU relax and
+helpers spin except while a bridged call blocks past its spin under the live
+deadline (ADR-0085): an idle helper sets its parked bit, fences, rechecks the
+blocked count and parks on its futex word. A blocked call's end (decrement,
+fence, read bits) wakes every parked helper, and a push wakes up to the number
+pushed, best effort. In-process jobs never park. No helper touches job state
+after acknowledging departure. Only after join may the callback publish outputs,
+record, reset, relocate, adopt a plan or acknowledge a generation. There is no
+late-output discard, timeout or rerun, and a processing error still joins all
+work. Summation order and numeric policy (§2.4) match offline processing, and
+helpers inherit the callback's bridge deadline (ADR-0081).
+
+Maximum participation is `min(helpers, parallelism - 1)` capped by usable CPUs
+minus one, and chains run directly on the callback. Explicit worker counts use
+that full capped width. Under Automatic (`workers < 0`), `LiveDemand` adapts
+helper width from static prefix cost and observed callback timing: plan
+compilation weights `[0, serialFrom)` by 1 per task, 1 per stage or rack module
+and 28 extra per runnable instrument, seeding `weight / 160` helpers, with a
+floor of `min(cap, max(0, min(parallelism, bridgedTasks) - 1))` to overlap
+bridged waits (ADR-0085). Graph shape changes scale the level proportionally by
+weight ratio, clamp between floor and cap (at least the seed) and reset window
+counters. Over 128-callback windows (growing after at least 16 callbacks), more
+than one callback above 28% of period (elevated helpers) or 40% (normal helpers)
+adds one helper up to cap, doubling quiet hold up to 64 windows on immediate
+rebound. After `hold` (initially 4) consecutive windows with at most one
+callback above 15% of period, one helper is removed down to the floor.
+
+On transport resets (`Engine::resetOwned`), when a callback executor (`Callback`
+or `Live`) owns 16 or more instances, its graph has `parallelism > 1` and the
+live pool has helpers, in-process `reset()` calls run across the callback and
+live helpers under the same graph and helper policy. Bridged resets stay
+sequential on the callback under its bridge deadline. The renderer resets on its
+own thread.
 
 `Backend::liveThreadCapacity()` and `prepareLiveThread(native_handle)` run on
 main after backend start, before publishing the pool to callbacks. Unknown
-backends refuse setup by default; normal/dummy backends explicitly accept
-normal helpers. JACK reads the actual callback thread's policy/priority and
-allowed CPU set through its optional client-thread API and pthread queries.
-Live capacity is capped to CPUs common to callback and caller minus one.
-SCHED_FIFO/RR callbacks require helpers at the same priority with SCHED_FIFO:
-try `jack_acquire_real_time_scheduling`, then pthread scheduling within
-RLIMIT_RTPRIO, and verify the result. Non-RT JACK uses normal helpers. Failed
-setup/capacity disables the pool and retains serial processing with an
-actionable warning. No affinity or system configuration is changed; externally
-changing CPU affinity while running requires an engine restart. The backend
-stops before helpers are destroyed. `Engine::liveHelpers()` reports enabled
-capacity; `engine.start`/`engine.status` expose `live_helpers` and `warnings`
-(including plan and scheduling warnings), zero/empty when stopped apart from
-optional process-control failures described below. These are
-capacity, not a count of participants in every segment. Automatic enables this
-path; Audio processing threads Limit 1 disables it on next start.
+backends refuse setup by default, and normal or dummy backends accept normal
+helpers. JACK reads the callback thread's policy, priority and allowed CPU set
+through its optional client-thread API and pthread queries, capping live
+capacity to common CPUs minus one. `SCHED_FIFO`/`RR` callbacks require
+`SCHED_FIFO` helpers at the same priority (trying
+`jack_acquire_real_time_scheduling`, then pthread scheduling within
+`RLIMIT_RTPRIO`, and verifying the result). Non-RT JACK uses normal helpers.
+Failed setup disables the pool and warns. Affinity and system config stay
+untouched, and external affinity changes need an engine restart. The backend
+stops before helpers are destroyed. `engine.start` and `engine.status` report
+enabled capacity (`live_helpers`) and `warnings` (zero and empty when stopped,
+with optional process-control failures still reported). Automatic enables
+adaptive live processing, and Limit 1 disables helpers on next start.
 
 ### 2.3 The RT cycle
 
@@ -2452,6 +2475,21 @@ the entry and counts it (`engine.status.meter_drops`, per producer). Offline
 renders do not meter at all (no bank: zero cost), and the publishers never
 touch the signal, so renders stay bit-identical.
 
+**Callback deadlines, oversize guards and output scrub (ADR-0114).** Both
+callback executors (`Callback` and split `Live`) reject callbacks longer than
+the plan block size by outputting silence, holding timeline position and
+counting `deadline.oversize` separately from `process_errors`. After audition
+and LTC output and before the hardware MIDI lead delay, a branch-free pass
+replaces any NaN or infinite sample on opened device outputs with `0.0f` and
+adds replacements to `deadline.nonfinite_samples`. Finite values pass untouched
+without clipping. `engine.status.deadline` (reset at `Engine::start()`, zero
+while stopped) times every nonzero-frame callback quantum (including MIDI lead
+delay and wakes) against its `frames / sampleRate` budget in a single-writer
+histogram. Each bucket rounds load up to the next whole percent, capped at
+200%. The counts and p99 come from one copy of the buckets. The report
+includes `quanta`, `over_budget`, nearest-rank `p99_load`, `max_us`, `oversize`
+and `nonfinite_samples`. The device and bridge `xruns` count stays separate.
+
 Everything in this cycle is `SUPPLE_RT` and runs under rtsan in the `rtsan`
 preset's engine tests (with the dummy backend). Step 1 is the executor's
 adoption (§1.6), and a new transport epoch its epoch leave and transition
@@ -2536,8 +2574,9 @@ threads do:
 
 - `StartConstants` (`start_`): written by `start()` before the backend runs
   and cleared by `stop()` once it has stopped, read only in between (device
-  channels and rate, MIDI source, render-ahead frames, the ring, both worker
-  pools, the hardware MIDI runtime, the granted config, options).
+  channels and rate, MIDI source, ring room and main-thread horizon copy, the
+  ring, both worker pools, the hardware MIDI runtime, the granted config,
+  options).
 - `ControlState` (`control_`): the main thread's (commands, `load()`,
   `service()`, `start()`, `stop()`): plans and pools, the latest session and
   compile, warnings, write holds, rate preparation, the launch log and its
@@ -2558,7 +2597,8 @@ threads do:
   `launchLeavePending_`, `launchLeaveUndos_`, `launchPassedEpoch_`.
 - `Shared` (`shared_`): one struct per protocol, its writers and readers in
   its comment: `xport` (the transport seqlock), `handoff` (plan handoff and
-  generations), `rendered` (renderer progress and wakes), `played` (callback
+  generations), `rendered` (renderer progress, wakes, live horizon and device
+  period), `played` (callback
   progress and the reported position), `launch` (slots, ack and drop rings,
   horizons), `outputs`, `counters`, `sync`, `audition`, `count`, `rate`,
   `recording`, `shutdown`, and the test hooks an executor reads.
@@ -3344,11 +3384,21 @@ clips recovery without truncating the physical WAV.
   and their punch range: their items are silent there (a per-sample range
   check on the items buffer) or, with punch off, left out of the plan.
   `transport.record` sets it and reloads before starting; stop clears it.
-- **Backends** (ADR-0004): JACK (dlopen), dummy, offline in P4; buffer-size,
-  sample-rate and device changes stop the engine cleanly, rebuild the plan,
-  and restart; xruns are counted (backend callbacks + our own deadline
-  misses) and emitted as `engine.xrun` events with context (block size,
-  load, which node was slowest).
+- **Backends** (ADR-0004, ADR-0038, ADR-0114): JACK (`dlopen`), native
+  PortAudio (macOS/Windows), dummy and offline. Sample-rate changes and device
+  loss stop the engine cleanly, rebuild the plan and restart (`restart_needed`).
+  Device period (buffer-size) changes run without restarting: JACK and PortAudio
+  split large periods into chunks up to the plan block size, and
+  `Engine::service()` (from one `backend->status()` read per `EngineApp::tick`)
+  updates the anticipative horizon and pre-roll within preallocated ring room,
+  warning if a period outgrows that room (§2.1). JACK binds optional
+  `jack_set_graph_order_callback` to wake main when routing or port latencies
+  move. Updated device latencies apply immediately to external sync, LTC, meter
+  clocks and new recordings, and trigger one plan recompile per new output
+  latency when the active plan depends on it (rate-enabled plans or hardware
+  MIDI lead routes). `engine.status.xruns` sums backend xruns and `bridge_late`
+  cycles, and `engine.status.deadline` reports callback quantum timing, oversize
+  guards and scrubbed non-finite outputs (§2.3).
 
 CLAP plugins without audio-ports-activation follow each block's key buffers
 without restarting when a route changes. Their activation-time key flag does
@@ -3779,9 +3829,10 @@ outside the project ("File audition" above, ADR-0094); errors
 padding, `lat_in` (the forward arrival diagnostic), `lat_chain` (compensated
 chain latency), and `timeline_shift` (processing position minus node-input
 timeline position). There is no registered `engine.graph` command.
-Events: `transport.changed`, `engine.xrun`, `engine.stats` (1 Hz),
-`meters` (rate-limited, subscribe per track), `fx.failed`,
-`record.progress`.
+Use `engine.status` for xrun counts and callback deadlines (§2.3).
+The app emits `engine.restarting` and `engine.error` for device changes and
+errors, `fx.failed` for failed processors and `record.error` or
+`record.warning` for recording problems.
 
 The GUI, headless socket and stdio MCP servers drive **main-thread service** on
 notifications and the nearest deadline (ADR-0030), using `EngineApp::tick()`
@@ -4087,7 +4138,8 @@ harness. See the tooling README for schemas, limits and invocation details.
 - **Anticipative processing** (ADR-0012, `EngineOptions`, default on): a
   renderer thread owns the plan, the plugin lifecycle and the render
   position, renders the whole graph (nothing is live yet) in 1024-frame
-  blocks into an SPSC ring of epoch-tagged chunks kept 200 ms ahead, and the
+  blocks into an SPSC ring of epoch-tagged chunks kept at the live render-ahead
+  horizon (default 200 ms, §2.1), and the
   callback only copies chunk frames. Seek and pause bump the epoch on the
   main thread; the callback drops older chunks at its next cycle (pause is
   silent at once, a seek never plays stale audio); the renderer relocates —
@@ -4105,20 +4157,14 @@ harness. See the tooling README for schemas, limits and invocation details.
   from the callback, with a safety bound of half the playback buffer span
   (1 s while stopped, held or all live). Misses (no chunk while playing, after
   the pre-roll) are counted (`engine.status.anticipation_misses`). The
-  pre-roll of a start or a seek lasts until the renderer has rendered a whole
-  render block of the epoch and the callback's whole cycle (that at most the
-  render-ahead span), in the output ring or the frontier rings: never a first
-  chunk cut short, such as a launch from stop whose compensated tracks switch
-  a few frames in, or a loop wrap. It also ends when a ring the
-  renderer writes is full, so it can render no more until the callback
-  plays: a loop shorter than the rings' chunks fills them first (see "Rings
-  are recycled"). Until then the
-  callback plays silence and time holds still. The pre-roll ends with the
-  first frame played: the rest of that cycle, past a loop wrap too, plays on.
-  A cycle that has played audio and then runs short counts a miss, the cycle
-  that ends the pre-roll included. *(Amended 2026-11-21,
-  ADR-0012 note: priming took any chunk, so a launch from stop played its
-  first frames and then a gap, counted or not.)* `stop()`
+  pre-roll of a start or seek lasts until the renderer has rendered a whole
+  render block of the epoch, the callback's cycle and the device's period
+  (capped at the live render-ahead horizon, §2.1), or until an output or
+  frontier ring fills (as on a short loop). Until then the callback plays
+  silence and time holds still. The pre-roll ends with the first frame played:
+  the rest of that cycle, past a loop wrap too, plays on, and a cycle that plays
+  audio and then runs short counts a miss. *(Amended 2026-11-21, ADR-0012 note,
+  and 2026-12-14, ADR-0114.)* `stop()`
   joins the renderer first; it stops every plugin as it ends. With
   `anticipative = false` the old in-callback renderer runs (the reference,
   and the base for live nodes).
@@ -4375,6 +4421,15 @@ parameter's automation until a subsequent rescan or explicit engine load. Clear
 Envelopes remain in the model. A rescan after a clear in the same service batch
 re-enables it; a clear after a rescan remains effective. Changes are heard at
 normal plan-adoption boundaries, including the anticipative edit horizon.
+
+While a playrate edit is deferred, `Engine::service()` defers device-latency
+reload latching so the deferred compile reads the current latency when it runs
+and a failed deferred compile leaves the moved latency pending (ADR-0114).
+Consumed plug-in notification reloads and held-live departures during deferral
+coalesce into a pending reload flag. A succeeding compile clears the flag. A
+failed deferred compile or a reload that becomes deferred leaves the flag set so
+`service()` runs one reload on the playing session once deferral clears, and
+`stop()` clears it.
 
 `Engine::takePluginOutputs()` is main-thread only. Each record contains FX id,
 plan generation, the patch sequence read before its block was processed

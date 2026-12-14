@@ -20,6 +20,10 @@ nonblocking callback futex-wake exception to buffer-space notifications.
 playrate with a shared timeline clock and source conversion in device-time
 graphs; model/command support precedes DSP integration.
 
+**Amendment, 2026-12-14:** [ADR-0114](0114-callback-deadlines-device-timing-and-live-helpers.md)
+sets the live render horizon from device timing and adapts callback helper
+participation to measured load.
+
 ## Context
 
 The engine runs every node inside the audio callback, on one core. Phase 4

@@ -132,3 +132,4 @@ current state.
 | [0111](0111-bounded-mix-midi-and-recording-publication.md) | Coherent mix controls, bounded MIDI ordering and streaming loop history | Accepted |
 | [0112](0112-per-stage-process-fault-containment.md) | Contain processing failures at the plug-in stage | Accepted |
 | [0113](0113-shared-player-and-script-reset.md) | Share the Script Player build and generate audio reset routines | Accepted |
+| [0114](0114-callback-deadlines-device-timing-and-live-helpers.md) | Callback deadlines, device timing and adaptive live helpers | Accepted |
