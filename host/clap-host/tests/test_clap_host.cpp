@@ -2500,6 +2500,7 @@ namespace {
 // requests it receives in turn, the n-th (from 1) only once `allowed` >= n.
 // The gate is an atomic, so nothing depends on timing: a call made under a
 // deadline already past is late exactly when the peer holds its request.
+using Outcome = Instance::ProcessResult;
 struct GatedPeer {
     bridge::Layout layout{64, 2, 2};
     bridge::Header* header = nullptr;
@@ -2619,13 +2620,14 @@ TEST_CASE("a late bridged request stays outstanding when its number wraps throug
     std::fill(buf.l.begin(), buf.l.end(), 1.0f);
     {
         Past past;
-        CHECK(peer.instance->process(buf.block(64), nullptr));  // request 0, held
+        CHECK(peer.instance->process(buf.block(64), nullptr) == Outcome::Late);  // request 0, held
     }
     GatedPeer::waitFor(peer.accepted, 1);
     std::fill(buf.l.begin(), buf.l.end(), 2.0f);
     {
         Past past;
-        CHECK(peer.instance->process(buf.block(64), nullptr));  // skipped: 0 is outstanding
+        CHECK(peer.instance->process(buf.block(64), nullptr) ==
+              Outcome::Late);  // skipped: 0 is outstanding
     }
     CHECK(peer.header->request.load() == 0);
     const auto* input = reinterpret_cast<const float*>(
@@ -2634,7 +2636,7 @@ TEST_CASE("a late bridged request stays outstanding when its number wraps throug
     peer.release();
     {
         Patient patient;
-        CHECK(peer.instance->process(buf.block(64), nullptr));
+        CHECK(peer.instance->process(buf.block(64), nullptr) == Outcome::Ok);
     }
     REQUIRE(peer.firstInput.size() == 2);
     CHECK(peer.firstInput[0] == 1.0f);
@@ -2650,20 +2652,21 @@ TEST_CASE("what skipped blocks tell a late bridged plug-in reaches it with the n
     const Event on = note(Event::Kind::NoteOn, 60, 3);
     {
         Past past;
-        CHECK(peer.instance->process(buf.block(64, {&on, 1}), nullptr));  // late, held
+        CHECK(peer.instance->process(buf.block(64, {&on, 1}), nullptr) ==
+              Outcome::Late);  // late, held
     }
     GatedPeer::waitFor(peer.accepted, 1);
     const std::array skipped{param(3, 0.25, 5), note(Event::Kind::NoteOff, 60, 17)};
     {
         Past past;
-        CHECK(peer.instance->process(buf.block(64, skipped), nullptr));
+        CHECK(peer.instance->process(buf.block(64, skipped), nullptr) == Outcome::Late);
     }
     CHECK(std::all_of(buf.ol.begin(), buf.ol.end(), [](float x) { return x == 0.0f; }));
     peer.release();
     const Event own = param(3, 0.5, 9);
     {
         Patient patient;
-        CHECK(peer.instance->process(buf.block(64, {&own, 1}), nullptr));
+        CHECK(peer.instance->process(buf.block(64, {&own, 1}), nullptr) == Outcome::Ok);
     }
     CHECK(buf.ol[0] == 0.0f);  // the note off arrived
     REQUIRE(peer.blocks.size() == 2);
@@ -2689,20 +2692,20 @@ TEST_CASE("lifecycle commands a late bridge cannot take yet are sent before its 
         GatedPeer peer;
         {
             Past past;
-            CHECK(peer.instance->process(buf.block(64, {&on, 1}), nullptr));
+            CHECK(peer.instance->process(buf.block(64, {&on, 1}), nullptr) == Outcome::Late);
         }
         GatedPeer::waitFor(peer.accepted, 1);
         const std::array skipped{note(Event::Kind::NoteOn, 64), param(2, 0.75)};
         {
             Past past;
-            CHECK(peer.instance->process(buf.block(64, skipped), nullptr));
+            CHECK(peer.instance->process(buf.block(64, skipped), nullptr) == Outcome::Late);
             peer.instance->reset();
             peer.instance->reset();
         }
         peer.release();
         {
             Patient patient;
-            CHECK(peer.instance->process(buf.block(64), nullptr));
+            CHECK(peer.instance->process(buf.block(64), nullptr) == Outcome::Ok);
         }
         CHECK(peer.commands == std::vector{Cmd::Process, Cmd::Reset, Cmd::Process});
         REQUIRE(peer.blocks.size() == 2);
@@ -2714,7 +2717,7 @@ TEST_CASE("lifecycle commands a late bridge cannot take yet are sent before its 
         GatedPeer peer;
         {
             Past past;
-            CHECK(peer.instance->process(buf.block(64), nullptr));
+            CHECK(peer.instance->process(buf.block(64), nullptr) == Outcome::Late);
         }
         GatedPeer::waitFor(peer.accepted, 1);
         {
@@ -2735,7 +2738,8 @@ TEST_CASE("lifecycle commands a late bridge cannot take yet are sent before its 
         GatedPeer peer;
         {
             Past past;
-            CHECK(peer.instance->process(buf.block(64), nullptr));  // request 1, held
+            CHECK(peer.instance->process(buf.block(64), nullptr) ==
+                  Outcome::Late);  // request 1, held
         }
         GatedPeer::waitFor(peer.accepted, 1);
         {
@@ -2753,7 +2757,7 @@ TEST_CASE("lifecycle commands a late bridge cannot take yet are sent before its 
         peer.release();
         {
             Patient patient;
-            CHECK(peer.instance->process(buf.block(64), nullptr));
+            CHECK(peer.instance->process(buf.block(64), nullptr) == Outcome::Ok);
         }
         CHECK(peer.commands ==
               std::vector{Cmd::Process, Cmd::Reset, Cmd::StopProcessing, Cmd::Flush, Cmd::Process});
@@ -2766,7 +2770,7 @@ TEST_CASE("more than a late bridge can carry resets it and keeps each parameter'
     const Event on = note(Event::Kind::NoteOn, 60);
     {
         Past past;
-        CHECK(peer.instance->process(buf.block(64, {&on, 1}), nullptr));
+        CHECK(peer.instance->process(buf.block(64, {&on, 1}), nullptr) == Outcome::Late);
     }
     GatedPeer::waitFor(peer.accepted, 1);
     // A note, then more parameter changes than fit: ten parameters, cycling.
@@ -2775,12 +2779,12 @@ TEST_CASE("more than a late bridge can carry resets it and keeps each parameter'
     for (std::uint32_t i = 0; i < changes; ++i) skipped.push_back(param(i % 10, i, i % 64));
     {
         Past past;
-        CHECK(peer.instance->process(buf.block(64, skipped), nullptr));
+        CHECK(peer.instance->process(buf.block(64, skipped), nullptr) == Outcome::Late);
     }
     peer.release();
     {
         Patient patient;
-        CHECK(peer.instance->process(buf.block(64), nullptr));
+        CHECK(peer.instance->process(buf.block(64), nullptr) == Outcome::Ok);
     }
     using bridge::Cmd;
     CHECK(peer.commands == std::vector{Cmd::Process, Cmd::Reset, Cmd::Process});
@@ -2810,13 +2814,13 @@ TEST_CASE("a full block after a late bridge loses none of its events to the carr
     Buffers buf(64);
     {
         Past past;
-        CHECK(peer.instance->process(buf.block(64), nullptr));
+        CHECK(peer.instance->process(buf.block(64), nullptr) == Outcome::Late);
     }
     GatedPeer::waitFor(peer.accepted, 1);
     const std::vector<Event> skipped{param(7, 0.25, 3), param(8, 0.5, 9)};
     {
         Past past;
-        CHECK(peer.instance->process(buf.block(64, skipped), nullptr));
+        CHECK(peer.instance->process(buf.block(64, skipped), nullptr) == Outcome::Late);
     }
     // A legal block, full: a note from its start to its end, parameter 7
     // again, and other parameters.
@@ -2828,8 +2832,8 @@ TEST_CASE("a full block after a late bridge loses none of its events to the carr
     peer.release();
     {
         Patient patient;
-        CHECK(peer.instance->process(buf.block(64, full), nullptr));
-        CHECK(peer.instance->process(buf.block(64), nullptr));
+        CHECK(peer.instance->process(buf.block(64, full), nullptr) == Outcome::Ok);
+        CHECK(peer.instance->process(buf.block(64), nullptr) == Outcome::Ok);
     }
     using bridge::Cmd;
     // Nothing but parameters was carried: no reset.
@@ -2860,7 +2864,7 @@ TEST_CASE("a late bridge's carry full of parameters still takes a later value of
     Buffers buf(64);
     {
         Past past;
-        CHECK(peer.instance->process(buf.block(64), nullptr));
+        CHECK(peer.instance->process(buf.block(64), nullptr) == Outcome::Late);
     }
     GatedPeer::waitFor(peer.accepted, 1);
     std::vector<Event> skipped;
@@ -2869,13 +2873,13 @@ TEST_CASE("a late bridge's carry full of parameters still takes a later value of
     const std::vector<Event> later{param(0, 0.9, 5), param(9999, 0.3, 6)};
     {
         Past past;
-        CHECK(peer.instance->process(buf.block(64, skipped), nullptr));
-        CHECK(peer.instance->process(buf.block(64, later), nullptr));
+        CHECK(peer.instance->process(buf.block(64, skipped), nullptr) == Outcome::Late);
+        CHECK(peer.instance->process(buf.block(64, later), nullptr) == Outcome::Late);
     }
     peer.release();
     {
         Patient patient;
-        CHECK(peer.instance->process(buf.block(64), nullptr));
+        CHECK(peer.instance->process(buf.block(64), nullptr) == Outcome::Ok);
     }
     using bridge::Cmd;
     CHECK(peer.commands == std::vector{Cmd::Process, Cmd::Process});
@@ -2955,12 +2959,12 @@ TEST_CASE("bridged calls carry the device period for the live class") {
     {
         Patient patient;
         CHECK(peer.instance->startProcessing());
-        CHECK(peer.instance->process(buf.block(64), nullptr));
+        CHECK(peer.instance->process(buf.block(64), nullptr) == Outcome::Ok);
     }
     setLiveBridgeAudioPolicy({ThreadPolicy::Kind::Normal, 0}, 256, 48000);
     {
         Patient patient;
-        CHECK(peer.instance->process(buf.block(64), nullptr));
+        CHECK(peer.instance->process(buf.block(64), nullptr) == Outcome::Ok);
     }
     CHECK(liveBridgePeriodNs() == 5333333);
     // A duration (round 19): the device's frames at the device's rate.
