@@ -127,7 +127,8 @@ struct Array {
     static_assert(N > 0, "an Array needs at least one element");
 
     T& operator[](int i) {
-        if (static_cast<unsigned>(i) < static_cast<unsigned>(N)) return items_[i];
+        if (static_cast<unsigned>(i) < static_cast<unsigned>(N)) [[likely]]
+            return items_[i];
         detail::outOfRange(0);
         // Construct in place: a large aggregate needs no audio-stack temporary.
         if constexpr (std::is_trivially_copyable_v<T>) ::new (static_cast<void*>(&spare_)) T();
@@ -166,7 +167,8 @@ class Buffer {
     void resize(int size);  // prepare() only
     int size() const { return size_; }
     T& operator[](int i) {
-        if (static_cast<unsigned>(i) < static_cast<unsigned>(size_)) return items_[i];
+        if (static_cast<unsigned>(i) < static_cast<unsigned>(size_)) [[likely]]
+            return items_[i];
         detail::outOfRange(0);
         spare_ = T();
         return spare_;
@@ -1177,7 +1179,8 @@ class Members {
         return *this;
     }
     T& operator[](int i) {
-        if (static_cast<unsigned>(i) < static_cast<unsigned>(N)) return items_[i];
+        if (static_cast<unsigned>(i) < static_cast<unsigned>(N)) [[likely]]
+            return items_[i];
         outOfRange(0);
         resetMember(spare_, &spareSample_);
         return spare_;
