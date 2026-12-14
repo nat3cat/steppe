@@ -94,19 +94,12 @@ constexpr float panelHeight(int slots) {
 }
 constexpr int kDefaultSlots = 5, kMinSlots = 2;
 
-std::string dbText(double db) {
-    if (db <= ui::kFaderSilenceDb + 1e-9) return "-inf";
-    char buf[24];
-    std::snprintf(buf, sizeof buf, "%+.1f", db);
-    return buf;
-}
-
 std::string sendText(const model::Session& session, const model::Route& route) {
     std::string to = "?";
     if (route.to.track && session.tracks.find(*route.to.track))
         to = model::trackLabel(session, *route.to.track);
     if (route.to.fx) to = views::objectName(session, *route.to.fx) + " key";
-    return "→ " + to + " " + dbText(route.volumeDb);
+    return "→ " + to + " " + ui::Fader::dbText(route.volumeDb);
 }
 
 // A left-button press that becomes a drag once it moves a few pixels; a press
@@ -1096,7 +1089,14 @@ std::unique_ptr<ui::Node> Mixer::build() {
     return panel;
 }
 
+bool Mixer::editing(const std::string& control) {
+    if (projectGeneration_ != app_.projectGeneration()) return false;
+    edited_.insert(control);
+    return true;
+}
+
 void Mixer::setConsole(const char* field, const std::string& algorithm) {
+    if (!editing(field)) return;
     json::Value args = json::Value::object();
     args[field] = algorithm;
     if (auto r = dispatcher_.execute({"project.set", std::move(args), kOrigin});
@@ -1127,63 +1127,53 @@ bool Mixer::visible() const { return panel_ && panel_->visible; }
 void Mixer::setVisible(bool visible) {
     if (!panel_ || panel_->visible == visible) return;
     panel_->visible = visible;
-    if (!visible) root_.releaseWithin(panel_);
     if (visible) {
-        version_ = ~0ull;
         follow();
+    } else {
+        root_.releaseWithin(panel_);
+        displayed_.reset();
     }
     root_.relayout();
     root_.damageAll();
 }
 
-std::string Mixer::structure() const {
-    const model::Session& s = app_.head();
-    std::string out;
-    std::function<void(model::Id)> walk = [&](model::Id id) {
-        const model::Track* t = s.tracks.find(id);
-        if (!t) return;
-        out += id.str() + ":" + std::string(model::stripTypeName(t->type)) + ":" + t->name + ":" +
-               t->color + ":" + (t->freeze ? "frozen:" : "");
-        for (model::Id fx : t->chain) {
-            const model::FxInstance* f = s.fx.find(fx);
-            out += fx.str() + ",";
-            if (f)
-                out +=
-                    std::to_string(f->bypass) + std::to_string(f->offline) +
-                    (attention_.markOf(fx, *f) == FxAttention::Mark::Disabled ? "D"
-                     : attention_.markOf(fx, *f) == FxAttention::Mark::Failed ? "F"
-                                                                              : "") +
-                    ":" + std::to_string(f->label.size()) + ":" + f->label + ":" +
-                    std::to_string(f->plugin.name.size()) + ":" + f->plugin.name +
-                    (views::fxModulated(s, fx) ? (views::fxModulationOn(s, fx) ? "~" : "~0") : "");
-        }
-        for (model::Id rack : racks::racksFeeding(s, id))
-            out += rack.str() + "," + model::rackLabel(s, rack) + ",";
-        out += "m";
-        for (model::Id rack : racks::modRacks(s, id))
-            out += rack.str() + "," + model::rackLabel(s, rack) + ",";
-        for (const auto& e : s.routes)
-            if (e.value->from.track == id) {
-                out += e.id.str() + "," + std::to_string(e.value->mute);
-                if (e.value->to.track) out += e.value->to.track->str();
-                if (e.value->to.fx) out += e.value->to.fx->str();
-            }
-        out += ";";
-        for (model::Id child : t->children) walk(child);
-    };
-    for (model::Id m : s.project->masters) walk(m);
-    for (const auto& e : s.groups) {
-        out += e.id.str() + e.value->name + e.value->color + std::to_string(e.value->active) +
-               std::to_string(e.value->vca.has_value());
-        for (auto id : e.value->members) out += id.str();
-        for (const auto& link : e.value->links) out += link;
-    }
-    return out;
+// Only fields used to construct the strip tree require a rebuild. Shared
+// collections and untouched entries compare by identity, including on undo.
+static bool sameStripLayout(const model::Session& a, const model::Session& b) {
+    if (a.project->masters != b.project->masters || !a.racks.sameStorage(b.racks)) return false;
+    if (!entriesMatch(a.tracks, b.tracks, [](model::Id, const auto& x, const auto& y) {
+            return x.type == y.type && x.name == y.name && x.color == y.color &&
+                   x.freeze.has_value() == y.freeze.has_value() && x.chain == y.chain &&
+                   x.inputChain == y.inputChain && x.children == y.children;
+        }))
+        return false;
+    if (!entriesMatch(a.fx, b.fx, [](model::Id, const auto& x, const auto& y) {
+            return x.offline == y.offline && x.bypass == y.bypass && x.label == y.label &&
+                   x.plugin == y.plugin;
+        }))
+        return false;
+    if (!entriesMatch(a.modules, b.modules, [](model::Id, const auto& x, const auto& y) {
+            return x.rack == y.rack && x.type == y.type;
+        }))
+        return false;
+    if (!entriesMatch(a.modulations, b.modulations, [](model::Id, const auto& x, const auto& y) {
+            return x.target == y.target && x.enabled == y.enabled;
+        }))
+        return false;
+    if (!entriesMatch(a.routes, b.routes, [](model::Id, const auto& x, const auto& y) {
+            return x.from == y.from && x.to == y.to && x.mute == y.mute;
+        }))
+        return false;
+    return entriesMatch(a.groups, b.groups, [](model::Id, const auto& x, const auto& y) {
+        return x.name == y.name && x.color == y.color && x.active == y.active &&
+               x.vca.has_value() == y.vca.has_value() && x.members == y.members &&
+               x.links == y.links;
+    });
 }
 
 Result<json::Value> Mixer::set(const std::string& track, const char* field, json::Value value,
                                const std::string& gesture, bool bypassGroups) {
-    if (projectGeneration_ != app_.projectGeneration())
+    if (!editing(track))
         return Error("gui.mixer.stale", "the project changed; edit the control again", "/track",
                      "wait for the mixer to refresh");
     json::Value args = json::Value::object();
@@ -1208,6 +1198,7 @@ void Mixer::rebuild(bool keepLists) {
     for (const Strip& s : strips_) meters_.detach(s.meter);
     strips_.clear();
     vcaStrips_.clear();
+    sendRows_.clear();
     // Remove the old strips (the row keeps its scroll bar).
     static_cast<StripRow*>(row_)->clear();
     const model::Session& s = app_.head();
@@ -1217,6 +1208,7 @@ void Mixer::rebuild(bool keepLists) {
         const std::string tid = id.str();
         const std::string type(model::stripTypeName(t.type));
         Strip st;
+        st.id = id;
         st.track = tid;
         st.type = type;
         auto frame = std::make_unique<StripFrame>("mixer.strip." + tid, [this, id](ui::Point p) {
@@ -1440,6 +1432,7 @@ void Mixer::rebuild(bool keepLists) {
                                                  });
             row->remove = [this, route] { removeSend(route); };
             row->menu = [this, route](ui::Point p) { openSendMenu(route, p); };
+            sendRows_.emplace_back(route, row.get());
             sends.addRow(std::move(row));
         }
         sends.visible = !sends.rows().empty();
@@ -1498,6 +1491,7 @@ void Mixer::rebuild(bool keepLists) {
         // Each bar sets what the strip's pan mode gives it (ADR-0066).
         auto panBar = [this, tid, id, control = st.pan](int part) {
             return [this, tid, id, control, part](double value, ui::Gesture g) {
+                if (g == ui::Gesture::End) edited_.insert(tid);
                 if (g == ui::Gesture::Begin) ++gesture_;
                 if (g == ui::Gesture::Begin || g == ui::Gesture::End) return;
                 const model::Track* now = app_.head().tracks.find(id);
@@ -1579,9 +1573,19 @@ void Mixer::rebuild(bool keepLists) {
         st.meter->setMarks(MeterScale::marks());
         auto& spacer2 = faderRow.emplace<ui::Node>("mixer.spacer2." + tid);
         spacer2.layout.width = ui::SizeRule::fraction();
-        st.fader->onChange = [this, tid, control = st.fader](double db, ui::Gesture g) {
-            for (Strip& x : strips_)
-                if (x.track == tid && x.value) x.value->setText(dbText(db));
+        st.fader->onDepth = [this, id](double depth, ui::Gesture g) {
+            setDepth({id, "volume"}, depth, g);
+        };
+        // Under the fader its value; under the meter the highest peak shown.
+        auto& values = frame->emplace<ui::Node>("mixer.values." + tid);
+        values.layout.dir = ui::Layout::Dir::Row;
+        values.layout.height = ui::SizeRule::fixed(14);
+        st.value = &values.emplace<ui::Label>("mixer.value." + tid, ui::Fader::dbText(t.volumeDb),
+                                              ui::Font::Mono, "caption", "ink-quiet");
+        st.fader->onChange = [this, tid, control = st.fader, label = st.value](double db,
+                                                                               ui::Gesture g) {
+            if (g == ui::Gesture::End) edited_.insert(tid);
+            label->setText(ui::Fader::dbText(db));
             if (g == ui::Gesture::Begin) ++gesture_;
             if (g == ui::Gesture::Begin || g == ui::Gesture::End) return;
             (void)set(tid, "volume_db", json::Value(db),
@@ -1590,15 +1594,6 @@ void Mixer::rebuild(bool keepLists) {
                           : "",
                       bool(control->gestureModifiers() & ui::kAlt));
         };
-        st.fader->onDepth = [this, id](double depth, ui::Gesture g) {
-            setDepth({id, "volume"}, depth, g);
-        };
-        // Under the fader its value; under the meter the highest peak shown.
-        auto& values = frame->emplace<ui::Node>("mixer.values." + tid);
-        values.layout.dir = ui::Layout::Dir::Row;
-        values.layout.height = ui::SizeRule::fixed(14);
-        st.value = &values.emplace<ui::Label>("mixer.value." + tid, dbText(t.volumeDb),
-                                              ui::Font::Mono, "caption", "ink-quiet");
         st.value->align = ui::kCenter | ui::kMiddle;
         st.value->layout.width = ui::SizeRule::fraction();
         st.peak = &values.emplace<PeakReadout>("mixer.peak." + tid, *st.meter);
@@ -1626,6 +1621,7 @@ void Mixer::rebuild(bool keepLists) {
         const auto gid = e.id;
         const auto tid = gid.str();
         Strip st;
+        st.id = gid;
         st.track = tid;
         st.type = "vca";
         auto frame = std::make_unique<StripFrame>("mixer.vca." + tid, [this, gid](ui::Point p) {
@@ -1658,6 +1654,7 @@ void Mixer::rebuild(bool keepLists) {
         };
         auto setVca = [this, gid](const char* field, json::Value value,
                                   const std::string& gesture = {}) {
+            if (!editing(gid.str())) return;
             auto args = json::Value::object();
             args["group"] = gid.str();
             args[field] = std::move(value);
@@ -1691,10 +1688,12 @@ void Mixer::rebuild(bool keepLists) {
         st.fader->hint = views::names::kVolume;
         st.fader->layout.height = ui::SizeRule::fixed(kFaderH);
         st.fader->setValue(e.value->vca->volumeDb);
-        st.value =
-            &frame->emplace<ui::Label>("mixer.vca.value." + tid, dbText(e.value->vca->volumeDb),
-                                       ui::Font::Mono, "caption", "ink-quiet");
-        st.fader->onChange = [this, setVca, tid](double db, ui::Gesture g) {
+        st.value = &frame->emplace<ui::Label>("mixer.vca.value." + tid,
+                                              ui::Fader::dbText(e.value->vca->volumeDb),
+                                              ui::Font::Mono, "caption", "ink-quiet");
+        st.fader->onChange = [this, setVca, tid, label = st.value](double db, ui::Gesture g) {
+            if (g == ui::Gesture::End) edited_.insert(tid);
+            label->setText(ui::Fader::dbText(db));
             if (g == ui::Gesture::Begin) ++gesture_;
             if (g == ui::Gesture::Move || g == ui::Gesture::Set)
                 setVca("volume_db", db,
@@ -1844,10 +1843,9 @@ void Mixer::resolveStripDrop() {
     std::vector<model::Id> ids;
     for (const Strip& st : strips_) {
         if (st.type != std::string(model::stripTypeName(track->type))) continue;
-        const auto id = model::Id::parse(st.track);
-        if (!id || !s.tracks.contains(*id)) continue;  // removed before the next sync
+        if (!s.tracks.contains(st.id)) continue;  // removed before the next sync
         group.push_back(&st);
-        ids.push_back(*id);
+        ids.push_back(st.id);
         if (st.track == d.track)
             d.source = st.node->bounds().intersect(st.node->parent()->bounds());
     }
@@ -2219,6 +2217,7 @@ std::optional<views::ControlModulation> Mixer::modulationOf(const model::Session
 }
 
 void Mixer::setDepth(const model::EnvTarget& target, double depth, ui::Gesture g) {
+    if (!editing(target.object.str())) return;
     if (g == ui::Gesture::Begin) ++gesture_;
     if (g == ui::Gesture::Begin || g == ui::Gesture::End) return;
     const auto mod = modulationOf(app_.head(), target);
@@ -2238,7 +2237,7 @@ void Mixer::setDepth(const model::EnvTarget& target, double depth, ui::Gesture g
 // the bar for depth (ui::ModulationView). A dual pan's bars take none.
 void Mixer::showModulation(Strip& st, const model::Track& t) {
     const model::Session& s = app_.head();
-    const model::Id id = *model::Id::parse(st.track);
+    const model::Id id = st.id;
     auto view = [&](const char* param) -> std::optional<ui::ModulationView> {
         if (!views::stripModulatable(s, id, param)) return std::nullopt;
         const auto mod = modulationOf(s, {id, param});
@@ -2255,31 +2254,38 @@ void Mixer::update() {
     const model::Session& s = app_.head();
     if (consoleEncode_) consoleEncode_->setValue(consoleId(s.project->consoleEncode));
     if (consoleDecode_) consoleDecode_->setValue(consoleId(s.project->consoleDecode));
+    if (displayed_ && !displayed_->routes.sameStorage(s.routes)) {
+        for (const auto& [id, row] : sendRows_) {
+            const auto* route = s.routes.find(id);
+            if (route != displayed_->routes.find(id)) row->setText(sendText(s, *route));
+        }
+    }
     for (auto& st : vcaStrips_) {
-        const auto id = model::Id::parse(st.track);
-        const auto* g = id ? s.groups.find(*id) : nullptr;
+        const auto* g = s.groups.find(st.id);
         if (!g || !g->vca) continue;
-        if (!st.fader->dragging()) {
+        if (!st.fader->dragging() && st.fader->value() != g->vca->volumeDb) {
             st.fader->setValue(g->vca->volumeDb);
-            st.value->setText(dbText(g->vca->volumeDb));
+            st.value->setText(ui::Fader::dbText(g->vca->volumeDb));
         }
         st.mute->setOn(g->vca->mute);
         st.solo->setOn(g->vca->solo);
     }
+    const bool sameModulation = displayed_ && s.modulations.sameStorage(displayed_->modulations) &&
+                                s.modules.sameStorage(displayed_->modules) &&
+                                s.cables.sameStorage(displayed_->cables);
     for (Strip& st : strips_) {
-        const auto id = model::Id::parse(st.track);
-        const model::Track* t = id ? s.tracks.find(*id) : nullptr;
-        if (!t) continue;
-        if (!st.fader->dragging()) {
+        const model::Id id = st.id;
+        const auto* t = s.tracks.find(id);
+        // Port labels can change independently of the track's revision.
+        if (st.input && inputText) st.input->setText(inputText(id));
+        if (t->type == model::StripType::Master && st.out && outputText)
+            st.out->setText(outputText(id));
+        if (!st.fader->dragging() && st.fader->value() != t->volumeDb) {
             st.fader->setValue(t->volumeDb);
-            st.value->setText(dbText(t->volumeDb));
+            st.value->setText(ui::Fader::dbText(t->volumeDb));
         }
-        for (const auto& route : s.routes) {
-            if (route.value->from.track != *id) continue;
-            auto* row = dynamic_cast<SendRow*>(st.node->find("mixer.send." + route.id.str()));
-            if (!row) continue;
-            row->setText(sendText(s, *route.value));
-        }
+        if (sameModulation && t == displayed_->tracks.find(id) && !edited_.contains(st.track))
+            continue;
         showPan(*st.pan, *t);
         showModulation(st, *t);
         st.mute->setOn(t->mute);
@@ -2287,8 +2293,8 @@ void Mixer::update() {
         st.polarity->enabled = st.mono->enabled = !t->freeze;
         st.addFx->enabled = !t->freeze;
         st.fx->setEmphasis(!t->chain.empty() || !t->inputChain.empty());
-        st.fx->setMark(views::chainModulated(s, *id) ? std::string(views::kModMark) : std::string(),
-                       views::chainModulationOn(s, *id) ? "signal-cv" : "ink-faint");
+        st.fx->setMark(views::chainModulated(s, id) ? std::string(views::kModMark) : std::string(),
+                       views::chainModulationOn(s, id) ? "signal-cv" : "ink-faint");
         if (st.arm) st.arm->enabled = !t->freeze;
         if (st.monitor) st.monitor->enabled = !t->freeze;
         st.polarity->setOn(t->phaseInvert);
@@ -2299,9 +2305,6 @@ void Mixer::update() {
                 t->record.monitor == model::Monitor::Off  ? ui::MonitorButton::Mode::Off
                 : t->record.monitor == model::Monitor::On ? ui::MonitorButton::Mode::On
                                                           : ui::MonitorButton::Mode::Auto);
-        if (st.input && inputText) st.input->setText(inputText(*id));
-        if (t->type == model::StripType::Master && st.out && outputText)
-            st.out->setText(outputText(*id));
     }
 }
 
@@ -2322,8 +2325,7 @@ void Mixer::sync(std::chrono::steady_clock::time_point now) {
         live_ = std::move(live);
         const model::Session& s = app_.head();
         for (Strip& st : strips_)
-            if (const auto id = model::Id::parse(st.track))
-                if (const model::Track* t = s.tracks.find(*id)) showModulation(st, *t);
+            if (const model::Track* t = s.tracks.find(st.id)) showModulation(st, *t);
     }
 }
 
@@ -2336,15 +2338,16 @@ void Mixer::follow() {
     const bool replaced = app_.projectGeneration() != projectGeneration_;
     // A load override or a failed plug-in changes the strips without a new project version.
     const bool attention = attention_.poll();
-    if (!replaced && !attention && app_.head().version == version_) return;
+    auto current = app_.versions().head();
+    if (!replaced && !attention && current == displayed_ && edited_.empty()) return;
     projectGeneration_ = app_.projectGeneration();
-    version_ = app_.head().version;
-    const std::string structureNow = structure();
-    if (replaced || structureNow != structure_) {
-        structure_ = structureNow;
+    if (replaced || attention || !displayed_ || !sameStripLayout(*displayed_, *current)) {
+        displayed_.reset();
         rebuild(!replaced);
     }
     update();
+    edited_.clear();
+    displayed_ = std::move(current);
 }
 
 }  // namespace supple::gui

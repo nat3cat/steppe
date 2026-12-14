@@ -17,13 +17,6 @@ namespace {
 constexpr double kTopDb = fader::kTopDb, kFloorDb = fader::kFloorDb;
 constexpr float kMeterTop = 6.0f, kMeterFloor = -60.0f;
 
-std::string dbText(double db) {
-    if (db <= kFaderSilenceDb + 1e-9) return "-inf";
-    char buf[24];
-    std::snprintf(buf, sizeof buf, "%+.1f", db);
-    return buf;
-}
-
 float toDb(float amplitude) { return amplitude > 1e-8f ? 20.0f * std::log10(amplitude) : -150.0f; }
 
 // Modulation (ModulationView): the bar's thickness, how far beside it a press
@@ -118,6 +111,13 @@ Fader::Fader(std::string id, Orientation orientation)
         layout.width = SizeRule::fraction();
         layout.height = SizeRule::fixed(18);
     }
+}
+
+std::string Fader::dbText(double db) {
+    if (db <= kFaderSilenceDb + 1e-9) return "-inf";
+    char buf[24];
+    std::snprintf(buf, sizeof buf, "%+.1f", db);
+    return buf;
 }
 
 void Fader::setValue(double db) {

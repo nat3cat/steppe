@@ -1783,6 +1783,16 @@ TEST_CASE("mixer: sends scroll past two; a click opens the matrix, Delete or Alt
     f.root->pointer(wheel);
     f.root->frame(false);
     CHECK(near(f.node("mixer.send." + sends[2])->bounds().bottom(), list->bounds().bottom()));
+    // A level edit and undo update the row in place, preserving its scroll.
+    const auto row = "mixer.send." + sends[2];
+    const auto original = f.node(row)->valueText();
+    f.exec("route.set", R"({"route":")" + sends[2] + R"(","volume_db":-9})");
+    f.refresh();
+    CHECK(f.node(row)->valueText().ends_with(" -9.0"));
+    f.exec("history.undo", "{}");
+    f.refresh();
+    CHECK(f.node(row)->valueText() == original);
+    CHECK(near(f.node(row)->bounds().bottom(), f.node("mixer.sends." + a)->bounds().bottom()));
     // A click opens the routing matrix.
     REQUIRE(f.root->click("mixer.send." + sends[2]));
     CHECK(routing == 1);
@@ -3097,11 +3107,17 @@ TEST_CASE("audit3: hiding a mixer ends its captured fader gesture") {
 TEST_CASE("audit3: mixer resnapshots identical IDs and versions in a replacement project") {
     Fixture f;
     REQUIRE(f.ok);
+    const auto addVca = [&] {
+        f.exec("group.add", R"({"name":"Mix","members":["tr_1"]})");
+        f.exec("vca.add", R"({"group":"gr_1"})");
+    };
     auto track = f.addTrack("channel", "old");
+    addVca();
     f.exec("track.set", R"({"track":")" + track + R"(","volume_db":-6})");
     REQUIRE(f.app->save(f.dir / "old.json"));
     REQUIRE(f.app->newProject({}));
     REQUIRE(f.addTrack("channel", "new") == track);
+    addVca();
     f.exec("track.set", R"({"track":")" + track + R"(","volume_db":-20})");
     REQUIRE(f.app->save(f.dir / "new.json"));
     REQUIRE(f.app->open(f.dir / "old.json"));
@@ -3113,6 +3129,8 @@ TEST_CASE("audit3: mixer resnapshots identical IDs and versions in a replacement
     f.root->text("old pending rename");
     REQUIRE(f.app->open(f.dir / "new.json"));
     REQUIRE(f.app->head().version == version);
+    REQUIRE(f.root->click("mixer.vca.mute.gr_1"));
+    CHECK_FALSE(f.app->head().groups.find({model::Kind::Group, 1})->vca->mute);
     f.mixer->setVisible(false);
     CHECK(f.track(track).name == "new");
     f.mixer->setVisible(true);
@@ -3290,6 +3308,17 @@ TEST_CASE("mixer: group faders deduplicate selected peers, Alt overrides and VCA
     CHECK(f.track(b).volumeDb == other);
     f.refresh();
     const auto member = f.track(a).volumeDb;
+    auto* vca = dynamic_cast<ui::Fader*>(f.node("mixer.vca.fader.gr_1"));
+    REQUIRE(vca);
+    const auto oldValue = vca->valueText();
+    const auto from = f.centre(vca);
+    f.drag(from, {from.x, from.y + 13});
+    const auto moved = f.node("mixer.vca.fader.gr_1")->valueText();
+    CHECK(moved != oldValue);
+    CHECK(f.node("mixer.vca.value.gr_1")->valueText() + " dB" == moved);
+    f.exec("history.undo", "{}");
+    f.refresh();
+    CHECK(f.node("mixer.vca.value.gr_1")->valueText() + " dB" == oldValue);
     REQUIRE(f.root->click("mixer.vca.mute.gr_1"));
     CHECK_FALSE(f.track(a).mute);
     CHECK(f.track(a).volumeDb == member);

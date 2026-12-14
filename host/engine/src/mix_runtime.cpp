@@ -38,19 +38,6 @@ bool writing(model::EnvMode m) {
            m == model::EnvMode::LatchPreview || m == model::EnvMode::Write;
 }
 
-// Compares two persistent collections entry by entry: the same IDs in the
-// same order, and `same(old, new)` for every entry whose object changed.
-template <class T, class F>
-bool entriesMatch(const model::IdMap<T>& a, const model::IdMap<T>& b, F&& same) {
-    if (a.sameStorage(b)) return true;
-    if (a.size() != b.size()) return false;
-    for (auto x = a.begin(), y = b.begin(); x != a.end(); ++x, ++y) {
-        if (x->id != y->id) return false;
-        if (x->value != y->value && !same(x->id, *x->value, *y->value)) return false;
-    }
-    return true;
-}
-
 // Copy only the fields a running plan accepts, then compare the complete
 // object. A new field defaults to requiring a new plan.
 template <class T, class... Fields>

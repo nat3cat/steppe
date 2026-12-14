@@ -20,7 +20,9 @@
 #include <chrono>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "app_actions.h"
@@ -94,6 +96,7 @@ class Mixer {
 
     // Tests.
     struct Strip {
+        model::Id id;
         std::string track, type;
         ui::Node* node = nullptr;
         ui::Label* name = nullptr;
@@ -175,7 +178,6 @@ class Mixer {
     // The control of `track`'s strip (or a VCA's: its group's id) under `p`
     // that MIDI learn binds, as their `learn` names it, or null.
     const char* learnableAt(const std::string& track, ui::Point p) const;
-    std::string structure() const;
     Result<json::Value> set(const std::string& track, const char* field, json::Value value,
                             const std::string& gesture = {}, bool bypassGroups = false);
     ui::Root& root_;
@@ -195,8 +197,11 @@ class Mixer {
     float height_ = defaultHeight(), shown_ = 0;  // asked for; on screen
     std::shared_ptr<DragView> drag_ = std::make_shared<DragView>();
     ui::Root::OverlayHandle ghost_;
-    std::string structure_;
-    std::uint64_t version_ = ~0ull;
+    std::shared_ptr<const model::Session> displayed_;
+    // A control can move and be refused or undone before the next frame.
+    std::set<std::string> edited_;
+    bool editing(const std::string& control);
+    std::vector<std::pair<model::Id, ui::Button*>> sendRows_;
     FxAttention attention_{app_};  // disabled and failed plug-ins: the marks' one rule
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
     std::uint64_t gesture_ = 0;  // a serial per drag: separate drags are separate undo steps

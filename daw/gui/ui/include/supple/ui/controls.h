@@ -59,6 +59,7 @@ class Fader : public Node {
     bool wheel = true;  // false: wheel events pass to the parent (a scrolled list)
     enum class Orientation { Vertical, Horizontal };
     Fader(std::string id, Orientation orientation = Orientation::Vertical);
+    static std::string dbText(double db);
     std::function<void(double db, Gesture)> onChange;
     void setValue(double db);  // from the model; no callback during a drag
     double value() const { return db_; }
