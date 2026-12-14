@@ -20,6 +20,7 @@
 #include "supple/model/env_shape.h"
 #include "supple/model/freeze.h"
 #include "supple/model/schemas.h"
+#include "supple/model/signal_paths.h"
 
 namespace supple::model {
 
@@ -258,54 +259,33 @@ Status EditTxn::validateEdit(double playbackRate, const EditFields& fields) {
 
 namespace {
 
-// The graph the cycle check walks. Edges reach it only through add, each
-// with its kind, so the rows of edits that can close a cycle
-// (command_validation.h) cover every kind (a test holds each kind to its
-// rows).
-class CycleGraph {
-  public:
-    void add(CycleEdgeKind kind, Id from, Id to, bool midi = false,
-             std::optional<Id> modulation = std::nullopt) {
-        edges_.push_back({kind, from, to});
-        next_[from].push_back(to);
-        if (midi) midi_.emplace(from, to);
-        if (modulation) modulations_.emplace(std::pair{from, to}, *modulation);
-    }
-    const std::vector<CycleEdge>& edges() const { return edges_; }
-    // Each node to the nodes it feeds, in the order the edges were added.
-    const std::map<Id, std::vector<Id>>& next() const { return next_; }
-    bool midi(Id from, Id to) const { return midi_.contains({from, to}); }
-    // The first modulation route from `from` to `to`.
-    std::optional<Id> modulation(Id from, Id to) const {
-        const auto it = modulations_.find({from, to});
-        return it == modulations_.end() ? std::nullopt : std::optional<Id>(it->second);
-    }
-
-  private:
-    std::vector<CycleEdge> edges_;
-    std::map<Id, std::vector<Id>> next_;
-    std::set<std::pair<Id, Id>> midi_;
-    std::map<std::pair<Id, Id>, Id> modulations_;
+// Keep the information needed for a refusal alongside the edge instead
+// of maintaining separate indexes for MIDI and modulation.
+struct Connection {
+    Id to;
+    bool midi;
+    std::optional<Id> modulation;
 };
+using CycleGraph = std::map<Id, std::vector<Connection>>;
 
 // The nodes of the first cycle a depth-first walk finds, its first node
 // repeated at the end; empty when there is none.
 std::vector<Id> findCycle(const CycleGraph& g) {
     std::map<Id, int> colour;
-    for (const auto& [start, unused] : g.next()) {
+    for (const auto& [start, unused] : g) {
         (void)unused;
         if (colour[start]) continue;
         std::vector<std::pair<Id, std::size_t>> stack{{start, 0}};
         colour[start] = 1;
         while (!stack.empty()) {
             auto& [node, i] = stack.back();
-            auto it = g.next().find(node);
-            if (it == g.next().end() || i >= it->second.size()) {
+            auto it = g.find(node);
+            if (it == g.end() || i >= it->second.size()) {
                 colour[node] = 2;
                 stack.pop_back();
                 continue;
             }
-            const Id next = it->second[i++];
+            const Id next = it->second[i++].to;
             if (colour[next] == 1) {
                 const auto first = std::find_if(stack.begin(), stack.end(), [&](const auto& frame) {
                     return frame.first == next;
@@ -489,14 +469,18 @@ struct Checker {
                 fail(at("fx", e.id), e.id.str() + " is in no chain and no plugin module");
     }
 
-    // The edges the cycle check walks: every edge is added here, with its
-    // kind.
-    CycleGraph cycleGraph() {
-        CycleGraph g;
+    // One ordered edge list for validation, route previews and modulation.
+    void visitEdges(auto visit, SignalPaths::Scope scope = SignalPaths::Scope::All,
+                    std::optional<Id> ignored = {}) {
+        const auto add = [&](CycleEdgeKind kind, Id from, Id to, bool midi = false,
+                             std::optional<Id> modulation = {}) {
+            visit(CycleEdge{kind, from, to}, Connection{to, midi, modulation});
+        };
         for (const auto& e : s.tracks)
             if (e.value->parent && e.value->parentSend.enabled)
-                g.add(CycleEdgeKind::ParentSend, e.id, *e.value->parent);
+                add(CycleEdgeKind::ParentSend, e.id, *e.value->parent);
         for (const auto& e : s.routes) {
+            if (e.id == ignored) continue;
             const Route& r = *e.value;
             // Racks are nodes too: a track feeds the rack of an In module it
             // sends to, and a rack its Out modules' channels.
@@ -508,14 +492,15 @@ struct Checker {
             if (r.from.module) source = rackOf(*r.from.module);
             std::optional<Id> target = r.to.fx ? trackOfFx(s, *r.to.fx) : r.to.track;
             if (r.to.module) target = rackOf(*r.to.module);
-            if (source && target) g.add(CycleEdgeKind::Route, *source, *target, r.midi.has_value());
+            if (source && target) add(CycleEdgeKind::Route, *source, *target, r.midi.has_value());
             // The source track's MIDI is available before its audio input is
             // mixed: its incoming sends also feed Notes, without depending on
             // the track's audio node (a rack may supply that very audio input).
-            if (source && r.midi && r.to.track)
+            if (scope != SignalPaths::Scope::Direct && source && r.midi && r.to.track)
                 for (Id module : midiFollowers(s, *r.to.track, source))
-                    g.add(CycleEdgeKind::NotesFollow, *source, s.modules.find(module)->rack, true);
+                    add(CycleEdgeKind::NotesFollow, *source, s.modules.find(module)->rack, true);
         }
+        if (scope != SignalPaths::Scope::All) return;
         // A modulation route is an edge from its source's rack to the node
         // that applies its target (ADR-0096).
         for (const auto& e : s.modulations) {
@@ -523,8 +508,16 @@ struct Checker {
             const RackModule* m = s.modules.find(e.value->source.module);
             const auto target = targetNode(e.value->target);
             if (!m || !target) continue;  // reported by modulations()
-            g.add(CycleEdgeKind::Modulation, m->rack, *target, false, e.id);
+            add(CycleEdgeKind::Modulation, m->rack, *target, false, e.id);
         }
+    }
+
+    CycleGraph cycleGraph(const std::vector<CycleEdge>& removed = {}) {
+        CycleGraph g;
+        visitEdges([&](CycleEdge edge, Connection connection) {
+            if (removed.empty() || std::find(removed.begin(), removed.end(), edge) == removed.end())
+                g[edge.from].push_back(connection);
+        });
         return g;
     }
 
@@ -620,8 +613,11 @@ struct Checker {
         std::optional<Id> modulation;
         std::string path;
         for (std::size_t k = 0; k + 1 < cycle.size(); ++k) {
-            midi = midi || g.midi(cycle[k], cycle[k + 1]);
-            if (!modulation) modulation = g.modulation(cycle[k], cycle[k + 1]);
+            for (const auto& edge : g.at(cycle[k])) {
+                if (edge.to != cycle[k + 1]) continue;
+                midi |= edge.midi;
+                if (!modulation) modulation = edge.modulation;
+            }
             path += (path.empty() ? "" : " -> ") + cycle[k].str();
         }
         if (modulation) {
@@ -1323,30 +1319,51 @@ std::string_view cycleEdgeWord(CycleEdgeKind kind) {
     return "";
 }
 
+SignalPaths::SignalPaths(const Session& s, Scope scope, std::optional<Id> ignoredRoute) {
+    Checker c{s, {}, {}, nullptr};
+    c.visitEdges([this](CycleEdge edge, Connection) { next_[edge.from].push_back(edge.to); }, scope,
+                 ignoredRoute);
+}
+
+bool SignalPaths::reaches(Id from, Id to) {
+    // Matrix rows ask about many destinations from the same node. Retain
+    // just that search tree, visiting siblings in the command's DFS order.
+    if (from == to) return true;
+    if (start_ != from) {
+        start_ = from;
+        parent_.clear();
+        std::vector<std::pair<Id, Id>> pending{{from, from}};
+        while (!pending.empty()) {
+            const auto [at, via] = pending.back();
+            pending.pop_back();
+            if (!parent_.emplace(at, via).second) continue;
+            if (auto it = next_.find(at); it != next_.end())
+                for (auto child = it->second.rbegin(); child != it->second.rend(); ++child)
+                    pending.emplace_back(*child, at);
+        }
+    }
+    return parent_.contains(to);
+}
+
+std::optional<std::vector<Id>> SignalPaths::cycle(Id from, Id to) {
+    if (!reaches(to, from)) return {};
+    std::vector<Id> path{from};
+    while (path.back() != to) path.push_back(parent_.at(path.back()));
+    std::reverse(path.begin(), path.end());
+    path.push_back(to);
+    return path;
+}
+
 std::vector<CycleEdge> cycleEdges(const Session& s) {
     Checker c{s, {}, {}, nullptr};
-    return c.cycleGraph().edges();
+    std::vector<CycleEdge> out;
+    c.visitEdges([&](CycleEdge edge, Connection) { out.push_back(edge); });
+    return out;
 }
 
 bool hasCycleWithout(const Session& s, const std::vector<CycleEdge>& removed) {
     Checker c{s, {}, {}, nullptr};
-    const CycleGraph all = c.cycleGraph();
-    CycleGraph kept;
-    for (const CycleEdge& e : all.edges())
-        if (std::find(removed.begin(), removed.end(), e) == removed.end())
-            kept.add(e.kind, e.from, e.to);
-    return !findCycle(kept).empty();
-}
-
-std::vector<CycleEdge> reportedCycle(const Session& s) {
-    Checker c{s, {}, {}, nullptr};
-    const CycleGraph g = c.cycleGraph();
-    const std::vector<Id> cycle = findCycle(g);
-    std::vector<CycleEdge> out;
-    for (std::size_t k = 0; k + 1 < cycle.size(); ++k)
-        for (const CycleEdge& e : g.edges())
-            if (e.from == cycle[k] && e.to == cycle[k + 1]) out.push_back(e);
-    return out;
+    return !findCycle(c.cycleGraph(removed)).empty();
 }
 
 std::vector<Id> modulationsInto(const Session& s, Id fx) {

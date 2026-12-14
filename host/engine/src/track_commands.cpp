@@ -3,41 +3,11 @@
 // Track commands: track.add, track.remove, track.set, track.list and track.move.
 #include "clip_launcher.h"
 #include "command_helpers.h"
+#include "supple/model/signal_paths.h"
 
 namespace supple::engine {
 
 namespace {
-
-// Whether `track`'s signal reaches `rack` (through parent sends, routes and
-// other racks): it may not then take that rack's Out as input (rack.cycle).
-bool trackFeedsRack(const model::Session& s, Id track, Id rack) {
-    std::set<Id> seen{track};
-    std::vector<Id> todo{track};
-    auto rackOf = [&](Id module) -> std::optional<Id> {
-        const model::RackModule* m = s.modules.find(module);
-        return m ? std::optional<Id>(m->rack) : std::nullopt;
-    };
-    while (!todo.empty()) {
-        const Id at = todo.back();
-        todo.pop_back();
-        if (at == rack) return true;
-        std::vector<Id> next;
-        if (const model::Track* t = s.tracks.find(at); t && t->parent && t->parentSend.enabled)
-            next.push_back(*t->parent);
-        for (const auto& e : s.routes) {
-            const model::Route& r = *e.value;
-            const std::optional<Id> from = r.from.module ? rackOf(*r.from.module) : r.from.track;
-            if (from != at) continue;
-            const std::optional<Id> to = r.to.module ? rackOf(*r.to.module)
-                                         : r.to.fx   ? model::trackOfFx(s, *r.to.fx)
-                                                     : r.to.track;
-            if (to) next.push_back(*to);
-        }
-        for (Id n : next)
-            if (seen.insert(n).second) todo.push_back(n);
-    }
-    return false;
-}
 
 // --- tracks -----------------------------------------------------------------------------
 
@@ -702,7 +672,7 @@ void registerTrackCommands(cmd::Registry& registry) {
                 if (!m || m->type != model::kOutModule)
                     return Error("rack.port", *recordRack + " is not an Out module", "/record_rack",
                                  "rack.list lists every rack's Out modules");
-                if (trackFeedsRack(s, *id, m->rack))
+                if (model::SignalPaths(s, model::SignalPaths::Scope::Direct).reaches(*id, m->rack))
                     return Error(
                         "rack.cycle",
                         a.track + " sends into " + m->rack.str() + ", so it cannot hear that rack",
@@ -1047,7 +1017,7 @@ void registerTrackCommands(cmd::Registry& registry) {
             // The send graph: a folder send or a route that already reaches the
             // track would close a feedback loop (the same check route.add uses).
             if (target != from)
-                if (auto cycle = routeCycle(s, *id, target)) {
+                if (auto cycle = model::SignalPaths(s).cycle(*id, target)) {
                     return Error("tr.cycle",
                                  "the move creates a cycle: " + cycleText(s, *cycle, true),
                                  "/parent", "choose a destination that does not feed this track");

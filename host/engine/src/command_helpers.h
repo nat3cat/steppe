@@ -386,56 +386,6 @@ inline auto idResultSchema() {
         .build();
 }
 
-// The audio and MIDI signal graph between tracks and racks: parent sends,
-// routes (all but `ignored`) and MIDI followers. Modulation routes are not
-// edges here; the model's invariants check those.
-inline std::map<Id, std::vector<Id>> signalEdges(const model::Session& s,
-                                                 std::optional<Id> ignored = {}) {
-    std::map<Id, std::vector<Id>> edges;
-    for (const auto& e : s.tracks)
-        if (e.value->parent && e.value->parentSend.enabled) edges[e.id].push_back(*e.value->parent);
-    // Racks are nodes too (ADR-0062): a send reaches an In module's rack, an
-    // Out module's rack feeds its channel.
-    auto rackOf = [&](Id module) -> std::optional<Id> {
-        const model::RackModule* m = s.modules.find(module);
-        return m ? std::optional<Id>(m->rack) : std::nullopt;
-    };
-    for (const auto& e : s.routes) {
-        if (e.id == ignored) continue;
-        const auto source =
-            e.value->from.module ? rackOf(*e.value->from.module) : e.value->from.track;
-        const auto target = e.value->to.module ? rackOf(*e.value->to.module)
-                            : e.value->to.fx   ? model::trackOfFx(s, *e.value->to.fx)
-                                               : e.value->to.track;
-        if (source && target) edges[*source].push_back(*target);
-        if (source && e.value->midi && e.value->to.track)
-            for (Id module : model::midiFollowers(s, *e.value->to.track, source))
-                edges[*source].push_back(s.modules.find(module)->rack);
-    }
-    return edges;
-}
-
-inline std::optional<std::vector<Id>> routeCycle(const model::Session& s, Id from, Id to,
-                                                 std::optional<Id> ignored = {}) {
-    if (from == to) return std::vector<Id>{from, to};
-    std::map<Id, std::vector<Id>> edges = signalEdges(s, ignored);
-    std::set<Id> seen;
-    std::vector<Id> path{to};
-    std::function<bool(Id)> walk = [&](Id cur) {
-        if (cur == from) return true;
-        if (!seen.insert(cur).second) return false;
-        for (Id next : edges[cur]) {
-            path.push_back(next);
-            if (walk(next)) return true;
-            path.pop_back();
-        }
-        return false;
-    };
-    if (!walk(to)) return {};
-    path.push_back(to);
-    return path;
-}
-
 // A cycle's path by name, a rack marked as one: "Keys -> Synth (rack) ->
 // Synth". With ids, each name is followed by its id instead, "Keys (tr_2) ->
 // Synth (rk_1)", for a message an agent acts on.

@@ -8,6 +8,7 @@
 #include "command_helpers.h"
 #include "rack_runtime.h"
 #include "supple/model/freeze.h"
+#include "supple/model/signal_paths.h"
 
 namespace supple::engine {
 
@@ -299,26 +300,6 @@ std::optional<Id> homeTrackOf(const model::Session& s, const model::EnvTarget& t
     if (node && node->kind == model::Kind::Rack)
         if (const model::Rack* r = s.racks.find(*node)) return r->track;
     return node;
-}
-
-// Whether `to` is reachable from `from` through the signal graph and the
-// modulation routes (each an edge from its rack to its target's node).
-bool reaches(const model::Session& s, Id from, Id to) {
-    std::map<Id, std::vector<Id>> edges = signalEdges(s);
-    for (const auto& e : s.modulations) {
-        const model::RackModule* m = s.modules.find(e.value->source.module);
-        const auto node = model::modulationTargetNode(s, e.value->target);
-        if (m && node) edges[m->rack].push_back(*node);
-    }
-    std::set<Id> seen;
-    std::function<bool(Id)> walk = [&](Id at) {
-        if (at == to) return true;
-        if (!seen.insert(at).second) return false;
-        for (Id next : edges[at])
-            if (walk(next)) return true;
-        return false;
-    };
-    return walk(from);
 }
 
 // The route as it would be, checked against what the model cannot know (the
@@ -1019,6 +1000,7 @@ void registerModulationCommands(cmd::Registry& registry) {
             const model::EnvTarget wanted = targetOf(a.target);
             const auto home = homeTrackOf(s, wanted);
             const auto node = model::modulationTargetNode(s, wanted);
+            model::SignalPaths paths(s, model::SignalPaths::Scope::All);
             std::optional<Id> heard;  // the track a follower listens to
             if (follower) {
                 auto id = existing<model::Track>(s, *a.from, "/from");
@@ -1026,7 +1008,7 @@ void registerModulationCommands(cmd::Registry& registry) {
                 heard = *id;
                 // A real cycle: the target already feeds what the follower
                 // hears, whichever rack would hold it (ADR-0096, 2026-11-20).
-                if ((home && *heard == *home) || (node && reaches(s, *node, *heard)))
+                if ((home && *heard == *home) || (node && paths.reaches(*node, *heard)))
                     return refused("modulation.cycle",
                                    home && *heard == *home
                                        ? "a follower on " + a.from.value() +
@@ -1041,7 +1023,7 @@ void registerModulationCommands(cmd::Registry& registry) {
             // A rack that closes no loop: it does not already reach the
             // track a follower hears, and the target does not reach it.
             const auto loopless = [&](Id r) {
-                return !(heard && reaches(s, r, *heard)) && !(node && reaches(s, *node, r));
+                return !(heard && paths.reaches(r, *heard)) && !(node && paths.reaches(*node, r));
             };
             // The rack: chosen, the home track's first with a Mod Out, the
             // first Modulators rack with one, or a new Modulators channel's;

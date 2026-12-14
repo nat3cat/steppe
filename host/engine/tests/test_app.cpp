@@ -2609,25 +2609,16 @@ TEST_CASE_FIXTURE(AppRig, "track.add: numbered names by type and the app's defau
 }
 
 TEST_CASE_FIXTURE(AppRig, "route.matrix: type rules, cycles and existing sends") {
-    auto add = [&](const char* args) {
-        auto r = d.execute({"track.add", j(args), kTest});
-        REQUIRE(r);
-        return r->find("track")->asString();
-    };
-    const std::string a = add(R"({"type":"buss","name":"A"})");
-    const std::string b = add(R"({"type":"buss","name":"B"})");
-    const std::string ch = add(R"({"name":"Vox"})");
-    REQUIRE(d.execute(
-        {"track.move", j(R"({"track":")" + ch + R"(","parent":")" + a + R"("})"), kTest}));
-    auto send =
-        d.execute({"route.add", j(R"({"from":")" + a + R"(","to":")" + b + R"("})"), kTest});
-    REQUIRE(send);
-    auto m = d.execute({"route.matrix", json::Value::object(), kTest});
-    REQUIRE(m);
+    auto a = run("track.add", R"({"type":"buss","name":"A"})")["track"].asString();
+    auto b = run("track.add", R"({"type":"buss","name":"B"})")["track"].asString();
+    auto ch = run("track.add", R"({"name":"Vox"})")["track"].asString();
+    run("track.move", R"({"track":"tr_3","parent":"tr_1"})");
+    run("route.add", R"({"from":"tr_1","to":"tr_2"})");
+    const auto m = run("route.matrix");
     // Sources in the views' order (the master's tree, a parent's channels before
     // its busses, the masters last) with depth and the views' labels; the
     // master's rule; a channel's rule as a destination.
-    const auto& sources = *m->find("sources");
+    const auto& sources = *m.find("sources");
     REQUIRE(sources.size() == 4);
     CHECK(sources.at(0).find("id")->asString() == a);
     CHECK(sources.at(1).find("id")->asString() == ch);
@@ -2637,21 +2628,29 @@ TEST_CASE_FIXTURE(AppRig, "route.matrix: type rules, cycles and existing sends")
     CHECK(sources.at(3).find("rule")->find("code")->asString() == "route.strip_type");
     CHECK(sources.at(1).find("depth")->asInt() == 1);
     CHECK(sources.at(1).find("parent")->asString() == a);
-    for (const auto& dst : m->find("destinations")->asArray())
+    for (const auto& dst : m.find("destinations")->asArray())
         if (dst.find("id")->asString() == ch) CHECK(dst.find("rule") != nullptr);
     // A -> B exists, so B -> A (and Vox -> B -> A is fine; B -> A feeds back) is listed.
-    REQUIRE(m->find("sends")->size() == 1);
-    CHECK(m->find("sends")->at(0).find("from")->asString() == a);
-    bool cycle = false;
-    for (const auto& c : m->find("cycles")->asArray())
-        if (c.find("from")->asString() == b && c.find("to")->asString() == a) cycle = true;
-    CHECK(cycle);
-    // What the matrix allows, route.add accepts; what it lists as a cycle, route.add refuses.
-    CHECK(d.execute({"route.add", j(R"({"from":")" + ch + R"(","to":")" + b + R"("})"), kTest}));
-    auto refused =
-        d.execute({"route.add", j(R"({"from":")" + b + R"(","to":")" + a + R"("})"), kTest});
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "route.cycle");
+    REQUIRE(m.find("sends")->size() == 1);
+    CHECK(m.find("sends")->at(0).find("from")->asString() == a);
+    const auto& cycles = *m.find("cycles");
+    REQUIRE(cycles.size() == 1);
+    CHECK(cycles.at(0).find("from")->asString() == b);
+    CHECK(cycles.at(0).find("to")->asString() == a);
+    run("route.add", R"({"from":"tr_3","to":"tr_2"})");
+    CHECK(refusal("route.add", R"({"from":"tr_2","to":"tr_1"})").code == "route.cycle");
+
+    // A reaches C via B and directly. The preview and refusal must describe
+    // the same first path, even after looking up other rows in that column.
+    run("track.add", R"({"type":"buss","name":"C"})");
+    run("route.add", R"({"from":"tr_2","to":"tr_4"})");
+    run("route.add", R"({"from":"tr_1","to":"tr_4"})");
+    const auto multi = run("route.matrix");
+    const auto& paths = *multi.find("cycles");
+    REQUIRE(paths.size() == 3);
+    CHECK(paths.at(1).find("path")->asString() == "tr_1 -> tr_2 -> tr_4 -> tr_1");
+    const auto error = refusal("route.add", R"({"from":"tr_4","to":"tr_1"})");
+    CHECK(error.message.find("A (tr_1) -> B (tr_2) -> C (tr_4) -> A (tr_1)") != std::string::npos);
 }
 
 TEST_CASE_FIXTURE(AppRig,

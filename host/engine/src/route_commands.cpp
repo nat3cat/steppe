@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // Routing commands: route.add, route.set, route.remove, route.list and route.matrix.
 #include "command_helpers.h"
+#include "supple/model/signal_paths.h"
 
 namespace supple::engine {
 
@@ -222,6 +223,7 @@ Result<model::Route> buildRoute(const RouteArgs& a, const model::Session& s, Eng
         if (a.mute) r.mute = *a.mute;
         return r;
     }
+    model::SignalPaths paths(s, model::SignalPaths::Scope::Routing, ignored);
     if (!r.midi && r.from.module && !r.to.midiDevice) {
         // A rack send (ADR-0075): a rack's Out into a buss or master, after
         // its decode, at the route's level and mute. A channel's input route
@@ -258,7 +260,7 @@ Result<model::Route> buildRoute(const RouteArgs& a, const model::Session& s, Eng
                         [](const auto& l) { return l.param != "volume" && l.param != "mute"; }))
             return Error("route.rack_send", "a rack send can learn level and mute only", "/from",
                          "remove the route's other route.learn bindings first");
-        if (auto cycle = routeCycle(s, module->rack, *r.to.track, ignored))
+        if (auto cycle = paths.cycle(module->rack, *r.to.track))
             return Error("route.cycle", "route creates a cycle: " + cycleText(s, *cycle, true),
                          "/to", "choose a destination that does not feed the rack");
         // A route converted from a strip send keeps no strip controls.
@@ -289,12 +291,12 @@ Result<model::Route> buildRoute(const RouteArgs& a, const model::Session& s, Eng
         const Id from = module ? module->rack : *r.from.track;
         const Id to = targetModule ? targetModule->rack : r.to.track.value_or(from);
         if (!r.to.midiDevice)
-            if (auto cycle = routeCycle(s, from, to, ignored))
+            if (auto cycle = paths.cycle(from, to))
                 return Error("route.cycle", "route creates a cycle: " + cycleText(s, *cycle, true),
                              "/to", "choose a destination that does not feed the source");
         if (r.to.track)
             for (Id follower : model::midiFollowers(s, *r.to.track, from))
-                if (auto cycle = routeCycle(s, from, s.modules.find(follower)->rack, ignored))
+                if (auto cycle = paths.cycle(from, s.modules.find(follower)->rack))
                     return Error("route.cycle",
                                  "route creates a cycle: " + cycleText(s, *cycle, true), "/to",
                                  "choose a channel whose Notes readers do not feed the source");
@@ -321,7 +323,7 @@ Result<model::Route> buildRoute(const RouteArgs& a, const model::Session& s, Eng
     if (!r.to.fx && !r.midi && s.tracks.find(*r.from.track)->type == model::StripType::Master)
         return Error("route.strip_type", "masters are terminal", "/from",
                      "masters feed hardware outputs and renders; use a buss to group");
-    if (auto cycle = routeCycle(s, *r.from.track, *target, ignored)) {
+    if (auto cycle = paths.cycle(*r.from.track, *target)) {
         return Error("route.cycle", "route creates a cycle: " + cycleText(s, *cycle, true), "/to",
                      "choose a destination that does not feed the source");
     }
@@ -601,6 +603,12 @@ void registerRouteCommands(cmd::Registry& registry) {
             };
             for (Id m : s.project->masters) walk(m, 0);
             for (Id m : s.project->masters) order.emplace_back(m, 0);
+            // The displayed id can be a module or plug-in, but reachability
+            // is always between its owning rack or track and another node.
+            struct Endpoint {
+                Id id, node;
+            };
+            std::vector<Endpoint> sourceNodes, columns;
             json::Value sources = json::Value::array(), destinations = json::Value::array();
             for (const auto& [id, depth] : order) {
                 const model::Track& t = *s.tracks.find(id);
@@ -638,43 +646,34 @@ void registerRouteCommands(cmd::Registry& registry) {
                     src["rule"] = rule(
                         "route.strip_type", "masters are terminal (they may feed plug-in keys)",
                         "masters feed hardware outputs and renders; use a buss to group");
-                sources.push_back(src);
-                // A rack's Out modules under its home channel: rack sends to
-                // busses and masters (ADR-0075).
-                if (!midiMode)
-                    for (const auto& module : s.modules) {
-                        const auto* rack = s.racks.find(module.value->rack);
-                        if (!rack || rack->track != id || module.value->type != model::kOutModule)
-                            continue;
-                        auto row = json::Value::object();
-                        row["id"] = module.id.str();
-                        row["name"] = model::rackLabel(s, module.value->rack) + " \u00bb " +
-                                      model::moduleLabel(s, module.id);
-                        row["type"] = "rack_out";
-                        row["rack"] = module.value->rack.str();
+                sourceNodes.push_back({id, id});
+                sources.push_back(std::move(src));
+                // Out and Note Out modules appear below their home channel.
+                for (const auto& module : s.modules) {
+                    if (module.value->type !=
+                        (midiMode ? model::kNotesOutModule : model::kOutModule))
+                        continue;
+                    const auto* rack = s.racks.find(module.value->rack);
+                    if (!rack || rack->track != id) continue;
+                    const Id rid = module.value->rack;
+                    auto row = json::Value::object();
+                    row["id"] = module.id.str();
+                    row["name"] = model::rackLabel(s, rid) + " » " +
+                                  (midiMode ? midiModuleLabel(s, module.id)
+                                            : model::moduleLabel(s, module.id));
+                    row["type"] = midiMode ? "note_out" : "rack_out";
+                    if (!midiMode) {
+                        row["rack"] = rid.str();
                         row["track"] = id.str();
-                        row["depth"] = depth + 1;
-                        row["channels"] = 2;
                         row["rule"] =
                             rule("route.strip_type", "a rack's Out sends to busses and masters",
                                  "a channel takes it as its input (track.set record_rack)");
-                        sources.push_back(std::move(row));
                     }
-                if (midiMode)
-                    for (const auto& module : s.modules) {
-                        const auto* rack = s.racks.find(module.value->rack);
-                        if (!rack || rack->track != id ||
-                            module.value->type != model::kNotesOutModule)
-                            continue;
-                        auto row = json::Value::object();
-                        row["id"] = module.id.str();
-                        row["name"] = model::rackLabel(s, module.value->rack) + " » " +
-                                      midiModuleLabel(s, module.id);
-                        row["type"] = "note_out";
-                        row["depth"] = depth + 1;
-                        row["channels"] = 2;
-                        sources.push_back(std::move(row));
-                    }
+                    row["depth"] = depth + 1;
+                    row["channels"] = 2;
+                    sourceNodes.push_back({module.id, rid});
+                    sources.push_back(std::move(row));
+                }
                 json::Value dst = json::Value::object();
                 dst["id"] = id.str();
                 dst["name"] = model::trackLabel(s, id);
@@ -684,6 +683,8 @@ void registerRouteCommands(cmd::Registry& registry) {
                     dst["rule"] =
                         rule("route.strip_type", "a channel accepts only hardware audio",
                              "add a buss and route the channels into it; use fx for a key");
+                else
+                    columns.push_back({id, id});
                 destinations.push_back(std::move(dst));
                 for (Id fx : t.chain) {
                     if (midiMode) break;
@@ -696,6 +697,7 @@ void registerRouteCommands(cmd::Registry& registry) {
                     k["name"] = (inst->label.empty() ? inst->plugin.name : inst->label) + " (key)";
                     k["kind"] = "key";
                     k["track"] = id.str();
+                    columns.push_back({fx, id});
                     destinations.push_back(std::move(k));
                 }
                 // The In modules of the racks homed here, in id order: a send
@@ -714,6 +716,7 @@ void registerRouteCommands(cmd::Registry& registry) {
                         in["kind"] = "module";
                         in["rack"] = rack.id.str();
                         in["track"] = id.str();
+                        columns.push_back({m.id, rack.id});
                         destinations.push_back(std::move(in));
                     }
                 }
@@ -741,42 +744,37 @@ void registerRouteCommands(cmd::Registry& registry) {
             }
             // A route from -> d feeds back when d (the key's track, the In
             // module's rack) already reaches from: listed per pair, with the
-            // path, as route.add finds it (routeCycle).
+            // path, as route.add finds it.
+            model::SignalPaths paths(s);
             json::Value cycles = json::Value::array();
-            for (const json::Value& d : destinations.asArray()) {
-                const std::string did = d.find("id")->asString();
-                const std::string kind = d.find("kind")->asString();
-                const bool key = kind == "key";
-                const Id target = *Id::parse(key                ? d.find("track")->asString()
-                                             : kind == "module" ? d.find("rack")->asString()
-                                                                : did);
-                if (!midiMode && kind == "track" &&
-                    s.tracks.find(target)->type == model::StripType::Channel)
-                    continue;
-                for (const auto& row : sources.asArray()) {
-                    const auto fromId = *Id::parse(row.find("id")->asString());
-                    const Id from =
-                        fromId.kind == model::Kind::Module ? s.modules.find(fromId)->rack : fromId;
-                    if (!midiMode && from == target) continue;
-                    if (!key && from.kind == model::Kind::Track &&
-                        s.tracks.find(from)->type == model::StripType::Master)
-                        continue;
-                    auto path = routeCycle(s, from, target);
-                    if (!path && midiMode && kind == "track")
-                        for (Id follower : model::midiFollowers(s, target, from)) {
-                            path = routeCycle(s, from, s.modules.find(follower)->rack);
-                            if (path) break;
-                        }
-                    if (path) {
-                        json::Value v = json::Value::object();
-                        v["from"] = fromId.str();
-                        v["to"] = did;
-                        std::string ids;
-                        for (Id at : *path) ids += (ids.empty() ? "" : " -> ") + at.str();
-                        v["path"] = ids;
-                        v["names"] = cycleText(s, *path, false);
-                        cycles.push_back(std::move(v));
+            for (const auto& [dest, target] : columns) {
+                // Search once per destination. Direct paths win, then the
+                // first matching Notes follower. Emit in displayed row order.
+                std::vector<std::optional<std::vector<Id>>> blocked(sourceNodes.size());
+                auto visit = [&](Id to, bool follower) {
+                    for (std::size_t i = 0; i < sourceNodes.size(); ++i) {
+                        const Id from = sourceNodes[i].node;
+                        if (blocked[i] || (from == to && (!midiMode || follower))) continue;
+                        if (dest.kind != model::Kind::Fx && from.kind == model::Kind::Track &&
+                            s.tracks.find(from)->type == model::StripType::Master)
+                            continue;
+                        blocked[i] = paths.cycle(from, to);
                     }
+                };
+                visit(target, false);
+                if (midiMode && dest.kind == model::Kind::Track)
+                    for (Id follower : model::midiFollowers(s, target))
+                        visit(s.modules.find(follower)->rack, true);
+                for (std::size_t i = 0; i < sourceNodes.size(); ++i) {
+                    if (!blocked[i]) continue;
+                    auto v = json::Value::object();
+                    v["from"] = sourceNodes[i].id.str();
+                    v["to"] = dest.str();
+                    std::string ids;
+                    for (Id id : *blocked[i]) ids += (ids.empty() ? "" : " -> ") + id.str();
+                    v["path"] = std::move(ids);
+                    v["names"] = cycleText(s, *blocked[i], false);
+                    cycles.push_back(std::move(v));
                 }
             }
             json::Value out = json::Value::object();

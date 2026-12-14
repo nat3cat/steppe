@@ -404,9 +404,6 @@ struct CycleEdge {
 };
 // Every edge the cycle check walks.
 std::vector<CycleEdge> cycleEdges(const Session& s);
-// The edges along the cycle the check reports, every edge between each
-// node of it and the next; empty when there is none.
-std::vector<CycleEdge> reportedCycle(const Session& s);
 // Whether the cycle check still finds a cycle once every edge in `removed`
 // is taken out.
 bool hasCycleWithout(const Session& s, const std::vector<CycleEdge>& removed);
