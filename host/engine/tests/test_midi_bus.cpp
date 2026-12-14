@@ -305,6 +305,29 @@ TEST_CASE("track MIDI stream and processBlock reject invalid live MIDI without c
     CHECK(std::count_if(node.midiHeld.begin(), node.midiHeld.end(),
                         [](const d::MidiSlot& s) { return s.high; }) == 1);
 
+    // A malformed release still identifies its held input. Do not strand the voice.
+    auto& events = node.midiStage.blockEvents;
+    events = {noteEv(K::NoteOff, 0, 16, 128, node.midiLiveBase + 60)};
+    d::finishTrackMidi(node);
+    REQUIRE(node.midiPreFx.size() == 1);
+    const auto& off = node.midiPreFx.front();
+    CHECK((off.kind == K::NoteOff && off.channel == 0 && off.key == 60));
+    CHECK(node.midiFree.size() == node.midiHeld.size());
+
+    // Repeated controllers still reach the plug-in. A later one must release
+    // the reattack without releasing a note on the neighbouring channel.
+    auto cc = badMidi;
+    cc.midi[2] = 0;
+    events = {noteEv(K::NoteOn, 0, 1, 61, -1), cc, cc, noteEv(K::NoteOn, 2, 0, 62, -1)};
+    cc.time = 3;
+    cc.midi[1] = 123;
+    events.push_back(cc);
+    d::finishTrackMidi(node);
+    REQUIRE(node.midiPreFx.size() == 6);
+    CHECK((node.midiPreFx[4].kind == K::NoteOff && node.midiPreFx[4].key == 62));
+    CHECK(node.midiInput[static_cast<std::size_t>(node.midiLiveBase + 62)] == -1);
+    CHECK(node.midiInput[static_cast<std::size_t>(node.midiLiveBase + 128 + 61)] >= 0);
+
     model::EditTxn edit(model::Session::create(model::Project{}), 1);
     model::Track tr;
     tr.parent = model::kMaster;

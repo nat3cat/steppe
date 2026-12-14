@@ -511,6 +511,7 @@ void finishTrackMidi(Node& node) SUPPLE_RT {
     };
     for (std::size_t s = 0; s < node.midiHeld.size(); ++s)
         if (node.midiHeld[s].high && node.midiHeld[s].orphan) release(static_cast<int>(s), 0);
+    unsigned swept = 0;  // CC 120/123 can repeat in a burst. Only a new onset refills a channel.
     for (const auto& e : events) {
         if (e.kind == host::Event::Kind::Midi) {
             const std::uint8_t msgSize = shortMidiLength(e.midi[0]);
@@ -520,11 +521,14 @@ void finishTrackMidi(Node& node) SUPPLE_RT {
             host::Event clean = e;
             if (msgSize < 2) clean.midi[1] = 0;
             if (msgSize < 3) clean.midi[2] = 0;
-            if ((clean.midi[0] & 0xf0) == 0xb0 && (clean.midi[1] == 120 || clean.midi[1] == 123)) {
+            const int channel = clean.midi[0] & 15;
+            if ((clean.midi[0] & 0xf0) == 0xb0 && (clean.midi[1] == 120 || clean.midi[1] == 123) &&
+                !(swept & (1u << channel))) {
                 // All notes off: release at the controller, before a same-frame reattack.
                 for (std::size_t s = 0; s < node.midiHeld.size(); ++s)
-                    if (node.midiHeld[s].high && node.midiHeld[s].channel == (clean.midi[0] & 15))
+                    if (node.midiHeld[s].high && node.midiHeld[s].channel == channel)
                         release(static_cast<int>(s), clean.time);
+                swept |= 1u << channel;
             }
             emit(clean, clean.noteId);
             continue;
@@ -563,6 +567,7 @@ void finishTrackMidi(Node& node) SUPPLE_RT {
             slot = node.midiFree.back();
             node.midiFree.pop_back();
             auto& v = node.midiHeld[static_cast<std::size_t>(slot)];
+            swept &= ~(1u << e.channel);
             v.high = true;
             v.kind = kind;
             v.channel = e.channel;
@@ -593,6 +598,11 @@ void finishTrackMidi(Node& node) SUPPLE_RT {
             continue;
         }
         auto off = e;
+        // The tracked input identifies the voice even if its release has a
+        // wildcard or an invalid address. Downstream needs the original key.
+        const auto& held = node.midiHeld[static_cast<std::size_t>(slot)];
+        off.channel = held.channel;
+        off.key = held.key;
         off.noteId = slot;
         emit(off, instrumentId(kind, input, slot), {}, kind == MidiSlot::Kind::Timeline);
         freeSlot(node, slot);
