@@ -178,6 +178,12 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         return {};
     }
     ui::Root& uiRoot() { return root->popupOpen() || !fx->isOpen() ? *root : panel->root(); }
+    void finishRender() {
+        REQUIRE_FALSE(render->job().empty());
+        call("job.wait", args({{"job", render->job()}}));
+        render->tick();
+        REQUIRE(render->job().empty());
+    }
     void frame() {
         root->damageAll();
         root->frame(false);
@@ -1059,11 +1065,7 @@ TEST_CASE(
     }
     f.render->refreshPreview();
     f.render->run();
-    for (int i = 0; i < 6000 && !f.render->job().empty(); ++i) {
-        f.render->tick();
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    CHECK(f.render->job().empty());
+    f.finishRender();
     INFO(f.render->refusal());
     CHECK(f.render->refusal() ==
           "The file name or the renders folder cannot be used: check the folder, or choose "
@@ -1545,44 +1547,6 @@ TEST_CASE("the render dialog: Add to the project of a damaged render reads as un
     CHECK(f.render->refusalWords(added, "The render could not be added to the project.",
                                  gui::RenderDialog::Action::AddToProject) ==
           "The rendered file cannot be read: it may have been moved, deleted or damaged.");
-}
-
-TEST_CASE("the render dialog: a running job's refusals stay on the red line") {
-    // Round 179 F2 (probe C): Render while a job runs is refused on the red
-    // line, and the job's progress lines never clear a refusal.
-    Fixture f;
-    if (!f.ok) return;
-    f.exec("track.add", R"({"name": "Bass"})");
-    f.render->open();
-    f.render->setDebounceMs(0);
-    f.frame();
-    f.render->setField("render.end", "200");  // a job long enough to report progress
-    f.render->refreshPreview();
-    auto* preset = dynamic_cast<ui::Dropdown*>(f.uiRoot().find("render.preset"));
-    REQUIRE(preset);
-    f.render->run();
-    if (f.render->job().empty()) {
-        MESSAGE("the job ended at once; not checked");
-        return;
-    }
-    f.render->run();
-    CHECK(f.render->refusal() == "A render is already running: wait for it to finish.");
-    CHECK(f.render->statusText().find("already") == std::string::npos);
-    preset->onChange("gone");
-    REQUIRE(f.render->refusal() == "That preset is not found.");
-    int polls = 0;
-    for (; polls < 200 && !f.render->job().empty(); ++polls) {
-        f.render->tick();
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
-    INFO("after " << polls << " polls: status " << f.render->statusText());
-    CHECK(f.render->refusal() == "That preset is not found.");
-    for (int i = 0; i < 6000 && !f.render->job().empty(); ++i) {
-        f.render->tick();
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    CHECK(f.render->refusal() == "That preset is not found.");  // nor does its end
-    f.render->close();
 }
 
 TEST_CASE("the render dialog: a looped capture's range ends at the loop's end") {
@@ -4348,11 +4312,7 @@ TEST_CASE("the render dialog: the preview matches render.dry-run and a job lists
     f.render->setField("render.pattern", "job-{counter:02}");
     f.render->refreshPreview();
     f.render->run();
-    REQUIRE_FALSE(f.render->job().empty());
-    for (int i = 0; i < 6000 && !f.render->job().empty(); ++i) {
-        f.render->tick();
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+    f.finishRender();
     REQUIRE(f.render->resultFiles().size() == 1);
     CHECK(std::filesystem::exists(f.render->resultFiles()[0]));
     CHECK(f.render->statusText().find("1 file") != std::string::npos);
@@ -4372,11 +4332,7 @@ TEST_CASE("the render dialog: the preview matches render.dry-run and a job lists
     f.render->setField("render.pattern", "added-{counter:02}");
     f.render->refreshPreview();
     f.render->run();
-    REQUIRE_FALSE(f.render->job().empty());
-    for (int i = 0; i < 6000 && !f.render->job().empty(); ++i) {
-        f.render->tick();
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+    f.finishRender();
     f.dispatcher->flushJobEvents();  // the follow-up runs on the model thread
     REQUIRE(f.render->resultFiles().size() == 1);
     CHECK(f.trackCount() == tracksBefore + 1);
@@ -4414,11 +4370,7 @@ TEST_CASE("the render dialog: FLAC, a second file, and the render queue") {
     REQUIRE(f.uiRoot().find("render.queue.list"));
     CHECK(f.uiRoot().find("render.queue.list")->valueText().find("q-01.flac") != std::string::npos);
     f.click("render.queue.run");
-    REQUIRE_FALSE(f.render->job().empty());
-    for (int i = 0; i < 6000 && !f.render->job().empty(); ++i) {
-        f.render->tick();
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+    f.finishRender();
     f.dispatcher->flushJobEvents();  // finished renders leave the queue on the model thread
     REQUIRE(f.render->resultFiles().size() == 2);
     CHECK(f.render->resultFiles()[0].ends_with("q-01.flac"));
@@ -4638,37 +4590,6 @@ TEST_CASE("FX latency badge follows an effect edit and undo without reopening") 
     CHECK(text() == "0 spl");
 }
 
-TEST_CASE("render cancellation retains partial files and labels them cancelled") {
-    Fixture f;
-    REQUIRE(f.ok);
-    // Script the bus responses so completion ordering is deterministic.
-    auto response = [&](const char* name, json::Value result) {
-        cmd::Command<json::Value, json::Value> command;
-        command.name = name;
-        command.version = 2;
-        command.kind = cmd::Kind::Query;
-        command.exposure = cmd::Exposure::Internal;
-        command.args = schema::any();
-        command.result = schema::any();
-        command.run = [result](const json::Value&, cmd::Context&) -> Result<json::Value> {
-            return result;
-        };
-        f.registry.add(std::move(command));
-    };
-    response("render.mix", json::parse(R"({"job":"test-job"})").value());
-    response(
-        "job.get",
-        json::parse(
-            R"({"status":"cancelled","result":{"files":[{"path":"partial.wav","seconds":1}]}})")
-            .value());
-    f.render->open();
-    f.render->run();
-    f.render->tick();
-    CHECK(f.render->job().empty());
-    CHECK(f.render->statusText().starts_with("cancelled"));
-    CHECK(f.render->resultFiles() == std::vector<std::string>{"partial.wav"});
-}
-
 TEST_CASE("audit3: a reopened render dialog shows the stored settings, not unsaved edits") {
     Fixture f;
     REQUIRE(f.ok);
@@ -4685,37 +4606,58 @@ TEST_CASE("audit3: a reopened render dialog shows the stored settings, not unsav
     CHECK(f.render->addToProject());
     CHECK(f.uiRoot().find("render.add")->valueText() == "on");
 }
-TEST_CASE("audit3: active render refuses additional launches") {
+TEST_CASE("render jobs keep refusals visible through progress and completion") {
+    // Script the bus so progress, a second request, and completion cannot race.
+    int starts = 0;
+    auto status = json::parse(R"({"status":"running","progress":{"fraction":0.42}})").value();
     Fixture f;
     REQUIRE(f.ok);
-    int starts = 0;
-    for (const char* name : {"render.mix", "render.queue.run"}) {
-        cmd::Command<json::Value, json::Value> c;
-        c.name = name;
-        c.version = 2;
-        c.kind = cmd::Kind::Query;
-        c.exposure = cmd::Exposure::Internal;
-        c.args = schema::any();
-        c.result = schema::any();
-        c.run = [&](const json::Value&, cmd::Context&) -> Result<json::Value> {
+    for (const char* name : {"render.mix", "render.queue.run", "job.get"}) {
+        cmd::Command<json::Value, json::Value> command;
+        command.name = name;
+        command.version = 2;
+        command.kind = cmd::Kind::Query;
+        command.exposure = cmd::Exposure::Internal;
+        command.run = [&, poll = command.name == "job.get"](const json::Value&,
+                                                            cmd::Context&) -> Result<json::Value> {
+            if (poll) return status;
             return json::Value::object({{"job", "probe-" + std::to_string(++starts)}});
         };
-        f.registry.add(std::move(c));
+        f.registry.add(std::move(command));
     }
     f.render->open();
-    SUBCASE("render job") { f.render->run(); }
-    SUBCASE("queue job") { f.render->runQueue(); }
-    CHECK(f.render->job() == "probe-1");
+    bool cancel = false;
+    SUBCASE("cancel a mix after writing a partial file") {
+        cancel = true;
+        f.render->run();
+    }
+    SUBCASE("finish a queued render") { f.render->runQueue(); }
+    REQUIRE(f.render->job() == "probe-1");
     f.render->run();
-    CHECK(f.render->job() == "probe-1");
-    CHECK(starts == 1);
+    CHECK(f.render->refusal() == "A render is already running: wait for it to finish.");
     f.render->runQueue();
     CHECK(f.render->job() == "probe-1");
     CHECK(starts == 1);
-    // Refused on the red line (round 179 F2), not the status line.
     CHECK(f.uiRoot().find("render.diagnostic")->valueText() ==
           "A render is already running: wait for it to finish.");
     CHECK(f.uiRoot().find("render.status")->valueText().find("already") == std::string::npos);
+
+    auto* preset = dynamic_cast<ui::Dropdown*>(f.uiRoot().find("render.preset"));
+    REQUIRE(preset);
+    preset->onChange("gone");
+    REQUIRE(f.render->refusal() == "That preset is not found.");
+    f.render->tick();
+    CHECK(f.render->statusText().find("42%") != std::string::npos);
+    CHECK(f.render->refusal() == "That preset is not found.");
+
+    status = json::parse(R"({"status":"done","result":{"files":[{"path":"mix.wav","seconds":1}]}})")
+                 .value();
+    if (cancel) status["status"] = "cancelled";
+    f.render->tick();
+    CHECK(f.render->job().empty());
+    CHECK(f.render->refusal() == "That preset is not found.");
+    CHECK(f.render->statusText().starts_with("cancelled") == cancel);
+    CHECK(f.render->resultFiles() == std::vector<std::string>{"mix.wav"});
 }
 
 TEST_CASE("render preview has one deadline only while an open dialog is dirty") {
@@ -5047,22 +4989,17 @@ TEST_CASE("render dialog settings: written once when changed; presets; File → 
     if (!f.ok) return;
     gui::test::linkGeneratedMedia(f.app->mediaDir());
     REQUIRE(gui::generateSession(*f.dispatcher, f.app->mediaDir(), 1));
-    auto wait = [&] {
-        for (int i = 0; i < 6000 && !f.render->job().empty(); ++i) {
-            f.render->tick();
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
-        f.dispatcher->flushJobEvents();
-    };
     f.render->open();
     f.render->setField("render.end", "1.3");  // beat 2
     f.render->setField("render.pattern", "once-{counter:02}");
     const std::size_t before = f.historyCount();
     f.render->run();
-    wait();
+    f.finishRender();
+    f.dispatcher->flushJobEvents();
     CHECK(f.historyCount() == before + 1);  // "Render settings"
     f.render->run();                        // nothing changed: nothing written
-    wait();
+    f.finishRender();
+    f.dispatcher->flushJobEvents();
     CHECK(f.historyCount() == before + 1);
     // A preset loads into the dialog only; Render writes it.
     REQUIRE(f.render->loadPreset("WAV 24-bit"));
@@ -5080,7 +5017,8 @@ TEST_CASE("render dialog settings: written once when changed; presets; File → 
     f.render->mixJob();
     REQUIRE_FALSE(f.render->job().empty());
     CHECK(f.render->nextDeadline());  // polled while closed
-    wait();
+    f.finishRender();
+    f.dispatcher->flushJobEvents();
     CHECK(reported.find("Mixed") == 0);
     CHECK(reported.find("once-01.wav") != std::string::npos);
 }
@@ -5124,10 +5062,7 @@ TEST_CASE("render dialog: regions checklist, the matrix grid and the chain rate 
     f.render->setField("render.sample_rate", "44100");
     f.render->setField("render.pattern", "rate-{counter:02}");
     f.render->run();
-    for (int i = 0; i < 6000 && !f.render->job().empty(); ++i) {
-        f.render->tick();
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+    f.finishRender();
     REQUIRE(f.render->resultFiles().size() == 1);
     auto audio = requireValue(audio::readAudio(f.render->resultFiles()[0]));
     CHECK(audio.sampleRate == 44100);
