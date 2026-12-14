@@ -154,7 +154,7 @@ class ModuleHarness {
     // What an output carried, channel c, every frame run (0 where it had
     // fewer channels).
     const std::vector<double>& output(std::string_view key, int c = 0) const {
-        return outputs_.at(outputIndex(key)).recorded.at(static_cast<std::size_t>(c));
+        return outputs_.at(outputIndex(key)).channel(c, frame_);
     }
     // An output's channels in the last block.
     int channels(std::string_view key) const { return outputs_.at(outputIndex(key)).lastChannels; }
@@ -189,8 +189,18 @@ class ModuleHarness {
         const sd::PortModel* model = nullptr;
         std::array<double, kChannels * kGrid> buffer{};
         std::array<double, kGrid> spare{};
-        std::array<std::vector<double>, kChannels> recorded;
+        mutable std::array<std::vector<double>, kChannels> recorded;
         int lastChannels = 0;
+        mutable int width = 0;
+
+        // Backfill silence only when a channel first sounds or is inspected.
+        // Once observed, its vector keeps following the run even if it falls silent.
+        std::vector<double>& channel(int c, std::int64_t frames) const {
+            auto& samples = recorded.at(static_cast<std::size_t>(c));
+            width = std::max(width, c + 1);
+            samples.resize(static_cast<std::size_t>(frames));
+            return samples;
+        }
     };
 
     static double scaled(const sd::ParamModel& m, double physical) {
@@ -309,11 +319,13 @@ class ModuleHarness {
         }
         for (OutputState& out : outputs_) {
             out.lastChannels = sd::PortBinding::channels(outputPort(*out.model));
-            for (int c = 0; c < kChannels; ++c)
-                for (int f = 0; f < n; ++f)
-                    out.recorded[static_cast<std::size_t>(c)].push_back(
-                        c < out.lastChannels ? out.buffer[static_cast<std::size_t>(c * kGrid + f)]
-                                             : 0.0);
+            const int widthToKeep = std::max(out.width, out.lastChannels);
+            for (int c = 0; c < widthToKeep; ++c) {
+                auto& samples = out.channel(c, frame_);
+                const double* first =
+                    c < out.lastChannels ? out.buffer.data() + c * kGrid : zero_.data();
+                samples.insert(samples.end(), first, first + n);
+            }
         }
         frame_ += n;
     }

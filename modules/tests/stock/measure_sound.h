@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numeric>
 #include <vector>
 
 namespace supple::rack::test {
@@ -92,10 +93,21 @@ inline double binPower(const std::vector<double>& y, std::size_t k) {
 // For a signal exactly periodic in y's length with `cycles` cycles: the
 // power off the harmonics over the power on them (aliases, noise), in dB.
 inline double inharmonicDb(const std::vector<double>& y, std::size_t cycles) {
-    double on = 0, off = 0;
-    for (std::size_t k = 1; k < y.size() / 2; ++k) {
-        const double p = binPower(y, k);
-        (k % cycles == 0 ? on : off) += p;
+    // Parseval gives the sum of the squared DFT magnitudes. Keep the positive
+    // frequencies below floor(N/2), counting the top bin's mirror for odd N.
+    const auto n = y.size();
+    if (cycles == 0 || n < 4) return 0.0;
+    const double total =
+        static_cast<double>(n) * std::inner_product(y.begin(), y.end(), y.begin(), 0.0);
+    const double band = (total - binPower(y, 0) - (n % 2 ? 2 : 1) * binPower(y, n / 2)) / 2;
+    double on = 0;
+    for (std::size_t k = cycles; k < n / 2; k += cycles) on += binPower(y, k);
+    double off = band - on;
+    // Near the noise floor subtraction loses precision. Measure those bins directly.
+    if (off < total * 1e-9) {
+        off = 0;
+        for (std::size_t k = 1; k < n / 2; ++k)
+            if (k % cycles != 0) off += binPower(y, k);
     }
     return 10.0 * std::log10(std::max(off, 1e-30) / std::max(on, 1e-30));
 }
