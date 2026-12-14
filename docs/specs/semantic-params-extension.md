@@ -5,8 +5,9 @@ carries the major version; incompatible changes get `/2`. Additions within
 `/1` only append members after a version check (see §4).
 **Header:** `plugins/common/include/supple/clap/semantic_params.h` (C ABI,
 usable from C and C++, depends only on the CLAP headers).
-**Implementations:** plugin side in `plugins/common` (C++ helper over
-core-params/core-patch); host side in `host/clap-host`.
+**Implementations:** plugin side in `plugins/suite/semantic` (`SemanticLayer`
+and `PatchCodec`, sharing MIT `libs/core-json` and `libs/core-base`); host side
+in `host/clap-host`.
 
 ## 1. Purpose
 
@@ -94,6 +95,20 @@ As specified in `docs/specs/core-patch.md`. `get_patch` output is canonical.
 For flat plugins, the patch's `params` object uses the same keys as the
 schema's `params`.
 
+`plugins/suite/semantic` (`supple/suite/semantics.h`) shares MIT
+`libs/core-json` and `supple::Error` (`libs/core-base/include/supple/base/result.h`)
+rather than maintaining a separate JSON codec. `patchText()` calls
+`json::writeCanonical(value, 99)` so lines including their trailing `\n` match
+the original 100-byte line limit in saved project state; `parsePatch()` calls
+`json::parse(text, {.maxBytes = UINT32_MAX, .patchDiagnostics = true})` to
+preserve the established CLAP `set_patch` parse error codes and locations on
+ambiguous syntax (`docs/specs/core-json.md` §A.2); and `patchErrors()` emits
+`std::vector<supple::Error>` as the compact error array (§3.3).
+`script-export-kit` (`plugins/suite/CMakeLists.txt`) and `plugins/suite/suite.cmake`
+bundle `libs/core-json` and `libs/core-base` (`chars.h`, `chars.cpp`, `result.h`
+and MIT `LICENSE` files) with `fast_float` so standalone exports build offline
+with the same codec.
+
 ### 3.3 Errors
 
 A JSON array of `supple::Error` objects:
@@ -159,8 +174,10 @@ Measurements reach hosts and agents as read-only parameters (`fx.meters`).
   changes, not gestures).
 - `get_patch` reflects every change applied so far, including host
   automation and GUI edits that have reached the main thread.
-- The CLAP state (`clap.state`) is the canonical patch JSON framed as in
-  core-patch §4; `state.load` applies it with REPLACE semantics.
+- The CLAP state (`clap.state`) is either the canonical patch JSON framed as in
+  core-patch §4, or a plugin framework's own state followed by that framed patch
+  in a `PTCH` chunk (ADR-0032 §7; used by stock plugins, `Script Player`, and
+  exports via `SemanticLayer`). `state.load` applies it with REPLACE semantics.
 
 ## 6. Host interface (optional for plugins to use)
 
@@ -189,40 +206,23 @@ either the patch or CLAP, rather than returning an incomplete entry.
 
 ## 7. Conformance tests (both sides)
 
-A test host in `host/clap-host/tests` loads each stock plugin and checks:
+`semantic-conformance` (`plugins/common/tools/semantic_conformance.cpp`) loads
+each stock plugin and export (with `host/clap-host/tests` covering the host side
+against fixture plugins) and checks:
 schema parses and its `params` match `clap.params` (ids, names, CLAP ranges
 derived per ADR-0010); `get_patch` → `set_patch(REPLACE)` round trip is
 identity; `CHANGED` detail re-applies to the same state; merge of a single
 value changes only that value (compared through `get_patch`); invalid
 documents fail with errors whose paths point at the problem and leave
 `get_patch` unchanged; `VALIDATE_ONLY` never changes state; `set_patch`
-during processing (another thread calling process with rtsan active) is
-RT-clean and takes effect within one block; state save/load equals patch
-round trip; `describe` is non-empty and ≤ 600 chars.
-
-## Implementation notes (2026-09-26)
-
-- `plugins/common` `ParamStore` delivers whole patches to the audio thread
-  with a seqlock: `assign()` (set_patch, state load, reset) is one write;
-  the audio thread calls `readAll(values)` when `generation()` moved and keeps
-  its previous values if a write is in progress (wait-free; retried next
-  block). Single CLAP param events still update one value at a time.
-- Legacy state: `FlatSemantic::legacyLoad` is only offered streams that do not
-  claim the framed form (`patch::isFramedState`); a malformed v2 frame is
-  rejected, never reinterpreted. (2026-10-20: `FlatSemantic`, the flat-patch
-  implementation in `plugins/common`, was removed with its last user, the
-  probe synth. A plugin implements the extension through `SemanticAdapter`
-  below, or as a DSP script through the template framework's semantic
-  layer.)
-- The conformance tool's step 7 runs 200 merges against a thread that
-  processes blocks continuously and checks for process errors and that the
-  last patch is in effect; RT cleanliness is checked when the plugin and tool
-  run under the rtsan preset.
+during processing (step 7: 200 merges against continuous block processing,
+RT-clean under `rtsan`) takes effect within one block; state save/load equals
+patch round trip; `describe` is non-empty and ≤ 600 chars.
 
 ## Amendments (2026-09-26, structured patches)
 
 - **Flat `params` in merge patches.** A plugin whose patch is structured
-  (slots, routes — e.g. Orrery) also accepts a top-level `"params"` member in
+  (slots, routes) also accepts a top-level `"params"` member in
   `CLAP_SUPPLE_SET_MERGE` / `VALIDATE_ONLY` documents: `{"params": {"<key>":
   value}}` with keys as in the schema's `params`. The plugin translates each
   key to its place in the nested document. Keys of slots the patch does not
@@ -232,24 +232,14 @@ round trip; `describe` is non-empty and ≤ 600 chars.
   current structure does not use (its slot is absent, or its slot's type has
   no such field). Plugins whose schema changes this way call
   `changed(PATCH | SCHEMA)` after a structural `set_patch`.
-- Structured plugins implement the extension through
-  `plugins/common`'s `SemanticModel` / `SemanticAdapter` (same wire formats as
-  `FlatSemantic`); `semantic-conformance` exercises them with whole-document
-  replaces during processing. (2026-10-21: `plugins/common`'s plugin support,
-  `ParamStore`, `ClapParams` and `SemanticModel` / `SemanticAdapter`, was
-  removed with its last user, Orrery. Every stock plugin implements the
-  extension as a DSP script through the framework's semantic layer, whose
-  patches are flat `params` plus `routes`.)
+- Every stock plugin implements the extension as a DSP script through the
+  suite's `SemanticLayer` (`plugins/suite/semantic`), whose patches are flat
+  `params` plus `routes` (and optional `properties`).
 
 ## Amendments (2026-10-13, the patch as a state chunk)
 
-ADR-0032 §7 allows a second state layout; §5's last bullet now reads:
-the CLAP state is either the canonical patch JSON framed as in core-patch
-§4 (the stock plugins), or a plugin framework's own state followed by the
-patch as a chunk.
-
-- **The chunk.** Plugins of the template with the suite's layer (the
-  script player, its plugin-file exports and source exports;
+- **The chunk.** Plugins of the template with the suite's layer (stock plugins,
+  the script player, its plugin-file exports and source exports;
   `plugins/suite/semantic/include/supple/suite/semantic_layer.h`) write the
   framework's state, then a chunk tagged `PTCH` holding the canonical patch
   framed as in core-patch §4.

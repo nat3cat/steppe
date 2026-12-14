@@ -1072,7 +1072,14 @@ the same.*
       placing checks the horizons against) while the slot waits to be
       placed again, as for a pending launch (round 209), until the
       service's `placeLaunchesAgain` places it at that frame (when the
-      horizons still allow it) and wakes it. The hold ends with its reason:
+      horizons still allow it) and wakes the renderer once for the pass.
+      `placeLaunchesAgain` takes one transport snapshot (`LaunchClock`) at
+      the start of the pass and uses it for every requeued slot's first
+      placement attempt (when no precomputed `again` frame applies), so
+      resolving one held slot does not shift later slots if the renderer
+      advances; if live horizons have already passed a placement,
+      `queueLaunches` retries with a fresh clock (up to two retries),
+      reusing the slot. The hold ends with its reason:
       the slot placed (pending in the epoch; the frame cleared only after;
       a slot the main thread is still writing, free with its new generation
       and perhaps already its new epoch, is not placed yet, so a renderer

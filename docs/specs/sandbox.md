@@ -4,7 +4,8 @@
 **Libraries/binaries:** `host/clap-host` (`supple::host`), `host/sandbox`
 (`supple::sandbox`, `supple::sandbox-render` + `<slug>-sandbox` CLI with `--mcp`
 stdio mode), `host/commands` (`supple::host-commands`, compiled once and shared
-with `host/engine` for `dsp.*` handlers, scan reports and analysis helpers).
+with `host/engine` for `dsp.*` handlers, plugin listing/scan-report schemas and
+analysis helpers).
 **Depends on:** core-*, midi, notation, audio-file, command-bus,
 control-protocol (optional socket mode), mcp.
 
@@ -485,7 +486,7 @@ within −120 dBFS for the stock test synth).
 
 | command | kind | args (abridged) | result (abridged) |
 |---|---|---|---|
-| `plugin.list` | query | `filter?` (text), `rescan?` | `plugins: [{id, name, instrument, semantic, features}]` |
+| `plugin.list` | query | `filter?` (text), `rescan?` | `plugins: [{id, name, vendor, instrument, semantic, features, path, version, shadowed?}]`, `scan` |
 | `plugin.load` | edit | `plugin` (id or path), `position?` (chain index, default: instrument first else end) | `instance`, `name`, `semantic`, `chain` |
 | `plugin.remove` | edit | `instance` | `chain` |
 | `plugin.describe` | query | `instance`, `detail` (`summary`/`full`) | `params` (key/unit/range/current, summary: grouped compact list of the parameters that apply; full: each schema entry, with `active: false` while the parameter does not apply — its module is not in the patch, or its `active_when` conditions do not hold), `inactive` (keys of those that do not apply, when any), `note_names` (active `CLAP_EXT_NOTE_NAME` entries as `{key, note, name[, channel, port]}`, when the plugin declares any), `patch_type`, `patch_schema` (full only), `description` (prose, of what applies), `docs`, `status_available`, `problems` when available (one `host`-scoped entry when the query fails) |
@@ -510,10 +511,13 @@ within −120 dBFS for the stock test synth).
 | `dsp.preview` | action | `plugin` (id) or `script` (name); `patch?` (merge); `signal?` (an effect's `sine`, the default, `sweep`, `impulse`, `noise`, `silence`, or `file`, the default with `audio_file`; an instrument's `notes`, the default, `note`, `silence`); `audio_file?` (the absolute path of a WAV, FLAC or MP3 the `file` signal plays, as `dsp.test` does); `level_db` (-12); `frequency_hz` (1000); `seconds` (1; 0 plays nothing); `scale` (1, 0.5 to 3); `pointer?` (up to 64 steps before the picture, in its pixels at scale 1: `{action, x, y}` with `action` `move`, `press`, `release`, `click`, `double_click`, `drag` (with `to_x`, `to_y`) or `wheel` (`steps`, 1; up positive), and `shift`, `ctrl`, `alt`) | `path` (a PNG of the editor, drawn without a window after the signal played through a fresh instance and the pointer acted, in the renders folder), `width` and `height` in pixels, `plugin`, `edits` (a merge patch: what the pointer changed), `problems` (the editor code's loop budget or out-of-range index, with the line), `log`. Needs the plugin's `com.suppleaudio.editor-picture/1` (`docs/specs/editor-picture-extension.md`), which the script player has |
 | `dsp.test` | action | `plugin` (id) or `script` (name); `patch?` (merge); `signals?` (an effect's `sine`, `sweep`, `impulse`, `noise`, `silence`, all by default, and `file`, the only one by default with `audio_file`; an instrument's `notes`, `note`, `silence`, all by default); `audio_file?` (the absolute path of a WAV, FLAC or MP3 of 10 minutes at most: resampled to the render's rate, mono on both channels, of more channels the first two, its first 60 s); `level_db` (each generated signal's peak, -12); `frequency_hz` (1000); `seconds` (1; a file plays its own length, while `automation` and a `sidechain` key stay within `seconds`); `sample_rate?` (Hz, 8000 to 384000; the session's by default); `save`; `trace_points` (1 to 4096, 100); `automation?`, `sidechain?`, `notes?` (below) | per signal: `peak_dbfs`, `rms_dbfs`, `dc`, `clipped`, `denormals`, sine `gain_db` and `thd_percent`, impulse `response_db` at octave centres, note `pitch_hz`, an instrument's `release_ms`, `path` when saved, optional `automation` and `sidechain` measurements (below), a semantic plugin's `meters` (below), and what a script traced (`traces`: `name`, `last`, `low`, `high` per interval of `trace_interval_s`, `non_finite`; `trace-extension.md`); `sample_rate` (the rate rendered at), `latency` (samples at that rate), `cpu_percent` (measured), `problems` (prose), `log` |
 
-Source exports carry the MIT core-base floating-point parser and the pinned
-fast_float headers/license used by the suite's semantic layer. They build
-offline without linking the rest of the monorepo. Player and export notices
-include fast_float's selected MIT license.
+Source exports carry the MIT `libs/core-json` codec (`suite/json/`), MIT
+`libs/core-base` (`chars.h`, `chars.cpp`, `result.h` in `suite/base/`) and the
+pinned `fast_float` headers/license (`suite/third_party/fast_float/`) via
+`script-export-kit` and `plugins/suite/suite.cmake`, replacing the suite's
+former duplicate JSON implementation. They build offline without linking the
+rest of the monorepo. Player and export notices include `fast_float`'s selected
+MIT license.
 
 A CLAP `dsp.export` requires the source player's license and notices (or an
 existing export's combined notices) to be readable before it writes the
@@ -715,17 +719,29 @@ invalid patch and an invalid notation string and asserts the errors carry
 paths, locations and hints.
 
 The slow `plugin.export.source` test (`plugins/suite/tests/source_export.py`)
-runs on Linux, macOS and Windows for every script in `plugins/suite/examples`
-and the library `tilt` script (`plugins/suite/player/test/library/tilt/tilt.cpp`).
-For every case, it exports both source (`format: "source"`) and binary CLAP
-(`format: "clap"`, verified with `codesign --verify --strict` on macOS) and
-compares the binary export against `Script Player`. By default, it also builds
-and tests standalone native projects for four distinct cases (`sampler`,
-`compressor`, `reverb` and `library-tilt`), updating each project's suite via
-`update_suite.cmake`, building offline from `third_party/`, and running its
-CTest suite (omitting `host-smoke` for `sampler` and omitting on-screen editor
-probes unless `SUPPLE_EDITOR_PROBE_TEST=1`). Setting `SUPPLE_TESTS_FULL=1`
-builds and verifies standalone native projects for all scripts.
+runs on Linux, macOS and Windows for all thirteen scripts (the twelve in
+`plugins/suite/examples` plus `plugins/suite/player/test/library/tilt/tilt.cpp`).
+Without omitting any tested script, every case exports both source
+(`format: "source"`) and binary CLAP (`format: "clap"`, verified with
+`codesign --verify --strict` on macOS) and compares the binary export against
+`Script Player`. By default, it also builds and tests standalone native projects
+for four distinct cases (`sampler`, `compressor`, `reverb` and `library-tilt`);
+setting `SUPPLE_TESTS_FULL=1` builds standalone native projects for all thirteen
+scripts.
+
+Each native build updates its exported project's suite via `update_suite.cmake`,
+inherits the native compiler/toolchain and macOS architecture/deployment target,
+builds offline from vendored `third_party/` dependencies (including Metal and
+AudioUnit SDK on macOS; copying CI software GL DLLs beside Windows test
+executables), and runs its CTest suite (within two jobs on macOS and three
+elsewhere, serially relative to the outer suite; omitting `host-smoke` for
+`sampler` and on-screen editor probes unless `SUPPLE_EDITOR_PROBE_TEST=1`).
+Between standalone builds, `source_export.py` reconfigures one temporary
+`project`/`build` directory, keeping prior files (and their timestamps) only
+when newly exported bytes are identical, touching changed or new files, and
+clearing `build/plugins` before rebuilding so Ninja reuses compiled framework
+and suite objects while always producing a fresh `.clap` module (including when
+two scripts export the same name).
 
 Every checked export passes `semantic-conformance`, matches `Script Player`'s
 factory patch names, order and full patch values (with `tilt` matching `Flat`,
@@ -876,15 +892,21 @@ main sine by at least 3 dB, and instruments receive custom notes.
 handlers (`src/dsp.cpp`, registered once through
 `supple::dsp_commands::registerCommands` with a lazy `dsp_commands::Host`
 adapter and host-selected `cmd::Exposure`, linking `supple::sandbox-render`)
-and plug-in scan report conversion/schema (`supple/commands/scan.h`,
+and shared plug-in listing and scan-report schemas (`supple/commands/scan.h`,
 `src/scan.cpp`), alongside shared headers `supple/commands/analysis.h`
 (analysis layouts, reports and comparisons) and
 `supple/commands/script_library.h`.
 
-`plugin.list` always returns `scan` beside `plugins`, including when no plug-ins
-are available or a filter matches none. `scan.failures` contains `{module,
-reason: {code, message, path, hint, details?}, cached}` (nested `details`
-encoded via `cmd::encodeError`), `scan.warnings` carries
+`supple::plugin_commands::listSchema(Listing)` and `pluginList(Listing, ...)`
+serve both hosts without duplicating entry or scan-report schemas:
+`Listing::Engine` (`plugin.list`) and `Listing::Scan` (`plugin.scan`, adding
+optional `job` for `wait: false`) include `format` (`clap` or `vst3`) and filter
+case-sensitively on `id`, `name` or `vendor`; `Listing::Sandbox` (`plugin.list`)
+includes `version` instead of `format` and filters case-insensitively on `id` or
+`name`. All three return `scan` beside `plugins` (including when no plug-ins are
+available or a filter matches none) and optional `shadowed`. `scan.failures`
+contains `{module, reason: {code, message, path, hint, details?}, cached}`
+(nested `details` encoded via `cmd::encodeError`), `scan.warnings` carries
 structured errors and `scan.cached_modules` counts reused module results.
 The report belongs to this catalogue and survives unrelated host scans;
 `rescan: true` replaces both the catalogue and its report.
@@ -971,10 +993,8 @@ notices still go beside `<name>.clap` as `<name>-NOTICES.txt` on all platforms.
 An export of an export replaces its script payload and offers only the newly
 embedded definition. No external samples/IRs or current instance patch are copied.
 The binary-export command example and lifecycle tests run natively, including
-Unicode output paths, generic host and bridge loading. Each of the thirteen
-export cases checks factory patches, standalone CLAP semantic conformance and
-exact same-platform audio against both library player and built source; macOS
-also verifies each bundle with `codesign --verify --strict`.
+Unicode output paths, generic host and bridge loading (see §7 for
+`plugin.export.source`).
 
 Install into a platform CLAP directory or a folder named in CLAP_PATH: `;`
 separates Windows entries and `:` separates macOS/Linux entries. Standard folders
@@ -1043,10 +1063,3 @@ and proxy on native systems. Its exact numeric documentation transcript remains
 a Linux drift check: DSP is deterministic per platform, not bit-identical
 between platforms (ADR-0034). Portable mode retains an informational Linux
 reference diff in the CTest log for review.
-
-Source-export integration inherits the native compiler/toolchain and macOS
-architecture/deployment target, uses only vendored dependencies (including Metal
-and AudioUnit SDK on macOS), and supplies CI software GL beside exported Windows
-test executables. Nested builds/tests stay within two jobs on macOS, three
-elsewhere, and run serially relative to the outer suite. Source and binary exports both participate in native conformance and exact
-same-platform player audio comparisons.

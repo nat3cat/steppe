@@ -1,9 +1,11 @@
 # Spec: core-json and core-schema
 
 **Status:** Implemented. Interface changes go through an ADR.
-**Libraries:** `libs/core-json` (`supple::json`), `libs/core-schema`
-(`supple::schema`). Both depend only on core-base and the C++ standard
-library. Neither may be used on the audio thread.
+**Libraries:** `libs/core-json` (`supple::json`, MIT), `libs/core-schema`
+(`supple::schema`, MIT). `core-json` depends only on `core-base` and the C++
+standard library (and is shared with `plugins/suite` and standalone source
+exports); `core-schema` depends on `core-json`. Neither may be used on the
+audio thread.
 
 These two libraries carry every structured document and every command in
 Steppe. Their quality bar is the error messages: an LLM that sends a bad patch
@@ -25,16 +27,18 @@ namespace supple::json {
 enum class Type : std::uint8_t { Null, Bool, Int, Double, String, Array, Object };
 
 class Value;
-struct Member;                       // { std::string key; Value value; }
+struct Member;                       // { const std::string key; Value value; }
 using Array = std::vector<Value>;
 
-// Ordered object: preserves insertion order. Keys are unique (the parser
-// rejects duplicates). Lookup is linear below 16 members and hashed above
-// (implementation detail; iteration order is always insertion order).
+// Ordered object: preserves insertion order in a vector of Members. Keys are
+// immutable (mutable iteration writes values only) and unique (the parser
+// rejects duplicates). Lookup is linear below 16 members and uses an eagerly
+// maintained flat open-addressed index at 16+; const reads are thread-safe.
 class Object {
   public:
     std::size_t size() const;
     bool empty() const;
+    void reserve(std::size_t capacity);
     const Value* find(std::string_view key) const;
     Value* find(std::string_view key);
     bool contains(std::string_view key) const;
@@ -57,7 +61,15 @@ class Value {
     Value(double);                                // -> Double (NaN/Inf allowed in memory, rejected by write())
     Value(const char*); Value(std::string); Value(std::string_view);
     Value(Array); Value(Object);
-    static Value array(); static Value object();
+    Value(const Value&);
+    Value(Value&&) noexcept;
+    Value& operator=(Value) noexcept;             // by-value: safe for v = std::move(v["child"])
+    static Value array();
+    static Value object();
+    // Move-based field list: reserves N slots and moves nested values into place
+    // (an initializer_list has const elements and would deep-copy). Repeated keys
+    // update in place via Object::set.
+    template <std::size_t N> static Value object(Member (&&fields)[N]);
 
     Type type() const;
     bool isNull() const; bool isBool() const; bool isInt() const; bool isDouble() const;
@@ -97,8 +109,21 @@ std::string_view typeName(Type);                  // "null", "boolean", "integer
 }
 ```
 
-Copying a Value deep-copies. Moves are cheap. (Structural sharing for the
-session model is done above this layer.)
+`Value` stores `Array` and `Object` inline inside its `std::variant` (no extra
+container indirection). Copying deep-copies; moves are cheap. Because containers
+live inline, moving an owning `Value` invalidates references or pointers to its
+`Array`/`Object` (`asArray()`/`asObject()`), while the underlying `std::vector`
+keeps its element storage.
+
+`Object` keeps its `Member`s in a `std::vector<Member>` in insertion order.
+Because `Member::key` is `const`, `Object` growth (`reserve`), `erase`, and
+`sortKeys` rebuild the vector by move-constructing member values rather than
+move-assigning. At 16 or more members, `Object` eagerly maintains a flat
+open-addressed hash table (`std::unique_ptr<std::size_t[]>`, power-of-two size
+at most half full, storing `position + 1` with `0` vacant); keys live only in
+`members_`. `const` lookups never mutate, so a `const Object` is safe to read
+from multiple threads. (Structural sharing for the session model is done above
+this layer.)
 
 ### A.2 Parsing
 
@@ -107,6 +132,7 @@ struct ParseOptions {
     std::size_t maxDepth = 256;
     std::size_t maxBytes = 256u << 20;   // 256 MiB
     std::size_t maxValues = 0;          // zero = unlimited (trusted default)
+    bool patchDiagnostics = false;      // legacy CLAP set_patch codes/locations on ambiguous syntax
 };
 Result<Value> parse(std::string_view text, const ParseOptions& = {});
 ```
@@ -139,10 +165,23 @@ Result<Value> parse(std::string_view text, const ParseOptions& = {});
   `trailing_comma` (detect `[1,]` / `{"a":1,}` specifically — LLMs do this),
   `invalid_number`, `number_out_of_range`, `invalid_escape`,
   `invalid_unicode`, `invalid_utf8`, `control_char_in_string`,
-  `duplicate_key`, `too_deep`, `too_large`, `trailing_content`, `bom`,
+  `duplicate_key`, `too_deep`, `too_large`, `too_many_values`,
+  `trailing_content`, `bom`,
   `single_quotes` (detect `'...'` specifically), `comment` (detect `//` and
   `/*` specifically, hint: use a "notes" member), `nan_or_infinity`
   (detect `NaN`, `Infinity`).
+- **Host vs legacy patch diagnostics:** default `patchDiagnostics = false`
+  reports host diagnostics (`//`/`/*` after a value as `comment`, malformed
+  `\uXXXX` as `invalid_unicode`, EOF after `\` as `invalid_escape`, unfinished
+  containers at EOF as `expected_comma_or_end`, `-Infinity` as
+  `nan_or_infinity`, and duplicate keys after parsing the duplicate's value).
+  `patchDiagnostics = true` preserves the established CLAP `set_patch` errors
+  and positions: repeated keys fail immediately before `: value`, EOF after `\`
+  or inside an unfinished container fails with `unexpected_end`, malformed first
+  `\uXXXX` escapes report `invalid_escape` at the hex start, `-Infinity` reports
+  `invalid_number`, bare `/` in value position reports `comment`, trailing
+  `//`/`/*` reports `trailing_content`, and leading-zero numbers point at the
+  leading `0`.
 
 ### A.3 Writing
 
@@ -156,7 +195,7 @@ struct WriteOptions {
 Result<std::string> write(const Value&, const WriteOptions& = {});  // error: NaN/Inf, colliding keys
 std::string writeCompact(const Value&);    // pretty=false
 std::string writeCompactPrefix(const Value&, std::size_t bytes);  // first bytes of writeCompact, for logs
-std::string writeCanonical(const Value&);  // pretty, insertion order, ADR-0009 rules
+std::string writeCanonical(const Value&, int maxLineWidth = 100);  // pretty, insertion order, ADR-0009 rules
 // writeCompact/writeCanonical require finite numbers (callers validate
 // documents through a schema first). A non-finite double trips a debug
 // assertion and is written as `null` in release builds; use write() when
@@ -167,7 +206,9 @@ std::string formatDouble(double);          // the canonical double text
 Pretty/canonical rules (ADR-0009): 2-space indent, `": "`, `\n`, trailing
 newline for top-level `writeCanonical`, members one per line, empty
 containers `{}`/`[]`, arrays of only scalars on one line when the whole line
-(including indentation and any key prefix) fits in `maxLineWidth`, otherwise
+(including indentation and any key prefix) fits in `maxLineWidth` (default 100
+for host documents; the plugin suite's `patchText()` passes `99` to match the
+original 100-byte line cap including the trailing `\n`), otherwise
 one element per line; Int printed as integer; Double printed as shortest
 round-trip text (`std::to_chars`) containing `.` or `e` (append `.0` if
 needed), `-0.0` prints `0.0`, exponent form as `to_chars` produces it (e.g.
@@ -235,11 +276,6 @@ the null state).
 ---
 
 ## Part B — core-schema
-
-Array decoding replaces the destination vector, including any nonempty C++
-member default. An omitted field decodes its schema default once; a supplied
-array (including `[]`) replaces that default.
-
 
 Header layout: `supple/schema/schema.h` (builders), `export.h`
 (JSON Schema), `errors.h` (error codes, closest-match helper).
@@ -332,11 +368,19 @@ Rules:
 - `ObjectBuilder<T>::unknownMembers(Policy)` sets the per-object policy
   (default: inherit from DecodeOptions).
 - Nested objects, arrays of objects, maps of variants all compose.
-- `ObjectBuilder<T>::field` works with member pointers of any supported type
-  (`bool`, integral types, `double`, `float`, `std::string`, enums with
-  enumeration schemas, `std::vector`, `std::map<std::string,_>`,
+- `ObjectBuilder<T>::field(name, member, schema)` works with member pointers of
+  any supported type (`bool`, integral types, `double`, `float`, `std::string`,
+  enums with enumeration schemas, `std::vector`, `std::map<std::string,_>`,
   `std::optional`, `std::variant` with variant schemas, `json::Value`, and any
   struct with an object schema).
+- **Type inference:** omitting the third `schema` argument on `.field(name,
+  member)` infers an unconstrained schema (`detail::fieldSchema<M>()`, cached
+  per type) for `bool`, integral types (`std::int64_t` → `integer()`, others →
+  `integerOf<M>()`), `double` (`number()`), `std::string` (`string()`),
+  `json::Value` (`any()`), and recursively `std::optional<U>` and
+  `std::vector<U>`. Supply an explicit schema for constraints (units, bounds,
+  patterns, docs), `float`, enums, `std::map`, nested objects, variants, or a
+  different wire representation.
 
 Variants:
 
@@ -378,6 +422,15 @@ template <class T> class Schema {
   code `schema.invalid`, message `"N problems in <title>"`, and `details`
   holding one `Error` per problem, each with a JSON Pointer `path`. With a
   single problem the top-level error is that problem itself (no wrapper).
+- Array decoding replaces the destination vector, including any nonempty C++
+  member default. An omitted field decodes its schema default once; a supplied
+  array (including `[]`) replaces that default.
+- **Ordered reads:** encoders emit object members in schema order. During
+  `decode()`, `ObjectLayout` walks a single cursor across `v.asObject()` as it
+  iterates declared fields, consuming `next->value` directly when `next->key`
+  matches and falling back to `find()` only when an input member is out of
+  order; the unknown-member check starts at `next`, so schema-ordered inputs
+  (including ones with omitted optional fields) visit each member once.
 - `Int` JSON values decode into `double` fields (always). `Double` JSON values
   decode into integer fields only if integral and `coerceIntegralDoubles`.
 - Numbers must be finite. Integer fields check the target type's range.

@@ -102,7 +102,7 @@ shared object identities. Track geometry changes rebuild the rows; other
 edits update affected controls, item indexes and old/new item footprints.
 Unrelated FX parameter edits preserve TCP control/capture identity and do
 not rebuild or repaint the arrange view. The mixer retains its last displayed
-shared `Session` snapshot and updates unchanged strips by identity (§4.4).
+shared `Session` snapshot and skips unchanged strips by identity (§4.4).
 Envelope glyphs stay within their lane or take's item.
 
 ### 1.2 UI state is not session state

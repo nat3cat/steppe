@@ -28,7 +28,10 @@ update in the same commit; changes of direction require an ADR
 
 A pull request should:
 - do one thing, with explicit-path commits titled `Area: what changed`;
-- include tests that fail without the fix or cover the new behaviour;
+- include tests that fail without the fix or cover the new behaviour (in
+  doctest suites, unwrap `Result<T>` with `supple::requireValue` /
+  `supple::requireError` from `<supple/test/result.h>` for fatal diagnostics
+  at the call site);
 - update specs, `skill/generated/` (`tools/gen/update-generated.sh`) and
   `STATUS.md` where affected;
 - pass `tools/ci/run-all.sh` locally (note which presets you ran if not all);
