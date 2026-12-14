@@ -495,12 +495,7 @@ void registerTakeCommands(cmd::Registry& registry) {
                 .field("pan", &TakeSetArgs::pan,
                        schema::number().range(-100, 100).unit(units::Unit::percent))
                 .field("channel_mode", &TakeSetArgs::channelMode,
-                       schema::enumeration<model::ChannelMode>(
-                           {{model::ChannelMode::Normal, "normal"},
-                            {model::ChannelMode::ReverseStereo, "reverse_stereo"},
-                            {model::ChannelMode::MonoMix, "mono_mix"},
-                            {model::ChannelMode::Left, "left"},
-                            {model::ChannelMode::Right, "right"}}))
+                       model::schemaOf<model::ChannelMode>())
                 .field("name", &TakeSetArgs::name, schema::string())
                 .field("rebase_seconds", &TakeSetArgs::rebaseSeconds,
                        schema::number().doc("Rebase an audio take after trimming its item start; "
@@ -535,15 +530,12 @@ void registerTakeCommands(cmd::Registry& registry) {
                            "at its item's position, bar 1 at context beat 0, in context beats (the "
                            "take's playrate does not scale them); \"\" clears it. A point at or "
                            "past the context's period is take.context_range."))
-                .field(
-                    "follow", &TakeSetArgs::follow,
-                    schema::enumeration<model::ClipFollow>({{model::ClipFollow::None, "none"},
-                                                            {model::ClipFollow::Key, "key"},
-                                                            {model::ClipFollow::Chords, "chords"}})
-                        .doc("How the take's notes sound against the project's context (ADR-0098, "
-                             "following is playback): none plays them as written, key or chords "
-                             "maps them as they play. Needs a MIDI take with a readable key in "
-                             "its context. The notes stay as written; take.bake writes them."))
+                .field("follow", &TakeSetArgs::follow,
+                       model::schemaOf<model::ClipFollow>().doc(
+                           "How the take's notes sound against the project's context (ADR-0098, "
+                           "following is playback): none plays them as written, key or chords "
+                           "maps them as they play. Needs a MIDI take with a readable key in "
+                           "its context. The notes stay as written; take.bake writes them."))
                 .build();
         c.examples = {
             {"Lower a take", j(R"({"take":"tk_1","gain_db":"-3 dB"})"), j("{}"), "song_with_item"},

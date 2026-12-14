@@ -804,18 +804,10 @@ struct ClipDuplicateArgs {
     bool pooled = false;
 };
 
-schema::Schema<model::ClipMode> clipModeSchema() {
-    return schema::enumeration<model::ClipMode>(
-        {{model::ClipMode::Loop, "loop"}, {model::ClipMode::Once, "once"}});
-}
-
 schema::Schema<model::ClipFollow> clipFollowArgSchema() {
-    return schema::enumeration<model::ClipFollow>({{model::ClipFollow::None, "none"},
-                                                   {model::ClipFollow::Key, "key"},
-                                                   {model::ClipFollow::Chords, "chords"}})
-        .doc(
-            "How the clip's notes are mapped when it is laid on the timeline (ADR-0098): "
-            "none (default), key or chords. Needs a MIDI clip with a key at its start.");
+    return model::schemaOf<model::ClipFollow>().doc(
+        "How the clip's notes are mapped when it is laid on the timeline (ADR-0098): "
+        "none (default), key or chords. Needs a MIDI clip with a key at its start.");
 }
 
 schema::Schema<ContextAtArg> contextAtSchema() {
@@ -862,13 +854,13 @@ schema::Schema<ClipSetArgs> clipSetArgsSchema() {
         .field("gain_db", &ClipSetArgs::gainDb, schema::number().range(model::kSilenceDb, 24))
         .field("fade_in", &ClipSetArgs::fadeIn,
                schema::number().min(0).doc("Seconds of take time, from each pass's start."))
-        .field("fade_in_shape", &ClipSetArgs::fadeInShape, fadeShapeSchema())
+        .field("fade_in_shape", &ClipSetArgs::fadeInShape, model::schemaOf<model::FadeShape>())
         .field("fade_out", &ClipSetArgs::fadeOut,
                schema::number().min(0).doc("Seconds of take time, to each pass's end."))
-        .field("fade_out_shape", &ClipSetArgs::fadeOutShape, fadeShapeSchema())
+        .field("fade_out_shape", &ClipSetArgs::fadeOutShape, model::schemaOf<model::FadeShape>())
         .field("length", &ClipSetArgs::length, schema::number())
         .field("loop", &ClipSetArgs::loop, loop)
-        .field("mode", &ClipSetArgs::mode, clipModeSchema())
+        .field("mode", &ClipSetArgs::mode, model::schemaOf<model::ClipMode>())
         .field("quantize", &ClipSetArgs::quantize,
                clearable("clearable_launch_quantize", model::launchQuantizeSchema()))
         .field("context", &ClipSetArgs::context,

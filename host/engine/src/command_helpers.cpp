@@ -19,25 +19,9 @@ schema::Schema<std::string> idArg(const char* kindPrefix, const char* what) {
         .doc(std::string(what) + " id, e.g. \"" + kindPrefix + "_1\".");
 }
 
-schema::Schema<model::FadeShape> fadeShapeSchema() {
-    static const auto result =
-        schema::enumeration<model::FadeShape>({{model::FadeShape::Linear, "linear"},
-                                               {model::FadeShape::Slow, "slow"},
-                                               {model::FadeShape::Fast, "fast"},
-                                               {model::FadeShape::SlowFast, "slow_fast"},
-                                               {model::FadeShape::FastSlow, "fast_slow"},
-                                               {model::FadeShape::Cos, "cos"},
-                                               {model::FadeShape::Exp, "exp"}});
-
-    return result;
-}
-
 // model::kRouteWarningReasons as a string enum (review round 195 F4).
 schema::Schema<model::RouteWarningReason> routeWarningReasonSchema() {
-    using R = model::RouteWarningReason;
-    const auto w = [](R r) { return std::pair{r, model::reasonWord(r)}; };
-    return schema::enumeration<R>({w(R::Source), w(R::Cycle), w(R::Limit), w(R::SourceRemoved),
-                                   w(R::TargetRemoved), w(R::SourceUnfit), w(R::TargetUnfit)});
+    return schema::enumeration<model::RouteWarningReason>(model::kRouteWarningReasons);
 }
 
 schema::Schema<RecordingWarning> recordingWarningSchema() {

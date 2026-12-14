@@ -392,17 +392,10 @@ void registerFxCommands(cmd::Registry& registry) {
                      .field("wet", &FxSetArgs::wet,
                             schema::number().range(0, 100).unit(units::Unit::percent))
                      .field("label", &FxSetArgs::label, schema::string())
-                     .field("isolation", &FxSetArgs::isolation,
-                            schema::enumeration<model::Isolation>(
-                                {{model::Isolation::Inherit, "inherit"},
-                                 {model::Isolation::InProcess, "in_process"},
-                                 {model::Isolation::SharedBridge, "shared_bridge"},
-                                 {model::Isolation::Dedicated, "dedicated"}}))
+                     .field("isolation", &FxSetArgs::isolation, model::schemaOf<model::Isolation>())
                      .field("pins", &FxSetArgs::pins, model::pinMapSchema())
                      .field("midi_output", &FxSetArgs::midiOutput,
-                            schema::enumeration<model::MidiOutputMode>(
-                                {{model::MidiOutputMode::Replace, "replace"},
-                                 {model::MidiOutputMode::Merge, "merge"}}))
+                            model::schemaOf<model::MidiOutputMode>())
                      .build();
         c.examples = {
             {"Half wet", j(R"({"fx": "fx_1", "wet": "50%"})"), j("{}"), "song_with_fx"},

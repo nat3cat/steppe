@@ -8,6 +8,7 @@
 #include "env_domain.h"
 #include "param_ref.h"
 #include "supple/model/numeric.h"
+#include "supple/model/schemas.h"
 #include "supple/params/params.h"
 
 namespace supple::engine {
@@ -76,24 +77,6 @@ struct EnvList {
     std::vector<EnvEntry> envelopes;
 };
 
-schema::Schema<model::PointShape> pointShapeSchema() {
-    return schema::enumeration<model::PointShape>({{model::PointShape::Linear, "linear"},
-                                                   {model::PointShape::Square, "square"},
-                                                   {model::PointShape::Slow, "slow"},
-                                                   {model::PointShape::FastStart, "fast_start"},
-                                                   {model::PointShape::FastEnd, "fast_end"},
-                                                   {model::PointShape::Bezier, "bezier"}});
-}
-
-schema::Schema<model::EnvMode> envModeSchema() {
-    return schema::enumeration<model::EnvMode>({{model::EnvMode::Trim, "trim"},
-                                                {model::EnvMode::Read, "read"},
-                                                {model::EnvMode::Touch, "touch"},
-                                                {model::EnvMode::Latch, "latch"},
-                                                {model::EnvMode::LatchPreview, "latch_preview"},
-                                                {model::EnvMode::Write, "write"}});
-}
-
 schema::Schema<EnvPointArg> envPointSchema() {
     return schema::object<EnvPointArg>("env_point_arg")
         .field("beat", &EnvPointArg::beat, schema::number().min(0))
@@ -101,7 +84,7 @@ schema::Schema<EnvPointArg> envPointSchema() {
                schema::integer().range(1, std::numeric_limits<int>::max()))
         .field("seconds", &EnvPointArg::seconds, schema::number().min(0))
         .field("value", &EnvPointArg::value, schema::any())
-        .field("shape", &EnvPointArg::shape, pointShapeSchema())
+        .field("shape", &EnvPointArg::shape, model::schemaOf<model::PointShape>())
         .field("tension", &EnvPointArg::tension, schema::number().range(-1, 1))
         .build();
 }
@@ -463,7 +446,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
                      .field("env", &EnvSetArgs::env, idArg("en", "Envelope"))
                      .field("active", &EnvSetArgs::active, schema::boolean())
                      .field("visible", &EnvSetArgs::visible, schema::boolean())
-                     .field("mode", &EnvSetArgs::mode, envModeSchema())
+                     .field("mode", &EnvSetArgs::mode, model::schemaOf<model::EnvMode>())
                      .build();
         c.examples = {{"Mute the automation", j(R"({"env": "en_1", "active": false})"), j("{}"),
                        "song_with_env"}};
@@ -592,14 +575,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
             return schema::object<ItemPointArg>("item_point")
                 .field("beat", &ItemPointArg::beat, schema::number().min(0))
                 .field("value", &ItemPointArg::value, schema::any())
-                .field("shape", &ItemPointArg::shape,
-                       schema::enumeration<model::PointShape>(
-                           {{model::PointShape::Linear, "linear"},
-                            {model::PointShape::Square, "square"},
-                            {model::PointShape::Slow, "slow"},
-                            {model::PointShape::FastStart, "fast_start"},
-                            {model::PointShape::FastEnd, "fast_end"},
-                            {model::PointShape::Bezier, "bezier"}}))
+                .field("shape", &ItemPointArg::shape, model::schemaOf<model::PointShape>())
                 .field("tension", &ItemPointArg::tension, schema::number().range(-1, 1))
                 .build();
         };

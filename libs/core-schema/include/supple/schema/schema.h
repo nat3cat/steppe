@@ -416,11 +416,13 @@ Schema<I> integerOf() {
             [](I v) { return json::Value(static_cast<long long>(v)); }, typeExport("integer")};
 }
 template <class E>
-Schema<E> enumeration(std::initializer_list<std::pair<E, std::string_view>> choices) {
-    std::vector<std::pair<E, std::string>> list;
+Schema<E> enumeration(std::span<const std::pair<E, std::string_view>> choices) {
+    auto list = std::make_shared<std::vector<std::pair<E, std::string>>>();
+    list->reserve(choices.size());
     json::Array names;
-    for (auto [e, s] : choices) {
-        list.emplace_back(e, s);
+    names.reserve(choices.size());
+    for (const auto& [e, s] : choices) {
+        list->emplace_back(e, s);
         names.emplace_back(std::string(s));
     }
     auto ex = typeExport("string");
@@ -431,14 +433,14 @@ Schema<E> enumeration(std::initializer_list<std::pair<E, std::string_view>> choi
                     wrongType(c, p, "string enum");
                     return false;
                 }
-                for (const auto& [e, s] : list)
+                for (const auto& [e, s] : *list)
                     if (s == v.asString()) {
                         out = e;
                         return true;
                     }
                 std::vector<std::string_view> opts;
                 std::string all;
-                for (const auto& [e, s] : list) {
+                for (const auto& [e, s] : *list) {
                     (void)e;
                     opts.push_back(s);
                 }
@@ -449,12 +451,16 @@ Schema<E> enumeration(std::initializer_list<std::pair<E, std::string_view>> choi
                     (match.empty() ? "" : "did you mean \"" + match + "\"? ") + "choices: " + all);
                 return false;
             },
-            [list](E v) {
-                for (const auto& [e, s] : list)
+            [list](const E& v) {
+                for (const auto& [e, s] : *list)
                     if (e == v) return json::Value(s);
                 return json::Value();
             },
-            ex};
+            std::move(ex)};
+}
+template <class E>
+Schema<E> enumeration(std::initializer_list<std::pair<E, std::string_view>> choices) {
+    return enumeration<E>(std::span(choices));
 }
 template <class T>
 Schema<std::optional<T>> optional(Schema<T> inner) {

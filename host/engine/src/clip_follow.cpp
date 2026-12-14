@@ -11,6 +11,7 @@
 #include "supple/harmony/harmony.h"
 #include "supple/model/context.h"
 #include "supple/model/follow.h"
+#include "supple/model/schemas.h"
 
 namespace supple::engine::detail {
 
@@ -67,12 +68,9 @@ schema::Schema<FollowedInfo> followedSchema() {
 }
 
 schema::Schema<model::ClipFollow> followArgSchema() {
-    return schema::enumeration<model::ClipFollow>({{model::ClipFollow::None, "none"},
-                                                   {model::ClipFollow::Key, "key"},
-                                                   {model::ClipFollow::Chords, "chords"}})
-        .doc(
-            "How the clip's notes are mapped to the key (or chords) under the item (ADR-0098): "
-            "none, key or chords. Default: the clip's own follow.");
+    return model::schemaOf<model::ClipFollow>().doc(
+        "How the clip's notes are mapped to the key (or chords) under the item (ADR-0098): "
+        "none, key or chords. Default: the clip's own follow.");
 }
 
 namespace {

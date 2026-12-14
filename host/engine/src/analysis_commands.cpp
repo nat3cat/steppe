@@ -6,6 +6,7 @@
 
 #include "supple/commands/analysis.h"
 #include "supple/engine/app.h"
+#include "supple/model/schemas.h"
 
 namespace supple::engine {
 namespace {
@@ -35,12 +36,6 @@ struct MaskingArgs {
     std::string maskerTrack, maskeeTrack;
     std::optional<double> startBeat, endBeat;
 };
-
-schema::Schema<model::Tap> tapSchema() {
-    return schema::enumeration<model::Tap>({{model::Tap::PostFader, "post_fader"},
-                                            {model::Tap::PreFader, "pre_fader"},
-                                            {model::Tap::PreFx, "pre_fx"}});
-}
 
 double lastBeat(const model::Session& s) { return model::lastItemBeat(s); }
 
@@ -138,7 +133,7 @@ void registerEngineAnalysisCommands(cmd::Registry& registry) {
                      .field("track", &TrackArgs::track, schema::string().minLength(1))
                      .field("start_beat", &TrackArgs::startBeat, schema::number().min(0))
                      .field("end_beat", &TrackArgs::endBeat, schema::number().exclusiveMin(0))
-                     .field("tap", &TrackArgs::tap, tapSchema())
+                     .field("tap", &TrackArgs::tap, model::schemaOf<model::Tap>())
                      .defaultValue(model::Tap::PostFader)
                      .field("detail", &TrackArgs::detail, analysis_commands::detailSchema())
                      .defaultValue(DetailArg::Summary)

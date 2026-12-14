@@ -58,9 +58,6 @@ inline double beatsOf(const model::Session& s, std::optional<double> beats,
 
 using cmd::Empty;
 
-// An item's or a clip's fade shape (item.set, clip.set).
-schema::Schema<model::FadeShape> fadeShapeSchema();
-
 struct TextResult {
     std::string text;
 };

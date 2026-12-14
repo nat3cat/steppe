@@ -1073,8 +1073,10 @@ void registerItemCommands(cmd::Registry& registry) {
                      .field("gain_db", &ItemSetArgs::gainDb,
                             schema::number().range(model::kSilenceDb, 24).unit(units::Unit::dB))
                      .field("fade_in", &ItemSetArgs::fadeIn, schema::number().min(0))
-                     .field("fade_in_shape", &ItemSetArgs::fadeInShape, fadeShapeSchema())
-                     .field("fade_out_shape", &ItemSetArgs::fadeOutShape, fadeShapeSchema())
+                     .field("fade_in_shape", &ItemSetArgs::fadeInShape,
+                            model::schemaOf<model::FadeShape>())
+                     .field("fade_out_shape", &ItemSetArgs::fadeOutShape,
+                            model::schemaOf<model::FadeShape>())
                      .field("fade_out", &ItemSetArgs::fadeOut, schema::number().min(0))
                      .field("name", &ItemSetArgs::name, schema::string())
                      .field("color", &ItemSetArgs::color, schema::string())

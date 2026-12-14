@@ -220,6 +220,10 @@ schema::Schema<EngineStatus> engineStatusSchema() {
 }  // namespace
 
 void registerDeviceCommands(cmd::Registry& registry) {
+    const auto backendSchema =
+        schema::enumeration<BackendArg>({{BackendArg::Jack, "jack"},
+                                         {BackendArg::Dummy, "dummy"},
+                                         {BackendArg::PortAudio, "portaudio"}});
     // ---------------------------------------------------------------- engine.*
     [&] {
         Command<EngineDevicesArgs, EngineDevicesResult> c("engine.devices", Kind::Query);
@@ -231,10 +235,7 @@ void registerDeviceCommands(cmd::Registry& registry) {
             "ports and returns backend.unsupported; engine.inputs lists running JACK inputs.";
         c.tags = {"engine"};
         c.args = schema::object<EngineDevicesArgs>("engine_devices_args")
-                     .field("backend", &EngineDevicesArgs::backend,
-                            schema::enumeration<BackendArg>({{BackendArg::Jack, "jack"},
-                                                             {BackendArg::Dummy, "dummy"},
-                                                             {BackendArg::PortAudio, "portaudio"}}))
+                     .field("backend", &EngineDevicesArgs::backend, backendSchema)
                      .build();
         const auto device =
             schema::object<AudioDevice>("audio_device")
@@ -305,10 +306,7 @@ void registerDeviceCommands(cmd::Registry& registry) {
             "device, numeric os_error, message and corrective hint; audio continues.";
         c.tags = {"engine"};
         c.args = schema::object<EngineStartArgs>("engine_start_args")
-                     .field("backend", &EngineStartArgs::backend,
-                            schema::enumeration<BackendArg>({{BackendArg::Jack, "jack"},
-                                                             {BackendArg::Dummy, "dummy"},
-                                                             {BackendArg::PortAudio, "portaudio"}}))
+                     .field("backend", &EngineStartArgs::backend, backendSchema)
                      .field("host_api", &EngineStartArgs::hostApi, schema::string())
                      .field("input_device", &EngineStartArgs::inputDevice, schema::string())
                      .field("output_device", &EngineStartArgs::outputDevice, schema::string())

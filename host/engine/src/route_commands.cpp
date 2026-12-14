@@ -69,12 +69,6 @@ struct RouteList {
     std::vector<RouteEntry> routes;
 };
 
-auto tapSchema() {
-    return schema::enumeration<model::Tap>({{model::Tap::PostFader, "post_fader"},
-                                            {model::Tap::PreFader, "pre_fader"},
-                                            {model::Tap::PreFx, "pre_fx"}});
-}
-
 schema::Schema<model::ChannelMap> channelMapSchema() {
     return schema::object<model::ChannelMap>("channel_map")
         .field("from", &model::ChannelMap::from,
@@ -143,7 +137,7 @@ schema::Schema<T> routeArgsSchema(const char* name) {
             idArg("fx", "Plugin instance")
                 .doc("Feed this plug-in's sidechain (key) input instead of a track's "
                      "input; `to` may be left out"));
-    b.field("tap", &T::tap, tapSchema());
+    b.field("tap", &T::tap, model::schemaOf<model::Tap>());
     b.field("volume_db", &T::volumeDb,
             schema::number().range(model::kSilenceDb, 12).unit(units::Unit::dB));
     b.field("pan", &T::pan, model::routePanSchema());

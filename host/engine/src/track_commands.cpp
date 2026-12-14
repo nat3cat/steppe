@@ -375,10 +375,7 @@ void registerTrackCommands(cmd::Registry& registry) {
                            {{model::RecordMode::Input, "input"},
                             {model::RecordMode::MidiOverdub, "midi_overdub"},
                             {model::RecordMode::MidiReplace, "midi_replace"}}))
-                .field("monitor", &TrackSetArgs::monitor,
-                       schema::enumeration<model::Monitor>({{model::Monitor::Off, "off"},
-                                                            {model::Monitor::On, "on"},
-                                                            {model::Monitor::Auto, "auto"}}))
+                .field("monitor", &TrackSetArgs::monitor, model::schemaOf<model::Monitor>())
                 .field("parent_send", &TrackSetArgs::parentSend,
                        schema::boolean().doc("The implicit send to the parent buss/master "
                                              "(off: only explicit sends leave the track)"))

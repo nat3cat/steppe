@@ -337,18 +337,107 @@ Schema<std::map<std::uint32_t, double>> paramValuesSchema() {
                                                    inner.jsonSchema());
 }
 
-template <class E>
-Schema<E> en(std::initializer_list<std::pair<E, std::string_view>> choices) {
-    return schema::enumeration<E>(choices);
+auto timebaseS() {
+    return schema::enumeration<Timebase>({{Timebase::Time, "time"},
+                                          {Timebase::Beats, "beats"},
+                                          {Timebase::BeatsPosition, "beats_position"}});
 }
 
-auto timebaseS() {
-    return en<Timebase>({{Timebase::Time, "time"},
-                         {Timebase::Beats, "beats"},
-                         {Timebase::BeatsPosition, "beats_position"}});
-}
+constexpr auto kFollowChoices = std::array<std::pair<ClipFollow, std::string_view>, 3>{
+    {{ClipFollow::None, "none"}, {ClipFollow::Key, "key"}, {ClipFollow::Chords, "chords"}}};
 
 }  // namespace
+
+template <>
+const Schema<Monitor>& schemaOf<Monitor>() {
+    static const auto choices = schema::enumeration<Monitor>(
+        {{Monitor::Off, "off"}, {Monitor::On, "on"}, {Monitor::Auto, "auto"}});
+    return choices;
+}
+
+template <>
+const Schema<FadeShape>& schemaOf<FadeShape>() {
+    static const auto choices = schema::enumeration<FadeShape>({{FadeShape::Linear, "linear"},
+                                                                {FadeShape::Slow, "slow"},
+                                                                {FadeShape::Fast, "fast"},
+                                                                {FadeShape::SlowFast, "slow_fast"},
+                                                                {FadeShape::FastSlow, "fast_slow"},
+                                                                {FadeShape::Cos, "cos"},
+                                                                {FadeShape::Exp, "exp"}});
+    return choices;
+}
+
+template <>
+const Schema<ChannelMode>& schemaOf<ChannelMode>() {
+    static const auto choices =
+        schema::enumeration<ChannelMode>({{ChannelMode::Normal, "normal"},
+                                          {ChannelMode::ReverseStereo, "reverse_stereo"},
+                                          {ChannelMode::MonoMix, "mono_mix"},
+                                          {ChannelMode::Left, "left"},
+                                          {ChannelMode::Right, "right"}});
+    return choices;
+}
+
+template <>
+const Schema<Isolation>& schemaOf<Isolation>() {
+    static const auto choices =
+        schema::enumeration<Isolation>({{Isolation::Inherit, "inherit"},
+                                        {Isolation::InProcess, "in_process"},
+                                        {Isolation::SharedBridge, "shared_bridge"},
+                                        {Isolation::Dedicated, "dedicated"}});
+    return choices;
+}
+
+template <>
+const Schema<MidiOutputMode>& schemaOf<MidiOutputMode>() {
+    static const auto choices = schema::enumeration<MidiOutputMode>(
+        {{MidiOutputMode::Replace, "replace"}, {MidiOutputMode::Merge, "merge"}});
+    return choices;
+}
+
+template <>
+const Schema<Tap>& schemaOf<Tap>() {
+    static const auto choices = schema::enumeration<Tap>(
+        {{Tap::PostFader, "post_fader"}, {Tap::PreFader, "pre_fader"}, {Tap::PreFx, "pre_fx"}});
+    return choices;
+}
+
+template <>
+const Schema<PointShape>& schemaOf<PointShape>() {
+    static const auto choices =
+        schema::enumeration<PointShape>({{PointShape::Linear, "linear"},
+                                         {PointShape::Square, "square"},
+                                         {PointShape::Slow, "slow"},
+                                         {PointShape::FastStart, "fast_start"},
+                                         {PointShape::FastEnd, "fast_end"},
+                                         {PointShape::Bezier, "bezier"}});
+    return choices;
+}
+
+template <>
+const Schema<EnvMode>& schemaOf<EnvMode>() {
+    static const auto choices =
+        schema::enumeration<EnvMode>({{EnvMode::Trim, "trim"},
+                                      {EnvMode::Read, "read"},
+                                      {EnvMode::Touch, "touch"},
+                                      {EnvMode::Latch, "latch"},
+                                      {EnvMode::LatchPreview, "latch_preview"},
+                                      {EnvMode::Write, "write"}});
+    return choices;
+}
+
+template <>
+const Schema<ClipMode>& schemaOf<ClipMode>() {
+    static const auto choices =
+        schema::enumeration<ClipMode>({{ClipMode::Loop, "loop"}, {ClipMode::Once, "once"}});
+    return choices;
+}
+
+template <>
+const Schema<ClipFollow>& schemaOf<ClipFollow>() {
+    static const auto choices = schema::enumeration<ClipFollow>(kFollowChoices);
+    return choices;
+}
 
 Schema<Timebase> timebaseSchema() { return timebaseS(); }
 
@@ -443,41 +532,42 @@ Schema<sync::TimecodeMapping> timecodeSchema() {
         spec);
 }
 Schema<TrackTimebase> trackTimebaseSchema() {
-    return en<TrackTimebase>({{TrackTimebase::Project, "project"},
-                              {TrackTimebase::Time, "time"},
-                              {TrackTimebase::Beats, "beats"},
-                              {TrackTimebase::BeatsPosition, "beats_position"}});
+    return schema::enumeration<TrackTimebase>({{TrackTimebase::Project, "project"},
+                                               {TrackTimebase::Time, "time"},
+                                               {TrackTimebase::Beats, "beats"},
+                                               {TrackTimebase::BeatsPosition, "beats_position"}});
 }
 Schema<ChainMidi> chainMidiSchema() {
-    return en<ChainMidi>({{ChainMidi::Bus, "bus"}, {ChainMidi::Instrument, "instrument"}});
+    return schema::enumeration<ChainMidi>(
+        {{ChainMidi::Bus, "bus"}, {ChainMidi::Instrument, "instrument"}});
 }
 Schema<ItemTimebase> itemTimebaseSchema() {
-    return en<ItemTimebase>({{ItemTimebase::Track, "track"},
-                             {ItemTimebase::Time, "time"},
-                             {ItemTimebase::Beats, "beats"},
-                             {ItemTimebase::BeatsPosition, "beats_position"}});
+    return schema::enumeration<ItemTimebase>({{ItemTimebase::Track, "track"},
+                                              {ItemTimebase::Time, "time"},
+                                              {ItemTimebase::Beats, "beats"},
+                                              {ItemTimebase::BeatsPosition, "beats_position"}});
 }
 
 Schema<LaunchQuantize> launchQuantizeSchema() {
-    return en<LaunchQuantize>({{LaunchQuantize::Bar, "bar"},
-                               {LaunchQuantize::Beat, "beat"},
-                               {LaunchQuantize::Half, "1/2"},
-                               {LaunchQuantize::Quarter, "1/4"},
-                               {LaunchQuantize::Eighth, "1/8"},
-                               {LaunchQuantize::Sixteenth, "1/16"},
-                               {LaunchQuantize::ThirtySecond, "1/32"},
-                               {LaunchQuantize::None, "none"}});
+    return schema::enumeration<LaunchQuantize>({{LaunchQuantize::Bar, "bar"},
+                                                {LaunchQuantize::Beat, "beat"},
+                                                {LaunchQuantize::Half, "1/2"},
+                                                {LaunchQuantize::Quarter, "1/4"},
+                                                {LaunchQuantize::Eighth, "1/8"},
+                                                {LaunchQuantize::Sixteenth, "1/16"},
+                                                {LaunchQuantize::ThirtySecond, "1/32"},
+                                                {LaunchQuantize::None, "none"}});
 }
 
 Schema<ConsoleAlgorithm> consoleAlgorithmSchema() {
-    return en<ConsoleAlgorithm>({{ConsoleAlgorithm::None, "none"},
-                                 {ConsoleAlgorithm::Console9, "console9"},
-                                 {ConsoleAlgorithm::Original, "original"},
-                                 {ConsoleAlgorithm::SinAsin, "sin_asin"},
-                                 {ConsoleAlgorithm::Console6, "console6"},
-                                 {ConsoleAlgorithm::Console7, "console7"},
-                                 {ConsoleAlgorithm::BShifty, "bshifty"},
-                                 {ConsoleAlgorithm::ConsoleZero, "console_zero"}});
+    return schema::enumeration<ConsoleAlgorithm>({{ConsoleAlgorithm::None, "none"},
+                                                  {ConsoleAlgorithm::Console9, "console9"},
+                                                  {ConsoleAlgorithm::Original, "original"},
+                                                  {ConsoleAlgorithm::SinAsin, "sin_asin"},
+                                                  {ConsoleAlgorithm::Console6, "console6"},
+                                                  {ConsoleAlgorithm::Console7, "console7"},
+                                                  {ConsoleAlgorithm::BShifty, "bshifty"},
+                                                  {ConsoleAlgorithm::ConsoleZero, "console_zero"}});
 }
 
 Schema<Id> idSchema() {
@@ -703,14 +793,12 @@ const Schema<Track>& schemaOf<Track>() {
                 .field("armed", &RecordSettings::armed, boolean())
                 .field("input", &RecordSettings::input, idSchema())
                 .field("midi_input", &RecordSettings::midiInput, idSchema())
-                .field("monitor", &RecordSettings::monitor,
-                       en<Monitor>(
-                           {{Monitor::Off, "off"}, {Monitor::On, "on"}, {Monitor::Auto, "auto"}}))
+                .field("monitor", &RecordSettings::monitor, schemaOf<Monitor>())
                 .field("mode", &RecordSettings::mode,
-                       en<RecordMode>({{RecordMode::Input, "input"},
-                                       {RecordMode::Output, "output"},
-                                       {RecordMode::MidiOverdub, "midi_overdub"},
-                                       {RecordMode::MidiReplace, "midi_replace"}}))
+                       schema::enumeration<RecordMode>({{RecordMode::Input, "input"},
+                                                        {RecordMode::Output, "output"},
+                                                        {RecordMode::MidiOverdub, "midi_overdub"},
+                                                        {RecordMode::MidiReplace, "midi_replace"}}))
                 .build();
         ObjectBuilder<Track> b = schema::object<Track>("track");
         b.field("type", &Track::type, stripTypeSchema());
@@ -746,10 +834,10 @@ const Schema<Track>& schemaOf<Track>() {
         b.field("mono", &Track::mono, boolean());
         dflt(b, d.mono);
         b.field("solo", &Track::solo,
-                en<Solo>({{Solo::Off, "off"},
-                          {Solo::On, "on"},
-                          {Solo::InPlace, "in_place"},
-                          {Solo::Defeat, "defeat"}}));
+                schema::enumeration<Solo>({{Solo::Off, "off"},
+                                           {Solo::On, "on"},
+                                           {Solo::InPlace, "in_place"},
+                                           {Solo::Defeat, "defeat"}}));
         dflt(b, d.solo);
         b.field("parent_send", &Track::parentSend, parentSend);
         dflt(b, d.parentSend);
@@ -786,14 +874,7 @@ namespace {
 Schema<Fade> fadeSchema() {
     return schema::object<Fade>("fade")
         .field("length", &Fade::length, num().min(0))
-        .field("shape", &Fade::shape,
-               en<FadeShape>({{FadeShape::Linear, "linear"},
-                              {FadeShape::Slow, "slow"},
-                              {FadeShape::Fast, "fast"},
-                              {FadeShape::SlowFast, "slow_fast"},
-                              {FadeShape::FastSlow, "fast_slow"},
-                              {FadeShape::Cos, "cos"},
-                              {FadeShape::Exp, "exp"}}))
+        .field("shape", &Fade::shape, schemaOf<FadeShape>())
         .defaultValue(FadeShape::Linear)
         .omitIfDefault()
         .field("curve", &Fade::curve, num().range(-100, 100))
@@ -889,12 +970,7 @@ const Schema<Take>& schemaOf<Take>() {
         dflt(b, d.pan);
         b.field("phase_invert", &Take::phaseInvert, boolean());
         dflt(b, d.phaseInvert);
-        b.field("channel_mode", &Take::channelMode,
-                en<ChannelMode>({{ChannelMode::Normal, "normal"},
-                                 {ChannelMode::ReverseStereo, "reverse_stereo"},
-                                 {ChannelMode::MonoMix, "mono_mix"},
-                                 {ChannelMode::Left, "left"},
-                                 {ChannelMode::Right, "right"}}));
+        b.field("channel_mode", &Take::channelMode, schemaOf<ChannelMode>());
         dflt(b, d.channelMode);
         b.field("stretch_markers", &Take::stretchMarkers,
                 schema::arrayOf(stretch).maxItems(kMaxAudioMarkers));
@@ -975,10 +1051,10 @@ Schema<MidiControl> midiControlSchema() {
     const MidiControl d;
     auto b = schema::object<MidiControl>("midi_control");
     b.field("kind", &MidiControl::kind,
-            en<ControlKind>({{ControlKind::Cc, "cc"},
-                             {ControlKind::Note, "note"},
-                             {ControlKind::PitchBend, "pitch_bend"},
-                             {ControlKind::Program, "program"}}));
+            schema::enumeration<ControlKind>({{ControlKind::Cc, "cc"},
+                                              {ControlKind::Note, "note"},
+                                              {ControlKind::PitchBend, "pitch_bend"},
+                                              {ControlKind::Program, "program"}}));
     b.field("channel", &MidiControl::channel, intS().range(1, 16));
     b.field("number", &MidiControl::number, intS().range(0, 127));
     dflt(b, d.number);
@@ -988,11 +1064,11 @@ Schema<MidiControl> midiControlSchema() {
 }
 
 Schema<ControlMode> controlModeSchema() {
-    return en<ControlMode>({{ControlMode::Absolute, "absolute"},
-                            {ControlMode::Relative1, "relative1"},
-                            {ControlMode::Relative2, "relative2"},
-                            {ControlMode::Relative3, "relative3"},
-                            {ControlMode::Toggle, "toggle"}});
+    return schema::enumeration<ControlMode>({{ControlMode::Absolute, "absolute"},
+                                             {ControlMode::Relative1, "relative1"},
+                                             {ControlMode::Relative2, "relative2"},
+                                             {ControlMode::Relative3, "relative3"},
+                                             {ControlMode::Toggle, "toggle"}});
 }
 
 Schema<ParamLearn> paramLearnSchema() {
@@ -1045,24 +1121,19 @@ const Schema<FxInstance>& schemaOf<FxInstance>() {
         dflt(b, d.offline);
         b.field("wet", &FxInstance::wet, num().range(0, 100));
         dflt(b, d.wet);
-        b.field("isolation", &FxInstance::isolation,
-                en<Isolation>({{Isolation::Inherit, "inherit"},
-                               {Isolation::InProcess, "in_process"},
-                               {Isolation::SharedBridge, "shared_bridge"},
-                               {Isolation::Dedicated, "dedicated"}}));
+        b.field("isolation", &FxInstance::isolation, schemaOf<Isolation>());
         dflt(b, d.isolation);
         b.field("oversampling", &FxInstance::oversampling, oversamplingSchema());
         dflt(b, d.oversampling);
         b.field("parallel", &FxInstance::parallel, boolean());
         dflt(b, d.parallel);
         b.field("pdc", &FxInstance::pdc,
-                en<PdcMode>({{PdcMode::Compensate, "compensate"}, {PdcMode::Ignore, "ignore"}}));
+                schema::enumeration<PdcMode>(
+                    {{PdcMode::Compensate, "compensate"}, {PdcMode::Ignore, "ignore"}}));
         dflt(b, d.pdc);
         b.field("auto_bypass_on_silence", &FxInstance::autoBypassOnSilence, boolean());
         dflt(b, d.autoBypassOnSilence);
-        b.field("midi_output", &FxInstance::midiOutput,
-                en<MidiOutputMode>(
-                    {{MidiOutputMode::Replace, "replace"}, {MidiOutputMode::Merge, "merge"}}));
+        b.field("midi_output", &FxInstance::midiOutput, schemaOf<MidiOutputMode>());
         dflt(b, d.midiOutput);
         b.field("patch", &FxInstance::patch, jsonObject());
         b.field("state", &FxInstance::state, str());
@@ -1100,10 +1171,7 @@ const Schema<Route>& schemaOf<Route>() {
         ObjectBuilder<Route> b = schema::object<Route>("route");
         b.field("from", &Route::from, end);
         b.field("to", &Route::to, end);
-        b.field("tap", &Route::tap,
-                en<Tap>({{Tap::PostFader, "post_fader"},
-                         {Tap::PreFader, "pre_fader"},
-                         {Tap::PreFx, "pre_fx"}}));
+        b.field("tap", &Route::tap, schemaOf<Tap>());
         dflt(b, d.tap);
         b.field("volume_db", &Route::volumeDb, num().range(kSilenceDb, 12));
         dflt(b, d.volumeDb);
@@ -1130,13 +1198,7 @@ Schema<EnvPoint> envPointSchema() {
     return schema::object<EnvPoint>("env_point")
         .field("pos", &EnvPoint::pos, num())
         .field("value", &EnvPoint::value, num())
-        .field("shape", &EnvPoint::shape,
-               en<PointShape>({{PointShape::Linear, "linear"},
-                               {PointShape::Square, "square"},
-                               {PointShape::Slow, "slow"},
-                               {PointShape::FastStart, "fast_start"},
-                               {PointShape::FastEnd, "fast_end"},
-                               {PointShape::Bezier, "bezier"}}))
+        .field("shape", &EnvPoint::shape, schemaOf<PointShape>())
         .defaultValue(PointShape::Linear)
         .omitIfDefault()
         .field("tension", &EnvPoint::tension, num().range(-1, 1))
@@ -1157,13 +1219,7 @@ const Schema<Envelope>& schemaOf<Envelope>() {
         auto point = envPointSchema();
         ObjectBuilder<Envelope> b = schema::object<Envelope>("envelope");
         b.field("target", &Envelope::target, target);
-        b.field("mode", &Envelope::mode,
-                en<EnvMode>({{EnvMode::Trim, "trim"},
-                             {EnvMode::Read, "read"},
-                             {EnvMode::Touch, "touch"},
-                             {EnvMode::Latch, "latch"},
-                             {EnvMode::LatchPreview, "latch_preview"},
-                             {EnvMode::Write, "write"}}));
+        b.field("mode", &Envelope::mode, schemaOf<EnvMode>());
         dflt(b, d.mode);
         b.field("active", &Envelope::active, boolean());
         dflt(b, d.active);
@@ -1339,19 +1395,14 @@ namespace {
 // as none with a follow_reset warning, so a file from a later build opens (the open never
 // fails for a context, ADR-0098).
 Schema<ClipFollow> followSchema(const char* resetCode, const char* what) {
-    const auto names = std::array<std::pair<ClipFollow, std::string_view>, 3>{
-        {{ClipFollow::None, "none"}, {ClipFollow::Key, "key"}, {ClipFollow::Chords, "chords"}}};
-    json::Value spec = json::Value::object();
-    spec["type"] = "string";
-    spec["enum"] = json::Array{"none", "key", "chords"};
     return {std::string(what) + " follow",
-            [names, resetCode](const json::Value& v, ClipFollow& out, schema::DecodeCtx& ctx,
-                               const std::string& path) {
+            [resetCode](const json::Value& v, ClipFollow& out, schema::DecodeCtx& ctx,
+                        const std::string& path) {
                 if (!v.isString()) {
                     ctx.error("schema.type", "expected a string", path);
                     return false;
                 }
-                for (const auto& [value, name] : names)
+                for (const auto& [value, name] : kFollowChoices)
                     if (name == v.asString()) {
                         out = value;
                         return true;
@@ -1364,12 +1415,12 @@ Schema<ClipFollow> followSchema(const char* resetCode, const char* what) {
                          path});
                 return true;
             },
-            [names](ClipFollow v) {
-                for (const auto& [value, name] : names)
+            [](ClipFollow v) {
+                for (const auto& [value, name] : kFollowChoices)
                     if (value == v) return json::Value(std::string(name));
                 return json::Value("none");
             },
-            spec};
+            schemaOf<ClipFollow>().jsonSchema()};
 }
 
 }  // namespace
@@ -1390,16 +1441,16 @@ const Schema<Clip>& schemaOf<Clip>() {
         ObjectBuilder<Clip> b = schema::object<Clip>("clip");
         b.field("track", &Clip::track, idSchema());
         b.field("scene", &Clip::scene, idSchema());
-        b.field("kind", &Clip::kind,
-                en<ClipKind>({{ClipKind::Midi, "midi"}, {ClipKind::Audio, "audio"}}));
+        b.field(
+            "kind", &Clip::kind,
+            schema::enumeration<ClipKind>({{ClipKind::Midi, "midi"}, {ClipKind::Audio, "audio"}}));
         b.field("takes", &Clip::takes, ids());
         dflt(b, d.takes);
         b.field("active_take", &Clip::activeTake, idSchema());
         b.field("length", &Clip::length, num());
         b.field("loop", &Clip::loop, loop);
         dflt(b, d.loop);
-        b.field("mode", &Clip::mode,
-                en<ClipMode>({{ClipMode::Loop, "loop"}, {ClipMode::Once, "once"}}));
+        b.field("mode", &Clip::mode, schemaOf<ClipMode>());
         dflt(b, d.mode);
         b.field("quantize", &Clip::quantize, launchQuantizeSchema());
         b.field("name", &Clip::name, str());
@@ -1492,7 +1543,8 @@ const Schema<ContextPoint>& schemaOf<ContextPoint>() {
         ObjectBuilder<ContextPoint> b = schema::object<ContextPoint>("context_point");
         b.field("beat", &ContextPoint::beat, num());
         b.field("type", &ContextPoint::type,
-                en<ContextType>({{ContextType::Key, "key"}, {ContextType::Chord, "chord"}}));
+                schema::enumeration<ContextType>(
+                    {{ContextType::Key, "key"}, {ContextType::Chord, "chord"}}));
         b.field("tonic", &ContextPoint::tonic, str());
         dflt(b, d.tonic);
         b.field("scale", &ContextPoint::scale, str());
