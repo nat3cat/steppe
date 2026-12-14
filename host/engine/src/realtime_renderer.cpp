@@ -328,6 +328,7 @@ void Engine::rendererLoop(std::uint64_t seen) {
                     shared_.counters.processErrors_.fetch_add(1);
                     notifyMain();
                 }
+                releaseQuarantined(rx);
                 publishPluginOutputs(*rx.plan_, true, seen, rx.pos_, rx.stream_, patchSequence);
                 // An early block replaces the next regular block; repeated
                 // requests must not push its deadline ever farther ahead.
@@ -419,6 +420,7 @@ void Engine::rendererLoop(std::uint64_t seen) {
             shared_.counters.processErrors_.fetch_add(1);
             notifyMain();
         }
+        releaseQuarantined(rx);
         publishPluginOutputs(*rx.plan_, true, seen, rx.pos_, rx.stream_, patchSequence);
         auto fill = [&](detail::Chunk* c, const detail::Stereo& from) {
             if (ok) {

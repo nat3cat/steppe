@@ -1545,8 +1545,6 @@ void Engine::service() {
                 control().idleOutputs_.push_back(output);
             }
         };
-        const detail::Plan* latestPlan =
-            control().plans_.empty() ? nullptr : control().plans_.back().get();
         for (const auto& fx : control().latest_->fx) {
             auto* instance = plugins_.find(fx.id);
             if (!instance) continue;
@@ -1567,13 +1565,13 @@ void Engine::service() {
             const bool rescan =
                 detail::rescansParamList(notes) ||
                 (notes.paramsRescan && (cleared || detail::automated(*control().latest_, fx.id)));
+            // A quarantined plug-in needs no compile: its stages already pass
+            // through compensated dry, its owner let go of it after the block
+            // (releaseQuarantined) and plugins_.service() deactivates it.
             const bool quarantined = instance->processFault() != host::Instance::ProcessFault::None;
-            const bool inLatestPlan =
-                latestPlan && std::binary_search(latestPlan->instances.begin(),
-                                                 latestPlan->instances.end(), instance);
             reload |= rescan || !notes.paramsClear.empty() || notes.restartError.has_value() ||
                       (!quarantined && active != instance->active()) || notes.latencyChanged ||
-                      restarting != plugins_.restarting(fx.id) || (quarantined && inLatestPlan);
+                      restarting != plugins_.restarting(fx.id);
             drainIdle(*instance, fx.id, control().publishedGen_);
         }
         // Replaced instances still belong to older executor plans. Keep their
@@ -1807,6 +1805,26 @@ void Engine::startFree(std::vector<host::Instance*>& owned,
         }
         owned.push_back(in);  // within the reserved capacity
     }
+}
+
+void Engine::releaseQuarantined(ExecutorState& x) SUPPLE_RT {
+    // The count before the faults: a quarantine's count is published after
+    // its fault, so one counted after this read is looked at next time.
+    const auto errors = shared_.counters.processErrors_.load(std::memory_order_acquire);
+    if (errors == x.errorsSeen_) return;
+    x.errorsSeen_ = errors;
+    std::size_t kept = 0;
+    for (host::Instance* in : x.processing_) {
+        if (in->processFault() == host::Instance::ProcessFault::None) {
+            x.processing_[kept++] = in;
+            continue;
+        }
+        in->stopProcessing();
+        in->setOwner(nullptr);
+    }
+    if (kept == x.processing_.size()) return;
+    x.processing_.resize(kept);  // shrinking never allocates
+    notifyMain();                // let go: service() may deactivate it now
 }
 
 void Engine::resetOwned(const std::vector<host::Instance*>& owned, detail::Plan* plan,
@@ -2333,6 +2351,7 @@ void Engine::cycleBody(const float* const* in, float* const* out, std::uint32_t 
             shared_.counters.processErrors_.fetch_add(1);
             silence(out, 0, frames);
         }
+        releaseQuarantined(cx);
         shared_.played.reportedPos_.store(cx.pos_);
         shared_.played.reportedPlaying_.store(false);
         shared_.played.cycles_.fetch_add(1, std::memory_order_release);
@@ -2392,6 +2411,7 @@ void Engine::cycleBody(const float* const* in, float* const* out, std::uint32_t 
         if (run) shared_.counters.processErrors_.fetch_add(1);
         silence(out, 0, frames);
     }
+    if (run) releaseQuarantined(cx);
     if (ok && run) {
         shared_.played.rtPos_.store(cx.pos_, std::memory_order_relaxed);
         shared_.played.rtStream_.store(meterStream);
@@ -2998,6 +3018,7 @@ std::uint32_t Engine::liveRender(const float* const* in, float* const* out, std:
         shared_.counters.processErrors_.fetch_add(1);
         notifyMain();
     }
+    releaseQuarantined(lx);
     if (ok) start_.hardwareMidi_->collect(p, lx.pos_, k, offset, playing, callback().rtEpoch_);
     publishPluginOutputs(p, false, callback().rtEpoch_, lx.pos_, lx.stream_, patchSequence);
     // Metering (P5.3c): the callback measures the live nodes it just played, at

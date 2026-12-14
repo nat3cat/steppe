@@ -413,18 +413,32 @@ Status prepareStages(Plan& p, const Session& s) {
             if (st.midiOnly) st.os = 1;
             const auto os = static_cast<std::uint32_t>(st.os);
             const bool keyChanged = in.sidechainActive() != (st.keyed && in.sidechainChannels());
-            if (in.active() && !p.pool->failure(st.fx) &&
+            // Failed as the pool recorded it, or quarantined by an executor
+            // since service() above (any time during this prepare: the fault
+            // is sticky, so each step reads it again): never reactivated,
+            // its latency the one remembered for its compensated dry.
+            const auto failed = [&] {
+                return p.pool->failure(st.fx) ||
+                       in.processFault() != host::Instance::ProcessFault::None;
+            };
+            if (in.active() && !failed() &&
                 (in.sampleRate() != p.rate * os || in.maxFrames() < block * os ||
                  (keyChanged && !in.processing())))
                 in.deactivate();
-            if (!in.active() && !p.pool->failure(st.fx)) {
+            if (!in.active() && !failed()) {
                 SUPPLE_TRY(in.setSidechainActive(st.keyed));
-                SUPPLE_TRY(in.activate(p.rate * os, 1, p.block * os));
+                // A quarantine landing during activation refuses it: the
+                // stage passes through, as for a recorded failure.
+                if (auto activated = in.activate(p.rate * os, 1, p.block * os);
+                    !activated && !failed())
+                    return activated;
             }
             if (refuseLayout(st)) return {};  // the widths a plug-in settled on
             st.keyChannels = std::min<std::uint32_t>(in.sidechainChannels(), 2);
             st.instrument = in.audioInputChannels() == 0 && !st.midiOnly;
-            if (p.pool->failure(st.fx)) {
+            // One reading for the latency used and the latency remembered.
+            const bool faulted = failed();
+            if (faulted) {
                 st.latency = p.pool->rememberedLatency(st.fx);
             } else if (os > 1) {
                 // The resamplers' round trip (an instrument's output only its
@@ -445,7 +459,7 @@ Status prepareStages(Plan& p, const Session& s) {
             } else {
                 st.latency = in.latency();
             }
-            if (in.active() && !p.pool->failure(st.fx))
+            if (in.active() && !faulted)
                 p.pool->rememberLatency(st.fx, static_cast<std::uint32_t>(st.latency));
         }
         return {};

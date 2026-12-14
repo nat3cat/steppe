@@ -2317,6 +2317,9 @@ class Engine {
         LoopRange loop_;               // Renderer: the loop of its epoch
         bool ready_ = false;           // Live: pos_ is valid for rtEpoch_
         bool entered_ = false;         // Live: the next placement continues the renderer's nodes
+        // processErrors_ as releaseQuarantined() last read it: a changed
+        // count is the only reason it looks through processing_.
+        std::uint64_t errorsSeen_ = 0;
     };
     std::array<ExecutorState, 3> exec_;  // by Executor; through exec()
 
@@ -2453,6 +2456,13 @@ class Engine {
                             const AdoptArgs& args) SUPPLE_RT;  // (a) to (c)
     void adoptSettle(ExecutorState& x, detail::Plan& next, detail::Plan* previous,
                      const AdoptArgs& args) SUPPLE_RT;  // (d) to (f)
+    // After the executor's processing tasks have all returned: stops and lets
+    // go of what it owns that a stage quarantined (sticky; startFree never
+    // claims it again), so the main thread's next service() can deactivate it
+    // without waiting for a plan. Nothing to look at unless processErrors_
+    // moved since its last call. In the callback, called inside cycle()'s
+    // bridge deadline.
+    void releaseQuarantined(ExecutorState& x) SUPPLE_RT;
 
     // Epoch leave (ADR-0107 §Decision 4): one routine for every executor, in
     // one order. (a) The heard end of the epoch it leaves, the caller's: the
