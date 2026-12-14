@@ -312,9 +312,7 @@ TEST_CASE("the report validator accepts what the writer makes and refuses every 
     CHECK_FALSE(mutated([](json::Value& v) { v["vendor"] = 7; }));
     const auto withBuild = [&](const char* format, const char* id) {
         return mutated([&](json::Value& v) {
-            auto build = json::Value::object();
-            build["format"] = format;
-            build["id"] = id;
+            auto build = json::Value::object({{"format", format}, {"id", id}});
             v["build"] = std::move(build);
         });
     };
@@ -325,10 +323,8 @@ TEST_CASE("the report validator accepts what the writer makes and refuses every 
     CHECK_FALSE(withBuild("elf", "ABCD"));  // upper case: the writer never makes it
     const auto withExecuting = [&](long long thread, const char* match, const char* entry) {
         return mutated([&](json::Value& v) {
-            auto active = json::Value::object();
-            active["entry"] = entry;
-            active["thread"] = thread;
-            active["match"] = match;
+            auto active =
+                json::Value::object({{"entry", entry}, {"thread", thread}, {"match", match}});
             auto list = json::Value::array();
             list.push_back(std::move(active));
             v["executing"] = std::move(list);
@@ -629,10 +625,7 @@ TEST_CASE("the attribution validator holds bridge_exit to the report's own bridg
     const auto plugins = inventory.pluginsJson(nullptr);
     const auto none = json::Value::array();
     const auto attribution = [](const json::Value& plugin) {
-        auto a = json::Value::object();
-        a["confidence"] = "bridge_exit";
-        a["plugin"] = plugin;
-        return a;
+        return json::Value::object({{"confidence", "bridge_exit"}, {"plugin", plugin}});
     };
     const auto valid = [&](const json::Value& a, std::int64_t bridge) {
         return attributionShape(a, plugins, none, none, nullptr, bridge);
@@ -643,9 +636,7 @@ TEST_CASE("the attribution validator holds bridge_exit to the report's own bridg
     CHECK_FALSE(valid(attribution(json::Value(9LL)), 2));  // not listed
     CHECK_FALSE(valid(attribution(json::Value()), 0));     // only a bridge_exit report has it
     // And no other level belongs to a bridge_exit report.
-    auto token = json::Value::object();
-    token["confidence"] = "unknown";
-    token["plugin"] = json::Value();
+    auto token = json::Value::object({{"confidence", "unknown"}, {"plugin", json::Value()}});
     CHECK_FALSE(valid(token, 2));
     CHECK(valid(token, 0));
     // A destroyed member is not one that was there when it ended.

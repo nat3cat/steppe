@@ -42,8 +42,7 @@ json::Value twinCommit(std::int64_t until, bool endFirst) {
     twoTracks(p);
     AppLive live(p, kInCallback, kBlock, 48000 * 4);
     take(p, live, until, endFirst);
-    json::Value out = json::Value::object();
-    out["commit"] = p.run("launch.commit", "{}");
+    auto out = json::Value::object({{"commit", p.run("launch.commit", "{}")}});
     (void)live.stop();
     return out;
 }
@@ -78,8 +77,7 @@ TEST_CASE("an engine stop keeps the capture, running or ended, committable after
                 live.emplace(p, kInCallback, kBlock, 48000);
                 CHECK(p.run("launch.state", "{}")["capture_kept"].asBool());
             }
-            json::Value got = json::Value::object();
-            got["commit"] = p.run("launch.commit", "{}");
+            auto got = json::Value::object({{"commit", p.run("launch.commit", "{}")}});
             CHECK(got == twin);
             // Committed: kept still, and the next stop names nothing.
             CHECK_FALSE(p.app->captureUncommitted());
@@ -127,8 +125,7 @@ TEST_CASE("a device restart and a device failure keep the capture") {
                 p.app->tick();  // the retry, at once
                 CHECK(p.app->engine() != nullptr);
             }
-            json::Value got = json::Value::object();
-            got["commit"] = p.run("launch.commit", "{}");
+            auto got = json::Value::object({{"commit", p.run("launch.commit", "{}")}});
             CHECK(got == twin);
             if (p.app->engine()) (void)live.stop();
         }
@@ -428,8 +425,7 @@ TEST_CASE("a rolled-back launch.commit leaves the capture unmarked") {
     REQUIRE_FALSE(failed);
     CHECK(p.app->head().version == before);
     CHECK(commitOf(p) == EngineApp::CaptureCommit::None);
-    json::Value args = json::Value::object();
-    args["performance"] = performance;
+    auto args = json::Value::object({{"performance", performance}});
     (void)p.runArgs("launch.commit", args);
     CHECK(commitOf(p) == EngineApp::CaptureCommit::None);
     CHECK(p.app->captureUncommitted());
@@ -499,8 +495,7 @@ void heldTake(Project& p, AppLive& live, F&& midway, std::int64_t at = 938) {
 // The commit's reply and the timeline it leaves: each item's track, span
 // and fades, in order (ids aside, which a twin need not share).
 json::Value commitResult(Project& p) {
-    json::Value out = json::Value::object();
-    out["commit"] = p.run("launch.commit", "{}");
+    auto out = json::Value::object({{"commit", p.run("launch.commit", "{}")}});
     const model::Session s = p.app->head();
     std::vector<std::string> items;
     for (const auto& e : s.items) {

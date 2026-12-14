@@ -39,8 +39,8 @@ Status buildSession(EngineApp& app, json::Value recipe, int tracks) {
         return {};
     };
     for (int i = 0; i <= tracks; ++i) {
-        auto args = json::Value::object();
-        args["name"] = i == tracks ? "Monitored input" : "Synth " + std::to_string(i + 1);
+        auto args = json::Value::object(
+            {{"name", i == tracks ? "Monitored input" : "Synth " + std::to_string(i + 1)}});
         auto added = run("track.add", args);
         if (!added) return added.error();
         const std::string track = (*added)["track"].asString();
@@ -87,8 +87,7 @@ Status buildEffectSession(EngineApp& app, const std::string& plugin,
                             {cmd::Origin::Type::Internal, "capacity-bench", ""}});
     };
     for (int i = 0; i < tracks; ++i) {
-        auto args = json::Value::object();
-        args["name"] = "Effect " + std::to_string(i + 1);
+        auto args = json::Value::object({{"name", "Effect " + std::to_string(i + 1)}});
         auto added = run("track.add", args);
         if (!added) return added.error();
         const auto track = (*added)["track"];
@@ -121,9 +120,7 @@ Status isolateAll(EngineApp& app, const std::string& isolation) {
     std::vector<model::Id> ids;
     for (const auto& entry : app.head().fx) ids.push_back(entry.id);
     for (const model::Id id : ids) {
-        auto args = json::Value::object();
-        args["fx"] = id.str();
-        args["isolation"] = isolation;
+        auto args = json::Value::object({{"fx", id.str()}, {"isolation", isolation}});
         SUPPLE_TRY(bus.execute(
             {"fx.set", std::move(args), {cmd::Origin::Type::Internal, "capacity-bench", ""}}));
     }
@@ -138,10 +135,9 @@ bool serviceTick(EngineApp& app, const Engine* expected) {
 }
 
 Result<json::Value> exportSession(EngineApp& app) {
-    auto out = json::Value::object();
-    out["schema"] = "supple.capacity-export/1.0";
-    out["sample_rate"] = app.head().project->sampleRate;
-    out["tempo"] = 120;
+    auto out = json::Value::object({{"schema", "supple.capacity-export/1.0"},
+                                    {"sample_rate", app.head().project->sampleRate},
+                                    {"tempo", 120}});
     // The centre's gain under the project's pan law (ADR-0066).
     const model::PanLaw law = app.head().project->panLaw;
     out["pan_law"] = law.boost        ? 1.0
@@ -157,10 +153,9 @@ Result<json::Value> exportSession(EngineApp& app) {
             if (!in) return in.error();
             auto state = (*in)->saveState();
             if (!state) return state.error();
-            auto entry = json::Value::object();
-            entry["plugin"] = fx.plugin.id;
-            entry["name"] = fx.plugin.name;
-            entry["state"] = base64Encode(*state);
+            auto entry = json::Value::object({{"plugin", fx.plugin.id},
+                                              {"name", fx.plugin.name},
+                                              {"state", base64Encode(*state)}});
             if (fx.patch) entry["patch"] = *fx.patch;
             list.push_back(std::move(entry));
         }
@@ -169,10 +164,9 @@ Result<json::Value> exportSession(EngineApp& app) {
     auto tracks = json::Value::array();
     for (const auto& e : app.head().tracks) {
         if (e.id == model::kMaster) continue;
-        auto tr = json::Value::object();
-        tr["name"] = e.value->name;
-        tr["volume"] = std::pow(10.0, e.value->volumeDb / 20.0);
-        tr["armed"] = e.value->record.armed;
+        auto tr = json::Value::object({{"name", e.value->name},
+                                       {"volume", std::pow(10.0, e.value->volumeDb / 20.0)},
+                                       {"armed", e.value->record.armed}});
         auto fx = chain(*e.value);
         if (!fx) return fx.error();
         tr["fx"] = *fx;
@@ -183,12 +177,11 @@ Result<json::Value> exportSession(EngineApp& app) {
             const auto* source = app.head().midi.find(*take.source);
             if (!source) return Error("bench.midi", "expected a notation MIDI source");
             for (const auto& n : source->sequence.notes) {
-                auto note = json::Value::object();
-                note["start"] = double(n.start) / source->sequence.ppq;
-                note["end"] = double(n.start + n.length) / source->sequence.ppq;
-                note["key"] = int(n.pitch);
-                note["velocity"] = int(n.velocity);
-                notes.push_back(std::move(note));
+                notes.push_back(
+                    json::Value::object({{"start", double(n.start) / source->sequence.ppq},
+                                         {"end", double(n.start + n.length) / source->sequence.ppq},
+                                         {"key", int(n.pitch)},
+                                         {"velocity", int(n.velocity)}}));
             }
         }
         tr["notes"] = notes;

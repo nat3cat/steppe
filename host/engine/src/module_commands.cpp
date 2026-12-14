@@ -137,11 +137,11 @@ Result<json::Value> saveLibraryModule(EngineApp& e, const std::string& name,
                          path, "give ModuleInfo.id a value no other library module has");
     }
     SUPPLE_TRY(writeFileAtomic(file, source));
-    json::Value out = json::Value::object();
-    out["name"] = name;
-    out["path"] = file.string();
-    out["ok"] = compiled.type != nullptr;
-    out["diagnostics"] = detail::diagnosticsJson(compiled.diagnostics);
+    auto out =
+        json::Value::object({{"name", name},
+                             {"path", file.string()},
+                             {"ok", compiled.type != nullptr},
+                             {"diagnostics", detail::diagnosticsJson(compiled.diagnostics)}});
     if (compiled.type) {
         auto next = std::make_shared<rack::Catalog>(catalog);
         if (before && before->id() != compiled.type->id())
@@ -306,9 +306,9 @@ void registerModuleCommands(cmd::Registry& registry) {
                 source = *a.source;
             }
             const auto compiled = detail::compileModule(source, rack::Origin::Library);
-            json::Value out = json::Value::object();
-            out["ok"] = compiled.type != nullptr;
-            out["diagnostics"] = detail::diagnosticsJson(compiled.diagnostics);
+            auto out = json::Value::object(
+                {{"ok", compiled.type != nullptr},
+                 {"diagnostics", detail::diagnosticsJson(compiled.diagnostics)}});
             if (compiled.type) out["type"] = describeModuleType(*compiled.type);
             return out;
         };

@@ -980,9 +980,7 @@ void RackWindow::open(std::optional<model::Id> rack) {
                 const auto& p = m->type->params()[static_cast<std::size_t>(e.param)];
                 params[p.key] = racks::paramJson(p, e.value);
             }
-        json::Value args = json::Value::object();
-        args["module"] = module.str();
-        args["params"] = std::move(params);
+        auto args = json::Value::object({{"module", module.str()}, {"params", std::move(params)}});
         (void)exec("module.set", std::move(args), gesture);
     };
     sh.moduleMenu = [this](model::Id module, ui::Point at) { moduleMenu(module, at); };
@@ -1011,16 +1009,13 @@ void RackWindow::open(std::optional<model::Id> rack) {
         if (auto r = paste(sp); !r) report(r.error());
     };
     sh.disconnect = [this](model::Id cable) {
-        json::Value args = json::Value::object();
-        args["cable"] = cable.str();
+        auto args = json::Value::object({{"cable", cable.str()}});
         (void)exec("cable.remove", std::move(args));
     };
     sh.amount = [this](model::Id cable, double amount, ui::Gesture g) {
         if (g == ui::Gesture::Begin) ++gesture_;
         if (g != ui::Gesture::Move) return;
-        json::Value args = json::Value::object();
-        args["cable"] = cable.str();
-        args["amount"] = amount;
+        auto args = json::Value::object({{"cable", cable.str()}, {"amount", amount}});
         (void)exec("cable.set", std::move(args),
                    "rack.amount:" + cable.str() + ":" + std::to_string(gesture_));
     };
@@ -1169,8 +1164,7 @@ Status RackWindow::reload() {
                             : RackScene{};
     // Cables that close a loop carry the previous frame; they are drawn so.
     if (rack_ && !scene.cables.empty()) {
-        json::Value args = json::Value::object();
-        args["rack"] = rack_->str();
+        auto args = json::Value::object({{"rack", rack_->str()}});
         if (auto got = dispatcher_.execute({"rack.get", std::move(args), kOrigin}))
             if (const json::Value* cables = got->find("cables"); cables && cables->isArray())
                 for (const auto& c : cables->asArray()) {
@@ -1324,10 +1318,9 @@ json::Value RackWindow::saveLayout() const {
     json::Value views = json::Value::object();
     for (const auto& [id, v] : views_) {
         if (!app_.head().racks.find(id)) continue;
-        json::Value one = json::Value::object();
-        one["x"] = std::round(v.x * 10) / 10;
-        one["y"] = std::round(v.y * 10) / 10;
-        one["zoom"] = std::round(v.zoom * 1000) / 1000;
+        auto one = json::Value::object({{"x", std::round(v.x * 10) / 10},
+                                        {"y", std::round(v.y * 10) / 10},
+                                        {"zoom", std::round(v.zoom * 1000) / 1000}});
         views[id.str()] = std::move(one);
     }
     out["views"] = std::move(views);
@@ -1393,9 +1386,7 @@ Status RackWindow::addModule(const std::string& type, std::optional<ui::Point> a
         plugins_->open(
             [this, at](const std::string& id) {
                 if (plugins_) plugins_->close();
-                json::Value args = json::Value::object();
-                args["rack"] = rack_->str();
-                args["plugin"] = id;
+                auto args = json::Value::object({{"rack", rack_->str()}, {"plugin", id}});
                 std::optional<ui::Point> place = at;
                 if (!place && space_) {
                     const ui::Rect v = space_->visibleSpace();
@@ -1413,9 +1404,7 @@ Status RackWindow::addModule(const std::string& type, std::optional<ui::Point> a
             "Add a plug-in to the rack");
         return {};
     }
-    json::Value args = json::Value::object();
-    args["rack"] = rack_->str();
-    args["type"] = type;
+    auto args = json::Value::object({{"rack", rack_->str()}, {"type", type}});
     if (!at && space_) {  // the middle of the view
         const ui::Rect v = space_->visibleSpace();
         at = ui::Point{v.x + v.w / 2 - 50, v.y + v.h / 2 - 60};
@@ -1436,10 +1425,8 @@ void RackWindow::move(const std::vector<RackSpace::Move>& moves) {
     auto r = dispatcher_.transact(
         moves.size() == 1 ? "Move module" : "Move modules", kOrigin, [&]() -> Result<json::Value> {
             for (const auto& m : moves) {
-                json::Value args = json::Value::object();
-                args["module"] = m.module.str();
-                args["x"] = m.x;
-                args["y"] = m.y;
+                auto args =
+                    json::Value::object({{"module", m.module.str()}, {"x", m.x}, {"y", m.y}});
                 SUPPLE_TRY(dispatcher_.execute({"module.set", std::move(args), kOrigin}));
             }
             return json::Value::object();
@@ -1463,9 +1450,7 @@ void RackWindow::param(model::Id module, int index, double value, ui::Gesture g)
     const auto& p = m->type->params()[static_cast<std::size_t>(index)];
     json::Value params = json::Value::object();
     params[p.key] = racks::paramJson(p, value);
-    json::Value args = json::Value::object();
-    args["module"] = module.str();
-    args["params"] = std::move(params);
+    auto args = json::Value::object({{"module", module.str()}, {"params", std::move(params)}});
     (void)exec("module.set", std::move(args),
                g == ui::Gesture::Move
                    ? "rack.param:" + module.str() + ":" + p.key + ":" + std::to_string(gesture_)
@@ -1479,17 +1464,14 @@ void RackWindow::connect(const model::CableEnd& from, const model::CableEnd& to,
             old && old->from == from && old->to == to)
             return;  // dropped back where it was
     auto add = [&]() -> Result<json::Value> {
-        json::Value args = json::Value::object();
-        args["from"] = from.str();
-        args["to"] = to.str();
+        auto args = json::Value::object({{"from", from.str()}, {"to", to.str()}});
         if (amount) args["amount"] = *amount;
         return dispatcher_.execute({"cable.add", std::move(args), kOrigin});
     };
     Result<json::Value> r = json::Value();
     if (replace)
         r = dispatcher_.transact("Move cable", kOrigin, [&]() -> Result<json::Value> {
-            json::Value args = json::Value::object();
-            args["cable"] = replace->str();
+            auto args = json::Value::object({{"cable", replace->str()}});
             SUPPLE_TRY(dispatcher_.execute({"cable.remove", std::move(args), kOrigin}));
             return add();
         });
@@ -1680,9 +1662,8 @@ void RackWindow::cableMenu(model::Id id, ui::Point at) {
                                                                 "“" + typed + "” is not a number"));
                                                    return;
                                                }
-                                               json::Value args = json::Value::object();
-                                               args["cable"] = id.str();
-                                               args["amount"] = v / scale;
+                                               auto args = json::Value::object(
+                                                   {{"cable", id.str()}, {"amount", v / scale}});
                                                (void)exec("cable.set", std::move(args));
                                            });
                          }});
@@ -1695,8 +1676,7 @@ void RackWindow::cableMenu(model::Id id, ui::Point at) {
                  }});
     items.push_back({"", "", {}, true, true});
     items.push_back({"Remove cable", "", [this, id] {
-                         json::Value args = json::Value::object();
-                         args["cable"] = id.str();
+                         auto args = json::Value::object({{"cable", id.str()}});
                          (void)exec("cable.remove", std::move(args));
                      }});
     root().openPopup(
@@ -1760,19 +1740,17 @@ Status RackWindow::addWired(const std::string& type, ui::Point sp,
     const double x = fromOutput ? px - 12 : px - w + 12;
     json::Value made;
     auto r = dispatcher_.transact("Add module", kOrigin, [&]() -> Result<json::Value> {
-        json::Value args = json::Value::object();
-        args["rack"] = rack_->str();
-        args["type"] = type;
-        args["x"] = std::round(x);
-        args["y"] = std::round(py - 20);
+        auto args = json::Value::object({{"rack", rack_->str()},
+                                         {"type", type},
+                                         {"x", std::round(x)},
+                                         {"y", std::round(py - 20)}});
         auto added = dispatcher_.execute({"module.add", std::move(args), kOrigin});
         if (!added) return views::modulationRefusal(app_.head(), "module.add", added.error());
         made = *added;
         if (key.empty()) return made;
         model::CableEnd end{*model::Id::parse(str(made, "module")), key};
-        json::Value cable = json::Value::object();
-        cable["from"] = (fromOutput ? *from : end).str();
-        cable["to"] = (fromOutput ? end : *from).str();
+        auto cable = json::Value::object(
+            {{"from", (fromOutput ? *from : end).str()}, {"to", (fromOutput ? end : *from).str()}});
         SUPPLE_TRY(dispatcher_.execute({"cable.add", std::move(cable), kOrigin}));
         return made;
     });
@@ -1787,8 +1765,7 @@ bool RackWindow::copySelected() {
     if (!space_ || space_->selection().empty()) return false;
     json::Value list = json::Value::array();
     for (model::Id id : space_->selection()) list.push_back(id.str());
-    json::Value args = json::Value::object();
-    args["modules"] = std::move(list);
+    auto args = json::Value::object({{"modules", std::move(list)}});
     auto r = exec("module.copy", std::move(args));
     if (!r) return false;
     const auto* count = r->find("modules");
@@ -1819,10 +1796,9 @@ void RackWindow::duplicateSelected() {
 Status RackWindow::paste(ui::Point sp) {
     if (!app_.rackClipboard()) return {};  // module.copy copies one or more
     if (!rack_) SUPPLE_TRY(addRack());
-    json::Value args = json::Value::object();
-    args["rack"] = rack_->str();
-    args["x"] = std::round(static_cast<double>(sp.x));
-    args["y"] = std::round(static_cast<double>(sp.y));
+    auto args = json::Value::object({{"rack", rack_->str()},
+                                     {"x", std::round(static_cast<double>(sp.x))},
+                                     {"y", std::round(static_cast<double>(sp.y))}});
     auto r = dispatcher_.execute({"rack.paste", std::move(args), kOrigin});
     // A pasted Notes module that would loop a modulation, in the GUI's
     // words (gui.md §2); the callers report it.
@@ -1849,8 +1825,7 @@ void RackWindow::deleteSelected() {
         ids.size() == 1 ? "Remove module" : "Remove modules", kOrigin,
         [&]() -> Result<json::Value> {
             for (model::Id id : ids) {
-                json::Value args = json::Value::object();
-                args["module"] = id.str();
+                auto args = json::Value::object({{"module", id.str()}});
                 auto one = dispatcher_.execute({"module.remove", std::move(args), kOrigin});
                 if (!one) return one;
                 views::collectWarnings(warnings, *one);
@@ -1875,8 +1850,7 @@ void RackWindow::tidyUp() {
     if (!rack_ || !space_) return;
     const std::set<model::Id> selected = space_->selection();
     const bool some = selected.size() > 1;
-    json::Value args = json::Value::object();
-    args["rack"] = rack_->str();
+    auto args = json::Value::object({{"rack", rack_->str()}});
     if (some) {
         json::Value list = json::Value::array();
         for (model::Id id : selected) list.push_back(id.str());
@@ -1922,10 +1896,9 @@ void RackWindow::captureNotes(model::Id module, model::Id track, int bars) {
     const int bar = std::max(1, playheadBar(app_));
     const double from = s.timeMap->beatOfBar(bar);
     const double beats = s.timeMap->beatOfBar(bar + bars) - from;
-    json::Value args = json::Value::object();
-    args["rack"] = m->rack.str();
-    args["pitch"] = module.str() + "." + outputs->pitch;
-    args["gate"] = module.str() + "." + outputs->gate;
+    auto args = json::Value::object({{"rack", m->rack.str()},
+                                     {"pitch", module.str() + "." + outputs->pitch},
+                                     {"gate", module.str() + "." + outputs->gate}});
     if (!outputs->velocity.empty()) args["velocity"] = module.str() + "." + outputs->velocity;
     args["track"] = track.str();
     args["beats"] = beats;
@@ -1942,8 +1915,7 @@ void RackWindow::captureNotes(model::Id module, model::Id track, int bars) {
 
 bool RackWindow::pollCapture() {
     if (!capture_) return false;
-    json::Value args = json::Value::object();
-    args["job"] = capture_->job;
+    auto args = json::Value::object({{"job", capture_->job}});
     auto got = dispatcher_.execute({"job.get", std::move(args), kOrigin});
     const std::string state = got ? str(*got, "status") : std::string();
     if (state == "running") {
@@ -1991,8 +1963,7 @@ bool RackWindow::pollCapture() {
 
 void RackWindow::stopCapture() {
     if (!capture_) return;
-    json::Value args = json::Value::object();
-    args["job"] = capture_->job;
+    auto args = json::Value::object({{"job", capture_->job}});
     (void)exec("job.cancel", std::move(args));
     (void)pollCapture();
 }
@@ -2049,9 +2020,7 @@ void RackWindow::notesInputMenu(model::Id module, ui::Point at) {
     const model::RackModule* m = app_.head().modules.find(module);
     if (!m) return;
     auto set = [this, module](json::Value device) {
-        json::Value args = json::Value::object();
-        args["module"] = module.str();
-        args["device"] = std::move(device);
+        auto args = json::Value::object({{"module", module.str()}, {"device", std::move(device)}});
         (void)exec("module.set", std::move(args));
     };
     const std::optional<std::string> current = m->device;
@@ -2091,9 +2060,7 @@ void RackWindow::notesSourceMenu(model::Id module, ui::Point at) {
     const model::Rack* rack = m ? s.racks.find(m->rack) : nullptr;
     if (!m || !rack) return;
     auto set = [this, module](json::Value source) {
-        json::Value args = json::Value::object();
-        args["module"] = module.str();
-        args["source"] = std::move(source);
+        auto args = json::Value::object({{"module", module.str()}, {"source", std::move(source)}});
         (void)exec("module.set", std::move(args));
     };
     std::vector<ui::MenuItem> items;
@@ -2114,9 +2081,8 @@ void RackWindow::notesSourceMenu(model::Id module, ui::Point at) {
     items.push_back({"", "", {}, true, true});
     items.push_back({"Hear MIDI sends", "",
                      [this, module, on = !m->sourceSends] {
-                         json::Value args = json::Value::object();
-                         args["module"] = module.str();
-                         args["source_sends"] = on;
+                         auto args =
+                             json::Value::object({{"module", module.str()}, {"source_sends", on}});
                          (void)exec("module.set", std::move(args));
                      },
                      !m->sourceOff, false, m->sourceSends});
@@ -2152,9 +2118,7 @@ void RackWindow::moduleMenu(model::Id module, ui::Point at) {
          [this, module, setOn, bypass = m->bypass, selected] {
              auto r = dispatcher_.transact("Bypass", kOrigin, [&]() -> Result<json::Value> {
                  for (model::Id id : selected) {
-                     json::Value args = json::Value::object();
-                     args["module"] = id.str();
-                     args["bypass"] = !bypass;
+                     auto args = json::Value::object({{"module", id.str()}, {"bypass", !bypass}});
                      SUPPLE_TRY(dispatcher_.execute({"module.set", std::move(args), kOrigin}));
                  }
                  return json::Value::object();
@@ -2173,8 +2137,7 @@ void RackWindow::moduleMenu(model::Id module, ui::Point at) {
     const bool hasKnobs = type && !type->type->params().empty();
     items.push_back({"Randomize", "",
                      [this, module] {
-                         json::Value args = json::Value::object();
-                         args["module"] = module.str();
+                         auto args = json::Value::object({{"module", module.str()}});
                          (void)exec("module.randomize", std::move(args));
                      },
                      hasKnobs && !several});
@@ -2188,12 +2151,12 @@ void RackWindow::moduleMenu(model::Id module, ui::Point at) {
                          [this, module, presets, at] {
                              std::vector<ui::MenuItem> list;
                              for (const auto& name : presets)
-                                 list.push_back({name, "", [this, module, name] {
-                                                     json::Value args = json::Value::object();
-                                                     args["module"] = module.str();
-                                                     args["preset"] = name;
-                                                     (void)exec("module.set", std::move(args));
-                                                 }});
+                                 list.push_back(
+                                     {name, "", [this, module, name] {
+                                          auto args = json::Value::object(
+                                              {{"module", module.str()}, {"preset", name}});
+                                          (void)exec("module.set", std::move(args));
+                                      }});
                              root().openPopup(ui::makeMenu("rack.presets.menu", std::move(list),
                                                            [this] { root().closePopup(); }),
                                               {at.x, at.y, 1, 1});
@@ -2302,9 +2265,7 @@ bool RackWindow::rackEmpty() const {
 
 Status RackWindow::loadPreset(const std::string& name, std::optional<ui::Point> at) {
     if (!rack_) return {};
-    json::Value args = json::Value::object();
-    args["rack"] = rack_->str();
-    args["name"] = name;
+    auto args = json::Value::object({{"rack", rack_->str()}, {"name", name}});
     if (at) {
         args["x"] = std::round(static_cast<double>(at->x));
         args["y"] = std::round(static_cast<double>(at->y));
@@ -2347,9 +2308,7 @@ void RackWindow::savePreset(std::optional<std::vector<model::Id>> modules) {
     const ui::Rect b = space_->bounds();
     const ui::Rect where{b.x + b.w / 2 - 120, b.y + 12, 240, 0};
     auto save = [this, modules](const std::string& name, bool replace) -> Result<json::Value> {
-        json::Value args = json::Value::object();
-        args["rack"] = rack_->str();
-        args["name"] = name;
+        auto args = json::Value::object({{"rack", rack_->str()}, {"name", name}});
         if (modules) {
             json::Value ids = json::Value::array();
             for (const auto& id : *modules) ids.push_back(id.str());
@@ -2403,8 +2362,7 @@ void RackWindow::browserMenu(const std::string& type, ui::Point at) {
                         factory = f->asBool();
         if (!factory)
             items.push_back({"Delete patch", "", [this, name] {
-                                 json::Value args = json::Value::object();
-                                 args["name"] = name;
+                                 auto args = json::Value::object({{"name", name}});
                                  (void)exec("rack.preset.delete", std::move(args));
                                  presetsSaved();
                              }});
@@ -2442,17 +2400,15 @@ void RackWindow::tabMenu(model::Id rack, ui::Point at) {
         const bool home = r && r->track == e.id;
         items.push_back({"Home: " + model::trackLabel(s, e.id), "",
                          [this, rack, track = e.id] {
-                             json::Value args = json::Value::object();
-                             args["rack"] = rack.str();
-                             args["track"] = track.str();
+                             auto args = json::Value::object(
+                                 {{"rack", rack.str()}, {"track", track.str()}});
                              (void)exec("rack.set", std::move(args));
                          },
                          !home, false, home, root().theme().trackColor(e.value->color)});
     }
     items.push_back({"", "", {}, true, true});
     items.push_back({"Remove rack", "", [this, rack] {
-                         json::Value args = json::Value::object();
-                         args["rack"] = rack.str();
+                         auto args = json::Value::object({{"rack", rack.str()}});
                          const model::Session before = app_.head();
                          if (auto removed = exec("rack.remove", std::move(args)))
                              noteRemoved(before, "rack.remove", *removed);
@@ -2492,9 +2448,7 @@ void RackWindow::rename(model::Id module) {
     const model::RackModule* mm = app_.head().modules.find(module);
     openNameField(root(), "rack.rename", mm && !mm->label.empty() ? mm->label : m->title,
                   {a.x, a.y, w, 0}, [this, module](const std::string& text) {
-                      json::Value args = json::Value::object();
-                      args["module"] = module.str();
-                      args["label"] = text;
+                      auto args = json::Value::object({{"module", module.str()}, {"label", text}});
                       (void)exec("module.set", std::move(args));
                   });
 }
@@ -2506,16 +2460,13 @@ void RackWindow::renameRack(model::Id rack) {
     if (!r || !rk) return;
     openNameField(root(), "rack.tab.rename", model::rackLabel(app_.head(), rack),
                   {r->x, r->y, r->w, 0}, [this, rack](const std::string& text) {
-                      json::Value args = json::Value::object();
-                      args["rack"] = rack.str();
-                      args["name"] = text;
+                      auto args = json::Value::object({{"rack", rack.str()}, {"name", text}});
                       (void)exec("rack.set", std::move(args));
                   });
 }
 
 void RackWindow::showSource(const std::string& type) {
-    json::Value args = json::Value::object();
-    args["type"] = type;
+    auto args = json::Value::object({{"type", type}});
     auto got = exec("module.get", std::move(args));
     if (!got) return;
     const std::string origin = str(*got, "origin");
@@ -2560,10 +2511,8 @@ void RackWindow::showSource(const std::string& type) {
             std::string copy = base;
             for (int n = 2; catalog_ && catalog_->find("com.library." + copy); ++n)
                 copy = base + "_" + std::to_string(n);
-            json::Value a = json::Value::object();
-            a["type"] = type;
-            a["id"] = "com.library." + copy;
-            a["name"] = copy;
+            auto a = json::Value::object(
+                {{"type", type}, {"id", "com.library." + copy}, {"name", copy}});
             root().closePopup();
             auto r = exec("module.fork", std::move(a));
             if (!r) return;
@@ -2583,9 +2532,7 @@ void RackWindow::showSource(const std::string& type) {
     code->onCancel = [this] { root().closePopup(); };
     if (library) {
         auto compile = [this, name, code, note] {
-            json::Value a = json::Value::object();
-            a["name"] = name;
-            a["source"] = code->text();
+            auto a = json::Value::object({{"name", name}, {"source", code->text()}});
             auto r = dispatcher_.execute({"module.write", std::move(a), kOrigin});
             if (!r) {
                 note->setText(views::objectNames(app_.head(), r.error().message));

@@ -5,6 +5,7 @@
 #include <bit>
 #include <cassert>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <utility>
 namespace supple::json {
@@ -26,33 +27,23 @@ Value::Value(double v) : data_(v) {}
 Value::Value(const char* v) : data_(std::string(v)) {}
 Value::Value(std::string v) : data_(std::move(v)) {}
 Value::Value(std::string_view v) : data_(std::string(v)) {}
-Value::Value(Array v) : data_(std::make_unique<Array>(std::move(v))) {}
-Value::Value(Object v) : data_(std::make_unique<Object>(std::move(v))) {}
-Value::Value(const Value& v) { *this = v; }
-Value& Value::operator=(const Value& v) {
-    if (this == &v) return *this;
-    if (v.isArray())
-        data_ = std::make_unique<Array>(v.asArray());
-    else if (v.isObject())
-        data_ = std::make_unique<Object>(v.asObject());
-    else
-        data_ = std::visit(
-            [](const auto& x) -> Storage {
-                using X = std::decay_t<decltype(x)>;
-                if constexpr (std::is_same_v<X, std::unique_ptr<Array>> ||
-                              std::is_same_v<X, std::unique_ptr<Object>>)
-                    return {};
-                else
-                    return x;
-            },
-            v.data_);
+Value::Value(Array v) : data_(std::move(v)) {}
+Value::Value(Object v) : data_(std::move(v)) {}
+Value::Value(const Value&) = default;
+Value::Value(Value&&) noexcept = default;
+Value& Value::operator=(Value other) noexcept {
+    data_ = std::move(other.data_);
     return *this;
 }
-Value::Value(Value&&) noexcept = default;
-Value& Value::operator=(Value&&) noexcept = default;
 Value::~Value() = default;
 Value Value::array() { return Array{}; }
 Value Value::object() { return Object{}; }
+Value Value::fromFields(Member* fields, std::size_t count) {
+    Object out;
+    out.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) out.set(fields[i].key, std::move(fields[i].value));
+    return out;
+}
 Type Value::type() const { return static_cast<Type>(data_.index()); }
 bool Value::isNull() const { return type() == Type::Null; }
 bool Value::isBool() const { return type() == Type::Bool; }
@@ -93,22 +84,22 @@ const std::string& Value::asString() const {
 const Array& Value::asArray() const {
     assert(isArray());
     static const Array empty;
-    return isArray() ? *std::get<std::unique_ptr<Array>>(data_) : empty;
+    return isArray() ? std::get<Array>(data_) : empty;
 }
 Array& Value::asArray() {
     assert(isArray());
     static Array empty;
-    return isArray() ? *std::get<std::unique_ptr<Array>>(data_) : empty;
+    return isArray() ? std::get<Array>(data_) : empty;
 }
 const Object& Value::asObject() const {
     assert(isObject());
     static const Object empty;
-    return isObject() ? *std::get<std::unique_ptr<Object>>(data_) : empty;
+    return isObject() ? std::get<Object>(data_) : empty;
 }
 Object& Value::asObject() {
     assert(isObject());
     static Object empty;
-    return isObject() ? *std::get<std::unique_ptr<Object>>(data_) : empty;
+    return isObject() ? std::get<Object>(data_) : empty;
 }
 const Value* Value::find(std::string_view key) const {
     return isObject() ? asObject().find(key) : nullptr;
@@ -134,55 +125,59 @@ std::size_t Value::size() const {
 namespace {
 constexpr std::size_t kIndexMin = 16;
 }
-Object::Object(Object&& other) noexcept
-    : members_(std::move(other.members_)), index_(std::move(other.index_)) {
-    other.members_.clear();
-    other.index_.clear();
-}
-Object& Object::operator=(const Object& other) {
-    if (this != &other) {
-        Object copy(other);
-        *this = std::move(copy);
+Object::Object() = default;
+Object::Object(const Object& other) : members_(other.members_) {
+    if (other.index_) {
+        const auto n = std::bit_ceil(size() * 2);
+        index_ = std::make_unique_for_overwrite<std::size_t[]>(n);
+        std::copy_n(other.index_.get(), n, index_.get());
     }
-    return *this;
 }
-Object& Object::operator=(Object&& other) noexcept {
-    if (this != &other) {
-        members_ = std::move(other.members_);
-        index_ = std::move(other.index_);
-        other.members_.clear();
-        other.index_.clear();
-    }
+Object::Object(Object&&) noexcept = default;
+Object::~Object() = default;
+Object& Object::operator=(Object other) noexcept {
+    members_.swap(other.members_);
+    index_.swap(other.index_);
     return *this;
 }
 std::size_t Object::size() const { return members_.size(); }
 bool Object::empty() const { return members_.empty(); }
+std::size_t Object::slot(std::string_view key) const {
+    const auto mask = std::bit_ceil(size() * 2) - 1;
+    auto pos = mask & std::hash<std::string_view>{}(key);
+    while (index_[pos] && members_[index_[pos] - 1].key != key) pos = (pos + 1) & mask;
+    return pos;
+}
 void Object::rebuildIndex() {
-    index_.clear();
-    if (members_.size() < kIndexMin) return;
-    index_.reserve(members_.size());
-    for (std::size_t i = 0; i < members_.size(); ++i) index_.emplace(members_[i].key, i);
+    index_.reset();
+    if (size() < kIndexMin) return;
+    index_ = std::make_unique<std::size_t[]>(std::bit_ceil(size() * 2));
+    for (std::size_t i = 0; i < size(); ++i) index_[slot(members_[i].key)] = i + 1;
+}
+void Object::reserve(std::size_t capacity) {
+    if (capacity <= members_.capacity()) return;
+    // vector's own reallocation copies (a const key can't move noexcept),
+    // deep-copying all member values. Only the keys need to be copied.
+    std::vector<Member> grown;
+    grown.reserve(capacity);
+    for (auto& m : members_) grown.emplace_back(std::move(m));
+    members_.swap(grown);
 }
 Value& Object::append(std::string key, Value v) {
-    if (members_.size() == members_.capacity()) {
-        // Grow by hand: vector's own reallocation would copy members (their
-        // move constructor is not noexcept), deep-copying every value.
-        std::vector<Member> grown;
-        grown.reserve(std::max<std::size_t>(4, members_.size() * 2));
-        for (auto& m : members_) grown.emplace_back(std::move(m));
-        members_.swap(grown);
-    }
+    if (size() == members_.capacity()) reserve(std::max<std::size_t>(4, size() * 2));
     members_.emplace_back(std::move(key), std::move(v));
-    if (members_.size() == kIndexMin)
-        rebuildIndex();
-    else if (members_.size() > kIndexMin)
-        index_.emplace(members_.back().key, members_.size() - 1);
+    if (size() >= kIndexMin) {
+        if (!index_ || std::has_single_bit(size() - 1))
+            rebuildIndex();
+        else
+            index_[slot(members_.back().key)] = size();
+    }
     return members_.back().value;
 }
 const Value* Object::find(std::string_view key) const {
-    if (!index_.empty()) {
-        auto it = index_.find(std::string(key));
-        return it == index_.end() ? nullptr : &members_[it->second].value;
+    if (index_) {
+        const auto entry = index_[slot(key)];
+        return entry ? &members_[entry - 1].value : nullptr;
     }
     for (const auto& m : members_)
         if (m.key == key) return &m.value;
@@ -209,13 +204,7 @@ bool Object::erase(std::string_view key) {
     for (std::size_t i = 0; i < members_.size(); ++i)
         if (i != pos) kept.emplace_back(std::move(members_[i]));
     members_.swap(kept);
-    if (members_.size() < kIndexMin) {
-        index_.clear();
-    } else {
-        index_.erase(std::string(key));
-        for (auto& entry : index_)
-            if (entry.second > pos) --entry.second;
-    }
+    rebuildIndex();
     return true;
 }
 Value& Object::operator[](std::string_view key) {

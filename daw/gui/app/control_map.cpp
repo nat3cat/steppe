@@ -74,8 +74,7 @@ Result<ControlMap> ControlMap::load(const std::filesystem::path& file) {
 }
 
 Status ControlMap::save(const std::filesystem::path& file) const {
-    json::Value doc = json::Value::object();
-    doc["schema"] = std::string(kSchema);
+    auto doc = json::Value::object({{"schema", std::string(kSchema)}});
     json::Value list = json::Value::array();
     std::vector<ActionControl> sorted = bindings_;
     std::stable_sort(sorted.begin(), sorted.end(),

@@ -214,12 +214,10 @@ void SidePanel::setWidth(float width) {
 }
 
 json::Value SidePanel::save() const {
-    json::Value v = json::Value::object();
-    v["visible"] = visible();
-    v["tab"] = tab_;
-    v["opened"] = opened_;
-    v["width"] = static_cast<double>(width_);
-    return v;
+    return json::Value::object({{"visible", visible()},
+                                {"tab", tab_},
+                                {"opened", opened_},
+                                {"width", static_cast<double>(width_)}});
 }
 
 void SidePanel::load(const json::Value& state) {

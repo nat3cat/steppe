@@ -430,29 +430,26 @@ void registerDeviceCommands(cmd::Registry& registry) {
         c.run = [](const NoArgs&, Context& ctx) -> Result<json::Value> {
             EngineApp& app = engine::app(ctx);
             const Backend* backend = app.backend();
-            json::Value out = json::Value::object();
-            out["running"] = backend != nullptr;
-            out["audio"] = json::Value::array();
-            out["midi"] = json::Value::array();
-            out["midi_outputs"] = json::Value::array();
-            out["outputs"] = json::Value::array();
+            auto out = json::Value::object({{"running", backend != nullptr},
+                                            {"audio", json::Value::array()},
+                                            {"midi", json::Value::array()},
+                                            {"midi_outputs", json::Value::array()},
+                                            {"outputs", json::Value::array()}});
             if (!backend) return out;
             json::Value audio = json::Value::array();
             const auto names = backend->inputNames();
             const std::uint32_t count = backend->config().inputs;
             for (std::uint32_t ch = 0; ch < count; ++ch) {
-                json::Value e = json::Value::object();
-                e["channel"] = static_cast<std::int64_t>(ch + 1);
-                e["port"] = ch < names.size() ? names[ch] : std::string();
-                audio.push_back(std::move(e));
+                audio.push_back(
+                    json::Value::object({{"channel", static_cast<std::int64_t>(ch + 1)},
+                                         {"port", ch < names.size() ? names[ch] : std::string()}}));
             }
             json::Value outputs = json::Value::array();
             const auto outNames = backend->outputNames();
             for (std::uint32_t ch = 0; ch < backend->config().outputs; ++ch) {
-                json::Value e = json::Value::object();
-                e["channel"] = static_cast<std::int64_t>(ch + 1);
-                e["port"] = ch < outNames.size() ? outNames[ch] : std::string();
-                outputs.push_back(std::move(e));
+                outputs.push_back(json::Value::object(
+                    {{"channel", static_cast<std::int64_t>(ch + 1)},
+                     {"port", ch < outNames.size() ? outNames[ch] : std::string()}}));
             }
             json::Value midi = json::Value::array();
             for (const std::string& name : backend->midiPorts()) midi.push_back(name);

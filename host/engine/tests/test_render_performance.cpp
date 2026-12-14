@@ -1111,8 +1111,7 @@ TEST_CASE("a capture begun while playing inside a sounding note says began_in_no
         const model::Session now = p.app->head();
         for (const auto& item : now.items)
             if (item.value->track == id("tr_1")) {
-                json::Value args = json::Value::object();
-                args["item"] = item.id.str();
+                auto args = json::Value::object({{"item", item.id.str()}});
                 p.run("item.remove", json::writeCompact(args));
             }
         live.until(48000 + 9600 + 1280 * 3);

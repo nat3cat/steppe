@@ -7,10 +7,8 @@
 
 namespace supple::cmd {
 json::Value JobManager::snapshot(const Job& job) {
-    json::Value value = json::Value::object();
-    value["job"] = job.id;
-    value["status"] = job.status;
-    value["progress"] = job.progress;
+    auto value =
+        json::Value::object({{"job", job.id}, {"status", job.status}, {"progress", job.progress}});
     value["progress"]["fraction"] = job.fraction->load(std::memory_order_relaxed);
     if (job.status == "done" || !job.result.isNull()) value["result"] = job.result;
     if (job.status == "failed") value["error"] = encodeError(job.error);
@@ -165,8 +163,7 @@ Result<json::Value> JobManager::wait(std::string_view id, double timeoutSeconds)
 }
 json::Value JobManager::list() const {
     std::lock_guard lock(mutex_);
-    json::Value result = json::Value::object();
-    result["jobs"] = json::Value::array();
+    auto result = json::Value::object({{"jobs", json::Value::array()}});
     for (const auto& id : order_) {
         auto it = jobs_.find(id);
         if (it != jobs_.end()) result["jobs"].push_back(snapshot(it->second));

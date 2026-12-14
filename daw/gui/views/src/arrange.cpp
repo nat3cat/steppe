@@ -99,15 +99,15 @@ class Ruler : public ui::Node {
     }
     RulerCallbacks callbacks;
     void addMarker() {
-        json::Value args = json::Value::object();
-        args["pos"] = view_.session().timeMap->beatAt(view_.playhead());
+        auto args =
+            json::Value::object({{"pos", view_.session().timeMap->beatAt(view_.playhead())}});
         execute("marker.add", std::move(args));
     }
     void addRegion() {
         if (view_.loopEnd() <= view_.loopStart()) return;
-        json::Value args = json::Value::object();
-        args["start"] = view_.session().timeMap->beatAt(view_.loopStart());
-        args["end"] = view_.session().timeMap->beatAt(view_.loopEnd());
+        auto args =
+            json::Value::object({{"start", view_.session().timeMap->beatAt(view_.loopStart())},
+                                 {"end", view_.session().timeMap->beatAt(view_.loopEnd())}});
         execute("region.add", std::move(args));
     }
     bool onPointer(const ui::PointerEvent& e) override {
@@ -490,10 +490,8 @@ class Ruler : public ui::Node {
                                             "a tonic and a scale: Eb major, F# dorian"));
                 return;
             }
-            json::Value args = json::Value::object();
-            args["at"] = beat;
-            args["tonic"] = parts->first;
-            args["scale"] = parts->second;
+            auto args = json::Value::object(
+                {{"at", beat}, {"tonic", parts->first}, {"scale", parts->second}});
             if (execute("key.set", std::move(args))) root()->closePopup();
         };
         root()->openPopup(std::move(field), {at.x, at.y, 1, 1});
@@ -652,9 +650,7 @@ class Ruler : public ui::Node {
         field->layout.width = ui::SizeRule::fixed(240);
         field->selectAll();
         field->onSubmit = [this, stem, id](const std::string& text) {
-            json::Value args = json::Value::object();
-            args["id"] = id.str();
-            args["name"] = text;
+            auto args = json::Value::object({{"id", id.str()}, {"name", text}});
             if (execute(stem + ".set", std::move(args))) root()->closePopup();
         };
         root()->openPopup(std::move(field), {at.x, at.y, 1, 1});
@@ -731,8 +727,7 @@ class Ruler : public ui::Node {
                 add("Change key\u2026",
                     [this, beat = key->beat, text = key->text, at] { keyField(beat, text, at); });
                 add("Delete key change", [this, beat = key->beat] {
-                    json::Value args = json::Value::object();
-                    args["at"] = beat;
+                    auto args = json::Value::object({{"at", beat}});
                     execute("key.remove", std::move(args));
                 });
             }
@@ -742,8 +737,7 @@ class Ruler : public ui::Node {
                 add(
                     "Delete meter change",
                     [this, bar = m->bar] {
-                        json::Value args = json::Value::object();
-                        args["bar"] = static_cast<std::int64_t>(bar);
+                        auto args = json::Value::object({{"bar", static_cast<std::int64_t>(bar)}});
                         execute("timesig.remove", std::move(args));
                     },
                     m->bar > 1);
@@ -760,8 +754,7 @@ class Ruler : public ui::Node {
                 keyBeat = hit->beat;
                 add("Edit chord\u2026", [this, beat = hit->beat, at] { chordField(beat, at); });
                 add("Delete chord", [this, beat = hit->beat] {
-                    json::Value args = json::Value::object();
-                    args["at"] = beat;
+                    auto args = json::Value::object({{"at", beat}});
                     execute("chord.remove", std::move(args));
                 });
             } else if (hit && !hit->symbol.empty()) {
@@ -780,8 +773,7 @@ class Ruler : public ui::Node {
                 // a refusal names what is in the way.
                 if (rg.section)
                     add("Capture as scene", [this, id = entry.id] {
-                        json::Value args = json::Value::object();
-                        args["region"] = id.str();
+                        auto args = json::Value::object({{"region", id.str()}});
                         if (!callbacks.run) return;
                         // Its refusal names what is in the way, as the pane's do;
                         // a route the capture cannot copy is a note (ADR-0096 M5).
@@ -829,9 +821,7 @@ class Ruler : public ui::Node {
             if (!onChord) add("Add chord here\u2026", [this, beat, at] { chordField(beat, at); });
             if (unchordAt)
                 add("No chord from here", [this, beat = *unchordAt] {
-                    json::Value args = json::Value::object();
-                    args["at"] = beat;
-                    args["symbol"] = "";
+                    auto args = json::Value::object({{"at", beat}, {"symbol", ""}});
                     execute("chord.set", std::move(args));
                 });
             if (!onKey)
@@ -883,8 +873,7 @@ class Ruler : public ui::Node {
     void markerField(double beat, ui::Point at) {
         nameField("ruler-marker-name", nextName(view_.session().markers, "Marker"), at,
                   [this, beat](const std::string& name) {
-                      json::Value args = json::Value::object();
-                      args["pos"] = beat;
+                      auto args = json::Value::object({{"pos", beat}});
                       if (!name.empty()) args["name"] = name;
                       return execute("marker.add", std::move(args));
                   });
@@ -906,9 +895,7 @@ class Ruler : public ui::Node {
         }
         nameField("ruler-region-name", nextName(view_.session().regions, "Region"), at,
                   [this, start, end](const std::string& name) {
-                      json::Value args = json::Value::object();
-                      args["start"] = start;
-                      args["end"] = end;
+                      auto args = json::Value::object({{"start", start}, {"end", end}});
                       if (!name.empty()) args["name"] = name;
                       return execute("region.add", std::move(args));
                   });
@@ -932,8 +919,7 @@ class Ruler : public ui::Node {
     }
     // Removes the loop or punch range, which also turns it off.
     void clearRange(bool punch) {
-        json::Value args = json::Value::object();
-        args["clear"] = true;
+        auto args = json::Value::object({{"clear", true}});
         if (!execute(punch ? "transport.punch" : "transport.loop", std::move(args))) return;
         if (punch)
             view_.setPunchRange(0, 0, false);
@@ -941,35 +927,28 @@ class Ruler : public ui::Node {
             view_.setLoopRange(0, 0, false);
     }
     void remove(const std::string& stem, model::Id id) {
-        json::Value args = json::Value::object();
-        args["id"] = id.str();
+        auto args = json::Value::object({{"id", id.str()}});
         execute(stem + ".remove", std::move(args));
     }
     bool removeTempo(double beat) {
         json::Value points = json::Value::array();
         for (const auto& p : view_.session().timeMap->tempo()) {
             if (p.beat == beat) continue;
-            json::Value point = json::Value::object();
-            point["beat"] = p.beat;
-            point["bpm"] = p.bpm;
-            point["ramp"] = p.shape == time::TempoShape::Ramp;
-            points.push_back(std::move(point));
+            points.push_back(json::Value::object(
+                {{"beat", p.beat}, {"bpm", p.bpm}, {"ramp", p.shape == time::TempoShape::Ramp}}));
         }
-        json::Value args = json::Value::object();
-        args["points"] = std::move(points);
+        auto args = json::Value::object({{"points", std::move(points)}});
         return execute("tempo.set", std::move(args));
     }
     bool setRamp(double beat, bool ramp) {
         json::Value points = json::Value::array();
         for (const auto& p : view_.session().timeMap->tempo()) {
-            json::Value point = json::Value::object();
-            point["beat"] = p.beat;
-            point["bpm"] = p.bpm;
-            point["ramp"] = p.beat == beat ? ramp : p.shape == time::TempoShape::Ramp;
-            points.push_back(std::move(point));
+            points.push_back(json::Value::object(
+                {{"beat", p.beat},
+                 {"bpm", p.bpm},
+                 {"ramp", p.beat == beat ? ramp : p.shape == time::TempoShape::Ramp}}));
         }
-        json::Value args = json::Value::object();
-        args["points"] = std::move(points);
+        auto args = json::Value::object({{"points", std::move(points)}});
         return execute("tempo.set", std::move(args));
     }
     bool tempo(double beat, double bpm) {
@@ -983,29 +962,18 @@ class Ruler : public ui::Node {
         bool inserted = false;
         for (const auto& p : view_.session().timeMap->tempo()) {
             if (!inserted && p.beat >= beat) {
-                json::Value point = json::Value::object();
-                point["beat"] = beat;
-                point["bpm"] = bpm;
-                point["ramp"] = ramp;
+                auto point = json::Value::object({{"beat", beat}, {"bpm", bpm}, {"ramp", ramp}});
                 points.push_back(std::move(point));
                 inserted = true;
             }
             if (p.beat == beat) continue;
-            json::Value point = json::Value::object();
-            point["beat"] = p.beat;
-            point["bpm"] = p.bpm;
-            point["ramp"] = p.shape == time::TempoShape::Ramp;
-            points.push_back(std::move(point));
+            points.push_back(json::Value::object(
+                {{"beat", p.beat}, {"bpm", p.bpm}, {"ramp", p.shape == time::TempoShape::Ramp}}));
         }
         if (!inserted) {
-            json::Value point = json::Value::object();
-            point["beat"] = beat;
-            point["bpm"] = bpm;
-            point["ramp"] = ramp;
-            points.push_back(std::move(point));
+            points.push_back(json::Value::object({{"beat", beat}, {"bpm", bpm}, {"ramp", ramp}}));
         }
-        json::Value args = json::Value::object();
-        args["points"] = std::move(points);
+        auto args = json::Value::object({{"points", std::move(points)}});
         return execute("tempo.set", std::move(args));
     }
     // The tempo point whose flag is under `x` (the closest one), if any.
@@ -1062,9 +1030,8 @@ class Ruler : public ui::Node {
         field->layout.width = ui::SizeRule::fixed(100);
         field->selectAll();
         field->onSubmit = [this, bar](const std::string& text) {
-            json::Value args = json::Value::object();
-            args["bar"] = static_cast<std::int64_t>(bar);
-            args["meter"] = text;
+            auto args =
+                json::Value::object({{"bar", static_cast<std::int64_t>(bar)}, {"meter", text}});
             if (execute("timesig.set", std::move(args))) root()->closePopup();
         };
         root()->openPopup(std::move(field), {at.x, at.y, 1, 1});
@@ -1088,14 +1055,10 @@ class Ruler : public ui::Node {
             placed);
         json::Value list = json::Value::array();
         for (const auto& p : next) {
-            json::Value point = json::Value::object();
-            point["beat"] = p.beat;
-            point["bpm"] = p.bpm;
-            point["ramp"] = p.shape == time::TempoShape::Ramp;
-            list.push_back(std::move(point));
+            list.push_back(json::Value::object(
+                {{"beat", p.beat}, {"bpm", p.bpm}, {"ramp", p.shape == time::TempoShape::Ramp}}));
         }
-        json::Value args = json::Value::object();
-        args["points"] = std::move(list);
+        auto args = json::Value::object({{"points", std::move(list)}});
         return execute("tempo.set", std::move(args));
     }
     // The map without the meter change being dragged: where its bar lines
@@ -1137,9 +1100,8 @@ class Ruler : public ui::Node {
         json::Value steps = json::Value::array();
         steps.push_back(std::move(remove));
         steps.push_back(std::move(set));
-        json::Value args = json::Value::object();
-        args["label"] = "Move meter change";
-        args["steps"] = std::move(steps);
+        auto args =
+            json::Value::object({{"label", "Move meter change"}, {"steps", std::move(steps)}});
         return execute("batch", std::move(args));
     }
     ArrangeView& view_;
@@ -1250,9 +1212,7 @@ bool Ruler::handle(const ui::PointerEvent& e) {
                 if (e.clicks == 2) {
                     const double beat = gridBeat(e.pos.x);
                     if (!cell->symbol.empty() && beat > cell->beat && beat < cell->end) {
-                        json::Value args = json::Value::object();
-                        args["at"] = beat;
-                        args["symbol"] = "";
+                        auto args = json::Value::object({{"at", beat}, {"symbol", ""}});
                         execute("chord.set", std::move(args));
                     }
                     return true;
@@ -1270,8 +1230,7 @@ bool Ruler::handle(const ui::PointerEvent& e) {
                 if (e.pos.x < left - 5 || e.pos.x > right + 5) continue;
                 id_ = entry.id;
                 if (markerMods(e.mods) == "remove") {
-                    json::Value args = json::Value::object();
-                    args["id"] = id_.str();
+                    auto args = json::Value::object({{"id", id_.str()}});
                     execute("region.remove", std::move(args));
                     return true;
                 }
@@ -1303,8 +1262,7 @@ bool Ruler::handle(const ui::PointerEvent& e) {
             if (hit) {
                 const auto& mk = *hit;
                 if (markerMods(e.mods) == "remove") {
-                    json::Value args = json::Value::object();
-                    args["id"] = id_.str();
+                    auto args = json::Value::object({{"id", id_.str()}});
                     execute("marker.remove", std::move(args));
                     return true;
                 }
@@ -2244,12 +2202,11 @@ ui::Rect ArrangeView::tcpRowRect(std::size_t row) const {
 
 json::Value ArrangeView::saveLayout() const {
     const views::Viewport& vp = viewport();
-    json::Value v = json::Value::object();
-    v["start_seconds"] = vp.startSeconds;
-    v["pixels_per_second"] = vp.pixelsPerSecond;
-    v["scroll_y"] = static_cast<double>(vp.scrollY);
-    v["row_height"] = static_cast<double>(trackLayout().globalHeight());
-    v["follow"] = std::string(views::followName(follow()));
+    auto v = json::Value::object({{"start_seconds", vp.startSeconds},
+                                  {"pixels_per_second", vp.pixelsPerSecond},
+                                  {"scroll_y", static_cast<double>(vp.scrollY)},
+                                  {"row_height", static_cast<double>(trackLayout().globalHeight())},
+                                  {"follow", std::string(views::followName(follow()))}});
     if (chordRowChoice_) v["chords"] = *chordRowChoice_;  // View > Chords chose
     // The clip launcher (gui.md §4.15): what View > Clip launcher chose, its
     // dragged width and whether it fills the view.

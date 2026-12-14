@@ -513,12 +513,11 @@ TEST_CASE("trace shape validation is strict and nested") {
         for (int i = 0; i < 200; ++i) t.push_back(t.at(0));
     }));
     auto unavailable = json::Value::array();
-    auto entry = json::Value::object();
-    entry["ordinal"] = 0;
-    entry["role"] = "fault";
-    entry["state"] = "unavailable";
-    entry["reason"] = "ptrace_denied";
-    entry["frames"] = json::Value::array();
+    auto entry = json::Value::object({{"ordinal", 0},
+                                      {"role", "fault"},
+                                      {"state", "unavailable"},
+                                      {"reason", "ptrace_denied"},
+                                      {"frames", json::Value::array()}});
     unavailable.push_back(entry);
     CHECK(traceShape(&modules, unavailable));
     unavailable.asArray()[0]["stop"] = "end";

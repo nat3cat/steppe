@@ -68,9 +68,7 @@ Result<std::size_t> ParamPanel::build(ui::Node& parent, model::Id fx) {
     auto query = [&](std::string command, json::Value args) {
         return dispatcher_.execute({std::move(command), std::move(args), kUiOrigin});
     };
-    json::Value describeArgs = json::Value::object();
-    describeArgs["fx"] = idText(fx);
-    describeArgs["full"] = true;
+    auto describeArgs = json::Value::object({{"fx", idText(fx)}, {"full", true}});
     auto described = query("fx.describe", std::move(describeArgs));
     if (!described) return std::move(described).error();
     const std::string name = (*described)["name"].isString() ? (*described)["name"].asString() : "";
@@ -79,8 +77,7 @@ Result<std::size_t> ParamPanel::build(ui::Node& parent, model::Id fx) {
     const json::Value* paramsJson = described->find("params");
     // The parameters' MIDI learn (fx.learn.list).
     learned_.clear();
-    json::Value learnArgs = json::Value::object();
-    learnArgs["fx"] = idText(fx);
+    auto learnArgs = json::Value::object({{"fx", idText(fx)}});
     if (auto listed = query("fx.learn.list", std::move(learnArgs)); listed)
         for (const json::Value& b : (*listed)["learn"].asArray()) {
             schema::DecodeOptions options;  // the list adds fx and control
@@ -194,8 +191,7 @@ Result<std::size_t> ParamPanel::build(ui::Node& parent, model::Id fx) {
     }
 
     // Current values: the effective patch's flat "params" member.
-    json::Value patchArgs = json::Value::object();
-    patchArgs["fx"] = idText(fx);
+    auto patchArgs = json::Value::object({{"fx", idText(fx)}});
     const json::Value* values = nullptr;
     json::Value patch;
     if (auto got = query("fx.patch.get", std::move(patchArgs)); got) {
@@ -362,15 +358,12 @@ Result<std::size_t> ParamPanel::build(ui::Node& parent, model::Id fx) {
 }
 
 Status ParamPanel::automate(const std::string& key, double physical) {
-    json::Value listArgs = json::Value::object();
-    listArgs["object"] = idText(fx_);
+    auto listArgs = json::Value::object({{"object", idText(fx_)}});
     auto listed = dispatcher_.execute({"env.list", std::move(listArgs), kUiOrigin});
     if (!listed) return std::move(listed).error();
     for (const json::Value& e : (*listed)["envelopes"].asArray()) {
         if (e.find("param")->asString() != key) continue;
-        json::Value args = json::Value::object();
-        args["env"] = e.find("env")->asString();
-        args["visible"] = true;
+        auto args = json::Value::object({{"env", e.find("env")->asString()}, {"visible", true}});
         auto shown = dispatcher_.execute({"env.set", std::move(args), kUiOrigin});
         if (!shown) return std::move(shown).error();
         return {};
@@ -425,9 +418,7 @@ void ParamPanel::setDepth(const std::string& key, double depth, ui::Gesture g) {
             return catalog && racks::unipolarSource(s, *catalog, src);
         });
     if (!mod) return;
-    json::Value args = json::Value::object();
-    args["modulation"] = mod->route.str();
-    args["depth"] = depth;
+    auto args = json::Value::object({{"modulation", mod->route.str()}, {"depth", depth}});
     const cmd::Origin origin{
         cmd::Origin::Type::Ui, "gui", {}, g == ui::Gesture::Move ? depthGesture_ : std::string{}};
     auto r = dispatcher_.execute({"modulation.set", std::move(args), origin});
@@ -455,9 +446,7 @@ void ParamPanel::openMenu(const std::string& key, const std::string& name, bool 
     // (ADR-0096 M5). A follower cannot hear it, and its freeze holds it.
     std::optional<model::Id> owner = model::trackOfChainFx(s, fx_);
     if (!owner) owner = model::trackOfTakeFx(s, fx_);
-    json::Value modTarget = json::Value::object();
-    modTarget["fx"] = idText(fx_);
-    modTarget["param"] = key;
+    auto modTarget = json::Value::object({{"fx", idText(fx_)}, {"param", key}});
     items.push_back(modulateItem(
         root_, dispatcher_, [this] { return app_.head(); }, name, std::move(modTarget), owner,
         modulatable && !(owner && s.tracks.find(*owner)->freeze), anchor, error));
@@ -468,8 +457,7 @@ void ParamPanel::openMenu(const std::string& key, const std::string& name, bool 
         const bool shown = laneShown(s, target);
         items.push_back({(shown ? "Hide lane: " : "Show lane: ") + name, "",
                          [this, target, shown, physical, error] {
-                             json::Value envArgs = json::Value::object();
-                             envArgs["fx"] = idText(fx_);
+                             auto envArgs = json::Value::object({{"fx", idText(fx_)}});
                              const auto r = setLaneShown(dispatcher_, app_.head(), target, !shown,
                                                          std::move(envArgs), physical);
                              if (!r) error(r.error().message);
@@ -506,9 +494,7 @@ void ParamPanel::learn(const std::string& param, const std::string& title) {
         if (!set && onError) onError(set.error().message);
     };
     request.onRemove = [this, fx, param] {
-        json::Value args = json::Value::object();
-        args["fx"] = fx;
-        args["param"] = param;
+        auto args = json::Value::object({{"fx", fx}, {"param", param}});
         auto removed = dispatcher_.execute({"fx.learn.remove", std::move(args), kUiOrigin});
         if (!removed && onError) onError(removed.error().message);
     };
@@ -518,9 +504,7 @@ void ParamPanel::learn(const std::string& param, const std::string& title) {
 void ParamPanel::setValue(const std::string& key, json::Value value, bool gesture) {
     json::Value values = json::Value::object();
     values[key] = std::move(value);
-    json::Value args = json::Value::object();
-    args["fx"] = idText(fx_);
-    args["values"] = std::move(values);
+    auto args = json::Value::object({{"fx", idText(fx_)}, {"values", std::move(values)}});
     const cmd::Origin origin{cmd::Origin::Type::Ui, "gui", {}, gesture ? gesture_ : std::string{}};
     auto result = dispatcher_.execute({"fx.param.set", std::move(args), origin});
     if (!result && onError) onError(result.error().message);

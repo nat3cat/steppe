@@ -174,20 +174,19 @@ Result<Target> midiTarget(const model::Session& s, const std::string& text) {
 double roundBeats(double v) { return std::round(v * 1e9) / 1e9; }
 
 json::Value noteJson(const midi::Note& n, const Frame& f) {
-    json::Value v = json::Value::object();
-    v["pitch"] = static_cast<std::int64_t>(n.pitch);
-    v["start"] = roundBeats(f.beatOf(n.start));
-    v["length"] = roundBeats(static_cast<double>(n.length) / f.ppq / f.rate);
-    v["velocity"] = static_cast<std::int64_t>(n.velocity);
+    auto v =
+        json::Value::object({{"pitch", static_cast<std::int64_t>(n.pitch)},
+                             {"start", roundBeats(f.beatOf(n.start))},
+                             {"length", roundBeats(static_cast<double>(n.length) / f.ppq / f.rate)},
+                             {"velocity", static_cast<std::int64_t>(n.velocity)}});
     if (n.channel) v["channel"] = static_cast<std::int64_t>(n.channel) + 1;
     return v;
 }
 
 Result<json::Value> describe(const model::Session& s, const Target& t, bool sounding = false) {
     const midi::Sequence& seq = t.midi->sequence;
-    json::Value out = json::Value::object();
-    out["item"] = t.item.str();
-    out["ppq"] = static_cast<std::int64_t>(seq.ppq);
+    auto out =
+        json::Value::object({{"item", t.item.str()}, {"ppq", static_cast<std::int64_t>(seq.ppq)}});
     if (const model::Clip* clip = s.clips.find(t.item)) {
         out["length"] = roundBeats(clip->length);  // a clip has no position
     } else {
@@ -216,10 +215,9 @@ Result<json::Value> describe(const model::Session& s, const Target& t, bool soun
     json::Value ccs = json::Value::array();
     for (const midi::Control& c : seq.controls) {
         if (c.kind != midi::ControlKind::CC) continue;
-        json::Value v = json::Value::object();
-        v["number"] = static_cast<std::int64_t>(c.number);
-        v["beat"] = roundBeats(t.frame.beatOf(c.tick));
-        v["value"] = static_cast<std::int64_t>(c.value);
+        auto v = json::Value::object({{"number", static_cast<std::int64_t>(c.number)},
+                                      {"beat", roundBeats(t.frame.beatOf(c.tick))},
+                                      {"value", static_cast<std::int64_t>(c.value)}});
         if (c.channel) v["channel"] = static_cast<std::int64_t>(c.channel) + 1;
         ccs.push_back(std::move(v));
     }
@@ -1082,8 +1080,7 @@ void registerMidiCommands(cmd::Registry& registry) {
             model::MidiSource src = *t->midi;
             src.sequence = std::move(seq);
             app.txn().put<model::MidiSource>(t->source, std::move(src));
-            json::Value out = json::Value::object();
-            out["notes"] = std::move(selected);
+            auto out = json::Value::object({{"notes", std::move(selected)}});
             // The pitch-reading ops act on the notes as written; on a following take, say so
             // when some heard note sounds otherwise (what the user hears is not what was edited).
             if (followingTake(s, t->item)) {

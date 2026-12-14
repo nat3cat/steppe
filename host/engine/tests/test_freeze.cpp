@@ -36,9 +36,8 @@ struct Fixture {
         for (std::size_t i = 0; i < source.frames(); ++i)
             source.channels[0][i] = source.channels[1][i] = float(.1 * std::sin(double(i) * .07));
         REQUIRE(audio::writeWav(dir / "input.wav", source));
-        auto args = json::Value::object();
-        args["track"] = "tr_1";
-        args["audio_file"] = (dir / "input.wav").string();
+        auto args =
+            json::Value::object({{"track", "tr_1"}, {"audio_file", (dir / "input.wav").string()}});
         auto item = bus->execute({"item.add", args, origin});
         REQUIRE(item);
     }
@@ -248,9 +247,8 @@ TEST_CASE("freeze: branch replay reuses cache and remaps new media IDs") {
     other.sampleRate = 48000;
     other.channels.assign(2, std::vector<float>(128, .05f));
     REQUIRE(audio::writeWav(f.dir / "other.wav", other));
-    auto args = json::Value::object();
-    args["track"] = "tr_2";
-    args["audio_file"] = (f.dir / "other.wav").string();
+    auto args =
+        json::Value::object({{"track", "tr_2"}, {"audio_file", (f.dir / "other.wav").string()}});
     REQUIRE(f.bus->execute({"item.add", args, origin}));
     f.run("branch.merge", R"({"from":"agent/freeze"})");
     REQUIRE(f.app->head().tracks.find(track)->freeze);

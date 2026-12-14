@@ -186,9 +186,7 @@ void registerAudioCommands(cmd::Registry& registry) {
             });
             if (md.hash.empty() && !hash.empty())
                 app(ctx).txn().modify<model::MediaSource>(source, [&](auto& m) { m.hash = hash; });
-            auto out = json::Value::object();
-            out["count"] = static_cast<std::uint64_t>(a.positions.size());
-            return out;
+            return json::Value::object({{"count", static_cast<std::uint64_t>(a.positions.size())}});
         };
         addAudio(registry, std::move(c));
     }
@@ -256,12 +254,11 @@ void registerAudioCommands(cmd::Registry& registry) {
                                       "finish editing the file, then detect again"));
                         return;
                     }
-                    auto args = json::Value::object();
-                    args["take"] = take.str();
-                    args["source_hash"] = *hash;
-                    args["algorithm"] = "flux-v1";
-                    args["sensitivity"] = sensitivity;
-                    args["positions"] = json::Value::array();
+                    auto args = json::Value::object({{"take", take.str()},
+                                                     {"source_hash", *hash},
+                                                     {"algorithm", "flux-v1"},
+                                                     {"sensitivity", sensitivity},
+                                                     {"positions", json::Value::array()}});
                     for (double hit : *hits) args["positions"].push_back(hit);
                     results.push_back(std::move(args));
                 }
@@ -295,8 +292,7 @@ void registerAudioCommands(cmd::Registry& registry) {
                                     auto set = dispatcher.execute({"take.hits.set", args, origin});
                                     if (!set) return set.error();
                                 }
-                                auto out = json::Value::object();
-                                out["takes"] = json::Value::array();
+                                auto out = json::Value::object({{"takes", json::Value::array()}});
                                 for (auto take : takes) out["takes"].push_back(take.str());
                                 return out;
                             });
@@ -383,9 +379,9 @@ void registerAudioCommands(cmd::Registry& registry) {
                 SUPPLE_TRY(model::validateWarpMap(t, "/take"));
                 host.txn().put(peer, std::move(t));
             }
-            auto out = json::Value::object();
-            out["markers"] = *model::toJson(*host.view().takes.find(*id)).find("stretch_markers");
-            return out;
+            return json::Value::object(
+                {{"markers",
+                  *model::toJson(*host.view().takes.find(*id)).find("stretch_markers")}});
         };
         addAudio(registry, std::move(c));
     }
@@ -529,13 +525,10 @@ void registerAudioCommands(cmd::Registry& registry) {
                 targets.push_back(target);
                 previous = target;
             }
-            auto out = json::Value::object();
-            out["items"] = json::Value::array();
-            out["movements"] = json::Value::array();
+            auto out = json::Value::object(
+                {{"items", json::Value::array()}, {"movements", json::Value::array()}});
             for (std::size_t i = 0; i < hits.size(); ++i) {
-                auto move = json::Value::object();
-                move["from"] = hits[i];
-                move["to"] = targets[i];
+                auto move = json::Value::object({{"from", hits[i]}, {"to", targets[i]}});
                 out["movements"].push_back(move);
             }
             if (a.mode == "warp") {
@@ -563,9 +556,9 @@ void registerAudioCommands(cmd::Registry& registry) {
                 for (auto original : *items) {
                     std::vector<Id> slices{original};
                     for (double hit : hits) {
-                        auto args = json::Value::object();
-                        args["item"] = slices.back().str();
-                        args["at"] = s.timeMap->beatAt(span.startSec + hit);
+                        auto args =
+                            json::Value::object({{"item", slices.back().str()},
+                                                 {"at", s.timeMap->beatAt(span.startSec + hit)}});
                         auto split = invoke(ctx, "item.split", args);
                         if (!split) return split.error();
                         slices.push_back(*Id::parse(split->find("right")->asString()));

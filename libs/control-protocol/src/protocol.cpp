@@ -23,17 +23,11 @@
 namespace supple::rpc {
 namespace {
 json::Value response(const json::Value& id, json::Value result) {
-    json::Value out = json::Value::object();
-    out["jsonrpc"] = "2.0";
-    out["id"] = id;
-    out["result"] = std::move(result);
-    return out;
+    return json::Value::object({{"jsonrpc", "2.0"}, {"id", id}, {"result", std::move(result)}});
 }
 json::Value rpcError(const json::Value& id, int code, std::string message, Error detail) {
-    json::Value out = json::Value::object();
-    out["jsonrpc"] = "2.0";
-    out["id"] = id;
-    out["error"] = json::Value::object();
+    auto out =
+        json::Value::object({{"jsonrpc", "2.0"}, {"id", id}, {"error", json::Value::object()}});
     out["error"]["code"] = code;
     out["error"]["message"] = std::move(message);
     out["error"]["data"] = errorJson(detail);
@@ -207,10 +201,8 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
     void dropNotice(const std::shared_ptr<Peer>& peer) {
         std::lock_guard lock(peer->outputMutex);
         if (!peer->dropped || peer->output.size() >= 256) return;
-        json::Value notice = json::Value::object();
-        notice["jsonrpc"] = "2.0";
-        notice["method"] = "event.dropped";
-        notice["params"] = json::Value::object();
+        auto notice = json::Value::object(
+            {{"jsonrpc", "2.0"}, {"method", "event.dropped"}, {"params", json::Value::object()}});
         notice["params"]["count"] = peer->dropped;
         peer->dropped = 0;
         auto message = line(notice);
@@ -283,12 +275,12 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
             peer->greeted = true;
             peer->origin = {mcp && mcp->asBool() ? cmd::Origin::Type::Mcp : cmd::Origin::Type::Rpc,
                             client->asString(), agent ? agent->asString() : std::string{}};
-            json::Value result = json::Value::object();
-            result["server"] = std::string(product::kSlug);
-            result["product"] = std::string(product::kName);
-            result["version"] = std::string(product::kVersion);
-            result["protocol"] = 1;
-            result["commands"] = static_cast<std::uint64_t>(registry.all().size());
+            auto result = json::Value::object(
+                {{"server", std::string(product::kSlug)},
+                 {"product", std::string(product::kName)},
+                 {"version", std::string(product::kVersion)},
+                 {"protocol", 1},
+                 {"commands", static_cast<std::uint64_t>(registry.all().size())}});
             enqueue(peer, response(idValue, std::move(result)));
             return;
         }
@@ -329,8 +321,7 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
             if (filter) sub.filter = *filter;
             auto subId = sub.id;
             peer->subscriptions.push_back(std::move(sub));
-            json::Value result = json::Value::object();
-            result["subscription"] = subId;
+            auto result = json::Value::object({{"subscription", subId}});
             enqueue(peer, response(idValue, std::move(result)));
             return;
         }
@@ -671,11 +662,10 @@ Client::~Client() { close(); }
 Status Client::connect(const std::filesystem::path& path, std::string client, std::string agent,
                        bool mcp) {
     close();
-    json::Value hello = json::Value::object();
-    hello["client"] = std::move(client);
-    hello["agent"] = std::move(agent);
-    hello["protocol"] = 1;
-    hello["mcp"] = mcp;
+    auto hello = json::Value::object({{"client", std::move(client)},
+                                      {"agent", std::move(agent)},
+                                      {"protocol", 1},
+                                      {"mcp", mcp}});
     path_ = path;
     hello_ = std::move(hello);
     return open(std::chrono::steady_clock::now() + timeout_);
@@ -789,11 +779,8 @@ Result<json::Value> Client::exchange(std::string_view method, const json::Value&
         return error;
     };
     auto id = nextId_++;
-    json::Value request = json::Value::object();
-    request["jsonrpc"] = "2.0";
-    request["id"] = id;
-    request["method"] = std::string(method);
-    request["params"] = params;
+    auto request = json::Value::object(
+        {{"jsonrpc", "2.0"}, {"id", id}, {"method", std::string(method)}, {"params", params}});
     auto output = line(request);
     using clock = std::chrono::steady_clock;
     const auto busy = [] { return errno == EAGAIN || errno == EWOULDBLOCK; };

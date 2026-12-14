@@ -542,20 +542,19 @@ std::string formatText(const Report& report, const Resolution& resolution) {
 }
 
 json::Value formatJson(const Report& report, const Resolution& resolution) {
-    auto root = json::Value::object();
-    root["schema"] = "supple.crash-symbols/1.0";
-    root["incident"] = report.incident;
-    root["kind"] = report.kind;
-    root["role"] = report.role;
-    root["platform"] = report.platform;
+    auto root = json::Value::object({{"schema", "supple.crash-symbols/1.0"},
+                                     {"incident", report.incident},
+                                     {"kind", report.kind},
+                                     {"role", report.role},
+                                     {"platform", report.platform}});
     json::Array modules;
     for (std::size_t i = 0; i < report.modules.size(); ++i) {
         const auto& m = report.modules[i];
         const auto& r = resolution.modules[i];
-        auto entry = json::Value::object();
-        entry["format"] = formatName(m.format);
-        entry["id"] = m.id.empty() ? json::Value(nullptr) : json::Value(m.id);
-        entry["state"] = stateName(r.state);
+        auto entry =
+            json::Value::object({{"format", formatName(m.format)},
+                                 {"id", m.id.empty() ? json::Value(nullptr) : json::Value(m.id)},
+                                 {"state", stateName(r.state)}});
         if (!r.file.empty()) entry["file"] = utf8(r.file);
         if (r.table) {
             entry["functions"] = static_cast<std::uint64_t>(r.table->symbols.size());
@@ -568,9 +567,8 @@ json::Value formatJson(const Report& report, const Resolution& resolution) {
     json::Array threads;
     for (std::size_t t = 0; t < report.threads.size(); ++t) {
         const auto& thread = report.threads[t];
-        auto entry = json::Value::object();
-        entry["ordinal"] = static_cast<std::uint64_t>(t);
-        entry["role"] = thread.role;
+        auto entry = json::Value::object(
+            {{"ordinal", static_cast<std::uint64_t>(t)}, {"role", thread.role}});
         if (!thread.registered.empty()) entry["registered"] = thread.registered;
         if (thread.worker != 0) entry["worker"] = thread.worker;
         if (!thread.entry.empty()) entry["entry"] = thread.entry;
@@ -578,8 +576,8 @@ json::Value formatJson(const Report& report, const Resolution& resolution) {
         entry[thread.state == "walked" ? "stop" : "reason"] = thread.why;
         json::Array frames;
         for (const auto& frame : thread.frames) {
-            auto f = json::Value::object();
-            f["module"] = frame.module < 0 ? json::Value(nullptr) : json::Value(frame.module);
+            auto f = json::Value::object(
+                {{"module", frame.module < 0 ? json::Value(nullptr) : json::Value(frame.module)}});
             if (frame.module >= 0) f["offset"] = hexOffset(frame.offset);
             f["return"] = frame.isReturn;
             if (const auto found = resolution.locate(frame)) {

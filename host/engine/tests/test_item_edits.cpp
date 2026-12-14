@@ -462,9 +462,7 @@ TEST_CASE("item.export writes the raw source span a trimmed, split or looping it
     Fixture f;
     const auto tone = audio::readAudio(f.dir / "media" / "tone.wav").value();
     auto exported = [&](const char* item, const char* name) {
-        auto args = json::Value::object();
-        args["item"] = item;
-        args["path"] = (f.dir / name).string();
+        auto args = json::Value::object({{"item", item}, {"path", (f.dir / name).string()}});
         auto result = f.run("item.export", json::writeCompact(args));
         const std::filesystem::path written = result["path"].asString();
         CHECK(written.stem() == std::filesystem::path(name).stem());
@@ -511,9 +509,7 @@ TEST_CASE("item.export writes a trimmed MIDI item as a Standard MIDI File from z
     // The middle two notes: the take starts a beat in and the item lasts two.
     f.run("take.set", R"({"take":"tk_2","start_offset":1})");
     f.run("item.set", R"({"item":"it_2","length":2})");
-    auto args = json::Value::object();
-    args["item"] = "it_2";
-    args["path"] = (f.dir / "middle.mid").string();
+    auto args = json::Value::object({{"item", "it_2"}, {"path", (f.dir / "middle.mid").string()}});
     CHECK(f.run("item.export", json::writeCompact(args))["notes"].asInt() == 2);
     midi::SmfInfo info;
     auto seq = requireValue(midi::readSmf(readFile(f.dir / "middle.mid").value(), &info));
@@ -527,10 +523,8 @@ TEST_CASE("item.export writes a trimmed MIDI item as a Standard MIDI File from z
     CHECK(info.tempos[0].second == doctest::Approx(120.0));
     CHECK(info.meters == std::vector<std::pair<std::int64_t, midi::Meter>>{{0, midi::Meter{4, 4}}});
     // item.add imports it back: the same two notes, as long as the file.
-    auto add = json::Value::object();
-    add["track"] = "tr_1";
-    add["bar"] = 5;
-    add["midi_file"] = (f.dir / "middle.mid").string();
+    auto add = json::Value::object(
+        {{"track", "tr_1"}, {"bar", 5}, {"midi_file", (f.dir / "middle.mid").string()}});
     auto added = f.run("item.add", json::writeCompact(add));
     CHECK(added["length"].asDouble() == doctest::Approx(2.0));
     CHECK_FALSE(added.find("warnings"));  // 120 BPM, as the project
@@ -550,10 +544,9 @@ TEST_CASE("item.mix-to-track sums the selected items' strips onto a new muted ch
     Fixture f;
     // tr_2 plays the tone from 1 s, quieter and panned; tr_1 plays it from 0.
     f.run("track.add", R"({"name":"Other"})");
-    auto add = json::Value::object();
-    add["track"] = "tr_2";
-    add["position"] = 2;
-    add["audio_file"] = (f.dir / "media" / "tone.wav").string();
+    auto add = json::Value::object({{"track", "tr_2"},
+                                    {"position", 2},
+                                    {"audio_file", (f.dir / "media" / "tone.wav").string()}});
     f.run("item.add", json::writeCompact(add));
     f.run("track.set", R"({"track":"tr_2","volume_db":-6,"pan":30})");
     // With Console 9 off (this fixture) the stages are linear: the mix is the
@@ -778,9 +771,8 @@ TEST_CASE("item.consolidate is stale when the route's source changed during it (
         const std::string lfo = sourced(f, "lfo");
         const auto status = consolidated(f, [&] {
             if (!edited) return;
-            json::Value set = json::Value::object();
-            set["module"] = lfo;
-            set["params"] = *json::parse(R"({"rate": 3})");
+            auto set =
+                json::Value::object({{"module", lfo}, {"params", *json::parse(R"({"rate": 3})")}});
             REQUIRE(f.bus->execute({"module.set", std::move(set), origin}));
         });
         INFO(json::writeCompact(status));
@@ -805,9 +797,9 @@ TEST_CASE("item.consolidate is stale when a followed track changed during it (ro
         const std::string elsewhere =
             f.app->head().tracks.find(model::kMaster)->children.back().str();
         const auto status = consolidated(f, [&] {
-            json::Value set = json::Value::object();
-            set["track"] = std::string(edit) == "followed" ? std::string("tr_2") : elsewhere;
-            set["volume_db"] = -6.0;
+            auto set = json::Value::object(
+                {{"track", std::string(edit) == "followed" ? std::string("tr_2") : elsewhere},
+                 {"volume_db", -6.0}});
             REQUIRE(f.bus->execute({"track.set", std::move(set), origin}));
         });
         INFO(json::writeCompact(status));
@@ -861,9 +853,8 @@ TEST_CASE("item.consolidate is stale when a Notes source's item moves during it 
         json::Value sends = *json::parse(R"({"source_sends":false})");
         sends["module"] = module;
         exec("module.set", sends);
-        json::Value cable = json::Value::object();
-        cable["from"] = module + ".gate";
-        cable["to"] = modOut + "." + input;
+        auto cable =
+            json::Value::object({{"from", module + ".gate"}, {"to", modOut + "." + input}});
         exec("cable.add", cable);
         std::string target;  // the rack's track
         for (const auto& e : f.app->head().racks)
@@ -874,9 +865,7 @@ TEST_CASE("item.consolidate is stale when a Notes source's item moves during it 
             target = f.app->head().tracks.find(model::kMaster)->children.back().str();
         }
         const auto status = consolidated(f, [&] {
-            json::Value move = json::Value::object();
-            move["item"] = midi;
-            move["track"] = target;
+            auto move = json::Value::object({{"item", midi}, {"track", target}});
             REQUIRE(f.bus->execute({"item.move", std::move(move), origin}));
         });
         INFO(json::writeCompact(status));
@@ -894,9 +883,7 @@ TEST_CASE("item.mix-to-track is not stale for an edit its render does not read (
     const std::string elsewhere = f.app->head().tracks.find(model::kMaster)->children.back().str();
     const auto job = f.run("item.mix-to-track", R"({"items":["it_1"]})");
     f.run("track.add", R"({"name":"Later"})");
-    json::Value set = json::Value::object();
-    set["track"] = elsewhere;
-    set["volume_db"] = -6.0;
+    auto set = json::Value::object({{"track", elsewhere}, {"volume_db", -6.0}});
     REQUIRE(f.bus->execute({"track.set", std::move(set), origin}));
     const auto status = settled(f, job);
     INFO(json::writeCompact(status));
@@ -943,9 +930,8 @@ TEST_CASE("item.mix-to-track is stale when the route's source changed during it 
         const std::string lfo = sourced(f, "lfo");
         const auto job = f.run("item.mix-to-track", R"({"items":["it_1"]})");
         if (edited) {
-            json::Value set = json::Value::object();
-            set["module"] = lfo;
-            set["params"] = *json::parse(R"({"rate": 3})");
+            auto set =
+                json::Value::object({{"module", lfo}, {"params", *json::parse(R"({"rate": 3})")}});
             REQUIRE(f.bus->execute({"module.set", std::move(set), origin}));
         }
         const auto status = settled(f, job);

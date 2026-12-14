@@ -166,12 +166,8 @@ TEST_CASE("numeric equality preserves large integer precision") {
     CHECK_FALSE(Value(0) == Value(std::numeric_limits<double>::infinity()));
 }
 TEST_CASE("strict identity and saturated integers") {
-    Value ordered = Value::object();
-    ordered["a"] = 1;
-    ordered["b"] = 1.0;
-    Value reversed = Value::object();
-    reversed["b"] = 1.0;
-    reversed["a"] = 1;
+    auto ordered = Value::object({{"a", 1}, {"b", 1.0}});
+    auto reversed = Value::object({{"b", 1.0}, {"a", 1}});
     CHECK(ordered == reversed);
     CHECK_FALSE(identical(ordered, reversed));
     CHECK(Value(1) == Value(1.0));
@@ -197,8 +193,7 @@ TEST_CASE("merge patch reports unrepresentable null") {
     CHECK(mergePatch(*arrayFrom, valid) == *arrayTo);
 }
 TEST_CASE("release writer replaces non-finite numbers with null") {
-    Value nested = Value::object();
-    nested["bad"] = std::numeric_limits<double>::infinity();
+    auto nested = Value::object({{"bad", std::numeric_limits<double>::infinity()}});
     auto safe = requireError(write(nested));
     CHECK(safe.code == "json.write.not_finite");
 #ifdef NDEBUG
@@ -224,6 +219,17 @@ TEST_CASE("invalid UTF-8 is located at its first byte") {
     CHECK(r.loc->column == 20);
 }
 TEST_CASE("object member index stays exact through every mutation") {
+    // Construct in order, replace a repeated field in place and move a nested value.
+    Value child = Value::object({{"name", "clip"}});
+    const Value* name = child.find("name");
+    Value record = Value::object({{"a", 1}, {"nested", std::move(child)}, {"a", 2}});
+    CHECK(writeCompact(record) == R"({"a":2,"nested":{"name":"clip"}})");
+    CHECK(record.find("nested")->find("name") == name);
+    record = std::move(record["nested"]);
+    CHECK(record.find("name") == name);
+    CHECK(record.asObject().erase(record.asObject().begin()->key));
+    CHECK(record.asObject().empty());
+
     // Keys are read-only through a mutable iterator, so no edit can leave the
     // index pointing at a renamed member.
     Object probe;

@@ -403,12 +403,11 @@ bool Roll::handle(const ui::PointerEvent& e) {
                     }
                     pitch = *written;
                 }
-                json::Value op = json::Value::object();
-                op["op"] = "add";
-                op["pitch"] = pitch;
-                op["start"] = at - s_.frameShift;
-                op["length"] = s_.lastLength;
-                op["velocity"] = s_.lastVelocity;
+                auto op = json::Value::object({{"op", "add"},
+                                               {"pitch", pitch},
+                                               {"start", at - s_.frameShift},
+                                               {"length", s_.lastLength},
+                                               {"velocity", s_.lastVelocity}});
                 json::Value ops = json::Value::array();
                 ops.push_back(std::move(op));
                 (void)editor_.edit(std::move(ops), s_.gestureVersion);
@@ -509,8 +508,7 @@ bool Roll::handle(const ui::PointerEvent& e) {
         json::Value ops = json::Value::array();
         json::Value sel = json::Value::array();
         for (std::size_t i : s_.selected) sel.push_back(static_cast<std::int64_t>(i));
-        json::Value op = json::Value::object();
-        op["notes"] = sel;
+        auto op = json::Value::object({{"notes", sel}});
         const int pitchMove = s_.degrees ? s_.dDegrees : s_.dPitch;
         if (drag == RollState::Drag::Move && moved_ && (s_.dBeats != 0 || pitchMove != 0)) {
             // In time first: a degree op reads the key where the move left the note.

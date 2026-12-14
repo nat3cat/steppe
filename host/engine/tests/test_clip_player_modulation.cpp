@@ -29,9 +29,7 @@ void modulators(Project& p) {
 
 // A plug-in added to `clip`'s take chain; its id.
 std::string takeFx(Project& p, const char* clip, const char* plugin) {
-    json::Value fx = json::Value::object();
-    fx["take"] = takeOf(p, clip);
-    fx["plugin"] = plugin;
+    auto fx = json::Value::object({{"take", takeOf(p, clip)}, {"plugin", plugin}});
     return p.runArgs("fx.add", fx)["fx"].asString();
 }
 
@@ -44,17 +42,14 @@ std::string route(Project& p, const std::string& fx, double depth, bool enabled 
     add["depth"] = depth;
     const std::string id = p.runArgs("modulation.add", add)["modulation"].asString();
     if (!enabled) {
-        json::Value off = json::Value::object();
-        off["modulation"] = id;
-        off["enabled"] = false;
+        auto off = json::Value::object({{"modulation", id}, {"enabled", false}});
         p.runArgs("modulation.set", off);
     }
     return id;
 }
 
 void removeRoute(Project& p, const std::string& id) {
-    json::Value args = json::Value::object();
-    args["modulation"] = id;
+    auto args = json::Value::object({{"modulation", id}});
     p.runArgs("modulation.remove", args);
 }
 
@@ -152,9 +147,7 @@ TEST_CASE("a route into a clip's take FX moves it from the launch's first frame 
     args["audio_file"] = file.string();
     p.runArgs("clip.add", args);  // cl_1
     const std::string gain = takeFx(p, "cl_1", "com.suppleaudio.test.gain");
-    json::Value level = json::Value::object();
-    level["fx"] = gain;
-    level["values"] = j(R"({"gain": -6})");
+    auto level = json::Value::object({{"fx", gain}, {"values", j(R"({"gain": -6})")}});
     p.runArgs("fx.param.set", level);
     constexpr std::int64_t kAt = kBeat + 7;
     const std::vector<LaunchLogEntry> log = {launch(kAt, "cl_1")};
@@ -211,9 +204,7 @@ std::string halfClip(Project& p, const char* scene, double depth) {
     args["audio_file"] = file.string();
     const std::string clip = p.runArgs("clip.add", args)["clip"].asString();
     const std::string gain = takeFx(p, clip.c_str(), "com.suppleaudio.test.gain");
-    json::Value level = json::Value::object();
-    level["fx"] = gain;
-    level["values"] = j(R"({"gain": -6})");
+    auto level = json::Value::object({{"fx", gain}, {"values", j(R"({"gain": -6})")}});
     p.runArgs("fx.param.set", level);
     route(p, gain, depth);
     return clip;
@@ -306,9 +297,8 @@ TEST_CASE("a render without launches keeps a node's item-chain route live (M5, F
     auto item = j(R"({"track": "tr_1", "bar": 1})");
     item["audio_file"] = (p.root / "half-sc_1.wav").string();
     const auto added = p.runArgs("item.add", item);
-    json::Value fx = json::Value::object();
-    fx["take"] = added.find("take")->asString();
-    fx["plugin"] = "com.suppleaudio.test.gain";
+    auto fx = json::Value::object(
+        {{"take", added.find("take")->asString()}, {"plugin", "com.suppleaudio.test.gain"}});
     const std::string gain = p.runArgs("fx.add", fx)["fx"].asString();
     const std::string itemRoute = route(p, gain, -0.25);
     const auto rendered = [&](const model::Session& s) {
@@ -323,9 +313,7 @@ TEST_CASE("a render without launches keeps a node's item-chain route live (M5, F
         INFO(w);
         CHECK(w.find(itemRoute) == std::string::npos);
     }
-    json::Value off = json::Value::object();
-    off["modulation"] = itemRoute;
-    off["enabled"] = false;
+    auto off = json::Value::object({{"modulation", itemRoute}, {"enabled", false}});
     p.runArgs("modulation.set", off);
     CHECK(rendered(p.app->head()).audio.channels[0][24000] != live.audio.channels[0][24000]);
 }
@@ -558,13 +546,10 @@ std::string itemChain(Project& p, int bar) {
     item["bar"] = bar;
     item["audio_file"] = file.string();
     const auto added = p.runArgs("item.add", item);
-    json::Value fx = json::Value::object();
-    fx["take"] = added.find("take")->asString();
-    fx["plugin"] = "com.suppleaudio.test.gain";
+    auto fx = json::Value::object(
+        {{"take", added.find("take")->asString()}, {"plugin", "com.suppleaudio.test.gain"}});
     const std::string gain = p.runArgs("fx.add", fx)["fx"].asString();
-    json::Value level = json::Value::object();
-    level["fx"] = gain;
-    level["values"] = j(R"({"gain": -6})");
+    auto level = json::Value::object({{"fx", gain}, {"values", j(R"({"gain": -6})")}});
     p.runArgs("fx.param.set", level);
     return route(p, gain, -0.25);
 }

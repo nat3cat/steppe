@@ -96,10 +96,9 @@ Result<json::Value> migrateProject1(json::Value doc, std::vector<schema::Warning
                 return Error("project.migration", "no track ids left for a child channel",
                              "/project/next_ids/tr");
             const std::string childId = Id{Kind::Track, static_cast<std::uint32_t>(next++)}.str();
-            json::Value child = json::Value::object();
-            child["name"] = text(tr.find("name")) + " items";
-            child["parent"] = name;
-            child["type"] = "channel";
+            auto child = json::Value::object({{"name", text(tr.find("name")) + " items"},
+                                              {"parent", name},
+                                              {"type", "channel"}});
             for (const char* key : {"record", "input_chain", "timebase"})
                 if (const auto* v = tr.find(key)) child[key] = *v;
             // Stereo sum strips; preserve mono recording/items on the new channel.

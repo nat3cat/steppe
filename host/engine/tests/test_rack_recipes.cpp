@@ -122,9 +122,7 @@ Played play(const Recipe& recipe, double seconds, const std::vector<std::string>
         return (it == p.ids.end() ? port.substr(0, dot) : it->second) + port.substr(dot);
     };
     REQUIRE_MESSAGE(!feed.empty(), recipe.title << ": nothing is cabled into mo_1.l");
-    json::Value probe = json::Value::object();
-    probe["rack"] = "rk_1";
-    probe["seconds"] = seconds;
+    auto probe = json::Value::object({{"rack", "rk_1"}, {"seconds", seconds}});
     json::Value ports = json::Value::array();
     ports.push_back(resolve(feed));
     for (const auto& e : extra) ports.push_back(resolve(e));
@@ -282,8 +280,7 @@ TEST_CASE("rack recipes: composing with a rack prints a song in D dorian to MIDI
     CHECK(captured[3]["notes"].asInt() > 300);
 
     auto notes = [&](const char* item) {
-        json::Value args = json::Value::object();
-        args["item"] = item;
+        auto args = json::Value::object({{"item", item}});
         json::Value r = f.run("midi.notes", args);
         return r["notes"];
     };

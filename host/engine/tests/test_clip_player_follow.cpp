@@ -22,11 +22,7 @@ namespace {
 // Project context: C minor for bars 1-2, E minor from bar 3, with a chord a bar.
 constexpr const char* kTwoKeys =
     "1: key C minor {Cm}:w\n2: {Fm}:w\n3: key E minor {Em}:w\n4: {B7}:w\n5: {Em}:w";
-json::Value contextText(const char* text) {
-    json::Value args = json::Value::object();
-    args["text"] = text;
-    return args;
-}
+json::Value contextText(const char* text) { return json::Value::object({{"text", text}}); }
 // A sine track (tr_1) whose bar-long clip cl_1, written in D minor, has `follow`.
 void followingClip(Project& p, const char* follow, const char* notation,
                    const char* clipContext = "1: key D minor {Dm}:h {Gm}:h") {
@@ -349,9 +345,9 @@ TEST_CASE("timeline equals launcher for the same clip, its context read pass for
             loop["length"] = 4.0 / rate;
             set["loop"] = loop;
             if (rate != 1.0) {
-                json::Value rated = json::Value::object();
-                rated["take"] = p.app->head().clips.find(id("cl_1"))->activeTake->str();
-                rated["playrate"] = rate;
+                auto rated = json::Value::object(
+                    {{"take", p.app->head().clips.find(id("cl_1"))->activeTake->str()},
+                     {"playrate", rate}});
                 p.runArgs("take.set", rated);
             }
             p.runArgs("clip.set", set);
@@ -392,8 +388,7 @@ TEST_CASE("a following item renders as take.bake writes it, then as written") {
         const model::Id take = *p.app->head().items.find(item)->activeTake;
         REQUIRE(p.app->head().takes.find(take)->follow != model::ClipFollow::None);
         const auto following = p.render(9.0, {});
-        json::Value bake = json::Value::object();
-        bake["take"] = take.str();
+        auto bake = json::Value::object({{"take", take.str()}});
         const json::Value baked = p.runArgs("take.bake", bake);
         CHECK(baked.find("unrolled")->asBool());
         CHECK(p.app->head().takes.find(take)->follow == model::ClipFollow::None);
@@ -422,9 +417,8 @@ TEST_CASE("a following take's notes compile to the keys model::soundingNotes giv
           R"({"clip": "cl_1", "length": 8, "loop": {"on": true, "start": 0, "length": 4}})");
     p.run("clip.set", R"({"clip": "cl_1", "context": "1: key D minor ~:w\n2: key F minor ~:w"})");
     const model::Id item = layFollowing(p, 2, model::ClipFollow::Key);
-    json::Value slip = json::Value::object();
-    slip["take"] = p.app->head().items.find(item)->activeTake->str();
-    slip["start_offset"] = 1.0;
+    auto slip = json::Value::object(
+        {{"take", p.app->head().items.find(item)->activeTake->str()}, {"start_offset", 1.0}});
     p.runArgs("take.set", slip);
     const model::Session s = p.app->head();
     InstancePool pool = makePool();
@@ -805,9 +799,8 @@ TEST_CASE("a held chord ends at its note-offs whichever way its take's following
                 const model::Id take = *p.app->head().items.find(item)->activeTake;
                 p.runArgs("context.write",
                           contextText("1: key C minor {Fm}:w\n2: {Fm}:w\n3: {Fm}:w"));
-                json::Value set = json::Value::object();
-                set["take"] = take.str();
-                set["follow"] = nameOfFollow(undo ? from : to);
+                auto set = json::Value::object(
+                    {{"take", take.str()}, {"follow", nameOfFollow(undo ? from : to)}});
                 if (undo) p.runArgs("take.set", set);
                 const model::Session before = p.app->head();
                 const auto heardBefore = p.render(3.5, {});
@@ -877,9 +870,10 @@ TEST_CASE("a routed held chord ends at its note-offs across a swap that moves it
             const model::Id take = *p.app->head().items.find(item)->activeTake;
             p.runArgs("context.write", contextText("1: key C minor {Fm}:w\n2: {Fm}:w\n3: {Fm}:w"));
             const model::Session before = p.app->head();
-            json::Value set = json::Value::object();
-            set["take"] = take.str();
-            set["follow"] = to == F::None ? "none" : to == F::Key ? "key" : "chords";
+            auto set = json::Value::object({{"take", take.str()},
+                                            {"follow", to == F::None  ? "none"
+                                                       : to == F::Key ? "key"
+                                                                      : "chords"}});
             p.runArgs("take.set", set);
             heldAcross(p, before, p.app->head(), options, false);
         }

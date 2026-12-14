@@ -537,31 +537,28 @@ void registerProjectCommands(cmd::Registry& registry) {
             if (!found)
                 return a.path ? std::move(found).error().at("/path") : std::move(found).error();
             for (const auto& w : warnings) ctx.warn(w.code, w.message, w.path);
-            json::Value out = json::Value::object();
-            out["source"] = found->source;
+            auto out = json::Value::object({{"source", found->source}});
             if (!found->autosave.empty()) out["autosave"] = found->autosave;
             out["path"] = found->path;
             out["hash"] = found->hash;
             out["catalogue_empty"] = found->catalogueEmpty;
             json::Value list = json::Value::array();
             for (const auto& p : found->plugins) {
-                json::Value e = json::Value::object();
-                e["format"] = p.format;
-                e["id"] = p.id;
-                e["name"] = p.name;
-                e["vendor"] = p.vendor;
-                e["version"] = p.version;
-                e["uses"] = p.uses;
+                auto e = json::Value::object({{"format", p.format},
+                                              {"id", p.id},
+                                              {"name", p.name},
+                                              {"vendor", p.vendor},
+                                              {"version", p.version},
+                                              {"uses", p.uses}});
                 json::Value branches = json::Value::array();
                 for (const auto& b : p.branches) branches.push_back(b);
                 e["branches"] = std::move(branches);
                 if (p.resolved) {
-                    json::Value r = json::Value::object();
-                    r["id"] = p.resolved->id;
-                    r["name"] = p.resolved->name;
-                    r["vendor"] = p.resolved->vendor;
-                    r["version"] = p.resolved->version;
-                    r["path"] = p.resolved->path.string();
+                    auto r = json::Value::object({{"id", p.resolved->id},
+                                                  {"name", p.resolved->name},
+                                                  {"vendor", p.resolved->vendor},
+                                                  {"version", p.resolved->version},
+                                                  {"path", p.resolved->path.string()}});
                     e["resolved"] = std::move(r);
                 } else {
                     e["resolved"] = json::Value();
@@ -572,9 +569,8 @@ void registerProjectCommands(cmd::Registry& registry) {
                 if (p.suspectBuild.empty()) {
                     e["suspect"] = json::Value();
                 } else {
-                    json::Value s = json::Value::object();
-                    s["build"] = p.suspectBuild;
-                    s["attribution"] = p.attribution;
+                    auto s = json::Value::object(
+                        {{"build", p.suspectBuild}, {"attribution", p.attribution}});
                     json::Value incidents = json::Value::array();
                     for (const auto& i : p.incidents) incidents.push_back(i);
                     s["incidents"] = std::move(incidents);

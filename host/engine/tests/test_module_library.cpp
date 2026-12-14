@@ -112,9 +112,7 @@ struct Fixture {
         return requireValue(call(std::move(name), args));
     }
     json::Value write(const std::string& name, const std::string& source) {
-        json::Value args = json::Value::object();
-        args["name"] = name;
-        args["source"] = source;
+        auto args = json::Value::object({{"name", name}, {"source", source}});
         return requireValue(call("module.write", args));
     }
     // Console 9 off, and a rack (rk_1) on a new tr_1 whose Notes (mo_2) gate
@@ -218,9 +216,7 @@ TEST_CASE("module library: the folder's modules load when the app starts") {
 TEST_CASE("module library: ids stay unique") {
     Fixture f;
     std::string vca = f.run("module.get", R"({"type": "vca"})")["source"].asString();
-    json::Value args = json::Value::object();
-    args["name"] = "myvca";
-    args["source"] = vca;
+    auto args = json::Value::object({{"name", "myvca"}, {"source", vca}});
     auto taken = requireError(f.call("module.write", args));
     CHECK(taken.code == "module.id_taken");
     // A fork takes a new id; a second module with that id is refused.
@@ -479,8 +475,7 @@ TEST_CASE("rack.probe: a window that would need gigabytes is refused with a hint
     // A project at 192 kHz, saved, edited and opened again: the lowest standard rate at which
     // 8 ports of the 10 s maximum, heard at a quarter of the speed (40 s of device time), pass
     // the budget (983 MB; at 96 kHz they hold 492 MB and are accepted).
-    json::Value where = json::Value::object();
-    where["path"] = (f.dir / "rate.json").string();
+    auto where = json::Value::object({{"path", (f.dir / "rate.json").string()}});
     REQUIRE(f.call("project.save", where));
     std::string text;
     {
@@ -977,9 +972,7 @@ TEST_CASE("rack presets: a patch brings its own modules to another library") {
     there.run("project.set", R"({"console9": false})");
     there.run("track.add", R"({"name": "Synth"})");
     there.run("rack.add", R"({"track": "tr_1"})");
-    json::Value args = json::Value::object();
-    args["rack"] = "rk_1";
-    args["path"] = saved["path"].asString();
+    auto args = json::Value::object({{"rack", "rk_1"}, {"path", saved["path"].asString()}});
     auto loaded = requireValue(there.call("rack.preset.load", args));
     REQUIRE(loaded.find("installed") != nullptr);
     CHECK(loaded["installed"].at(0).asString() == "level");
@@ -1008,9 +1001,7 @@ TEST_CASE("rack presets: a replayed step does not install modules (ADR-0076)") {
     Fixture there;
     there.run("track.add", R"({"name": "Synth"})");
     there.run("rack.add", R"({"track": "tr_1"})");
-    json::Value args = json::Value::object();
-    args["rack"] = "rk_1";
-    args["path"] = saved["path"].asString();
+    auto args = json::Value::object({{"rack", "rk_1"}, {"path", saved["path"].asString()}});
     auto replayed = requireError(there.app->replay(there.registry, there.app->head(),
                                                    {{"rack.preset.load", args}},
                                                    there.app->versions().nextVersion()));
@@ -1028,8 +1019,7 @@ TEST_CASE("module library: a project keeps copies of the modules it plays") {
     here.run("rack.patch", R"({"rack": "rk_1", "modules": {"lvl": {"type": "com.example.level"}},
                                "cables": [["lvl.out", "mo_1.l"]]})");
     const auto song = here.dir / "song" / "song.json";
-    json::Value args = json::Value::object();
-    args["path"] = song.string();
+    auto args = json::Value::object({{"path", song.string()}});
     REQUIRE(here.call("project.save", args));
     const auto copy = song.parent_path() / "modules" / "level" / "level.cpp";
     REQUIRE(std::filesystem::exists(copy));
@@ -1064,8 +1054,7 @@ TEST_CASE("module library: a save keeps the modules every kept version plays") {
                                "cables": [["lvl.out", "mo_1.l"]]})");
     REQUIRE(here.app->switchBranch("main"));  // main plays no custom module
     const auto song = here.dir / "song" / "song.json";
-    json::Value args = json::Value::object();
-    args["path"] = song.string();
+    auto args = json::Value::object({{"path", song.string()}});
     REQUIRE(here.call("project.save", args));
     CHECK(std::filesystem::exists(song.parent_path() / "modules" / "level" / "level.cpp"));
 
@@ -1101,14 +1090,12 @@ std::filesystem::path portableProject(Fixture& f, const char* library = "level")
     f.run("rack.add", R"({"track":"tr_1"})");
     f.run("module.add", R"({"rack":"rk_1","type":"com.example.level"})");
     const auto song = f.dir / "song" / "song.json";
-    json::Value a = json::Value::object();
-    a["path"] = song.string();
+    auto a = json::Value::object({{"path", song.string()}});
     REQUIRE(f.call("project.save", a));
     return song;
 }
 void openPortable(Fixture& f, const std::filesystem::path& song) {
-    json::Value a = json::Value::object();
-    a["path"] = song.string();
+    auto a = json::Value::object({{"path", song.string()}});
     REQUIRE(f.call("project.open", a));
 }
 }  // namespace
@@ -1155,8 +1142,7 @@ TEST_CASE("module library: project snapshots keep different types with the same 
     REQUIRE(there.app->modules()->find("com.example.other"));
     there.run("module.add", R"({"rack":"rk_1","type":"com.example.other"})");
     const auto exported = there.dir / "export" / "song.json";
-    json::Value a = json::Value::object();
-    a["path"] = exported.string();
+    auto a = json::Value::object({{"path", exported.string()}});
     REQUIRE(there.call("project.save", a));
     Fixture reopened;
     openPortable(reopened, exported);
@@ -1171,8 +1157,7 @@ TEST_CASE("module library: project snapshots preserve occupied destination files
     const auto occupied = destination.parent_path() / "modules" / "level" / "level.cpp";
     const auto unrelated = otherId(kLevel, "com.example.other");
     REQUIRE(writeFileAtomic(occupied, unrelated));
-    json::Value args = json::Value::object();
-    args["path"] = destination.string();
+    auto args = json::Value::object({{"path", destination.string()}});
     REQUIRE(f.call("project.save", args));
     const auto kept = requireValue(readTextFile(occupied, 1 << 20));
     CHECK(kept == unrelated);
@@ -1194,16 +1179,11 @@ TEST_CASE("rack presets: embedded source ids are checked before installation") {
     Fixture f;
     f.run("track.add", R"({"name":"Synth"})");
     f.run("rack.add", R"({"track":"tr_1"})");
-    json::Value doc = json::Value::object();
-    doc["schema"] = "supple.rack-preset/1.0";
-    doc["name"] = "Wrong id";
-    json::Value m = json::Value::object();
-    m["type"] = "com.example.requested";
+    auto doc = json::Value::object({{"schema", "supple.rack-preset/1.0"}, {"name", "Wrong id"}});
+    auto m = json::Value::object({{"type", "com.example.requested"}});
     doc["modules"] = json::Value::array();
     doc["modules"].push_back(m);
-    json::Value src = json::Value::object();
-    src["name"] = "unrelated";
-    src["source"] = kLevel;
+    auto src = json::Value::object({{"name", "unrelated"}, {"source", kLevel}});
     doc["sources"] = json::Value::object();
     doc["sources"]["com.example.first"] = src;
     doc["sources"]["com.example.first"]["source"] = otherId(kLevel, "com.example.first");
@@ -1218,9 +1198,7 @@ TEST_CASE("rack presets: embedded source ids are checked before installation") {
     }
     const auto path = f.dir / "bad-source.json";
     REQUIRE(writeFileAtomic(path, json::writeCanonical(doc)));
-    json::Value a = json::Value::object();
-    a["rack"] = "rk_1";
-    a["path"] = path.string();
+    auto a = json::Value::object({{"rack", "rk_1"}, {"path", path.string()}});
     auto loaded = requireError(f.call("rack.preset.load", a));
     CHECK(f.app->modules()->find("com.example.level") == nullptr);
     CHECK(loaded.code == "rack.preset_module");
@@ -1241,8 +1219,7 @@ TEST_CASE("module library: project open warns when a broken copy falls back to t
     std::string changed = kLevel;
     changed.replace(changed.find("0.25"), 4, "0.5");
     there.write("level", changed);
-    json::Value a = json::Value::object();
-    a["path"] = song.string();
+    auto a = json::Value::object({{"path", song.string()}});
     auto opened = requireValue(there.call("project.open", a));
     const auto* selected = there.app->modules()->find("com.example.level");
     REQUIRE(selected);
@@ -1260,8 +1237,7 @@ TEST_CASE("module library: project open reports unreadable copies with affected 
     REQUIRE(writeFileAtomic(song.parent_path() / "modules" / "level" / "level.cpp",
                             std::string((1 << 20) + 1, ' ')));
     Fixture there;
-    json::Value args = json::Value::object();
-    args["path"] = song.string();
+    auto args = json::Value::object({{"path", song.string()}});
     auto opened = requireValue(there.call("project.open", args));
     REQUIRE(opened.find("warnings"));
     const std::string warning = json::writeCompact(opened["warnings"]);
@@ -1294,9 +1270,8 @@ TEST_CASE("Note Out routes: object endpoints, channel maps, round trip and cycle
     REQUIRE(made->midi);
     CHECK(made->midi->fromChannel == 0);
     CHECK(made->midi->toChannel == 0);
-    json::Value edits = json::Value::object();
-    edits["route"] = route;
-    edits["midi"] = json::parse(R"({"from_channel":3,"to_channel":5})").value();
+    auto edits = json::Value::object(
+        {{"route", route}, {"midi", json::parse(R"({"from_channel":3,"to_channel":5})").value()}});
     auto edited = f.call("route.set", edits);
     REQUIRE(edited);
     auto reopened = requireValue(model::parseProject(model::serializeProject(f.app->head())));
@@ -1304,9 +1279,7 @@ TEST_CASE("Note Out routes: object endpoints, channel maps, round trip and cycle
     CHECK(reopened.routes.find(*id)->midi->fromChannel == 3);
     CHECK(reopened.routes.find(*id)->midi->toChannel == 5);
     auto input = f.run("module.add", R"({"rack":"rk_1","type":"in"})");
-    json::Value feedback = json::Value::object();
-    feedback["from"] = "tr_2";
-    feedback["to"] = input["module"];
+    auto feedback = json::Value::object({{"from", "tr_2"}, {"to", input["module"]}});
     const auto before = model::serializeProject(f.app->head());
     auto cycle = requireError(f.call("route.add", feedback));
     CHECK(cycle.code == "route.cycle");
@@ -1319,8 +1292,7 @@ TEST_CASE("Note Out routes: object endpoints, channel maps, round trip and cycle
     args["volume_db"] = -3;
     auto audio = requireError(f.call("route.add", args));
     CHECK(audio.code == "route.midi");
-    json::Value remove = json::Value::object();
-    remove["module"] = noteOut;
+    auto remove = json::Value::object({{"module", noteOut}});
     REQUIRE(f.call("module.remove", remove));
     CHECK_FALSE(f.app->head().routes.contains(*id));
 }
@@ -1865,11 +1837,8 @@ TEST_CASE("rack.capture: sync joins a batch, async refuses a transaction") {
     f.run("module.add", R"({"rack":"rk_1","type":"notes"})");
     auto capture = *json::parse(R"({"rack":"rk_1","track":"tr_1","pitch":"mo_2.pitch",
         "gate":"mo_2.gate","beats":1,"notes":"voice v; 1: C4:q r:*"})");
-    auto args = json::Value::object();
-    args["steps"] = json::Value::array();
-    auto step = json::Value::object();
-    step["command"] = "rack.capture";
-    step["args"] = capture;
+    auto args = json::Value::object({{"steps", json::Value::array()}});
+    auto step = json::Value::object({{"command", "rack.capture"}, {"args", capture}});
     args["steps"].push_back(step);
     REQUIRE(f.call("batch", args));
     CHECK(f.app->head().items.size() == 1);
@@ -1900,9 +1869,8 @@ TEST_CASE("rack cables: numeric CLAP ids modulate a raw plugin and survive save 
     f.run("cable.add", R"({"from":"mo_2.playing","to":"fx_1.0","amount":0.1})");
     CHECK(f.level() > plain);
     for (const auto* invalid : {"12", "4294967296"}) {
-        auto args = json::Value::object();
-        args["from"] = "mo_2.playing";
-        args["to"] = std::string("fx_1.") + invalid;
+        auto args =
+            json::Value::object({{"from", "mo_2.playing"}, {"to", std::string("fx_1.") + invalid}});
         const auto bad = requireError(f.call("cable.add", args));
         CHECK(bad.code == "rack.port");
         CHECK(bad.path == "/args/to");
@@ -1915,8 +1883,7 @@ TEST_CASE("rack cables: numeric CLAP ids modulate a raw plugin and survive save 
         requireError(f.call("cable.add", *json::parse(R"({"from":"mo_2.playing","to":"fx_1.1"})")));
     CHECK(nonmod.code == "rack.modulation");
     auto saved = f.run("rack.preset.save", R"({"rack":"rk_1","name":"Numeric"})");
-    auto args = json::Value::object();
-    args["path"] = (f.dir / "song.json").string();
+    auto args = json::Value::object({{"path", (f.dir / "song.json").string()}});
     REQUIRE(f.call("project.save", args));
     Fixture reopened;
     REQUIRE(reopened.call("project.open", args));
@@ -1988,9 +1955,7 @@ TEST_CASE("rack cables: numeric keys work in rack.patch and unknown ids name ava
     auto preset = requireValue(json::parse(text));
     preset["cables"].asArray()[0]["to"]["port"] = "999";
     REQUIRE(writeFileAtomic(saved["path"].asString(), json::writeCanonical(preset)));
-    auto args = json::Value::object();
-    args["rack"] = "rk_1";
-    args["path"] = saved["path"];
+    auto args = json::Value::object({{"rack", "rk_1"}, {"path", saved["path"]}});
     auto loaded = requireValue(f.call("rack.preset.load", args));
     REQUIRE(loaded["warnings"].isArray());
     CHECK(loaded["warnings"].asArray().size() == 1);
@@ -2040,9 +2005,8 @@ TEST_CASE("rack cables: loading probes each FX once and skips probes without war
     f.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.gain"})");
     for (int i = 0; i < 4; ++i) {
         f.run("module.add", R"({"rack":"rk_1","type":"transport"})");
-        auto args = json::Value::object();
-        args["from"] = "mo_" + std::to_string(i + 3) + ".playing";
-        args["to"] = "fx_1.0";
+        auto args = json::Value::object(
+            {{"from", "mo_" + std::to_string(i + 3) + ".playing"}, {"to", "fx_1.0"}});
         REQUIRE(f.call("cable.add", args));
     }
     const auto info = requireValue(f.app->findPlugin("com.suppleaudio.test.gain"));
@@ -2073,9 +2037,7 @@ TEST_CASE("rack cables: loading probes each FX once and skips probes without war
     // The preset's normal patch preparation reuses a scratch instance; count
     // only the additional restored probe used to check its four cables.
     REQUIRE(f.app->fxSchema(*f.app->head().fx.find({model::Kind::Fx, 1})));
-    auto args = json::Value::object();
-    args["rack"] = "rk_1";
-    args["path"] = saved["path"];
+    auto args = json::Value::object({{"rack", "rk_1"}, {"path", saved["path"]}});
     before = control->creates();
     REQUIRE(f.call("rack.preset.load", args));
     CHECK(control->creates() == before + 1);
@@ -2087,9 +2049,8 @@ TEST_CASE("rack cables: numeric ids reject leading zeros with a canonical hint")
     f.run("module.add", R"({"rack":"rk_1","type":"transport"})");
     f.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.gain"})");
     for (auto key : {"00", "012"}) {
-        auto args = json::Value::object();
-        args["from"] = "mo_2.playing";
-        args["to"] = std::string("fx_1.") + key;
+        auto args =
+            json::Value::object({{"from", "mo_2.playing"}, {"to", std::string("fx_1.") + key}});
         const auto bad = requireError(f.call("cable.add", args));
         CHECK(bad.code == "rack.port");
         CHECK(bad.hint == std::string("use the canonical parameter id ") +

@@ -348,14 +348,12 @@ std::unique_ptr<ui::Node> TransportBar::build() {
     punch_ = symbolButton("transport.punch", Symbol::Punch, "punch", [this] {
         // No action: the punch range is set elsewhere (P5.6); the button only
         // toggles it.
-        json::Value args = json::Value::object();
-        args["enabled"] = !app_.punch().enabled;
+        auto args = json::Value::object({{"enabled", !app_.punch().enabled}});
         auto r = dispatcher_.execute({"transport.punch", std::move(args), kOrigin});
         if (!r && actions_.onError) actions_.onError(r.error().message);
     });
     click_ = symbolButton("transport.metronome", Symbol::Click, "click", [this] {
-        json::Value args = json::Value::object();
-        args["enabled"] = !app_.metronome().enabled;
+        auto args = json::Value::object({{"enabled", !app_.metronome().enabled}});
         auto r = dispatcher_.execute({"transport.metronome", std::move(args), kOrigin});
         if (!r && actions_.onError) actions_.onError(r.error().message);
         sync();
@@ -414,8 +412,7 @@ std::unique_ptr<ui::Node> TransportBar::build() {
             return;
         }
         const double value = positionRate(position, actions_.playrateRange);
-        json::Value args = json::Value::object();
-        args["rate"] = value;
+        auto args = json::Value::object({{"rate", value}});
         cmd::Origin origin = kOrigin;
         if (g == ui::Gesture::Move)
             origin.gesture = "transport.rate:" + std::to_string(rateGesture_);
@@ -527,9 +524,7 @@ std::optional<std::chrono::steady_clock::time_point> TransportBar::nextDeadline(
 }
 
 json::Value TransportBar::saveLayout() const {
-    json::Value value = json::Value::object();
-    value["playrate_range"] = kRateRanges[actions_.playrateRange].name;
-    return value;
+    return json::Value::object({{"playrate_range", kRateRanges[actions_.playrateRange].name}});
 }
 
 void TransportBar::loadLayout(const json::Value& value) {
@@ -631,15 +626,13 @@ void TransportBar::openTempoForm() {
         json::Value points = json::Value::array();
         bool first = true;
         for (const time::TempoPoint& p : app_.head().timeMap->tempo()) {
-            json::Value point = json::Value::object();
-            point["beat"] = p.beat;
-            point["bpm"] = first ? bpm : p.bpm;
-            point["ramp"] = p.shape == time::TempoShape::Ramp;
+            auto point = json::Value::object({{"beat", p.beat},
+                                              {"bpm", first ? bpm : p.bpm},
+                                              {"ramp", p.shape == time::TempoShape::Ramp}});
             points.push_back(std::move(point));
             first = false;
         }
-        json::Value args = json::Value::object();
-        args["points"] = std::move(points);
+        auto args = json::Value::object({{"points", std::move(points)}});
         auto r = dispatcher_.execute({"tempo.set", std::move(args), kOrigin});
         if (!r && actions_.onError)
             actions_.onError(r.error().message);
@@ -668,9 +661,7 @@ void TransportBar::openMeterForm() {
     auto& field = form->emplace<ui::TextField>("meter.field", meterText(*app_.head().timeMap));
     field.layout.height = ui::SizeRule::fixed(24);
     auto apply = [this, &field] {
-        json::Value args = json::Value::object();
-        args["bar"] = 1;
-        args["meter"] = field.text();
+        auto args = json::Value::object({{"bar", 1}, {"meter", field.text()}});
         auto r = dispatcher_.execute({"timesig.set", std::move(args), kOrigin});
         if (!r && actions_.onError)
             actions_.onError(r.error().message);

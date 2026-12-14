@@ -114,9 +114,7 @@ model::Id levelLane(Vst3App& rig, const char* mode) {
     const json::Value added =
         rig.run("env.add", R"({"fx":"fx_1","param":"Level","points":[{"beat":0,"value":0.5}]})");
     const auto env = *model::Id::parse(added.find("env")->asString());
-    json::Value set = json::Value::object();
-    set["env"] = env.str();
-    set["mode"] = mode;
+    auto set = json::Value::object({{"env", env.str()}, {"mode", mode}});
     rig.run("env.set", set);
     return env;
 }
@@ -181,9 +179,8 @@ struct EchoRig {
                 if (modulation.empty()) modulation = id;
             }
             REQUIRE(app->commitTransaction(routing));
-            json::Value fast = json::Value::object();
-            fast["module"] = made2.find("module")->asString();
-            fast["params"] = j(R"({"rate": 5})");
+            auto fast = json::Value::object(
+                {{"module", made2.find("module")->asString()}, {"params", j(R"({"rate": 5})")}});
             call("module.set", fast);
         } else {
             json::Value add = j(R"({"track":"tr_1"})");
@@ -193,24 +190,19 @@ struct EchoRig {
             target["target"]["param"] = vst3Param;
             const json::Value made2 = call("modulate", target);
             modulation = made2.find("modulation")->asString();
-            json::Value fast = json::Value::object();
-            fast["module"] = made2.find("module")->asString();
-            fast["params"] = j(R"({"rate": 5})");
+            auto fast = json::Value::object(
+                {{"module", made2.find("module")->asString()}, {"params", j(R"({"rate": 5})")}});
             call("module.set", fast);
         }
         for (const auto& e : app->head().envelopes)
             if (e.value->target.object == fx) {
                 env = e.id;
-                json::Value set = json::Value::object();
-                set["env"] = env.str();
-                set["mode"] = mode;
+                auto set = json::Value::object({{"env", env.str()}, {"mode", mode}});
                 call("env.set", set);
             }
         REQUIRE(env.n != 0);
         if (isolation) {
-            json::Value iso = json::Value::object();
-            iso["fx"] = "fx_1";
-            iso["isolation"] = isolation;
+            auto iso = json::Value::object({{"fx", "fx_1"}, {"isolation", isolation}});
             call("fx.set", iso);
         }
     }

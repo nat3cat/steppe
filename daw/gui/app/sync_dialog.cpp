@@ -179,8 +179,8 @@ void SyncDialog::build() {
                   {"50", "Keep playing for 50 frames"},
                   {"100", "Keep playing for 100 frames"}},
                  lossValue(s), [this](const std::string& v) {
-                     json::Value args = json::Value::object();
-                     args["on_loss"] = v == "stop" ? "stop" : "freewheel";
+                     auto args =
+                         json::Value::object({{"on_loss", v == "stop" ? "stop" : "freewheel"}});
                      if (v != "stop") args["freewheel_frames"] = std::atoi(v.c_str());
                      (void)set(args);
                  });

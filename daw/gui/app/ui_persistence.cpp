@@ -63,8 +63,7 @@ std::filesystem::path UiPersistence::fileFor(const std::filesystem::path& projec
 }
 
 json::Value UiPersistence::collect() const {
-    json::Value doc = json::Value::object();
-    doc["schema"] = "supple.ui/1.0";
+    auto doc = json::Value::object({{"schema", "supple.ui/1.0"}});
     for (const Section& s : sections_) doc[s.name] = s.save();
     return doc;
 }

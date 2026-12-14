@@ -421,13 +421,12 @@ void removeModule(model::EditTxn& t, const model::Session& s, Id module) {
 
 // Exposed to the module library's commands (module_commands.cpp).
 json::Value describeModuleType(const rack::ModuleType& t) {
-    json::Value out = json::Value::object();
-    out["type"] = t.id();
-    out["name"] = t.info().name;
-    out["origin"] = std::string(rack::originName(t.origin()));
-    out["vendor"] = t.info().vendor;
-    out["version"] = t.info().version;
-    out["description"] = t.info().description;
+    auto out = json::Value::object({{"type", t.id()},
+                                    {"name", t.info().name},
+                                    {"origin", std::string(rack::originName(t.origin()))},
+                                    {"vendor", t.info().vendor},
+                                    {"version", t.info().version},
+                                    {"description", t.info().description}});
     if (!t.path().empty()) out["path"] = t.path();
     if (t.code() && !t.code()->factoryPatches().empty()) {
         json::Value presets = json::Value::array();
@@ -443,10 +442,8 @@ json::Value describeModuleType(const rack::ModuleType& t) {
     json::Value knobs = json::Value::array();
     for (const auto& p : t.params()) {
         if (p.output || p.hidden) continue;
-        json::Value k = json::Value::object();
-        k["key"] = p.key;
-        k["name"] = p.name;
-        k["kind"] = std::string(kindName(p.kind));
+        auto k = json::Value::object(
+            {{"key", p.key}, {"name", p.name}, {"kind", std::string(kindName(p.kind))}});
         if (!unitName(p.unit).empty()) k["unit"] = std::string(unitName(p.unit));
         if (p.kind != sd::ParamModel::Kind::Choice && p.kind != sd::ParamModel::Kind::Toggle) {
             k["min"] = p.min;
@@ -468,10 +465,8 @@ json::Value describeModuleType(const rack::ModuleType& t) {
         json::Value ports = json::Value::array();
         for (int k : output ? t.outputs() : t.inputs()) {
             const sd::PortModel& p = t.ports()[static_cast<std::size_t>(k)];
-            json::Value x = json::Value::object();
-            x["key"] = p.key;
-            x["name"] = p.name;
-            x["signal"] = std::string(signalName(p.signal));
+            auto x = json::Value::object(
+                {{"key", p.key}, {"name", p.name}, {"signal", std::string(signalName(p.signal))}});
             if (!p.description.empty()) x["help"] = p.description;
             if (!output && p.normal != 0) x["normal"] = p.normal;
             if (!p.group.empty()) x["group"] = p.group;
@@ -703,10 +698,8 @@ std::map<Id, bool> feedbackOf(const model::Session& s, Id rack) {
 json::Value moduleEntry(EngineApp& a, const model::Session& s, Id id, bool full) {
     const model::RackModule& m = *s.modules.find(id);
     const auto type = typeOfModule(a, m);
-    json::Value e = json::Value::object();
-    e["module"] = id.str();
-    e["type"] = m.type;
-    e["name"] = type ? type->info().name : m.type;
+    auto e = json::Value::object(
+        {{"module", id.str()}, {"type", m.type}, {"name", type ? type->info().name : m.type}});
     const std::string label = model::moduleLabel(s, id);
     if (!label.empty()) e["label"] = label;
     e["x"] = m.x;
@@ -746,16 +739,14 @@ json::Value outsOf(const model::Session& s, Id rack) {
     json::Value outs = json::Value::array();
     for (const auto& e : s.modules) {
         if (e.value->rack != rack || e.value->type != model::kOutModule) continue;
-        json::Value o = json::Value::object();
-        o["module"] = e.id.str();
-        o["label"] = model::moduleLabel(s, e.id);
+        auto o =
+            json::Value::object({{"module", e.id.str()}, {"label", model::moduleLabel(s, e.id)}});
         json::Value feeds = json::Value::array(), sends = json::Value::array();
         for (const auto& r : s.routes)
             if (r.value->from.module == e.id && r.value->to.track) {
                 if (model::rackSendHome(s, *r.value)) {  // ADR-0075
-                    json::Value send = json::Value::object();
-                    send["route"] = r.id.str();
-                    send["to"] = r.value->to.track->str();
+                    auto send = json::Value::object(
+                        {{"route", r.id.str()}, {"to", r.value->to.track->str()}});
                     sends.push_back(std::move(send));
                 } else {
                     feeds.push_back(r.value->to.track->str());
@@ -927,11 +918,8 @@ void registerRackAddCommand(cmd::Registry& registry) {
             const Id route = t.create(r);
             t.modify<model::Track>(track, [&](model::Track& x) { x.record.input = route; });
         }
-        json::Value out_ = json::Value::object();
-        out_["rack"] = rack.str();
-        out_["track"] = track.str();
-        out_["out"] = outId.str();
-        return out_;
+        return json::Value::object(
+            {{"rack", rack.str()}, {"track", track.str()}, {"out", outId.str()}});
     };
     addChecked(registry, std::move(c));
 }
@@ -1014,10 +1002,9 @@ void registerRackListCommand(cmd::Registry& registry) {
         const model::Session s = app(ctx).view();
         json::Value racks = json::Value::array();
         for (const auto& r : s.racks) {
-            json::Value e = json::Value::object();
-            e["rack"] = r.id.str();
-            e["name"] = model::rackLabel(s, r.id);
-            e["track"] = r.value->track.str();
+            auto e = json::Value::object({{"rack", r.id.str()},
+                                          {"name", model::rackLabel(s, r.id)},
+                                          {"track", r.value->track.str()}});
             std::int64_t modules = 0, cables = 0;
             for (const auto& m : s.modules) modules += m.value->rack == r.id;
             for (const auto& cb : s.cables) cables += model::rackOfEnd(s, cb.value->from) == r.id;
@@ -1026,9 +1013,7 @@ void registerRackListCommand(cmd::Registry& registry) {
             e["outs"] = outsOf(s, r.id);
             racks.push_back(std::move(e));
         }
-        json::Value out = json::Value::object();
-        out["racks"] = std::move(racks);
-        return out;
+        return json::Value::object({{"racks", std::move(racks)}});
     };
     addChecked(registry, std::move(c));
 }
@@ -1066,10 +1051,9 @@ void registerRackGetCommand(cmd::Registry& registry) {
         auto id = rackId(s, a.rack);
         if (!id) return std::move(id).error();
         const bool full = a.detail && *a.detail == "full";
-        json::Value out = json::Value::object();
-        out["rack"] = id->str();
-        out["name"] = model::rackLabel(s, *id);
-        out["track"] = s.racks.find(*id)->track.str();
+        auto out = json::Value::object({{"rack", id->str()},
+                                        {"name", model::rackLabel(s, *id)},
+                                        {"track", s.racks.find(*id)->track.str()}});
         json::Value modules = json::Value::array(), problems = json::Value::array();
         for (const auto& m : s.modules) {
             if (m.value->rack != *id) continue;
@@ -1081,10 +1065,9 @@ void registerRackGetCommand(cmd::Registry& registry) {
         json::Value cables = json::Value::array();
         for (const auto& cb : s.cables) {
             if (model::rackOfEnd(s, cb.value->from) != *id) continue;
-            json::Value x = json::Value::object();
-            x["cable"] = cb.id.str();
-            x["from"] = cb.value->from.str();
-            x["to"] = cb.value->to.str();
+            auto x = json::Value::object({{"cable", cb.id.str()},
+                                          {"from", cb.value->from.str()},
+                                          {"to", cb.value->to.str()}});
             if (cb.value->amount) x["amount"] = *cb.value->amount;
             if (!cb.value->color.empty()) x["color"] = cb.value->color;
             auto fb = feedback.find(cb.id);
@@ -1136,9 +1119,9 @@ void registerRackGetCommand(cmd::Registry& registry) {
         out["note_outs"] = json::Value::array();
         for (const auto& [module, latency] : latencies.outputs)
             if (s.modules.find(module) && s.modules.find(module)->type == model::kNotesOutModule) {
-                auto output = json::Value::object();
-                output["module"] = module.str();
-                output["latency_samples"] = available ? json::Value(latency) : json::Value();
+                auto output = json::Value::object(
+                    {{"module", module.str()},
+                     {"latency_samples", available ? json::Value(latency) : json::Value()}});
                 out["note_outs"].push_back(std::move(output));
             }
         out["problems"] = std::move(problems);
@@ -1183,17 +1166,14 @@ void registerModuleListCommand(cmd::Registry& registry) {
                 tagged |= a.tag && lower(*a.tag) == lower(tag);
             }
             if (!tagged || (!q.empty() && text.find(q) == std::string::npos)) continue;
-            json::Value e = json::Value::object();
-            e["type"] = t.id();
-            e["name"] = t.info().name;
-            e["tags"] = std::move(tags);
-            e["origin"] = std::string(rack::originName(t.origin()));
-            e["description"] = t.info().description;
-            types.push_back(std::move(e));
+            types.push_back(
+                json::Value::object({{"type", t.id()},
+                                     {"name", t.info().name},
+                                     {"tags", std::move(tags)},
+                                     {"origin", std::string(rack::originName(t.origin()))},
+                                     {"description", t.info().description}}));
         }
-        json::Value out = json::Value::object();
-        out["types"] = std::move(types);
-        return out;
+        return json::Value::object({{"types", std::move(types)}});
     };
     addChecked(registry, std::move(c));
 }
@@ -1569,10 +1549,7 @@ void registerModuleDuplicateCommand(cmd::Registry& registry) {
                 copy.to.object = to->second;
                 cables.push_back(t.create(copy).str());
             }
-        json::Value out = json::Value::object();
-        out["modules"] = std::move(made);
-        out["cables"] = std::move(cables);
-        return out;
+        return json::Value::object({{"modules", std::move(made)}, {"cables", std::move(cables)}});
     };
     addChecked(registry, std::move(c));
 }
@@ -1625,9 +1602,7 @@ void registerModuleRandomizeCommand(cmd::Registry& registry) {
         auto params = mergeParams(*type, m.params, given, "/params");
         if (!params) return std::move(params).error();
         e.txn().modify<model::RackModule>(*id, [&](model::RackModule& x) { x.params = *params; });
-        json::Value out = json::Value::object();
-        out["params"] = *params;
-        return out;
+        return json::Value::object({{"params", *params}});
     };
     addChecked(registry, std::move(c));
 }
@@ -1735,10 +1710,8 @@ void registerCableAddCommand(cmd::Registry& registry) {
         const Id id = e.txn().create(cable);
         const auto preview = e.txn().preview();
         const auto feedback = feedbackOf(preview, *rack);
-        json::Value out = json::Value::object();
-        out["cable"] = id.str();
-        out["feedback"] = feedback.count(id) && feedback.at(id);
-        return out;
+        return json::Value::object(
+            {{"cable", id.str()}, {"feedback", feedback.count(id) && feedback.at(id)}});
     };
     addChecked(registry, std::move(c));
 }
@@ -1898,8 +1871,7 @@ Result<json::Value> encodePreset(EngineApp& a, const model::Session& s, const st
     json::Value modules = json::Value::array(), sources = json::Value::object();
     for (std::size_t k = 0; k < ids.size(); ++k) {
         const model::RackModule& m = *s.modules.find(ids[k]);
-        json::Value o = json::Value::object();
-        o["type"] = m.type;
+        auto o = json::Value::object({{"type", m.type}});
         if (!m.version.empty()) o["version"] = m.version;
         if (!m.label.empty()) o["label"] = m.label;
         o["x"] = m.x - left;
@@ -1947,9 +1919,7 @@ Result<json::Value> encodePreset(EngineApp& a, const model::Session& s, const st
         if (!cb.color.empty()) c["color"] = cb.color;
         cables.push_back(std::move(c));
     }
-    json::Value doc = json::Value::object();
-    doc["schema"] = std::string(kRackPresetSchema);
-    doc["name"] = name;
+    auto doc = json::Value::object({{"schema", std::string(kRackPresetSchema)}, {"name", name}});
     if (!description.empty()) doc["description"] = description;
     doc["modules"] = std::move(modules);
     doc["cables"] = std::move(cables);
@@ -2158,11 +2128,10 @@ void registerRackPresetCommands(cmd::Registry& registry) {
                 }
                 return error;
             }
-            json::Value out = json::Value::object();
-            out["path"] = path->string();
-            out["modules"] = static_cast<std::int64_t>(ids.size());
-            out["cables"] = static_cast<std::int64_t>((*doc)["cables"].asArray().size());
-            return out;
+            return json::Value::object(
+                {{"path", path->string()},
+                 {"modules", static_cast<std::int64_t>(ids.size())},
+                 {"cables", static_cast<std::int64_t>((*doc)["cables"].asArray().size())}});
         };
         addChecked(registry, std::move(c));
     }();
@@ -2231,11 +2200,8 @@ void registerRackPresetCommands(cmd::Registry& registry) {
             const bool join = a.io.value_or("join") == "join";
             json::Value warnings = json::Value::array(), installed = json::Value::array();
             auto warn = [&](const char* code, const std::string& message, const std::string& at) {
-                json::Value w = json::Value::object();
-                w["code"] = code;
-                w["message"] = message;
-                w["path"] = at;
-                warnings.push_back(std::move(w));
+                warnings.push_back(
+                    json::Value::object({{"code", code}, {"message", message}, {"path", at}}));
             };
             // Validate every source before installing any, including copies of
             // already installed types: each source must declare its map key.
@@ -2514,9 +2480,8 @@ void registerRackPresetCommands(cmd::Registry& registry) {
                 cable.color = p.color;
                 madeCables.push_back(t.create(cable).str());
             }
-            json::Value out = json::Value::object();
-            out["modules"] = std::move(modules);
-            out["cables"] = std::move(madeCables);
+            auto out = json::Value::object(
+                {{"modules", std::move(modules)}, {"cables", std::move(madeCables)}});
             if (!installed.asArray().empty()) out["installed"] = std::move(installed);
             if (!warnings.asArray().empty()) out["warnings"] = std::move(warnings);
             return out;
@@ -2569,8 +2534,7 @@ void registerRackPresetCommands(cmd::Registry& registry) {
                 if (!query.empty() && lower(name).find(query) == std::string::npos &&
                     lower(description).find(query) == std::string::npos)
                     return std::nullopt;
-                json::Value row = json::Value::object();
-                row["name"] = name;
+                auto row = json::Value::object({{"name", name}});
                 if (!description.empty()) row["description"] = description;
                 row["modules"] = static_cast<std::int64_t>(doc.find("modules")->asArray().size());
                 const auto* cables = doc.find("cables");
@@ -2594,10 +2558,9 @@ void registerRackPresetCommands(cmd::Registry& registry) {
                 }
                 auto doc = readPreset(it->path());
                 if (!doc) {
-                    json::Value w = json::Value::object();
-                    w["code"] = doc.error().code;
-                    w["message"] = doc.error().message;
-                    w["path"] = it->path().string();
+                    auto w = json::Value::object({{"code", doc.error().code},
+                                                  {"message", doc.error().message},
+                                                  {"path", it->path().string()}});
                     warnings.push_back(std::move(w));
                     continue;
                 }
@@ -2622,8 +2585,7 @@ void registerRackPresetCommands(cmd::Registry& registry) {
                       [](const auto& x, const auto& y) { return x.first < y.first; });
             json::Value presets = json::Value::array();
             for (auto& r : rows) presets.push_back(std::move(r.second));
-            json::Value out = json::Value::object();
-            out["presets"] = std::move(presets);
+            auto out = json::Value::object({{"presets", std::move(presets)}});
             if (!warnings.asArray().empty()) out["warnings"] = std::move(warnings);
             return out;
         };
@@ -2658,9 +2620,7 @@ void registerRackPresetCommands(cmd::Registry& registry) {
             if (!fs::remove(*path, ec) || ec)
                 return Error("rack.preset", "cannot delete " + path->string() + ": " + ec.message(),
                              "/name", "check the folder's permissions");
-            json::Value out = json::Value::object();
-            out["path"] = path->string();
-            return out;
+            return json::Value::object({{"path", path->string()}});
         };
         addChecked(registry, std::move(c));
     }();
@@ -2704,11 +2664,10 @@ Result<std::pair<Id, std::string>> learnTarget(EngineApp& e, const model::Sessio
 }
 
 json::Value knobLearnJson(Id module, const model::ParamLearn& l) {
-    json::Value v = json::Value::object();
-    v["module"] = module.str();
-    v["param"] = l.param;
-    v["midi"] = model::midiControlSchema().encode(l.control);
-    v["control"] = describe(l.control);
+    auto v = json::Value::object({{"module", module.str()},
+                                  {"param", l.param},
+                                  {"midi", model::midiControlSchema().encode(l.control)},
+                                  {"control", describe(l.control)}});
     if (l.mode != model::ControlMode::Absolute)
         v["mode"] = model::controlModeSchema().encode(l.mode);
     if (l.softTakeover) v["soft_takeover"] = true;
@@ -2751,10 +2710,8 @@ void registerModuleLearnCommands(cmd::Registry& registry) {
                 std::sort(m.learn.begin(), m.learn.end(),
                           [](const auto& x, const auto& y) { return x.param < y.param; });
             });
-            json::Value out = json::Value::object();
-            out["param"] = learn.param;
-            out["control"] = describe(learn.control);
-            return out;
+            return json::Value::object(
+                {{"param", learn.param}, {"control", describe(learn.control)}});
         };
         addChecked(registry, std::move(c));
     }();
@@ -2810,9 +2767,7 @@ void registerModuleLearnCommands(cmd::Registry& registry) {
                 for (const auto& m : s.modules)
                     for (const auto& l : m.value->learn) learn.push_back(knobLearnJson(m.id, l));
             }
-            json::Value out = json::Value::object();
-            out["learn"] = std::move(learn);
-            return out;
+            return json::Value::object({{"learn", std::move(learn)}});
         };
         registry.add(std::move(c));
     }();
@@ -3157,22 +3112,15 @@ void registerRackArrangeCommand(cmd::Registry& registry) {
             const model::RackModule& m = *s.modules.find(ids[k]);
             const double x = clampCoordinate(places[k].first),
                          y = clampCoordinate(places[k].second);
-            json::Value at = json::Value::object();
-            at["x"] = x;
-            at["y"] = y;
+            auto at = json::Value::object({{"x", x}, {"y", y}});
             moved[ids[k].str()] = std::move(at);
             if (x == m.x && y == m.y) continue;
-            json::Value args = json::Value::object();
-            args["module"] = ids[k].str();
-            args["x"] = x;
-            args["y"] = y;
+            auto args = json::Value::object({{"module", ids[k].str()}, {"x", x}, {"y", y}});
             auto set =
                 invokeCommand("module.set", std::move(args), ctx, "/modules/" + std::to_string(k));
             if (!set) return std::move(set).error();
         }
-        json::Value out = json::Value::object();
-        out["modules"] = std::move(moved);
-        return out;
+        return json::Value::object({{"modules", std::move(moved)}});
     };
     addChecked(registry, std::move(c));
 }
@@ -3368,9 +3316,8 @@ void registerRackPatchCommand(cmd::Registry& registry) {
         };
         json::Value cables = json::Value::array();
         for (std::size_t k = 0; k < wires.size(); ++k) {
-            json::Value args = json::Value::object();
-            args["from"] = endText(wires[k].from, false);
-            args["to"] = endText(wires[k].to, true);
+            auto args = json::Value::object(
+                {{"from", endText(wires[k].from, false)}, {"to", endText(wires[k].to, true)}});
             if (wires[k].amount) args["amount"] = *wires[k].amount;
             if (wires[k].color) args["color"] = *wires[k].color;
             auto added =
@@ -3378,10 +3325,7 @@ void registerRackPatchCommand(cmd::Registry& registry) {
             if (!added) return std::move(added).error();
             cables.push_back((*added)["cable"].asString());
         }
-        json::Value out = json::Value::object();
-        out["modules"] = std::move(ids);
-        out["cables"] = std::move(cables);
-        return out;
+        return json::Value::object({{"modules", std::move(ids)}, {"cables", std::move(cables)}});
     };
     addChecked(registry, std::move(c));
 }

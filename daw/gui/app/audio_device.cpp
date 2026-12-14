@@ -361,8 +361,7 @@ AudioDeviceDialog::AudioDeviceDialog(ui::Root& root, cmd::Dispatcher& dispatcher
       settings_(std::move(settings)),
       save_(std::move(save)) {
     enumerate = [this]() -> Result<std::vector<engine::AudioDevice>> {
-        json::Value args = json::Value::object();
-        args["backend"] = "portaudio";
+        auto args = json::Value::object({{"backend", "portaudio"}});
         auto listed = dispatcher_.execute({"engine.devices", std::move(args), kOrigin});
         if (!listed) return std::move(listed).error();
         std::vector<engine::AudioDevice> out;

@@ -337,10 +337,8 @@ schema::Schema<Args> argsSchema() {
         const auto selectors = selectorSchema();
         const auto settings = rs::settingsSchema();
         std::set<std::string> selectorNames, settingNames;
-        json::Value spec = json::Value::object();
-        spec["type"] = "object";
-        spec["title"] = "render_args";
-        spec["properties"] = json::Value::object();
+        auto spec = json::Value::object(
+            {{"type", "object"}, {"title", "render_args"}, {"properties", json::Value::object()}});
         for (const auto& [names, exported] : {std::pair{&settingNames, settings.jsonSchema()},
                                               std::pair{&selectorNames, selectors.jsonSchema()}})
             for (const auto& p : exported.find("properties")->asObject()) {
@@ -1170,9 +1168,8 @@ Result<RenderPlan> plan(EngineApp& app, rs::Source operation, const Args& a, boo
             for (const auto& entry : s.tracks)
                 if (entry.value->parent == model::kMaster) {
                     if (controlOnlyChannel(app, s, entry.id)) {
-                        json::Value skip = json::Value::object();
-                        skip["track"] = entry.id.str();
-                        skip["reason"] = "no_audio";
+                        auto skip = json::Value::object(
+                            {{"track", entry.id.str()}, {"reason", "no_audio"}});
                         skip["detail"] =
                             "its racks have no Out module, so only control signals leave them, "
                             "and nothing else feeds it; name it in tracks to render it anyway";
@@ -1257,9 +1254,9 @@ json::Value dryRunList(const RenderPlan& p) {
         entry["exists"] = task.exists;
         json::Value outputs = json::Value::array();
         for (const auto& o : task.outputs) {
-            json::Value file = json::Value::object();
-            file["path"] = o.path.string();
-            file["format"] = std::string(rs::formatName(o.encoding.format));
+            auto file =
+                json::Value::object({{"path", o.path.string()},
+                                     {"format", std::string(rs::formatName(o.encoding.format))}});
             if (o.encoding.bitDepth) file["bit_depth"] = o.encoding.bitDepth;
             file["sample_rate"] = o.encoding.sampleRate;
             outputs.push_back(std::move(file));
@@ -1327,8 +1324,7 @@ struct Written {
     json::Value unfinished = json::Value::array();
     std::optional<json::Value> result() const {
         if (!files.size() && !unfinished.size()) return std::nullopt;
-        json::Value out = json::Value::object();
-        out["files"] = files;
+        auto out = json::Value::object({{"files", files}});
         if (unfinished.size()) out["unfinished_task_files"] = unfinished;
         return out;
     }
@@ -1495,9 +1491,7 @@ void addTimeMap(json::Value& entry, const model::Session& s, double startSeconds
             truncated = true;
             break;
         }
-        json::Value line = json::Value::object();
-        line["bar"] = bar;
-        line["time_s"] = fileTime(seconds);
+        auto line = json::Value::object({{"bar", bar}, {"time_s", fileTime(seconds)}});
         const auto meter = map.meterAt(bar);
         if (meter.numerator != shown.numerator || meter.denominator != shown.denominator) {
             line["meter"] =
@@ -1515,12 +1509,11 @@ void addTimeMap(json::Value& entry, const model::Session& s, double startSeconds
         const double seconds = time ? m.pos : map.secondsAt(m.pos);
         if (seconds < startSeconds - 1e-9 || seconds > endSeconds + 1e-9) continue;
         const auto place = map.barBeat(time ? map.beatAt(m.pos) : m.pos);
-        json::Value line = json::Value::object();
-        line["id"] = marker.id.str();
-        line["name"] = m.name;
-        line["bar"] = place.bar;
-        line["beat"] = round4(place.beat + place.fraction);
-        line["time_s"] = fileTime(seconds);
+        auto line = json::Value::object({{"id", marker.id.str()},
+                                         {"name", m.name},
+                                         {"bar", place.bar},
+                                         {"beat", round4(place.beat + place.fraction)},
+                                         {"time_s", fileTime(seconds)}});
         found.emplace_back(seconds, std::move(line));
     }
     std::stable_sort(found.begin(), found.end(),
@@ -1620,9 +1613,9 @@ Result<json::Value> runTasks(RunContext& run, const RenderPlan& p,
             if (!bytes) return std::move(bytes).error();
             SUPPLE_TRY(writeOutput(file.path, *bytes));
             if (written) written->unfinished.push_back(file.path.string());
-            json::Value o = json::Value::object();
-            o["path"] = file.path.string();
-            o["format"] = std::string(rs::formatName(file.encoding.format));
+            auto o = json::Value::object(
+                {{"path", file.path.string()},
+                 {"format", std::string(rs::formatName(file.encoding.format))}});
             if (file.encoding.bitDepth) o["bit_depth"] = file.encoding.bitDepth;
             o["sample_rate"] = file.encoding.sampleRate;
             if (checks.loudnessMode || checks.ceiling || *e.report) {
@@ -1676,8 +1669,7 @@ Result<json::Value> runTasks(RunContext& run, const RenderPlan& p,
             (void)run.jobs->progress(run.job, static_cast<double>(i + 1) / p.tasks.size(),
                                      "rendered " + task.label);
     }
-    json::Value result = json::Value::object();
-    result["files"] = std::move(files);
+    auto result = json::Value::object({{"files", std::move(files)}});
     if (skipped.size()) result["skipped"] = std::move(skipped);
     return result;
 }
@@ -1850,14 +1842,12 @@ void postAddToProject(EngineApp& app, RenderTarget target, cmd::Dispatcher& disp
             auto done =
                 dispatcher.transact("Add renders to project", origin, [&]() -> Result<json::Value> {
                     for (const auto& [path, start] : add) {
-                        json::Value track = json::Value::object();
-                        track["name"] = fs::path(path).stem().string();
+                        auto track =
+                            json::Value::object({{"name", fs::path(path).stem().string()}});
                         auto t = dispatcher.execute({"track.add", std::move(track), origin});
                         if (!t) return t;
-                        json::Value item = json::Value::object();
-                        item["track"] = (*t)["track"];
-                        item["position"] = start;
-                        item["audio_file"] = path;
+                        auto item = json::Value::object(
+                            {{"track", (*t)["track"]}, {"position", start}, {"audio_file", path}});
                         if (auto i = dispatcher.execute({"item.add", std::move(item), origin}); !i)
                             return i;
                     }
@@ -1885,14 +1875,12 @@ struct QueueRunArgs {
 };
 
 json::Value queueEntry(const EngineApp::QueuedRender& q) {
-    json::Value e = json::Value::object();
-    e["id"] = q.id;
-    e["command"] = q.command;
-    e["label"] = q.label;
-    e["version"] = static_cast<std::int64_t>(q.version);
-    e["files"] = q.files;
-    e["args"] = q.args;
-    return e;
+    return json::Value::object({{"id", q.id},
+                                {"command", q.command},
+                                {"label", q.label},
+                                {"version", static_cast<std::int64_t>(q.version)},
+                                {"files", q.files},
+                                {"args", q.args}});
 }
 
 // One queued render ready to run: its stored arguments decoded and planned.
@@ -2048,9 +2036,7 @@ void registerQueueCommands(cmd::Registry& registry) {
             json::Value list = json::Value::array();
             for (const auto& q : ctx.service<EngineApp>().renderQueue())
                 list.push_back(queueEntry(q));
-            json::Value out = json::Value::object();
-            out["queue"] = std::move(list);
-            return out;
+            return json::Value::object({{"queue", std::move(list)}});
         };
         registry.add(std::move(c));
     }
@@ -2118,10 +2104,8 @@ void registerQueueCommands(cmd::Registry& registry) {
             const cmd::Origin origin = ctx.origin();
             const auto target = renderTarget(app);
             auto entryOf = [](const QueuedWork& w, const json::Value& result) {
-                json::Value entry = json::Value::object();
-                entry["id"] = w.id;
-                entry["label"] = w.label;
-                entry["files"] = filesForAdd(result);
+                auto entry = json::Value::object(
+                    {{"id", w.id}, {"label", w.label}, {"files", filesForAdd(result)}});
                 if (const auto* skipped = result.find("skipped")) entry["skipped"] = *skipped;
                 return entry;
             };
@@ -2136,9 +2120,7 @@ void registerQueueCommands(cmd::Registry& registry) {
                         postAddToProject(app, target, dispatcher, origin, filesForAdd(*result));
                     renders.push_back(entryOf(w, *result));
                 }
-                json::Value out = json::Value::object();
-                out["renders"] = std::move(renders);
-                return out;
+                return json::Value::object({{"renders", std::move(renders)}});
             }
             auto available = app.plugins();
             if (!available) return std::move(available).error();
@@ -2188,10 +2170,7 @@ void registerQueueCommands(cmd::Registry& registry) {
                         });
                     });
             });
-            json::Value out = json::Value::object();
-            out["job"] = id;
-            out["status"] = "running";
-            return out;
+            return json::Value::object({{"job", id}, {"status", "running"}});
         };
         registry.add(std::move(c));
     }
@@ -2215,9 +2194,7 @@ Status presetTarget(const std::optional<std::string>& name, bool isDefault) {
 }
 
 json::Value presetJson(const RenderPreset& preset) {
-    json::Value out = json::Value::object();
-    out["name"] = preset.name;
-    out["factory"] = preset.factory;
+    auto out = json::Value::object({{"name", preset.name}, {"factory", preset.factory}});
     if (preset.damaged) {  // {name, factory, damaged: {code, path}} (round 186 F1)
         json::Value damaged = json::Value::object();
         damaged["code"] = preset.damaged->code;
@@ -2260,9 +2237,9 @@ void registerSettingsCommands(cmd::Registry& registry) {
             if (!source) return std::move(source).error();
             auto resolved = resolveFor(app, *source, a);
             if (!resolved) return std::move(resolved).error();
-            json::Value out = json::Value::object();
-            out["effective"] = rs::toJson(resolved->effective);
-            out["project"] = rs::toJson(projectRenderSettings(*source->project));
+            auto out = json::Value::object(
+                {{"effective", rs::toJson(resolved->effective)},
+                 {"project", rs::toJson(projectRenderSettings(*source->project))}});
             out["default"] =
                 resolved->userDefault ? rs::toJson(*resolved->userDefault) : json::Value();
             out["from"] = originsJson(resolved->from);
@@ -2291,10 +2268,8 @@ void registerSettingsCommands(cmd::Registry& registry) {
             for (const auto& preset : *presets) list.push_back(presetJson(preset));
             auto user = loadRenderDefault(app);
             if (!user) return std::move(user).error();
-            json::Value out = json::Value::object();
-            out["presets"] = std::move(list);
-            out["default"] = *user ? rs::toJson(**user) : json::Value();
-            return out;
+            return json::Value::object({{"presets", std::move(list)},
+                                        {"default", *user ? rs::toJson(**user) : json::Value()}});
         };
         registry.add(std::move(c));
     }
@@ -2374,9 +2349,7 @@ void registerSettingsCommands(cmd::Registry& registry) {
             model::Project p = t.project();
             p.render = rs::toJson(settings);
             t.setProject(std::move(p));
-            json::Value out = json::Value::object();
-            out["render"] = rs::toJson(settings);
-            return out;
+            return json::Value::object({{"render", rs::toJson(settings)}});
         };
         registry.add(std::move(c));
     }
@@ -2405,9 +2378,7 @@ void registerSettingsCommands(cmd::Registry& registry) {
             auto& app = ctx.service<EngineApp>();
             SUPPLE_TRY(presetTarget(a.name, a.isDefault));
             SUPPLE_TRY(deleteRenderPreset(app, a.name));
-            json::Value out = json::Value::object();
-            out["deleted"] = true;
-            return out;
+            return json::Value::object({{"deleted", true}});
         };
         registry.add(std::move(c));
     }
@@ -2841,14 +2812,14 @@ void registerAuditionCommand(cmd::Registry& registry) {
         SUPPLE_TRY(writeOutput(b->path, *bytes));  // plan checked it is inside renders
         app.publishRender(id, b->path);
 
-        json::Value result = json::Value::object();
-        result["render"] = id;
-        result["path"] = b->path.string();
-        result["format"] = std::string(rs::formatName(b->encoding.format));
-        result["sample_rate"] = b->encoding.sampleRate;
-        result["seconds"] = round4(out.seconds());
-        result["branch"] = a.branch.value_or(app.versions().branch());
-        result["version"] = static_cast<std::int64_t>(b->session->version);
+        auto result =
+            json::Value::object({{"render", id},
+                                 {"path", b->path.string()},
+                                 {"format", std::string(rs::formatName(b->encoding.format))},
+                                 {"sample_rate", b->encoding.sampleRate},
+                                 {"seconds", round4(out.seconds())},
+                                 {"branch", a.branch.value_or(app.versions().branch())},
+                                 {"version", static_cast<std::int64_t>(b->session->version)}});
         json::Value range = json::Value::object();
         if (a.startBeat || a.endBeat) {
             range["start_beat"] = round4(b->startBeat);
@@ -2884,9 +2855,8 @@ void registerAuditionCommand(cmd::Registry& registry) {
             result["b_range_s"] = span(bStart, bStart + bSeconds);
             json::Value aSide = json::Value::object(), bSide = json::Value::object();
             aSide["source"] = beforeSource;
-            json::Value current = json::Value::object();
-            current["branch"] = result["branch"];
-            current["version"] = result["version"];
+            auto current =
+                json::Value::object({{"branch", result["branch"]}, {"version", result["version"]}});
             bSide["source"] = std::move(current);
             aSide["range_s"] = result["a_range_s"];
             bSide["range_s"] = result["b_range_s"];
@@ -2902,10 +2872,9 @@ void registerAuditionCommand(cmd::Registry& registry) {
                 auto ar = analysis_commands::analyze(la), br = analysis_commands::analyze(lb);
                 if (ar && br) {
                     const auto comparison = analysis_commands::compare(*ar, *br);
-                    json::Value report = json::Value::object();
-                    report["notable"] = comparison.notable;
-                    report["ltas_rms_db"] = comparison.ltasRmsDb;
-                    report["summary"] = comparison.summary;
+                    auto report = json::Value::object({{"notable", comparison.notable},
+                                                       {"ltas_rms_db", comparison.ltasRmsDb},
+                                                       {"summary", comparison.summary}});
                     result["comparison"] = std::move(report);
                 }
             }
@@ -3017,8 +2986,7 @@ void registerRenderCommands(cmd::Registry& registry) {
             if (!planned) return std::move(planned).error();
             const bool mix = std::string_view(name) == "render.mix";
             if (std::string_view(name) == "render.dry-run") {
-                json::Value out = json::Value::object();
-                out["files"] = dryRunList(*planned);
+                auto out = json::Value::object({{"files", dryRunList(*planned)}});
                 return withPerformance(std::move(out), *planned);
             }
             auto& dispatcher = ctx.service<cmd::Dispatcher>();
@@ -3074,10 +3042,7 @@ void registerRenderCommands(cmd::Registry& registry) {
                 } else
                     stopRenderJob(jobs, id, std::move(result).error(), written);
             });
-            json::Value out = json::Value::object();
-            out["job"] = id;
-            out["status"] = "running";
-            return out;
+            return json::Value::object({{"job", id}, {"status", "running"}});
         };
         registry.add(std::move(c));
     }
@@ -3136,13 +3101,12 @@ void registerRenderCommands(cmd::Registry& registry) {
         if (!ar) return std::move(ar).error();
         if (!br) return std::move(br).error();
         const auto comparison = analysis_commands::compare(*ar, *br);
-        json::Value out = json::Value::object();
-        out["a"] = results[0].find("files")->at(0).find("render")->asString();
-        out["b"] = results[1].find("files")->at(0).find("render")->asString();
-        json::Value report = json::Value::object();
-        report["notable"] = comparison.notable;
-        report["ltas_rms_db"] = comparison.ltasRmsDb;
-        report["summary"] = comparison.summary;
+        auto out = json::Value::object(
+            {{"a", results[0].find("files")->at(0).find("render")->asString()},
+             {"b", results[1].find("files")->at(0).find("render")->asString()}});
+        auto report = json::Value::object({{"notable", comparison.notable},
+                                           {"ltas_rms_db", comparison.ltasRmsDb},
+                                           {"summary", comparison.summary}});
         out["comparison"] = std::move(report);
         return out;
     };

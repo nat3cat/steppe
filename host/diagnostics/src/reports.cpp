@@ -197,9 +197,7 @@ Status writeMark(const fs::path& root, const std::string& incident, const char* 
                  const char* schema) {
     if (hasMark(root, incident, extension, schema)) return okStatus();
     if (!privateRemove(pathFor(root, incident, extension))) return storageFailure();
-    auto value = json::Value::object();
-    value["schema"] = schema;
-    value["incident"] = incident;
+    auto value = json::Value::object({{"schema", schema}, {"incident", incident}});
     Status published =
         privatePublish(pathFor(root, incident, extension), json::writeCanonical(value) + "\n");
     // Publishing never replaces, so a second writer that removed the same stray file meets the

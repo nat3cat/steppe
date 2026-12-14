@@ -92,8 +92,7 @@ class AudioEdit {
             }
         }
         if (!pending_) return;
-        auto args = json::Value::object();
-        args["job"] = pending_->job;
+        auto args = json::Value::object({{"job", pending_->job}});
         auto job = dispatcher_.execute({"job.get", args, origin_});
         if (!job) {
             report(job.error().toString());
@@ -165,8 +164,7 @@ class AudioEdit {
             report("An audio edit is already running");
             return;
         }
-        auto args = json::Value::object();
-        args["items"] = json::Value::array();
+        auto args = json::Value::object({{"items", json::Value::array()}});
         for (auto id : selected) args["items"].push_back(id.str());
         auto job = dispatcher_.execute({command, args, origin_});
         if (!job) {

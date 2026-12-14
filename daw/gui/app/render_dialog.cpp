@@ -443,8 +443,7 @@ void RenderDialog::setField(const std::string& id, const std::string& typed) {
             errors_[id] = "use 16, 24 or 32 bits";
     } else if (id == "render.format") {
         if (unset) return;
-        json::Value o = json::Value::object();
-        o["format"] = typed;
+        auto o = json::Value::object({{"format", typed}});
         settings_["outputs"].asArray().at(tab_) = std::move(o);
         set("outputs", settings_["outputs"], true);
     } else if (id == "render.secondary") {
@@ -672,8 +671,7 @@ Status RenderDialog::writeSettings() {
         changed = !now || !before || json::writeCompact(*now) != json::writeCompact(*before);
     }
     if (!changed) return {};
-    json::Value args = json::Value::object();
-    args["render"] = projectSettings();
+    auto args = json::Value::object({{"render", projectSettings()}});
     auto done = dispatcher_.transact("Render settings", kUiOrigin, [&]() -> Result<json::Value> {
         return dispatcher_.execute({"project.set", std::move(args), kUiOrigin});
     });
@@ -1197,8 +1195,7 @@ void RenderDialog::buildFormat(ui::Node& body) {
     }
     if (outputs.size() < 4)
         tabs.emplace<ui::Button>("render.tab.add", "+ Output", [this] {
-            json::Value o = json::Value::object();
-            o["format"] = "mp3";
+            auto o = json::Value::object({{"format", "mp3"}});
             settings_["outputs"].push_back(std::move(o));
             tab_ = settings_["outputs"].size() - 1;
             set("outputs", settings_["outputs"], true);
@@ -1285,8 +1282,7 @@ void RenderDialog::buildFormat(ui::Node& body) {
             "render.mp3.mode", std::vector<Choice>{{"cbr", "Constant"}, {"vbr", "Variable"}},
             vbr ? "vbr" : "cbr");
         mode.onChange = [this](const std::string& v) {
-            json::Value opts = json::Value::object();
-            opts["mode"] = v;
+            auto opts = json::Value::object({{"mode", v}});
             if (v == "cbr")
                 opts["bitrate_kbps"] = std::int64_t{320};
             else
@@ -1766,9 +1762,7 @@ Error RenderDialog::damagedPreset(const json::Value& damaged) {
 }
 
 Status RenderDialog::savePreset(const std::string& name) {
-    json::Value a = json::Value::object();
-    a["name"] = name;
-    a["settings"] = settings_;
+    auto a = json::Value::object({{"name", name}, {"settings", settings_}});
     auto saved = dispatcher_.execute({"render.preset.save", std::move(a), kUiOrigin});
     if (!saved) return std::move(saved).error();
     presetName_ = name;
@@ -1779,9 +1773,7 @@ Status RenderDialog::savePreset(const std::string& name) {
 }
 
 Status RenderDialog::saveAsDefault() {
-    json::Value a = json::Value::object();
-    a["default"] = true;
-    a["settings"] = settings_;
+    auto a = json::Value::object({{"default", true}, {"settings", settings_}});
     auto saved = dispatcher_.execute({"render.preset.save", std::move(a), kUiOrigin});
     if (!saved) return std::move(saved).error();
     actionDone("saved as your default");
@@ -1795,8 +1787,7 @@ Status RenderDialog::saveAsDefault() {
 
 Status RenderDialog::deletePreset(std::string name) {
     // By value: the caller passes presetName_, which this clears.
-    json::Value a = json::Value::object();
-    a["name"] = name;
+    auto a = json::Value::object({{"name", name}});
     auto deleted = dispatcher_.execute({"render.preset.delete", std::move(a), kUiOrigin});
     if (!deleted) return std::move(deleted).error();
     presetName_.clear();
@@ -1966,8 +1957,7 @@ void RenderDialog::addToQueue() {
     }
     json::Value a = renderArgs(false);
     a.asObject().erase("analyze");
-    json::Value q = json::Value::object();
-    q["command"] = commandName();
+    auto q = json::Value::object({{"command", commandName()}});
     // A performance says what it plays in the queue's list; the engine
     // stores the resolved object, so later launches do not change it.
     if (performance()) {
@@ -2030,8 +2020,7 @@ void RenderDialog::openQueue() {
     });
     go.enabled = !app_.renderQueue().empty();
     buttons.emplace<ui::Button>("render.queue.clear", "Clear", [this] {
-        json::Value a = json::Value::object();
-        a["all"] = true;
+        auto a = json::Value::object({{"all", true}});
         (void)dispatcher_.execute({"render.queue.remove", std::move(a), kUiOrigin});
         root_.closePopup();
         refreshQueueButton();
@@ -2046,8 +2035,7 @@ void RenderDialog::runQueue() {
         showRefusal("A render is already running: wait for it to finish.");
         return;
     }
-    json::Value a = json::Value::object();
-    a["job"] = true;
+    auto a = json::Value::object({{"job", true}});
     mixJob_ = false;
     startJob("render.queue.run", std::move(a));
     if (!job_.empty()) setStatus("rendering the queue…");
@@ -2058,8 +2046,7 @@ void RenderDialog::mixJob() {
         if (auto status = onStatus) status("a render is already running");
         return;
     }
-    json::Value a = json::Value::object();
-    a["job"] = true;
+    auto a = json::Value::object({{"job", true}});
     auto result = dispatcher_.execute({"render.mix", std::move(a), kUiOrigin});
     if (!result) {
         if (auto status = onStatus) status("Mix: " + refusalWords(result.error()));
@@ -2206,10 +2193,9 @@ void RenderDialog::openResultMenu(std::size_t index, const ui::Rect& anchor) {
                          std::filesystem::path(text(entry.find("path"))).stem().string();
                      auto t = dispatcher_.execute({"track.add", track, kUiOrigin});
                      if (!t) return t;
-                     json::Value item = json::Value::object();
-                     item["track"] = (*t)["track"];
-                     item["position"] = num(entry.find("start_beat"));
-                     item["audio_file"] = text(entry.find("path"));
+                     auto item = json::Value::object({{"track", (*t)["track"]},
+                                                      {"position", num(entry.find("start_beat"))},
+                                                      {"audio_file", text(entry.find("path"))}});
                      return dispatcher_.execute({"item.add", item, kUiOrigin});
                  });
              if (done)
@@ -2247,8 +2233,7 @@ void RenderDialog::openResultMenu(std::size_t index, const ui::Rect& anchor) {
 
 void RenderDialog::pollJob() {
     if (job_.empty()) return;
-    json::Value argsJson = json::Value::object();
-    argsJson["job"] = job_;
+    auto argsJson = json::Value::object({{"job", job_}});
     auto status = dispatcher_.execute({"job.get", std::move(argsJson), kUiOrigin});
     if (!status) {
         showRefusal(refusalWords(status.error()));
@@ -2304,11 +2289,10 @@ bool RenderDialog::performance() const {
 
 json::Value RenderDialog::performanceArg() const {
     if (plays_ == Plays::Capture) return "captured";
-    json::Value p = json::Value::object();
-    p["from"] = "launcher";
-    p["start_beat"] = launcherStart_.value_or(0.0);
-    p["end_beat"] = launcherEnd_.value_or(launcherStart_.value_or(0.0) + 4.0);
-    return p;
+    return json::Value::object(
+        {{"from", "launcher"},
+         {"start_beat", launcherStart_.value_or(0.0)},
+         {"end_beat", launcherEnd_.value_or(launcherStart_.value_or(0.0) + 4.0)}});
 }
 
 void RenderDialog::setPlays(Plays p) {

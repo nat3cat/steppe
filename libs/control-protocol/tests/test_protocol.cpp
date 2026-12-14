@@ -224,8 +224,7 @@ TEST_CASE("socket JSON-RPC handshake, dispatch, errors, events and permissions")
     std::promise<void> published;
     auto publishedFuture = published.get_future();
     queue.post([&] {
-        json::Value payload = json::Value::object();
-        payload["data"] = std::string(8192, 'x');
+        auto payload = json::Value::object({{"data", std::string(8192, 'x')}});
         for (int i = 0; i < 512; ++i) server.publish("bulk", payload);
         published.set_value();
     });

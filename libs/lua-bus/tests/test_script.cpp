@@ -607,8 +607,7 @@ TEST_CASE("Lua initialization and argument pushes fail inside protected calls") 
     options.memoryLimitBytes = 192 * 1024;
     Scene limited(options);
     REQUIRE(limited.run("return 1"));
-    json::Value args = json::Value::object();
-    args["large"] = std::string(300000, 'x');
+    auto args = json::Value::object({{"large", std::string(300000, 'x')}});
     auto pushed = requireError(limited.runWith("return 1", args));
     CHECK(pushed.code == "script.memory");
     REQUIRE(limited.run("return 2"));

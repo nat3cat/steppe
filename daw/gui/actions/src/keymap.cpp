@@ -223,8 +223,7 @@ Result<Keymap> Keymap::load(const std::filesystem::path& file) {
 }
 
 Status Keymap::save(const std::filesystem::path& file) const {
-    json::Value doc = json::Value::object();
-    doc["schema"] = "supple.keymap/1.0";
+    auto doc = json::Value::object({{"schema", "supple.keymap/1.0"}});
     json::Value bind = json::Value::array(), unbind = json::Value::array();
     for (const Binding& b : bindings_)
         if (std::find(defaults_.begin(), defaults_.end(), b) == defaults_.end())

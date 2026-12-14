@@ -288,10 +288,8 @@ schema::Schema<ModulateSource> modulateSourceSchema() {
         },
         [](const ModulateSource& s) {
             if (!s.input) return json::Value(s.kind);
-            json::Value o = json::Value::object();
-            o["module"] = json::Value(s.input->module);
-            o["input"] = json::Value(s.input->input);
-            return o;
+            return json::Value::object(
+                {{"module", json::Value(s.input->module)}, {"input", json::Value(s.input->input)}});
         },
         exported);
 }
@@ -941,12 +939,10 @@ void registerModulationCommands(cmd::Registry& registry) {
                             e.path = "/target";
                             return e;
                         }
-                        json::Value args = json::Value::object();
-                        args["fx"] = json::Value(*a.target.fx);
-                        args["param"] = json::Value(a.target.param);
-                        json::Value point = json::Value::object();
-                        point["bar"] = json::Value(1.0);
-                        point["value"] = json::Value(*now);
+                        auto args = json::Value::object({{"fx", json::Value(*a.target.fx)},
+                                                         {"param", json::Value(a.target.param)}});
+                        auto point = json::Value::object(
+                            {{"bar", json::Value(1.0)}, {"value", json::Value(*now)}});
                         args["points"] = json::Value::array();
                         args["points"].asArray().push_back(std::move(point));
                         auto added = nested("env.add", std::move(args), "/target");
@@ -956,9 +952,8 @@ void registerModulationCommands(cmd::Registry& registry) {
             const auto route = [&](const std::string& module, const std::string& input,
                                    Modulated out) -> Result<Modulated> {
                 json::Value args = json::Value::object();
-                json::Value source = json::Value::object();
-                source["module"] = json::Value(module);
-                source["input"] = json::Value(input);
+                auto source = json::Value::object(
+                    {{"module", json::Value(module)}, {"input", json::Value(input)}});
                 args["source"] = json::Value(std::move(source));
                 args["target"] = json::Value(target);
                 args["depth"] = json::Value(depth);
@@ -1034,8 +1029,7 @@ void registerModulationCommands(cmd::Registry& registry) {
                 if (!rack && r.value->name == "Modulators" && hasModOut(r.id) && loopless(r.id))
                     rack = r.id;
             if (!rack) {
-                json::Value args = json::Value::object();
-                args["name"] = json::Value("Modulators");
+                auto args = json::Value::object({{"name", json::Value("Modulators")}});
                 auto made = nested("rack.add", std::move(args), "");
                 if (!made) return std::move(made).error();
                 rack = *Id::parse(made->find("rack")->asString());
@@ -1064,9 +1058,8 @@ void registerModulationCommands(cmd::Registry& registry) {
             }
             const auto addModule = [&](const char* type,
                                        std::optional<std::string> preset) -> Result<json::Value> {
-                json::Value args = json::Value::object();
-                args["rack"] = json::Value(rack->str());
-                args["type"] = json::Value(type);
+                auto args = json::Value::object(
+                    {{"rack", json::Value(rack->str())}, {"type", json::Value(type)}});
                 if (preset) args["preset"] = json::Value(*preset);
                 return nested("module.add", std::move(args), "/source");
             };
@@ -1090,9 +1083,8 @@ void registerModulationCommands(cmd::Registry& registry) {
                     out.knob = knobs->at(0).asString();
             const auto cable = [&](const std::string& from,
                                    const std::string& to) -> Result<json::Value> {
-                json::Value args = json::Value::object();
-                args["from"] = json::Value(from);
-                args["to"] = json::Value(to);
+                auto args =
+                    json::Value::object({{"from", json::Value(from)}, {"to", json::Value(to)}});
                 return nested("cable.add", std::move(args), "/source");
             };
             SUPPLE_TRY(cable(*out.module + "." + output, free->first + "." + free->second));
@@ -1101,10 +1093,8 @@ void registerModulationCommands(cmd::Registry& registry) {
                 if (!in) return std::move(in).error();
                 const std::string inId = in->find("module")->asString();
                 SUPPLE_TRY(cable(inId + ".l", *out.module + ".in"));
-                json::Value args = json::Value::object();
-                args["from"] = json::Value(*a.from);
-                json::Value to = json::Value::object();
-                to["module"] = json::Value(inId);
+                auto args = json::Value::object({{"from", json::Value(*a.from)}});
+                auto to = json::Value::object({{"module", json::Value(inId)}});
                 args["to"] = json::Value(std::move(to));
                 auto send = nested("route.add", std::move(args), "");
                 if (!send) {

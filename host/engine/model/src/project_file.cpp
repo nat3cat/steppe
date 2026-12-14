@@ -163,10 +163,7 @@ json::Value versionJson(const Version& v, const Session& main) {
     if (!v.txn.invocations.empty()) {
         json::Value list = json::Value::array();
         for (const auto& i : v.txn.invocations) {
-            json::Value inv = json::Value::object();
-            inv["command"] = i.command;
-            inv["args"] = i.args;
-            list.push_back(std::move(inv));
+            list.push_back(json::Value::object({{"command", i.command}, {"args", i.args}}));
         }
         e["invocations"] = std::move(list);
     }
@@ -566,15 +563,13 @@ json::Value projectFileToJsonImpl(const VersionStore& store, bool history) {
     json::Value doc = projectToJson(*head);
     const SavedBranch& main = saved.branches.front();
     if (saved.branches.size() == 1 && saved.versions.size() == 1 && main.redo.empty()) return doc;
-    json::Value section = json::Value::object();
-    section["current"] = saved.current;
-    section["next_version"] = saved.next;
-    section["main_hash"] = "sha256:" + sha256Hex(json::writeCanonical(doc));
+    auto section =
+        json::Value::object({{"current", saved.current},
+                             {"next_version", saved.next},
+                             {"main_hash", "sha256:" + sha256Hex(json::writeCanonical(doc))}});
     json::Value refs = json::Value::object();
     for (const auto& b : saved.branches) {
-        json::Value ref = json::Value::object();
-        ref["head"] = b.head;
-        ref["base"] = b.base;
+        auto ref = json::Value::object({{"head", b.head}, {"base", b.base}});
         if (!b.redo.empty()) {
             json::Value redo = json::Value::array();
             for (auto id : b.redo) redo.push_back(id);

@@ -360,8 +360,7 @@ void registerDspExport(cmd::Registry& registry, Access app, cmd::Exposure exposu
                 {"dsp.kit", "source: no export kit beside the stock plugins",
                  "build the script-export-kit target"}};
     {
-        json::Value args = json::Value::object();
-        args["script"] = "gain";
+        auto args = json::Value::object({{"script", "gain"}});
         json::Value source = json::Value::object();
         source["script"] = "gain";
         source["format"] = "source";
@@ -452,10 +451,9 @@ void registerDspExport(cmd::Registry& registry, Access app, cmd::Exposure exposu
                          "restore the player's -LICENSE.txt and -NOTICES.txt files beside it; "
                          "an existing export needs its -NOTICES.txt file");
 
-        json::Value payload = json::Value::object();
-        payload["schema"] = std::string(scriptc::kExportSchema);
-        payload["name"] = a.script;
-        payload["source"] = *text;
+        auto payload = json::Value::object({{"schema", std::string(scriptc::kExportSchema)},
+                                            {"name", a.script},
+                                            {"source", *text}});
         const fs::path folder =
             a.folder ? binary_export::path(*a.folder) : s.scriptDir / a.script / "export";
         const fs::path file =

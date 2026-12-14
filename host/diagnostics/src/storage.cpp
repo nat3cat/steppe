@@ -104,10 +104,9 @@ std::string role(const Packet& p) {
     return p.role == 1 ? "gui" : p.role == 2 ? "engine" : "fixture";
 }
 json::Value base(const Packet& boot) {
-    auto v = json::Value::object();
-    v["incident"] = std::string(boot.incident.data(), 32);
-    v["role"] = role(boot);
-    v["build"] = json::Value::object();
+    auto v = json::Value::object({{"incident", std::string(boot.incident.data(), 32)},
+                                  {"role", role(boot)},
+                                  {"build", json::Value::object()}});
     v["build"]["version"] = std::string(product::kVersion);
     v["build"]["commit"] = kCommit;
     v["build"]["dirty"] = kDirty;

@@ -47,10 +47,8 @@ std::string_view unitOf(sd::ParamModel::Unit u) {
 // A module knob as a described parameter: its range, curve, unit, choices.
 std::shared_ptr<const params::DescribedParam> describe(const sd::ParamModel& p) {
     using K = sd::ParamModel::Kind;
-    json::Value d = json::Value::object();
-    d["id"] = static_cast<std::int64_t>(p.id);
-    d["name"] = p.name;
-    d["group"] = p.group;
+    auto d = json::Value::object(
+        {{"id", static_cast<std::int64_t>(p.id)}, {"name", p.name}, {"group", p.group}});
     d["type"] = p.kind == K::Integer  ? "int"
                 : p.kind == K::Toggle ? "bool"
                 : p.kind == K::Choice ? "enum"
@@ -106,9 +104,7 @@ std::optional<views::EnvScale> PluginScales::operator()(const model::Envelope& e
     auto it = cache_.find(key);
     if (it == cache_.end()) {
         std::shared_ptr<const params::DescribedParam> found;
-        json::Value args = json::Value::object();
-        args["fx"] = env.target.object.str();
-        args["full"] = true;
+        auto args = json::Value::object({{"fx", env.target.object.str()}, {"full", true}});
         auto described = dispatcher_.execute(
             {"fx.describe", std::move(args), {cmd::Origin::Type::Ui, "gui", {}}});
         // A semantic plug-in describes its parameters by key; another (a

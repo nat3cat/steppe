@@ -48,9 +48,8 @@ Schema<std::string> suffixSchema() {
 
 Schema<int> channelsSchema() {
     json::Value spec = json::Value::object();
-    json::Value count = json::Value::object();
-    count["type"] = "integer";
-    count["enum"] = json::Array{json::Value(1), json::Value(2)};
+    auto count = json::Value::object(
+        {{"type", "integer"}, {"enum", json::Array{json::Value(1), json::Value(2)}}});
     json::Value track = json::Value::object();
     track["type"] = "string";
     track["enum"] = json::Array{json::Value("track")};
@@ -99,8 +98,7 @@ Schema<Pattern> patternSchemaImpl() {
                          .field("regions", &Pattern::regions)
                          .build();
     json::Value spec = json::Value::object();
-    json::Value text = json::Value::object();
-    text["type"] = "string";
+    auto text = json::Value::object({{"type", "string"}});
     spec["anyOf"] = json::Array{std::move(text), perSource.jsonSchema()};
     spec["description"] =
         "File name pattern (session-model §7.3; may contain / for subfolders), for every "
@@ -345,8 +343,7 @@ Status migrateLegacy(json::Value& render, const std::string& path) {
         return typeError(at("secondary"), "{format, bit_depth} or \"none\"");
     if ((format || depth || secondary) && !render.find("outputs")) {
         json::Value outputs = json::Value::array();
-        json::Value first = json::Value::object();
-        first["format"] = "wav";
+        auto first = json::Value::object({{"format", "wav"}});
         if (format && format->isString()) first["format"] = *format;
         if (format && format->isObject()) {
             if (const auto* c = format->find("container")) {
@@ -385,8 +382,7 @@ Status migrateLegacy(json::Value& render, const std::string& path) {
     }
     if (json::Value* normalize = members.find("normalize")) {
         if (normalize->isString()) {
-            json::Value object = json::Value::object();
-            object["mode"] = *normalize;
+            auto object = json::Value::object({{"mode", *normalize}});
             *normalize = std::move(object);
         } else if (normalize->isObject()) {
             if (const json::Value* limit = normalize->find("limit_true_peak_db")) {

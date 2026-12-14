@@ -66,20 +66,10 @@ TEST_CASE("UI state is saved beside the project and restored when it is opened")
     bool panel = false;
     auto make = [&](gui::UiPersistence& p) {
         p.add(
-            "view",
-            [&] {
-                json::Value v = json::Value::object();
-                v["zoom"] = zoom;
-                return v;
-            },
+            "view", [&] { return json::Value::object({{"zoom", zoom}}); },
             [&](const json::Value& v) { zoom = v.find("zoom")->asDouble(); });
         p.add(
-            "panels",
-            [&] {
-                json::Value v = json::Value::object();
-                v["agent"] = panel;
-                return v;
-            },
+            "panels", [&] { return json::Value::object({{"agent", panel}}); },
             [&](const json::Value& v) { panel = v.find("agent")->asBool(); });
     };
     {
@@ -113,12 +103,7 @@ TEST_CASE("UI state written in the background never overtakes a later flush") {
     {
         gui::UiPersistence p;
         p.add(
-            "view",
-            [&] {
-                json::Value v = json::Value::object();
-                v["zoom"] = zoom;
-                return v;
-            },
+            "view", [&] { return json::Value::object({{"zoom", zoom}}); },
             [&](const json::Value& v) { zoom = v.find("zoom")->asDouble(); });
         p.tick(project);
         zoom = 80;

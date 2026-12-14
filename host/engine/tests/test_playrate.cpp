@@ -293,9 +293,8 @@ TEST_CASE("master playrate envelope replaces scalar in audio and telemetry") {
         tone.channels[0][i] = tone.channels[1][i] = i % 64 < 32 ? .2f : -.2f;
     REQUIRE(audio::writeWav(h.root / "tone.wav", tone));
     h.run("track.add");
-    auto args = json::Value::object();
-    args["track"] = "tr_1";
-    args["audio_file"] = (h.root / "tone.wav").string();
+    auto args =
+        json::Value::object({{"track", "tr_1"}, {"audio_file", (h.root / "tone.wav").string()}});
     h.run("item.add", json::writeCompact(args));
     OfflineSettings settings;
     settings.endSeconds = .05;
@@ -429,16 +428,13 @@ TEST_CASE("master playrate audio: scalar conversion is exact offline and in both
                             static_cast<float>(.2 * std::sin(double(i) * .03));
                     REQUIRE(audio::writeWav(h.root / "rate-tone.wav", tone));
                     h.run("track.add");
-                    auto item = json::Value::object();
-                    item["track"] = "tr_1";
-                    item["audio_file"] = (h.root / "rate-tone.wav").string();
+                    auto item = json::Value::object(
+                        {{"track", "tr_1"}, {"audio_file", (h.root / "rate-tone.wav").string()}});
                     h.run("item.add", json::writeCompact(item));
                     if (live)
                         h.run("track.set",
                               R"({"track":"tr_1","armed":true,"monitor":"on","record_input":[1]})");
-                    auto args = json::Value::object();
-                    args["rate"] = rate;
-                    args["preserve_pitch"] = preserve;
+                    auto args = json::Value::object({{"rate", rate}, {"preserve_pitch", preserve}});
                     h.run("transport.playrate.set", json::writeCompact(args));
                     OfflineSettings settings;
                     settings.endSeconds = .03;
@@ -508,8 +504,8 @@ TEST_CASE("master playrate transitions: compensated take sources remain aligned"
                 REQUIRE(audio::writeWav(h.root / "alignment.wav", tone));
                 h.run("track.add");
                 h.run("track.add");
-                auto item = json::Value::object();
-                item["audio_file"] = (h.root / "alignment.wav").string();
+                auto item =
+                    json::Value::object({{"audio_file", (h.root / "alignment.wav").string()}});
                 for (const char* track : {"tr_1", "tr_2"}) {
                     item["track"] = track;
                     h.run("item.add", json::writeCompact(item));
@@ -911,13 +907,10 @@ TEST_CASE("master playrate range: a fresh seek matches a nonzero offline timelin
                     static_cast<float>(.2 * std::sin(double(i) * .03));
             REQUIRE(audio::writeWav(h.root / "range.wav", tone));
             h.run("track.add");
-            auto item = json::Value::object();
-            item["track"] = "tr_1";
-            item["audio_file"] = (h.root / "range.wav").string();
+            auto item = json::Value::object(
+                {{"track", "tr_1"}, {"audio_file", (h.root / "range.wav").string()}});
             h.run("item.add", json::writeCompact(item));
-            auto args = json::Value::object();
-            args["rate"] = 1.137;
-            args["preserve_pitch"] = preserve;
+            auto args = json::Value::object({{"rate", 1.137}, {"preserve_pitch", preserve}});
             h.run("transport.playrate.set", json::writeCompact(args));
             if (curve)
                 h.run(
@@ -977,9 +970,8 @@ TEST_CASE("master playrate analysis: opt-out keeps the original timeline audio a
             static_cast<float>(.1 * std::sin(double(i) * .05));
     REQUIRE(audio::writeWav(h.root / "analysis.wav", tone));
     h.run("track.add");
-    auto item = json::Value::object();
-    item["track"] = "tr_1";
-    item["audio_file"] = (h.root / "analysis.wav").string();
+    auto item = json::Value::object(
+        {{"track", "tr_1"}, {"audio_file", (h.root / "analysis.wav").string()}});
     h.run("item.add", json::writeCompact(item));
     OfflineSettings settings;
     settings.applyMasterPlayrate = false;
@@ -1075,8 +1067,8 @@ TEST_CASE("master playrate edits: inserting multi-second latent FX preserves pla
                     REQUIRE(audio::writeWav(h.root / "latent.wav", tone));
                     h.run("track.add");
                     h.run("track.add");
-                    auto args = json::Value::object();
-                    args["audio_file"] = (h.root / "latent.wav").string();
+                    auto args =
+                        json::Value::object({{"audio_file", (h.root / "latent.wav").string()}});
                     for (const char* tr : {"tr_1", "tr_2"}) {
                         args["track"] = tr;
                         h.run("item.add", json::writeCompact(args));
@@ -1247,9 +1239,8 @@ TEST_CASE("master playrate RT adoption: prepared knob edits keep their epoch") {
                     tone.channels[0][i] = tone.channels[1][i] =
                         static_cast<float>(.2 * std::sin(double(i) * .07));
                 REQUIRE(audio::writeWav(h.root / "prepared.wav", tone));
-                auto args = json::Value::object();
-                args["track"] = "tr_1";
-                args["audio_file"] = (h.root / "prepared.wav").string();
+                auto args = json::Value::object(
+                    {{"track", "tr_1"}, {"audio_file", (h.root / "prepared.wav").string()}});
                 h.run("item.add", json::writeCompact(args));
                 model::EditTxn edit(h.app->head(), 100);
                 auto project = edit.project();
@@ -1309,9 +1300,8 @@ TEST_CASE("master playrate scalar control: sustained sweep retains converters an
                     tone.channels[0][i] = static_cast<float>(
                         .2 * std::sin(double(i) * 2 * 3.141592653589793 * 55 / fs));
                 REQUIRE(audio::writeWav(h.root / "sweep.wav", tone));
-                auto args = json::Value::object();
-                args["track"] = "tr_1";
-                args["audio_file"] = (h.root / "sweep.wav").string();
+                auto args = json::Value::object(
+                    {{"track", "tr_1"}, {"audio_file", (h.root / "sweep.wav").string()}});
                 h.run("item.add", json::writeCompact(args));
                 if (live) {
                     args["track"] = "tr_2";
@@ -1482,9 +1472,8 @@ TEST_CASE("master playrate scalar control: a knob glides through and away from 1
                     tone.channels[0][i] = static_cast<float>(
                         .2 * std::sin(double(i) * 2 * 3.141592653589793 * 55 / fs));
                 REQUIRE(audio::writeWav(h.root / "unity.wav", tone));
-                auto args = json::Value::object();
-                args["track"] = "tr_1";
-                args["audio_file"] = (h.root / "unity.wav").string();
+                auto args = json::Value::object(
+                    {{"track", "tr_1"}, {"audio_file", (h.root / "unity.wav").string()}});
                 h.run("item.add", json::writeCompact(args));
                 model::EditTxn edit(h.app->head(), 100);
                 auto project = edit.project();
@@ -1598,9 +1587,8 @@ TEST_CASE("master playrate scalar control: transport changes retain later edits"
                 tone.channels[0][i] = tone.channels[1][i] =
                     static_cast<float>(.2 * std::sin(double(i) * .07));
             REQUIRE(audio::writeWav(h.root / "transport.wav", tone));
-            auto args = json::Value::object();
-            args["track"] = "tr_1";
-            args["audio_file"] = (h.root / "transport.wav").string();
+            auto args = json::Value::object(
+                {{"track", "tr_1"}, {"audio_file", (h.root / "transport.wav").string()}});
             h.run("item.add", json::writeCompact(args));
             auto session = h.app->head();
             model::EditTxn first(session, 2);

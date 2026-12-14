@@ -753,8 +753,7 @@ void SideBrowser::togglePlay() {
     }
     const auto file = playable(kind_);
     if (!file) return;
-    json::Value args = json::Value::object();
-    args["path"] = file->path.string();
+    auto args = json::Value::object({{"path", file->path.string()}});
     const auto played = dispatcher_.execute({"audition.play", args, kUiOrigin});
     if (!played) {
         setPlayStatus(played.error().message);
@@ -924,9 +923,7 @@ void SideBrowser::filterChains() {
 
 Status SideBrowser::loadChain(const Chain& chain, const std::vector<model::Id>& tracks) {
     auto one = [&](const model::Id& track) {
-        json::Value args = json::Value::object();
-        args["track"] = track.str();
-        args["path"] = chain.path;
+        auto args = json::Value::object({{"track", track.str()}, {"path", chain.path}});
         return dispatcher_.execute({"fx.chain.load", std::move(args), kUiOrigin});
     };
     // Several tracks: all of them or none, as one undo step.

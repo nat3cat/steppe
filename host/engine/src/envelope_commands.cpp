@@ -605,23 +605,19 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
                     });
         };
         auto entryOf = [](Id id, const model::AutomationItem& ai) {
-            json::Value e = json::Value::object();
-            e["id"] = id.str();
-            e["env"] = ai.envelope.str();
-            e["position"] = ai.position;
-            e["length"] = ai.length;
-            e["source_length"] = ai.sourceLength;
-            e["loop"] = ai.loop;
-            e["pool"] = static_cast<std::int64_t>(ai.pool);
-            e["baseline"] = ai.baseline;
-            e["amplitude"] = ai.amplitude;
-            e["name"] = ai.name;
+            auto e = json::Value::object({{"id", id.str()},
+                                          {"env", ai.envelope.str()},
+                                          {"position", ai.position},
+                                          {"length", ai.length},
+                                          {"source_length", ai.sourceLength},
+                                          {"loop", ai.loop},
+                                          {"pool", static_cast<std::int64_t>(ai.pool)},
+                                          {"baseline", ai.baseline},
+                                          {"amplitude", ai.amplitude},
+                                          {"name", ai.name}});
             json::Value pts = json::Value::array();
             for (const auto& p : ai.points) {
-                json::Value pt = json::Value::object();
-                pt["beat"] = p.pos;
-                pt["value"] = p.value;
-                pts.push_back(std::move(pt));
+                pts.push_back(json::Value::object({{"beat", p.pos}, {"value", p.value}}));
             }
             e["points"] = std::move(pts);
             return e;
@@ -835,9 +831,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
                 for (const auto& e : s.autoItems)
                     if (!a.env || e.value->envelope.str() == *a.env)
                         items.push_back(entryOf(e.id, *e.value));
-                json::Value out = json::Value::object();
-                out["items"] = std::move(items);
-                return out;
+                return json::Value::object({{"items", std::move(items)}});
             };
             addChecked(registry, std::move(c));
         }

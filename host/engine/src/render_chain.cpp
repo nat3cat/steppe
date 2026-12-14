@@ -334,10 +334,10 @@ json::Value renderChecks(const RenderMeasurement& m, const RenderCheckSpec& spec
         checks["loudness"] = std::move(loudness);
     }
     if (spec.ceiling) {
-        json::Value peak = json::Value::object();
-        peak["ceiling"] = *spec.ceiling;
-        peak["measured"] = rounded(m.truePeak);
-        peak["ok"] = !std::isfinite(m.truePeak) || m.truePeak <= *spec.ceiling + 0.1;
+        auto peak = json::Value::object(
+            {{"ceiling", *spec.ceiling},
+             {"measured", rounded(m.truePeak)},
+             {"ok", !std::isfinite(m.truePeak) || m.truePeak <= *spec.ceiling + 0.1}});
         checks["true_peak"] = std::move(peak);
     }
     return checks;

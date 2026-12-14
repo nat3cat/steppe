@@ -365,11 +365,10 @@ Result<std::size_t> hearPasses(const StackEnv& env, model::EditTxn& t, const mod
     // gives the ones it makes the run's own (10 ms, cos, for a lone item).
     auto spans = json::Value::array();
     for (const Heard& h : heard) {
-        auto span = json::Value::object();
-        span["from"] = s.timeMap->beatAt(static_cast<double>(h.lo) / rate);
-        span["to"] = s.timeMap->beatAt(static_cast<double>(h.hi) / rate);
-        span["index"] = static_cast<std::int64_t>(base + h.pass);
-        spans.push_back(std::move(span));
+        spans.push_back(
+            json::Value::object({{"from", s.timeMap->beatAt(static_cast<double>(h.lo) / rate)},
+                                 {"to", s.timeMap->beatAt(static_cast<double>(h.hi) / rate)},
+                                 {"index", static_cast<std::int64_t>(base + h.pass)}}));
     }
     args["spans"] = std::move(spans);
     auto done = env.comp(std::move(args), warnings);
@@ -845,13 +844,12 @@ Result<std::vector<RecordedInfo>> EngineApp::commitTakesNow(const std::vector<Re
             for (const RecordingWarning& w : *info.warnings) {
                 const std::string track = w.track.empty() ? info.track : w.track;
                 if (!sent.insert({track, w.code, w.message}).second) continue;
-                json::Value ev = json::Value::object();
-                ev["code"] = w.code;
-                ev["message"] = w.message;
-                ev["path"] = w.path;
-                ev["hint"] = w.hint;
-                ev["track"] = track;
-                ev["file"] = w.file.empty() ? info.file : w.file;
+                auto ev = json::Value::object({{"code", w.code},
+                                               {"message", w.message},
+                                               {"path", w.path},
+                                               {"hint", w.hint},
+                                               {"track", track},
+                                               {"file", w.file.empty() ? info.file : w.file}});
                 if (w.reason)  // the code's cause, as a command's has
                     ev["reason"] = std::string(model::reasonWord(*w.reason));
                 emit("record.warning", std::move(ev));
@@ -1007,13 +1005,12 @@ Result<std::vector<RecordedInfo>> EngineApp::placeTakes(
     for (const RecordedTake& r : takes) {
         if (live)
             for (const Error& e : r.warnings) {
-                json::Value ev = json::Value::object();
-                ev["code"] = e.code;
-                ev["message"] = e.message;
-                ev["path"] = e.path;
-                ev["hint"] = e.hint;
-                ev["track"] = r.track.str();
-                ev["file"] = r.file.string();
+                auto ev = json::Value::object({{"code", e.code},
+                                               {"message", e.message},
+                                               {"path", e.path},
+                                               {"hint", e.hint},
+                                               {"track", r.track.str()},
+                                               {"file", r.file.string()}});
                 emit("record.warning", std::move(ev));
             }
         if (live && !r.error.empty())
@@ -1183,9 +1180,8 @@ void EngineApp::finalizeRecordingHash(Id source, model::MediaSource expected, Re
                 }
                 SUPPLE_TRY(finalized);
                 if (versions_->updateMediaHash(source, expected, hash, branch)) {
-                    json::Value event = json::Value::object();
-                    event["version"] = versions_->headVersion(branch);
-                    event["branch"] = branch;
+                    auto event = json::Value::object(
+                        {{"version", versions_->headVersion(branch)}, {"branch", branch}});
                     emit("session.changed", std::move(event));
                 }
                 return {};

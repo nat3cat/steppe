@@ -69,8 +69,7 @@ Schema<std::vector<Id>> ids() {
 }
 
 Schema<json::Value> jsonObject() {
-    json::Value spec = json::Value::object();
-    spec["type"] = "object";
+    auto spec = json::Value::object({{"type", "object"}});
     return {"JSON object",
             [](const json::Value& v, json::Value& out, schema::DecodeCtx& c, const std::string& p) {
                 if (!v.isObject()) {
@@ -257,9 +256,7 @@ Schema<midi::Sequence> sequenceSchema() {
         return ok;
     };
     auto encode = [](const midi::Sequence& s) {
-        json::Value v = json::Value::object();
-        v["ppq"] = s.ppq;
-        v["length"] = s.length;
+        auto v = json::Value::object({{"ppq", s.ppq}, {"length", s.length}});
         json::Value notes = json::Value::array();
         for (const auto& n : s.notes) {
             json::Value row = json::Value::array();
@@ -449,9 +446,7 @@ Schema<sync::FrameRate> frameRateSchema() {
     for (FrameRate r : {FrameRate::Fps23976, FrameRate::Fps24, FrameRate::Fps25,
                         FrameRate::Fps2997Drop, FrameRate::Fps2997, FrameRate::Fps30})
         names.emplace_back(r, std::string(sync::rateName(r)));
-    json::Value spec = json::Value::object();
-    spec["type"] = "string";
-    spec["enum"] = json::Value::array();
+    auto spec = json::Value::object({{"type", "string"}, {"enum", json::Value::array()}});
     for (const auto& [rate, name] : names) spec["enum"].asArray().push_back(name);
     return Schema<FrameRate>(
         "frame_rate",
@@ -473,9 +468,7 @@ Schema<sync::FrameRate> frameRateSchema() {
 
 Schema<sync::TimecodeMapping> timecodeSchema() {
     const auto rates = frameRateSchema();
-    json::Value spec = json::Value::object();
-    spec["type"] = "object";
-    spec["properties"] = json::Value::object();
+    auto spec = json::Value::object({{"type", "object"}, {"properties", json::Value::object()}});
     spec["properties"]["rate"] = rates.jsonSchema();
     spec["properties"]["start"] = json::Value::object();
     spec["properties"]["start"]["type"] = "string";
@@ -573,9 +566,7 @@ Schema<ConsoleAlgorithm> consoleAlgorithmSchema() {
 }
 
 Schema<Id> idSchema() {
-    json::Value ex = json::Value::object();
-    ex["type"] = "string";
-    ex["pattern"] = "^[a-z]{2}_[0-9]+$";
+    auto ex = json::Value::object({{"type", "string"}, {"pattern", "^[a-z]{2}_[0-9]+$"}});
     return Schema<Id>(
         "id",
         [](const json::Value& v, Id& out, schema::DecodeCtx& c, const std::string& p) {
@@ -1265,9 +1256,7 @@ const Schema<AutomationItem>& schemaOf<AutomationItem>() {
 }
 
 Schema<CableEnd> cableEndSchema() {
-    json::Value ex = json::Value::object();
-    ex["type"] = "string";
-    ex["pattern"] = std::string(kCableEndPattern);
+    auto ex = json::Value::object({{"type", "string"}, {"pattern", std::string(kCableEndPattern)}});
     return Schema<CableEnd>(
         "cable end",
         [](const json::Value& v, CableEnd& out, schema::DecodeCtx& c, const std::string& p) {
@@ -1286,8 +1275,7 @@ Schema<CableEnd> cableEndSchema() {
 namespace {
 // A module's knobs by key: numbers, choices' keys and toggles' bools.
 Schema<json::Value> moduleParamsSchema() {
-    json::Value spec = json::Value::object();
-    spec["type"] = "object";
+    auto spec = json::Value::object({{"type", "object"}});
     json::Value values = json::Value::object();
     values["type"] =
         json::Array{json::Value("number"), json::Value("string"), json::Value("boolean")};
@@ -1719,10 +1707,9 @@ json::Value detail::projectDocument(const Session& s, const Session* shared) {
         json::Value blobs = json::Value::object();
         for (const auto& [hash, blob] : s.blobs) {
             if (shared && shared->blobs.contains(hash) && shared->blobs.at(hash) == blob) continue;
-            json::Value b = json::Value::object();
-            b["size"] = blob->data.size();
-            b["encoding"] = "base64";
-            b["data"] = base64Encode(blob->data);
+            auto b = json::Value::object({{"size", blob->data.size()},
+                                          {"encoding", "base64"},
+                                          {"data", base64Encode(blob->data)}});
             blobs[hash] = std::move(b);
         }
         doc["blobs"] = std::move(blobs);

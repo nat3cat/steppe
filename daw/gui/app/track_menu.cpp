@@ -36,8 +36,7 @@ Status removeTracks(cmd::Dispatcher& dispatcher, const model::Session& session,
     const cmd::Origin origin{cmd::Origin::Type::Ui, "gui", {}};
     auto r = dispatcher.transact("Remove tracks", origin, [&]() -> Result<json::Value> {
         for (const auto& [depth, id] : order) {
-            json::Value args = json::Value::object();
-            args["track"] = id.str();
+            auto args = json::Value::object({{"track", id.str()}});
             auto one = dispatcher.execute({"track.remove", std::move(args), origin});
             // Its Notes modules left playing their rack's channel would loop
             // a modulation: said in the GUI's words.
@@ -62,8 +61,7 @@ Result<std::vector<std::string>> duplicateTracks(cmd::Dispatcher& dispatcher,
     }
     std::vector<std::string> copies;
     if (ids.asArray().empty()) return copies;
-    json::Value args = json::Value::object();
-    args["tracks"] = std::move(ids);
+    auto args = json::Value::object({{"tracks", std::move(ids)}});
     auto r = dispatcher.execute(
         {"track.duplicate", std::move(args), {cmd::Origin::Type::Ui, "gui", {}}});
     if (!r) return views::modulationRefusal(session, "track.duplicate", r.error());
@@ -106,8 +104,7 @@ void TrackMenu::open(const model::Id& track, const ui::Rect& anchor,
         const bool frozen = t->freeze.has_value();
         m.label = frozen ? "Unfreeze" : "Freeze";
         m.run = [this, track, frozen] {
-            auto args = json::Value::object();
-            args["track"] = track.str();
+            auto args = json::Value::object({{"track", track.str()}});
             if (!frozen) args["job"] = true;
             commit(frozen ? "track.unfreeze" : "track.freeze", std::move(args));
         };
@@ -223,11 +220,7 @@ void TrackMenu::openGroup(model::Id id, std::vector<std::string> tracks,
     if (!group) return;
     const auto value = *group;
     std::vector<ui::MenuItem> items;
-    auto ref = [id] {
-        auto args = json::Value::object();
-        args["group"] = id.str();
-        return args;
-    };
+    auto ref = [id] { return json::Value::object({{"group", id.str()}}); };
     items.push_back(
         {value.active ? "Suspend links" : "Resume links", "", [this, ref, active = value.active] {
              auto args = ref();
@@ -332,9 +325,7 @@ Status TrackMenu::openColors(const model::Id& track, const ui::Rect& anchor) con
             for (const std::string& id : tracks) {
                 const auto parsed = model::Id::parse(id);
                 if (!parsed || !app.head().tracks.find(*parsed)) continue;  // gone meanwhile
-                json::Value args = json::Value::object();
-                args["track"] = id;
-                args["color"] = colour;
+                auto args = json::Value::object({{"track", id}, {"color", colour}});
                 auto one = dispatcher.execute({"track.set", std::move(args), origin});
                 if (!one) return one;
             }
@@ -385,9 +376,8 @@ void TrackMenu::openChannels(const model::Id& track, const ui::Rect& anchor) con
         m.checked = tr->channels == count;
         m.enabled = count >= 2 || tr->type == model::StripType::Channel;
         m.run = [this, track, count] {
-            json::Value args = json::Value::object();
-            args["track"] = track.str();
-            args["channels"] = static_cast<std::int64_t>(count);
+            auto args = json::Value::object(
+                {{"track", track.str()}, {"channels", static_cast<std::int64_t>(count)}});
             commit("track.set", std::move(args));
         };
         items.push_back(std::move(m));
@@ -411,9 +401,7 @@ void TrackMenu::openTimebase(const model::Id& track, const ui::Rect& anchor) con
         m.label = label;
         m.checked = tr->timebase == value;
         m.run = [this, track, timebase = std::string(name)] {
-            json::Value args = json::Value::object();
-            args["track"] = track.str();
-            args["timebase"] = timebase;
+            auto args = json::Value::object({{"track", track.str()}, {"timebase", timebase}});
             commit("track.set", std::move(args));
         };
         items.push_back(std::move(m));

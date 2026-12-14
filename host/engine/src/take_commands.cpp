@@ -979,8 +979,7 @@ void registerTakeCommands(cmd::Registry& registry) {
                     SUPPLE_TRY(removeClipObjects(app(ctx).txn(), s, *item));
                     return TakeRemoveResult{item->str(), true};
                 }
-                json::Value args = json::Value::object();
-                args["item"] = item->str();
+                auto args = json::Value::object({{"item", item->str()}});
                 SUPPLE_TRY(invoke("item.remove", std::move(args), ctx));
                 return TakeRemoveResult{item->str(), true};
             }

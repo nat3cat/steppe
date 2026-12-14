@@ -285,8 +285,7 @@ TEST_CASE("batch atomicity and references") {
     CHECK(unsafe.code == "batch.not_transactional");
     auto safe = call(dispatcher, "batch", obj(R"({"steps":[{"command":"toy.safe"}]})"));
     CHECK(safe);
-    json::Value many = json::Value::object();
-    many["steps"] = json::Value::array();
+    auto many = json::Value::object({{"steps", json::Value::array()}});
     for (int i = 0; i < 257; ++i) many["steps"].push_back(obj("{\"command\":\"toy.get\"}"));
     CHECK(call(dispatcher, "batch", many).error().code == "batch.too_many_steps");
 }
@@ -346,14 +345,13 @@ TEST_CASE("the group index and the row index shape the registry's answers") {
         CHECK(row.asArray().at(0).asString() != "toy.safe");
     CHECK(rows.find("truncated") == nullptr);
     // Past the cap the answer says so and says how to narrow it; the count is not given.
-    json::Value many = json::Value::object();
-    many["commands"] = json::Value::array();
+    auto many = json::Value::object({{"commands", json::Value::array()}});
     for (std::size_t i = 0; i < kIndexRowCap + 5; ++i) {
-        json::Value item = json::Value::object();
-        item["name"] = "g" + std::to_string(i % 3) + ".c" + std::to_string(i);
-        item["kind"] = "query";
-        item["summary"] = "s";
-        item["exposure"] = "mcp-exec";
+        auto item =
+            json::Value::object({{"name", "g" + std::to_string(i % 3) + ".c" + std::to_string(i)},
+                                 {"kind", "query"},
+                                 {"summary", "s"},
+                                 {"exposure", "mcp-exec"}});
         many["commands"].push_back(std::move(item));
     }
     const auto capped = rowIndex(many);
@@ -408,8 +406,7 @@ TEST_CASE("registry.list text matches names and summaries in any ASCII case") {
     FakeHost host;
     Dispatcher dispatcher(registry, host);
     const auto named = [&](const char* text) {
-        json::Value args = json::Value::object();
-        args["text"] = text;
+        auto args = json::Value::object({{"text", text}});
         auto listed = requireValue(call(dispatcher, "registry.list", args));
         std::set<std::string> names;
         for (const auto& entry : listed.find("commands")->asArray())
@@ -499,8 +496,7 @@ TEST_CASE("a search that matches only internal commands is an empty answer with 
     Dispatcher dispatcher(registry, host);
     // toy.safe is Internal ("Run a safe action."): registry.list still lists it, the index does
     // not.
-    json::Value args = json::Value::object();
-    args["text"] = "a safe action";
+    auto args = json::Value::object({{"text", "a safe action"}});
     auto listed = requireValue(call(dispatcher, "registry.list", args));
     REQUIRE(listed.find("commands")->size() == 1);
     CHECK(listed.find("commands")->asArray().at(0).find("exposure")->asString() == "internal");

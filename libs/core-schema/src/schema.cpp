@@ -175,16 +175,13 @@ Schema<std::int64_t> integer() {
 json::Value detail::SchemaInfo::jsonSchema() const {
     if (!unit_) return export_;
     json::Value result = json::Value::object();
-    json::Value numeric = json::Value::object();
-    numeric["type"] = "number";
+    auto numeric = json::Value::object({{"type", "number"}});
     for (const auto& member : export_.asObject()) {
         if (member.key == "minimum" || member.key == "maximum" ||
             member.key == "exclusiveMinimum" || member.key == "exclusiveMaximum")
             numeric[member.key] = member.value;
     }
-    json::Value quantity = json::Value::object();
-    quantity["type"] = "string";
-    quantity["pattern"] = quantityPattern(*unit_);
+    auto quantity = json::Value::object({{"type", "string"}, {"pattern", quantityPattern(*unit_)}});
     result["anyOf"] = json::Array{std::move(numeric), std::move(quantity)};
     for (const auto& member : export_.asObject()) {
         if (member.key == "type" || member.key == "minimum" || member.key == "maximum" ||

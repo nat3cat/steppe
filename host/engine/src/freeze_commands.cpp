@@ -46,10 +46,7 @@ auto commitSchema() {
         .build();
 }
 json::Value result(Id track, bool frozen) {
-    auto value = json::Value::object();
-    value["track"] = track.str();
-    value["frozen"] = frozen;
-    return value;
+    return json::Value::object({{"track", track.str()}, {"frozen", frozen}});
 }
 // Pending artifacts have one owner; published media is retained for history and saves.
 struct Artifact {
@@ -417,10 +414,7 @@ void registerFreezeCommands(cmd::Registry& registry) {
                     },
                     cmd::Dispatcher::PostKind::Edit);
             });
-            auto out = json::Value::object();
-            out["job"] = job;
-            out["status"] = "running";
-            return out;
+            return json::Value::object({{"job", job}, {"status", "running"}});
         };
         // Its own completion changes the head; it is deliberately not an Edit.
         registry.add(std::move(c));

@@ -339,10 +339,9 @@ struct Soak {
         }
         journal.open(root / "replay.jsonl");
         REQUIRE(journal.good());
-        auto header = json::Value::object();
-        header["schema"] = "supple.plan-soak/1";
-        header["seed"] = std::to_string(seed);
-        header["anticipative"] = ahead;
+        auto header = json::Value::object({{"schema", "supple.plan-soak/1"},
+                                           {"seed", std::to_string(seed)},
+                                           {"anticipative", ahead}});
         journal << json::writeCompact(header) << '\n' << std::flush;
         std::cout << "plan-soak seed=" << seed << " anticipative=" << ahead
                   << " replay=" << (root / "replay.jsonl").string() << std::endl;
@@ -425,10 +424,7 @@ struct Soak {
                       << trace;
     }
     json::Value call(std::string command, json::Value a = json::Value::object()) {
-        auto row = json::Value::object();
-        row["phase"] = phase;
-        row["command"] = command;
-        row["args"] = a;
+        auto row = json::Value::object({{"phase", phase}, {"command", command}, {"args", a}});
         const auto line = json::writeCompact(row) + "\n";
         trace += line;
         lastCommand = line;
@@ -504,11 +500,10 @@ struct Soak {
                    : std::llround(app->head().timeMap->secondsAt(checkpoints % 4) * 48000);
         const auto context = watchdogContext;
         watchdogContext += " checkpoint=" + std::to_string(index);
-        auto row = json::Value::object();
-        row["phase"] = "checkpoint";
-        row["index"] = index;
-        row["start_frame"] = start;
-        row["frames"] = frames;
+        auto row = json::Value::object({{"phase", "checkpoint"},
+                                        {"index", index},
+                                        {"start_frame", start},
+                                        {"frames", frames}});
         const auto line = json::writeCompact(row) + "\n";
         trace += line;
         journal << line << std::flush;

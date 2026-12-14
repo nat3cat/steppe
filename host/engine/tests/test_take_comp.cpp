@@ -79,10 +79,8 @@ struct CompFixture {
         take["sample_rate"] = rate;
         auto segments = json::Value::array();
         for (std::size_t p = 0; p < passes; ++p) {
-            auto segment = json::Value::object();
-            segment["file_frame"] = static_cast<std::int64_t>(p) * kPass;
-            segment["timeline"] = 0;
-            segments.push_back(std::move(segment));
+            segments.push_back(json::Value::object(
+                {{"file_frame", static_cast<std::int64_t>(p) * kPass}, {"timeline", 0}}));
         }
         take["segments"] = std::move(segments);
         auto done = bus->execute({"record.commit", args, origin});
@@ -526,8 +524,7 @@ TEST_CASE("take.comp.get reads a comp, and a saved project reads it alike") {
     // Save, reopen, read again.
     // A backslash in the name (a Windows path has them) must survive as a JSON value.
     const auto file = f.dir / "comp\\dir.supple";
-    auto where = json::Value::object();
-    where["path"] = file.string();
+    auto where = json::Value::object({{"path", file.string()}});
     auto saved = f.callValue("project.save", where);
     REQUIRE(saved);
     REQUIRE(f.callValue("project.open", where));
@@ -919,17 +916,15 @@ TEST_CASE(
                                                      {"from":2,"to":3,"index":0}]})");
         const std::string made = model::serializeProject(f.app->head());
         const auto got = f.run("take.comp.get", R"({"item":"it_1"})");
-        auto args = json::Value::object();
-        args["item"] = "it_1";
-        args["crossfade"] = got.find("crossfade")->asDouble();
-        args["crossfade_shape"] = got.find("crossfade_shape")->asString();
+        auto args =
+            json::Value::object({{"item", "it_1"},
+                                 {"crossfade", got.find("crossfade")->asDouble()},
+                                 {"crossfade_shape", got.find("crossfade_shape")->asString()}});
         auto spans = json::Value::array();
         for (const auto& piece : got.find("pieces")->asArray()) {
-            auto span = json::Value::object();
-            span["from"] = piece.find("from")->asDouble();
-            span["to"] = piece.find("to")->asDouble();
-            span["index"] = piece.find("index")->asInt();
-            spans.push_back(std::move(span));
+            spans.push_back(json::Value::object({{"from", piece.find("from")->asDouble()},
+                                                 {"to", piece.find("to")->asDouble()},
+                                                 {"index", piece.find("index")->asInt()}}));
         }
         args["spans"] = std::move(spans);
         auto again = f.bus->execute({"take.comp", args, origin});

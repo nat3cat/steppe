@@ -415,8 +415,7 @@ TEST_CASE("an output follows the chain rate unless it names its own") {
     for (auto& o : effective["outputs"].asArray())
         CHECK((o.find("sample_rate") == nullptr) == (o["format"].asString() != "flac"));
     effective["sample_rate"] = std::int64_t{44100};
-    json::Value set = json::Value::object();
-    set["render"] = effective;
+    auto set = json::Value::object({{"render", effective}});
     r.run("project.set", json::writeCompact(set));
     auto mix = r.run("render.mix", R"({"name":"rate","end_beat":1})");
     auto& outputs = mix["outputs"].asArray();

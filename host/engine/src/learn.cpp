@@ -208,9 +208,7 @@ std::optional<double> EngineApp::moveKnob(
     state.lastMs = now;
     json::Value params = json::Value::object();
     params[key] = moduleParamJson(p, to);
-    json::Value args = json::Value::object();
-    args["module"] = id.str();
-    args["params"] = std::move(params);
+    auto args = json::Value::object({{"module", id.str()}, {"params", std::move(params)}});
     const cmd::Origin origin{cmd::Origin::Type::Internal, "midi", "",
                              "midi:" + id.str() + ":" + key + ":" + std::to_string(state.serial)};
     if (!commands_) return std::nullopt;
@@ -285,9 +283,7 @@ std::optional<double> EngineApp::moveParam(
         const double physical = params::clampPhysical(spec, params::fromNormalized(spec, to));
         json::Value values = json::Value::object();
         values[param] = params::toJson(spec, physical);
-        json::Value args = json::Value::object();
-        args["fx"] = id.str();
-        args["values"] = std::move(values);
+        auto args = json::Value::object({{"fx", id.str()}, {"values", std::move(values)}});
         const cmd::Origin origin{
             cmd::Origin::Type::Internal, "midi", "",
             "midi:" + id.str() + ":" + param + ":" + std::to_string(state.serial)};
@@ -375,9 +371,7 @@ void EngineApp::commitLearned(bool all) {
         if (!commands_) continue;
         json::Value values = json::Value::object();
         values[std::to_string(key.second)] = commit.value;
-        json::Value args = json::Value::object();
-        args["fx"] = key.first.str();
-        args["values"] = std::move(values);
+        auto args = json::Value::object({{"fx", key.first.str()}, {"values", std::move(values)}});
         auto set = commands_->execute(
             {"fx.param.set", std::move(args), {cmd::Origin::Type::Internal, "midi", ""}});
         if (!set) emit("engine.error", cmd::encodeError(set.error()));

@@ -79,9 +79,7 @@ inline void playsUnderFullScale(const rack::FactoryPatch& p) {
     for (const auto& row : listed["presets"].asArray())
         found = found || row.find("name")->asString() == name;
     CHECK(found);
-    json::Value args = json::Value::object();
-    args["rack"] = "rk_1";
-    args["name"] = name;
+    auto args = json::Value::object({{"rack", "rk_1"}, {"name", name}});
     auto loaded = f.bus->execute({"rack.preset.load", args, origin});
     REQUIRE(loaded);
     CHECK(loaded->find("warnings") == nullptr);

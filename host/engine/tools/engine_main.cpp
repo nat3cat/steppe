@@ -168,8 +168,7 @@ int play(const cmd::Registry& registry, const std::vector<std::string>& args) {
     auto run = [&](const char* command, json::Value a) {
         return dispatcher.execute({command, std::move(a), {cmd::Origin::Type::Rpc, "cli", ""}});
     };
-    json::Value seek = json::Value::object();
-    seek["bar"] = bar.value_or(1);
+    auto seek = json::Value::object({{"bar", bar.value_or(1)}});
     for (auto [command, a] : {std::pair{"engine.start", start}, std::pair{"transport.seek", seek},
                               std::pair{"transport.play", json::Value::object()}}) {
         if (auto r = run(command, a); !r) {

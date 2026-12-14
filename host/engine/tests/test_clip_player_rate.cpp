@@ -37,8 +37,7 @@ TEST_CASE(
     CHECK(p.bus->execute({"launch.clip", j(R"({"clip": "cl_2"})"), kOrigin}));
     backend.run(40);  // (it started the transport: playing, the clock reads)
     CHECK(p.bus->execute({"launch.clip", j(R"({"clip": "cl_1"})"), kOrigin}));
-    json::Value launch = json::Value::object();
-    launch["clip"] = chained;
+    auto launch = json::Value::object({{"clip", chained}});
     auto r = p.bus->execute({"launch.clip", launch, kOrigin});
     CHECK(r);
     p.app->stopEngine();
@@ -147,8 +146,7 @@ TEST_CASE("the launcher's refusals answer as launch.clip and launch.scene do, an
         CHECK(batch.clips.size() == clips);
         CHECK(batch.scenes.size() == scenes);
     };
-    json::Value launchTake = json::Value::object();
-    launchTake["clip"] = chained;
+    auto launchTake = json::Value::object({{"clip", chained}});
     // No engine: nothing refused (a press answers engine.stopped).
     CHECK_FALSE(p.app->launchRefusal(take));
     CHECK_FALSE(p.app->sceneLaunchRefusal(id("sc_2")));
@@ -183,8 +181,7 @@ TEST_CASE("the launcher's refusals answer as launch.clip and launch.scene do, an
     const std::string fresh = p.runArgs("clip.add", added)["clip"].asString();
     REQUIRE(p.app->preparingAudio());  // the load waits for it
     CHECK(moved());
-    json::Value pressFresh = json::Value::object();
-    pressFresh["clip"] = fresh;
+    auto pressFresh = json::Value::object({{"clip", fresh}});
     const Error pending = refusedBy("launch.clip", pressFresh);
     CHECK(pending.code == "launch.clip");
     const auto onItsWay = p.app->launchRefusal(id(fresh.c_str()));
@@ -240,8 +237,8 @@ TEST_CASE("the launcher's refusals answer as launch.clip and launch.scene do, an
     REQUIRE(p.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128}, kInCallback));
     CHECK(p.app->launchRefusalGeneration() > before);
     // A project opened moves it too (round 145).
-    auto save = json::Value::object();
-    save["path"] = (p.root / ("refusals." + std::string(product::kSlug))).string();
+    auto save = json::Value::object(
+        {{"path", (p.root / ("refusals." + std::string(product::kSlug))).string()}});
     p.runArgs("project.save", save);
     p.runArgs("project.open", save);
     CHECK(moved());
@@ -301,9 +298,7 @@ TEST_CASE("a launch made while stopped under a new playrate starts at the play s
             Project p;
             twoTracks(p);
             const model::Session unity = p.app->head();
-            json::Value set = json::Value::object();
-            set["rate"] = rate;
-            set["preserve_pitch"] = preserve;
+            auto set = json::Value::object({{"rate", rate}, {"preserve_pitch", preserve}});
             p.runArgs("transport.playrate.set", set);
             const model::Session rated = p.app->head();
             constexpr std::uint32_t block = 128;

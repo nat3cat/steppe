@@ -639,16 +639,14 @@ void registerContextCommands(cmd::Registry& registry) {
             }
             for (const auto& [beat, type] : removes) {
                 SUPPLE_TRY(removePoint(s, engine.txn(), type, beat));
-                json::Value args = json::Value::object();
-                args["at"] = beat;
+                auto args = json::Value::object({{"at", beat}});
                 engine.recordInvocation(type == ContextType::Key ? "key.remove" : "chord.remove",
                                         std::move(args));
                 ++out.removed;
             }
             for (const Step& step : sets) {
                 const detail::LeadPoint& p = *step.point;
-                json::Value args = json::Value::object();
-                args["at"] = p.beat;
+                auto args = json::Value::object({{"at", p.beat}});
                 if (p.type == ContextType::Key) {
                     args["tonic"] = p.tonic;
                     args["scale"] = p.scale;

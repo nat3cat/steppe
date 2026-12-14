@@ -41,10 +41,9 @@ Status Appearance::save(const std::filesystem::path& file) const {
     if (file.empty()) return Error("appearance.file", "no config directory (HOME is not set)");
     std::error_code ec;
     std::filesystem::create_directories(file.parent_path(), ec);
-    json::Value doc = json::Value::object();
-    doc["schema"] = "supple.appearance/1.0";
-    doc["mode"] = dark ? "dark" : "light";
-    doc["accent"] = std::string(ui::accentName(accent));
+    auto doc = json::Value::object({{"schema", "supple.appearance/1.0"},
+                                    {"mode", dark ? "dark" : "light"},
+                                    {"accent", std::string(ui::accentName(accent))}});
     return writeFileAtomic(file, json::writeCanonical(doc) + "\n");
 }
 

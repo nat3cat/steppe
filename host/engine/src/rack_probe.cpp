@@ -175,8 +175,7 @@ std::optional<double> fundamental(const std::vector<double>& x, double rate, std
 json::Value describe(const std::vector<std::vector<double>>& voices, int width,
                      const sd::PortModel& port, const std::string& end, double rate, double seconds,
                      double bpm, const PlaceAt& placeAt) {
-    json::Value out = json::Value::object();
-    out["port"] = end;
+    auto out = json::Value::object({{"port", end}});
     static const char* const kinds[] = {"audio", "pitch", "gate", "cv", "unipolar", "phase"};
     const std::string kind = kinds[static_cast<int>(port.signal)];
     out["signal"] = kind;
@@ -234,11 +233,10 @@ json::Value describe(const std::vector<std::vector<double>>& voices, int width,
             high += any;
         }
         const double duty = static_cast<double>(high) / n, beats = seconds * bpm / 60.0;
-        json::Value g = json::Value::object();
-        g["count"] = static_cast<std::int64_t>(rises);
-        g["per_second"] = rounded(rises / seconds, 0.01);
-        g["per_beat"] = rounded(rises / beats, 0.01);
-        g["duty"] = rounded(duty, 0.01);
+        auto g = json::Value::object({{"count", static_cast<std::int64_t>(rises)},
+                                      {"per_second", rounded(rises / seconds, 0.01)},
+                                      {"per_beat", rounded(rises / beats, 0.01)},
+                                      {"duty", rounded(duty, 0.01)}});
         out["gates"] = std::move(g);
         text = rises == 0 ? "gate, never high"
                           : "gate, " + std::to_string(rises) + " in " + fixed(seconds, 2) + " s (" +
@@ -285,10 +283,9 @@ json::Value describe(const std::vector<std::vector<double>>& voices, int width,
             const auto place = placeAt(static_cast<double>(centre));
             const double midi = 69 + 12 * std::log2(*f / 440.0);
             const int note = static_cast<int>(std::lround(midi));
-            json::Value p = json::Value::object();
-            p["hz"] = rounded(*f, 0.01);
-            p["note"] = noteName(note, place);
-            p["cents"] = rounded(100 * (midi - note), 1);
+            auto p = json::Value::object({{"hz", rounded(*f, 0.01)},
+                                          {"note", noteName(note, place)},
+                                          {"cents", rounded(100 * (midi - note), 1)}});
             out["pitch"] = std::move(p);
             text += ", " + fixed(*f, 1) + " Hz (" + noteName(note, place) + " " +
                     (midi >= note ? "+" : "") + fixed(100 * (midi - note), 0) + " ct)";
@@ -481,9 +478,7 @@ void registerRackProbe(cmd::Registry& registry) {
             return model::songNamePlace(
                 *copy, copy->timeMap->beatAt(songSecondsAt(clock, frame, start, rate)));
         };
-        json::Value out = json::Value::object();
-        out["seconds"] = seconds;
-        out["from_beat"] = fromBeat;
+        auto out = json::Value::object({{"seconds", seconds}, {"from_beat", fromBeat}});
         json::Value ports = json::Value::array();
         for (std::size_t k = 0; k < probes.size(); ++k) {
             const rack::Instance* in = pool.racks().find(probes[k].first);
@@ -538,14 +533,14 @@ void registerRackCapture(cmd::Registry& registry) {
             item.takes = {tk};
             item.activeTake = tk;
             const Id it = t.create(std::move(item));
-            json::Value out = json::Value::object();
-            out["item"] = it.str();
-            out["take"] = tk.str();
-            out["source"] = mi.str();
-            out["position"] = a.at;
-            out["length"] = a.beats;
-            out["notes"] = static_cast<std::int64_t>(a.source.sequence.notes.size());
-            out["voices"] = a.voices;
+            auto out = json::Value::object(
+                {{"item", it.str()},
+                 {"take", tk.str()},
+                 {"source", mi.str()},
+                 {"position", a.at},
+                 {"length", a.beats},
+                 {"notes", static_cast<std::int64_t>(a.source.sequence.notes.size())},
+                 {"voices", a.voices}});
             if (!a.warnings.empty()) {
                 out["warnings"] = json::Value::array();
                 for (const auto& warning : a.warnings) out["warnings"].push_back(warning);
@@ -881,9 +876,7 @@ void registerRackCapture(cmd::Registry& registry) {
                 },
                 cmd::Dispatcher::PostKind::Edit);
         });
-        auto out = json::Value::object();
-        out["job"] = job;
-        return out;
+        return json::Value::object({{"job", job}});
     };
     addChecked(registry, std::move(c));
 }

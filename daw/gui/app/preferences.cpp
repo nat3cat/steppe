@@ -320,12 +320,11 @@ Result<Preferences> Preferences::load(const std::filesystem::path& file) {
 Status Preferences::save(const std::filesystem::path& file) const {
     if (audioThreads > 64) return threadLimitError();
     SUPPLE_TRY(engine::keepNewerPreferences(file));  // a newer version's file is kept once
-    json::Value doc = json::Value::object();
-    doc["schema"] = kSchema;
-    doc["default_monitor"] = monitorName(defaultMonitor);
-    doc["lock_memory"] = lockMemory;
-    doc["prevent_deep_idle"] = preventDeepIdle;
-    doc["audio_threads"] = static_cast<std::int64_t>(audioThreads);
+    auto doc = json::Value::object({{"schema", kSchema},
+                                    {"default_monitor", monitorName(defaultMonitor)},
+                                    {"lock_memory", lockMemory},
+                                    {"prevent_deep_idle", preventDeepIdle},
+                                    {"audio_threads", static_cast<std::int64_t>(audioThreads)}});
     if (!renderDirectory.empty()) doc["render_directory"] = renderDirectory.string();
     doc["copy_imported_media"] = copyImports;
     doc["stack_recorded_takes"] = stackRecordedTakes;
@@ -334,11 +333,10 @@ Status Preferences::save(const std::filesystem::path& file) const {
     if (!rememberedLoads.empty()) {
         json::Value loads = json::Value::array();
         for (const auto& load : rememberedLoads) {
-            json::Value item = json::Value::object();
-            item["format"] = load.format;
-            item["id"] = load.id;
-            item["build_id"] = load.buildId;
-            item["mode"] = load.mode;
+            auto item = json::Value::object({{"format", load.format},
+                                             {"id", load.id},
+                                             {"build_id", load.buildId},
+                                             {"mode", load.mode}});
             if (!load.name.empty()) item["name"] = load.name;
             if (!load.vendor.empty()) item["vendor"] = load.vendor;
             if (!load.version.empty()) item["version"] = load.version;

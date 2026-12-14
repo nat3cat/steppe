@@ -207,8 +207,7 @@ void addCrossfades(const model::Session& s, const std::vector<Placed>& placed,
             }
         }
     for (const auto& [ref, fade] : fades) {
-        json::Value args = json::Value::object();
-        args["item"] = ref;
+        auto args = json::Value::object({{"item", ref}});
         if (fade.first) args["fade_in"] = *fade.first;
         if (fade.second) args["fade_out"] = *fade.second;
         steps.push_back({"item.set", std::move(args)});
@@ -584,10 +583,8 @@ Result<model::Id> ItemGestures::newMidiItem(model::Id track, double fromBeat,
     const double start = s.timeMap->beatOfBar(bar);
     const double oneBar = s.timeMap->beatOfBar(bar + 1) - start;
     const double length = std::max(oneBar, toBeat.value_or(0.0) - start);
-    json::Value args = json::Value::object();
-    args["track"] = track.str();
-    args["bar"] = static_cast<std::int64_t>(bar);
-    args["length"] = length;
+    auto args = json::Value::object(
+        {{"track", track.str()}, {"bar", static_cast<std::int64_t>(bar)}, {"length", length}});
     args["notation"] = "voice midi; 1: r:*";  // an empty MIDI source (a bar of rest)
     args["name"] = "MIDI";
     auto r = run("New MIDI item", {{"item.add", std::move(args)}});
@@ -640,8 +637,7 @@ Status ItemGestures::cutSelection() {
     if (c.items.empty() || !run) return {};
     std::vector<EditStep> steps;
     for (const auto& e : c.items) {
-        json::Value args = json::Value::object();
-        args["item"] = e.item.str();
+        auto args = json::Value::object({{"item", e.item.str()}});
         steps.push_back({"item.remove", std::move(args)});
     }
     auto r = run(c.items.size() == 1 ? "Cut item" : "Cut items", steps);
@@ -691,14 +687,12 @@ Status ItemGestures::pasteClip(const Clip& c, double atBeat, std::optional<model
             ++dropped;
             continue;
         }
-        json::Value p = json::Value::object();
-        p["item"] = e.item.str();
-        p["track"] = channels[static_cast<std::size_t>(target)].str();
-        p["position"] = std::max(0.0, atBeat + (e.position - start));
-        placements.push_back(std::move(p));
+        placements.push_back(
+            json::Value::object({{"item", e.item.str()},
+                                 {"track", channels[static_cast<std::size_t>(target)].str()},
+                                 {"position", std::max(0.0, atBeat + (e.position - start))}}));
     }
-    json::Value args = json::Value::object();
-    args["version"] = static_cast<std::int64_t>(c.version);
+    auto args = json::Value::object({{"version", static_cast<std::int64_t>(c.version)}});
     if (placements.asArray().empty())
         return Error("gui.clipboard.targets",
                      "paste dropped " + std::to_string(dropped) + " items: no target track", {},
@@ -1268,8 +1262,7 @@ Status ItemGestures::deleteSelection() {
     if (selection_.empty() || !run) return {};
     std::vector<EditStep> steps;
     for (model::Id item : selection_) {
-        json::Value args = json::Value::object();
-        args["item"] = item.str();
+        auto args = json::Value::object({{"item", item.str()}});
         steps.push_back({"item.remove", std::move(args)});
     }
     auto r = run(selection_.size() == 1 ? "Delete item" : "Delete items", steps);
@@ -1290,8 +1283,7 @@ void ItemGestures::consolidateSelection() {
 }
 Status ItemGestures::healSelection() {
     if (!run) return {};
-    auto args = json::Value::object();
-    args["items"] = json::Value::array();
+    auto args = json::Value::object({{"items", json::Value::array()}});
     for (auto id : selection_) args["items"].push_back(id.str());
     auto result = run("Heal splits", {{"item.heal", std::move(args)}});
     if (!result) return result.error();
@@ -1319,9 +1311,7 @@ Status ItemGestures::splitSelection(bool zeroCrossing) {
         if (zeroCrossing && (!take || !take->source || take->source->kind != model::Kind::Media))
             continue;
         for (auto peer : model::linkedItems(s, id)) visited.insert(peer);
-        json::Value args = json::Value::object();
-        args["item"] = id.str();
-        args["at"] = s.timeMap->beatAt(seconds);
+        auto args = json::Value::object({{"item", id.str()}, {"at", s.timeMap->beatAt(seconds)}});
         if (zeroCrossing) args["snap"] = "zero_crossing";
         steps.push_back({"item.split", std::move(args)});
     }
@@ -1347,9 +1337,8 @@ Status ItemGestures::addStretchMarkerAtCursor() {
         if (!(cursor > span.startSec && cursor < span.endSec)) continue;
         visited.insert(*item->activeTake);
         visited.insert(take->warpPeers.begin(), take->warpPeers.end());
-        auto args = json::Value::object();
-        args["take"] = item->activeTake->str();
-        args["item_pos"] = cursor - span.startSec;
+        auto args = json::Value::object(
+            {{"take", item->activeTake->str()}, {"item_pos", cursor - span.startSec}});
         steps.push_back({"take.stretch.add", std::move(args)});
     }
     if (steps.empty()) return {};
@@ -1510,16 +1499,12 @@ std::vector<ui::MenuItem> ItemGestures::buildItemMenu(const MenuPlace& place, bo
                 const model::Session& now = view_.session();
                 std::vector<EditStep> steps;
                 if (take != heard && std::count(render.begin(), render.end(), itemId)) {
-                    json::Value pick = json::Value::object();
-                    pick["item"] = itemId.str();
-                    pick["take"] = take.str();
+                    auto pick = json::Value::object({{"item", itemId.str()}, {"take", take.str()}});
                     steps.push_back({"take.activate", std::move(pick)});
                 }
                 std::vector<model::Id> tracks;
                 for (model::Id id : render) {
-                    json::Value args = json::Value::object();
-                    args["item"] = id.str();
-                    args["mode"] = modeName;
+                    auto args = json::Value::object({{"item", id.str()}, {"mode", modeName}});
                     steps.push_back({"item.apply-fx", std::move(args)});
                     if (const model::Item* it = itemOf(now, id);
                         it && std::find(tracks.begin(), tracks.end(), it->track) == tracks.end())
@@ -1529,8 +1514,7 @@ std::vector<ui::MenuItem> ItemGestures::buildItemMenu(const MenuPlace& place, bo
                     for (model::Id tr : tracks)
                         if (const model::Track* t = now.tracks.find(tr))
                             for (model::Id fx : t->chain) {
-                                json::Value args = json::Value::object();
-                                args["fx"] = fx.str();
+                                auto args = json::Value::object({{"fx", fx.str()}});
                                 steps.push_back({"fx.remove", std::move(args)});
                             }
                 if (auto r = run(render.size() == 1 ? "Render item" : "Render items", steps);
@@ -1568,9 +1552,7 @@ std::vector<ui::MenuItem> ItemGestures::buildItemMenu(const MenuPlace& place, bo
             if (!run) return;
             std::vector<EditStep> steps;
             for (model::Id id : selection_) {
-                json::Value args = json::Value::object();
-                args["item"] = id.str();
-                args["timebase"] = timebase;
+                auto args = json::Value::object({{"item", id.str()}, {"timebase", timebase}});
                 steps.push_back({"item.set", std::move(args)});
             }
             if (auto r = run("Item timebase", steps); !r && onError) onError(r.error());
@@ -1708,8 +1690,7 @@ std::vector<ui::MenuItem> ItemGestures::buildItemMenu(const MenuPlace& place, bo
         if (const model::Item* it = itemOf(s, id); it && it->activeTake)
             for (model::Id other : it->takes)
                 if (other != *it->activeTake) {
-                    json::Value args = json::Value::object();
-                    args["take"] = other.str();
+                    auto args = json::Value::object({{"take", other.str()}});
                     crop.push_back({"take.remove", std::move(args)});
                 }
     if (item->takes.size() < 2 && crop.empty()) return items;
@@ -1728,9 +1709,7 @@ std::vector<ui::MenuItem> ItemGestures::buildItemMenu(const MenuPlace& place, bo
             m.label = label;
             m.run = [this, itemId, modeName = std::string(mode)] {
                 if (!run) return;
-                json::Value args = json::Value::object();
-                args["item"] = itemId.str();
-                args["mode"] = modeName;
+                auto args = json::Value::object({{"item", itemId.str()}, {"mode", modeName}});
                 if (auto r = run("Explode takes", {{"item.explode-takes", std::move(args)}});
                     !r && onError)
                     onError(r.error());
@@ -1741,8 +1720,7 @@ std::vector<ui::MenuItem> ItemGestures::buildItemMenu(const MenuPlace& place, bo
         drop.label = "Delete take \u201c" + name + "\u201d";
         drop.run = [this, take] {
             if (!run) return;
-            json::Value args = json::Value::object();
-            args["take"] = take.str();
+            auto args = json::Value::object({{"take", take.str()}});
             if (auto r = run("Delete take", {{"take.remove", std::move(args)}}); !r && onError)
                 onError(r.error());
         };
@@ -1808,8 +1786,7 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
         state_.autoItem && moved_ && std::abs(state_.deltaBeats) > 1e-9) {
         if (!checkAutoItem()) return;
         if (const model::AutomationItem* ai = s.autoItems.find(*state_.autoItem)) {
-            json::Value args = json::Value::object();
-            args["item"] = state_.autoItem->str();
+            auto args = json::Value::object({{"item", state_.autoItem->str()}});
             std::vector<EditStep> steps;
             if (state_.drag == Drag::AutoItemMove) {
                 args["position"] = ai->position + state_.deltaBeats;
@@ -1824,10 +1801,9 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
                     args["source_length"] = ai->sourceLength * k;
                     json::Value points = json::Value::array();
                     for (const model::EnvPoint& pt : ai->points) {
-                        json::Value p = json::Value::object();
-                        p["beat"] = pt.pos * k;
-                        p["value"] = pt.value;
-                        p["shape"] = shapeName(pt.shape);
+                        auto p = json::Value::object({{"beat", pt.pos * k},
+                                                      {"value", pt.value},
+                                                      {"shape", shapeName(pt.shape)}});
                         if (pt.tension != 0) p["tension"] = pt.tension;
                         points.push_back(std::move(p));
                     }
@@ -1835,9 +1811,8 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
                     if (ai->pool > 0)
                         for (const auto& other : s.autoItems)
                             if (other.id != *state_.autoItem && other.value->pool == ai->pool) {
-                                json::Value o = json::Value::object();
-                                o["item"] = other.id.str();
-                                o["length"] = other.value->length * k;
+                                auto o = json::Value::object({{"item", other.id.str()},
+                                                              {"length", other.value->length * k}});
                                 steps.push_back({"autoitem.set", std::move(o)});
                             }
                 }
@@ -1877,9 +1852,9 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
                          {{"take.comp", compPieceArgs(s, *lone, state_.anchor, state_.takeLane)}});
                 return;
             }
-            json::Value activate = json::Value::object();
-            activate["index"] = static_cast<std::int64_t>(state_.takeLane);
-            activate["item"] = state_.anchor.str();
+            auto activate =
+                json::Value::object({{"index", static_cast<std::int64_t>(state_.takeLane)},
+                                     {"item", state_.anchor.str()}});
             runSteps("Switch take", {{"take.activate", std::move(activate)}});
             return;
         }
@@ -1891,22 +1866,17 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
             std::vector<EditStep> steps;
             std::string target = state_.anchor.str();
             if (state_.compFrom > start + 1e-9) {
-                json::Value split = json::Value::object();
-                split["item"] = target;
-                split["at"] = state_.compFrom;
+                auto split = json::Value::object({{"item", target}, {"at", state_.compFrom}});
                 steps.push_back({"item.split", std::move(split)});
                 target = "$step" + std::to_string(steps.size() - 1) + ".right";
             }
             if (state_.compTo < end - 1e-9) {
-                json::Value split = json::Value::object();
-                split["item"] = target;
-                split["at"] = state_.compTo;
+                auto split = json::Value::object({{"item", target}, {"at", state_.compTo}});
                 steps.push_back({"item.split", std::move(split)});
                 target = "$step" + std::to_string(steps.size() - 1) + ".left";
             }
-            json::Value activate = json::Value::object();
-            activate["item"] = target;
-            activate["index"] = static_cast<std::int64_t>(state_.takeLane);
+            auto activate = json::Value::object(
+                {{"item", target}, {"index", static_cast<std::int64_t>(state_.takeLane)}});
             steps.push_back({"take.activate", std::move(activate)});
             runSteps("Comp take", steps);
             return;
@@ -1968,10 +1938,9 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
         const auto target =
             static_cast<std::size_t>(static_cast<std::ptrdiff_t>(*row) + state_.deltaRows);
         if (target >= view_.trackLayout().rowCount()) return;
-        json::Value args = json::Value::object();
-        args["take"] = anchor->takes[state_.takeLane].str();
-        args["track"] = view_.trackLayout().rows()[target].track.str();
-        args["position"] = startBeat(s, *anchor) + state_.deltaBeats;
+        auto args = json::Value::object({{"take", anchor->takes[state_.takeLane].str()},
+                                         {"track", view_.trackLayout().rows()[target].track.str()},
+                                         {"position", startBeat(s, *anchor) + state_.deltaBeats}});
         auto r = run("Take out take", {{"take.extract", std::move(args)}});
         if (!r) {
             if (onError) onError(r.error());
@@ -2007,9 +1976,8 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
                               "drag the marker again"));
             return;
         }
-        auto args = json::Value::object();
-        args["take"] = anchor->activeTake->str();
-        args["item_pos"] = state_.warpPosition;
+        auto args = json::Value::object(
+            {{"take", anchor->activeTake->str()}, {"item_pos", state_.warpPosition}});
         if (state_.warpIndex)
             args["index"] = static_cast<std::uint64_t>(*state_.warpIndex);
         else
@@ -2054,9 +2022,7 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
                          {{"take.comp", compPieceArgs(s, *comp, state_.anchor, index)}});
                 return;
             }
-            json::Value args = json::Value::object();
-            args["item"] = state_.anchor.str();
-            args["take"] = next.str();
+            auto args = json::Value::object({{"item", state_.anchor.str()}, {"take", next.str()}});
             runSteps("Switch take", {{"take.activate", std::move(args)}});
             return;
         }
@@ -2127,10 +2093,9 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
                         return;
                     }
                     if (drop.entries.size() <= 1 || !run) {
-                        json::Value args = json::Value::object();
-                        args["track"] = over.track.str();
-                        args["scene"] = over.scene->str();
-                        args["item"] = state_.anchor.str();
+                        auto args = json::Value::object({{"track", over.track.str()},
+                                                         {"scene", over.scene->str()},
+                                                         {"item", state_.anchor.str()}});
                         if (auto r = view_.runLauncher("clip.add", std::move(args)))
                             if (const json::Value* made = r->find("clip"); made && made->isString())
                                 if (auto id = model::Id::parse(made->asString()))
@@ -2173,10 +2138,8 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
                             return;
                         }
                         const model::Id scene = scenes[static_cast<std::size_t>(column + at.scene)];
-                        json::Value args = json::Value::object();
-                        args["track"] = track.str();
-                        args["scene"] = scene.str();
-                        args["item"] = id.str();
+                        auto args = json::Value::object(
+                            {{"track", track.str()}, {"scene", scene.str()}, {"item", id.str()}});
                         steps.push_back({"clip.add", std::move(args)});
                         cells.push_back({track, scene});
                     }
@@ -2215,24 +2178,22 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
                     track = rows[static_cast<std::size_t>(target)].track;
                 }
                 if (copy_) {
-                    json::Value dup = json::Value::object();
-                    dup["item"] = id.str();
-                    dup["to"] = startBeat(s, *it) + state_.deltaBeats;
+                    auto dup = json::Value::object(
+                        {{"item", id.str()}, {"to", startBeat(s, *it) + state_.deltaBeats}});
                     steps.push_back({"item.duplicate", std::move(dup)});
                     placed.push_back({"$step" + std::to_string(steps.size() - 1) + ".id",
                                       std::nullopt, track.value_or(it->track),
                                       startBeat(s, *it) + state_.deltaBeats,
                                       startBeat(s, *it) + state_.deltaBeats + lengthBeats(s, *it)});
                     if (!track) continue;
-                    json::Value mv = json::Value::object();
-                    mv["item"] = "$step" + std::to_string(steps.size() - 1) + ".id";
-                    mv["track"] = track->str();
+                    auto mv = json::Value::object(
+                        {{"item", "$step" + std::to_string(steps.size() - 1) + ".id"},
+                         {"track", track->str()}});
                     steps.push_back({"item.move", std::move(mv)});
                     continue;
                 }
-                json::Value args = json::Value::object();
-                args["item"] = id.str();
-                args["position"] = startBeat(s, *it) + state_.deltaBeats;
+                auto args = json::Value::object(
+                    {{"item", id.str()}, {"position", startBeat(s, *it) + state_.deltaBeats}});
                 if (track) args["track"] = track->str();
                 steps.push_back({"item.move", std::move(args)});
                 placed.push_back({id.str(), id, track.value_or(it->track),
@@ -2257,17 +2218,15 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
                 const model::Item& it = *itemOf(s, id);
                 const double start = startBeat(s, it);
                 const double shift = s.timeMap->secondsAt(start + d) - s.timeMap->secondsAt(start);
-                json::Value args = json::Value::object();
-                args["item"] = id.str();
-                args["position"] = start + d;
-                args["length"] = lengthBeats(s, it) - d;
+                auto args = json::Value::object({{"item", id.str()},
+                                                 {"position", start + d},
+                                                 {"length", lengthBeats(s, it) - d}});
                 steps.push_back({"item.set", std::move(args)});
                 // Extending before a take's material starts gives it silence
                 // first (a negative offset), as slipping does.
                 for (auto tid : it.takes)
                     if (const auto* take = s.takes.find(tid)) {
-                        json::Value targs = json::Value::object();
-                        targs["take"] = tid.str();
+                        auto targs = json::Value::object({{"take", tid.str()}});
                         if (isMidi(take))
                             targs["start_offset"] =
                                 take->startOffset + d * (take->playrate > 0 ? take->playrate : 1.0);
@@ -2290,16 +2249,14 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
             bool stretched = false;
             for (model::Id id : items) {
                 const model::Item& it = *itemOf(s, id);
-                json::Value args = json::Value::object();
-                args["item"] = id.str();
-                args["length"] = lengthBeats(s, it) + d;
+                auto args =
+                    json::Value::object({{"item", id.str()}, {"length", lengthBeats(s, it) + d}});
                 steps.push_back({"item.set", std::move(args)});
                 // Alt stretches audio: the play rate follows the length.
                 if (const model::Take* take = activeTake(s, it);
                     state_.stretch && take && !isMidi(take)) {
-                    json::Value rate = json::Value::object();
-                    rate["take"] = it.activeTake->str();
-                    rate["playrate"] = stretchRate(it, *take, d);
+                    auto rate = json::Value::object(
+                        {{"take", it.activeTake->str()}, {"playrate", stretchRate(it, *take, d)}});
                     steps.push_back({"take.set", std::move(rate)});
                     stretched = true;
                 }
@@ -2322,8 +2279,7 @@ void ItemGestures::commit(const ui::PointerEvent& e) {
                              : (s.timeMap->secondsAt(startBeat(s, *anchor) + state_.deltaBeats) -
                                 s.timeMap->secondsAt(startBeat(s, *anchor))) *
                                    rate;
-            json::Value args = json::Value::object();
-            args["take"] = anchor->activeTake->str();
+            auto args = json::Value::object({{"take", anchor->activeTake->str()}});
             // Past the source's start is silence first (a negative offset).
             args["start_offset"] = take->startOffset - shift;
             runSteps("Slip item", {{"take.set", std::move(args)}});
@@ -2638,11 +2594,7 @@ void ItemGestures::openEnvMenu(model::Id env, ui::Point at) {
     // Automation items: one under the pointer, else a new one there.
     if (ai) {
         const std::string id = hitItem->item.str();
-        auto ref = [&id] {
-            json::Value a = json::Value::object();
-            a["item"] = id;
-            return a;
-        };
+        auto ref = [&id] { return json::Value::object({{"item", id}}); };
         add("Duplicate automation item (pooled)",
             step("Duplicate automation item", "autoitem.duplicate", ref()));
         json::Value unpooledCopy = ref();
@@ -2657,27 +2609,19 @@ void ItemGestures::openEnvMenu(model::Id env, ui::Point at) {
         items.back().checked = ai->loop;
         add("Delete automation item", step("Delete automation item", "autoitem.remove", ref()));
     } else {
-        json::Value args = json::Value::object();
-        args["env"] = env.str();
-        args["position"] = beat;
-        args["length"] = 4.0;
+        auto args = json::Value::object({{"env", env.str()}, {"position", beat}, {"length", 4.0}});
         add("Insert automation item",
             step("Insert automation item", "autoitem.add", std::move(args)));
     }
     rule();
     // The envelope.
-    json::Value bypass = json::Value::object();
-    bypass["env"] = env.str();
-    bypass["active"] = !en->active;
+    auto bypass = json::Value::object({{"env", env.str()}, {"active", !en->active}});
     add("Bypass envelope",
         step(en->active ? "Bypass envelope" : "Enable envelope", "env.set", std::move(bypass)));
     items.back().checked = !en->active;
-    json::Value hide = json::Value::object();
-    hide["env"] = env.str();
-    hide["visible"] = false;
+    auto hide = json::Value::object({{"env", env.str()}, {"visible", false}});
     add("Hide envelope", step("Hide envelope", "env.set", std::move(hide)));
-    json::Value remove = json::Value::object();
-    remove["env"] = env.str();
+    auto remove = json::Value::object({{"env", env.str()}});
     add("Remove envelope", step("Remove envelope", "env.remove", std::move(remove)));
     root_->openPopup(ui::makeMenu("env.menu", std::move(items), [this] { root_->closePopup(); }),
                      {at.x, at.y, 1, 1});
@@ -2803,10 +2747,8 @@ std::vector<EditStep> ItemGestures::pointSteps(const EnvEdits& edits) const {
         json::Value args = json::Value::object(), points = json::Value::array();
         args["env"] = env.str();
         for (const model::EnvPoint& pt : edit.points) {
-            json::Value p = json::Value::object();
-            p["beat"] = pt.pos;
-            p["value"] = pt.value;
-            p["shape"] = shapeName(pt.shape);
+            auto p = json::Value::object(
+                {{"beat", pt.pos}, {"value", pt.value}, {"shape", shapeName(pt.shape)}});
             if (pt.tension != 0) p["tension"] = pt.tension;
             points.push_back(std::move(p));
         }
@@ -2861,8 +2803,7 @@ Status ItemGestures::deleteAll() {
     // The points first: a take envelope goes with its item.
     std::vector<EditStep> steps = pointSteps(edits);
     for (model::Id item : selection_) {
-        json::Value args = json::Value::object();
-        args["item"] = item.str();
+        auto args = json::Value::object({{"item", item.str()}});
         steps.push_back({"item.remove", std::move(args)});
     }
     if (steps.empty()) return {};
@@ -2975,8 +2916,7 @@ void ItemGestures::commitEnv(const std::string& label) {
     else
         args["env"] = state_.env->str();
     for (const model::EnvPoint& pt : state_.envDraft) {
-        json::Value p = json::Value::object();
-        p["beat"] = pt.pos;
+        auto p = json::Value::object({{"beat", pt.pos}});
         // Back from the played value to the item's own (amplitude scales it).
         p["value"] = ai && std::abs(ai->amplitude) > 1e-9
                          ? ai->baseline + (pt.value - ai->baseline) / ai->amplitude
@@ -3010,15 +2950,12 @@ Status ItemGestures::drop(const std::vector<std::filesystem::path>& files, ui::P
             holdsItem(view_.session(), view_.trackLayout().rows()[*row], nullptr)) {
             track = view_.trackLayout().rows()[*row].track.str();
         } else {
-            json::Value add = json::Value::object();
-            add["name"] = files[i].stem().string();
+            auto add = json::Value::object({{"name", files[i].stem().string()}});
             steps.push_back({"track.add", std::move(add)});
             track =
                 "$step" + std::to_string(steps.size() - 1) + ".track";  // the runner substitutes it
         }
-        json::Value item = json::Value::object();
-        item["track"] = track;
-        item["position"] = position;
+        auto item = json::Value::object({{"track", track}, {"position", position}});
         item[importArg(files[i])] = files[i].string();
         steps.push_back({"item.add", std::move(item)});
     }

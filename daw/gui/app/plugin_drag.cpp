@@ -70,9 +70,7 @@ void PluginDrag::showCursor(bool lands, ui::Point at) {
 void PluginDrag::drag(const std::string& plugin, const std::string& name, ui::DragPhase phase,
                       ui::Point at) {
     drag(name.empty() ? plugin : name, phase, at, [this, plugin](const model::Id& track) {
-        json::Value args = json::Value::object();
-        args["track"] = track.str();
-        args["plugin"] = plugin;
+        auto args = json::Value::object({{"track", track.str()}, {"plugin", plugin}});
         const auto added = dispatcher_.execute({"fx.add", std::move(args), kUiOrigin});
         if (onDrop) onDrop(track, added ? Status{} : Status{added.error()});
     });

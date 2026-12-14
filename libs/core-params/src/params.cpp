@@ -575,9 +575,8 @@ std::string curveName(const Curve& c, Type type) {
 }
 
 json::Value describeParamJson(const ParamSpec& p) {
-    json::Value e = json::Value::object();
-    e["id"] = static_cast<long long>(p.id);
-    e["name"] = std::string(p.name);
+    auto e =
+        json::Value::object({{"id", static_cast<long long>(p.id)}, {"name", std::string(p.name)}});
     if (!p.group.empty()) e["group"] = std::string(p.group);
     static constexpr std::string_view kTypes[] = {"float", "int", "bool", "enum"};
     e["type"] = std::string(kTypes[static_cast<int>(p.type)]);
@@ -614,8 +613,7 @@ json::Value describeParamJson(const ParamSpec& p) {
 }
 
 json::Value describeTable(Table table) {
-    json::Value doc = json::Value::object();
-    doc["schema"] = "supple.param-table/1.0";
+    auto doc = json::Value::object({{"schema", "supple.param-table/1.0"}});
     json::Value params = json::Value::object();
     for (const ParamSpec& p : table) params[p.key] = describeParamJson(p);
     doc["params"] = std::move(params);

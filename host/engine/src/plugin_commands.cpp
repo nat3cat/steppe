@@ -128,8 +128,8 @@ void registerPluginCommands(cmd::Registry& registry) {
                             "plugin.scan.done",
                             [&engine, &jobs, id, list = std::move(*found),
                              report = std::move(report)]() mutable -> Status {
-                                json::Value result = json::Value::object();
-                                result["plugins"] = static_cast<std::int64_t>(list.size());
+                                auto result = json::Value::object(
+                                    {{"plugins", static_cast<std::int64_t>(list.size())}});
                                 engine.installPlugins(std::move(list), std::move(report));
                                 return jobs.complete(id, std::move(result));
                             });

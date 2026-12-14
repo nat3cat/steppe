@@ -112,12 +112,12 @@ void EngineApp::addClockReport(json::Value& port, int index, const MidiPortSetti
         const std::int64_t frames = i < latency.size() ? latency[i] : 0;
         if (i < perPort.size())
             for (const auto& w : perPort[i]) {
-                auto warning = json::Value::object();
-                warning["device"] = port.find("name")->asString();
-                warning["os_error"] = 0;
-                warning["code"] = "midi.outputs.sync";
-                warning["message"] = w;
-                warning["hint"] = "send clock or MTC to an output other than the sync master";
+                auto warning = json::Value::object(
+                    {{"device", port.find("name")->asString()},
+                     {"os_error", 0},
+                     {"code", "midi.outputs.sync"},
+                     {"message", w},
+                     {"hint", "send clock or MTC to an output other than the sync master"}});
                 port["warnings"].push_back(std::move(warning));
             }
         if (i < kMaxSyncOutputs) {

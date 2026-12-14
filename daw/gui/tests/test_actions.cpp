@@ -114,10 +114,8 @@ TEST_CASE(
     // Two MIDI items, then split both at beat 2 with one action.
     std::vector<std::string> items;
     for (int bar : {1, 3}) {
-        json::Value a = json::Value::object();
-        a["track"] = track;
-        a["bar"] = bar;
-        a["notation"] = "voice v\n1: C4:w\n";
+        auto a = json::Value::object(
+            {{"track", track}, {"bar", bar}, {"notation", "voice v\n1: C4:w\n"}});
         items.push_back(e.exec("item.add", std::move(a))["item"].asString());
     }
     Action split;
@@ -143,8 +141,7 @@ TEST_CASE(
     CHECK(none.message.find("select") != std::string::npos);
     // Prompts are required and applied.
     ctx.selectedItems = {items[1]};
-    json::Value prompted = json::Value::object();
-    prompted["at"] = 9.0;
+    auto prompted = json::Value::object({{"at", 9.0}});
     CHECK(runner.run(*reg.find("item.split"), ctx, prompted));
 
     // A macro: two track adds, one undo step.

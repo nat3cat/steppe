@@ -2036,9 +2036,8 @@ TEST_CASE("audit3: popup close cannot restore focus into a hidden dock") {
 
 TEST_CASE("audit3: theme colours and sizes are strictly validated") {
     for (const auto* colour : {"#-00001", "#+00001", "# 00001", "#12345g"}) {
-        auto doc = json::Value::object();
-        doc["schema"] = "supple.theme/1.0";
-        doc["colors"] = json::Value::object();
+        auto doc = json::Value::object(
+            {{"schema", "supple.theme/1.0"}, {"colors", json::Value::object()}});
         doc["colors"]["accent"] = colour;
         auto result = ui::Theme::fromJson(doc, ui::Theme::dark());
         CHECK_FALSE(result);
@@ -2056,9 +2055,8 @@ TEST_CASE("audit3: theme rejects non-finite sizes and escapes error paths") {
     for (double size :
          {std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(),
           std::numeric_limits<double>::quiet_NaN(), -1.0, 1e-300}) {
-        auto doc = json::Value::object();
-        doc["schema"] = "supple.theme/1.0";
-        doc["radius"] = json::Value::object();
+        auto doc = json::Value::object(
+            {{"schema", "supple.theme/1.0"}, {"radius", json::Value::object()}});
         doc["radius"]["a/b~c"] = size;
         auto result = requireError(Theme::fromJson(doc, Theme::dark()));
         CHECK(result.path == "/radius/a~1b~0c");

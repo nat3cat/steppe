@@ -38,8 +38,7 @@ void registerHealCommands(cmd::Registry& registry) {
         auto& app = ctx.service<EngineApp>();
         auto groups = model::healingGroups(app.view(), a.items);
         if (!groups) return groups.error();
-        auto out = json::Value::object();
-        out["items"] = json::Value::array();
+        auto out = json::Value::object({{"items", json::Value::array()}});
         for (const auto& group : *groups) {
             for (std::size_t i = 1; i < group.items.size(); ++i) {
                 const auto s = app.view();

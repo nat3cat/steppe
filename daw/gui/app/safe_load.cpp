@@ -258,9 +258,7 @@ SafeLoad::SafeLoad(ui::Root& root, cmd::Dispatcher& dispatcher, std::filesystem:
         return dispatcher_.execute({"project.plugins", args, kOrigin});
     };
     override_ = [this](const std::string& id, const std::string& mode) -> Result<bool> {
-        json::Value args = json::Value::object();
-        args["plugin"] = id;
-        args["mode"] = mode;
+        auto args = json::Value::object({{"plugin", id}, {"mode", mode}});
         auto r = dispatcher_.execute({"plugin.override", std::move(args), kOrigin});
         if (!r) return r.error();
         // A result without the field is read as a change: setting back is then the safe side.
@@ -272,8 +270,7 @@ SafeLoad::SafeLoad(ui::Root& root, cmd::Dispatcher& dispatcher, std::filesystem:
         return found ? std::move(*found) : std::vector<diagnostics::Suspect>();
     };
     settle = [this](const std::string& incident) -> Status {
-        json::Value args = json::Value::object();
-        args["incident"] = incident;
+        auto args = json::Value::object({{"incident", incident}});
         auto r = dispatcher_.execute({"crash.settle", std::move(args), kOrigin});
         if (!r) return r.error();
         return {};

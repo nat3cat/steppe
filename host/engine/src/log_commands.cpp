@@ -56,13 +56,12 @@ void registerLogCommands(cmd::Registry& registry) {
             json::Value entries = json::Value::array();
             for (auto it = picked.rbegin(); it != picked.rend(); ++it) {
                 const cmd::LogRecord& r = **it;
-                json::Value e = json::Value::object();
-                e["seq"] = static_cast<std::int64_t>(r.seq);
-                e["time_ms"] = static_cast<std::int64_t>(r.time_ms);
-                e["origin"] = originOf(r.origin);
-                e["command"] = r.command;
-                e["args"] = r.args;
-                e["ok"] = r.ok;
+                auto e = json::Value::object({{"seq", static_cast<std::int64_t>(r.seq)},
+                                              {"time_ms", static_cast<std::int64_t>(r.time_ms)},
+                                              {"origin", originOf(r.origin)},
+                                              {"command", r.command},
+                                              {"args", r.args},
+                                              {"ok", r.ok}});
                 if (!r.ok)
                     e["error"] = r.errorCode;
                 else if (!r.resultDigest.empty())
@@ -70,10 +69,10 @@ void registerLogCommands(cmd::Registry& registry) {
                 e["duration_ms"] = std::round(static_cast<double>(r.duration_us) / 10.0) / 100.0;
                 entries.push_back(std::move(e));
             }
-            json::Value out = json::Value::object();
-            out["entries"] = std::move(entries);
-            out["last_seq"] = static_cast<std::int64_t>(records.empty() ? 0 : records.back().seq);
-            return out;
+            return json::Value::object(
+                {{"entries", std::move(entries)},
+                 {"last_seq",
+                  static_cast<std::int64_t>(records.empty() ? 0 : records.back().seq)}});
         };
         addChecked(registry, std::move(c));
     }();

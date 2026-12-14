@@ -32,8 +32,7 @@ Status removeClips(cmd::Dispatcher& dispatcher, const std::vector<std::string>& 
     auto r = dispatcher.transact(
         clips.size() == 1 ? "Delete clip" : "Delete clips", origin, [&]() -> Result<json::Value> {
             for (const std::string& id : clips) {
-                json::Value args = json::Value::object();
-                args["clip"] = id;
+                auto args = json::Value::object({{"clip", id}});
                 auto one = dispatcher.execute({"clip.remove", std::move(args), origin});
                 if (!one) return one;
                 if (warnings) views::collectWarnings(*warnings, *one);
@@ -129,10 +128,8 @@ Result<std::vector<std::string>> pasteClips(cmd::Dispatcher& dispatcher, const m
                 for (const Copy& c : copies) made.push_back(c.clip);
             for (std::size_t i : order) {
                 const Copy& c = copies[i];
-                json::Value args = json::Value::object();
-                args["clip"] = c.clip;
-                args["track"] = channels[c.row];
-                args["scene"] = scenes[c.column];
+                auto args = json::Value::object(
+                    {{"clip", c.clip}, {"track", channels[c.row]}, {"scene", scenes[c.column]}});
                 const char* command = move ? "clip.move" : "clip.duplicate";
                 auto one = dispatcher.execute({command, std::move(args), origin});
                 if (!one) return views::modulationRefusal(s, command, one.error());
@@ -905,8 +902,7 @@ Result<json::Value> AppActions::controlTracks(const actions::ControlValue& v, bo
                     to = knob(v, action + ":" + id.str(), position(t));
                     if (!to) continue;  // soft takeover: not reached yet
                 }
-                json::Value args = json::Value::object();
-                args["track"] = id.str();
+                auto args = json::Value::object({{"track", id.str()}});
                 if (pan) {  // an encoder step is 1 %; a knob spans hard left to hard right
                     const double percent =
                         v.relative ? t.pan + v.steps : std::round(*to * 200.0 - 100.0);

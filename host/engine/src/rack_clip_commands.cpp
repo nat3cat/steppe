@@ -88,9 +88,8 @@ void registerRackClipCommands(cmd::Registry& registry) {
                 if (selected.contains(e.value->from.object) &&
                     selected.contains(e.value->to.object))
                     clip->cables.push_back(*e.value);
-            auto result = json::Value::object();
-            result["modules"] = static_cast<int>(clip->modules.size());
-            result["cables"] = static_cast<int>(clip->cables.size());
+            auto result = json::Value::object({{"modules", static_cast<int>(clip->modules.size())},
+                                               {"cables", static_cast<int>(clip->cables.size())}});
             app.setRackClipboard(std::move(clip));
             return result;
         };
@@ -176,9 +175,8 @@ void registerRackClipCommands(cmd::Registry& registry) {
             auto effects = detail::prepareEffects(app, clip->effects, "/modules/plugins");
             if (!effects) return std::move(effects).error();
             std::map<Id, Id> ids;
-            auto result = json::Value::object();
-            result["modules"] = json::Value::array();
-            result["cables"] = json::Value::array();
+            auto result = json::Value::object(
+                {{"modules", json::Value::array()}, {"cables", json::Value::array()}});
             std::size_t fx = 0;
             auto& t = app.txn();
             for (const auto& original : clip->modules) {

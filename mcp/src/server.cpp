@@ -31,9 +31,7 @@
 namespace supple::mcp {
 namespace {
 json::Value typeSchema(std::string_view type) {
-    json::Value value = json::Value::object();
-    value["type"] = std::string(type);
-    return value;
+    return json::Value::object({{"type", std::string(type)}});
 }
 json::Value objectSchema(std::initializer_list<std::pair<std::string, json::Value>> properties,
                          std::initializer_list<std::string> required = {}) {
@@ -46,17 +44,11 @@ json::Value objectSchema(std::initializer_list<std::pair<std::string, json::Valu
     return value;
 }
 json::Value response(const json::Value& id, json::Value value) {
-    json::Value out = json::Value::object();
-    out["jsonrpc"] = "2.0";
-    out["id"] = id;
-    out["result"] = std::move(value);
-    return out;
+    return json::Value::object({{"jsonrpc", "2.0"}, {"id", id}, {"result", std::move(value)}});
 }
 json::Value error(const json::Value& id, int code, std::string message) {
-    json::Value out = json::Value::object();
-    out["jsonrpc"] = "2.0";
-    out["id"] = id;
-    out["error"] = json::Value::object();
+    auto out =
+        json::Value::object({{"jsonrpc", "2.0"}, {"id", id}, {"error", json::Value::object()}});
     out["error"]["code"] = code;
     out["error"]["message"] = std::move(message);
     return out;
@@ -103,11 +95,10 @@ Status validateGenericInput(std::string_view name, const json::Value& args) {
 }
 json::Value tool(std::string name, std::string title, std::string description, json::Value input,
                  json::Value output = typeSchema("object")) {
-    json::Value value = json::Value::object();
-    value["name"] = std::move(name);
-    value["title"] = std::move(title);
-    value["description"] = std::move(description);
-    value["inputSchema"] = std::move(input);
+    auto value = json::Value::object({{"name", std::move(name)},
+                                      {"title", std::move(title)},
+                                      {"description", std::move(description)},
+                                      {"inputSchema", std::move(input)}});
     // MCP output schemas must describe an object; results declared as any
     // JSON value (an empty schema) advertise none.
     if (stringField(output, "type") == "object") value["outputSchema"] = std::move(output);
@@ -193,10 +184,8 @@ json::Value audioBlocks(json::Value& result) {
                                   at, "render again, then read the file by its path");
             break;
         }
-        json::Value block = json::Value::object();
-        block["type"] = "audio";
-        block["data"] = base64Encode(*bytes);
-        block["mimeType"] = mime;
+        auto block = json::Value::object(
+            {{"type", "audio"}, {"data", base64Encode(*bytes)}, {"mimeType", mime}});
         remaining -= overhead + block["data"].asString().size();
         blocks.push_back(std::move(block));
     }
@@ -293,8 +282,8 @@ Status Server::refreshCatalogue() {
                                        : cmd::Kind::Action;
         if (exposure == "internal" || (toolSet_ == ToolSet::Core && exposure != "mcp-tool"))
             continue;
-        json::Value args = json::Value::object();
-        args["command"] = name + "@" + std::to_string(info->find("version")->asInt());
+        auto args = json::Value::object(
+            {{"command", name + "@" + std::to_string(info->find("version")->asInt())}});
         auto described = proxyClient_->call("registry.describe", args);
         if (!described) return described.error();
         auto definition = toolFromInfo(*described);
@@ -318,9 +307,8 @@ Status Server::refreshCatalogue() {
 json::Value Server::takeNotifications() {
     auto notifications = json::Value::array();
     if (toolsChanged_) {
-        auto changed = json::Value::object();
-        changed["jsonrpc"] = "2.0";
-        changed["method"] = "notifications/tools/list_changed";
+        auto changed = json::Value::object(
+            {{"jsonrpc", "2.0"}, {"method", "notifications/tools/list_changed"}});
         notifications.push_back(std::move(changed));
         toolsChanged_ = false;
     }
@@ -360,8 +348,7 @@ Result<json::Value> Server::callTool(std::string_view name, const json::Value& a
     if (name == "describe") {
         auto command = stringField(args, "command");
         if (!command.empty()) {
-            json::Value params = json::Value::object();
-            params["command"] = command;
+            auto params = json::Value::object({{"command", command}});
             return invoke_("registry.describe", params, origin_);
         }
         const auto group = stringField(args, "group");
@@ -446,18 +433,17 @@ std::optional<json::Value> Server::handle(json::Value request) {
         if (proxyClient_) {
             auto ready = prepareProxy();
             if (!ready) return error(*id, -32000, ready.error().toString());
-            json::Value hello = json::Value::object();
-            hello["client"] = origin_.client.empty() ? "mcp-client" : origin_.client;
-            hello["agent"] = origin_.agent;
-            hello["protocol"] = 1;
-            hello["mcp"] = true;
+            auto hello = json::Value::object(
+                {{"client", origin_.client.empty() ? "mcp-client" : origin_.client},
+                 {"agent", origin_.agent},
+                 {"protocol", 1},
+                 {"mcp", true}});
             auto greeted = proxyClient_->call("rpc.hello", hello);
             if (!greeted) return error(*id, -32000, greeted.error().toString());
         }
         initialized_ = true;
-        json::Value result = json::Value::object();
-        result["protocolVersion"] = versionName;
-        result["capabilities"] = json::Value::object();
+        auto result = json::Value::object(
+            {{"protocolVersion", versionName}, {"capabilities", json::Value::object()}});
         result["capabilities"]["tools"] = json::Value::object();
         if (proxyClient_) result["capabilities"]["tools"]["listChanged"] = true;
         result["serverInfo"] = json::Value::object();
@@ -481,8 +467,7 @@ std::optional<json::Value> Server::handle(json::Value request) {
     if (name == "tools/list") {
         auto ready = prepareProxy();
         if (!ready) return error(*id, -32000, ready.error().toString());
-        json::Value result = json::Value::object();
-        result["tools"] = tools();
+        auto result = json::Value::object({{"tools", tools()}});
         return response(*id, std::move(result));
     }
     if (name == "tools/call") {
@@ -493,8 +478,7 @@ std::optional<json::Value> Server::handle(json::Value request) {
         auto result = call(toolName, arguments ? *arguments : json::Value::object());
         if (!result && result.error().code == "mcp.tool") return error(*id, -32601, "Unknown tool");
         if (result && !detail::resultFits(*result)) result = detail::responseTooLarge();
-        json::Value output = json::Value::object();
-        output["content"] = json::Value::array();
+        auto output = json::Value::object({{"content", json::Value::array()}});
         json::Value text = json::Value::object();
         text["type"] = "text";
         json::Value audio = json::Value::array();

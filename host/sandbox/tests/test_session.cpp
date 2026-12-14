@@ -173,8 +173,7 @@ TEST_CASE("params: semantic keys with unit strings; errors carry arg paths") {
     TempDir dir("params");
     auto s = openSession(dir);
     const std::string g = s->load(kGain).value();
-    json::Value values = json::Value::object();
-    values["gain"] = "-6 dB";
+    auto values = json::Value::object({{"gain", "-6 dB"}});
     auto set = requireValue(s->paramSet(g, values));
     CHECK(set["gain"]["value"].asDouble() == doctest::Approx(-6.0));
     CHECK(set["gain"]["text"].asString().find("-6") != std::string::npos);
@@ -182,13 +181,11 @@ TEST_CASE("params: semantic keys with unit strings; errors carry arg paths") {
     CHECK(all.find("latency"));
     CHECK(all["latency"]["value"].asString() == "none");
 
-    json::Value bad = json::Value::object();
-    bad["gian"] = 1;
+    auto bad = json::Value::object({{"gian", 1}});
     auto e = s->paramSet(g, bad);
     REQUIRE(!e);
     CHECK(e.error().path == "/values/gian");
-    json::Value range = json::Value::object();
-    range["gain"] = "40 dB";
+    auto range = json::Value::object({{"gain", "40 dB"}});
     auto r = s->paramSet(g, range);
     REQUIRE(!r);
     CHECK(r.error().path == "/values/gain");
@@ -571,9 +568,8 @@ TEST_CASE("preset schemas and versions reject future formats but allow legacy fi
     document["version"] = 2;
     REQUIRE(writeFileAtomic(path, json::writeCompact(document)));
     CHECK(session->presetLoad(id, "Versioned").error().code == "sandbox.preset_version");
-    json::Value legacy = json::Value::object();
-    legacy["plugin"] = document["plugin"];
-    legacy["patch"] = document["patch"];
+    auto legacy =
+        json::Value::object({{"plugin", document["plugin"]}, {"patch", document["patch"]}});
     REQUIRE(writeFileAtomic(path, json::writeCompact(legacy)));
     REQUIRE(session->presetLoad(id, "Versioned"));
 }

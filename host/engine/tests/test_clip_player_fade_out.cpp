@@ -145,8 +145,7 @@ TEST_CASE("a clip switched near its fade-out commits as a stand-in at every temp
             perf["launches"] = json::Value::array();
             perf["launches"].asArray().push_back(a);
             perf["launches"].asArray().push_back(b);
-            json::Value commit = json::Value::object();
-            commit["performance"] = perf;
+            auto commit = json::Value::object({{"performance", perf}});
             p.runArgs("launch.commit", commit);
             const std::int64_t passEnd = at(from) + std::llround(16 * beat * 48000);
             bool standIn = false;

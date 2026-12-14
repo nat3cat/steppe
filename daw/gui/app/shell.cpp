@@ -283,8 +283,7 @@ std::unique_ptr<ui::Node> Shell::build(ui::Root& root, AppActions& actions) {
         [this](const char* id, const model::Id& track) {
             const actions::Action* a = actions_ ? actions_->registry().find(id) : nullptr;
             if (!a) return;
-            json::Value args = json::Value::object();
-            args["track"] = track.str();
+            auto args = json::Value::object({{"track", track.str()}});
             if (auto r = actions_->run(*a, args); !r && onError) onError(r.error().message);
         },
         [this](const std::string& note) { setStatus(note); }});
@@ -306,8 +305,7 @@ std::unique_ptr<ui::Node> Shell::build(ui::Root& root, AppActions& actions) {
     auto runFor = [this, &actions](const char* id, const model::Id& track) {
         const actions::Action* action = actions.registry().find(id);
         if (!action) return;
-        json::Value args = json::Value::object();
-        args["track"] = track.str();
+        auto args = json::Value::object({{"track", track.str()}});
         if (auto r = actions.run(*action, args); !r && onError) onError(r.error().message);
     };
     tcp.fx = [runFor](const model::Id& track) { runFor("ui.fx.chain", track); };
@@ -317,9 +315,7 @@ std::unique_ptr<ui::Node> Shell::build(ui::Root& root, AppActions& actions) {
         return t && attention_.chainNeeds(app_.head(), *t);
     };
     tcp.addSend = [this](const model::Id& from, const model::Id& to) {
-        json::Value args = json::Value::object();
-        args["from"] = from.str();
-        args["to"] = to.str();
+        auto args = json::Value::object({{"from", from.str()}, {"to", to.str()}});
         return dispatcher_.execute(
             {"route.add", std::move(args), {cmd::Origin::Type::Ui, "gui", {}}});
     };
@@ -641,16 +637,13 @@ void Shell::openEnvelopeMenu(const model::Id& track, const ui::Rect& anchor) {
         m.checked = env && shown;
         if (env) {
             m.run = [this, id = *env, shown] {
-                json::Value args = json::Value::object();
-                args["env"] = id.str();
-                args["visible"] = !shown;
+                auto args = json::Value::object({{"env", id.str()}, {"visible", !shown}});
                 commit("env.set", std::move(args), {});
             };
             ui::MenuItem remove;
             remove.label = "Remove " + std::string(param) + " envelope";
             remove.run = [this, id = *env] {
-                json::Value args = json::Value::object();
-                args["env"] = id.str();
+                auto args = json::Value::object({{"env", id.str()}});
                 commit("env.remove", std::move(args), {});
             };
             removals.push_back(std::move(remove));
@@ -689,17 +682,14 @@ void Shell::openEnvelopeMenu(const model::Id& track, const ui::Rect& anchor) {
         m.label = name;
         m.checked = e.value->visible;
         m.run = [this, id = e.id, shown = e.value->visible] {
-            json::Value args = json::Value::object();
-            args["env"] = id.str();
-            args["visible"] = !shown;
+            auto args = json::Value::object({{"env", id.str()}, {"visible", !shown}});
             commit("env.set", std::move(args), {});
         };
         items.push_back(std::move(m));
         ui::MenuItem remove;
         remove.label = "Remove " + name;
         remove.run = [this, id = e.id] {
-            json::Value args = json::Value::object();
-            args["env"] = id.str();
+            auto args = json::Value::object({{"env", id.str()}});
             commit("env.remove", std::move(args), {});
         };
         removals.push_back(std::move(remove));
@@ -726,16 +716,13 @@ void Shell::openEnvelopeMenu(const model::Id& track, const ui::Rect& anchor) {
             m.checked = env && shown;
             if (env) {
                 m.run = [this, id = *env, shown] {
-                    json::Value args = json::Value::object();
-                    args["env"] = id.str();
-                    args["visible"] = !shown;
+                    auto args = json::Value::object({{"env", id.str()}, {"visible", !shown}});
                     commit("env.set", std::move(args), {});
                 };
                 ui::MenuItem remove;
                 remove.label = "Remove " + name;
                 remove.run = [this, id = *env] {
-                    json::Value args = json::Value::object();
-                    args["env"] = id.str();
+                    auto args = json::Value::object({{"env", id.str()}});
                     commit("env.remove", std::move(args), {});
                 };
                 removals.push_back(std::move(remove));
@@ -770,8 +757,7 @@ void Shell::openEnvelopeMenu(const model::Id& track, const ui::Rect& anchor) {
 }
 
 void Shell::addStrip(std::string_view type) {
-    json::Value args = json::Value::object();
-    args["type"] = std::string(type);
+    auto args = json::Value::object({{"type", std::string(type)}});
     cmd::Origin origin{cmd::Origin::Type::Ui, "gui", {}};
     auto r = dispatcher_.execute({"track.add", std::move(args), std::move(origin)});
     if (!r) {
@@ -893,8 +879,7 @@ void Shell::openInputMenu(const model::Id& track, const ui::Rect& anchor) {
             any.shortcut = "midi";
             any.checked = midiDevice == "*";
             any.run = [pick] {
-                json::Value args = json::Value::object();
-                args["record_midi"] = "*";
+                auto args = json::Value::object({{"record_midi", "*"}});
                 pick(std::move(args));
             };
             items.push_back(std::move(any));
@@ -907,8 +892,7 @@ void Shell::openInputMenu(const model::Id& track, const ui::Rect& anchor) {
                 m.shortcut = "midi";
                 m.checked = midiDevice == name;
                 m.run = [pick, name] {
-                    json::Value args = json::Value::object();
-                    args["record_midi"] = name;
+                    auto args = json::Value::object({{"record_midi", name}});
                     pick(std::move(args));
                 };
                 items.push_back(std::move(m));
@@ -935,8 +919,7 @@ void Shell::openInputMenu(const model::Id& track, const ui::Rect& anchor) {
                 if (const model::Track* home = s.tracks.find(rk->track))
                     m.swatch = root_->theme().trackColor(home->color);
             m.run = [pick, id = e.id] {
-                json::Value args = json::Value::object();
-                args["record_rack"] = id.str();
+                auto args = json::Value::object({{"record_rack", id.str()}});
                 pick(std::move(args));
             };
             racks.push_back(std::move(m));
@@ -948,8 +931,7 @@ void Shell::openInputMenu(const model::Id& track, const ui::Rect& anchor) {
         const actions::Action* add = actions_ ? actions_->registry().find("ui.rack.add") : nullptr;
         items.push_back({"New rack on this channel", "",
                          [this, add, track] {
-                             json::Value args = json::Value::object();
-                             args["track"] = track.str();
+                             auto args = json::Value::object({{"track", track.str()}});
                              if (auto r = actions_->run(*add, args); !r && onError)
                                  onError(r.error().message);
                          },
@@ -977,8 +959,7 @@ void Shell::openOutputMenu(const model::Id& track, const ui::Rect& anchor) {
     if (!tr || tr->type != model::StripType::Master) return;
     const std::vector<int> current = model::hardwareOutputs(*tr, track);
     auto pick = [this, track](std::vector<int> channels) {
-        json::Value args = json::Value::object();
-        args["track"] = track.str();
+        auto args = json::Value::object({{"track", track.str()}});
         json::Value out = json::Value::array();
         for (int ch : channels) out.push_back(json::Value(static_cast<std::int64_t>(ch)));
         args["hw_output"] = std::move(out);

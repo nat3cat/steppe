@@ -51,9 +51,7 @@ model::Monitor nextMonitor(model::Monitor m) {
 }
 
 json::Value trackArg(const model::Id& track) {
-    json::Value v = json::Value::object();
-    v["track"] = track.str();
-    return v;
+    return json::Value::object({{"track", track.str()}});
 }
 
 // One drag, one undo step: every move of a drag carries the same key, and the
@@ -331,9 +329,7 @@ TcpPanel::Row::Row(TcpPanel& panel, std::size_t slot)
         const auto mod = controlModulation(panel_.layout_.session(), {*track_, param},
                                            panel_.layout_.unipolarSource);
         if (!mod) return;
-        json::Value args = json::Value::object();
-        args["modulation"] = mod->route.str();
-        args["depth"] = value;
+        auto args = json::Value::object({{"modulation", mod->route.str()}, {"depth", value}});
         panel_.cb_.commit("modulation.set", std::move(args),
                           g == ui::Gesture::Move
                               ? gestureFor("tcp.depth", mod->route, panel_.gestureSerial_)
@@ -1136,16 +1132,12 @@ class TcpPanel::EnvRow : public ui::Node {
         const model::Session& s = panel_.session_;
         std::vector<std::pair<std::string, json::Value>> edits;
         if (const model::Envelope* e = envelope(); e && e->visible) {
-            json::Value args = json::Value::object();
-            args["env"] = env_->str();
-            args["visible"] = false;
+            auto args = json::Value::object({{"env", env_->str()}, {"visible", false}});
             edits.emplace_back("env.set", std::move(args));
         }
         for (model::Id route : routesOn(s, *target_))
             if (s.modulations.find(route)->lane) {
-                json::Value args = json::Value::object();
-                args["modulation"] = route.str();
-                args["lane"] = false;
+                auto args = json::Value::object({{"modulation", route.str()}, {"lane", false}});
                 edits.emplace_back("modulation.set", std::move(args));
             }
         const std::string gesture =

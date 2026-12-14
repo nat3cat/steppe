@@ -217,8 +217,7 @@ TEST_CASE("sync: the settings dialog sets, saves and follows an agent's changes"
     REQUIRE(f.root->find("sync.ltc_input.set"));
     CHECK(f.node("sync.ltc_input.set")->valueText().find("Input 2") == 0);
     // A refused value shows its message and changes nothing.
-    json::Value bad = json::Value::object();
-    bad["offset_ms"] = 99999;
+    auto bad = json::Value::object({{"offset_ms", 99999}});
     CHECK_FALSE(dialog.set(bad));
     CHECK(f.app->syncSettings().offsetMs == -12.5);
 }

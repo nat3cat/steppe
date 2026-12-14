@@ -81,8 +81,7 @@ Result<Favourites> Favourites::load(const std::filesystem::path& file) {
 }
 
 Status Favourites::save(const std::filesystem::path& file) const {
-    json::Value doc = json::Value::object();
-    doc["schema"] = "supple.favourites/1.0";
+    auto doc = json::Value::object({{"schema", "supple.favourites/1.0"}});
     json::Value list = json::Value::array();
     for (const std::string& id : ids) list.push_back(id);
     doc["favourites"] = std::move(list);
@@ -325,8 +324,7 @@ void PluginBrowser::setStatus(std::string message) {
 // tick() follows its job and shows the new catalogue when it is done.
 void PluginBrowser::tick() {
     if (scanJob_.empty() || !page_) return;
-    json::Value args = json::Value::object();
-    args["job"] = scanJob_;
+    auto args = json::Value::object({{"job", scanJob_}});
     auto state = dispatcher_.execute({"job.status", std::move(args), kUiOrigin});
     const json::Value* status = state && state->isObject() ? state->find("status") : nullptr;
     if (status && status->isString() && status->asString() == "running") return;
@@ -344,8 +342,7 @@ void PluginBrowser::tick() {
 }
 
 void PluginBrowser::runScan() {
-    json::Value args = json::Value::object();
-    args["wait"] = false;
+    auto args = json::Value::object({{"wait", false}});
     auto result = dispatcher_.execute({"plugin.scan", std::move(args), kUiOrigin});
     const json::Value* job = result && result->isObject() ? result->find("job") : nullptr;
     if (!job || !job->isString()) {

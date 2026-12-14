@@ -2050,9 +2050,7 @@ TEST_CASE("preferences: the dialog applies each setting at once and saves it") {
     prefs.onLinux = true;  // the rows every platform can test
     CHECK(f.app->defaultMonitor() == model::Monitor::On);
     CHECK(f.app->copyImportedMedia());
-    auto port = json::Value::object();
-    port["clock"] = true;
-    port["offset_ms"] = -2.5;
+    auto port = json::Value::object({{"clock", true}, {"offset_ms", -2.5}});
     REQUIRE(f.app->setMidiPreferences({}, {{"Synth", port}}, false));
     prefs.open();
     f.root->frame(false);
@@ -2895,8 +2893,7 @@ TEST_CASE("audio device: Refresh stops the engine, lists the devices again and s
     // A launcher capture: an engine stop would discard it, so Refresh is off
     // the same way. The engine's own running capture, then one the app holds
     // (the Capture toggle armed, or a refused commit kept).
-    json::Value on = json::Value::object();
-    on["on"] = true;
+    auto on = json::Value::object({{"on", true}});
     REQUIRE(f.dispatcher->execute({"launch.capture", on, test}));
     REQUIRE(f.dispatcher->execute({"transport.play", json::Value::object(), test}));
     REQUIRE(f.app->launchCapturing());
@@ -4173,17 +4170,13 @@ TEST_CASE("pan controls: selected width drags keep offsets and skip masters") {
     f.ui.selectedTracks = {a, b, "tr_0"};
     gui::SelectionEdit selection(*f.dispatcher, *f.app, f.ui);
     for (double width : {80., 60., 40.}) {
-        auto args = json::Value::object();
-        args["track"] = a;
-        args["width"] = width;
+        auto args = json::Value::object({{"track", a}, {"width", width}});
         REQUIRE(selection.set(args, "width:1"));
     }
     CHECK(f.track(a).width == 40);
     CHECK(f.track(b).width == -40);
     CHECK(f.track("tr_0").width == 100);
-    auto args = json::Value::object();
-    args["track"] = a;
-    args["pan_mode"] = "width";
+    auto args = json::Value::object({{"track", a}, {"pan_mode", "width"}});
     REQUIRE(selection.set(args, {}));
     CHECK(f.track(b).panMode == model::PanMode::Width);
     CHECK(f.track("tr_0").panMode == model::PanMode::Pan);

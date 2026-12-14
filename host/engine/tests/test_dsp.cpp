@@ -85,8 +85,7 @@ struct LiveStatus : Effect {
             call("fx.add",
                  json::parse(R"({"track":"tr_1","plugin":"com.example.live-status"})").value());
         const std::string fx = added["fx"].asString();
-        json::Value args = json::Value::object();
-        args["fx"] = fx;
+        auto args = json::Value::object({{"fx", fx}});
         CHECK_FALSE(call("fx.describe", args)["status_available"].asBool());
         if (isolated) {
             auto set = args;
@@ -143,9 +142,7 @@ TEST_CASE("a DSP script written over the bus is a plugin an agent sets through i
         return requireValue(bus.execute({std::move(name), std::move(args), kTest}));
     };
     auto write = [&](const std::string& source) {
-        json::Value a = json::Value::object();
-        a["name"] = "agent_gain";
-        a["source"] = source;
+        auto a = json::Value::object({{"name", "agent_gain"}, {"source", source}});
         return call("dsp.write", std::move(a));
     };
 
@@ -281,9 +278,7 @@ TEST_CASE("a scripted instrument plays a track's notes in the mix") {
     std::ifstream in(std::string(SUPPLE_SCRIPT_EXAMPLES) + "/synth.cpp");
     std::stringstream source;
     source << in.rdbuf();
-    json::Value w = json::Value::object();
-    w["name"] = "synth";
-    w["source"] = source.str();
+    auto w = json::Value::object({{"name", "synth"}, {"source", source.str()}});
     json::Value written = call("dsp.write", std::move(w));
     REQUIRE(written["ok"].asBool());
     CHECK(written["plugin"]["kind"].asString() == "instrument");
@@ -333,8 +328,7 @@ struct Listen : Effect {
         call("track.add", json::parse(R"({"name":"Live"})").value());
         auto added = call("fx.add",
                           json::parse(R"({"track":"tr_1","plugin":"com.example.listen"})").value());
-        json::Value args = json::Value::object();
-        args["fx"] = added["fx"].asString();
+        auto args = json::Value::object({{"fx", added["fx"].asString()}});
         auto before = call("fx.meters", args);
         CHECK(before["source"].asString() == "none");
         CHECK(before["meters"].size() == 0);

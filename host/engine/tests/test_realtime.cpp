@@ -6826,10 +6826,8 @@ TEST_CASE("a bridged note plug-in's lost block ends the notes its output held" *
     Engine engine(pool, media,
                   {.anticipative = false, .workers = 0, .liveBridgeDeadlineMs = 1000.0});
     REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128, .midiOutputs = true}));
-    auto port = json::Value::object();
-    port["offset_ms"] = 0.0;
-    port["enabled"] = true;
-    port["reset_on_stop"] = true;
+    auto port =
+        json::Value::object({{"offset_ms", 0.0}, {"enabled", true}, {"reset_on_stop", true}});
     engine.setMidiPreferences({}, {{"Synth", port}});
     REQUIRE(engine.load(session));
     engine.play();

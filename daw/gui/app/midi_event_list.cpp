@@ -59,8 +59,7 @@ bool pitchNumber(std::string_view text, int& value) {
 }
 
 json::Value noteOp(const char* name, std::size_t index) {
-    auto op = json::Value::object();
-    op["op"] = name;
+    auto op = json::Value::object({{"op", name}});
     auto notes = json::Value::array();
     notes.push_back(static_cast<std::int64_t>(index));
     op["notes"] = std::move(notes);
@@ -397,9 +396,7 @@ void MidiEventList::submit(const std::string& text) {
         op["op"] = "cc.set";
         op["number"] = pitch;
         op["channel"] = r.channel;
-        auto point = json::Value::object();
-        point["beat"] = beat - frameShift_;
-        point["value"] = value;
+        auto point = json::Value::object({{"beat", beat - frameShift_}, {"value", value}});
         auto points = json::Value::array();
         points.push_back(std::move(point));
         op["points"] = std::move(points);
@@ -431,20 +428,16 @@ void MidiEventList::removeSelected() {
             if (!row.cc)
                 notes.push_back(static_cast<std::int64_t>(row.index));
             else {
-                auto op = json::Value::object();
-                op["op"] = "cc.clear";
-                op["number"] = row.pitch;
-                op["channel"] = row.channel;
-                op["from"] = row.beat - frameShift_;
-                op["to"] = row.beat - frameShift_ + tickBeat_ * 0.75;
-                ops.push_back(std::move(op));
+                ops.push_back(
+                    json::Value::object({{"op", "cc.clear"},
+                                         {"number", row.pitch},
+                                         {"channel", row.channel},
+                                         {"from", row.beat - frameShift_},
+                                         {"to", row.beat - frameShift_ + tickBeat_ * 0.75}}));
             }
         }
     if (!notes.asArray().empty()) {
-        auto op = json::Value::object();
-        op["op"] = "remove";
-        op["notes"] = std::move(notes);
-        ops.push_back(std::move(op));
+        ops.push_back(json::Value::object({{"op", "remove"}, {"notes", std::move(notes)}}));
     }
     if (ops.asArray().empty()) return;
     if (auto result = editor_.edit(std::move(ops)); !result)
@@ -460,12 +453,11 @@ void MidiEventList::add() {
     sync();
     double beat = 0;
     if (const auto row = list_->selected(); row && *row < rows_.size()) beat = rows_[*row].beat;
-    auto op = json::Value::object();
-    op["op"] = "add";
-    op["pitch"] = 60;
-    op["velocity"] = 96;
-    op["start"] = beat - frameShift_;
-    op["length"] = 1.0;
+    auto op = json::Value::object({{"op", "add"},
+                                   {"pitch", 60},
+                                   {"velocity", 96},
+                                   {"start", beat - frameShift_},
+                                   {"length", 1.0}});
     auto ops = json::Value::array();
     ops.push_back(std::move(op));
     if (auto result = editor_.edit(std::move(ops)); !result)

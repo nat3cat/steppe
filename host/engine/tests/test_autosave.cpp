@@ -568,9 +568,8 @@ TEST_CASE("a saved branch step that is not an edit is refused at open and at rep
     bool replaced = false;
     for (auto& v : doc["branches"]["versions"].asObject())
         if (const auto* list = v.value.find("invocations"); list && list->size()) {
-            json::Value step = json::Value::object();
-            step["command"] = "project.save";
-            step["args"] = json::Value::object();
+            auto step =
+                json::Value::object({{"command", "project.save"}, {"args", json::Value::object()}});
             step["args"]["path"] = victim.string();
             v.value["invocations"] = json::Value::array();
             v.value["invocations"].push_back(std::move(step));
@@ -585,8 +584,7 @@ TEST_CASE("a saved branch step that is not an edit is refused at open and at rep
     CHECK(*readTextFile(victim) == "precious");
 
     // And should one reach a replay, it is refused there too.
-    json::Value saveArgs = json::Value::object();
-    saveArgs["path"] = victim.string();
+    auto saveArgs = json::Value::object({{"path", victim.string()}});
     auto replayed = requireError(p.app->replay(
         registry, p.app->head(), {{"project.save", saveArgs}}, p.app->versions().nextVersion()));
     CHECK(replayed.code == "history.command");
@@ -896,9 +894,8 @@ TEST_CASE("a recovered autosave's saved steps are checked like an opened file's"
     bool replaced = false;
     for (auto& v : doc["branches"]["versions"].asObject())
         if (const auto* list = v.value.find("invocations"); list && list->size()) {
-            json::Value step = json::Value::object();
-            step["command"] = "project.save";
-            step["args"] = json::Value::object();
+            auto step =
+                json::Value::object({{"command", "project.save"}, {"args", json::Value::object()}});
             step["args"]["path"] = victim.string();
             v.value["invocations"] = json::Value::array();
             v.value["invocations"].push_back(std::move(step));
@@ -1049,9 +1046,8 @@ TEST_CASE("a saved project's recovered autosave keeps what it could not restore 
     auto doc = json::parse(*readTextFile(data / "autosave-1.json")).value();
     for (auto& v : doc["branches"]["versions"].asObject())
         if (const auto* list = v.value.find("invocations"); list && list->size()) {
-            json::Value step = json::Value::object();
-            step["command"] = "project.save";
-            step["args"] = json::Value::object();
+            auto step =
+                json::Value::object({{"command", "project.save"}, {"args", json::Value::object()}});
             step["args"]["path"] = (p.root / "victim.txt").string();
             v.value["invocations"] = json::Value::array();
             v.value["invocations"].push_back(std::move(step));
@@ -1613,9 +1609,8 @@ TEST_CASE("an autosave offered after a first save or a save as survives saving f
     fs::last_write_time(offered, t0 + std::chrono::hours(1));
     p.rename("Current work");
     REQUIRE(p.app->save(file));  // Save in the question
-    auto args = json::Value::object();
-    args["autosave"] = true;
-    args["autosave_file"] = offered.filename().string();
+    auto args =
+        json::Value::object({{"autosave", true}, {"autosave_file", offered.filename().string()}});
     auto r = d.execute({"project.recover", args, kUnit});
     REQUIRE(r);
     CHECK(p.app->head().project->name == "Autosaved");

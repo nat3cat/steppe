@@ -811,9 +811,8 @@ void registerDspTest(cmd::Registry& registry, Access app, const std::string& exa
                  "minutes or holds no audio",
                  "give audio_file a WAV, FLAC or MP3, or leave file out of signals"}};
     if (!exampleEffect.empty()) {
-        json::Value args = json::Value::object();
-        args["plugin"] = exampleEffect;
-        args["signals"] = json::Value::array();
+        auto args =
+            json::Value::object({{"plugin", exampleEffect}, {"signals", json::Value::array()}});
         args["signals"].push_back("sine");
         c.examples = {{"Measure an effect with a sine", args,
                        detail::j(R"({"plugin":"<any>","sample_rate":"<any>","latency":"<any>",

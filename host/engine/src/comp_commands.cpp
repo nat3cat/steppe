@@ -481,10 +481,9 @@ Result<CompResult> compOne(const CompArgs& a, Context& ctx, const std::string& w
         const auto hit = std::find_if(cores.begin(), cores.end(),
                                       [&](const Core& k) { return k.lo < at && at < k.hi; });
         if (hit == cores.end()) continue;
-        auto args = json::Value::object();
-        args["item"] = hit->item.str();
-        args["at"] = tm.beatAt(static_cast<double>(at) / rate);
-        args["bypass_groups"] = true;
+        auto args = json::Value::object({{"item", hit->item.str()},
+                                         {"at", tm.beatAt(static_cast<double>(at) / rate)},
+                                         {"bypass_groups", true}});
         auto split = ctx.service<const cmd::Registry>().find("item.split")->invoke(args, ctx);
         if (!split) return std::move(split).error();
         const auto made = Id::parse(split->find("right")->asString());

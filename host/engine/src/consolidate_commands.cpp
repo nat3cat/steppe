@@ -288,9 +288,8 @@ void registerConsolidateCommands(cmd::Registry& registry) {
         auto groups = model::consolidationGroups(s, a.items);
         if (!groups) return groups.error();
         if (bakeFingerprint(s, a.items) != a.expected) return stale();
-        auto out = json::Value::object();
-        out["items"] = json::Value::array();
-        out["files"] = json::Value::array();
+        auto out =
+            json::Value::object({{"items", json::Value::array()}, {"files", json::Value::array()}});
         for (const auto& group : *groups) {
             const Id base = group.items.front();
             if (!group.audio) {
@@ -422,9 +421,7 @@ void registerConsolidateCommands(cmd::Registry& registry) {
                 },
                 cmd::Dispatcher::PostKind::Edit);
         });
-        auto out = json::Value::object();
-        out["job"] = job;
-        return out;
+        return json::Value::object({{"job", job}});
     };
     registry.add(std::move(command));
 }

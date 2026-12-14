@@ -664,10 +664,9 @@ TraceSnapshot collectTrace(const TraceOps& ops, std::uint64_t faultTid, const Re
 json::Value modulesJson(const TraceSnapshot& trace) {
     auto modules = json::Value::array();
     for (const auto& module : trace.modules) {
-        auto entry = json::Value::object();
-        entry["format"] = formatName();
-        entry["id"] = module.id ? json::Value(*module.id) : json::Value(nullptr);
-        modules.push_back(std::move(entry));
+        modules.push_back(json::Value::object(
+            {{"format", formatName()},
+             {"id", module.id ? json::Value(*module.id) : json::Value(nullptr)}}));
     }
     return modules;
 }
@@ -676,9 +675,7 @@ json::Value threadsJson(const TraceSnapshot& trace) {
     auto threads = json::Value::array();
     long long ordinal = 0;
     for (const auto& thread : trace.threads) {
-        auto entry = json::Value::object();
-        entry["ordinal"] = ordinal++;
-        entry["role"] = roleString(thread);
+        auto entry = json::Value::object({{"ordinal", ordinal++}, {"role", roleString(thread)}});
         if (const char* registered = diagctx::threadRoleName(thread.registered)) {
             if (thread.role == Role::Fault) entry["registered"] = registered;
             if (thread.worker != 0) entry["worker"] = static_cast<long long>(thread.worker);

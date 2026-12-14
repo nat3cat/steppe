@@ -969,8 +969,7 @@ Mixer::Mixer(ui::Root& root, AppActions& actions, cmd::Dispatcher& dispatcher,
                  [this](const char* id, const model::Id& track) {
                      const actions::Action* a = actions_.registry().find(id);
                      if (!a) return;
-                     json::Value args = json::Value::object();
-                     args["track"] = track.str();
+                     auto args = json::Value::object({{"track", track.str()}});
                      if (auto r = actions_.run(*a, args); !r && actions_.onError)
                          actions_.onError(r.error().message);
                  },
@@ -997,9 +996,7 @@ void Mixer::setHeight(float height) {
 }
 
 json::Value Mixer::saveLayout() const {
-    json::Value v = json::Value::object();
-    v["height"] = static_cast<double>(height_);
-    return v;
+    return json::Value::object({{"height", static_cast<double>(height_)}});
 }
 
 void Mixer::loadLayout(const json::Value& v) {
@@ -1113,8 +1110,7 @@ void Mixer::addStrip(const std::string& type) {
         onAddStrip(type);
         return;
     }
-    json::Value args = json::Value::object();
-    args["type"] = type;
+    auto args = json::Value::object({{"type", type}});
     if (auto r = dispatcher_.execute({"track.add", std::move(args), kOrigin});
         !r && actions_.onError)
         actions_.onError(r.error().message);
@@ -1176,9 +1172,7 @@ Result<json::Value> Mixer::set(const std::string& track, const char* field, json
     if (!editing(track))
         return Error("gui.mixer.stale", "the project changed; edit the control again", "/track",
                      "wait for the mixer to refresh");
-    json::Value args = json::Value::object();
-    args["track"] = track;
-    args["bypass_groups"] = bypassGroups;
+    auto args = json::Value::object({{"track", track}, {"bypass_groups", bypassGroups}});
     args[field] = std::move(value);
     auto r = selectionEdit_.set(std::move(args), gesture);
     if (!r && actions_.onError) actions_.onError(std::string("mixer: ") + r.error().message);
@@ -1249,16 +1243,14 @@ void Mixer::rebuild(bool keepLists) {
         fxRow.layout.align = ui::Layout::Align::Center;
         fxRow.layout.gap = 4;
         st.fx = &fxRow.emplace<ui::Button>("mixer.fxadd." + tid, "fx", [this, tid] {
-            json::Value args = json::Value::object();
-            args["track"] = tid;
+            auto args = json::Value::object({{"track", tid}});
             run("ui.fx.chain", std::move(args));
         });
         st.fx->layout.width = ui::SizeRule::fixed(22);
         st.fx->layout.height = ui::SizeRule::fixed(kFxRowH);
         fxRow.emplace<RuleLine>("mixer.fxrule." + tid);
         st.addFx = &fxRow.emplace<ui::Button>("mixer.addfx." + tid, "+", [this, tid] {
-            json::Value args = json::Value::object();
-            args["track"] = tid;
+            auto args = json::Value::object({{"track", tid}});
             run("ui.fx.add", std::move(args));
         });
         st.addFx->layout.width = ui::SizeRule::fixed(16);
@@ -1273,8 +1265,7 @@ void Mixer::rebuild(bool keepLists) {
         for (const auto& [track, scroll] : listScroll)
             if (track == tid) chain.setScroll(scroll);
         chain.onDoubleClick = [this, tid] {
-            json::Value args = json::Value::object();
-            args["track"] = tid;
+            auto args = json::Value::object({{"track", tid}});
             run("ui.fx.add", std::move(args));
         };
         // The racks that feed it (their Outs route to its input), first, then
@@ -1329,8 +1320,7 @@ void Mixer::rebuild(bool keepLists) {
                                              "answering. Restart it in the FX window.");
                         return;
                     }
-                    json::Value args = json::Value::object();
-                    args["fx"] = fx.str();
+                    auto args = json::Value::object({{"fx", fx.str()}});
                     run("ui.fx.editor", std::move(args));
                 },
                 at);
@@ -1424,12 +1414,11 @@ void Mixer::rebuild(bool keepLists) {
         for (const auto& e : s.routes) {
             if (e.value->from.track != id) continue;
             const model::Id route = e.id;
-            auto row = std::make_unique<SendRow>("mixer.send." + route.str(), sendText(s, *e.value),
-                                                 e.value->mute, [this, tid] {
-                                                     json::Value args = json::Value::object();
-                                                     args["track"] = tid;
-                                                     run("ui.routing", std::move(args));
-                                                 });
+            auto row = std::make_unique<SendRow>(
+                "mixer.send." + route.str(), sendText(s, *e.value), e.value->mute, [this, tid] {
+                    auto args = json::Value::object({{"track", tid}});
+                    run("ui.routing", std::move(args));
+                });
             row->remove = [this, route] { removeSend(route); };
             row->menu = [this, route](ui::Point p) { openSendMenu(route, p); };
             sendRows_.emplace_back(route, row.get());
@@ -1460,8 +1449,7 @@ void Mixer::rebuild(bool keepLists) {
                 st.input->layout.height = ui::SizeRule::fixed(kCellH);
             }
             auto out = std::make_unique<DragButton>("mixer.out." + tid, "out", [this, tid] {
-                json::Value args = json::Value::object();
-                args["track"] = tid;
+                auto args = json::Value::object({{"track", tid}});
                 run("ui.routing", std::move(args));
             });
             out->drag.notify = [this, tid](DragPhase phase, ui::Point p) {
@@ -1953,8 +1941,7 @@ void Mixer::openFxMenu(model::Id fx, const ui::Rect& slot, ui::Point at) {
         ui::MenuItem enable;
         enable.label = "Enable";
         enable.run = [this, fx] {
-            json::Value args = json::Value::object();
-            args["fx"] = fx.str();
+            auto args = json::Value::object({{"fx", fx.str()}});
             run("ui.fx.enable", std::move(args));
         };
         items.push_back(std::move(enable));
@@ -1983,18 +1970,17 @@ void Mixer::duplicateFx(model::Id fx) {
     if (!t) return;
     const auto at = std::find(t->chain.begin(), t->chain.end(), fx);
     if (at == t->chain.end()) return;  // an input-chain plug-in: not shown here
-    json::Value args = json::Value::object();
-    args["fx"] = fx.str();
-    args["track"] = track->str();
-    args["index"] = static_cast<std::int64_t>(at - t->chain.begin() + 1);
+    auto args =
+        json::Value::object({{"fx", fx.str()},
+                             {"track", track->str()},
+                             {"index", static_cast<std::int64_t>(at - t->chain.begin() + 1)}});
     if (auto r = dispatcher_.execute({"fx.copy", std::move(args), kOrigin}); !r && actions_.onError)
         actions_.onError("mixer: " + r.error().message);
 }
 
 // Alt+click on a plug-in, or Delete in its menu (one undo step).
 void Mixer::removeFx(model::Id fx) {
-    json::Value args = json::Value::object();
-    args["fx"] = fx.str();
+    auto args = json::Value::object({{"fx", fx.str()}});
     const model::Session before = app_.head();  // names a route that goes with it
     auto r = dispatcher_.execute({"fx.remove", std::move(args), kOrigin});
     if (!r) {
@@ -2018,8 +2004,7 @@ void Mixer::openSendMenu(model::Id route, ui::Point at) {
 
 // Alt+click on a send, or Delete in its menu (one undo step).
 void Mixer::removeSend(model::Id route) {
-    json::Value args = json::Value::object();
-    args["route"] = route.str();
+    auto args = json::Value::object({{"route", route.str()}});
     const model::Session before = app_.head();  // names a route that goes with it
     auto r = dispatcher_.execute({"route.remove", std::move(args), kOrigin});
     if (!r) {
@@ -2160,9 +2145,8 @@ void Mixer::endDrag(bool commit) {
             done.moves.size() == 1 ? "Move track" : "Move tracks", kOrigin,
             [&]() -> Result<json::Value> {
                 for (const views::TrackMove& m : done.moves) {
-                    json::Value one = json::Value::object();
-                    one["track"] = m.track.str();
-                    one["index"] = static_cast<std::int64_t>(m.index);
+                    auto one = json::Value::object(
+                        {{"track", m.track.str()}, {"index", static_cast<std::int64_t>(m.index)}});
                     SUPPLE_TRY(dispatcher_.execute({"track.move", std::move(one), kOrigin}));
                 }
                 return json::Value::object();
@@ -2183,9 +2167,7 @@ void Mixer::endDrag(bool commit) {
         const std::vector<model::Id> chain = t ? t->chain : std::vector<model::Id>{};
         auto r = dispatcher_.transact("Copy FX chain", kOrigin, [&]() -> Result<json::Value> {
             for (const model::Id fx : chain) {
-                json::Value one = json::Value::object();
-                one["fx"] = fx.str();
-                one["track"] = done.target;
+                auto one = json::Value::object({{"fx", fx.str()}, {"track", done.target}});
                 SUPPLE_TRY(dispatcher_.execute({"fx.copy", std::move(one), kOrigin}));
             }
             return json::Value::object();
@@ -2222,9 +2204,7 @@ void Mixer::setDepth(const model::EnvTarget& target, double depth, ui::Gesture g
     if (g == ui::Gesture::Begin || g == ui::Gesture::End) return;
     const auto mod = modulationOf(app_.head(), target);
     if (!mod) return;
-    json::Value args = json::Value::object();
-    args["modulation"] = mod->route.str();
-    args["depth"] = depth;
+    auto args = json::Value::object({{"modulation", mod->route.str()}, {"depth", depth}});
     cmd::Origin origin = kOrigin;
     if (g == ui::Gesture::Move)
         origin.gesture = "mixer.depth:" + mod->route.str() + ":" + std::to_string(gesture_);

@@ -628,8 +628,7 @@ TEST_CASE("clip.memory refuses clip audio that would not fit beside the arrangem
     args["audio_file"] = l.wav("b.wav", 1.0, .5f).string();
     l.runArgs("clip.add", args);
     const auto path = l.root / ("full." + std::string(supple::product::kSlug));
-    auto save = json::Value::object();
-    save["path"] = path.string();
+    auto save = json::Value::object({{"path", path.string()}});
     l.runArgs("project.save", save);
     auto doc = json::parse(*readTextFile(path)).value();
     for (auto& m : doc["sources"]["media"].asObject()) m.value["frames"] = 1 << 26;
@@ -1273,8 +1272,7 @@ TEST_CASE("clip audio is prepared after the arrangement, in launch order, as far
     l.runArgs("clip.add", args);                                      // cl_3
     l.run("clip.duplicate", R"({"clip": "cl_1", "scene": "sc_2"})");  // cl_4
     const auto path = l.root / ("order." + std::string(supple::product::kSlug));
-    auto save = json::Value::object();
-    save["path"] = path.string();
+    auto save = json::Value::object({{"path", path.string()}});
     l.runArgs("project.save", save);
     auto doc = json::parse(*readTextFile(path)).value();
     for (auto& m : doc["sources"]["media"].asObject()) m.value["frames"] = 1 << 26;

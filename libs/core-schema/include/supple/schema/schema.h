@@ -375,9 +375,7 @@ class Schema {
     std::string keyLabel() const { return data_->keyLabel_.value_or("valid key"); }
 };
 inline json::Value typeExport(std::string_view type) {
-    json::Value v = json::Value::object();
-    v["type"] = std::string(type);
-    return v;
+    return json::Value::object({{"type", std::string(type)}});
 }
 inline void wrongType(DecodeCtx& c, const std::string& path, std::string expected,
                       const std::optional<json::Value>& example = {}) {

@@ -115,8 +115,7 @@ bool RoutingMatrix::hardwareAudioChanged() const {
 }
 
 Status RoutingMatrix::reloadHardwareAudio() {
-    auto args = json::Value::object();
-    args["mode"] = "audio";
+    auto args = json::Value::object({{"mode", "audio"}});
     auto matrix = exec("route.matrix", std::move(args));
     if (!matrix) return std::move(matrix).error();
     auto device = exec("engine.inputs", json::Value::object());

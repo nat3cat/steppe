@@ -262,8 +262,7 @@ TEST_CASE("audition: a file's start plays at the device's rate on outputs 1/2, t
     };
     const fs::path wav = writeFile("take.wav", 44100);
     const fs::path fast = writeFile("fast.wav", 96000);
-    auto args = json::Value::object();
-    args["path"] = wav.string();
+    auto args = json::Value::object({{"path", wav.string()}});
 
     // A stopped engine refuses.
     auto refused = requireError(call("audition.play", args));
@@ -277,8 +276,7 @@ TEST_CASE("audition: a file's start plays at the device's rate on outputs 1/2, t
     for (const char* bad : {"missing.wav", "notes.txt"}) {
         CAPTURE(bad);
         if (std::string(bad) == "notes.txt") std::ofstream(app->mediaDir() / bad) << "text";
-        auto badArgs = json::Value::object();
-        badArgs["path"] = bad;
+        auto badArgs = json::Value::object({{"path", bad}});
         auto r = requireError(call("audition.play", badArgs));
         CHECK(r.code == "audition.file");
     }
@@ -291,8 +289,7 @@ TEST_CASE("audition: a file's start plays at the device's rate on outputs 1/2, t
     CHECK(played.find("truncated")->asBool());
     CHECK(app->auditionStatus().playing);
     // A relative name is in the media folder: the same file.
-    auto relative = json::Value::object();
-    relative["path"] = "take.wav";
+    auto relative = json::Value::object({{"path", "take.wav"}});
     auto again = requireValue(call("audition.play", relative));
     CHECK(fs::equivalent(again.find("path")->asString(), wav));
     // Decoded off this thread: wait on the state, not the clock.
@@ -342,8 +339,7 @@ TEST_CASE("audition: a file's start plays at the device's rate on outputs 1/2, t
 
     // Above the device's rate the cap counts the file's frames: 12000 of
     // them, 0.125 s, played as 6000 at 48 kHz.
-    auto fastArgs = json::Value::object();
-    fastArgs["path"] = "fast.wav";
+    auto fastArgs = json::Value::object({{"path", "fast.wav"}});
     const std::int64_t before = backend.cycles() * 256;
     auto fastPlayed = requireValue(call("audition.play", fastArgs));
     CHECK(fastPlayed.find("seconds")->asDouble() == doctest::Approx(0.125));

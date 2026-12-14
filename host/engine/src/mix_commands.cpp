@@ -298,11 +298,10 @@ void registerMixCommands(cmd::Registry& registry) {
         std::string name = "Mix";
         if (plan->tracks.size() == 1) name = model::trackLabel(s, *plan->tracks.begin()) + " mix";
         const auto [parent, index] = placement(s, plan->tracks);
-        auto add = json::Value::object();
-        add["type"] = "channel";
-        add["name"] = name;
-        add["parent"] = parent.str();
-        add["index"] = static_cast<std::int64_t>(index);
+        auto add = json::Value::object({{"type", "channel"},
+                                        {"name", name},
+                                        {"parent", parent.str()},
+                                        {"index", static_cast<std::int64_t>(index)}});
         auto added = ctx.service<const cmd::Registry>().find("track.add")->invoke(add, ctx);
         if (!added) return added.error();
         const Id track = *Id::parse((*added)["track"].asString());
@@ -318,11 +317,8 @@ void registerMixCommands(cmd::Registry& registry) {
         item.activeTake = fresh;
         model::placeItemSeconds(now, item, a.start, a.end);
         const Id made = app.txn().create(std::move(item));
-        auto out = json::Value::object();
-        out["track"] = track.str();
-        out["item"] = made.str();
-        out["file"] = path.string();
-        return out;
+        return json::Value::object(
+            {{"track", track.str()}, {"item", made.str()}, {"file", path.string()}});
     };
     addChecked(registry, std::move(commit));
 
@@ -403,9 +399,7 @@ void registerMixCommands(cmd::Registry& registry) {
                 },
                 cmd::Dispatcher::PostKind::Edit);
         });
-        auto out = json::Value::object();
-        out["job"] = job;
-        return out;
+        return json::Value::object({{"job", job}});
     };
     registry.add(std::move(command));
 }

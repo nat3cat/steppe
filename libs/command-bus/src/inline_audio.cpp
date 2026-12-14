@@ -37,8 +37,7 @@ void addInlineAudio(json::Value& result, std::span<const std::filesystem::path> 
             else if (size > kInlineAudioMaxBytes - total)
                 reason = "too_large";
         }
-        json::Value entry = json::Value::object();
-        entry["path"] = file.string();
+        auto entry = json::Value::object({{"path", file.string()}});
         if (!ec) entry["bytes"] = static_cast<std::int64_t>(size);
         if (!reason.empty()) {
             entry["reason"] = reason;

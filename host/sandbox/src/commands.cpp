@@ -222,8 +222,7 @@ Result<DescribeResult> describePlugin(Session& s, const DescribeArgs& a) {
                                                  "F#", "G",  "G#", "A",  "A#", "B"};
         json::Value arr = json::Value::array();
         for (const auto& n : *names) {
-            json::Value e = json::Value::object();
-            e["key"] = static_cast<std::int64_t>(n.key);
+            auto e = json::Value::object({{"key", static_cast<std::int64_t>(n.key)}});
             if (n.key >= 0 && n.key <= 127)
                 e["note"] = std::string(kPitch[n.key % 12]) + std::to_string(n.key / 12 - 1);
             e["name"] = n.name;
@@ -294,8 +293,7 @@ Result<DescribeResult> describePlugin(Session& s, const DescribeArgs& a) {
                          "Restart or replace the plugin; clap.params.get_value failed.");
         const std::string text = v ? in.paramText(p.id, *v).valueOr("") : "";
         if (full) {
-            json::Value e = json::Value::object();
-            e["name"] = p.name;
+            auto e = json::Value::object({{"name", p.name}});
             if (!p.module.empty()) e["module"] = p.module;
             e["min"] = p.min;
             e["max"] = p.max;
@@ -1091,11 +1089,8 @@ Result<std::function<Status()>> SandboxHost::invocationSavepoint() {
 json::Value toJson(const cmd::LogRecord& r) {
     static constexpr const char* kOrigins[] = {"ui",   "lua",      "mcp",  "rpc",
                                                "test", "internal", "agent"};
-    json::Value v = json::Value::object();
-    v["seq"] = r.seq;
-    v["time_ms"] = r.time_ms;
-    json::Value o = json::Value::object();
-    o["type"] = kOrigins[static_cast<int>(r.origin.type)];
+    auto v = json::Value::object({{"seq", r.seq}, {"time_ms", r.time_ms}});
+    auto o = json::Value::object({{"type", kOrigins[static_cast<int>(r.origin.type)]}});
     if (!r.origin.client.empty()) o["client"] = r.origin.client;
     if (!r.origin.agent.empty()) o["agent"] = r.origin.agent;
     v["origin"] = std::move(o);

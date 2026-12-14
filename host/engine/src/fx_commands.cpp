@@ -581,8 +581,7 @@ void registerFxCommands(cmd::Registry& registry) {
                                 app(ctx).touchParam(*id, ref->canonical);
                 return MergeResult{std::move(*changed), "Plugin parameters updated", std::nullopt};
             }
-            json::Value patch = json::Value::object();
-            patch["params"] = a.values;
+            auto patch = json::Value::object({{"params", a.values}});
             auto merged = mergeRun(app(ctx), a.fx, patch, "/values");
             if (!merged || !a.values.isObject()) return merged;
             if (touches)
@@ -723,8 +722,7 @@ void registerFxCommands(cmd::Registry& registry) {
                                                          "F#", "G",  "G#", "A",  "A#", "B"};
                 json::Value arr = json::Value::array();
                 for (const auto& n : *names) {
-                    json::Value e = json::Value::object();
-                    e["key"] = static_cast<std::int64_t>(n.key);
+                    auto e = json::Value::object({{"key", static_cast<std::int64_t>(n.key)}});
                     if (n.key >= 0 && n.key <= 127)
                         e["note"] =
                             std::string(kPitch[n.key % 12]) + std::to_string(n.key / 12 - 1);
@@ -791,12 +789,11 @@ void registerFxCommands(cmd::Registry& registry) {
                         if (!filter.empty() && lower(p.name).find(filter) == std::string::npos)
                             continue;
                         if (static_cast<std::size_t>(total++) >= kMaxListedParams) continue;
-                        json::Value e = json::Value::object();
-                        e["id"] = static_cast<double>(p.id);
-                        e["name"] = p.name;
-                        e["min"] = p.min;
-                        e["max"] = p.max;
-                        e["default"] = p.def;
+                        auto e = json::Value::object({{"id", static_cast<double>(p.id)},
+                                                      {"name", p.name},
+                                                      {"min", p.min},
+                                                      {"max", p.max},
+                                                      {"default", p.def}});
                         if (auto saved = fx.params.find(p.id); saved != fx.params.end())
                             e["value"] = saved->second;
                         if (p.flags & (CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM))

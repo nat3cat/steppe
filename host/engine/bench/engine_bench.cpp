@@ -151,20 +151,19 @@ json::Value schedDelta(const SchedSnapshot& before, const SchedSnapshot& after, 
         const long long minor = t.minorFaults - b.minorFaults;
         const long long major = t.majorFaults - b.majorFaults;
         if (t.policy == 0 && delay < 1'000'000 && minor == 0 && major == 0) continue;
-        auto e = json::Value::object();
-        e["id"] = id;
-        e["process"] = t.process;
-        e["comm"] = t.comm;
-        e["policy"] = t.policy;
-        e["prio"] = t.prio;
-        e["cpu_ms"] = static_cast<double>(t.cpuNs - b.cpuNs) / 1e6;
-        e["run_delay_ms"] = static_cast<double>(delay) / 1e6;
-        e["slices"] = t.slices - b.slices;
-        e["voluntary"] = t.voluntary - b.voluntary;
-        e["involuntary"] = t.involuntary - b.involuntary;
-        e["migrations"] = t.migrations - b.migrations;
-        e["minor_faults"] = minor;
-        e["major_faults"] = major;
+        auto e = json::Value::object({{"id", id},
+                                      {"process", t.process},
+                                      {"comm", t.comm},
+                                      {"policy", t.policy},
+                                      {"prio", t.prio},
+                                      {"cpu_ms", static_cast<double>(t.cpuNs - b.cpuNs) / 1e6},
+                                      {"run_delay_ms", static_cast<double>(delay) / 1e6},
+                                      {"slices", t.slices - b.slices},
+                                      {"voluntary", t.voluntary - b.voluntary},
+                                      {"involuntary", t.involuntary - b.involuntary},
+                                      {"migrations", t.migrations - b.migrations},
+                                      {"minor_faults", minor},
+                                      {"major_faults", major}});
         if (t.waitMaxMs >= 0) {
             const bool stale = t.waitMaxMs > intervalMs || t.waitSumMs > intervalMs;
             e["wait_max_ms"] = stale ? json::Value() : json::Value(t.waitMaxMs);
@@ -567,30 +566,28 @@ int main(int argc, char** argv) {
     const auto idle = (*app)->engineStatus().cpuIdleLatency;
     const auto after = backend.status();
     const double rate = backend.config().sampleRate;
-    auto result = json::Value::object();
-    result["schema"] = "supple.capacity-run/2.5";
-    result["tracks"] = tracks;
-    result["workload"] = pluginFile.empty() ? "stock" : "effect";
-    result["plugin_file"] = pluginFile;
-    result["plugin_id"] = pluginId;
-    result["input"] = input;
-    result["live"] = live;
-    result["fx_per_track"] = pluginFile.empty() ? 3 : fxPerTrack;
-    result["fx_count"] = (*app)->head().fx.size();
-    result["workers"] = workers;
-    result["live_helpers"] = engine->liveHelpers();
-    result["isolation"] = isolation;
-    result["background"] = background;
-    result["background_priority"] = backgroundPriority;
-    result["callback_priority"] = callbackPriority;
+    auto result = json::Value::object({{"schema", "supple.capacity-run/2.5"},
+                                       {"tracks", tracks},
+                                       {"workload", pluginFile.empty() ? "stock" : "effect"},
+                                       {"plugin_file", pluginFile},
+                                       {"plugin_id", pluginId},
+                                       {"input", input},
+                                       {"live", live},
+                                       {"fx_per_track", pluginFile.empty() ? 3 : fxPerTrack},
+                                       {"fx_count", (*app)->head().fx.size()},
+                                       {"workers", workers},
+                                       {"live_helpers", engine->liveHelpers()},
+                                       {"isolation", isolation},
+                                       {"background", background},
+                                       {"background_priority", backgroundPriority},
+                                       {"callback_priority", callbackPriority}});
     auto scheduling = json::Value::object();
     const Engine::Scheduling& applied = engine->scheduling();
     for (const auto& [name, policy] :
          {std::pair{"callback", applied.callback}, std::pair{"live", applied.live},
           std::pair{"renderer", applied.renderer}, std::pair{"background", applied.background}}) {
-        auto entry = json::Value::object();
-        entry["policy"] = std::string(policyName(policy.kind));
-        entry["priority"] = policy.priority;
+        auto entry = json::Value::object(
+            {{"policy", std::string(policyName(policy.kind))}, {"priority", policy.priority}});
         scheduling[name] = std::move(entry);
     }
     result["scheduling"] = std::move(scheduling);
@@ -612,19 +609,18 @@ int main(int argc, char** argv) {
         o1.slowBridge -= o0.slowBridge;
         o1.notWaiting -= o0.notWaiting;
         const auto t = bridgeTimingStatus(host::bridgeTiming().live, o1);
-        json::Value b = json::Value::object();
-        b["calls"] = t.calls;
-        b["late"] = t.late;
-        b["past_deadline"] = t.pastDeadline;
-        b["spun"] = t.spun;
-        b["wait_max_us"] = t.waitMaxUs;
-        b["wait_mean_us"] = t.waitMeanUs;
-        b["wake_max_us"] = t.wakeMaxUs;
-        b["wake_mean_us"] = t.wakeMeanUs;
-        b["work_max_us"] = t.workMaxUs;
-        b["return_max_us"] = t.returnMaxUs;
-        b["wakes_over_200us"] = t.wakesOver200us;
-        b["wakes_over_1ms"] = t.wakesOver1ms;
+        auto b = json::Value::object({{"calls", t.calls},
+                                      {"late", t.late},
+                                      {"past_deadline", t.pastDeadline},
+                                      {"spun", t.spun},
+                                      {"wait_max_us", t.waitMaxUs},
+                                      {"wait_mean_us", t.waitMeanUs},
+                                      {"wake_max_us", t.wakeMaxUs},
+                                      {"wake_mean_us", t.wakeMeanUs},
+                                      {"work_max_us", t.workMaxUs},
+                                      {"return_max_us", t.returnMaxUs},
+                                      {"wakes_over_200us", t.wakesOver200us},
+                                      {"wakes_over_1ms", t.wakesOver1ms}});
         // Under 10, 20, 50, 100, 200, 500, 1000, 2000 µs, and at or over 2 ms.
         const host::BridgeTiming::Calls liveCalls = host::bridgeTiming().live;
         b["wake_buckets"] = json::Value::array();
@@ -671,11 +667,11 @@ int main(int argc, char** argv) {
     result["major_faults"] = ru1.ru_majflt - ru0.ru_majflt;
     {
         // As engine.status counts them: the callback's and live helpers' (Linux).
-        auto faults = json::Value::object();
-        faults["scope"] = f1.scope;
-        faults["minor"] = f1.minor - f0.minor;
-        faults["major"] = f1.major && f0.major ? json::Value(*f1.major - *f0.major) : json::Value();
-        faults["threads"] = f1.threads;
+        auto faults = json::Value::object(
+            {{"scope", f1.scope},
+             {"minor", f1.minor - f0.minor},
+             {"major", f1.major && f0.major ? json::Value(*f1.major - *f0.major) : json::Value()},
+             {"threads", f1.threads}});
         result["audio_page_faults"] = std::move(faults);
         result["thp_opt_out"] = thp.active ? (thp.advisedOnly ? "advised_only" : "all") : "off";
         result["thp_inherited"] = thp.inherited;
@@ -683,11 +679,11 @@ int main(int argc, char** argv) {
     // Whether the 20 us idle-latency request was held at the interval's end,
     // and why (ADR-0086): asked for, automatic (a bridged plug-in plays
     // live), or refused (its errno).
-    auto latency = json::Value::object();
-    latency["active"] = idle.active;
-    latency["requested"] = idle.requested;
-    latency["automatic"] = idle.automatic;
-    latency["errno"] = idle.error ? json::Value(idle.error->errnoValue) : json::Value();
+    auto latency = json::Value::object(
+        {{"active", idle.active},
+         {"requested", idle.requested},
+         {"automatic", idle.automatic},
+         {"errno", idle.error ? json::Value(idle.error->errnoValue) : json::Value()}});
     result["cpu_idle_latency"] = std::move(latency);
     // Silence means a missing signal unless the anticipative renderer fell
     // behind: then its starved ring explains it and the run is a failure.

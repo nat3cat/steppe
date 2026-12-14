@@ -599,9 +599,8 @@ void registerOptimizeCommands(cmd::Registry& registry) {
                 return losses;
             };
             const opt::Outcome o = opt::minimize(batch, x0, W.options, [&](const opt::Progress& p) {
-                json::Value extra = json::Value::object();
-                extra["best_loss"] = roundTo(p.bestLoss, 4);
-                extra["evaluations"] = p.evaluations;
+                auto extra = json::Value::object(
+                    {{"best_loss", roundTo(p.bestLoss, 4)}, {"evaluations", p.evaluations}});
                 (void)W.jobs->progress(
                     W.job,
                     std::min(1.0, static_cast<double>(p.evaluations) / W.options.maxEvaluations),
@@ -627,9 +626,8 @@ void registerOptimizeCommands(cmd::Registry& registry) {
                 return;
             }
             json::Value result = json::Value::object();
-            json::Value loss = json::Value::object();
-            loss["initial"] = roundTo(o.initialLoss, 4);
-            loss["best"] = roundTo(bestLoss, 4);
+            auto loss = json::Value::object(
+                {{"initial", roundTo(o.initialLoss, 4)}, {"best", roundTo(bestLoss, 4)}});
             json::Value terms = json::Value::object();
             for (const auto& [k, v] : bestTerms.terms) terms[k] = roundTo(v, 4);
             loss["terms"] = std::move(terms);
@@ -643,10 +641,9 @@ void registerOptimizeCommands(cmd::Registry& registry) {
             for (std::size_t i = 0; i < W.tuned.size(); ++i) {
                 const double v = W.tuned[i].toPhysical(o.best[i]);
                 patch["params"][W.tuned[i].key] = roundTo(v, 6);
-                json::Value ch = json::Value::object();
-                ch["key"] = W.tuned[i].key;
-                ch["from"] = roundTo(W.tuned[i].initial, 4);
-                ch["to"] = roundTo(v, 4);
+                auto ch = json::Value::object({{"key", W.tuned[i].key},
+                                               {"from", roundTo(W.tuned[i].initial, 4)},
+                                               {"to", roundTo(v, 4)}});
                 if (!W.tuned[i].unit.empty()) ch["unit"] = W.tuned[i].unit;
                 changes.push_back(std::move(ch));
             }

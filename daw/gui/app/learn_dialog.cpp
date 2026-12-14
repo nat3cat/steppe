@@ -211,10 +211,9 @@ class LearnPanel : public ui::Node {
 }  // namespace
 
 json::Value learnArgs(const LearnChoice& choice, bool conditions) {
-    json::Value args = json::Value::object();
-    args["midi"] = model::midiControlSchema().encode(choice.control);
-    args["mode"] = model::controlModeSchema().encode(choice.mode);
-    args["soft_takeover"] = choice.softTakeover;
+    auto args = json::Value::object({{"midi", model::midiControlSchema().encode(choice.control)},
+                                     {"mode", model::controlModeSchema().encode(choice.mode)},
+                                     {"soft_takeover", choice.softTakeover}});
     if (conditions) {
         args["when_selected"] = choice.whenSelected;
         args["when_focused"] = choice.whenFocused;

@@ -129,10 +129,8 @@ struct RulerFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         sync();
     }
     void loop(double start, double end, bool enabled) {
-        json::Value args = json::Value::object();
-        args["start_beat"] = start;
-        args["end_beat"] = end;
-        args["enabled"] = enabled;
+        auto args =
+            json::Value::object({{"start_beat", start}, {"end_beat", end}, {"enabled", enabled}});
         exec("transport.loop", std::move(args));
     }
     void rightClick(ui::Point p) {

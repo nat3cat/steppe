@@ -63,10 +63,8 @@ TEST_CASE("zero-crossing split uses the heard source offset and falls back on DC
                                                                       (double(n) + .25) / 48000));
     const auto path = h.root / "split.wav";
     REQUIRE(audio::writeWav(path, signal));
-    auto args = json::Value::object();
-    args["track"] = "tr_1";
-    args["position"] = 2;
-    args["audio_file"] = path.string();
+    auto args =
+        json::Value::object({{"track", "tr_1"}, {"position", 2}, {"audio_file", path.string()}});
     REQUIRE(h.bus->execute({"item.add", args, {cmd::Origin::Type::Test, "split", {}}}));
     h.run("take.set",
           rate == 1

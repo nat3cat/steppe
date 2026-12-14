@@ -584,8 +584,7 @@ int frontendMain(int argc, char** argv) {
             [&](model::Id rack) { racks.open(rack); },
             // Enable, on a disabled plug-in's row: the action below.
             [&](model::Id fx) {
-                json::Value args = json::Value::object();
-                args["fx"] = fx.str();
+                auto args = json::Value::object({{"fx", fx.str()}});
                 if (const actions::Action* a = appActions.registry().find("ui.fx.enable"))
                     if (auto r = appActions.run(*a, args); !r && shell.onError)
                         shell.onError(r.error().message);
@@ -776,8 +775,7 @@ int frontendMain(int argc, char** argv) {
             return safeLoad.enable(fx->plugin.id);
         });
     racks.enableFx = [&](model::Id fx) {
-        json::Value args = json::Value::object();
-        args["fx"] = fx.str();
+        auto args = json::Value::object({{"fx", fx.str()}});
         if (const actions::Action* a = appActions.registry().find("ui.fx.enable"))
             if (auto r = appActions.run(*a, args); !r && shell.onError)
                 shell.onError(r.error().message);
@@ -974,8 +972,7 @@ int frontendMain(int argc, char** argv) {
         chrome.setMenuSource("Item", [&] { return shell.arrange()->gestures().itemBarMenu(); });
         g.keysFor = [&](std::string_view action) { return appActions.keysFor(action); };
         g.onSeek = [&dispatcher, ui](double seconds) {
-            json::Value args = json::Value::object();
-            args["seconds"] = seconds;
+            auto args = json::Value::object({{"seconds", seconds}});
             (void)dispatcher.execute({"transport.seek", std::move(args), ui});
         };
     }
@@ -1219,8 +1216,7 @@ int frontendMain(int argc, char** argv) {
             if (forward ? t > now + 1e-6 : t < now - 1e-6)
                 if (!best || (forward ? t < *best : t > *best)) best = t;
         if (!best) return;
-        json::Value args = json::Value::object();
-        args["seconds"] = *best;
+        auto args = json::Value::object({{"seconds", *best}});
         if (!dispatcher.execute(
                 {"transport.seek", std::move(args), {cmd::Origin::Type::Ui, "gui", {}}}))
             a.setPlayhead(*best);  // the engine is stopped: move the shown playhead
@@ -1255,8 +1251,7 @@ int frontendMain(int argc, char** argv) {
     // The audio engine: the saved device for interactive use (Edit > Audio
     // device), nothing offscreen; --audio picks a backend with its defaults.
     if (!o.audio.empty() && o.audio != "none") {
-        json::Value args = json::Value::object();
-        args["backend"] = o.audio;
+        auto args = json::Value::object({{"backend", o.audio}});
         if (auto started = dispatcher.execute(
                 {"engine.start", std::move(args), {cmd::Origin::Type::Ui, "gui", {}}});
             !started)
@@ -1297,10 +1292,8 @@ int frontendMain(int argc, char** argv) {
             uiState.selectedItems = ids(v.find("items"));
         });
     auto panelsSave = [&] {
-        json::Value v = json::Value::object();
-        v["mixer"] = mixer.visible();
-        v["history"] = history.visible();
-        v["side"] = side.save();
+        auto v = json::Value::object(
+            {{"mixer", mixer.visible()}, {"history", history.visible()}, {"side", side.save()}});
         v["side"]["browser"] = sideBrowser.kind();  // the Browser tab's kind
         return v;
     };
@@ -1336,9 +1329,8 @@ int frontendMain(int argc, char** argv) {
     uiFile.add(
         "windows",
         [&] {
-            auto v = json::Value::object();
-            v["fx"] = fxPanel.saveLayout();
-            v["routing"] = routingPanel.saveLayout();
+            auto v = json::Value::object(
+                {{"fx", fxPanel.saveLayout()}, {"routing", routingPanel.saveLayout()}});
             v["routing"]["audio_splits"] = routing.saveAudioSplits();
             v["routing"]["mode"] = routing.hardwareAudioMode()  ? "hardware_audio"
                                    : routing.hardwareMidiMode() ? "hardware_midi"
@@ -1368,10 +1360,8 @@ int frontendMain(int argc, char** argv) {
     uiFile.add(
         "window",
         [&] {
-            json::Value v = json::Value::object();
-            v["width"] = static_cast<int>((*window)->width());
-            v["height"] = static_cast<int>((*window)->height());
-            return v;
+            return json::Value::object({{"width", static_cast<int>((*window)->width())},
+                                        {"height", static_cast<int>((*window)->height())}});
         },
         [&](const json::Value& v) {
             const json::Value* w = v.find("width");
@@ -1386,8 +1376,7 @@ int frontendMain(int argc, char** argv) {
     // Named screensets (gap log #38): panels + the arrange view, by name.
     gui::Screensets screensets(
         [&] {
-            json::Value v = json::Value::object();
-            v["panels"] = panelsSave();
+            auto v = json::Value::object({{"panels", panelsSave()}});
             // The scene menu's checks are a project choice, not layout: a
             // screenset neither stores nor restores them.
             v["arrange"] = shell.arrange()->saveScreenLayout();

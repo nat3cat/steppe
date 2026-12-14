@@ -358,12 +358,7 @@ void registerScripts(cmd::Registry& registry, Access app, cmd::Exposure exposure
     using cmd::Command;
     using cmd::Context;
     using cmd::Kind;
-    const auto gainArgs = [] {
-        json::Value a = json::Value::object();
-        a["name"] = "gain";
-        a["source"] = kGain;
-        return a;
-    };
+    const auto gainArgs = [] { return json::Value::object({{"name", "gain"}, {"source", kGain}}); };
     {
         Command<WriteArgs, WriteResult> c("dsp.write", Kind::Action, exposure);
         c.summary = "Save a DSP script to the library and compile it, with diagnostics.";

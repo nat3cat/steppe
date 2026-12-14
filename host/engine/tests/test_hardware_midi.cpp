@@ -85,10 +85,8 @@ std::vector<std::int64_t> events(const DummyBackend& backend, std::uint8_t statu
     return frames;
 }
 MidiPortPreferences outputSettings(double offset = 0, bool enabled = true, bool reset = true) {
-    auto j = json::Value::object();
-    j["offset_ms"] = offset;
-    j["enabled"] = enabled;
-    j["reset_on_stop"] = reset;
+    auto j = json::Value::object(
+        {{"offset_ms", offset}, {"enabled", enabled}, {"reset_on_stop", reset}});
     return {{"Synth", j}};
 }
 }  // namespace
@@ -303,11 +301,8 @@ TEST_CASE("hardware MIDI: machine preferences, commands and project save/reopen"
                 ["id"]
                     .asString();
         const auto file = dir / "hardware.json";
-        const auto pathArgs = json::writeCanonical([&] {
-            auto args = json::Value::object();
-            args["path"] = file.string();
-            return args;
-        }());
+        const auto pathArgs =
+            json::writeCanonical([&] { return json::Value::object({{"path", file.string()}}); }());
         call("project.save", pathArgs);
         call("project.new", "{}");
         call("project.open", pathArgs);
@@ -808,8 +803,7 @@ TEST_CASE("hardware MIDI: startup skips malformed preference records and reports
             }
             CHECK(found);
         }
-        auto edits = json::Value::object();
-        edits["offset_ms"] = 2;
+        auto edits = json::Value::object({{"offset_ms", 2}});
         REQUIRE(app->setMidiPort(true, "synth", edits));
         CHECK(midiPortSettings(app->midiOutputsPreferences(), "Synth").offsetMs == 2);
         const auto corrected = app->midiPortsState(true);
@@ -994,8 +988,7 @@ TEST_CASE("hardware MIDI: unrelated preference writes retain malformed raw recor
     // Writing a new file also retains the raw records: no reread can supply them.
     REQUIRE((*app)->writeMidiPreferences(dir / "copy.json"));
     checkRaw(read(dir / "copy.json"));
-    auto edit = json::Value::object();
-    edit["offset_ms"] = 7;
+    auto edit = json::Value::object({{"offset_ms", 7}});
     REQUIRE((*app)->setMidiPort(true, "Drums", edit));
     checkRaw(read(options.midiPreferencesFile));
     edit["offset_ms"] = 9;

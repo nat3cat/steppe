@@ -211,16 +211,10 @@ void EngineApp::writeEnvelope(model::Id env, double after, double through,
         for (const auto& p : points) insertPoint(e.points, p.pos, p.value);
     });
     if (!log) return;
-    json::Value args = json::Value::object();
-    args["env"] = env.str();
-    args["after"] = after;
-    args["through"] = through;
+    auto args = json::Value::object({{"env", env.str()}, {"after", after}, {"through", through}});
     json::Value list = json::Value::array();
     for (const auto& p : points) {
-        json::Value point = json::Value::object();
-        point["pos"] = p.pos;
-        point["value"] = p.value;
-        list.push_back(std::move(point));
+        list.push_back(json::Value::object({{"pos", p.pos}, {"value", p.value}}));
     }
     args["points"] = std::move(list);
     record_.invocations.push_back({"env.write.commit", std::move(args)});

@@ -63,16 +63,15 @@ Error invalidOutput() {
 json::Value pluginsJson(const std::vector<PluginInfo>& plugins) {
     auto list = json::Value::array();
     for (const auto& p : plugins) {
-        auto item = json::Value::object();
-        item["id"] = p.id;
-        item["name"] = p.name;
-        item["vendor"] = p.vendor;
-        item["version"] = p.version;
-        item["description"] = p.description;
-        item["format"] = p.format;
-        item["path"] = platform::pathText(p.path);
-        item["instrument"] = p.instrument;
-        item["semantic"] = p.semantic;
+        auto item = json::Value::object({{"id", p.id},
+                                         {"name", p.name},
+                                         {"vendor", p.vendor},
+                                         {"version", p.version},
+                                         {"description", p.description},
+                                         {"format", p.format},
+                                         {"path", platform::pathText(p.path)},
+                                         {"instrument", p.instrument},
+                                         {"semantic", p.semantic}});
         auto features = json::Value::array();
         for (const auto& f : p.features) features.push_back(f);
         item["features"] = std::move(features);
@@ -182,8 +181,7 @@ Result<json::Value> fingerprint(const fs::path& module) {
             if (ec) break;
         }
     }
-    auto key = json::Value::object();
-    key["path"] = platform::pathText(canonical);
+    auto key = json::Value::object({{"path", platform::pathText(canonical)}});
     auto stats = json::Value::array();
     std::sort(files.begin(), files.end());
     for (const auto& file : files) {
@@ -192,8 +190,8 @@ Result<json::Value> fingerprint(const fs::path& module) {
         if (ec) break;
         const auto time = fs::last_write_time(file, ec);
         if (ec) break;
-        auto stat = json::Value::object();
-        stat["path"] = platform::pathText(file.lexically_relative(module));
+        auto stat =
+            json::Value::object({{"path", platform::pathText(file.lexically_relative(module))}});
         // Strings preserve the filesystem's complete integer range in JSON.
         stat["size"] = std::to_string(size);
         stat["mtime"] = timestampText(time.time_since_epoch().count());
@@ -277,8 +275,7 @@ Result<std::vector<PluginInfo>> supervise(const fs::path& executable, const fs::
 }  // namespace
 
 json::Value scanReply(const Result<std::vector<PluginInfo>>& result) {
-    auto reply = json::Value::object();
-    reply["schema"] = kSchema;
+    auto reply = json::Value::object({{"schema", kSchema}});
     if (result) {
         reply["plugins"] = pluginsJson(*result);
     } else {
@@ -450,11 +447,10 @@ Result<std::vector<PluginInfo>> scan(std::span<const fs::path> paths, const Scan
                                     outcome.error().code == "host.load" ||
                                     outcome.error().code == "host.scan.load";
             if (persistent && after && *after == *key && !scriptPlayer(module)) {
-                auto record = json::Value::object();
-                record["schema"] = kSchema;
-                record["version"] = kCacheVersion;
-                record["key"] = *key;
-                record["reply"] = scanReply(outcome);
+                auto record = json::Value::object({{"schema", kSchema},
+                                                   {"version", kCacheVersion},
+                                                   {"key", *key},
+                                                   {"reply", scanReply(outcome)}});
                 if (outcome)
                     for (auto& info : record["reply"]["plugins"].asArray())
                         info["path"] = platform::pathText(canonical);

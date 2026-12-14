@@ -139,8 +139,7 @@ Result<std::string> bakeItems(cmd::Dispatcher& dispatcher, const cmd::Origin& or
     auto r = dispatcher.transact("Bake into notes", origin, [&]() -> Result<json::Value> {
         json::Value last = json::Value::object();
         for (const std::string& take : takes) {
-            json::Value args = json::Value::object();
-            args["take"] = take;
+            auto args = json::Value::object({{"take", take}});
             auto one = dispatcher.execute({"take.bake", std::move(args), origin});
             if (!one) return one;
             if (const json::Value* u = one->find("unrolled"); u && u->isBool() && u->asBool())

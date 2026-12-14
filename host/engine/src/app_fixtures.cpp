@@ -236,9 +236,8 @@ struct Gain : Effect {
     }
     if (fixture == "song_with_module") {  // + wobble in the module library
         run("rack.add", R"({"track": "tr_1"})");
-        json::Value args = json::Value::object();
-        args["name"] = "wobble";
-        args["source"] = std::string(detail::kExampleModule);
+        auto args = json::Value::object(
+            {{"name", "wobble"}, {"source", std::string(detail::kExampleModule)}});
         auto r =
             d.execute({"module.write", std::move(args), {cmd::Origin::Type::Test, "fixture", ""}});
         assert(r && "fixture command failed");

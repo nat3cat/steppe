@@ -93,9 +93,8 @@ model::Id macroInto(EngineApp& app, cmd::Dispatcher& bus, DummyBackend& backend,
     };
     const json::Value made =
         run("modulate", j(R"({"target":{"track":"tr_1","param":"pan"},"source":"macro"})"));
-    json::Value knob = json::Value::object();
-    knob["module"] = made.find("module")->asString();
-    knob["params"] = json::Value::object();
+    auto knob = json::Value::object(
+        {{"module", made.find("module")->asString()}, {"params", json::Value::object()}});
     knob["params"][made.find("knob")->asString()] = 100.0;
     knob["params"]["smooth"] = 0.0;
     run("module.set", knob);
@@ -2018,8 +2017,7 @@ TEST_CASE("render job cancellation is observable before worker renders") {
         requireValue(d.execute({"render.mix", j(R"({"end_beat":4,"job":true})"), kTest}));
     entered.wait(false);
     const auto id = started.find("job")->asString();
-    json::Value args = json::Value::object();
-    args["job"] = id;
+    auto args = json::Value::object({{"job", id}});
     auto cancelled = d.execute({"job.cancel", std::move(args), kTest});
     release.store(true);
     release.notify_one();
@@ -2063,9 +2061,7 @@ TEST_CASE_FIXTURE(AppRig,
         {"render.stems",
          j(R"({"end_beat":2,"job":true,"pattern":"stem-{track}","add_to_project":true})"), kTest});
     REQUIRE(started);
-    json::Value args = json::Value::object();
-    args["job"] = started->find("job")->asString();
-    args["timeout_s"] = 30;
+    auto args = json::Value::object({{"job", started->find("job")->asString()}, {"timeout_s", 30}});
     auto done = requireValue(d.execute({"job.wait", args, kTest}));
     // Whoever sees the job done sees its files in the project.
     const auto& files = *done.find("result")->find("files");
@@ -2098,9 +2094,7 @@ TEST_CASE_FIXTURE(AppRig, "stem render job publishes files and analysis summarie
     auto started = requireValue(d.execute(
         {"render.stems", j(R"({"end_beat":4,"job":true,"pattern":"queued-{track}"})"), kTest}));
     const auto id = started.find("job")->asString();
-    json::Value args = json::Value::object();
-    args["job"] = id;
-    args["timeout_s"] = 30;
+    auto args = json::Value::object({{"job", id}, {"timeout_s", 30}});
     auto done = d.execute({"job.wait", args, kTest});
     INFO((done ? std::string() : done.error().toString()));
     REQUIRE(done);
@@ -2108,8 +2102,7 @@ TEST_CASE_FIXTURE(AppRig, "stem render job publishes files and analysis summarie
     const auto& file = done->find("result")->find("files")->at(0);
     CHECK(fs::exists(file.find("path")->asString()));
     CHECK(file.find("analysis") != nullptr);
-    json::Value get = json::Value::object();
-    get["job"] = id;
+    auto get = json::Value::object({{"job", id}});
     auto status = requireValue(d.execute({"job.get", get, kTest}));
     CHECK(status.find("status")->asString() == "done");
 }
@@ -2122,9 +2115,8 @@ TEST_CASE_FIXTURE(AppRig, "a render job that fails at a later task lists the fil
     app->setupFixture(d, "song_with_item");
     auto added = requireValue(d.execute({"track.add", j(R"({"name":"Refuses"})"), kTest}));
     const std::string refusing = added.find("track")->asString();
-    json::Value fxArgs = json::Value::object();
-    fxArgs["track"] = refusing;
-    fxArgs["plugin"] = "com.suppleaudio.test.edge";
+    auto fxArgs =
+        json::Value::object({{"track", refusing}, {"plugin", "com.suppleaudio.test.edge"}});
     auto fx = requireValue(d.execute({"fx.add", fxArgs, kTest}));
     const auto fxId = model::Id::parse(fx.find("fx")->asString());
     REQUIRE(fxId);
@@ -2138,9 +2130,7 @@ TEST_CASE_FIXTURE(AppRig, "a render job that fails at a later task lists the fil
     REQUIRE(app->commitTransaction(setup));
     auto started = requireValue(d.execute(
         {"render.stems", j(R"({"end_beat":4,"job":true,"pattern":"partial-{track}"})"), kTest}));
-    json::Value args = json::Value::object();
-    args["job"] = started.find("job")->asString();
-    args["timeout_s"] = 30;
+    auto args = json::Value::object({{"job", started.find("job")->asString()}, {"timeout_s", 30}});
     const auto done = run("job.wait", args);
     CHECK(done.find("status")->asString() == "failed");
     CHECK(done.find("error")->find("code")->asString() == "engine.start_failed");
@@ -2155,8 +2145,7 @@ TEST_CASE_FIXTURE(AppRig, "a render job that fails at a later task lists the fil
     CHECK_FALSE(files->at(0).find("render")->asString().empty());
     CHECK(result->find("unfinished_task_files") == nullptr);
     // job.get answers the same.
-    json::Value get = json::Value::object();
-    get["job"] = args["job"];
+    auto get = json::Value::object({{"job", args["job"]}});
     auto status = requireValue(d.execute({"job.get", get, kTest}));
     REQUIRE(status.find("result"));
     CHECK(*status.find("result") == *result);
@@ -2322,8 +2311,7 @@ TEST_CASE_FIXTURE(AppRig,
     // not load it: the head is still what was saved.
     auto other = makeApp(root.path / "fresh");
     cmd::Dispatcher d2(registry, *other);
-    auto openArgs = json::Value::object();
-    openArgs["path"] = project.string();
+    auto openArgs = json::Value::object({{"path", project.string()}});
     auto opened = requireValue(d2.execute({"project.open", std::move(openArgs), kTest}));
     CHECK(opened["autosave_available"].asBool());
     CHECK(other->head().project->name == "Autosaved");
@@ -2415,9 +2403,7 @@ TEST_CASE_FIXTURE(AppRig, "a UI gesture is one undo step: edits with the same ge
     const std::size_t before = versions();
     cmd::Origin drag{cmd::Origin::Type::Ui, "gui", "", "fader:" + track + ":1"};
     for (double db : {-1.0, -2.5, -4.0, -6.0}) {
-        json::Value args = json::Value::object();
-        args["track"] = track;
-        args["volume_db"] = db;
+        auto args = json::Value::object({{"track", track}, {"volume_db", db}});
         run("track.set", std::move(args), drag);
     }
     CHECK(versions() == before + 1);  // four edits, one step
@@ -2794,8 +2780,7 @@ TEST_CASE_FIXTURE(AppRig,
     CHECK(e.at(2).find("error")->asString() == "tr.unknown");
     // since, origin, queries.
     const auto seq = e.at(1).find("seq")->asInt();
-    json::Value since = json::Value::object();
-    since["since"] = seq;
+    auto since = json::Value::object({{"since", seq}});
     CHECK(d.execute({"log.list", since, kTest})->find("entries")->size() == 1);
     CHECK(d.execute({"log.list", j(R"({"origin":"agent"})"), kTest})->find("entries")->size() == 2);
     CHECK(d.execute({"log.list", j(R"({"queries":true})"), kTest})->find("entries")->size() == 4);
@@ -3017,8 +3002,7 @@ TEST_CASE_FIXTURE(AppRig, "project replacement joins jobs and drops stale render
         joined.store(true);
     });
     bool published = false;
-    json::Value result = json::Value::object();
-    result["path"] = "retained.wav";
+    auto result = json::Value::object({{"path", "retained.wav"}});
     completeRenderJob(*app, d, d.jobs(), id, target, result, [&] { published = true; });
     REQUIRE(app->newProject({.name = "Fresh"}));
     auto recording = requireValue(audio::readAudio(root.path / "media" / "rec" / "Vocal-1.wav"));
@@ -3910,9 +3894,7 @@ TEST_CASE("an envelope added by id on a semantic plug-in is stored by its key an
         json::Value add = j(R"({"fx":"fx_1","param":"0"})");
         add["points"] = json::Value::array();
         for (const double beat : {0.0, 16.0}) {
-            json::Value pt = json::Value::object();
-            pt["beat"] = beat;
-            pt["value"] = plain;
+            auto pt = json::Value::object({{"beat", beat}, {"value", plain}});
             add["points"].asArray().push_back(std::move(pt));
         }
         auto added = requireValue(bus.execute({"env.add", add, kTest}));
@@ -4162,9 +4144,8 @@ void addGains(cmd::Dispatcher& bus, unsigned n) {
     REQUIRE(bus.execute({"track.add", j(R"({"name":"Gains"})"), kTest}));
     for (unsigned i = 0; i < n; ++i) {
         REQUIRE(bus.execute({"fx.add", j(R"({"track":"tr_1","plugin":"Test Gain"})"), kTest}));
-        auto args = json::Value::object();
-        args["fx"] = "fx_" + std::to_string(i + 1);
-        args["patch"] = j(R"({"params":{"gain":0}})");
+        auto args = json::Value::object(
+            {{"fx", "fx_" + std::to_string(i + 1)}, {"patch", j(R"({"params":{"gain":0}})")}});
         REQUIRE(bus.execute({"fx.patch.merge", std::move(args), kTest}));
     }
 }
@@ -4424,17 +4405,11 @@ TEST_CASE(
             run("track.add", j(R"({"name": "P", "type": "buss"})"))["track"].asString();
         const std::string x =
             run("track.add", j(R"({"name": "X", "type": "buss"})"))["track"].asString();
-        json::Value off = json::Value::object();
-        off["track"] = x;
-        off["parent_send"] = false;
+        auto off = json::Value::object({{"track", x}, {"parent_send", false}});
         run("track.set", off);
-        json::Value move = json::Value::object();
-        move["track"] = x;
-        move["parent"] = p;
+        auto move = json::Value::object({{"track", x}, {"parent", p}});
         run("track.move", move);
-        json::Value send = json::Value::object();
-        send["from"] = p;
-        send["to"] = x;
+        auto send = json::Value::object({{"from", p}, {"to", x}});
         const auto modulateX = [&] {
             json::Value fx = j(R"({"plugin": "com.suppleaudio.test.gain"})");
             fx["track"] = x;
@@ -4448,9 +4423,7 @@ TEST_CASE(
         if (modulationFirst) modulateX();
         run("route.add", send);
         if (!modulationFirst) modulateX();
-        json::Value on = json::Value::object();
-        on["track"] = x;
-        on["parent_send"] = true;
+        auto on = json::Value::object({{"track", x}, {"parent_send", true}});
         const auto r = requireError(d.execute({"track.set", on, kTest}));
         CHECK(r.code == "route.cycle");
         CHECK(r.path == "/args/parent_send");

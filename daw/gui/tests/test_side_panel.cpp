@@ -477,8 +477,7 @@ TEST_CASE("inspector: one item's Timebase, and Written in while its take has a c
     REQUIRE(itemId);
     const std::string take = f.app->head().items.find(*itemId)->activeTake->str();
     const auto path = f.dir / ("written-in." + std::string(product::kSlug));
-    auto args = json::Value::object();
-    args["path"] = path.string();
+    auto args = json::Value::object({{"path", path.string()}});
     REQUIRE(f.dispatcher->execute({"project.save", args, kTest}));
     std::string bytes;
     {
@@ -834,10 +833,8 @@ TEST_CASE("inspector: a comp piece's crossfade, length and shape, for every seam
     const auto path = f.dir / "tone.wav";
     REQUIRE(audio::writeWav(path, audio));
     const std::string track = f.exec("track.add", R"({"name":"Keys"})")["track"].asString();
-    json::Value add = json::Value::object();
-    add["track"] = track;
-    add["audio_file"] = path.string();
-    add["position"] = 0;
+    auto add =
+        json::Value::object({{"track", track}, {"audio_file", path.string()}, {"position", 0}});
     auto added = requireValue(f.dispatcher->execute({"item.add", add, kTest}));
     const std::string it = added["item"].asString();
     f.exec("take.add", R"({"item":")" + it + R"(","from":")" + added["take"].asString() + R"("})");
@@ -934,10 +931,8 @@ TEST_CASE("inspector: an audio take's speed and pitch, and the choice of the tak
     const auto path = f.dir / "tone.wav";
     REQUIRE(audio::writeWav(path, audio));
     const std::string track = f.exec("track.add", R"({"name":"Keys"})")["track"].asString();
-    json::Value add = json::Value::object();
-    add["track"] = track;
-    add["audio_file"] = path.string();
-    add["position"] = 0;
+    auto add =
+        json::Value::object({{"track", track}, {"audio_file", path.string()}, {"position", 0}});
     auto added = requireValue(f.dispatcher->execute({"item.add", add, kTest}));
     const std::string it = added["item"].asString();
     const std::string first = added["take"].asString();
@@ -1386,10 +1381,8 @@ TEST_CASE(
     const std::string track = f.exec("track.add", R"({"name":"Pad"})")["track"].asString();
     f.exec("scene.add", R"({"name":"Verse"})");
     f.exec("scene.add", R"({"name":"Chorus"})");
-    json::Value add = json::Value::object();
-    add["track"] = track;
-    add["scene"] = "sc_1";
-    add["audio_file"] = path.string();
+    auto add =
+        json::Value::object({{"track", track}, {"scene", "sc_1"}, {"audio_file", path.string()}});
     const std::string cl = f.exec("clip.add", *json::write(add))["clip"].asString();
     const std::string midi =
         f.exec("clip.add",
@@ -1541,10 +1534,8 @@ TEST_CASE("inspector: a refused grouped comp names Alt for a Takes pick, not for
     for (const char* name : {"Close", "Room"}) {
         tracks.push_back(
             f.exec("track.add", std::string(R"({"name":")") + name + R"("})")["track"].asString());
-        json::Value add = json::Value::object();
-        add["track"] = tracks.back();
-        add["audio_file"] = path.string();
-        add["position"] = 0;
+        auto add = json::Value::object(
+            {{"track", tracks.back()}, {"audio_file", path.string()}, {"position", 0}});
         auto added = requireValue(f.dispatcher->execute({"item.add", add, kTest}));
         items.push_back(added["item"].asString());
         f.exec("take.add", R"({"item":")" + items.back() + R"(","from":")" +
@@ -1607,10 +1598,8 @@ TEST_CASE("inspector: a grouped comp piece that differs from its group names the
     for (const char* name : {"Close", "Room"}) {
         tracks.push_back(
             f.exec("track.add", std::string(R"({"name":")") + name + R"("})")["track"].asString());
-        json::Value add = json::Value::object();
-        add["track"] = tracks.back();
-        add["audio_file"] = path.string();
-        add["position"] = 0;
+        auto add = json::Value::object(
+            {{"track", tracks.back()}, {"audio_file", path.string()}, {"position", 0}});
         auto added = requireValue(f.dispatcher->execute({"item.add", add, kTest}));
         items.push_back(added["item"].asString());
         f.exec("take.add", R"({"item":")" + items.back() + R"(","from":")" +

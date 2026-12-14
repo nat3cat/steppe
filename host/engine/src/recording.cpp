@@ -23,11 +23,9 @@ namespace supple::engine::detail {
 
 namespace {
 json::Value punchJson(RecordedPunch punch) {
-    auto v = json::Value::object();
-    v["enabled"] = punch.enabled;
-    v["start"] = static_cast<long long>(punch.start);
-    v["end"] = static_cast<long long>(punch.end);
-    return v;
+    return json::Value::object({{"enabled", punch.enabled},
+                                {"start", static_cast<long long>(punch.start)},
+                                {"end", static_cast<long long>(punch.end)}});
 }
 std::optional<RecordedPunch> parsePunch(const json::Value* value) {
     if (!value || !value->isObject()) return {};
@@ -690,13 +688,13 @@ void Recorder::appendJournal(Journal& t, const RecordTarget& target,
     const bool audio = !target.midi;
     std::string out;
     if (!t.header) {
-        json::Value h = json::Value::object();
-        h["schema"] = audio ? "supple.audio-recording/1.1" : std::string(kJournalSchema);
-        h["punch"] = punchJson(startPunch_);
-        h["track"] = target.track.str();
-        h["sample_rate"] = rate_;
-        h["start_sample"] = static_cast<long long>(start_.load(std::memory_order_relaxed));
-        h["latency"] = static_cast<long long>(latency_);
+        auto h = json::Value::object(
+            {{"schema", audio ? "supple.audio-recording/1.1" : std::string(kJournalSchema)},
+             {"punch", punchJson(startPunch_)},
+             {"track", target.track.str()},
+             {"sample_rate", rate_},
+             {"start_sample", static_cast<long long>(start_.load(std::memory_order_relaxed))},
+             {"latency", static_cast<long long>(latency_)}});
         if (audio)
             h["channels"] = target.output || target.rackInput
                                 ? 2
@@ -719,8 +717,7 @@ void Recorder::appendJournal(Journal& t, const RecordTarget& target,
         json::Value row = json::Value::array();
         row.push_back(static_cast<long long>(sg.fileFrame));
         row.push_back(static_cast<long long>(sg.timeline));
-        json::Value line = json::Value::object();
-        line["run"] = std::move(row);
+        auto line = json::Value::object({{"run", std::move(row)}});
         out += journalLine(line);
     }
     for (; t.eventsJournaled < events.size(); ++t.eventsJournaled) {
@@ -736,8 +733,7 @@ void Recorder::appendJournal(Journal& t, const RecordTarget& target,
     }
     if (captured != t.capturedJournaled || (audio && frames != t.framesJournaled) ||
         t.punchJournaled != punch) {
-        json::Value line = json::Value::object();
-        line["captured"] = static_cast<long long>(captured);
+        auto line = json::Value::object({{"captured", static_cast<long long>(captured)}});
         if (audio) line["frames"] = static_cast<long long>(frames);
         if (t.punchJournaled != punch) line["punch"] = punchJson(punch);
         out += journalLine(line);

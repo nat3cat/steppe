@@ -556,11 +556,7 @@ void registerRouteCommands(cmd::Registry& registry) {
             EngineApp& a = app(ctx);
             const model::Session s = a.view();
             auto rule = [](const char* code, const char* message, const char* hint) {
-                json::Value r = json::Value::object();
-                r["code"] = code;
-                r["message"] = message;
-                r["hint"] = hint;
-                return r;
+                return json::Value::object({{"code", code}, {"message", message}, {"hint", hint}});
             };
             // Tracks in the order the views show them: each master's tree
             // (under a parent, its channels before its busses), then the
@@ -589,11 +585,10 @@ void registerRouteCommands(cmd::Registry& registry) {
             for (const auto& [id, depth] : order) {
                 const model::Track& t = *s.tracks.find(id);
                 if (midiMode && t.type != model::StripType::Channel) continue;
-                json::Value src = json::Value::object();
-                src["id"] = id.str();
-                src["name"] = model::trackLabel(s, id);
-                src["type"] = std::string(model::stripTypeName(t.type));
-                src["depth"] = depth;
+                auto src = json::Value::object({{"id", id.str()},
+                                                {"name", model::trackLabel(s, id)},
+                                                {"type", std::string(model::stripTypeName(t.type))},
+                                                {"depth", depth}});
                 if (t.parent && !midiMode) {
                     src["parent"] = t.parent->str();
                     src["parent_send"] = t.parentSend.enabled;
@@ -650,11 +645,11 @@ void registerRouteCommands(cmd::Registry& registry) {
                     sourceNodes.push_back({module.id, rid});
                     sources.push_back(std::move(row));
                 }
-                json::Value dst = json::Value::object();
-                dst["id"] = id.str();
-                dst["name"] = model::trackLabel(s, id);
-                dst["kind"] = "track";
-                dst["type"] = std::string(model::stripTypeName(t.type));
+                auto dst =
+                    json::Value::object({{"id", id.str()},
+                                         {"name", model::trackLabel(s, id)},
+                                         {"kind", "track"},
+                                         {"type", std::string(model::stripTypeName(t.type))}});
                 if (!midiMode && t.type == model::StripType::Channel)
                     dst["rule"] =
                         rule("route.strip_type", "a channel accepts only hardware audio",
@@ -668,11 +663,12 @@ void registerRouteCommands(cmd::Registry& registry) {
                     if (!inst) continue;
                     auto key = a.fxSidechainChannels(*inst);
                     if (!key || *key == 0) continue;
-                    json::Value k = json::Value::object();
-                    k["id"] = fx.str();
-                    k["name"] = (inst->label.empty() ? inst->plugin.name : inst->label) + " (key)";
-                    k["kind"] = "key";
-                    k["track"] = id.str();
+                    auto k = json::Value::object(
+                        {{"id", fx.str()},
+                         {"name",
+                          (inst->label.empty() ? inst->plugin.name : inst->label) + " (key)"},
+                         {"kind", "key"},
+                         {"track", id.str()}});
                     columns.push_back({fx, id});
                     destinations.push_back(std::move(k));
                 }
@@ -743,9 +739,8 @@ void registerRouteCommands(cmd::Registry& registry) {
                         visit(s.modules.find(follower)->rack, true);
                 for (std::size_t i = 0; i < sourceNodes.size(); ++i) {
                     if (!blocked[i]) continue;
-                    auto v = json::Value::object();
-                    v["from"] = sourceNodes[i].id.str();
-                    v["to"] = dest.str();
+                    auto v = json::Value::object(
+                        {{"from", sourceNodes[i].id.str()}, {"to", dest.str()}});
                     std::string ids;
                     for (Id id : *blocked[i]) ids += (ids.empty() ? "" : " -> ") + id.str();
                     v["path"] = std::move(ids);
@@ -758,21 +753,20 @@ void registerRouteCommands(cmd::Registry& registry) {
                 auto rows = json::Value::array();
                 const auto inputs = a.midiPortsState(false), outputs = a.midiPortsState(true);
                 for (const auto& port : inputs.asArray()) {
-                    auto row = json::Value::object();
-                    row["id"] = "midi_in:" + port.find("name")->asString();
-                    row["name"] = port.find("name")->asString();
-                    row["type"] = "midi_input";
-                    row["depth"] = 0;
-                    row["channels"] = 2;
-                    rows.push_back(std::move(row));
+                    rows.push_back(
+                        json::Value::object({{"id", "midi_in:" + port.find("name")->asString()},
+                                             {"name", port.find("name")->asString()},
+                                             {"type", "midi_input"},
+                                             {"depth", 0},
+                                             {"channels", 2}}));
                 }
                 for (const auto& row : sources.asArray()) rows.push_back(row);
                 sources = std::move(rows);
                 for (const auto& port : outputs.asArray()) {
-                    auto col = json::Value::object();
-                    col["id"] = "midi_out:" + port.find("name")->asString();
-                    col["name"] = port.find("name")->asString();
-                    col["kind"] = "midi_output";
+                    auto col =
+                        json::Value::object({{"id", "midi_out:" + port.find("name")->asString()},
+                                             {"name", port.find("name")->asString()},
+                                             {"kind", "midi_output"}});
                     // Sends clock now (ADR-0073): set, enabled, connected and not
                     // the sync master's own device.
                     bool clock = false;

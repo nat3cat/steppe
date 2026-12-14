@@ -29,9 +29,7 @@ std::int64_t unixMs(std::filesystem::file_time_type t) {
 }
 
 json::Value reportJson(const diag::ReportSummary& r) {
-    json::Value o = json::Value::object();
-    o["incident"] = r.incident;
-    o["role"] = r.role;
+    auto o = json::Value::object({{"incident", r.incident}, {"role", r.role}});
     o["kind"] = r.kind == diag::ReportKind::Crash            ? "crash"
                 : r.kind == diag::ReportKind::UnexpectedExit ? "unexpected_exit"
                 : r.kind == diag::ReportKind::BridgeExit     ? "bridge_exit"
@@ -44,11 +42,10 @@ json::Value reportJson(const diag::ReportSummary& r) {
     o["acknowledged"] = r.acknowledged;
     o["attribution"] = r.attribution.empty() ? json::Value() : json::Value(r.attribution);
     if (r.culprit) {
-        json::Value p = json::Value::object();
-        p["name"] = r.culprit->name;
-        p["vendor"] = r.culprit->vendor;
-        p["version"] = r.culprit->version;
-        p["build_id"] = r.culprit->buildId;
+        auto p = json::Value::object({{"name", r.culprit->name},
+                                      {"vendor", r.culprit->vendor},
+                                      {"version", r.culprit->version},
+                                      {"build_id", r.culprit->buildId}});
         o["plugin"] = std::move(p);
     } else {
         o["plugin"] = json::Value();
@@ -112,11 +109,9 @@ void registerCrashReportCommands(cmd::Registry& registry) {
             }
             for (const auto& r : listing->unreported) {
                 if (unreported.size() == cap) break;
-                json::Value o = json::Value::object();
-                o["incident"] = r.incident;
-                o["role"] = r.role;
-                o["acknowledged"] = r.acknowledged;
-                unreported.push_back(std::move(o));
+                unreported.push_back(json::Value::object({{"incident", r.incident},
+                                                          {"role", r.role},
+                                                          {"acknowledged", r.acknowledged}}));
             }
             out["reports"] = std::move(reports);
             out["reports_total"] = static_cast<std::int64_t>(listing->reports.size());
@@ -150,10 +145,7 @@ void registerCrashReportCommands(cmd::Registry& registry) {
             if (!text) return failed(text.error());
             auto parsed = json::parse(*text);
             if (!parsed) return Error("crash.storage", "the report could not be read", {}, {});
-            json::Value out = json::Value::object();
-            out["incident"] = a.incident;
-            out["report"] = std::move(*parsed);
-            return out;
+            return json::Value::object({{"incident", a.incident}, {"report", std::move(*parsed)}});
         };
         addChecked(registry, std::move(c));
     }();
@@ -176,10 +168,7 @@ void registerCrashReportCommands(cmd::Registry& registry) {
         c.run = [](const IncidentArgs& a, Context& ctx) -> Result<json::Value> {
             auto st = diag::acknowledge(a.incident, app(ctx).diagnosticsDir());
             if (!st) return failed(st.error());
-            json::Value out = json::Value::object();
-            out["incident"] = a.incident;
-            out["acknowledged"] = true;
-            return out;
+            return json::Value::object({{"incident", a.incident}, {"acknowledged", true}});
         };
         addChecked(registry, std::move(c));
     }();
@@ -203,10 +192,7 @@ void registerCrashReportCommands(cmd::Registry& registry) {
         c.run = [](const IncidentArgs& a, Context& ctx) -> Result<json::Value> {
             auto st = diag::settle(a.incident, app(ctx).diagnosticsDir());
             if (!st) return failed(st.error());
-            json::Value out = json::Value::object();
-            out["incident"] = a.incident;
-            out["settled"] = true;
-            return out;
+            return json::Value::object({{"incident", a.incident}, {"settled", true}});
         };
         addChecked(registry, std::move(c));
     }();
@@ -226,10 +212,7 @@ void registerCrashReportCommands(cmd::Registry& registry) {
         c.run = [](const IncidentArgs& a, Context& ctx) -> Result<json::Value> {
             auto st = diag::deleteReport(a.incident, app(ctx).diagnosticsDir());
             if (!st) return failed(st.error());
-            json::Value out = json::Value::object();
-            out["incident"] = a.incident;
-            out["deleted"] = true;
-            return out;
+            return json::Value::object({{"incident", a.incident}, {"deleted", true}});
         };
         addChecked(registry, std::move(c));
     }();
@@ -247,9 +230,7 @@ void registerCrashReportCommands(cmd::Registry& registry) {
         c.run = [](const NoArgs&, Context& ctx) -> Result<json::Value> {
             auto n = diag::deleteAllReports(app(ctx).diagnosticsDir());
             if (!n) return failed(n.error());
-            json::Value out = json::Value::object();
-            out["deleted"] = static_cast<std::int64_t>(*n);
-            return out;
+            return json::Value::object({{"deleted", static_cast<std::int64_t>(*n)}});
         };
         addChecked(registry, std::move(c));
     }();

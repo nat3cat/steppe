@@ -102,8 +102,7 @@ class DocumentType {
         return fromJson(*value, warnings);
     }
     json::Value toJson(const T& value) const {
-        json::Value result = json::Value::object();
-        result["schema"] = formatDocumentId(id_);
+        auto result = json::Value::object({{"schema", formatDocumentId(id_)}});
         auto body = body_.encode(value);
         if (body.isObject())
             for (const auto& member : body.asObject())

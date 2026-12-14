@@ -114,8 +114,7 @@ std::optional<model::Id> compDiffersFrom(const model::Session& s, model::Id item
             // The other track's run must overlap this one (any of its pieces).
             const bool overlaps = run->front().coreStart < to && run->back().coreEnd > from;
             if (!overlaps) continue;
-            json::Value args = json::Value::object();
-            args["item"] = e.id.str();
+            auto args = json::Value::object({{"item", e.id.str()}});
             const auto got = query(args);
             if (!got) return std::nullopt;
             const json::Value* differing =
@@ -178,15 +177,12 @@ std::string resultWarnings(const json::Value& result) {
 
 json::Value compArgs(model::Id item, const std::vector<CompSpan>& spans,
                      const std::optional<model::CompCrossfade>& crossfade) {
-    json::Value args = json::Value::object();
-    args["item"] = item.str();
+    auto args = json::Value::object({{"item", item.str()}});
     json::Value list = json::Value::array();
     for (const CompSpan& span : spans) {
-        json::Value o = json::Value::object();
-        o["from"] = span.from;
-        o["to"] = span.to;
-        o["index"] = static_cast<std::int64_t>(span.index);
-        list.push_back(std::move(o));
+        list.push_back(json::Value::object({{"from", span.from},
+                                            {"to", span.to},
+                                            {"index", static_cast<std::int64_t>(span.index)}}));
     }
     args["spans"] = std::move(list);
     if (crossfade) {

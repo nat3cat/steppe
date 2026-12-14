@@ -696,12 +696,10 @@ json::Value ms(double v) { return sig3(v, 6); }
 
 json::Value statsJson(const Stats& s, bool full, json::Value (*fmt)(double)) {
     if (!full) return fmt(s.median);
-    json::Value o = json::Value::object();
-    o["mean"] = fmt(s.mean);
-    o["median"] = fmt(s.median);
-    o["p10"] = fmt(s.p10);
-    o["p90"] = fmt(s.p90);
-    return o;
+    return json::Value::object({{"mean", fmt(s.mean)},
+                                {"median", fmt(s.median)},
+                                {"p10", fmt(s.p10)},
+                                {"p90", fmt(s.p90)}});
 }
 
 std::string_view layoutName(Layout l) {
@@ -782,24 +780,21 @@ Result<Report> analyze(const Signal& s, const Options& o) {
 
 json::Value toJson(const Report& r, Detail detail) {
     const bool standard = detail != Detail::Summary, full = detail == Detail::Full;
-    json::Value out = json::Value::object();
-    out["schema"] = "supple.analysis-report/1.0";
-    json::Value src = json::Value::object();
-    src["seconds"] = milli(r.seconds);
-    src["sample_rate"] = r.sampleRate;
-    src["channels"] = r.channels;
-    src["layout"] = layoutName(r.layout);
+    auto out = json::Value::object({{"schema", "supple.analysis-report/1.0"}});
+    auto src = json::Value::object({{"seconds", milli(r.seconds)},
+                                    {"sample_rate", r.sampleRate},
+                                    {"channels", r.channels},
+                                    {"layout", layoutName(r.layout)}});
     out["source"] = std::move(src);
     if (r.loudness) {
         const auto& l = *r.loudness;
-        json::Value v = json::Value::object();
-        v["integrated_lufs"] = tenth(l.integrated);
-        v["lra_lu"] = tenth(l.lra);
-        v["max_momentary_lufs"] = tenth(l.maxMomentary);
-        v["max_short_term_lufs"] = tenth(l.maxShortTerm);
-        v["true_peak_dbtp"] = tenth(l.truePeak);
-        v["sample_peak_dbfs"] = tenth(l.samplePeak);
-        v["plr_lu"] = tenth(l.plr);
+        auto v = json::Value::object({{"integrated_lufs", tenth(l.integrated)},
+                                      {"lra_lu", tenth(l.lra)},
+                                      {"max_momentary_lufs", tenth(l.maxMomentary)},
+                                      {"max_short_term_lufs", tenth(l.maxShortTerm)},
+                                      {"true_peak_dbtp", tenth(l.truePeak)},
+                                      {"sample_peak_dbfs", tenth(l.samplePeak)},
+                                      {"plr_lu", tenth(l.plr)}});
         if (full) {
             v["momentary_lufs"] = series(l.momentary, tenth);
             v["short_term_lufs"] = series(l.shortTerm, tenth);
@@ -808,21 +803,19 @@ json::Value toJson(const Report& r, Detail detail) {
     }
     if (r.spectral) {
         const auto& sp = *r.spectral;
-        json::Value v = json::Value::object();
-        v["centroid_hz"] = statsJson(sp.centroidHz, standard, hz);
-        v["rolloff_hz"] = statsJson(sp.rolloffHz, standard, hz);
-        v["flatness"] = statsJson(sp.flatness, standard, milli);
-        v["flux"] = statsJson(sp.flux, standard, milli);
-        v["tilt_db_per_oct"] = tenth(sp.tiltDbPerOct);
+        auto v = json::Value::object({{"centroid_hz", statsJson(sp.centroidHz, standard, hz)},
+                                      {"rolloff_hz", statsJson(sp.rolloffHz, standard, hz)},
+                                      {"flatness", statsJson(sp.flatness, standard, milli)},
+                                      {"flux", statsJson(sp.flux, standard, milli)},
+                                      {"tilt_db_per_oct", tenth(sp.tiltDbPerOct)}});
         json::Value bands = json::Value::object();
         for (int b = 0; b < kBandCount; ++b) {
             const Band& band = sp.bands[static_cast<std::size_t>(b)];
             if (!standard) {
                 bands[bandName(b)] = tenth(band.levelDb);
             } else {
-                json::Value bv = json::Value::object();
-                bv["level_db"] = tenth(band.levelDb);
-                bv["share_pct"] = tenth(band.sharePct);
+                auto bv = json::Value::object(
+                    {{"level_db", tenth(band.levelDb)}, {"share_pct", tenth(band.sharePct)}});
                 if (r.stereo) bv["width"] = milli(r.stereo->bandWidth[static_cast<std::size_t>(b)]);
                 bands[bandName(b)] = std::move(bv);
             }
@@ -838,9 +831,7 @@ json::Value toJson(const Report& r, Detail detail) {
     }
     if (r.harmonic) {
         const auto& h = *r.harmonic;
-        json::Value v = json::Value::object();
-        v["pitched"] = h.pitched;
-        v["voiced_pct"] = tenth(h.voicedPct);
+        auto v = json::Value::object({{"pitched", h.pitched}, {"voiced_pct", tenth(h.voicedPct)}});
         if (h.pitched) {
             v["f0_hz"] = hz(h.f0Hz);
             v["note"] = h.note;
@@ -858,9 +849,9 @@ json::Value toJson(const Report& r, Detail detail) {
     }
     if (r.envelope) {
         const auto& e = *r.envelope;
-        json::Value v = json::Value::object();
-        v["attack_ms"] = ms(e.attackMs);
-        v["decay20_ms"] = e.decay20Ms ? ms(*e.decay20Ms) : json::Value(nullptr);
+        auto v = json::Value::object(
+            {{"attack_ms", ms(e.attackMs)},
+             {"decay20_ms", e.decay20Ms ? ms(*e.decay20Ms) : json::Value(nullptr)}});
         if (e.releaseMs) {
             v["release_ms"] = ms(*e.releaseMs);
             if (e.releaseExtrapolated) v["release_extrapolated"] = true;
@@ -877,11 +868,10 @@ json::Value toJson(const Report& r, Detail detail) {
     }
     if (r.stereo) {
         const auto& s = *r.stereo;
-        json::Value v = json::Value::object();
-        v["correlation"] = milli(s.correlation);
-        v["width"] = milli(s.width);
-        v["balance_db"] = tenth(s.balanceDb);
-        v["mono_loss_lu"] = tenth(s.monoLossLu);
+        auto v = json::Value::object({{"correlation", milli(s.correlation)},
+                                      {"width", milli(s.width)},
+                                      {"balance_db", tenth(s.balanceDb)},
+                                      {"mono_loss_lu", tenth(s.monoLossLu)}});
         if (standard) {
             v["correlation_mean"] = milli(s.correlationMean);
             v["correlation_p5"] = milli(s.correlationP5);

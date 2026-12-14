@@ -71,12 +71,11 @@ double percentile(std::vector<double> v, double p) {
 }
 
 json::Value summary(const std::vector<double>& us) {
-    json::Value s = json::Value::object();
-    s["p50_us"] = percentile(us, 0.5);
-    s["p99_us"] = percentile(us, 0.99);
-    s["p999_us"] = percentile(us, 0.999);
-    s["max_us"] = us.empty() ? 0.0 : *std::max_element(us.begin(), us.end());
-    return s;
+    return json::Value::object(
+        {{"p50_us", percentile(us, 0.5)},
+         {"p99_us", percentile(us, 0.99)},
+         {"p999_us", percentile(us, 0.999)},
+         {"max_us", us.empty() ? 0.0 : *std::max_element(us.begin(), us.end())}});
 }
 
 Result<json::Value> run(const Options& o, const PluginInfo& gain, const std::string& mode,
@@ -145,31 +144,30 @@ Result<json::Value> run(const Options& o, const PluginInfo& gain, const std::str
         instance->stopProcessing();
         instance->deactivate();
     }
-    json::Value row = json::Value::object();
-    row["isolation"] = mode;
-    row["block"] = block;
-    row["instances"] = count;
-    row["period_us"] = periodUs;
-    row["call"] = summary(calls);
-    row["cycle"] = summary(cycles);
-    row["cycles"] = o.cycles;
-    row["cycles_over_period"] = over;
+    auto row = json::Value::object({{"isolation", mode},
+                                    {"block", block},
+                                    {"instances", count},
+                                    {"period_us", periodUs},
+                                    {"call", summary(calls)},
+                                    {"cycle", summary(cycles)},
+                                    {"cycles", o.cycles},
+                                    {"cycles_over_period", over}});
     // Where a bridged call's time went (ADR-0081 diagnostics): none in process.
     if (timing.calls > 0) {
         const double n = static_cast<double>(timing.calls);
-        json::Value t = json::Value::object();
-        t["calls"] = static_cast<std::int64_t>(timing.calls);
-        t["spun"] = static_cast<std::int64_t>(timing.spun);
-        t["wake_mean_us"] = static_cast<double>(timing.wakeSumNs) / n / 1000.0;
-        t["wake_max_us"] = static_cast<double>(timing.wakeMaxNs) / 1000.0;
-        t["work_mean_us"] = static_cast<double>(timing.workSumNs) / n / 1000.0;
-        t["return_mean_us"] = static_cast<double>(timing.returnSumNs) / n / 1000.0;
-        t["return_max_us"] = static_cast<double>(timing.returnMaxNs) / 1000.0;
-        t["wakes_over_200us"] = static_cast<std::int64_t>(timing.wakesOver200us);
-        t["wakes_over_1ms"] = static_cast<std::int64_t>(timing.wakesOver1ms);
-        t["bridge_cpus"] = static_cast<std::int64_t>(timing.bridgeCpus);
-        t["migrations"] = static_cast<std::int64_t>(timing.migrations);
-        t["class_mismatches"] = static_cast<std::int64_t>(timing.classMismatches);
+        auto t = json::Value::object(
+            {{"calls", static_cast<std::int64_t>(timing.calls)},
+             {"spun", static_cast<std::int64_t>(timing.spun)},
+             {"wake_mean_us", static_cast<double>(timing.wakeSumNs) / n / 1000.0},
+             {"wake_max_us", static_cast<double>(timing.wakeMaxNs) / 1000.0},
+             {"work_mean_us", static_cast<double>(timing.workSumNs) / n / 1000.0},
+             {"return_mean_us", static_cast<double>(timing.returnSumNs) / n / 1000.0},
+             {"return_max_us", static_cast<double>(timing.returnMaxNs) / 1000.0},
+             {"wakes_over_200us", static_cast<std::int64_t>(timing.wakesOver200us)},
+             {"wakes_over_1ms", static_cast<std::int64_t>(timing.wakesOver1ms)},
+             {"bridge_cpus", static_cast<std::int64_t>(timing.bridgeCpus)},
+             {"migrations", static_cast<std::int64_t>(timing.migrations)},
+             {"class_mismatches", static_cast<std::int64_t>(timing.classMismatches)}});
         row["bridge"] = std::move(t);
     }
     row["caller_cpus"] = static_cast<std::int64_t>(callerCpus);
@@ -267,11 +265,11 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "the gain fixture is missing from %s\n", o.fixture.string().c_str());
         return 1;
     }
-    json::Value report = json::Value::object();
-    report["schema"] = "supple.bridge-bench/1.0";
-    report["paced"] = o.paced;
-    report["caller"] = std::string(policyName(caller.kind)) + " " + std::to_string(caller.priority);
-    report["bridge"] = o.bridgePriority ? "fifo " + std::to_string(o.bridgePriority) : "normal 0";
+    auto report = json::Value::object(
+        {{"schema", "supple.bridge-bench/1.0"},
+         {"paced", o.paced},
+         {"caller", std::string(policyName(caller.kind)) + " " + std::to_string(caller.priority)},
+         {"bridge", o.bridgePriority ? "fifo " + std::to_string(o.bridgePriority) : "normal 0"}});
     json::Value rows = json::Value::array();
     std::printf("%-14s %6s %5s %9s %9s %9s %9s %9s %9s %6s %8s %8s %8s %8s %6s %6s\n", "isolation",
                 "block", "n", "period", "call p50", "call p99", "cyc p50", "cyc p99", "cyc max",

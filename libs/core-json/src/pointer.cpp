@@ -3,8 +3,12 @@
 #include <supple/json/pointer.h>
 #include <charconv>
 namespace supple::json {
-std::string pointerEscape(std::string_view token) {
-    std::string out;
+namespace {
+void appendEscaped(std::string& out, std::string_view token) {
+    if (token.find_first_of("~/") == std::string_view::npos) {
+        out += token;
+        return;
+    }
     for (char c : token) {
         if (c == '~')
             out += "~0";
@@ -13,10 +17,20 @@ std::string pointerEscape(std::string_view token) {
         else
             out += c;
     }
+}
+}  // namespace
+std::string pointerEscape(std::string_view token) {
+    std::string out;
+    appendEscaped(out, token);
     return out;
 }
 std::string pointerJoin(std::string_view base, std::string_view key) {
-    return std::string(base) + "/" + pointerEscape(key);
+    std::string out;
+    out.reserve(base.size() + 1 + key.size());
+    out += base;
+    out += '/';
+    appendEscaped(out, key);
+    return out;
 }
 std::string pointerJoin(std::string_view base, std::size_t index) {
     return pointerJoin(base, std::to_string(index));

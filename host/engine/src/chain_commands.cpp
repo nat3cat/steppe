@@ -547,8 +547,7 @@ void registerTemplateCommands(cmd::Registry& registry) {
             auto added = invoke("track.add", std::move(add), ctx);
             if (!added) return std::move(added).error();
             const std::string track = (*added)["track"].asString();
-            json::Value set = json::Value::object();
-            set["track"] = track;
+            auto set = json::Value::object({{"track", track}});
             for (const char* key : {"color", "notes", "volume_db", "pan", "pan_mode", "width",
                                     "pan_left", "pan_right", "pan_law", "chain_midi"})
                 if (const json::Value* v = field(key); v && !v->isNull()) set[key] = *v;
@@ -1147,9 +1146,7 @@ void registerPresetCommands(cmd::Registry& registry) {
                 return Error("fx.unknown_preset", "no preset named '" + a.name + "'", "/name",
                              "choose a name from fx.preset.list");
             if (inFactory) {
-                auto args = json::Value::object();
-                args["fx"] = a.fx;
-                args["name"] = a.name;
+                auto args = json::Value::object({{"fx", a.fx}, {"name", a.name}});
                 auto set = invoke("fx.patch.set", std::move(args), ctx);
                 if (!set) return std::move(set).error();
                 return PresetLoadResult{a.name, "factory"};
@@ -1461,8 +1458,7 @@ void registerChainCommands(cmd::Registry& registry) {
             auto chain = a.chain == "input" ? strip->inputChain : strip->chain;
             if (a.mode == "replace") {
                 for (Id id : chain) {
-                    auto args = json::Value::object();
-                    args["fx"] = id.str();
+                    auto args = json::Value::object({{"fx", id.str()}});
                     auto removed = invoke("fx.remove", std::move(args), ctx);
                     if (!removed) return std::move(removed).error();
                 }

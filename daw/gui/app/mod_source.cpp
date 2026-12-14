@@ -137,8 +137,7 @@ std::vector<model::Id> modRoutesOfTake(const model::Session& s, model::Id take) 
 void showModSource(AppActions& actions, model::Id route) {
     const actions::Action* action = actions.registry().find("ui.modulation.source");
     if (!action) return;
-    json::Value args = json::Value::object();
-    args["modulation"] = route.str();
+    auto args = json::Value::object({{"modulation", route.str()}});
     if (auto r = actions.run(*action, args); !r && actions.onError)
         actions.onError(r.error().message);
 }
@@ -182,8 +181,7 @@ std::vector<ui::MenuItem> modRemoveItems(AppActions& actions, const model::Sessi
         // refuses it with track.frozen); a fader's route acts after the print.
         m.enabled = !model::frozenOwner(s, routes[i]);
         m.run = [a, route = routes[i]] {
-            json::Value args = json::Value::object();
-            args["modulation"] = route.str();
+            auto args = json::Value::object({{"modulation", route.str()}});
             const auto r = a->dispatcher().execute({"modulation.remove", std::move(args), kOrigin});
             if (!r && a->onError) a->onError(removeRefusalWords(a->app().head(), route, r.error()));
         };

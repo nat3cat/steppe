@@ -793,11 +793,10 @@ TEST_CASE("launcher: items on one track dropped into cells take the scenes after
     };
     // Items told apart by length: 2, 4 and 6 beats.
     auto itemAt = [&](const char* track, double position, double length) {
-        json::Value args = json::Value::object();
-        args["track"] = track;
-        args["position"] = position;
-        args["length"] = length;
-        args["notation"] = "1: C4:q r:*";
+        auto args = json::Value::object({{"track", track},
+                                         {"position", position},
+                                         {"length", length},
+                                         {"notation", "1: C4:q r:*"}});
         const json::Value made = f.exec("item.add", *json::write(args));
         return *model::Id::parse(made.find("item")->asString());
     };
@@ -921,8 +920,7 @@ TEST_CASE("launcher: an item on a hidden track refuses a drop of the selection i
            R"({"track":"tr_5","position":8,"length":4,"notation":"1: C4:q r:*"})");  // it_2
     // Strings hidden from the track panel, as an imported project can have it.
     const auto path = f.dir / ("hidden." + std::string(product::kSlug));
-    json::Value save = json::Value::object();
-    save["path"] = path.string();
+    auto save = json::Value::object({{"path", path.string()}});
     f.exec("project.save", *json::write(save));
     std::stringstream text;
     {
@@ -2281,10 +2279,7 @@ std::string writeTone(LauncherFixture& f, const char* name, float level) {
 
 std::string addAudioClip(LauncherFixture& f, const char* track, const char* scene,
                          const std::string& file) {
-    json::Value add = json::Value::object();
-    add["track"] = track;
-    add["scene"] = scene;
-    add["audio_file"] = file;
+    auto add = json::Value::object({{"track", track}, {"scene", scene}, {"audio_file", file}});
     return f.exec("clip.add", *json::write(add))["clip"].asString();
 }
 }  // namespace
@@ -2328,9 +2323,8 @@ TEST_CASE("launcher: a locked item under a fade-out's tail counts in a refused t
     const double b1 = f.exec("launch.clip", R"({"clip":")" + pad + R"("})")["beat"].asDouble();
     REQUIRE(b1 >= b0 + 4);
     const auto lockAt = [&](double beat) {
-        json::Value add = json::Value::object();
-        add["track"] = "tr_1";
-        add["bar"] = static_cast<int>(beat / 4) + 1;
+        auto add =
+            json::Value::object({{"track", "tr_1"}, {"bar", static_cast<int>(beat / 4) + 1}});
         add["notation"] = "voice d; 1: C2:w";
         f.exec("item.add", *json::write(add));
         for (const auto& e : f.app->head().items)
@@ -2410,9 +2404,8 @@ TEST_CASE("launcher: the pane dims what a press would be refused for, as the eng
     const Id pad = id(addAudioClip(f, "tr_3", "sc_3", writeTone(f, "pad.wav", 0.25f)).c_str());
     const Id chained =
         id(addAudioClip(f, "tr_3", "sc_1", writeTone(f, "chained.wav", 0.5f)).c_str());
-    json::Value env = json::Value::object();
-    env["take"] = f.app->head().clips.find(chained)->activeTake->str();
-    env["param"] = "volume";
+    auto env = json::Value::object(
+        {{"take", f.app->head().clips.find(chained)->activeTake->str()}, {"param", "volume"}});
     env["points"] =
         json::parse(R"([{"seconds":0,"value":0},{"seconds":1,"value":"-6 dB"}])").value();
     f.exec("env.add", *json::write(env));
@@ -2468,10 +2461,8 @@ TEST_CASE("launcher: the pane dims what a press would be refused for, as the eng
     }
     // Freezing needs an item on the track: Bass gets an audio one.
     {
-        json::Value item = json::Value::object();
-        item["track"] = "tr_2";
-        item["bar"] = 1;
-        item["audio_file"] = writeTone(f, "bass.wav", 0.3f);
+        auto item = json::Value::object(
+            {{"track", "tr_2"}, {"bar", 1}, {"audio_file", writeTone(f, "bass.wav", 0.3f)}});
         f.exec("item.add", *json::write(item));
     }
     // Freezing Bass: its clips are refused from the edit on, before its print
@@ -2530,8 +2521,7 @@ TEST_CASE("launcher: a clip whose audio did not fit dims alone; its scene still 
     addAudioClip(f, "tr_1", "sc_1", writeTone(f, "c.wav", 0.125f));  // cl_3
     f.exec("clip.duplicate", R"({"clip":"cl_1","scene":"sc_2"})");   // cl_4
     const auto path = f.dir / ("memory." + std::string(product::kSlug));
-    json::Value save = json::Value::object();
-    save["path"] = path.string();
+    auto save = json::Value::object({{"path", path.string()}});
     f.exec("project.save", *json::write(save));
     std::stringstream text;
     {
@@ -2600,10 +2590,8 @@ TEST_CASE(
         tone.channels[0][i] = 0.6f * static_cast<float>(std::sin(static_cast<double>(i) * 0.03));
     const auto wav = f.dir / "pad.wav";
     REQUIRE(audio::writeWav(wav, tone));
-    json::Value add = json::Value::object();
-    add["track"] = "tr_3";
-    add["scene"] = "sc_3";
-    add["audio_file"] = wav.string();
+    auto add =
+        json::Value::object({{"track", "tr_3"}, {"scene", "sc_3"}, {"audio_file", wav.string()}});
     const std::string pad = f.exec("clip.add", *json::write(add))["clip"].asString();
     f.exec("clip.set", R"({"clip":")" + pad + R"(","name":"Pad"})");
     views::LauncherPane& pane = f.view->launcherPane();
@@ -2659,10 +2647,8 @@ TEST_CASE("launcher: a fade longer than its clip's period shows the share a pass
     silence.channels.assign(1, std::vector<float>(96000, 0.0f));
     const auto wav = f.dir / "silence.wav";
     REQUIRE(audio::writeWav(wav, silence));
-    json::Value add = json::Value::object();
-    add["track"] = "tr_3";
-    add["scene"] = "sc_3";
-    add["audio_file"] = wav.string();
+    auto add =
+        json::Value::object({{"track", "tr_3"}, {"scene", "sc_3"}, {"audio_file", wav.string()}});
     const std::string pad = f.exec("clip.add", *json::write(add))["clip"].asString();
     views::LauncherPane& pane = f.view->launcherPane();
     auto frame = [&] {
@@ -3521,8 +3507,7 @@ TEST_CASE(
     REQUIRE(prior.modulations.size() == 1);
     const std::string named = views::objectName(prior, prior.modulations.begin()->id);
     f.notices.clear();
-    json::Value gone = json::Value::object();
-    gone["scene"] = prior.clips.find(clipId)->scene.str();
+    auto gone = json::Value::object({{"scene", prior.clips.find(clipId)->scene.str()}});
     REQUIRE(f.view->runLauncher("scene.remove", std::move(gone)));
     REQUIRE_FALSE(f.notices.empty());
     INFO(f.notices.back());

@@ -268,8 +268,7 @@ Status CaptureControl::set(bool on) {
         }
         const bool declined =
             view && view->commit == CaptureCommit::Undone && app_.captureUncommitted();
-        json::Value args = json::Value::object();
-        args["on"] = true;
+        auto args = json::Value::object({{"on", true}});
         auto r = run("launch.capture", std::move(args));  // also cancels a pending end
         if (!r) return std::move(r).error();
         // Dropped by the user: the app keeps no copy of it for later (an
@@ -313,8 +312,7 @@ Status CaptureControl::set(bool on) {
 Status CaptureControl::commit() {
     engine::Engine* engine = app_.engine();
     if (engine && engine->launchCapturing()) {
-        json::Value args = json::Value::object();
-        args["on"] = false;
+        auto args = json::Value::object({{"on", false}});
         auto r = run("launch.capture", std::move(args));
         if (!r) return std::move(r).error();
     }
@@ -430,8 +428,7 @@ void CaptureControl::service() {
             capturing_ = false;
             return;
         }
-        json::Value args = json::Value::object();
-        args["on"] = true;
+        auto args = json::Value::object({{"on", true}});
         if (auto r = run("launch.capture", std::move(args)); !r) {
             armed_ = false;
             if (onError) onError(r.error());

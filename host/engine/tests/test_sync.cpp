@@ -169,9 +169,7 @@ struct Rig {
         run("track.add", R"({"name": "Keys"})");
         const fs::path file = dir / ("item-" + std::to_string(items++) + ".wav");
         REQUIRE(audio::writeWav(file, data));
-        json::Value add = json::Value::object();
-        add["track"] = "tr_1";
-        add["audio_file"] = file.string();
+        auto add = json::Value::object({{"track", "tr_1"}, {"audio_file", file.string()}});
         REQUIRE(bus->execute({"item.add", add, kOrigin}));
         // The app prepares the media off the main thread; tick() adopts it.
         for (int i = 0; i < 2000 && app->preparingAudio(); ++i) {
@@ -548,9 +546,8 @@ TEST_CASE("sync: offline renders ignore it and recording while slaved works") {
     for (std::size_t i = 0; i < tone.frames(); ++i)
         tone.channels[0][i] = tone.channels[1][i] = i % 64 < 32 ? .2f : -.2f;
     REQUIRE(audio::writeWav(rig.dir / "tone.wav", tone));
-    json::Value add = json::Value::object();
-    add["track"] = "tr_1";
-    add["audio_file"] = (rig.dir / "tone.wav").string();
+    auto add =
+        json::Value::object({{"track", "tr_1"}, {"audio_file", (rig.dir / "tone.wav").string()}});
     REQUIRE(rig.bus->execute({"item.add", add, kOrigin}));
     auto before = rig.run("render.mix", R"({"name": "before", "end_beat": 4})");
     rig.run("sync.set", R"({"source": "midi_clock", "midi_input": "Clock In"})");

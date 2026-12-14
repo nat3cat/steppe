@@ -1332,12 +1332,10 @@ TEST_CASE("golden: a comp's seams") {
     const model::Item item = *s.app->head().items.find(*it);
     const std::size_t heard = static_cast<std::size_t>(
         std::find(item.takes.begin(), item.takes.end(), *item.activeTake) - item.takes.begin());
-    json::Value args = json::Value::object();
-    args["item"] = it->str();
-    json::Value span = json::Value::object();
-    span["from"] = item.position + item.length / 3;
-    span["to"] = item.position + 2 * item.length / 3;
-    span["index"] = static_cast<std::int64_t>(1 - heard);
+    auto args = json::Value::object({{"item", it->str()}});
+    auto span = json::Value::object({{"from", item.position + item.length / 3},
+                                     {"to", item.position + 2 * item.length / 3},
+                                     {"index", static_cast<std::int64_t>(1 - heard)}});
     args["spans"] = json::Value::array();
     args["spans"].push_back(span);
     args["crossfade"] = 0.25;  // wide enough to see at this zoom
@@ -1507,8 +1505,7 @@ struct TcpHarness {
             if (!r) error = r.error().code;
         };
         cb.addStrip = [this](std::string_view type) {
-            json::Value args = json::Value::object();
-            args["type"] = std::string(type);
+            auto args = json::Value::object({{"type", std::string(type)}});
             cmd::Origin origin{cmd::Origin::Type::Ui, "gui", {}};
             auto r =
                 session->dispatcher->execute({"track.add", std::move(args), std::move(origin)});
@@ -1923,28 +1920,18 @@ TEST_CASE("golden: the TCP with one strip of each type") {
         return requireValue(s.dispatcher->execute({command, std::move(args), test}));
     };
     // A buss with a channel under it: the parentage bar and indent show.
-    json::Value bussArgs = json::Value::object();
-    bussArgs["type"] = "buss";
-    bussArgs["name"] = "Drum bus";
+    auto bussArgs = json::Value::object({{"type", "buss"}, {"name", "Drum bus"}});
     const std::string buss = run("track.add", std::move(bussArgs))["track"].asString();
-    json::Value childArgs = json::Value::object();
-    childArgs["name"] = "Kick";
-    childArgs["parent"] = buss;
+    auto childArgs = json::Value::object({{"name", "Kick"}, {"parent", buss}});
     const std::string child = run("track.add", std::move(childArgs))["track"].asString();
     // One muted strip, one soloed, one selected.
-    json::Value mute = json::Value::object();
-    mute["track"] = buss;
-    mute["mute"] = true;
+    auto mute = json::Value::object({{"track", buss}, {"mute", true}});
     run("track.set", std::move(mute));
-    json::Value solo = json::Value::object();
-    solo["track"] = child;
-    solo["solo"] = "on";
+    auto solo = json::Value::object({{"track", child}, {"solo", "on"}});
     run("track.set", std::move(solo));
     // A record input on the child: its button names the device's port (the app
     // supplies them from engine.inputs), not just the channel number.
-    json::Value rec = json::Value::object();
-    rec["track"] = child;
-    rec["record_input"] = json::Value::array();
+    auto rec = json::Value::object({{"track", child}, {"record_input", json::Value::array()}});
     rec["record_input"].push_back(json::Value(static_cast<std::int64_t>(2)));
     run("track.set", std::move(rec));
     ui::Root root(*g.window, g.fonts, ui::Theme::dark());
@@ -2232,13 +2219,10 @@ TEST_CASE("the strip's input button names the ports and hands the anchor to the 
     Session& s = session6();
     if (!s.app) return;
     const cmd::Origin test{cmd::Origin::Type::Test, "gui-test", {}};
-    json::Value add = json::Value::object();
-    add["name"] = "Rec";
+    auto add = json::Value::object({{"name", "Rec"}});
     auto created = requireValue(s.dispatcher->execute({"track.add", std::move(add), test}));
     const std::string track = created["track"].asString();
-    json::Value rec = json::Value::object();
-    rec["track"] = track;
-    rec["record_input"] = json::Value::array();
+    auto rec = json::Value::object({{"track", track}, {"record_input", json::Value::array()}});
     rec["record_input"].push_back(json::Value(static_cast<std::int64_t>(1)));
     rec["record_input"].push_back(json::Value(static_cast<std::int64_t>(2)));
     REQUIRE(s.dispatcher->execute({"track.set", std::move(rec), test}));
@@ -2822,9 +2806,7 @@ TEST_CASE("audit3: arrange and layout ignore version deltas across generations")
     view->show(before, nullptr, 1);
     root.frame(false);
     auto track = before.tracks.begin()[1].id;
-    auto args = json::Value::object();
-    args["track"] = track.str();
-    args["name"] = "replacement";
+    auto args = json::Value::object({{"track", track.str()}, {"name", "replacement"}});
     REQUIRE(s.dispatcher->execute({"track.set", args, {}}));
     auto after = s.app->head();
     after.version = before.version;
@@ -3132,15 +3114,14 @@ TEST_CASE("a plug-in lane's modulation band follows the parameter's curve (CLAP 
     txn.create(route);
     auto s = requireValue(txn.commit());
 
-    json::Value d = json::Value::object();
-    d["id"] = 1;
-    d["name"] = "Cutoff";
-    d["type"] = "float";
-    d["unit"] = "Hz";
-    d["min"] = 20.0;
-    d["max"] = 20000.0;
-    d["default"] = 1000.0;
-    d["curve"] = "log";
+    auto d = json::Value::object({{"id", 1},
+                                  {"name", "Cutoff"},
+                                  {"type", "float"},
+                                  {"unit", "Hz"},
+                                  {"min", 20.0},
+                                  {"max", 20000.0},
+                                  {"default", 1000.0},
+                                  {"curve", "log"}});
     auto described = requireValue(params::fromDescription("cutoff", d));
     views::EnvScale scale;
     scale.kind = views::EnvScale::Kind::Plugin;

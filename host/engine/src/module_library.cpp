@@ -191,10 +191,8 @@ Status saveProjectModules(const rack::Catalog& catalog, const std::vector<std::s
 json::Value diagnosticsJson(const std::vector<ModuleDiagnostic>& diagnostics) {
     json::Value out = json::Value::array();
     for (const ModuleDiagnostic& d : diagnostics) {
-        json::Value x = json::Value::object();
-        x["severity"] = d.severity;
-        x["code"] = d.code;
-        x["message"] = d.message;
+        auto x = json::Value::object(
+            {{"severity", d.severity}, {"code", d.code}, {"message", d.message}});
         if (!d.hint.empty()) x["hint"] = d.hint;
         if (d.line > 0) {
             x["line"] = d.line;

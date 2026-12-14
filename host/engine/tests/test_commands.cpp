@@ -1209,9 +1209,7 @@ TEST_CASE("FX chain presets reject invalid names, overwrites and invalid loads a
     f.run("fx.chain.save", R"({"track":"tr_1","name":"Tone"})");
     auto original = f.document();
     for (const char* name : {"../Tone", "sub/Tone", "sub\\Tone", ".", ".."}) {
-        auto args = json::Value::object();
-        args["track"] = "tr_1";
-        args["name"] = name;
+        auto args = json::Value::object({{"track", "tr_1"}, {"name", name}});
         auto result = requireError(f.bus->execute({"fx.chain.save", args, kOrigin}));
         CHECK(result.code == "chain.name");
     }
@@ -1338,10 +1336,8 @@ TEST_CASE("project templates carry copies of their audio, and a new project gets
         const fs::path original = f.dir / "loop.wav";
         writeTone(original, 0.25f);
         f.run("track.add", R"({"name":"Loop"})");
-        json::Value add = json::Value::object();
-        add["track"] = "tr_1";
-        add["position"] = 0.0;
-        add["audio_file"] = original.string();
+        auto add = json::Value::object(
+            {{"track", "tr_1"}, {"position", 0.0}, {"audio_file", original.string()}});
         f.run("item.add", json::write(add).value());
         f.run("project.template.save", R"({"name":"Loops"})");
         const fs::path folder = f.dir / "templates" / "Loops";
@@ -1371,10 +1367,8 @@ TEST_CASE("a template refuses to save when an audio file it uses is gone") {
     const fs::path original = f.dir / "gone.wav";
     writeTone(original, 0.25f);
     f.run("track.add", R"({"name":"Loop"})");
-    json::Value add = json::Value::object();
-    add["track"] = "tr_1";
-    add["position"] = 0.0;
-    add["audio_file"] = original.string();
+    auto add = json::Value::object(
+        {{"track", "tr_1"}, {"position", 0.0}, {"audio_file", original.string()}});
     f.run("item.add", json::write(add).value());  // copying off: the project names the original
     fs::remove(original);
     auto saved =
@@ -1392,10 +1386,8 @@ TEST_CASE("imported audio is copied into the project's media folder when the set
     fs::create_directories(original.parent_path());
     writeTone(original, 0.5f);
     f.run("track.add", R"({"name":"Kick"})");
-    json::Value add = json::Value::object();
-    add["track"] = "tr_1";
-    add["position"] = 0.0;
-    add["audio_file"] = original.string();
+    auto add = json::Value::object(
+        {{"track", "tr_1"}, {"position", 0.0}, {"audio_file", original.string()}});
     auto first = f.run("item.add", json::write(add).value());
     const fs::path media = f.dir / "scratch" / "media";
     CHECK(mediaPath(*f.app) == "kick.wav");
@@ -1432,10 +1424,8 @@ TEST_CASE("save as into another folder copies the project's media there") {
     f.app->setCopyImportedMedia(true);
     writeTone(f.dir / "pad.wav", 0.5f);
     f.run("track.add", R"({"name":"Pad"})");
-    json::Value add = json::Value::object();
-    add["track"] = "tr_1";
-    add["position"] = 0.0;
-    add["audio_file"] = (f.dir / "pad.wav").string();
+    auto add = json::Value::object(
+        {{"track", "tr_1"}, {"position", 0.0}, {"audio_file", (f.dir / "pad.wav").string()}});
     f.run("item.add", json::write(add).value());
     REQUIRE(f.app->save(f.dir / "a" / "a.json"));
     REQUIRE(f.app->save(f.dir / "b" / "b.json"));
@@ -1460,9 +1450,8 @@ void fourTakes(ChainFixture& f) {
     f.run("item.add", R"({"track":"tr_1","bar":1,"notation":"voice bass; 1: C2:q r:q C2:q r:q"})");
     for (int k = 0; k < 3; ++k) f.run("take.add", R"({"item":"it_1","from":"tk_1"})");
     for (int k = 1; k <= 4; ++k) {
-        json::Value set = json::Value::object();
-        set["take"] = "tk_" + std::to_string(k);
-        set["name"] = "pass " + std::to_string(k);
+        auto set = json::Value::object(
+            {{"take", "tk_" + std::to_string(k)}, {"name", "pass " + std::to_string(k)}});
         f.run("take.set", json::write(set).value());
     }
 }
@@ -1566,11 +1555,10 @@ TEST_CASE("item.apply-fx renders an item through its FX into a new take or in it
     f.app->setCopyImportedMedia(true);
     writeTone(f.dir / "tone.wav", 0.5f);
     f.run("track.add", R"({"name":"Gtr"})");
-    json::Value add = json::Value::object();
-    add["track"] = "tr_1";
-    add["position"] = 0.0;
-    add["length"] = 2.0;
-    add["audio_file"] = (f.dir / "tone.wav").string();
+    auto add = json::Value::object({{"track", "tr_1"},
+                                    {"position", 0.0},
+                                    {"length", 2.0},
+                                    {"audio_file", (f.dir / "tone.wav").string()}});
     f.run("item.add", json::write(add).value());
     add["position"] = 2.0;  // a neighbour on the track, not in the render
     f.run("item.add", json::write(add).value());
@@ -2128,9 +2116,7 @@ TEST_CASE_FIXTURE(Commands,
     CHECK(item["position"].asDouble() == 3);
     CHECK(item["length"].asDouble() == 5.5);
     const auto text = run(bus, "midi.get", R"({"item":"it_1"})")["text"].asString();
-    json::Value write = json::Value::object();
-    write["item"] = "it_1";
-    write["notation"] = text;
+    auto write = json::Value::object({{"item", "it_1"}, {"notation", text}});
     auto rewritten = bus.execute({"midi.write", write, kOrigin});
     REQUIRE(rewritten);
     CHECK(model::itemLengthBeats(app->head(), *app->head().items.find(*model::Id::parse("it_1"))) ==
@@ -2411,8 +2397,7 @@ TEST_CASE_FIXTURE(Commands, "routes map channel 128 and survive saving and reope
          j(R"({"from":"tr_1","to":"tr_2","channels":{"from":[65,128],"to":[128,65]}})"), kOrigin});
     REQUIRE(result);
     const auto project = dir.path / "mapped.json";
-    auto args = json::Value::object();
-    args["path"] = project.string();
+    auto args = json::Value::object({{"path", project.string()}});
     REQUIRE(bus.execute({"project.save", args, kOrigin}));
     const auto canonical = model::serializeProject(app->head());
     run(bus, "project.new", "{}");
@@ -2449,8 +2434,7 @@ TEST_CASE_FIXTURE(Commands,
     doc["chain"] = json::Value::array();
     const auto legacy = dir.path / "legacy-template.json";
     REQUIRE(writeFileAtomic(legacy, json::writeCanonical(doc)));
-    auto args = json::Value::object();
-    args["path"] = legacy.string();
+    auto args = json::Value::object({{"path", legacy.string()}});
     const auto old = requireValue(bus.execute({"track.template.load", args, kOrigin}));
     CHECK(app->head().tracks.find(*model::Id::parse(old.find("track")->asString()))->channels == 2);
 }
@@ -2747,9 +2731,7 @@ TEST_CASE_FIXTURE(RackSends,
     // The channel's input route is not turned into a send.
     const auto input = app->head().tracks.find(*model::Id::parse("tr_1"))->record.input;
     REQUIRE(input);
-    auto convert = json::Value::object();
-    convert["route"] = input->str();
-    convert["to"] = "tr_2";
+    auto convert = json::Value::object({{"route", input->str()}, {"to", "tr_2"}});
     refused("route.set", convert, "route.in_use", "keep " + input->str() + " as tr_1's input");
     convert.asObject().erase("to");
     convert["volume_db"] = -6.0;
@@ -2765,20 +2747,14 @@ TEST_CASE_FIXTURE(RackSends,
         refused("route.add", bad, "route.rack_send");
     }
     // The buss feeding the rack's In would hear itself through the rack.
-    auto loop = json::Value::object();
-    loop["from"] = "tr_2";
-    loop["to"] = in;
+    auto loop = json::Value::object({{"from", "tr_2"}, {"to", in}});
     refused("route.add", loop, "route.cycle");
-    auto set = json::Value::object();
-    set["route"] = send;
-    set["mute"] = true;
+    auto set = json::Value::object({{"route", send}, {"mute", true}});
     REQUIRE(bus.execute({"route.set", set, kOrigin}));
     set.asObject().erase("mute");
     set["tap"] = "pre_fx";
     refused("route.set", set, "route.rack_send");
-    auto env = json::Value::object();
-    env["route"] = send;
-    env["param"] = "pan";
+    auto env = json::Value::object({{"route", send}, {"param", "pan"}});
     refused("env.add", env, "route.rack_send");
     env["param"] = "volume";
     REQUIRE(bus.execute({"env.add", env, kOrigin}));
@@ -2820,8 +2796,7 @@ TEST_CASE_FIXTURE(RackSends,
     CHECK(o.find("sends")->at(0).find("to")->asString() == "tr_2");
     // Saved and reopened, the same.
     const auto project = dir.path / "rack-send.json";
-    auto path = json::Value::object();
-    path["path"] = project.string();
+    auto path = json::Value::object({{"path", project.string()}});
     REQUIRE(bus.execute({"project.save", path, kOrigin}));
     const auto canonical = model::serializeProject(app->head());
     run(bus, "project.new", "{}");
@@ -2972,9 +2947,7 @@ TEST_CASE_FIXTURE(Commands,
     direct["from"] = output;
     direct["to"] = "tr_1";
     refused("route.add", direct, "route.cycle");  // Target already follows Source.
-    auto set = json::Value::object();
-    set["module"] = notes;
-    set["source"] = json::Value();
+    auto set = json::Value::object({{"module", notes}, {"source", json::Value()}});
     REQUIRE(bus.execute({"module.set", set, kOrigin}));
     CHECK_FALSE(app->head().modules.find(*model::Id::parse(notes))->sourceOff);
     // Notes reads Target again; its own rack's Note Out may play Target.
@@ -3005,9 +2978,7 @@ TEST_CASE_FIXTURE(Commands,
     REQUIRE(bus.execute({"route.remove", remove, kOrigin}));
     direct["to"] = "tr_1";
     refused("route.add", direct, "route.cycle");
-    auto quiet = json::Value::object();
-    quiet["module"] = notes;
-    quiet["source_sends"] = false;
+    auto quiet = json::Value::object({{"module", notes}, {"source_sends", false}});
     REQUIRE(bus.execute({"module.set", quiet, kOrigin}));
     CHECK_FALSE(app->head().modules.find(*model::Id::parse(notes))->sourceSends);
     REQUIRE(bus.execute({"route.add", direct, kOrigin}));
@@ -3057,9 +3028,7 @@ struct ModuleKnobs : Commands {
         return v ? v->asDouble() : -1.0;
     }
     Result<json::Value> set(const std::string& module, const char* params) {
-        auto args = json::Value::object();
-        args["module"] = module;
-        args["params"] = j(params);
+        auto args = json::Value::object({{"module", module}, {"params", j(params)}});
         return bus.execute({"module.set", args, kOrigin});
     }
 };

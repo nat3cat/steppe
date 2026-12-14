@@ -259,8 +259,8 @@ TEST_CASE(
                             "}");
     CHECK(text() == named);
     // A saved project reads alike.
-    auto save = json::Value::object();
-    save["path"] = (b.dir.path / ("spelling." + std::string(supple::product::kSlug))).string();
+    auto save = json::Value::object(
+        {{"path", (b.dir.path / ("spelling." + std::string(supple::product::kSlug))).string()}});
     REQUIRE(b.bus.execute({"project.save", save, kOrigin}));
     REQUIRE(b.bus.execute({"project.open", save, kOrigin}));
     CHECK(text() == named);
@@ -349,11 +349,7 @@ std::string sheet(Bus& b, std::string_view args = "{}") {
     return b.run("context.get", args)["text"].asString();
 }
 
-json::Value writeArgs(const std::string& text) {
-    json::Value args = json::Value::object();
-    args["text"] = text;
-    return args;
-}
+json::Value writeArgs(const std::string& text) { return json::Value::object({{"text", text}}); }
 
 Result<json::Value> write(Bus& b, const std::string& text) {
     return b.bus.execute({"context.write", writeArgs(text), kOrigin});

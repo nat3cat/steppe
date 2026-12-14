@@ -796,9 +796,7 @@ Status EngineApp::undo() {
         }
     restartAutomationPass();
     headChanged();
-    json::Value ev = json::Value::object();
-    ev["version"] = head().version;
-    ev["branch"] = versions_->branch();
+    auto ev = json::Value::object({{"version", head().version}, {"branch", versions_->branch()}});
     emit("session.changed", std::move(ev));
     return {};
 }
@@ -812,9 +810,7 @@ Status EngineApp::redo() {
         }
     restartAutomationPass();
     headChanged();
-    json::Value ev = json::Value::object();
-    ev["version"] = head().version;
-    ev["branch"] = versions_->branch();
+    auto ev = json::Value::object({{"version", head().version}, {"branch", versions_->branch()}});
     emit("session.changed", std::move(ev));
     return {};
 }

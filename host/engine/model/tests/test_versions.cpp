@@ -1217,9 +1217,8 @@ TEST_CASE("history accounting measures only the new snapshot on an ordinary comm
     (void)store.retainedBytes();
     const auto start = store.accountingVisits();
     for (unsigned i = 0; i < 128; ++i) {
-        auto args = json::Value::object();
-        args["track"] = "tr_1";
-        args["volume_db"] = -static_cast<double>(i % 64);
+        auto args =
+            json::Value::object({{"track", "tr_1"}, {"volume_db", -static_cast<double>(i % 64)}});
         run(store, {{"track.set", std::move(args)}});
         (void)store.retainedBytes();
         store.enforceBudget();
@@ -1250,9 +1249,8 @@ TEST_CASE("incremental history bytes and retention match a full recount across m
             REQUIRE(fast.undo());
             REQUIRE(slow.undo());
         }
-        auto args = json::Value::object();
-        args["track"] = "tr_1";
-        args["name"] = "change " + std::to_string(i);
+        auto args =
+            json::Value::object({{"track", "tr_1"}, {"name", "change " + std::to_string(i)}});
         edit({{"track.set", std::move(args)}}, i % 4 ? "gesture" : "");
         if (i == 20) {
             REQUIRE(fast.deleteBranch("keep"));

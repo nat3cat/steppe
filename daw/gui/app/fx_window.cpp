@@ -746,9 +746,7 @@ Status FxWindow::addFxTo(const std::vector<model::Id>& tracks, const std::string
     std::optional<model::Id> shown;  // the new instance on the track the window shows
     auto add = [&]() -> Result<json::Value> {
         for (const model::Id& track : tracks) {
-            json::Value args = json::Value::object();
-            args["track"] = track.str();
-            args["plugin"] = pluginId;
+            auto args = json::Value::object({{"track", track.str()}, {"plugin", pluginId}});
             auto made = dispatcher_.execute({"fx.add", std::move(args), kUiOrigin});
             if (!made) return made;
             if (const json::Value* fx = made->find("fx"); track == track_ && fx && fx->isString())
@@ -849,9 +847,7 @@ void FxWindow::openMidiOutputMenu(model::Id fx, const ui::Rect& anchor) {
     const model::FxInstance* inst = app_.head().fx.find(fx);
     if (!inst) return;
     auto set = [this, fx](const char* mode) {
-        json::Value args = json::Value::object();
-        args["fx"] = fx.str();
-        args["midi_output"] = mode;
+        auto args = json::Value::object({{"fx", fx.str()}, {"midi_output", mode}});
         if (dispatch("fx.set", std::move(args))) refresh();
     };
     const bool merge = inst->midiOutput == model::MidiOutputMode::Merge;
@@ -869,9 +865,7 @@ void FxWindow::openChainMidiMenu(const ui::Rect& anchor) {
     const model::Track* track = app_.head().tracks.find(track_);
     if (!track) return;
     auto set = [this](const char* mode) {
-        json::Value args = json::Value::object();
-        args["track"] = track_.str();
-        args["chain_midi"] = mode;
+        auto args = json::Value::object({{"track", track_.str()}, {"chain_midi", mode}});
         if (dispatch("track.set", std::move(args))) refresh();
     };
     const bool instrument = track->chainMidi == model::ChainMidi::Instrument;
@@ -1333,8 +1327,7 @@ void FxWindow::buildRow(ui::Node& body, model::Id fx, std::size_t index, bool in
                                    [this, fx] { hooks_.enableFx(fx); });
         if (isFailed)
             l1.emplace<ui::Button>(prefix + "restart." + id, "Restart", [this, fx] {
-                json::Value args = json::Value::object();
-                args["fx"] = fx.str();
+                auto args = json::Value::object({{"fx", fx.str()}});
                 if (dispatch("fx.restart", std::move(args))) {
                     latency_.erase(fx.str());
                     failed_.erase(fx.str());
@@ -1385,8 +1378,7 @@ void FxWindow::buildRow(ui::Node& body, model::Id fx, std::size_t index, bool in
                 each.size() > 1 ? "Remove effects" : "Remove effect", kUiOrigin,
                 [&]() -> Result<json::Value> {
                     for (const model::Id& one : each) {
-                        json::Value args = json::Value::object();
-                        args["fx"] = one.str();
+                        auto args = json::Value::object({{"fx", one.str()}});
                         auto r = dispatcher_.execute({"fx.remove", std::move(args), kUiOrigin});
                         if (!r) return r;
                         views::collectWarnings(warnings, *r);
@@ -1449,9 +1441,7 @@ void FxWindow::buildRow(ui::Node& body, model::Id fx, std::size_t index, bool in
             char text[24];
             std::snprintf(text, sizeof text, "wet %3.0f%%", percent);
             wetLabel->setText(text);
-            json::Value args = json::Value::object();
-            args["fx"] = fx.str();
-            args["wet"] = percent;
+            auto args = json::Value::object({{"fx", fx.str()}, {"wet", percent}});
             (void)dispatch("fx.set", std::move(args));
         };
         wet->setValue(inst->wet / 100.0);
@@ -1647,9 +1637,8 @@ void FxWindow::dragRow(model::Id fx, int phase, ui::Point p) {
     }
     root().damageAll();
     if (shown != Row::Phase::Drop || index == from || from >= c.size()) return;
-    json::Value args = json::Value::object();
-    args["fx"] = fx.str();
-    args["index"] = static_cast<std::int64_t>(index);
+    auto args =
+        json::Value::object({{"fx", fx.str()}, {"index", static_cast<std::int64_t>(index)}});
     if (dispatch("fx.move", std::move(args))) refresh();
 }
 
@@ -1661,9 +1650,8 @@ void FxWindow::moveSelected(int delta) {
     const auto from = static_cast<std::ptrdiff_t>(it - c.begin());
     const auto to = from + delta;
     if (to < 0 || to >= static_cast<std::ptrdiff_t>(c.size())) return;
-    json::Value args = json::Value::object();
-    args["fx"] = selected_.str();
-    args["index"] = static_cast<std::int64_t>(to);
+    auto args =
+        json::Value::object({{"fx", selected_.str()}, {"index", static_cast<std::int64_t>(to)}});
     if (dispatch("fx.move", std::move(args))) refresh();
 }
 
@@ -1754,10 +1742,8 @@ void FxWindow::promptSaveChain() {
 
 void FxWindow::saveChain() {
     if (!saveName_) return;
-    auto args = json::Value::object();
-    args["track"] = track_.str();
-    args["name"] = saveName_->text();
-    args["chain"] = presetChain_;
+    auto args = json::Value::object(
+        {{"track", track_.str()}, {"name", saveName_->text()}, {"chain", presetChain_}});
     auto result = dispatcher_.execute({"fx.chain.save", std::move(args), kUiOrigin});
     if (!result) {
         setStatus(result.error().message);
@@ -1796,19 +1782,17 @@ void FxWindow::loadChainMenu(bool replace) {
     auto menu = std::make_unique<ChainMenu>(
         root(), (*listed)["chains"], replace,
         [this, track, chain](const std::string& path, bool replacing) {
-            auto args = json::Value::object();
-            args["track"] = track.str();
-            args["path"] = path;
-            args["chain"] = chain;
-            args["mode"] = replacing ? "replace" : "append";
+            auto args = json::Value::object({{"track", track.str()},
+                                             {"path", path},
+                                             {"chain", chain},
+                                             {"mode", replacing ? "replace" : "append"}});
             if (dispatch("fx.chain.load", std::move(args))) {
                 setStatus("Loaded chain");
                 refresh();
             }
         },
         [this](const std::string& name) {
-            auto args = json::Value::object();
-            args["name"] = name;
+            auto args = json::Value::object({{"name", name}});
             if (!dispatch("fx.chain.delete", std::move(args))) return false;
             setStatus("Deleted " + name);
             return true;
@@ -1824,8 +1808,7 @@ void FxWindow::presetMenu(model::Id fx) {
         while (presetMenuOpen_ && root().popupOpen()) root().closePopup();
         return;
     }
-    auto args = json::Value::object();
-    args["fx"] = fx.str();
+    auto args = json::Value::object({{"fx", fx.str()}});
     auto listed = dispatcher_.execute({"fx.preset.list", std::move(args), kUiOrigin});
     if (!listed) {
         setStatus(listed.error().message);
@@ -1833,19 +1816,14 @@ void FxWindow::presetMenu(model::Id fx) {
     }
     PresetMenu::Hooks hooks;
     hooks.load = [this, fx](const std::string& name, const std::string& source) {
-        auto load = json::Value::object();
-        load["fx"] = fx.str();
-        load["name"] = name;
-        load["source"] = source;
+        auto load = json::Value::object({{"fx", fx.str()}, {"name", name}, {"source", source}});
         if (dispatch("fx.preset.load", std::move(load))) {
             setStatus("Loaded " + name);
             refresh();
         }
     };
     hooks.remove = [this, fx](const std::string& name) {
-        auto remove = json::Value::object();
-        remove["fx"] = fx.str();
-        remove["name"] = name;
+        auto remove = json::Value::object({{"fx", fx.str()}, {"name", name}});
         if (!dispatch("fx.preset.delete", std::move(remove))) return false;
         setStatus("Deleted " + name);
         return true;
@@ -1876,9 +1854,7 @@ void FxWindow::promptSavePreset(model::Id fx) {
 void FxWindow::savePreset() {
     if (!presetName_) return;
     const std::string name = presetName_->text();
-    auto args = json::Value::object();
-    args["fx"] = presetFx_.str();
-    args["name"] = name;
+    auto args = json::Value::object({{"fx", presetFx_.str()}, {"name", name}});
     if (!presetReplace_.empty() && presetReplace_ == name) args["replace"] = true;
     auto result = dispatcher_.execute({"fx.preset.save", std::move(args), kUiOrigin});
     if (!result) {

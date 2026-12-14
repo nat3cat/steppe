@@ -105,8 +105,7 @@ struct ToyHost : cmd::Host {
         open = false;
         ++commits;
         // Like the engine: a committed edit is an event.
-        json::Value event = json::Value::object();
-        event["count"] = toy.count;
+        auto event = json::Value::object({{"count", toy.count}});
         emit("session.changed", std::move(event));
         return {};
     }

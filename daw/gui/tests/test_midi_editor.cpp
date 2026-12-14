@@ -1224,9 +1224,7 @@ TEST_CASE("MIDI editor: the Lanes menu shows and hides the velocity and CC lanes
     f.pickLane("CC 11 expression");
     CHECK(cc->visible);
     CHECK(f.editor->state().ccNumber == 11);
-    json::Value layout = json::Value::object();
-    layout["velocity"] = true;
-    layout["cc"] = 64;
+    auto layout = json::Value::object({{"velocity", true}, {"cc", 64}});
     f.editor->loadLayout(layout);
     f.frame();
     CHECK(vel->visible);
@@ -2236,12 +2234,8 @@ TEST_CASE("MIDI event list: project meter, source offset and playrate, virtualiz
     CHECK(f.editor->state().selected == std::set<std::size_t>{3});
     auto ops = json::Value::array();
     for (int i = 0; i < 2000; ++i) {
-        auto op = json::Value::object();
-        op["op"] = "add";
-        op["pitch"] = i % 128;
-        op["start"] = 2.0 + i / 8.0;
-        op["length"] = 0.25;
-        ops.push_back(std::move(op));
+        ops.push_back(json::Value::object(
+            {{"op", "add"}, {"pitch", i % 128}, {"start", 2.0 + i / 8.0}, {"length", 0.25}}));
     }
     REQUIRE(f.editor->edit(std::move(ops)));
     f.frame();
@@ -2562,8 +2556,7 @@ TEST_CASE("routing matrix: MIDI mode exposes channels and note modules with MIDI
 TEST_CASE("routing matrix: hardware ports share input assignments and output menus") {
     Fixture f;
     if (!f.ok) return;
-    auto input = json::Value::object();
-    input["enabled"] = true;
+    auto input = json::Value::object({{"enabled", true}});
     auto output = input;
     output["clock"] = true;
     REQUIRE(f.app->setMidiPreferences({{"Keyboard", input}}, {{"Synth", output}}, false));
@@ -3445,8 +3438,7 @@ TEST_CASE("routing matrix: every tab opens with grid focus and immediate keyboar
 TEST_CASE("routing matrix: hardware MIDI replaces audio and rack inputs") {
     Fixture f;
     if (!f.ok) return;
-    auto input = json::Value::object();
-    input["enabled"] = true;
+    auto input = json::Value::object({{"enabled", true}});
     REQUIRE(f.app->setMidiPreferences({{"Keyboard", input}}, {}, false));
     gui::FloatingPanel panel(*f.platform, *f.window, *f.root, SUPPLE_GUI_FONTS_DIR, "Panel", 1000,
                              560, 800, 360);
@@ -3935,11 +3927,8 @@ static std::string audioClip(Fixture& f) {
     REQUIRE(audio::writeWav(wav, hits));
     f.exec("scene.add", R"({"name":"Verse"})");
     const std::string track = f.app->head().items.find(*model::Id::parse(f.item))->track.str();
-    json::Value add = json::Value::object();
-    add["track"] = track;
-    add["scene"] = "sc_1";
-    add["name"] = "Break";
-    add["audio_file"] = wav.string();
+    auto add = json::Value::object(
+        {{"track", track}, {"scene", "sc_1"}, {"name", "Break"}, {"audio_file", wav.string()}});
     return f.exec("clip.add", *json::write(add))["clip"].asString();
 }
 
@@ -4961,8 +4950,7 @@ void followTake(Fixture& f, const std::string& context, const std::string& follo
     REQUIRE(item->activeTake);
     const std::string take = item->activeTake->str();
     const auto path = f.dir / ("follow." + std::string(product::kSlug));
-    auto args = json::Value::object();
-    args["path"] = path.string();
+    auto args = json::Value::object({{"path", path.string()}});
     REQUIRE(f.dispatcher->execute({"project.save", args, kTest}));
     std::string bytes;
     {

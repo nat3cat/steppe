@@ -640,9 +640,8 @@ std::unique_ptr<ui::Node> Inspector::build() {
                 return;
             }
         }
-        json::Value args = json::Value::object();
-        args["item"] = ids_.front().str();
-        args["take"] = takeIds_[i].str();
+        auto args =
+            json::Value::object({{"item", ids_.front().str()}, {"take", takeIds_[i].str()}});
         run("take.activate", std::move(args));
     };
     file_ =

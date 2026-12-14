@@ -68,9 +68,7 @@ struct Harness {
     }
     json::Value measured(std::string_view args) { return requireValue(test(args)); }
     void write(const std::string& name, const std::string& source) {
-        auto args = json::Value::object();
-        args["name"] = name;
-        args["source"] = source;
+        auto args = json::Value::object({{"name", name}, {"source", source}});
         auto result = requireValue(bus->execute({"dsp.write", args, kTest}));
         REQUIRE_MESSAGE(result["ok"].asBool(), json::writeCompact(result["diagnostics"]));
     }
@@ -189,9 +187,8 @@ TEST_CASE("two scripts with one id are refused: the player would play only one")
     Harness h;
     const std::string body = "    void process(Block& io) {}";
     h.write("first", script("First", "com.example.twin", body));
-    auto args = json::Value::object();
-    args["name"] = "second";
-    args["source"] = script("Second", "com.example.twin", body);
+    auto args = json::Value::object(
+        {{"name", "second"}, {"source", script("Second", "com.example.twin", body)}});
     auto refused = requireError(h.bus->execute({"dsp.write", args, kTest}));
     CHECK(refused.code == "dsp.id_taken");
     CHECK(refused.path == "/args/source");
@@ -211,10 +208,9 @@ TEST_CASE("a source export's tests move a parameter whose name survives CMake an
     auto exportSource = [&](const std::string& params) {
         h.write("named",
                 script("Named", "com.example.named", params + "    void process(Block& io) {}"));
-        auto args = json::Value::object();
-        args["script"] = "named";
-        args["format"] = "source";
-        args["folder"] = (h.root.path / "named-source").string();
+        auto args = json::Value::object({{"script", "named"},
+                                         {"format", "source"},
+                                         {"folder", (h.root.path / "named-source").string()}});
         return h.bus->execute({"dsp.export", args, kTest});
     };
     auto refused =
@@ -440,10 +436,8 @@ TEST_CASE("dsp.test plays a file through an effect, at the render's rate, as the
             0.5 * std::sin(2.0 * std::numbers::pi * 220.0 * static_cast<double>(i) / 44100.0));
     const fs::path file = h.root.path / "tone.wav";
     REQUIRE(audio::writeWav(file, tone));
-    auto args = json::Value::object();
-    args["script"] = "peak";
-    args["audio_file"] = file.string();
-    args["sample_rate"] = 48000;
+    auto args = json::Value::object(
+        {{"script", "peak"}, {"audio_file", file.string()}, {"sample_rate", 48000}});
     auto result = h.measured(json::writeCompact(args));
     REQUIRE(result["signals"].size() == 1);
     json::Value signal = result["signals"].at(0);
@@ -500,9 +494,7 @@ TEST_CASE("dsp.edit replaces text in a script in order, and saves nothing when a
                            "    Param gain = decibels(\"Gain\", -24, 24, 0);\n"
                            "    void process(Block& io) {}"));
     auto edit = [&](std::string_view edits) {
-        auto args = json::Value::object();
-        args["name"] = "gain";
-        args["edits"] = json::parse(edits).value();
+        auto args = json::Value::object({{"name", "gain"}, {"edits", json::parse(edits).value()}});
         return h.bus->execute({"dsp.edit", args, kTest});
     };
     // The second edit sees what the first left.
@@ -591,15 +583,12 @@ TEST_CASE("dsp.test measures a script through the player and names what goes wro
         return requireValue(bus.execute({std::move(name), std::move(args), kTest}));
     };
     auto write = [&](const std::string& name, const std::string& source) {
-        json::Value a = json::Value::object();
-        a["name"] = name;
-        a["source"] = source;
+        auto a = json::Value::object({{"name", name}, {"source", source}});
         json::Value written = call("dsp.write", std::move(a));
         REQUIRE(written["ok"].asBool());
     };
     auto test = [&](const std::string& name) {
-        json::Value a = json::Value::object();
-        a["script"] = name;
+        auto a = json::Value::object({{"script", name}});
         return call("dsp.test", std::move(a));
     };
 
@@ -620,8 +609,7 @@ TEST_CASE("dsp.test measures a script through the player and names what goes wro
     REQUIRE(boost["signals"].size() == 5);
     // Inspection addresses the loaded instance, independently of dsp.test.
     auto loaded = call("plugin.load", json::parse(R"({"plugin":"com.example.boost"})").value());
-    json::Value inspect = json::Value::object();
-    inspect["instance"] = loaded["instance"];
+    auto inspect = json::Value::object({{"instance", loaded["instance"]}});
     auto described = call("plugin.describe", inspect);
     CHECK(described["status_available"].asBool());
     CHECK(described["problems"].size() == 0);
@@ -687,23 +675,19 @@ TEST_CASE("dsp.export makes a plugin that plays its version of the script, and n
         return requireValue(h.bus->execute({std::move(name), std::move(args), kTest}));
     };
     auto write = [&](Host& h, const std::string& name, const std::string& source) {
-        json::Value a = json::Value::object();
-        a["name"] = name;
-        a["source"] = source;
+        auto a = json::Value::object({{"name", name}, {"source", source}});
         json::Value written = call(h, "dsp.write", std::move(a));
         REQUIRE_MESSAGE(written["ok"].asBool(), json::writeCompact(written["diagnostics"]));
     };
     auto exportTo = [&](Host& h, const fs::path& folder) {
-        json::Value a = json::Value::object();
-        a["script"] = "boost";
+        auto a = json::Value::object({{"script", "boost"}});
         const auto utf8 = folder.u8string();
         a["folder"] = std::string(utf8.begin(), utf8.end());
         return call(h, "dsp.export", std::move(a));
     };
     auto gainDb = [&](Host& h) {
-        json::Value a = json::Value::object();
-        a["plugin"] = "com.example.boost";
-        a["signals"] = json::Value::array();
+        auto a = json::Value::object(
+            {{"plugin", "com.example.boost"}, {"signals", json::Value::array()}});
         a["signals"].push_back("sine");
         return call(h, "dsp.test", std::move(a))["signals"].at(0).find("gain_db")->asDouble();
     };
@@ -810,9 +794,8 @@ TEST_CASE("dsp.export makes a plugin that plays its version of the script, and n
     // An installed copy missing its notices must not yield an export that
     // cannot be redistributed with the required licenses.
     REQUIRE(fs::remove(notices));
-    json::Value missing = json::Value::object();
-    missing["script"] = "boost";
-    missing["folder"] = (root.path / "without-notices").string();
+    auto missing = json::Value::object(
+        {{"script", "boost"}, {"folder", (root.path / "without-notices").string()}});
     auto refused = requireError(anywhere.bus->execute({"dsp.export", missing, kTest}));
     CHECK(refused.code == "dsp.notices");
     CHECK(refused.path == "/args/script");
@@ -869,14 +852,11 @@ TEST_CASE("dsp.test plays notes into an instrument and hears its pitch") {
     std::ifstream in(std::string(SUPPLE_SCRIPT_EXAMPLES) + "/synth.cpp");
     std::stringstream text;
     text << in.rdbuf();
-    json::Value w = json::Value::object();
-    w["name"] = "synth";
-    w["source"] = text.str();
+    auto w = json::Value::object({{"name", "synth"}, {"source", text.str()}});
     auto written = requireValue(call("dsp.write", std::move(w)));
     REQUIRE(written["ok"].asBool());
 
-    json::Value t = json::Value::object();
-    t["script"] = "synth";
+    auto t = json::Value::object({{"script", "synth"}});
     auto tested = requireValue(call("dsp.test", t));
     json::Value result = tested;
     std::string problems;
@@ -917,9 +897,7 @@ TEST_CASE("dsp.test gives a convolution reverb its room through a patch") {
     std::ifstream in(std::string(SUPPLE_SCRIPT_EXAMPLES) + "/reverb.cpp");
     std::stringstream text;
     text << in.rdbuf();
-    json::Value w = json::Value::object();
-    w["name"] = "reverb";
-    w["source"] = text.str();
+    auto w = json::Value::object({{"name", "reverb"}, {"source", text.str()}});
     auto written = requireValue(call("dsp.write", std::move(w)));
     // The script's file, and how to give it one.
     const json::Value* files = written["plugin"].find("files");
@@ -937,9 +915,7 @@ TEST_CASE("dsp.test gives a convolution reverb its room through a patch") {
     fs::create_directories(root.path);
     REQUIRE(audio::writeWav(ir, room));
     auto test = [&](const std::string& path) {
-        json::Value t = json::Value::object();
-        t["script"] = "reverb";
-        t["signals"] = json::Value::array();
+        auto t = json::Value::object({{"script", "reverb"}, {"signals", json::Value::array()}});
         t["signals"].push_back("impulse");
         t["patch"]["params"]["mix"] = 100;
         t["patch"]["properties"]["room"] = path;
@@ -961,8 +937,7 @@ TEST_CASE("plugin-file export defaults to the script's export folder") {
     h.write("native-export",
             script("Native", "com.example.native-export",
                    "Param gain = decibels(\"Gain\", -24, 24, 0); void process(Block& io) {}"));
-    auto args = json::Value::object();
-    args["script"] = "native-export";
+    auto args = json::Value::object({{"script", "native-export"}});
     auto result = h.bus->execute({"dsp.export", args, kTest});
     REQUIRE(result);
     CHECK((*result)["format"].asString() == "clap");

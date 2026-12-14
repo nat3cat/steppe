@@ -774,8 +774,7 @@ TEST_CASE("an item on another lane is not the target of a pass over it") {
         std::ofstream out(file, std::ios::binary);
         out << json::writeCanonical(doc);
     }
-    auto where = json::Value::object();
-    where["path"] = file.string();
+    auto where = json::Value::object({{"path", file.string()}});
     auto opened = f.call("project.open", json::writeCompact(where));
     REQUIRE(opened);
     REQUIRE(f.item(1).lane.has_value());
@@ -861,8 +860,7 @@ TEST_CASE("stacking is one undo step that comes back byte for byte, and survives
     f.run("history.redo");
     CHECK(objectsOf(f.app->head()) == objectsOf(after));
     // Save, reopen, compare.
-    auto where = json::Value::object();
-    where["path"] = (f.dir / "stacked.supple").string();
+    auto where = json::Value::object({{"path", (f.dir / "stacked.supple").string()}});
     auto saved = f.call("project.save", json::writeCompact(where));
     REQUIRE(saved);
     REQUIRE(f.call("project.open", json::writeCompact(where)));
@@ -1051,9 +1049,9 @@ TEST_CASE("an overdub past the route limit says why in its record.warning event 
     f.run("track.set", R"({"track":"tr_1","record_mode":"midi_overdub"})");
     f.run("rack.add", R"({"track":"tr_1"})");  // rk_1, mo_1 its Out
     f.run("module.add", R"({"rack":"rk_1","type":"mod_out","x":300,"y":40})");  // mo_2
-    json::Value fx = json::Value::object();
-    fx["take"] = f.app->head().items.find(model::Id{model::Kind::Item, 1})->takes.at(0).str();
-    fx["plugin"] = "com.suppleaudio.test.gain";
+    auto fx = json::Value::object(
+        {{"take", f.app->head().items.find(model::Id{model::Kind::Item, 1})->takes.at(0).str()},
+         {"plugin", "com.suppleaudio.test.gain"}});
     auto gain = requireValue(f.bus->execute({"fx.add", fx, origin}));
     json::Value add =
         json::parse(R"({"source":{"module":"mo_2","input":"in_1"},"depth":0.25})").value();

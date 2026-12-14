@@ -134,9 +134,8 @@ std::vector<ui::MenuItem> knobMenu(const model::Session& s, model::Id module,
              hooks.learn});
         if (bound)
             items.push_back({"Remove MIDI learn", "", [exec = hooks.exec, module, key = p.key] {
-                                 json::Value args = json::Value::object();
-                                 args["module"] = module.str();
-                                 args["param"] = key;
+                                 auto args = json::Value::object(
+                                     {{"module", module.str()}, {"param", key}});
                                  exec("module.learn.remove", std::move(args));
                              }});
     }
@@ -153,23 +152,17 @@ std::vector<ui::MenuItem> knobMenu(const model::Session& s, model::Id module,
             items.push_back(
                 {"Show lane", "",
                  [exec = hooks.exec, module, key = p.key, value = paramJson(p, current)] {
-                     json::Value point = json::Value::object();
-                     point["beat"] = 0.0;
-                     point["value"] = value;
+                     auto point = json::Value::object({{"beat", 0.0}, {"value", value}});
                      json::Value points = json::Value::array();
                      points.push_back(std::move(point));
-                     json::Value args = json::Value::object();
-                     args["module"] = module.str();
-                     args["param"] = key;
-                     args["points"] = std::move(points);
+                     auto args = json::Value::object(
+                         {{"module", module.str()}, {"param", key}, {"points", std::move(points)}});
                      exec("env.add", std::move(args));
                  }});
         } else {
             items.push_back(
                 {shown ? "Hide lane" : "Show lane", "", [exec = hooks.exec, id = *env, shown] {
-                     json::Value args = json::Value::object();
-                     args["env"] = id.str();
-                     args["visible"] = !shown;
+                     auto args = json::Value::object({{"env", id.str()}, {"visible", !shown}});
                      exec("env.set", std::move(args));
                  }});
         }
@@ -207,9 +200,7 @@ LearnRequest knobLearn(const model::Session& s, model::Id module, const std::str
         exec("module.learn.set", std::move(args));
     };
     request.onRemove = [exec, module, key = p.key] {
-        json::Value args = json::Value::object();
-        args["module"] = module.str();
-        args["param"] = key;
+        auto args = json::Value::object({{"module", module.str()}, {"param", key}});
         exec("module.learn.remove", std::move(args));
     };
     return request;

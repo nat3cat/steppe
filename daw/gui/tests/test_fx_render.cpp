@@ -959,9 +959,7 @@ TEST_CASE("the render dialog's Last capture: as heard, on the version it played 
     json::Value mine = f.render->renderArguments();
     mine.asObject().erase("analyze");
     mine["operation"] = "mix";
-    json::Value theirs = json::Value::object();
-    theirs["performance"] = "captured";
-    theirs["operation"] = "mix";
+    auto theirs = json::Value::object({{"performance", "captured"}, {"operation", "mix"}});
     json::Value dryMine = f.exec("render.dry-run", json::writeCompact(mine));
     json::Value dryTheirs = f.exec("render.dry-run", json::writeCompact(theirs));
     CHECK(json::writeCompact(dryMine["performance"]) ==
@@ -1129,10 +1127,9 @@ TEST_CASE("the render dialog: a file's refusal names the action's file and folde
     if (!f.ok) return;
     auto t = requireValue(f.dispatcher->execute(
         {"track.add", json::parse(R"({"name": "Bass"})").value(), kTestOrigin}));
-    json::Value item = json::Value::object();
-    item["track"] = t["track"];
-    item["position"] = 0.0;
-    item["audio_file"] = (f.dir / "renders" / "gone.wav").string();
+    auto item = json::Value::object({{"track", t["track"]},
+                                     {"position", 0.0},
+                                     {"audio_file", (f.dir / "renders" / "gone.wav").string()}});
     auto added = requireError(f.dispatcher->execute({"item.add", item, kTestOrigin}));
     INFO(added.code << " at " << added.path);
     CHECK(f.render->refusalWords(added, "The render could not be added to the project.",
@@ -1541,10 +1538,8 @@ TEST_CASE("the render dialog: Add to the project of a damaged render reads as un
         static const char bytes[] = "RIFF\x10\x00\x00\x00WAVEjunk";
         out.write(bytes, sizeof bytes - 1);
     }
-    json::Value item = json::Value::object();
-    item["track"] = t["track"];
-    item["position"] = 0.0;
-    item["audio_file"] = file.string();
+    auto item = json::Value::object(
+        {{"track", t["track"]}, {"position", 0.0}, {"audio_file", file.string()}});
     auto added = requireError(f.dispatcher->execute({"item.add", item, kTestOrigin}));
     INFO(added.code << " at " << added.path);
     CHECK(f.render->refusalWords(added, "The render could not be added to the project.",
@@ -3379,10 +3374,8 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
     const std::string track =
         f.call("track.add", json::parse(R"({"name":"Keys"})").value())["track"].asString();
     auto import = [&](const std::filesystem::path& file, double position) {
-        json::Value add = json::Value::object();
-        add["track"] = track;
-        add["audio_file"] = file.string();
-        add["position"] = position;
+        auto add = json::Value::object(
+            {{"track", track}, {"audio_file", file.string()}, {"position", position}});
         return f.call("item.add", add);
     };
 
@@ -3577,8 +3570,7 @@ TEST_CASE("the side panel's browser finds a project's own copy of its media") {
     Fixture f;
     if (!f.ok) return;
     f.app->setCopyImportedMedia(true);
-    json::Value save = json::Value::object();
-    save["path"] = (f.dir / "song" / "song.json").string();
+    auto save = json::Value::object({{"path", (f.dir / "song" / "song.json").string()}});
     (void)f.call("project.save", save);
     REQUIRE_FALSE(f.app->projectDir().empty());
     audio::AudioData audio;
@@ -3590,10 +3582,8 @@ TEST_CASE("the side panel's browser finds a project's own copy of its media") {
     const std::string track =
         f.call("track.add", json::parse(R"({"name":"Keys"})").value())["track"].asString();
     auto import = [&](const std::filesystem::path& file, double position) {
-        json::Value add = json::Value::object();
-        add["track"] = track;
-        add["audio_file"] = file.string();
-        add["position"] = position;
+        auto add = json::Value::object(
+            {{"track", track}, {"audio_file", file.string()}, {"position", position}});
         (void)f.call("item.add", add);
     };
     import(outside, 0);
@@ -3934,8 +3924,7 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     // reads Play again at the next pass, and the other file is left playing.
     choose(files, 1);
     press(play);
-    json::Value other = json::Value::object();
-    other["path"] = snare.string();
+    auto other = json::Value::object({{"path", snare.string()}});
     (void)f.call("audition.play", other);
     pass();
     CHECK(text(play) == "Play");
@@ -3960,10 +3949,8 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     // A file the engine could not read after all (its audition.error event)
     // is said, when it is the one played from here.
     press(play);
-    json::Value failed = json::Value::object();
-    failed["path"] = snare.string();
-    failed["code"] = "audio.format";
-    failed["message"] = "snare.wav: not audio";
+    auto failed = json::Value::object(
+        {{"path", snare.string()}, {"code", "audio.format"}, {"message", "snare.wav: not audio"}});
     browser.auditionFailed(failed);
     CHECK(text(play) == "Stop");
     failed["path"] = kick.string();
@@ -3977,10 +3964,8 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     const std::string track =
         f.call("track.add", json::parse(R"({"name":"Keys"})").value())["track"].asString();
     auto import = [&](const std::filesystem::path& file, double position) {
-        json::Value add = json::Value::object();
-        add["track"] = track;
-        add["audio_file"] = file.string();
-        add["position"] = position;
+        auto add = json::Value::object(
+            {{"track", track}, {"audio_file", file.string()}, {"position", position}});
         (void)f.call("item.add", add);
     };
     import(kick, 0);
@@ -4154,9 +4139,7 @@ TEST_CASE("a failed effect links to the report its bridge's death left") {
     auto statusWith = [&](const char* incident) {
         engine::EngineStatus status;
         status.failedFx = {id};
-        auto failure = json::Value::object();
-        failure["fx"] = id;
-        failure["reason"] = "the bridge ended";
+        auto failure = json::Value::object({{"fx", id}, {"reason", "the bridge ended"}});
         if (*incident) failure["incident"] = incident;
         status.failedErrors.asArray().push_back(std::move(failure));
         return status;
@@ -4638,8 +4621,7 @@ TEST_CASE("FX latency badge follows an effect edit and undo without reopening") 
         return label->valueText();
     };
     CHECK(text() == "0 spl");
-    json::Value values = json::Value::object();
-    values["lookahead"] = "ms2";
+    auto values = json::Value::object({{"lookahead", "ms2"}});
     REQUIRE(f.run("fx.param.set", f.args({{"fx", effect.str()}, {"values", values}})));
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
     gui::test::EngineStop stop{*f.app};
@@ -4716,9 +4698,7 @@ TEST_CASE("audit3: active render refuses additional launches") {
         c.args = schema::any();
         c.result = schema::any();
         c.run = [&](const json::Value&, cmd::Context&) -> Result<json::Value> {
-            auto result = json::Value::object();
-            result["job"] = "probe-" + std::to_string(++starts);
-            return result;
+            return json::Value::object({{"job", "probe-" + std::to_string(++starts)}});
         };
         f.registry.add(std::move(c));
     }
@@ -5530,12 +5510,8 @@ TEST_CASE("a modulated row's mark dims on a frozen track, as the mixer slot's do
         MESSAGE("skipped: Hickory has no modulatable parameter in this build");
         return;
     }
-    json::Value target = json::Value::object();
-    target["fx"] = fx.str();
-    target["param"] = key;
-    json::Value args = json::Value::object();
-    args["target"] = std::move(target);
-    args["source"] = "lfo";
+    auto target = json::Value::object({{"fx", fx.str()}, {"param", key}});
+    auto args = json::Value::object({{"target", std::move(target)}, {"source", "lfo"}});
     REQUIRE(f.run("modulate", args));
     REQUIRE(f.fx->open(track));
     f.fx->tick();
@@ -5892,9 +5868,7 @@ TEST_CASE("modulation words: the warnings say which route and why, from the mode
         MESSAGE("skipped: Hickory has no modulatable parameter in this build");
         return;
     }
-    json::Value target = json::Value::object();
-    target["fx"] = fx.str();
-    target["param"] = key;
+    auto target = json::Value::object({{"fx", fx.str()}, {"param", key}});
     auto routed = requireValue(f.run("modulate", f.args({{"target", target}, {"source", "lfo"}})));
     const std::string route = routed["modulation"].asString();
     const model::Session s = f.app->head();
@@ -5965,10 +5939,7 @@ TEST_CASE("modulation words: the warnings say which route and why, from the mode
     // counted; another command's warnings left to it.
     json::Value result = json::Value::object(), warnings = json::Value::array();
     auto warn = [&](const char* code, const std::string& path, const char* reason = "") {
-        json::Value w = json::Value::object();
-        w["code"] = code;
-        w["message"] = "engine text";
-        w["path"] = path;
+        auto w = json::Value::object({{"code", code}, {"message", "engine text"}, {"path", path}});
         if (*reason) w["reason"] = reason;
         warnings.push_back(std::move(w));
     };
@@ -5999,9 +5970,7 @@ TEST_CASE("modulation words: a delete that takes routes with it names them in a 
     if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");
     auto modulate = [&](model::Id fx, const std::string& key) {
-        json::Value target = json::Value::object();
-        target["fx"] = fx.str();
-        target["param"] = key;
+        auto target = json::Value::object({{"fx", fx.str()}, {"param", key}});
         auto routed =
             requireValue(f.run("modulate", f.args({{"target", target}, {"source", "lfo"}})));
         return *model::Id::parse(routed["modulation"].asString());
@@ -6158,9 +6127,7 @@ TEST_CASE(
         MESSAGE("skipped: Hickory has no modulatable parameter in this build");
         return;
     }
-    json::Value target = json::Value::object();
-    target["fx"] = fx.str();
-    target["param"] = key;
+    auto target = json::Value::object({{"fx", fx.str()}, {"param", key}});
     REQUIRE(f.run("modulate",
                   f.args({{"target", target}, {"source", "follower"}, {"from", drums.str()}})));
     const auto version = f.app->head().version;
@@ -6194,9 +6161,7 @@ TEST_CASE("modulation words: a send or a track move that would loop says so as i
         MESSAGE("skipped: Hickory has no modulatable parameter in this build");
         return;
     }
-    json::Value target = json::Value::object();
-    target["fx"] = fx.str();
-    target["param"] = key;
+    auto target = json::Value::object({{"fx", fx.str()}, {"param", key}});
     REQUIRE(f.run("modulate",
                   f.args({{"target", target}, {"source", "follower"}, {"from", listened}})));
     struct Edit {
@@ -6243,9 +6208,7 @@ TEST_CASE("modulation words: a macro's refused step is worded by the step's comm
         MESSAGE("skipped: Hickory has no modulatable parameter in this build");
         return;
     }
-    json::Value target = json::Value::object();
-    target["fx"] = fx.str();
-    target["param"] = key;
+    auto target = json::Value::object({{"fx", fx.str()}, {"param", key}});
     REQUIRE(f.run("modulate",
                   f.args({{"target", target}, {"source", "follower"}, {"from", drums.str()}})));
     actions::Action move;  // a bound move with its track given, as a keymap binds one
@@ -6343,9 +6306,7 @@ TEST_CASE("modulation words: deleting a track a Notes module plays, when that wo
     if (!f.ok) return;
     const model::Id alpha = f.addTrack("Alpha");
     const model::Id bravo = f.addTrack("Bravo");
-    json::Value target = json::Value::object();
-    target["track"] = alpha.str();
-    target["param"] = "volume";
+    auto target = json::Value::object({{"track", alpha.str()}, {"param", "volume"}});
     auto made = requireValue(f.run("modulate", f.args({{"target", target}, {"source", "lfo"}})));
     const std::string rack = made["rack"].asString();
     const std::string home = f.app->head().racks.find(*model::Id::parse(rack))->track.str();

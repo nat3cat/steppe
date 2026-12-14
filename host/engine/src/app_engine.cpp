@@ -414,11 +414,10 @@ void EngineApp::haltEngine(CaptureEnd why) {
         if (takes) {
             if (auto committed = commitTakes(*takes); !committed) {
                 const auto& error = committed.error();
-                auto event = json::Value::object();
-                event["code"] = error.code;
-                event["message"] = error.message;
-                event["path"] = error.path;
-                event["hint"] = error.hint;
+                auto event = json::Value::object({{"code", error.code},
+                                                  {"message", error.message},
+                                                  {"path", error.path},
+                                                  {"hint", error.hint}});
                 emit("record.error", std::move(event));
             }
         }
@@ -447,13 +446,13 @@ void EngineApp::stopEngine() {
 void EngineApp::emitRecordingError(const RecordingError& failure) {
     if (!recordingErrorsReported_.insert(failure.file).second) return;
     const auto& error = failure.error;
-    auto event = json::Value::object();
-    event["track"] = failure.track.str();
-    event["file"] = failure.file.string();
-    event["error"] = error.toString();
-    event["code"] = error.code;
-    event["message"] = error.message;
-    event["path"] = error.path.empty() ? "/recording/" + failure.track.str() : error.path;
+    auto event = json::Value::object(
+        {{"track", failure.track.str()},
+         {"file", failure.file.string()},
+         {"error", error.toString()},
+         {"code", error.code},
+         {"message", error.message},
+         {"path", error.path.empty() ? "/recording/" + failure.track.str() : error.path}});
     event["hint"] =
         error.hint.empty()
             ? "save the retained audio; check free space and storage before recording again"
@@ -648,8 +647,7 @@ void EngineApp::beginRestart(std::string reason, double seconds) {
     // capture is kept; the event names it when it is uncommitted.
     haltEngine(CaptureEnd::Device);
     restarting_ = true;
-    json::Value ev = json::Value::object();
-    ev["reason"] = restartReason_;
+    auto ev = json::Value::object({{"reason", restartReason_}});
     if (const auto warning = captureKeptWarning()) {
         ev["warnings"] = json::Value::array();
         ev["warnings"].push_back(*warning);
@@ -661,9 +659,9 @@ void EngineApp::retryRestart() {
     const std::uint64_t now = serviceClockMs();
     if (now >= restartUntil_) {
         restarting_ = false;
-        auto ev = json::Value::object();
-        ev["reason"] = restartReason_;
-        ev["error"] = restartError_.empty() ? "device restart deadline expired" : restartError_;
+        auto ev = json::Value::object(
+            {{"reason", restartReason_},
+             {"error", restartError_.empty() ? "device restart deadline expired" : restartError_}});
         if (const auto warning = captureKeptWarning()) {
             ev["warnings"] = json::Value::array();
             ev["warnings"].push_back(*warning);
@@ -687,9 +685,7 @@ void EngineApp::retryRestart() {
             // ... before the tick returns, or the restart says it was not
             // yet: the engine runs, and the position is still queued.
             if (auto placed = engine_->awaitTransport(); !placed) {
-                auto ev = json::Value::object();
-                ev["reason"] = restartReason_;
-                ev["restarted"] = true;
+                auto ev = json::Value::object({{"reason", restartReason_}, {"restarted", true}});
                 ev["error"] =
                     "the engine restarted, but the device has not yet taken the "
                     "restored position; it stays queued";
@@ -702,9 +698,7 @@ void EngineApp::retryRestart() {
     const auto finishedAt = serviceClockMs();
     if (finishedAt >= restartUntil_) {
         restarting_ = false;
-        json::Value ev = json::Value::object();
-        ev["reason"] = restartReason_;
-        ev["error"] = restartError_;
+        auto ev = json::Value::object({{"reason", restartReason_}, {"error", restartError_}});
         // The same warning as the give-up above (review round 168 F3).
         if (const auto warning = captureKeptWarning()) {
             ev["warnings"] = json::Value::array();
@@ -837,10 +831,8 @@ EngineStatus EngineApp::engineStatus() {
         st.bridgeThreadsRefused.push_back(id.str());
     for (const auto& [id, error] : pool_->failedErrors()) {
         st.failedFx.push_back(id.str());
-        auto failure = json::Value::object();
-        failure["fx"] = id.str();
-        failure["reason"] = error.message;
-        failure["error"] = cmd::encodeError(error);
+        auto failure = json::Value::object(
+            {{"fx", id.str()}, {"reason", error.message}, {"error", cmd::encodeError(error)}});
         if (auto incident = pool_->failureIncident(id); !incident.empty())
             failure["incident"] = std::move(incident);
         st.failedErrors.asArray().push_back(std::move(failure));
@@ -1138,10 +1130,9 @@ void EngineApp::serviceAudition() {
     if (!done || !auditionDecoding_ || done->generation != auditionRequest_) return;
     auditionDecoding_ = false;
     if (!done->voice) {
-        auto event = json::Value::object();
-        event["path"] = auditionInfo_.path;
-        event["code"] = done->voice.error().code;
-        event["message"] = done->voice.error().message;
+        auto event = json::Value::object({{"path", auditionInfo_.path},
+                                          {"code", done->voice.error().code},
+                                          {"message", done->voice.error().message}});
         emit("audition.error", std::move(event));
         auditionInfo_ = {};
         return;

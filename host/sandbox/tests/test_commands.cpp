@@ -140,8 +140,7 @@ TEST_CASE("audio filenames beginning with rd_ are not render identifiers") {
     } file;
     REQUIRE_FALSE(fs::exists(file.path));
     file.created = fs::copy_file(rendered["path"].asString(), file.path);
-    auto args = json::Value::object();
-    args["source"] = file.path.string();
+    auto args = json::Value::object({{"source", file.path.string()}});
     auto analyzed = requireValue(dispatcher.execute({"analyze", std::move(args), kTest}));
     CHECK(analyzed["report"]["source"]["seconds"].asDouble() == 1);
 }
@@ -163,8 +162,7 @@ TEST_CASE("a surround file is analyzed with all its channels; other counts are r
         }
         const fs::path file = root.path / ("ch" + std::to_string(count) + ".wav");
         REQUIRE(audio::writeWav(file, audio, {}));
-        auto args = json::Value::object();
-        args["source"] = file.string();
+        auto args = json::Value::object({{"source", file.string()}});
         return dispatcher.execute({"analyze", std::move(args), kTest});
     };
     auto surround = requireValue(analyzeChannels(6));

@@ -447,14 +447,11 @@ int body(int argc, char** argv) {
         if (mode == "commands-batch") {
             auto steps = supple::json::Value::array();
             for (const char* name : {"fixture.fine", "fixture.crash"}) {
-                auto step = supple::json::Value::object();
-                step["command"] = name;
-                step["args"] = supple::json::Value::object();
-                steps.push_back(std::move(step));
+                steps.push_back(supple::json::Value::object(
+                    {{"command", name}, {"args", supple::json::Value::object()}}));
             }
-            auto args = supple::json::Value::object();
-            args["label"] = "canary label";
-            args["steps"] = std::move(steps);
+            auto args = supple::json::Value::object(
+                {{"label", "canary label"}, {"steps", std::move(steps)}});
             (void)dispatcher.execute(
                 {"batch", std::move(args), cmd::Origin{cmd::Origin::Type::Rpc, "", ""}});
         }

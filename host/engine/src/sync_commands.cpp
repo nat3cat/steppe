@@ -141,18 +141,16 @@ Result<SyncSettings> parseSyncSettings(const json::Value& value, SyncSettings s)
 }
 
 json::Value syncSettingsJson(const SyncSettings& s) {
-    json::Value o = json::Value::object();
-    o["source"] = s.source;
-    o["midi_input"] = s.midiInput;
-    o["ltc_input"] = s.ltcInput;
-    o["follow_tempo"] = s.followTempo;
-    o["offset_ms"] = s.offsetMs;
-    o["on_loss"] = s.onLoss;
-    o["freewheel_frames"] = s.freewheelFrames;
-    o["ltc_output"] = s.ltcOutput;
-    o["ltc_output_channel"] = s.ltcOutputChannel;
-    o["ltc_level_db"] = s.ltcLevelDb;
-    return o;
+    return json::Value::object({{"source", s.source},
+                                {"midi_input", s.midiInput},
+                                {"ltc_input", s.ltcInput},
+                                {"follow_tempo", s.followTempo},
+                                {"offset_ms", s.offsetMs},
+                                {"on_loss", s.onLoss},
+                                {"freewheel_frames", s.freewheelFrames},
+                                {"ltc_output", s.ltcOutput},
+                                {"ltc_output_channel", s.ltcOutputChannel},
+                                {"ltc_level_db", s.ltcLevelDb}});
 }
 
 // --- EngineApp ---------------------------------------------------------------

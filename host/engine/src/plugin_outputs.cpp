@@ -181,9 +181,7 @@ Status EngineApp::commitOutputGesture(const OutputKey& key, const OutputGesture&
                 env.value->mode == model::EnvMode::Touch)
                 autoWrite_.erase(env.id);
     // Replay metadata only: consuming an output never executes a setter.
-    auto args = json::Value::object();
-    args["fx"] = key.first.str();
-    args["values"] = json::Value::object();
+    auto args = json::Value::object({{"fx", key.first.str()}, {"values", json::Value::object()}});
     args["values"][paramKey] = semantic ? (*next.patch)["params"][paramKey] : json::Value(*value);
     record_.invocations.push_back({"fx.param.set", std::move(args)});
     static constexpr const char* shapes[]{"linear",     "square",   "slow",
@@ -198,9 +196,8 @@ Status EngineApp::commitOutputGesture(const OutputKey& key, const OutputGesture&
                                            a.shape == b.shape && a.tension == b.tension;
                                 })))
             continue;
-        auto envelope = json::Value::object();
-        envelope["env"] = env.id.str();
-        envelope["points"] = json::Value::array();
+        auto envelope =
+            json::Value::object({{"env", env.id.str()}, {"points", json::Value::array()}});
         for (const auto& point : env.value->points) {
             auto p = json::Value::object();
             p[env.value->timebase == model::Timebase::Time ? "seconds" : "beat"] = point.pos;
@@ -471,10 +468,8 @@ void EngineApp::consumePluginOutputs() {
 void EngineApp::checkFailures() {
     for (const auto& [id, error] : pool_->failedErrors()) {
         if (!reportedFailures_.insert(id).second) continue;
-        auto payload = json::Value::object();
-        payload["fx"] = id.str();
-        payload["reason"] = error.message;
-        payload["error"] = cmd::encodeError(error);
+        auto payload = json::Value::object(
+            {{"fx", id.str()}, {"reason", error.message}, {"error", cmd::encodeError(error)}});
         if (auto incident = pool_->failureIncident(id); !incident.empty())
             payload["incident"] = std::move(incident);
         emit("fx.failed", std::move(payload));

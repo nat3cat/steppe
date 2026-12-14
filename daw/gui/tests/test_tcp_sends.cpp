@@ -80,9 +80,7 @@ struct SendsFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         return *r;
     }
     model::Id add(const std::string& type, const std::string& name) {
-        json::Value args = json::Value::object();
-        args["type"] = type;
-        args["name"] = name;
+        auto args = json::Value::object({{"type", type}, {"name", name}});
         const auto result = exec("track.add", std::move(args));
         const auto id = model::Id::parse(result.find("track")->asString());
         REQUIRE(id);
@@ -126,9 +124,7 @@ struct SendsFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         sync();
     }
     void send(model::Id from, model::Id to) {
-        json::Value args = json::Value::object();
-        args["from"] = from.str();
-        args["to"] = to.str();
+        auto args = json::Value::object({{"from", from.str()}, {"to", to.str()}});
         exec("route.add", std::move(args));
         sync();
     }
@@ -169,9 +165,7 @@ TEST_CASE("TCP sends: arrange lanes and automation lanes accept output drops") {
     CHECK(f.history() == before + 1);
     f.root->key(SDLK_Z, ui::kCtrl);
     f.sync();
-    json::Value args = json::Value::object();
-    args["track"] = f.b.str();
-    args["param"] = "volume";
+    auto args = json::Value::object({{"track", f.b.str()}, {"param", "volume"}});
     const auto result = f.exec("env.add", std::move(args));
     const auto env = model::Id::parse(result.find("env")->asString());
     REQUIRE(env);
@@ -222,9 +216,7 @@ TEST_CASE("TCP sends: cycles and strip-type rules are reported without edits") {
 
 TEST_CASE("TCP sends: a send into a child is refused by the parent path") {
     SendsFixture f(true);
-    json::Value args = json::Value::object();
-    args["track"] = f.b.str();
-    args["parent"] = f.a.str();
+    auto args = json::Value::object({{"track", f.b.str()}, {"parent", f.a.str()}});
     f.exec("track.move", std::move(args));
     f.sync();
     const auto before = f.history();
@@ -362,8 +354,7 @@ TEST_CASE("shell selection sync replaces equal-sized selections and drops delete
     f.state.selectedItems = {b.str()};
     f.sync();
     CHECK(f.view().gestures().selection() == std::vector<model::Id>{b});
-    json::Value args = json::Value::object();
-    args["item"] = b.str();
+    auto args = json::Value::object({{"item", b.str()}});
     f.exec("item.remove", std::move(args));
     f.sync();
     CHECK(f.view().gestures().selection().empty());
@@ -385,9 +376,7 @@ TEST_CASE("shell selection sync replaces equal-sized selections and drops delete
 
 TEST_CASE("TCP rows refresh strip type and depth while keeping the same identity") {
     SendsFixture f(true);  // two busses: a channel would sort ahead of them
-    json::Value args = json::Value::object();
-    args["track"] = f.b.str();
-    args["index"] = 0;
+    auto args = json::Value::object({{"track", f.b.str()}, {"index", 0}});
     f.exec("track.move", std::move(args));
     f.sync();
     auto* name = f.view().tcpPanel().controlNode(f.a, "name");
@@ -561,8 +550,7 @@ TEST_CASE("TCP: the right-click menu renames, colours and deletes a track (one u
     rightClick();
     pickTrack("Add rack");
     CHECK(added == std::vector<std::string>{f.a.str()});
-    json::Value rack = json::Value::object();
-    rack["track"] = f.a.str();
+    auto rack = json::Value::object({{"track", f.a.str()}});
     f.exec("rack.add", std::move(rack));
     f.sync();
     rightClick();
@@ -930,9 +918,7 @@ TEST_CASE("a master's outputs menu lists the device's outputs and sets hw_output
     CHECK(f.shell->outputLabel(cue) == "out \u2014");
     CHECK(f.shell->outputLabel(model::kMaster) == "out 1/2");
     f.root->closePopup();
-    json::Value start = json::Value::object();
-    start["backend"] = "dummy";
-    start["outputs"] = std::int64_t{4};
+    auto start = json::Value::object({{"backend", "dummy"}, {"outputs", std::int64_t{4}}});
     f.exec("engine.start", std::move(start));
     f.shell->openOutputMenu(cue, {10, 10, 40, 18});
     menu = f.root->find("output." + cue.str());
@@ -1164,9 +1150,7 @@ TEST_CASE("TCP: a right-click on a strip's fader or button opens its parameter m
     f.root->closePopup();
     // Show lane: a volume envelope flat at the fader's value, its lane under
     // the track; the next menu hides it.
-    auto set = json::Value::object();
-    set["track"] = f.a.str();
-    set["volume_db"] = -6.0;
+    auto set = json::Value::object({{"track", f.a.str()}, {"volume_db", -6.0}});
     f.exec("track.set", set);
     rightClick("fader");
     pick("Show lane: Volume");
@@ -1251,9 +1235,7 @@ TEST_CASE("pan controls: channel and buss envelope menus create and hide pan lan
 
 TEST_CASE("pan controls: a TCP second bar records its writing envelope") {
     SendsFixture f;
-    auto args = json::Value::object();
-    args["track"] = f.a.str();
-    args["pan_mode"] = "width";
+    auto args = json::Value::object({{"track", f.a.str()}, {"pan_mode", "width"}});
     f.exec("track.set", args);
     args.asObject().erase("pan_mode");
     args["param"] = "width";

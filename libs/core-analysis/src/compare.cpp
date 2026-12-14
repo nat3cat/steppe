@@ -228,16 +228,14 @@ Comparison compare(const Report& reference, const Report& test) {
 }
 
 json::Value toJson(const Comparison& c) {
-    json::Value out = json::Value::object();
-    out["schema"] = "supple.analysis-comparison/1.0";
+    auto out = json::Value::object({{"schema", "supple.analysis-comparison/1.0"}});
     json::Value deltas = json::Value::array();
     for (const auto& d : c.deltas) {
         if (!d.notable) continue;
-        json::Value v = json::Value::object();
-        v["key"] = d.key;
-        v["reference"] = round(d.reference, 3);
-        v["test"] = round(d.test, 3);
-        v["delta"] = round(d.delta, 3);
+        auto v = json::Value::object({{"key", d.key},
+                                      {"reference", round(d.reference, 3)},
+                                      {"test", round(d.test, 3)},
+                                      {"delta", round(d.delta, 3)}});
         if (!d.unit.empty()) v["unit"] = d.unit;
         deltas.push_back(std::move(v));
     }
@@ -388,12 +386,10 @@ json::Value toJson(const ProfileResult& r) {
     json::Value out = json::Value::object();
     json::Value targets = json::Value::array();
     for (const auto& t : r.targets) {
-        json::Value v = json::Value::object();
-        v["key"] = t.key;
-        v["value"] = round(t.value, 3);
-        v["pass"] = t.pass;
-        v["distance"] = round(t.distance, 3);
-        targets.push_back(std::move(v));
+        targets.push_back(json::Value::object({{"key", t.key},
+                                               {"value", round(t.value, 3)},
+                                               {"pass", t.pass},
+                                               {"distance", round(t.distance, 3)}}));
     }
     out["targets"] = std::move(targets);
     out["loss"] = round(r.loss, 3);
@@ -488,10 +484,11 @@ Result<MaskingReport> masking(const Signal& masker, const Signal& maskee) {
 }
 
 json::Value toJson(const MaskingReport& m) {
-    json::Value out = json::Value::object();
-    out["schema"] = "supple.analysis-masking/1.0";
-    out["note"] = "Estimate for corrective mixing decisions, not a psychoacoustic model of record.";
-    out["masked_energy_pct"] = round(m.maskedEnergyPct, 1);
+    auto out = json::Value::object(
+        {{"schema", "supple.analysis-masking/1.0"},
+         {"note",
+          "Estimate for corrective mixing decisions, not a psychoacoustic model of record."},
+         {"masked_energy_pct", round(m.maskedEnergyPct, 1)}});
     json::Value worst = json::Value::array();
     for (int w : m.worst) {
         json::Value v = json::Value::object();
@@ -505,12 +502,10 @@ json::Value toJson(const MaskingReport& m) {
     out["worst"] = std::move(worst);
     json::Value bands = json::Value::array();
     for (const auto& b : m.bands) {
-        json::Value v = json::Value::object();
-        v["low_hz"] = b.lowHz;
-        v["high_hz"] = b.highHz;
-        v["masked_pct"] = round(b.maskedPct, 1);
-        v["mean_excess_db"] = round(b.meanExcessDb, 1);
-        bands.push_back(std::move(v));
+        bands.push_back(json::Value::object({{"low_hz", b.lowHz},
+                                             {"high_hz", b.highHz},
+                                             {"masked_pct", round(b.maskedPct, 1)},
+                                             {"mean_excess_db", round(b.meanExcessDb, 1)}}));
     }
     out["bands"] = std::move(bands);
     return out;

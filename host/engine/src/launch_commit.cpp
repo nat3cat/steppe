@@ -350,10 +350,8 @@ Result<CommitDone> commitPerformance(Context& ctx, const CapturedPerformance& pe
                 constexpr double kHalf = 0.5;
                 if (ie <= c0 + kHalf || is >= c1 - kHalf) continue;
                 const auto split = [&](Id it, double sample) -> Result<std::pair<Id, Id>> {
-                    json::Value args = json::Value::object();
-                    args["item"] = it.str();
-                    args["at"] = beatAt(sample);
-                    args["bypass_groups"] = true;
+                    auto args = json::Value::object(
+                        {{"item", it.str()}, {"at", beatAt(sample)}, {"bypass_groups", true}});
                     auto r = invokeNested(ctx, "item.split", args);
                     if (!r) return std::move(r).error();
                     return std::pair{*Id::parse(r->find("left")->asString()),

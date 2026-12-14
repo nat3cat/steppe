@@ -1884,8 +1884,7 @@ TEST_CASE("launch.commit refuses what an item's fades cannot write of a clip's f
             perf["loop"] = j(R"({"start": 0})");
             perf["loop"]["end"] = loopEnd;
         }
-        json::Value args = json::Value::object();
-        args["performance"] = perf;
+        auto args = json::Value::object({{"performance", perf}});
         return p.bus->execute({"launch.commit", args, kOrigin});
     };
     // The project just before the refused commit, against it after.
@@ -2075,8 +2074,7 @@ TEST_CASE("launch.commit: history, undo, pooling and refusals") {
     const json::Value perf = j(R"({"sample_rate": 48000, "start": 0, "frames": 192000,
         "launches": [{"frame": 96000, "track": "tr_1", "action": "clip", "clip": "cl_1",
                       "anchor": 96000, "anchor_beat": 4}]})");
-    json::Value args = json::Value::object();
-    args["performance"] = perf;
+    auto args = json::Value::object({{"performance", perf}});
     const std::size_t before = p.app->head().items.size();
     json::Value done = p.runArgs("launch.commit", args);
     CHECK(done["tracks"].size() == 1);

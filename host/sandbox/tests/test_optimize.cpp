@@ -146,9 +146,7 @@ TEST_CASE("optimize recovers a hidden patch from its render") {
                                      best + R"("},"evaluations":10,"max_seconds":10})");
     CHECK(h.waitDone(again["job"].asString())["status"].asString() == "done");
     // The merge patch applies as-is.
-    json::Value merge = json::Value::object();
-    merge["instance"] = "in_1";
-    merge["patch"] = result["patch"];
+    auto merge = json::Value::object({{"instance", "in_1"}, {"patch", result["patch"]}});
     h.call("patch.merge", json::writeCompact(merge));
 }
 

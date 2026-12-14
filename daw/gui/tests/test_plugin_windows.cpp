@@ -383,8 +383,7 @@ TEST_CASE("an editor follows its effect onto a replacement instance (needs a dis
     auto run = [&](const char* command, json::Value args) {
         return requireValue(dispatcher.execute({command, std::move(args), origin}));
     };
-    json::Value start = json::Value::object();
-    start["backend"] = "dummy";
+    auto start = json::Value::object({{"backend", "dummy"}});
     run("engine.start", std::move(start));
     std::string plugin;
     json::Value list = run("plugin.list", json::Value::object());
@@ -395,12 +394,9 @@ TEST_CASE("an editor follows its effect onto a replacement instance (needs a dis
         MESSAGE("skipped: the stock plugins are not built");
         return;
     }
-    json::Value track = json::Value::object();
-    track["type"] = "channel";
+    auto track = json::Value::object({{"type", "channel"}});
     const std::string trackId = run("track.add", std::move(track))["track"].asString();
-    json::Value add = json::Value::object();
-    add["track"] = trackId;
-    add["plugin"] = plugin;
+    auto add = json::Value::object({{"track", trackId}, {"plugin", plugin}});
     const auto fx = *model::Id::parse(run("fx.add", std::move(add))["fx"].asString());
     {
         gui::PluginWindows windows(*platform, *app, [] {});
@@ -488,13 +484,11 @@ TEST_CASE("an effect's editor reopens where it was moved and at its size (needs 
     auto run = [&](const char* command, json::Value args) {
         return requireValue(dispatcher.execute({command, std::move(args), origin}));
     };
-    json::Value start = json::Value::object();
-    start["backend"] = "dummy";
+    auto start = json::Value::object({{"backend", "dummy"}});
     run("engine.start", std::move(start));
     // SUPPLE_EDITOR_ONLY=<name> picks the plug-in (default: the first resizable one).
     const char* only = std::getenv("SUPPLE_EDITOR_ONLY");
-    json::Value track = json::Value::object();
-    track["type"] = "channel";
+    auto track = json::Value::object({{"type", "channel"}});
     const std::string trackId = run("track.add", std::move(track))["track"].asString();
     json::Value list = run("plugin.list", json::Value::object());
     {
@@ -523,9 +517,8 @@ TEST_CASE("an effect's editor reopens where it was moved and at its size (needs 
             if (const json::Value* f = p.find("format");
                 f && f->isString() && f->asString() != "clap")
                 continue;
-            json::Value add = json::Value::object();
-            add["track"] = trackId;
-            add["plugin"] = p.find("id")->asString();
+            auto add =
+                json::Value::object({{"track", trackId}, {"plugin", p.find("id")->asString()}});
             auto added = dispatcher.execute({"fx.add", std::move(add), origin});
             if (!added) continue;
             const auto id = *model::Id::parse((*added)["fx"].asString());
@@ -580,9 +573,7 @@ TEST_CASE("an effect's editor reopens where it was moved and at its size (needs 
 #if defined(__APPLE__)
             // A bridge-owned window can close before service() ever observes
             // its frame. The close reply alone must establish its placement.
-            json::Value isolated = json::Value::object();
-            isolated["fx"] = fx->str();
-            isolated["isolation"] = "dedicated";
+            auto isolated = json::Value::object({{"fx", fx->str()}, {"isolation", "dedicated"}});
             run("fx.set", std::move(isolated));
             REQUIRE((*app)->instanceOf(*fx));
             REQUIRE((*app)->instanceOf(*fx)->isolated());

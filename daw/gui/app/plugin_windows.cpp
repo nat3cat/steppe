@@ -167,9 +167,8 @@ json::Value PluginWindows::saveLayout() const {
         if (auto p = placementOf(e)) all[*e.fx] = *p;
     json::Value out = json::Value::object();
     for (const auto& [fx, p] : all) {
-        json::Value v = json::Value::object();
-        v["x"] = static_cast<std::int64_t>(p.x);
-        v["y"] = static_cast<std::int64_t>(p.y);
+        auto v = json::Value::object(
+            {{"x", static_cast<std::int64_t>(p.x)}, {"y", static_cast<std::int64_t>(p.y)}});
         if (p.width > 0 && p.height > 0) {
             v["width"] = static_cast<std::int64_t>(p.width);
             v["height"] = static_cast<std::int64_t>(p.height);

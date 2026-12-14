@@ -246,10 +246,9 @@ TEST_CASE("recording writer errors stay visible while healthy targets continue")
     AppShell rig(a);
     gui::Shell& shell = rig.shell;
     a.root->setContent(shell.build(*a.root, *a.actions));
-    auto payload = json::Value::object();
-    payload["file"] = "media/rec/Vocal-1.wav";
-    payload["error"] = "file.write: short write";
-    payload["message"] = "short write";
+    auto payload = json::Value::object({{"file", "media/rec/Vocal-1.wav"},
+                                        {"error", "file.write: short write"},
+                                        {"message", "short write"}});
     shell.recordingError(payload);
     shell.sync();
     a.root->frame(false);
@@ -452,8 +451,7 @@ struct RateApp : App {
         return result;
     }
     void rate(double value) {
-        json::Value args = json::Value::object();
-        args["rate"] = value;
+        auto args = json::Value::object({{"rate", value}});
         exec("transport.playrate.set", std::move(args));
     }
     double rate() const { return app->head().project->playrate.rate; }
@@ -1226,10 +1224,7 @@ TEST_CASE("the status line shows a recording's warnings, whoever stopped it") {
     };
     // Every record.warning, whatever its code, each message once; other topics are not its.
     auto warning = [](const char* code, const char* message) {
-        json::Value w = json::Value::object();
-        w["code"] = code;
-        w["message"] = message;
-        return w;
+        return json::Value::object({{"code", code}, {"message", message}});
     };
     shell.engineEvents({{"record.warning", warning("record.stack_skipped", "a new item")},
                         {"record.warning", warning("record.take_beyond_item", "past the end")},
@@ -1238,9 +1233,7 @@ TEST_CASE("the status line shows a recording's warnings, whoever stopped it") {
     CHECK(shell.statusNote() == "a new item; past the end");
     CHECK(status().find(" · a new item; past the end") != std::string::npos);
     // A recording error in the same batch comes first; the warnings follow, never replace it.
-    json::Value failure = json::Value::object();
-    failure["message"] = "short write";
-    failure["file"] = "rec/Vocal-1.wav";
+    auto failure = json::Value::object({{"message", "short write"}, {"file", "rec/Vocal-1.wav"}});
     shell.engineEvents({{"record.warning", warning("record.stack_skipped", "a new item")},
                         {"record.error", failure}});
     CHECK(shell.statusNote().rfind("Recording failed: short write", 0) == 0);
@@ -1255,10 +1248,8 @@ TEST_CASE("the status line shows a recording's warnings, whoever stopped it") {
     tone.channels.assign(2, std::vector<float>(96000, 0.25f));
     REQUIRE(writeFileAtomic(a.dir / "held.wav",
                             std::span<const std::uint8_t>(*audio::encodeWav(tone))));
-    json::Value add = json::Value::object();
-    add["track"] = "tr_1";
-    add["audio_file"] = (a.dir / "held.wav").string();
-    add["position"] = 0;
+    auto add = json::Value::object(
+        {{"track", "tr_1"}, {"audio_file", (a.dir / "held.wav").string()}, {"position", 0}});
     const std::string item = a.exec("item.add", json::writeCompact(add), agent)["item"].asString();
     a.exec("item.set", R"({"item":")" + item + R"(","locked":true})", agent);
     for (const bool halt : {false, true}) {
@@ -1818,8 +1809,7 @@ TEST_CASE("file actions: Save with undo history keeps main's undo steps in the f
     CHECK(error.empty());
     CHECK(a.app->projectPath() == path);  // in place
     // Reopened, undo on main takes the edit back: its step was kept.
-    json::Value open = json::Value::object();
-    open["path"] = path.string();
+    auto open = json::Value::object({{"path", path.string()}});
     REQUIRE(a.dispatcher->execute({"project.open", open, {}}));
     REQUIRE(a.tracks() == tracks + 1);
     REQUIRE(a.dispatcher->execute({"history.undo", json::Value::object(), {}}));
@@ -2339,8 +2329,7 @@ TEST_CASE("MIDI learn: a knob learned for a press-only action gets a warning") {
 TEST_CASE("an action binds the selected tracks ($selection.track)") {
     App a;
     if (!a.ok) return;
-    json::Value add = json::Value::object();
-    add["name"] = "Doomed";
+    auto add = json::Value::object({{"name", "Doomed"}});
     auto added = requireValue(a.dispatcher->execute(
         {"track.add", std::move(add), cmd::Origin{cmd::Origin::Type::Ui, "gui", {}}}));
     const std::string track = added["track"].asString();
@@ -2581,9 +2570,7 @@ TEST_CASE("playrate transport: context menu actions, errors and key-bindable act
     REQUIRE(a.actions->run("transport.playrate.ten-cents-down"));
     CHECK(a.rate() == 0.25);
     a.rate(2);
-    json::Value args = json::Value::object();
-    args["track"] = "tr_0";
-    args["param"] = "playrate";
+    auto args = json::Value::object({{"track", "tr_0"}, {"param", "playrate"}});
     json::Value points = json::Value::array(), point = json::Value::object();
     point["beat"] = 0;
     point["value"] = 1.5;
@@ -2685,8 +2672,7 @@ TEST_CASE("playrate transport: all display ranges center unity and persist outsi
     CHECK(a.rate() == 4);
     persistence.tick(a.dir / "other.project", 3);
     CHECK(a.bar->saveLayout()["playrate_range"].asString() == "0.25-4.0");
-    json::Value bad = json::Value::object();
-    bad["playrate_range"] = "unknown";
+    auto bad = json::Value::object({{"playrate_range", "unknown"}});
     a.bar->loadLayout(bad);
     CHECK(a.bar->saveLayout()["playrate_range"].asString() == "0.25-4.0");
     CHECK(a.rate() == 4);
@@ -2730,13 +2716,10 @@ TEST_CASE("the transport bar drives the transport, the tempo and the meter (P5.5
     CHECK(*bar->nextDeadline() == statusAt + std::chrono::milliseconds(500));
     CHECK(a.root->find("transport.play")->valueText() == "stop");  // drawn as ■
     // Recording needs an armed track with an input.
-    json::Value add = json::Value::object();
-    add["name"] = "Rec";
+    auto add = json::Value::object({{"name", "Rec"}});
     auto added = requireValue(a.dispatcher->execute({"track.add", std::move(add), ui}));
     const std::string track = added["track"].asString();
-    json::Value arm = json::Value::object();
-    arm["track"] = track;
-    arm["armed"] = true;
+    auto arm = json::Value::object({{"track", track}, {"armed", true}});
     json::Value input = json::Value::array();
     input.push_back(1);
     input.push_back(2);
@@ -2755,16 +2738,12 @@ TEST_CASE("the transport bar drives the transport, the tempo and the meter (P5.5
     CHECK(get()["recording"].asBool());
     // Loop and punch need a range before they can be switched on (the bar only
     // toggles them; the ruler drag that sets a range is P5.6).
-    json::Value loopRange = json::Value::object();
-    loopRange["start_seconds"] = 0;
-    loopRange["end_seconds"] = 4;
+    auto loopRange = json::Value::object({{"start_seconds", 0}, {"end_seconds", 4}});
     REQUIRE(a.dispatcher->execute({"transport.loop", std::move(loopRange), ui}));
     const bool loopBefore = get()["loop"]["enabled"].asBool();
     a.root->click("transport.loop");
     CHECK(get()["loop"]["enabled"].asBool() != loopBefore);  // the button toggles
-    json::Value punchRange = json::Value::object();
-    punchRange["start_seconds"] = 0;
-    punchRange["end_seconds"] = 2;
+    auto punchRange = json::Value::object({{"start_seconds", 0}, {"end_seconds", 2}});
     REQUIRE(a.dispatcher->execute({"transport.punch", std::move(punchRange), ui}));
     const bool punchBefore = get()["punch"]["enabled"].asBool();
     a.root->click("transport.punch");
@@ -2868,8 +2847,7 @@ TEST_CASE("playrate envelope: main-master menu creates, edits and hides its rati
         return requireValue(
             a.dispatcher->execute({command, std::move(args), {cmd::Origin::Type::Ui, "test", {}}}));
     };
-    json::Value args = json::Value::object();
-    args["rate"] = 1.5;
+    auto args = json::Value::object({{"rate", 1.5}});
     exec("transport.playrate.set", std::move(args));
     args = json::Value::object();
     args["type"] = "channel";
@@ -2993,17 +2971,14 @@ TEST_CASE("the TCP's input menu lists the device's ports and picks one (P5.13)")
     // named the way PipeWire's JACK reports them; empty while stopped.
     bool running = true;
     auto inputs = [&running] {
-        json::Value v = json::Value::object();
-        v["running"] = running;
-        v["backend"] = "stub";
+        auto v = json::Value::object({{"running", running}, {"backend", "stub"}});
         json::Value audio = json::Value::array();
         json::Value midi = json::Value::array();
         if (running) {
             for (int ch = 1; ch <= 3; ++ch) {
-                json::Value e = json::Value::object();
-                e["channel"] = static_cast<std::int64_t>(ch);
-                e["port"] = "M Series Pro:capture_AUX" + std::to_string(ch - 1);
-                audio.push_back(std::move(e));
+                audio.push_back(json::Value::object(
+                    {{"channel", static_cast<std::int64_t>(ch)},
+                     {"port", "M Series Pro:capture_AUX" + std::to_string(ch - 1)}}));
             }
             midi.push_back(json::Value("Keystation"));
             midi.push_back(json::Value("Launchpad"));
@@ -3016,8 +2991,7 @@ TEST_CASE("the TCP's input menu lists the device's ports and picks one (P5.13)")
     gui::Shell& shell = rig.shell;
     a.root->setContent(shell.build(*a.root, *a.actions));
     const cmd::Origin ui{cmd::Origin::Type::Ui, "gui-test", {}};
-    json::Value add = json::Value::object();
-    add["name"] = "Gtr";
+    auto add = json::Value::object({{"name", "Gtr"}});
     auto created = requireValue(a.dispatcher->execute({"track.add", std::move(add), ui}));
     const std::string track = created["track"].asString();
     const model::Id id = *model::Id::parse(track);
@@ -3083,8 +3057,7 @@ TEST_CASE("the TCP's input menu lists the device's ports and picks one (P5.13)")
     menu->onActivate(2);
     CHECK(shell.inputLabel(id) == "Keystation");
     a.root->closePopups();
-    json::Value rack = json::Value::object();
-    rack["name"] = "Bells";
+    auto rack = json::Value::object({{"name", "Bells"}});
     auto made = requireValue(a.dispatcher->execute({"rack.add", std::move(rack), ui}));
     const model::Id out = *model::Id::parse(made["out"].asString());
     shell.sync();
@@ -3128,8 +3101,7 @@ TEST_CASE("audit3: same-version project replacement resnapshots the arrange") {
     App a;
     REQUIRE(a.ok);
     auto add = [&](const char* name) {
-        json::Value args = json::Value::object();
-        args["name"] = name;
+        auto args = json::Value::object({{"name", name}});
         auto r = requireValue(a.dispatcher->execute({"track.add", args, {}}));
         return *model::Id::parse(r["track"].asString());
     };
@@ -3159,10 +3131,8 @@ TEST_CASE("audit3: project replacement clears the item clipboard") {
     };
     auto make = [&](const char* name) {
         auto t = run("track.add", json::Value::object());
-        json::Value item = json::Value::object();
-        item["track"] = t["track"];
-        item["notation"] = "voice lead\n1: C4:q r:*\n";
-        item["name"] = name;
+        auto item = json::Value::object(
+            {{"track", t["track"]}, {"notation", "voice lead\n1: C4:q r:*\n"}, {"name", name}});
         auto i = run("item.add", std::move(item));
         return std::pair{*model::Id::parse(t["track"].asString()),
                          *model::Id::parse(i["item"].asString())};
@@ -3184,9 +3154,7 @@ TEST_CASE("audit3: project replacement clears the item clipboard") {
     REQUIRE(gestures.paste(8, track));
     CHECK(a.app->head().items.empty());
     CHECK(make("NEW PROJECT ITEM") == std::pair{track, item});
-    json::Value edit = json::Value::object();
-    edit["track"] = track.str();
-    edit["mute"] = true;
+    auto edit = json::Value::object({{"track", track.str()}, {"mute", true}});
     run("track.set", edit);  // advance the replacement so view refreshes
     shell.sync();
     CHECK_FALSE(gestures.canPaste());
@@ -3212,9 +3180,7 @@ TEST_CASE("audit3: history notices branches that share the current head") {
     a.root->setContent(panel.build());
     panel.setVisible(true);
     panel.sync();
-    auto args = json::Value::object();
-    args["name"] = "same-head";
-    args["switch"] = true;
+    auto args = json::Value::object({{"name", "same-head"}, {"switch", true}});
     REQUIRE(a.dispatcher->execute({"branch.create", args, {}}));
     panel.sync();
     CHECK(panel.branches() == std::vector<std::string>{"main", "same-head"});
@@ -3615,12 +3581,7 @@ TEST_CASE("floating panels own their events, resize, sleep and persist placement
     const auto project = f.dir / "song.json";
     auto section = [&](gui::UiPersistence& file) {
         file.add(
-            "windows",
-            [&] {
-                auto v = json::Value::object();
-                v["fx"] = panel.saveLayout();
-                return v;
-            },
+            "windows", [&] { return json::Value::object({{"fx", panel.saveLayout()}}); },
             [&](const json::Value& v) {
                 panel.loadLayout(v.find("fx") ? *v.find("fx") : json::Value());
             });
@@ -4279,8 +4240,7 @@ TEST_CASE("file actions: an offered autosave is never applied to another project
     a.root->frame(false);
     REQUIRE(a.root->find("file.recover.autosave"));
     if (agent) {
-        auto args = json::Value::object();
-        args["path"] = second.string();
+        auto args = json::Value::object({{"path", second.string()}});
         REQUIRE(a.dispatcher->execute({"project.open", args, {}}));
     } else {
         files.openPath(second);
@@ -5455,43 +5415,35 @@ struct SafeLoadRig {
             json::Value out = *real;
             auto plugins = json::Value::array();
             if (listed) {
-                auto p = json::Value::object();
-                p["format"] = "clap";
-                p["id"] = canaryId;
-                p["name"] = "Canary";
+                auto p =
+                    json::Value::object({{"format", "clap"}, {"id", canaryId}, {"name", "Canary"}});
                 // As the engine answers: the mode an override set, and no
                 // suspect once its reports are settled (a "normally" answer).
                 p["mode"] = mode(canaryId);
                 p["stock"] = stock;
                 p["bridgeable"] = bridgeable;
-                auto resolved = json::Value::object();
-                resolved["name"] = "Canary Verb";
-                resolved["vendor"] = "Acme";
-                resolved["version"] = "1.2.0";
+                auto resolved = json::Value::object(
+                    {{"name", "Canary Verb"}, {"vendor", "Acme"}, {"version", "1.2.0"}});
                 p["resolved"] = std::move(resolved);
-                auto suspect = json::Value::object();
-                suspect["build"] = build;
-                suspect["attribution"] = "fault_in_image";
+                auto suspect =
+                    json::Value::object({{"build", build}, {"attribution", "fault_in_image"}});
                 auto incidents = json::Value::array();
                 incidents.push_back(json::Value("aa11"));
                 suspect["incidents"] = std::move(incidents);
                 if (!isSettled("aa11")) p["suspect"] = std::move(suspect);
                 plugins.push_back(std::move(p));
                 if (second) {
-                    auto q = json::Value::object();
-                    q["format"] = "clap";
-                    q["id"] = "com.acme.second";
-                    q["name"] = "Second";
-                    q["mode"] = mode("com.acme.second");
-                    q["stock"] = false;
-                    q["bridgeable"] = true;
-                    auto resolved2 = json::Value::object();
-                    resolved2["name"] = "Second Verb";
-                    resolved2["version"] = "2.0";
+                    auto q = json::Value::object({{"format", "clap"},
+                                                  {"id", "com.acme.second"},
+                                                  {"name", "Second"},
+                                                  {"mode", mode("com.acme.second")},
+                                                  {"stock", false},
+                                                  {"bridgeable", true}});
+                    auto resolved2 =
+                        json::Value::object({{"name", "Second Verb"}, {"version", "2.0"}});
                     q["resolved"] = std::move(resolved2);
-                    auto suspect2 = json::Value::object();
-                    suspect2["build"] = "same";
-                    suspect2["attribution"] = "fault_in_image";
+                    auto suspect2 =
+                        json::Value::object({{"build", "same"}, {"attribution", "fault_in_image"}});
                     auto incidents2 = json::Value::array();
                     incidents2.push_back(json::Value("bb22"));
                     suspect2["incidents"] = std::move(incidents2);
@@ -6448,8 +6400,7 @@ TEST_CASE("the FX window's lane lookup finds an envelope added by the parameter'
     exec("env.add", std::move(add));
     const model::EnvTarget byKey{fx, "gain"};
     CHECK(gui::laneShown(app.head(), byKey));
-    json::Value envArgs = json::Value::object();
-    envArgs["fx"] = fx.str();
+    auto envArgs = json::Value::object({{"fx", fx.str()}});
     REQUIRE(gui::setLaneShown(dispatcher, app.head(), byKey, false, envArgs, 0.0));
     CHECK_FALSE(gui::laneShown(app.head(), byKey));
     REQUIRE(gui::setLaneShown(dispatcher, app.head(), byKey, true, envArgs, 0.0));
@@ -6561,9 +6512,8 @@ TEST_CASE("status: a recording's dropped modulation routes are said in the GUI's
     CHECK(shell.statusNote().find("And 2 more modulations were not copied.") != std::string::npos);
     CHECK(shell.statusNote().find("modulation.add") == std::string::npos);
     // Another warning keeps its words beside it.
-    json::Value other = json::Value::object();
-    other["code"] = "record.overlap";
-    other["message"] = "the take overlaps a locked item";
+    auto other = json::Value::object(
+        {{"code", "record.overlap"}, {"message", "the take overlaps a locked item"}});
     shell.engineEvents({{"record.warning", other}, {"record.warning", warning("mr_1")}});
     CHECK(shell.statusNote().starts_with("the take overlaps a locked item; A modulation"));
 }

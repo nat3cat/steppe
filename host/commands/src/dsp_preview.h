@@ -217,8 +217,7 @@ void registerDspPreview(cmd::Registry& registry, Access app, cmd::Exposure expos
                  "scripts can, through the script player; other plugins need the editor-picture "
                  "extension"}};
     {
-        json::Value args = json::Value::object();
-        args["script"] = "gain";
+        auto args = json::Value::object({{"script", "gain"}});
         json::Value drag = json::Value::object();
         drag["script"] = "gain";
         drag["pointer"] = detail::j(R"([{"action":"drag","x":86,"y":132,"to_x":86,"to_y":92}])");

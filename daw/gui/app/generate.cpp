@@ -80,45 +80,36 @@ Status generateSession(cmd::Dispatcher& dispatcher, const std::filesystem::path&
     // invariant check, so a thousand tracks stay quick).
     auto body = [&]() -> Result<json::Value> {
         for (int i = 0; i < tracks; ++i) {
-            json::Value add = json::Value::object();
-            add["name"] = "Track " + std::to_string(i + 1);
+            auto add = json::Value::object({{"name", "Track " + std::to_string(i + 1)}});
             auto track = run("track.add", std::move(add));
             if (!track) return std::move(track).error();
             const std::string id = (*track)["track"].asString();
-            json::Value audioItem = json::Value::object();
-            audioItem["track"] = id;
-            audioItem["bar"] = 1 + (i % 4);
-            audioItem["audio_file"] = files[static_cast<std::size_t>(i) % files.size()].string();
+            auto audioItem = json::Value::object(
+                {{"track", id},
+                 {"bar", 1 + (i % 4)},
+                 {"audio_file", files[static_cast<std::size_t>(i) % files.size()].string()}});
             auto added = run("item.add", std::move(audioItem));
             if (!added) return std::move(added).error();
             const std::string audioId = (*added)["item"].asString();
             const std::string audioTake = (*added)["take"].asString();
             // Fades on every audio item; every third muted, every third a second
             // take, so the arrange view's item states are all exercised.
-            json::Value fade = json::Value::object();
-            fade["item"] = audioId;
-            fade["fade_in"] = 0.5;
-            fade["fade_out"] = 0.75;
+            auto fade =
+                json::Value::object({{"item", audioId}, {"fade_in", 0.5}, {"fade_out", 0.75}});
             if (i % 3 == 1) fade["mute"] = true;
             if (auto r = run("item.set", std::move(fade)); !r) return std::move(r).error();
             if (i % 3 == 2) {
-                json::Value take = json::Value::object();
-                take["item"] = audioId;
-                take["from"] = audioTake;
+                auto take = json::Value::object({{"item", audioId}, {"from", audioTake}});
                 if (auto r = run("take.add", std::move(take)); !r) return std::move(r).error();
             }
             // Locked last: a locked item refuses every edit, a new take among
             // them (the 18th track has both). The arrange view draws the padlock.
             if (i % 7 == 3) {
-                json::Value lock = json::Value::object();
-                lock["item"] = audioId;
-                lock["locked"] = true;
+                auto lock = json::Value::object({{"item", audioId}, {"locked", true}});
                 if (auto r = run("item.set", std::move(lock)); !r) return std::move(r).error();
             }
-            json::Value midiItem = json::Value::object();
-            midiItem["track"] = id;
-            midiItem["bar"] = 21;
-            midiItem["notation"] = pattern(i);
+            auto midiItem =
+                json::Value::object({{"track", id}, {"bar", 21}, {"notation", pattern(i)}});
             if (auto r = run("item.add", std::move(midiItem)); !r) return std::move(r).error();
         }
         if (tracks > 0) {
@@ -131,9 +122,7 @@ Status generateSession(cmd::Dispatcher& dispatcher, const std::filesystem::path&
             if (auto m = run("timesig.set", fromJson(R"({"bar":35,"meter":"3/4"})")); !m)
                 return std::move(m).error();
             for (const auto& [pos, name] : {std::pair{0, "Intro"}, {32, "Verse"}, {64, "Chorus"}}) {
-                json::Value marker = json::Value::object();
-                marker["pos"] = pos;
-                marker["name"] = name;
+                auto marker = json::Value::object({{"pos", pos}, {"name", name}});
                 if (auto m = run("marker.add", std::move(marker)); !m) return std::move(m).error();
             }
             if (auto g =

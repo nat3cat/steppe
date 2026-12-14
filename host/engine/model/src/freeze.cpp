@@ -72,11 +72,10 @@ void append(json::Value& values, const IdMap<T>& objects, const std::set<Id>& id
         }
 }
 json::Value timing(const Session& s) {
-    json::Value value = json::Value::object();
-    value["sample_rate"] = s.project->sampleRate;
-    value["timebase"] = timebaseSchema().encode(s.project->timebase);
-    value["playrate"] = toJson(*s.project)["playrate"];
-    value["tempo"] = json::Value::array();
+    auto value = json::Value::object({{"sample_rate", s.project->sampleRate},
+                                      {"timebase", timebaseSchema().encode(s.project->timebase)},
+                                      {"playrate", toJson(*s.project)["playrate"]},
+                                      {"tempo", json::Value::array()}});
     for (const auto& e : s.tempo) value["tempo"].push_back(toJson(*e.value));
     value["meters"] = json::Value::array();
     for (const auto& e : s.meters) value["meters"].push_back(toJson(*e.value));

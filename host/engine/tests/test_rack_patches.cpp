@@ -49,8 +49,7 @@ TEST_CASE("factory rack patches: a saved preset of the name wins, and they are n
     Fixture f;
     f.run("track.add", R"({"name": "Patch"})");
     f.run("rack.add", R"({"track": "tr_1"})");
-    json::Value args = json::Value::object();
-    args["name"] = name;
+    auto args = json::Value::object({{"name", name}});
     auto refused = requireError(f.bus->execute({"rack.preset.delete", args, origin}));
     CHECK(refused.code == "rack.preset_factory");
     // Saved under the factory patch's name, the user's version is the one listed and loaded.
@@ -69,8 +68,7 @@ TEST_CASE("factory rack patches: a saved preset of the name wins, and they are n
     CHECK(f.run("rack.preset.list", R"({"factory": true})")["presets"].asArray().size() ==
           patches.size() - 1);
     // Deleting the user's version brings the factory patch back.
-    json::Value del = json::Value::object();
-    del["name"] = name;
+    auto del = json::Value::object({{"name", name}});
     f.run("rack.preset.delete", json::writeCanonical(del));
     CHECK(f.run("rack.preset.list", R"({"factory": true})")["presets"].asArray().size() ==
           patches.size());

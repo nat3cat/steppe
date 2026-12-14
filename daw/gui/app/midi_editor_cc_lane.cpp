@@ -115,10 +115,8 @@ bool CcLane::onPointer(const ui::PointerEvent& e) {
             set["op"] = "cc.set";
             set["number"] = s_.ccNumber;
             for (const CcPoint& p : s_.ccDraft) {
-                json::Value v = json::Value::object();
-                v["beat"] = p.beat - s_.frameShift;
-                v["value"] = p.value;
-                pts.push_back(std::move(v));
+                pts.push_back(
+                    json::Value::object({{"beat", p.beat - s_.frameShift}, {"value", p.value}}));
             }
             set["points"] = std::move(pts);
             ops.push_back(std::move(set));

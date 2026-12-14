@@ -827,9 +827,7 @@ TEST_CASE("clip context: the open drops what breaks the rules and says so") {
             [](json::Value& clip) {
                 json::Value points = json::Value::array();
                 const auto add = [&](double beat, const char* type, const char* a, const char* b) {
-                    json::Value p = json::Value::object();
-                    p["beat"] = beat;
-                    p["type"] = type;
+                    auto p = json::Value::object({{"beat", beat}, {"type", type}});
                     if (std::string(type) == "key") {
                         p["tonic"] = a;
                         p["scale"] = b;
@@ -895,10 +893,8 @@ TEST_CASE("clip context: the open drops what breaks the rules and says so") {
         auto opened = requireValue(openChanged(
             good, f.clip,
             [](json::Value& clip) {
-                json::Value p = json::Value::object();
-                p["beat"] = 1.0 / 3.0;
-                p["type"] = "chord";
-                p["symbol"] = "A7";
+                auto p =
+                    json::Value::object({{"beat", 1.0 / 3.0}, {"type", "chord"}, {"symbol", "A7"}});
                 clip["context"].push_back(std::move(p));
             },
             warnings));

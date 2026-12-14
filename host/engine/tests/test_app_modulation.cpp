@@ -76,9 +76,7 @@ TEST_CASE_FIXTURE(ModulationRig,
     CHECK_FALSE(telemetry.find("high"));
     const std::string lfo =
         run("module.add", R"({"rack": "rk_1", "type": "lfo"})")["module"].asString();
-    json::Value cable = json::Value::object();
-    cable["from"] = lfo + ".out";
-    cable["to"] = "mo_2.in_1";
+    auto cable = json::Value::object({{"from", lfo + ".out"}, {"to", "mo_2.in_1"}});
     run("cable.add", cable);
     auto listed = run("modulation.list", R"({"fx": "fx_1"})");
     REQUIRE(listed["modulations"].size() == 1);
@@ -187,9 +185,7 @@ TEST_CASE_FIXTURE(
     // Something in the route's input, so its target alone decides.
     const std::string lfo =
         run("module.add", R"({"rack": "rk_1", "type": "lfo"})")["module"].asString();
-    json::Value cable = json::Value::object();
-    cable["from"] = lfo + ".out";
-    cable["to"] = "mo_2.in_1";
+    auto cable = json::Value::object({{"from", lfo + ".out"}, {"to", "mo_2.in_1"}});
     run("cable.add", cable);
     const json::Value described = run("fx.describe", R"({"fx": "fx_2", "full": true})");
     const auto param = [&](double id) {
@@ -238,9 +234,7 @@ TEST_CASE_FIXTURE(
             ->asString();
     run("modulation.add", add);
     CHECK_FALSE(run("modulation.list").find("modulations")->at(0).find("inert"));
-    json::Value off = json::Value::object();
-    off["env"] = env;
-    off["active"] = false;
+    auto off = json::Value::object({{"env", env}, {"active", false}});
     run("env.set", off);
     CHECK(run("modulation.list").find("modulations")->at(0).find("inert")->asString() ==
           "envelope");
@@ -359,9 +353,7 @@ TEST_CASE_FIXTURE(ModulationRig,
     const std::string lfo =
         run("module.add", R"({"rack": "rk_1", "type": "lfo"})")["module"].asString();
     for (const char* input : {"mo_2.in_1", "mo_2.in_2", "mo_2.in_3"}) {
-        json::Value cable = json::Value::object();
-        cable["from"] = lfo + ".out";
-        cable["to"] = input;
+        auto cable = json::Value::object({{"from", lfo + ".out"}, {"to", input}});
         run("cable.add", cable);
     }
     auto listed = run("modulation.list");
@@ -584,9 +576,7 @@ struct TakeRoutes : ModulationRig {
         take = added.find("take")->asString();
     }
     std::string takeFx(const char* plugin) {
-        json::Value args = json::Value::object();
-        args["take"] = take;
-        args["plugin"] = plugin;
+        auto args = json::Value::object({{"take", take}, {"plugin", plugin}});
         return run("fx.add", args).find("fx")->asString();
     }
     std::string route(const std::string& fx, const char* param, double depth) {
@@ -623,8 +613,7 @@ TEST_CASE_FIXTURE(
         REQUIRE(all.size() == 1);
         return all[0].second;
     };
-    json::Value which = json::Value::object();
-    which["item"] = item;
+    auto which = json::Value::object({{"item", item}});
     // The active take: live.
     CHECK(inertOf().empty());
     // Another take active (a new, empty one): this one does not play.
@@ -636,9 +625,7 @@ TEST_CASE_FIXTURE(
     which["take"] = take;
     run("take.activate", which);
     CHECK(inertOf().empty());
-    json::Value mute = json::Value::object();
-    mute["item"] = item;
-    mute["mute"] = true;
+    auto mute = json::Value::object({{"item", item}, {"mute", true}});
     run("item.set", mute);
     CHECK(inertOf() == "take");
     mute["mute"] = false;
@@ -670,9 +657,7 @@ TEST_CASE_FIXTURE(
     route(fx, "gain", 0.25);
     // A copy of the take within its item: its FX's copy carries the route,
     // with the same source, parameter and depth, in the same undo step.
-    json::Value copy = json::Value::object();
-    copy["item"] = item;
-    copy["from"] = take;
+    auto copy = json::Value::object({{"item", item}, {"from", take}});
     const auto copied = run("take.add", copy);
     CHECK_FALSE(copied.find("warnings"));
     const auto second = model::Id::parse(copied.find("id")->asString());
@@ -705,9 +690,7 @@ TEST_CASE_FIXTURE(
     // and the whole survives a save and reopen.
     const std::string lfo =
         run("module.add", R"({"rack": "rk_1", "type": "lfo"})").find("module")->asString();
-    json::Value cable = json::Value::object();
-    cable["from"] = lfo + ".out";
-    cable["to"] = "mo_2.in_1";
+    auto cable = json::Value::object({{"from", lfo + ".out"}, {"to", "mo_2.in_1"}});
     run("cable.add", cable);
     takeFx("com.suppleaudio.test.sine");  // an instrument, for the take envelope
     const std::string gain = takeFx("com.suppleaudio.test.fixed-gain");
@@ -720,9 +703,7 @@ TEST_CASE_FIXTURE(
     route(gain, "0", 0.1);
     const std::size_t envelopes = app->view().envelopes.size();
 
-    json::Value copy = json::Value::object();
-    copy["item"] = item;
-    copy["from"] = take;
+    auto copy = json::Value::object({{"item", item}, {"from", take}});
     const auto second = model::Id::parse(run("take.add", copy).find("id")->asString());
     REQUIRE(second);
     {
@@ -743,9 +724,7 @@ TEST_CASE_FIXTURE(
     // The copy made active, its route plays through the copied envelope (not
     // inert: envelope), and the original's waits for its take: here and
     // after a save and reopen.
-    json::Value activate = json::Value::object();
-    activate["item"] = item;
-    activate["take"] = second->str();
+    auto activate = json::Value::object({{"item", item}, {"take", second->str()}});
     run("take.activate", activate);
     const auto inert = [](cmd::Dispatcher& on) {
         auto r = requireValue(on.execute({"modulation.list", j("{}"), kTest}));
@@ -817,9 +796,8 @@ TEST_CASE_FIXTURE(
             ->asString();
     const auto added =
         run("item.add", R"({"track": "tr_3", "bar": 1, "notation": "voice v; 1: C4:w"})");
-    json::Value takeFxArgs = json::Value::object();
-    takeFxArgs["take"] = added.find("take")->asString();
-    takeFxArgs["plugin"] = "com.suppleaudio.test.gain";
+    auto takeFxArgs = json::Value::object(
+        {{"take", added.find("take")->asString()}, {"plugin", "com.suppleaudio.test.gain"}});
     const std::string takeFx = run("fx.add", takeFxArgs).find("fx")->asString();
     const auto route = [&](const char* input, json::Value target, double depth) {
         json::Value args = json::Value::object();
@@ -833,17 +811,11 @@ TEST_CASE_FIXTURE(
     route("in_1", j(R"({"track": "tr_3", "param": "volume"})"), -6);
     route("in_1", j(R"({"track": "tr_3", "param": "pan"})"), 100);
     route("in_2", j(R"({"track": "tr_3", "param": "width"})"), -40);
-    json::Value sendTarget = json::Value::object();
-    sendTarget["route"] = send;
-    sendTarget["param"] = "volume";
+    auto sendTarget = json::Value::object({{"route", send}, {"param", "volume"}});
     route("in_3", sendTarget, 3);
-    json::Value chainTarget = json::Value::object();
-    chainTarget["fx"] = chainFx;
-    chainTarget["param"] = "gain";
+    auto chainTarget = json::Value::object({{"fx", chainFx}, {"param", "gain"}});
     route("in_4", chainTarget, 0.25);
-    json::Value takeTarget = json::Value::object();
-    takeTarget["fx"] = takeFx;
-    takeTarget["param"] = "gain";
+    auto takeTarget = json::Value::object({{"fx", takeFx}, {"param", "gain"}});
     route("in_5", takeTarget, -0.25);
     route("in_6", j(R"({"track": "tr_1", "param": "volume"})"), -3);  // another track's
     REQUIRE(app->view().modulations.size() == 7);
@@ -912,9 +884,7 @@ TEST_CASE_FIXTURE(
     const auto routed = mix(128);
     CHECK(mix(37) == routed);
     CHECK(mix(512) == routed);
-    json::Value off = json::Value::object();
-    off["modulation"] = modulation;
-    off["enabled"] = false;
+    auto off = json::Value::object({{"modulation", modulation}, {"enabled", false}});
     run("modulation.set", off);
     const auto level = mix(128);
     CHECK(std::any_of(level.begin(), level.end(), [](float v) { return v != 0.0f; }));
@@ -956,15 +926,11 @@ TEST_CASE_FIXTURE(
         }
         return n;
     };
-    json::Value dup = json::Value::object();
-    dup["item"] = item;
-    dup["to"] = 8.0;
+    auto dup = json::Value::object({{"item", item}, {"to", 8.0}});
     const auto duplicated = run("item.duplicate", dup);
     CHECK_FALSE(warned(duplicated, "modulation.not_copied"));
     CHECK(routesOnCopies() == 2);
-    json::Value split = json::Value::object();
-    split["item"] = item;
-    split["at"] = 2.0;
+    auto split = json::Value::object({{"item", item}, {"at", 2.0}});
     run("item.split", split);
     CHECK(routesOnCopies() == 3);  // both halves keep it
     run("history.undo");
@@ -976,21 +942,15 @@ TEST_CASE_FIXTURE(
     run("track.add", R"({"name": "Drums"})");  // tr_2
     run("modulate", R"({"target": {"track": "tr_1", "param": "volume"}, "source": "follower",
         "from": "tr_2", "rack": "rk_1"})");
-    json::Value paste = json::Value::object();
-    paste["items"] = json::Value::array();
-    json::Value one = json::Value::object();
-    one["item"] = item;
-    one["track"] = "tr_2";
-    one["position"] = 16.0;
+    auto paste = json::Value::object({{"items", json::Value::array()}});
+    auto one = json::Value::object({{"item", item}, {"track", "tr_2"}, {"position", 16.0}});
     paste["items"].push_back(one);
     const auto before = app->view().modulations.size();
     const auto pasted = run("item.paste", paste);
     CHECK(warned(pasted, "modulation.not_copied", "cycle"));
     CHECK(app->view().modulations.size() == before);
     run("history.undo");
-    json::Value move = json::Value::object();
-    move["item"] = item;
-    move["track"] = "tr_2";
+    auto move = json::Value::object({{"item", item}, {"track", "tr_2"}});
     const auto moved = refusal("item.move", move);
     CHECK(moved.code == "modulation.cycle");
     CHECK(moved.path == "/args/track");
@@ -1029,10 +989,7 @@ TEST_CASE_FIXTURE(
     // Listened, the rack would hear the FX it moves. The refusal is the
     // declared modulation.cycle at the moved-to track, and nothing moves.
     follow(R"({"name": "Listened"})");
-    json::Value move = json::Value::object();
-    move["fx"] = gain;
-    move["track"] = listened;
-    move["index"] = 0;
+    auto move = json::Value::object({{"fx", gain}, {"track", listened}, {"index", 0}});
     const auto moved = refusal("fx.move", move);
     CHECK(moved.code == "modulation.cycle");
     CHECK(moved.path == "/args/track");
@@ -1068,9 +1025,7 @@ TEST_CASE_FIXTURE(FollowedGain,
     // A send to the master, then re-targeted at Listened.
     const std::string route =
         run("route.add", R"({"from": "tr_1", "to": "tr_0"})")["id"].asString();
-    json::Value retarget = json::Value::object();
-    retarget["route"] = route;
-    retarget["to"] = listened;
+    auto retarget = json::Value::object({{"route", route}, {"to", listened}});
     refused("route.set", retarget, "/to", "keep the route's destination");
     json::Value move = j(R"({"track": "tr_1"})");
     move["parent"] = listened;
@@ -1138,9 +1093,7 @@ void CycleVariant::refuse(int variant) {
     std::string rowPath;
     json::Value args = json::Value::object();
     const auto onOther = [&] {
-        json::Value move = json::Value::object();
-        move["rack"] = rack;
-        move["track"] = other;
+        auto move = json::Value::object({{"rack", rack}, {"track", other}});
         run("rack.set", move);
         midiSend(other);
     };
@@ -1178,8 +1131,7 @@ void CycleVariant::refuse(int variant) {
     } else if (variant == 5) {  // a pasted Notes module that follows Other
         midiSend(other);
         const std::string fourth = run("track.add", R"({"name": "Fourth"})")["track"].asString();
-        json::Value addRack = json::Value::object();
-        addRack["track"] = fourth;
+        auto addRack = json::Value::object({{"track", fourth}});
         json::Value copy = json::Value::object();
         copy["modules"] = json::Value::array();
         copy["modules"].push_back(notesIn(run("rack.add", addRack)["rack"].asString(), other));
@@ -1189,8 +1141,7 @@ void CycleVariant::refuse(int variant) {
         args["rack"] = rack;
     } else if (variant == 6) {  // a preset's sourceless Notes module
         const std::string fourth = run("track.add", R"({"name": "Fourth"})")["track"].asString();
-        json::Value addRack = json::Value::object();
-        addRack["track"] = fourth;
+        auto addRack = json::Value::object({{"track", fourth}});
         const std::string keys = run("rack.add", addRack)["rack"].asString();
         notesIn(keys, "");
         json::Value save = j(R"({"name": "Keys"})");
@@ -1210,9 +1161,7 @@ void CycleVariant::refuse(int variant) {
         args = j(R"({"modules": {"keys": {"type": "notes"}}})");
         args["rack"] = rack;
     } else if (variant == 11) {  // a send's source moved to tr_1, its destination kept
-        json::Value send = json::Value::object();
-        send["from"] = other;
-        send["to"] = listened;
+        auto send = json::Value::object({{"from", other}, {"to", listened}});
         name = "route.set";
         path = "/from";
         args["route"] = run("route.add", send)["id"].asString();
@@ -1231,15 +1180,12 @@ void CycleVariant::refuse(int variant) {
         args["source_sends"] = true;
     } else {  // Synth's Out as Other's input (round 199 probe I; 8, 9 round 200 F3; 10)
         const std::string synth = run("track.add", R"({"name": "Synth"})")["track"].asString();
-        json::Value addRack = json::Value::object();
-        addRack["track"] = synth;
+        auto addRack = json::Value::object({{"track", synth}});
         json::Value made = run("rack.add", addRack);
         const std::string synthRack = made["rack"].asString();
         notesIn(synthRack, "");
         midiSend(synth);
-        json::Value send = json::Value::object();
-        send["from"] = other;
-        send["to"] = listened;
+        auto send = json::Value::object({{"from", other}, {"to", listened}});
         run("route.add", send);
         const std::string out = made["out"].asString();
         name = "track.set";
@@ -1249,9 +1195,7 @@ void CycleVariant::refuse(int variant) {
         if (variant == 8) args["parent_send"] = false;
         if (variant == 9) args["parent_send"] = true;  // on already: no new edge
         if (variant == 10) {  // under Listened, its parent send off, then on
-            json::Value move = json::Value::object();
-            move["track"] = other;
-            move["parent"] = listened;
+            auto move = json::Value::object({{"track", other}, {"parent", listened}});
             run("track.move", move);
             json::Value off = j(R"({"parent_send": false})");
             off["track"] = other;
@@ -1303,13 +1247,9 @@ TEST_CASE_FIXTURE(
     run("track.set", R"({"track": "tr_3", "parent_send": false})");
     const auto added = run("item.add", R"({"track": "tr_3", "bar": 1, "notation": "1: C4:w"})");
     const std::string item = added.find("item")->asString();
-    json::Value copy = json::Value::object();
-    copy["item"] = item;
-    copy["from"] = added.find("take")->asString();
+    auto copy = json::Value::object({{"item", item}, {"from", added.find("take")->asString()}});
     const std::string second = run("take.add", copy)["id"].asString();
-    json::Value fx = json::Value::object();
-    fx["take"] = second;
-    fx["plugin"] = "com.suppleaudio.test.gain";
+    auto fx = json::Value::object({{"take", second}, {"plugin", "com.suppleaudio.test.gain"}});
     const std::string gain = run("fx.add", fx)["fx"].asString();
     json::Value modulate = j(R"({"source": "follower", "from": "tr_2", "depth": 0.2})");
     modulate["target"] = json::Value::object();
@@ -1318,8 +1258,7 @@ TEST_CASE_FIXTURE(
     run("modulate", modulate);
     const auto routes = app->view().modulations.size();
     const auto tracks = app->view().tracks.size();
-    json::Value explode = json::Value::object();
-    explode["item"] = item;
+    auto explode = json::Value::object({{"item", item}});
     const auto refused = refusal("item.explode-takes", explode);
     CHECK(refused.code == "modulation.cycle");
     CHECK(refused.path == "/args/item");
@@ -1339,9 +1278,8 @@ TEST_CASE_FIXTURE(
     app->setupFixture(d, "song_with_mod_out");
     const auto added = run("item.add", R"({"track": "tr_1", "bar": 1, "notation": "1: C4:w"})");
     const std::string item = added.find("item")->asString();
-    json::Value fx = json::Value::object();
-    fx["take"] = added.find("take")->asString();
-    fx["plugin"] = "com.suppleaudio.test.gain";
+    auto fx = json::Value::object(
+        {{"take", added.find("take")->asString()}, {"plugin", "com.suppleaudio.test.gain"}});
     const auto takeFx = *model::Id::parse(run("fx.add", fx)["fx"].asString());
     json::Value add = j(R"({"source": {"module": "mo_2", "input": "in_1"}, "depth": 0.25})");
     add["target"] = json::Value::object();
@@ -1363,8 +1301,7 @@ TEST_CASE_FIXTURE(
     REQUIRE(app->head().modulations.size() == model::kMaxModulations);
     for (const char* command : {"item.duplicate", "item.split"}) {
         CAPTURE(command);
-        json::Value args = json::Value::object();
-        args["item"] = item;
+        auto args = json::Value::object({{"item", item}});
         if (std::string_view(command) == "item.split") args["at"] = 2.0;
         const auto refused = refusal(command, args);
         CHECK(refused.code == "modulation.limit");

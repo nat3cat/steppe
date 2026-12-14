@@ -247,31 +247,31 @@ json::Value EngineApp::midiPortsState(bool output) const {
         port["warnings"] = json::Value::array();
         for (const auto& warning : loadWarnings)
             if (warning.port.empty() || warning.port == name) {
-                auto w = json::Value::object();
-                w["device"] = warning.port.empty() ? sectionName : warning.port;
-                w["os_error"] = 0;
-                w["code"] = warning.error.code;
-                w["path"] = warning.error.path;
-                w["message"] = "Skipped malformed MIDI preference record: " + warning.error.message;
-                w["hint"] = warning.error.hint;
+                auto w = json::Value::object(
+                    {{"device", warning.port.empty() ? sectionName : warning.port},
+                     {"os_error", 0},
+                     {"code", warning.error.code},
+                     {"path", warning.error.path},
+                     {"message",
+                      "Skipped malformed MIDI preference record: " + warning.error.message},
+                     {"hint", warning.error.hint}});
                 port["warnings"].push_back(std::move(w));
             }
         for (const auto& warning : warnings)
             if (warning.device == name || warning.device == "MIDI outputs" ||
                 warning.device == "MIDI inputs") {
-                auto w = json::Value::object();
-                w["device"] = warning.device;
-                w["os_error"] = warning.osError;
-                w["message"] = warning.message;
-                w["hint"] = warning.hint;
+                auto w = json::Value::object({{"device", warning.device},
+                                              {"os_error", warning.osError},
+                                              {"message", warning.message},
+                                              {"hint", warning.hint}});
                 port["warnings"].push_back(std::move(w));
             }
         if (found == names.end()) {
-            auto w = json::Value::object();
-            w["device"] = name;
-            w["os_error"] = 0;
-            w["message"] = "MIDI port is not currently available";
-            w["hint"] = "connect the device and explicitly restart the engine";
+            auto w = json::Value::object(
+                {{"device", name},
+                 {"os_error", 0},
+                 {"message", "MIDI port is not currently available"},
+                 {"hint", "connect the device and explicitly restart the engine"}});
             port["warnings"].push_back(std::move(w));
         }
         if (output)
@@ -315,9 +315,8 @@ void registerMidiPortCommands(cmd::Registry& registry) {
         get.examples = {
             {"No devices", json::Value::object(), json::parse(R"({"ports":[]})").value(), "empty"}};
         get.run = [output](const cmd::NoArgs&, cmd::Context& ctx) -> Result<json::Value> {
-            auto result = json::Value::object();
-            result["ports"] = ctx.service<EngineApp>().midiPortsState(output);
-            return result;
+            return json::Value::object(
+                {{"ports", ctx.service<EngineApp>().midiPortsState(output)}});
         };
         registry.add(std::move(get));
         cmd::Command<PortEdit, json::Value> set(prefix + ".set", cmd::Kind::Action);
@@ -372,9 +371,7 @@ void registerMidiPortCommands(cmd::Registry& registry) {
             flag("mtc", args.mtc);
             flag("clock_while_stopped", args.clockWhileStopped);
             SUPPLE_TRY(app.setMidiPort(output, args.port, edits));
-            auto result = json::Value::object();
-            result["ports"] = app.midiPortsState(output);
-            return result;
+            return json::Value::object({{"ports", app.midiPortsState(output)}});
         };
         registry.add(std::move(set));
     }

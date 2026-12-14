@@ -131,9 +131,8 @@ int main(int argc, char** argv) {
             print(scored.error());
             return 1;
         }
-        json::Value result = json::Value::object();
-        result["loss"] = scored->loss.total;
-        result["terms"] = json::Value::object();
+        auto result =
+            json::Value::object({{"loss", scored->loss.total}, {"terms", json::Value::object()}});
         for (const auto& [key, value] : scored->loss.terms) result["terms"][key] = value;
         result["ltas_rms_db"] = scored->ltasRmsDb;
         print(result);

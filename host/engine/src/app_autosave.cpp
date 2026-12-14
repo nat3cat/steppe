@@ -91,9 +91,7 @@ bool EngineApp::captureFxState(model::Id id, Error* failure) {
     auto txid = beginTransaction(origin, "Plug-in state");
     if (!txid) return false;
     // Logged as fx.state.capture, so a merge replays it on another branch.
-    json::Value args = json::Value::object();
-    args["fx"] = id.str();
-    args["state"] = hash;
+    auto args = json::Value::object({{"fx", id.str()}, {"state", hash}});
     record_.invocations.push_back({"fx.state.capture", std::move(args)});
     txn().putBlob(hash, std::make_shared<const model::Blob>(model::Blob{std::move(*saved)}));
     model::FxInstance next = *fx;

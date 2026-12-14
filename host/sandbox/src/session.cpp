@@ -127,13 +127,12 @@ Status validate(const SessionSettings& s) {
 }
 
 json::Value toJson(const SessionSettings& s) {
-    json::Value v = json::Value::object();
-    v["sample_rate"] = s.sampleRate;
-    v["block_size"] = s.blockSize;
-    v["tempo"] = s.tempo;
-    v["meter"] = std::to_string(s.numerator) + "/" + std::to_string(s.denominator);
-    v["tail_limit_s"] = s.tailLimitSeconds;
-    return v;
+    return json::Value::object(
+        {{"sample_rate", s.sampleRate},
+         {"block_size", s.blockSize},
+         {"tempo", s.tempo},
+         {"meter", std::to_string(s.numerator) + "/" + std::to_string(s.denominator)},
+         {"tail_limit_s", s.tailLimitSeconds}});
 }
 
 // --- timing ------------------------------------------------------------------------
@@ -504,8 +503,7 @@ Result<json::Value> Session::paramGet(std::string_view id, std::span<const std::
     }
     const auto infos = in.params();
     auto describeOne = [&](const host::ParamInfo& p) -> Result<json::Value> {
-        json::Value item = json::Value::object();
-        item["name"] = p.name;
+        auto item = json::Value::object({{"name", p.name}});
         auto v = in.paramValue(p.id);
         if (!v)
             return Error(
@@ -558,8 +556,7 @@ Result<json::Value> Session::paramSet(std::string_view id, const json::Value& va
     std::vector<std::string> keys;
     for (const auto& m : values.asObject()) keys.push_back(m.key);
     if (l.info.semantic) {
-        json::Value merge = json::Value::object();
-        merge["params"] = values;
+        auto merge = json::Value::object({{"params", values}});
         auto st = l.instance->setPatch(json::writeCompact(merge), CLAP_SUPPLE_SET_MERGE);
         if (!st) return rebase(std::move(st).error(), "/params", "/values");
         auto set = paramGet(id, keys);
@@ -674,11 +671,10 @@ Result<fs::path> Session::presetSave(std::string_view id, std::string_view name,
                      "/name",
                      "1-64 characters from A-Z a-z 0-9 space _ . + -, not starting "
                      "with '.' or a space");
-    json::Value doc = json::Value::object();
-    doc["schema"] = "supple.preset/1.0";
-    doc["plugin"] = l.info.id;
-    doc["plugin_name"] = l.info.name;
-    doc["name"] = std::string(name);
+    auto doc = json::Value::object({{"schema", "supple.preset/1.0"},
+                                    {"plugin", l.info.id},
+                                    {"plugin_name", l.info.name},
+                                    {"name", std::string(name)}});
     json::Value t = json::Value::array();
     for (const auto& tag : tags) t.push_back(tag);
     doc["tags"] = std::move(t);
@@ -992,12 +988,11 @@ Result<const RenderRecord*> Session::render(const RenderInput& input) {
                                          std::to_string(m.denominator));
         midi["notes"] = json::Value::array();
         for (const auto& note : input.notes->notes) {
-            json::Value n = json::Value::object();
-            n["start"] = note.start;
-            n["length"] = note.length;
-            n["pitch"] = static_cast<int>(note.pitch);
-            n["velocity"] = static_cast<int>(note.velocity);
-            n["channel"] = static_cast<int>(note.channel);
+            auto n = json::Value::object({{"start", note.start},
+                                          {"length", note.length},
+                                          {"pitch", static_cast<int>(note.pitch)},
+                                          {"velocity", static_cast<int>(note.velocity)},
+                                          {"channel", static_cast<int>(note.channel)}});
             midi["notes"].push_back(std::move(n));
         }
         auto sidecar = rec.path;
@@ -1043,18 +1038,16 @@ Status Session::setSettings(const SessionSettings& s) {
 }
 
 json::Value Session::summary() const {
-    json::Value v = json::Value::object();
-    v["settings"] = toJson(settings_);
+    auto v = json::Value::object({{"settings", toJson(settings_)}});
     json::Value chain = json::Value::array();
     for (const auto& id : chain_) chain.push_back(id);
     v["chain"] = std::move(chain);
     json::Value ins = json::Value::object();
     for (const auto& [id, l] : instances_) {
-        json::Value i = json::Value::object();
-        i["plugin"] = l->info.id;
-        i["name"] = l->info.name;
-        i["instrument"] = l->info.instrument;
-        i["semantic"] = l->info.semantic;
+        auto i = json::Value::object({{"plugin", l->info.id},
+                                      {"name", l->info.name},
+                                      {"instrument", l->info.instrument},
+                                      {"semantic", l->info.semantic}});
         ins[id] = std::move(i);
     }
     v["instances"] = std::move(ins);

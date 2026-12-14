@@ -592,13 +592,11 @@ json::Value Inventory::bridgesJson() const {
     auto list = json::Value::array();
     const auto plugins = entries();
     for (const BridgeEntry* entry : bridges()) {
-        auto item = json::Value::object();
-        item["id"] = static_cast<long long>(entry->id);
-        item["state"] = entry->ended ? "ended" : "running";
+        auto item = json::Value::object({{"id", static_cast<long long>(entry->id)},
+                                         {"state", entry->ended ? "ended" : "running"}});
         if (entry->ended) {
-            auto ended = json::Value::object();
-            ended["how"] = diagctx::bridgeHowName(entry->how);
-            ended["code"] = static_cast<long long>(entry->status);
+            auto ended = json::Value::object({{"how", diagctx::bridgeHowName(entry->how)},
+                                              {"code", static_cast<long long>(entry->status)}});
             item["ended"] = std::move(ended);
         }
         auto instances = json::Value::array();
@@ -660,18 +658,15 @@ const PluginEntry* Inventory::entryOfThread(const ThreadTrace& thread, std::uint
 json::Value Inventory::pluginsJson(const TraceSnapshot* trace, std::uint16_t bridge) const {
     auto plugins = json::Value::array();
     for (const PluginEntry* entry : entries()) {
-        auto item = json::Value::object();
-        item["id"] = static_cast<long long>(entry->ordinal);
-        item["kind"] = diagctx::instanceKindName(entry->kind);
-        item["origin"] = diagctx::instanceOriginName(entry->origin);
-        item["mode"] = diagctx::instanceModeName(entry->mode);
-        item["state"] = diagctx::instanceStateName(entry->state);
+        auto item = json::Value::object({{"id", static_cast<long long>(entry->ordinal)},
+                                         {"kind", diagctx::instanceKindName(entry->kind)},
+                                         {"origin", diagctx::instanceOriginName(entry->origin)},
+                                         {"mode", diagctx::instanceModeName(entry->mode)},
+                                         {"state", diagctx::instanceStateName(entry->state)}});
         if (entry->bridge != 0) item["bridge"] = static_cast<long long>(entry->bridge);
         if (trace)
             if (const std::string* id = buildOf(*trace, *entry, bridge)) {
-                auto build = json::Value::object();
-                build["format"] = moduleFormat();
-                build["id"] = *id;
+                auto build = json::Value::object({{"format", moduleFormat()}, {"id", *id}});
                 item["build"] = std::move(build);
             }
         const char* const keys[diagctx::kTextFields]{"name", "vendor", "version", "plugin_id"};
@@ -687,11 +682,10 @@ json::Value Inventory::pluginsJson(const TraceSnapshot* trace, std::uint16_t bri
                                    thread.entryGeneration != entry->generation)
                                 : entryOfThread(thread, bridge) != entry)
                     continue;
-                auto active = json::Value::object();
-                active["entry"] = diagctx::entryName(thread.entry);
-                active["thread"] = at;
-                active["match"] = thread.role == Role::Fault ? "thread" : "other_thread";
-                executing.push_back(std::move(active));
+                executing.push_back(json::Value::object(
+                    {{"entry", diagctx::entryName(thread.entry)},
+                     {"thread", at},
+                     {"match", thread.role == Role::Fault ? "thread" : "other_thread"}}));
             }
         }
         if (executing.size() != 0) item["executing"] = std::move(executing);
@@ -760,10 +754,9 @@ json::Value Inventory::attributionJson(const TraceSnapshot* trace, std::uint16_t
             }
         }
     }
-    auto result = json::Value::object();
-    result["confidence"] = confidence;
-    result["plugin"] = plugin ? json::Value(static_cast<long long>(*plugin)) : json::Value();
-    return result;
+    return json::Value::object(
+        {{"confidence", confidence},
+         {"plugin", plugin ? json::Value(static_cast<long long>(*plugin)) : json::Value()}});
 }
 
 json::Value Inventory::droppedJson(const TraceSnapshot* trace) const {
@@ -811,8 +804,7 @@ json::Value Inventory::commandsJson(const TraceSnapshot* trace) const {
     auto commands = json::Value::array();
     if (!trace) return commands;
     for (const auto& crumb : trace->commands) {
-        auto item = json::Value::object();
-        item["seq"] = static_cast<long long>(crumb.seq);
+        auto item = json::Value::object({{"seq", static_cast<long long>(crumb.seq)}});
         const std::string* name = commandName(crumb.nameId);
         item["name"] = name ? *name : std::string("unknown");
         item["origin"] = diagctx::commandOriginName(crumb.origin);

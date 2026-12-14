@@ -1434,12 +1434,10 @@ TEST_CASE("a comp's seam: found and hit where the take changes, dragged with tak
     const model::Session& s0 = f.app->head();
     const double start = f.item(it).position, length = f.item(it).length;
     // A comp made by an agent: the middle third plays the other take.
-    json::Value args = json::Value::object();
-    args["item"] = it.str();
-    json::Value span = json::Value::object();
-    span["from"] = start + length / 3;
-    span["to"] = start + 2 * length / 3;
-    span["index"] = static_cast<std::int64_t>(1 - heard);
+    auto args = json::Value::object({{"item", it.str()}});
+    auto span = json::Value::object({{"from", start + length / 3},
+                                     {"to", start + 2 * length / 3},
+                                     {"index", static_cast<std::int64_t>(1 - heard)}});
     args["spans"] = json::Value::array();
     args["spans"].push_back(span);
     REQUIRE(f.dispatcher->execute({"take.comp", args, kUi}));
@@ -1568,13 +1566,10 @@ TEST_CASE("a seam dragged against the next one: the comp is still one comp from 
     auto [it, heard] = twoTakeItem(f);
     const model::Id track = f.item(it).track;
     const double start = f.item(it).position, length = f.item(it).length;
-    json::Value args = json::Value::object();
-    args["item"] = it.str();
-    args["crossfade"] = 0.5;
-    json::Value span = json::Value::object();
-    span["from"] = start + length / 3;
-    span["to"] = start + 2 * length / 3;
-    span["index"] = static_cast<std::int64_t>(1 - heard);
+    auto args = json::Value::object({{"item", it.str()}, {"crossfade", 0.5}});
+    auto span = json::Value::object({{"from", start + length / 3},
+                                     {"to", start + 2 * length / 3},
+                                     {"index", static_cast<std::int64_t>(1 - heard)}});
     args["spans"] = json::Value::array();
     args["spans"].push_back(span);
     REQUIRE(f.dispatcher->execute({"take.comp", args, kUi}));
@@ -1641,16 +1636,15 @@ TEST_CASE("a hand-set seam elsewhere survives a seam drag and a lane click") {
     const model::Id track = f.item(it).track;
     const double start = f.item(it).position, length = f.item(it).length;
     // Four pieces by an agent, heard, other, heard, other; seams 20 ms equal power.
-    json::Value args = json::Value::object();
-    args["item"] = it.str();
-    args["crossfade"] = 0.02;
-    args["crossfade_shape"] = "cos";
-    args["spans"] = json::Value::array();
+    auto args = json::Value::object({{"item", it.str()},
+                                     {"crossfade", 0.02},
+                                     {"crossfade_shape", "cos"},
+                                     {"spans", json::Value::array()}});
     for (int k = 0; k < 4; ++k) {
-        json::Value span = json::Value::object();
-        span["from"] = start + length * k / 4;
-        span["to"] = start + length * (k + 1) / 4;
-        span["index"] = static_cast<std::int64_t>(k % 2 == 0 ? heard : other);
+        auto span =
+            json::Value::object({{"from", start + length * k / 4},
+                                 {"to", start + length * (k + 1) / 4},
+                                 {"index", static_cast<std::int64_t>(k % 2 == 0 ? heard : other)}});
         args["spans"].push_back(span);
     }
     REQUIRE(f.dispatcher->execute({"take.comp", args, kUi}));
@@ -1761,12 +1755,10 @@ TEST_CASE("a comp piece's take badge switches it with take.comp, joining its nei
     auto [it, heard] = twoTakeItem(f);
     const model::Id track = f.item(it).track;
     const double start = f.item(it).position, length = f.item(it).length;
-    json::Value args = json::Value::object();
-    args["item"] = it.str();
-    json::Value span = json::Value::object();
-    span["from"] = start + length / 3;
-    span["to"] = start + 2 * length / 3;
-    span["index"] = static_cast<std::int64_t>(1 - heard);
+    auto args = json::Value::object({{"item", it.str()}});
+    auto span = json::Value::object({{"from", start + length / 3},
+                                     {"to", start + 2 * length / 3},
+                                     {"index", static_cast<std::int64_t>(1 - heard)}});
     args["spans"] = json::Value::array();
     args["spans"].push_back(span);
     REQUIRE(f.dispatcher->execute({"take.comp", args, kUi}));
@@ -1805,9 +1797,7 @@ TEST_CASE("a swipe on a looped item splits it and switches the middle, with hard
     if (!f.ok) return;
     auto [it, heard] = twoTakeItem(f);
     const model::Id track = f.item(it).track;
-    json::Value loop = json::Value::object();
-    loop["item"] = it.str();
-    loop["loop"] = true;
+    auto loop = json::Value::object({{"item", it.str()}, {"loop", true}});
     REQUIRE(f.dispatcher->execute({"item.set", loop, kUi}));
     f.sync();
     auto& sent = recordSteps(f);
@@ -1875,9 +1865,7 @@ TEST_CASE("an edit-grouped track comps every member with take.comp; a member tha
     const auto other = requireValue(
         f.dispatcher->execute({"track.add", json::parse(R"({"name":"Room"})").value(), kUi}));
     const model::Id room = *model::Id::parse(other.find("track")->asString());
-    json::Value copy = json::Value::object();
-    copy["item"] = it.str();
-    copy["to"] = position + length + 8;
+    auto copy = json::Value::object({{"item", it.str()}, {"to", position + length + 8}});
     const auto copied = requireValue(f.dispatcher->execute({"item.duplicate", copy, kUi}));
     json::Value move = json::Value::object();
     REQUIRE(copied.find("id"));
@@ -1885,15 +1873,12 @@ TEST_CASE("an edit-grouped track comps every member with take.comp; a member tha
     move["track"] = room.str();
     move["position"] = position;
     REQUIRE(f.dispatcher->execute({"item.move", move, kUi}));
-    json::Value group = json::Value::object();
-    group["name"] = "Kit";
-    group["members"] = json::Value::array();
+    auto group = json::Value::object({{"name", "Kit"}, {"members", json::Value::array()}});
     group["members"].push_back(track.str());
     group["members"].push_back(room.str());
     auto made = requireValue(f.dispatcher->execute({"group.add", group, kUi}));
-    json::Value links = json::Value::object();
-    links["group"] = made.find("group")->asString();
-    links["links"] = json::Value::array();
+    auto links = json::Value::object(
+        {{"group", made.find("group")->asString()}, {"links", json::Value::array()}});
     links["links"].push_back("edit");
     REQUIRE(f.dispatcher->execute({"group.set", links, kUi}));
     f.sync();
@@ -1946,15 +1931,12 @@ TEST_CASE("an edit-grouped track comps every member with take.comp; a member tha
     // A fade of the member's middle piece set for it alone (bypass_groups, as
     // an agent can): its comp no longer reads like the group's (take.comp.get
     // lists it in differing_members), and its seams, only its, are broken.
-    json::Value fade = json::Value::object();
-    fade["item"] = idOf(f, roomPieces[1]).str();
-    fade["fade_in"] = 0.3;
-    fade["bypass_groups"] = true;
+    auto fade = json::Value::object(
+        {{"item", idOf(f, roomPieces[1]).str()}, {"fade_in", 0.3}, {"bypass_groups", true}});
     REQUIRE(f.dispatcher->execute({"item.set", fade, kUi}));
     f.sync();
     {
-        json::Value ask = json::Value::object();
-        ask["item"] = it.str();
+        auto ask = json::Value::object({{"item", it.str()}});
         const auto back = requireValue(f.dispatcher->execute({"take.comp.get", ask, kUi}));
         const json::Value* differing = back.find("differing_members");
         REQUIRE(differing);
@@ -1967,8 +1949,7 @@ TEST_CASE("an edit-grouped track comps every member with take.comp; a member tha
         for (const auto& seam : roomSeams) CHECK(seam.differs);
     }
     auto differing = [&] {
-        json::Value ask = json::Value::object();
-        ask["item"] = it.str();
+        auto ask = json::Value::object({{"item", it.str()}});
         const auto back = requireValue(f.dispatcher->execute({"take.comp.get", ask, kUi}));
         std::vector<std::string> out;
         for (const auto& t : back.find("differing_members")->asArray()) out.push_back(t.asString());
@@ -2061,41 +2042,28 @@ Band bandOf(Fixture& f, bool locked) {
          kUi}));
     b.other = *model::Id::parse(other.find("track")->asString());
     if (locked) {
-        json::Value copy = json::Value::object();
-        copy["item"] = it.str();
-        copy["to"] = position + length + 8;
+        auto copy = json::Value::object({{"item", it.str()}, {"to", position + length + 8}});
         const auto copied = requireValue(f.dispatcher->execute({"item.duplicate", copy, kUi}));
         b.otherItem = *model::Id::parse(copied.find("id")->asString());
-        json::Value move = json::Value::object();
-        move["item"] = b.otherItem.str();
-        move["track"] = b.other.str();
-        move["position"] = position;
+        auto move = json::Value::object(
+            {{"item", b.otherItem.str()}, {"track", b.other.str()}, {"position", position}});
         REQUIRE(f.dispatcher->execute({"item.move", move, kUi}));
-        json::Value lock = json::Value::object();
-        lock["item"] = b.otherItem.str();
-        lock["locked"] = true;
+        auto lock = json::Value::object({{"item", b.otherItem.str()}, {"locked", true}});
         REQUIRE(f.dispatcher->execute({"item.set", lock, kUi}));
     } else {
-        json::Value add = json::Value::object();
-        add["track"] = b.other.str();
-        add["position"] = position;
-        add["notation"] = "1: C2:q r:*";
+        auto add = json::Value::object(
+            {{"track", b.other.str()}, {"position", position}, {"notation", "1: C2:q r:*"}});
         auto bass = requireValue(f.dispatcher->execute({"item.add", add, kUi}));
         b.otherItem = *model::Id::parse(bass.find("item")->asString());
-        json::Value len = json::Value::object();
-        len["item"] = b.otherItem.str();
-        len["length"] = length;
+        auto len = json::Value::object({{"item", b.otherItem.str()}, {"length", length}});
         REQUIRE(f.dispatcher->execute({"item.set", len, kUi}));
     }
-    json::Value group = json::Value::object();
-    group["name"] = "Band";
-    group["members"] = json::Value::array();
+    auto group = json::Value::object({{"name", "Band"}, {"members", json::Value::array()}});
     group["members"].push_back(b.track.str());
     group["members"].push_back(b.other.str());
     auto made = requireValue(f.dispatcher->execute({"group.add", group, kUi}));
-    json::Value links = json::Value::object();
-    links["group"] = made.find("group")->asString();
-    links["links"] = json::Value::array();
+    auto links = json::Value::object(
+        {{"group", made.find("group")->asString()}, {"links", json::Value::array()}});
     links["links"].push_back("edit");
     REQUIRE(f.dispatcher->execute({"group.set", links, kUi}));
     f.sync();
@@ -2210,12 +2178,10 @@ TEST_CASE("a comp's warnings go to the status note; the badge wins over a seam b
     const double start = f.item(it).position, length = f.item(it).length;
     // A comp with a 2 s crossfade: at 16 px a second, each seam's crossfade
     // is 32 px wide, so the left piece's badge reaches the seam's zone.
-    json::Value args = json::Value::object();
-    args["item"] = it.str();
-    json::Value span = json::Value::object();
-    span["from"] = start + length / 3;
-    span["to"] = start + 2 * length / 3;
-    span["index"] = static_cast<std::int64_t>(1 - heard);
+    auto args = json::Value::object({{"item", it.str()}});
+    auto span = json::Value::object({{"from", start + length / 3},
+                                     {"to", start + 2 * length / 3},
+                                     {"index", static_cast<std::int64_t>(1 - heard)}});
     args["spans"] = json::Value::array();
     args["spans"].push_back(span);
     args["crossfade"] = 2.0;
@@ -2253,9 +2219,7 @@ model::Id fourTakeItem(Fixture& f) {
         if (e.value->takes.size() == 2) it = e.id;
     REQUIRE(it);
     for (int k = 0; k < 2; ++k) {
-        json::Value add = json::Value::object();
-        add["item"] = it->str();
-        add["from"] = f.item(*it).takes[0].str();
+        auto add = json::Value::object({{"item", it->str()}, {"from", f.item(*it).takes[0].str()}});
         REQUIRE(f.dispatcher->execute({"take.add", std::move(add), kUi}));
     }
     f.sync();
@@ -2423,8 +2387,7 @@ TEST_CASE("arrange menu consolidates audio and heals compatible splits with shar
     });
     if (!f.ok) return;
     const auto audio = f.itemOnRow(0), midi = f.itemOnRow(1, true);
-    auto args = json::Value::object();
-    args["item"] = audio.str();
+    auto args = json::Value::object({{"item", audio.str()}});
     const auto span = model::itemSpan(f.app->head(), f.item(audio));
     args["at"] = f.app->head().timeMap->beatAt((span.startSec + span.endSec) / 2);
     auto split = requireValue(f.dispatcher->execute({"item.split", args, kUi}));
@@ -3465,18 +3428,12 @@ TEST_CASE("audio warp handles drag once and render hits on the waveform") {
     if (!f.ok) return;
     const auto item = f.itemOnRow(0);
     const auto take = *f.item(item).activeTake;
-    auto set = json::Value::object();
-    set["item"] = item.str();
-    set["loop"] = false;
+    auto set = json::Value::object({{"item", item.str()}, {"loop", false}});
     REQUIRE(f.dispatcher->execute({"item.set", set, kUi}));
-    auto hits = json::Value::object();
-    hits["take"] = take.str();
-    hits["positions"] = *json::parse("[0.4,0.7,1.1]");
+    auto hits =
+        json::Value::object({{"take", take.str()}, {"positions", *json::parse("[0.4,0.7,1.1]")}});
     REQUIRE(f.dispatcher->execute({"take.hits.set", hits, kUi}));
-    auto anchor = json::Value::object();
-    anchor["take"] = take.str();
-    anchor["source_pos"] = .7;
-    anchor["item_pos"] = .6;
+    auto anchor = json::Value::object({{"take", take.str()}, {"source_pos", .7}, {"item_pos", .6}});
     REQUIRE(f.dispatcher->execute({"take.stretch.add", anchor, kUi}));
     auto viewport = f.view->viewport();
     viewport.pixelsPerSecond = 150;
@@ -3539,10 +3496,9 @@ TEST_CASE("audio slice menu workflow detects missing hits then commits its pure 
                 static_cast<float>(.8 * std::exp(-double(i) / 400) * std::cos(double(i) * .08));
     const auto path = f.dir / "attacks.wav";
     REQUIRE(audio::writeWav(path, audio));
-    auto args = json::Value::object();
-    args["track"] = f.item(f.itemOnRow(0)).track.str();
-    args["audio_file"] = path.string();
-    args["position"] = 0;
+    auto args = json::Value::object({{"track", f.item(f.itemOnRow(0)).track.str()},
+                                     {"audio_file", path.string()},
+                                     {"position", 0}});
     auto added = requireValue(f.dispatcher->execute({"item.add", args, kUi}));
     const auto item = *model::Id::parse(added.find("item")->asString());
     const auto count = f.app->head().items.size();

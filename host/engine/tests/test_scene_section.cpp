@@ -190,8 +190,7 @@ TEST_CASE("scene.insert is one undo step, and survives save and reopen") {
     CHECK(l.describe() == after);
     // Save and reopen keep the items, the section and the scenes.
     // The path goes in as a JSON value, not pasted into text: a Windows path has backslashes.
-    auto file = json::Value::object();
-    file["path"] = (l.root / "song.json").string();
+    auto file = json::Value::object({{"path", (l.root / "song.json").string()}});
     l.runArgs("project.save", file);
     l.runArgs("project.open", file);
     CHECK(l.describe() == after);
@@ -513,8 +512,7 @@ TEST_CASE("scene.capture refuses a capture that would take the project past the 
     for (int k = 2; k < 17; ++k) l.run("track.add", "{}");
     for (std::size_t k = 2; k < 964; ++k) l.run("scene.add", "{}");
     const auto path = l.root / ("full-clips." + std::string(supple::product::kSlug));
-    auto save = json::Value::object();
-    save["path"] = path.string();
+    auto save = json::Value::object({{"path", path.string()}});
     l.runArgs("project.save", save);
     auto doc = json::parse(*readTextFile(path)).value();
     auto& ids = doc["project"]["next_ids"];
@@ -528,18 +526,16 @@ TEST_CASE("scene.capture refuses a capture that would take the project past the 
         for (int track = 1; track <= 17 && made < model::kMaxClips; ++track, ++made, ++clip) {
             const std::string t = "tk_" + std::to_string(take++),
                               m = "mi_" + std::to_string(midi++);
-            auto row = json::Value::object();
-            row["track"] = "tr_" + std::to_string(track);
-            row["scene"] = "sc_" + std::to_string(scene);
-            row["kind"] = "midi";
+            auto row = json::Value::object({{"track", "tr_" + std::to_string(track)},
+                                            {"scene", "sc_" + std::to_string(scene)},
+                                            {"kind", "midi"}});
             auto takes = json::Value::array();
             takes.push_back(t);
             row["takes"] = takes;
             row["active_take"] = t;
             row["length"] = 4.0;
             doc["clips"]["cl_" + std::to_string(clip)] = row;
-            auto tk = json::Value::object();
-            tk["source"] = m;
+            auto tk = json::Value::object({{"source", m}});
             doc["takes"][t] = tk;
             doc["sources"]["midi"][m] =
                 j(R"({"sequence": {"ppq": 960, "length": 3840, "notes": []}})");
@@ -577,8 +573,7 @@ TEST_CASE("scene.capture refuses when a clip's audio would not fit beside the ar
     args["audio_file"] = l.wav("b.wav", 1.0, .5f).string();
     l.runArgs("clip.add", args);
     const auto path = l.root / ("full." + std::string(supple::product::kSlug));
-    auto save = json::Value::object();
-    save["path"] = path.string();
+    auto save = json::Value::object({{"path", path.string()}});
     l.runArgs("project.save", save);
     auto doc = json::parse(*readTextFile(path)).value();
     for (auto& m : doc["sources"]["media"].asObject()) m.value["frames"] = 1 << 26;
@@ -746,8 +741,7 @@ TEST_CASE("write_context writes each scene's harmony under its section, in one u
     CHECK(l.head().context.size() == 10);
     CHECK(l.run("context.get", R"({"from": 8, "to": 40})")["text"].asString() == text);
     // The harmony is part of the project: save and reopen keep it, and the sections.
-    auto file = json::Value::object();
-    file["path"] = (l.root / "song.json").string();
+    auto file = json::Value::object({{"path", (l.root / "song.json").string()}});
     l.runArgs("project.save", file);
     l.runArgs("project.open", file);
     CHECK(l.run("context.get", R"({"from": 8, "to": 40})")["text"].asString() == text);

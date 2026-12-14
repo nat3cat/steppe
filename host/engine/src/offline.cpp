@@ -232,8 +232,7 @@ std::string upstreamFingerprint(const Session& source, Id target, const Session*
         for (Id id : ids)
             if (!exists(id)) remap[id] = Id{id.kind, 0x40000000u + ++made[id.kind]};
     }
-    json::Value value = json::Value::object();
-    value["project"] = model::toJson(*s.project);
+    auto value = json::Value::object({{"project", model::toJson(*s.project)}});
     const auto every = [&](const char* key, const auto& objects) {
         json::Value list = json::Value::array();
         for (const auto& e : objects) list.push_back(model::toJson(*e.value));

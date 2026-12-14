@@ -76,15 +76,13 @@ std::unique_ptr<ui::Node> HistoryPanel::build() {
             if (actions_.onError) actions_.onError("switch to a branch to merge it into main");
             return;
         }
-        json::Value args = json::Value::object();
-        args["from"] = current_;
+        auto args = json::Value::object({{"from", current_}});
         if (exec("branch.merge", std::move(args))) (void)switchBranch("main");
     });
     branchRow.emplace<ui::Button>("history.delete", "Delete", [this] {
         if (!branchList_ || !branchList_->selected()) return;
         const std::string name = branches_[*branchList_->selected()];
-        json::Value args = json::Value::object();
-        args["name"] = name;
+        auto args = json::Value::object({{"name", name}});
         if (exec("branch.delete", std::move(args))) reloadHistory();
     });
     branchList_ = &panel->emplace<ui::List>("history.branches");
@@ -215,9 +213,7 @@ void HistoryPanel::reloadHistory() {
 void HistoryPanel::pollLog() {
     const auto& records = app_.records();
     if (records.empty() || static_cast<std::int64_t>(records.back().seq) <= lastSeq_) return;
-    json::Value args = json::Value::object();
-    args["since"] = lastSeq_;
-    args["limit"] = 500;
+    auto args = json::Value::object({{"since", lastSeq_}, {"limit", 500}});
     auto r = dispatcher_.execute({"log.list", std::move(args), kOrigin});
     if (!r) return;
     const bool atEnd =
@@ -267,8 +263,7 @@ Status HistoryPanel::jumpTo(std::size_t row) {
 }
 
 Status HistoryPanel::switchBranch(const std::string& name) {
-    json::Value args = json::Value::object();
-    args["name"] = name;
+    auto args = json::Value::object({{"name", name}});
     auto r = exec("branch.switch", std::move(args));
     if (!r) return std::move(r).error();
     reloadHistory();
@@ -277,8 +272,7 @@ Status HistoryPanel::switchBranch(const std::string& name) {
 
 Status HistoryPanel::createBranch(const std::string& name) {
     if (name.empty()) return Error("gui.history", "give the branch a name");
-    json::Value args = json::Value::object();
-    args["name"] = name;
+    auto args = json::Value::object({{"name", name}});
     auto r = exec("branch.create", std::move(args));
     if (!r) return std::move(r).error();
     if (newBranch_) newBranch_->setText("");

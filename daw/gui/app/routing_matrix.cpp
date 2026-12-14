@@ -454,8 +454,9 @@ Result<json::Value> RoutingMatrix::exec(const std::string& command, json::Value 
 
 Status RoutingMatrix::reload() {
     if (hardwareAudioMode_) return reloadHardwareAudio();
-    auto args = json::Value::object();
-    args["mode"] = hardwareMidiMode_ ? "hardware_midi" : midiMode_ ? "midi" : "audio";
+    auto args = json::Value::object({{"mode", hardwareMidiMode_ ? "hardware_midi"
+                                              : midiMode_       ? "midi"
+                                                                : "audio"}});
     auto m = dispatcher_.execute({"route.matrix", std::move(args), kOrigin});
     if (!m) return std::move(m).error();
     auto list = dispatcher_.execute({"route.list", json::Value::object(), kOrigin});
@@ -713,9 +714,7 @@ void RoutingMatrix::open(std::optional<ui::Rect> anchor) {
         const std::string value = tap;
         taps_.push_back(&row.emplace<ui::Button>(id, label, [this, value] {
             (void)setSends("Send tap", [&](const MatrixModel::Send&) -> std::optional<json::Value> {
-                json::Value v = json::Value::object();
-                v["tap"] = value;
-                return v;
+                return json::Value::object({{"tap", value}});
             });
         }));
     }
@@ -820,9 +819,7 @@ void RoutingMatrix::open(std::optional<ui::Rect> anchor) {
             if (const auto* x = sendById(id)) all = all && x->phaseInvert;
         (void)setSends("Send polarity",
                        [&](const MatrixModel::Send&) -> std::optional<json::Value> {
-                           json::Value v = json::Value::object();
-                           v["phase_invert"] = !all;
-                           return v;
+                           return json::Value::object({{"phase_invert", !all}});
                        });
     });
     phase_->layout.width = ui::SizeRule::fixed(44);
@@ -831,9 +828,7 @@ void RoutingMatrix::open(std::optional<ui::Rect> anchor) {
         for (const auto& id : selectedSends())
             if (const auto* x = sendById(id)) all = all && x->mute;
         (void)setSends("Send mute", [&](const MatrixModel::Send&) -> std::optional<json::Value> {
-            json::Value v = json::Value::object();
-            v["mute"] = !all;
-            return v;
+            return json::Value::object({{"mute", !all}});
         });
     });
     status_ = &panel->emplace<ui::Label>("routing.status", "", ui::Font::Ui, "small", "ink-quiet");
@@ -1089,8 +1084,7 @@ namespace {
 
 // route.add's arguments for a cell's pair to its destination.
 json::Value addArgs(const MatrixModel::Source& s, const MatrixModel::Destination& d, bool midi) {
-    json::Value args = json::Value::object();
-    args["from"] = s.id;
+    auto args = json::Value::object({{"from", s.id}});
     if (midi) args["midi"] = json::Value::object();
     args[d.kind == "midi_output" ? "to_midi"
          : d.kind == "key"       ? "fx"
@@ -1160,9 +1154,8 @@ Status RoutingMatrix::doubleClickCell(std::size_t row, std::size_t col) {
     if (!model_.sendsAt(row, col).empty()) return {};
     // The parent's cell is the implicit parent send: on or off.
     if (parentCell(row, col)) {
-        json::Value args = json::Value::object();
-        args["track"] = model_.sources[row].id;
-        args["parent_send"] = !model_.sources[row].parentSend;
+        auto args = json::Value::object(
+            {{"track", model_.sources[row].id}, {"parent_send", !model_.sources[row].parentSend}});
         auto r = exec("track.set", std::move(args));
         if (!r) return std::move(r).error();
         return reload();
@@ -1174,9 +1167,7 @@ Status RoutingMatrix::doubleClickCell(std::size_t row, std::size_t col) {
     const auto& source = model_.sources[row];
     const auto& dest = model_.destinations[col];
     const auto replacement = inputReplacement(source, dest);
-    auto input = json::Value::object();
-    input["track"] = dest.id;
-    input["record_midi"] = source.name;
+    auto input = json::Value::object({{"track", dest.id}, {"record_midi", source.name}});
     auto r = source.type == "midi_input" ? exec("track.set", std::move(input))
                                          : exec("route.add", addArgs(source, dest, midiMode_));
     if (!r) return std::move(r).error();
@@ -1196,9 +1187,7 @@ Status RoutingMatrix::addSelected() {
         const auto& s = model_.sources[at->first];
         if (parentCell(at->first, at->second)) {
             if (s.parentSend) continue;
-            json::Value args = json::Value::object();
-            args["track"] = s.id;
-            args["parent_send"] = true;
+            auto args = json::Value::object({{"track", s.id}, {"parent_send", true}});
             edits.emplace_back("track.set", std::move(args));
         } else if (model_.blocked(at->first, at->second).empty()) {
             const auto& d = model_.destinations[at->second];
@@ -1206,9 +1195,7 @@ Status RoutingMatrix::addSelected() {
                 const auto replacement = inputReplacement(s, d);
                 if (!replacement.empty())
                     replacements += (replacements.empty() ? "" : "; ") + replacement;
-                auto input = json::Value::object();
-                input["track"] = d.id;
-                input["record_midi"] = s.name;
+                auto input = json::Value::object({{"track", d.id}, {"record_midi", s.name}});
                 edits.emplace_back("track.set", std::move(input));
             } else
                 edits.emplace_back("route.add", addArgs(s, d, midiMode_));
@@ -1262,9 +1249,7 @@ Status RoutingMatrix::removeSelected() {
     for (const Cell& c : selection_)
         if (const auto at = locate(c);
             at && parentCell(at->first, at->second) && model_.sources[at->first].parentSend) {
-            json::Value args = json::Value::object();
-            args["track"] = c.source;
-            args["parent_send"] = false;
+            auto args = json::Value::object({{"track", c.source}, {"parent_send", false}});
             edits.emplace_back("track.set", std::move(args));
         }
     if (edits.empty()) return {};
@@ -1622,9 +1607,7 @@ void RoutingMatrix::portOffset(bool output, const std::string& port) {
     auto apply = [this, output, port](const std::string& value) {
         auto number = json::parse(value);
         if (!number || !number->isNumber()) return;
-        auto args = json::Value::object();
-        args["port"] = port;
-        args["offset_ms"] = *number;
+        auto args = json::Value::object({{"port", port}, {"offset_ms", *number}});
         if (exec(output ? "midi.outputs.set" : "midi.inputs.set", std::move(args))) {
             root().closePopup();
             (void)reload();

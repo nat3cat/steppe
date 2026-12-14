@@ -172,8 +172,7 @@ TEST_CASE("a launched take-FX clip's converter warms up ahead of its input, a pr
             for (std::int64_t c = 41; c <= 560000 / 128; ++c) {
                 // Each pressed once the one before has switched.
                 if (c % 8 == 0 && pressed < 4 && p.app->engine()->launchLog().size() == pressed) {
-                    json::Value press = json::Value::object();
-                    press["clip"] = order[pressed++];
+                    auto press = json::Value::object({{"clip", order[pressed++]}});
                     p.runArgs("launch.clip", press);
                 }
                 live.until(c * 128);

@@ -251,9 +251,7 @@ void applyPerformance(const RenderPerformance& p, OfflineSettings& settings) {
 
 void addPerformanceResult(json::Value& out, const RenderPerformance& p) {
     out["performance"] = capturedPerformanceSchema().encode(p.perf);
-    json::Value range = json::Value::object();
-    range["start_beat"] = p.startBeat;
-    range["end_beat"] = p.endBeat;
+    auto range = json::Value::object({{"start_beat", p.startBeat}, {"end_beat", p.endBeat}});
     out["range"] = std::move(range);
     out["as_heard"] = p.asHeard;
     if (!p.asHeard) {

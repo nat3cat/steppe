@@ -487,12 +487,8 @@ bool writeString(const clap_ostream_t* os, const std::string& s) {
 std::string errorsJson(const Error& e) {
     json::Value arr = json::Value::array();
     auto one = [](const Error& x) {
-        json::Value v = json::Value::object();
-        v["code"] = x.code;
-        v["message"] = x.message;
-        v["path"] = x.path;
-        v["hint"] = x.hint;
-        return v;
+        return json::Value::object(
+            {{"code", x.code}, {"message", x.message}, {"path", x.path}, {"hint", x.hint}});
     };
     if (e.details.empty()) arr.push_back(one(e));
     for (const auto& d : e.details) arr.push_back(one(d));

@@ -12,9 +12,7 @@
 
 namespace supple::cmd {
 json::Value encodeError(const Error& error, ErrorFormat format) {
-    auto out = json::Value::object();
-    out["code"] = error.code;
-    out["message"] = error.message;
+    auto out = json::Value::object({{"code", error.code}, {"message", error.message}});
     if (format != ErrorFormat::Cli || !error.path.empty()) out["path"] = error.path;
     if (format != ErrorFormat::Cli || !error.hint.empty()) out["hint"] = error.hint;
     if (format != ErrorFormat::Command && error.loc) {
@@ -68,31 +66,26 @@ std::string exposureName(Exposure exposure) {
     return !segmentStart;
 }
 json::Value exampleJson(const Example& example) {
-    json::Value out = json::Value::object();
-    out["title"] = example.title;
-    out["args"] = example.args;
-    out["result"] = example.result;
-    out["fixture"] = example.fixture;
-    return out;
+    return json::Value::object({{"title", example.title},
+                                {"args", example.args},
+                                {"result", example.result},
+                                {"fixture", example.fixture}});
 }
 json::Value commandJson(const CommandInfo& info) {
-    json::Value out = json::Value::object();
-    out["name"] = info.name;
-    out["version"] = info.version;
-    out["kind"] = kindName(info.kind);
-    out["exposure"] = exposureName(info.exposure);
-    out["summary"] = info.summary;
-    out["description"] = info.description;
-    out["tags"] = json::Value::array();
+    auto out = json::Value::object({{"name", info.name},
+                                    {"version", info.version},
+                                    {"kind", kindName(info.kind)},
+                                    {"exposure", exposureName(info.exposure)},
+                                    {"summary", info.summary},
+                                    {"description", info.description},
+                                    {"tags", json::Value::array()}});
     for (const auto& tag : info.tags) out["tags"].push_back(tag);
     out["args"] = info.argsSchema;
     out["result"] = info.resultSchema;
     out["errors"] = json::Value::array();
     for (const auto& error : info.errors) {
-        json::Value item = json::Value::object();
-        item["code"] = error.code;
-        item["when"] = error.when;
-        item["hint"] = error.hint;
+        auto item =
+            json::Value::object({{"code", error.code}, {"when", error.when}, {"hint", error.hint}});
         out["errors"].push_back(std::move(item));
     }
     out["examples"] = json::Value::array();
@@ -101,9 +94,7 @@ json::Value commandJson(const CommandInfo& info) {
 }
 json::Value objectSchema(std::initializer_list<std::pair<std::string, json::Value>> fields,
                          std::initializer_list<std::string> required = {}) {
-    json::Value out = json::Value::object();
-    out["type"] = "object";
-    out["properties"] = json::Value::object();
+    auto out = json::Value::object({{"type", "object"}, {"properties", json::Value::object()}});
     for (const auto& [name, schema] : fields) out["properties"][name] = schema;
     out["required"] = json::Value::array();
     for (const auto& name : required) out["required"].push_back(name);
@@ -111,9 +102,7 @@ json::Value objectSchema(std::initializer_list<std::pair<std::string, json::Valu
     return out;
 }
 json::Value typeSchema(std::string_view type) {
-    json::Value out = json::Value::object();
-    out["type"] = std::string(type);
-    return out;
+    return json::Value::object({{"type", std::string(type)}});
 }
 // Handler schemas stay strict; exported schemas also describe the diagnostics
 // that dispatch attaches after a successful invocation/transaction.
@@ -186,8 +175,7 @@ json::Value replySchema(json::Value raw) {
 void appendWarnings(json::Value& result, const std::vector<Warning>& warnings) {
     if (warnings.empty()) return;
     if (!result.isObject()) {
-        auto wrapped = json::Value::object();
-        wrapped["result"] = std::move(result);
+        auto wrapped = json::Value::object({{"result", std::move(result)}});
         result = std::move(wrapped);
     }
     if (!result.find("warnings")) result["warnings"] = json::Value::array();
@@ -209,10 +197,8 @@ void appendWarnings(json::Value& result, const std::vector<Warning>& warnings) {
                        *message == warning.message && *path == warning.path;
             });
         if (alreadyReported) continue;
-        auto value = json::Value::object();
-        value["code"] = warning.code;
-        value["message"] = warning.message;
-        value["path"] = warning.path;
+        auto value = json::Value::object(
+            {{"code", warning.code}, {"message", warning.message}, {"path", warning.path}});
         if (!warning.reason.empty()) value["reason"] = warning.reason;
         result["warnings"].push_back(std::move(value));
     }
@@ -625,10 +611,8 @@ Registry::Registry() {
     auto& groupsExample = builtin("registry.groups").examples.front();
     groupsExample.args["group"] = "registry";
     groupsExample.result["groups"] = json::Value::array();
-    json::Value oneGroup = json::Value::object();
-    oneGroup["name"] = "registry";
-    oneGroup["count"] = 3;
-    oneGroup["summary"] = groups_.at("registry");
+    auto oneGroup = json::Value::object(
+        {{"name", "registry"}, {"count", 3}, {"summary", groups_.at("registry")}});
     groupsExample.result["groups"].push_back(std::move(oneGroup));
     auto& batchExample = builtin("batch").examples.front();
     batchExample.args["steps"] = json::Value::array();
@@ -697,14 +681,12 @@ std::string asciiLower(std::string_view text) {
     return out;
 }
 json::Value groupsJson(const Registry& registry, std::string_view group) {
-    json::Value result = json::Value::object();
-    result["groups"] = json::Value::array();
+    auto result = json::Value::object({{"groups", json::Value::array()}});
     for (const auto& info : registry.groupInfos()) {
         if (!group.empty() && info.name != group) continue;
-        json::Value item = json::Value::object();
-        item["name"] = info.name;
-        item["count"] = static_cast<long long>(info.commands);
-        item["summary"] = info.summary;
+        auto item = json::Value::object({{"name", info.name},
+                                         {"count", static_cast<long long>(info.commands)},
+                                         {"summary", info.summary}});
         result["groups"].push_back(std::move(item));
     }
     return result;
@@ -734,8 +716,7 @@ Result<json::Value> Registry::listResult(std::string_view tag, std::string_view 
                                        : "tag is one of " + names);
         }
     }
-    json::Value result = json::Value::object();
-    result["commands"] = json::Value::array();
+    auto result = json::Value::object({{"commands", json::Value::array()}});
     const std::string needle = asciiLower(text);
     bool anyPublic = false;
     for (auto* info : all()) {
@@ -748,12 +729,11 @@ Result<json::Value> Registry::listResult(std::string_view tag, std::string_view 
             asciiLower(info->summary).find(needle) == std::string::npos)
             continue;
         if (info->exposure != Exposure::Internal) anyPublic = true;
-        json::Value item = json::Value::object();
-        item["name"] = info->name;
-        item["version"] = info->version;
-        item["kind"] = kindName(info->kind);
-        item["summary"] = info->summary;
-        item["exposure"] = exposureName(info->exposure);
+        auto item = json::Value::object({{"name", info->name},
+                                         {"version", info->version},
+                                         {"kind", kindName(info->kind)},
+                                         {"summary", info->summary},
+                                         {"exposure", exposureName(info->exposure)}});
         result["commands"].push_back(std::move(item));
     }
     // The list holds internal commands too, which the index drops: a search that found only those
@@ -827,11 +807,10 @@ Error Registry::unknown(std::string_view name) const {
                               : "did you mean " + hint + "?");
 }
 json::Value Registry::exportJson() const {
-    json::Value out = json::Value::object();
-    out["schema"] = "supple.command-registry/1.0";
-    out["product"] = std::string(product::kName);
-    out["version"] = std::string(product::kVersion);
-    out["groups"] = json::Value::object();
+    auto out = json::Value::object({{"schema", "supple.command-registry/1.0"},
+                                    {"product", std::string(product::kName)},
+                                    {"version", std::string(product::kVersion)},
+                                    {"groups", json::Value::object()}});
     for (const auto& [name, summary] : groups_) out["groups"][name] = summary;
     out["commands"] = json::Value::object();
     for (auto* info : all())
@@ -929,9 +908,8 @@ void Dispatcher::flushJobEvents() {
         if (work.empty()) break;
         for (auto& [label, fn, kind] : work)
             if (auto done = fn(); !done) {
-                json::Value payload = json::Value::object();
-                payload["label"] = label;
-                payload["error"] = done.error().toString();
+                auto payload =
+                    json::Value::object({{"label", label}, {"error", done.error().toString()}});
                 host_.emit("bus.post_failed", std::move(payload));
             }
     }
@@ -1124,9 +1102,7 @@ Result<json::Value> Dispatcher::batch(const json::Value& args, const Origin& ori
     }
     auto label = stringField(args, "label");
     return transact(label, origin, [&]() -> Result<json::Value> {
-        json::Value result = json::Value::object();
-        result["label"] = label;
-        result["results"] = json::Value::array();
+        auto result = json::Value::object({{"label", label}, {"results", json::Value::array()}});
         std::map<std::string, json::Value> saved;
         for (std::size_t i = 0; i < steps.size(); ++i) {
             const auto& step = steps.at(i);
@@ -1179,8 +1155,7 @@ Status runExamples(const Registry& registry, const FixtureFactory& factory,
     return {};
 }
 json::Value groupIndex(const json::Value& groupsResult) {
-    json::Value out = json::Value::object();
-    out["columns"] = json::Value::array();
+    auto out = json::Value::object({{"columns", json::Value::array()}});
     for (auto column : {"group", "count", "summary"}) out["columns"].push_back(column);
     out["groups"] = json::Value::array();
     if (const auto* groups = groupsResult.find("groups"); groups && groups->isArray())
@@ -1198,8 +1173,7 @@ json::Value groupIndex(const json::Value& groupsResult) {
     return out;
 }
 json::Value rowIndex(const json::Value& listResult) {
-    json::Value out = json::Value::object();
-    out["columns"] = json::Value::array();
+    auto out = json::Value::object({{"columns", json::Value::array()}});
     for (auto column : {"name", "kind", "summary"}) out["columns"].push_back(column);
     out["namespaces"] = json::Value::object();
     bool truncated = false;

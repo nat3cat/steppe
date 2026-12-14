@@ -255,9 +255,7 @@ std::optional<std::string> followNotice(const model::Session& s, const std::stri
         const json::Value* list = answer.find("mismatches");
         if (!list || !list->isArray()) return std::nullopt;
         for (const json::Value& m : list->asArray()) {
-            json::Value followedBlock = json::Value::object();
-            followedBlock["mode"] = "none";
-            followedBlock["mismatch"] = m;
+            auto followedBlock = json::Value::object({{"mode", "none"}, {"mismatch", m}});
             const std::string name = laidName(s, jsonText(m.find("clip")));
             auto [laid, text] = laidPhrase(name, &followedBlock, false);
             if (laid == Laid::Quiet) continue;
@@ -1116,19 +1114,17 @@ bool LauncherPane::onPointer(const ui::PointerEvent& e) {
             // Onto the timeline: a copy of the clip's takes as an item there
             // (item.add {clip}), snapped as an item drag (Shift: free).
             if (const auto ghost = timelineGhost(d.clip, e.pos, (e.mods & ui::kShift) != 0)) {
-                json::Value args = json::Value::object();
-                args["track"] = ghost->track.str();
-                args["clip"] = d.clip.str();
-                args["position"] = ghost->start;
+                auto args = json::Value::object({{"track", ghost->track.str()},
+                                                 {"clip", d.clip.str()},
+                                                 {"position", ghost->start}});
                 (void)view_.runLauncher("item.add", std::move(args));
                 return true;
             }
             const Hit over = hitAt(e.pos);
             if (!dropAllowed(over)) return true;  // an occupied cell refuses it
-            json::Value args = json::Value::object();
-            args["clip"] = d.clip.str();
-            args["track"] = over.track.str();
-            args["scene"] = over.scene->str();
+            auto args = json::Value::object({{"clip", d.clip.str()},
+                                             {"track", over.track.str()},
+                                             {"scene", over.scene->str()}});
             const bool copy = (e.mods & ui::kCtrl) != 0;
             if (auto r = view_.runLauncher(copy ? "clip.duplicate" : "clip.move", std::move(args));
                 r && copy)
@@ -1222,9 +1218,7 @@ void LauncherPane::renameClip(model::Id clip, ui::Point at) {
     field->layout.width = ui::SizeRule::fixed(200);
     field->selectAll();
     field->onSubmit = [this, clip](const std::string& text) {
-        json::Value args = json::Value::object();
-        args["clip"] = clip.str();
-        args["name"] = text;
+        auto args = json::Value::object({{"clip", clip.str()}, {"name", text}});
         if (view_.runLauncher("clip.set", std::move(args)) && root()) root()->closePopup();
     };
     root()->openPopup(std::move(field), {at.x, at.y, 1, 1});
@@ -1336,20 +1330,19 @@ void LauncherPane::openClipMenu(model::Id clip, ui::Point at) {
                                            "/scene", "add a scene, or drag the clip with Ctrl"));
                              return;
                          }
-                         json::Value args = json::Value::object();
-                         args["clip"] = clip.str();
-                         args["track"] = cc->track.str();
-                         args["scene"] = it->str();
+                         auto args = json::Value::object({{"clip", clip.str()},
+                                                          {"track", cc->track.str()},
+                                                          {"scene", it->str()}});
                          (void)view_.runLauncher("clip.duplicate", std::move(args));
                      }});
     items.push_back({"Lay on timeline at playhead", "", [this, clip] {
                          const model::Session& now = view_.session();
                          const model::Clip* cc = now.clips.find(clip);
                          if (!cc) return;
-                         json::Value args = json::Value::object();
-                         args["track"] = cc->track.str();
-                         args["clip"] = clip.str();
-                         args["position"] = now.timeMap->beatAt(view_.playhead());
+                         auto args = json::Value::object(
+                             {{"track", cc->track.str()},
+                              {"clip", clip.str()},
+                              {"position", now.timeMap->beatAt(view_.playhead())}});
                          (void)view_.runLauncher("item.add", std::move(args));
                      }});
     // The active take's chain, in the FX window, as an item's take menu has.
@@ -1365,8 +1358,7 @@ void LauncherPane::openClipMenu(model::Id clip, ui::Point at) {
                              return;
                          }
                          for (model::Id id : clips) {
-                             json::Value args = json::Value::object();
-                             args["clip"] = id.str();
+                             auto args = json::Value::object({{"clip", id.str()}});
                              if (!view_.runLauncher("clip.remove", std::move(args))) break;
                          }
                      }});
@@ -1653,9 +1645,7 @@ bool LauncherHeader::onPointer(const ui::PointerEvent& e) {
                 const auto from = std::find(cols.scenes.begin(), cols.scenes.end(), d.scene);
                 if (from != cols.scenes.end() && from - cols.scenes.begin() == to)
                     return true;  // back on its own column: nothing to move
-                json::Value args = json::Value::object();
-                args["scene"] = d.scene.str();
-                args["to"] = to;
+                auto args = json::Value::object({{"scene", d.scene.str()}, {"to", to}});
                 (void)view_.runLauncher("scene.move", std::move(args));
             }
         }
@@ -1713,10 +1703,9 @@ std::optional<int> LauncherHeader::dropBar(ui::Point p) const {
 }
 
 bool LauncherHeader::insertScene(model::Id scene, int bar) {
-    json::Value args = json::Value::object();
-    args["scene"] = scene.str();
-    args["bar"] = static_cast<std::int64_t>(bar);
-    args["bars"] = sceneBars(view_.session(), scene, bar);
+    auto args = json::Value::object({{"scene", scene.str()},
+                                     {"bar", static_cast<std::int64_t>(bar)},
+                                     {"bars", sceneBars(view_.session(), scene, bar)}});
     addLaying(args, view_.sceneLaying());
     return static_cast<bool>(view_.runLauncher("scene.insert", std::move(args)));
 }
@@ -1726,10 +1715,7 @@ Result<json::Value> LauncherHeader::layOut(
     json::Value args = json::Value::object();
     json::Value entries = json::Value::array();
     for (const auto& [scene, bars] : sequence) {
-        json::Value entry = json::Value::object();
-        entry["scene"] = scene.str();
-        entry["bars"] = bars;
-        entries.push_back(std::move(entry));
+        entries.push_back(json::Value::object({{"scene", scene.str()}, {"bars", bars}}));
     }
     args["sequence"] = std::move(entries);
     args["bar"] = static_cast<std::int64_t>(bar);
@@ -1961,9 +1947,7 @@ void LauncherHeader::renameScene(model::Id scene, ui::Point at) {
     field->layout.width = ui::SizeRule::fixed(200);
     field->selectAll();
     field->onSubmit = [this, scene](const std::string& text) {
-        json::Value args = json::Value::object();
-        args["scene"] = scene.str();
-        args["name"] = text;
+        auto args = json::Value::object({{"scene", scene.str()}, {"name", text}});
         if (view_.runLauncher("scene.set", std::move(args)) && root()) root()->closePopup();
     };
     root()->openPopup(std::move(field), {at.x, at.y, 1, 1});
@@ -1978,18 +1962,16 @@ void LauncherHeader::openSceneMenu(model::Id scene, ui::Point at) {
     const ui::Rect anchor{at.x, at.y, 1, 1};
     std::vector<ui::MenuItem> items;
     items.push_back({"Rename\u2026", "", [this, scene, at] { renameScene(scene, at); }});
-    items.push_back({"Colour\u2026", "", [this, r, scene, anchor, current = sc->color] {
-                         auto rows =
-                             colorItems(r->theme(), current, [this, scene](std::string colour) {
-                                 json::Value args = json::Value::object();
-                                 args["scene"] = scene.str();
-                                 args["color"] = colour;
-                                 (void)view_.runLauncher("scene.set", std::move(args));
-                             });
-                         r->openPopup(ui::makeMenu("launcher.scene.color", std::move(rows),
-                                                   [r] { r->closePopup(); }),
-                                      anchor);
-                     }});
+    items.push_back(
+        {"Colour\u2026", "", [this, r, scene, anchor, current = sc->color] {
+             auto rows = colorItems(r->theme(), current, [this, scene](std::string colour) {
+                 auto args = json::Value::object({{"scene", scene.str()}, {"color", colour}});
+                 (void)view_.runLauncher("scene.set", std::move(args));
+             });
+             r->openPopup(
+                 ui::makeMenu("launcher.scene.color", std::move(rows), [r] { r->closePopup(); }),
+                 anchor);
+         }});
     // Laid on the timeline for its longest clip's whole bars: from the
     // first bar line at or after the playhead, or after the arrangement.
     items.push_back({"Insert at playhead", "", [this, scene] {
@@ -2019,8 +2001,7 @@ void LauncherHeader::openSceneMenu(model::Id scene, ui::Point at) {
     items.push_back({"Lay out scenes\u2026", "", [this] { openLayOut(); }});
     items.push_back({"", "", {}, true, true});
     items.push_back({"Delete", "", [this, scene] {
-                         json::Value args = json::Value::object();
-                         args["scene"] = scene.str();
+                         auto args = json::Value::object({{"scene", scene.str()}});
                          (void)view_.runLauncher("scene.remove", std::move(args));
                      }});
     r->openPopup(ui::makeMenu("launcher.scene.menu", std::move(items), [r] { r->closePopup(); }),

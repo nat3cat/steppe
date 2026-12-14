@@ -218,8 +218,7 @@ Result<Codec::Split> Codec::split(const json::Value& document,
 }
 
 json::Value Codec::join(const Envelope& meta, const json::Value& body) const {
-    json::Value doc = json::Value::object();
-    doc["schema"] = schemaId_;
+    auto doc = json::Value::object({{"schema", schemaId_}});
     if (meta.name) doc["name"] = *meta.name;
     if (meta.author) doc["author"] = *meta.author;
     if (!meta.tags.empty()) {
@@ -380,13 +379,9 @@ json::Value FlatPatchType::diff(const Patch<FlatBody>& a, const Patch<FlatBody>&
 }
 
 json::Value FlatPatchType::jsonSchema() const {
-    json::Value s = json::Value::object();
-    s["type"] = "object";
-    s["title"] = codec_.schemaId();
+    auto s = json::Value::object({{"type", "object"}, {"title", codec_.schemaId()}});
     json::Value props = codec_.envelopeProperties();
-    json::Value params = json::Value::object();
-    params["type"] = "object";
-    params["additionalProperties"] = false;
+    auto params = json::Value::object({{"type", "object"}, {"additionalProperties", false}});
     json::Value pp = json::Value::object();
     for (const auto& spec : table_)
         if (!(spec.flags & params::kReadonly)) pp[spec.key] = paramJsonSchema(spec);

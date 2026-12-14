@@ -206,8 +206,7 @@ FileActions::FileActions(ui::Root& root, AppActions& actions, cmd::Dispatcher& d
     actions_.addUi("ui.file.save_history", "File: save with undo history", [this] {
         if (app_.projectPath().empty())
             return chooseSave([this](auto paths) { saveAs(paths.front(), true); });
-        json::Value args = json::Value::object();
-        args["history"] = true;
+        auto args = json::Value::object({{"history", true}});
         if (exec("project.save", std::move(args))) markSaved();
     });
     actions_.addUi("ui.file.template.save", "File: save template…", [this] { openSaveTemplate(); });
@@ -479,8 +478,7 @@ void FileActions::recoverProjectAutosave(const std::string& autosave, std::uint6
                 "loaded.");
             return;
         }
-        json::Value check = json::Value::object();
-        check["autosave"] = true;
+        auto check = json::Value::object({{"autosave", true}});
         if (!autosave.empty()) check["autosave_file"] = autosave;
         checked(
             "Open the newer autosave?", std::move(check),
@@ -491,8 +489,7 @@ void FileActions::recoverProjectAutosave(const std::string& autosave, std::uint6
                         "loaded.");
                     return false;
                 }
-                json::Value args = json::Value::object();
-                args["autosave"] = true;
+                auto args = json::Value::object({{"autosave", true}});
                 // The file the check read is the file recovered.
                 if (!autosave.empty())
                     args["autosave_file"] = autosave;
@@ -532,12 +529,10 @@ void FileActions::recoverProjectRecordings() {
 void FileActions::recoverSession(const std::string& session, const std::string& title) {
     root_.closePopup();
     confirmDiscard("Recover \"" + title + "\"?", [this, session, title] {
-        json::Value check = json::Value::object();
-        check["session"] = session;
+        auto check = json::Value::object({{"session", session}});
         checked("Recover \"" + title + "\"?", std::move(check),
                 [this, session, title](const json::Value&) {
-                    json::Value args = json::Value::object();
-                    args["session"] = session;
+                    auto args = json::Value::object({{"session", session}});
                     auto r = exec("project.recover", std::move(args));
                     if (!r) return false;
                     ui_.selectedTracks.clear();
@@ -587,8 +582,7 @@ void FileActions::confirmDeleteSession(const std::string& session, const std::st
     row.layout.gap = 8;
     row.emplace<ui::Button>("file.recover.confirm.delete", "Delete", [this, session] {
         root_.closePopup();
-        json::Value args = json::Value::object();
-        args["session"] = session;
+        auto args = json::Value::object({{"session", session}});
         (void)exec("project.recoverable.delete", std::move(args));
         openRecovery();  // the rest, or that nothing is left
     });
@@ -677,11 +671,9 @@ void FileActions::checked(const std::string& what, json::Value args,
 }
 
 void FileActions::openPath(const std::filesystem::path& path) {
-    json::Value check = json::Value::object();
-    check["path"] = path.string();
+    auto check = json::Value::object({{"path", path.string()}});
     checked("Open another project?", std::move(check), [this, path](const json::Value& found) {
-        json::Value args = json::Value::object();
-        args["path"] = path.string();
+        auto args = json::Value::object({{"path", path.string()}});
         // The bytes the check read are the bytes opened.
         if (const json::Value* hash = found.find("hash"); hash && hash->isString())
             args["expect_hash"] = hash->asString();
@@ -722,8 +714,7 @@ void FileActions::saveAs(const std::filesystem::path& path, bool history) {
         showError("save as: " + p.string() + " already exists; choose another name");
         return;
     }
-    json::Value args = json::Value::object();
-    args["path"] = p.string();
+    auto args = json::Value::object({{"path", p.string()}});
     if (history) args["history"] = true;
     if (exec("project.save", std::move(args))) markSaved();
 }
@@ -783,9 +774,7 @@ void FileActions::exportItem(model::Id item, std::function<void(const std::strin
     if (!folder.empty()) std::filesystem::create_directories(folder, ec);
     const std::string start = (folder / (name + (midi ? ".mid" : ".wav"))).string();
     auto guarded = guardDialog([this, item, status = std::move(status)](auto paths) {
-        json::Value args = json::Value::object();
-        args["item"] = item.str();
-        args["path"] = paths.front().string();
+        auto args = json::Value::object({{"item", item.str()}, {"path", paths.front().string()}});
         auto r = dispatcher_.execute({"item.export", std::move(args), kOrigin});
         if (!r) return status("Export failed: " + r.error().message);
         status("Exported " + std::filesystem::path((*r)["path"].asString()).filename().string());
@@ -891,8 +880,7 @@ void FileActions::openTemplateList(Template kind) {
                                [this, name] { loadTemplate(name); });
             },
             [this, command](const std::string& name) {
-                json::Value args = json::Value::object();
-                args["name"] = name;
+                auto args = json::Value::object({{"name", name}});
                 return exec(command + ".delete", std::move(args)).ok();
             });
     if (form->find(ids + ".list"))
@@ -903,16 +891,14 @@ void FileActions::openTemplateList(Template kind) {
 
 // A track template's strip goes last under the master, selected.
 void FileActions::loadTrackTemplate(const std::string& name) {
-    json::Value args = json::Value::object();
-    args["name"] = name;
+    auto args = json::Value::object({{"name", name}});
     if (auto added = exec("track.template.load", std::move(args)))
         ui_.selectedTracks = {(*added)["track"].asString()};
 }
 
 void FileActions::loadTemplate(const std::string& name) {
     auto load = [this, name](const json::Value&) {
-        json::Value args = json::Value::object();
-        args["name"] = name;
+        auto args = json::Value::object({{"name", name}});
         if (!exec("project.template.load", std::move(args))) return false;
         ui_.selectedTracks.clear();
         ui_.selectedItems.clear();
@@ -939,9 +925,7 @@ void FileActions::loadTemplate(const std::string& name) {
         (void)load(json::Value::object());
         return;
     }
-    json::Value check = json::Value::object();
-    check["path"] = where;
-    check["template"] = true;
+    auto check = json::Value::object({{"path", where}, {"template", true}});
     checked("Start a new project from \"" + name + "\"?", std::move(check), load);
 }
 
@@ -955,15 +939,12 @@ Status FileActions::import(const std::vector<std::filesystem::path>& files) {
             if (files.size() == 1 && !ui_.selectedTracks.empty()) {
                 track = ui_.selectedTracks.front();
             } else {
-                json::Value add = json::Value::object();
-                add["name"] = files[i].stem().string();
+                auto add = json::Value::object({{"name", files[i].stem().string()}});
                 auto t = dispatcher_.execute({"track.add", std::move(add), kOrigin});
                 if (!t) return t;
                 track = (*t)["track"].asString();
             }
-            json::Value item = json::Value::object();
-            item["track"] = track;
-            item["position"] = ctx.playheadBeats;
+            auto item = json::Value::object({{"track", track}, {"position", ctx.playheadBeats}});
             item[views::importArg(files[i])] = files[i].string();
             if (auto r = dispatcher_.execute({"item.add", std::move(item), kOrigin}); !r) return r;
         }

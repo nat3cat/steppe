@@ -182,9 +182,7 @@ void registerScriptCommands(cmd::Registry& registry) {
         "for i = 1, 4 do total = total + i end\n"
         "return {total = total, steps = {1, 2, 3, 4}}";
     json::Value exampleResult = json::Value::object();
-    json::Value returned = json::Value::object();
-    returned["total"] = 10;
-    returned["steps"] = json::Value::array();
+    auto returned = json::Value::object({{"total", 10}, {"steps", json::Value::array()}});
     for (int i = 1; i <= 4; ++i) returned["steps"].push_back(i);
     exampleResult["result"] = std::move(returned);
     exampleResult["log"] = json::Value::array();

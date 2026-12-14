@@ -1233,9 +1233,7 @@ TEST_CASE("fd output backpressure preserves service, admission order and EOF rep
     large.result = schema::any();
     large.run = [&](const cmd::NoArgs&, cmd::Context&) -> Result<json::Value> {
         if (++invoked == 1) serviceWake.notify();
-        auto value = json::Value::object();
-        value["data"] = std::string(1024 * 1024, 'x');
-        return value;
+        return json::Value::object({{"data", std::string(1024 * 1024, 'x')}});
     };
     commands.add(std::move(large));
     Host host;
@@ -1347,9 +1345,7 @@ TEST_CASE("an oversized tool reply becomes an explicit bounded error") {
     huge.args = schema::object<cmd::NoArgs>("none").build();
     huge.result = schema::any();
     huge.run = [](const cmd::NoArgs&, cmd::Context&) -> Result<json::Value> {
-        auto value = json::Value::object();
-        value["data"] = std::string(40 * 1024 * 1024, 'x');
-        return value;
+        return json::Value::object({{"data", std::string(40 * 1024 * 1024, 'x')}});
     };
     commands.add(std::move(huge));
     Host host;
@@ -1376,9 +1372,7 @@ TEST_CASE("final packet accounting does not charge another escaping layer") {
     quoted.args = schema::object<cmd::NoArgs>("none").build();
     quoted.result = schema::any();
     quoted.run = [](const cmd::NoArgs&, cmd::Context&) -> Result<json::Value> {
-        auto value = json::Value::object();
-        value["s"] = std::string(6 * 1024 * 1024, '"');
-        return value;
+        return json::Value::object({{"s", std::string(6 * 1024 * 1024, '"')}});
     };
     commands.add(std::move(quoted));
     Host host;

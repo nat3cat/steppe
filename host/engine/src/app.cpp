@@ -363,9 +363,7 @@ Status EngineApp::commitTransaction(std::uint64_t id) {
     if (!v) return std::move(v).error();
     writing.committed = true;
     if (commitMark) applyCommitMark(*commitMark, *v);
-    json::Value ev = json::Value::object();
-    ev["version"] = *v;
-    ev["branch"] = versions_->branch();
+    auto ev = json::Value::object({{"version", *v}, {"branch", versions_->branch()}});
     emit("session.changed", std::move(ev));
     headChanged();
     return okStatus();

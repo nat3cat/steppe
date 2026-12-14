@@ -104,9 +104,9 @@ json::Value lossJson(const detail::ReferenceScore& score, std::optional<double> 
     json::Value terms = json::Value::object();
     for (const auto& [key, value] : score.loss.terms) terms[key] = value;
     loss["terms"] = std::move(terms);
-    json::Value ends = json::Value::object();
-    ends["reference"] = referenceNoteOff ? json::Value(*referenceNoteOff) : json::Value(nullptr);
-    ends["test"] = testNoteOff ? json::Value(*testNoteOff) : json::Value(nullptr);
+    auto ends = json::Value::object(
+        {{"reference", referenceNoteOff ? json::Value(*referenceNoteOff) : json::Value(nullptr)},
+         {"test", testNoteOff ? json::Value(*testNoteOff) : json::Value(nullptr)}});
     loss["note_off_s"] = std::move(ends);
     if (assumed) loss["note_off_assumed"] = true;
     return loss;

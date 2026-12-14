@@ -141,9 +141,7 @@ void RackDevice::turn(Knob& k, double position, ui::Gesture g) {
     invalidate();
     json::Value params = json::Value::object();
     params[p->key] = racks::paramJson(*p, physical);
-    json::Value args = json::Value::object();
-    args["module"] = k.module.str();
-    args["params"] = std::move(params);
+    auto args = json::Value::object({{"module", k.module.str()}, {"params", std::move(params)}});
     if (hooks_.exec)
         hooks_.exec("module.set", std::move(args),
                     g == ui::Gesture::Move ? "rack.macro:" + k.module.str() + ":" + p->key + ":" +

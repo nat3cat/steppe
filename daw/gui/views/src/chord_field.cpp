@@ -51,9 +51,7 @@ void openChordField(ui::Root& root, ChordFieldHost host, double beat, ui::Point 
     field->layout.width = ui::SizeRule::fixed(140);
     field->selectAll();
     auto write = [run = host.run, beat](const std::string& text) {
-        json::Value args = json::Value::object();
-        args["at"] = beat;
-        args["symbol"] = text;
+        auto args = json::Value::object({{"at", beat}, {"symbol", text}});
         return run("chord.set", std::move(args));
     };
     field->onSubmit = [&root, write](const std::string& text) {

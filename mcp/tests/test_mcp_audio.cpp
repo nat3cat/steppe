@@ -56,9 +56,9 @@ json::Value describe(const FileArgs& a) {
     json::Value result = json::Value::object();
     json::Value list = json::Value::array();
     for (const auto& path : a.paths) {
-        json::Value entry = json::Value::object();
-        entry["path"] = path;
-        entry["mime_type"] = a.mime ? *a.mime : std::string(cmd::audioMimeType(path));
+        auto entry = json::Value::object(
+            {{"path", path},
+             {"mime_type", a.mime ? *a.mime : std::string(cmd::audioMimeType(path))}});
         std::error_code ec;
         entry["bytes"] = static_cast<std::int64_t>(fs::file_size(path, ec));
         list.push_back(std::move(entry));
@@ -109,9 +109,7 @@ std::vector<std::uint8_t> pattern(std::size_t size) {
 
 json::Value call(mcp::Server& server, std::string tool, const json::Value& arguments) {
     json::Value request = parse(R"({"jsonrpc":"2.0","id":7,"method":"tools/call"})");
-    json::Value params = json::Value::object();
-    params["name"] = std::move(tool);
-    params["arguments"] = arguments;
+    auto params = json::Value::object({{"name", std::move(tool)}, {"arguments", arguments}});
     request["params"] = std::move(params);
     auto output = server.handle(std::move(request));
     REQUIRE(output);
@@ -164,9 +162,7 @@ void checkAudio(mcp::Server& server) {
     CHECK(parse(text) == *structured);
 
     // Through exec too.
-    json::Value exec = json::Value::object();
-    exec["command"] = "render.mix";
-    exec["args"] = pathsArgs({wav});
+    auto exec = json::Value::object({{"command", "render.mix"}, {"args", pathsArgs({wav})}});
     CHECK(call(server, "exec", exec).find("content")->size() == 2);
     // Any other command's descriptors are ignored: no file is read.
     exec["command"] = "other.files";

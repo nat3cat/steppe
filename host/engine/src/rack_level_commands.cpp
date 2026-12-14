@@ -33,8 +33,7 @@ void registerRackLevelCommands(cmd::Registry& registry) {
         const auto id = model::Id::parse(a.rack);
         if (!id || !s.racks.contains(*id))
             return Error("rack.unknown", "no rack " + a.rack, "/rack", "use a rack.list id");
-        auto result = json::Value::object();
-        result["modules"] = json::Value::object();
+        auto result = json::Value::object({{"modules", json::Value::object()}});
         for (const auto& m : s.modules) {
             if (m.value->rack != *id) continue;
             auto levels = json::Value::object();

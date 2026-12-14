@@ -48,10 +48,7 @@ std::string lawText(double db) {
 }
 
 json::Value lawJson(const model::PanLaw& law) {
-    json::Value v = json::Value::object();
-    v["db"] = law.db;
-    v["boost"] = law.boost;
-    return v;
+    return json::Value::object({{"db", law.db}, {"boost", law.boost}});
 }
 
 struct Builder {
@@ -81,9 +78,7 @@ struct Builder {
     }
     // Modulate: <name>… (ADR-0096, M-k).
     void modulate(const std::string& param) {
-        json::Value target = json::Value::object();
-        target["track"] = object.str();
-        target["param"] = param;
+        auto target = json::Value::object({{"track", object.str()}, {"param", param}});
         AppActions* a = &actions;
         items.push_back(modulateItem(
             root, actions.dispatcher(), [a] { return a->app().head(); }, stripControlLabel(param),
@@ -156,8 +151,7 @@ void panItems(Builder& b, const model::Track& t) {
         b.add(
             text,
             [a, track, key = std::string(name)] {
-                json::Value f = json::Value::object();
-                f["pan_mode"] = key;
+                auto f = json::Value::object({{"pan_mode", key}});
                 setTrack(*a, track, std::move(f));
             },
             t.panMode == mode);
@@ -166,8 +160,7 @@ void panItems(Builder& b, const model::Track& t) {
     b.add(
         "Pan law: project (" + lawText(project.db) + (project.boost ? ", boost" : "") + ")",
         [a, track] {
-            json::Value f = json::Value::object();
-            f["pan_law"] = json::Value();
+            auto f = json::Value::object({{"pan_law", json::Value()}});
             setTrack(*a, track, std::move(f));
         },
         !t.panLaw);
@@ -176,8 +169,7 @@ void panItems(Builder& b, const model::Track& t) {
         b.add(
             "Pan law: " + lawText(db),
             [a, track, db, boost = effective.boost] {
-                json::Value f = json::Value::object();
-                f["pan_law"] = lawJson({db, boost});
+                auto f = json::Value::object({{"pan_law", lawJson({db, boost})}});
                 setTrack(*a, track, std::move(f));
             },
             t.panLaw && t.panLaw->db == db);
@@ -185,8 +177,7 @@ void panItems(Builder& b, const model::Track& t) {
     b.add(
         "Gain compensation (boost pans)",
         [a, track, effective] {
-            json::Value f = json::Value::object();
-            f["pan_law"] = lawJson({effective.db, !effective.boost});
+            auto f = json::Value::object({{"pan_law", lawJson({effective.db, !effective.boost})}});
             setTrack(*a, track, std::move(f));
         },
         effective.boost);
@@ -216,9 +207,7 @@ void openModulateMenu(ui::Root& root, cmd::Dispatcher& dispatcher, const model::
     cmd::Dispatcher* d = &dispatcher;
     auto make = [d, target, onError](json::Value source, std::optional<model::Id> from) {
         return [d, target, onError, source = std::move(source), from] {
-            json::Value args = json::Value::object();
-            args["target"] = target;
-            args["source"] = source;
+            auto args = json::Value::object({{"target", target}, {"source", source}});
             if (from) args["from"] = from->str();
             const auto r = d->execute({"modulate", std::move(args), kOrigin});
             if (!r && onError) onError(r.error().message);
@@ -272,9 +261,7 @@ Status setLaneShown(cmd::Dispatcher& dispatcher, const model::Session& s,
     std::vector<std::pair<std::string, json::Value>> edits;
     for (const auto& e : s.envelopes) {
         if (!(e.value->target == target) || e.value->visible == shown) continue;
-        json::Value args = json::Value::object();
-        args["env"] = e.id.str();
-        args["visible"] = shown;
+        auto args = json::Value::object({{"env", e.id.str()}, {"visible", shown}});
         edits.emplace_back("env.set", std::move(args));
     }
     bool held = false;  // an envelope or a route can show it
@@ -283,9 +270,7 @@ Status setLaneShown(cmd::Dispatcher& dispatcher, const model::Session& s,
         if (!(m.value->target == target)) continue;
         held = true;
         if (m.value->lane == shown) continue;
-        json::Value args = json::Value::object();
-        args["modulation"] = m.id.str();
-        args["lane"] = shown;
+        auto args = json::Value::object({{"modulation", m.id.str()}, {"lane", shown}});
         edits.emplace_back("modulation.set", std::move(args));
     }
     if (shown && !held) {
@@ -331,14 +316,11 @@ void openParamMenu(ui::Root& root, AppActions& actions, const model::Id& object,
                 "Reset to 0 dB",
                 [a, o, isGroup = group != nullptr] {
                     if (!isGroup) {
-                        json::Value f = json::Value::object();
-                        f["volume_db"] = 0.0;
+                        auto f = json::Value::object({{"volume_db", 0.0}});
                         setTrack(*a, o, std::move(f));
                         return;
                     }
-                    json::Value args = json::Value::object();
-                    args["group"] = o.str();
-                    args["volume_db"] = 0.0;
+                    auto args = json::Value::object({{"group", o.str()}, {"volume_db", 0.0}});
                     run(*a, "vca.set", std::move(args));
                 },
                 false, "Double-click");
