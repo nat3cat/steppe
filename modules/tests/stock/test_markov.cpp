@@ -8,17 +8,15 @@
 #include <vector>
 
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
+using supple::rack::test::clockOf;
 using supple::rack::test::ModuleHarness;
 
 namespace {
 
 constexpr int kStep = 4800;
-
-ModuleHarness::Signal clockOf(int period) {
-    return [period](int, std::int64_t n) { return (n % period) < 100 ? 1.0 : 0.0; };
-}
 
 int semis(double octaves) { return static_cast<int>(std::lround(octaves * 12.0)); }
 int pitchClass(double octaves) { return ((semis(octaves) % 12) + 12) % 12; }

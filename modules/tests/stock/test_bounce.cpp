@@ -7,20 +7,11 @@
 #include <vector>
 
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
 using supple::rack::test::ModuleHarness;
-
-namespace {
-
-std::vector<std::int64_t> rises(const std::vector<double>& y) {
-    std::vector<std::int64_t> at;
-    for (std::size_t n = 0; n < y.size(); ++n)
-        if (y[n] >= 0.5 && (n == 0 || y[n - 1] < 0.5)) at.push_back(static_cast<std::int64_t>(n));
-    return at;
-}
-
-}  // namespace
+using supple::rack::test::rises;
 
 TEST_CASE("bounce: each flight keeps Bounce of the last, each hit softer") {
     ModuleHarness h(supple::rack::test::stock("bounce"));

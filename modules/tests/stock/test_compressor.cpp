@@ -10,6 +10,7 @@
 
 #include "measure_sound.h"
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
 using namespace supple::rack::test;
@@ -17,9 +18,6 @@ using namespace supple::rack::test;
 namespace {
 using Settings = std::initializer_list<std::pair<const char*, double>>;
 
-double sine(std::int64_t n, double amplitude, double hz = 1000.0) {
-    return amplitude * std::sin(2 * kPi * hz * static_cast<double>(n) / 48000.0);
-}
 double db(double x) { return 20.0 * std::log10(x); }
 double fromDb(double x) { return std::pow(10.0, x / 20.0); }
 
@@ -30,7 +28,7 @@ double settled(Settings settings, double levelDb) {
     h.set("release", 1000);
     for (const auto& [key, value] : settings) h.set(key, value);
     const double a = fromDb(levelDb);
-    h.input("in", 1, [a](int, std::int64_t n) { return sine(n, a); });
+    h.input("in", 1, [a](int, std::int64_t n) { return sine(n, 1000.0, a); });
     h.run(48000);
     return db(peak(slice(h.output("out"), 36000)));
 }
@@ -73,9 +71,9 @@ TEST_CASE("compressor: Sidechain ducks the input; SC Filter keeps the bass out")
         h.set("threshold", -30);
         h.set("ratio", 10);
         h.set("sc_filter", filter);
-        h.input("in", 1, [](int, std::int64_t n) { return sine(n, 0.5, 300.0); });
+        h.input("in", 1, [](int, std::int64_t n) { return sine(n, 300.0, 0.5); });
         h.input("sidechain", 1,
-                [hz](int, std::int64_t n) { return n >= 24000 ? sine(n, 0.9, hz) : 0.0; });
+                [hz](int, std::int64_t n) { return n >= 24000 ? sine(n, hz, 0.9) : 0.0; });
         h.run(48000);
         return std::make_pair(peak(slice(h.output("out"), 12000, 24000)),
                               peak(slice(h.output("out"), 36000)));
@@ -92,7 +90,8 @@ TEST_CASE("compressor: Link turns every channel down by the loudest; unlinked ea
         ModuleHarness h(stock("compressor"));
         h.set("knee", 0);
         h.set("link", linked ? 1 : 0);
-        h.input("in", 2, [](int c, std::int64_t n) { return sine(n, c == 0 ? 1.0 : 0.05); });
+        h.input("in", 2,
+                [](int c, std::int64_t n) { return sine(n, 1000.0, c == 0 ? 1.0 : 0.05); });
         h.run(24000);
         return std::make_pair(peak(slice(h.output("out", 0), 12000)),
                               peak(slice(h.output("out", 1), 12000)));
@@ -110,7 +109,7 @@ TEST_CASE("compressor: Mix blends the dry for parallel compression") {
     h.set("mix", 50);
     h.set("attack", 1);
     h.set("release", 1000);
-    h.input("in", 1, [](int, std::int64_t n) { return sine(n, 1.0); });
+    h.input("in", 1, [](int, std::int64_t n) { return sine(n, 1000.0); });
     h.run(48000);
     CHECK(peak(slice(h.output("out"), 36000)) ==
           doctest::Approx(0.5 + 0.5 * fromDb(-13.5)).epsilon(0.01));

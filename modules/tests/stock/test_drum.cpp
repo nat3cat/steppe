@@ -6,20 +6,18 @@
 
 #include "measure_sound.h"
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
 using namespace supple::rack::test;
 
 namespace {
-ModuleHarness::Signal hitAt(std::int64_t at) {
-    return [at](int, std::int64_t n) { return n >= at && n < at + 48 ? 1.0 : 0.0; };
-}
 std::vector<double> play(int model, double decay = 50, double accent = 0, double tune = 0) {
     ModuleHarness h(stock("drum"));
     h.set("model", model);
     h.set("decay", decay);
     h.set("tune", tune);
-    h.input("trigger", 1, hitAt(4800));
+    h.input("trigger", 1, pulseAt(4800));
     h.input("accent", 1, [accent](int, std::int64_t) { return accent; });
     h.run(48000 * 2);
     return h.output("out");

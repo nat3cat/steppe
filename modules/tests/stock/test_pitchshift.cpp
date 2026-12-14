@@ -8,6 +8,7 @@
 
 #include "measure_sound.h"
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
 using namespace supple::rack::test;
@@ -15,9 +16,7 @@ using namespace supple::rack::test;
 namespace {
 using Settings = std::initializer_list<std::pair<const char*, double>>;
 
-double tone(std::int64_t n, double hz = 440.0) {
-    return 0.5 * std::sin(2 * kPi * hz * static_cast<double>(n) / 48000.0);
-}
+double tone(std::int64_t n, double hz = 440.0) { return sine(n, hz, 0.5); }
 std::vector<double> shifted(Settings settings, double hz = 440.0) {
     ModuleHarness h(stock("pitchshift"));
     for (const auto& [key, value] : settings) h.set(key, value);

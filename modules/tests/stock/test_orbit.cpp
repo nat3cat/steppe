@@ -12,6 +12,7 @@
 
 #include "measure_sound.h"
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
 using namespace supple::rack::test;
@@ -19,9 +20,7 @@ using namespace supple::rack::test;
 namespace {
 using Settings = std::initializer_list<std::pair<const char*, double>>;
 
-double tone(std::int64_t n, double hz = 1000.0) {
-    return 0.5 * std::sin(2 * kPi * hz * static_cast<double>(n) / 48000.0);
-}
+double tone(std::int64_t n, double hz = 1000.0) { return sine(n, hz, 0.5); }
 std::string speaker(int k) { return "out" + std::to_string(k); }
 std::unique_ptr<ModuleHarness> orbit(Settings settings, int frames, double hz = 1000.0) {
     auto h = std::make_unique<ModuleHarness>(stock("orbit"));

@@ -7,13 +7,13 @@
 
 #include "measure_sound.h"
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
 using namespace supple::rack::test;
 
 namespace {
 constexpr double kRate = 48000.0;
-double sine(std::int64_t n, double hz) { return std::sin(2 * kPi * hz * n / kRate); }
 // A pair: a 220 Hz tone in both, a 330 Hz one only on the left.
 double left(std::int64_t n) { return 0.4 * sine(n, 220) + 0.4 * sine(n, 330); }
 double right(std::int64_t n) { return 0.4 * sine(n, 220); }

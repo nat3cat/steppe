@@ -7,9 +7,11 @@
 #include <vector>
 
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
 using supple::rack::test::ModuleHarness;
+using supple::rack::test::rises;
 
 namespace {
 
@@ -21,13 +23,6 @@ ModuleHarness::Transport playing() {
     t.tempo = 120;
     t.beats = 0.0;
     return t;
-}
-
-std::vector<std::int64_t> rises(const std::vector<double>& y) {
-    std::vector<std::int64_t> at;
-    for (std::size_t n = 0; n < y.size(); ++n)
-        if (y[n] >= 0.5 && (n == 0 || y[n - 1] < 0.5)) at.push_back(static_cast<std::int64_t>(n));
-    return at;
 }
 
 }  // namespace

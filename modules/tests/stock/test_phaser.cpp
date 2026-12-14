@@ -9,6 +9,7 @@
 
 #include "measure_sound.h"
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
 using namespace supple::rack::test;
@@ -16,9 +17,6 @@ using namespace supple::rack::test;
 namespace {
 using Settings = std::initializer_list<std::pair<const char*, double>>;
 
-double sine(std::int64_t n, double hz, double a = 0.5) {
-    return a * std::sin(2 * kPi * hz * static_cast<double>(n) / 48000.0);
-}
 // The gain at hz with the sweep standing still at Centre.
 double still(Settings settings, double hz, double a = 0.5) {
     ModuleHarness h(stock("phaser"));
@@ -50,10 +48,10 @@ TEST_CASE("phaser: standing still, notches where the chain turns half a cycle") 
     // Mix 0 is the dry input.
     ModuleHarness h(stock("phaser"));
     h.set("mix", 0);
-    h.input("in_l", 1, [](int, std::int64_t n) { return sine(n, 1234); });
+    h.input("in_l", 1, [](int, std::int64_t n) { return sine(n, 1234, 0.5); });
     h.run(4800);
     for (int n = 0; n < 4800; n += 37)
-        CHECK(h.output("out_l")[n] == doctest::Approx(sine(n, 1234)));
+        CHECK(h.output("out_l")[n] == doctest::Approx(sine(n, 1234, 0.5)));
 }
 
 TEST_CASE("phaser: the LFO sweeps the notches; Spread sets the sides apart") {
@@ -61,7 +59,7 @@ TEST_CASE("phaser: the LFO sweeps the notches; Spread sets the sides apart") {
     h.set("rate", 1);
     h.set("depth", 100);
     h.set("feedback", 0);
-    h.input("in_l", 1, [](int, std::int64_t n) { return sine(n, 700); });
+    h.input("in_l", 1, [](int, std::int64_t n) { return sine(n, 700, 0.5); });
     h.run(96000);
     double lo = 1e9, hi = 0.0;
     for (std::size_t n = 48000; n + 480 <= 96000; n += 480) {
@@ -79,7 +77,7 @@ TEST_CASE("phaser: the LFO sweeps the notches; Spread sets the sides apart") {
     CHECK(apart > 0.2);
     ModuleHarness m(stock("phaser"));
     m.set("spread", 0);
-    m.input("in_l", 1, [](int, std::int64_t n) { return sine(n, 700); });
+    m.input("in_l", 1, [](int, std::int64_t n) { return sine(n, 700, 0.5); });
     m.run(24000);
     for (std::size_t n = 0; n < 24000; n += 41) CHECK(m.output("out_l")[n] == m.output("out_r")[n]);
 }
@@ -103,7 +101,7 @@ TEST_CASE("phaser: Feedback builds peaks between the notches, and stays bounded"
 
 TEST_CASE("phaser: poly channels each their own, R follows L while unpatched") {
     ModuleHarness h(stock("phaser"));
-    h.input("in_l", 2, [](int c, std::int64_t n) { return c == 0 ? sine(n, 300) : 0.0; });
+    h.input("in_l", 2, [](int c, std::int64_t n) { return c == 0 ? sine(n, 300, 0.5) : 0.0; });
     h.run(9600);
     CHECK(h.channels("out_l") == 2);
     CHECK(peak(h.output("out_l", 1)) == 0.0);

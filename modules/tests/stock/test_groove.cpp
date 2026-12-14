@@ -7,31 +7,20 @@
 #include <vector>
 
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
 using supple::rack::test::ModuleHarness;
+using supple::rack::test::rises;
+using supple::rack::test::song;
 
 namespace {
 
 constexpr std::int64_t kStep = 6000;  // a sixteenth at 120 beats a minute
 
-void song(ModuleHarness& h) {
-    ModuleHarness::Transport t;
-    t.playing = true;
-    t.tempo = 120;
-    h.transport(t);
-}
-
 // A gate on every sixteenth, high for `length` frames of it.
 void sixteenths(ModuleHarness& h, std::int64_t length = kStep / 2) {
     h.input("gate", 1, [length](int, std::int64_t n) { return n % kStep < length ? 1.0 : 0.0; });
-}
-
-std::vector<std::int64_t> rises(const std::vector<double>& y) {
-    std::vector<std::int64_t> at;
-    for (std::size_t n = 0; n < y.size(); ++n)
-        if (y[n] >= 0.5 && (n == 0 || y[n - 1] < 0.5)) at.push_back(static_cast<std::int64_t>(n));
-    return at;
 }
 
 std::vector<std::int64_t> falls(const std::vector<double>& y) {
@@ -45,7 +34,7 @@ std::vector<std::int64_t> falls(const std::vector<double>& y) {
 
 TEST_CASE("groove: by default the gates pass on time, the downbeats loudest") {
     ModuleHarness h(supple::rack::test::stock("groove"));
-    song(h);
+    song(h, 120);
     sixteenths(h);
     h.run(kStep * 16);
     const auto r = rises(h.output("out"));
@@ -68,7 +57,7 @@ TEST_CASE("groove: Backbeat and Offbeats move the accents; Depth 0 makes them ev
         ModuleHarness h(supple::rack::test::stock("groove"));
         h.set("feel", feelIndex);
         h.set("depth", depthPct);
-        song(h);
+        song(h, 120);
         sixteenths(h);
         h.run(kStep * 16);
         std::vector<double> out;
@@ -90,7 +79,7 @@ TEST_CASE("groove: Backbeat and Offbeats move the accents; Depth 0 makes them ev
 TEST_CASE("groove: Swing makes every second step late and keeps lengths; Lay Back all") {
     ModuleHarness h(supple::rack::test::stock("groove"));
     h.set("swing", 50);
-    song(h);
+    song(h, 120);
     sixteenths(h, kStep / 4);
     h.run(kStep * 8);
     const auto r = rises(h.output("out"));
@@ -109,7 +98,7 @@ TEST_CASE("groove: Swing makes every second step late and keeps lengths; Lay Bac
     e.set("swing", 50);
     e.set("swing_on", 1);  // eighths: the offbeat a whole sixteenth late, its neighbours half
     e.set("lay_back", 10);
-    song(e);
+    song(e, 120);
     sixteenths(e, kStep / 4);
     e.run(kStep * 8);
     const auto er = rises(e.output("out"));
@@ -124,7 +113,7 @@ TEST_CASE("groove: Swing makes every second step late and keeps lengths; Lay Bac
 TEST_CASE("groove: a tied note into a swung one stays in order, dropping for a frame") {
     ModuleHarness h(supple::rack::test::stock("groove"));
     h.set("swing", 60);
-    song(h);
+    song(h, 120);
     // Step 1 (swung) is held until a frame before step 2 (not swung) rises.
     h.input("gate", 1, [](int, std::int64_t n) {
         return (n >= kStep && n < 2 * kStep - 1) || (n >= 2 * kStep && n < 3 * kStep) ? 1.0 : 0.0;
@@ -145,7 +134,7 @@ TEST_CASE("groove: Human varies time and level from the seed; Accent; a clock an
         ModuleHarness h(supple::rack::test::stock("groove"), 48000.0, seed);
         h.set("human", 100);
         h.set("depth", 0);
-        song(h);
+        song(h, 120);
         sixteenths(h);
         h.run(kStep * 16);
         const auto r = rises(h.output("out"));

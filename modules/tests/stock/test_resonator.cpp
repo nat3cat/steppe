@@ -6,17 +6,12 @@
 
 #include "measure_sound.h"
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
 using namespace supple::rack::test;
 
 namespace {
-ModuleHarness::Signal strikeAt(std::int64_t at) {
-    return [at](int, std::int64_t n) { return n >= at && n < at + 48 ? 1.0 : 0.0; };
-}
-ModuleHarness::Signal constant(double v) {
-    return [v](int, std::int64_t) { return v; };
-}
 ModuleHarness::Signal noise() {
     return [](int, std::int64_t n) {
         std::uint32_t h = static_cast<std::uint32_t>(n) * 2654435761u + 99u;
@@ -34,7 +29,7 @@ std::vector<double> struck(double structure, double pitch, const char* out = "ou
     h.set("position", position);
     h.set("spread", spread);
     h.input("pitch", 1, constant(pitch));
-    h.input("strike", 1, strikeAt(0));
+    h.input("strike", 1, pulseAt(0));
     h.run(48000);
     return h.output(out);
 }
@@ -56,7 +51,7 @@ TEST_CASE("resonator: a string's modes are harmonic, a bell has its hum") {
 TEST_CASE("resonator: the lowest mode rings for Decay") {
     ModuleHarness h(stock("resonator"));
     h.set("decay", 1000);
-    h.input("strike", 1, strikeAt(0));
+    h.input("strike", 1, pulseAt(0));
     h.input("pitch", 1, constant(-1));
     h.run(48000);
     const auto& y = h.output("out_l");
@@ -93,7 +88,7 @@ TEST_CASE("resonator: Damping never lengthens a mode below the fundamental") {
         h.set("structure", 75);
         h.set("decay", 500);
         h.set("damping", damping);
-        h.input("strike", 1, strikeAt(0));
+        h.input("strike", 1, pulseAt(0));
         h.input("pitch", 1, constant(-1));
         h.run(60000);
         const auto& y = h.output("out_l");

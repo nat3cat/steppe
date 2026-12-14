@@ -6,17 +6,15 @@
 #include <vector>
 
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
+using supple::rack::test::clockOf;
 using supple::rack::test::ModuleHarness;
 
 namespace {
 
 constexpr int kStep = 4800;
-
-ModuleHarness::Signal clockOf(int period) {
-    return [period](int, std::int64_t n) { return (n % period) < 100 ? 1.0 : 0.0; };
-}
 
 // The row after `step` clocks, read from the Cells channels as bits.
 int rowAt(ModuleHarness& h, int step) {

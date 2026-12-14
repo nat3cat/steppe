@@ -6,15 +6,10 @@
 
 #include "measure_sound.h"
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
 using namespace supple::rack::test;
-
-namespace {
-ModuleHarness::Signal constant(double v) {
-    return [v](int, std::int64_t) { return v; };
-}
-}  // namespace
 
 TEST_CASE("operator: a sine at the pitch times the ratio, plus the offset") {
     ModuleHarness h(stock("operator"));

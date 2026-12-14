@@ -7,22 +7,16 @@
 #include <vector>
 
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
 using supple::rack::test::ModuleHarness;
+using supple::rack::test::song;
 
 namespace {
 
 constexpr std::int64_t kBar = 24000;  // 4/4 at 480 beats a minute
 constexpr std::int64_t kBeat = kBar / 4;
-
-void song(ModuleHarness& h, double beats = 0.0) {
-    ModuleHarness::Transport t;
-    t.playing = true;
-    t.tempo = 480;
-    t.beats = beats;
-    h.transport(t);
-}
 
 // A gate on every beat into all four parts, high for half of it.
 void beats(ModuleHarness& h) {
@@ -54,7 +48,7 @@ std::string parts(ModuleHarness& h, std::int64_t b) {
 
 TEST_CASE("layers: parts enter one by one as Level rises, at the bar") {
     ModuleHarness h(supple::rack::test::stock("layers"));
-    song(h);
+    song(h, 480);
     beats(h);
     // Level: 0, 0.3, 0.6, 0.9 a bar, changing a beat into each bar; then 0.1.
     h.input("level", 1, [](int, std::int64_t n) {
@@ -77,7 +71,7 @@ TEST_CASE("layers: parts enter one by one as Level rises, at the bar") {
     CHECK(h.output("count")[static_cast<std::size_t>(3 * kBar + 10)] == doctest::Approx(0.75));
     // With nothing in Level, every part plays.
     ModuleHarness all(supple::rack::test::stock("layers"));
-    song(all);
+    song(all, 480);
     beats(all);
     all.run(kBar);
     CHECK(parts(all, 0) == "1234");
@@ -85,7 +79,7 @@ TEST_CASE("layers: parts enter one by one as Level rises, at the bar") {
 
 TEST_CASE("layers: a note that began plays to its end; one that began muted stays so") {
     ModuleHarness h(supple::rack::test::stock("layers"));
-    song(h);
+    song(h, 480);
     // Level 1 in bar 0, 0 after; part 2 holds a note from a beat before bar 1 to past it,
     // and starts another in bar 1.
     h.input("level", 1, [](int, std::int64_t n) { return n < kBar ? 1.0 : 0.0; });
@@ -103,7 +97,7 @@ TEST_CASE("layers: a note that began plays to its end; one that began muted stay
 TEST_CASE("layers: At sets the span; Bar counts an outside clock") {
     ModuleHarness h(supple::rack::test::stock("layers"));
     h.set("at", 0);  // each beat
-    song(h);
+    song(h, 480);
     h.input("level", 1, [](int, std::int64_t n) { return (n / kBeat) % 2 == 1 ? 1.0 : 0.0; });
     h.run(kBar);
     CHECK(h.output("on_4")[static_cast<std::size_t>(kBeat / 2)] == 0.0);
@@ -112,7 +106,7 @@ TEST_CASE("layers: At sets the span; Bar counts an outside clock") {
 
     ModuleHarness four(supple::rack::test::stock("layers"));
     four.set("at", 3);  // every 4 bars
-    song(four);
+    song(four, 480);
     four.input("level", 1, [](int, std::int64_t n) { return n < kBar ? 0.0 : 1.0; });
     four.run(kBar * 5);
     CHECK(parts(four, 3) == "1---");
@@ -131,7 +125,7 @@ TEST_CASE("layers: Rest sits parts out by span, the same from any start, for a s
     auto play = [](int seed, double restPct, double from) {
         ModuleHarness h(supple::rack::test::stock("layers"), 48000.0, seed);
         h.set("rest", restPct);
-        song(h, from * 4.0);
+        song(h, 480, from * 4.0);
         h.run(kBar * 16);
         std::string out;
         for (int b = 0; b < 16; ++b) out += parts(h, b) + " ";

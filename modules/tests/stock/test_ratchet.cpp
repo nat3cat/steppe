@@ -6,27 +6,12 @@
 #include <vector>
 
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
+using supple::rack::test::clockOf;
 using supple::rack::test::ModuleHarness;
-
-namespace {
-
-// Gates 100 frames long every `period` frames.
-ModuleHarness::Signal clockOf(int period) {
-    return [period](int, std::int64_t n) { return (n % period) < 100 ? 1.0 : 0.0; };
-}
-
-std::vector<std::int64_t> rises(const std::vector<double>& y, std::int64_t from, std::int64_t to) {
-    std::vector<std::int64_t> at;
-    for (std::int64_t n = from; n < to; ++n)
-        if (y[static_cast<std::size_t>(n)] >= 0.5 &&
-            (n == 0 || y[static_cast<std::size_t>(n - 1)] < 0.5))
-            at.push_back(n);
-    return at;
-}
-
-}  // namespace
+using supple::rack::test::rises;
 
 TEST_CASE("ratchet: a gate becomes Count even pulses over the time to the next") {
     ModuleHarness h(supple::rack::test::stock("ratchet"));

@@ -7,21 +7,16 @@
 #include <vector>
 
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
 using supple::rack::test::ModuleHarness;
+using supple::rack::test::rises;
+using supple::rack::test::song;
 
 namespace {
 
 constexpr std::int64_t kBar = 24000;  // 4/4 at 480 beats a minute
-
-void song(ModuleHarness& h, double beats = 0.0) {
-    ModuleHarness::Transport t;
-    t.playing = true;
-    t.tempo = 480;
-    t.beats = beats;
-    h.transport(t);
-}
 
 // Which gate is high at frame n: "a", "b", "c", "edge", or "" for none.
 std::string role(ModuleHarness& h, std::int64_t n) {
@@ -32,19 +27,12 @@ std::string role(ModuleHarness& h, std::int64_t n) {
     return out;
 }
 
-std::vector<std::int64_t> rises(const std::vector<double>& y) {
-    std::vector<std::int64_t> at;
-    for (std::size_t n = 0; n < y.size(); ++n)
-        if (y[n] >= 0.5 && (n == 0 || y[n - 1] < 0.5)) at.push_back(static_cast<std::int64_t>(n));
-    return at;
-}
-
 }  // namespace
 
 TEST_CASE("form: verse, chorus in the song's bars, intro and outro half as long") {
     ModuleHarness h(supple::rack::test::stock("form"));
     h.set("bars", 0);  // 4 bars: intro 2, six sections of 4, outro 2 = 28 bars
-    song(h);
+    song(h, 480);
     h.run(kBar * 30);
     const std::vector<std::string> want = {"edge", "a", "b", "a", "b", "c", "b", "edge"};
     const std::vector<int> starts = {0, 2, 6, 10, 14, 18, 22, 26};
@@ -79,7 +67,7 @@ TEST_CASE("form: Fill's length; AABA; a build's energy rises to the drop") {
     h.set("bars", 0);
     h.set("fill_length", 0);  // a beat
     h.set("plan", 1);
-    song(h);
+    song(h, 480);
     h.run(kBar * 16);
     const std::vector<std::string> want = {"a", "a", "c", "a"};
     for (std::size_t s = 0; s < 4; ++s)
@@ -91,7 +79,7 @@ TEST_CASE("form: Fill's length; AABA; a build's energy rises to the drop") {
     ModuleHarness d(supple::rack::test::stock("form"));
     d.set("bars", 0);
     d.set("plan", 2);  // intro 2, break 4, build 4, drop 4
-    song(d);
+    song(d, 480);
     d.run(kBar * 16);
     const auto& e = d.output("energy");
     CHECK(role(d, 6 * kBar + 100) == "c");
@@ -106,7 +94,7 @@ TEST_CASE("form: from the middle of the song it is where the song is; Loop off r
     ModuleHarness h(supple::rack::test::stock("form"));
     h.set("bars", 0);
     h.set("loop", 0);
-    song(h, 4.0 * 19);  // bar 19: in the bridge
+    song(h, 480, 4.0 * 19);  // bar 19: in the bridge
     h.run(kBar * 12);
     CHECK(role(h, 100) == "c");
     CHECK(h.output("change")[0] == 1.0);

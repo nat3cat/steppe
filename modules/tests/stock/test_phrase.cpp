@@ -8,9 +8,11 @@
 #include <vector>
 
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
 using supple::rack::test::ModuleHarness;
+using supple::rack::test::song;
 
 namespace {
 
@@ -40,20 +42,13 @@ std::vector<Note> bar(const std::vector<Note>& all, std::int64_t b) {
     return out;
 }
 
-void song(ModuleHarness& h) {
-    ModuleHarness::Transport t;
-    t.playing = true;
-    t.tempo = 120;
-    h.transport(t);
-}
-
 int pc(int s) { return ((s % 12) + 12) % 12; }
 
 }  // namespace
 
 TEST_CASE("phrase: a call, then an answer on its rhythm that comes home") {
     ModuleHarness h(supple::rack::test::stock("phrase"));
-    song(h);
+    song(h, 120);
     h.set("renew", 0);
     h.run(kBar * 4);
     const auto all = notes(h);
@@ -89,7 +84,7 @@ TEST_CASE("phrase: at Contrast 0 only the answer's last note differs") {
     for (int s = 0; s < 4; ++s) {
         CAPTURE(s);
         ModuleHarness h(supple::rack::test::stock("phrase"), 48000.0, 100 + s);
-        song(h);
+        song(h, 120);
         h.set("contrast", 0);
         h.set("density", 60);
         h.run(kBar * 2);
@@ -104,7 +99,7 @@ TEST_CASE("phrase: at Contrast 0 only the answer's last note differs") {
 
 TEST_CASE("phrase: the period's half answer ends on the fifth, its full answer home") {
     ModuleHarness h(supple::rack::test::stock("phrase"));
-    song(h);
+    song(h, 120);
     h.set("form", 2);
     h.set("mode", 0);  // major
     h.set("key", 7);   // G: the fifth is D
@@ -125,7 +120,7 @@ TEST_CASE("phrase: the period's half answer ends on the fifth, its full answer h
 TEST_CASE("phrase: Renew writes new calls as the form comes round; Write asks for one") {
     auto calls = [](double renew, bool write) {
         ModuleHarness h(supple::rack::test::stock("phrase"));
-        song(h);
+        song(h, 120);
         h.set("renew", renew);
         if (write)
             h.input("write", 1,

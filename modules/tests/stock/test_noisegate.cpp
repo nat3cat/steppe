@@ -7,6 +7,7 @@
 
 #include "measure_sound.h"
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
 using namespace supple::rack::test;
@@ -14,7 +15,6 @@ using namespace supple::rack::test;
 namespace {
 constexpr double kRate = 48000.0;
 double db(double v) { return std::pow(10.0, v / 20.0); }
-double sine(std::int64_t n, double hz) { return std::sin(2 * kPi * hz * n / kRate); }
 double ms(double t) { return t * 0.001 * kRate; }
 // The peak of an output between two times in ms.
 double peakBetween(const std::vector<double>& y, double from, double to) {

@@ -9,6 +9,7 @@
 
 #include "measure_sound.h"
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
 using namespace supple::rack::test;
@@ -16,9 +17,7 @@ using namespace supple::rack::test;
 namespace {
 using Settings = std::initializer_list<std::pair<const char*, double>>;
 
-double tone(std::int64_t n, double hz = 440.0) {
-    return 0.5 * std::sin(2 * kPi * hz * static_cast<double>(n) / 48000.0);
-}
+double tone(std::int64_t n, double hz = 440.0) { return sine(n, hz, 0.5); }
 // A rich, steady test signal: three partials that are not harmonics.
 double chord(std::int64_t n) {
     return 0.3 * std::sin(2 * kPi * 311.0 * n / 48000.0) +

@@ -7,15 +7,10 @@
 
 #include "measure_sound.h"
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
 using namespace supple::rack::test;
-
-namespace {
-ModuleHarness::Signal constant(double v) {
-    return [v](int, std::int64_t) { return v; };
-}
-}  // namespace
 
 TEST_CASE("vco: pitch is 1 per octave from C4, with coarse and fine") {
     const auto& code = stock("vco");

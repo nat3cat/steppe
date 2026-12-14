@@ -10,6 +10,7 @@
 
 #include "measure_sound.h"
 #include "module_harness.h"
+#include "signals.h"
 #include "stock_lookup.h"
 
 using namespace supple::rack::test;
@@ -18,9 +19,6 @@ namespace {
 using Settings = std::initializer_list<std::pair<const char*, double>>;
 using Wave = std::function<double(std::int64_t)>;
 
-double sine(std::int64_t n, double hz, double a = 0.5) {
-    return a * std::sin(2 * kPi * hz * static_cast<double>(n) / 48000.0);
-}
 // A full-scale saw, rich in harmonics: a synth carrier.
 double saw(std::int64_t n, double hz) {
     const double t = hz * static_cast<double>(n) / 48000.0;
@@ -69,23 +67,23 @@ std::vector<double> vocode(Settings settings, Wave v, Wave c, int frames = 48000
 }  // namespace
 
 TEST_CASE("vocoder: the voice's bands open the carrier's, where the voice is") {
-    const auto y =
-        slice(vocode({{"noise", 0}}, [](std::int64_t n) { return sine(n, 1000); }, hash), 12000);
+    const auto y = slice(
+        vocode({{"noise", 0}}, [](std::int64_t n) { return sine(n, 1000, 0.5); }, hash), 12000);
     const double at = around(y, 1000), below = around(y, 300), above = around(y, 4000);
     // Each band two band passes, falling 12 dB an octave: two octaves away
     // well down, and further at Width 0.
     CHECK(dbOver(at, below) > 24);
     CHECK(dbOver(at, above) > 20);
-    const auto narrow =
-        slice(vocode(
-                  {{"noise", 0}, {"width", 0}}, [](std::int64_t n) { return sine(n, 1000); }, hash),
-              12000);
+    const auto narrow = slice(
+        vocode(
+            {{"noise", 0}, {"width", 0}}, [](std::int64_t n) { return sine(n, 1000, 0.5); }, hash),
+        12000);
     CHECK(dbOver(around(narrow, 1000), around(narrow, 300)) > dbOver(at, below) + 6);
     CHECK(dbOver(around(narrow, 1000), around(narrow, 4000)) > dbOver(at, above) + 6);
     // Shift +12 moves the carrier's bands an octave up against the voice's.
     const auto up = slice(
         vocode(
-            {{"noise", 0}, {"shift", 12}}, [](std::int64_t n) { return sine(n, 1000); }, hash),
+            {{"noise", 0}, {"shift", 12}}, [](std::int64_t n) { return sine(n, 1000, 0.5); }, hash),
         12000);
     CHECK(dbOver(around(up, 2000), around(up, 1000)) > 15);
 }
@@ -108,7 +106,7 @@ TEST_CASE("vocoder: silent without a voice; Noise feeds only the upper bands") {
 }
 
 TEST_CASE("vocoder: Release lets the bands ring on after the voice stops") {
-    const auto burst = [](std::int64_t n) { return n < 24000 ? sine(n, 800) : 0.0; };
+    const auto burst = [](std::int64_t n) { return n < 24000 ? sine(n, 800, 0.5) : 0.0; };
     const auto noisy = [](std::int64_t n) { return 0.5 * hash(n); };
     const auto shortTail = vocode({{"noise", 0}, {"release", 20}}, burst, noisy);
     const auto longTail = vocode({{"noise", 0}, {"release", 400}}, burst, noisy);
@@ -140,7 +138,7 @@ TEST_CASE("vocoder: levels at its defaults; Level after") {
     }
     // A pure tone, all in one band, is the loudest voice: still in bounds.
     const auto tone = vocode(
-        {}, [](std::int64_t n) { return sine(n, 1000); },
+        {}, [](std::int64_t n) { return sine(n, 1000, 0.5); },
         [](std::int64_t n) { return saw(n, 110); });
     CHECK(peak(tone) < 2.0);
     const auto soft = vocode({{"level", -12}}, speech, [](std::int64_t n) { return saw(n, 110); });
