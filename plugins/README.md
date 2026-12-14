@@ -1,6 +1,6 @@
 # Stock plugins
 
-The twenty-four stock plugins are DSP scripts (ADR-0047, ADR-0109) compiled natively as C++ in one shared build defined in `plugins/stock/CMakeLists.txt`. Each plugin produces its own CLAP module under `build/<preset>/plugins/clap/` along with `<Artifact>-LICENSE.txt` and `<Artifact>-NOTICES.txt` (and `Contents/Resources/` copies inside macOS bundles). Setting `SUPPLE_PLUGIN_VST3=ON` with `VST3_SDK_ROOT` also builds a per-product VST3 module when `SUPPLE_PACKAGE_ONLY` is off.
+The twenty-four stock plugins are DSP scripts (ADR-0047, ADR-0109) compiled natively as C++ alongside `Script Player` in one shared build defined in `plugins/stock/CMakeLists.txt`. Each product builds its own CLAP module under `build/<preset>/plugins/clap/` along with `<Artifact>-LICENSE.txt` and `<Artifact>-NOTICES.txt` (and `Contents/Resources/` copies inside macOS bundles). Setting `SUPPLE_PLUGIN_VST3=ON` with `VST3_SDK_ROOT` also builds a per-product VST3 module when `SUPPLE_PACKAGE_ONLY` is off.
 
 | Folder | Plugin | Id |
 |---|---|---|
@@ -29,13 +29,32 @@ The twenty-four stock plugins are DSP scripts (ADR-0047, ADR-0109) compiled nati
 | `larch` | Larch, the antique upright piano (`docs/specs/larch.md`) | `com.suppleaudio.larch` |
 | `spruce` | Spruce, the modern concert grand piano (`docs/specs/spruce.md`) | `com.suppleaudio.spruce` |
 
-## Shared build and isolated template builds
+## Shared build and standalone template builds
 
-`plugins/stock/CMakeLists.txt` compiles the shared framework, runtime, GUI, CLAP implementation and default layer (`plugins/suite/export/product/Layer.cpp`) once, drawing from `plugins/template/` (maintained directly in Steppe) and `plugins/suite/`. Each `stock_plugin(...)` target attaches its `Layer.cpp` (or the shared `stock-layer` objects) alongside its catalog and assets so both the plugin modules and `plugin.<name>.processor` tests link the same layer into self-contained binaries. In non-sanitized Debug builds, native `stock-<name>` targets and `product-core`'s hot sources (`Definition.cpp`, `script_files.cpp`, `runtime.cpp`) compile at `-O2` while keeping debug symbols, assertions and strict floating point (`cmake/Defaults.cmake`). On macOS with GUI enabled, each plugin builds prefixed Pugl and NanoVG Metal objects to keep Objective-C class names unique across loaded modules.
+All 24 stock scripts and `Script Player` build in `plugins/stock/CMakeLists.txt`.
+Build `plugin-<name>` for one product, including `plugin-player` for the player.
+Each module links the common framework, runtime, GUI and CLAP code with its
+own assets and catalog. Its processor test links the same editor layer.
+macOS GUI builds give each product distinct Objective-C class names.
 
-At build time, `plugins/suite/compiler/Compiler.cmake` (`supple_script_compiler`) builds the shared script compiler for the host, `stock-catalog` and `Script Player`, embedding `plugins/suite/runtime/include/supple/sampler.h` via `Bin2c.cmake`. `stock-catalog` (`plugins/stock/catalog.cpp`) compiles `plugins/<name>/script/<name>.cpp`, checks that `Info.name`, `Info.id` and `Info.version` match the `stock_plugin` entry, and generates `Catalog.cpp` from `plugins/suite/export/product/Catalog.cpp.in` using `supple::scriptc::catalogFields` (the same helper `dsp.export` uses). Each module supplies `product::info::kName` and `product::info::kVendor` (`plugins/stock/ProductInfo.h`). The suite derives the four-character state tag from `Info.id`, matching `Script Player` so saved sessions transfer cleanly.
+The runtime, compiler and semantic libraries come from the host build where
+the ABI and sanitizer settings match. MSVC uses the static CRT for modules,
+and ASan/UBSan instrument the host only, so those builds compile private
+copies. TSan and RTSan cover the modules too. Ordinary Debug builds optimize
+native scripts and hot framework sources while retaining assertions,
+symbols and strict floating-point behavior.
 
-`plugins/CMakeLists.txt` keeps the isolated `ExternalProject` template workflow (`supple_add_template_product`) for `Script Player` (`plugins/suite/player`), which runs the framework's own tests once. `plugins/template/framework/cmake/PatchedSource.cmake` hashes the copied source files (excluding `.git`) into `.supple-copy`, or reads `.supple-pin` for immutable pins, so unchanged patched dependencies are reused across CMake reconfigurations for both unpacked archives and local checkouts while edited or deleted files trigger a refresh. `plugins/suite/suite.cmake` and `script-export-kit` share MIT `libs/core-json` and `libs/core-base` (`chars.h`, `chars.cpp`, `result.h`) across stock plugins, `Script Player` and standalone `dsp.export` (`format: "source"`) projects. Standalone exports build in isolation from `plugins/template/` and are verified by `plugin.export.source` (`docs/specs/sandbox.md` §7).
+`stock-catalog` checks each script’s name, ID and version against its
+`stock_plugin` entry. It generates `Catalog.cpp` with the same fields as
+`dsp.export` and a typed audio reset routine. The compiler embeds
+`<supple/sampler.h>` for Coppice and Pollard. The four-character state tag
+comes from the script ID, so patches transfer between native and player
+builds. See [ADR-0113](../docs/decisions/0113-shared-player-and-script-reset.md).
+
+Maintain `plugins/template/` here. Keep it self-contained for `dsp.export`
+source builds, tested by `plugin.export.source`. The export kit bundles the
+MIT JSON and base dependencies and `fast_float`. See
+[the sandbox contract](../docs/specs/sandbox.md) §7.
 
 ## Plugin folder layout
 
@@ -50,24 +69,25 @@ Audio measurement checks live together in `plugins/stock/response/`: `run.py` an
 
 ## Product checks and regressions
 
-`plugins/stock/Tests.cmake` registers per-product checks for every stock plugin.
+`plugins/stock/Tests.cmake` registers product-independent framework checks and per-product checks for all 24 stock plugins and `Script Player` (`player`):
 
-- `plugin.<name>.stereo` and, for effects, `plugin.<name>.mono` exercise the built CLAP with `host_smoke.cpp`, using the knob, `TRANSPARENT` flag and optional `LATENCY` parameter declared in `stock_plugin(...)`.
-- `plugin.<name>.processor` runs any C++ tests under `test/` or `tests/`.
-- `plugin.<name>.reset`, `plugin.<name>.reset-stepped`, `plugin.<name>.blocks`, `plugin.<name>.state`, `plugin.<name>.semantic` and `plugin.<name>.response` (`plugins/stock/response/<name>.py`) verify reset determinism, block-size invariance, damaged-state handling, semantic conformance and DSP behavior.
+- `plugin.framework.dsp` and `plugin.framework.probe_audio` link `stock-player` (also sanitized under ASan/UBSan) so framework DSP and host-probe tests still run when `plugin.export.source` is skipped. On Unix, `plugin.framework.ci-product-names` and `plugin.framework.ci-probe-checker` check `plugins/template/`'s own CI files; framework packaging, patch and tooling tests run in `plugin.export.source`.
+- `plugin.<name>.stereo` and, for effects and `player`, `plugin.<name>.mono` exercise the built CLAP with `host_smoke.cpp`, using the knob, `TRANSPARENT` flag and optional `LATENCY` parameter declared in `stock_plugin(...)`.
+- `plugin.<name>.processor` runs C++ tests under `test/` or `tests/` (for `player`, `plugins/suite/player/test/processor_test.cpp`).
+- `plugin.<name>.reset`, `plugin.<name>.reset-stepped`, `plugin.<name>.blocks` and `plugin.<name>.state` verify reset determinism, block-size invariance and damaged-state handling.
+- `plugin.<name>.semantic` and `plugin.<name>.response` (`plugins/stock/response/<name>.py`) check stock plugins; for `player`, `plugin.player.plugin` (`player-plugin-tests`), `plugin.player.semantic.smoke`, `plugin.player.semantic.tilt` and `plugin.player.semantic.pluck` check the player runtime and test scripts.
 - `plugin.<name>.exports` and `plugin.<name>.unload` check exported symbols and clean unload on Linux. When `SUPPLE_PLUGIN_VST3=ON` (and `SUPPLE_PACKAGE_ONLY` is off), `plugin.<name>.vst3-exports` and `plugin.<name>.vst3-unload` run on Linux, and `plugin.<name>.module-ownership` runs on Windows.
 - `plugin.<name>.embedding` runs the platform editor probe when `SUPPLE_BUILD_GUI` is on (see [Editor probes](#editor-probes)).
-- `plugin.<name>.validator` runs `tools/validator/run.sh` in non-sanitized builds (label `slow`).
+- `plugin.<name>.validator` runs `tools/validator/run.sh` in non-sanitized builds with `bash` (label `slow`, excluding `preset-discovery-(crawl|load)`).
 
-`plugins/CMakeLists.txt` also registers `stock-marram.tests` and `stock-nonfinite.tests`. The bundled `<supple/sampler.h>` include rules and `Param::repeat` behavior are checked by `script-compiler.tests` (`plugins/suite/compiler/tests/test_compiler.cpp`) and `script-examples.tests`.
+Other registered plugin tests: `plugins/CMakeLists.txt` registers `stock-marram.tests`, `stock-nonfinite.tests`, `plugin.player.examples.reset` (reset check over `plugins/suite/examples/*.cpp` except `sampler.cpp`), and `plugin.export.source`; `plugins/suite/CMakeLists.txt` registers `suite-semantic.tests`, `script-compiler.tests`, `script-examples.tests` and `script-examples.guide-drift`; `plugins/common/CMakeLists.txt` registers `semantic-params-abi.copies`.
 
 ### Editor probes
 
-When `SUPPLE_BUILD_GUI` is on, `plugins/stock/Tests.cmake` registers `plugin.<name>.embedding` through `plugins/editor_probes.py` (`RESOURCE_LOCK plugin-editor-screen`, label `tsan-skip`), with each `plugin-<name>` target depending on its probe executable.
+When `SUPPLE_BUILD_GUI` is on, `plugins/stock/Tests.cmake` registers `plugin.<name>.embedding` (including `plugin.player.embedding`) through `plugins/editor_probes.py` (`RESOURCE_LOCK plugin-editor-screen`, label `tsan-skip`), with each `plugin-<name>` target depending on its probe executable.
 
-- **macOS (`stock-probe`, `clap_probe.cpp`):** runs in the ordinary suite locally and in CI without `SUPPLE_EDITOR_PROBE_TEST=1`. Every stock product opens its editor with a live audio or note path and checks the realized Cocoa view size against CLAP. By default, most run `stock-probe <plugin> 400 --reopen --resize` directly in one pass; `gain`, `yarrow`, `larch`, plugins with a custom `Layer.cpp` (such as `drumlin`), and all stock plugins under `SUPPLE_TESTS_FULL=1` run the eight-scenario template script (`plugins/template/.github/scripts/clap-probe-mac.sh`).
-- **Linux (`stock-probe`, `x11_probe.cpp`) and Windows (per-product `stock-<name>-probe`, `win32_probe.cpp`):** require `SUPPLE_EDITOR_PROBE_TEST=1` (exit 77 otherwise), launched directly by Python so Windows shows the first host window (CMake `execute_process` starts Windows children hidden). `gain`, custom `Layer.cpp` plugins, and `SUPPLE_TESTS_FULL=1` runs also execute `x11_overlap_test.sh` (Linux) or `--no-host-timer` (Windows).
-- **`Script Player`:** `plugin.player.embedding` runs its nested CTest on-screen probes through `plugins/editor_probes.py` on Linux and Windows when `SUPPLE_EDITOR_PROBE_TEST=1` (macOS runs its probe inside `plugin.player.ctest`).
+- **macOS (`stock-probe`, `clap_probe.cpp`):** runs in the ordinary suite locally and in CI without `SUPPLE_EDITOR_PROBE_TEST=1`. Every product opens its editor with a live audio or note path and checks the realized Cocoa view size against CLAP. By default, most run `stock-probe <plugin> 400 --reopen --resize` directly in one pass; `gain`, `yarrow`, `larch`, products with a custom `Layer.cpp` (`drumlin`, `player`), and all products under `SUPPLE_TESTS_FULL=1` run the eight-scenario template script (`plugins/template/.github/scripts/clap-probe-mac.sh`).
+- **Linux (`stock-probe`, `x11_probe.cpp`) and Windows (per-product `stock-<name>-probe`, `win32_probe.cpp`):** require `SUPPLE_EDITOR_PROBE_TEST=1` (exit 77 otherwise), launched directly by Python so Windows shows the first host window (CMake `execute_process` starts Windows children hidden). `gain`, custom `Layer.cpp` products (`drumlin`, `player`), and `SUPPLE_TESTS_FULL=1` runs also execute `x11_overlap_test.sh` (Linux) or `--no-host-timer` (Windows).
 
 ## Changing or adding a stock plugin
 

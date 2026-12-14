@@ -5,6 +5,10 @@
 [ADR-0032](0032-dsp-scripting.md) (stock plugin builds) and
 [ADR-0047](0047-stock-plugins-as-scripts.md) (§2, §3).
 
+**Amended 2026-12-14.** [ADR-0113](0113-shared-player-and-script-reset.md)
+extends the shared build to Script Player and replaces §4's separate player
+build and template synchronization policy.
+
 Contracts: `plugins/README.md`, `plugins/AGENTS.md`, `docs/specs/effects.md`,
 `docs/specs/distribution.md`.
 

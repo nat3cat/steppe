@@ -141,7 +141,9 @@ half an hour in all. Pass `-DSUPPLE_BUILD_TESTS=OFF` at configure time to omit
 tests; the app, helpers and stock plugins still build. `rtsan` disables the
 GUI (`asan` and `tsan` build and test it); `asan` excludes the nested
 source-export test, `gcc`/`tsan`/`rtsan` exclude slow tests (`tsan` also
-excludes `tsan-skip`), and `gcc` also skips the heavy engine entries (the
+excludes `tsan-skip`), while `plugin.framework.dsp` and
+`plugin.framework.probe_audio` run directly across presets including
+sanitizers; `gcc` also skips the heavy engine entries (the
 seeded launch sequences, the clip playrate entries with a 1200 s timeout,
 `test_realtime_playrate`, `test_module_library` and `engine-plan-soak.tests`),
 which `dev`, `release` and the sanitizers run. `run-all.sh` sets
@@ -163,8 +165,8 @@ on `clang-cl`): `core-base` `sha256.cpp`, `core-dsp`, `core-analysis`,
 `console9`, `everyconsole`, `modules/rack` (`instance.cpp`, `schedule.cpp`),
 `rack-stock`, engine `playrate_dsp.cpp`/`stretch.cpp`/`plan_process.cpp`,
 `plugins/suite/runtime/src/runtime.cpp`, stock `product-core`
-(`Definition.cpp`, `script_files.cpp`, `runtime.cpp`), and every native
-`stock-<name>` plugin target. Debug symbols, assertions, strict floating point
+(`Definition.cpp`, `script_files.cpp`, `runtime.cpp`), and the native
+`stock-<name>` DSP scripts. Debug symbols, assertions, strict floating point
 (`-ffp-contract=off`) and frame pointers stay enabled; sanitizer presets keep
 their own flags untouched.
 
@@ -176,8 +178,12 @@ the invariants, long sanitizer runs and replay controls.
 
 `cmake --build --preset dev -j3 --target gui-app.tests` also stages the
 stock plugins its cases use (when plugins are enabled), the MCP helper and the
-agent skill tree.
-Run it with `ctest --preset dev -R '^gui-app\.tests$'`.
+agent skill tree. Similarly, building `engine.tests`, `sandbox.tests`,
+`sandbox-optimize.tests` or `clap-host.tests` pulls in the stock/player plugin
+targets (`plugin-player`, `plugin-marram`, `plugin-drumlin`,
+`script-export-kit`) those suites require.
+For offscreen golden comparisons, run `build/dev/daw/gui/gui-app.tests` directly
+to use the same graphics driver as the snapshots.
 
 In a Debug build (`dev`), setting `SUPPLE_SCRIPT_INTERPRET` makes the Script
 Player run scripts in MIR's interpreter rather than as machine code, to compare
@@ -190,9 +196,9 @@ Tests that open real hardware are skipped unless you opt in:
 (plugin editor windows on the desktop) and `SUPPLE_EDITOR_PROBE_TEST=1` (the
 Linux X11 and Windows Win32 on-screen editor probes via
 `plugins/editor_probes.py`; they skip with exit code 77 without it, so set it
-only on a machine or Xvfb you are not using — macOS stock probes run without
+only on a machine or Xvfb you are not using — macOS probes run without
 it, and `SUPPLE_TESTS_FULL=1` enables the full platform probe matrix on every
-stock plugin; see [plugins/README.md](../../plugins/README.md#editor-probes)).
+built plugin; see [plugins/README.md](../../plugins/README.md#editor-probes)).
 
 ## What the build produces
 
@@ -201,7 +207,7 @@ stock plugin; see [plugins/README.md](../../plugins/README.md#editor-probes)).
 | `daw/gui/steppe` | The app |
 | `host/engine/steppe-engine` | The headless engine: renders, scripts, a headless MCP server |
 | `mcp/steppe-mcp` | The MCP adapter that agents connect to the running app through |
-| `plugins/clap/` | The stock plugins, which the app loads from here in a build tree |
+| `plugins/clap/` | The stock plugins and `Script Player`, which the app loads from here in a build tree |
 
 On Windows each executable has the `.exe` suffix. [The manual](manual.md#agents-mcp)
 explains how to connect an agent to a build-tree copy.

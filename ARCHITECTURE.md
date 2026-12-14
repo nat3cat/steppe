@@ -317,7 +317,11 @@ separate native DAW GUI port supplies its shell and shared service watcher.
 
 ### Stock plugins (ADR-0011, ADR-0047, ADR-0109)
 
-All 24 stock plugins are DSP scripts in `plugins/<name>/script/<name>.cpp`, compiled natively in one shared build (`plugins/stock/CMakeLists.txt`) from `plugins/template/` and `plugins/suite/`. Shared runtime, GUI, CLAP and default-layer objects compile once, and each plugin links its own CLAP module (and optional VST3 when `SUPPLE_PLUGIN_VST3=ON` and `SUPPLE_PACKAGE_ONLY` is off). At build time, `stock-catalog` (`plugins/stock/catalog.cpp`) generates each plugin's `Catalog.cpp` adapter using `supple::scriptc::catalogFields`, the same helper `dsp.export` uses. Any `plugins/<name>/samples/*.flac` files embed automatically as `factory:<name>` assets, and a plugin may supply a custom `Layer.cpp` (such as `plugins/drumlin/Layer.cpp` for `CLAP_EXT_NOTE_NAME`). `plugins/template/` is maintained directly in Steppe while remaining self-contained for standalone `Script Player` (`plugins/suite/player`) and `dsp.export` source builds, and `plugins/suite/` supplies the shared script compiler and runtime (including the bundled `<supple/sampler.h>` library used by Coppice and Pollard).
+The 24 stock scripts and Script Player share one [build](plugins/README.md).
+Each product links a self-contained module with its own identity, assets and
+editor layer. The script compiler generates native catalogs and audio reset
+routines. The MIT framework in `plugins/template/` also builds standalone
+for source exports (ADR-0109, ADR-0113).
 
 Each stock plugin exposes a core-params parameter table (physical units, curves and tags), a core-patch JSON patch format, the `com.suppleaudio.semantic-params` extension alongside standard CLAP parameters and state, seeded randomness, real-time and denormal safety, a patch-driven GUI and a compact prose `describe()` summary.
 

@@ -734,7 +734,8 @@ inherits the native compiler/toolchain and macOS architecture/deployment target,
 builds offline from vendored `third_party/` dependencies (including Metal and
 AudioUnit SDK on macOS; copying CI software GL DLLs beside Windows test
 executables), and runs its CTest suite (within two jobs on macOS and three
-elsewhere, serially relative to the outer suite; omitting `host-smoke` for
+elsewhere, reserving those CTest processor slots and
+`RESOURCE_LOCK plugin-editor-screen`; omitting `host-smoke` for
 `sampler` and on-screen editor probes unless `SUPPLE_EDITOR_PROBE_TEST=1`).
 Between standalone builds, `source_export.py` reconfigures one temporary
 `project`/`build` directory, keeping prior files (and their timestamps) only
@@ -1016,9 +1017,11 @@ EOF.
 ### Script compiler, editor helpers and sample loading
 
 The host, `stock-catalog` and `Script Player` build the same script compiler
-through `plugins/suite/compiler/Compiler.cmake` (`supple_script_compiler`),
-which embeds `plugins/suite/runtime/include/supple/sampler.h` at build time via
-`Bin2c.cmake`. Every script still requires `#include <supple/script.h>`
+through `plugins/suite/compiler/Compiler.cmake` (`supple_script_compiler`, plus
+`supple_player_compiler` for standalone player, static-CRT Windows and
+ASan/UBSan builds; other in-tree builds reuse the host's `script-compiler`
+target), which embeds `plugins/suite/runtime/include/supple/sampler.h` at build
+time via `Bin2c.cmake`. Every script still requires `#include <supple/script.h>`
 (`script.include.missing` otherwise) and may include `#include <supple/sampler.h>`
 once (`script.include.duplicate` on a second include) for the shared Coppice
 and Pollard voice, filter and hit-detection library. The parser expands only
@@ -1066,6 +1069,28 @@ values directly in table order via `ParamValues::atIndex(i)` (`load()`,
 matching generation parameter order) and binds smoothed parameter glides
 directly from `block.glides[k]` across `table_->smoothed()` (`runProcess()`),
 avoiding per-parameter ID lookup on the audio path.
+
+After the script prepares, `suite::Generation` saves a reset image on the
+main thread. Only this copy uses `script::detail::PristineCopy`. An all-zero
+`Buffer` (byte comparison, so negative zero counts as data) or a `DelayLine`
+with no pushes since prepare or clear needs only its dimensions in the image.
+Reset clears the existing audio storage in place. Each prepare refreshes the
+image, even if the sample rate stays the same.
+
+The compiler walks audio hooks and their callees to determine what to
+restore. In an `Effect` or `Instrument` struct it may skip an unused plain
+numeric array or an arithmetic buffer that audio code cannot change. Writes
+include mutation through a method or a mutable reference. An ambiguous
+target keeps all fields it could modify. The base record, host bindings and
+shared state still participate in reset.
+
+`Code::copyAudioState` implements both snapshot and restore. The JIT and
+interpreter copy the same layout ranges. The stock catalog generates typed
+assignments from the same analysis. Classes, modules, editable source
+exports and handwritten native adapters without a copy routine keep the
+full copy, as do scripts with no eligible split. See
+[ADR-0113](../decisions/0113-shared-player-and-script-reset.md),
+`script-compiler.tests` and `plugin.player.processor`.
 
 `ScriptProcessor::loadFile`
 (`plugins/suite/glue/include/supple/suite/script_processor.h`) runs on the

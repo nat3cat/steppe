@@ -1565,14 +1565,13 @@ for an unreadable or invalid report, 2 for a bad command line.
 
 The topic-4 walkers follow frame-pointer chains, so first-party code on Linux and
 macOS is built with `-fno-omit-frame-pointer` and, where the compiler accepts it,
-`-mno-omit-leaf-frame-pointer`, in every preset (`cmake/Defaults.cmake`). The stock plug-in targets compiled in `plugins/stock/CMakeLists.txt` receive
-`_supple_frame_pointer_flags` directly through `supple_defaults`, and
-`Script Player`'s isolated template build receives them through the parent
-build's `CMAKE_<LANG>_FLAGS`; no template file changes. Everything compiled
-inside that isolated template sub-build gets them, vendored third-party sources
-fetched there included (a small speed cost, no change of behavior). Code built elsewhere, such as foreign plug-ins and system libraries, keeps
-whatever its builders produced: walked best effort and validated, never assumed. Windows
-uses the OS unwinder and takes no flag.
+`-mno-omit-leaf-frame-pointer`, in every preset (`cmake/Defaults.cmake`). All
+stock plug-in targets and `Script Player` compiled in
+`plugins/stock/CMakeLists.txt` receive `_supple_frame_pointer_flags` directly
+through `supple_defaults`, with no template file changes. Vendored third-party
+libraries and code built elsewhere, such as foreign plug-ins and system
+libraries, keep whatever their builders produced: walked best effort and
+validated, never assumed. Windows uses the OS unwinder and takes no flag.
 
 ## Later integration contracts
 

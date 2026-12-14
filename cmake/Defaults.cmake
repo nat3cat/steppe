@@ -84,9 +84,7 @@ endif()
 # macOS, but optimised x86-64 and Linux arm64 code drops it. First-party targets keep
 # frame pointers on Linux and macOS in every preset, leaf functions included where the
 # compiler can (GCC and Clang on both architectures). Third-party code stays as built.
-# SUPPLE_FRAME_POINTER_FLAGS is the same list as a string for the template products,
-# which take it through the parent's CMAKE_<LANG>_FLAGS without any template file
-# changing. Windows walks stacks with the OS unwinder and needs none.
+# Windows uses the OS unwinder. The stock build takes the same list directly.
 set(_supple_frame_pointer_flags "")
 if(NOT WIN32)
   include(CheckCXXCompilerFlag)
@@ -96,8 +94,6 @@ if(NOT WIN32)
     list(APPEND _supple_frame_pointer_flags -mno-omit-leaf-frame-pointer)
   endif()
 endif()
-string(REPLACE ";" " " SUPPLE_FRAME_POINTER_FLAGS "${_supple_frame_pointer_flags}")
-
 # clang-cl accepts warning switches directly, but ignores some GNU driver
 # flags (notably -ffp-contract). Forward every such option explicitly.
 function(supple_compile_options target scope)

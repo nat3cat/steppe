@@ -68,10 +68,10 @@ and preflight all new destinations against previous ownership before uninstallin
 so a collision leaves the old version intact. Optional macOS CLAP installation documents
 recursive quarantine removal after copying trusted plugins.
 
-`SUPPLE_PACKAGE_ONLY=ON` (requires `SUPPLE_BUILD_TESTS=OFF`) disables optional
-VST3 outputs in the shared stock build (`plugins/stock/CMakeLists.txt`, which
-builds CLAP and notices only) and selects `Script Player`'s existing CLAP and
-notice targets (`product-plugin_clap`, `product-notices`) in
-`plugins/CMakeLists.txt` without unshipped wrappers (such as VST3 or AUv2).
+`SUPPLE_PACKAGE_ONLY=ON` (requires `SUPPLE_BUILD_TESTS=OFF`) sets
+`SUPPLE_BUILD_VST3` off in the shared stock/player build
+(`plugins/stock/CMakeLists.txt`), building CLAP and notice outputs only without
+unshipped wrappers (such as VST3), while `package-runtime` builds only the five
+programs, `skill-tree`, and the 24 shipped stock `plugin-<name>` targets.
 Normal native builds retain tests and any opt-in plugin formats
 (`SUPPLE_PLUGIN_VST3=ON`); no shared template file changes are required.

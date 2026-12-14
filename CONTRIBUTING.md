@@ -61,7 +61,9 @@ gh run view <run-id> --log-failed
 
 **Iteration inputs** (mark the run `ITERATION, not a merge gate`; merge gates
 must omit them):
-- `-f targets='engine.tests'` — build only listed targets.
+- `-f targets='engine.tests'` — build only listed targets (`engine.tests`,
+  `sandbox.tests`, `sandbox-optimize.tests` and `clap-host.tests` pull in the
+  stock/player plugin targets they need when plugins are enabled).
 - `-f tests='^engine\.tests\.test_app$'` — CTest regex filter.
 - `-f repeat=<n>` — rerun selected tests up to `n` times until failure.
 - `-f scribble=true` — heap scribbling (`MallocPreScribble`/`MallocScribble` on
@@ -168,7 +170,8 @@ python tools/package/windows.py --build-dir build/windows
 ```
 
 Artifacts go to `dist/` (`--output-dir` overrides). `SUPPLE_PACKAGE_ONLY=ON`
-builds only shipped CLAP/notices targets (requires `SUPPLE_BUILD_TESTS=OFF`).
+disables optional VST3 outputs so `package-runtime` builds only shipped
+CLAP/notice targets (requires `SUPPLE_BUILD_TESTS=OFF`).
 
 **Release CI (`package.yml`):** Run
 `gh workflow run package.yml --ref <branch> -f platforms=all` to build and

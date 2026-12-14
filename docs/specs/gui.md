@@ -4673,15 +4673,15 @@ off.
 `tools/ci/tsan-gui.supp` suppresses the lock-order reports of libdbus,
 which SDL opens. The variables mean nothing on macOS and Windows. `rtsan`
 builds without the GUI, which adds nothing to the audio path. Stock plugin and
-`Script Player` embedding probes (`plugin.<name>.embedding`,
+`Script Player` embedding probes (`plugin.<name>.embedding`, including
 `plugin.player.embedding`) run via `plugins/editor_probes.py` on
 `RESOURCE_LOCK plugin-editor-screen`: opt-in via `SUPPLE_EDITOR_PROBE_TEST=1`
 (exit 77 otherwise) on Linux and Windows, and always on in the ordinary macOS
-suite (single-run `--reopen --resize` with audio and realized Cocoa size
-checks by default, or the eight-scenario template checks on `gain`, `yarrow`,
-`larch`, custom `Layer.cpp` plugins, or all under `SUPPLE_TESTS_FULL=1`;
-`Script Player`'s macOS probe runs inside `plugin.player.ctest`). See
-`plugins/README.md#editor-probes` for the full platform matrix.
+suite (single-run `--reopen --resize` with live audio/note and realized Cocoa
+size checks by default, or the full matrix on `gain`, `yarrow`, `larch`,
+custom `Layer.cpp` plugins including `drumlin` and `player`, or all under
+`SUPPLE_TESTS_FULL=1`). See `plugins/README.md#editor-probes` for the full
+platform matrix.
 
 ## Platform directory roots (2026-10-14, ADR-0035)
 

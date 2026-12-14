@@ -48,16 +48,10 @@ instruments; their specs, implementation notes included, are
 
 ### 1.1 Build and layout
 
-All 24 stock plugins are DSP scripts compiled natively in one shared build in
-`plugins/stock/CMakeLists.txt` (ADR-0047, ADR-0109), drawing from
-`plugins/template/` (maintained directly in Steppe, `plugins/AGENTS.md`) and
-`plugins/suite/`. Coppice and Pollard share their sampler voice and filter code
-through the bundled `#include <supple/sampler.h>` library
-(`plugins/suite/runtime/include/supple/sampler.h`). See `plugins/README.md` for
-folder layout, `stock-catalog`, `Layer.cpp`, embedded `samples/*.flac` assets,
-Debug optimization of hot sources and response harnesses, and
-`docs/specs/sandbox.md` for `ScriptProcessor` parameter-table indexing and
-off-thread `resampleFile` sample loading (`plugins/coppice/test/resample.cpp`).
+The 24 stock scripts and Script Player share the [plugin build](../../plugins/README.md)
+(ADR-0047, ADR-0109, ADR-0113). Coppice and Pollard share voice and filter
+code through the bundled `<supple/sampler.h>`. The [sandbox contract](sandbox.md)
+covers parameter indexing, reset images and sample loading.
 
 ### 1.2 Parameters and state
 
@@ -125,18 +119,15 @@ of active bands and output level). Full detail may list every active setting.
 
 ### 1.7 Tests
 
-`plugins/stock/Tests.cmake` registers the shared per-plugin CTest suite
-(`stereo`, `mono` for effects, `processor`, `reset`, `reset-stepped`, `blocks`,
-`state`, `semantic`, `response` via `plugins/stock/response/<name>.py`,
-`embedding`, `validator`, and platform export/unload/ownership checks). See
-`plugins/README.md` for the full per-target summary and platform editor probe
-rules.
-
-`plugins/CMakeLists.txt` also registers `stock-marram.tests` and
-`stock-nonfinite.tests`. `script-compiler.tests`
-(`plugins/suite/compiler/tests/test_compiler.cpp`) and `script-examples.tests`
-cover `Param::repeat` and the bundled `<supple/sampler.h>` include contract in
-place of the removed `plugin.pollard.engine-copy` check.
+`plugins/stock/Tests.cmake` registers direct framework checks
+(`plugin.framework.*`) and the shared per-product CTest suite for all 24 stock
+plugins and `Script Player` (`plugin.player.*`). `plugins/CMakeLists.txt`,
+`plugins/suite/CMakeLists.txt` and `plugins/common/CMakeLists.txt` register
+`stock-marram.tests`, `stock-nonfinite.tests`, `plugin.player.examples.reset`,
+`plugin.export.source`, `suite-semantic.tests`, `script-compiler.tests`,
+`script-examples.tests`, `script-examples.guide-drift` and
+`semantic-params-abi.copies`. See `plugins/README.md` for the full per-target
+summary and platform editor probe rules.
 
 ## 2. EQ — Yarrow [`yarrow`] (`stock-effects.md` §1)
 
@@ -158,8 +149,8 @@ spec section holds the designs and measured accuracy. Notes for maintainers:
   the transform's tables and buffers, and the pointer's state. The audio
   code shares the output ring (`SharedArray<float, 32768>`), its head and a
   running sample count (the analyser's clock), peaks, each band's live gain
-  and detector level, and the auto-gain offset. Edits go through
-  `change()`/`act()`, which select a band's parameter by index.
+  and detector level, and the auto-gain offset. Display and edits select band
+  parameters through `const Param&` selectors (`bandParam()`, `knobParam()`).
 - **Tests.** The shared stock suite (§1.7) runs alongside
   `plugin.yarrow.response`, which measures bells, cuts and shelves through
   the built plugin. During development,

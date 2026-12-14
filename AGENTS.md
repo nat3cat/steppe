@@ -50,15 +50,16 @@ history, update the rest in the same change, and report what you found.
    server config, drivers, services, file associations); device rate/buffer
    applies only to the selected device (ADR-0050). Write outside Steppe's own
    folders only when the user asks.
-5. **Stock plugins and the shared template.** Stock plugins are DSP scripts
-   built together from `plugins/stock/CMakeLists.txt`, sharing compiled
-   runtime/UI code from `plugins/template/` and `plugins/suite/` with catalogs
-   generated at build time (ADR-0109). `plugins/template/` is maintained
-   directly in Steppe (upstream synchronization can follow later) and is also
-   built standalone by Script Player and `dsp.export` source exports. Keep edits
-   to `plugins/template/` MIT-licensed, self-contained and cross-platform with
-   no Steppe-specific dependencies, and verify standalone template tests. See
-   `plugins/AGENTS.md` and `modules/AGENTS.md`.
+5. **Stock plugins and the shared template.** All 24 stock plugins (DSP scripts)
+   and `Script Player` share one build in `plugins/stock/CMakeLists.txt`,
+   compiling runtime/UI/CLAP objects once from `plugins/template/` and
+   `plugins/suite/` with generated catalogs (ADR-0109, ADR-0113).
+   `plugins/template/` is maintained directly in Steppe (upstream
+   synchronization can follow later) and is also built standalone by
+   `dsp.export` source exports (`plugin.export.source`). Keep edits to
+   `plugins/template/` MIT-licensed, self-contained and cross-platform with no
+   Steppe-specific dependencies, and verify `plugin.framework.*` and
+   `plugin.export.source`. See `plugins/AGENTS.md` and `modules/AGENTS.md`.
 6. **Cross-platform support.** Every change must hold on Linux, macOS and
    Windows. Update all OS counterparts together (`_WIN32`, `__APPLE__`,
    `__linux__`, Objective-C++, per-platform files) and check for the same bug
