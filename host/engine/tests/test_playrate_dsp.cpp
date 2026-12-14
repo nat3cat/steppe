@@ -515,7 +515,8 @@ TEST_CASE("scalar publication: one placement per edit, on the 64-frame grid") {
     CHECK(ceil64(64) == 64);
     CHECK(ceil64(-1) == 0);
     CHECK(ceil64(-64) == -64);
-    CHECK(ceil64(-65) == -128);
+    CHECK(ceil64(-65) == -64);
+    CHECK(ceil64(-129) == -128);
     ScalarPublication publication;
     publication.reserve(0, 700);
     publication.reserve(1, 300);
