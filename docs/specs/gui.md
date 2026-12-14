@@ -1675,18 +1675,22 @@ next mixer sync; stale displayed rows cannot become drop targets.
 
 `Mixer` retains its last displayed `std::shared_ptr<const model::Session>`
 (`displayed_`, reset when hidden or rebuilding), `projectGeneration_`, typed
-`model::Id` on each strip/VCA strip, and `sendRows_` (`Id` → send button).
-`Mixer::follow()` skips work when generation, `FxAttention::poll()` and
-`app_.versions().head()` match `displayed_`. Otherwise `sameStripLayout` checks
-`project->masters`, `racks.sameStorage` and the layout fields of `tracks`,
-`fx`, `modules`, `modulations`, `routes` and `groups` via `model::entriesMatch`
-(comparing shared collections and untouched entries by pointer identity,
-including on undo), rebuilding only when layout, generation or attention
-changed. `Mixer::update()` updates console dropdowns, VCA strips, port labels
-and non-dragging faders in place, refreshes send-row labels via `sendRows_`
-only when `routes` storage and the route pointer changed, and skips remaining
-strip controls when `modulations`, `modules`, `cables` and the track pointer
-are unchanged.
+`model::Id` on each strip/VCA strip, `sendRows_` (`Id` → send button), and
+`edited_` (controls or strips touched since the last sync, recorded on edit
+and drag end while rejecting stale project generations). `Mixer::follow()`
+skips work only when generation, `FxAttention::poll()` and
+`app_.versions().head()` match `displayed_` and `edited_` is empty, so
+optimistic control values sync back to the model after a refusal or an undo
+within the same frame. Otherwise `sameStripLayout` compares `project->masters`,
+`racks.sameStorage` and the layout fields of `tracks`, `fx`, `modules`,
+`modulations`, `routes` and `groups` via `model::entriesMatch` (matching
+shared collections and untouched entries by pointer identity, including on
+undo), rebuilding only when layout, generation or attention changed.
+`Mixer::update()` refreshes console dropdowns, VCA strips, port labels and
+non-dragging faders in place, updates `sendRows_` labels only when `routes`
+storage and the route pointer changed, and skips remaining strip controls when
+`modulations`, `modules`, `cables` and the track pointer are unchanged and the
+strip is not in `edited_`, before `follow()` clears `edited_`.
 
 ### 4.5 FX chain and plugins
 
@@ -4668,20 +4672,16 @@ exactly `1`; `SUPPLE_GUI_DISPLAY_TEST` is a different switch and CI leaves it
 off.
 `tools/ci/tsan-gui.supp` suppresses the lock-order reports of libdbus,
 which SDL opens. The variables mean nothing on macOS and Windows. `rtsan`
-builds without the GUI, which adds nothing to the audio path. Stock plugin GUI embedding uses the template's platform probes via
-`plugins/stock/Tests.cmake` and `plugins/editor_probes.py`: `stock-probe`
-(`x11_probe.cpp`) on Linux and per-product `stock-<name>-probe`
-(`win32_probe.cpp`) on Windows launch directly through Python so Windows shows
-the first host window (CMake's `execute_process` starts Windows children
-hidden), gated by `SUPPLE_EDITOR_PROBE_TEST=1` (exit 77 when unset); `gain`,
-plugins with a custom `Layer.cpp` and `SUPPLE_TESTS_FULL=1` runs also execute
-`x11_overlap_test.sh` (Linux) or `--no-host-timer` (Windows). On macOS,
-`stock-probe` (`clap_probe.cpp`, built with each selected `plugin-<name>`
-target) runs directly via `clap-probe-mac.sh`, serialized on
-`RESOURCE_LOCK plugin-editor-screen`. `Script Player` uses
-`plugins/editor_probes.py` for `plugin.player.embedding` to run its nested
-CTest on-screen probes on Linux and Windows (macOS runs its probe inside
-`plugin.player.ctest`).
+builds without the GUI, which adds nothing to the audio path. Stock plugin and
+`Script Player` embedding probes (`plugin.<name>.embedding`,
+`plugin.player.embedding`) run via `plugins/editor_probes.py` on
+`RESOURCE_LOCK plugin-editor-screen`: opt-in via `SUPPLE_EDITOR_PROBE_TEST=1`
+(exit 77 otherwise) on Linux and Windows, and always on in the ordinary macOS
+suite (single-run `--reopen --resize` with audio and realized Cocoa size
+checks by default, or the eight-scenario template checks on `gain`, `yarrow`,
+`larch`, custom `Layer.cpp` plugins, or all under `SUPPLE_TESTS_FULL=1`;
+`Script Player`'s macOS probe runs inside `plugin.player.ctest`). See
+`plugins/README.md#editor-probes` for the full platform matrix.
 
 ## Platform directory roots (2026-10-14, ADR-0035)
 

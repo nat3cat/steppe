@@ -57,10 +57,18 @@ Audio measurement checks live together in `plugins/stock/response/`: `run.py` an
 - `plugin.<name>.processor` runs any C++ tests under `test/` or `tests/`.
 - `plugin.<name>.reset`, `plugin.<name>.reset-stepped`, `plugin.<name>.blocks`, `plugin.<name>.state`, `plugin.<name>.semantic` and `plugin.<name>.response` (`plugins/stock/response/<name>.py`) verify reset determinism, block-size invariance, damaged-state handling, semantic conformance and DSP behavior.
 - `plugin.<name>.exports` and `plugin.<name>.unload` check exported symbols and clean unload on Linux. When `SUPPLE_PLUGIN_VST3=ON` (and `SUPPLE_PACKAGE_ONLY` is off), `plugin.<name>.vst3-exports` and `plugin.<name>.vst3-unload` run on Linux, and `plugin.<name>.module-ownership` runs on Windows.
-- `plugin.<name>.embedding` runs the platform editor probe when `SUPPLE_BUILD_GUI` is on. On Linux (`stock-probe` from `x11_probe.cpp`) and Windows (per-product `stock-<name>-probe` from `win32_probe.cpp`), `plugins/editor_probes.py` launches the probe directly (avoiding CMake `execute_process` hiding the first Windows host window) when `SUPPLE_EDITOR_PROBE_TEST=1`, skipping with exit code 77 otherwise; `gain`, plugins with a custom `Layer.cpp` and `SUPPLE_TESTS_FULL=1` runs also run `x11_overlap_test.sh` (Linux) or `--no-host-timer` (Windows). On macOS, `stock-probe` (`clap_probe.cpp`, built as a dependency of each selected `plugin-<name>` target) runs directly via `clap-probe-mac.sh`. `Script Player` uses `plugins/editor_probes.py` for `plugin.player.embedding` to run its nested CTest on-screen probes on Linux and Windows (macOS runs its probe inside `plugin.player.ctest`).
+- `plugin.<name>.embedding` runs the platform editor probe when `SUPPLE_BUILD_GUI` is on (see [Editor probes](#editor-probes)).
 - `plugin.<name>.validator` runs `tools/validator/run.sh` in non-sanitized builds (label `slow`).
 
 `plugins/CMakeLists.txt` also registers `stock-marram.tests`, `stock-nonfinite.tests` and `plugin.pollard.engine-copy`.
+
+### Editor probes
+
+When `SUPPLE_BUILD_GUI` is on, `plugins/stock/Tests.cmake` registers `plugin.<name>.embedding` through `plugins/editor_probes.py` (`RESOURCE_LOCK plugin-editor-screen`, label `tsan-skip`), with each `plugin-<name>` target depending on its probe executable.
+
+- **macOS (`stock-probe`, `clap_probe.cpp`):** runs in the ordinary suite locally and in CI without `SUPPLE_EDITOR_PROBE_TEST=1`. Every stock product opens its editor with a live audio or note path and checks the realized Cocoa view size against CLAP. By default, most run `stock-probe <plugin> 400 --reopen --resize` directly in one pass; `gain`, `yarrow`, `larch`, plugins with a custom `Layer.cpp` (such as `drumlin`), and all stock plugins under `SUPPLE_TESTS_FULL=1` run the eight-scenario template script (`plugins/template/.github/scripts/clap-probe-mac.sh`).
+- **Linux (`stock-probe`, `x11_probe.cpp`) and Windows (per-product `stock-<name>-probe`, `win32_probe.cpp`):** require `SUPPLE_EDITOR_PROBE_TEST=1` (exit 77 otherwise), launched directly by Python so Windows shows the first host window (CMake `execute_process` starts Windows children hidden). `gain`, custom `Layer.cpp` plugins, and `SUPPLE_TESTS_FULL=1` runs also execute `x11_overlap_test.sh` (Linux) or `--no-host-timer` (Windows).
+- **`Script Player`:** `plugin.player.embedding` runs its nested CTest on-screen probes through `plugins/editor_probes.py` on Linux and Windows when `SUPPLE_EDITOR_PROBE_TEST=1` (macOS runs its probe inside `plugin.player.ctest`).
 
 ## Changing or adding a stock plugin
 

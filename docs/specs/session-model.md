@@ -1300,7 +1300,9 @@ and nothing else is kept (the file is then the document alone).
   version's session as the objects in which it differs from main's head: one
   `set` entry per object by ID (`/tracks/tr_2`, `/tempo/points/tp_1`), per
   blob by hash, or per other section (`/project`), and `remove` pointers;
-  main's head has no `state` (it is the document).
+  main's head has no `state` (it is the document). Writing `state` compares
+  only objects not shared with main's head and still derives envelope `items`
+  lists whenever `automation_items` differ, preserving the file format.
 - **What is kept.** By default: every branch head; each branch's steps since
   it left main, exact (undoable after opening, and merges report conflicts
   at their step); the fork it left from; a merge's source parent while that
@@ -1318,9 +1320,13 @@ and nothing else is kept (the file is then the document alone).
   uses them (imports, recordings, renders and freezes all land there).
   Nothing else is project-local: DSP scripts, presets, chains, templates and
   rack presets are the user's libraries, applied to the session when used.
-- **Opening.** Each state is decoded like a document, oldest first, and at
-  once shares the objects equal to its first parent's (entry and revision);
-  others take the version id. Memory grows with what versions change, not
+- **Opening.** Each state is decoded like a document, oldest first: for
+  current-schema documents, sections untouched by a state's delta reuse main's
+  pre-repair decoded objects before running per-version repairs, validation
+  and damage recovery (older-schema documents, or a state that changes
+  `schema`, materialize and migrate whole). Each decoded state at once shares
+  the objects equal to its first parent's (entry and revision); others take
+  the version id. Memory grows with what versions change, not
   with their number times the document. A section that does not fit in
   memory anyway is damage (main opens alone); a main document that does not
   fit fails the open with `project.memory`.

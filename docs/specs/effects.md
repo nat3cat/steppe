@@ -152,13 +152,12 @@ of active bands and output level). Full detail may list every active setting.
   `SUPPLE_PACKAGE_ONLY` is off, `plugin.<name>.vst3-exports` and
   `plugin.<name>.vst3-unload` run on Linux, and
   `plugin.<name>.module-ownership` runs on Windows.
-- `plugin.<name>.embedding` runs the platform editor probe when
-  `SUPPLE_BUILD_GUI` is enabled: on Linux and Windows, `plugins/editor_probes.py`
-  launches the probe directly (so Windows shows the first host window) when
-  `SUPPLE_EDITOR_PROBE_TEST=1`, plus `x11_overlap_test.sh` or `--no-host-timer`
-  for `gain`, custom `Layer.cpp` plugins and `SUPPLE_TESTS_FULL=1`; on macOS,
-  `stock-probe` (built with each selected `plugin-<name>` target) runs directly
-  via `clap-probe-mac.sh` (`plugins/README.md`).
+- `plugin.<name>.embedding` runs the platform editor probe via
+  `plugins/editor_probes.py` when `SUPPLE_BUILD_GUI` is enabled (opt-in via
+  `SUPPLE_EDITOR_PROBE_TEST=1` on Linux/Windows; always on in the ordinary
+  macOS suite with direct `--reopen --resize` by default and full
+  eight-scenario checks on selected products or `SUPPLE_TESTS_FULL=1`; see
+  `plugins/README.md#editor-probes`).
 - `plugin.<name>.validator` runs `tools/validator/run.sh` in non-sanitized
   builds (label `slow`).
 

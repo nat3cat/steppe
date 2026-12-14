@@ -188,12 +188,11 @@ Tests that open real hardware are skipped unless you opt in:
 `SUPPLE_AUDIO_DEVICE_TEST=1` (the audio device), `SUPPLE_MIDI_DEVICE_TEST=1`
 (native MIDI inputs on macOS and Windows), `SUPPLE_GUI_DISPLAY_TEST=1`
 (plugin editor windows on the desktop) and `SUPPLE_EDITOR_PROBE_TEST=1` (the
-X11 and Win32 on-screen editor probes, `plugin.<name>.embedding` for stock
-plugins and `plugin.player.embedding` for `Script Player`, launched directly by
-`plugins/editor_probes.py` so Windows shows the first host window; they skip
-with exit code 77 without it, so set it only on a machine, or an Xvfb, you are
-not using; `SUPPLE_TESTS_FULL=1` also enables the extra X11 overlap or Win32
-`--no-host-timer` pass for every stock plugin).
+Linux X11 and Windows Win32 on-screen editor probes via
+`plugins/editor_probes.py`; they skip with exit code 77 without it, so set it
+only on a machine or Xvfb you are not using — macOS stock probes run without
+it, and `SUPPLE_TESTS_FULL=1` enables the full platform probe matrix on every
+stock plugin; see [plugins/README.md](../../plugins/README.md#editor-probes)).
 
 ## What the build produces
 

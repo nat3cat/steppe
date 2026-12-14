@@ -61,8 +61,8 @@ ctest --test-dir build/dev -R '^plugin\.<name>\.'
 ```
 
 On-screen embedding probes (`plugin.<name>.embedding`) run on Linux and Windows
-only when `SUPPLE_EDITOR_PROBE_TEST=1` (set in CI; macOS runs in the ordinary
-suite). Extra checks:
+only when `SUPPLE_EDITOR_PROBE_TEST=1` (set in CI; macOS stock probes run in
+the ordinary suite — see `plugins/README.md#editor-probes`). Extra checks:
 `tools/validator/run.sh build/dev/plugins/clap/<Name>.clap` and
 `python3 tools/reaper-check/check.py --build-dir build/dev --plugin <CLAP id>`
 (`--editor` opens the editor).
