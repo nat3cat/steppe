@@ -83,6 +83,10 @@ sections: **Audio**, **Recording and import**, **Plug-ins** and **Editing**.
 Each takes effect when you change it. The low-level tuning (how many threads
 process audio, locking memory, keeping CPUs out of deep idle) is under
 **Advanced**: click **Show** beside it. You do not need those to get started.
+Under **Audio processing threads**, **Automatic** adjusts the number of
+helpers to the workload. A fixed **Limit** caps each pool. A limit of 1
+runs audio processing on one thread per pool. Changes apply on the next
+engine start.
 Locking memory and the CPU idle setting work on Linux only, and are listed
 only there.
 In a low window the settings scroll under the dialog's heading.
@@ -127,7 +131,10 @@ audio on the default device, and your choices stay saved. Once the device is
 back, **Refresh** or **Restart audio** runs on it again. If the default device
 fails too, audio stays stopped: choose another device, or **Restart audio**
 once the device is ready. The dialog's status lines show what is running: the
-backend, rate, buffer size, device period and output latency.
+backend, rate, buffer size, device period and output latency. Steppe adapts
+to changes in the device period while audio runs. Use **Restart audio** if
+the new period exceeds the available buffer space, the sample rate changes,
+or the device disconnects.
 
 When audio cannot start, the dialog says why and what to do. On Linux, "The
 JACK server did not answer" means PipeWire's JACK support (pipewire-jack) or a
@@ -141,14 +148,19 @@ device is running at, for example **48 kHz · 256 samples**. It stays quiet whil
 something goes wrong, an amber note appears beside it and stays until the
 audio engine restarts:
 
-- **Audio stopped**: no device is running. Open **Edit > Audio device…**.
-- **dropouts**: the device asked for audio and did not get it in time. You
-  heard a click or a gap. A larger buffer size helps.
-- **render gaps**: Steppe had not finished rendering a stretch of the
-  project when it was due. A larger buffer size or fewer heavy plug-ins
-  helps.
-- **plug-in errors**: a plug-in refused to start. Its track plays without
-  it until it starts.
+- **Audio stopped** means no device is running. Open **Edit > Audio device…**.
+- **dropouts** appear when the device asked for audio and did not get it in
+  time, or a live bridged plug-in missed its callback deadline. A larger buffer
+  size helps.
+- **render gaps** appear when Steppe had not finished rendering a stretch of
+  the project in time. A larger buffer size or fewer heavy plug-ins helps.
+- **plug-in errors** can mean a plug-in refused to start, reported an
+  error or returned invalid audio. They can also mean Steppe removed
+  invalid samples from the signal feeding an effect. Check the FX window
+  for failed plug-ins and use **Restart** to try them again.
+
+Agents and scripts can inspect `engine.status` for callback timing, oversized
+blocks and the number of invalid samples removed at the device output.
 
 ## Projects
 
@@ -190,6 +202,11 @@ file and error immediately. That target keeps every complete sample frame
 written so far and stops writing; other armed targets and playback continue.
 Stop and save the retained takes, then check free space and storage before
 starting another recording.
+
+You can record more than 4,096 passes in a loop. If the disk writer falls
+4,096 wraps or seeks behind, the next transition stops capture for all
+armed tracks. The status line reports the error immediately. Stop the
+transport to keep the audio and MIDI already captured.
 
 An unsaved project is autosaved into that folder every minute while it
 changes, like a saved one. If Steppe stops without you saving or discarding
@@ -306,12 +323,12 @@ step. And a project template is checked and then loaded by its name, so a templa
 between the question and the load is loaded without the question.
 
 A plug-in you disabled is marked in the mixer (its slot keeps its outline, its name goes dim and
-an amber bar runs down the slot's left edge; a plug-in that failed, because its separate process closed or
-stopped answering, has the same slot with a red bar; and a track's "fx" turns amber while its chain holds a
-disabled or a failed plug-in, in the mixer and in the track list), in the FX window ("disabled after an unexpected close · audio passes through") and in
+an amber bar runs down the slot's left edge), in the FX window ("disabled after an unexpected close · audio passes through") and in
 a rack (its module says "disabled"). Right-click it in the mixer or a rack, or press Enable in the FX window, to
-load it again. The choice lasts until you quit Steppe. If a failed plug-in left a report, its row in the FX window has
-a Show report button beside Restart.
+load it again. The choice lasts until you quit Steppe. A plug-in that failed (from a bridge crash or hang,
+a processing error, non-finite output, or a refused reactivation) gets the same mixer slot with a red bar.
+A track's "fx" button turns amber in the mixer and track list while its chain holds a disabled or failed plug-in.
+A failed plug-in's row in the FX window offers **Restart**, with **Show report** beside it when a bridge crash left a report.
 
 #### Stopping Steppe from a script or a service
 
@@ -819,19 +836,26 @@ In the chain window, Ctrl-click (Cmd-click on macOS) toggles a row in the
 selection, including the active row. Effects moved to another track leave
 that window’s selection.
 
-Each row in the chain window says where its plugin runs: in-process (inside
-Steppe), shared bridge (in a helper process shared with other plugins) or
-isolated (in a process of its own). A plugin that crashes in a bridge
-process goes silent and can be restarted, and Steppe keeps playing; one
-that crashes in-process takes Steppe down with it. If a bridged plugin
-crashes or stops responding (for a minute) while you export, freeze or
-apply FX, that operation fails and names the plugin rather than leaving it
-silent in the result; try again, or bypass or replace the plugin. **Edit > Preferences… >
-Third-party plug-ins run** sets where plugins you have not set yourself
-run: in the app (the default), in a shared bridge process, or each in its
-own process. Those rows say "(default)". The choice applies as plugins
-load (adding one, opening a project, restarting one); Steppe's own plugins
-always run in the app.
+The chain window shows where each plug-in runs. Use **Edit > Preferences… >
+Third-party plug-ins run** to choose the default for new loads and restarts.
+Rows that follow it say “(default)”.
+
+- **In-process** runs the plug-in inside Steppe. This is the default and
+  the only mode for Steppe’s own plug-ins. A crash can close the app.
+- **Shared bridge** runs several plug-ins in one helper process. If it
+  crashes, all plug-ins in that process fail and Steppe keeps playing.
+- **Isolated** gives the plug-in its own process so a crash affects only it.
+
+If a plug-in reports a processing error or returns invalid audio, Steppe stops
+using just that instance. A failed effect passes its input through with the
+same delay. A failed instrument goes silent. Click **Restart** in the FX
+window to try again, replace the plug-in, or change where it runs.
+
+A bridged effect that briefly falls behind also passes its input through
+and fades the effect back in when it catches up. After 50 ms of consecutive
+late blocks the bridge fails. A new processing error, bridge crash or hang
+during export, freeze or **Apply FX** stops that operation. Try again or
+bypass or replace the affected plug-in.
 
 Mono plugins work like stereo ones: a plugin with a mono input hears the
 two sides of the track mixed together, and one with a mono output plays it
@@ -1189,8 +1213,7 @@ does not interrupt it: an instrument's notes from the timeline and an
 effect's tail keep sounding, at any playrate. The exception is the first
 change since audio started that sets a playrate other than 1× while the song
 plays: if that same change arms a channel or turns its monitoring on, a note
-the channel holds stops. A plug-in run in a separate process is not heard on
-a monitored channel at all. Notes you hold on the keyboard end when the
+the channel holds stops. Notes you hold on the keyboard end when the
 keyboard stops being heard (disarmed or monitoring off) and whenever the
 monitor mode changes, for example from On to Auto.
 
@@ -1198,6 +1221,12 @@ When monitoring an armed input, the latency comes from the device, input FX,
 and effects on that input's route to the master. Effects on unrelated playback
 tracks do not delay it. If the input feeds both a direct path and a bus with
 latency, the shorter path is delayed so the two stay aligned.
+
+Steppe fades playback over about 3 ms on stops, pauses, seeks and gaps in
+rendered audio. Outputs carrying live monitoring skip the fade so you can
+keep hearing your input. Playback on those same outputs can still cut
+abruptly. During a seek or pause, monitoring generally continues while the
+renderer moves to the new position.
 
 ## Automation
 

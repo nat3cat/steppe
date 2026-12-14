@@ -818,9 +818,9 @@ main sine by at least 3 dB, and instruments receive custom notes.
   chord/scale events and cable select, and malformed events (a data byte at or
   above 0x80, an undefined status, a note on without a concrete channel and
   key, a non-finite velocity or value). Note and MIDI times are clamped to
-  0..frames-1. Each `process()` sorts the events it appended by time, stably,
-  with an allocation-free insertion sort, for every backing; parameter output
-  times are left as reported. `Instance::outputsNotes()` reports a CLAP output
+  0..frames-1. Each `process()` sorts the events it appended by time stably
+  with the shared allocation-free `stableTimeSort` (ADR-0111) for every backing,
+  leaving parameter output times as reported. `Instance::outputsNotes()` reports a CLAP output
   note port (`note-ports`, `is_input = false`) or a VST3 event output bus,
   which `activate()` now activates; the VST3 output event list (2048) counts
   the events it refuses in `dropped`. A `params.flush` has no block: note and

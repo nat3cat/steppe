@@ -101,7 +101,7 @@ probes and conformance tests also link host libraries.
   distribution with atomic dependency counters) and anticipative render-ahead
   for tracks that are not live (not armed / not input-monitored), with larger
   internal blocks, into lock-free ring buffers the RT thread consumes. DSP
-  tasks follow the RT rules, with the background-only bridge exception below.
+  tasks follow the RT rules, with the bounded bridge wait exceptions below.
   The background pool serves anticipative and offline work. A separate live
   pool helps the callback fork-join the parallel prefix of each segment and
   large in-process transport resets, with adaptive sizing and early
@@ -168,7 +168,7 @@ commands arm a coalesced UI sidecar check; writer completion posts to main.
 
 Model → audio swaps an immutable `RenderPlan` graph with an atomic pointer.
 Metadata-only edits keep the running plan without recompiling, mix-value edits
-publish into atomic mix slots (ADR-0060, ADR-0093, ADR-0110), patch-only FX
+publish through four coherent mix banks (ADR-0060, ADR-0093, ADR-0110, ADR-0111), patch-only FX
 edits update existing instances (ADR-0092), and scalar playrate edits,
 parameter changes and transport commands travel through bounded SPSC queues
 (ADR-0046). Inside the mixer and playback path, steady non-ramping strip and
@@ -193,10 +193,11 @@ inside `supple::rt::ScopedSanctionedSyscall`. ADR-0081 sanctions the only wait
 in the device callback (and its live helpers): for a bridged plug-in on a live
 node, one wake of its request word and timed waits on its done word, never
 past the cycle's bridge deadline (cycle start plus its period or 2 ms,
-whichever is larger), with no process checks, kills, allocation or locks. A
-stage still unanswered at the deadline is silent for that cycle, the cycle
-counts as an xrun, and after 50 ms of late cycles the plug-in fails; the
-main thread kills its process. ADR-0024 additionally
+whichever is larger), with no process checks, kills, allocation or locks. When
+a bridged stage misses that deadline, an effect passes latency-compensated dry
+audio for that cycle and ramps wet sound back on recovery while an instrument
+adds no sound. The cycle counts as an xrun, and after 50 ms of late cycles the
+plug-in fails and the main thread kills its process (ADR-0112). ADR-0024 additionally
 sanctions `supple::rt::wake()`, a nonblocking private futex wake for live
 helpers. ADR-0028 extends that same nonblocking wake to the renderer;
 no other callback waits are allowed. The callback executes ready nodes and joins
@@ -287,20 +288,19 @@ transport/meter/analysis topics) replace polling.
 
 ### Hosting
 
-CLAP (including `com.suppleaudio.semantic-params`) and VST3; LV2 is not
-supported. Isolation modes per plugin instance: in-process, shared bridge
-process, dedicated process (ADR-0013). Bridged plugins
-exchange audio and events with the engine through shared memory. The
-caller (the anticipative renderer, an offline render, or on a live
-(monitored) node the device callback and its live helpers) writes the
-block's input, wakes the bridge and waits for its output up to a deadline; a
-bridge that dies or misses the background deadline fails the plugins it hosts
-(one in a dedicated process, every instance in a shared one: silence and an
-error event) and the session survives. In the callback the wait ends at the
-cycle's bridge deadline (ADR-0081): a late block is silent and counted as an
-xrun, and 50 ms of late blocks fail the plug-in. Bridges isolate crashes of
-ordinary plugins; they are not a security sandbox against hostile ones. A
-pipelined mode for live nodes is future work.
+Steppe hosts CLAP (including `com.suppleaudio.semantic-params`) and VST3.
+LV2 is unsupported. Each instance runs in the app, in a shared bridge process
+or in a dedicated process (ADR-0013). The caller writes each block's audio
+and events to shared memory, wakes the bridge and waits up to the applicable
+deadline (§3, ADR-0081). A bridge that dies or misses the background deadline
+takes down the plug-ins it hosts. The rest of the session survives. Bridge
+isolation protects against crashes and offers no security sandbox.
+
+A processing error or non-finite plug-in output quarantines just that instance
+(ADR-0112). Failed effects pass latency-compensated dry audio and failed
+instruments stay silent. The app sends `fx.failed` once per failure and keeps
+the ID in `engine.status.failed_fx` until restart, replacement, removal or a
+change of isolation.
 
 Linux keeps its memfd/socketpair/shared futex/pidfd path. macOS transfers an
 unlinked shm_open descriptor, uses shared address waits and pipe notifications,
@@ -310,7 +310,7 @@ Job child; overlapped pipe control preserves absolute deadlines. The native
 launch adapter reuses the scanner's ChildProcess inheritance/lifetime helper.
 All platforms publish through the shared atomic words before signalling and
 recheck before parking; Windows process-local address waits are not used for
-bridge audio. These mechanisms retain the background-only wait exception.
+bridge audio. These mechanisms follow the bounded bridge wait exceptions above.
 
 **Runtime latency changes.** CLAP only lets an active plugin change latency
 via `request_restart`. Model-thread service first publishes a plan that takes

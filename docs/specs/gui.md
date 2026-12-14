@@ -625,7 +625,7 @@ one); before it, 8 units apart (`chrome.engine.gap`, hidden unless both say
 something), in bold `meter-hot` and only while there is something to say
 (`chrome.engine.problems`), "Audio stopped" for an engine that is not
 running, or what has gone wrong since it started, each count with its noun
-and none shown at zero: dropouts (the device's xruns), render gaps
+and none shown at zero: dropouts (device xruns and late bridged cycles), render gaps
 (anticipation misses) and plug-in errors (`processErrors`); 10 units then
 separate the readout from the sidebar button, and all share the bar's centre
 line. The transport bar reads it (`TransportBar::sync`, on its counters'
@@ -4329,8 +4329,8 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   thread; Limit 1 is serial. The menu
   offers 1, 2, 4, 8, 16, 32 and 64; `audio_threads` accepts any integer 1..64,
   with 0 meaning Automatic. Automatic uses the capacity derived from the CPUs
-  the process may run on and
-  graph-aware participation (engine.md §2.2, ADR-0023/0024). A note says it applies
+  the process may run on, graph-aware participation and adaptive live-helper
+  sizing (engine.md §2.2, ADR-0023, ADR-0024, ADR-0114). A note says it applies
   on the next engine start; changing it never restarts playback immediately.
   The limit applies independently to each pool, not total process threads;
   offline export keeps its separate thread setting. Version 1.0 files remain readable; missing `audio_threads`
@@ -4985,8 +4985,9 @@ the state everywhere: the question says "Disable it this time", the marks say "d
 Preferences says "Disabled", and **Enable** is its opposite. A plug-in this run has disabled
 (`plugin.override` mode `disable`: the question, an agent, or a remembered choice;
 `engine.status.disabled_fx`) is marked wherever its fx shows, in the one colour the feature has
-(`meter-hot`, the banner's bar). A plug-in that failed (`engine.status.failed_fx`: its separate
-process closed or stopped answering) is marked the same way in `meter-clip`.
+(`meter-hot`, the banner's bar). A plug-in that failed (`engine.status.failed_fx`, covering bridge failures,
+refused reactivations and quarantined processing or non-finite faults under
+ADR-0112) is marked the same way in `meter-clip`.
 
 *The mixer's slot has four states of the one 18-unit slot,* each in the slot's place and size.
 Bypassed: the name dimmed and struck through, a solid outline. Offline: the name dimmed inside a
