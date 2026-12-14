@@ -2097,10 +2097,9 @@ Engine::CaptureFacts Engine::captureFacts() const {
 }
 
 bool Engine::pluginFailedNow() const {
-    // A failed bridged instance outputs silence and its process() answers
-    // ok, so processErrors_ does not count it; nor a plug-in the pool
-    // refused (round 174 U1). Either is not what an offline render's
-    // healthy instance plays.
+    // A lost bridge or a pool refusal can leave an effect playing dry
+    // without incrementing processErrors_. An offline pool could run a
+    // healthy instance instead, so this capture cannot promise exact replay.
     if (!control().latest_) return false;
     for (const auto& [id, error] : plugins_.failedErrors())
         if (control().latest_->fx.find(id)) return true;

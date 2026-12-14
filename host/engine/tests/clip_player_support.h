@@ -240,7 +240,7 @@ inline Live playLive(const model::Session& s, const fs::path& dir, const EngineO
     run(frames / block - done);
     engine.service();
     CHECK(engine.anticipationMisses() == 0);
-    CHECK(engine.bridgeLateCycles() == 0);  // a late live block is silent by design
+    CHECK(engine.bridgeLateCycles() == 0);  // a late effect would play dry
     engine.stop();
     CHECK(engine.processErrors() == 0);
     report += "\n  anticipation misses " + std::to_string(engine.anticipationMisses()) +

@@ -477,8 +477,8 @@ TEST_CASE("a removal the executors took, then its undo, is a return (round 174)"
 }
 
 TEST_CASE("a plug-in that failed before the capture leaves it not as heard (round 174 U1)") {
-    // A failed bridged instance plays silence and answers ok, so no
-    // processing error is counted; a render's pool plays a working one.
+    // The failed bridge leaves the effect dry without a processing error.
+    // A fresh render pool can run the effect.
     host::setBridgeExecutable(BRIDGE_PATH);
     Project p;
     twoTracks(p);
