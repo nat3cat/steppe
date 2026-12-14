@@ -3,7 +3,7 @@
 `console9` / `supple::console9` implements Airwindows Console 9 Channel
 (encode) and Buss (decode), including native fader/pan, the denormal guard,
 xorshift streams and float dither. Copyright © 2018 Chris Johnson; MIT,
-see `LICENSE`. Design: ADR-0019 and `docs/research/console9.md`.
+see `LICENSE`. Design: ADR-0019, ADR-0066, ADR-0115 and `docs/research/console9.md`.
 
 The shipped library is SDK-free and allocation-free. The original reference
 is a separate test-only target, created only with `SUPPLE_BUILD_TESTS=ON`;
@@ -47,6 +47,14 @@ is driven by `x · gain · 0.618`. Linear Unity stages are `x · gain` for the
 Channel and `x · gain` for the Buss (its slope and ×φ cancel), so a linear
 pair at unity is bit-transparent. Staging keeps settings, ramps and seeds.
 
+With curves enabled, all four Unity float stages use a polynomial at
+pre-curve magnitudes up to 0.25. The encoder tests the signal after gain and
+the 0.618 scale. The decoder tests the raw input. Louder samples use the
+reference transfer function. Each lane chooses independently so the result
+does not depend on block size. Float rounding can differ from earlier
+renders. See [the accuracy checks](VERIFICATION.md#unity-float-fast-path-adr-0115)
+and [ADR-0115](../../docs/decisions/0115-console9-unity-float-path.md).
+
 `set(g,A,n)` takes linear gain g=f(2B), clamped to 0…4, and native pan A,
 clamped to 0…1; n=0 is immediate. `setNative(float B,float A,n)` computes the
 native fader using the original promotion/order and constants. Gain and pan
@@ -73,14 +81,17 @@ intentional deviation from upstream NaN propagation).
 
 ## Fidelity and intentional differences
 
-Arithmetic order and decimal constants follow the original. Pan/fader terms
-are cached when stationary. Dither computes the reference's expression in
-long double, adds to the promoted double sample, then rounds back to double
-before float output. `ldexp(1.0,e+62)` replaces `pow(2,e+62)`; an exhaustive
-float-exponent test proves these values equal, and the reference null test
-checks the entire expression. `frexpf` still sees the float-cast sample.
+Native arithmetic order and decimal constants follow the original. Pan/fader terms
+are cached when stationary. `Staging::Native` float dither computes the
+reference expression in `long double`, adds it to the promoted sample, and
+rounds back to `double` before float output. `Staging::Unity` float dither
+evaluates the same expression in `double` (ADR-0115). `ditherScale` derives
+`2^(e+62)` from the float-cast sample's binary32 exponent bits for normal
+values and falls back to `frexp` and `ldexp(1.0, e+62)` for zero, subnormals
+and nonfinite values. An exhaustive float-exponent test verifies equality with
+`pow(2, e+62)` and the reference null test checks the full Native expression.
 The denormal guard uses the RNG state before that sample's xorshift. Double
-I/O advances the RNG but does **not** add dither: upstream comments it out.
+I/O advances the RNG and skips adding dither, matching upstream.
 
 The port uses caller-sized per-sample ramps rather than upstream's block-sized
 native-parameter ramps. Even static upstream endpoints evaluate
@@ -103,14 +114,17 @@ explained exactly by the coefficient-injection check. Digital silence and a
 zero fader do not guarantee bit-zero output; preserve upstream's noise and
 use thresholds for silence detection.
 
-`console9.tests` is labelled `rt`. It sweeps B=0,.05,…,1 and A=0,.25,…,1;
-44100/48000/96000 Hz signal content; float and double; blocks 1/7/64/512/4096;
-swept sine and noise −60…+12 dBFS, silence, signed zeros and values on both
-sides of the double and float denormal thresholds. Other tests cover sums,
-bit-exact ramp splits/retargets in all four stages, mappings/seeds, neutral
-0.4721 staging, Unity staging, clipping, reset, nonfinite input, mono/in-place behaviour,
-linear ramp length and power-of-two equivalence. AU files are uncompiled
-reference text; mono kernels additionally match the stereo hard-left path.
+`console9.tests` is labelled `rt`. Its Native reference checks sweep
+B=0,.05,…,1 and A=0,.25,…,1 across float and double with swept sine and noise
+from −60 to +12 dBFS, silence, signed zeros and values on both sides of the
+double and float denormal thresholds. Other tests cover five-channel sums,
+bit-exact ramp splits and retargets in all four stages, mappings and seeds,
+neutral 0.4721 staging, Unity staging, Unity float curve accuracy, odd
+symmetry, monotonicity, mixed-lane and full-loud FP exception cleanliness,
+Unity double-precision float dither and split-block invariance, clipping,
+reset, nonfinite input, mono and in-place behaviour, linear ramp length and
+power-of-two equivalence. AU files are uncompiled reference text, and mono
+kernels match the stereo hard-left path.
 
 Release benchmark (not a test):
 
@@ -120,7 +134,7 @@ cmake --build --preset release -j6 --target console9-bench
 build/release/libs/console9/console9-bench
 ```
 
-Reports ns per stereo frame and `% of one core = ns * 48000 / 1e7`, for
+Reports ns per stereo frame and `% of one core = ns * 48000 / 1e7`, for Native
 Channel/Buss, float/double, curves/linear, stationary and changing gain/pan. Timing is an
 observation, never a test pass/fail criterion. See `VERIFICATION.md` for the
 measured null table, benchmark numbers and commands.

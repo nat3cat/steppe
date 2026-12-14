@@ -23,6 +23,11 @@ consoles from `libs/everyconsole`), all at unity staging, with the stage
 placement of §2; it amends §6, §9 and §11. The Console 9 reference sources
 were folded into `third_party/airwindows-everyconsole/`.
 
+**Amendment, 2026-12-14:** [ADR-0115](0115-console9-unity-float-path.md)
+permits bounded polynomial curve evaluation up to scaled magnitude 0.25 and
+double-precision float dither on the `Staging::Unity` float curves path,
+amending §9. `Staging::Native`, double I/O and linear mode remain unchanged.
+
 ## Context
 
 Every mixer strip must have Airwindows' Console 9 built in: **Console 9

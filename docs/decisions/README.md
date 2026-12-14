@@ -133,3 +133,4 @@ current state.
 | [0112](0112-per-stage-process-fault-containment.md) | Contain processing failures at the plug-in stage | Accepted |
 | [0113](0113-shared-player-and-script-reset.md) | Share the Script Player build and generate audio reset routines | Accepted |
 | [0114](0114-callback-deadlines-device-timing-and-live-helpers.md) | Callback deadlines, device timing and adaptive live helpers | Accepted |
+| [0115](0115-console9-unity-float-path.md) | Polynomial curves and double-precision dither for Console 9 Unity | Accepted |

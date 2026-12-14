@@ -5,8 +5,9 @@ differ in the last bits, is explained in `README.md`.
 
 ## Null test against the reference
 
-`console9.tests` compares the port with the vendored reference
-(`third_party/airwindows-everyconsole`, test-only). Each row covers 2,580,480
+`console9.tests` compares the port in default `Staging::Native` with the
+vendored reference (`third_party/airwindows-everyconsole`, test-only). Each row
+covers 2,580,480
 samples from 315 native fader, pan and sample-rate combinations, with sine
 sweeps and noise from −60 to +12 dBFS, silence, and inputs on both sides of
 the float/double 1.18e−23 threshold. At block size 1 the output is
@@ -87,10 +88,52 @@ the RNG does not advance in linear mode (the next curves-on sample after 1000
 linear samples matches a control). All cover stereo and mono and both I/O
 precisions.
 
+## Unity float fast path (ADR-0115)
+
+The fast path applies strictly to `Staging::Unity` float processing with curves
+enabled across `Channel`, `Buss`, `MonoChannel` and `MonoBuss`. `Staging::Native`,
+and double I/O keep the reference curves. Native float keeps its
+`long double` dither. Linear mode skips both curves and dither.
+
+The `console9.tests` suite checks the polynomial and float dither independently.
+
+- **Per-sample curve accuracy and symmetry.** For pre-curve magnitudes up to
+  `0.25` (`|x|` at decode, `|x · gain · 0.618033988749895|` at encode), the
+  11-node Chebyshev–Lobatto Horner evaluation `±(t + t · h(t))` in binary64
+  without FP contraction is checked at linear and log-spaced samples down to
+  `1e-300`, keeping relative error below `2e-14`, exact odd symmetry and
+  preserved `+0.0`/`-0.0`.
+- **Edge behavior and monotonicity.** Stepping through 4,000 consecutive
+  binary64 values up to `0.25` stays non-decreasing. The first binary64 value
+  above `0.25` evaluates `curve` directly and stays within 4 binary64 ULPs of
+  the value at `0.25`.
+- **Stereo independence and FP exceptions.** A stereo
+  frame with one lane inside `0.25` and one lane above `0.25` matches
+  single-lane results bit for bit on each lane. Frames with all lanes above
+  `0.25` skip the polynomial loop and clamp `|u| >= 1.0` directly to `±1.0`
+  before `log1p`. Mixed `{0.1, -FLT_MAX}` and `{1.0, -1.0}` frames
+  leave `FE_OVERFLOW`, `FE_INVALID` and `FE_DIVBYZERO` clear because the loud
+  spare lane's Horner input is clamped to `1.0`.
+- **Double-precision float dither and partition invariance.** Sweeping every
+  binary32 exponent from `-149` to `127` confirms identical xorshift32 stream
+  progression and output within 1 float ULP of `long double` dither. Clamped
+  Unity float `Channel` and `Buss` outputs match `console::dither<float, double>`
+  bit for bit, Unity double I/O advances the streams with no added noise, and
+  ramped Unity float blocks split into 1-frame and 64-frame calls match bit for
+  bit. All four stage types are also verified sample by sample across lanes on
+  both sides of `0.25` against the curve, gain and double dither model.
+
+An additional Linux sweep over all non-negative binary32 magnitudes through `0.25` plus
+99 magnitudes above `0.25` (1,048,576,100 magnitudes, both signs) measured
+maximum relative error `8.04e-16` (encode) and `7.99e-15` (decode) against
+`curve`, zero monotonicity reversals across the sweep and across ±10,000
+binary64 ULPs around `0.25`, zero odd-symmetry mismatches, and 1 (encode) and 2
+(decode) undithered float rounding differences.
+
 ## CPU
 
-`console9-bench`, Clang release build, 512-frame blocks × 4096 iterations
-after 32 warm-up blocks:
+`console9-bench` (default `Staging::Native`), Clang release build, 512-frame
+blocks × 4096 iterations after 32 warm-up blocks:
 
 | Stage | Bits | Mode | Settings | ns per stereo frame | One core at 48 kHz |
 |---|---:|---|---|---:|---:|
