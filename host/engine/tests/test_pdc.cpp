@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include "../../../tests/file_platform.h"
+#include "fixture_pool.h"
 #include "plan.h"
 #include "supple/audio/audio_file.h"
 #include "supple/engine/realtime.h"
@@ -16,16 +17,7 @@ using model::Id;
 using model::kMaster;
 
 namespace {
-InstancePool fixturePool() {
-    return InstancePool([](const model::PluginRef& ref) -> Result<host::PluginInfo> {
-        const std::filesystem::path path = FIXTURE_CLAP_PATH;
-        auto plugins = host::scan(std::span<const std::filesystem::path>(&path, 1));
-        if (!plugins) return std::move(plugins).error();
-        for (const auto& plugin : *plugins)
-            if (plugin.id == ref.id) return plugin;
-        return Error("test.plugin", ref.id);
-    });
-}
+using engine_fixture::makePool;
 
 Id track(model::EditTxn& edit, model::StripType type = model::StripType::Channel) {
     model::Track value;
@@ -132,7 +124,7 @@ TEST_CASE("read-ahead PDC: unrelated playback latency does not delay monitoring"
             delay(edit, kMaster, 11);
             monitor(edit, live);
             const auto session = commit(edit);
-            auto pool = fixturePool();
+            auto pool = makePool();
             MediaCache media;
             DummyBackend backend(impulse(512));
             Engine engine(pool, media, {.anticipative = anticipative, .workers = 0});
@@ -163,7 +155,7 @@ TEST_CASE("read-ahead PDC: monitored playback equals offline including playrate"
         project.playrate.rate = rate;
         edit.setProject(project);
         const auto session = commit(edit);
-        auto pool = fixturePool();
+        auto pool = makePool();
         auto reference = requireValue(
             renderOffline(session, pool, {.endSeconds = 2048. / 48000., .threads = 1}));
         auto repeated = requireValue(
@@ -172,7 +164,7 @@ TEST_CASE("read-ahead PDC: monitored playback equals offline including playrate"
         for (bool anticipative : {false, true}) {
             CAPTURE(rate);
             CAPTURE(anticipative);
-            auto livePool = fixturePool();
+            auto livePool = makePool();
             MediaCache media;
             DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 4096});
             Engine engine(livePool, media, {.anticipative = anticipative, .workers = 1});
@@ -202,13 +194,13 @@ TEST_CASE("read-ahead PDC: arm and monitor edits retain timing and continuous pl
     monitor(edit, live);
     edit.modify<model::Track>(live, [](auto& value) { value.record.armed = false; });
     const auto initial = commit(edit);
-    auto pool = fixturePool();
+    auto pool = makePool();
     MediaCache media;
     auto baseline = prepared(initial, pool, media);
     auto reference =
         requireValue(renderOffline(initial, pool, {.endSeconds = 8192. / 48000., .threads = 1}));
     for (bool anticipative : {false, true}) {
-        auto livePool = fixturePool();
+        auto livePool = makePool();
         MediaCache liveMedia;
         DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 16384});
         Engine engine(
@@ -261,7 +253,7 @@ TEST_CASE("read-ahead PDC: live dry and latent bus paths meet at one sample" *
     edit.create(send);
     const auto session = commit(edit);
     for (bool anticipative : {false, true}) {
-        auto pool = fixturePool();
+        auto pool = makePool();
         MediaCache media;
         DummyBackend backend(impulse(512));
         Engine engine(pool, media, {.anticipative = anticipative, .workers = 0});
@@ -296,7 +288,7 @@ TEST_CASE("read-ahead PDC: recording retains the performed timeline position" *
         delay(edit, live, 37);
         monitor(edit, live);
         const auto session = commit(edit);
-        auto pool = fixturePool();
+        auto pool = makePool();
         MediaCache media;
         struct LatentBackend : DummyBackend {
             using DummyBackend::DummyBackend;
@@ -346,7 +338,7 @@ TEST_CASE("read-ahead PDC: non-grid latency aligns exact automation points with 
     envelope.points = {{0, -40, model::PointShape::Square}, {.01, 0, model::PointShape::Square}};
     edit.create(envelope);
     const auto session = commit(edit);
-    auto pool = fixturePool();
+    auto pool = makePool();
     auto output = requireValue(renderOffline(session, pool, {.endSeconds = .02, .threads = 1}));
     const auto& samples = output.audio.channels[0];
     CHECK(std::count_if(samples.begin(), samples.end(), [](float x) { return x != 0; }) == 2);
@@ -367,7 +359,7 @@ TEST_CASE("read-ahead PDC: unity plugin transport follows its stage input" *
     edit.putBlob(*probe.state, std::make_shared<const model::Blob>(model::Blob{{48, 0, 0, 0}}));
     const Id fx = edit.create(probe);  // outputs the received tempo / 1000
     edit.modify<model::Track>(source, [&](auto& value) { value.chain.push_back(fx); });
-    auto pool = fixturePool();
+    auto pool = makePool();
     MediaCache media;
     auto plan = prepared(commit(edit), pool, media);
     for (auto* instance : plan.instances) REQUIRE(instance->startProcessing());
@@ -412,7 +404,7 @@ TEST_CASE("no compile-time decision depends on an FX's bypass or wet (ADR-0093)"
             f.wet = 35;
         });
     const auto bypassed = commit(change);
-    auto pool = fixturePool(), otherPool = fixturePool();
+    auto pool = makePool(), otherPool = makePool();
     MediaCache media;
     const detail::Plan a = prepared(session, pool, media);
     const detail::Plan b = prepared(bypassed, otherPool, media);

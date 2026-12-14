@@ -14,6 +14,7 @@
 #include "bridge_patience.h"
 #include "engine_fixture.h"
 #include "engine_test_access.h"
+#include "fixture_pool.h"
 #include "stalled_backend.h"
 #include "supple/audio/audio_file.h"
 #include "supple/engine/app.h"
@@ -478,22 +479,6 @@ TEST_CASE("master playrate audio: scalar conversion is exact offline and in both
                 }
 }
 
-namespace {
-InstancePool playrateFixturePool() {
-    return InstancePool([](const model::PluginRef& ref) -> Result<host::PluginInfo> {
-        const fs::path fixture = FIXTURE_CLAP_PATH;
-        host::ScanOptions options;
-        options.forceInProcess = true;
-        auto list = host::scan(std::span(&fixture, 1), options);
-        if (!list) return list.error();
-        for (const auto& plugin : *list)
-            if (plugin.id == ref.id) return plugin;
-        return Error("engine.plugin_missing", "playrate fixture is missing", {},
-                     "rebuild the fixture target");
-    });
-}
-}  // namespace
-
 TEST_CASE("master playrate transitions: compensated take sources remain aligned") {
     for (bool looped : {false, true})
         for (bool anticipative : {false, true})
@@ -536,7 +521,7 @@ TEST_CASE("master playrate transitions: compensated take sources remain aligned"
                             take.phaseInvert = true;
                         });
                 const auto session = edit.commit().value();
-                auto pool = playrateFixturePool();
+                auto pool = makePool();
                 MediaCache media;
                 DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 140000});
                 Engine engine(pool, media, {.anticipative = anticipative, .workers = 0});
@@ -641,7 +626,7 @@ TEST_CASE(
     "master playrate MIDI: authored curves, compensated takes and split executors match offline") {
     for (bool split : {false, true}) {
         const auto session = rateMidiSession(split, false);
-        auto offlinePool = playrateFixturePool();
+        auto offlinePool = makePool();
         OfflineSettings settings;
         settings.endSeconds = .05;
         settings.blockSize = 127;
@@ -658,7 +643,7 @@ TEST_CASE(
         for (bool anticipative : {false, true}) {
             CAPTURE(split);
             CAPTURE(anticipative);
-            auto pool = playrateFixturePool();
+            auto pool = makePool();
             MediaCache media;
             DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 10000});
             Engine engine(pool, media, {.anticipative = anticipative, .workers = 1});
@@ -687,7 +672,7 @@ TEST_CASE(
         for (bool anticipative : {false, true}) {
             CAPTURE(split);
             CAPTURE(anticipative);
-            auto pool = playrateFixturePool();
+            auto pool = makePool();
             MediaCache media;
             DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 16000});
             Engine engine(pool, media, {.anticipative = anticipative, .workers = 1});
@@ -748,7 +733,7 @@ TEST_CASE("master playrate tempo: plugins receive effective BPM through the brid
         const auto id = edit.create(fx);
         edit.modify<model::Track>(model::kMaster, [&](auto& track) { track.chain.push_back(id); });
         const auto session = edit.commit().value();
-        auto pool = playrateFixturePool();
+        auto pool = makePool();
         OfflineSettings settings;
         settings.endSeconds = .02;
         settings.blockSize = 17;
@@ -790,7 +775,7 @@ TEST_CASE("master playrate monitoring: live input stays in device time across ed
         for (const auto& env : base.envelopes)
             edit.modify<model::Envelope>(env.id, [](auto& lane) { lane.active = false; });
         auto session = edit.commit().value();
-        auto pool = playrateFixturePool();
+        auto pool = makePool();
         MediaCache media;
         DummyBackend backend({.mode = DummyBackend::Mode::Manual,
                               .captureFrames = 20000,
@@ -853,7 +838,7 @@ TEST_CASE("master playrate recording: returning to unity preserves loop pass coo
     for (bool anticipative : {false, true}) {
         PlayrateHost h;
         h.arm();
-        auto pool = playrateFixturePool();
+        auto pool = makePool();
         MediaCache media;
         DummyBackend backend({.mode = DummyBackend::Mode::Manual});
         Engine engine(pool, media, {.anticipative = anticipative, .workers = 0});
@@ -957,7 +942,7 @@ TEST_CASE(
     CHECK_FALSE(command.path.empty());
     CHECK_FALSE(command.hint.empty());
     CHECK(h.files() == files);
-    auto pool = playrateFixturePool();
+    auto pool = makePool();
     OfflineSettings settings;
     settings.endSeconds = 1800;
     const auto direct = requireError(renderOffline(h.app->head(), pool, settings));
@@ -1012,7 +997,7 @@ TEST_CASE("master playrate recording: delayed non-unity audio must drain after c
                     {3500. / 48000., 1}};
     const auto lane = edit.create(curve);
     auto session = edit.commit().value();
-    auto pool = playrateFixturePool();
+    auto pool = makePool();
     MediaCache media;
     Engine engine(pool, media, {.anticipative = false, .workers = 0});
     REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 1}));
@@ -1089,7 +1074,7 @@ TEST_CASE("master playrate edits: inserting multi-second latent FX preserves pla
                     initial.modify<model::Take>(inverted,
                                                 [](auto& take) { take.phaseInvert = true; });
                     auto session = initial.commit().value();
-                    auto pool = playrateFixturePool();
+                    auto pool = makePool();
                     MediaCache media;
                     DummyBackend backend(
                         {.mode = DummyBackend::Mode::Manual, .captureFrames = 200000});
@@ -1196,7 +1181,7 @@ TEST_CASE("master playrate handoffs: unity graph survives an epoch before its fi
         project.setConsole9(false);
         edit.setProject(project);
         const auto session = edit.commit().value();
-        auto pool = playrateFixturePool();
+        auto pool = makePool();
         MediaCache media;
         DummyBackend backend({.mode = DummyBackend::Mode::Manual,
                               .captureFrames = 128,
@@ -1255,7 +1240,7 @@ TEST_CASE("master playrate RT adoption: prepared knob edits keep their epoch") {
                 project.playrate = {.8, preserve};
                 edit.setProject(project);
                 const auto initial = edit.commit().value();
-                auto pool = playrateFixturePool();
+                auto pool = makePool();
                 MediaCache media;
                 DummyBackend backend({.mode = DummyBackend::Mode::Manual});
                 Engine engine(pool, media, {.anticipative = anticipative, .workers = 0});
@@ -1328,7 +1313,7 @@ TEST_CASE("master playrate scalar control: sustained sweep retains converters an
                                               [](auto& track) { track.pan = 100; });
                 }
                 auto session = edit.commit().value();
-                auto pool = playrateFixturePool();
+                auto pool = makePool();
                 MediaCache media;
                 DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 80000});
                 Engine engine(pool, media,
@@ -1410,7 +1395,7 @@ TEST_CASE("master playrate scalar control: spaced knob steps join into one smoot
         project.playrate = {1.1, false};
         edit.setProject(project);
         auto session = edit.commit().value();
-        auto pool = playrateFixturePool();
+        auto pool = makePool();
         MediaCache media;
         DummyBackend backend({.mode = DummyBackend::Mode::Manual});
         Engine engine(pool, media,
@@ -1488,7 +1473,7 @@ TEST_CASE("master playrate scalar control: a knob glides through and away from 1
                 project.playrate = {start, preserve};
                 edit.setProject(project);
                 auto session = edit.commit().value();
-                auto pool = playrateFixturePool();
+                auto pool = makePool();
                 MediaCache media;
                 DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 80000});
                 Engine engine(pool, media,
@@ -1619,7 +1604,7 @@ TEST_CASE("master playrate scalar control: a plan compiled while a knob glides t
             project.playrate = {.94, true};
             edit.setProject(project);
             auto session = edit.commit().value();
-            auto pool = playrateFixturePool();
+            auto pool = makePool();
             MediaCache media;
             DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 70000});
             Engine engine(pool, media,
@@ -1743,7 +1728,7 @@ TEST_CASE("master playrate scalar control: transport changes retain later edits"
             project.playrate = {.8, preserve};
             first.setProject(project);
             session = first.commit().value();
-            auto pool = playrateFixturePool();
+            auto pool = makePool();
             MediaCache media;
             DummyBackend backend({.mode = DummyBackend::Mode::Manual});
             Engine engine(pool, media,
@@ -1799,7 +1784,7 @@ TEST_CASE("master playrate scalar control: saturation coalesces without losing t
         project.playrate.rate = .8;
         initial.setProject(project);
         session = initial.commit().value();
-        auto pool = playrateFixturePool();
+        auto pool = makePool();
         MediaCache media;
         DummyBackend backend({.mode = DummyBackend::Mode::Manual});
         Engine engine(pool, media,
@@ -1847,7 +1832,7 @@ TEST_CASE("master playrate scalar control: plugin maintenance still recompiles c
         const auto id = edit.create(fx);
         edit.modify<model::Track>(model::kMaster, [&](auto& track) { track.chain.push_back(id); });
         auto session = edit.commit().value();
-        auto pool = playrateFixturePool();
+        auto pool = makePool();
         MediaCache media;
         DummyBackend backend({.mode = DummyBackend::Mode::Manual});
         Engine engine(pool, media,
@@ -1908,7 +1893,7 @@ TEST_CASE(
     edit.create(curve);
     const auto session = edit.commit().value();
     REQUIRE(model::validateRecordingPlayrate(session));
-    auto pool = playrateFixturePool();
+    auto pool = makePool();
     MediaCache media;
     Engine engine(pool, media, {.anticipative = false, .workers = 0});
     REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 1}));

@@ -9,6 +9,7 @@
 #include "../../../tests/file_platform.h"
 #include "../../../tests/precise_sleep.h"
 #include "engine_fixture.h"
+#include "fixture_pool.h"
 #include "midi_input.h"
 #include "midi_output.h"
 #include "portaudio_api.h"
@@ -108,16 +109,7 @@ const detail::PortAudioApi Driver::api{
     nullptr,
     false,
     false};
-InstancePool pool() {
-    return InstancePool([](const model::PluginRef& ref) -> Result<host::PluginInfo> {
-        const std::filesystem::path path = FIXTURE_CLAP_PATH;
-        auto plugins = host::scan(std::span<const std::filesystem::path>(&path, 1));
-        if (!plugins) return std::move(plugins).error();
-        for (auto& plugin : *plugins)
-            if (plugin.id == ref.id) return plugin;
-        return Error("test.plugin", "fixture missing");
-    });
-}
+
 model::Session session() {
     model::EditTxn edit(model::Session::create(model::Project{}), 1);
     for (int n = 0; n < 8; ++n) {
@@ -368,7 +360,7 @@ TEST_CASE("host-specific stream settings follow the host API and an explicit dev
 
 TEST_CASE("PortAudio fake device output is bit-identical to offline in both executors") {
     const auto model = session();
-    auto offlinePool = pool();
+    auto offlinePool = makePool();
     auto offline =
         requireValue(renderOffline(model, offlinePool, {.startSeconds = 0, .endSeconds = .1}));
     for (bool ahead : {false, true})
@@ -376,7 +368,7 @@ TEST_CASE("PortAudio fake device output is bit-identical to offline in both exec
             INFO(ahead, workers);
             Driver driver;
             PortAudioBackend backend({}, Driver::api);
-            auto rtPool = pool();
+            auto rtPool = makePool();
             MediaCache media;
             Engine engine(rtPool, media, {.anticipative = ahead, .workers = workers});
             REQUIRE(engine.start(backend, {.blockSize = 64}));
@@ -708,7 +700,7 @@ TEST_CASE("native background policy leaves two usable CPUs free") {
             return okStatus();
         }
     } backend;
-    auto instances = pool();
+    auto instances = makePool();
     MediaCache media;
     Engine engine(instances, media, {.workers = static_cast<int>(cpus > 1 ? cpus - 2 : 0)});
     REQUIRE(engine.start(backend, {}));
@@ -1003,7 +995,7 @@ TEST_CASE("PortAudio MIDI routes, reaches learn and records the heard timeline i
         auto source = std::make_unique<FakeMidi>();
         auto& midi = *source;
         PortAudioBackend backend({}, Driver::api, std::move(source));
-        auto instances = pool();
+        auto instances = makePool();
         MediaCache media;
         Engine engine(instances, media, {.anticipative = ahead, .workers = 0});
         REQUIRE(engine.start(backend, {.blockSize = 64, .midiInputs = true}));

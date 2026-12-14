@@ -9,6 +9,7 @@
 #include <numbers>
 #include <optional>
 #include <random>
+#include "fixture_pool.h"
 #include "plan.h"
 
 using namespace supple;
@@ -22,16 +23,7 @@ InstancePool emptyPool() {
         return Error("test.plugin", "no plugins");
     });
 }
-InstancePool fixturePool() {
-    return InstancePool([](const model::PluginRef& ref) -> Result<host::PluginInfo> {
-        const std::filesystem::path path = FIXTURE_CLAP_PATH;
-        auto plugins = host::scan(std::span<const std::filesystem::path>(&path, 1));
-        if (!plugins) return std::move(plugins).error();
-        for (const auto& p : *plugins)
-            if (p.id == ref.id) return p;
-        return Error("test.plugin", ref.id);
-    });
-}
+using engine_fixture::makePool;
 Id strip(model::EditTxn& t, model::StripType type, Id parent = kMaster) {
     model::Track tr;
     tr.type = type;
@@ -571,14 +563,14 @@ TEST_CASE("engine.strips-fuzz: typed graphs, all taps, keys, PDC and determinist
         route.tap = static_cast<model::Tap>(iteration % 3);
         t.create(route);
         auto session = requireValue(t.commit());
-        auto pool = fixturePool();
+        auto pool = makePool();
         auto p = plan(session, pool);
         // The fixture's delay line is active only between start/stopProcessing.
         for (auto* instance : p.instances) REQUIRE(instance->startProcessing());
         const auto a = run(p, .01f, 128);
         for (float v : a) REQUIRE(std::isfinite(v));
         for (auto* instance : p.instances) instance->stopProcessing();
-        auto pool2 = fixturePool();
+        auto pool2 = makePool();
         auto q = plan(session, pool2);
         for (auto* instance : q.instances) REQUIRE(instance->startProcessing());
         CHECK(run(q, .01f, 31) == a);
@@ -637,7 +629,7 @@ TEST_CASE("pan controls: sample accurate matrices, following sends and write hol
                               {.01, param == "pan_boost" ? 1. : 100.}};
                 edit.create(env);
                 auto session = requireValue(edit.commit());
-                auto pool = path == 4 ? fixturePool() : emptyPool();
+                auto pool = path == 4 ? makePool() : emptyPool();
                 auto p = plan(session, pool, 127);
                 for (auto* instance : p.instances) REQUIRE(instance->startProcessing());
                 const std::vector<model::EnvTarget> holds{{target, param}};

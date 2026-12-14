@@ -6,6 +6,7 @@
 #include <supple/engine/realtime.h>
 #include <algorithm>
 #include <cmath>
+#include "fixture_pool.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -14,19 +15,12 @@ using model::kMaster;
 namespace {
 const std::filesystem::path kFixture = FIXTURE_CLAP_PATH;
 
-inline InstancePool makePool() {
-    return InstancePool([](const model::PluginRef& ref) -> Result<host::PluginInfo> {
-        auto list = host::scan(std::span<const std::filesystem::path>(&kFixture, 1));
-        if (!list) return std::move(list).error();
-        for (auto& p : *list)
-            if (p.id == ref.id) return p;
-        return Error("engine.plugin_missing", "plugin " + ref.id + " not found");
-    });
-}
+using engine_fixture::makePool;
 
 // A track playing a sine instrument: notes on beats 0, 1, 2, 3 (quarter notes).
 inline model::Session synthSession(double volumeDb = 0.0, const char* extraFx = nullptr,
-                                   unsigned tracks = 1) {
+                                   unsigned tracks = 1,
+                                   model::Isolation gainIsolation = model::Isolation::Inherit) {
     model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     for (unsigned channel = 0; channel < tracks; ++channel) {
         model::Track tr;
@@ -39,11 +33,13 @@ inline model::Session synthSession(double volumeDb = 0.0, const char* extraFx = 
             if (!plugin) continue;
             model::FxInstance fx;
             fx.plugin.id = plugin;
-            if (std::string(plugin) == "com.suppleaudio.test.gain")
+            if (std::string_view(plugin) == "com.suppleaudio.test.gain") {
+                fx.isolation = gainIsolation;
                 fx.patch =
                     json::parse(
                         R"({"schema": "supple.test-gain-patch/1.0", "params": {"latency": "short"}})")
                         .value();
+            }
             const Id f = t.create(fx);
             t.modify<model::Track>(track, [&](model::Track& x) { x.chain.push_back(f); });
         }

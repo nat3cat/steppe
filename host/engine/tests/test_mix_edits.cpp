@@ -27,6 +27,7 @@
 #include "../../clap-host/src/platform.h"
 #include "engine_fixture.h"
 #include "engine_test_access.h"
+#include "fixture_pool.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -35,18 +36,7 @@ using model::Id;
 using model::kMaster;
 
 namespace {
-
 const std::filesystem::path kFixture = FIXTURE_CLAP_PATH;
-
-InstancePool makePool() {
-    return InstancePool([](const model::PluginRef& ref) -> Result<host::PluginInfo> {
-        auto list = host::scan(std::span<const std::filesystem::path>(&kFixture, 1));
-        if (!list) return std::move(list).error();
-        for (auto& p : *list)
-            if (p.id == ref.id) return p;
-        return Error("engine.plugin_missing", "plugin " + ref.id + " not found");
-    });
-}
 
 const EngineOptions kInCallback{.anticipative = false, .workers = 0};
 

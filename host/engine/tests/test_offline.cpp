@@ -4,6 +4,7 @@
 #include <supple/test/result.h>
 #include <fstream>
 #include "../../../tests/file_platform.h"
+#include "fixture_pool.h"
 #include "native_files.h"
 
 #include <algorithm>
@@ -34,20 +35,10 @@ struct MediaCacheTestAccess {
 }  // namespace supple::engine
 
 namespace {
-
-const std::filesystem::path kFixture = FIXTURE_CLAP_PATH;
 constexpr const char* kSine = "com.suppleaudio.test.sine";
 constexpr const char* kGain = "com.suppleaudio.test.gain";
 
-InstancePool makePool() {
-    return InstancePool([](const model::PluginRef& ref) -> Result<host::PluginInfo> {
-        auto list = host::scan(std::span<const std::filesystem::path>(&kFixture, 1));
-        if (!list) return std::move(list).error();
-        for (auto& p : *list)
-            if (p.id == ref.id) return p;
-        return Error("engine.plugin_missing", "plugin " + ref.id + " not found");
-    });
-}
+using engine_fixture::makePool;
 
 Id addTrack(model::EditTxn& t, std::string name, Id parent = kMaster,
             model::StripType type = model::StripType::Channel) {

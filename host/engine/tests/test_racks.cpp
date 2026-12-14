@@ -7,6 +7,7 @@
 #include <supple/test/result.h>
 #include <set>
 #include "engine_fixture.h"
+#include "fixture_pool.h"
 
 #include <supple/audio/audio_file.h>
 #include <chrono>
@@ -34,7 +35,6 @@ using model::Id;
 using model::kMaster;
 
 namespace {
-
 // Exercise the other worker count in the paired case, both in the full run.
 std::vector<EngineOptions> rackExecutors(int workers, bool callbackHelpers = false) {
     std::vector<EngineOptions> result{{.anticipative = false, .workers = 0}, {.workers = workers}};
@@ -45,20 +45,7 @@ std::vector<EngineOptions> rackExecutors(int workers, bool callbackHelpers = fal
     return result;
 }
 
-const std::filesystem::path kFixture = FIXTURE_CLAP_PATH;
-
-// Pools that find the fixture's plug-ins. The fixture is scanned once per
-// process: every lookup used to scan it again, a supervised child or a cache
-// read each time, and none of these tests is about scanning.
-InstancePool makePool() {
-    return InstancePool([](const model::PluginRef& ref) -> Result<host::PluginInfo> {
-        static const auto list = host::scan(std::span<const std::filesystem::path>(&kFixture, 1));
-        if (!list) return list.error();
-        for (const auto& p : *list)
-            if (p.id == ref.id) return p;
-        return Error("engine.plugin_missing", "plugin " + ref.id + " not found");
-    });
-}
+using engine_fixture::makePool;
 
 Id addChannel(model::EditTxn& t) {
     model::Track tr;
@@ -579,7 +566,6 @@ TEST_CASE("racks: a cable modulates a plug-in's parameter, and stops when it goe
 }
 
 namespace {
-
 // Transport's `playing` through the gain fixture at -6 dB; `mod` (an output of
 // Transport) into its gain by 0.1.
 model::Session modulatedGain(const char* mod) {
@@ -3533,7 +3519,6 @@ TEST_CASE("MIDI bus: held notes survive plan swaps; a removed or bypassed plug-i
 // --- Rack sends (ADR-0075) ---------------------------------------------------
 
 namespace {
-
 // A channel `home` under the buss `buss` (or the master), its rack's Out its
 // input: Transport's beat phase through a VCA (0..1 every half second, loud
 // enough that a Console 9 decode would bend it), optionally through a 64-sample

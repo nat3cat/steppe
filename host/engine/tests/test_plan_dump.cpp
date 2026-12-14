@@ -5,6 +5,7 @@
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 #include "engine_fixture.h"
+#include "fixture_pool.h"
 
 #include <algorithm>
 #include <functional>
@@ -28,20 +29,11 @@ using model::kMaster;
 namespace {
 namespace d = supple::engine::detail;
 
-const std::filesystem::path kFixture = FIXTURE_CLAP_PATH;
 constexpr const char* kSine = "com.suppleaudio.test.sine";
 constexpr const char* kGain = "com.suppleaudio.test.gain";
 constexpr const char* kKeymix = "com.suppleaudio.test.keymix";
 
-InstancePool makePool() {
-    return InstancePool([](const model::PluginRef& ref) -> Result<host::PluginInfo> {
-        auto list = host::scan(std::span<const std::filesystem::path>(&kFixture, 1));
-        if (!list) return std::move(list).error();
-        for (auto& p : *list)
-            if (p.id == ref.id) return p;
-        return Error("engine.plugin_missing", "plugin " + ref.id + " not found");
-    });
-}
+using engine_fixture::makePool;
 
 Id addChannel(model::EditTxn& t, model::StripType type = model::StripType::Channel) {
     model::Track tr;

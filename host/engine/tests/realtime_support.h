@@ -49,10 +49,10 @@ const std::filesystem::path kVst3Fixture = FIXTURE_VST3_PATH;
 
 inline InstancePool makeVstPool() {
     return InstancePool([](const model::PluginRef& ref) -> Result<host::PluginInfo> {
-        const std::array paths{kFixture, kVst3Fixture};
-        auto list = host::scan(paths);
-        if (!list) return std::move(list).error();
-        for (auto& p : *list)
+        static const std::array paths{kFixture, kVst3Fixture};
+        static const auto list = host::scan(paths);
+        if (!list) return list.error();
+        for (const auto& p : *list)
             if (p.id == ref.id) return p;
         return Error("engine.plugin_missing", "plugin " + ref.id + " not found");
     });

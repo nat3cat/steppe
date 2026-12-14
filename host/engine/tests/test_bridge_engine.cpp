@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include "bridge_patience.h"
+#include "fixture_pool.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -34,16 +35,7 @@ TEST_CASE("engine bridge failures retain scope, structured errors and restart ow
         }
         auto committed = requireValue(edit.commit());
         const auto& session = committed;
-        InstancePool pool([](const model::PluginRef& ref) -> Result<host::PluginInfo> {
-            const std::filesystem::path fixture = FIXTURE_CLAP_PATH;
-            host::ScanOptions options;
-            options.forceInProcess = true;
-            auto plugins = host::scan(std::span(&fixture, 1), options);
-            if (!plugins) return plugins.error();
-            for (const auto& plugin : *plugins)
-                if (plugin.id == ref.id) return plugin;
-            return Error("engine.plugin_missing", "bridge fixture not found");
-        });
+        auto pool = engine_fixture::makePool();
         std::array<host::Instance*, 3> instances{};
         for (std::size_t i = 0; i < ids.size(); ++i) {
             auto loaded = requireValue(pool.get(ids[i], *session.fx.find(ids[i]), session));
@@ -126,16 +118,7 @@ TEST_CASE("inherit resolves third-party plug-ins to the default isolation, stock
     const std::filesystem::path fixture = FIXTURE_CLAP_PATH;
     const std::filesystem::path elsewhere = std::filesystem::path(STOCK_CLAP_DIR);
     auto pool = [&](model::Isolation byDefault, const std::filesystem::path& stock) {
-        auto made = std::make_unique<InstancePool>(
-            [fixture](const model::PluginRef& ref) -> Result<host::PluginInfo> {
-                host::ScanOptions options;
-                options.forceInProcess = true;
-                auto plugins = host::scan(std::span(&fixture, 1), options);
-                if (!plugins) return plugins.error();
-                for (const auto& plugin : *plugins)
-                    if (plugin.id == ref.id) return plugin;
-                return Error("engine.plugin_missing", "fixture not found");
-            });
+        auto made = std::make_unique<InstancePool>(engine_fixture::fixturePlugin);
         made->setStockDir(stock);
         made->setDefaultIsolation(byDefault);
         return made;
@@ -243,16 +226,7 @@ TEST_CASE("the engine says when the callback processes a bridged plug-in") {
         CAPTURE(static_cast<int>(c.isolation));
         CAPTURE(c.anticipative);
         CAPTURE(c.monitored);
-        InstancePool pool([](const model::PluginRef& ref) -> Result<host::PluginInfo> {
-            const std::filesystem::path fixture = FIXTURE_CLAP_PATH;
-            host::ScanOptions options;
-            options.forceInProcess = true;
-            auto plugins = host::scan(std::span(&fixture, 1), options);
-            if (!plugins) return plugins.error();
-            for (const auto& plugin : *plugins)
-                if (plugin.id == ref.id) return plugin;
-            return Error("engine.plugin_missing", "bridge fixture not found");
-        });
+        auto pool = engine_fixture::makePool();
         MediaCache media;
         DummyBackend backend({.mode = DummyBackend::Mode::Manual});
         Engine engine(pool, media, {.anticipative = c.anticipative, .workers = 0});

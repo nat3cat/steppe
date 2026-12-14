@@ -7,6 +7,7 @@
 #include "../../../tests/file_platform.h"
 #include "bridge_patience.h"
 #include "engine_fixture.h"
+#include "fixture_pool.h"
 #include "supple/audio/audio_file.h"
 #include "supple/engine/app.h"
 #include "supple/model/groups.h"
@@ -156,18 +157,6 @@ TEST_CASE("groups commands: matching edits are atomic, respect locks and copy wh
 }
 
 namespace {
-InstancePool groupsPool() {
-    return InstancePool([](const model::PluginRef& ref) -> Result<host::PluginInfo> {
-        const std::filesystem::path fixture = FIXTURE_CLAP_PATH;
-        host::ScanOptions options;
-        options.forceInProcess = true;
-        auto plugins = host::scan(std::span(&fixture, 1), options);
-        if (!plugins) return plugins.error();
-        for (const auto& plugin : *plugins)
-            if (plugin.id == ref.id) return plugin;
-        return Error("test.plugin", ref.id);
-    });
-}
 model::Session audioSession(const std::filesystem::path& path, bool console, bool bridge,
                             bool automated) {
     model::EditTxn edit(model::Session::create(model::Project::withConsole9(console)), 1);
@@ -247,7 +236,7 @@ TEST_CASE(
                 edit.setProject(project);
                 auto changed = requireValue(edit.commit());
                 const auto& s = changed;
-                auto pool = groupsPool();
+                auto pool = makePool();
                 auto reference =
                     requireValue(renderOffline(s, pool, {.endSeconds = .25, .threads = 1}));
                 CHECK(reference.warnings.empty());
@@ -256,7 +245,7 @@ TEST_CASE(
                 CHECK((reference.audio.channels == repeated.audio.channels));
                 for (bool ahead : {false, true}) {
                     CAPTURE(ahead);
-                    auto livePool = groupsPool();
+                    auto livePool = makePool();
                     MediaCache media;
                     DummyBackend backend(
                         {.mode = DummyBackend::Mode::Manual, .captureFrames = 16384});
@@ -309,7 +298,7 @@ TEST_CASE(
             plain.modify<model::Track>({model::Kind::Track, 1},
                                        [&](auto& tr) { tr.volumeDb = level == 24. ? 12. : level; });
             auto direct = requireValue(plain.commit());
-            auto pool = groupsPool();
+            auto pool = makePool();
             auto a = requireValue(renderOffline(grouped, pool, {.endSeconds = .1, .threads = 1}));
             auto b = requireValue(renderOffline(direct, pool, {.endSeconds = .1, .threads = 1}));
             if (level != 24.)
@@ -371,7 +360,7 @@ TEST_CASE("VCA audio: independent sends and exclusive stems retain the right con
                 plain.modify<model::Route>(
                     send, [](auto& value) { value.volumeDb = 20 * std::log10(4.) - 24; });
             auto direct = requireValue(plain.commit());
-            auto pool = groupsPool();
+            auto pool = makePool();
             auto a = renderOffline(grouped, pool, {.endSeconds = .1, .threads = 1});
             auto b = renderOffline(direct, pool, {.endSeconds = .1, .threads = 1});
             REQUIRE(a);
@@ -395,7 +384,7 @@ TEST_CASE("VCA audio: independent sends and exclusive stems retain the right con
     solo.vca = model::Vca{0, false, true, {}, {}};
     const auto gid = edit.create(solo);
     auto soloed = requireValue(edit.commit());
-    auto pool = groupsPool();
+    auto pool = makePool();
     OfflineSettings settings;
     settings.endSeconds = .1;
     settings.threads = 1;
