@@ -252,7 +252,7 @@ struct RelaunchRun {
 };
 // cl_2 launched for bar 3 (running frame 256000), pressed at 200064; with
 // `playing`, it already plays from bar 2, so this relaunches it. The
-// envelope is added at 251136, before the relaunch's warm-up (from 253056)
+// envelope is added at 251136, before the relaunch's warm-up (from 252544)
 // and switch (its entry is logged as it switches); S, about 9600 frames
 // later, comes after both.
 RelaunchRun relaunchRun(bool playing) {
@@ -306,10 +306,10 @@ TEST_CASE("a reading primed ahead for a launch replaced before S is not taken" *
     std::uint64_t total = 0;
     for (const auto& [frame, n] : relaunched.primes) {
         INFO("primes " << n << " in the callback to " << frame);
-        CHECK(n <= 45u);
+        CHECK(n <= kStretchPrimes);
         total += n;
     }
-    CHECK(total <= 2u * 45u);
+    CHECK(total <= 2u * kStretchPrimes);
     const ChangeRun& run = relaunched.run;
     CHECK(largestStep(run, S - 200, S + 3000) <= 1.5 * largestStep(run, S - 3000, S - 200));
     CHECK(loudest(run, S + 3000, S + 40000) > 0.01);  // it plays on
@@ -499,7 +499,7 @@ TEST_CASE("a warming launch placed while a trajectory change is pending waits fo
     // The change's switch, on the 64-frame grid (the continuity case sees
     // its first changed sample one frame later, where the crossfade starts).
     const std::int64_t S = 200000 + 9600;
-    const std::int64_t warm = 2944, smooth = 480;  // launchWarm and smoothFrames at 48 kHz
+    const std::int64_t warm = kLaunchWarm, smooth = 480;  // launchWarm and smoothFrames at 48 kHz
     // Pressed as soon as placement takes it (launch.later until the
     // executors run the new controls), which must be inside the crossfade.
     std::int64_t pressed = -1;
@@ -651,7 +651,7 @@ TEST_CASE("a launched clip restarting cold just before its first wrap keeps the 
     // frames before the wrap (the unmute reaches the reader 9632 frames
     // later in the callback, 9824 in the anticipative executor). A guard
     // checks the restart came before the wrap, by the frame its burst of
-    // primes (45) was for, recorded with each prime (stretchPrimeFrame), so
+    // primes (53) was for, recorded with each prime (stretchPrimeFrame), so
     // it does not depend on how far ahead the anticipative renderer runs
     // (review round 156 F1).
     std::size_t ring = 0;
@@ -691,7 +691,7 @@ TEST_CASE("a launched clip restarting cold just before its first wrap keeps the 
         p.run("clip.set", R"({"clip": "cl_2", "mute": true})");
         live.until(unmute);
         p.run("clip.set", R"({"clip": "cl_2", "mute": false})");
-        // The cold restart's burst of primes: the first 45 after the unmute.
+        // The cold restart's burst of primes: the first 53 after the unmute.
         const std::uint64_t start = detail::stretchPrimes();
         live.until(wrap + 70000);
         const std::uint64_t primes = detail::stretchPrimes() - start;
@@ -704,11 +704,11 @@ TEST_CASE("a launched clip restarting cold just before its first wrap keeps the 
         CHECK(log[0].runningFrame == anchor);
         // One reading's burst (its primes all for the frame it restarts at),
         // still in the ring, before the wrap: the launch still anchored.
-        REQUIRE(primes >= 45);
+        REQUIRE(primes >= kStretchPrimes);
         REQUIRE(primes < 256);
         const std::int64_t restart = detail::stretchPrimeFrame(start + 1);
         INFO("the restart's reading starts at " << restart << ", " << primes << " primes");
-        CHECK(detail::stretchPrimeFrame(start + 45) == restart);
+        CHECK(detail::stretchPrimeFrame(start + kStretchPrimes) == restart);
         CHECK(restart > unmute);
         CHECK(restart < wrap);
         CHECK(loudest(run, unmute - 40000, unmute - 25000) > 0.01);  // it played before the mute

@@ -50,6 +50,13 @@ inline const cmd::Origin kOrigin{cmd::Origin::Type::Test, "clip player", ""};
 inline json::Value j(std::string_view text) { return json::parse(text).value(); }
 inline model::Id id(const char* text) { return *model::Id::parse(text); }
 
+// At 48 kHz a launched clip's stretch converter primes its output lookahead,
+// 2880 frames and a streaming delay of 512 (10 ms in whole quanta), a
+// quantum at a time: 53 primes. Its launch warm-up (Node::launchWarm) is
+// those quanta and one to spare: 3456 frames.
+inline constexpr std::uint32_t kStretchPrimes = (2880 + 512) / detail::kRateQuantum;
+inline constexpr std::int64_t kLaunchWarm = (kStretchPrimes + 1) * detail::kRateQuantum;
+
 // A project at 120 BPM (a beat is 24000 samples) with channel tr_1 and
 // scenes sc_1 and sc_2, no Console 9.
 struct Project {

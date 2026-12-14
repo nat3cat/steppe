@@ -135,6 +135,142 @@ double toneEnergyRatio(std::span<const float> samples, double frequency) {
     return total > 0 ? tone / total : 0;
 }
 
+using Stretch = signalsmith::stretch::SignalsmithStretch<float>;
+using Channels = std::vector<std::vector<float>>;
+
+// Deterministic, nonconstant sound with exact silences [a,b) and [c,e). The
+// silences hold -0.0 and two whispers that are not blank, though one lies
+// below the noise floor and the other's square underflows.
+struct Scene {
+    std::int64_t block = 0, a = 0, b = 0, c = 0, e = 0;
+    Scene() = default;
+    Scene(int blockSamples, bool gaps)
+        : block(blockSamples),
+          a(3 * block + 17),
+          b(gaps ? a + 12 * block + 5 : a),
+          c(b + 4 * block),
+          e(gaps ? c + 2 * block + 7 : c) {}
+    float operator()(std::size_t channel, std::int64_t frame) const noexcept {
+        if ((frame >= a && frame < b) || (frame >= c && frame < e))
+            return frame == a + 6 * block + 3   ? 1e-9f
+                   : frame == a + 9 * block + 1 ? -1e-25f
+                   : frame % 3                  ? 0.f
+                                                : -0.f;
+        auto h = static_cast<std::uint32_t>(frame) * 2654435761u +
+                 static_cast<std::uint32_t>(channel) * 0x9e3779b9u;
+        h = (h ^ (h >> 15)) * 0x2c1b3c6du;
+        h ^= h >> 12;
+        const double t = double(frame), k = double(channel);
+        return static_cast<float>(.3 * std::sin(t * (.05 + .01 * k) + 2e-6 * t * t) +
+                                  .1 * std::sin(t * .9 + k) +
+                                  .05 * (double(h >> 8) * 0x1p-24 - .5));
+    }
+    Channels read(std::size_t channels, std::int64_t first, std::size_t count) const {
+        Channels input(channels, std::vector<float>(count));
+        for (std::size_t channel = 0; channel < channels; ++channel)
+            for (std::size_t i = 0; i < count; ++i)
+                input[channel][i] = (*this)(channel, first + static_cast<std::int64_t>(i));
+        return input;
+    }
+    static const float* fetch(const void* context, std::size_t channel, std::int64_t first,
+                              std::span<float> scratch) noexcept {
+        for (std::size_t i = 0; i < scratch.size(); ++i)
+            scratch[i] = (*static_cast<const Scene*>(context))(channel, first + std::int64_t(i));
+        return scratch.data();
+    }
+};
+
+std::uint32_t bits(float value) noexcept { return std::bit_cast<std::uint32_t>(value); }
+
+// The unsplit D=0 streaming reference beside a spread stretch with
+// StretchReader's D, given identical calls as production makes them: reset
+// and seek on inputLatency() frames of history, then 64-frame outputs. Each
+// quantum is checked as it is produced: after a seek the spread output holds
+// D silent frames, then replays the reference D frames late, bit for bit (a
+// D-frame delay line per channel). A reader's quantum, when given, must match
+// the spread one bit for bit too.
+struct Unsplit {
+    std::size_t channels;
+    Stretch zero{11}, spread{11};
+    Scene scene;
+    int d = 0;
+    double cursor = 0;
+    Channels delay;                // the reference's latest D frames, by frame % D
+    int sinceSeek = 0, seeks = 0;  // output frames since the latest seek; seeks so far
+    int midCall = 0;               // calls whose input resumes sound past their first frame
+    double power = 0, frames = 0;  // of the reference's channel 0
+    Unsplit(double sampleRate, std::size_t channelCount, bool gaps = true)
+        : channels(channelCount) {
+        zero.presetStreaming(int(channels), float(sampleRate), 0);
+        d = StretchReader(sampleRate, channels).lookahead() - zero.outputLatency();
+        spread.presetStreaming(int(channels), float(sampleRate), d);
+        scene = Scene(zero.blockSamples(), gaps);
+        REQUIRE(d > 0);
+        delay.assign(channels, std::vector<float>(static_cast<std::size_t>(d)));
+        CHECK(d % kRateQuantum == 0);
+        CHECK(d <= zero.intervalSamples());
+        CHECK(spread.outputLatency() == zero.outputLatency() + d);
+        CHECK(spread.inputLatency() == zero.inputLatency());
+    }
+    void seek(double at, double rate) {
+        cursor = at;
+        const int history = zero.inputLatency();
+        const auto input = scene.read(channels, std::int64_t(std::floor(at)) - history,
+                                      static_cast<std::size_t>(history));
+        for (Stretch* stretch : {&zero, &spread}) {
+            stretch->reset(11);
+            stretch->seek(input, history, rate);
+        }
+        sinceSeek = 0;
+        ++seeks;
+    }
+    void call(double end, std::span<float* const> played = {}) {
+        supple::dsp::DenormalGuard denormals;
+        const auto from = std::int64_t(std::floor(cursor)), to = std::int64_t(std::floor(end));
+        for (const auto sound : {scene.b, scene.e}) midCall += from < sound && sound < to;
+        const auto input = scene.read(channels, from, static_cast<std::size_t>(to - from));
+        Channels reference(channels, std::vector<float>(kRateQuantum)), late = reference;
+        zero.process(input, int(to - from), reference, kRateQuantum);
+        spread.process(input, int(to - from), late, kRateQuantum);
+        for (std::size_t c = 0; c < channels; ++c) {
+            for (int i = 0; i < kRateQuantum; ++i) {
+                const int frame = sinceSeek + i;
+                float& delayed = delay[c][static_cast<std::size_t>(frame % d)];
+                const float got = late[c][static_cast<std::size_t>(i)];
+                if (frame < d ? got != 0 : bits(got) != bits(delayed))
+                    FAIL("spread at seek " << seeks << ", channel " << c << ", frame " << frame
+                                           << " got " << bits(got) << ", expected "
+                                           << (frame < d ? 0u : bits(delayed)));
+                if (!played.empty() && bits(played[c][i]) != bits(got))
+                    FAIL("reader at seek " << seeks << ", channel " << c << ", frame " << frame
+                                           << " got " << bits(played[c][i]) << ", expected "
+                                           << bits(got));
+                delayed = reference[c][static_cast<std::size_t>(i)];
+            }
+        }
+        for (float v : reference[0]) power += double(v) * double(v);
+        frames += kRateQuantum;
+        sinceSeek += kRateQuantum;
+        cursor = end;
+    }
+    // Sound into the long silence and out again (zero-length calls just after
+    // audio, deep in the silence and after the resumed sound), then a reseek
+    // whose history is quiet and whose sound resumes 7 frames into a call.
+    void play(const auto& rate) {
+        seek(0, rate(0));
+        while (cursor < double(scene.b + 3 * scene.block)) {
+            const double from = cursor;
+            call(cursor + rate(cursor) * kRateQuantum);
+            for (const auto hold : {scene.a, scene.a + 5 * scene.block, scene.b})
+                if (from < double(hold) && double(hold) <= cursor) call(cursor);
+        }
+        seek(double(scene.e - 7), rate(double(scene.e)));
+        while (cursor < double(scene.e + 2 * scene.block))
+            call(cursor + rate(cursor) * kRateQuantum);
+    }
+    void checkSound() const { CHECK(power > 1e-3 * frames); }
+};
+
 }  // namespace
 
 TEST_CASE(
@@ -351,6 +487,94 @@ TEST_CASE("streaming stretch: primed output aligns with the requested source tim
             CHECK(at == 12000);
         else
             CHECK(std::abs(at - 12000. / rate) < 1440);
+    }
+}
+
+TEST_CASE("streaming stretch: presets share analysis; only the spread adds output latency") {
+    Stretch base(5), zero(5), spread(5);
+    base.presetDefault(2, 48000.f);
+    zero.presetStreaming(2, 48000.f, 0);
+    spread.presetStreaming(2, 48000.f, 512);
+    for (const Stretch* stretch : {&zero, &spread}) {
+        CHECK(stretch->blockSamples() == base.blockSamples());
+        CHECK(stretch->intervalSamples() == base.intervalSamples());
+        CHECK(stretch->inputLatency() == base.inputLatency());
+    }
+    CHECK(base.outputLatency() == 2880);
+    CHECK(zero.outputLatency() == 2880);
+    CHECK(spread.outputLatency() == 3392);
+    // The default preset still copies long silence straight through.
+    base.presetDefault(1, 8000.f);
+    base.reset(5);
+    Channels silence(1, std::vector<float>(kRateQuantum)), out = silence;
+    for (std::size_t i = 0; i < silence[0].size(); i += 3) silence[0][i] = -0.f;
+    for (int call = 0; call < 40; ++call) base.process(silence, kRateQuantum, out, kRateQuantum);
+    CHECK(std::ranges::equal(silence[0], out[0], {}, bits, bits));
+}
+
+TEST_CASE("streaming stretch: spread work is the unsplit reference D frames later, bit for bit") {
+    // Skipped blank hops must still advance normalization and the RNG: at
+    // 0.25x (time factor 4) each owes 2*(bands-1) draws that the resumed
+    // sound then uses.
+    for (const std::size_t channels : {1u, 2u}) {
+        for (const double rate : {.25, 1., 4.}) {
+            CAPTURE(channels);
+            CAPTURE(rate);
+            Unsplit run(8000, channels);
+            run.play([rate](double) { return rate; });
+            CHECK(run.midCall == 2);
+            run.checkSound();
+        }
+    }
+    // The rate falls through 0.5 (time factor 2) inside the silence.
+    Unsplit ramp(8000, 2);
+    ramp.play([&ramp](double at) {
+        const auto& scene = ramp.scene;
+        return 1 - .75 * std::clamp((at - double(scene.a + scene.block)) / double(4 * scene.block),
+                                    0., 1.);
+    });
+    ramp.checkSound();
+    // Continuous, as configured at 44.1 kHz: hops of 1323 frames.
+    Unsplit steady(44100, 2, false);
+    steady.play([](double) { return 1.137; });
+    steady.checkSound();
+}
+
+TEST_CASE("streaming stretch: StretchReader plays the unsplit reference through gaps and reseeks") {
+    // At 1x and 4x nothing draws from the RNG, so any seed reproduces the
+    // reader. Once primed, each quantum it plays is the spread stretch's.
+    for (const std::size_t channels : {1u, 2u}) {
+        for (const double rate : {1., 4.}) {
+            CAPTURE(channels);
+            CAPTURE(rate);
+            Unsplit reference(8000, channels);
+            const auto& scene = reference.scene;
+            const RateSource source{&scene, Scene::fetch, channels};
+            StretchReader reader(8000, channels);
+            Channels played(channels, std::vector<float>(kRateQuantum));
+            std::vector<float*> outputs(channels);
+            for (std::size_t c = 0; c < channels; ++c) outputs[c] = played[c].data();
+            const auto segment = [&](double position, std::int64_t until) {
+                supple::dsp::DenormalGuard denormals;
+                reader.seek(source, position, rate);
+                reference.seek(reader.inputPosition(), rate);
+                for (int quanta = 0; !reader.ready() && quanta < 1000; ++quanta) {
+                    reader.prime(source, 1);
+                    reference.call(reference.cursor + rate * kRateQuantum);
+                }
+                REQUIRE(reader.ready());
+                REQUIRE(reader.inputPosition() == reference.cursor);
+                while (reader.inputPosition() < double(until)) {
+                    const double end = reader.inputPosition() + rate * kRateQuantum;
+                    REQUIRE(reader.process(source, end, outputs));
+                    reference.call(end, outputs);
+                }
+            };
+            segment(0, scene.b + 3 * scene.block);
+            // Quiet history: the reseek lands a block into the second silence.
+            segment(double(scene.c + scene.block), scene.e + 2 * scene.block);
+            reference.checkSound();
+        }
     }
 }
 
@@ -879,24 +1103,30 @@ TEST_CASE("playrate timeline: a smoothed scalar glide resumes exactly from a sna
     }
 }
 
-TEST_CASE("streaming stretch: its lead is 60 ms of output and 60 ms of analysis at any rate") {
+TEST_CASE("streaming stretch: its lead is 60 ms of analysis, and 60 ms plus the spread of output") {
     // S3 step D's measure: a launched clip's converter warms up cooperatively
     // over ceil(lookahead / 64) quanta before its switch (one prime per
     // quantum played); the analysis lookahead is read ahead in the source,
-    // which placement already knows, so it costs no device time.
-    for (const double rate : {44100., 48000., 96000.}) {
-        CAPTURE(rate);
-        StretchReader reader(rate);
-        const int frames = static_cast<int>(rate * 0.06);
-        CHECK(reader.lookahead() == frames);
-        CHECK(reader.analysisLookahead() == frames);
+    // which placement already knows, so it costs no device time. The spread
+    // is 10 ms rounded up to whole quanta (128, 448, 512 and 960 frames).
+    struct Lead {
+        double sampleRate;
+        int analysis, output;
+        std::uint32_t quanta;
+    };
+    for (const Lead lead : {Lead{8000, 480, 608, 10}, Lead{44100, 2646, 3094, 49},
+                            Lead{48000, 2880, 3392, 53}, Lead{96000, 5760, 6720, 105}}) {
+        CAPTURE(lead.sampleRate);
+        StretchReader reader(lead.sampleRate);
+        CHECK(reader.lookahead() == lead.output);
+        CHECK(reader.analysisLookahead() == lead.analysis);
         // Seek and prime: not ready until the last of those quanta.
         const RateSource source{nullptr, impulse, 2};
         reader.seek(source, 0, 1);
-        const auto quanta = static_cast<std::uint32_t>((frames + kRateQuantum - 1) / kRateQuantum);
-        reader.prime(source, quanta - 1);
+        reader.prime(source, lead.quanta - 1);
         CHECK_FALSE(reader.ready());
-        reader.prime(source, 1);
+        CHECK(reader.primeTo(source, reader.inputPosition() + kRateQuantum));
         CHECK(reader.ready());
+        CHECK_FALSE(reader.primeTo(source, reader.inputPosition() + kRateQuantum));
     }
 }

@@ -105,6 +105,9 @@ class TapeReader {
 // Construction/configuration is control-thread only. Seek/priming/processing
 // reuse all storage. Priming is cooperative: each prime() discards at most
 // `quanta` canonical blocks, allowing a callback-owned source to spread work.
+// Each hop's FFT work is spread over its first 10 ms of whole calls, included in
+// lookahead(); after one computed hop over exact-zero input, the following
+// such hops skip their FFTs with an identical result.
 // The owner chooses the transition boundary AFTER ready(), and crossfades
 // there. It must not publish incomplete output as stretched audio.
 class StretchReader {

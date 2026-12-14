@@ -94,7 +94,10 @@
       "sha256": "2cb10d84b96c626255ab46c4aa4c80f64ae532be487063cff6a08903c1445a56",
       "purpose": "Signalsmith Linear: STFT/FFT layer the stretch is built on (the 1.4.0 release's pinned dependency). Header only; FFT backends (Accelerate/IPP/PFFFT/XSIMD/CMSIS) off",
       "linkage": "headers",
-      "notes": "sha256 is the upstream release tarball; the vendored files are verbatim except that upstream tests/ are not vendored"
+      "notes": "sha256 is the upstream release tarball. Tests omitted. synthesiseSilence() advances window normalization for a known zero spectrum without an inverse FFT.",
+      "local_patches": [
+        "cmake/patches/signalsmith-linear-silent-synthesis.patch"
+      ]
     },
     {
       "name": "signalsmith-stretch",
@@ -107,9 +110,10 @@
       "sha256": "077235709ecf2a358545e3ca7bdf32859f70f5c9afb4493e078bd753c9aff284",
       "purpose": "Pitch-preserving offline media variants and streaming master-playrate source conversion (ADR-0045). Header only",
       "linkage": "headers",
-      "notes": "sha256 is the upstream release tarball; upstream cmd/, web/ and tests/ are not vendored. Local patch adds reset(seed), clears seek/silence/smoothing state, and uses a fixed SplitMix64 integer sequence with explicit 24-bit float/53-bit double uniform conversion for deterministic streaming seeks across standard libraries. Default reset retains the current RNG sequence; explicitly supplied custom engines keep upstream distribution behavior.",
+      "notes": "sha256 is the upstream release tarball. Omit cmd/, web/ and tests/. reset(seed) clears seek, silence and smoothing state and uses a fixed SplitMix64 sequence with explicit 24-bit float and 53-bit double conversion. Plain reset keeps the sequence and custom engines keep upstream distributions. The streaming preset spreads work over part of a hop and skips zero spectra while preserving overlap and random phase.",
       "local_patches": [
-        "cmake/patches/signalsmith-stretch-streaming-reset.patch"
+        "cmake/patches/signalsmith-stretch-streaming-reset.patch",
+        "cmake/patches/signalsmith-stretch-streaming-work.patch"
       ]
     },
     {

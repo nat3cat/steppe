@@ -141,7 +141,7 @@ TEST_CASE("a launched audio clip with take FX under a pitch-keeping playrate pla
 TEST_CASE("a launched take-FX clip's converter warms up ahead of its input, a prime per 64 frames" *
           doctest::description("rt")) {
     // Each launch of cl_3 (bar 2, relaunched on bar 3, cl_2 on bar 4, cl_3
-    // on bar 5) warms up once, 45 primes at 48 kHz, no more than two in a
+    // on bar 5) warms up once, 53 primes at 48 kHz, no more than two in a
     // callback, from launchWarm plus the chain's lead before its switch: its
     // input reads the lead ahead (384 here, six latent gains), so a warm-up
     // of launchWarm alone would reach the input a prime per 64 frames of
@@ -188,7 +188,7 @@ TEST_CASE("a launched take-FX clip's converter warms up ahead of its input, a pr
             CHECK(log[0].runningFrame == (seek > 0 ? 64000 : 128000));
             CHECK(p.app->engine()->processErrors() == 0);
             INFO("most primes in one callback " << most << ", " << total << " in all");
-            CHECK(total == 4 * 45);  // a warm-up each, no cold start
+            CHECK(total == 4 * kStretchPrimes);  // a warm-up each, no cold start
             if (!options.anticipative) CHECK(most <= 2);
             ChangeRun run;
             run.heard = live.stop();
@@ -203,8 +203,8 @@ TEST_CASE("a launched take-FX clip's converter warms up ahead of its input, a pr
 TEST_CASE("a take-FX clip's converters carry over a plan swap during its warm-up and its play" *
           doctest::description("rt")) {
     // A swap that keeps the rate (a track added) handed over inside cl_3's
-    // warm-up (from 124928), and another while it plays, carry its chain's
-    // converters with their history: the warm-up is not started again (45
+    // warm-up (from 124416), and another while it plays, carry its chain's
+    // converters with their history: the warm-up is not started again (53
     // primes in all) and what plays is the replay bit for bit.
     for (const EngineOptions& options : {kInCallback, kAnticipative}) {
         INFO("anticipative " << options.anticipative);
@@ -223,7 +223,7 @@ TEST_CASE("a take-FX clip's converters carry over a plan swap during its warm-up
         p.run("track.add", R"({"name": "Empty"})");
         const std::int64_t handAt = EngineTestAccess::latestPlan(*p.app->engine()).handAt;
         INFO("handed over at " << handAt);
-        CHECK(handAt > 128000 - 2944 - 128);
+        CHECK(handAt > 128000 - kLaunchWarm - 128);
         CHECK(handAt < 128000);
         most = std::max(most, live.mostPrimesUntil(128000 + 24000));
         p.run("track.add", R"({"name": "Empty 2"})");
@@ -234,7 +234,7 @@ TEST_CASE("a take-FX clip's converters carry over a plan swap during its warm-up
         CHECK(log[0].runningFrame == 128000);
         CHECK(p.app->engine()->processErrors() == 0);
         INFO("most primes in one callback " << most << ", " << total << " in all");
-        CHECK(total == 45);
+        CHECK(total == kStretchPrimes);
         if (!options.anticipative) CHECK(most <= 2);
         const std::vector<float> heard = live.stop();
         const std::vector<float> offline = replay(p, 7.0, log, 128);
@@ -249,7 +249,7 @@ TEST_CASE("a plan that moves a track's shift during a take-FX clip's warm-up kee
     // As review round 157 F1's case for a plain clip: tr_3 holds only cl_4,
     // chained, and a latent gain added to tr_3 inside its warm-up moves its
     // shift. The warm-up's switch is the bare stream target, so the new plan
-    // reads it at the same frame: 45 primes in all, two a callback at most.
+    // reads it at the same frame: 53 primes in all, two a callback at most.
     for (const EngineOptions& options : {kInCallback, kAnticipative}) {
         INFO("anticipative " << options.anticipative);
         Project p;
@@ -281,7 +281,7 @@ TEST_CASE("a plan that moves a track's shift during a take-FX clip's warm-up kee
         const std::int64_t handAt = EngineTestAccess::latestPlan(*p.app->engine()).handAt;
         INFO("tr_3's shift " << before << " then " << shiftOf() << ", handed over at " << handAt);
         CHECK(shiftOf() != before);
-        CHECK(handAt > 128000 - 2944 - 128);
+        CHECK(handAt > 128000 - kLaunchWarm - 128);
         CHECK(handAt < 128000);
         most = std::max(most, live.mostPrimesUntil(200000));
         const std::uint64_t total = detail::stretchPrimes() - start;
@@ -290,7 +290,7 @@ TEST_CASE("a plan that moves a track's shift during a take-FX clip's warm-up kee
         CHECK(log[0].runningFrame == 128000);
         CHECK(p.app->engine()->processErrors() == 0);
         INFO("most primes in one callback " << most << ", " << total << " in all");
-        CHECK(total == 45);  // one warm-up, not started again
+        CHECK(total == kStretchPrimes);  // one warm-up, not started again
         if (!options.anticipative) CHECK(most <= 2);
         ChangeRun heard;
         heard.heard = live.stop();
@@ -405,7 +405,7 @@ TEST_CASE("a take-FX clip's warm-up across a change of the trajectory" *
         playing.player = &old.players[static_cast<std::size_t>(plain)];
         playing.anchor = 0;
         playing.startQuantum = 0;
-        playing.primes = 45;
+        playing.primes = kStretchPrimes;
         // cl_3's launch warming up on its chain's clipWarm.
         const std::int64_t warmSwitch = first ? S - 2000 : S + 2000;
         old.launchWarmValid = true;

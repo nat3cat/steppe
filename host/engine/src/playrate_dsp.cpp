@@ -213,7 +213,17 @@ struct StretchReader::State {
     std::uint32_t remaining = 0;
     bool positioned = false;
     State(double sampleRate, std::size_t channelCount) : channels(channelCount) {
-        stretch.presetDefault(static_cast<int>(channels), static_cast<float>(sampleRate));
+        // Spread each hop's FFT work over 10 ms of whole calls (512 frames at 48 kHz, 448 at
+        // 44.1 kHz) so no callback computes a whole hop; lookahead() grows by as much.
+        const auto preset = [&](int spread) {
+            stretch.presetStreaming(static_cast<int>(channels), static_cast<float>(sampleRate),
+                                    spread);
+        };
+        const int spread = static_cast<int>(std::ceil(sampleRate * .010 / kRateQuantum));
+        preset(spread * kRateQuantum);
+        // The hop's whole calls bound it, which matters only below about 2.2 kHz.
+        const int hop = stretch.intervalSamples() / kRateQuantum;
+        if (hop < spread) preset(hop * kRateQuantum);
         history.resize(channels * static_cast<std::size_t>(stretch.inputLatency()));
         input.resize(channels * (kRateQuantum * 4 + 1));
         discard.resize(channels * kRateQuantum);

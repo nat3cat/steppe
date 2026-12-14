@@ -1,0 +1,7 @@
+diff --git a/third_party/signalsmith-linear/stft.h b/third_party/signalsmith-linear/stft.h
+--- a/third_party/signalsmith-linear/stft.h
++++ b/third_party/signalsmith-linear/stft.h
+@@ -399,0 +400,3 @@ struct DynamicSTFT {
++	// Supple: equivalent to synthesise() when all synthesis spectra are zero
++	// and no time-output hook is active. Drain overlap with the usual gain.
++	void synthesiseSilence() { addWindowProduct(); }

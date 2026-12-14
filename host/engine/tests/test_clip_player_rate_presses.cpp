@@ -12,7 +12,7 @@ using namespace clip_player_test;
 
 TEST_CASE("a press during an audio launch's warm-up lands after its switch, and wins" *
           doctest::description("rt")) {
-    // Round 139 S1: cl_2 (audio) is applied from 2944 frames before bar 2.
+    // Round 139 S1: cl_2 (audio) is applied from 3456 frames before bar 2.
     // A stop, a return or a MIDI clip pressed inside that warm-up would land
     // before its switch (unquantized) or on the same frame (on Bar), and the
     // earlier audio launch would then play over the later press. Each lands
@@ -77,7 +77,7 @@ TEST_CASE("a launch made during another's warm-up lands after it, and plays as t
     // not replace it. Reader 2 warms one launch at a time: a launch made
     // inside that warm-up is placed no earlier than launchWarm after the
     // first's switch, so the first still comes in warm. Unquantized it would
-    // otherwise land within it (about 127000 + 128 + 2944). Then cl_2 again
+    // otherwise land within it (about 127000 + 128 + 3456). Then cl_2 again
     // on bar 4. Live is the replay throughout. Each block once, the
     // executors alternating (each pair with SUPPLE_TESTS_FULL=1).
     Project p;
@@ -88,7 +88,6 @@ TEST_CASE("a launch made during another's warm-up lands after it, and plays as t
     p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
     const model::Session s = p.app->head();
     const std::int64_t frames = 460000 + 16384;
-    constexpr std::int64_t kWarm = 2944;  // at 48 kHz (the plan-level case above)
     Replays replays;
     for (const std::uint32_t block : {32u, 128u, 512u})
         for (const EngineOptions& options : {kInCallback, kAnticipative}) {
@@ -105,7 +104,7 @@ TEST_CASE("a launch made during another's warm-up lands after it, and plays as t
             REQUIRE_MESSAGE(live.log.size() == 3, describe(live.log) << live.report);
             CHECK(live.log[0].runningFrame == 128000);
             CHECK(live.log[1].clip == id("cl_3"));
-            CHECK(live.log[1].runningFrame >= 128000 + kWarm);
+            CHECK(live.log[1].runningFrame >= 128000 + kLaunchWarm);
             CHECK(live.log[2].runningFrame == 384000);  // bar 4
             liveIsReplay(s, p.app->projectDir(), live, 10.0, 460000, replays);
         }

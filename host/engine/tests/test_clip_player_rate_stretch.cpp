@@ -220,7 +220,7 @@ TEST_CASE("a rate change during a launch's warm-up" * doctest::description("rt")
         REQUIRE(p.app->transport("play"));
         live.until(20 * 128);
         p.run("launch.clip", R"({"clip": "cl_2"})");  // bar 2: running frame 128000
-        live.until(128000 - 1500);                    // inside its warm-up (from 125056)
+        live.until(128000 - 1500);                    // inside its warm-up (from 124544)
         p.run("transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": true})");
         live.until(250000);
         const std::vector<LaunchLogEntry> log = p.app->engine()->launchLog();
@@ -240,7 +240,7 @@ TEST_CASE("under a pitch-keeping rate only an audio clip's launch waits for a wa
           doctest::description("rt")) {
     // Round 139 R3: on tr_2, which holds an audio clip, a MIDI clip and a
     // stop launched unquantized land where they would on the tape path; an
-    // audio clip lands launchWarm (2944 frames at 48 kHz) later.
+    // audio clip lands launchWarm (3456 frames at 48 kHz) later.
     Project p;
     twoTracks(p);
     p.run("scene.add", "{}");  // sc_2
@@ -272,13 +272,14 @@ TEST_CASE("under a pitch-keeping rate only an audio clip's launch waits for a wa
     CHECK(placed(kept, notes) == placed(tape, notes));
     CHECK(placed(kept, stop) == placed(tape, stop));
     CHECK(placed(kept, backTo("tr_2")) == placed(tape, backTo("tr_2")));
-    CHECK(placed(kept, request("tr_2", "cl_2")) == placed(tape, request("tr_2", "cl_2")) + 2944);
+    CHECK(placed(kept, request("tr_2", "cl_2")) ==
+          placed(tape, request("tr_2", "cl_2")) + kLaunchWarm);
 }
 
 TEST_CASE("a launched audio clip's converter carries over plan swaps under a pitch-keeping rate" *
           doctest::description("rt")) {
     // S3 step D and round 139: plan swaps that leave the rate alone (a track
-    // added), one made inside cl_2's warm-up (from 125056), which hands
+    // added), one made inside cl_2's warm-up (from 124544), which hands
     // reader 2 over mid-warm-up, and one while it plays, which hands the
     // launched clip's stretch converter to the new plan with its history:
     // what plays is still the replay bit for bit; restarted cold it would
@@ -383,7 +384,7 @@ TEST_CASE("after a seek a launched clip's converter still warms up ahead of its 
             CHECK(log[0].runningFrame == (seek > 0 ? 64000 : 128000));
             CHECK(p.app->engine()->processErrors() == 0);
             INFO("most primes in one callback " << most << ", " << total << " in all");
-            CHECK(total == 45);  // one warm-up, no cold start
+            CHECK(total == kStretchPrimes);  // one warm-up, no cold start
             // The renderer runs ahead in longer slices; the callback primes
             // once per 64 frames played.
             if (!options.anticipative) CHECK(most <= 2);
@@ -419,7 +420,7 @@ TEST_CASE("a plan that moves a track's shift during its launch's warm-up keeps t
         live.until(20 * 128);
         p.run("launch.clip", R"({"clip": "cl_3"})");  // bar 2: running frame 128000
         // The swap reaches the executors about this long after the edit, so
-        // inside the warm-up (from 125056).
+        // inside the warm-up (from 124544).
         const std::int64_t lag = options.anticipative ? 9793 : 9601;
         // All of them from the launch on (the renderer also primes while the
         // edits run), and the most in one callback.
@@ -440,7 +441,7 @@ TEST_CASE("a plan that moves a track's shift during its launch's warm-up keeps t
         INFO("tr_3's shift " << before << " then " << shiftOf() << ", handed over at " << handAt);
         CHECK(before > 0);
         CHECK(shiftOf() == 0);
-        CHECK(handAt > 128000 - 2944);
+        CHECK(handAt > 128000 - kLaunchWarm);
         CHECK(handAt < 128000);
         most = std::max(most, live.mostPrimesUntil(200000));
         const std::uint64_t total = detail::stretchPrimes() - start;
@@ -449,7 +450,7 @@ TEST_CASE("a plan that moves a track's shift during its launch's warm-up keeps t
         CHECK(log[0].runningFrame == 128000);
         CHECK(p.app->engine()->processErrors() == 0);
         INFO("most primes in one callback " << most << ", " << total << " in all");
-        CHECK(total == 45);  // one warm-up, not started again
+        CHECK(total == kStretchPrimes);  // one warm-up, not started again
         if (!options.anticipative) CHECK(most <= 2);
         ChangeRun heard;
         heard.heard = live.stop();
@@ -463,7 +464,7 @@ TEST_CASE(
     "(round 203 F3, round 205)" *
     doctest::description("rt")) {
     // As the warm-up test above: tr_3's cl_3 launched on bar 2 under a
-    // pitch-keeping playrate, its warm-up (the early half) from 125056, and
+    // pitch-keeping playrate, its warm-up (the early half) from 124544, and
     // a latent gain added to tr_3 inside it takes tr_3's shift to 0, so the
     // switch's key differs from the early half's. Whether the switch was
     // heard is then not judged exactly: a capture running across is not as
@@ -504,7 +505,7 @@ TEST_CASE(
                                  << handAt);
             CHECK(before > 0);
             CHECK((shiftOf() == 0) == moved);
-            CHECK(handAt > 128000 - 2944);
+            CHECK(handAt > 128000 - kLaunchWarm);
             CHECK(handAt < 128000);
             live.until(140000 / 128 * 128);
             const auto capture = p.app->engine()->launchCapture();

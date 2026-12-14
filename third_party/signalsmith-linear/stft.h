@@ -397,6 +397,9 @@ struct DynamicSTFT {
 		}
 	}
 
+	// Supple: equivalent to synthesise() when all synthesis spectra are zero
+	// and no time-output hook is active. Drain overlap with the usual gain.
+	void synthesiseSilence() { addWindowProduct(); }
 	void synthesise() {
 		for (size_t s = 0; s < synthesiseSteps(); ++s) {
 			synthesiseStep(s);

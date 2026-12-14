@@ -3,6 +3,11 @@
 **Accepted 2026-12-14.** Amends [ADR-0097](0097-clip-launcher.md),
 revisiting the 2026-11-24 removal of the phase-2 launcher mirror.
 
+**Amendment, 2026-12-14:** [ADR-0119](0119-streaming-stretch.md) adds a 10 ms
+work spread to `StretchReader::lookahead()`, raising 48 kHz priming from 45 to
+53 quanta (3456-frame `launchWarm`); spare preparation and miss handling are
+unchanged.
+
 ## Context
 
 A playrate envelope edit during stretched playback can cost 45 converter

@@ -5,6 +5,11 @@
 [engine contract](../specs/engine.md) §1.6 and Master playrate DSP building
 blocks.
 
+**Amendment, 2026-12-14:** [ADR-0119](0119-streaming-stretch.md) adds a 10 ms
+quantum-rounded work spread to `StretchReader::lookahead()` (3392 frames and
+3456-frame `launchWarm` at 48 kHz), which `rateHorizon` and `rateReserve`
+absorb automatically without changing device latency.
+
 ## Context
 
 Publishing live scalar playrate edits through a single release/acquire sequence

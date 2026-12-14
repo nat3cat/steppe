@@ -3,6 +3,7 @@
 
 #include "signalsmith-linear/stft.h" // https://github.com/Signalsmith-Audio/linear
 
+#include <cassert>
 #include <cstdint>
 #include <vector>
 #include <array>
@@ -18,21 +19,27 @@ namespace _impl {
 	// Supple: explicit integer sequence and sample conversion across standard libraries.
 	struct PortableRandomEngine {
 		using result_type = std::uint32_t;
+		static constexpr std::uint64_t increment = UINT64_C(0x9e3779b97f4a7c15);
 		std::uint64_t state;
 		explicit PortableRandomEngine(std::uint64_t value=1) : state(value) {}
 		void seed(std::uint64_t value) { state = value; }
 		static constexpr result_type min() { return 0; }
 		static constexpr result_type max() { return UINT32_MAX; }
 		result_type operator()() {
-			std::uint64_t value = (state += UINT64_C(0x9e3779b97f4a7c15));
+			std::uint64_t value = (state += increment);
 			value = (value^(value >> 30))*UINT64_C(0xbf58476d1ce4e5b9);
 			value = (value^(value >> 27))*UINT64_C(0x94d049bb133111eb);
 			return result_type((value^(value >> 31)) >> 32);
 		}
+		// The state after `calls` calls, without computing them
+		void discard(std::uint64_t calls) { state += calls*increment; }
 	};
+	// Engine calls per portableUnit() value
+	template<typename Sample>
+	constexpr std::uint64_t portableUnitCalls = std::numeric_limits<Sample>::digits <= 24 ? 1 : 2;
 	template<typename Sample>
 	Sample portableUnit(PortableRandomEngine &engine) {
-		if constexpr (std::numeric_limits<Sample>::digits <= 24) {
+		if constexpr (portableUnitCalls<Sample> == 1) {
 			return Sample(engine() >> 8)*Sample(0x1p-24);
 		} else {
 			std::uint64_t bits = std::uint64_t(engine()) << 32;
@@ -70,7 +77,7 @@ struct SignalsmithStretch {
 		return int(stft.analysisLatency());
 	}
 	int outputLatency() const {
-		return int(stft.synthesisLatency() + _splitComputation*stft.defaultInterval());
+		return int(stft.synthesisLatency() + _spread);
 	}
 
 	// Supple: deterministic streaming seeks reuse the configured allocation.
@@ -93,6 +100,8 @@ struct SignalsmithStretch {
 		blockProcess = {};
 		freqEstimateWeighted = freqEstimateWeight = 0;
 		smoothEnergyState = 0;
+		clearZeroInput();
+		streamStart = _streaming;
 	}
 
 	// Configures using a default preset
@@ -102,10 +111,24 @@ struct SignalsmithStretch {
 	void presetCheaper(int nChannels, Sample sampleRate, bool splitComputation=true) {
 		configure(nChannels, static_cast<int>(sampleRate*0.1), static_cast<int>(sampleRate*0.04), splitComputation);
 	}
+	// Supple: streaming-only preset with presetDefault()'s block and interval. Drain the full output tail.
+	// spreadSamples > 0 spreads each block's computation over its first spreadSamples outputs (at most one interval),
+	// adding that much output latency, and skips the FFTs of blocks that can only see exact-zero input.
+	// spreadSamples = 0 computes every block whole as it starts: the reference stream.
+	void presetStreaming(int nChannels, Sample sampleRate, int spreadSamples) {
+		int interval = static_cast<int>(sampleRate*0.03);
+		configure(nChannels, static_cast<int>(sampleRate*0.12), interval, spreadSamples > 0);
+		_spread = size_t(std::clamp(spreadSamples, 0, interval));
+		_splitComputation = _spread > 0;
+		_streaming = streamStart = true;
+	}
 
 	// Manual setup
 	void configure(int nChannels, int blockSamples, int intervalSamples, bool splitComputation=false) {
 		_splitComputation = splitComputation;
+		_spread = splitComputation ? size_t(intervalSamples) : 0;
+		_streaming = streamStart = false;
+		clearZeroInput();
 		channels = nChannels;
 		stft.configure(channels, channels, blockSamples, intervalSamples + 1);
 		stft.setInterval(intervalSamples, stft.kaiser);
@@ -198,6 +221,7 @@ struct SignalsmithStretch {
 		}
 		didSeek = true;
 		seekTimeFactor = (playbackRate*stft.defaultInterval() > 1) ? 1/playbackRate : stft.defaultInterval();
+		clearZeroInput(); // Supple: the zero-input history restarts with any seek
 	}
 	int seekLength() const {
 		return int(stft.blockSamples() + stft.defaultInterval());
@@ -265,7 +289,7 @@ struct SignalsmithStretch {
 		};
 
 		Sample totalEnergy = 0;
-		for (int c = 0; c < channels; ++c) {
+		for (int c = 0; c < channels && !_streaming; ++c) {
 			auto &&inputChannel = inputs[c];
 			for (int i = 0; i < inputSamples; ++i) {
 				Sample s = inputChannel[i];
@@ -273,7 +297,23 @@ struct SignalsmithStretch {
 			}
 		}
 
-		if (totalEnergy < noiseFloor) {
+		bool blankInput = false;
+		if (_streaming) {
+			// Supple: no silence shortcut, which truncates output still pending at fast rates. A split stream with
+			// the default RNG counts exact zeros instead: compared directly, tiny samples cannot underflow into
+			// silence and non-finite ones are never zero. Input is blank when this call and the block + interval
+			// samples before it (all that any analysis in this call reads) are zero.
+			if (_splitComputation && std::is_void<RandomEngine>::value) {
+				bool zero = true;
+				for (int c = 0; c < channels && zero; ++c) {
+					auto &&inputChannel = inputs[c];
+					for (int i = 0; i < inputSamples && zero; ++i) zero = inputChannel[i] == 0;
+				}
+				size_t history = stft.blockSamples() + stft.defaultInterval();
+				blankInput = zero && zeroInputRun >= history;
+				zeroInputRun = zero ? std::min(history, zeroInputRun + size_t(std::max(inputSamples, 0))) : 0;
+			}
+		} else if (totalEnergy < noiseFloor) {
 			if (silenceCounter >= 2*stft.blockSamples()) {
 				if (silenceFirst) { // first block of silence processing
 					silenceFirst = false;
@@ -316,6 +356,7 @@ struct SignalsmithStretch {
 		for (int outputIndex = 0; outputIndex < outputSamples; ++outputIndex) {
 			bool newBlock = blockProcess.samplesSinceLast >= stft.defaultInterval();
 			if (newBlock) {
+				assert(!_streaming || blockProcess.step == blockProcess.steps);
 				blockProcess.step = 0;
 				blockProcess.steps = 0; // how many processing steps this block will have
 				blockProcess.samplesSinceLast = 0;
@@ -329,8 +370,10 @@ struct SignalsmithStretch {
 				stashedInput = stft.input; // save the input state, since that's what we'll analyse later
 				if (_splitComputation) {
 					stashedOutput = stft.output; // save the current output, and read from it
-					stft.moveOutput(stft.defaultInterval()); // the actual input jumps forward in time by one interval, ready for the synthesis
+					// Supple: a stream's first block after reset keeps the alignment stft.reset() gave the window products
+					if (!streamStart) stft.moveOutput(_spread);
 				}
+				streamStart = false;
 
 				blockProcess.newSpectrum = didSeek || (inputInterval > 0);
 				blockProcess.mappedFrequencies = customFreqMap || freqMultiplier != 1;
@@ -344,6 +387,8 @@ struct SignalsmithStretch {
 				}
 				
 				blockProcess.processFormants = formantMultiplier != 1 || (formantCompensation && blockProcess.mappedFrequencies);
+				// Supple: a block that analyses only exact zeros (see blankInput)
+				bool blankBlock = blankInput && !didSeek && blockProcess.newSpectrum && !blockProcess.mappedFrequencies && !blockProcess.processFormants;
 
 				blockProcess.timeFactor = didSeek ? seekTimeFactor : stft.defaultInterval()/static_cast<Sample>(std::max(1, inputInterval));
 				didSeek = false;
@@ -352,12 +397,30 @@ struct SignalsmithStretch {
 				blockProcess.steps += processSpectrumSteps;
 
 				blockProcess.steps += stft.synthesiseSteps() + 1;
+
+				// Supple: after one computed blank block every band and prediction is exactly zero (checked once, since
+				// non-finite input could have poisoned them), and each further blank block would leave them so and add
+				// only window products to the output. Skip its FFTs, keeping the output draining, the window products
+				// and the RNG sequence.
+				skipBlankBlock = blankBlock && prevBlankBlock && (skipBlankBlock || spectralStateIsZero());
+				prevBlankBlock = blankBlock;
+				if (skipBlankBlock) {
+					if constexpr (std::is_void<RandomEngine>::value) {
+						// Above maxCleanStretch, the main prediction draws two time factors per pair of neighbouring bands
+						if (blockProcess.timeFactor > maxCleanStretch) randomEngine.discard(std::uint64_t(bands - 1)*2*_impl::portableUnitCalls<Sample>);
+					}
+					stft.synthesiseSilence();
+					blockProcess.steps = 0;
+				}
 			}
 			
 			size_t processToStep = newBlock ? blockProcess.steps : 0;
-			if (_splitComputation) {
-				Sample processRatio = Sample(blockProcess.samplesSinceLast + 1)/stft.defaultInterval();
+			// Supple: spread over the first `_spread` outputs (all of them upstream), always finishing on the last
+			bool delayed = blockProcess.samplesSinceLast < _spread;
+			if (delayed) {
+				Sample processRatio = Sample(blockProcess.samplesSinceLast + 1)/_spread;
 				processToStep = std::min(blockProcess.steps, static_cast<size_t>((blockProcess.steps + 0.999f)*processRatio));
+				if (blockProcess.samplesSinceLast + 1 >= _spread) processToStep = blockProcess.steps;
 			}
 			
 			while (blockProcess.step < processToStep) {
@@ -440,7 +503,7 @@ struct SignalsmithStretch {
 #endif
 
 			++blockProcess.samplesSinceLast;
-			if (_splitComputation) stashedOutput.swap(stft.output);
+			if (delayed) stashedOutput.swap(stft.output);
 			for (int c = 0; c < channels; ++c) {
 				auto &&outputChannel = outputs[c];
 				Sample v = 0;
@@ -448,7 +511,7 @@ struct SignalsmithStretch {
 				outputChannel[outputIndex] = v;
 			}
 			stft.moveOutput(1);
-			if (_splitComputation) stashedOutput.swap(stft.output);
+			if (delayed) stashedOutput.swap(stft.output);
 		}
 		
 		copyInput(inputSamples);
@@ -461,6 +524,7 @@ struct SignalsmithStretch {
 	// Read the remaining output, providing no further input.  If `outputSamples` is more than one interval, it will compute additional blocks assuming a zero-valued input
 	template<class Outputs>
 	void flush(Outputs &&outputs, int outputSamples, Sample playbackRate=0) {
+		assert(!_streaming); // Supple: streaming uses reset/seek/process only
 		struct Zeros {
 			struct Channel {
 				Sample operator[](int) {
@@ -502,6 +566,7 @@ struct SignalsmithStretch {
 	// Process a complete audio buffer all in one go
 	template<class Inputs, class Outputs>
 	bool exact(Inputs &&inputs, int inputSamples, Outputs &&outputs, int outputSamples) {
+		assert(!_streaming); // Supple: streaming uses reset/seek/process only
 		Sample playbackRate = inputSamples/Sample(outputSamples);
 		auto seekLength = outputSeekLength(playbackRate);
 		if (inputSamples < seekLength) {
@@ -528,6 +593,9 @@ struct SignalsmithStretch {
 
 private:
 	bool _splitComputation = false;
+	// Supple: outputs over which a block's computation is spread; streaming state
+	size_t _spread = 0;
+	bool _streaming = false, streamStart = false;
 	struct {
 		size_t samplesSinceLast = std::numeric_limits<size_t>::max();
 		size_t steps = 0;
@@ -545,6 +613,13 @@ private:
 	static constexpr Sample maxCleanStretch{2}; // time-stretch ratio before we start randomising phases
 	size_t silenceCounter = 0;
 	bool silenceFirst = true;
+	// Supple: exact-zero input samples so far (saturating), and blank blocks for streaming
+	size_t zeroInputRun = 0;
+	bool prevBlankBlock = false, skipBlankBlock = false;
+	void clearZeroInput() {
+		zeroInputRun = 0;
+		prevBlankBlock = skipBlankBlock = false;
+	}
 
 	Sample freqMultiplier = 1, freqTonalityLimit = 0.5;
 	std::function<Sample(Sample)> customFreqMap = nullptr;
@@ -641,6 +716,16 @@ private:
 	std::vector<Prediction> channelPredictions;
 	Prediction * predictionsForChannel(int c) {
 		return channelPredictions.data() + c*bands;
+	}
+	// Supple: whether bands and predictions are all exactly zero, as one block of zero input leaves any finite state
+	bool spectralStateIsZero() const {
+		for (auto &b : _channelBands) {
+			if (b.input != Complex(0) || b.prevInput != Complex(0) || b.output != Complex(0) || b.inputEnergy != 0) return false;
+		}
+		for (auto &p : channelPredictions) {
+			if (p.energy != 0 || p.input != Complex(0)) return false;
+		}
+		return true;
 	}
 
 	// Supple: the default RNG is independent of the standard library.

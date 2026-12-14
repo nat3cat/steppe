@@ -9,7 +9,8 @@ containment, compensated dry recovery and non-finite separation), ADR-0114
 (callback deadline telemetry and scrub, live device periods and latencies,
 adaptive live helpers), ADR-0116 (device transport smoothing, gap re-priming
 and interim monitoring), ADR-0117 (playrate scalar edit agreement,
-converter-dependent lookahead and unity glide continuity), ARCHITECTURE
+converter-dependent lookahead and unity glide continuity), ADR-0118 (priming
+launched clips), ADR-0119 (streaming stretch and rate bounds), ARCHITECTURE
 §3 (threads, channels, RT rules, main-thread budget), §6 (bridging, latency
 changes).
 **Code:** `host/engine` (`supple::engine`), with plugin hosting and the
@@ -1453,19 +1454,18 @@ the same.*
     that lands on such a clip's wrap, live reads the pass's end gated at the wrap while the
     commit reads on (the switch reaches the node at its frame): a stated
     limit, measured up to 0.011.
-  - *Under a playrate that keeps the pitch* (S3 step D) a launched audio
-    clip reads through a stretch converter. A node with audio clips has
-    three readers: 0 plays, 1 goes out (with its converter's history), 2
-    warms the next launch up. A launch reaches the node `launchWarm`
-    before its switch (the converter's output lookahead rounded up to
-    quanta, and one quantum to spare: 2944 frames, about 61 ms, at
-    48 kHz; `prewarm`; the switch's frame is kept as the slot's stream
-    target, without the node's shift, so a plan that moves the shift during
-    the warm-up keeps it, and is taken onto the trajectory's device frames
-    by the plan's `rateOrigin`, which a seek moves), and reader 2 seeks there for output from the
-    switch's quantum and primes once per 64 frames played (a frame
-    credit, at any block size), so the switch costs no burst. At the switch the
-    readers rotate (`applyLaunch`). Every prime position is a function of
+  - *Pitch-preserving launches* (S3 step D). Each audio node has three
+    readers. Reader 0 plays, reader 1 carries the outgoing converter's
+    history, and reader 2 warms up the next clip. The launch reaches the
+    node `launchWarm` frames before the switch. This covers the converter's
+    output lookahead rounded up to whole quanta, plus one spare quantum
+    (53 + 1 quanta at 48 kHz, or 72 ms, ADR-0119). `prewarm` stores the
+    unshifted switch frame so it survives a change to the node's shift.
+    The plan's `rateOrigin`, updated on seek, maps that stream frame to the
+    trajectory's device frames. Reader 2 seeks to the switch quantum and
+    primes once per 64 frames played, carrying credit across blocks of any
+    size. At the switch the readers rotate (`applyLaunch`).
+    Every prime position is a function of
     the switch's quantum and the trajectory, not of when the prime runs,
     so the warm-up is the replay's, which takes it as a third switch
     entry. A reading runs every quantum in order from its start, a
@@ -1481,13 +1481,13 @@ the same.*
     cycle is that phase's under the loop as it is then). The cycle matters
     while the launch is anchored, before its first wrap, where the
     converter reads ahead past the wrap; a reader is not reseeked when its
-    launch unanchors. The worst cold restart is 45 primes and 32
+    launch unanchors. The worst cold restart is 53 primes and 32
     quanta of catch-up in one block (48 kHz). It reads the player's song
     frames from the anchor, in loop cycles after the switch's; the switch
     crossfade and
     the clip's fades weight its output. Going out it plays on as the clip
     repeats, without the tape path's held pass or cut at the crossfade's
-    end: its converter has read some 5000 song frames past a switch before
+    end: its converter has read over 6000 song frames past a switch at 1x before
     the switch is known, which a commit's items do not reproduce
     (`launch.commit.stretched`, revision 2026-11-29). Placement keeps
     an audio clip's launch `launchEarly` (the larger of the clip-chain
@@ -1523,7 +1523,7 @@ the same.*
       swaps converters. The plan retains the old one for reclamation.
     - A pending switch, an earlier warm-up switch, an unanchored reader or
       any mismatch leaves the new reader to seek at adoption and prime at
-      first use. This can cost 45 primes per track at 48 kHz, on the
+      first use. This can cost 53 primes per track at 48 kHz, on the
       renderer for rendered tracks and in the callback for live tracks
       or with render-ahead disabled. A first read over 32 quanta past S
       restarts at the read position to bound catch-up. A warm-up switching
@@ -1548,7 +1548,7 @@ the same.*
       crossfade (at most 960 frames, 240 song samples at 0.25), so one
       extra reader state per node holds every case. A plan whose
       `rateSourceAhead` exceeds `launchWarm` minus 960 minus 63 frames (a
-      take chain of 40 ms or more) gives each such node a second.
+      take chain of about 51 ms or more) gives each such node a second.
       Both are allocated at compile.
     - The old trajectory is kept until every reader that reads it is
       done: when the outgoing or the incoming plan has audio players
@@ -1580,7 +1580,7 @@ the same.*
     a launch the tape plan applied with no warm-up (tape has none) and
     which switches after the adoption takes the miss path: the executor
     primes it at adoption (for S, or as far as its warm-up's credit
-    stands), within 45 primes, or it warms as usual when its warm-up has
+    stands), within 53 primes, or it warms as usual when its warm-up has
     not begun, so it does not start cold at its switch.
     An audio clip read through a take chain (take FX or an active take
     envelope; ADR-0097, revision 2026-11-29) converts before the chain:
@@ -5397,56 +5397,59 @@ steps) and stored as a raw `const float*`, shared across arrangement clips,
 rate transitions and launched clip players without per-plan table ownership.
 Banks round up in rate (conservative cutoff) with a 6% transition guard, and
 ratios below unity use the 1x cutoff. `TapeReader::process` precomputes the 64
-frame phases for the quantum once (validating every increment in
-`[0.25 - kRateSlack, 4.0 + kRateSlack]` before integer conversion, clamping
-the bank to `[0, 12]` and marking exact integer unity positions for direct
-passthrough), fetches one contiguous window per channel, and filters groups of
-four independent frames together (`convolve<4>` with 4-wide float vectors and
-`memcpy` for unaligned loads) whenever every frame in the quantum is filtered.
-Each lane sums the exact same 256 taps in the exact same order as single-frame
-filtering for sample-equivalent output. Mixed quanta containing unity
-passthrough frames filter individually (`convolve<1>`) and copy unity samples
-directly. Both channels share phase and cutoff, and file padding or looping
-belongs to the source reader. In `playRateClip` (`rate_sources.cpp`),
-non-looping tape-only passes skip reading and filtering entirely when a linear
-pass falls outside a clip's span, and skip individual frames outside the clip
-when pitch-preserving stretch is inactive (silent arrangement clips held by a
-launched clip still run stretch quanta per clip—using `rateState->preserve` and
-outgoing `previous->preserve` through `rateSwitchDevice + smoothFrames`—to keep
-phase aligned).
+frame phases once (validating every increment in `[0.25 - kRateSlack, 4.0 + kRateSlack]`,
+`kRateSlack = 2^-14` — 1/16 of a phase — before integer conversion, clamping the
+bank to `[0, 12]`, and marking exact integer unity frames for direct
+passthrough), fetches one contiguous window per channel, and filters four
+frames together (`convolve<4>` with 4-wide float vectors and `memcpy` for
+unaligned loads, summing the same 256 taps in the same order as `convolve<1>`)
+when all frames are filtered, or individually for mixed unity quanta.
+`kRateSlack` absorbs power-of-two clock rounding at exact `0.25`/`4x` and
+project-to-clip subtraction below `2^35` frames within `kWindow`; larger steps
+and non-finite positions are still refused without advancing state. All channels
+share phase and cutoff, and file padding or looping belongs to the source
+reader. In `playRateClip` (`rate_sources.cpp`), non-looping tape-only passes
+skip reading and filtering outside a clip's span when stretch is inactive;
+silent arrangement clips held by a launched clip still advance stretch quanta
+(`rateState->preserve` and outgoing `previous->preserve` through
+`rateSwitchDevice + smoothFrames`) to keep phase aligned, with consecutive
+exact-zero hops skipping their FFTs under `presetStreaming` (ADR-0119).
 
-Pitch-preserving conversion configures Signalsmith Stretch for all source channels before
-publication and processes only 64-frame output quanta. The channel count is unrestricted and phase is linked across all channels.
-Decoded in-memory data is fetched once per channel/64-frame quantum, returning
-a direct contiguous span where possible and using prepared scratch for padding
-or wrapping; neither tape taps nor stretch frames make per-sample indirect
-reader calls. Source consumption keeps
-a fractional cursor, using successive integer boundaries for input counts.
-Source lookahead compensates both its analysis latency (source frames) and
-synthesis latency (device frames). For a quantum ending at device frame D,
-the required source endpoint is timeline(D + synthesis latency) + analysis
-latency. Priming supplies the corresponding analysis window and future source
-frames, with no graph latency. The owner
-can spread priming over a bounded number of quanta per cycle, waits for ready,
-and owns the audible transition. No reader allocates, frees or accesses files
-while seeking, priming or processing. The tape and stretch bounds include `kRateSlack = 2^-14` frame per step
-(1/16 of a tape phase), allowing for rounding when crossing powers of two or
-subtracting large clip origins. A stretch quantum can therefore advance by
-16 to 256 frames with a 1/256-frame tolerance. Other discontinuities and
-non-finite advances are refused without changing state.
+Pitch-preserving conversion (`StretchReader`, ADR-0119) uses the patched
+Signalsmith Stretch `presetStreaming`. It phase-links all channels, produces
+64 frames per call and reads one contiguous span per channel from memory or
+prepared scratch. Successive integer boundaries of a fractional cursor give
+the input count. Each 120 ms analysis window advances by a 30 ms hop. The
+converter spreads each hop's work over its first 10 ms, rounded up to whole
+quanta and capped at the hop's whole quanta. The resulting delay `D` is 512
+frames at 48 kHz. A reference stream with `D = 0` processes each hop at once.
 
-A documented MIT vendor patch adds `reset(seed)` and resets silence/seek/smoothing
-state. Its default RNG uses a fixed SplitMix64 integer sequence and explicit
-24-bit float/53-bit double uniform conversion, independent of standard-library
-engine/distribution choices. Plain `reset()` retains the current RNG state;
-explicitly supplied custom engines keep upstream distribution behavior. Existing
-whole-file media variants keep their seed and processing schedule, with the new
-portable phase sequence. Steady-state quality checks measure RMS and local tone
-energy rather than a phase-sensitive long-window amplitude. Shared portable DSP
-tests exercise partition-independent clock/ramp output, exact unity,
-linked stereo, tape anti-aliasing, preserved pitch, unity impulse alignment,
-repeatable seeks at extreme
-rates, non-48k priming and invalid trajectory rejection, including under RTSan.
+For output ending at device frame `t`, the required source endpoint is
+`timeline(t + lookahead()) + analysisLookahead()`. The analysis lead is in
+source frames. The synthesis lead includes `D` and counts device frames.
+At 48 kHz the leads are 2880 and 3392 frames respectively. The owner primes
+the reader in advance, waits for `ready()` and controls the audible transition,
+so graph and device latency stay unchanged. Seeking, priming and processing
+never allocate, free or access files. `primeTo()` and `process()` allow advances
+of 16 to 256 source frames per quantum, with a rounding allowance of
+`64 * kRateSlack` (1/256 frame). They reject discontinuous or non-finite
+advances without moving the cursor. The largest read is 257 frames.
+
+Streaming drains the full overlap tail, even at 4x. Once two consecutive
+analysis windows (including reanalysis) see only zeros and the spectral
+state is zero, the default converter can skip the FFTs. It still advances
+overlap normalization and the portable SplitMix64 phase sequence. Seeking
+or resetting clears this history. Streaming supports `reset`, `seek` and
+`process` only. Whole-file variants retain their existing schedule and seed.
+See [ADR-0119](../decisions/0119-streaming-stretch.md) for the skip conditions
+and [THIRD_PARTY.md](../../THIRD_PARTY.md) for the patches.
+
+`test_playrate_dsp.cpp` compares spread and reference output bit for bit
+after compensating for `D`, including through silence, very quiet signals,
+ramps and seeks. It also checks clock partitioning, linked stereo, tape
+anti-aliasing, pitch, unity alignment, lead and prime counts, endpoint
+rounding and invalid trajectories. Steady-state quality tests use RMS and
+local tone energy to avoid dependence on long-window phase.
 
 `EngineApp::playrateState()` is a model/UI-thread accessor for GUI synchronization:
 `{requestedRate, effectiveRate, preservePitch, envelope?, envelopeValue?}`. It
@@ -5558,7 +5561,7 @@ Timeline preparation, priming and scalar placement reserve
 rateCrossHorizon : rateHorizon)` frames past each window rather than a fixed
 time constant. `prepareRate` sets `Plan::rateHorizon` to `0` for tape or
 MIDI-only plans, `max(reader->lookahead())` over stretched clips, and
-`max(node.launchWarm + reader->lookahead())` for launched audio warm-up.
+`max(node.launchWarm + reader->lookahead())` for launched audio warm-up (ADR-0119).
 `configureRateTransition` inherits `previous->rateHorizon` on unchanged
 controls/converters when previous stretched launched audio may retire,
 allocates fallback `previous` converters only while `previousTimelines` remain
