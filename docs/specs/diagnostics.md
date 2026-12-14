@@ -153,6 +153,10 @@ PC, never arbitrary stack words. Cap 4 MiB/report, 128 threads, 128 frames/threa
 Readable bounded software names are allowed; personal/project data and arguments
 are forbidden. Never create a minidump to sanitize later.
 
+The build records the source checkout's HEAD and includes untracked files
+in its dirty check. An archive or unavailable Git status gives commit
+`unknown` and `dirty: true`, even inside another checkout.
+
 Atomic private publication uses native wide Windows paths and existing atomic
 write/durability primitives. Retention prunes oldest validated owned reports until
 count <=20 and total <=50 MiB; `bridge_exit` reports (topic 6a) have a budget of their own, the
