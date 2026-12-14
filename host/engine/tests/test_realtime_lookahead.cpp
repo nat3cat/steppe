@@ -448,7 +448,7 @@ TEST_CASE(
                     auto rtPool = makePool();
                     MediaCache media;
                     DummyBackend backend(keyboard({}, static_cast<std::int64_t>(frames) + 4096));
-                    Engine engine(rtPool, media, options);
+                    Engine engine(rtPool, media, withoutDeviceFades(options));
                     REQUIRE(
                         engine
                             .start(backend,

@@ -348,7 +348,7 @@ StoppedEntry stoppedAtEntry(const model::Session& s, const fs::path& dir,
     InstancePool pool = makePool();
     MediaCache media;
     DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = frames});
-    Engine engine(pool, media, options);
+    Engine engine(pool, media, withoutDeviceFades(options));
     REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock}));
     REQUIRE(engine.load(s, dir));
     engine.play();
@@ -593,7 +593,7 @@ TEST_CASE(
                 DummyBackend backend({.mode = DummyBackend::Mode::Manual,
                                       .captureFrames = std::int64_t(block) *
                                                        (cycles + each * std::int64_t(to.size()))});
-                Engine engine(rtPool, media, options);
+                Engine engine(rtPool, media, withoutDeviceFades(options));
                 REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = block}));
                 REQUIRE(engine.load(s, p.app->projectDir()));
                 REQUIRE(engine.awaitPlan());
@@ -738,7 +738,7 @@ TEST_CASE(
             InstancePool pool = makePool();
             MediaCache media;
             DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = frames});
-            Engine engine(pool, media, options);
+            Engine engine(pool, media, withoutDeviceFades(options));
             REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kB}));
             REQUIRE(engine.load(s, p.app->projectDir()));
             std::int64_t done = 0;

@@ -369,6 +369,7 @@ TEST_CASE("live monitoring is heard unchanged beside playback that stops and see
             INFO("separate " << separate);
             Rig rig(smoothing(options, true),
                     dcSession(file, {.monitor = true, .separate = separate}));
+            REQUIRE(rig.engine.awaitPlan());
             rig.run(4800);  // stopped: the input is heard
             const std::int64_t settled = rig.frame() - kBlock;
             rig.play();

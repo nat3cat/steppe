@@ -1142,7 +1142,8 @@ TEST_CASE("the engine runs a session at the device's rate, not the project's") {
 }
 
 TEST_CASE(
-    "anticipative: pause silences at once, seek plays no stale audio, the position is the "
+    "anticipative: pause drops queued audio at once, seek plays no stale audio, the position is "
+    "the "
     "listener's" *
     doctest::description("rt")) {
     auto pool = makePool();
@@ -1166,8 +1167,13 @@ TEST_CASE(
     };
     CHECK(peakOf(2304, 2560) > 0.1);  // the first note sounds
     engine.pause();
-    backend.run(1);  // the rendered audio is dropped: silent at once
-    CHECK(peakOf(2560, 2816) == 0.0);
+    backend.run(1);  // Only the last sample decays. No queued audio plays.
+    const auto& out = cap.channels[0];
+    for (int i = 2560; i < 2560 + 144; ++i) {
+        CHECK(std::abs(out[i]) <= std::abs(out[i - 1]));
+        CHECK(out[i] * out[2559] >= 0);
+    }
+    CHECK(peakOf(2560 + 144, 2816) == 0.0);
     REQUIRE(engine.awaitTransport());
     CHECK_FALSE(engine.transport().playing);
     CHECK(engine.transport().sample == 2560);  // the listener's position, not the renderer's
@@ -1341,7 +1347,8 @@ TEST_CASE("anticipative: a cycle that plays audio and then runs short counts a m
     CHECK_FALSE(heard(0, 1024));
     CHECK(heard(1024, 2048));
     CHECK(heard(2048, 2560));
-    CHECK_FALSE(heard(2560, 3072));
+    CHECK(heard(2560, 2560 + 144));  // a 3 ms decay into the hole
+    CHECK_FALSE(heard(2560 + 144, 3072));
     engine.stop();
 }
 
@@ -2746,7 +2753,7 @@ TEST_CASE("seeking restarts the console seeds in both executors" * doctest::desc
         auto pool = makePool();
         MediaCache media;
         DummyBackend backend({.captureFrames = 8192});
-        Engine engine(pool, media, options);
+        Engine engine(pool, media, withoutDeviceFades(options));
         REQUIRE(engine.start(backend, {.blockSize = 128}));
         REQUIRE(engine.load(s));
         engine.play();

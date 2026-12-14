@@ -53,7 +53,7 @@ inline Interrupted interrupted(const model::Session& s, const fs::path& dir,
     InstancePool pool = makePool();
     MediaCache media;
     DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = r.frames});
-    Engine engine(pool, media, options);
+    Engine engine(pool, media, withoutDeviceFades(options));
     REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = r.block}));
     REQUIRE(engine.load(s, dir));
     EngineTestAccess::dropRendererAcks(engine, r.dropRendererAcks);

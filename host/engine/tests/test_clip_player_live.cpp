@@ -232,7 +232,8 @@ TEST_CASE("a seek before a heard loop clip's anchor plays it by its phase, in bo
         InstancePool pool = makePool();
         MediaCache media;
         DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 160000});
-        Engine engine(pool, media, anticipative ? EngineOptions{.workers = 0} : kInCallback);
+        Engine engine(pool, media,
+                      withoutDeviceFades(anticipative ? EngineOptions{.workers = 0} : kInCallback));
         REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 32}));
         REQUIRE(engine.load(s, p.app->projectDir()));
         engine.play();

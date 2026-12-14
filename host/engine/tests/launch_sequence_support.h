@@ -220,7 +220,7 @@ struct Sequence {
 
     Sequence(const model::Session& s, const fs::path& dir, const EngineOptions& o, std::uint64_t sd)
         : backend({.mode = DummyBackend::Mode::Manual, .captureFrames = kFrames + 48000}),
-          engine(pool, media, o),
+          engine(pool, media, withoutDeviceFades(o)),
           anticipative(o.anticipative),
           seed(sd),
           timing(sd * 2654435761u + 222) {

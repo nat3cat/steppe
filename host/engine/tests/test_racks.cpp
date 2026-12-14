@@ -747,7 +747,8 @@ TEST_CASE("racks: a seek, or a play after a restart, starts the modules afresh a
                                            offline.audio.channels[0].begin() + kFrames);
         for (const bool anticipative : {false, true}) {
             INFO((lfo ? "LFO" : "level glide") << ", anticipative " << anticipative);
-            const EngineOptions options{.anticipative = anticipative, .workers = 0};
+            const EngineOptions options{
+                .anticipative = anticipative, .workers = 0, .smoothTransport = false};
             InstancePool pool = makePool();
             MediaCache media;
             {
@@ -821,7 +822,9 @@ TEST_CASE("racks: a seek starts a feedback rack afresh, as offline" * doctest::d
                 InstancePool pool = makePool();
                 MediaCache media;
                 DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 20000});
-                Engine engine(pool, media, {.anticipative = anticipative, .workers = 0});
+                Engine engine(
+                    pool, media,
+                    {.anticipative = anticipative, .workers = 0, .smoothTransport = false});
                 REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
                 REQUIRE(engine.load(scene));
                 engine.play();
@@ -878,7 +881,9 @@ TEST_CASE("racks: a warm modulated feedback delay seeks and loops as offline" *
                 InstancePool pool = makePool();
                 MediaCache media;
                 DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 20000});
-                Engine engine(pool, media, {.anticipative = anticipative, .workers = 0});
+                Engine engine(
+                    pool, media,
+                    {.anticipative = anticipative, .workers = 0, .smoothTransport = false});
                 REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
                 REQUIRE(engine.load(scene));
                 if (loop) engine.setLoop(0, 0.016, true);
@@ -929,7 +934,8 @@ TEST_CASE("racks: a song-following module seeks off the grid as offline" *
             InstancePool pool = makePool();
             MediaCache media;
             DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 20000});
-            Engine engine(pool, media, {.anticipative = anticipative, .workers = 0});
+            Engine engine(pool, media,
+                          {.anticipative = anticipative, .workers = 0, .smoothTransport = false});
             REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
             REQUIRE(engine.load(scene));
             engine.play();
@@ -2835,7 +2841,9 @@ TEST_CASE("racks: a seek clears a rack plug-in stage's dry delay and oversamplin
                 InstancePool pool = makePool();
                 MediaCache media;
                 DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 20000});
-                Engine engine(pool, media, {.anticipative = anticipative, .workers = 0});
+                Engine engine(
+                    pool, media,
+                    {.anticipative = anticipative, .workers = 0, .smoothTransport = false});
                 REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
                 REQUIRE(engine.load(scene));
                 engine.play();

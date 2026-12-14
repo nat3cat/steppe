@@ -501,7 +501,7 @@ TEST_CASE("a heard launch stays heard however many epochs pass, playing or stopp
         }
         // H, H3: the many runs against their controls, from the last seek or play.
         const auto seeksThen = [&](int seeks, bool stopped) {
-            Manual e(s, p.app->projectDir(), o, 32, 48000 * 8);
+            Manual e(s, p.app->projectDir(), withoutDeviceFades(o), 32, 48000 * 8);
             heardThen(e);
             if (stopped) {
                 e.engine.pause();

@@ -105,6 +105,13 @@ inline double maxDiff(const std::vector<float>& a, std::size_t aFrom, const std:
     return worst;
 }
 
+// Exact comparisons with offline or replay use program audio before the
+// device's transport fades. test_device_transitions covers the fades.
+inline EngineOptions withoutDeviceFades(EngineOptions options) {
+    options.smoothTransport = false;
+    return options;
+}
+
 const EngineOptions kInCallback{.anticipative = false, .workers = 0};
 
 // Runs a manual backend for what is rendered ahead of `cycles` (at most

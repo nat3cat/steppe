@@ -348,7 +348,7 @@ TEST_CASE("threaded device: seeks and pauses relocate every executor where the l
             MediaCache media;
             GatedDevice device(1024);
             DummyBackend backend(device.options());
-            Engine engine(pool, media, options);
+            Engine engine(pool, media, withoutDeviceFades(options));
             device.attach(engine);
             REQUIRE(engine.start(backend, {.sampleRate = kRate, .blockSize = kBlock, .inputs = 2}));
             REQUIRE(engine.load(session));
