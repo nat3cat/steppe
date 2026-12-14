@@ -61,6 +61,7 @@
 #include <utility>
 #include <vector>
 
+#include "fixture_fault.h"
 #include "gain_control.h"
 #include "lifecycle_gate.h"
 #include "supple/clap/semantic_params.h"
@@ -1569,8 +1570,6 @@ const clap_plugin_descriptor_t* crashDescriptor() {
     return &d;
 }
 
-[[gnu::noinline]] void badWrite() { *reinterpret_cast<volatile int*>(8) = 1; }
-
 // A fixture that faults on purpose leaves no core file or dump to write, so that the end the host
 // reads is not held up by one (POSIX; a Windows bridge ends itself at once, bridge_main.cpp).
 void noCoreDump() {
@@ -1600,7 +1599,7 @@ struct Crash {
     ~Crash() {
         if (mode.load() == 5) {
             noCoreDump();
-            badWrite();
+            supple::test::badWrite();
         }
     }
 };
@@ -1665,10 +1664,11 @@ clap_process_status CLAP_ABI crashProcess(const clap_plugin_t* pl, const clap_pr
         }
     }
     if (C(pl)->mode.load() == 1) std::raise(SIGSEGV);
-    if (C(pl)->mode.load() == 4) badWrite();
+    if (C(pl)->mode.load() == 4) supple::test::badWrite();
     if (C(pl)->mode.load() == 6) std::abort();  // what the host makes of abort() differs
     if (C(pl)->mode.load() == 7) (void)runOutOfStack(0);
-    if (C(pl)->mode.load() == 8) std::thread([] { badWrite(); }).join();  // a thread of its own
+    if (C(pl)->mode.load() == 8)
+        std::thread([] { supple::test::badWrite(); }).join();  // a thread of its own
     if (C(pl)->mode.load() == 9) std::terminate();
     while (C(pl)->mode.load() == 2) {  // spin (no system call: sanitizers see a hang, not a call)
     }

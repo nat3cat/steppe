@@ -33,6 +33,7 @@
 
 #include "../../diagnostics/src/inventory.h"
 #include "../../diagnostics/src/watch.h"
+#include "fixture_fault.h"
 
 namespace {
 // The supervisor's side of topic 6c, from inside the supervisor process: when a bridge's end
@@ -67,8 +68,6 @@ void lookAtSlot(const supple::diagnostics::detail::Packet& packet,
                  static_cast<unsigned>(r.bridge), verdict, capsule ? capsule->size() : 0,
                  parsed ? "yes" : "no");
 }
-
-[[gnu::noinline]] void fault() { *reinterpret_cast<volatile int*>(8) = 1; }
 
 // A bridged crash plug-in is made to misbehave in its next process(), and the host then makes a
 // main-thread request, which is where it observes the bridge's end.
@@ -151,7 +150,7 @@ int body(int argc, char** argv) {
     if (mode == "bridged-slow-writer") {
         supple::host::setBridgeExecutable(BRIDGE_PATH);
         if (!misbehave(find("com.suppleaudio.test.crash"), 4.0)) return 7;
-        fault();  // before the supervisor has finished writing the bridge's report
+        supple::test::badWrite();  // before the supervisor has finished writing the bridge's report
         return 0;
     }
     if (mode == "bridged-one" || mode == "bridged-shared") {
@@ -182,7 +181,7 @@ int body(int argc, char** argv) {
             std::fprintf(stderr, "%s: no report of the death in 30 s\n", mode.c_str());
             return 8;
         }
-        fault();
+        supple::test::badWrite();
         return 0;
     }
     if (mode == "bridged-crash" || mode == "bridged-hang") {
@@ -206,7 +205,7 @@ int body(int argc, char** argv) {
                 return 8;
             }
         }
-        fault();
+        supple::test::badWrite();
         return 0;
     }
     // One active, one only created, one that was created and destroyed before the fault.
@@ -218,7 +217,7 @@ int body(int argc, char** argv) {
         auto transient = supple::host::Instance::create(find("com.suppleaudio.test.gain"), {});
         if (!transient) return 5;
     }
-    fault();
+    supple::test::badWrite();
     return 0;
 }
 }  // namespace
