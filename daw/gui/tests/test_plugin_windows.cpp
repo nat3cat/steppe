@@ -575,8 +575,9 @@ TEST_CASE("an effect's editor reopens where it was moved and at its size (needs 
             // its frame. The close reply alone must establish its placement.
             auto isolated = json::Value::object({{"fx", fx->str()}, {"isolation", "dedicated"}});
             run("fx.set", std::move(isolated));
-            REQUIRE((*app)->instanceOf(*fx));
-            REQUIRE((*app)->instanceOf(*fx)->isolated());
+            const auto* instance = app->instanceOf(*fx);
+            REQUIRE(instance);
+            REQUIRE(instance->isolated());
             windows.loadLayout(json::Value::object());
             REQUIRE(windows.open(*fx));
             windows.close(*fx);
