@@ -4,6 +4,7 @@
 // License and original reference: third_party/airwindows-everyconsole/LICENSE.
 // Private to console9 and its tests: the undithered curves.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -12,11 +13,11 @@ namespace supple::console9::detail {
 template <bool Encode>
 double curve(double sample) {
     constexpr double exponent = Encode ? 1.618033988749895 : 0.6180339887498949;
-    if (sample > 1.0)
+    if (sample >= 1.0)
         sample = 1.0;
     else if (sample > 0.0)
         sample = -std::expm1(std::log1p(-sample) * exponent);
-    if (sample < -1.0)
+    if (sample <= -1.0)
         sample = -1.0;
     else if (sample < 0.0)
         sample = std::expm1(std::log1p(sample) * exponent);
@@ -25,9 +26,9 @@ double curve(double sample) {
 // Unity float fast path. For t = |x| <= 1/4 the curve is ±(t + t · h(t)), where
 // h(t) = (1 - (1 - t)^a) / t - 1 is interpolated at 11 Chebyshev–Lobatto nodes
 // on [0, 1/4] (both ends included, so h(0) is exactly a - 1) for the binary64
-// exponents above. Horner in double without contraction stays within 9e-16
-// (encode) and 8e-15 (decode) of the exact curve; the exact t term keeps it
-// monotone to the last bit and copysign keeps signed zero. Each lane takes the
+// exponents above. Horner in double without contraction stays within 2e-14
+// relative error. The exact t term keeps the curve monotone below the edge
+// and copysign keeps signed zero. Each lane takes the
 // exact curve past 1/4 on its own, so block partitions never change a sample.
 inline constexpr double kPolyEdge = 0.25;
 inline constexpr std::array<double, 11> kEncodeH{
@@ -40,10 +41,16 @@ inline constexpr std::array<double, 11> kDecodeH{
     0.012307809368284623, -0.004801073546211006, 0.02145974411544455};
 template <bool Encode, std::size_t N>
 void unityCurves(double (&x)[N]) {
+    if (std::all_of(x, x + N, [](double v) { return std::fabs(v) > kPolyEdge; })) {
+        for (double& v : x) v = curve<Encode>(v);
+        return;
+    }
     const auto& c = Encode ? kEncodeH : kDecodeH;
     double t[N], h[N];
     for (std::size_t l = 0; l < N; ++l) {
-        t[l] = std::fabs(x[l]);
+        // A loud lane beside a quiet one still runs Horner. Bound its
+        // argument so even FLT_MAX cannot overflow a discarded result.
+        t[l] = std::min(std::fabs(x[l]), 1.0);
         h[l] = c.back();
     }
     for (std::size_t k = c.size() - 1; k-- > 0;)

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cfenv>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -779,6 +780,17 @@ void checkUnityCurve() {
     detail::unityCurves<E>(lanes);
     CHECK(identical(lanes[0], unityCurve<E>(0.1)));
     CHECK(identical(lanes[1], curve<E>(-0.3)));
+    volatile float peak = std::numeric_limits<float>::max();
+    double mixed[]{0.1, -double(peak)}, full[]{1.0, -1.0};
+    constexpr int flags = FE_OVERFLOW | FE_INVALID | FE_DIVBYZERO;
+    std::feclearexcept(flags);
+    detail::unityCurves<E>(mixed);
+    detail::unityCurves<E>(full);
+    CHECK(std::fetestexcept(flags) == 0);
+    CHECK(identical(mixed[0], lanes[0]));
+    CHECK(mixed[1] == -1.0);
+    CHECK(full[0] == 1.0);
+    CHECK(full[1] == -1.0);
 }
 }  // namespace
 TEST_CASE("Console9 Unity float stages run the polynomial curves per sample") {
