@@ -15,15 +15,15 @@
 
 #include <clap/clap.h>
 
+#include <supple/json/json.h>
 #include "Check.h"
 #include "plugin/Entry.h"
 #include "supple/clap/editor_picture.h"
 #include "supple/clap/plugin_status.h"
 #include "supple/clap/semantic_params.h"
 #include "supple/clap/trace.h"
-#include "supple/suite/json.h"
 
-namespace json = supple::suite::json;
+namespace json = supple::json;
 
 namespace {
 void setLibraryEnvironment(const std::string& value) {
@@ -219,10 +219,9 @@ struct Instance {
 };
 
 json::Value parsed(const std::string& text) {
-    json::Value v;
-    json::Error e;
-    CHECK_MSG(json::parse(text, v, e), "%s", e.message.c_str());
-    return v;
+    auto value = json::parse(text);
+    CHECK_MSG(value, "%s", value.error().message.c_str());
+    return std::move(*value);
 }
 
 // A copy of a library script in a folder of its own, set as the library
@@ -298,7 +297,7 @@ TEST(the_schema_names_every_clap_parameter_by_key) {
         tilt.params->get_info(tilt.plugin, i, &info);
         bool found = false;
         for (const json::Member& m : params.asObject())
-            found = found || m.second.find("id")->asInt() == static_cast<long long>(info.id);
+            found = found || m.value.find("id")->asInt() == static_cast<long long>(info.id);
         CHECK(found);
         // ADR-0010: a float's CLAP value is its 0..1 position.
         CHECK(info.min_value == 0.0 && info.max_value == 1.0);

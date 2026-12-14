@@ -23,13 +23,13 @@
 #include <dlfcn.h>
 #endif
 
+#include <supple/json/json.h>
 #include "Catalog.h"
 #include "core/Catalog.h"
 #include "core/Files.h"
 #include "supple/script_compiler.hpp"
 #include "supple/script_export.hpp"
 #include "supple/script_program.hpp"
-#include "supple/suite/json.h"
 
 namespace supple::player {
 
@@ -163,12 +163,11 @@ std::optional<EmbeddedScript> embeddedScript(const std::filesystem::path& module
     in.seekg(size - static_cast<std::streamoff>(sizeof footer + payload.size()));
     if (!in.read(payload.data(), static_cast<std::streamsize>(payload.size()))) return std::nullopt;
 #endif
-    suite::json::Value doc;
-    suite::json::Error error;
-    if (!suite::json::parse(payload, doc, error) || !doc.isObject()) return std::nullopt;
-    const suite::json::Value* schema = doc.find("schema");
-    const suite::json::Value* name = doc.find("name");
-    const suite::json::Value* source = doc.find("source");
+    auto doc = json::parse(payload);
+    if (!doc || !doc->isObject()) return std::nullopt;
+    const auto* schema = doc->find("schema");
+    const auto* name = doc->find("name");
+    const auto* source = doc->find("source");
     if (!schema || !schema->isString() || schema->asString() != scriptc::kExportSchema || !name ||
         !name->isString() || !source || !source->isString())
         return std::nullopt;

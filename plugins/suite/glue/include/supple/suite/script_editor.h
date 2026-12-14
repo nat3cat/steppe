@@ -30,9 +30,9 @@
 
 #include <memory>
 
+#include <supple/json/json.h>
 #include "gui/EditorBase.h"
 #include "supple/script_code.h"
-#include "supple/suite/json.h"
 #include "supple/suite/script_shared.h"
 
 namespace supple::suite {

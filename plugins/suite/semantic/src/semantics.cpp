@@ -15,6 +15,25 @@
 
 namespace supple::suite {
 
+namespace {
+json::Value errorValue(const Error& e) {
+    auto v = json::Value::object(
+        {{"code", e.code}, {"message", e.message}, {"path", e.path}, {"hint", e.hint}});
+    if (!e.details.empty()) {
+        json::Value details = json::Value::array();
+        for (const Error& d : e.details) details.push_back(errorValue(d));
+        v["details"] = std::move(details);
+    }
+    return v;
+}
+}  // namespace
+
+std::string patchErrors(const std::vector<Error>& errors) {
+    json::Value list = json::Value::array();
+    for (const Error& e : errors) list.push_back(errorValue(e));
+    return json::writeCompact(list);
+}
+
 // --- names ------------------------------------------------------------------------------
 
 std::string snakeCase(std::string_view text) {
@@ -329,15 +348,6 @@ std::string curveText(const ParamDef& p) {
     return "pow:" + s;
 }
 
-json::Error error(std::string code, std::string message, std::string path, std::string hint) {
-    json::Error e;
-    e.code = std::move(code);
-    e.message = std::move(message);
-    e.path = std::move(path);
-    e.hint = std::move(hint);
-    return e;
-}
-
 std::string quantity(double physical, const ParamDef& p) {
     const PhysicalUnit u = physicalUnit(p);
     std::string text = json::formatDouble(physical);
@@ -499,17 +509,17 @@ std::vector<bool> PatchCodec::activity(const state::Snapshot& s) const {
 }
 
 bool PatchCodec::routeText(const json::Value& routes, const std::string& path, std::string& text,
-                           std::vector<json::Error>& errors) const {
+                           std::vector<Error>& errors) const {
     const size_t before = errors.size();
     if (meaning_.routes < 0) {
-        errors.push_back(error("routes.none", "this plugin has no modulation routes", path,
-                               "remove the routes member"));
+        errors.push_back({"routes.none", "this plugin has no modulation routes", path,
+                          "remove the routes member"});
         return false;
     }
     if (!routes.isObject()) {
-        errors.push_back(
-            error("routes.type", "\"routes\" must be an object of routes by \"source>parameter\"",
-                  path, "write \"routes\": {\"" + exampleRoute() + "\": {\"amount\": 1}}"));
+        errors.push_back({"routes.type",
+                          "\"routes\" must be an object of routes by \"source>parameter\"", path,
+                          "write \"routes\": {\"" + exampleRoute() + "\": {\"amount\": 1}}"});
         return false;
     }
     const ParamTable& table = definition_.params();
@@ -534,35 +544,36 @@ bool PatchCodec::routeText(const json::Value& routes, const std::string& path, s
     };
     std::vector<Line> lines;
     for (const json::Member& m : routes.asObject()) {
-        const std::string at = json::pointerJoin(path, m.first);
-        const size_t arrow = m.first.find('>');
-        if (arrow == std::string::npos || m.first.find('>', arrow + 1) != std::string::npos) {
+        const std::string at = json::pointerJoin(path, m.key);
+        const size_t arrow = m.key.find('>');
+        if (arrow == std::string::npos || m.key.find('>', arrow + 1) != std::string::npos) {
             errors.push_back(
-                error("routes.key", "'" + m.first + "' is not a route", at,
-                      "name a route \"source>parameter\", e.g. \"" + exampleRoute() + "\""));
+                {"routes.key", "'" + m.key + "' is not a route", at,
+                 "name a route \"source>parameter\", e.g. \"" + exampleRoute() + "\""});
             continue;
         }
-        Line line{m.first.substr(0, arrow), m.first.substr(arrow + 1), {}, 0.0};
+        Line line{m.key.substr(0, arrow), m.key.substr(arrow + 1), {}, 0.0};
         const SourceMeaning* from = source(line.source);
         if (!from) {
-            errors.push_back(error("routes.source",
-                                   "this plugin has no source '" + line.source + "'", at,
-                                   "did you mean '" + closest(line.source, sourceKeys) +
-                                       "'? Sources: " + list(sourceKeys)));
+            errors.push_back({"routes.source", "this plugin has no source '" + line.source + "'",
+                              at,
+                              "did you mean '" + closest(line.source, sourceKeys) +
+                                  "'? Sources: " + list(sourceKeys)});
             continue;
         }
         size_t d = table.count();
         for (size_t i = 0; i < table.count(); ++i)
             if (meaning_.params[i].key == line.destination) d = i;
         if (d == table.count() || meaning_.params[d].routable == Routable::No) {
-            errors.push_back(error(
-                "routes.destination",
-                d == table.count() ? "this plugin has no parameter '" + line.destination + "'"
-                                   : "routes do not move '" + line.destination + "'",
-                at,
-                d == table.count() ? "did you mean '" + closest(line.destination, destinationKeys) +
-                                         "'? Routes move: " + list(destinationKeys)
-                                   : "routes move: " + list(destinationKeys)));
+            errors.push_back({"routes.destination",
+                              d == table.count()
+                                  ? "this plugin has no parameter '" + line.destination + "'"
+                                  : "routes do not move '" + line.destination + "'",
+                              at,
+                              d == table.count()
+                                  ? "did you mean '" + closest(line.destination, destinationKeys) +
+                                        "'? Routes move: " + list(destinationKeys)
+                                  : "routes move: " + list(destinationKeys)});
             continue;
         }
         const ParamDef& p = table.at(d);
@@ -570,26 +581,26 @@ bool PatchCodec::routeText(const json::Value& routes, const std::string& path, s
         const char* unit = routeAmountUnit(p);
         const std::string example =
             "e.g. {\"amount\": \"" + amountText(std::min(1.0, routeReach(p, pm)), unit) + "\"}";
-        const json::Value* amount = &m.second;
-        if (m.second.isObject()) {
-            amount = m.second.find("amount");
-            for (const json::Member& field : m.second.asObject())
-                if (field.first != "amount" && field.first != "via")
-                    errors.push_back(error("routes.unknown_member",
-                                           "a route has no \"" + field.first + "\"",
-                                           json::pointerJoin(at, field.first),
-                                           "a route has an amount and, optionally, a via source"));
-            if (const json::Value* via = m.second.find("via")) {
+        const json::Value* amount = &m.value;
+        if (m.value.isObject()) {
+            amount = m.value.find("amount");
+            for (const json::Member& field : m.value.asObject())
+                if (field.key != "amount" && field.key != "via")
+                    errors.push_back({"routes.unknown_member",
+                                      "a route has no \"" + field.key + "\"",
+                                      json::pointerJoin(at, field.key),
+                                      "a route has an amount and, optionally, a via source"});
+            if (const json::Value* via = m.value.find("via")) {
                 const SourceMeaning* through = via->isString() ? source(via->asString()) : nullptr;
                 if (!through) {
-                    errors.push_back(error(
-                        "routes.via",
-                        via->isString() ? "this plugin has no source '" + via->asString() + "'"
-                                        : "\"via\" names a source",
-                        json::pointerJoin(at, "via"),
-                        via->isString() ? "did you mean '" + closest(via->asString(), sourceKeys) +
-                                              "'? Sources: " + list(sourceKeys)
-                                        : "write \"via\": \"modwheel\", or leave it out"));
+                    errors.push_back(
+                        {"routes.via",
+                         via->isString() ? "this plugin has no source '" + via->asString() + "'"
+                                         : "\"via\" names a source",
+                         json::pointerJoin(at, "via"),
+                         via->isString() ? "did you mean '" + closest(via->asString(), sourceKeys) +
+                                               "'? Sources: " + list(sourceKeys)
+                                         : "write \"via\": \"modwheel\", or leave it out"});
                     continue;
                 }
                 line.via = through->key;
@@ -597,45 +608,45 @@ bool PatchCodec::routeText(const json::Value& routes, const std::string& path, s
             }
         }
         if (!amount) {
-            errors.push_back(error("routes.amount", "the route has no amount", at, example));
+            errors.push_back({"routes.amount", "the route has no amount", at, example});
             continue;
         }
         if (!readAmount(*amount, unit, line.amount)) {
-            errors.push_back(
-                error("routes.unit",
-                      amount->isString() ? "'" + amount->asString() + "' is not an amount '" +
-                                               line.destination + "' takes"
-                                         : "the amount must be a number or text with a unit",
-                      m.second.isObject() ? json::pointerJoin(at, "amount") : at,
-                      "the amount for " + line.destination + " is in " +
-                          (unit ? std::string(unit) : std::string("plain numbers")) +
-                          (p.unit == Unit::Hertz ? " (octaves)" : "") + ", " + example));
+            errors.push_back({"routes.unit",
+                              amount->isString()
+                                  ? "'" + amount->asString() + "' is not an amount '" +
+                                        line.destination + "' takes"
+                                  : "the amount must be a number or text with a unit",
+                              m.value.isObject() ? json::pointerJoin(at, "amount") : at,
+                              "the amount for " + line.destination + " is in " +
+                                  (unit ? std::string(unit) : std::string("plain numbers")) +
+                                  (p.unit == Unit::Hertz ? " (octaves)" : "") + ", " + example});
             continue;
         }
         const double reach = routeReach(p, pm);
         if (std::fabs(line.amount) > reach * (1.0 + 1e-9)) {
-            errors.push_back(error("routes.amount",
-                                   "an amount of " + amountText(line.amount, unit) +
-                                       " is more than '" + line.destination + "' can move",
-                                   m.second.isObject() ? json::pointerJoin(at, "amount") : at,
-                                   "use at most " + amountText(reach, unit) + " either way"));
+            errors.push_back({"routes.amount",
+                              "an amount of " + amountText(line.amount, unit) + " is more than '" +
+                                  line.destination + "' can move",
+                              m.value.isObject() ? json::pointerJoin(at, "amount") : at,
+                              "use at most " + amountText(reach, unit) + " either way"});
             continue;
         }
         if (from->perVoice && pm.routable != Routable::Voice) {
-            errors.push_back(error("routes.voice",
-                                   "'" + from->key + "' has a value for each voice, and '" +
-                                       line.destination + "' one for them all",
-                                   at,
-                                   "route a source shared by every voice to it, or choose a "
-                                   "parameter each voice has"));
+            errors.push_back({"routes.voice",
+                              "'" + from->key + "' has a value for each voice, and '" +
+                                  line.destination + "' one for them all",
+                              at,
+                              "route a source shared by every voice to it, or choose a "
+                              "parameter each voice has"});
             continue;
         }
         lines.push_back(std::move(line));
     }
     if (lines.size() > kMaxRoutes)
-        errors.push_back(error("routes.count",
-                               "a patch has at most " + std::to_string(kMaxRoutes) + " routes",
-                               path, "remove some, or route one source to several in turn"));
+        errors.push_back({"routes.count",
+                          "a patch has at most " + std::to_string(kMaxRoutes) + " routes", path,
+                          "remove some, or route one source to several in turn"});
     if (errors.size() != before) return false;
     std::sort(lines.begin(), lines.end(), [](const Line& a, const Line& b) {
         return a.source != b.source ? a.source < b.source : a.destination < b.destination;
@@ -659,8 +670,7 @@ std::string PatchCodec::exampleRoute() const {
 json::Value PatchCodec::routesJson(const std::string& text) const {
     json::Value out = json::Value::object();
     forEachRoute(text, [&](const RouteLine& r) {
-        json::Value route = json::Value::object();
-        route["amount"] = r.amount;
+        auto route = json::Value::object({{"amount", r.amount}});
         if (!r.via.empty()) route["via"] = std::string(r.via);
         out[std::string(r.source) + ">" + std::string(r.destination)] = std::move(route);
     });
@@ -682,9 +692,8 @@ json::Value PatchCodec::paramsDescription(const state::Snapshot* current) const 
     for (size_t i = 0; i < table.count(); ++i) {
         const ParamDef& p = table.at(i);
         const ParamMeaning& pm = meaning_.params[i];
-        json::Value e = json::Value::object();
-        e["id"] = static_cast<long long>(p.id);
-        e["name"] = std::string(p.name);
+        auto e = json::Value::object(
+            {{"id", static_cast<long long>(p.id)}, {"name", std::string(p.name)}});
         if (p.group && *p.group) e["group"] = std::string(p.group);
         const char* type = p.kind == ParamKind::Toggle    ? "bool"
                            : p.kind == ParamKind::Choice  ? "enum"
@@ -727,8 +736,7 @@ json::Value PatchCodec::paramsDescription(const state::Snapshot* current) const 
         if (!pm.activeWhen.empty()) {
             json::Value when = json::Value::array();
             for (const ActiveCondition& c : pm.activeWhen) {
-                json::Value condition = json::Value::object();
-                condition["param"] = meaning_.params[c.param].key;
+                auto condition = json::Value::object({{"param", meaning_.params[c.param].key}});
                 if (c.values.empty()) {
                     // A number's range, in its unit.
                     const bool whole = table.at(c.param).kind == ParamKind::Integer;
@@ -834,9 +842,8 @@ json::Value PatchCodec::jsonSchema() const {
         for (size_t i = 0; i < definition_.properties().count(); ++i) {
             if (static_cast<int>(i) == meaning_.routes) continue;
             const PropertyDef& def = definition_.properties().at(i);
-            json::Value v = json::Value::object();
-            v["type"] = "string";
-            v["maxLength"] = static_cast<long long>(def.limit);
+            auto v = json::Value::object(
+                {{"type", "string"}, {"maxLength", static_cast<long long>(def.limit)}});
             std::string about = def.description ? def.description : "";
             if (def.isFile()) {
                 // What a caller needs to know to fill it in.
@@ -869,9 +876,7 @@ json::Value PatchCodec::schemaDocument(const state::Snapshot* current) const {
     if (meaning_.routes >= 0) {
         json::Value sources = json::Value::object();
         for (const SourceMeaning& s : meaning_.sources) {
-            json::Value e = json::Value::object();
-            e["name"] = s.name;
-            e["per_voice"] = s.perVoice;
+            auto e = json::Value::object({{"name", s.name}, {"per_voice", s.perVoice}});
             json::Value range = json::Value::array();
             range.push_back(s.bipolar ? -1 : 0);
             range.push_back(1);
@@ -888,8 +893,7 @@ json::Value PatchCodec::schemaDocument(const state::Snapshot* current) const {
 
 json::Value PatchCodec::patch(const state::Snapshot& s, const Envelope& envelope,
                               bool changedOnly) const {
-    json::Value doc = json::Value::object();
-    doc["schema"] = meaning_.patchType;
+    auto doc = json::Value::object({{"schema", meaning_.patchType}});
     if (envelope.name) doc["name"] = *envelope.name;
     if (envelope.author) doc["author"] = *envelope.author;
     if (!envelope.tags.empty()) {
@@ -927,13 +931,13 @@ json::Value PatchCodec::patch(const state::Snapshot& s, const Envelope& envelope
 }
 
 bool PatchCodec::readValue(size_t index, const json::Value& v, const std::string& path,
-                           double& host, std::vector<json::Error>& errors) const {
+                           double& host, std::vector<Error>& errors) const {
     const ParamDef& p = definition_.params().at(index);
     const ParamMeaning& pm = meaning_.params[index];
     auto typeError = [&](const std::string& example) {
-        errors.push_back(error(
-            "params.type", "'" + pm.key + "' cannot be " + std::string(json::typeName(v.type())),
-            path, "write it as " + example));
+        errors.push_back({"params.type",
+                          "'" + pm.key + "' cannot be " + std::string(json::typeName(v.type())),
+                          path, "write it as " + example});
         return false;
     };
     if (p.kind == ParamKind::Toggle) {
@@ -965,9 +969,9 @@ bool PatchCodec::readValue(size_t index, const json::Value& v, const std::string
         if (chosen < 0) {
             std::string all;
             for (const std::string& k : pm.choiceKeys) all += (all.empty() ? "" : ", ") + k;
-            errors.push_back(error(
-                "params.enum", "'" + v.asString() + "' is not a choice of '" + pm.key + "'", path,
-                "did you mean \"" + closest(v.asString(), pm.choiceKeys) + "\"? Choices: " + all));
+            errors.push_back(
+                {"params.enum", "'" + v.asString() + "' is not a choice of '" + pm.key + "'", path,
+                 "did you mean \"" + closest(v.asString(), pm.choiceKeys) + "\"? Choices: " + all});
             return false;
         }
         host = toHost(p, chosen);
@@ -999,11 +1003,11 @@ bool PatchCodec::readValue(size_t index, const json::Value& v, const std::string
             for (const Alias& a : kAliases)
                 if (suffix == a.text) alias = &a;
             if (!alias || !unit.name || std::strcmp(alias->unit, unit.name) != 0) {
-                errors.push_back(
-                    error("params.unit",
-                          "'" + v.asString() + "' is not in a unit '" + pm.key + "' takes", path,
-                          unit.name ? "use a number of " + std::string(unit.name)
-                                    : "use a plain number"));
+                errors.push_back({"params.unit",
+                                  "'" + v.asString() + "' is not in a unit '" + pm.key + "' takes",
+                                  path,
+                                  unit.name ? "use a number of " + std::string(unit.name)
+                                            : "use a plain number"});
                 return false;
             }
             physical *= alias->scale;
@@ -1014,16 +1018,15 @@ bool PatchCodec::readValue(size_t index, const json::Value& v, const std::string
     const double lo = this->physical(index, p.min), hi = this->physical(index, p.max);
     if (physical < lo - 1e-9 * std::max(1.0, std::fabs(lo)) ||
         physical > hi + 1e-9 * std::max(1.0, std::fabs(hi))) {
-        errors.push_back(
-            error("params.out_of_range",
-                  "'" + pm.key + "' is " + quantity(physical, p) + ", outside its range", path,
-                  "use a value from " + quantity(lo, p) + " to " + quantity(hi, p)));
+        errors.push_back({"params.out_of_range",
+                          "'" + pm.key + "' is " + quantity(physical, p) + ", outside its range",
+                          path, "use a value from " + quantity(lo, p) + " to " + quantity(hi, p)});
         return false;
     }
     physical = std::clamp(physical, lo, hi);
     if (p.kind == ParamKind::Integer && std::fabs(physical - std::round(physical)) > 1e-9) {
-        errors.push_back(error("params.type", "'" + pm.key + "' takes whole numbers", path,
-                               "use " + std::to_string(std::llround(physical))));
+        errors.push_back({"params.type", "'" + pm.key + "' takes whole numbers", path,
+                          "use " + std::to_string(std::llround(physical))});
         return false;
     }
     host = sanitizeHost(p, toHost(p, plain(index, physical)));
@@ -1100,12 +1103,12 @@ bool PatchCodec::fileUsable(size_t index, const std::string& path, const state::
 }
 
 bool PatchCodec::apply(const json::Value& document, bool merge, state::Snapshot& snapshot,
-                       Envelope& envelope, std::vector<json::Error>& errors) const {
+                       Envelope& envelope, std::vector<Error>& errors) const {
     errors.clear();
     if (!document.isObject()) {
-        errors.push_back(
-            error(merge ? "patch.merge_not_object" : "patch.not_object", "a patch is a JSON object",
-                  "", "send {\"schema\": \"" + meaning_.patchType + "\", \"params\": {...}}"));
+        errors.push_back({merge ? "patch.merge_not_object" : "patch.not_object",
+                          "a patch is a JSON object", "",
+                          "send {\"schema\": \"" + meaning_.patchType + "\", \"params\": {...}}"});
         return false;
     }
     const json::Value doc =
@@ -1115,30 +1118,29 @@ bool PatchCodec::apply(const json::Value& document, bool merge, state::Snapshot&
     const json::Value* type = doc.find("schema");
     bool strict = true;
     if (!type || !type->isString()) {
-        errors.push_back(error("patch.missing_schema", "the patch does not say what it is",
-                               "/schema", "add \"schema\": \"" + meaning_.patchType + "\""));
+        errors.push_back({"patch.missing_schema", "the patch does not say what it is", "/schema",
+                          "add \"schema\": \"" + meaning_.patchType + "\""});
         return false;
     }
     std::string plugin, ours;
     int major = 0, minor = 0, ourMajor = 0, ourMinor = 0;
     splitType(meaning_.patchType, ours, ourMajor, ourMinor);
     if (!splitType(type->asString(), plugin, major, minor)) {
-        errors.push_back(error("patch.bad_schema_id",
-                               "'" + type->asString() + "' is not a patch type", "/schema",
-                               "use \"" + meaning_.patchType + "\""));
+        errors.push_back({"patch.bad_schema_id", "'" + type->asString() + "' is not a patch type",
+                          "/schema", "use \"" + meaning_.patchType + "\""});
         return false;
     }
     if (plugin != ours) {
-        errors.push_back(error("patch.wrong_type",
-                               "this is a patch for '" + plugin + "', not '" + ours + "'",
-                               "/schema", "use \"" + meaning_.patchType + "\""));
+        errors.push_back({"patch.wrong_type",
+                          "this is a patch for '" + plugin + "', not '" + ours + "'", "/schema",
+                          "use \"" + meaning_.patchType + "\""});
         return false;
     }
     if (major != ourMajor) {
-        errors.push_back(error("patch.too_new",
-                               "patch version " + std::to_string(major) + " is not version " +
-                                   std::to_string(ourMajor),
-                               "/schema", "use \"" + meaning_.patchType + "\""));
+        errors.push_back({"patch.too_new",
+                          "patch version " + std::to_string(major) + " is not version " +
+                              std::to_string(ourMajor),
+                          "/schema", "use \"" + meaning_.patchType + "\""});
         return false;
     }
     strict = minor <= ourMinor;  // a newer minor's additions are ignored
@@ -1148,10 +1150,10 @@ bool PatchCodec::apply(const json::Value& document, bool merge, state::Snapshot&
         const json::Value* v = doc.find(member);
         if (!v) return;
         if (!v->isString() || v->asString().size() > limit)
-            errors.push_back(error("patch.type",
-                                   std::string("\"") + member + "\" must be a string of at most " +
-                                       std::to_string(limit) + " bytes",
-                                   std::string("/") + member, "write it as text"));
+            errors.push_back({"patch.type",
+                              std::string("\"") + member + "\" must be a string of at most " +
+                                  std::to_string(limit) + " bytes",
+                              std::string("/") + member, "write it as text"});
         else
             out = v->asString();
     };
@@ -1160,16 +1162,16 @@ bool PatchCodec::apply(const json::Value& document, bool merge, state::Snapshot&
     text("notes", nextEnvelope.notes, 65536);
     if (const json::Value* tags = doc.find("tags")) {
         if (!tags->isArray()) {
-            errors.push_back(error("patch.type", "\"tags\" must be an array of strings", "/tags",
-                                   "write [\"warm\", \"pad\"]"));
+            errors.push_back({"patch.type", "\"tags\" must be an array of strings", "/tags",
+                              "write [\"warm\", \"pad\"]"});
         } else {
             for (size_t k = 0; k < tags->size(); ++k) {
                 const json::Value& t = tags->asArray()[k];
                 if (t.isString())
                     nextEnvelope.tags.push_back(t.asString());
                 else
-                    errors.push_back(error("patch.type", "a tag must be a string",
-                                           "/tags/" + std::to_string(k), "write it as text"));
+                    errors.push_back({"patch.type", "a tag must be a string",
+                                      "/tags/" + std::to_string(k), "write it as text"});
             }
         }
     }
@@ -1177,24 +1179,23 @@ bool PatchCodec::apply(const json::Value& document, bool merge, state::Snapshot&
         static const std::array<const char*, 8> kMembers = {
             "schema", "name", "author", "tags", "notes", "params", "routes", "properties"};
         for (const json::Member& m : doc.asObject()) {
-            if (m.first == "properties" && !hasProperties()) {
-                errors.push_back(error("patch.unknown_member", "this plugin has no properties",
-                                       "/properties", "remove the properties member"));
+            if (m.key == "properties" && !hasProperties()) {
+                errors.push_back({"patch.unknown_member", "this plugin has no properties",
+                                  "/properties", "remove the properties member"});
                 continue;
             }
-            if (m.first == "routes" && meaning_.routes < 0) {
-                errors.push_back(error("patch.unknown_member", "this plugin has no routes",
-                                       "/routes", "remove the routes member"));
+            if (m.key == "routes" && meaning_.routes < 0) {
+                errors.push_back({"patch.unknown_member", "this plugin has no routes", "/routes",
+                                  "remove the routes member"});
                 continue;
             }
             if (std::find_if(kMembers.begin(), kMembers.end(),
-                             [&](const char* k) { return m.first == k; }) != kMembers.end())
+                             [&](const char* k) { return m.key == k; }) != kMembers.end())
                 continue;
-            errors.push_back(
-                error("patch.unknown_member", "\"" + m.first + "\" is not part of this patch",
-                      json::pointerJoin("", m.first),
-                      "a patch has schema, name, author, tags, notes, params, routes and "
-                      "properties"));
+            errors.push_back({"patch.unknown_member", "\"" + m.key + "\" is not part of this patch",
+                              json::pointerJoin("", m.key),
+                              "a patch has schema, name, author, tags, notes, params, routes and "
+                              "properties"});
         }
     }
 
@@ -1206,39 +1207,39 @@ bool PatchCodec::apply(const json::Value& document, bool merge, state::Snapshot&
     if (const json::Value* params = doc.find("params")) {
         if (!params->isObject()) {
             errors.push_back(
-                error("patch.type", "\"params\" must be an object of values by key", "/params",
-                      "write \"params\": {\"" +
-                          (meaning_.params.empty() ? std::string("key") : meaning_.params[0].key) +
-                          "\": ...}"));
+                {"patch.type", "\"params\" must be an object of values by key", "/params",
+                 "write \"params\": {\"" +
+                     (meaning_.params.empty() ? std::string("key") : meaning_.params[0].key) +
+                     "\": ...}"});
         } else {
             std::vector<std::string> keys;
             for (const ParamMeaning& pm : meaning_.params) keys.push_back(pm.key);
             for (const json::Member& m : params->asObject()) {
-                const std::string path = json::pointerJoin("/params", m.first);
+                const std::string path = json::pointerJoin("/params", m.key);
                 size_t index = table.count();
                 for (size_t i = 0; i < meaning_.params.size(); ++i)
-                    if (meaning_.params[i].key == m.first) index = i;
+                    if (meaning_.params[i].key == m.key) index = i;
                 if (index == table.count()) {
-                    errors.push_back(error("params.unknown_key",
-                                           "this plugin has no parameter '" + m.first + "'", path,
-                                           "did you mean '" + closest(m.first, keys) + "'?"));
+                    errors.push_back({"params.unknown_key",
+                                      "this plugin has no parameter '" + m.key + "'", path,
+                                      "did you mean '" + closest(m.key, keys) + "'?"});
                     continue;
                 }
                 if (table.at(index).isOutput()) {
-                    errors.push_back(error("params.readonly",
-                                           "'" + m.first + "' is a meter: the plugin reports it",
-                                           path, "leave it out of the patch"));
+                    errors.push_back({"params.readonly",
+                                      "'" + m.key + "' is a meter: the plugin reports it", path,
+                                      "leave it out of the patch"});
                     continue;
                 }
                 // What it reports now, written back: kept exactly, where the
                 // value would go through its unit and back (get, then set, is
                 // the identity).
-                if (valueJson(index, snapshot.host[index]) == m.second) {
+                if (valueJson(index, snapshot.host[index]) == m.value) {
                     host[index] = snapshot.host[index];
                     continue;
                 }
                 double value = 0.0;
-                if (readValue(index, m.second, path, value, errors)) host[index] = value;
+                if (readValue(index, m.value, path, value, errors)) host[index] = value;
             }
         }
     }
@@ -1249,46 +1250,45 @@ bool PatchCodec::apply(const json::Value& document, bool merge, state::Snapshot&
         routeText(*routes, "/routes", texts[static_cast<size_t>(meaning_.routes)], errors);
     if (const json::Value* given = doc.find("properties"); given && hasProperties()) {
         if (!given->isObject()) {
-            errors.push_back(error(
-                "patch.type", "\"properties\" must be an object of text by key", "/properties",
-                "write \"properties\": {\"" + meaning_.properties[0].key + "\": \"...\"}"));
+            errors.push_back(
+                {"patch.type", "\"properties\" must be an object of text by key", "/properties",
+                 "write \"properties\": {\"" + meaning_.properties[0].key + "\": \"...\"}"});
         } else {
             std::vector<std::string> keys;
             for (size_t i = 0; i < meaning_.properties.size(); ++i)
                 if (static_cast<int>(i) != meaning_.routes)
                     keys.push_back(meaning_.properties[i].key);
             for (const json::Member& m : given->asObject()) {
-                const std::string path = json::pointerJoin("/properties", m.first);
+                const std::string path = json::pointerJoin("/properties", m.key);
                 size_t index = properties.count();
                 for (size_t i = 0; i < meaning_.properties.size(); ++i)
-                    if (meaning_.properties[i].key == m.first &&
+                    if (meaning_.properties[i].key == m.key &&
                         static_cast<int>(i) != meaning_.routes)
                         index = i;
                 if (index == properties.count()) {
-                    errors.push_back(error("properties.unknown_key",
-                                           "this plugin has no property '" + m.first + "'", path,
-                                           "did you mean '" + closest(m.first, keys) + "'?"));
-                } else if (!m.second.isString()) {
-                    errors.push_back(error("properties.type", "'" + m.first + "' is text", path,
-                                           "write it as a string"));
-                } else if (!properties.accepts(index, m.second.asString())) {
-                    errors.push_back(error(
-                        "properties.too_long", "'" + m.first + "' is longer than its limit", path,
-                        "keep it to " + std::to_string(properties.at(index).limit) + " bytes"));
-                } else if (std::string why;
-                           !fileUsable(index, m.second.asString(), snapshot, why)) {
-                    errors.push_back(error(
-                        "properties.file", "'" + m.first + "': " + why, path,
-                        "give the absolute path of an existing " +
-                            (properties.at(index).extensions && *properties.at(index).extensions
-                                 ? std::string(properties.at(index).extensions) + " "
-                                 : std::string()) +
-                            (factoryFiles_.empty()
-                                 ? std::string("file, or \"\" for none")
-                                 : "file, one of the plugin's own (\"" + factoryFiles_.front() +
-                                       "\" and the others the schema lists), or \"\" for none")));
+                    errors.push_back({"properties.unknown_key",
+                                      "this plugin has no property '" + m.key + "'", path,
+                                      "did you mean '" + closest(m.key, keys) + "'?"});
+                } else if (!m.value.isString()) {
+                    errors.push_back({"properties.type", "'" + m.key + "' is text", path,
+                                      "write it as a string"});
+                } else if (!properties.accepts(index, m.value.asString())) {
+                    errors.push_back(
+                        {"properties.too_long", "'" + m.key + "' is longer than its limit", path,
+                         "keep it to " + std::to_string(properties.at(index).limit) + " bytes"});
+                } else if (std::string why; !fileUsable(index, m.value.asString(), snapshot, why)) {
+                    errors.push_back(
+                        {"properties.file", "'" + m.key + "': " + why, path,
+                         "give the absolute path of an existing " +
+                             (properties.at(index).extensions && *properties.at(index).extensions
+                                  ? std::string(properties.at(index).extensions) + " "
+                                  : std::string()) +
+                             (factoryFiles_.empty()
+                                  ? std::string("file, or \"\" for none")
+                                  : "file, one of the plugin's own (\"" + factoryFiles_.front() +
+                                        "\" and the others the schema lists), or \"\" for none")});
                 } else {
-                    texts[index] = m.second.asString();
+                    texts[index] = m.value.asString();
                 }
             }
         }
@@ -1314,17 +1314,17 @@ void PatchCodec::restore(const json::Value& doc, state::Snapshot& snapshot,
         for (const json::Value& t : v->asArray())
             if (t.isString()) next.tags.push_back(t.asString());
     envelope = std::move(next);
-    std::vector<json::Error> ignored;
+    std::vector<Error> ignored;
     const ParamTable& table = definition_.params();
     if (const json::Value* params = doc.find("params"); params && params->isObject()) {
         for (const json::Member& m : params->asObject()) {
             for (size_t i = 0; i < meaning_.params.size(); ++i) {
-                if (meaning_.params[i].key != m.first || table.at(i).isOutput()) continue;
+                if (meaning_.params[i].key != m.key || table.at(i).isOutput()) continue;
                 // The snapshot's own value when it writes this one: exact, where
                 // the patch's has been through a unit and back.
-                if (valueJson(i, snapshot.host[i]) == m.second) continue;
+                if (valueJson(i, snapshot.host[i]) == m.value) continue;
                 double host = 0.0;
-                if (readValue(i, m.second, "", host, ignored)) snapshot.host[i] = host;
+                if (readValue(i, m.value, "", host, ignored)) snapshot.host[i] = host;
             }
         }
     }
@@ -1337,10 +1337,10 @@ void PatchCodec::restore(const json::Value& doc, state::Snapshot& snapshot,
             json::Value kept = json::Value::object();
             for (const json::Member& m : routes->asObject()) {
                 json::Value one = json::Value::object();
-                one[m.first] = m.second;
+                one[m.key] = m.value;
                 std::string single;
-                std::vector<json::Error> refused;
-                if (routeText(one, "", single, refused)) kept[m.first] = m.second;
+                std::vector<Error> refused;
+                if (routeText(one, "", single, refused)) kept[m.key] = m.value;
             }
             routeText(kept, "", text, ignored);
         }
@@ -1351,10 +1351,10 @@ void PatchCodec::restore(const json::Value& doc, state::Snapshot& snapshot,
         for (const json::Member& m : given->asObject()) {
             for (size_t i = 0; i < meaning_.properties.size(); ++i) {
                 if (static_cast<int>(i) == meaning_.routes) continue;
-                if (meaning_.properties[i].key != m.first || !m.second.isString() ||
-                    !properties.accepts(i, m.second.asString()))
+                if (meaning_.properties[i].key != m.key || !m.value.isString() ||
+                    !properties.accepts(i, m.value.asString()))
                     continue;
-                snapshot.property[i] = m.second.asString();
+                snapshot.property[i] = m.value.asString();
                 snapshot.hasProperty[i] = true;
             }
         }

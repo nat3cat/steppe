@@ -223,12 +223,11 @@ std::shared_ptr<const ScriptDefinition> makeScriptDefinition(
             const auto& patch = code->factoryPatches()[k];
             json::Value given = json::Value::object();
             for (const auto& r : patch.routes) {
-                json::Value route = json::Value::object();
-                route["amount"] = r.amount;
+                auto route = json::Value::object({{"amount", r.amount}});
                 if (!r.via.empty()) route["via"] = r.via;
                 given[r.route] = std::move(route);
             }
-            std::vector<json::Error> errors;
+            std::vector<Error> errors;
             if (!codec.routeText(given, "/routes", factoryRoutes[k], errors)) {
                 if (problems)
                     *problems = "factory patch '" + patch.name + "': " + errors.front().message +

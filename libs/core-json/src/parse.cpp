@@ -44,7 +44,8 @@ class Parser {
         if (!v) return v.error();
         skip();
         if (pos_ != text_.size()) {
-            if (text_.substr(pos_, 2) == "//" || text_.substr(pos_, 2) == "/*")
+            if (!options_.patchDiagnostics &&
+                (text_.substr(pos_, 2) == "//" || text_.substr(pos_, 2) == "/*"))
                 return fail("comment", "comments are not JSON", "use a \"notes\" member instead");
             return fail("trailing_content", "content after JSON value",
                         "remove content after the value");
@@ -81,10 +82,12 @@ class Parser {
         return Error("json.parse." + std::string(code), std::move(message), {}, std::move(hint))
             .withLoc({line, col});
     }
-    Result<unsigned> hex4() {
+    Result<unsigned> hex4(bool lowSurrogate = false) {
+        const auto start = pos_;
+        const auto code =
+            options_.patchDiagnostics && !lowSurrogate ? "invalid_escape" : "invalid_unicode";
         if (pos_ + 4 > text_.size())
-            return fail("invalid_unicode", "incomplete Unicode escape",
-                        "use four hexadecimal digits");
+            return fail(code, "incomplete Unicode escape", "use four hexadecimal digits");
         unsigned cp = 0;
         for (int n = 0; n < 4; ++n) {
             char c = text_[pos_++];
@@ -95,9 +98,10 @@ class Parser {
                 cp += static_cast<unsigned>(c - 'a' + 10);
             else if (c >= 'A' && c <= 'F')
                 cp += static_cast<unsigned>(c - 'A' + 10);
-            else
-                return fail("invalid_unicode", "invalid Unicode escape",
-                            "use four hexadecimal digits");
+            else {
+                if (options_.patchDiagnostics) pos_ = start;
+                return fail(code, "invalid Unicode escape", "use four hexadecimal digits");
+            }
         }
         return cp;
     }
@@ -117,8 +121,8 @@ class Parser {
                 continue;
             }
             if (pos_ == text_.size())
-                return fail("invalid_escape", "incomplete string escape",
-                            "use a JSON escape sequence");
+                return fail(options_.patchDiagnostics ? "unexpected_end" : "invalid_escape",
+                            "incomplete string escape", "use a JSON escape sequence");
             c = text_[pos_++];
             switch (c) {
                 case '"':
@@ -154,7 +158,7 @@ class Parser {
                             return fail("invalid_unicode", "unpaired high surrogate",
                                         "add a low surrogate escape");
                         pos_ += 2;
-                        auto second = hex4();
+                        auto second = hex4(true);
                         if (!second) return second.error();
                         if (*second < 0xdc00 || *second > 0xdfff)
                             return fail("invalid_unicode", "invalid low surrogate",
@@ -179,8 +183,10 @@ class Parser {
         if (peek() == '-') ++pos_;
         if (peek() == '0') {
             ++pos_;
-            if (peek() >= '0' && peek() <= '9')
+            if (peek() >= '0' && peek() <= '9') {
+                if (options_.patchDiagnostics) --pos_;
                 return fail("invalid_number", "leading zero in number", "remove the leading zero");
+            }
         } else {
             if (peek() < '1' || peek() > '9')
                 return fail("invalid_number", "invalid number", "write a valid JSON number");
@@ -249,6 +255,9 @@ class Parser {
                     ++pos_;
                     return Value(std::move(a));
                 }
+                if (options_.patchDiagnostics && pos_ == text_.size())
+                    return fail("unexpected_end", "unfinished JSON container",
+                                "close the object or array");
                 if (peek() != ',')
                     return fail("expected_comma_or_end", "expected ',' or ']' after array item",
                                 "separate array items with commas");
@@ -276,6 +285,12 @@ class Parser {
                                 "quote the member name");
                 auto k = string();
                 if (!k) return k.error();
+                const auto count = o.size();
+                auto& field = o[*k];
+                const bool duplicate = o.size() == count;
+                if (duplicate && options_.patchDiagnostics)
+                    return fail("duplicate_key", "\"" + *k + "\" appears twice",
+                                "keep one of them");
                 skip();
                 if (peek() != ':')
                     return fail("expected_colon", "expected ':' after member \"" + *k + "\"",
@@ -284,15 +299,18 @@ class Parser {
                 skip();
                 auto v = value(depth + 1);
                 if (!v) return v.error();
-                if (o.contains(*k))
+                if (duplicate)
                     return fail("duplicate_key", "duplicate object key \"" + *k + "\"",
                                 "remove or rename the duplicate key");
-                o.set(*k, std::move(*v));
+                field = std::move(*v);
                 skip();
                 if (peek() == '}') {
                     ++pos_;
                     return Value(std::move(o));
                 }
+                if (options_.patchDiagnostics && pos_ == text_.size())
+                    return fail("unexpected_end", "unfinished JSON container",
+                                "close the object or array");
                 if (peek() != ',')
                     return fail("expected_comma_or_end",
                                 "expected ',' or '}' after member \"" + *k + "\"",
@@ -304,7 +322,7 @@ class Parser {
                                 "remove the comma before '}'");
             }
         }
-        if (text_.substr(pos_, 9) == "-Infinity")
+        if (!options_.patchDiagnostics && text_.substr(pos_, 9) == "-Infinity")
             return fail("nan_or_infinity", "non-finite number is not JSON", "use a finite number");
         if (c == '-' || (c >= '0' && c <= '9')) return number();
         for (auto [word, v] : {std::pair<std::string_view, Value>{"true", true},
@@ -316,7 +334,9 @@ class Parser {
             }
         if (c == '\'')
             return fail("single_quotes", "single-quoted string is not JSON", "use double quotes");
-        if (text_.substr(pos_, 2) == "//" || text_.substr(pos_, 2) == "/*")
+        if (options_.patchDiagnostics
+                ? c == '/'
+                : text_.substr(pos_, 2) == "//" || text_.substr(pos_, 2) == "/*")
             return fail("comment", "comments are not JSON", "use a \"notes\" member instead");
         if (text_.substr(pos_, 3) == "NaN" || text_.substr(pos_, 8) == "Infinity")
             return fail("nan_or_infinity", "non-finite number is not JSON", "use a finite number");

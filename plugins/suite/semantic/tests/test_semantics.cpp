@@ -60,10 +60,9 @@ std::shared_ptr<const Definition> fixture(bool normalized = true,
 }
 
 json::Value parsed(std::string_view text) {
-    json::Value v;
-    json::Error e;
-    REQUIRE_MESSAGE(json::parse(text, v, e), e.message);
-    return v;
+    auto value = json::parse(text);
+    REQUIRE(value);
+    return std::move(*value);
 }
 
 size_t index(const Definition& d, uint32_t id) {
@@ -71,6 +70,23 @@ size_t index(const Definition& d, uint32_t id) {
 }
 
 }  // namespace
+
+TEST_CASE("the shared parser preserves patch diagnostics and state wrapping") {
+    const auto duplicate = parsePatch(R"({"key":1,"\u006bey"})");
+    REQUIRE_FALSE(duplicate);
+    CHECK(duplicate.error().code == "json.parse.duplicate_key");
+    CHECK(duplicate.error().hint == "keep one of them");
+    REQUIRE(duplicate.error().loc);
+    CHECK(duplicate.error().loc->column == 20);
+    for (const auto text : {"[1", "{\"x\":1", "\"unfinished\\"}) {
+        auto error = parsePatch(text);
+        REQUIRE_FALSE(error);
+        CHECK(error.error().code == "json.parse.unexpected_end");
+    }
+    json::Value a = json::Value::array();
+    a.push_back(std::string(96, 'x'));
+    CHECK(patchText(a) == "[\n  \"" + std::string(96, 'x') + "\"\n]\n");
+}
 
 TEST_CASE("a definition's meaning comes from its names when it states none") {
     const auto d = fixture();
@@ -229,11 +245,11 @@ TEST_CASE("a replacing patch sets what it says and defaults the rest") {
     const PatchCodec codec(*d);
     state::Snapshot s(*d);
     Envelope env;
-    std::vector<json::Error> errors;
+    std::vector<Error> errors;
     const json::Value doc = parsed(R"({"schema": "supple.fixture-patch/1.0", "name": "Bright",
         "params": {"gain": -6, "filter.cutoff": "1.2 kHz", "filter.mode": "High Pass", "mix": 50, "steps": 2},
         "properties": {"label": "lead"}})");
-    REQUIRE_MESSAGE(codec.apply(doc, false, s, env, errors), json::errorsToJson(errors));
+    REQUIRE_MESSAGE(codec.apply(doc, false, s, env, errors), patchErrors(errors));
     CHECK(env.name == std::optional<std::string>("Bright"));
     CHECK(toPlain(d->params().at(0), s.host[0]) == doctest::Approx(-6.0));
     CHECK(toPlain(d->params().at(1), s.host[1]) == doctest::Approx(1200.0));
@@ -260,7 +276,7 @@ TEST_CASE("the prose names a grouped parameter by what its group does not say") 
     const PatchCodec codec(d);
     state::Snapshot s(d);
     Envelope env;
-    std::vector<json::Error> errors;
+    std::vector<Error> errors;
     REQUIRE(codec.apply(parsed(R"({"params": {"band_1.band_1_on": true, "band_1.band_1_gain": -3,
         "auto_gain": false}})"),
                         true, s, env, errors));
@@ -281,7 +297,7 @@ TEST_CASE("a file property takes an existing file by absolute path, or none") {
     std::ofstream(other) << "RIFF";
     std::ofstream(text) << "text";
     auto set = [&](const std::string& path) {
-        std::vector<json::Error> errors;
+        std::vector<Error> errors;
         json::Value doc = json::Value::object();
         doc["properties"]["sample"] = path;
         const bool ok = codec.apply(doc, true, s, env, errors);
@@ -312,7 +328,7 @@ TEST_CASE("a merge changes only what it names") {
     const PatchCodec codec(*d);
     state::Snapshot s(*d);
     Envelope env;
-    std::vector<json::Error> errors;
+    std::vector<Error> errors;
     REQUIRE(codec.apply(parsed(R"({"schema": "supple.fixture-patch/1.0", "params": {"gain": 3}})"),
                         false, s, env, errors));
     REQUIRE(codec.apply(parsed(R"({"params": {"steps": 7}})"), true, s, env, errors));
@@ -326,14 +342,14 @@ TEST_CASE("a bad patch changes nothing, and every error says where and how to fi
     state::Snapshot s(*d);
     const std::vector<double> before = s.host;
     Envelope env;
-    std::vector<json::Error> errors;
+    std::vector<Error> errors;
     CHECK_FALSE(codec.apply(parsed(R"({"schema": "supple.fixture-patch/1.0",
         "params": {"gian": 1, "mix": 150, "filter.mode": "band", "on": "yes", "meter": -3, "filter.cutoff": "3 dB"},
         "properties": {"label": "this label is far too long"}, "extra": 1})"),
                             false, s, env, errors));
     CHECK(s.host == before);
     auto has = [&](const char* code, const char* path) {
-        for (const json::Error& e : errors)
+        for (const Error& e : errors)
             if (e.code == code && e.path == path && !e.hint.empty()) return true;
         return false;
     };
@@ -345,7 +361,7 @@ TEST_CASE("a bad patch changes nothing, and every error says where and how to fi
     CHECK(has("params.unit", "/params/filter.cutoff"));
     CHECK(has("properties.too_long", "/properties/label"));
     CHECK(has("patch.unknown_member", "/extra"));
-    for (const json::Error& e : errors)
+    for (const Error& e : errors)
         if (e.code == "params.unknown_key") CHECK(e.hint.find("gain") != std::string::npos);
     errors.clear();
     CHECK_FALSE(
@@ -355,8 +371,8 @@ TEST_CASE("a bad patch changes nothing, and every error says where and how to fi
     CHECK_FALSE(codec.apply(parsed(R"({"params": {}})"), false, s, env, errors));
     CHECK(errors.at(0).code == "patch.missing_schema");
     for (const char* version : {"1.-1", "0.0", "-1.0"}) {
-        json::Value malformed = json::Value::object();
-        malformed["schema"] = std::string("supple.fixture-patch/") + version;
+        auto malformed =
+            json::Value::object({{"schema", std::string("supple.fixture-patch/") + version}});
         errors.clear();
         CHECK_FALSE(codec.apply(malformed, false, s, env, errors));
         REQUIRE_FALSE(errors.empty());
@@ -422,9 +438,8 @@ TEST_CASE("a patch gotten and set again changes nothing, merged or replaced") {
         const json::Value patch = codec.patch(s, env, false);
         for (bool merge : {false, true}) {
             state::Snapshot after = s;
-            std::vector<json::Error> errors;
-            REQUIRE_MESSAGE(codec.apply(patch, merge, after, env, errors),
-                            json::errorsToJson(errors));
+            std::vector<Error> errors;
+            REQUIRE_MESSAGE(codec.apply(patch, merge, after, env, errors), patchErrors(errors));
             CHECK(after.host == s.host);
         }
     }
@@ -432,10 +447,10 @@ TEST_CASE("a patch gotten and set again changes nothing, merged or replaced") {
     for (double hz : {507.5, 20.0, 1234.567, 19999.9}) {
         state::Snapshot s(*d);
         Envelope env;
-        std::vector<json::Error> errors;
+        std::vector<Error> errors;
         json::Value doc = parsed(R"({"params": {}})");
         doc["params"]["filter.cutoff"] = hz;
-        REQUIRE_MESSAGE(codec.apply(doc, true, s, env, errors), json::errorsToJson(errors));
+        REQUIRE_MESSAGE(codec.apply(doc, true, s, env, errors), patchErrors(errors));
         CHECK(codec.patch(s, env, false).find("params")->find("filter.cutoff")->asDouble() == hz);
     }
 }
@@ -450,7 +465,7 @@ TEST_CASE("a plugin without properties rejects property edits transactionally") 
     const auto before = snapshot.host;
     Envelope envelope;
     envelope.name = "Before";
-    std::vector<json::Error> errors;
+    std::vector<Error> errors;
     const auto doc =
         parsed(R"({"name":"After","params":{"gain":-6},"properties":{"sample":"missing.wav"}})");
     CHECK_FALSE(codec.apply(doc, true, snapshot, envelope, errors));
@@ -504,7 +519,7 @@ TEST_CASE("routes are a patch member by source and parameter, in the parameter's
     state::Snapshot s(*d);
     s.defaultProperties();
     Envelope envelope;
-    std::vector<json::Error> errors;
+    std::vector<Error> errors;
     REQUIRE(codec.apply(parsed(R"({"schema": "supple.routed-patch/1.0", "routes": {
         "macro>mix": {"amount": "-20 %"},
         "lfo>cutoff": {"amount": "+1.5 oct", "via": "macro"},
@@ -539,7 +554,7 @@ TEST_CASE("a route that cannot be says which part is wrong and what would do") {
     s.defaultProperties();
     Envelope envelope;
     auto refused = [&](const char* routes) {
-        std::vector<json::Error> errors;
+        std::vector<Error> errors;
         const std::string doc = std::string(R"({"routes": )") + routes + "}";
         const std::string before = s.property[0];
         CHECK_FALSE(codec.apply(parsed(doc), true, s, envelope, errors));

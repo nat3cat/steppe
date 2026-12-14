@@ -28,10 +28,8 @@ constexpr float kRouteListWidth = 640.0f, kRouteListHeight = 170.0f;
 
 json::Value problem(const char* code, std::string message, const char* scope, std::string hint,
                     uint32_t line, bool silent) {
-    json::Value p = json::Value::object();
-    p["code"] = code;
-    p["message"] = std::move(message);
-    p["scope"] = scope;
+    auto p =
+        json::Value::object({{"code", code}, {"message", std::move(message)}, {"scope", scope}});
     if (line) p["line"] = static_cast<long long>(line);
     p["hint"] = std::move(hint);
     p["silent"] = silent;
@@ -86,30 +84,28 @@ bool ScriptLayer::startTrace(uint32_t interval, uint32_t bins) {
 bool ScriptLayer::readTrace(const clap_ostream_t* out) {
     if (instance().isActive() || !trace_) return false;
     const script::detail::TraceLog& log = *trace_;
-    json::Value doc = json::Value::object();
-    doc["schema"] = "supple.trace/1.0";
-    doc["interval"] = static_cast<long long>(log.interval);
-    doc["bins"] = static_cast<long long>(log.bins);
+    auto doc = json::Value::object({{"schema", "supple.trace/1.0"},
+                                    {"interval", static_cast<long long>(log.interval)},
+                                    {"bins", static_cast<long long>(log.bins)}});
     json::Value traces = json::Value::array();
     const int names = log.names.load(std::memory_order_acquire);
     for (int k = 0; k < names; ++k) {
         const size_t from = static_cast<size_t>(k) * static_cast<size_t>(log.bins);
-        json::Value t = json::Value::object();
-        t["name"] = std::string(log.name[k]);
-        t["last"] = series(log.last, from, log.bins);
-        t["low"] = series(log.low, from, log.bins);
-        t["high"] = series(log.high, from, log.bins);
-        t["non_finite"] = static_cast<long long>(log.nonFinite[k].load(std::memory_order_relaxed));
-        traces.push_back(std::move(t));
+        traces.push_back(json::Value::object(
+            {{"name", std::string(log.name[k])},
+             {"last", series(log.last, from, log.bins)},
+             {"low", series(log.low, from, log.bins)},
+             {"high", series(log.high, from, log.bins)},
+             {"non_finite",
+              static_cast<long long>(log.nonFinite[k].load(std::memory_order_relaxed))}}));
     }
     doc["traces"] = std::move(traces);
     doc["dropped"] = static_cast<long long>(log.dropped.load(std::memory_order_relaxed));
-    return writeAll(out, json::writeCanonical(doc));
+    return writeAll(out, patchText(doc));
 }
 
 bool ScriptLayer::getStatus(const clap_ostream_t* out) {
-    json::Value doc = json::Value::object();
-    doc["schema"] = "supple.plugin-status/1.0";
+    auto doc = json::Value::object({{"schema", "supple.plugin-status/1.0"}});
     json::Value problems = json::Value::array();
     const auto& s = processor().instance().status;
     if (s.budgetExceeded.load(std::memory_order_relaxed))
@@ -130,7 +126,7 @@ bool ScriptLayer::getStatus(const clap_ostream_t* out) {
     for (const auto& p : editorProblems_->asArray()) problems.push_back(p);
     if (!reloadProblem_.isNull()) problems.push_back(reloadProblem_);
     doc["problems"] = std::move(problems);
-    return writeAll(out, json::writeCanonical(doc));
+    return writeAll(out, patchText(doc));
 }
 
 std::string ScriptLayer::memoryLimitMessage() {

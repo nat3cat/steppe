@@ -171,13 +171,12 @@ bool RouteList::write(std::vector<Row> rows) {
     if (!host_) return false;
     json::Value routes = json::Value::object();
     for (const Row& r : rows) {
-        json::Value route = json::Value::object();
-        route["amount"] = r.amount;
+        auto route = json::Value::object({{"amount", r.amount}});
         if (!r.via.empty()) route["via"] = r.via;
         routes[key(r)] = std::move(route);
     }
     std::string text;
-    std::vector<json::Error> errors;
+    std::vector<Error> errors;
     if (!codec_.routeText(routes, "/routes", text, errors)) return false;
     if (text != text_ && !host_->setProperty(property_, text)) return false;
     rows_ = std::move(rows);
@@ -431,7 +430,7 @@ void RouteList::typeAmount(int row) {
                     json::Value one = json::Value::object();
                     one[key(r)]["amount"] = std::string(typed);
                     std::string text;
-                    std::vector<json::Error> errors;
+                    std::vector<Error> errors;
                     RouteLine line;
                     if (!codec_.routeText(one, "/routes", text, errors) ||
                         !readRouteLine(std::string_view(text).substr(0, text.find('\n')), line))

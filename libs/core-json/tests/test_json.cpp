@@ -62,6 +62,7 @@ TEST_CASE("all parse diagnostics") {
         const char* code;
     };
     const Case cases[] = {{"", "unexpected_end"},
+                          {"\"unfinished\\", "invalid_escape"},
                           {"?", "unexpected_char"},
                           {"{\"a\":1 \"b\":2}", "expected_comma_or_end"},
                           {"{\"a\" 1}", "expected_colon"},
@@ -218,6 +219,22 @@ TEST_CASE("invalid UTF-8 is located at its first byte") {
     REQUIRE(r.loc.has_value());
     CHECK(r.loc->column == 20);
 }
+TEST_CASE("wide objects preserve insertion order and reject decoded duplicate keys") {
+    std::string compact = "{", canonical = "{\n";
+    for (int i = 4095; i >= 0; --i) {
+        const std::string member = "\"key" + std::to_string(i) + "\"";
+        compact += (i == 4095 ? "" : ",") + member + ":" + std::to_string(i);
+        canonical += "  " + member + ": " + std::to_string(i) + (i == 0 ? "\n" : ",\n");
+    }
+    compact += "}";
+    canonical += "}\n";
+    const Value wide = requireValue(parse(compact));
+    CHECK(wide.size() == 4096);
+    CHECK(writeCompact(wide) == compact);
+    CHECK(writeCanonical(wide) == canonical);
+    CHECK(writeCanonical(requireValue(parse(canonical))) == canonical);
+}
+
 TEST_CASE("object member index stays exact through every mutation") {
     // Construct in order, replace a repeated field in place and move a nested value.
     Value child = Value::object({{"name", "clip"}});

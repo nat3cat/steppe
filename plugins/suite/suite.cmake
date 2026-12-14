@@ -6,12 +6,14 @@
 # added to the product's targets. The player adds the script compiler; a
 # source export adds its script.
 
-# Exports carry the same MIT core-base parser and fast_float headers. The
+# Exports carry the same MIT core-base, core-json and fast_float sources. The
 # player uses those files directly from the monorepo, without a second parser.
-set(suite_chars ${SUPPLE_SUITE}/base)
+set(suite_base ${SUPPLE_SUITE}/base)
+set(suite_json ${SUPPLE_SUITE}/json)
 set(suite_fast_float ${SUPPLE_SUITE}/third_party/fast_float)
-if (NOT EXISTS "${suite_chars}/include/supple/base/chars.h")
-    set(suite_chars ${SUPPLE_SUITE}/../../libs/core-base)
+if (NOT EXISTS "${suite_base}/include/supple/base/chars.h")
+    set(suite_base ${SUPPLE_SUITE}/../../libs/core-base)
+    set(suite_json ${SUPPLE_SUITE}/../../libs/core-json)
     set(suite_fast_float ${SUPPLE_SUITE}/../../third_party/fast_float)
 endif()
 
@@ -28,13 +30,17 @@ endif()
 supple_defaults(suite-runtime)
 
 target_sources(product-core PRIVATE
-    ${suite_chars}/src/chars.cpp
-    ${SUPPLE_SUITE}/semantic/src/json.cpp
+    ${suite_base}/src/chars.cpp
+    ${suite_json}/src/value.cpp
+    ${suite_json}/src/parse.cpp
+    ${suite_json}/src/write.cpp
+    ${suite_json}/src/merge.cpp
+    ${suite_json}/src/pointer.cpp
     ${SUPPLE_SUITE}/semantic/src/semantics.cpp
     ${SUPPLE_SUITE}/glue/src/script_definition.cpp
     ${SUPPLE_SUITE}/glue/src/script_files.cpp)
 target_include_directories(product-core PUBLIC ${SUPPLE_SUITE}/semantic/include ${SUPPLE_SUITE}/glue/include)
-target_include_directories(product-core PRIVATE ${suite_chars}/include)
+target_include_directories(product-core PUBLIC ${suite_base}/include ${suite_json}/include)
 target_include_directories(product-core SYSTEM PRIVATE ${suite_fast_float}/include)
 target_link_libraries(product-core PUBLIC suite-runtime)
 if (TARGET product-impl)

@@ -231,5 +231,7 @@ std::string writeCompact(const Value& v) { return writeAnyway(v, {false}); }
 std::string writeCompactPrefix(const Value& v, std::size_t bytes) {
     return writeAnyway(v, {false}, bytes);
 }
-std::string writeCanonical(const Value& v) { return writeAnyway(v, {}); }
+std::string writeCanonical(const Value& v, int maxLineWidth) {
+    return writeAnyway(v, {.maxLineWidth = maxLineWidth});
+}
 }  // namespace supple::json

@@ -73,14 +73,6 @@ const clap_plugin_supple_editor_picture_t kPicture = {
     },
 };
 
-json::Error error(std::string code, std::string message, std::string hint) {
-    json::Error e;
-    e.code = std::move(code);
-    e.message = std::move(message);
-    e.hint = std::move(hint);
-    return e;
-}
-
 }  // namespace
 
 SemanticLayer::SemanticLayer(plugin::Instance& instance) : instance_(instance) { rebuild(); }
@@ -176,36 +168,35 @@ bool SemanticLayer::getPatch(uint32_t detail, const clap_ostream_t* out) const {
     if (!codec_) return false;
     const json::Value doc =
         codec_->patch(instance_.snapshot(), envelope_, detail == CLAP_SUPPLE_PATCH_DETAIL_CHANGED);
-    return writeAll(out, json::writeCanonical(doc));
+    return writeAll(out, patchText(doc));
 }
 
 bool SemanticLayer::setPatch(uint32_t mode, const char* text, uint32_t size,
                              const clap_ostream_t* errors) {
-    std::vector<json::Error> found;
+    std::vector<Error> found;
     auto fail = [&] {
-        if (errors) writeAll(errors, json::errorsToJson(found));
+        if (errors) writeAll(errors, patchErrors(found));
         return false;
     };
     if (!codec_) return false;
     if (mode > CLAP_SUPPLE_SET_VALIDATE_ONLY) {
-        found.push_back(error("patch.mode",
-                              "set_patch mode " + std::to_string(mode) + " is not one there is",
-                              "use REPLACE (0), MERGE (1) or VALIDATE_ONLY (2)"));
+        found.emplace_back("patch.mode",
+                           "set_patch mode " + std::to_string(mode) + " is not one there is", "",
+                           "use REPLACE (0), MERGE (1) or VALIDATE_ONLY (2)");
         return fail();
     }
     if (!text && size) {
-        found.push_back(error("patch.input", "the patch text is null", "send the text"));
+        found.emplace_back("patch.input", "the patch text is null", "", "send the text");
         return fail();
     }
-    json::Value doc;
-    json::Error parseError;
-    if (!json::parse(std::string_view(text ? text : "", size), doc, parseError)) {
-        found.push_back(std::move(parseError));
+    auto doc = parsePatch(std::string_view(text ? text : "", size));
+    if (!doc) {
+        found.push_back(std::move(doc).error());
         return fail();
     }
     state::Snapshot snapshot = instance_.snapshot();
     Envelope envelope = envelope_;
-    if (!codec_->apply(doc, mode != CLAP_SUPPLE_SET_REPLACE, snapshot, envelope, found))
+    if (!codec_->apply(*doc, mode != CLAP_SUPPLE_SET_REPLACE, snapshot, envelope, found))
         return fail();
     if (mode == CLAP_SUPPLE_SET_VALIDATE_ONLY) return true;
     envelope_ = std::move(envelope);
@@ -227,8 +218,7 @@ bool SemanticLayer::describe(uint32_t detail, const clap_ostream_t* out) const {
 
 bool SemanticLayer::getFactoryPatches(const clap_ostream_t* out) const {
     if (!codec_) return false;
-    json::Value doc = json::Value::object();
-    doc["schema"] = "supple.factory-patches/1.0";
+    auto doc = json::Value::object({{"schema", "supple.factory-patches/1.0"}});
     json::Value patches = json::Value::array();
     const Definition& d = *instance_.currentDefinition();
     for (const auto& preset : d.presets()) {
@@ -249,7 +239,7 @@ bool SemanticLayer::getFactoryPatches(const clap_ostream_t* out) const {
         patches.push_back(codec_->patch(s, envelope, false));
     }
     doc["patches"] = std::move(patches);
-    return writeAll(out, json::writeCanonical(doc));
+    return writeAll(out, patchText(doc));
 }
 
 std::vector<uint8_t> SemanticLayer::saveChunk(const state::Snapshot& snapshot, state::Context) {
@@ -257,20 +247,19 @@ std::vector<uint8_t> SemanticLayer::saveChunk(const state::Snapshot& snapshot, s
     const uint32_t magic = state::fourcc(snapshot.definition->info().stateTag.c_str());
     PatchCodec codec(
         *snapshot.definition);  // the snapshot's, which a redefinition may have left behind
-    return frame(json::writeCanonical(codec.patch(snapshot, envelope_, false)), magic);
+    return frame(patchText(codec.patch(snapshot, envelope_, false)), magic);
 }
 
 bool SemanticLayer::loadChunk(const uint8_t* data, size_t size, state::Snapshot& snapshot,
                               state::Context) {
     if (!codec_ || size == 0) return true;  // nothing to prefer: the framework's values stand
     std::string text;
-    json::Value doc;
-    json::Error parseError;
-    if (!unframe(data, size, state::fourcc(snapshot.definition->info().stateTag.c_str()), text) ||
-        !json::parse(text, doc, parseError) || !doc.isObject())
-        return false;  // damaged
+    if (!unframe(data, size, state::fourcc(snapshot.definition->info().stateTag.c_str()), text))
+        return false;
+    auto doc = parsePatch(text);
+    if (!doc || !doc->isObject()) return false;
     PatchCodec codec(*snapshot.definition);
-    codec.restore(doc, snapshot, envelope_);
+    codec.restore(*doc, snapshot, envelope_);
     return true;
 }
 

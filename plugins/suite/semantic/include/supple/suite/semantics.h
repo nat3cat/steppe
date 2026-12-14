@@ -31,11 +31,22 @@
 #include <string_view>
 #include <vector>
 
+#include <supple/json/json.h>
 #include "core/Definition.h"
 #include "core/StateFormat.h"
-#include "supple/suite/json.h"
 
 namespace supple::suite {
+
+// Patch bytes are also stored in project state. The original writer
+// counted the terminating newline towards the 100-byte line limit.
+inline std::string patchText(const json::Value& value) { return json::writeCanonical(value, 99); }
+
+inline Result<json::Value> parsePatch(std::string_view text) {
+    return json::parse(text, {.maxBytes = UINT32_MAX, .patchDiagnostics = true});
+}
+
+// The compact array of problems returned by set_patch.
+std::string patchErrors(const std::vector<Error>& errors);
 
 // A condition on whether a parameter applies, on parameter `param` (earlier
 // in the table): a toggle or a choice holds one of `values` (plain: a
@@ -202,7 +213,7 @@ class PatchCodec {
     // A "routes" member (an object of routes by "source>destination") as
     // the routes property's text; false with errors (paths under `path`).
     bool routeText(const json::Value& routes, const std::string& path, std::string& text,
-                   std::vector<json::Error>& errors) const;
+                   std::vector<Error>& errors) const;
 
     // The snapshot as a patch document; with `changedOnly`, only values that
     // differ from their defaults (still a complete patch: missing values
@@ -218,7 +229,7 @@ class PatchCodec {
     // accepts, by absolute path, that the file check (when set) can read;
     // "" means none.
     bool apply(const json::Value& document, bool merge, state::Snapshot& snapshot,
-               Envelope& envelope, std::vector<json::Error>& errors) const;
+               Envelope& envelope, std::vector<Error>& errors) const;
 
     // A saved patch onto a snapshot being loaded, leniently: values of keys
     // the plugin has replace the snapshot's, anything else is skipped, so a
@@ -260,7 +271,7 @@ class PatchCodec {
     json::Value routesJson(const std::string& text) const;
     const std::string& routesOf(const state::Snapshot& snapshot) const;
     bool readValue(size_t index, const json::Value& v, const std::string& path, double& host,
-                   std::vector<json::Error>& errors) const;
+                   std::vector<Error>& errors) const;
     bool fileUsable(size_t index, const std::string& path, const state::Snapshot& current,
                     std::string& why) const;
 

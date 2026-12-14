@@ -758,10 +758,8 @@ class ScriptEditor final : public gui::EditorBase {
         if (problems_) {
             *problems_ = json::Value::array();
             const auto add = [&](const char* code, const char* message, uint32_t at) {
-                json::Value p = json::Value::object();
-                p["code"] = code;
-                p["message"] = message;
-                p["scope"] = "editor";
+                auto p = json::Value::object(
+                    {{"code", code}, {"message", message}, {"scope", "editor"}});
                 if (at) p["line"] = static_cast<long long>(at);
                 p["hint"] = "Fix the editor hook and save the script again.";
                 p["silent"] = false;
