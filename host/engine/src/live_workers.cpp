@@ -78,6 +78,11 @@ void LiveWorkers::help(TaskGraph& g, Fn fn, void* context, int self) SUPPLE_RT {
     while (g.remaining.load(std::memory_order_acquire) != 0) {
         std::uint32_t task = 0;
         if (!g.ready.pop(task)) {
+            // Once every task is claimed nothing more is pushed, and only
+            // their claimers can finish the job: an idle helper leaves rather
+            // than spin or park until the last one ends. The callback stays.
+            // A stale (smaller) head only means another empty turn.
+            if (self >= 0 && g.ready.popped() == claimed_) return;
             if (mayPark && waiters_.blocked.load(std::memory_order_relaxed) != 0) {
                 park(g, self);
                 continue;
@@ -149,6 +154,9 @@ void LiveWorkers::run(TaskGraph& g, Fn fn, void* context) SUPPLE_RT {
     }
     for (std::uint32_t i = 0; i < n; ++i) g.pending[i].store(g.preds[i], std::memory_order_relaxed);
     g.remaining.store(n, std::memory_order_relaxed);
+    // Every earlier run of this graph (either pool) drained its queue and was
+    // joined, so only this job moves the head: once per task, n in all.
+    claimed_ = g.ready.popped() + n;  // wraps with the head (unsigned)
     for (std::uint32_t i = 0; i < n; ++i)
         if (g.preds[i] == 0) g.ready.push(i);
     job_ = &g;

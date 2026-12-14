@@ -33,6 +33,10 @@ class ReadyQueue {
     bool empty() const SUPPLE_RT {
         return tail_.load(std::memory_order_acquire) == head_.load(std::memory_order_acquire);
     }
+    // Successful pops since init(), modulo 2^N: the head only ever advances,
+    // by one per pop, so a job that queues n tasks has claimed every one once
+    // this equals its value before the job's first push plus n.
+    std::size_t popped() const SUPPLE_RT { return head_.load(std::memory_order_relaxed); }
 
   private:
     struct Cell {

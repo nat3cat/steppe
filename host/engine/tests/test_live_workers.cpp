@@ -197,6 +197,45 @@ TEST_CASE("live pool: helpers that park while bridged calls block still run ever
     CHECK(parks.load() > 0);  // the path ran
 }
 
+TEST_CASE("live pool: a helper leaves once every task is claimed; the callback stays") {
+    // Hold the helper until the callback takes task 0. It must finish task 1
+    // and leave while the callback is still in a simulated blocked call.
+    struct Gate {
+        std::atomic<bool> holding{false}, ran{false}, left{false}, parked{false};
+        bool finishedInCall = false;
+    } gate;
+    LiveWorkers pool(1, {[](void* p, LiveWorkers::Event e) {
+                             auto& g = *static_cast<Gate*>(p);
+                             if (e == LiveWorkers::Event::Entered)
+                                 while (!g.holding.load()) supple::rt::relax();
+                             if (e == LiveWorkers::Event::Leave) g.left = true;
+                             if (e == LiveWorkers::Event::Park) g.parked = true;
+                         },
+                         &gate});
+    TaskGraph pair;
+    pair.build({{}, {}});
+    REQUIRE(pair.parallelism == 2);
+    for (int rep = 0; rep < 4; ++rep) {  // the queue head moves on every run
+        gate.holding = gate.ran = gate.left = gate.parked = false;
+        gate.finishedInCall = false;
+        pool.run(
+            pair,
+            [](void* p, std::uint32_t t) SUPPLE_RT {
+                auto& g = *static_cast<Gate*>(p);
+                if (t == 1) {
+                    g.ran = true;
+                    return;
+                }
+                g.holding = true;
+                blockLikeABridgedCall([&g]() SUPPLE_RT { return g.left || g.parked; });
+                g.finishedInCall = g.left && g.ran;
+            },
+            &gate);
+        CHECK(gate.finishedInCall);
+        CHECK_FALSE(gate.parked);
+    }
+}
+
 TEST_CASE("live pool: an empty graph and a chain") {
     LiveWorkers workers(3);
     TaskGraph empty;

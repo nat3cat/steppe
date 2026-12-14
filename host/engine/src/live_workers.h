@@ -49,7 +49,8 @@ class LiveWorkers {
   private:
     void shutDown();
     void loop(unsigned index);
-    // `self`: the helper's index, or -1 for the callback (which never parks).
+    // `self`: the helper's index, or -1 for the callback (which never parks
+    // and never leaves early: it alone waits for every task to finish).
     void help(TaskGraph& graph, Fn fn, void* context, int self) SUPPLE_RT;
     void park(TaskGraph& graph, int self) SUPPLE_RT;
     // Wakes up to `count` parked helpers, or all of them.
@@ -74,6 +75,9 @@ class LiveWorkers {
     TaskGraph* job_ = nullptr;
     Fn fn_ = nullptr;
     void* context_ = nullptr;
+    // graph.ready.popped() once every task of this job is claimed; published
+    // with job_. A helper idle at that point has nothing left to run.
+    std::size_t claimed_ = 0;
     // The callback's bridge deadline for this job (ADR-0081), which helpers
     // take for their bridged calls; 0 for none.
     std::int64_t deadline_ = 0;
